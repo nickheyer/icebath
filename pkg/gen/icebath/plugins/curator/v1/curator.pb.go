@@ -994,7 +994,9 @@ type StateResponse struct {
 	ArchiveAfter int32 `protobuf:"varint,10,opt,name=archive_after,json=archiveAfter,proto3" json:"archive_after,omitempty"`
 	ArchiveTtl   int32 `protobuf:"varint,11,opt,name=archive_ttl,json=archiveTtl,proto3" json:"archive_ttl,omitempty"`
 	// True if skill changes are logged to support undo.
-	Logged        bool `protobuf:"varint,12,opt,name=logged,proto3" json:"logged,omitempty"`
+	Logged bool `protobuf:"varint,12,opt,name=logged,proto3" json:"logged,omitempty"`
+	// What keeps the commands icebath starts from writing a locked skill on the server's computer.
+	LockHold      *LockHold `protobuf:"bytes,13,opt,name=lock_hold,json=lockHold,proto3" json:"lock_hold,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1113,6 +1115,86 @@ func (x *StateResponse) GetLogged() bool {
 	return false
 }
 
+func (x *StateResponse) GetLockHold() *LockHold {
+	if x != nil {
+		return x.LockHold
+	}
+	return nil
+}
+
+// What keeps commands from writing locked skills on one computer.
+type LockHold struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// True if the operating system refuses the write at the moment a command tries it.
+	Enforced bool `protobuf:"varint,1,opt,name=enforced,proto3" json:"enforced,omitempty"`
+	// One sentence naming what holds.
+	Text string `protobuf:"bytes,2,opt,name=text,proto3" json:"text,omitempty"`
+	// One sentence each: what the hold takes away or leaves open on this computer.
+	Limits []string `protobuf:"bytes,3,rep,name=limits,proto3" json:"limits,omitempty"`
+	// Why nothing holds, or why a stronger hold the operating system has is not in force; unset when neither applies.
+	Why           string `protobuf:"bytes,4,opt,name=why,proto3" json:"why,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *LockHold) Reset() {
+	*x = LockHold{}
+	mi := &file_icebath_plugins_curator_v1_curator_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *LockHold) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*LockHold) ProtoMessage() {}
+
+func (x *LockHold) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_curator_v1_curator_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use LockHold.ProtoReflect.Descriptor instead.
+func (*LockHold) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_curator_v1_curator_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *LockHold) GetEnforced() bool {
+	if x != nil {
+		return x.Enforced
+	}
+	return false
+}
+
+func (x *LockHold) GetText() string {
+	if x != nil {
+		return x.Text
+	}
+	return ""
+}
+
+func (x *LockHold) GetLimits() []string {
+	if x != nil {
+		return x.Limits
+	}
+	return nil
+}
+
+func (x *LockHold) GetWhy() string {
+	if x != nil {
+		return x.Why
+	}
+	return ""
+}
+
 type RunRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
@@ -1123,7 +1205,7 @@ type RunRequest struct {
 
 func (x *RunRequest) Reset() {
 	*x = RunRequest{}
-	mi := &file_icebath_plugins_curator_v1_curator_proto_msgTypes[13]
+	mi := &file_icebath_plugins_curator_v1_curator_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1135,7 +1217,7 @@ func (x *RunRequest) String() string {
 func (*RunRequest) ProtoMessage() {}
 
 func (x *RunRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_curator_v1_curator_proto_msgTypes[13]
+	mi := &file_icebath_plugins_curator_v1_curator_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1148,7 +1230,7 @@ func (x *RunRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunRequest.ProtoReflect.Descriptor instead.
 func (*RunRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_curator_v1_curator_proto_rawDescGZIP(), []int{13}
+	return file_icebath_plugins_curator_v1_curator_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *RunRequest) GetProfile() string {
@@ -1176,7 +1258,7 @@ type Line struct {
 
 func (x *Line) Reset() {
 	*x = Line{}
-	mi := &file_icebath_plugins_curator_v1_curator_proto_msgTypes[14]
+	mi := &file_icebath_plugins_curator_v1_curator_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1188,7 +1270,7 @@ func (x *Line) String() string {
 func (*Line) ProtoMessage() {}
 
 func (x *Line) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_curator_v1_curator_proto_msgTypes[14]
+	mi := &file_icebath_plugins_curator_v1_curator_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1201,7 +1283,7 @@ func (x *Line) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Line.ProtoReflect.Descriptor instead.
 func (*Line) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_curator_v1_curator_proto_rawDescGZIP(), []int{14}
+	return file_icebath_plugins_curator_v1_curator_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *Line) GetText() string {
@@ -1232,7 +1314,7 @@ type RunEvent struct {
 
 func (x *RunEvent) Reset() {
 	*x = RunEvent{}
-	mi := &file_icebath_plugins_curator_v1_curator_proto_msgTypes[15]
+	mi := &file_icebath_plugins_curator_v1_curator_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1244,7 +1326,7 @@ func (x *RunEvent) String() string {
 func (*RunEvent) ProtoMessage() {}
 
 func (x *RunEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_curator_v1_curator_proto_msgTypes[15]
+	mi := &file_icebath_plugins_curator_v1_curator_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1257,7 +1339,7 @@ func (x *RunEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunEvent.ProtoReflect.Descriptor instead.
 func (*RunEvent) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_curator_v1_curator_proto_rawDescGZIP(), []int{15}
+	return file_icebath_plugins_curator_v1_curator_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *RunEvent) GetKind() isRunEvent_Kind {
@@ -1327,7 +1409,7 @@ type StopRequest struct {
 
 func (x *StopRequest) Reset() {
 	*x = StopRequest{}
-	mi := &file_icebath_plugins_curator_v1_curator_proto_msgTypes[16]
+	mi := &file_icebath_plugins_curator_v1_curator_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1339,7 +1421,7 @@ func (x *StopRequest) String() string {
 func (*StopRequest) ProtoMessage() {}
 
 func (x *StopRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_curator_v1_curator_proto_msgTypes[16]
+	mi := &file_icebath_plugins_curator_v1_curator_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1352,7 +1434,7 @@ func (x *StopRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StopRequest.ProtoReflect.Descriptor instead.
 func (*StopRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_curator_v1_curator_proto_rawDescGZIP(), []int{16}
+	return file_icebath_plugins_curator_v1_curator_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *StopRequest) GetProfile() string {
@@ -1372,7 +1454,7 @@ type PauseRequest struct {
 
 func (x *PauseRequest) Reset() {
 	*x = PauseRequest{}
-	mi := &file_icebath_plugins_curator_v1_curator_proto_msgTypes[17]
+	mi := &file_icebath_plugins_curator_v1_curator_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1384,7 +1466,7 @@ func (x *PauseRequest) String() string {
 func (*PauseRequest) ProtoMessage() {}
 
 func (x *PauseRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_curator_v1_curator_proto_msgTypes[17]
+	mi := &file_icebath_plugins_curator_v1_curator_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1397,7 +1479,7 @@ func (x *PauseRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PauseRequest.ProtoReflect.Descriptor instead.
 func (*PauseRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_curator_v1_curator_proto_rawDescGZIP(), []int{17}
+	return file_icebath_plugins_curator_v1_curator_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *PauseRequest) GetProfile() string {
@@ -1425,7 +1507,7 @@ type PinRequest struct {
 
 func (x *PinRequest) Reset() {
 	*x = PinRequest{}
-	mi := &file_icebath_plugins_curator_v1_curator_proto_msgTypes[18]
+	mi := &file_icebath_plugins_curator_v1_curator_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1437,7 +1519,7 @@ func (x *PinRequest) String() string {
 func (*PinRequest) ProtoMessage() {}
 
 func (x *PinRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_curator_v1_curator_proto_msgTypes[18]
+	mi := &file_icebath_plugins_curator_v1_curator_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1450,7 +1532,7 @@ func (x *PinRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PinRequest.ProtoReflect.Descriptor instead.
 func (*PinRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_curator_v1_curator_proto_rawDescGZIP(), []int{18}
+	return file_icebath_plugins_curator_v1_curator_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *PinRequest) GetProfile() string {
@@ -1485,7 +1567,7 @@ type LockRequest struct {
 
 func (x *LockRequest) Reset() {
 	*x = LockRequest{}
-	mi := &file_icebath_plugins_curator_v1_curator_proto_msgTypes[19]
+	mi := &file_icebath_plugins_curator_v1_curator_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1497,7 +1579,7 @@ func (x *LockRequest) String() string {
 func (*LockRequest) ProtoMessage() {}
 
 func (x *LockRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_curator_v1_curator_proto_msgTypes[19]
+	mi := &file_icebath_plugins_curator_v1_curator_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1510,7 +1592,7 @@ func (x *LockRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LockRequest.ProtoReflect.Descriptor instead.
 func (*LockRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_curator_v1_curator_proto_rawDescGZIP(), []int{19}
+	return file_icebath_plugins_curator_v1_curator_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *LockRequest) GetProfile() string {
@@ -1545,7 +1627,7 @@ type SkillRequest struct {
 
 func (x *SkillRequest) Reset() {
 	*x = SkillRequest{}
-	mi := &file_icebath_plugins_curator_v1_curator_proto_msgTypes[20]
+	mi := &file_icebath_plugins_curator_v1_curator_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1557,7 +1639,7 @@ func (x *SkillRequest) String() string {
 func (*SkillRequest) ProtoMessage() {}
 
 func (x *SkillRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_curator_v1_curator_proto_msgTypes[20]
+	mi := &file_icebath_plugins_curator_v1_curator_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1570,7 +1652,7 @@ func (x *SkillRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SkillRequest.ProtoReflect.Descriptor instead.
 func (*SkillRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_curator_v1_curator_proto_rawDescGZIP(), []int{20}
+	return file_icebath_plugins_curator_v1_curator_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *SkillRequest) GetProfile() string {
@@ -1598,7 +1680,7 @@ type UndoRequest struct {
 
 func (x *UndoRequest) Reset() {
 	*x = UndoRequest{}
-	mi := &file_icebath_plugins_curator_v1_curator_proto_msgTypes[21]
+	mi := &file_icebath_plugins_curator_v1_curator_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1610,7 +1692,7 @@ func (x *UndoRequest) String() string {
 func (*UndoRequest) ProtoMessage() {}
 
 func (x *UndoRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_curator_v1_curator_proto_msgTypes[21]
+	mi := &file_icebath_plugins_curator_v1_curator_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1623,7 +1705,7 @@ func (x *UndoRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UndoRequest.ProtoReflect.Descriptor instead.
 func (*UndoRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_curator_v1_curator_proto_rawDescGZIP(), []int{21}
+	return file_icebath_plugins_curator_v1_curator_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *UndoRequest) GetProfile() string {
@@ -1652,7 +1734,7 @@ type PruneRequest struct {
 
 func (x *PruneRequest) Reset() {
 	*x = PruneRequest{}
-	mi := &file_icebath_plugins_curator_v1_curator_proto_msgTypes[22]
+	mi := &file_icebath_plugins_curator_v1_curator_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1664,7 +1746,7 @@ func (x *PruneRequest) String() string {
 func (*PruneRequest) ProtoMessage() {}
 
 func (x *PruneRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_curator_v1_curator_proto_msgTypes[22]
+	mi := &file_icebath_plugins_curator_v1_curator_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1677,7 +1759,7 @@ func (x *PruneRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PruneRequest.ProtoReflect.Descriptor instead.
 func (*PruneRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_curator_v1_curator_proto_rawDescGZIP(), []int{22}
+	return file_icebath_plugins_curator_v1_curator_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *PruneRequest) GetProfile() string {
@@ -1712,7 +1794,7 @@ type PruneResponse struct {
 
 func (x *PruneResponse) Reset() {
 	*x = PruneResponse{}
-	mi := &file_icebath_plugins_curator_v1_curator_proto_msgTypes[23]
+	mi := &file_icebath_plugins_curator_v1_curator_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1724,7 +1806,7 @@ func (x *PruneResponse) String() string {
 func (*PruneResponse) ProtoMessage() {}
 
 func (x *PruneResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_curator_v1_curator_proto_msgTypes[23]
+	mi := &file_icebath_plugins_curator_v1_curator_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1737,7 +1819,7 @@ func (x *PruneResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PruneResponse.ProtoReflect.Descriptor instead.
 func (*PruneResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_curator_v1_curator_proto_rawDescGZIP(), []int{23}
+	return file_icebath_plugins_curator_v1_curator_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *PruneResponse) GetNames() []string {
@@ -1767,7 +1849,7 @@ type ChangesRequest struct {
 
 func (x *ChangesRequest) Reset() {
 	*x = ChangesRequest{}
-	mi := &file_icebath_plugins_curator_v1_curator_proto_msgTypes[24]
+	mi := &file_icebath_plugins_curator_v1_curator_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1779,7 +1861,7 @@ func (x *ChangesRequest) String() string {
 func (*ChangesRequest) ProtoMessage() {}
 
 func (x *ChangesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_curator_v1_curator_proto_msgTypes[24]
+	mi := &file_icebath_plugins_curator_v1_curator_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1792,7 +1874,7 @@ func (x *ChangesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChangesRequest.ProtoReflect.Descriptor instead.
 func (*ChangesRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_curator_v1_curator_proto_rawDescGZIP(), []int{24}
+	return file_icebath_plugins_curator_v1_curator_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *ChangesRequest) GetProfile() string {
@@ -1836,7 +1918,7 @@ type Change struct {
 
 func (x *Change) Reset() {
 	*x = Change{}
-	mi := &file_icebath_plugins_curator_v1_curator_proto_msgTypes[25]
+	mi := &file_icebath_plugins_curator_v1_curator_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1848,7 +1930,7 @@ func (x *Change) String() string {
 func (*Change) ProtoMessage() {}
 
 func (x *Change) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_curator_v1_curator_proto_msgTypes[25]
+	mi := &file_icebath_plugins_curator_v1_curator_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1861,7 +1943,7 @@ func (x *Change) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Change.ProtoReflect.Descriptor instead.
 func (*Change) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_curator_v1_curator_proto_rawDescGZIP(), []int{25}
+	return file_icebath_plugins_curator_v1_curator_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *Change) GetId() string {
@@ -1929,7 +2011,7 @@ type ChangesResponse struct {
 
 func (x *ChangesResponse) Reset() {
 	*x = ChangesResponse{}
-	mi := &file_icebath_plugins_curator_v1_curator_proto_msgTypes[26]
+	mi := &file_icebath_plugins_curator_v1_curator_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1941,7 +2023,7 @@ func (x *ChangesResponse) String() string {
 func (*ChangesResponse) ProtoMessage() {}
 
 func (x *ChangesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_curator_v1_curator_proto_msgTypes[26]
+	mi := &file_icebath_plugins_curator_v1_curator_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1954,7 +2036,7 @@ func (x *ChangesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChangesResponse.ProtoReflect.Descriptor instead.
 func (*ChangesResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_curator_v1_curator_proto_rawDescGZIP(), []int{26}
+	return file_icebath_plugins_curator_v1_curator_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *ChangesResponse) GetChanges() []*Change {
@@ -1974,7 +2056,7 @@ type RevertRequest struct {
 
 func (x *RevertRequest) Reset() {
 	*x = RevertRequest{}
-	mi := &file_icebath_plugins_curator_v1_curator_proto_msgTypes[27]
+	mi := &file_icebath_plugins_curator_v1_curator_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1986,7 +2068,7 @@ func (x *RevertRequest) String() string {
 func (*RevertRequest) ProtoMessage() {}
 
 func (x *RevertRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_curator_v1_curator_proto_msgTypes[27]
+	mi := &file_icebath_plugins_curator_v1_curator_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1999,7 +2081,7 @@ func (x *RevertRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RevertRequest.ProtoReflect.Descriptor instead.
 func (*RevertRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_curator_v1_curator_proto_rawDescGZIP(), []int{27}
+	return file_icebath_plugins_curator_v1_curator_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *RevertRequest) GetProfile() string {
@@ -2026,7 +2108,7 @@ type ChangeResponse struct {
 
 func (x *ChangeResponse) Reset() {
 	*x = ChangeResponse{}
-	mi := &file_icebath_plugins_curator_v1_curator_proto_msgTypes[28]
+	mi := &file_icebath_plugins_curator_v1_curator_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2038,7 +2120,7 @@ func (x *ChangeResponse) String() string {
 func (*ChangeResponse) ProtoMessage() {}
 
 func (x *ChangeResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_curator_v1_curator_proto_msgTypes[28]
+	mi := &file_icebath_plugins_curator_v1_curator_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2051,7 +2133,7 @@ func (x *ChangeResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChangeResponse.ProtoReflect.Descriptor instead.
 func (*ChangeResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_curator_v1_curator_proto_rawDescGZIP(), []int{28}
+	return file_icebath_plugins_curator_v1_curator_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *ChangeResponse) GetMessage() string {
@@ -2139,7 +2221,7 @@ const file_icebath_plugins_curator_v1_curator_proto_rawDesc = "" +
 	"\x06folder\x18\x03 \x01(\tR\x06folder\"G\n" +
 	"\x13TakeSnapshotRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x16\n" +
-	"\x06reason\x18\x02 \x01(\tR\x06reason\"\xd3\x03\n" +
+	"\x06reason\x18\x02 \x01(\tR\x06reason\"\x96\x04\n" +
 	"\rStateResponse\x12\x18\n" +
 	"\aenabled\x18\x01 \x01(\bR\aenabled\x12\x16\n" +
 	"\x06paused\x18\x02 \x01(\bR\x06paused\x12\x18\n" +
@@ -2154,7 +2236,13 @@ const file_icebath_plugins_curator_v1_curator_proto_rawDesc = "" +
 	" \x01(\x05R\farchiveAfter\x12\x1f\n" +
 	"\varchive_ttl\x18\v \x01(\x05R\n" +
 	"archiveTtl\x12\x16\n" +
-	"\x06logged\x18\f \x01(\bR\x06logged\"@\n" +
+	"\x06logged\x18\f \x01(\bR\x06logged\x12A\n" +
+	"\tlock_hold\x18\r \x01(\v2$.icebath.plugins.curator.v1.LockHoldR\blockHold\"d\n" +
+	"\bLockHold\x12\x1a\n" +
+	"\benforced\x18\x01 \x01(\bR\benforced\x12\x12\n" +
+	"\x04text\x18\x02 \x01(\tR\x04text\x12\x16\n" +
+	"\x06limits\x18\x03 \x03(\tR\x06limits\x12\x10\n" +
+	"\x03why\x18\x04 \x01(\tR\x03why\"@\n" +
 	"\n" +
 	"RunRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x18\n" +
@@ -2254,7 +2342,7 @@ func file_icebath_plugins_curator_v1_curator_proto_rawDescGZIP() []byte {
 }
 
 var file_icebath_plugins_curator_v1_curator_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_icebath_plugins_curator_v1_curator_proto_msgTypes = make([]protoimpl.MessageInfo, 29)
+var file_icebath_plugins_curator_v1_curator_proto_msgTypes = make([]protoimpl.MessageInfo, 30)
 var file_icebath_plugins_curator_v1_curator_proto_goTypes = []any{
 	(Tone)(0),                      // 0: icebath.plugins.curator.v1.Tone
 	(*StateRequest)(nil),           // 1: icebath.plugins.curator.v1.StateRequest
@@ -2270,84 +2358,86 @@ var file_icebath_plugins_curator_v1_curator_proto_goTypes = []any{
 	(*RestoreSnapshotRequest)(nil), // 11: icebath.plugins.curator.v1.RestoreSnapshotRequest
 	(*TakeSnapshotRequest)(nil),    // 12: icebath.plugins.curator.v1.TakeSnapshotRequest
 	(*StateResponse)(nil),          // 13: icebath.plugins.curator.v1.StateResponse
-	(*RunRequest)(nil),             // 14: icebath.plugins.curator.v1.RunRequest
-	(*Line)(nil),                   // 15: icebath.plugins.curator.v1.Line
-	(*RunEvent)(nil),               // 16: icebath.plugins.curator.v1.RunEvent
-	(*StopRequest)(nil),            // 17: icebath.plugins.curator.v1.StopRequest
-	(*PauseRequest)(nil),           // 18: icebath.plugins.curator.v1.PauseRequest
-	(*PinRequest)(nil),             // 19: icebath.plugins.curator.v1.PinRequest
-	(*LockRequest)(nil),            // 20: icebath.plugins.curator.v1.LockRequest
-	(*SkillRequest)(nil),           // 21: icebath.plugins.curator.v1.SkillRequest
-	(*UndoRequest)(nil),            // 22: icebath.plugins.curator.v1.UndoRequest
-	(*PruneRequest)(nil),           // 23: icebath.plugins.curator.v1.PruneRequest
-	(*PruneResponse)(nil),          // 24: icebath.plugins.curator.v1.PruneResponse
-	(*ChangesRequest)(nil),         // 25: icebath.plugins.curator.v1.ChangesRequest
-	(*Change)(nil),                 // 26: icebath.plugins.curator.v1.Change
-	(*ChangesResponse)(nil),        // 27: icebath.plugins.curator.v1.ChangesResponse
-	(*RevertRequest)(nil),          // 28: icebath.plugins.curator.v1.RevertRequest
-	(*ChangeResponse)(nil),         // 29: icebath.plugins.curator.v1.ChangeResponse
-	(*timestamppb.Timestamp)(nil),  // 30: google.protobuf.Timestamp
+	(*LockHold)(nil),               // 14: icebath.plugins.curator.v1.LockHold
+	(*RunRequest)(nil),             // 15: icebath.plugins.curator.v1.RunRequest
+	(*Line)(nil),                   // 16: icebath.plugins.curator.v1.Line
+	(*RunEvent)(nil),               // 17: icebath.plugins.curator.v1.RunEvent
+	(*StopRequest)(nil),            // 18: icebath.plugins.curator.v1.StopRequest
+	(*PauseRequest)(nil),           // 19: icebath.plugins.curator.v1.PauseRequest
+	(*PinRequest)(nil),             // 20: icebath.plugins.curator.v1.PinRequest
+	(*LockRequest)(nil),            // 21: icebath.plugins.curator.v1.LockRequest
+	(*SkillRequest)(nil),           // 22: icebath.plugins.curator.v1.SkillRequest
+	(*UndoRequest)(nil),            // 23: icebath.plugins.curator.v1.UndoRequest
+	(*PruneRequest)(nil),           // 24: icebath.plugins.curator.v1.PruneRequest
+	(*PruneResponse)(nil),          // 25: icebath.plugins.curator.v1.PruneResponse
+	(*ChangesRequest)(nil),         // 26: icebath.plugins.curator.v1.ChangesRequest
+	(*Change)(nil),                 // 27: icebath.plugins.curator.v1.Change
+	(*ChangesResponse)(nil),        // 28: icebath.plugins.curator.v1.ChangesResponse
+	(*RevertRequest)(nil),          // 29: icebath.plugins.curator.v1.RevertRequest
+	(*ChangeResponse)(nil),         // 30: icebath.plugins.curator.v1.ChangeResponse
+	(*timestamppb.Timestamp)(nil),  // 31: google.protobuf.Timestamp
 }
 var file_icebath_plugins_curator_v1_curator_proto_depIdxs = []int32{
-	30, // 0: icebath.plugins.curator.v1.Skill.last_active:type_name -> google.protobuf.Timestamp
-	30, // 1: icebath.plugins.curator.v1.Run.started:type_name -> google.protobuf.Timestamp
-	30, // 2: icebath.plugins.curator.v1.Run.ended:type_name -> google.protobuf.Timestamp
+	31, // 0: icebath.plugins.curator.v1.Skill.last_active:type_name -> google.protobuf.Timestamp
+	31, // 1: icebath.plugins.curator.v1.Run.started:type_name -> google.protobuf.Timestamp
+	31, // 2: icebath.plugins.curator.v1.Run.ended:type_name -> google.protobuf.Timestamp
 	3,  // 3: icebath.plugins.curator.v1.Run.merges:type_name -> icebath.plugins.curator.v1.Merge
-	30, // 4: icebath.plugins.curator.v1.Snapshot.created:type_name -> google.protobuf.Timestamp
+	31, // 4: icebath.plugins.curator.v1.Snapshot.created:type_name -> google.protobuf.Timestamp
 	5,  // 5: icebath.plugins.curator.v1.SnapshotsResponse.snapshots:type_name -> icebath.plugins.curator.v1.Snapshot
 	9,  // 6: icebath.plugins.curator.v1.SnapshotDiffResponse.changes:type_name -> icebath.plugins.curator.v1.FileChange
-	30, // 7: icebath.plugins.curator.v1.StateResponse.last_run:type_name -> google.protobuf.Timestamp
-	30, // 8: icebath.plugins.curator.v1.StateResponse.next_run:type_name -> google.protobuf.Timestamp
+	31, // 7: icebath.plugins.curator.v1.StateResponse.last_run:type_name -> google.protobuf.Timestamp
+	31, // 8: icebath.plugins.curator.v1.StateResponse.next_run:type_name -> google.protobuf.Timestamp
 	4,  // 9: icebath.plugins.curator.v1.StateResponse.history:type_name -> icebath.plugins.curator.v1.Run
 	2,  // 10: icebath.plugins.curator.v1.StateResponse.skills:type_name -> icebath.plugins.curator.v1.Skill
-	0,  // 11: icebath.plugins.curator.v1.Line.tone:type_name -> icebath.plugins.curator.v1.Tone
-	15, // 12: icebath.plugins.curator.v1.RunEvent.line:type_name -> icebath.plugins.curator.v1.Line
-	4,  // 13: icebath.plugins.curator.v1.RunEvent.done:type_name -> icebath.plugins.curator.v1.Run
-	30, // 14: icebath.plugins.curator.v1.Change.when:type_name -> google.protobuf.Timestamp
-	26, // 15: icebath.plugins.curator.v1.ChangesResponse.changes:type_name -> icebath.plugins.curator.v1.Change
-	1,  // 16: icebath.plugins.curator.v1.CuratorService.State:input_type -> icebath.plugins.curator.v1.StateRequest
-	14, // 17: icebath.plugins.curator.v1.CuratorService.Run:input_type -> icebath.plugins.curator.v1.RunRequest
-	17, // 18: icebath.plugins.curator.v1.CuratorService.Stop:input_type -> icebath.plugins.curator.v1.StopRequest
-	18, // 19: icebath.plugins.curator.v1.CuratorService.Pause:input_type -> icebath.plugins.curator.v1.PauseRequest
-	19, // 20: icebath.plugins.curator.v1.CuratorService.Pin:input_type -> icebath.plugins.curator.v1.PinRequest
-	20, // 21: icebath.plugins.curator.v1.CuratorService.Lock:input_type -> icebath.plugins.curator.v1.LockRequest
-	21, // 22: icebath.plugins.curator.v1.CuratorService.Adopt:input_type -> icebath.plugins.curator.v1.SkillRequest
-	21, // 23: icebath.plugins.curator.v1.CuratorService.Archive:input_type -> icebath.plugins.curator.v1.SkillRequest
-	21, // 24: icebath.plugins.curator.v1.CuratorService.Restore:input_type -> icebath.plugins.curator.v1.SkillRequest
-	22, // 25: icebath.plugins.curator.v1.CuratorService.Undo:input_type -> icebath.plugins.curator.v1.UndoRequest
-	23, // 26: icebath.plugins.curator.v1.CuratorService.Prune:input_type -> icebath.plugins.curator.v1.PruneRequest
-	23, // 27: icebath.plugins.curator.v1.CuratorService.Purge:input_type -> icebath.plugins.curator.v1.PruneRequest
-	25, // 28: icebath.plugins.curator.v1.CuratorService.Changes:input_type -> icebath.plugins.curator.v1.ChangesRequest
-	28, // 29: icebath.plugins.curator.v1.CuratorService.Revert:input_type -> icebath.plugins.curator.v1.RevertRequest
-	6,  // 30: icebath.plugins.curator.v1.CuratorService.Snapshots:input_type -> icebath.plugins.curator.v1.SnapshotsRequest
-	8,  // 31: icebath.plugins.curator.v1.CuratorService.SnapshotDiff:input_type -> icebath.plugins.curator.v1.SnapshotRequest
-	11, // 32: icebath.plugins.curator.v1.CuratorService.RestoreSnapshot:input_type -> icebath.plugins.curator.v1.RestoreSnapshotRequest
-	8,  // 33: icebath.plugins.curator.v1.CuratorService.RemoveSnapshot:input_type -> icebath.plugins.curator.v1.SnapshotRequest
-	12, // 34: icebath.plugins.curator.v1.CuratorService.TakeSnapshot:input_type -> icebath.plugins.curator.v1.TakeSnapshotRequest
-	13, // 35: icebath.plugins.curator.v1.CuratorService.State:output_type -> icebath.plugins.curator.v1.StateResponse
-	16, // 36: icebath.plugins.curator.v1.CuratorService.Run:output_type -> icebath.plugins.curator.v1.RunEvent
-	29, // 37: icebath.plugins.curator.v1.CuratorService.Stop:output_type -> icebath.plugins.curator.v1.ChangeResponse
-	29, // 38: icebath.plugins.curator.v1.CuratorService.Pause:output_type -> icebath.plugins.curator.v1.ChangeResponse
-	29, // 39: icebath.plugins.curator.v1.CuratorService.Pin:output_type -> icebath.plugins.curator.v1.ChangeResponse
-	29, // 40: icebath.plugins.curator.v1.CuratorService.Lock:output_type -> icebath.plugins.curator.v1.ChangeResponse
-	29, // 41: icebath.plugins.curator.v1.CuratorService.Adopt:output_type -> icebath.plugins.curator.v1.ChangeResponse
-	29, // 42: icebath.plugins.curator.v1.CuratorService.Archive:output_type -> icebath.plugins.curator.v1.ChangeResponse
-	29, // 43: icebath.plugins.curator.v1.CuratorService.Restore:output_type -> icebath.plugins.curator.v1.ChangeResponse
-	29, // 44: icebath.plugins.curator.v1.CuratorService.Undo:output_type -> icebath.plugins.curator.v1.ChangeResponse
-	24, // 45: icebath.plugins.curator.v1.CuratorService.Prune:output_type -> icebath.plugins.curator.v1.PruneResponse
-	24, // 46: icebath.plugins.curator.v1.CuratorService.Purge:output_type -> icebath.plugins.curator.v1.PruneResponse
-	27, // 47: icebath.plugins.curator.v1.CuratorService.Changes:output_type -> icebath.plugins.curator.v1.ChangesResponse
-	29, // 48: icebath.plugins.curator.v1.CuratorService.Revert:output_type -> icebath.plugins.curator.v1.ChangeResponse
-	7,  // 49: icebath.plugins.curator.v1.CuratorService.Snapshots:output_type -> icebath.plugins.curator.v1.SnapshotsResponse
-	10, // 50: icebath.plugins.curator.v1.CuratorService.SnapshotDiff:output_type -> icebath.plugins.curator.v1.SnapshotDiffResponse
-	29, // 51: icebath.plugins.curator.v1.CuratorService.RestoreSnapshot:output_type -> icebath.plugins.curator.v1.ChangeResponse
-	29, // 52: icebath.plugins.curator.v1.CuratorService.RemoveSnapshot:output_type -> icebath.plugins.curator.v1.ChangeResponse
-	29, // 53: icebath.plugins.curator.v1.CuratorService.TakeSnapshot:output_type -> icebath.plugins.curator.v1.ChangeResponse
-	35, // [35:54] is the sub-list for method output_type
-	16, // [16:35] is the sub-list for method input_type
-	16, // [16:16] is the sub-list for extension type_name
-	16, // [16:16] is the sub-list for extension extendee
-	0,  // [0:16] is the sub-list for field type_name
+	14, // 11: icebath.plugins.curator.v1.StateResponse.lock_hold:type_name -> icebath.plugins.curator.v1.LockHold
+	0,  // 12: icebath.plugins.curator.v1.Line.tone:type_name -> icebath.plugins.curator.v1.Tone
+	16, // 13: icebath.plugins.curator.v1.RunEvent.line:type_name -> icebath.plugins.curator.v1.Line
+	4,  // 14: icebath.plugins.curator.v1.RunEvent.done:type_name -> icebath.plugins.curator.v1.Run
+	31, // 15: icebath.plugins.curator.v1.Change.when:type_name -> google.protobuf.Timestamp
+	27, // 16: icebath.plugins.curator.v1.ChangesResponse.changes:type_name -> icebath.plugins.curator.v1.Change
+	1,  // 17: icebath.plugins.curator.v1.CuratorService.State:input_type -> icebath.plugins.curator.v1.StateRequest
+	15, // 18: icebath.plugins.curator.v1.CuratorService.Run:input_type -> icebath.plugins.curator.v1.RunRequest
+	18, // 19: icebath.plugins.curator.v1.CuratorService.Stop:input_type -> icebath.plugins.curator.v1.StopRequest
+	19, // 20: icebath.plugins.curator.v1.CuratorService.Pause:input_type -> icebath.plugins.curator.v1.PauseRequest
+	20, // 21: icebath.plugins.curator.v1.CuratorService.Pin:input_type -> icebath.plugins.curator.v1.PinRequest
+	21, // 22: icebath.plugins.curator.v1.CuratorService.Lock:input_type -> icebath.plugins.curator.v1.LockRequest
+	22, // 23: icebath.plugins.curator.v1.CuratorService.Adopt:input_type -> icebath.plugins.curator.v1.SkillRequest
+	22, // 24: icebath.plugins.curator.v1.CuratorService.Archive:input_type -> icebath.plugins.curator.v1.SkillRequest
+	22, // 25: icebath.plugins.curator.v1.CuratorService.Restore:input_type -> icebath.plugins.curator.v1.SkillRequest
+	23, // 26: icebath.plugins.curator.v1.CuratorService.Undo:input_type -> icebath.plugins.curator.v1.UndoRequest
+	24, // 27: icebath.plugins.curator.v1.CuratorService.Prune:input_type -> icebath.plugins.curator.v1.PruneRequest
+	24, // 28: icebath.plugins.curator.v1.CuratorService.Purge:input_type -> icebath.plugins.curator.v1.PruneRequest
+	26, // 29: icebath.plugins.curator.v1.CuratorService.Changes:input_type -> icebath.plugins.curator.v1.ChangesRequest
+	29, // 30: icebath.plugins.curator.v1.CuratorService.Revert:input_type -> icebath.plugins.curator.v1.RevertRequest
+	6,  // 31: icebath.plugins.curator.v1.CuratorService.Snapshots:input_type -> icebath.plugins.curator.v1.SnapshotsRequest
+	8,  // 32: icebath.plugins.curator.v1.CuratorService.SnapshotDiff:input_type -> icebath.plugins.curator.v1.SnapshotRequest
+	11, // 33: icebath.plugins.curator.v1.CuratorService.RestoreSnapshot:input_type -> icebath.plugins.curator.v1.RestoreSnapshotRequest
+	8,  // 34: icebath.plugins.curator.v1.CuratorService.RemoveSnapshot:input_type -> icebath.plugins.curator.v1.SnapshotRequest
+	12, // 35: icebath.plugins.curator.v1.CuratorService.TakeSnapshot:input_type -> icebath.plugins.curator.v1.TakeSnapshotRequest
+	13, // 36: icebath.plugins.curator.v1.CuratorService.State:output_type -> icebath.plugins.curator.v1.StateResponse
+	17, // 37: icebath.plugins.curator.v1.CuratorService.Run:output_type -> icebath.plugins.curator.v1.RunEvent
+	30, // 38: icebath.plugins.curator.v1.CuratorService.Stop:output_type -> icebath.plugins.curator.v1.ChangeResponse
+	30, // 39: icebath.plugins.curator.v1.CuratorService.Pause:output_type -> icebath.plugins.curator.v1.ChangeResponse
+	30, // 40: icebath.plugins.curator.v1.CuratorService.Pin:output_type -> icebath.plugins.curator.v1.ChangeResponse
+	30, // 41: icebath.plugins.curator.v1.CuratorService.Lock:output_type -> icebath.plugins.curator.v1.ChangeResponse
+	30, // 42: icebath.plugins.curator.v1.CuratorService.Adopt:output_type -> icebath.plugins.curator.v1.ChangeResponse
+	30, // 43: icebath.plugins.curator.v1.CuratorService.Archive:output_type -> icebath.plugins.curator.v1.ChangeResponse
+	30, // 44: icebath.plugins.curator.v1.CuratorService.Restore:output_type -> icebath.plugins.curator.v1.ChangeResponse
+	30, // 45: icebath.plugins.curator.v1.CuratorService.Undo:output_type -> icebath.plugins.curator.v1.ChangeResponse
+	25, // 46: icebath.plugins.curator.v1.CuratorService.Prune:output_type -> icebath.plugins.curator.v1.PruneResponse
+	25, // 47: icebath.plugins.curator.v1.CuratorService.Purge:output_type -> icebath.plugins.curator.v1.PruneResponse
+	28, // 48: icebath.plugins.curator.v1.CuratorService.Changes:output_type -> icebath.plugins.curator.v1.ChangesResponse
+	30, // 49: icebath.plugins.curator.v1.CuratorService.Revert:output_type -> icebath.plugins.curator.v1.ChangeResponse
+	7,  // 50: icebath.plugins.curator.v1.CuratorService.Snapshots:output_type -> icebath.plugins.curator.v1.SnapshotsResponse
+	10, // 51: icebath.plugins.curator.v1.CuratorService.SnapshotDiff:output_type -> icebath.plugins.curator.v1.SnapshotDiffResponse
+	30, // 52: icebath.plugins.curator.v1.CuratorService.RestoreSnapshot:output_type -> icebath.plugins.curator.v1.ChangeResponse
+	30, // 53: icebath.plugins.curator.v1.CuratorService.RemoveSnapshot:output_type -> icebath.plugins.curator.v1.ChangeResponse
+	30, // 54: icebath.plugins.curator.v1.CuratorService.TakeSnapshot:output_type -> icebath.plugins.curator.v1.ChangeResponse
+	36, // [36:55] is the sub-list for method output_type
+	17, // [17:36] is the sub-list for method input_type
+	17, // [17:17] is the sub-list for extension type_name
+	17, // [17:17] is the sub-list for extension extendee
+	0,  // [0:17] is the sub-list for field type_name
 }
 
 func init() { file_icebath_plugins_curator_v1_curator_proto_init() }
@@ -2355,7 +2445,7 @@ func file_icebath_plugins_curator_v1_curator_proto_init() {
 	if File_icebath_plugins_curator_v1_curator_proto != nil {
 		return
 	}
-	file_icebath_plugins_curator_v1_curator_proto_msgTypes[15].OneofWrappers = []any{
+	file_icebath_plugins_curator_v1_curator_proto_msgTypes[16].OneofWrappers = []any{
 		(*RunEvent_Line)(nil),
 		(*RunEvent_Status)(nil),
 		(*RunEvent_Done)(nil),
@@ -2366,7 +2456,7 @@ func file_icebath_plugins_curator_v1_curator_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_icebath_plugins_curator_v1_curator_proto_rawDesc), len(file_icebath_plugins_curator_v1_curator_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   29,
+			NumMessages:   30,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

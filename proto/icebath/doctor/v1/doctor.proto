@@ -12,6 +12,18 @@ service DoctorService {
   rpc Dismiss(DismissRequest) returns (DismissResponse);
 }
 
+// Checks a server asks a window to run in the window's own process, for the checks that concern the window's terminal: its shortcuts,
+// notifications and images. A window attached to another process's server opens Asks when its own process registers such checks;
+// every Checks and Run call the server serves for that window, including /doctor, then asks it and merges its checks into the
+// report, and a repair of one of its findings goes back to it the same way.
+service DoctorWindowService {
+  // Streams the asks the server sends the calling window for as long as the window keeps the stream open. Headers are sent once the
+  // window is registered, so a client may open the stream, wait for them, and then call Run.
+  rpc Asks(AsksRequest) returns (stream Ask);
+  // Returns the plan and results of the checks an Ask asked the calling window to run, with the repairs it made.
+  rpc Answer(AnswerRequest) returns (AnswerResponse);
+}
+
 // Status of a diagnostic finding.
 enum Status {
   STATUS_UNSPECIFIED = 0;
@@ -48,6 +60,11 @@ message Check {
   // ID of the parent report area.
   string area = 3;
   Reach reach = 4;
+  // True for a check of the calling window's own terminal, which that window ran in its own process and whose repairs it makes.
+  bool window = 5;
+  // Position of the check within its area; lower lists and runs first. A server merging a window's checks into its own plan sorts by
+  // it, so each window check lands where it would on the window's own server.
+  int32 order = 6;
 }
 
 // Single diagnostic finding reported by a check.
@@ -159,3 +176,39 @@ message DismissRequest {
 }
 
 message DismissResponse {}
+
+// Opens the stream of asks the server sends the calling window.
+message AsksRequest {}
+
+// Checks the server asks the window to run in its own process for one Checks or Run call.
+message Ask {
+  // Identifier the window echoes in its Answer.
+  string id = 1;
+  // The call the window's checks join: profile, filters, live and offline, and the repair or single finding to repair. The window
+  // runs only its own checks, the ones it marks window, and a filter that names none of them leaves its plan empty.
+  RunRequest run = 2;
+  // True when the server needs only the plan, for Checks, so the window lists its checks without running them.
+  bool plan_only = 3;
+  // True when the call that asked ended before the window answered: it was cancelled or passed its deadline. The server sends it as
+  // a further Ask carrying only the id of the earlier one; the window stops work on that ask, a repair included, and sends no answer.
+  bool ended = 4;
+}
+
+// The window's answer to one ask.
+message AnswerRequest {
+  // Identifier of the ask answered.
+  string id = 1;
+  // Areas and window checks of the window's plan for the ask, in report order.
+  ChecksResponse plan = 2;
+  // Result of each planned check, with any repairs made before it ran again; empty for a plan_only ask.
+  repeated Result results = 3;
+  // Why the window could not run its checks, as a sentence, or empty when it ran them. The server reports it as one failing finding
+  // under a window check named for the window, so the window's checks never go missing without a word.
+  string error = 4;
+}
+
+// Whether the server still wanted the answer.
+message AnswerResponse {
+  // True when the call that asked already ended or stopped waiting, so the answer was dropped.
+  bool gone = 1;
+}

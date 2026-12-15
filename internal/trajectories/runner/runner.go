@@ -27,8 +27,7 @@ func (holding) Service() runner.Service {
 		Limit: trajectories.Stopping, Claims: true}
 }
 
-func (h holding) Start(ctx context.Context, host *runner.Runner) error {
-	h.trajectories.Bind(host)
+func (h holding) Start(ctx context.Context, _ *runner.Runner) error {
 	return h.trajectories.Hold(ctx)
 }
 

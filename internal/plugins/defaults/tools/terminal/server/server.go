@@ -19,6 +19,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/nickheyer/icebath/v2/internal/approvals"
+	"github.com/nickheyer/icebath/v2/internal/approvals/shell"
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/packages"
 	"github.com/nickheyer/icebath/v2/internal/server"
@@ -265,8 +266,26 @@ func (s *service) runThere(ctx context.Context, stream linesv1connect.LineServic
 	}
 	defer lease.Release()
 	line.Folder = lease.Folder("")
-	verdict := s.approvals.Command(ctx, approvals.Context{Session: id, Config: settings, Source: session.GetSource(), Viewer: true},
-		request.GetLine(), line.Folder, lease.Backend.Isolated)
+	// Read carried shell state from earlier commands in this environment so approval rules evaluate the full context.
+	carried, err := terminal.Carried(ctx, lease.Env, "")
+	if err != nil {
+		line.Code, line.Error = 126, "The command did not run because "+err.Error()+". Try again, or start a new session if this keeps happening."
+		return stream.Send(&linesv1.RunEvent{Kind: &linesv1.RunEvent_Done{Done: line}})
+	}
+	verdict := s.approvals.Command(ctx, approvals.Context{Session: id, Config: settings, Source: session.GetSource(), Viewer: true,
+		Carried: shell.ReadCarried(carried)}, request.GetLine(), line.Folder, lease.Backend.Isolated)
+	// Re-read shell state right before execution and re-run floor rules if it changed while waiting for approval.
+	if verdict.Refusal == nil {
+		now, err := terminal.Carried(ctx, lease.Env, "")
+		switch {
+		case err != nil:
+			line.Code, line.Error = 126, "The command did not run because "+err.Error()+". Try again, or start a new session if this keeps happening."
+			return stream.Send(&linesv1.RunEvent{Kind: &linesv1.RunEvent_Done{Done: line}})
+		case now != carried:
+			verdict = s.approvals.Preconfirmed(ctx, approvals.Context{Config: settings, Carried: shell.ReadCarried(now)}, request.GetLine(),
+				line.Folder, lease.Backend.Isolated)
+		}
+	}
 	if verdict.Refusal != nil {
 		line.Code, line.Error = 126, strs.Full(cmp.Or(verdict.Refusal.Summary, verdict.Refusal.Message))
 		return stream.Send(&linesv1.RunEvent{Kind: &linesv1.RunEvent_Done{Done: line}})

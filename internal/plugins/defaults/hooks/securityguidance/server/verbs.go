@@ -13,6 +13,7 @@ import (
 	securityguidanceconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/securityguidance/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/securityguidance/guidance"
 	"github.com/nickheyer/icebath/v2/internal/slash"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -72,6 +73,11 @@ func (v *Verbs) Run(ctx context.Context, from From, line string) (string, error)
 		return "", errors.New("Read-only access: /security-guidance " + verb + " modifies profile settings or reads local files, " +
 			"which requires local owner access.")
 	}
+	// Disabling guidance, turning off a pattern, or weakening the action relaxes protections profile-wide, so guarded senders
+	// are rejected (tools.GuardOf). Re-enabling protections is always permitted.
+	if why := tools.GuardOf(ctx); why != "" && lowers(cfg, verb, rest) {
+		return "", errors.New(why)
+	}
 	usage := func(text string) error { return slash.Wrong(Command, text, "Provide the required arguments.") }
 	switch {
 	case slash.Helping(verb):
@@ -120,6 +126,27 @@ func (v *Verbs) Run(ctx context.Context, from From, line string) (string, error)
 		return strings.TrimSpace(guidance.Text(findings)), nil
 	}
 	return "", fmt.Errorf("Unknown subcommand: %s. Use /security-guidance help to list commands.", strs.Typed(words[0].Text))
+}
+
+// strength ranks the response modes by how much of a dangerous write they stop: a lower rank stops less.
+var strength = map[string]int{guidance.Warn: 0, guidance.First: 1, guidance.Block: 2}
+
+// lowers reports whether verb with the words after it turns guidance off, turns a pattern off, or answers dangerous writes with a mode
+// that stops less than the profile's current one.
+func lowers(cfg *config.Config, verb string, rest []string) bool {
+	switch verb {
+	case "off":
+		return true
+	case "rule":
+		return len(rest) == 2 && rest[1] == "off"
+	case "mode":
+		mode := ""
+		if len(rest) == 1 {
+			mode = strings.ToLower(rest[0])
+		}
+		return modes[mode] != "" && strength[mode] < strength[guidance.Mode(cfg)]
+	}
+	return false
 }
 
 // overridden describes active environment variable overrides, if any.

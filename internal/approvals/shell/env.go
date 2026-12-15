@@ -307,30 +307,43 @@ func (l Lexer) EnvSplit(tokens []string, unresolved bool, capped *[]string) (str
 }
 
 func (l Lexer) envSplit(tokens []string, depth int, unresolved bool, capped *[]string) (string, bool) {
+	out, ok, _ := l.envSplitting(tokens, depth, unresolved, capped)
+	return out, ok
+}
+
+// envSplitting is envSplit that also reports whether the split strings ran past maxEnvSplits.
+func (l Lexer) envSplitting(tokens []string, depth int, unresolved bool, capped *[]string) (string, bool, bool) {
 	for i := 1; i < len(tokens); {
 		token := tokens[i]
 		if token == "--" || !strings.HasPrefix(token, "-") {
-			return "", false
+			return "", false, false
 		}
-		option, value, equals := strings.Cut(token, "=")
 		var attached string
 		var has bool
-		switch {
-		case option == "--split-string":
-			attached, has = value, equals
-		case strings.HasPrefix(token, "--"):
-			// env does not abbreviate --split-string here.
-			if !equals && walkValued["env"][option] {
-				i += 2
-			} else {
-				i++
+		if strings.HasPrefix(token, "--") {
+			// env long options can be abbreviated (--split matches --split-string). Unknown options are treated as flags so a trailing -S remains visible.
+			raw, value, equals := strings.Cut(token[2:], "=")
+			full, kind, known := envOptions.longOption(raw)
+			if !known || full != "split-string" {
+				if known && kind == required && !equals {
+					i += 2
+				} else {
+					i++
+				}
+				continue
 			}
-			continue
-		default:
-			// The first option taking a value in a short option bundle consumes the rest of the word.
-			_, owner, rest := ShortBundle("env", token)
-			if owner != "-S" {
-				if owner != "" && rest == "" {
+			attached, has = value, equals
+		} else {
+			// The first option taking a value in a short option cluster consumes the rest of the word or else the next word.
+			owner, rest := byte(0), ""
+			for k := 1; k < len(token); k++ {
+				if envOptions.takes(token[k]) == required {
+					owner, rest = token[k], token[k+1:]
+					break
+				}
+			}
+			if owner != 'S' {
+				if owner != 0 && rest == "" {
 					i += 2
 				} else {
 					i++
@@ -353,20 +366,32 @@ func (l Lexer) envSplit(tokens []string, depth int, unresolved bool, capped *[]s
 			args, ok = l.SplitEnvUnresolved(payload)
 		}
 		if !ok {
-			return "", false
+			return "", false, false
 		}
 		rebuilt := append(args, tokens[min(i+1, len(tokens)):]...)
-		// env treats a split string starting with a dash as additional env options.
+		// env restarts its option scan over a split string that starts with a dash, so the string is more env options: one holding
+		// another -S is split again, and otherwise the command is env reading those options, which the wrapper table reads in turn.
+		// Splits nested past maxEnvSplits are not followed: the scan is marked incomplete and the rest is recorded in capped.
 		leading := len(rebuilt) > 0 && strings.HasPrefix(rebuilt[0], "-")
-		if leading && depth < maxEnvSplits {
-			if nested, ok := l.envSplit(append([]string{"env"}, rebuilt...), depth+1, unresolved, capped); ok {
-				return nested, true
+		switch {
+		case leading && depth < maxEnvSplits:
+			nested, ok, cut := l.envSplitting(append([]string{"env"}, rebuilt...), depth+1, unresolved, capped)
+			switch {
+			case ok:
+				return nested, true, cut
+			case cut:
+				return Join(rebuilt...), true, true
 			}
-		} else if leading && capped != nil {
-			*capped = append(*capped, Join(rebuilt...))
-			return "", false
+			return Join(append([]string{"env"}, rebuilt...)...), true, false
+		case leading:
+			l.Unread("env -S strings nested deeper than the analyzer allows")
+			if capped != nil {
+				*capped = append(*capped, Join(rebuilt...))
+				return "", false, true
+			}
+			return Join(rebuilt...), true, true
 		}
-		return Join(rebuilt...), true
+		return Join(rebuilt...), true, false
 	}
-	return "", false
+	return "", false, false
 }

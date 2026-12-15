@@ -197,6 +197,11 @@ type Peer struct {
 	Subject string
 	// PID is the peer process the operating system recorded for the connection, or zero when it could not tell.
 	PID int
+	// Agent reports whether the peer is a process spawned by icebath for the agent (commands,
+	// background jobs, tool servers, extensions, hooks, or scheduled scripts).
+	Agent bool
+	// Seated reports whether a non-agent peer has a live controlling terminal opened by the user.
+	Seated bool
 }
 
 func (c *controlState) get() string {
@@ -218,7 +223,6 @@ func controlName(dir string) string {
 func (s *Server) answer(raw []byte, peer Peer) (reply []byte, release bool) {
 	var request ControlRequest
 	response := ControlResponse{Protocol: ControlProtocol}
-	subject := peer.Subject
 	result, err := func() (any, error) {
 		if err := json.Unmarshal(raw, &request); err != nil {
 			return nil, errors.New("The request must be one JSON object.")
@@ -236,9 +240,9 @@ func (s *Server) answer(raw []byte, peer Peer) (reply []byte, release bool) {
 			return Status{Protocol: ControlProtocol, State: s.control.get(), Well: health.Well(), Address: health.At, Since: health.Since,
 				Problems: health.Problems, Answered: time.Now(), PID: os.Getpid(), Attaching: tickets != nil && tickets.Outstanding()}, nil
 		case VerbTicket:
-			return s.ticket(raw, subject)
+			return s.ticket(raw, peer)
 		case VerbYield:
-			return s.yield(peer)
+			return s.yield(peer, request.Params)
 		}
 		response.Code = "unknown_verb"
 		return nil, fmt.Errorf("The verb %q is unknown. Use %s, %s, %s or %s.", request.Verb, VerbIdentify, VerbStatus, VerbTicket,
@@ -289,9 +293,15 @@ func strict(data []byte, v any) error {
 	return nil
 }
 
-// ticket mints a ticket for a verified peer. The request must be exactly the control envelope with an object of known parameters, so a
-// request relayed from another protocol, such as one carrying a browser origin, is refused.
-func (s *Server) ticket(raw []byte, subject string) (any, error) {
+// agentTicket is returned when an agent process requests a ticket beyond read-only interactive access.
+const agentTicket = "Processes started by the agent can only obtain read-only session tickets, not tickets acting on your or " +
+	"another user's behalf. Request it from a terminal you opened yourself."
+
+// ticket mints a single-use ticket for a verified peer. Strict envelope decoding rejects requests
+// relayed from other protocols (such as HTTP with browser origins). Agent peers receive only
+// read-only interactive tickets and cannot impersonate login subjects.
+func (s *Server) ticket(raw []byte, peer Peer) (any, error) {
+	subject := peer.Subject
 	tickets := s.tickets.Load()
 	switch {
 	case subject == "":
@@ -311,6 +321,9 @@ func (s *Server) ticket(raw []byte, subject string) (any, error) {
 	if ask.Instance != tickets.Instance() {
 		return nil, errors.New("The server instance changed. Identify it again before asking for a ticket.")
 	}
+	if peer.Agent && (ask.Subject != "" || ask.Purpose != PurposeInteractive) {
+		return nil, errors.New(agentTicket)
+	}
 	if ask.Subject != "" {
 		if !loginSubject(ask.Subject) {
 			return nil, errors.New("A named ticket subject must be a login subject of the form " + LoginSubjectPrefix +
@@ -318,7 +331,7 @@ func (s *Server) ticket(raw []byte, subject string) (any, error) {
 		}
 		subject = ask.Subject
 	}
-	text, err := tickets.Mint(ask.Profile, subject, ask.Purpose, ask.Scope, ask.RestartWait != nil)
+	text, err := tickets.Mint(ask.Profile, subject, ask.Purpose, ask.Scope, ask.RestartWait != nil, peer)
 	if err != nil {
 		return nil, err
 	}
@@ -334,7 +347,7 @@ func (s *Server) serveControl(conn io.ReadWriter, deadline func(time.Time), peer
 	if err != nil {
 		return false
 	}
-	reply, release := s.answer(line, peer())
+	reply, release := s.answer(line, s.judged(peer()))
 	deadline(time.Now().Add(controlIO))
 	// A hand-over stands once answered, even when the peer left before reading it: the channel is free for the next server either way.
 	conn.Write(reply)
@@ -386,7 +399,7 @@ func query(ctx context.Context, dir, verb string, params, result any, released b
 	}
 	var response ControlResponse
 	if err := json.Unmarshal(reply, &response); err != nil {
-		return fmt.Errorf("The icebath server answered the control channel with something that is not JSON: %w", err)
+		return fmt.Errorf("The icebath server returned a non-JSON response on the control channel: %w", err)
 	}
 	if !response.OK {
 		return &ControlError{Code: response.Code, Message: response.Error}

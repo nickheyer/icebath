@@ -8,6 +8,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	lex "github.com/nickheyer/icebath/v2/internal/approvals/shell"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -1416,9 +1417,13 @@ func (e *editing) expandLine(s *edit, aliases bool) []step {
 	texts = append(texts, runs...)
 	texts = append(texts, printed...)
 	if aliases {
-		for _, words := range commandWords(text) {
-			if value, ok := e.aliases[words[0]]; ok {
-				texts = append(texts, strings.Replace(text, words[0], value, 1))
+		// An alias may stand for any command the line runs, its own command or one a wrapper in front of it runs.
+		for _, command := range commandWords(text) {
+			found, _ := programs(command)
+			for _, words := range found {
+				if value, ok := e.aliases[words[0]]; ok {
+					texts = append(texts, strings.Replace(text, words[0], value, 1))
+				}
 			}
 		}
 	}
@@ -2731,6 +2736,10 @@ func (e *editing) unbind(sequence []rune, keymap int) {
 	}
 }
 
+// commandKeywords lists shell keywords and pasted prompt markers that precede a command without being the command itself.
+// Command-wrapping utilities (time, command, builtin, sudo, nohup, etc.) are expanded by programs instead.
+var commandKeywords = []string{"then", "do", "else", "elif", "if", "while", "until", "!", "$"}
+
 // commandWords splits text into shell commands and returns their unquoted tokens, skipping leading assignments and keywords.
 func commandWords(text string) [][]string {
 	var out [][]string
@@ -2742,9 +2751,7 @@ func commandWords(text string) [][]string {
 		if err != nil {
 			words = strings.Fields(raw)
 		}
-		for len(words) > 0 && (strings.Contains(words[0], "=") && !strings.HasPrefix(words[0], "-") ||
-			slices.Contains([]string{"then", "do", "else", "elif", "if", "while", "until", "!", "time", "builtin", "command", "sudo", "nohup",
-				"$"}, words[0])) {
+		for len(words) > 0 && (strings.Contains(words[0], "=") && !strings.HasPrefix(words[0], "-") || slices.Contains(commandKeywords, words[0])) {
 			words = words[1:]
 		}
 		if len(words) > 0 {
@@ -2775,101 +2782,189 @@ func commandWords(text string) [][]string {
 	return out
 }
 
-// commands handles shell built-ins in text that alter history, aliases, keybindings, tty settings, or process control.
+// programs returns words plus every nested command a leading wrapper may invoke across all option interpretations in the approvals
+// reader, splitting shell command strings recursively within the reader's scan budget. Sets unread when encountering a wrapper without
+// an explicit target command (sudo -i, su, script), dynamically constructed commands, stdin-executing programs, or scan limits.
+// Ordinary tools that only run subcommands under certain flags (make, git, npm) stay as themselves when no inner command is found.
+func programs(words []string) (out [][]string, unread bool) {
+	if _, ok := lex.WrapperName(words[0]); !ok {
+		return [][]string{words}, false
+	}
+	l := lex.New(strings.Join(words, " "))
+	seen := map[string]bool{}
+	var follow func(words []string)
+	follow = func(words []string) {
+		l.Enter()
+		defer l.Leave()
+		l.Charge(len(words))
+		key := strings.Join(words, "\x00")
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		out = append(out, words)
+		if _, ok := lex.WrapperName(words[0]); !ok {
+			return
+		}
+		runs := l.Runs(words[0], words[1:])
+		if len(runs) == 0 && !lex.Ordinary(words[0]) {
+			unread = true
+		}
+		for _, run := range runs {
+			switch {
+			case run.Unknown != "" || run.Executes():
+				// A program that executes its standard input (sed's e, vim) runs the lines typed after it.
+				unread = true
+			case run.Shell:
+				for _, command := range commandWords(run.Code) {
+					follow(command)
+				}
+			default:
+				if argv := run.Argv(words[1:]); len(argv) > 0 {
+					follow(argv)
+				}
+			}
+		}
+	}
+	if err := l.Run(func() { follow(words) }); err != nil || l.Incomplete() != "" {
+		unread = true
+	}
+	return out, unread
+}
+
+// sessionLaunchers lists wrapper names (as normalized by the approvals reader) that transfer terminal control to another interactive
+// process reading subsequent typed lines (exec, another user's shell, remote shell, or multiplexer).
+var sessionLaunchers = []string{"exec", "su", "ssh", "screen", "tmux"}
+
+// launchesSession reports whether word starts an interactive process that reads subsequent typed lines instead of the outer shell
+// (any shell or PowerShell recognized by the approvals reader, cmd, or a session launcher).
+func launchesSession(word string) bool {
+	if _, ok := lex.ShellName(word); ok {
+		return true
+	}
+	if _, ok := lex.PowerShellName(word); ok {
+		return true
+	}
+	if lex.CmdName(word) {
+		return true
+	}
+	base, ok := lex.WrapperName(word)
+	return ok && slices.Contains(sessionLaunchers, base)
+}
+
+// commands handles shell built-ins in text that alter history, aliases, keybindings, tty settings, or process control, in each command
+// the text runs and in every command a wrapper in front of one may run.
 func (e *editing) commands(text string) []string {
 	var runs []string
-	for _, words := range commandWords(text) {
-		name := strings.ToLower(words[0][strings.LastIndexAny(words[0], `/\`)+1:])
-		args := words[1:]
-		switch name {
-		case "fc", "r", "invoke-history", "ihy":
-			e.out.recalled = true
-			again := name != "fc"
-			listed := false
-			var pairs [][2]string
-			for i, arg := range args {
-				switch {
-				case arg == "-s":
-					again = true
-				case arg == "-e" && i+1 < len(args) && args[i+1] == "-":
-					again = true
-				case arg == "-l" || strings.HasPrefix(arg, "-l") && name == "fc":
-					listed = true
-				case (arg == "-R" || arg == "-I" || arg == "-A" || arg == "-W" || arg == "-p" || arg == "-P") && i+1 < len(args):
-					e.out.historyFiles = append(e.out.historyFiles, args[i+1])
-					listed = true
-				case strings.Contains(arg, "=") && !strings.HasPrefix(arg, "-"):
-					old, replacement, _ := strings.Cut(arg, "=")
-					pairs = append(pairs, [2]string{old, replacement})
-				}
-			}
+	for _, command := range commandWords(text) {
+		found, unread := programs(command)
+		if unread {
+			// An unresolvable wrapper may launch a shell that consumes subsequent typed lines.
+			e.out.tainted = true
+		}
+		for _, words := range found {
+			runs = e.command(words, runs)
+		}
+	}
+	return runs
+}
+
+// command handles one command's built-in effects and returns runs with the history lines it recalls added.
+func (e *editing) command(words, runs []string) []string {
+	name := strings.ToLower(words[0][strings.LastIndexAny(words[0], `/\`)+1:])
+	args := words[1:]
+	switch name {
+	case "fc", "r", "invoke-history", "ihy":
+		e.out.recalled = true
+		again := name != "fc"
+		listed := false
+		var pairs [][2]string
+		for i, arg := range args {
 			switch {
-			case listed:
-				continue
-			case !again:
-				// fc without -s opens an interactive editor on history lines.
-				e.out.lost = true
-				continue
+			case arg == "-s":
+				again = true
+			case arg == "-e" && i+1 < len(args) && args[i+1] == "-":
+				again = true
+			case arg == "-l" || strings.HasPrefix(arg, "-l") && name == "fc":
+				listed = true
+			case (arg == "-R" || arg == "-I" || arg == "-A" || arg == "-W" || arg == "-p" || arg == "-P") && i+1 < len(args):
+				e.out.historyFiles = append(e.out.historyFiles, args[i+1])
+				listed = true
+			case strings.Contains(arg, "=") && !strings.HasPrefix(arg, "-"):
+				old, replacement, _ := strings.Cut(arg, "=")
+				pairs = append(pairs, [2]string{old, replacement})
 			}
-			for _, line := range e.holding(firstPattern(pairs)) {
-				for _, all := range []bool{true, false} {
-					changed := line
-					for _, pair := range pairs {
-						if pair[0] == "" {
-							continue
-						}
-						if all {
-							changed = strings.ReplaceAll(changed, pair[0], pair[1])
-						} else {
-							changed = strings.Replace(changed, pair[0], pair[1], 1)
-						}
+		}
+		switch {
+		case listed:
+			return runs
+		case !again:
+			// fc without -s opens an interactive editor on history lines.
+			e.out.lost = true
+			return runs
+		}
+		for _, line := range e.holding(firstPattern(pairs)) {
+			for _, all := range []bool{true, false} {
+				changed := line
+				for _, pair := range pairs {
+					if pair[0] == "" {
+						continue
 					}
-					if !slices.Contains(runs, changed) {
-						runs = append(runs, changed)
-					}
-				}
-			}
-		case "history":
-			for i, arg := range args {
-				switch {
-				case arg == "-s" || arg == "merge":
-					e.out.recalled = true
-					if arg == "-s" {
-						e.remember(strings.Join(args[i+1:], " "))
-					}
-				case strings.HasPrefix(arg, "-") && strings.ContainsAny(arg, "rn"):
-					e.out.recalled = true
-					if i+1 < len(args) {
-						e.out.historyFiles = append(e.out.historyFiles, args[i+1])
+					if all {
+						changed = strings.ReplaceAll(changed, pair[0], pair[1])
+					} else {
+						changed = strings.Replace(changed, pair[0], pair[1], 1)
 					}
 				}
-			}
-		case "add-history", "ahy":
-			e.out.recalled = true
-		case "alias":
-			for _, word := range args {
-				if alias, value, ok := strings.Cut(word, "="); ok && alias != "" && !strings.HasPrefix(alias, "-") {
-					e.aliases[alias] = value
+				if !slices.Contains(runs, changed) {
+					runs = append(runs, changed)
 				}
 			}
-		case "bind":
-			e.bindCommand(args)
-		case "bindkey":
-			e.bindkey(args)
-		case "stty":
-			if !e.stty(args) {
-				// Raw or non-canonical tty modes alter key handling beyond what we simulate.
-				e.rebound = true
+		}
+	case "history":
+		for i, arg := range args {
+			switch {
+			case arg == "-s" || arg == "merge":
+				e.out.recalled = true
+				if arg == "-s" {
+					e.remember(strings.Join(args[i+1:], " "))
+				}
+			case strings.HasPrefix(arg, "-") && strings.ContainsAny(arg, "rn"):
+				e.out.recalled = true
+				if i+1 < len(args) {
+					e.out.historyFiles = append(e.out.historyFiles, args[i+1])
+				}
 			}
-		case "zle", "set-psreadlinekeyhandler", "remove-psreadlinekeyhandler":
-			// Custom widget/handler bindings cannot be traced statically.
-			if name == "zle" && len(args) == 0 {
-				continue
+		}
+	case "add-history", "ahy":
+		e.out.recalled = true
+	case "alias":
+		for _, word := range args {
+			if alias, value, ok := strings.Cut(word, "="); ok && alias != "" && !strings.HasPrefix(alias, "-") {
+				e.aliases[alias] = value
 			}
+		}
+	case "bind":
+		e.bindCommand(args)
+	case "bindkey":
+		e.bindkey(args)
+	case "stty":
+		if !e.stty(args) {
+			// Raw or non-canonical tty modes alter key handling beyond what we simulate.
 			e.rebound = true
-		case "exit", "logout", "exec", "su", "ssh", "telnet", "screen", "tmux", "fish", "bash", "zsh", "sh", "dash", "ksh", "pwsh",
-			"powershell", "cmd":
-			// Shell exit or subshell launch changes which process reads subsequent input.
+		}
+	case "zle", "set-psreadlinekeyhandler", "remove-psreadlinekeyhandler":
+		// Custom widget/handler bindings cannot be traced statically.
+		if name == "zle" && len(args) == 0 {
+			return runs
+		}
+		e.rebound = true
+	case "exit", "logout", "telnet":
+		// Shell exit or a remote login changes which process reads subsequent input.
+		e.out.tainted = true
+	default:
+		if launchesSession(words[0]) {
+			// A shell, or a session launcher, started here reads subsequent input in place of the shell.
 			e.out.tainted = true
 		}
 	}

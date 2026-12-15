@@ -2,7 +2,9 @@
 package app
 
 import (
+	"cmp"
 	"slices"
+	"strconv"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -13,6 +15,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	configapp "github.com/nickheyer/icebath/v2/internal/config/app"
 	"github.com/nickheyer/icebath/v2/internal/profile"
+	profileconfig "github.com/nickheyer/icebath/v2/internal/profile/config"
 	approvalsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/approvals/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/approvals/v1/approvalsv1connect"
 	configv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1"
@@ -71,7 +74,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 				return p.open(strings.ToLower(strings.TrimSpace(target)))
 			},
 			Pages: func(kit *tui.Kit, name string) []tui.Page {
-				head := kit.Remembered(Screen+":"+name, func() []tui.Page {
+				head := kit.Remembered(rememberKey(kit, Screen, name), func() []tui.Page {
 					listed, err := service.List(kit.Env.Ctx, &approvalsv1.ListRequest{Profile: name})
 					if err != nil {
 						return nil
@@ -94,10 +97,23 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 			ID:    Screen + ".command",
 			Short: "Configure approval for risky commands",
 			Slash: []string{"approvals"},
-			Usage: "[manual|smart|off] [--session]",
+			Usage: "[manual|smart|off|default] [--session]",
 			Open:  func(kit *tui.Kit, argument string) tea.Cmd { return command(kit, service, argument) },
 		},
 	}
+}
+
+// rememberKey builds a profile-scoped Remembered cache key, resolving the active profile when name is empty.
+func rememberKey(kit *tui.Kit, prefix, name string) string {
+	if name == "" && kit != nil && kit.Env != nil && kit.Env.Settings != nil {
+		raw := kit.Env.Settings()[profileconfig.Active]
+		if unquoted, err := strconv.Unquote(raw); err == nil {
+			name = unquoted
+		} else {
+			name = raw
+		}
+	}
+	return prefix + ":" + name
 }
 
 // session returns the focused session, or "" when the focused window has no session.
@@ -121,12 +137,13 @@ func command(kit *tui.Kit, service approvalsv1connect.ApprovalsServiceClient, ar
 		case "default", "inherit", "reset":
 			clearMode = true
 		default:
-			return kit.WM.Toast(word+" is not a valid approval mode. Use manual, smart, or off, and --session to update only this session.", wm.Warn,
-				wm.DefaultToastTTL)
+			return kit.WM.Toast(word+" is not a valid approval mode. Use manual, smart, off, or default, and --session to update only "+
+				"this session.", wm.Warn, wm.DefaultToastTTL)
 		}
 	}
-	if clearMode && (!chat || mode != "") {
-		return kit.WM.Toast("Use manual, smart, or off, and --session to update only this session.", wm.Warn, wm.DefaultToastTTL)
+	if clearMode && mode != "" {
+		return kit.WM.Toast("Use manual, smart, off, or default, and --session to update only this session.", wm.Warn,
+			wm.DefaultToastTTL)
 	}
 	say := func(note string, err error) tea.Cmd {
 		if err != nil {
@@ -135,11 +152,16 @@ func command(kit *tui.Kit, service approvalsv1connect.ApprovalsServiceClient, ar
 		return kit.WM.Toast(note, wm.Success, wm.DefaultToastTTL)
 	}
 	switch {
-	case !chat && mode == "":
+	case !chat && mode == "" && !clearMode:
 		return kit.Open(Screen, profile.Join(name, ""))
 	case !chat:
+		// Without --session the word default takes the profile back to the default mode.
+		asked := mode
+		if clearMode {
+			asked = "default"
+		}
 		return tui.Async(func() func() tea.Cmd {
-			response, err := service.Mode(kit.Env.Ctx, &approvalsv1.ModeRequest{Profile: name, Mode: mode})
+			response, err := service.Mode(kit.Env.Ctx, &approvalsv1.ModeRequest{Profile: name, Mode: asked})
 			return func() tea.Cmd { return say(response.GetNote(), err) }
 		})
 	}
@@ -316,7 +338,7 @@ func (p *page) cells(r row) []string {
 		if mode == "" {
 			return []string{"This session", "", render.Dim("Same as profile", t)}
 		}
-		return []string{"This session", "", sessionModeTitle(mode)}
+		return []string{"This session", "", p.sessionModeTitle(mode)}
 	case r.entry != nil:
 		return []string{r.entry.GetTitle(), "", render.Dim(r.entry.GetThrough(), t)}
 	case r.act == actCommand:
@@ -345,15 +367,18 @@ func (p *page) detail(r row) []string {
 			overrides = append(overrides, render.Warm(p.listed.GetWinning(), t))
 		}
 		if mode := p.sessionMode(); mode != "" && !p.listed.GetLaunched() {
-			overrides = append(overrides, render.Warm("This session overrides Mode to "+sessionModeTitle(mode)+".", t))
+			overrides = append(overrides, render.Warm("This session overrides Mode to "+p.sessionModeTitle(mode)+".", t))
 		}
 		return render.Blocks(p.options.Detail(r.setting), overrides)
 	case r.setting != nil:
 		return p.options.Detail(r.setting)
 	case r.skip:
 		var locked []string
-		if p.listed.GetLaunched() {
+		switch pin := p.listed.GetPinnedMode(); {
+		case p.listed.GetLaunched():
 			locked = []string{render.Warm("Locked by ICEBATH_YOLO_MODE.", t)}
+		case pin != "" && pin != approvalsconfig.Off:
+			locked = []string{render.Warm("Mode is pinned to "+p.sessionModeTitle(pin)+", so this session cannot ask less.", t)}
 		}
 		about := "Approval policy for commands in this session."
 		switch p.sessionMode() {
@@ -382,7 +407,7 @@ func (p *page) detail(r row) []string {
 // facts returns the labeled values for the selected row: a setting's facts, or the session switch's slash command.
 func (p *page) facts(r row) []render.Fact {
 	if r.skip {
-		return []render.Fact{{Label: "Command", Value: "/approvals [manual|smart|off] --session · /yolo"}}
+		return []render.Fact{{Label: "Command", Value: "/approvals [manual|smart|off|default] --session · /yolo"}}
 	}
 	return p.options.Facts(r.setting)
 }
@@ -553,17 +578,67 @@ func (p *page) sessionMode() string {
 	return ""
 }
 
-// sessionModeTitle returns the human-readable display label for a per-session approval mode.
-func sessionModeTitle(mode string) string {
-	switch mode {
-	case approvalsconfig.Manual:
-		return "Always"
-	case approvalsconfig.Smart:
-		return "Smart"
-	case approvalsconfig.Off:
-		return "Never"
+// modeOptionsOf converts a Mode setting's options into config.Options, falling back to approvalsconfig.Modes.
+func modeOptionsOf(setting *configv1.Setting) []config.Option {
+	if setting != nil && len(setting.GetOptions()) > 0 {
+		options := make([]config.Option, 0, len(setting.GetOptions()))
+		for _, option := range setting.GetOptions() {
+			options = append(options, config.Option{
+				Value: option.GetValue(),
+				Title: option.GetTitle(),
+				About: option.GetDescription(),
+			})
+		}
+		return options
+	}
+	return approvalsconfig.Modes()
+}
+
+// modeOptions returns the Mode setting's options from p.options when loaded, falling back to approvalsconfig.Modes.
+func (p *page) modeOptions() []config.Option {
+	if p.options != nil {
+		return modeOptionsOf(p.options.Setting(approvalsconfig.Mode))
+	}
+	return approvalsconfig.Modes()
+}
+
+// sessionModeTitle returns the display label for a per-session approval mode from the Mode setting's options.
+func (p *page) sessionModeTitle(mode string) string {
+	for _, option := range p.modeOptions() {
+		if option.Value == mode && option.Title != "" {
+			return option.Title
+		}
 	}
 	return strs.Capital(mode)
+}
+
+// sessionModeChoicesOf builds the per-session mode picker options from options, pruning any mode looser than pinned.
+func sessionModeChoicesOf(options []config.Option, pinned string) []tui.Choice {
+	choices := []tui.Choice{
+		{ID: "", Title: "Same as profile", Detail: "Follow the profile Mode setting"},
+	}
+	for _, option := range options {
+		detail := option.About
+		switch option.Value {
+		case approvalsconfig.Manual:
+			detail = "Ask before every risky command in this session"
+		case approvalsconfig.Smart:
+			detail = "A helper model approves clearly safe commands in this session"
+		case approvalsconfig.Off:
+			detail = "Skip approval requests in this session"
+		}
+		choices = append(choices, tui.Choice{ID: option.Value, Title: cmp.Or(option.Title, strs.Capital(option.Value)), Detail: detail})
+	}
+	// Modes are ordered from strictest to loosest, so choices after a pinned mode ask less than it and cannot be selected.
+	if at := slices.IndexFunc(choices, func(choice tui.Choice) bool { return choice.ID == pinned }); at > 0 {
+		choices = choices[:at+1]
+	}
+	return choices
+}
+
+// sessionModeChoices builds the per-session mode picker options, pruning any mode looser than PinnedMode.
+func (p *page) sessionModeChoices() []tui.Choice {
+	return sessionModeChoicesOf(p.modeOptions(), p.listed.GetPinnedMode())
 }
 
 // pickSessionMode opens a picker for the focused session's approval policy override.
@@ -571,13 +646,7 @@ func (p *page) pickSessionMode() tea.Cmd {
 	if p.listed.GetLaunched() {
 		return p.hub.Fail(p.listed.GetWinning())
 	}
-	choices := []tui.Choice{
-		{ID: "", Title: "Same as profile", Detail: "Follow the profile Mode setting"},
-		{ID: approvalsconfig.Manual, Title: "Always", Detail: "Ask before every risky command in this session"},
-		{ID: approvalsconfig.Smart, Title: "Smart", Detail: "A helper model approves clearly safe commands in this session"},
-		{ID: approvalsconfig.Off, Title: "Never", Detail: "Skip approval requests in this session"},
-	}
-	return p.kit.Pick(p.hub, "This session", "Save", choices, p.sessionMode(), func(choice tui.Choice) tea.Cmd {
+	return p.kit.Pick(p.hub, "This session", "Save", p.sessionModeChoices(), p.sessionMode(), func(choice tui.Choice) tea.Cmd {
 		return p.setSessionMode(choice.ID, choice.ID == approvalsconfig.Off)
 	})
 }

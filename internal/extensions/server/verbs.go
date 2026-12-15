@@ -89,6 +89,11 @@ func (v *Verbs) Run(ctx context.Context, cfg *config.Config, folder, line string
 	parse := func(takes slash.Options) (slash.Given, error) {
 		return slash.Parse("extensions", verb, Usage, takes, line, words)
 	}
+	if what := changing(verb, words); what != "" {
+		if err := held(ctx, what); err != nil {
+			return "", err
+		}
+	}
 	switch {
 	case verb == "" || verb == "list":
 		return v.list(cfg), nil

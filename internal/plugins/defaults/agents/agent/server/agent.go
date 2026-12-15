@@ -686,8 +686,11 @@ type writing struct {
 	request string
 	// Where a slash command's answer goes instead of the session's notices (nil posts it as a notice, dispatched.go).
 	outcome *commandOutcome
-	// True for the target a quick command expands to, which the chat app never checked against the sender's command permissions.
+	// True for the target a quick command expands to, and for a command a chat sender scheduled, which the chat app never checked
+	// against the sender's command permissions.
 	derived bool
+	// Chat app platform used to evaluate scheduled commands even when a local window holds the session (empty for other sources).
+	app string
 	// Author attribution and original chat text metadata (zero if unset).
 	byline
 }
@@ -738,6 +741,10 @@ func (a *Agent) wrote(ctx context.Context, id string, message writing) error {
 	}
 	// The request language takes precedence over the session language.
 	ctx = a.speaking(ctx, r)
+	// Unverified callers carry a guard reason so commands they send cannot relax protections.
+	if message.stand.guarded == "" {
+		message.stand.guarded = server.Held(ctx)
+	}
 	text := strings.TrimSpace(message.text)
 	if text == "" {
 		return connect.NewError(connect.CodeInvalidArgument, "Your message is empty. Type something to send.")
@@ -750,6 +757,16 @@ func (a *Agent) wrote(ctx context.Context, id string, message writing) error {
 	// Run commands using session settings merged with caller per-turn wants, excluding unrelated turn wants.
 	settings := a.settingsWith(r, wantsOf(ctx))
 	if command, argument, ok := a.slash.Command(settings, text); ok {
+		// Nested commands (such as a /retry replay) inherit the outer command's restrictions and chat platform
+		// so they cannot access anything the outer sender was not permitted to run.
+		outer, _ := ctx.Value(sentByKey{}).(sentBy)
+		if outer.derived || outer.commands != nil {
+			message.derived = true
+			if message.commands == nil {
+				message.commands = outer.commands
+			}
+		}
+		message.app = cmp.Or(message.app, outer.app)
 		// Invoke pre_command hooks before executing the command.
 		done, verdict := a.precommand(ctx, id, command.Name, strings.ToLower(strings.TrimPrefix(word, "/")), argument)
 		if done != nil {
@@ -802,18 +819,20 @@ func (a *Agent) wrote(ctx context.Context, id string, message writing) error {
 		ctx = packages.WithConsent(ctx, tools.ConsentOf(consent))
 		// A command run from inside another one, such as the target of a quick command, keeps the standing of the chat sender who
 		// started the outer one, and the window the outer one came from.
-		outer, _ := ctx.Value(sentByKey{}).(sentBy)
 		stand := message.stand
 		if !stand.chat && outer.stand.chat {
 			stand = outer.stand
 		}
 		ctx = context.WithValue(ctx, sentByKey{}, sentBy{asker: message.asker, author: message.author, platform: message.platform,
-			window: !message.picks && message.surface != "" || message.derived && outer.window, stand: stand})
+			window: !message.picks && message.surface != "" || message.derived && outer.window, stand: stand,
+			commands: message.commands, derived: message.derived, app: message.app})
 		// A chat sender rides with the command, so a loop or heartbeat it sets records who set it and stops when they lose access.
 		ctx = tools.WithAuthor(ctx, message.author)
+		// Propagates the sender's guard reason so any protection-relaxing command in any plugin applies the same restriction (heldBack, tools.GuardOf).
+		ctx = tools.WithGuard(ctx, stand.guarded)
 		note, err := a.commanded(ctx, r, command, &slash.Call{SessionID: id, Argument: argument, Cwd: session.GetDirectory(),
-			Platform: platformOf(session), Config: settings, Commands: message.commands, Answered: message.answered, Picks: message.picks},
-			indirect)
+			Platform: cmp.Or(message.app, platformOf(session)), Config: settings, Commands: message.commands, Answered: message.answered,
+			Picks: message.picks}, indirect)
 		if err != nil {
 			note = refused(ctx, err)
 		}
@@ -1050,18 +1069,27 @@ func (a *Agent) Watch(ctx context.Context, id, client string, deliver func(*agen
 // A cursor the run still covers continues the stream after it; any other cursor gets the full session again.
 func (a *Agent) watchSession(ctx context.Context, session *sessionsv1.Session, client string, scoped bool, from replayCursor,
 	deliver func(*agentv1.WatchResponse) error) error {
-	// Follow compaction chains to the tip session.
+	// Set when the store failed to say where a compaction continued the session: the stream opens on the session asked for and the
+	// view asks the store again.
+	unfollowed := false
 	if session.GetEndReason() == sessions.EndCompression {
-		if store, err := a.store(); err == nil {
-			if tip, err := store.Tip(ctx, session.GetId()); err == nil && tip != "" && tip != session.GetId() {
-				if read, err := store.Get(ctx, tip); err == nil {
-					server.RetargetView(ctx, read.GetProfile(), tip)
-					if err := deliver(&agentv1.WatchResponse{Event: &agentv1.WatchResponse_Continued{Continued: tip}}); err != nil {
-						return err
-					}
-					session = read
-				}
+		store, err := a.store()
+		if err != nil {
+			return err
+		}
+		// A continuation the connection may not follow leaves the stream on the session it asked for.
+		next, _, err := sessionTipInProfile(ctx, store, session)
+		if unfollowed = err != nil; unfollowed {
+			if ctx.Err() != nil {
+				return ctx.Err()
 			}
+			log.Warn().Str("session", session.GetId()).Err(err).Msg("Could not resolve compacted session continuation, watching stored session and retrying")
+		} else if tip := next.GetId(); tip != session.GetId() {
+			server.RetargetView(ctx, next.GetProfile(), tip)
+			if err := deliver(&agentv1.WatchResponse{Event: &agentv1.WatchResponse_Continued{Continued: tip}}); err != nil {
+				return err
+			}
+			session = next
 		}
 	}
 	r, made := a.here(session.GetId()), false
@@ -1078,7 +1106,7 @@ func (a *Agent) watchSession(ctx context.Context, session *sessionsv1.Session, c
 			return err
 		}
 	}
-	return a.view(ctx, session, client, scoped, deliver)
+	return a.view(ctx, session, client, scoped, unfollowed, deliver)
 }
 
 // shown activates an unowned, non-ended terminal session for a watching client and restores its holder.
@@ -1099,9 +1127,10 @@ func (a *Agent) shown(session *sessionsv1.Session, client string) (*run, bool) {
 		return nil, false
 	}
 	if made && client != "" {
+		// The previous window keeps ownership while connected or able to reconnect (claimed). Otherwise, a watching window takes over.
 		r.mu.Lock()
-		if r.holder == "" && r.life.gone == "" && leftBehind(r.surface) && !r.delegated {
-			r.holder = client
+		if r.holder == "" && !a.claimed(r.life.gone, client) && leftBehind(r.surface) && !r.delegated {
+			r.holder, r.life.gone = client, ""
 		}
 		r.mu.Unlock()
 	}
@@ -1389,17 +1418,18 @@ func (a *Agent) run(id string) (*run, error) {
 	if err != nil {
 		return nil, err
 	}
-	if session.GetEndReason() == sessions.EndCompression {
-		if tip, err := store.Tip(a.ctx, session.GetId()); err == nil && tip != "" && tip != session.GetId() {
-			if r := a.here(tip); r != nil {
-				return r, nil
-			}
-			if latest, err := store.Get(a.ctx, tip); err == nil {
-				session = latest
-			}
-		}
+	next, crossed, err := sessionTipInProfile(a.ctx, store, session)
+	if err != nil {
+		return nil, a.tipUnread(a.ctx, id, err)
 	}
-	return a.runOf(store, session)
+	// A run is what a session is written through, and a session that continued in another profile is written there.
+	if crossed {
+		return nil, continuedElsewhere()
+	}
+	if r := a.here(next.GetId()); r != nil {
+		return r, nil
+	}
+	return a.runOf(store, next)
 }
 
 // profileName returns the session's profile name.
@@ -1835,6 +1865,12 @@ func (a *Agent) work(r *run) {
 			a.unsteered(r)
 		}
 		r.mu.Unlock()
+		// A wait armed for an account's reset belongs to the reply that failed before it. A reply that went through since has taken that
+		// failure's place, so the wait goes before its timer takes this reply back and sends its message again. The waits file is written
+		// outside r.mu, and only when a wait is armed.
+		if !failed && !stopped && a.waits.armed(r.sessionID()) {
+			a.cancelWait(r.profileName(), r.sessionID())
+		}
 		// Report account exhaustion and hold queued messages unless the turn used a per-run routed model.
 		if failed && (text.wants == nil || !text.wants.routed) && accountLimitFailure(err) {
 			a.exhaustedAccount(r, err, before)
@@ -2036,7 +2072,8 @@ func (a *Agent) state(r *run) *agentv1.WatchResponse {
 		ProviderTitle:    title,
 		Model:            model,
 		ReasoningEffort:  effort,
-		Yolo:             a.approvals.Skips(r.sessionID()),
+		Yolo:             a.approvals.Skipping(settings, r.sessionID()),
+		ApprovalMode:     a.approvals.Own(settings, r.sessionID()),
 		ContextUsed:      int64(used),
 		ContextMax:       int64(window),
 		ContextMarker:    marker,
@@ -2534,7 +2571,8 @@ func busyEvent(busy bool) *agentv1.WatchResponse {
 }
 
 // deliver queues an external notice (such as a completed background task) for a separate turn and notifies watchers with its title.
-func (a *Agent) deliver(r *run, notice tools.Notice) error {
+// The turn runs as by (the chat sender who started the work, or the local user when zero) so background work never escalates permissions.
+func (a *Agent) deliver(r *run, notice tools.Notice, by tools.Author) error {
 	if !a.holds(r) {
 		if noted, err := a.noteClosed(r, notice); noted || err != nil {
 			return err
@@ -2553,7 +2591,7 @@ func (a *Agent) deliver(r *run, notice tools.Notice) error {
 	}
 	r.pushNotice(queued{text: notice.Text, notice: true, started: approvals.StartedProcess, title: notice.Title, kind: notice.Kind,
 		key: notice.Key, diagnostic: notice.Diagnostic, resumes: notice.Resumes, wakes: notice.Wakes, beat: notice.Beat,
-		dataUse: notice.DataUse})
+		dataUse: notice.DataUse, byline: byline{author: by}})
 	return a.kick(r)
 }
 
@@ -2615,7 +2653,7 @@ func (a *Agent) deliverOwed(r *run, c claimed) error {
 		a.notifyLive(r, c.title)
 	}
 	result := queued{text: c.message, notice: true, owed: c.id, title: c.title, late: c.late, started: approvals.StartedDelegation,
-		kind: noticeDelegation, resumes: c.resumes, wakes: c.wakes, dataUse: c.dataUse}
+		kind: noticeDelegation, resumes: c.resumes, wakes: c.wakes, dataUse: c.dataUse, byline: byline{author: c.by}}
 	// Results that arrive together for the session start one turn (delegation.go).
 	if c.late || !r.batched(result) {
 		r.pushNotice(result)

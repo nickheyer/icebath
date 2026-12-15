@@ -2442,7 +2442,8 @@ message TerminalBackend {
   bool remote = 5;
   bool container = 6;
   bool isolated = 7;
-  // Profile config path inside the environment (e.g., "~/.icebath"), or empty if sharing host paths.
+  // Profile config path inside the environment (e.g., "~/.icebath"), or empty if sharing host paths. With per_profile set, the folder
+  // holding the profile folder of each profile and computer that uses the environment's machine.
   string home = 8;
   // Default starting directory when cwd is unset, "~", or an absolute path.
   string cwd = 9;
@@ -2481,6 +2482,10 @@ message TerminalBackend {
   // True if background processes outlive TerminalCleanup and stay reachable through the same environment, so their results are still
   // collected after teardown.
   bool processes_outlive = 30;
+  // True if the machine behind home outlives its environments and serves several profiles or computers (a shared remote host), so each
+  // profile of each computer keeps its files in a folder of its own inside home instead of in home itself: home/<profile>-<12 hex digits
+  // naming the computer and the profile folder>. Profile files sync to and from that folder, and every file under home stays withheld.
+  bool per_profile = 31;
 }
 
 // Provisions or attaches to a terminal execution environment.

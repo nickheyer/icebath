@@ -44,13 +44,23 @@ type Shared struct {
 	Full bool
 }
 
-// Share uploads the previously collected bundle identified by token and tracks deletable pastes.
+// Share uploads the previously collected bundle identified by token and tracks deletable pastes. A token is uploaded once: a Share
+// of it while another runs returns ErrSharing, one after it was shared returns ErrExpired, and one that every paste service
+// rejected leaves the report to be shared again.
 func (d *Debug) Share(ctx context.Context, cfg *config.Config, token string) (Shared, error) {
 	d.Sweep(ctx)
-	bundle, ok := d.peek(token)
-	if !ok {
-		return Shared{}, errors.New("That report expired. Reports are kept for 15 minutes. Generate a new one, then share it.")
+	// The bundle is claimed for this upload, so a second Share of the token meanwhile uploads nothing, and given back when the
+	// upload fails, so the share can be tried again.
+	bundle, err := d.claim(token)
+	if err != nil {
+		return Shared{}, err
 	}
+	uploaded := false
+	defer func() {
+		if !uploaded {
+			d.release(token)
+		}
+	}()
 	services := d.Ordered()
 	if len(services) == 0 {
 		return Shared{}, errors.New("No paste service is configured, so nothing was uploaded.")
@@ -76,6 +86,7 @@ func (d *Debug) Share(ctx context.Context, cfg *config.Config, token string) (Sh
 		}
 		out.Links = append(out.Links, link)
 	}
+	uploaded = true
 	d.drop(token)
 	var kept []pending
 	for _, link := range out.Links {

@@ -379,3 +379,21 @@ func TestAggregateCarriesWhatIsStored(t *testing.T) {
 		t.Fatalf("report: StoredMessages=%d Stored=%+v Results=%+v", r.StoredMessages, r.Stored, r.Results)
 	}
 }
+
+func TestLedgerSpendCountsOnlyWithinTheWindow(t *testing.T) {
+	inWindow := ran("ledger-recent", "curator", "", 2*day, time.Second, 0, 0)
+	inWindow.Usage = Usage{}
+	beforeWindow := ran("ledger-old", "curator", "", 10*day, time.Second, 0, 0)
+	beforeWindow.Usage = Usage{}
+	rows := []Row{
+		{Session: "ledger-recent", Model: "model-a", Provider: "provider-a", Task: "curator",
+			Usage: Usage{Calls: 2, Input: 1200, Output: 300, Cost: 0.05}},
+		{Session: "ledger-old", Model: "model-a", Provider: "provider-a", Task: "curator",
+			Usage: Usage{Calls: 5, Input: 9000, Output: 1000, Cost: 0.50}},
+	}
+	r := Aggregate(stretch(7, "", []Session{inWindow, beforeWindow}, rows, nil))
+	if r.Sessions != 1 || r.Usage.Calls != 2 || r.Usage.Input != 1200 || r.Usage.Output != 300 || !near(r.Usage.Cost, 0.05) {
+		t.Fatalf("windowed ledger report = sessions=%d usage=%+v, want 1 session with 1200 in, 300 out, 0.05 cost",
+			r.Sessions, r.Usage)
+	}
+}

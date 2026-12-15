@@ -17,7 +17,7 @@ import (
 // ImageExtensions lists lowercase file extensions recognized as images.
 var ImageExtensions = map[string]bool{
 	".png": true, ".jpg": true, ".jpeg": true, ".gif": true, ".webp": true,
-	".bmp": true, ".tiff": true, ".tif": true, ".svg": true, ".ico": true,
+	".bmp": true, ".tiff": true, ".tif": true, ".svg": true, ".ico": true, ".avif": true, ".heic": true, ".heif": true,
 }
 
 // Sentinel errors explaining why a dropped path cannot be attached.

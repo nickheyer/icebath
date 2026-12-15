@@ -10,6 +10,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/running"
 	"github.com/nickheyer/icebath/v2/internal/sessions/authority"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 )
 
 // claimed stores a claimed background delegation result and cost to deliver to a local session.
@@ -22,6 +23,8 @@ type claimed struct {
 	resumes, wakes bool
 	// Data use tags from the unit's subagents, persisted on the session result message.
 	dataUse []string
+	// Chat sender from the delegating turn (zero when local). The result turn inherits this author.
+	by tools.Author
 }
 
 // untitled is the fallback title for a background delegation result without one.
@@ -158,7 +161,7 @@ func (g *delegations) claim(c authority.Coordination, profile string, of func(r 
 		if !of(r) || r.State == string(authority.DelegationRunning) {
 			continue
 		}
-		got := claimed{id: r.ID, profile: profile}
+		got := claimed{id: r.ID, profile: profile, by: r.Sender}
 		if g.unread(r) && g.take(c, r) {
 			got.message, got.title, got.late = r.Message, cmp.Or(r.Title, untitled), late(r)
 			got.resumes, got.wakes, got.dataUse = resumesParent(r), wakesParent(r, r.Results, r.Stalled > 0), r.DataUse

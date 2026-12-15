@@ -1221,7 +1221,7 @@ func TestATurnTakenAgainThatNoTurnRunsIsCutShortAgain(t *testing.T) {
 		release := sync.OnceFunc(open)
 		defer release()
 		// Run an internal notice turn while the interrupted turn is reclaimed behind it.
-		if err := rig.a.deliver(r, tools.Notice{Text: "The background job finished."}); err != nil {
+		if err := rig.a.deliver(r, tools.Notice{Text: "The background job finished."}, tools.Author{}); err != nil {
 			t.Fatal(err)
 		}
 		if note, err := rig.a.Continue(ctx, rig.id); err != nil || note != "Resuming the interrupted reply." {

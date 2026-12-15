@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	approvalsconfig "github.com/nickheyer/icebath/v2/internal/approvals/config"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
@@ -173,34 +174,39 @@ func TestSessionsContractMarksCoverTheWholeConversation(t *testing.T) {
 	}
 }
 
-// Yolo defaults to false, toggles independently of model_config, and returns ErrNotFound for missing sessions
-// (upstream test_yolo_round_trip_and_false_on_absence).
-func TestSessionsContractYoloRoundTrips(t *testing.T) {
+// A session's approval mode starts empty, takes manual, smart, off and empty again without touching model_config, refuses anything
+// else, and a missing session answers ErrNotFound (upstream test_yolo_round_trip_and_false_on_absence, for the mode that replaced the
+// flag).
+func TestSessionsContractApprovalModeRoundTrips(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	id := configSession(t, st, "", `{"keep":1}`)
-	yolo := func() bool {
+	mode := func() string {
 		t.Helper()
 		got, err := st.Get(ctx, id)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return got.GetYolo()
+		return got.GetApprovalMode()
 	}
-	if yolo() {
-		t.Fatal("new session defaulted yolo to true")
+	if got := mode(); got != "" {
+		t.Fatalf("new session has approval mode %q, want none", got)
 	}
-	for _, want := range []bool{true, false} {
-		if err := st.Update(ctx, id, sessions.Change{Yolo: &want}); err != nil {
+	for _, want := range []string{approvalsconfig.Manual, approvalsconfig.Smart, approvalsconfig.Off, ""} {
+		if err := st.Update(ctx, id, sessions.Change{ApprovalMode: &want}); err != nil {
 			t.Fatal(err)
 		}
-		if got := yolo(); got != want || settingOf(t, st, id, "keep") != "1" {
-			t.Fatalf("yolo=%t keep=%s, want %t and 1", got, settingOf(t, st, id, "keep"), want)
+		if got := mode(); got != want || settingOf(t, st, id, "keep") != "1" {
+			t.Fatalf("approval mode %q keep=%s, want %q and 1", got, settingOf(t, st, id, "keep"), want)
 		}
 	}
-	on := true
-	if err := st.Update(ctx, "sessions-missing", sessions.Change{Yolo: &on}); !errors.Is(err, sessions.ErrNotFound) {
+	never := "never"
+	if err := st.Update(ctx, id, sessions.Change{ApprovalMode: &never}); err == nil || mode() != "" {
+		t.Fatalf("Update with approval mode %q = %v and left %q, want a refusal and no change", never, err, mode())
+	}
+	off := approvalsconfig.Off
+	if err := st.Update(ctx, "sessions-missing", sessions.Change{ApprovalMode: &off}); !errors.Is(err, sessions.ErrNotFound) {
 		t.Fatalf("Update on missing session = %v, want ErrNotFound", err)
 	}
 	if _, err := st.Get(ctx, "sessions-missing"); !errors.Is(err, sessions.ErrNotFound) {

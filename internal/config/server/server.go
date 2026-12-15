@@ -101,6 +101,18 @@ func (s *service) Mount(services *connect.Server) {
 	configv1connect.RegisterConfigServiceHandler(services, s)
 }
 
+// Guards restricts all config write RPCs to user-authorized callers since settings control security policies.
+// Agent processes are blocked from modifying settings, and unverified callers require user confirmation.
+func (s *service) Guards() map[string]string {
+	return map[string]string{
+		configv1connect.ConfigServiceSetProcedure:   server.CanLower,
+		configv1connect.ConfigServicePutProcedure:   server.CanLower,
+		configv1connect.ConfigServiceUnsetProcedure: server.CanLower,
+		configv1connect.ConfigServiceWriteProcedure: server.CanLower,
+		configv1connect.ConfigServiceSeedProcedure:  server.CanLower,
+	}
+}
+
 // List returns all configuration groups, sections, and settings for the requested profile.
 func (s *service) List(ctx context.Context, request *configv1.ListRequest) (*configv1.ListResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
@@ -666,16 +678,16 @@ type kept struct {
 
 // traits lists the fields besides Default that shape a kept entry.
 type traits struct {
-	counts, noun, starts      string
-	unit                      time.Duration
-	least, most, min, max     limit
-	path                      config.Path
-	pathed                    bool
-	empty, nullable           bool
-	unlimited                 bool
-	secret, entry             bool
-	options, optionsOf, names bool
-	fields                    int
+	counts, noun, starts               string
+	unit                               time.Duration
+	least, most, min, max              limit
+	path                               config.Path
+	pathed                             bool
+	empty, nullable                    bool
+	unlimited                          bool
+	secret, entry                      bool
+	options, optionsOf, names, namesOf bool
+	fields                             int
 }
 
 // limit encodes an optional numeric or duration bound as a comparable bit pattern.
@@ -702,7 +714,8 @@ func traitsOf(setting config.Setting) traits {
 	t := traits{counts: setting.Counts, starts: strings.Join(setting.Starts, "\x00"), unit: setting.Unit, least: numberBound(setting.Least),
 		most: numberBound(setting.Most), min: lengthBound(setting.Min), max: lengthBound(setting.Max), empty: setting.Empty,
 		nullable: setting.Nullable, unlimited: setting.Unlimited,
-		secret: setting.Secret, options: setting.Options != nil, optionsOf: setting.OptionsOf != nil, names: setting.Names != nil}
+		secret: setting.Secret, options: setting.Options != nil, optionsOf: setting.OptionsOf != nil, names: setting.Names != nil,
+		namesOf: setting.NamesOf != nil}
 	if setting.Path != nil {
 		t.path, t.pathed = *setting.Path, true
 	}

@@ -3,7 +3,6 @@ package mcp
 import (
 	"bufio"
 	"bytes"
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -16,12 +15,17 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/packages"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
+	"github.com/nickheyer/icebath/v2/pkg/fence"
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Maximum single line size accepted from a stdio server.
-const maxLineBytes = 64 << 20
+const (
+	// Maximum single line size accepted from a stdio server.
+	maxLineBytes = 64 << 20
+	// Time to drain output after the server exits, even if a descendant inherited a pipe.
+	stdioDrain = 500 * time.Millisecond
+)
 
 // Owner tracks child process groups that should exit with icebath.
 type Owner interface {
@@ -85,7 +89,9 @@ func StartStdio(p StdioParams) (*StdioTransport, error) {
 	cmd := exec.Command(packages.Lookup(p.Command, env), p.Args...)
 	cmd.Dir = p.Cwd
 	cmd.Env = proc.Environ(env)
-	cmd.Stderr = cmp.Or(p.Stderr, io.Discard)
+	cmd.Stderr = p.Stderr
+	// Watch calls cmd.Wait, which also waits for os/exec's stderr copier when Stderr is a writer.
+	cmd.WaitDelay = stdioDrain
 	terminal.NewSession(cmd)
 	stdinR, stdinW, err := os.Pipe()
 	if err != nil {
@@ -100,7 +106,9 @@ func StartStdio(p StdioParams) (*StdioTransport, error) {
 	cmd.Stdin = stdinR
 	cmd.Stdout = stdoutW
 	proc.HideWindow(cmd)
-	err = cmd.Start()
+	// A tool server writes files at the agent's word, so it starts under the hold the operating system keeps on the locked skills.
+	stamp := fence.Stamp()
+	err = fence.Start(cmd)
 	stdinR.Close()
 	stdoutW.Close()
 	if err != nil {
@@ -117,6 +125,8 @@ func StartStdio(p StdioParams) (*StdioTransport, error) {
 		t.owner.Own(watched.Pid())
 	}
 	go t.pump(stdoutR)
+	// Where the hold cannot reach a running process, a lock change ends the server, and whoever uses it connects again.
+	watched.Follow(stamp)
 	go func() {
 		<-watched.Done()
 		close(t.exited)
@@ -190,21 +200,24 @@ func (t *StdioTransport) setErr(err error) {
 	}
 }
 
+// Send writes msg as one line to the server's input. Every error it returns is an UnsentError: a line the pipe did not take whole cannot
+// be read as a message, so the server never acted on it.
 func (t *StdioTransport) Send(_ context.Context, msg *Message) error {
 	data, err := json.Marshal(msg)
 	if err != nil {
-		return err
+		return &UnsentError{Err: err}
 	}
 	t.writeMu.Lock()
 	defer t.writeMu.Unlock()
-	if t.closed {
-		return errors.New("connection closed")
-	}
-	if !t.Alive() {
-		return errors.New("connection closed")
+	select {
+	case <-t.done:
+		return &UnsentError{Err: errors.New("connection closed")}
+	case <-t.exited:
+		return &UnsentError{Err: errors.New("connection closed")}
+	default:
 	}
 	if _, err := t.stdin.Write(append(data, '\n')); err != nil {
-		return fmt.Errorf("connection closed (broken pipe): %w", err)
+		return &UnsentError{Err: fmt.Errorf("connection closed (broken pipe): %w", err)}
 	}
 	return nil
 }
@@ -237,17 +250,16 @@ func (t *StdioTransport) Alive() bool {
 
 // Close closes stdin, waits 2 seconds for exit, then terminates the process tree.
 func (t *StdioTransport) Close() error {
-	t.writeMu.Lock()
+	// A sender may hold writeMu indefinitely while the child ignores stdin. Closing the pipe interrupts that write.
+	t.errMu.Lock()
 	if t.closed {
-		t.writeMu.Unlock()
+		t.errMu.Unlock()
 		return nil
 	}
-	t.errMu.Lock()
 	t.closed = true
-	t.errMu.Unlock()
 	close(t.done)
+	t.errMu.Unlock()
 	t.stdin.Close()
-	t.writeMu.Unlock()
 	if t.proc == nil {
 		timer := time.NewTimer(2 * time.Second)
 		select {
@@ -275,7 +287,7 @@ func (t *StdioTransport) Close() error {
 		}
 	}
 	t.proc.KillTree()
-	drainTimer := time.NewTimer(500 * time.Millisecond)
+	drainTimer := time.NewTimer(stdioDrain)
 	select {
 	case <-t.pumped:
 		drainTimer.Stop()

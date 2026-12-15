@@ -21,6 +21,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/profile"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/runner"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -137,6 +138,8 @@ type question struct {
 	board, id string
 	// Transcript display label, system instructions, and user prompt text.
 	display, instructions, text string
+	// Chat sender attributed to the task text being triaged, or zero for local tasks.
+	by tools.Author
 }
 
 // ask dispatches a hidden, restricted helper session for one triage task, enforces single-flight per task, and deletes the ephemeral session afterward.
@@ -167,8 +170,8 @@ func (t *Triage) ask(ctx context.Context, as string, q question) (string, string
 	origin := q.task + "/" + q.board + "/" + q.id
 	ended := make(chan *runner.Run, 1)
 	_, err := t.host.Dispatch(ctx, runner.Request{Profile: as, Source: board.Source, Origin: origin, Title: q.title, Text: q.text,
-		Display: q.display, Instructions: q.instructions, Provider: held.Provider, Model: held.Model, Effort: held.Effort, Speed: held.Speed,
-		Restricted: true, Unattended: true, Finite: true, Hidden: true, Limit: limit,
+		Display: q.display, Instructions: q.instructions, Author: q.by, Provider: held.Provider, Model: held.Model, Effort: held.Effort,
+		Speed: held.Speed, Restricted: true, Unattended: true, Finite: true, Hidden: true, Limit: limit,
 		Scope: func(ctx context.Context) context.Context { return provider.WithAffinity(ctx, board.Affinity(q.id)) }},
 		func(finished *runner.Run) { ended <- finished })
 	if err != nil {

@@ -20,12 +20,18 @@ import (
 const listingKept = 5 * time.Second
 
 // Completes @file: paths matching the typed prefix, appending a trailing slash to directories.
-func (b *builtin) files(_ context.Context, ask references.Ask, typed string, limit int) []references.Offer {
+func (b *builtin) files(ctx context.Context, ask references.Ask, typed string, limit int) []references.Offer {
+	if b.boxedRepository(ask) {
+		return b.boxedEntries(ctx, ask, "file", typed, limit, false)
+	}
 	return entries(ask, "file", typed, limit, false)
 }
 
 // Completes @folder: paths matching the typed prefix.
-func (b *builtin) folders(_ context.Context, ask references.Ask, typed string, limit int) []references.Offer {
+func (b *builtin) folders(ctx context.Context, ask references.Ask, typed string, limit int) []references.Offer {
+	if b.boxedRepository(ask) {
+		return b.boxedEntries(ctx, ask, "folder", typed, limit, true)
+	}
 	return entries(ask, "folder", typed, limit, true)
 }
 
@@ -147,7 +153,11 @@ func (b *builtin) matches(ctx context.Context, ask references.Ask, typed string,
 			hits = append(hits, hit{path: rel, folder: folder, score: score})
 		}
 	}
-	for _, file := range b.project(ctx, ask.Folder) {
+	files := b.project(ctx, ask.Folder)
+	if b.boxedRepository(ask) {
+		files = b.boxedProject(ctx, ask)
+	}
+	for _, file := range files {
 		consider(file, false)
 		for parent := path.Dir(file); parent != "." && parent != "/"; parent = path.Dir(parent) {
 			consider(parent, true)

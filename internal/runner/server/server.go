@@ -2,10 +2,8 @@ package server
 
 import (
 	"context"
-	"fmt"
+	"errors"
 	"os"
-	"slices"
-	"strings"
 	"time"
 
 	"connectrpc.com/connect/v2"
@@ -17,7 +15,6 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/server"
 	runnerv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/runner/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/runner/v1/runnerv1connect"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 type service struct {
@@ -31,6 +28,13 @@ func Register(host *server.Server, cfg *config.Config, rn *runner.Runner) {
 
 func (s *service) Mount(services *connect.Server) {
 	runnerv1connect.RegisterRunnerServiceHandler(services, s)
+}
+
+// Guards keeps stopping and restarting services to the user.
+func (s *service) Guards() map[string]string {
+	return map[string]string{
+		runnerv1connect.RunnerServiceControlProcedure: server.CanLower,
+	}
 }
 
 func (s *service) List(ctx context.Context, request *runnerv1.ListRequest) (*runnerv1.ListResponse, error) {
@@ -265,8 +269,7 @@ func (s *service) Services(ctx context.Context, _ *runnerv1.ServicesRequest) (*r
 
 func (s *service) Control(ctx context.Context, request *runnerv1.ControlRequest) (*runnerv1.ControlResponse, error) {
 	if grant, ok := server.Granted(ctx); ok && grant.Scope != server.ScopeHost {
-		return nil, connect.NewError(connect.CodePermissionDenied,
-			"This connection's ticket reaches one profile only and cannot control host runner services.")
+		return nil, connect.NewError(connect.CodePermissionDenied, runner.HostOnly)
 	}
 	done, err := s.runner.Control(request.GetName(), request.GetVerb(), int(request.GetPid()))
 	if err != nil {
@@ -282,28 +285,27 @@ const (
 )
 
 func (s *service) Wait(ctx context.Context, request *runnerv1.WaitRequest) (*runnerv1.WaitResponse, error) {
-	if grant, ok := server.Granted(ctx); ok && grant.Scope != server.ScopeHost {
-		visible := visibleStandings(ctx, s.runner.Services())
-		for _, name := range request.GetNames() {
-			target := strings.ToLower(strings.TrimSpace(name))
-			if !slices.ContainsFunc(visible, func(st runner.Standing) bool { return st.Name == target }) {
-				return nil, server.Refuse(connect.CodeInvalidArgument, unknownVisibleService(name, visible))
-			}
-		}
-	}
 	limit := waitFor
 	if given := request.GetLimit(); given != nil && given.AsDuration() > 0 {
 		limit = min(given.AsDuration(), waitMost)
 	}
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
-	standings, met, err := s.runner.Await(ctx, request.GetNames(), request.GetUntil(), request.GetAny(), int(request.GetPid()))
-	if err != nil {
-		return nil, server.Refuse(connect.CodeInvalidArgument, err)
-	}
+	var visible func([]runner.Standing) []runner.Standing
 	if grant, ok := server.Granted(ctx); ok && grant.Scope != server.ScopeHost {
-		standings = visibleStandings(ctx, standings)
-		met = standingsReached(standings, request.GetUntil(), request.GetAny())
+		visible = func(standings []runner.Standing) []runner.Standing {
+			return visibleStandings(ctx, standings)
+		}
+	}
+	standings, met, err := s.runner.AwaitVisible(ctx, request.GetNames(), request.GetUntil(), request.GetAny(),
+		int(request.GetPid()), visible)
+	if err != nil {
+		// A process that exited during the wait is a state the request met, while every other refusal names something the request got wrong.
+		code := connect.CodeInvalidArgument
+		if exited := (*runner.Exited)(nil); errors.As(err, &exited) {
+			code = connect.CodeFailedPrecondition
+		}
+		return nil, server.Refuse(code, err)
 	}
 	response := &runnerv1.WaitResponse{Met: met}
 	for _, standing := range standings {
@@ -318,63 +320,14 @@ func visibleStandings(ctx context.Context, standings []runner.Standing) []runner
 	if !ok || grant.Scope == server.ScopeHost {
 		return standings
 	}
-	out := make([]runner.Standing, 0, len(standings))
-	for _, standing := range standings {
-		var profiles []string
-		for _, p := range standing.Profiles {
-			if p != "" && grant.Reaches(p) {
-				profiles = append(profiles, p)
-			}
-		}
-		if len(profiles) == 0 {
-			continue
-		}
-		standing.Profiles = profiles
-		out = append(out, standing)
-	}
-	return out
-}
-
-func unknownVisibleService(name string, standings []runner.Standing) error {
-	var names []string
-	for _, standing := range standings {
-		if !slices.Contains(names, standing.Name) {
-			names = append(names, standing.Name)
-		}
-	}
-	if len(names) == 0 {
-		return fmt.Errorf("Unknown service %q: no services are running there.", name)
-	}
-	return fmt.Errorf("Unknown service %q. Available services: %s.", name, strs.And(names))
-}
-
-func standingsReached(standings []runner.Standing, until string, any bool) bool {
-	if len(standings) == 0 {
-		return true
-	}
-	until = strings.ToLower(strings.TrimSpace(until))
-	matched := 0
-	for _, standing := range standings {
-		var ok bool
-		switch until {
-		case runner.UntilUp:
-			ok = standing.Up && !standing.Stopping
-		case runner.UntilReady:
-			ok = standing.Up && standing.Ready
-		default:
-			ok = !standing.Up
-		}
-		if ok {
-			matched++
-		}
-	}
-	return matched > 0 && (any || matched == len(standings))
+	return runner.Visible(standings, grant.Reaches)
 }
 
 // Unwell reports local services that are unhealthy (desired but not ready, or permanently stopped) for server health checks.
-func (s *service) Unwell(context.Context) []server.Problem {
+func (s *service) Unwell(ctx context.Context) []server.Problem {
 	var out []server.Problem
-	for _, standing := range s.runner.Here() {
+	// Restrict profile-scoped callers to services claiming their profile, matching Services.
+	for _, standing := range visibleStandings(ctx, s.runner.Here()) {
 		if why := standing.Unwell(); why != "" {
 			out = append(out, server.Problem{Name: standing.Name, Title: standing.Title, Why: why})
 		}

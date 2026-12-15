@@ -2,16 +2,51 @@ package app
 
 import (
 	"context"
+	"errors"
+	"io"
+	"os"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
+	tea "charm.land/bubbletea/v2"
+	"connectrpc.com/connect/v2"
+	"connectrpc.com/connect/v2/connectinprocess"
+
 	appconfig "github.com/nickheyer/icebath/v2/internal/app/config"
 	"github.com/nickheyer/icebath/v2/internal/config"
+	appv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/app/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/app/v1/appv1connect"
 	configv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1/configv1connect"
+	"github.com/nickheyer/icebath/v2/pkg/harness"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
+	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
+
+func TestAttachedWindowSharesLayoutButNotServerLifetime(t *testing.T) {
+	a := &App{}
+	a.Server(harness.Reach{Profile: "work", Server: "http://127.0.0.1:7433", Local: true})
+	if a.own || a.layoutKey() != "work" {
+		t.Fatalf("attached own=%v layout=%q", a.own, a.layoutKey())
+	}
+	a.Server(harness.Reach{Profile: "work"})
+	if !a.own || a.layoutKey() != "work" {
+		t.Fatalf("hosting own=%v layout=%q", a.own, a.layoutKey())
+	}
+}
+
+func TestReconnectDuringStartupIsConsumedOnce(t *testing.T) {
+	ctx, cancel := context.WithCancelCause(t.Context())
+	defer cancel(nil)
+	a := &App{end: cancel}
+	a.Reconnect("work")
+	moved, ok := context.Cause(ctx).(*Reconnect)
+	if !ok || moved.Profile != "work" || a.pendingReconnect != nil {
+		t.Fatalf("cause=%v pending=%v", context.Cause(ctx), a.pendingReconnect)
+	}
+}
 
 // values mocks ConfigServiceClient to return raw JSON values and record requests.
 type values struct {
@@ -67,5 +102,189 @@ func TestTheAppStartsWithValuesInUse(t *testing.T) {
 		if Shown(value) != shown {
 			t.Errorf("Shown(%s) = %v, want %v", value, !shown, shown)
 		}
+	}
+}
+
+type closerRegistrant struct {
+	closes int
+}
+
+func (c *closerRegistrant) Screens(*connect.Client) []tui.Screen { return nil }
+
+func (c *closerRegistrant) Close() error {
+	c.closes++
+	return nil
+}
+
+func TestAppCloseRepeatsForCloserRegistrants(t *testing.T) {
+	a := New()
+	reg := &closerRegistrant{}
+	a.Register(reg)
+	if err := a.Close(); err != nil {
+		t.Fatalf("first Close() error = %v", err)
+	}
+	if err := a.Close(); err != nil {
+		t.Fatalf("second Close() error = %v", err)
+	}
+	if reg.closes != 2 {
+		t.Fatalf("Close() ran %d times, want 2", reg.closes)
+	}
+}
+
+type configServiceStub struct {
+	configv1connect.UnimplementedConfigServiceHandler
+	failKey string
+	failErr error
+}
+
+func (s *configServiceStub) Value(_ context.Context, req *configv1.ValueRequest) (*configv1.ValueResponse, error) {
+	if s.failKey != "" && req.GetKey() == s.failKey {
+		return nil, s.failErr
+	}
+	if req.GetKey() == appconfig.FrameLogFloor {
+		return &configv1.ValueResponse{Found: true, Json: "16"}, nil
+	}
+	return &configv1.ValueResponse{Found: false}, nil
+}
+
+type appServiceStub struct {
+	appv1connect.UnimplementedAppServiceHandler
+}
+
+func (appServiceStub) Skins(context.Context, *appv1.SkinsRequest) (*appv1.SkinsResponse, error) {
+	return &appv1.SkinsResponse{}, nil
+}
+
+func testAppConn(cfgHandler configv1connect.ConfigServiceHandler) *connect.Client {
+	services := connect.NewServer()
+	configv1connect.RegisterConfigServiceHandler(services, cfgHandler)
+	appv1connect.RegisterAppServiceHandler(services, appServiceStub{})
+	return connect.NewClient(connectinprocess.New(services))
+}
+
+type partingRegistrant struct {
+	lines []string
+}
+
+func (p partingRegistrant) Screens(*connect.Client) []tui.Screen { return nil }
+func (p partingRegistrant) Parting(context.Context, bool) []string {
+	return p.lines
+}
+
+type recordingPane struct {
+	key   string
+	ended int
+}
+
+func (p *recordingPane) Key() string   { return p.key }
+func (p *recordingPane) Title() string { return p.key }
+func (p *recordingPane) Init() tea.Cmd { return nil }
+func (p *recordingPane) View(int, int) string {
+	return p.key
+}
+
+func (p *recordingPane) Update(msg tea.Msg) (wm.Card, tea.Cmd) {
+	if _, ok := msg.(wm.EndedMsg); ok {
+		p.ended++
+	}
+	return p, nil
+}
+
+func captureStdout(t *testing.T, fn func()) string {
+	t.Helper()
+	orig := os.Stdout
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Stdout = w
+	defer func() { os.Stdout = orig }()
+
+	done := make(chan string, 1)
+	go func() {
+		data, _ := io.ReadAll(r)
+		r.Close()
+		done <- string(data)
+	}()
+	fn()
+	w.Close()
+	return <-done
+}
+
+func TestAppRunPartingAndReconnectOnContextCause(t *testing.T) {
+	t.Run("plain cancel cause prints parting summary and returns nil", func(t *testing.T) {
+		prev := runWindow
+		t.Cleanup(func() { runWindow = prev })
+
+		ctx, cancel := context.WithCancelCause(t.Context())
+		defer cancel(nil)
+		runWindow = func(_ context.Context, _ []tui.Screen, _ tui.Options) error {
+			cancel(errors.New("stop"))
+			return nil
+		}
+
+		a := New()
+		a.Register(partingRegistrant{lines: []string{"Saved 3 chats."}})
+		conn := testAppConn(&configServiceStub{})
+
+		var runErr error
+		out := captureStdout(t, func() {
+			runErr = a.Run(ctx, conn)
+		})
+		if runErr != nil {
+			t.Fatalf("Run() = %v, want nil", runErr)
+		}
+		if !strings.Contains(out, "Saved 3 chats.") {
+			t.Fatalf("stdout = %q, want parting summary", out)
+		}
+	})
+
+	t.Run("Reconnect cause skips parting summary and returns *Reconnect", func(t *testing.T) {
+		prev := runWindow
+		t.Cleanup(func() { runWindow = prev })
+
+		ctx, cancel := context.WithCancelCause(t.Context())
+		defer cancel(nil)
+		runWindow = func(_ context.Context, _ []tui.Screen, _ tui.Options) error {
+			cancel(&Reconnect{Profile: "work"})
+			return nil
+		}
+
+		a := New()
+		a.Register(partingRegistrant{lines: []string{"Should not print."}})
+		conn := testAppConn(&configServiceStub{})
+
+		var runErr error
+		out := captureStdout(t, func() {
+			runErr = a.Run(ctx, conn)
+		})
+		again, ok := errors.AsType[*Reconnect](runErr)
+		if !ok || again.Profile != "work" {
+			t.Fatalf("Run() = %v, want *Reconnect{Profile: \"work\"}", runErr)
+		}
+		if strings.Contains(out, "Should not print.") {
+			t.Fatalf("stdout unexpectedly printed parting summary on reconnect: %q", out)
+		}
+	})
+}
+
+func TestRunDiscardsCarriedPanesWhenItFailsBeforeTheWindow(t *testing.T) {
+	a := New()
+	pane := &recordingPane{key: "terminal:1"}
+	a.carried = &wm.Layout{Workspaces: []wm.WorkspaceLayout{{ID: "1", Tiles: []wm.TileLayout{{Key: "terminal:1"}}}}}
+	a.panes = map[string]wm.Card{"terminal:1": pane}
+
+	wantErr := connect.NewError(connect.CodeUnavailable, "config unavailable")
+	conn := testAppConn(&configServiceStub{
+		failKey: appconfig.TerminalResume,
+		failErr: wantErr,
+	})
+
+	err := a.Run(t.Context(), conn)
+	if err == nil || !strings.Contains(err.Error(), "config unavailable") {
+		t.Fatalf("Run() error = %v, want %v", err, wantErr)
+	}
+	if pane.ended != 1 {
+		t.Fatalf("carried pane received %d EndedMsg, want 1", pane.ended)
 	}
 }

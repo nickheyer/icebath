@@ -67,13 +67,18 @@ func (j *Job) WarmRecognizer(ctx context.Context) Warmed {
 	return out
 }
 
-// warmVoice invokes the Warm hook of the configured voice and reports the outcome.
+// warmVoice invokes the active reply voice's Warm hook and reports the outcome, returning an error if no voice is available.
 func (s *Speech) warmVoice(ctx context.Context, job *Job) Warmed {
-	voice, name := job.speaker()
+	voice, name, ok := job.speaker()
 	out := Warmed{Provider: name, Action: WarmNoop}
+	if !ok {
+		out.Action, out.Error = WarmFailed, unspoken(name)
+		return out
+	}
 	if voice.Warm == nil {
 		return out
 	}
+	s.used(voice.Name)
 	started := time.Now()
 	warmth, err := voice.Warm(ctx, job)
 	out.Elapsed = time.Since(started)

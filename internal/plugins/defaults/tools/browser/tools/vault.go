@@ -522,6 +522,7 @@ func (v *vaultCall) unlock(name string) string {
 		return vaultJSON(vaultFail("error", "No unlockable vault backend named "+pyQuote(name)+"."))
 	}
 	if login.Unlocked() {
+		v.call.Starting(v.ctx)
 		return vaultJSON(map[string]any{"success": true, "backend": login.Name, "display_name": login.Title, "already_unlocked": true})
 	}
 	if !v.canAsk() {
@@ -534,6 +535,7 @@ func (v *vaultCall) unlock(name string) string {
 	if !ok || master == "" {
 		return vaultJSON(vaultFail("error_type", "unlock_cancelled", "error", "The user declined to unlock "+login.Title+"."))
 	}
+	v.call.Starting(v.ctx)
 	err := login.Unlock(v.ctx, master, v.call.SessionID)
 	clear(answers)
 	if err != nil {
@@ -577,6 +579,7 @@ func (v *vaultCall) saveLogin(label string) string {
 	} else if looksLikePhone(identifier) {
 		kind = "phone"
 	}
+	v.call.Starting(v.ctx)
 	item, err := v.r.vault.Store(v.cfg).Add("login", site, origin, map[string]string{"identifier_type": kind, "identifier": identifier,
 		"password": answers["password"]})
 	clear(answers)
@@ -702,7 +705,9 @@ func (v *vaultCall) codeOnPage(login vault.Login, handle string, item *vault.Ite
 		return vaultJSON(vaultFail("error_type", "no_code_field", "error", "No one-time-code field on the current page. If the site wants a passkey, "+
 			"hardware key or an approval tap in an app, tell the user to complete it on their device and wait for the page to move on."))
 	}
+	// Every path that enters a code goes through write, which reports the start once the code is known, after any question for it.
 	write := func(code, source string) string {
+		v.call.Starting(v.ctx)
 		redact.Fill(v.cfg.Profile(), code)
 		secret := map[string]string{"code": code}
 		defer clear(secret)
@@ -761,7 +766,8 @@ func lockedAgain(login vault.Login) string {
 	return vaultJSON(vaultFail("error_type", "unlock_required", "error", login.Title+" locked again. Call browser_vault action=unlock."))
 }
 
-// fill fills the current page from a vault item handle.
+// fill fills the current page from a vault item handle. Unlocking the item's password manager first reports the start inside unlock,
+// once the master password is entered, and a fill that unlocks nothing reports it after the card question.
 func (v *vaultCall) fill(handle string) string {
 	login, ok := v.r.vault.Login(v.cfg, handle)
 	if ok && login.NeedsUnlock() && !login.Unlocked() {
@@ -795,6 +801,7 @@ func (v *vaultCall) fill(handle string) string {
 		return vaultJSON(vaultFail("error_type", "payment_declined", "error", "The user did not confirm filling this payment card. Do not retry. Ask "+
 			"them instead."))
 	}
+	v.call.Starting(v.ctx)
 	// The origin pre-check above ran before the user was asked to confirm a card and before the backend's fill window opened. Inside the
 	// window a backend that holds one has the item read again, so the origins checked and the secret resolved come from one snapshot.
 	out, err := v.window(login, func(held bool) string {
@@ -1206,8 +1213,11 @@ func (r *registrant) vaultTool(ctx context.Context, call *tools.Call) string {
 	v := &vaultCall{r: r, ctx: ctx, call: call, cfg: call.Env.Config, task: cmp.Or(call.SessionID, "default")}
 	action := text(call.Args["action"])
 	handle, label := text(call.Args["handle"]), text(call.Args["label"])
+	// Every action but list can wait for the user, for a master password, a login, a one-time code or a card confirmation, so each
+	// reports its own start once nothing is left to ask.
 	switch action {
 	case "list":
+		call.Starting(ctx)
 		return v.list()
 	case "unlock":
 		return v.unlock(text(call.Args["backend"]))

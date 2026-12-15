@@ -162,7 +162,7 @@ message Recognition {
 
 // Text-to-speech status for the profile.
 message Speaking {
-  // Configured tts.provider identifier.
+  // Effective voice: the configured one, the one Automatic selects, or "none" when Automatic finds none ready.
   string voice = 1;
   string title = 2;
   // True if the voice is ready for synthesis.
@@ -175,6 +175,8 @@ message Speaking {
   string state = 6;
   // Active hindrance blocking speech synthesis, if any.
   Hindrance hindrance = 7;
+  // Configured tts.provider value; empty for Automatic.
+  string chosen = 8;
 }
 
 // Wake-word configuration for microphone-owning clients.
@@ -594,6 +596,8 @@ message ServicesReply {
   string talker = 7;
   // Currently resolved live voice service for Automatic; empty if none is ready.
   string talking = 8;
+  // Currently resolved voice for Automatic; empty if none is ready.
+  string speaking = 9;
 }
 
 // Voice or recognizer service metadata and status.

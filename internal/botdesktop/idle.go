@@ -93,7 +93,11 @@ func (d *Desktop) inform(ctx context.Context, cfg *config.Config) {
 		if env == nil {
 			return nil
 		}
-		running, record, err := d.sandboxInform(env, remoteDir(env, cfg.Profile()), rule)
+		dir, err := d.remoteDir(env, cfg)
+		if err != nil {
+			return err
+		}
+		running, record, err := d.sandboxInform(env, dir, rule)
 		if err != nil {
 			return err
 		}

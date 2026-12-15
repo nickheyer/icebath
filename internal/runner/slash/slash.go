@@ -1,5 +1,6 @@
-// Package slash implements the /services command for inspecting health and controlling background services. Locally anyone may use it;
-// remotely only an approver in a direct chat may use it, and cannot stop or restart the service carrying that chat.
+// Package slash implements the /services command for inspecting health and controlling background
+// services. Local users have full access. Remote chat callers must be approvers in a direct chat
+// and cannot stop or restart their own transport service. Guarded callers can only list and wait.
 package slash
 
 import (
@@ -46,27 +47,26 @@ func (c commands) Commands(*config.Config) []slash.Command {
 		Help: "View icebath health and background services, and start, stop, or restart them", Run: c.run}}
 }
 
-// chat reports whether the command originated from a remote chat platform and enforces approver DM permissions.
-func (c commands) chat(ctx context.Context, call *slash.Call) (bool, string, error) {
+// chat resolves whether the command came from a chat app and returns the caller's access standing.
+// Chat app calls require an approver in a direct chat, evaluated against the original author even
+// when executed later in a window-hosted session.
+func (c commands) chat(ctx context.Context, call *slash.Call) (bool, access.Standing, error) {
 	store, err := c.sessions.Of(c.config)
 	if err != nil {
-		return false, "", err
+		return false, access.Standing{}, err
 	}
 	session, err := store.Get(ctx, call.SessionID)
 	if err != nil {
-		return false, "", err
+		return false, access.Standing{}, err
 	}
-	// Resolve the active platform surface owning the session.
-	source := sessions.Surface(session)
-	if access.Local(source) {
-		return false, "", nil
+	at := c.access.Standing(ctx, c.config.In(session.GetProfile()), call.Platform, session.GetPeer())
+	switch {
+	case at.Local:
+		return false, at, nil
+	case at.Approver:
+		return true, at, nil
 	}
-	cfg := c.config.In(session.GetProfile())
-	peer := session.GetPeer()
-	if peer.GetChatType() == access.Direct && c.access.Approver(cfg, source, peer.GetUserId()) {
-		return true, source, nil
-	}
-	return false, "", errors.New("Only an approver in a direct chat with the bot can view and control services remotely. " +
+	return false, at, errors.New("Only an approver in a direct chat with the bot can view and control services remotely. " +
 		"Run /services in the local terminal instead.")
 }
 
@@ -85,7 +85,7 @@ func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
 			"restart stops and starts it. wait blocks until the specified services (or all services) are up, " +
 			"ready, or down. Append a PID after the name to target another icebath process.", nil
 	}
-	chat, source, err := c.chat(ctx, call)
+	chat, at, err := c.chat(ctx, call)
 	if err != nil {
 		return "", err
 	}
@@ -93,18 +93,34 @@ func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
 	for _, word := range words[min(1, len(words)):] {
 		rest = append(rest, word.Text)
 	}
-	return slash.Answered(c.verb(ctx, verb, rest, chat, source))
+	return slash.Answered(c.verb(ctx, verb, rest, chat, at))
 }
 
-// verb dispatches a /services subcommand.
-func (c commands) verb(ctx context.Context, verb string, rest []string, chat bool, source string) (string, error) {
+// verb dispatches a /services subcommand for caller standing at. Profile-scoped tickets are
+// restricted to listing and waiting on services claiming their profile and cannot control services.
+func (c commands) verb(ctx context.Context, verb string, rest []string, chat bool, at access.Standing) (string, error) {
+	var visible func([]runner.Standing) []runner.Standing
+	if grant, ok := server.Granted(ctx); ok && grant.Scope != server.ScopeHost {
+		visible = func(standings []runner.Standing) []runner.Standing { return runner.Visible(standings, grant.Reaches) }
+	}
 	switch verb {
 	case "list", "ls", "show", "status":
 		if len(rest) > 0 {
 			return "", slash.Wrong("services", usage, "list takes no arguments.")
 		}
-		return said(c.server.Health(ctx), c.runner.Services()), nil
+		services := c.runner.Services()
+		if visible != nil {
+			services = visible(services)
+		}
+		return said(c.server.Health(ctx), services), nil
 	case runner.VerbUp, runner.VerbDown, runner.VerbOnce, runner.VerbRestart:
+		if visible != nil {
+			return "", errors.New(runner.HostOnly)
+		}
+		// Guarded callers cannot start, stop, or restart background services.
+		if err := at.Lowers("/services "+verb, "controls icebath background services"); err != nil {
+			return "", err
+		}
 		if len(rest) == 0 || len(rest) > 2 {
 			return "", slash.Wrong("services", usage, verb+" requires a service name and an optional process ID for another icebath instance.")
 		}
@@ -117,18 +133,19 @@ func (c commands) verb(ctx context.Context, verb string, rest []string, chat boo
 			pid = given
 		}
 		name := strings.ToLower(rest[0])
-		if chat && verb != runner.VerbUp && c.runner.Carries(name, source) {
+		if chat && verb != runner.VerbUp && c.runner.Carries(name, at.Source) {
 			return "", fmt.Errorf("%s handles this chat. Stopping or restarting it would disconnect you. Use /services locally.", name)
 		}
 		return c.runner.Control(name, verb, pid)
 	case "wait":
-		return c.wait(ctx, rest)
+		return c.wait(ctx, rest, visible)
 	}
 	return "", slash.Wrong("services", usage, "Unknown /services command: "+verb+".")
 }
 
 // wait blocks until the targeted services reach the desired state or the timeout expires.
-func (c commands) wait(ctx context.Context, rest []string) (string, error) {
+// When visible is non-nil, wait only for services matching visible and display only those results.
+func (c commands) wait(ctx context.Context, rest []string, visible func([]runner.Standing) []runner.Standing) (string, error) {
 	if len(rest) == 0 || !slices.Contains(runner.Untils, strings.ToLower(rest[0])) {
 		return "", slash.Wrong("services", usage, "Specify the state to wait for: "+strs.Or(runner.Untils)+".")
 	}
@@ -152,7 +169,7 @@ func (c commands) wait(ctx context.Context, rest []string) (string, error) {
 	}
 	waiting, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
-	standings, met, err := c.runner.Await(waiting, names, until, either, 0)
+	standings, met, err := c.runner.AwaitVisible(waiting, names, until, either, 0, visible)
 	if err != nil {
 		return "", err
 	}

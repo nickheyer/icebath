@@ -884,11 +884,12 @@ func TestEveryDeletePublishesTheWholeFence(t *testing.T) {
 			fencedExec(t, st, `UPDATE sessions SET session_key = 'agent:main:chatapp:dm:fence', started_at = ?, last_activity_at = NULL
 				WHERE id = ?`, now()-45*orphanDay, id)
 		}, remove: func(t *testing.T, st *store, _ authority.Epoch, id string) []string {
-			pruned, err := routing{st}.PruneNeverActive(t.Context(), "", orphanAge)
+			days := float64(orphanAge) / float64(neverActiveDay)
+			pruned, err := st.PruneGuarded(t.Context(), &sessionsv1.PruneRequest{NeverActiveDays: &days}, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
-			return pruned.Removed
+			return pruned.GetDeletedIds()
 		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {

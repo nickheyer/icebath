@@ -961,9 +961,8 @@ func (b *bot) affirm(r *room) {
 	r.touch()
 }
 
-// voiceOf returns a cache key covering the active TTS provider settings, voice, model, and speed.
-func voiceOf(cfg *config.Config) string {
-	provider := cfg.GetString(speechconfig.TTSProvider)
+// voiceOf returns a cache key covering the settings, voice, model, and speed of provider, the voice that reads replies aloud.
+func voiceOf(cfg *config.Config, provider string) string {
 	if provider == "" {
 		return ""
 	}
@@ -984,7 +983,19 @@ func voiceOf(cfg *config.Config) string {
 // phrase synthesizes and caches a 48 kHz stereo PCM clip for text using the current TTS voice.
 func (b *bot) phrase(ctx context.Context, text string) []byte {
 	cfg := b.link.Config
-	key := voiceOf(cfg) + "\x00" + text
+	provider := speech.Chosen(cfg, speechconfig.TTSProvider)
+	if provider == speechconfig.AutoVoice {
+		// A clip is kept under the voice Automatic selects, so a clip one voice made is never played once another reads replies.
+		if b.speech == nil {
+			return nil
+		}
+		spoken := b.speech.Reading(cfg).Speaking()
+		if spoken.Hindrance != nil {
+			return nil
+		}
+		provider = spoken.Name
+	}
+	key := voiceOf(cfg, provider) + "\x00" + text
 	b.mu.Lock()
 	known, ok := b.acks[key]
 	b.mu.Unlock()

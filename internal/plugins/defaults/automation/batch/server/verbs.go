@@ -14,6 +14,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/runner"
 	"github.com/nickheyer/icebath/v2/internal/slash"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -34,6 +35,8 @@ func NewVerbs(batches *Batches) *Verbs {
 type From struct {
 	Config  *config.Config
 	Limited bool
+	// Session is the originating session ID, or empty if omitted by the client.
+	Session string
 }
 
 // Help output for /batch.
@@ -241,6 +244,10 @@ func (v *Verbs) start(c *call) (string, error) {
 	}
 	o.Provider, o.Model, o.Effort, o.Speed = c.Value("provider"), c.Value("model"), c.Value("effort"), c.Value("speed")
 	o.Instructions, o.Prefill = c.Value("instructions"), c.Value("prefill")
+	// Chat-started batches attribute rows to the sender and bind them to the originating session's chat permissions (Options.By, Options.Asked).
+	if o.By = tools.AuthorOf(c.ctx); o.By != (tools.Author{}) {
+		o.Asked = c.from.Session
+	}
 	if o.Name == "" {
 		o.Name = v.batches.Unused(cfg, strings.TrimSuffix(filepath.Base(o.Dataset), filepath.Ext(o.Dataset)))
 	}

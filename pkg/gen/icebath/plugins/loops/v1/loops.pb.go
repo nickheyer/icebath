@@ -534,6 +534,78 @@ func (x *SetHeartbeatRequest) GetWritable() []string {
 	return nil
 }
 
+// Names the loop or heartbeat on a session whose writable folders change, and the folders it gets.
+type SetWritableRequest struct {
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	Session string                 `protobuf:"bytes,2,opt,name=session,proto3" json:"session,omitempty"`
+	// Schedule type: "loop" or "heartbeat".
+	Kind string `protobuf:"bytes,3,opt,name=kind,proto3" json:"kind,omitempty"`
+	// Absolute folders that wakeups may modify without prompting, besides the session directory. An empty list clears them, so wakeups
+	// use the profile's writable folders.
+	Writable      []string `protobuf:"bytes,4,rep,name=writable,proto3" json:"writable,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SetWritableRequest) Reset() {
+	*x = SetWritableRequest{}
+	mi := &file_icebath_plugins_loops_v1_loops_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetWritableRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetWritableRequest) ProtoMessage() {}
+
+func (x *SetWritableRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_loops_v1_loops_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetWritableRequest.ProtoReflect.Descriptor instead.
+func (*SetWritableRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_loops_v1_loops_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *SetWritableRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *SetWritableRequest) GetSession() string {
+	if x != nil {
+		return x.Session
+	}
+	return ""
+}
+
+func (x *SetWritableRequest) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
+}
+
+func (x *SetWritableRequest) GetWritable() []string {
+	if x != nil {
+		return x.Writable
+	}
+	return nil
+}
+
 // Identifies a loop or heartbeat on a session.
 type LoopRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
@@ -547,7 +619,7 @@ type LoopRequest struct {
 
 func (x *LoopRequest) Reset() {
 	*x = LoopRequest{}
-	mi := &file_icebath_plugins_loops_v1_loops_proto_msgTypes[5]
+	mi := &file_icebath_plugins_loops_v1_loops_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -559,7 +631,7 @@ func (x *LoopRequest) String() string {
 func (*LoopRequest) ProtoMessage() {}
 
 func (x *LoopRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_loops_v1_loops_proto_msgTypes[5]
+	mi := &file_icebath_plugins_loops_v1_loops_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -572,7 +644,7 @@ func (x *LoopRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LoopRequest.ProtoReflect.Descriptor instead.
 func (*LoopRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_loops_v1_loops_proto_rawDescGZIP(), []int{5}
+	return file_icebath_plugins_loops_v1_loops_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *LoopRequest) GetProfile() string {
@@ -606,7 +678,7 @@ type ChangeResponse struct {
 
 func (x *ChangeResponse) Reset() {
 	*x = ChangeResponse{}
-	mi := &file_icebath_plugins_loops_v1_loops_proto_msgTypes[6]
+	mi := &file_icebath_plugins_loops_v1_loops_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -618,7 +690,7 @@ func (x *ChangeResponse) String() string {
 func (*ChangeResponse) ProtoMessage() {}
 
 func (x *ChangeResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_loops_v1_loops_proto_msgTypes[6]
+	mi := &file_icebath_plugins_loops_v1_loops_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -631,7 +703,7 @@ func (x *ChangeResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChangeResponse.ProtoReflect.Descriptor instead.
 func (*ChangeResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_loops_v1_loops_proto_rawDescGZIP(), []int{6}
+	return file_icebath_plugins_loops_v1_loops_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *ChangeResponse) GetMessage() string {
@@ -653,7 +725,7 @@ type StatusResponse struct {
 
 func (x *StatusResponse) Reset() {
 	*x = StatusResponse{}
-	mi := &file_icebath_plugins_loops_v1_loops_proto_msgTypes[7]
+	mi := &file_icebath_plugins_loops_v1_loops_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -665,7 +737,7 @@ func (x *StatusResponse) String() string {
 func (*StatusResponse) ProtoMessage() {}
 
 func (x *StatusResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_loops_v1_loops_proto_msgTypes[7]
+	mi := &file_icebath_plugins_loops_v1_loops_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -678,7 +750,7 @@ func (x *StatusResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StatusResponse.ProtoReflect.Descriptor instead.
 func (*StatusResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_loops_v1_loops_proto_rawDescGZIP(), []int{7}
+	return file_icebath_plugins_loops_v1_loops_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *StatusResponse) GetMessage() string {
@@ -743,7 +815,12 @@ const file_icebath_plugins_loops_v1_loops_proto_rawDesc = "" +
 	"\asession\x18\x02 \x01(\tR\asession\x12\x14\n" +
 	"\x05every\x18\x03 \x01(\tR\x05every\x12\x16\n" +
 	"\x06prompt\x18\x04 \x01(\tR\x06prompt\x12\x1a\n" +
-	"\bwritable\x18\x05 \x03(\tR\bwritable\"U\n" +
+	"\bwritable\x18\x05 \x03(\tR\bwritable\"x\n" +
+	"\x12SetWritableRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x18\n" +
+	"\asession\x18\x02 \x01(\tR\asession\x12\x12\n" +
+	"\x04kind\x18\x03 \x01(\tR\x04kind\x12\x1a\n" +
+	"\bwritable\x18\x04 \x03(\tR\bwritable\"U\n" +
 	"\vLoopRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x18\n" +
 	"\asession\x18\x02 \x01(\tR\asession\x12\x12\n" +
@@ -752,12 +829,13 @@ const file_icebath_plugins_loops_v1_loops_proto_rawDesc = "" +
 	"\amessage\x18\x01 \x01(\tR\amessage\"`\n" +
 	"\x0eStatusResponse\x12\x18\n" +
 	"\amessage\x18\x01 \x01(\tR\amessage\x124\n" +
-	"\x05loops\x18\x02 \x03(\v2\x1e.icebath.plugins.loops.v1.LoopR\x05loops2\x96\x05\n" +
+	"\x05loops\x18\x02 \x03(\v2\x1e.icebath.plugins.loops.v1.LoopR\x05loops2\xfd\x05\n" +
 	"\fLoopsService\x12U\n" +
 	"\x04List\x12%.icebath.plugins.loops.v1.ListRequest\x1a&.icebath.plugins.loops.v1.ListResponse\x12Y\n" +
 	"\x06Status\x12%.icebath.plugins.loops.v1.LoopRequest\x1a(.icebath.plugins.loops.v1.StatusResponse\x12]\n" +
 	"\aSetLoop\x12(.icebath.plugins.loops.v1.SetLoopRequest\x1a(.icebath.plugins.loops.v1.ChangeResponse\x12g\n" +
-	"\fSetHeartbeat\x12-.icebath.plugins.loops.v1.SetHeartbeatRequest\x1a(.icebath.plugins.loops.v1.ChangeResponse\x12X\n" +
+	"\fSetHeartbeat\x12-.icebath.plugins.loops.v1.SetHeartbeatRequest\x1a(.icebath.plugins.loops.v1.ChangeResponse\x12e\n" +
+	"\vSetWritable\x12,.icebath.plugins.loops.v1.SetWritableRequest\x1a(.icebath.plugins.loops.v1.ChangeResponse\x12X\n" +
 	"\x05Pause\x12%.icebath.plugins.loops.v1.LoopRequest\x1a(.icebath.plugins.loops.v1.ChangeResponse\x12Y\n" +
 	"\x06Resume\x12%.icebath.plugins.loops.v1.LoopRequest\x1a(.icebath.plugins.loops.v1.ChangeResponse\x12W\n" +
 	"\x04Stop\x12%.icebath.plugins.loops.v1.LoopRequest\x1a(.icebath.plugins.loops.v1.ChangeResponseB\xf7\x01\n" +
@@ -776,40 +854,43 @@ func file_icebath_plugins_loops_v1_loops_proto_rawDescGZIP() []byte {
 	return file_icebath_plugins_loops_v1_loops_proto_rawDescData
 }
 
-var file_icebath_plugins_loops_v1_loops_proto_msgTypes = make([]protoimpl.MessageInfo, 8)
+var file_icebath_plugins_loops_v1_loops_proto_msgTypes = make([]protoimpl.MessageInfo, 9)
 var file_icebath_plugins_loops_v1_loops_proto_goTypes = []any{
 	(*Loop)(nil),                  // 0: icebath.plugins.loops.v1.Loop
 	(*ListRequest)(nil),           // 1: icebath.plugins.loops.v1.ListRequest
 	(*ListResponse)(nil),          // 2: icebath.plugins.loops.v1.ListResponse
 	(*SetLoopRequest)(nil),        // 3: icebath.plugins.loops.v1.SetLoopRequest
 	(*SetHeartbeatRequest)(nil),   // 4: icebath.plugins.loops.v1.SetHeartbeatRequest
-	(*LoopRequest)(nil),           // 5: icebath.plugins.loops.v1.LoopRequest
-	(*ChangeResponse)(nil),        // 6: icebath.plugins.loops.v1.ChangeResponse
-	(*StatusResponse)(nil),        // 7: icebath.plugins.loops.v1.StatusResponse
-	(*timestamppb.Timestamp)(nil), // 8: google.protobuf.Timestamp
+	(*SetWritableRequest)(nil),    // 5: icebath.plugins.loops.v1.SetWritableRequest
+	(*LoopRequest)(nil),           // 6: icebath.plugins.loops.v1.LoopRequest
+	(*ChangeResponse)(nil),        // 7: icebath.plugins.loops.v1.ChangeResponse
+	(*StatusResponse)(nil),        // 8: icebath.plugins.loops.v1.StatusResponse
+	(*timestamppb.Timestamp)(nil), // 9: google.protobuf.Timestamp
 }
 var file_icebath_plugins_loops_v1_loops_proto_depIdxs = []int32{
-	8,  // 0: icebath.plugins.loops.v1.Loop.next:type_name -> google.protobuf.Timestamp
-	8,  // 1: icebath.plugins.loops.v1.Loop.last:type_name -> google.protobuf.Timestamp
-	8,  // 2: icebath.plugins.loops.v1.Loop.created:type_name -> google.protobuf.Timestamp
+	9,  // 0: icebath.plugins.loops.v1.Loop.next:type_name -> google.protobuf.Timestamp
+	9,  // 1: icebath.plugins.loops.v1.Loop.last:type_name -> google.protobuf.Timestamp
+	9,  // 2: icebath.plugins.loops.v1.Loop.created:type_name -> google.protobuf.Timestamp
 	0,  // 3: icebath.plugins.loops.v1.ListResponse.loops:type_name -> icebath.plugins.loops.v1.Loop
 	0,  // 4: icebath.plugins.loops.v1.StatusResponse.loops:type_name -> icebath.plugins.loops.v1.Loop
 	1,  // 5: icebath.plugins.loops.v1.LoopsService.List:input_type -> icebath.plugins.loops.v1.ListRequest
-	5,  // 6: icebath.plugins.loops.v1.LoopsService.Status:input_type -> icebath.plugins.loops.v1.LoopRequest
+	6,  // 6: icebath.plugins.loops.v1.LoopsService.Status:input_type -> icebath.plugins.loops.v1.LoopRequest
 	3,  // 7: icebath.plugins.loops.v1.LoopsService.SetLoop:input_type -> icebath.plugins.loops.v1.SetLoopRequest
 	4,  // 8: icebath.plugins.loops.v1.LoopsService.SetHeartbeat:input_type -> icebath.plugins.loops.v1.SetHeartbeatRequest
-	5,  // 9: icebath.plugins.loops.v1.LoopsService.Pause:input_type -> icebath.plugins.loops.v1.LoopRequest
-	5,  // 10: icebath.plugins.loops.v1.LoopsService.Resume:input_type -> icebath.plugins.loops.v1.LoopRequest
-	5,  // 11: icebath.plugins.loops.v1.LoopsService.Stop:input_type -> icebath.plugins.loops.v1.LoopRequest
-	2,  // 12: icebath.plugins.loops.v1.LoopsService.List:output_type -> icebath.plugins.loops.v1.ListResponse
-	7,  // 13: icebath.plugins.loops.v1.LoopsService.Status:output_type -> icebath.plugins.loops.v1.StatusResponse
-	6,  // 14: icebath.plugins.loops.v1.LoopsService.SetLoop:output_type -> icebath.plugins.loops.v1.ChangeResponse
-	6,  // 15: icebath.plugins.loops.v1.LoopsService.SetHeartbeat:output_type -> icebath.plugins.loops.v1.ChangeResponse
-	6,  // 16: icebath.plugins.loops.v1.LoopsService.Pause:output_type -> icebath.plugins.loops.v1.ChangeResponse
-	6,  // 17: icebath.plugins.loops.v1.LoopsService.Resume:output_type -> icebath.plugins.loops.v1.ChangeResponse
-	6,  // 18: icebath.plugins.loops.v1.LoopsService.Stop:output_type -> icebath.plugins.loops.v1.ChangeResponse
-	12, // [12:19] is the sub-list for method output_type
-	5,  // [5:12] is the sub-list for method input_type
+	5,  // 9: icebath.plugins.loops.v1.LoopsService.SetWritable:input_type -> icebath.plugins.loops.v1.SetWritableRequest
+	6,  // 10: icebath.plugins.loops.v1.LoopsService.Pause:input_type -> icebath.plugins.loops.v1.LoopRequest
+	6,  // 11: icebath.plugins.loops.v1.LoopsService.Resume:input_type -> icebath.plugins.loops.v1.LoopRequest
+	6,  // 12: icebath.plugins.loops.v1.LoopsService.Stop:input_type -> icebath.plugins.loops.v1.LoopRequest
+	2,  // 13: icebath.plugins.loops.v1.LoopsService.List:output_type -> icebath.plugins.loops.v1.ListResponse
+	8,  // 14: icebath.plugins.loops.v1.LoopsService.Status:output_type -> icebath.plugins.loops.v1.StatusResponse
+	7,  // 15: icebath.plugins.loops.v1.LoopsService.SetLoop:output_type -> icebath.plugins.loops.v1.ChangeResponse
+	7,  // 16: icebath.plugins.loops.v1.LoopsService.SetHeartbeat:output_type -> icebath.plugins.loops.v1.ChangeResponse
+	7,  // 17: icebath.plugins.loops.v1.LoopsService.SetWritable:output_type -> icebath.plugins.loops.v1.ChangeResponse
+	7,  // 18: icebath.plugins.loops.v1.LoopsService.Pause:output_type -> icebath.plugins.loops.v1.ChangeResponse
+	7,  // 19: icebath.plugins.loops.v1.LoopsService.Resume:output_type -> icebath.plugins.loops.v1.ChangeResponse
+	7,  // 20: icebath.plugins.loops.v1.LoopsService.Stop:output_type -> icebath.plugins.loops.v1.ChangeResponse
+	13, // [13:21] is the sub-list for method output_type
+	5,  // [5:13] is the sub-list for method input_type
 	5,  // [5:5] is the sub-list for extension type_name
 	5,  // [5:5] is the sub-list for extension extendee
 	0,  // [0:5] is the sub-list for field type_name
@@ -826,7 +907,7 @@ func file_icebath_plugins_loops_v1_loops_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_icebath_plugins_loops_v1_loops_proto_rawDesc), len(file_icebath_plugins_loops_v1_loops_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   8,
+			NumMessages:   9,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

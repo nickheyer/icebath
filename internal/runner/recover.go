@@ -99,6 +99,7 @@ type asked struct {
 	Display      string              `json:"display,omitempty"`
 	Media        []*sessionsv1.Media `json:"media,omitempty"`
 	Author       tools.Author        `json:"author,omitzero"`
+	Asked        string              `json:"asked,omitempty"`
 	Instructions string              `json:"instructions,omitempty"`
 	Prefill      string              `json:"prefill,omitempty"`
 	Model        string              `json:"model,omitempty"`
@@ -127,19 +128,22 @@ type asked struct {
 	Occurrence   time.Time           `json:"occurrence,omitzero"`
 	Quiet        bool                `json:"quiet,omitempty"`
 	RequestID    string              `json:"request_id,omitempty"`
+	Events       []string            `json:"events,omitempty"`
 }
 
 // askedOf extracts the serializable fields from request.
 func askedOf(request Request) *asked {
 	return &asked{Profile: request.Profile, Source: request.Source, Origin: request.Origin, Title: request.Title, Session: request.Session,
 		Directory: request.Directory, From: request.From, FromLimit: request.FromLimit, Parent: request.Parent, Text: request.Text,
-		Display: request.Display, Media: request.Media, Author: request.Author, Instructions: request.Instructions, Prefill: request.Prefill,
-		Model: request.Model, Provider: request.Provider, Effort: request.Effort, Speed: request.Speed, Toolsets: request.Toolsets,
+		Display: request.Display, Media: request.Media, Author: request.Author, Asked: request.Asked, Instructions: request.Instructions,
+		Prefill: request.Prefill,
+		Model:   request.Model, Provider: request.Provider, Effort: request.Effort, Speed: request.Speed, Toolsets: request.Toolsets,
 		Restricted: request.Restricted, Skills: request.Skills,
 		Settings: maps.Clone(request.Settings), Steps: request.Steps, Unattended: request.Unattended, Finite: request.Finite,
 		Hidden: request.Hidden, WhenIdle: request.WhenIdle, Deliver: request.Deliver, Failure: request.Failure, Mirror: request.Mirror,
 		Promised: request.Promised, Limit: request.Limit, Idle: request.Idle, Rerun: request.Rerun, Pinned: request.Pinned,
-		Attempt: request.Attempt, Occurrence: request.Occurrence, Worker: request.Worker, Quiet: request.Quiet, RequestID: request.RequestID}
+		Attempt: request.Attempt, Occurrence: request.Occurrence, Worker: request.Worker, Quiet: request.Quiet, RequestID: request.RequestID,
+		Events: slices.Clone(request.Events)}
 }
 
 // request reconstructs a Request from the persisted snapshot, or an empty Request if nil.
@@ -149,11 +153,12 @@ func (a *asked) request() Request {
 	}
 	return Request{Profile: a.Profile, Source: a.Source, Origin: a.Origin, Title: a.Title, Session: a.Session, Directory: a.Directory,
 		From: a.From, FromLimit: a.FromLimit, Parent: a.Parent, Text: a.Text, Display: a.Display, Media: a.Media, Author: a.Author,
-		Instructions: a.Instructions, Prefill: a.Prefill, Model: a.Model, Provider: a.Provider, Effort: a.Effort, Speed: a.Speed,
+		Asked: a.Asked, Instructions: a.Instructions, Prefill: a.Prefill, Model: a.Model, Provider: a.Provider, Effort: a.Effort, Speed: a.Speed,
 		Toolsets: a.Toolsets, Restricted: a.Restricted, Skills: a.Skills,
 		Settings: a.Settings, Steps: a.Steps, Unattended: a.Unattended, Finite: a.Finite, Hidden: a.Hidden, WhenIdle: a.WhenIdle,
 		Deliver: a.Deliver, Failure: a.Failure, Mirror: a.Mirror, Promised: a.Promised, Limit: a.Limit, Idle: a.Idle, Rerun: a.Rerun,
-		Pinned: a.Pinned, Attempt: a.Attempt, Occurrence: a.Occurrence, Worker: a.Worker, Quiet: a.Quiet, RequestID: a.RequestID}
+		Pinned: a.Pinned, Attempt: a.Attempt, Occurrence: a.Occurrence, Worker: a.Worker, Quiet: a.Quiet, RequestID: a.RequestID,
+		Events: a.Events}
 }
 
 // sweep is the background polling interval for recovery and queued deliveries.

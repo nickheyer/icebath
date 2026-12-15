@@ -299,6 +299,7 @@ import (
 	servermonitoring "github.com/nickheyer/icebath/v2/internal/server/monitoring"
 	serversecurity "github.com/nickheyer/icebath/v2/internal/server/security"
 	serverserver "github.com/nickheyer/icebath/v2/internal/server/server"
+	serverslash "github.com/nickheyer/icebath/v2/internal/server/slash"
 	serverstatus "github.com/nickheyer/icebath/v2/internal/server/status"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	sessionsbackup "github.com/nickheyer/icebath/v2/internal/sessions/backup"
@@ -383,6 +384,7 @@ import (
 	trajectoriesbackup "github.com/nickheyer/icebath/v2/internal/trajectories/backup"
 	trajectoriesdoctor "github.com/nickheyer/icebath/v2/internal/trajectories/doctor"
 	trajectoriesmonitoring "github.com/nickheyer/icebath/v2/internal/trajectories/monitoring"
+	trajectoriespause "github.com/nickheyer/icebath/v2/internal/trajectories/pause"
 	trajectoriesrunner "github.com/nickheyer/icebath/v2/internal/trajectories/runner"
 	trajectoriessecurity "github.com/nickheyer/icebath/v2/internal/trajectories/security"
 	trajectoriesserver "github.com/nickheyer/icebath/v2/internal/trajectories/server"
@@ -419,13 +421,16 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/worktrees"
 	worktreesbackup "github.com/nickheyer/icebath/v2/internal/worktrees/backup"
 	worktreesrunner "github.com/nickheyer/icebath/v2/internal/worktrees/runner"
+	"github.com/nickheyer/icebath/v2/pkg/fence"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// ComposeHeadless constructs core hosts, registers headless plugin and module facets, and wires integrations without starting
+// ComposeHeadless constructs core hosts, registers headless plugin facets, and wires integrations without starting
 // listeners or opening stores. Frontends attach their own facets afterward and pass themselves to Start.
-func ComposeHeadless(ctx context.Context, end context.CancelFunc, cfg *config.Config, mods ...Module) *Program {
-	prog := &Program{ctx: ctx, end: end, Config: cfg, mods: mods}
+func ComposeHeadless(ctx context.Context, end context.CancelFunc, cfg *config.Config) *Program {
+	prog := &Program{ctx: ctx, end: end, Config: cfg}
+	// Every process started from here on is tellable from the user's own programs at the control channel.
+	server.Enclose()
 	// Grant startup watchdog leases for remote config fetches and default image seeding.
 	cfg.Leasing(launch.StartupOf(ctx).Lease)
 	prog.initCoreHosts()
@@ -441,13 +446,6 @@ func ComposeHeadless(ctx context.Context, end context.CancelFunc, cfg *config.Co
 	// Changing hands the gateway the carrier it raises chat app list changes on, and its pairing store pairing changes.
 	prog.gw.Changing(regs.Changes)
 	defaults.Register(regs)
-	for _, mod := range mods {
-		if mod != nil {
-			if err := mod.Register(regs); err != nil {
-				panic(err)
-			}
-		}
-	}
 	// Declaring hands the masker the token shapes plugins declare for the services they speak to, read once every plugin registered.
 	prog.rd.Declaring(cfg.CredentialShapes)
 	prog.rd.Refresh()
@@ -549,6 +547,8 @@ func (p *Program) initCoreHosts() {
 
 	p.ap = approvals.New(cfg, p.ax, p.hk)
 	p.tm = terminal.New(cfg, p.hk)
+	// Register callback identifying background commands launched in separate scopes that outlive their parent run.
+	p.Server.Spawns(p.tm.Scoped)
 	// Exclude provider, speech, and secret store credential variables from child command environments.
 	p.tm.Managing(func(cfg *config.Config) []string {
 		return slices.Concat(p.p.Registry.CredentialEnv(), p.sp.CredentialEnv(cfg), p.sc.CredentialEnv(cfg))
@@ -560,6 +560,9 @@ func (p *Program) initCoreHosts() {
 	p.pk.Spawning(p.tm.ChildEnv)
 	p.pk.Sudoing(p.tm.Sudo)
 	p.sk = skills.New(cfg, &p.tl.Registry, p.pk, p.hk)
+	// Arm OS-level skill locks for the profile before starting any tool server, extension, or command.
+	fence.Arm()
+	p.sk.Fence(cfg)
 	// Pass non-passthrough provider key names to the skills guard.
 	p.sk.ProviderKeys(func(cfg *config.Config) []string {
 		passed := p.tm.Passthrough(cfg)
@@ -815,6 +818,7 @@ func (p *Program) wireDiagnosticsAndLifecycle() {
 	p.ps = pause.New(cfg)
 	pauserunner.Register(p.rn, p.ps)
 	runnerpause.Register(p.ps, p.rn)
+	trajectoriespause.Register(p.ps, p.tj)
 	gatewaypause.Register(p.ps, p.gw)
 	extensionspause.Register(p.ps, p.ex)
 
@@ -854,7 +858,8 @@ func (p *Program) wireFacets() {
 	msgraphbackup.Register(bk)
 	msgraphuninstall.Register(un, cfg, gr)
 
-	pauseslash.Register(sl, ps, cfg, &s.Registry)
+	pauseslash.Register(sl, ps, cfg)
+	serverslash.Register(sl, srv)
 	pauseserver.Register(srv, cfg, ps)
 	pausestatus.Register(su, ps)
 	pausedoctor.Register(dr, ps)

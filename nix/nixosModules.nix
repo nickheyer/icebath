@@ -254,17 +254,30 @@
                 pkgs.git
               ]
               ++ cfg.extraPackages;
+              # Match the systemd unit settings installed by icebath itself (internal/install/unit_linux.go).
+              # Disable start-rate limiting so systemd keeps restarting the server after repeated failures.
+              unitConfig.StartLimitIntervalSec = 0;
               serviceConfig = {
-                Type = "simple";
+                # Notify systemd when ready and send watchdog keepalives (internal/server/systemd.go)
+                # so dependent units wait for readiness and hung servers are automatically restarted.
+                Type = "notify";
+                NotifyAccess = "main";
+                WatchdogSec = 120;
                 User = cfg.user;
                 Group = cfg.group;
                 WorkingDirectory = cfg.workingDirectory;
                 ExecStart = "${package}/bin/icebath server";
                 Restart = cfg.restart;
+                # Always restart on launch.RestartExit (stalled start, stray signal, or /restart) without counting as failure.
+                RestartForceExitStatus = "75";
+                SuccessExitStatus = "75";
+                # Do not restart when another server already owns this settings folder (install.HeldExit).
+                RestartPreventExitStatus = "69";
                 RestartSec = cfg.restartSec;
-                # Allow active runs to drain gracefully before systemd kills remaining processes.
+                # Allow active runs to drain gracefully before systemd kills remaining processes (install.defaultStop).
                 KillMode = "mixed";
-                TimeoutStopSec = 90;
+                TimeoutStopSec = 120;
+                ExecStopPost = common.cgroupReaper;
                 UMask = "0007";
                 NoNewPrivileges = true;
                 ProtectSystem = "strict";
@@ -333,6 +346,12 @@
               serviceConfig = {
                 Type = "simple";
                 Restart = cfg.restart;
+                # `start -a` is the main process, so Type stays "simple" and inherits the container's exit status.
+                # Always restart on launch.RestartExit without counting it as a failure.
+                RestartForceExitStatus = "75";
+                SuccessExitStatus = "75";
+                # Do not restart when another server already owns this settings folder (install.HeldExit).
+                RestartPreventExitStatus = "69";
                 RestartSec = cfg.restartSec;
                 TimeoutStartSec = 900;
                 TimeoutStopSec = 90;

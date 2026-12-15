@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"math"
 	"net/http"
-	"net/netip"
 	"net/url"
 	"regexp"
 	"strconv"
@@ -16,14 +15,12 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	configapi "github.com/nickheyer/icebath/v2/internal/config"
 	openaiprovider "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/openai/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/speech/openai/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
 	"github.com/nickheyer/icebath/v2/internal/speech"
 	"github.com/nickheyer/icebath/v2/internal/speech/compatible"
-	"github.com/nickheyer/icebath/v2/internal/web"
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -129,29 +126,40 @@ func limit(job *speech.Job) int {
 	return job.Learned(c.Site(), model).Chars
 }
 
-// audioKey returns the OpenAI audio API key from AudioKeyEnv, KeyEnv, or a connected OpenAI account.
-func audioKey(job *speech.Job) string {
-	if key := job.Getenv(config.AudioKeyEnv); key != "" {
-		return key
-	}
-	return job.KeyAuth(config.KeyEnv, provider.AuthAPIKey, config.Name)
-}
-
-// speakRoute resolves the API key and base URL for OpenAI TTS, sending the main OpenAI key only to OpenAI hosts.
-func speakRoute(job *speech.Job) (string, string, error) {
-	base := job.Text(config.TTSBaseURL, openaiprovider.BaseURL)
+// route resolves the API key and base URL for OpenAI speech requests (TTS, STT, and live voice). The configured URL is always
+// honored (defaulting to OpenAI) without silent fallback. It uses VOICE_TOOLS_OPENAI_KEY for any host, falls back to the main
+// OpenAI key or connected account only for OpenAI's own host so keys never leak to third-party servers, and sends compatible.Keyless
+// to custom hosts (attaching keyAdvice if the server rejects unauthenticated calls). what labels the request type in missing-key errors.
+func route(job *speech.Job, setting, what string) (key, base string, err error) {
+	base = job.Text(setting, openaiprovider.BaseURL)
 	if dedicated := strings.TrimSpace(job.Getenv(config.AudioKeyEnv)); dedicated != "" {
 		return dedicated, base, nil
 	}
-	if httpx.BaseHostMatches(base, openaiprovider.Host) {
-		if key := audioKey(job); key != "" {
-			return key, base, nil
-		}
-	}
-	if private(base) || !httpx.BaseHostMatches(base, openaiprovider.Host) {
+	if !httpx.BaseHostMatches(base, openaiprovider.Host) {
 		return compatible.Keyless, base, nil
 	}
-	return "", "", speech.Misconfigured(fmt.Sprintf(noKey, "Text to speech"))
+	if key := job.KeyAuth(config.KeyEnv, provider.AuthAPIKey, config.Name); key != "" {
+		return key, base, nil
+	}
+	return "", "", speech.Misconfigured(fmt.Sprintf(noKey, what))
+}
+
+// keyAdvice returns guidance when a custom server rejects a keyless request, explaining which key env var to configure.
+// Returns "" when a key was sent or base targets OpenAI directly.
+func keyAdvice(key, base string) string {
+	if key != compatible.Keyless || httpx.BaseHostMatches(base, openaiprovider.Host) {
+		return ""
+	}
+	host := base
+	if parsed, err := url.Parse(base); err == nil && parsed.Host != "" {
+		host = parsed.Host
+	}
+	return "Set " + config.AudioKeyEnv + " in /keys to send a key to " + host + "."
+}
+
+// speakRoute resolves the API key and base URL for OpenAI TTS.
+func speakRoute(job *speech.Job) (string, string, error) {
+	return route(job, config.TTSBaseURL, "Text to speech")
 }
 
 // speaker returns the model catalog and TTS client for OpenAI.
@@ -165,8 +173,8 @@ func speaker(job *speech.Job) (compatible.Catalog, speech.OpenAI, error) {
 		return compatible.Catalog{}, speech.OpenAI{}, err
 	}
 	client := speech.SpeechClient(job.Config.Getenv, key, base)
-	client.Headers = headers
-	return compatible.Catalog{Service: config.Name, Base: base, Key: key, Headers: headers}, client, nil
+	client.Headers, client.KeyAdvice = headers, keyAdvice(key, base)
+	return compatible.Catalog{Service: config.Name, Base: base, Key: key, Headers: headers, KeyAdvice: client.KeyAdvice}, client, nil
 }
 
 // extra returns optional request fields supported by OpenAI-compatible TTS servers, such as lang_code and consent_attestation.
@@ -265,39 +273,9 @@ func stream(ctx context.Context, job *speech.Job, text string) (*speech.PCM, err
 	return &speech.PCM{Rate: rate, Chunks: speech.Chunks(response.Body, 64<<10, false)}, nil
 }
 
-// private reports whether address points to localhost, a LAN hostname, or a private IP range.
-func private(address string) bool {
-	parsed, err := url.Parse(address)
-	if err != nil {
-		return false
-	}
-	host := strings.ToLower(parsed.Hostname())
-	if host == "localhost" || strings.HasSuffix(host, ".local") || strings.HasSuffix(host, ".lan") || strings.HasSuffix(host, ".internal") {
-		return true
-	}
-	addr, err := netip.ParseAddr(host)
-	return err == nil && web.Private(addr)
-}
-
-// listenRoute resolves the API key and base URL for OpenAI transcription, sending the main OpenAI key to a custom URL only when
-// STT_OPENAI_BASE_URL is set.
+// listenRoute resolves the API key and base URL for OpenAI transcription.
 func listenRoute(job *speech.Job) (string, string, error) {
-	base := job.Text(config.STTBaseURL, openaiprovider.BaseURL)
-	switch key := job.Getenv(config.AudioKeyEnv); {
-	case key != "":
-		return key, base, nil
-	case private(base):
-		return compatible.Keyless, base, nil
-	}
-	if key := job.KeyAuth(config.KeyEnv, provider.AuthAPIKey, config.Name); key != "" {
-		if _, setting, ok := job.Config.Setting(config.STTBaseURL); ok {
-			if source, _ := job.Config.Source(setting); source == configapi.FromEnvironment {
-				return key, base, nil
-			}
-		}
-		return key, openaiprovider.BaseURL, nil
-	}
-	return "", "", speech.Misconfigured(fmt.Sprintf(noKey, "Speech to text"))
+	return route(job, config.STTBaseURL, "Speech to text")
 }
 
 // listener returns the model catalog and transcription client for OpenAI.
@@ -310,7 +288,7 @@ func listener(job *speech.Job) (compatible.Catalog, speech.OpenAI, error) {
 	if err != nil {
 		return compatible.Catalog{}, speech.OpenAI{}, err
 	}
-	return compatible.Catalog{Service: config.Name, Base: base, Key: key, Headers: client.Headers}, client, nil
+	return compatible.Catalog{Service: config.Name, Base: base, Key: key, Headers: client.Headers, KeyAdvice: client.KeyAdvice}, client, nil
 }
 
 // hearer builds the OpenAI transcription client with the OpenAI retry and timeout settings and the OpenAI attribution headers.
@@ -319,8 +297,10 @@ func hearer(job *speech.Job, key, base string) (speech.OpenAI, error) {
 	if err != nil {
 		return speech.OpenAI{}, err
 	}
-	return compatible.Client(job, key, base, job.Config.GetInt(config.MaxRetries),
-		time.Duration(job.Seconds(config.Timeout, time.Second)*float64(time.Second)), headers), nil
+	client := compatible.Client(job, key, base, job.Config.GetInt(config.MaxRetries),
+		time.Duration(job.Seconds(config.Timeout, time.Second)*float64(time.Second)), headers)
+	client.KeyAdvice = keyAdvice(key, base)
+	return client, nil
 }
 
 // attributed returns OpenAI organization, project, and custom headers when targeting the OpenAI host.

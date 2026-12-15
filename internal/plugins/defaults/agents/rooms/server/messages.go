@@ -10,11 +10,32 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/policy"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/room"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // continueTries is the maximum retry count when the room log advances during Continue.
 const continueTries = 3
+
+// posting returns the room actor for a user message: either the /room chat sender keyed by room.ChatID, or the local user under name.
+func posting(ctx context.Context, from From, name string) room.Actor {
+	if by := tools.AuthorOf(ctx); by != (tools.Author{}) {
+		return room.Actor{Kind: room.ActorUser, ID: room.ChatID(by.ID), Name: strs.Head(strs.Filled(by.Name, by.ID), room.MaxName),
+			Profile: from.Profile}
+	}
+	return room.Actor{Kind: room.ActorUser, ID: "local", Name: name, Profile: from.Profile}
+}
+
+// signed attaches the /room chat sender to draft's Message payload so triggered member replies run with their permissions,
+// or leaves draft unchanged for the local user.
+func signed(ctx context.Context, draft room.Draft) room.Draft {
+	by := tools.AuthorOf(ctx)
+	if said, ok := draft.Payload.(room.Message); ok && by != (tools.Author{}) {
+		said.By, _ = tools.CleanAuthor(by.ID, by.Name, by.Bot, 0, "")
+		draft.Payload = said
+	}
+	return draft
+}
 
 // Send posts a user message to the room, starting or continuing a discussion on the target thread (defaults to main).
 // Returns the written event and whether it was replayed by client ID; preparation failures are logged and retried in the background.
@@ -31,12 +52,12 @@ func (v *Verbs) Send(ctx context.Context, from From, id, client, thread, name, t
 	if client = strings.TrimSpace(client); client == "" {
 		client = strs.Random(16)
 	}
-	sender := room.Actor{Kind: room.ActorUser, ID: "local", Name: cmp.Or(strings.TrimSpace(name), from.Profile), Profile: from.Profile}
+	sender := posting(ctx, from, cmp.Or(strings.TrimSpace(name), from.Profile))
 	draft, err := policy.Say(found, client, sender, thread, text, files)
 	if err != nil {
 		return room.Event{}, false, ruled(err)
 	}
-	event, replayed, err := v.post(ctx, found, draft, files)
+	event, replayed, err := v.post(ctx, found, signed(ctx, draft), files)
 	if err != nil {
 		return room.Event{}, false, err
 	}

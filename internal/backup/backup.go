@@ -131,8 +131,9 @@ type Healer interface {
 
 // Scrubber strips and restores embedded credentials inside Mixed files.
 type Scrubber interface {
-	// Scrub returns data with credentials removed for secret-free archives.
-	Scrub(cfg *config.Config, at Kept, data []byte) []byte
+	// Scrub returns data with credentials removed for secret-free archives. When the credentials cannot be removed it returns an error
+	// that tells the user why and what to fix, and the file stays out of the archive.
+	Scrub(cfg *config.Config, at Kept, data []byte) ([]byte, error)
 	// Rekey merges credentials from live into restored data when restoring a secret-free archive.
 	Rekey(cfg *config.Config, at Kept, data, live []byte) []byte
 }

@@ -231,6 +231,7 @@ func (r *Runner) Scheduling(profile string) bool {
 		return false
 	}
 	r.claims[profile] = release
+	r.reclaimed()
 	if want, ok := r.wants[profile]; ok {
 		want()
 		delete(r.wants, profile)
@@ -350,6 +351,7 @@ func (r *Runner) letGo(profile string) {
 	if release, ok := r.claims[profile]; ok {
 		release()
 		delete(r.claims, profile)
+		r.reclaimed()
 	}
 	if release, ok := r.wants[profile]; ok {
 		release()

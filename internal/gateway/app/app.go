@@ -646,7 +646,7 @@ func (p *page) install(a *gatewayv1.App) tea.Cmd {
 	})
 }
 
-// turn enables a configured app immediately, opens settings when credentials are missing, or prompts before disabling it.
+// turn enables an off app, opening settings when the server reports missing credentials, or prompts before disabling an on app.
 func (p *page) turn(a *gatewayv1.App) tea.Cmd {
 	set := func(on bool, busy, said string) tea.Cmd {
 		return act(p, busy, func() (*gatewayv1.TurnResponse, error) {
@@ -656,16 +656,7 @@ func (p *page) turn(a *gatewayv1.App) tea.Cmd {
 	if a.GetState() == gatewayv1.State_STATE_OFF {
 		p.hub.Busy("Enabling " + a.GetTitle() + "...")
 		return tui.Async(func() func() tea.Cmd {
-			ctx := p.kit.Env.Ctx
-			// Default-enabled platforms without credentials report STATE_OFF while their enabled toggle is already true.
-			if got, err := p.values.Get(ctx, &configv1.GetRequest{Profile: p.profile, Key: gatewayconfig.Enabled(a.GetName())}); err == nil &&
-				strings.TrimSpace(got.GetSetting().GetValue()) == "true" {
-				return func() tea.Cmd {
-					p.hub.Quiet()
-					return p.settings(a)
-				}
-			}
-			_, err := p.service.Turn(ctx, &gatewayv1.TurnRequest{Profile: p.profile, App: a.GetName(), On: true})
+			_, err := p.service.Turn(p.kit.Env.Ctx, &gatewayv1.TurnRequest{Profile: p.profile, App: a.GetName(), On: true})
 			return func() tea.Cmd {
 				if connect.CodeOf(err) == connect.CodeFailedPrecondition {
 					p.hub.Quiet()

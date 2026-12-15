@@ -8,11 +8,13 @@ import (
 	"os"
 	"os/exec"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
 	"golang.org/x/sys/unix"
 
+	"github.com/nickheyer/icebath/v2/pkg/fence"
 	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
@@ -35,6 +37,41 @@ type ptyProc struct {
 	eof    byte
 	// What was typed into the PTY, replayed through its line discipline to know how many end-of-file characters end the input.
 	input ptyInput
+	// Serializes exit signaling with reader deadlines on polled PTY masters so an expired deadline stays in place before new deadlines apply.
+	wake sync.Mutex
+	// Wake pipe for unpolled PTY masters: closing its write end interrupts blocking reads when the process exits or the PTY closes.
+	// Nil when the master uses the Go runtime poller.
+	wakeR, wakeW *os.File
+	// Held by an unpolled master reader while waiting on descriptors, and by Close while closing them.
+	live sync.Mutex
+	// Set before an unpolled master closes, so its reader never touches a descriptor that is gone.
+	shut atomic.Bool
+}
+
+// ptyOn wraps master in a process record, creating a wake pipe if the Go runtime poller cannot poll master directly.
+func ptyOn(master *os.File) (*ptyProc, error) {
+	p := &ptyProc{master: master, done: make(chan struct{}), eof: 4, input: ptyInput{known: true}}
+	if master.SetReadDeadline(time.Time{}) == nil {
+		return p, nil
+	}
+	var err error
+	if p.wakeR, p.wakeW, err = os.Pipe(); err != nil {
+		return nil, err
+	}
+	return p, nil
+}
+
+// exited marks the process as finished and wakes any reader blocked in ReadLive.
+func (p *ptyProc) exited() {
+	p.wake.Lock()
+	defer p.wake.Unlock()
+	close(p.done)
+	if p.wakeW != nil {
+		p.wakeW.Close()
+		return
+	}
+	// Setting an already-expired deadline interrupts any active blocking read and fails immediate follow-up reads.
+	_ = p.master.SetReadDeadline(time.Unix(1, 0))
 }
 
 // startPty launches argv in a new session attached to a PTY with the given dimensions.
@@ -43,33 +80,42 @@ func startPty(argv []string, dir string, env []string, rows, cols int) (*ptyProc
 	if err != nil {
 		return nil, err
 	}
-	if err := unix.IoctlSetWinsize(int(master.Fd()), unix.TIOCSWINSZ, &unix.Winsize{Row: uint16(rows), Col: uint16(cols)}); err != nil {
+	// The master's descriptor is used through term.Control and never through Fd, which would put it into blocking mode, where closing
+	// it waits for the read on it and so hangs nothing up.
+	size := &unix.Winsize{Row: uint16(rows), Col: uint16(cols)}
+	if err := term.Control(master, func(fd int) error { return unix.IoctlSetWinsize(fd, ptyWinsizeSet, size) }); err != nil {
 		master.Close()
 		slave.Close()
 		return nil, err
 	}
-	eof := byte(4)
+	p, err := ptyOn(master)
+	if err != nil {
+		master.Close()
+		slave.Close()
+		return nil, err
+	}
 	if tio, err := unix.IoctlGetTermios(int(slave.Fd()), termiosRequest); err == nil {
-		eof = tio.Cc[unix.VEOF]
+		p.eof = tio.Cc[unix.VEOF]
 	}
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Dir, cmd.Env = dir, env
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = slave, slave, slave
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true, Ctty: 0}
-	if err := cmd.Start(); err != nil {
-		master.Close()
+	if err := fence.Start(cmd); err != nil {
+		p.hangup()
 		slave.Close()
 		return nil, err
 	}
+	lead(cmd)
 	slave.Close()
-	p := &ptyProc{cmd: cmd, master: master, done: make(chan struct{}), eof: eof, input: ptyInput{known: true}}
+	p.cmd = cmd
 	go func() {
 		cmd.Wait()
 		if state := cmd.ProcessState; state != nil && signalOf(state) == 0 {
 			code := state.ExitCode()
 			p.code = &code
 		}
-		close(p.done)
+		p.exited()
 	}()
 	return p, nil
 }
@@ -85,34 +131,91 @@ func (p *ptyProc) Read(buf []byte) (int, error) {
 	return n, err
 }
 
-// ReadWithin reads from the PTY master, blocking indefinitely when timeout <= 0 or waiting at most timeout before reporting ready=false.
-func (p *ptyProc) ReadWithin(buf []byte, timeout time.Duration) (int, bool, error) {
-	if timeout <= 0 {
-		n, err := p.Read(buf)
-		return n, n > 0, err
+// ReadLive waits for output for as long as the process lives, with no time limit and without waking in between: the wait ends when
+// output arrives, when the process exits, and when the PTY closes. It reports ready=false with no error once the process has exited,
+// and io.EOF when the PTY is closed or hung up. A job has one reader, and only that reader calls ReadLive and ReadWithin.
+func (p *ptyProc) ReadLive(buf []byte) (int, bool, error) {
+	if !p.Alive() {
+		return 0, false, nil
 	}
+	if p.wakeR != nil {
+		return p.await(buf, -1)
+	}
+	// The reader waits through the runtime's poller, so the master stays a file that Close and the exit can interrupt.
+	n, err := p.Read(buf)
+	if errors.Is(err, os.ErrDeadlineExceeded) {
+		return n, n > 0, nil
+	}
+	return n, n > 0, err
+}
+
+// ReadWithin reads from the PTY master, waiting up to timeout before returning ready=false.
+// Bounds post-exit draining when a surviving descendant keeps the PTY slave open.
+func (p *ptyProc) ReadWithin(buf []byte, timeout time.Duration) (int, bool, error) {
 	p.mu.Lock()
-	if p.closed {
-		p.mu.Unlock()
+	closed := p.closed
+	p.mu.Unlock()
+	if closed {
 		return 0, false, io.EOF
 	}
-	fd := int(p.master.Fd())
-	p.mu.Unlock()
-	deadline := time.Now().Add(timeout)
+	if timeout <= 0 {
+		return 0, false, nil
+	}
+	if p.wakeR != nil {
+		return p.await(buf, timeout)
+	}
+	p.wake.Lock()
+	err := p.master.SetReadDeadline(time.Now().Add(timeout))
+	p.wake.Unlock()
+	if err != nil {
+		return 0, false, io.EOF
+	}
+	n, err := p.Read(buf)
+	// The read deadline is cleared only while the process is alive. After exit, the expired deadline prevents unbounded blocking until
+	// the next bounded read sets its own timeout.
+	p.wake.Lock()
+	if p.Alive() {
+		_ = p.master.SetReadDeadline(time.Time{})
+	}
+	p.wake.Unlock()
+	if errors.Is(err, os.ErrDeadlineExceeded) {
+		return n, n > 0, nil
+	}
+	return n, n > 0, err
+}
+
+// await waits on a blocking unpolled PTY master for output or hangup. A negative timeout waits indefinitely until output arrives or the
+// wake pipe closes (returning ready=false), while a non-negative timeout returns after that duration.
+func (p *ptyProc) await(buf []byte, limit time.Duration) (int, bool, error) {
+	p.live.Lock()
+	defer p.live.Unlock()
+	if p.shut.Load() {
+		return 0, false, io.EOF
+	}
+	fds := []unix.PollFd{{Fd: int32(p.master.Fd()), Events: unix.POLLIN}}
+	if limit < 0 {
+		fds = append(fds, unix.PollFd{Fd: int32(p.wakeR.Fd()), Events: unix.POLLIN})
+	}
+	deadline := time.Now().Add(limit)
 	for {
-		remaining := time.Until(deadline)
-		if remaining <= 0 {
-			return 0, false, nil
+		wait := -1
+		if limit >= 0 {
+			remaining := time.Until(deadline)
+			if remaining <= 0 {
+				return 0, false, nil
+			}
+			wait = max(int(remaining.Milliseconds()), 1)
 		}
-		fds := []unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}}
-		ready, err := unix.Poll(fds, max(int(remaining.Milliseconds()), 1))
-		if errors.Is(err, syscall.EINTR) {
+		_, err := unix.Poll(fds, wait)
+		switch {
+		case errors.Is(err, syscall.EINTR):
 			continue
-		}
-		if err != nil {
+		case err != nil:
 			return 0, false, err
-		}
-		if ready == 0 {
+		case p.shut.Load():
+			return 0, false, io.EOF
+		case fds[0].Revents == 0:
+			// The time ran out, or the wake pipe fired with nothing to read.
 			return 0, false, nil
 		}
 		n, rerr := p.Read(buf)
@@ -206,11 +309,26 @@ func (p *ptyProc) Close() error {
 	if p.closed {
 		return nil
 	}
-	p.master.Close()
+	p.hangup()
 	time.Sleep(ptyPause)
 	if p.Alive() && !p.Terminate(true) {
 		return errNotTerminated
 	}
 	p.closed = true
 	return nil
+}
+
+// hangup closes the PTY master to deliver SIGHUP to its session. For unpolled masters, readers are woken and drained before closing
+// the file descriptors.
+func (p *ptyProc) hangup() {
+	if p.wakeR == nil {
+		p.master.Close()
+		return
+	}
+	p.shut.Store(true)
+	p.wakeW.Close()
+	p.live.Lock()
+	defer p.live.Unlock()
+	p.master.Close()
+	p.wakeR.Close()
 }

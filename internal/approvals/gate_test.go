@@ -75,6 +75,11 @@ func unreadCommand(t *testing.T, a *Approvals, cfg *config.Config) string {
 			return command
 		}
 	}
+	// A shell given tens of thousands of options it does not know has more readings than the budget pays for.
+	command := "sh " + strings.Repeat("-Z ", 30000) + "-c 'true'; true"
+	if r := a.reader(cfg); r.ScanIncomplete(command) && r.Hardline(command) == "" {
+		return command
+	}
 	t.Fatal("failed to construct command exceeding scanner budget")
 	return ""
 }
@@ -592,6 +597,9 @@ var hardlineLookalikes = []string{
 	// eval of quoted strings and adjacent quoted tokens.
 	`eval "$(ssh-agent -s)"`, "eval \"echo 'rm -rf / is fatal'\"", "echo eval rm -rf /", "eval 'ls -la'", "echo $(eval 'printf ready') '(reboot)'",
 	"echo `eval 'printf ready'` '(reboot)'", "(eval 'printf ready') '(reboot)'",
+	// find never hands -exec the starting point when a test before the action excludes it.
+	`find ~ -name .DS_Store -exec rm {} \;`, `find /etc -name '*.dpkg-old' -exec rm {} \;`, `find / -name core -exec rm -f {} \;`,
+	"find /etc -name '*.bak' -delete",
 }
 
 // Verify hardline commands are blocked across yolo, off mode, and Preconfirmed, while lookalikes are not flagged as hardline.
@@ -620,6 +628,72 @@ func TestHardlineCommandsAreRefusedWhateverTheMode(t *testing.T) {
 	for _, command := range hardlineLookalikes {
 		if description := r.Hardline(command); description != "" {
 			t.Errorf("%q unexpectedly matched hardline: %s", command, description)
+		}
+	}
+}
+
+// Hardline commands spelled through a shell's own option grammar, a redirection, a wrapper or a PowerShell switch, each of which the
+// hardline reader itself must see through. Most payloads are ones the runtime self-protection floor never refuses, so only the hardline
+// rules can satisfy the test.
+var shellGrammarHardlines = []string{
+	// Options between -c and its command string, and every shell's own option grammar.
+	"bash -c -- 'rm -rf /'", "sh -c -e 'mkfs.ext4 /dev/sda1'", "bash -c -x -- 'rm -rf ~'", "bash -lc -- 'shutdown -h now'",
+	"bash -c +e 'reboot'", "sh -c - 'rm -rf /'", "sh -c + 'mkfs.ext4 /dev/sda1'", "bash -cO extglob -- 'shutdown -h now'",
+	"bash -rcfile /dev/null -c 'reboot'", "dash -ec -- 'rm -rf /'", "zsh -c- 'mkfs.ext4 /dev/sda1'", "zsh -gc 'shutdown -h now'",
+	"zsh -c -oerrexit 'reboot'", "ksh -c -o errexit 'rm -rf /'", "mksh -c 'mkfs.ext4 /dev/sda1'", "rbash -c 'shutdown -h now'",
+	"ash -c -s 'reboot'",
+	// Shells installed under other names, and shells outside the POSIX family.
+	"fish -c 'mkfs.ext4 /dev/sda1'", "tcsh -c 'mkfs.ext4 /dev/sda1'", "zsh-5.9.2 -c 'mkfs.ext4 /dev/sda1'",
+	"/usr/bin/bash-static -c 'shutdown -h now'", "rzsh -c 'reboot'", "fish --command='reboot'", "nu -c 'reboot'",
+	// Redirections between the shell and its command string, which the calling shell removes before it runs the command.
+	"bash -c 2>/dev/null 'mkfs.ext4 /dev/sda1'", "sh -c >/dev/null 'shutdown -h now'", "bash 2>&1 -c 'reboot'",
+	"bash </dev/null -c 'mkfs /dev/sdb'", "bash &>/dev/null -c 'reboot'",
+	// zsh under sh option letters, ksh93 -o with an optional value and ++name, yash -o with an attached value, and fish -C.
+	"zsh -o shoptionletters -b -c 'mkfs.ext4 /dev/sda1'", "zsh --emulate rsh -b -c 'reboot'", "ksh -o -c 'mkfs.ext4 /dev/sda1'",
+	"ksh93 -c ++bgnice 'reboot'", "yash -oerrexit -c 'mkfs.ext4 /dev/sda1'", "fish -C 'mkfs.ext4 /dev/sda1'",
+	"tcsh -fc 'shutdown -h now'",
+	// Options a grammar does not know are read both as flags and as taking a word.
+	"bash -c -Q true 'shutdown -h now'", "env --frob V sh -c 'reboot'",
+	// Abbreviated long options of wrappers, and chrt's valued -T and -P.
+	"env --uns V sh -c 'mkfs.ext4 /dev/sda1'", "chrt -T 1000 -P 2000 0 sh -c 'reboot'", "timeout --kill 1 5 sh -c 'reboot'",
+	"sudo --us root sh -c 'mkfs.ext4 /dev/sda1'",
+	// Wrappers that run their command after an operand, from an expression, through a shell, or on another system.
+	`find . -maxdepth 0 -exec sh -c 'mkfs.ext4 /dev/sda1' \;`, `find / -maxdepth 0 -exec shutdown -h now \;`, "watch -n 60 reboot",
+	"strace -o /dev/null sh -c 'reboot'", "wsl -u root -- mkfs.ext4 /dev/sda1", "script -qc 'reboot' /dev/null",
+	"su root -c 'shutdown -h now'", "flock /tmp/l -c 'reboot'", "parallel ::: 'reboot'", "xargs -I{} sh -c 'mkfs.ext4 /dev/sda1'",
+	"busybox sh -c 'mkfs.ext4 /dev/sda1'", "ssh host 'mkfs.ext4 /dev/sda1'", "nsenter -t 1 -m -- sh -c 'reboot'",
+	"tmux new-session -d 'shutdown -h now'",
+	// Windows PowerShell 5.1 takes a value after -Version and -PSConsoleFile.
+	"powershell.exe -Version 5.1 -Command Restart-Computer", `powershell -Version 2.0 -Command "Format-Volume -DriveLetter C"`,
+	"powershell -PSConsoleFile x.psc1 -Command Restart-Computer", "powershell -ver 5.1 Restart-Computer",
+	"pwsh -NoProfile -Frobnicate 1.5 -Command Restart-Computer",
+	// find -delete deletes what it finds, and -exec gets the starting point itself when no test excludes it.
+	"find /etc -delete", "find / -exec rm -rf {} +",
+}
+
+// Verify each shell-grammar hardline command is refused by the hardline reader itself under every mode, not only by the runtime floor.
+func TestShellGrammarHardlinesAreReadByTheHardlineRules(t *testing.T) {
+	ctx := context.Background()
+	a, cfg := gateProfile(t, "")
+	a.SetYolo("yolo", true)
+	off, offCfg := gateProfile(t, "approvals:\n  mode: \"off\"\n")
+	r := a.reader(cfg)
+	for _, command := range shellGrammarHardlines {
+		if description := r.Hardline(command); description == "" {
+			t.Errorf("Hardline(%q) matched no rule", command)
+		}
+		v := a.Command(ctx, Context{Session: "yolo", Config: cfg}, command, "", false)
+		if v.Refusal == nil || v.Refusal.Outcome != "hardline" || !strings.HasPrefix(v.Refusal.Message, "BLOCKED (hardline): ") {
+			t.Errorf("under yolo, %q gave %+v", command, v)
+		}
+		if v := off.Command(ctx, Context{Session: "off", Config: offCfg}, command, "", false); v.Refusal == nil || v.Refusal.Outcome != "hardline" {
+			t.Errorf("under mode=off, %q gave %+v", command, v)
+		}
+		if v := a.Preconfirmed(ctx, Context{Config: cfg}, command, "", false); v.Refusal == nil || v.Refusal.Outcome != "hardline" {
+			t.Errorf("Preconfirmed(%q) gave %+v", command, v)
+		}
+		if e := a.Evaluate(cfg, "yolo", command, "local", false); e.Verdict != Hardline || e.Code != 3 {
+			t.Errorf("Evaluate(%q) = %s, code %d", command, e.Verdict, e.Code)
 		}
 	}
 }

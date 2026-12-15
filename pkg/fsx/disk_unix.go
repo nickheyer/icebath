@@ -1,4 +1,4 @@
-//go:build !windows && !netbsd && !openbsd
+//go:build !windows && !netbsd && !openbsd && !solaris
 
 package fsx
 

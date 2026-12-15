@@ -8,8 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
-	"strconv"
 	"strings"
 	"time"
 
@@ -84,9 +82,16 @@ func draw(ctx context.Context, name, bin string, args func(svg, png string) []st
 	cmd := proc.Helper(run, nil, append([]string{bin}, args(in, out)...)...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
-	cmd.Cancel = func() error { return stopTree(cmd) }
+	// Converters can spawn child helper processes (such as a console wrapper for a GUI tool).
+	// Killing the process tree terminates all helpers immediately on timeout or exit.
+	tree := &proc.Tree{}
+	defer tree.Close()
+	cmd.Cancel = tree.Kill
 	cmd.WaitDelay = time.Second
-	ran := cmd.Run()
+	ran := tree.Start(cmd)
+	if ran == nil {
+		ran = tree.Wait()
+	}
 	if ran == nil || errors.Is(ran, exec.ErrWaitDelay) {
 		data, err := os.ReadFile(out)
 		if err != nil || !bytes.HasPrefix(data, []byte(pngSignature)) {
@@ -107,16 +112,4 @@ func draw(ctx context.Context, name, bin string, args func(svg, png string) []st
 		return nil, name + " failed: " + strings.TrimRight(said, ".") + ".", nil
 	}
 	return nil, fmt.Sprintf("%s failed with %v.", name, ran), nil
-}
-
-// stopTree terminates the converter process tree (via taskkill on Windows to catch child processes like inkscape.com).
-func stopTree(cmd *exec.Cmd) error {
-	if runtime.GOOS == "windows" {
-		ending, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		if proc.Helper(ending, nil, "taskkill", "/T", "/F", "/PID", strconv.Itoa(cmd.Process.Pid)).Run() == nil {
-			return nil
-		}
-	}
-	return cmd.Process.Kill()
 }

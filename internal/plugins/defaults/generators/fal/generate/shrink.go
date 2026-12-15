@@ -6,19 +6,14 @@ import (
 	"fmt"
 	"image"
 	"image/color"
-	"image/gif"
 	"image/jpeg"
 	"image/png"
 
-	"github.com/gen2brain/avif"
 	"github.com/rs/zerolog/log"
-	"golang.org/x/image/bmp"
 	"golang.org/x/image/draw"
-	"golang.org/x/image/tiff"
-	"golang.org/x/image/webp"
 
 	"github.com/nickheyer/icebath/v2/internal/generation"
-	"github.com/nickheyer/icebath/v2/internal/heic"
+	"github.com/nickheyer/icebath/v2/internal/images"
 )
 
 const (
@@ -65,40 +60,22 @@ func shrink(u string, budget int) string {
 	}
 }
 
-// decode decodes a supported image format after checking dimensions against bombPixels.
+// decode decodes an image through the guarded images reader, which contains a panicking decoder and applies images.MaxPixels,
+// after checking its dimensions against bombPixels.
 func decode(data []byte) (image.Image, error) {
-	var configOf func() (image.Config, error)
-	var decoded func() (image.Image, error)
-	reader := func() *bytes.Reader { return bytes.NewReader(data) }
-	switch generation.Sniff(data) {
-	case "image/png":
-		configOf, decoded = func() (image.Config, error) { return png.DecodeConfig(reader()) }, func() (image.Image, error) { return png.Decode(reader()) }
-	case "image/jpeg":
-		configOf, decoded = func() (image.Config, error) { return jpeg.DecodeConfig(reader()) }, func() (image.Image, error) { return jpeg.Decode(reader()) }
-	case "image/gif":
-		configOf, decoded = func() (image.Config, error) { return gif.DecodeConfig(reader()) }, func() (image.Image, error) { return gif.Decode(reader()) }
-	case "image/bmp":
-		configOf, decoded = func() (image.Config, error) { return bmp.DecodeConfig(reader()) }, func() (image.Image, error) { return bmp.Decode(reader()) }
-	case "image/webp":
-		configOf, decoded = func() (image.Config, error) { return webp.DecodeConfig(reader()) }, func() (image.Image, error) { return webp.Decode(reader()) }
-	case "image/tiff":
-		configOf, decoded = func() (image.Config, error) { return tiff.DecodeConfig(reader()) }, func() (image.Image, error) { return tiff.Decode(reader()) }
-	case "image/avif":
-		configOf, decoded = func() (image.Config, error) { return avif.DecodeConfig(reader()) }, func() (image.Image, error) { return avif.Decode(reader()) }
-	case "image/heic":
-		configOf, decoded = func() (image.Config, error) { return heic.DecodeConfig(reader()) }, func() (image.Image, error) { return heic.Decode(reader()) }
-	default:
-		return nil, fmt.Errorf("cannot identify image file")
-	}
-	config, err := configOf()
+	kind := images.Sniff(data)
+	width, height, err := images.Size(data, kind)
 	if err != nil {
 		return nil, err
 	}
-	if config.Width <= 0 || config.Height <= 0 || int64(config.Width)*int64(config.Height) > int64(bombPixels) {
-		return nil, fmt.Errorf("Image size (%d pixels) exceeds limit of %d pixels, could be decompression bomb DOS attack.",
-			int64(config.Width)*int64(config.Height), bombPixels)
+	if width <= 0 || height <= 0 {
+		return nil, fmt.Errorf("image dimensions %dx%d have no pixels", width, height)
 	}
-	return decoded()
+	if int64(width)*int64(height) > int64(bombPixels) {
+		return nil, fmt.Errorf("Image size (%d pixels) exceeds limit of %d pixels, could be decompression bomb DOS attack.",
+			int64(width)*int64(height), bombPixels)
+	}
+	return images.Decode(data, kind)
 }
 
 // opaque reports whether all pixels in img have full alpha opacity.

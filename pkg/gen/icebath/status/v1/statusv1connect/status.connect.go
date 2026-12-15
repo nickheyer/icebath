@@ -14,6 +14,8 @@ import (
 const (
 	// StatusServiceName is the fully-qualified name of the StatusService service.
 	StatusServiceName = "icebath.status.v1.StatusService"
+	// StatusWindowServiceName is the fully-qualified name of the StatusWindowService service.
+	StatusWindowServiceName = "icebath.status.v1.StatusWindowService"
 )
 
 // These constants are the procedure names of the RPCs defined in this package. They're exposed at
@@ -30,6 +32,10 @@ const (
 	StatusServiceDumpProcedure = "/icebath.status.v1.StatusService/Dump"
 	// StatusServiceHealthProcedure is the procedure name of the StatusService's Health RPC.
 	StatusServiceHealthProcedure = "/icebath.status.v1.StatusService/Health"
+	// StatusWindowServiceAsksProcedure is the procedure name of the StatusWindowService's Asks RPC.
+	StatusWindowServiceAsksProcedure = "/icebath.status.v1.StatusWindowService/Asks"
+	// StatusWindowServiceAnswerProcedure is the procedure name of the StatusWindowService's Answer RPC.
+	StatusWindowServiceAnswerProcedure = "/icebath.status.v1.StatusWindowService/Answer"
 )
 
 var (
@@ -168,6 +174,146 @@ func (h statusServiceHandler) health(ctx context.Context, _ connect.Spec, stream
 		return err
 	}
 	res, err := h.svc.Health(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+var (
+	statusWindowServiceAsksSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeServer,
+			Schema:     v1.File_icebath_status_v1_status_proto.Services().ByName("StatusWindowService").Methods().ByName("Asks"),
+			Procedure:  StatusWindowServiceAsksProcedure,
+		}
+	})
+	statusWindowServiceAnswerSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_status_v1_status_proto.Services().ByName("StatusWindowService").Methods().ByName("Answer"),
+			Procedure:  StatusWindowServiceAnswerProcedure,
+		}
+	})
+)
+
+// StatusWindowServiceClient is a client for the icebath.status.v1.StatusWindowService service.
+type StatusWindowServiceClient interface {
+	// Streams the asks the server sends the calling window for as long as the window keeps the stream open. Headers are sent once the
+	// window is registered, so a client may open the stream, wait for them, and then call Report.
+	Asks(context.Context, *v1.AsksRequest) (StatusWindowServiceAsksClientStream, error)
+	// Returns the sections an Ask asked the calling window to build.
+	Answer(context.Context, *v1.AnswerRequest) (*v1.AnswerResponse, error)
+}
+
+// NewStatusWindowServiceClient constructs a client for the icebath.status.v1.StatusWindowService
+// service. Multiple service clients may share a single connect.Client.
+func NewStatusWindowServiceClient(client *connect.Client) StatusWindowServiceClient {
+	return &statusWindowServiceClient{client: client}
+}
+
+// StatusWindowServiceAsksClientStream is the client stream for the StatusWindowService's Asks RPC.
+type StatusWindowServiceAsksClientStream struct {
+	stream connect.ClientStream
+}
+
+// Receive returns the next response message from the server.
+func (s StatusWindowServiceAsksClientStream) Receive() (*v1.Ask, error) {
+	var res v1.Ask
+	if err := s.stream.Receive(&res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+// Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
+// stream abandoned before io.EOF.
+func (s StatusWindowServiceAsksClientStream) Close() error {
+	return s.stream.Close()
+}
+
+// StatusWindowServiceHandler is an implementation of the icebath.status.v1.StatusWindowService
+// service.
+type StatusWindowServiceHandler interface {
+	// Streams the asks the server sends the calling window for as long as the window keeps the stream open. Headers are sent once the
+	// window is registered, so a client may open the stream, wait for them, and then call Report.
+	Asks(context.Context, *v1.AsksRequest, StatusWindowServiceAsksServerStream) error
+	// Returns the sections an Ask asked the calling window to build.
+	Answer(context.Context, *v1.AnswerRequest) (*v1.AnswerResponse, error)
+}
+
+// RegisterStatusWindowServiceHandler registers svc as the icebath.status.v1.StatusWindowService
+// implementation on server.
+func RegisterStatusWindowServiceHandler(server *connect.Server, svc StatusWindowServiceHandler) {
+	adapter := statusWindowServiceHandler{svc: svc}
+	server.Register(
+		connect.Method{Spec: statusWindowServiceAsksSpec(), Handler: adapter.asks},
+		connect.Method{Spec: statusWindowServiceAnswerSpec(), Handler: adapter.answer},
+	)
+}
+
+// StatusWindowServiceAsksServerStream is the server stream for the StatusWindowService's Asks RPC.
+type StatusWindowServiceAsksServerStream struct {
+	stream connect.ServerStream
+}
+
+// SendHeaders flushes the response headers without a message. The first Send does this implicitly.
+func (s StatusWindowServiceAsksServerStream) SendHeaders() error {
+	return s.stream.SendHeaders()
+}
+
+// Send sends a response message to the client.
+func (s StatusWindowServiceAsksServerStream) Send(res *v1.Ask) error {
+	return s.stream.Send(res)
+}
+
+// UnimplementedStatusWindowServiceHandler returns CodeUnimplemented from all methods.
+type UnimplementedStatusWindowServiceHandler struct{}
+
+func (UnimplementedStatusWindowServiceHandler) Asks(context.Context, *v1.AsksRequest, StatusWindowServiceAsksServerStream) error {
+	return connect.NewError(connect.CodeUnimplemented, "icebath.status.v1.StatusWindowService.Asks is not implemented")
+}
+
+func (UnimplementedStatusWindowServiceHandler) Answer(context.Context, *v1.AnswerRequest) (*v1.AnswerResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.status.v1.StatusWindowService.Answer is not implemented")
+}
+
+type statusWindowServiceClient struct {
+	client *connect.Client
+}
+
+func (c *statusWindowServiceClient) Asks(ctx context.Context, req *v1.AsksRequest) (StatusWindowServiceAsksClientStream, error) {
+	stream, err := c.client.CallServerStream(ctx, statusWindowServiceAsksSpec(), req)
+	if err != nil {
+		return StatusWindowServiceAsksClientStream{}, err
+	}
+	return StatusWindowServiceAsksClientStream{stream: stream}, nil
+}
+
+func (c *statusWindowServiceClient) Answer(ctx context.Context, req *v1.AnswerRequest) (*v1.AnswerResponse, error) {
+	var res v1.AnswerResponse
+	if err := c.client.CallUnary(ctx, statusWindowServiceAnswerSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+type statusWindowServiceHandler struct{ svc StatusWindowServiceHandler }
+
+func (h statusWindowServiceHandler) asks(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.AsksRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	return h.svc.Asks(ctx, &req, StatusWindowServiceAsksServerStream{stream: stream})
+}
+
+func (h statusWindowServiceHandler) answer(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.AnswerRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Answer(ctx, &req)
 	if err != nil {
 		return err
 	}

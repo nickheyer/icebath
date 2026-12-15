@@ -142,6 +142,11 @@ func (n *Notifier) say(ctx context.Context, cfg *config.Config, sub board.Subscr
 	return err
 }
 
+// senderHeld defers a wake while its chat sender lacks permission to write in the target chat, retrying once allowed.
+type senderHeld struct{ why string }
+
+func (e *senderHeld) Error() string { return e.why }
+
 // rouse dispatches a wake turn in the target session for the subscription and returns that session ID, or empty if none matches.
 func (n *Notifier) rouse(ctx context.Context, cfg *config.Config, store *board.Store, sub board.Subscription, task board.Task,
 	words string) (string, error) {
@@ -150,8 +155,14 @@ func (n *Notifier) rouse(ctx context.Context, cfg *config.Config, store *board.S
 		return "", err
 	}
 	first, _, _ := strings.Cut(words, "\n")
+	// Run the wake under the subscriber's or task author's chat identity (never locally) and defer if they lack chat access.
+	by := cmp.Or(sub.By, task.By)
+	if why := n.host.Refuses(ctx, cfg, session, by); why != "" {
+		return "", &senderHeld{why: why}
+	}
 	_, err = n.host.Dispatch(ctx, runner.Request{Profile: sub.Profile, Source: board.Source, Origin: "wake/" + store.Slug() + "/" + task.ID,
-		Title: "Task board", Session: session, Text: words, Display: "[board] " + strings.TrimPrefix(first, "[kanban] "), WhenIdle: true}, nil)
+		Title: "Task board", Session: session, Text: words, Display: "[board] " + strings.TrimPrefix(first, "[kanban] "),
+		Author: by, WhenIdle: true}, nil)
 	if err != nil {
 		return "", err
 	}
@@ -213,8 +224,9 @@ func (n *Notifier) handBack(ctx context.Context, store *board.Store, sub board.S
 
 // failed rewinds undelivered events, incrementing failure counts for real delivery errors and dropping permanently refused or failing targets.
 func (n *Notifier) failed(ctx context.Context, store *board.Store, sub board.Subscription, cause error) {
-	if ctx.Err() != nil || errors.Is(cause, runner.ErrBusy) || errors.Is(cause, runner.ErrStopping) || errors.Is(cause, gateway.ErrOffline) ||
-		!n.reached(sub) {
+	_, held := errors.AsType[*senderHeld](cause)
+	if ctx.Err() != nil || held || errors.Is(cause, runner.ErrBusy) || errors.Is(cause, runner.ErrStopping) ||
+		errors.Is(cause, gateway.ErrOffline) || !n.reached(sub) {
 		log.Debug().Str("board", store.Slug()).Str("task", sub.Task).Str("place", sub.Place).Err(cause).
 			Msg("Deferred subscription delivery; requeuing updates")
 		n.handBack(ctx, store, sub)

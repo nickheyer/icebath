@@ -131,3 +131,95 @@ func TestATicketForOneProfileImportsPlansAndInstallsNoOther(t *testing.T) {
 		t.Errorf("a refused install created %s", cfg.ProfileDir("research"))
 	}
 }
+
+func TestAliasAndAliasesRPCs(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+
+	makeService := func(sub string, names ...string) (*service, *config.Config) {
+		t.Helper()
+		dir := filepath.Join(t.TempDir(), sub)
+		t.Setenv(config.ManagedDirEnv, filepath.Join(dir, "managed"))
+		t.Setenv(config.ManagedSystemEnv, "")
+		cfg := config.New(dir)
+		t.Cleanup(func() { cfg.Close() })
+		p := profile.New(cfg)
+		if err := cfg.Load(); err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range append([]string{profile.Default}, names...) {
+			if err := os.MkdirAll(cfg.ProfileDir(name), 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return &service{profiles: p}, cfg
+	}
+
+	svcA, cfgA := makeService("data-a", "helper", "spare")
+	svcB, _ := makeService("data-b", "foreign")
+	ctx := t.Context()
+
+	// Create an alias belonging to another data folder in the same command bin directory.
+	if _, err := svcB.Alias(ctx, &profilev1.AliasRequest{Name: "foreign"}); err != nil {
+		t.Fatalf("other data folder Alias(foreign): %v", err)
+	}
+
+	// Round-trip Alias and Aliases scoped to svcA's data folder.
+	made, err := svcA.Alias(ctx, &profilev1.AliasRequest{Name: "helper"})
+	if err != nil {
+		t.Fatalf("Alias(helper): %v", err)
+	}
+	if made.GetAlias() != "helper" || made.GetPath() == "" {
+		t.Fatalf("Alias(helper) = %+v", made)
+	}
+	listed, err := svcA.Aliases(ctx, &profilev1.AliasesRequest{})
+	if err != nil {
+		t.Fatalf("Aliases(): %v", err)
+	}
+	if len(listed.GetAliases()) != 1 || listed.GetAliases()[0].GetAlias() != "helper" || listed.GetAliases()[0].GetPath() != made.GetPath() {
+		t.Fatalf("Aliases() = %+v, want only helper (foreign alias must not leak)", listed.GetAliases())
+	}
+
+	// Second alias via custom name shows both under helper.
+	if _, err := svcA.Alias(ctx, &profilev1.AliasRequest{Name: "helper", Alias: "h2"}); err != nil {
+		t.Fatalf("Alias(helper, h2): %v", err)
+	}
+	listed, err = svcA.Aliases(ctx, &profilev1.AliasesRequest{})
+	if err != nil {
+		t.Fatalf("Aliases() after second alias: %v", err)
+	}
+	if len(listed.GetAliases()) != 2 || listed.GetAliases()[0].GetAlias() != "h2" || listed.GetAliases()[1].GetAlias() != "helper" {
+		t.Fatalf("Aliases() = %+v, want [h2, helper]", listed.GetAliases())
+	}
+
+	// Remove the second alias.
+	removed, err := svcA.Alias(ctx, &profilev1.AliasRequest{Name: "helper", Alias: "h2", Remove: true})
+	if err != nil || !removed.GetRemoved() || removed.GetAlias() != "h2" {
+		t.Fatalf("Alias(remove h2) = (%+v, %v)", removed, err)
+	}
+
+	// Alias left by a deleted profile is listed as orphan and removable by its own name.
+	if _, err := svcA.Alias(ctx, &profilev1.AliasRequest{Name: "spare"}); err != nil {
+		t.Fatalf("Alias(spare): %v", err)
+	}
+	if err := os.RemoveAll(cfgA.ProfileDir("spare")); err != nil {
+		t.Fatal(err)
+	}
+	listed, err = svcA.Aliases(ctx, &profilev1.AliasesRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var spareAlias *profilev1.ShellAlias
+	for _, a := range listed.GetAliases() {
+		if a.GetAlias() == "spare" {
+			spareAlias = a
+		}
+	}
+	if spareAlias == nil || !spareAlias.GetOrphan() {
+		t.Fatalf("expected orphaned alias spare in %+v", listed.GetAliases())
+	}
+	if gone, err := svcA.Alias(ctx, &profilev1.AliasRequest{Name: "spare", Remove: true}); err != nil || !gone.GetRemoved() {
+		t.Fatalf("removing orphaned alias spare = (%+v, %v)", gone, err)
+	}
+}

@@ -18,6 +18,7 @@ import (
 	"github.com/rs/zerolog/log"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/git"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -71,6 +72,8 @@ type pruneVerdict struct {
 	candidate
 	verdict string
 	lock    string
+	// The tree's HEAD commit when it was checked, the only commit the verdict covers, or "" when it could not be read
+	head string
 }
 
 // classify checks candidate worktrees concurrently for dirty state, unpushed commits, and locks without modifying them.
@@ -81,25 +84,31 @@ func (w *Worktrees) classify(cfg *config.Config, repo string, found []candidate)
 	remote, github := w.remote(ctx, cfg), w.github(cfg)
 	heads := sync.OnceValue(func() map[string]string { return remoteHeads(ctx, repo, remote, 10*time.Second) })
 	one := func(c candidate) pruneVerdict {
+		// Read before every check, so a tree that commits while it is being checked no longer matches when it is reaped.
+		v := pruneVerdict{candidate: c, head: headOf(ctx, c.entry, 5*time.Second)}
 		if Dirty(c.entry, repo, 5*time.Second) {
-			return pruneVerdict{c, "dirty", ""}
+			v.verdict = "dirty"
+			return v
 		}
 		keepBranch := false
 		if Unpushed(c.entry, 5*time.Second) {
 			merged := allMerged(ctx, c.entry, 30*time.Second, 20, cache) || prMerged(c.entry, github, 15*time.Second, cache)
 			if !merged && !pushedExact(ctx, c.entry, heads(), 10*time.Second) {
-				return pruneVerdict{c, "unpushed", ""}
+				v.verdict = "unpushed"
+				return v
 			}
 			keepBranch = !merged
 		}
 		lock := w.lockState(ctx, repo, c.entry, 5*time.Second)
 		switch {
 		case lock == "live":
-			return pruneVerdict{c, "locked-live", ""}
+			v.verdict = "locked-live"
 		case keepBranch:
-			return pruneVerdict{c, "reap-keep-branch", lock}
+			v.verdict, v.lock = "reap-keep-branch", lock
+		default:
+			v.verdict, v.lock = "reap", lock
 		}
-		return pruneVerdict{c, "reap", lock}
+		return v
 	}
 	verdicts := make([]pruneVerdict, len(found))
 	slots := make(chan struct{}, max(1, min(8, runtime.NumCPU(), len(found))))
@@ -153,15 +162,21 @@ func (w *Worktrees) reap(repo string, verdicts []pruneVerdict, staleBefore time.
 	return stale, kept
 }
 
-// reapOne removes a single worktree and deletes its branch unless keep-branch is set.
+// reapOne removes a single worktree and deletes its branch unless keep-branch is set. The verdict holds for the commit the tree was
+// checked on, so a tree that has moved to another commit since stays for the next sweep to judge, and the branch goes only while it
+// points at that commit.
 func (w *Worktrees) reapOne(repo string, v pruneVerdict) (string, error) {
 	name := filepath.Base(v.entry)
 	ctx := context.Background()
+	if head := headOf(ctx, v.entry, 5*time.Second); head == "" || head != v.head {
+		log.Debug().Str("tree", name).Msg("Kept a stale worktree, because its commit changed since it was checked")
+		return "", nil
+	}
 	current, err := run(ctx, v.entry, nil, 5*time.Second, "branch", "--show-current")
 	if err != nil {
 		return "", err
 	}
-	branch := strings.TrimSpace(current.Stdout)
+	branch := strings.TrimRight(current.Stdout, "\r\n")
 	w.Hooks().Release(v.entry)
 	removed, err := run(ctx, repo, nil, 15*time.Second, "worktree", "remove", "--force", "--", v.entry)
 	if err != nil {
@@ -172,8 +187,8 @@ func (w *Worktrees) reapOne(repo string, v pruneVerdict) (string, error) {
 		return "", nil
 	}
 	if branch != "" && v.verdict != "reap-keep-branch" {
-		if _, err := run(ctx, repo, plain(), 10*time.Second, "branch", "-D", "--", branch); err != nil {
-			return branch, err
+		if gone, why := deleteAt(ctx, repo, branch, v.head, 10*time.Second); !gone {
+			log.Debug().Str("tree", name).Str("branch", branch).Msg("Did not delete pruned worktree branch because " + why)
 		}
 	}
 	log.Debug().Str("tree", name).Bool("force", v.force).Msg("Pruned stale worktree")
@@ -235,74 +250,155 @@ func footprint(repo string) {
 	}
 }
 
-// Grace period before unmerged orphan subagent branches become eligible for automatic branch pruning.
-const subagentGrace = 24 * time.Hour
+// Branch namespaces reserved from other features: worktree branches, subagent branches and PR checkouts. icebath deletes branches in
+// them on its own, so none of them counts as a ref that keeps commits.
+var claimedPrefixes = []string{"icebath/", "icebath-subagent/", "pr-"}
 
-// orphanBranches deletes unchecked-out icebath-generated and PR branches.
-func orphanBranches(repo string, protect map[string]bool) {
-	ctx := context.Background()
-	listing, ok, err := output(ctx, repo, 10*time.Second, "branch", "--format=%(refname:short)|%(committerdate:unix)")
-	if err != nil || !ok {
-		return
+// Branch prefixes the orphan sweep considers: auto-named worktree branches, subagent branches and PR checkouts.
+var prunedPrefixes = []string{"icebath/icebath-", "icebath-subagent/", "pr-"}
+
+// branchTip is a local branch and the commit it points at.
+type branchTip struct {
+	name string
+	tip  string
+	// True for a symbolic branch pointing at another ref
+	alias bool
+}
+
+// The for-each-ref format listedTips parses: full ref, object hash, and symref target separated by NULs.
+// Using full refs avoids tag collisions and preserves exact byte names.
+const tipFormat = "--format=%(refname)%00%(objectname)%00%(symref)"
+
+// branchTips lists local branches in repo with their tip commits, returning false if git fails.
+func branchTips(ctx context.Context, repo string, env map[string]string) ([]branchTip, bool) {
+	listed, err := run(ctx, repo, env, 10*time.Second, "for-each-ref", tipFormat, "refs/heads/")
+	if err != nil || listed.Code != 0 {
+		return nil, false
 	}
-	trees, err := run(ctx, repo, nil, 10*time.Second, "worktree", "list", "--porcelain")
-	if err != nil {
-		return
-	}
-	active := map[string]bool{"main": true}
-	for line := range strings.Lines(trees.Stdout) {
-		if branch, ok := strings.CutPrefix(strings.TrimRight(line, "\r\n"), "branch refs/heads/"); ok {
-			active[strings.TrimSpace(branch)] = true
+	return listedTips(listed.Stdout), true
+}
+
+// listedTips parses branches from for-each-ref output formatted with tipFormat.
+func listedTips(out string) []branchTip {
+	var tips []branchTip
+	for _, row := range strings.Split(out, "\n") {
+		fields := strings.Split(strings.TrimRight(row, "\r"), "\x00")
+		if len(fields) != 3 || fields[1] == "" {
+			continue
+		}
+		if name, ok := strings.CutPrefix(fields[0], "refs/heads/"); ok && name != "" {
+			tips = append(tips, branchTip{name: name, tip: fields[1], alias: fields[2] != ""})
 		}
 	}
-	if current, err := run(ctx, repo, nil, 5*time.Second, "branch", "--show-current"); err == nil {
-		if branch := strings.TrimSpace(current.Stdout); branch != "" {
+	return tips
+}
+
+// keepers returns tip commits for durable branches in tips (non-symbolic branches outside claimedPrefixes and skip).
+// Detached HEAD is excluded because moving checkout leaves its commits reachable only from reflogs.
+func keepers(tips []branchTip, skip ...string) []string {
+	var keep []string
+	for _, branch := range tips {
+		if !branch.alias && !Claimed(branch.name) && !slices.Contains(skip, branch.name) {
+			keep = append(keep, branch.tip)
+		}
+	}
+	return keep
+}
+
+// held reports whether all commits reachable from tip are also reachable from durable refs: durable branch tips in keep (see keepers),
+// remote-tracking branches, or tags. Detached HEAD and expiring archive refs do not count. Returns false on error or timeout.
+func held(ctx context.Context, repo string, env map[string]string, tip string, keep []string) bool {
+	// Pass commits via stdin so arbitrary branch counts fit, keeping --not scoped only to the trailing flags.
+	revs := []string{tip}
+	for _, commit := range keep {
+		revs = append(revs, "^"+commit)
+	}
+	result, err := git.Run(ctx, repo, env, 10*time.Second, []byte(strings.Join(revs, "\n")+"\n"), "rev-list", "--count", "--stdin", "--not",
+		"--remotes", "--tags", "--")
+	return err == nil && result.Code == 0 && strings.TrimSpace(result.Stdout) == "0"
+}
+
+// orphanBranches deletes unchecked-out, unprotected auto-named worktree, subagent, and PR branches when all their commits are reachable
+// from another durable ref (see held). Branches with unique commits are always kept. Each branch is deleted only if its tip still matches
+// the inspected commit (see deleteAt), and git itself rejects branches in use by a worktree, rebase, or bisect.
+func orphanBranches(repo string, protect map[string]bool) {
+	ctx := context.Background()
+	env := plain()
+	tips, ok := branchTips(ctx, repo, env)
+	if !ok {
+		return
+	}
+	trees, err := run(ctx, repo, env, 10*time.Second, "worktree", "list", "--porcelain")
+	if err != nil || trees.Code != 0 {
+		return
+	}
+	active := map[string]bool{}
+	for _, line := range printed(trees.Stdout) {
+		if branch, ok := strings.CutPrefix(line, "branch refs/heads/"); ok {
 			active[branch] = true
 		}
 	}
-	mergedSet := map[string]bool{}
-	if mergedOut, ok, err := output(ctx, repo, 10*time.Second, "branch", "--merged", "HEAD", "--format=%(refname:short)"); err == nil && ok {
-		for _, b := range strings.Split(mergedOut, "\n") {
-			if b = strings.TrimSpace(b); b != "" {
-				mergedSet[b] = true
-			}
-		}
-	}
-	cutoff := time.Now().Add(-subagentGrace).Unix()
-	var orphaned []string
-	for _, row := range strings.Split(listing, "\n") {
-		branch, stamp, _ := strings.Cut(strings.TrimSpace(row), "|")
-		branch = strings.TrimSpace(branch)
-		if branch == "" || active[branch] || protect[branch] || !pruned(branch) {
+	keep := keepers(tips)
+	deleted := 0
+	for _, branch := range tips {
+		if branch.alias || active[branch.name] || protect[branch.name] || !pruned(branch.name) || !held(ctx, repo, env, branch.tip, keep) {
 			continue
 		}
-		if strings.HasPrefix(branch, "icebath-subagent/") && !mergedSet[branch] {
-			ts, err := strconv.ParseInt(strings.TrimSpace(stamp), 10, 64)
-			if err != nil || ts > cutoff {
-				continue
-			}
+		if gone, why := deleteAt(ctx, repo, branch.name, branch.tip, 10*time.Second); gone {
+			deleted++
+		} else {
+			log.Debug().Str("branch", branch.name).Msg("Did not delete orphaned branch because " + why)
 		}
-		orphaned = append(orphaned, branch)
 	}
-	if len(orphaned) == 0 {
-		return
+	if deleted > 0 {
+		log.Debug().Int("count", deleted).Msg("Pruned orphaned branches")
 	}
-	for chunk := range slices.Chunk(orphaned, 50) {
-		quiet(repo, plain(), 30*time.Second, "Failed to prune orphaned branches", append([]string{"branch", "-D", "--"}, chunk...)...)
-	}
-	log.Debug().Int("count", len(orphaned)).Msg("Pruned orphaned branches")
 }
 
-// pruned reports whether branch is eligible for automatic branch pruning.
+// DropBranch deletes branch from repo when another ref keeps every commit on it (see held): a remote-tracking branch, a tag, or a
+// branch outside the namespaces icebath deletes from and outside the namespace branch is in. It returns "" when the branch is gone,
+// and otherwise why it stays, worded to follow "because". It is the delete to use after removing a worktree without proof that the
+// worktree was on that branch.
+func DropBranch(ctx context.Context, repo, branch string) string {
+	env := plain()
+	tips, ok := branchTips(ctx, repo, env)
+	if !ok {
+		return "git could not list the branches"
+	}
+	at := slices.IndexFunc(tips, func(tip branchTip) bool { return tip.name == branch })
+	if at < 0 {
+		return ""
+	}
+	// Branches under the same first name segment belong to the same feature, which deletes them under this same rule, so like the
+	// branch itself they never prove its commits kept.
+	skip := []string{branch}
+	if space, _, nested := strings.Cut(branch, "/"); nested {
+		for _, tip := range tips {
+			if strings.HasPrefix(tip.name, space+"/") {
+				skip = append(skip, tip.name)
+			}
+		}
+	}
+	switch {
+	case tips[at].alias:
+		return "it is only an alias for another branch"
+	case !held(ctx, repo, env, tips[at].tip, keepers(tips, skip...)):
+		return "it has commits not reachable from any other branch, remote, or tag"
+	}
+	if gone, why := deleteAt(ctx, repo, branch, tips[at].tip, 10*time.Second); !gone {
+		return why
+	}
+	return ""
+}
+
+// pruned reports whether branch is in a namespace the orphan sweep considers.
 func pruned(branch string) bool {
-	return strings.HasPrefix(branch, "icebath/icebath-") || strings.HasPrefix(branch, "icebath/wt-") ||
-		strings.HasPrefix(branch, "icebath-wt-") || strings.HasPrefix(branch, "icebath-subagent/") ||
-		strings.HasPrefix(branch, "pr-")
+	return slices.ContainsFunc(prunedPrefixes, func(prefix string) bool { return strings.HasPrefix(branch, prefix) })
 }
 
 // Claimed reports whether branch belongs to the icebath or PR namespaces reserved from other features.
 func Claimed(branch string) bool {
-	return strings.HasPrefix(branch, "icebath/") || strings.HasPrefix(branch, "icebath-subagent/") || pruned(branch)
+	return slices.ContainsFunc(claimedPrefixes, func(prefix string) bool { return strings.HasPrefix(branch, prefix) })
 }
 
 // Decision represents a planned sweep action for a single worktree.
@@ -321,6 +417,8 @@ type Decision struct {
 	Planned  float64 `json:"planned_at"`
 	mtime    time.Time
 	planned  time.Time
+	// The tree's HEAD commit when it was planned, the only commit Verdict covers
+	head string
 }
 
 // tenths rounds hours to one decimal place.
@@ -421,7 +519,7 @@ func (w *Worktrees) Plan(cfg *config.Config, repo string, hours float64, olderTh
 		name := filepath.Base(v.entry)
 		tier := Tier(name, hours)
 		d := &Decision{Name: name, Path: v.entry, AgeHours: tenths(now.Sub(v.mtime).Hours()), Mtime: float64(v.mtime.Unix()), Force: v.force,
-			Verdict: v.verdict, Lock: v.lock, Tier: tier, Planned: float64(now.Unix()), mtime: v.mtime, planned: now}
+			Verdict: v.verdict, Lock: v.lock, Tier: tier, Planned: float64(now.Unix()), mtime: v.mtime, planned: now, head: v.head}
 		_, archivable := keepReasons[v.verdict]
 		switch {
 		case len(live[v.entry]) > 0:
@@ -543,8 +641,10 @@ func (w *Worktrees) ArchiveThenRemove(cfg *config.Config, repo, tree, reason str
 	if found, known := heads(); published(repo, branch, found, known) {
 		return &ArchiveRemoval{Ref: archive.Ref, KeptBranch: branch, Removed: true}, nil
 	}
-	if _, err := run(context.Background(), repo, plain(), 10*time.Second, "branch", "-D", "--", branch); err != nil {
-		return nil, err
+	// Deletes the branch only if it still points at the archived worktree's HEAD commit.
+	if gone, why := deleteAt(context.Background(), repo, branch, archive.Meta.Head, 10*time.Second); !gone {
+		log.Debug().Str("tree", tree).Str("branch", branch).Msg("Did not delete archived worktree branch because " + why)
+		return &ArchiveRemoval{Ref: archive.Ref, KeptBranch: branch, Removed: true}, nil
 	}
 	return &ArchiveRemoval{Ref: archive.Ref, Removed: true}, nil
 }
@@ -608,7 +708,7 @@ func (w *Worktrees) Execute(cfg *config.Config, repo string, plan []*Decision) (
 			continue
 		}
 		if d.Action != "archive-remove" {
-			_, branches := w.reap(repo, []pruneVerdict{{candidate{d.Path, d.mtime, d.Force}, d.Verdict, lock}}, time.Time{})
+			_, branches := w.reap(repo, []pruneVerdict{{candidate{d.Path, d.mtime, d.Force}, d.Verdict, lock, d.head}}, time.Time{})
 			for branch := range branches {
 				kept[branch] = true
 			}

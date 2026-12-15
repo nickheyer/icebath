@@ -1,30 +1,33 @@
 package bitwarden
 
 import (
-	"cmp"
 	"context"
 	"strings"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	bitwardenconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/secrets/bitwarden/config"
-	"github.com/nickheyer/icebath/v2/internal/secrets"
+	bitwardensecrets "github.com/nickheyer/icebath/v2/internal/plugins/defaults/secrets/bitwarden/secrets"
+	bitwardenvault "github.com/nickheyer/icebath/v2/internal/plugins/defaults/secrets/bitwarden/vault"
 	"github.com/nickheyer/icebath/v2/internal/security"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-type checks struct{}
+type checks struct {
+	// store finds the bws program that reads a profile's secrets.
+	store *bitwardensecrets.Store
+}
 
 // registerSecurity registers Bitwarden security checks for unencrypted transport and writable CLI binaries.
-func registerSecurity(registry *security.Registry) {
-	registry.Register(checks{})
+func registerSecurity(registry *security.Registry, store *bitwardensecrets.Store) {
+	registry.Register(checks{store: store})
 }
 
-func (checks) Checks(*config.Config) []security.Check {
-	return []security.Check{{Name: "bitwarden.reach", Title: "How Bitwarden is reached", Run: reach}}
+func (c checks) Checks(*config.Config) []security.Check {
+	return []security.Check{{Name: "bitwarden.reach", Title: "How Bitwarden is reached", Run: c.reach}}
 }
 
-// reach checks whether Bitwarden transmits tokens/secrets over cleartext HTTP or executes a writable bw binary.
-func reach(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
+// reach checks whether Bitwarden uses cleartext HTTP or resolves to a writable binary (bws for profile secrets and bw for vault
+// autofill, using either the configured path or the binary found on PATH or among installed tools).
+func (c checks) reach(ctx context.Context, cfg *config.Config) ([]security.Finding, error) {
 	var out []security.Finding
 	server := strings.TrimSpace(cfg.GetString(bitwardenconfig.ServerURL))
 	if cfg.GetBool(bitwardenconfig.Enabled) && server != "" && security.Cleartext(server) {
@@ -33,12 +36,17 @@ func reach(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 				"access token and secrets in transit.",
 			Fix: "Set Server to an https:// URL in /secrets."})
 	}
-	if raw := strings.TrimSpace(cfg.GetString(bitwardenconfig.VaultBinary)); cfg.GetBool(bitwardenconfig.VaultEnabled) && raw != "" {
-		program := cmp.Or(strings.TrimSpace(cfg.GetPath(bitwardenconfig.VaultBinary)), fsx.ExpandHome(raw))
-		if !strings.ContainsAny(program, `/\`) {
-			program = secrets.Which(program, cfg.Getenv("PATH"))
+	if cfg.GetBool(bitwardenconfig.Enabled) && c.store != nil {
+		if program := c.store.Find(ctx, cfg, false); program != "" {
+			found, err := security.Swappable(program, "bws-", "the bws CLI that reads this profile's secrets")
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, found...)
 		}
-		if program != "" && fsx.IsFile(program) {
+	}
+	if cfg.GetBool(bitwardenconfig.VaultEnabled) {
+		if program := bitwardenvault.Binary(cfg); program != "" {
 			found, err := security.Swappable(program, "bw-", "the bw CLI run by the vault")
 			if err != nil {
 				return nil, err

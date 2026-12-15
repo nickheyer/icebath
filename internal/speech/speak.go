@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/rs/zerolog/log"
+	"github.com/spf13/cast"
 
 	speechconfig "github.com/nickheyer/icebath/v2/internal/speech/config"
 )
@@ -24,10 +25,12 @@ type Sink struct {
 	Data func(data []byte) error
 }
 
-// streamer returns the active streaming voice, or false if speech uses whole-file synthesis.
+// streamer returns the active streaming voice, or false if speech uses whole-file synthesis. When tts.streaming.provider is unset,
+// it follows the active reply voice (including Automatic selection) so live speech uses the same service as whole-file speech.
 func (j *Job) streamer() (Voice, bool) {
-	choice := Normal(j.Config.GetString(speechconfig.StreamingProvider))
-	if choice == speechconfig.AutoStreaming {
+	var voice Voice
+	switch choice := Normal(cast.ToString(j.Config.Raw(speechconfig.StreamingProvider))); choice {
+	case speechconfig.AutoStreaming:
 		voices := slices.DeleteFunc(j.Speech.Voices(j.Config), func(v Voice) bool { return v.Stream == nil })
 		slices.SortStableFunc(voices, func(a, b Voice) int { return a.Stream.Rank - b.Stream.Rank })
 		for _, voice := range voices {
@@ -36,9 +39,20 @@ func (j *Job) streamer() (Voice, bool) {
 			}
 		}
 		return Voice{}, false
+	case "":
+		spoken, _, ok := j.speaker()
+		if !ok {
+			return Voice{}, false
+		}
+		voice = spoken
+	default:
+		named, ok := j.Speech.Voice(j.Config, choice)
+		if !ok {
+			return Voice{}, false
+		}
+		voice = named
 	}
-	voice, ok := j.Speech.Voice(j.Config, choice)
-	if !ok || voice.Stream == nil || voice.Stream.Ready != nil && !voice.Stream.Ready(j) {
+	if voice.Stream == nil || voice.Stream.Ready != nil && !voice.Stream.Ready(j) {
 		return Voice{}, false
 	}
 	return voice, true
@@ -85,7 +99,8 @@ func (j *Job) Speak(ctx context.Context, text string, live bool, sink Sink) erro
 
 // stream synthesizes one sentence as PCM, splitting into pieces if it exceeds the voice limit.
 func (j *Job) stream(ctx context.Context, voice Voice, text string, sink Sink) error {
-	for _, piece := range Split(text, j.speakerLimit()) {
+	j.Speech.used(voice.Name)
+	for _, piece := range Split(text, j.Limit(voice)) {
 		if err := j.streamPiece(ctx, voice, piece, sink); err != nil {
 			return err
 		}

@@ -36,7 +36,6 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
-	"github.com/nickheyer/icebath/v2/pkg/ui/tty"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
@@ -69,15 +68,17 @@ type App struct {
 	Registry
 	// Harness host providing window, profile, device, and environment helpers, or nil before Seat.
 	host *harness.Host
-	// True when running against an in-process server rather than a remote server URL.
-	own    bool
-	remote string
+	// Only an in-process server pauses and exits with this window.
+	own bool
+	// The server runs on another computer, so path fields it reads complete nothing from this computer's files (elsewhere.go).
+	away bool
 	// Initial profile and server URL used for layout persistence keys.
 	home, started string
 	// Tracks whether Server has been called.
 	named bool
-	// Window layout preserved across a reconnect, guarded by mu.
+	// Window layout preserved across a reconnect, and the cards that live on with it by card key, guarded by mu.
 	carried *wm.Layout
+	panes   map[string]wm.Card
 	// One-slot turn that consent prompts for this computer take in the order they arrive, made on first use and guarded by mu.
 	consenting chan struct{}
 	// Reports whether switching to profile requires connecting to a different server.
@@ -98,7 +99,7 @@ type App struct {
 	refusing func(profile, backend, then string) string
 	// Control of how this computer is offered to a remote agent, or nil. Guarded by mu.
 	computer DeviceControl
-	// resume is the pane's OSC 7577 token, claimed when the app is built so no child process inherits it.
+	// resume is the pane's OSC 7577 token claimed at startup.
 	resume string
 	// tipping shows a startup tip; read from the Feature tips setting at each run.
 	tipping bool
@@ -210,11 +211,14 @@ func (r *Reconnect) Error() string {
 	return "reconnecting for profile " + r.Profile
 }
 
-// Server sets the active server address (empty for in-process) and records the initial profile for layout keys.
-func (a *App) Server(address, profile string) {
-	a.own, a.remote = address == "", address
+// Server keeps one layout per local profile even when another process hosts it.
+func (a *App) Server(reach harness.Reach) {
+	a.own, a.away = reach.Server == "", elsewhere(reach)
 	if !a.named {
-		a.named, a.home, a.started = true, profile, address
+		a.named, a.home = true, reach.Profile
+		if !reach.Local {
+			a.started = reach.Server
+		}
 	}
 }
 
@@ -229,19 +233,23 @@ func (a *App) Reconnect(profile string) {
 	a.mu.Lock()
 	kit, end := a.kit, a.end
 	if kit == nil {
-		a.pendingReconnect = r
-		a.mu.Unlock()
-		if end != nil {
+		if end == nil {
+			a.pendingReconnect = r
+		} else {
 			end(r)
 		}
+		a.mu.Unlock()
 		return
 	}
 	a.mu.Unlock()
 	kit.Apply(func() tea.Cmd {
-		a.carry(kit.WM.Layout())
-		if end != nil {
-			end(r)
+		if end == nil {
+			// No run is there to end, so the window stays and keeps its cards: only the layout is carried.
+			a.carry(kit.WM.Layout(), nil)
+			return nil
 		}
+		a.carry(kit.WM.Layout(), kit.Carry())
+		end(r)
 		return nil
 	})
 }
@@ -309,20 +317,13 @@ func (a *App) Getenv(profile, name string) string {
 	return a.host.Getenv(profile, name)
 }
 
-// New creates an App. It claims the terminal's resume token before the program starts any child process.
+// New creates an App.
 func New() *App {
-	return &App{resume: tty.ClaimResumeToken()}
+	return &App{}
 }
 
-// NewWithResumeToken creates an App seeded with a previously claimed OSC 7577 resume token.
-func NewWithResumeToken(token string) *App {
-	return &App{resume: cmp.Or(token, tty.ClaimResumeToken())}
-}
-
-// ResumeToken returns the OSC 7577 resume token claimed for this terminal pane.
-func (a *App) ResumeToken() string {
-	return a.resume
-}
+// runWindow runs the TUI window (overridden in tests).
+var runWindow = tui.Run
 
 // Run runs the TUI until quit or reconnect, then closes all registrants.
 func (a *App) Run(ctx context.Context, conn *connect.Client) (err error) {
@@ -399,7 +400,7 @@ func (a *App) Run(ctx context.Context, conn *connect.Client) (err error) {
 					return nil
 				}
 				if switched && a.connecting != nil && a.connecting(name) {
-					a.carry(kit.WM.Layout())
+					a.carry(kit.WM.Layout(), kit.Carry())
 					end(&Reconnect{Profile: name})
 					return nil
 				}
@@ -444,6 +445,8 @@ func (a *App) Run(ctx context.Context, conn *connect.Client) (err error) {
 	options.Graphics = a.rememberGraphics
 	// Tell suspend handlers whether replies stay attached to this process's local server.
 	options.Own = a.own
+	// Tell server-backed path inputs whether the server shares this machine's filesystem.
+	options.Elsewhere = a.away
 	// Provide the active window profile to screens; this is transient runtime state rather than a stored setting.
 	options.Settings[profileconfig.Active] = strconv.Quote(cmp.Or(a.hostProfile(), a.home, a.hostDefaultProfile()))
 	if err := started(get, &options); err != nil {
@@ -457,8 +460,16 @@ func (a *App) Run(ctx context.Context, conn *connect.Client) (err error) {
 	if err != nil {
 		return err
 	}
-	if carried := a.takeCarried(); carried != nil {
-		options.Layout = carried
+	carried, panes := a.takeCarried()
+	// The window takes ownership of carried cards once it starts. On earlier errors, discard them.
+	handed := false
+	defer func() {
+		if !handed {
+			tui.Discard(panes)
+		}
+	}()
+	if carried != nil {
+		options.Layout, options.Carried = carried, panes
 	} else if saved := a.windows(); saved != nil {
 		if !On(reopen) {
 			*saved = saved.Preferences()
@@ -479,7 +490,8 @@ func (a *App) Run(ctx context.Context, conn *connect.Client) (err error) {
 	var looks []theme.Theme
 	looks, tagged = profileStyles(ctx, styles)
 	options.Styles = map[string][]theme.Theme{stylesSource: looks}
-	if err = tui.Run(ctx, screens, options); err != nil {
+	handed = true
+	if err = runWindow(ctx, screens, options); err != nil {
 		return err
 	}
 	// Skip parting output when exiting to reconnect.
@@ -548,7 +560,7 @@ func (a *App) frameLog() string {
 		return ""
 	}
 	profile := a.hostDefaultProfile()
-	if a.own && a.home != "" {
+	if a.started == "" && a.home != "" {
 		profile = a.home
 	}
 	dir := filepath.Join(a.host.ProfileDir(profile), "logs")

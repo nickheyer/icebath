@@ -6,7 +6,6 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
@@ -55,7 +54,7 @@ func Apply(ctx context.Context, plan Plan) error {
 		default:
 			// Write through symlinks so dotfile links stay intact and only the target file is updated.
 			path := change.Path
-			if target, linked := filepath.EvalSymlinks(path); linked == nil {
+			if target, linked := fsx.Real(path); linked == nil {
 				path = target
 			}
 			if change.Backup != "" {

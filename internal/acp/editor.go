@@ -1035,15 +1035,8 @@ func (e *editor) prompt(ctx context.Context, request acp.PromptRequest) (any, er
 		}
 	}
 	cleanCtx := context.WithoutCancel(ctx)
-	tip := f.session()
-	ids := []string{tip}
-	if chain, err := store.Lineage(cleanCtx, tip); err == nil && len(chain) > 0 {
-		if idx := slices.Index(chain, began); idx >= 0 {
-			ids = chain[idx:]
-		}
-	}
 	var total *acp.Usage
-	for _, seg := range ids {
+	for _, seg := range sessions.TurnSegments(cleanCtx, store, began, f.session()) {
 		if seg == "" {
 			continue
 		}

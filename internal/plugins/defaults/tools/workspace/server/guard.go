@@ -7,10 +7,10 @@ import (
 	"strings"
 )
 
-// startupFiles are the shell startup files of a home, which run code at every login.
+// startupFiles lists shell startup files in a home directory that execute on login.
 var startupFiles = []string{".bashrc", ".bash_profile", ".bash_login", ".profile", ".zshrc", ".zprofile", ".zlogin", ".zshenv"}
 
-// systemFiles and systemFolders are account and privilege files of a POSIX system that workspace files never change.
+// systemFiles and systemFolders list POSIX account and privilege files that workspace APIs must never modify.
 var (
 	systemFiles   = []string{"/etc/sudoers", "/etc/passwd", "/etc/shadow"}
 	systemFolders = []string{"/etc/sudoers.d", "/etc/systemd"}
@@ -22,10 +22,10 @@ func under(p, base string) bool {
 	return base != "" && (p == base || strings.HasPrefix(p, base+"/"))
 }
 
-// guarded reports whether p, a path off this computer, is one a write or rename never touches there: a shell startup file of the
-// workspace user's home, or an account or privilege file of the system. On this computer the tool write guards judge these.
+// guarded reports whether remote path p is a home shell startup file or a system account/privilege file that non-local callers may not
+// write or rename. Local host paths are checked by the tool write guards instead.
 func guarded(p, home string) bool {
-	// Both are cleaned first, so a doubled or trailing separator never hides a guarded file.
+	// Clean both paths first so doubled or trailing separators cannot bypass matching.
 	p = path.Clean(p)
 	if home != "" {
 		home = path.Clean(home)
@@ -33,14 +33,17 @@ func guarded(p, home string) bool {
 	if home != "" && home != "/" && path.Dir(p) == home && slices.Contains(startupFiles, path.Base(p)) {
 		return true
 	}
-	if slices.Contains(systemFiles, p) {
-		return true
-	}
-	return slices.ContainsFunc(systemFolders, func(folder string) bool { return under(p, folder) })
+	return system(p)
 }
 
-// dataOff returns where icebath's data folder sits under home on the workspace machine: at the place it has under this computer's
-// home, or named as on this computer directly under home when it lives elsewhere here.
+// system reports whether remote path p is a system account or privilege file that workspace writes and renames must never modify.
+func system(p string) bool {
+	p = path.Clean(p)
+	return slices.Contains(systemFiles, p) || slices.ContainsFunc(systemFolders, func(folder string) bool { return under(p, folder) })
+}
+
+// dataOff returns where icebath's data directory sits under remote home, preserving its relative path under hostHome when
+// located there or falling back to its basename directly under home.
 func dataOff(dir, hostHome, home string) string {
 	if home == "" || home == "/" {
 		return ""

@@ -17,15 +17,16 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/extensions"
 	"github.com/nickheyer/icebath/v2/internal/packages"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
+	"github.com/nickheyer/icebath/v2/pkg/fence"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-const (
-	// grace is how long a program has to exit after closing stdin before its process tree is killed.
-	grace = 3 * time.Second
-	// drain is how long stdout/stderr pipes remain open after exit to finish reading buffered output.
-	drain = 3 * time.Second
-)
+// grace is how long a program has to exit after closing stdin before its process tree is killed.
+const grace = 3 * time.Second
+
+// drain is how long the stdout and stderr pipes remain open after exit for their readers to finish reading what the program left
+// in them, and how long the log copier then has to end once its pipe is closed.
+var drain = 3 * time.Second
 
 // purpose labels extension child processes in the process registry.
 const purpose = "extension"
@@ -71,13 +72,17 @@ func (r program) Start(_ context.Context, spec extensions.Spec) (extensions.Proc
 	}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = inR, outW, errW
 	terminal.NewSession(cmd)
-	err = cmd.Start()
+	// An extension acts for the agent, so it starts under the hold the operating system keeps on the locked skills, and where that hold
+	// cannot reach a running process a lock change ends it, which the extensions host answers by starting it again.
+	stamp := fence.Stamp()
+	err = fence.Start(cmd)
 	fsx.CloseAll(inR, outW, errW)
 	if err != nil {
 		fsx.CloseAll(inW, outR, errR)
 		return nil, err
 	}
 	tree := terminal.Watch(cmd)
+	tree.Follow(stamp)
 	if r.supervisor != nil {
 		tree.Own(r.supervisor)
 	}
@@ -89,7 +94,7 @@ func (r program) Start(_ context.Context, spec extensions.Spec) (extensions.Proc
 		logs = io.Discard
 	}
 	drained := make(chan struct{})
-	p := &process{tree: tree, in: inW, out: outR, errs: errR, drained: drained, done: make(chan struct{})}
+	p := &process{tree: tree, in: inW, out: outR, errs: errR, read: make(chan struct{}), drained: drained, done: make(chan struct{})}
 	go func() {
 		defer close(drained)
 		io.Copy(logs, errR)
@@ -121,16 +126,29 @@ type process struct {
 	tree *terminal.HostProc
 	// Stdin, stdout, and stderr pipes connected to the child process.
 	in, out, errs *os.File
-	drained       chan struct{}
-	done          chan struct{}
-	mu            sync.Mutex
+	// read closes when the reader of stdout, the protocol stream, reached its end: the first Read that returns an error, end of file
+	// included.
+	read  chan struct{}
+	ended sync.Once
+	// drained closes when the copier of stderr into the log returned.
+	drained chan struct{}
+	done    chan struct{}
+	mu      sync.Mutex
 	// killed is true when Stop terminated the process after grace expired.
 	killed bool
 	err    error
 	stop   sync.Once
 }
 
-func (p *process) Read(data []byte) (int, error)  { return p.out.Read(data) }
+// Read reads the program's standard output, and marks the stream read to its end when the pipe gives an error, end of file included.
+func (p *process) Read(data []byte) (int, error) {
+	n, err := p.out.Read(data)
+	if err != nil {
+		p.ended.Do(func() { close(p.read) })
+	}
+	return n, err
+}
+
 func (p *process) Write(data []byte) (int, error) { return p.in.Write(data) }
 func (p *process) Done() <-chan struct{}          { return p.done }
 
@@ -140,7 +158,7 @@ func (p *process) Err() error {
 	return p.err
 }
 
-// wait waits for exit, kills remaining descendant processes, drains stderr logs, releases tracking, and closes done.
+// wait waits for exit, kills remaining descendants, lets stdout/stderr pipe readers drain, releases tracking, and closes done.
 func (p *process) wait() {
 	pid := p.tree.Pid()
 	code, _ := p.tree.Wait(0)
@@ -150,14 +168,28 @@ func (p *process) wait() {
 	}
 	p.mu.Unlock()
 	p.tree.KillTree()
+	// Allow pipe readers to drain final stdout protocol frames and stderr logs written right before exit (bounded by drain).
+	// Closing stdout early aborts frame reads and causes pending calls to fail with a closed connection error.
 	timer := time.NewTimer(drain)
+	for read, drained := p.read, p.drained; read != nil || drained != nil; {
+		select {
+		case <-read:
+			read = nil
+		case <-drained:
+			drained = nil
+		case <-timer.C:
+			read, drained = nil, nil
+		}
+	}
+	timer.Stop()
+	fsx.CloseAll(p.in, p.out, p.errs)
+	// Closing its pipe ends the log copier at once, unless the log it writes into is stuck, which must not keep done from closing.
+	late := time.NewTimer(drain)
 	select {
 	case <-p.drained:
-		timer.Stop()
-	case <-timer.C:
+	case <-late.C:
 	}
-	fsx.CloseAll(p.in, p.out, p.errs)
-	<-p.drained
+	late.Stop()
 	terminal.UnregisterChild(pid)
 	p.tree.Release()
 	close(p.done)

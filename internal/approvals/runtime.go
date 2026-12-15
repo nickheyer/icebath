@@ -3,7 +3,6 @@ package approvals
 import (
 	"bytes"
 	"cmp"
-	"encoding/base64"
 	"io"
 	"os"
 	"os/user"
@@ -15,7 +14,6 @@ import (
 	"strings"
 	"sync"
 	"unicode"
-	"unicode/utf16"
 	"unicode/utf8"
 
 	"github.com/nickheyer/icebath/v2/internal/approvals/shell"
@@ -31,9 +29,7 @@ import (
 var (
 	// Separators preserved to track cwd transitions across subsequent segments.
 	runtimeSeparators = regexp.MustCompile(`\n|&&|\|\||[;|]`)
-	// Leading command wrappers tracked when lexer budget is exceeded.
-	runtimePrefixes = strs.Set("sudo", "command", "nohup", "exec", "env", "nice", "time")
-	posixDrive      = regexp.MustCompile(`^/(?:(mnt)/)?([a-zA-Z])/([^\n]+)\n?$`)
+	posixDrive        = regexp.MustCompile(`^/(?:(mnt)/)?([a-zA-Z])/([^\n]+)\n?$`)
 	// Comment delimiter that can hide command separators after cd.
 	runtimeComment = regexp.MustCompile(`(?:^|[` + strs.SpaceClass + `;&|()])#`)
 	// Parameter reference to HOME.
@@ -53,8 +49,6 @@ const (
 	maxSpellings = 1024
 	// Maximum byte length of any single expanded word spelling before marking unread.
 	maxWordBytes = 64 << 10
-	// Maximum brace expansion nesting depth.
-	maxBraces = 8
 	// Maximum bytes read from a script or substitution source file before marking unread.
 	maxScript = 1 << 20
 )
@@ -329,7 +323,8 @@ var declarers = strs.Set("export", "readonly", "declare", "typeset", "local")
 
 // stripPrefixes strips leading prefix keywords and variable assignments from tokens.
 func unprefixed(words []string) []string {
-	for len(words) > 0 && (runtimePrefixes[words[0]] || !strings.HasPrefix(words[0], "-") && !strings.HasPrefix(words[0], "/") &&
+	// A leading wrapper the table reads as running its next word as a command (sudo, env, nice, nohup and the rest) is dropped too.
+	for len(words) > 0 && (shell.Prefix(words[0]) || !strings.HasPrefix(words[0], "-") && !strings.HasPrefix(words[0], "/") &&
 		shell.Assigns(words[0])) {
 		words = words[1:]
 	}
@@ -579,18 +574,40 @@ func lineParts(command string) []linePart {
 	return append(parts, linePart{command[at:], ""})
 }
 
-// deletesRuntime inspects command from cwd for actions targeting icebath's binary, process, service, or package, returning runtimeUnread if bounds are exceeded and an unread portion references icebath.
+// deletesRuntime is deletesRuntimeIn for a command that starts in a fresh shell.
 func deletesRuntime(cfg *config.Config, command, cwd string) string {
+	return deletesRuntimeIn(cfg, command, cwd, nil)
+}
+
+// deletesRuntimeIn inspects command from cwd for actions targeting icebath's binary, process, service, or package, returning
+// runtimeUnread if bounds are exceeded and an unread portion references icebath. carried supplies prior session shell state (or nil when
+// starting fresh), overlaying its variables on the environment and inspecting its inline and triggered commands.
+func deletesRuntimeIn(cfg *config.Config, command, cwd string, carried *shell.Carried) string {
 	if strings.TrimSpace(command) == "" || program == "" {
 		return ""
 	}
-	env := commandEnv(cfg)
+	base := commandEnv(cfg)
+	env := func(name string) string {
+		if value, ok := carried.Variable(name); ok {
+			return value
+		}
+		return base(name)
+	}
 	read := func(l shell.Lexer, coarse bool) string {
 		rd := newReading(l, coarse, env, command)
 		w := walkFrom(cwd)
 		w.cdpath = strings.Contains(command, "CDPATH") || env("CDPATH") != ""
 		w.commented = runtimeComment.MatchString(command)
-		if found := rd.line(w, command, 0); found != "" {
+		found := ""
+		if coarse {
+			// The word-level pass uses a separate parse budget, and any incomplete portion is treated as unread.
+			if l.Run(func() { found = rd.line(w, command, 0) }) != nil {
+				rd.unread = true
+			}
+		} else {
+			found = rd.line(w, command, 0)
+		}
+		if found != "" {
 			return found
 		}
 		// Exceeded inspection limits trigger runtimeUnread only when unread portions reference icebath.
@@ -601,10 +618,21 @@ func deletesRuntime(cfg *config.Config, command, cwd string) string {
 		}
 		return ""
 	}
-	l := shell.New(command)
+	l := shell.NewIn(command, carried)
 	found := ""
-	if err := l.Run(func() { found = read(l, false) }); err != nil {
-		found = read(shell.Lexer{}, true)
+	var commands []string
+	if err := l.Run(func() {
+		if found = read(l, false); found == "" {
+			commands = l.CarriedCommands(command)
+		}
+	}); err != nil {
+		found = read(shell.NewIn(command, carried), true)
+	}
+	for _, text := range commands {
+		if found != "" {
+			break
+		}
+		found = deletesRuntimeIn(cfg, text, cwd, carried.Nested())
 	}
 	return found
 }
@@ -620,7 +648,7 @@ func unreadNames(cfg *config.Config, cwd, command string) bool {
 	return NamesRuntime(cfg, cwd, true, command) || holdsName(unquoted(command)) || bracedNames(command)
 }
 
-// bracedNamesRuntime scans unquoted brace expressions up to maxBraces levels and maxBraced words for runtime identifiers.
+// bracedNamesRuntime scans unquoted brace expressions up to shell.MaxBraceLevels*4 levels and maxBraced words for runtime identifiers.
 func bracedNames(text string) bool {
 	if !strings.Contains(text, "{") {
 		return false
@@ -628,12 +656,12 @@ func bracedNames(text string) bool {
 	count := 0
 	var walk func(word string, level int) bool
 	walk = func(word string, level int) bool {
-		open, end, items := braceAt(word)
+		open, end, items := shell.BraceAt(word)
 		if open < 0 {
 			count++
 			return holdsName(word) || holdsName(unquoted(word))
 		}
-		if level > maxBraces*4 {
+		if level > shell.MaxBraceLevels*4 {
 			return true
 		}
 		for _, item := range items {
@@ -744,7 +772,7 @@ func (rd *reading) define(text string) []string {
 			name = text[m[4]:m[5]]
 		}
 		open := m[1] - 1
-		end := closing(text, open)
+		end := shell.Closing(text, open)
 		if name == "" || end < 0 {
 			continue
 		}
@@ -866,7 +894,8 @@ func (rd *reading) part(w *walk, segment string, raw []string, cd bool, depth in
 	first := true
 	for start := range rd.l.Starts(segment) {
 		command := rd.l.CommandAt(segment, start)
-		if command == "" || command[0] == '(' || command[0] == '{' {
+		// A standalone '{' opens a command group, whereas '{' followed by non-whitespace starts a command-position brace expansion ({sh,-c,'x'}).
+		if command == "" || command[0] == '(' || command[0] == '{' && (len(command) == 1 || strings.IndexByte(" \t\r\n", command[1]) >= 0) {
 			continue
 		}
 		top := first
@@ -994,9 +1023,16 @@ func (rd *reading) coarsePart(w *walk, segment string, cd bool, piped *printed, 
 		if cd && i == 0 {
 			continue
 		}
-		run := slices.DeleteFunc(slices.Clone(all[i:]), func(word string) bool { return strings.Trim(word, "<>") == "" })
-		if at := slices.IndexFunc(run, func(word string) bool { return strings.Trim(word, coarseBreaks) == "" }); at >= 0 {
-			run = run[:at]
+		// Stops the command at the next separator-only word, excluding redirection operators.
+		var run []string
+		for _, next := range all[i:] {
+			if strings.Trim(next, "<>") == "" {
+				continue
+			}
+			if strings.Trim(next, coarseBreaks) == "" {
+				break
+			}
+			run = append(run, next)
 		}
 		for len(run) > 0 && !strings.HasPrefix(run[0], "-") && shell.Assigns(run[0]) {
 			run = run[1:]
@@ -1004,6 +1040,8 @@ func (rd *reading) coarsePart(w *walk, segment string, cd bool, piped *printed, 
 		if len(run) == 0 {
 			continue
 		}
+		// Charge one segment per word because each word is evaluated as a potential command start with the remaining words as arguments.
+		rd.l.Charge(len(run) + 1)
 		in, inHere, inPiped := []string(nil), "", (*printed)(nil)
 		if i == 0 {
 			in, inHere, inPiped = writes, here, piped
@@ -1045,7 +1083,7 @@ func substitutions(word string) []string {
 				i += j + 1
 			}
 		case c == '$' && i+1 < len(word) && word[i+1] == '(':
-			if end := closing(word, i+1); end > 0 {
+			if end := shell.Closing(word, i+1); end > 0 {
 				out = append(out, word[i+2:end])
 				i = end
 			}
@@ -1208,6 +1246,14 @@ func (rd *reading) act(w *walk, words, writes []string, here string, xargs bool,
 		found, same := rd.inline(w, text+" "+strings.Join(args, " "), nil, depth)
 		return found, same, nil
 	}
+	// Expand command-position brace expressions into argv words ({sh,-c,'x'} becomes sh -c x).
+	if spread, ok := rd.l.BraceWords(words[0]); ok {
+		spreadWords := make([]string, 0, len(spread)+len(args))
+		for _, item := range spread {
+			spreadWords = append(spreadWords, strs.Quote(item))
+		}
+		return rd.act(w, append(spreadWords, args...), nil, here, xargs, piped, depth)
+	}
 	start := rd.cuts
 	var extra []spelling
 	if xargs && piped != nil {
@@ -1247,7 +1293,7 @@ func (rd *reading) act(w *walk, words, writes []string, here string, xargs bool,
 			if out != nil {
 				out.cut = true
 			}
-		case readNames[name] || pythons.MatchString(name):
+		case readNames[name] || isShell(name) || pythons.MatchString(name):
 			// Inspection bounds prevented full scanning of this actionable command.
 			rd.unread = true
 		}
@@ -1291,18 +1337,20 @@ func (rd *reading) inline(w *walk, code string, params []string, depth int) (str
 var readNames = func() map[string]bool {
 	out := strs.Set("find", "dd", "curl", "wget", "sed", "perl", "ruby", "gawk", "awk", "go", "robocopy", "fsutil", "kill", "pkill", "skill",
 		"killall", "taskkill", "tskill", "stop-process", "spps", "wmic", "systemctl", "launchctl", "sc", "net", "stop-service", "restart-service",
-		"suspend-service", "remove-service", "set-service", "sv", "service", "rc-service", "rc-update", "eval", "source", ".", "su", "runuser",
-		"script", "sg", "env", "cmd", "powershell", "pwsh", "wsl", "alias", "set-alias", "new-alias", "sal", "nal", "set")
+		"suspend-service", "remove-service", "set-service", "sv", "service", "rc-service", "rc-update")
+	for name := range carriers {
+		out[name] = true
+	}
 	for name := range verbs {
 		out[name] = true
 	}
 	for name := range gnuPrefixed {
 		out["g"+name] = true
 	}
-	for name := range shells {
+	for name := range shell.Shells {
 		out[name] = true
 	}
-	for name := range runsRest {
+	for _, name := range shell.WrapperNames() {
 		out[name] = true
 	}
 	for name := range managers {
@@ -1317,9 +1365,8 @@ var readNames = func() map[string]bool {
 	for name := range interpreters {
 		out[name] = true
 	}
-	for _, name := range []string{"git", "tar", "bsdtar", "gtar", "unzip", "cpio", "bsdcpio", "7z", "7za", "7zz", "ar", "unrar", "jar", "ssh",
-		"sftp", "autossh", "slogin", "docker", "podman", "nerdctl", "make", "gmake", "bmake", "just", "crontab", "at", "batch", "trap",
-		"complete", "compgen", "bind", "bindkey"} {
+	for _, name := range []string{"git", "tar", "bsdtar", "gtar", "unzip", "cpio", "bsdcpio", "7z", "7za", "7zz", "ar", "unrar", "jar",
+		"sftp", "make", "gmake", "bmake", "just", "crontab", "at", "batch", "trap", "complete", "compgen", "bind", "bindkey"} {
 		out[name] = true
 	}
 	return out
@@ -1412,12 +1459,15 @@ func (rd *reading) named(w *walk, name, word string, args []string, extra []spel
 		if name != "rsync" && name != "scp" && name != "robocopy" {
 			return rd.copied(w, args, depth), nil, nil
 		}
-		return "", nil, nil
+		// rsync -e / --rsync-path and scp -S specify a remote command program, and scp also loads ssh config.
+		return rd.interpreted(w, name, args, here, piped, depth)
 	}
 	switch name {
 	case "find":
+		// find -exec commands and -delete come from the wrapper table, and stdout prints the starting paths.
 		roots := texts(rd.roots(args, depth))
-		return rd.find(w, args, depth), nil, &printed{of: func() ([]string, string) { return roots, strings.Join(roots, "\n") }}
+		found, _, _ := rd.carried(w, name, word, args, here, nil, depth)
+		return found, nil, &printed{of: func() ([]string, string) { return roots, strings.Join(roots, "\n") }}
 	case "dd":
 		for _, arg := range args {
 			for _, s := range rd.spell(arg, depth) {
@@ -1796,43 +1846,6 @@ func (rd *reading) roots(args []string, depth int) []spelling {
 		out = []spelling{{text: "."}}
 	}
 	return out
-}
-
-// findAction inspects find -delete and -exec/-execdir/-ok/-okdir commands substituting {} with each root.
-func (rd *reading) find(w *walk, args []string, depth int) string {
-	roots := rd.roots(args, depth)
-	for i := 0; i < len(args); i++ {
-		switch strings.ToLower(rd.first(args[i], depth)) {
-		case "-delete":
-			if rd.hits(w, roots) {
-				return runtimeTarget
-			}
-		case "-exec", "-execdir", "-ok", "-okdir":
-			end := i + 1
-			for end < len(args) && rd.first(args[end], depth) != ";" && rd.first(args[end], depth) != "+" {
-				end++
-			}
-			if depth >= maxDepth {
-				// Embedded command exceeded recursion depth limit.
-				rd.unread = rd.unread || end > i+1
-			} else {
-				for _, root := range roots {
-					quoted := strs.Quote(root.text)
-					var run []string
-					for _, word := range args[i+1 : end] {
-						run = append(run, strings.ReplaceAll(word, "{}", quoted))
-					}
-					found := ""
-					rd.apart(func() { found, _, _ = rd.act(w, run, nil, "", false, nil, depth+1) })
-					if found != "" {
-						return found
-					}
-				}
-			}
-			i = end
-		}
-	}
-	return ""
 }
 
 // downloadOutputs extracts curl/wget download file paths from -o, -O, --remote-name, and --output-dir flags.
@@ -2227,8 +2240,11 @@ func unquoted(text string) string {
 	return strings.NewReplacer(`'`, "", `"`, "", `\`, "", "`", "").Replace(text)
 }
 
-// Interactive and non-interactive shells that execute -c commands, script files, or stdin.
-var shells = strs.Set("sh", "bash", "zsh", "dash", "ksh", "mksh", "ash", "fish", "yash", "posh", "rbash", "lksh", "pdksh", "oksh", "csh", "tcsh")
+// isShell reports whether name is a shell shell.Calls reads, under any version, static or restricted spelling.
+func isShell(name string) bool {
+	_, ok := shell.ShellName(name)
+	return ok
+}
 
 // isShellScript reports whether a resolved binary word invokes a shell script (leading #! shell or plain text without binary header).
 func shellScript(text string) bool {
@@ -2249,48 +2265,7 @@ func shellScript(text string) bool {
 			}
 		}
 	}
-	return shells[name] || name == "busybox"
-}
-
-// Wrapper commands paired with options that consume the next argument before the wrapped command.
-var runsRest = map[string]struct {
-	values      map[string]bool
-	positionals int
-}{
-	"chroot":      {strs.Set("--userspec", "--groups"), 1},
-	"systemd-run": {strs.Set("-u", "--unit", "-p", "--property", "-E", "--setenv", "--slice", "--description", "--uid", "--gid", "--on-calendar", "--service-type", "-M", "--machine", "-H", "--host", "--working-directory", "--nice"), 0},
-	"pkexec":      {strs.Set("--user"), 0},
-	"setpriv":     {strs.Set("--reuid", "--regid", "--groups", "--inh-caps", "--ambient-caps", "--bounding-set", "--selinux-label", "--apparmor-profile"), 0},
-	"nsenter":     {strs.Set("-t", "--target", "-S", "--setuid", "-G", "--setgid", "-r", "--root", "-w", "--wd"), 0},
-	"unshare":     {strs.Set("--map-user", "--map-group", "--setgroups", "-R", "--root", "-w", "--wd"), 0},
-	"eatmydata":   {nil, 0},
-	"chrt":        {nil, 1},
-	"taskset":     {nil, 1},
-	"numactl":     {strs.Set("-C", "-N", "-m", "-p", "-i", "--cpunodebind", "--membind", "--physcpubind", "--preferred", "--interleave"), 0},
-	"cgexec":      {strs.Set("-g"), 0},
-	"runcon":      {strs.Set("-t", "-u", "-r", "-l"), 0},
-	"faketime":    {strs.Set("-m", "-f"), 1},
-	"proxychains": {strs.Set("-f"), 0}, "proxychains4": {strs.Set("-f"), 0},
-	"torsocks":  {nil, 0},
-	"catchsegv": {nil, 0},
-	"strace":    {strs.Set("-o", "-e", "-p", "-s", "-u", "-E", "-P", "-a", "-b", "-I", "-O", "-S", "-X"), 0},
-	"ltrace":    {strs.Set("-o", "-e", "-p", "-s", "-u", "-n", "-a", "-A", "-D", "-F", "-l", "-x"), 0},
-	"valgrind":  {nil, 0},
-	"firejail":  {nil, 0},
-	"doas":      {strs.Set("-u", "-C"), 0},
-	"sudo":      {strs.Set("-u", "-g", "-h", "-p", "-U", "-D", "-R", "-T", "-C", "-r", "-t", "--user", "--group", "--host", "--prompt", "--chdir", "--chroot", "--close-from", "--role", "--type"), 0},
-	"nice":      {strs.Set("-n", "--adjustment"), 0},
-	"ionice":    {strs.Set("-c", "-n", "--class", "--classdata"), 0},
-	"timeout":   {strs.Set("-s", "-k", "--signal", "--kill-after"), 1},
-	"stdbuf":    {strs.Set("-i", "-o", "-e", "--input", "--output", "--error"), 0},
-	"nohup":     {nil, 0}, "setsid": {nil, 0}, "time": {strs.Set("-f", "-o", "--format", "--output"), 0}, "exec": {strs.Set("-a"), 0},
-	"command": {nil, 0}, "builtin": {nil, 0}, "unbuffer": {nil, 0}, "busybox": {nil, 0}, "toybox": {nil, 0},
-	"flock":    {strs.Set("-w", "-E", "--wait", "--timeout", "--conflict-exit-code"), 1},
-	"prlimit":  {strs.Set("-p", "--pid", "-o", "--output"), 0},
-	"xargs":    {strs.Set("-a", "-d", "-E", "-I", "-L", "-n", "-P", "-s", "--arg-file", "--delimiter", "--max-args", "--max-procs", "--max-chars", "--process-slot-var"), 0},
-	"env":      {strs.Set("-u", "-C", "-a", "--unset", "--chdir", "--argv0"), 0},
-	"watch":    {strs.Set("-n", "--interval", "-d"), 0},
-	"parallel": {strs.Set("-j", "--jobs", "-S", "--sshlogin", "--joblog", "--results", "-a", "--arg-file", "--delay", "--timeout"), 0},
+	return isShell(name) || name == "busybox" || name == "toybox"
 }
 
 // codeRunnerAct inspects shells (-c/script/stdin), eval/source, su/env/cmd/powershell/wsl, script files, and command wrappers.
@@ -2319,7 +2294,7 @@ func (rd *reading) carried(w *walk, name, word string, args []string, here strin
 		}
 		return "", nil
 	}
-	if !shells[name] && !carriers[name] && !wrapping(name) {
+	if !isShell(name) && !carriers[name] && (!wrapping(name) || shell.Ordinary(name)) {
 		// Program word resolves directly to a shell script (such as ./clean.sh or a PATH entry).
 		if path := rd.lookPath(word); path != "" {
 			_, written := rd.written[canonical(path)]
@@ -2344,41 +2319,32 @@ func (rd *reading) carried(w *walk, name, word string, args []string, here strin
 	}
 	windowsCode := func(text string) string { return strings.ReplaceAll(text, `\`, "/") }
 	switch {
-	case shells[name]:
-		code, script, options := false, -1, true
-		for i := 0; i < len(spelled); i++ {
-			arg := spelled[i]
+	case isShell(name):
+		// Walks each option interpretation for this shell so forms like -c -- 'x' or -co errexit 'x' resolve x, lone '-' or '+' never act
+		// as the command string, and unknown options are checked both as flags and as taking an argument.
+		stdin := false
+		for _, call := range shell.Calls(name, spelled) {
+			script, runs := call.Script(spelled)
 			switch {
-			case options && arg == "--":
-				options = false
-			case options && (arg == "-o" || arg == "+o" || arg == "-O" || arg == "+O" || arg == "--rcfile" || arg == "--init-file"):
-				i++
-			case options && (arg == "--command" || arg == "-c" && name == "fish"):
-				code = true
-			case options && len(arg) > 1 && (arg[0] == '-' || arg[0] == '+') && arg[1] != '-':
-				code = code || strings.IndexByte(arg[1:], 'c') >= 0
-			case options && strings.HasPrefix(arg, "--"):
-			default:
-				script = i
-			}
-			if script >= 0 {
-				break
+			case call.Command && call.Has:
+				if found, _ := run(call.Code, false); found != "" {
+					return found, nil, nil
+				}
+			case runs:
+				for _, text := range rd.files(w, script) {
+					if found, _ := run(text, false); found != "" {
+						return found, nil, nil
+					}
+				}
+			case call.ReadsStdin(spelled):
+				stdin = true
 			}
 		}
 		switch {
-		case code && script >= 0:
-			found, _ := run(spelled[script], false)
-			return found, nil, nil
-		case script >= 0:
-			for _, text := range rd.files(w, spelled[script]) {
-				if found, _ := run(text, false); found != "" {
-					return found, nil, nil
-				}
-			}
-		case here != "":
+		case stdin && here != "":
 			found, _ := run(rd.first(here, depth), false)
 			return found, nil, nil
-		case piped != nil:
+		case stdin && piped != nil:
 			_, text := piped.read(rd)
 			found, _ := run(text, false)
 			return found, nil, nil
@@ -2456,136 +2422,121 @@ func (rd *reading) carried(w *walk, name, word string, args []string, here strin
 			reached = append(reached, same...)
 		}
 		return "", reached, nil
-	case name == "su" || name == "runuser" || name == "script":
-		for i, arg := range spelled {
-			switch {
-			case (arg == "-c" || arg == "--command") && i+1 < len(spelled):
-				found, _ := run(spelled[i+1], false)
-				return found, nil, nil
-			case strings.HasPrefix(arg, "--command="):
-				found, _ := run(strings.TrimPrefix(arg, "--command="), false)
-				return found, nil, nil
-			}
-		}
-		return "", nil, nil
-	case name == "sg":
-		// `sg GROUP [-c] COMMAND` runs its last argument as a command.
-		if len(spelled) > 1 {
-			found, _ := run(spelled[len(spelled)-1], false)
-			return found, nil, nil
-		}
-		return "", nil, nil
-	case name == "env":
-		for i, arg := range spelled {
-			switch {
-			case arg == "-S" || arg == "--split-string":
-				found, _ := run(rest(i+1), false)
-				return found, nil, nil
-			case strings.HasPrefix(arg, "-S") || strings.HasPrefix(arg, "--split-string="):
-				value := strings.TrimPrefix(strings.TrimPrefix(arg, "--split-string="), "-S")
-				found, _ := run(value+" "+rest(i+1), false)
-				return found, nil, nil
-			}
-		}
-	case name == "cmd":
-		for i, arg := range spelled {
-			if lower := strings.ToLower(arg); lower == "/c" || lower == "/k" || lower == "/r" {
-				found, _ := run(windowsCode(rest(i+1)), false)
+	case shell.CmdName(name):
+		for _, line := range shell.CmdRuns(spelled) {
+			if found, _ := run(windowsCode(line), false); found != "" {
 				return found, nil, nil
 			}
 		}
 		return "", nil, nil
 	case name == "powershell" || name == "pwsh":
-		for i, arg := range spelled {
-			lower := strings.ToLower(arg)
+		// Walk all PowerShell switch interpretations so -Version values or unknown switches never hide -Command, encoded commands, or -File scripts.
+		for _, ps := range shell.PowerShellRuns(name, spelled) {
+			// Collect switch value words, starting with any colon-attached value (-Command:x, -ec:BASE64, -File:x.ps1).
+			value := ps.Value(spelled)
 			switch {
-			case len(lower) > 1 && strings.HasPrefix("-command", lower) || lower == "/c":
-				found, _ := run(windowsCode(rest(i+1)), false)
-				return found, nil, nil
-			case len(lower) > 1 && (strings.HasPrefix("-encodedcommand", lower) || lower == "-ec" || lower == "-e"):
-				if i+1 < len(spelled) {
-					found, _ := run(windowsCode(decodedCommand(spelled[i+1])), false)
+			case ps.Kind == "command":
+				script := strings.Join(value, " ")
+				if found, _ := run(windowsCode(script), false); found != "" {
 					return found, nil, nil
 				}
-			case len(lower) > 1 && strings.HasPrefix("-file", lower):
-				if i+1 < len(spelled) {
-					for _, text := range rd.files(w, spelled[i+1]) {
-						if found, _ := run(windowsCode(text), false); found != "" {
-							return found, nil, nil
-						}
+				carried, _ := shell.PowerShellCarried(script)
+				for _, code := range carried {
+					if found, _ := run(windowsCode(code), false); found != "" {
+						return found, nil, nil
 					}
 				}
-				return "", nil, nil
-			case strings.HasPrefix(lower, "-"):
-			default:
-				if name == "pwsh" {
-					for _, text := range rd.files(w, arg) {
-						if found, _ := run(windowsCode(text), false); found != "" {
-							return found, nil, nil
-						}
-					}
-					return "", nil, nil
+			case ps.Kind == "encoded" && len(value) > 0:
+				decoded, _ := shell.PowerShellDecoded(value[0])
+				if found, _ := run(windowsCode(decoded), false); found != "" {
+					return found, nil, nil
 				}
-				found, _ := run(windowsCode(rest(i)), false)
-				return found, nil, nil
-			}
-		}
-		return "", nil, nil
-	case name == "wsl":
-		for i := 0; i < len(spelled); i++ {
-			arg := spelled[i]
-			switch {
-			case arg == "-e" || arg == "--exec" || arg == "--":
-				found, _ := run(rest(i+1), false)
-				return found, nil, nil
-			case arg == "-d" || arg == "-u" || arg == "--cd" || arg == "--distribution" || arg == "--user":
-				i++
-			case strings.HasPrefix(arg, "-"):
-			default:
-				found, _ := run(rest(i), false)
-				return found, nil, nil
+			case ps.Kind == "file" && len(value) > 0:
+				for _, text := range rd.files(w, value[0]) {
+					if found, _ := run(windowsCode(text), false); found != "" {
+						return found, nil, nil
+					}
+				}
 			}
 		}
 		return "", nil, nil
 	}
-	if wrapper, ok := runsRest[name]; ok {
+	if base, ok := shell.WrapperName(name); ok {
 		if depth >= maxDepth {
-			rd.truncate()
+			rd.unread = true
 			return "", nil, nil
 		}
-		// Evaluate the wrapped command as an independent command.
+		// Evaluates wrapped commands independently while appending piped xargs items.
 		runs := func(rest []string) (found string, same []string, out *printed) {
-			rd.apart(func() {
-				if name == "parallel" {
-					found, same, out = rd.parallel(w, rest, depth)
-					return
-				}
-				found, same, out = rd.act(w, rest, nil, "", name == "xargs", piped, depth+1)
-			})
+			rd.apart(func() { found, same, out = rd.act(w, rest, nil, "", base == "xargs", piped, depth+1) })
 			return found, same, out
 		}
-		positionals := wrapper.positionals
-		root := ""
-		for i := 0; i < len(args); i++ {
-			arg := spelled[i]
-			switch {
-			case arg == "--":
-				return rd.rooted(runs, args[i+1:], root, w, depth)
-			case strings.HasPrefix(arg, "-") && len(arg) > 1:
-				if wrapper.values[arg] {
-					i++
-				}
-			case name == "env" && shell.Assigns(arg):
-			case positionals > 0:
-				if name == "chroot" {
-					root = arg
-				}
-				positionals--
-			default:
-				return rd.rooted(runs, args[i:], root, w, depth)
+		// Inspects every command the wrapper may run across all option interpretations from the shell wrapper table (evaluating unknown
+		// options both as flags and as taking values): shell strings (su -c, env -S, watch, script -c, sg, tmux, parallel) run as shell code,
+		// and argument vectors run as commands (including chroot roots and find {} substitutions). Container commands map bind-mounted paths
+		// back to host paths, and local ssh targets run against the host. Other remote or container commands cannot touch local runtime files.
+		// The first unambiguous command preserves its working directory and output for subsequent commands.
+		var kept struct {
+			same []string
+			out  *printed
+			set  bool
+		}
+		if base == "ssh" {
+			if found := rd.sshConfigs(w, spelled, depth); found != "" {
+				return found, nil, nil
 			}
 		}
-		return "", nil, nil
+		for _, wrapped := range shell.Runs(name, spelled) {
+			// Each run is read as a separate command, so a wrapper that gives a run at every word is charged for every word a run spans.
+			rd.l.Charge(max(wrapped.End-wrapped.At, 0) + 1)
+			if wrapped.Unknown != "" {
+				// The program this run executes comes from the wrapper's input and is not written on the line.
+				rd.unread = true
+			}
+			if base == "find" {
+				// find passes every path under each starting point to its command, so evaluate the starting point directly where {} substitutes paths.
+				below := "/" + shell.FindPlaceholder
+				wrapped.Fill = strings.TrimSuffix(wrapped.Fill, below)
+				wrapped.Code = strings.ReplaceAll(wrapped.Code, below, "")
+			}
+			// The command as one line of shell text, joined only for the runs read as text: a wrapper may give a run at every word.
+			text := func() string {
+				if !wrapped.Shell && wrapped.At < len(spelled) {
+					return shell.Join(wrapped.Argv(spelled)...)
+				}
+				return wrapped.Code
+			}
+			switch {
+			case wrapped.Remote && len(wrapped.Mounts) > 0:
+				if found, _ := run(hostPaths(text(), wrapped.Mounts), false); found != "" {
+					return found, nil, nil
+				}
+			case wrapped.Remote && wrapped.Host != "" && local(wrapped.Host):
+				if found, _ := run(text(), false); found != "" {
+					return found, nil, nil
+				}
+			case wrapped.Remote:
+			case wrapped.Shell:
+				if found, _ := run(wrapped.Code, false); found != "" {
+					return found, nil, nil
+				}
+			default:
+				words := slices.Clone(args[wrapped.At:wrapped.End])
+				if wrapped.Fill != "" {
+					for i, word := range words {
+						words[i] = strings.ReplaceAll(word, "{}", strs.Quote(wrapped.Fill))
+					}
+				}
+				found, same, out := rd.rooted(runs, words, wrapped.Root, w, depth)
+				if found != "" {
+					return found, nil, nil
+				}
+				if !kept.set && !wrapped.Guess {
+					kept.same, kept.out, kept.set = same, out, true
+				}
+			}
+		}
+		return "", kept.same, kept.out
 	}
 	return "", nil, nil
 }
@@ -2611,13 +2562,13 @@ func (rd *reading) rooted(runs func([]string) (string, []string, *printed), rest
 	return found, same, out
 }
 
-// Builtins and commands (other than shells) that execute code or update aliases/positional parameters.
-var carriers = strs.Set("eval", "source", ".", "su", "runuser", "script", "sg", "env", "cmd", "powershell", "pwsh", "wsl", "alias", "set-alias",
-	"new-alias", "sal", "nal", "set")
+// Builtins and commands (other than shells and the wrappers the shell package's table reads) that execute code or update
+// aliases/positional parameters.
+var carriers = strs.Set("eval", "source", ".", "cmd", "powershell", "pwsh", "alias", "set-alias", "new-alias", "sal", "nal", "set")
 
-// isWrapper reports whether verb executes the remaining arguments after its options and operands.
+// wrapping reports whether name is a wrapper in the shell package's table, which runs another command.
 func wrapping(name string) bool {
-	_, ok := runsRest[name]
+	_, ok := shell.WrapperName(name)
 	return ok
 }
 
@@ -2631,37 +2582,6 @@ func scriptHead(path string) bool {
 	head := make([]byte, 512)
 	n, _ := io.ReadFull(f, head)
 	return n > 0 && !compiled(head[:n]) && shellScript(string(bytes.ReplaceAll(head[:n], []byte{0}, nil)))
-}
-
-// parallelAct evaluates GNU parallel commands paired with ::: arguments.
-func (rd *reading) parallel(w *walk, args []string, depth int) (string, []string, *printed) {
-	if depth >= maxDepth {
-		rd.truncate()
-		return "", nil, nil
-	}
-	at := slices.IndexFunc(args, func(arg string) bool { return rd.first(arg, depth) == ":::" })
-	if at < 0 {
-		return rd.act(w, args, nil, "", false, nil, depth+1)
-	}
-	for _, value := range args[at+1:] {
-		if found, _, _ := rd.act(w, append(slices.Clone(args[:at]), value), nil, "", false, nil, depth+1); found != "" {
-			return found, nil, nil
-		}
-	}
-	return "", nil, nil
-}
-
-// decodeEncodedCommand decodes base64 UTF-16LE PowerShell -EncodedCommand payloads, returning "" if invalid.
-func decodedCommand(encoded string) string {
-	data, err := base64.StdEncoding.DecodeString(strings.TrimSpace(encoded))
-	if err != nil || len(data)%2 != 0 {
-		return ""
-	}
-	units := make([]uint16, len(data)/2)
-	for i := range units {
-		units[i] = uint16(data[2*i]) | uint16(data[2*i+1])<<8
-	}
-	return string(utf16.Decode(units))
 }
 
 // resolveProgram locates an executable path (or PATHEXT entry on Windows) from PATH directories.
@@ -3198,7 +3118,7 @@ func (rd *reading) spell(word string, depth int) []spelling {
 		return nil
 	}
 	var out []spelling
-	alternatives, whole := braced(word, 0)
+	alternatives, whole := shell.Braced(word)
 	if !whole {
 		rd.truncate()
 	}
@@ -3216,159 +3136,6 @@ func (rd *reading) spell(word string, depth int) []spelling {
 func (rd *reading) truncate() {
 	rd.cuts++
 	rd.truncations++
-}
-
-// expandBraces expands unquoted {a,b} and {1..3} brace expressions up to maxSpellings.
-func braced(word string, level int) ([]string, bool) {
-	open, end, items := braceAt(word)
-	if open < 0 {
-		return []string{word}, true
-	}
-	if level > maxBraces || len(items) > maxSpellings {
-		return []string{word}, false
-	}
-	var out []string
-	for _, item := range items {
-		expansions, whole := braced(word[:open]+item+word[end+1:], level+1)
-		if !whole {
-			return out, false
-		}
-		for _, expanded := range expansions {
-			if len(out) >= maxSpellings {
-				return out, false
-			}
-			out = append(out, expanded)
-		}
-	}
-	return out, true
-}
-
-// firstBrace finds the first unquoted brace expression in word and returns its bounds and expanded alternatives.
-func braceAt(word string) (open, end int, items []string) {
-	for i := 0; i < len(word); i++ {
-		switch c := word[i]; {
-		case c == '\\':
-			i++
-		case c == '\'':
-			if j := strings.IndexByte(word[i+1:], '\''); j >= 0 {
-				i += j + 1
-			}
-		case c == '"':
-			for i++; i < len(word) && word[i] != '"'; i++ {
-				if word[i] == '\\' {
-					i++
-				}
-			}
-		case c == '$' && i+1 < len(word) && (word[i+1] == '{' || word[i+1] == '('):
-			if j := closing(word, i+1); j > 0 {
-				i = j
-			}
-		case c == '{':
-			level, start := 0, i+1
-			var parts []string
-			for j := i + 1; j < len(word); j++ {
-				switch word[j] {
-				case '\\':
-					j++
-				case '{':
-					level++
-				case ',':
-					if level == 0 {
-						parts = append(parts, word[start:j])
-						start = j + 1
-					}
-				case '}':
-					if level > 0 {
-						level--
-						continue
-					}
-					if len(parts) > 0 {
-						return i, j, append(parts, word[start:j])
-					}
-					if sequence := sequenceOf(word[i+1 : j]); sequence != nil {
-						return i, j, sequence
-					}
-					j = len(word)
-				}
-			}
-		}
-	}
-	return -1, -1, nil
-}
-
-// braceSequence expands numeric or alphabetic range sequences (e.g. 1..5, a..e, 1..10..2) up to maxSpellings.
-func sequenceOf(text string) []string {
-	parts := strings.Split(text, "..")
-	if len(parts) < 2 || len(parts) > 3 {
-		return nil
-	}
-	step := 1
-	if len(parts) == 3 {
-		n, err := strconv.Atoi(parts[2])
-		if err != nil || n == 0 {
-			return nil
-		}
-		step = max(n, -n)
-	}
-	from, err1 := strconv.Atoi(parts[0])
-	to, err2 := strconv.Atoi(parts[1])
-	if err1 != nil || err2 != nil {
-		if len(parts[0]) != 1 || len(parts[1]) != 1 {
-			return nil
-		}
-		from, to = int(parts[0][0]), int(parts[1][0])
-		var out []string
-		for c := from; (from <= to && c <= to || from > to && c >= to) && len(out) <= maxSpellings; c += step * cmp.Compare(to, from+0) {
-			out = append(out, string(rune(c)))
-			if from == to {
-				break
-			}
-		}
-		return out
-	}
-	var out []string
-	for n := from; (from <= to && n <= to || from > to && n >= to) && len(out) <= maxSpellings; n += step * cmp.Compare(to, from+0) {
-		out = append(out, strconv.Itoa(n))
-		if from == to {
-			break
-		}
-	}
-	return out
-}
-
-// matchingDelimiter locates the closing ')' or '}' for an opener at open, respecting nested delimiters and quotes.
-func closing(text string, open int) int {
-	want, nest := byte(')'), byte('(')
-	if text[open] == '{' {
-		want, nest = '}', '{'
-	}
-	level := 0
-	for i := open; i < len(text); i++ {
-		switch c := text[i]; {
-		case c == '\\':
-			i++
-		case c == '\'':
-			if j := strings.IndexByte(text[i+1:], '\''); j >= 0 {
-				i += j + 1
-			} else {
-				return -1
-			}
-		case c == '"':
-			for i++; i < len(text) && text[i] != '"'; i++ {
-				if text[i] == '\\' {
-					i++
-				}
-			}
-		case c == nest:
-			level++
-		case c == want:
-			level--
-			if level == 0 {
-				return i
-			}
-		}
-	}
-	return -1
 }
 
 // expandWord combines variable, parameter, tilde, and command-substitution alternatives across a single word up to maxSpellings.
@@ -3552,13 +3319,13 @@ func (rd *reading) dollar(text string, quoted bool, depth int) (int, []string) {
 		}
 		return end + 2, []string{""}
 	case c == '(':
-		end := closing(text, 1)
+		end := shell.Closing(text, 1)
 		if end < 0 {
 			return 0, nil
 		}
 		return end + 1, rd.substitute(text[2:end], quoted, depth)
 	case c == '{':
-		end := closing(text, 1)
+		end := shell.Closing(text, 1)
 		if end < 0 {
 			return 0, nil
 		}

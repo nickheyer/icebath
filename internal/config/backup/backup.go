@@ -1,6 +1,8 @@
 package backup
 
 import (
+	"errors"
+
 	"github.com/nickheyer/icebath/v2/internal/backup"
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/profile"
@@ -22,12 +24,21 @@ func (kept) Keeps(*config.Config) []backup.Kept {
 	}
 }
 
-// Scrub strips credentials from config.yaml during profile export.
-func (kept) Scrub(cfg *config.Config, at backup.Kept, data []byte) []byte {
+// Scrub strips credentials from config.yaml for secret-free backups. Unparseable YAML is rejected
+// because credentials cannot be reliably separated from other settings.
+func (kept) Scrub(cfg *config.Config, at backup.Kept, data []byte) ([]byte, error) {
 	if at.Path != "config.yaml" {
-		return data
+		return data, nil
 	}
-	return profile.Unkeyed(cfg, data)
+	stripped, err := profile.Unkeyed(cfg, data)
+	if unparsed, ok := errors.AsType[*config.UnparsedError](err); ok {
+		file := "config.yaml in profile " + cfg.Profile()
+		if at.Shared {
+			file = "The shared config.yaml"
+		}
+		return nil, errors.New(unparsed.Refusal(file, "it cannot be backed up without its keys", "back up again"))
+	}
+	return stripped, err
 }
 
 // Rekey restores active machine credentials into an imported config.yaml.

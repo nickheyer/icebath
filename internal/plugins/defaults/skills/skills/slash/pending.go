@@ -75,7 +75,7 @@ func (c *commands) answer(ctx context.Context, call *slash.Call) (string, error)
 		}
 		return bundledDiff(scope, target)
 	case "approval", "mode":
-		return approval(scope, given)
+		return approval(ctx, scope, given)
 	}
 	return "", slash.Wrong("skills", skillsUsage, fmt.Sprintf("Unknown /skills subcommand %s. Run /skills help for every subcommand.", strs.Typed(verb)))
 }
@@ -215,7 +215,7 @@ func diffed(ctx context.Context, scope *skills.Scope, id string) (string, error)
 }
 
 // approval toggles write approval on or off, or displays the current state.
-func approval(scope *skills.Scope, given slash.Given) (string, error) {
+func approval(ctx context.Context, scope *skills.Scope, given slash.Given) (string, error) {
 	if len(given.Words) == 0 {
 		return state(scope) + "\nChange with /skills approval on or off.", nil
 	}
@@ -226,6 +226,11 @@ func approval(scope *skills.Scope, given slash.Given) (string, error) {
 	on, known := map[string]bool{"on": true, "true": true, "yes": true, "off": false, "false": false, "no": false}[strings.ToLower(word)]
 	if !known {
 		return "", given.Wrong("Specify \"on\" or \"off\".")
+	}
+	// Disabling write approval lets the agent edit profile skills unattended, so guarded senders are rejected (tools.GuardOf).
+	// Re-enabling approval is always permitted.
+	if why := tools.GuardOf(ctx); !on && why != "" {
+		return "", errors.New(why)
 	}
 	if err := scope.Config.Change(skillsconfig.WriteApproval, on); err != nil {
 		return "", fmt.Errorf("Failed to update skill approval setting: %s", strs.Sentence(err.Error()))

@@ -59,8 +59,8 @@ func (b *Backup) Snapshot(ctx context.Context, label string) (string, error) {
 // unsafeLabel matches characters disallowed in snapshot directory slugs.
 var unsafeLabel = regexp.MustCompile(`[^a-z0-9._-]+`)
 
-// snapshot creates a quick snapshot for scope while holding the backup lock,
-// pruning older snapshots unless a database failed or exceeded the size limit.
+// snapshot creates a quick snapshot for scope while holding the backup lock and returns its ID,
+// or "" if scope contains nothing eligible for a quick snapshot.
 func (b *Backup) snapshot(ctx context.Context, label, reason string, scope Scope) (string, error) {
 	names := b.present(scope.Profiles)
 	if len(scope.Profiles) == 0 {
@@ -68,7 +68,9 @@ func (b *Backup) snapshot(ctx context.Context, label, reason string, scope Scope
 		if err != nil {
 			return "", err
 		}
-		names = all
+		// The default profile is always listed, even before its directory exists on a fresh install.
+		// Only existing profile directories are snapshotted.
+		names = b.present(all)
 	}
 	if len(names) == 0 && !scope.Shared {
 		return "", nil
@@ -77,7 +79,13 @@ func (b *Backup) snapshot(ctx context.Context, label, reason string, scope Scope
 	if err != nil {
 		return "", err
 	}
-	p := b.plan(parts, quick)
+	return b.publish(ctx, label, reason, b.plan(parts, quick))
+}
+
+// publish copies p.members into a new snapshot while holding the backup lock and returns its ID,
+// or "" when p.members is empty. Older snapshots are pruned unless a database failed or exceeded
+// the size limit, or the snapshot is a pre-restore undo point.
+func (b *Backup) publish(ctx context.Context, label, reason string, p plan) (string, error) {
 	if len(p.members) == 0 {
 		return "", nil
 	}
@@ -145,6 +153,107 @@ func (b *Backup) snapshot(ctx context.Context, label, reason string, scope Scope
 	}
 	log.Info().Str("snapshot", id).Int("files", len(m.Members)).Int("failed", len(m.Failed)).Str("reason", reason).Msg("Created snapshot")
 	return id, nil
+}
+
+// cover saves existing files at destination paths into the pre-restore snapshot in u using quick-snapshot rules
+// so restoring the snapshot can revert them. Each write targets a path outside the icebath folder and its covering part.
+// If the restore has not created a snapshot yet, cover creates one under label and records it in out.
+func (b *Backup) cover(ctx context.Context, label string, writes []writing, u *putting, out *Outcome) error {
+	p := plan{secrets: true, credentials: b.config.Secrets()}
+	limit := int64(b.config.GetInt(backupconfig.Largest))
+	for _, w := range writes {
+		at := filepath.Join(fsx.Resolved(filepath.Dir(w.at)), filepath.Base(w.at))
+		info, err := os.Lstat(at)
+		if err != nil {
+			continue
+		}
+		name, names := w.own.name, []string(nil)
+		if rel, err := filepath.Rel(w.own.dir, at); err != nil || rel != "." {
+			if err != nil || !filepath.IsLocal(rel) {
+				continue
+			}
+			names = strings.Split(filepath.ToSlash(rel), "/")
+			name += "/" + filepath.ToSlash(rel)
+		}
+		if u.manifest != nil && slices.ContainsFunc(u.manifest.Members, func(e Entry) bool { return e.Name == name }) {
+			continue
+		}
+		if x, ok := p.take(w.own, names, at, info, quick, nil, limit, map[string]bool{}); ok {
+			x.name = name
+			p.members = append(p.members, x)
+		}
+	}
+	if len(p.members) == 0 {
+		return nil
+	}
+	if u.undo == "" {
+		id, err := b.publish(ctx, label, ByRestore, p)
+		if err != nil {
+			return err
+		}
+		out.Undo, u.undo = id, b.snapshotDir(id)
+		if u.manifest, _, err = b.read(folder{dir: u.undo}); err != nil {
+			log.Warn().Err(err).Str("snapshot", id).Msg("Pre-restore snapshot is unreadable, skipping live database recopy")
+		}
+		return nil
+	}
+	if u.manifest == nil {
+		return fmt.Errorf("Snapshot %s cannot be read, so additional files cannot be saved into it.", filepath.Base(u.undo))
+	}
+	next := *u.manifest
+	next.Members, next.Failed = slices.Clone(u.manifest.Members), slices.Clone(u.manifest.Failed)
+	next.Skipped, next.Oversized = append(slices.Clone(u.manifest.Skipped), p.skipped...), u.manifest.Oversized || p.oversized
+	var added []string
+	drop := func() {
+		for _, copied := range added {
+			sqlitex.Remove(copied)
+		}
+	}
+	for _, x := range p.members {
+		if err := ctx.Err(); err != nil {
+			drop()
+			return err
+		}
+		entry, problem := taken(ctx, x, u.undo)
+		if problem != "" {
+			sqlitex.Remove(folder{dir: u.undo}.path(x.name))
+			next.Failed = append(next.Failed, x.name+": "+problem)
+			log.Warn().Str("file", x.path).Str("problem", problem).Msg("Failed to add file to snapshot")
+			continue
+		}
+		next.Members = append(next.Members, entry)
+		added = append(added, folder{dir: u.undo}.path(x.name))
+	}
+	if len(added) == 0 {
+		return fmt.Errorf("Failed to back up any files into snapshot %s: %s", filepath.Base(u.undo),
+			problems(next.Failed[len(u.manifest.Failed):]))
+	}
+	manifest, signature, err := b.seal(&next)
+	if err != nil {
+		drop()
+		return err
+	}
+	manifestPath, signaturePath := filepath.Join(u.undo, manifestName), filepath.Join(u.undo, signatureName)
+	oldManifest, err := os.ReadFile(manifestPath)
+	if err != nil {
+		drop()
+		return err
+	}
+	if err := fsx.Write(manifestPath, manifest, 0o600); err != nil {
+		drop()
+		return err
+	}
+	if err := fsx.Write(signaturePath, signature, 0o600); err != nil {
+		drop()
+		if err := fsx.Write(manifestPath, oldManifest, 0o600); err != nil {
+			log.Error().Err(err).Str("snapshot", u.undo).Msg("Failed to restore manifest in pre-restore snapshot")
+		}
+		return err
+	}
+	u.manifest = &next
+	log.Info().Str("snapshot", filepath.Base(u.undo)).Int("files", len(added)).
+		Msg("Saved files outside the icebath folder into pre-restore snapshot")
+	return nil
 }
 
 // taken copies a single member into staging with 0600 permissions, returning any non-fatal skip reason.

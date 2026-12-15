@@ -15,6 +15,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/hooks"
 	kanbanconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/config"
 	"github.com/nickheyer/icebath/v2/internal/projects"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/internal/tools/redact"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
@@ -83,6 +84,10 @@ type Spec struct {
 	Unlinked bool
 	// Extra writable folders granted to the worker beyond its workspace.
 	Writable []string
+	// Chat sender creating the task (zero when local, client, or icebath) and their optional guard reason (tools.GuardOf).
+	// The worker runs under this author.
+	By    tools.Author
+	Guard string
 	// Resolved project repository and branch slug populated by projectFor.
 	repo, slug string
 }
@@ -137,6 +142,10 @@ type Edit struct {
 	Metadata    map[string]any
 	// Replaces the task's writable folders.
 	Writable *[]string
+	// Chat sender making the edit (zero when local or from a client) and optional guard reason. Editing title or body transfers
+	// task attribution to By. Local updates to writable folders clear the guard so the worker receives them.
+	By    tools.Author
+	Guard string
 }
 
 // Edit updates task fields and optionally rewrites completion result/summary/metadata on done tasks.
@@ -188,6 +197,16 @@ func (s *Store) Edit(ctx context.Context, id string, edit Edit, actor string) (L
 		}
 		if edit.Writable != nil {
 			sets, args, changed = append(sets, "writable = ?"), append(args, jsonText(*edit.Writable)), append(changed, "writable")
+		}
+		// The local user setting a task's writable folders grants them to it, whoever wrote it.
+		if edit.Writable != nil && edit.By == (tools.Author{}) {
+			sets = append(sets, "guard = ''")
+		}
+		// A chat sender who rewrites the task takes it over, and a guard on either of them stays: the worker still reads what the
+		// earlier one wrote in the comments, so only the local user's own folders edit lifts a guard.
+		if (edit.Title != nil || edit.Body != nil) && edit.By != (tools.Author{}) {
+			sets = append(sets, "author = ?", "guard = CASE WHEN ? != '' THEN ? ELSE guard END")
+			args = append(args, authorText(edit.By), strings.TrimSpace(edit.Guard), strings.TrimSpace(edit.Guard))
 		}
 		result, err := t.Exec(`UPDATE tasks SET `+strings.Join(sets, ", ")+` WHERE id = ? AND status = ?`, append(args, id, task.Status)...)
 		if err != nil {
@@ -404,8 +423,10 @@ func rehomable(task Task) *Refusal {
 	return nil
 }
 
-// Comment posts a comment on task, attributing the active run if called from the task's own worker turn.
-func (s *Store) Comment(ctx context.Context, id, author, body string) (int64, error) {
+// Comment posts a comment on task, attributing the active run if called from the task's own worker turn. A chat sender commenting
+// on an unattributed task claims attribution because the worker reads the comment, and any guarded sender marks the task guarded
+// so the worker will not skip approval for writable folders.
+func (s *Store) Comment(ctx context.Context, id, author string, by tools.Author, guard, body string) (int64, error) {
 	run := int64(0)
 	if attempt, ok := AttemptOf(ctx); ok && attempt.Board == s.Slug() && attempt.Task == id {
 		run = attempt.Run
@@ -413,7 +434,11 @@ func (s *Store) Comment(ctx context.Context, id, author, body string) (int64, er
 	var comment int64
 	err := s.write(ctx, func(t *tx) error {
 		var err error
-		comment, err = t.commented(id, author, body, run)
+		if comment, err = t.commented(id, author, body, run); err != nil || by == (tools.Author{}) {
+			return err
+		}
+		_, err = t.Exec(`UPDATE tasks SET author = CASE WHEN author = '' THEN ? ELSE author END, guard = CASE WHEN guard = '' THEN ? ELSE `+
+			`guard END WHERE id = ?`, authorText(by), strings.TrimSpace(guard), id)
 		return err
 	})
 	return comment, err
@@ -489,10 +514,11 @@ func (t *tx) create(spec Spec) (Created, error) {
 	session := cmp.Or(spec.Session, creator.Session)
 	if _, err := t.Exec(`INSERT INTO tasks (id, title, body, assignee, status, priority, created_by, created_at, workspace_kind, `+
 		`workspace_path, branch, tenant, idempotency_key, max_runtime, max_retries, skills, model, provider, effort, goal, goal_turns, `+
-		`session, contract, role, project, writable) VALUES (`+marks(26)+`)`, id, spec.Title, spec.Body, spec.Assignee, status, spec.Priority,
-		spec.CreatedBy, epoch(t.now), spec.Workspace.Kind, spec.Workspace.Path, spec.Workspace.Branch, tenant, spec.Key,
-		int64(spec.MaxRuntime/time.Second), spec.MaxRetries, jsonText(spec.Skills), spec.Model, spec.Provider, spec.Effort, spec.Goal,
-		spec.GoalTurns, session, spec.Contract, spec.Role, spec.Project, jsonText(spec.Writable)); err != nil {
+		`session, contract, role, project, writable, author, guard) VALUES (`+marks(28)+`)`, id, spec.Title, spec.Body, spec.Assignee,
+		status, spec.Priority, spec.CreatedBy, epoch(t.now), spec.Workspace.Kind, spec.Workspace.Path, spec.Workspace.Branch, tenant,
+		spec.Key, int64(spec.MaxRuntime/time.Second), spec.MaxRetries, jsonText(spec.Skills), spec.Model, spec.Provider, spec.Effort,
+		spec.Goal, spec.GoalTurns, session, spec.Contract, spec.Role, spec.Project, jsonText(spec.Writable), authorText(spec.By),
+		guarded(spec.By, spec.Guard)); err != nil {
 		return Created{}, err
 	}
 	for _, parent := range spec.Parents {
@@ -545,6 +571,14 @@ func (t *tx) create(spec Spec) (Created, error) {
 		created.Gated = open[0].ID
 	}
 	return created, nil
+}
+
+// guarded returns the trimmed guard string for chat authors, or "" for local users who are never guarded.
+func guarded(by tools.Author, guard string) string {
+	if by == (tools.Author{}) {
+		return ""
+	}
+	return strings.TrimSpace(guard)
 }
 
 // shape normalizes and validates spec fields, workspace defaults, and contract format.

@@ -331,8 +331,7 @@ func (a *API) retrack(cfg *config.Config, cut runner.Cut, taking *runner.Taking)
 	}
 }
 
-// runState returns the status a replayed run start reports: the tracked status, the recorded outcome, or started while neither is known
-// here.
+// runState uses the tracked status or recorded outcome and defaults to queued until either is available.
 func (a *API) runState(cfg *config.Config, id string) string {
 	a.mu.Lock()
 	run := a.live[id]
@@ -796,12 +795,10 @@ func (a *API) runEvents(w http.ResponseWriter, r *http.Request, cfg *config.Conf
 	if seen, err := strconv.Atoi(asked); err == nil && asked != "" {
 		next, resumed = max(seen, -1)+1, true
 	}
+	defer a.attend()()
 	out := events(w, nil)
 	out.raw(": open\n\n")
 	wake := make(chan struct{}, 1)
-	a.mu.Lock()
-	a.streams++
-	a.mu.Unlock()
 	run.mu.Lock()
 	run.waiting[wake] = struct{}{}
 	run.mu.Unlock()
@@ -809,10 +806,6 @@ func (a *API) runEvents(w http.ResponseWriter, r *http.Request, cfg *config.Conf
 		run.mu.Lock()
 		delete(run.waiting, wake)
 		run.mu.Unlock()
-		a.mu.Lock()
-		a.streams--
-		a.lastDone = time.Now()
-		a.mu.Unlock()
 	}()
 	beat := time.NewTicker(keepalive)
 	defer beat.Stop()

@@ -14,9 +14,12 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	msgraphconfig "github.com/nickheyer/icebath/v2/internal/msgraph/config"
+	"github.com/nickheyer/icebath/v2/internal/runner"
+	"github.com/nickheyer/icebath/v2/internal/sessions"
 )
 
 // graphToken and graphSecret are synthetic test credentials.
@@ -201,5 +204,116 @@ func TestCollectSendsTheTokenOnlyToGraph(t *testing.T) {
 		if strings.Contains(seen, graphToken) || strings.Contains(seen, graphSecret) {
 			t.Errorf("%s: token or secret appeared in plaintext wire capture", c.name)
 		}
+	}
+}
+
+type wantStub []Want
+
+func (w wantStub) Wants(*config.Config) []Want { return w }
+
+func TestPassKeepsPausedOwnedProfileAndSkipsUnowned(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		owned    bool
+		wantPost bool
+	}{
+		{name: "paused owned profile still reconciles", owned: true, wantPost: true},
+		{name: "unowned profile is skipped", owned: false, wantPost: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var mu sync.Mutex
+			var subMethods []string
+			srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				io.Copy(io.Discard, r.Body)
+				w.Header().Set("Content-Type", "application/json")
+				switch r.URL.Path {
+				case "/tenant-a/oauth2/v2.0/token":
+					io.WriteString(w, `{"access_token":"`+graphToken+`","expires_in":3600}`)
+				case "/v1.0/subscriptions":
+					mu.Lock()
+					subMethods = append(subMethods, r.Method)
+					mu.Unlock()
+					if r.Method == http.MethodPost {
+						w.WriteHeader(http.StatusCreated)
+						json.NewEncoder(w).Encode(map[string]any{
+							"id":                 "sub-1",
+							"expirationDateTime": time.Now().Add(time.Hour).UTC().Format(time.RFC3339),
+						})
+						return
+					}
+					io.WriteString(w, `{"value":[]}`)
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			t.Cleanup(srv.Close)
+
+			roots := filepath.Join(t.TempDir(), "roots.pem")
+			if err := os.WriteFile(roots, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("SSL_CERT_FILE", roots)
+
+			dir := t.TempDir()
+			t.Setenv("HOME", dir)
+			t.Setenv(config.ManagedDirEnv, filepath.Join(dir, "managed"))
+			t.Setenv(config.ManagedSystemEnv, "")
+			cfg := config.New(dir)
+			t.Cleanup(func() { cfg.Close() })
+			g := New(cfg, nil)
+			rn := runner.New(cfg, nil, &sessions.Registry{}, nil)
+			t.Cleanup(func() { rn.Close() })
+			if err := cfg.Load(); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(cfg.ProfileDir("default"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := cfg.Use("default"); err != nil {
+				t.Fatal(err)
+			}
+			for key, value := range map[string]any{
+				msgraphconfig.TenantID:        "tenant-a",
+				msgraphconfig.ClientID:        "client-a",
+				msgraphconfig.ClientSecret:    graphSecret,
+				msgraphconfig.Authority:       srv.URL,
+				msgraphconfig.GraphURL:        srv.URL + "/v1.0",
+				msgraphconfig.NotificationURL: "https://notify.example.test/graph",
+			} {
+				if err := cfg.Set(key, value); err != nil {
+					t.Fatal(err)
+				}
+			}
+			rn.Pausing(func(string) string { return "emergency stop" })
+			if tc.owned {
+				g.Scheduling(rn.Scheduling, rn.Shifted)
+			} else {
+				g.Scheduling(func(string) bool { return false }, rn.Shifted)
+			}
+			g.Register(wantStub{{
+				Owner:    "test:sub",
+				Title:    "Test subscription",
+				Resource: "users",
+				Changes:  []string{"created"},
+			}})
+
+			g.pass(t.Context())
+
+			mu.Lock()
+			got := append([]string(nil), subMethods...)
+			mu.Unlock()
+			sawWrite := false
+			for _, m := range got {
+				if m == http.MethodPost || m == http.MethodPatch {
+					sawWrite = true
+				}
+			}
+			if sawWrite != tc.wantPost {
+				t.Fatalf("subscription methods = %q, saw POST/PATCH = %v, want %v", got, sawWrite, tc.wantPost)
+			}
+			if !tc.owned && len(got) != 0 {
+				t.Fatalf("unowned profile contacted /subscriptions with %q", got)
+			}
+		})
 	}
 }

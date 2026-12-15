@@ -122,7 +122,16 @@ func (r *registrant) file(call *tools.Call, source string) (string, []byte, erro
 	if info.Size() > maxMedia {
 		return "", nil, &prepError{"media exceeds size limit"}
 	}
-	data, err := os.ReadFile(path)
+	// Bound reads to maxMedia+1 bytes so files that grow after stat are still rejected cleanly.
+	opened, err := os.Open(path)
+	if err != nil {
+		return "", nil, err
+	}
+	defer opened.Close()
+	data, err := io.ReadAll(io.LimitReader(opened, maxMedia+1))
+	if err == nil && len(data) > maxMedia {
+		return "", nil, &prepError{"media exceeds size limit"}
+	}
 	return path, data, err
 }
 

@@ -1,9 +1,11 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"regexp"
 	"slices"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/rs/zerolog/log"
@@ -23,8 +25,8 @@ var (
 	deviceID      = regexp.MustCompile(`^[A-Za-z0-9_-]{8,64}$`)
 )
 
-// clientProblem says why c is not a client label, or returns "".
-func clientProblem(c Client) string {
+// ClientProblem says why c is not a client label, or returns "".
+func ClientProblem(c Client) string {
 	switch {
 	case !clientName.MatchString(c.Name):
 		return `name must be 1-64 characters of a-z, 0-9, ".", "_" or "-", starting with a letter or digit`
@@ -34,6 +36,35 @@ func clientProblem(c Client) string {
 		return "kind must be a string of 1-32 characters"
 	}
 	return ""
+}
+
+// Fit returns the label nearest c that ClientProblem passes, for a client that would rather be listed under a close name than have its
+// whole declaration refused. The name is lowercased, each run of characters a name cannot hold becomes one "-", and a name with nothing
+// left is "client". The version keeps its printable ASCII characters, and a kind that is too long is dropped.
+func (c Client) Fit() Client {
+	var name strings.Builder
+	for _, r := range strings.ToLower(c.Name) {
+		kept := r >= 'a' && r <= 'z' || r >= '0' && r <= '9'
+		switch {
+		case name.Len() == 64:
+		case kept || name.Len() > 0 && (r == '.' || r == '_'):
+			name.WriteRune(r)
+		case name.Len() > 0 && !strings.HasSuffix(name.String(), "-"):
+			name.WriteByte('-')
+		}
+	}
+	c.Name = cmp.Or(strings.TrimRight(name.String(), "-"), "client")
+	version := strings.Map(func(r rune) rune {
+		if r < '!' || r > '~' {
+			return -1
+		}
+		return r
+	}, c.Version)
+	c.Version = version[:min(len(version), 64)]
+	if utf8.RuneCountInString(c.Kind) > 32 {
+		c.Kind = ""
+	}
+	return c
 }
 
 // Device is the user's own computer that a desktop client on another machine offers for execution.
@@ -162,7 +193,7 @@ func (s *Server) Capabilities(ctx context.Context) Declared {
 // only on a connection that redeemed a ticket minted over this machine's private control channel.
 func (s *Server) Declare(ctx context.Context, d Declaration) (Declared, error) {
 	if d.Client != nil {
-		if problem := clientProblem(*d.Client); problem != "" {
+		if problem := ClientProblem(*d.Client); problem != "" {
 			return Declared{}, &RefusedDeclaration{Problem: "client " + problem}
 		}
 	}
@@ -177,7 +208,11 @@ func (s *Server) Declare(ctx context.Context, d Declaration) (Declared, error) {
 	}
 	remote := !Own(ctx)
 	grant, granted := Granted(ctx)
-	native := granted && grant.Purpose == PurposeInteractive
+	// Agent processes cannot act as desktop apps or answer server window requests.
+	native := granted && grant.Purpose == PurposeInteractive && !grant.Agent
+	if granted && grant.Agent {
+		d.ServerRequests, d.Device = nil, nil
+	}
 	var device *Device
 	turnedLocal := false
 	s.Windows.with(window, func(c *client) {

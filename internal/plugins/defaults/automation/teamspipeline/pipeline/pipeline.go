@@ -293,52 +293,44 @@ func (p *Pipeline) Stop(profileName string) error {
 	return nil
 }
 
-// Run executes the summary pipeline for job id, resending to all destinations if force is true.
-// Transient errors schedule an exponential-backoff retry until Retries is exhausted.
-func (p *Pipeline) Run(ctx context.Context, cfg *config.Config, id string, force bool) (Job, error) {
-	if p.host != nil {
-		if why := p.host.Held(cfg.Profile()); why != "" {
-			return Job{}, errors.New(why)
-		}
-	}
+// admit registers a meeting job before checking the pause state, so Halt can see all admitted jobs.
+func (p *Pipeline) admit(ctx context.Context, profile, id string) (context.Context, func(), error) {
 	runCtx, cancel := context.WithCancel(ctx)
-	active := &runningJob{profile: cfg.Profile(), cancel: cancel, done: make(chan struct{})}
+	active := &runningJob{profile: profile, cancel: cancel, done: make(chan struct{})}
 	p.mu.Lock()
 	if p.busy[id] != nil {
 		p.mu.Unlock()
 		cancel()
-		return Job{}, errors.New("Job " + id + " is already running.")
+		return nil, nil, errors.New("Job " + id + " is already running.")
 	}
 	p.busy[id] = active
 	p.mu.Unlock()
-	// Cancel runCtx automatically if the profile becomes paused while the job is in progress.
-	stopWatch := make(chan struct{})
-	if p.host != nil {
-		go func() {
-			for {
-				shifted := p.host.Shifted()
-				if p.host.Held(cfg.Profile()) != "" {
-					cancel()
-					return
-				}
-				select {
-				case <-stopWatch:
-					return
-				case <-runCtx.Done():
-					return
-				case <-shifted:
-				}
-			}
-		}()
-	}
-	defer func() {
-		close(stopWatch)
+	finish := func() {
 		cancel()
 		p.mu.Lock()
 		delete(p.busy, id)
 		p.mu.Unlock()
 		close(active.done)
-	}()
+	}
+	// Re-check pause state after registration to close the admission race. Once admitted,
+	// only the pause dispatcher decides whether to interrupt active jobs through Halt.
+	if p.host != nil {
+		if why := p.host.Held(profile); why != "" {
+			finish()
+			return nil, nil, errors.New(why)
+		}
+	}
+	return runCtx, finish, nil
+}
+
+// Run executes the summary pipeline for job id, resending to all destinations if force is true.
+// Transient errors schedule an exponential-backoff retry until Retries is exhausted.
+func (p *Pipeline) Run(ctx context.Context, cfg *config.Config, id string, force bool) (Job, error) {
+	runCtx, finish, err := p.admit(ctx, cfg.Profile(), id)
+	if err != nil {
+		return Job{}, err
+	}
+	defer finish()
 	state, err := Load(cfg)
 	if err != nil {
 		return Job{}, err

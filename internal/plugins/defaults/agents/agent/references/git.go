@@ -23,9 +23,10 @@ const (
 	mostCommits = 10
 )
 
-// Reports why git reference prefixes are unavailable, or empty when git is installed.
-func gitLacks(*config.Config) string {
-	if git.Installed(nil) {
+// Reports why git reference prefixes are unavailable, or empty when git is available. Sandboxed profiles run git inside
+// the sandbox (or locally for mounted folders), so availability is checked when expanding a reference.
+func (b *builtin) gitLacks(cfg *config.Config) string {
+	if _, boxed := b.sandboxed(references.Ask{Config: cfg}); boxed || git.Installed(nil) {
 		return ""
 	}
 	return "git is not installed. Install git to attach repository changes and commits."
@@ -54,16 +55,26 @@ func (b *builtin) log(ctx context.Context, ask references.Ask, ref references.Re
 	return b.changes(ctx, ask, "log", fmt.Sprintf("-%d", min(max(count, 1), mostCommits)), "-p")
 }
 
-// Runs a hardened git command in ask.Folder and formats the diff output as a reference block.
+// Runs a hardened git command in ask.Folder and formats the diff output as a reference block. For sandboxed repositories,
+// the command runs in the sandbox's working directory.
 func (b *builtin) changes(ctx context.Context, ask references.Ask, args ...string) (string, error) {
+	label := "git " + strings.Join(args, " ")
+	most := max(ask.Budget, 1)*charsPerToken + 1
+	if b.boxedRepository(ask) {
+		out, cut, err := b.ran(ctx, ask, "", "git -c core.quotePath=false "+strs.Quote(hardened(args)...), most)
+		switch {
+		case err != nil:
+			return "", fmt.Errorf("%s failed in the sandbox: %s", label, strs.Lower(err.Error()))
+		case cut:
+			return "", fmt.Errorf("%s output exceeds the single-reference size limit. Attach changed files with @file or request fewer commits.", label)
+		}
+		return references.Block(ask, references.SignGit, label, "```diff\n"+strs.Filled(strings.TrimSpace(out), "(no output)")+"\n```"), nil
+	}
 	env, err := repository(ctx, ask.Folder)
 	if err != nil {
 		return "", err
 	}
-	label := "git " + strings.Join(args, " ")
-	most := max(ask.Budget, 1)*charsPerToken + 1
-	hardened := append([]string{"-c", "core.quotePath=false", args[0], "--no-ext-diff", "--no-textconv"}, args[1:]...)
-	result, cut, err := git.Capped(ctx, ask.Folder, env, gitTimeout, most, hardened...)
+	result, cut, err := git.Capped(ctx, ask.Folder, env, gitTimeout, most, append([]string{"-c", "core.quotePath=false"}, hardened(args)...)...)
 	var timeout *git.TimeoutError
 	switch {
 	case errors.As(err, &timeout):
@@ -80,6 +91,15 @@ func (b *builtin) changes(ctx context.Context, ask references.Ask, args ...strin
 		content = "(no output)"
 	}
 	return references.Block(ask, references.SignGit, label, "```diff\n"+content+"\n```"), nil
+}
+
+// Returns args, a git diff or git log command, with the flags that keep the programs a repository's config names from running: its
+// diff drivers and, for a log, the signature check.
+func hardened(args []string) []string {
+	if args[0] == "log" {
+		return git.LogArgs(args[1:]...)
+	}
+	return git.DiffArgs(args[1:]...)
 }
 
 // Returns a hardened git environment for the repository containing folder.
@@ -129,11 +149,15 @@ func (b *builtin) commits(ctx context.Context, ask references.Ask, typed string,
 	if limit <= 0 {
 		return nil
 	}
+	// A repository in the session's sandbox is not asked on every keystroke.
+	if b.boxedRepository(ask) {
+		return nil
+	}
 	env, err := repository(ctx, ask.Folder)
 	if err != nil {
 		return nil
 	}
-	result, _, err := git.Capped(ctx, ask.Folder, env, 5*time.Second, 1<<20, "log", fmt.Sprintf("-%d", mostCommits), "--format=%h %s")
+	result, _, err := git.Capped(ctx, ask.Folder, env, 5*time.Second, 1<<20, git.LogArgs(fmt.Sprintf("-%d", mostCommits), "--format=%h %s")...)
 	if err != nil || result.Code != 0 {
 		return nil
 	}

@@ -15,12 +15,12 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/packages"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
-	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
-// detach hides the console window for hook commands on Windows.
+// detach starts the hook without a console window in its own process group so terminal.Watch can place it in a job object
+// and terminate the entire process tree on timeout.
 func detach(cmd *exec.Cmd) {
-	proc.HideWindow(cmd)
+	terminal.NewSession(cmd)
 }
 
 // interpreters maps script extensions to interpreter binaries on Windows.

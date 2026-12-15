@@ -63,6 +63,7 @@ def prepare_metadata_for_build_wheel(metadata_directory, config_settings=None):
         ("METADATA", _read("PKG-INFO")),
         ("WHEEL", _wheel_file(f"py3-none-{_platform()}")),
         (os.path.join("licenses", "LICENSE"), _read("LICENSE")),
+        (os.path.join("licenses", "THIRD_PARTY_NOTICES"), _read("THIRD_PARTY_NOTICES")),
     ):
         with open(os.path.join(folder, name), "wb") as f:
             f.write(data)
@@ -100,6 +101,7 @@ def build_wheel(wheel_directory, config_settings=None, metadata_directory=None):
         (f"{info}/METADATA", _read("PKG-INFO"), 0o644),
         (f"{info}/WHEEL", _wheel_file(tag), 0o644),
         (f"{info}/licenses/LICENSE", _read("LICENSE"), 0o644),
+        (f"{info}/licenses/THIRD_PARTY_NOTICES", _read("THIRD_PARTY_NOTICES"), 0o644),
     ]
     record = "".join(f"{name},{_digest(data)},{len(data)}\n" for name, data, _ in members) + f"{info}/RECORD,,\n"
     members.append((f"{info}/RECORD", record.encode("utf-8"), 0o644))

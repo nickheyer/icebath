@@ -1,12 +1,10 @@
 package app
 
 import (
-	"bytes"
 	"cmp"
 	"context"
 	"fmt"
 	"image"
-	"image/png"
 	"slices"
 	"strconv"
 	"strings"
@@ -294,13 +292,7 @@ func (c *companion) readLook(id string, at int) tea.Cmd {
 		var pixels []byte
 		var w, h int
 		if err == nil {
-			if decoded, err := png.Decode(bytes.NewReader(response.GetData())); err == nil {
-				img := pet.NRGBA(decoded)
-				if shown := pet.Opaque(img); !shown.Empty() {
-					img = pet.NRGBA(img.SubImage(shown))
-				}
-				w, h, pixels = img.Rect.Dx(), img.Rect.Dy(), pixelsOf(img)
-			}
+			w, h, pixels = looked(response.GetData())
 		}
 		return func() tea.Cmd {
 			if c.hatch.id != id {
@@ -315,6 +307,20 @@ func (c *companion) readLook(id string, at int) tea.Cmd {
 			return c.touch()
 		}
 	})
+}
+
+// looked decodes a hatch look image through the guarded pictures reader, which refuses one past pet.MaxPixels from its header before
+// decoding it, and crops it to its opaque part. It returns the size and pixels, or no pixels when the image cannot be read.
+func looked(data []byte) (int, int, []byte) {
+	decoded, _, err := pictures.Read(data, pet.MaxPixels)
+	if err != nil {
+		return 0, 0, nil
+	}
+	img := pet.NRGBA(decoded)
+	if shown := pet.Opaque(img); !shown.Empty() {
+		img = pet.NRGBA(img.SubImage(shown))
+	}
+	return img.Rect.Dx(), img.Rect.Dy(), pixelsOf(img)
 }
 
 // readSheet fetches and decodes the hatched pet's sprite sheet off the UI loop.

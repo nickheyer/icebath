@@ -477,8 +477,11 @@ func (d *Desktop) Published(ctx context.Context, cfg *config.Config) (map[string
 			if env == nil {
 				return nil
 			}
-			var err error
-			published, err = d.sandboxPublished(cfg, env, remoteDir(env, cfg.Profile()))
+			dir, err := d.remoteDir(env, cfg)
+			if err != nil {
+				return err
+			}
+			published, err = d.sandboxPublished(cfg, env, dir)
 			return err
 		})
 		return published, err
@@ -599,8 +602,11 @@ func (d *Desktop) sandboxStatus(ctx context.Context, cfg *config.Config, where P
 		if env == nil {
 			return nil
 		}
-		var err error
-		missing, published, err = d.sandboxSurvey(cfg, env, remoteDir(env, cfg.Profile()))
+		dir, err := d.remoteDir(env, cfg)
+		if err != nil {
+			return err
+		}
+		missing, published, err = d.sandboxSurvey(cfg, env, dir)
 		return err
 	})
 	if err != nil {
@@ -825,7 +831,7 @@ func (d *Desktop) startInSandbox(ctx context.Context, cfg *config.Config, wait t
 		}
 		line := ""
 		if exe != "" {
-			profile, err := d.SandboxProfile(env)
+			profile, err := d.SandboxProfile(cfg, env)
 			if err != nil {
 				return err
 			}
@@ -834,7 +840,7 @@ func (d *Desktop) startInSandbox(ctx context.Context, cfg *config.Config, wait t
 			}
 			line = execLine(exe, profile, true)
 		}
-		published, err = d.sandboxStart(cfg, env, cfg.Profile(), geometry(cfg), max(wait, sandboxWait), exe, line)
+		published, err = d.sandboxStart(cfg, env, geometry(cfg), max(wait, sandboxWait), exe, line)
 		return err
 	})
 	if err != nil {
@@ -866,7 +872,7 @@ func (d *Desktop) Stop(ctx context.Context, cfg *config.Config, still func() boo
 				return nil
 			}
 			var err error
-			stopped, err = d.sandboxStop(cfg, env, cfg.Profile())
+			stopped, err = d.sandboxStop(cfg, env)
 			return err
 		})
 		if err != nil {

@@ -11,6 +11,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/profile"
 	speechconfig "github.com/nickheyer/icebath/v2/internal/speech/config"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // WakeRate is the required audio sample rate (16 kHz, mono, 16-bit) for wake-word engines.
@@ -131,7 +132,56 @@ func WakeSettings(cfg *config.Config) map[string]string {
 	return settings
 }
 
-// EngineStanding summarizes a wake-word engine's readiness on this computer for cfg.
+// Status labels specific to wake-word listener readiness.
+const (
+	NeedsAccessKey = "Needs an access key"
+	NeedsModelFile = "Needs a model file"
+)
+
+// EngineKeyed reports whether e has its required access key in cfg. Engines without KeyEnv are always keyed.
+func EngineKeyed(cfg *config.Config, e Engine) bool {
+	return e.KeyEnv == "" || (cfg != nil && strings.TrimSpace(cfg.Getenv(e.KeyEnv)) != "")
+}
+
+// wakeModelValue resolves model setting key from explicit settings when non-nil, or from cfg otherwise.
+func wakeModelValue(cfg *config.Config, settings map[string]string, key string) string {
+	if settings != nil {
+		return strings.TrimSpace(settings[key])
+	}
+	if cfg == nil {
+		return ""
+	}
+	return strings.TrimSpace(cfg.GetString(key))
+}
+
+// wakeSettings collects wake_word.* settings plus any registered engine model keys directly from cfg.
+func (s *Speech) wakeSettings(cfg *config.Config) map[string]string {
+	settings := WakeSettings(cfg)
+	if cfg == nil {
+		return settings
+	}
+	for _, e := range s.Engines(cfg) {
+		if e.Model != "" && settings[e.Model] == "" {
+			if v := strings.TrimSpace(cfg.GetString(e.Model)); v != "" {
+				settings[e.Model] = v
+			}
+		}
+	}
+	return settings
+}
+
+// WakeModel reports whether any registered wake-word engine has a configured model file.
+// When settings is nil, values are read directly from cfg.
+func (s *Speech) WakeModel(cfg *config.Config, settings map[string]string) bool {
+	for _, e := range s.Engines(cfg) {
+		if e.Model != "" && wakeModelValue(cfg, settings, e.Model) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// EngineStanding summarizes a wake-word engine's readiness on this host.
 type EngineStanding struct {
 	Engine      Engine
 	Ready       bool
@@ -140,25 +190,36 @@ type EngineStanding struct {
 	ModelNeeded bool
 	Model       bool
 	Keyed       bool
+	State       string
+	Cause       string
+	Fix         string
+	First       string
 	Missing     string
 }
 
-func evaluateEngineStanding(sp *Speech, cfg *config.Config, settings map[string]string, e Engine) EngineStanding {
-	supported := e.Supported == nil || e.Supported(sp)
+// EvaluateEngine computes readiness for wake-word engine e without installing anything.
+// When settings is nil, values come from cfg. When phrase is empty, the profile wake phrase is used.
+func (s *Speech) EvaluateEngine(cfg *config.Config, settings map[string]string, phrase string, e Engine) EngineStanding {
+	effectiveSettings := settings
+	if effectiveSettings == nil && cfg != nil {
+		effectiveSettings = s.wakeSettings(cfg)
+	}
+	supported := e.Supported == nil || e.Supported(s)
 	installed := supported
 	if e.Installed != nil {
-		installed = e.Installed(sp, settings)
+		installed = e.Installed(s, effectiveSettings)
 	}
 	modelNeeded := e.Model != ""
-	modelVal := ""
-	if modelNeeded {
-		modelVal = strings.TrimSpace(settings[e.Model])
-		if modelVal == "" && cfg != nil {
-			modelVal = strings.TrimSpace(cfg.GetString(e.Model))
+	hasModel := !modelNeeded || wakeModelValue(cfg, settings, e.Model) != ""
+	keyed := EngineKeyed(cfg, e)
+	activePhrase := strings.TrimSpace(phrase)
+	if activePhrase == "" {
+		if cfg != nil {
+			activePhrase = WakePhrase(cfg)
+		} else {
+			activePhrase = speechconfig.DefaultPhrase
 		}
 	}
-	hasModel := !modelNeeded || modelVal != ""
-	keyed := e.KeyEnv == "" || (cfg != nil && strings.TrimSpace(cfg.Getenv(e.KeyEnv)) != "")
 	st := EngineStanding{
 		Engine:      e,
 		Supported:   supported,
@@ -168,19 +229,44 @@ func evaluateEngineStanding(sp *Speech, cfg *config.Config, settings map[string]
 		Keyed:       keyed,
 	}
 	switch {
-	case !installed && !supported:
-		st.Missing = e.Title + " has no build for this computer."
-	case modelNeeded && !hasModel:
-		phrase := speechconfig.DefaultPhrase
-		if cfg != nil {
-			phrase = WakePhrase(cfg)
+	case !supported:
+		var others []string
+		for _, other := range s.Engines(cfg) {
+			if other.Name != e.Name && (other.Supported == nil || other.Supported(s)) {
+				others = append(others, other.Title)
+			}
 		}
-		st.Missing = fmt.Sprintf("%s is missing a model file for %q.", e.Title, phrase)
+		st.State = CantRun
+		st.Cause = e.Title + " is not supported on this machine"
+		st.First = "Pick another listener"
+		if len(others) > 0 {
+			st.Fix = "Select " + strs.Or(others) + " in Listener."
+		}
+		st.Missing = e.Title + " has no build for this machine."
+	case modelNeeded && !hasModel:
+		st.State = NeedsModelFile
+		st.Cause = fmt.Sprintf("%s is missing a model file for %q", e.Title, activePhrase)
+		st.Fix = "Add a model file in Listener, or select Automatic."
+		st.First = "Give " + e.Title + " a model file"
+		st.Missing = st.Cause + "."
 	case !keyed:
+		fix := "Add a local access key in Listener."
+		if e.KeyLink != "" {
+			fix = "Add a local access key from " + e.KeyLink + " in Listener."
+		}
+		st.State = NeedsAccessKey
+		st.Cause = e.Title + " needs a local access key"
+		st.Fix = fix
+		st.First = "Give " + e.Title + " its access key"
 		st.Missing = e.Title + " is missing " + e.KeyEnv + "."
 	case !installed:
+		st.State = NotInstalled
+		st.Cause = e.Title + " is not installed"
+		st.Fix = "Install it from Listener."
+		st.First = "Install " + e.Title
 		st.Missing = e.Title + " is not installed."
 	default:
+		st.State = Ready
 		st.Ready = true
 	}
 	return st
@@ -189,10 +275,10 @@ func evaluateEngineStanding(sp *Speech, cfg *config.Config, settings map[string]
 // EngineStandings returns readiness standings for all registered wake-word engines under cfg.
 func (s *Speech) EngineStandings(cfg *config.Config) []EngineStanding {
 	engines := s.Engines(cfg)
-	settings := WakeSettings(cfg)
+	settings := s.wakeSettings(cfg)
 	out := make([]EngineStanding, 0, len(engines))
 	for _, e := range engines {
-		out = append(out, evaluateEngineStanding(s, cfg, settings, e))
+		out = append(out, s.EvaluateEngine(cfg, settings, "", e))
 	}
 	return out
 }
@@ -203,7 +289,7 @@ func (s *Speech) EngineStanding(cfg *config.Config, name string) (EngineStanding
 	if !ok {
 		return EngineStanding{}, false
 	}
-	return evaluateEngineStanding(s, cfg, WakeSettings(cfg), e), true
+	return s.EvaluateEngine(cfg, s.wakeSettings(cfg), "", e), true
 }
 
 // WakeEngine resolves wake_word.provider (or "auto") to an Engine, preferring supported open-vocabulary engines

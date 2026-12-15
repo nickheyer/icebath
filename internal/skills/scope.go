@@ -41,6 +41,20 @@ type Scope struct {
 	Peek bool
 	// Approval prompt callback invoked strictly on every skill write, or nil if unavailable.
 	Gate func(ctx context.Context, gate tools.Gate) error
+	// Callback invoked right before the first mutating action in a skill operation (after approvals and prompts), covering skill writes,
+	// secret saves, dependency installs, inline shell snippets, and bundled skill seeding. Nil when no listener is attached, and skipped
+	// for staged, denied, refused, or cancelled operations.
+	Start func(ctx context.Context)
+}
+
+// startedKey marks contexts for skill operations that have already notified Start (for example, individual writes in a batch).
+type startedKey struct{}
+
+// started invokes Start unless ctx belongs to an operation that already notified Start.
+func (s *Scope) started(ctx context.Context) {
+	if s.Start != nil && ctx.Value(startedKey{}) == nil {
+		s.Start(ctx)
+	}
 }
 
 // Scope returns a new Scope for cfg and cwd, populating Remote from any registered Shell capability.
@@ -48,6 +62,13 @@ func (r *Registry) Scope(cfg *config.Config, cwd string) *Scope {
 	s := &Scope{registry: r, Config: cfg, Cwd: cwd}
 	if shell, ok := capability[Shell](r); ok {
 		s.Remote = shell.Remote(cfg)
+	}
+	if cfg != nil {
+		// Register this profile's locked skills with OS-level protection on first scope creation, before any command starts.
+		// Subsequent lock changes update OS protection through the lock record writer.
+		if _, held := r.shared().fenced.LoadOrStore(s.Dir(), ""); !held {
+			s.Fence()
+		}
 	}
 	return s
 }

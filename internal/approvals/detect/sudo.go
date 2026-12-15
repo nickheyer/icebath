@@ -1,7 +1,6 @@
 package detect
 
 import (
-	"cmp"
 	"iter"
 	"regexp"
 	"strings"
@@ -39,7 +38,7 @@ func (r *Reader) SudoStdin(command string, passwordSet bool) string {
 		return ""
 	}
 	found := ""
-	l := shell.New(command)
+	l := shell.NewIn(command, r.carried)
 	if l.Run(func() { found = r.sudoScan(l, command) }) != nil {
 		if sudoFallback(command) {
 			return StdinPassword
@@ -71,7 +70,7 @@ func (r *Reader) sudoScan(l shell.Lexer, command string) string {
 		return StdinPassword
 	}
 	var capped []string
-	for variant := range l.HardlineVariants(command, &floors{r: r}, &capped) {
+	for variant := range l.HardlineVariants(command, floors{r: r, local: true}, &capped) {
 		if read(variant) {
 			return StdinPassword
 		}
@@ -85,6 +84,10 @@ func (r *Reader) sudoScan(l shell.Lexer, command string) string {
 // sudoInVariant checks command positions, unresolved env -S strings, and wrapper chains in variant for sudo -S/--stdin.
 func sudoInVariant(l shell.Lexer, variant string) bool {
 	for span := range l.CommandWords(variant) {
+		// sudo on another machine or in a container (ssh host sudo -S, docker exec c sudo -S) asks that machine for its password.
+		if span.Remote {
+			continue
+		}
 		if sudoWords[programWord(l, span.Word)] && sudoRequestsStdin(l, l.CommandAt(variant, span.Start)) {
 			return true
 		}
@@ -111,40 +114,32 @@ func pythonLowerName(text string) string {
 	return strings.ToLower(strings.ReplaceAll(text, string(rune(0x130)), "i"+string(rune(0x307))))
 }
 
-// sudoRequestsStdin reports whether a sudo/sudoedit segment sets -S or --stdin before its target command.
-// Respects getopt bundles, valued options, unambiguous long prefixes, NAME=value assignments, and interspersed redirections.
+// sudoRequestsStdin reports whether a sudo/sudoedit segment sets -S or --stdin before its target command under any option interpretation
+// from the wrapper table (including getopt clusters, valued options, unique long prefixes, and unknown options evaluated both ways).
+// Assignments before the command are skipped along with redirections.
 func sudoRequestsStdin(l shell.Lexer, segment string) bool {
-	_, pos, _ := l.ReadWord(segment, 0)
-	for {
-		start, end, word := l.ReadWord(segment, l.SkipRedirects(segment, pos))
-		pos = end
-		if start == end {
-			return false
-		}
-		token := shell.LongOption("sudo", l.Deobfuscate(word))
-		if token == "--" || token == "-" {
-			return false
-		}
-		if !strings.HasPrefix(token, "-") {
-			if shell.Assignment(token) {
-				continue
-			}
-			return false
-		}
-		if strings.HasPrefix(token, "--") {
-			if name, _, _ := strings.Cut(token, "="); name == "--stdin" {
+	found, _ := l.Words(segment, 0)
+	words := shell.Arguments(found)
+	if len(words) == 0 {
+		return false
+	}
+	args := make([]string, len(words)-1)
+	for i, w := range words[1:] {
+		args[i] = l.Deobfuscate(w.Raw)
+	}
+	for from := 0; from < len(args); {
+		next := len(args)
+		for _, r := range l.Readings("sudo", args[from:]) {
+			if r.Has("-S", "--stdin") {
 				return true
 			}
-		} else if flags, _, _ := shell.ShortBundle("sudo", token); strings.Contains(flags, "S") {
-			return true
+			if at := from + r.Rest; at < len(args) && shell.Assignment(args[at]) && (at == 0 || args[at-1] != "--") {
+				next = min(next, at+1)
+			}
 		}
-		if strings.Contains(token, "=") {
-			continue
-		}
-		if takes, _ := shell.OptionOperand("sudo", token); takes {
-			_, pos, _ = l.ReadWord(segment, l.SkipRedirects(segment, pos))
-		}
+		from = next
 	}
+	return false
 }
 
 // caseBodiesMarked inserts newlines after unquoted ) when "case" appears so case-arm bodies are visited at command position.
@@ -165,40 +160,14 @@ func caseBodiesMarked(l shell.Lexer, variant string) string {
 	return b.String()
 }
 
-// envSplitOperand extracts the raw -S / --split-string operand when literal projection fails.
+// envSplitOperand extracts the raw -S / --split-string operand (abbreviations included) when literal projection fails.
 func envSplitOperand(tokens []string) string {
-	for i := 1; i < len(tokens); {
-		token := tokens[i]
-		if token == "--" || !strings.HasPrefix(token, "-") {
-			return ""
-		}
-		following := ""
-		if i+1 < len(tokens) {
-			following = tokens[i+1]
-		}
-		if strings.HasPrefix(token, "--") {
-			name, value, equals := strings.Cut(token, "=")
-			if name == "--split-string" {
-				if equals {
-					return value
-				}
-				return following
-			}
-			if takes, _ := shell.OptionOperand("env", token); equals || !takes {
-				i++
-			} else {
-				i += 2
-			}
-			continue
-		}
-		_, owner, rest := shell.ShortBundle("env", token)
-		if owner == "-S" {
-			return cmp.Or(rest, following)
-		}
-		if owner != "" && rest == "" {
-			i += 2
-		} else {
-			i++
+	if len(tokens) == 0 {
+		return ""
+	}
+	for _, r := range shell.Readings("env", tokens[1:]) {
+		if value, ok := r.Value("-S", "--split-string"); ok {
+			return value
 		}
 	}
 	return ""
@@ -209,7 +178,7 @@ func unprojectedEnvSplitRunsSudo(l shell.Lexer, variant string, start int, word 
 	if programWord(l, word) != "env" {
 		return false
 	}
-	tokens, ok := shell.SegmentTokens(l.CommandAt(variant, start), 0)
+	tokens, ok := l.Argv(variant, start)
 	if !ok || len(tokens) == 0 {
 		return false
 	}

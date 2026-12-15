@@ -4,6 +4,7 @@ package service
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -323,8 +324,9 @@ func open(ctx context.Context, wake *speech.Wake) (speech.Hotword, error) {
 	// Load sherpa-onnx for the configured GPU setting, falling back to the already-loaded variant if another plugin initialized it.
 	gpu := cuda(wake)
 	module, err := sherpa.Load(ctx, wake.Getenv, wake.Speech, gpu)
-	if err != nil && strings.Contains(err.Error(), "already runs on the") {
-		module, err = sherpa.Load(ctx, wake.Getenv, wake.Speech, !gpu)
+	if other, ok := errors.AsType[*sherpa.DeviceError](err); ok {
+		log.Info().Bool("gpu", other.Loaded).Msg("[Sherpa] Local speech engine is already loaded on another device, reusing it")
+		module, err = sherpa.Load(ctx, wake.Getenv, wake.Speech, other.Loaded)
 	}
 	if err != nil {
 		return nil, err

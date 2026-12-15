@@ -412,7 +412,7 @@ func mergedEpochs(a, b []int64) []int64 {
 // (explicit work, otherwise output's directory, otherwise source's directory). Refuses invalid or colliding paths with ErrRecoverySafety.
 func rescuePaths(source, output, work string) (string, string, string, error) {
 	safety := sessions.ErrRecoverySafety
-	resolved, err := filepath.EvalSymlinks(fsx.ExpandHome(source))
+	resolved, err := fsx.Real(fsx.ExpandHome(source))
 	if err == nil {
 		resolved, err = filepath.Abs(resolved)
 	}
@@ -430,7 +430,7 @@ func rescuePaths(source, output, work string) (string, string, string, error) {
 		if err != nil {
 			return "", "", "", safety.With(fmt.Sprintf("Cannot resolve full path for %s: %s", output, strs.Sentence(err.Error())), err)
 		}
-		folder, err := filepath.EvalSymlinks(filepath.Dir(abs))
+		folder, err := fsx.Real(filepath.Dir(abs))
 		if err != nil || !fsx.IsDir(folder) {
 			return "", "", "", safety.With(fmt.Sprintf("Directory %s for the new database does not exist. Create it or specify an "+
 				"existing directory in Output.", filepath.Dir(abs)), err)
@@ -451,7 +451,7 @@ func rescuePaths(source, output, work string) (string, string, string, error) {
 	root := filepath.Dir(resolved)
 	switch {
 	case work != "":
-		root, err = filepath.EvalSymlinks(fsx.ExpandHome(work))
+		root, err = fsx.Real(fsx.ExpandHome(work))
 		if err == nil {
 			root, err = filepath.Abs(root)
 		}

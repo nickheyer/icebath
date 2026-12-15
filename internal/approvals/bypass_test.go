@@ -231,3 +231,17 @@ func TestAnUpgradeOfEveryPackageIsRefusedOnlyByTheManagerThatInstalledIt(t *test
 		{"npm update", "npm update -g", ""},
 	})
 }
+
+// Verify package runners running an argument vector are inspected by the runtime walk (X432 item 3).
+func TestPackageRunnersInRuntimeWalk(t *testing.T) {
+	in := installed(t)
+	cfg := walking(t, in.dir(t, "home"))
+	t.Chdir(in.dir(t, "elsewhere"))
+	actsAll(t, cfg, []floorCase{
+		{"npm exec", "npm exec -- rm -f " + in.exe, runtimeTarget},
+		{"uv run", "uv run rm -f " + in.exe, runtimeTarget},
+		{"poetry run", "poetry run rm -f " + in.exe, runtimeTarget},
+		{"npm run build", "npm run build", ""},
+		{"uv sync", "uv sync", ""},
+	})
+}

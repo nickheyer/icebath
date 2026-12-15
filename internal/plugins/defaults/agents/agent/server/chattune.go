@@ -8,8 +8,8 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/gateway"
 	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
-	filesconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/files/config"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
+	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
 )
 
 // Tune applies chat-level instructions, writable paths, skills, and model overrides to a session.
@@ -29,24 +29,24 @@ func (c Chats) Tune(ctx context.Context, session string, tuning gateway.Tuning) 
 	own := r.own()
 	told, _ := own[agentconfig.ChatInstructions].(string)
 	routed, _ := own[agentconfig.ChatModel].(string)
-	allowed, _ := own[filesconfig.WriteSafeRoot].(string)
-	folders, err := filesconfig.JobFolders(tuning.Writable)
+	allowed, _ := own[toolsconfig.WriteSafeRoot].(string)
+	folders, err := toolsconfig.JobFolders(tuning.Writable)
 	if err != nil {
 		return err
 	}
-	writable, _ := filesconfig.JobSettings(folders)[filesconfig.WriteSafeRoot].(string)
+	writable, _ := toolsconfig.JobSettings(folders)[toolsconfig.WriteSafeRoot].(string)
 	r.mu.Lock()
 	loaded := slices.Clone(r.skills)
 	r.mu.Unlock()
 	if told == instructions && routed == held && slices.Equal(loaded, names) && allowed == writable {
 		return nil
 	}
-	values := map[string]any{agentconfig.ChatInstructions: nil, agentconfig.ChatModel: nil, filesconfig.WriteSafeRoot: nil}
+	values := map[string]any{agentconfig.ChatInstructions: nil, agentconfig.ChatModel: nil, toolsconfig.WriteSafeRoot: nil}
 	if instructions != "" {
 		values[agentconfig.ChatInstructions] = instructions
 	}
 	if writable != "" {
-		values[filesconfig.WriteSafeRoot] = writable
+		values[toolsconfig.WriteSafeRoot] = writable
 	}
 	if routed != "" {
 		values[agentconfig.ChatModel] = routed

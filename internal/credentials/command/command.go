@@ -168,7 +168,7 @@ func Mint(ctx context.Context, line, label string, env map[string]string) (strin
 	// Keep stdin nil (null device) so interactive prompts fail immediately, and discard stderr to avoid blocking or leaking secrets.
 	out := &output{}
 	cmd.Stdout, cmd.Stderr, cmd.WaitDelay = out, io.Discard, drain
-	if err := run(cmd); err != nil && !errors.Is(err, exec.ErrWaitDelay) {
+	if err := execute(cmd); err != nil && !errors.Is(err, exec.ErrWaitDelay) {
 		return "", 0, failure(ctx, limit, cmd, label, err)
 	}
 	if out.over {

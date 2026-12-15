@@ -28,6 +28,15 @@ func (s *service) Mount(services *connect.Server) {
 	lspv1connect.RegisterLspServiceHandler(services, s)
 }
 
+// Guards restricts trusting a project folder (which enables its toolchain) and adding or installing language servers to authorized users.
+func (s *service) Guards() map[string]string {
+	return map[string]string{
+		lspv1connect.LspServiceTrustProcedure:   server.CanLower,
+		lspv1connect.LspServiceAddProcedure:     server.CanLower,
+		lspv1connect.LspServiceInstallProcedure: server.CanLower,
+	}
+}
+
 // Close stops all running language servers during shutdown.
 func (s *service) Close() error {
 	return s.manager.Close()

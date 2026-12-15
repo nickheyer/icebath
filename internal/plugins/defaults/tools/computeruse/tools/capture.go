@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"image"
-	_ "image/gif"
 	"image/jpeg"
 	"image/png"
 	"math"
@@ -23,14 +22,13 @@ import (
 	"unicode/utf8"
 
 	"github.com/rs/zerolog/log"
-	_ "golang.org/x/image/bmp"
 	"golang.org/x/image/draw"
-	_ "golang.org/x/image/webp"
 
 	"github.com/nickheyer/icebath/v2/internal/auxiliary"
 	auxiliaryconfig "github.com/nickheyer/icebath/v2/internal/auxiliary/config"
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/generation"
+	"github.com/nickheyer/icebath/v2/internal/images"
 	cuconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/computeruse/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/computeruse/cua"
 	"github.com/nickheyer/icebath/v2/internal/tools"
@@ -213,8 +211,8 @@ func (r *registrant) respond(ctx context.Context, tc *tools.Call, device string,
 	if c.Image != "" {
 		if decoded, err := base64.StdEncoding.DecodeString(c.Image); err == nil {
 			raw = decoded
-			if conf, _, err := image.DecodeConfig(bytes.NewReader(decoded)); err == nil && conf.Width > 0 && conf.Height > 0 {
-				width, height = conf.Width, conf.Height
+			if w, h, err := images.Size(decoded, ""); err == nil && w > 0 && h > 0 {
+				width, height = w, h
 			}
 		}
 	}
@@ -420,9 +418,11 @@ func (r *registrant) spillElements(cfg *config.Config, env *tools.Env, c *cua.Ca
 	return visible(env, path)
 }
 
-// shrink downscales raw to fit maxVisionSide and returns coordinate scaling instructions if resized.
+// shrink downscales raw to fit maxVisionSide and returns coordinate scaling instructions if resized. The capture is read through the
+// guarded images reader, which contains a panicking decoder and refuses images past images.MaxPixels.
 func shrink(raw []byte, ext string) ([]byte, string) {
-	img, _, err := image.Decode(bytes.NewReader(raw))
+	kind := images.Sniff(raw)
+	img, err := images.Decode(raw, kind)
 	if err != nil {
 		log.Debug().Msgf("computer_use: vision downscale skipped: decode capture image: %v", err)
 		return raw, ""
@@ -435,7 +435,8 @@ func shrink(raw []byte, ext string) ([]byte, string) {
 	nw, nh := max(1, int(math.Round(float64(w)*ratio))), max(1, int(math.Round(float64(h)*ratio)))
 	small := image.NewNRGBA(image.Rect(0, 0, nw, nh))
 	scaler := draw.Interpolator(draw.CatmullRom)
-	if _, paletted := img.(*image.Paletted); paletted {
+	// A GIF frame decodes onto a full-color canvas, so it is named here to keep the nearest-neighbor scaling of paletted images.
+	if _, paletted := img.(*image.Paletted); paletted || kind == "image/gif" {
 		scaler = draw.NearestNeighbor
 	}
 	scaler.Scale(small, small.Bounds(), img, img.Bounds(), draw.Src, nil)

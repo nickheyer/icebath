@@ -703,7 +703,8 @@ func Inert(text string) bool {
 	}
 	for _, words := range strings.FieldsFunc(text, func(r rune) bool { return strings.ContainsRune("\n;&|{}", r) }) {
 		fields := strings.Fields(words)
-		for len(fields) > 0 && strs.Set("if", "then", "else", "elif", "do", "while", "until", "!", "time", "command", "sudo", "nohup")[fields[0]] {
+		// Keywords, and the wrappers the shell package's table reads as running their next word as a command.
+		for len(fields) > 0 && (strs.Set("if", "then", "else", "elif", "do", "while", "until", "!")[fields[0]] || shell.Prefix(fields[0])) {
 			fields = fields[1:]
 		}
 		if len(fields) > 0 && settling[strings.ToLower(fields[0])] {
@@ -725,7 +726,7 @@ func Resumes(line string) []string {
 			end++
 		}
 		name := commandName(line[i:end])
-		if readNames[name] || pythons.MatchString(name) || name == "xargs" || name == "crontab" || name == "at" || name == "batch" {
+		if readNames[name] || isShell(name) || pythons.MatchString(name) || name == "xargs" || name == "crontab" || name == "at" || name == "batch" {
 			out = append(out, line[i:])
 		}
 	}

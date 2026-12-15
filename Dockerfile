@@ -186,6 +186,9 @@ printf '{"schema": 1, "image": "%s", "version": "%s", "revision": "%s", "manager
 chmod 0444 /etc/icebath/image-provenance.json
 EOF
 
+# The license of icebath and the notices of the third-party code its binary contains.
+COPY --chmod=0644 LICENSE THIRD_PARTY_NOTICES /usr/share/licenses/icebath/
+
 ARG CREATED=
 LABEL org.opencontainers.image.title="icebath" \
       org.opencontainers.image.description="A tiling agentic harness and netrunner toolkit for a deep dive beyond the blackwall" \

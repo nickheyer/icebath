@@ -45,20 +45,57 @@ func units(ctx context.Context, dir string) ([]Unit, error) {
 	return append(found, scannedUnits(ctx, dir)...), nil
 }
 
-// unitFolders lists the folders systemd reads unit files from for the account's manager or the system's, most preferred first.
+// unitFolders lists systemd unit and drop-in search directories for the user or system manager in
+// systemd.unit(5) precedence order (highest first): control overrides, transient units, early
+// generators, admin/user units, runtime units, generators, vendor units, and late generators.
+// Earlier directories shadow identically named entries in later ones.
 func unitFolders(own bool) []string {
 	if !own {
-		return []string{"/etc/systemd/system", "/run/systemd/system", "/usr/local/lib/systemd/system", "/usr/lib/systemd/system",
-			"/lib/systemd/system"}
+		return []string{"/etc/systemd/system.control", "/run/systemd/system.control", "/run/systemd/transient", "/run/systemd/generator.early",
+			"/etc/systemd/system", "/etc/systemd/system.attached", "/run/systemd/system", "/run/systemd/system.attached",
+			"/run/systemd/generator", "/usr/local/lib/systemd/system", "/usr/lib/systemd/system", "/lib/systemd/system",
+			"/run/systemd/generator.late"}
 	}
-	folders := []string{userUnitFolder()}
-	if account, err := os.UserHomeDir(); err == nil {
-		folders = append(folders, filepath.Join(account, ".local", "share", "systemd", "user"))
+	config := userUnitFolder()
+	// Runtime unit directories exist only when XDG_RUNTIME_DIR is available.
+	runtime := func(parts ...string) []string {
+		if folder := runtimeFolder(); folder != "" {
+			return []string{filepath.Join(append([]string{folder, "systemd"}, parts...)...)}
+		}
+		return nil
 	}
-	if runtime := runtimeFolder(); runtime != "" {
-		folders = append(folders, filepath.Join(runtime, "systemd", "user"))
+	under := func(roots []string) []string {
+		var out []string
+		for _, root := range roots {
+			out = append(out, filepath.Join(root, "systemd", "user"))
+		}
+		return out
 	}
-	return append(folders, "/etc/systemd/user", "/usr/local/lib/systemd/user", "/usr/lib/systemd/user")
+	data := os.Getenv("XDG_DATA_HOME")
+	if !filepath.IsAbs(data) {
+		account, _ := os.UserHomeDir()
+		data = filepath.Join(account, ".local", "share")
+	}
+	return slices.Concat([]string{config + ".control"}, runtime("user.control"), runtime("transient"), runtime("generator.early"),
+		[]string{config}, under(listedFolders("XDG_CONFIG_DIRS", "/etc/xdg")), []string{"/etc/systemd/user"}, runtime("user"),
+		[]string{"/run/systemd/user"}, runtime("generator"), under([]string{data}),
+		under(listedFolders("XDG_DATA_DIRS", "/usr/local/share:/usr/share")),
+		[]string{"/usr/local/lib/systemd/user", "/usr/lib/systemd/user"}, runtime("generator.late"))
+}
+
+// listedFolders returns the absolute folders the environment variable name lists, or the ones fallback lists when it is not set.
+func listedFolders(name, fallback string) []string {
+	value := os.Getenv(name)
+	if value == "" {
+		value = fallback
+	}
+	var out []string
+	for _, folder := range filepath.SplitList(value) {
+		if filepath.IsAbs(folder) {
+			out = append(out, folder)
+		}
+	}
+	return out
 }
 
 // userUnitFolder is where this account keeps its own systemd units.
@@ -131,21 +168,30 @@ func systemdUnits(ctx context.Context, dir string, own bool) ([]Unit, error) {
 			if seen[name] {
 				continue
 			}
-			// A link to /dev/null masks the unit, and the definition it hides sits in a less preferred folder.
+			// A link to /dev/null or an empty file masks the unit, and the definition it hides sits in a less preferred folder.
 			if target, err := os.Readlink(file); err == nil && target == "/dev/null" {
 				masked[name] = true
 				continue
 			}
-			seen[name] = true
-			var dropIns []string
-			for _, each := range folders {
-				found, _ := filepath.Glob(filepath.Join(each, name+".d", "*.conf"))
-				dropIns = append(dropIns, found...)
-			}
-			slices.SortFunc(dropIns, func(a, b string) int { return strings.Compare(filepath.Base(a), filepath.Base(b)) })
-			definition, ok := readUnit(file, dropIns)
-			if !ok || definition.opaque || !serves(definition.exec) {
+			if info, err := os.Stat(file); err == nil && info.Mode().IsRegular() && info.Size() == 0 {
+				masked[name] = true
 				continue
+			}
+			seen[name] = true
+			definition, ok := readUnit(file, unitDropIns(folders, name))
+			if !ok || definition.opaque() || !serves(definition.exec) {
+				continue
+			}
+			// When systemd is reachable, use the effective unit file and drop-in order it reports.
+			if made, ok := unitMade(ctx, own, name); ok {
+				if made.masked {
+					masked[name] = true
+				} else if effective, ok := readUnit(made.fragment, made.dropIns); ok {
+					if effective.opaque() || !serves(effective.exec) {
+						continue
+					}
+					definition, file = effective, made.fragment
+				}
 			}
 			unit, ok := definition.unit(ctx, name, file, own, &inherited)
 			if !ok || folded(unit.Folder) != folded(dir) {
@@ -166,6 +212,88 @@ func systemdUnits(ctx context.Context, dir string, own bool) ([]Unit, error) {
 		}
 	}
 	return out, nil
+}
+
+// unitMake is what the manager says a unit is made of: its unit file and the drop-ins it applies, in the order it applies them, or
+// that the unit is masked.
+type unitMake struct {
+	fragment string
+	dropIns  []string
+	masked   bool
+}
+
+// unitMade queries the user or system systemd manager for name's FragmentPath, DropInPaths, and
+// masked state. Returns false if systemd is unreachable or did not load the unit from disk.
+func unitMade(ctx context.Context, own bool, name string) (unitMake, bool) {
+	out, err := manage(ctx, systemctl(own, "show", name, "-p", "LoadState", "-p", "FragmentPath", "-p", "DropInPaths")...)
+	if err != nil {
+		return unitMake{}, false
+	}
+	var made unitMake
+	state := ""
+	for line := range strings.Lines(string(out)) {
+		key, value, _ := strings.Cut(strings.TrimRight(line, "\r\n"), "=")
+		switch key {
+		case "LoadState":
+			state = value
+		case "FragmentPath":
+			made.fragment = value
+		case "DropInPaths":
+			// The paths are printed in one line, quoted where they hold a space.
+			paths, ok := unitWords(value)
+			if !ok {
+				return unitMake{}, false
+			}
+			made.dropIns = paths
+		}
+	}
+	made.masked = state == "masked"
+	return made, made.masked || state == "loaded" && filepath.IsAbs(made.fragment)
+}
+
+// unitDropIns resolves the ordered drop-in files systemd applies to unit name across folders.
+// In each search directory it checks <name>.d and each dash-delimited prefix directory longest
+// first (for example, icebath-.service.d for icebath-HASH.service), followed by type-level
+// service.d directories across all search paths. The first file seen for each base name wins
+// (including /dev/null masks), and surviving files are applied sorted by base name.
+func unitDropIns(folders []string, name string) []string {
+	stem, kind := name, ""
+	if dot := strings.LastIndexByte(name, '.'); dot >= 0 {
+		stem, kind = name[:dot], name[dot:]
+	}
+	levels := []string{name + ".d"}
+	for dash := strings.LastIndexByte(stem, '-'); dash >= 0; dash = strings.LastIndexByte(stem[:dash], '-') {
+		// A name that ends at the dash is its own prefix, which <name>.d covers.
+		if prefix := stem[:dash+1] + kind + ".d"; prefix != levels[0] {
+			levels = append(levels, prefix)
+		}
+	}
+	var dirs []string
+	for _, folder := range folders {
+		for _, level := range levels {
+			dirs = append(dirs, filepath.Join(folder, level))
+		}
+	}
+	if kind != "" {
+		for _, folder := range folders {
+			dirs = append(dirs, filepath.Join(folder, kind[1:]+".d"))
+		}
+	}
+	seen := make(map[string]bool)
+	var paths []string
+	for _, dir := range dirs {
+		entries, _ := os.ReadDir(dir)
+		for _, entry := range entries {
+			base := entry.Name()
+			if seen[base] || entry.IsDir() || strings.HasPrefix(base, ".") || !strings.HasSuffix(base, ".conf") {
+				continue
+			}
+			seen[base] = true
+			paths = append(paths, filepath.Join(dir, base))
+		}
+	}
+	slices.SortFunc(paths, func(a, b string) int { return strings.Compare(filepath.Base(a), filepath.Base(b)) })
+	return paths
 }
 
 // unit resolves the account and settings folder of a parsed definition. inherited caches the environment the account's manager
@@ -194,37 +322,42 @@ func (d unitFile) unit(ctx context.Context, name, file string, own bool, inherit
 	if account.Uid != strconv.Itoa(os.Getuid()) {
 		unit.Account = account.Username
 	}
-	env := map[string]string{}
+	inline := map[string]string{}
+	for _, pair := range d.env {
+		if key, value, ok := strings.Cut(pair, "="); ok {
+			inline[key] = value
+		}
+	}
+	files := map[string]string{}
 	for _, path := range d.envFiles {
 		optional := strings.HasPrefix(path, "-")
 		path, ok := specified(strings.TrimPrefix(path, "-"), account.HomeDir)
-		if !ok || !fileEnvironment(path, env) && !(optional && !fsx.Lexists(path)) {
+		if !ok || !fileEnvironment(path, files) && !(optional && !fsx.Lexists(path)) {
 			return unit, false
 		}
 	}
-	// Environment lines win over environment files, as in systemd.
-	for _, pair := range d.env {
-		if key, value, ok := strings.Cut(pair, "="); ok {
-			env[key] = value
-		}
-	}
-	if _, named := env["ICEBATH_HOME"]; !named && own && *inherited == nil {
+	_, pinned := inline["ICEBATH_HOME"]
+	if _, named := files["ICEBATH_HOME"]; !named && !pinned && own && *inherited == nil {
 		*inherited = map[string]string{}
 		if out, err := manage(ctx, systemctl(true, "show-environment")...); err == nil {
 			*inherited = shellEnvironment(string(out))
 		}
 	}
-	unit.search = env["PATH"]
 	unknown := false
 	getenv := func(key string) string {
-		value, ok := env[key]
+		// EnvironmentFile overrides Environment. Only inline values contain unit specifiers.
+		if value, ok := files[key]; ok {
+			return value
+		}
+		value, ok := inline[key]
 		if !ok && own {
-			value = (*inherited)[key]
+			return (*inherited)[key]
 		}
 		expanded, ok := specified(value, account.HomeDir)
 		unknown = unknown || !ok
 		return expanded
 	}
+	unit.search = getenv("PATH")
 	folder, ok := folderOf(getenv, account.HomeDir)
 	if unit.Program, _ = specified(d.exec[0], account.HomeDir); !ok || unknown {
 		return unit, false
@@ -712,14 +845,6 @@ func (u Unit) asRoot(verb string, err error) error {
 	return refused(ServiceCommandFailed, err.Error()+" "+capital(u.Said())+" is a service of the system, so changing it needs root. Run sudo "+
 		strings.Join(systemctl(false, verb, u.Name), " ")+".")
 }
-
-// cgroupReaper is the unit's ExecStopPost line: once the server process has exited, it kills every process still left in the unit's
-// cgroup, such as a helper a chat app started and lost track of, so no orphan outlives the stop and holds up the next start. It runs
-// with the shell alone, never icebath, and touches only a cgroup that belongs to a .service unit. Every dollar sign is doubled for
-// systemd, and the leading dash keeps a failure from failing the stop.
-const cgroupReaper = `-/bin/sh -c 'c=; while IFS= read -r l; do case $$l in 0::*) c=$${l#0::};; esac; done < /proc/self/cgroup; ` +
-	`case $$c in */*.service) while read -r p; do [ "$$p" = "$$$$" ] || kill -9 "$$p" 2>/dev/null; done < "/sys/fs/cgroup$$c/cgroup.procs";; ` +
-	`esac; exit 0'`
 
 // pinned returns the settings folder a unit's environment assignments name, or empty when they name none.
 func pinned(env []string) string {

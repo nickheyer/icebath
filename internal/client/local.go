@@ -2,38 +2,43 @@ package client
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
+	"golang.org/x/net/http2"
 
 	"github.com/nickheyer/icebath/v2/internal/server"
+	"github.com/nickheyer/icebath/v2/pkg/calls"
 )
 
-// ticketWait bounds one ticket request on the control channel, and ticketFresh is how long an unredeemed ticket is reused before minting
-// a replacement.
-const (
-	ticketWait  = 2 * time.Second
-	ticketFresh = server.TicketLife - 5*time.Second
-)
+// ticketWait bounds a ticket request on the control channel.
+const ticketWait = 2 * time.Second
 
 // Local connects to the ready server of the settings folder dir at its loopback address. It authenticates with single-use tickets
 // minted over the private control channel instead of the server password, so the connection proves it is this account on this machine
-// and may declare itself the local desktop app.
-func Local(ctx context.Context, dir string, window *Window) (*connect.Client, server.Identity, error) {
-	conn, identity, _, err := reach(ctx, dir, window)
-	return conn, identity, err
+// and may declare itself the local desktop app. With the connection comes release, which the caller runs once it is done with the
+// connection: it closes the connection for good, and every later request through it fails. A connection that is never released stays
+// open on both ends, kept alive by its pings.
+func Local(ctx context.Context, dir string, window *Window) (conn *connect.Client, identity server.Identity, release func(), err error) {
+	conn, identity, transport, err := dialed(ctx, dir, window)
+	if err != nil {
+		return nil, identity, nil, err
+	}
+	return conn, identity, transport.release, nil
 }
 
-// reach is Local that also returns the HTTP transport of the connection, whose idle connections a caller that uses the connection for
-// one call closes once it is done.
-func reach(ctx context.Context, dir string, window *Window) (*connect.Client, server.Identity, *http.Transport, error) {
+// dialed is Local that returns the transport that carries the connection in place of its release.
+func dialed(ctx context.Context, dir string, window *Window) (*connect.Client, server.Identity, *ticketed, error) {
 	var identity server.Identity
 	if err := server.Query(ctx, dir, server.VerbIdentify, nil, &identity); err != nil {
 		return nil, identity, nil, err
@@ -42,24 +47,34 @@ func reach(ctx context.Context, dir string, window *Window) (*connect.Client, se
 		return nil, identity, nil, errors.New("The icebath server for this settings folder is not ready yet. Try again in a moment.")
 	}
 	address := "http://" + loopback(identity.Address)
-	// One HTTP/2 connection carries every call, so one ticket authenticates the window until the connection drops.
-	protocols := new(http.Protocols)
-	protocols.SetHTTP2(true)
-	protocols.SetUnencryptedHTTP2(true)
-	shared := &http.Transport{Proxy: nil, Protocols: protocols}
-	next := lively(shared, address, window.waited())
-	dial := vouched(dir, identity, next.DialContext)
+	// One HTTP/2 connection carries every call, so one ticket authenticates the window until the connection drops. This transport
+	// speaks HTTP/2 without TLS to the loopback address, joins concurrent dials into one connection, and queues requests on the
+	// open connection when the stream limit is reached instead of opening a second connection that would need a separate ticket.
+	next := &http2.Transport{AllowHTTP: true, StrictMaxConcurrentStreams: true}
+	var direct func(ctx context.Context, network, address string) (net.Conn, error)
+	if wait := calls.Waited(window.waited()); wait > 0 {
+		next.ReadIdleTimeout, next.PingTimeout = wait, min(wait, pingAnswer)
+		direct = keptAlive(wait)
+	}
+	dial := vouched(dir, identity, direct)
 	transport := &ticketed{dir: dir, identity: identity, window: window, next: next, live: map[uint64]bool{}}
-	next.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+	// The transport calls its TLS dial for every connection, and the address is plain HTTP on this machine, so no TLS is spoken.
+	next.DialTLSContext = func(ctx context.Context, network, address string, _ *tls.Config) (net.Conn, error) {
 		conn, err := dial(ctx, network, address)
 		if err != nil {
 			return nil, err
 		}
-		return transport.track(conn), nil
+		// Closing immediately handles release calls that arrived while dialing was in progress.
+		tracked := transport.track(conn)
+		if transport.over() {
+			tracked.Close()
+			return nil, errReleased
+		}
+		return tracked, nil
 	}
 	conn := connected(connecthttp.NewTransport(&http.Client{Transport: transport, CheckRedirect: unfollowed}, address), window,
 		&served{dir: dir, instance: identity.Instance})
-	return conn, identity, next, nil
+	return conn, identity, transport, nil
 }
 
 // errHostGone refuses a new connection to an address the folder's control channel no longer names for the server this client attached to.
@@ -153,156 +168,180 @@ func timedOut(err error) bool {
 	return errors.As(err, &netErr) && netErr.Timeout()
 }
 
-// ticketed attaches the current ticket to each request. The server spends a ticket on a connection's first request and recalls that
-// grant on later requests over the same connection, while a dropped connection clears the spent ticket so streaming and unary reconnects
-// mint a fresh ticket.
+// ticketed attaches the current ticket to each request. The server consumes a ticket on a connection's first request
+// and caches the grant for subsequent requests over that connection, keeping the current ticket valid while at least
+// one granted connection remains open. Each open connection tracks whether the server has granted it based on responses,
+// and the ticket is cleared only once the last granted connection closes so the next request mints a fresh ticket.
 type ticketed struct {
 	dir      string
 	identity server.Identity
 	window   *Window
 	next     http.RoundTripper
 
-	mu         sync.Mutex
-	current    string
-	until      time.Time
-	pending    bool
-	usedOn     uint64
-	redeemedOn uint64
-	conns      uint64
-	latest     uint64
-	live       map[uint64]bool
-	// minting is closed when an in-flight ticket request ends, or nil while idle.
+	mu      sync.Mutex
+	current string
+	conns   uint64
+	// live holds each open connection and whether the server has granted it: a response other than 401 came back over it.
+	live map[uint64]bool
+	// minting spans the control channel request and the first HTTP response on the new connection.
 	minting chan struct{}
+	// open holds the connections behind live, which a release closes
+	open []*trackedConn
+	// released is set once the owner releases the transport, rejecting all future requests
+	released bool
 }
+
+// errReleased rejects requests sent after the owner released the connection.
+var errReleased = errors.New("This connection to the icebath server was closed because the terminal joined a server again. Try again.")
 
 func (t *ticketed) track(conn net.Conn) net.Conn {
 	t.mu.Lock()
+	defer t.mu.Unlock()
 	t.conns++
 	id := t.conns
-	t.latest = id
-	t.live[id] = true
-	if t.pending && t.usedOn == 0 && t.redeemedOn == 0 {
-		t.usedOn = id
-		t.pending = false
-	} else if t.usedOn != 0 || t.redeemedOn != 0 {
-		t.current, t.pending, t.usedOn, t.redeemedOn = "", false, 0, 0
-	}
-	t.mu.Unlock()
-	return &trackedConn{Conn: conn, tickets: t, id: id}
+	t.live[id] = false
+	// Dialing when no granted connection is open means the next request will use a fresh connection that needs a new ticket.
+	t.settle()
+	tracked := &trackedConn{Conn: conn, tickets: t, id: id}
+	t.open = append(t.open, tracked)
+	return tracked
 }
 
 func (t *ticketed) dropped(id uint64) {
 	t.mu.Lock()
+	defer t.mu.Unlock()
 	delete(t.live, id)
-	if id == t.redeemedOn {
-		t.redeemedOn = 0
+	t.open = slices.DeleteFunc(t.open, func(conn *trackedConn) bool { return conn.id == id })
+	t.settle()
+}
+
+// over reports whether the owner has released the transport.
+func (t *ticketed) over() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.released
+}
+
+// release permanently shuts down the transport. All future requests fail with errReleased and every open
+// connection is closed directly (ending active streams) because CloseIdleConnections leaves active streams open.
+func (t *ticketed) release() {
+	t.mu.Lock()
+	t.released = true
+	open := slices.Clone(t.open)
+	t.mu.Unlock()
+	for _, conn := range open {
+		conn.Close()
 	}
-	if id == t.latest || id == t.usedOn || len(t.live) == 0 {
-		t.current, t.pending, t.usedOn, t.redeemedOn = "", false, 0, 0
-		if id == t.latest {
-			t.latest = 0
+	if idle, ok := t.next.(interface{ CloseIdleConnections() }); ok {
+		idle.CloseIdleConnections()
+	}
+}
+
+// settle clears the cached ticket (caller must hold mu) once no granted connections remain open.
+// A spent ticket cannot authenticate another connection, but stays valid while any granted connection stays open.
+func (t *ticketed) settle() {
+	for _, granted := range t.live {
+		if granted {
+			return
 		}
 	}
-	t.mu.Unlock()
+	t.current = ""
+}
+
+// answered records what a response over connection id says about the connection: the server granted it unless it answered 401. A
+// connection the transport did not name, id 0, or one that has closed since, is left alone.
+func (t *ticketed) answered(id uint64, status int) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if _, open := t.live[id]; !open {
+		return
+	}
+	t.live[id] = status != http.StatusUnauthorized
+	if status == http.StatusUnauthorized {
+		t.settle()
+	}
 }
 
 func (t *ticketed) invalidate(text string) {
-	if text == "" {
-		return
-	}
 	t.mu.Lock()
+	defer t.mu.Unlock()
 	if t.current == text {
-		t.current, t.pending, t.usedOn, t.redeemedOn = "", false, 0, 0
+		t.current = ""
 	}
-	t.mu.Unlock()
 }
 
-func (t *ticketed) noteRedeemed(text string) {
-	if text == "" {
-		return
-	}
+// granted reports whether connection id is open and the server has granted it. A connection the transport did not name, id 0, counts,
+// since nothing says otherwise.
+func (t *ticketed) granted(id uint64) bool {
 	t.mu.Lock()
-	if t.current == text && t.usedOn != 0 && t.live[t.usedOn] && t.latest == t.usedOn {
-		t.redeemedOn = t.usedOn
+	defer t.mu.Unlock()
+	return id == 0 || t.live[id]
+}
+
+// errRedemption reports that the server did not take the ticket on the connection the request went over. It reaches a caller as a
+// transport failure, which is Unavailable to an RPC, so the caller's reconnect path sends the call again with a new ticket.
+var errRedemption = errors.New("The local connection ticket could not be redeemed. Try again.")
+
+// redemptions is how many tickets a stream mints in a row when the connection each was redeemed on closes before the stream is sent.
+const redemptions = 3
+
+// redeemHost binds a host-scoped grant before sending a body (a window can still have a stale profile header during a rename).
+// Returns the tracked connection ID used, or 0 if unreported by the transport. Because this exchange may establish the initial
+// connection (control channel checks, dial, and HTTP/2 preface), it uses the prompt call timeout under the caller's context.
+func (t *ticketed) redeemHost(ctx context.Context, targetURL, text string) (uint64, error) {
+	if wait := calls.Deadline(calls.Prompt, t.window.waited()); wait > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, wait)
+		defer cancel()
 	}
-	t.mu.Unlock()
+	probe, err := http.NewRequestWithContext(ctx, http.MethodHead, targetURL, nil)
+	if err != nil {
+		return 0, err
+	}
+	response, used, err := t.send(probe, text)
+	if err != nil {
+		return 0, err
+	}
+	io.Copy(io.Discard, io.LimitReader(response.Body, 4<<10))
+	response.Body.Close()
+	if response.StatusCode == http.StatusUnauthorized {
+		return 0, errRedemption
+	}
+	return used, nil
 }
 
 func (t *ticketed) RoundTrip(request *http.Request) (*http.Response, error) {
-	streaming := request.Body != nil && request.Body != http.NoBody && request.GetBody == nil
-	if streaming {
-		if err := t.ensure(request); err != nil {
-			return nil, err
+	if t.over() {
+		if request.Body != nil {
+			request.Body.Close()
 		}
+		return nil, errReleased
 	}
-	return t.roundTrip(request, streaming)
-}
-
-// ensure checks that an authenticated connection is ready before sending a streaming request body that cannot be replayed.
-func (t *ticketed) ensure(request *http.Request) error {
-	probe, err := http.NewRequestWithContext(request.Context(), http.MethodHead, request.URL.String(), nil)
+	streaming := request.Body != nil && request.Body != http.NoBody && request.GetBody == nil
+	text, err := t.ticket(request.Context(), request.URL.String(), streaming)
 	if err != nil {
-		return err
-	}
-	response, err := t.roundTrip(probe, false)
-	if err != nil {
-		return err
-	}
-	io.Copy(io.Discard, io.LimitReader(response.Body, 4<<10))
-	response.Body.Close()
-	if response.StatusCode == http.StatusUnauthorized {
-		return errors.New("The local connection ticket could not be redeemed.")
-	}
-	return nil
-}
-
-// redeemHost binds text as a host-scoped grant on the active HTTP/2 connection without sending a profile header that might have been removed.
-func (t *ticketed) redeemHost(ctx context.Context, targetURL, text string) error {
-	probe, err := http.NewRequestWithContext(ctx, http.MethodHead, targetURL, nil)
-	if err != nil {
-		return err
-	}
-	response, err := t.send(probe, text)
-	if err != nil {
-		return err
-	}
-	io.Copy(io.Discard, io.LimitReader(response.Body, 4<<10))
-	response.Body.Close()
-	if response.StatusCode == http.StatusUnauthorized {
-		return errors.New("The local connection ticket could not be redeemed.")
-	}
-	return nil
-}
-
-func (t *ticketed) roundTrip(request *http.Request, streaming bool) (*http.Response, error) {
-	text, err := t.ticket(request.Context(), "")
-	if err != nil {
+		if request.Body != nil {
+			request.Body.Close()
+		}
 		return nil, err
 	}
-	response, err := t.send(request, text)
+	response, _, err := t.send(request, text)
 	if err != nil {
-		if request.Context().Err() == nil {
-			t.invalidate(text)
-		}
 		return nil, err
 	}
 	if response.StatusCode != http.StatusUnauthorized {
-		t.noteRedeemed(text)
 		return response, nil
 	}
+	// The request landed on a connection the ticket could not open.
 	t.invalidate(text)
-	if streaming {
-		return response, nil
-	}
 	io.Copy(io.Discard, io.LimitReader(response.Body, 4<<10))
 	response.Body.Close()
-	if text, err = t.ticket(request.Context(), text); err != nil {
-		return nil, err
+	if streaming {
+		// Streaming bodies cannot be replayed here, so report a transport error and let the reconnect loop retry with a fresh ticket.
+		return nil, errRedemption
 	}
-	if request.Header.Get(server.ProfileHeader) != "" {
-		if err := t.redeemHost(request.Context(), request.URL.String(), text); err == nil {
-			t.noteRedeemed(text)
-		}
+	if text, err = t.ticket(request.Context(), request.URL.String(), false); err != nil {
+		return nil, err
 	}
 	retry := request.Clone(request.Context())
 	if request.GetBody != nil {
@@ -310,49 +349,58 @@ func (t *ticketed) roundTrip(request *http.Request, streaming bool) (*http.Respo
 			return nil, err
 		}
 	}
-	response, err = t.send(retry, text)
-	if err != nil {
-		if request.Context().Err() == nil {
-			t.invalidate(text)
-		}
-		return nil, err
-	}
-	if response.StatusCode != http.StatusUnauthorized {
-		t.noteRedeemed(text)
-	} else {
+	response, _, err = t.send(retry, text)
+	if err == nil && response.StatusCode == http.StatusUnauthorized {
 		t.invalidate(text)
 	}
-	return response, nil
+	return response, err
 }
 
-// send sends request with the ticket header set, claiming the ticket on the latest live connection or marking it pending for the next dial.
-func (t *ticketed) send(request *http.Request, text string) (*http.Response, error) {
-	t.mu.Lock()
-	if t.current == text && t.usedOn == 0 {
-		if t.latest != 0 && t.live[t.latest] {
-			t.usedOn = t.latest
-			t.pending = false
-		} else {
-			t.pending = true
+// send sends request with ticket text and returns the response plus the tracked connection ID (or 0 if unreported).
+// Each response updates whether the server has granted that connection.
+func (t *ticketed) send(request *http.Request, text string) (*http.Response, uint64, error) {
+	var used atomic.Uint64
+	// Attaching an HTTP client trace records which tracked HTTP/2 connection handles this request.
+	ctx := httptrace.WithClientTrace(request.Context(), &httptrace.ClientTrace{GotConn: func(info httptrace.GotConnInfo) {
+		if conn, ok := info.Conn.(*trackedConn); ok {
+			used.Store(conn.id)
 		}
-	}
-	t.mu.Unlock()
-	request = request.Clone(request.Context())
+	}})
+	request = request.Clone(ctx)
 	request.Header.Set(server.TicketHeader, text)
-	return t.next.RoundTrip(request)
+	response, err := t.next.RoundTrip(request)
+	if err != nil {
+		return nil, 0, err
+	}
+	t.answered(used.Load(), response.StatusCode)
+	return response, used.Load(), nil
 }
 
-// ticket returns the current ticket, minting a new ticket when none is cached or when spent matches the current ticket. Concurrent
-// callers wait for an in-flight mint rather than minting duplicates, stopping early when ctx ends.
-func (t *ticketed) ticket(ctx context.Context, spent string) (string, error) {
-	for {
+// ticket shares one mint and redemption among concurrent requests. Non-replayable streams probe even a cached
+// grant to catch stale connections before sending body bytes, returning the ticket only if the probed connection
+// stays open and granted (otherwise minting and redeeming a fresh ticket, up to redemptions consecutive attempts).
+func (t *ticketed) ticket(ctx context.Context, targetURL string, streaming bool) (string, error) {
+	for lost := 0; ; {
+		if lost == redemptions {
+			return "", errRedemption
+		}
 		t.mu.Lock()
-		redeemed := t.redeemedOn != 0 && t.live[t.redeemedOn] && t.latest == t.redeemedOn
-		unclaimed := t.usedOn == 0 && !t.pending && time.Now().Before(t.until)
-		if t.current != "" && t.current != spent && (redeemed || unclaimed) {
-			current := t.current
+		if text := t.current; text != "" {
 			t.mu.Unlock()
-			return current, nil
+			if streaming {
+				used, err := t.redeemHost(ctx, targetURL, text)
+				switch {
+				case errors.Is(err, errRedemption):
+					t.invalidate(text)
+					continue
+				case err != nil:
+					return "", err
+				case !t.granted(used):
+					lost++
+					continue
+				}
+			}
+			return text, nil
 		}
 		if minting := t.minting; minting != nil {
 			t.mu.Unlock()
@@ -365,47 +413,54 @@ func (t *ticketed) ticket(ctx context.Context, spent string) (string, error) {
 		}
 		done := make(chan struct{})
 		t.minting = done
-		identity := t.identity
 		t.mu.Unlock()
-		profile := ""
-		if t.window != nil {
-			profile = t.window.Profile()
-		}
-		var text string
-		var err error
-		if profile != "" {
-			text, err = Ticket(ctx, t.dir, identity, profile, server.PurposeInteractive, server.ScopeHost)
-		}
-		if (profile == "" || err != nil) && ctx.Err() == nil {
-			var now server.Identity
-			if qErr := server.Query(ctx, t.dir, server.VerbIdentify, nil, &now); qErr == nil && now.Instance == identity.Instance &&
-				len(now.Profiles) > 0 {
-				t.mu.Lock()
-				t.identity.Profiles = slices.Clone(now.Profiles)
-				identity = t.identity
-				t.mu.Unlock()
-				fallback := now.Profiles[0]
-				if slices.Contains(now.Profiles, profile) {
-					fallback = profile
-				}
-				text, err = Ticket(ctx, t.dir, identity, fallback, server.PurposeInteractive, server.ScopeHost)
-			} else if profile == "" && len(identity.Profiles) > 0 {
-				text, err = Ticket(ctx, t.dir, identity, identity.Profiles[0], server.PurposeInteractive, server.ScopeHost)
-			} else if err == nil {
-				err = errors.New("The icebath server has no hosted profiles to mint a ticket for.")
-			}
+		text, err := t.mint(ctx)
+		var used uint64
+		if err == nil {
+			used, err = t.redeemHost(ctx, targetURL, text)
 		}
 		t.mu.Lock()
-		if err == nil {
+		// Keeping the ticket cached while the answering connection stays open avoids redundant mints.
+		// If that connection already closed, clear it so the next request mints a fresh one.
+		_, open := t.live[used]
+		kept := err == nil && (open || used == 0)
+		if kept {
 			t.current = text
-			t.until = time.Now().Add(ticketFresh)
-			t.pending, t.usedOn, t.redeemedOn = false, 0, 0
 		}
 		t.minting = nil
 		close(done)
 		t.mu.Unlock()
+		if err == nil && streaming && !kept {
+			lost++
+			continue
+		}
 		return text, err
 	}
+}
+
+// mint refreshes the available profiles when the window's selection disappears.
+func (t *ticketed) mint(ctx context.Context) (string, error) {
+	profile := t.window.Profile()
+	if profile != "" {
+		text, err := Ticket(ctx, t.dir, t.identity, profile, server.PurposeInteractive, server.ScopeHost)
+		if err == nil || ctx.Err() != nil {
+			return text, err
+		}
+	}
+	var now server.Identity
+	if err := server.Query(ctx, t.dir, server.VerbIdentify, nil, &now); err != nil {
+		return "", err
+	}
+	if now.Instance != t.identity.Instance {
+		return "", errHostGone
+	}
+	if len(now.Profiles) == 0 {
+		return "", errors.New("The icebath server has no hosted profiles to mint a ticket for.")
+	}
+	if !slices.Contains(now.Profiles, profile) {
+		profile = now.Profiles[0]
+	}
+	return Ticket(ctx, t.dir, t.identity, profile, server.PurposeInteractive, server.ScopeHost)
 }
 
 // loopback returns a dialable form of a listening address on this machine, using loopback for an unspecified host.

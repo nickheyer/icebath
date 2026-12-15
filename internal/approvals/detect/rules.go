@@ -72,7 +72,9 @@ var dangerousRules = []rule{
 	// Match PowerShell delete verbs appearing after |, ;, {, or ( inside an inline script argument.
 	{pattern: psExeAtCmdPos + `(?:\s+-\S+)*\s+(?:"[^"\n]*|'[^'\n]*)[|;{(]\s*` + psDeleteVerb + `(?![\w-])`,
 		description: "Windows PowerShell destructive delete (later in the script)"},
-	{pattern: `\b(?:powershell|pwsh)(?:\.exe)?\b.*\s-(?:encodedcommand|enc|e)\b`, description: "PowerShell encoded command execution"},
+	// An encoded command or encoded arguments, read by the PowerShell switch table: every prefix and alias PowerShell accepts for
+	// them, with the value as the next word or attached by a colon, and no other switch that merely starts with the same letters.
+	{description: "PowerShell encoded command execution", match: func(l shell.Lexer, text string) bool { return powershellEncoded(l, text, 0) }},
 	// PowerShell accepts unambiguous switch prefixes (e.g., -r for -Recurse, -fo for -Force).
 	{pattern: `\bremove-item\b[^\n;|&]*\s(?:` + psRecurse + `|` + psForce + `)`, description: "PowerShell destructive delete (Remove-Item)"},
 	{pattern: `\|\s*` + psDeleteVerb + `(?![\w-])[^\n;|&]*\s(?:` + psRecurse + `|` + psForce + `)`, description: psPipeAlias},
@@ -275,9 +277,10 @@ var dangerousMasked = strs.Set(
 // Content rules evaluated independently so approving an outer pipe-to-shell does not allow credential uploads or hidden controls.
 var contentRules = strs.Set(credentialUpload, "pipe a credential file into a curl/wget upload (possible exfiltration)", InvisibleUnicode)
 
-// Commands and carriers that execute quoted arguments as scripts rather than passive prose.
-var psQuotedLaunchers = strs.Set(append([]string{"ssh", "iex", "invoke-expression", "invoke-command", "icm", "pwsh", "powershell", "wsl",
-	"runas", "start-process", "start-job", "saps", "cmd"}, slices.Sorted(maps.Keys(carriers))...)...)
+// PowerShell and Windows launchers and eval/source carriers execute quoted arguments as scripts rather than passive text.
+// Shells recognized by shell.ShellName and wrappers that pass strings to a shell (ssh, wsl, su -c, watch) do the same (see quotedLauncher).
+var psQuotedLaunchers = strs.Set(append([]string{"iex", "invoke-expression", "invoke-command", "icm", "pwsh", "powershell", "runas",
+	"start-process", "start-job", "saps", "cmd"}, slices.Sorted(maps.Keys(carriers))...)...)
 
 // Emoji codepoints that legitimately accept variation selectors (selectors after other characters signal obfuscation).
 const (

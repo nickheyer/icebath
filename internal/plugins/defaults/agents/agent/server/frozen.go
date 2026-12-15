@@ -20,6 +20,7 @@ import (
 	"github.com/rs/zerolog/log"
 
 	"github.com/nickheyer/icebath/v2/internal/terminal"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -172,7 +173,7 @@ func (a *Agent) changedFrozen(ctx context.Context, r *run, gate goalGate) []stri
 
 // hostDigest hashes root on this computer: a file's content, or every entry under a folder read without following links.
 func hostDigest(root, name string, adding bool) (string, error) {
-	resolved, err := filepath.EvalSymlinks(root)
+	resolved, err := fsx.Real(root)
 	if errors.Is(err, fs.ErrNotExist) {
 		return "", errFrozenGone
 	}

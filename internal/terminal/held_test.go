@@ -499,3 +499,62 @@ func TestTheWatchSkipsALineTooLongToSearch(t *testing.T) {
 		t.Fatalf("watch matched %q, want %q", c.seen, want)
 	}
 }
+
+// TestDrainStopLeavesOutputForTheNextReader verifies stopping one drain leaves the output pipe usable for a subsequent
+// drain so later writes are captured once each without loss.
+func TestDrainStopLeavesOutputForTheNextReader(t *testing.T) {
+	r, w, err := OutputPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	p := &endedProc{out: r, done: make(chan struct{})}
+	out := newCollector(0, "", "", nil, nil)
+
+	d := draining(p, out)
+	if _, err := w.Write([]byte("one")); err != nil {
+		close(p.done)
+		w.Close()
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for out.count() < len("one") {
+		if time.Now().After(deadline) {
+			d.stop()
+			close(p.done)
+			w.Close()
+			t.Fatal("first drain did not ingest initial output")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	d.stop()
+	d.join(5 * time.Second)
+	select {
+	case <-d.done:
+	default:
+		close(p.done)
+		w.Close()
+		t.Fatal("first drain did not finish after stop")
+	}
+
+	if _, err := w.Write([]byte("two")); err != nil {
+		close(p.done)
+		w.Close()
+		t.Fatal(err)
+	}
+	d2 := draining(p, out)
+	close(p.done)
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	d2.join(5 * time.Second)
+	select {
+	case <-d2.done:
+	default:
+		t.Fatal("second drain did not finish after process exit and pipe close")
+	}
+	if got := out.render("", true); got != "onetwo" {
+		t.Fatalf("collector output = %q, want %q", got, "onetwo")
+	}
+}

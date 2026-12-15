@@ -143,3 +143,35 @@ func keyPathOf(parts []string) keyPath {
 	}
 	return path
 }
+
+func TestPlainKeysNamesAliasKeys(t *testing.T) {
+	text := "n: &n port\nserver:\n  *n : 1 # keep this comment\n"
+	var doc yaml.Node
+	if err := yaml.Unmarshal([]byte(text), &doc); err != nil {
+		t.Fatal(err)
+	}
+	root := content(&doc)
+	PlainKeys(root)
+	var server *yaml.Node
+	for i := 0; i+1 < len(root.Content); i += 2 {
+		if root.Content[i].Value == "server" {
+			server = root.Content[i+1]
+			break
+		}
+	}
+	if server == nil || len(server.Content) < 2 {
+		t.Fatal("missing server mapping")
+	}
+	key := server.Content[0]
+	if key.Kind != yaml.ScalarNode || key.Value != "port" || key.Anchor != "" {
+		t.Fatalf("key node = (kind=%v value=%q anchor=%q), want ScalarNode \"port\" without anchor",
+			key.Kind, key.Value, key.Anchor)
+	}
+	encoded, err := render(&doc, []byte(text), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(encoded), "# keep this comment") {
+		t.Fatalf("line comment lost after encoding:\n%s", encoded)
+	}
+}

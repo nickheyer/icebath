@@ -42,7 +42,7 @@ func (p *Program) localServer(ctx context.Context, window *client.Window, start 
 	if p.hosts() {
 		return nil, "", ""
 	}
-	conn, verdict := client.Attach(ctx, p.Config.Dir(), window, client.Ensuring{
+	conn, verdict, release := client.Attach(ctx, p.Config.Dir(), window, client.Ensuring{
 		Wait:      max(p.Config.GetDuration(appconfig.RequestWait), localFloor),
 		Start:     start && !p.following(),
 		Elsewhere: profile.RunsElsewhere(p.Config.In(window.Profile())),
@@ -51,6 +51,7 @@ func (p *Program) localServer(ctx context.Context, window *client.Window, start 
 	})
 	switch {
 	case conn != nil:
+		p.keepJoin(release)
 		p.joinedHost(verdict.Identity)
 		return conn, localAddress(verdict.Identity.Address), ""
 	case ctx.Err() != nil, verdict.Said == "":
@@ -102,27 +103,51 @@ func localAddress(listening string) string {
 // window, sends it the requests a window answers, such as approvals. It returns the features the server named, or none when it did not
 // answer.
 func hello(ctx context.Context, conn *connect.Client, window bool, info ClientInfo) []string {
-	declare := &serverv1.DeclareRequest{
-		Client: &serverv1.Client{
-			Name:    cmp.Or(info.Name, "icebath"),
-			Version: cmp.Or(install.Running().Version, "unknown"),
-		},
-	}
+	declare := &serverv1.DeclareRequest{Client: clientLabel(info, window)}
 	if window {
 		declare.ServerRequests = proto.Bool(true)
-		declare.Client.Kind = cmp.Or(info.Kind, "tui")
 		if info.DesktopLocal {
 			declare.DesktopLocal = proto.Bool(true)
 		}
-	} else if info.Kind != "" {
-		declare.Client.Kind = info.Kind
 	}
-	asked, cancel := context.WithTimeout(ctx, helloWait)
-	defer cancel()
-	answered, err := serverv1connect.NewServerServiceClient(conn).Hello(asked, &serverv1.HelloRequest{Declare: declare})
-	if err != nil {
-		log.Debug().Err(err).Msg("The server did not take this terminal's hello")
+	say := func() (*serverv1.HelloResponse, error) {
+		asked, cancel := context.WithTimeout(ctx, helloWait)
+		defer cancel()
+		return serverv1connect.NewServerServiceClient(conn).Hello(asked, &serverv1.HelloRequest{Declare: declare})
+	}
+	answered, err := say()
+	if connect.CodeOf(err) == connect.CodeInvalidArgument {
+		// Retry without the display label if the server rejected it so the window still receives
+		// server requests like approval prompts.
+		log.Warn().Err(err).Str("name", declare.GetClient().GetName()).Msg("Server rejected client label, retrying declaration without label")
+		declare.Client = nil
+		answered, err = say()
+	}
+	switch {
+	case err != nil && window:
+		log.Warn().Err(err).Msg("Server rejected window Hello, so session approvals and prompts cannot reach this window")
+		return nil
+	case err != nil:
+		log.Debug().Err(err).Msg("Server rejected terminal Hello")
 		return nil
 	}
 	return answered.GetDeclared().GetFeatures()
+}
+
+// clientLabel builds the server declaration label from info (defaulting Name to "icebath", Kind to
+// "tui" for windows, and Version to this build's version). Invalid labels are sanitized via Fit
+// and logged so the server does not reject the declaration.
+func clientLabel(info ClientInfo, window bool) *serverv1.Client {
+	label := server.Client{Name: cmp.Or(info.Name, "icebath"), Kind: info.Kind, Version: cmp.Or(info.Version, install.Running().Version, "unknown")}
+	if window {
+		label.Kind = cmp.Or(info.Kind, "tui")
+	}
+	if problem := server.ClientProblem(label); problem != "" {
+		fitted := label.Fit()
+		log.Warn().Str("problem", problem).Str("name", label.Name).Str("kind", label.Kind).Str("version", label.Version).
+			Str("declared_name", fitted.Name).Str("declared_kind", fitted.Kind).Str("declared_version", fitted.Version).
+			Msg("Frontend client label is invalid, declaring sanitized label instead")
+		label = fitted
+	}
+	return &serverv1.Client{Name: label.Name, Kind: label.Kind, Version: label.Version}
 }

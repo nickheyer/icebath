@@ -327,6 +327,38 @@ func TestCleanUpOfAListingDeletesAsTheUser(t *testing.T) {
 	}
 }
 
+func TestGuardedPruneKeepsSweepRetention(t *testing.T) {
+	t.Parallel()
+	st, _ := openTestStore(t, t.TempDir())
+	held, swept := authoritySession(t, st), authoritySession(t, st)
+	out, err := st.PruneGuarded(t.Context(), pruneAll(), func(id string) bool { return id != held })
+	if err != nil || !slices.Equal(answeredIDs(out), []string{swept}) || sessionCount(t, st, held) != 1 || retiredExpires(t, st, swept) != "1" {
+		t.Fatalf("guarded sweep returned %v, %v, want only %s with an expiring tombstone", out, err, swept)
+	}
+}
+
+func TestGuardedPruneRechecksNeverActiveAndCleansRoutes(t *testing.T) {
+	t.Parallel()
+	st, _ := openTestStore(t, t.TempDir())
+	for _, id := range []string{"held", "changed", "stale"} {
+		neverActiveRow(t, st, id, map[string]any{"started_at": now() - 40*orphanDay})
+	}
+	if err := st.SetRoute(t.Context(), "ns", "agent:main:chatapp:dm:stale", `{"session_id":"stale"}`); err != nil {
+		t.Fatal(err)
+	}
+	req := &sessionsv1.PruneRequest{Filter: &sessionsv1.Filter{Profile: "default"}, NeverActiveDays: new(30.0)}
+	out, err := st.PruneGuarded(t.Context(), req, func(id string) bool {
+		if id == "changed" {
+			fencedExec(t, st, `UPDATE sessions SET title = 'saved' WHERE id = ?`, id)
+		}
+		return id != "held"
+	})
+	if err != nil || !slices.Equal(answeredIDs(out), []string{"stale"}) || out.GetRoutes() != 1 ||
+		!slices.Equal(sessionsLeft(t, st), []string{"changed", "held"}) {
+		t.Fatalf("guarded prune returned %v, %v, want only stale and its route removed", out, err)
+	}
+}
+
 // Verify never_active_days pruning deletes old untitled never-active chat sessions for the profile
 // and rejects invalid filter fields or negative/NaN day counts.
 func TestPruneNeverActiveDays(t *testing.T) {

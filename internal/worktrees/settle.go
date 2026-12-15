@@ -41,15 +41,41 @@ func State(tree Tree) string {
 	return ""
 }
 
-// discard removes tree, its uncommitted changes, and its branch.
-func (w *Worktrees) discard(tree Tree, say func(string)) {
+// remove unlocks tree and removes it together with its uncommitted changes. It returns "" once the tree is gone, and otherwise why
+// git kept it.
+func (w *Worktrees) remove(tree Tree, timeout time.Duration) string {
 	w.Hooks().Release(tree.Path)
 	quiet(tree.Repo, nil, 10*time.Second, "git worktree unlock failed (non-fatal)", "worktree", "unlock", tree.Path)
-	quiet(tree.Repo, nil, time.Minute, "Failed to remove worktree", "worktree", "remove", "--force", "--", tree.Path)
-	if tree.Branch != "" && !fsx.IsDir(tree.Path) {
-		quiet(tree.Repo, plain(), 10*time.Second, "Failed to delete branch "+tree.Branch, "branch", "-D", "--", tree.Branch)
+	removed, err := run(context.Background(), tree.Repo, nil, timeout, "worktree", "remove", "--force", "--", tree.Path)
+	switch {
+	case err != nil:
+		return strings.TrimRight(err.Error(), ".")
+	case removed.Code != 0:
+		return cmp.Or(strings.TrimRight(tail(removed.Stderr), "."), "git worktree remove failed")
+	}
+	return ""
+}
+
+// discard removes tree, its uncommitted changes, and its branch. The user chose to throw away the work the tree is on, so the branch
+// goes with its commits while the tree is on it. A tree that moved to another branch says nothing about its own branch, which then
+// goes only when another ref keeps its commits (see DropBranch).
+func (w *Worktrees) discard(tree Tree, say func(string)) {
+	ctx := context.Background()
+	on := currentBranch(ctx, tree.Path, 10*time.Second)
+	if failure := w.remove(tree, time.Minute); failure != "" {
+		say("✗ Failed to remove worktree " + tree.Path + ": " + failure + ".")
+		return
 	}
 	say("✓ Removed worktree " + tree.Path + " and discarded its changes.")
+	switch {
+	case tree.Branch == "":
+	case on == tree.Branch && !protected[on]:
+		quiet(tree.Repo, plain(), 10*time.Second, "Failed to delete branch "+tree.Branch, "branch", "-D", "--", tree.Branch)
+	default:
+		if why := DropBranch(ctx, tree.Repo, tree.Branch); why != "" {
+			say("  Kept branch " + tree.Branch + ", because " + why + ".")
+		}
+	}
 }
 
 // archive snapshots tree to a git ref and removes it unless blocked.
@@ -98,11 +124,16 @@ func (w *Worktrees) Settle(cfg *config.Config, tree Tree, choice string, say fun
 		say("⚠ Kept worktree " + tree.Path + ": " + blocked.Reason + ".")
 		return
 	}
-	w.Hooks().Release(tree.Path)
-	quiet(tree.Repo, nil, 10*time.Second, "git worktree unlock failed (non-fatal)", "worktree", "unlock", tree.Path)
-	quiet(tree.Repo, nil, 15*time.Second, "Failed to remove worktree", "worktree", "remove", "--force", "--", tree.Path)
-	quiet(tree.Repo, nil, 10*time.Second, "Failed to delete branch "+tree.Branch, "branch", "-D", "--", tree.Branch)
+	if failure := w.remove(tree, 15*time.Second); failure != "" {
+		say("⚠ Kept worktree " + tree.Path + ": " + failure + ".")
+		return
+	}
 	say("✓ Removed worktree " + tree.Path + ".")
+	// The checks above judged the commit the tree was on, which need not be on the tree's own branch, so the branch goes only when
+	// another ref keeps every commit on it.
+	if why := DropBranch(context.Background(), tree.Repo, tree.Branch); why != "" {
+		say("  Kept branch " + tree.Branch + ", because " + why + ".")
+	}
 }
 
 // Leave cleans up a launch worktree at exit if idle and unused, or locks it for the latest session and returns false.
@@ -215,7 +246,7 @@ func recorded(cfg *config.Config, cwd string) *Tree {
 		}
 		if repo := filepath.Dir(filepath.Dir(candidate)); filepath.Base(filepath.Dir(candidate)) == ".worktrees" &&
 			fsx.Lexists(filepath.Join(repo, ".git")) {
-			branch := registeredBranch(repo, candidate)
+			branch, _, _ := registration(repo, candidate)
 			if branch == "" {
 				return nil
 			}
@@ -227,33 +258,40 @@ func recorded(cfg *config.Config, cwd string) *Tree {
 	}
 }
 
-// registeredBranch returns the branch git still registers tree on (a worktree whose folder was deleted stays listed until pruned), or ""
-// when git does not list it on a branch.
-func registeredBranch(repo, tree string) string {
+// registration reports whether git still registers a worktree at tree, which it does until a prune even after the folder is deleted,
+// and the branch it lists the tree on, "" for a tree on no branch. It returns an error when git could not list the worktrees.
+func registration(repo, tree string) (string, bool, error) {
 	ctx := context.Background()
 	env := repoEnv(ctx, repo)
 	if env == nil {
-		return ""
+		return "", false, errors.New(FilterDiscoveryFailed)
 	}
 	result, err := run(ctx, repo, env, 15*time.Second, "worktree", "list", "--porcelain")
-	if err != nil || result.Code != 0 {
-		return ""
+	if err != nil {
+		return "", false, err
+	}
+	if result.Code != 0 {
+		return "", false, errors.New("Git could not list the repository's worktrees: " + strs.Sentence(cmp.Or(tail(result.Stderr), "git worktree list failed")))
 	}
 	fields := strings.Split(result.Stdout, "\n")
 	key := recordKey(tree)
 	for at, field := range fields {
-		listed, ok := strings.CutPrefix(field, "worktree ")
+		listed, ok := strings.CutPrefix(strings.TrimRight(field, "\r"), "worktree ")
 		if !ok || recordKey(listed) != key {
 			continue
 		}
-		for _, attribute := range fields[at+1 : min(at+4, len(fields))] {
-			if branch, ok := strings.CutPrefix(strings.TrimRight(attribute, "\r"), "branch refs/heads/"); ok {
-				return branch
+		for _, attribute := range fields[at+1:] {
+			attribute = strings.TrimRight(attribute, "\r")
+			if attribute == "" {
+				break
+			}
+			if branch, ok := strings.CutPrefix(attribute, "branch refs/heads/"); ok {
+				return branch, true, nil
 			}
 		}
-		return ""
+		return "", true, nil
 	}
-	return ""
+	return "", false, nil
 }
 
 // rebuildWait bounds how long a rebuild waits for another rebuild of the same tree, by this process or another on this computer.

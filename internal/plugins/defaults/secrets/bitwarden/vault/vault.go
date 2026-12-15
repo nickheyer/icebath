@@ -40,8 +40,8 @@ func Register(registry *vault.Registry) {
 		Open: func(cfg *config.Config) vault.Manager { return manager{cfg: cfg} }}})
 }
 
-// binary returns the resolved configured bw executable path or searches PATH in the profile environment.
-func binary(cfg *config.Config) string {
+// Binary returns the bw executable path for cfg (configured path or first match on PATH), or "" if unavailable.
+func Binary(cfg *config.Config) string {
 	raw := strings.TrimSpace(cfg.GetString(bitwardenconfig.VaultBinary))
 	if raw == "" {
 		return secrets.Which("bw", cfg.Getenv("PATH"))
@@ -58,7 +58,7 @@ func binary(cfg *config.Config) string {
 
 // installed reports whether the configured or PATH-discovered bw executable exists and is executable.
 func installed(cfg *config.Config) bool {
-	return binary(cfg) != ""
+	return Binary(cfg) != ""
 }
 
 type manager struct {
@@ -72,7 +72,7 @@ func (m manager) bw() (string, error) {
 	if away := m.cfg.Away(); away != nil {
 		return "", errors.New(away.Error())
 	}
-	if found := binary(m.cfg); found != "" {
+	if found := Binary(m.cfg); found != "" {
 		return found, nil
 	}
 	return "", errors.New("bw, the Bitwarden CLI, is not installed. Install it or set Program under Autofill vault › Bitwarden in /settings.")

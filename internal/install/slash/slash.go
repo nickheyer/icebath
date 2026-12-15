@@ -10,6 +10,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/install"
 	installserver "github.com/nickheyer/icebath/v2/internal/install/server"
+	"github.com/nickheyer/icebath/v2/internal/server"
 	"github.com/nickheyer/icebath/v2/internal/slash"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -65,7 +66,7 @@ func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
 		return slash.Answered("", given.Wrong("/service "+verb+" takes no further words."))
 	}
 	// Only a terminal on the computer of the server changes what runs there: never a chat, and never a client on another computer.
-	if call.Commands != nil || !tools.Local(call.Platform) || !installserver.Here(ctx) {
+	if call.Commands != nil || !tools.Local(call.Platform) || !server.Here(ctx) {
 		return "", errors.New("/service " + verb + " changes what runs on the computer of the server, so it runs only in an icebath " +
 			"terminal on that computer.")
 	}

@@ -16,6 +16,7 @@ import (
 // Process represents a child process attached to a Windows ConPTY.
 type Process struct {
 	mu        sync.Mutex
+	procMu    sync.RWMutex
 	closed    bool
 	closeOnce sync.Once
 	console   windows.Handle
@@ -23,8 +24,11 @@ type Process struct {
 	pid       int
 	in        *os.File
 	out       *os.File
+	reaped    chan struct{}
 	done      chan struct{}
-	exit      Exit
+	// flushed is closed once the exited child's pseudoconsole is closed and its last output has reached the pipe.
+	flushed chan struct{}
+	exit    Exit
 }
 
 // StartProcess launches command c attached to a new ConPTY of size cols by rows.
@@ -49,7 +53,8 @@ func StartProcess(c Command, cols, rows int) (*Process, error) {
 	}
 	windows.CloseHandle(inRead)
 	windows.CloseHandle(outWrite)
-	p := &Process{console: console, in: os.NewFile(uintptr(inWrite), "conpty-in"), out: os.NewFile(uintptr(outRead), "conpty-out"), done: make(chan struct{})}
+	p := &Process{console: console, in: os.NewFile(uintptr(inWrite), "conpty-in"), out: os.NewFile(uintptr(outRead), "conpty-out"),
+		reaped: make(chan struct{}), done: make(chan struct{}), flushed: make(chan struct{})}
 	if err := p.spawn(c); err != nil {
 		windows.ClosePseudoConsole(console)
 		p.in.Close()
@@ -114,7 +119,9 @@ func environBlock(env []string) (*uint16, error) {
 	return &block[0], nil
 }
 
-// wait waits for the child process to exit and records its Exit status.
+// wait waits for the child process to exit, records its Exit status, and closes the pseudoconsole. The console host holds the write
+// end of the output pipe until the pseudoconsole is closed, so a Read blocked on that pipe ends only then. Done is closed before the
+// pseudoconsole, because closing it can block until the last output is read from the pipe.
 func (p *Process) wait() {
 	windows.WaitForSingleObject(p.process, windows.INFINITE)
 	var code uint32
@@ -123,8 +130,28 @@ func (p *Process) wait() {
 	} else {
 		p.exit = Exit{Code: int(code)}
 	}
-	windows.CloseHandle(p.process)
+	close(p.reaped)
 	close(p.done)
+	p.hangup()
+	p.procMu.Lock()
+	if p.process != 0 {
+		windows.CloseHandle(p.process)
+		p.process = 0
+	}
+	p.procMu.Unlock()
+	close(p.flushed)
+}
+
+// hangup closes the pseudoconsole if it is still open. That flushes the console's output into the output pipe and breaks the pipe, so
+// Read returns os.ErrClosed once everything is read.
+func (p *Process) hangup() {
+	p.mu.Lock()
+	console := p.console
+	p.console, p.closed = 0, true
+	p.mu.Unlock()
+	if console != 0 {
+		windows.ClosePseudoConsole(console)
+	}
 }
 
 // Read reads output from the ConPTY pipe, normalizing broken-pipe errors to os.ErrClosed.
@@ -159,18 +186,24 @@ func (p *Process) Done() <-chan struct{} { return p.done }
 // Exit returns the child process exit status once Done is closed.
 func (p *Process) Exit() Exit { return p.exit }
 
-// Cwd reads the child process working directory from its PEB, or "" if unavailable.
+// Cwd reads the child process working directory directly from its process handle's PEB, or "" once reaped or unavailable.
 func (p *Process) Cwd() string {
 	select {
-	case <-p.done:
+	case <-p.reaped:
 		return ""
 	default:
 	}
-	h, err := windows.OpenProcess(windows.PROCESS_QUERY_INFORMATION|windows.PROCESS_VM_READ, false, uint32(p.pid))
-	if err != nil {
+	p.procMu.RLock()
+	defer p.procMu.RUnlock()
+	select {
+	case <-p.reaped:
+		return ""
+	default:
+	}
+	h := p.process
+	if h == 0 {
 		return ""
 	}
-	defer windows.CloseHandle(h)
 	var info windows.PROCESS_BASIC_INFORMATION
 	var got uint32
 	if err := windows.NtQueryInformationProcess(h, windows.ProcessBasicInformation, unsafe.Pointer(&info), uint32(unsafe.Sizeof(info)), &got); err != nil {
@@ -195,18 +228,13 @@ func (p *Process) Cwd() string {
 	return strings.TrimSuffix(windows.UTF16ToString(buf), `\`)
 }
 
-// Close closes the ConPTY idempotently and kills the process tree if it does not exit within closeGrace.
+// Close closes the ConPTY idempotently and kills the process tree if it does not exit within closeGrace. The output pipe is closed
+// once the exited child's last output has reached it, or closeGrace after the exit when nothing reads the pipe, since the console
+// host cannot finish writing to a full pipe.
 func (p *Process) Close() {
 	p.closeOnce.Do(func() {
 		p.in.Close()
-		p.mu.Lock()
-		console := p.console
-		p.console = 0
-		p.closed = true
-		p.mu.Unlock()
-		if console != 0 {
-			windows.ClosePseudoConsole(console)
-		}
+		p.hangup()
 		timer := time.NewTimer(closeGrace)
 		select {
 		case <-p.done:
@@ -214,6 +242,12 @@ func (p *Process) Close() {
 		case <-timer.C:
 			killTree(p.Pid())
 			<-p.done
+		}
+		drain := time.NewTimer(closeGrace)
+		select {
+		case <-p.flushed:
+			drain.Stop()
+		case <-drain.C:
 		}
 		p.out.Close()
 	})

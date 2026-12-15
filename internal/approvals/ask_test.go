@@ -248,6 +248,28 @@ func TestACardAnswersOnlyItsOwnPromptAsAllowed(t *testing.T) {
 	}
 }
 
+func TestAnswersAndObserversStayInTheSessionWhileChildTransportsFollowTheirLease(t *testing.T) {
+	a := &Approvals{sessions: map[string]*session{}, denials: map[string]int{}}
+	lease := a.Acquire("parent")
+	defer lease.Release()
+	p := waitingIn(a, "parent", "child")
+	p.owner, p.Choices = lease, choices(false, false)
+	waitingIn(a, "other", "other-prompt")
+	answer := Answer{ID: p.ID, Choice: Once}
+	if a.ObserveSettle("other", p.ID, func(string) {}) || a.Resolve("other", answer) != 0 || a.ResolveCard("other", answer, nil) != 0 {
+		t.Fatal("another session could observe or resolve this prompt")
+	}
+	a.Continue("parent", "next", "continued")
+	if a.Resolve("parent", answer) != 0 || a.resolve("parent", lease, answer, nil) != 1 || p.choice != Once {
+		t.Fatal("only the child lease should follow the prompt from its previous session")
+	}
+	var reason string
+	observe := func(why string) { reason = why }
+	if a.ObserveSettle("other", p.ID, observe) || !a.ObserveSettle("next", p.ID, observe) || reason != SettledResolved {
+		t.Fatal("late settlement escaped its session or failed to follow the lease")
+	}
+}
+
 // Verifies Blocked, Authorities, Ack, and Withdraw on the chat queue.
 func TestTheQueueVerbsOfAChat(t *testing.T) {
 	a := &Approvals{sessions: map[string]*session{}, denials: map[string]int{}}

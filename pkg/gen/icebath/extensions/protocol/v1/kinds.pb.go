@@ -18941,7 +18941,8 @@ type TerminalBackend struct {
 	Remote    bool `protobuf:"varint,5,opt,name=remote,proto3" json:"remote,omitempty"`
 	Container bool `protobuf:"varint,6,opt,name=container,proto3" json:"container,omitempty"`
 	Isolated  bool `protobuf:"varint,7,opt,name=isolated,proto3" json:"isolated,omitempty"`
-	// Profile config path inside the environment (e.g., "~/.icebath"), or empty if sharing host paths.
+	// Profile config path inside the environment (e.g., "~/.icebath"), or empty if sharing host paths. With per_profile set, the folder
+	// holding the profile folder of each profile and computer that uses the environment's machine.
 	Home string `protobuf:"bytes,8,opt,name=home,proto3" json:"home,omitempty"`
 	// Default starting directory when cwd is unset, "~", or an absolute path.
 	Cwd string `protobuf:"bytes,9,opt,name=cwd,proto3" json:"cwd,omitempty"`
@@ -18980,8 +18981,12 @@ type TerminalBackend struct {
 	// True if background processes outlive TerminalCleanup and stay reachable through the same environment, so their results are still
 	// collected after teardown.
 	ProcessesOutlive bool `protobuf:"varint,30,opt,name=processes_outlive,json=processesOutlive,proto3" json:"processes_outlive,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	// True if the machine behind home outlives its environments and serves several profiles or computers (a shared remote host), so each
+	// profile of each computer keeps its files in a folder of its own inside home instead of in home itself: home/<profile>-<12 hex digits
+	// naming the computer and the profile folder>. Profile files sync to and from that folder, and every file under home stays withheld.
+	PerProfile    bool `protobuf:"varint,31,opt,name=per_profile,json=perProfile,proto3" json:"per_profile,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *TerminalBackend) Reset() {
@@ -19220,6 +19225,13 @@ func (x *TerminalBackend) GetServesHosted() bool {
 func (x *TerminalBackend) GetProcessesOutlive() bool {
 	if x != nil {
 		return x.ProcessesOutlive
+	}
+	return false
+}
+
+func (x *TerminalBackend) GetPerProfile() bool {
+	if x != nil {
+		return x.PerProfile
 	}
 	return false
 }
@@ -28090,7 +28102,7 @@ const file_icebath_extensions_protocol_v1_kinds_proto_rawDesc = "" +
 	"\fLoginsSecret\x12\x14\n" +
 	"\x05value\x18\x01 \x01(\tR\x05value\x12\x16\n" +
 	"\x06locked\x18\x02 \x01(\bR\x06locked\x12\x12\n" +
-	"\x04none\x18\x03 \x01(\bR\x04none\"\x85\x06\n" +
+	"\x04none\x18\x03 \x01(\bR\x04none\"\xa6\x06\n" +
 	"\x0fTerminalBackend\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
 	"\x05title\x18\x02 \x01(\tR\x05title\x12\x14\n" +
@@ -28122,7 +28134,9 @@ const file_icebath_extensions_protocol_v1_kinds_proto_rawDesc = "" +
 	"\x04sudo\x18\x1b \x01(\bR\x04sudo\x12\x1c\n" +
 	"\tprocesses\x18\x1c \x01(\bR\tprocesses\x12#\n" +
 	"\rserves_hosted\x18\x1d \x01(\bR\fservesHosted\x12+\n" +
-	"\x11processes_outlive\x18\x1e \x01(\bR\x10processesOutlive\"\xc0\x02\n" +
+	"\x11processes_outlive\x18\x1e \x01(\bR\x10processesOutlive\x12\x1f\n" +
+	"\vper_profile\x18\x1f \x01(\bR\n" +
+	"perProfile\"\xc0\x02\n" +
 	"\x0eTerminalCreate\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x18\n" +
 	"\asession\x18\x02 \x01(\tR\asession\x12\x10\n" +

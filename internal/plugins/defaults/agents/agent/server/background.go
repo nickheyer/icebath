@@ -10,6 +10,7 @@ import (
 	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
 	runs "github.com/nickheyer/icebath/v2/internal/runner"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -59,9 +60,11 @@ func (a *Agent) startBackground(ctx context.Context, id, prompt string) (string,
 	// The session's own settings (its launch choices and the baseline it started with) and loaded skills go with the task.
 	settings, skills := r.frozen()
 	shown := strs.Line(prompt)
+	// Run the task under the requester's author identity so chat-triggered work stays within their chat permissions and cannot
+	// relax session protections (drive.go).
 	request := runs.Request{Profile: r.profileName(), Source: backgroundSource, Origin: id, Parent: id, Title: "Background: " + strs.Line(prompt),
-		Directory: session.GetDirectory(), Text: prompt, Model: route.Model, Provider: route.Provider, Effort: effort, Speed: speed, Unattended: true,
-		Settings: settings, Skills: skills}
+		Directory: session.GetDirectory(), Text: prompt, Author: tools.AuthorOf(ctx), Asked: id, Model: route.Model, Provider: route.Provider,
+		Effort: effort, Speed: speed, Unattended: true, Settings: settings, Skills: skills}
 	// Counting before dispatch avoids missing tasks that finish before Dispatch returns, and refuses a task past the session's or
 	// the profile's bound on side work (sides.go).
 	if err := a.takeSide(r, sideBackground); err != nil {

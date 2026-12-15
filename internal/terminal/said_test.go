@@ -132,3 +132,42 @@ func TestHandedSkillFoldersAreToldAsWritten(t *testing.T) {
 		t.Fatalf("missing resolved folder %s in %+v", shared, folders)
 	}
 }
+
+// TestHandedMakesTheProfileSkillsFolder verifies Handed creates a missing profile skills directory when Skills.Own is
+// provided and creates nothing when Skills.Own is empty.
+func TestHandedMakesTheProfileSkillsFolder(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv(config.ManagedDirEnv, filepath.Join(dir, "managed"))
+	t.Setenv(config.ManagedSystemEnv, "")
+	cfg := config.New(dir)
+	if err := cfg.Load(); err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.Use("default"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cfg.Close() })
+
+	skillsDir := filepath.Join(cfg.ProfileDir("default"), "skills")
+	if err := os.RemoveAll(skillsDir); err != nil {
+		t.Fatal(err)
+	}
+
+	// Empty Skills{} must not return a skills mount or create the folder.
+	_, folders := Handed(cfg, "/home/box/.icebath", Skills{})
+	if slices.ContainsFunc(folders, func(m Mount) bool { return m.Sandbox == "/home/box/.icebath/skills" }) {
+		t.Fatalf("Handed(Skills{}) unexpectedly returned a skills mount: %+v", folders)
+	}
+	if fsx.Lexists(skillsDir) {
+		t.Fatalf("Handed(Skills{}) unexpectedly created %s", skillsDir)
+	}
+
+	// Non-empty Skills.Own creates the folder and includes its sandbox mount.
+	_, folders = Handed(cfg, "/home/box/.icebath", Skills{Own: skillsDir})
+	if !fsx.IsDir(skillsDir) {
+		t.Fatalf("Handed(Skills{Own}) did not create %s", skillsDir)
+	}
+	if !slices.ContainsFunc(folders, func(m Mount) bool { return m.Sandbox == "/home/box/.icebath/skills" }) {
+		t.Fatalf("Handed(Skills{Own}) missing skills mount in %+v", folders)
+	}
+}

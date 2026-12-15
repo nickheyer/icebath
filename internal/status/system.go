@@ -7,7 +7,6 @@ import (
 	"net/url"
 	"os"
 	"os/user"
-	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
@@ -17,6 +16,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/install"
 	"github.com/nickheyer/icebath/v2/internal/packages"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -85,7 +85,7 @@ func (o own) program(b build) []Row {
 	}
 	rows = append(rows, Row{Label: "Go", Value: runtime.Version() + ", " + runtime.GOOS + "/" + runtime.GOARCH}, b.features())
 	if program, err := os.Executable(); err == nil {
-		if resolved, err := filepath.EvalSymlinks(program); err == nil {
+		if resolved, err := fsx.Real(program); err == nil {
 			program = resolved
 		}
 		rows = append(rows, Row{Label: "Program", Value: program})

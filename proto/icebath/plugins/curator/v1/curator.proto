@@ -184,6 +184,20 @@ message StateResponse {
   int32 archive_ttl = 11;
   // True if skill changes are logged to support undo.
   bool logged = 12;
+  // What keeps the commands icebath starts from writing a locked skill on the server's computer.
+  LockHold lock_hold = 13;
+}
+
+// What keeps commands from writing locked skills on one computer.
+message LockHold {
+  // True if the operating system refuses the write at the moment a command tries it.
+  bool enforced = 1;
+  // One sentence naming what holds.
+  string text = 2;
+  // One sentence each: what the hold takes away or leaves open on this computer.
+  repeated string limits = 3;
+  // Why nothing holds, or why a stronger hold the operating system has is not in force; unset when neither applies.
+  string why = 4;
 }
 
 message RunRequest {

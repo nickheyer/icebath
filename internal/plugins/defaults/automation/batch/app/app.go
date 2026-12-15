@@ -520,7 +520,7 @@ func (p *page) startFields(toolsets []cards.Choice) []cards.Field {
 		limit = strs.Span(time.Duration(seconds) * time.Second)
 	}
 	return []cards.Field{
-		{ID: "dataset", Label: "Dataset", Required: true, Path: cards.PathFile,
+		{ID: "dataset", Label: "Dataset", Required: true, Path: cards.PathFile, Served: true,
 			Help: "A JSONL file. Each line is an object with a prompt and optional image, folder, system prompt and toolsets."},
 		{ID: "name", Label: "Name", Help: "Also used as the batch folder name."},
 		{ID: "distribution", Label: "Toolsets", Kind: cards.FieldChoice, Value: defaults.GetDistribution(), Choices: choices, Says: plain,
@@ -544,13 +544,13 @@ func (p *page) startFields(toolsets []cards.Choice) []cards.Field {
 			Says: plain, More: true, Adding: "Add a toolset", Help: "Restrict every row to these toolsets and ignore the distribution."},
 		{ID: "instructions", Label: "Instructions", More: true,
 			Help: "Extra instructions for the agent, excluded from saved trajectories."},
-		{ID: "prefill", Label: "Examples", Path: cards.PathFile, More: true,
+		{ID: "prefill", Label: "Examples", Path: cards.PathFile, Served: true, More: true,
 			Help: "JSON file with example messages (role and content) prepended to each row."},
 		{ID: "samples", Label: "Rows", Kind: cards.FieldNumber, More: true, Help: "Run only this many rows from the start.", Check: wholeCheck},
 		{ID: "limit", Label: "Time limit", Value: limit, More: true, Help: "Time limit per row.", Check: interval},
 		{ID: "retries", Label: "Retries", Kind: cards.FieldNumber, Value: number(defaults.GetRetries()), More: true,
 			Help: "Retry limit per failed row.", Check: wholeCheck},
-		{ID: "writable", Label: "Writable folders", Kind: cards.FieldList, Path: cards.PathFolder, Says: plain, More: true,
+		{ID: "writable", Label: "Writable folders", Kind: cards.FieldList, Path: cards.PathFolder, Served: true, Says: plain, More: true,
 			Adding: "Add a folder", Help: "Folders where rows may write files."},
 	}
 }

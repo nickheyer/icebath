@@ -50,10 +50,11 @@ type usageFile struct {
 	records map[string]Record
 }
 
-// copies returns shallow copies of cached records so callers can mutate them safely.
+// copies returns deep copies of cached records, including their folder lists, so callers can mutate them safely.
 func (u usageFile) copies() map[string]*Record {
 	out := make(map[string]*Record, len(u.records))
 	for name, record := range u.records {
+		record.Holds = slices.Clone(record.Holds)
 		out[name] = &record
 	}
 	return out

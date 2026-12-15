@@ -45,6 +45,25 @@ func AuthorOf(ctx context.Context) Author {
 	return author
 }
 
+// guardKey stores why the sender of the current command cannot relax session-wide protections.
+type guardKey struct{}
+
+// WithGuard attaches a session-protection guard reason to ctx for shared-chat senders, restricted senders, or chat-scheduled runs.
+// An empty why leaves ctx unchanged so nested commands keep their existing guard.
+func WithGuard(ctx context.Context, why string) context.Context {
+	if why = strings.TrimSpace(why); why == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, guardKey{}, why)
+}
+
+// GuardOf returns why the current command sender cannot relax session-wide protections (such as risky-command approvals or writable
+// folders), or "" when allowed. Commands that weaken a protection refuse with this message, while re-enabling protections ignores it.
+func GuardOf(ctx context.Context) string {
+	why, _ := ctx.Value(guardKey{}).(string)
+	return why
+}
+
 // CleanAuthor sanitizes an untrusted author record, clamping hops to [1, MaxHops] and qualifying bare bot:<profile> IDs with origin.
 // Returns false if both ID and Name are empty after cleaning.
 func CleanAuthor(id, name string, bot bool, hops int, origin string) (Author, bool) {

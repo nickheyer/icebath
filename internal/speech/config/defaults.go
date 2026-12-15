@@ -77,13 +77,13 @@ func Register(cfg *config.Config, voices, streamers, recognizers, engines func(v
 				Default: DefaultSilenceSecs * time.Second, Advanced: true},
 			{Key: SilenceThreshold, Title: "Threshold", About: "Loudness level below which sound counts as quiet.", Help: "Raise it in a noisy room.",
 				Default: DefaultSilence, Least: config.Num(0), Most: config.Num(32767), Advanced: true},
-			{Key: GPU, Title: "GPU", About: "Run voices and wake word listeners on this computer's GPU when they support it.",
+			{Key: GPU, Title: "GPU", About: "Run local voices and wake word listeners on the GPU when supported.",
 				Help: "Applies to the shared engine that local voices and listeners load, once per run of icebath.", Default: false,
 				Advanced: true},
 			{Key: Debug, Title: "Debug", About: "Log recording and recognition steps.", Default: false, Env: []string{DebugEnv},
 				Advanced: true},
 			{Key: ClientDirect, Title: "Direct", About: "Apps that may call online speech services with your API keys.",
-				Help:    "Those apps receive the API key and skip icebath for speech. Services that run on this computer always go through icebath.",
+				Help:    "Those apps receive the API key and skip icebath for speech. Local services always go through icebath.",
 				Default: DirectOff, Options: config.Options(
 					config.Option{Value: DirectOff, Title: "Off", About: "Every speech request goes through icebath"},
 					config.Option{Value: DirectHere, Title: "This computer", About: "Apps on this computer receive your API keys"},
@@ -109,7 +109,7 @@ func Register(cfg *config.Config, voices, streamers, recognizers, engines func(v
 				Help: "Programs can also be configured directly under stt.", Default: map[string]any{}, Custom: true,
 				Entry: &config.Entry{Noun: "program", Name: "Name", Fields: []config.Setting{
 					{Key: "command", Title: "Command", About: "The shell command run for each recording.",
-						Help:    "Use {input_path} for the recording. Available options: {output_path}, {output_dir}, {format}, {language}, {model}.",
+						Help:    "Placeholders: {input_path}, {output_path}, {output_dir}, {format}, {language}, {model}. Values pass via environment variables, also named ICEBATH_<NAME> for nested shells.",
 						Default: "", Need: true},
 					{Key: "output_format", Title: "Format", About: "Output text format.", Default: "txt", Options: config.Options(
 						config.Option{Value: "txt", Title: "Plain text", About: "A .txt file"},
@@ -131,7 +131,7 @@ func Register(cfg *config.Config, voices, streamers, recognizers, engines func(v
 				Empty: true, Env: []string{LocalCommandEnv}, Advanced: true},
 		}},
 		{Key: TTS, Title: "Text to speech", About: "Voice that reads replies aloud", Into: Voice, Order: 30, Settings: []config.Setting{
-			{Key: TTSProvider, Title: "Service", About: "Service used to read replies aloud.", Default: DefaultVoice, OptionsOf: voices, Slash: "speech",
+			{Key: TTSProvider, Title: "Service", About: "Service used to read replies aloud.", Default: AutoVoice, OptionsOf: voices, Slash: "speech",
 				Custom: true},
 			{Key: Speed, Title: "Speed", About: "Default speech speed.",
 				Help:    "1 is normal. Leave empty to use each service's default.",
@@ -140,7 +140,7 @@ func Register(cfg *config.Config, voices, streamers, recognizers, engines func(v
 				Help: "Programs can also be configured directly under tts.", Default: map[string]any{}, Custom: true,
 				Entry: &config.Entry{Noun: "program", Name: "Name", Fields: []config.Setting{
 					{Key: "command", Title: "Command", About: "The shell command run for each piece of text.",
-						Help:    "Use {input_path} for text and {output_path} for audio. Available options: {format}, {voice}, {model}, {speed}.",
+						Help:    "Placeholders: {input_path}, {text_path}, {output_path}, {format}, {voice}, {model}, {speed}. Values pass via environment variables, also named ICEBATH_<NAME> for nested shells.",
 						Default: "", Need: true},
 					{Key: "output_format", Title: "Format", About: "Output audio format.", Default: "", Empty: true,
 						Follows: OutputFormat, Options: audioFormats},
@@ -171,7 +171,7 @@ func Register(cfg *config.Config, voices, streamers, recognizers, engines func(v
 				Counts: "characters", Least: config.Num(1), Advanced: true},
 			{Key: Latency, Title: "Latency", About: "Trade audio quality for lower streaming latency.", Help: "Services that offer a latency choice use it. 2 starts soonest.",
 				Default: 0, Least: config.Num(0), Most: config.Num(2), Advanced: true},
-			{Key: KeepWarm, Title: "Linger", About: "How long a voice that runs on this computer stays loaded after use.", Default: time.Minute,
+			{Key: KeepWarm, Title: "Linger", About: "How long a local voice stays loaded after use.", Default: time.Minute,
 				Advanced: true},
 			{Key: Delivery, Title: "Uploads", About: "Maximum audio file size per chat app.",
 				Help: "Longer speech is sent as several files.", Default: map[string]any{}, Advanced: true,
@@ -203,10 +203,10 @@ func Register(cfg *config.Config, voices, streamers, recognizers, engines func(v
 			{Key: WakeInput, Title: "Microphone", About: "Microphone used for wake word detection.", Default: "", Empty: true, Picks: Microphone,
 				Help: "Leave empty to use the default microphone."},
 			{Key: WakeCapture, Title: "Audio from", About: "Where the desktop app listener hears audio.", Default: AutoWake,
-				Help: "Automatic uses this computer's microphone when it has one, otherwise the app's.", Options: config.Options(
-					config.Option{Value: AutoWake, Title: "Automatic", About: "This computer when it has a microphone, otherwise the app"},
-					config.Option{Value: CaptureLocal, Title: "This computer", About: "The microphone of the computer running icebath"},
-					config.Option{Value: CaptureClient, Title: "The app", About: "The microphone of the app, streamed to icebath"},
+				Help: "Automatic uses the local microphone when available, or the app microphone otherwise.", Options: config.Options(
+					config.Option{Value: AutoWake, Title: "Automatic", About: "Local microphone when available, otherwise the app"},
+					config.Option{Value: CaptureLocal, Title: "Local machine", About: "Local microphone on the host running icebath"},
+					config.Option{Value: CaptureClient, Title: "The app", About: "App microphone streamed to icebath"},
 				), Advanced: true},
 			{Key: WakeConfirmationFrames, Title: "Checks", About: "Consecutive detections required to accept the wake phrase.", Default: 3,
 				Counts: "checks", Least: config.Num(1), Most: config.Num(10), Advanced: true},

@@ -130,7 +130,7 @@ func controlActions(iflag, lflag uint64, cc []uint8) *[256]edit {
 	}
 	rows := []row{{unix.VEOF, editEnd}, {unix.VEOL, editEnd}, {unix.VKILL, editKill}, {unix.VERASE, editErase}}
 	if lflag&unix.IEXTEN != 0 {
-		rows = append(rows, row{unix.VEOL2, editEnd}, row{unix.VWERASE, editWerase}, row{unix.VLNEXT, editLnext})
+		rows = append(rows, row{unix.VEOL2, editEnd}, row{ptyWerase, editWerase}, row{unix.VLNEXT, editLnext})
 	}
 	if lflag&unix.ISIG != 0 {
 		// A signal character flushes the pending line unless NOFLSH is set.

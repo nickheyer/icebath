@@ -8,6 +8,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/nickheyer/icebath/v2/internal/approvals/shell"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/mcp/connections"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 )
@@ -36,13 +37,12 @@ var (
 // secretHeaders are header names whose value is masked, longest first so a longer name wins.
 var secretHeaders = []string{"x-goog-api-key", "x-access-token", "x-auth-token", "x-api-token", "x-api-key", "api-key", "apikey", "cookie"}
 
-// interpreters run a program given inline; wrappers run a following command whose own word decides.
+// interpreters lists programs that execute inline code besides shells and PowerShell (handled by the approvals reader).
+// versioned lists interpreter stems that may carry a numeric version suffix.
 var (
-	interpreters = []string{"sh", "bash", "zsh", "dash", "ksh", "mksh", "ash", "fish", "csh", "tcsh", "rc", "node", "nodejs", "deno", "bun", "tsx",
-		"ts-node", "ruby", "lua", "luajit", "pwsh", "powershell", "osascript", "tclsh", "r", "rscript", "elixir"}
+	interpreters = []string{"node", "nodejs", "deno", "bun", "tsx", "ts-node", "ruby", "lua", "luajit", "osascript", "tclsh", "r", "rscript",
+		"elixir"}
 	versioned = []string{"python", "pypy", "perl", "php"}
-	wrappers  = []string{"env", "sudo", "doas", "nohup", "setsid", "nice", "ionice", "time", "timeout", "stdbuf", "command", "exec", "busybox",
-		"chroot", "xargs", "uv", "uvx", "npx", "pnpm", "bunx", "pipx", "poetry", "yarn"}
 )
 
 // kebab folds a flag or query name to lowercase kebab segments.
@@ -253,7 +253,15 @@ func baseWord(word string) string {
 	return word
 }
 
+// interpreter reports whether word is a program that executes inline code: any shell or PowerShell recognized by the approvals reader
+// (allowing paths, version suffixes, and .exe), or another listed interpreter.
 func interpreter(word string) bool {
+	if _, ok := shell.ShellName(word); ok {
+		return true
+	}
+	if _, ok := shell.PowerShellName(word); ok {
+		return true
+	}
 	name := strings.TrimSuffix(strings.ToLower(baseWord(word)), ".exe")
 	if slices.Contains(interpreters, name) {
 		return true
@@ -266,16 +274,62 @@ func interpreter(word string) bool {
 	return false
 }
 
-// runsInterpreter reports whether the command that actually runs is an interpreter, looking past wrapper words such as env, npx and
-// sudo, so a later -e is its eval flag rather than a docker-style env var.
-func runsInterpreter(command string, args []string) bool {
-	if interpreter(command) {
-		return true
+// inlineRead records where the approvals reader detects inline code execution in a launch command.
+type inlineRead struct {
+	// Indices in args where a wrapped or package-run interpreter may start
+	starts []int
+	// Whether the executed command may be an interpreter, so a later -e is its eval flag rather than a docker-style env var
+	code bool
+	// Whether the launch exceeds the reader's depth or length limits so any argument could belong to an interpreter
+	unread bool
+}
+
+// vector identifies the slice of args a wrapper runs along with any find-style {} substitutions applied along the way.
+type vector struct {
+	at, end int
+	fills   string
+}
+
+// readInline inspects a launch command for the consent display. It traces the command and nested wrappers or package runners across all
+// option interpretations in the approvals reader, marking any path that launches an interpreter. Wrappers passing strings to a shell,
+// building commands dynamically, or executing stdin also count as inline code so the consent line keeps code unmasked. Launches that hit
+// reader limits treat all arguments as potential code.
+func readInline(command string, args []string) inlineRead {
+	read := inlineRead{code: interpreter(command)}
+	l := shell.New(shell.Join(slices.Concat([]string{command}, args)...))
+	seen := map[vector]bool{}
+	var follow func(name string, words []string, base int, fills string)
+	follow = func(name string, words []string, base int, fills string) {
+		l.Enter()
+		defer l.Leave()
+		for _, run := range l.Runs(name, words) {
+			if run.Shell || run.Unknown != "" || run.Executes() {
+				read.code = true
+			}
+			argv := run.Argv(words)
+			if len(argv) == 0 {
+				continue
+			}
+			filled := fills
+			if run.Fill != "" {
+				filled += run.Fill + "\x00"
+			}
+			id := vector{base + run.At, base + run.At + len(argv), filled}
+			if seen[id] {
+				continue
+			}
+			seen[id] = true
+			if interpreter(argv[0]) {
+				read.starts, read.code = append(read.starts, id.at), true
+				continue
+			}
+			follow(argv[0], argv[1:], id.at+1, filled)
+		}
 	}
-	if !slices.Contains(wrappers, baseWord(command)) {
-		return false
+	if err := l.Run(func() { follow(command, args, 0, "") }); err != nil || l.Incomplete() != "" {
+		read.code, read.unread = true, true
 	}
-	return slices.ContainsFunc(args, func(a string) bool { return !strings.HasPrefix(a, "-") && !strings.Contains(a, "=") && interpreter(a) })
+	return read
 }
 
 // inlineCode matches an interpreter's inline-program flag (-c, -e, -E, -p, -r, --eval, --print, --command, and -command through its
@@ -301,9 +355,14 @@ func inlineCode(arg string) (matched, attached bool) {
 func maskFlagValues(command string, args []string) []string {
 	out := make([]string, 0, len(args))
 	interp := interpreter(command)
-	envForce := !runsInterpreter(command, args)
+	read := readInline(command, args)
+	envForce := !read.code
 	codeNext, maskNext, envNext := false, false, false
-	for _, arg := range args {
+	for i, arg := range args {
+		if read.unread || slices.Contains(read.starts, i-1) {
+			// Enable inline-code display once we pass a wrapped interpreter name so its eval flags stay unmasked.
+			interp = true
+		}
 		if codeNext {
 			out = append(out, arg)
 			codeNext, interp = false, false

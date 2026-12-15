@@ -32,6 +32,8 @@ const (
 	LoopsServiceSetLoopProcedure = "/icebath.plugins.loops.v1.LoopsService/SetLoop"
 	// LoopsServiceSetHeartbeatProcedure is the procedure name of the LoopsService's SetHeartbeat RPC.
 	LoopsServiceSetHeartbeatProcedure = "/icebath.plugins.loops.v1.LoopsService/SetHeartbeat"
+	// LoopsServiceSetWritableProcedure is the procedure name of the LoopsService's SetWritable RPC.
+	LoopsServiceSetWritableProcedure = "/icebath.plugins.loops.v1.LoopsService/SetWritable"
 	// LoopsServicePauseProcedure is the procedure name of the LoopsService's Pause RPC.
 	LoopsServicePauseProcedure = "/icebath.plugins.loops.v1.LoopsService/Pause"
 	// LoopsServiceResumeProcedure is the procedure name of the LoopsService's Resume RPC.
@@ -69,6 +71,13 @@ var (
 			Procedure:  LoopsServiceSetHeartbeatProcedure,
 		}
 	})
+	loopsServiceSetWritableSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_plugins_loops_v1_loops_proto.Services().ByName("LoopsService").Methods().ByName("SetWritable"),
+			Procedure:  LoopsServiceSetWritableProcedure,
+		}
+	})
 	loopsServicePauseSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
 			StreamType: connect.StreamTypeUnary,
@@ -102,6 +111,9 @@ type LoopsServiceClient interface {
 	SetLoop(context.Context, *v1.SetLoopRequest) (*v1.ChangeResponse, error)
 	// Configures an idle heartbeat on a session, replacing any existing heartbeat.
 	SetHeartbeat(context.Context, *v1.SetHeartbeatRequest) (*v1.ChangeResponse, error)
+	// Replaces the folders that wakeups of a session's loop or heartbeat may modify without prompting, keeping its schedule, run count
+	// and creation time. A session with no entry of the kind asked for returns NotFound.
+	SetWritable(context.Context, *v1.SetWritableRequest) (*v1.ChangeResponse, error)
 	// Pauses a session's loop or heartbeat.
 	Pause(context.Context, *v1.LoopRequest) (*v1.ChangeResponse, error)
 	// Resumes a paused or ended loop or heartbeat.
@@ -126,6 +138,9 @@ type LoopsServiceHandler interface {
 	SetLoop(context.Context, *v1.SetLoopRequest) (*v1.ChangeResponse, error)
 	// Configures an idle heartbeat on a session, replacing any existing heartbeat.
 	SetHeartbeat(context.Context, *v1.SetHeartbeatRequest) (*v1.ChangeResponse, error)
+	// Replaces the folders that wakeups of a session's loop or heartbeat may modify without prompting, keeping its schedule, run count
+	// and creation time. A session with no entry of the kind asked for returns NotFound.
+	SetWritable(context.Context, *v1.SetWritableRequest) (*v1.ChangeResponse, error)
 	// Pauses a session's loop or heartbeat.
 	Pause(context.Context, *v1.LoopRequest) (*v1.ChangeResponse, error)
 	// Resumes a paused or ended loop or heartbeat.
@@ -143,6 +158,7 @@ func RegisterLoopsServiceHandler(server *connect.Server, svc LoopsServiceHandler
 		connect.Method{Spec: loopsServiceStatusSpec(), Handler: adapter.status},
 		connect.Method{Spec: loopsServiceSetLoopSpec(), Handler: adapter.setLoop},
 		connect.Method{Spec: loopsServiceSetHeartbeatSpec(), Handler: adapter.setHeartbeat},
+		connect.Method{Spec: loopsServiceSetWritableSpec(), Handler: adapter.setWritable},
 		connect.Method{Spec: loopsServicePauseSpec(), Handler: adapter.pause},
 		connect.Method{Spec: loopsServiceResumeSpec(), Handler: adapter.resume},
 		connect.Method{Spec: loopsServiceStopSpec(), Handler: adapter.stop},
@@ -166,6 +182,10 @@ func (UnimplementedLoopsServiceHandler) SetLoop(context.Context, *v1.SetLoopRequ
 
 func (UnimplementedLoopsServiceHandler) SetHeartbeat(context.Context, *v1.SetHeartbeatRequest) (*v1.ChangeResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.loops.v1.LoopsService.SetHeartbeat is not implemented")
+}
+
+func (UnimplementedLoopsServiceHandler) SetWritable(context.Context, *v1.SetWritableRequest) (*v1.ChangeResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.loops.v1.LoopsService.SetWritable is not implemented")
 }
 
 func (UnimplementedLoopsServiceHandler) Pause(context.Context, *v1.LoopRequest) (*v1.ChangeResponse, error) {
@@ -211,6 +231,14 @@ func (c *loopsServiceClient) SetLoop(ctx context.Context, req *v1.SetLoopRequest
 func (c *loopsServiceClient) SetHeartbeat(ctx context.Context, req *v1.SetHeartbeatRequest) (*v1.ChangeResponse, error) {
 	var res v1.ChangeResponse
 	if err := c.client.CallUnary(ctx, loopsServiceSetHeartbeatSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *loopsServiceClient) SetWritable(ctx context.Context, req *v1.SetWritableRequest) (*v1.ChangeResponse, error) {
+	var res v1.ChangeResponse
+	if err := c.client.CallUnary(ctx, loopsServiceSetWritableSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -284,6 +312,18 @@ func (h loopsServiceHandler) setHeartbeat(ctx context.Context, _ connect.Spec, s
 		return err
 	}
 	res, err := h.svc.SetHeartbeat(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h loopsServiceHandler) setWritable(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.SetWritableRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.SetWritable(ctx, &req)
 	if err != nil {
 		return err
 	}

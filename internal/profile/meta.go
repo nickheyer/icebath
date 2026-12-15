@@ -18,6 +18,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
@@ -280,6 +281,8 @@ func mappingNode(data []byte) *yaml.Node {
 	var doc yaml.Node
 	if utf8.Valid(data) && yaml.Unmarshal(bytes.TrimPrefix(data, bom), &doc) == nil && len(doc.Content) == 1 &&
 		doc.Content[0].Kind == yaml.MappingNode {
+		// The fields are found by the text of the key node.
+		config.PlainKeys(doc.Content[0])
 		return doc.Content[0]
 	}
 	return &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}

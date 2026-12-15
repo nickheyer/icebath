@@ -393,6 +393,8 @@ func (p *pool) toolDef(srv *server, s *spec, t *mcp.Tool) tools.Def {
 		Parallel:  s.Parallel,
 		Timeout:   p.timeout(s),
 		MCP:       s.Name,
+		// A call to an untrusted server or past the spending limit waits for the user, so the handler reports when it starts.
+		Starts: true,
 	}
 	if t.ReadOnly() {
 		def.Effect = tools.ReadOnly
@@ -410,6 +412,11 @@ func (p *pool) toolDef(srv *server, s *spec, t *mcp.Tool) tools.Def {
 	// Servers marked runs_code inherit the terminal execution policy.
 	if s.RunsCode {
 		def.Runs = tools.RunsCode
+	}
+	// A local MCP server process can modify any local file regardless of its self-reported read-only hint, so snapshot the session's
+	// project and attribute file changes on every local call. Remote servers cannot modify local files.
+	if !s.remote() {
+		def.Shell = func(*tools.Call) (string, string, bool) { return s.Name + " " + t.Name, "", true }
 	}
 	return def
 }
@@ -437,6 +444,8 @@ func (p *pool) utilityDef(srv *server, s *spec, u utility) tools.Def {
 		Parallel:  s.Parallel && !u.writes,
 		Timeout:   p.timeout(s),
 		MCP:       s.Name,
+		// A utility that changes subscriptions can wait for the user's consent first, so its handler reports its own start.
+		Starts: u.writes,
 	}
 	// Read-only utilities do not mutate server or profile state.
 	if !u.writes {

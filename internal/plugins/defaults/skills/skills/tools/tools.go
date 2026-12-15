@@ -87,6 +87,10 @@ func (r *registrant) Tools() []tools.Def {
 			Effect:   tools.ReadOnly,
 			Parallel: true,
 			Search:   tools.Listed,
+			// A load can ask for a skill's missing secrets and saves the answers, then installs its dependencies and runs its inline shell, so
+			// the handler starts once every answer is in, right before the first of those changes.
+			Starts: true,
+			Shell:  r.inline,
 			// Mark long skill outputs so transcript previews truncate from the start.
 			Preview: tools.Preview{Long: true},
 			Summary: viewLine,
@@ -112,6 +116,9 @@ func (r *registrant) Tools() []tools.Def {
 			Handler: r.manage,
 			Effect:  tools.Mutates,
 			Search:  tools.Listed,
+			// A write waits for its approval inside the skills scope, which starts the call once it is cleared and never for one staged or
+			// denied.
+			Starts: true,
 			// Mark as housekeeping for agent-managed procedural memory.
 			Housekeeping: true,
 			Summary:      manageLine,
@@ -203,7 +210,7 @@ func summarized(content string) bool {
 func (r *registrant) scope(call *tools.Call) *skills.Scope {
 	env := call.Env
 	s := r.skills.Scope(env.Config, env.Cwd)
-	s.Platform, s.Session, s.Gate = env.Platform, call.SessionID, env.Gate
+	s.Platform, s.Session, s.Gate, s.Start = env.Platform, call.SessionID, env.Gate, call.Starting
 	s.Silent = env.Delegated != nil
 	switch {
 	case s.Silent:
@@ -310,9 +317,21 @@ func (r *registrant) view(ctx context.Context, call *tools.Call) string {
 		}
 	}
 	resolved := cmp.Or(result.Text("name"), name)
+	// A load that asked nothing and ran nothing starts here, right before its view and use are counted.
+	call.Starting(ctx)
 	s.Viewed(ctx, resolved)
 	s.Used(ctx, resolved)
 	return text
+}
+
+// inline reports whether a skill_view call runs inline shell snippets locally in the skill's directory during a full load.
+func (r *registrant) inline(call *tools.Call) (string, string, bool) {
+	name, _ := call.Args["name"].(string)
+	if file, _ := call.Args["file_path"].(string); file != "" || name == "" || call.Env == nil || call.Env.Config == nil {
+		return "", "", false
+	}
+	dir, ok := r.scope(call).Inline(name)
+	return "", dir, ok
 }
 
 // spilled reports whether the session's per-tool result budget will replace text with a spill preview.

@@ -547,7 +547,7 @@ func (c *container) Run(_ context.Context, script string, login bool, _ time.Dur
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Env = c.docker.environ(values)
 	terminal.NewSession(cmd)
-	p, err := terminal.Start(cmd, stdin)
+	p, err := terminal.Carry(cmd, stdin)
 	if err != nil {
 		return nil, err
 	}
@@ -616,7 +616,7 @@ func (r *registrant) remove(ctx context.Context, cfg *config.Config, docker engi
 		log.Warn().Str("container", short(id)).Err(err).Msg("docker stop timed out / failed")
 	}
 	if len(binds) > 0 {
-		r.handBack(ctx, cfg, docker, id, binds)
+		r.handBack(ctx, cfg, docker, id, binds, nil)
 	}
 	if _, err := docker.capture(ctx, 30*time.Second, "rm", "-f", id); err != nil {
 		log.Warn().Str("container", short(id)).Err(err).Msg("docker rm -f failed")

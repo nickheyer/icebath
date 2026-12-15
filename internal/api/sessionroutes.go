@@ -346,7 +346,7 @@ func (a *API) listSessions(w http.ResponseWriter, r *http.Request, cfg *config.C
 }
 
 // ModelConfig key storing a per-session custom system prompt.
-const promptKey = "api_system_prompt"
+const promptKey = authority.APISystemPrompt
 
 // sessionPrompt extracts the custom system prompt from a session's ModelConfig, or empty if unset.
 func sessionPrompt(session *sessionsv1.Session) string {
@@ -546,19 +546,18 @@ func (a *API) patchSession(w http.ResponseWriter, r *http.Request, cfg *config.C
 			continue
 		}
 		var value bool
-		if json.Unmarshal(raw, &value) != nil {
+		if string(raw) == "null" || json.Unmarshal(raw, &value) != nil {
 			return notSwitch(flag.name)
 		}
 		*flag.into = &value
 	}
 	if raw, ok := body["unread"]; ok {
 		var unread bool
-		if json.Unmarshal(raw, &unread) != nil {
+		if string(raw) == "null" || json.Unmarshal(raw, &unread) != nil {
 			return notSwitch("unread")
 		}
 		mark.Read, mark.Unread = !unread, unread
 	}
-	var title *string
 	if raw, ok := body["title"]; ok {
 		var text string
 		if json.Unmarshal(raw, &text) != nil || strings.TrimSpace(text) == "" {
@@ -569,23 +568,17 @@ func (a *API) patchSession(w http.ResponseWriter, r *http.Request, cfg *config.C
 		if err != nil {
 			return &failure{Status: http.StatusBadRequest, Kind: invalidRequest, Code: "invalid_title", Param: "title", Message: strs.Full(err.Error())}
 		}
-		title = &clean
+		mark.Title = &clean
 	}
-	var (
-		hasPrompt   bool
-		promptValue any
-	)
+	var prompt *string
 	if raw, ok := body["system_prompt"]; ok {
-		// Clear the per-session system prompt when null or whitespace-only.
-		var prompt *string
-		if json.Unmarshal(raw, &prompt) != nil {
+		// A null or whitespace-only prompt clears the override.
+		var text string
+		if json.Unmarshal(raw, &text) != nil {
 			return &failure{Status: http.StatusBadRequest, Kind: invalidRequest, Code: "invalid_system_prompt", Param: "system_prompt",
 				Message: "system_prompt must be a string."}
 		}
-		hasPrompt = true
-		if prompt != nil && strings.TrimSpace(*prompt) != "" {
-			promptValue = strings.TrimSpace(*prompt)
-		}
+		prompt = new(strings.TrimSpace(text))
 	}
 	var endReason string
 	if raw, ok := body["end_reason"]; ok && string(raw) != "null" {
@@ -596,77 +589,16 @@ func (a *API) patchSession(w http.ResponseWriter, r *http.Request, cfg *config.C
 		}
 		endReason = strings.TrimSpace(reason)
 	}
-	hasSidebar := title != nil || mark.Pinned != nil || mark.Archived != nil || mark.Hidden != nil || mark.Read || mark.Unread
-	checkFences := func(current *sessionsv1.Session, rev, gen *int64) error {
-		if rev != nil && current.GetRuntimeRevision() != *rev {
-			return fault.Refuse(fault.ReasonRevisionConflict, "expected_revision", "The session changed since it was read.")
-		}
-		if gen != nil && current.GetRuntimeGeneration() != *gen {
-			return fault.Refuse(fault.ReasonStaleGeneration, "expected_generation", "The session generation changed since it was read.")
-		}
-		return nil
-	}
-	expectedRev, expectedGen := fenced.revision, fenced.generation
-	if hasSidebar {
-		marked, err := a.writer(ctx).Mark(ctx, store, session, mark, title)
-		if err != nil {
-			// Map duplicate title or locked bot session errors to 400 invalid_title.
-			_, taken := errors.AsType[*sessions.TitleConflict](err)
-			_, locked := errors.AsType[*sessions.BotChatLocked](err)
-			if taken || locked {
-				return &failure{Status: http.StatusBadRequest, Kind: invalidRequest, Code: "invalid_title", Param: "title", Message: strs.Full(plain(err))}
-			}
-			return err
-		}
-		if expectedRev != nil {
-			nextRev := marked.GetSession().GetRuntimeRevision()
-			expectedRev = &nextRev
-		}
-		if expectedGen != nil {
-			nextGen := marked.GetSession().GetRuntimeGeneration()
-			expectedGen = &nextGen
-		}
-	} else if expectedRev != nil || expectedGen != nil {
-		current, err := store.Get(ctx, session.GetId())
-		if err != nil {
-			return notThere(err, session.GetId())
-		}
-		if err := checkFences(current, expectedRev, expectedGen); err != nil {
-			return err
-		}
-	}
-	if hasPrompt {
-		if expectedRev != nil || expectedGen != nil {
-			current, err := store.Get(ctx, session.GetId())
-			if err != nil {
-				return notThere(err, session.GetId())
-			}
-			if err := checkFences(current, expectedRev, expectedGen); err != nil {
-				return err
-			}
-		}
-		if err := store.Update(ctx, session.GetId(), sessions.Change{ModelConfig: map[string]any{promptKey: promptValue}}); err != nil {
-			return err
-		}
-	}
-	if endReason != "" {
-		if expectedRev != nil || expectedGen != nil {
-			current, err := store.Get(ctx, session.GetId())
-			if err != nil {
-				return notThere(err, session.GetId())
-			}
-			if err := checkFences(current, expectedRev, expectedGen); err != nil {
-				return err
-			}
-		}
-		if err := store.End(ctx, session.GetId(), endReason); err != nil {
-			return err
-		}
-	}
-	changed, err := store.Get(ctx, session.GetId())
+	marked, err := a.writer(ctx).Mark(ctx, store, session, mark, prompt, endReason)
 	if err != nil {
+		_, taken := errors.AsType[*sessions.TitleConflict](err)
+		_, locked := errors.AsType[*sessions.BotChatLocked](err)
+		if taken || locked {
+			return &failure{Status: http.StatusBadRequest, Kind: invalidRequest, Code: "invalid_title", Param: "title", Message: strs.Full(plain(err))}
+		}
 		return err
 	}
+	changed := marked.GetSession()
 	sessionsserver.MarkRunning(ctx, store, cfg.Profile(), changed)
 	a.sessionAnswer(w, http.StatusOK, changed)
 	return nil
@@ -1174,6 +1106,7 @@ func (a *API) sessionChatStream(w http.ResponseWriter, r *http.Request, cfg *con
 	if err != nil {
 		return err
 	}
+	defer a.attend()()
 	if answered, err := a.botStream(w, r, cfg, session, ask, said); answered || err != nil {
 		return err
 	}

@@ -45,6 +45,8 @@ type Message struct {
 	Params  json.RawMessage `json:"params,omitempty"`
 	Result  json.RawMessage `json:"result,omitempty"`
 	Error   *RPCError       `json:"error,omitempty"`
+	// Transport failure that ended an awaited request, returned in place of Error
+	cause error
 }
 
 func (m *Message) hasID() bool { return len(m.ID) > 0 && string(m.ID) != "null" }

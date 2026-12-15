@@ -61,7 +61,7 @@ func (p *Program) Start(opts RunOptions, front Frontend) (err error) {
 	ctx := p.ctx
 	if opts.Serving && len(opts.Args) > 1 {
 		launch.StartupOf(ctx).Disarm()
-		return errServerArgs
+		return errors.Join(errServerArgs, p.Stop())
 	}
 	args, dir, serving, boot, picked, by := opts.Args, opts.Dir, opts.Serving, opts.Boot, opts.Picked, opts.PickedBy
 	p.front = front
@@ -89,10 +89,8 @@ func (p *Program) Start(opts RunOptions, front Frontend) (err error) {
 		if code := int(p.exitCode.Load()); code != 0 {
 			return code
 		}
-		if err != nil {
-			return 1
-		}
-		return 0
+		// A watchdog exit means teardown failed, even when the original stop was clean.
+		return 1
 	}
 	stopSignaled := p.ln.Signaled(ctx, kill, exitStatusFn)
 	defer stopSignaled()
@@ -103,6 +101,8 @@ func (p *Program) Start(opts RunOptions, front Frontend) (err error) {
 		p.lg.Serves()
 		// The launch exit timers never fire before the shutdown watchdog has finished its dump and exit record.
 		p.ln.Backstopped(p.di.Backstop)
+		// The shutdown watchdog ends a wedged stop with the status the stop was for.
+		p.di.Exits(exitStatusFn)
 		// Record who asked the server to stop and arm the shutdown watchdog the moment the stop context ends.
 		stopWatchAfter = context.AfterFunc(ctx, func() { watch.arm(context.Cause(ctx)) })
 	}
@@ -246,7 +246,10 @@ func (p *Program) Start(opts RunOptions, front Frontend) (err error) {
 		p.rn.Schedules(!sessionsOnly)
 		// A termination signal is settled with the service manager as the stop begins, before the chat apps are told about the stop, so
 		// a restart the manager ordered is announced as one.
-		p.rn.Deciding(func() { p.stopOrdered(ctx) })
+		p.rn.Deciding(func() {
+			here.MarkUpdateRestart()
+			p.stopOrdered(ctx)
+		})
 		// Suspend this machine, or end a server started by hand, once nothing happens for the time the lifecycle settings give. Only
 		// this long-lived server arms it: a window's built-in server lives as long as its window.
 		p.gw.Sleeping(gateway.Sleep{
@@ -281,6 +284,7 @@ func (p *Program) Start(opts RunOptions, front Frontend) (err error) {
 		// A server its service manager started while another server holds the settings folder ends with the status every service
 		// definition leaves stopped: started again it would only find the folder held again, every few seconds, for good.
 		if errors.Is(err, server.ErrControlConflict) && install.Supervised().Kind != "" {
+			p.exitCode.Store(install.HeldExit)
 			log.Error().Str("settings", p.Config.Dir()).Str("supervisor", install.Supervised().Said()).
 				Msg("Another icebath server already serves this settings folder, so this server stops and is not started again")
 			return errors.Join(err, heldExit{})
@@ -295,9 +299,6 @@ func (p *Program) Start(opts RunOptions, front Frontend) (err error) {
 	}
 
 	if serving {
-		if len(args) > 1 {
-			return errServerArgs
-		}
 		defer sessionscli.Told(context.WithoutCancel(ctx), client.InProcess(p.Server.Services, nil), os.Stderr)
 		p.fr.Unattended(ctx)
 		// End a server that stops answering its own liveness probe, so its service manager starts a fresh one.
@@ -365,6 +366,8 @@ func (p *Program) runWindowOrCommand(
 	recheck *context.CancelFunc,
 ) error {
 	cfg := p.Config
+	// No window can claim a profile until it has selected a host.
+	p.rn.Schedules(false)
 	window := client.NewWindow(cfg.Profile())
 	window.Yolo(yolo)
 	window.Pings(serverserver.Ping)
@@ -591,6 +594,9 @@ func (p *Program) runWindowOrCommand(
 			(*recheck)()
 			*recheck = nil
 		}
+		// The frontend that ran on the last join's connection has returned and nothing watches over it, so the connection is closed
+		// before this join opens one of its own.
+		p.unjoin()
 		p.reached(func(reach *Reach) { reach.Fell, reach.Answers, reach.Move = "", false, nil })
 		backend, err := p.st.Backend(name)
 		if err != nil {
@@ -642,12 +648,15 @@ func (p *Program) runWindowOrCommand(
 		}
 		isLocal := on != "" && on == local
 		p.attached.Store(isLocal)
+		p.share.mu.Lock()
 		p.st.Connected(name, on, cmp.Or(unreached, held), isLocal)
+		if on != "" || unreached != "" || held != "" {
+			p.rn.Schedules(false)
+		}
+		p.share.mu.Unlock()
 		p.reached(func(reach *Reach) { reach.Profile, reach.Server, reach.Local = name, on, isLocal })
 		here.SetProfile(name)
 		proc.Retitle(proc.Title{Profile: window.Profile()})
-		// Run schedules in this process only when no server of its own or of this settings folder runs them.
-		p.rn.Schedules(backend == "" && local == "")
 		speak(ctx, conn)
 		if held != "" {
 			target := cmp.Or(backend, local)
@@ -701,6 +710,8 @@ func (p *Program) runWindowOrCommand(
 
 	args, p.launchGiven = p.ln.Take(args)
 	opens = opensWindow(args)
+	// Always close the latest local-host connection once the command or window finishes.
+	defer p.unjoin()
 	conn, said, err := p.joinFn(ctx, cfg.Profile(), false)
 	if err != nil {
 		return err
@@ -784,20 +795,22 @@ func (p *Program) launchSession(ctx context.Context, conn *connect.Client) error
 				return err
 			}
 			features := hello(ctx, conn, true, p.clientInfo())
-			sessionsOnly := slices.Contains(features, gateway.SessionsOnlyFeature)
-			switch {
-			case p.attached.Load():
-				// When the local server serves sessions only, an attached window runs the schedules and chat apps it leaves alone.
-				p.rn.Schedules(sessionsOnly)
-			case p.st.Running() != "":
-				p.rn.Schedules(false)
-			default:
-				p.rn.Schedules(p.hosts() || !p.otherLocalHost(ctx))
+			if p.attached.Load() && slices.Contains(features, gateway.SessionsOnlyFeature) {
+				// Start just the runner. The attached server already handles session recovery and store upkeep.
+				p.sc.Serve(p.Server.Notices)
+				p.rn.Schedules(true)
+				p.rn.Start(ctx)
+			} else if p.st.Running() == "" {
+				p.localSchedules(ctx)
 			}
 			offered, stopOffer := context.WithCancel(ctx)
 			var offering sync.WaitGroup
 			if p.st.Running() != "" && !p.attached.Load() && client.Bridged(features) {
 				offering.Go(func() { p.computer.serve(offered, conn) })
+			}
+			if p.st.Running() != "" || p.attached.Load() {
+				// The window runs on another process's server, which asks it for what only the window's own process can say.
+				p.answer(offered, conn, &offering)
 			}
 			following := p.follow(ctx, conn)
 			err = p.run(ctx, conn)

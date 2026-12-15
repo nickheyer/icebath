@@ -34,10 +34,10 @@ import (
 	"golang.org/x/image/bmp"
 	"golang.org/x/image/draw"
 	"golang.org/x/image/tiff"
-	_ "golang.org/x/image/webp"
 
 	"github.com/nickheyer/icebath/v2/internal/browser"
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/images"
 	"github.com/nickheyer/icebath/v2/internal/web"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
@@ -849,11 +849,11 @@ func (r *helperRun) captureScreenshot(path string, full json.RawMessage, maxDim 
 		}
 		path = abs
 		if r.reg != nil && r.reg.registry != nil && r.cfg != nil {
-			if reason := r.reg.registry.Unwritable(r.cfg, path); reason != "" {
+			if reason := r.reg.registry.Unprompted(r.cfg, path); reason != "" {
 				return "", errors.New(reason)
 			}
 			if real := fsx.Resolved(path); real != "" && real != path {
-				if reason := r.reg.registry.Unwritable(r.cfg, real); reason != "" {
+				if reason := r.reg.registry.Unprompted(r.cfg, real); reason != "" {
 					return "", errors.New(reason)
 				}
 			}
@@ -906,10 +906,11 @@ func (r *helperRun) captureScreenshot(path string, full json.RawMessage, maxDim 
 	return path, nil
 }
 
-// writeShot writes screenshot bytes to path, converting JPEG captures to PNG when the path ends in .png.
+// writeShot writes screenshot bytes to path, converting JPEG captures to PNG when the path ends in .png. Captures are read through the
+// guarded images reader, which contains a panicking decoder and refuses images past images.MaxPixels.
 func writeShot(data []byte, path, format string) error {
 	if format == "jpeg" && strings.HasSuffix(strings.ToLower(path), ".png") {
-		img, _, err := image.Decode(bytes.NewReader(data))
+		img, err := images.Decode(data, "image/jpeg")
 		if err != nil {
 			return err
 		}
@@ -922,13 +923,14 @@ func writeShot(data []byte, path, format string) error {
 	return fsx.Write(path, data, 0o644)
 }
 
-// shrinkFile resizes an image file so its longest side fits within side while preserving format.
+// shrinkFile resizes an image file so its longest side fits within side while preserving format, reading it through the guarded
+// images reader.
 func shrinkFile(path string, side int) error {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return err
 	}
-	img, _, err := image.Decode(bytes.NewReader(data))
+	img, err := images.Decode(data, "")
 	if err != nil {
 		return err
 	}

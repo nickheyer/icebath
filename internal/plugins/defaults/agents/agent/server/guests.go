@@ -113,7 +113,7 @@ func (a *Agent) Bind(ctx context.Context, cfg *config.Config, id, cwd, from stri
 	}
 	if !r.finite.Load() {
 		// Deliver delayed notifications (such as background subagent results) as new session turns.
-		env.Notify = func(notice tools.Notice) error { return a.deliver(r, notice) }
+		env.Notify = func(notice tools.Notice) error { return a.deliver(r, notice, env.Author) }
 	}
 	if c := r.subagent(); c != nil {
 		// Route subagent notifications and approval prompts through the parent session (turn.go).

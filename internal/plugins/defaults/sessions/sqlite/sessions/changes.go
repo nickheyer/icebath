@@ -115,6 +115,11 @@ func (s *store) Update(ctx context.Context, id string, change sessions.Change) e
 	if change.Model != nil || change.Provider != nil || change.BaseURL != nil {
 		s.FlushUsage(ctx, sessions.UsageFlushWait)
 	}
+	if change.ApprovalMode != nil {
+		if err := approvalMode(*change.ApprovalMode); err != nil {
+			return err
+		}
+	}
 	var sets []string
 	var args []any
 	set := func(column string, value *string) {
@@ -144,10 +149,7 @@ func (s *store) Update(ctx context.Context, id string, change sessions.Change) e
 	plain("effort", change.Effort)
 	plain("speed", change.Speed)
 	plain("route_from", change.RouteFrom)
-	if change.Yolo != nil {
-		sets = append(sets, "yolo = ?")
-		args = append(args, boolInt(*change.Yolo))
-	}
+	plain("approval_mode", change.ApprovalMode)
 	if peer := change.Peer; peer != nil {
 		sets = append(sets, "user_id = COALESCE(NULLIF(?, ''), user_id)", "session_key = COALESCE(NULLIF(?, ''), session_key)",
 			"chat_id = COALESCE(NULLIF(?, ''), chat_id)", "chat_type = COALESCE(NULLIF(?, ''), chat_type)", "thread_id = COALESCE(NULLIF(?, ''), thread_id)",

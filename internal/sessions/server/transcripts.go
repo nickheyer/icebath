@@ -14,6 +14,7 @@ import (
 	"time"
 	"unicode"
 
+	"connectrpc.com/connect/v2"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
@@ -27,6 +28,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/internal/transport"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/nickheyer/icebath/v2/pkg/rpcerr"
 )
 
 func (s *service) Search(ctx context.Context, request *sessionsv1.SearchRequest) (*sessionsv1.SearchResponse, error) {
@@ -97,10 +99,8 @@ func (s *service) RefreshPrompts(ctx context.Context, request *sessionsv1.Refres
 	profile := cfg.Profile()
 	id := request.GetSessionId()
 	if id == "" {
-		if err := s.guardOwnedProfile(ctx, store, profile); err != nil {
-			return nil, err
-		}
-		// Sessions in this profile pick up the bumped prompt revision on their next turn, so no keeper refresh is needed here.
+		// The profile epoch is profile state rather than a write to any session, so sessions another window, another process or the
+		// server runs are marked too, and each picks up the bumped epoch on its next turn without a keeper refresh.
 		held, epoch, err := store.RefreshProfile(ctx, profile)
 		if err != nil {
 			return nil, failure(err)
@@ -137,8 +137,21 @@ func (s *service) RepairPrompts(ctx context.Context, request *sessionsv1.RepairP
 	profile := cfg.Profile()
 	request = proto.Clone(request).(*sessionsv1.RepairPromptsRequest)
 	request.Profile = profile
-	expected := func(tools []string) []string { return s.guidance(ctx, cfg, tools) }
-	if id := request.GetSessionId(); id != "" {
+	// Sessions with the same tool set expect the same guidance, so each tool set's prompt sections are built once per request.
+	guided := map[string][]string{}
+	expected := func(tools []string) []string {
+		key := strings.Join(tools, "\x00")
+		if found, ok := guided[key]; ok {
+			return found
+		}
+		guided[key] = s.guidance(ctx, cfg, tools)
+		return guided[key]
+	}
+	id := request.GetSessionId()
+	if id == "" && request.GetApply() {
+		return s.repairProfile(ctx, store, cfg, request, expected)
+	}
+	if id != "" {
 		session, err := s.resolved(ctx, store, profile, id)
 		if err != nil {
 			return nil, err
@@ -149,25 +162,70 @@ func (s *service) RepairPrompts(ctx context.Context, request *sessionsv1.RepairP
 				return nil, err
 			}
 		}
-	} else if request.GetApply() && s.sessions.Guarded() {
-		if err := s.guardOwnedProfile(ctx, store, profile); err != nil {
-			return nil, err
-		}
-		preview := proto.Clone(request).(*sessionsv1.RepairPromptsRequest)
-		preview.Apply = false
-		found, err := store.RepairPrompts(ctx, preview, expected)
-		if err != nil {
-			return nil, failure(err)
-		}
-		seen := map[string]bool{}
-		for _, finding := range found.GetFindings() {
-			if err := s.guardConversationWith(ctx, store, finding.GetId(), seen); err != nil {
-				return nil, err
-			}
-		}
 	}
 	response, err := store.RepairPrompts(ctx, request, expected)
-	return response, failure(err)
+	if err != nil {
+		return nil, failure(err)
+	}
+	if held := response.GetHeld(); len(held) > 0 {
+		// A named session that another live process runs is refused the way the write guards refuse one this server runs.
+		return nil, connect.NewError(connect.CodeFailedPrecondition, held[0].GetReason())
+	}
+	if err := s.rebuilt(ctx, cfg, response.GetCleared()); err != nil {
+		return nil, err
+	}
+	return response, nil
+}
+
+// repairProfile checks every stored prompt in the request's profile, then clears each damaged prompt permitted
+// by write guards one session at a time. Sessions actively run by another window, the server, or another live
+// process keep their prompts and are reported in Held with the refusal reason, while Findings and Unverifiable
+// report the initial scan results.
+func (s *service) repairProfile(ctx context.Context, store sessions.Store, cfg *config.Config, request *sessionsv1.RepairPromptsRequest,
+	expected func(tools []string) []string) (*sessionsv1.RepairPromptsResponse, error) {
+	check := proto.Clone(request).(*sessionsv1.RepairPromptsRequest)
+	check.Apply = false
+	found, err := store.RepairPrompts(ctx, check, expected)
+	if err != nil {
+		return nil, failure(err)
+	}
+	out := &sessionsv1.RepairPromptsResponse{Findings: found.GetFindings(), Unverifiable: found.GetUnverifiable()}
+	for _, finding := range found.GetFindings() {
+		if err := s.guardConversation(ctx, store, finding.GetId()); err != nil {
+			out.Held = append(out.Held, &sessionsv1.PromptFinding{Id: finding.GetId(), PromptChars: finding.GetPromptChars(),
+				Reason: rpcerr.Reason(ctx, err)})
+			continue
+		}
+		applied, err := store.RepairPrompts(ctx, &sessionsv1.RepairPromptsRequest{SessionId: finding.GetId(), Apply: true,
+			Profile: request.GetProfile()}, expected)
+		switch {
+		case errors.Is(err, sessions.ErrNotFound):
+			// The session was deleted after the check, so nothing is left to repair.
+			continue
+		case err != nil:
+			return nil, failure(err)
+		}
+		out.Cleared = append(out.Cleared, applied.GetCleared()...)
+		out.Held = append(out.Held, applied.GetHeld()...)
+	}
+	if err := s.rebuilt(ctx, cfg, out.GetCleared()); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// rebuilt evicts the cached in-memory system prompt for each cleared session running in this process
+// so its next turn builds and saves a fresh prompt instead of reusing the damaged prompt.
+func (s *service) rebuilt(ctx context.Context, cfg *config.Config, cleared []string) error {
+	for _, id := range cleared {
+		err := s.prompts.Refresh(ctx, cfg, id)
+		// A session deleted since it was cleared has no prompt left to drop.
+		gone := errors.Is(err, sessions.ErrNotFound) || connect.CodeOf(err) == connect.CodeNotFound
+		if err != nil && !errors.Is(err, prompt.ErrNoKeeper) && !gone {
+			return failure(err)
+		}
+	}
+	return nil
 }
 
 // guidance returns system prompt sections added by tools for cfg by comparing prompts built with and without tools, or nil on error.

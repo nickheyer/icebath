@@ -18,9 +18,9 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	webhooksconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/webhooks/config"
-	filesconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/files/config"
 	"github.com/nickheyer/icebath/v2/internal/runner"
 	"github.com/nickheyer/icebath/v2/internal/server"
+	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
 	webhooksv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/webhooks/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/webhooks/v1/webhooksv1connect"
 	"github.com/nickheyer/icebath/v2/pkg/hooksig"
@@ -50,6 +50,8 @@ type Service struct {
 	pausing func(profile string) bool
 	// ingress lists the handlers chat apps publish for the shared listener, or nil when the gateway offers none.
 	ingress Ingress
+	// unread maps each profile to unreadable held event paths and their last errors so warnings are not repeated every replay.
+	unread map[string]map[string]string
 	// refused bounds the journal entries of refusals made before a sender proved a webhook's secret.
 	refused refusals
 }
@@ -125,6 +127,11 @@ func (s *Service) Handler() webhooksv1connect.WebhooksServiceHandler {
 
 func (s service) Mount(services *connect.Server) {
 	webhooksv1connect.RegisterWebhooksServiceHandler(services, s)
+}
+
+// Guards keeps saving a webhook, which sets what its runs may write without asking, to the user.
+func (s service) Guards() map[string]string {
+	return map[string]string{webhooksv1connect.WebhooksServiceSaveProcedure: server.CanLower}
 }
 
 func invalid(err error) error {
@@ -354,7 +361,7 @@ func (s service) Save(ctx context.Context, request *webhooksv1.SaveRequest) (*we
 	if filters := strings.TrimSpace(given.GetFilters()); filters != "" {
 		hook.Filters = json.RawMessage(filters)
 	}
-	if hook.Writable, err = filesconfig.JobFolders(given.GetWritable()); err != nil {
+	if hook.Writable, err = toolsconfig.JobFolders(given.GetWritable()); err != nil {
 		return nil, server.Refuse(connect.CodeInvalidArgument, err)
 	}
 	if key := strings.TrimSpace(given.GetCoalesceKey()); key != "" {

@@ -137,6 +137,16 @@ func replaceStale(path string, cause error) (bool, error) {
 	return true, nil
 }
 
+// foreignHelp formats a ForeignLockError with Unix commands for inspecting or removing path.
+func foreignHelp(path string, held bool) string {
+	if held {
+		return "Cannot write lock file " + path + " because it is held by a running process under another account (such as root). " +
+			"Run `sudo lsof " + path + "` to find that process, stop it, and try again."
+	}
+	return "Lock file " + path + " belongs to another account (often root), so icebath cannot verify whether a process still holds it. " +
+		"Check with `sudo lsof " + path + "`. If nothing is using it, remove it with `sudo rm " + path + "` and try again."
+}
+
 // unsafeCause returns cause when it already explains why the lock file is unsafe, and unsafe otherwise.
 func unsafeCause(cause error, unsafe *UnsafeLockError) error {
 	var known *UnsafeLockError

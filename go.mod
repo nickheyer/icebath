@@ -21,6 +21,7 @@ require (
 	github.com/dlclark/regexp2/v2 v2.2.1
 	github.com/ebitengine/purego v0.11.3
 	github.com/gen2brain/avif v0.6.0
+	github.com/gen2brain/h265 v0.3.2
 	github.com/gen2brain/heic v0.7.2
 	github.com/google/uuid v1.6.0
 	github.com/gorilla/websocket v1.5.4-0.20250319132907-e064f32e3674

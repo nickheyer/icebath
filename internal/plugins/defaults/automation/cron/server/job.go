@@ -115,6 +115,8 @@ type Job struct {
 	Queued          time.Time `json:"manual_run_at,omitzero"`
 	ManualRunPrompt string    `json:"manual_run_prompt,omitempty"`
 	QueuedReport    []string  `json:"manual_run_report,omitempty"`
+	// QueuedKeys tracks event keys for a queued manual run (runner.Request.Events) so callers can detect handled events and avoid duplicates.
+	QueuedKeys []string `json:"manual_run_keys,omitempty"`
 	// QueuedAuthor and QueuedPlace bind the queued run-now to the chat user who asked for it from a chat app, as Author binds the job,
 	// and QueuedAsked is the session of the chat that decides whether they may still start it, as Asked is for the job.
 	QueuedAuthor *tools.Author `json:"manual_run_author,omitempty"`
@@ -215,6 +217,7 @@ const (
 func (j *Job) clone() *Job {
 	out := *j
 	out.Skills, out.ContextFrom, out.QueuedReport = slices.Clone(j.Skills), slices.Clone(j.ContextFrom), slices.Clone(j.QueuedReport)
+	out.QueuedKeys = slices.Clone(j.QueuedKeys)
 	out.Writable = slices.Clone(j.Writable)
 	if j.MonitorState != nil {
 		state := *j.MonitorState

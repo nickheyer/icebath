@@ -37,7 +37,7 @@ const discardBlockers = `SELECT 1 FROM admissions WHERE session_id = ?1
 	LIMIT 1`
 
 func (s *store) End(ctx context.Context, id, reason string) error {
-	if !sessions.Boundary(reason) && reason != sessions.EndImported {
+	if !sessions.Boundary(reason) && reason != sessions.EndImported && !sessions.IsLedger(reason) {
 		return fault.Refuse(fault.ReasonInvalidParams, "reason", "invalid conversation end reason")
 	}
 	var ended bool
@@ -474,10 +474,10 @@ func (s *store) Branch(ctx context.Context, branch *sessionsv1.BranchRequest) (*
 		made := surfaceName(branch.GetSource())
 		if _, err := tx.ExecContext(ctx, `INSERT INTO sessions (id, profile, source, surface, created_by, relation, conversation_id, model, model_config,
 			system_prompt_hash, tool_names, tools_hash, parent_session_id, started_at, cwd, git_branch, git_repo_root, billing_provider, billing_base_url,
-			billing_mode, project_id, effort, speed, yolo)
+			billing_mode, project_id, effort, speed, approval_mode)
 			SELECT ?, profile, ?, ?, ?, ?, ?, model, CASE WHEN json_valid(model_config) THEN json_remove(model_config, '$.`+goalKey+`',
 			'$.`+sessions.SeatsKey+`', '$.`+sessions.ClientKey+`') ELSE NULL END, system_prompt_hash, tool_names, tools_hash, id, ?, cwd, git_branch,
-			git_repo_root, billing_provider, billing_base_url, billing_mode, project_id, effort, speed, yolo FROM sessions WHERE id = ?`, child, made, made,
+			git_repo_root, billing_provider, billing_base_url, billing_mode, project_id, effort, speed, approval_mode FROM sessions WHERE id = ?`, child, made, made,
 			s.self(), sessions.RelationBranch, child, seconds(at), parent.GetId()); err != nil {
 			return err
 		}

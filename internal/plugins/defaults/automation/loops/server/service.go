@@ -37,6 +37,13 @@ func (s *service) Mount(services *connect.Server) {
 	loopsv1connect.RegisterLoopsServiceHandler(services, s)
 }
 
+// Guards keeps the folders a loop or heartbeat writes without asking to the user.
+func (s *service) Guards() map[string]string {
+	return map[string]string{
+		loopsv1connect.LoopsServiceSetWritableProcedure: server.CanLower,
+	}
+}
+
 func refused(err error) error {
 	if err == nil {
 		return nil
@@ -159,6 +166,23 @@ func (s *service) SetHeartbeat(ctx context.Context, request *loopsv1.SetHeartbea
 		return nil, refused(errors.New("A heartbeat requires an idle interval, such as 10m."))
 	}
 	msg, err := s.loops.SetHeartbeat(ctx, cfg, request.GetSession(), interval, request.GetPrompt(), request.GetWritable())
+	if err != nil {
+		return nil, refused(err)
+	}
+	return &loopsv1.ChangeResponse{Message: msg}, nil
+}
+
+// SetWritable replaces the writable folders for a session's loop or heartbeat, returning NotFound if no entry exists.
+func (s *service) SetWritable(ctx context.Context, request *loopsv1.SetWritableRequest) (*loopsv1.ChangeResponse, error) {
+	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	if err != nil {
+		return nil, err
+	}
+	msg, err := s.loops.Writable(ctx, cfg, request.GetSession(), request.GetKind(), request.GetWritable())
+	var missing unset
+	if errors.As(err, &missing) {
+		return nil, connect.NewError(connect.CodeNotFound, err.Error())
+	}
 	if err != nil {
 		return nil, refused(err)
 	}

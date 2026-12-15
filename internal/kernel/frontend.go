@@ -69,10 +69,16 @@ type Attacher interface {
 	Attach(prog *Program)
 }
 
-// ClientInfo describes a frontend's identity during capability declaration.
+// ClientInfo describes a frontend's identity during capability declaration. Name, Kind, and
+// Version follow harness.ClientInfo validation rules, and invalid values are clamped to the
+// nearest valid value.
 type ClientInfo struct {
-	Name         string
-	Kind         string
+	// Name is the frontend's own name, icebath when empty
+	Name string
+	// Kind is desktop, webapp, tui or mobile, tui for a window when empty
+	Kind string
+	// Version is the frontend's own version, this build's when empty
+	Version      string
 	DesktopLocal bool
 }
 
@@ -328,18 +334,11 @@ func (p *Program) run(ctx context.Context, conn *connect.Client) error {
 	err := p.front.Run(ctx, conn)
 	p.runMu.Lock()
 	p.ending = nil
-	pending := p.pendingMove
-	p.pendingMove = nil
 	p.runMu.Unlock()
 	again, moved := context.Cause(ctx).(*Rejoin)
 	end(nil)
-	if _, ok := errors.AsType[*Rejoin](err); !ok {
-		if moved {
-			return again
-		}
-		if pending != nil {
-			return pending
-		}
+	if _, ok := errors.AsType[*Rejoin](err); !ok && moved {
+		return again
 	}
 	return err
 }

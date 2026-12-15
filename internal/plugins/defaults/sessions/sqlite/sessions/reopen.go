@@ -1,13 +1,25 @@
 package sessions
 
 import (
+	"context"
+
 	"github.com/rs/zerolog/log"
 )
+
+// usageApplyKey marks contexts used to flush queued usage deltas (applyUsageBatch).
+type usageApplyKey struct{}
 
 // follow closes the open database if settings point to a different path so the next operation opens it.
 // If settings still match the open path or cannot be read, follow does nothing; an in-flight read or write
 // keeps the current file open until a subsequent call sees the gate free.
-func (s *store) follow() {
+//
+// Usage flush writes never trigger follow: switching paths first drains the usage queue, which would deadlock
+// waiting on the current write and land the delta in the new database instead of the original one. Those writes
+// target the currently open database, and the next non-usage operation finishes draining and switches paths.
+func (s *store) follow(ctx context.Context) {
+	if ctx != nil && ctx.Value(usageApplyKey{}) != nil {
+		return
+	}
 	path, err := s.file()
 	if err != nil {
 		return

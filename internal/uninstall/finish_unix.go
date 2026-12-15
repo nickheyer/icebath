@@ -19,14 +19,15 @@ import (
 )
 
 // finishScript is the POSIX cleanup script. Arguments: log path, wait PID, then rm:<path> or rmdir:<path> entries. It waits for
-// stdin EOF (icebath exit) and up to one hour for the wait PID, without following symlinks on rm.
+// stdin EOF (icebath exit) and up to one hour for the wait PID, which counts as running while it can be signaled or while ps lists it
+// (a process owned by another user refuses the signal). It does not follow symlinks on rm.
 const finishScript = `log=$1
 wait=$2
 shift 2
 cat >/dev/null
 if [ "$wait" -gt 0 ] 2>/dev/null;then
 	n=0
-	while kill -0 "$wait" 2>/dev/null && [ "$n" -lt 3600 ];do
+	while { kill -0 "$wait" 2>/dev/null || ps -p "$wait" >/dev/null 2>&1; } && [ "$n" -lt 3600 ];do
 		sleep 1
 		n=$((n + 1))
 	done
@@ -49,15 +50,17 @@ run_cleanup() {
 			fi
 			;;
 		rmdir:*)
-			rmdir -- "$path" 2>/dev/null && printf 'Removed empty folder %s\n' "$path"
+			if rmdir -- "$path" 2>/dev/null;then
+				printf 'Removed empty folder %s\n' "$path"
+			fi
 			;;
 		esac
 	done
 }
 if [ -n "$log" ] && [ ! -L "$log" ];then
-	run_cleanup >>"$log" 2>&1
+	run_cleanup "$@" >>"$log" 2>&1
 else
-	run_cleanup >/dev/null 2>&1
+	run_cleanup "$@" >/dev/null 2>&1
 fi
 `
 

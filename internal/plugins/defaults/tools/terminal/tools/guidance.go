@@ -8,8 +8,8 @@ import (
 	"unicode"
 
 	"github.com/nickheyer/icebath/v2/internal/approvals"
+	lex "github.com/nickheyer/icebath/v2/internal/approvals/shell"
 	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/terminal"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -27,7 +27,6 @@ func validateWorkdir(workdir string) string {
 }
 
 var (
-	shellBackground  = regexp.MustCompile(`(?im)(?:^|[;&|]\s*|&&\s*|\|\|\s*|\$\(\s*)(?:nohup|disown|setsid)\b`)
 	inlineAmp        = regexp.MustCompile(`\s&\s`)
 	trailingAmpNoted = regexp.MustCompile(`\s&\s*(?:#.*)?$`)
 	trailingAmpEnd   = regexp.MustCompile(`\s&\s*$`)
@@ -50,7 +49,7 @@ var (
 
 // unquoted strips quoted strings, backticks, and inert heredocs so keyword checks do not match inside literals.
 func unquoted(command string) string {
-	command = terminal.StripInertHeredocs(command)
+	command = lex.StripInertHeredocs(command)
 	command = singleQuoted.ReplaceAllString(command, "''")
 	command = doubleQuoted.ReplaceAllString(command, `""`)
 	return backticked.ReplaceAllString(command, "``")
@@ -62,7 +61,7 @@ var guidance = []struct {
 	message string
 }{
 	{
-		shellBackground.MatchString,
+		detaches,
 		"Foreground command uses shell-level background wrappers (nohup/disown/setsid). Re-send WITHOUT the wrapper as " +
 			"terminal(command=\"<cmd>\", background=true, notify=true) so Icebath tracks the process, then run readiness checks and tests in " +
 			"separate commands.",
@@ -115,7 +114,7 @@ func trailingAmp(cfg *config.Config, command string) string {
 	}
 	body := strings.TrimRightFunc(plain, unicode.IsSpace)
 	body = body[:len(body)-1]
-	if strings.ContainsAny(body, "\n\r;#") || shellBackground.MatchString(body) || strings.Contains(otherAmps.ReplaceAllString(body, ""), "&") {
+	if strings.ContainsAny(body, "\n\r;#") || detaches(body) || strings.Contains(otherAmps.ReplaceAllString(body, ""), "&") {
 		return ""
 	}
 	trimmed := strings.TrimRightFunc(command, unicode.IsSpace)

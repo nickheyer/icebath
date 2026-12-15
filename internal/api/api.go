@@ -151,9 +151,9 @@ type API struct {
 	// Protects per-profile API state files under state.json.
 	state sync.Mutex
 	mu    sync.Mutex
-	// Active run count per profile, active SSE event stream count, and when an API turn or stream was last active.
+	// Admitted turns, open streams and delivery waits, and the last time any of them finished.
 	answering map[string]int
-	streams   int
+	attached  int
 	lastDone  time.Time
 	// In-flight idempotency keys, closed when the response is persisted.
 	flights map[string]chan struct{}
@@ -203,20 +203,25 @@ func (a *API) Sources() []runner.Source {
 	return []runner.Source{{Name: Source, Title: "API", Finishes: true}}
 }
 
-// Attached returns the count of active API turns and SSE event streams alongside when one was last active.
+// attend keeps the server awake during a stream or bot delivery wait, independently of turn admission.
+func (a *API) attend() func() {
+	a.mu.Lock()
+	a.attached++
+	a.mu.Unlock()
+	return func() {
+		a.mu.Lock()
+		a.attached--
+		a.lastDone = time.Now()
+		a.mu.Unlock()
+	}
+}
+
+// Attached counts API turns, open streams and delivery waits and reports the last time any were active.
 func (a *API) Attached() (int, time.Time) {
 	a.mu.Lock()
-	active := a.streams
+	active := a.attached
 	for _, n := range a.answering {
 		active += n
-	}
-	for _, run := range a.live {
-		run.mu.Lock()
-		running := run.delivery != "" && !run.ended
-		run.mu.Unlock()
-		if running {
-			active++
-		}
 	}
 	last := a.lastDone
 	a.mu.Unlock()

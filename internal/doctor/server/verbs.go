@@ -17,6 +17,8 @@ import (
 // Verbs implements /doctor subcommands for chat sessions and apps.
 type Verbs struct {
 	doctor *doctor.Doctor
+	// windows queries the calling window for its local terminal checks, or nil if unavailable.
+	windows *windows
 }
 
 // Usage is the /doctor command syntax.
@@ -66,7 +68,7 @@ func (v *Verbs) Run(ctx context.Context, cfg *config.Config, line string) (strin
 			return "", slash.Wrong("doctor", Usage, "Specify one finding ID as shown in the report, such as sessions.store/index.")
 		}
 		ref := given.Words[1]
-		if err := v.doctor.Dismiss(cfg, ref, first == "restore"); err != nil {
+		if err := v.doctor.Dismiss(cfg, ref, first == "restore", v.windows.join(ctx, cfg, doctor.Ask{})); err != nil {
 			return "", err
 		}
 		if first == "restore" {
@@ -107,6 +109,7 @@ func (v *Verbs) Run(ctx context.Context, cfg *config.Config, line string) (strin
 			ask.Only = append(ask.Only, name)
 		}
 	}
+	ask = v.windows.join(ctx, cfg, ask)
 	if listing {
 		plan, err := v.doctor.Plan(cfg, ask)
 		if err != nil {

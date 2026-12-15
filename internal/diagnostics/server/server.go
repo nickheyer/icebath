@@ -26,15 +26,14 @@ func (s *service) Mount(services *connect.Server) {
 	diagnosticsv1connect.RegisterDiagnosticsServiceHandler(services, s)
 }
 
-// here refuses a caller that may run on another computer. Profiles and memory dumps describe the whole process and are written on this
-// computer, so only a client inside this process, or one on a connection that redeemed a ticket minted over this computer's private
-// control channel, may start or list them. A client that signed in with the server password may be anywhere.
+// here restricts memory dumps and CPU profiles to local clients with full settings-folder access (server.Here),
+// because dumps inspect the entire process across all profiles and write files locally.
 func here(ctx context.Context) error {
-	if _, granted := server.Granted(ctx); granted || server.Own(ctx) {
+	if server.Here(ctx) {
 		return nil
 	}
 	return connect.NewError(connect.CodePermissionDenied, "Memory dumps and CPU profiles can only be made from a client on the computer "+
-		"that runs icebath.")
+		"that runs icebath, connected for the whole settings folder.")
 }
 
 func (s *service) HeapDump(ctx context.Context, _ *diagnosticsv1.HeapDumpRequest) (*diagnosticsv1.HeapDumpResponse, error) {

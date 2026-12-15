@@ -13,6 +13,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -34,10 +35,16 @@ const (
 	storeDir = "store"
 	// Ref namespace for project snapshots.
 	refPrefix = "refs/icebath"
+	// Sibling directory storing pre-command file marks (trees and their unique objects) until changes are recorded,
+	// and retention duration for abandoned marks and background command records.
+	marksDir = "marks"
+	markAge  = 24 * time.Hour
 	// Per-project git index, metadata, and agent write ledger directories inside the store.
 	indexDir   = "indexes"
 	projectDir = "projects"
 	ledgerDir  = "ledgers"
+	// Per-project map inside the store from pre-prune checkpoint IDs to their replayed IDs.
+	aliasDir = "aliases"
 	// Prefix for archives of pre-existing entries moved during store initialization.
 	legacyPrefix = "legacy-"
 	// Timestamp marker for the last automatic cleanup.
@@ -140,6 +147,18 @@ func ref(project string) string { return refPrefix + "/" + project }
 
 func (s *Store) index(project string) string { return filepath.Join(s.store(), indexDir, project) }
 
+// unlockIndex removes a stale git index lock left behind when git is killed mid-write (for example on timeout or cancellation).
+// All index-touching git commands run under the store lock and git.Run waits for killed process groups to exit, so any lock file present
+// under the store lock is guaranteed stale and would otherwise block future snapshots and restores.
+func (s *Store) unlockIndex(project string) {
+	path := s.index(project) + ".lock"
+	if err := os.Remove(path); err == nil {
+		log.Info().Str("index", s.index(project)).Msg("Removed stale git index lock")
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		log.Warn().Err(err).Str("index", s.index(project)).Msg("Could not remove stale git index lock")
+	}
+}
+
 // Primed reports whether the project's git index exists for incremental snapshots.
 func (s *Store) Primed(workdir string) bool { return fsx.Exists(s.index(hash(workdir))) }
 
@@ -165,12 +184,12 @@ func lockPath(base string) string {
 	return filepath.Join(filepath.Dir(base), "."+filepath.Base(base)+".lock")
 }
 
-// lockWait is the maximum time to wait for another process to release the store lock.
-const lockWait = 30 * time.Second
+// LockWait is the maximum time a checkpoint operation waits to acquire the store lock.
+const LockWait = 30 * time.Second
 
-// lock acquires the store lock, waiting up to lockWait for concurrent operations.
-func lock(base string) (func(), error) {
-	release, err := fsx.Lock(context.Background(), lockPath(base), lockWait)
+// lock acquires the store lock, waiting up to LockWait or until ctx is canceled.
+func lock(ctx context.Context, base string) (func(), error) {
+	release, err := fsx.Lock(ctx, lockPath(base), LockWait)
 	if errors.Is(err, os.ErrDeadlineExceeded) {
 		return nil, fmt.Errorf("Another session is using the checkpoints in %s. Try again in a moment.", base)
 	}
@@ -179,13 +198,15 @@ func lock(base string) (func(), error) {
 
 // step configures a single git command invocation against the store.
 type step struct {
-	// Command timeout; 0 uses the store default.
+	// Command timeout (0 uses the store default).
 	timeout time.Duration
 	// Project-specific git index file, or "" to use the store index.
 	index string
 	// Exit codes treated as expected rather than logged as errors.
 	allowed []int
 	env     map[string]string
+	// Standard input bytes passed to git, or nil when empty.
+	input []byte
 }
 
 // machine returns a clean environment without user or system git config.
@@ -215,8 +236,15 @@ func (s *Store) git(workdir string, st step, args ...string) (bool, string, stri
 	return s.run(context.Background(), workdir, st, args...)
 }
 
-// run executes a git command against the store, stopping if ctx is canceled (for read-only steps).
+// run executes a git command against the store, stopping if ctx is canceled (for read-only steps), and reports whether it exited with 0.
 func (s *Store) run(ctx context.Context, workdir string, st step, args ...string) (bool, string, string) {
+	code, out, errs := s.exit(ctx, workdir, st, args...)
+	return code == 0, out, errs
+}
+
+// exit runs a git command against the store and returns its exit code, or -1 if git could not run to completion
+// (missing binary, launch failure, context cancellation, or timeout).
+func (s *Store) exit(ctx context.Context, workdir string, st step, args ...string) (int, string, string) {
 	wd := fsx.Written(workdir)
 	shown := "git " + strings.Join(args, " ")
 	if info, err := os.Stat(wd); err != nil || !info.IsDir() {
@@ -225,39 +253,38 @@ func (s *Store) run(ctx context.Context, workdir string, st step, args ...string
 			reason = "working directory is not a directory: " + wd
 		}
 		log.Error().Str("reason", reason).Msg("Git command skipped: " + shown)
-		return false, "", reason
+		return -1, "", reason
 	}
 	env := environment(s.store(), wd, st.index)
 	if !git.Installed(env) {
-		return false, "", "git is not installed or not on your PATH"
+		return -1, "", "git is not installed or not on your PATH"
 	}
 	maps.Copy(env, st.env)
 	timeout := st.timeout
 	if timeout <= 0 {
 		timeout = s.timeout
 	}
-	result, err := git.Run(ctx, wd, env, timeout, nil, args...)
+	result, err := git.Run(ctx, wd, env, timeout, st.input, args...)
 	if ctx.Err() != nil {
-		return false, "", ctx.Err().Error()
+		return -1, "", ctx.Err().Error()
 	}
 	if timed, ok := errors.AsType[*git.TimeoutError](err); ok {
 		reason := fmt.Sprintf("`%s` took longer than %s", shown, strs.Span(timed.Timeout))
 		log.Error().Msg(reason)
-		return false, "", reason
+		return -1, "", reason
 	}
 	if err != nil {
 		log.Error().Err(err).Msg("Unexpected git error running " + shown)
-		return false, "", err.Error()
+		return -1, "", err.Error()
 	}
-	ok := result.Code == 0
 	out, errs := result.Stdout, strings.TrimSpace(text(result.Stderr))
 	if !slices.Contains(args, "-z") {
 		out = strings.TrimSpace(text(out))
 	}
-	if !ok && !slices.Contains(st.allowed, result.Code) {
+	if result.Code != 0 && !slices.Contains(st.allowed, result.Code) {
 		log.Error().Int("code", result.Code).Str("stderr", errs).Msg("Git command failed: " + shown)
 	}
-	return ok, out, errs
+	return result.Code, out, errs
 }
 
 // out runs a git command and returns stdout on success, or "" on failure.
@@ -322,7 +349,8 @@ func (s *Store) init() (string, error) {
 	return "", nil
 }
 
-// archiveStrays moves unexpected entries in the base directory into a timestamped archive.
+// archiveStrays moves unexpected entries in the base directory into a timestamped archive. Orphaned marks from a removed store are
+// deleted instead because their trees reference missing objects in that store.
 func (s *Store) archiveStrays() error {
 	entries, err := os.ReadDir(s.base)
 	if err != nil {
@@ -332,6 +360,12 @@ func (s *Store) archiveStrays() error {
 	for _, entry := range entries {
 		name := entry.Name()
 		if name == storeDir || name == pruneMarker || strings.HasPrefix(name, legacyPrefix) {
+			continue
+		}
+		if name == marksDir {
+			if err := removeTree(filepath.Join(s.base, name)); err != nil {
+				log.Warn().Err(err).Msg("Could not remove stale checkpoint marks")
+			}
 			continue
 		}
 		if archive == "" {
@@ -461,23 +495,67 @@ func (s *Store) keep(project string, ledger map[string]write) {
 	}
 }
 
-// count counts directory entries up to maxFiles+1.
-func count(dir string) int {
+// count counts directory entries up to maxFiles+1, stopping early once ctx ends, and returns the junctions and mount points among them.
+func count(ctx context.Context, dir string) (int, []string) {
+	return scan(ctx, dir, maxFiles)
+}
+
+// scan counts entries under dir up to bound+1 (or all entries when bound is 0), stopping early if ctx is canceled. Excluded folders
+// like node_modules or .git count as a single entry and are not walked. Also returns relative slash-separated paths for Windows junctions
+// and mount points, which Go reports as irregular and skips while git traverses them, so staging can exclude them.
+func scan(ctx context.Context, dir string, bound int) (int, []string) {
 	n := 0
+	var junctions []string
 	stop := errors.New("stop")
 	filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if ctx.Err() != nil {
+			return stop
+		}
 		if path == dir || err != nil && d == nil {
 			return nil
 		}
-		if n++; n > maxFiles {
+		if n++; bound > 0 && n > bound {
 			return stop
 		}
-		if err != nil && d.IsDir() {
+		if err != nil && d.IsDir() || d.IsDir() && excludedFolder(d.Name()) {
 			return fs.SkipDir
+		}
+		if d.Type() == fs.ModeIrregular {
+			rel, err := filepath.Rel(dir, path)
+			// Skip junctions inside excluded directories such as node_modules.
+			_, _, isJoint := fsx.Joint(path)
+			if err == nil && (isJoint || fsx.IsDir(path)) &&
+				!slices.ContainsFunc(strings.Split(filepath.ToSlash(rel), "/"), excludedFolder) {
+				junctions = append(junctions, filepath.ToSlash(rel))
+			}
 		}
 		return nil
 	})
-	return n
+	return n, junctions
+}
+
+// excludedFolder reports whether name matches a directory excluded from snapshots.
+func excludedFolder(name string) bool {
+	return slices.Contains(excludes, name+"/")
+}
+
+// linked returns all Windows junctions and mount points under dir. On non-Windows platforms git never traverses symlinks and mount
+// points behave as ordinary directories, so it returns nil without walking.
+func linked(ctx context.Context, dir string) []string {
+	if runtime.GOOS != "windows" {
+		return nil
+	}
+	_, junctions := scan(ctx, dir, 0)
+	return junctions
+}
+
+// fenced builds literal exclude pathspecs so git skips each junction and everything inside it.
+func fenced(junctions []string) []string {
+	specs := make([]string, 0, len(junctions))
+	for _, rel := range junctions {
+		specs = append(specs, ":(exclude,literal)"+rel)
+	}
+	return specs
 }
 
 // size computes total regular-file bytes under dir, following file symlinks without recursing into symlinked directories.
@@ -632,8 +710,8 @@ func For(cfg *config.Config, directory string, host *terminal.Terminal) *Scope {
 	return scope
 }
 
-// Hosted explains why cfg's profile takes no checkpoints when it is hosted, or returns "" when it runs on this machine. A hosted
-// profile's files live in its sandbox, so nothing on this machine is snapshotted or restored for it.
+// Hosted explains why checkpoints are disabled for a hosted profile, or returns "" for local profiles.
+// Hosted profile files live in a remote sandbox rather than on the local machine.
 func Hosted(cfg *config.Config) string {
 	if _, hosted := terminal.Hosted(cfg); hosted {
 		return "Checkpoints are disabled for a hosted profile because its files live in its sandbox, not on this machine."

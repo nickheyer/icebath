@@ -30,12 +30,10 @@ func (s *service) Mount(services *connect.Server) {
 	browserv1connect.RegisterBrowserServiceHandler(services, s)
 }
 
+// here reports whether the caller is a local process owned by this user on this host (server.Local).
+// Password-authenticated clients and web front ends may connect remotely.
 func here(ctx context.Context) bool {
-	if _, granted := server.Granted(ctx); granted || server.Own(ctx) {
-		return true
-	}
-	info, ok := connect.CallInfoForServerContext(ctx)
-	return ok && info.PeerAddr == ""
+	return server.Local(ctx)
 }
 
 func (s *service) Status(ctx context.Context, request *browserv1.StatusRequest) (*browserv1.StatusResponse, error) {

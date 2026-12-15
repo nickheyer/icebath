@@ -15,6 +15,7 @@ import (
 	"google.golang.org/protobuf/types/known/durationpb"
 
 	"github.com/nickheyer/icebath/v2/internal/monitoring"
+	"github.com/nickheyer/icebath/v2/internal/terminal"
 	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -60,7 +61,7 @@ func (r *runner) follow(id string) (*process, error) {
 	if id == "" {
 		return nil, fmt.Errorf("Extension %s failed to start a command process.", r.site.from)
 	}
-	read, write, err := os.Pipe()
+	read, write, err := terminal.OutputPipe()
 	if err != nil {
 		return nil, err
 	}
@@ -147,6 +148,9 @@ func (p *process) stop(force bool) {
 
 func (p *process) Output() *os.File { return p.out }
 func (p *process) Pid() int         { return p.pid }
+
+// Done returns a channel that closes when the command has ended and its output is all in the pipe.
+func (p *process) Done() <-chan struct{} { return p.done }
 
 func (p *process) Poll() (int, bool) {
 	select {

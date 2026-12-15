@@ -56,7 +56,8 @@ type Delivery struct {
 
 // Call configures a single text_to_speech synthesis request.
 type Call struct {
-	Text       string
+	Text string
+	// Absolute or home-relative path to save audio, or empty to use the audio cache.
 	OutputPath string
 	// Optional speech rate multiplier, or nil for default.
 	Speed        *float64
@@ -65,6 +66,8 @@ type Call struct {
 	Voice string
 	// Speech indicates Text is already cleaned for TTS and skips Spoken().
 	Speech bool
+	// Optional callback invoked after validation and right before creating directories and writing audio (such as a tool call's Starting hook).
+	Start func(ctx context.Context)
 }
 
 // Outcome stores the result payload returned to the model after synthesis.
@@ -102,26 +105,70 @@ func (o Outcome) Result() string {
 	return tools.JSON(map[string]any{"error": tools.BoundError(o.Error), "success": false})
 }
 
-// voiceName returns the normalized voice name configured in tts.provider.
-func (j *Job) voiceName() string {
-	return Normal(j.Config.GetString(speechconfig.TTSProvider))
-}
+// Settings location displayed in TTS configuration error messages.
+const ttsPlace = "/voice"
 
-// speaker returns the configured Voice (falling back to Edge with NoOpus if unregistered) and configured name.
-func (j *Job) speaker() (Voice, string) {
-	name := j.voiceName()
-	if voice, ok := j.Speech.Voice(j.Config, name); ok {
-		return voice, name
+// chosenVoice returns the normalized voice name configured in tts.provider, or empty for Automatic.
+func (j *Job) chosenVoice() string {
+	if chosen := Chosen(j.Config, speechconfig.TTSProvider); chosen != speechconfig.AutoVoice {
+		return chosen
 	}
-	voice, _ := j.Speech.Voice(j.Config, speechconfig.DefaultVoice)
-	voice.Opus = NoOpus
-	return voice, name
+	return ""
 }
 
-// Speaking describes the configured text-to-speech voice and its readiness state.
+// AutomaticVoice selects the first ready voice: the ones that run on this computer and the user's own commands before the online
+// services, each group in registration order.
+func (j *Job) AutomaticVoice() (Voice, Standing, bool) {
+	var online []Voice
+	seen := map[string]bool{}
+	for _, voice := range j.Speech.Voices(j.Config) {
+		if seen[voice.Name] {
+			continue
+		}
+		seen[voice.Name] = true
+		if !voice.Local && !voice.Program {
+			online = append(online, voice)
+			continue
+		}
+		if standing := j.VoiceStanding(voice); standing.Hindrance == nil {
+			return voice, standing, true
+		}
+	}
+	for _, voice := range online {
+		if standing := j.VoiceStanding(voice); standing.Hindrance == nil {
+			return voice, standing, true
+		}
+	}
+	return Voice{}, Standing{}, false
+}
+
+// speaker returns the configured tts.provider voice or the Automatic selection along with its name. It returns false when
+// the configured name is unknown (returning that name) or when Automatic cannot find a ready voice (returning ""). No fallback
+// substitutes for an explicitly chosen voice.
+func (j *Job) speaker() (Voice, string, bool) {
+	chosen := j.chosenVoice()
+	if chosen == "" {
+		voice, _, ok := j.AutomaticVoice()
+		return voice, voice.Name, ok
+	}
+	voice, ok := j.Speech.Voice(j.Config, chosen)
+	return voice, chosen, ok
+}
+
+// unspoken says why no voice reads text aloud: none has the configured name, or Automatic found none ready when name is empty.
+func unspoken(name string) string {
+	if name == "" {
+		return "No text-to-speech service is ready. Configure a service in " + ttsPlace + "."
+	}
+	return "Unknown text-to-speech service " + name + ". Choose a service in " + ttsPlace + "."
+}
+
+// Speaking describes the voice that reads replies aloud and its readiness state.
 type Speaking struct {
-	// Configured provider name from tts.provider (defaults to Edge).
+	// Effective voice name (configured, selected by Automatic, or None).
 	Name string
+	// Configured tts.provider value, or empty for Automatic.
+	Chosen string
 	// Resolved Voice metadata (zero value if unregistered).
 	Voice    Voice
 	Standing Standing
@@ -129,27 +176,34 @@ type Speaking struct {
 	Hindrance *Hindrance
 }
 
-// Speaking resolves the configured voice and any blocking prerequisite for the profile.
+// Speaking resolves the voice that reads replies aloud and any blocking prerequisite for the profile.
 func (j *Job) Speaking() Speaking {
-	name := j.voiceName()
-	voice, ok := j.Speech.Voice(j.Config, name)
+	chosen := j.chosenVoice()
+	if chosen == "" {
+		if voice, standing, ok := j.AutomaticVoice(); ok {
+			return Speaking{Name: voice.Name, Voice: voice, Standing: standing}
+		}
+		return Speaking{Name: None, Standing: Standing{State: CantRun}, Hindrance: &Hindrance{Cause: "no text-to-speech service is ready",
+			Lack: LacksService}}
+	}
+	voice, ok := j.Speech.Voice(j.Config, chosen)
 	if !ok {
-		return Speaking{Name: name, Standing: Standing{State: CantRun}, Hindrance: &Hindrance{Cause: "no text to speech service is named " + name,
-			Lack: LacksService, Service: name}}
+		return Speaking{Name: chosen, Chosen: chosen, Standing: Standing{State: CantRun}, Hindrance: &Hindrance{
+			Cause: "unknown text-to-speech service " + chosen, Lack: LacksService, Service: chosen}}
 	}
 	standing := j.VoiceStanding(voice)
-	return Speaking{Name: name, Voice: voice, Standing: standing, Hindrance: standing.Hindrance}
+	return Speaking{Name: chosen, Chosen: chosen, Voice: voice, Standing: standing, Hindrance: standing.Hindrance}
 }
 
-// CanSpeak reports whether the configured voice is ready to run without installing anything.
+// CanSpeak reports whether the voice that reads replies aloud is ready to run without installing anything.
 func (j *Job) CanSpeak() bool {
 	return j.Speaking().Hindrance == nil
 }
 
-// Speaker returns the resolved Voice for building tool schemas.
-func (j *Job) Speaker() Voice {
-	voice, _ := j.speaker()
-	return voice
+// Speaker returns the voice that reads replies aloud for building tool schemas, or false when none does.
+func (j *Job) Speaker() (Voice, bool) {
+	voice, _, ok := j.speaker()
+	return voice, ok
 }
 
 // Limit returns the per-request character cap for voice (tts.<name>.max_text_length, voice.Limit, or 4000).
@@ -161,14 +215,6 @@ func (j *Job) Limit(voice Voice) int {
 		if n := voice.Limit(j); n > 0 {
 			return n
 		}
-	}
-	return fallbackLimit
-}
-
-// speakerLimit returns the character cap for the active voice, or fallbackLimit if unregistered.
-func (j *Job) speakerLimit() int {
-	if voice, name := j.speaker(); voice.Name == name {
-		return j.Limit(voice)
 	}
 	return fallbackLimit
 }
@@ -215,14 +261,15 @@ func (j *Job) TextToSpeech(ctx context.Context, call Call) Outcome {
 	if strings.TrimSpace(text) == "" {
 		return failed("Text is empty after TTS cleanup")
 	}
-	voice, name := j.speaker()
-	if j.Speech != nil && (voice.Resident || voice.Release != nil) {
-		j.Speech.beginDirect()
+	voice, name, ok := j.speaker()
+	if !ok {
+		return failed(unspoken(name))
+	}
+	if voice.Resident || voice.Release != nil {
+		j.Speech.beginDirect(voice.Name)
 		defer j.Speech.endDirect(ctx, j)
 	}
-	limit := j.speakerLimit()
-	// Preserve the configured provider name even when falling back to Edge.
-	voice.Name = name
+	limit := j.Limit(voice)
 	request := Request{Instructions: call.Instructions}
 	if call.Speed != nil {
 		request.Speed = math.Max(0.25, math.Min(4, *call.Speed))
@@ -248,12 +295,15 @@ func (j *Job) TextToSpeech(ctx context.Context, call Call) Outcome {
 	note := j.noteFormat()
 	bubbles := note == "ogg"
 	profile := j.delivery()
-	base, refusal, err := j.outputPath(call.OutputPath, voice, bubbles)
-	if err != nil {
-		return failed(fmt.Sprintf("TTS generation failed (%s): %s", voice.Name, plain(err)))
-	}
+	base, refusal := j.outputPath(call.OutputPath, voice, bubbles)
 	if refusal != "" {
 		return refused(refusal)
+	}
+	if call.Start != nil {
+		call.Start(ctx)
+	}
+	if err := os.MkdirAll(filepath.Dir(base), 0o777); err != nil {
+		return failed(fmt.Sprintf("TTS generation failed (%s): %s", voice.Name, plain(err)))
 	}
 	made := map[string]bool{}
 	var kept []string
@@ -359,25 +409,32 @@ func traversal(p string) bool {
 	return false
 }
 
-// outputPath validates given or generates a timestamped path in AudioCache, returning a non-empty refusal message for unsafe paths.
-func (j *Job) outputPath(given string, voice Voice, bubbles bool) (string, string, error) {
+// outputPath validates given or generates a timestamped path in AudioCache, returning a non-empty refusal message for unsafe paths and
+// for a path that is neither absolute nor under the home folder. It creates nothing.
+func (j *Job) outputPath(given string, voice Voice, bubbles bool) (string, string) {
 	var path string
 	if given != "" {
 		switch {
 		case unsafePath(given):
-			return "", "output_path contains control characters or line separators. Use a plain filesystem path", nil
+			return "", "output_path contains control characters or line separators. Use a plain filesystem path."
 		case mediaDirective.MatchString(given):
-			return "", "output_path must not contain a media directive (MEDIA:<path>)", nil
+			return "", "output_path must not contain a media directive (MEDIA:<path>). Use a plain filesystem path."
 		case traversal(given):
-			return "", fmt.Sprintf("output_path contains '..' traversal component: %s. Use an absolute path or one relative to the current directory without '..'.", given), nil
+			return "", fmt.Sprintf("output_path contains a '..' traversal component: %s. Use an absolute path, or one relative to the session's "+
+				"folder, without '..'.", given)
 		}
 		path = fsx.ExpandHome(given)
+		// Reject relative paths because resolving against the process working directory would write outside the session folder.
+		// Callers resolve relative paths against the session directory first.
+		if !filepath.IsAbs(path) {
+			return "", fmt.Sprintf("output_path %s is relative, and no folder was given to save it in. Use an absolute path.", given)
+		}
 		if voice.Format != "" {
 			path = strings.TrimSuffix(path, filepath.Ext(path)) + "." + voice.Format
 		}
 		if j.Unwritable != nil {
 			if reason := j.Unwritable(path); reason != "" {
-				return "", fmt.Sprintf("output_path targets a protected credential or system path: %s. Choose a normal audio output location.", path), nil
+				return "", fmt.Sprintf("output_path %s cannot be written. %s Choose a normal audio output location.", path, strs.Full(reason))
 			}
 		}
 	} else {
@@ -391,7 +448,7 @@ func (j *Job) outputPath(given string, voice Voice, bubbles bool) (string, strin
 		now := time.Now()
 		path = filepath.Join(j.AudioCache(), fmt.Sprintf("tts_%s_%06d.%s", now.Format("20060102_150405"), now.Nanosecond()/1000, ext))
 	}
-	return path, "", os.MkdirAll(filepath.Dir(path), 0o777)
+	return path, ""
 }
 
 // synthesizeAll synthesizes all chunks sequentially into files based on base, recording all created paths in made.
@@ -742,17 +799,37 @@ func (j *Job) pack(ctx context.Context, paths []string, base string, profile Del
 
 // leases tracks active warm leases, in-flight direct TTS calls, and schedules model release after idle.
 type leases struct {
-	mu         sync.Mutex
-	held       map[string]bool
-	direct     int
+	mu     sync.Mutex
+	held   map[string]bool
+	direct int
+	// Names of the voices that warmed up or synthesized since the last release, which is what the release has to undo: Automatic
+	// and a changed setting both leave a voice loaded that the profile does not name
+	spoke      map[string]bool
 	timer      *time.Timer
 	generation int
 }
 
-func (s *Speech) beginDirect() {
+// used records that the voice named name warmed up or synthesized, so the next release runs its Release hook.
+func (s *Speech) used(name string) {
+	s.leases.mu.Lock()
+	s.mark(name)
+	s.leases.mu.Unlock()
+}
+
+// mark records name as used. Caller locks s.leases.mu.
+func (s *Speech) mark(name string) {
+	if s.leases.spoke == nil {
+		s.leases.spoke = map[string]bool{}
+	}
+	s.leases.spoke[name] = true
+}
+
+// beginDirect counts one direct synthesis by the voice named name as in flight, which holds off the release.
+func (s *Speech) beginDirect(name string) {
 	s.leases.mu.Lock()
 	s.cancelUnload()
 	s.leases.direct++
+	s.mark(name)
 	s.leases.mu.Unlock()
 }
 
@@ -829,12 +906,14 @@ func (s *Speech) scheduleUnload(ctx context.Context, job *Job) {
 	})
 }
 
-// release invokes Release hooks on resident voices and the currently configured voice.
+// release invokes Release hooks on resident voices, on the voice tts.provider names and on every voice that warmed up or synthesized
+// since the last release. Caller locks s.leases.mu.
 func (s *Speech) release(ctx context.Context, job *Job) {
-	speaker, _ := job.speaker()
+	chosen, spoke := job.chosenVoice(), s.leases.spoke
+	s.leases.spoke = nil
 	released := map[string]bool{}
 	for _, voice := range s.Voices(job.Config) {
-		if voice.Release == nil || released[voice.Name] || !voice.Resident && voice.Name != speaker.Name {
+		if voice.Release == nil || released[voice.Name] || !voice.Resident && voice.Name != chosen && !spoke[voice.Name] {
 			continue
 		}
 		released[voice.Name] = true

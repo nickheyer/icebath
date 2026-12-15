@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -74,8 +75,41 @@ func (s *store) Rekey(ctx context.Context, old, renamed string) error {
 	if old == renamed {
 		return nil
 	}
-	oldNS, newNS := namespace(old), namespace(renamed)
+	err := s.write(ctx, func(tx *sql.Tx) error { return s.rekey(ctx, tx, old, renamed) })
+	if err == nil {
+		s.changed()
+	}
+	return s.failed(err)
+}
+
+// errRehearsed rolls back Movable's dry-run transaction after confirming a rename would succeed.
+var errRehearsed = errors.New("rehearsed")
+
+// Movable reports why Rekey would refuse to rename profile old to renamed right now, or nil. It runs the rename itself in a
+// transaction and rolls it back, so it gives exactly the verdict Rekey would (a session owned by another process, queued or running
+// work or work without a known outcome, a live lock or lease, a title, route, conversation or topic both profiles have) and changes
+// nothing, the expired locks the checks prune included. A profile's folder is renamed only after this passes: refusing afterwards
+// would leave the rows under a profile name that no longer exists.
+func (s *store) Movable(ctx context.Context, old, renamed string) error {
+	if old == renamed {
+		return nil
+	}
 	err := s.write(ctx, func(tx *sql.Tx) error {
+		if err := s.rekey(ctx, tx, old, renamed); err != nil {
+			return err
+		}
+		return errRehearsed
+	})
+	if errors.Is(err, errRehearsed) {
+		return nil
+	}
+	return s.failed(err)
+}
+
+// rekey is Rekey's change inside its transaction.
+func (s *store) rekey(ctx context.Context, tx *sql.Tx, old, renamed string) error {
+	oldNS, newNS := namespace(old), namespace(renamed)
+	{
 		// Reject rename if another live process owns any session in the profile or if any session has active work, locks, or leases.
 		if err := s.checkProfile(ctx, tx, old); err != nil {
 			return err
@@ -231,11 +265,7 @@ func (s *store) Rekey(ctx context.Context, old, renamed string) error {
 			}
 		}
 		return nil
-	})
-	if err == nil {
-		s.changed()
 	}
-	return s.failed(err)
 }
 
 // failed wraps profile purge or rename errors with StoreError.

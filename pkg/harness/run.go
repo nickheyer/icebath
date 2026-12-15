@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 
@@ -21,6 +20,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/profile"
 	profilecli "github.com/nickheyer/icebath/v2/internal/profile/cli"
 	"github.com/nickheyer/icebath/v2/pkg/proc"
+	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
 // errServiceStop is the stop cause when the Windows service manager asks icebath to stop.
@@ -28,24 +28,6 @@ var errServiceStop = errors.New("the Windows service manager asked icebath to st
 
 // errProgramStop is the stop cause when icebath terminates its own run context internally.
 var errProgramStop = errors.New("icebath stopped itself")
-
-var (
-	resumeMu    sync.Mutex
-	resumeToken string
-)
-
-// claimResumeToken reads and unsets OSC7577_TOKEN before child processes can inherit it, preserving the claimed value across runs.
-func claimResumeToken() string {
-	resumeMu.Lock()
-	defer resumeMu.Unlock()
-	if value, ok := os.LookupEnv("OSC7577_TOKEN"); ok {
-		os.Unsetenv("OSC7577_TOKEN")
-		if value != "" {
-			resumeToken = value
-		}
-	}
-	return resumeToken
-}
 
 // Main runs the complete icebath process lifecycle with signal handling, error formatting, and exit codes using front (or headless when nil).
 func Main(front Frontend) {
@@ -104,7 +86,7 @@ func handleSecondSignal(signals []os.Signal) {
 
 // Run parses icebath startup arguments, composes the headless kernel, and runs front (or headless CLI/server mode when front is nil).
 func Run(ctx context.Context, args []string, front Frontend) error {
-	claimed := claimResumeToken()
+	claimed := term.ClaimResumeToken()
 	flag, args, err := profilecli.Pick(args, os.Stderr)
 	if err != nil {
 		return err
@@ -150,6 +132,12 @@ func Run(ctx context.Context, args []string, front Frontend) error {
 	cancel := func() { end(errProgramStop) }
 	ctx = launch.WithStartup(ctx, startup)
 	prog := kernel.ComposeHeadless(ctx, cancel, config.New(dir))
+	if serving {
+		// A server has no terminal, and the standard binary supplies its frontend when the service manager launches it too, so the
+		// server runs without one. What only a window's own process can say about its terminal, the doctor checks and the report
+		// sections of the frontend, reaches a server from each window attached to it, which answers the server's asks for them.
+		front = nil
+	}
 	return prog.Start(kernel.RunOptions{
 		Args:        args,
 		Dir:         dir,

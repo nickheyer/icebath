@@ -50,6 +50,9 @@ archives:
       - src: LICENSE
         info:
           mtime: "{{ .CommitDate }}"
+      - src: THIRD_PARTY_NOTICES
+        info:
+          mtime: "{{ .CommitDate }}"
       - src: README.md
         info:
           mtime: "{{ .CommitDate }}"
@@ -155,6 +158,8 @@ nfpms:
         packager: apk
       - src: LICENSE
         dst: /usr/share/licenses/icebath/LICENSE
+      - src: THIRD_PARTY_NOTICES
+        dst: /usr/share/licenses/icebath/THIRD_PARTY_NOTICES
       - src: README.md
         dst: /usr/share/doc/icebath/README.md
     rpm:
@@ -190,6 +195,8 @@ nfpms:
         dst: /usr/lib/icebath/.icebath-install
       - src: LICENSE
         dst: /usr/share/licenses/icebath/LICENSE
+      - src: THIRD_PARTY_NOTICES
+        dst: /usr/share/licenses/icebath/THIRD_PARTY_NOTICES
       - src: README.md
         dst: /usr/share/doc/icebath/README.md
 
@@ -206,8 +213,10 @@ dockers_v2:
       - "{{ if not .Prerelease }}latest{{ end }}"
       - "{{ .Env.RELEASE_CHANNEL }}"
     platforms: [linux/amd64, linux/arm64]
-    # Lockfiles for pre-cached dependencies baked into the image.
+    # Lockfiles for pre-cached dependencies baked into the image, and the licenses it ships.
     extra_files:
+      - LICENSE
+      - THIRD_PARTY_NOTICES
       - internal/packages/runtimes.json
       - internal/plugins/defaults/tools/browser/packages/lock.json
       - internal/speech/packages/lock.json
@@ -303,6 +312,7 @@ aurs:
       install -dm755 "${pkgdir}/usr/bin"
       ln -s /usr/lib/icebath/icebath "${pkgdir}/usr/bin/icebath"
       install -Dm644 ./LICENSE "${pkgdir}/usr/share/licenses/icebath/LICENSE"
+      install -Dm644 ./THIRD_PARTY_NOTICES "${pkgdir}/usr/share/licenses/icebath/THIRD_PARTY_NOTICES"
 
 # AUR source package (stable releases only). Injects install.built metadata via -X because source tarballs exclude .git.
 aur_sources:
@@ -336,3 +346,4 @@ aur_sources:
       install -dm755 "${pkgdir}/usr/bin"
       ln -s /usr/lib/icebath/icebath "${pkgdir}/usr/bin/icebath"
       install -Dm644 ./LICENSE "${pkgdir}/usr/share/licenses/icebath/LICENSE"
+      install -Dm644 ./THIRD_PARTY_NOTICES "${pkgdir}/usr/share/licenses/icebath/THIRD_PARTY_NOTICES"

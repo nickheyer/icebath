@@ -178,7 +178,7 @@ func usedRoots(protected []string) []string {
 			path = filepath.Dir(filepath.Dir(path))
 		}
 		if !inside(path, protected) {
-			resolved, err := filepath.EvalSymlinks(path)
+			resolved, err := fsx.Real(path)
 			if err != nil || !fsx.IsDir(resolved) {
 				continue
 			}

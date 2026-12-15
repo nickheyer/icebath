@@ -452,6 +452,13 @@ func (c *classing) prefixed() bool {
 	return c.known.prefixed(c.model)
 }
 
+// rateLimited reports whether the refusal explicitly indicates a rate limit by message or error code.
+// Explicit rate limits take precedence over overload wording so credentials rotate and reset headers are honored.
+// A generic retry hint ("try again in a moment") does not count since outages use the same phrasing.
+func (c *classing) rateLimited() bool {
+	return c.says(provider.ReasonRateLimit, rateLimitStated) || c.coded(provider.ReasonRateLimit, rateLimitCodes)
+}
+
 // usageVerdict classifies a usage limit as RateLimit if transient, or Billing otherwise.
 func (c *classing) usageVerdict() verdict {
 	if c.has(usageLimit) && c.has(usageLimitTransient) {
@@ -526,7 +533,7 @@ func (c *classing) byMessage() (verdict, bool) {
 		return vEntitlement, true
 	case c.has(usageLimit):
 		return c.usageVerdict(), true
-	case c.says(provider.ReasonOverloaded, overloaded):
+	case !c.rateLimited() && c.says(provider.ReasonOverloaded, overloaded):
 		return vOverloaded, true
 	case c.walled(c.message, accountWall):
 		return c.billingVerdict(), true
@@ -543,7 +550,14 @@ func (c *classing) byMessage() (verdict, bool) {
 	case c.has(timeoutMessages), c.has(connectionMessages):
 		return vTimeout, true
 	}
-	return c.declared()
+	if v, ok := c.declared(); ok {
+		return v, true
+	}
+	// Nothing else explains the refusal, and it asks to come back shortly or speaks of demand: the service is short of room.
+	if c.has(overloadHints) {
+		return vOverloaded, true
+	}
+	return verdict{}, false
 }
 
 func (c *classing) byTransport() (verdict, bool) {

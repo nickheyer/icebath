@@ -14,6 +14,18 @@ service StatusService {
   rpc Health(HealthRequest) returns (HealthResponse);
 }
 
+// Report sections a server asks a window to build in the window's own process, for the sections about the window's terminal: its
+// shortcuts, process name, notifications and images. A window attached to another process's server opens Asks when its own process
+// registers such sections; every Report and Dump the server serves for that window, including /system, then asks it and merges its
+// sections into the report.
+service StatusWindowService {
+  // Streams the asks the server sends the calling window for as long as the window keeps the stream open. Headers are sent once the
+  // window is registered, so a client may open the stream, wait for them, and then call Report.
+  rpc Asks(AsksRequest) returns (stream Ask);
+  // Returns the sections an Ask asked the calling window to build.
+  rpc Answer(AnswerRequest) returns (AnswerResponse);
+}
+
 // Detail level for the status report.
 enum Depth {
   // Compact overview with one or two lines per feature.
@@ -53,6 +65,11 @@ message Section {
   string name = 1;
   string title = 2;
   repeated Row rows = 3;
+  // True for a section about the calling window's own terminal, which that window built in its own process.
+  bool window = 4;
+  // Display position of the section; lower appears first. A server merging a window's sections into its own report sorts by it, so
+  // each window section lands where it would on the window's own server.
+  int32 order = 5;
 }
 
 message ReportRequest {
@@ -183,4 +200,40 @@ message HealthResponse {
   DiskHealth disk = 7;
   // Unset in a public answer.
   ReportDelivery report = 8;
+}
+
+// Opens the stream of asks the server sends the calling window.
+message AsksRequest {}
+
+// Report sections the server asks the window to build in its own process for one Report or Dump call.
+message Ask {
+  // Identifier the window echoes in its Answer.
+  string id = 1;
+  // The report the window's sections join: profile, depth, section filter and secret masking. The window builds only its own
+  // sections, the ones it marks window, and a section filter that names none of them leaves its answer empty.
+  ReportRequest report = 2;
+  // True when the call that asked ended before the window answered: it was cancelled or passed its deadline. The server sends it as
+  // a further Ask carrying only the id of the earlier one; the window stops building the sections of that ask and sends no answer.
+  bool ended = 3;
+}
+
+// The window's answer to one ask.
+message AnswerRequest {
+  // Identifier of the ask answered.
+  string id = 1;
+  // Sections the window built for the ask, each marked window.
+  repeated Section sections = 2;
+  // Why the window could not build its sections, as a sentence, or empty when it built them. The server counts it as one broken
+  // section of the report.
+  string error = 3;
+  // Count of the window's sections it omitted because they took too long, which the server adds to ReportResponse.late.
+  int32 late = 4;
+  // Count of the window's sections it omitted because they failed, which the server adds to ReportResponse.broken.
+  int32 broken = 5;
+}
+
+// Whether the server still wanted the answer.
+message AnswerResponse {
+  // True when the call that asked already ended or stopped waiting, so the answer was dropped.
+  bool gone = 1;
 }

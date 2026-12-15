@@ -21,6 +21,9 @@ import (
 // foldedNames reports whether the host filesystem matches filenames case-insensitively.
 var foldedNames = runtime.GOOS == "windows" || runtime.GOOS == "darwin"
 
+// folderLinksBlock is true on platforms where renaming a file over a directory symlink or junction fails.
+var folderLinksBlock = runtime.GOOS == "windows"
+
 // purpose determines which file kinds are included in a backup plan.
 type purpose int
 
@@ -173,6 +176,8 @@ func (p *part) add(rel string, kept Kept) {
 
 // passing reports whether name is an ephemeral lock, PID, socket, partial, temp, restore,
 // pre-update emergency backup, or compiled Python file that should never be backed up or overwritten.
+// Small .lock files (up to 64 bytes) are treated as ephemeral locks. Larger .lock files are only treated
+// as locks if lockRecord confirms a lock stamp, preserving dependency lockfiles such as uv.lock or Cargo.lock.
 func passing(name string, size int64) bool {
 	switch {
 	case strings.HasSuffix(name, ".lock") && size <= 64:
@@ -185,6 +190,12 @@ func passing(name string, size int64) bool {
 		return true
 	}
 	return false
+}
+
+// lockRecord reports whether path is an active or empty stamped lock file (fsx.Stamped)
+// that local processes may currently hold and backups should never copy or overwrite.
+func lockRecord(path string) bool {
+	return strings.HasSuffix(filepath.Base(path), ".lock") && fsx.Stamped(path)
 }
 
 // fetched lists reproducible dependency and cache directory names excluded from backups.
@@ -266,8 +277,9 @@ func (b *Backup) parts(profiles []string, shared bool) ([]*part, error) {
 func (b *Backup) buildParts(profiles []string, shared bool) []*part {
 	root := fsx.Resolved(b.root())
 	common := &part{name: sharedPart, dir: b.root()}
-	// Exclude profile directories and backup/snapshot storage from the shared root.
-	for _, never := range []string{profilesPart, "backups", "state-snapshots"} {
+	// Exclude profile directories, backup and snapshot storage, and the files a restore staged instead of putting in place from the
+	// shared root, so none is backed up again and no restored member is written among them.
+	for _, never := range []string{profilesPart, "backups", "state-snapshots", parkedPart} {
 		common.add(never, Kept{Kind: Never})
 	}
 	if folder := fsx.Resolved(b.Folder()); fsx.Below(folder, root) {
@@ -407,22 +419,31 @@ func (b *Backup) plan(parts []*part, why purpose) plan {
 	}
 	left := map[string]bool{}
 	for _, x := range parts {
-		info, err := os.Lstat(x.dir)
+		dir := x.dir
+		info, err := os.Lstat(dir)
+		// A part is the folder its path leads to. A link or a junction at that path itself is followed, as everything that reads or
+		// writes below it does, and only a link or a junction inside the folder is carried as a link and never entered.
+		if err == nil && info.Mode()&(fs.ModeSymlink|fs.ModeIrregular) != 0 {
+			if followed := fsx.Resolved(dir); fsx.IsDir(followed) {
+				dir = followed
+				info, err = os.Lstat(dir)
+			}
+		}
 		if err != nil {
 			continue
 		}
 		if !info.IsDir() {
-			if m, ok := p.take(x, nil, x.dir, info, why, skip, limit, left); ok {
+			if m, ok := p.take(x, nil, dir, info, why, skip, limit, left); ok {
 				m.name = x.name
 				p.members = append(p.members, m)
 			}
 			continue
 		}
-		filepath.WalkDir(x.dir, func(at string, entry fs.DirEntry, err error) error {
-			if err != nil || at == x.dir {
+		filepath.WalkDir(dir, func(at string, entry fs.DirEntry, err error) error {
+			if err != nil || at == dir {
 				return nil
 			}
-			rel, err := filepath.Rel(x.dir, at)
+			rel, err := filepath.Rel(dir, at)
 			if err != nil {
 				return nil
 			}
@@ -453,7 +474,12 @@ func (p *plan) take(x *part, names []string, at string, info fs.FileInfo, why pu
 	left map[string]bool) (member, bool) {
 	name := filepath.Base(at)
 	link := info.Mode()&fs.ModeSymlink != 0
-	if !link && !info.Mode().IsRegular() || passing(name, info.Size()) {
+	// Windows junctions are stored as directory symlinks in the backup archive.
+	junction := ""
+	if !link && info.Mode()&fs.ModeIrregular != 0 {
+		junction, link = fsx.LinkText(x.dir, at, info.Mode())
+	}
+	if !link && !info.Mode().IsRegular() || passing(name, info.Size()) || !link && lockRecord(at) {
 		return member{}, false
 	}
 	decided, ok := x.decide(names)
@@ -490,12 +516,17 @@ func (p *plan) take(x *part, names []string, at string, info fs.FileInfo, why pu
 	}
 	m := member{path: at, kind: kind, database: database, title: decided.title, mixed: decided.mixed, size: info.Size(),
 		mode: info.Mode().Perm()}
-	if link {
+	switch {
+	case junction != "":
+		// The link the junction stands for: the text it keeps, or the way to its folder from where it is.
+		m.link, m.size = junction, 0
+	case link:
 		target, err := os.Readlink(at)
 		if err != nil {
 			return member{}, false
 		}
-		m.link, m.size = target, 0
+		// Store symlink targets with forward slashes for cross-platform restores.
+		m.link, m.size = filepath.ToSlash(target), 0
 	}
 	return m, true
 }

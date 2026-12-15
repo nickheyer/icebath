@@ -113,7 +113,11 @@ func found(scope *skills.Scope, name string) (string, error) {
 			return entry.Dir(), nil
 		}
 	}
-	if archived, err := scope.Archived(); err == nil && slices.Contains(archived, name) {
+	// An archived folder may carry a timestamp suffix after the name when an earlier copy took the plain one.
+	if archived, err := scope.Archived(); err == nil && slices.ContainsFunc(archived, func(folder string) bool {
+		stamp, stamped := strings.CutPrefix(folder, name+"-")
+		return folder == name || stamped && len(stamp) == 14 && strings.Trim(stamp, "0123456789") == ""
+	}) {
 		return "", nil
 	}
 	return "", fmt.Errorf("No skill named %s exists.", name)
@@ -146,11 +150,19 @@ func (c *Curator) Lock(ctx context.Context, cfg *config.Config, name string, loc
 	if _, err := found(scope, name); err != nil {
 		return "", err
 	}
-	message := name + " is unlocked. The agent can modify it again."
-	if locked {
-		message = name + " is locked. The agent can no longer modify it."
+	if err := scope.SetLocked(skills.As(ctx, skills.ActorUser), name, locked); err != nil || !locked {
+		return changed(name+" is unlocked. The agent can modify it again.", err)
 	}
-	return changed(message, scope.SetLocked(skills.As(ctx, skills.ActorUser), name, locked))
+	// Reports the exact locked folders so re-locking after a move confirms which paths are protected.
+	folders, err := scope.Held(name)
+	if err != nil {
+		return changed("", err)
+	}
+	if len(folders) == 0 {
+		return name + " is locked, but its folder is missing, so nothing will load under that name. Lock it again once the folder returns. The agent " +
+			"can no longer modify it.", nil
+	}
+	return name + " is locked in " + strings.Join(folders, ", ") + ". The agent can no longer modify it.", nil
 }
 
 // Adopt marks a skill as agent-owned so the curator manages it.

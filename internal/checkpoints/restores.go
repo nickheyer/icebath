@@ -25,9 +25,13 @@ type Restore struct {
 	// Restored directory path and target checkpoint short hash.
 	Folder string `json:"folder"`
 	To     string `json:"to"`
-	// Single restored file or relative paths restored in safe mode; empty when the entire directory was restored.
+	// Single restored file or relative paths restored in safe mode (empty when the entire directory was restored).
 	File  string   `json:"file,omitempty"`
 	Files []string `json:"files,omitempty"`
+	// Relative paths deleted during restore because they were not in the checkpoint (scoped to File or Files when set).
+	Deleted []string `json:"deleted,omitempty"`
+	// Relative paths skipped during restore because a symlink, junction, or mount point sits at or above them.
+	Linked []string `json:"linked,omitempty"`
 	// Timestamp of the restore.
 	At time.Time `json:"at"`
 }

@@ -59,7 +59,8 @@ type store struct {
 	retrying recoveryRetry
 	// True when a session-owned write failed due to ownership transfer; writeWithin notifies the registry after transaction rollback.
 	lost atomic.Bool
-	// True while follow is draining usage deltas and switching database paths so nested writes do not re-enter follow.
+	// True while follow is draining usage deltas and switching database paths so concurrent callers yield to the first.
+	// Usage flush writes mark their context with usageApplyKey to bypass the switch.
 	following atomic.Bool
 	// Queued usage deltas and background writer state.
 	usage usageQueue

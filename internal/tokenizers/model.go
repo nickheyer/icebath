@@ -3,9 +3,13 @@ package tokenizers
 import (
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"unicode/utf8"
+
+	"github.com/rs/zerolog/log"
 
 	"github.com/nickheyer/icebath/v2/internal/contexts"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
@@ -19,6 +23,8 @@ type Model struct {
 	tok      tokenize.Tokenizer
 	chat     Chat
 	template *chat.Template
+	// Set after a chat template render exceeds a budget limit so subsequent requests skip the template.
+	spent atomic.Bool
 	// Special tokens exposed to chat templates by name (for example, bos_token).
 	tokens map[string]string
 	// OpenAI cookbook token overhead constants for tool definitions (funcInit, propInit, propKey, enumInit, enumItem, funcEnd).
@@ -130,10 +136,16 @@ func summed(numbers []int) int {
 // framed returns the token count for r using the model's configured chat format, excluding image costs.
 func (m *Model) framed(r Request) int {
 	switch {
-	case m.chat == Template && m.template != nil:
-		if text, err := m.template.Conversation(chat.Conversation{Messages: templateMessages(r), Tools: r.Tools, AddGenerationPrompt: true,
-			Tokens: m.tokens}); err == nil {
+	case m.chat == Template && m.template != nil && !m.spent.Load():
+		text, err := m.template.Conversation(chat.Conversation{Messages: templateMessages(r), Tools: r.Tools, AddGenerationPrompt: true,
+			Tokens: m.tokens})
+		if err == nil {
 			return m.count(text, true)
+		}
+		// Once a template hits a budget limit, disable it so subsequent counts do not repeatedly exhaust the timeout.
+		if errors.Is(err, chat.ErrLimit) && m.spent.CompareAndSwap(false, true) {
+			log.Warn().Err(err).Str("tokenizer", m.name).Msg("Tokenizer chat template exceeded a rendering limit, " +
+				"falling back to plain token counting")
 		}
 	case m.chat == OpenAI:
 		return m.openAI(r)

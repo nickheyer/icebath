@@ -45,11 +45,12 @@ var assistCapacity = map[string]bool{
 	"UNAVAILABLE":                      true,
 }
 
-// assistSaturationPhrases lists lowercase substrings indicating transient server saturation or queue shedding.
+// assistSaturationPhrases lists lowercase substrings that say the service itself is short of room: saturation, queue shedding, no
+// capacity. Wording about how soon to retry is left out, since a rate limit and a bad request are worded that way too.
 var assistSaturationPhrases = []string{
 	"is saturated", "model saturated", "server saturated", "saturated, retry",
 	"request shed", "load shed", "timed out in queue", "queue timeout", "queue is full", "queue full",
-	"overloaded", "high demand", "temporarily unavailable", "retry shortly", "try again shortly",
+	"overloaded", "high demand", "temporarily unavailable",
 	"insufficient capacity", "no capacity", "at capacity", "over capacity", "model capacity",
 }
 
@@ -60,7 +61,7 @@ func assistSaturated(lower string) bool {
 			return true
 		}
 	}
-	return strings.Contains(lower, "capacity") && !strings.Contains(lower, "exhausted your capacity")
+	return false
 }
 
 // assistMessageWait matches retry durations embedded in Code Assist error messages.
@@ -241,6 +242,11 @@ func assistRefusal(failure *provider.APIError, status int, data []byte) *provide
 	if retryWait > quotaWindowWait && (assistQuota[info.reason] || retryWait > assistRateWait) {
 		quotaWindowWait = retryWait
 	}
+	// Treat overload text as capacity saturation only when no account-specific limit is reported (5xx, status 0, or bare 429).
+	// A 429 RATE_LIMIT_EXCEEDED rotates accounts with its requested backoff, and 400 errors keep their original reason.
+	limitNamed := info.reason == "RATE_LIMIT_EXCEEDED" || assistQuota[info.reason] || len(info.quotas) > 0 || quotaWait > 0 ||
+		strings.Contains(lower, "quota") || strings.Contains(lower, "exhausted your capacity") || strings.Contains(lower, "rate limit")
+	saturated := assistSaturated(lower) && !limitNamed && (status >= 500 || status == 0 || status == http.StatusTooManyRequests)
 	switch {
 	case info.reason == "TOS_VIOLATION":
 		failure.Reason, failure.Hints = provider.ReasonAuthPermanent, provider.Hints{Rotate: true, Fallback: true}
@@ -258,7 +264,7 @@ func assistRefusal(failure *provider.APIError, status int, data []byte) *provide
 			text += " Open " + link + ", complete verification, then retry."
 		}
 	case status == http.StatusServiceUnavailable || status == 529 || strings.EqualFold(state, "UNAVAILABLE") ||
-		assistCapacity[info.reason] || assistSaturated(lower):
+		assistCapacity[info.reason] || saturated:
 		failure.Reason, failure.Hints = provider.ReasonOverloaded, provider.Hints{Retry: true}
 		failure.Kind, failure.Rotate = failure.Reason.Kind(), &no
 		if retryWait > 0 && retryWait <= time.Minute {

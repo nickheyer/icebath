@@ -332,6 +332,7 @@ func (r *registrant) run(ctx context.Context, tc *tools.Call, dev *device) strin
 			return refused
 		}
 	}
+	tc.Starting(ctx)
 	h, err := r.backend(ctx, cfg, tc.SessionID, dev)
 	if err != nil {
 		if dev == nil && drivers.Selected(cfg) == cuconfig.Cua {

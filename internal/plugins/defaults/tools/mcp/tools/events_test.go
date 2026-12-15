@@ -1,13 +1,16 @@
 package tools
 
 import (
+	"context"
 	"encoding/json"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/mcp"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/mcp/events"
 	"github.com/nickheyer/icebath/v2/internal/runner"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 )
 
 // TestEventTypesKeepNamesExact verifies that list_event_types strips Unicode TAG characters while preserving exact event names, schema keys, and numeric formats.
@@ -109,5 +112,65 @@ func TestSubscribeKeepsServerTextSafe(t *testing.T) {
 	}
 	if names := r.names(); len(names) != 1 || names[0] != route {
 		t.Errorf("stored routes = %v", names)
+	}
+}
+
+// heard counts the starts a Starter registrant hears of, by tool call ID.
+type heard map[string]int
+
+func (h heard) Tools() []tools.Def { return nil }
+
+func (h heard) Starting(_ context.Context, call *tools.Call) { h[call.ToolCallID]++ }
+
+// TestSubscribeStartsOnlyOnceConsented runs the subscribe utility of a connected server through a registry, once with the user
+// declining the subscription and once with the user approving it, then the unsubscribe utility, which asks nothing. It checks that a
+// Starter hears of the declined call never and of the other two exactly once, and that only the approved call subscribes.
+func TestSubscribeStartsOnlyOnceConsented(t *testing.T) {
+	m, cfg, _ := managed(t, "")
+	r := routing(t, m, cfg)
+	p := m.pool(cfg)
+	s := &spec{Name: "srv", Timeout: time.Minute}
+	s.Elicitation.Timeout = time.Minute
+	transport := &answering{out: make(chan *mcp.Message, 4), results: map[string]any{
+		mcp.MethodEventsSubscribe:   map[string]any{"id": "sub-1", "cursor": "c-1"},
+		mcp.MethodEventsUnsubscribe: map[string]any{},
+	}}
+	t.Cleanup(func() { close(transport.out) })
+	srv := newServer(p, s)
+	srv.session = mcp.NewSession(transport, mcp.SessionOptions{Name: "srv"})
+	p.mu.Lock()
+	p.servers["srv"] = srv
+	p.mu.Unlock()
+	defs := map[string]tools.Def{}
+	for _, u := range utilities {
+		defs[u.key] = p.utilityDef(srv, s, u)
+	}
+	starts := heard{}
+	registry := &tools.Registry{}
+	registry.Register(starts)
+	run := func(key, id, answer string, args map[string]any) {
+		clarify := func(context.Context, []tools.Question) (tools.Reply, error) {
+			return tools.Reply{Answers: map[string][]string{"subscribe": {answer}}, Outcome: tools.Submitted}, nil
+		}
+		def := defs[key]
+		registry.Whole(t.Context(), def, &tools.Call{Name: def.Name, ToolCallID: id, SessionID: "sess-1", Args: args,
+			Env: &tools.Env{Config: cfg, Clarify: clarify}})
+	}
+	route := events.RouteName("srv", "issue.opened", map[string]any{"repo": "icebath"})
+	args := map[string]any{"name": "issue.opened", "arguments": map[string]any{"repo": "icebath"}, "instructions": "Summarize it."}
+	run(subscribe, "call-declined", "Decline", args)
+	if starts["call-declined"] != 0 || m.Subscriptions(cfg).Subscriptions[route] != nil || len(r.names()) != 0 {
+		t.Fatalf("declined subscribe: heard %d starts, subscription %+v, routes %v; want none", starts["call-declined"],
+			m.Subscriptions(cfg).Subscriptions[route], r.names())
+	}
+	run(subscribe, "call-approved", "Subscribe", args)
+	if starts["call-approved"] != 1 || m.Subscriptions(cfg).Subscriptions[route] == nil {
+		t.Fatalf("approved subscribe: heard %d starts, subscription %+v; want one start and the subscription kept",
+			starts["call-approved"], m.Subscriptions(cfg).Subscriptions[route])
+	}
+	run(unsubscribe, "call-unsubscribed", "", map[string]any{"name": "issue.opened", "arguments": map[string]any{"repo": "icebath"}})
+	if starts["call-unsubscribed"] != 1 || m.Subscriptions(cfg).Subscriptions[route] != nil {
+		t.Fatalf("unsubscribe: heard %d starts, subscription %+v; want one start and the subscription gone", starts["call-unsubscribed"],
+			m.Subscriptions(cfg).Subscriptions[route])
 	}
 }

@@ -18,6 +18,7 @@ import (
 	kanbanconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/triage"
 	"github.com/nickheyer/icebath/v2/internal/profile"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -510,6 +511,16 @@ func (d *Dispatcher) consider(ctx context.Context, store *board.Store, task boar
 		}
 		return false, false
 	}
+	// A task a chat sender wrote waits while that sender may not write in the chat they wrote it from.
+	if why := d.refused(ctx, task); why != "" {
+		result.Guarded = append(result.Guarded, Guarded{Task: task.ID, Reason: why})
+		if !dry {
+			if err := store.Note(ctx, task.ID, 0, board.EventGuarded, map[string]any{"reason": why}, true); err != nil {
+				log.Debug().Str("board", store.Slug()).Str("task", task.ID).Err(err).Msg("Failed to record held task event")
+			}
+		}
+		return false, false
+	}
 	workspace := task.Workspace.Path
 	if !dry {
 		prepared, ok := d.start(ctx, store, task, plan.limit)
@@ -548,6 +559,25 @@ func (d *Dispatcher) waiting(lane []board.Task, fallback string) bool {
 		}
 	}
 	return false
+}
+
+// refused checks whether task's chat sender lost permission to start work from task.Session, returning "" if permitted or local.
+// Checks both the creating profile and the assigned profile since either may own the originating session.
+func (d *Dispatcher) refused(ctx context.Context, task board.Task) string {
+	if task.By == (tools.Author{}) || task.Session == "" || d.host == nil {
+		return ""
+	}
+	asked := map[string]bool{}
+	for _, profile := range []string{task.CreatedBy, task.Assignee} {
+		if profile == "" || asked[profile] || !d.config.Exists(profile) {
+			continue
+		}
+		asked[profile] = true
+		if why := d.host.Refuses(ctx, d.config.In(profile), task.Session, task.By); why != "" {
+			return why
+		}
+	}
+	return ""
 }
 
 // start acquires the attempt lock, claims the task, prepares its workspace and skills, and launches the background worker. A start that

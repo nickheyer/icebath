@@ -280,7 +280,11 @@ func Give(path string) error {
 	return give(path, info.IsDir(), true, "", user)
 }
 
-// MakeUserDir creates path and missing parent directories, granting the current user full control when running elevated.
+// MakeUserDir creates path and missing parent directories, granting the current user full control
+// when running elevated. Newly created directories with restricted modes (no group or other bits)
+// get an inheritable ACL limited to this account, Administrators, and SYSTEM so they do not inherit
+// overly broad permissions from parents like ProgramData or secondary drives. Existing directories
+// keep their current ACLs.
 func MakeUserDir(path string, mode os.FileMode) error {
 	var made []string
 	for probe := filepath.Clean(path); !Lexists(probe) && filepath.Dir(probe) != probe; probe = filepath.Dir(probe) {
@@ -288,6 +292,13 @@ func MakeUserDir(path string, mode os.FileMode) error {
 	}
 	if err := os.MkdirAll(path, mode); err != nil {
 		return err
+	}
+	if mode.Perm()&0o077 == 0 {
+		for i := len(made) - 1; i >= 0; i-- {
+			if err := TightenFile(made[i]); err != nil {
+				return err
+			}
+		}
 	}
 	if len(made) == 0 || !Elevated() {
 		return nil
@@ -380,26 +391,81 @@ func TightenFile(path string) error {
 	return err
 }
 
-// tightenLockACL ensures f restricts write access to the current user, Administrators, and SYSTEM before lock metadata is written.
-func tightenLockACL(f *os.File, path string) error {
-	self, err := tokenUser()
+var reopenFile = windows.NewLazySystemDLL("kernel32.dll").NewProc("ReOpenFile")
+
+// reopenEntry reopens an already-open file handle with the requested access rights directly from the kernel handle,
+// avoiding any path lookup or reparse-point traversal.
+func reopenEntry(f *os.File, access uint32) (windows.Handle, error) {
+	if err := reopenFile.Find(); err != nil {
+		return 0, err
+	}
+	r1, _, err := reopenFile.Call(
+		f.Fd(),
+		uintptr(access),
+		uintptr(windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE),
+		0,
+	)
+	runtime.KeepAlive(f)
+	h := windows.Handle(r1)
+	if h == windows.InvalidHandle || h == 0 {
+		if err != nil && err != windows.ERROR_SUCCESS {
+			return 0, err
+		}
+		return 0, windows.ERROR_INVALID_HANDLE
+	}
+	return h, nil
+}
+
+// Restrict applies a Windows DACL matching perm directly to the open file handle f before data is written.
+// Because newly created files inherit their parent folder's DACL and os.Chmod does not modify ACLs on Windows,
+// files under shared drives or ProgramData could otherwise remain accessible to other local users.
+//
+// Permissions with no group or other bits (perm&0o077 == 0) restrict access to the current user, Administrators,
+// and SYSTEM. Permissions disallowing group/other writes (perm&0o022 == 0) strip other writers if present and
+// keep read access for Users only when perm allows reading and the inherited DACL already granted broad read access.
+// All security queries and updates operate on the handle itself so reparse points cannot be traversed.
+// Volumes without DACL support return nil.
+func Restrict(f *os.File, perm os.FileMode) error {
+	if f == nil || (perm&0o077 != 0 && perm&0o022 != 0) {
+		return nil
+	}
+	h, err := reopenEntry(f, windows.READ_CONTROL|windows.WRITE_DAC|windows.FILE_READ_ATTRIBUTES)
 	if err != nil {
+		if noSecuritySupport(err) {
+			return nil
+		}
 		return err
 	}
-	sd, err := windows.GetSecurityInfo(windows.Handle(f.Fd()), windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
-	switch {
-	case noSecuritySupport(err):
-		return nil
-	case err != nil:
+	defer windows.CloseHandle(h)
+	var info windows.ByHandleFileInformation
+	if err := windows.GetFileInformationByHandle(h, &info); err != nil {
 		return err
 	}
-	dacl, _, err := sd.DACL()
-	switch {
-	case errors.Is(err, windows.ERROR_OBJECT_NOT_FOUND):
-		return nil
-	case err != nil:
-		return err
-	case dacl != nil:
+	if info.FileAttributes&(windows.FILE_ATTRIBUTE_REPARSE_POINT|windows.FILE_ATTRIBUTE_DEVICE) != 0 {
+		return &UnsafeLockError{Path: f.Name()}
+	}
+	dir := info.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY != 0
+	readable := false
+	if perm&0o077 != 0 {
+		sd, err := windows.GetSecurityInfo(h, windows.SE_FILE_OBJECT,
+			windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
+		if noSecuritySupport(err) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		dacl, _, err := sd.DACL()
+		if noSecuritySupport(err) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		self, err := tokenUser()
+		if err != nil {
+			return err
+		}
 		who, err := daclOtherWriter(dacl, self)
 		if err != nil {
 			return err
@@ -407,14 +473,18 @@ func tightenLockACL(f *os.File, path string) error {
 		if who == "" {
 			return nil
 		}
+		readable = perm&0o044 != 0 && daclBroadlyRead(dacl)
 	}
-	if err := TightenFile(path); err != nil {
-		if errors.Is(err, windows.ERROR_ACCESS_DENIED) {
-			return &UnsafeLockError{Path: path}
-		}
+	acl, pinner, err := protectedACL(dir, readable)
+	if err != nil {
 		return err
 	}
-	return nil
+	defer pinner.Unpin()
+	err = writeDACL(h, "", acl, windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION)
+	if noSecuritySupport(err) {
+		return nil
+	}
+	return err
 }
 
 // noSecuritySupport reports whether err indicates a filesystem that does not store per-object Windows DACLs (for example FAT32 or exFAT).

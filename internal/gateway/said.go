@@ -19,26 +19,47 @@ func (l *Link) said(text string) string {
 	if text == "" || l.Config == nil {
 		return text
 	}
-	base := gatewayconfig.Platform(l.Platform.Name)
-	var swaps []swap
-	for _, section := range l.Config.Sections() {
-		if section.Key != base && !strings.HasPrefix(section.Key, base+".") {
-			continue
-		}
-		for _, setting := range section.Settings {
-			swaps = append(swaps, swapsOf(setting, l.Config.Get(setting.Key), l.Config.Written(setting.Key))...)
-		}
-	}
-	// Replace longest values first so compound values are substituted completely.
-	slices.SortStableFunc(swaps, func(a, b swap) int { return cmp.Compare(len(b.used), len(a.used)) })
-	for _, s := range swaps {
+	for _, s := range l.swaps() {
 		text = swapWhole(text, s.used, s.shown)
 	}
 	return text
 }
 
+// swaps returns display replacements for the link's platform settings, sorted longest-first so
+// compound values substitute completely. Because every log string on this link passes through them,
+// they are computed once per config revision via a single bulk read.
+func (l *Link) swaps() []swap {
+	profile, changes := l.Config.Profile(), l.Config.Changes()
+	if kept := l.swapped.Load(); kept != nil && kept.config == l.Config && kept.profile == profile && kept.changes == changes {
+		return kept.swaps
+	}
+	reading := l.Config.Reading()
+	base := gatewayconfig.Platform(l.Platform.Name)
+	var swaps []swap
+	for _, section := range reading.Sections() {
+		if section.Key != base && !strings.HasPrefix(section.Key, base+".") {
+			continue
+		}
+		for _, setting := range section.Settings {
+			swaps = append(swaps, swapsOf(setting, reading.Get(setting.Key), reading.Written(setting.Key))...)
+		}
+	}
+	slices.SortStableFunc(swaps, func(a, b swap) int { return cmp.Compare(len(b.used), len(a.used)) })
+	// The count read before the settings were read is the one kept: a change that lands meanwhile makes the next call read again.
+	l.swapped.Store(&swapsKept{config: l.Config, profile: profile, changes: changes, swaps: swaps})
+	return swaps
+}
+
 // swap maps a resolved setting value to its safe display representation.
 type swap struct{ used, shown string }
+
+// swapsKept caches the computed display replacements for a single profile and Config change counter.
+type swapsKept struct {
+	config  *config.Config
+	profile string
+	changes int64
+	swaps   []swap
+}
 
 // swapsOf produces display replacements for secret or variable-referenced setting values, matching list elements pairwise.
 func swapsOf(setting config.Setting, used, written any) []swap {

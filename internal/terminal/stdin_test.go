@@ -3,15 +3,164 @@
 package terminal
 
 import (
+	"errors"
+	"io"
 	"os"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
 // Maximum time a test waits for terminal output or write completion.
 const stdinPatience = time.Minute
+
+func TestPTYReaderFinishesWhenADescendantKeepsTheSlaveOpen(t *testing.T) {
+	t.Parallel()
+	master, slave, err := term.OpenPty()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer slave.Close()
+	defer master.Close()
+	r := newJobs(&Terminal{})
+	j := newJob("proc_inherited", "command", "")
+	code := 7
+	j.Persist = true
+	if j.pty, err = ptyOn(master); err != nil {
+		t.Fatal(err)
+	}
+	j.pty.code = &code
+	r.track(j, func() { r.readPty(j) })
+	// Let the reader start while the direct child is still alive.
+	time.Sleep(100 * time.Millisecond)
+	j.pty.exited()
+	select {
+	case <-j.readerDone:
+		if !j.Exited() || j.code == nil || *j.code != code {
+			t.Fatalf("missing PTY exit status %d", code)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("reader stayed blocked on an inherited slave after exit")
+	}
+}
+
+// TestPTYReaderWaitsWithoutATimerWhileTheProcessLives verifies ReadLive blocks without polling while the process is
+// alive, wakes on slave output or exited(), returns immediately after exit, and lets ReadWithin drain trailing output.
+func TestPTYReaderWaitsWithoutATimerWhileTheProcessLives(t *testing.T) {
+	t.Parallel()
+	master, slave, err := term.OpenPty()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer slave.Close()
+	p, err := ptyOn(master)
+	if err != nil {
+		master.Close()
+		t.Fatal(err)
+	}
+	defer p.hangup()
+
+	type readResult struct {
+		data  string
+		ready bool
+		err   error
+	}
+
+	gotData := make(chan readResult, 1)
+	go func() {
+		buf := make([]byte, 64)
+		n, ready, err := p.ReadLive(buf)
+		gotData <- readResult{data: string(buf[:n]), ready: ready, err: err}
+	}()
+	select {
+	case r := <-gotData:
+		t.Fatalf("ReadLive returned before slave wrote output: %+v", r)
+	case <-time.After(30 * time.Millisecond):
+	}
+	if _, err := slave.Write([]byte("x")); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case r := <-gotData:
+		if r.err != nil || !r.ready || r.data != "x" {
+			t.Fatalf("ReadLive after slave write = %+v, want {data:\"x\" ready:true err:nil}", r)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("ReadLive did not return after slave wrote output")
+	}
+
+	gotExit := make(chan readResult, 1)
+	go func() {
+		buf := make([]byte, 64)
+		n, ready, err := p.ReadLive(buf)
+		gotExit <- readResult{data: string(buf[:n]), ready: ready, err: err}
+	}()
+	select {
+	case r := <-gotExit:
+		t.Fatalf("ReadLive returned before exited(): %+v", r)
+	case <-time.After(30 * time.Millisecond):
+	}
+	p.exited()
+	select {
+	case r := <-gotExit:
+		if r.err != nil || r.ready || r.data != "" {
+			t.Fatalf("ReadLive after exited() = %+v, want {data:\"\" ready:false err:nil}", r)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("ReadLive did not return after exited()")
+	}
+
+	buf := make([]byte, 64)
+	if n, ready, err := p.ReadLive(buf); n != 0 || ready || err != nil {
+		t.Fatalf("ReadLive after exit = (%d, %v, %v), want (0, false, nil)", n, ready, err)
+	}
+	if _, err := slave.Write([]byte("z")); err != nil {
+		t.Fatal(err)
+	}
+	n, ready, err := p.ReadWithin(buf, 50*time.Millisecond)
+	if err != nil || !ready || string(buf[:n]) != "z" {
+		t.Fatalf("ReadWithin after exit = (%q, %v, %v), want (\"z\", true, nil)", string(buf[:n]), ready, err)
+	}
+}
+
+// TestPTYCloseEndsALiveRead verifies hangup wakes a goroutine blocked in ReadLive with io.EOF.
+func TestPTYCloseEndsALiveRead(t *testing.T) {
+	t.Parallel()
+	master, slave, err := term.OpenPty()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer slave.Close()
+	p, err := ptyOn(master)
+	if err != nil {
+		master.Close()
+		t.Fatal(err)
+	}
+
+	got := make(chan error, 1)
+	go func() {
+		buf := make([]byte, 64)
+		_, _, err := p.ReadLive(buf)
+		got <- err
+	}()
+	select {
+	case err := <-got:
+		t.Fatalf("ReadLive returned before hangup: %v", err)
+	case <-time.After(30 * time.Millisecond):
+	}
+	p.hangup()
+	select {
+	case err := <-got:
+		if !errors.Is(err, io.EOF) {
+			t.Fatalf("ReadLive after hangup err = %v, want io.EOF", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("ReadLive did not return after hangup")
+	}
+}
 
 // catJob tracks a running cat process on a PTY and its captured output.
 type catJob struct {

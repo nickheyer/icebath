@@ -59,18 +59,19 @@ func planRules(target, where string) string {
 		"  path instead.\n"
 }
 
-// planTarget returns the plan file path and a description of the execution environment.
+// planTarget returns the plan file path and a description of the execution environment. In a sandbox the plan goes in the profile's own
+// sandbox folder (Backend.ProfileHome), so profiles and computers sharing a machine never write one plan file.
 func (a *Agent) planTarget(settings *config.Config) (string, string) {
 	local := filepath.Join(settings.ProfileDir(settings.Profile()), "plans", planFile)
 	if a.terminal == nil {
 		return local, "this computer"
 	}
 	backend, err := a.terminal.Configured(settings)
-	switch {
-	case err != nil:
+	if err != nil {
 		return local, "this computer"
-	case (backend.Container || backend.Remote) && backend.Home != "":
-		return path.Join(backend.Home, "plans", planFile), backend.Where
+	}
+	if home := backend.ProfileHome(settings); (backend.Container || backend.Remote) && home != "" {
+		return path.Join(home, "plans", planFile), backend.Where
 	}
 	return local, backend.Where
 }

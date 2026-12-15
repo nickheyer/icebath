@@ -9,6 +9,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	daytonaterminal "github.com/nickheyer/icebath/v2/internal/plugins/defaults/terminals/daytona/terminal"
 	"github.com/nickheyer/icebath/v2/internal/profile"
+	"github.com/nickheyer/icebath/v2/internal/terminal"
 	"github.com/nickheyer/icebath/v2/internal/uninstall"
 )
 
@@ -30,12 +31,14 @@ func (left) Leftovers(ctx context.Context, cfg *config.Config) []uninstall.Lefto
 	type found struct {
 		cfg       *config.Config
 		sandboxes []daytonaterminal.Sandbox
-		profiles  []string
 	}
 	var accounts []string
 	by := map[string]*found{}
+	// Map local profile tags to names so orphaned sandboxes from deleted profiles can be detected.
+	owners := map[string]string{}
 	var out []uninstall.Leftover
 	for _, name := range names {
+		owners[terminal.ProfileTag(cfg.In(name))] = name
 		listing, cancel := context.WithTimeout(ctx, listWait)
 		sandboxes, account, has, err := daytonaterminal.SandboxesOf(listing, cfg.In(name))
 		cancel()
@@ -52,15 +55,11 @@ func (left) Leftovers(ctx context.Context, cfg *config.Config) []uninstall.Lefto
 			accounts = append(accounts, account)
 			by[account] = &found{cfg: cfg.In(name), sandboxes: sandboxes}
 		}
-		by[account].profiles = append(by[account].profiles, name)
 	}
 	for _, account := range accounts {
 		f := by[account]
-		owner := ""
-		if len(f.profiles) == 1 {
-			owner = f.profiles[0]
-		}
 		for _, sandbox := range f.sandboxes {
+			owner := owners[sandbox.Profile]
 			if sandbox.Started {
 				out = append(out, uninstall.Leftover{Title: "Daytona sandbox", Where: sandbox.Name, Part: uninstall.Program | uninstall.Data,
 					Profile: owner, Runs: true,

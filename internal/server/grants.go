@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 
@@ -12,8 +13,8 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
-// TicketHeader carries a single-use ticket minted over the local control channel. Redeeming it authenticates the client's connection
-// for the connection's life.
+// TicketHeader carries a single-use ticket minted over the local control channel. Redeeming it
+// authenticates the client connection for its lifetime.
 const TicketHeader = "Icebath-Ticket"
 
 type (
@@ -21,10 +22,14 @@ type (
 	linkKey  struct{}
 )
 
-// link is one client connection. A ticket redeemed on it authenticates every later request on the same connection.
+// link tracks per-connection ticket state so redeeming a ticket authenticates later requests on
+// the same connection.
 type link struct {
 	mu    sync.Mutex
 	grant *Grant
+	// judged tracks whether loopback socket ownership was checked, and agent holds the matched agent PID or 0.
+	judged bool
+	agent  int
 }
 
 // linked attaches a fresh link to a connection's base context.
@@ -32,15 +37,31 @@ func linked(ctx context.Context) context.Context {
 	return context.WithValue(ctx, linkKey{}, &link{})
 }
 
-// Granted returns the grant of the ticket that authenticated the request's connection, or false for a connection authenticated by
-// the server password or an in-process client.
+// Granted returns the ticket grant that authenticated the connection, or false for password or
+// in-process connections.
 func Granted(ctx context.Context) (Grant, bool) {
 	grant, ok := ctx.Value(grantKey{}).(Grant)
 	return grant, ok
 }
 
-// granted redeems the request's ticket header, or recalls the grant its connection redeemed earlier, and attaches the grant to the
-// request context. It returns false when the request carries no usable ticket.
+// Scoped reports whether the connection uses a profile-scoped ticket and returns a predicate
+// testing whether a given profile is allowed. Host-wide and other-profile resources are hidden
+// from profile-scoped connections.
+func Scoped(ctx context.Context) (reaches func(profile string) bool, scoped bool) {
+	grant, ok := Granted(ctx)
+	if !ok || grant.Scope == ScopeHost {
+		return nil, false
+	}
+	return grant.Reaches, true
+}
+
+// streamsMost caps concurrent streams on a single HTTP/2 connection. Because a ticket authenticates
+// one connection, local windows multiplex all calls and watches over it and wait at the limit
+// rather than opening a second connection. The cap is well above typical multi-pane usage.
+const streamsMost = 4096
+
+// granted redeems the request's ticket header (or reuses the connection's redeemed grant) and
+// attaches it to the request context. It returns false if no usable ticket is present.
 func (s *Server) granted(r *http.Request) (*http.Request, bool, error) {
 	conn, _ := r.Context().Value(linkKey{}).(*link)
 	text := strings.TrimSpace(r.Header.Get(TicketHeader))
@@ -68,26 +89,51 @@ func (s *Server) granted(r *http.Request) (*http.Request, bool, error) {
 	return r.WithContext(context.WithValue(r.Context(), grantKey{}, grant)), true, nil
 }
 
-// Reaches reports whether the request may act for profile: always for the server password and in-process clients, and for a connection
-// a ticket authenticated only when its grant reaches profile. Handlers check it for profile names carried in fields other than
-// profile, such as the name a rename or delete targets.
+// Reaches reports whether ctx is allowed to act on profile. Password and in-process clients always
+// return true, while ticketed connections are checked against their grant scope. Handlers use this
+// for profile names carried outside the standard profile field (such as rename or delete targets).
 func Reaches(ctx context.Context, profile string) bool {
 	grant, ok := Granted(ctx)
 	return !ok || grant.Reaches(profile)
 }
 
-// errDraining refuses a ticket that asked never to attach while the server is stopping.
+// errDraining rejects tickets that opted out of connecting while the server is draining.
 var errDraining = errors.New("The server is stopping. Connect again once it restarts.")
 
-// Guarded is implemented by registrants whose procedures need a capability beyond a full client connection. A connection a ticket
-// authenticated may call a guarded procedure only when its grant carries the capability; every other procedure needs an interactive
-// grant. The server password and in-process clients may call everything.
+// Local reports whether ctx comes from a non-agent local process under this user account: either
+// in-process or authenticated via a local control-channel ticket minted for itself. Password
+// logins, web login-subject tickets, and agent-spawned processes return false.
+func Local(ctx context.Context) bool {
+	if Own(ctx) {
+		return true
+	}
+	grant, ticketed := Granted(ctx)
+	return ticketed && !grant.Agent && !strings.HasPrefix(grant.Subject, LoginSubjectPrefix)
+}
+
+// Here reports whether ctx is a local, host-scoped interactive caller (in-process or a local
+// interactive host-scope ticket). Host-level operations such as managing the background service
+// or installing packages require Here. Password logins, profile-scoped connections, web login
+// tickets, and agent-spawned processes return false.
+func Here(ctx context.Context) bool {
+	if Own(ctx) {
+		return true
+	}
+	grant, ticketed := Granted(ctx)
+	return ticketed && Local(ctx) && grant.Purpose == PurposeInteractive && grant.Scope == ScopeHost
+}
+
+// Guarded is implemented by registrants with procedures that require specific capabilities.
+// Ticketed connections must hold the listed capability for guarded procedures and an interactive
+// grant for all other procedures. Password and in-process clients bypass capability checks.
+// Agent grants never receive CanApprove, CanLower, or CanLock. For unproven local callers,
+// CanApprove is rejected and CanLower/CanLock wait for /confirm in a window.
 type Guarded interface {
-	// Guards maps procedures to the capability each needs, such as profiles:create.
+	// Guards maps Connect procedure paths to required capabilities (for example, "profiles:create").
 	Guards() map[string]string
 }
 
-// guards collects the procedure capabilities registrants declared.
+// guards collects procedure capability requirements from all registrants.
 func (s *Server) guards() map[string]string {
 	all := map[string]string{}
 	for _, registrant := range s.registrants {
@@ -100,9 +146,18 @@ func (s *Server) guards() map[string]string {
 	return all
 }
 
-// guarded enforces ticket grants on Connect procedures: the capability each procedure needs, and the profile a profile-scoped grant
-// reaches.
-func guarded(guards map[string]string) connect.ServerInterceptor {
+// procedureName formats a Connect procedure path as "Service.Method" for error messages.
+func procedureName(procedure string) string {
+	service, method, _ := strings.Cut(strings.TrimPrefix(procedure, "/"), "/")
+	if at := strings.LastIndexByte(service, '.'); at >= 0 {
+		service = service[at+1:]
+	}
+	return service + "." + method
+}
+
+// guarded returns an interceptor enforcing ticket capabilities, agent read-only limits, interactive
+// confirmation for unproven callers, and profile scope confinement.
+func (s *Server) guarded(guards map[string]string, reads map[string]bool) connect.ServerInterceptor {
 	return func(next connect.ServerFunc) connect.ServerFunc {
 		return func(ctx context.Context, spec connect.Spec, stream connect.ServerStream) error {
 			grant, ok := Granted(ctx)
@@ -111,17 +166,29 @@ func guarded(guards map[string]string) connect.ServerInterceptor {
 			}
 			needed, special := guards[spec.Procedure]
 			switch {
+			case grant.Agent && (special || !reads[spec.Procedure]):
+				return agentRefusal(procedureName(spec.Procedure))
+			case grant.Agent:
 			case special && !grant.Can(needed):
 				return connect.NewError(connect.CodePermissionDenied, "This connection's ticket does not allow "+spec.Procedure+".")
 			case !special && grant.Purpose != PurposeInteractive:
 				return connect.NewError(connect.CodePermissionDenied, "This connection's ticket allows only "+grant.Purpose+" requests.")
+			case special && needed == CanApprove && !s.proven(ctx, grant):
+				// Only a proven local terminal or icebath window can answer interactive session prompts.
+				return connect.NewError(connect.CodePermissionDenied, procedureName(spec.Procedure)+" responds to a session prompt, and "+
+					"icebath cannot verify that you started this client because it is not running in a local terminal or icebath window. "+
+					"Answer in an icebath window.")
+			case special && slices.Contains(confirmable, needed) && !s.proven(ctx, grant):
+				if err := s.confirm(ctx, grant, procedureName(spec.Procedure)); err != nil {
+					return err
+				}
 			}
 			profile := Window(ctx)
 			switch {
 			case profile != "" && !grant.Reaches(profile):
 				return connect.NewError(connect.CodePermissionDenied, "This connection's ticket is for profile "+grant.Profile+", not "+profile+".")
 			case profile == "" && grant.Scope != ScopeHost:
-				// A profile-scoped connection that names no profile acts for its grant's profile, never the server's active one.
+				// When a profile-scoped connection omits a profile header, fall back to its granted profile.
 				ctx = context.WithValue(ctx, windowKey{}, grant.Profile)
 			}
 			return next(ctx, spec, &scoped{ServerStream: stream, grant: grant})
@@ -129,7 +196,7 @@ func guarded(guards map[string]string) connect.ServerInterceptor {
 	}
 }
 
-// scoped refuses requests naming a profile a profile-scoped grant does not reach, and fills an empty profile with the grant's.
+// scoped rejects messages targeting a profile outside the grant's scope and fills empty profile fields.
 type scoped struct {
 	connect.ServerStream
 	grant Grant
@@ -147,7 +214,7 @@ func (s *scoped) Receive(msg any) error {
 	if err := s.confine(reflected); err != nil {
 		return err
 	}
-	// Some services carry the profile in a nested scope message, which must not escape the grant either.
+	// Confine nested scope messages used by some services as well.
 	if field := reflected.Descriptor().Fields().ByName("scope"); field != nil && field.Kind() == protoreflect.MessageKind && !field.IsList() &&
 		!field.IsMap() && reflected.Has(field) {
 		return s.confine(reflected.Mutable(field).Message())
@@ -155,7 +222,7 @@ func (s *scoped) Receive(msg any) error {
 	return nil
 }
 
-// confine fills an empty profile field of message with the grant's profile and refuses one the grant does not reach.
+// confine fills an empty profile field with the grant's profile and rejects out-of-scope profiles.
 func (s *scoped) confine(message protoreflect.Message) error {
 	fill(message, s.grant.Profile)
 	if profile := stringField(message, "profile"); profile != "" && !s.grant.Reaches(profile) {

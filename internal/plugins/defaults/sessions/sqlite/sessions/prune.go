@@ -75,6 +75,12 @@ func (s *store) selection(f *sessionsv1.Filter, keys []string) ([]string, []any)
 		where, args = append(where, lastActive("s")+" >= ?"), append(args, seconds(t.AsTime()))
 	}
 	where = append(where, "NOT "+continuedSQL("s"))
+	// Spend ledgers are the sole record of background work cost, so pruning skips them unless
+	// explicitly selected by ID or ledger end reason.
+	if len(f.GetIds()) == 0 && !sessions.IsLedger(f.GetEndReason()) {
+		where = append(where, "COALESCE(s.end_reason, '') NOT IN (?, ?)")
+		args = append(args, sessions.LedgerCurator, sessions.LedgerReview)
+	}
 	if !f.GetIncludeOwned() && len(keys) > 0 {
 		where = append(where, "s.owner NOT IN ("+marks(len(keys))+")")
 		args = append(args, strings2any(keys)...)
@@ -175,8 +181,14 @@ func (s *store) selected(ctx context.Context, f *sessionsv1.Filter, keys []strin
 // With never_active_days set it prunes never-active chat sessions instead. With explicit IDs it deletes via runtime
 // mutations, or sweeps in pruneBatch transactions, skipping locked conversations and pruning expired tombstones.
 func (s *store) Prune(ctx context.Context, request *sessionsv1.PruneRequest) (*sessionsv1.PruneResponse, error) {
+	return s.PruneGuarded(ctx, request, nil)
+}
+
+// PruneGuarded consults the window guard outside the write transaction. Adding IDs to a sweep filter would
+// turn it into a permanent user deletion and would discard never-active eligibility checks.
+func (s *store) PruneGuarded(ctx context.Context, request *sessionsv1.PruneRequest, allow func(string) bool) (*sessionsv1.PruneResponse, error) {
 	if request.NeverActiveDays != nil {
-		return s.pruneNeverActive(ctx, request)
+		return s.pruneNeverActive(ctx, request, allow)
 	}
 	f := cloneFilter(request.GetFilter())
 	if f.GetIncludeOwned() {
@@ -190,6 +202,9 @@ func (s *store) Prune(ctx context.Context, request *sessionsv1.PruneRequest) (*s
 	}
 	if request.GetDryRun() {
 		return out, nil
+	}
+	if allow != nil {
+		out.Sessions = slices.DeleteFunc(out.Sessions, func(row *sessionsv1.Session) bool { return !allow(row.GetId()) })
 	}
 	if len(f.GetIds()) > 0 {
 		return s.cleanUp(ctx, f, out)
@@ -980,7 +995,7 @@ func (s *store) sweepRows(ctx context.Context, rule emptyRule, dryRun bool) ([]s
 }
 
 // pruneNeverActive deletes or lists standalone never-active chat sessions older than never_active_days.
-func (s *store) pruneNeverActive(ctx context.Context, request *sessionsv1.PruneRequest) (*sessionsv1.PruneResponse, error) {
+func (s *store) pruneNeverActive(ctx context.Context, request *sessionsv1.PruneRequest, allow func(string) bool) (*sessionsv1.PruneResponse, error) {
 	profile, age, err := neverActiveAge(request)
 	if err != nil {
 		return nil, err
@@ -1009,7 +1024,13 @@ func (s *store) pruneNeverActive(ctx context.Context, request *sessionsv1.PruneR
 		out.Sessions = listed
 		return out, nil
 	}
-	pruned, err := routing{s}.PruneNeverActive(ctx, profile, age)
+	if allow != nil {
+		ids = slices.DeleteFunc(ids, func(id string) bool { return !allow(id) })
+		if len(ids) == 0 {
+			return out, nil
+		}
+	}
+	pruned, err := routing{s}.pruneListed(ctx, profile, now()-age.Seconds(), ids)
 	if err != nil && len(pruned.Deleted) == 0 {
 		return nil, err
 	}

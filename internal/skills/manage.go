@@ -390,6 +390,12 @@ func (s *Scope) guardedWrite(ctx context.Context, name, dir, target, action, lab
 		if problem := budgetError(content, before, IndexWidth(s.Config)); problem != "" {
 			return failure(problem, nil), nil
 		}
+		// A SKILL.md declaring a locked name outside its recorded folders is treated as a duplicate copy and cannot replace the locked skill.
+		if declared := nameIn(content, filepath.Base(dir)); declared != name {
+			if locked, err := s.IsLocked(declared); err == nil && locked {
+				return failure(fmt.Sprintf("Refusing %s: %s", action, LockRefusal(declared)), Result{"_locked": true}), nil
+			}
+		}
 	}
 	scope, baseline, refusal := s.scanBaseline(ctx, dir, target)
 	if refusal != "" {
@@ -659,7 +665,7 @@ func (s *Scope) deleteError(dir string) string {
 	if redirect(dir) {
 		return fmt.Sprintf("Refusing to delete '%s': the skill directory is a symlink/junction. Remove the link target manually if intended.", dir)
 	}
-	if _, err := filepath.EvalSymlinks(dir); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if _, err := fsx.Real(dir); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Sprintf("Refusing to delete '%s': could not resolve path (%s).", dir, pathError(err))
 	}
 	resolved := fsx.Resolved(dir)
@@ -808,7 +814,7 @@ func (s *Scope) removeFile(ctx context.Context, name, file string) (Result, erro
 // skillLock returns the per-skill file lock path.
 func (s *Scope) skillLock(name string) string {
 	sum := sha256.Sum256([]byte(filepath.Base(name)))
-	return filepath.Join(s.Dir(), ".locks", hex.EncodeToString(sum[:])+".lock")
+	return filepath.Join(s.Dir(), locksFolder, hex.EncodeToString(sum[:])+".lock")
 }
 
 // holdSkills acquires per-skill locks in sorted path order to avoid deadlocks.
@@ -1066,6 +1072,7 @@ func (s *Scope) one(ctx context.Context, op Op, approved bool) (Result, error) {
 	defer release()
 	dir, _ := s.Find(op.Name)
 	before := s.capture(dir, op.Name)
+	s.started(ctx)
 	result, err := s.apply(locked, op)
 	if err != nil {
 		return nil, err
@@ -1123,7 +1130,9 @@ func (s *Scope) batchOf(ctx context.Context, ops []Op, approved bool) (Result, e
 		return nil, err
 	}
 	defer release()
-	return s.batch(locked, ops, names)
+	// A batch is one operation, so it starts once, here, and none of its writes starts again.
+	s.started(ctx)
+	return s.batch(context.WithValue(locked, startedKey{}, true), ops, names)
 }
 
 // batchActions lists actions allowed inside an atomic batch (delete must run alone).

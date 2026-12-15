@@ -3,7 +3,6 @@ package status
 import (
 	"cmp"
 	"context"
-	"slices"
 	"strings"
 
 	"github.com/nickheyer/icebath/v2/internal/speech"
@@ -27,14 +26,19 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	}
 	cfg := ask.Config
 	job := r.speech.Job(cfg)
-	name := cfg.GetString(speechconfig.TTSProvider)
-	voice := status.Row{Label: "Voice", Value: name, Mark: status.Bad, Notes: []string{"Unrecognized voice name."}}
-	if found, ok := r.speech.Voice(cfg, name); ok {
-		voice = status.Row{Label: "Voice", Value: found.Title, Mark: status.Good}
-		if found.Ready != nil && !found.Ready(job) {
-			voice.Value, voice.Mark = found.Title+", not ready", status.Warn
-			voice.Notes = []string{"Missing API key or engine. Configure it in /voice."}
-		}
+	// Resolves the active reply voice, expanding Automatic if selected.
+	spoken := job.Speaking()
+	var voice status.Row
+	switch h := spoken.Hindrance; {
+	case h == nil:
+		voice = status.Row{Label: "Voice", Value: spoken.Voice.Title, Mark: status.Good}
+	case spoken.Voice.Name == "" && spoken.Chosen != "":
+		voice = status.Row{Label: "Voice", Value: spoken.Chosen, Mark: status.Bad, Notes: []string{"Unrecognized voice name."}}
+	case spoken.Voice.Name == "":
+		voice = status.Row{Label: "Voice", Value: "None ready", Mark: status.Bad, Notes: []string{"Configure a voice in /voice."}}
+	default:
+		voice = status.Row{Label: "Voice", Value: spoken.Voice.Title + ", not ready", Mark: status.Warn,
+			Notes: []string{strs.Full(cmp.Or(spoken.Standing.Missing, h.Sentence())) + " Configure it in /voice."}}
 	}
 	if cfg.GetBool(speechconfig.SpeakReplies) {
 		replies := "Read aloud"
@@ -80,8 +84,7 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 		phrase := "“" + speech.WakePhrase(cfg) + "”"
 		rawProvider := strings.TrimSpace(cfg.GetString(speechconfig.WakeProvider))
 		provider := speech.Normal(rawProvider)
-		standings := r.speech.EngineStandings(cfg)
-		hasModel := slices.ContainsFunc(standings, func(s speech.EngineStanding) bool { return s.ModelNeeded && s.Model })
+		hasModel := r.speech.WakeModel(cfg, nil)
 		engine, ok := r.speech.WakeEngine(cfg, provider, hasModel)
 		switch {
 		case !ok && provider != "" && provider != speechconfig.AutoWake:

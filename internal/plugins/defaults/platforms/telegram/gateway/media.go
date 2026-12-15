@@ -6,32 +6,29 @@ import (
 	"image"
 	"image/color"
 	"image/jpeg"
-	_ "image/png"
 	"io"
 	"os"
 	"strconv"
 	"strings"
 	"time"
 
-	_ "github.com/gen2brain/avif"
-	_ "golang.org/x/image/bmp"
 	"golang.org/x/image/draw"
-	_ "golang.org/x/image/tiff"
-	_ "golang.org/x/image/webp"
 
-	_ "github.com/nickheyer/icebath/v2/internal/heic"
+	"github.com/nickheyer/icebath/v2/internal/images"
 	"github.com/nickheyer/icebath/v2/internal/speech"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Photo conversion limits: non-JPEGs above shrinkFrom (or formats Telegram rejects) are converted to JPEG
-// capped at photoSide px; images exceeding pixelsMost are skipped as potential decompression bombs.
+// capped at photoSide px. Images exceeding pixelsMost are skipped as potential decompression bombs, and files over convertMost
+// are sent unmodified without being read.
 const (
 	shrinkFrom   = 1 << 20
 	photoSide    = 1600
 	photoQuality = 85
 	pixelsMost   = 1 << 27
+	convertMost  = 256 << 20
 )
 
 // Timeouts for ffprobe inspection and ffmpeg thumbnail extraction.
@@ -63,37 +60,56 @@ func (b *bot) scratch() string {
 	return terminal.Scratch(b.link.Config.ProfileDir(b.link.Config.Profile()))
 }
 
-// shrunk converts unsupported or oversized non-JPEG images into a white-backed JPEG sized for Telegram.
-// Returns ("", false) when the image can be sent as-is or cannot be decoded.
+// shrunk converts unsupported or oversized non-JPEG images into a white-backed JPEG sized for Telegram. The image is read through
+// the guarded images reader, which contains a panicking decoder and applies images.MaxPixels, after its size is checked against
+// pixelsMost. Returns ("", false) when the image can be sent as-is or cannot be decoded.
 func (b *bot) shrunk(path string) (string, bool) {
+	// Only a regular file is opened: opening a named pipe waits for a writer.
+	if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
+		return "", false
+	}
 	file, err := os.Open(path)
 	if err != nil {
 		return "", false
 	}
 	defer file.Close()
 	info, err := file.Stat()
-	if err != nil {
+	if err != nil || !info.Mode().IsRegular() {
 		return "", false
 	}
-	size, format, err := image.DecodeConfig(file)
-	if err != nil || size.Width*size.Height > pixelsMost {
+	// Sniff format from the first 512 bytes (all images.Sniff needs) to avoid reading unmodified files into memory.
+	head := make([]byte, 512)
+	read, err := io.ReadFull(file, head)
+	if err != nil && read == 0 {
 		return "", false
 	}
-	switch format {
-	case "heic", "avif", "bmp", "tiff":
-	case "png", "webp":
+	mime := images.Sniff(head[:read])
+	switch mime {
+	case "image/heic", "image/avif", "image/bmp", "image/tiff":
+	case "image/png", "image/webp":
 		if info.Size() < shrinkFrom {
 			return "", false
 		}
 	default:
 		return "", false
 	}
+	if info.Size() > convertMost {
+		b.link.Log().Debug().Str("file", path).Int64("bytes", info.Size()).Msg("Image too large to convert to JPEG, sending original")
+		return "", false
+	}
 	if _, err := file.Seek(0, io.SeekStart); err != nil {
 		return "", false
 	}
-	picture, _, err := image.Decode(file)
+	data, err := io.ReadAll(io.LimitReader(file, convertMost+1))
+	if err != nil || len(data) > convertMost {
+		return "", false
+	}
+	if width, height, err := images.Size(data, mime); err != nil || int64(width)*int64(height) > pixelsMost {
+		return "", false
+	}
+	picture, err := images.Decode(data, mime)
 	if err != nil {
-		b.link.Log().Debug().Str("file", path).Err(err).Msg("Failed to decode image for JPEG conversion; sending original")
+		b.link.Log().Debug().Str("file", path).Err(err).Msg("Failed to decode image for JPEG conversion, sending original")
 		return "", false
 	}
 	bounds := picture.Bounds()

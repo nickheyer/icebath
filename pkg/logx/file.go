@@ -1,6 +1,7 @@
 package logx
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -188,7 +189,7 @@ func turnOver(path string, below int64, keep int) {
 
 // shift rotates path to .1 (copying and truncating if rename fails, e.g. on Windows) and deletes backups beyond keep.
 func shift(path string, keep int) error {
-	if keep == 0 {
+	if keep <= 0 {
 		return os.Truncate(path, 0)
 	}
 	older(path, keep)
@@ -208,9 +209,11 @@ func older(path string, keep int) {
 	}
 }
 
-// copyOut copies path to an owner-only temporary sibling and atomically renames it over to, then truncates path.
+// copyOut rotates a log file that cannot be renamed directly (because a process keeps an open descriptor or the
+// OS refuses the rename) by copying its bytes to an owner-only temporary sibling, renaming it to the target path,
+// and draining the copied prefix from path in place.
 func copyOut(path, to string) error {
-	in, err := os.Open(path)
+	in, err := os.OpenFile(path, os.O_RDWR, 0)
 	if err != nil {
 		return err
 	}
@@ -221,7 +224,13 @@ func copyOut(path, to string) error {
 	}
 	tmp := out.Name()
 	defer os.Remove(tmp)
-	if _, err := io.Copy(out, in); err != nil {
+	// The copy is this account's alone before the first line is in it: on Windows a new file takes the access list of its folder.
+	if err := fsx.Restrict(out, 0o600); err != nil {
+		out.Close()
+		return err
+	}
+	copied, err := io.Copy(out, in)
+	if err != nil {
 		out.Close()
 		return err
 	}
@@ -229,11 +238,75 @@ func copyOut(path, to string) error {
 	if err := out.Close(); err != nil {
 		return err
 	}
+	// Renaming the rotated copy into place before modifying the live log keeps it intact on rename failure.
+	// Retries tolerate brief locks by other processes, and bytes written during the rename are copied afterward in drain.
 	if err := fsx.Retry(func() error { return os.Rename(tmp, to) }); err != nil {
 		return err
 	}
 	Adopt(to)
-	return os.Truncate(path, 0)
+	return drain(in, to, copied)
+}
+
+// collapseRange removes leading whole blocks from a log file (overridden in tests).
+var collapseRange = collapse
+
+// drain completes a copy-out rotation. in is the live log and to already contains its initial copied bytes.
+// It keeps appending newly written bytes until the log size stabilizes across two checks, then removes the
+// copied prefix from in.
+//
+// Where block collapsing is supported (collapse), only whole blocks before copied are removed so concurrent
+// trailing writes stay untouched. The remaining partial block appears in both files: to keeps bytes through the
+// newline crossing the cut, and the leading partial line left in in is blanked so neither file contains split or
+// duplicate lines. Elsewhere, in is truncated to zero after copying finishes, minimizing the race window.
+func drain(in *os.File, to string, copied int64) error {
+	out, err := os.OpenFile(to, os.O_WRONLY|os.O_APPEND, 0)
+	if err != nil {
+		return err
+	}
+	defer out.Close()
+	for calm := 0; calm < 2; {
+		info, err := in.Stat()
+		switch {
+		case err != nil:
+			return err
+		case info.Size() < copied:
+			// Another process truncated the log concurrently, so its current contents are newer than the copy.
+			return nil
+		case info.Size() == copied:
+			calm++
+			continue
+		}
+		more, err := io.Copy(out, io.NewSectionReader(in, copied, info.Size()-copied))
+		copied += more
+		if err != nil {
+			return err
+		}
+		calm = 0
+	}
+	cut := collapseRange(in, copied)
+	if cut <= 0 {
+		return in.Truncate(0)
+	}
+	// After collapsing cut bytes, offsets [0, copied-cut) in in duplicate [cut, copied) in out.
+	twice := make([]byte, copied-cut)
+	if _, err := io.ReadFull(io.NewSectionReader(in, 0, copied-cut), twice); err != nil {
+		return err
+	}
+	end := bytes.IndexByte(twice, '\n')
+	if end < 0 {
+		// The boundary line has not ended yet, so trim out back to cut and leave the whole line in in.
+		return out.Truncate(cut)
+	}
+	if err := out.Truncate(cut + int64(end) + 1); err != nil {
+		return err
+	}
+	if end == 0 {
+		return nil
+	}
+	blank := bytes.Repeat([]byte{' '}, end+1)
+	blank[end] = '\n'
+	_, err = in.WriteAt(blank, 0)
+	return err
 }
 
 // folders creates missing directories between root and dir with 0700 permissions and adopts ownership.
@@ -262,8 +335,12 @@ func folders(dir, root string) error {
 	return nil
 }
 
-// Trim rotates path in place via copy-and-truncate when its size exceeds size.
-func Trim(path string, size int64, keep int) error {
+// Trim rotates the log at path once it has grown past size, keeping keep older files. heldOpen says how the log is written.
+//
+// Logs written through File or Note reopen by path as needed, so plain rename rotation works without losing writes:
+// in-flight writes finish in the renamed file and subsequent writes open a fresh log. Logs kept open via a persistent
+// descriptor (such as Go runtime crash output or child process stdout/stderr) must be rotated in place via copyOut.
+func Trim(path string, size int64, keep int, heldOpen bool) error {
 	info, err := os.Stat(path)
 	if err != nil || size <= 0 || info.Size() <= size {
 		return nil
@@ -273,6 +350,13 @@ func Trim(path string, size int64, keep int) error {
 		return err
 	}
 	defer release()
+	// Another process may have rotated the log while this one waited to look.
+	if info, err := os.Stat(path); err != nil || info.Size() <= size {
+		return nil
+	}
+	if !heldOpen {
+		return shift(path, keep)
+	}
 	if keep <= 0 {
 		return os.Truncate(path, 0)
 	}

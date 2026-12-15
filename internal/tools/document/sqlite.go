@@ -9,8 +9,6 @@ import (
 	"strconv"
 	"strings"
 
-	_ "modernc.org/sqlite"
-
 	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -19,6 +17,7 @@ import (
 const (
 	sqlitePreviewRows = 5
 	sqliteMaxTables   = 200
+	sqliteMaxCols     = 100
 	sqliteCellChars   = 80
 )
 
@@ -32,19 +31,18 @@ func sqlite(ctx context.Context, data []byte, using Using) (string, error) {
 		return "", err
 	}
 	defer remove()
-	uri, err := sqlitex.URI(file, "mode=ro&immutable=1")
+	// Cap per-value memory at the file size (with a floor) so untrusted tables can read all stored rows while rejecting generated
+	// columns that expand a few bytes into huge values.
+	most := max(len(data), sqliteLeastValue)
+	conn, done, err := sqlitex.Untrusted(ctx, file, most)
 	if err != nil {
-		return "", err
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		return "", fail("SQLite read failed: %s", err.Error())
 	}
-	db, err := sql.Open("sqlite", uri)
-	if err != nil {
-		return "", err
-	}
-	defer db.Close()
-	if err := db.PingContext(ctx); err != nil {
-		return "", err
-	}
-	out, err := sqliteOverview(ctx, db)
+	defer done()
+	out, err := sqliteOverview(ctx, conn, most)
 	if err != nil {
 		if ctx.Err() != nil {
 			return "", ctx.Err()
@@ -60,8 +58,10 @@ func quoteIdent(name string) string {
 
 type sqliteObject struct{ kind, name, sql string }
 
-func sqliteOverview(ctx context.Context, db *sql.DB) (string, error) {
-	rows, err := db.QueryContext(ctx, "SELECT type, name, sql FROM sqlite_master WHERE sql IS NOT NULL ORDER BY type DESC, name")
+// sqliteOverview formats a Markdown overview from conn, a hardened untrusted-database connection (sqlitex.Untrusted) with a per-value
+// limit of most bytes. Each statement finishes before the next begins.
+func sqliteOverview(ctx context.Context, conn *sql.Conn, most int) (string, error) {
+	rows, err := conn.QueryContext(ctx, "SELECT type, name, sql FROM sqlite_master WHERE sql IS NOT NULL ORDER BY type DESC, name")
 	if err != nil {
 		return "", err
 	}
@@ -91,7 +91,7 @@ func sqliteOverview(ctx context.Context, db *sql.DB) (string, error) {
 		}
 		quoted := quoteIdent(t.name)
 		var count int64
-		if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+quoted).Scan(&count); err != nil {
+		if err := conn.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+quoted).Scan(&count); err != nil {
 			if ctx.Err() != nil {
 				return "", ctx.Err()
 			}
@@ -99,8 +99,8 @@ func sqliteOverview(ctx context.Context, db *sql.DB) (string, error) {
 				fmt.Sprintf("- *Unreadable: %s*", sqliteHeader(err.Error())))
 			continue
 		}
-		out = append(out, "", fmt.Sprintf("## %s  (%s rows)", sqliteHeader(t.name), formatCount64(count)), strings.TrimSpace(t.sql))
-		cols, preview, err := sqlitePreview(ctx, db, quoted)
+		out = append(out, "", fmt.Sprintf("## %s  (%s rows)", sqliteHeader(t.name), strs.Thousands(count)), strings.TrimSpace(t.sql))
+		cols, preview, omittedCols, err := sqliteSample(ctx, conn, quoted, most)
 		if err != nil {
 			if ctx.Err() != nil {
 				return "", ctx.Err()
@@ -123,6 +123,9 @@ func sqliteOverview(ctx context.Context, db *sql.DB) (string, error) {
 			}
 			out = append(out, "| "+strings.Join(cells, " | ")+" |")
 		}
+		if omittedCols > 0 {
+			out = append(out, fmt.Sprintf("... %d more columns omitted", omittedCols))
+		}
 	}
 	if len(tables) > sqliteMaxTables {
 		out = append(out, fmt.Sprintf("\n... %d more tables omitted", len(tables)-sqliteMaxTables))
@@ -130,46 +133,97 @@ func sqliteOverview(ctx context.Context, db *sql.DB) (string, error) {
 	if len(others) > 0 {
 		out = append(out, "", "## Indexes / views / triggers")
 		for _, o := range others {
-			out = append(out, "- "+o.kind+" "+o.name)
+			out = append(out, "- "+o.kind+" "+sqliteHeader(o.name))
 		}
 	}
 	out = append(out, "", "Query it with the terminal: sqlite3 <path> 'SELECT ...'  (or Python's sqlite3 module).")
 	return strings.Join(out, "\n"), nil
 }
 
-// sqlitePreview fetches column names and up to sqlitePreviewRows rows, using unary '+' to preserve SQLite storage classes.
-func sqlitePreview(ctx context.Context, db *sql.DB, quoted string) ([]string, [][]any, error) {
-	probe, err := db.QueryContext(ctx, "SELECT * FROM "+quoted+" LIMIT 0")
+// Resource bounds for reading untrusted SQLite tables.
+const (
+	// sqliteLeastValue is the minimum per-value byte limit enforced on untrusted databases.
+	sqliteLeastValue = 1 << 20
+	// sqliteSampleBudget caps estimated transient bytes evaluated by a single preview query (up to 3 evaluations per column).
+	sqliteSampleBudget = 64 << 20
+	// sqlitePreviewBudget caps total estimated transient bytes per row across all column chunks in a table preview.
+	sqlitePreviewBudget = 1 << 30
+)
+
+// sqliteBlob represents a blob preview cell by its byte length.
+type sqliteBlob int64
+
+// sqliteSample fetches up to sqlitePreviewRows preview rows and their column names from table quoted on conn,
+// returning the count of columns omitted when a wide table exceeds sqliteMaxCols or the preview work budget.
+// Each cell is trimmed inside SQLite so large blobs and text values are never copied out of the database.
+// Columns are read in bounded chunks using NOT INDEXED so every chunk scans rows in the same order.
+func sqliteSample(ctx context.Context, conn *sql.Conn, quoted string, most int) ([]string, [][]any, int, error) {
+	probe, err := conn.QueryContext(ctx, "SELECT * FROM "+quoted+" LIMIT 0")
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, 0, err
 	}
 	cols, err := probe.Columns()
 	probe.Close()
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, 0, err
 	}
-	exprs := make([]string, len(cols))
-	for i, c := range cols {
-		exprs[i] = "+" + quoteIdent(c)
-	}
-	rows, err := db.QueryContext(ctx, fmt.Sprintf("SELECT %s FROM %s LIMIT %d", strings.Join(exprs, ", "), quoted, sqlitePreviewRows))
-	if err != nil {
-		return nil, nil, err
-	}
-	defer rows.Close()
+	evalCost := 3 * max(most, 1)
+	per := max(1, sqliteSampleBudget/evalCost)
+	maxCols := min(len(cols), sqliteMaxCols, max(1, sqlitePreviewBudget/evalCost))
+	omitted := len(cols) - maxCols
+	cols = cols[:maxCols]
 	var out [][]any
-	for rows.Next() {
-		vals := make([]any, len(cols))
-		ptrs := make([]any, len(cols))
-		for i := range vals {
-			ptrs[i] = &vals[i]
+	for from := 0; from < len(cols); from += per {
+		if ctx.Err() != nil {
+			return nil, nil, 0, ctx.Err()
 		}
-		if err := rows.Scan(ptrs...); err != nil {
-			return nil, nil, err
+		some := cols[from:min(from+per, len(cols))]
+		exprs := make([]string, len(some))
+		for i, c := range some {
+			col := quoteIdent(c)
+			exprs[i] = fmt.Sprintf("CASE typeof(%s) WHEN 'blob' THEN CAST(length(%s) AS BLOB) WHEN 'text' THEN substr(%s, 1, %d) ELSE %s END",
+				col, col, col, 2*sqliteCellChars+1, col)
 		}
-		out = append(out, vals)
+		rows, err := conn.QueryContext(ctx, fmt.Sprintf("SELECT %s FROM %s NOT INDEXED LIMIT %d", strings.Join(exprs, ", "), quoted,
+			sqlitePreviewRows))
+		if err != nil {
+			return nil, nil, 0, err
+		}
+		at := 0
+		for ; rows.Next(); at++ {
+			vals := make([]any, len(some))
+			ptrs := make([]any, len(some))
+			for i := range vals {
+				ptrs[i] = &vals[i]
+			}
+			if err := rows.Scan(ptrs...); err != nil {
+				rows.Close()
+				return nil, nil, 0, err
+			}
+			for i, v := range vals {
+				// Blobs arrive as ASCII byte-length strings.
+				if digits, ok := v.([]byte); ok {
+					size, _ := strconv.ParseInt(string(digits), 10, 64)
+					vals[i] = sqliteBlob(size)
+				}
+			}
+			if from == 0 {
+				out = append(out, make([]any, 0, len(cols)))
+			}
+			if at < len(out) {
+				out[at] = append(out[at], vals...)
+			}
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return nil, nil, 0, err
+		}
+		if at != len(out) {
+			return nil, nil, 0, fmt.Errorf("inconsistent row count across columns: got %d rows, then %d", len(out), at)
+		}
 	}
-	return cols, out, rows.Err()
+	return cols, out, omitted, nil
 }
 
 // sqliteCell formats a single preview cell value for Markdown table output.
@@ -178,6 +232,8 @@ func sqliteCell(v any) string {
 	switch x := v.(type) {
 	case nil:
 		return "NULL"
+	case sqliteBlob:
+		return fmt.Sprintf("<blob %d bytes>", int64(x))
 	case []byte:
 		return fmt.Sprintf("<blob %d bytes>", len(x))
 	case int64:
@@ -199,34 +255,6 @@ func sqliteHeader(text string) string {
 	text = strings.ReplaceAll(text, "\r", " ")
 	text = strings.ReplaceAll(text, "\n", " ")
 	return strings.ReplaceAll(text, "|", `\|`)
-}
-
-// formatCount64 formats an int64 row count with thousands separators.
-func formatCount64(n int64) string {
-	sign := ""
-	if n < 0 {
-		sign = "-"
-		if n == math.MinInt64 {
-			return "-9,223,372,036,854,775,808"
-		}
-		n = -n
-	}
-	raw := strconv.FormatInt(n, 10)
-	if len(raw) <= 3 {
-		return sign + raw
-	}
-	var b strings.Builder
-	b.WriteString(sign)
-	head := len(raw) % 3
-	if head == 0 {
-		head = 3
-	}
-	b.WriteString(raw[:head])
-	for i := head; i < len(raw); i += 3 {
-		b.WriteByte(',')
-		b.WriteString(raw[i : i+3])
-	}
-	return b.String()
 }
 
 // formatReal formats a float64 using SQLite's shortest round-trip representation.

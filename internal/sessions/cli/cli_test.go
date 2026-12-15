@@ -431,7 +431,8 @@ func TestJSONEscapesLikeUpstream(t *testing.T) {
   ],
   "unverifiable": [],
   "apply": false,
-  "cleared": []
+  "cleared": [],
+  "held": []
 }
 `
 	if out, err := execute(t, s, addRepairPrompts, "repair-prompts", "--json"); err != nil || out != report {
@@ -448,5 +449,46 @@ func TestJSONEscapesLikeUpstream(t *testing.T) {
 		if out, err := execute(t, s, addRefreshPrompts, "refresh-prompts", "--json"); err != nil || out != c.want {
 			t.Errorf("refresh-prompts --json printed %q and %v, want %q", out, err, c.want)
 		}
+	}
+}
+
+// An apply that held a session back prints it with the refusal and says how to rebuild its prompt, as text and as JSON.
+func TestRepairPromptsPrintsWhatWasHeldBack(t *testing.T) {
+	refusal := "The server runs this session for chat-a. Clone it to change it here."
+	s := &canned{report: &sessionsv1.RepairPromptsResponse{
+		Findings: []*sessionsv1.PromptFinding{{Id: "one", PromptChars: 10, Reason: "guidance missing"}, {Id: "two", PromptChars: 20, Reason: "guidance missing"}},
+		Cleared:  []string{"one"},
+		Held:     []*sessionsv1.PromptFinding{{Id: "two", PromptChars: 20, Reason: refusal}},
+	}}
+	var out bytes.Buffer
+	parent := &cobra.Command{Use: "sessions", SilenceErrors: true, SilenceUsage: true}
+	parent.SetOut(&out)
+	parent.SetErr(io.Discard)
+	parent.SetIn(strings.NewReader("y\n"))
+	parent.SetArgs([]string{"repair-prompts", "--apply"})
+	addRepairPrompts(parent, func(cmd *cobra.Command) *run { return &run{cmd: cmd, service: s} })
+	if err := parent.ExecuteContext(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	for _, said := range []string{"✓ Cleared 1 saved prompt.", "Skipped 1 saved prompt currently running in another window, process, or the server:",
+		"  two: " + refusal, "Run icebath sessions refresh-prompts to rebuild prompts across the whole"} {
+		if !strings.Contains(out.String(), said) {
+			t.Errorf("repair-prompts --apply printed %q, want it to say %q", out.String(), said)
+		}
+	}
+	printed, err := execute(t, s, addRepairPrompts, "repair-prompts", "--apply", "--json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `"held": [
+    {
+      "id": "two",
+      "prompt_chars": 20,
+      "reason": "` + refusal + `"
+    }
+  ]`; !strings.Contains(printed, want) || !strings.Contains(printed, `"cleared": [
+    "one"
+  ]`) {
+		t.Errorf("repair-prompts --apply --json printed %q, want one cleared and two held with its refusal", printed)
 	}
 }

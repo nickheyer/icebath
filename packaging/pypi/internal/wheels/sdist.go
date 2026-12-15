@@ -40,7 +40,7 @@ func pyproject(version string) string {
 		`version = "` + version + `"`,
 		`description = "` + summary + `"`,
 		`license = "MIT"`,
-		`license-files = ["LICENSE"]`,
+		`license-files = ["LICENSE", "THIRD_PARTY_NOTICES"]`,
 		`authors = [{name = "Nicholas W. Heyer"}]`,
 		`keywords = ["agent", "ai", "cli", "llm", "terminal", "tui"]`,
 		"classifiers = [" + strings.Join(quoted, ", ") + "]",

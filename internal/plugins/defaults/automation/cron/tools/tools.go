@@ -437,7 +437,7 @@ func (r registrant) handle(ctx context.Context, call *tools.Call, in input) (str
 		if err := readable(s, cfg, spec.ContextFrom); err != nil {
 			return "", err
 		}
-		job, err := s.Edit(ctx, cfg, found.ID, spec)
+		job, err := s.Edit(forChat(ctx, s, call), cfg, found.ID, spec)
 		if err != nil {
 			return "", err
 		}
@@ -472,7 +472,7 @@ func (r registrant) handle(ctx context.Context, call *tools.Call, in input) (str
 		// One-time context from a chat user or a scheduled job they created binds this run to their limits in that chat, as a job they made
 		// would be.
 		author, place, asked := callerLimits(ctx, s, call)
-		err = s.FireReporting(ctx, cfg, job.ID, strs.Deref(in.Prompt), call.SessionID, author, place, asked)
+		err = s.FireReporting(forChat(ctx, s, call), cfg, job.ID, strs.Deref(in.Prompt), call.SessionID, author, place, asked)
 		if err != nil && !errors.Is(err, server.Queued) {
 			return "", err
 		}
@@ -522,6 +522,19 @@ func callerLimits(ctx context.Context, s *server.Scheduler, call *tools.Call) (c
 		return &author, call.Env.Platform, call.SessionID
 	}
 	return nil, "", ""
+}
+
+// agentForChat is why the agent, acting for a chat user, may not steer a job that changes files without asking toward what a chat asked.
+const agentForChat = "The agent cannot change this job on behalf of a chat user. Update it directly in icebath, or use /cron in a " +
+	"direct chat with the bot."
+
+// forChat attaches agentForChat to ctx when the agent invokes a tool on behalf of a chat user (live or via a scheduled job),
+// since tool calls do not carry the chat user's interactive standing. Local callers keep ctx unchanged.
+func forChat(ctx context.Context, s *server.Scheduler, call *tools.Call) context.Context {
+	if creator, _, _ := callerLimits(ctx, s, call); creator != nil {
+		return tools.WithGuard(ctx, agentForChat)
+	}
+	return ctx
 }
 
 // readable checks that every job a context list reads from exists, so a typo fails the create or update instead of every run.

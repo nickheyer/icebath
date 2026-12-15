@@ -157,12 +157,12 @@ func (r *Registry) Handled(handle string, getenv func(name string) string) (Impo
 // Listing reports whether path is one of the session files the importer lists under its folder, comparing both after following links
 // so a folder reached through a link still matches.
 func (i Importer) Listing(path, root string) bool {
-	real, err := filepath.EvalSymlinks(path)
+	real, err := fsx.Real(path)
 	if err != nil {
 		return false
 	}
 	return slices.ContainsFunc(i.newest(root), func(listed string) bool {
-		resolved, err := filepath.EvalSymlinks(listed)
+		resolved, err := fsx.Real(listed)
 		return err == nil && resolved == real
 	})
 }
@@ -204,7 +204,7 @@ func (i Importer) Page(root string, offset, limit int) (out []*Imported, next, u
 
 // newest lists the regular session files under root, most recently modified first, leaving out links that lead outside root.
 func (i Importer) newest(root string) []string {
-	resolved, err := filepath.EvalSymlinks(root)
+	resolved, err := fsx.Real(root)
 	if err != nil {
 		return nil
 	}
@@ -214,7 +214,7 @@ func (i Importer) newest(root string) []string {
 	}
 	var files []file
 	for _, path := range i.Files(resolved) {
-		real, err := filepath.EvalSymlinks(path)
+		real, err := fsx.Real(path)
 		if err != nil || real == resolved || !fsx.Within(real, resolved) {
 			continue
 		}

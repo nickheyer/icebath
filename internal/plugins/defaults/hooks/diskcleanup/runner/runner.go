@@ -3,6 +3,7 @@ package runner
 import (
 	"context"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/rs/zerolog/log"
@@ -42,14 +43,23 @@ func (s service) Start(ctx context.Context, host *runner.Runner) error {
 			if ctx.Err() != nil {
 				return nil
 			}
-			cfg := s.config.In(name)
-			if !s.cleanup.Due(cfg) {
-				continue
-			}
-			if _, err := s.cleanup.Run(ctx, cfg, cleanup.BySchedule); err != nil && !errors.Is(err, cleanup.ErrRunning) {
-				log.Warn().Err(err).Str("profile", name).Msg("Scheduled disk cleanup failed")
-			}
+			s.sweep(ctx, name)
 		}
 		return nil
 	})
+}
+
+func (s service) sweep(ctx context.Context, name string) {
+	cfg := s.config.In(name)
+	if !s.cleanup.Due(cfg) {
+		return
+	}
+	// A pass already running elsewhere, stopped by a profile change or shutdown, or targeting a deleted profile is not a failure.
+	// The pass runs again on the next check.
+	if _, err := s.cleanup.Run(ctx, cfg, cleanup.BySchedule); err != nil && !slices.ContainsFunc([]error{cleanup.ErrRunning,
+		cleanup.ErrMoving, cleanup.ErrClosed, cleanup.ErrStopped, cleanup.ErrGone}, func(quiet error) bool {
+		return errors.Is(err, quiet)
+	}) {
+		log.Warn().Err(err).Str("profile", name).Msg("Scheduled disk cleanup failed")
+	}
 }

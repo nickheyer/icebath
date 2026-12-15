@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
@@ -106,8 +107,61 @@ type Job struct {
 	PID int `json:"pid,omitempty"`
 	// Set on shutdown so the job resumes automatically on next startup.
 	Resume bool `json:"resume,omitempty"`
+	// The profile's folder and icebath's folder as they were when the paths in the record were resolved. A record read under other
+	// folders, after the profile was renamed, moved or copied, has its paths moved along (see follow).
+	Home string `json:"profile_dir"`
+	Root string `json:"root_dir"`
 	// Job directory path (not persisted).
 	Dir string `json:"-"`
+}
+
+// located returns an absolute path, rewriting symlinked targets under the first matching base directory
+// so relocating that base later updates the path cleanly.
+func located(path string, bases ...string) string {
+	if abs, err := filepath.Abs(path); err == nil {
+		path = abs
+	}
+	for _, base := range bases {
+		if fsx.Within(path, base) {
+			return path
+		}
+		if !fsx.Inside(path, base) {
+			continue
+		}
+		if rel, err := filepath.Rel(fsx.Resolved(base), fsx.Resolved(path)); err == nil && filepath.IsLocal(rel) {
+			return filepath.Join(base, rel)
+		}
+	}
+	return path
+}
+
+// carried returns path moved from the folder was to the folder is when it lies inside was, and whether it lies there.
+func carried(path, was, is string) (string, bool) {
+	if was == "" || !fsx.Within(path, was) {
+		return path, false
+	}
+	rel, err := filepath.Rel(was, path)
+	if err != nil {
+		return path, false
+	}
+	return filepath.Join(is, rel), true
+}
+
+// follow relocates stored absolute paths when the profile or icebath root directories move:
+// paths under j.Home move to home, and other paths under j.Root move to root. Input, output,
+// metrics, and tokenizer paths follow renamed, moved, or copied profiles while external paths stay unchanged.
+func (j *Job) follow(home, root string) {
+	for _, path := range []*string{&j.Input, &j.Options.Output, &j.Output, &j.MetricsFile, &j.Tokenizer} {
+		if !filepath.IsAbs(*path) {
+			continue
+		}
+		if moved, inside := carried(*path, j.Home, home); inside {
+			*path = moved
+		} else if moved, inside := carried(*path, j.Root, root); inside {
+			*path = moved
+		}
+	}
+	j.Home, j.Root = home, root
 }
 
 // jobsFolder returns the directory storing compression jobs for the profile.
@@ -115,8 +169,9 @@ func jobsFolder(cfg *config.Config) string {
 	return filepath.Join(Folder(cfg), "jobs")
 }
 
-// readJob loads a job record from dir, marking stale running jobs as Cut.
-func readJob(dir string) (*Job, error) {
+// readJob loads a job record for cfg's profile from dir, relocating stored paths if the profile or root
+// directory moved, and marks stale running jobs as Cut.
+func readJob(cfg *config.Config, dir string) (*Job, error) {
 	data, err := os.ReadFile(filepath.Join(dir, jobFile))
 	if err != nil {
 		return nil, err
@@ -126,6 +181,7 @@ func readJob(dir string) (*Job, error) {
 		return nil, fmt.Errorf("Unreadable compression record in %s: %v. Remove its folder.", dir, err)
 	}
 	job.Dir = dir
+	job.follow(cfg.ProfileDir(cfg.Profile()), cfg.Dir())
 	if job.State == Running && !lockHeld(filepath.Join(dir, jobLock)) {
 		job.State, job.Flight = Cut, 0
 		job.Reason = cmp.Or(job.Reason, "The icebath process exited before the compression finished.")
@@ -193,13 +249,15 @@ func (j *job) stop(why string) {
 }
 
 // halt stops the job during shutdown and marks it to resume on next startup.
-func (j *job) halt(why string) {
+func (j *job) halt(why string) bool {
 	j.mu.Lock()
-	if j.why == "" {
+	first := j.why == ""
+	if first {
 		j.why, j.record.Resume = why, true
 	}
 	j.mu.Unlock()
 	j.cancel()
+	return first
 }
 
 var (
@@ -210,11 +268,17 @@ var (
 // Stopping is the maximum wait time for active compression jobs during shutdown.
 const Stopping = jobStop
 
-// Hold runs the trajectories service until ctx is canceled, resuming interrupted jobs for scheduled profiles and halting paused ones.
+// Hold runs the trajectories service until ctx is canceled, resuming interrupted jobs for scheduled profiles
+// on startup, when schedule shifts assign new profiles to this process, and when Wake is called. Shifts that do
+// not add profiles skip reading job records because the runner shifts on every watched file change.
 func (t *Trajectories) Hold(ctx context.Context) error {
 	t.mu.Lock()
 	t.ctx = ctx
 	t.mu.Unlock()
+	// Profiles the pass before found free to continue their jobs.
+	var before []string
+	// Forces a full job scan on the next pass: initially, after Wake, or after a job failed to resume.
+	scan := true
 	first := true
 	for {
 		var shifted <-chan struct{}
@@ -224,7 +288,11 @@ func (t *Trajectories) Hold(ctx context.Context) error {
 		if host != nil {
 			shifted = host.Shifted()
 		}
-		t.reconcile()
+		names := t.continuing(host)
+		if scan || slices.ContainsFunc(names, func(name string) bool { return !slices.Contains(before, name) }) {
+			scan = !t.resume(names)
+		}
+		before = names
 		if first {
 			first = false
 			t.mu.Lock()
@@ -246,8 +314,54 @@ func (t *Trajectories) Hold(ctx context.Context) error {
 			t.group.Wait()
 			return nil
 		case <-shifted:
+		case <-t.wake:
+			scan = true
 		}
 	}
+}
+
+// Wake has Hold continue interrupted jobs now, as after a pause is lifted. It never blocks.
+func (t *Trajectories) Wake() {
+	select {
+	case t.wake <- struct{}{}:
+	default:
+	}
+}
+
+// Halt stops running compressions for profile (or all profiles if empty), setting the stop reason to why
+// and marking them to auto-resume once unpaused. Returns the count stopped without waiting for them to exit.
+func (t *Trajectories) Halt(profile, why string) int {
+	t.mu.Lock()
+	var jobs []*job
+	for k, j := range t.live {
+		if profile == "" || strings.HasPrefix(k, profile+"/") {
+			jobs = append(jobs, j)
+		}
+	}
+	t.mu.Unlock()
+	stopped := 0
+	for _, j := range jobs {
+		select {
+		case <-j.over:
+			continue
+		default:
+		}
+		if j.halt(why) {
+			stopped++
+		}
+	}
+	return stopped
+}
+
+// Interrupted returns how many compressions for the profile were stopped and will auto-resume once unpaused.
+func (t *Trajectories) Interrupted(cfg *config.Config) int {
+	waiting := 0
+	for _, stopped := range t.Jobs(cfg) {
+		if stopped.State == Stopped && stopped.Resume {
+			waiting++
+		}
+	}
+	return waiting
 }
 
 // held reports the active emergency-stop pause reason for profile, or empty if unpaused.
@@ -261,56 +375,43 @@ func (t *Trajectories) held(profileName string) string {
 	return host.Held(profileName)
 }
 
-// reconcile halts active jobs in paused profiles and auto-resumes interrupted jobs in scheduled profiles.
-func (t *Trajectories) reconcile() {
-	t.mu.Lock()
-	host := t.runner
-	var paused []struct {
-		job *job
-		why string
-	}
-	if host != nil {
-		for k, j := range t.live {
-			name, _, _ := strings.Cut(k, "/")
-			if why := host.Held(name); why != "" {
-				paused = append(paused, struct {
-					job *job
-					why string
-				}{job: j, why: why})
-			}
-		}
-	}
-	t.mu.Unlock()
-	for _, p := range paused {
-		p.job.halt(p.why)
-	}
-	t.resume()
-}
-
-// resume restarts jobs across scheduled profiles that were marked for auto-resume on shutdown or pause.
-func (t *Trajectories) resume() {
-	t.mu.Lock()
-	host := t.runner
-	t.mu.Unlock()
+// continuing returns profiles eligible to resume interrupted jobs here: profiles scheduled on host that are not
+// paused, or all profiles when host is nil. Only inspects profile names and host state without reading job files.
+func (t *Trajectories) continuing(host Host) []string {
 	names, err := profile.Names(t.config)
 	if err != nil {
 		log.Warn().Err(err).Msg("Failed to read profiles; skipping auto-resume of interrupted compressions")
-		return
+		return nil
 	}
+	if host == nil {
+		return names
+	}
+	// A paused profile keeps its interrupted jobs until the pause is lifted, which wakes Hold.
+	return slices.DeleteFunc(names, func(name string) bool { return !host.Starts(name) || host.Held(name) != "" })
+}
+
+// resume restarts jobs in names marked to auto-resume after a shutdown, pause, or profile move.
+// It never stops running jobs (active-work pauses use Halt, while new-work pauses let active jobs finish).
+// Returns true if every job resumed or is waiting on a pause, or false to make Hold retry on the next pass.
+func (t *Trajectories) resume(names []string) bool {
+	all := true
 	for _, name := range names {
-		if host != nil && !host.Starts(name) {
-			continue
-		}
 		cfg := t.config.In(name)
 		for _, stopped := range t.Jobs(cfg) {
 			if stopped.State != Stopped || !stopped.Resume {
 				continue
 			}
 			if _, err := t.Continue(cfg, stopped.ID); err != nil {
+				if t.held(name) != "" {
+					// A pause started after listing profiles. Lifting it will wake Hold.
+					break
+				}
+				all = false
 				log.Warn().Str("profile", name).Str("compression", stopped.ID).Err(err).Msg("Failed to resume interrupted compression")
 			}
 		}
 	}
+	return all
 }
 
 // StopProfile halts and waits for all active trajectory compression jobs belonging to profileName before folder moves or deletion.
@@ -340,11 +441,6 @@ func (t *Trajectories) StopProfile(profileName string) error {
 		}
 	}
 	return nil
-}
-
-// Delete stops any active trajectory compression jobs for profileName when the profile is deleted.
-func (t *Trajectories) Delete(profileName string) error {
-	return t.StopProfile(profileName)
 }
 
 // Holds returns a reason if any trajectory compression job is currently running for profileName.
@@ -397,18 +493,25 @@ func (t *Trajectories) helpers(cfg *config.Config) *auxiliary.Client {
 
 // Compress validates options and starts a background trajectory compression job.
 func (t *Trajectories) Compress(cfg *config.Config, o Options) (*Job, error) {
-	if why := t.held(cfg.Profile()); why != "" {
-		return nil, errors.New(why)
+	// Store absolute file paths relative to the profile or icebath root when inside them so resumed jobs
+	// target the same files regardless of working directory and relocate cleanly if folders move.
+	home, root := cfg.ProfileDir(cfg.Profile()), cfg.Dir()
+	given := filepath.Clean(fsx.ExpandHome(strings.TrimSpace(o.Input)))
+	o.Input = located(given, home, root)
+	if name := strings.TrimSpace(o.Tokenizer); name != "" {
+		// An existing tokenizer path is a local file that relocates alongside the job input.
+		if _, err := os.Stat(name); err == nil {
+			o.Tokenizer = located(name, home, root)
+		}
 	}
-	o.Input = filepath.Clean(fsx.ExpandHome(strings.TrimSpace(o.Input)))
 	info, err := os.Stat(o.Input)
 	switch {
-	case strings.TrimSpace(o.Input) == "" || o.Input == ".":
+	case given == ".":
 		return nil, errors.New("Specify a trajectory file or folder to compress.")
 	case err != nil:
 		return nil, fmt.Errorf("File or folder not found: %s.", o.Input)
-	case o.Sample < 0 || o.Sample > 100:
-		return nil, errors.New("Sample percentage must be greater than 0 and at most 100.")
+	case math.IsNaN(o.Sample) || math.IsInf(o.Sample, 0) || o.Sample < 0 || o.Sample > 100:
+		return nil, errors.New("Sample percentage must be from 0 to 100.")
 	case o.Target < 0 || o.Summary < 0:
 		return nil, errors.New("Target and summary token counts cannot be negative.")
 	}
@@ -431,7 +534,7 @@ func (t *Trajectories) Compress(cfg *config.Config, o Options) (*Job, error) {
 		return nil, errors.New("Specify a tokenizer for the model being trained (Hugging Face repository or local tokenizer folder).")
 	}
 	record := &Job{ID: strs.Random(10), Options: o, State: Running, Started: time.Now(), Folder: folder,
-		Output: outputOf(o.Input, folder, o, s.Suffix), PID: os.Getpid()}
+		Output: located(outputOf(o.Input, folder, o, s.Suffix), home, root), PID: os.Getpid(), Home: home, Root: root}
 	record.Dir = filepath.Join(jobsFolder(cfg), record.ID)
 	if fsx.Within(record.Output, o.Input) && folder {
 		return nil, errors.New("Output cannot be inside the input folder. Choose a different output path.")
@@ -448,10 +551,7 @@ func (t *Trajectories) Compress(cfg *config.Config, o Options) (*Job, error) {
 
 // Continue resumes a stopped, failed, or cut compression job from its last checkpoint.
 func (t *Trajectories) Continue(cfg *config.Config, id string) (*Job, error) {
-	if why := t.held(cfg.Profile()); why != "" {
-		return nil, errors.New(why)
-	}
-	record, err := readJob(filepath.Join(jobsFolder(cfg), filepath.Base(strings.TrimSpace(id))))
+	record, err := readJob(cfg, filepath.Join(jobsFolder(cfg), filepath.Base(strings.TrimSpace(id))))
 	if err != nil {
 		return nil, ErrNoJob
 	}
@@ -470,13 +570,17 @@ func (t *Trajectories) Continue(cfg *config.Config, id string) (*Job, error) {
 
 // spawn acquires the job lock, writes the record, and launches the background compression worker.
 func (t *Trajectories) spawn(cfg *config.Config, record *Job) error {
-	if why := t.held(cfg.Profile()); why != "" {
-		return errors.New(why)
-	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.ctx == nil {
 		return ErrDown
+	}
+	// Asked under the lock Halt lists the running jobs under: a pause that began before this job is listed refuses it here, and one
+	// that begins after finds it listed, so no job starts between the two.
+	if t.runner != nil && cfg.Profile() != "" {
+		if why := t.runner.Held(cfg.Profile()); why != "" {
+			return errors.New(why)
+		}
 	}
 	k := cfg.Profile() + "/" + record.ID
 	if t.live[k] != nil {
@@ -500,6 +604,16 @@ func (t *Trajectories) spawn(cfg *config.Config, record *Job) error {
 	go func() {
 		defer t.group.Done()
 		defer close(j.over)
+		// A job stopped to continue later is off the running list and has its lock free only here, so a pass that ran while it was
+		// stopping passed it over: Hold is woken for it.
+		defer func() {
+			j.mu.Lock()
+			resume := j.record.Resume
+			j.mu.Unlock()
+			if resume {
+				t.Wake()
+			}
+		}()
 		defer release()
 		defer func() {
 			t.mu.Lock()
@@ -542,7 +656,7 @@ func (t *Trajectories) Job(cfg *config.Config, id string) (*Job, error) {
 		j.mu.Unlock()
 		return &record, nil
 	}
-	record, err := readJob(filepath.Join(jobsFolder(cfg), id))
+	record, err := readJob(cfg, filepath.Join(jobsFolder(cfg), id))
 	if err != nil {
 		return nil, ErrNoJob
 	}

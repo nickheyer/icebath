@@ -176,6 +176,12 @@ type checkpointEntry struct {
 	// Conversation the owning session belonged to, and the output log the process writes to, if any.
 	Root string `json:"conversation,omitempty"`
 	Log  string `json:"output_log,omitempty"`
+	// Tool call that started the process, which the Exiters hear of when it ends, in this process or a later one, and whether they
+	// already heard of its end.
+	Call string `json:"tool_call,omitempty"`
+	Told bool   `json:"exit_told,omitempty"`
+	// Session that originally started the process, preserved when a subagent transfers it to its parent.
+	Origin string `json:"origin_session,omitempty"`
 }
 
 // checkpointsDir returns the profile directory storing per-process job checkpoints.
@@ -212,7 +218,8 @@ func (r *Jobs) checkpoint(cfg *config.Config) {
 			entries = append(entries, checkpointEntry{ID: j.ID, Command: RedactCommand(j.Config, j.Command, true), Pid: j.Pid, Host: j.hostPid,
 				Start: j.start, Cwd: j.Cwd,
 				Started: j.StartedAt, Session: j.Session, Notify: j.notify, Chars: j.completionChars, Patterns: j.patterns,
-				Heartbeat: j.heartbeat, Persist: j.Persist, Unit: j.unit, Root: j.root, Log: j.outputLog})
+				Heartbeat: j.heartbeat, Persist: j.Persist, Unit: j.unit, Root: j.root, Log: j.outputLog, Call: j.Call,
+				Origin: j.origin})
 		}
 		j.mu.Unlock()
 	}
@@ -317,8 +324,15 @@ func (r *Jobs) adopt(cfg *config.Config, path string) {
 		switch standing {
 		case "reused":
 			log.Info().Msgf("Skipping recovery for session %s: pid %d is alive with a mismatched start time (PID reused); neither adopting nor signaling.", entry.ID, entry.Pid)
+			// The process exited while icebath was not running, so notify Exiters on recovery.
+			r.ended(cfg, entry.Session, entry.Call)
 			continue
 		case "gone":
+			// Scope-retained entries reappear on restart until the scope stops, notifying Exiters only once.
+			if !entry.Told {
+				r.ended(cfg, entry.Session, entry.Call)
+				entry.Told = true
+			}
 			if entry.Unit != "" && !stopUnit(entry.Unit) {
 				log.Warn().Msgf("Failed to stop persisted scope %s for dead wrapper pid %d; retaining checkpoint entry for next startup", entry.Unit, entry.Pid)
 				unresolved = append(unresolved, entry)
@@ -327,7 +341,8 @@ func (r *Jobs) adopt(cfg *config.Config, path string) {
 		}
 		j := newJob(entry.ID, command, cfg.Profile())
 		j.Pid, j.hostPid, j.start, j.Cwd, j.StartedAt, j.unit = entry.Pid, true, entry.Start, entry.Cwd, entry.Started, entry.Unit
-		j.Session, j.Config, j.Detached, j.Persist, j.root = entry.Session, cfg, true, entry.Persist, entry.Root
+		j.Session, j.Config, j.Detached, j.Persist, j.root, j.Call = entry.Session, cfg, true, entry.Persist, entry.Root, entry.Call
+		j.origin = cmp.Or(entry.Origin, entry.Session)
 		j.notify, j.completionChars, j.patterns, j.heartbeat = entry.Notify, entry.Chars, entry.Patterns, entry.Heartbeat
 		if j.StartedAt.IsZero() {
 			j.StartedAt = time.Now()

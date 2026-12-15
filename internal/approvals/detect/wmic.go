@@ -6,30 +6,17 @@ import (
 	"github.com/dlclark/regexp2/v2"
 
 	"github.com/nickheyer/icebath/v2/internal/approvals/shell"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Maximum carrier recursion depth for wmic shadowcopy detection.
 const maxWmicDepth = 3
 
-var (
-	// Matches shadowcopy followed by delete in wmic arguments.
-	wmicDelete = regexp2.MustCompile(dialect(`\sshadowcopy\b.*\sdelete\b`), regexp2.IgnoreCase|regexp2.Singleline)
-	// Carrier switches preceding a nested script (only known value-taking flags consume an argument).
-	carrierSwitches = regexp2.MustCompile(dialect(`(?:\s*+(?:/\w++(?::\S*+)?|-(?:ExecutionPolicy|ep|ex|WindowStyle|w|Version|v|WorkingDirectory|wd`+
-		`|ConfigurationName|config|SettingsFile|settings|OutputFormat|of|InputFormat|inp|if|u|p|i|o|l|J|F|a)`+
-		`\s++(?:"[^"\n]*+"|'[^'\n]*+'|[^\s;&|]++)|--?\w*+))*+`), regexp2.IgnoreCase)
-	// Optional quoted window title before the program in start "title" prog.
-	startTitle = regexp2.MustCompile(dialect(`\s*+"[^"\\\n]*+"(?=\s*+["\w\\/])`), regexp2.None)
-	// SSH destination host token following ssh options.
-	sshHost = regexp2.MustCompile(dialect(`^[^\s;&|]+`), regexp2.None)
-	// Leading -Command or -c flag before a script payload.
-	scriptSwitch = regexp2.MustCompile(dialect(`^-(?:Command|c)\b\s*`), regexp2.IgnoreCase)
-	// Carriers inspected recursively by wmicShadowDelete.
-	wmicCarriers = strs.Set("cmd", "pwsh", "powershell", "start", "call", "doas", "wsl", "xargs", "ssh")
-)
+// Matches shadowcopy followed by delete in wmic arguments.
+var wmicDelete = regexp2.MustCompile(dialect(`\sshadowcopy\b.*\sdelete\b`), regexp2.IgnoreCase|regexp2.Singleline)
 
-// wmicShadowDelete reports whether text invokes wmic shadowcopy delete directly or through nested carrier scripts up to maxWmicDepth.
+// wmicShadowDelete reports whether text invokes wmic shadowcopy delete directly or inside an embedded command up to maxWmicDepth levels
+// deep, covering unwrapped command words (start, call, doas, xargs), wrapper shell strings (ssh, wsl, su -c), and execFindings payloads
+// (shell -c, PowerShell -Command, encoded/carried code, cmd /c).
 func wmicShadowDelete(l shell.Lexer, text string, depth int) bool {
 	if !strings.Contains(pythonLowerName(text), "wmic") {
 		return false
@@ -41,40 +28,68 @@ func wmicShadowDelete(l shell.Lexer, text string, depth int) bool {
 			name = name[i+1:]
 		}
 		name = strings.TrimSuffix(pythonLowerName(strings.Trim(l.Deobfuscate(name), `"'`)), ".exe")
-		switch {
-		case name == "wmic":
-			if matches(wmicDelete, " "+l.CommandAt(text, ws.End)) {
+		if name == "wmic" && matches(wmicDelete, " "+l.CommandAt(text, ws.End)) {
+			return true
+		}
+		if depth >= maxWmicDepth {
+			continue
+		}
+		for _, wrapped := range l.WrappedText(text, ws.Start) {
+			if wrapped.Run.Shell && wmicShadowDelete(l, wrapped.Text, depth+1) {
 				return true
 			}
-		case wmicCarriers[name] && depth < maxWmicDepth:
-			for _, script := range carrierScripts(name, l.CommandAt(text, ws.End)) {
-				if wmicShadowDelete(l, script, depth+1) {
-					return true
-				}
+		}
+	}
+	for f := range execFindings(l, text) {
+		switch {
+		case !f.has || f.payload == "":
+		case depth >= maxWmicDepth:
+			if strings.Contains(pythonLowerName(f.payload), "wmic") {
+				l.Unread("programs nested deeper than the analyzer allows")
 			}
+		case wmicShadowDelete(l, f.payload, depth+1):
+			return true
 		}
 	}
 	return false
 }
 
-// carrierScripts extracts candidate script payloads from a carrier's trailing arguments,
-// returning both quoted and unquoted forms when a leading quote may wrap either the whole script or just the binary.
-func carrierScripts(name, rest string) []string {
-	rest = cutFirst(carrierSwitches, rest)
-	if name == "start" {
-		rest = cutFirst(carrierSwitches, cutFirst(startTitle, rest))
+// powershellEncoded reports whether text launches PowerShell with base64-encoded commands or arguments (shell.PowerShellEncoded),
+// checking direct and wrapped command words, wrapper shell strings, and execFindings payloads up to maxWmicDepth levels deep.
+func powershellEncoded(l shell.Lexer, text string, depth int) bool {
+	lower := pythonLowerName(text)
+	if !strings.Contains(lower, "powershell") && !strings.Contains(lower, "pwsh") {
+		return false
 	}
-	rest = strings.TrimLeftFunc(rest, strs.Space)
-	if name == "ssh" {
-		rest = strings.TrimLeftFunc(cutFirst(carrierSwitches, cutFirst(sshHost, rest)), strs.Space)
+	for ws := range l.CommandWords(text) {
+		name := ws.Word
+		if i := strings.LastIndexAny(name, `\/`); i >= 0 {
+			name = name[i+1:]
+		}
+		name = strings.TrimSuffix(pythonLowerName(strings.Trim(l.Deobfuscate(name), `"'`)), ".exe")
+		if _, ok := shell.PowerShellName(name); ok {
+			if words, read := l.SpanWords(text, ws); read {
+				if tokens := shell.Values(words); len(tokens) > 0 && shell.PowerShellEncoded(name, tokens[1:]) {
+					return true
+				}
+			}
+		}
+		if depth >= maxWmicDepth {
+			continue
+		}
+		for _, wrapped := range l.WrappedText(text, ws.Start) {
+			if wrapped.Run.Shell && powershellEncoded(l, wrapped.Text, depth+1) {
+				return true
+			}
+		}
 	}
-	rest = cutFirst(scriptSwitch, rest)
-	rest = strings.ReplaceAll(strings.TrimRightFunc(rest, strs.Space), `\"`, `"`)
-	if rest == "" || rest[0] != '\'' && rest[0] != '"' {
-		return []string{rest}
+	if depth >= maxWmicDepth {
+		return false
 	}
-	if len(rest) > 1 && rest[len(rest)-1] == rest[0] {
-		return []string{rest, rest[1 : len(rest)-1]}
+	for f := range execFindings(l, text) {
+		if f.has && f.payload != "" && powershellEncoded(l, f.payload, depth+1) {
+			return true
+		}
 	}
-	return []string{rest, rest[1:]}
+	return false
 }

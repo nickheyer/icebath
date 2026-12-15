@@ -127,6 +127,8 @@ type child struct {
 	// Parent surface platform and peer metadata exposed to subagent tools.
 	platform string
 	peer     *sessionsv1.Peer
+	// Chat sender from the delegating parent turn (zero when local). Subagent turns and notices inherit this author.
+	author tools.Author
 	// Isolated git worktree, if enabled.
 	tree *worktrees.Tree
 	// Lease on the parent session's approval queue (nil for synchronous subagents).
@@ -430,14 +432,14 @@ func (c *child) delegated() *tools.Delegated {
 			defer c.mu.Unlock()
 			c.handed = append(c.handed, handed{Process: process, Command: command, Note: note})
 		},
-		Notify: func(notice tools.Notice) error { return c.a.deliver(c.parent, notice) },
+		Notify: func(notice tools.Notice) error { return c.a.deliver(c.parent, notice, c.author) },
 	}
 }
 
 // notice forwards a child background process notice to the parent if surfacing is enabled.
 func (c *child) notice(notice tools.Notice) error {
 	if c.surface {
-		return c.a.deliver(c.parent, notice)
+		return c.a.deliver(c.parent, notice, c.author)
 	}
 	log.Debug().Str("subagent", c.id).Str("title", notice.Title).
 		Msg("Suppressed subagent-owned process notification (delegation.surface_child_process_notifications=false)")
@@ -578,7 +580,8 @@ func (a *Agent) spawn(ctx context.Context, b *batch, t *task, p *placement, writ
 	c := &child{a: a, parent: parent, id: id, parentID: parentID, owner: parent.sessionID(), depth: depth, role: role, toolsets: t.toolsets,
 		by: b.by, delegation: b.delegation, index: t.index, count: len(b.tasks), goal: t.goal, place: p, images: t.images, schema: t.schema,
 		transcript: writer, cfg: b.cfg,
-		platform: b.call.Env.Platform, peer: b.call.Env.Peer, approve: b.cfg.GetBool(delegationconfig.SubagentAutoApprove),
+		platform: b.call.Env.Platform, peer: b.call.Env.Peer, author: b.author,
+		approve: b.cfg.GetBool(delegationconfig.SubagentAutoApprove),
 		surface: b.cfg.GetBool(delegationconfig.SurfaceChildProcessNotifications), status: "queued", steering: true, release: func() {},
 		first: make(chan struct{}), stopped: make(chan struct{})}
 	c.origin = originOf(ctx, parent)
@@ -723,7 +726,8 @@ func (a *Agent) spawn(ctx context.Context, b *batch, t *task, p *placement, writ
 	if a.terminal != nil {
 		a.terminal.Alias(settings, made, parent.sessionID(), directory)
 	}
-	a.approvals.Restore(made, a.approvals.Yolo(parent.sessionID()))
+	// Subagents dynamically inherit their parent session's approval mode, including mid-run changes.
+	a.approvals.Inherit(made, parent.sessionID())
 	// Match parent project context-file loading policy.
 	c.prompt = a.childPrompt(ctx, settings, brief, workspace, role, maxDepth, depth, !p.viaProfile && !b.cfg.GetBool(agentconfig.IgnoreRules))
 	a.tree.add(c)
@@ -978,7 +982,7 @@ func (c *child) turn(ctx context.Context, text string, media []*sessionsv1.Media
 	if err != nil {
 		return err
 	}
-	err = a.turn(ctx, r, queued{text: text, media: media, dataUse: a.floor(r)})
+	err = a.turn(ctx, r, queued{text: text, media: media, dataUse: a.floor(r), byline: byline{author: c.author}})
 	finish(outcome(ctx, err))
 	return err
 }

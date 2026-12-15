@@ -29,6 +29,7 @@ const (
 	sshConfigRisk    = "writes the SSH client config"
 	shellStartupRisk = "writes a shell startup file"
 	instructionsRisk = "protected_instruction_file"
+	autoRunRisk      = "writes an automatically executed file"
 )
 
 // Device and descriptor paths that block or never terminate on read.
@@ -282,22 +283,22 @@ func (o *ops) bounded() bool {
 	if o.writableText() != "" {
 		return true
 	}
-	_, setting, ok := o.cfg.Setting(filesconfig.WriteSafeRoot)
+	_, setting, ok := o.cfg.Setting(toolsconfig.WriteSafeRoot)
 	return ok && o.cfg.Invalid(setting)
 }
 
 // writableText returns the raw WriteSafeRoot value, checking environment overrides before expanding the stored config string.
 func (o *ops) writableText() string {
-	if text := strings.TrimSpace(o.cfg.GetString(filesconfig.WriteSafeRoot)); text != "" {
+	if text := strings.TrimSpace(o.cfg.GetString(toolsconfig.WriteSafeRoot)); text != "" {
 		return text
 	}
-	_, setting, _ := o.cfg.Setting(filesconfig.WriteSafeRoot)
+	_, setting, _ := o.cfg.Setting(toolsconfig.WriteSafeRoot)
 	for _, variable := range setting.Env {
 		if text := strings.TrimSpace(o.cfg.Getenv(variable)); text != "" {
 			return text
 		}
 	}
-	text, _ := o.cfg.Expanded(o.cfg.Stored(filesconfig.WriteSafeRoot)).(string)
+	text, _ := o.cfg.Expanded(o.cfg.Stored(toolsconfig.WriteSafeRoot)).(string)
 	return strings.TrimSpace(text)
 }
 
@@ -344,7 +345,7 @@ func (o *ops) unbounded(p, verb string) string {
 	}
 	said := verb + " denied: " + p + " is outside the Writable folders."
 	// Surface any invalid WriteSafeRoot entry that was excluded from writable roots.
-	if _, setting, ok := o.cfg.Setting(filesconfig.WriteSafeRoot); ok {
+	if _, setting, ok := o.cfg.Setting(toolsconfig.WriteSafeRoot); ok {
 		if words := o.cfg.Unusable(setting); words != "" {
 			said += " " + strings.TrimSuffix(words, ".") + "."
 		}
@@ -706,26 +707,35 @@ func (o *ops) mirror(resolved string) string {
 		}
 		return ""
 	}
-	home := o.lease.Backend.Home
-	if home == "" || !o.env.Persistent() {
+	declared := o.lease.Backend.Home
+	if declared == "" || !o.env.Persistent() {
 		return ""
 	}
 	target := posixClean(resolved)
-	mount := posixClean(o.sandboxHomePath(home))
-	if !posixUnder(target, mount) || target == mount {
+	home := o.sandboxHome()
+	mount, inside := terminal.Located(declared, home, target)
+	if !inside || target == mount {
 		return ""
 	}
-	inner := strings.TrimPrefix(target, strings.TrimRight(mount, "/")+"/")
-	return fmt.Sprintf(mirrorWarning, target, mount, "the container's bind-mounted home, a per-task mirror that the host icebath process never reads. "+
-		"The authoritative file is '"+inner+"' under the real icebath folder.", "after explicit user direction, retry")
-}
-
-// sandboxHomePath expands a leading ~ in the backend's home path using the sandbox home directory.
-func (o *ops) sandboxHomePath(home string) string {
-	if strings.HasPrefix(home, "~") {
-		return fsx.Expand(home, o.sandboxHome())
+	if mount == "" {
+		mount = declared
 	}
-	return home
+	own, mine := terminal.Located(o.lease.Backend.ProfileHome(o.cfg), home, target)
+	switch {
+	case !mine:
+		return fmt.Sprintf(mirrorWarning, target, mount, "where the sandbox mirrors each profile's icebath folder. This path belongs to another "+
+			"profile, which this profile never reads or syncs.", "this guard after explicit user direction, retry")
+	case target == own:
+		return ""
+	case own == "":
+		return fmt.Sprintf(mirrorWarning, target, mount, "the sandbox mirror of this profile's icebath folder. Writes here only modify the mirror, "+
+			"not the host icebath files. The authoritative file is at the same path under the real icebath folder.",
+			"this guard after explicit user direction, retry")
+	}
+	inner := strings.TrimPrefix(target, own+"/")
+	return fmt.Sprintf(mirrorWarning, target, own, "the sandbox mirror of this profile's icebath folder. Writes here only modify the mirror, "+
+		"not the host icebath files. The authoritative file is '"+inner+"' under the real icebath folder.",
+		"this guard after explicit user direction, retry")
 }
 
 // binaryWrite blocks plain-text writes to container documents, SQLite sidecars, or existing binary files.

@@ -17,14 +17,14 @@ import (
 type unitFile struct {
 	// Command line of ExecStart, and the Environment assignments in order.
 	exec, env []string
-	// EnvironmentFile paths in order; a leading dash marks one that may be missing.
+	// EnvironmentFile paths in order, where a leading dash marks an optional file.
 	envFiles []string
-	// Account of User, empty for the scope's own account.
+	// User setting, or empty when running as the default manager account.
 	user string
-	// opaque reports a setting that changes the account, the environment or the file system the process sees in a way the
-	// definition alone does not tell: DynamicUser, PAMName, RootDirectory or RootImage.
-	opaque bool
-	owned  bool
+	// Directives that alter user identity, environment, or filesystem view dynamically (last value wins):
+	// DynamicUser, PAMName, RootDirectory, and RootImage.
+	dynamic, pam, rooted, imaged bool
+	owned                        bool
 	// stop is the TimeoutStopSec of the unit when it is whole seconds, else zero.
 	stop time.Duration
 }
@@ -114,12 +114,22 @@ func (u *unitFile) apply(text string) bool {
 				u.stop = time.Duration(n) * time.Second
 			}
 		case "DynamicUser":
-			u.opaque = u.opaque || value == "yes" || value == "true" || value == "1" || value == "on"
-		case "PAMName", "RootDirectory", "RootImage":
-			u.opaque = u.opaque || value != ""
+			u.dynamic = value == "yes" || value == "true" || value == "1" || value == "on"
+		case "PAMName":
+			u.pam = value != ""
+		case "RootDirectory":
+			u.rooted = value != ""
+		case "RootImage":
+			u.imaged = value != ""
 		}
 	}
 	return true
+}
+
+// opaque reports whether directives like DynamicUser, PAMName, RootDirectory, or RootImage
+// prevent statically determining the target account or settings folder from the unit definition.
+func (u unitFile) opaque() bool {
+	return u.dynamic || u.pam || u.rooted || u.imaged
 }
 
 // unitWords splits a unit file value into words the way systemd does: words are separated by spaces, single and double quotes group

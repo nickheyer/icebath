@@ -464,6 +464,14 @@ type RestoreResponse struct {
 	KeptEdits     []string `protobuf:"bytes,7,rep,name=kept_edits,json=keptEdits,proto3" json:"kept_edits,omitempty"`
 	KeptOversize  []string `protobuf:"bytes,8,rep,name=kept_oversize,json=keptOversize,proto3" json:"kept_oversize,omitempty"`
 	FailedDeletes []string `protobuf:"bytes,9,rep,name=failed_deletes,json=failedDeletes,proto3" json:"failed_deletes,omitempty"`
+	// Short hash of the checkpoint that holds the files as they were right before this restore, which undoing the rollback returns to.
+	// Empty when no such checkpoint exists, in which case the rollback cannot be undone.
+	Safety string `protobuf:"bytes,10,opt,name=safety,proto3" json:"safety,omitempty"`
+	// Relative paths the restore removed because the checkpoint does not contain them.
+	Deleted []string `protobuf:"bytes,11,rep,name=deleted,proto3" json:"deleted,omitempty"`
+	// Relative paths the restore left as they are because a link, junction or mount point sits above them, which writing them would go
+	// through.
+	Linked        []string `protobuf:"bytes,12,rep,name=linked,proto3" json:"linked,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -557,6 +565,27 @@ func (x *RestoreResponse) GetKeptOversize() []string {
 func (x *RestoreResponse) GetFailedDeletes() []string {
 	if x != nil {
 		return x.FailedDeletes
+	}
+	return nil
+}
+
+func (x *RestoreResponse) GetSafety() string {
+	if x != nil {
+		return x.Safety
+	}
+	return ""
+}
+
+func (x *RestoreResponse) GetDeleted() []string {
+	if x != nil {
+		return x.Deleted
+	}
+	return nil
+}
+
+func (x *RestoreResponse) GetLinked() []string {
+	if x != nil {
+		return x.Linked
 	}
 	return nil
 }
@@ -1265,7 +1294,7 @@ const file_icebath_plugins_checkpoints_v1_checkpoints_proto_rawDesc = "" +
 	"checkpoint\x12\x12\n" +
 	"\x04file\x18\x03 \x01(\tR\x04file\x12\x10\n" +
 	"\x03all\x18\x04 \x01(\bR\x03all\x12\x18\n" +
-	"\aprofile\x18\x05 \x01(\tR\aprofile\"\x97\x02\n" +
+	"\aprofile\x18\x05 \x01(\tR\aprofile\"\xe1\x02\n" +
 	"\x0fRestoreResponse\x12\x1f\n" +
 	"\vrestored_to\x18\x01 \x01(\tR\n" +
 	"restoredTo\x12\x16\n" +
@@ -1277,7 +1306,11 @@ const file_icebath_plugins_checkpoints_v1_checkpoints_proto_rawDesc = "" +
 	"\n" +
 	"kept_edits\x18\a \x03(\tR\tkeptEdits\x12#\n" +
 	"\rkept_oversize\x18\b \x03(\tR\fkeptOversize\x12%\n" +
-	"\x0efailed_deletes\x18\t \x03(\tR\rfailedDeletes\")\n" +
+	"\x0efailed_deletes\x18\t \x03(\tR\rfailedDeletes\x12\x16\n" +
+	"\x06safety\x18\n" +
+	" \x01(\tR\x06safety\x12\x18\n" +
+	"\adeleted\x18\v \x03(\tR\adeleted\x12\x16\n" +
+	"\x06linked\x18\f \x03(\tR\x06linked\")\n" +
 	"\rStatusRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\"\xd5\x01\n" +
 	"\aProject\x12\x12\n" +

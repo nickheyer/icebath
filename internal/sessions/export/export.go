@@ -21,6 +21,7 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	approvalsconfig "github.com/nickheyer/icebath/v2/internal/approvals/config"
 	"github.com/nickheyer/icebath/v2/internal/tools/redact"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/jsonx"
@@ -209,7 +210,9 @@ func record(t *sessionsv1.Transcript) map[string]any {
 		"pricing_version": strs.Nullable(usage.GetPricingVersion()), "title": strs.Nullable(s.GetTitle()), "title_source": strs.Nullable(s.GetTitleSource()),
 		"last_activity_at": seconds(s.GetUpdated()), "last_activity_description": strs.Nullable(s.GetActivity()),
 		"last_activity_provenance": strs.Nullable(s.GetLastActivityProvenance()), "rewind_count": s.GetRewinds(),
-		"archived": s.GetArchived(), "auto_archived": s.GetAutoArchived(), "pinned": s.GetPinned(), "hidden": s.GetHidden(), "yolo": s.GetYolo(),
+		"archived": s.GetArchived(), "auto_archived": s.GetAutoArchived(), "pinned": s.GetPinned(), "hidden": s.GetHidden(),
+		// Session-specific approval mode alongside the boolean flag used by the upstream format for off mode.
+		"approval_mode": strs.Nullable(s.GetApprovalMode()), "yolo": s.GetApprovalMode() == approvalsconfig.Off,
 		"last_read_at": seconds(s.GetRead()), "last_active": seconds(s.GetUpdated()), "project_id": projectOf(s),
 		"transport_profile": strs.Nullable(s.GetTransportProfile()), "fork_after_row_id": s.GetForkAfterRowId(),
 	}

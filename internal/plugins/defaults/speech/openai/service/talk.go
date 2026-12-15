@@ -3,15 +3,11 @@ package service
 import (
 	"context"
 	"errors"
-	"fmt"
 	"maps"
-	"strings"
 
-	openaiprovider "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/openai/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/speech/openai/config"
 	"github.com/nickheyer/icebath/v2/internal/speech"
 	"github.com/nickheyer/icebath/v2/internal/speech/compatible"
-	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
 // sessions bounds how many models one live voice request opens a session with before it gives up.
@@ -53,21 +49,9 @@ func talker(setup speech.Setup) speech.Talker {
 	}
 }
 
-// talkRoute resolves the API key and base URL for OpenAI live voice, sending the main OpenAI key only to OpenAI hosts.
+// talkRoute resolves the API key and base URL for OpenAI live voice.
 func talkRoute(job *speech.Job) (string, string, error) {
-	base := job.Text(config.LiveBaseURL, openaiprovider.BaseURL)
-	if dedicated := strings.TrimSpace(job.Getenv(config.AudioKeyEnv)); dedicated != "" {
-		return dedicated, base, nil
-	}
-	if httpx.BaseHostMatches(base, openaiprovider.Host) {
-		if key := audioKey(job); key != "" {
-			return key, base, nil
-		}
-	}
-	if private(base) || !httpx.BaseHostMatches(base, openaiprovider.Host) {
-		return compatible.Keyless, base, nil
-	}
-	return "", "", speech.Misconfigured(fmt.Sprintf(noKey, "Live voice"))
+	return route(job, config.LiveBaseURL, "Live voice")
 }
 
 // talking returns the model catalog for OpenAI live voice.
@@ -80,7 +64,7 @@ func talking(job *speech.Job) (compatible.Catalog, speech.OpenAI, error) {
 	if err != nil {
 		return compatible.Catalog{}, speech.OpenAI{}, err
 	}
-	return compatible.Catalog{Service: config.Name, Base: base, Key: key, Headers: headers}, speech.OpenAI{}, nil
+	return compatible.Catalog{Service: config.Name, Base: base, Key: key, Headers: headers, KeyAdvice: keyAdvice(key, base)}, speech.OpenAI{}, nil
 }
 
 // converse opens a live voice session, falling back through the models with live voice evidence when the service rejects an automatically
@@ -124,7 +108,7 @@ func session(ctx context.Context, job *speech.Job, c compatible.Catalog, model s
 		return speech.Answer{}, err
 	}
 	if err := speech.Failed(response); err != nil {
-		return speech.Answer{}, err
+		return speech.Answer{}, speech.Unkeyed(err, c.KeyAdvice)
 	}
 	reply, err := speech.Object(response, "OpenAI live session")
 	if err != nil {

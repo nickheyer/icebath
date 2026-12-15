@@ -22,6 +22,7 @@ import (
 	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
 	"github.com/nickheyer/icebath/v2/internal/transport"
 	"github.com/nickheyer/icebath/v2/pkg/acp"
+	"github.com/nickheyer/icebath/v2/pkg/fence"
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -106,7 +107,9 @@ func start(_ context.Context, l launch) (*process, error) {
 		return nil, err
 	}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = inR, outW, errW
-	if err := cmd.Start(); err != nil {
+	// Starts the external agent process under OS locked-skill protection since it can write files directly.
+	stamp := fence.Stamp()
+	if err := fence.Start(cmd); err != nil {
 		shut()
 		return nil, err
 	}
@@ -147,6 +150,14 @@ func start(_ context.Context, l launch) (*process, error) {
 		p.mu.Unlock()
 	}()
 	p.kill = func() { cmd.Process.Kill() }
+	// Where the hold cannot reach a running process, a lock change ends the program, and the next request starts it again.
+	go func() {
+		select {
+		case <-p.done:
+		case <-fence.Moved(stamp):
+			cmd.Process.Kill()
+		}
+	}()
 	var once sync.Once
 	p.stop = func() {
 		once.Do(func() {

@@ -25,7 +25,7 @@ func programmed(t *testing.T, text string) (Programs, *config.Config, string) {
 	cfg := config.New(dir)
 	p := (&Speech{}).SpeechPrograms()
 	p.names = func(cfg *config.Config) map[string]bool {
-		out := map[string]bool{"edge": false}
+		out := map[string]bool{"herald": false}
 		for _, key := range []string{p.Table, p.Section} {
 			for name, entry := range cast.ToStringMap(cfg.Stored(key)) {
 				if held, ok := entry.(map[string]any); ok && held["command"] != nil {
@@ -119,7 +119,7 @@ func TestSettingsRenameFollowsTheChoice(t *testing.T) {
 	}
 	// Conflicting, reserved, or table-level renames fail without modifying the file.
 	before = file(t, path)
-	for _, rename := range [][2]string{{"yours", "edge"}, {"yours", "other"}, {"yours", "legacy"}, {"yours", "providers"}} {
+	for _, rename := range [][2]string{{"yours", "herald"}, {"yours", "other"}, {"yours", "legacy"}, {"yours", "providers"}} {
 		if err := cfg.Rename(speechconfig.TTSCommands+"."+rename[0], rename[1]); err == nil {
 			t.Fatalf("expected error renaming %s to %s", rename[0], rename[1])
 		}
@@ -273,6 +273,25 @@ func TestKeyFindsAProgramInAnyCase(t *testing.T) {
 	}
 	if got := p.Key(cfg, "provider"); got != "" {
 		t.Fatalf("Key(provider) = %q, want empty", got)
+	}
+}
+
+func TestProgramsRejectBuiltInVoiceNames(t *testing.T) {
+	sp, cfg := testSpeechHost(t)
+	p := sp.SpeechPrograms()
+	cfg.Guard(p.Table, p.Guard())
+	if err := cfg.Change(speechconfig.TTSCommands+".custom", map[string]any{"command": "say -o {output_path} {input_path}"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, reserved := range []string{speechconfig.AutoVoice, None} {
+		err := cfg.Change(speechconfig.TTSCommands+"."+reserved, map[string]any{"command": "say -o {output_path} {input_path}"})
+		if err == nil || !strings.Contains(err.Error(), "is a built-in icebath service name") {
+			t.Errorf("adding program %q error = %v, want built-in name rejection", reserved, err)
+		}
+		_, err = p.Rename(cfg, "custom", reserved)
+		if err == nil || !strings.Contains(err.Error(), "is a built-in icebath service name") {
+			t.Errorf("renaming program to %q error = %v, want built-in name rejection", reserved, err)
+		}
 	}
 }
 

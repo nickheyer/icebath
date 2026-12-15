@@ -1,6 +1,12 @@
 package detect
 
-import "strings"
+import (
+	"regexp"
+	"slices"
+	"strings"
+
+	"github.com/nickheyer/icebath/v2/internal/approvals/shell"
+)
 
 // launcher defines an exec-wrapper program and its short/long options that consume a separate value token.
 type launcher struct {
@@ -9,24 +15,24 @@ type launcher struct {
 	long  []string
 }
 
-// Launchers that can appear in a pipeline before the target shell, ordered by match priority.
-var launchers = []launcher{
-	{"sudo", "ugUCDhpRrtT", []string{"user", "group", "other-user", "close-from", "chdir", "host", "prompt", "role", "type", "command-timeout",
-		"chroot"}},
-	{"doas", "uC", nil},
-	// -S STRING is the executed command itself rather than a skipped option value.
-	{"env", "uCa", []string{"unset", "chdir", "argv0"}},
-	{"exec", "a", nil},
-	{"command", "", nil},
-	{"nohup", "", nil},
-	{"nice", "n", []string{"adjustment"}},
-	{"time", "fo", []string{"format", "output"}},
-	{"timeout", "sk", []string{"signal", "kill-after"}},
-	{"stdbuf", "ioe", []string{"input", "output", "error"}},
-	{"busybox", "", nil},
-	{"setsid", "", nil},
-	{"ionice", "cnpPu", []string{"class", "classdata", "pid", "pgid", "uid"}},
-}
+// Launchers that can precede a target shell in a pipeline, longest name first: every wrapper in the shell table that runs its next word
+// directly after options, plus timeout (matched with its duration by launcherPattern). Option values come from the wrapper table, except
+// env -S and its long form where the argument string is the executed command itself.
+var launchers = func() []launcher {
+	var out []launcher
+	for _, name := range append(shell.Prefixes(), "timeout") {
+		short, long := shell.ValuedOptions(name)
+		if base, _ := shell.WrapperName(name); base == "env" {
+			short = strings.ReplaceAll(short, "S", "")
+			long = slices.DeleteFunc(long, func(option string) bool { return option == "split-string" })
+		}
+		for i, option := range long {
+			long[i] = regexp.QuoteMeta(option)
+		}
+		out = append(out, launcher{regexp.QuoteMeta(name), regexp.QuoteMeta(short), long})
+	}
+	return out
+}()
 
 // Optional drive letter and directory prefix before a program name (e.g., /usr/bin/, C:\msys64\usr\bin\, ./).
 const pipePathPrefix = `(?>(?:[a-zA-Z]:)?(?:[.\w~-]*+[/\\])*+)`

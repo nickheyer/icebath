@@ -2,6 +2,7 @@ package detect
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -18,6 +19,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/approvals/shell"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -57,7 +59,7 @@ var (
 	launchctlVerb    = regexp2.MustCompile(dialect(`(?i)\blaunchctl\s+(?:kickstart|unload|load|stop|restart|bootout|kill|disable|remove)\b`), regexp2.None)
 	gatewayLabel     = regexp2.MustCompile(dialect(`(?i)\bicebath[.\-]?gateway\b`), regexp2.None)
 	dotArgument      = regexp.MustCompile(`^\.[A-Za-z]`)
-	pipeToShell      = regexp2.MustCompile(dialect(`\|\s*&?\s*(?:sudo\s+)?(?:sh|bash|dash|ksh|zsh|xargs|eval|source)\b`), regexp2.None)
+	pipeToShell      = regexp2.MustCompile(dialect(`\|\s*&?\s*(?:sudo\s+)?(?:`+shell.ShellPattern+`|xargs|eval|source)\b`), regexp2.None)
 )
 
 var pkillArgOptions = strs.Set("-g", "--pgroup", "-G", "--group", "-P", "--parent", "-s", "--session", "-t", "--terminal", "-u", "--euid", "-U",
@@ -76,27 +78,9 @@ var (
 	nameEnumerators = strs.Set("pgrep", "pidof", "get-process")
 	// Argument patterns indicating an operand may execute shell code inside a data sink.
 	unsafeDataMarkers = []string{"`", "$(", "<(", ">(", `\!`}
-	// Transparent command wrappers and their value-taking options/leading operand counts.
-	transparent       = strs.Set("sudo", "doas", "env", "nohup", "setsid", "nice", "ionice", "stdbuf", "timeout", "exec", "command", "builtin", "eatmydata", "pkexec", "su", "runuser", "setpriv", "systemd-run", "nsenter", "unshare")
-	transparentValues = map[string]map[string]bool{
-		"sudo":        strs.Set("-u", "-g", "-U", "-C", "-p", "-r", "-t", "-T", "--user", "--group", "--prompt"),
-		"doas":        strs.Set("-u", "-C"),
-		"env":         strs.Set("-u", "--unset", "-S", "--split-string", "-C", "--chdir"),
-		"nice":        strs.Set("-n", "--adjustment"),
-		"ionice":      strs.Set("-c", "-n", "-p", "--class", "--classdata"),
-		"stdbuf":      strs.Set("-i", "-o", "-e", "--input", "--output", "--error"),
-		"timeout":     strs.Set("-s", "-k", "--signal", "--kill-after"),
-		"pkexec":      strs.Set("--user"),
-		"su":          strs.Set("-s", "--shell", "-g", "--group", "-G", "--supp-group"),
-		"runuser":     strs.Set("-u", "--user", "-s", "--shell", "-g", "--group", "-G", "--supp-group"),
-		"setpriv":     strs.Set("--reuid", "--regid", "--groups", "--inh-caps", "--ambient-caps", "--bounding-set", "--selinux-label", "--apparmor-profile"),
-		"systemd-run": strs.Set("-u", "--unit", "-p", "--property", "-E", "--setenv", "--slice", "--description", "--uid", "--gid", "--on-calendar", "--service-type"),
-		"nsenter":     strs.Set("-t", "--target", "-S", "--setuid", "-G", "--setgid", "-r", "--root", "-w", "--wd"),
-		"unshare":     strs.Set("--map-user", "--map-group", "--setgroups", "-R", "--root", "-w", "--wd"),
-	}
-	transparentOperands = map[string]int{"timeout": 1}
 )
 
+// Maximum wrapper nesting the lifecycle peel follows in one segment.
 const maxPeels = 8
 
 // hostName reports whether value matches the host binary or Python interpreter image name.
@@ -200,11 +184,12 @@ func killerReachesHost(name string, args []string) bool {
 	return false
 }
 
-// segmentKillsHost reports whether a command segment invokes any process killer against the host process.
+// segmentKillsHost reports whether a command segment invokes a process killer against the host process, either directly or behind
+// wrapper commands across all wrapper option interpretations.
 func segmentKillsHost(tokens []string, killers map[string]bool) bool {
 	var candidates []int
-	if index, ok := executedIndex(tokens); ok {
-		candidates = append(candidates, index)
+	if index, ok := commandIndex(tokens); ok {
+		candidates = append(candidates, commandStarts(tokens, index)...)
 	}
 	for i, token := range tokens {
 		if killers[strings.TrimSuffix(pythonLowerName(executableName(token)), ".exe")] {
@@ -212,6 +197,9 @@ func segmentKillsHost(tokens []string, killers map[string]bool) bool {
 		}
 	}
 	for _, at := range candidates {
+		if at >= len(tokens) {
+			continue
+		}
 		name := strings.TrimSuffix(pythonLowerName(executableName(tokens[at])), ".exe")
 		if killers[name] && killerReachesHost(name, tokens[at+1:]) {
 			return true
@@ -245,7 +233,7 @@ func ContainsLifecycle(text, profile string) bool {
 	if text == "" {
 		return false
 	}
-	normalized := continuation.ReplaceAllString(terminal.StripDataHeredocs(text), " ")
+	normalized := continuation.ReplaceAllString(shell.StripDataHeredocs(text), " ")
 	if matches(lifecyclePattern, normalized) {
 		return true
 	}
@@ -273,7 +261,7 @@ func ContainsLifecycle(text, profile string) bool {
 // FirstLifecycle returns the command-shaped span ContainsLifecycle keys on, for refusal text, from the raw text or a shell-tokenized
 // segment. It returns "" when only the profile-flag, split-label launchctl or host-kill pass fired.
 func FirstLifecycle(text string) string {
-	normalized := continuation.ReplaceAllString(terminal.StripDataHeredocs(text), " ")
+	normalized := continuation.ReplaceAllString(shell.StripDataHeredocs(text), " ")
 	if m, err := lifecyclePattern.FindStringMatch(normalized); err == nil && m != nil {
 		return m.String()
 	}
@@ -316,8 +304,10 @@ func logicalLines(text string) []string {
 	return lines
 }
 
+// lifecycleTokens splits line into words and ; & | ( ) runs, dropping every redirection with its target the way the shell removes it
+// before it runs a command, so bash -c >/dev/null 'x' reads as bash -c 'x' and the & of 2>&1 separates nothing.
 func lifecycleTokens(line string) ([]string, error) {
-	return shell.SplitPunct(line, ";&|()", true)
+	return shell.SplitCommands(line, true)
 }
 
 func control(token string) bool {
@@ -377,39 +367,23 @@ func executableName(token string) string {
 	return name
 }
 
-// peel returns the segment index past transparent wrappers and their options/operands.
-func peel(segment []string, index int) int {
-	for range maxPeels {
-		if index >= len(segment) {
-			return index
-		}
-		name := executableName(segment[index])
-		if !transparent[name] {
-			return index
-		}
-		values := transparentValues[name]
-		for index++; index < len(segment); {
-			token := segment[index]
-			if token == "--" {
-				index++
-				break
-			}
-			if values[token] {
-				index += 2
-				continue
-			}
-			if !strings.HasPrefix(token, "-") && !shell.Assigns(token) {
-				break
-			}
-			index++
-		}
-		for range transparentOperands[name] {
-			if index < len(segment) && !strings.HasPrefix(segment[index], "-") {
-				index++
-			}
+// wrappedStarts returns segment indices for every command that the wrapper at index may invoke as an argument vector, plus any command
+// strings passed to a shell across all option interpretations.
+func wrappedStarts(segment []string, index int) (starts []int, codes []string) {
+	if index >= len(segment) {
+		return nil, nil
+	}
+	for _, run := range shell.Runs(segment[index], segment[index+1:]) {
+		switch {
+		case run.Shell:
+			codes = append(codes, run.Code)
+		case run.Fill != "":
+			codes = append(codes, shell.Join(run.Argv(segment[index+1:])...))
+		default:
+			starts = append(starts, index+1+run.At)
 		}
 	}
-	return index
+	return starts, codes
 }
 
 // commandIndex returns the index of the first non-assignment token in segment.
@@ -422,24 +396,19 @@ func commandIndex(segment []string) (int, bool) {
 	return 0, false
 }
 
-// executedIndex returns the index of the executed command in segment after stripping assignments and wrappers.
-func executedIndex(segment []string) (int, bool) {
-	index, ok := commandIndex(segment)
-	if !ok {
-		return 0, false
-	}
-	if index = peel(segment, index); index < len(segment) {
-		return index, true
-	}
-	return 0, false
-}
-
-// ContainsLaunchctlSubmit reports whether command runs launchctl submit or bootstrap.
+// ContainsLaunchctlSubmit reports whether command runs launchctl submit or bootstrap, either directly or behind wrapper commands across
+// all wrapper option interpretations.
 func ContainsLaunchctlSubmit(command string) bool {
 	for _, segment := range lifecycleSegments(command) {
-		if index, ok := executedIndex(segment); ok && executableName(segment[index]) == "launchctl" && index+1 < len(segment) {
-			if verb := pythonLowerName(segment[index+1]); verb == "submit" || verb == "bootstrap" {
-				return true
+		index, ok := commandIndex(segment)
+		if !ok {
+			continue
+		}
+		for _, at := range commandStarts(segment, index) {
+			if at+1 < len(segment) && executableName(segment[at]) == "launchctl" {
+				if verb := pythonLowerName(segment[at+1]); verb == "submit" || verb == "bootstrap" {
+					return true
+				}
 			}
 		}
 	}
@@ -518,9 +487,8 @@ const (
 )
 
 var (
-	cloudMarkers   = strs.Set("Mobile Documents", "CloudStorage")
-	stringCommands = map[string][]string{"env": {"-S", "--split-string"}, "su": {"-c", "--command"}, "runuser": {"-c", "--command"}}
-	binaryMagics   = [][]byte{[]byte("\x7fELF"), {0xfe, 0xed, 0xfa, 0xce}, {0xfe, 0xed, 0xfa, 0xcf}, {0xce, 0xfa, 0xed, 0xfe},
+	cloudMarkers = strs.Set("Mobile Documents", "CloudStorage")
+	binaryMagics = [][]byte{[]byte("\x7fELF"), {0xfe, 0xed, 0xfa, 0xce}, {0xfe, 0xed, 0xfa, 0xcf}, {0xce, 0xfa, 0xed, 0xfe},
 		{0xcf, 0xfa, 0xed, 0xfe}, {0xca, 0xfe, 0xba, 0xbe}, []byte("MZ"), []byte("!<arch>"), {0x1f, 0x8b}, []byte("PK\x03\x04")}
 )
 
@@ -535,6 +503,10 @@ type budget struct {
 	written map[string][]string
 	// Process id of the running gateway, whose literal kill the walk refuses (0 skips that check).
 	pid int
+	// The walk reads a command about to run rather than a job's prompt, so a program on it the reader cannot see fails closed.
+	strict bool
+	// Shell state the command starts in from the session's earlier commands, or nil
+	carried *shell.Carried
 }
 
 func newBudget() *budget {
@@ -633,13 +605,19 @@ func scriptsAt(segment []string, index int, cwd string) []string {
 			return add(segment[index+1])
 		}
 		return nil
-	case shell.Shells[name]:
+	case isShell(executable):
 		args := segment[index+1:]
-		commandFlag, _, _, pos := bashOptionCursor(args)
-		if !commandFlag && pos < len(args) {
-			return add(args[pos])
+		var out []string
+		for _, call := range shell.Calls(executable, args) {
+			if script, ok := call.Script(args); ok {
+				for _, p := range add(script) {
+					if !slices.Contains(out, p) {
+						out = append(out, p)
+					}
+				}
+			}
 		}
-		return nil
+		return out
 	case strings.Trim(executable, "/") != "" && (strings.Contains(executable, "/") || strings.HasSuffix(executable, ".sh") ||
 		strings.HasSuffix(executable, ".bash") || strings.HasSuffix(executable, ".zsh")):
 		return add(executable)
@@ -647,47 +625,114 @@ func scriptsAt(segment []string, index int, cwd string) []string {
 	return nil
 }
 
-// referencedScripts returns script paths referenced directly or behind wrapper commands.
+// referencedScripts collects script paths referenced directly or behind wrapper commands (across all wrapper option interpretations),
+// plus startup files sourced via BASH_ENV and ENV.
 func referencedScripts(command, cwd string) []string {
 	var out []string
 	for _, segment := range lifecycleSegments(command) {
+		// A shell sources the file BASH_ENV (bash) or ENV (sh, dash, ksh) names as it starts, set before it or through env.
+		for _, token := range segment {
+			if name, value, _ := strings.Cut(token, "="); shell.Assigns(token) && (name == "BASH_ENV" || name == "ENV") && value != "" {
+				if p, ok := candidate(value, cwd); ok {
+					out = append(out, p)
+				}
+			}
+		}
 		index, ok := commandIndex(segment)
 		if !ok {
 			continue
 		}
-		out = append(out, scriptsAt(segment, index, cwd)...)
-		if peeled := peel(segment, index); peeled != index {
-			out = append(out, scriptsAt(segment, peeled, cwd)...)
+		for _, at := range commandStarts(segment, index) {
+			out = append(out, scriptsAt(segment, at, cwd)...)
 		}
 	}
 	return out
 }
 
-// shellPayloads extracts inline command strings passed to shell -c, su -c, runuser -c, or env -S.
+// commandStarts returns index along with the segment index of every wrapped command reachable from index across all option interpretations.
+func commandStarts(segment []string, index int) []int {
+	starts := []int{index}
+	known := map[int]bool{index: true}
+	// Each index of the segment is a start at most once, so the walk ends after at most one pass per word.
+	for k := 0; k < len(starts); k++ {
+		next, _ := wrappedStarts(segment, starts[k])
+		for _, at := range next {
+			if !known[at] {
+				known[at] = true
+				starts = append(starts, at)
+			}
+		}
+	}
+	return starts
+}
+
+// shellPayloads extracts inline command strings executed by command: shell -c strings across all applicable option grammars and command
+// strings passed to shells by wrappers (su -c, env -S, flock -c, watch, ssh, script -c, tmux, etc.) across all option interpretations.
 func shellPayloads(command string) []string {
-	var out []string
+	out, _, _ := readPayloads(command, nil)
+	return out
+}
+
+// readPayloads combines shellPayloads with every other executed payload found by the approvals reader (stdin programs, inline interpreter
+// commands, encoded/carried PowerShell, cmd /c, xargs items, expanded variants, carried shell state commands, and eval code), returning
+// any unanalyzable construct reason (or "") and whether the command runs a program (shell.RunsProgram). Pass nil for carried when starting fresh.
+func readPayloads(command string, carried *shell.Carried) (out []string, unread string, runs bool) {
+	seen := map[string]bool{}
+	keep := func(payload string) {
+		if payload != "" && !seen[payload] {
+			seen[payload] = true
+			out = append(out, payload)
+		}
+	}
+	l := shell.NewIn(command, carried)
+	if err := l.Run(func() {
+		runs = l.RunsProgram(command)
+		for f := range execFindings(l, command) {
+			if f.has {
+				keep(f.payload)
+			}
+		}
+		for _, resolved := range l.Resolved(command) {
+			keep(resolved)
+		}
+		eachEval(l, command, func(code string) bool {
+			keep(code)
+			return true
+		})
+	}); err != nil {
+		unread, runs = "the command is too long or complex to read fully", true
+	}
+	// Lifecycle scanning must inspect every executed program, including downloaded pipes that also raise remote-content findings.
+	unread = cmp.Or(unread, l.Unseen())
 	for _, segment := range lifecycleSegments(command) {
 		index, ok := commandIndex(segment)
 		if !ok {
 			continue
 		}
-		for _, option := range stringCommands[executableName(segment[index])] {
-			for i := index + 1; i < len(segment); i++ {
-				if segment[i] == option && i+1 < len(segment) {
-					out = append(out, segment[i+1])
-				} else if value, ok := strings.CutPrefix(segment[i], option+"="); ok {
-					out = append(out, value)
+		for _, at := range commandStarts(segment, index) {
+			if at >= len(segment) {
+				continue
+			}
+			if isShell(segment[at]) {
+				for _, call := range shell.Calls(segment[at], segment[at+1:]) {
+					if call.Has {
+						keep(call.Code)
+					}
 				}
 			}
-		}
-		if index, ok = executedIndex(segment); !ok || !shell.Shells[executableName(segment[index])] {
-			continue
-		}
-		if _, payload, has := bashExecPayload(segment[index+1:]); has {
-			out = append(out, payload)
+			_, codes := wrappedStarts(segment, at)
+			for _, code := range codes {
+				keep(code)
+			}
 		}
 	}
-	return out
+	return out, unread, runs
+}
+
+// isShell reports whether word is a shell recognized by shell.Calls, regardless of path prefix, case, version, or restricted spelling.
+func isShell(word string) bool {
+	_, ok := shell.ShellName(word)
+	return ok
 }
 
 // binary reports whether data begins with a known executable/archive magic header (shebangs are treated as scripts).
@@ -708,37 +753,30 @@ func readScript(path string, limit int) (string, bool, string) {
 	if strings.IndexByte(path, 0) >= 0 {
 		return "", false, ""
 	}
-	if heldOpen(path) {
+	// A shared read-descriptor table serves every reader in this process (sqlitex): files currently open by an active SQLite connection are
+	// skipped, and other files are opened without disrupting POSIX locks while keeping database descriptors cached across readers. Empty
+	// files (which cannot execute commands and may be newly created SQLite databases), directories, pipes, and devices are not opened.
+	if sqlitex.HeldOpen(path) {
 		return "", false, liveDatabaseReason(path)
 	}
-	// An empty script runs nothing, and an empty file may be a database SQLite is creating, so it is not opened.
-	if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() && info.Size() == 0 {
-		return "", true, ""
-	}
-	f, done, err := openScript(path)
-	if err != nil {
-		return "", false, ""
-	}
-	// Reads go through ReadAt, since a descriptor kept for a database file is shared by every scan of that file.
-	var head []byte
-	defer func() { done(head) }()
-	st, err := f.Stat()
-	if err != nil {
-		return "", false, ""
-	}
-	if !st.Mode().IsRegular() {
-		if st.IsDir() {
+	f, st, err := sqlitex.OpenRegular(path)
+	switch {
+	case errors.Is(err, sqlitex.ErrNotRegular):
+		if st != nil && st.IsDir() {
 			return "", false, ""
 		}
 		return "", false, fmt.Sprintf("`%s` is not a regular file", path)
+	case err != nil:
+		return "", false, ""
 	}
+	defer f.Close()
+	// Reads use ReadAt because cached database file descriptors are shared across concurrent readers.
 	buf := make([]byte, sniffBytes)
 	n, err := f.ReadAt(buf, 0)
 	if err != nil && n == 0 && !errors.Is(err, io.EOF) {
 		return "", false, ""
 	}
 	data := buf[:n]
-	head = data
 	if binary(data) {
 		return "", false, ""
 	}
@@ -771,8 +809,14 @@ func (b *budget) walk(command, cwd, profile string, depth int, visited map[strin
 	if depth >= maxScriptDepth {
 		return runs
 	}
-	plain := terminal.StripInertHeredocs(command)
-	for _, payload := range shellPayloads(plain) {
+	plain := shell.StripInertHeredocs(command)
+	// The commands the carried state runs and makes programs run are read once, with the top-level command.
+	carried := b.carried
+	if depth > 0 {
+		carried = carried.Nested()
+	}
+	payloads, unread, programs := readPayloads(plain, carried)
+	for _, payload := range payloads {
 		if recurse(payload, cwd, runs, false) {
 			return true
 		}
@@ -782,6 +826,14 @@ func (b *budget) walk(command, cwd, profile string, depth int, visited map[strin
 		runs bool
 	}
 	var scripts []script
+	if depth == 0 && programs {
+		// Every shell the command starts sources the startup file the carried BASH_ENV or ENV names.
+		for _, startup := range b.carried.Startup() {
+			if p, ok := candidate(startup, cwd); ok {
+				scripts = append(scripts, script{p, runs})
+			}
+		}
+	}
 	for _, p := range referencedScripts(plain, cwd) {
 		scripts = append(scripts, script{p, runs})
 	}
@@ -865,13 +917,17 @@ func (b *budget) walk(command, cwd, profile string, depth int, visited map[strin
 			return true
 		}
 	}
+	// Any uninspected command (such as a piped download or dynamic eval) could stop the gateway just like an unreadable script.
+	if unread != "" && runs && depth == 0 && b.strict {
+		return b.unreadable("", "the command runs a program the guard cannot read ("+unread+")")
+	}
 	return false
 }
 
 // collectWritten records every heredoc body command writes to a path. Every body is kept, not the last: the script may run between two
 // writes (an overwrite after a run) or hold several appended bodies.
 func (b *budget) collectWritten(command, cwd string) {
-	for unit, body := range terminal.HeredocWrites(command) {
+	for unit, body := range shell.HeredocWrites(command) {
 		for _, target := range writeTargets(unit) {
 			if path, ok := candidate(target, cwd); ok {
 				key := writtenKey(path, cwd)
@@ -921,26 +977,31 @@ func writeTargets(unit string) []string {
 	}
 	var out []string
 	for _, segment := range splitSegments(tokens, false) {
-		index, ok := executedIndex(segment)
+		first, ok := commandIndex(segment)
 		if !ok {
 			continue
 		}
-		name := executableName(segment[index])
-		if name != "cat" && name != "tee" {
-			continue
-		}
-		operator := ""
-		for _, token := range segment[index+1:] {
-			switch {
-			case operator != "":
-				if fileRedirects[operator] {
+		for _, index := range commandStarts(segment, first) {
+			if index >= len(segment) {
+				continue
+			}
+			name := executableName(segment[index])
+			if name != "cat" && name != "tee" {
+				continue
+			}
+			operator := ""
+			for _, token := range segment[index+1:] {
+				switch {
+				case operator != "":
+					if fileRedirects[operator] {
+						out = append(out, token)
+					}
+					operator = ""
+				case strings.Trim(token, "<>|&") == "":
+					operator = token
+				case name == "tee" && !strings.HasPrefix(token, "-"):
 					out = append(out, token)
 				}
-				operator = ""
-			case strings.Trim(token, "<>|&") == "":
-				operator = token
-			case name == "tee" && !strings.HasPrefix(token, "-"):
-				out = append(out, token)
 			}
 		}
 	}
@@ -973,18 +1034,27 @@ func ScanJob(prompt, script, profile string) (unsafe bool, refusal string) {
 			}
 			return lifecycleOutsideData(combined, profile), ""
 		}
-		return ScanLifecycle(combined, filepath.Dir(script), profile, 0, nil)
+		return scanLifecycle(combined, filepath.Dir(script), profile, 0, nil, false, nil)
 	}
-	return ScanLifecycle(combined, "", profile, 0, nil)
+	return scanLifecycle(combined, "", profile, 0, nil, false, nil)
 }
 
 // ScanLifecycle reports whether command or any script it invokes stops or restarts the gateway for profile.
 // read fetches scripts via the session backend when unavailable locally, and refusal explains any fail-closed block. pid is the
-// gateway's own process id when the command runs in this process's PID namespace, so an executed kill naming it literally is refused
-// too, or 0 when it runs elsewhere (a sandbox or remote machine has its own process table) or later (a scheduled job).
-func ScanLifecycle(command, cwd, profile string, pid int, read func(string) (string, bool)) (unsafe bool, refusal string) {
+// gateway's own process id when the command runs in this process's PID namespace (so literal kills targeting it are refused), or 0
+// when running in a sandbox, remote host, or scheduled job. carried supplies prior session shell state (nil when starting fresh),
+// evaluating its variables, functions, aliases, startup scripts (BASH_ENV/ENV), and inline commands alongside command.
+func ScanLifecycle(command, cwd, profile string, pid int, read func(string) (string, bool), carried *shell.Carried) (unsafe bool,
+	refusal string) {
+	return scanLifecycle(command, cwd, profile, pid, read, true, carried)
+}
+
+// scanLifecycle is ScanLifecycle, with strict set for a command about to run and clear for a scheduled job's prompt, which is prose for
+// the agent rather than a command.
+func scanLifecycle(command, cwd, profile string, pid int, read func(string) (string, bool), strict bool, carried *shell.Carried) (unsafe bool,
+	refusal string) {
 	b := newBudget()
-	b.pid = pid
+	b.pid, b.strict, b.carried = pid, strict, carried
 	defer func() {
 		if p := recover(); p != nil {
 			log.Warn().Str("panic", fmt.Sprint(p)).Msg("lifecycle guard referenced-script walk failed, falling back to direct-scan verdict")

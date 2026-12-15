@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"math"
 	"net/http"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -22,6 +21,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/runner"
 	"github.com/nickheyer/icebath/v2/internal/server"
+	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/sessions/authority"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
@@ -338,25 +338,8 @@ func (t *turn) used(ctx context.Context) usage {
 		return usage{}
 	}
 	tip := cmp.Or(t.run.Reply.Session, t.run.Current(), t.began)
-	if tip == "" {
-		return usage{}
-	}
-	ids := []string{tip}
-	if chain, err := store.Lineage(ctx, tip); err == nil && len(chain) > 0 {
-		start := 0
-		if t.began != "" {
-			if idx := slices.Index(chain, t.began); idx >= 0 {
-				start = idx
-			} else {
-				start = len(chain)
-			}
-		}
-		if start < len(chain) {
-			ids = chain[start:]
-		}
-	}
 	var out usage
-	for _, id := range ids {
+	for _, id := range sessions.TurnSegments(ctx, store, t.began, tip) {
 		if id == "" {
 			continue
 		}

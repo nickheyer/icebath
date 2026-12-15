@@ -430,7 +430,7 @@ func (a *Agent) goalOutgrown(r *run) {
 		tried.tries++
 		r.outgrown.goal = tried
 		a.notify(r, goalOnceMore)
-		a.continueGoal(r, prompt)
+		a.continueGoal(r, g.By, prompt)
 		r.mu.Unlock()
 		return
 	}

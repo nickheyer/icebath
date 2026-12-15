@@ -1,6 +1,7 @@
 package speech
 
 import (
+	"errors"
 	"slices"
 	"sync"
 )
@@ -20,17 +21,19 @@ type residentEntry[T Model] struct {
 }
 
 type inflightLoad[T Model] struct {
-	done  chan struct{}
-	model T
-	err   error
+	done    chan struct{}
+	model   T
+	err     error
+	waiters int
 }
 
 // Resident caches up to residentMax loaded voice models by key with singleflight loading, reference counting, and LRU eviction.
 type Resident[T Model] struct {
-	mu      sync.Mutex
-	keys    []string
-	held    map[string]*residentEntry[T]
-	loading map[string]*inflightLoad[T]
+	mu         sync.Mutex
+	keys       []string
+	held       map[string]*residentEntry[T]
+	loading    map[string]*inflightLoad[T]
+	generation int
 }
 
 // Load returns the cached model for key, or loads and caches it while evicting the least recently used entry if over residentMax.
@@ -61,8 +64,12 @@ func (r *Resident[T]) Acquire(key string, load func() (T, error)) (T, bool, func
 			return e.model, true, func() { once.Do(func() { r.release(e) }) }, nil
 		}
 		if wait, ok := r.loading[key]; ok {
+			wait.waiters++
 			r.mu.Unlock()
 			<-wait.done
+			r.mu.Lock()
+			wait.waiters--
+			r.mu.Unlock()
 			if wait.err != nil {
 				return zero, false, func() {}, wait.err
 			}
@@ -71,23 +78,35 @@ func (r *Resident[T]) Acquire(key string, load func() (T, error)) (T, bool, func
 		if r.loading == nil {
 			r.loading = map[string]*inflightLoad[T]{}
 		}
+		gen := r.generation
 		flight := &inflightLoad[T]{done: make(chan struct{})}
 		r.loading[key] = flight
 		r.mu.Unlock()
 
-		flight.model, flight.err = load()
+		model, err := r.callLoad(key, flight, load)
 
 		r.mu.Lock()
-		delete(r.loading, key)
-		close(flight.done)
-		if flight.err != nil {
+		if r.loading[key] == flight {
+			delete(r.loading, key)
+		}
+		flight.model, flight.err = model, err
+		if err != nil {
+			close(flight.done)
 			r.mu.Unlock()
-			return zero, false, func() {}, flight.err
+			return zero, false, func() {}, err
+		}
+		if r.generation != gen {
+			// Clear ran while load was in flight, so leave it uncached and close once this caller releases.
+			close(flight.done)
+			r.mu.Unlock()
+			e := &residentEntry[T]{model: model, refs: 1, closing: true}
+			var once sync.Once
+			return e.model, false, func() { once.Do(func() { r.release(e) }) }, nil
 		}
 		if r.held == nil {
 			r.held = map[string]*residentEntry[T]{}
 		}
-		e := &residentEntry[T]{model: flight.model, refs: 1}
+		e := &residentEntry[T]{model: model, refs: 1}
 		var toClose []T
 		if prev, ok := r.held[key]; ok {
 			r.keys = slices.DeleteFunc(r.keys, func(k string) bool { return k == key })
@@ -109,6 +128,7 @@ func (r *Resident[T]) Acquire(key string, load func() (T, error)) (T, bool, func
 				}
 			}
 		}
+		close(flight.done)
 		r.mu.Unlock()
 		for _, old := range toClose {
 			go old.Close()
@@ -116,6 +136,25 @@ func (r *Resident[T]) Acquire(key string, load func() (T, error)) (T, bool, func
 		var once sync.Once
 		return e.model, false, func() { once.Do(func() { r.release(e) }) }, nil
 	}
+}
+
+func (r *Resident[T]) callLoad(key string, flight *inflightLoad[T], load func() (T, error)) (model T, err error) {
+	settled := false
+	defer func() {
+		if settled {
+			return
+		}
+		r.mu.Lock()
+		if r.loading[key] == flight {
+			delete(r.loading, key)
+		}
+		flight.err = errors.New("resident model loader panicked")
+		close(flight.done)
+		r.mu.Unlock()
+	}()
+	model, err = load()
+	settled = true
+	return model, err
 }
 
 func (r *Resident[T]) release(e *residentEntry[T]) {
@@ -149,6 +188,7 @@ func (r *Resident[T]) Evict(key string, target T) {
 // Clear evicts all cached models, closing idle entries immediately and in-flight entries once released.
 func (r *Resident[T]) Clear() int {
 	r.mu.Lock()
+	r.generation++
 	held := r.held
 	r.keys, r.held = nil, nil
 	var toClose []T

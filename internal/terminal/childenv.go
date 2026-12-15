@@ -23,6 +23,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
 // blocked lists core credential variables excluded from all commands (GitHub tokens, sudo password, sign-in seed, HTTP API key, and
@@ -35,7 +36,7 @@ const forcePrefix = "_ICEBATH_FORCE_"
 
 // supervisorIdentity lists process-supervisor and terminal-resume variables stripped from child processes.
 var supervisorIdentity = []string{"ICEBATH_LAUNCHD_LABEL", "ICEBATH_GATEWAY_EXTERNAL_SUPERVISOR", "NOTIFY_SOCKET", "WATCHDOG_USEC", "WATCHDOG_PID",
-	"OSC7577_TOKEN", SpawnEnv}
+	term.ResumeVariable, SpawnEnv}
 
 // LineageEnv marks processes started during an agent turn so nested runs are not treated as direct user invocations.
 const LineageEnv = "ICEBATH_TURN_LINEAGE"

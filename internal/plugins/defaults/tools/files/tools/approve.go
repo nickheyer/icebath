@@ -129,6 +129,14 @@ func (t *trial) changed(o *ops) []string {
 	return out
 }
 
+// starting notifies Starter registrants right before the first file mutation, after approval checks pass.
+// Dry runs and bound backends (such as the user's own computer) do not modify local host files, so they skip notification.
+func (o *ops) starting() {
+	if o.trial == nil && o.call != nil && (o.lease == nil || !o.lease.Backend.Bound) {
+		o.call.Starting(o.ctx)
+	}
+}
+
 // asking reports whether edit approval prompts are enabled for this session.
 func (o *ops) asking() bool {
 	switch o.cfg.GetString(toolsconfig.EditApproval) {

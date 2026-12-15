@@ -23,6 +23,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/profile"
 	"github.com/nickheyer/icebath/v2/internal/runner"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -106,7 +107,7 @@ func (v *Verbs) follow(ctx context.Context, from From, store *board.Store, task 
 	}
 	sub, ok, err := v.place(ctx, from)
 	if err == nil && ok {
-		sub.Task = task
+		sub.Task, sub.By = task, tools.AuthorOf(ctx)
 		_, err = store.Subscribe(ctx, sub)
 	}
 	if err != nil {
@@ -705,7 +706,7 @@ func (v *Verbs) subscribe(c *call) (string, error) {
 		return "", errors.New("No active chat or session to subscribe. Run /kanban subscribe in the target chat/session, or " +
 			"pass --app and --chat, or --session.")
 	}
-	sub.Task = id
+	sub.Task, sub.By = id, tools.AuthorOf(c.ctx)
 	if mode := c.Value("mode"); mode != "" {
 		sub.Mode = mode
 	}

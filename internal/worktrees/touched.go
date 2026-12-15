@@ -70,16 +70,20 @@ func gitDirOf(root string) (string, bool) {
 	if err != nil || !utf8.Valid(data) {
 		return "", false
 	}
-	pointer, ok := strings.CutPrefix(strings.TrimSpace(strings.TrimPrefix(string(data), bom)), "gitdir:")
-	if !ok {
+	// git reads a gitfile as "gitdir: " and a path, with only the line ending trimmed, so a path ending in any other space keeps it.
+	pointer, ok := strings.CutPrefix(strings.TrimRight(strings.TrimPrefix(string(data), bom), "\r\n"), "gitdir: ")
+	if !ok || pointer == "" {
 		return "", false
 	}
-	dir := native(strings.TrimSpace(pointer))
+	dir := native(pointer)
 	if !filepath.IsAbs(dir) {
 		dir = filepath.Join(root, dir)
 	}
 	return fsx.Resolved(dir), true
 }
+
+// The whitespace git trims from a ref file, its isspace: ASCII space, tab, line feed and carriage return.
+const gitSpace = " \t\n\r"
 
 // Head returns the checked-out branch name for root, or empty if detached or unreadable.
 func Head(root string) string {
@@ -95,14 +99,18 @@ func Head(root string) string {
 	if err != nil || !utf8.Valid(data) {
 		return ""
 	}
-	ref, ok := strings.CutPrefix(strings.TrimSpace(strings.TrimPrefix(string(data), bom)), "ref:")
+	// git trims only ASCII whitespace from HEAD, at its end and after "ref:", so a branch name ending in a Unicode space keeps it.
+	ref, ok := strings.CutPrefix(strings.TrimRight(strings.TrimPrefix(string(data), bom), gitSpace), "ref:")
 	if !ok {
 		return ""
 	}
-	ref = strings.TrimSpace(ref)
-	// Reftable repositories write refs/heads/.invalid in HEAD so git resolves the branch via symbolic-ref.
+	ref = strings.TrimLeft(ref, gitSpace)
+	// Reftable repositories write refs/heads/.invalid in HEAD so git resolves the branch via symbolic-ref, which prints it whole.
 	if branch, ok := strings.CutPrefix(ref, "refs/heads/"); ok && !git.BranchName(branch) {
-		ref, _, _ = output(context.Background(), root, 10*time.Second, "symbolic-ref", "-q", "HEAD")
+		ref = ""
+		if result, err := run(context.Background(), root, nil, 10*time.Second, "symbolic-ref", "-q", "HEAD"); err == nil && result.Code == 0 {
+			ref = strings.TrimRight(result.Stdout, "\r\n")
+		}
 	}
 	return branchOf(ref)
 }
@@ -126,7 +134,8 @@ func Main(root string) string {
 	if err != nil || !utf8.Valid(data) {
 		return root
 	}
-	common := native(strings.TrimSpace(strings.TrimPrefix(string(data), bom)))
+	// git trims only line endings from commondir, matching how it parses a gitfile.
+	common := native(strings.TrimRight(strings.TrimPrefix(string(data), bom), "\r\n"))
 	if common == "" {
 		return root
 	}
@@ -140,9 +149,6 @@ func Main(root string) string {
 	return filepath.Dir(common)
 }
 
-// Shell operator characters split into separate tokens.
-const shellPunct = "();<>|&"
-
 var (
 	// Git flags before the subcommand that consume the next word as a value
 	gitValued = strs.Set("-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--super-prefix", "--attr-source")
@@ -150,13 +156,12 @@ var (
 	gitEnds = strs.Set("--exec-path", "--html-path", "--man-path", "--info-path", "--list-cmds")
 )
 
-// GitDirs returns existing directories specified via git -C flags in command, resolving relative paths and POSIX shell -c scripts.
-func GitDirs(command string, bases []string) []string {
-	if !strings.Contains(strings.ToLower(command), "git") {
-		return nil
-	}
-	words, err := shell.SplitPunct(command, shellPunct, true)
-	if err != nil {
+// GitDirs returns existing directories passed via git -C flags in command, resolving relative paths and any carried
+// shell variables, aliases, or functions from earlier commands in the session. It scans through wrappers, shell -c
+// strings, and stdin scripts within the approvals scan budget.
+func GitDirs(command string, bases []string, carried *shell.Carried) []string {
+	hasCarried := carried != nil && (len(carried.Variables) > 0 || len(carried.Aliases) > 0 || len(carried.Functions) > 0 || carried.Statements != "")
+	if !hasCarried && !strings.Contains(strings.ToLower(command), "git") {
 		return nil
 	}
 	roots := make([]string, 0, len(bases))
@@ -166,38 +171,95 @@ func GitDirs(command string, bases []string) []string {
 		}
 	}
 	var dirs []string
-	for i := 0; i < len(words); i++ {
-		name := program(words[i])
-		if shell.Shells[name] {
-			if script, ok := shellScript(words[i+1:]); ok {
-				dirs = append(dirs, GitDirs(script, roots)...)
+	l := shell.NewIn(command, carried)
+	_ = l.Run(func() { gitDirs(l, command, roots, 0, hasCarried, map[string]bool{}, &dirs) })
+	return dirs
+}
+
+// Maximum nesting of command strings GitDirs reads into.
+const maxGitNesting = 8
+
+// gitDirs appends git -C directories found in command and any nested commands it invokes.
+func gitDirs(l shell.Lexer, command string, roots []string, depth int, allowIndirect bool, seen map[string]bool, dirs *[]string) {
+	if depth > maxGitNesting || seen[command] {
+		return
+	}
+	if !allowIndirect && !strings.Contains(strings.ToLower(command), "git") {
+		return
+	}
+	seen[command] = true
+	var nested []string
+	for ws := range l.CommandWords(command) {
+		words, ok := l.SpanWords(command, ws)
+		if !ok {
+			continue
+		}
+		args := shell.Values(words)
+		if len(args) == 0 {
+			continue
+		}
+		name := program(l.Deobfuscate(ws.Word))
+		if _, isShell := shell.ShellName(name); isShell {
+			// Scan command strings passed to shell flags and scripts piped on stdin.
+			for _, call := range l.Calls(name, args[1:]) {
+				switch {
+				case call.Has:
+					nested = append(nested, call.Code)
+				case call.ReadsStdin(args[1:]):
+					if in := l.Input(command, ws.Command); in.Known {
+						nested = append(nested, in.Text)
+					}
+				}
 			}
 			continue
 		}
-		if name != "git" {
-			continue
-		}
-		// Resolve each -C relative to the previous -C directory, stopping on an invalid directory.
-		at, lost := "", false
-	options:
-		for i+1 < len(words) && strings.HasPrefix(words[i+1], "-") {
-			i++
-			switch option := words[i]; {
-			case gitEnds[option]:
-				break options
-			case option == "-C" && i+1 < len(words):
-				i++
-				if words[i] == "" {
+		if _, wrapper := shell.WrapperName(name); wrapper {
+			for _, wrapped := range l.WrappedText(command, ws.Start) {
+				if wrapped.Run.Shell {
+					nested = append(nested, wrapped.Text)
+				}
+			}
+			// Scan commands a program executes from its stdin (such as sed e or vim Ex mode).
+			for _, run := range l.Runs(name, args[1:]) {
+				if !run.Executes() {
 					continue
 				}
-				if dir := operandDir(words[i], at, lost, roots); dir != "" {
-					dirs, at = append(dirs, dir), dir
-				} else {
-					at, lost = "", true
+				if in := l.Input(command, ws.Command); in.Known {
+					commands, _ := run.Typed(in.Text)
+					nested = append(nested, commands...)
 				}
-			case gitValued[option]:
-				i++
 			}
+		}
+		if name == "git" {
+			*dirs = append(*dirs, gitOperands(args[1:], roots)...)
+		}
+	}
+	nested = append(nested, l.Resolved(command)...)
+	for _, text := range nested {
+		gitDirs(l, text, roots, depth+1, false, seen, dirs)
+	}
+}
+
+// gitOperands resolves each -C before git's subcommand relative to the previous -C directory, stopping at an invalid one.
+func gitOperands(args, roots []string) []string {
+	var dirs []string
+	at, lost := "", false
+	for i := 0; i < len(args) && strings.HasPrefix(args[i], "-"); i++ {
+		switch option := args[i]; {
+		case gitEnds[option]:
+			return dirs
+		case option == "-C" && i+1 < len(args):
+			i++
+			if args[i] == "" {
+				continue
+			}
+			if dir := operandDir(args[i], at, lost, roots); dir != "" {
+				dirs, at = append(dirs, dir), dir
+			} else {
+				at, lost = "", true
+			}
+		case gitValued[option]:
+			i++
 		}
 	}
 	return dirs
@@ -212,33 +274,6 @@ func program(word string) string {
 		word = strings.TrimSuffix(strings.ToLower(word), ".exe")
 	}
 	return word[strings.LastIndexAny(word, seps)+1:]
-}
-
-// shellScript extracts the inline -c script from POSIX shell arguments.
-func shellScript(args []string) (string, bool) {
-	command := false
-	for i := 0; i < len(args); i++ {
-		word := args[i]
-		switch {
-		case word == "--" || word == "-":
-			if command && i+1 < len(args) {
-				return args[i+1], true
-			}
-			return "", false
-		case word == "--rcfile" || word == "--init-file":
-			i++
-		case strings.HasPrefix(word, "--"):
-		case len(word) > 1 && (word[0] == '-' || word[0] == '+'):
-			command = command || word[0] == '-' && strings.ContainsRune(word[1:], 'c')
-			// -o and -O consume an option argument in the next word.
-			if last := word[len(word)-1]; last == 'o' || last == 'O' {
-				i++
-			}
-		default:
-			return word, command
-		}
-	}
-	return "", false
 }
 
 // operandDir resolves a git -C operand relative to the prior -C directory or candidate base directories.

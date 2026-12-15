@@ -30,6 +30,16 @@ func (s *service) Mount(services *connect.Server) {
 	accessv1connect.RegisterAccessServiceHandler(services, s)
 }
 
+// Guards keeps deciding who may reach a bot to the user.
+func (s *service) Guards() map[string]string {
+	return map[string]string{
+		accessv1connect.AccessServiceApproveProcedure: server.CanLower,
+		accessv1connect.AccessServiceAddProcedure:     server.CanLower,
+		accessv1connect.AccessServiceUnblockProcedure: server.CanLower,
+		accessv1connect.AccessServiceClearProcedure:   server.CanLower,
+	}
+}
+
 // invalid maps engine validation errors to Connect InvalidArgument errors.
 func invalid(err error) error {
 	if err == nil {

@@ -13,17 +13,17 @@ func OpenPty() (*os.File, *os.File, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	fd := master.Fd()
-	if err := ioctl(fd, unix.TIOCPTYGRANT, 0); err != nil {
-		master.Close()
-		return nil, nil, err
-	}
-	if err := ioctl(fd, unix.TIOCPTYUNLK, 0); err != nil {
-		master.Close()
-		return nil, nil, err
-	}
 	var name [128]byte
-	if err := ioctl(fd, unix.TIOCPTYGNAME, uintptr(unsafe.Pointer(&name[0]))); err != nil {
+	err = Control(master, func(fd int) error {
+		if err := ioctl(uintptr(fd), unix.TIOCPTYGRANT, 0); err != nil {
+			return err
+		}
+		if err := ioctl(uintptr(fd), unix.TIOCPTYUNLK, 0); err != nil {
+			return err
+		}
+		return ioctl(uintptr(fd), unix.TIOCPTYGNAME, uintptr(unsafe.Pointer(&name[0])))
+	})
+	if err != nil {
 		master.Close()
 		return nil, nil, err
 	}
@@ -36,7 +36,7 @@ func OpenPty() (*os.File, *os.File, error) {
 		master.Close()
 		return nil, nil, err
 	}
-	return master, slave, nil
+	return repolled(master, "/dev/ptmx"), slave, nil
 }
 
 func ioctl(fd, req, arg uintptr) error {

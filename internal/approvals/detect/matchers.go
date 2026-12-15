@@ -102,7 +102,7 @@ func blankProse(l shell.Lexer, text string) string {
 
 // Pipeline sink components: path-qualified/quoted shells and stdin-reading interpreters followed only by output redirects.
 var (
-	pipeShellToken       = `['"]?` + pipePathPrefix + `(?:` + pipeShells + `)(?:\.exe)?(?=['"\s;&|<>)` + "`" + `]|$)`
+	pipeShellToken       = `['"]?` + pipePathPrefix + `(?:` + shells + `)(?:\.exe)?(?=['"\s;&|<>)` + "`" + `]|$)`
 	pipeOutputRedirect   = `\s*+(?:[0-9]*+>>?|&>>?)\s*+(?:&[0-9-]|[^\s;&|<>()` + "`" + `]++)`
 	pipeInterpreterToken = pipePathPrefix + `(?:python[0-9.]*|node|perl|ruby|php)(?:\.exe)?(?:\s++-)?(?:` + pipeOutputRedirect +
 		`)*+(?=\s*+(?:[;&|)` + "`" + `}]|$))`
@@ -115,8 +115,9 @@ var (
 	// Matches a bare or path-qualified shell immediately after a pipe on raw text (so carrier payloads remain detected).
 	pipeBareSink = regexp2.MustCompile(dialect(`\G\|\s*(?:[/\w]*/)?(?:`+shells+`)(?:\s|$|-c)`), regexp2.IgnoreCase)
 	// Matches non-executing lookup flags mentioning a shell (command -v, sudo -l/--list, excluding -p values like sudo -pl).
-	pipeLookupOnly = regexp2.MustCompile(dialect(`\G`+pipePathPrefix+`(?:command\s+-[a-zA-Z]*[vV]|sudo\s+(?:-(?-i:[^\W\dugUCDhpRrtT])*l|--list))\b`),
-		regexp2.IgnoreCase)
+	// sudo flag letters come from the shell wrapper table, so -ul (user "l") is not treated as a listing flag.
+	pipeLookupOnly = regexp2.MustCompile(dialect(`\G`+pipePathPrefix+`(?:command\s+-[a-zA-Z]*[vV]|sudo\s+(?:-(?-i:[`+
+		regexp.QuoteMeta(shell.FlagLetters("sudo"))+`])*l|--list))\b`), regexp2.IgnoreCase)
 	// Pipe, |&, or >( operator with trailing whitespace.
 	pipeOperator = regexp2.MustCompile(dialect(`\|&?\s*|>\(\s*`), regexp2.None)
 	// Pipe operator excluding || logical OR.
@@ -433,6 +434,15 @@ func globSet(set []rune) string {
 // Matches cmd /c or cmd /k invocations.
 var cmdScript = regexp2.MustCompile(dialect(`\Acmd(?:\.exe)?\s+/[ck]\b`), regexp2.IgnoreCase|regexp2.Singleline)
 
+// quotedLauncher reports whether command name at start of variant executes quoted text as code: PowerShell/Windows launchers, eval/source
+// carriers, shells, or wrappers that pass a string to a shell under any option interpretation.
+func quotedLauncher(l shell.Lexer, variant string, start int, name string) bool {
+	if psQuotedLaunchers[name] || isShell(name) {
+		return true
+	}
+	return slices.ContainsFunc(l.WrappedText(variant, start), func(w shell.Wrapped) bool { return w.Run.Shell })
+}
+
 // quotedTextExecuted reports whether re matches inside a command-position launcher segment that executes quoted text as code
 // (e.g., ssh, cmd /c, iex, pwsh, or a pipeline feeding pwsh stdin).
 func quotedTextExecuted(l shell.Lexer, variant string, re *regexp2.Regexp) bool {
@@ -441,7 +451,7 @@ func quotedTextExecuted(l shell.Lexer, variant string, re *regexp2.Regexp) bool 
 		stage := previous
 		previous = ws.Start
 		name := strings.TrimSuffix(pythonLowerName(shell.Base(l.Deobfuscate(ws.Word))), ".exe")
-		if !psQuotedLaunchers[name] {
+		if !quotedLauncher(l, variant[:max(ws.Limit, ws.End)], ws.Start, name) {
 			continue
 		}
 		segment := lowerKeepingFlags(l.CommandAt(variant, ws.Start))

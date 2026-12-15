@@ -37,7 +37,7 @@ const (
 	End Want = "end"
 	// Continue running and receive the final message when Go is signaled.
 	Notice Want = "notice"
-	// Exempt from the request (the requester, spared windows, or service-managed servers).
+	// Exempt from stopping itself. A supervised server still acknowledges an update.
 	Spare Want = "spare"
 	// Finish active work and then exit. A process still busy when Go is signaled holds the exit itself and takes it at its first idle
 	// moment, so no reply or run is cut off; the update asks it of a server started by hand.
@@ -189,7 +189,7 @@ func sparedRestart(reason Reason, want Want, p Process) bool {
 	return want == Spare && reason == Updating && p.Purpose == Server && p.Supervisor.Kind != ""
 }
 
-// Asking broadcasts a coordination request to matching live processes, excluding this process and spared PIDs.
+// Asking broadcasts to other matching processes, including supervised servers awaiting an external update restart.
 func (p *Presence) Asking(ask Ask) (*Asked, error) {
 	p.mu.Lock()
 	recorded := p.release != nil
@@ -349,6 +349,23 @@ func (a *Asked) Close() error {
 	return removeAsk(a.record.ID)
 }
 
+// MarkUpdateRestart is called as shutdown begins. The updater holds the request open
+// through the service manager restart and closes it if the server is left running.
+func (p *Presence) MarkUpdateRestart() {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	id := p.updateRestart
+	p.mu.Unlock()
+	if id == "" {
+		return
+	}
+	if r, ok := readAsk(id); ok && r.State == going && held(r.By) {
+		p.restart(id)
+	}
+}
+
 // answer responds to active requests targeting this process and cleans up requests from exited requesters.
 func (p *Presence) answer() {
 	entries, err := os.ReadDir(asksDir())
@@ -403,9 +420,10 @@ func (p *Presence) answer() {
 			}
 			ack.State = Noticed
 			if spared {
-				// A supervised server spared from an update request is restarted by its service manager once the binary is in place, so the
-				// upcoming stop is marked as a planned restart.
-				p.restart(id)
+				// The manager may decline or skip the restart after we acknowledge the update.
+				p.mu.Lock()
+				p.updateRestart = id
+				p.mu.Unlock()
 			} else {
 				switch {
 				case want == End, want == Idle && !p.working():

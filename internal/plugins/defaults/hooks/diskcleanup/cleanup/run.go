@@ -143,25 +143,48 @@ func (c *Cleanup) Plan(ctx context.Context, cfg *config.Config) (Plan, error) {
 	return plan, nil
 }
 
-// hold acquires an in-process run lock for profile, returning false if already running.
-func (c *Cleanup) hold(profile string) bool {
+// hold registers the single active sweep for profile along with its cancel function, returning ErrRunning, ErrMoving, or ErrClosed
+// if a sweep cannot start.
+func (c *Cleanup) hold(profile string, cancel context.CancelFunc) (*sweeping, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.running[profile] {
-		return false
+	if c.running[profile] != nil {
+		return nil, ErrRunning
 	}
-	c.running[profile] = true
-	return true
+	if c.root.Err() != nil {
+		return nil, ErrClosed
+	}
+	if moving := c.moving.Load(); moving != nil && (*moving)(profile) {
+		return nil, ErrMoving
+	}
+	active := &sweeping{cancel: cancel, done: make(chan struct{})}
+	c.running[profile] = active
+	return active, nil
 }
 
-func (c *Cleanup) release(profile string) {
+// release ends the sweep registered for profile and wakes whoever waits for it.
+func (c *Cleanup) release(profile string, active *sweeping) {
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	delete(c.running, profile)
+	if c.running[profile] == active {
+		delete(c.running, profile)
+	}
+	c.mu.Unlock()
+	close(active.done)
 }
 
-// ErrRunning indicates a cleanup pass is already active for the profile.
-var ErrRunning = errors.New("a cleanup pass for this profile is already in progress")
+var (
+	// ErrRunning indicates a cleanup pass is already active for the profile.
+	ErrRunning = errors.New("a cleanup pass for this profile is already in progress")
+	// ErrMoving indicates the profile's folder is being moved or deleted, so no cleanup pass starts for it.
+	ErrMoving = errors.New("This profile is being moved or deleted. Run disk cleanup again when that has finished.")
+	// ErrClosed indicates disk cleanup stopped because icebath is shutting down.
+	ErrClosed = errors.New("Disk cleanup stopped because icebath is shutting down.")
+	// ErrStopped indicates a cleanup pass stopped early after recording any completed deletions.
+	ErrStopped = errors.New("Disk cleanup stopped before finishing. Any files deleted before stopping have been recorded.")
+)
+
+// saveWait caps how long a stopped sweep waits to record deletions before exiting.
+const saveWait = 10 * time.Second
 
 // Run deletes all entries with Auto disposition, prunes Gone and Drop entries, and updates the profile record.
 func (c *Cleanup) Run(ctx context.Context, cfg *config.Config, why string) (Run, error) {
@@ -186,10 +209,15 @@ func (c *Cleanup) Delete(ctx context.Context, cfg *config.Config, path string) (
 // sweep executes a cleanup pass over entries matching chosen and updates the profile record.
 func (c *Cleanup) sweep(ctx context.Context, cfg *config.Config, why string, chosen func(item Item) bool) (Run, error) {
 	profile := cfg.Profile()
-	if !c.hold(profile) {
-		return Run{}, ErrRunning
+	// The sweep ends when its caller's context does, when the profile stops (Halt) and when the cleanup closes.
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	active, err := c.hold(profile, cancel)
+	if err != nil {
+		return Run{}, err
 	}
-	defer c.release(profile)
+	defer c.release(profile, active)
+	defer context.AfterFunc(c.root, cancel)()
 	plan, err := c.Plan(ctx, cfg)
 	if err != nil {
 		return Run{}, err
@@ -208,7 +236,16 @@ func (c *Cleanup) sweep(ctx context.Context, cfg *config.Config, why string, cho
 		}
 	}
 	deleted := c.delete(ctx, cfg, doomed, &run)
-	err = c.change(ctx, cfg, func(record *Record) error {
+	// A sweep that was stopped still records what it deleted, while whoever stopped it waits: the files are gone either way, and a
+	// record that still lists them would have the next pass report them as deleted by somebody else.
+	saving := ctx
+	stopped := ctx.Err() != nil
+	if stopped {
+		var done context.CancelFunc
+		saving, done = context.WithTimeout(context.WithoutCancel(ctx), saveWait)
+		defer done()
+	}
+	err = c.change(saving, cfg, func(record *Record) error {
 		gone := map[string]bool{}
 		for _, item := range plan.Items {
 			if item.Due == Gone || item.Due == Drop {
@@ -222,25 +259,43 @@ func (c *Cleanup) sweep(ctx context.Context, cfg *config.Config, why string, cho
 		record.Freed += run.Freed
 		record.Deleted += run.Deleted
 		record.Last = &run
-		if why == BySchedule {
+		// A scheduled pass that was stopped is not the day's pass: it runs again when the profile is back.
+		if why == BySchedule && !stopped {
 			record.Scheduled = run.At
 		}
 		return nil
 	})
+	if stopped {
+		c.Log(cfg, fmt.Sprintf("RUN (%s) stopped early: %d files, %d dirs, %s", why, run.Deleted, run.Folders, Size(run.Freed)))
+		return run, cmp.Or(err, ErrStopped)
+	}
 	c.Log(cfg, fmt.Sprintf("RUN (%s): %d files, %d dirs, %s", why, run.Deleted, run.Folders, Size(run.Freed)))
 	return run, err
+}
+
+// removePath deletes a single tracked file or directory during a sweep.
+var removePath = defaultRemove
+
+func defaultRemove(_ context.Context, path string, dir bool) error {
+	if dir {
+		return os.RemoveAll(path)
+	}
+	return os.Remove(path)
 }
 
 // delete checkpoints affected projects when enabled, removes matching paths and empty parent directories, and returns deleted paths.
 func (c *Cleanup) delete(ctx context.Context, cfg *config.Config, items []Item, run *Run) []string {
 	store := checkpoints.Open(cfg)
 	snap := cfg.GetBool(diskcleanupconfig.Checkpoints) && store.Enabled()
-	taken := map[string]string{}
+	// Each project a path lies in is snapshotted, so /rollback can bring the files back, and then marked, so what the cleanup deletes
+	// there is recorded as the agent's change. The mark is the baseline, since pruning can drop a snapshot while the cleanup runs.
+	marked := map[string]checkpoints.Baseline{}
 	if snap {
 		for _, item := range items {
 			if project, ok := store.Holding(item.Path); ok {
-				if _, done := taken[project]; !done {
-					taken[project] = store.Take(project, "Before disk cleanup")
+				if _, done := marked[project]; !done {
+					store.Take(ctx, project, "Before disk cleanup")
+					marked[project] = store.Mark(ctx, project)
 				}
 			}
 		}
@@ -250,12 +305,7 @@ func (c *Cleanup) delete(ctx context.Context, cfg *config.Config, items []Item, 
 		if ctx.Err() != nil {
 			break
 		}
-		var err error
-		if item.Dir {
-			err = os.RemoveAll(item.Path)
-		} else {
-			err = os.Remove(item.Path)
-		}
+		err := removePath(ctx, item.Path, item.Dir)
 		if err != nil {
 			c.Log(cfg, fmt.Sprintf("ERROR deleting %s: %s", item.Path, err))
 			run.Errors = append(run.Errors, item.Path+": "+err.Error())
@@ -267,8 +317,8 @@ func (c *Cleanup) delete(ctx context.Context, cfg *config.Config, items []Item, 
 		run.Freed += item.Size
 		run.Folders += c.emptied(ctx, cfg, filepath.Dir(item.Path), item.Root)
 	}
-	for project, sha := range taken {
-		store.RecordSince(project, sha)
+	for project, baseline := range marked {
+		store.RecordSince(project, baseline)
 	}
 	return deleted
 }

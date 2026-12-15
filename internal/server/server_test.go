@@ -245,3 +245,17 @@ func TestTheAddressIsToldAsWritten(t *testing.T) {
 		t.Fatalf("told = %s", told)
 	}
 }
+
+func TestYieldCarriesReplacementCapabilities(t *testing.T) {
+	s := &Server{}
+	h := &Hosted{s: s, yielded: make(chan struct{})}
+	s.hosted.Store(h)
+	if h.SuccessorOffers("sessions_only") {
+		t.Fatal("a publication has no successor before yield")
+	}
+	h.yield([]string{"sessions_only"}, 0)
+	<-h.Yielded()
+	if s.Hosting() != nil || !h.SuccessorOffers("sessions_only") || h.SuccessorOffers("other") {
+		t.Fatal("yield did not transfer control with the replacement's features")
+	}
+}

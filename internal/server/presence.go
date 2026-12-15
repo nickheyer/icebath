@@ -252,6 +252,8 @@ func (w *Windows) viewing(window, profile, session string, attend bool, attender
 	if window == "" || !presenceID(session) {
 		return nil, func() {}
 	}
+	w.viewMu.Lock()
+	defer w.viewMu.Unlock()
 	entry := &watchedView{profile: profile, session: session, attend: attend}
 	w.with(window, func(c *client) { c.views[entry] = struct{}{} })
 	if attend {
@@ -262,6 +264,8 @@ func (w *Windows) viewing(window, profile, session string, attend bool, attender
 	var once sync.Once
 	return entry, func() {
 		once.Do(func() {
+			w.viewMu.Lock()
+			defer w.viewMu.Unlock()
 			w.mu.Lock()
 			curProfile, curSession, wasAttend := entry.profile, entry.session, entry.attend
 			if c := w.clients[window]; c != nil {
@@ -285,6 +289,8 @@ func (w *Windows) MoveViews(profile, from, to string) {
 	if w == nil || !presenceID(from) || !presenceID(to) || from == to {
 		return
 	}
+	w.viewMu.Lock()
+	defer w.viewMu.Unlock()
 	type transition struct {
 		window string
 		count  int
@@ -529,17 +535,22 @@ func (w *witnessed) retarget(profile, session string) {
 	}
 	profile = cmp.Or(profile, w.profile)
 	nowAttend := len(w.attenders) > 0 && Reaches(w.ctx, profile)
+	w.windows.viewMu.Lock()
+	defer w.windows.viewMu.Unlock()
 	w.windows.mu.Lock()
 	entry := w.entry
-	if entry == nil || entry.profile == profile && entry.session == session {
+	c := w.windows.clients[w.window]
+	if c == nil || entry == nil || entry.profile == profile && entry.session == session {
+		w.windows.mu.Unlock()
+		return
+	}
+	if _, live := c.views[entry]; !live {
 		w.windows.mu.Unlock()
 		return
 	}
 	oldProfile, oldSession, wasAttend := entry.profile, entry.session, entry.attend
 	entry.profile, entry.session, entry.attend = profile, session, nowAttend
-	if c := w.windows.clients[w.window]; c != nil {
-		c.presence.move(oldProfile, oldSession, profile, session, c.viewCount(oldProfile, oldSession) == 0, !c.showing(oldSession, ""))
-	}
+	c.presence.move(oldProfile, oldSession, profile, session, c.viewCount(oldProfile, oldSession) == 0, !c.showing(oldSession, ""))
 	w.windows.mu.Unlock()
 	if nowAttend {
 		for _, a := range w.attenders {

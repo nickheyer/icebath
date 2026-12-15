@@ -88,6 +88,9 @@ message Report {
   bool ok = 4;
   // Project root directory.
   string root = 5;
+  // Approval notes for recipe commands that were flagged and still ran, such as one a person approved or a session grant allowed, one
+  // sentence each in the order the commands ran.
+  repeated string notes = 6;
 }
 
 message RunEvent {

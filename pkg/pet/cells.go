@@ -12,6 +12,8 @@ import (
 
 	"github.com/charmbracelet/x/ansi/kitty"
 	"golang.org/x/image/draw"
+
+	"github.com/nickheyer/icebath/v2/pkg/pictures"
 )
 
 // Nominal terminal cell size in pixels, used to size kitty frames to whole cells so the terminal never clips the last row.
@@ -129,15 +131,15 @@ func kittyAPC(control, data string) string {
 // Thumb crops a sprite sheet's first cell (the first idle frame) and scales it to ThumbW pixels wide as a PNG, keeping pixel edges.
 func Thumb(sheet []byte) ([]byte, error) {
 	// The size is checked before decoding, so a small file declaring a huge image is refused instead of filling memory.
-	config, _, err := image.DecodeConfig(bytes.NewReader(sheet))
+	_, width, height, err := pictures.Probe(sheet)
 	if err != nil {
 		return nil, fmt.Errorf("The sprite sheet could not be decoded: %w", err)
 	}
-	if config.Width > mostCols*FrameW || config.Height > mostRows*FrameH {
-		return nil, fmt.Errorf("The sprite sheet is %dx%d pixels, larger than the %dx%d limit.", config.Width, config.Height,
-			mostCols*FrameW, mostRows*FrameH)
+	if width > mostCols*FrameW || height > mostRows*FrameH {
+		return nil, fmt.Errorf("The sprite sheet is %dx%d pixels, larger than the %dx%d limit.", width, height, mostCols*FrameW,
+			mostRows*FrameH)
 	}
-	src, _, err := image.Decode(bytes.NewReader(sheet))
+	src, _, err := pictures.Read(sheet, int64(mostCols*FrameW)*int64(mostRows*FrameH))
 	if err != nil {
 		return nil, fmt.Errorf("The sprite sheet could not be decoded: %w", err)
 	}

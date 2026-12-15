@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -15,7 +16,10 @@ import (
 
 	"github.com/rs/zerolog/log"
 
+	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/hooks"
+	skillsconfig "github.com/nickheyer/icebath/v2/internal/skills/config"
+	"github.com/nickheyer/icebath/v2/pkg/fence"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
@@ -32,6 +36,26 @@ const (
 	ByLearn     = "learn"
 	ByInstalled = "installed"
 )
+
+// Bookkeeping files and folders kept at the top of the profile skills folder.
+const (
+	usageRecord      = ".usage.json"
+	ledgerRecord     = ".curator_ledger.jsonl"
+	suppressedRecord = ".curator_suppressed"
+	manifestRecord   = ".bundled_manifest"
+	hubFolder        = ".hub"
+	locksFolder      = ".locks"
+	archiveFolder    = ".archive"
+	restoreFolder    = ".restore-backups"
+)
+
+// Records returns the names of the bookkeeping files and folders kept at the top of the profile skills folder: usage counts and user
+// locks with their file lock, the curator ledger and suppression list, the bundled manifest, hub state, lock files, archived skills and
+// restore backups. None of them is a skill, and the agent never writes them directly.
+func Records() []string {
+	return []string{usageRecord, usageRecord + ".lock", ledgerRecord, suppressedRecord, manifestRecord, hubFolder, locksFolder, archiveFolder,
+		restoreFolder}
+}
 
 // Record tracks usage counts, lifecycle state, pins, and locks for a single skill.
 type Record struct {
@@ -53,8 +77,13 @@ type Record struct {
 	FirstSeenAt string `json:"first_seen_at,omitempty"`
 	// User content lock blocking all agent modifications.
 	Locked bool `json:"locked,omitempty"`
-	// Legacy boolean field superseded by CreatedBy == ByAgent.
-	AgentCreated bool `json:"agent_created,omitempty"`
+	// Folders that held the skill when locked. Paths inside the profile home (skills, create folder, archive) are stored relative so
+	// cloned, restored, or moved profiles preserve them, while external paths are stored absolute with symlinks resolved. Only these
+	// folders load under the locked name.
+	Holds []string `json:"locked_folders,omitempty"`
+	// Content digest of the folder the user locked, so a copy moved unchanged out of folders that no longer exist still loads, while
+	// any other copy does not.
+	Digest string `json:"locked_digest,omitempty"`
 }
 
 func fresh() *Record {
@@ -80,13 +109,13 @@ func (r *Record) Count() int64 {
 
 // Managed reports whether this skill was created or adopted for curator management.
 func (r *Record) Managed() bool {
-	return r != nil && (r.CreatedBy == ByAgent || r.AgentCreated)
+	return r != nil && r.CreatedBy == ByAgent
 }
 
-func (s *Scope) usageFile() string { return filepath.Join(s.Dir(), ".usage.json") }
+func (s *Scope) usageFile() string { return filepath.Join(s.Dir(), usageRecord) }
 
 // ArchiveDir returns the directory for curator-archived skills.
-func (s *Scope) ArchiveDir() string { return filepath.Join(s.Dir(), ".archive") }
+func (s *Scope) ArchiveDir() string { return filepath.Join(s.Dir(), archiveFolder) }
 
 type heldKey struct{}
 
@@ -106,6 +135,12 @@ func hold(ctx context.Context, path string) (context.Context, func(), error) {
 		next[k] = true
 	}
 	return context.WithValue(ctx, heldKey{}, next), release, nil
+}
+
+// HoldRecord acquires the file lock guarding cfg's profile usage and lock record so no skill can be locked or unlocked until release runs.
+func HoldRecord(ctx context.Context, cfg *config.Config) (func(), error) {
+	_, release, err := hold(ctx, (&Scope{Config: cfg}).usageFile()+".lock")
+	return release, err
 }
 
 // Usage reads and caches skill usage records from .usage.json, failing on malformed JSON or non-object roots
@@ -146,7 +181,9 @@ func (s *Scope) Usage() (map[string]*Record, error) {
 			return nil, fmt.Errorf("Cannot read skill usage file %s: entry %s has invalid field type (%w).", file, name, err)
 		}
 		out[name] = record
-		records[name] = *record
+		cached := *record
+		cached.Holds = slices.Clone(record.Holds)
+		records[name] = cached
 	}
 	// Cache only if no concurrent write bumped the cache generation during the read.
 	if settled && version != "" {
@@ -191,6 +228,7 @@ func (s *Scope) update(ctx context.Context, change func(usage map[string]*Record
 	if err != nil {
 		return err
 	}
+	before := lockSet(usage)
 	dirty, err := change(usage)
 	if err != nil || !dirty {
 		return err
@@ -199,9 +237,23 @@ func (s *Scope) update(ctx context.Context, change func(usage map[string]*Record
 	if err != nil {
 		return err
 	}
+	// Where the operating system holds the record against this process too, the hold is opened for the write.
+	held := fence.Writing(fsx.Resolved(s.usageFile()))
 	err = fsx.Replace(s.usageFile(), data, 0o644)
+	held()
 	// Evict cached usage and bump generation so stale concurrent reads are not cached.
 	drop(kept, &kept.usage, s.usageFile())
+	if err == nil {
+		after := lockSet(usage)
+		if !maps.EqualFunc(before, after, lock.same) {
+			s.Fence()
+		}
+		if !maps.EqualFunc(before, after, lock.same) {
+			// Which folder loads under a locked name follows the locks, so no catalog read before this write is reused.
+			s.registry.forgetCatalogs()
+		}
+		s.locksWritten(ctx, before, after)
+	}
 	return err
 }
 
@@ -317,10 +369,13 @@ func (s *Scope) patched(ctx context.Context, name, action string) error {
 	return err
 }
 
-// Created initializes a new usage record for a newly created skill and fires the created lifecycle hook.
+// Created initializes a new usage record for a newly created skill and fires the created lifecycle hook. Existing pins, locks,
+// held folders, and content digests are preserved because only the user modifies them.
 func (s *Scope) Created(ctx context.Context, name string, agent bool) error {
 	err := s.mutate(ctx, name, nil, func(r *Record) {
+		pinned, locked, holds, digest := r.Pinned, r.Locked, r.Holds, r.Digest
 		*r = *fresh()
+		r.Pinned, r.Locked, r.Holds, r.Digest = pinned, locked, holds, digest
 		r.CreatedBy = ByLearn
 		if agent {
 			r.CreatedBy = ByAgent
@@ -403,9 +458,204 @@ func (s *Scope) SetPinned(ctx context.Context, name string, pinned bool) error {
 	return s.mutate(ctx, name, s.Origins(), func(r *Record) { r.Pinned = pinned })
 }
 
-// SetLocked sets or clears the user content lock for name.
+// SetLocked sets or clears the user content lock for name. Locking records all matching folders across profile, create, external, and
+// trusted project roots so new folders created later under that name cannot shadow the locked skill. Unlocking clears them. The active
+// seal updates its snapshot under the record file lock so concurrent commands cannot alter newly locked skills.
 func (s *Scope) SetLocked(ctx context.Context, name string, locked bool) error {
-	return s.mutate(ctx, name, nil, func(r *Record) { r.Locked = locked })
+	ctx, release, err := hold(ctx, s.usageFile()+".lock")
+	if err != nil {
+		return err
+	}
+	defer release()
+	var holds []string
+	digest := ""
+	if locked {
+		var first string
+		if holds, first = s.holding(name); first != "" {
+			digest = dirHash(first)
+		}
+	}
+	if err := s.mutate(ctx, name, nil, func(r *Record) { r.Locked, r.Holds, r.Digest = locked, holds, digest }); err != nil {
+		return err
+	}
+	s.resealed(name)
+	// Which folder loads under a locked name follows the lock, so cached catalogs and indexes are dropped and clients told.
+	s.registry.Forget()
+	return nil
+}
+
+// holding finds all folders matching name (by directory name or declared name) across profile, create, external, trusted project, and
+// archive roots, returning sorted stored paths along with the primary folder path to hash for the lock digest.
+func (s *Scope) holding(name string) ([]string, string) {
+	var out []string
+	first := ""
+	take := func(dir string) {
+		real := fsx.Resolved(dir)
+		if first == "" {
+			first = real
+		}
+		if kept := s.heldForm(real); !slices.Contains(out, kept) {
+			out = append(out, kept)
+		}
+	}
+	for _, base := range append(s.Dirs(), s.trustedProjectDirs()...) {
+		for _, skillMD := range skillFiles(base) {
+			if dir := filepath.Dir(skillMD); filepath.Base(dir) == name || readName(skillMD, filepath.Base(dir)) == name {
+				take(dir)
+			}
+		}
+	}
+	if entries, err := os.ReadDir(s.ArchiveDir()); err == nil {
+		for _, entry := range entries {
+			dir := filepath.Join(s.ArchiveDir(), entry.Name())
+			skillMD := filepath.Join(dir, "SKILL.md")
+			if !fsx.IsFile(skillMD) {
+				continue
+			}
+			if folder := unstamped(entry.Name()); folder == name || readName(skillMD, folder) == name {
+				take(dir)
+			}
+		}
+	}
+	slices.Sort(out)
+	return out, first
+}
+
+// trustedProjectDirs returns existing skill folders across all projects configured in skills.trusted_project_dirs.
+func (s *Scope) trustedProjectDirs() []string {
+	var out []string
+	for _, entry := range list(s.Config.Get(skillsconfig.TrustedProjectDirs)) {
+		for _, dir := range s.projectDirs(s.path(entry)) {
+			if !slices.Contains(out, dir) {
+				out = append(out, dir)
+			}
+		}
+	}
+	return out
+}
+
+// heldForm formats resolved folder real for storage in .usage.json: slash-separated and relative to profile home when inside it,
+// or unchanged otherwise.
+func (s *Scope) heldForm(real string) string {
+	if rel, err := filepath.Rel(fsx.Resolved(s.Home()), real); err == nil && filepath.IsLocal(rel) {
+		return filepath.ToSlash(rel)
+	}
+	return real
+}
+
+// held resolves the paths stored in r.Holds, joining relative entries under profile home and ignoring malformed entries that escape home.
+func (s *Scope) held(r *Record) []string {
+	local := fsx.Resolved(s.Home())
+	var out []string
+	for _, entry := range r.Holds {
+		switch rel := filepath.FromSlash(entry); {
+		case filepath.IsAbs(entry):
+			out = append(out, filepath.Clean(entry))
+		case filepath.IsLocal(rel):
+			out = append(out, filepath.Join(local, rel))
+		}
+	}
+	return out
+}
+
+// guarded returns the resolved folders allowed to load for each locked skill: recorded folders when at least one exists, unchanged
+// folders matching the locked digest if the skill was moved, or an empty slice until re-locked. Fails if the lock record is unreadable.
+func (s *Scope) guarded() (map[string][]string, error) {
+	usage, err := s.Usage()
+	if err != nil {
+		return nil, err
+	}
+	out := map[string][]string{}
+	for name, r := range usage {
+		if !r.Locked {
+			continue
+		}
+		if holds := s.held(r); slices.ContainsFunc(holds, fsx.Exists) {
+			out[name] = holds
+			continue
+		}
+		out[name] = s.unchanged(name, r.Digest)
+		if s.registry.first("gone\x00" + s.Dir() + "\x00" + name) {
+			log.Warn().Str("skill", name).Msg("skills: " + name + " is locked, but none of its locked folders exist, so only an " +
+				"unchanged copy can load. Lock it again on the Curator screen to choose its folder.")
+		}
+	}
+	return out, nil
+}
+
+// Held returns the sorted resolved folders locked for name, or nil when name is not locked.
+func (s *Scope) Held(name string) ([]string, error) {
+	usage, err := s.Usage()
+	if err != nil || usage[name] == nil || !usage[name].Locked {
+		return nil, err
+	}
+	out := s.held(usage[name])
+	slices.Sort(out)
+	return out, nil
+}
+
+// unchanged finds folders matching name (by directory or declared name) across all guarded roots that match digest, returning empty if
+// digest is blank.
+func (s *Scope) unchanged(name, digest string) []string {
+	out := []string{}
+	if digest == "" {
+		return out
+	}
+	for _, base := range s.GuardedDirs() {
+		for _, skillMD := range skillFiles(base) {
+			dir := filepath.Dir(skillMD)
+			if real := fsx.Resolved(dir); (filepath.Base(dir) == name || readName(skillMD, filepath.Base(dir)) == name) &&
+				!slices.Contains(out, real) && dirHash(dir) == digest {
+				out = append(out, real)
+			}
+		}
+	}
+	return out
+}
+
+// aliased expands guarded locks to also key by each held folder's directory name and relative path under roots, preventing duplicate
+// copies from claiming a locked skill by declared name, folder name, or relative path.
+func aliased(guarded map[string][]string, roots []string) map[string][]string {
+	out := map[string][]string{}
+	add := func(alias string, folders []string) {
+		if _, ok := out[alias]; !ok {
+			out[alias] = []string{}
+		}
+		for _, folder := range folders {
+			if !slices.Contains(out[alias], folder) {
+				out[alias] = append(out[alias], folder)
+			}
+		}
+	}
+	for name, folders := range guarded {
+		add(name, folders)
+		for _, folder := range folders {
+			if !fsx.Exists(folder) {
+				continue
+			}
+			add(filepath.Base(folder), folders)
+			for _, root := range roots {
+				if rel, err := filepath.Rel(fsx.Resolved(root), folder); err == nil && filepath.IsLocal(rel) {
+					add(filepath.ToSlash(rel), folders)
+				}
+			}
+		}
+	}
+	return out
+}
+
+// heldIn reports whether the skill folder dir is one of folders, by resolved path or, for a folder reached another way such as through a
+// bind mount or in another case, by identity.
+func heldIn(dir string, folders []string) bool {
+	real := fsx.Resolved(dir)
+	if slices.Contains(folders, real) {
+		return true
+	}
+	info, err := os.Stat(real)
+	return err == nil && slices.ContainsFunc(folders, func(folder string) bool {
+		other, err := os.Stat(folder)
+		return err == nil && os.SameFile(info, other)
+	})
 }
 
 // IsLocked reports whether name is locked by the user, failing on unreadable usage files.
@@ -463,7 +713,7 @@ func lines(path string) ([]string, error) {
 	return out, nil
 }
 
-func (s *Scope) suppressedFile() string { return filepath.Join(s.Dir(), ".curator_suppressed") }
+func (s *Scope) suppressedFile() string { return filepath.Join(s.Dir(), suppressedRecord) }
 
 // Suppressed returns built-in skill names archived by the curator so Sync will not reinstall them.
 func (s *Scope) Suppressed() (map[string]bool, error) {
@@ -475,8 +725,13 @@ func (s *Scope) Suppressed() (map[string]bool, error) {
 	return out, err
 }
 
-// suppress adds or removes name in .curator_suppressed.
-func (s *Scope) suppress(name string, on bool) error {
+// suppress adds or removes name in .curator_suppressed under the record file lock so the locked-skill seal accepts icebath's update.
+func (s *Scope) suppress(ctx context.Context, name string, on bool) error {
+	_, done, err := s.Writing(ctx)
+	if err != nil {
+		return err
+	}
+	defer done(s.suppressedFile())
 	names, err := s.Suppressed()
 	if err != nil || name == "" || names[name] == on {
 		return err
@@ -809,10 +1064,17 @@ func (s *Scope) Restore(ctx context.Context, name string) (string, error) {
 	return dest, s.relocate(ctx, found[0], dest, name, "restore")
 }
 
-// relocate moves a skill directory for archive or restore, updating suppression, state, and the ledger.
+// relocate moves a skill directory for archive or restore, updating suppression, state, and the ledger. It holds the record file lock
+// throughout and updates the locked-skill seal afterward so archived or restored locked skills are not reverted.
 func (s *Scope) relocate(ctx context.Context, src, dest, name, action string) error {
+	ctx, done, err := s.Writing(ctx)
+	if err != nil {
+		return err
+	}
+	defer done(src, dest)
 	archiving := action == "archive"
 	before := s.capture(src, name)
+	from := s.heldForm(fsx.Resolved(src))
 	if err := move(src, dest); err != nil {
 		return fmt.Errorf("Failed to %s skill '%s': %s.", action, name, pathError(err))
 	}
@@ -826,7 +1088,7 @@ func (s *Scope) relocate(ctx context.Context, src, dest, name, action string) er
 		}
 	}
 	if !archiving || bundled {
-		if err := s.suppress(name, archiving); err != nil {
+		if err := s.suppress(ctx, name, archiving); err != nil {
 			return err
 		}
 	}
@@ -839,8 +1101,27 @@ func (s *Scope) relocate(ctx context.Context, src, dest, name, action string) er
 	if err := s.setState(ctx, name, state, nil); err != nil {
 		return err
 	}
+	if err := s.moveHolds(ctx, from, s.heldForm(fsx.Resolved(dest))); err != nil {
+		return err
+	}
 	s.log(ctx, action, name, change{before: before, captured: true, beforeRoot: src, after: dest})
 	return nil
+}
+
+// moveHolds replaces folder path from with to across all locks so archiving or restoring a locked skill keeps its lock active and
+// prevents duplicate copies from claiming its name while archived.
+func (s *Scope) moveHolds(ctx context.Context, from, to string) error {
+	return s.update(ctx, func(usage map[string]*Record) (bool, error) {
+		changed := false
+		for _, r := range usage {
+			if at := slices.Index(r.Holds, from); r.Locked && at >= 0 {
+				r.Holds[at], changed = to, true
+				slices.Sort(r.Holds)
+				r.Holds = slices.Compact(r.Holds)
+			}
+		}
+		return changed, nil
+	})
 }
 
 // move renames src to dest, falling back across filesystems to a copy that keeps links as links, then deleting src.
@@ -863,6 +1144,11 @@ func (s *Scope) Purge(ctx context.Context, name string) error {
 	if name == "" || name == "." || name == ".." || filepath.Base(name) != name || !fsx.IsDir(dir) {
 		return fmt.Errorf("Skill '%s' is not in the archive.", name)
 	}
+	ctx, done, err := s.Writing(ctx)
+	if err != nil {
+		return err
+	}
+	defer done(dir)
 	before := s.capture(dir, name)
 	if err := fsx.RemoveTree(dir); err != nil {
 		return fmt.Errorf("Failed to delete archived skill: %s.", pathError(err))
@@ -890,29 +1176,70 @@ func (s *Scope) Archived() ([]string, error) {
 	return out, nil
 }
 
-// LockedDirs maps user-locked skill names to their resolved directories, returning an error if .usage.json is unreadable.
-func (s *Scope) LockedDirs() (map[string]string, error) {
-	names, err := s.LockedNames()
-	if err != nil || len(names) == 0 {
-		return nil, err
+// LockedRoots maps each locked skill's resolved folder to its lock name across profile, create, external, session project, and trusted
+// project roots (regardless of current working directory), including shadowed copies and archived locked folders. When the lock record
+// cannot be read, all discovered skill folders are mapped alongside the read error so nothing is treated as unlocked.
+func (s *Scope) LockedRoots() (map[string]string, error) {
+	usage, err := s.Usage()
+	if err != nil {
+		return s.rootsOf(nil), err
 	}
-	return s.foldersNamed(func(name string) bool { return slices.Contains(names, name) }), nil
+	return s.rootsOf(lockSet(usage)), nil
 }
 
-// SkillDirs maps all skill folder and declared names to resolved directories, used as a fail-closed fallback when locks are unreadable.
-func (s *Scope) SkillDirs() map[string]string {
-	return s.foldersNamed(func(string) bool { return true })
+// lock captures the lock metadata stored for one locked skill: its allowed folders and its content digest (used if all recorded folders
+// disappear).
+type lock struct {
+	holds  []string
+	digest string
 }
 
-// foldersNamed maps matching skill folder and declared names to resolved directories in precedence order.
-func (s *Scope) foldersNamed(wanted func(name string) bool) map[string]string {
+// same reports whether l and other hold the same folders and the same digest.
+func (l lock) same(other lock) bool {
+	return l.digest == other.digest && slices.Equal(l.holds, other.holds)
+}
+
+// lockOf returns the lock r sets.
+func lockOf(r *Record) lock { return lock{holds: slices.Clone(r.Holds), digest: r.Digest} }
+
+// lockSet returns the locks usage sets, by locked name.
+func lockSet(usage map[string]*Record) map[string]lock {
+	out := map[string]lock{}
+	for name, r := range usage {
+		if r.Locked {
+			out[name] = lockOf(r)
+		}
+	}
+	return out
+}
+
+// rootsOf maps locked folders to lock names using the same rules as LockedRoots. A nil locks map represents an unreadable record and
+// maps every discovered skill folder.
+func (s *Scope) rootsOf(locks map[string]lock) map[string]string {
 	out := map[string]string{}
-	for _, base := range s.Dirs() {
+	if locks != nil && len(locks) == 0 {
+		return out
+	}
+	for _, name := range slices.Sorted(maps.Keys(locks)) {
+		for _, dir := range s.held(&Record{Holds: locks[name].holds}) {
+			if real := fsx.Resolved(dir); fsx.IsDir(real) {
+				if _, seen := out[real]; !seen {
+					out[real] = name
+				}
+			}
+		}
+	}
+	for _, base := range s.GuardedDirs() {
 		for _, skillMD := range skillFiles(base) {
 			dir := filepath.Dir(skillMD)
+			real := fsx.Resolved(dir)
+			if _, seen := out[real]; seen {
+				continue
+			}
 			for _, name := range []string{filepath.Base(dir), readName(skillMD, filepath.Base(dir))} {
-				if _, seen := out[name]; !seen && wanted(name) {
-					out[name] = fsx.Resolved(dir)
+				if _, locked := locks[name]; locks == nil || locked {
+					out[real] = name
+					break
 				}
 			}
 		}

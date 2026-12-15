@@ -59,7 +59,10 @@ func (s *service) Discard(ctx context.Context, request *sessionsv1.DiscardReques
 	if err != nil {
 		return nil, err
 	}
-	if err := s.guardDelete(ctx, store, session.GetId()); err != nil {
+	// Discarding resolves interrupted turns without ending or deleting the session. It uses the conversation
+	// write guard across the lineage rather than the stricter delete guard, so sibling windows can unblock the
+	// session and running subagents do not block it.
+	if err := s.guardConversation(ctx, store, session.GetId()); err != nil {
 		return nil, err
 	}
 	discarded, err := DiscardTurns(ctx, store, session.GetId(), request.GetAdmissions())

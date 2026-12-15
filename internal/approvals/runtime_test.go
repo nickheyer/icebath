@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nickheyer/icebath/v2/internal/approvals/shell"
 	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
@@ -124,6 +125,57 @@ func TestDeletesOfTheProgramAreFoundInEverySpelling(t *testing.T) {
 		"   ",
 	} {
 		misses(t, cfg, command, "")
+	}
+}
+
+// Verifies a delete of the program is found through every shell name and option grammar, redirection, wrapper option spelling and
+// PowerShell switch the shell package reads.
+func TestDeletesOfTheProgramAreFoundThroughShellsAndWrappers(t *testing.T) {
+	in := installed(t)
+	cfg := walking(t, in.dir(t, "home"))
+	t.Chdir(in.dir(t, "elsewhere"))
+	for _, command := range []string{
+		"zsh-5.9.2 -c 'rm -rf " + in.venv + "'",
+		"fish -C 'rm -rf " + in.venv + "'",
+		"fish --init-command='rm -rf " + in.venv + "' -c true",
+		"tcsh -t x <<EOF\nrm -rf " + in.venv + "\nEOF",
+		"tcsh -i x <<EOF\nrm -rf " + in.venv + "\nEOF",
+		"sh -c >/dev/null 'rm -rf " + in.venv + "'",
+		"powershell -Version 5.1 -Command Remove-Item -Recurse " + in.venv,
+		"powershell -PSConsoleFile x.psc1 -Command Remove-Item -Recurse " + in.venv,
+		"env --uns V rm -rf " + in.venv,
+		"timeout --kill 1 5 rm -rf " + in.venv,
+		"watch -n 1 rm -rf " + in.venv,
+		"script -qc 'rm -rf " + in.venv + "' /dev/null",
+		"su root -c 'rm -rf " + in.venv + "'",
+		"bash -c -Q true 'rm -rf " + in.venv + "'",
+		"yash -oerrexit -c 'rm -rf " + in.venv + "'",
+		"ksh -o -c 'rm -rf " + in.venv + "'",
+		// env reads a lone - as -i, and a split string starting with an option as more of its own options.
+		"env - rm -rf " + in.venv,
+		"env -S '-i rm -rf " + in.venv + "'",
+		// A container reaches this machine's files through the folders it binds, and ssh to this machine runs here; KnownHostsCommand runs
+		// here wherever the destination is.
+		"docker run --rm -v " + in.root + ":/d alpine rm -rf /d/venv",
+		"podman run --rm --mount type=bind,src=" + in.root + ",dst=/d alpine sh -c 'rm -rf /d/venv'",
+		"ssh localhost 'rm -rf " + in.venv + "'",
+		"ssh -o KnownHostsCommand='rm -rf " + in.venv + "' h true",
+		// find hands its command every file under the starting point, and -delete deletes them.
+		"find " + in.root + " -name icebath -exec rm {} +",
+		"find " + in.root + " -name icebath -delete",
+		// The commands an ordinary program runs, read through the wrapper table: tar, git, rsync, trap.
+		"tar -xf a.tar --to-command='rm -rf " + in.venv + "'",
+		"git -c core.pager='rm -rf " + in.venv + "' log",
+		"rsync -e 'sh -c \"rm -rf " + in.venv + "\"' a b:",
+		"rsync --rsh='rm -rf " + in.venv + "' a b:",
+		"scp -S 'rm -rf " + in.venv + "' a b:",
+		"trap 'rm -rf " + in.venv + "' EXIT",
+		"cmd /c rm -rf " + in.venv,
+		"{sh,-c,'rm -rf " + in.venv + "'}",
+		"{rm,-rf," + in.venv + "}",
+		"{ rm -rf " + in.venv + "; }",
+	} {
+		hits(t, cfg, command, "")
 	}
 }
 
@@ -434,6 +486,45 @@ func TestTheFloorRefusesADeleteOfTheProgramUnderEveryMode(t *testing.T) {
 		}
 		if e := a.Evaluate(cfg, "yolo", "rm -rf "+in.venv, "local", false); e.Verdict != Hardline || e.Rule != "deletes "+runtimeTarget {
 			t.Fatalf("Evaluate(yolo self-delete) = (%s, %q)", e.Verdict, e.Rule)
+		}
+	}
+}
+
+// Verify container bind mounts rewrite ~ paths for runtime inspection (X400 runtime test).
+func TestHostPathsRewritesContainerBindMounts(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	got := hostPaths("sh -c 'echo x > /s/config.yaml'", []shell.Mount{{From: "~/.icebath", To: "/s"}})
+	want := "sh -c 'echo x > " + filepath.Join(home, ".icebath") + "/config.yaml'"
+	if got != want {
+		t.Errorf("hostPaths(docker ~/.icebath:/s) = %q, want %q", got, want)
+	}
+
+	cfg := walking(t, home)
+	placedAt(t, home, ".icebath", "bin", "icebath")
+	if got := deletesRuntime(cfg, "docker run -v ~/.icebath:/s alpine sh -c 'echo x > /s/bin/icebath'", ""); got != runtimeReplaced {
+		t.Errorf("deletesRuntime(docker write into ~/.icebath) = %q, want runtimeReplaced", got)
+	}
+}
+
+// Verify runtime walk reads sed e, ex, view -c (X431 item 14) and marks deep wrapper chains unread (T222).
+func TestRuntimeWalkReadsSedExViewAndDeepWrappers(t *testing.T) {
+	in := installed(t)
+	cfg := walking(t, in.dir(t, "home"))
+	t.Chdir(in.dir(t, "elsewhere"))
+
+	hits(t, cfg, "printf 'rm -rf "+in.venv+"\\n' | sed e", "")
+	hits(t, cfg, "printf '!rm -rf "+in.venv+"\\n' | ex -s f", "")
+	for _, cmd := range []string{
+		"sed e " + in.exe,
+		"printf 'w " + in.exe + "\\n' | ex -c 'set nu' f",
+		"view -c 'r " + in.exe + "'",
+		strings.Repeat("nice ", 18) + "rm -rf " + in.exe,
+		strings.Repeat("uv run ", 18) + "rm -rf " + in.exe,
+	} {
+		if got := deletesRuntime(cfg, cmd, ""); got != runtimeUnread {
+			t.Errorf("deletesRuntime(%q) = %q, want runtimeUnread", cmd, got)
 		}
 	}
 }

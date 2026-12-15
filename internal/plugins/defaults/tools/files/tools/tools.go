@@ -108,7 +108,7 @@ func (r *registrant) WritesSince(cfg *config.Config, exclude string, since time.
 }
 
 // Dispatched resets consecutive read/search counters when a non-read/search tool runs.
-func (r *registrant) Dispatched(call *tools.Call) {
+func (r *registrant) Dispatched(_ context.Context, call *tools.Call) {
 	if call.Name == ReadFile || call.Name == SearchFiles {
 		return
 	}
@@ -152,12 +152,12 @@ func (r *registrant) Tools() []tools.Def {
 			Preview: changePreview, Worked: r.worked, Summary: writeSummary,
 			// The handler explains a dropped path or content itself, and cross_profile is the guard bypass it reads.
 			Accepts: []string{"cross_profile"}, Guides: []string{"path", "content"}, Sandboxed: true, Lands: wroteBytes,
-			Device: &tools.DeviceUse{Describe: describeWrite}},
+			Device: &tools.DeviceUse{Describe: describeWrite}, Starts: true},
 		{Name: Patch, Toolset: toolset, Title: "Edit", About: "Edit parts of one or more files", Group: group, Icon: tools.IconEdit, Subject: "path", Risks: []string{sshConfigRisk, shellStartupRisk}, Schema: patchSchema(""),
 			Dynamic: r.patchSchema, Handler: r.patch, Check: r.available, Lacks: r.lacks, MaxResultChars: 100_000, Effect: tools.Mutates, Paths: paths(true),
 			Search: tools.Listed, Preview: changePreview, Worked: r.worked, Summary: patchSummary, Accepts: []string{"cross_profile"}, Sandboxed: true,
 			// A call without mode edits in replace mode, and the handler names whatever that mode or patch mode still lacks.
-			Guides: []string{"mode"}, Lands: patchLanded, Device: &tools.DeviceUse{Describe: describePatch}},
+			Guides: []string{"mode"}, Lands: patchLanded, Device: &tools.DeviceUse{Describe: describePatch}, Starts: true},
 		{Name: SearchFiles, Toolset: toolset, Title: "Search", About: "Search file contents or find files by name", Group: group, Icon: tools.IconSearch, Subject: "pattern", Schema: searchSchema, Handler: r.search,
 			Check: r.available, Lacks: r.lacks, MaxResultChars: 100_000, Effect: tools.ReadOnly, Paths: paths(false), Search: tools.Listed, Preview: searchPreview,
 			// A files listing takes no pattern, and the handler refuses a content search without one.

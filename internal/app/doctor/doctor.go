@@ -19,10 +19,12 @@ func Register(host *doctor.Doctor) {
 }
 
 func (checks) Checks(*config.Config) []doctor.Check {
-	return []doctor.Check{{Name: "app.keys", Title: "Shortcuts", Area: doctor.AreaSettings, Order: 70, Run: shortcuts},
-		{Name: "app.notify", Title: "Terminal notifications", Area: doctor.AreaSystem, Order: 70, Run: notifications},
+	// Each check inspects the local terminal, so a window attached to another server runs them locally
+	// when requested (doctor.Check.Window).
+	return []doctor.Check{{Name: "app.keys", Title: "Shortcuts", Area: doctor.AreaSettings, Order: 70, Window: true, Run: shortcuts},
+		{Name: "app.notify", Title: "Terminal notifications", Area: doctor.AreaSystem, Order: 70, Window: true, Run: notifications},
 		// Report terminal image rendering capabilities and fallback reasons (graphics.go).
-		{Name: "app.graphics", Title: "Terminal images", Area: doctor.AreaSystem, Order: 71, Run: graphics}}
+		{Name: "app.graphics", Title: "Terminal images", Area: doctor.AreaSystem, Order: 71, Window: true, Run: graphics}}
 }
 
 // shortcuts validates saved keybindings and ensures a leader key is bound.

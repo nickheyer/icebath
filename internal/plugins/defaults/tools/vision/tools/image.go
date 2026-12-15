@@ -10,7 +10,6 @@ import (
 	"hash/crc32"
 	"image"
 	"image/color"
-	"image/gif"
 	"image/jpeg"
 	"image/png"
 	"io"
@@ -59,10 +58,8 @@ func verbatim(err error) error {
 // sniff detects the image MIME type from magic bytes, verifying PNG chunk completeness.
 func sniff(data []byte) string {
 	mime := imgs.Sniff(data)
-	if mime == "image/png" {
-		if _, err := pngChunks(data); err != nil {
-			return ""
-		}
+	if mime == "image/png" && pngComplete(data) != nil {
+		return ""
 	}
 	return mime
 }
@@ -72,51 +69,26 @@ func svg(data []byte) bool {
 	return bytes.Contains(bytes.ToLower(data[:min(len(data), 4096)]), []byte("<svg"))
 }
 
-type chunk struct {
-	kind string
-	data []byte
-}
-
-// pngChunks parses and verifies CRC32 checksums for all PNG chunks through IEND.
-func pngChunks(data []byte) ([]chunk, error) {
-	var chunks []chunk
+// pngComplete verifies that every PNG chunk through IEND is intact and matches its CRC32 checksum.
+func pngComplete(data []byte) error {
 	for at := 8; ; {
 		if at+12 > len(data) {
-			return nil, errors.New("truncated PNG")
+			return errors.New("truncated PNG")
 		}
-		size := int(binary.BigEndian.Uint32(data[at:]))
-		if size < 0 || at+12+size > len(data) {
-			return nil, errors.New("truncated PNG chunk")
+		raw := uint64(binary.BigEndian.Uint32(data[at:]))
+		if raw > uint64(len(data)-at-12) {
+			return errors.New("truncated PNG chunk")
 		}
-		kind, body := string(data[at+4:at+8]), data[at+8:at+8+size]
+		size := int(raw)
+		kind := data[at+4 : at+8]
 		if crc32.ChecksumIEEE(data[at+4:at+8+size]) != binary.BigEndian.Uint32(data[at+8+size:]) {
-			return nil, fmt.Errorf("broken PNG file (bad checksum in %q)", kind)
+			return fmt.Errorf("broken PNG file (bad checksum in %q)", kind)
 		}
-		chunks = append(chunks, chunk{kind: kind, data: body})
-		if kind == "IEND" {
-			return chunks, nil
+		if string(kind) == "IEND" {
+			return nil
 		}
 		at += 12 + size
 	}
-}
-
-// webpChunks parses RIFF chunks from a WebP container.
-func webpChunks(data []byte) []chunk {
-	var chunks []chunk
-	for at := 12; at+8 <= len(data); {
-		size := int(binary.LittleEndian.Uint32(data[at+4:]))
-		end := at + 8 + size
-		if size < 0 || end > len(data) {
-			break
-		}
-		chunks = append(chunks, chunk{kind: string(data[at : at+4]), data: data[at+8 : end]})
-		at = end + size%2
-	}
-	return chunks
-}
-
-func uint24(b []byte) int {
-	return int(b[0]) | int(b[1])<<8 | int(b[2])<<16
 }
 
 // normalize converts data to a vision-supported format, rasterizing SVGs and transcoding other formats to PNG.
@@ -217,67 +189,27 @@ func (r *registrant) rasterize(ctx context.Context, call *tools.Call, data []byt
 		"inkscape). Convert the SVG to PNG first, for example by opening it in a browser and taking a screenshot, then re-run vision_analyze on the PNG."}
 }
 
-// validate ensures the image decodes completely and animated images stay within frame and pixel limits.
+// validate decodes each image frame one at a time, rejecting animations with frame headers exceeding maxFrames or maxFramePixels total
+// pixels before decoding any frame.
 func validate(data []byte, mime string) error {
-	failed := func(err error) error {
-		if told := verbatim(err); told != nil {
-			return told
-		}
-		return &prepError{"Image could not be fully decoded: " + err.Error()}
-	}
-	frames := func(count, pixels int) error {
+	count, pixels := 0, int64(0)
+	err := imgs.Verify(data, mime, func(width, height int) error {
+		count++
 		if count > maxFrames {
 			return &prepError{fmt.Sprintf("Image validation rejected animation: frame %d exceeds the maximum %d validated frames.", count, maxFrames)}
 		}
-		if pixels > maxFramePixels {
+		if pixels += int64(width) * int64(height); pixels > maxFramePixels {
 			return &prepError{fmt.Sprintf("Image validation rejected animation: aggregate decoded pixel count would reach %d at frame %d, exceeding the maximum %d.", pixels, count, maxFramePixels)}
 		}
 		return nil
+	})
+	if err == nil {
+		return nil
 	}
-	if _, err := imgs.Decode(data, mime); err != nil {
-		return failed(err)
+	if told := verbatim(err); told != nil {
+		return told
 	}
-	switch mime {
-	case "image/gif":
-		all, err := gif.DecodeAll(bytes.NewReader(data))
-		if err != nil {
-			return failed(err)
-		}
-		pixels := 0
-		for i, frame := range all.Image {
-			pixels += frame.Bounds().Dx() * frame.Bounds().Dy()
-			if err := frames(i+1, pixels); err != nil {
-				return err
-			}
-		}
-	case "image/png":
-		chunks, err := pngChunks(data)
-		if err != nil {
-			return failed(err)
-		}
-		pixels, count := 0, 0
-		for _, c := range chunks {
-			if c.kind == "fcTL" && len(c.data) >= 12 {
-				count++
-				pixels += int(binary.BigEndian.Uint32(c.data[4:])) * int(binary.BigEndian.Uint32(c.data[8:]))
-				if err := frames(count, pixels); err != nil {
-					return err
-				}
-			}
-		}
-	case "image/webp":
-		pixels, count := 0, 0
-		for _, c := range webpChunks(data) {
-			if c.kind == "ANMF" && len(c.data) >= 12 {
-				count++
-				pixels += (uint24(c.data[6:]) + 1) * (uint24(c.data[9:]) + 1)
-				if err := frames(count, pixels); err != nil {
-					return err
-				}
-			}
-		}
-	}
-	return nil
+	return &prepError{"Image could not be fully decoded: " + err.Error()}
 }
 
 // crop extracts a full-resolution PNG region from data and returns the clamped top-left offset.

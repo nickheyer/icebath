@@ -10,6 +10,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/runner"
 	runnerconfig "github.com/nickheyer/icebath/v2/internal/runner/config"
+	"github.com/nickheyer/icebath/v2/internal/server"
 	"github.com/nickheyer/icebath/v2/internal/status"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -26,7 +27,7 @@ func Register(host *status.Status, rn *runner.Runner) {
 }
 
 // Sections builds the Automation status section summarizing active/failed runs, schedule ownership, services, and pending deliveries.
-func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
+func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	profile := ask.Config.Profile()
 	live, recent := r.runner.Live(profile), r.runner.Recent(profile)
 	failed := 0
@@ -59,8 +60,13 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		schedules.Notes = []string{"The " + profile + " profile's scheduled jobs, loops and webhooks are not running. Open icebath on the " +
 			"profile, or start icebath server."}
 	}
+	standings := r.runner.Services()
+	// Restrict profile-scoped connections to services claiming that profile, matching runner RPCs.
+	if reaches, scoped := server.Scoped(ctx); scoped {
+		standings = runner.Visible(standings, reaches)
+	}
 	var here, others []runner.Standing
-	for _, standing := range r.runner.Services() {
+	for _, standing := range standings {
 		if standing.Elsewhere {
 			others = append(others, standing)
 			continue

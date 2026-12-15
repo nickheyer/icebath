@@ -186,7 +186,8 @@ func readOnce(path string, off int64, n int) ([]byte, bool) {
 	return buf[:got], true
 }
 
-// CloseUnder closes cached and retired probe descriptors under root when no non-prober descriptor in this process refers to the same file.
+// CloseUnder closes cached and retired probe descriptors under root when no descriptor in this process but the prober's and those
+// OpenRegular keeps refers to the same file.
 // Callers must serialize concurrent opens under root (for example via a store gate) so new connections do not race with descriptor enumeration.
 func (p *Prober) CloseUnder(root string) int {
 	p.mu.Lock()
@@ -217,7 +218,8 @@ func (p *Prober) CloseUnder(root string) int {
 	for _, d := range own {
 		file := [2]uint64{d.Dev, d.Ino}
 		files[d.FD] = file
-		if !ours[d.FD] {
+		// Descriptors kept by OpenRegular do not acquire locks, so closing a probe cannot drop locks on them.
+		if !ours[d.FD] && !isSafeOpenFD(d.FD) {
 			held[file] = true
 		}
 	}

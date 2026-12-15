@@ -50,10 +50,9 @@ var (
 	continuedLine = regexp.MustCompile(`\\\r?\n`)
 	// Characters stripped by shell word parsing from program names.
 	nameQuoting = strings.NewReplacer(`"`, "", `'`, "", `\`, "")
-	// Carriers that execute command arguments, marking opaque any invocation mentioning osascript.
-	osascriptCarriers = strs.Set("sh", "bash", "zsh", "ksh", "dash", "fish", "csh", "tcsh", "ash", "eval", "source", ".", "xargs", "parallel",
-		"ssh", "doas", "su", "watch", "script", "launchctl", "caffeinate", "arch", "sandbox-exec", "unbuffer", "perl", "ruby", "php", "node",
-		"nodejs", "automator")
+	// Programs besides the shells, interpreters, eval carriers and wrappers that run commands given as arguments, marking opaque any
+	// invocation mentioning osascript.
+	osascriptLaunchers = strs.Set("launchctl", "automator")
 	// Programs reading AppleScript via -e/-l and their value-taking options.
 	osascriptPrograms = map[string]map[string]bool{
 		"osascript":  strs.Set("-l", "-s"),
@@ -108,7 +107,7 @@ func classifyReading(l shell.Lexer, text string, found map[string]bool) {
 			case expands(l, ws.Word) && (mentionsOsascript(segment) || strings.HasPrefix(ws.Word, "$") || strings.HasPrefix(ws.Word, "`")):
 				// Executable resolved dynamically (e.g., X=osascript; $X).
 				found[OsascriptOpaque] = true
-			case mentionsOsascript(args) && runsItsArguments(name, args):
+			case mentionsOsascript(args) && runsItsArguments(l, name, args):
 				// Wrapper/carrier executing osascript (e.g., sh -c "osascript ...", xargs osascript).
 				found[OsascriptOpaque] = true
 			}
@@ -217,15 +216,21 @@ func stripLayout(program string) string {
 	return b.String()
 }
 
-// runsItsArguments reports whether command name executes commands specified in args.
-func runsItsArguments(name, args string) bool {
+// runsItsArguments reports whether command name executes commands from args in a way the command-word walk cannot follow: shells,
+// interpreters, eval/source, launchctl/automator, or wrappers that pass a string to a shell under any option interpretation (su -c, watch,
+// ssh, script -c, parallel, tmux). Wrappers that run an argument vector are followed by CommandWords instead.
+func runsItsArguments(l shell.Lexer, name, args string) bool {
 	switch name {
 	case "find":
 		return matches(findExec, args)
 	case "env":
 		return matches(envSplitString, args)
 	}
-	return osascriptCarriers[name] || interpreterFamily(name) != ""
+	if isShell(name) || carriers[name] || osascriptLaunchers[name] || interpreterFamily(name) != "" {
+		return true
+	}
+	words, _ := l.Argv(args, 0)
+	return slices.ContainsFunc(l.Runs(name, words), func(run shell.Run) bool { return run.Shell })
 }
 
 // expands reports whether raw contains a $ or backtick outside single quotes.

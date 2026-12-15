@@ -11,6 +11,7 @@ import (
 	"github.com/rs/zerolog/log"
 
 	"github.com/nickheyer/icebath/v2/internal/approvals"
+	lex "github.com/nickheyer/icebath/v2/internal/approvals/shell"
 	"github.com/nickheyer/icebath/v2/internal/config"
 	terminalconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/terminal/config"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
@@ -88,6 +89,7 @@ func (r *registrant) process(ctx context.Context, call *tools.Call) string {
 		id = fmt.Sprint(raw)
 	}
 	if action == "list" {
+		call.Starting(ctx)
 		reports := nonNil(jobs.List(cfg, call.SessionID, true))
 		for _, report := range reports {
 			r.redactReport(ctx, call, report)
@@ -99,7 +101,16 @@ func (r *registrant) process(ctx context.Context, call *tools.Call) string {
 	// Refusal returned by the stdin safety check, empty if allowed.
 	refusal := ""
 	allow := func(sent, text, cwd string) bool {
-		refusal = r.stdinRefusal(ctx, cfg, sent, text, cwd)
+		// Text typed into a process is read with the shell state the process started in.
+		carried := ""
+		if job := jobs.Get(cfg, call.SessionID, id); job != nil {
+			carried = job.Carried
+		}
+		state := lex.ReadCarried(carried)
+		refusal = r.stdinRefusal(ctx, cfg, sent, text, cwd, state, r.typedLock(ctx, cfg, call.SessionID, env.Cwd, cwd, state))
+		if refusal == "" {
+			call.Starting(ctx)
+		}
 		return refusal == ""
 	}
 	switch action {
@@ -131,12 +142,17 @@ func (r *registrant) process(ctx context.Context, call *tools.Call) string {
 		if id == "" {
 			return tools.ErrorResult(errors.New("session_id is required for handoff"))
 		}
-		return tools.JSON(r.handOver(call, id, data))
+		return tools.JSON(r.handOver(ctx, call, id, data))
 	default:
 		return tools.ErrorResult(fmt.Errorf("Unknown process action: %s. Use: list, poll, log, wait, kill, write, submit, close, handoff", action))
 	}
 	if id == "" {
 		return tools.ErrorResult(errors.New("session_id is required for " + action))
+	}
+	// Text sent to a process starts the call once its approval passes. Every other action starts here, after the refusals above, and
+	// only for a process the session may act on, since a missing one is answered with nothing done.
+	if action != "write" && action != "submit" && jobs.Get(cfg, call.SessionID, id) != nil {
+		call.Starting(ctx)
 	}
 	report := run()
 	if refusal != "" {
@@ -176,10 +192,12 @@ const overworked = "BLOCKED: this text uses more cursor moves, deletions, and hi
 const forgotten = "BLOCKED: this text recalls a history line from a process after its input exceeded icebath's tracking buffer, so the " +
 	"recalled command cannot be verified. Nothing was sent. Type the full command out instead of recalling it."
 
-// stdinRefusal checks text written to a background process's stdin against hardline and deny rules.
-// Because any interactive process may be or spawn a shell, it simulates line editing, history recall,
-// and terminal line discipline over prior input, rejecting unverified writes that reference icebath.
-func (r *registrant) stdinRefusal(ctx context.Context, cfg *config.Config, sent, data, cwd string) string {
+// stdinRefusal checks text written to a background process's stdin against hardline, deny, and skill-lock rules.
+// Because any interactive process may be or spawn a shell, it simulates line editing, history recall, and terminal line discipline over
+// prior input, rejecting unverified writes that reference icebath. carried holds the initial shell state (nil when starting in a fresh
+// shell), and lock checks every simulated reading against locked skills (or nil when no skills are locked).
+func (r *registrant) stdinRefusal(ctx context.Context, cfg *config.Config, sent, data, cwd string, carried *lex.Carried,
+	lock func(text string) string) string {
 	if data == "" {
 		return ""
 	}
@@ -213,7 +231,7 @@ func (r *registrant) stdinRefusal(ctx context.Context, cfg *config.Config, sent,
 		if strings.TrimSpace(text) == "" {
 			return nil
 		}
-		return r.approvals.Preconfirmed(ctx, approvals.Context{Config: cfg}, text, cwd, false).Refusal
+		return r.approvals.Preconfirmed(ctx, approvals.Context{Config: cfg, Carried: carried}, text, cwd, false).Refusal
 	}
 	// Strip prior context lines that now trigger rules (e.g., newly added deny rules), compacting inert runs into ':'.
 	stale := false
@@ -243,6 +261,24 @@ func (r *registrant) stdinRefusal(ctx context.Context, cfg *config.Config, sent,
 	blocked := func(refusal *tools.Refusal) string {
 		log.Warn().Str("outcome", refusal.Outcome).Msg("Blocked text sent to a background process")
 		return tools.JSON(result{ExitCode: ptr(-1), Error: &refusal.Message, Status: "blocked", UserSummary: refusal.Summary})
+	}
+	// locked checks one simulated reading of typed input against the skill lock, including prior lines that set cwd and variables.
+	// Drops prior lines that themselves trigger a refusal (e.g. a newly locked skill) so stale history does not block subsequent input.
+	locked := func(lines []string, from int) string {
+		if lock == nil {
+			return ""
+		}
+		from = min(from, len(lines))
+		refusal := lock(strings.Join(lines, "\n"))
+		if refusal != "" && from > 0 && lock(strings.Join(lines[:from], "\n")) != "" {
+			refusal = lock(strings.Join(lines[from:], "\n"))
+		}
+		return refusal
+	}
+	lockBlocked := func(refusal string) string {
+		log.Warn().Msg("Blocked text sent to a background process: write to a locked skill")
+		message := "Blocked: " + refusal
+		return tools.JSON(result{ExitCode: ptr(-1), Error: &message, Status: "blocked", UserSummary: "Blocked write to a locked skill"})
 	}
 	readings := []sequence{{lines: t.lines, from: t.from}, {lines: t.plain, from: t.plainFrom}}
 	readings = append(readings, t.others...)
@@ -288,6 +324,9 @@ func (r *registrant) stdinRefusal(ctx context.Context, cfg *config.Config, sent,
 		if refusal := judge(reading.lines, reading.from); refusal != nil {
 			return blocked(refusal)
 		}
+		if refusal := locked(reading.lines, reading.from); refusal != "" {
+			return lockBlocked(refusal)
+		}
 	}
 	// Check substrings after inner command boundaries in case a foreground program consumed the line prefix.
 	resumed := 0
@@ -314,6 +353,9 @@ func (r *registrant) stdinRefusal(ctx context.Context, cfg *config.Config, sent,
 				resumed++
 				if refusal := judge(lines, reading.from); refusal != nil {
 					return blocked(refusal)
+				}
+				if refusal := locked(lines, reading.from); refusal != "" {
+					return lockBlocked(refusal)
 				}
 			}
 		}
@@ -344,8 +386,8 @@ func printable(text string) string {
 // maxHandoffs is the maximum number of background processes a subagent can transfer to its parent.
 const maxHandoffs = 3
 
-// handOver transfers ownership of a running subagent process to the delegating parent agent.
-func (r *registrant) handOver(call *tools.Call, id, note string) map[string]any {
+// handOver transfers a running subagent process to the delegating parent agent, invoking Starting right before transfer.
+func (r *registrant) handOver(ctx context.Context, call *tools.Call, id, note string) map[string]any {
 	child := call.Env.Delegated
 	if child == nil || child.Parent == "" {
 		return map[string]any{"error": "handoff is only available to a running subagent with a live parent, and you are not one."}
@@ -361,6 +403,7 @@ func (r *registrant) handOver(call *tools.Call, id, note string) map[string]any 
 	if child.Handoffs() >= maxHandoffs {
 		return map[string]any{"error": fmt.Sprintf("handoff cap reached (%d per subagent). Wait on or kill the rest yourself.", maxHandoffs)}
 	}
+	call.Starting(ctx)
 	if r.host.Jobs.Transfer(call.Env.Config, call.SessionID, j.ID, child.Parent, child.Notify, note) == nil {
 		return map[string]any{"error": fmt.Sprintf("cannot hand off %s: not a running process you own (already exited? read its result with poll/log and "+
 			"report it instead).", id)}

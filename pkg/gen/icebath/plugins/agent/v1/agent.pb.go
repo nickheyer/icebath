@@ -6928,7 +6928,9 @@ type State struct {
 	Provider        string                 `protobuf:"bytes,1,opt,name=provider,proto3" json:"provider,omitempty"`
 	Model           string                 `protobuf:"bytes,2,opt,name=model,proto3" json:"model,omitempty"`
 	ReasoningEffort string                 `protobuf:"bytes,3,opt,name=reasoning_effort,json=reasoningEffort,proto3" json:"reasoning_effort,omitempty"`
-	Yolo            bool                   `protobuf:"varint,4,opt,name=yolo,proto3" json:"yolo,omitempty"`
+	// True when approval prompts are skipped in this session, because its approval mode is off or icebath was started with prompts
+	// skipped for every session.
+	Yolo bool `protobuf:"varint,4,opt,name=yolo,proto3" json:"yolo,omitempty"`
 	// Active profile name for the session.
 	Profile string `protobuf:"bytes,5,opt,name=profile,proto3" json:"profile,omitempty"`
 	// Current context tokens (last provider count plus local estimate) and model context limit; 0 if unknown.
@@ -7001,8 +7003,11 @@ type State struct {
 	// Context window source marker: "pinned", "fallback", or empty.
 	ContextMarker string `protobuf:"bytes,42,opt,name=context_marker,json=contextMarker,proto3" json:"context_marker,omitempty"`
 	// Terminal size the holding client reported with Resize; 0 until one is reported.
-	Columns       int32 `protobuf:"varint,43,opt,name=columns,proto3" json:"columns,omitempty"`
-	Rows          int32 `protobuf:"varint,44,opt,name=rows,proto3" json:"rows,omitempty"`
+	Columns int32 `protobuf:"varint,43,opt,name=columns,proto3" json:"columns,omitempty"`
+	Rows    int32 `protobuf:"varint,44,opt,name=rows,proto3" json:"rows,omitempty"`
+	// Per-session approval mode override: "manual", "smart", or "off", or empty when the session uses the profile mode. The same value
+	// the session record keeps in approval_mode.
+	ApprovalMode  string `protobuf:"bytes,45,opt,name=approval_mode,json=approvalMode,proto3" json:"approval_mode,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -7343,6 +7348,13 @@ func (x *State) GetRows() int32 {
 		return x.Rows
 	}
 	return 0
+}
+
+func (x *State) GetApprovalMode() string {
+	if x != nil {
+		return x.ApprovalMode
+	}
+	return ""
 }
 
 // Observed provider prompt cache lifetime tracking for a session.
@@ -16302,7 +16314,10 @@ type RenewRequest struct {
 	// Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
 	Profile string `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
 	// Title for the new session; empty leaves it untitled.
-	Title         string `protobuf:"bytes,3,opt,name=title,proto3" json:"title,omitempty"`
+	Title string `protobuf:"bytes,3,opt,name=title,proto3" json:"title,omitempty"`
+	// Idempotency key for a renewal a client may send again after a lost response. A key the server already renewed with returns that
+	// renewal's new session and no messages, without ending the session again or making another. Empty renews without deduplication.
+	RequestId     string `protobuf:"bytes,4,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -16354,6 +16369,13 @@ func (x *RenewRequest) GetProfile() string {
 func (x *RenewRequest) GetTitle() string {
 	if x != nil {
 		return x.Title
+	}
+	return ""
+}
+
+func (x *RenewRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
 	}
 	return ""
 }
@@ -17363,7 +17385,7 @@ const file_icebath_plugins_agent_v1_agent_proto_rawDesc = "" +
 	"\bprogress\x18\x03 \x01(\x01R\bprogress\x12\x19\n" +
 	"\x05total\x18\x04 \x01(\x01H\x00R\x05total\x88\x01\x01\x12\x18\n" +
 	"\amessage\x18\x05 \x01(\tR\amessageB\b\n" +
-	"\x06_total\"\xe5\v\n" +
+	"\x06_total\"\x8a\f\n" +
 	"\x05State\x12\x1a\n" +
 	"\bprovider\x18\x01 \x01(\tR\bprovider\x12\x14\n" +
 	"\x05model\x18\x02 \x01(\tR\x05model\x12)\n" +
@@ -17417,7 +17439,8 @@ const file_icebath_plugins_agent_v1_agent_proto_rawDesc = "" +
 	"\x0econtext_source\x18) \x01(\tR\rcontextSource\x12%\n" +
 	"\x0econtext_marker\x18* \x01(\tR\rcontextMarker\x12\x18\n" +
 	"\acolumns\x18+ \x01(\x05R\acolumns\x12\x12\n" +
-	"\x04rows\x18, \x01(\x05R\x04rows\"\xd3\x03\n" +
+	"\x04rows\x18, \x01(\x05R\x04rows\x12#\n" +
+	"\rapproval_mode\x18- \x01(\tR\fapprovalMode\"\xd3\x03\n" +
 	"\vPromptCache\x12E\n" +
 	"\x10guaranteed_until\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\x0fguaranteedUntil\x12C\n" +
 	"\x0festimated_until\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\x0eestimatedUntil\x12\x12\n" +
@@ -18182,12 +18205,14 @@ const file_icebath_plugins_agent_v1_agent_proto_rawDesc = "" +
 	"\tquestions\x18\x04 \x01(\v2#.icebath.plugins.agent.v1.QuestionsR\tquestions\"\x9c\x01\n" +
 	"\tHelloPart\x12C\n" +
 	"\bsessions\x18\x01 \x03(\v2'.icebath.plugins.agent.v1.SessionReplayR\bsessions\x12J\n" +
-	"\ropen_requests\x18\x02 \x03(\v2%.icebath.plugins.agent.v1.OpenRequestR\fopenRequests\"]\n" +
+	"\ropen_requests\x18\x02 \x03(\v2%.icebath.plugins.agent.v1.OpenRequestR\fopenRequests\"|\n" +
 	"\fRenewRequest\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x18\n" +
 	"\aprofile\x18\x02 \x01(\tR\aprofile\x12\x14\n" +
-	"\x05title\x18\x03 \x01(\tR\x05title\"J\n" +
+	"\x05title\x18\x03 \x01(\tR\x05title\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x04 \x01(\tR\trequestId\"J\n" +
 	"\rRenewResponse\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x1a\n" +

@@ -10,6 +10,7 @@ import (
 	"io"
 	"mime"
 	"os"
+	pathpkg "path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -24,7 +25,7 @@ import (
 )
 
 // Shell startup files of a home, never attached because they hold login scripts and often exported keys.
-var startupFiles = []string{".bashrc", ".zshrc", ".profile", ".bash_profile", ".zprofile"}
+var startupFiles = []string{".bashrc", ".zshrc", ".profile", ".bash_profile", ".zprofile", ".zshenv", ".zlogin", ".bash_login"}
 
 // Extensions treated as text regardless of MIME type, and syntax-highlighting fence languages.
 var (
@@ -142,18 +143,20 @@ func (b *builtin) unsent(ask references.Ask, path string) (string, func(), error
 
 // Expands @file: references to fenced text (or line ranges), delegating binaries, databases, and oversized files to on-disk notices.
 func (b *builtin) file(ctx context.Context, ask references.Ask, ref references.Reference) (string, error) {
-	path, err := b.resolve(ctx, ask, ref.Target)
+	// path is the local file to read. For sandbox files, path is a fetched local copy and boxed is the sandbox path reported to the agent.
+	path, boxed, done, err := b.located(ctx, ask, ref.Target)
 	if err != nil {
 		return "", err
 	}
+	defer done()
 	info, err := os.Stat(path)
 	switch {
 	case err != nil:
-		return "", fmt.Errorf("File not found: %s.", path)
+		return "", fmt.Errorf("File not found: %s.", strs.Filled(boxed, path))
 	case info.IsDir():
-		return "", fmt.Errorf("%s is a directory. Attach it with @folder:%s.", path, written(ref.Target))
+		return "", fmt.Errorf("%s is a directory. Attach it with @folder:%s.", strs.Filled(boxed, path), written(ref.Target))
 	case !info.Mode().IsRegular():
-		return "", fmt.Errorf("%s is not a regular file (may be a device or pipe).", path)
+		return "", fmt.Errorf("%s is not a regular file (may be a device or pipe).", strs.Filled(boxed, path))
 	}
 	// Read bytes from source while labeling the output with the original path.
 	source, release, err := b.unsent(ask, path)
@@ -161,17 +164,19 @@ func (b *builtin) file(ctx context.Context, ask references.Ask, ref references.R
 		return "", err
 	}
 	defer release()
-	if databases[strings.ToLower(filepath.Ext(path))] {
-		return b.onDisk(ask, ref, path, info.Size(), "SQLite database", "not previewed: reading the file directly would drop a live "+
+	// Labels the file using the path visible to the agent (its sandbox path if fetched from a sandbox).
+	named := strs.Filled(boxed, path)
+	if databases[strings.ToLower(filepath.Ext(named))] {
+		return b.onDisk(ask, ref, named, info.Size(), "SQLite database", "not previewed: reading the file directly would drop a live "+
 			"database's connection locks.", "Use read_file, which reads databases through SQLite, to see its tables and rows."), nil
 	}
-	if text, read, err := b.documentText(ctx, ask, ref, path, source, info.Size()); read {
+	if text, read, err := b.documentText(ctx, ask, ref, named, source, info.Size()); read {
 		return text, err
 	}
 	if kind, err := binary(source); err != nil {
-		return "", fmt.Errorf("%s could not be read: %s", path, strs.Lower(strs.Full(err.Error())))
+		return "", fmt.Errorf("%s could not be read: %s", named, strs.Lower(strs.Full(err.Error())))
 	} else if kind != "" {
-		return b.onDisk(ask, ref, path, info.Size(), kind, "binary file, not inlined as text.", "Use your tools to work with it (read or "+
+		return b.onDisk(ask, ref, named, info.Size(), kind, "binary file, not inlined as text.", "Use your tools to work with it (read or "+
 			"convert it, extract its text, or view/render it as needed). Do not tell the user the file type is unsupported."), nil
 	}
 	budget := max(ask.Budget, 1) * charsPerToken
@@ -180,28 +185,28 @@ func (b *builtin) file(ctx context.Context, ask references.Ask, ref references.R
 		windowed, over, err := lines(source, ref.Start, ref.End, budget)
 		switch {
 		case err != nil:
-			return "", fmt.Errorf("%s could not be read: %s", path, strs.Lower(strs.Full(err.Error())))
+			return "", fmt.Errorf("%s could not be read: %s", named, strs.Lower(strs.Full(err.Error())))
 		case over > 0:
-			return b.oversized(ask, ref, path, info.Size(), over/charsPerToken), nil
+			return b.oversized(ask, ref, named, info.Size(), over/charsPerToken), nil
 		case windowed == "":
-			return "", fmt.Errorf("%s has no lines %d to %d.", path, ref.Start, ref.End)
+			return "", fmt.Errorf("%s has no lines %d to %d.", named, ref.Start, ref.End)
 		}
 		text = windowed
 	} else {
 		if info.Size() > int64(budget) {
-			return b.oversized(ask, ref, path, info.Size(), int(info.Size())/charsPerToken), nil
+			return b.oversized(ask, ref, named, info.Size(), int(info.Size())/charsPerToken), nil
 		}
 		data, err := os.ReadFile(source)
 		if err != nil {
-			return "", fmt.Errorf("%s could not be read: %s", path, strs.Lower(strs.Full(err.Error())))
+			return "", fmt.Errorf("%s could not be read: %s", named, strs.Lower(strs.Full(err.Error())))
 		}
 		text = readable(string(data))
 	}
 	tokens := ask.Tokens(text)
 	if tokens > ask.Budget {
-		return b.oversized(ask, ref, path, info.Size(), tokens), nil
+		return b.oversized(ask, ref, named, info.Size(), tokens), nil
 	}
-	return fmt.Sprintf("%s %s (%d tokens)\n```%s\n%s\n```", references.SignFile, ref.Raw, tokens, fences[strings.ToLower(filepath.Ext(path))],
+	return fmt.Sprintf("%s %s (%d tokens)\n```%s\n%s\n```", references.SignFile, ref.Raw, tokens, fences[strings.ToLower(filepath.Ext(named))],
 		text), nil
 }
 
@@ -306,7 +311,11 @@ func (b *builtin) oversized(ask references.Ask, ref references.Reference, path s
 
 // Expands @folder: references to an indented directory listing of up to 200 entries.
 func (b *builtin) folder(ctx context.Context, ask references.Ask, ref references.Reference) (string, error) {
-	path, err := b.resolve(ctx, ask, ref.Target)
+	here, there := b.placed(ask, ref.Target)
+	if there != "" {
+		return b.boxedFolder(ctx, ask, ref, there)
+	}
+	path, err := b.resolve(ctx, ask, here)
 	if err != nil {
 		return "", err
 	}
@@ -323,12 +332,49 @@ func (b *builtin) folder(ctx context.Context, ask references.Ask, ref references
 			shown = filepath.ToSlash(rel)
 		}
 	}
-	listing := strings.TrimSuffix(shown, "/") + "/\n" + tree(path, listFiles(ctx, path, scanned))
+	listing := strings.TrimSuffix(shown, "/") + "/\n" + tree(path, listFiles(ctx, path, scanned), true)
 	return references.Block(ask, references.SignFolder, ref.Raw, strings.TrimRight(listing, "\n")), nil
 }
 
-// Renders an indented tree of relative slash-separated file paths, directories first.
-func tree(root string, files []string) string {
+// boxedFolder expands @folder: for a sandbox directory listed via a command inside the sandbox. Chat users are restricted to the
+// session's working folder.
+func (b *builtin) boxedFolder(ctx context.Context, ask references.Ask, ref references.Reference, at string) (string, error) {
+	title, _ := b.sandboxed(ask)
+	lease, start, err := b.leased(ctx, ask)
+	if err != nil {
+		return "", err
+	}
+	home := strings.TrimSuffix(lease.Env.SandboxHome(), "/")
+	lease.Release()
+	switch {
+	case at == "~" || strings.HasPrefix(at, "~/"):
+		if home == "" {
+			return "", fmt.Errorf("The %s sandbox home folder is unknown. Specify an absolute path starting with /.", title)
+		}
+		at = home + at[1:]
+	case !strings.HasPrefix(at, "/"):
+		at = pathpkg.Join(start, at)
+	}
+	at = pathpkg.Clean(at)
+	if ask.Chat && at != start && !strings.HasPrefix(at, strings.TrimSuffix(start, "/")+"/") {
+		return "", fmt.Errorf("Path lies outside the session directory (%s), and chat users can only attach folders from the session "+
+			"directory.", start)
+	}
+	files, err := b.boxedFiles(ctx, ask, at, scanned)
+	if err != nil {
+		return "", fmt.Errorf("%s could not be listed in the %s sandbox: %s", at, title, strs.Lower(err.Error()))
+	}
+	shown := at
+	if rel, ok := strings.CutPrefix(at, strings.TrimSuffix(start, "/")+"/"); ok {
+		shown = rel
+	}
+	listing := strings.TrimSuffix(shown, "/") + "/\n" + tree(at, files, false)
+	return references.Block(ask, references.SignFolder, ref.Raw, strings.TrimRight(listing, "\n")), nil
+}
+
+// Renders an indented tree of relative slash-separated file paths, directories first. sized says the files are on this computer,
+// where each is shown with its line count or size.
+func tree(root string, files []string, sized bool) string {
 	type node struct {
 		dirs  map[string]*node
 		files []string
@@ -373,6 +419,10 @@ func tree(root string, files []string) string {
 				return false
 			}
 			shown++
+			if !sized {
+				out.WriteString(indent + "- " + name + "\n")
+				continue
+			}
 			out.WriteString(indent + "- " + name + " (" + describe(filepath.Join(folder, name), &counted) + ")\n")
 		}
 		return true

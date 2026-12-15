@@ -26,15 +26,15 @@ type Follower interface {
 	Follow(ctx context.Context, cfg *config.Config, change Change) ([]string, error)
 }
 
-func (r *Registry) Follow(follower Follower) {
-	if follower != nil {
-		r.followers = append(r.followers, follower)
-	}
-}
-
-// followed returns a snapshot of registered provider change followers.
+// followed returns all registered provider change followers in registration order.
 func (r *Registry) followed() []Follower {
-	return slices.Clone(r.followers)
+	var followers []Follower
+	for _, registrant := range r.registrants.All() {
+		if follower, ok := registrant.(Follower); ok {
+			followers = append(followers, follower)
+		}
+	}
+	return followers
 }
 
 // follow propagates a provider or account change to referencing config settings and registered followers, returning phrases for each update.

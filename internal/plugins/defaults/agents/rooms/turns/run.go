@@ -20,6 +20,7 @@ import (
 	runnerconfig "github.com/nickheyer/icebath/v2/internal/runner/config"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/sessions/authority"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/jsonx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -338,6 +339,41 @@ func (w *worker) next(ctx context.Context, found room.Room) bool {
 	return true
 }
 
+// sender returns the author for replies to the discussion starting at seq source: the /room chat user, a bot author for a peer
+// instance, or zero when posted locally or by icebath itself. Later member replies and job posts inherit the discussion's author.
+func (r *Runtime) sender(ctx context.Context, found room.Room, source int64) (tools.Author, error) {
+	if source < 1 {
+		return tools.Author{}, nil
+	}
+	page, err := r.store.Events(ctx, found.ID, source-1, 1, false)
+	if err != nil {
+		return tools.Author{}, err
+	}
+	if len(page.Events) == 0 || page.Events[0].Seq != source {
+		return tools.Author{}, fmt.Errorf("The message that started this discussion in room %s is missing, so the reply did not start.",
+			found.ID)
+	}
+	return senderOf(found.ID, page.Events[0]), nil
+}
+
+// senderOf resolves the author for replies to event in room id: the embedded chat sender for a ChatActor, a bot author for a
+// PeerActor, or zero otherwise. A ChatActor message without an embedded sender still runs under its actor ID rather than locally.
+func senderOf(id string, event room.Event) tools.Author {
+	actor := event.Actor
+	if strings.HasPrefix(actor.ID, room.ChatActor) {
+		if said, ok := event.Payload.(room.Message); ok {
+			if by, ok := tools.CleanAuthor(said.By.ID, said.By.Name, said.By.Bot, 0, ""); ok {
+				return by
+			}
+		}
+		return tools.Author{ID: actor.ID, Name: actor.Name}
+	}
+	if peer, ok := strings.CutPrefix(actor.ID, room.PeerActor); ok {
+		return tools.Author{ID: tools.BotID(id, peer), Name: actor.Name, Bot: true}
+	}
+	return tools.Author{}
+}
+
 // answer executes a started reply attempt (locally or via remote peer dispatch) and records its final outcome.
 func (w *worker) answer(ctx context.Context, a *attempt) {
 	r := w.runtime
@@ -395,10 +431,15 @@ func (w *worker) answer(ctx context.Context, a *attempt) {
 			return
 		}
 	}
+	by, err := r.sender(ctx, a.found, a.task.Work.Source)
+	if err != nil {
+		w.unstarted(ctx, a, err)
+		return
+	}
 	a.observed = r.fire.Has(a.settings, hooks.RoomMemberActivity)
 	request := runner.Request{Profile: a.member.Profile, Source: room.Source, Origin: a.origin, Title: title,
 		Session: a.seated, Text: a.task.Work.Prompt + lines, Media: media, Instructions: policy.Instructions(a.found, a.member), Hidden: true,
-		Settings: policy.Overrides(a.settings), Watch: a.watch, Principal: authority.Principal(guard.Owner),
+		Settings: policy.Overrides(a.settings), Watch: a.watch, Author: by, Principal: authority.Principal(guard.Owner),
 		RequestID: hostedRequest(a.task.Identity, a.try.Generation), Hosted: r.store.Guarded(guard, a.found.Epoch)}
 	// Register the attempt before dispatching so profile/shutdown stops catch it immediately.
 	r.enter(a)

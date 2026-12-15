@@ -357,11 +357,15 @@ func (s *Session) logged(raw json.RawMessage) {
 	log.WithLevel(level).Msg("MCP server log [" + origin + "]: " + data)
 }
 
-// request sends msg and waits for its response, sending notifications/cancelled if ctx is canceled.
+// request sends msg and waits for its response. When ctx ends after the request may have reached the server, or the transport fails the
+// request after the server accepted it, the server is sent notifications/cancelled so it stops work for an answer that cannot arrive, unless
+// the session or the credentials the notice would carry are what failed. Every error says whether the server may have acted on the
+// request: an UnsentError when it certainly did not, an UnansweredError when it may have and its answer could not be received or read.
+// An answer that arrives as ctx ends is kept, since the server has acted on the request by then.
 func (s *Session) request(ctx context.Context, msg *Message, out any) error {
 	if version, modern := s.modern(); modern {
 		if err := s.stamp(msg, version); err != nil {
-			return err
+			return &UnsentError{Err: err}
 		}
 	}
 	ch := make(chan *Message, 1)
@@ -370,7 +374,7 @@ func (s *Session) request(ctx context.Context, msg *Message, out any) error {
 	if s.err != nil {
 		err := s.err
 		s.mu.Unlock()
-		return err
+		return &UnsentError{Err: err}
 	}
 	s.pending[key] = ch
 	s.mu.Unlock()
@@ -378,34 +382,66 @@ func (s *Session) request(ctx context.Context, msg *Message, out any) error {
 		s.mu.Lock()
 		delete(s.pending, key)
 		s.mu.Unlock()
+		if _, unsent := errors.AsType[*UnsentError](err); ctx.Err() != nil && !unsent {
+			s.cancelled(msg, ctx.Err().Error())
+		}
 		return err
 	}
 	select {
 	case resp, ok := <-ch:
-		if !ok {
-			return s.Err()
-		}
-		if resp.Error != nil {
-			return resp.Error
-		}
-		if out == nil || len(resp.Result) == 0 {
-			return nil
-		}
-		if err := json.Unmarshal(resp.Result, out); err != nil {
-			return fmt.Errorf("invalid server response for %s: %w", msg.Method, err)
-		}
-		return nil
+		return s.answered(msg, resp, ok, out)
 	case <-ctx.Done():
 		s.mu.Lock()
+		_, waiting := s.pending[key]
 		delete(s.pending, key)
 		s.mu.Unlock()
-		if note, err := NewNotification(MethodCancelled, map[string]any{"requestId": msg.ID, "reason": ctx.Err().Error()}); err == nil {
-			sendCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			s.t.Send(sendCtx, note)
-			cancel()
+		if !waiting {
+			// The read loop already took the channel, so its answer is in the buffer, or the session ended and closes the channel.
+			resp, ok := <-ch
+			return s.answered(msg, resp, ok, out)
 		}
-		return ctx.Err()
+		s.cancelled(msg, ctx.Err().Error())
+		return &UnansweredError{Err: ctx.Err()}
 	}
+}
+
+// answered turns resp, what the request msg received, into its result in out or its error. ok is false when the session ended before an
+// answer arrived. A transport failure after the server accepted the request cancels it on the server (request).
+func (s *Session) answered(msg *Message, resp *Message, ok bool, out any) error {
+	if !ok {
+		return &UnansweredError{Err: s.Err()}
+	}
+	if resp.cause != nil {
+		if !errors.Is(resp.cause, ErrSessionExpired) && !AuthFailure(resp.cause) {
+			s.cancelled(msg, resp.cause.Error())
+		}
+		return resp.cause
+	}
+	if resp.Error != nil {
+		return resp.Error
+	}
+	if out == nil || len(resp.Result) == 0 {
+		return nil
+	}
+	if err := json.Unmarshal(resp.Result, out); err != nil {
+		return &UnansweredError{Err: fmt.Errorf("invalid server response for %s: %w", msg.Method, err)}
+	}
+	return nil
+}
+
+// cancelled sends notifications/cancelled for the request msg with reason, waiting at most 5 s. An initialize request is never cancelled,
+// as the protocol requires.
+func (s *Session) cancelled(msg *Message, reason string) {
+	if msg.Method == MethodInitialize {
+		return
+	}
+	note, err := NewNotification(MethodCancelled, map[string]any{"requestId": msg.ID, "reason": reason})
+	if err != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	s.t.Send(ctx, note)
 }
 
 func (s *Session) call(ctx context.Context, method string, params, out any) error {
@@ -696,7 +732,7 @@ func (s *Session) CallTool(ctx context.Context, name string, args map[string]any
 	return &out, nil
 }
 
-// OpenStream opens the transport's optional server-initiated event stream.
+// OpenStream starts opening the transport's optional server-initiated event stream, which lives as long as the session.
 func (s *Session) OpenStream() {
 	if opener, ok := s.t.(interface{ OpenStream(context.Context) }); ok {
 		opener.OpenStream(s.ctx)

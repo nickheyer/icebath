@@ -2,8 +2,10 @@ package terminal
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 
+	"github.com/nickheyer/icebath/v2/internal/approvals/shell"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -27,6 +29,11 @@ var shellWord = regexp.MustCompile(`(?s)^(?:'[^']*'?|"(?:\\.|[^"])*"?|\\.|[^\s;|
 func readToken(command string, start int) (string, int) {
 	end := start + shellWord.FindStringIndex(command[start:])[1]
 	return command[start:end], end
+}
+
+// space reports whether b is ASCII whitespace used as a token separator.
+func space(b byte) bool {
+	return b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == '\v' || b == '\f'
 }
 
 // shellEvent represents a token or operator produced by the command line scanner.
@@ -109,92 +116,109 @@ func prefixed(s string, prefixes []string) bool {
 	return false
 }
 
-// env flags that take a separate operand vs boolean flags.
-var (
-	envValueOptions = map[string]bool{"-u": true, "--unset": true, "-C": true, "--chdir": true, "-a": true, "--argv0": true}
-	envFlagOptions  = map[string]bool{"-i": true, "--ignore-environment": true, "-0": true, "--null": true, "-v": true, "--debug": true}
-)
-
 // RewriteSudo rewrites sudo invocations to read passwords from stdin (-S with an empty prompt) and returns the rewrite count.
 func RewriteSudo(command string) (string, int) {
 	return rewriteSudo(command, false)
 }
 
-// rewriteSudo rewrites literal sudo executable words, preserving their spelling and arguments, following ordinary env options and
-// assignments. Each counted sudo gets -S with an empty prompt appended, or with askpass is prefixed with the askpass helper variable and gets the
-// option word the askpass prologue sets.
+// rewriteSudo rewrites literal sudo executable words while preserving spelling and arguments, covering both direct command words after
+// assignments and sudo invocations behind env. Counted invocations either append -S with an empty prompt or prefix the askpass variable
+// and option word set by the askpass prologue.
 func rewriteSudo(command string, askpass bool) (string, int) {
-	var out []string
-	count := 0
-	inEnv, operand, options := false, false, false
-	for _, ev := range scan(command, false) {
-		text := command[ev.start:ev.end]
-		out = append(out, text)
-		if ev.kind == "op" || ev.kind == "ws" && text == "\n" {
-			inEnv, operand, options = false, false, false
-		}
-		if ev.kind != "word" || !(ev.atStart || inEnv) {
-			continue
-		}
-		words, err := strs.Shell(text)
-		if err != nil || len(words) != 1 || strings.ContainsAny(text, "$`*?[]~<>{}") {
-			inEnv = false
-			continue
-		}
-		word := words[0]
-		if inEnv {
-			switch {
-			case operand:
-				operand = false
-				continue
-			case options && (word == "-" || word == "--"):
-				options = false
-				continue
-			case options && envValueOptions[word]:
-				operand = true
-				continue
-			case options && (envFlagOptions[word] || longValueOption(word) || shortAttached(word)):
-				continue
-			case options && strings.HasPrefix(word, "-"):
-				inEnv = false
-				continue
-			case assignment(word):
-				options = false
-				continue
-			}
-		} else if assignment(text) {
-			continue
-		}
-		executable := word[strings.LastIndex(word, "/")+1:]
-		inEnv, options = executable == "env", executable == "env"
-		if executable == "sudo" {
-			if askpass {
-				out[len(out)-1] = askpassPrefix + out[len(out)-1] + askpassSuffix
-			} else {
-				out[len(out)-1] += " -S -p ''"
-			}
-			count++
+	_, texts, counted := countedSudos(command)
+	out := slices.Clone(texts)
+	for _, at := range counted {
+		if askpass {
+			out[at] = askpassPrefix + out[at] + askpassSuffix
+		} else {
+			out[at] += " -S -p ''"
 		}
 	}
-	return strings.Join(out, ""), count
+	return strings.Join(out, ""), len(counted)
 }
 
-func longValueOption(word string) bool {
-	for option := range envValueOptions {
-		if strings.HasPrefix(option, "--") && strings.HasPrefix(word, option+"=") {
-			return true
+// countedSudos scans command and returns its events, the text of each, and the index of the event holding each sudo word the rewriter
+// counts, in the order they are written.
+func countedSudos(command string) (events []shellEvent, texts []string, counted []int) {
+	events = scan(command, false)
+	texts = make([]string, len(events))
+	for i, ev := range events {
+		texts[i] = command[ev.start:ev.end]
+	}
+	for i, ev := range events {
+		if ev.kind != "word" || !ev.atStart || assignment(texts[i]) {
+			continue
+		}
+		if at := sudoWord(events, texts, i); at >= 0 {
+			counted = append(counted, at)
 		}
 	}
-	return false
+	return events, texts, counted
 }
 
-func shortAttached(word string) bool {
-	for _, option := range []string{"-u", "-C", "-a"} {
-		if strings.HasPrefix(word, option) && len(word) > 2 {
-			return true
+// sudoWord returns the index of the event holding the sudo word the simple command starting at the word event i runs, or -1: that word
+// itself, or the command an env there runs, followed through one env after another. A word the scanner cannot read as written ends the
+// search, since it may stand for other words.
+func sudoWord(events []shellEvent, texts []string, i int) int {
+	for {
+		word, ok := literal(texts[i])
+		if !ok {
+			return -1
 		}
+		if word[strings.LastIndex(word, "/")+1:] == "sudo" {
+			return i
+		}
+		if name, _ := shell.WrapperName(word); name != "env" {
+			return -1
+		}
+		// The words env is given: those up to the end of its simple command, or up to the first one that cannot be read as written.
+		var args []string
+		var at []int
+		for j := i + 1; j < len(events); j++ {
+			if events[j].kind == "op" || events[j].kind == "ws" && texts[j] == "\n" {
+				break
+			}
+			if events[j].kind != "word" {
+				continue
+			}
+			arg, ok := literal(texts[j])
+			if !ok {
+				break
+			}
+			args, at = append(args, arg), append(at, j)
+		}
+		start := envCommand(args)
+		if start < 0 {
+			return -1
+		}
+		i = at[start]
 	}
-	return false
+}
+
+// envCommand returns the args index for the executable launched by env, or -1 if no executable follows, env uses -S string splitting,
+// or options are ambiguous. Option parsing delegates to the approvals reader so rewriting and approval checks stay aligned.
+func envCommand(args []string) int {
+	at := -1
+	for _, run := range shell.Runs("env", args) {
+		switch {
+		case run.Rejected:
+			continue
+		case run.Shell || at >= 0 && run.At != at:
+			return -1
+		}
+		at = run.At
+	}
+	return at
+}
+
+// literal returns the word text spells when the shell reads it as that one word wherever it runs, and false for text holding an
+// expansion, a glob, a redirection or a brace.
+func literal(text string) (string, bool) {
+	words, err := strs.Shell(text)
+	if err != nil || len(words) != 1 || strings.ContainsAny(text, "$`*?[]~<>{}") {
+		return "", false
+	}
+	return words[0], true
 }
 
 // RewriteCompoundBackground wraps `A && B &` as `A && { B & }` so bash does not wait on a subshell for B.

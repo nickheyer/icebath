@@ -221,6 +221,7 @@ func (s *Scope) indexMark(roots []rootFiles, disabled, demoted map[string]bool, 
 	}
 	field(h, "disabled", sorted(disabled)...)
 	field(h, "demoted", sorted(demoted)...)
+	field(h, "locks", s.lockMark())
 	for _, r := range plugins {
 		field(h, "plugin", r.name, r.description)
 	}

@@ -711,6 +711,7 @@ func (o *ops) applyNotes(target, resolved, text string) notesOutcome {
 	case gated.Refused != "":
 		return notesOutcome{refused: gated.Refused, display: gated.Message, file: file}
 	}
+	o.starting()
 	result, err := store.Apply(o.ctx, target, ops)
 	switch {
 	case err != nil:

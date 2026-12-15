@@ -251,7 +251,7 @@ func (s *sysWatch) gone(dir string, f *folderWatch) {
 
 // untoldFolder reports whether dir lies outside a local fixed, removable, or RAM disk (such as a network share or UNC path).
 func untoldFolder(dir string) bool {
-	full, err := filepath.EvalSymlinks(dir)
+	full, err := Real(dir)
 	if err != nil || strings.HasPrefix(full, `\\`) {
 		return true
 	}

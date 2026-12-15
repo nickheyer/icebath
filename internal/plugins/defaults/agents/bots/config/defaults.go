@@ -41,6 +41,9 @@ func Register(cfg *config.Config) {
 			{Key: Failures, Title: "Failure reports", About: "Deliver failed job reports into the Bot Session.",
 				Help:    "When off, failure reports are recorded as not delivered and the bot is not woken for them.",
 				Default: true, Advanced: true},
+			{Key: Commands, Title: "Teammate commands", About: "Commands other bots may run in this profile besides skill commands.",
+				Help:    "Applies to local bots, peer icebath bots, and room hosts. When blank, they can only run skill commands.",
+				Default: []string{}, Empty: true, Entry: &config.Entry{Noun: "command"}, Advanced: true},
 			{Key: Chat, Title: "Bot Session", About: "Use this session as the profile's Bot Session.", Default: false, Internal: true},
 		},
 	}})

@@ -29,7 +29,7 @@ func (o ownVoices) Voices(*config.Config) []Voice {
 				}},
 			Stream: &Stream{Rank: 100, Open: func(context.Context, *Job, string) (*PCM, error) { return o.pieces.PCM(), nil }}},
 		// Built-in voices take precedence over extension voices with the same name.
-		{Name: "edge", Title: "Edge from test extension", Label: "Edge from test extension"},
+		{Name: "herald", Title: "Herald from test extension", Label: "Herald from test extension"},
 	}
 }
 
@@ -163,12 +163,12 @@ func TestCatalogVoicesMergedWithBuiltIn(t *testing.T) {
 		t.Fatal(err)
 	}
 	var registry Registry
-	registry.Register(Services{Speakers: []Voice{{Name: "edge", Title: "Microsoft Edge TTS"}}})
+	registry.Register(Services{Speakers: []Voice{{Name: "herald", Title: "Built-in herald"}}})
 	pieces := NewPieces(24000, 0, time.Second, time.Second)
 	registry.Register(ownVoices{pieces: pieces})
 	voices := registry.Voices(cfg)
-	if len(voices) != 2 || voices[0].Name != "edge" || voices[0].Title != "Microsoft Edge TTS" || voices[1].Name != "narrator" {
-		t.Fatalf("voices = %v; expected built-in edge then narrator without duplicate", voices)
+	if len(voices) != 2 || voices[0].Name != "herald" || voices[0].Title != "Built-in herald" || voices[1].Name != "narrator" {
+		t.Fatalf("voices = %v; expected built-in herald then narrator without duplicate", voices)
 	}
 	narrator, ok := registry.Voice(cfg, "Narrator")
 	if !ok || len(narrator.Choices) != 1 || narrator.Choices[0].Setting != "extensions.test.voices.narrator.voice" {

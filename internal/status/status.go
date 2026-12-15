@@ -100,6 +100,8 @@ type Section struct {
 	Title string
 	Order int
 	Rows  []Row
+	// Window marks a section about a window's own terminal (see Window), which the window builds in its own process.
+	Window bool
 }
 
 // Row represents a single status line item.
@@ -153,6 +155,11 @@ type Log struct {
 	Lines int
 	// Include the full tail capacity alongside the report
 	Whole bool
+	// Held marks a log written via a long-lived open file descriptor (such as redirected child
+	// output or Go crash dumps). Renaming it would leave the writer appending to the moved file,
+	// so rotation copies and truncates it in place. Logs written via logs.File, logs.Lines, or
+	// logs.Note reopen by path and leave Held false.
+	Held bool
 }
 
 type Registry struct {
@@ -207,12 +214,57 @@ func (r *Registry) all() []Registrant {
 	return out
 }
 
+// Window wraps registrant to mark its sections as terminal-local (shortcuts, notifications, image
+// rendering). Remote servers replace their own window sections with the calling window's sections
+// (Windows), and connected windows build only these sections when queried (Windowed).
+func Window(registrant Registrant) Registrant {
+	return windowed{registrant}
+}
+
+// windowed wraps a Registrant providing terminal-local sections.
+type windowed struct {
+	Registrant
+}
+
+func (w windowed) Sections(ctx context.Context, ask Ask) []Section {
+	sections := w.Registrant.Sections(ctx, ask)
+	for i := range sections {
+		sections[i].Window = true
+	}
+	return sections
+}
+
+// Logs forwards to the wrapped registrant if it implements Logger.
+func (w windowed) Logs(cfg *config.Config) []Log {
+	if logger, ok := w.Registrant.(Logger); ok {
+		return logger.Logs(cfg)
+	}
+	return nil
+}
+
+// Windows queries a connected window for its terminal-local status sections over StatusWindowService.
+type Windows interface {
+	// Joins reports whether ctx belongs to a window with an active ask stream.
+	Joins(ctx context.Context) bool
+	// Sections fetches the window's status sections along with its late and broken counts.
+	// answered is false if the window did not respond before ctx expired.
+	Sections(ctx context.Context, cfg *config.Config, depth Depth, form Form, section string) (sections []Section, late, broken int, answered bool)
+}
+
+// Standard reports whether name is one of the report's standard sections, which every process's features share.
+func Standard(name string) bool {
+	_, ok := headings[name]
+	return ok
+}
+
 // Status aggregates feature status sections and host diagnostics into reports.
 type Status struct {
 	Registry
 	config *config.Config
 	// Process start time reported in the host section
 	started time.Time
+	// windows asks the calling window for its own sections, or is nil.
+	windows Windows
 }
 
 func New(cfg *config.Config) *Status {
@@ -250,9 +302,44 @@ type Report struct {
 	Read time.Time
 }
 
+// Terminal reports whether any registrant provides terminal-local sections (Window) to expose to a remote server.
+func (s *Status) Terminal() bool {
+	return slices.ContainsFunc(s.all(), func(registrant Registrant) bool {
+		_, windows := registrant.(windowed)
+		return windows
+	})
+}
+
+// Join registers the Windows bridge used to fetch terminal-local sections from connected windows.
+// Must be called once before the first report.
+func (s *Status) Join(windows Windows) {
+	s.windows = windows
+}
+
 // Report queries all registrants concurrently within the configured timeout and merges their sections.
+// When called by a window providing terminal-local sections (Windows), those sections replace this
+// process's local window sections, and any window timeouts or errors contribute to Late and Broken.
 func (s *Status) Report(ctx context.Context, cfg *config.Config, depth Depth, form Form, section string) Report {
+	return s.report(ctx, cfg, depth, form, section, false)
+}
+
+// Windowed builds a report containing only this process's terminal-local sections (Window), used
+// when answering a remote server's ask.
+func (s *Status) Windowed(ctx context.Context, cfg *config.Config, depth Depth, form Form, section string) Report {
+	return s.report(ctx, cfg, depth, form, section, true)
+}
+
+// report collects sections from this process's registrants: only terminal-local registrants when
+// window is true, or all registrants (substituting the calling window's sections when joined).
+func (s *Status) report(ctx context.Context, cfg *config.Config, depth Depth, form Form, section string, window bool) Report {
 	registrants := append([]Registrant{own{status: s}}, s.all()...)
+	joined := !window && s.windows != nil && s.windows.Joins(ctx)
+	if window || joined {
+		registrants = slices.DeleteFunc(registrants, func(registrant Registrant) bool {
+			_, windows := registrant.(windowed)
+			return windows != window
+		})
+	}
 	limit := cfg.GetDuration(statusconfig.Timeout)
 	if depth == Deep {
 		limit = max(limit, cfg.GetDuration(statusconfig.CheckTimeout))
@@ -273,6 +360,23 @@ func (s *Status) Report(ctx context.Context, cfg *config.Config, depth Depth, fo
 			defer mu.Unlock()
 			if !answered[i] {
 				answers[i], answered[i], broken[i] = sections, true, broke
+			}
+		})
+	}
+	// The calling window builds its sections meanwhile, under the same time limit.
+	var theirs struct {
+		sections     []Section
+		late, broken int
+		answered     bool
+		closed       bool
+	}
+	if joined {
+		group.Go(func() {
+			sections, late, broke, ok := s.windows.Sections(ctx, cfg, depth, form, section)
+			mu.Lock()
+			defer mu.Unlock()
+			if !theirs.closed {
+				theirs.sections, theirs.late, theirs.broken, theirs.answered = sections, late, broke, ok
 			}
 		})
 	}
@@ -299,6 +403,15 @@ func (s *Status) Report(ctx context.Context, cfg *config.Config, depth Depth, fo
 		}
 		// Ignore any results that arrive after the deadline
 		answered[i] = true
+	}
+	if joined {
+		// An unresponsive window counts as one late section. Otherwise include its own late and broken counts.
+		if theirs.closed = true; theirs.answered {
+			report.Late, report.Broken = report.Late+theirs.late, report.Broken+theirs.broken
+			kept = append(kept, theirs.sections)
+		} else {
+			report.Late++
+		}
 	}
 	mu.Unlock()
 	var secrets []string

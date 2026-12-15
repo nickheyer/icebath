@@ -45,6 +45,9 @@ func (a *attempt) after(ran *runner.Run, err error) (message, bool) {
 		a.settle(board.Ending{Outcome: board.OutcomeInterrupted, Error: err.Error()})
 	case err != nil && chosen != nil:
 		a.settle(*chosen)
+	case refusedSender(err):
+		// Returns the task to wait for its sender without counting this as a worker failure.
+		a.settle(board.Ending{Outcome: board.OutcomeReclaimed, Error: err.Error()})
 	case errors.Is(err, runner.ErrNoDriver):
 		log.Warn().Str("board", a.slug).Msgf(undrivenLine, a.task.ID)
 		a.settle(board.Ending{Outcome: board.OutcomeSpawnFailed, Error: err.Error(), Infrastructure: true,
@@ -314,4 +317,10 @@ func (a *attempt) violation(words string) {
 	a.settle(board.Ending{Outcome: board.OutcomeCrashed, Error: words, Trip: err == nil && streak >= most,
 		Metadata: map[string]any{"protocol_violation": true}, Detail: map[string]any{"protocol_violations": streak,
 			"protocol_violation_limit": most}})
+}
+
+// refusedSender reports whether err ended a turn that was not sent because the task's chat sender may no longer write in their chat.
+func refusedSender(err error) bool {
+	_, refused := errors.AsType[*senderRefused](err)
+	return refused
 }

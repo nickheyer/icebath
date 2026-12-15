@@ -160,8 +160,37 @@ func TestPlanLeavesEmergencyCopiesOut(t *testing.T) {
 		}
 	}
 	for name, want := range files {
-		if got := keepsOwn(nil, name); got == want {
-			t.Errorf("keepsOwn(nil, %q) = %v, want %v", name, got, !want)
+		if got := keepsOwn(nil, name, 0, ""); got == want {
+			t.Errorf("keepsOwn(nil, %q, 0, \"\") = %v, want %v", name, got, !want)
 		}
+	}
+}
+
+// TestPlanFollowsALinkedPartFolder verifies planning follows a symlink at the part root itself and lists the files
+// inside rather than recording the root as a single link member.
+func TestPlanFollowsALinkedPartFolder(t *testing.T) {
+	b := planHost(t)
+	base := t.TempDir()
+	realDir := filepath.Join(base, "real-icebath")
+	if err := os.MkdirAll(realDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(realDir, "config.yaml"), []byte("profile: default\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	linkedDir := filepath.Join(base, "linked-icebath")
+	if err := os.Symlink(realDir, linkedDir); err != nil {
+		t.Skipf("symlinks unsupported: %v", err)
+	}
+	x := &part{name: sharedPart, dir: linkedDir}
+	var names []string
+	for _, m := range b.plan([]*part{x}, local).members {
+		names = append(names, m.name)
+	}
+	if !slices.Contains(names, sharedPart+"/config.yaml") {
+		t.Fatalf("planned members = %v, want %s/config.yaml", names, sharedPart)
+	}
+	if slices.Contains(names, sharedPart) {
+		t.Fatalf("planned members = %v, must not contain a member named %q", names, sharedPart)
 	}
 }

@@ -30,6 +30,13 @@ type Ask struct {
 	Repair bool
 	// Target a single finding reference (<check>/<finding>) for repair.
 	Finding string
+	// Window restricts planning to local terminal checks (Check.Window) when answering a remote
+	// server's ask. Unmatched filters yield an empty plan because they may refer to server checks.
+	Window bool
+	// Joined indicates that the calling window supplied its own terminal checks in Extra, which
+	// replace this process's window checks.
+	Joined bool
+	Extra  []Check
 }
 
 // Result captures the outcome of running a single Check.
@@ -75,7 +82,7 @@ type Summary struct {
 
 // Plan returns the ordered list of checks matching ask, or an error for an unknown filter or finding.
 func (d *Doctor) Plan(cfg *config.Config, ask Ask) ([]Check, error) {
-	all := d.all(cfg)
+	all := d.checks(cfg, ask)
 	if ask.Finding != "" {
 		name, key, _ := strings.Cut(ask.Finding, "/")
 		for _, check := range all {
@@ -92,7 +99,7 @@ func (d *Doctor) Plan(cfg *config.Config, ask Ask) ([]Check, error) {
 		}
 	}
 	for _, word := range words {
-		if !slices.ContainsFunc(all, func(check Check) bool { return picks(word, check) }) {
+		if !ask.Window && !slices.ContainsFunc(all, func(check Check) bool { return picks(word, check) }) {
 			var areas []string
 			for _, area := range Areas() {
 				areas = append(areas, string(area.ID))
@@ -116,6 +123,25 @@ func (d *Doctor) Plan(cfg *config.Config, ask Ask) ([]Check, error) {
 		return cmp.Or(cmp.Compare(a.Area.place(), b.Area.place()), cmp.Compare(a.Order, b.Order), strings.Compare(a.Name, b.Name))
 	})
 	return plan, nil
+}
+
+// checks returns the candidate checks for ask: all registered checks (swapping in Extra for local
+// window checks when Joined is set), or only local window checks when Window is set.
+func (d *Doctor) checks(cfg *config.Config, ask Ask) []Check {
+	all := d.all(cfg)
+	if ask.Joined {
+		all = append(slices.DeleteFunc(all, func(check Check) bool { return check.Window }), ask.Extra...)
+	}
+	if ask.Window {
+		all = slices.DeleteFunc(all, func(check Check) bool { return !check.Window })
+	}
+	return all
+}
+
+// Terminal reports whether any registered check is a local terminal check (Check.Window) that a
+// connected window should expose to a remote server.
+func (d *Doctor) Terminal(cfg *config.Config) bool {
+	return slices.ContainsFunc(d.all(cfg), func(check Check) bool { return check.Window })
 }
 
 // picks reports whether word matches check by area, name, or feature prefix.
@@ -179,7 +205,7 @@ func (d *Doctor) Run(ctx context.Context, cfg *config.Config, ask Ask, told func
 			if !shouldRepair(ref, finding, ask, dismissed) {
 				continue
 			}
-			result.Repairs = append(result.Repairs, d.repairLocked(ctx, cfg, ref, finding))
+			result.Repairs = append(result.Repairs, d.repairLocked(ctx, cfg, ref, finding, check.Grace))
 		}
 		if len(result.Repairs) > 0 && ctx.Err() == nil {
 			result.Findings = d.attempt(ctx, cfg, check)
@@ -333,9 +359,9 @@ func (d *Doctor) attempt(ctx context.Context, cfg *config.Config, check Check) [
 	return got.findings
 }
 
-// repairLocked executes finding.Repair under RepairTimeout with panic recovery while d.repairing is held.
-func (d *Doctor) repairLocked(ctx context.Context, cfg *config.Config, ref string, finding Finding) Repaired {
-	limit := cfg.GetDuration(doctorconfig.RepairTimeout)
+// repairLocked executes finding.Repair under RepairTimeout, and grace more, with panic recovery while d.repairing is held.
+func (d *Doctor) repairLocked(ctx context.Context, cfg *config.Config, ref string, finding Finding, grace time.Duration) Repaired {
+	limit := cfg.GetDuration(doctorconfig.RepairTimeout) + grace
 	bounded, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	got, ok := await(bounded, ref, func() answer {
@@ -353,14 +379,15 @@ func (d *Doctor) repairLocked(ctx context.Context, cfg *config.Config, ref strin
 	return Repaired{Finding: ref, Said: strs.Full(got.said), Err: got.err}
 }
 
-// Dismiss suppresses or restores a finding reference in config.
-func (d *Doctor) Dismiss(cfg *config.Config, ref string, restore bool) error {
+// Dismiss suppresses or restores a finding reference in config. ask provides any extra window
+// checks supplied by the calling window (Ask.Joined).
+func (d *Doctor) Dismiss(cfg *config.Config, ref string, restore bool, ask Ask) error {
 	ref = strings.TrimSpace(ref)
 	name, key, ok := strings.Cut(ref, "/")
 	if !ok || strings.TrimSpace(key) == "" {
 		return errors.New("Format the finding as check/name as shown in the report (for example, sessions.store/index).")
 	}
-	if !slices.ContainsFunc(d.all(cfg), func(check Check) bool { return check.Name == name }) {
+	if !slices.ContainsFunc(d.checks(cfg, ask), func(check Check) bool { return check.Name == name }) {
 		return fmt.Errorf("no doctor check named %s", strs.Typed(name))
 	}
 	listed := slices.Clone(cfg.GetStringSlice(doctorconfig.Dismissed))

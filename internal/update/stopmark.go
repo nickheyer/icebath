@@ -55,23 +55,7 @@ func Stopped(ctx context.Context) Stop {
 			}
 		}
 	}
-	shown, err := systemOutput(ctx, append(systemctl, "show", "--property=ActiveState", "--property=Restart",
-		"--property=RestartForceExitStatus", sup.Name)...)
-	if err != nil {
-		return StopUnknown
-	}
-	state, restarts := "", false
-	for line := range strings.Lines(shown) {
-		name, value, _ := strings.Cut(strings.TrimSpace(line), "=")
-		switch name {
-		case "ActiveState":
-			state = value
-		case "Restart":
-			restarts = restarts || value == "on-failure" || value == "always"
-		case "RestartForceExitStatus":
-			restarts = restarts || slices.Contains(strings.Fields(value), strconv.Itoa(launch.RestartExit))
-		}
-	}
+	state, restarts := unitRestart(ctx, sup)
 	switch {
 	case state == "deactivating":
 		return StopOrdered
@@ -79,4 +63,41 @@ func Stopped(ctx context.Context) Stop {
 		return StopStray
 	}
 	return StopUnknown
+}
+
+// unitRestart reads the effective properties including any local overrides.
+func unitRestart(ctx context.Context, sup install.Supervisor) (state string, restarts bool) {
+	argv := []string{"systemctl"}
+	if sup.Scope == "user" {
+		argv = append(argv, "--user")
+	}
+	shown, err := systemOutput(ctx, append(argv, "show", "--property=ActiveState", "--property=Restart",
+		"--property=RestartForceExitStatus", "--property=RestartPreventExitStatus", "--property=SuccessExitStatus", sup.Name)...)
+	if err != nil {
+		return "", false
+	}
+	return restartPolicy(shown)
+}
+
+func restartPolicy(shown string) (state string, restarts bool) {
+	code := strconv.Itoa(launch.RestartExit)
+	var policy string
+	var prevent, force, success bool
+	for line := range strings.Lines(shown) {
+		name, value, _ := strings.Cut(strings.TrimSpace(line), "=")
+		switch name {
+		case "ActiveState":
+			state = value
+		case "Restart":
+			policy = value
+		case "RestartPreventExitStatus":
+			prevent = slices.Contains(strings.Fields(value), code)
+		case "RestartForceExitStatus":
+			force = slices.Contains(strings.Fields(value), code)
+		case "SuccessExitStatus":
+			success = slices.Contains(strings.Fields(value), code)
+		}
+	}
+	return state, !prevent && (force || policy == "always" ||
+		policy == "on-failure" && !success || policy == "on-success" && success)
 }

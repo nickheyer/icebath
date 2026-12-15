@@ -55,7 +55,7 @@ func (r reach) sees(view terminal.View) bool {
 // processes lists, inspects, or kills background processes within the caller's profile or session scope.
 func (c commands) processes(ctx context.Context, call *slash.Call) (string, error) {
 	r := reach{cfg: call.Config}
-	if !c.own(ctx, r.cfg, call.SessionID) {
+	if !c.own(ctx, call) {
 		r.family = map[string]bool{}
 		for _, view := range c.host.Jobs.Family(r.cfg, call.SessionID) {
 			r.family[view.ID] = true
@@ -75,14 +75,19 @@ func (c commands) processes(ctx context.Context, call *slash.Call) (string, erro
 // here lists interactive local surfaces where users have profile-wide process visibility.
 var here = map[string]bool{"": true, "tui": true, "cli": true, "oneshot": true, "local": true, "desktop": true, "acp": true}
 
-// own reports whether session belongs to cfg's profile and originated from a local interactive surface.
-func (c commands) own(ctx context.Context, cfg *config.Config, session string) bool {
-	store, err := c.stores.Of(cfg)
+// own reports whether the command has profile-wide process visibility: its session belongs to the active profile and the caller is a
+// local interactive user. Checks the invocation platform and author rather than the session's last-used surface so chat-scheduled runs
+// stay scoped to their own session even when a local UI is viewing it.
+func (c commands) own(ctx context.Context, call *slash.Call) bool {
+	if tools.AuthorOf(ctx) != (tools.Author{}) || !here[strings.ToLower(strings.TrimSpace(call.Platform))] {
+		return false
+	}
+	store, err := c.stores.Of(call.Config)
 	if err != nil {
 		return false
 	}
-	found, err := store.Get(ctx, session)
-	return err == nil && found.GetProfile() == cfg.Profile() && here[sessions.Surface(found)]
+	found, err := store.Get(ctx, call.SessionID)
+	return err == nil && found.GetProfile() == call.Config.Profile()
 }
 
 // find looks up a visible process by full ID, proc_ prefix, or 4+ character short suffix.

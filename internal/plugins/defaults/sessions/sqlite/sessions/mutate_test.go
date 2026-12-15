@@ -71,7 +71,9 @@ func TestMutateReplaysAnExactRetryByRequestID(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]any{"session_id": id, "revision": int64(1), "execution_generation": int64(0), "operation": "rename", "title": "First"}
+	// The receipt keeps the fence the request was checked against, which a retry that names none is fenced with again.
+	want := map[string]any{"session_id": id, "revision": int64(1), "execution_generation": int64(0), "operation": "rename", "title": "First",
+		"expected_revision": int64(0), "expected_generation": int64(0)}
 	if first.Replayed || first.Gone != nil || !jsonx.Equal(first.Result, want) {
 		t.Fatalf("rename returned %+v, want %v", first, want)
 	}
@@ -159,7 +161,7 @@ func TestMutateKeepPinnedDeleteRefusesAPinnedSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string]any{"session_id": id, "revision": int64(revision) + 1, "execution_generation": int64(generation), "operation": "delete",
-		"deleted_ids": []any{id}}
+		"deleted_ids": []any{id}, "expected_revision": int64(revision), "expected_generation": int64(generation)}
 	if !jsonx.Equal(out.Result, want) || out.Gone == nil || out.Gone.Reason != authority.GoneDelete || !slices.Equal(out.Gone.Sessions, []string{id}) {
 		t.Fatalf("delete returned %+v, want %v and GoneDelete", out, want)
 	}
@@ -476,5 +478,73 @@ func TestRuntimeDeleteRecordsTheHostedDocumentsUnderItsMediaRoot(t *testing.T) {
 	deleted(second, other)
 	if got, want := recorded(), slices.Sorted(slices.Values([]string{inside + " " + inDigest, outside + " " + outDigest})); !slices.Equal(got, want) {
 		t.Fatalf("candidates under second root = %q, want %q", got, want)
+	}
+}
+
+func TestMutationReceiptStoresFenceFieldsAppropriately(t *testing.T) {
+	t.Parallel()
+	st, _ := openTestStore(t, t.TempDir())
+	ctx := t.Context()
+	epoch := begunEpoch(t, st, "receipt-fence")
+	created, err := st.Create(ctx,
+		&sessionsv1.Session{Profile: "default", Source: "app"},
+		&sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: "hello"},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := created.GetId()
+	msgs, err := st.Messages(ctx, id, sessions.Model)
+	if err != nil || len(msgs) == 0 {
+		t.Fatalf("Messages = (%v, %v), want stored user message", msgs, err)
+	}
+
+	// First commit brings revision from 0 to 1 so expected_revision is non-zero in the next command.
+	if _, err := (runtimes{st}).Mutate(ctx, epoch, authority.Mutation{MutationRequest: authority.MutationRequest{
+		Principal: "local:p", Session: id, Request: "req-bump", Revision: 0, Command: authority.Rename{Title: "Seed"},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Command without Generation records expected_revision equal to the prior revision and omits expected_generation.
+	revBefore, genBefore := mutCounters(t, st, id)
+	renameOut, err := runtimes{st}.Mutate(ctx, epoch, authority.Mutation{MutationRequest: authority.MutationRequest{
+		Principal: "local:p", Session: id, Request: "req-no-gen", Revision: revBefore, Command: authority.Rename{Title: "Renamed"},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !jsonx.Equal(renameOut.Result["expected_revision"], int64(revBefore)) {
+		t.Fatalf("rename receipt expected_revision = %v, want %d", renameOut.Result["expected_revision"], revBefore)
+	}
+	if _, hasGen := renameOut.Result["expected_generation"]; hasGen {
+		t.Fatalf("rename receipt unexpectedly carried expected_generation: %v", renameOut.Result)
+	}
+	storedRename, ok, err := (runtimes{st}).MutationReceipt(ctx, "local:p", id, "req-no-gen")
+	if err != nil || !ok || !jsonx.Equal(storedRename["expected_revision"], int64(revBefore)) {
+		t.Fatalf("MutationReceipt(req-no-gen) = (%v, %v, %v), want expected_revision=%d", storedRename, ok, err, revBefore)
+	}
+	if _, hasGen := storedRename["expected_generation"]; hasGen {
+		t.Fatalf("stored rename receipt unexpectedly carried expected_generation: %v", storedRename)
+	}
+
+	// Command carrying Generation records both expected_revision and expected_generation equal to the prior counters.
+	revBefore, genBefore = mutCounters(t, st, id)
+	genArg := genBefore
+	rewindOut, err := runtimes{st}.Mutate(ctx, epoch, authority.Mutation{MutationRequest: authority.MutationRequest{
+		Principal: "local:p", Session: id, Request: "req-with-gen", Revision: revBefore, Generation: &genArg,
+		Command: authority.Rewind{Target: msgs[0].GetId()},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !jsonx.Equal(rewindOut.Result["expected_revision"], int64(revBefore)) || !jsonx.Equal(rewindOut.Result["expected_generation"], int64(genBefore)) {
+		t.Fatalf("rewind receipt = %v, want expected_revision=%d expected_generation=%d", rewindOut.Result, revBefore, genBefore)
+	}
+	storedRewind, ok, err := (runtimes{st}).MutationReceipt(ctx, "local:p", id, "req-with-gen")
+	if err != nil || !ok || !jsonx.Equal(storedRewind["expected_revision"], int64(revBefore)) ||
+		!jsonx.Equal(storedRewind["expected_generation"], int64(genBefore)) {
+		t.Fatalf("MutationReceipt(req-with-gen) = (%v, %v, %v), want expected_revision=%d expected_generation=%d",
+			storedRewind, ok, err, revBefore, genBefore)
 	}
 }

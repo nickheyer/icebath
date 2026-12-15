@@ -19,6 +19,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	batchconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/batch/config"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/jsonx"
 )
@@ -71,6 +72,11 @@ type Options struct {
 	Speed string `json:"speed,omitempty"`
 	// Writable lists folders rows may modify without confirmation, in addition to each row's working directory.
 	Writable []string `json:"writable,omitempty"`
+	// By is the chat sender who started the batch, or zero when started locally or by a client. Rows run under this author so commands
+	// stay within their permissions and cannot relax session protections.
+	By tools.Author `json:"started_by,omitzero"`
+	// Asked is the originating chat session used to verify row commands and ongoing access for By, or empty for local batches.
+	Asked string `json:"started_in,omitempty"`
 }
 
 // limit returns the per-row timeout duration, or 0 if unlimited.

@@ -131,9 +131,10 @@ func (s *store) autoArchive(ctx context.Context, idle, interval time.Duration) e
 	}
 	launch.StartupOf(ctx).Lease(upkeepLease, "sessions_auto_archive")
 	keys := s.living()
+	// Exclude spend ledgers from auto-archiving so they do not appear alongside chats or get pruned with them.
 	where := []string{`s.archived = 0 AND NOT ` + continuedSQL("s") + ` AND ` + unpinnedSQL("s") + ` AND NOT (s.hidden <> 0 AND
-		COALESCE(s.title, '') = ?) AND ` + lastActive("s") + ` < ?`}
-	args := []any{sessions.BotChat, at - idle.Seconds()}
+		(COALESCE(s.title, '') = ? OR COALESCE(s.end_reason, '') IN (?, ?))) AND ` + lastActive("s") + ` < ?`}
+	args := []any{sessions.BotChat, sessions.LedgerCurator, sessions.LedgerReview, at - idle.Seconds()}
 	if len(keys) > 0 {
 		where = append(where, "s.owner NOT IN ("+marks(len(keys))+")")
 		args = append(args, strings2any(keys)...)

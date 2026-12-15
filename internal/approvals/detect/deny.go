@@ -1,6 +1,7 @@
 package detect
 
 import (
+	"cmp"
 	"strings"
 	"unicode/utf8"
 
@@ -15,10 +16,12 @@ const denyWorkPerChar = maxEvalNesting + 1
 // ReadDeny passes each command variant matched by always-deny rules to each until it returns false.
 // It scans hardline floor variants first, then projected executable commands with and without shell quote removal.
 // Returns false if either pass exhausts its budget or hits an eval nesting limit before each returns false.
+// The construct the walk could not read is kept for DenyUnread.
 func (r *Reader) ReadDeny(command string, each func(variant string) bool) (complete bool) {
 	var capped []string
 	stopped := false
-	floored := shell.New(command)
+	floored, projected := shell.NewIn(command, r.carried), shell.NewIn(command, r.carried)
+	defer func() { r.denials[command] = cmp.Or(floored.Incomplete(), projected.Incomplete()) }()
 	if floored.Run(func() {
 		for variant := range r.variantSeq(floored, command, 0, &capped, true) {
 			if !each(variant) {
@@ -32,11 +35,16 @@ func (r *Reader) ReadDeny(command string, each func(variant string) bool) (compl
 	if stopped {
 		return true
 	}
-	projected := shell.New(command)
 	if projected.Run(func() { stopped = !r.projections(projected, command, &capped, each) }) != nil {
 		return false
 	}
 	return stopped || len(capped) == 0
+}
+
+// DenyUnread returns the unanalyzable construct encountered during the last ReadDeny scan (such as unseen stdin, a dynamic command,
+// or an analysis bound), or "" if the command was fully scanned. Commands hidden from Blocked rules require interactive user approval.
+func (r *Reader) DenyUnread(command string) string {
+	return r.denials[command]
 }
 
 // projections walks executable commands across heredoc-filtered sources, env -S strings, -c payloads, and eval code.
@@ -65,6 +73,10 @@ func (r *Reader) projections(l shell.Lexer, command string, capped *[]string, ea
 			continue
 		}
 		seen[source] = true
+		// Evaluates each expanded command variant as a separate command.
+		for _, resolved := range l.Resolved(source) {
+			pending = append(pending, payload{text: resolved, depth: next.depth})
+		}
 		if !root[source] {
 			if work -= utf8.RuneCountInString(source); work < 0 {
 				*capped = append(*capped, source)
@@ -90,14 +102,29 @@ func (r *Reader) projections(l shell.Lexer, command string, capped *[]string, ea
 					return false
 				}
 			}
-			if shell.Base(executable) != "env" {
+			if _, wrapper := shell.WrapperName(executable); !wrapper {
 				continue
 			}
-			// Split unresolved env -S strings containing ${NAME} into the argv env executes.
-			if tokens, ok := shell.SegmentTokens(segment, 0); ok && len(tokens) > 0 {
-				if carried, ok := l.EnvSplit(tokens, true, capped); ok && carried != "" {
-					pending = append(pending, payload{text: carried, depth: next.depth})
+			// Extract command strings passed to shells by wrappers under all option interpretations (su -c, flock -c, watch, ssh, script -c,
+			// tmux, etc.) plus find -exec arguments with {} substituted. CommandWords already handles direct wrapper commands. Blocked rules
+			// also apply to commands targeting remote hosts or containers.
+			var carried []string
+			for _, wrapped := range l.WrappedText(source[:max(span.Limit, span.End)], span.Start) {
+				if wrapped.Run.Shell || wrapped.Run.Fill != "" {
+					carried = append(carried, wrapped.Text)
 				}
+			}
+			if base, _ := shell.WrapperName(executable); base == "env" {
+				// Split unresolved env -S strings containing ${NAME} into the argv env executes.
+				if words, ok := l.SpanWords(source, span); ok && len(words) > 0 {
+					tokens := shell.Values(words)
+					if split, _ := l.EnvSplit(tokens, true, capped); split != "" {
+						carried = append(carried, split)
+					}
+				}
+			}
+			for _, text := range carried {
+				pending = append(pending, payload{text: text, depth: next.depth})
 			}
 		}
 		// Collect -c payloads and nested eval code, appending deeper unread eval sources to capped.

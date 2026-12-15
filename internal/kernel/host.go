@@ -41,6 +41,8 @@ type sharing struct {
 	hosted *server.Hosted
 	// joined is the host on this computer the window attached to last, a zero identity when it attached to none.
 	joined server.Identity
+	// release closes the latest local-host connection (nil if none is open).
+	release func()
 	// told is the instance of the window host the person was last told this window shares the sessions of.
 	told string
 	// left is set from the moment the host this window followed stopped hosting until the next join settled what happens instead.
@@ -76,11 +78,29 @@ func (p *Program) following() bool {
 	return p.share.left != nil
 }
 
-// joinedHost records the host on this computer a join attached to, or a zero identity when it attached to none.
+// joinedHost records the local host a join attached to, or a zero identity if not attached.
 func (p *Program) joinedHost(identity server.Identity) {
 	p.share.mu.Lock()
 	p.share.joined = identity
 	p.share.mu.Unlock()
+}
+
+// keepJoin stores release to close the local-host connection on unjoin, closing any earlier join connection first so the window
+// never keeps two open.
+func (p *Program) keepJoin(release func()) {
+	p.share.mu.Lock()
+	before := p.share.release
+	p.share.release = release
+	p.share.mu.Unlock()
+	if before != nil {
+		before()
+	}
+}
+
+// unjoin closes the latest local-host connection if still open. Joins call it before reconnecting
+// after a frontend returns, and Start defers it on exit so keepalive connections are not leaked.
+func (p *Program) unjoin() {
+	p.keepJoin(nil)
 }
 
 // fallen reports whether the window runs on its own server for now in place of the server it should use: one that did not answer, or one
@@ -112,9 +132,9 @@ func (p *Program) host(ctx context.Context, conn *connect.Client) (*connect.Clie
 			p.settled(true)
 			return conn, nil
 		case !errors.Is(err, server.ErrControlConflict):
-			log.Warn().Err(err).Msg("This window could not share its sessions with the other terminals of this computer")
-			p.say("This window could not share its sessions with the other terminals of this computer: " + err.Error() + " They show the " +
-				"sessions running here read-only.")
+			log.Warn().Err(err).Msg("Failed to share sessions with other local terminals")
+			p.say("Could not share sessions with other local terminals: " + err.Error() + " Other terminals will show sessions " +
+				"running here as read-only.")
 			p.settled(false)
 			return conn, nil
 		}
@@ -159,8 +179,11 @@ func (p *Program) host(ctx context.Context, conn *connect.Client) (*connect.Clie
 func (p *Program) publish(runCtx, gateCtx context.Context) (bool, error) {
 	p.share.mu.Lock()
 	defer p.share.mu.Unlock()
-	if p.share.unhosted || gateCtx.Err() != nil || p.st.Running() != "" {
+	if gateCtx.Err() != nil {
 		return false, gateCtx.Err()
+	}
+	if p.share.unhosted || p.st.Running() != "" {
+		return false, context.Canceled
 	}
 	earlier := p.share.hosted
 	if earlier != nil && earlier.Publishing() {
@@ -168,6 +191,9 @@ func (p *Program) publish(runCtx, gateCtx context.Context) (bool, error) {
 	}
 	// An earlier publication that is not publishing holds the control channel no more: a server it handed the folder over to took it,
 	// which keeps this one from opening it while that server lives.
+	// Keep spawned child processes in this process tree after intermediate parents exit so the
+	// control channel still distinguishes agent-spawned processes from user processes.
+	p.Server.Adopt()
 	hosted, err := p.Server.Host(runCtx)
 	if err != nil {
 		return false, err
@@ -178,6 +204,8 @@ func (p *Program) publish(runCtx, gateCtx context.Context) (bool, error) {
 		p.share.closing.Go(earlier.Close)
 	}
 	p.share.hosted = hosted
+	// A delayed claim can succeed after the initial scheduling decision.
+	p.rn.Schedules(p.st.Unreached() == "" && hosted.Publishing())
 	p.share.closing.Go(func() { p.handOver(runCtx, hosted) })
 	return true, nil
 }
@@ -221,7 +249,7 @@ func (p *Program) claim(ctx context.Context, holder int) {
 						"terminals of this computer now.")
 				case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded), watch.Err() != nil:
 				case !errors.Is(err, server.ErrControlConflict):
-					log.Warn().Err(err).Msg("This window could not share its sessions with the other terminals of this computer")
+					log.Warn().Err(err).Msg("Failed to share sessions with other local terminals")
 				case !p.fallen():
 					// Another terminal took the folder at the same moment: the window moves to it.
 					p.move(p.window.Profile())
@@ -357,16 +385,112 @@ func (p *Program) handOver(ctx context.Context, hosted *server.Hosted) {
 		return
 	case <-hosted.Yielded():
 	}
-	sessionsOnly := false
-	if conn, _, err := client.Local(ctx, p.Config.Dir(), nil); err == nil {
-		features := hello(ctx, conn, false, p.clientInfo())
-		sessionsOnly = slices.Contains(features, gateway.SessionsOnlyFeature)
+	p.share.mu.Lock()
+	if p.share.unhosted || p.share.hosted != hosted || p.st.Running() != "" {
+		p.share.mu.Unlock()
+		return
 	}
-	p.rn.Schedules(sessionsOnly)
+	p.rn.Schedules(p.st.Unreached() == "" && hosted.SuccessorOffers(gateway.SessionsOnlyFeature))
+	p.share.mu.Unlock()
+	// Reclaim hosting and scheduled work once that specific successor server exits.
+	p.share.closing.Go(func() { p.outlive(ctx, hosted) })
 	log.Info().Int("attached", hosted.Attached()).
-		Msg("This window handed its settings folder over to the icebath server that started for it")
-	p.say("An icebath server started for this settings folder, and new terminals attach to it. This window keeps serving its own " +
-		"sessions and the terminals attached to it until it closes.")
+		Msg("Yielded settings folder hosting to newly started icebath server")
+	p.say("An icebath server started for this settings folder, and new terminals will attach to it. This window will keep serving " +
+		"its own sessions and existing attached terminals until it closes.")
+}
+
+// outlive waits via OS process-exit notification (without polling) for the server that took over
+// hosting from hosted to exit, then re-publishes this window as host and restores its scheduled
+// work. It ignores unregistered successor processes (such as ones that failed during startup).
+// If another server or window already owns the folder when the successor exits, outlive waits
+// for that holder instead. Exits when ctx ends, the window re-publishes or stops sharing, or
+// hosted closes.
+func (p *Program) outlive(ctx context.Context, hosted *server.Hosted) {
+	watch, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go func() {
+		select {
+		case <-hosted.Closed():
+			cancel()
+		case <-watch.Done():
+		}
+	}()
+	holder := hosted.Successor()
+	for {
+		waited := p.awaitHolder(watch, holder)
+		p.share.mu.Lock()
+		still := p.share.hosted == hosted && !p.share.unhosted && p.st.Running() == ""
+		p.share.mu.Unlock()
+		if watch.Err() != nil || !still {
+			return
+		}
+		seen := client.Observe(watch, p.Config.Dir())
+		switch {
+		case watch.Err() != nil:
+			return
+		case seen.State == client.StateAbsent:
+			hosting, err := p.publish(ctx, watch)
+			switch {
+			case hosting:
+				log.Info().Int("server", hosted.Successor()).Msg("Successor server exited, resuming window hosting for this settings folder")
+				p.say("The icebath server that took over this settings folder stopped, so this window is hosting its sessions again.")
+			case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded), watch.Err() != nil:
+			case errors.Is(err, server.ErrControlConflict):
+				// Another terminal or server claimed the folder concurrently, so wait on that holder next.
+				if next := p.holderNow(watch); next > 0 {
+					holder = next
+					continue
+				}
+			default:
+				log.Warn().Err(err).Msg("Failed to resume hosting settings folder after successor server stopped")
+			}
+			return
+		case seen.Identity.PID == os.Getpid():
+			return
+		case seen.Identity.PID > 0 && (seen.Identity.PID != holder || waited) && p.registered(seen.Identity.PID):
+			// Wait on the active holder if a wait timed out or another registered host took over.
+			holder = seen.Identity.PID
+		case seen.Identity.PID == 0 && waited:
+			// Wait for any registered window or server process when the current holder cannot be identified.
+			holder = 0
+		default:
+			// Stop watching if the current holder is not a tracked process for this settings folder.
+			log.Info().Int("holder", seen.Identity.PID).Str("state", seen.State).Str("reason", seen.Reason).
+				Msg("Keeping local sessions only because the current settings folder holder cannot be watched")
+			return
+		}
+	}
+}
+
+// holderNow returns the PID currently owning the control channel, or 0 if unreachable or self.
+func (p *Program) holderNow(ctx context.Context) int {
+	seen := client.Observe(ctx, p.Config.Dir())
+	if seen.Identity.PID == os.Getpid() {
+		return 0
+	}
+	return seen.Identity.PID
+}
+
+// registered reports whether pid is another live window or server process for this settings folder.
+func (p *Program) registered(pid int) bool {
+	return slices.ContainsFunc(install.OfSettings(install.Processes(), p.Config.Dir()), func(process install.Process) bool {
+		return process.PID == pid && process.PID != os.Getpid() && (process.Purpose == install.Window || process.Purpose == install.Server)
+	})
+}
+
+// localSchedules serializes the initial decision with a concurrent yield or delayed claim.
+func (p *Program) localSchedules(ctx context.Context) {
+	alone := !p.hosts() && !p.otherLocalHost(ctx)
+	p.share.mu.Lock()
+	defer p.share.mu.Unlock()
+	if p.share.unhosted || p.st.Running() != "" || p.st.Unreached() != "" {
+		return
+	}
+	if hosted := p.share.hosted; hosted != nil {
+		alone = hosted.Publishing() || hosted.SuccessorOffers(gateway.SessionsOnlyFeature)
+	}
+	p.rn.Schedules(alone)
 }
 
 // otherLocalHost reports whether another live icebath server or window hosts this settings folder right now.

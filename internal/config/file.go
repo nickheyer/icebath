@@ -317,6 +317,8 @@ func parse(data []byte) (*yaml.Node, map[string]any, error) {
 	if !ok {
 		return nil, nil, &shapeError{kind: kindOf(value)}
 	}
+	// Every edit finds and renames keys by the text of the key node.
+	PlainKeys(node)
 	return &doc, settings, nil
 }
 
@@ -581,7 +583,7 @@ func (f *fileLayer) amend(within, key keyPath, value any, declares *declared) er
 	}
 	empty := content(doc) == nil
 	mapping := top(doc)
-	declares.respell(mapping)
+	respelled := declares.respell(mapping)
 	if value == nil {
 		if !remove(mapping, key) {
 			f.reread()
@@ -589,8 +591,17 @@ func (f *fileLayer) amend(within, key keyPath, value any, declares *declared) er
 		}
 	} else {
 		place := declares.walk(key.parts)
+		want := place.canon(nulled(value))
+		if text != nil && !respelled {
+			if existing := exactNode(mapping, key); existing != nil && plainNode(existing) {
+				if held, ok := lookup(settings, key); ok && Equal(held, want) {
+					f.reread()
+					return nil
+				}
+			}
+		}
 		var fresh yaml.Node
-		if err := fresh.Encode(place.canon(nulled(value))); err != nil {
+		if err := fresh.Encode(want); err != nil {
 			return err
 		}
 		if err := put(mapping, key, &fresh, place); err != nil {

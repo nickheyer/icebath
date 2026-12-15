@@ -721,15 +721,17 @@ func Here(sp *speech.Speech, profile string) *config.Config {
 	return cfg
 }
 
+// wakeSettingsMap returns the non-nil settings map from w so EvaluateEngine and WakeModel read only server-provided values.
+func wakeSettingsMap(w *speechv1.Wake) map[string]string {
+	if s := w.GetSettings(); s != nil {
+		return s
+	}
+	return map[string]string{}
+}
+
 // Listener selects the wake-word engine for a profile, returning false if the engine name is unknown.
 func Listener(sp *speech.Speech, cfg *config.Config, w *speechv1.Wake) (speech.Engine, bool) {
-	model := false
-	for _, e := range sp.Engines(cfg) {
-		if e.Model != "" && strings.TrimSpace(w.GetSettings()[e.Model]) != "" {
-			model = true
-		}
-	}
-	return sp.WakeEngine(cfg, w.GetProvider(), model)
+	return sp.WakeEngine(cfg, w.GetProvider(), sp.WakeModel(cfg, wakeSettingsMap(w)))
 }
 
 // WakeCheck describes whether wake-word listening can run and why not if unavailable.
@@ -769,17 +771,6 @@ func (c WakeCheck) Line() string {
 	return strings.TrimSpace("Wake word is not ready: " + c.Cause + ". " + c.Fix)
 }
 
-func supported(sp *speech.Speech, e speech.Engine) bool {
-	return e.Supported == nil || e.Supported(sp)
-}
-
-func installed(sp *speech.Speech, e speech.Engine, w *speechv1.Wake) bool {
-	if e.Installed == nil {
-		return supported(sp, e)
-	}
-	return e.Installed(sp, w.GetSettings())
-}
-
 // inputReady reports whether at least one audio input device is available.
 func inputReady() bool {
 	pa, err := audio()
@@ -799,8 +790,8 @@ func inputReady() bool {
 
 // Standing status strings shared between engine rows and WakeCheck.
 const (
-	NeedsAccessKey = "Needs an access key"
-	NeedsModelFile = "Needs a model file"
+	NeedsAccessKey = speech.NeedsAccessKey
+	NeedsModelFile = speech.NeedsModelFile
 )
 
 // Standing summarizes a wake-word engine's readiness on this machine.
@@ -808,53 +799,26 @@ type Standing struct {
 	State, Cause, Fix, First string
 }
 
-// EngineStanding evaluates a wake-word engine's readiness on this computer without installing anything. cfg is the profile as this
-// computer holds it, nil when it holds none: the engine runs here and reads its access key from those keys, never from the keys of the
-// server that sent w.
+// EngineStanding evaluates a wake-word engine's readiness locally without installing anything.
+// cfg is the local profile config (or nil when unavailable) so host access keys come from local profile secrets.
 func EngineStanding(sp *speech.Speech, cfg *config.Config, w *speechv1.Wake, e speech.Engine) Standing {
-	switch {
-	case !installed(sp, e, w) && !supported(sp, e):
-		var others []string
-		for _, other := range sp.Engines(cfg) {
-			if other.Name != e.Name && supported(sp, other) {
-				others = append(others, other.Title)
-			}
-		}
-		s := Standing{State: speech.CantRun, Cause: e.Title + " is not available for this computer", First: "Pick another listener"}
-		if len(others) > 0 {
-			s.Fix = "Select " + strs.Or(others) + " in Listener."
-		}
-		return s
-	case e.Model != "" && strings.TrimSpace(w.GetSettings()[e.Model]) == "":
-		return Standing{State: NeedsModelFile, Cause: fmt.Sprintf("%s is missing a model file for \"%s\"", e.Title, w.GetPhrase()),
-			Fix: "Add a model file in Listener, or select Automatic.", First: "Give " + e.Title + " a model file"}
-	case !Keyed(cfg, e):
-		fix := "Add an access key for this computer in Listener."
-		if e.KeyLink != "" {
-			fix = "Add an access key from " + e.KeyLink + " for this computer in Listener."
-		}
-		return Standing{State: NeedsAccessKey, Cause: e.Title + " needs an access key on this computer", Fix: fix,
-			First: "Give " + e.Title + " its access key"}
-	case !installed(sp, e, w):
-		return Standing{State: speech.NotInstalled, Cause: e.Title + " is not installed", Fix: "Install it from Listener.", First: "Install " + e.Title}
-	}
-	return Standing{State: speech.Ready}
+	st := sp.EvaluateEngine(cfg, wakeSettingsMap(w), w.GetPhrase(), e)
+	return Standing{State: st.State, Cause: st.Cause, Fix: st.Fix, First: st.First}
 }
 
-// Keyed reports whether the engine has the access key it needs on this computer, where cfg is the profile as this computer holds it: the
-// same keys the engine reads when it starts here. An engine that needs no key is always keyed.
+// Keyed reports whether e has its required access key in local profile cfg. Engines without a key requirement are always keyed.
 func Keyed(cfg *config.Config, e speech.Engine) bool {
-	return e.KeyEnv == "" || cfg != nil && strings.TrimSpace(cfg.Getenv(e.KeyEnv)) != ""
+	return speech.EngineKeyed(cfg, e)
 }
 
-// CheckWake checks wake-word readiness on this computer's microphone (engine, audio, microphone, speech to text, and text to speech)
+// CheckWake checks wake-word readiness on the local microphone (engine, audio, microphone, speech to text, and text to speech)
 // without installing anything.
 func CheckWake(sp *speech.Speech, settings *speechv1.VoiceReply) WakeCheck {
 	return checkWake(sp, settings, speechconfig.CaptureLocal, false)
 }
 
-// checkWake checks wake-word readiness for the capture source. Client capture needs no microphone here. hosted marks a listener this
-// computer runs for a remote app, which can stream its own microphone when this computer has none.
+// checkWake checks wake-word readiness for the capture source. Client capture does not require a local microphone.
+// hosted marks a listener run locally for a remote app that can stream its own microphone.
 func checkWake(sp *speech.Speech, settings *speechv1.VoiceReply, capture string, hosted bool) WakeCheck {
 	w := settings.GetWake()
 	check := WakeCheck{Phrase: w.GetPhrase(), Key: true}
@@ -870,12 +834,12 @@ func checkWake(sp *speech.Speech, settings *speechv1.VoiceReply, capture string,
 	}
 	client := capture == speechconfig.CaptureClient
 	check.Engine, check.Title = e.Name, e.Title
-	check.Installed = installed(sp, e, w)
+	standing := sp.EvaluateEngine(here, wakeSettingsMap(w), w.GetPhrase(), e)
+	check.Installed = standing.Installed
 	if check.Installed && !client {
 		check.Audio = audioLoads()
 		check.Input = check.Audio && inputReady()
 	}
-	standing := EngineStanding(sp, here, w, e)
 	check.Key = standing.State != NeedsAccessKey
 	switch {
 	case standing.Cause != "":

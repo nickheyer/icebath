@@ -1,15 +1,10 @@
 package cua
 
 import (
-	"bytes"
 	"cmp"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"image"
-	_ "image/gif"
-	_ "image/jpeg"
-	_ "image/png"
 	"math"
 	"regexp"
 	"slices"
@@ -17,8 +12,8 @@ import (
 	"strings"
 
 	"github.com/dlclark/regexp2/v2"
-	_ "golang.org/x/image/bmp"
-	_ "golang.org/x/image/webp"
+
+	"github.com/nickheyer/icebath/v2/internal/images"
 )
 
 // whole extracts an integer from a JSON number or digit string, rejecting booleans.
@@ -198,13 +193,14 @@ func structuredElements(raw []any) []Element {
 	return out
 }
 
-// dimensions returns the pixel width and height of raw image bytes, or 0, 0 on decode failure.
+// dimensions returns the pixel width and height of raw image bytes from their header, read through the guarded images reader, or
+// 0, 0 when the header cannot be read.
 func dimensions(raw []byte) (int, int) {
-	c, _, err := image.DecodeConfig(bytes.NewReader(raw))
-	if err != nil || c.Width <= 0 || c.Height <= 0 {
+	width, height, err := images.Size(raw, "")
+	if err != nil || width <= 0 || height <= 0 {
 		return 0, 0
 	}
-	return c.Width, c.Height
+	return width, height
 }
 
 // metrics returns decoded byte size and pixel dimensions for a base64 screenshot.

@@ -5,6 +5,8 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -21,13 +23,13 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/runner"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
-	"github.com/nickheyer/icebath/v2/internal/sessions/fault"
 	"github.com/nickheyer/icebath/v2/internal/sessions/insights"
 	"github.com/nickheyer/icebath/v2/internal/skills"
 	skillsconfig "github.com/nickheyer/icebath/v2/internal/skills/config"
 	speechconfig "github.com/nickheyer/icebath/v2/internal/speech/config"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -256,11 +258,13 @@ func (r *Reviews) Continued(from, to string) {
 	}
 }
 
-// release discards counters and stops any queued or running review for closed or deleted sessions unless superseded by compaction.
+// release clears counters, decisions, and continuation links for a closed session unless compacted. Active reviews keep running
+// because sessions release when windows close or chats idle, and reviewing the final turn is still valuable. Session deletion
+// stops active reviews via Deleted.
 func (r *Reviews) release(_ context.Context, session string) {
 	r.mu.Lock()
+	defer r.mu.Unlock()
 	if _, continued := r.continued[session]; continued {
-		r.mu.Unlock()
 		return
 	}
 	delete(r.counts, session)
@@ -274,22 +278,38 @@ func (r *Reviews) release(_ context.Context, session string) {
 	for _, from := range gone {
 		delete(r.continued, from)
 	}
-	held := r.running[session]
-	var (
-		cancel  context.CancelFunc
-		profile string
-		origin  string
-		hasRun  bool
-	)
-	if held != nil {
-		cancel, profile, origin, hasRun = held.cancel, held.profile, cmp.Or(held.origin, held.Session), held.run != nil
+}
+
+// Deleted stops the queued or running review of each session in ids, which were deleted for good: there is nothing left to review, and
+// what the review would save belongs to a session that is gone.
+func (r *Reviews) Deleted(ids []string) {
+	type stopped struct {
+		cancel          context.CancelFunc
+		profile, origin string
+		ran             bool
+	}
+	var stops []stopped
+	seen := map[*review]bool{}
+	r.mu.Lock()
+	for _, id := range ids {
+		for _, key := range []string{id, r.key(id)} {
+			held := r.running[key]
+			if held == nil || seen[held] {
+				continue
+			}
+			seen[held] = true
+			stops = append(stops, stopped{cancel: held.cancel, profile: held.profile, origin: cmp.Or(held.origin, held.Session),
+				ran: held.run != nil})
+		}
 	}
 	r.mu.Unlock()
-	if cancel != nil {
-		cancel()
-	}
-	if hasRun {
-		r.registry.Host().CancelOf(profile, Source, origin, "The reviewed session was deleted, so the review was stopped.")
+	for _, stop := range stops {
+		if stop.cancel != nil {
+			stop.cancel()
+		}
+		if stop.ran {
+			r.registry.Host().CancelOf(stop.profile, Source, stop.origin, "The reviewed session was deleted, so the review was stopped.")
+		}
 	}
 }
 
@@ -375,6 +395,10 @@ func (r *Reviews) Tick(ctx context.Context, cfg *config.Config, session string, 
 		r.decide(cfg, current, offered, cfg.GetBool(taskKey(memoryconfig.ReviewEnabled)) && personal && !r.fed(source))
 		due, current, _ = r.take(current)
 	}
+	// A review session an earlier review could not settle is settled once the profile is in use again, off this turn's path.
+	if fsx.IsFile(pendingPath(cfg)) {
+		r.registry.Host().Go(cfg.Profile(), func(ctx context.Context) { r.settle(context.WithoutCancel(ctx), cfg) })
+	}
 	if !answered || !due.background || !due.memory && !due.skills {
 		return
 	}
@@ -427,6 +451,8 @@ func (r *Reviews) Start(cfg *config.Config, session string, scope Scope, focus s
 func (r *Reviews) launch(ctx context.Context, cfg *config.Config, held *review) {
 	r.registry.Host().Go(held.profile, func(context.Context) {
 		defer held.cancel()
+		// Settle any leftover review session spend or deletion before starting a new review.
+		r.settle(context.WithoutCancel(ctx), cfg)
 		if !held.Attended {
 			if !r.quiet(ctx, cfg, held) {
 				r.forget(held)
@@ -833,11 +859,9 @@ func (r *Reviews) ended(cfg *config.Config, held *review, run *runner.Run) {
 		if all, err := store.Messages(ctx, session, sessions.Model); err == nil {
 			messages = own(all)
 		}
-		if spent(ctx, store, held.profile, session, target) {
-			if _, err := store.Delete(ctx, session); err != nil {
-				log.Debug().Str("session", session).Err(err).Msg("failed to delete review session")
-			}
-		}
+		// Persists the review session record before settling so failures or interruptions are retried later instead of leaking transcripts.
+		r.pend(cfg, pendingReview{Fork: session, Reviewed: target})
+		r.settle(ctx, cfg)
 	}
 	if preempted != "" && (run.Reply.Halt == "" || run.Reply.Halt == runner.HaltAsked && strings.HasPrefix(run.Why(), preemptReason)) {
 		if run.Reply.Halt != "" {
@@ -895,14 +919,100 @@ func own(messages []*sessionsv1.Message) []*sessionsv1.Message {
 	return nil
 }
 
-// spent attributes the review session lineage's usage rows and remaining totals to the reviewed session before deletion. It returns
-// true when all usage was safely recorded (or none existed) so the fork lineage may be deleted.
-func spent(ctx context.Context, store sessions.Store, profile, fork, reviewed string) bool {
+// pendingReview is one review session still to settle: the session reviewed, how many of the review's spend entries are recorded
+// already, out of how many, so none is recorded twice, and what is left is the review session's deletion once all are.
+type pendingReview struct {
+	Fork     string `json:"fork"`
+	Reviewed string `json:"reviewed,omitempty"`
+	Done     int    `json:"done,omitempty"`
+	Total    int    `json:"total,omitempty"`
+}
+
+// pendingPath is where a profile keeps the review sessions it has still to settle.
+func pendingPath(cfg *config.Config) string {
+	return filepath.Join(cfg.ProfileDir(cfg.Profile()), "cache", "memory", "review-pending.json")
+}
+
+// pend records a review session to settle.
+func (r *Reviews) pend(cfg *config.Config, p pendingReview) {
+	file := pendingPath(cfg)
+	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+		log.Warn().Str("session", p.Fork).Err(err).Msg("Failed to record a review session to settle")
+		return
+	}
+	if err := fsx.UpdateJSON(file, 0o600, func(list *[]pendingReview) error {
+		if !slices.ContainsFunc(*list, func(kept pendingReview) bool { return kept.Fork == p.Fork }) {
+			*list = append(*list, p)
+		}
+		return nil
+	}); err != nil {
+		log.Warn().Str("session", p.Fork).Err(err).Msg("Failed to record a review session to settle")
+	}
+}
+
+// settle records spend for each pending review session (on the reviewed session or the daily ledger if deleted) and removes the
+// review session. Failed items keep their progress and retry on the next review or turn end.
+func (r *Reviews) settle(ctx context.Context, cfg *config.Config) {
+	file := pendingPath(cfg)
+	if !fsx.IsFile(file) {
+		return
+	}
+	// Serialize settlement across goroutines and processes so usage entries are never recorded twice.
+	release, held, err := fsx.TryLock(file + ".settling")
+	if err != nil || !held {
+		return
+	}
+	defer release()
+	var pending []pendingReview
+	if err := fsx.UpdateJSON(file, 0o600, func(list *[]pendingReview) error {
+		pending = slices.Clone(*list)
+		return nil
+	}); err != nil || len(pending) == 0 {
+		return
+	}
+	store, err := r.store(cfg)
+	if err != nil {
+		return
+	}
+	var left []pendingReview
+	for _, p := range pending {
+		if p.Total == 0 || p.Done < p.Total {
+			done, total, err := reviewSpend(ctx, store, cfg.Profile(), p.Fork, p.Reviewed, p.Done, time.Now())
+			p.Done, p.Total = done, total
+			if err != nil {
+				log.Warn().Str("session", p.Reviewed).Str("review", p.Fork).Err(err).
+					Msg("Failed to record memory review spend, will retry later")
+				left = append(left, p)
+				continue
+			}
+		}
+		if _, err := store.Delete(ctx, p.Fork); err != nil && !errors.Is(err, sessions.ErrNotFound) {
+			log.Warn().Str("review", p.Fork).Err(err).Msg("Failed to delete memory review session, will retry later")
+			left = append(left, p)
+		}
+	}
+	if err := fsx.UpdateJSON(file, 0o600, func(list *[]pendingReview) error {
+		// Review sessions recorded while this ran stay.
+		rest := slices.DeleteFunc(*list, func(now pendingReview) bool {
+			return slices.ContainsFunc(pending, func(was pendingReview) bool { return was.Fork == now.Fork })
+		})
+		*list = append(left, rest...)
+		return nil
+	}); err != nil {
+		log.Debug().Err(err).Msg("failed to save the review sessions left to settle")
+	}
+}
+
+// reviewSpend copies usage rows and remaining totals from fork and its lineage (starting at index from) onto the reviewed session,
+// or onto the daily memory-review ledger (sessions.Ledger) if that session was deleted. Returns the recorded count and total count
+// (both zero if fork no longer exists).
+func reviewSpend(ctx context.Context, store sessions.Store, profile, fork, reviewed string, from int, now time.Time) (done, total int,
+	err error) {
 	chain, err := store.Lineage(ctx, fork)
 	if err != nil || len(chain) == 0 {
 		chain = []string{fork}
 	}
-	var calls []sessions.AuxiliaryCall
+	var entries []sessions.Spend
 	for _, seg := range chain {
 		// Get blocks until queued usage writes are flushed, ensuring complete counters and rows.
 		session, err := store.Get(ctx, seg)
@@ -910,42 +1020,26 @@ func spent(ctx context.Context, store sessions.Store, profile, fork, reviewed st
 			if errors.Is(err, sessions.ErrNotFound) {
 				continue
 			}
-			return false
+			return from, 0, err
 		}
 		rows, err := store.Usages(ctx, []string{seg})
 		if err != nil {
-			log.Debug().Str("session", reviewed).Err(err).Msg("failed to attribute review usage to session")
-			return false
+			return from, 0, err
 		}
-		calls = append(calls, carried(session, rows, profile)...)
+		for _, call := range carried(session, rows, profile) {
+			entries = append(entries, sessions.Spend{Task: memoryconfig.ReviewTask, Call: call})
+		}
 	}
-	if len(calls) == 0 {
-		return true
-	}
-	target := reviewed
-	if tip, err := store.Tip(ctx, target); err == nil && tip != "" {
-		target = tip
-	}
-	fallback := false
-	for _, call := range calls {
-		err := store.AuxiliaryUsage(ctx, target, memoryconfig.ReviewTask, call)
-		if _, retired := errors.AsType[*fault.Retired](err); (retired || target == "") && !fallback {
-			holder, createErr := store.Create(ctx, &sessionsv1.Session{Profile: profile, Source: Source, Title: "Memory review",
-				Hidden: true})
-			if createErr != nil {
-				log.Debug().Str("session", reviewed).Err(createErr).Msg("failed to create fallback review usage ledger session")
-				return false
+	done, err = sessions.Attribute(ctx, store, entries, from, func(retired bool) (string, error) {
+		if !retired && reviewed != "" {
+			if tip, err := store.Tip(ctx, reviewed); err == nil && tip != "" {
+				return tip, nil
 			}
-			_ = store.End(ctx, holder.GetId(), "review_origin_deleted")
-			target, fallback = holder.GetId(), true
-			err = store.AuxiliaryUsage(ctx, target, memoryconfig.ReviewTask, call)
+			return reviewed, nil
 		}
-		if err != nil {
-			log.Debug().Str("session", reviewed).Err(err).Msg("failed to attribute review usage to session")
-			return false
-		}
-	}
-	return true
+		return sessions.Ledger(ctx, store, profile, Source, "Memory review", sessions.LedgerReview, now)
+	})
+	return done, len(entries), err
 }
 
 // carried converts a review session's usage rows and counter remainders into AuxiliaryCall entries.

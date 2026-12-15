@@ -17,6 +17,7 @@ import (
 
 	"github.com/rs/zerolog/log"
 
+	lex "github.com/nickheyer/icebath/v2/internal/approvals/shell"
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/hooks"
 	terminalconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/terminal/config"
@@ -282,11 +283,19 @@ func (r *registrant) run(ctx context.Context, call *tools.Call, req request) (st
 		return "", err
 	}
 	defer lease.Release()
-	if refusal := r.guard(ctx, call, lease, req, command, timeout); refusal != "" {
+	if promoted != 0 {
+		background = true
+	}
+	// Evaluate all guards and approval rules with the carried shell state from earlier commands in this session.
+	carried, refusal := r.carried(ctx, call, lease, background)
+	if refusal != "" {
+		return refusal, nil
+	}
+	if refusal := r.guard(ctx, call, lease, req, command, timeout, carried); refusal != "" {
 		return refusal, nil
 	}
 	cwd := lease.Folder(req.workdir)
-	refusal, note := r.approve(ctx, call, lease, req, command, cwd)
+	refusal, note := r.approve(ctx, call, lease, req, command, cwd, carried)
 	if refusal != "" {
 		return refusal, nil
 	}
@@ -294,19 +303,32 @@ func (r *registrant) run(ctx context.Context, call *tools.Call, req request) (st
 	ptyOff := req.pty && pipeStdin(command)
 	notify, watch := req.notify, req.watch
 	if promoted != 0 {
-		background, notify, watch = true, true, nil
+		notify, watch = true, nil
 	}
 	var out string
 	if background {
-		out = r.background(ctx, call, lease, req, command, notify, watch, note, ptyOff, auto && promoted == 0)
+		settled, renoted, refusal := r.settle(ctx, call, lease, req, command, timeout, true, carried)
+		if refusal != "" {
+			return refusal, nil
+		}
+		carried = settled
+		out = r.background(ctx, call, lease, req, command, notify, watch, cmp.Or(renoted, note), ptyOff, auto && promoted == 0, settled)
 		if promoted != 0 {
 			out = promote(out, promoted, seconds(cfg, terminalconfig.MaxForeground))
 		}
 	} else {
-		out = r.foreground(ctx, call, lease, req, command, timeout, note)
+		out, carried = r.foreground(ctx, call, lease, req, command, timeout, note, carried)
 	}
-	r.keepStarted(call, started, out)
+	r.keepStarted(call, started, carried, out)
 	return out, nil
+}
+
+// begin notifies Starter registrants right before execution, after approvals and sudo prompts complete.
+// Skips notification for bound backends (such as the user's computer) because they do not modify local host files.
+func begin(ctx context.Context, call *tools.Call, lease *terminal.Lease) {
+	if !lease.Backend.Bound {
+		call.Starting(ctx)
+	}
 }
 
 // startedIn returns the local filesystem start directory for a command, or "" for remote/container backends.
@@ -329,12 +351,18 @@ func argsKey(args map[string]any) uintptr {
 	return reflect.ValueOf(args).Pointer()
 }
 
-// keepStarted stores the start directory for successful calls so Worked can retrieve it.
-func (r *registrant) keepStarted(call *tools.Call, started, out string) {
+// startedCall records the start directory and carried shell state for a successful call until worked reads them.
+type startedCall struct {
+	dir     string
+	carried string
+}
+
+// keepStarted stores the start directory and carried shell state for successful calls so worked can retrieve them.
+func (r *registrant) keepStarted(call *tools.Call, started, carried, out string) {
 	if started == "" || call.Env.Worked == nil || call.Args == nil || tools.Failed(out) {
 		return
 	}
-	r.started.Store(argsKey(call.Args), started)
+	r.started.Store(argsKey(call.Args), startedCall{dir: started, carried: carried})
 }
 
 // worked returns directories touched by a completed command in order: start cwd, git -C targets, and final cwd.
@@ -343,16 +371,16 @@ func (r *registrant) worked(_ *tools.Env, args map[string]any, result string) []
 	if !ok {
 		return nil
 	}
-	started := kept.(string)
+	started := kept.(startedCall)
 	var ended struct {
 		Cwd string `json:"cwd"`
 	}
 	if json.Unmarshal([]byte(result), &ended) != nil {
 		ended.Cwd = ""
 	}
-	dirs := []string{started}
+	dirs := []string{started.dir}
 	if command, _ := args["command"].(string); command != "" {
-		dirs = append(dirs, worktrees.GitDirs(command, []string{ended.Cwd, started})...)
+		dirs = append(dirs, worktrees.GitDirs(command, []string{ended.Cwd, started.dir}, lex.ReadCarried(started.carried))...)
 	}
 	if ended.Cwd != "" {
 		dirs = append(dirs, ended.Cwd)
@@ -374,13 +402,29 @@ func degraded(lease *terminal.Lease, broken *terminal.ConnectionError) string {
 }
 
 // foreground runs command synchronously, retrying internal backend failures and yielding to background on user input.
-func (r *registrant) foreground(ctx context.Context, call *tools.Call, lease *terminal.Lease, req request, command string, timeout time.Duration, note string) string {
+// It returns the tool result JSON and the settled carried shell state active when the command ran.
+func (r *registrant) foreground(ctx context.Context, call *tools.Call, lease *terminal.Lease, req request, command string, timeout time.Duration,
+	note, carried string) (string, string) {
 	cfg, env := call.Env.Config, call.Env
 	run := command
 	if runtime.GOOS == "darwin" && !lease.Backend.Remote {
 		run = macosOpen(run)
 	}
 	run, stdin := r.sudo(ctx, call, lease, run)
+	carried, renoted, refusal := r.settle(ctx, call, lease, req, command, timeout, false, carried)
+	if refusal != "" {
+		return refusal, carried
+	}
+	outside, held := r.sudoHeld(ctx, call, lease, command, stdin)
+	if held != "" {
+		call.Refused = true
+		return failure(held, 1, ""), carried
+	}
+	if outside {
+		ctx = terminal.Outside(ctx)
+	}
+	note = cmp.Or(renoted, note)
+	begin(ctx, call, lease)
 	limit := outputLimit(cfg)
 	var res *terminal.Result
 	cwd := ""
@@ -389,26 +433,26 @@ func (r *registrant) foreground(ctx context.Context, call *tools.Call, lease *te
 		exec := terminal.Exec{Cwd: cwd, Timeout: timeout, Stdin: stdin, Limit: limit, Spill: r.spill(cfg), Yield: env.Yield, Env: tools.SessionVars(call),
 			Session: call.SessionID, Profile: cfg.Profile(), CwdFallback: req.workdir == ""}
 		if _, local := lease.Env.(terminal.Spawner); local {
-			exec.Handoff = r.handoff(ctx, call, command, cwd)
+			exec.Handoff = r.handoff(ctx, call, command, cwd, carried)
 		}
 		var err error
 		if res, err = lease.Env.Execute(ctx, run, exec); err == nil {
 			break
 		}
 		if broken, ok := errors.AsType[*terminal.ConnectionError](err); ok {
-			return degraded(lease, broken)
+			return degraded(lease, broken), carried
 		}
 		if strings.Contains(strings.ToLower(err.Error()), "timeout") {
-			return failure(fmt.Sprintf("Command timed out after %d seconds", int(timeout.Seconds())), 124, "")
+			return failure(fmt.Sprintf("Command timed out after %d seconds", int(timeout.Seconds())), 124, ""), carried
 		}
 		if attempt >= retries {
 			log.Error().Int("retries", retries).Str("command", command).Err(err).Str("backend", lease.Backend.Name).
 				Msg("Execution failed after retries")
 			if _, hosted := terminal.Hosted(cfg); hosted {
-				// A hosted agent gets no detail about this computer's internals.
-				return failure(terminal.RedactError("Command execution failed: "+err.Error()), -1, "")
+				// Do not expose host-internal error details to a hosted agent.
+				return failure(terminal.RedactError("Command execution failed: "+err.Error()), -1, ""), carried
 			}
-			return failure(terminal.RedactError(fmt.Sprintf("Command execution failed: %T: %s", err, err)), -1, "")
+			return failure(terminal.RedactError(fmt.Sprintf("Command execution failed: %T: %s", err, err)), -1, ""), carried
 		}
 		wait := time.Duration(1<<(attempt+1)) * time.Second
 		log.Warn().Dur("wait", wait).Int("attempt", attempt+1).Int("max", retries).Str("command", command).Err(err).
@@ -419,9 +463,9 @@ func (r *registrant) foreground(ctx context.Context, call *tools.Call, lease *te
 		}
 	}
 	if res.Yielded != "" {
-		return tools.JSON(result{Output: res.Output, Status: "yielded_to_background", SessionID: res.Yielded, Pid: res.Pid, Notify: ptr(true), Note: yieldedNote})
+		return tools.JSON(result{Output: res.Output, Status: "yielded_to_background", SessionID: res.Yielded, Pid: res.Pid, Notify: ptr(true), Note: yieldedNote}), carried
 	}
-	return r.finish(ctx, call, lease, req, command, cwd, note, res)
+	return r.finish(ctx, call, lease, req, command, cwd, note, res), carried
 }
 
 // yieldedNote informs the model when user input moved a running foreground command to the background.
@@ -429,8 +473,9 @@ const yieldedNote = "The user sent a message while this command was running, so 
 	"running. You will be notified when it exits (notify_on_complete). Read the user's message and respond to it now, and use " +
 	"process_manage(action='poll'|'wait'|'log', session_id=...) to check on this command."
 
-// handoff returns a callback that adopts a running foreground process into the background job manager.
-func (r *registrant) handoff(ctx context.Context, call *tools.Call, command, cwd string) func(terminal.Proc, string, string) *terminal.Result {
+// handoff returns a callback that adopts a running foreground process into the background job manager. carried holds the initial shell
+// state used to inspect text later written to the process's stdin.
+func (r *registrant) handoff(ctx context.Context, call *tools.Call, command, cwd, carried string) func(terminal.Proc, string, string) *terminal.Result {
 	task, uses := cmp.Or(hooks.TurnOf(ctx).Task, call.SessionID), hooks.TurnOf(ctx).DataUse
 	return func(p terminal.Proc, soFar, held string) *terminal.Result {
 		host, ok := p.(*terminal.HostProc)
@@ -441,7 +486,7 @@ func (r *registrant) handoff(ctx context.Context, call *tools.Call, command, cwd
 		send := deliver(call.Env)
 		job := r.host.Jobs.Adopt(terminal.Launch{Config: call.Env.Config, Session: call.SessionID, Command: command, Cwd: cwd, Deliver: send,
 			Notify: send != nil && r.host.Jobs.Allowed(call.Env.Config), Attribution: attribution(call.Env.Delegated), Task: task,
-			Call: call.ToolCallID, DataUse: uses}, host, soFar+held)
+			Call: call.ToolCallID, DataUse: uses, Carried: carried}, host, soFar+held)
 		log.Info().Str("session_id", job.ID).Int("pid", job.Pid).Msg("foreground command yielded to background")
 		return &terminal.Result{Output: soFar, Yielded: job.ID, Pid: job.Pid}
 	}

@@ -15,7 +15,7 @@ func Register(cfg *config.Config, skills func(values *config.Config) []config.Op
 		Group: config.GroupAbilities,
 		Order: 60,
 		Settings: []config.Setting{
-			{Key: Disabled, Title: "Disabled", About: "Skills unavailable to the agent.", Default: []string{}, OptionsOf: skills,
+			{Key: Disabled, Title: "Disabled", About: "Skills unavailable to the agent.", Default: []string{}, NamesOf: skills,
 				Slash: "skills", Custom: true},
 			{Key: ProjectDiscovery, Title: "Projects", About: "Load skills from the session's trusted project.",
 				Help: "Project skills are read from the project's .icebath/skills and .agents/skills folders.", Default: true},
@@ -31,7 +31,7 @@ func Register(cfg *config.Config, skills func(values *config.Config) []config.Op
 				Least: config.Num(60), Most: config.Num(1024), Clamp: true, Advanced: true, Apply: config.NewSessions},
 			{Key: Tier1Advisory, Title: "Precheck", About: "Show a quick safety scan of a skill when you install it.",
 				Help: "Uses skillevaluator when installed. Results are advisory and do not block installation.", Default: true},
-			{Key: AutoLoad, Title: "Preloaded", About: "Skills loaded at session startup.", Default: []string{}, OptionsOf: skills,
+			{Key: AutoLoad, Title: "Preloaded", About: "Skills loaded at session startup.", Default: []string{}, NamesOf: skills,
 				Apply: config.NewSessions},
 			{Key: ExternalDirs, Title: "Folders", About: "Shared skill folders searched after the profile's own folder.",
 				Help:    "For duplicate names, profile skills take priority, then the first matching folder in this list.",
@@ -41,8 +41,15 @@ func Register(cfg *config.Config, skills func(values *config.Config) []config.Op
 				Path: &config.Path{Kind: config.PathFolder}, Split: config.SplitLines, Entry: &config.Entry{Noun: "folder"}, Custom: true},
 			{Key: PlatformDisabled, Title: "Apps", About: "Skills disabled in specific apps.",
 				Default: map[string]any{}, Slash: "skills", Custom: true, Entry: &config.Entry{Noun: "app", Names: apps, Fields: []config.Setting{
-					{Title: "Disabled", About: "Skills disabled in this app.", Default: []string{}, OptionsOf: skills},
+					{Title: "Disabled", About: "Skills disabled in this app.", Default: []string{}, NamesOf: skills},
 				}}},
+			{Key: LockHold, Title: "Lock protection", About: "Which commands the operating system blocks from modifying locked skills.",
+				Help: "On Linux, blocking writes also blocks privilege elevation, so sudo fails for protected commands. " +
+					"Run /doctor to see what is active on this machine.", Default: HoldAll, Advanced: true, Options: config.Options(
+					config.Option{Value: HoldAll, Title: "Every command", About: "Block every command from modifying locked skills"},
+					config.Option{Value: HoldSudo, Title: "Except sudo", About: "Skip OS lock protection for commands given a sudo password"},
+					config.Option{Value: HoldOff, Title: "Off", About: "Only verify and restore locked skills after each command"},
+				)},
 			{Key: GuardAgentCreated, Title: "Guard", About: "Scan agent-written skills and revert blocked writes.",
 				Default: false, Advanced: true},
 			{Key: Ledger, Title: "History", About: "Record before-and-after files for each skill change so edits can be undone.",

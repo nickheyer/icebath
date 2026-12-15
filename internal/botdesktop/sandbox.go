@@ -4,15 +4,19 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/sha256"
 	_ "embed"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -41,12 +45,14 @@ var launcherScript []byte
 //go:embed wallpaper.png
 var wallpaperPNG []byte
 
-// Cached capabilities probed per sandbox environment.
+// Cached capabilities probed per sandbox environment, which belongs to one profile.
 type facts struct {
 	mu       sync.Mutex
 	user     *string
 	home     string
 	chromium *string
+	// browser is the profile's browser user data folder, empty until found.
+	browser string
 }
 
 func (d *Desktop) factsOf(env terminal.Environment) *facts {
@@ -54,9 +60,31 @@ func (d *Desktop) factsOf(env terminal.Environment) *facts {
 	return f.(*facts)
 }
 
-// remoteDir returns the profile's desktop state directory inside the sandbox.
-func remoteDir(env terminal.Environment, profile string) string {
-	return strings.TrimRight(cmp.Or(env.TempDir(), "/tmp"), "/") + "/icebath-bot-desktop/" + profile
+// remoteDir returns the profile's desktop state folder inside the sandbox (see stateIn).
+func (d *Desktop) remoteDir(env terminal.Environment, cfg *config.Config) (string, error) {
+	home, err := d.home(env)
+	if err != nil {
+		return "", err
+	}
+	return stateIn(env.TempDir(), home, cfg), nil
+}
+
+// Maximum profile tag length for desktop state folders, keeping the Unix socket path well under the 107-byte limit.
+const stateTag = 40
+
+// stateIn returns the profile's desktop state folder under temp for a desktop user with home directory home.
+// Each user gets an account-hashed parent directory so accounts do not collide in a shared temp directory, and each profile gets a unique
+// subdirectory via terminal.ProfileTag so profiles and hosts sharing a machine never share a desktop. Long profile names are truncated
+// while preserving the trailing hash suffix.
+func stateIn(temp, home string, cfg *config.Config) string {
+	tag := terminal.ProfileTag(cfg)
+	if len(tag) > stateTag {
+		// The tag ends in a dash and 12 hex digits.
+		sum := tag[len(tag)-13:]
+		tag = strings.TrimRight(tag[:stateTag-len(sum)], "._-") + sum
+	}
+	account := sha256.Sum256([]byte(home))
+	return strings.TrimRight(cmp.Or(temp, "/tmp"), "/") + "/icebath-bot-desktop-" + hex.EncodeToString(account[:])[:8] + "/" + tag
 }
 
 func (d *Desktop) runIn(env terminal.Environment, argv []string, vars map[string]string, timeout time.Duration, stdin []byte) (*terminal.RunResult, error) {
@@ -128,13 +156,59 @@ func (d *Desktop) home(env terminal.Environment) (string, error) {
 	return home, nil
 }
 
-// SandboxProfile returns the shared browser user data directory inside the sandbox.
-func (d *Desktop) SandboxProfile(env terminal.Environment) (string, error) {
+// Shell snippet run as the desktop user to create the first writable folder (or the fallback) with 0700 permissions and print its path.
+const browserMade = `umask 077; if [ -n "$1" ] && mkdir -p -- "$1" 2>/dev/null && [ -w "$1" ]; then printf %s "$1"; ` +
+	`else mkdir -p -- "$2" && printf %s "$2"; fi`
+
+// SandboxProfile returns the profile's browser user data folder inside the sandbox, creating it if missing. It prefers
+// bot-desktop/browser-profile inside the profile's sandbox folder (terminal.Backend.ProfileHome) so it stays isolated alongside other
+// profile data, falling back to a per-profile folder under the desktop user's home (see browserFolders). Each profile and host gets its
+// own directory so they never share cookies, sign-ins, or browser profile locks.
+func (d *Desktop) SandboxProfile(cfg *config.Config, env terminal.Environment) (string, error) {
+	f := d.factsOf(env)
+	f.mu.Lock()
+	cached := f.browser
+	f.mu.Unlock()
+	if cached != "" {
+		return cached, nil
+	}
 	home, err := d.home(env)
 	if err != nil {
 		return "", err
 	}
-	return strings.TrimRight(home, "/") + "/.icebath/bot-desktop/browser-profile", nil
+	folder := ""
+	if backend, ok := d.terminal.Named(cfg, env.Backend()); ok {
+		folder = backend.ProfileHome(cfg)
+	}
+	own, fallback := browserFolders(folder, home, cfg)
+	out, err := d.runIn(env, []string{"bash", "-c", browserMade, "icebath-browser-profile", own, fallback}, nil, 15*time.Second, nil)
+	if err != nil {
+		return "", err
+	}
+	made := strings.TrimSpace(text(out.Stdout))
+	if out.Code != 0 || (made != own && made != fallback) {
+		return "", fmt.Errorf("Failed to create the browser profile folder %s in the sandbox: %s", fallback,
+			cmp.Or(strings.TrimSpace(text(out.Stderr)), fmt.Sprintf("exit code %d.", out.Code)))
+	}
+	f.mu.Lock()
+	f.browser = made
+	f.mu.Unlock()
+	return made, nil
+}
+
+// browserFolders returns the preferred and fallback browser user data folders for the profile inside the sandbox. The preferred path
+// sits under folder (terminal.Backend.ProfileHome, with ~ expanded against home), or is empty when folder is neither absolute nor under ~/.
+// The fallback is .icebath-desktop/<profile tag>/browser-profile under home, separate from any local icebath installation.
+func browserFolders(folder, home string, cfg *config.Config) (string, string) {
+	home = strings.TrimRight(home, "/")
+	fallback := home + "/.icebath-desktop/" + terminal.ProfileTag(cfg) + "/browser-profile"
+	switch folder = strings.TrimSpace(folder); {
+	case folder == "~" || strings.HasPrefix(folder, "~/"):
+		folder = home + folder[1:]
+	case !strings.HasPrefix(folder, "/"):
+		return "", fallback
+	}
+	return path.Clean(folder) + "/bot-desktop/browser-profile", fallback
 }
 
 const chromiumProbe = `for d in "${PLAYWRIGHT_BROWSERS_PATH:-}" /opt/playwright "$HOME/.cache/ms-playwright"; do` +
@@ -274,17 +348,21 @@ func (d *Desktop) imageAdvice(cfg *config.Config, backend string) string {
 	return "Configure the " + title + " sandbox with a desktop-enabled image such as " + sandbox.Image + "."
 }
 
-// sandboxStart launches the desktop inside the sandbox and waits for it to publish.
-func (d *Desktop) sandboxStart(cfg *config.Config, env terminal.Environment, profile, geometry string, wait time.Duration, exec, line string) (map[string]string, error) {
-	dir := remoteDir(env, profile)
+// sandboxStart launches the profile's desktop inside the sandbox and waits for it to publish its environment.
+func (d *Desktop) sandboxStart(cfg *config.Config, env terminal.Environment, geometry string, wait time.Duration, exec,
+	line string) (map[string]string, error) {
+	dir, err := d.remoteDir(env, cfg)
+	if err != nil {
+		return nil, err
+	}
 	live, err := d.sandboxPublished(cfg, env, dir)
 	if err != nil {
 		return nil, err
 	}
 	if live["DISPLAY"] != "" {
-		return live, d.mark(cfg, env, dir, profile, live)
+		return live, d.mark(cfg, env, dir, live)
 	}
-	if _, err := d.sandboxStop(cfg, env, profile); err != nil {
+	if _, err := d.sandboxStop(cfg, env); err != nil {
 		return nil, err
 	}
 	missing, err := d.sandboxMissing(env)
@@ -296,7 +374,8 @@ func (d *Desktop) sandboxStart(cfg *config.Config, env terminal.Environment, pro
 			"Or set Location in /desktop to Local.", strings.Join(missing, ", "), d.imageAdvice(cfg, env.Backend()))
 	}
 	q := strs.Quote(dir)
-	seed := "set -e\nrm -rf " + q + "\nmkdir -p " + q + "\ncd " + q + "\n" +
+	// Create both the per-account parent folder and the profile state folder with 0700 permissions.
+	seed := "set -e\numask 077\nrm -rf " + q + "\nmkdir -p " + q + "\ncd " + q + "\n" +
 		"echo " + strs.Quote(base64.StdEncoding.EncodeToString(launcherScript)) + " | base64 -d > launcher.sh\n" +
 		"echo " + strs.Quote(base64.StdEncoding.EncodeToString(wallpaperPNG)) + " | base64 -d > wallpaper.png\n" +
 		"cat > " + idleFile + "\n" +
@@ -309,13 +388,7 @@ func (d *Desktop) sandboxStart(cfg *config.Config, env terminal.Environment, pro
 	if out.Code != 0 {
 		return nil, errors.New("Failed to initialize the agent desktop directory in the sandbox: " + strings.TrimSpace(text(out.Stderr)))
 	}
-	vars := map[string]string{
-		"ICEBATH_BD_PROFILE": profile, "ICEBATH_BD_DISPLAY_NUM": "20", "ICEBATH_BD_SOCKET": dir + "/rfb.sock", "ICEBATH_BD_XAUTH": dir + "/Xauthority",
-		"ICEBATH_BD_ENV_FILE": dir + "/env", "ICEBATH_BD_CONFIG_HOME": dir + "/xdg", "ICEBATH_BD_GEOMETRY": geometry, "ICEBATH_BD_WALLPAPER": dir + "/wallpaper.png",
-	}
-	if exec != "" && line != "" {
-		vars["ICEBATH_BD_BROWSER_EXEC"], vars["ICEBATH_BD_BROWSER_EXEC_LINE"] = exec, line
-	}
+	vars := sandboxVars(cfg, dir, geometry, exec, line)
 	spawn := "cd " + q + " && setsid -f bash -c 'echo $$ > launcher.pid; exec bash launcher.sh' > launcher.log 2>&1 < /dev/null\n" +
 		"for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s launcher.pid ] && break\nsleep 0.1\ndone\n[ -s launcher.pid ]"
 	if out, err = d.runIn(env, []string{"bash", "-c", spawn}, vars, 30*time.Second, nil); err != nil {
@@ -331,8 +404,8 @@ func (d *Desktop) sandboxStart(cfg *config.Config, env terminal.Environment, pro
 			return nil, err
 		}
 		if got["DISPLAY"] != "" {
-			log.Info().Msgf("Agent desktop for profile %s started inside %s on %s", profile, env.Backend(), got["DISPLAY"])
-			return got, d.mark(cfg, env, dir, profile, got)
+			log.Info().Msgf("Agent desktop for profile %s started inside %s on %s", cfg.Profile(), env.Backend(), got["DISPLAY"])
+			return got, d.mark(cfg, env, dir, got)
 		}
 		time.Sleep(250 * time.Millisecond)
 	}
@@ -340,10 +413,23 @@ func (d *Desktop) sandboxStart(cfg *config.Config, env terminal.Environment, pro
 	if err != nil {
 		return nil, err
 	}
-	if _, err := d.sandboxStop(cfg, env, profile); err != nil {
+	if _, err := d.sandboxStop(cfg, env); err != nil {
 		return nil, err
 	}
 	return nil, fmt.Errorf("The agent desktop in the sandbox did not start within %s. Log tail:\n%s", strs.Span(wait.Round(time.Second)), text(end.Stdout))
+}
+
+// sandboxVars builds the launcher environment variables for the sandbox desktop in dir. Because a shared sandbox host can serve multiple
+// profiles or users and X display numbers are host-wide, the launcher picks the first unused display between displayMin and displayMax.
+func sandboxVars(cfg *config.Config, dir, geometry, exec, line string) map[string]string {
+	vars := map[string]string{"ICEBATH_BD_PROFILE": cfg.Profile(), "ICEBATH_BD_DISPLAY_NUM": strconv.Itoa(displayMin),
+		"ICEBATH_BD_DISPLAY_MAX": strconv.Itoa(displayMax), "ICEBATH_BD_SOCKET": dir + "/rfb.sock", "ICEBATH_BD_XAUTH": dir + "/Xauthority",
+		"ICEBATH_BD_ENV_FILE": dir + "/env", "ICEBATH_BD_CONFIG_HOME": dir + "/xdg", "ICEBATH_BD_GEOMETRY": geometry,
+		"ICEBATH_BD_WALLPAPER": dir + "/wallpaper.png"}
+	if exec != "" && line != "" {
+		vars["ICEBATH_BD_BROWSER_EXEC"], vars["ICEBATH_BD_BROWSER_EXEC_LINE"] = exec, line
+	}
+	return vars
 }
 
 // marker records host-side metadata for an active sandbox desktop.
@@ -372,8 +458,8 @@ func readMarker(cfg *config.Config) *marker {
 }
 
 // mark saves the sandbox marker file for a running sandbox desktop.
-func (d *Desktop) mark(cfg *config.Config, env terminal.Environment, dir, profile string, live map[string]string) error {
-	m := marker{Display: live["DISPLAY"], Dir: dir, Profile: profile, Backend: env.Backend()}
+func (d *Desktop) mark(cfg *config.Config, env terminal.Environment, dir string, live map[string]string) error {
+	m := marker{Display: live["DISPLAY"], Dir: dir, Profile: cfg.Profile(), Backend: env.Backend()}
 	if boxed, ok := env.(terminal.Boxed); ok {
 		m.Container, m.Docker = boxed.Box()
 		if m.Container == "" {
@@ -425,8 +511,11 @@ func (d *Desktop) markerAlive(cfg *config.Config, m *marker) bool {
 }
 
 // sandboxStop terminates the launcher and processes using the sandbox desktop directory, releasing any abandoned lease.
-func (d *Desktop) sandboxStop(cfg *config.Config, env terminal.Environment, profile string) (bool, error) {
-	dir := remoteDir(env, profile)
+func (d *Desktop) sandboxStop(cfg *config.Config, env terminal.Environment) (bool, error) {
+	dir, err := d.remoteDir(env, cfg)
+	if err != nil {
+		return false, err
+	}
 	q, pattern := strs.Quote(dir), strs.Quote(dir+"/")
 	script := "\ncat " + q + "/" + handbackFile + " 2>/dev/null && rm -f " + q + "/" + handbackFile + "\n" +
 		"live=0\np=$(cat " + q + "/launcher.pid 2>/dev/null)\n" +

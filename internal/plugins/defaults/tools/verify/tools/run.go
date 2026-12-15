@@ -42,6 +42,10 @@ type Options struct {
 	Allow func(command string) error
 	// Unwritable returns an error message if the manifest path cannot be written (nil allows all paths).
 	Unwritable func(path string) string
+	// Approve requests interactive user approval to write the manifest path, returning an error if denied (nil skips prompting for local UI runs).
+	Approve func(path string) error
+	// Start is invoked once all planned commands are approved, right before saving or executing the recipe (ignored if nil).
+	Start func()
 }
 
 // Defaults returns standard verify Options with default timeouts.
@@ -120,12 +124,30 @@ func Run(ctx context.Context, env Env, path string, o Options) (*Report, error) 
 	if o.Port != 0 {
 		recipe.Port = o.Port
 	}
-	if o.Save {
-		if o.Unwritable != nil {
-			if refusal := o.Unwritable(recipes.ManifestPath(root)); refusal != "" {
-				return nil, errors.New("Could not save the recipe. " + strs.Full(refusal))
+	// Reject unwritable recipe paths before prompting for command approvals so the user is never prompted for a failing run.
+	if o.Save && o.Unwritable != nil {
+		if refusal := o.Unwritable(recipes.ManifestPath(root)); refusal != "" {
+			return nil, errors.New("Could not save the recipe. " + strs.Full(refusal))
+		}
+	}
+	if o.Save && o.Approve != nil {
+		if err := o.Approve(recipes.ManifestPath(root)); err != nil {
+			return nil, err
+		}
+	}
+	// Every planned command is allowed before anything changes, so a run the user refuses saves nothing either.
+	if o.Allow != nil && !o.DetectOnly {
+		for _, command := range planned(recipe, o) {
+			if err := o.Allow(command); err != nil {
+				return nil, err
 			}
 		}
+	}
+	// A run that only reads the recipe changes nothing, so it never starts.
+	if o.Start != nil && (o.Save || !o.DetectOnly) {
+		o.Start()
+	}
+	if o.Save {
 		saved, err := recipes.SaveManifest(root, recipe)
 		if err != nil {
 			return nil, errors.New("Could not save the recipe. " + strs.Full(err.Error()))
@@ -134,13 +156,6 @@ func Run(ctx context.Context, env Env, path string, o Options) (*Report, error) 
 	}
 	if o.DetectOnly {
 		return report, nil
-	}
-	if o.Allow != nil {
-		for _, command := range planned(recipe, o) {
-			if err := o.Allow(command); err != nil {
-				return nil, err
-			}
-		}
 	}
 	run := recipes.Defaults()
 	run.Phases, run.SkipStart, run.Port = o.Phases, o.SkipStart, o.Port

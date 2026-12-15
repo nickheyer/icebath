@@ -71,7 +71,7 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 // Logs returns the desktop launcher log file if present.
 func (r report) Logs(cfg *config.Config) []status.Log {
 	if path := filepath.Join(botdesktop.StateDir(cfg), botdesktop.LauncherLog); fsx.IsFile(path) {
-		return []status.Log{{Title: "Agent desktop", Path: path}}
+		return []status.Log{{Title: "Agent desktop", Path: path, Held: true}}
 	}
 	return nil
 }

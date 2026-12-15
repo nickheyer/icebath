@@ -35,9 +35,17 @@ func (s *Scope) preflight(ctx context.Context, action, name string) Result {
 	return nil
 }
 
-// lockGuard blocks edits to a user-locked skill by any alias and fails closed if the lock file is unreadable.
+// lockGuard blocks edits to a user-locked skill by any alias and fails closed if the lock file is unreadable. Creating a skill under a
+// locked name is also refused because it would duplicate the locked skill. When the lock record is unreadable, creation is still allowed
+// because new folders cannot shadow skills in other tiers.
 func (s *Scope) lockGuard(name, action string) Result {
-	if action == "create" || name == "" {
+	if name == "" {
+		return nil
+	}
+	if action == "create" {
+		if locked, err := s.IsLocked(name); err == nil && locked {
+			return failure(fmt.Sprintf("Refusing create: %s", LockRefusal(name)), Result{"_locked": true})
+		}
 		return nil
 	}
 	candidates := []string{name, filepath.Base(name)}

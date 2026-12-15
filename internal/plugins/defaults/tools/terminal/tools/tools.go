@@ -50,6 +50,11 @@ type registrant struct {
 func Register(registry *tools.Registry, cfg *config.Config, host *terminal.Terminal, checks *approvals.Approvals, catalog *skills.Registry,
 	points *hooks.Hooks) {
 	registry.Register(&registrant{host: host, config: cfg, approvals: checks, skills: catalog, tools: registry, hooks: points})
+	// Registers the skill sealer on tool starts/completions, lock-record updates, and background command exits.
+	seal := skills.NewSealer(catalog, host.Jobs)
+	registry.Register(seal)
+	catalog.Register(seal)
+	host.Register(exits{seal})
 	// Point truncated background process notifications to process_manage.
 	host.Logging(Process)
 }
@@ -99,6 +104,9 @@ func (r *registrant) Tools() []tools.Def {
 			Summary:        commandSummary,
 			// A command can run on the user's own computer, after they approve what it runs.
 			Device: &tools.DeviceUse{Describe: describeCommand},
+			// The handler asks for approval, so it reports when the command starts.
+			Starts: true,
+			Shell:  shell,
 			// code is redirected to execute_code by parse; notify_on_complete and watch_patterns are read by parse.
 			Accepts: []string{"code", "notify_on_complete", "watch_patterns"},
 			// Truncate long output inside the JSON envelope while preserving exit code and status fields.
@@ -122,7 +130,10 @@ func (r *registrant) Tools() []tools.Def {
 			Search:    tools.Rare,
 			// Writes stdin to background processes including shells, so classify alongside code-execution tools.
 			Runs:    tools.RunsCode,
+			Shell:   r.typing,
 			Summary: processSummary,
+			// Text sent to a process waits for its approval, so the handler reports when the call starts.
+			Starts: true,
 		},
 		{
 			Name:      CloseView,
@@ -145,6 +156,32 @@ func (r *registrant) Tools() []tools.Def {
 			Guides: []string{"process_id"},
 		},
 	}
+}
+
+// shell reports the command a terminal call runs and the working folder it names.
+func shell(call *tools.Call) (string, string, bool) {
+	text, _ := call.Args["command"].(string)
+	workdir, _ := call.Args["workdir"].(string)
+	return text, workdir, true
+}
+
+// typing reports input text and working directory for local process_manage calls that send stdin (write, submit, close).
+// Other actions return ok=false.
+func (r *registrant) typing(call *tools.Call) (string, string, bool) {
+	action, _ := call.Args["action"].(string)
+	if action != "write" && action != "submit" && action != "close" {
+		return "", "", false
+	}
+	id := ""
+	if raw, ok := call.Args["session_id"]; ok && raw != nil {
+		id = fmt.Sprint(raw)
+	}
+	j := r.host.Jobs.Get(call.Env.Config, call.SessionID, id)
+	if j == nil || j.Exited() {
+		return "", "", false
+	}
+	data, _ := call.Args["data"].(string)
+	return data, j.Cwd, true
 }
 
 // summaryChars caps compact summary lines below the truncation threshold.

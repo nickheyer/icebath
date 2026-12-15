@@ -415,9 +415,10 @@ func staleLines(home string) []stale {
 	return out
 }
 
-// aliases reports profile shell commands, their PATH availability, and orphaned aliases for deleted profiles.
+// aliases reports the shell commands that open a profile in this data folder, every one of a profile that has several, their PATH
+// availability, and the commands left by deleted profiles.
 func (s *ShellPath) aliases(l look, add func(Item)) {
-	aliases, err := profile.Aliases()
+	aliases, err := profile.AllAliasesIn(s.config.Dir())
 	if err != nil {
 		add(Item{Group: GroupProfiles, Title: "Profile commands", Value: "Unreadable", State: Warn, Key: "aliases",
 			Detail: strs.Sentence(err.Error())})
@@ -432,24 +433,25 @@ func (s *ShellPath) aliases(l look, add func(Item)) {
 	}
 	found := folderFound(l, dir)
 	for _, name := range slices.Sorted(maps.Keys(aliases)) {
-		alias := aliases[name]
-		path, _ := profile.AliasPath(alias)
-		item := Item{Group: GroupProfiles, Title: alias, Value: "Opens profile " + name, State: Good, Key: "alias:" + alias,
-			Detail: path}
-		switch {
-		case !s.config.Exists(name):
-			item.State, item.Repairs, item.Files = Warn, true, []string{path}
-			item.Detail = "Targets deleted profile " + name + "."
-			item.Fix = "Setup removes " + filepath.Clean(path) + "."
-		case !found:
-			item.State = Warn
-			item.Detail = "Directory " + filepath.Clean(dir) + " is not on your shell PATH, so it only runs by full path."
-			if files := pathFiles(l, dir); len(files) > 0 {
-				item.Repairs, item.Files = true, files
-				item.Fix = "Setup adds " + filepath.Clean(dir) + " to PATH."
+		for _, alias := range aliases[name] {
+			path, _ := profile.AliasPath(alias)
+			item := Item{Group: GroupProfiles, Title: alias, Value: "Opens profile " + name, State: Good, Key: "alias:" + alias,
+				Detail: path}
+			switch {
+			case !s.config.Exists(name):
+				item.State, item.Repairs, item.Files = Warn, true, []string{path}
+				item.Detail = "Targets deleted profile " + name + "."
+				item.Fix = "Setup removes " + filepath.Clean(path) + "."
+			case !found:
+				item.State = Warn
+				item.Detail = "Directory " + filepath.Clean(dir) + " is not on your shell PATH, so it only runs by full path."
+				if files := pathFiles(l, dir); len(files) > 0 {
+					item.Repairs, item.Files = true, files
+					item.Fix = "Setup adds " + filepath.Clean(dir) + " to PATH."
+				}
 			}
+			add(item)
 		}
-		add(item)
 	}
 }
 
@@ -497,6 +499,9 @@ func (s *ShellPath) completions(l look, add func(Item)) {
 
 // programs summarizes managed non-Python programs exposed to agent commands.
 func (s *ShellPath) programs(l look, add func(Item)) {
+	if s.packages == nil {
+		return
+	}
 	listed, err := s.packages.List(s.config)
 	if err != nil {
 		return

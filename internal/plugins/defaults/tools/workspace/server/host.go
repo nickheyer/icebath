@@ -117,7 +117,7 @@ func (h *hostPlace) read(_ context.Context, path string, most, limit int64) ([]b
 }
 
 func (h *hostPlace) probe(_ context.Context, path string) (string, int64, string, error) {
-	resolved, err := filepath.EvalSymlinks(path)
+	resolved, err := fsx.Real(path)
 	if err != nil {
 		return "", 0, "", hostCode(err)
 	}
@@ -250,7 +250,7 @@ func (h *hostPlace) resolve(_ context.Context, path string) string {
 			}
 		}
 		cur = filepath.Clean(cur)
-		if real, err := filepath.EvalSymlinks(cur); err == nil {
+		if real, err := fsx.Real(cur); err == nil {
 			return real
 		}
 		var suffix []string

@@ -57,31 +57,23 @@ import (
 	uilang "github.com/nickheyer/icebath/v2/pkg/ui/lang"
 )
 
-// Module is a kernel module that also provides terminal app facets. New finds it via type assertion after built-in plugins register.
-type Module interface {
-	RegisterApp(registries *pluginsapp.Registries) error
-}
-
 // Frontend adapts the terminal app to harness.Frontend.
 type Frontend struct {
-	resumeToken string
-	markdown    *printed.Markdown
+	markdown *printed.Markdown
 	// mu protects app, the seated handles, and the last server, profile, and fallback state sent to the app so updates apply only changed fields.
-	mu              sync.Mutex
-	app             *app.App
-	state           harness.ConnectionState
-	local           *connect.Client
-	joined          bool
-	profile, server string
-	fell            string
-	answers         bool
+	mu               sync.Mutex
+	app              *app.App
+	state            harness.ConnectionState
+	local            *connect.Client
+	joined, attached bool
+	profile, server  string
+	fell             string
+	answers          bool
 }
 
-// New constructs the terminal app frontend. Call Attach (invoked automatically by the harness before Start) to register facets onto a
-// composed headless program.
+// New constructs the terminal app frontend. kernel.Start calls Attach to register facets onto a composed headless program.
 func New() *Frontend {
-	a := app.New()
-	return &Frontend{resumeToken: a.ResumeToken(), app: a, markdown: printed.New()}
+	return &Frontend{}
 }
 
 func (f *Frontend) currentApp() *app.App {
@@ -95,23 +87,14 @@ func (f *Frontend) ClientInfo() harness.ClientInfo {
 	return harness.ClientInfo{Name: "icebath", Kind: "tui"}
 }
 
-// Attach registers plugin, module, and core terminal app facets onto prog before Start runs.
+// Attach registers plugin and core terminal app facets onto prog before Start runs.
 func (f *Frontend) Attach(prog *kernel.Program) {
-	a := app.NewWithResumeToken(f.resumeToken)
-	if f.resumeToken == "" {
-		f.resumeToken = a.ResumeToken()
-	}
+	a := app.New()
+	f.markdown = printed.New()
 	cn, tv, pg, ss := providerapp.New(), toolsapp.New(), packagesapp.New(), secretsapp.New()
 
 	registries := pluginsapp.New(prog.Registries, a, cn, tv, ss, pg)
 	defaultsapp.Register(registries)
-	for _, mod := range prog.Modules() {
-		if with, ok := mod.(Module); ok {
-			if err := with.RegisterApp(registries); err != nil {
-				panic(err)
-			}
-		}
-	}
 
 	pauseapp.Register(a)
 	setupapp.Register(a)
@@ -154,7 +137,7 @@ func (f *Frontend) Attach(prog *kernel.Program) {
 	f.mu.Lock()
 	f.app = a
 	f.state, f.local = nil, nil
-	f.joined, f.profile, f.server, f.fell, f.answers = false, "", "", "", false
+	f.joined, f.attached, f.profile, f.server, f.fell, f.answers = false, false, "", "", "", false
 	f.mu.Unlock()
 }
 
@@ -207,21 +190,17 @@ func (f *Frontend) Consent(ctx context.Context, ask harness.DeviceConsent) harne
 // Reached updates the app with server and profile connection changes, deduplicating unchanged server/profile pairs and handling fallback
 // recovery.
 func (f *Frontend) Reached(reach harness.Reach) {
-	server := reach.Server
-	if reach.Local {
-		server = ""
-	}
 	f.mu.Lock()
 	a := f.app
-	setServer := !f.joined || reach.Profile != f.profile || server != f.server
+	setServer := !f.joined || reach.Profile != f.profile || reach.Server != f.server || reach.Local != f.attached
 	if setServer {
-		f.joined, f.profile, f.server = true, reach.Profile, server
+		f.joined, f.profile, f.server, f.attached = true, reach.Profile, reach.Server, reach.Local
 	}
 	if reach.Fell != "" && reach.Fell == f.fell && reach.Answers && !f.answers {
 		f.answers = true
 		f.mu.Unlock()
 		if setServer {
-			a.Server(server, reach.Profile)
+			a.Server(reach)
 		}
 		a.Answers()
 		return
@@ -230,7 +209,7 @@ func (f *Frontend) Reached(reach harness.Reach) {
 	f.mu.Unlock()
 
 	if setServer {
-		a.Server(server, reach.Profile)
+		a.Server(reach)
 	}
 	var move func(shown []tui.Shown) error
 	if reach.Move != nil {

@@ -182,11 +182,11 @@ func (r *registrant) cached(cfg *config.Config, raw, format, backend string) *we
 	if !ok || time.Since(time.Unix(0, int64(page.Fetched*1e9))) >= ttl(cfg) || page.File == "" {
 		return nil
 	}
-	file, err := filepath.EvalSymlinks(page.File)
+	file, err := fsx.Real(page.File)
 	if err != nil {
 		return nil
 	}
-	root, err := filepath.EvalSymlinks(dir)
+	root, err := fsx.Real(dir)
 	if err != nil || !fsx.Below(file, root) {
 		return nil
 	}

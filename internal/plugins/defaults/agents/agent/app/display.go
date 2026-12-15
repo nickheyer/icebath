@@ -13,6 +13,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/app"
 	appconfig "github.com/nickheyer/icebath/v2/internal/app/config"
+	approvalsconfig "github.com/nickheyer/icebath/v2/internal/approvals/config"
 	"github.com/nickheyer/icebath/v2/internal/models"
 	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
 	"github.com/nickheyer/icebath/v2/internal/prompt"
@@ -560,8 +561,11 @@ func (c *chat) facts() []fact {
 	if mixture := state.GetMixture(); mixture != "" {
 		add(agentconfig.FieldMixture, "mixture "+mixture)
 	}
+	// Highlight skipped approvals, and display any session-specific approval mode override.
 	if state.GetYolo() {
 		styled(agentconfig.FieldApprovals, "auto-approve", wm.Bad)
+	} else if badge := approvalsconfig.ModeBadge(state.GetApprovalMode()); badge != "" {
+		add(agentconfig.FieldApprovals, strings.ToLower(badge))
 	}
 	if project := state.GetProject(); project != "" {
 		add(agentconfig.FieldProject, "project "+project)

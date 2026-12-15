@@ -10,11 +10,13 @@ import (
 	"connectrpc.com/connect/v2"
 
 	"github.com/nickheyer/icebath/v2/internal/app"
+	"github.com/nickheyer/icebath/v2/internal/backup"
 	backupconfig "github.com/nickheyer/icebath/v2/internal/backup/config"
 	backupv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/backup/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/backup/v1/backupv1connect"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/profile/v1/profilev1connect"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/nickheyer/icebath/v2/pkg/term"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 )
@@ -153,15 +155,27 @@ func restored(out tui.Output, done *backupv1.Done, outcome *tui.Outcome) {
 		return
 	}
 	out.Line(fmt.Sprintf("Restored %s.", strs.Count(int(done.GetWritten()), "file")), tui.ToneGood)
+	// Member names in these lines come from the backup, which an untrusted archive chooses, so they are drawn without control sequences.
 	for _, fewer := range done.GetFewer() {
-		out.Line(fewer, tui.ToneWarn)
+		out.Line(term.SanitizeDisplay(fewer), tui.ToneWarn)
 	}
 	for _, problem := range done.GetProblems() {
-		out.Line(problem, tui.ToneBad)
+		out.Line(term.SanitizeDisplay(problem), tui.ToneBad)
 		outcome.Problems = true
 	}
-	if kept := len(done.GetKept()); kept > 0 {
+	kept, relinked := backup.Relinked(done.GetKept())
+	if kept > 0 {
 		out.Line("Kept "+strs.Count(kept, "local file")+".", tui.ToneDim)
+	}
+	if relinked != "" {
+		out.Line(relinked, tui.ToneWarn)
+	}
+	if parked := done.GetParked(); len(parked) > 0 {
+		out.Line(backup.Staging(len(parked)), tui.ToneWarn)
+		for _, one := range parked {
+			out.Line("  "+term.SanitizeDisplay(backup.Staged(one.GetPath(), one.GetStaged(), one.GetReason())), tui.ToneWarn)
+		}
+		outcome.Problems = true
 	}
 	if undo := done.GetUndo(); undo != "" {
 		out.Line("The overwritten files are saved in snapshot "+undo+". Restore it from Snapshots to undo this change.", tui.ToneDim)

@@ -12,9 +12,6 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Shells lists POSIX shells that execute supplied scripts.
-var Shells = strs.Set("sh", "bash", "dash", "ksh", "zsh")
-
 // DataSinks lists executables that treat arguments as passive data rather than executed commands.
 var DataSinks = strs.Set("grep", "egrep", "fgrep", "rg", "ag", "ack", "journalctl", "sqlite3", "psql")
 
@@ -27,6 +24,17 @@ func Base(path string) string {
 type Span struct {
 	Start, End int
 	Word       string
+	// Limit is the ending byte offset reachable by this command (closing substitution delimiter or end of text).
+	Limit int
+	// Remote reports that the command runs on another machine or in a container (such as via ssh or docker exec).
+	Remote bool
+	// Command is the start offset for the enclosing simple command before any wrappers, used to locate its redirections and stdin pipe.
+	Command int
+}
+
+// SpanWords parses words for the command starting at s up to s.Limit (see Lexer.Words).
+func (l Lexer) SpanWords(text string, s Span) ([]Word, bool) {
+	return l.Words(text[:max(s.Limit, s.End)], s.Start)
 }
 
 // Edit represents a replacement for text[Start:End].
@@ -252,39 +260,67 @@ var transitions = strs.Set("if", "then", "else", "elif", "do", "while", "until",
 // Starts yields unique byte offsets where commands begin, including inside substitutions, subshells, and groups.
 func (l Lexer) Starts(text string) iter.Seq[int] {
 	return func(yield func(int) bool) {
-		starts := []int{0}
+		for region := range l.regions(text) {
+			if !yield(region[0]) {
+				return
+			}
+		}
+	}
+}
+
+// Regions yields each command start Starts yields with the end of the text its command can reach (see regions).
+func (l Lexer) Regions(text string) iter.Seq[[2]int] {
+	return l.regions(text)
+}
+
+// regions pairs each command start from Starts with its reachable end offset (the enclosing ')' or backtick, or end of text)
+// so commands inside `...` never read past the closing backtick.
+func (l Lexer) regions(text string) iter.Seq[[2]int] {
+	return func(yield func([2]int) bool) {
+		starts := [][2]int{{0, len(text)}}
 		var walk func(start, end int)
 		walk = func(start, end int) {
 			l.Enter()
 			defer l.Leave()
-			skip := -1
+			skip, redirect := -1, -1
 			for st := range l.Scan(text, start, end, Options{Unquoted: true, Quoted: true, StopUnclosed: true, Comments: true}) {
+				// Redirection operators '&' and '|' (2>&1, &>file, >|file) do not start a new command.
+				after := redirect
+				redirect = -1
+				if st.Kind == Char && st.Quote == 0 && (text[st.I] == '<' || text[st.I] == '>') {
+					redirect = st.J
+				}
+				if st.Kind == Char && st.Quote == 0 && st.I != skip && redirectAmpersand(text, st.I, after) {
+					continue
+				}
 				switch {
 				case st.Kind == Subst:
 					inner := st.I + 2
 					if text[st.I] == '`' {
 						inner = st.I + 1
 					}
-					starts = append(starts, inner)
 					innerEnd := end
 					if st.J >= 0 {
 						innerEnd = st.J - 1
 					}
+					starts = append(starts, [2]int{inner, innerEnd})
 					walk(inner, innerEnd)
 				case st.Kind == Char && st.Quote == 0 && st.I != skip:
-					// Treat { as a group opener only when standalone so ${IFS} and -{delete,print} stay intact.
+					// Treat { as a group opener only when standalone so ${IFS} and -{delete,print} stay intact, and never in the word {} (find's
+					// and xargs' placeholder), which no shell reads as a group.
 					c := text[st.I]
 					switch {
 					case c == '(' || c == ';' || c == '\n' ||
-						c == '{' && (st.I == 0 || strs.Space(runeBefore(text, st.I)) || strings.ContainsRune("(;&|)", runeBefore(text, st.I))):
-						starts = append(starts, st.I+1)
+						c == '{' && !strings.HasPrefix(text[st.J:], "}") &&
+							(st.I == 0 || strs.Space(runeBefore(text, st.I)) || strings.ContainsRune("(;&|)", runeBefore(text, st.I))):
+						starts = append(starts, [2]int{st.I + 1, end})
 					case c == '&' || c == '|':
 						next := st.I + 1
 						if st.I+1 < end && text[st.I+1] == c {
 							skip = st.I + 1
 							next++
 						}
-						starts = append(starts, next)
+						starts = append(starts, [2]int{next, end})
 					}
 				}
 			}
@@ -294,20 +330,20 @@ func (l Lexer) Starts(text string) iter.Seq[int] {
 		// Reuse whitespace skip results across consecutive blank lines.
 		runFrom, runTo := -1, -1
 		for k := 0; k < len(starts); k++ {
-			start := starts[k]
+			start, limit := starts[k][0], starts[k][1]
 			if start < runFrom || start > runTo {
 				runFrom, runTo = start, skipSpace(text, start)
 			}
 			start = runTo
-			if start >= len(text) || seen[start] || CommentAt(text, start) {
+			if start >= len(text) || start >= limit || seen[start] || CommentAt(text, start) {
 				continue
 			}
 			seen[start] = true
-			if !yield(start) {
+			if !yield([2]int{start, limit}) {
 				return
 			}
-			if _, end, word := l.ReadWord(text, start); transitions[word] {
-				starts = append(starts, end)
+			if _, end, word := l.ReadWord(text[:limit], start); transitions[word] {
+				starts = append(starts, [2]int{end, limit})
 			}
 		}
 	}
@@ -332,126 +368,67 @@ func (l Lexer) Mark(text, marker string, skip [][2]int) string {
 	return Splice(text, edits)
 }
 
-// redirection returns the offset past a redirection operator at pos, or -1 if none is present.
-func redirection(text string, pos int) int {
-	k := pos
-	for k < len(text) && text[k] >= '0' && text[k] <= '9' {
-		k++
-	}
-	rest := text[k:]
-	for _, op := range []string{">>", "<<", "<>", ">&", "<&", ">|"} {
-		if strings.HasPrefix(rest, op) {
-			return k + 2
-		}
-	}
-	if strings.HasPrefix(rest, "<") || strings.HasPrefix(rest, ">") {
-		return k + 1
-	}
-	return -1
-}
+// Maximum wrappers followed inside one simple command.
+const maxWrapperDepth = 16
 
-// Wrappers that execute a subsequent command.
-var walkWrappers = strs.Set("sudo", "env", "exec", "nohup", "setsid", "time", "command", "builtin", "nice", "timeout", "stdbuf", "ionice",
-	"chrt", "taskset", "chroot")
-
-// Wrapper options that take the next word as a value.
-var walkValued = map[string]map[string]bool{
-	"chroot":  strs.Set("--groups", "--userspec"),
-	"sudo":    strs.Set("-c", "--close-from", "-g", "--group", "-h", "--host", "-p", "--prompt", "-u", "--user"),
-	"env":     strs.Set("-a", "--argv0", "-C", "--chdir", "-S", "--split-string", "-u", "--unset"),
-	"exec":    strs.Set("-a"),
-	"nice":    strs.Set("-n", "--adjustment"),
-	"time":    strs.Set("-f", "--format", "-o", "--output"),
-	"timeout": strs.Set("-k", "--kill-after", "-s", "--signal"),
-	"stdbuf":  strs.Set("-e", "--error", "-i", "--input", "-o", "--output"),
-	"ionice":  strs.Set("-c", "--class", "-n", "--classdata"),
-}
-
-// Wrapper options that query or look up a command instead of executing an operand.
-var walkQueries = map[string]map[string]bool{
-	"command": strs.Set("-v", "-V"),
-	"chrt":    strs.Set("-p", "--pid"),
-	"ionice":  strs.Set("-p", "--pid", "--pgid", "--uid"),
-	"taskset": strs.Set("-p", "--pid"),
-	"sudo":    strs.Set("-l", "--list", "-v", "--validate", "-K", "--remove-timestamp"),
-}
-
-// Number of positional arguments consumed by each wrapper before the target command.
-var walkPositionals = map[string]int{"chroot": 1, "chrt": 1, "taskset": 1, "timeout": 1}
-
-// sudoQuery reports whether a sudo option is a non-executing query flag (e.g., -nl is --list, while -ul passes user l).
-func sudoQuery(option string) bool {
-	queries := walkQueries["sudo"]
-	if strings.HasPrefix(option, "--") {
-		return queries[option]
-	}
-	flags, owner, _ := ShortBundle("sudo", option)
-	if queries[owner] {
-		return true
-	}
-	for _, flag := range flags {
-		if queries["-"+string(flag)] {
-			return true
-		}
-	}
-	return false
-}
-
-// CommandWords yields spans of wrappers and executed commands in command position.
+// CommandWords yields spans for wrapper and executed commands in command position: each command's first word plus wrapped command words
+// behind wrappers (sudo, env, timeout, find -exec, xargs, etc.) across all option interpretations. Shell strings passed by wrappers
+// (watch, ssh, su -c, env -S) are handled separately by carrier extraction.
 func (l Lexer) CommandWords(text string) iter.Seq[Span] {
 	return func(yield func(Span) bool) {
-		for pos := range l.Starts(text) {
-			wrapper, operands, options, skipArg := "", 0, true, false
-			for pos < len(text) {
-				if at := redirection(text, skipSpace(text, pos)); at >= 0 {
-					_, pos, _ = l.ReadWord(text, at)
-					continue
-				}
-				start, end, word := l.ReadWord(text, pos)
-				if start == end {
-					break
-				}
-				pos = end
-				plain := l.Deobfuscate(word)
-				name := lowerName(Base(plain))
-				if skipArg {
-					skipArg = false
-					continue
-				}
-				if wrapper != "" && options && plain == "--" {
-					options = false
-					continue
-				}
-				if wrapper != "" && options && strings.HasPrefix(plain, "-") {
-					option, _, _ := strings.Cut(plain, "=")
-					// env -S payloads are handled by EnvSplit rather than inline command-word walking.
-					if wrapper == "env" && (option == "--split-string" || strings.HasPrefix(plain, "-S")) {
-						break
-					}
-					if walkQueries[wrapper][option] || wrapper == "command" && !strings.HasPrefix(option, "--") && strings.ContainsAny(option[1:], "vV") ||
-						wrapper == "sudo" && sudoQuery(option) {
-						break
-					}
-					skipArg = !strings.Contains(plain, "=") && walkValued[wrapper][option]
-					continue
-				}
-				if operands > 0 {
-					operands--
-					continue
-				}
-				if Assignment(word) {
-					continue
-				}
-				if !yield(Span{start, end, word}) {
-					return
-				}
-				if !walkWrappers[name] {
-					break
-				}
-				wrapper, options, operands = name, true, walkPositionals[name]
+		for region := range l.regions(text) {
+			pos, limit := region[0], region[1]
+			words, _ := l.Words(text[:limit], pos)
+			args := Arguments(words)
+			k := 0
+			for k < len(args) && Assignment(args[k].Raw) {
+				k++
+			}
+			if !l.commandWords(args, k, pos, limit, false, map[int]bool{}, yield, 0) {
+				return
 			}
 		}
 	}
+}
+
+// commandWords yields args[k] as a command word and recursively unwraps any wrapper command words it launches. remote marks commands
+// executed on another host or in a container. Nesting past maxWrapperDepth stops unwrapping and marks the scan incomplete.
+func (l Lexer) commandWords(args []Word, k, command, limit int, remote bool, seen map[int]bool, yield func(Span) bool, depth int) bool {
+	key := 2 * k
+	if remote {
+		key++
+	}
+	if k >= len(args) || seen[key] {
+		return true
+	}
+	if depth > maxWrapperDepth {
+		l.Unread("wrappers nested deeper than the analyzer allows")
+		return true
+	}
+	seen[key] = true
+	w := args[k]
+	if !yield(Span{Start: w.Start, End: w.End, Word: w.Raw, Limit: limit, Remote: remote, Command: command}) {
+		return false
+	}
+	name := l.Deobfuscate(w.Raw)
+	if _, ok := WrapperName(name); !ok {
+		return true
+	}
+	for _, run := range l.Runs(name, WordValues(args[k+1:])) {
+		if !run.Shell && !l.commandWords(args, k+1+run.At, command, limit, remote || run.Remote, seen, yield, depth+1) {
+			return false
+		}
+	}
+	return true
+}
+
+// WordValues returns unquoted values for each word, matching shell quote removal.
+func WordValues(words []Word) []string {
+	out := make([]string, len(words))
+	for i, w := range words {
+		out[i] = w.Value
+	}
+	return out
 }
 
 // CommandAt returns the command starting at start up to the next unquoted separator, comment, ), or backtick.
@@ -479,12 +456,34 @@ func (l Lexer) CommandAt(text string, start int) string {
 	return strings.TrimFunc(text[start:end], strs.Space)
 }
 
-// Segments yields top-level command segments split on unquoted separators and comments.
+// redirectAmpersand reports whether unquoted '&' or '|' at i belongs to a redirection (2>&1, <&3, &>file, >|file) rather than separating
+// commands. redirect is the end offset for an immediately preceding '<' or '>', or -1.
+func redirectAmpersand(text string, i, redirect int) bool {
+	switch text[i] {
+	case '&':
+		return redirect == i || strings.HasPrefix(text[i+1:], ">")
+	case '|':
+		return redirect == i && text[i-1] == '>'
+	}
+	return false
+}
+
+// Segments yields top-level command segments split on unquoted separators and comments. The & and | of a redirection (2>&1, &>file,
+// >|file) separate nothing.
 func (l Lexer) Segments(text string) iter.Seq[string] {
 	return func(yield func(string) bool) {
-		start := 0
+		start, redirect := 0, -1
 		for st := range l.Scan(text, 0, -1, Options{Comments: true}) {
-			if st.Kind == Comment || st.Kind == Char && st.Quote == 0 && strings.IndexByte(";&|\n", text[st.I]) >= 0 {
+			unquoted := st.Kind == Char && st.Quote == 0
+			if unquoted && redirectAmpersand(text, st.I, redirect) {
+				redirect = -1
+				continue
+			}
+			redirect = -1
+			if unquoted && (text[st.I] == '<' || text[st.I] == '>') {
+				redirect = st.J
+			}
+			if st.Kind == Comment || unquoted && strings.IndexByte(";&|\n", text[st.I]) >= 0 {
 				if start < st.I && !yield(text[start:st.I]) {
 					return
 				}

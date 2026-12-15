@@ -870,6 +870,14 @@ func (p *page) skillActs(name string) []*job {
 	}
 	if s.GetLocked() {
 		lines = append(lines, "Locked: excluded from agent edits.")
+		// Displays the active OS lock-enforcement mechanism and its limitations alongside the lock badge.
+		if hold := p.state.GetLockHold(); hold.GetText() != "" {
+			held := append([]string{hold.GetText()}, hold.GetLimits()...)
+			if why := hold.GetWhy(); why != "" {
+				held = append(held, why)
+			}
+			lines = append(lines, render.Dim(drawable(strings.Join(held, " ")), p.kit.Env.Theme))
+		}
 	}
 	state := stateTitle(s.GetState())
 	if marked := marks(s); marked != "" {

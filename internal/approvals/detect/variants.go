@@ -96,6 +96,13 @@ func (r *Reader) singleVariants(l shell.Lexer, command string, depth int, capped
 				pending = append(pending, p)
 			}
 		}
+		// Inspects each expanded command variant (same-line variables, aliases, functions, literal substitutions, and command-position
+		// brace expansions) as an independent command.
+		for _, resolved := range l.Resolved(command) {
+			if !r.nestedVariants(l, payload{resolved, depth}, capped, floor, fresh, yield) {
+				return
+			}
+		}
 		// Stop before recursive passes if deep eval nesting already capped scanning.
 		if capped != nil && len(*capped) > 0 {
 			return
@@ -184,8 +191,17 @@ func deobfuscatedVariants(l shell.Lexer, normalized string, fresh func(string) b
 	return true
 }
 
-// floors adapts Reader to shell.Rules for HardlineVariants evaluation.
-type floors struct{ r *Reader }
+// floors adapts Reader to shell.Rules for HardlineVariants evaluation. local leaves out programs run on another machine or in a
+// container.
+type floors struct {
+	r     *Reader
+	local bool
+}
+
+// Local reports whether only programs run on this machine are read.
+func (f floors) Local() bool {
+	return f.local
+}
 
 // Variants yields floor variants of command, appending unread deep-eval sources to capped.
 func (f floors) Variants(l shell.Lexer, command string, capped *[]string) iter.Seq[string] {
@@ -196,7 +212,7 @@ func (f floors) Variants(l shell.Lexer, command string, capped *[]string) iter.S
 func (f floors) Payloads(l shell.Lexer, command string) iter.Seq[string] {
 	return func(yield func(string) bool) {
 		for found := range execFindings(l, command) {
-			if found.has && found.payload != "" && !yield(found.payload) {
+			if found.has && found.payload != "" && !(f.local && found.remote) && !yield(found.payload) {
 				return
 			}
 		}

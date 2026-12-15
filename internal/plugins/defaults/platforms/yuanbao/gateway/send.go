@@ -11,10 +11,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"image"
-	_ "image/gif"
-	_ "image/jpeg"
-	_ "image/png"
 	"io"
 	"mime"
 	"net/http"
@@ -26,10 +22,9 @@ import (
 	"strings"
 	"time"
 
-	_ "golang.org/x/image/webp"
-
 	"github.com/nickheyer/icebath/v2/internal/gateway"
 	"github.com/nickheyer/icebath/v2/internal/gateway/wire"
+	"github.com/nickheyer/icebath/v2/internal/images"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -263,8 +258,9 @@ func (b *bot) shown(ctx context.Context, file gateway.File) ([]element, error) {
 		format = otherFormat
 	}
 	shown := picture{Type: 1, Size: int64(len(data)), URL: address}
-	if frame, _, err := image.DecodeConfig(bytes.NewReader(data)); err == nil {
-		shown.Width, shown.Height = int64(frame.Width), int64(frame.Height)
+	// Dimensions come from the header through the guarded images reader, which contains a decoder that panics on malformed boxes.
+	if width, height, err := images.Size(data, ""); err == nil {
+		shown.Width, shown.Height = int64(width), int64(height)
 	}
 	return []element{{Type: imagePart, Content: content{UUID: uuid, Format: format, Images: []picture{shown}}}}, nil
 }

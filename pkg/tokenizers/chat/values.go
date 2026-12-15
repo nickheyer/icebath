@@ -2,6 +2,7 @@ package chat
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"slices"
@@ -42,9 +43,12 @@ type Dict struct {
 
 func NewDict() *Dict { return &Dict{values: map[any]any{}} }
 
-// dictKey normalizes integer and integral float keys within int64 bounds so 1 and 1.0 share one slot.
+// dictKey normalizes integer and integral float keys within int64 bounds so 1 and 1.0 map to the same slot. Functions are rejected
+// because Go cannot hash them.
 func dictKey(k any) any {
 	switch v := k.(type) {
+	case Callable:
+		panic(abort{errors.New("chat: a function cannot be a dict key")})
 	case int:
 		return int64(v)
 	case float64:
@@ -235,61 +239,137 @@ func pyRepr(s string) string {
 	return b.String()
 }
 
-// toString formats v using Python str() semantics for {{ }} output.
-func toString(v any) string {
+// scalar formats a primitive value using Python str() semantics, returning false for containers and callables.
+func scalar(v any) (string, bool) {
 	switch x := v.(type) {
 	case nil:
-		return "None"
+		return "None", true
 	case Undefined:
-		return ""
+		return "", true
 	case bool:
 		if x {
-			return "True"
+			return "True", true
 		}
-		return "False"
+		return "False", true
 	case int64:
-		return strconv.FormatInt(x, 10)
+		return strconv.FormatInt(x, 10), true
 	case float64:
-		return pyFloat(x)
+		return pyFloat(x), true
 	case string:
-		return x
+		return x, true
 	}
-	return repr(v)
+	return "", false
+}
+
+// toString formats v using Python str() semantics with a bounded scratch budget. Template output uses budget.str directly.
+func toString(v any) string {
+	if s, ok := scalar(v); ok {
+		return s
+	}
+	return scratch().repr(v)
+}
+
+// repr is toString with Python repr() semantics.
+func repr(v any) string { return scratch().repr(v) }
+
+// str formats v using Python str() semantics for {{ }} output.
+func (b *budget) str(v any) string {
+	if s, ok := scalar(v); ok {
+		return s
+	}
+	return b.repr(v)
 }
 
 // repr formats v using Python repr() semantics for containers and strings.
-func repr(v any) string {
+func (b *budget) repr(v any) string {
+	w := walk{budget: b}
+	return w.repr(v)
+}
+
+// json serializes v using Python json.dumps formatting while preserving non-ASCII characters.
+func (b *budget) json(v any, indent string, item, key string, sortKeys bool) string {
+	w := walk{budget: b}
+	return w.json(v, indent, item, key, sortKeys, 0)
+}
+
+// walk traverses nested containers while tracking active ancestors in open to detect reference cycles.
+type walk struct {
+	*budget
+	open map[any]bool
+}
+
+// into marks container c as active and returns false if it is already being visited.
+func (w *walk) into(c any) bool {
+	if w.open[c] {
+		return false
+	}
+	if w.open == nil {
+		w.open = map[any]bool{}
+	}
+	w.open[c] = true
+	w.enter()
+	return true
+}
+
+func (w *walk) outOf(c any) {
+	delete(w.open, c)
+	w.leave()
+}
+
+// repr formats v using Python repr() semantics, rendering cyclic containers with an ellipsis.
+func (w *walk) repr(v any) string {
+	w.step(1)
 	switch x := v.(type) {
 	case string:
 		return pyRepr(x)
 	case *List:
-		parts := make([]string, len(x.Items))
-		for i, item := range x.Items {
-			parts[i] = repr(item)
-		}
+		open, shut := "[", "]"
 		if x.Tuple {
-			if len(parts) == 1 {
-				return "(" + parts[0] + ",)"
-			}
-			return "(" + strings.Join(parts, ", ") + ")"
+			open, shut = "(", ")"
 		}
-		return "[" + strings.Join(parts, ", ") + "]"
+		if !w.into(x) {
+			return open + "..." + shut
+		}
+		parts := make([]string, len(x.Items))
+		size := 0
+		for i, item := range x.Items {
+			parts[i] = w.repr(item)
+			size = stringOf(size + len(parts[i]) + 2)
+		}
+		w.outOf(x)
+		if x.Tuple && len(parts) == 1 {
+			return "(" + parts[0] + ",)"
+		}
+		return open + strings.Join(parts, ", ") + shut
 	case *Dict:
-		parts := make([]string, 0, x.Len())
-		for _, k := range x.keys {
-			parts = append(parts, repr(k)+": "+repr(x.values[k]))
+		if !w.into(x) {
+			return "{...}"
 		}
+		parts := make([]string, 0, x.Len())
+		size := 0
+		for _, k := range x.keys {
+			part := w.repr(k) + ": " + w.repr(x.values[k])
+			size = stringOf(size + len(part) + 2)
+			parts = append(parts, part)
+		}
+		w.outOf(x)
 		return "{" + strings.Join(parts, ", ") + "}"
 	case *Namespace:
-		return "<Namespace " + repr(x.Dict) + ">"
+		return "<Namespace " + w.repr(x.Dict) + ">"
 	case Callable:
 		return "<function>"
+	case *loopValue:
+		return "<LoopContext " + strconv.Itoa(x.at+1) + "/" + strconv.Itoa(len(x.items)) + ">"
 	}
-	return toString(v)
+	if s, ok := scalar(v); ok {
+		return s
+	}
+	return "<" + kind(v) + ">"
 }
 
-// toJSON serializes v using Python json.dumps formatting while preserving non-ASCII characters.
-func toJSON(v any, indent string, item, key string, sortKeys bool, depth int) string {
+// json serializes v at the given nesting depth, failing on cyclic containers just like Python json.dumps.
+func (w *walk) json(v any, indent string, item, key string, sortKeys bool, depth int) string {
+	w.step(1)
 	switch x := v.(type) {
 	case nil, Undefined:
 		return "null"
@@ -317,34 +397,48 @@ func toJSON(v any, indent string, item, key string, sortKeys bool, depth int) st
 		if len(x.Items) == 0 {
 			return "[]"
 		}
-		parts := make([]string, len(x.Items))
-		for i, it := range x.Items {
-			parts[i] = toJSON(it, indent, item, key, sortKeys, depth+1)
+		if !w.into(x) {
+			panic(abort{errors.New("chat: circular reference detected")})
 		}
+		parts := make([]string, len(x.Items))
+		// Every entry is charged its separator and one level of indentation, so the joined text is within the limit as well
+		size, around := 0, len(item)+len(indent)*(depth+1)+1
+		for i, it := range x.Items {
+			parts[i] = w.json(it, indent, item, key, sortKeys, depth+1)
+			size = stringOf(size + len(parts[i]) + around)
+		}
+		w.outOf(x)
 		return wrapJSON("[", "]", parts, indent, item, depth)
 	case *Namespace:
-		return toJSON(x.Dict, indent, item, key, sortKeys, depth)
+		return w.json(x.Dict, indent, item, key, sortKeys, depth)
 	case *Dict:
 		if x.Len() == 0 {
 			return "{}"
 		}
+		if !w.into(x) {
+			panic(abort{errors.New("chat: circular reference detected")})
+		}
 		keys := x.Keys()
 		if sortKeys {
-			slices.SortFunc(keys, func(a, b any) int { return strings.Compare(toString(a), toString(b)) })
+			w.step(int64(len(keys)))
+			slices.SortFunc(keys, func(a, b any) int { return strings.Compare(w.str(a), w.str(b)) })
 		}
 		parts := make([]string, len(keys))
+		size, around := 0, len(item)+len(indent)*(depth+1)+1
 		for i, k := range keys {
-			name := toString(k)
+			name := w.str(k)
 			if b, ok := k.(bool); ok {
 				name = map[bool]string{true: "true", false: "false"}[b]
 			} else if k == nil {
 				name = "null"
 			}
-			parts[i] = jsonString(name) + key + toJSON(x.values[k], indent, item, key, sortKeys, depth+1)
+			parts[i] = jsonString(name) + key + w.json(x.values[k], indent, item, key, sortKeys, depth+1)
+			size = stringOf(size + len(parts[i]) + around)
 		}
+		w.outOf(x)
 		return wrapJSON("{", "}", parts, indent, item, depth)
 	}
-	return jsonString(toString(v))
+	return jsonString(w.str(v))
 }
 
 func wrapJSON(open, shut string, parts []string, indent, item string, depth int) string {

@@ -409,13 +409,26 @@ func neverActiveIDs(t *testing.T, r routing, profile string, age time.Duration) 
 	return ids
 }
 
-// prunedIs runs PruneNeverActive for profile at orphanAge and fails unless the result matches want.
-func prunedIs(t *testing.T, r routing, profile string, want sessions.NeverActivePrune) {
+// prunedIs runs PruneGuarded for profile at orphanAge and fails unless the result matches want.
+func prunedIs(t *testing.T, st *store, profile string, want sessions.NeverActivePrune) {
 	t.Helper()
-	got, err := r.PruneNeverActive(t.Context(), profile, orphanAge)
-	if err != nil || got.Sessions != want.Sessions || got.Routes != want.Routes || got.Skipped != want.Skipped ||
-		got.Deleted == nil || got.Removed == nil || !slices.Equal(got.Deleted, want.Deleted) || !slices.Equal(got.Removed, want.Removed) {
-		t.Fatalf("PruneNeverActive(%q) = %+v, %v, want %+v", profile, got, err, want)
+	days := float64(orphanAge) / float64(neverActiveDay)
+	req := &sessionsv1.PruneRequest{NeverActiveDays: &days}
+	if profile != "" {
+		req.Filter = &sessionsv1.Filter{Profile: profile}
+	}
+	got, err := st.PruneGuarded(t.Context(), req, nil)
+	if err != nil {
+		t.Fatalf("PruneGuarded(%q) = %v, want %+v", profile, err, want)
+	}
+	deleted := make([]string, 0, len(got.GetSessions()))
+	for _, s := range got.GetSessions() {
+		deleted = append(deleted, s.GetId())
+	}
+	if int(got.GetDeleted()) != want.Sessions || int(got.GetRoutes()) != want.Routes || int(got.GetOwned()) != want.Skipped ||
+		!slices.Equal(deleted, want.Deleted) || !slices.Equal(got.GetDeletedIds(), want.Removed) {
+		t.Fatalf("PruneGuarded(%q) = sessions:%d routes:%d skipped:%d deleted:%v removed:%v, want %+v",
+			profile, got.GetDeleted(), got.GetRoutes(), got.GetOwned(), deleted, got.GetDeletedIds(), want)
 	}
 }
 
@@ -467,8 +480,9 @@ func TestNeverActiveListsSilentKeyedSessions(t *testing.T) {
 	}
 	_, err = r.NeverActive(t.Context(), "", -time.Second)
 	refusedWith(t, err, fault.ReasonInvalidParams, "NeverActive with a negative age")
-	_, err = r.PruneNeverActive(t.Context(), "", -time.Second)
-	refusedWith(t, err, fault.ReasonInvalidParams, "PruneNeverActive with a negative age")
+	neg := -1.0
+	_, err = st.PruneGuarded(t.Context(), &sessionsv1.PruneRequest{NeverActiveDays: &neg}, nil)
+	refusedWith(t, err, fault.ReasonInvalidParams, "PruneGuarded with a negative age")
 	if left := sessionsLeft(t, st); len(left) != 17 {
 		t.Fatalf("refused prune deleted sessions, %d remaining: %v", len(left), left)
 	}
@@ -482,7 +496,6 @@ func TestPruneNeverActiveDeletesTheSilentSessions(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	st.registry.Register(beside{})
-	r := routing{st}
 	ctx := t.Context()
 	neverActiveRow(t, st, "junk-a", map[string]any{"started_at": now() - 60*orphanDay})
 	neverActiveRow(t, st, "junk-b", nil)
@@ -496,7 +509,7 @@ func TestPruneNeverActiveDeletesTheSilentSessions(t *testing.T) {
 	}
 	seedBeside(t, st, "default", "junk-a")
 	seedBeside(t, st, "default", "keeper-young")
-	prunedIs(t, r, "default", sessions.NeverActivePrune{Sessions: 2, Routes: 2, Deleted: []string{"junk-a", "junk-b"},
+	prunedIs(t, st, "default", sessions.NeverActivePrune{Sessions: 2, Routes: 2, Deleted: []string{"junk-a", "junk-b"},
 		Removed: []string{"junk-a", "junk-b"}})
 	if left := sessionsLeft(t, st); !slices.Equal(left, []string{"junk-work", "keeper-used", "keeper-young"}) {
 		t.Fatalf("remaining sessions = %v", left)
@@ -509,10 +522,10 @@ func TestPruneNeverActiveDeletesTheSilentSessions(t *testing.T) {
 	retiredAs(t, st, "keeper-young", false)
 	keptBeside(t, st, "junk-a", "", "default")
 	keptBeside(t, st, "keeper-young", "default", "default")
-	prunedIs(t, r, "default", sessions.NeverActivePrune{Deleted: []string{}, Removed: []string{}})
-	prunedIs(t, r, "", sessions.NeverActivePrune{Sessions: 1, Routes: 1, Deleted: []string{"junk-work"}, Removed: []string{"junk-work"}})
+	prunedIs(t, st, "default", sessions.NeverActivePrune{Deleted: []string{}, Removed: []string{}})
+	prunedIs(t, st, "", sessions.NeverActivePrune{Sessions: 1, Routes: 1, Deleted: []string{"junk-work"}, Removed: []string{"junk-work"}})
 	routesAre(t, st, "ns-d", map[string]string{})
-	prunedIs(t, r, "", sessions.NeverActivePrune{Deleted: []string{}, Removed: []string{}})
+	prunedIs(t, st, "", sessions.NeverActivePrune{Deleted: []string{}, Removed: []string{}})
 }
 
 // Sessions blocked by live turns, inputs, foreign owners, or unknown executions (directly or via subagents) are skipped
@@ -522,7 +535,6 @@ func TestPruneNeverActiveSkipsHeldSessions(t *testing.T) {
 	dir := t.TempDir()
 	st, _ := openTestStore(t, dir)
 	other, _ := openTestStore(t, dir)
-	r := routing{st}
 	ctx := t.Context()
 	for _, id := range []string{"busy-junk", "dead-junk", "lead-junk", "live-junk", "lost-junk", "owned-junk"} {
 		neverActiveRow(t, st, id, nil)
@@ -540,7 +552,7 @@ func TestPruneNeverActiveSkipsHeldSessions(t *testing.T) {
 	if err := st.SetRoute(ctx, "", "agent:main:chatapp:dm:live-junk", `{"session_id":"live-junk"}`); err != nil {
 		t.Fatal(err)
 	}
-	prunedIs(t, r, "", sessions.NeverActivePrune{Sessions: 1, Skipped: 5, Deleted: []string{"dead-junk"}, Removed: []string{"dead-junk"}})
+	prunedIs(t, st, "", sessions.NeverActivePrune{Sessions: 1, Skipped: 5, Deleted: []string{"dead-junk"}, Removed: []string{"dead-junk"}})
 	if left := sessionsLeft(t, st); !slices.Equal(left, []string{"busy-junk", "lead-junk", "lead-kid", "live-junk", "lost-junk", "owned-junk"}) {
 		t.Fatalf("remaining sessions = %v", left)
 	}
@@ -548,7 +560,7 @@ func TestPruneNeverActiveSkipsHeldSessions(t *testing.T) {
 	if err := (coordination{st}).ReleaseTurnLease(ctx, "live-junk", holder); err != nil {
 		t.Fatal(err)
 	}
-	prunedIs(t, r, "", sessions.NeverActivePrune{Sessions: 1, Routes: 1, Skipped: 4, Deleted: []string{"live-junk"},
+	prunedIs(t, st, "", sessions.NeverActivePrune{Sessions: 1, Routes: 1, Skipped: 4, Deleted: []string{"live-junk"},
 		Removed: []string{"live-junk"}})
 	routesAre(t, st, "", map[string]string{})
 }
@@ -587,7 +599,7 @@ func TestPruneNeverActiveLeavesLongerConversations(t *testing.T) {
 			t.Fatalf("NeverActive %v omitted %s", listed, id)
 		}
 	}
-	prunedIs(t, r, "", sessions.NeverActivePrune{Sessions: 3, Deleted: []string{"a-lead", "b-helper", "c-boss"},
+	prunedIs(t, st, "", sessions.NeverActivePrune{Sessions: 3, Deleted: []string{"a-lead", "b-helper", "c-boss"},
 		Removed: []string{"a-lead", "b-helper", "c-boss", "c-kid"}})
 	left := sessionsLeft(t, st)
 	for _, id := range []string{owner, segment, "bad", "root", "cont"} {
@@ -644,7 +656,7 @@ func TestPruneNeverActiveRecordsHostedDocumentsUnderTheProfileMediaRoot(t *testi
 	if ids := neverActiveIDs(t, r, "work", orphanAge); !slices.Equal(ids, []string{"junk-work"}) {
 		t.Fatalf("work-profile never-active sessions = %v, want settled-input session", ids)
 	}
-	prunedIs(t, r, "work", sessions.NeverActivePrune{Sessions: 1, Deleted: []string{"junk-work"}, Removed: []string{"junk-work"}})
+	prunedIs(t, st, "work", sessions.NeverActivePrune{Sessions: 1, Deleted: []string{"junk-work"}, Removed: []string{"junk-work"}})
 	if n := readCount(t, st, `SELECT COUNT(*) FROM retired_admissions WHERE admission_id = ? AND session_id = 'junk-work'`, row.ID); n != 1 {
 		t.Fatalf("retained %d settled-input tombstones, want 1", n)
 	}

@@ -27,7 +27,7 @@ import (
 const ReasonShutdown = "shutdown_watchdog"
 
 const (
-	// Exit code of a stop the watchdog ended
+	// Default exit code when the shutdown watchdog forces exit without a specific stop code
 	shutdownExit = 1
 	// Files in the logs folder for shutdown contexts with process listings, and for watchdog dumps, each moved to a .1 file before an
 	// append once it passes its size so forensics never grow without bound
@@ -207,6 +207,32 @@ func (d *Diagnostics) Backstop() time.Duration {
 	return leash + fireBound + backstopMargin
 }
 
+// exitProcess terminates the process with status (overridden in tests).
+var exitProcess = proc.Exit
+
+// runListing appends a process listing during shutdown (overridden in tests).
+var runListing = listing
+
+// ExitStatus returns the exit code the shutdown watchdog would use to end a wedged stop.
+func (d *Diagnostics) ExitStatus() int {
+	d.mu.Lock()
+	w := d.watchdog
+	exits := d.exits
+	d.mu.Unlock()
+	if w != nil {
+		return w.status()
+	}
+	return (&watchdog{exits: exits}).status()
+}
+
+// Exits registers a callback returning the intended shutdown exit code (0 for default). When the shutdown watchdog
+// forces exit on a hung shutdown, it preserves non-zero codes like held or restart for service managers.
+func (d *Diagnostics) Exits(code func() int) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.exits = code
+}
+
 // Stopping records who asked this process to stop, starts a bounded process listing, stands the liveness watchdog down, and arms the
 // shutdown watchdog so a stop that hangs cannot hang forever. cause is context.Cause of the canceled stop context, and kill ends child
 // commands and flushes logs before a forced exit. Call the returned disarm only once teardown ran to completion: a teardown that panicked
@@ -219,7 +245,7 @@ func (d *Diagnostics) Stopping(cause error, kill func()) (disarm func()) {
 		return w.disarm
 	}
 	_, signaled := signalOf(cause)
-	w := &watchdog{done: make(chan struct{}), signaled: signaled, began: time.Now()}
+	w := &watchdog{done: make(chan struct{}), signaled: signaled, began: time.Now(), exits: d.exits}
 	d.watchdog = w
 	d.mu.Unlock()
 	d.standDown()
@@ -231,7 +257,7 @@ func (d *Diagnostics) Stopping(cause error, kill func()) (disarm func()) {
 		if f, err := appendTo(path, shutdownLogMost); err == nil {
 			fmt.Fprintln(f, snapshot.JSON())
 			f.Close()
-			go listing(path, snapshot.Signal)
+			go runListing(path, snapshot.Signal)
 		}
 	}
 	if leash := d.Leash(); leash > 0 {
@@ -254,6 +280,19 @@ type watchdog struct {
 	signaled bool
 	// began is when the stop began and the watchdog was armed
 	began time.Time
+	// exits snapshots the Exits callback at arm time so a firing watchdog never blocks on a locked mutex during a hung stop
+	exits func() int
+}
+
+// status returns the shutdown exit code for a watchdog-forced exit: the registered non-zero code (such as held or restart)
+// if set, or shutdownExit otherwise.
+func (w *watchdog) status() int {
+	if w.exits != nil {
+		if code := w.exits(); code != 0 {
+			return code
+		}
+	}
+	return shutdownExit
 }
 
 // disarm stops the watchdog once teardown finished.
@@ -338,7 +377,8 @@ func (d *Diagnostics) fire(w *watchdog, leash time.Duration, snapshot Context, k
 		return
 	default:
 	}
-	escort := time.AfterFunc(fireBound, func() { proc.Exit(shutdownExit) })
+	status := w.status()
+	escort := time.AfterFunc(fireBound, func() { exitProcess(status) })
 	defer escort.Stop()
 	record := fired{Event: "shutdown_watchdog_fired", PID: os.Getpid(), Delay: leash.Seconds(), At: isoformat(time.Now()),
 		Context: &snapshot, Started: snapshot.At, Drain: max(d.config.GetDuration(runnerconfig.Drain), 0).Seconds(),
@@ -352,9 +392,9 @@ func (d *Diagnostics) fire(w *watchdog, leash time.Duration, snapshot Context, k
 	if kill != nil {
 		kill()
 	}
-	d.Exiting(shutdownExit, ReasonShutdown)
+	d.Exiting(status, ReasonShutdown)
 	d.release()
-	proc.Exit(shutdownExit)
+	exitProcess(status)
 }
 
 // sampled returns a host memory readout, or false when it did not finish within sampleBound.

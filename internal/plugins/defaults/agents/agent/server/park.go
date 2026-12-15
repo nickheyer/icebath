@@ -152,7 +152,7 @@ func (a *Agent) unwaitGoal(ctx context.Context, r *run) (string, goalNext, error
 			return "The goal isn't waiting for a process.", goalNext{}, nil
 		}
 		g.clearWait()
-		return "The agent is resuming work on the goal.", goalNext{prompt: goalPrompt(g)}, nil
+		return "The agent is resuming work on the goal.", goalNext{prompt: goalPrompt(g), by: g.By}, nil
 	})
 }
 
@@ -253,6 +253,6 @@ func (a *Agent) barrierLifted(r *run) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	a.notify(r, "The wait is over; resuming work on the goal.")
-	a.continueGoal(r, goalPrompt(g))
+	a.continueGoal(r, g.By, goalPrompt(g))
 	return true
 }

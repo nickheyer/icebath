@@ -191,7 +191,7 @@ func TestSessionsOnProfilesAtOnce(t *testing.T) {
 	}
 	// Wait for the previous turn to finish storing before switching profiles.
 	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
-		_, err := agent.Profile(moved, "work")
+		_, err := agent.Profile(context.Background(), moved, "work")
 		if err == nil {
 			break
 		}
@@ -202,7 +202,7 @@ func TestSessionsOnProfilesAtOnce(t *testing.T) {
 	if session, _ := store.Get(context.Background(), moved); session.GetProfile() != "work" || cfg.Profile() != "default" {
 		t.Fatalf("moved session is on %q, profile in use %q", session.GetProfile(), cfg.Profile())
 	}
-	if _, err := agent.Profile(moved, "nowhere"); err == nil {
+	if _, err := agent.Profile(context.Background(), moved, "nowhere"); err == nil {
 		t.Fatal("expected error when moving to a nonexistent profile")
 	}
 	if err := agent.Close(); err != nil {

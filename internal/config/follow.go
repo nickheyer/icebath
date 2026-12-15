@@ -85,6 +85,19 @@ func (c *Config) Freshened(profile string) {
 	c.core.freshened(profile)
 }
 
+// Changes counts how often the values of any profile have changed since the process started. A caller that keeps something it worked
+// out from settings compares the count to learn when to work it out again, without registering a Fresh callback it would have to stop.
+func (c *Config) Changes() int64 {
+	h := &c.follows
+	// Push updates from Remote Config also increment the change counter.
+	h.remote.Do(func() {
+		if c.plane != nil {
+			c.plane.OnInstall(c.core.freshened)
+		}
+	})
+	return h.told.Load()
+}
+
 // freshened notifies Fresh callbacks and wakes Follow watchers without requiring config locks.
 func (c *core) freshened(profile string) {
 	h := &c.follows

@@ -142,9 +142,10 @@ func (s *Session) callWithInputs(ctx context.Context, method string, params map[
 		var head struct {
 			ResultType string `json:"resultType"`
 		}
+		// An answer that cannot be read leaves unknown what the server did, so it fails as unanswered.
 		if len(raw) > 0 {
 			if err := json.Unmarshal(raw, &head); err != nil {
-				return fmt.Errorf("invalid response from server for %s: %w", method, err)
+				return &UnansweredError{Err: fmt.Errorf("invalid response from server for %s: %w", method, err)}
 			}
 		}
 		switch head.ResultType {
@@ -153,12 +154,13 @@ func (s *Session) callWithInputs(ctx context.Context, method string, params map[
 				return nil
 			}
 			if err := json.Unmarshal(raw, out); err != nil {
-				return fmt.Errorf("invalid response from server for %s: %w", method, err)
+				return &UnansweredError{Err: fmt.Errorf("invalid response from server for %s: %w", method, err)}
 			}
 			return nil
 		case "input_required":
 		default:
-			return fmt.Errorf("MCP server %s returned unknown result type for %s: “%s”.", s.opts.Name, method, excerpt(head.ResultType))
+			return &UnansweredError{Err: fmt.Errorf("MCP server %s returned unknown result type for %s: “%s”.", s.opts.Name, method,
+				excerpt(head.ResultType))}
 		}
 		if round+1 >= inputRounds {
 			return fmt.Errorf("MCP server %s exceeded %d input rounds for %s.", s.opts.Name, inputRounds, method)

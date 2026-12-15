@@ -735,7 +735,11 @@ func (s *forkSpend) add(usage *provider.Usage) {
 	}
 }
 
-// forkCall executes a single model turn for a fork.
+// forkCut answers every tool call in a fork reply that ended at the output limit, since none of them is run.
+const forkCut = "This call did not run: the reply was cut off at the output limit before its arguments were complete. Send the call again " +
+	"with shorter arguments, and split large content across several calls."
+
+// forkCall executes a single model turn for a fork. The reply carries the finish reason the provider gave.
 type forkCall func(ctx context.Context, messages []*sessionsv1.Message, offered []map[string]any) (*sessionsv1.Message, error)
 
 // runFork executes the fork lifecycle: waiting for deferred idle if needed, running model/tool rounds, and recording the final outcome.
@@ -907,6 +911,7 @@ func (a *Agent) forkRounds(ctx context.Context, job *forkJob, r, fr *run, settin
 			}
 			a.countReply(fr, route, tag, response, time.Since(began))
 			spend.add(response.Usage)
+			response.Message.FinishReason = response.FinishReason
 			return response.Message, nil
 		}
 	} else {
@@ -933,7 +938,7 @@ func (a *Agent) forkRounds(ctx context.Context, job *forkJob, r, fr *run, settin
 				return nil, err
 			}
 			return &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: answer.Text, Reasoning: answer.Reasoning,
-				ToolCalls: answer.Calls}, nil
+				ToolCalls: answer.Calls, FinishReason: answer.Finish}, nil
 		}
 	}
 	var actions []string
@@ -965,7 +970,11 @@ func (a *Agent) forkRounds(ctx context.Context, job *forkJob, r, fr *run, settin
 			name, arguments := tools.Called(c.GetName(), c.GetArguments())
 			result := &sessionsv1.Message{Role: sessionsv1.Role_ROLE_TOOL, ToolCallId: c.GetId(), ToolName: c.GetName(),
 				Text: forkDenied(allowed, name)}
-			if slices.Contains(allowed, name) {
+			switch {
+			case reply.GetFinishReason() == "length":
+				// Reply hit the output limit, so tool call arguments may be truncated.
+				result.Text = forkCut
+			case slices.Contains(allowed, name):
 				actions, ran = append(actions, name), true
 				a.forkHeard(ctx, job, settings, name, arguments)
 				result.Text, result.Media, result.DataUse = a.forkTool(ctx, env, settings, f, c, name, arguments, guard)

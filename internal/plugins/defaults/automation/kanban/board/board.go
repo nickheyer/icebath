@@ -22,10 +22,10 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/hooks"
 	kanbanconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/config"
-	filesconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/files/config"
 	"github.com/nickheyer/icebath/v2/internal/profile"
 	"github.com/nickheyer/icebath/v2/internal/projects"
 	"github.com/nickheyer/icebath/v2/internal/runner"
+	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
 	"github.com/nickheyer/icebath/v2/internal/worktrees"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
@@ -388,7 +388,7 @@ func (spec BoardSpec) apply(board *Board) error {
 		board.Name = cmp.Or(strings.TrimSpace(*spec.Name), named(board.Slug))
 	}
 	if spec.Writable != nil {
-		folders, err := filesconfig.JobFolders(*spec.Writable)
+		folders, err := toolsconfig.JobFolders(*spec.Writable)
 		if err != nil {
 			return err
 		}

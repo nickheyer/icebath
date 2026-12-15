@@ -1,6 +1,7 @@
 package sessions
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -169,11 +170,13 @@ func (s *store) RepairPrompts(ctx context.Context, request *sessionsv1.RepairPro
 		return out, err
 	}
 	err = s.write(ctx, func(tx *sql.Tx) error {
-		out.Cleared = nil
+		out.Cleared, out.Held = nil, nil
 		for _, finding := range out.GetFindings() {
-			// Active sessions owned by another live process rebuild their own prompt on request.
+			// A session another live process runs keeps its prompt and is listed held with the refusal that says who runs it.
 			if err := s.check(ctx, tx, finding.GetId(), false); err != nil {
-				if errors.As(err, new(*sessions.Elsewhere)) {
+				if elsewhere, ok := errors.AsType[*sessions.Elsewhere](err); ok {
+					out.Held = append(out.Held, &sessionsv1.PromptFinding{Id: finding.GetId(), PromptChars: finding.GetPromptChars(),
+						Reason: elsewhere.Error()})
 					continue
 				}
 				return err
@@ -200,7 +203,12 @@ func (s *store) findPrompts(ctx context.Context, request *sessionsv1.RepairPromp
 	defer done()
 	out := &sessionsv1.RepairPromptsResponse{SessionId: request.GetSessionId()}
 	if id := request.GetSessionId(); id != "" {
-		prompt, err := systemPrompt(ctx, db, id)
+		var prompt, pin string
+		err := db.QueryRowContext(ctx, `SELECT COALESCE(p.prompt, ''), COALESCE(s.tool_names, '') FROM sessions s LEFT JOIN system_prompts p
+			ON p.hash = s.system_prompt_hash WHERE s.id = ?`, id).Scan(&prompt, &pin)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, sessions.ErrNotFound
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -208,7 +216,10 @@ func (s *store) findPrompts(ctx context.Context, request *sessionsv1.RepairPromp
 			out.Empty = true
 			return out, nil
 		}
-		out.Findings = append(out.Findings, &sessionsv1.PromptFinding{Id: id, Reason: "Selected session", PromptChars: int64(utf8.RuneCountInString(prompt))})
+		// An explicitly targeted session is always cleared, reporting the check finding even when nothing is missing.
+		reason, _ := guided(prompt, pin, expected)
+		out.Findings = append(out.Findings, &sessionsv1.PromptFinding{Id: id, Reason: cmp.Or(reason, "No missing tool guidance was found"),
+			PromptChars: int64(utf8.RuneCountInString(prompt))})
 	} else {
 		of, args := "", []any{}
 		if profile := request.GetProfile(); profile != "" {
@@ -228,21 +239,12 @@ func (s *store) findPrompts(ctx context.Context, request *sessionsv1.RepairPromp
 			if strings.TrimSpace(prompt) == "" {
 				continue
 			}
-			finding := &sessionsv1.PromptFinding{Id: id, PromptChars: int64(utf8.RuneCountInString(prompt))}
-			var tools []string
-			if pin == "" || json.Unmarshal([]byte(pin), &tools) != nil {
-				finding.Reason = "Saved tool list is missing or unreadable"
+			reason, readable := guided(prompt, pin, expected)
+			finding := &sessionsv1.PromptFinding{Id: id, PromptChars: int64(utf8.RuneCountInString(prompt)), Reason: reason}
+			switch {
+			case !readable:
 				out.Unverifiable = append(out.Unverifiable, finding)
-				continue
-			}
-			var missing []string
-			for _, text := range expected(tools) {
-				if text = strings.TrimSpace(text); text != "" && !strings.Contains(prompt, text) {
-					missing = append(missing, strs.Line(text))
-				}
-			}
-			if len(missing) > 0 {
-				finding.Reason = "Missing guidance for configured tools: " + strings.Join(missing, ", ")
+			case reason != "":
 				out.Findings = append(out.Findings, finding)
 			}
 		}
@@ -252,4 +254,23 @@ func (s *store) findPrompts(ctx context.Context, request *sessionsv1.RepairPromp
 		}
 	}
 	return out, nil
+}
+
+// guided checks prompt for the guidance expected for the tools in the JSON tool list pin. It returns what is wrong with the prompt, empty
+// when nothing is missing, and false when the tool list is missing or unreadable, so the prompt cannot be checked.
+func guided(prompt, pin string, expected func(tools []string) []string) (string, bool) {
+	var tools []string
+	if pin == "" || json.Unmarshal([]byte(pin), &tools) != nil {
+		return "Saved tool list is missing or unreadable", false
+	}
+	var missing []string
+	for _, text := range expected(tools) {
+		if text = strings.TrimSpace(text); text != "" && !strings.Contains(prompt, text) {
+			missing = append(missing, strs.Line(text))
+		}
+	}
+	if len(missing) == 0 {
+		return "", true
+	}
+	return "Missing guidance for configured tools: " + strings.Join(missing, ", "), true
 }

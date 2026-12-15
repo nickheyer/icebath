@@ -109,7 +109,8 @@ func TestDeobfuscateIsRemembered(t *testing.T) {
 	}
 }
 
-// Verify Run distinguishes ErrSpent from ErrDeep, handles nested Run calls, and re-panics unrelated panics.
+// Verify Run distinguishes ErrSpent from ErrDeep, handles nested Run calls, turns any other panic into an incomplete scan, and lets a zero
+// Lexer, which has no scan to mark, pass the panic on.
 func TestRunTellsTheBoundsApart(t *testing.T) {
 	l := New("")
 	if err := l.Run(func() {
@@ -153,13 +154,17 @@ func TestRunTellsTheBoundsApart(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("zero Lexer nested Run returned %v", err)
 	}
+	l = New("")
+	if err := l.Run(func() { panic("boom") }); !errors.Is(err, ErrSpent) || l.Incomplete() == "" {
+		t.Errorf("a fault of the reader returned %v with the scan marked %q, want ErrSpent and an incomplete scan", err, l.Incomplete())
+	}
 	func() {
 		defer func() {
 			if r := recover(); r != "boom" {
-				t.Errorf("Run propagated panic %v, want \"boom\"", r)
+				t.Errorf("a zero Lexer's Run propagated panic %v, want \"boom\"", r)
 			}
 		}()
-		_ = New("").Run(func() { panic("boom") })
+		_ = zero.Run(func() { panic("boom") })
 	}()
 }
 

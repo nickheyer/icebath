@@ -32,11 +32,6 @@ import (
 // Picker implements the full-screen interactive session picker for `icebath sessions browse`.
 type Picker struct{}
 
-// Pick launches the full-screen session picker on attended terminals with measurable dimensions, returning false otherwise.
-func (Picker) Pick(console *cli.Console, sessions []*sessionsv1.Session, remove func(session *sessionsv1.Session) error) (string, bool) {
-	return (Picker{}).PickSession(console.Context(), console.Attended(), sessions, remove)
-}
-
 // PickSession launches the full-screen session picker on attended terminals with measurable dimensions, returning false otherwise.
 func (Picker) PickSession(ctx context.Context, attended bool, sessions []*sessionsv1.Session, remove func(session *sessionsv1.Session) error) (string, bool) {
 	if !attended {
@@ -48,6 +43,7 @@ func (Picker) PickSession(ctx context.Context, attended bool, sessions []*sessio
 	}
 	list := &picker{all: sessions, rows: sessions, width: width, height: height, reveal: true, remove: remove, language: lang.Of(ctx),
 		theme: theme.Blackwall()}
+	list.sync()
 	result, err := tea.NewProgram(list, tea.WithContext(ctx)).Run()
 	switch {
 	case ctx.Err() != nil:
@@ -89,7 +85,28 @@ func (p *picker) railed() bool {
 
 func (p *picker) rail() render.Scrollbar {
 	vis := p.visible()
-	return p.grip.On(render.Scrollbar{Height: vis, Total: len(p.rows), Offset: p.top, Visible: vis})
+	return p.grip.On(render.Scrollbar{Height: vis, Total: len(p.rows), Offset: p.scrollTop(), Visible: vis})
+}
+
+func (p *picker) scrollTop() int {
+	vis := p.visible()
+	top := p.top
+	if p.reveal {
+		if p.cursor < top {
+			top = p.cursor
+		}
+		if p.cursor >= top+vis {
+			top = p.cursor - vis + 1
+		}
+	}
+	return min(max(top, 0), max(len(p.rows)-vis, 0))
+}
+
+func (p *picker) sync() {
+	p.top = p.scrollTop()
+	if !p.railed() {
+		p.grip.Drop()
+	}
 }
 
 func (p *picker) scrollTo(top int) {
@@ -269,6 +286,7 @@ func (p *picker) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		}
 	}
+	p.sync()
 	return p, nil
 }
 
@@ -285,8 +303,6 @@ func (p *picker) View() tea.View {
 	contentW := p.width
 	if railed {
 		contentW = p.width - space.Rail
-	} else {
-		p.grip.Drop()
 	}
 	var lines []string
 	if p.filtering {
@@ -297,21 +313,13 @@ func (p *picker) View() tea.View {
 	name := max(20, contentW-66)
 	lines = append(lines, cli.Painted("   "+cli.Pad("Title", name)+"  "+cli.Pad("Status", 7)+"  "+padLeft("Messages", 8)+"  "+cli.Pad("Last used", 14)+"  "+
 		cli.Pad("Source", 6)+" ID", cli.Dim), "")
-	if p.reveal {
-		if p.cursor < p.top {
-			p.top = p.cursor
-		}
-		if p.cursor >= p.top+visible {
-			p.top = p.cursor - visible + 1
-		}
-	}
-	p.top = min(max(p.top, 0), max(len(p.rows)-visible, 0))
+	top := p.scrollTop()
 	var body []string
 	if len(p.rows) == 0 {
 		body = append(body, "  No sessions match \""+p.filter+"\". Press Esc to clear search.")
 	}
 	colors := map[string]string{"complete": cli.Green, "interrupted": cli.Yellow, "error": cli.Red, "empty": cli.Gray}
-	for i := p.top; i < min(len(p.rows), p.top+visible); i++ {
+	for i := top; i < min(len(p.rows), top+visible); i++ {
 		s := p.rows[i]
 		tag := sessionscli.Status(s)
 		cells := cli.Pad(strs.Clip(sessionscli.Label(s), max(name-3, 1)), name) + "  "
@@ -349,8 +357,6 @@ func (p *picker) View() tea.View {
 	if p.confirming != "" {
 		if at := slices.IndexFunc(p.all, func(s *sessionsv1.Session) bool { return s.GetId() == p.confirming }); at >= 0 {
 			target = p.all[at]
-		} else {
-			p.confirming = ""
 		}
 	}
 	switch {

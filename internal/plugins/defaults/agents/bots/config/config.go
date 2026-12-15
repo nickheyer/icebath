@@ -21,6 +21,8 @@ const (
 	LoopReplies = Key + ".loop_replies"
 	// Delivers failed job reports into the profile's Bot Session.
 	Failures = Key + ".failures"
+	// Extra slash commands (besides skill commands) that other local bots, peer icebath bots, or room hosts can run in this profile.
+	Commands = Key + ".commands"
 	// Session-scoped override marking a session as a Bot Session.
 	Chat = Key + ".chat"
 )

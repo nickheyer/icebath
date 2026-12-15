@@ -151,26 +151,29 @@ let
         default = _: [ ];
         defaultText = literalExpression "ps: [ ]";
         description = ''
-          Python packages, as a function of the Python package set, added to the Python environment of the icebath package.
-          A Nix install never builds Python environments itself: each Python feature runs when this environment meets its
-          requirements, and is refused by name otherwise. With no packages, Python features build their environments as on
-          any other install.
+          Python packages (as a function of the Python package set) added to the icebath package's Python environment.
+          When configured, Python features use this environment instead of creating per-feature virtualenvs, and
+          features with missing dependencies are rejected. When empty, Python features build their own environments
+          as usual.
         '';
         example = literalExpression "ps: [ ps.numpy ps.pillow ]";
       };
 
       restart = mkOption {
         type = types.str;
-        default = "always";
+        # Matches the systemd unit installed by icebath itself (internal/install/unit_linux.go).
+        default = "on-failure";
         description = ''
-          Restart policy matching systemd Restart= values; on launchd, "always" enables KeepAlive.
+          systemd Restart= policy. Two exit codes apply under every policy: exit 69 (another server already owns the
+          settings folder) never restarts, and exit 75 (stalled start or /restart) always restarts. On macOS, launchd
+          maps "no" to KeepAlive = false and any other value to restarting after crashes or non-zero exits.
         '';
       };
 
       restartSec = mkOption {
         type = types.int;
         default = 5;
-        description = "Restart delay in seconds.";
+        description = "Restart delay in seconds. On macOS, launchd enforces a minimum throttle interval of 30 seconds.";
       };
     };
 
@@ -196,10 +199,18 @@ let
 
   portOf = address: builtins.fromJSON (lib.last (lib.splitString ":" address));
 
-  # Whether cfg.package is built from package.nix with callPackage, so extraPythonPackages can be added to it.
+  # ExecStopPost command that kills any orphan processes left in the unit cgroup after the server exits.
+  # Built from internal/install/cgroup-reaper.sh (shared with install.cgroupReaper) with escaped "$" for systemd
+  # and a leading "-" so cleanup errors do not fail unit stop.
+  cgroupReaper =
+    "-/bin/sh -c '"
+    + lib.replaceStrings [ "$" ] [ "$$" ] (lib.removeSuffix "\n" (builtins.readFile ../internal/install/cgroup-reaper.sh))
+    + "'";
+
+  # Check whether cfg.package supports overriding extraPythonPackages (from package.nix via callPackage).
   takesPython = cfg: cfg.package ? override && lib.functionArgs cfg.package.override ? extraPythonPackages;
 
-  # The package the modules run: cfg.package with the module's extraPythonPackages added to the Python packages it already carries.
+  # Package used by the service, merging the module's extraPythonPackages onto any already on cfg.package.
   effectivePackage =
     cfg:
     if takesPython cfg then
@@ -209,14 +220,14 @@ let
     else
       cfg.package;
 
-  # Assertion that a package which cannot carry extraPythonPackages is not given any.
+  # Ensure extraPythonPackages is only set when cfg.package supports overriding it.
   pythonAssertion =
     { cfg, pkgs }:
     {
       assertion = cfg.extraPythonPackages (cfg.package.passthru.python or pkgs.python3).pkgs == [ ] || takesPython cfg;
       message = ''
-        services.icebath.extraPythonPackages needs services.icebath.package to be icebath's package.nix built with callPackage,
-        so the Python packages can be added to its Python environment.
+        services.icebath.extraPythonPackages requires services.icebath.package to be built from package.nix via callPackage
+        so Python packages can be added to its Python environment.
       '';
     };
 
@@ -376,6 +387,7 @@ let
 in
 {
   inherit
+    cgroupReaper
     deepConfigType
     declaredSettings
     effectivePackage

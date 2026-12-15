@@ -32,26 +32,36 @@ var (
 	resourceExhausted = []string{"resource exhausted", "resource_exhausted", "resource-exhausted", "resourceexhausted"}
 	wall403404        = slices.Concat(accountWall, resourceExhausted)
 	billingCodes      = strs.Set("insufficient_quota", "billing_not_active", "payment_required", "insufficient_credits", "balance_depleted")
-	rateLimit         = slices.Concat([]string{
+	// Wording that states a rate limit: what was refused, not how to come back.
+	rateLimitStated = slices.Concat([]string{
 		"rate limit", "rate_limit", "too many requests", "throttled", "requests per minute",
-		"tokens per minute", "requests per day", "try again in", "please retry after",
+		"tokens per minute", "requests per day",
 	}, resourceExhausted, []string{"rate increased too quickly", "too many concurrent requests", "throttling"})
+	// A rate limit is also read from a stated wait, which an overloaded or failing service words the same way ("try again in a
+	// moment"): enough to call a refusal a rate limit when nothing says otherwise, not enough to overrule what does.
+	rateLimit = slices.Concat(rateLimitStated, []string{"try again in", "please retry after"})
 	// Rate-limit codes that rotate credentials without falling back to another model.
 	rateLimitCodes = strs.Set("resource_exhausted", "throttled", "rate_limit_exceeded")
-	overloaded     = []string{
+	// Phrases explicitly indicating service overload rather than generic retry advice. Errors that also state
+	// a rate limit are classified as rateLimited so credentials rotate and reset timestamps are honored.
+	overloaded = []string{
 		"overloaded", "temporarily overloaded", "service is temporarily overloaded",
 		"service may be temporarily overloaded", "server is overloaded", "server overloaded",
 		"server overload", "server_overload",
 		"service overloaded", "service is overloaded", "upstream overloaded", "currently overloaded", "at capacity", "over capacity",
 		"model capacity", "no capacity", "insufficient capacity",
-		"is saturated", "model saturated", "server saturated", "saturated, retry", "retry shortly", "try again shortly",
+		"is saturated", "model saturated", "server saturated", "saturated, retry",
 		"request shed", "load shed", "timed out in queue", "queue timeout", "queue is full", "queue full",
-		"server busy", "service busy", "system is busy", "high demand", "traffic spike",
+		"server busy", "service busy", "system is busy",
 	}
+	// Generic retry or high-demand phrases shared by rate limits, quotas, and bad requests. These never override
+	// HTTP status codes or stronger signals: they only trigger overload as a last-resort message fallback (byMessage)
+	// and mark usage limits as transient.
+	overloadHints       = []string{"retry shortly", "try again shortly", "high demand", "traffic spike"}
 	usageLimit          = []string{"usage limit", "quota", "limit exceeded", "key limit exceeded"}
 	usageLimitTransient = []string{
 		"try again", "retry", "resets at", "reset in", "resets in", "reset after", "available in",
-		"wait", "requests remaining", "periodic", "window", "per minute", "per second",
+		"wait", "requests remaining", "periodic", "window", "per minute", "per second", "high demand", "traffic spike",
 	}
 	payloadTooLarge = []string{
 		"request entity too large", "payload too large", "error code: 413", "request_too_large",

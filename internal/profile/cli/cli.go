@@ -167,10 +167,9 @@ func (c *commandSet) status(cmd *cobra.Command, _ []string) error {
 			shown = append(shown, [2]string{"Model", m})
 		}
 		shown = append(shown, [2]string{"Skills", strs.Count(int(p.GetSkills()), "skill")})
-		if alias, _ := profile.AliasOf(p.GetName()); alias != "" && !p.GetDefault() {
-			if path, _ := profile.OurAlias(alias); path != "" {
-				shown = append(shown, [2]string{"Alias", alias + ", which runs icebath -p " + p.GetName()})
-			}
+		// The alias is the server's to name: the command is a file on its computer, in its data folder.
+		if alias := p.GetAlias(); alias != "" && !p.GetDefault() {
+			shown = append(shown, [2]string{"Alias", alias + ", which runs icebath -p " + p.GetName()})
 		}
 		say(out, "")
 		for _, line := range rows(shown) {
@@ -192,7 +191,6 @@ func (c *commandSet) list(cmd *cobra.Command, _ []string) error {
 		say(out, "No profiles yet.")
 		return nil
 	}
-	aliases, _ := profile.Aliases()
 	var table [][]string
 	for _, p := range listed.GetProfiles() {
 		marker := ""
@@ -200,7 +198,7 @@ func (c *commandSet) list(cmd *cobra.Command, _ []string) error {
 			marker = "●"
 		}
 		alias := ""
-		if name := aliases[p.GetName()]; name != "" && !p.GetDefault() {
+		if name := p.GetAlias(); name != "" && !p.GetDefault() {
 			alias = name
 		}
 		dist := ""
@@ -278,7 +276,7 @@ func (c *commandSet) create() *cobra.Command {
 				say(out, "%s", line)
 			}
 			canon := made.GetProfile().GetName()
-			aliased := !noAlias && aliasCreated(out, canon)
+			aliased := !noAlias && c.aliasCreated(cmd, canon)
 			if made.GetKeys() {
 				say(out, "Copied API keys from %s.", made.GetLaunch())
 			}
@@ -353,33 +351,24 @@ func report(out io.Writer, done, failed []string) {
 	}
 }
 
-// aliasCreated creates a shell alias for a new profile and reports whether it is immediately runnable on PATH.
-func aliasCreated(out io.Writer, name string) bool {
-	collision, err := profile.Collision(name)
+// aliasCreated has the server create the shell alias named after a new profile, where the profile is, and reports whether the alias
+// can be run at once, which it can when the server made it in a folder on PATH.
+func (c *commandSet) aliasCreated(cmd *cobra.Command, name string) bool {
+	out := cmd.OutOrStdout()
+	made, err := c.service.Alias(cmd.Context(), &profilev1.AliasRequest{Name: name})
 	if err != nil {
-		say(out, "⚠ Could not create alias: %s", strs.Sentence(err.Error()))
-		return false
-	}
-	if collision != "" {
-		say(out, "\n⚠ Could not create alias %s. %s", name, strs.Sentence(collision))
+		say(out, "\n⚠ Could not create alias %s. %s", name, strs.Sentence(rpcerr.Reason(cmd.Context(), err)))
 		say(out, "  To use a different name, run icebath profile alias %s --name NAME.", name)
 		say(out, "  Or open the profile with icebath -p %s.", name)
 		return false
 	}
-	path, err := profile.MakeAlias(name, "")
-	if err != nil {
-		say(out, "⚠ %s", strs.Sentence(err.Error()))
-		return false
+	say(out, "✓ Created alias %s to open this profile.", made.GetPath())
+	if made.GetOnPath() {
+		return true
 	}
-	say(out, "✓ Created alias %s to open this profile.", path)
-	onPath, err := profile.AliasesOnPath()
-	if err != nil || onPath {
-		return err == nil
-	}
-	dir, _ := profile.AliasDir()
-	say(out, "\n⚠ %s is not in your PATH, so the alias will not work yet.", dir)
+	say(out, "\n⚠ %s is not in your PATH, so the alias will not work yet.", made.GetFolder())
 	say(out, "  Add this line to your shell startup file (such as ~/.bashrc or ~/.zshrc):")
-	say(out, `    export PATH="$HOME/.local/bin:$PATH"`)
+	say(out, `    export PATH="%s:$PATH"`, made.GetFolder())
 	return false
 }
 
@@ -407,7 +396,15 @@ func (c *commandSet) delete() *cobra.Command {
 				return fail(cmd, err)
 			}
 			p := shown.GetProfile()
-			wrapper, _ := profile.OurAlias(p.GetName())
+			// Shell aliases opening this profile are removed alongside it. The server owns them since they live on the server host.
+			var wrappers []string
+			if listed, err := c.service.Aliases(cmd.Context(), &profilev1.AliasesRequest{}); err == nil {
+				for _, alias := range listed.GetAliases() {
+					if alias.GetProfile() == p.GetName() {
+						wrappers = append(wrappers, alias.GetPath())
+					}
+				}
+			}
 			facts := [][2]string{{"Profile", p.GetName()}, {"Folder", p.GetPath()}}
 			if m := model(p); m != "" {
 				facts = append(facts, [2]string{"Model", m})
@@ -427,8 +424,12 @@ func (c *commandSet) delete() *cobra.Command {
 			}
 			say(out, "\nDeleting the profile removes, for good:")
 			say(out, "  Its settings, API keys, memories, sessions, skills and scheduled jobs")
-			if wrapper != "" {
-				say(out, "  Its alias %s", wrapper)
+			switch len(wrappers) {
+			case 0:
+			case 1:
+				say(out, "  Its alias %s", wrappers[0])
+			default:
+				say(out, "  Its aliases %s", strs.And(wrappers))
 			}
 			if others := elsewhere(p.GetName(), p.GetWindows()); others != "" {
 				say(out, "\n%s They move to the default profile.", others)
@@ -493,9 +494,8 @@ func ShowLines(p *profilev1.Profile) []string {
 			facts = append(facts, [2]string{"Installed from", p.GetDistributionSource()})
 		}
 	}
-	if alias, _ := profile.AliasOf(p.GetName()); alias != "" {
-		path, _ := profile.AliasPath(alias)
-		facts = append(facts, [2]string{"Alias", alias + ", which runs icebath -p " + p.GetName() + ", in " + path})
+	if alias := p.GetAlias(); alias != "" {
+		facts = append(facts, [2]string{"Alias", alias + ", which runs icebath -p " + p.GetName() + ", in " + p.GetAliasPath()})
 	}
 	lines := append([]string{""}, rows(facts)...)
 	if p.GetDistribution() != "" {
@@ -515,65 +515,25 @@ func (c *commandSet) alias() *cobra.Command {
 		Example: "  icebath profile alias work\n  icebath profile alias work --remove",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			// The server makes and removes the command: it is a file on the server's computer that opens a profile in the server's
+			// data folder, and the server is what knows whether the profile exists, the name is taken, or a command is left over
+			// from a deleted profile. Its refusal says which.
 			out := cmd.OutOrStdout()
 			name := args[0]
-			alias := aliasName
-			if alias == "" {
-				alias = name
-			}
-			if err := profile.ValidAlias(alias); err != nil {
-				return fail(cmd, err)
-			}
-			_, err := c.service.Show(cmd.Context(), &profilev1.ShowRequest{Name: name})
-			// Abort on errors other than missing or invalid profile names.
-			if code := connect.CodeOf(err); err != nil && code != connect.CodeNotFound && code != connect.CodeInvalidArgument {
-				return fail(cmd, err)
-			}
-			present := err == nil
-			if remove {
-				if aliasName != "" && !present {
-					say(out, "✗ Profile %s does not exist. Run icebath profile list to see your profiles.", name)
-					return cli.Exit(1)
-				}
-				removed, err := profile.RemoveAlias(alias)
-				switch {
-				case err != nil:
-					return fail(cmd, err)
-				case removed:
-					say(out, "✓ Removed alias %s.", alias)
-				case !present:
-					say(out, "✗ Neither alias %s nor profile %s exists.", alias, name)
-					return cli.Exit(1)
-				default:
-					say(out, "Alias %s does not exist.", alias)
-				}
-				return nil
-			}
-			if !present {
-				say(out, "✗ Profile %s does not exist. Run icebath profile list to see your profiles.", name)
-				return cli.Exit(1)
-			}
-			collision, err := profile.Collision(alias)
+			done, err := c.service.Alias(cmd.Context(), &profilev1.AliasRequest{Name: name, Alias: aliasName, Remove: remove})
 			if err != nil {
 				return fail(cmd, err)
 			}
-			if collision != "" {
-				say(out, "✗ Could not create alias %s. %s", alias, strs.Sentence(collision))
-				return cli.Exit(1)
-			}
-			target := ""
-			if aliasName != "" {
-				target = name
-			}
-			path, err := profile.MakeAlias(alias, target)
-			if err != nil {
-				say(out, "⚠ %s", strs.Sentence(err.Error()))
-				return nil
-			}
-			say(out, "✓ Created alias %s to open icebath on %s.", path, name)
-			if onPath, err := profile.AliasesOnPath(); err == nil && !onPath {
-				dir, _ := profile.AliasDir()
-				say(out, "⚠ %s is not in your PATH, so the alias will not work yet.", dir)
+			switch {
+			case remove && done.GetRemoved():
+				say(out, "✓ Removed alias %s.", done.GetAlias())
+			case remove:
+				say(out, "Alias %s does not exist.", done.GetAlias())
+			default:
+				say(out, "✓ Created alias %s to open icebath on %s.", done.GetPath(), name)
+				if !done.GetOnPath() {
+					say(out, "⚠ %s is not in your PATH, so the alias will not work yet.", done.GetFolder())
+				}
 			}
 			return nil
 		},
@@ -670,12 +630,10 @@ func (c *commandSet) importArchive() *cobra.Command {
 				return fail(cmd, err)
 			}
 			say(out, "✓ Imported profile %s into %s.", imported.GetName(), imported.GetPath())
-			if collision, err := profile.Collision(imported.GetName()); err == nil && collision == "" {
-				if path, err := profile.MakeAlias(imported.GetName(), ""); err == nil {
-					say(out, "  Created alias %s to open this profile.", path)
-				} else {
-					say(out, "⚠ %s", strs.Sentence(err.Error()))
-				}
+			if made, err := c.service.Alias(cmd.Context(), &profilev1.AliasRequest{Name: imported.GetName()}); err == nil {
+				say(out, "  Created alias %s to open this profile.", made.GetPath())
+			} else {
+				say(out, "⚠ No alias was created. %s", strs.Sentence(rpcerr.Reason(cmd.Context(), err)))
 			}
 			say(out, "")
 			return nil
@@ -786,10 +744,9 @@ func (c *commandSet) install() *cobra.Command {
 			plan := installed.GetPlan()
 			m := plan.GetManifest()
 			if alias {
-				if collision, err := profile.Collision(m.GetName()); err == nil && collision == "" {
-					if _, err := profile.MakeAlias(m.GetName(), ""); err != nil {
-						say(out, "⚠ %s", strs.Sentence(err.Error()))
-					}
+				// Creating the alias under the installed profile name honors --name overrides from the distribution name.
+				if _, err := c.service.Alias(cmd.Context(), &profilev1.AliasRequest{Name: filepath.Base(plan.GetTarget())}); err != nil {
+					say(out, "⚠ No alias was created. %s", strs.Sentence(rpcerr.Reason(cmd.Context(), err)))
 				}
 			}
 			say(out, "\n✓ Installed profile %s (version %s).", m.GetName(), m.GetVersion())

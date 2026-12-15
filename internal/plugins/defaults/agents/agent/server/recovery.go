@@ -32,6 +32,9 @@ const (
 		"the same tool call with the same large content. Instead, break the content into multiple smaller tool calls (e.g. use multiple patch " +
 		"calls or write smaller files). Each tool call's arguments must be under ~8K tokens to avoid stream timeouts. The cut was a transport " +
 		"interruption, not a capability change. Your tools remain fully available.]"
+	continueOversized = "[System: Your previous tool call (%s) was cut off by the output length limit before its arguments were complete, " +
+		"so it did not run. Do NOT send the same tool call with the same large content again. Instead, break the content into multiple " +
+		"smaller tool calls (e.g. use multiple patch calls or write smaller files).%s Your tools remain fully available.]"
 )
 
 // Terminal user-facing replies when a truncated response cannot be continued.
@@ -211,11 +214,13 @@ func (a *Agent) truncated(ctx context.Context, store sessions.Store, r *run, set
 		prompt, output = int(response.Usage.Prompt()), int(response.Usage.Output)
 	}
 	filled := window > 0 && prompt > 0 && window-prompt < continueHeadroom
+	// Non-stream truncations only report tool calls left incomplete by the output limit.
+	stream := cut != nil && cut.Stream
 	switch {
-	case cut != nil && cut.CleanEOF:
+	case stream && cut.CleanEOF:
 		log.Warn().Msg("Response truncated: server ended the stream without ever sending finish_reason (no transport error, the server " +
 			"or a proxy closed the stream cleanly)")
-	case cut != nil:
+	case stream:
 		log.Warn().Msg("Response truncated: stream ended before completion")
 	case filled:
 		log.Warn().Msgf("Response truncated (finish_reason='length'): the prompt filled the context window (%d/%d tokens)", prompt, window)
@@ -246,9 +251,10 @@ func (a *Agent) truncated(ctx context.Context, store sessions.Store, r *run, set
 			return end(loopDropped, agentfailure.ExitTruncated)
 		}
 	}
-	stream := cut != nil && cut.Stream
-	if len(reply.GetToolCalls()) > 0 {
-		if c.calls < continueTries {
+	if written := reply.GetToolCalls(); len(written) > 0 {
+		grown := boosted(asked, a.ownCap(r, route), a.facts(ctx, settings, route).MaxOutput, c.calls+1)
+		// Retry broken streams unchanged. Retry output-limited tool calls only when the output cap can increase and context headroom remains.
+		if c.calls < continueTries && (stream || grown > asked && !filled) {
 			c.calls++
 			if stream {
 				a.tell(r, fmt.Sprintf("The stream broke off while the model wrote a tool call. Asking again, try %d of %d.", c.calls, continueTries))
@@ -256,20 +262,56 @@ func (a *Agent) truncated(ctx context.Context, store sessions.Store, r *run, set
 				a.tell(r, fmt.Sprintf("The model's tool call was cut off at its output limit. Asking again with more room, try %d of %d.", c.calls,
 					continueTries))
 			}
-			c.boost = boosted(asked, a.ownCap(r, route), a.facts(ctx, settings, route).MaxOutput, c.calls)
+			c.boost = grown
 			r.restart()
 			return true, nil
 		}
+		// Finish with the text written before the cut call ahead of the notice, so no part of the reply is lost.
+		ended := func(notice, exit string) (bool, error) {
+			return end(strings.TrimSpace(strings.TrimSpace(transport.StripReasoning(c.absorb(text)))+"\n\n"+notice), exit)
+		}
 		switch {
 		case stream && cut.CleanEOF:
-			log.Warn().Msg("Server kept closing the stream mid tool-call after 4 retries, the action was not executed.")
-			return end(agentfailure.Site(agentfailure.ClosedCall, agentfailure.Fields{Label: label}), agentfailure.ExitTruncated)
+			log.Warn().Msgf("Server kept closing the stream mid tool-call after %d retries, the action was not executed.", c.calls)
+			return ended(agentfailure.Site(agentfailure.ClosedCall, agentfailure.Fields{Label: label}), agentfailure.ExitTruncated)
 		case stream:
-			log.Warn().Msg("Stream kept dropping mid tool-call after 4 retries, the action was not executed.")
-			return end(agentfailure.Site(agentfailure.DroppedCall, agentfailure.Fields{Label: label}), agentfailure.ExitCallDropped)
+			log.Warn().Msgf("Stream kept dropping mid tool-call after %d retries, the action was not executed.", c.calls)
+			return ended(agentfailure.Site(agentfailure.DroppedCall, agentfailure.Fields{Label: label}), agentfailure.ExitCallDropped)
+		}
+		c.nudges++
+		if c.nudges < continueTries && !filled {
+			// The limit cannot be raised any further, so the model is asked to send the same work as several smaller calls.
+			names := cutCalls(written, cut)
+			if text != "" {
+				// The cut calls leave the kept reply and its carriers: a call without a result cannot be sent back to the provider.
+				gone := make(map[string]bool, len(written))
+				for _, call := range written {
+					gone[call.GetId()] = true
+				}
+				said := &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: terminal.RedactReply(settings, text),
+					Reasoning: terminal.RedactReply(settings, reply.GetReasoning()), Carriers: reply.GetCarriers()}
+				a.transports.Rewrite(said, gone, nil)
+				c.parts = append(c.parts, fragment{text: text})
+				c.tail = append(c.tail, said)
+			}
+			room := ""
+			if grown > 0 {
+				room = " Everything you write in one reply, reasoning included, has to fit in about " + strs.Thousands(grown) + " tokens."
+			}
+			c.boost = grown
+			c.tail = append(c.tail, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER,
+				Text: fmt.Sprintf(continueOversized, strings.Join(names, ", "), room)})
+			a.tell(r, fmt.Sprintf("The model's call to %s was cut off at its output limit. It is asked to send it in smaller parts, try %d of %d.",
+				strs.And(names), c.nudges, continueTries-1))
+			return true, nil
+		}
+		if filled {
+			log.Warn().Msg("Tool call cut off with the context window full, refusing to execute incomplete tool arguments.")
+			a.tell(r, "The tool call is not asked for again, since the request fills the model's context window.")
+			return ended(windowFull(prompt, window), agentfailure.ExitTruncated)
 		}
 		log.Warn().Msg("Truncated tool call response detected again, refusing to execute incomplete tool arguments.")
-		return end(agentfailure.Site(agentfailure.Truncated, agentfailure.Fields{}), agentfailure.ExitTruncated)
+		return ended(agentfailure.Site(agentfailure.Truncated, agentfailure.Fields{}), agentfailure.ExitTruncated)
 	}
 	c.nudges++
 	if text == "" && !stream {
@@ -306,15 +348,27 @@ func (a *Agent) truncated(ctx context.Context, store sessions.Store, r *run, set
 	switch {
 	case filled:
 		a.tell(r, "The reply is not continued, since each try would only make the request larger.")
-		notice := fmt.Sprintf("The context window is full. The request used %s out of the model's %s tokens, with no room for an answer. Run "+
-			"/compress, or start a new session with /new.", strs.Thousands(prompt), strs.Thousands(window))
-		return end(strings.TrimSpace(partial+"\n\n"+notice), agentfailure.ExitTruncated)
+		return end(strings.TrimSpace(partial+"\n\n"+windowFull(prompt, window)), agentfailure.ExitTruncated)
 	case partial != "":
 		a.tell(r, fmt.Sprintf("The reply was still cut off after %s to continue, so the partial reply is kept.", strs.Count(tries, "try")))
 		return end(partial, agentfailure.ExitTruncated)
 	}
 	a.tell(r, fmt.Sprintf("The reply was still cut off after %s to continue, and it has no text.", strs.Count(tries, "try")))
 	return end(ceilingNoText, agentfailure.ExitTruncated)
+}
+
+// windowFull formats the closing notice when a reply is cut off because the prompt fills the context window.
+func windowFull(prompt, window int) string {
+	return fmt.Sprintf("The context window is full. The request used %s out of the model's %s tokens, with no room for an answer. Run "+
+		"/compress, or start a new session with /new.", strs.Thousands(prompt), strs.Thousands(window))
+}
+
+// cutCalls lists the tool calls truncated at the output limit: either those reported by the transport, or the final tool call.
+func cutCalls(calls []*sessionsv1.ToolCall, cut *provider.Cut) []string {
+	if cut != nil && len(cut.Dropped) > 0 {
+		return cut.Dropped[:min(droppedNames, len(cut.Dropped))]
+	}
+	return []string{cmp.Or(calls[len(calls)-1].GetName(), "?")}
 }
 
 // overflowEnd closes any trailing tool results on a broken-stream context overflow and returns exhaustedWindow.

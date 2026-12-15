@@ -2,15 +2,12 @@
 package brand
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"image"
 	"image/color"
 	"image/draw"
-	_ "image/gif"
-	_ "image/jpeg"
-	_ "image/png"
+	"io"
 	"io/fs"
 	"math"
 	"os"
@@ -19,10 +16,9 @@ import (
 	"sync"
 	"time"
 
-	_ "golang.org/x/image/webp"
-
 	"github.com/nickheyer/icebath/v2/assets"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/pictures"
 	"github.com/nickheyer/icebath/v2/pkg/pictures/mosaic"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
@@ -62,6 +58,10 @@ const (
 	leastAcross, leastDown = 8, 2
 	// mostPixels caps user-configured image size in pixels.
 	mostPixels = 64 << 20
+	// mostBytes caps the size of a user-configured image file, four bytes for each pixel mostPixels allows.
+	mostBytes = mostPixels * 4
+	// headBytes is how much of an image file Probe reads for its header first.
+	headBytes = 1 << 20
 	// keep and keptDrawn control pixel cache TTL and drawn backdrop cache size.
 	keep      = 20 * time.Second
 	keptDrawn = 4
@@ -270,8 +270,8 @@ func linger() {
 	})
 }
 
-// pictures returns the built-in art and optional surface-matched wordmark.
-func pictures(surface color.Color, marked bool) (art, mark *image.NRGBA, err error) {
+// artwork returns the built-in art and optional surface-matched wordmark.
+func artwork(surface color.Color, marked bool) (art, mark *image.NRGBA, err error) {
 	held.mu.Lock()
 	defer held.mu.Unlock()
 	linger()
@@ -335,59 +335,94 @@ func custom(of pictureOf) (*image.NRGBA, error) {
 	return img, err
 }
 
-// Probe checks image file headers and pixel limits without decoding full pixels.
+// Probe validates image headers and pixel limits without decoding full pixel data. It reads only headBytes initially (expanding if
+// the header requires more) so UI settings checks do not load entire large files.
 func Probe(path string) error {
-	file, err := opened(path)
-	if err == nil {
-		file.Close()
-	}
+	_, err := checked(path, false)
 	return err
 }
 
-// opened opens path and validates its image header and pixel count.
-func opened(path string) (*os.File, error) {
-	file, err := os.Open(fsx.ExpandHome(path))
-	if err != nil {
+// checked opens path, validates its image header and pixel limits through the guarded reader, and returns the bytes read (the full
+// file when whole is true, or just enough bytes for the header). Non-regular files and files larger than mostBytes are rejected.
+func checked(path string, whole bool) ([]byte, error) {
+	expanded := fsx.ExpandHome(path)
+	failed := func(err error) error {
 		if errors.Is(err, fs.ErrNotExist) {
-			return nil, fmt.Errorf("file not found: %s", path)
+			return fmt.Errorf("file not found: %s", path)
 		}
-		return nil, fmt.Errorf("failed to read %s: %w", path, err)
+		return fmt.Errorf("failed to read %s: %w", path, err)
 	}
-	about, _, err := image.DecodeConfig(file)
-	switch {
-	case err != nil:
-		err = fmt.Errorf("%s is not a PNG, JPEG, GIF, or WebP image", path)
-	case about.Width < 1 || about.Height < 1 || about.Width*about.Height > mostPixels:
-		err = fmt.Errorf("%s is too large (%dx%d pixels)", path, about.Width, about.Height)
-	default:
-		if _, err = file.Seek(0, 0); err != nil {
-			err = fmt.Errorf("failed to read %s: %w", path, err)
-		}
-	}
+	// Stat before opening so a named pipe cannot block waiting for a writer, then verify the opened descriptor matches.
+	info, err := os.Stat(expanded)
 	if err != nil {
-		file.Close()
-		return nil, err
+		return nil, failed(err)
 	}
-	return file, nil
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not an image file", path)
+	}
+	file, err := os.Open(expanded)
+	if err != nil {
+		return nil, failed(err)
+	}
+	defer file.Close()
+	opened, err := file.Stat()
+	if err != nil {
+		return nil, failed(err)
+	}
+	if !opened.Mode().IsRegular() || !os.SameFile(info, opened) {
+		return nil, fmt.Errorf("%s is not an image file", path)
+	}
+	if opened.Size() > mostBytes {
+		return nil, fmt.Errorf("%s is too large (%d MB)", path, (opened.Size()+1<<20-1)>>20)
+	}
+	limit := int64(headBytes)
+	if whole {
+		limit = mostBytes
+	}
+	data := make([]byte, min(opened.Size(), limit))
+	n, err := io.ReadFull(file, data)
+	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
+		return nil, failed(err)
+	}
+	data = data[:n]
+	_, width, height, err := pictures.Probe(data)
+	if err != nil && !errors.Is(err, pictures.ErrFormat) && int64(len(data)) == limit && limit < mostBytes {
+		// The header runs past the first headBytes: a TIFF directory, an icon payload, or a JPEG frame after large metadata.
+		// A file with no recognized image header stays invalid no matter how much more is read.
+		rest, readErr := io.ReadAll(io.LimitReader(file, mostBytes-limit))
+		if readErr != nil {
+			return nil, failed(readErr)
+		}
+		data = append(data, rest...)
+		_, width, height, err = pictures.Probe(data)
+	}
+	switch {
+	case errors.Is(err, pictures.ErrFormat):
+		return nil, fmt.Errorf("%s is not a PNG, JPEG, GIF, WebP, BMP, TIFF, ICO, AVIF or HEIC image", path)
+	case err != nil:
+		return nil, fmt.Errorf("%s could not be read: %w", path, err)
+	case width < 1 || height < 1 || int64(width)*int64(height) > mostPixels:
+		return nil, fmt.Errorf("%s is too large (%dx%d pixels)", path, width, height)
+	}
+	return data, nil
 }
 
 // load decodes an image file as non-premultiplied NRGBA.
 func load(path string) (*image.NRGBA, error) {
-	file, err := opened(path)
+	data, err := checked(path, true)
 	if err != nil {
 		return nil, err
 	}
-	defer file.Close()
-	img, _, err := image.Decode(file)
+	img, _, err := pictures.Read(data, mostPixels)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read %s: %w", path, err)
 	}
 	return plain(img), nil
 }
 
-// decode decodes embedded PNG bytes as non-premultiplied NRGBA.
+// decode decodes embedded image bytes as non-premultiplied NRGBA through the guarded pictures reader.
 func decode(data []byte) (*image.NRGBA, error) {
-	img, _, err := image.Decode(bytes.NewReader(data))
+	img, _, err := pictures.Read(data, mostPixels)
 	if err != nil {
 		return nil, err
 	}
@@ -655,7 +690,7 @@ func Draw(w, room int, surface color.Color) (Backdrop, error) {
 func compose(p plan, surface color.RGBA) (cells [][]mosaic.Cell, again bool, err error) {
 	var art, mark *image.NRGBA
 	if p.ownArt || p.ownMark {
-		own, wordmark, err := pictures(surface, p.ownMark)
+		own, wordmark, err := artwork(surface, p.ownMark)
 		if err != nil {
 			return nil, false, err
 		}

@@ -29,12 +29,12 @@ func (a *Agent) Answers() Answers {
 func (Answers) Routes() []api.Route { return nil }
 
 // Approve resolves an approval prompt by ID.
-func (n Answers) Approve(_ context.Context, session, id, choice string) error {
+func (n Answers) Approve(ctx context.Context, session, id, choice string) error {
 	var err error
 	if approvals.Canonical(choice) == approvals.Deny {
 		_, err = n.Agent.Deny(session, approvals.Answer{ID: id})
 	} else {
-		_, err = n.Agent.Approve(session, approvals.Answer{ID: id, Choice: choice})
+		_, err = n.Agent.Approve(ctx, session, approvals.Answer{ID: id, Choice: choice})
 	}
 	return err
 }

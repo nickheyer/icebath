@@ -85,6 +85,8 @@ type archiving struct {
 	sessions.Store
 	rows     map[string]*sessionsv1.Session
 	receipts map[string]authority.Mutated
+	// The digest each receipt was stored under, compared on a retry as the SQLite store compares it.
+	digests map[string]string
 }
 
 func (a *archiving) Stores() map[string]sessions.Store { return map[string]sessions.Store{"sqlite": a} }
@@ -92,7 +94,13 @@ func (a *archiving) Stores() map[string]sessions.Store { return map[string]sessi
 // Archive selects unarchived sessions matching filter IDs in the target profile and marks them archived unless dryRun is true.
 func (a *archiving) Archive(_ context.Context, filter *sessionsv1.Filter, dryRun bool) (*sessionsv1.ArchiveResponse, error) {
 	out := &sessionsv1.ArchiveResponse{}
-	for _, id := range filter.GetIds() {
+	ids := filter.GetIds()
+	if len(ids) == 0 {
+		for id := range a.rows {
+			ids = append(ids, id)
+		}
+	}
+	for _, id := range ids {
 		if row := a.rows[id]; row != nil && !row.GetArchived() && row.GetProfile() == filter.GetProfile() {
 			out.Sessions = append(out.Sessions, proto.CloneOf(row))
 		}
@@ -104,6 +112,25 @@ func (a *archiving) Archive(_ context.Context, filter *sessionsv1.Filter, dryRun
 		out.Archived = int32(len(out.GetSessions()))
 	}
 	return out, nil
+}
+
+func TestBlockedArchiveReplayStaysWithinNamedIDs(t *testing.T) {
+	store := &archiving{rows: map[string]*sessionsv1.Session{
+		"held":  {Id: "held", Profile: "default"},
+		"other": {Id: "other", Profile: "default"},
+	}, receipts: map[string]authority.Mutated{}}
+	srv := archiveService(t, store)
+	srv.sessions.Guarding(func(_ context.Context, id string) error {
+		if id != "held" {
+			t.Fatalf("checked unrelated session %q", id)
+		}
+		return sessions.ErrNotFound
+	})
+	got, err := srv.Archive(t.Context(), &sessionsv1.ArchiveRequest{RequestId: "retry",
+		Filter: &sessionsv1.Filter{Ids: []string{"held"}, IncludeArchived: true}})
+	if err != nil || got.GetOwned() != 1 || got.GetArchived() != 0 || len(store.receipts) != 0 {
+		t.Fatalf("blocked replay returned %v, %v with receipts %v", got, err, store.receipts)
+	}
 }
 
 func (a *archiving) Sessions(_ context.Context, ids []string) ([]*sessionsv1.Session, error) {
@@ -130,9 +157,19 @@ type archivingRuntime struct {
 	a *archiving
 }
 
+// Mutate replays a stored receipt only for the same mutation, told by the digest of its operation, payload and fence
+// (authority.MutationKey), and refuses a used request ID for any other, as the SQLite store does.
 func (r archivingRuntime) Mutate(_ context.Context, _ authority.Epoch, m authority.Mutation) (authority.Mutated, error) {
 	key := m.Session + "\x00" + m.Request
+	_, digest, err := authority.MutationKey(m.Principal, m.Session, m.Request, m.Command.Operation(), m.Command.Payload(), m.Revision,
+		m.Generation)
+	if err != nil {
+		return authority.Mutated{}, err
+	}
 	if stored, ok := r.a.receipts[key]; ok {
+		if r.a.digests[key] != digest {
+			return authority.Mutated{}, fault.Refuse(fault.ReasonAdmissionConflict, "receipt", "request ID was already used for a different mutation")
+		}
 		stored.Replayed = true
 		return stored, nil
 	}
@@ -147,9 +184,20 @@ func (r archivingRuntime) Mutate(_ context.Context, _ authority.Epoch, m authori
 		row.Archived = archive.Archived
 	}
 	row.RuntimeRevision++
-	out := authority.Mutated{Result: map[string]any{"session_id": m.Session, "revision": row.GetRuntimeRevision()}}
+	out := authority.Mutated{Result: map[string]any{"session_id": m.Session, "revision": row.GetRuntimeRevision(),
+		"operation": m.Command.Operation(), "expected_revision": int64(m.Revision)}}
 	r.a.receipts[key] = out
+	if r.a.digests == nil {
+		r.a.digests = map[string]string{}
+	}
+	r.a.digests[key] = digest
 	return out, nil
+}
+
+// MutationReceipt returns the result stored for a request, which carries the fence its first attempt was checked against.
+func (r archivingRuntime) MutationReceipt(_ context.Context, _ authority.Principal, session, request string) (map[string]any, bool, error) {
+	stored, ok := r.a.receipts[session+"\x00"+request]
+	return stored.Result, ok, nil
 }
 
 // archiveService creates a sessions service backed by store in the default profile.
@@ -223,6 +271,43 @@ func TestArchiveWithARequestIDCommitsEachSessionAsAReceiptedChange(t *testing.T)
 	}
 	if store.rows["four"].GetArchived() || revision("four") != 9 {
 		t.Fatal("stale Archive(four) modified session")
+	}
+}
+
+func TestReceiptedArchiveReplaysWithoutExpectedRevision(t *testing.T) {
+	store := &archiving{rows: map[string]*sessionsv1.Session{
+		"one": {Id: "one", Profile: "default", RuntimeRevision: 4},
+	}, receipts: map[string]authority.Mutated{}}
+	srv := archiveService(t, store)
+	ctx := t.Context()
+
+	first, err := srv.Archive(ctx, &sessionsv1.ArchiveRequest{
+		Filter:    &sessionsv1.Filter{Ids: []string{"one"}},
+		RequestId: "archive-replay",
+	})
+	if err != nil || first.GetArchived() != 1 || !store.rows["one"].GetArchived() || store.rows["one"].GetRuntimeRevision() != 5 {
+		t.Fatalf("first Archive = (%v, %v), archived=%v revision=%d",
+			first, err, store.rows["one"].GetArchived(), store.rows["one"].GetRuntimeRevision())
+	}
+
+	// Retry with include_archived and named IDs, omitting expected_revision, replays cleanly.
+	again, err := srv.Archive(ctx, &sessionsv1.ArchiveRequest{
+		Filter:    &sessionsv1.Filter{Ids: []string{"one"}, IncludeArchived: true},
+		RequestId: "archive-replay",
+	})
+	if err != nil || again.GetArchived() != 1 || store.rows["one"].GetRuntimeRevision() != 5 {
+		t.Fatalf("replayed Archive without expected_revision = (%v, %v) revision=%d, want Archived=1 revision=5",
+			again, err, store.rows["one"].GetRuntimeRevision())
+	}
+
+	// A retry under the same request ID with a different archived value fails the digest check.
+	_, err = srv.writer().mutate(ctx, store, store.rows["one"], "archive-replay", nil, nil, authority.Archive{Archived: false})
+	if refusal, ok := fault.Refused(err); !ok || refusal.Reason != fault.ReasonAdmissionConflict || refusal.Field != "receipt" {
+		t.Fatalf("Archive retry with different archived flag = %v, want admission_conflict on receipt", err)
+	}
+	if !store.rows["one"].GetArchived() || store.rows["one"].GetRuntimeRevision() != 5 {
+		t.Fatalf("conflicting retry modified session: archived=%v revision=%d",
+			store.rows["one"].GetArchived(), store.rows["one"].GetRuntimeRevision())
 	}
 }
 

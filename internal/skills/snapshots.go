@@ -10,6 +10,8 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"time"
 
@@ -36,11 +38,12 @@ func (s *Scope) RestoreSnapshot(ctx context.Context, id, folder string) (string,
 	if err != nil {
 		return "", err
 	}
-	ctx, release, err := hold(ctx, s.usageFile()+".lock")
+	// The tree is restored under the lock record file lock so the locked-skill seal accepts icebath's own restore writes.
+	ctx, done, err := s.Writing(ctx)
 	if err != nil {
 		return "", err
 	}
-	defer release()
+	defer done(filepath.Join(s.Dir(), filepath.FromSlash(folder)))
 	current, err := s.Usage()
 	if err != nil {
 		return "", err
@@ -123,7 +126,9 @@ func (s *Scope) RestoreSnapshot(ctx context.Context, id, folder string) (string,
 	return said + stranded, nil
 }
 
-// carry merges usage counts, timestamps, pins, and locks from current into restored records.
+// carry merges usage counts, timestamps, pins, and locks with the folders and the content digest they were set with from current into
+// restored records. A pinned or locked skill the snapshot has no record of keeps its whole current record, so restoring never drops a
+// pin or a lock set since.
 func carry(restored, current map[string]*Record) bool {
 	later := func(a, b string) string {
 		ta, errA := time.Parse(time.RFC3339Nano, a)
@@ -137,18 +142,33 @@ func carry(restored, current map[string]*Record) bool {
 	for name, was := range current {
 		r := restored[name]
 		if r == nil {
+			if was.Pinned || was.Locked {
+				kept := *was
+				kept.Holds = slices.Clone(was.Holds)
+				restored[name], changed = &kept, true
+			}
 			continue
 		}
 		before := *r
+		before.Holds = slices.Clone(r.Holds)
 		r.UseCount, r.ViewCount = max(r.UseCount, was.UseCount), max(r.ViewCount, was.ViewCount)
 		r.LastUsedAt, r.LastViewedAt = later(r.LastUsedAt, was.LastUsedAt), later(r.LastViewedAt, was.LastViewedAt)
 		if r.FirstSeenAt == "" {
 			r.FirstSeenAt = was.FirstSeenAt
 		}
-		r.Pinned, r.Locked = was.Pinned, was.Locked
-		changed = changed || *r != before
+		r.Pinned, r.Locked, r.Holds, r.Digest = was.Pinned, was.Locked, slices.Clone(was.Holds), was.Digest
+		changed = changed || !sameRecord(*r, before)
 	}
 	return changed
+}
+
+// sameRecord reports whether a and b hold the same values, an empty folder list matching a missing one.
+func sameRecord(a, b Record) bool {
+	if !slices.Equal(a.Holds, b.Holds) {
+		return false
+	}
+	a.Holds, b.Holds = nil, nil
+	return reflect.DeepEqual(a, b)
 }
 
 // unarchive removes archived copies of names created after since when restored into the main tree.

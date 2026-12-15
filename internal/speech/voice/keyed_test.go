@@ -7,6 +7,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/speech"
+	speechv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/speech/v1"
 )
 
 // A wake engine's access key counts only when the profile as this computer holds it carries the key, the keys the engine reads when it
@@ -43,5 +44,21 @@ func TestAWakeKeyCountsOnlyOnTheComputerThatListens(t *testing.T) {
 	}
 	if !Keyed(cfg, keyed) {
 		t.Fatal("an engine whose key this computer holds counted as unkeyed")
+	}
+}
+
+// TestVoiceEngineStandingRejectsUnsupportedInstalled verifies voice.EngineStanding and voice.Listener
+// delegate to speech's unified standing rules so Supported=false && Installed=true is never Ready.
+func TestVoiceEngineStandingRejectsUnsupportedInstalled(t *testing.T) {
+	sp := &speech.Speech{}
+	unsupported := speech.Engine{
+		Name:      "legacy",
+		Title:     "Legacy",
+		Supported: func(*speech.Speech) bool { return false },
+		Installed: func(*speech.Speech, map[string]string) bool { return true },
+	}
+	st := EngineStanding(sp, nil, &speechv1.Wake{Phrase: "hey icebath"}, unsupported)
+	if st.State != speech.CantRun || st.Cause == "" {
+		t.Fatalf("voice.EngineStanding(Supported=false, Installed=true) = %+v, want CantRun with cause", st)
 	}
 }

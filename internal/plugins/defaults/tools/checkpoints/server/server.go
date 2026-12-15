@@ -178,7 +178,8 @@ func (s *service) Restore(ctx context.Context, request *checkpointsv1.RestoreReq
 // Restored converts a checkpoints.Restored result into a protobuf RestoreResponse.
 func Restored(restored *checkpoints.Restored) *checkpointsv1.RestoreResponse {
 	return &checkpointsv1.RestoreResponse{RestoredTo: restored.To, Reason: restored.Reason, Directory: restored.Directory, File: restored.File,
-		Safe: restored.Safe, Restored: restored.Files, KeptEdits: restored.Edits, KeptOversize: restored.Oversize, FailedDeletes: restored.FailedDeletes}
+		Safe: restored.Safe, Restored: restored.Files, KeptEdits: restored.Edits, KeptOversize: restored.Oversize, FailedDeletes: restored.FailedDeletes,
+		Safety: restored.Safety, Deleted: restored.Deleted, Linked: restored.Linked}
 }
 
 func (s *service) Status(ctx context.Context, request *checkpointsv1.StatusRequest) (*checkpointsv1.StatusResponse, error) {
@@ -241,29 +242,62 @@ func (s *service) ClearLegacy(ctx context.Context, request *checkpointsv1.ClearL
 	return &checkpointsv1.ClearLegacyResponse{Deleted: int32(cleared.Deleted), Freed: cleared.Freed, Errors: int32(cleared.Errors)}, nil
 }
 
-// Report formats restore results as human-readable status lines.
+// Report formats restore results as status lines covering restored and deleted files, the undo safety checkpoint, or why nothing changed.
 func Report(restored *checkpointsv1.RestoreResponse) []string {
-	if restored.GetSafe() && len(restored.GetRestored()) == 0 && len(restored.GetKeptEdits()) > 0 {
-		return []string{"Nothing was restored because you modified every affected file since the checkpoint: " +
-			strs.And(restored.GetKeptEdits()) + ".", "Run /rollback <N> --all to restore them anyway."}
+	to := restored.GetRestoredTo()
+	if restored.GetSafety() == "" {
+		edits, oversize, failed, linked := restored.GetKeptEdits(), restored.GetKeptOversize(), restored.GetFailedDeletes(), restored.GetLinked()
+		switch {
+		case len(edits) > 0 && len(oversize) == 0 && len(failed) == 0 && len(linked) == 0:
+			return []string{"Nothing was restored because you modified every affected file since checkpoint " + to + ": " + strs.And(edits) + ".",
+				"Run /rollback " + to + " --all to restore them anyway."}
+		case len(edits) > 0 || len(oversize) > 0 || len(failed) > 0 || len(linked) > 0:
+			return append([]string{"Nothing was restored from checkpoint " + to + ", so no file changed."}, kept(restored)...)
+		}
+		return []string{"Nothing was restored because your files already match checkpoint " + to + "."}
 	}
 	target := "your files"
 	if restored.GetFile() != "" {
 		target = filepath.ToSlash(restored.GetFile())
 	}
-	head := "✓ Restored " + target + " to checkpoint " + restored.GetRestoredTo()
+	head := "✓ Restored " + target + " to checkpoint " + to
 	if reason := strings.TrimSpace(restored.GetReason()); reason != "" {
 		head += ", “" + reason + "”"
 	}
-	lines := []string{head + ".", "A pre-rollback snapshot was saved first so you can undo this rollback."}
+	lines := []string{head + ".", undo(restored)}
+	if deleted := restored.GetDeleted(); len(deleted) > 0 {
+		lines = append(lines, "Removed "+strs.AndMore(deleted, 10)+" (not in the checkpoint).")
+	}
+	return append(lines, kept(restored)...)
+}
+
+// undo formats the undo hint naming the pre-rollback safety checkpoint and rollback command (--all for whole-project restores so
+// rollback writes are not skipped as user edits, or the explicit path for single-file/folder restores).
+func undo(restored *checkpointsv1.RestoreResponse) string {
+	safety := restored.GetSafety()
+	command := "/rollback " + safety + " --all"
+	if file := restored.GetFile(); file != "" {
+		command = "/rollback " + safety + " " + filepath.ToSlash(file)
+	}
+	return "Checkpoint " + safety + " saved your files before this rollback. Run " + command + " to undo it."
+}
+
+// kept formats status lines explaining which paths were skipped or left unchanged during a restore.
+func kept(restored *checkpointsv1.RestoreResponse) []string {
+	var lines []string
 	if edits := restored.GetKeptEdits(); len(edits) > 0 {
-		lines = append(lines, "Kept your edits to "+strs.And(edits)+".", "Run /rollback <N> --all to restore those files too.")
+		lines = append(lines, "Kept your edits to "+strs.And(edits)+".", "Run /rollback "+restored.GetRestoredTo()+" --all to restore those files too.")
 	}
 	if oversize := restored.GetKeptOversize(); len(oversize) > 0 {
-		lines = append(lines, "Kept "+strs.And(oversize)+" unchanged, because they are too large for checkpoints and were not saved.")
+		lines = append(lines, "Kept "+strs.And(oversize)+" unchanged because they exceed the checkpoint size limit or were too large or unreadable "+
+			"when the checkpoint was saved.")
 	}
 	if failed := restored.GetFailedDeletes(); len(failed) > 0 {
 		lines = append(lines, "⚠ Could not delete "+strs.And(failed)+", so they are still there.")
+	}
+	if linked := restored.GetLinked(); len(linked) > 0 {
+		lines = append(lines, "Skipped "+strs.AndMore(linked, 10)+" because a symlink, junction, or mount point sits at or above them, "+
+			"so restoring would modify external files.")
 	}
 	return lines
 }

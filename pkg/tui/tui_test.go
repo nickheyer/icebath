@@ -1,7 +1,10 @@
 package tui
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -9,6 +12,8 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
+	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
+	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
@@ -167,5 +172,276 @@ func TestApplyBeforeRunQueuesUntilAttached(t *testing.T) {
 	drain(func() tea.Msg { return <-sent })
 	if ran != 11 {
 		t.Fatalf("post-attach Apply ran = %d, want 11", ran)
+	}
+}
+
+type endedRecorder struct {
+	key   string
+	ended int
+}
+
+func (r *endedRecorder) Key() string   { return r.key }
+func (r *endedRecorder) Title() string { return r.key }
+func (r *endedRecorder) Init() tea.Cmd { return nil }
+func (r *endedRecorder) View(int, int) string {
+	return r.key
+}
+
+func (r *endedRecorder) Update(msg tea.Msg) (wm.Card, tea.Cmd) {
+	if _, ok := msg.(wm.EndedMsg); ok {
+		r.ended++
+	}
+	return r, nil
+}
+
+func TestModelFinishSemantics(t *testing.T) {
+	ttyErr := errors.New("terminal closed")
+	newTestModel := func(ended bool, kept *wm.Layout) *model {
+		m := &model{
+			ended: ended,
+			kept:  kept,
+			kit:   &Kit{WM: wm.New()},
+		}
+		m.kit.WM.SetSize(80, 24)
+		ws, _ := m.kit.WM.AddWorkspace("1")
+		m.kit.WM.Open(ws, &endedRecorder{key: "pane-1"})
+		return m
+	}
+
+	t.Run("ended with canceled context saves layout and returns nil", func(t *testing.T) {
+		ctx, cancel := context.WithCancelCause(t.Context())
+		cancel(errors.New("stop"))
+		m := newTestModel(true, nil)
+		var kept []wm.Layout
+		if err := m.finish(ctx, nil, func(l wm.Layout) { kept = append(kept, l) }); err != nil {
+			t.Fatalf("finish() = %v, want nil", err)
+		}
+		if len(kept) != 1 || len(kept[0].Workspaces) != 1 || len(kept[0].Workspaces[0].Tiles) != 1 || kept[0].Workspaces[0].Tiles[0].Key != "pane-1" {
+			t.Fatalf("keep received %+v, want 1 layout with pane-1", kept)
+		}
+	})
+
+	t.Run("ended with canceled context and terminal error saves layout and returns nil", func(t *testing.T) {
+		ctx, cancel := context.WithCancelCause(t.Context())
+		cancel(errors.New("stop"))
+		m := newTestModel(true, nil)
+		kept := 0
+		if err := m.finish(ctx, ttyErr, func(wm.Layout) { kept++ }); err != nil {
+			t.Fatalf("finish() = %v, want nil", err)
+		}
+		if kept != 1 {
+			t.Fatalf("keep called %d times, want 1", kept)
+		}
+	})
+
+	t.Run("ended with live context and terminal error returns nil", func(t *testing.T) {
+		m := newTestModel(true, nil)
+		kept := 0
+		if err := m.finish(t.Context(), ttyErr, func(wm.Layout) { kept++ }); err != nil {
+			t.Fatalf("finish() = %v, want nil", err)
+		}
+		if kept != 1 {
+			t.Fatalf("keep called %d times, want 1", kept)
+		}
+	})
+
+	t.Run("not ended with live context returns terminal error and skips keep", func(t *testing.T) {
+		m := newTestModel(false, nil)
+		kept := 0
+		if err := m.finish(t.Context(), ttyErr, func(wm.Layout) { kept++ }); !errors.Is(err, ttyErr) {
+			t.Fatalf("finish() = %v, want %v", err, ttyErr)
+		}
+		if kept != 0 {
+			t.Fatalf("keep called %d times, want 0", kept)
+		}
+	})
+
+	t.Run("not ended with canceled context returns nil and skips keep", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		m := newTestModel(false, nil)
+		kept := 0
+		if err := m.finish(ctx, ttyErr, func(wm.Layout) { kept++ }); err != nil {
+			t.Fatalf("finish() = %v, want nil", err)
+		}
+		if kept != 0 {
+			t.Fatalf("keep called %d times, want 0", kept)
+		}
+	})
+
+	t.Run("unrestored kept layout skips keep", func(t *testing.T) {
+		m := newTestModel(true, &wm.Layout{})
+		kept := 0
+		if err := m.finish(t.Context(), nil, func(wm.Layout) { kept++ }); err != nil {
+			t.Fatalf("finish() = %v, want nil", err)
+		}
+		if kept != 0 {
+			t.Fatalf("keep called %d times, want 0 when m.kept is non-nil", kept)
+		}
+	})
+}
+
+func startLiveTerminalPane(t *testing.T, id int) *cards.Terminal {
+	t.Helper()
+	dir := t.TempDir()
+	shell := "/bin/sh"
+	if runtime.GOOS == "windows" {
+		shell = "cmd.exe"
+	}
+	env := &cards.Env{
+		Theme:    theme.Plain(),
+		Keys:     keys.Default(),
+		Ctx:      t.Context(),
+		Root:     dir,
+		WorkDir:  func() string { return dir },
+		Settings: func() map[string]string { return map[string]string{cards.TerminalShell: shell} },
+	}
+	pane := cards.NewTerminal(env, id, dir)
+	cmd := pane.Init()
+	if cmd == nil {
+		t.Fatal("Terminal.Init returned nil")
+	}
+	pane.Update(cmd())
+	if !pane.Carries() {
+		t.Skip("unable to start live interactive shell for terminal carry test")
+	}
+	t.Cleanup(func() { pane.Update(wm.EndedMsg{}) })
+	return pane
+}
+
+func TestReopenUsesACarriedCardBeforeAnyReopen(t *testing.T) {
+	carried := startLiveTerminalPane(t, 3)
+
+	var reopened []string
+	screens := []Screen{{
+		ID: "terminal",
+		Reopen: func(kit *Kit, key string, _ json.RawMessage) wm.Card {
+			reopened = append(reopened, key)
+			return kit.Terminal()
+		},
+	}}
+	layout := &wm.Layout{
+		Workspaces: []wm.WorkspaceLayout{{
+			ID:    "1",
+			Tiles: []wm.TileLayout{{Key: "terminal:3"}, {Key: "terminal:5"}},
+		}},
+	}
+	w, err := New(t.Context(), screens, Options{
+		Layout:  layout,
+		Carried: map[string]wm.Card{"terminal:3": carried},
+	})
+	if err != nil {
+		t.Fatalf("New() failed: %v", err)
+	}
+	t.Cleanup(func() {
+		w.model.kit.WM.End(func(wm.Card) bool { return false })
+	})
+	w.model.Init()
+
+	gotCarried, _ := w.model.kit.WM.Find("terminal:3")
+	if gotCarried != carried {
+		t.Fatalf("WM.Find(terminal:3) = %p, want carried card %p", gotCarried, carried)
+	}
+	if !slices.Equal(reopened, []string{"terminal:5"}) {
+		t.Fatalf("Reopen called with %v, want [terminal:5]", reopened)
+	}
+	var made *cards.Terminal
+	for _, c := range w.model.kit.WM.Cards() {
+		if c == carried {
+			continue
+		}
+		if pane, ok := c.(*cards.Terminal); ok {
+			made = pane
+		}
+	}
+	if made == nil {
+		t.Fatal("reopened terminal pane not found in WM")
+	}
+	if made.ID() <= 3 {
+		t.Fatalf("reopened terminal pane id = %d, want > 3", made.ID())
+	}
+}
+
+func TestCarriedCardWithNoPlaceIsDiscarded(t *testing.T) {
+	t.Run("unreferenced key in layout", func(t *testing.T) {
+		orphan := &endedRecorder{key: "terminal:9"}
+		layout := &wm.Layout{
+			Workspaces: []wm.WorkspaceLayout{{
+				ID:    "1",
+				Tiles: []wm.TileLayout{{Key: "other"}},
+			}},
+		}
+		w, err := New(t.Context(), nil, Options{
+			Layout:  layout,
+			Carried: map[string]wm.Card{"terminal:9": orphan},
+		})
+		if err != nil {
+			t.Fatalf("New() failed: %v", err)
+		}
+		w.model.Init()
+		if orphan.ended != 1 {
+			t.Fatalf("orphan received %d EndedMsg, want 1", orphan.ended)
+		}
+	})
+
+	t.Run("nil layout", func(t *testing.T) {
+		orphan := &endedRecorder{key: "terminal:9"}
+		w, err := New(t.Context(), nil, Options{
+			Carried: map[string]wm.Card{"terminal:9": orphan},
+		})
+		if err != nil {
+			t.Fatalf("New() failed: %v", err)
+		}
+		w.model.Init()
+		if orphan.ended != 1 {
+			t.Fatalf("orphan with nil layout received %d EndedMsg, want 1", orphan.ended)
+		}
+	})
+
+	t.Run("New failure discards carried cards", func(t *testing.T) {
+		orphan := &endedRecorder{key: "terminal:9"}
+		badScreen := Screen{ID: "bad", Where: map[string]string{"": ""}}
+		if _, err := New(t.Context(), []Screen{badScreen}, Options{
+			Carried: map[string]wm.Card{"terminal:9": orphan},
+		}); err == nil {
+			t.Fatal("expected New() to fail for invalid screen context")
+		}
+		if orphan.ended != 1 {
+			t.Fatalf("orphan after New failure received %d EndedMsg, want 1", orphan.ended)
+		}
+	})
+}
+
+func TestEndTellsEveryCardExceptTheHandedOnes(t *testing.T) {
+	for _, kind := range []string{"leave", "quit"} {
+		t.Run(kind, func(t *testing.T) {
+			w, err := New(t.Context(), nil, Options{})
+			if err != nil {
+				t.Fatalf("New() failed: %v", err)
+			}
+			m := w.model
+			ws, _ := m.kit.WM.AddWorkspace("1")
+			handed := &endedRecorder{key: "handed"}
+			closed := &endedRecorder{key: "closed"}
+			m.kit.WM.Open(ws, handed)
+			m.kit.WM.Open(ws, closed)
+			m.kit.handed = map[wm.Card]bool{handed: true}
+
+			var cmd tea.Cmd
+			if kind == "leave" {
+				cmd = m.leave()
+			} else {
+				cmd = m.quit()
+			}
+			if cmd == nil {
+				t.Fatalf("%s() returned nil command", kind)
+			}
+			if closed.ended != 1 {
+				t.Fatalf("unmarked card received %d EndedMsg, want 1", closed.ended)
+			}
+			if handed.ended != 0 {
+				t.Fatalf("handed card received %d EndedMsg, want 0", handed.ended)
+			}
+		})
 	}
 }

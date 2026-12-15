@@ -141,7 +141,7 @@ func (s *settings) change(setting *configv1.Setting) tea.Cmd {
 				}
 				return s.save(setting, setting.GetKey(), encoded, from, told)
 			}))
-		case len(setting.GetOptions()) > 0:
+		case len(setting.GetOptions()) > 0 || len(setting.GetNames()) > 0:
 			return s.push(s.checks(setting))
 		}
 		return s.push(s.items(setting))
@@ -285,10 +285,14 @@ func (s *settings) checks(setting *configv1.Setting) *cards.List {
 	return view
 }
 
-// optionChoices returns a list setting's named values as its editor's choices, with titles and meanings.
+// optionChoices returns a list setting's declared options or known names as its editor's choices, with titles and meanings.
 func optionChoices(setting *configv1.Setting) []cards.Choice {
+	listed := setting.GetOptions()
+	if len(listed) == 0 {
+		listed = setting.GetNames()
+	}
 	var choices []cards.Choice
-	for _, option := range setting.GetOptions() {
+	for _, option := range listed {
 		choices = append(choices, cards.Choice{Value: option.GetValue(), Label: title(setting, option.GetValue()), Meaning: option.GetDescription()})
 	}
 	return choices

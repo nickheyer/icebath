@@ -13,6 +13,7 @@ import (
 	"github.com/rs/zerolog/log"
 
 	approvalsconfig "github.com/nickheyer/icebath/v2/internal/approvals/config"
+	"github.com/nickheyer/icebath/v2/internal/auxiliary"
 	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
@@ -422,5 +423,140 @@ func TestTransportIsLoggedAsWritten(t *testing.T) {
 	}
 	if said := out.String(); !strings.Contains(said, "${APPROVALS_TRANSPORT}") || strings.Contains(said, "phone-never-shown") {
 		t.Fatalf("log output leaked expanded value:\n%s", said)
+	}
+}
+
+// managedPin builds an Approvals instance and config with optional managed YAML written to ManagedDirEnv.
+func managedPin(t *testing.T, managed string) (*Approvals, *config.Config) {
+	t.Helper()
+	dir := t.TempDir()
+	managedDir := filepath.Join(dir, "managed")
+	if managed != "" {
+		if err := os.MkdirAll(managedDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(managedDir, "config.yaml"), []byte(managed), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv(config.ManagedDirEnv, managedDir)
+	t.Setenv(config.ManagedSystemEnv, "")
+	cfg := config.New(dir)
+	a := New(cfg, &auxiliary.Auxiliary{}, nil)
+	if err := cfg.Load(); err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.Use("default"); err != nil {
+		t.Fatal(err)
+	}
+	return a, cfg
+}
+
+func TestAManagedPinHoldsASessionToItsMode(t *testing.T) {
+	t.Setenv("ICEBATH_YOLO_MODE", "")
+	a, cfg := managedPin(t, "approvals:\n  mode: manual\n")
+	const suffix = ", so this session cannot ask less."
+	for _, mode := range []string{approvalsconfig.Off, approvalsconfig.Smart} {
+		if _, err := a.SetSessionMode(cfg, "s", mode); err == nil || !strings.HasSuffix(err.Error(), suffix) {
+			t.Fatalf("SetSessionMode(s, %q) err = %v, want suffix %q", mode, err, suffix)
+		}
+		if got := a.EffectiveMode(cfg, "s"); got != approvalsconfig.Manual {
+			t.Fatalf("EffectiveMode after refused %q = %q, want manual", mode, got)
+		}
+	}
+	if _, err := a.Skip(cfg, "s", true); err == nil || !strings.HasSuffix(err.Error(), suffix) {
+		t.Fatalf("Skip(s, true) err = %v, want suffix %q", err, suffix)
+	}
+	if got := a.EffectiveMode(cfg, "s"); got != approvalsconfig.Manual {
+		t.Fatalf("EffectiveMode after refused Skip = %q, want manual", got)
+	}
+	// Pre-existing session yolo state is still overruled by the pin.
+	a.SetYolo("s", true)
+	if got := a.EffectiveMode(cfg, "s"); got != approvalsconfig.Manual {
+		t.Fatalf("EffectiveMode after SetYolo(true) = %q, want manual", got)
+	}
+	if a.Skipping(cfg, "s") {
+		t.Fatal("Skipping = true under manual pin, want false")
+	}
+	if got := a.Own(cfg, "s"); got != "" {
+		t.Fatalf("Own = %q under manual pin, want empty", got)
+	}
+}
+
+func TestAStricterSessionModeIsTakenUnderAPin(t *testing.T) {
+	t.Setenv("ICEBATH_YOLO_MODE", "")
+	a, cfg := managedPin(t, "approvals:\n  mode: smart\n")
+	if _, err := a.SetSessionMode(cfg, "s", approvalsconfig.Manual); err != nil {
+		t.Fatalf("SetSessionMode(manual) under smart pin failed: %v", err)
+	}
+	if got := a.EffectiveMode(cfg, "s"); got != approvalsconfig.Manual {
+		t.Fatalf("EffectiveMode = %q, want manual", got)
+	}
+	if _, err := a.SetSessionMode(cfg, "s", ""); err != nil {
+		t.Fatalf("SetSessionMode(\"\") under smart pin failed: %v", err)
+	}
+	if got := a.EffectiveMode(cfg, "s"); got != approvalsconfig.Smart {
+		t.Fatalf("EffectiveMode after reset = %q, want smart", got)
+	}
+	if _, err := a.SetSessionMode(cfg, "s", approvalsconfig.Off); err == nil {
+		t.Fatal("SetSessionMode(off) under smart pin succeeded, want refusal")
+	}
+}
+
+func TestAManagedPinHoldsAgainstTheLaunchSetting(t *testing.T) {
+	t.Setenv("ICEBATH_YOLO_MODE", "1")
+	a, cfg := managedPin(t, "approvals:\n  mode: manual\n")
+	if got := a.EffectiveMode(cfg, "s"); got != approvalsconfig.Manual {
+		t.Fatalf("EffectiveMode under manual pin + launch yolo = %q, want manual", got)
+	}
+	if a.Launching(cfg) {
+		t.Fatal("Launching = true under manual pin, want false")
+	}
+	if win := a.Winning(cfg); !strings.Contains(win, cfg.Pinner()) || strings.Contains(win, "ICEBATH_YOLO_MODE") {
+		t.Fatalf("Winning under manual pin = %q, want pinner %q without ICEBATH_YOLO_MODE", win, cfg.Pinner())
+	}
+
+	// Without a pin, ICEBATH_YOLO_MODE governs.
+	aFree, cfgFree := managedPin(t, "")
+	if got := aFree.EffectiveMode(cfgFree, "s"); got != approvalsconfig.Off {
+		t.Fatalf("EffectiveMode without pin = %q, want off", got)
+	}
+	if !aFree.Launching(cfgFree) {
+		t.Fatal("Launching without pin = false, want true")
+	}
+	if win := aFree.Winning(cfgFree); !strings.Contains(win, "ICEBATH_YOLO_MODE") {
+		t.Fatalf("Winning without pin = %q, want ICEBATH_YOLO_MODE notice", win)
+	}
+}
+
+func TestRestoreReadsARecordedModeBelowThePinAsNone(t *testing.T) {
+	t.Setenv("ICEBATH_YOLO_MODE", "")
+	aManual, cfgManual := managedPin(t, "approvals:\n  mode: manual\n")
+	if aManual.Restore(cfgManual, "s", approvalsconfig.Off) {
+		t.Fatal("Restore(off) under manual pin = true, want false")
+	}
+	if got := aManual.SessionMode("s"); got != "" {
+		t.Fatalf("SessionMode after refused Restore = %q, want empty", got)
+	}
+
+	aSmart, cfgSmart := managedPin(t, "approvals:\n  mode: smart\n")
+	if !aSmart.Restore(cfgSmart, "s", approvalsconfig.Manual) {
+		t.Fatal("Restore(manual) under smart pin = false, want true")
+	}
+	if got := aSmart.SessionMode("s"); got != approvalsconfig.Manual {
+		t.Fatalf("SessionMode after Restore(manual) = %q, want manual", got)
+	}
+}
+
+func TestStandingNamesNoSessionModeThePinOverrules(t *testing.T) {
+	t.Setenv("ICEBATH_YOLO_MODE", "")
+	a, cfg := managedPin(t, "approvals:\n  mode: manual\n")
+	a.SetYolo("s", true)
+	got := a.Standing(cfg, "s")
+	if !strings.Contains(got, cfg.Pinner()) {
+		t.Fatalf("Standing = %q, want pinner %q", got, cfg.Pinner())
+	}
+	if strings.Contains(got, "is On") || strings.Contains(got, "This session uses") {
+		t.Fatalf("Standing = %q, should not mention overruled session mode", got)
 	}
 }

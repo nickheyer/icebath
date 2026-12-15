@@ -13,6 +13,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/proxy"
 	proxyconfig "github.com/nickheyer/icebath/v2/internal/proxy/config"
 	"github.com/nickheyer/icebath/v2/internal/runner"
+	"github.com/nickheyer/icebath/v2/internal/server"
 	"github.com/nickheyer/icebath/v2/internal/slash"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -51,7 +52,7 @@ func (c commands) upstreams(_ context.Context, ask slash.Ask) []slash.Value {
 }
 
 // run handles /signin-proxy status, start, stop and upstream.
-func (c commands) run(_ context.Context, call *slash.Call) (string, error) {
+func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
 	words, err := strs.Chat(call.Argument)
 	if err != nil {
 		return slash.Answered("", slash.Wrong(proxyconfig.Name, usage, strs.Sentence(err.Error())))
@@ -70,11 +71,16 @@ func (c commands) run(_ context.Context, call *slash.Call) (string, error) {
 	case verb == "status" && len(given.Words) <= 1:
 		return c.status(call.Config), nil
 	case verb == "start" && len(given.Words) <= 2, verb == "stop" && len(given.Words) == 1, verb == "upstream" && len(given.Words) == 2:
-		// The proxy hands the operator's sign-in to any local app, so only a person at icebath turns it on or points it elsewhere: never a
-		// chat app, a schedule or another background run.
+		// The proxy shares the operator's sign-in with local apps, so only a local user can
+		// enable, disable, or retarget it, never a chat app or background run.
 		if !access.Local(call.Platform) || call.Commands != nil {
-			return "", errors.New("The sign-in proxy can be changed only from icebath on this computer, not from a chat app or a background " +
-				"run. Use /" + proxyconfig.Name + " there.")
+			return "", errors.New("The sign-in proxy can only be changed from a local icebath session, not from a chat app or " +
+				"background run. Run /" + proxyconfig.Name + " locally.")
+		}
+		// Profile-scoped tickets cannot control the server-wide sign-in proxy.
+		if _, scoped := server.Scoped(ctx); scoped {
+			return "", errors.New("The sign-in proxy is server-wide, but this connection's ticket is scoped to a single profile. " +
+				"Run /" + proxyconfig.Name + " in a local icebath window.")
 		}
 		switch verb {
 		case "start":
@@ -136,7 +142,7 @@ func (c commands) choose(cfg *config.Config, name string) (string, error) {
 	return said + c.unready(cfg, standing.Upstream), nil
 }
 
-// start turns the proxy on, choosing name as the upstream first when given, and clears a stop of its service from /services.
+// start enables the proxy, optionally selecting name as the upstream first, and clears any /services stop marker.
 func (c commands) start(cfg *config.Config, name string) (string, error) {
 	if name != "" {
 		chosen, err := c.upstream(name)
@@ -166,7 +172,7 @@ func (c commands) start(cfg *config.Config, name string) (string, error) {
 		standing.Upstream.Title + ". Point apps there with any key." + c.unready(cfg, standing.Upstream) + "\n" + proxyconfig.Notice, nil
 }
 
-// unready returns a sentence asking for a sign-in when upstream has none ready, led by a space, or "".
+// unready returns a leading-space prompt to sign in when upstream is not ready, or "".
 func (c commands) unready(cfg *config.Config, upstream proxy.Upstream) string {
 	for _, offer := range c.proxy.Offers(cfg) {
 		if offer.Name == upstream.Name && !offer.Ready {

@@ -3,6 +3,7 @@ package server
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"path/filepath"
 	"slices"
@@ -11,6 +12,7 @@ import (
 
 	"connectrpc.com/connect/v2"
 
+	approvalsconfig "github.com/nickheyer/icebath/v2/internal/approvals/config"
 	"github.com/nickheyer/icebath/v2/internal/server"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/sessions/authority"
@@ -78,6 +80,10 @@ func ownerRule() *authority.OwnerRule {
 
 // mutate commits a receipted session mutation via the store's runtime authority. It generates a fresh request ID if none is supplied
 // so unkeyed calls execute once without replay, and fills revision and generation from current session state when omitted.
+//
+// When retrying a keyed request that omits revision or generation, the fence recorded in the first attempt's
+// receipt is reused. Because the committed change has already advanced the session and the receipt digest
+// covers the fence, recomputing from the current session would look like a conflicting mutation under the same request ID.
 func (w Writer) mutate(ctx context.Context, store sessions.Store, session *sessionsv1.Session, request string, revision, generation *int64,
 	command authority.Command) (authority.Mutated, error) {
 	expected := authority.Revision(session.GetRuntimeRevision())
@@ -91,12 +97,52 @@ func (w Writer) mutate(ctx context.Context, store sessions.Store, session *sessi
 	case authority.GenerationRequired(command.Operation()):
 		turn = new(authority.Generation(session.GetRuntimeGeneration()))
 	}
+	if request != "" && (revision == nil || generation == nil && turn != nil) {
+		first, ok, err := store.Runtime().MutationReceipt(ctx, w.Principal, session.GetId(), request)
+		if err != nil {
+			return authority.Mutated{}, failure(err)
+		}
+		if ok && first["operation"] == command.Operation() {
+			if was, recorded := wholeNumber(first["expected_revision"]); recorded && revision == nil {
+				expected = authority.Revision(was)
+			}
+			if was, recorded := wholeNumber(first["expected_generation"]); recorded && generation == nil && turn != nil {
+				turn = new(authority.Generation(was))
+			}
+		}
+	}
 	mutation := authority.Mutation{MutationRequest: authority.MutationRequest{Principal: w.Principal, Session: session.GetId(),
 		Request: authority.RequestID(request), Revision: expected, Generation: turn, Command: command}, Owner: ownerRule()}
 	out, err := fenced(ctx, store, func(epoch authority.Epoch) (authority.Mutated, error) {
 		return store.Runtime().Mutate(ctx, epoch, mutation)
 	})
 	return out, failure(err)
+}
+
+// wholeNumber extracts an exact integer from a stored JSON receipt value v (decoded as float64),
+// returning false if v is not an integer.
+func wholeNumber(v any) (int64, bool) {
+	switch n := v.(type) {
+	case float64:
+		return int64(n), n == float64(int64(n))
+	case int64:
+		return n, true
+	case int:
+		return int64(n), true
+	case json.Number:
+		whole, err := n.Int64()
+		return whole, err == nil
+	}
+	return 0, false
+}
+
+// windowMode returns the initial approval mode for a session created by the calling window:
+// off when the window skips approvals, or empty to inherit the profile mode.
+func windowMode(ctx context.Context) string {
+	if server.Yolo(ctx) {
+		return approvalsconfig.Off
+	}
+	return ""
 }
 
 // Create creates a session in the requested profile. When request_id or client_env is provided, it reserves a local conversation with
@@ -132,7 +178,7 @@ func (s *service) Create(ctx context.Context, request *sessionsv1.CreateRequest)
 	}
 	// Inherit the window's auto-approve (yolo) flag for sessions created in that window.
 	session, err := store.Create(ctx, &sessionsv1.Session{Directory: request.GetDirectory(), Profile: profile, Source: request.GetSource(),
-		Title: request.GetTitle(), ParentId: request.GetParentId(), Relation: request.GetRelation(), Yolo: server.Yolo(ctx)})
+		Title: request.GetTitle(), ParentId: request.GetParentId(), Relation: request.GetRelation(), ApprovalMode: windowMode(ctx)})
 	if err != nil {
 		return nil, failure(err)
 	}
@@ -209,8 +255,8 @@ func (s *service) reserve(ctx context.Context, store sessions.Store, profile str
 				return nil, failure(err)
 			}
 		}
-		if server.Yolo(ctx) {
-			if err := store.Update(ctx, id, sessions.Change{Yolo: new(true)}); err != nil {
+		if mode := windowMode(ctx); mode != "" {
+			if err := store.Update(ctx, id, sessions.Change{ApprovalMode: &mode}); err != nil {
 				return nil, failure(err)
 			}
 		}
@@ -408,7 +454,7 @@ func (s *service) Mark(ctx context.Context, request *sessionsv1.MarkRequest) (*s
 	if err := s.guardConversation(ctx, store, session.GetId()); err != nil {
 		return nil, err
 	}
-	marked, err := s.writer().Mark(ctx, store, session, request, request.Title)
+	marked, err := s.writer().Mark(ctx, store, session, request, nil, "")
 	if err != nil {
 		return nil, err
 	}
@@ -417,15 +463,14 @@ func (s *service) Mark(ctx context.Context, request *sessionsv1.MarkRequest) (*s
 	return marked, nil
 }
 
-// Mark applies sidebar flags and an optional title atomically across the session's conversation as a receipted mutation. Pinning unhides
-// hidden sessions unless hidden is explicitly set, except hidden BotChat sessions which stay hidden. Empty updates return the session
-// unchanged, and marking read and unread together is rejected.
+// Mark commits sidebar changes and any prompt or end reason in one receipted mutation.
 func (w Writer) Mark(ctx context.Context, store sessions.Store, session *sessionsv1.Session, request *sessionsv1.MarkRequest,
-	title *string) (*sessionsv1.MarkResponse, error) {
+	prompt *string, endReason string) (*sessionsv1.MarkResponse, error) {
 	if request.GetRead() && request.GetUnread() {
 		return nil, failure(fault.Refuse(fault.ReasonInvalidParams, "unread", "a session cannot be marked both read and unread."))
 	}
-	command := authority.Sidebar{Title: title, Archived: request.Archived, Hidden: request.Hidden, Pinned: request.Pinned}
+	command := authority.Sidebar{Title: request.Title, Archived: request.Archived, Hidden: request.Hidden, Pinned: request.Pinned,
+		SystemPrompt: prompt, EndReason: endReason}
 	switch {
 	case request.GetRead():
 		command.Unread = new(false)
@@ -436,7 +481,13 @@ func (w Writer) Mark(ctx context.Context, store sessions.Store, session *session
 	if request.GetPinned() && request.Hidden == nil && !botChat {
 		command.Hidden = new(false)
 	}
-	if command.Title == nil && command.Archived == nil && command.Hidden == nil && command.Pinned == nil && command.Unread == nil {
+	if len(command.Payload()) == 0 {
+		if rev := request.ExpectedRevision; rev != nil && *rev != session.GetRuntimeRevision() {
+			return nil, failure(fault.Refuse(fault.ReasonRevisionConflict, "expected_revision", "The session changed since it was read."))
+		}
+		if gen := request.ExpectedGeneration; gen != nil && *gen != session.GetRuntimeGeneration() {
+			return nil, failure(fault.Refuse(fault.ReasonStaleGeneration, "expected_generation", "The session generation changed since it was read."))
+		}
 		return &sessionsv1.MarkResponse{Session: session}, nil
 	}
 	if _, err := w.mutate(ctx, store, session, request.GetRequestId(), request.ExpectedRevision, request.ExpectedGeneration, command); err != nil {

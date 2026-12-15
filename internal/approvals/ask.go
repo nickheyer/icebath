@@ -190,7 +190,8 @@ func (a *Approvals) Unwatch(id, cause string) {
 	}
 }
 
-// Release revokes child leases, cancels pending prompts, and discards in-memory session grants, yolo state, and denial counters for session.
+// Release revokes child leases, cancels pending prompts, and discards in-memory session grants, the mode override, and denial counters
+// for session. The mode comes back from the session's record through Restore when the session is loaded again.
 func (a *Approvals) Release(_ context.Context, session string) {
 	a.mu.Lock()
 	a.revoke(session)
@@ -201,7 +202,7 @@ func (a *Approvals) Release(_ context.Context, session string) {
 	a.forget(session)
 }
 
-// Continue transfers session grants, yolo state, denial counts, and active child leases/prompts from previous to next, cancelling other
+// Continue transfers session grants, the mode override, denial counts, and active child leases/prompts from previous to next, cancelling other
 // pending prompts on previous with cause.
 func (a *Approvals) Continue(previous, next, cause string) {
 	if previous == next {
@@ -219,15 +220,33 @@ func (a *Approvals) Continue(previous, next, cause string) {
 		a.tell(next, notify)
 	}
 	a.mu.Lock()
-	defer a.mu.Unlock()
+	// Continued sessions inherit the previous session's mode unless already overridden, notifying persistence hooks.
+	took := false
+	defer func() {
+		hooks := a.modeChanged
+		a.mu.Unlock()
+		if took {
+			for _, hook := range hooks {
+				hook(next)
+			}
+		}
+	}()
 	if left := a.sessions[previous]; left != nil {
 		s := a.session(next)
 		for key := range left.approved {
 			s.approved[key] = true
 		}
-		s.yolo = s.yolo || left.yolo
 		if s.mode == "" && left.mode != "" {
-			s.mode = left.mode
+			s.mode, took = left.mode, true
+		}
+		// Whoever followed the session before follows the one that continues it, which follows whom the one before did.
+		if followed, ok := a.follows[previous]; ok {
+			a.follows[next] = followed
+		}
+		for follower, followed := range a.follows {
+			if followed == previous {
+				a.follows[follower] = next
+			}
 		}
 		for _, pid := range left.settledOrder {
 			s.noteSettled(pid, left.settled[pid])
@@ -240,10 +259,16 @@ func (a *Approvals) Continue(previous, next, cause string) {
 	a.forget(previous)
 }
 
-// forget deletes in-memory state for session id; a.mu must be held.
+// forget deletes in-memory state for session id; a.mu must be held. The sessions that follow its mode keep the mode they have.
 func (a *Approvals) forget(id string) {
 	delete(a.sessions, id)
 	delete(a.denials, id)
+	delete(a.follows, id)
+	for follower, followed := range a.follows {
+		if followed == id {
+			delete(a.follows, follower)
+		}
+	}
 	a.order = slices.DeleteFunc(a.order, func(key string) bool { return key == id })
 }
 
@@ -309,32 +334,26 @@ func (a *Approvals) Pending(id string) []Prompt {
 
 // Resolve applies answer to the targeted, oldest, or all pending prompts in session id and returns the count resolved.
 func (a *Approvals) Resolve(id string, answer Answer) int {
-	return a.resolve(id, answer, nil)
+	return a.resolve(id, nil, answer, nil)
 }
 
-// resolve applies answer under a.mu, optionally validating the target prompt with allowed before committing.
-func (a *Approvals) resolve(id string, answer Answer, allowed func(p *prompt) bool) int {
+// resolve applies an answer only to the named session. An internal transport carrying a child
+// lease follows that lease across Continue while holding the same lock as the queue move.
+func (a *Approvals) resolve(id string, lease *Lease, answer Answer, allowed func(p *prompt) bool) int {
 	choice := Canonical(answer.Choice)
 	if choice != Deny && !consent[choice] {
 		log.Warn().Str("session", id).Str("answer", strs.Head(answer.Choice, 40)).
 			Msg("Approval response outside once, session, always, or deny treated as no consent")
 	}
 	a.mu.Lock()
-	s := a.sessions[id]
-	if answer.ID != "" && a.entry(id, answer.ID) == nil {
-		var matchedID string
-		var matched *session
-		count := 0
-		for sid, candidate := range a.sessions {
-			if slices.ContainsFunc(candidate.queue, func(p *prompt) bool { return p.ID == answer.ID }) {
-				matchedID, matched = sid, candidate
-				count++
-			}
+	if lease != nil {
+		if lease.a != a || !lease.active || answer.ID == "" {
+			a.mu.Unlock()
+			return 0
 		}
-		if count == 1 {
-			id, s = matchedID, matched
-		}
+		id = lease.session
 	}
+	s := a.sessions[id]
 	if s == nil || len(s.queue) == 0 {
 		a.mu.Unlock()
 		return 0
@@ -343,7 +362,7 @@ func (a *Approvals) resolve(id string, answer Answer, allowed func(p *prompt) bo
 	switch {
 	case answer.ID != "":
 		for _, p := range s.queue {
-			if p.ID == answer.ID {
+			if p.ID == answer.ID && (lease == nil || p.owner == lease) {
 				targets = append(targets, p)
 			} else {
 				rest = append(rest, p)
@@ -394,7 +413,7 @@ func (a *Approvals) ResolveCard(session string, answer Answer, may func(Authorit
 		return 0
 	}
 	choice := Canonical(answer.Choice)
-	return a.resolve(session, Answer{ID: answer.ID, Choice: answer.Choice, Reason: answer.Reason, By: answer.By}, func(p *prompt) bool {
+	return a.resolve(session, nil, Answer{ID: answer.ID, Choice: answer.Choice, Reason: answer.Reason, By: answer.By}, func(p *prompt) bool {
 		if choice != Deny && p.denyOnly {
 			return false
 		}
@@ -501,24 +520,9 @@ func (a *Approvals) ObserveSettle(session, id string, observe func(reason string
 		a.mu.Unlock()
 		return true
 	}
-	for sid := range a.sessions {
-		if p := a.entry(sid, id); p != nil {
-			p.observers = append(p.observers, observe)
-			a.mu.Unlock()
-			return true
-		}
-	}
 	reason, ok := "", false
 	if s := a.sessions[session]; s != nil {
 		reason, ok = s.settled[id]
-	}
-	if !ok {
-		for _, candidate := range a.sessions {
-			if r, found := candidate.settled[id]; found {
-				reason, ok = r, true
-				break
-			}
-		}
 	}
 	a.mu.Unlock()
 	if !ok {
@@ -1049,7 +1053,8 @@ func (a *Approvals) both(ctx context.Context, c Context, p Prompt, transport Tra
 				took <- false
 				return
 			}
-			answered := a.Resolve(a.home(c), Answer{ID: id, Choice: decision.Choice, Reason: decision.Reason, By: answeredBy(transport, decision)}) > 0
+			answer := Answer{ID: id, Choice: decision.Choice, Reason: decision.Reason, By: answeredBy(transport, decision)}
+			answered := a.resolve(c.Session, c.Lease, answer, nil) > 0
 			if answered {
 				a.tellTransported(written, answeredOutcome(decision.Choice))
 			}

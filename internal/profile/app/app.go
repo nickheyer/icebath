@@ -121,8 +121,9 @@ type profiles struct {
 	hub      *cards.Hub
 	list     *cards.List
 	rows     []*profilev1.Profile
-	// Maps each profile name to its shell launcher alias.
-	aliases map[string]string
+	// Shell aliases mapped by profile name as reported by the server. Because aliases live in the server's
+	// data directory, they may reside on a different host when attached to a remote server.
+	aliases map[string][]*profilev1.ShellAlias
 	// Secondary profile pages refreshed alongside the main list.
 	views  cards.Watched
 	loaded bool
@@ -294,26 +295,59 @@ func (p *profiles) at(i int) *profilev1.Profile {
 func (p *profiles) load(then func() tea.Cmd) tea.Cmd {
 	return tui.Async(func() func() tea.Cmd {
 		response, err := p.service.List(p.kit.Env.Ctx, &profilev1.ListRequest{})
-		aliases, aliasErr := profile.Aliases()
+		var listed *profilev1.AliasesResponse
+		var aliasErr error
+		if err == nil {
+			listed, aliasErr = p.service.Aliases(p.kit.Env.Ctx, &profilev1.AliasesRequest{})
+		}
 		return func() tea.Cmd {
 			p.err, p.loaded = err, true
 			if err == nil {
 				p.rows = response.GetProfiles()
 			}
-			if aliasErr == nil {
-				p.aliases = aliases
+			if err == nil && aliasErr == nil {
+				p.aliases = map[string][]*profilev1.ShellAlias{}
+				for _, alias := range listed.GetAliases() {
+					p.aliases[alias.GetProfile()] = append(p.aliases[alias.GetProfile()], alias)
+				}
 			}
 			p.list.Refresh()
 			p.views.Refresh()
 			switch {
 			case err != nil:
 				return p.hub.Fail(lang.Reason(err))
+			case aliasErr != nil:
+				// Keep showing the profiles with the last known shell aliases and warn that the alias list may be stale.
+				failed := p.hub.Fail("Could not list the shell commands. " + strs.Full(lang.Reason(aliasErr)))
+				if then == nil {
+					return failed
+				}
+				return tea.Batch(then(), failed)
 			case then == nil:
 				return nil
 			}
 			return then()
 		}
 	})
+}
+
+// commands returns the names of the shell commands that open the profile name.
+func (p *profiles) commands(name string) []string {
+	out := make([]string, 0, len(p.aliases[name]))
+	for _, alias := range p.aliases[name] {
+		out = append(out, alias.GetAlias())
+	}
+	return out
+}
+
+// command creates a shell alias for profile name on the server. It returns the server's confirmation note
+// (including PATH instructions when needed) or an error message if creation failed.
+func (p *profiles) command(name string) (done, failed string) {
+	made, err := p.service.Alias(p.kit.Env.Ctx, &profilev1.AliasRequest{Name: name})
+	if err != nil {
+		return "", "Shell command not created. " + strs.Full(lang.Reason(err))
+	}
+	return made.GetNote(), ""
 }
 
 // find returns the cached profile matching name, or nil if missing.
@@ -370,7 +404,7 @@ func (p *profiles) listFacts(row *profilev1.Profile) []render.Fact {
 	}
 	dist := row.GetDistribution()
 	return []render.Fact{{Label: "Model", Value: model}, {Label: "Skills", Value: strs.Number(float64(row.GetSkills()))},
-		{Label: "Folder", Value: filepath.Clean(row.GetPath())}, {Label: "Shell command", Value: p.aliases[row.GetName()]},
+		{Label: "Folder", Value: filepath.Clean(row.GetPath())}, {Label: "Shell command", Value: strings.Join(p.commands(row.GetName()), ", ")},
 		{Label: "Distribution", Value: dist}, {Label: "Was called", Value: strings.Join(row.GetPreviousNames(), ", ")}}
 }
 

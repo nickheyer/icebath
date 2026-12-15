@@ -78,3 +78,68 @@ func TestPathsOfASandboxAndOfThisComputer(t *testing.T) {
 		t.Errorf("Unmounted without host folder = %q, want empty", got)
 	}
 }
+
+// cellar provides a container test backend whose profile folder is declared with an absolute path.
+type cellar struct{}
+
+func (cellar) Backends() []Backend {
+	return []Backend{{Name: "cellar", Title: "Cellar", Container: true, Home: "/root/.icebath"}}
+}
+
+// Verify a cache path in the profile's sandbox folder maps to this computer's file in both its absolute and its ~ form once an environment
+// the profile keeps running tells the sandbox home, for a folder declared under ~ and for one declared with an absolute path, and that no
+// running environment, another profile's environment, another home and another profile's folder place nothing.
+func TestHostedPlacesTheProfileFolderInTheSandboxHome(t *testing.T) {
+	f := newFar(t)
+	f.tm.Register(cellar{})
+	host := filepath.Join(f.cfg.ProfileDir(f.cfg.Profile()), "cache", "images", "img_1.png")
+	keep := func(key string, env Environment, cfg *config.Config) {
+		backend, err := f.tm.Configured(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.tm.mu.Lock()
+		f.tm.kept[key] = &kept{env: env, backend: backend, config: cfg, sessions: map[string]bool{"s": true}}
+		f.tm.mu.Unlock()
+		t.Cleanup(func() {
+			f.tm.mu.Lock()
+			delete(f.tm.kept, key)
+			f.tm.mu.Unlock()
+		})
+	}
+	absolute, tilde := "/home/u/.icebath-remote/x/cache/images/img_1.png", "~/.icebath-remote/x/cache/images/img_1.png"
+	if got := f.tm.Hosted(f.cfg, tilde); got != host {
+		t.Errorf("Hosted(%q) = %q, want %q", tilde, got, host)
+	}
+	if got := f.tm.Hosted(f.cfg, absolute); got != "" {
+		t.Errorf("with no environment running, Hosted(%q) = %q, want empty", absolute, got)
+	}
+	work := f.cfg.In("work").With(&config.Layer{Values: map[string]any{terminalconfig.Backend: "far"}})
+	keep("work/far/session:s", &farbox{root: f.box.root, home: "/home/u"}, work)
+	if got := f.tm.Hosted(f.cfg, absolute); got != "" {
+		t.Errorf("with only another profile's environment running, Hosted(%q) = %q, want empty", absolute, got)
+	}
+	f.box.home = "/home/u/"
+	keep("default/far/session:s", f.box, f.cfg)
+	for _, named := range []string{absolute, tilde, "/home/u/.icebath-remote/x/cache/images/../images/img_1.png"} {
+		if got := f.tm.Hosted(f.cfg, named); got != host {
+			t.Errorf("Hosted(%q) = %q, want %q", named, got, host)
+		}
+	}
+	for _, named := range []string{"/home/u/.icebath-remote/y/cache/images/img_1.png", "/srv/u/.icebath-remote/x/cache/images/img_1.png",
+		"/home/u/.icebath-remote/x/auth.json", "/home/u/.icebath-remote/x/cache/images", "~other/.icebath-remote/x/cache/images/img_1.png"} {
+		if got := f.tm.Hosted(f.cfg, named); got != "" {
+			t.Errorf("Hosted(%q) = %q, want empty", named, got)
+		}
+	}
+	room := f.cfg.With(&config.Layer{Values: map[string]any{terminalconfig.Backend: "cellar"}})
+	if got := f.tm.Hosted(room, "~/.icebath/cache/images/img_1.png"); got != "" {
+		t.Errorf("with no environment running, Hosted(~ form) = %q, want empty", got)
+	}
+	keep("default/cellar/session:s", &farbox{root: f.box.root, home: "/root"}, room)
+	for _, named := range []string{"/root/.icebath/cache/images/img_1.png", "~/.icebath/cache/images/img_1.png"} {
+		if got := f.tm.Hosted(room, named); got != host {
+			t.Errorf("Hosted(%q) = %q, want %q", named, got, host)
+		}
+	}
+}

@@ -143,7 +143,7 @@ func recognition(ctx context.Context, job *speech.Job) *speechv1.Recognition {
 // speaking builds the speaking status message from a speech job.
 func speaking(job *speech.Job) *speechv1.Speaking {
 	s := job.Speaking()
-	return &speechv1.Speaking{Voice: s.Name, Title: cmp.Or(s.Voice.Title, s.Name), Ready: s.Hindrance == nil, Streams: job.Streams(),
+	return &speechv1.Speaking{Voice: s.Name, Chosen: s.Chosen, Title: cmp.Or(s.Voice.Title, s.Chosen), Ready: s.Hindrance == nil, Streams: job.Streams(),
 		Least: int32(max(1, job.Config.GetInt(speechconfig.StreamingMinLen))), State: s.Standing.State, Hindrance: hindrance(job.Config.Profile(), s.Hindrance)}
 }
 
@@ -158,16 +158,7 @@ func hindrance(profile string, h *speech.Hindrance) *speechv1.Hindrance {
 // wake returns resolved wake word settings and enrolled profile phrases when routing is enabled.
 func (s *service) wake(job *speech.Job) *speechv1.Wake {
 	cfg := job.Config
-	settings := map[string]string{}
-	for _, section := range cfg.Sections() {
-		if section.Key != speechconfig.Wake && !strings.HasPrefix(section.Key, speechconfig.Wake+".") {
-			continue
-		}
-		for _, setting := range section.Settings {
-			key := setting.Key
-			settings[key] = strings.TrimSpace(fmt.Sprint(cfg.Get(key)))
-		}
-	}
+	settings := speech.WakeSettings(cfg)
 	wake := &speechv1.Wake{
 		Enabled: cfg.GetBool(speechconfig.WakeEnabled), Surface: cfg.GetString(speechconfig.WakeSurface), InputDevice: cfg.GetString(speechconfig.WakeInput),
 		Provider: speech.Normal(cfg.GetString(speechconfig.WakeProvider)), Phrase: speech.WakePhrase(cfg),
@@ -544,6 +535,8 @@ func (s *service) Services(ctx context.Context, request *speechv1.ServicesReques
 	var recognizing speech.Recognition
 	var automatic speech.Recognizer
 	var automated bool
+	var reader speech.Voice
+	var read bool
 	var talk speech.Talk
 	var wg sync.WaitGroup
 	for i, voice := range voices {
@@ -570,11 +563,15 @@ func (s *service) Services(ctx context.Context, request *speechv1.ServicesReques
 	wg.Go(func() { speaking = job.Speaking() })
 	wg.Go(func() { recognizing = job.Recognition(ctx) })
 	wg.Go(func() { automatic, _, automated = job.Automatic(ctx) })
+	wg.Go(func() { reader, _, read = job.AutomaticVoice() })
 	wg.Go(func() { talk = job.Talking(ctx) })
 	wg.Wait()
-	reply := &speechv1.ServicesReply{Voice: speaking.Name, Recognizer: recognizing.Chosen}
+	reply := &speechv1.ServicesReply{Voice: speaking.Chosen, Recognizer: recognizing.Chosen}
 	if automated {
 		reply.Automatic = automatic.Name
+	}
+	if read {
+		reply.Speaking = reader.Name
 	}
 	if chosen := speech.Chosen(cfg, speechconfig.LiveService); chosen != speechconfig.AutoLive {
 		reply.Talker = chosen

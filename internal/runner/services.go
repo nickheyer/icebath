@@ -391,6 +391,15 @@ func (r *Runner) changed() {
 	s.wake = make(chan struct{})
 }
 
+// reclaimed publishes the service state again and wakes waiters after this process took or released a profile's schedule claim, because
+// every service that works on claimed profiles lists them. Caller must hold r.mu and must not hold s.mu.
+func (r *Runner) reclaimed() {
+	s := &r.services
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r.changed()
+}
+
 // launch starts service t, deferring if less than firstWait has elapsed since its previous start. Caller must hold s.mu.
 func (r *Runner) launch(t *tended) {
 	if t.up || !t.wanted || t.gone != "" || r.services.halting {
@@ -773,7 +782,8 @@ func unready(readier Readier) (why string) {
 	return strs.Full(strs.Line(readier.Unready()))
 }
 
-// standing builds a Standing snapshot for t. Caller must hold s.mu.
+// standing builds a Standing snapshot for t. A service that works on claimed profiles lists the profiles this process claims whether it
+// runs or not, so a caller that reaches one of them sees the service while it is stopped, restarting or crashed. Caller must hold s.mu.
 func (r *Runner) standing(t *tended, serving bool, claimed []string) Standing {
 	out := Standing{Service: t.starter.Service(), PID: os.Getpid(), Server: serving, Wanted: t.wanted, Held: t.held, Up: t.up, Since: t.since,
 		Stopping: t.stopping, Late: t.late, Ready: t.up && !t.stopping && !t.readySince.IsZero(), Once: t.once, Gone: t.gone,
@@ -784,7 +794,7 @@ func (r *Runner) standing(t *tended, serving bool, claimed []string) Standing {
 	} else if t.up && !t.stopping {
 		out.Unready = t.unready
 	}
-	if out.Claims && t.up {
+	if out.Claims {
 		out.Profiles = claimed
 	}
 	return out
@@ -792,6 +802,13 @@ func (r *Runner) standing(t *tended, serving bool, claimed []string) Standing {
 
 // here returns Standing snapshots for all local services without re-polling readiness.
 func (r *Runner) here() []Standing {
+	out, _, _ := r.tending()
+	return out
+}
+
+// tending returns Standing snapshots for all local services without re-polling readiness, whether the services were registered (or
+// shutdown began before they could be), and the channel closed on the next service state change, all read at one moment.
+func (r *Runner) tending() ([]Standing, bool, <-chan struct{}) {
 	r.mu.Lock()
 	serving := r.serving
 	claimed := make([]string, 0, len(r.claims))
@@ -807,7 +824,7 @@ func (r *Runner) here() []Standing {
 	for _, t := range s.tended {
 		out = append(out, r.standing(t, serving, claimed))
 	}
-	return out
+	return out, !s.since.IsZero() || s.halting, s.wake
 }
 
 // Here samples readiness and returns Standing snapshots for all services in this process.
@@ -821,49 +838,94 @@ func (r *Runner) Services() []Standing {
 	return append(r.Here(), r.others()...)
 }
 
+// HostOnly rejects service control commands sent over a profile-scoped ticket because services are host-wide.
+const HostOnly = "This connection's ticket is scoped to a single profile and cannot control host services."
+
+// Visible filters standings to services claiming at least one profile accepted by reaches,
+// trimming each standing's Profiles slice to the visible profiles.
+func Visible(standings []Standing, reaches func(profile string) bool) []Standing {
+	out := make([]Standing, 0, len(standings))
+	for _, standing := range standings {
+		var profiles []string
+		for _, profile := range standing.Profiles {
+			if profile != "" && reaches(profile) {
+				profiles = append(profiles, profile)
+			}
+		}
+		if len(profiles) == 0 {
+			continue
+		}
+		standing.Profiles = profiles
+		out = append(out, standing)
+	}
+	return out
+}
+
+// Exited is returned when waiting for another icebath process's services to become up or ready and
+// that process exits before the target state is reached.
+type Exited struct {
+	PID   int
+	Until string
+}
+
+func (e *Exited) Error() string {
+	return fmt.Sprintf("Icebath process %d exited during the wait, so its services cannot become %s. Start icebath again, "+
+		"then wait on the new process.", e.PID, e.Until)
+}
+
 // Await waits until the named services (or all services if names is empty) reach state until (all or any), or ctx cancels.
 func (r *Runner) Await(ctx context.Context, names []string, until string, any bool, pid int) ([]Standing, bool, error) {
+	return r.AwaitVisible(ctx, names, until, any, pid, nil)
+}
+
+// AwaitVisible behaves like Await while filtering each snapshot through visible.
+// Hidden claim-scoped services count as down rather than unknown (both when named explicitly and
+// when waiting on all services while none are visible). Waiting defers until local services finish
+// registering, and services in another process count as down if that process exits.
+func (r *Runner) AwaitVisible(ctx context.Context, names []string, until string, any bool, pid int,
+	visible func([]Standing) []Standing) ([]Standing, bool, error) {
 	until = strings.ToLower(strings.TrimSpace(until))
 	if !slices.Contains(Untils, until) {
 		return nil, false, fmt.Errorf("Valid wait targets are %s, not %q.", strs.Or(Untils), until)
 	}
+	wanted := make([]string, 0, len(names))
+	for _, name := range names {
+		wanted = append(wanted, strings.ToLower(strings.TrimSpace(name)))
+	}
 	elsewhere := pid != 0 && pid != os.Getpid()
+	// Track service names seen in earlier snapshots along with the peer process's published instance ID.
+	known, id := map[string]bool{}, ""
+	var all, picked []Standing
 	for {
-		var standings []Standing
-		// Poll remote processes periodically, while local services wake immediately via s.wake.
+		// Another process is polled for its published page, while local services wake the wait through the channel tending returns.
 		var wake <-chan struct{}
+		registered := true
 		if elsewhere {
-			page, _, ok := r.pageOf(pid)
-			if !ok {
+			page, found, ok := r.pageOf(pid)
+			switch {
+			case ok:
+				all, id = page.standings(), found
+			case id == "":
 				return nil, false, fmt.Errorf("No running icebath process with PID %d has active services on this machine.", pid)
+			case r.ownerGone(id):
+				if until != UntilDown {
+					return nil, false, &Exited{PID: pid, Until: until}
+				}
+				all = nil
 			}
-			standings = page.standings()
+			// A page that could not be read while its process still holds the instance lock leaves the last snapshot standing.
 		} else {
 			r.sample()
-			standings = r.here()
-			r.services.mu.Lock()
-			wake = r.services.wake
-			r.services.mu.Unlock()
+			all, registered, wake = r.tending()
 		}
-		picked := standings
-		if len(names) > 0 {
-			picked = nil
-			for _, name := range names {
-				i := slices.IndexFunc(standings, func(s Standing) bool { return s.Name == strings.ToLower(strings.TrimSpace(name)) })
-				if i < 0 {
-					return nil, false, unknownService(name, standings)
-				}
-				picked = append(picked, standings[i])
+		if registered {
+			var (
+				met bool
+				err error
+			)
+			if picked, met, err = weigh(all, wanted, known, until, any, visible); err != nil || met {
+				return picked, met, err
 			}
-		}
-		met := 0
-		for _, standing := range picked {
-			if standing.reached(until) {
-				met++
-			}
-		}
-		if met > 0 && (any || met == len(picked)) || len(picked) == 0 {
-			return picked, true, nil
 		}
 		select {
 		case <-ctx.Done():
@@ -872,6 +934,52 @@ func (r *Runner) Await(ctx context.Context, names []string, until string, any bo
 		case <-time.After(awaitPoll):
 		}
 	}
+}
+
+// weigh selects target services from a snapshot and evaluates whether all (or any) reached until.
+// known accumulates already-seen lowercase service names so a service disappearing mid-wait
+// counts as down rather than unknown.
+func weigh(all []Standing, names []string, known map[string]bool, until string, any bool,
+	visible func([]Standing) []Standing) ([]Standing, bool, error) {
+	seen := all
+	if visible != nil {
+		seen = visible(slices.Clone(all))
+	}
+	picked, away := seen, 0
+	switch {
+	case len(names) > 0:
+		picked = nil
+		for _, name := range names {
+			named := func(s Standing) bool { return s.Name == name }
+			if i := slices.IndexFunc(seen, named); i >= 0 {
+				picked = append(picked, seen[i])
+				continue
+			}
+			if i := slices.IndexFunc(all, named); i >= 0 && !all[i].Claims || i < 0 && !known[name] {
+				return nil, false, unknownService(name, seen)
+			}
+			away++
+		}
+	case len(seen) == 0:
+		for _, standing := range all {
+			if standing.Claims {
+				away++
+			}
+		}
+	}
+	for _, standing := range all {
+		known[standing.Name] = true
+	}
+	reached := 0
+	if until == UntilDown {
+		reached = away
+	}
+	for _, standing := range picked {
+		if standing.reached(until) {
+			reached++
+		}
+	}
+	return picked, reached == len(picked)+away || any && reached > 0, nil
 }
 
 // reached reports whether s satisfies the wait target until.

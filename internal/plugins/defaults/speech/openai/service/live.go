@@ -41,6 +41,9 @@ func live(ctx context.Context, job *speech.Job, hints speech.Hints, partial func
 		speech.LiveRate, w, partial), nil
 }
 
+// KeyAdvice returns setup guidance when the server rejects the WebSocket for a missing key (speech.Unkeyed).
+func (w *realtime) KeyAdvice() string { return w.catalog.KeyAdvice }
+
 // realtime manages a realtime transcription WebSocket session and adapts its language field or model when the server rejects them.
 type realtime struct {
 	job     *speech.Job

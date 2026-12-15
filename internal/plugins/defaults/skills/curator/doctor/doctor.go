@@ -2,11 +2,13 @@ package doctor
 
 import (
 	"context"
+	"runtime"
 	"strings"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/doctor"
 	"github.com/nickheyer/icebath/v2/internal/skills"
+	skillsconfig "github.com/nickheyer/icebath/v2/internal/skills/config"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -21,7 +23,40 @@ func Register(registry *doctor.Registry, registered *skills.Registry) {
 func (c checks) Checks(*config.Config) []doctor.Check {
 	return []doctor.Check{
 		{Name: "curator.snapshots", Title: "Skill snapshots", Area: doctor.AreaExtensions, Order: 23, Run: c.snapshots},
+		{Name: "curator.locks", Title: "Skill locks", Area: doctor.AreaExtensions, Order: 24, Run: c.locks},
 	}
+}
+
+// locks reports which OS mechanism prevents commands from modifying locked skills locally, its limitations, and why stronger
+// enforcement is inactive. It warns when skills are locked with no active enforcement.
+func (c checks) locks(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
+	scope := c.skills.Scope(cfg, "")
+	hold := scope.LockHold()
+	detail := strings.Join(hold.Limits, "\n")
+	if hold.Why != "" {
+		detail = strings.TrimSpace(detail + "\n" + hold.Why)
+	}
+	if hold.Enforced {
+		return []doctor.Finding{{Status: doctor.Good, Text: strings.TrimSuffix(hold.Text, "."), Detail: detail}}, nil
+	}
+	roots, err := scope.LockedRoots()
+	if err == nil && len(roots) == 0 {
+		return []doctor.Finding{{Status: doctor.Note, Key: "unheld", Text: strings.TrimSuffix(hold.Text, "."), Detail: detail}}, nil
+	}
+	fix := ""
+	switch {
+	case skillsconfig.Hold(cfg) == skillsconfig.HoldOff:
+		fix = "Set Lock protection under Skills in /config to Every command."
+	case runtime.GOOS == "linux":
+		fix = "Install util-linux and allow unprivileged user namespaces, or run a kernel that has Landlock."
+	case runtime.GOOS == "darwin":
+		fix = "Start icebath outside the sandbox it runs in."
+	}
+	if fix == "" {
+		// Nothing the user can change on this operating system.
+		return []doctor.Finding{{Status: doctor.Note, Key: "unheld", Text: strings.TrimSuffix(hold.Text, "."), Detail: detail}}, nil
+	}
+	return []doctor.Finding{{Status: doctor.Warn, Key: "unheld", Text: strings.TrimSuffix(hold.Text, "."), Detail: detail, Fix: fix}}, nil
 }
 
 // snapshots checks skill snapshots for unreadable folders and leftover backup copies from failed restores.

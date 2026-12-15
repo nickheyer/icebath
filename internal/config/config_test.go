@@ -1,6 +1,9 @@
 package config_test
 
 import (
+	"bytes"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -880,5 +883,265 @@ func TestScopedRegistrantAndSinglePassGet(t *testing.T) {
 	_ = cfg.Sections()
 	if itemsCalls != 1 || otherCalls != 1 {
 		t.Fatalf("Sections() calls: items=%d other=%d", itemsCalls, otherCalls)
+	}
+}
+
+func TestWithoutRefusesTextItCannotRead(t *testing.T) {
+	called := false
+	take := func(*yaml.Node) { called = true }
+
+	out, err := config.Without([]byte("providers:\n\tx: {api_key: plain}\n"), take)
+	if out != nil {
+		t.Fatalf("Without returned bytes on invalid YAML: %q", out)
+	}
+	if called {
+		t.Fatal("Without invoked take on invalid YAML")
+	}
+	unparsed, ok := errors.AsType[*config.UnparsedError](err)
+	if !ok {
+		t.Fatalf("Without error = %v, want *config.UnparsedError", err)
+	}
+	if msg := unparsed.Error(); !strings.HasPrefix(msg, "The settings text is not valid YAML at line 2") || !strings.HasSuffix(msg, ".") {
+		t.Fatalf("UnparsedError.Error() = %q", msg)
+	}
+
+	for _, tc := range []struct {
+		name string
+		raw  string
+		want string
+	}{
+		{
+			name: "root list",
+			raw:  "- api_key: plain\n",
+			want: "config.yaml in profile work contains a list instead of named settings, so it cannot be exported without its keys. " +
+				"Fix it under Settings files in /settings and export again.",
+		},
+		{
+			name: "root scalar",
+			raw:  "plain\n",
+			want: "config.yaml in profile work contains plain text instead of named settings, so it cannot be exported without its keys. " +
+				"Fix it under Settings files in /settings and export again.",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			called = false
+			got, err := config.Without([]byte(tc.raw), take)
+			if got != nil || called {
+				t.Fatalf("Without(%q) = (%q, called=%v), want (nil, false)", tc.raw, got, called)
+			}
+			unparsed, ok := errors.AsType[*config.UnparsedError](err)
+			if !ok {
+				t.Fatalf("Without(%q) error = %v, want *config.UnparsedError", tc.raw, err)
+			}
+			if gotMsg := unparsed.Refusal("config.yaml in profile work", "it cannot be exported without its keys", "export again"); gotMsg != tc.want {
+				t.Fatalf("Refusal() = %q, want %q", gotMsg, tc.want)
+			}
+		})
+	}
+}
+
+func TestWithoutLeavesTextWithNoSettingsAlone(t *testing.T) {
+	for _, raw := range [][]byte{
+		nil,
+		[]byte(""),
+		[]byte("# only a comment\n"),
+		[]byte("null\n"),
+	} {
+		got, err := config.Without(raw, func(*yaml.Node) { t.Fatal("take called on empty settings text") })
+		if err != nil || !bytes.Equal(got, raw) {
+			t.Fatalf("Without(%q) = (%q, %v), want unchanged with nil error", raw, got, err)
+		}
+	}
+}
+
+func TestWithoutRefusesTextAfterAnEmptyFirstDocument(t *testing.T) {
+	multi := []byte("---\n---\nproviders: {x: {api_key: plain}}\n")
+	got, err := config.Without(multi, func(*yaml.Node) { t.Fatal("take called on multi-document YAML") })
+	if got != nil {
+		t.Fatalf("Without(multi-doc) returned bytes %q, want nil", got)
+	}
+	unparsed, ok := errors.AsType[*config.UnparsedError](err)
+	if !ok {
+		t.Fatalf("Without(multi-doc) error = %v, want *config.UnparsedError", err)
+	}
+	refusal := unparsed.Refusal("config.yaml in profile work", "it cannot be exported without its keys", "export again")
+	if !strings.Contains(refusal, "contains more than one YAML document") {
+		t.Fatalf("Refusal() = %q, want multi-document wording", refusal)
+	}
+
+	single := []byte("---\n")
+	got, err = config.Without(single, func(*yaml.Node) { t.Fatal("take called on empty single document") })
+	if err != nil || !bytes.Equal(got, single) {
+		t.Fatalf("Without(%q) = (%q, %v), want unchanged", single, got, err)
+	}
+}
+
+func TestSetReplacesAliasKeyInProfileConfig(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv(config.ManagedDirEnv, filepath.Join(dir, "managed"))
+	t.Setenv(config.ManagedSystemEnv, "")
+	profilePath := filepath.Join(dir, "profiles", "default", "config.yaml")
+	if err := os.MkdirAll(filepath.Dir(profilePath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(profilePath, []byte("n: &n title\nui:\n  *n : old\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := config.New(dir)
+	cfg.Register(config.Sections{{Key: "ui", Title: "UI", Settings: []config.Setting{
+		{Key: "ui.title", Title: "Title", Default: ""},
+	}}})
+	if err := cfg.Load(); err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.Use("default"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cfg.Close() })
+
+	if err := cfg.Set("ui.title", "new"); err != nil {
+		t.Fatalf("Set(ui.title): %v", err)
+	}
+	written, err := os.ReadFile(profilePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc yaml.Node
+	if err := yaml.Unmarshal(written, &doc); err != nil {
+		t.Fatalf("written config.yaml failed to parse: %v\n%s", err, written)
+	}
+	root := doc.Content[0]
+	var uiNode *yaml.Node
+	for i := 0; i+1 < len(root.Content); i += 2 {
+		if root.Content[i].Value == "ui" {
+			uiNode = root.Content[i+1]
+			break
+		}
+	}
+	if uiNode == nil || uiNode.Kind != yaml.MappingNode {
+		t.Fatalf("missing ui mapping in:\n%s", written)
+	}
+	titleCount := 0
+	titleVal := ""
+	for i := 0; i+1 < len(uiNode.Content); i += 2 {
+		if uiNode.Content[i].Value == "title" {
+			titleCount++
+			titleVal = uiNode.Content[i+1].Value
+		}
+	}
+	if titleCount != 1 || titleVal != "new" {
+		t.Fatalf("ui.title count=%d value=%q, want 1 and \"new\" in:\n%s", titleCount, titleVal, written)
+	}
+}
+
+func TestListSettingNamesOfAcceptsUnknownItemsWithoutWarning(t *testing.T) {
+	cfg, dir := setup(t)
+	cfg.Register(config.Sections{{Key: "demo", Title: "Demo", Settings: []config.Setting{
+		{
+			Key:     "demo.items",
+			Title:   "Items",
+			Default: []string{},
+			NamesOf: func(*config.Config) []config.Option {
+				return []config.Option{{Value: "installed", Title: "Installed Item"}}
+			},
+		},
+	}}})
+	var warnings []string
+	cfg.Telling(func(text string) { warnings = append(warnings, text) })
+
+	path := filepath.Join(dir, "profiles", "default", "config.yaml")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("demo:\n  items:\n    - installed\n    - uninstalled-skill\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.Load(); err != nil {
+		t.Fatal(err)
+	}
+
+	got := cfg.GetStringSlice("demo.items")
+	if !slices.Equal(got, []string{"installed", "uninstalled-skill"}) {
+		t.Fatalf("demo.items = %q, want [installed uninstalled-skill]", got)
+	}
+	if len(warnings) != 0 {
+		t.Fatalf("unexpected warnings for NamesOf list: %q", warnings)
+	}
+	_, setting, ok := cfg.Setting("demo.items")
+	if !ok {
+		t.Fatal("demo.items setting not found")
+	}
+	if _, set, whole := setting.Taken([]any{"installed", "uninstalled-skill"}); !set || !whole {
+		t.Fatalf("Taken = (set=%v, whole=%v), want (true, true)", set, whole)
+	}
+	if _, err := setting.Check([]any{"installed", "uninstalled-skill"}); err != nil {
+		t.Fatalf("Check rejected unknown NamesOf item: %v", err)
+	}
+}
+
+func TestListSettingOptionsErrorNamesItemCapsAllowedAndSkipsToAList(t *testing.T) {
+	cfg, dir := setup(t)
+	many := make([]config.Option, 20)
+	for i := range many {
+		many[i] = config.Option{Value: fmt.Sprintf("opt-%02d", i)}
+	}
+	cfg.Register(config.Sections{{Key: "strict", Title: "Strict", Settings: []config.Setting{
+		{Key: "strict.list", Title: "Chosen", Default: []string{}, Options: func() []config.Option { return many }},
+		{Key: "strict.secret", Title: "Tokens", Default: []string{}, Secret: true, Options: config.Options(config.Option{Value: "ok"})},
+	}}})
+
+	var warnings []string
+	cfg.Telling(func(text string) { warnings = append(warnings, text) })
+
+	path := filepath.Join(dir, "profiles", "default", "config.yaml")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("strict:\n  list:\n    - opt-00\n    - bogus-item\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.Load(); err != nil {
+		t.Fatal(err)
+	}
+	_ = cfg.GetStringSlice("strict.list")
+
+	if len(warnings) != 1 {
+		t.Fatalf("warnings = %q, want 1 warning", warnings)
+	}
+	warn := warnings[0]
+	if strings.Contains(warn, "to a list") {
+		t.Fatalf("warning misleadingly blamed list shape: %s", warn)
+	}
+	if !strings.Contains(warn, "has an invalid value for strict.list:") {
+		t.Fatalf("warning missing clear prefix: %s", warn)
+	}
+	if !strings.Contains(warn, `Chosen contains unknown item "bogus-item".`) {
+		t.Fatalf("warning did not name offending item: %s", warn)
+	}
+	if !strings.Contains(warn, "and 8 more.") || strings.Contains(warn, "opt-19") {
+		t.Fatalf("warning did not cap allowed options: %s", warn)
+	}
+
+	// Secret list validation errors must not echo the invalid secret value.
+	_, sec, ok := cfg.Setting("strict.secret")
+	if !ok {
+		t.Fatal("strict.secret setting not found")
+	}
+	if _, err := sec.Check([]any{"super-secret-value"}); err == nil || strings.Contains(err.Error(), "super-secret-value") {
+		t.Fatalf("secret list error = %v, must fail without echoing secret", err)
+	}
+
+	// Wrong shape (scalar instead of list) still names the wrong value.
+	warnings = nil
+	if err := os.WriteFile(path, []byte("strict:\n  list: 123\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.Load(); err != nil {
+		t.Fatal(err)
+	}
+	_ = cfg.GetStringSlice("strict.list")
+	if len(warnings) != 1 || !strings.Contains(warnings[0], "sets strict.list to 123, which is invalid:") {
+		t.Fatalf("wrong-shape warning = %q, want scalar shape warning", warnings)
 	}
 }

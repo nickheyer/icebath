@@ -3,10 +3,8 @@ package cards
 import (
 	"bytes"
 	"errors"
-	"image"
-	_ "image/gif"
-	_ "image/jpeg"
 	"image/png"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -16,11 +14,9 @@ import (
 	"unicode"
 
 	tea "charm.land/bubbletea/v2"
-	_ "golang.org/x/image/bmp"
-	_ "golang.org/x/image/tiff"
-	_ "golang.org/x/image/webp"
 
 	"github.com/nickheyer/icebath/v2/pkg/filedrop"
+	"github.com/nickheyer/icebath/v2/pkg/pictures"
 	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
@@ -41,52 +37,75 @@ const (
 	imageQuestion = "What do you see in this image?"
 )
 
-// imageReads maps supported image formats to MIME types; imageMade lists formats converted to PNG before sending.
+// imageReads maps the image formats a model reads as they are to MIME types. imageMade lists the formats converted to PNG before
+// sending, so the terminal app attaches every format the server's attach path takes.
 var (
 	imageReads = map[string]string{"png": "image/png", "jpeg": "image/jpeg", "gif": "image/gif", "webp": "image/webp"}
-	imageMade  = map[string]bool{"bmp": true, "tiff": true}
+	imageMade  = map[string]bool{"bmp": true, "tiff": true, "ico": true, "avif": true, "heic": true}
 )
 
 // inspect validates an image file and returns its format and pixel dimensions.
 func inspect(path string) (string, int, int, error) {
-	info, err := os.Stat(path)
-	if err != nil {
-		return "", 0, 0, readFailure(err)
-	}
-	if info.Size() > maxImage {
-		said := lang.Window()
-		return "", 0, 0, lang.Errorf("Image size: %s. Maximum: %s.", said.Size(float64(info.Size())), said.Size(maxImage))
-	}
-	f, err := os.Open(path)
-	if err != nil {
-		return "", 0, 0, readFailure(err)
-	}
-	defer f.Close()
-	config, format, err := image.DecodeConfig(f)
-	switch {
-	case err != nil, imageReads[format] == "" && !imageMade[format]:
-		return "", 0, 0, lang.Errorf("Unsupported image format. Use PNG, JPEG, GIF, WebP, BMP or TIFF.")
-	case config.Width*config.Height > maxPixels:
-		said := lang.Window()
-		return "", 0, 0, lang.Errorf("The image is %s by %s pixels and exceeds the pixel limit.", said.Number(config.Width), said.Number(config.Height))
-	}
-	return format, config.Width, config.Height, nil
+	_, format, width, height, err := examined(path)
+	return format, width, height, err
 }
 
-// readImage loads an image file as an Attachment, converting BMP and TIFF images to PNG.
+// examined reads an image file within maxImage and validates its format and pixel count from its header through the guarded pictures
+// reader, returning its bytes, format and pixel dimensions. Anything other than a regular file is refused before it is opened, since a
+// named pipe would wait for a writer and a device could be read without end, and no read goes past maxImage.
+func examined(path string) ([]byte, string, int, int, error) {
+	tooLarge := func(size int64) error {
+		said := lang.Window()
+		return lang.Errorf("Image size: %s. Maximum: %s.", said.Size(float64(size)), said.Size(maxImage))
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, "", 0, 0, readFailure(err)
+	}
+	if !info.Mode().IsRegular() {
+		return nil, "", 0, 0, lang.Errorf("Could not read the file.")
+	}
+	if info.Size() > maxImage {
+		return nil, "", 0, 0, tooLarge(info.Size())
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, "", 0, 0, readFailure(err)
+	}
+	defer file.Close()
+	if opened, err := file.Stat(); err != nil || !opened.Mode().IsRegular() || !os.SameFile(info, opened) {
+		return nil, "", 0, 0, lang.Errorf("Could not read the file.")
+	}
+	data, err := io.ReadAll(io.LimitReader(file, maxImage+1))
+	if err != nil {
+		return nil, "", 0, 0, readFailure(err)
+	}
+	if len(data) > maxImage {
+		return nil, "", 0, 0, tooLarge(int64(len(data)))
+	}
+	format, width, height, err := pictures.Probe(data)
+	switch {
+	case errors.Is(err, pictures.ErrFormat), err == nil && imageReads[format] == "" && !imageMade[format]:
+		return nil, "", 0, 0, lang.Errorf("Unsupported image format. Use PNG, JPEG, GIF, WebP, BMP, TIFF, ICO, AVIF or HEIC.")
+	case err != nil:
+		return nil, "", 0, 0, lang.Errorf("Could not read the image.")
+	case int64(width)*int64(height) > maxPixels:
+		said := lang.Window()
+		return nil, "", 0, 0, lang.Errorf("The image is %s by %s pixels and exceeds the pixel limit.", said.Number(width), said.Number(height))
+	}
+	return data, format, width, height, nil
+}
+
+// readImage loads an image file as an Attachment, converting BMP, TIFF, ICO, AVIF and HEIC images to PNG.
 func readImage(path string) (Attachment, error) {
-	format, _, _, err := inspect(path)
+	data, format, _, _, err := examined(path)
 	if err != nil {
 		return Attachment{}, err
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return Attachment{}, readFailure(err)
 	}
 	if media := imageReads[format]; media != "" {
 		return Attachment{Path: path, MediaType: media, Data: data}, nil
 	}
-	decoded, _, err := image.Decode(bytes.NewReader(data))
+	decoded, _, err := pictures.Read(data, maxPixels)
 	if err != nil {
 		return Attachment{}, lang.Errorf("Could not read the image.")
 	}
@@ -100,20 +119,38 @@ func readImage(path string) (Attachment, error) {
 // readAttachment loads and validates an attachment file, routing images through readImage and capping non-image size at maxImage.
 func readAttachment(path, media string) (Attachment, error) {
 	ext := strings.ToLower(filepath.Ext(filepath.Clean(path)))
-	if strings.HasPrefix(media, "image/") || imageTypes[ext] != "" || filedrop.ImageExtensions[ext] {
+	if strings.HasPrefix(media, "image/") || filedrop.ImageExtensions[ext] {
 		return readImage(path)
 	}
+	tooLarge := func(size int64) error {
+		said := lang.Window()
+		return lang.Errorf("File size: %s. Maximum: %s.", said.Size(float64(size)), said.Size(maxImage))
+	}
+	// Only a regular file is read, as for images, and never past maxImage.
 	info, err := os.Stat(path)
 	if err != nil {
 		return Attachment{}, readFailure(err)
 	}
-	if info.Size() > maxImage {
-		said := lang.Window()
-		return Attachment{}, lang.Errorf("File size: %s. Maximum: %s.", said.Size(float64(info.Size())), said.Size(maxImage))
+	if !info.Mode().IsRegular() {
+		return Attachment{}, lang.Errorf("Could not read the file.")
 	}
-	data, err := os.ReadFile(path)
+	if info.Size() > maxImage {
+		return Attachment{}, tooLarge(info.Size())
+	}
+	file, err := os.Open(path)
 	if err != nil {
 		return Attachment{}, readFailure(err)
+	}
+	defer file.Close()
+	if opened, err := file.Stat(); err != nil || !opened.Mode().IsRegular() || !os.SameFile(info, opened) {
+		return Attachment{}, lang.Errorf("Could not read the file.")
+	}
+	data, err := io.ReadAll(io.LimitReader(file, maxImage+1))
+	if err != nil {
+		return Attachment{}, readFailure(err)
+	}
+	if len(data) > maxImage {
+		return Attachment{}, tooLarge(int64(len(data)))
 	}
 	return Attachment{Path: path, MediaType: media, Data: data}, nil
 }

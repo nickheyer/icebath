@@ -21,6 +21,7 @@ import (
 	kanbanconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/runner"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/internal/tools/redact"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -108,7 +109,7 @@ func remark(ctx context.Context, store *board.Store, actor, id, mark, reason str
 	if reason == "" {
 		return
 	}
-	if _, err := store.Comment(ctx, id, actor, mark+": "+reason); err != nil {
+	if _, err := store.Comment(ctx, id, actor, tools.AuthorOf(ctx), tools.GuardOf(ctx), mark+": "+reason); err != nil {
 		log.Warn().Str("board", store.Slug()).Str("task", id).Err(err).Msg("Failed to save transition reason as task comment")
 	}
 }
@@ -593,7 +594,8 @@ func (v *Verbs) create(c *call) (string, error) {
 		Parents: c.All("parent"), Workspace: workspace, Tenant: c.Value("tenant"), Priority: priority, Triage: c.Has("triage"),
 		Key: c.Value("key"), MaxRuntime: runtime, MaxRetries: retries, Skills: c.All("skill"), Model: c.Value("model"),
 		Provider: c.Value("provider"), Effort: effort, Goal: c.Has("goal"), GoalTurns: turns, Contract: c.Value("contract"),
-		Blocked: c.Has("blocked"), Session: c.from.Session, CreatedBy: c.actor(), Project: project, Unlinked: unlinked})
+		Blocked: c.Has("blocked"), Session: c.from.Session, CreatedBy: c.actor(), Project: project, Unlinked: unlinked,
+		By: tools.AuthorOf(c.ctx), Guard: tools.GuardOf(c.ctx)})
 	if err != nil {
 		return "", err
 	}
@@ -677,7 +679,8 @@ func (v *Verbs) swarm(c *call) (string, error) {
 	project, unlinked := c.project()
 	laid, err := c.store.Swarm(c.ctx, board.SwarmSpec{Goal: goal, Title: c.Value("title"), Workers: workers,
 		Verifier: nobody(c.Value("verifier")), Synthesizer: nobody(c.Value("synthesizer")), Tenant: c.Value("tenant"), Key: c.Value("key"),
-		CreatedBy: c.actor(), Priority: priority, Workspace: workspace, Effort: effort, Project: project, Unlinked: unlinked})
+		CreatedBy: c.actor(), Priority: priority, Workspace: workspace, Effort: effort, Project: project, Unlinked: unlinked,
+		By: tools.AuthorOf(c.ctx), Guard: tools.GuardOf(c.ctx)})
 	if err != nil {
 		return "", err
 	}
@@ -955,7 +958,7 @@ func (v *Verbs) comment(c *call) (string, error) {
 		mark := fmt.Sprintf("\n\n[trimmed to %d chars by --max-len]", most)
 		body = strings.TrimRightFunc(strs.Head(body, max(most-utf8.RuneCountInString(mark), 0)), unicode.IsSpace) + mark
 	}
-	_, err = c.store.Comment(c.ctx, id, c.actor(), body)
+	_, err = c.store.Comment(c.ctx, id, c.actor(), tools.AuthorOf(c.ctx), tools.GuardOf(c.ctx), body)
 	switch {
 	case errors.Is(err, board.ErrNoTask):
 		return "", errors.New(v.missing(c.ctx, c.store, "no such task: "+id, id))
@@ -1155,7 +1158,8 @@ func (v *Verbs) edit(c *call) (string, error) {
 	if !c.Has("result") && (c.Has("summary") || c.Has("metadata")) {
 		return "", c.Wrong("--summary and --metadata require --result.")
 	}
-	change := board.Edit{Title: c.Pointer("title"), Body: c.Pointer("body"), Result: c.Pointer("result"), Summary: c.Pointer("summary")}
+	change := board.Edit{Title: c.Pointer("title"), Body: c.Pointer("body"), Result: c.Pointer("result"), Summary: c.Pointer("summary"),
+		By: tools.AuthorOf(c.ctx), Guard: tools.GuardOf(c.ctx)}
 	priority, given, err := c.number("priority")
 	if err != nil {
 		return "", err

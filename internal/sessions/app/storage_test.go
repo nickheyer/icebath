@@ -243,3 +243,53 @@ func TestScreensDrawStoredTextSafely(t *testing.T) {
 		return []string{heldText(connect.NewError(connect.CodeAborted, text), "Delete anyway?")}
 	})
 }
+
+// repairing is a test SessionServiceHandler answering every prompt repair with response.
+type repairing struct {
+	sessionsv1connect.UnimplementedSessionServiceHandler
+	response *sessionsv1.RepairPromptsResponse
+}
+
+func (r *repairing) RepairPrompts(context.Context, *sessionsv1.RepairPromptsRequest) (*sessionsv1.RepairPromptsResponse, error) {
+	return r.response, nil
+}
+
+// heldRepair answers a profile-wide repair that cleared a, whose prompt was missing guidance, and held back b, which the server runs.
+func heldRepair(id, reason string) *sessionsv1.RepairPromptsResponse {
+	return &sessionsv1.RepairPromptsResponse{
+		Findings: []*sessionsv1.PromptFinding{{Id: id, Reason: reason}, {Id: "b", Reason: reason}},
+		Cleared:  []string{id},
+		Held:     []*sessionsv1.PromptFinding{{Id: "b", Reason: "The server runs this session for chat-a. Clone it to change it here."}},
+	}
+}
+
+// Clearing prompts says which sessions were cleared and why, which were held back and who runs them, and how to rebuild the held ones.
+func TestClearingPromptsSaysWhatWasHeldBackAndHowToRebuildIt(t *testing.T) {
+	kit := windowKit(t)
+	s := &storage{kit: kit, service: served(&repairing{response: heldRepair("a", "Missing guidance for configured tools: x")})}
+	out := &jobPage{}
+	outcome, held := s.clear(&sessionsv1.RepairPromptsRequest{Apply: true}, out)
+	want := []string{
+		"Cleared 1 system prompt. Each cleared session will rebuild its prompt on the next message.",
+		"a: Missing guidance for configured tools: x.",
+		"Skipped 1 session currently running in another window, process, or the server:",
+		"b: The server runs this session for chat-a. Clone it to change it here.",
+		heldRemedy,
+	}
+	if strings.Join(out.said, "\n") != strings.Join(want, "\n") {
+		t.Errorf("clearing prompts wrote %q, want %q", out.said, want)
+	}
+	if !held || !outcome.Problems || outcome.Err != nil || outcome.Note != "Cleared 1 system prompt. 1 session held back." {
+		t.Errorf("clearing prompts with a held session = %+v and held %v, want a warning naming both counts", outcome, held)
+	}
+	s = &storage{kit: kit, service: served(&repairing{response: &sessionsv1.RepairPromptsResponse{Cleared: []string{"a"}}})}
+	if outcome, held := s.clear(&sessionsv1.RepairPromptsRequest{Apply: true}, &jobPage{}); held || outcome.Problems {
+		t.Errorf("clearing prompts with nothing held = %+v and held %v, want no warning", outcome, held)
+	}
+	drawsSafely(t, "prompt repair lines", func(text string) []string {
+		s := &storage{kit: kit, service: served(&repairing{response: heldRepair(text, text)})}
+		out := &jobPage{}
+		s.clear(&sessionsv1.RepairPromptsRequest{Apply: true}, out)
+		return out.said
+	})
+}

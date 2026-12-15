@@ -5,9 +5,9 @@
   buildGoModule,
   python3,
   rev ? null,
-  # Python packages, as a function of the Python package set (ps: [ ps.numpy ]), that form the Python environment icebath's Python
-  # features run in. A Nix install never builds Python environments itself: each feature is admitted when this environment meets its
-  # requirements. With no packages the install builds them as any other install does.
+  # Python packages (as a function of the Python package set, e.g. ps: [ ps.numpy ]) included in icebath's
+  # Python environment. When non-empty, Python features run against this environment instead of creating
+  # virtualenvs. When empty, Python features build their own environments as usual.
   extraPythonPackages ? (_: [ ]),
 }:
 let
@@ -29,6 +29,7 @@ buildGoModule {
       ../internal
       ../pkg
       ../LICENSE
+      ../THIRD_PARTY_NOTICES
       ../README.md
     ];
   };
@@ -41,8 +42,8 @@ buildGoModule {
     "-w"
   ]
   ++ lib.optional (rev != null) "-X ${built}=icebath-build,,${rev},,";
-  # Write Nix install metadata alongside the binary for self-update/uninstall detection, and name the Python environment the package
-  # closes over so Python features are admitted against it (the store path in the stamp also keeps the environment alive).
+  # Write Nix install metadata alongside the binary for update/uninstall detection and record the
+  # closed-over Python environment so Python features use it (and Nix GC keeps it alive).
   postInstall = ''
     {
       echo method=nix
@@ -54,6 +55,7 @@ buildGoModule {
       ''}
     } > $out/bin/.icebath-install
     install -Dm644 LICENSE $out/share/licenses/icebath/LICENSE
+    install -Dm644 THIRD_PARTY_NOTICES $out/share/licenses/icebath/THIRD_PARTY_NOTICES
     install -Dm644 README.md $out/share/doc/icebath/README.md
   '';
   doCheck = false;

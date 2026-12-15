@@ -869,16 +869,76 @@ func (s *storage) prompts() tea.Cmd {
 				}
 				choices := []tui.Choice{{ID: "clear", Title: "Clear", Detail: "Rebuilds a fresh prompt on next message (misses prompt cache once)"}}
 				return f.PickVerb(said, choices, "", "Clear", func(tui.Choice) tea.Cmd {
-					s.hub.Busy("Clearing...")
-					return tui.Call(s.hub, func() (*sessionsv1.RepairPromptsResponse, error) {
-						return s.service.RepairPrompts(s.kit.Env.Ctx, &sessionsv1.RepairPromptsRequest{SessionId: r.GetSessionId(), Apply: true,
-							Profile: s.profile})
-					}, func(r *sessionsv1.RepairPromptsResponse) tea.Cmd {
-						return tea.Batch(f.End(), s.hub.Done("Cleared "+strs.Count(len(r.GetCleared()), "system prompt")+"."))
+					request := &sessionsv1.RepairPromptsRequest{SessionId: r.GetSessionId(), Apply: true, Profile: s.profile}
+					held := false
+					return f.Job("Clearing prompts", func(out tui.Output) tui.Outcome {
+						outcome, kept := s.clear(request, out)
+						held = kept
+						return outcome
+					}, func() tea.Cmd {
+						if held {
+							s.rebuildHeld()
+						}
+						return nil
 					})
 				})
 			})
 		})
+}
+
+// heldRemedy explains how to rebuild prompts for sessions that were skipped while active.
+const heldRemedy = "These sessions keep their current prompts. To rebuild them now, rebuild prompts for the whole profile so every " +
+	"session rebuilds its prompt on the next message, or run prompt repair again once they stop."
+
+// clear applies a prompt repair, listing each cleared session and its finding, followed by any active sessions
+// that were skipped along with their owners and rebuild instructions. Reports whether any session was skipped.
+func (s *storage) clear(request *sessionsv1.RepairPromptsRequest, out tui.Output) (tui.Outcome, bool) {
+	r, err := s.service.RepairPrompts(s.kit.Env.Ctx, request)
+	if err != nil {
+		return tui.Outcome{Err: err}, false
+	}
+	found := map[string]string{}
+	for _, finding := range r.GetFindings() {
+		found[finding.GetId()] = finding.GetReason()
+	}
+	cleared, held := r.GetCleared(), r.GetHeld()
+	note := "Cleared " + strs.Count(len(cleared), "system prompt") + "."
+	if len(cleared) == 0 {
+		out.Line("No system prompts were cleared.", tui.TonePlain)
+	} else {
+		out.Line(note+" Each cleared session will rebuild its prompt on the next message.", tui.ToneGood)
+	}
+	for _, id := range cleared {
+		out.Line(plain(id)+": "+strs.Sentence(plain(found[id])), tui.TonePlain)
+	}
+	if len(held) == 0 {
+		return tui.Outcome{Note: note}, false
+	}
+	out.Line("Skipped "+strs.Count(len(held), "session")+" currently running in another window, process, or the server:", tui.ToneWarn)
+	for _, finding := range held {
+		out.Line(plain(finding.GetId())+": "+strs.Sentence(plain(finding.GetReason())), tui.ToneWarn)
+	}
+	out.Line(heldRemedy, tui.TonePlain)
+	return tui.Outcome{Note: note + " " + strs.Count(len(held), "session") + " held back.", Problems: true}, true
+}
+
+// rebuildHeld offers to rebuild prompts for the whole profile, reaching active sessions skipped during repair.
+func (s *storage) rebuildHeld() {
+	question := cards.Question{Text: "Rebuild prompts for the whole profile now? Every session, including active ones, will rebuild its " +
+		"prompt on the next message and incur one prompt cache miss.", Verb: "Rebuild"}
+	rebuild := func() tea.Cmd {
+		s.hub.Busy("Marking sessions...")
+		return tui.Call(s.hub, func() (*sessionsv1.RefreshPromptsResponse, error) {
+			return s.service.RefreshPrompts(s.kit.Env.Ctx, &sessionsv1.RefreshPromptsRequest{Profile: s.profile})
+		}, func(r *sessionsv1.RefreshPromptsResponse) tea.Cmd {
+			return s.hub.Done(strs.Count(int(r.GetSessions()), "session") + " will rebuild their system prompts on their next message.")
+		})
+	}
+	if page, ok := s.hub.Top().(*cards.Page); ok {
+		page.Confirm(question, rebuild)
+		return
+	}
+	s.list.Confirm(question, rebuild)
 }
 
 // Through consumes a streaming session RPC via tui.Stream and sets ErrCut if the stream ends before receiving Done.

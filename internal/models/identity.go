@@ -108,7 +108,7 @@ func (m *Models) launcher(cfg *config.Config, route provider.Route) provider.Ins
 func located(command string, lookup func(name string) (string, bool), files []string) []string {
 	binary := ""
 	if found, ok := provider.Locate(command, lookup); ok {
-		if real, err := filepath.EvalSymlinks(found); err == nil {
+		if real, err := fsx.Real(found); err == nil {
 			if whole, err := filepath.Abs(real); err == nil {
 				real = whole
 			}

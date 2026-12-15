@@ -64,7 +64,7 @@ func (l Local) files() ([]File, error) {
 		}
 		return out, nil
 	}
-	root, err := filepath.EvalSymlinks(l.Folder)
+	root, err := fsx.Real(l.Folder)
 	if err != nil {
 		return nil, err
 	}

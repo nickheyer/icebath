@@ -405,7 +405,8 @@ func (a *Approvals) writeAllowlist(cfg *config.Config, key string, value any) (b
 	})
 }
 
-var errModes = fmt.Errorf("Mode must be %s, %s, or %s.", approvalsconfig.Manual, approvalsconfig.Smart, approvalsconfig.Off)
+// ErrModes is returned when an approval mode string is not recognized.
+var ErrModes = fmt.Errorf("Mode must be %s, %s, or %s.", approvalsconfig.Manual, approvalsconfig.Smart, approvalsconfig.Off)
 
 func moded(text string) bool {
 	switch text {
@@ -422,16 +423,16 @@ func checkMode(cfg *config.Config, _ string, value any) error {
 	case value == nil, ok && moded(text):
 		return nil
 	case !ok || !config.Referencing(text):
-		return errModes
+		return ErrModes
 	}
 	if moded(strings.ToLower(strings.TrimSpace(cast.ToString(cfg.Expanded(text))))) {
 		return nil
 	}
 	_, setting, _ := cfg.Setting(approvalsconfig.Mode)
 	if unset := cfg.Unset(setting, text); unset != "" {
-		return errors.New(errModes.Error() + " " + unset)
+		return errors.New(ErrModes.Error() + " " + unset)
 	}
-	return fmt.Errorf("%s is not a valid mode. %s", text, errModes.Error())
+	return fmt.Errorf("%s is not a valid mode. %s", text, ErrModes.Error())
 }
 
 // writeMode delegates approvals.mode writes through SetMode; nil resets fall back to default handling.
@@ -473,7 +474,7 @@ func (a *Approvals) SetMode(cfg *config.Config, mode string) (string, error) {
 		said = ModeTitle(cfg, mode)
 	}
 	if mode == "" {
-		return "", errModes
+		return "", ErrModes
 	}
 	if err := checkMode(cfg, approvalsconfig.Mode, mode); err != nil {
 		return "", err
@@ -488,10 +489,27 @@ func (a *Approvals) SetMode(cfg *config.Config, mode string) (string, error) {
 	return note, nil
 }
 
-// Winning returns a description of any active override (ICEBATH_YOLO_MODE, managed policy, or environment variable) taking precedence over Mode.
+// DefaultWord clears any explicit mode override so a profile returns to its default mode and a session follows its profile.
+const DefaultWord = "default"
+
+// ResetMode takes approvals.mode of cfg back to the default mode by removing what the profile's settings say, and returns a status
+// note, including any active override notice.
+func (a *Approvals) ResetMode(cfg *config.Config) (string, error) {
+	if err := cfg.Set(approvalsconfig.Mode, nil); err != nil {
+		return "", err
+	}
+	note := "Mode is the default again, " + ModeShown(cfg) + "."
+	if winning := a.Winning(cfg); winning != "" {
+		return note + " " + winning, nil
+	}
+	return note, nil
+}
+
+// Winning returns a description of any active override (ICEBATH_YOLO_MODE, managed policy, or environment variable) taking precedence
+// over Mode. A mode the managed policy pins that asks more than off wins over ICEBATH_YOLO_MODE too.
 func (a *Approvals) Winning(cfg *config.Config) string {
-	if a.launch {
-		return launched
+	if a.Launching(cfg) {
+		return ErrLaunched.Error()
 	}
 	_, setting, _ := cfg.Setting(approvalsconfig.Mode)
 	switch source, variable := cfg.Source(setting); source {
@@ -503,13 +521,16 @@ func (a *Approvals) Winning(cfg *config.Config) string {
 	return ""
 }
 
-// Skip toggles per-session approval skipping for session id and returns the status message.
-func (a *Approvals) Skip(id string, on bool) (string, error) {
+// Skip toggles per-session approval skipping for session id using cfg and returns the status message.
+// Turning it on is refused while managed policy pins a stricter mode than off.
+func (a *Approvals) Skip(cfg *config.Config, id string, on bool) (string, error) {
 	switch {
 	case id == "":
 		return "", errors.New(approvalsconfig.NoSession)
-	case !on && a.launch:
-		return "", errors.New(launched)
+	case on && belowPin(cfg, approvalsconfig.Off):
+		return "", pinRefusal(cfg)
+	case !on && a.Launching(cfg):
+		return "", ErrLaunched
 	}
 	prev := a.SessionMode(id)
 	a.SetYolo(id, on)
@@ -519,31 +540,24 @@ func (a *Approvals) Skip(id string, on bool) (string, error) {
 	return SkipNote(on), nil
 }
 
-// SetSessionMode sets or clears an explicit per-session approval mode ("manual", "smart", "off", or "") and returns a confirmation note.
-func (a *Approvals) SetSessionMode(id, mode string) (string, error) {
+// SetSessionMode sets or clears an explicit per-session approval mode ("manual", "smart", "off", or "") for session id using cfg
+// and returns a confirmation note. Modes less strict than a managed policy pin are refused, while stricter or equal modes and clearing
+// the override back to profile default are accepted.
+func (a *Approvals) SetSessionMode(cfg *config.Config, id, mode string) (string, error) {
 	if id == "" {
-		return "", errors.New(approvalsconfig.NoSession)
+		return "", errors.New(approvalsconfig.NoSessionMode)
 	}
 	mode = strings.ToLower(strings.TrimSpace(mode))
 	if mode != "" && !moded(mode) {
-		return "", errModes
+		return "", ErrModes
 	}
-	if a.launch && mode != approvalsconfig.Off {
-		return "", errors.New(launched)
+	if mode != "" && belowPin(cfg, mode) {
+		return "", pinRefusal(cfg)
 	}
-	wantYolo := mode == approvalsconfig.Off
-	a.mu.Lock()
-	s := a.session(id)
-	changed := s.yolo != wantYolo
-	s.mode = mode
-	s.yolo = wantYolo
-	hooks := a.yoloed
-	a.mu.Unlock()
-	if changed {
-		for _, hook := range hooks {
-			hook(id)
-		}
+	if a.Launching(cfg) && mode != approvalsconfig.Off {
+		return "", ErrLaunched
 	}
+	a.setMode(id, mode)
 	switch mode {
 	case approvalsconfig.Off:
 		return "This session now runs commands without asking.", nil
@@ -556,7 +570,8 @@ func (a *Approvals) SetSessionMode(id, mode string) (string, error) {
 	}
 }
 
-const launched = "icebath started with ICEBATH_YOLO_MODE set, so no session asks for approval until restart."
+// ErrLaunched is returned when changing session approval prompts while ICEBATH_YOLO_MODE is set for the process.
+var ErrLaunched = errors.New("icebath started with ICEBATH_YOLO_MODE set, so no session asks for approval until restart.")
 
 // SkipNote returns the confirmation note after toggling per-session approval skipping.
 func SkipNote(on bool) string {
@@ -571,16 +586,32 @@ func SkipKept() string {
 	return approvalsconfig.SkipTitle + " is still On. The agent runs every command without asking."
 }
 
-// Standing formats the current approval mode and any active override or session-skip status.
+// ModeKept returns the banner shown when loading a session with a stored approval mode: SkipKept for off, the mode title for manual or
+// smart, or "" when no mode is stored.
+func ModeKept(cfg *config.Config, mode string) string {
+	switch mode {
+	case approvalsconfig.Off:
+		return SkipKept()
+	case approvalsconfig.Manual, approvalsconfig.Smart:
+		return "This session still uses " + ModeTitle(cfg, mode) + "."
+	}
+	return ""
+}
+
+// Standing formats the active approval mode, any winning override (Winning), and any governing session override (Own, EffectiveMode).
+// Session overrides win over profile settings and environment overrides, and apply alongside managed pins only when at least as strict.
+// When launched with approvals globally disabled via ICEBATH_YOLO_MODE, session overrides have no effect and are omitted.
 func (a *Approvals) Standing(cfg *config.Config, id string) string {
 	said := "Mode is " + ModeShown(cfg) + "."
-	switch winning := a.Winning(cfg); {
-	case winning != "":
-		return said + " " + winning
-	case id != "" && a.Yolo(id):
-		return said + " " + approvalsconfig.SkipTitle + " is On."
-	case id != "" && a.SessionMode(id) != "":
-		return said + " This session uses " + ModeTitle(cfg, a.SessionMode(id)) + "."
+	if winning := a.Winning(cfg); winning != "" {
+		said += " " + winning
+	}
+	switch own := a.Own(cfg, id); {
+	case a.Launching(cfg):
+	case own == approvalsconfig.Off:
+		said += " " + approvalsconfig.SkipTitle + " is On."
+	case own != "":
+		said += " This session uses " + ModeTitle(cfg, own) + "."
 	}
 	return said
 }

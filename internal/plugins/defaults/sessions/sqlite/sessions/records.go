@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	approvalsconfig "github.com/nickheyer/icebath/v2/internal/approvals/config"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/sessions/authority"
 	"github.com/nickheyer/icebath/v2/internal/sessions/fault"
@@ -26,7 +27,7 @@ const columns = `s.id, s.profile, s.source, s.surface, s.owner, s.owner_since, s
 	COALESCE(s.estimated_cost_usd, 0), COALESCE(s.actual_cost_usd, 0), COALESCE(s.cost_status, ''), COALESCE(s.cost_source, ''),
 	COALESCE(s.pricing_version, ''), COALESCE(s.title, ''), COALESCE(s.title_source, ''), ` + rowRecency + `, COALESCE(s.last_activity_at, s.started_at),
 	COALESCE(s.last_activity_description, ''), COALESCE(s.last_activity_provenance, ''), s.rewind_count, s.archived, s.auto_archived, s.pinned,
-	s.hidden, s.yolo, s.last_read_at, s.runtime_revision, s.runtime_generation, s.fork_after_row_id, COALESCE(s.billing_mode, ''),
+	s.hidden, s.approval_mode, s.last_read_at, s.runtime_revision, s.runtime_generation, s.fork_after_row_id, COALESCE(s.billing_mode, ''),
 	COALESCE(s.project_id, ''), COALESCE(s.transport_profile, ''), ` + branchFirst + `, s.actual_cost_usd IS NOT NULL, COALESCE(s.project_id = '', 0)`
 
 // branchFirst selects the full text of the first user message sent in the opening branch of the row's
@@ -69,13 +70,13 @@ func scan(row scanner, extra ...any) (*sessionsv1.Session, error) {
 	var started, active float64
 	var ended, read, since, recent sql.NullFloat64
 	var owner, createdBy, branched string
-	var archived, autoArchived, pinned, hidden, yolo int
+	var archived, autoArchived, pinned, hidden int
 	dest := []any{&s.Id, &s.Profile, &s.Source, &s.Surface, &owner, &since, &createdBy, &s.Relation, &s.ConversationId, &s.SubagentId, &s.TranscriptPath,
 		&s.Account, &s.Effort, &s.Speed, &s.RouteFrom, &s.Peer.UserId, &s.Peer.SessionKey, &s.Peer.ChatId, &s.Peer.ChatType, &s.Peer.ThreadId,
 		&s.Peer.DisplayName, &s.Peer.Origin, &s.Model, &s.ModelConfig, &s.ParentId, &started, &ended, &s.EndReason, &s.Messages, &s.ToolCalls, &s.Usage.ApiCalls, &s.Usage.Input, &s.Usage.Output,
 		&s.Usage.CacheRead, &s.Usage.CacheWrite, &s.Usage.Reasoning, &s.Directory, &s.GitBranch, &s.GitRoot, &s.Provider, &s.BaseUrl,
 		&s.Usage.EstimatedCost, &s.Usage.ActualCost, &s.Usage.CostStatus, &s.Usage.CostSource, &s.Usage.PricingVersion, &s.Title, &s.TitleSource, &recent,
-		&active, &s.Activity, &s.LastActivityProvenance, &s.Rewinds, &archived, &autoArchived, &pinned, &hidden, &yolo, &read, &s.RuntimeRevision,
+		&active, &s.Activity, &s.LastActivityProvenance, &s.Rewinds, &archived, &autoArchived, &pinned, &hidden, &s.ApprovalMode, &read, &s.RuntimeRevision,
 		&s.RuntimeGeneration, &s.ForkAfterRowId, &s.BillingMode, &s.ProjectId, &s.TransportProfile, &branched, &s.Usage.Billed, &s.ProjectDetached}
 	if err := row.Scan(append(dest, extra...)...); err != nil {
 		return nil, err
@@ -111,7 +112,7 @@ func scan(row scanner, extra ...any) (*sessionsv1.Session, error) {
 	} else if createdBy != "" {
 		s.Owner = &sessionsv1.Owner{Process: createdBy}
 	}
-	s.Archived, s.AutoArchived, s.Pinned, s.Hidden, s.Yolo = archived != 0, autoArchived != 0, pinned != 0, hidden != 0, yolo != 0
+	s.Archived, s.AutoArchived, s.Pinned, s.Hidden = archived != 0, autoArchived != 0, pinned != 0, hidden != 0
 	return s, nil
 }
 
@@ -124,6 +125,15 @@ func preview(raw string) string {
 		raw = described
 	}
 	return strs.Line(raw)
+}
+
+// approvalMode validates a session approval mode (manual, smart, off, or empty to inherit the profile mode).
+func approvalMode(mode string) error {
+	switch mode {
+	case "", approvalsconfig.Manual, approvalsconfig.Smart, approvalsconfig.Off:
+		return nil
+	}
+	return fmt.Errorf("Invalid approval mode %q: expected manual, smart, off, or empty.", mode)
 }
 
 func (s *store) Create(ctx context.Context, session *sessionsv1.Session, list ...*sessionsv1.Message) (*sessionsv1.Session, error) {
@@ -146,6 +156,9 @@ func (s *store) Create(ctx context.Context, session *sessionsv1.Session, list ..
 		return nil, fmt.Errorf("unsupported session relation %q", relation)
 	case relation != "" && parent == "":
 		return nil, errors.New("child session with relation requires parent_id")
+	}
+	if err := approvalMode(session.GetApprovalMode()); err != nil {
+		return nil, err
 	}
 	started := seconds(at)
 	title, err := sessions.SanitizeTitle(session.GetTitle())
@@ -170,13 +183,14 @@ func (s *store) Create(ctx context.Context, session *sessionsv1.Session, list ..
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO sessions (id, profile, source, surface, created_by, relation, conversation_id, subagent_id, transcript_path,
 			user_id, session_key, chat_id, chat_type, thread_id, display_name, origin_json, model, model_config, parent_session_id, started_at, cwd,
-			git_branch, git_repo_root, billing_provider, billing_base_url, hidden, yolo, account)
+			git_branch, git_repo_root, billing_provider, billing_base_url, hidden, approval_mode, account)
 			VALUES (?, ?, ?, ?, ?, ?, ?, NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''),
 			NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), ?, NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), ?, ?, ?)`,
 			id, session.GetProfile(), source, surface, s.self(), relation, id, session.GetSubagentId(), session.GetTranscriptPath(),
 			peer.GetUserId(), peer.GetSessionKey(), peer.GetChatId(), peer.GetChatType(), peer.GetThreadId(), peer.GetDisplayName(), peer.GetOrigin(),
 			session.GetModel(), session.GetModelConfig(), parent, started, session.GetDirectory(), session.GetGitBranch(), session.GetGitRoot(),
-			session.GetProvider(), session.GetBaseUrl(), boolInt(session.GetHidden()), boolInt(session.GetYolo()), session.GetAccount()); err != nil {
+			session.GetProvider(), session.GetBaseUrl(), boolInt(session.GetHidden()), session.GetApprovalMode(),
+			session.GetAccount()); err != nil {
 			return err
 		}
 		// Inherit empty directory, git metadata, and (except for subagents) project_id from parent_session_id.

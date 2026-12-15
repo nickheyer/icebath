@@ -998,6 +998,8 @@ func (a *Agent) startAuto(ctx context.Context, profile string, doc *jsonx.Object
 	how := delegating{background: true, auto: true, restored: route}
 	if kept := a.async.unitRecord(profile, route.ID); kept != nil {
 		how.by, how.quiet = kept.By, kept.Quiet
+		// The resumed unit keeps acting for the chat sender who delegated it.
+		env.Author = kept.Sender
 	}
 	call := &tools.Call{Name: "delegate_task", SessionID: parent, Env: env, Args: map[string]any{"action": "continue", "subagent_id": id,
 		"message": message}}

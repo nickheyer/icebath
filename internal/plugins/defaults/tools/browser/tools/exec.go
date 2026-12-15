@@ -482,6 +482,12 @@ func (r *registrant) codeVerdict(cfg *config.Config, code string) (string, bool,
 	return "", sidecar, nil
 }
 
+// script reports the Python code a browser_exec call runs on this computer, where it can change files in the session's folder.
+func script(call *tools.Call) (string, string, bool) {
+	code, _ := call.Args["code"].(string)
+	return code, "", true
+}
+
 // workspace returns or creates the persistent workspace folder for browser_exec.
 func workspace(cfg *config.Config, task string) string {
 	path := execWorkspace(cfg)
@@ -718,6 +724,8 @@ func (r *registrant) execute(ctx context.Context, call *tools.Call) string {
 	if err != nil {
 		return errorJSON(err.Error())
 	}
+	// Cleared to run once approved and once every check that can still refuse without changing anything has passed.
+	call.Starting(ctx)
 	var proc execProc
 	dispatch := func() (any, error) {
 		said := r.sayer(cfg)

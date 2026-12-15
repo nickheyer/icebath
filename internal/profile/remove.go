@@ -3,6 +3,7 @@ package profile
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -146,6 +147,17 @@ func (p *Profiles) Rename(old, renamed string, by Asking) (Done, error) {
 		return nil
 	}
 	windows, err := p.act(context.Background(), actRename, []string{oldCanon}, newCanon, by, check, func() (bool, error) {
+		// Check all registrants that can block renaming before moving the folder while work is stopped
+		// (for example, queued session input, uncertain turn outcomes, external process locks, or name collisions).
+		// Rejecting after moving the folder would leave records referencing a deleted profile name.
+		if err := p.Registry.CheckMove(oldCanon, newCanon); err != nil {
+			why := err.Error()
+			if store, ok := errors.AsType[*StoreError](err); ok {
+				why = store.Err.Error()
+			}
+			return false, &ValueError{fmt.Sprintf("Cannot rename %s right now: %s. Nothing changed.", oldCanon,
+				strings.TrimRight(strs.Lower(why), "."))}
+		}
 		p.config.Forget(oldCanon)
 		if err := os.Rename(oldDir, newDir); err != nil {
 			return false, err

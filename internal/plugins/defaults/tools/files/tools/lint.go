@@ -22,6 +22,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
 	"github.com/nickheyer/icebath/v2/internal/tools/diff"
+	lockfence "github.com/nickheyer/icebath/v2/pkg/fence"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/jsonx"
 	"github.com/nickheyer/icebath/v2/pkg/proc"
@@ -206,7 +207,7 @@ func (o *ops) lintHere(code, content string) string {
 	cmd.Stdin = strings.NewReader(content)
 	cmd.Env = proc.Environ(env)
 	proc.HideWindow(cmd)
-	output, _ := cmd.CombinedOutput()
+	output, _ := lockfence.CombinedOutput(cmd)
 	return strings.ToValidUTF8(string(output), "�")
 }
 

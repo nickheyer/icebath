@@ -89,6 +89,14 @@ message RestoreResponse {
   repeated string kept_edits = 7;
   repeated string kept_oversize = 8;
   repeated string failed_deletes = 9;
+  // Short hash of the checkpoint that holds the files as they were right before this restore, which undoing the rollback returns to.
+  // Empty when no such checkpoint exists, in which case the rollback cannot be undone.
+  string safety = 10;
+  // Relative paths the restore removed because the checkpoint does not contain them.
+  repeated string deleted = 11;
+  // Relative paths the restore left as they are because a link, junction or mount point sits above them, which writing them would go
+  // through.
+  repeated string linked = 12;
 }
 
 message StatusRequest {

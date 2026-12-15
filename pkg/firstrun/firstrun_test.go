@@ -77,7 +77,7 @@ func TestThePlanShowsTheStepsOfTheWayStandingAsFoundAndDone(t *testing.T) {
 			progress: Progress{Way: Full, At: "model", Started: now, Gone: []string{"helpers"}},
 			shown:    "language=done model=done helpers=gone agent=due voice=due commands=due tools=due chats=due import=due blank=due keys=due",
 			current:  "agent", due: true},
-		{name: "finished run never reopens automatically even if model is unconfigured",
+		{name: "finished run that skipped a needed step stays unfinished but not due",
 			progress: Progress{Started: now, Finished: now.Add(time.Minute), Skipped: []string{"model"}},
 			shown:    "language=due model=skipped", current: "language", due: false, finished: false, needs: "model"},
 		{name: "skipped needed step clears due flag while remaining in needs",

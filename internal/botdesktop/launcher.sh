@@ -7,7 +7,7 @@
 set -euo pipefail
 
 : "${ICEBATH_BD_PROFILE:?}"      # profile name (display name in the VNC title)
-: "${ICEBATH_BD_DISPLAY_NUM:?}"  # allocated by runtime.go
+: "${ICEBATH_BD_DISPLAY_NUM:?}"  # allocated by runtime.go, or the first display to try when ICEBATH_BD_DISPLAY_MAX is set
 : "${ICEBATH_BD_SOCKET:?}"       # RFB unix socket path
 : "${ICEBATH_BD_XAUTH:?}"        # Xauthority path
 : "${ICEBATH_BD_ENV_FILE:?}"     # output env file for DISPLAY, XAUTHORITY, and DBUS_SESSION_BUS_ADDRESS
@@ -28,21 +28,46 @@ unset SESSION_MANAGER DBUS_SESSION_BUS_ADDRESS DISPLAY XAUTHORITY WAYLAND_DISPLA
 mkdir -p "$XDG_CONFIG_HOME/xfce4/xfconf/xfce-perchannel-xml" "$XDG_CONFIG_HOME/autostart" \
          "$XDG_CACHE_HOME" "$XDG_DATA_HOME" "$(dirname "$ICEBATH_BD_SOCKET")"
 
-export DISPLAY=":$ICEBATH_BD_DISPLAY_NUM"
 export XAUTHORITY="$ICEBATH_BD_XAUTH"
-
-# Remove stale X11 lock/socket only if the PID is dead; if alive, let Xvnc fail cleanly rather than disrupting another desktop.
 rm -f "$ICEBATH_BD_SOCKET"
-# no-tmp: ok - X11 lock and socket paths are fixed under /tmp by the X11 protocol.
-xlock="/tmp/.X${ICEBATH_BD_DISPLAY_NUM}-lock"
-if [[ -e "$xlock" ]] && ! kill -0 "$(tr -d ' ' < "$xlock" 2>/dev/null)" 2>/dev/null; then
-  rm -f "$xlock" "/tmp/.X11-unix/X${ICEBATH_BD_DISPLAY_NUM}"  # no-tmp: ok - X11 display socket path is fixed by the protocol.
-fi
-: > "$XAUTHORITY"; chmod 600 "$XAUTHORITY"
-# Pass the cookie via stdin so it stays hidden from ps.
-xauth -q -f "$XAUTHORITY" source - <<COOKIE
+
+# X11 lock and socket paths are fixed under /tmp by the X11 protocol and shared across all accounts on the machine.
+# taken reports whether an X server already uses display $1 (either a live lock PID or a bound socket).
+taken() {
+  local pid=
+  { read -r pid < "/tmp/.X$1-lock"; } 2>/dev/null || true  # no-tmp: ok - X11 lock path is fixed by the protocol.
+  pid=${pid//[[:space:]]/}
+  if [[ "$pid" =~ ^[0-9]+$ ]] && { kill -0 "$pid" 2>/dev/null || [[ -d "/proc/$pid" ]]; }; then
+    return 0
+  fi
+  grep -qE "[ @]/tmp/\.X11-unix/X$1\$" /proc/net/unix 2>/dev/null  # no-tmp: ok - X11 display socket path is fixed by the protocol.
+}
+
+# claim prepares display $1 for Xvnc, removing stale lock and socket files left by dead servers without disturbing live ones.
+# Passes the xauth cookie on stdin so it stays hidden from ps.
+claim() {
+  export DISPLAY=":$1"
+  if ! taken "$1"; then
+    rm -f "/tmp/.X$1-lock" "/tmp/.X11-unix/X$1" 2>/dev/null || true  # no-tmp: ok - X11 lock and socket paths are fixed by the protocol.
+  fi
+  : > "$XAUTHORITY"; chmod 600 "$XAUTHORITY"
+  xauth -q -f "$XAUTHORITY" source - <<COOKIE
 add $DISPLAY MIT-MAGIC-COOKIE-1 $(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
 COOKIE
+}
+
+# When ICEBATH_BD_DISPLAY_MAX is set (shared sandboxes), pick the first unused display in the range and advance if another desktop claims it first.
+DISPLAY_NUM=$ICEBATH_BD_DISPLAY_NUM
+next_display() {
+  while taken "$DISPLAY_NUM"; do
+    if (( DISPLAY_NUM >= ICEBATH_BD_DISPLAY_MAX )); then
+      echo "No free X display available for the agent desktop between :$ICEBATH_BD_DISPLAY_NUM and :$ICEBATH_BD_DISPLAY_MAX" >&2
+      exit 1
+    fi
+    DISPLAY_NUM=$((DISPLAY_NUM + 1))
+  done
+}
+[[ -z "${ICEBATH_BD_DISPLAY_MAX:-}" ]] || next_display
 
 # Select first available dark theme and icon pack, plus wallpaper.
 pick_theme() { local d t; for t in "$@"; do for d in /usr/share/themes "$HOME/.themes"; do [[ -d "$d/$t" ]] && { echo "$t"; return; }; done; done; echo "$1"; }
@@ -232,24 +257,45 @@ if [[ -n "${ICEBATH_BD_BROWSER_EXEC:-}" && -n "${ICEBATH_BD_BROWSER_EXEC_LINE:-}
   [[ -f "$d" ]] && sed -i "s|^Exec=.*|$(printf '%s' "$ICEBATH_BD_BROWSER_EXEC_LINE" | sed 's/[&|\\]/\\&/g')|" "$d"
 fi
 
+claim "$DISPLAY_NUM"
+
 # Test hook: stop after seeding config without starting Xvnc.
 [[ -n "${ICEBATH_BD_SEED_ONLY:-}" ]] && exit 0
 
 # Start Xvnc on a 0600 Unix socket only (-rfbport -1 disables TCP, so SecurityTypes None is restricted to same-UID processes).
 # -SendCutText=0 prevents clipboard leaks to viewers while preserving client paste (-AcceptCutText default) up to 256 KiB.
-Xvnc "$DISPLAY" -geometry "$GEOM" -depth "$DEPTH" -dpi 96 \
-  -rfbport -1 -rfbunixpath "$ICEBATH_BD_SOCKET" -rfbunixmode 0600 \
-  -SecurityTypes None -AlwaysShared -AcceptSetDesktopSize -FrameRate 30 -SendCutText=0 -MaxCutText 262144 \
-  -desktop "icebath:$ICEBATH_BD_PROFILE" -auth "$XAUTHORITY" -nolisten tcp \
-  -Log '*:stderr:30' 2> >(grep -v --line-buffered 'Could not resolve keysym' >&2) &
-XVNC_PID=$!
-trap 'kill "$XVNC_PID" 2>/dev/null || true' EXIT
-for _ in $(seq 1 100); do
-  xdpyinfo -display "$DISPLAY" >/dev/null 2>&1 && break
-  kill -0 "$XVNC_PID" 2>/dev/null || { echo "Xvnc exited during startup" >&2; exit 1; }
-  sleep 0.1
+XVNC_PID=
+trap '[[ -z "$XVNC_PID" ]] || kill "$XVNC_PID" 2>/dev/null || true' EXIT
+while :; do
+  Xvnc "$DISPLAY" -geometry "$GEOM" -depth "$DEPTH" -dpi 96 \
+    -rfbport -1 -rfbunixpath "$ICEBATH_BD_SOCKET" -rfbunixmode 0600 \
+    -SecurityTypes None -AlwaysShared -AcceptSetDesktopSize -FrameRate 30 -SendCutText=0 -MaxCutText 262144 \
+    -desktop "icebath:$ICEBATH_BD_PROFILE" -auth "$XAUTHORITY" -nolisten tcp \
+    -Log '*:stderr:30' 2> >(grep -v --line-buffered 'Could not resolve keysym' >&2) &
+  XVNC_PID=$!
+  up=
+  for _ in $(seq 1 100); do
+    if xdpyinfo -display "$DISPLAY" >/dev/null 2>&1; then
+      up=1
+      break
+    fi
+    kill -0 "$XVNC_PID" 2>/dev/null || break
+    sleep 0.1
+  done
+  [[ -z "$up" ]] || break
+  if kill -0 "$XVNC_PID" 2>/dev/null; then
+    echo "Xvnc startup timed out" >&2
+    exit 1
+  fi
+  # Xvnc exited during startup. If another desktop claimed this display first, try the next free display in the range.
+  if [[ -n "${ICEBATH_BD_DISPLAY_MAX:-}" ]] && taken "$DISPLAY_NUM"; then
+    next_display
+    claim "$DISPLAY_NUM"
+    continue
+  fi
+  echo "Xvnc exited during startup" >&2
+  exit 1
 done
-xdpyinfo -display "$DISPLAY" >/dev/null 2>&1 || { echo "Xvnc startup timed out" >&2; exit 1; }
 
 setxkbmap -display "$DISPLAY" us 2>/dev/null || true   # Enforce US keymap for RFB keysyms and xdotool.
 xsetroot -display "$DISPLAY" -solid '#1c1f29' 2>/dev/null || true

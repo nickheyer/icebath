@@ -40,6 +40,8 @@ type Options struct {
 	Policy *regexp2.Regexp
 	// Credential locations whose deletion, move or overwrite needs approval; the zero value holds the locations core names itself.
 	Secrets config.Secrets
+	// Shell state the commands start in from the session's earlier commands (exported variables, functions, aliases), or nil
+	Carried *shell.Carried
 }
 
 // Reader evaluates shell commands against hardline, dangerous, and guard rules for a single profile.
@@ -55,6 +57,10 @@ type Reader struct {
 	rules []compiled
 	// Cache mapping commands to whether their hardline scan completed within budget.
 	scans map[string]bool
+	// Unanalyzable constructs recorded during the last deny scan per command.
+	denials map[string]string
+	// Shell state the commands start in, read as set before each line
+	carried *shell.Carried
 }
 
 // Default policy rule matching -p and --profile without plugin-specific launch flags.
@@ -63,7 +69,8 @@ var basePolicy = PolicyRule(nil)
 // New returns a Reader configured with o.
 func New(o Options) *Reader {
 	r := &Reader{profile: o.Profile, icebath: icebathFolds(o.Homes), user: userFolds(), policy: o.Policy, rules: slices.Clone(dangerous),
-		credentials: []string{credentialDeleting(o.Secrets), credentialOverwriting(o.Secrets)}, scans: map[string]bool{}}
+		credentials: []string{credentialDeleting(o.Secrets), credentialOverwriting(o.Secrets)}, scans: map[string]bool{}, denials: map[string]string{},
+		carried: o.Carried}
 	if r.policy == nil {
 		r.policy = basePolicy
 	} else {
@@ -99,6 +106,11 @@ func (r *Reader) Key() string {
 	return strings.Join(parts, "\x00")
 }
 
+// Carried returns the shell state the reader's commands start in, or nil.
+func (r *Reader) Carried() *shell.Carried {
+	return r.carried
+}
+
 // FoldHomes rewrites configured icebath home paths to ~/.icebath and the user's home directory to ~.
 func (r *Reader) FoldHomes(command string) string {
 	return r.fold(command)
@@ -115,13 +127,17 @@ var (
 // Hardline returns the first matched hardline rule description, or empty if none matches.
 // Exceeding parser limits returns ParserLimit, and budget exhaustion falls back to a linear scan with FallbackSuffix.
 func (r *Reader) Hardline(command string) string {
-	l := shell.New(command)
+	l := shell.NewIn(command, r.carried)
 	verdict, complete := "", true
 	switch err := l.Run(func() { verdict = r.hardline(l, command) }); {
 	case errors.Is(err, shell.ErrDeep):
 		verdict = ParserLimit
 	case errors.Is(err, shell.ErrSpent):
 		verdict, complete = r.unread(command), false
+	}
+	// A construct the reader cannot read (a program on standard input it cannot see, a bound it reached) leaves the scan incomplete.
+	if l.Incomplete() != "" {
+		complete = false
 	}
 	r.scans[command] = complete
 	return verdict
@@ -135,7 +151,8 @@ func (r *Reader) unread(command string) string {
 	return ""
 }
 
-// ScanIncomplete reports whether the hardline scan of command exhausted its budget, running Hardline if uncached.
+// ScanIncomplete reports whether the hardline scan of command exhausted its budget or met a construct it cannot read, running Hardline
+// if uncached.
 func (r *Reader) ScanIncomplete(command string) bool {
 	complete, known := r.scans[command]
 	if !known {
@@ -147,7 +164,7 @@ func (r *Reader) ScanIncomplete(command string) bool {
 
 // Dangerous returns the first dangerous rule description matched by command, ScanIncomplete if budget-limited, or empty.
 func (r *Reader) Dangerous(command string) string {
-	l := shell.New(command)
+	l := shell.NewIn(command, r.carried)
 	found := ""
 	switch err := l.Run(func() {
 		r.walkDangerous(l, command, nil, func(description string) bool {
@@ -168,7 +185,7 @@ func (r *Reader) Dangerous(command string) string {
 
 // Contents returns unique content-rule descriptions matched by command, or nil if scanning exceeds the budget.
 func (r *Reader) Contents(command string) []string {
-	l := shell.New(command)
+	l := shell.NewIn(command, r.carried)
 	var keys []string
 	if err := l.Run(func() {
 		r.walkDangerous(l, command, contentRules, func(description string) bool {
@@ -185,7 +202,7 @@ func (r *Reader) Contents(command string) []string {
 
 // Variants returns all command variants generated for dangerous rule matching within a single budget.
 func (r *Reader) Variants(command string) []string {
-	l := shell.New(command)
+	l := shell.NewIn(command, r.carried)
 	var out []string
 	_ = l.Run(func() {
 		for variant := range r.variantSeq(l, command, 0, nil, false) {
@@ -213,7 +230,7 @@ func (r *Reader) hardline(l shell.Lexer, command string) string {
 		table = hardlineNoWhatIf
 	}
 	var capped []string
-	for variant := range l.HardlineVariants(command, floors{r}, &capped) {
+	for variant := range l.HardlineVariants(command, floors{r: r}, &capped) {
 		lower := pythonLowerName(variant)
 		masked, done := "", false
 		for _, c := range table {
@@ -323,7 +340,7 @@ func (r *Reader) walkDangerous(l shell.Lexer, command string, only map[string]bo
 		return
 	}
 	for f := range execFindings(l, r.normalize(l, command)) {
-		if !each(f.description) {
+		if f.description != "" && !each(f.description) {
 			return
 		}
 	}

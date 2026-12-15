@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"runtime"
 	"strconv"
 	"syscall"
 	"time"
@@ -33,24 +34,51 @@ func brokenPipe(err error) bool {
 
 var peekNamedPipe = windows.NewLazySystemDLL("kernel32.dll").NewProc("PeekNamedPipe")
 
-// readChunk checks PeekNamedPipe and reads available bytes, sleeping timeout if empty.
-func readChunk(f *os.File, buf []byte, timeout time.Duration) (int, bool, error) {
-	var available uint32
-	if r, _, err := peekNamedPipe.Call(f.Fd(), 0, 0, 0, uintptr(unsafe.Pointer(&available)), 0); r == 0 {
-		return 0, false, err
+// OutputPipe creates a pipe for capturing child process output. The read end uses overlapped I/O registered with the runtime completion
+// port so read deadlines and wakeups work cleanly, while the write end is a standard synchronous handle for child stdout.
+func OutputPipe() (*os.File, *os.File, error) {
+	read, write, err := overlappedPipe()
+	if err != nil {
+		return nil, nil, err
 	}
-	if available == 0 {
-		time.Sleep(timeout)
-		return 0, false, nil
+	return os.NewFile(uintptr(read), "|0"), os.NewFile(uintptr(write), "|1"), nil
+}
+
+// readUnpolled reads from an output pipe that does not support read deadlines (not opened for overlapped I/O).
+// It polls PeekNamedPipe in short capped increments up to limit, returning io.EOF when the write end closes.
+func readUnpolled(f *os.File, buf []byte, limit time.Duration) (int, bool, error) {
+	deadline := time.Now().Add(limit)
+	step := 5 * time.Millisecond
+	const maxStep = 25 * time.Millisecond
+	for {
+		var available uint32
+		r, _, err := peekNamedPipe.Call(f.Fd(), 0, 0, 0, uintptr(unsafe.Pointer(&available)), 0)
+		runtime.KeepAlive(f)
+		if r == 0 {
+			if brokenPipe(err) {
+				return 0, false, io.EOF
+			}
+			return 0, false, err
+		}
+		if available > 0 {
+			n, err := f.Read(buf[:min(int(available), len(buf))])
+			if n > 0 {
+				return n, true, nil
+			}
+			if err == nil || brokenPipe(err) {
+				err = io.EOF
+			}
+			return 0, false, err
+		}
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			return 0, false, nil
+		}
+		time.Sleep(min(step, remaining))
+		if step < maxStep {
+			step = min(step*2, maxStep)
+		}
 	}
-	n, err := f.Read(buf[:min(int(available), len(buf))])
-	if n > 0 {
-		return n, true, nil
-	}
-	if err == nil {
-		err = io.EOF
-	}
-	return 0, false, err
 }
 
 // NewSession hides the console window and starts cmd in a new process group.
@@ -60,6 +88,9 @@ func NewSession(cmd *exec.Cmd) {
 }
 
 func groupOf(pid int) (int, error) { return pid, nil }
+
+// inLed always returns false on Windows, where commands are tracked by their assigned Job Object instead of POSIX sessions.
+func inLed(int) bool { return false }
 
 // terminate requests graceful termination of pid via taskkill.
 func terminate(pid int) { taskkill(false, false, pid) }

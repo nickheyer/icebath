@@ -14,9 +14,10 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	webhooksconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/webhooks/config"
-	filesconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/files/config"
 	"github.com/nickheyer/icebath/v2/internal/runner"
 	"github.com/nickheyer/icebath/v2/internal/sessions/authority"
+	"github.com/nickheyer/icebath/v2/internal/tools"
+	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
 	"github.com/nickheyer/icebath/v2/pkg/hooksig"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -139,7 +140,10 @@ func (s *Service) receive(ctx context.Context, cfg *config.Config, name string, 
 			journal.update(keeping, entry, func(r *Received) { r.Status, r.Reason, r.Code = statusHeld, heldReason, http.StatusAccepted })
 			return http.StatusAccepted, answered{status: statusHeld, reason: heldReason}.body(id)
 		}
-		log.Warn().Str("webhook", hook.Name).Err(err).Msg("Failed to queue webhook event while paused; dispatching immediately")
+		log.Warn().Str("webhook", hook.Name).Err(err).Msg("Failed to queue webhook event while paused")
+		result := answered{code: http.StatusServiceUnavailable, status: statusFailed, reason: "Failed to queue the paused event. Retry the request."}
+		journal.update(keeping, entry, func(r *Received) { r.Status, r.Reason, r.Code = result.status, result.reason, result.code })
+		return result.code, result.body(id)
 	}
 	var result answered
 	if hook.Owner != "" {
@@ -153,19 +157,38 @@ func (s *Service) receive(ctx context.Context, cfg *config.Config, name string, 
 	return result.code, result.body(id)
 }
 
-// take evaluates filters, scripts, and delivery targets, then dispatches or queues the event.
+// take evaluates the route against the event, then acts on the event or adds it to its coalesced group.
 func (s *Service) take(ctx context.Context, cfg *config.Config, hook *Hook, header http.Header, rawBody []byte, payload any,
 	event, id, entry string, count int) answered {
+	arrived, dropped, ok := s.prepare(ctx, cfg, hook, header, rawBody, payload, event, id, entry, count, nil)
+	if !ok {
+		return dropped
+	}
+	if count <= 1 && hook.CronJob == "" && !hook.DeliverOnly && hook.Coalesce != nil && s.groups.add(arrived) {
+		return answered{code: http.StatusAccepted, status: statusCoalesced, reason: "Waiting for more events in the same group."}
+	}
+	return s.act(ctx, arrived)
+}
+
+// prepare evaluates a route against one event (accepted types, filters, script, delivery targets, and prompt) and returns the
+// arrival to execute or the drop response. If earlier is non-nil and uses the same script, its transformed payload is reused so
+// a single event never runs the same script twice.
+func (s *Service) prepare(ctx context.Context, cfg *config.Config, hook *Hook, header http.Header, rawBody []byte, payload any,
+	event, id, entry string, count int, earlier *arrival) (*arrival, answered, bool) {
 	if len(hook.Events) > 0 && !containsFold(hook.Events, event) {
-		return answered{code: http.StatusOK, status: statusIgnored, reason: "Webhook does not accept " + event + " events."}
+		return nil, answered{code: http.StatusOK, status: statusIgnored, reason: "Webhook does not accept " + event + " events."}, false
 	}
 	if !passes(cfg, hook.Filters, payload, event, headerMap(header)) {
-		return answered{code: http.StatusOK, status: statusIgnored, reason: "Event did not match webhook filters."}
+		return nil, answered{code: http.StatusOK, status: statusIgnored, reason: "Event did not match webhook filters."}, false
 	}
-	if hook.Script != "" {
+	switch {
+	case hook.Script == "":
+	case earlier != nil && earlier.hook.Script == hook.Script:
+		payload = earlier.payload
+	default:
 		kept, reshaped, why := s.script(ctx, cfg, hook, payload)
 		if !kept {
-			return answered{code: http.StatusOK, status: statusIgnored, reason: why}
+			return nil, answered{code: http.StatusOK, status: statusIgnored, reason: why}, false
 		}
 		if len(reshaped) > 0 {
 			payload = reshaped
@@ -173,27 +196,36 @@ func (s *Service) take(ctx context.Context, cfg *config.Config, hook *Hook, head
 	}
 	deliver, err := s.addresses(cfg, hook, payload, event)
 	if err != nil {
-		return answered{code: http.StatusUnprocessableEntity, status: statusFailed, reason: strs.Full(err.Error())}
+		return nil, answered{code: http.StatusUnprocessableEntity, status: statusFailed, reason: strs.Full(err.Error())}, false
 	}
 	told := prompt(hook.Prompt, payload, event, hook.Name)
 	if kind := s.of(hook); kind.Prompt != nil {
 		told = kind.Prompt(hook, payload, event)
 	}
-	arrived := &arrival{profile: cfg.Profile(), cfg: cfg, hook: hook, header: header.Clone(), body: bytes.Clone(rawBody), payload: payload,
-		event: event, id: id, entry: entry, prompt: told, deliver: deliver, count: max(count, 1)}
+	return &arrival{profile: cfg.Profile(), cfg: cfg, hook: hook, header: header.Clone(), body: bytes.Clone(rawBody), payload: payload,
+		event: event, id: id, entry: entry, prompt: told, deliver: deliver, count: max(count, 1)}, answered{}, true
+}
+
+// act carries out a prepared event the way its route asks: it triggers the route's scheduled job, delivers the rendered message without
+// an agent, or starts an agent run.
+func (s *Service) act(ctx context.Context, event *arrival) answered {
 	switch {
-	case hook.CronJob != "":
-		return s.fire(ctx, arrived)
-	case hook.DeliverOnly:
-		return s.deliverOnly(ctx, arrived)
-	case count <= 1 && hook.Coalesce != nil && s.groups.add(arrived):
-		return answered{code: http.StatusAccepted, status: statusCoalesced, reason: "Waiting for more events in the same group."}
+	case event.hook.CronJob != "":
+		return s.fire(ctx, event)
+	case event.hook.DeliverOnly:
+		return s.deliverOnly(ctx, event)
 	}
-	run, err := s.dispatch(arrived, coalescedPrompt(arrived.prompt, arrived.count))
+	run, err := s.dispatch(event, coalescedPrompt(event.prompt, event.count))
 	if err != nil {
 		return answered{code: http.StatusServiceUnavailable, status: statusFailed, reason: strs.Full(err.Error())}
 	}
 	return answered{code: http.StatusAccepted, status: statusAccepted, run: run.ID}
+}
+
+// sameRoute reports whether two loads for a route name refer to the same route instance, rejecting routes recreated, replaced
+// by settings, or taken over by a plugin.
+func sameRoute(a, b *Hook) bool {
+	return a.Declared == b.Declared && a.Owner == b.Owner && a.Created.Equal(b.Created)
 }
 
 func containsFold(list []string, word string) bool {
@@ -267,7 +299,7 @@ func (s *Service) fire(ctx context.Context, event *arrival) answered {
 	scheduler, err := s.host.Scheduler()
 	if err == nil {
 		text := fmt.Sprintf("Webhook %s triggered this run with a %s event.\n\n%s", event.hook.Name, event.event, event.prompt)
-		err = scheduler.Event(ctx, event.cfg, event.hook.CronJob, text)
+		err = scheduler.Event(ctx, event.cfg, event.hook.CronJob, text, eventKey(event.hook.Name, event.entry))
 	}
 	if err != nil {
 		return answered{code: http.StatusConflict, status: statusFailed, reason: strs.Full(err.Error())}
@@ -302,6 +334,18 @@ func (s *Service) deliverOnly(ctx context.Context, event *arrival) answered {
 	return answered{code: http.StatusOK, status: statusDelivered, run: run.ID}
 }
 
+// routeSender prefixes the author ID for webhook-triggered runs before the route name.
+const routeSender = "webhook:"
+
+// eventKey builds the deduplication key stored in the run ledger (runner.Request.Events) from the route and journal entry.
+// Disk replay uses this key to avoid launching duplicate runs after a crash. Notices without a journal entry return "".
+func eventKey(hook, entry string) string {
+	if entry == "" {
+		return ""
+	}
+	return routeSender + hook + "/" + entry
+}
+
 // request builds the runner.Request for an event run.
 func (s *Service) request(event *arrival, text string) runner.Request {
 	hook := event.hook
@@ -309,9 +353,16 @@ func (s *Service) request(event *arrival, text string) runner.Request {
 	if event.deliver != "" {
 		deliver = event.deliver
 	}
+	// Attributes webhook runs to the route rather than the local user so scheduled tasks and commands receive minimal permissions.
+	// Leaves Bot false because webhooks do not reply back, allowing each event to start a fresh bot exchange like a user message.
+	sender := tools.Author{ID: routeSender + hook.Name, Name: "Webhook " + hook.Name}
 	request := runner.Request{Profile: event.profile, Source: Source, Origin: hook.Name, Title: "Webhook " + hook.Name, Text: hint + text,
-		Display: "Webhook " + hook.Name + " received a " + event.event + " event.", Skills: hook.Skills, Unattended: true, Deliver: deliver,
-		Failure: deliver, Settings: filesconfig.JobSettings(hook.Writable), Principal: authority.PrincipalWebhook.With(hook.Name)}
+		Display: "Webhook " + hook.Name + " received a " + event.event + " event.", Author: sender, Skills: hook.Skills, Unattended: true,
+		Deliver: deliver, Failure: deliver, Settings: toolsconfig.JobSettings(hook.Writable),
+		Principal: authority.PrincipalWebhook.With(hook.Name)}
+	if key := eventKey(hook.Name, event.entry); key != "" {
+		request.Events = []string{key}
+	}
 	if hook.Toolsets != nil {
 		request.Toolsets, request.Restricted = *hook.Toolsets, true
 	}
@@ -329,52 +380,86 @@ func (s *Service) dispatch(event *arrival, text string) (*runner.Run, error) {
 	return s.host.Dispatch(s.host.Context(), s.request(event, text), nil)
 }
 
-// settled dispatches the latest event in a coalesced group (or parks it on disk if paused) and updates journal entries.
+// settled evaluates the newest event in a coalesced group against the current route definition (or queues it if paused) and
+// updates every journal entry in the group. Re-evaluating from the stored request ensures route changes made while coalescing apply.
 func (s *Service) settled(event *arrival, count int, superseded []string) {
-	ctx := context.Background()
+	// The journal keeps the outcome even when icebath is shutting down.
+	keeping := context.Background()
 	journal := journalOf(event.cfg)
-	if hooks, err := s.routes(ctx, event.cfg); err == nil {
-		current := hooks[normalName(event.hook.Name)]
-		if current == nil || current.Disabled {
-			why := "Webhook was removed before coalesced events ran."
-			status := statusFailed
-			if current != nil && current.Disabled {
-				why, status = "Webhook was disabled before coalesced events ran.", statusRefused
-			}
-			for _, entry := range append(superseded, event.entry) {
-				journal.update(ctx, entry, func(r *Received) { r.Status, r.Reason = status, why })
-			}
-			return
+	fail := func(code int, status, why string) {
+		for _, entry := range append(superseded, event.entry) {
+			journal.update(keeping, entry, func(r *Received) { r.Code, r.Status, r.Reason = code, status, why })
 		}
 	}
+	hooks, err := s.routes(keeping, event.cfg)
+	if err != nil {
+		fail(http.StatusServiceUnavailable, statusFailed, "Failed to load webhooks before coalesced events ran.")
+		return
+	}
+	current := hooks[normalName(event.hook.Name)]
+	switch {
+	case current == nil:
+		fail(http.StatusNotFound, statusFailed, "Webhook was removed before coalesced events ran.")
+		return
+	case !sameRoute(current, event.hook):
+		fail(http.StatusNotFound, statusFailed, "Webhook was replaced by another route with the same name before coalesced events ran.")
+		return
+	case current.Disabled:
+		fail(http.StatusForbidden, statusRefused, "Webhook was disabled before coalesced events ran.")
+		return
+	case current.Problem != "":
+		fail(http.StatusServiceUnavailable, statusFailed, "Webhook configuration is invalid: "+current.Problem)
+		return
+	}
+	older := func(status, why string) {
+		for _, entry := range superseded {
+			journal.update(keeping, entry, func(r *Received) { r.Status, r.Reason = status, why })
+		}
+	}
+	const outdated = "Superseded by a newer event in the same group."
 	if s.paused(event.profile) {
-		if err := s.holdCount(event.cfg, event.hook, event.header, event.body, event.id, event.entry, count); err == nil {
-			for _, entry := range superseded {
-				journal.update(ctx, entry, func(r *Received) {
-					r.Status, r.Reason = statusIgnored, "Superseded by a newer event in the same group."
-				})
-			}
-			journal.update(ctx, event.entry, func(r *Received) {
-				r.Status, r.Reason, r.Code = statusHeld, heldReason, http.StatusAccepted
-			})
+		if err := s.holdCount(event.cfg, current, event.header, event.body, event.id, event.entry, count); err != nil {
+			log.Warn().Str("webhook", current.Name).Err(err).Msg("Failed to queue coalesced webhook events while paused")
+			fail(http.StatusServiceUnavailable, statusFailed, "Failed to queue coalesced events while paused.")
 			return
 		}
-	}
-	run, err := s.dispatch(event, coalescedPrompt(event.prompt, count))
-	for _, entry := range superseded {
-		journal.update(ctx, entry, func(r *Received) {
-			r.Status, r.Reason = statusIgnored, "Superseded by a newer event in the same group."
-			if err != nil {
-				r.Status, r.Reason = statusFailed, "Failed to dispatch coalesced event group."
-			}
+		older(statusIgnored, outdated)
+		journal.update(keeping, event.entry, func(r *Received) {
+			r.Status, r.Reason, r.Code = statusHeld, heldReason, http.StatusAccepted
 		})
+		return
 	}
-	journal.update(ctx, event.entry, func(r *Received) {
-		if err != nil {
-			r.Status, r.Reason = statusFailed, strs.Full(err.Error())
-			return
+	payload, ok := parseBody(event.body)
+	if !ok {
+		fail(http.StatusBadRequest, statusFailed, "Request body must be JSON or form-encoded.")
+		return
+	}
+	// The script, the scheduled job, and a delivery made without an agent stop when icebath shuts down.
+	ctx := s.host.Context()
+	arrived, result, ok := s.prepare(ctx, event.cfg, current, event.header, event.body, payload, event.event, event.id, event.entry, count,
+		event)
+	if !ok {
+		// The route as it is drops the newest event, and the newest event speaks for the group.
+		older(statusIgnored, outdated)
+		journal.update(keeping, event.entry, func(r *Received) { r.Status, r.Reason, r.Code = result.status, result.reason, result.code })
+		return
+	}
+	result = s.act(ctx, arrived)
+	if result.status == statusFailed {
+		older(statusFailed, "Failed to dispatch coalesced event group.")
+	} else {
+		older(statusIgnored, outdated)
+		did := "Dispatched"
+		switch {
+		case current.CronJob != "":
+			did = "Triggered scheduled job"
+		case current.DeliverOnly:
+			did = "Delivered"
 		}
-		r.Status, r.Reason, r.Run = statusAccepted, "Dispatched for "+strs.Count(count, "event")+" in group.", run.ID
+		result.reason = did + " for " + strs.Count(count, "event") + " in group."
+	}
+	journal.update(keeping, event.entry, func(r *Received) {
+		r.Status, r.Reason, r.Code, r.Run = result.status, result.reason, result.code, result.run
 	})
 }
 

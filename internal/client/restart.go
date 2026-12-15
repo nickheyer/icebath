@@ -202,16 +202,19 @@ func (r *restarted) replay(failure error, msg any) error {
 	}
 }
 
+// dialLocal is dialed, overridable by tests to inspect the transport created by resend.
+var dialLocal = dialed
+
 // resend sends the request to the server that serves the folder now, over a connection of its own, and reads its answer into msg. The
 // connection is kept for the call until Close.
 func (r *restarted) resend(ctx context.Context, msg any) error {
-	conn, _, transport, err := reach(ctx, r.bounds.served.dir, r.bounds.window)
+	conn, _, transport, err := dialLocal(ctx, r.bounds.served.dir, r.bounds.window)
 	if err != nil {
 		return connect.NewError(connect.CodeUnavailable, err.Error()).WithCause(err)
 	}
 	stream, err := conn.CallClientStream(ctx, r.spec)
 	if err != nil {
-		transport.CloseIdleConnections()
+		transport.release()
 		return err
 	}
 	if err = stream.Send(r.request); err == nil && r.closed {
@@ -222,7 +225,7 @@ func (r *restarted) resend(ctx context.Context, msg any) error {
 	}
 	if err != nil && lost(err) {
 		stream.Close()
-		transport.CloseIdleConnections()
+		transport.release()
 		return err
 	}
 	if r.stream != nil {
@@ -231,6 +234,6 @@ func (r *restarted) resend(ctx context.Context, msg any) error {
 	if r.release != nil {
 		r.release()
 	}
-	r.stream, r.failed, r.release = stream, nil, transport.CloseIdleConnections
+	r.stream, r.failed, r.release = stream, nil, transport.release
 	return err
 }

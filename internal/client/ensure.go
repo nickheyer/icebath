@@ -231,21 +231,23 @@ func starting(dir string, observed Observation) int {
 	return 0
 }
 
-// Attach brings about a ready server for the settings folder dir as Ensure does and connects window to it. The connection is nil
-// when the verdict is not ActAttach, or when the ready server gave no ticket, which the verdict then says.
-func Attach(ctx context.Context, dir string, window *Window, opts Ensuring) (*connect.Client, Verdict) {
-	verdict := Ensure(ctx, dir, opts)
+// Attach starts or locates a ready server for dir (like Ensure) and connects window to it. Returns a nil
+// connection if the verdict is not ActAttach or if the server did not issue a ticket (described in verdict).
+// Callers must invoke release when finished to close the connection permanently. Unreleased connections stay
+// open on both ends due to keepalive pings.
+func Attach(ctx context.Context, dir string, window *Window, opts Ensuring) (conn *connect.Client, verdict Verdict, release func()) {
+	verdict = Ensure(ctx, dir, opts)
 	if verdict.Action != ActAttach {
-		return nil, verdict
+		return nil, verdict, nil
 	}
-	conn, identity, err := Local(ctx, dir, window)
+	conn, identity, release, err := Local(ctx, dir, window)
 	if err != nil {
 		verdict.Action, verdict.Reason, verdict.Why = ActServeHere, ReasonTicket, err
 		verdict.Said = "The icebath server running on this computer could not be reached: " + err.Error()
-		return nil, verdict
+		return nil, verdict, nil
 	}
 	verdict.Identity = identity
-	return conn, verdict
+	return conn, verdict, release
 }
 
 // Message is what a client shows when it has no server to attach to: what happened and what to do when the verdict says so, else the

@@ -43,43 +43,25 @@ func (s *service) Prune(ctx context.Context, request *sessionsv1.PruneRequest) (
 		return &sessionsv1.PruneResponse{Estimate: estimate, Counts: counts}, nil
 	}
 	var blocked []string
+	var response *sessionsv1.PruneResponse
 	if s.sessions.Guarded() && !request.GetDryRun() {
-		preview := proto.Clone(request).(*sessionsv1.PruneRequest)
-		preview.DryRun = true
-		planned, err := store.Prune(ctx, preview)
-		if err != nil {
-			return nil, failure(err)
-		}
-		var allowed []string
-		for _, session := range planned.GetSessions() {
-			if s.guardDelete(ctx, store, session.GetId()) == nil {
-				allowed = append(allowed, session.GetId())
-			} else {
-				blocked = append(blocked, session.GetId())
+		response, err = store.PruneGuarded(ctx, request, func(id string) bool {
+			if s.guardDelete(ctx, store, id) != nil {
+				blocked = append(blocked, id)
+				return false
 			}
-		}
-		if len(blocked) > 0 {
-			slices.Sort(blocked)
-			blocked = slices.Compact(blocked)
-			if len(allowed) == 0 {
-				return &sessionsv1.PruneResponse{Counts: counts, Owned: planned.GetOwned() + int32(len(blocked)),
-					Pinned: planned.GetPinned(), Skipped: blocked}, nil
-			}
-			narrow := proto.Clone(filter).(*sessionsv1.Filter)
-			narrow.Ids = allowed
-			if request.NeverActiveDays != nil {
-				narrow.IncludeArchived, narrow.IncludeHidden, narrow.IncludeEmpty, narrow.IncludeChildren = true, true, true, true
-				request.NeverActiveDays = nil
-			}
-			request.Filter = narrow
-		}
+			return true
+		})
+	} else {
+		response, err = store.Prune(ctx, request)
 	}
-	response, err := store.Prune(ctx, request)
 	if response == nil {
 		return nil, failure(err)
 	}
 	response.Counts = counts
 	if len(blocked) > 0 {
+		slices.Sort(blocked)
+		blocked = slices.Compact(blocked)
 		response.Owned += int32(len(blocked))
 		skipped := append(slices.Clone(response.GetSkipped()), blocked...)
 		slices.Sort(skipped)
@@ -108,6 +90,9 @@ func (s *service) Archive(ctx context.Context, request *sessionsv1.ArchiveReques
 	if err != nil {
 		return nil, err
 	}
+	if request.GetRequestId() != "" && !request.GetDryRun() {
+		return s.archiveReceipted(ctx, store, filter, request)
+	}
 	// Exclude sessions guarded by active windows on this server before mutating.
 	var blocked int32
 	if (s.sessions.Guarded() || filter.GetIncludeOwned()) && !request.GetDryRun() {
@@ -123,8 +108,7 @@ func (s *service) Archive(ctx context.Context, request *sessionsv1.ArchiveReques
 				blocked++
 			}
 		}
-		replaying := request.GetRequestId() != "" && filter.GetIncludeArchived() && len(filter.GetIds()) > 0
-		if len(ids) == 0 && !replaying {
+		if len(ids) == 0 {
 			planned.Sessions = nil
 			planned.Owned += blocked
 			return planned, nil
@@ -133,13 +117,6 @@ func (s *service) Archive(ctx context.Context, request *sessionsv1.ArchiveReques
 			filter = proto.Clone(filter).(*sessionsv1.Filter)
 			filter.Ids = ids
 		}
-	}
-	if request.GetRequestId() != "" && !request.GetDryRun() {
-		response, err := s.archiveReceipted(ctx, store, filter, request)
-		if response != nil {
-			response.Owned += blocked
-		}
-		return response, err
 	}
 	response, err := store.Archive(ctx, filter, request.GetDryRun())
 	if response != nil {
@@ -157,7 +134,14 @@ func (s *service) archiveReceipted(ctx context.Context, store sessions.Store, fi
 	if err != nil {
 		return nil, failure(err)
 	}
-	targets := planned.GetSessions()
+	// Keeping the original ID filter for replay prevents an empty filter from selecting the entire profile.
+	targets := slices.DeleteFunc(planned.GetSessions(), func(session *sessionsv1.Session) bool {
+		if s.guardConversation(ctx, store, session.GetId()) != nil {
+			planned.Owned++
+			return true
+		}
+		return false
+	})
 	if filter.GetIncludeArchived() && len(filter.GetIds()) > 0 {
 		named, err := store.Sessions(ctx, filter.GetIds())
 		if err != nil {

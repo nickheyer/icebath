@@ -323,7 +323,7 @@ func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
 	r.yield.Store(false)
 	if !finite {
 		// Synchronous runs have no background listener, so route tool notices directly into the current run.
-		env.Notify = func(notice tools.Notice) error { return a.deliver(r, notice) }
+		env.Notify = func(notice tools.Notice) error { return a.deliver(r, notice, th.author) }
 	}
 	env.Yield = func() bool { return r.yield.Swap(false) }
 	// Release per-turn tool resources (including prior session ID if compaction created a continuation).

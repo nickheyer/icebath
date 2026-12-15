@@ -3,13 +3,18 @@ package backup
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -48,7 +53,7 @@ func (b *Backup) Verify(ctx context.Context, path string, progress Progress) (Ve
 	case Forged:
 		v.Problems = append(v.Problems, "Invalid signature; manifest changed after signing.")
 	}
-	scratch, err := os.MkdirTemp("", "icebath-verify-")
+	scratch, err := b.scratch(m.Members)
 	if err != nil {
 		return v, err
 	}
@@ -82,6 +87,35 @@ func (b *Backup) Verify(ctx context.Context, path string, progress Progress) (Ve
 	return v, nil
 }
 
+// scratchName matches verification scratch directories created by scratch, capturing the creating PID.
+var scratchName = regexp.MustCompile(`^\.icebath-check-([0-9]+)-[0-9]+$`)
+
+// scratchDisk checks free disk space for verification scratch folders (overridden in tests).
+var scratchDisk = fsx.Disk
+
+// scratch creates a temporary folder for extracting and verifying database members one at a time,
+// which the caller must remove. It lives under icebath's own backups folder rather than the system temp
+// directory, which is often a small in-memory filesystem where large databases would fail verification.
+// Stale scratch directories from exited processes are removed first, and the volume must fit the largest database.
+func (b *Backup) scratch(entries []Entry) (string, error) {
+	dir := b.own()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	sweepLeft(dir, scratchName)
+	var largest int64
+	for _, e := range entries {
+		if e.Database {
+			largest = max(largest, e.Size)
+		}
+	}
+	if free, _, ok := scratchDisk(dir); ok && largest > free {
+		return "", fmt.Errorf("Checking the backup's databases requires %s of free space in %s (%s available). Free up space and try again.",
+			strs.Size(float64(largest)), dir, strs.Size(float64(free)))
+	}
+	return os.MkdirTemp(dir, ".icebath-check-"+strconv.Itoa(os.Getpid())+"-")
+}
+
 // check verifies a member's SHA-256 checksum and, for databases, runs SQLite and feature checks on a temporary copy.
 func (b *Backup) check(ctx context.Context, src source, e Entry, scratch string) string {
 	return b.checkFor(ctx, src, e, "", scratch)
@@ -92,11 +126,16 @@ func (b *Backup) checkFor(ctx context.Context, src source, e Entry, targetProfil
 	if _, ok := b.livePath(e.Name); !ok {
 		return e.Name + " has an invalid backup member path."
 	}
-	r, err := src.open(e.Name)
+	opened, err := src.member(e)
+	if wrong, ok := errors.AsType[*missized](err); ok {
+		return wrong.Error()
+	}
 	if err != nil {
 		return e.Name + " is missing."
 	}
-	defer r.Close()
+	defer opened.Close()
+	// Never read past the manifest size, since disk-space checks for verification and restore rely on it.
+	r, over := bounded(opened, e)
 	digest := sha256.New()
 	var w io.Writer = digest
 	var out *os.File
@@ -109,7 +148,16 @@ func (b *Backup) checkFor(ctx context.Context, src source, e Entry, targetProfil
 		w = io.MultiWriter(digest, out)
 	}
 	if _, err := io.Copy(w, r); err != nil {
+		if out != nil {
+			sqlitex.Remove(out.Name())
+		}
 		return e.Name + " is unreadable: " + strs.Sentence(err.Error())
+	}
+	if over() {
+		if out != nil {
+			sqlitex.Remove(out.Name())
+		}
+		return (&missized{name: e.Name}).Error()
 	}
 	if hexOf(digest) != e.Digest {
 		return e.Name + " failed checksum verification."

@@ -23,7 +23,6 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/skills"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 const (
@@ -266,9 +265,9 @@ func (r *runner) upload(files []terminal.SyncFile) error {
 	return err
 }
 
-// download archives the sandbox ~/.icebath directory to a local tar file.
-func (r *runner) download(dest string) error {
-	data, err := r.exec("tar cf - --exclude='*.sock' -C / "+strs.Quote(strings.TrimLeft(terminal.SandboxProfile, "/")), 120*time.Second, nil, "bulk download", true)
+// download archives the requested subdirectories under the sandbox profile folder to a local tar file.
+func (r *runner) download(dest string, folders []string) error {
+	data, err := r.exec(terminal.ArchiveCommand("-", folders), 120*time.Second, nil, "bulk download", true)
 	if err != nil {
 		return err
 	}

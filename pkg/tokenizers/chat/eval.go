@@ -16,8 +16,70 @@ import (
 
 // loopValue represents the Jinja `loop` variable inside a for block.
 type loopValue struct {
-	fields *Dict
-	again  func(iterable any) (any, error)
+	// Items being iterated, current index, and recursive loop depth.
+	items []any
+	at    int
+	depth int
+	last  *changedCall
+	again func(iterable any) (any, error)
+}
+
+// field resolves attribute n on the loop context from its current iteration state.
+func (l *loopValue) field(n string) (any, bool) {
+	i, size := int64(l.at), int64(len(l.items))
+	switch n {
+	case "index":
+		return i + 1, true
+	case "index0":
+		return i, true
+	case "revindex":
+		return size - i, true
+	case "revindex0":
+		return size - i - 1, true
+	case "first":
+		return l.at == 0, true
+	case "last":
+		return l.at == len(l.items)-1, true
+	case "length":
+		return size, true
+	case "depth":
+		return int64(l.depth + 1), true
+	case "depth0":
+		return int64(l.depth), true
+	case "previtem":
+		if l.at > 0 {
+			return l.items[l.at-1], true
+		}
+		return Undefined{"previtem"}, true
+	case "nextitem":
+		if l.at+1 < len(l.items) {
+			return l.items[l.at+1], true
+		}
+		return Undefined{"nextitem"}, true
+	case "cycle":
+		return Callable(func(c *call) (any, error) {
+			if len(c.args) == 0 {
+				return nil, errors.New("chat: loop.cycle requires at least one argument")
+			}
+			return c.args[l.at%len(c.args)], nil
+		}), true
+	case "changed":
+		return Callable(func(c *call) (any, error) {
+			same := l.last.called && len(l.last.args) == len(c.args)
+			for i := 0; same && i < len(c.args); i++ {
+				same = c.r.equal(l.last.args[i], c.args[i])
+			}
+			l.last.called, l.last.args = true, c.args
+			return !same, nil
+		}), true
+	}
+	return nil, false
+}
+
+// changedCall tracks the last arguments passed to loop.changed across iterations.
+type changedCall struct {
+	called bool
+	args   []any
 }
 
 var (
@@ -27,22 +89,36 @@ var (
 
 // renderer executes parsed template AST nodes and writes output to a stack of string builders.
 type renderer struct {
+	*budget
 	scopes  []map[string]any
 	out     []*strings.Builder
-	depth   int
 	globals map[string]any
 	now     func() time.Time
 }
 
-func (r *renderer) write(s string) { r.out[len(r.out)-1].WriteString(s) }
+// write appends s to the innermost output buffer and counts it toward the render output limit.
+func (r *renderer) write(s string) {
+	r.writing(len(s))
+	r.out[len(r.out)-1].WriteString(s)
+}
 
-// capture executes nodes into a temporary buffer, used for set blocks and call blocks.
+// capture renders nodes into a temporary buffer for set, filter, call, and macro blocks. Each capture increments nesting depth to
+// stop recursive macro cycles.
 func (r *renderer) capture(nodes []node) (string, error) {
+	return r.captured(func() error { return r.run(nodes) })
+}
+
+// captured executes fill into a temporary output buffer and returns the rendered string.
+func (r *renderer) captured(fill func() error) (string, error) {
+	r.enter()
 	r.out = append(r.out, &strings.Builder{})
-	err := r.run(nodes)
+	err := fill()
 	b := r.out[len(r.out)-1]
 	r.out = r.out[:len(r.out)-1]
-	return b.String(), err
+	r.leave()
+	text := b.String()
+	r.produced(text, nil)
+	return text, err
 }
 
 func (r *renderer) push(vars map[string]any) { r.scopes = append(r.scopes, vars) }
@@ -70,6 +146,7 @@ func (r *renderer) run(nodes []node) error {
 }
 
 func (r *renderer) exec(n node) error {
+	r.step(1)
 	switch s := n.(type) {
 	case textNode:
 		r.write(s.s)
@@ -78,7 +155,7 @@ func (r *renderer) exec(n node) error {
 		if err != nil {
 			return err
 		}
-		r.write(toString(v))
+		r.write(r.str(v))
 	case ifNode:
 		for i, c := range s.conds {
 			v, err := r.eval(c)
@@ -126,7 +203,7 @@ func (r *renderer) exec(n node) error {
 			r.assign(s.names[0], v)
 			return nil
 		}
-		items := iterate(v)
+		items := r.iterate(v)
 		if len(items) != len(s.names) {
 			return fmt.Errorf("chat: %d values to unpack into %d names", len(items), len(s.names))
 		}
@@ -134,9 +211,9 @@ func (r *renderer) exec(n node) error {
 			r.assign(n, items[i])
 		}
 	case macroNode:
-		r.assign(s.name, r.macro(s.name, s.params, s.body))
+		r.assign(s.name, r.macro(s.params, s.body))
 	case callBlock:
-		caller := r.macro("caller", s.params, s.body)
+		caller := r.macro(s.params, s.body)
 		fn, err := r.eval(s.call.fn)
 		if err != nil {
 			return err
@@ -150,7 +227,7 @@ func (r *renderer) exec(n node) error {
 		if err != nil {
 			return err
 		}
-		r.write(toString(v))
+		r.write(r.str(v))
 	case filterBlock:
 		text, err := r.capture(s.body)
 		if err != nil {
@@ -162,7 +239,7 @@ func (r *renderer) exec(n node) error {
 				return err
 			}
 		}
-		r.write(toString(v))
+		r.write(r.str(v))
 	case withNode:
 		scope := map[string]any{}
 		for i, n := range s.names {
@@ -188,10 +265,11 @@ func (r *renderer) exec(n node) error {
 
 // loop executes a for statement over iterable, populating the loop context variable.
 func (r *renderer) loop(s forNode, iterable any, depth int) error {
-	items := iterate(iterable)
+	items := r.iterate(iterable)
 	if s.filter != nil {
 		var kept []any
 		for _, item := range items {
+			r.step(1)
 			r.push(map[string]any{})
 			if err := r.bind(s.targets, item); err != nil {
 				r.pop()
@@ -211,43 +289,15 @@ func (r *renderer) loop(s forNode, iterable any, depth int) error {
 	if len(items) == 0 {
 		return r.run(s.els)
 	}
+	last := &changedCall{}
 	for i, item := range items {
-		fields := NewDict()
-		n := int64(len(items))
-		fields.Set("index", int64(i+1))
-		fields.Set("index0", int64(i))
-		fields.Set("revindex", n-int64(i))
-		fields.Set("revindex0", n-int64(i)-1)
-		fields.Set("first", i == 0)
-		fields.Set("last", i == len(items)-1)
-		fields.Set("length", n)
-		fields.Set("depth", int64(depth+1))
-		fields.Set("depth0", int64(depth))
-		var prev, next any = Undefined{"previtem"}, Undefined{"nextitem"}
-		if i > 0 {
-			prev = items[i-1]
-		}
-		if i+1 < len(items) {
-			next = items[i+1]
-		}
-		fields.Set("previtem", prev)
-		fields.Set("nextitem", next)
-		at := i
-		fields.Set("cycle", Callable(func(c *call) (any, error) {
-			if len(c.args) == 0 {
-				return nil, errors.New("chat: loop.cycle requires at least one argument")
-			}
-			return c.args[at%len(c.args)], nil
-		}))
-		fields.Set("changed", Callable(func(c *call) (any, error) { return true, nil }))
-		lv := &loopValue{fields: fields}
+		r.step(1)
+		// Each iteration's loop context counts against the render memory budget because templates can retain it.
+		r.alloc(64)
+		lv := &loopValue{items: items, at: i, depth: depth, last: last}
 		if s.recursive {
 			lv.again = func(sub any) (any, error) {
-				r.out = append(r.out, &strings.Builder{})
-				err := r.loop(s, sub, depth+1)
-				b := r.out[len(r.out)-1]
-				r.out = r.out[:len(r.out)-1]
-				return b.String(), err
+				return r.captured(func() error { return r.loop(s, sub, depth+1) })
 			}
 		}
 		r.push(map[string]any{"loop": lv})
@@ -273,7 +323,7 @@ func (r *renderer) bind(targets []string, item any) error {
 		r.assign(targets[0], item)
 		return nil
 	}
-	parts := iterate(item)
+	parts := r.iterate(item)
 	if len(parts) != len(targets) {
 		return fmt.Errorf("chat: %d values to unpack into %d names", len(parts), len(targets))
 	}
@@ -284,7 +334,7 @@ func (r *renderer) bind(targets []string, item any) error {
 }
 
 // macro returns a Callable closed over the lexical scopes where the macro was defined.
-func (r *renderer) macro(n string, params []param, body []node) Callable {
+func (r *renderer) macro(params []param, body []node) Callable {
 	defined := slices.Clone(r.scopes)
 	return func(c *call) (any, error) {
 		scope := map[string]any{}
@@ -316,14 +366,7 @@ func (r *renderer) macro(n string, params []param, body []node) Callable {
 		}
 		saved := r.scopes
 		r.scopes = append(slices.Clone(defined), scope)
-		r.depth++
-		defer func() {
-			r.scopes = saved
-			r.depth--
-		}()
-		if r.depth > 200 {
-			return nil, fmt.Errorf("chat: macro %s exceeded recursion limit", n)
-		}
+		defer func() { r.scopes = saved }()
 		return r.capture(body)
 	}
 }
@@ -336,7 +379,8 @@ func (r *renderer) arguments(args []expr, kwargs []keyword) (*call, error) {
 			if err != nil {
 				return nil, err
 			}
-			c.args = append(c.args, iterate(v)...)
+			c.args = append(c.args, r.iterate(v)...)
+			itemsOf(len(c.args))
 			continue
 		}
 		v, err := r.eval(a)
@@ -358,7 +402,11 @@ func (r *renderer) arguments(args []expr, kwargs []keyword) (*call, error) {
 func (r *renderer) invoke(fn any, c *call) (any, error) {
 	switch f := fn.(type) {
 	case Callable:
-		return f(c)
+		v, err := f(c)
+		if err == nil {
+			r.produced(v, nil)
+		}
+		return v, err
 	case *loopValue:
 		if f.again == nil || len(c.args) != 1 {
 			return nil, errors.New("chat: loop() is only callable with one iterable inside a recursive loop")
@@ -370,7 +418,18 @@ func (r *renderer) invoke(fn any, c *call) (any, error) {
 	return nil, fmt.Errorf("chat: %s is not callable", kind(fn))
 }
 
+// eval evaluates e as one render step, tracking nested expression depth so long operator or suffix chains cannot overflow the stack.
 func (r *renderer) eval(e expr) (any, error) {
+	r.step(1)
+	if r.evals++; r.evals > maxEval {
+		return nil, limitError("an expression is nested or chained too deeply")
+	}
+	v, err := r.evaluate(e)
+	r.evals--
+	return v, err
+}
+
+func (r *renderer) evaluate(e expr) (any, error) {
 	switch x := e.(type) {
 	case literal:
 		return x.v, nil
@@ -388,6 +447,7 @@ func (r *renderer) eval(e expr) (any, error) {
 			}
 			out.Items = append(out.Items, v)
 		}
+		r.produced(out, nil)
 		return out, nil
 	case dictLit:
 		d := NewDict()
@@ -402,6 +462,7 @@ func (r *renderer) eval(e expr) (any, error) {
 			}
 			d.Set(k, v)
 		}
+		r.produced(d, nil)
 		return d, nil
 	case attr:
 		obj, err := r.eval(x.obj)
@@ -432,7 +493,12 @@ func (r *renderer) eval(e expr) (any, error) {
 				}
 			}
 		}
-		return sliceOf(obj, parts[0], parts[1], parts[2])
+		r.step(weight(obj))
+		cut, err := sliceOf(obj, parts[0], parts[1], parts[2])
+		if err == nil {
+			r.produced(cut, nil)
+		}
+		return cut, err
 	case callExpr:
 		fn, err := r.eval(x.fn)
 		if err != nil {
@@ -511,19 +577,25 @@ func boolInt(b bool) int64 {
 	return 0
 }
 
-// iterate extracts elements from a List, Dict/Namespace keys, or string runes.
-func iterate(v any) []any {
+// iterate extracts elements from a List, Dict or Namespace keys, or string runes. Key and rune copies are charged to the render
+// budget, and strings exceeding maxListItems runes are rejected.
+func (r *renderer) iterate(v any) []any {
 	switch x := v.(type) {
 	case *List:
 		return x.Items
 	case *Dict:
+		r.alloc(16 * int64(x.Len()))
 		return x.Keys()
 	case *Namespace:
+		r.alloc(16 * int64(x.Len()))
 		return x.Keys()
 	case string:
-		out := make([]any, 0, len(x))
-		for _, r := range x {
-			out = append(out, string(r))
+		n := itemsOf(utf8.RuneCountInString(x))
+		r.step(1 + int64(n)>>2)
+		r.alloc(16 * int64(n))
+		out := make([]any, 0, n)
+		for _, c := range x {
+			out = append(out, string(c))
 		}
 		return out
 	}
@@ -563,82 +635,107 @@ func intOf(v any) int64 {
 	return 0
 }
 
-// equal implements Python == equality semantics.
-func equal(a, b any) bool {
-	if fa, ok := number(a); ok {
-		if fb, ok := number(b); ok {
-			return fa == fb
+// equal implements Python == equality semantics. A container equals itself without being followed, as in Python, and two containers
+// are followed one level of nesting at a time, so a pair that hold themselves ends at the nesting limit. Functions are never equal:
+// Go cannot compare them.
+func (b *budget) equal(l, r any) bool {
+	b.step(1)
+	if fl, ok := number(l); ok {
+		if fr, ok := number(r); ok {
+			return fl == fr
 		}
 		return false
 	}
-	switch x := a.(type) {
+	switch x := l.(type) {
 	case nil:
-		return b == nil
+		return r == nil
 	case Undefined:
-		_, ok := b.(Undefined)
+		_, ok := r.(Undefined)
 		return ok
 	case string:
-		y, ok := b.(string)
+		y, ok := r.(string)
 		return ok && x == y
 	case *List:
-		y, ok := b.(*List)
+		y, ok := r.(*List)
 		if !ok || len(x.Items) != len(y.Items) {
 			return false
 		}
+		if x == y {
+			return true
+		}
+		b.enter()
+		defer b.leave()
 		for i := range x.Items {
-			if !equal(x.Items[i], y.Items[i]) {
+			if !b.equal(x.Items[i], y.Items[i]) {
 				return false
 			}
 		}
 		return true
 	case *Dict:
-		y, ok := b.(*Dict)
+		y, ok := r.(*Dict)
 		if !ok || x.Len() != y.Len() {
 			return false
 		}
+		if x == y {
+			return true
+		}
+		b.enter()
+		defer b.leave()
 		for _, k := range x.keys {
 			w, ok := y.Get(k)
-			if !ok || !equal(x.values[k], w) {
+			if !ok || !b.equal(x.values[k], w) {
 				return false
 			}
 		}
 		return true
+	case Callable:
+		return false
 	}
-	return a == b
+	if _, ok := r.(Callable); ok {
+		return false
+	}
+	return l == r
 }
 
 // compare orders two values using Python comparison rules, returning -1, 0, or 1.
-func compare(a, b any) (int, error) {
-	if fa, ok := number(a); ok {
-		if fb, ok := number(b); ok {
+func (b *budget) compare(l, r any) (int, error) {
+	b.step(1)
+	if fl, ok := number(l); ok {
+		if fr, ok := number(r); ok {
 			switch {
-			case fa < fb:
+			case fl < fr:
 				return -1, nil
-			case fa > fb:
+			case fl > fr:
 				return 1, nil
 			}
 			return 0, nil
 		}
 	}
-	if sa, ok := a.(string); ok {
-		if sb, ok := b.(string); ok {
-			return strings.Compare(sa, sb), nil
+	if sl, ok := l.(string); ok {
+		if sr, ok := r.(string); ok {
+			return strings.Compare(sl, sr), nil
 		}
 	}
-	if la, ok := a.(*List); ok {
-		if lb, ok := b.(*List); ok {
-			for i := 0; i < len(la.Items) && i < len(lb.Items); i++ {
-				if c, err := compare(la.Items[i], lb.Items[i]); err != nil || c != 0 {
+	if ll, ok := l.(*List); ok {
+		if lr, ok := r.(*List); ok {
+			if ll == lr {
+				return 0, nil
+			}
+			b.enter()
+			defer b.leave()
+			for i := 0; i < len(ll.Items) && i < len(lr.Items); i++ {
+				if c, err := b.compare(ll.Items[i], lr.Items[i]); err != nil || c != 0 {
 					return c, err
 				}
 			}
-			return len(la.Items) - len(lb.Items), nil
+			return len(ll.Items) - len(lr.Items), nil
 		}
 	}
-	return 0, fmt.Errorf("chat: cannot compare %s and %s", kind(a), kind(b))
+	return 0, fmt.Errorf("chat: cannot compare %s and %s", kind(l), kind(r))
 }
 
-func contains(container, item any) (bool, error) {
+func (b *budget) contains(container, item any) (bool, error) {
+	b.step(weight(container))
 	switch c := container.(type) {
 	case string:
 		s, ok := item.(string)
@@ -647,7 +744,7 @@ func contains(container, item any) (bool, error) {
 		}
 		return strings.Contains(c, s), nil
 	case *List:
-		return slices.ContainsFunc(c.Items, func(x any) bool { return equal(x, item) }), nil
+		return slices.ContainsFunc(c.Items, func(x any) bool { return b.equal(x, item) }), nil
 	case *Dict:
 		_, ok := c.Get(item)
 		return ok, nil
@@ -685,35 +782,46 @@ func (r *renderer) binary(x binary) (any, error) {
 	}
 	switch x.op {
 	case "==":
-		return equal(l, rv), nil
+		return r.equal(l, rv), nil
 	case "!=":
-		return !equal(l, rv), nil
+		return !r.equal(l, rv), nil
 	case "<", ">", "<=", ">=":
-		c, err := compare(l, rv)
+		c, err := r.compare(l, rv)
 		if err != nil {
 			return nil, err
 		}
 		return map[string]bool{"<": c < 0, ">": c > 0, "<=": c <= 0, ">=": c >= 0}[x.op], nil
 	case "in":
-		return contains(rv, l)
+		return r.contains(rv, l)
 	case "notin":
-		ok, err := contains(rv, l)
+		ok, err := r.contains(rv, l)
 		return !ok, err
 	case "~":
-		return toString(l) + toString(rv), nil
+		a, b := r.str(l), r.str(rv)
+		stringOf(len(a) + len(b))
+		joined := a + b
+		r.produced(joined, nil)
+		return joined, nil
 	}
-	return arithmetic(x.op, l, rv)
+	r.step(weight(l) + weight(rv))
+	v, err := arithmetic(x.op, l, rv)
+	if err == nil {
+		r.produced(v, nil)
+	}
+	return v, err
 }
 
 func arithmetic(op string, l, r any) (any, error) {
 	if op == "+" {
 		if a, ok := l.(string); ok {
 			if b, ok := r.(string); ok {
+				stringOf(len(a) + len(b))
 				return a + b, nil
 			}
 		}
 		if a, ok := l.(*List); ok {
 			if b, ok := r.(*List); ok {
+				itemsOf(len(a.Items) + len(b.Items))
 				return &List{Items: append(slices.Clone(a.Items), b.Items...), Tuple: a.Tuple && b.Tuple}, nil
 			}
 		}
@@ -978,7 +1086,7 @@ func getattr(obj any, n string) (any, error) {
 		}
 		return Undefined{n}, nil
 	case *loopValue:
-		if v, ok := o.fields.Get(n); ok {
+		if v, ok := o.field(n); ok {
 			return v, nil
 		}
 		return Undefined{n}, nil
@@ -1074,15 +1182,24 @@ func method(obj any, n string) (any, error) {
 	switch o := obj.(type) {
 	case string:
 		if f, ok := stringMethods[n]; ok {
-			return Callable(func(c *call) (any, error) { return f(o, c) }), nil
+			return Callable(func(c *call) (any, error) {
+				c.r.step(weight(o))
+				return f(o, c)
+			}), nil
 		}
 	case *List:
 		if f, ok := listMethods[n]; ok {
-			return Callable(func(c *call) (any, error) { return f(o, c) }), nil
+			return Callable(func(c *call) (any, error) {
+				c.r.step(weight(o))
+				return f(o, c)
+			}), nil
 		}
 	case *Dict:
 		if f, ok := dictMethods[n]; ok {
-			return Callable(func(c *call) (any, error) { return f(o, c) }), nil
+			return Callable(func(c *call) (any, error) {
+				c.r.step(weight(o))
+				return f(o, c)
+			}), nil
 		}
 		return Undefined{n}, nil
 	}
@@ -1290,15 +1407,15 @@ func stringTable() map[string]func(s string, c *call) (any, error) {
 		"capitalize": func(s string, c *call) (any, error) { return pyCapitalize(s), nil },
 		"swapcase":   func(s string, c *call) (any, error) { return pySwapcase(s), nil },
 		"replace": func(s string, c *call) (any, error) {
-			return strings.Replace(s, text(c.arg(0, "old", "")), text(c.arg(1, "new", "")), int(intOf(c.arg(2, "count", int64(-1))))), nil
+			return replaced(s, text(c.arg(0, "old", "")), text(c.arg(1, "new", "")), int(intOf(c.arg(2, "count", int64(-1))))), nil
 		},
 		"format": func(s string, c *call) (any, error) { return pyFormat(s, c) },
 		"join": func(s string, c *call) (any, error) {
 			var parts []string
-			for _, item := range iterate(c.arg(0, "iterable", nil)) {
-				parts = append(parts, toString(item))
+			for _, item := range c.r.iterate(c.arg(0, "iterable", nil)) {
+				parts = append(parts, c.r.str(item))
 			}
-			return strings.Join(parts, s), nil
+			return joined(parts, s), nil
 		},
 		"count": func(s string, c *call) (any, error) { return int64(strings.Count(s, text(c.arg(0, "sub", "")))), nil },
 		"find": func(s string, c *call) (any, error) {
@@ -1369,11 +1486,17 @@ func stringTable() map[string]func(s string, c *call) (any, error) {
 func listTable() map[string]func(l *List, c *call) (any, error) {
 	return map[string]func(l *List, c *call) (any, error){
 		"append": func(l *List, c *call) (any, error) {
+			itemsOf(len(l.Items) + 1)
+			c.r.alloc(16)
 			l.Items = append(l.Items, c.arg(0, "item", nil))
 			return nil, nil
 		},
 		"extend": func(l *List, c *call) (any, error) {
-			l.Items = append(l.Items, iterate(c.arg(0, "iterable", nil))...)
+			more := c.r.iterate(c.arg(0, "iterable", nil))
+			itemsOf(len(l.Items) + len(more))
+			c.r.step(1 + int64(len(more))>>2)
+			c.r.alloc(16 * int64(len(more)))
+			l.Items = append(l.Items, more...)
 			return nil, nil
 		},
 		"insert": func(l *List, c *call) (any, error) {
@@ -1382,6 +1505,8 @@ func listTable() map[string]func(l *List, c *call) (any, error) {
 				i = max(i+int64(len(l.Items)), 0)
 			}
 			i = min(i, int64(len(l.Items)))
+			itemsOf(len(l.Items) + 1)
+			c.r.alloc(16)
 			l.Items = slices.Insert(l.Items, int(i), c.arg(1, "item", nil))
 			return nil, nil
 		},
@@ -1400,7 +1525,7 @@ func listTable() map[string]func(l *List, c *call) (any, error) {
 		"index": func(l *List, c *call) (any, error) {
 			item := c.arg(0, "item", nil)
 			for i, x := range l.Items {
-				if equal(x, item) {
+				if c.r.equal(x, item) {
 					return int64(i), nil
 				}
 			}
@@ -1409,7 +1534,7 @@ func listTable() map[string]func(l *List, c *call) (any, error) {
 		"count": func(l *List, c *call) (any, error) {
 			n := int64(0)
 			for _, x := range l.Items {
-				if equal(x, c.arg(0, "item", nil)) {
+				if c.r.equal(x, c.arg(0, "item", nil)) {
 					n++
 				}
 			}
@@ -1418,7 +1543,7 @@ func listTable() map[string]func(l *List, c *call) (any, error) {
 		"remove": func(l *List, c *call) (any, error) {
 			item := c.arg(0, "item", nil)
 			for i, x := range l.Items {
-				if equal(x, item) {
+				if c.r.equal(x, item) {
 					l.Items = slices.Delete(l.Items, i, i+1)
 					return nil, nil
 				}
@@ -1465,14 +1590,22 @@ func dictTable() map[string]func(d *Dict, c *call) (any, error) {
 				return v, nil
 			}
 			v := c.arg(1, "default", nil)
+			itemsOf(d.Len() + 1)
+			c.r.alloc(48)
 			d.Set(k, v)
 			return v, nil
 		},
 		"update": func(d *Dict, c *call) (any, error) {
-			if other, ok := c.arg(0, "other", nil).(*Dict); ok {
-				for _, k := range other.keys {
-					d.Set(k, other.values[k])
-				}
+			other, _ := c.arg(0, "other", nil).(*Dict)
+			if other == nil {
+				other = NewDict()
+			}
+			more := other.Len() + c.kwargs.Len()
+			itemsOf(d.Len() + more)
+			c.r.step(1 + int64(more)>>2)
+			c.r.alloc(48 * int64(more))
+			for _, k := range other.keys {
+				d.Set(k, other.values[k])
 			}
 			for _, k := range c.kwargs.keys {
 				d.Set(k, c.kwargs.values[k])

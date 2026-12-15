@@ -4,12 +4,14 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	lex "github.com/nickheyer/icebath/v2/internal/approvals/shell"
 )
 
 // The long-lived server patterns match a server name anywhere, so a command that only mentions one (`grep -rn uvicorn .`,
 // `ls node_modules/vite`, `npm install nodemon`) would be refused too. A command segment is excused when the word it executes is known to
 // treat its arguments as data, or when it is a bounded form of a server command. Everything else keeps the anywhere match: an unknown
-// wrapper (`direnv exec . uvicorn`) is still refused, so the closed set is the excuse list, never a launcher list. An excuse can only turn
+// wrapper (`runner-a uvicorn`) is still refused, so the closed set is the excuse list, never a launcher list. An excuse can only turn
 // a refusal into a run; nothing here refuses a command the patterns do not match.
 
 var (
@@ -45,8 +47,7 @@ var (
 	logFollowers           = wordSet("tail docker docker-compose podman nerdctl kubectl oc journalctl")
 	packagePlainOptions    = wordSet("-q --quiet -y --yes -g --global -v --verbose --no-cache --no-cache-dir --no-input --disable-pip-version-check")
 	gitPlainGlobals        = wordSet("--no-pager -P -p --paginate --bare --no-replace-objects --literal-pathspecs")
-	transparentPrefixes    = wordSet("time then do else elif if while until ! env")
-	sudoFlags              = wordSet("-E -H -n -k -S -b")
+	keywords               = wordSet("then do else elif if while until !")
 	composeValueFlags      = wordSet("-f --file -p --project-name --project-directory --profile --env-file")
 	dockerReports          = wordSet("ps port config images version ls inspect")
 	packageTools           = wordSet("npm pnpm yarn bun pip pip3 uv poetry pdm pipx brew apt apt-get apk dnf conda cargo gem")
@@ -136,40 +137,134 @@ func baseName(word string) string {
 	return word[strings.LastIndexByte(word, '/')+1:]
 }
 
-// commandWord returns the word a segment executes and its arguments, past environment assignments and the few prefixes that pass a
-// command through unchanged. A prefix carrying an option this does not know is returned as the word itself, which is no data command and
-// keeps the anywhere match.
-func commandWord(tokens []string) (string, []string) {
-	for i := 0; i < len(tokens); {
-		word := strings.ToLower(strings.TrimLeft(tokens[i], "({"))
+// program is one command a segment may execute: the word it executes, lowercased, with a system folder dropped, and its arguments.
+type program struct {
+	word string
+	args []string
+}
+
+// segmentRead collects unique commands a segment may execute via the approvals reader, bounded by the whole-line lexer.
+type segmentRead struct {
+	l        lex.Lexer
+	programs []program
+	// Command words and argument lists already inspected
+	seen map[string]bool
+	// True when a command could not be resolved so the segment falls back to anywhere matching
+	lost bool
+	// True when the segment runs a detacher directly or as a wrapper
+	detached bool
+}
+
+// detachers detach a command from the terminal (nohup, setsid) or disown a running shell job, keyed by approvals-reader wrapper name.
+var detachers = wordSet("nohup setsid disown")
+
+// detacher reports whether word resolves to a detacher under any path or spelling recognized by the approvals reader.
+func detacher(word string) bool {
+	name, _ := lex.WrapperName(word)
+	return detachers[name]
+}
+
+// Command and process substitution openers that execute embedded commands.
+var substitutionStarts = strings.NewReplacer("$(", ";", "<(", ";", ">(", ";")
+
+// detaches reports whether an unquoted command invokes a detacher directly, inside a substitution, or behind wrappers and shell strings.
+// Falls back to scanning raw tokens if the approvals reader exceeds its limits.
+func detaches(unquoted string) bool {
+	s := splitSegments(substitutionStarts.Replace(unquoted))
+	l := lex.New(unquoted)
+	for _, text := range s.texts {
+		read := segmentRead{l: l, seen: map[string]bool{}}
+		err := l.Run(func() { read.tokens(strings.Fields(strings.TrimRight(text, ")} \t\r"))) })
+		if read.detached {
+			return true
+		}
+		if err != nil || read.lost || l.Incomplete() != "" {
+			return slices.ContainsFunc(s.texts, func(text string) bool {
+				return slices.ContainsFunc(strings.Fields(text), func(token string) bool { return detacher(strings.Trim(token, "(){}")) })
+			})
+		}
+	}
+	return false
+}
+
+// tokens reads the command a token list runs, past group openers, keywords and environment assignments (see word), and reports whether
+// the list holds a command.
+func (s *segmentRead) tokens(tokens []string) bool {
+	for i, token := range tokens {
+		word := strings.ToLower(strings.TrimLeft(token, "({"))
 		if slices.ContainsFunc(systemBins, func(dir string) bool { return strings.HasPrefix(word, dir) }) && !strings.Contains(word, "..") {
 			word = baseName(word)
 		}
-		switch {
-		case word == "":
-			// A spaced group opener: `( grep vite x )`.
-			i++
-		case word == "sudo":
-			i++
-			for i < len(tokens) && strings.HasPrefix(tokens[i], "-") {
-				switch {
-				case tokens[i] == "-u" || tokens[i] == "-g":
-					i += 2
-				case sudoFlags[tokens[i]]:
-					i++
-				default:
-					return word, nil
-				}
+		// An empty word is a spaced group opener: `( grep vite x )`.
+		if word == "" || keywords[word] || envAssignment.MatchString(token) {
+			continue
+		}
+		s.word(word, tokens[i+1:])
+		return true
+	}
+	return false
+}
+
+// word records commands that word may execute with args: delegated inner commands (see handsOn) or word itself otherwise.
+// Deduplicates identical command/argument pairs across multiple option interpretations.
+func (s *segmentRead) word(word string, args []string) {
+	s.l.Enter()
+	defer s.l.Leave()
+	s.l.Charge(len(args) + 1)
+	key := strings.Join(append([]string{word}, args...), "\x00")
+	if s.lost || s.seen[key] {
+		return
+	}
+	s.seen[key] = true
+	s.detached = s.detached || detacher(word)
+	if !s.handsOn(word, args) {
+		s.programs = append(s.programs, program{word, args})
+	}
+}
+
+// handsOn recursively inspects commands delegated by wrappers (sudo, env, timeout, etc.), shell -c strings, or cmd lines via the
+// approvals reader, returning true if word delegated to inner commands. Non-system paths, wrappers without a target command, and shells
+// reading files or stdin do not delegate. Wrappers constructing commands at runtime mark the segment lost.
+func (s *segmentRead) handsOn(word string, args []string) bool {
+	if strings.ContainsAny(word, `/\`) {
+		return false
+	}
+	var texts [][]string
+	switch _, isShell := lex.ShellName(word); {
+	case isShell:
+		for _, call := range s.l.Calls(word, args) {
+			if !call.Command || !call.Has {
+				return false
 			}
-		case word == "timeout" && i+1 < len(tokens) && durationWord.MatchString(tokens[i+1]):
-			i += 2
-		case transparentPrefixes[word] || envAssignment.MatchString(tokens[i]):
-			i++
-		default:
-			return word, tokens[i+1:]
+			texts = append(texts, strings.Fields(call.Code))
+		}
+	case lex.CmdName(word):
+		for _, line := range lex.CmdRuns(args) {
+			texts = append(texts, strings.Fields(line))
+		}
+	default:
+		if _, wrapper := lex.WrapperName(word); !wrapper {
+			return false
+		}
+		for _, run := range s.l.Runs(word, args) {
+			switch {
+			case run.Unknown != "":
+				s.lost = true
+				return true
+			case run.Shell:
+				texts = append(texts, strings.Fields(run.Code))
+			default:
+				texts = append(texts, run.Argv(args))
+			}
 		}
 	}
-	return "", nil
+	handed := false
+	for _, tokens := range texts {
+		if s.tokens(tokens) {
+			handed = true
+		}
+	}
+	return handed
 }
 
 // viteOneShot reports `vite build` or `vite optimize` with vite itself as the command (`nodemon --exec vite build` is not) and no watch
@@ -302,25 +397,32 @@ func returnsPromptly(word string, args []string) bool {
 	return false
 }
 
-// parsedSegment is a segment whose executed word could be placed.
+// parsedSegment holds a segment with all executed commands resolved.
 type parsedSegment struct {
-	word   string
-	args   []string
-	tokens []string
+	programs []program
+	tokens   []string
 }
 
-// parseSegment parses a segment that may be excused, or returns nil when it keeps the anywhere match: a substitution runs its contents
-// whatever the outer command is (`echo $(npm run dev)`), and an unbalanced `)` before the end is a case arm (`dev ) npm run dev ;;`) whose
-// first word is a pattern. A closing `)` or `}` at the very end only ends a subshell or group.
-func parseSegment(segment string) *parsedSegment {
+// every reports whether the segment executes at least one command and every command it may execute satisfies f.
+func (p *parsedSegment) every(f func(program) bool) bool {
+	return p != nil && len(p.programs) > 0 && !slices.ContainsFunc(p.programs, func(c program) bool { return !f(c) })
+}
+
+// parseSegment parses an excusable segment, returning nil to fall back to anywhere matching when it contains substitutions
+// (`echo $(npm run dev)`), unbalanced `)` from a case arm (`dev ) npm run dev ;;`), or exceeds the whole-line lexer bounds in l.
+// A trailing `)` or `}` only closes a subshell or command group.
+func parseSegment(l lex.Lexer, segment string) *parsedSegment {
 	body := strings.TrimRight(segment, ")} \t\r")
 	if slices.ContainsFunc(substitutions, func(marker string) bool { return strings.Contains(segment, marker) }) ||
 		strings.Count(body, ")") > strings.Count(body, "(") {
 		return nil
 	}
 	tokens := strings.Fields(body)
-	word, args := commandWord(tokens)
-	return &parsedSegment{word: word, args: args, tokens: tokens}
+	read := segmentRead{l: l, seen: map[string]bool{}}
+	if err := l.Run(func() { read.tokens(tokens) }); err != nil || read.lost || l.Incomplete() != "" {
+		return nil
+	}
+	return &parsedSegment{programs: read.programs, tokens: tokens}
 }
 
 // namesServer reports whether text names a long-lived server or watcher anywhere.
@@ -390,20 +492,23 @@ func (s *serverSegments) piped(index int) bool {
 func (s *serverSegments) build() {
 	n := len(s.texts)
 	s.parsed, s.data = make([]*parsedSegment, n), make([]bool, n)
+	l := lex.New(strings.Join(s.texts, " "))
 	for i, text := range s.texts {
-		s.parsed[i] = parseSegment(text)
-		s.data[i] = s.parsed[i] != nil && dataCommand(s.parsed[i].word, s.parsed[i].args)
+		s.parsed[i] = parseSegment(l, text)
+		s.data[i] = s.parsed[i].every(func(c program) bool { return dataCommand(c.word, c.args) })
 	}
 	s.toRunner, s.writes, s.harmless = make([]bool, n), make([]bool, n), make([]bool, n)
 	for i, text := range s.texts {
-		s.writes[i] = strings.Contains(withoutNullRedirects(text), ">") || s.parsed[i] != nil && s.parsed[i].word == "tee"
+		s.writes[i] = strings.Contains(withoutNullRedirects(text), ">") ||
+			s.parsed[i] != nil && slices.ContainsFunc(s.parsed[i].programs, func(c program) bool { return c.word == "tee" })
 	}
 	s.harmless[n-1] = true
 	for i := n - 2; i >= 0; i-- {
 		s.toRunner[i] = s.piped(i) && (!s.data[i+1] || s.toRunner[i+1])
 		s.writes[i] = s.writes[i] || s.piped(i) && s.writes[i+1]
 		next := s.parsed[i+1]
-		s.harmless[i] = s.harmless[i+1] && (strings.TrimSpace(s.texts[i+1]) == "" || s.data[i+1] || next != nil && returnsPromptly(next.word, next.args))
+		s.harmless[i] = s.harmless[i+1] && (strings.TrimSpace(s.texts[i+1]) == "" || s.data[i+1] ||
+			next.every(func(c program) bool { return returnsPromptly(c.word, c.args) }))
 	}
 }
 
@@ -413,9 +518,9 @@ func (s *serverSegments) excused(index int) bool {
 	switch {
 	case seg == nil:
 		return false
-	case boundedServer(seg.word, seg.args, seg.tokens):
+	case seg.every(func(c program) bool { return boundedServer(c.word, c.args, seg.tokens) }):
 		return true
-	case detachedComposeUp(seg.word, seg.args):
+	case seg.every(func(c program) bool { return detachedComposeUp(c.word, c.args) }):
 		// It returns at once, which helps only if nothing after it holds the call open (`up -d && docker compose logs -f`).
 		return s.harmless[index]
 	case !s.data[index] || s.toRunner[index]:

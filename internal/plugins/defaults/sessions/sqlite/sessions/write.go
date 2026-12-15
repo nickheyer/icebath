@@ -125,7 +125,7 @@ func (s *store) writeWithin(ctx context.Context, patience time.Duration, fn func
 	if err := memlock.Check("write"); err != nil {
 		return err
 	}
-	s.follow()
+	s.follow(ctx)
 	s.gate.RLock()
 	defer s.gate.RUnlock()
 	here := writeSite(fn)
@@ -352,7 +352,7 @@ func (s *store) read(ctx context.Context) (*sql.DB, func(), error) {
 	if pinned := s.pinned(ctx); pinned != nil {
 		return pinned, func() {}, nil
 	}
-	s.follow()
+	s.follow(ctx)
 	s.gate.RLock()
 	if _, err := s.openFor(ctx, "read"); err != nil {
 		s.gate.RUnlock()
@@ -378,7 +378,7 @@ func (s *store) writing(ctx context.Context) (*sql.DB, func(), error) {
 	if err := memlock.Check("write"); err != nil {
 		return nil, nil, err
 	}
-	s.follow()
+	s.follow(ctx)
 	s.gate.RLock()
 	db, err := s.openFor(ctx, "maintenance")
 	if err == nil {
@@ -396,7 +396,7 @@ func (s *store) openPath(ctx context.Context) (string, error) {
 	if err := memlock.Check("read"); err != nil {
 		return "", err
 	}
-	s.follow()
+	s.follow(ctx)
 	s.gate.RLock()
 	defer s.gate.RUnlock()
 	if _, err := s.openFor(ctx, "search"); err != nil {

@@ -111,7 +111,7 @@ func extractTar(r io.Reader, dest string) error {
 		time time.Time
 	}
 	var dirs []dirTime
-	var links []*tar.Header
+	var links []archiveLink
 	budget := newBudget(root)
 	for {
 		h, err := tr.Next()
@@ -144,16 +144,14 @@ func extractTar(r io.Reader, dest string) error {
 				return err
 			}
 		case tar.TypeSymlink, tar.TypeLink:
-			links = append(links, h)
+			links = append(links, archiveLink{member: h.Name, at: h.Name, name: h.Linkname, hard: h.Typeflag == tar.TypeLink})
 		case tar.TypeXHeader, tar.TypeXGlobalHeader, tar.TypeGNULongName, tar.TypeGNULongLink:
 		default:
 			return &UnsafeMember{Member: h.Name, Reason: "is a special file"}
 		}
 	}
-	for _, h := range links {
-		if err := placeLink(root, h); err != nil {
-			return err
-		}
+	if err := placeLinks(root, links, budget); err != nil {
+		return err
 	}
 	slices.SortFunc(dirs, func(a, b dirTime) int { return strings.Compare(b.path, a.path) })
 	for _, d := range dirs {
@@ -235,51 +233,6 @@ func writeMember(target string, r io.Reader, mode fs.FileMode, modified time.Tim
 	return nil
 }
 
-// placeLink creates a symlink or hard link confined to root, falling back to copying regular files when linking fails.
-func placeLink(root string, h *tar.Header) error {
-	target, err := place(root, h.Name)
-	if err != nil || target == "" {
-		return err
-	}
-	if filepath.IsAbs(h.Linkname) || strings.HasPrefix(h.Linkname, "/") || filepath.VolumeName(h.Linkname) != "" {
-		return &UnsafeMember{Member: h.Name, Reason: "is a link to an absolute path"}
-	}
-	var source string
-	if h.Typeflag == tar.TypeLink {
-		clean, err := relative(h.Linkname)
-		if err != nil {
-			return &UnsafeMember{Member: h.Name, Reason: "would link outside the destination"}
-		}
-		source = filepath.Join(root, filepath.FromSlash(clean))
-	} else {
-		source = linkSource(target, h.Linkname)
-	}
-	if !fsx.Within(fsx.Resolved(source), root) {
-		return &UnsafeMember{Member: h.Name, Reason: "would link outside the destination"}
-	}
-	os.Remove(target)
-	if h.Typeflag == tar.TypeLink {
-		if err := os.Link(source, target); err == nil {
-			return nil
-		}
-		return fsx.Copy(source, target)
-	}
-	if err := os.Symlink(filepath.FromSlash(h.Linkname), target); err == nil {
-		return nil
-	}
-	if fsx.IsFile(source) {
-		return fsx.Copy(source, target)
-	}
-	return &UnsafeMember{Member: h.Name, Reason: "cannot create link and target is not a copyable file"}
-}
-
-// linkSource returns what a symlink at target naming linkname points to. The link's own folder is resolved first, because the link
-// is followed from where its folder really is: joining lexically would collapse a .. that climbs out of a folder reached through an
-// earlier link (s -> . then s/t -> ../x names a file beside the destination, not inside it).
-func linkSource(target, linkname string) string {
-	return filepath.Join(fsx.Resolved(filepath.Dir(target)), filepath.FromSlash(linkname))
-}
-
 // extractBudget tracks the bytes an archive writes against the free space of the disk it is extracted to, so an archive that would
 // fill the disk stops before it does.
 type extractBudget struct {
@@ -289,9 +242,12 @@ type extractBudget struct {
 	written int64
 }
 
+// diskSpace reads free disk space for the extraction budget (overridden in tests for low-space checks).
+var diskSpace = fsx.Disk
+
 // newBudget reads the free space of the disk holding dest.
 func newBudget(dest string) *extractBudget {
-	free, _, ok := fsx.Disk(dest)
+	free, _, ok := diskSpace(dest)
 	if !ok {
 		free = -1
 	}
@@ -319,8 +275,7 @@ func extractZip(archive, dest string) error {
 	}
 	defer zr.Close()
 	root := fsx.Resolved(dest)
-	type link struct{ member, target string }
-	var links []link
+	var links []archiveLink
 	budget := newBudget(root)
 	for _, f := range zr.File {
 		// The zip reader refuses a member whose data runs past its declared size, so the declared sizes bound what is written.
@@ -356,7 +311,7 @@ func extractZip(archive, dest string) error {
 			if len(data) > 4096 {
 				return &UnsafeMember{Member: f.Name, Reason: "has an oversized symbolic link target"}
 			}
-			links = append(links, link{name, string(data)})
+			links = append(links, archiveLink{member: name, at: zipName(name), name: string(data)})
 			continue
 		}
 		name = zipName(name)
@@ -390,32 +345,7 @@ func extractZip(archive, dest string) error {
 			return err
 		}
 	}
-	for _, l := range links {
-		name := zipName(l.member)
-		if name == "" {
-			continue
-		}
-		if filepath.IsAbs(l.target) || strings.HasPrefix(l.target, "/") || filepath.VolumeName(l.target) != "" {
-			return &UnsafeMember{Member: l.member, Reason: "is a link to an absolute path"}
-		}
-		target, err := place(root, name)
-		if err != nil {
-			return err
-		}
-		if target == "" {
-			continue
-		}
-		if !fsx.Within(fsx.Resolved(linkSource(target, l.target)), root) {
-			return &UnsafeMember{Member: l.member, Reason: "would link outside the destination"}
-		}
-		os.Remove(target)
-		if err := os.Symlink(filepath.FromSlash(l.target), target); err != nil {
-			if err := os.WriteFile(target, []byte(l.target), 0o644); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
+	return placeLinks(root, links, budget)
 }
 
 // zipName sanitizes a zip member path, stripping empty or dot segments and invalid Windows filename characters.

@@ -169,7 +169,7 @@ func (p *profiles) pageCells(row *profilev1.Profile, kind string, t theme.Theme)
 	case rowExport:
 		return []string{"Export", opens, ""}
 	case rowShell:
-		return []string{"Shell command", "", strs.OnOff(p.aliases[row.GetName()] != "")}
+		return []string{"Shell command", "", strs.OnOff(len(p.aliases[row.GetName()]) > 0)}
 	case rowBundled:
 		return []string{"Bundled skills", "", strs.OnOff(row.GetBundled())}
 	case rowSync:
@@ -246,10 +246,16 @@ func (p *profiles) facts(row *profilev1.Profile) []render.Fact {
 		model += " · " + row.GetProvider()
 	}
 	dist := row.GetDistribution()
-	command := p.aliases[row.GetName()]
-	if path, err := profile.AliasPath(command); command != "" && err == nil {
-		command += " in " + filepath.Clean(path)
+	// Each command with the file it is, on the server's computer.
+	var commands []string
+	for _, alias := range p.aliases[row.GetName()] {
+		shown := alias.GetAlias()
+		if path := alias.GetPath(); path != "" {
+			shown += " in " + filepath.Clean(path)
+		}
+		commands = append(commands, shown)
 	}
+	command := strings.Join(commands, ", ")
 	return []render.Fact{{Label: "Folder", Value: filepath.Clean(row.GetPath())}, {Label: "Model", Value: model},
 		{Label: "Skills", Value: strconv.Itoa(int(row.GetSkills()))}, {Label: "Keys file", Value: there(row.GetHasEnv())},
 		{Label: "SOUL.md", Value: there(row.GetHasSoul())}, {Label: "Distribution", Value: dist},
@@ -271,7 +277,7 @@ func (p *profiles) pageHints(row *profilev1.Profile, kind string) []wm.Hint {
 	case rowExport, rowDist:
 		return []wm.Hint{{Action: "hub.use", Label: "open"}}
 	case rowShell:
-		return []wm.Hint{{Action: "hub.use", Label: turn(p.aliases[row.GetName()] != "")}}
+		return []wm.Hint{{Action: "hub.use", Label: turn(len(p.aliases[row.GetName()]) > 0)}}
 	case rowBundled:
 		return []wm.Hint{{Action: "hub.use", Label: turn(row.GetBundled())}}
 	case rowSync:
@@ -402,8 +408,12 @@ func (p *profiles) remove(l *cards.List, row *profilev1.Profile, page *cards.Lis
 	}
 	name := row.GetName()
 	what := "This permanently deletes its settings, keys, sessions, skills, and files"
-	if alias := p.aliases[name]; alias != "" {
-		what += ", plus shell command " + alias
+	if commands := p.commands(name); len(commands) > 0 {
+		noun := "command"
+		if len(commands) > 1 {
+			noun = "commands"
+		}
+		what += ", plus shell " + noun + " " + strs.And(commands)
 	}
 	// Explain that affected terminals fall back to the default profile; re-prompt if new terminals attach before deletion.
 	moving := func(windows int32) string {
@@ -444,18 +454,27 @@ func (p *profiles) remove(l *cards.List, row *profilev1.Profile, page *cards.Lis
 	return nil
 }
 
-// shell creates or removes the launcher command for row.
+// shell toggles shell aliases for row on the server: turning it off removes all aliases for the profile,
+// and turning it on creates an alias matching the profile name.
 func (p *profiles) shell(row *profilev1.Profile) tea.Cmd {
-	alias := p.aliases[row.GetName()]
+	name, commands := row.GetName(), p.commands(row.GetName())
 	p.hub.Busy("Saving...")
 	return tui.Call(p.hub, func() (string, error) {
-		if alias != "" {
-			if _, err := profile.RemoveAlias(alias); err != nil {
-				return "", errors.New("Could not remove shell command " + alias + ". " + strs.Full(lang.Reason(err)))
+		if len(commands) > 0 {
+			var removed []string
+			for _, alias := range commands {
+				if _, err := p.service.Alias(p.kit.Env.Ctx, &profilev1.AliasRequest{Name: name, Alias: alias, Remove: true}); err != nil {
+					failed := "Could not remove shell command " + alias + ". " + strs.Full(lang.Reason(err))
+					if len(removed) > 0 {
+						failed = "Removed " + strs.And(removed) + ". " + failed
+					}
+					return "", errors.New(failed)
+				}
+				removed = append(removed, alias)
 			}
-			return "Shell command is now Off. Removed " + alias + ".", nil
+			return "Shell command is now Off. Removed " + strs.And(removed) + ".", nil
 		}
-		done, failed := profile.Command(row.GetName())
+		done, failed := p.command(name)
 		if failed != "" {
 			return "", errors.New(failed)
 		}

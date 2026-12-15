@@ -10,7 +10,6 @@ import (
 	onepasswordconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/secrets/onepassword/config"
 	onepasswordsecrets "github.com/nickheyer/icebath/v2/internal/plugins/defaults/secrets/onepassword/secrets"
 	"github.com/nickheyer/icebath/v2/internal/security"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
 type checks struct{}
@@ -24,7 +23,8 @@ func (checks) Checks(*config.Config) []security.Check {
 	return []security.Check{{Name: "onepassword.program", Title: "1Password CLI binary", Run: program}}
 }
 
-// program checks configured op binaries for unsafe permissions, because they receive the service account token and print secrets.
+// program checks each enabled 1Password op binary (configured path or first match on PATH via onepasswordsecrets.Find)
+// for unsafe permissions, since it receives the service account token and outputs secrets.
 func program(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	var out []security.Finding
 	var seen []string
@@ -32,16 +32,15 @@ func program(_ context.Context, cfg *config.Config) ([]security.Finding, error) 
 		{onepasswordconfig.Enabled, onepasswordconfig.Binary, "keys-", "1Password CLI binary for profile secrets"},
 		{onepasswordconfig.VaultEnabled, onepasswordconfig.VaultBinary, "vault-", "1Password CLI binary for vault autofill"},
 	} {
-		raw := strings.TrimSpace(cfg.GetString(use.path))
-		if !cfg.GetBool(use.on) || raw == "" {
+		if !cfg.GetBool(use.on) {
 			continue
 		}
-		pinned := cmp.Or(strings.TrimSpace(cfg.GetPath(use.path)), fsx.ExpandHome(raw))
-		path := pinned
-		if !strings.ContainsAny(pinned, `/\`) {
-			path = onepasswordsecrets.Find(pinned, cfg.Getenv("PATH"))
+		pinned := ""
+		if raw := strings.TrimSpace(cfg.GetString(use.path)); raw != "" {
+			pinned = cmp.Or(strings.TrimSpace(cfg.GetPath(use.path)), raw)
 		}
-		if path == "" || !fsx.IsFile(path) || slices.Contains(seen, path) {
+		path := onepasswordsecrets.Find(pinned, cfg.Getenv("PATH"))
+		if path == "" || slices.Contains(seen, path) {
 			continue
 		}
 		seen = append(seen, path)

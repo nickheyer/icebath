@@ -191,6 +191,20 @@ func compareRelease(a, b []int) int {
 	return 0
 }
 
+// ComparePython compares two versions of a Python package the way PEP 440 orders them: negative when a comes before b, zero when
+// they are the same release, positive when a comes after. It reports false when either text is not a version in that form.
+func ComparePython(a, b string) (int, bool) {
+	first, ok := parseVersion(a)
+	if !ok {
+		return 0, false
+	}
+	second, ok := parseVersion(b)
+	if !ok {
+		return 0, false
+	}
+	return first.compare(second), true
+}
+
 // compare orders two versions the way PEP 440 does: epoch, release, then pre-release (a development release of a final release
 // sorts before its pre-releases), post-release, development release, and local label.
 func (v pep440) compare(o pep440) int {

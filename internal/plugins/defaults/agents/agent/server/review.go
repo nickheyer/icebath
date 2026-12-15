@@ -67,8 +67,10 @@ func (a *Agent) Review(ctx context.Context, id, instructions string) (string, er
 		return "", err
 	}
 	settings := a.settings(r)
+	// The review acts for whoever asked for it, so a chat sender's review runs and reports with their standing.
+	by := tools.AuthorOf(ctx)
 	env := &tools.Env{Cwd: session.GetDirectory(), Config: settings, OneShot: r.oneshot, Client: r.shell(), Platform: platformOf(session),
-		Peer: session.GetPeer(), Notify: func(notice tools.Notice) error { return a.deliver(r, notice) }}
+		Peer: session.GetPeer(), Author: by, Notify: func(notice tools.Notice) error { return a.deliver(r, notice, by) }}
 	// The review starts with the same view of the user's own computer the session's turns have.
 	env.Device = a.tools.Device(env, r.sessionID())
 	_, route, _ := a.current(r)

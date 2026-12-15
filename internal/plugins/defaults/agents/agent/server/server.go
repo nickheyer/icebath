@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"connectrpc.com/connect/v2"
+	"github.com/rs/zerolog/log"
 
 	"github.com/nickheyer/icebath/v2/internal/approvals"
 	"github.com/nickheyer/icebath/v2/internal/auxiliary"
@@ -42,6 +43,11 @@ import (
 type service struct {
 	agent *Agent
 }
+
+// following registers a provider.Follower on the provider registry without declaring provider specs.
+type following struct{ provider.Follower }
+
+func (following) Specs() []provider.Spec { return nil }
 
 func Register(
 	registry *server.Registry,
@@ -109,7 +115,7 @@ func Register(
 	context.AfterFunc(agent.ctx, stop)
 	agent.cache = promptcache.New(ctx, cfg, catalog.Host(), catalog.Host(), cacheOwner{agent})
 	agent.guard(cfg)
-	agent.approvals.OnYolo(agent.skipped)
+	agent.approvals.OnMode(agent.skipped)
 	creds.Counting(agent.seated)
 	stores.OnStart(agent.serve)
 	// Enforce write ownership so concurrent clients cannot mutate a session held by another active client.
@@ -141,7 +147,7 @@ func Register(
 	// Clean up or move per-session spawn-tree directories on delete, prune, or profile rename.
 	stores.Register(treeFolders{})
 	registry.Register(&service{agent: agent})
-	providers.Follow(agent)
+	providers.Register(following{agent})
 	skillset.Register(runner{agent})
 	toolset.Register(edits{agent})
 	toolset.Register(unmaking{agent})
@@ -157,6 +163,19 @@ func Register(
 
 func (s *service) Mount(services *connect.Server) {
 	agentv1connect.RegisterAgentServiceHandler(services, s)
+}
+
+// Guards keeps answering what a session waits on, and adding a command that runs at every turn boundary, to the user: an agent process
+// calls neither.
+func (s *service) Guards() map[string]string {
+	return map[string]string{
+		agentv1connect.AgentServiceApproveProcedure: server.CanApprove,
+		agentv1connect.AgentServiceDenyProcedure:    server.CanApprove,
+		agentv1connect.AgentServiceConfirmProcedure: server.CanApprove,
+		agentv1connect.AgentServiceAnswerProcedure:  server.CanApprove,
+		agentv1connect.AgentServiceDismissProcedure: server.CanApprove,
+		agentv1connect.AgentServiceAddGateProcedure: server.CanLower,
+	}
 }
 
 // scoped verifies that session id belongs to profile, returning ErrNotFound otherwise.
@@ -185,50 +204,90 @@ func (a *Agent) inScope(ctx context.Context, profile, id string) (*sessionsv1.Se
 	return session, nil
 }
 
-// scopedTip verifies session id belongs to profile and returns its active continuation tip ID when compacted.
+// sessionTipInProfile resolves a compacted session's stored tip before looking up a live run. Continuations are followed
+// only within the same authorized profile reachable by the caller. crossed is true if the continuation moved to another profile
+// (returning the requested session instead), and missing continuations also return session. Store errors are returned directly.
+func sessionTipInProfile(ctx context.Context, store sessions.Store, session *sessionsv1.Session) (next *sessionsv1.Session, crossed bool, err error) {
+	if session.GetEndReason() != sessions.EndCompression {
+		return session, false, nil
+	}
+	tip, err := store.Tip(ctx, session.GetId())
+	if err != nil {
+		return nil, false, err
+	}
+	if tip == "" || tip == session.GetId() {
+		return session, false, nil
+	}
+	next, err = store.Get(ctx, tip)
+	if errors.Is(err, sessions.ErrNotFound) {
+		return session, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	if next.GetProfile() != session.GetProfile() || !server.Reaches(ctx, next.GetProfile()) {
+		return session, true, nil
+	}
+	return next, false, nil
+}
+
+// tipUnread is what a request for session id is answered when the store failed to say where a compaction continued the session. The
+// store's own words go to the log, and a request that was given up, or one cut short by shutdown, is answered with that instead.
+func (a *Agent) tipUnread(ctx context.Context, id string, err error) error {
+	switch {
+	case a.ctx.Err() != nil:
+		return connect.NewError(connect.CodeUnavailable, "icebath is shutting down.")
+	case ctx.Err() != nil:
+		return ctx.Err()
+	}
+	log.Warn().Str("session", id).Err(err).Msg("Could not resolve compacted session continuation")
+	return connect.NewError(connect.CodeUnavailable, "The session store is busy, so the session could not be read. Try again.")
+}
+
+// continuedElsewhere rejects writes to a compacted session that continued in a profile outside the request's scope.
+func continuedElsewhere() error {
+	return connect.NewError(connect.CodeFailedPrecondition, "This session continued in another profile. Open it there to keep going.")
+}
+
+// currentSession authorizes the requested session and follows in-scope compaction continuations. crossed is true when a
+// continuation lies outside the request's profile scope, returning the requested session instead.
+func (a *Agent) currentSession(ctx context.Context, profile, id string) (session *sessionsv1.Session, crossed bool, err error) {
+	session, err = a.inScope(ctx, profile, id)
+	if err != nil || session.GetEndReason() != sessions.EndCompression || a.here(session.GetId()) != nil {
+		return session, false, err
+	}
+	store, err := a.store()
+	if err != nil {
+		return nil, false, err
+	}
+	next, crossed, err := sessionTipInProfile(ctx, store, session)
+	if err != nil {
+		return nil, false, a.tipUnread(ctx, id, err)
+	}
+	return next, crossed, nil
+}
+
+// scopedTip returns the readable session ID for id in profile, following in-scope continuations or falling back to id if out of scope.
 func (a *Agent) scopedTip(ctx context.Context, profile, id string) (string, error) {
-	session, err := a.inScope(ctx, profile, id)
+	session, _, err := a.currentSession(ctx, profile, id)
 	if err != nil {
 		return "", err
 	}
 	if r := a.here(session.GetId()); r != nil {
 		return r.sessionID(), nil
 	}
-	if session.GetEndReason() == sessions.EndCompression {
-		if store, err := a.store(); err == nil {
-			if tip, err := store.Tip(ctx, session.GetId()); err == nil && tip != "" && tip != session.GetId() {
-				if r := a.here(tip); r != nil {
-					return r.sessionID(), nil
-				}
-				if latest, err := a.inScope(ctx, profile, tip); err == nil {
-					return latest.GetId(), nil
-				}
-			}
-		}
-	}
 	return session.GetId(), nil
 }
 
-// look returns the active local run for id (following compaction continuations), or a detached read-only run if inactive.
+// look returns the active local run for id (following in-scope compaction continuations), or a detached read-only run if inactive.
+// Out-of-scope continuations are read directly from storage.
 func (a *Agent) look(ctx context.Context, profile, id string) (*run, error) {
-	session, err := a.inScope(ctx, profile, id)
+	session, _, err := a.currentSession(ctx, profile, id)
 	if err != nil {
 		return nil, err
 	}
 	if r := a.here(session.GetId()); r != nil {
 		return r, nil
-	}
-	if session.GetEndReason() == sessions.EndCompression {
-		if store, err := a.store(); err == nil {
-			if tip, err := store.Tip(ctx, session.GetId()); err == nil && tip != "" && tip != session.GetId() {
-				if r := a.here(tip); r != nil {
-					return r, nil
-				}
-				if latest, err := a.inScope(ctx, profile, tip); err == nil {
-					session = latest
-				}
-			}
-		}
 	}
 	return a.detached(session), nil
 }
@@ -384,7 +443,7 @@ func (s *service) sendNew(ctx context.Context, r *run, request *agentv1.SendRequ
 		return false, err
 	}
 	if request.GetYolo() {
-		if _, err := s.agent.approvals.Skip(id, true); err != nil {
+		if _, err := s.agent.approvals.Skip(s.agent.settings(r), id, true); err != nil {
 			return false, err
 		}
 	}
@@ -399,10 +458,16 @@ func (s *service) sendNew(ctx context.Context, r *run, request *agentv1.SendRequ
 	from := request.GetAuthor()
 	author, _ := tools.CleanAuthor(from.GetId(), from.GetName(), from.GetBot(), int(from.GetHops()), "")
 	// Attach message media (e.g., dropped files) before dispatching.
-	err = s.agent.wrote(ctx, id, writing{text: request.GetText(), voice: request.GetVoice(), interrupted: request.GetInterrupted(),
+	sent := writing{text: request.GetText(), voice: request.GetVoice(), interrupted: request.GetInterrupted(),
 		known: request.GetKnown(), surface: request.GetSurface(), media: request.GetMedia(), chipped: request.GetShown(), request: key,
 		byline: byline{author: author, unshown: request.GetHidden(), preview: previewOf(request.GetTitlePreview()), live: live,
-			spoken: spokenOf(request.GetVoiceContext()), flags: flags}})
+			spoken: spokenOf(request.GetVoiceContext()), flags: flags}}
+	// A message a client sends in someone else's name is that sender's with nobody there to vouch for it, so a command in it runs
+	// under the limits a run started for that sender gets (absent), whatever surface the client names.
+	if author != (tools.Author{}) {
+		s.agent.absent(ctx, r, id, request.GetSurface(), author, &sent)
+	}
+	err = s.agent.wrote(ctx, id, sent)
 	if errors.Is(err, errRetried) {
 		return false, nil
 	}
@@ -450,7 +515,8 @@ func (s *service) Finalize(ctx context.Context, request *agentv1.FinalizeRequest
 }
 
 // mayEnd reports whether the caller has write ownership sufficient to end, reset, or finalize session id.
-// Attached non-holder peer windows may collaborate in a session, never end it on the holding window.
+// Attached non-holder peer windows may collaborate in a session, never end it on the holding window. A session no run holds here
+// is the caller's to end by the rules End itself applies to one (mayEndUnheld).
 func (s *service) mayEnd(ctx context.Context, id string) bool {
 	id = strings.TrimSpace(id)
 	if id == "" {
@@ -476,26 +542,7 @@ func (s *service) mayEnd(ctx context.Context, id string) bool {
 	if r := s.agent.here(tip); r != nil {
 		return canWriteRun(r)
 	}
-	s.agent.mu.Lock()
-	var remained runRemains
-	var hadRemains bool
-	if s.agent.life != nil {
-		remained, hadRemains = s.agent.life.remains[tip]
-	}
-	s.agent.mu.Unlock()
-	if hadRemains && remained.holder != "" && remained.holder != window && s.agent.windowLive(remained.holder) {
-		return false
-	}
-	if s.agent.elsewhere(tip) != nil {
-		return false
-	}
-	if _, err := store.Get(ctx, tip); err != nil {
-		return false
-	}
-	if owned, err := sessions.KanbanOwned(ctx, store, tip); err == nil && owned {
-		return false
-	}
-	return own || hadRemains && remained.holder == window && window != ""
+	return s.agent.mayEndUnheld(ctx, tip, window) == nil
 }
 
 func (s *service) Observe(ctx context.Context, request *agentv1.ObserveRequest) (*agentv1.ObserveResponse, error) {
@@ -601,8 +648,11 @@ func (s *service) End(ctx context.Context, request *agentv1.EndRequest) (*agentv
 		return nil, err
 	}
 	// A session no run holds here is ended under the checks that keep a second writer out of it, which never end a session another
-	// live process runs.
+	// live process runs or one a connected window still claims.
 	if s.agent.here(id) == nil {
+		if err := s.agent.mayEndUnheld(ctx, id, server.WindowID(ctx)); err != nil {
+			return nil, err
+		}
 		messages, held, err := s.agent.endUnheld(ctx, id)
 		if err != nil {
 			return nil, err
@@ -651,7 +701,7 @@ func (s *service) Approve(ctx context.Context, request *agentv1.ApproveRequest) 
 	case agentv1.ApprovalScope_APPROVAL_SCOPE_ALWAYS:
 		choice = approvals.Always
 	}
-	count, err := s.agent.Approve(r.sessionID(), approvals.Answer{ID: request.GetId(), Choice: choice, All: request.GetAll()})
+	count, err := s.agent.Approve(ctx, r.sessionID(), approvals.Answer{ID: request.GetId(), Choice: choice, All: request.GetAll()})
 	if err != nil {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
 	}

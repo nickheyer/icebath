@@ -18,6 +18,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/tools/redact"
 	"github.com/nickheyer/icebath/v2/internal/transport"
 	"github.com/nickheyer/icebath/v2/pkg/acp"
+	"github.com/nickheyer/icebath/v2/pkg/fence"
 	"github.com/nickheyer/icebath/v2/pkg/logx"
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
@@ -93,7 +94,10 @@ func Start(ctx context.Context, tm *terminal.Terminal, l Launch, handler acp.Han
 		return nil, err
 	}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = inR, outW, errW
-	if err := cmd.Start(); err != nil {
+	// Starts the Codex app server under OS locked-skill protection since it can write files directly, and terminates it on lock
+	// changes where OS enforcement cannot update a running process.
+	stamp := fence.Stamp()
+	if err := fence.Start(cmd); err != nil {
 		shut()
 		return nil, err
 	}
@@ -101,6 +105,7 @@ func Start(ctx context.Context, tm *terminal.Terminal, l Launch, handler acp.Han
 	outW.Close()
 	errW.Close()
 	p := &Program{proc: terminal.Watch(cmd), in: inW, done: make(chan struct{})}
+	p.proc.Follow(stamp)
 	if tm != nil {
 		p.proc.Own(tm.Supervisor)
 	}

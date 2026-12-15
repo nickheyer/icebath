@@ -72,7 +72,8 @@ const (
 	TTSCommands       = TTS + ".providers"
 	StreamingMinLen   = TTS + ".streaming.min_len"
 	StreamingProvider = TTS + ".streaming.provider"
-	DefaultVoice      = "edge"
+	// AutoVoice reads replies aloud with the first ready voice, preferring the ones that run on this computer.
+	AutoVoice = "auto"
 	// AutoStreaming tries each streaming TTS service in order.
 	AutoStreaming = "auto"
 )

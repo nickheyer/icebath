@@ -297,16 +297,15 @@ func (r *runner) remove(remotes []string) error {
 	return r.checked(terminal.RemoveCommand(remotes), "delete")
 }
 
-// download archives the remote .icebath directory into a temporary tar file and writes it to dest.
-func (r *runner) download(dest string) error {
-	s, root, home, _ := r.current()
+// download archives the requested subdirectories under the remote profile folder into a temporary tar file and writes it to dest.
+func (r *runner) download(dest string, folders []string) error {
+	s, root, _, _ := r.current()
 	if s == nil {
 		return cleaned
 	}
 	remote := fmt.Sprintf("/tmp/.icebath_sync.%d.tar", os.Getpid())
 	defer r.client.run(context.Background(), s.ID, "bash", []string{"-lc", "rm -f " + strs.Quote(remote)}, root, nil)
-	member := strings.TrimLeft(strings.TrimRight(home, "/")+"/.icebath", "/")
-	if err := r.checked("tar cf "+strs.Quote(remote)+" --exclude='*.sock' -C / "+strs.Quote(member), "bulk download"); err != nil {
+	if err := r.checked(terminal.ArchiveCommand(remote, folders), "bulk download"); err != nil {
 		return err
 	}
 	data, err := r.client.read(context.Background(), s.ID, remote)

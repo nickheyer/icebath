@@ -208,6 +208,18 @@ func (r registrant) handle(name string, schema map[string]any, run func(ctx cont
 	}
 }
 
+// agentForChat explains why tasks created via tool calls for chat users do not get unattended writable folders.
+const agentForChat = "This task was created on behalf of a chat user. Configure its writable folders directly in icebath to allow " +
+	"unattended file edits."
+
+// guard returns agentForChat for chat-initiated tool calls so they cannot grant unattended writable folders, or "" locally.
+func (c *call) guard() string {
+	if c.Env.Author == (tools.Author{}) {
+		return ""
+	}
+	return agentForChat
+}
+
 // refused is a domain refusal error returned to the model without prefixing the tool name.
 type refused string
 

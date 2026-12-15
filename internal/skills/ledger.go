@@ -99,7 +99,7 @@ type change struct {
 
 // LogPath returns the path to the profile's skill ledger JSONL file.
 func (s *Scope) LogPath() string {
-	return filepath.Join(s.Dir(), ".curator_ledger.jsonl")
+	return filepath.Join(s.Dir(), ledgerRecord)
 }
 
 // BlobDir returns the directory storing content-addressed ledger blobs.
@@ -107,8 +107,22 @@ func (s *Scope) BlobDir() string {
 	return filepath.Join(s.Home(), ".curator_backups", "blobs")
 }
 
+// logLock acquires the lock record file lock and then the ledger lock in a consistent order so ledger writes stay synchronized
+// with locked-skill seal checks. Releasing posts the updated ledger to the seal.
 func (s *Scope) logLock(ctx context.Context) (context.Context, func(), error) {
-	return hold(ctx, filepath.Join(s.Dir(), ".locks", "ledger.lock"))
+	ctx, done, err := s.Writing(ctx)
+	if err != nil {
+		return ctx, nil, err
+	}
+	ctx, release, err := hold(ctx, filepath.Join(s.Dir(), locksFolder, "ledger.lock"))
+	if err != nil {
+		done(s.LogPath())
+		return ctx, nil, err
+	}
+	return ctx, func() {
+		release()
+		done(s.LogPath())
+	}, nil
 }
 
 // logging reports whether skill ledger recording is enabled.
@@ -570,6 +584,12 @@ func (s *Scope) Rollback(ctx context.Context, id string) (Rolled, error) {
 		}
 	}
 	slices.Sort(touched)
+	// Restore files under the lock record file lock so the locked-skill seal accepts icebath's own restore writes.
+	ctx, done, err := s.Writing(ctx)
+	if err != nil {
+		return Rolled{}, err
+	}
+	defer done(touched...)
 	safety := []Item{}
 	for _, p := range touched {
 		if !fsx.IsFile(p) {

@@ -79,10 +79,7 @@ func BotOptions(product string) []Option {
 func BotThings(product, category string, bots []Bot, ask Ask) Setup {
 	var setup Setup
 	single := len(bots) == 1 || len(ask.Parts) == 1
-	run := !slices.Contains(ask.Without, BotRun) && (slices.Contains(ask.With, BotRun) ||
-		strings.EqualFold(strings.TrimSpace(ask.Preset), BotRun) ||
-		strings.EqualFold(strings.TrimSpace(ask.Preset), "all") ||
-		strings.EqualFold(strings.TrimSpace(ask.Preset), "full"))
+	run := slices.Contains(ask.With, BotRun) && !slices.Contains(ask.Without, BotRun)
 	claimed := map[string]string{}
 	for _, bot := range bots {
 		name := strings.TrimSpace(bot.Name)

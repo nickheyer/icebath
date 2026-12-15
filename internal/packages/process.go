@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nickheyer/icebath/v2/pkg/fence"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
@@ -36,6 +38,63 @@ type result struct {
 // errTimedOut indicates a child process exceeded its timeout.
 var errTimedOut = errors.New("Process timed out.")
 
+// straggle bounds two waits once a command is over or was told to end: for the command to exit, and for output that a process outside
+// the command's tree still holds open.
+const straggle = 5 * time.Second
+
+// captured runs cmd inside tree and captures stdout and stderr into the given buffers.
+// Dedicated OS pipes decouple tree.Wait from leaked child descriptors. After the tree exits,
+// any escaped child still holding the pipes open gets up to straggle before the read ends close.
+func captured(cmd *exec.Cmd, tree *proc.Tree, stdout, stderr *bytes.Buffer) error {
+	outR, outW, err := os.Pipe()
+	if err != nil {
+		return err
+	}
+	errR, errW, err := os.Pipe()
+	if err != nil {
+		outR.Close()
+		outW.Close()
+		return err
+	}
+	cmd.Stdout, cmd.Stderr = outW, errW
+	err = tree.Start(cmd)
+	// Close parent write ends so readers see EOF once the child tree exits.
+	outW.Close()
+	errW.Close()
+	if err != nil {
+		outR.Close()
+		errR.Close()
+		return err
+	}
+	read := make(chan struct{}, 2)
+	go func() {
+		io.Copy(stdout, outR)
+		read <- struct{}{}
+	}()
+	go func() {
+		io.Copy(stderr, errR)
+		read <- struct{}{}
+	}()
+	err = tree.Wait()
+	limit := time.NewTimer(straggle)
+	defer limit.Stop()
+	for left := 2; left > 0; {
+		select {
+		case <-read:
+			left--
+		case <-limit.C:
+			outR.Close()
+			errR.Close()
+			for ; left > 0; left-- {
+				<-read
+			}
+		}
+	}
+	outR.Close()
+	errR.Close()
+	return err
+}
+
 // run executes command c until completion, timeout, or context cancellation.
 func run(ctx context.Context, c command) (result, error) {
 	if c.timeout > 0 {
@@ -53,11 +112,21 @@ func run(ctx context.Context, c command) (result, error) {
 	if c.stdin != "" {
 		cmd.Stdin = strings.NewReader(c.stdin)
 	}
-	cmd.WaitDelay = 5 * time.Second
-	group(cmd)
+	cmd.WaitDelay = straggle
+	proc.HideWindow(cmd)
+	// A package's install scripts are whatever the package brings, so the manager runs under the hold the operating system keeps on the
+	// locked skills. One that runs through sudo stays outside where that hold stops a command from gaining root, since the hold could
+	// not bind a program that is root.
+	tree := &proc.Tree{Begin: fence.Start}
+	if base := strings.TrimSuffix(filepath.Base(c.argv[0]), ".exe"); base == "sudo" && !fence.Elevates() {
+		tree.Begin = nil
+	}
+	// The manager and everything it starts end together: at once when the time runs out or the caller gives up, and, for what the
+	// manager left running, when the manager itself is over.
+	cmd.Cancel = tree.Kill
+	defer tree.Close()
 	var stdout, stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	err := cmd.Run()
+	err := captured(cmd, tree, &stdout, &stderr)
 	if ctx.Err() == context.DeadlineExceeded {
 		return result{}, errTimedOut
 	}

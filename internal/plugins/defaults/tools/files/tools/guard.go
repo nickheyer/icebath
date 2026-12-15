@@ -9,12 +9,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// autoRunPath matches deferred execution and persistence locations that external unprompted writers must never modify.
+// autoRunPath matches deferred execution and persistence paths that require interactive user approval before writing.
 var autoRunPath = regexp.MustCompile(`(?i)(^|/)(\.bashrc|\.bash_profile|\.bash_login|\.bash_logout|\.profile|\.zshrc|\.zshenv|\.zprofile|\.zlogin|` +
 	`\.zlogout|\.kshrc|\.mkshrc|\.cshrc|\.tcshrc|\.login|\.logout|\.envrc|bash\.bashrc|profile(\.d/[^/]+)?|config\.fish|conf\.d/[^/]+\.fish|` +
 	`[^/]*profile\.ps1|\.git/(hooks/[^/]+|config)|cron\.(d|daily|hourly|weekly|monthly)/[^/]+|crontab|spool/cron/.+|crontabs/.+)$`)
 
-// Unwritable checks whether external plugin writes to a host path are blocked by path guards or interactive approval rules.
+// Unwritable returns a refusal reason for host paths blocked for all external writers (protected system or credential files, paths
+// outside writable roots, icebath config files, or locked skills). Interactive approval paths are handled by Approval.
 func (r *registrant) Unwritable(cfg *config.Config, path string) string {
 	o := &ops{r: r, cfg: cfg, host: true}
 	resolved := o.resolve(path)
@@ -24,29 +25,35 @@ func (r *registrant) Unwritable(cfg *config.Config, path string) string {
 	if refusal := o.denied(resolved, "Write", false); refusal != "" {
 		return refusal
 	}
-	if refusal := o.sensitive(path, resolved); refusal != "" {
-		return refusal
-	}
-	if label := o.instructionFile(path, resolved); label != "" {
-		return "Write denied: '" + path + "' is a protected agent instruction file (" + label + ") and requires interactive approval."
-	}
-	if reason := o.actsLaterPath(path, resolved); reason != "" {
-		return reason
-	}
-	if at := o.asked(path, resolved); at >= 0 {
-		return "Write denied: '" + path + "' is a user " + askedWrites[at].noun + " and requires interactive approval."
-	}
-	return ""
+	return o.sensitive(path, resolved)
 }
 
-// actsLaterPath refuses unprompted writes to auto-executed hooks, user service units, launch agents, git configs, and shell startup files.
+// Approval returns the approval risk key and file category noun for host paths requiring user confirmation (agent instructions, SSH
+// config, home shell startup files, or auto-run files), or ("", "") when no approval is required.
+func (r *registrant) Approval(cfg *config.Config, path string) (risk, noun string) {
+	o := &ops{r: r, cfg: cfg, host: true}
+	resolved := o.resolve(path)
+	if o.instructionFile(path, resolved) != "" {
+		return instructionsRisk, "protected agent instruction file"
+	}
+	if at := o.asked(path, resolved); at >= 0 {
+		return askedWrites[at].risk, askedWrites[at].noun
+	}
+	if kind := o.actsLaterPath(path, resolved); kind != "" {
+		return autoRunRisk, kind
+	}
+	return "", ""
+}
+
+// actsLaterPath returns the kind of file raw or resolved is when something runs it later (an icebath hook, a user service unit or
+// launch agent, a file the shell reads through BASH_ENV or ENV, a git config, a cron entry or a shell startup file), or "".
 func (o *ops) actsLaterPath(raw, resolved string) string {
 	candidates := []string{o.lexical(raw), o.canonical(resolved)}
 	for _, dir := range o.icebath() {
 		hooksDir := fsx.Fold(fsx.Resolved(filepath.Join(dir, "hooks")))
 		for _, c := range candidates {
 			if fsx.Within(fsx.Fold(c), hooksDir) {
-				return "Write denied: '" + raw + "' is inside an icebath hooks directory and cannot be modified without approval."
+				return "icebath hook file"
 			}
 		}
 	}
@@ -67,7 +74,7 @@ func (o *ops) actsLaterPath(raw, resolved string) string {
 		folded := fsx.Fold(fsx.Resolved(svc))
 		for _, c := range candidates {
 			if fsx.Within(fsx.Fold(c), folded) {
-				return "Write denied: '" + raw + "' is a persistent service or launch agent file and cannot be modified."
+				return "service or launch agent file"
 			}
 		}
 	}
@@ -76,14 +83,14 @@ func (o *ops) actsLaterPath(raw, resolved string) string {
 			target := fsx.Fold(fsx.Resolved(o.hostTilde(value)))
 			for _, c := range candidates {
 				if fsx.Fold(c) == target {
-					return "Write denied: '" + raw + "' is executed automatically via " + name + "."
+					return name + " startup file"
 				}
 			}
 		}
 	}
 	for _, c := range candidates {
 		if autoRunPath.MatchString(strings.ReplaceAll(c, `\`, "/")) {
-			return "Write denied: '" + raw + "' is an automatically executed hook, git configuration, cron, or startup file."
+			return "automatically executed file"
 		}
 	}
 	return ""

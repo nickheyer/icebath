@@ -1,9 +1,13 @@
 package kernelapp
 
 import (
+	"errors"
+	"go/ast"
 	"go/build"
+	"go/importer"
 	"go/parser"
 	"go/token"
+	"go/types"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -12,6 +16,9 @@ import (
 	"strings"
 	"testing"
 )
+
+// targetOS lists every operating system checked by the headless boundary tests.
+var targetOS = []string{"linux", "darwin", "windows"}
 
 // module finds the repository root containing go.mod and parses its module path.
 func module(t *testing.T) (root, name string) {
@@ -38,16 +45,18 @@ func module(t *testing.T) (root, name string) {
 	}
 }
 
-// imports scans non-test Go files across linux, darwin, and windows for the requested build-tag set, returning the package import graph.
-func imports(t *testing.T, root, name string, tags ...string) map[string][]string {
+// buildContext returns a copy of build.Default for goos with tags appended.
+func buildContext(goos string, tags ...string) build.Context {
+	ctx := build.Default
+	ctx.GOOS = goos
+	ctx.BuildTags = append(slices.Clone(ctx.BuildTags), tags...)
+	return ctx
+}
+
+// imports scans non-test Go files for one GOOS and build-tag set, returning the package import graph.
+func imports(t *testing.T, root, name, goos string, tags ...string) map[string][]string {
 	t.Helper()
-	var contexts []build.Context
-	for _, system := range []string{"linux", "darwin", "windows"} {
-		ctx := build.Default
-		ctx.GOOS = system
-		ctx.BuildTags = append(slices.Clone(ctx.BuildTags), tags...)
-		contexts = append(contexts, ctx)
-	}
+	ctx := buildContext(goos, tags...)
 	graph := map[string][]string{}
 	files := token.NewFileSet()
 	err := filepath.WalkDir(root, func(file string, entry fs.DirEntry, err error) error {
@@ -66,15 +75,11 @@ func imports(t *testing.T, root, name string, tags ...string) map[string][]strin
 			return nil
 		}
 		dir := filepath.Dir(file)
-		built := false
-		for _, ctx := range contexts {
-			match, err := ctx.MatchFile(dir, base)
-			if err != nil {
-				return err
-			}
-			built = built || match
+		match, err := ctx.MatchFile(dir, base)
+		if err != nil {
+			return err
 		}
-		if !built {
+		if !match {
 			return nil
 		}
 		parsed, err := parser.ParseFile(files, file, nil, parser.ImportsOnly)
@@ -88,6 +93,9 @@ func imports(t *testing.T, root, name string, tags ...string) map[string][]strin
 		pkg := name
 		if rel != "." {
 			pkg = name + "/" + filepath.ToSlash(rel)
+		}
+		if _, exists := graph[pkg]; !exists {
+			graph[pkg] = nil
 		}
 		for _, spec := range parsed.Imports {
 			imported, err := strconv.Unquote(spec.Path.Value)
@@ -137,8 +145,35 @@ func forbidden(name, pkg string) string {
 	return ""
 }
 
+// headlessRoot reports whether pkg must stay free of terminal UI dependencies.
+func headlessRoot(name, pkg string) bool {
+	rel, inside := strings.CutPrefix(pkg, name+"/")
+	if !inside {
+		return false
+	}
+	switch {
+	case strings.HasPrefix(rel, "pkg/"):
+		if rel == "pkg/tui" || strings.HasPrefix(rel, "pkg/tui/") ||
+			rel == "pkg/ui" || strings.HasPrefix(rel, "pkg/ui/") ||
+			rel == "pkg/term/emu" || strings.HasPrefix(rel, "pkg/term/emu/") {
+			return false
+		}
+		return true
+	case strings.HasPrefix(rel, "internal/"):
+		if rel == "internal/app" || slices.Contains(strings.Split(rel, "/"), "app") {
+			return false
+		}
+		return true
+	}
+	return false
+}
+
 // reached performs a BFS from from and returns shortest import chains to any forbidden package.
-func reached(graph map[string][]string, name, from string) []string {
+// Packages already proven clean in safe are skipped; when from reaches nothing forbidden, every visited package is added to safe.
+func reached(graph map[string][]string, name, from string, safe map[string]bool) []string {
+	if safe[from] {
+		return nil
+	}
 	parent := map[string]string{from: ""}
 	queue := []string{from}
 	var found []string
@@ -146,6 +181,9 @@ func reached(graph map[string][]string, name, from string) []string {
 		pkg := queue[0]
 		queue = queue[1:]
 		for _, imported := range graph[pkg] {
+			if safe[imported] {
+				continue
+			}
 			if _, seen := parent[imported]; seen {
 				continue
 			}
@@ -163,52 +201,281 @@ func reached(graph map[string][]string, name, from string) []string {
 			found = append(found, why+": "+strings.Join(chain, " -> "))
 		}
 	}
+	if len(found) == 0 && safe != nil {
+		for pkg := range parent {
+			safe[pkg] = true
+		}
+	}
 	return found
 }
 
-// TestHeadlessPackagesNeverReachTheTerminalApp verifies that headless kernel, built-in plugin registries, public harness, and headless
-// terminal utilities never transitively import terminal UI packages across all build tag tiers.
+// canReach reports whether target is transitively reachable from from in graph.
+func canReach(graph map[string][]string, from, target string) bool {
+	seen := map[string]bool{from: true}
+	queue := []string{from}
+	for len(queue) > 0 {
+		pkg := queue[0]
+		queue = queue[1:]
+		for _, imported := range graph[pkg] {
+			if imported == target {
+				return true
+			}
+			if !seen[imported] {
+				seen[imported] = true
+				queue = append(queue, imported)
+			}
+		}
+	}
+	return false
+}
+
+// TestHeadlessPackagesNeverReachTheTerminalApp verifies that every non-UI pkg/ package and every non-app internal/ package never
+// transitively imports terminal UI packages across linux, darwin, and windows, with and without goolm.
 func TestHeadlessPackagesNeverReachTheTerminalApp(t *testing.T) {
 	root, name := module(t)
 	tagSets := [][]string{
 		nil,
 		{"goolm"},
-		{"icebath_core"},
-		{"goolm", "icebath_core"},
-		{"icebath_noextras"},
-		{"goolm", "icebath_noextras"},
 	}
-	for _, tagSet := range tagSets {
-		graph := imports(t, root, name, tagSet...)
-		for _, from := range []string{name + "/internal/kernel", name + "/internal/plugins/defaults", name + "/pkg/harness", name + "/pkg/term"} {
-			if len(graph[from]) == 0 {
-				t.Fatalf("package %s not found in import graph (tags=%v)", from, tagSet)
+	mustExist := []string{
+		name + "/internal/kernel",
+		name + "/internal/plugins/defaults",
+		name + "/pkg/harness",
+		name + "/pkg/term",
+	}
+	for _, goos := range targetOS {
+		for _, tagSet := range tagSets {
+			graph := imports(t, root, name, goos, tagSet...)
+			var roots []string
+			for pkg := range graph {
+				if headlessRoot(name, pkg) {
+					roots = append(roots, pkg)
+				}
 			}
-			for _, chain := range reached(graph, name, from) {
-				t.Errorf("%s (tags=%v) reaches %s", from, tagSet, chain)
+			slices.Sort(roots)
+			for _, required := range mustExist {
+				if !slices.Contains(roots, required) {
+					t.Fatalf("required headless root %s missing from graph (goos=%s tags=%v)", required, goos, tagSet)
+				}
+			}
+			safe := map[string]bool{}
+			for _, from := range roots {
+				for _, chain := range reached(graph, name, from, safe) {
+					t.Errorf("%s (goos=%s tags=%v) reaches %s", from, goos, tagSet, chain)
+				}
 			}
 		}
 	}
 }
 
 // TestHeadlessBinaryNeverReachesTheTerminalApp verifies that cmd/icebath built with headless never transitively imports terminal UI
-// packages across all build tag tiers.
+// packages across linux, darwin, and windows, with and without goolm.
 func TestHeadlessBinaryNeverReachesTheTerminalApp(t *testing.T) {
 	root, name := module(t)
 	tagSets := [][]string{
 		{"headless"},
 		{"headless", "goolm"},
-		{"headless", "icebath_core"},
-		{"headless", "icebath_noextras"},
 	}
-	for _, tagSet := range tagSets {
-		graph := imports(t, root, name, tagSet...)
-		from := name + "/cmd/icebath"
-		if len(graph[from]) == 0 {
-			t.Fatalf("package %s not found in import graph (tags=%v)", from, tagSet)
+	for _, goos := range targetOS {
+		for _, tagSet := range tagSets {
+			graph := imports(t, root, name, goos, tagSet...)
+			from := name + "/cmd/icebath"
+			if len(graph[from]) == 0 {
+				t.Fatalf("package %s not found in import graph (goos=%s tags=%v)", from, goos, tagSet)
+			}
+			for _, chain := range reached(graph, name, from, nil) {
+				t.Errorf("%s (goos=%s tags=%v) reaches %s", from, goos, tagSet, chain)
+			}
 		}
-		for _, chain := range reached(graph, name, from) {
-			t.Errorf("%s (tags=%v) reaches %s", from, tagSet, chain)
+	}
+}
+
+// TestDefaultBinaryReachesTerminalFrontend is a positive control verifying that default builds of cmd/icebath reach internal/kernel/app.
+func TestDefaultBinaryReachesTerminalFrontend(t *testing.T) {
+	root, name := module(t)
+	from := name + "/cmd/icebath"
+	target := name + "/internal/kernel/app"
+	for _, goos := range targetOS {
+		for _, tagSet := range [][]string{nil, {"goolm"}} {
+			graph := imports(t, root, name, goos, tagSet...)
+			if !canReach(graph, from, target) {
+				t.Errorf("%s (goos=%s tags=%v) does not reach %s", from, goos, tagSet, target)
+			}
+		}
+	}
+}
+
+// TestHeadlessFrontendFileSelection verifies build-tag file selection for cmd/icebath and checks that each selected file declares
+// func newFrontend() harness.Frontend.
+func TestHeadlessFrontendFileSelection(t *testing.T) {
+	root, _ := module(t)
+	cmdDir := filepath.Join(root, "cmd", "icebath")
+
+	cases := []struct {
+		name     string
+		tags     []string
+		selected string
+		excluded string
+	}{
+		{"headless", []string{"headless"}, "frontend_headless.go", "frontend_tui.go"},
+		{"default", nil, "frontend_tui.go", "frontend_headless.go"},
+	}
+	for _, goos := range targetOS {
+		for _, tc := range cases {
+			ctx := buildContext(goos, tc.tags...)
+			wantTrue, err := ctx.MatchFile(cmdDir, tc.selected)
+			if err != nil {
+				t.Fatalf("%s (%s): MatchFile(%s) error: %v", tc.name, goos, tc.selected, err)
+			}
+			wantFalse, err := ctx.MatchFile(cmdDir, tc.excluded)
+			if err != nil {
+				t.Fatalf("%s (%s): MatchFile(%s) error: %v", tc.name, goos, tc.excluded, err)
+			}
+			if !wantTrue || wantFalse {
+				t.Fatalf("%s (%s): MatchFile(%s)=%v, MatchFile(%s)=%v; want true, false",
+					tc.name, goos, tc.selected, wantTrue, tc.excluded, wantFalse)
+			}
+			assertNewFrontendDecl(t, filepath.Join(cmdDir, tc.selected))
+		}
+	}
+}
+
+// assertNewFrontendDecl parses path and verifies it declares func newFrontend() harness.Frontend.
+func assertNewFrontendDecl(t *testing.T, path string) {
+	t.Helper()
+	fset := token.NewFileSet()
+	parsed, err := parser.ParseFile(fset, path, nil, 0)
+	if err != nil {
+		t.Fatalf("parse %s: %v", path, err)
+	}
+	for _, decl := range parsed.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok || fn.Recv != nil || fn.Name.Name != "newFrontend" {
+			continue
+		}
+		if fn.Type.Params != nil && len(fn.Type.Params.List) != 0 {
+			t.Fatalf("%s: newFrontend must take no parameters", path)
+		}
+		if fn.Type.Results == nil || len(fn.Type.Results.List) != 1 || len(fn.Type.Results.List[0].Names) > 1 {
+			t.Fatalf("%s: newFrontend must return exactly one result", path)
+		}
+		sel, ok := fn.Type.Results.List[0].Type.(*ast.SelectorExpr)
+		if !ok {
+			t.Fatalf("%s: newFrontend result is %T, want selector harness.Frontend", path, fn.Type.Results.List[0].Type)
+		}
+		pkgIdent, ok := sel.X.(*ast.Ident)
+		if !ok || pkgIdent.Name != "harness" || sel.Sel.Name != "Frontend" {
+			t.Fatalf("%s: newFrontend returns %v.%s, want harness.Frontend", path, sel.X, sel.Sel.Name)
+		}
+		return
+	}
+	t.Fatalf("%s does not declare func newFrontend() harness.Frontend", path)
+}
+
+// unloadedImporter refuses non-builtin imports when loading harness package signatures from source.
+type unloadedImporter struct{}
+
+func (unloadedImporter) Import(path string) (*types.Package, error) {
+	if path == "unsafe" {
+		return types.Unsafe, nil
+	}
+	return nil, errors.New("not loaded")
+}
+
+// headlessCmdImporter loads pkg/harness from source for type-checking cmd/icebath under headless tags.
+type headlessCmdImporter struct {
+	root   string
+	module string
+	ctx    build.Context
+	fset   *token.FileSet
+	std    types.Importer
+	cache  map[string]*types.Package
+}
+
+func (imp *headlessCmdImporter) Import(path string) (*types.Package, error) {
+	if pkg, ok := imp.cache[path]; ok {
+		return pkg, nil
+	}
+	if path == imp.module+"/pkg/harness" {
+		dir := filepath.Join(imp.root, "pkg", "harness")
+		files, err := parseMatchedFiles(imp.fset, imp.ctx, dir)
+		if err != nil {
+			return nil, err
+		}
+		conf := types.Config{
+			IgnoreFuncBodies: true,
+			Importer:         unloadedImporter{},
+			Error:            func(error) {},
+		}
+		pkg, _ := conf.Check(path, imp.fset, files, nil)
+		if pkg == nil || pkg.Scope().Lookup("Frontend") == nil || pkg.Scope().Lookup("Main") == nil {
+			return nil, errors.New("pkg/harness did not declare Frontend and Main")
+		}
+		imp.cache[path] = pkg
+		return pkg, nil
+	}
+	if strings.HasPrefix(path, imp.module+"/") {
+		return nil, errors.New("unexpected module import in headless cmd/icebath: " + path)
+	}
+	return imp.std.Import(path)
+}
+
+// parseMatchedFiles parses every non-test Go file in dir matched by ctx.
+func parseMatchedFiles(fset *token.FileSet, ctx build.Context, dir string) ([]*ast.File, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	var files []*ast.File
+	for _, entry := range entries {
+		name := entry.Name()
+		if entry.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		ok, err := ctx.MatchFile(dir, name)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			continue
+		}
+		parsed, err := parser.ParseFile(fset, filepath.Join(dir, name), nil, 0)
+		if err != nil {
+			return nil, err
+		}
+		files = append(files, parsed)
+	}
+	return files, nil
+}
+
+// TestHeadlessBinaryTypeChecks verifies that cmd/icebath type-checks cleanly under headless and headless+goolm across all target OSes.
+func TestHeadlessBinaryTypeChecks(t *testing.T) {
+	root, name := module(t)
+	cmdDir := filepath.Join(root, "cmd", "icebath")
+
+	for _, goos := range targetOS {
+		for _, tagSet := range [][]string{{"headless"}, {"headless", "goolm"}} {
+			fset := token.NewFileSet()
+			ctx := buildContext(goos, tagSet...)
+			files, err := parseMatchedFiles(fset, ctx, cmdDir)
+			if err != nil {
+				t.Fatalf("parse cmd/icebath (goos=%s tags=%v): %v", goos, tagSet, err)
+			}
+			if len(files) < 2 {
+				t.Fatalf("expected main.go and frontend_headless.go (goos=%s tags=%v), got %d files", goos, tagSet, len(files))
+			}
+			imp := &headlessCmdImporter{
+				root:   root,
+				module: name,
+				ctx:    ctx,
+				fset:   fset,
+				std:    importer.ForCompiler(fset, "source", nil),
+				cache:  map[string]*types.Package{},
+			}
+			conf := types.Config{Importer: imp}
+			if _, err := conf.Check(name+"/cmd/icebath", fset, files, nil); err != nil {
+				t.Errorf("type-check cmd/icebath (goos=%s tags=%v) failed: %v", goos, tagSet, err)
+			}
 		}
 	}
 }

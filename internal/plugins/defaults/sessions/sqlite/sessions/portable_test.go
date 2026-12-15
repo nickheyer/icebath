@@ -14,6 +14,7 @@ import (
 
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	approvalsconfig "github.com/nickheyer/icebath/v2/internal/approvals/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/sessions/export"
@@ -89,9 +90,9 @@ func TestImportResetsTheRouteAndLiftsTheMarker(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	given := []*sessionsv1.Transcript{{Session: &sessionsv1.Session{Id: "gone", Source: "telegram", Yolo: true, Rewinds: 3, Created: importedAt,
-		Updated: timestamppb.New(time.Unix(1_700_000_500, 0)), Activity: "working on the export", LastActivityProvenance: "agent.compression",
-		ProjectId: "kept", Usage: &sessionsv1.Usage{EstimatedCost: math.NaN(),
+	given := []*sessionsv1.Transcript{{Session: &sessionsv1.Session{Id: "gone", Source: "telegram", ApprovalMode: approvalsconfig.Off, Rewinds: 3,
+		Created: importedAt, Updated: timestamppb.New(time.Unix(1_700_000_500, 0)), Activity: "working on the export",
+		LastActivityProvenance: "agent.compression", ProjectId: "kept", Usage: &sessionsv1.Usage{EstimatedCost: math.NaN(),
 			ActualCost: math.Inf(1)}, Peer: &sessionsv1.Peer{UserId: "u", SessionKey: "agent:main:telegram:dm:1", ChatId: "1", ChatType: "dm",
 			ThreadId: "t", DisplayName: "d", Origin: `{"platform": "telegram"}`}},
 		Messages: []*sessionsv1.Message{{Role: sessionsv1.Role_ROLE_USER, Text: "hi", Spent: &sessionsv1.Usage{EstimatedCost: math.NaN()}}}},
@@ -108,20 +109,21 @@ func TestImportResetsTheRouteAndLiftsTheMarker(t *testing.T) {
 	}
 	var user, key, chat, origin, project, other, described, provenance sql.NullString
 	var activity, latest, unmoved, estimated, actual sql.NullFloat64
-	var yolo, rewinds int
+	var rewinds int
+	var mode string
 	err = db.QueryRowContext(ctx, `SELECT user_id, session_key, chat_id, origin_json, project_id, (SELECT project_id FROM sessions WHERE
 		id = 'elsewhere'), last_activity_at, (SELECT MAX(timestamp) FROM messages WHERE session_id = 'gone'), (SELECT last_activity_at FROM
-		sessions WHERE id = 'elsewhere'), last_activity_description, last_activity_provenance, estimated_cost_usd, actual_cost_usd, yolo,
-		rewind_count FROM sessions WHERE id = 'gone'`).
-		Scan(&user, &key, &chat, &origin, &project, &other, &activity, &latest, &unmoved, &described, &provenance, &estimated, &actual, &yolo,
+		sessions WHERE id = 'elsewhere'), last_activity_description, last_activity_provenance, estimated_cost_usd, actual_cost_usd,
+		approval_mode, rewind_count FROM sessions WHERE id = 'gone'`).
+		Scan(&user, &key, &chat, &origin, &project, &other, &activity, &latest, &unmoved, &described, &provenance, &estimated, &actual, &mode,
 			&rewinds)
 	done()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if user.String != "u" || key.Valid || chat.Valid || origin.Valid || described.Valid || provenance.Valid || yolo != 0 || rewinds != 0 {
-		t.Errorf("row has user %q, key %v, chat %v, origin %v, activity %v from %v, yolo %d, rewinds %d", user.String, key, chat,
-			origin, described, provenance, yolo, rewinds)
+	if user.String != "u" || key.Valid || chat.Valid || origin.Valid || described.Valid || provenance.Valid || mode != "" || rewinds != 0 {
+		t.Errorf("row has user %q, key %v, chat %v, origin %v, activity %v from %v, approval mode %q, rewinds %d", user.String, key, chat,
+			origin, described, provenance, mode, rewinds)
 	}
 	// Imported last_activity_at reflects the latest message timestamp, or NULL when there are no messages.
 	if !activity.Valid || activity != latest || unmoved.Valid {

@@ -159,6 +159,13 @@ type Check struct {
 	Reach Reach
 	// Per-check timeout, defaulting to the timeout for its Reach when zero.
 	Limit time.Duration
+	// Grace extends the repair timeout for remote window checks so timeout findings from the
+	// window arrive before the server gives up.
+	Grace time.Duration
+	// Window marks checks specific to a window's local terminal (shortcuts, notifications, image
+	// rendering). A remote server excludes its own window checks and runs the calling window's
+	// checks instead (Ask.Joined).
+	Window bool
 	// Executes the check against cfg. Returned errors are reported as check failures.
 	Run func(ctx context.Context, cfg *config.Config) ([]Finding, error)
 }
@@ -233,19 +240,30 @@ func (d *Doctor) all(cfg *config.Config) []Check {
 	checks := d.Registry.Checks(cfg)
 	seen := map[string]bool{}
 	for _, check := range checks {
-		switch {
-		case !checkName.MatchString(check.Name):
-			panic(fmt.Sprintf("doctor: check name %q must use lowercase feature prefix and dot-separated segments", check.Name))
+		switch problem := check.Problem(); {
+		case problem != "":
+			panic("doctor: " + problem)
 		case seen[check.Name]:
 			panic("doctor: duplicate check name " + check.Name)
-		case check.Title == "":
-			panic("doctor: check " + check.Name + " is missing a title")
-		case check.Area.place() == len(Areas()):
-			panic("doctor: check " + check.Name + " has an unknown area")
-		case check.Run == nil:
-			panic("doctor: check " + check.Name + " has nil Run")
 		}
 		seen[check.Name] = true
 	}
 	return checks
+}
+
+// Problem validates c and returns an error description if its name, title, area, or Run callback
+// is invalid, or "" if valid. Invalid built-in checks panic on registration, while invalid checks
+// sent by a remote window are rejected.
+func (c Check) Problem() string {
+	switch {
+	case !checkName.MatchString(c.Name):
+		return fmt.Sprintf("check name %q must use lowercase feature prefix and dot-separated segments", c.Name)
+	case c.Title == "":
+		return "check " + c.Name + " is missing a title"
+	case c.Area.place() == len(Areas()):
+		return "check " + c.Name + " has an unknown area"
+	case c.Run == nil:
+		return "check " + c.Name + " has nil Run"
+	}
+	return ""
 }

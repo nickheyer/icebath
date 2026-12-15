@@ -322,8 +322,11 @@ func (a *Agent) take(store sessions.Store, session *sessionsv1.Session) (*run, b
 	if g := goalOf(session); g != nil && g.Status == agentconfig.GoalActive && g.parked() {
 		a.watchGoal(r)
 	}
-	if a.approvals.Restore(id, session.GetYolo()) {
-		a.tell(r, "⚠ "+approvals.SkipKept())
+	// Restore any persisted session approval mode and notify the user if it overrides the profile default.
+	if mode := session.GetApprovalMode(); a.approvals.Restore(a.settings(r), id, mode) {
+		if kept := approvals.ModeKept(a.settings(r), mode); kept != "" {
+			a.tell(r, "⚠ "+kept)
+		}
 	}
 	if said != "" {
 		a.tell(r, "✓ "+said)
@@ -489,20 +492,16 @@ func (a *Agent) beside(ctx context.Context, r *run) bool {
 
 // gated resolves and authorizes the run for a client window write request, continuing a finished inbox run first when sending.
 func (a *Agent) gated(ctx context.Context, profile, id string, sending bool) (*run, error) {
-	session, err := a.inScope(ctx, profile, id)
+	session, crossed, err := a.currentSession(ctx, profile, id)
 	if err != nil {
 		return nil, err
+	}
+	if crossed {
+		return nil, continuedElsewhere()
 	}
 	store, err := a.store()
 	if err != nil {
 		return nil, err
-	}
-	if a.here(session.GetId()) == nil && session.GetEndReason() == sessions.EndCompression {
-		if tip, err := store.Tip(ctx, session.GetId()); err == nil && tip != "" && tip != session.GetId() {
-			if latest, err := a.inScope(ctx, profile, tip); err == nil {
-				session = latest
-			}
-		}
 	}
 	window := server.WindowID(ctx)
 	own := server.Own(ctx)
@@ -532,16 +531,25 @@ func (a *Agent) gated(ctx context.Context, profile, id string, sending bool) (*r
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	const another = "This session is open in another terminal. Clone it to continue here."
 	switch {
 	case made && (window != "" || own):
+		// A window never steals a session claimed by a connected window. Server-internal callers without a window
+		// can write without taking ownership.
+		if window != "" && a.claimed(r.life.gone, window) {
+			return nil, connect.NewError(connect.CodeFailedPrecondition, another)
+		}
 		if r.holder == "" && window != "" && leftBehind(r.surface) && !r.delegated {
-			r.holder = window
+			r.holder, r.life.gone = window, ""
 		}
 	case made:
 		return nil, connect.NewError(connect.CodeFailedPrecondition, "This session belongs to another terminal. Clone it to continue here.")
 	case r.holder == window && (window != "" || own):
-	case r.holder == "" && r.life.gone == window && window != "":
-	case r.holder == "" && r.life.gone == "" && own && leftBehind(r.surface):
+	case r.holder == "" && a.claimed(r.life.gone, window):
+		return nil, connect.NewError(connect.CodeFailedPrecondition, another)
+	case r.holder == "" && r.life.gone != "" && window != "":
+		// The window that held the session takes it back, and any other window takes it over once that window is gone for good.
+	case r.holder == "" && own && leftBehind(r.surface):
 		return r, nil
 	case r.holder == "":
 		return nil, connect.NewError(connect.CodeFailedPrecondition, "The server runs this session for "+r.surface+". Clone it to continue here.")
@@ -549,7 +557,7 @@ func (a *Agent) gated(ctx context.Context, profile, id string, sending bool) (*r
 		// A window that shares the sessions of the window hosting them writes beside the holder and never takes the session over.
 		return r, nil
 	default:
-		return nil, connect.NewError(connect.CodeFailedPrecondition, "This session is open in another terminal. Clone it to continue here.")
+		return nil, connect.NewError(connect.CodeFailedPrecondition, another)
 	}
 	if r.holder != window {
 		r.holder, r.life.gone = window, ""
@@ -601,35 +609,71 @@ func (a *Agent) writable(ctx context.Context, id string) error {
 		return nil
 	}
 	activeID := r.sessionID()
+	window := server.WindowID(ctx)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	switch {
-	case a.mayWrite(r, server.WindowID(ctx), server.Own(ctx)):
+	case a.mayWrite(r, window, server.Own(ctx)):
 		return nil
-	case r.holder != "" && (server.Attached(ctx, activeID) || server.SharesHost(ctx)) && sessions.Ending(ctx):
+	case r.holder != "" && server.Attached(ctx, activeID) && sessions.Ending(ctx):
 		// The session's life stays the holder's: a window beside it never ends or deletes it.
 		return connect.NewError(connect.CodeFailedPrecondition, heldElsewhere)
-	case r.holder != "" && (server.Attached(ctx, activeID) || server.SharesHost(ctx)):
+	case r.holder != "" && server.Attached(ctx, activeID):
 		// A window that shares the sessions of the window hosting them writes beside the holder.
 		return nil
-	case r.holder == "":
+	case r.holder == "" && !a.claimed(r.life.gone, window):
 		return connect.NewError(connect.CodeFailedPrecondition, "The server runs this session for "+r.surface+". Clone it to change it here.")
 	}
 	return connect.NewError(connect.CodeFailedPrecondition, "This session is open in another window. Clone it to change it here.")
 }
 
-// mayWrite reports whether window/own is authorized to write to r. Caller holds r.mu.
+// claimed reports whether a window other than window still has the claim of gone, the window that held a session and disconnected.
+// The claim lasts while that window is connected or may still reconnect, so a window that never returns stops keeping others out.
+func (a *Agent) claimed(gone, window string) bool {
+	return gone != "" && gone != window && a.windowLive(gone)
+}
+
+// mayWrite reports whether window/own is authorized to write to r. After a holder disconnects, that window can resume writing
+// when it reconnects, and other windows can take over once the claim expires (matching gated handoff). Caller holds r.mu.
 func (a *Agent) mayWrite(r *run, window string, own bool) bool {
-	if r.holder != "" {
+	switch {
+	case r.holder != "":
 		return r.holder == window && (window != "" || own)
-	}
-	if r.life.gone != "" {
-		return r.life.gone == window && window != ""
-	}
-	if r.child != nil {
+	case a.claimed(r.life.gone, window):
+		return false
+	case r.life.gone != "" && window != "":
+		return true
+	case r.child != nil:
 		return own
 	}
 	return own && leftBehind(r.surface)
+}
+
+// mayEndUnheld checks whether window may end or interrupt unheld session tip, returning a refusal error if blocked.
+// Disconnected holders keep their claim while reconnectable, sessions owned by another live process report that owner,
+// missing sessions return the store error, and kanban worker transcripts remain owned by their board.
+func (a *Agent) mayEndUnheld(ctx context.Context, tip, window string) error {
+	a.mu.Lock()
+	var left runRemains
+	if a.life != nil {
+		left = a.life.remains[tip]
+	}
+	a.mu.Unlock()
+	if a.claimed(left.holder, window) {
+		return connect.NewError(connect.CodeFailedPrecondition, heldElsewhere)
+	}
+	if err := a.elsewhere(tip); err != nil {
+		return err
+	}
+	store, err := a.store()
+	if err != nil {
+		return err
+	}
+	// A lineage read that fails never locks an ordinary session out: only a found kanban source refuses.
+	if owned, err := sessions.KanbanOwned(ctx, store, tip); err == nil && owned {
+		return connect.NewError(connect.CodeFailedPrecondition, sessions.KanbanRefusal(tip).Error())
+	}
+	return nil
 }
 
 // windowGone clears holder on runs owned by disconnected window id and schedules idle release if unwatched.
@@ -967,7 +1011,9 @@ func (a *Agent) attach(r *run, client string) error {
 		r.life.closing.Stop()
 		r.life.closing = nil
 	}
-	if r.holder == "" && r.life.gone == client {
+	// A disconnected holder reclaims the run by watching it. Any other window can take over once that claim expires, matching shown.
+	lapsed := r.life.gone != "" && client != "-" && !a.claimed(r.life.gone, client) && leftBehind(r.surface) && !r.delegated
+	if r.holder == "" && (r.life.gone == client || lapsed) {
 		r.holder, r.life.gone = client, ""
 	}
 	a.aside(func() { a.advise(r) })

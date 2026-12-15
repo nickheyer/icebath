@@ -38,6 +38,9 @@ type Catalog struct {
 	Query string
 	// Headers are additional HTTP headers sent when fetching the model list.
 	Headers map[string]string
+	// KeyAdvice is added to the error when the service refuses who a request is from (HTTP 401 or 403): which key to set so the
+	// service is sent one. Empty adds nothing.
+	KeyAdvice string
 	// Read extracts provider-specific metadata from a model JSON object into row.
 	Read func(item map[string]any, row *speech.Row)
 	// Stated restricts offerings to models with an explicit kind; when false, untyped models are offered for all kinds until rejected,
@@ -102,7 +105,7 @@ func (c Catalog) List(job *speech.Job) speech.List {
 		}
 		reply, err := listing.Get(ctx, job.Config.Getenv, address, headers)
 		if err != nil {
-			return nil, err
+			return nil, speech.Unkeyed(err, c.KeyAdvice)
 		}
 		items, ok := listedItems(reply)
 		if !ok {

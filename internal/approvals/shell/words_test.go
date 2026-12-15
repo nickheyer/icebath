@@ -165,7 +165,7 @@ func TestCommandWords(t *testing.T) {
 		"FOO=1 nice -n 5 timeout 3 rm x": {"nice", "timeout", "rm"},
 		"env -S 'rm -rf /' x":            {"env"},
 		"env --split-string=x y":         {"env"},
-		"env -iS x y":                    {"env", "x"},
+		"env -iS x y":                    {"env"},
 		"command -v rm":                  {"command"},
 		"command -pv rm":                 {"command"},
 		"command -p rm":                  {"command", "rm"},
@@ -179,6 +179,27 @@ func TestCommandWords(t *testing.T) {
 		"taskset 1 reboot":               {"taskset", "reboot"},
 		"sudo -h":                        {"sudo"},
 		"echo $(sudo reboot)":            {"echo", "sudo", "reboot"},
+		// Wrappers beyond the sudo family, abbreviated long options, and options the table does not know, read both ways.
+		`find . -exec sh -c x \;`:         {"find", "sh"},
+		"find . -name a -execdir rm {} +": {"find", "rm"},
+		"watch -n 1 reboot":               {"watch"},
+		"env --uns V sh -c x":             {"env", "sh"},
+		"env --frob V sh -c x":            {"env", "V", "sh"},
+		"strace -o /dev/null sh -c x":     {"strace", "sh"},
+		"busybox sh -c x":                 {"busybox", "sh"},
+		"docker exec -it c git push":      {"docker", "git"},
+		"xargs -I{} rm {}":                {"xargs", "rm"},
+		"timeout --kill 1 5 sh":           {"timeout", "sh"},
+		"sudo --us root sh":               {"sudo", "sh"},
+		"bash 2>&1 -c x":                  {"bash"},
+		// A command inside backticks ends at the closing backtick, and {} is no group opener.
+		"echo `eval 'printf ready'` '(reboot)'": {"echo", "eval"},
+		"find . -exec rm {} \\; ; ls {}":        {"find", "rm", "ls"},
+		// xargs --show-limits prints its limits and still runs the command, and env reads a lone - as -i.
+		"xargs --show-limits sh -c x": {"xargs", "sh"},
+		"env - sh -c x":               {"env", "sh"},
+		// cmd's start may take a window title before its command, so both readings are followed.
+		"start /wait title sh": {"start", "title", "sh"},
 	} {
 		if got := walkedWords(text); !slices.Equal(got, want) {
 			t.Errorf("walkedWords(%q) = %q, want %q", text, got, want)
@@ -459,7 +480,7 @@ func TestHelpers(t *testing.T) {
 	if got := Splice("abcdef", []Edit{{1, 2, "X"}, {4, 4, "Y"}}); got != "aXcdYef" {
 		t.Errorf("Splice = %q", got)
 	}
-	if !Shells["bash"] || Shells["fish"] || !DataSinks["rg"] || DataSinks["rm"] {
+	if !Shells["bash"] || !Shells["fish"] || Shells["rm"] || !DataSinks["rg"] || DataSinks["rm"] {
 		t.Error("unexpected Shells or DataSinks membership")
 	}
 }

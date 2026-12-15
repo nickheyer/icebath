@@ -6,6 +6,7 @@ import (
 	"time"
 
 	kanbanconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/config"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 )
 
 // Task lifecycle statuses; the first eight correspond to visible board columns.
@@ -183,6 +184,11 @@ type Task struct {
 	Project string
 	// Extra writable folders granted to the task worker.
 	Writable []string
+	// Chat sender attributed to the task text (creator, latest title/body editor, or first commenter on an unattributed task).
+	// Zero when created and edited only by a local user, client, or icebath.
+	By tools.Author
+	// Guard reason blocking By from relaxing protections (tools.GuardOf), or empty. Guarded tasks do not receive extra writable folders.
+	Guard string
 }
 
 // Run represents a single execution attempt for a task.
@@ -258,6 +264,8 @@ type Subscription struct {
 	Seen, Pinged int64
 	// Consecutive delivery failure count.
 	Failures int
+	// Chat sender who created the subscription (zero when local or from a client). Triggered wakes run under this author.
+	By tools.Author
 }
 
 // PlaceSession identifies local window session subscriptions.
@@ -274,7 +282,7 @@ const (
 const taskColumns = "id, title, body, assignee, status, priority, created_by, created_at, started_at, completed_at, workspace_kind, " +
 	"workspace_path, branch, claim, tenant, result, idempotency_key, failures, last_failure, max_runtime, max_retries, heartbeat_at, " +
 	"current_run, skills, model, provider, effort, goal, goal_turns, session, block_kind, block_recurrences, contract, scheduled_until, " +
-	"role, project, writable"
+	"role, project, writable, author, guard"
 
 // SQL columns matching scanRun field order.
 const runColumns = "id, task_id, profile, lane, claim, session, resumes, turns, max_runtime, lease, expires, heartbeat_at, started_at, " +
@@ -288,14 +296,15 @@ func scanTask(row scanner) (Task, error) {
 	var t Task
 	var created, runtime int64
 	var started, completed, heartbeat, run, until sql.NullInt64
-	var skills, writable string
+	var skills, writable, author string
 	err := row.Scan(&t.ID, &t.Title, &t.Body, &t.Assignee, &t.Status, &t.Priority, &t.CreatedBy, &created, &started, &completed,
 		&t.Workspace.Kind, &t.Workspace.Path, &t.Workspace.Branch, &t.Claim, &t.Tenant, &t.Result, &t.Key, &t.Failures, &t.LastFailure,
 		&runtime, &t.MaxRetries, &heartbeat, &run, &skills, &t.Model, &t.Provider, &t.Effort, &t.Goal, &t.GoalTurns, &t.Session,
-		&t.BlockKind, &t.BlockRecurrences, &t.Contract, &until, &t.Role, &t.Project, &writable)
+		&t.BlockKind, &t.BlockRecurrences, &t.Contract, &until, &t.Role, &t.Project, &writable, &author, &t.Guard)
 	if err != nil {
 		return Task{}, err
 	}
+	t.By = authorOf(author)
 	if json.Unmarshal([]byte(writable), &t.Writable) != nil {
 		t.Writable = nil
 	}
@@ -324,6 +333,24 @@ func scanRun(row scanner) (Run, error) {
 	r.Heartbeat, r.Started, r.Ended = timeOf(heartbeat), time.Unix(started, 0), timeOf(ended)
 	r.Metadata = jsonMap(metadata)
 	return r, nil
+}
+
+// authorText serializes a chat sender to JSON for storage in an author column, or returns "" for local users.
+func authorText(by tools.Author) string {
+	if by == (tools.Author{}) {
+		return ""
+	}
+	return jsonText(by)
+}
+
+// authorOf parses a stored author column into a cleaned Author, returning the zero value (local user) if empty or invalid.
+func authorOf(text string) tools.Author {
+	var by tools.Author
+	if text == "" || json.Unmarshal([]byte(text), &by) != nil {
+		return tools.Author{}
+	}
+	cleaned, _ := tools.CleanAuthor(by.ID, by.Name, by.Bot, by.Hops, "")
+	return cleaned
 }
 
 // epoch converts a non-zero time.Time to Unix seconds, or nil for SQL NULL.

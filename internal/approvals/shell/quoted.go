@@ -3,8 +3,6 @@ package shell
 import (
 	"strings"
 	"unicode/utf8"
-
-	"github.com/nickheyer/icebath/v2/internal/terminal"
 )
 
 // Unquoted characters that delimit shell words.
@@ -102,7 +100,7 @@ func (l Lexer) rewrite(text string, starts func() map[int]bool, start, end int, 
 			source = l.blankArithmetic(script)
 		}
 		var ok bool
-		if bodies, ok = terminal.HeredocBodies(source); !ok {
+		if bodies, ok = HeredocBodies(source); !ok {
 			return false
 		}
 	}
@@ -207,7 +205,7 @@ func (l Lexer) UnquotedWords(command string, normalize func(string) string) stri
 	if strings.Contains(command, "$((") {
 		source = l.blankArithmetic(command)
 	}
-	bodies, ok := terminal.HeredocBodies(source)
+	bodies, ok := HeredocBodies(source)
 	if !ok {
 		return ""
 	}

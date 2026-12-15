@@ -82,9 +82,7 @@ func (r *registrant) reapOrphans(ctx context.Context, cfg *config.Config, docker
 		}
 		if i := inspect(ctx, docker, id); i != nil {
 			if binds := sandboxBinds(cfg, i); len(binds) > 0 {
-				r.handBack(ctx, cfg, docker, id, binds)
-			} else {
-				r.stripPrivileges(ctx, cfg, docker, id, i)
+				r.handBack(ctx, cfg, docker, id, binds, i)
 			}
 		}
 		captured := docker.query(ctx, 30*time.Second, "orphan reaper docker rm failed", "", "rm", id)

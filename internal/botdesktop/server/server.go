@@ -47,12 +47,9 @@ func (s *service) Mount(services *connect.Server) {
 	botdesktopv1connect.RegisterDesktopServiceHandler(services, s)
 }
 
+// here reports whether the caller may act on this computer itself, as installing system packages does (server.Here).
 func here(ctx context.Context) bool {
-	if _, granted := server.Granted(ctx); granted || server.Own(ctx) {
-		return true
-	}
-	info, ok := connect.CallInfoForServerContext(ctx)
-	return ok && info.PeerAddr == ""
+	return server.Here(ctx)
 }
 
 // profile resolves the target profile configuration from request, window context, or active profile.

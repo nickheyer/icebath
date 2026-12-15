@@ -340,3 +340,29 @@ func TestWritesKeepReferences(t *testing.T) {
 		t.Fatalf("unhidden models = %v", got)
 	}
 }
+
+type recordFollower struct {
+	seen []provider.Change
+}
+
+func (*recordFollower) Specs() []provider.Spec { return nil }
+
+func (f *recordFollower) Follow(_ context.Context, _ *config.Config, change provider.Change) ([]string, error) {
+	f.seen = append(f.seen, change)
+	return []string{"recorded"}, nil
+}
+
+func TestRegisteredFollowerReceivesChanges(t *testing.T) {
+	cfg, p, path := naming(t)
+	ctx := context.Background()
+	filed(t, cfg, path, "providers:\n  acme:\n    type: acme\n    title: Work\n")
+	follower := &recordFollower{}
+	p.Register(follower)
+	if _, err := p.Rename(ctx, cfg, "acme", "Main"); err != nil {
+		t.Fatal(err)
+	}
+	want := []provider.Change{{Provider: "acme", To: "main"}}
+	if !slices.Equal(follower.seen, want) {
+		t.Fatalf("follower changes = %+v, want %+v", follower.seen, want)
+	}
+}

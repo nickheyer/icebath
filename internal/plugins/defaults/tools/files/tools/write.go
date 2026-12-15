@@ -187,6 +187,7 @@ func (o *ops) write(raw, content string, crossProfile bool) string {
 			}
 		}
 	}
+	o.starting()
 	before := o.before(resolved)
 	written := o.writeFile(resolved, content, nil)
 	if len(warnings) > 0 {

@@ -106,6 +106,16 @@ message Damage {
   string copy = 7;
 }
 
+// File from outside the icebath folder that a restore staged inside it instead of writing it to its place on this computer.
+message Parked {
+  // Path the file would take on this computer, mapped from the path it had where the backup was made.
+  string path = 1;
+  // Path the restore wrote the file to instead, under restored-outside in the icebath folder, from where it can be moved by hand.
+  string staged = 2;
+  // Why the file was not put in place, as a sentence that says what to do to place it.
+  string reason = 3;
+}
+
 // Streaming progress or completion event for a long-running backup operation.
 message Event {
   oneof kind {
@@ -146,6 +156,9 @@ message Done {
   repeated Damage damage = 11;
   // Archive paths deleted by post-backup retention pruning.
   repeated string pruned = 12;
+  // Files from outside the icebath folder that the restore staged instead of putting in place, because the backup is not signed by a
+  // trusted key or no feature on this computer uses that path.
+  repeated Parked parked = 13;
 }
 
 message ArchivesRequest {}

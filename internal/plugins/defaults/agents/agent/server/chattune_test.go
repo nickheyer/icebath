@@ -88,6 +88,28 @@ func (c tape) Stream(_ context.Context, request *provider.Request, _ provider.St
 // chatting sets up an Agent with a temporary store, the acme provider, and a testapp chat session.
 func chatting(t *testing.T) (*agentserver.Agent, *config.Config, sessions.Store, *transport.Transport, string) {
 	t.Helper()
+	return chattingWith(t, slash.New())
+}
+
+// chattingWith is chatting with the agent's commands looked up in commands, so a test can register the commands it runs.
+func chattingWith(t *testing.T, commands *slash.Slash) (*agentserver.Agent, *config.Config, sessions.Store, *transport.Transport, string) {
+	t.Helper()
+	return chattingOver(t, commands, nil)
+}
+
+// chattingOver is chattingWith for a test whose commands need settings and the session stores: prepare, when given, runs with both
+// before the default profile is taken into use, so it can register settings sections and commands that read sessions.
+func chattingOver(t *testing.T, commands *slash.Slash, prepare func(cfg *config.Config, stores *sessions.Registry)) (*agentserver.Agent,
+	*config.Config, sessions.Store, *transport.Transport, string) {
+	t.Helper()
+	agent, cfg, store, wires, _, id := chattingWithApprovals(t, commands, prepare)
+	return agent, cfg, store, wires, id
+}
+
+// chattingWithApprovals builds an isolated Agent with access to its Approvals host.
+func chattingWithApprovals(t *testing.T, commands *slash.Slash, prepare func(cfg *config.Config, stores *sessions.Registry)) (*agentserver.Agent,
+	*config.Config, sessions.Store, *transport.Transport, *approvals.Approvals, string) {
+	t.Helper()
 	dir := t.TempDir()
 	cfg := config.New(dir)
 	host := sessions.New(cfg, nil)
@@ -109,11 +131,15 @@ func chatting(t *testing.T) (*agentserver.Agent, *config.Config, sessions.Store,
 	catalog := models.New(cfg, &providers.Registry)
 	helpers := auxiliary.New(cfg, &providers.Registry, catalog, nil)
 	checks := new(approvals.Registry)
-	approvals.New(cfg, helpers, nil).Register(checks)
+	appr := approvals.New(cfg, helpers, nil)
+	appr.Register(checks)
 	agent := agentserver.Register(&server.New(cfg).Registry, cfg, &providers.Registry, &wires.Registry, &creds.Registry, &catalog.Registry, &toolset.Registry,
-		&host.Registry, &slash.New().Registry, &helpers.Registry, &prompt.New().Registry, checks, new(web.Registry), new(skills.Registry),
+		&host.Registry, &commands.Registry, &helpers.Registry, &prompt.New().Registry, checks, new(web.Registry), new(skills.Registry),
 		&contexts.New(cfg, &toolset.Registry).Registry, new(terminal.Registry), new(worktrees.Registry), new(delegation.Registry),
 		new(botdesktop.Registry), new(hooks.Registry), new(projects.Registry), new(trajectories.Registry))
+	if prepare != nil {
+		prepare(cfg, &host.Registry)
+	}
 	if err := cfg.Use("default"); err != nil {
 		t.Fatal(err)
 	}
@@ -148,7 +174,7 @@ func chatting(t *testing.T) (*agentserver.Agent, *config.Config, sessions.Store,
 		agent.Close()
 		host.Close()
 	})
-	return agent, cfg, store, wires, session.GetId()
+	return agent, cfg, store, wires, appr, session.GetId()
 }
 
 func TestChatsTuneTheirSessions(t *testing.T) {

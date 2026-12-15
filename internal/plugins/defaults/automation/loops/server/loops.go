@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -16,9 +17,10 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	loopsconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/loops/config"
-	filesconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/files/config"
 	"github.com/nickheyer/icebath/v2/internal/runner"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
+	"github.com/nickheyer/icebath/v2/internal/tools"
+	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -42,10 +44,14 @@ type Loops struct {
 	woken chan struct{}
 	// watched lists the loops files read during the last tick so the runner can watch for external writes. Guarded by mu.
 	watched []string
+	// withheld tracks wakeups ("profile/session/kind") that had writable folders denied so the warning logs only once
+	// until folders are granted again. Guarded by mu.
+	withheld map[string]bool
 }
 
 func New(cfg *config.Config, host *runner.Runner, stores *sessions.Registry) *Loops {
-	return &Loops{config: cfg, host: host, stores: stores, ending: map[string]bool{}, woken: make(chan struct{}, 1)}
+	return &Loops{config: cfg, host: host, stores: stores, ending: map[string]bool{}, woken: make(chan struct{}, 1),
+		withheld: map[string]bool{}}
 }
 
 // automated tells the session registry that the loop or heartbeat of session changed.
@@ -140,6 +146,9 @@ type wake struct {
 	// quiet wakeups deliver only their final reply to a linked chat: every heartbeat, and a loop set in the fixed-schedule heartbeat
 	// form.
 	quiet bool
+	// by is the chat sender who configured the loop or heartbeat, or zero when configured locally or by a client. Wakeups run under this
+	// author so commands stay within their chat permissions and cannot relax session protections.
+	by tools.Author
 }
 
 // claimSize is the number of random bytes in the name given to each claimed wakeup.
@@ -253,7 +262,7 @@ func (l *Loops) due(ctx context.Context, cfg *config.Config) bool {
 				loop.Fired++
 				loop.Last, loop.Awaiting = now, true
 				wakes = append(wakes, wake{session: session, kind: KindLoop, claim: loop.Claim, text: loop.wakeup(), shown: loop.shown(),
-					writable: loop.Writable, quiet: loop.Quiet})
+					writable: loop.Writable, quiet: loop.Quiet, by: loop.By})
 				continue
 			}
 			beat := set.Heartbeat
@@ -267,7 +276,7 @@ func (l *Loops) due(ctx context.Context, cfg *config.Config) bool {
 				beat.Count++
 				beat.Last, beat.Awaiting = now, true
 				wakes = append(wakes, wake{session: session, kind: KindHeartbeat, claim: beat.Claim, text: beat.wakeup(), shown: beat.shown(),
-					writable: beat.Writable, quiet: true})
+					writable: beat.Writable, quiet: true, by: beat.By})
 			}
 		}
 		return nil
@@ -292,11 +301,12 @@ func (l *Loops) due(ctx context.Context, cfg *config.Config) bool {
 	return true
 }
 
-// fire dispatches a wakeup run and refunds its claim if the dispatch is refused.
+// fire dispatches a wakeup run and refunds its claim if dispatch fails. The run is attributed to the schedule creator so any
+// commands stay within their chat permissions.
 func (l *Loops) fire(ctx context.Context, cfg *config.Config, w wake) {
 	l.settling(cfg.Profile(), w.session, true)
 	_, err := l.host.Dispatch(ctx, runner.Request{Profile: cfg.Profile(), Source: w.kind, Origin: w.session, Title: titleOf(w.kind),
-		Session: w.session, Text: w.text, Display: w.shown, WhenIdle: true, Settings: filesconfig.JobSettings(w.writable),
+		Session: w.session, Text: w.text, Display: w.shown, Author: w.by, WhenIdle: true, Settings: toolsconfig.JobSettings(l.granted(ctx, cfg, w)),
 		RequestID: claimRequest(w.kind, w.claim, 1), Quiet: w.quiet, Prepare: l.admission(cfg, w)},
 		func(run *runner.Run) { l.ended(cfg, w, run) })
 	if err == nil {
@@ -307,6 +317,36 @@ func (l *Loops) fire(ctx context.Context, cfg *config.Config, w wake) {
 		log.Warn().Str("session", w.session).Str("kind", w.kind).Err(err).Msg("Failed to start wakeup")
 	}
 	l.refund(context.WithoutCancel(ctx), cfg, w)
+}
+
+// granted returns the unattended writable folders allowed for this wakeup. Local schedules keep their folders. Chat-created
+// schedules retain writable folders only while their creator can still relax protections in the session's chat; restricted,
+// demoted, or unreachable creators receive nil regardless of who added the folders. Warnings are deduplicated until re-granted.
+func (l *Loops) granted(ctx context.Context, cfg *config.Config, w wake) []string {
+	if len(w.writable) == 0 || w.by == (tools.Author{}) {
+		return w.writable
+	}
+	why := "No sender is authorized for the user who created this schedule in this chat."
+	if allowed, fronts := l.host.Allows(ctx, cfg, w.session, w.by); fronts {
+		why = allowed.Guarded
+	}
+	key := cfg.Profile() + "/" + w.session + "/" + w.kind
+	l.mu.Lock()
+	logged := l.withheld[key]
+	if why == "" {
+		delete(l.withheld, key)
+	} else {
+		l.withheld[key] = true
+	}
+	l.mu.Unlock()
+	if why == "" {
+		return w.writable
+	}
+	if !logged {
+		log.Warn().Str("profile", cfg.Profile()).Str("session", w.session).Str("kind", w.kind).Strs("folders", w.writable).Str("reason", why).
+			Msg("Scheduled wakeup requires approval before writing to its writable folders because its creator cannot relax protections in this chat")
+	}
+	return nil
 }
 
 // titleOf returns the display title of a wakeup kind.
@@ -401,25 +441,114 @@ func (l *Loops) unstarted(ctx context.Context, cfg *config.Config, w wake) bool 
 	return refunded
 }
 
-func checkWritable(folders []string) ([]string, error) {
-	return filesconfig.JobFolders(folders)
+// unset is returned when modifying a loop or heartbeat on a session that has no entry for that kind.
+type unset string
+
+func (u unset) Error() string {
+	if string(u) == KindHeartbeat {
+		return "No heartbeat is configured for this session. Create a heartbeat with /heartbeat every <interval> <prompt>."
+	}
+	return "No loop is configured for this session. Create a loop with /loop [interval] <prompt>."
 }
 
-// Writable sets the directories that wakeups for a session's loop or heartbeat can modify without prompting.
-func (l *Loops) Writable(ctx context.Context, cfg *config.Config, session, kind string, folders []string) error {
-	checked, err := checkWritable(folders)
-	if err != nil {
-		return err
+// Writable replaces the extra unattended writable folders for a session's loop or heartbeat (beyond the session directory) and
+// returns a confirmation message. Schedule, run count, and creation time remain unchanged, and active entries on ancestor
+// sessions in the compression lineage are adopted. Guarded senders (tools.GuardOf) can remove folders but cannot add new ones.
+// Returns unset if the session has no entry for kind.
+func (l *Loops) Writable(ctx context.Context, cfg *config.Config, session, kind string, folders []string) (string, error) {
+	if kind != KindLoop && kind != KindHeartbeat {
+		return "", errors.New("Specify either loop or heartbeat.")
 	}
-	l.change(ctx, cfg, session, func(set *Set) {
+	if _, err := l.owned(ctx, cfg, session); err != nil {
+		return "", err
+	}
+	checked, err := toolsconfig.JobFolders(folders)
+	if err != nil {
+		return "", err
+	}
+	guard := tools.GuardOf(ctx)
+	earlier := l.earlier(ctx, cfg, session)
+	err = l.storeOf(cfg).Change(ctx, func(sets map[string]*Set) error {
+		adopt(sets, session, earlier)
+		held := ownersOf(sets, session, earlier).set
+		var writable *[]string
 		switch {
-		case kind == KindLoop && set.Loop != nil:
-			set.Loop.Writable = checked
-		case kind == KindHeartbeat && set.Heartbeat != nil:
-			set.Heartbeat.Writable = checked
+		case kind == KindLoop && held.Loop != nil:
+			writable = &held.Loop.Writable
+		case kind == KindHeartbeat && held.Heartbeat != nil:
+			writable = &held.Heartbeat.Writable
+		default:
+			return unset(kind)
 		}
+		if added := widened(*writable, checked); guard != "" && added != "" {
+			return fmt.Errorf("%s was not added to the folders %s wakeups change without asking. %s", added, kind, guard)
+		}
+		*writable = checked
+		return nil
 	})
-	return nil
+	if err != nil {
+		return "", err
+	}
+	return writableSaid(kind, checked), nil
+}
+
+// widened returns the first folder of next that held lacks, or "" when next adds none.
+func widened(held, next []string) string {
+	for _, folder := range next {
+		if !slices.Contains(held, folder) {
+			return folder
+		}
+	}
+	return ""
+}
+
+// writableSaid formats a summary of the configured writable folders for kind.
+func writableSaid(kind string, folders []string) string {
+	if len(folders) == 0 {
+		return titleOf(kind) + " wakeups have no custom writable folders and use the profile default."
+	}
+	return titleOf(kind) + " wakeups may change files in " + strings.Join(folders, ", ") + " without asking."
+}
+
+// Tighten implements runner.Tightener: when session moves into a restricted chat, it clears unattended writable folders from
+// every loop and heartbeat across session's compression lineage because future wakeups will read shared chat input.
+// Returns the cleared folders while keeping schedules, run counts, and creation times intact.
+func (l *Loops) Tighten(ctx context.Context, cfg *config.Config, session string) ([]string, error) {
+	store, err := l.host.Store(cfg)
+	if err != nil {
+		return nil, err
+	}
+	tip, err := store.Tip(ctx, session)
+	if err != nil {
+		return nil, err
+	}
+	chain, err := store.Lineage(ctx, cmp.Or(tip, session))
+	if err != nil {
+		return nil, err
+	}
+	chain = append(chain, session)
+	var cleared []string
+	err = l.storeOf(cfg).Change(ctx, func(sets map[string]*Set) error {
+		cleared = nil
+		for _, id := range chain {
+			set := sets[id]
+			if set == nil {
+				continue
+			}
+			if set.Loop != nil {
+				cleared, set.Loop.Writable = append(cleared, set.Loop.Writable...), nil
+			}
+			if set.Heartbeat != nil {
+				cleared, set.Heartbeat.Writable = append(cleared, set.Heartbeat.Writable...), nil
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	slices.Sort(cleared)
+	return slices.Compact(cleared), nil
 }
 
 // change updates a session's loop or heartbeat under the store lock.

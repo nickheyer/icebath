@@ -2,6 +2,7 @@ package wm
 
 import (
 	"slices"
+	"strconv"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
@@ -34,6 +35,23 @@ func (g *Tabs) held(key string) Card {
 func (m *Model) newGroup(c Card) *Tabs {
 	m.groups++
 	return NewTabs(m.theme, lang.T("TABS %d", m.groups), m.theme.Glyphs.Card, c)
+}
+
+// groupNamed creates a Tabs container wrapping c with the saved layout title as its key, advancing m.groups past any numeric suffix
+// so later groups do not collide. Empty or duplicate titles fall back to a new generated group number.
+func (m *Model) groupNamed(title string, c Card) *Tabs {
+	if title == "" || m.Has(title) {
+		return m.newGroup(c)
+	}
+	// Extract trailing digits when the title matches the localized numbered group format.
+	digits := len(title)
+	for digits > 0 && title[digits-1] >= '0' && title[digits-1] <= '9' {
+		digits--
+	}
+	if n, err := strconv.Atoi(title[digits:]); err == nil && n > m.groups && lang.T("TABS %d", n) == title {
+		m.groups = n
+	}
+	return NewTabs(m.theme, title, m.theme.Glyphs.Card, c)
 }
 
 // besideTile returns the adjacent tiled entry next to e (preferring next over previous).

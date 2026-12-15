@@ -20,6 +20,7 @@ import (
 const subagentGit = 30 * time.Second
 
 // Subagent creates an isolated worktree at .worktrees/subagent-<id> on branch icebath-subagent/subagent-<id>, returning nil on failure.
+// A folder or branch of that name that already exists is left alone, and the tree gets the name with a random suffix.
 // The repository is recorded in the launch profile; SubagentFor records it in the subagent's own profile.
 func (w *Worktrees) Subagent(ctx context.Context, cwd, id string) *Tree {
 	return w.SubagentFor(ctx, w.config, cwd, id)
@@ -36,35 +37,39 @@ func (w *Worktrees) SubagentFor(ctx context.Context, cfg *config.Config, cwd, id
 		id = strings.ReplaceAll(uuid.NewString(), "-", "")[:8]
 	}
 	name := "subagent-" + strings.ReplaceAll(id, "/", "-")
-	branch := "icebath-subagent/" + name
-	path := filepath.Join(repo, ".worktrees", name)
 	// Fallback log message when worktree creation fails
 	const unmade = "Failed to create subagent worktree, falling back to parent directory"
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		log.Warn().Err(err).Str("path", path).Msg(unmade)
+	if err := os.MkdirAll(filepath.Join(repo, ".worktrees"), 0o755); err != nil {
+		log.Warn().Err(err).Str("tree", name).Msg(unmade)
 		return nil
 	}
 	ignoreTrees(repo)
 	// Run uncanceled so an interrupted git worktree add does not leave partial state.
 	steps := context.WithoutCancel(ctx)
-	base, _, err := output(steps, repo, subagentGit, "rev-parse", "HEAD")
-	if err != nil {
-		log.Warn().Err(err).Str("path", path).Msg(unmade)
+	base := headOf(steps, repo, subagentGit)
+	if base == "" {
+		log.Warn().Str("tree", name).Str("why", "the repository has no commit to branch from").Msg(unmade)
 		return nil
 	}
 	env := repoEnv(steps, repo)
 	if env == nil {
-		log.Warn().Str("path", path).Str("why", "the repository's filters could not be read").Msg(unmade)
+		log.Warn().Str("tree", name).Str("why", "the repository's filters could not be read").Msg(unmade)
 		return nil
 	}
-	result, err := run(steps, repo, env, subagentGit, "worktree", "add", path, "-b", branch, "HEAD")
+	// Claims an unused directory and branch so a new subagent never collides with or cleans up an earlier subagent's worktree or branch.
+	path, branch, err := claim(steps, repo, name, "icebath-subagent/")
 	if err != nil {
-		cleanupFailedAdd(repo, path, branch)
+		log.Warn().Err(err).Str("tree", name).Msg(unmade)
+		return nil
+	}
+	result, err := run(steps, repo, env, subagentGit, "worktree", "add", "-b", branch, "--", path, base)
+	if err != nil {
+		cleanupFailedAdd(repo, path, branch, base)
 		log.Warn().Err(err).Str("path", path).Msg(unmade)
 		return nil
 	}
 	if result.Code != 0 {
-		cleanupFailedAdd(repo, path, branch)
+		cleanupFailedAdd(repo, path, branch, base)
 		log.Warn().Str("path", path).Str("git", strings.TrimSpace(result.Stderr)).Msg(unmade)
 		return nil
 	}
@@ -123,12 +128,12 @@ func (w *Worktrees) FinishSubagent(cfg *config.Config, tree Tree) Leftover {
 	case err != nil:
 		log.Debug().Err(err).Str("path", tree.Path).Msg(kept)
 	case removed.Code == 0:
-		if _, err := run(ctx, repo, nil, subagentGit, "branch", "-D", "--", tree.Branch); err != nil {
-			log.Debug().Err(err).Str("branch", tree.Branch).Msg("Failed to delete unused subagent branch")
-			return l
-		}
 		l.Pruned = true
 		log.Info().Str("path", tree.Path).Msg("Removed unused subagent worktree")
+		// Deletes the unused branch only if it still points at the initial base commit.
+		if gone, why := deleteAt(ctx, repo, tree.Branch, tree.Base, subagentGit); !gone {
+			log.Debug().Str("branch", tree.Branch).Msg("Did not delete unused subagent branch because " + why)
+		}
 	default:
 		log.Debug().Str("path", tree.Path).Str("git", strings.TrimSpace(removed.Stderr)).Msg(kept)
 	}

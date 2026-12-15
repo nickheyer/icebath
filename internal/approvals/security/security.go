@@ -10,6 +10,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/approvals"
 	approvalsconfig "github.com/nickheyer/icebath/v2/internal/approvals/config"
+	"github.com/nickheyer/icebath/v2/internal/approvals/shell"
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/security"
 )
@@ -100,9 +101,10 @@ func (c checks) mode(_ context.Context, cfg *config.Config) ([]security.Finding,
 	return []security.Finding{finding}, nil
 }
 
-// launch reports a finding when ICEBATH_YOLO_MODE was set at startup.
-func (c checks) launch(context.Context, *config.Config) ([]security.Finding, error) {
-	if !c.approvals.Launched() {
+// launch reports a finding when ICEBATH_YOLO_MODE was set at startup and disables approval prompts for the profile unless overridden by a
+// stricter managed policy pin.
+func (c checks) launch(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
+	if !c.approvals.Launching(cfg) {
 		return nil, nil
 	}
 	return []security.Finding{{Severity: security.High, Title: "All sessions skip approval prompts",
@@ -138,10 +140,10 @@ func unattended(_ context.Context, cfg *config.Config) ([]security.Finding, erro
 	return out, nil
 }
 
-// Commands that execute arbitrary arguments, making wildcard allowlist entries overly broad.
-var runsAnything = []string{"sh", "bash", "zsh", "dash", "fish", "ksh", "csh", "tcsh", "pwsh", "powershell", "cmd", "cmd.exe", "sudo", "doas",
-	"su", "env", "eval", "exec", "xargs", "python", "python3", "node", "perl", "ruby", "php", "deno", "bun", "npx", "uvx", "pipx", "curl",
-	"wget", "docker", "podman", "ssh", "nohup", "nice", "timeout", "busybox", "osascript"}
+// Commands besides the shells, PowerShell and the wrappers and package runners the shell package reads that execute arbitrary arguments,
+// making wildcard allowlist entries overly broad.
+var runsAnything = []string{"cmd", "cmd.exe", "eval", "python", "python3", "node", "perl", "ruby", "php", "deno", "curl", "wget",
+	"osascript"}
 
 // catchAll reports whether an allowlist pattern matches arbitrary commands.
 func catchAll(pattern string) bool {
@@ -153,7 +155,11 @@ func catchAll(pattern string) bool {
 		return true
 	}
 	program := strings.ToLower(words[0][strings.LastIndexAny(words[0], `/\`)+1:])
-	return slices.Contains(runsAnything, program) && strings.Contains(strings.Join(words[1:], " "), "*")
+	_, isShell := shell.ShellName(program)
+	_, isPowerShell := shell.PowerShellName(program)
+	_, isWrapper := shell.WrapperName(program)
+	runs := isShell || isPowerShell || isWrapper || slices.Contains(runsAnything, program)
+	return runs && strings.Contains(strings.Join(words[1:], " "), "*")
 }
 
 // allowlist checks for overly broad allowlist patterns.

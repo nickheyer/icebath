@@ -281,7 +281,7 @@ func (s *settings) addThing(setting *configv1.Setting, title string, held func()
 			picked = append(picked, field)
 		case field.GetKind() == configv1.Kind_KIND_TEXT, field.GetKind() == configv1.Kind_KIND_NUMBER, field.GetKind() == configv1.Kind_KIND_DURATION:
 			typed = append(typed, field)
-		case field.GetKind() == configv1.Kind_KIND_LIST && len(field.GetOptions()) == 0:
+		case field.GetKind() == configv1.Kind_KIND_LIST && len(field.GetOptions()) == 0 && len(field.GetNames()) == 0:
 			typed = append(typed, field)
 		default:
 			later = append(later, field)

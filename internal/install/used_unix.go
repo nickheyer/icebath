@@ -26,8 +26,3 @@ func runsAsMe(unit string) bool {
 	}
 	return uid == os.Getuid()
 }
-
-// platformServiceHomes returns nil on Unix, where serviceHomes scans unit files directly.
-func platformServiceHomes(string, []string) []string {
-	return nil
-}

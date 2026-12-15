@@ -49,7 +49,7 @@ var schemaHistory = map[string]layoutHistory{
 		"last_activity_provenance", "handoff_state", "handoff_platform", "handoff_error", "handoff_claimer",
 		"compression_failure_cooldown_until", "compression_failure_error", "compression_fallback_streak", "compression_ineffective_count",
 		"compression_recovery_deadline", "compression_overload_streak", "compressions", "rewind_count", "archived", "auto_archived", "pinned",
-		"hidden", "yolo", "last_read_at", "transcript_revision", "stored_messages"}},
+		"hidden", "approval_mode", "last_read_at", "transcript_revision", "stored_messages"}},
 	"messages": {base: []string{"id", "session_id", "role", "content", "tool_calls", "tool_call_id", "tool_name", "effect_disposition",
 		"timestamp", "token_count", "finish_reason", "reasoning", "failed", "payload", "active", "compacted", "summary", "api_content",
 		"display_kind", "display_slot", "display_metadata", "model_only", "message_uid", "absorbed_message_uids", "tool_call_uids",

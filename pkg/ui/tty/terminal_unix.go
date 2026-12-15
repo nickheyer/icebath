@@ -48,7 +48,11 @@ func adoptInput(*os.File) (func() error, error) {
 
 // JobControl reports whether the process group is managed by a shell with job control (not orphaned).
 func JobControl() bool {
-	pgrp := unix.Getpgrp()
+	// Asked for by the process, not as the group of the caller: that call answers with one value on some systems and two on others.
+	pgrp, err := unix.Getpgid(0)
+	if err != nil {
+		return false
+	}
 	sid, err := unix.Getsid(0)
 	if err != nil {
 		return false

@@ -109,6 +109,8 @@ type state struct {
 	providerKeys func(cfg *config.Config) []string
 	// Carrier the skills change signal goes out on, nil until compose hands it over.
 	changes atomic.Pointer[hooks.Changes]
+	// Most recent Lock protection setting applied to OS protection for each profile, keyed by profile skills folder
+	fenced sync.Map
 }
 
 func (r *Registry) shared() *state {

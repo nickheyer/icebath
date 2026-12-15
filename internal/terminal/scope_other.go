@@ -18,6 +18,10 @@ func (r *Jobs) scope(_ *config.Config, _ *Job, command Command, _, _ string) Com
 
 func stopUnit(string) bool { return true }
 
+// Scoped reports whether pid still belongs to a session launched by this process.
+// Dedicated systemd scopes are only used on Linux.
+func (t *Terminal) Scoped(pid int) bool { return inLed(pid) }
+
 // lostBus does nothing outside Linux, where no spawn runs in a systemd scope.
 func (*scopes) lostBus(string) {}
 

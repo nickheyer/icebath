@@ -67,3 +67,6 @@ const SkipTitle = "Skip"
 
 // NoSession is returned when toggling session approvals without an active session.
 const NoSession = "This window has no active session yet. Send a message first, then skip approvals in it."
+
+// NoSessionMode is returned when setting a per-session approval mode without an active session.
+const NoSessionMode = "This window has no active session yet. Send a message first, then set its approval mode."

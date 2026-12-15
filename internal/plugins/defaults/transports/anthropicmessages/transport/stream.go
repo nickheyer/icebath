@@ -31,6 +31,8 @@ type accumulator struct {
 	partial map[int]*strings.Builder
 	// Fallback output_tokens from message_start when message_delta omits usage.
 	output any
+	// Wire names for tool_use blocks truncated by the output limit, populated by finalize.
+	dropped []string
 }
 
 func newAccumulator() *accumulator {
@@ -127,28 +129,40 @@ func (e *inputError) Error() string {
 	return fmt.Sprintf("expected value at line 1 column 1: tool_use %q input is not valid JSON (%s)", e.name, e.detail)
 }
 
-// finalize assembles the final message and validates tool_use JSON when strict is true.
+// finalize assembles the final message. When strict is true, invalid JSON tool inputs return an error. When strict is false,
+// the reply hit the output limit, so every tool_use block is kept (with repaired JSON if valid, or empty JSON if not) and
+// truncated blocks are recorded in dropped.
 func (a *accumulator) finalize(strict bool) (map[string]any, error) {
 	var failure error
+	a.dropped = nil
 	indexes := slices.Sorted(maps.Keys(a.blocks))
 	blocks := make([]any, 0, len(indexes))
-	for _, i := range indexes {
+	for at, i := range indexes {
 		block := maps.Clone(a.blocks[i])
 		if partial := a.partial[i]; partial != nil {
 			if raw := partial.String(); strings.TrimSpace(raw) != "" {
 				var decoded any = map[string]any{}
 				name := transport.Text(block["name"])
 				if err := json.Unmarshal([]byte(raw), &decoded); err != nil {
-					if strict {
+					switch {
+					case strict:
 						if failure == nil {
 							failure = &inputError{name: name, detail: err.Error()}
 						}
 						decoded = map[string]any{}
-					} else if repaired := transport.RepairArguments(raw, name); repaired != "{}" && json.Unmarshal([]byte(repaired), &decoded) == nil {
-						transport.Exact([]byte(repaired), &decoded)
-					} else {
-						// Omit truncated tool_use blocks on max_tokens so tools never run with fabricated {} inputs.
+					case block["type"] != "tool_use":
+						// A provider-run tool call cut at the output limit never ran, so no result block pairs with it on replay.
 						continue
+					default:
+						if repaired := transport.RepairArguments(raw, name); repaired != "{}" && json.Unmarshal([]byte(repaired), &decoded) == nil {
+							transport.Exact([]byte(repaired), &decoded)
+						} else {
+							decoded = map[string]any{}
+						}
+						// Blocks are written in order, so the output limit can only have cut the last one.
+						if at == len(indexes)-1 {
+							a.dropped = append(a.dropped, name)
+						}
 					}
 				} else {
 					transport.Exact([]byte(raw), &decoded)
@@ -308,7 +322,7 @@ func (s *stream) finish() (*provider.Response, error) {
 	if s.acc.message["stop_reason"] == nil && (!s.sawStop || len(s.writing) > 0) {
 		return nil, s.p.refused.Closed()
 	}
-	// Non-strict finalize tolerates truncated tool inputs when finish_reason is length.
+	// A reply that ended at the output limit keeps the tool call it was writing, so the caller sees a cut call and not a cut text.
 	message, err := s.acc.finalize(finishes[transport.Text(s.acc.message["stop_reason"])] != "length")
 	if err != nil {
 		s.c.r.buffer.Store(s.c.key(), true)
@@ -324,5 +338,14 @@ func (s *stream) finish() (*provider.Response, error) {
 			message["stop_reason"] = "tool_use"
 		}
 	}
-	return s.c.normalize(s.p, message, s.header, s.status)
+	response, err := s.c.normalize(s.p, message, s.header, s.status)
+	if err != nil || len(s.acc.dropped) == 0 {
+		return response, err
+	}
+	names := make([]string, len(s.acc.dropped))
+	for i, name := range s.acc.dropped {
+		names[i] = s.p.inbound(name)
+	}
+	response.Cut = &provider.Cut{Dropped: names}
+	return response, nil
 }

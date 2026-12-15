@@ -8,6 +8,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/nickheyer/icebath/v2/internal/approvals/shell"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -22,11 +23,11 @@ var (
 	// adHocPrefixes identifies temporary verification scripts created when a project defines no checks.
 	adHocPrefixes = []string{"icebath-verify-", "icebath-ad-hoc-"}
 	exeSuffix     = regexp.MustCompile(`(?i)\.(?:exe|bat|cmd)$`)
-	interpreter   = regexp.MustCompile(`^(?:python3|python|node|bash|ruby|perl|py|sh)(?:[0-9]+(?:\.[0-9]+)*)?$`)
-	version       = regexp.MustCompile(`[0-9.]+$`)
+	// Interpreters besides the shells, which the approvals reader names.
+	interpreter = regexp.MustCompile(`^(?:python3|python|node|ruby|perl|py)(?:[0-9]+(?:\.[0-9]+)*)?$`)
+	version     = regexp.MustCompile(`[0-9.]+$`)
 	// Python flags after which the next argument is still the target module.
 	harmlessFlag = regexp.MustCompile(`^-(?:[IBuEsSOd]+|3(?:\.\d+)?|[WX].*)$`)
-	duration     = regexp.MustCompile(`^\d+(?:\.\d+)?[smhd]?$`)
 	dotSlash     = regexp.MustCompile(`^(?:\./)+`)
 	// Arguments that indicate a targeted test run rather than the full suite.
 	targetExtensions = []string{".py", ".js", ".jsx", ".ts", ".tsx", ".rs", ".go", ".java"}
@@ -44,13 +45,8 @@ var (
 	// Command prefixes that invoke pytest.
 	pytests = [][]string{{"python", "-m", "pytest"}, {"python3", "-m", "pytest"}, {"uv", "run", "pytest"}, {"poetry", "run", "pytest"},
 		{"pipenv", "run", "pytest"}}
-	// Wrapper commands that preserve exit status, with boolean and value-taking flags.
-	wrappers = map[string]struct{ flags, valued []string }{
-		"timeout": {[]string{"-p", "--preserve-status", "-f", "--foreground", "-v", "--verbose"}, []string{"-s", "--signal", "-k", "--kill-after"}},
-		"nice":    {nil, []string{"-n", "--adjustment"}},
-		"nohup":   {nil, nil},
-		"stdbuf":  {nil, []string{"-i", "-o", "-e", "--input", "--output", "--error"}},
-	}
+	// Wrappers that run their command in place and hand back its exit status, by the name the approvals reader reads them under.
+	statusWrappers = []string{"env", "command", "time", "timeout", "nice", "nohup", "stdbuf"}
 )
 
 // segment represents one top-level command in a shell line and its trailing control operator.
@@ -226,67 +222,41 @@ func canonicalWords(canonical string) []string {
 	return out
 }
 
-// optionWidth returns the token count for a wrapper option: 2 for separate values, 1 for flags or inline values, 0 if unknown.
-func optionWidth(word string, flags, valued []string) int {
-	if slices.Contains(flags, word) {
-		return 1
+// unwrapped returns the command index in words for the status-preserving wrapper at i, parsing options via the approvals
+// reader. Returns false if words[i] is not a supported wrapper, does not run an explicit command, invokes a shell string, constructs a
+// command dynamically, fails option parsing, or yields conflicting command indices across option interpretations.
+func unwrapped(words []string, i int) (int, bool) {
+	if name, ok := shell.WrapperName(words[i]); !ok || !slices.Contains(statusWrappers, name) {
+		return 0, false
 	}
-	if slices.Contains(valued, word) {
-		return 2
+	runs := shell.Runs(words[i], words[i+1:])
+	if len(runs) == 0 {
+		return 0, false
 	}
-	for _, v := range valued {
-		if strings.HasPrefix(v, "--") && strings.HasPrefix(word, v+"=") || !strings.HasPrefix(v, "--") && strings.HasPrefix(word, v) {
-			return 1
-		}
-	}
-	return 0
-}
-
-// skipWrapper returns the index of the wrapped command after a wrapper at i, or false if exit-status preservation is uncertain.
-func skipWrapper(words []string, i int) (int, bool) {
-	options := wrappers[words[i]]
-	timeout := words[i] == "timeout"
-	i++
-	for i < len(words) && strings.HasPrefix(words[i], "-") && words[i] != "--" {
-		width := optionWidth(words[i], options.flags, options.valued)
-		if width == 0 {
+	for _, run := range runs {
+		if run.Shell || run.Unknown != "" || run.Rejected || run.Feed != "" || run.At != runs[0].At {
 			return 0, false
 		}
-		i += width
 	}
-	if i < len(words) && words[i] == "--" {
-		i++
-	}
-	if timeout {
-		if i >= len(words) || !duration.MatchString(words[i]) {
-			return 0, false
-		}
-		i++
-	}
-	return i, true
+	return i + 1 + runs[0].At, true
 }
 
-// stripPrefix removes leading env/assignments, shell builtins (command, time, noglob), and status-preserving wrappers.
+// stripPrefix removes leading assignments, the noglob modifier and the status-preserving wrappers in front of a command.
 func stripPrefix(words []string) []string {
 	i := 0
-	if len(words) > 0 && words[0] == "env" {
-		i = 1
-	}
 	for i < len(words) && strings.Contains(words[i], "=") && !strings.HasPrefix(words[i], "-") {
 		i++
 	}
 	for i < len(words) {
-		if words[i] == "command" || words[i] == "time" || words[i] == "noglob" {
+		if words[i] == "noglob" {
 			i++
 			continue
 		}
-		if _, ok := wrappers[words[i]]; ok {
-			if child, ok := skipWrapper(words, i); ok {
-				i = child
-				continue
-			}
+		next, ok := unwrapped(words, i)
+		if !ok {
+			break
 		}
-		break
+		i = next
 	}
 	return slices.Clone(words[min(i, len(words)):])
 }
@@ -297,9 +267,13 @@ func base(word string) string {
 	return name[strings.LastIndex(name, "/")+1:]
 }
 
-// interpreterOf returns the normalized interpreter family for word, or "" if unrecognized.
+// interpreterOf returns the normalized interpreter family for word, or "" if unrecognized. Shell names are normalized via the approvals
+// reader across paths, version suffixes, and restricted-shell variants.
 func interpreterOf(word string) string {
 	name := exeSuffix.ReplaceAllString(dotSlash.ReplaceAllString(base(word), ""), "")
+	if family, ok := shell.ShellName(name); ok {
+		return family
+	}
 	if !interpreter.MatchString(name) {
 		return ""
 	}
@@ -339,13 +313,33 @@ func spellings(needle []string) [][]string {
 	if len(needle) >= 3 && needle[1] == "run" && slices.Contains([]string{"npm", "pnpm", "yarn", "bun"}, needle[0]) {
 		out = append(out, []string{needle[0], needle[2]})
 	}
-	if len(needle) == 1 && strings.Contains(needle[0], "/") {
-		out = append(out, []string{"bash", needle[0]}, []string{"sh", needle[0]})
-	}
 	if len(needle) == 1 && needle[0] == "pytest" {
 		out = append(out, pytests...)
 	}
 	return out
+}
+
+// scriptRun returns the script path and trailing arguments when words invokes a shell on a script file, parsing shell options via the
+// approvals reader. Returns false when words does not start with a shell or when any option interpretation runs an inline command, reads
+// stdin, or resolves a different script position.
+func scriptRun(words []string) ([]string, bool) {
+	if len(words) < 2 {
+		return nil, false
+	}
+	if _, ok := shell.ShellName(words[0]); !ok {
+		return nil, false
+	}
+	args := words[1:]
+	calls := shell.Calls(words[0], args)
+	if len(calls) == 0 {
+		return nil, false
+	}
+	for _, call := range calls {
+		if _, ok := call.Script(args); !ok || call.Operand != calls[0].Operand {
+			return nil, false
+		}
+	}
+	return args[calls[0].Operand:], true
 }
 
 // match represents a matched canonical command, its trailing arguments, and its attributed exit status.
@@ -365,15 +359,22 @@ func findCanonical(command string, canonicals []string, code int, pipeline []int
 			continue
 		}
 		for i, seg := range segs {
-			words := normalize(stripPrefix(seg.words))
 			status, known := ownStatus(segs, i, code, pipeline)
 			if !known && attributed {
 				continue
 			}
+			stripped := stripPrefix(seg.words)
+			readings := [][]string{normalize(stripped)}
+			// A recipe that is a script path is also run by a shell given that script.
+			if script, ok := scriptRun(stripped); ok && len(needle) == 1 && strings.Contains(needle[0], "/") {
+				readings = append(readings, normalize(script))
+			}
 			for _, spelling := range spellings(needle) {
 				spelling = normalize(spelling)
-				if len(words) >= len(spelling) && slices.Equal(words[:len(spelling)], spelling) {
-					return &match{canonical, words[len(spelling):], status, known}
+				for _, words := range readings {
+					if len(words) >= len(spelling) && slices.Equal(words[:len(spelling)], spelling) {
+						return &match{canonical, words[len(spelling):], status, known}
+					}
 				}
 			}
 		}
@@ -428,7 +429,7 @@ func tempScript(word, root string, temps []string) bool {
 
 // interpreterWord reports whether word invokes a known interpreter.
 func interpreterWord(word string) bool {
-	return interpreter.MatchString(exeSuffix.ReplaceAllString(base(word), ""))
+	return interpreterOf(word) != ""
 }
 
 // adHocRun reports whether a segment executes a temporary verification script directly or via an interpreter.
@@ -440,9 +441,6 @@ func adHocRun(words []string, root string, temps []string) bool {
 	command := words[0]
 	if tempScript(command, root, temps) {
 		return true
-	}
-	if base(command) == "env" && len(words) > 1 && interpreterWord(words[1]) {
-		words, command = words[1:], words[1]
 	}
 	if !interpreterWord(command) {
 		return false

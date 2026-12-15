@@ -178,13 +178,14 @@ func (p *page) open(argument string) tea.Cmd {
 			case "paused":
 				hints = append(hints, wm.Hint{Action: "loops.pause", Label: "resume"})
 			}
-			return append(hints, wm.Hint{Action: "hub.remove", Label: "stop"}, add)
+			return append(hints, wm.Hint{Action: "hub.edit", Label: "folders"}, wm.Hint{Action: "hub.remove", Label: "stop"}, add)
 		},
 		Actions: map[string]func(*cards.List, int) tea.Cmd{
 			"hub.use": func(_ *cards.List, i int) tea.Cmd {
 				return tea.Batch(p.hub.Leave(), p.kit.OpenSession(p.profile, p.loops[i].GetSession()))
 			},
-			"hub.add": func(*cards.List, int) tea.Cmd { return p.add() },
+			"hub.add":  func(*cards.List, int) tea.Cmd { return p.add() },
+			"hub.edit": func(_ *cards.List, i int) tea.Cmd { return p.folders(p.loops[i]) },
 			"loops.pause": func(_ *cards.List, i int) tea.Cmd {
 				switch loop := p.loops[i]; loop.GetState() {
 				case "active":
@@ -266,7 +267,7 @@ func (p *page) detail(loop *loopsv1.Loop) []string {
 	return render.Blocks(reason, strings.Split(render.Untab(loop.GetPrompt()), "\n"))
 }
 
-// loopFacts formats the wakeup count, last run time, and stop condition facts for a loop.
+// loopFacts formats the wakeup count, last run time, stop condition and writable folder facts for a loop.
 func loopFacts(loop *loopsv1.Loop) []render.Fact {
 	runs := strs.Count(int(loop.GetRuns()), "wakeup")
 	switch {
@@ -283,7 +284,7 @@ func loopFacts(loop *loopsv1.Loop) []render.Fact {
 		set = strs.Relative(at)
 	}
 	return []render.Fact{{Label: "Wakeups", Value: runs}, {Label: "Last", Value: last}, {Label: "Set", Value: set},
-		{Label: "Ends when", Value: loop.GetUntil()}}
+		{Label: "Ends when", Value: loop.GetUntil()}, {Label: "Writable", Value: strings.Join(loop.GetWritable(), ", ")}}
 }
 
 // load fetches loops asynchronously, ignores out-of-order replies, and runs then afterward.
@@ -382,7 +383,7 @@ func (p *page) add() tea.Cmd {
 			Help: "Wait one interval before the first wakeup of a loop instead of running it once the session is idle."},
 		{ID: "forever", Label: "No run limit", Kind: cards.FieldBool, Value: "false", More: true,
 			Help: "Keep a loop running until it is stopped instead of pausing at the default run limit."},
-		{ID: "writable", Label: "Writable folders", Path: cards.PathFolder, More: true,
+		{ID: "writable", Label: "Writable folders", Path: cards.PathFolder, Served: true, More: true,
 			Help: "Folders separated by " + string(os.PathListSeparator) + "."},
 	}
 	form := cards.NewForm(p.kit.Env, cards.FormSpec{
@@ -399,6 +400,35 @@ func (p *page) add() tea.Cmd {
 			f.SetBusy(true)
 			return tui.Async(func() func() tea.Cmd {
 				set, err := p.setLoop(session, values, every, prompt, times)
+				return func() tea.Cmd {
+					f.SetBusy(false)
+					if err != nil {
+						return p.hub.Fail(lang.Reason(err))
+					}
+					return tea.Batch(p.hub.PopTo(p.list), p.hub.Done(set.GetMessage()), p.load(nil))
+				}
+			})
+		},
+	})
+	return p.hub.Push(form)
+}
+
+// folders opens the form to replace the unattended writable folders for loop without changing its schedule or run count.
+func (p *page) folders(loop *loopsv1.Loop) tea.Cmd {
+	form := cards.NewForm(p.kit.Env, cards.FormSpec{
+		Title: "Writable folders",
+		Intro: []string{"Folders where " + loop.GetKind() + " wakeups for " + strs.Line(named(loop)) +
+			" can write without asking. The schedule and run count remain unchanged."},
+		Fields: []cards.Field{{ID: "writable", Label: "Writable folders", Kind: cards.FieldList, Value: cards.ItemsValue(loop.GetWritable()),
+			Path: cards.PathFolder, Served: true, Adding: "Add a folder", Help: "Leave it empty to use the profile's writable folders."}},
+		Submit: "Save",
+		Done: func(f *cards.Form, values map[string]string) tea.Cmd {
+			p.hub.Busy("Saving folders...")
+			// Prevent duplicate submissions while keeping entered values if the change fails.
+			f.SetBusy(true)
+			return tui.Async(func() func() tea.Cmd {
+				set, err := p.service.SetWritable(p.kit.Env.Ctx, &loopsv1.SetWritableRequest{Profile: p.profile, Session: loop.GetSession(),
+					Kind: loop.GetKind(), Writable: cards.ItemsOf(values["writable"])})
 				return func() tea.Cmd {
 					f.SetBusy(false)
 					if err != nil {

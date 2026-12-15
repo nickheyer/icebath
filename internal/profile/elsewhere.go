@@ -140,7 +140,7 @@ func AwayFrom(dir, name string) *Away {
 func AwayAt(home string) *Away {
 	home = fsx.ExpandHome(home)
 	spellings := []string{filepath.Clean(home)}
-	if resolved, err := filepath.EvalSymlinks(home); err == nil {
+	if resolved, err := fsx.Real(home); err == nil {
 		spellings = append(spellings, resolved)
 	} else if abs, err := filepath.Abs(home); err == nil {
 		spellings = append(spellings, abs)

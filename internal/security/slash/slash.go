@@ -34,32 +34,31 @@ func (c commands) Commands(*config.Config) []slash.Command {
 		Help: "Audit icebath's security and fix findings", Run: c.run}}
 }
 
-// allowed returns the settings for the profile that the command audits: the session profile, or the named profile. It returns an error
-// when the user who typed the command may not see that audit. From a chat app only an approver may see it, in a direct chat with the bot
-// and only on the profile for that chat
-func (c commands) allowed(ctx context.Context, call *slash.Call, named string) (*config.Config, error) {
+// allowed resolves the audited profile config and sender standing, returning an error if the sender cannot view
+// security audits. In chat apps, only an approver in a direct chat can view the audit for that chat's profile.
+// Standing is evaluated for the original sender (access.Standing), even when a scheduled command runs while a local window is open.
+func (c commands) allowed(ctx context.Context, call *slash.Call, named string) (*config.Config, access.Standing, error) {
 	store, err := c.sessions.Of(c.config)
 	if err != nil {
-		return nil, err
+		return nil, access.Standing{}, err
 	}
 	session, err := store.Get(ctx, call.SessionID)
 	if err != nil {
-		return nil, err
+		return nil, access.Standing{}, err
 	}
 	cfg := c.config.In(session.GetProfile())
-	// Check permissions against the session's active surface.
-	source := sessions.Surface(session)
-	if access.Local(source) {
+	at := c.access.Standing(ctx, cfg, call.Platform, session.GetPeer())
+	if at.Local {
 		if named == "" {
-			return cfg, nil
+			return cfg, at, nil
 		}
-		return c.config.Of(named)
+		cfg, err := c.config.Of(named)
+		return cfg, at, err
 	}
-	peer := session.GetPeer()
-	if peer.GetChatType() == access.Direct && c.access.Approver(cfg, source, peer.GetUserId()) && (named == "" || named == cfg.Profile()) {
-		return cfg, nil
+	if at.Approver && (named == "" || named == cfg.Profile()) {
+		return cfg, at, nil
 	}
-	return nil, errors.New("Security audits contain sensitive details. In chat apps, only approvers can view them in a direct chat with the bot. You can also use /security in the terminal app.")
+	return nil, at, errors.New("Security audits contain sensitive details. In chat apps, only approvers can view them in a direct chat with the bot. You can also use /security in the terminal app.")
 }
 
 func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
@@ -73,7 +72,7 @@ func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
 		return "Usage: " + usage + "\n" +
 			"/security shows the latest audit, running one if needed. Use run to audit again, fix to repair supported findings, dismiss to exclude accepted findings from the count, or restore to count them again.", nil
 	}
-	cfg, err := c.allowed(ctx, call, named)
+	cfg, at, err := c.allowed(ctx, call, named)
 	if err != nil {
 		return "", err
 	}
@@ -99,6 +98,9 @@ func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
 		}
 		return Said(report), nil
 	case "fix", "repair":
+		if err := at.Lowers("/security "+verb, "rewrites this profile's settings"); err != nil {
+			return "", err
+		}
 		if len(rest) == 0 {
 			return "", errors.New("Specify finding numbers, IDs or all. For example, /security fix 2.\n" +
 				"Usage: " + usage)
@@ -115,6 +117,9 @@ func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
 		}
 		return Repaired(repaired) + "\n\n" + Said(report), nil
 	case "dismiss", "restore":
+		if err := at.Lowers("/security "+verb, "changes which findings the audit counts"); err != nil {
+			return "", err
+		}
 		if len(rest) == 0 {
 			return "", errors.New("Specify finding numbers or IDs. For example, /security " + verb + " 3.\nUsage: " + usage)
 		}

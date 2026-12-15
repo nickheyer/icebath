@@ -43,6 +43,8 @@ type Bundle struct {
 	Profile string
 	// Full is set for the masked report with logs, and clear for the allowlisted public summary.
 	Full bool
+	// sharing is set while a Share uploads the bundle, so a second Share of the same token uploads nothing.
+	sharing bool
 }
 
 // Collect builds a redacted debug report and optional full-log attachments for cfg, caching the bundle by token. It makes no network
@@ -209,18 +211,45 @@ func last(text string, count int) string {
 	return strings.Join(lines, "\n") + "\n"
 }
 
-// peek retrieves a collected bundle by token without deleting it, pruning expired bundles and returning false if missing or expired.
-func (d *Debug) peek(token string) (Bundle, bool) {
+// ErrExpired is returned by Share when a report token has expired or was already shared.
+var ErrExpired = errors.New("That report expired. Reports are kept for 15 minutes. Generate a new one, then share it.")
+
+// ErrSharing is returned by Share when another upload for the same token is already in progress.
+var ErrSharing = errors.New("That report is being uploaded already.")
+
+// claim reserves the collected bundle for token for a single upload after pruning expired bundles.
+// Returns ErrExpired if missing and ErrSharing if an upload is already running so reports are never uploaded twice.
+// The bundle remains reserved until the upload finishes (even if it expires mid-upload): release restores it on
+// failure, and drop removes it on success.
+func (d *Debug) claim(token string) (Bundle, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	now := time.Now()
 	for key, kept := range d.bundles {
-		if now.Sub(kept.Made) > keptFor {
+		if now.Sub(kept.Made) > keptFor && !kept.sharing {
 			delete(d.bundles, key)
 		}
 	}
 	bundle, ok := d.bundles[token]
-	return bundle, ok
+	switch {
+	case !ok:
+		return Bundle{}, ErrExpired
+	case bundle.sharing:
+		return Bundle{}, ErrSharing
+	}
+	bundle.sharing = true
+	d.bundles[token] = bundle
+	return bundle, nil
+}
+
+// release gives back a bundle claim took, after an upload that failed, so the share can be tried again.
+func (d *Debug) release(token string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if bundle, ok := d.bundles[token]; ok {
+		bundle.sharing = false
+		d.bundles[token] = bundle
+	}
 }
 
 // drop removes a collected bundle token after a successful upload.

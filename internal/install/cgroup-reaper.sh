@@ -1,0 +1,1 @@
+c=; while IFS= read -r l; do case $l in 0::*) c=${l#0::};; esac; done < /proc/self/cgroup; case $c in */*.service) while read -r p; do [ "$p" = "$$" ] || kill -9 "$p" 2>/dev/null; done < "/sys/fs/cgroup$c/cgroup.procs";; esac; exit 0

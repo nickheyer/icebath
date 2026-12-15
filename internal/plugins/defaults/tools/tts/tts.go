@@ -6,5 +6,5 @@ import (
 )
 
 func Register(registries *plugins.Registries) {
-	tools.Register(registries.Tools, registries.Speech.Host())
+	tools.Register(registries.Tools, registries.Speech.Host(), registries.Terminal.Host())
 }

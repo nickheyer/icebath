@@ -27,6 +27,14 @@ func (s *service) Mount(services *connect.Server) {
 	securityv1connect.RegisterSecurityServiceHandler(services, s)
 }
 
+// Guards keeps dismissing and repairing audit findings to the user.
+func (s *service) Guards() map[string]string {
+	return map[string]string{
+		securityv1connect.SecurityServiceRepairProcedure:  server.CanLower,
+		securityv1connect.SecurityServiceDismissProcedure: server.CanLower,
+	}
+}
+
 // Threshold parses fail_on into a Severity, defaulting to Critical when empty.
 func Threshold(word string) (security.Severity, error) {
 	if word == "" {

@@ -5,8 +5,6 @@ import (
 	"cmp"
 	"context"
 	"fmt"
-	"os"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -19,11 +17,9 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/contexts"
 	referencesconfig "github.com/nickheyer/icebath/v2/internal/references/config"
 	"github.com/nickheyer/icebath/v2/internal/references/preview"
-	terminalconfig "github.com/nickheyer/icebath/v2/internal/terminal/config"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
 	"github.com/nickheyer/icebath/v2/internal/tools/redact"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -93,6 +89,15 @@ type Prefix struct {
 	Matches func(ctx context.Context, ask Ask, typed string, limit int) []Offer
 	// Returns a user-facing reason and remediation if the prefix is unavailable in cfg, or empty/nil when available.
 	Lacks func(cfg *config.Config) string
+	// Host indicates this prefix reads local host files or git state (or the profile's sandbox).
+	// Hosted profiles lack local files and sandboxes, so Host prefixes are hidden and refused there.
+	Host bool
+	// Redacts indicates expanded blocks may contain secrets (such as file contents or diffs), applying tool-output
+	// redaction when profile redaction is enabled and unconditionally whenever Secret returns true.
+	Redacts bool
+	// Secret reports whether a reference targets a sensitive location (such as a credential file) that must always
+	// be redacted regardless of profile settings, or nil if not applicable. Only called when Redacts is true.
+	Secret func(ask Ask, ref Reference) bool
 }
 
 // Written returns the user-facing syntax example for this prefix.
@@ -457,25 +462,12 @@ func share(cfg *config.Config, key string) float64 {
 	return min(max(cast.ToFloat64(cfg.Get(key)), 0), 1)
 }
 
-// hostPrefixes lists built-in @ reference prefixes that read files or git state directly from the server host filesystem.
-var hostPrefixes = map[string]bool{"file": true, "folder": true, "diff": true, "staged": true, "git": true}
-
-// hostShellStartupFiles lists shell startup files in a user's home directory that must never be attached via @file:.
-var hostShellStartupFiles = []string{".bashrc", ".zshrc", ".profile", ".bash_profile", ".zprofile", ".zshenv", ".zlogin", ".bash_login"}
-
-// hostRefusal returns an error message when cfg runs in a hosted or non-local sandbox where host filesystem @ references must not read server files.
-func hostRefusal(cfg *config.Config, kind string) string {
-	if cfg == nil || !hostPrefixes[kind] {
+// hostRefusal returns an error message if prefix requires host files/git state unavailable to a hosted profile, or "".
+func hostRefusal(cfg *config.Config, prefix Prefix) string {
+	if cfg == nil || !prefix.Host || !tools.HostedProfile(cfg) {
 		return ""
 	}
-	if tools.HostedProfile(cfg) {
-		return "The @" + kind + " reference reads files on the server computer, which is not available for a hosted profile."
-	}
-	if backend := strings.ToLower(strings.TrimSpace(cfg.GetString(terminalconfig.Backend))); backend != "" && backend != "local" {
-		return "The @" + kind + " reference reads files on the server computer, while this profile runs commands in the " + backend +
-			" sandbox. Read files inside the sandbox with read_file or terminal instead."
-	}
-	return ""
+	return "The @" + prefix.Name + " reference reads files on the server computer, which is not available for a hosted profile."
 }
 
 // expand runs a prefix handler and converts panics into errors.
@@ -488,7 +480,7 @@ func expand(ctx context.Context, ask Ask, prefix Prefix, ref Reference) (block s
 	if prefix.Expand == nil {
 		return "", fmt.Errorf("No handler is available for @%s references.", ref.Kind)
 	}
-	if refusal := hostRefusal(ask.Config, ref.Kind); refusal != "" {
+	if refusal := hostRefusal(ask.Config, prefix); refusal != "" {
 		return "", fmt.Errorf("Unavailable: %s", strs.Lower(strs.Sentence(refusal)))
 	}
 	if prefix.Lacks != nil {
@@ -499,49 +491,15 @@ func expand(ctx context.Context, ask Ask, prefix Prefix, ref Reference) (block s
 	if ref.Start > 0 && ref.End < ref.Start {
 		return "", fmt.Errorf("Line range end (%d) precedes start (%d).", ref.End, ref.Start)
 	}
-	resolvedFile := ""
-	if ref.Kind == "file" && ask.Config != nil {
-		named := fsx.ExpandHome(strings.TrimSpace(ref.Target))
-		if named != "" {
-			if !filepath.IsAbs(named) && ask.Folder != "" {
-				named = filepath.Join(ask.Folder, named)
-			}
-			resolvedFile = fsx.Resolved(named)
-			for _, home := range referenceHomes(ask.Config) {
-				for _, startup := range hostShellStartupFiles {
-					if fsx.Fold(resolvedFile) == fsx.Fold(fsx.Resolved(filepath.Join(home, startup))) {
-						return "", fmt.Errorf("%s is a shell startup file and cannot be attached.", startup)
-					}
-				}
-			}
-		}
-	}
 	block, err = prefix.Expand(ctx, ask, ref)
-	if err != nil || block == "" || ask.Config == nil {
+	if err != nil || block == "" || ask.Config == nil || !prefix.Redacts {
 		return block, err
 	}
-	if ref.Kind == "file" || ref.Kind == "diff" || ref.Kind == "staged" || ref.Kind == "git" {
-		secret := false
-		if resolvedFile != "" {
-			dirs := []string{fsx.Resolved(ask.Config.ProfileDir(ask.Config.Profile())), fsx.Resolved(ask.Config.Dir())}
-			secret = redact.SecretFile(resolvedFile, dirs, fsx.Within) || ask.Config.Secrets().Marked(resolvedFile)
-		}
-		if secret || ask.Config.GetBool(toolsconfig.RedactSecrets) {
-			block = redact.Filled(ask.Config.Profile(), redact.File(block, secret))
-		}
+	secret := prefix.Secret != nil && prefix.Secret(ask, ref)
+	if secret || ask.Config.GetBool(toolsconfig.RedactSecrets) {
+		block = redact.Filled(ask.Config.Profile(), redact.File(block, secret))
 	}
 	return block, nil
-}
-
-func referenceHomes(cfg *config.Config) []string {
-	var homes []string
-	if h, err := os.UserHomeDir(); err == nil && h != "" {
-		homes = append(homes, filepath.Clean(h))
-	}
-	if h := strings.TrimSpace(cfg.Getenv("HOME")); h != "" && filepath.IsAbs(h) && !slices.Contains(homes, filepath.Clean(h)) {
-		homes = append(homes, filepath.Clean(h))
-	}
-	return homes
 }
 
 // told updates aggregate reference counters and notifies the observer.
@@ -565,7 +523,7 @@ func (h *References) Complete(ctx context.Context, ask Ask, word string, limit i
 	if !ok || ask.Config == nil || !ask.Config.GetBool(referencesconfig.Enabled) || limit <= 0 {
 		return nil
 	}
-	known := slices.DeleteFunc(h.Known(ask.Config), func(p Prefix) bool { return hostRefusal(ask.Config, p.Name) != "" })
+	known := slices.DeleteFunc(h.Known(ask.Config), func(p Prefix) bool { return hostRefusal(ask.Config, p) != "" })
 	if name, value, prefixed := strings.Cut(typed, ":"); prefixed {
 		for _, prefix := range known {
 			if prefix.Name == strings.ToLower(name) && !prefix.Bare && prefix.Complete != nil {

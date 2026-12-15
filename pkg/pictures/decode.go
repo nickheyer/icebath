@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"image"
 	"image/color"
 	"image/gif"
@@ -16,6 +17,8 @@ import (
 	"golang.org/x/image/draw"
 	"golang.org/x/image/tiff"
 	"golang.org/x/image/webp"
+
+	"github.com/nickheyer/icebath/v2/internal/images"
 )
 
 // maxDecodeBytes caps working memory for decoding at 40 megapixels (4 bytes per pixel).
@@ -26,14 +29,16 @@ var decoding sync.Mutex
 
 // Decode errors returned for invalid or oversized images.
 var (
-	ErrFormat  = errors.New("Unsupported image format. Use PNG, JPEG, GIF, WebP, BMP, TIFF, or ICO.")
+	ErrFormat  = errors.New("Unsupported image format. Use PNG, JPEG, GIF, WebP, BMP, TIFF, ICO, AVIF, or HEIC.")
+	ErrDamaged = errors.New("The image file is damaged and cannot be read. Save it again as PNG or JPEG and retry.")
 	ErrEmpty   = errors.New("The image has no pixels.")
 	ErrTooBig  = errors.New("The image exceeds the 40-megapixel limit.")
 	ErrNoIcon  = errors.New("The icon file contains no image.")
 	ErrIconCut = errors.New("The icon file is truncated.")
 )
 
-// format detects the image container format from magic bytes, returning empty string if unknown.
+// format detects the image container format from magic bytes, returning an empty string if unknown.
+// AVIF and HEIC are distinguished by ftyp brands using the same priority order as internal/images.
 func format(data []byte) string {
 	switch {
 	case bytes.HasPrefix(data, []byte("\x89PNG\r\n\x1a\n")):
@@ -46,6 +51,14 @@ func format(data []byte) string {
 		return "webp"
 	case bytes.HasPrefix(data, []byte("BM")):
 		return "bmp"
+	}
+	switch images.Sniff(data) {
+	case "image/avif":
+		return "avif"
+	case "image/heic":
+		return "heic"
+	}
+	switch {
 	case bytes.HasPrefix(data, []byte("II*\x00")), bytes.HasPrefix(data, []byte("MM\x00*")):
 		return "tiff"
 	case bytes.HasPrefix(data, []byte{0, 0, 1, 0}):
@@ -182,8 +195,14 @@ func webpFirstFrame(data []byte) []byte {
 	return data
 }
 
-// configOf reads image dimensions and estimated per-pixel decode memory cost from header bytes.
+// configOf reads image dimensions and estimated per-pixel decode memory cost from header bytes. A reader that panics on malformed
+// input is reported as ErrDamaged.
 func configOf(kind string, data []byte) (width, height int, cost float64, err error) {
+	defer func() {
+		if recover() != nil {
+			width, height, cost, err = 0, 0, 0, ErrDamaged
+		}
+	}()
 	cost = 4
 	var cfg image.Config
 	switch kind {
@@ -201,6 +220,11 @@ func configOf(kind string, data []byte) (width, height int, cost float64, err er
 		cfg, err = bmp.DecodeConfig(bytes.NewReader(data))
 	case "tiff":
 		cfg, err = tiff.DecodeConfig(bytes.NewReader(data))
+	case "avif", "heic":
+		// The server's guarded reader measures these. Decoding holds the decoded planes beside the RGBA image, and a 10- or 12-bit image
+		// decodes to 16 bits a channel, so a pixel costs 8 bytes.
+		cfg.Width, cfg.Height, err = images.Size(data, "image/"+kind)
+		cost = 8
 	case "ico":
 		payload, isPNG, iconErr := iconLargest(data)
 		switch {
@@ -334,8 +358,14 @@ func orientation(kind string, data []byte) int {
 	return 1
 }
 
-// decodeKind decodes data using the detected container format (first frame for animations, largest for ICO).
-func decodeKind(kind string, data []byte) (image.Image, error) {
+// decodeKind decodes data using the detected container format (first frame for animations, largest for ICO). A decoder that panics
+// on malformed input is reported as ErrDamaged.
+func decodeKind(kind string, data []byte) (img image.Image, err error) {
+	defer func() {
+		if recover() != nil {
+			img, err = nil, ErrDamaged
+		}
+	}()
 	switch kind {
 	case "png":
 		return png.Decode(bytes.NewReader(data))
@@ -349,6 +379,8 @@ func decodeKind(kind string, data []byte) (image.Image, error) {
 		return bmp.Decode(bytes.NewReader(data))
 	case "tiff":
 		return tiff.Decode(bytes.NewReader(data))
+	case "avif", "heic":
+		return images.Decode(data, "image/"+kind)
 	case "ico":
 		payload, isPNG, err := iconLargest(data)
 		if err != nil {
@@ -457,4 +489,36 @@ func Decode(data []byte, w, h int) (*image.NRGBA, error) {
 		fw, fh = fh, fw
 	}
 	return upright(Resampled(decoded, fw, fh), turn), nil
+}
+
+// Probe reads the image format (png, jpeg, gif, webp, bmp, tiff, ico, avif, or heic) and stored pixel dimensions from headers
+// without decoding pixels or applying EXIF orientation. HEIC and AVIF dimensions reflect container rotation and mirroring.
+// Unsupported formats return ErrFormat.
+func Probe(data []byte) (string, int, int, error) {
+	kind := format(data)
+	width, height, _, err := configOf(kind, data)
+	if err != nil {
+		return "", 0, 0, err
+	}
+	return kind, width, height, nil
+}
+
+// Read decodes data at its stored size (first animation frame or largest icon entry, without EXIF orientation)
+// after checking that the header pixel count does not exceed limit, returning the image and Probe format name.
+// Use Read to keep native image dimensions, and Decode to scale for display.
+func Read(data []byte, limit int64) (image.Image, string, error) {
+	kind, width, height, err := Probe(data)
+	if err != nil {
+		return nil, "", err
+	}
+	if int64(width)*int64(height) > limit {
+		return nil, "", fmt.Errorf("The image is %d by %d pixels, more than the %d-pixel limit. Use a smaller image.", width, height, limit)
+	}
+	decoding.Lock()
+	defer decoding.Unlock()
+	img, err := decodeKind(kind, data)
+	if err != nil {
+		return nil, "", err
+	}
+	return img, kind, nil
 }

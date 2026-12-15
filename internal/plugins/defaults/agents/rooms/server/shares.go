@@ -10,6 +10,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/peers"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/room"
 	serverconfig "github.com/nickheyer/icebath/v2/internal/server/config"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 )
 
 // Peers returns configured peers for the profile, active shares for room id (if non-empty), and the local public URL.
@@ -196,7 +197,8 @@ func (v *Verbs) replay(ctx context.Context, from From, found room.Room, op room.
 			}
 			files = append(files, kept)
 		}
-		_, _, err := v.Send(ctx, from, found.ID, said.Client, said.Thread, said.Name, said.Text, files)
+		// The message keeps the chat sender who queued it on the replica.
+		_, _, err := v.Send(tools.WithAuthor(ctx, said.By), from, found.ID, said.Client, said.Thread, said.Name, said.Text, files)
 		return err
 	}
 	var change queuedChange

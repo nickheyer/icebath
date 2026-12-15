@@ -145,6 +145,8 @@ type Terminal struct {
 	textOK bool
 	// Working directory read asynchronously with the last output batch; empty before first output.
 	cwd string
+	// Closed when another window adopts the card, which ends the waits for output and exit that the window before it started
+	moved chan struct{}
 }
 
 // TermDone describes how a terminal process ended along with its captured screen and scrollback text.
@@ -207,17 +209,17 @@ func (m termBusyMsg) Addressee() wm.Card { return m.t }
 
 // NewTerminal creates terminal id starting a shell in dir (or the agent shell directory if empty).
 func NewTerminal(env *Env, id int, dir string) *Terminal {
-	return &Terminal{env: env, id: id, dir: dir}
+	return &Terminal{env: env, id: id, dir: dir, moved: make(chan struct{})}
 }
 
 // NewTerminalCommand creates terminal id running a single command via the shell in dir, closing on exit.
 func NewTerminalCommand(env *Env, id int, dir, line string) *Terminal {
-	return &Terminal{env: env, id: id, dir: dir, line: strings.TrimSpace(line)}
+	return &Terminal{env: env, id: id, dir: dir, line: strings.TrimSpace(line), moved: make(chan struct{})}
 }
 
 // NewTerminalProgram creates terminal id running an executable directly in dir, closing on exit 0 or remaining open on failure.
 func NewTerminalArgv(env *Env, id int, dir string, argv []string) *Terminal {
-	return &Terminal{env: env, id: id, dir: dir, argv: append([]string(nil), argv...)}
+	return &Terminal{env: env, id: id, dir: dir, argv: append([]string(nil), argv...), moved: make(chan struct{})}
 }
 
 // Keep program column ordering left-to-right even when the UI renders right-to-left.
@@ -320,8 +322,36 @@ func (t *Terminal) Contexts() []string {
 // Running reports whether the shell process is active.
 func (t *Terminal) live() bool { return t.sess != nil && t.exit == nil && t.err == nil }
 
-// Init launches the terminal shell process.
-func (t *Terminal) Init() tea.Cmd { return t.start() }
+// Init launches the terminal shell process. A card that came from another window with its shell running (Adopt) starts nothing: it
+// takes in what the shell printed meanwhile and waits for its output and its exit again.
+func (t *Terminal) Init() tea.Cmd {
+	if !t.live() {
+		return t.start()
+	}
+	t.parked, t.woke, t.wokeAt = false, t.paints, time.Time{}
+	return tea.Batch(t.drain(), t.wait(t.sess, t.wokeAt), t.finish(t.sess))
+}
+
+// Carries reports whether the card holds a running interactive shell, which the window that replaces this one on a reconnect takes
+// over. A shell that is still starting or has exited is started again from the saved layout, and a pane that runs one command is
+// not part of that layout.
+func (t *Terminal) Carries() bool {
+	return t.live() && !t.closed && t.line == "" && len(t.argv) == 0
+}
+
+// Adopt binds the card and its running shell to env, the window that takes it over from the one that ended. The waits that window
+// started end here, so none of them takes output this window waits for, and what belonged to that window is dropped: its focus, an
+// open question, the reader, a resize it was settling and the frames it painted.
+func (t *Terminal) Adopt(env *Env) {
+	close(t.moved)
+	t.moved = make(chan struct{})
+	t.env = env
+	if t.focused && t.live() {
+		t.sess.Input(t.sess.Emu.Focus(false))
+	}
+	t.focused, t.led, t.ask, t.reader, t.drag, t.fitting = false, false, nil, nil, false, false
+	t.frame, t.textOK, t.dirty = nil, false, true
+}
 
 // StateDir returns the directory to persist in saved layouts (current shell directory, or start directory while stopped).
 type terminalState struct {
@@ -512,12 +542,16 @@ func (t *Terminal) restart() tea.Cmd {
 	return t.start()
 }
 
-// waitOutput reads PTY output off the UI loop, coalescing bursts into one frame and rate-limiting sustained streams.
+// wait reads PTY output off the UI loop, coalescing bursts into one frame and rate-limiting sustained streams. It exits if another
+// window adopts the card so the new owner handles output.
 func (t *Terminal) wait(s *emu.Session, last time.Time) tea.Cmd {
+	moved := t.moved
 	return func() tea.Msg {
 		select {
 		case <-s.Wake():
 		case <-s.Done():
+			return nil
+		case <-moved:
 			return nil
 		}
 		time.Sleep(max(termFrame, termPace-time.Since(last)))
@@ -525,15 +559,20 @@ func (t *Terminal) wait(s *emu.Session, last time.Time) tea.Cmd {
 	}
 }
 
-// waitExit waits for process termination off the UI loop even while the terminal is hidden.
+// finish waits for process termination off the UI loop even while the terminal is hidden, or until another window adopts the card.
 func (t *Terminal) finish(s *emu.Session) tea.Cmd {
+	moved := t.moved
 	return func() tea.Msg {
-		<-s.Done()
+		select {
+		case <-s.Done():
+		case <-moved:
+			return nil
+		}
 		return termExitMsg{t: t, s: s, exit: s.Exit()}
 	}
 }
 
-// resumeOutput restarts output polling once an off-screen terminal is painted again.
+// unpark restarts output polling once an off-screen terminal is painted again.
 func (t *Terminal) unpark() {
 	t.parked = false
 	if !t.live() {
@@ -566,14 +605,6 @@ func (t *Terminal) end(e TerminalEnd) tea.Cmd {
 	return t.OnEnd(e)
 }
 
-// Close terminates the running process and blocks until cleanup completes.
-func (t *Terminal) Close() {
-	t.closed = true
-	if t.sess != nil {
-		t.sess.Close()
-	}
-}
-
 // SendLine queues line to execute in the shell, restarting it first if exited.
 func (t *Terminal) Run(line string) tea.Cmd {
 	line = strings.TrimSpace(line)
@@ -595,7 +626,7 @@ func (t *Terminal) count(msg tea.Msg) {
 	case termWakeMsg, wm.ActionMsg, SettingChangedMsg, keys.ChangedMsg, tea.KeyPressMsg, tea.PasteMsg, tea.ClipboardMsg, tea.MouseClickMsg,
 		tea.MouseReleaseMsg, tea.MouseWheelMsg:
 		t.dirty = true
-	case termStartMsg, termExitMsg, wm.ClosedMsg:
+	case termStartMsg, termExitMsg, wm.ClosedMsg, wm.EndedMsg:
 		t.dirty = true
 		Stir()
 	case wm.FocusMsg, tea.FocusMsg, tea.BlurMsg, tea.KeyReleaseMsg, tea.MouseMotionMsg, termFitMsg:
@@ -682,11 +713,12 @@ func (t *Terminal) Update(msg tea.Msg) (wm.Card, tea.Cmd) {
 			t.sess.Input(t.sess.Emu.Focus(t.hostFocus))
 		}
 		return t, nil
-	case wm.ClosedMsg:
+	case wm.ClosedMsg, wm.EndedMsg:
+		// The end is reported here, while the card is still in the window manager and its command is delivered, also for a shell that
+		// is still starting: once the card is gone, nothing that arrives for it can be relied on to run a command. The shell that
+		// finishes starting afterwards is closed by started. A window that ends closes the shell the same way: the shell would
+		// otherwise run on unseen, in a process that may go on to open another window.
 		t.closed = true
-		if t.starting {
-			return t, nil
-		}
 		ended := t.end(TerminalEnd{Exit: t.exit, Err: t.err, Closed: t.exit == nil})
 		if s := t.sess; s != nil {
 			go s.Close()
@@ -761,15 +793,14 @@ func (t *Terminal) started(msg termStartMsg) tea.Cmd {
 		t.dir = msg.dir
 	}
 	if t.closed {
+		// The card was closed while its shell was starting. The shell is closed right here, not in a returned command: this message
+		// may reach a card that has left the window manager, where a command is only run by a caller that chooses to. The end was
+		// reported when the card closed.
 		t.err = msg.err
-		ended := t.end(TerminalEnd{Err: msg.err, Closed: true})
 		if s := msg.s; s != nil {
-			return tea.Sequence(func() tea.Msg {
-				s.Close()
-				return nil
-			}, ended)
+			go s.Close()
 		}
-		return ended
+		return nil
 	}
 	if msg.err != nil {
 		t.err = msg.err

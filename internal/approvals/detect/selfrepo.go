@@ -7,6 +7,7 @@ import (
 	"maps"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -43,15 +44,6 @@ var (
 	// Global git options that take the following word as their value.
 	gitTakesValue = strs.Set(gitValueOptions...)
 )
-
-// WrapperOptions maps wrapper commands to options that consume a separate argument.
-var WrapperOptions = map[string]map[string]bool{
-	"sudo": strs.Set("-C", "--chdir", "-c", "--close-from", "-g", "--group", "-h", "--host", "-p", "--prompt", "-R", "--chroot", "-T",
-		"--command-timeout", "-u", "--user"),
-	"env":     strs.Set("-a", "--argv0", "-C", "--chdir", "-S", "--split-string", "-u", "--unset"),
-	"command": noOptions, "builtin": noOptions, "nohup": noOptions, "setsid": noOptions,
-	"exec": strs.Set("-a"), "nice": strs.Set("-n", "--adjustment"), "time": strs.Set("-f", "--format", "-o", "--output"),
-}
 
 // Maximum recursion depth when resolving git aliases and nested scripts.
 const maxRepoDepth = 4
@@ -129,12 +121,76 @@ func modulePath(path string) string {
 	return ""
 }
 
-func repoResolve(p, base string) string {
-	joined := fsx.ExpandHome(p)
-	if !filepath.IsAbs(joined) {
-		joined = filepath.Join(base, joined)
+func repoResolve(p, base string, box *terminal.Exposure) string {
+	if box == nil {
+		joined := fsx.ExpandHome(p)
+		if !filepath.IsAbs(joined) {
+			joined = filepath.Join(base, joined)
+		}
+		return fsx.Resolved(joined)
 	}
-	return fsx.Resolved(joined)
+	p = filepath.ToSlash(p)
+	if p == "" {
+		return ""
+	}
+	switch {
+	case p == "~":
+		if box.Home == "" {
+			return ""
+		}
+		p = box.Home
+	case strings.HasPrefix(p, "~/"):
+		if box.Home == "" {
+			return ""
+		}
+		p = path.Join(box.Home, p[2:])
+	case !strings.HasPrefix(p, "/"):
+		base = filepath.ToSlash(base)
+		if !strings.HasPrefix(base, "/") {
+			return ""
+		}
+		p = strings.TrimRight(base, "/") + "/" + p
+	}
+	return box.Resolved(p)
+}
+
+// repoWithin reports whether path p (a host path when box is nil, or a resolved sandbox path otherwise) lies inside host root.
+func repoWithin(p, root string, box *terminal.Exposure) bool {
+	if p == "" {
+		return false
+	}
+	if box == nil {
+		return fsx.Within(p, root)
+	}
+	host := box.Host(p)
+	return host != "" && fsx.Within(fsx.Resolved(host), root)
+}
+
+// repoSame reports whether path p refers to the same directory as host root.
+func repoSame(p, root string, box *terminal.Exposure) bool {
+	if p == "" {
+		return false
+	}
+	if box == nil {
+		return samePath(p, root)
+	}
+	host := box.Host(p)
+	return host != "" && samePath(fsx.Resolved(host), root)
+}
+
+// repoIsDir reports whether resolved path p is a directory. Inside a sandbox, mounted directories and synthetic mount parents are
+// verified via box.Lstat, while unmounted sandbox directories return true only when allowPrivate is set.
+func repoIsDir(p string, box *terminal.Exposure, allowPrivate bool) bool {
+	if p == "" {
+		return false
+	}
+	if box == nil {
+		return fsx.IsDir(p)
+	}
+	if info, err := box.Lstat(p); err == nil {
+		return info.IsDir()
+	}
+	return allowPrivate && box.Host(p) == ""
 }
 
 // samePath reports whether resolved paths a and b refer to the same directory.
@@ -148,18 +204,16 @@ func repoProgram(value string) string {
 	return pythonLowerName(strings.TrimSuffix(filepath.Base(strings.ReplaceAll(value, `\`, "/")), ".exe"))
 }
 
-// wordsAt reads up to 64 deobfuscated words of the simple command at start, stopping at newlines, comments, or fd redirections.
+// wordsAt reads up to 64 deobfuscated words from the simple command at start, stopping at newlines or comments and skipping
+// redirections and their targets so bash -c 2>/dev/null 'x' parses as bash -c 'x'.
 func wordsAt(l shell.Lexer, command string, start int) []string {
+	found, _ := l.Words(command, start)
 	var words []string
-	cursor := start
-	for range 64 {
-		wordStart, wordEnd, raw := l.ReadWord(command, cursor)
-		if wordStart == wordEnd || len(words) > 0 && strings.Contains(command[cursor:wordStart], "\n") || shell.CommentAt(command, wordStart) ||
-			strs.Digits(raw) && wordEnd < len(command) && (command[wordEnd] == '<' || command[wordEnd] == '>') {
+	for _, w := range shell.Arguments(found) {
+		if len(words) == 64 {
 			break
 		}
-		words = append(words, l.Deobfuscate(raw))
-		cursor = wordEnd
+		words = append(words, l.Deobfuscate(w.Raw))
 	}
 	return words
 }
@@ -171,7 +225,7 @@ func skipOptions(words []string, start int, withArg map[string]bool) int {
 		if words[i] == "--" {
 			return i + 1
 		}
-		if !strings.Contains(words[i], "=") && withArg[words[i]] {
+		if optionTakesNext(words[i], withArg) {
 			i += 2
 		} else {
 			i++
@@ -180,28 +234,72 @@ func skipOptions(words []string, start int, withArg map[string]bool) int {
 	return i
 }
 
-// commandParts splits leading env assignments and wrappers from the command word and its arguments.
-func commandParts(words []string) (map[string]string, string, []string, bool) {
+// optionTakesNext reports whether option word consumes the next word as its value: a long option in withArg without '=', or a short
+// flag cluster ending with its first option in withArg (sudo -Eu root takes root, while sudo -uroot does not).
+func optionTakesNext(word string, withArg map[string]bool) bool {
+	if strings.HasPrefix(word, "--") {
+		return !strings.Contains(word, "=") && withArg[word]
+	}
+	for k := 1; k < len(word); k++ {
+		if withArg["-"+word[k:k+1]] {
+			return k == len(word)-1
+		}
+	}
+	return false
+}
+
+// commandParts separates leading env assignments and unwraps wrapper commands through the wrapper table across all option interpretations
+// (command -v runs nothing). Each returned slice holds a command word and its arguments, with shell strings normalized as sh -c STRING and
+// env assignments merged into the leading assignments.
+func commandParts(words []string) (map[string]string, [][]string) {
 	env := map[string]string{}
-	for i := 0; i < len(words); {
-		if shell.Assigns(words[i]) {
-			name, value, _ := strings.Cut(words[i], "=")
-			env[name] = value
-			i++
+	assign := func(word string) {
+		name, value, _ := strings.Cut(word, "=")
+		env[name] = value
+	}
+	i := 0
+	for i < len(words) && shell.Assigns(words[i]) {
+		assign(words[i])
+		i++
+	}
+	var out [][]string
+	pending, seen := []int{i}, map[int]bool{}
+	for len(pending) > 0 && len(seen) <= maxRepoDepth*maxRepoDepth {
+		k := pending[0]
+		pending = pending[1:]
+		if k >= len(words) || seen[k] {
 			continue
 		}
-		program := repoProgram(words[i])
-		options, wrapper := WrapperOptions[program]
-		if !wrapper {
-			return env, words[i], words[i+1:], true
+		seen[k] = true
+		if _, wrapper := shell.WrapperName(words[k]); !wrapper {
+			out = append(out, words[k:])
+			continue
 		}
-		// command -v / -V only inspects the name without executing anything.
-		if program == "command" && i+1 < len(words) && (words[i+1] == "-v" || words[i+1] == "-V") {
-			break
+		// A program that does its own work, such as git, is a command to inspect itself, beside the commands its options run.
+		if shell.Ordinary(words[k]) {
+			out = append(out, words[k:])
 		}
-		i = skipOptions(words, i+1, options)
+		args := words[k+1:]
+		for _, run := range shell.Runs(words[k], args) {
+			switch {
+			case run.Remote:
+			case run.Shell:
+				out = append(out, []string{"sh", "-c", run.Code})
+			case run.At >= run.End:
+				// A run without words only says what the program does with its standard input.
+			case run.Fill != "" || run.End != len(args):
+				out = append(out, run.Argv(args))
+			default:
+				for _, word := range args[:run.At] {
+					if shell.Assignment(word) {
+						assign(word)
+					}
+				}
+				pending = append(pending, k+1+run.At)
+			}
+		}
 	}
-	return env, "", nil, false
+	return env, out
 }
 
 func scopeKey(openers []int) string {
@@ -275,8 +373,9 @@ func operatorBefore(command string, start int) string {
 	return ""
 }
 
-// cdTarget returns the resolved target directory for a cd or pushd command if it exists.
-func cdTarget(executable string, args []string, cwd string) string {
+// cdTarget returns the resolved target directory for a cd or pushd command if it exists. When running inside a sandbox, cd to an
+// unmounted sandbox path is tracked only when cwd is outside root so a failed cd from inside root cannot mask a rewrite in cwd.
+func cdTarget(executable string, args []string, cwd, cdpath, root string, box *terminal.Exposure) string {
 	if name := repoProgram(executable); name != "cd" && name != "pushd" {
 		return ""
 	}
@@ -284,42 +383,72 @@ func cdTarget(executable string, args []string, cwd string) string {
 	if i >= len(args) || args[i] == "-" {
 		return ""
 	}
-	target := repoResolve(args[i], cwd)
-	if fsx.IsDir(target) {
+	dir := args[i]
+	// A relative folder not written from . or .. is looked up in each CDPATH folder first, an empty entry standing for the current one.
+	isAbs := filepath.IsAbs(dir) || box != nil && strings.HasPrefix(filepath.ToSlash(dir), "/")
+	if cdpath != "" && !isAbs && !strings.HasPrefix(dir, "~") && dir != "." && dir != ".." &&
+		!strings.HasPrefix(dir, "./") && !strings.HasPrefix(dir, "../") && !strings.HasPrefix(dir, `.\`) && !strings.HasPrefix(dir, `..\`) {
+		for _, base := range cdpathFolders(cdpath, box) {
+			resolvedBase := cwd
+			if base != "" {
+				resolvedBase = repoResolve(base, cwd, box)
+			}
+			if target := repoResolve(dir, resolvedBase, box); repoIsDir(target, box, false) {
+				return target
+			}
+		}
+	}
+	target := repoResolve(dir, cwd, box)
+	allowPrivate := box != nil && !repoWithin(cwd, root, box)
+	if repoIsDir(target, box, allowPrivate) {
 		return target
 	}
 	return ""
 }
 
-// shellScript extracts the inline -c script argument and reports whether one was present.
-func shellScript(args []string) (string, bool) {
-	if found, payload, has := bashExecPayload(args); found {
-		return payload, has
+// cdpathFolders splits a CDPATH value at colons, converting Windows MSYS paths to host form when running locally.
+func cdpathFolders(cdpath string, box *terminal.Exposure) []string {
+	folders := strings.Split(cdpath, ":")
+	if box != nil {
+		return folders
 	}
-	for i, arg := range args {
-		if arg == "--" || !strings.HasPrefix(arg, "-") {
-			return "", false
-		}
-		if strings.Contains(arg[1:], "c") {
-			if i+1 < len(args) {
-				return args[i+1], true
-			}
-			return "", false
-		}
+	for i, folder := range folders {
+		folders[i] = hostForm(folder)
 	}
-	return "", false
+	return folders
 }
 
-// readsStdin reports whether words invoke an interactive/stdin shell with no -c script or script file operand.
+// hostForm converts a shell-variable path to host format (for example turning MSYS /c/src into C:\src on Windows), leaving other paths unchanged.
+func hostForm(path string) string {
+	if runtime.GOOS != "windows" || len(path) < 2 || path[0] != '/' || (path[1]|0x20) < 'a' || (path[1]|0x20) > 'z' ||
+		len(path) > 2 && path[2] != '/' {
+		return path
+	}
+	return strings.ToUpper(path[1:2]) + `:\` + filepath.FromSlash(strings.TrimPrefix(path[2:], "/"))
+}
+
+// shellScripts returns each inline -c script a shell invocation runs under any option grammar its name may follow.
+func shellScripts(executable string, args []string) []string {
+	var out []string
+	for _, call := range shell.Calls(executable, args) {
+		if call.Has && call.Code != "" && !slices.Contains(out, call.Code) {
+			out = append(out, call.Code)
+		}
+	}
+	return out
+}
+
+// readsStdin reports whether words invoke a shell that, under some option grammar its name may follow, reads its commands from
+// standard input: no -c script and no script file operand, or -s.
 func readsStdin(words []string) bool {
-	_, executable, args, ok := commandParts(words)
-	if !ok || !shell.Shells[repoProgram(executable)] {
-		return false
-	}
-	if _, has := shellScript(args); has {
-		return false
-	}
-	return !slices.ContainsFunc(args, func(arg string) bool { return arg != "" && !strings.HasPrefix(arg, "-") })
+	_, commands := commandParts(words)
+	return slices.ContainsFunc(commands, func(argv []string) bool {
+		if !isShell(argv[0]) {
+			return false
+		}
+		args := argv[1:]
+		return slices.ContainsFunc(shell.Calls(argv[0], args), func(call shell.Call) bool { return call.ReadsStdin(args) })
+	})
 }
 
 // groupBrace reports whether the brace at index is a standalone command-group delimiter.
@@ -583,10 +712,13 @@ func maskHeredocs(command string) (string, []*repoHeredoc) {
 	return out.String(), append(finished, pending...)
 }
 
-// gitTarget extracts the resolved working tree, subcommand, remaining args, and inline -c aliases.
-func gitTarget(args []string, dir string, env map[string]string) (string, string, []string, map[string]string) {
-	target, workTree := dir, ""
-	aliases := map[string]string{}
+// gitTargets parses global git options and environment variables for the directory git runs in (-C), explicit work tree
+// (--work-tree or GIT_WORK_TREE), explicit repository (--git-dir or GIT_DIR, stripping a trailing .git directory to its checkout),
+// subcommand, remaining arguments, and -c alias definitions.
+func gitTargets(args []string, dir string, env map[string]string, box *terminal.Exposure) (target, tree, repository, subcommand string,
+	rest []string, aliases map[string]string) {
+	target, workTree, gitDir := dir, "", ""
+	aliases = map[string]string{}
 	i := 0
 	for i < len(args) {
 		arg := args[i]
@@ -615,22 +747,43 @@ func gitTarget(args []string, dir string, env map[string]string) (string, string
 		}
 		switch {
 		case option == "-C" && has:
-			target = repoResolve(value, target)
+			target = repoResolve(value, target, box)
 		case strings.HasPrefix(option, "--work-tree") && has:
 			workTree = value
+		case option == "--git-dir" && has:
+			gitDir = value
 		case option == "-c" && has:
 			if key, alias, ok := strings.Cut(value, "="); ok && strings.HasPrefix(pythonLowerName(key), "alias.") {
 				aliases[pythonLowerName(key[6:])] = alias
 			}
 		}
+		if value, ok := strings.CutPrefix(arg, "--git-dir="); ok {
+			gitDir = value
+		}
 	}
-	if explicit := cmp.Or(workTree, env["GIT_WORK_TREE"]); explicit != "" {
-		target = repoResolve(explicit, target)
+	envForm := func(v string) string {
+		if box != nil {
+			return v
+		}
+		return hostForm(v)
+	}
+	if explicit := cmp.Or(workTree, envForm(env["GIT_WORK_TREE"])); explicit != "" {
+		tree = repoResolve(explicit, target, box)
+	}
+	if named := cmp.Or(gitDir, envForm(env["GIT_DIR"])); named != "" {
+		repository = repoResolve(named, target, box)
+		if box != nil {
+			if path.Base(repository) == ".git" {
+				repository = path.Dir(repository)
+			}
+		} else if filepath.Base(repository) == ".git" {
+			repository = filepath.Dir(repository)
+		}
 	}
 	if i < len(args) {
-		return target, pythonLowerName(args[i]), args[i+1:], aliases
+		return target, tree, repository, pythonLowerName(args[i]), args[i+1:], aliases
 	}
-	return target, "", nil, aliases
+	return target, tree, repository, "", nil, aliases
 }
 
 // hasFlag reports whether args contains long or short flag letter.
@@ -660,14 +813,14 @@ func rewritesTree(subcommand string, args []string) bool {
 }
 
 // gitWorktree checks whether git worktree remove or move targets root from any directory.
-func gitWorktree(args []string, cwd, root string) string {
+func gitWorktree(args []string, cwd, root string, box *terminal.Exposure) string {
 	at := skipOptions(args, 0, noOptions)
 	action := ""
 	if at < len(args) {
 		action = pythonLowerName(args[at])
 	}
 	target := skipOptions(args, at+1, noOptions)
-	if worktreeTargets[action] && target < len(args) && samePath(repoResolve(args[target], cwd), root) {
+	if worktreeTargets[action] && target < len(args) && repoSame(repoResolve(args[target], cwd, box), root, box) {
 		return "git worktree " + action
 	}
 	return ""
@@ -675,6 +828,9 @@ func gitWorktree(args []string, cwd, root string) string {
 
 // gitAlias resolves a configured git alias in target using the session environment overlaid with command env vars.
 func gitAlias(executable, target, alias string, env map[string]string, session func() map[string]string) string {
+	if target == "" {
+		return ""
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	variables := map[string]string{}
@@ -691,15 +847,20 @@ func gitAlias(executable, target, alias string, env map[string]string, session f
 }
 
 func inspectGit(l shell.Lexer, executable string, args []string, dir string, env map[string]string, root string, depth int,
-	session func() map[string]string) string {
-	target, subcommand, rest, aliases := gitTarget(args, dir, env)
+	session func() map[string]string, box *terminal.Exposure) string {
+	// The command's environment is the session's with the line's own assignments over it.
+	variables := map[string]string{}
+	maps.Copy(variables, session())
+	maps.Copy(variables, env)
+	start, tree, repository, subcommand, rest, aliases := gitTargets(args, dir, variables, box)
+	target := cmp.Or(tree, start)
 	switch {
 	case subcommand == "":
 		return ""
 	// worktree takes its target path as an operand, regardless of current directory.
 	case subcommand == "worktree":
-		return gitWorktree(rest, target, root)
-	case !fsx.Within(target, root):
+		return gitWorktree(rest, target, root, box)
+	case !repoWithin(target, root, box) && !repoWithin(repository, root, box):
 		return ""
 	case rewritesTree(subcommand, rest):
 		return "git " + subcommand
@@ -708,24 +869,28 @@ func inspectGit(l shell.Lexer, executable string, args []string, dir string, env
 	}
 	alias, ok := aliases[subcommand]
 	if !ok {
-		alias = gitAlias(executable, target, subcommand, env, session)
+		hostTarget := target
+		if box != nil {
+			hostTarget = cmp.Or(box.Host(target), box.Host(repository))
+		}
+		alias = gitAlias(executable, hostTarget, subcommand, env, session)
 	}
 	if alias == "" {
 		return ""
 	}
 	if script, shellAlias := strings.CutPrefix(alias, "!"); shellAlias {
-		return findRewrite(l, script, target, root, depth+1, session)
+		return findRewrite(l, script, target, root, depth+1, session, box)
 	}
 	words, err := shell.SplitPunct(alias, "", false)
 	if err != nil {
 		return ""
 	}
-	return inspectGit(l, executable, append(words, rest...), target, map[string]string{}, root, depth+1, session)
+	return inspectGit(l, executable, append(words, rest...), target, map[string]string{}, root, depth+1, session, box)
 }
 
 func inspectGitHub(_ shell.Lexer, executable string, args []string, dir string, _ map[string]string, root string, _ int,
-	_ func() map[string]string) string {
-	if !fsx.Within(dir, root) {
+	_ func() map[string]string, box *terminal.Exposure) string {
+	if !repoWithin(dir, root, box) {
 		return ""
 	}
 	if i := skipOptions(args, 0, strs.Set("-R", "--repo", "--hostname")); i+1 < len(args) && args[i] == "pr" && args[i+1] == "checkout" {
@@ -734,17 +899,19 @@ func inspectGitHub(_ shell.Lexer, executable string, args []string, dir string, 
 	return ""
 }
 
-func inspectShell(l shell.Lexer, _ string, args []string, dir string, _ map[string]string, root string, depth int,
-	session func() map[string]string) string {
-	if script, _ := shellScript(args); script != "" {
-		return findRewrite(l, script, dir, root, depth+1, session)
+func inspectShell(l shell.Lexer, executable string, args []string, dir string, _ map[string]string, root string, depth int,
+	session func() map[string]string, box *terminal.Exposure) string {
+	for _, script := range shellScripts(executable, args) {
+		if op := findRewrite(l, script, dir, root, depth+1, session, box); op != "" {
+			return op
+		}
 	}
 	return ""
 }
 
 // inspector inspects a single command invocation and returns the rewriting operation name, or empty if safe.
 type inspector func(l shell.Lexer, executable string, args []string, dir string, env map[string]string, root string, depth int,
-	session func() map[string]string) string
+	session func() map[string]string, box *terminal.Exposure) string
 
 func inspectorOf(name string) inspector {
 	switch {
@@ -752,14 +919,15 @@ func inspectorOf(name string) inspector {
 		return inspectGit
 	case name == "gh" || name == "hub":
 		return inspectGitHub
-	case shell.Shells[name]:
+	case isShell(name):
 		return inspectShell
 	}
 	return nil
 }
 
-// findRewrite returns the first operation in command that rewrites root, or empty if none does.
-func findRewrite(l shell.Lexer, command, cwd, root string, depth int, session func() map[string]string) string {
+// findRewrite returns the first operation in command that rewrites host checkout root, or empty if none does. When box is non-nil,
+// cwd and command paths are resolved in sandbox space and mapped through box before comparing against root.
+func findRewrite(l shell.Lexer, command, cwd, root string, depth int, session func() map[string]string, box *terminal.Exposure) string {
 	if depth > maxRepoDepth {
 		return ""
 	}
@@ -773,7 +941,7 @@ func findRewrite(l shell.Lexer, command, cwd, root string, depth int, session fu
 	// Evaluate heredoc bodies fed to stdin-reading shells.
 	for _, h := range heredocs {
 		if heredocRuns(l, masked, starts, scoped, h.opener) {
-			if op := findRewrite(l, strings.Join(h.body, ""), cwd, root, depth+1, session); op != "" {
+			if op := findRewrite(l, strings.Join(h.body, ""), cwd, root, depth+1, session, box); op != "" {
 				return op
 			}
 		}
@@ -800,43 +968,91 @@ func findRewrite(l shell.Lexer, command, cwd, root string, depth int, session fu
 				dirs[key] = pending
 			}
 		}
-		env, executable, args, ok := commandParts(wordsAt(l, masked, start))
-		if !ok {
+		env, commands := commandParts(wordsAt(l, masked, start))
+		if len(commands) == 0 {
 			continue
 		}
 		dir := dirs[key]
-		if target := cdTarget(executable, args, dir); target != "" {
+		cdpath, set := env["CDPATH"]
+		if !set {
+			cdpath = session()["CDPATH"]
+		}
+		if target := cdTarget(commands[0][0], commands[0][1:], dir, cdpath, root, box); target != "" {
 			pendingCd[key] = target
 			continue
 		}
-		if inspect := inspectorOf(repoProgram(executable)); inspect != nil {
-			if op := inspect(l, executable, args, dir, env, root, depth, session); op != "" {
-				return op
+		for _, argv := range commands {
+			if inspect := inspectorOf(repoProgram(argv[0])); inspect != nil {
+				if op := inspect(l, argv[0], argv[1:], dir, env, root, depth, session, box); op != "" {
+					return op
+				}
 			}
+		}
+	}
+	// Every other program the shared reader finds the command runs (stdin programs, inline interpreter code, PowerShell code, cmd /c,
+	// and variable-expanded copies) is inspected the same way. Carried state commands run once at the top level.
+	carried := l.Carried()
+	if depth > 0 {
+		carried = carried.Nested()
+	}
+	payloads, _, _ := readPayloads(command, carried)
+	for _, payload := range payloads {
+		if op := findRewrite(l, payload, cwd, root, depth+1, session, box); op != "" {
+			return op
 		}
 	}
 	return ""
 }
 
-// SelfRepo blocks Windows commands that would rewrite icebath's live source checkout.
-func SelfRepo(cfg *config.Config, host *terminal.Terminal, session, command, cwd string) string {
-	if runtime.GOOS != "windows" || command == "" {
+// SelfRepo blocks Windows commands that would rewrite icebath's live source checkout. carried supplies prior session shell state (nil
+// when starting fresh), overlaying its variables (GIT_DIR, GIT_WORK_TREE, CDPATH, etc.) on the session environment and inspecting its
+// functions, aliases, and statements alongside the command.
+func SelfRepo(cfg *config.Config, host *terminal.Terminal, session, command, cwd string, carried *shell.Carried) string {
+	return SelfRepoIn(cfg, host, nil, session, command, cwd, carried)
+}
+
+// SelfRepoIn is SelfRepo for a command running inside sandbox box (nil when running directly on the host). In a sandbox, cwd and
+// command paths are resolved in sandbox space and mapped to host paths through box before comparing against the live checkout.
+func SelfRepoIn(cfg *config.Config, host *terminal.Terminal, box *terminal.Exposure, session, command, cwd string,
+	carried *shell.Carried) string {
+	if runtime.GOOS != "windows" || command == "" || box != nil && len(box.Mounts) == 0 {
 		return ""
 	}
 	root := sourceRoot()
 	if root == "" {
 		return ""
 	}
-	root = repoResolve(root, string(filepath.Separator))
-	if cwd == "" {
-		cwd = string(filepath.Separator)
+	root = repoResolve(root, string(filepath.Separator), nil)
+	startCwd := ""
+	if box == nil {
+		if cwd == "" {
+			cwd = string(filepath.Separator)
+		}
+		startCwd = repoResolve(cwd, string(filepath.Separator), nil)
+	} else {
+		startCwd = repoResolve(cwd, "", box)
 	}
-	env := sync.OnceValue(func() map[string]string { return host.SessionEnv(cfg, session) })
-	op := findRewrite(shell.Lexer{}, command, repoResolve(cwd, string(filepath.Separator)), root, 0, env)
+	env := sync.OnceValue(func() map[string]string {
+		if box != nil {
+			return carriedEnv(nil, carried)
+		}
+		return carriedEnv(host.SessionEnv(cfg, session), carried)
+	})
+	op := findRewrite(shell.Lexer{}.In(carried), command, startCwd, root, 0, env, box)
 	if op == "" {
 		return ""
 	}
 	return rewriteRefusal(op, root, filepath.Join(cfg.ProfileDir(cfg.Profile()), "scratch"))
+}
+
+// carriedEnv builds the initial command environment by overlaying carried state variable assignments on top of base.
+func carriedEnv(base map[string]string, carried *shell.Carried) map[string]string {
+	vars := maps.Clone(base)
+	if vars == nil {
+		vars = map[string]string{}
+	}
+	maps.Copy(vars, carried.Exported())
+	return vars
 }
 
 // rewriteRefusal formats the block message recommending a separate worktree or shared clone on disk.

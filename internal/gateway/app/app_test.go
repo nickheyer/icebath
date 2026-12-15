@@ -2,22 +2,23 @@ package app
 
 import (
 	"context"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	tea "charm.land/bubbletea/v2"
 	"connectrpc.com/connect/v2"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	configv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1"
-	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1/configv1connect"
+	configapp "github.com/nickheyer/icebath/v2/internal/config/app"
 	gatewayv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/gateway/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/gateway/v1/gatewayv1connect"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
-	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
@@ -151,15 +152,6 @@ func TestChatAppRows(t *testing.T) {
 	}
 }
 
-type stubConfigClient struct {
-	configv1connect.ConfigServiceClient
-	enabled string
-}
-
-func (s *stubConfigClient) Get(context.Context, *configv1.GetRequest) (*configv1.GetResponse, error) {
-	return &configv1.GetResponse{Setting: &configv1.Setting{Value: s.enabled}}, nil
-}
-
 type stubGatewayClient struct {
 	gatewayv1connect.GatewayServiceClient
 	turns int
@@ -171,37 +163,151 @@ func (s *stubGatewayClient) Turn(context.Context, *gatewayv1.TurnRequest) (*gate
 	return &gatewayv1.TurnResponse{}, s.err
 }
 
-func TestTurnOffAppWithoutCredentialsSkipsTurnRPC(t *testing.T) {
-	env := &cards.Env{Theme: theme.Plain(), Keys: keys.Default(), Ctx: t.Context()}
-	list := cards.NewList(env, cards.ListSpec{Columns: []render.Column{{}}})
-	hub := cards.NewHub(env, Screen, list, func() (int, int) { return 100, 40 })
+func (s *stubGatewayClient) List(context.Context, *gatewayv1.ListRequest) (*gatewayv1.ListResponse, error) {
+	return &gatewayv1.ListResponse{}, nil
+}
+
+// expand runs cmd and recursively unpacks any tea.BatchMsg into individual messages.
+func expand(cmd tea.Cmd) []tea.Msg {
+	if cmd == nil {
+		return nil
+	}
+	msg := cmd()
+	if msg == nil {
+		return nil
+	}
+	if batch, ok := msg.(tea.BatchMsg); ok {
+		var out []tea.Msg
+		for _, sub := range batch {
+			out = append(out, expand(sub)...)
+		}
+		return out
+	}
+	return []tea.Msg{msg}
+}
+
+// applyAsync executes an async command returned by tui.Async, runs its UI closure, and returns all emitted messages.
+func applyAsync(t *testing.T, cmd tea.Cmd) []tea.Msg {
+	t.Helper()
+	if cmd == nil {
+		t.Fatal("expected non-nil command from turn")
+	}
+	msg := cmd()
+	if msg == nil {
+		t.Fatal("expected async apply message, got nil")
+	}
+	fn := reflect.ValueOf(msg)
+	if fn.Kind() != reflect.Func {
+		t.Fatalf("expected apply function message, got %T", msg)
+	}
+	results := fn.Call(nil)
+	if len(results) != 1 || results[0].IsNil() {
+		return nil
+	}
+	applied, ok := results[0].Interface().(tea.Cmd)
+	if !ok {
+		t.Fatalf("expected tea.Cmd from apply closure, got %T", results[0].Interface())
+	}
+	return expand(applied)
+}
+
+func hasMsg(msgs []tea.Msg, want tea.Msg) bool {
+	if target, ok := want.(wm.Intent); ok {
+		for _, msg := range msgs {
+			if got, ok := msg.(wm.Intent); ok && got == target {
+				return true
+			}
+		}
+		return false
+	}
+	for _, msg := range msgs {
+		if reflect.DeepEqual(msg, want) {
+			return true
+		}
+	}
+	return false
+}
+
+func TestTurnRoutesOnServerReply(t *testing.T) {
+	var kit *tui.Kit
+	var openedSettings string
+	if _, err := tui.New(t.Context(), []tui.Screen{
+		{
+			ID: "probe",
+			Follows: map[string]func(*tui.Kit, string) tea.Cmd{
+				"probe": func(k *tui.Kit, _ string) tea.Cmd {
+					kit = k
+					return nil
+				},
+			},
+		},
+		{
+			ID: configapp.Settings,
+			Open: func(_ *tui.Kit, arg string) tea.Cmd {
+				openedSettings = arg
+				return nil
+			},
+		},
+	}, tui.Options{Settings: map[string]string{"probe": "1"}}); err != nil {
+		t.Fatalf("tui.New: %v", err)
+	}
+	list := cards.NewList(kit.Env, cards.ListSpec{Columns: []render.Column{{}}})
+	hub := cards.NewHub(kit.Env, Screen, list, func() (int, int) { return 100, 40 })
 	app := &gatewayv1.App{Name: "telegram", Title: "Telegram", State: gatewayv1.State_STATE_OFF, Section: "gateway.telegram"}
-
-	// Default-enabled unconfigured platform (enabled == "true"): must not call Turn(On: true).
 	gw := &stubGatewayClient{}
-	p := &page{kit: &tui.Kit{Env: env}, hub: hub, list: list, service: gw, values: &stubConfigClient{enabled: "true"}}
-	if cmd := p.turn(app); cmd != nil {
-		_ = cmd()
-	}
-	if gw.turns != 0 {
-		t.Fatalf("Turn RPC called %d times for default-enabled unconfigured app, want 0", gw.turns)
-	}
+	p := &page{kit: kit, hub: hub, list: list, service: gw}
 
-	// Explicitly disabled configured platform (enabled == "false"): calls Turn(On: true).
-	p.values = &stubConfigClient{enabled: "false"}
-	if cmd := p.turn(app); cmd != nil {
-		_ = cmd()
-	}
+	// Missing credentials (FailedPrecondition): clears spinner, opens settings, shows no error toast.
+	precond := connect.NewError(connect.CodeFailedPrecondition, "Configure Telegram credentials in /settings gateway.telegram before enabling it.")
+	gw.err = precond
+	msgs := applyAsync(t, p.turn(app))
 	if gw.turns != 1 {
-		t.Fatalf("Turn RPC called %d times for configured disabled app, want 1", gw.turns)
+		t.Fatalf("Turn calls = %d, want 1", gw.turns)
+	}
+	if hub.Waiting() {
+		t.Fatal("hub.Waiting() = true after FailedPrecondition, want false")
+	}
+	if !hasMsg(msgs, hub.Leave()()) {
+		t.Fatalf("messages %#v missing hub.Leave() dismissal", msgs)
+	}
+	if hasMsg(msgs, wm.Notify(lang.Reason(precond), wm.Error)()) {
+		t.Fatalf("messages %#v unexpectedly included failure toast on FailedPrecondition", msgs)
+	}
+	if openedSettings != "gateway.telegram" {
+		t.Fatalf("opened settings = %q, want %q", openedSettings, "gateway.telegram")
 	}
 
-	// Default-disabled unconfigured platform where server returns FailedPrecondition: calls Turn once and routes to settings.
-	gw.err = connect.NewError(connect.CodeFailedPrecondition, "not ready")
-	if cmd := p.turn(app); cmd != nil {
-		_ = cmd()
-	}
+	// Success: clears spinner, reports done toast, and does not open settings.
+	openedSettings = ""
+	gw.err = nil
+	msgs = applyAsync(t, p.turn(app))
 	if gw.turns != 2 {
-		t.Fatalf("Turn RPC called %d times, want 2", gw.turns)
+		t.Fatalf("Turn calls = %d, want 2", gw.turns)
+	}
+	if hub.Waiting() {
+		t.Fatal("hub.Waiting() = true after success, want false")
+	}
+	if !hasMsg(msgs, wm.Notify("Telegram enabled.", wm.Success)()) {
+		t.Fatalf("messages %#v missing done toast", msgs)
+	}
+	if openedSettings != "" {
+		t.Fatalf("opened settings = %q on success, want empty", openedSettings)
+	}
+
+	// Other server error: clears spinner, shows failure toast, and does not open settings.
+	otherErr := connect.NewError(connect.CodeUnavailable, "gateway unavailable")
+	gw.err = otherErr
+	msgs = applyAsync(t, p.turn(app))
+	if gw.turns != 3 {
+		t.Fatalf("Turn calls = %d, want 3", gw.turns)
+	}
+	if hub.Waiting() {
+		t.Fatal("hub.Waiting() = true after error, want false")
+	}
+	if !hasMsg(msgs, wm.Notify(lang.Reason(otherErr), wm.Error)()) {
+		t.Fatalf("messages %#v missing failure toast", msgs)
+	}
+	if openedSettings != "" {
+		t.Fatalf("opened settings = %q on error, want empty", openedSettings)
 	}
 }

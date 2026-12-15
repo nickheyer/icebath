@@ -7,6 +7,12 @@ import "golang.org/x/sys/unix"
 // ioctl request to read terminal termios settings.
 const termiosRequest = unix.TIOCGETA
 
+// ptyWinsizeSet is the ioctl request code to set PTY window dimensions.
+const ptyWinsizeSet = unix.TIOCSWINSZ
+
+// ptyWerase is the termios Cc index for word erase.
+const ptyWerase = unix.VWERASE
+
 const (
 	// ptyIUTF8 is the input flag that makes erase remove a whole UTF-8 character; these systems have none.
 	ptyIUTF8 = 0

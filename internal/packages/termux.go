@@ -85,7 +85,7 @@ func termuxMirrors() []string {
 	if !fsx.IsDir(group) && !fsx.IsFile(group) {
 		group = filepath.Join(prefix, "etc", "termux", "mirrors")
 	}
-	if resolved, err := filepath.EvalSymlinks(group); err == nil {
+	if resolved, err := fsx.Real(group); err == nil {
 		group = resolved
 	}
 	type weighed struct {
@@ -638,11 +638,11 @@ func stageTermux(b *Build, p *Package) error {
 		}
 	}
 	// Resolve symlinks on both paths because the staging directory may be under a symlink.
-	resolved, err := filepath.EvalSymlinks(usr)
+	resolved, err := fsx.Real(usr)
 	if err != nil {
 		return err
 	}
-	if main, err := filepath.EvalSymlinks(p.Termux.main(b.Dir)); err == nil {
+	if main, err := fsx.Real(p.Termux.main(b.Dir)); err == nil {
 		if rel, err := filepath.Rel(resolved, main); err == nil && slices.Contains(c.plan.Stranded[c.plan.Take[0].Name], filepath.ToSlash(rel)) {
 			return Failure(p.Name, fmt.Sprintf("Termux built %s without a RUNPATH, so it cannot locate its libraries outside Termux's prefix.",
 				filepath.ToSlash(rel)), installInstead(termux.Install(c.plan.Take[0].Name)))

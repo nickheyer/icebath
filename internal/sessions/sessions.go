@@ -624,6 +624,29 @@ func (s *Sessions) Delete(profile string) error {
 	return store.Clear(ctx, profile)
 }
 
+// moveRefusal surfaces a refusal's specific detail (such as the busy session ID) while keeping the underlying refusal unwrappable.
+type moveRefusal struct {
+	detail string
+	cause  error
+}
+
+func (r moveRefusal) Error() string { return r.detail }
+func (r moveRefusal) Unwrap() error { return r.cause }
+
+// CheckMove reports whether sessions and chat gateway records for profile old can be rekeyed to renamed
+// right now (profile.Checker), before moving any profile files.
+func (s *Sessions) CheckMove(old, renamed string) error {
+	store, err := s.Current()
+	if err != nil {
+		return err
+	}
+	err = store.Movable(s.outside(), old, renamed)
+	if refusal, ok := fault.Refused(err); ok && refusal.Detail != "" {
+		return moveRefusal{detail: refusal.Detail, cause: refusal}
+	}
+	return err
+}
+
 // Move rekeys sessions and chat gateway records for a renamed profile (idempotent if already moved).
 func (s *Sessions) Move(old, renamed string) ([]string, error) {
 	store, err := s.Current()

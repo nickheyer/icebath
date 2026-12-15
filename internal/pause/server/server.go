@@ -29,6 +29,13 @@ func (s *service) Mount(services *connect.Server) {
 	pausev1connect.RegisterPauseServiceHandler(services, s)
 }
 
+// Guards keeps lifting the emergency stop to the user.
+func (s *service) Guards() map[string]string {
+	return map[string]string{
+		pausev1connect.PauseServiceUnpauseProcedure: server.CanLower,
+	}
+}
+
 // Get returns active stops, any stop covering the requested profile, and suspended work categories.
 func (s *service) Get(ctx context.Context, request *pausev1.GetRequest) (*pausev1.GetResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())

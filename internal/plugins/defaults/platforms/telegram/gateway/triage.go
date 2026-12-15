@@ -14,6 +14,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/gateway"
+	"github.com/nickheyer/icebath/v2/pkg/proc"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -92,7 +93,13 @@ func (triage) Act(ctx context.Context, action gateway.Action) (string, error) {
 	var stderr bytes.Buffer
 	command.Stderr = &stderr
 	label := entry.done
-	err = command.Run()
+	// Kills the script and all child processes on timeout, while letting background processes continue if the script exits normally.
+	tree := &proc.Tree{Lasting: true}
+	command.Cancel = tree.Kill
+	if err = tree.Start(command); err == nil {
+		err = tree.Wait()
+	}
+	tree.Close()
 	switch {
 	case running.Err() == context.DeadlineExceeded:
 		b.link.Log().Error().Str("verb", verb).Msg("Gmail triage script timed out")

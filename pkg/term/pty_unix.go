@@ -1,4 +1,4 @@
-//go:build linux || darwin || freebsd || netbsd || openbsd || dragonfly
+//go:build linux || darwin || freebsd || netbsd || openbsd || dragonfly || solaris || aix
 
 package term
 
@@ -93,13 +93,14 @@ func (p *Process) Resize(cols, rows int) error { return setSize(p.pty, cols, row
 // Pid returns the child process ID.
 func (p *Process) Pid() int { return p.cmd.Process.Pid }
 
-// Done returns a channel closed when the child process exits.
+// Done returns a channel closed once the child exits and its process group has been swept.
 func (p *Process) Done() <-chan struct{} { return p.done }
 
 // Exit returns the child process exit status once Done is closed.
 func (p *Process) Exit() Exit { return p.exit }
 
-// Close ends the child's process group idempotently: closing the PTY hangs up the session (SIGHUP), a child still running after
+// Close ends the child's process group idempotently: closing the PTY hangs up the session (SIGHUP), which a read waiting on the master
+// does not hold back because the master's descriptor is never put into blocking mode (Control). A child still running after
 // closeGrace gets SIGTERM to save its state, and one still running termGrace later is killed with its process tree. Surviving
 // group helpers are swept immediately upon leader exit in wait() so aged PIDs are never signaled later.
 func (p *Process) Close() {
@@ -113,6 +114,9 @@ func (p *Process) Close() {
 		default:
 		}
 		p.pty.Close()
+		// Closing the master hangs up the session. On platforms where the master fd is not pollable, Close can block on an active Read,
+		// so send SIGHUP explicitly to the foreground process group first.
+		syscall.Kill(-pid, syscall.SIGHUP)
 		if !p.leaderExited(closeGrace) {
 			syscall.Kill(-pid, syscall.SIGTERM)
 			if !p.leaderExited(termGrace) {
@@ -169,9 +173,60 @@ func defaultShell() string {
 	return proc.Shell()
 }
 
+// Control invokes fn on f's file descriptor via SyscallConn without switching f to blocking mode.
+// Calling os.File.Fd would force blocking mode permanently, preventing Close from interrupting a
+// blocked read on a quiet PTY master.
+func Control(f *os.File, fn func(fd int) error) error {
+	raw, err := f.SyscallConn()
+	if err != nil {
+		return err
+	}
+	var failed error
+	if err := raw.Control(func(fd uintptr) { failed = fn(int(fd)) }); err != nil {
+		return err
+	}
+	return failed
+}
+
+// pollable wraps raw PTY master descriptor fd in a netpoller-backed *os.File so Close unblocks
+// pending reads. If the OS poller rejects fd, it reverts fd to blocking mode because unpolled
+// non-blocking reads fail immediately.
+func pollable(fd int, name string) *os.File {
+	_ = unix.SetNonblock(fd, true)
+	f := os.NewFile(uintptr(fd), name)
+	if !polled(f) {
+		_ = unix.SetNonblock(fd, false)
+	}
+	return f
+}
+
+// polled reports whether f is registered with Go's netpoller (only polled files accept deadlines).
+func polled(f *os.File) bool {
+	return f.SetReadDeadline(time.Time{}) == nil
+}
+
+// repolled returns master unchanged if already netpoller-backed, or duplicates it into a fresh
+// pollable *os.File once the slave side exists and closes the original master.
+func repolled(master *os.File, name string) *os.File {
+	if polled(master) {
+		return master
+	}
+	again := -1
+	err := Control(master, func(fd int) error {
+		var err error
+		again, err = dupFd(fd)
+		return err
+	})
+	if err != nil || again < 0 {
+		return master
+	}
+	master.Close()
+	return pollable(again, name)
+}
+
 // setSize applies the window size to the PTY file descriptor, bounded by ClampSize.
 func setSize(f *os.File, cols, rows int) error {
 	cols, rows = ClampSize(cols, rows)
 	ws := &unix.Winsize{Col: uint16(cols), Row: uint16(rows), Xpixel: uint16(cols * cellPixelW), Ypixel: uint16(rows * cellPixelH)}
-	return unix.IoctlSetWinsize(int(f.Fd()), unix.TIOCSWINSZ, ws)
+	return Control(f, func(fd int) error { return unix.IoctlSetWinsize(fd, windowSizeSet, ws) })
 }

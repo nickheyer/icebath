@@ -252,25 +252,6 @@ func (r routing) NeverActive(ctx context.Context, profile string, olderThan time
 	return out, rows.Err()
 }
 
-// PruneNeverActive selects candidates via NeverActive, filters to standalone conversations in a second read,
-// and deletes them via pruneListed with in-transaction revalidation.
-func (r routing) PruneNeverActive(ctx context.Context, profile string, olderThan time.Duration) (sessions.NeverActivePrune, error) {
-	found, err := r.NeverActive(ctx, profile, olderThan)
-	if err != nil {
-		return sessions.NeverActivePrune{}, err
-	}
-	// Re-check age inside the write against a cutoff computed after the initial read.
-	cutoff := now() - olderThan.Seconds()
-	ids, err := r.loneCandidates(ctx, found)
-	if err != nil {
-		return sessions.NeverActivePrune{}, err
-	}
-	if len(ids) == 0 {
-		return sessions.NeverActivePrune{Deleted: []string{}, Removed: []string{}}, nil
-	}
-	return r.pruneListed(ctx, profile, cutoff, ids)
-}
-
 // loneCandidates filters ids to sessions that form complete standalone conversations.
 func (r routing) loneCandidates(ctx context.Context, found []sessions.NeverActive) ([]string, error) {
 	if len(found) == 0 {

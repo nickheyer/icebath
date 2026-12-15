@@ -81,7 +81,7 @@ func Register(registry *tools.Registry, stores *sessions.Registry, driver *cua.D
 	r := &registrant{driver: driver, catalog: catalog, approvals: checks, held: map[slot]*held{}, warned: map[string]bool{}, shots: map[slot]*shot{}}
 	registry.Register(r)
 	stores.OnRelease(func(_ context.Context, session string) { r.release(session) })
-	checks.OnYolo(r.release)
+	checks.OnMode(r.release)
 }
 
 // risks returns approval risk keys for all destructive actions across background and foreground modes.
@@ -122,7 +122,21 @@ func (r *registrant) Tools() []tools.Def {
 		Live:      true,
 		// The user's own computer can be driven when its app found a driver there, and alone when this machine has none.
 		Device: &tools.DeviceUse{Screen: true, Describe: describeScreen},
+		// Destructive actions wait for the user to approve them, so the handler reports when the action starts.
+		Starts: true,
+		// Input on this machine's desktop can drive any program, an editor saving project files or a shell among them.
+		Shell: acting,
 	}}
+}
+
+// acting reports the desktop action a computer_use call performs when it can change something: input, and bringing an app forward.
+// Capturing the screen, waiting and listing change nothing.
+func acting(call *tools.Call) (string, string, bool) {
+	action := strings.ToLower(strings.TrimSpace(text(call.Args, "action", "")))
+	if s, ok := actions[action]; ok && (s.input || s.destructive) {
+		return action, "", true
+	}
+	return "", "", false
 }
 
 // describeScreen is the consent card for one action on the user's own screen, with every argument in the detail.
@@ -146,7 +160,8 @@ func (r *registrant) mode(cfg *config.Config, session string) string {
 	if strings.ToLower(strings.TrimSpace(cfg.GetString(cuconfig.PermissionMode))) == cuconfig.Bounded {
 		configured = cuconfig.Bounded
 	}
-	if !r.approvals.Launched() && !r.approvals.Yolo(session) {
+	// A mode the managed policy pins keeps a session asking whatever its own mode or the launch setting says.
+	if !r.approvals.Skipping(cfg, session) {
 		return configured
 	}
 	r.mu.Lock()

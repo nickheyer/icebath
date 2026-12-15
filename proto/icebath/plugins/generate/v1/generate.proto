@@ -137,6 +137,9 @@ message GenerateRequest {
   bool probe = 4;
   // Largest data URL returned, in bytes; defaults to 8 MB and is capped at 16 MB.
   int64 max_bytes = 5;
+  // Model ID to generate with for this request only, from the Models list of the profile's image service; empty uses the configured
+  // model. An ID the service's model list does not hold is refused, naming the configured model.
+  string model = 6;
 }
 
 message GenerateResponse {

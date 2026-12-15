@@ -11,6 +11,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/policy"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/room"
 	"github.com/nickheyer/icebath/v2/internal/server"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -107,6 +108,8 @@ type queuedSend struct {
 	Text   string      `json:"text"`
 	Name   string      `json:"name"`
 	Files  []room.File `json:"files,omitempty"`
+	// Chat user who posted the message via /room, or zero when posted locally.
+	By tools.Author `json:"by,omitzero"`
 }
 
 // sendCopy validates a user message locally, verifies uploaded attachments, and queues it in the replica outbox.
@@ -115,11 +118,12 @@ func (v *Verbs) sendCopy(ctx context.Context, from From, copied room.Replica, cl
 	if client = strings.TrimSpace(client); client == "" {
 		client = strs.Random(16)
 	}
-	sender := room.Actor{Kind: room.ActorUser, ID: "local", Name: strs.Filled(strings.TrimSpace(name), from.Profile), Profile: from.Profile}
+	sender := posting(ctx, from, strs.Filled(strings.TrimSpace(name), from.Profile))
 	draft, err := policy.Say(copied.Room, client, sender, thread, text, files)
 	if err != nil {
 		return room.Event{}, false, ruled(err)
 	}
+	draft = signed(ctx, draft)
 	ids := make([]string, len(files))
 	for i, file := range files {
 		ids[i] = file.ID
@@ -129,7 +133,7 @@ func (v *Verbs) sendCopy(ctx context.Context, from From, copied room.Replica, cl
 	}
 	said, _ := draft.Payload.(room.Message)
 	if _, err := v.queue(ctx, copied, room.OpSend, queuedSend{Client: client, Thread: said.Thread, Text: said.Text, Name: sender.Name,
-		Files: said.Files}); err != nil {
+		Files: said.Files, By: tools.AuthorOf(ctx)}); err != nil {
 		return room.Event{}, false, err
 	}
 	return room.Event{Room: copied.Room.ID, ID: draft.ID, Actor: sender, Epoch: copied.Room.Epoch, Payload: draft.Payload}, false, nil

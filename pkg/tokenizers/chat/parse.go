@@ -118,6 +118,17 @@ type parser struct {
 	toks []token
 	pos  int
 	line int
+	// depth tracks current block and expression nesting across tags.
+	depth int
+}
+
+// deeper increments parser nesting depth and returns a decrement callback. Every recursive parser path goes through a block,
+// expression, not, or unary sign so deeply nested input cannot overflow the stack.
+func (p *parser) deeper() (func(), error) {
+	if p.depth++; p.depth > maxDepth {
+		return nil, limitError(fmt.Sprintf("line %d: the template is nested more than %d levels deep", p.line, maxDepth))
+	}
+	return func() { p.depth-- }, nil
 }
 
 // parseTemplate parses chunks into a slice of top-level template AST nodes.
@@ -135,6 +146,11 @@ func parseTemplate(chunks []chunk) ([]node, error) {
 
 // block parses statements until encountering a tag starting with one of ends (or EOF if ends is empty).
 func (p *parser) block(ends []string) ([]node, string, error) {
+	shallower, err := p.deeper()
+	if err != nil {
+		return nil, "", err
+	}
+	defer shallower()
 	var out []node
 	for p.at < len(p.chunks) {
 		c := p.chunks[p.at]
@@ -580,6 +596,11 @@ func (p *parser) tuple() (expr, error) {
 
 // expr parses a ternary conditional expression: or ['if' or ['else' expr]].
 func (p *parser) expr() (expr, error) {
+	shallower, err := p.deeper()
+	if err != nil {
+		return nil, err
+	}
+	defer shallower()
 	e, err := p.orExpr()
 	if err != nil {
 		return nil, err
@@ -632,6 +653,11 @@ func (p *parser) andExpr() (expr, error) {
 
 func (p *parser) notExpr() (expr, error) {
 	if p.accept("not") {
+		shallower, err := p.deeper()
+		if err != nil {
+			return nil, err
+		}
+		defer shallower()
 		x, err := p.notExpr()
 		if err != nil {
 			return nil, err
@@ -745,6 +771,11 @@ func (p *parser) unaryExpr(withFilter bool) (expr, error) {
 	var err error
 	if t := p.peek(); t.kind == 'o' && (t.text == "-" || t.text == "+") {
 		p.pos++
+		shallower, err := p.deeper()
+		if err != nil {
+			return nil, err
+		}
+		defer shallower()
 		x, err := p.unaryExpr(false)
 		if err != nil {
 			return nil, err
@@ -943,11 +974,15 @@ func (p *parser) primary() (expr, error) {
 	case 'f':
 		return literal{t.flt}, nil
 	case 's':
-		s := t.str
-		for p.peek().kind == 's' {
-			s += p.next().str
+		if p.peek().kind != 's' {
+			return literal{t.str}, nil
 		}
-		return literal{s}, nil
+		var s strings.Builder
+		s.WriteString(t.str)
+		for p.peek().kind == 's' {
+			s.WriteString(p.next().str)
+		}
+		return literal{s.String()}, nil
 	case 'n':
 		switch t.text {
 		case "true", "True":

@@ -330,12 +330,22 @@ func (h *Hub) Uninstall(ctx context.Context, scope *skills.Scope, name string) (
 	}
 	// If the install path is unsafe, remove only the lockfile entry and leave files intact.
 	dir, invalid := r.installDir(entry.InstallPath, name)
+	// Removes the skill folder under the lockfile write lock so the locked-skills seal records it as an authorized change.
+	ctx, done, err := scope.Writing(ctx)
+	if err != nil {
+		return false, "", err
+	}
+	if invalid == nil {
+		defer done(dir)
+	} else {
+		defer done()
+	}
 	if invalid == nil && fsx.Exists(dir) {
 		if err := fsx.RemoveTree(dir); err != nil {
 			return false, "", err
 		}
 	}
-	err = skills.UpdateLock(ctx, scope.Dir(), func(lock *skills.Lock) (bool, error) {
+	err = scope.UpdateLock(ctx, func(lock *skills.Lock) (bool, error) {
 		delete(lock.Installed, name)
 		return true, nil
 	})

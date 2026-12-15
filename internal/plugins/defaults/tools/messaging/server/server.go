@@ -40,11 +40,10 @@ func refused(err error) error {
 	return connect.NewError(connect.CodeUnavailable, err.Error())
 }
 
-// here reports whether the caller runs on this computer: inside this process, or on a connection that redeemed a ticket minted over
-// this computer's private control channel. A client that signed in with the server password may be on any computer.
+// here reports whether the caller is a local process owned by this user on this host (server.Local).
+// Password-authenticated clients and web front ends may connect remotely.
 func here(ctx context.Context) bool {
-	_, granted := server.Granted(ctx)
-	return server.Own(ctx) || granted
+	return server.Local(ctx)
 }
 
 // Send sends a message to a target as the profile's chat apps.

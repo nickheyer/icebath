@@ -170,7 +170,7 @@ func (s *Service) Start(ctx context.Context, _ *runner.Runner) error {
 	})
 	defer stop()
 	for {
-		s.keep()
+		s.keep(ctx)
 		var t *time.Timer
 		var timer <-chan time.Time
 		if s.config.GetBool(webhooksconfig.Enabled) {
@@ -256,15 +256,25 @@ func (s *Service) Stop(profile string) error {
 }
 
 // keep renews profile inboxes and acquires the listener lease while enabled, or releases both when disabled.
-func (s *Service) keep() {
+func (s *Service) keep(ctx context.Context) {
 	if !s.config.GetBool(webhooksconfig.Enabled) {
 		if err := s.release(); err != nil {
 			log.Warn().Err(err).Msg("Failed to close webhook listener when disabled")
 		}
 		return
 	}
-	s.inboxes(s.host.Scheduled())
+	profiles := s.host.Scheduled()
+	s.inboxes(profiles)
 	s.listen()
+	// A new owner may never have seen the original pause, so no Resume reaches it.
+	for _, profile := range profiles {
+		if ctx.Err() != nil {
+			return
+		}
+		if !s.paused(profile) {
+			s.runHeldOf(ctx, s.config.In(profile))
+		}
+	}
 }
 
 // inboxes starts the local inbox server if needed and locks/writes inbox files for active profiles.

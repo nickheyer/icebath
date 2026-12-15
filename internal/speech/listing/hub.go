@@ -87,7 +87,7 @@ func get(ctx context.Context, env httpx.Env, address string, headers map[string]
 		return nil, nil, err
 	}
 	if response.StatusCode >= 400 {
-		return nil, nil, fmt.Errorf("%s returned HTTP %d: %s", address, response.StatusCode, strings.TrimSpace(string(raw)))
+		return nil, nil, &Refused{Address: address, Status: response.StatusCode, Detail: strings.TrimSpace(string(raw))}
 	}
 	var reply any
 	if err := json.Unmarshal(raw, &reply); err != nil {
@@ -199,7 +199,7 @@ func HubFile(ctx context.Context, env httpx.Env, repo, revision, name string) ([
 		return nil, err
 	}
 	if response.StatusCode >= 400 {
-		return nil, fmt.Errorf("%s returned HTTP %d", address, response.StatusCode)
+		return nil, &Refused{Address: address, Status: response.StatusCode}
 	}
 	return raw, nil
 }
@@ -342,3 +342,21 @@ func Get(ctx context.Context, env httpx.Env, address string, headers map[string]
 	reply, _, err := get(ctx, env, address, headers)
 	return reply, err
 }
+
+// Refused is a listing address that answered with an HTTP error status.
+type Refused struct {
+	Address string
+	Status  int
+	// Detail is what the service said, when it said anything.
+	Detail string
+}
+
+func (e *Refused) Error() string {
+	if e.Detail == "" {
+		return fmt.Sprintf("%s returned HTTP %d", e.Address, e.Status)
+	}
+	return fmt.Sprintf("%s returned HTTP %d: %s", e.Address, e.Status, e.Detail)
+}
+
+// HTTPStatus returns the status the service answered with.
+func (e *Refused) HTTPStatus() int { return e.Status }

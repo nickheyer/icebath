@@ -231,10 +231,11 @@ func (s *Store) Decomposed(ctx context.Context, id string, plan Plan, promote bo
 			if root.Workspace.Kind == Worktree && repo != "" {
 				where, branch = filepath.Join(repo, ".worktrees", made[i]), projects.Branch(slug, made[i], child.Title)
 			}
+			// Subtasks inherit the root task's text, so they also inherit its chat author and guard.
 			if _, err := t.Exec(`INSERT INTO tasks (id, title, body, assignee, status, created_by, created_at, workspace_kind, workspace_path, `+
-				`branch, tenant, effort, session, project) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, made[i], child.Title, child.Body,
-				child.Assignee, Todo, by, epoch(t.now), root.Workspace.Kind, where, branch, root.Tenant, root.Effort, root.Session,
-				project); err != nil {
+				`branch, tenant, effort, session, project, author, guard) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, made[i],
+				child.Title, child.Body, child.Assignee, Todo, by, epoch(t.now), root.Workspace.Kind, where, branch, root.Tenant, root.Effort,
+				root.Session, project, authorText(root.By), root.Guard); err != nil {
 				return err
 			}
 			created := map[string]any{"by": by, "from_decompose_of": id}

@@ -1,3 +1,5 @@
+// Package term runs programs on pseudo-terminals and provides headless terminal helpers for shells, process trees,
+// window sizes, ANSI stripping, and pane resume tokens.
 package term
 
 import "time"

@@ -24,6 +24,9 @@ func TightenFile(path string) error {
 	return os.Chmod(path, 0o600)
 }
 
+// Restrict does nothing here: the permission bits a new file is given with os.Chmod are all the access control it has.
+func Restrict(*os.File, os.FileMode) error { return nil }
+
 // Survey inspects a directory tree for Windows ACL repair (unsupported on non-Windows).
 func Survey(string, int) (string, []Seen, error) {
 	return "", nil, errors.New("ACL inspection is only supported on Windows.")

@@ -66,7 +66,7 @@ func (r *registrant) sandboxed(ctx context.Context, call *tools.Call, source str
 		}
 		at = home + at[1:]
 	case strings.HasPrefix(at, "~"):
-		return "", nil, &prepError{fmt.Sprintf("'%s' names another account's home folder. Pass the full path inside the sandbox.", p)}
+		return "", nil, &prepError{fmt.Sprintf("'%s' references another account's home folder. Pass the full path inside the sandbox.", p)}
 	}
 	if !hosted {
 		if mountHost, mount := lease.Env.Mount(); mountHost != "" {
@@ -83,16 +83,17 @@ func (r *registrant) sandboxed(ctx context.Context, call *tools.Call, source str
 		at = path.Join(cwd, at)
 	}
 	at = path.Clean(at)
-	protected := &refusal{fmt.Sprintf("'%s' is inside a system or credential folder of the sandbox, which media tools do not read.", p)}
-	if terminal.Withheld(call.Env.Config.Secrets(), at, home, lease.Backend.Home) {
-		return "", nil, protected
+	if !hosted {
+		if host := lease.Hosted(at); host != "" {
+			return r.file(call, host)
+		}
 	}
-	real := lease.Env.FetchRealpath(ctx, at)
-	if real == "" {
+	real, kept := lease.Resolved(ctx, call.Env.Config.Secrets(), at)
+	switch {
+	case kept:
+		return "", nil, &refusal{fmt.Sprintf("'%s' is inside a sandbox system or credential folder and cannot be read by media tools.", p)}
+	case real == "":
 		return "", nil, &prepError{fmt.Sprintf("media file not found: '%s'", at)}
-	}
-	if terminal.Withheld(call.Env.Config.Secrets(), real, home, lease.Backend.Home) {
-		return "", nil, protected
 	}
 	var data []byte
 	if hosted {

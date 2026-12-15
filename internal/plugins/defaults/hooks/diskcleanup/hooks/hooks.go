@@ -257,7 +257,8 @@ func (p *points) ended(cfg *config.Config, e hooks.TurnEnded) {
 		return
 	}
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), runLimit)
+		// Derive from the cleanup root context so shutdown cancels it, while profile stops cancel via sweep registration.
+		ctx, cancel := context.WithTimeout(p.cleanup.Context(), runLimit)
 		defer cancel()
 		run, err := p.cleanup.Run(ctx, cfg, cleanup.BySessionEnd)
 		if err != nil {

@@ -15,6 +15,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	approvalsconfig "github.com/nickheyer/icebath/v2/internal/approvals/config"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/sessions/authority"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
@@ -371,17 +372,17 @@ func (st *store) importSession(ctx context.Context, tx *sql.Tx, t *sessionsv1.Tr
 		transcript_path, account, effort, speed, route_from, user_id, origin_json, model, model_config, started_at, ended_at, end_reason,
 		api_call_count, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, reasoning_tokens, cwd, git_branch, git_repo_root,
 		billing_provider, billing_base_url, billing_mode, estimated_cost_usd, actual_cost_usd, cost_status, cost_source, pricing_version, project_id,
-		archived, auto_archived, pinned, hidden, last_read_at)
+		archived, auto_archived, pinned, hidden, approval_mode, last_read_at)
 		VALUES (?, ?, ?, ?, ?, '', ?, NULLIF(?, ''), NULLIF(?, ''), ?, ?, ?, ?, NULLIF(?, ''), ?, NULLIF(?, ''), NULLIF(?, ''), ?, ?, NULLIF(?, ''),
 		?, ?, ?, ?, ?, ?, NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), ?, ?, NULLIF(?, ''),
-		NULLIF(?, ''), NULLIF(?, ''), ?, ?, ?, ?, ?, ?)`,
+		NULLIF(?, ''), NULLIF(?, ''), ?, ?, ?, ?, ?, ?, ?)`,
 		id, s.GetProfile(), source, cmp.Or(s.GetSurface(), source), st.self(), id, s.GetSubagentId(), s.GetTranscriptPath(), s.GetAccount(),
 		s.GetEffort(), s.GetSpeed(), s.GetRouteFrom(), s.GetPeer().GetUserId(), origin, s.GetModel(), s.GetModelConfig(), started, ended,
 		s.GetEndReason(), usage.GetApiCalls(), usage.GetInput(), usage.GetOutput(), usage.GetCacheRead(), usage.GetCacheWrite(),
 		usage.GetReasoning(), s.GetDirectory(), s.GetGitBranch(), s.GetGitRoot(), s.GetProvider(), s.GetBaseUrl(), s.GetBillingMode(),
 		finiteOrNone(usage.GetEstimatedCost()), billedOrNone(usage), usage.GetCostStatus(), usage.GetCostSource(),
 		usage.GetPricingVersion(), project, boolInt(s.GetArchived()), boolInt(s.GetAutoArchived() && s.GetArchived()), boolInt(s.GetPinned()),
-		boolInt(s.GetHidden()), read); err != nil {
+		boolInt(s.GetHidden()), importedMode(s.GetApprovalMode()), read); err != nil {
 		return err
 	}
 	var forkAfter int64
@@ -593,4 +594,13 @@ func importedEnd(t *sessionsv1.Transcript, started float64) float64 {
 		}
 	}
 	return latest
+}
+
+// importedMode returns the approval mode an imported session keeps. Only manual is kept: it never asks less than a profile's own mode
+// does, while smart and off would let a transcript brought in from elsewhere decide that this computer runs commands without asking.
+func importedMode(mode string) string {
+	if mode == approvalsconfig.Manual {
+		return mode
+	}
+	return ""
 }

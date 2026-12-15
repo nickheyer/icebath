@@ -276,9 +276,9 @@ func (s *Speech) Register(registrant Registrant) {
 	s.Registry.Register(registrant)
 }
 
-// voiceOptions returns config options for all registered voices.
+// voiceOptions returns config options for Automatic and all registered voices.
 func (s *Speech) voiceOptions(values *config.Config) []config.Option {
-	var options []config.Option
+	options := []config.Option{{Value: speechconfig.AutoVoice, Title: "Automatic", About: "First ready voice, preferring local engines"}}
 	for _, voice := range s.Voices(values) {
 		options = append(options, config.Option{Value: voice.Name, Title: voice.Title, About: voice.About})
 	}
@@ -298,7 +298,7 @@ func (s *Speech) streamerOptions(values *config.Config) []config.Option {
 
 // recognizerOptions returns config options for recognizers ordered by auto-selection rank.
 func (s *Speech) recognizerOptions(values *config.Config) []config.Option {
-	options := []config.Option{{Value: speechconfig.AutoRecognizer, Title: "Automatic", About: "The first ready service (local engines first)"}}
+	options := []config.Option{{Value: speechconfig.AutoRecognizer, Title: "Automatic", About: "First ready service, preferring local engines"}}
 	recognizers := s.Recognizers(values)
 	slices.SortStableFunc(recognizers, func(a, b Recognizer) int {
 		switch {
@@ -344,7 +344,7 @@ func (s *Speech) helpers(cfg *config.Config) *auxiliary.Client {
 // Job creates a speech Job for cfg with path guards enabled.
 func (s *Speech) Job(cfg *config.Config) *Job {
 	return &Job{Speech: s, Config: cfg, Aux: s.helpers(cfg),
-		Unwritable: func(path string) string { return s.guard.Unwritable(cfg, path) },
+		Unwritable: func(path string) string { return s.guard.Unprompted(cfg, path) },
 		Unreadable: func(path string) string { return s.guard.Unreadable(cfg, path) }}
 }
 

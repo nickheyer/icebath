@@ -148,9 +148,9 @@ func (r *Jobs) scope(cfg *config.Config, j *Job, command Command, suffix, label 
 		return command
 	}
 	r.scopes.mu.Lock()
-	argv := r.scopes.argv(binary, "icebath-worker-"+suffix, scopeMemory(cfg), command.Argv...)
+	argv := r.scopes.argv(binary, workerPrefix+suffix, scopeMemory(cfg), command.Argv...)
 	r.scopes.mu.Unlock()
-	j.unit = "icebath-worker-" + suffix + ".scope"
+	j.unit = workerPrefix + suffix + ".scope"
 	j.bus = ""
 	for _, entry := range command.Env {
 		if runtime, ok := strings.CutPrefix(entry, "XDG_RUNTIME_DIR="); ok {
@@ -246,6 +246,26 @@ func stopUnit(unit string) bool {
 		return false
 	}
 	log.Debug().Msgf("systemctl --user stop %s failed: %v", unit, err)
+	return false
+}
+
+// workerPrefix is the systemd transient scope prefix used for background commands.
+const workerPrefix = "icebath-worker-"
+
+// Scoped reports whether pid runs inside an icebath-created systemd scope (foreground or background, current or previous run)
+// or still belongs to a session started by this process. Because scopes outlive restarting, background commands remain distinguishable
+// from unrelated user programs.
+func (t *Terminal) Scoped(pid int) bool {
+	if inLed(pid) {
+		return true
+	}
+	for _, group := range proc.Cgroups(pid) {
+		for _, unit := range strings.Split(group, "/") {
+			if strings.HasSuffix(unit, ".scope") && (strings.HasPrefix(unit, workerPrefix) || strings.HasPrefix(unit, foregroundPrefix)) {
+				return true
+			}
+		}
+	}
 	return false
 }
 

@@ -601,7 +601,10 @@ type ListResponse struct {
 	// True if ICEBATH_YOLO_MODE is set globally, bypassing all prompts.
 	Launched bool `protobuf:"varint,6,opt,name=launched,proto3" json:"launched,omitempty"`
 	// Active per-session approval mode override ("manual", "smart", or "off"), or empty when inheriting the profile mode.
-	SessionMode   string `protobuf:"bytes,7,opt,name=session_mode,json=sessionMode,proto3" json:"session_mode,omitempty"`
+	SessionMode string `protobuf:"bytes,7,opt,name=session_mode,json=sessionMode,proto3" json:"session_mode,omitempty"`
+	// Approval mode the administrator's managed policy pins for the profile ("manual", "smart", or "off"), or empty when the mode is not
+	// pinned. A session override that asks less than it is refused, and a session holding one runs under the pinned mode.
+	PinnedMode    string `protobuf:"bytes,8,opt,name=pinned_mode,json=pinnedMode,proto3" json:"pinned_mode,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -681,6 +684,13 @@ func (x *ListResponse) GetLaunched() bool {
 func (x *ListResponse) GetSessionMode() string {
 	if x != nil {
 		return x.SessionMode
+	}
+	return ""
+}
+
+func (x *ListResponse) GetPinnedMode() string {
+	if x != nil {
+		return x.PinnedMode
 	}
 	return ""
 }
@@ -1232,7 +1242,7 @@ const file_icebath_approvals_v1_approvals_proto_rawDesc = "" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x14\n" +
 	"\x05title\x18\x03 \x01(\tR\x05title\x12\x18\n" +
 	"\athrough\x18\x04 \x01(\tR\athrough\x12\x14\n" +
-	"\x05about\x18\x05 \x01(\tR\x05about\"\x84\x02\n" +
+	"\x05about\x18\x05 \x01(\tR\x05about\"\xa5\x02\n" +
 	"\fListResponse\x12\x18\n" +
 	"\aallowed\x18\x01 \x03(\tR\aallowed\x120\n" +
 	"\x05kinds\x18\x02 \x03(\v2\x1a.icebath.approvals.v1.KindR\x05kinds\x125\n" +
@@ -1240,7 +1250,9 @@ const file_icebath_approvals_v1_approvals_proto_rawDesc = "" +
 	"\askipped\x18\x04 \x01(\bR\askipped\x12\x18\n" +
 	"\awinning\x18\x05 \x01(\tR\awinning\x12\x1a\n" +
 	"\blaunched\x18\x06 \x01(\bR\blaunched\x12!\n" +
-	"\fsession_mode\x18\a \x01(\tR\vsessionMode\"D\n" +
+	"\fsession_mode\x18\a \x01(\tR\vsessionMode\x12\x1f\n" +
+	"\vpinned_mode\x18\b \x01(\tR\n" +
+	"pinnedMode\"D\n" +
 	"\fAllowRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x1a\n" +
 	"\bpatterns\x18\x02 \x03(\tR\bpatterns\"9\n" +

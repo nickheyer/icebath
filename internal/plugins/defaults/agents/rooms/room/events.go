@@ -2,7 +2,9 @@ package room
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"math"
@@ -11,6 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/jsonx"
 	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
 )
@@ -104,12 +107,26 @@ const (
 // Actor is the author of an event
 type Actor struct {
 	Kind string `json:"kind"`
-	// ID is the member id, the id for the icebath that hosts the room, or local for the user at this computer
+	// ID is the member id, the id for the icebath that hosts the room, local for the user at this computer, ChatID for a chat sender who
+	// posted through /room, or peer: and the installation for another icebath posting into a room here
 	ID string `json:"id"`
 	// Name is the display label, and Profile is the member or sender profile ID.
 	Name    string `json:"name,omitempty"`
 	Profile string `json:"profile,omitempty"`
 }
+
+// ChatActor prefixes the actor ID for a chat user posting via /room, followed by the hashed chat author ID (ChatID).
+const ChatActor = "chat:"
+
+// ChatID hashes a chat author ID into ChatActor plus the first 32 hex digits of its SHA-256 digest. Chat user IDs can
+// include characters or lengths invalid for event author IDs, so the actor ID acts as a safe key while Message.By stores the sender.
+func ChatID(author string) string {
+	sum := sha256.Sum256([]byte(author))
+	return ChatActor + hex.EncodeToString(sum[:16])
+}
+
+// PeerActor prefixes the actor ID for a message posted by a peer icebath instance into a locally hosted room, followed by its installation ID.
+const PeerActor = "peer:"
 
 // system returns the system actor for room control changes.
 func system() Actor {
@@ -174,6 +191,9 @@ type Message struct {
 	Thread string `json:"thread"`
 	Text   string `json:"text"`
 	Files  []File `json:"files,omitempty"`
+	// By identifies the chat user who posted the message via /room on the hosting instance, or is zero otherwise.
+	// Triggered member replies run under this author. Only the hosting instance's /room populates it, never peer posts.
+	By tools.Author `json:"by,omitzero"`
 }
 
 func (Message) Kind() string { return KindMessage }
@@ -184,6 +204,9 @@ func (m Message) check() error {
 	}
 	if !utf8.ValidString(m.Text) {
 		return refuse(causeInvalid, "Message text must be valid UTF-8.")
+	}
+	if by, _ := tools.CleanAuthor(m.By.ID, m.By.Name, m.By.Bot, 0, ""); by != m.By {
+		return refuse(causeInvalid, "The chat sender of a message must be a cleaned author with no hop count.")
 	}
 	return checkFiles(m.Files)
 }

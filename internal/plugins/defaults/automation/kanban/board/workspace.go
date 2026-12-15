@@ -561,10 +561,11 @@ func (s *Store) removeTree(ctx context.Context, cfg *config.Config, task Task, p
 		return
 	}
 	log.Debug().Str("task", task.ID).Str("workspace", path).Msg("Removed worktree workspace")
+	// The push check above judged the commit the worktree was on, which need not be on the task's branch, so the branch goes only when
+	// another ref keeps every commit on it.
 	if branch := cmp.Or(strings.TrimSpace(task.Workspace.Branch), "wt/"+task.ID); task.Project == "" && strings.HasPrefix(branch, "wt/") {
-		if ran, err := s.repoGit(ctx, cfg, repo, 30*time.Second, "branch", "-D", branch); err != nil {
-			log.Debug().Str("task", task.ID).Str("branch", branch).Str("error", cmp.Or(ran.Err, err.Error())).
-				Msg("Kept removed worktree branch")
+		if why := worktrees.DropBranch(ctx, repo, branch); why != "" {
+			log.Debug().Str("task", task.ID).Str("branch", branch).Msg("Kept the branch of a removed worktree, because " + why)
 		}
 	}
 }

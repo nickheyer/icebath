@@ -109,7 +109,7 @@ CREATE TABLE IF NOT EXISTS sessions (
 	auto_archived INTEGER NOT NULL DEFAULT 0,
 	pinned INTEGER NOT NULL DEFAULT 0,
 	hidden INTEGER NOT NULL DEFAULT 0,
-	yolo INTEGER NOT NULL DEFAULT 0,
+	approval_mode TEXT NOT NULL DEFAULT '',
 	last_read_at REAL,
 	transcript_revision INTEGER NOT NULL DEFAULT 0,
 	stored_messages INTEGER NOT NULL DEFAULT 0

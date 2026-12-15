@@ -443,3 +443,47 @@ func TestProberCloseUnderClosesRetiredProbes(t *testing.T) {
 		}
 	}
 }
+
+func TestProberCloseUnderIgnoresParkedSafeOpenDescriptor(t *testing.T) {
+	root := t.TempDir()
+	t.Cleanup(func() { ReleaseRegular(root) })
+	path := filepath.Join(root, "parked.db")
+	makeFile(t, path, string(sqliteMagic), 0o600)
+
+	rf, _, err := OpenRegular(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := rf.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	var p Prober
+	t.Cleanup(func() { releaseProbes(&p) })
+	if _, ok := p.Read(path, 0, len(sqliteMagic)); !ok {
+		t.Fatalf("Read(%s) failed", path)
+	}
+	_, lists := OwnDescriptors()
+	caches := runtime.GOOS != "windows"
+	closes := caches && lists
+	var kept *probe
+	if caches {
+		kept = keptAt(&p, path)
+		if kept == nil {
+			t.Fatalf("missing cached probe for %s", path)
+		}
+	}
+	want := 0
+	if closes {
+		want = 1
+	}
+	if n := p.CloseUnder(root); n != want {
+		t.Fatalf("CloseUnder(%s) with parked safe-open descriptor = %d; expected %d", root, n, want)
+	}
+	if closes {
+		closedAt(t, kept)
+		if keptAt(&p, path) != nil {
+			t.Fatalf("probe for %s remained cached after CloseUnder", path)
+		}
+	}
+}

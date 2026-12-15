@@ -377,7 +377,7 @@ func (p *page) taskFields(task *kanbanv1.Row, creating bool, after []string, ski
 		{ID: "priority", Label: "Priority", Kind: cards.FieldNumber, Value: strconv.Itoa(int(task.GetPriority())),
 			Help: "Tasks with a higher number go first", Check: whole},
 		{ID: "writable", Label: "Writable folders", Kind: cards.FieldList, Value: cards.ItemsValue(task.GetWritable()), Path: cards.PathFolder,
-			Says: plain, More: true, Adding: "Add a folder", Help: "Folders where the worker may write."},
+			Served: true, Says: plain, More: true, Adding: "Add a folder", Help: "Folders where the worker may write."},
 	}
 	if !creating {
 		return fields
@@ -893,10 +893,11 @@ func (s *shelf) boardFields(board *kanbanv1.Board, creating bool) []cards.Field 
 		cards.Field{ID: "description", Label: "Description", Value: drawable(board.GetDescription()), More: true},
 		cards.Field{ID: "icon", Label: "Icon", Value: plain(board.GetIcon()), More: true, Help: "Emoji or character shown before the board name"},
 		cards.Field{ID: "color", Label: "Color", Value: plain(board.GetColor()), More: true, Help: "A hex color"},
-		cards.Field{ID: "workdir", Label: "Repository", Value: drawable(board.GetWorkdir()), Path: cards.PathFolder, More: true,
+		cards.Field{ID: "workdir", Label: "Repository", Value: drawable(board.GetWorkdir()), Path: cards.PathFolder, Served: true, More: true,
 			Help: "Git repository used for worktree tasks"},
 		cards.Field{ID: "writable", Label: "Writable folders", Kind: cards.FieldList, Value: cards.ItemsValue(board.GetWritable()),
-			Path: cards.PathFolder, Says: plain, More: true, Adding: "Add a folder", Help: "Default writable folders for tasks on this board."})
+			Path: cards.PathFolder, Served: true, Says: plain, More: true, Adding: "Add a folder",
+			Help: "Default writable folders for tasks on this board."})
 	if len(s.projects) > 0 || board.GetProject() != "" {
 		var places []cards.Choice
 		for _, place := range s.projects {

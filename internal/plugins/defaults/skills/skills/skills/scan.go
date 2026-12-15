@@ -711,7 +711,7 @@ func structure(dir string) []skills.Finding {
 		count++
 		if link {
 			// Resolve dangling or looping symlinks with Python realpath semantics to detect directory escapes.
-			target, err := filepath.EvalSymlinks(p)
+			target, err := fsx.Real(p)
 			if err != nil {
 				target = leadsTo(p)
 			}
@@ -764,7 +764,7 @@ func executable(path string, mode os.FileMode) bool {
 
 // leadsTo resolves a path following Python os.path.realpath(strict=False), handling missing components and symlink loops.
 func leadsTo(path string) string {
-	if real, err := filepath.EvalSymlinks(path); err == nil {
+	if real, err := fsx.Real(path); err == nil {
 		return real
 	}
 	if abs, err := filepath.Abs(path); err == nil {

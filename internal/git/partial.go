@@ -7,6 +7,7 @@ import (
 	"maps"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -97,7 +98,7 @@ func FetchGraph(ctx context.Context, repo string, env map[string]string, extra .
 			converts, filter = true, "blob:none"
 		}
 	}
-	args := []string{"fetch", "--quiet"}
+	args := FetchArgs("--quiet")
 	wait := tagRefreshWait
 	if shallow != "" {
 		args, wait = append(args, "--unshallow"), historyWait
@@ -105,7 +106,7 @@ func FetchGraph(ctx context.Context, repo string, env map[string]string, extra .
 	if filter != "" {
 		args = append(args, "--filter="+filter)
 	}
-	args = append(append(args, "--no-tags", "origin", "refs/tags/v*:refs/tags/v*"), extra...)
+	args = append(append(args, "--no-tags", "--", "origin", "refs/tags/v*:refs/tags/v*"), extra...)
 	result, err := Run(ctx, repo, env, wait, nil, args...)
 	// git writes the partial-clone settings before it fetches, so a failed fetch converts the clone too.
 	if converts {
@@ -205,15 +206,17 @@ func ConvertTreeless(ctx context.Context, repo string, env map[string]string) (b
 		return false, nil
 	}
 	// The per-command keys keep a fetch from starting a detached gc that would repack the whole refetch outside the budget.
-	refetch := []string{"-c", "gc.auto=0", "-c", "maintenance.auto=false", "fetch", "--quiet", "--refetch", "--filter=blob:none", "origin"}
+	refetch := func(rest ...string) []string {
+		return slices.Concat([]string{"-c", "gc.auto=0", "-c", "maintenance.auto=false"}, FetchArgs("--quiet", "--refetch", "--filter=blob:none"), rest)
+	}
 	// A refused tag update fails the fetch after its objects landed, so the history check, not the exit status, decides.
-	Run(ctx, repo, env, historyWait, nil, append(refetch, "--tags")...)
+	Run(ctx, repo, env, historyWait, nil, refetch("--tags", "--", "origin")...)
 	if !treesComplete(ctx, repo, env) {
 		head, ok := Output(ctx, repo, env, configWait, "rev-parse", "HEAD")
 		if !ok {
 			return false, errors.New("The checked-out commit could not be read.")
 		}
-		result, err := Run(ctx, repo, env, historyWait, nil, append(refetch, head)...)
+		result, err := Run(ctx, repo, env, historyWait, nil, refetch("--", "origin", head)...)
 		if err != nil {
 			return false, err
 		}

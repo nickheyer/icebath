@@ -969,36 +969,6 @@ func (l *Lease) HostMounts() []Mount {
 	return mounts
 }
 
-// HostPath translates a sandbox path back to its exposed host path when mounted, or returns p unchanged.
-func (l *Lease) HostPath(p string) string {
-	for _, m := range l.HostMounts() {
-		if unmounted := Unmounted(p, m.Host, m.Sandbox); unmounted != "" {
-			return unmounted
-		}
-	}
-	return p
-}
-
-// HostCommand rewrites sandbox mount prefixes in command to their exposed host paths so host-path guards inspect mounted targets.
-func (l *Lease) HostCommand(command string) string {
-	out := command
-	for _, m := range l.HostMounts() {
-		sandbox := strings.TrimRight(m.Sandbox, "/")
-		if sandbox == "" || sandbox == "/" || m.Host == "" {
-			continue
-		}
-		host := strings.TrimRight(filepath.ToSlash(m.Host), "/")
-		out = strings.ReplaceAll(out, sandbox+"/", host+"/")
-		for _, delim := range []string{" ", "\t", "\n", ";", "&", "|", ")", "'", "\""} {
-			out = strings.ReplaceAll(out, sandbox+delim, host+delim)
-		}
-		if strings.HasSuffix(out, sandbox) {
-			out = out[:len(out)-len(sandbox)] + host
-		}
-	}
-	return out
-}
-
 // Record saves the last working directory for the lease's session, so its next command starts there, also after icebath restarts.
 func (l *Lease) Record(cwd string) {
 	if strings.TrimSpace(cwd) == "" {

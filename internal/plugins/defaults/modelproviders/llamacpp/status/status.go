@@ -95,5 +95,5 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 
 // Logs returns the managed llama.cpp server log entry.
 func (r report) Logs(*config.Config) []status.Log {
-	return []status.Log{{Title: "Local model server", Path: r.engine.LogPath()}}
+	return []status.Log{{Title: "Local model server", Path: r.engine.LogPath(), Held: true}}
 }

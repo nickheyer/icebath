@@ -263,7 +263,7 @@ func workspace(ctx context.Context, cwd string) string {
 		} else {
 			lines = append(lines, "- Status: clean")
 		}
-		if recent := gitProbe(ctx, base, "-C", root, "log", "-3", "--pretty=%h %s"); recent != "" {
+		if recent := gitProbe(ctx, base, append([]string{"-C", root}, git.LogArgs("-3", "--pretty=%h %s")...)...); recent != "" {
 			lines = append(lines, "- Recent commits:")
 			for _, commit := range strings.Split(recent, "\n") {
 				lines = append(lines, "    "+commit)

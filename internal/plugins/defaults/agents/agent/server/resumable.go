@@ -937,7 +937,7 @@ func (a *Agent) resumeSubagent(ctx context.Context, parent *run, call *tools.Cal
 	turn := &task{goal: message}
 	b := &batch{a: a, parent: parent, call: call, cfg: cfg, tasks: []*task{turn}, children: make([]*child, 1), started: time.Now(),
 		role: "leaf", by: how.by, quiet: how.quiet, limit: a.limitOf(parent), detached: parent.child == nil && (how.background || !a.joinsCarried(parent, call.Env)),
-		auto: how.auto, restored: how.restored}
+		auto: how.auto, restored: how.restored, author: call.Env.Author}
 	if refusal := a.oneshotBudget(parent, cfg, call.Env, 1); refusal != "" {
 		return "", refusal
 	}
@@ -1097,7 +1097,8 @@ func (a *Agent) resumeChild(ctx context.Context, b *batch, p *placement, record 
 	if a.terminal != nil {
 		a.terminal.Alias(settings, session, parent.sessionID(), cmp.Or(directory, workspace))
 	}
-	a.approvals.Restore(session, a.approvals.Yolo(parent.sessionID()))
+	// Subagents dynamically inherit their parent session's approval mode, including mid-run changes.
+	a.approvals.Inherit(session, parent.sessionID())
 	c.prompt = a.childPrompt(ctx, settings, textOf(doc.Value(recordContext)), workspace, role, maxDepth, depth,
 		!p.viaProfile && !b.cfg.GetBool(agentconfig.IgnoreRules))
 	spec := jsonx.NewObject()

@@ -26,6 +26,7 @@ import (
 	codeconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/codeexec/config"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
 	"github.com/nickheyer/icebath/v2/internal/tools"
+	"github.com/nickheyer/icebath/v2/pkg/fence"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -139,7 +140,9 @@ type localKernel struct {
 	listener net.Listener
 	stdin    *os.File
 
-	proc     atomic.Pointer[terminal.HostProc]
+	proc atomic.Pointer[terminal.HostProc]
+	// OS-level skill lock stamp active when this kernel process started, nil before startup
+	stamp    atomic.Pointer[uint64]
 	token    string
 	sentinel string
 	stop     chan struct{}
@@ -288,7 +291,9 @@ func (r *registrant) spawn(call *tools.Call, k *localKernel, python, cwd string,
 	proc.HideWindow(cmd)
 	release := parentHandle(env, cmd)
 	cmd.Env = proc.Environ(env)
-	err = cmd.Start()
+	stamp := fence.Stamp()
+	k.stamp.Store(&stamp)
+	err = fence.Start(cmd)
 	release()
 	fsx.CloseAll(stdinR, stdoutW, stderrW)
 	if err != nil {
@@ -481,7 +486,9 @@ func (r *registrant) acquire(call *tools.Call, k key, reset, pinned bool) (*loca
 	now := time.Now()
 	expired := ks.idle(now)
 	kernel := ks.held[k]
-	reseted := kernel != nil && (reset || kernel.dead())
+	// Replace kernels started before a skill lock change because they still carry the older OS lock stamp.
+	stamp := kernel != nil && kernel.stamp.Load() != nil && *kernel.stamp.Load() != fence.Stamp()
+	reseted := kernel != nil && (reset || stamp || kernel.dead())
 	if reseted {
 		delete(ks.held, k)
 		if kernel.attached == 0 {

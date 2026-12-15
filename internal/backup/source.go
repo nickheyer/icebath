@@ -13,8 +13,11 @@ import (
 
 // source abstracts reading members from either a zip archive or a snapshot directory.
 type source interface {
-	// open opens a member by its backup path.
+	// open opens a metadata file in the source (such as the manifest or signature) by backup path.
 	open(name string) (io.ReadCloser, error)
+	// member opens the entry described by e, rejecting entries if their stored size does not match
+	// the manifest before reading. Callers should also cap reads with bounded.
+	member(e Entry) (io.ReadCloser, error)
 	// names lists all entries present in the source, including manifest and signature files.
 	names() []string
 	close() error
@@ -32,6 +35,43 @@ func (z *zipped) open(name string) (io.ReadCloser, error) {
 		return nil, fmt.Errorf("Archive does not contain %s.", name)
 	}
 	return f.Open()
+}
+
+func (z *zipped) member(e Entry) (io.ReadCloser, error) {
+	f, ok := z.files[e.Name]
+	if !ok {
+		return nil, fmt.Errorf("Archive does not contain %s.", e.Name)
+	}
+	if held := e.held(); held < 0 || f.UncompressedSize64 != uint64(held) {
+		return nil, &missized{name: e.Name}
+	}
+	return f.Open()
+}
+
+// held returns the expected payload size in bytes: the manifest size for regular files,
+// or the link target length for symlinks (which store a stated size of zero).
+func (e Entry) held() int64 {
+	if e.Link != "" {
+		return int64(len(e.Link))
+	}
+	return e.Size
+}
+
+// missized reports an entry when its stored or decompressed size does not match the backup manifest.
+// Restore space checks rely on manifest sizes, so mismatched members are rejected without reading further.
+type missized struct {
+	name string
+}
+
+func (m *missized) Error() string {
+	return m.name + " does not match the size recorded in the backup manifest."
+}
+
+// bounded wraps r to read at most one byte past e.held(). over reports whether that extra byte
+// was reached, indicating an oversized stream that callers should reject.
+func bounded(r io.Reader, e Entry) (limited io.Reader, over func() bool) {
+	capped := &io.LimitedReader{R: r, N: max(e.held(), 0) + 1}
+	return capped, func() bool { return capped.N == 0 }
 }
 
 func (z *zipped) names() []string {
@@ -56,6 +96,23 @@ func (f folder) open(name string) (io.ReadCloser, error) {
 		return nil, fmt.Errorf("Snapshot path %s escapes the snapshot directory.", name)
 	}
 	return os.Open(filepath.Join(f.dir, filepath.FromSlash(name)))
+}
+
+func (f folder) member(e Entry) (io.ReadCloser, error) {
+	if !filepath.IsLocal(filepath.FromSlash(e.Name)) {
+		return nil, fmt.Errorf("Snapshot path %s escapes the snapshot directory.", e.Name)
+	}
+	at := f.path(e.Name)
+	info, err := os.Lstat(at)
+	switch {
+	case err != nil:
+		return nil, err
+	case !info.Mode().IsRegular():
+		return nil, fmt.Errorf("Snapshot member %s is not a file.", e.Name)
+	case info.Size() != e.held():
+		return nil, &missized{name: e.Name}
+	}
+	return os.Open(at)
 }
 
 // path resolves a relative backup member name inside the snapshot directory.

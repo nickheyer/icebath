@@ -72,6 +72,8 @@ func (r registrant) Tools() []tools.Def {
 		},
 		Effect: tools.Mutates,
 		Search: tools.Rare,
+		// A project made from a folder outside the session's folder waits for approval, so the handler reports when each action starts.
+		Starts: true,
 	}}
 }
 
@@ -129,7 +131,12 @@ type answer struct {
 }
 
 func (r registrant) handle(ctx context.Context, call *tools.Call, in input) (string, error) {
-	switch strings.ToLower(strings.TrimSpace(in.Action)) {
+	action := strings.ToLower(strings.TrimSpace(in.Action))
+	// Only create can wait for approval, when its folder lies outside the session's folder, so it reports its own start.
+	if action != "create" {
+		call.Starting(ctx)
+	}
+	switch action {
 	case "list":
 		return r.list(call)
 	case "switch":
@@ -193,13 +200,18 @@ func (r registrant) create(ctx context.Context, call *tools.Call, in input) (str
 	}
 	spec := projects.Spec{Name: in.Name, Description: in.Description, Folders: []string{whole(in.Path, call.Env.Cwd)}}
 	if call.SessionID != "" {
-		// Check approval on the resolved path so invalid paths fail first
+		// Check approval on the resolved path so invalid paths fail first, and report the start once the folder is cleared
 		spec.Allow = func(main string) error {
-			if within(main, call.Env.Cwd) {
-				return nil
+			if !within(main, call.Env.Cwd) {
+				if err := approve(ctx, call, main); err != nil {
+					return err
+				}
 			}
-			return approve(ctx, call, main)
+			call.Starting(ctx)
+			return nil
 		}
+	} else {
+		call.Starting(ctx)
 	}
 	made, err := r.projects.Create(ctx, spec)
 	if taken, ok := errors.AsType[*projects.Taken](err); ok && !taken.Project.Archived {

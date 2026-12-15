@@ -23,7 +23,7 @@ type Agent interface {
 	Title(sessionID, title string) (string, error)
 	Retry(ctx context.Context, sessionID string) error
 	Undo(sessionID string, count int) (string, error)
-	Approve(sessionID string, answer approvals.Answer) (int, error)
+	Approve(ctx context.Context, sessionID string, answer approvals.Answer) (int, error)
 	Deny(sessionID string, answer approvals.Answer) (int, error)
 	Yolo(ctx context.Context, sessionID string) (string, error)
 	Confirm(ctx context.Context, sessionID, command, detail string) (bool, string, error)
@@ -48,7 +48,7 @@ type Agent interface {
 	// Status describes the session; local is false for a chat sender, who is not shown where the session's files are on the host.
 	Status(sessionID string, local bool) (string, error)
 	Approvals(ctx context.Context, sessionID, argument string) (string, error)
-	Profile(sessionID, name string) (string, error)
+	Profile(ctx context.Context, sessionID, name string) (string, error)
 	Diff(ctx context.Context, sessionID, argument string) (string, error)
 	Personality(ctx context.Context, sessionID, name string) (string, error)
 	Usage(ctx context.Context, sessionID, argument string) (string, error)
@@ -158,7 +158,8 @@ func (c commands) Commands(*config.Config) []slash.Command {
 		{Name: "status", Help: "Show the state of this session (/system shows the full install)", Run: c.status},
 		{Name: "reasoning", Usage: ReasoningUsage, Help: "Set reasoning effort for this session or for this model globally",
 			Run: c.reasoning, Values: c.efforts},
-		{Name: "approvals", Usage: "[manual|smart|off] [--session]", Help: "Choose when the agent asks before risky commands", Run: c.approvals},
+		{Name: "approvals", Usage: ApprovalsUsage,
+			Help: "Choose when the agent asks before risky commands, for the profile or just this session", Run: c.approvals},
 		{Name: "diff", Usage: "[staged|all|session] [--stat] [path...]",
 			Help: "Show git changes in this directory", Run: c.diff},
 		{Name: "version", Aliases: []string{"v"}, Help: "Show the icebath version", Run: c.version},
@@ -296,6 +297,7 @@ func (c commands) steer(ctx context.Context, call *slash.Call) (string, error) {
 const (
 	ModelUsage      = "[model|reset] [--provider name] [--reasoning level] [--account name] [--global|--session|--once] [--refresh]"
 	ReasoningUsage  = "[level|reset] [--model|--global]"
+	ApprovalsUsage  = "[manual|smart|off|default] [--session]"
 	DelegationUsage = "[name] [now]"
 	BusyUsage       = "[queue|steer|interrupt|status|reset]"
 	ReloadUsage     = "[what]"
@@ -392,8 +394,8 @@ func (c commands) personality(ctx context.Context, call *slash.Call) (string, er
 	return c.agent.Personality(ctx, call.SessionID, call.Argument)
 }
 
-func (c commands) profile(_ context.Context, call *slash.Call) (string, error) {
-	return c.agent.Profile(call.SessionID, call.Argument)
+func (c commands) profile(ctx context.Context, call *slash.Call) (string, error) {
+	return c.agent.Profile(ctx, call.SessionID, call.Argument)
 }
 
 // Resolves command to a name or alias allowed on the chat platform, or false if none is permitted.
@@ -526,7 +528,7 @@ func (c commands) undo(ctx context.Context, call *slash.Call) (string, error) {
 var scopes = map[string]string{"always": approvals.Always, "permanent": approvals.Always, "permanently": approvals.Always, "session": approvals.Session,
 	"ses": approvals.Session}
 
-func (c commands) approve(_ context.Context, call *slash.Call) (string, error) {
+func (c commands) approve(ctx context.Context, call *slash.Call) (string, error) {
 	answer := approvals.Answer{Choice: approvals.Once}
 	for _, word := range strings.Fields(strings.ToLower(call.Argument)) {
 		switch scope := scopes[word]; {
@@ -536,7 +538,7 @@ func (c commands) approve(_ context.Context, call *slash.Call) (string, error) {
 			answer.Choice = scope
 		}
 	}
-	count, err := c.agent.Approve(call.SessionID, answer)
+	count, err := c.agent.Approve(ctx, call.SessionID, answer)
 	if err != nil {
 		return "", err
 	}

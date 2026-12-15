@@ -65,10 +65,11 @@ func (r report) Logs(cfg *config.Config) []status.Log {
 	if dir == "" {
 		return nil
 	}
-	out := []status.Log{{Title: "Key proxy", Path: filepath.Join(dir, terminal.LogFile)}}
+	// Both logs belong to the proxy: one captures its output and the other is kept open directly by the proxy process.
+	out := []status.Log{{Title: "Key proxy", Path: filepath.Join(dir, terminal.LogFile), Held: true}}
 	if audit := filepath.Join(dir, terminal.AuditFile); fsx.IsFile(audit) {
 		if info, err := os.Stat(audit); err == nil && info.Size() > 0 {
-			out = append(out, status.Log{Title: "Key proxy audit", Path: audit})
+			out = append(out, status.Log{Title: "Key proxy audit", Path: audit, Held: true})
 		}
 	}
 	return out

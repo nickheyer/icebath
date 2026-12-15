@@ -3,6 +3,7 @@ package server
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -33,12 +34,13 @@ type service struct {
 func Register(host *server.Server, a *approvals.Approvals, cfg *config.Config, s *sessions.Sessions, tm *terminal.Terminal, toolset *tools.Registry) {
 	a.Risky(toolset.Risks)
 	service := &service{approvals: a, config: cfg, sessions: s, terminal: tm, tools: toolset}
-	a.OnYolo(service.keepYolo)
+	a.OnMode(service.keepMode)
 	host.Register(service)
 }
 
-// keepYolo persists a session's yolo setting so it is restored on reopen.
-func (s *service) keepYolo(id string) {
+// keepMode writes a session's approval mode to its record whenever it changes, so the session asks the same way after it is released
+// and loaded again.
+func (s *service) keepMode(id string) {
 	var store sessions.Store
 	var err error
 	if prof, pErr := s.sessions.Profile(context.Background(), s.config, id); pErr == nil {
@@ -47,17 +49,31 @@ func (s *service) keepYolo(id string) {
 		store, err = s.sessions.Current()
 	}
 	if err != nil {
-		log.Warn().Str("session", id).Err(err).Msg("Failed to open session store to persist yolo setting")
+		log.Warn().Str("session", id).Err(err).Msg("Failed to open the session store to save the session's approval mode")
 		return
 	}
-	on := s.approvals.Yolo(id)
-	if err := store.Update(context.Background(), id, sessions.Change{Yolo: &on}); err != nil {
-		log.Warn().Str("session", id).Err(err).Msg("Failed to persist session yolo setting")
+	mode := s.approvals.SessionMode(id)
+	switch err := store.Update(context.Background(), id, sessions.Change{ApprovalMode: &mode}); {
+	case errors.Is(err, sessions.ErrNotFound):
+		// A mode set before the session has a record is written when the session is loaded (Approvals.Restore).
+	case err != nil:
+		log.Warn().Str("session", id).Err(err).Msg("Failed to save the session's approval mode")
 	}
 }
 
 func (s *service) Mount(services *connect.Server) {
 	approvalsv1connect.RegisterApprovalsServiceHandler(services, s)
+}
+
+// Guards keeps what loosens the approval rules to the user: allowing a command for good, changing or turning down the mode, and
+// skipping approvals. An agent process never calls them, and a program nothing shows to be the user's waits for the user's word.
+func (s *service) Guards() map[string]string {
+	return map[string]string{
+		approvalsv1connect.ApprovalsServiceAllowProcedure:  server.CanLower,
+		approvalsv1connect.ApprovalsServiceChangeProcedure: server.CanLower,
+		approvalsv1connect.ApprovalsServiceModeProcedure:   server.CanLower,
+		approvalsv1connect.ApprovalsServiceSkipProcedure:   server.CanLower,
+	}
 }
 
 func (s *service) Test(ctx context.Context, request *approvalsv1.TestRequest) (*approvalsv1.TestResponse, error) {
@@ -114,7 +130,8 @@ func (s *service) List(ctx context.Context, request *approvalsv1.ListRequest) (*
 	if err != nil {
 		return nil, err
 	}
-	response := &approvalsv1.ListResponse{Winning: s.approvals.Winning(cfg), Launched: s.approvals.Launched()}
+	response := &approvalsv1.ListResponse{Winning: s.approvals.Winning(cfg), Launched: s.approvals.Launching(cfg),
+		PinnedMode: approvals.Pinned(cfg)}
 	kinds := s.approvals.Kinds()
 	for _, entry := range s.approvals.Listed(cfg, kinds) {
 		response.Allowed = append(response.Allowed, entry.Value)
@@ -125,8 +142,8 @@ func (s *service) List(ctx context.Context, request *approvalsv1.ListRequest) (*
 		response.Kinds = append(response.Kinds, &approvalsv1.Kind{Value: kind.Value, About: kind.About})
 	}
 	if id := request.GetSession(); id != "" && s.owned(ctx, request.GetProfile(), id) == nil {
-		response.Skipped = s.approvals.Skips(id)
-		response.SessionMode = s.approvals.SessionMode(id)
+		response.Skipped = s.approvals.Skipping(cfg, id)
+		response.SessionMode = s.approvals.Own(cfg, id)
 	}
 	return response, nil
 }
@@ -192,7 +209,12 @@ func (s *service) Mode(ctx context.Context, request *approvalsv1.ModeRequest) (*
 	if err != nil {
 		return nil, err
 	}
-	note, err := s.approvals.SetMode(cfg, request.GetMode())
+	// The word default takes the profile back to the default mode.
+	set := func() (string, error) { return s.approvals.SetMode(cfg, request.GetMode()) }
+	if strings.EqualFold(strings.TrimSpace(request.GetMode()), approvals.DefaultWord) {
+		set = func() (string, error) { return s.approvals.ResetMode(cfg) }
+	}
+	note, err := set()
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
 	}
@@ -209,18 +231,26 @@ func (s *service) Skip(ctx context.Context, request *approvalsv1.SkipRequest) (*
 			return nil, err
 		}
 	}
+	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	if err != nil {
+		return nil, err
+	}
 	if mode := strings.TrimSpace(request.GetMode()); mode != "" {
-		note, err := s.approvals.SetSessionMode(id, mode)
+		note, err := s.approvals.SetSessionMode(cfg, id, mode)
 		if err != nil {
+			// Invalid mode names are the caller's mistake; launch, managed pin, and missing-session refusals are precondition failures.
 			code := connect.CodeFailedPrecondition
-			if id != "" && !s.approvals.Launched() {
+			switch {
+			case errors.Is(err, approvals.ErrModes):
 				code = connect.CodeInvalidArgument
+			case errors.Is(err, approvals.ErrLaunched):
+				code = connect.CodeFailedPrecondition
 			}
 			return nil, connect.NewError(code, err.Error())
 		}
 		return &approvalsv1.SkipResponse{Note: note}, nil
 	}
-	note, err := s.approvals.Skip(id, request.GetOn())
+	note, err := s.approvals.Skip(cfg, id, request.GetOn())
 	if err != nil {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
 	}

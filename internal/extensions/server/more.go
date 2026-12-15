@@ -254,21 +254,6 @@ func (v *Verbs) signIn(ctx context.Context, cfg *config.Config, verb string, wor
 	}
 }
 
-// surfaceKey tags a slash command's context with the client surface it came from.
-type surfaceKey struct{}
-
-// FromSurface tags ctx with the client surface a slash command came from ("tui", a chat app name, and so on).
-func FromSurface(ctx context.Context, surface string) context.Context {
-	return context.WithValue(ctx, surfaceKey{}, strings.ToLower(strings.TrimSpace(surface)))
-}
-
-// terminalSurface reports whether the command came from a terminal on the computer running icebath, where a browser sign-in can reach the
-// loopback redirect. A chat app, a scheduled run, or another remote surface cannot.
-func terminalSurface(ctx context.Context) bool {
-	surface, tagged := ctx.Value(surfaceKey{}).(string)
-	return !tagged || surface == "" || surface == "tui" || surface == "cli"
-}
-
 // presence reports whether the programs the named catalog extensions drive are installed, or for the picks for new users without names.
 func (v *Verbs) presence(ctx context.Context, cfg *config.Config, words []strs.Word) string {
 	host := v.service.host

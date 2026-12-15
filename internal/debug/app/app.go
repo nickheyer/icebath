@@ -105,7 +105,9 @@ type report struct {
 	// Collected report bundle and resulting upload links.
 	collected *debugv1.CollectResponse
 	shared    *debugv1.ShareResponse
-	reading   bool
+	// sharing is true while an upload is in progress to prevent duplicate uploads.
+	sharing bool
+	reading bool
 }
 
 func (r *report) open() tea.Cmd {
@@ -116,7 +118,7 @@ func (r *report) open() tea.Cmd {
 		Lines:   r.text,
 		Actions: map[string]func(*cards.Page) tea.Cmd{
 			"debug.share": func(p *cards.Page) tea.Cmd {
-				if r.collected == nil || r.shared != nil {
+				if r.collected == nil || r.shared != nil || r.sharing {
 					return nil
 				}
 				p.Confirm(cards.Question{Text: "Upload this report where anyone with the link can read it?", Verb: "Share"}, r.share)
@@ -182,18 +184,28 @@ func (r *report) collect() tea.Cmd {
 	})
 }
 
-// share uploads exactly the collected report
+// share uploads exactly the collected report, once: while an upload runs, asking again does nothing, and after one that failed
+// the report can be shared again.
 func (r *report) share() tea.Cmd {
+	if r.sharing {
+		return nil
+	}
+	r.sharing = true
 	r.hub.Busy("Uploading the report...")
 	token := r.collected.GetToken()
-	return tui.Call(r.hub, func() (*debugv1.ShareResponse, error) {
-		return r.service.Share(r.kit.Env.Ctx, &debugv1.ShareRequest{Profile: r.profile, Token: token})
-	}, func(shared *debugv1.ShareResponse) tea.Cmd {
-		r.shared = shared
-		if failures := shared.GetFailures(); len(failures) > 0 {
-			return r.hub.Fail("Some logs were not shared: " + strings.Join(failures, " "))
+	return tui.Async(func() func() tea.Cmd {
+		shared, err := r.service.Share(r.kit.Env.Ctx, &debugv1.ShareRequest{Profile: r.profile, Token: token})
+		return func() tea.Cmd {
+			r.sharing = false
+			if err != nil {
+				return r.hub.Fail(lang.Reason(err))
+			}
+			r.shared = shared
+			if failures := shared.GetFailures(); len(failures) > 0 {
+				return r.hub.Fail("Some logs were not shared: " + strings.Join(failures, " "))
+			}
+			return r.hub.Done("Shared the debug report.")
 		}
-		return r.hub.Done("Shared the debug report.")
 	})
 }
 

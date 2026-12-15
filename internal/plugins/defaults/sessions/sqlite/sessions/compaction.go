@@ -652,12 +652,12 @@ func (s *store) continueTx(ctx context.Context, tx *sql.Tx, p publication) (stri
 	if _, err := tx.ExecContext(ctx, `INSERT INTO sessions (id, profile, source, surface, owner, owner_since, created_by, relation, conversation_id,
 		subagent_id, transcript_path, account, effort, speed, route_from, user_id, session_key, chat_id, chat_type, thread_id, display_name, origin_json,
 		transport_profile, model, model_config, system_prompt_hash, tool_names, tools_hash, parent_session_id, project_id, started_at, cwd, git_branch,
-		git_repo_root, billing_provider, billing_base_url, billing_mode, pinned, hidden, archived, auto_archived, yolo, last_read_at, compressions)
+		git_repo_root, billing_provider, billing_base_url, billing_mode, pinned, hidden, archived, auto_archived, approval_mode, last_read_at, compressions)
 		SELECT ?, ?, ?, COALESCE(NULLIF(?, ''), surface), ?, ?, COALESCE(NULLIF(created_by, ''), ?), ?,
 		conversation_id, subagent_id, transcript_path, account, effort, speed, route_from, user_id, session_key, chat_id, chat_type, thread_id,
 		display_name, origin_json, transport_profile, COALESCE(NULLIF(?, ''), model), ?, system_prompt_hash, tool_names, tools_hash, id, project_id, ?,
 		COALESCE(NULLIF(?, ''), cwd), git_branch, git_repo_root, billing_provider, billing_base_url, billing_mode,
-		pinned, hidden, archived, auto_archived, yolo, last_read_at, compressions + 1
+		pinned, hidden, archived, auto_archived, approval_mode, last_read_at, compressions + 1
 		FROM sessions WHERE id = ?`,
 		childID, profile, source, p.surface, s.self(), at, s.self(), sessions.RelationContinuation, p.model, config, at, p.directory,
 		id); err != nil {

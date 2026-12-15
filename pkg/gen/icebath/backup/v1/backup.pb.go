@@ -508,6 +508,70 @@ func (x *Damage) GetCopy() string {
 	return ""
 }
 
+// File from outside the icebath folder that a restore staged inside it instead of writing it to its place on this computer.
+type Parked struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Path the file would take on this computer, mapped from the path it had where the backup was made.
+	Path string `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
+	// Path the restore wrote the file to instead, under restored-outside in the icebath folder, from where it can be moved by hand.
+	Staged string `protobuf:"bytes,2,opt,name=staged,proto3" json:"staged,omitempty"`
+	// Why the file was not put in place, as a sentence that says what to do to place it.
+	Reason        string `protobuf:"bytes,3,opt,name=reason,proto3" json:"reason,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Parked) Reset() {
+	*x = Parked{}
+	mi := &file_icebath_backup_v1_backup_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Parked) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Parked) ProtoMessage() {}
+
+func (x *Parked) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_backup_v1_backup_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Parked.ProtoReflect.Descriptor instead.
+func (*Parked) Descriptor() ([]byte, []int) {
+	return file_icebath_backup_v1_backup_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *Parked) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
+func (x *Parked) GetStaged() string {
+	if x != nil {
+		return x.Staged
+	}
+	return ""
+}
+
+func (x *Parked) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
 // Streaming progress or completion event for a long-running backup operation.
 type Event struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -523,7 +587,7 @@ type Event struct {
 
 func (x *Event) Reset() {
 	*x = Event{}
-	mi := &file_icebath_backup_v1_backup_proto_msgTypes[4]
+	mi := &file_icebath_backup_v1_backup_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -535,7 +599,7 @@ func (x *Event) String() string {
 func (*Event) ProtoMessage() {}
 
 func (x *Event) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_backup_v1_backup_proto_msgTypes[4]
+	mi := &file_icebath_backup_v1_backup_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -548,7 +612,7 @@ func (x *Event) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Event.ProtoReflect.Descriptor instead.
 func (*Event) Descriptor() ([]byte, []int) {
-	return file_icebath_backup_v1_backup_proto_rawDescGZIP(), []int{4}
+	return file_icebath_backup_v1_backup_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *Event) GetKind() isEvent_Kind {
@@ -620,7 +684,7 @@ type Progress struct {
 
 func (x *Progress) Reset() {
 	*x = Progress{}
-	mi := &file_icebath_backup_v1_backup_proto_msgTypes[5]
+	mi := &file_icebath_backup_v1_backup_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -632,7 +696,7 @@ func (x *Progress) String() string {
 func (*Progress) ProtoMessage() {}
 
 func (x *Progress) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_backup_v1_backup_proto_msgTypes[5]
+	mi := &file_icebath_backup_v1_backup_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -645,7 +709,7 @@ func (x *Progress) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Progress.ProtoReflect.Descriptor instead.
 func (*Progress) Descriptor() ([]byte, []int) {
-	return file_icebath_backup_v1_backup_proto_rawDescGZIP(), []int{5}
+	return file_icebath_backup_v1_backup_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *Progress) GetDone() int32 {
@@ -685,14 +749,17 @@ type Done struct {
 	// Corrupted databases detected and their repair results.
 	Damage []*Damage `protobuf:"bytes,11,rep,name=damage,proto3" json:"damage,omitempty"`
 	// Archive paths deleted by post-backup retention pruning.
-	Pruned        []string `protobuf:"bytes,12,rep,name=pruned,proto3" json:"pruned,omitempty"`
+	Pruned []string `protobuf:"bytes,12,rep,name=pruned,proto3" json:"pruned,omitempty"`
+	// Files from outside the icebath folder that the restore staged instead of putting in place, because the backup is not signed by a
+	// trusted key or no feature on this computer uses that path.
+	Parked        []*Parked `protobuf:"bytes,13,rep,name=parked,proto3" json:"parked,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Done) Reset() {
 	*x = Done{}
-	mi := &file_icebath_backup_v1_backup_proto_msgTypes[6]
+	mi := &file_icebath_backup_v1_backup_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -704,7 +771,7 @@ func (x *Done) String() string {
 func (*Done) ProtoMessage() {}
 
 func (x *Done) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_backup_v1_backup_proto_msgTypes[6]
+	mi := &file_icebath_backup_v1_backup_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -717,7 +784,7 @@ func (x *Done) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Done.ProtoReflect.Descriptor instead.
 func (*Done) Descriptor() ([]byte, []int) {
-	return file_icebath_backup_v1_backup_proto_rawDescGZIP(), []int{6}
+	return file_icebath_backup_v1_backup_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *Done) GetArchive() *Archive {
@@ -804,6 +871,13 @@ func (x *Done) GetPruned() []string {
 	return nil
 }
 
+func (x *Done) GetParked() []*Parked {
+	if x != nil {
+		return x.Parked
+	}
+	return nil
+}
+
 type ArchivesRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -812,7 +886,7 @@ type ArchivesRequest struct {
 
 func (x *ArchivesRequest) Reset() {
 	*x = ArchivesRequest{}
-	mi := &file_icebath_backup_v1_backup_proto_msgTypes[7]
+	mi := &file_icebath_backup_v1_backup_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -824,7 +898,7 @@ func (x *ArchivesRequest) String() string {
 func (*ArchivesRequest) ProtoMessage() {}
 
 func (x *ArchivesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_backup_v1_backup_proto_msgTypes[7]
+	mi := &file_icebath_backup_v1_backup_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -837,7 +911,7 @@ func (x *ArchivesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ArchivesRequest.ProtoReflect.Descriptor instead.
 func (*ArchivesRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_backup_v1_backup_proto_rawDescGZIP(), []int{7}
+	return file_icebath_backup_v1_backup_proto_rawDescGZIP(), []int{8}
 }
 
 type ArchivesResponse struct {
@@ -857,7 +931,7 @@ type ArchivesResponse struct {
 
 func (x *ArchivesResponse) Reset() {
 	*x = ArchivesResponse{}
-	mi := &file_icebath_backup_v1_backup_proto_msgTypes[8]
+	mi := &file_icebath_backup_v1_backup_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -869,7 +943,7 @@ func (x *ArchivesResponse) String() string {
 func (*ArchivesResponse) ProtoMessage() {}
 
 func (x *ArchivesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_backup_v1_backup_proto_msgTypes[8]
+	mi := &file_icebath_backup_v1_backup_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -882,7 +956,7 @@ func (x *ArchivesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ArchivesResponse.ProtoReflect.Descriptor instead.
 func (*ArchivesResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_backup_v1_backup_proto_rawDescGZIP(), []int{8}
+	return file_icebath_backup_v1_backup_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *ArchivesResponse) GetArchives() []*Archive {
@@ -943,7 +1017,7 @@ type CreateRequest struct {
 
 func (x *CreateRequest) Reset() {
 	*x = CreateRequest{}
-	mi := &file_icebath_backup_v1_backup_proto_msgTypes[9]
+	mi := &file_icebath_backup_v1_backup_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -955,7 +1029,7 @@ func (x *CreateRequest) String() string {
 func (*CreateRequest) ProtoMessage() {}
 
 func (x *CreateRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_backup_v1_backup_proto_msgTypes[9]
+	mi := &file_icebath_backup_v1_backup_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -968,7 +1042,7 @@ func (x *CreateRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateRequest.ProtoReflect.Descriptor instead.
 func (*CreateRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_backup_v1_backup_proto_rawDescGZIP(), []int{9}
+	return file_icebath_backup_v1_backup_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *CreateRequest) GetProfiles() []string {
@@ -1010,7 +1084,7 @@ type VerifyRequest struct {
 
 func (x *VerifyRequest) Reset() {
 	*x = VerifyRequest{}
-	mi := &file_icebath_backup_v1_backup_proto_msgTypes[10]
+	mi := &file_icebath_backup_v1_backup_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1022,7 +1096,7 @@ func (x *VerifyRequest) String() string {
 func (*VerifyRequest) ProtoMessage() {}
 
 func (x *VerifyRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_backup_v1_backup_proto_msgTypes[10]
+	mi := &file_icebath_backup_v1_backup_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1035,7 +1109,7 @@ func (x *VerifyRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use VerifyRequest.ProtoReflect.Descriptor instead.
 func (*VerifyRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_backup_v1_backup_proto_rawDescGZIP(), []int{10}
+	return file_icebath_backup_v1_backup_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *VerifyRequest) GetPath() string {
@@ -1075,7 +1149,7 @@ type RestoreRequest struct {
 
 func (x *RestoreRequest) Reset() {
 	*x = RestoreRequest{}
-	mi := &file_icebath_backup_v1_backup_proto_msgTypes[11]
+	mi := &file_icebath_backup_v1_backup_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1087,7 +1161,7 @@ func (x *RestoreRequest) String() string {
 func (*RestoreRequest) ProtoMessage() {}
 
 func (x *RestoreRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_backup_v1_backup_proto_msgTypes[11]
+	mi := &file_icebath_backup_v1_backup_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1100,7 +1174,7 @@ func (x *RestoreRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RestoreRequest.ProtoReflect.Descriptor instead.
 func (*RestoreRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_backup_v1_backup_proto_rawDescGZIP(), []int{11}
+	return file_icebath_backup_v1_backup_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *RestoreRequest) GetPath() string {
@@ -1168,7 +1242,7 @@ type RemoveRequest struct {
 
 func (x *RemoveRequest) Reset() {
 	*x = RemoveRequest{}
-	mi := &file_icebath_backup_v1_backup_proto_msgTypes[12]
+	mi := &file_icebath_backup_v1_backup_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1180,7 +1254,7 @@ func (x *RemoveRequest) String() string {
 func (*RemoveRequest) ProtoMessage() {}
 
 func (x *RemoveRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_backup_v1_backup_proto_msgTypes[12]
+	mi := &file_icebath_backup_v1_backup_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1193,7 +1267,7 @@ func (x *RemoveRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemoveRequest.ProtoReflect.Descriptor instead.
 func (*RemoveRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_backup_v1_backup_proto_rawDescGZIP(), []int{12}
+	return file_icebath_backup_v1_backup_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *RemoveRequest) GetPath() string {
@@ -1211,7 +1285,7 @@ type RemoveResponse struct {
 
 func (x *RemoveResponse) Reset() {
 	*x = RemoveResponse{}
-	mi := &file_icebath_backup_v1_backup_proto_msgTypes[13]
+	mi := &file_icebath_backup_v1_backup_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1223,7 +1297,7 @@ func (x *RemoveResponse) String() string {
 func (*RemoveResponse) ProtoMessage() {}
 
 func (x *RemoveResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_backup_v1_backup_proto_msgTypes[13]
+	mi := &file_icebath_backup_v1_backup_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1236,7 +1310,7 @@ func (x *RemoveResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemoveResponse.ProtoReflect.Descriptor instead.
 func (*RemoveResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_backup_v1_backup_proto_rawDescGZIP(), []int{13}
+	return file_icebath_backup_v1_backup_proto_rawDescGZIP(), []int{14}
 }
 
 type PruneRequest struct {
@@ -1249,7 +1323,7 @@ type PruneRequest struct {
 
 func (x *PruneRequest) Reset() {
 	*x = PruneRequest{}
-	mi := &file_icebath_backup_v1_backup_proto_msgTypes[14]
+	mi := &file_icebath_backup_v1_backup_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1261,7 +1335,7 @@ func (x *PruneRequest) String() string {
 func (*PruneRequest) ProtoMessage() {}
 
 func (x *PruneRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_backup_v1_backup_proto_msgTypes[14]
+	mi := &file_icebath_backup_v1_backup_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1274,7 +1348,7 @@ func (x *PruneRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PruneRequest.ProtoReflect.Descriptor instead.
 func (*PruneRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_backup_v1_backup_proto_rawDescGZIP(), []int{14}
+	return file_icebath_backup_v1_backup_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *PruneRequest) GetKeep() int32 {
@@ -1293,7 +1367,7 @@ type PruneResponse struct {
 
 func (x *PruneResponse) Reset() {
 	*x = PruneResponse{}
-	mi := &file_icebath_backup_v1_backup_proto_msgTypes[15]
+	mi := &file_icebath_backup_v1_backup_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1305,7 +1379,7 @@ func (x *PruneResponse) String() string {
 func (*PruneResponse) ProtoMessage() {}
 
 func (x *PruneResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_backup_v1_backup_proto_msgTypes[15]
+	mi := &file_icebath_backup_v1_backup_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1318,7 +1392,7 @@ func (x *PruneResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PruneResponse.ProtoReflect.Descriptor instead.
 func (*PruneResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_backup_v1_backup_proto_rawDescGZIP(), []int{15}
+	return file_icebath_backup_v1_backup_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *PruneResponse) GetRemoved() []string {
@@ -1336,7 +1410,7 @@ type SnapshotsRequest struct {
 
 func (x *SnapshotsRequest) Reset() {
 	*x = SnapshotsRequest{}
-	mi := &file_icebath_backup_v1_backup_proto_msgTypes[16]
+	mi := &file_icebath_backup_v1_backup_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1348,7 +1422,7 @@ func (x *SnapshotsRequest) String() string {
 func (*SnapshotsRequest) ProtoMessage() {}
 
 func (x *SnapshotsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_backup_v1_backup_proto_msgTypes[16]
+	mi := &file_icebath_backup_v1_backup_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1361,7 +1435,7 @@ func (x *SnapshotsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SnapshotsRequest.ProtoReflect.Descriptor instead.
 func (*SnapshotsRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_backup_v1_backup_proto_rawDescGZIP(), []int{16}
+	return file_icebath_backup_v1_backup_proto_rawDescGZIP(), []int{17}
 }
 
 type SnapshotsResponse struct {
@@ -1375,7 +1449,7 @@ type SnapshotsResponse struct {
 
 func (x *SnapshotsResponse) Reset() {
 	*x = SnapshotsResponse{}
-	mi := &file_icebath_backup_v1_backup_proto_msgTypes[17]
+	mi := &file_icebath_backup_v1_backup_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1387,7 +1461,7 @@ func (x *SnapshotsResponse) String() string {
 func (*SnapshotsResponse) ProtoMessage() {}
 
 func (x *SnapshotsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_backup_v1_backup_proto_msgTypes[17]
+	mi := &file_icebath_backup_v1_backup_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1400,7 +1474,7 @@ func (x *SnapshotsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SnapshotsResponse.ProtoReflect.Descriptor instead.
 func (*SnapshotsResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_backup_v1_backup_proto_rawDescGZIP(), []int{17}
+	return file_icebath_backup_v1_backup_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *SnapshotsResponse) GetSnapshots() []*Snapshot {
@@ -1426,7 +1500,7 @@ type SnapshotRequest struct {
 
 func (x *SnapshotRequest) Reset() {
 	*x = SnapshotRequest{}
-	mi := &file_icebath_backup_v1_backup_proto_msgTypes[18]
+	mi := &file_icebath_backup_v1_backup_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1438,7 +1512,7 @@ func (x *SnapshotRequest) String() string {
 func (*SnapshotRequest) ProtoMessage() {}
 
 func (x *SnapshotRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_backup_v1_backup_proto_msgTypes[18]
+	mi := &file_icebath_backup_v1_backup_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1451,7 +1525,7 @@ func (x *SnapshotRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SnapshotRequest.ProtoReflect.Descriptor instead.
 func (*SnapshotRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_backup_v1_backup_proto_rawDescGZIP(), []int{18}
+	return file_icebath_backup_v1_backup_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *SnapshotRequest) GetLabel() string {
@@ -1471,7 +1545,7 @@ type SnapshotResponse struct {
 
 func (x *SnapshotResponse) Reset() {
 	*x = SnapshotResponse{}
-	mi := &file_icebath_backup_v1_backup_proto_msgTypes[19]
+	mi := &file_icebath_backup_v1_backup_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1483,7 +1557,7 @@ func (x *SnapshotResponse) String() string {
 func (*SnapshotResponse) ProtoMessage() {}
 
 func (x *SnapshotResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_backup_v1_backup_proto_msgTypes[19]
+	mi := &file_icebath_backup_v1_backup_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1496,7 +1570,7 @@ func (x *SnapshotResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SnapshotResponse.ProtoReflect.Descriptor instead.
 func (*SnapshotResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_backup_v1_backup_proto_rawDescGZIP(), []int{19}
+	return file_icebath_backup_v1_backup_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *SnapshotResponse) GetSnapshot() *Snapshot {
@@ -1515,7 +1589,7 @@ type RemoveSnapshotRequest struct {
 
 func (x *RemoveSnapshotRequest) Reset() {
 	*x = RemoveSnapshotRequest{}
-	mi := &file_icebath_backup_v1_backup_proto_msgTypes[20]
+	mi := &file_icebath_backup_v1_backup_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1527,7 +1601,7 @@ func (x *RemoveSnapshotRequest) String() string {
 func (*RemoveSnapshotRequest) ProtoMessage() {}
 
 func (x *RemoveSnapshotRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_backup_v1_backup_proto_msgTypes[20]
+	mi := &file_icebath_backup_v1_backup_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1540,7 +1614,7 @@ func (x *RemoveSnapshotRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemoveSnapshotRequest.ProtoReflect.Descriptor instead.
 func (*RemoveSnapshotRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_backup_v1_backup_proto_rawDescGZIP(), []int{20}
+	return file_icebath_backup_v1_backup_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *RemoveSnapshotRequest) GetId() string {
@@ -1558,7 +1632,7 @@ type RemoveSnapshotResponse struct {
 
 func (x *RemoveSnapshotResponse) Reset() {
 	*x = RemoveSnapshotResponse{}
-	mi := &file_icebath_backup_v1_backup_proto_msgTypes[21]
+	mi := &file_icebath_backup_v1_backup_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1570,7 +1644,7 @@ func (x *RemoveSnapshotResponse) String() string {
 func (*RemoveSnapshotResponse) ProtoMessage() {}
 
 func (x *RemoveSnapshotResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_backup_v1_backup_proto_msgTypes[21]
+	mi := &file_icebath_backup_v1_backup_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1583,7 +1657,7 @@ func (x *RemoveSnapshotResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemoveSnapshotResponse.ProtoReflect.Descriptor instead.
 func (*RemoveSnapshotResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_backup_v1_backup_proto_rawDescGZIP(), []int{21}
+	return file_icebath_backup_v1_backup_proto_rawDescGZIP(), []int{22}
 }
 
 type PruneSnapshotsRequest struct {
@@ -1596,7 +1670,7 @@ type PruneSnapshotsRequest struct {
 
 func (x *PruneSnapshotsRequest) Reset() {
 	*x = PruneSnapshotsRequest{}
-	mi := &file_icebath_backup_v1_backup_proto_msgTypes[22]
+	mi := &file_icebath_backup_v1_backup_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1608,7 +1682,7 @@ func (x *PruneSnapshotsRequest) String() string {
 func (*PruneSnapshotsRequest) ProtoMessage() {}
 
 func (x *PruneSnapshotsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_backup_v1_backup_proto_msgTypes[22]
+	mi := &file_icebath_backup_v1_backup_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1621,7 +1695,7 @@ func (x *PruneSnapshotsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PruneSnapshotsRequest.ProtoReflect.Descriptor instead.
 func (*PruneSnapshotsRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_backup_v1_backup_proto_rawDescGZIP(), []int{22}
+	return file_icebath_backup_v1_backup_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *PruneSnapshotsRequest) GetKeep() int32 {
@@ -1640,7 +1714,7 @@ type PruneSnapshotsResponse struct {
 
 func (x *PruneSnapshotsResponse) Reset() {
 	*x = PruneSnapshotsResponse{}
-	mi := &file_icebath_backup_v1_backup_proto_msgTypes[23]
+	mi := &file_icebath_backup_v1_backup_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1652,7 +1726,7 @@ func (x *PruneSnapshotsResponse) String() string {
 func (*PruneSnapshotsResponse) ProtoMessage() {}
 
 func (x *PruneSnapshotsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_backup_v1_backup_proto_msgTypes[23]
+	mi := &file_icebath_backup_v1_backup_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1665,7 +1739,7 @@ func (x *PruneSnapshotsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PruneSnapshotsResponse.ProtoReflect.Descriptor instead.
 func (*PruneSnapshotsResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_backup_v1_backup_proto_rawDescGZIP(), []int{23}
+	return file_icebath_backup_v1_backup_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *PruneSnapshotsResponse) GetRemoved() int32 {
@@ -1686,7 +1760,7 @@ type ContentsRequest struct {
 
 func (x *ContentsRequest) Reset() {
 	*x = ContentsRequest{}
-	mi := &file_icebath_backup_v1_backup_proto_msgTypes[24]
+	mi := &file_icebath_backup_v1_backup_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1698,7 +1772,7 @@ func (x *ContentsRequest) String() string {
 func (*ContentsRequest) ProtoMessage() {}
 
 func (x *ContentsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_backup_v1_backup_proto_msgTypes[24]
+	mi := &file_icebath_backup_v1_backup_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1711,7 +1785,7 @@ func (x *ContentsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ContentsRequest.ProtoReflect.Descriptor instead.
 func (*ContentsRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_backup_v1_backup_proto_rawDescGZIP(), []int{24}
+	return file_icebath_backup_v1_backup_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *ContentsRequest) GetProfiles() []string {
@@ -1748,7 +1822,7 @@ type ContentsResponse struct {
 
 func (x *ContentsResponse) Reset() {
 	*x = ContentsResponse{}
-	mi := &file_icebath_backup_v1_backup_proto_msgTypes[25]
+	mi := &file_icebath_backup_v1_backup_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1760,7 +1834,7 @@ func (x *ContentsResponse) String() string {
 func (*ContentsResponse) ProtoMessage() {}
 
 func (x *ContentsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_backup_v1_backup_proto_msgTypes[25]
+	mi := &file_icebath_backup_v1_backup_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1773,7 +1847,7 @@ func (x *ContentsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ContentsResponse.ProtoReflect.Descriptor instead.
 func (*ContentsResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_backup_v1_backup_proto_rawDescGZIP(), []int{25}
+	return file_icebath_backup_v1_backup_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *ContentsResponse) GetParts() []*Part {
@@ -1819,7 +1893,7 @@ type Part struct {
 
 func (x *Part) Reset() {
 	*x = Part{}
-	mi := &file_icebath_backup_v1_backup_proto_msgTypes[26]
+	mi := &file_icebath_backup_v1_backup_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1831,7 +1905,7 @@ func (x *Part) String() string {
 func (*Part) ProtoMessage() {}
 
 func (x *Part) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_backup_v1_backup_proto_msgTypes[26]
+	mi := &file_icebath_backup_v1_backup_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1844,7 +1918,7 @@ func (x *Part) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Part.ProtoReflect.Descriptor instead.
 func (*Part) Descriptor() ([]byte, []int) {
-	return file_icebath_backup_v1_backup_proto_rawDescGZIP(), []int{26}
+	return file_icebath_backup_v1_backup_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *Part) GetTitle() string {
@@ -1885,7 +1959,7 @@ type CheckRequest struct {
 
 func (x *CheckRequest) Reset() {
 	*x = CheckRequest{}
-	mi := &file_icebath_backup_v1_backup_proto_msgTypes[27]
+	mi := &file_icebath_backup_v1_backup_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1897,7 +1971,7 @@ func (x *CheckRequest) String() string {
 func (*CheckRequest) ProtoMessage() {}
 
 func (x *CheckRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_backup_v1_backup_proto_msgTypes[27]
+	mi := &file_icebath_backup_v1_backup_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1910,7 +1984,7 @@ func (x *CheckRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CheckRequest.ProtoReflect.Descriptor instead.
 func (*CheckRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_backup_v1_backup_proto_rawDescGZIP(), []int{27}
+	return file_icebath_backup_v1_backup_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *CheckRequest) GetMend() bool {
@@ -1970,7 +2044,11 @@ const file_icebath_backup_v1_backup_proto_rawDesc = "" +
 	"\aproblem\x18\x04 \x01(\tR\aproblem\x12\x1a\n" +
 	"\brestored\x18\x05 \x01(\tR\brestored\x12\x18\n" +
 	"\afailure\x18\x06 \x01(\tR\afailure\x12\x12\n" +
-	"\x04copy\x18\a \x01(\tR\x04copy\"\x8f\x01\n" +
+	"\x04copy\x18\a \x01(\tR\x04copy\"L\n" +
+	"\x06Parked\x12\x12\n" +
+	"\x04path\x18\x01 \x01(\tR\x04path\x12\x16\n" +
+	"\x06staged\x18\x02 \x01(\tR\x06staged\x12\x16\n" +
+	"\x06reason\x18\x03 \x01(\tR\x06reason\"\x8f\x01\n" +
 	"\x05Event\x12\x14\n" +
 	"\x04line\x18\x01 \x01(\tH\x00R\x04line\x129\n" +
 	"\bprogress\x18\x02 \x01(\v2\x1b.icebath.backup.v1.ProgressH\x00R\bprogress\x12-\n" +
@@ -1978,7 +2056,7 @@ const file_icebath_backup_v1_backup_proto_rawDesc = "" +
 	"\x04kind\"4\n" +
 	"\bProgress\x12\x12\n" +
 	"\x04done\x18\x01 \x01(\x05R\x04done\x12\x14\n" +
-	"\x05total\x18\x02 \x01(\x05R\x05total\"\xdd\x02\n" +
+	"\x05total\x18\x02 \x01(\x05R\x05total\"\x90\x03\n" +
 	"\x04Done\x124\n" +
 	"\aarchive\x18\x01 \x01(\v2\x1a.icebath.backup.v1.ArchiveR\aarchive\x12\x16\n" +
 	"\x06signer\x18\x02 \x01(\tR\x06signer\x12\x1a\n" +
@@ -1992,7 +2070,8 @@ const file_icebath_backup_v1_backup_proto_rawDesc = "" +
 	"\x03key\x18\n" +
 	" \x01(\tR\x03key\x121\n" +
 	"\x06damage\x18\v \x03(\v2\x19.icebath.backup.v1.DamageR\x06damage\x12\x16\n" +
-	"\x06pruned\x18\f \x03(\tR\x06pruned\"\x11\n" +
+	"\x06pruned\x18\f \x03(\tR\x06pruned\x121\n" +
+	"\x06parked\x18\r \x03(\v2\x19.icebath.backup.v1.ParkedR\x06parked\"\x11\n" +
 	"\x0fArchivesRequest\"\xed\x01\n" +
 	"\x10ArchivesResponse\x126\n" +
 	"\barchives\x18\x01 \x03(\v2\x1a.icebath.backup.v1.ArchiveR\barchives\x12\x16\n" +
@@ -2083,81 +2162,83 @@ func file_icebath_backup_v1_backup_proto_rawDescGZIP() []byte {
 	return file_icebath_backup_v1_backup_proto_rawDescData
 }
 
-var file_icebath_backup_v1_backup_proto_msgTypes = make([]protoimpl.MessageInfo, 28)
+var file_icebath_backup_v1_backup_proto_msgTypes = make([]protoimpl.MessageInfo, 29)
 var file_icebath_backup_v1_backup_proto_goTypes = []any{
 	(*Archive)(nil),                // 0: icebath.backup.v1.Archive
 	(*Snapshot)(nil),               // 1: icebath.backup.v1.Snapshot
 	(*Last)(nil),                   // 2: icebath.backup.v1.Last
 	(*Damage)(nil),                 // 3: icebath.backup.v1.Damage
-	(*Event)(nil),                  // 4: icebath.backup.v1.Event
-	(*Progress)(nil),               // 5: icebath.backup.v1.Progress
-	(*Done)(nil),                   // 6: icebath.backup.v1.Done
-	(*ArchivesRequest)(nil),        // 7: icebath.backup.v1.ArchivesRequest
-	(*ArchivesResponse)(nil),       // 8: icebath.backup.v1.ArchivesResponse
-	(*CreateRequest)(nil),          // 9: icebath.backup.v1.CreateRequest
-	(*VerifyRequest)(nil),          // 10: icebath.backup.v1.VerifyRequest
-	(*RestoreRequest)(nil),         // 11: icebath.backup.v1.RestoreRequest
-	(*RemoveRequest)(nil),          // 12: icebath.backup.v1.RemoveRequest
-	(*RemoveResponse)(nil),         // 13: icebath.backup.v1.RemoveResponse
-	(*PruneRequest)(nil),           // 14: icebath.backup.v1.PruneRequest
-	(*PruneResponse)(nil),          // 15: icebath.backup.v1.PruneResponse
-	(*SnapshotsRequest)(nil),       // 16: icebath.backup.v1.SnapshotsRequest
-	(*SnapshotsResponse)(nil),      // 17: icebath.backup.v1.SnapshotsResponse
-	(*SnapshotRequest)(nil),        // 18: icebath.backup.v1.SnapshotRequest
-	(*SnapshotResponse)(nil),       // 19: icebath.backup.v1.SnapshotResponse
-	(*RemoveSnapshotRequest)(nil),  // 20: icebath.backup.v1.RemoveSnapshotRequest
-	(*RemoveSnapshotResponse)(nil), // 21: icebath.backup.v1.RemoveSnapshotResponse
-	(*PruneSnapshotsRequest)(nil),  // 22: icebath.backup.v1.PruneSnapshotsRequest
-	(*PruneSnapshotsResponse)(nil), // 23: icebath.backup.v1.PruneSnapshotsResponse
-	(*ContentsRequest)(nil),        // 24: icebath.backup.v1.ContentsRequest
-	(*ContentsResponse)(nil),       // 25: icebath.backup.v1.ContentsResponse
-	(*Part)(nil),                   // 26: icebath.backup.v1.Part
-	(*CheckRequest)(nil),           // 27: icebath.backup.v1.CheckRequest
-	(*timestamppb.Timestamp)(nil),  // 28: google.protobuf.Timestamp
+	(*Parked)(nil),                 // 4: icebath.backup.v1.Parked
+	(*Event)(nil),                  // 5: icebath.backup.v1.Event
+	(*Progress)(nil),               // 6: icebath.backup.v1.Progress
+	(*Done)(nil),                   // 7: icebath.backup.v1.Done
+	(*ArchivesRequest)(nil),        // 8: icebath.backup.v1.ArchivesRequest
+	(*ArchivesResponse)(nil),       // 9: icebath.backup.v1.ArchivesResponse
+	(*CreateRequest)(nil),          // 10: icebath.backup.v1.CreateRequest
+	(*VerifyRequest)(nil),          // 11: icebath.backup.v1.VerifyRequest
+	(*RestoreRequest)(nil),         // 12: icebath.backup.v1.RestoreRequest
+	(*RemoveRequest)(nil),          // 13: icebath.backup.v1.RemoveRequest
+	(*RemoveResponse)(nil),         // 14: icebath.backup.v1.RemoveResponse
+	(*PruneRequest)(nil),           // 15: icebath.backup.v1.PruneRequest
+	(*PruneResponse)(nil),          // 16: icebath.backup.v1.PruneResponse
+	(*SnapshotsRequest)(nil),       // 17: icebath.backup.v1.SnapshotsRequest
+	(*SnapshotsResponse)(nil),      // 18: icebath.backup.v1.SnapshotsResponse
+	(*SnapshotRequest)(nil),        // 19: icebath.backup.v1.SnapshotRequest
+	(*SnapshotResponse)(nil),       // 20: icebath.backup.v1.SnapshotResponse
+	(*RemoveSnapshotRequest)(nil),  // 21: icebath.backup.v1.RemoveSnapshotRequest
+	(*RemoveSnapshotResponse)(nil), // 22: icebath.backup.v1.RemoveSnapshotResponse
+	(*PruneSnapshotsRequest)(nil),  // 23: icebath.backup.v1.PruneSnapshotsRequest
+	(*PruneSnapshotsResponse)(nil), // 24: icebath.backup.v1.PruneSnapshotsResponse
+	(*ContentsRequest)(nil),        // 25: icebath.backup.v1.ContentsRequest
+	(*ContentsResponse)(nil),       // 26: icebath.backup.v1.ContentsResponse
+	(*Part)(nil),                   // 27: icebath.backup.v1.Part
+	(*CheckRequest)(nil),           // 28: icebath.backup.v1.CheckRequest
+	(*timestamppb.Timestamp)(nil),  // 29: google.protobuf.Timestamp
 }
 var file_icebath_backup_v1_backup_proto_depIdxs = []int32{
-	28, // 0: icebath.backup.v1.Archive.made:type_name -> google.protobuf.Timestamp
-	28, // 1: icebath.backup.v1.Snapshot.made:type_name -> google.protobuf.Timestamp
-	28, // 2: icebath.backup.v1.Last.at:type_name -> google.protobuf.Timestamp
-	5,  // 3: icebath.backup.v1.Event.progress:type_name -> icebath.backup.v1.Progress
-	6,  // 4: icebath.backup.v1.Event.done:type_name -> icebath.backup.v1.Done
+	29, // 0: icebath.backup.v1.Archive.made:type_name -> google.protobuf.Timestamp
+	29, // 1: icebath.backup.v1.Snapshot.made:type_name -> google.protobuf.Timestamp
+	29, // 2: icebath.backup.v1.Last.at:type_name -> google.protobuf.Timestamp
+	6,  // 3: icebath.backup.v1.Event.progress:type_name -> icebath.backup.v1.Progress
+	7,  // 4: icebath.backup.v1.Event.done:type_name -> icebath.backup.v1.Done
 	0,  // 5: icebath.backup.v1.Done.archive:type_name -> icebath.backup.v1.Archive
 	3,  // 6: icebath.backup.v1.Done.damage:type_name -> icebath.backup.v1.Damage
-	0,  // 7: icebath.backup.v1.ArchivesResponse.archives:type_name -> icebath.backup.v1.Archive
-	28, // 8: icebath.backup.v1.ArchivesResponse.next:type_name -> google.protobuf.Timestamp
-	2,  // 9: icebath.backup.v1.ArchivesResponse.last:type_name -> icebath.backup.v1.Last
-	1,  // 10: icebath.backup.v1.SnapshotsResponse.snapshots:type_name -> icebath.backup.v1.Snapshot
-	1,  // 11: icebath.backup.v1.SnapshotResponse.snapshot:type_name -> icebath.backup.v1.Snapshot
-	26, // 12: icebath.backup.v1.ContentsResponse.parts:type_name -> icebath.backup.v1.Part
-	7,  // 13: icebath.backup.v1.BackupService.Archives:input_type -> icebath.backup.v1.ArchivesRequest
-	9,  // 14: icebath.backup.v1.BackupService.Create:input_type -> icebath.backup.v1.CreateRequest
-	10, // 15: icebath.backup.v1.BackupService.Verify:input_type -> icebath.backup.v1.VerifyRequest
-	11, // 16: icebath.backup.v1.BackupService.Restore:input_type -> icebath.backup.v1.RestoreRequest
-	12, // 17: icebath.backup.v1.BackupService.Remove:input_type -> icebath.backup.v1.RemoveRequest
-	14, // 18: icebath.backup.v1.BackupService.Prune:input_type -> icebath.backup.v1.PruneRequest
-	16, // 19: icebath.backup.v1.BackupService.Snapshots:input_type -> icebath.backup.v1.SnapshotsRequest
-	18, // 20: icebath.backup.v1.BackupService.Snapshot:input_type -> icebath.backup.v1.SnapshotRequest
-	20, // 21: icebath.backup.v1.BackupService.RemoveSnapshot:input_type -> icebath.backup.v1.RemoveSnapshotRequest
-	22, // 22: icebath.backup.v1.BackupService.PruneSnapshots:input_type -> icebath.backup.v1.PruneSnapshotsRequest
-	24, // 23: icebath.backup.v1.BackupService.Contents:input_type -> icebath.backup.v1.ContentsRequest
-	27, // 24: icebath.backup.v1.BackupService.Check:input_type -> icebath.backup.v1.CheckRequest
-	8,  // 25: icebath.backup.v1.BackupService.Archives:output_type -> icebath.backup.v1.ArchivesResponse
-	4,  // 26: icebath.backup.v1.BackupService.Create:output_type -> icebath.backup.v1.Event
-	4,  // 27: icebath.backup.v1.BackupService.Verify:output_type -> icebath.backup.v1.Event
-	4,  // 28: icebath.backup.v1.BackupService.Restore:output_type -> icebath.backup.v1.Event
-	13, // 29: icebath.backup.v1.BackupService.Remove:output_type -> icebath.backup.v1.RemoveResponse
-	15, // 30: icebath.backup.v1.BackupService.Prune:output_type -> icebath.backup.v1.PruneResponse
-	17, // 31: icebath.backup.v1.BackupService.Snapshots:output_type -> icebath.backup.v1.SnapshotsResponse
-	19, // 32: icebath.backup.v1.BackupService.Snapshot:output_type -> icebath.backup.v1.SnapshotResponse
-	21, // 33: icebath.backup.v1.BackupService.RemoveSnapshot:output_type -> icebath.backup.v1.RemoveSnapshotResponse
-	23, // 34: icebath.backup.v1.BackupService.PruneSnapshots:output_type -> icebath.backup.v1.PruneSnapshotsResponse
-	25, // 35: icebath.backup.v1.BackupService.Contents:output_type -> icebath.backup.v1.ContentsResponse
-	4,  // 36: icebath.backup.v1.BackupService.Check:output_type -> icebath.backup.v1.Event
-	25, // [25:37] is the sub-list for method output_type
-	13, // [13:25] is the sub-list for method input_type
-	13, // [13:13] is the sub-list for extension type_name
-	13, // [13:13] is the sub-list for extension extendee
-	0,  // [0:13] is the sub-list for field type_name
+	4,  // 7: icebath.backup.v1.Done.parked:type_name -> icebath.backup.v1.Parked
+	0,  // 8: icebath.backup.v1.ArchivesResponse.archives:type_name -> icebath.backup.v1.Archive
+	29, // 9: icebath.backup.v1.ArchivesResponse.next:type_name -> google.protobuf.Timestamp
+	2,  // 10: icebath.backup.v1.ArchivesResponse.last:type_name -> icebath.backup.v1.Last
+	1,  // 11: icebath.backup.v1.SnapshotsResponse.snapshots:type_name -> icebath.backup.v1.Snapshot
+	1,  // 12: icebath.backup.v1.SnapshotResponse.snapshot:type_name -> icebath.backup.v1.Snapshot
+	27, // 13: icebath.backup.v1.ContentsResponse.parts:type_name -> icebath.backup.v1.Part
+	8,  // 14: icebath.backup.v1.BackupService.Archives:input_type -> icebath.backup.v1.ArchivesRequest
+	10, // 15: icebath.backup.v1.BackupService.Create:input_type -> icebath.backup.v1.CreateRequest
+	11, // 16: icebath.backup.v1.BackupService.Verify:input_type -> icebath.backup.v1.VerifyRequest
+	12, // 17: icebath.backup.v1.BackupService.Restore:input_type -> icebath.backup.v1.RestoreRequest
+	13, // 18: icebath.backup.v1.BackupService.Remove:input_type -> icebath.backup.v1.RemoveRequest
+	15, // 19: icebath.backup.v1.BackupService.Prune:input_type -> icebath.backup.v1.PruneRequest
+	17, // 20: icebath.backup.v1.BackupService.Snapshots:input_type -> icebath.backup.v1.SnapshotsRequest
+	19, // 21: icebath.backup.v1.BackupService.Snapshot:input_type -> icebath.backup.v1.SnapshotRequest
+	21, // 22: icebath.backup.v1.BackupService.RemoveSnapshot:input_type -> icebath.backup.v1.RemoveSnapshotRequest
+	23, // 23: icebath.backup.v1.BackupService.PruneSnapshots:input_type -> icebath.backup.v1.PruneSnapshotsRequest
+	25, // 24: icebath.backup.v1.BackupService.Contents:input_type -> icebath.backup.v1.ContentsRequest
+	28, // 25: icebath.backup.v1.BackupService.Check:input_type -> icebath.backup.v1.CheckRequest
+	9,  // 26: icebath.backup.v1.BackupService.Archives:output_type -> icebath.backup.v1.ArchivesResponse
+	5,  // 27: icebath.backup.v1.BackupService.Create:output_type -> icebath.backup.v1.Event
+	5,  // 28: icebath.backup.v1.BackupService.Verify:output_type -> icebath.backup.v1.Event
+	5,  // 29: icebath.backup.v1.BackupService.Restore:output_type -> icebath.backup.v1.Event
+	14, // 30: icebath.backup.v1.BackupService.Remove:output_type -> icebath.backup.v1.RemoveResponse
+	16, // 31: icebath.backup.v1.BackupService.Prune:output_type -> icebath.backup.v1.PruneResponse
+	18, // 32: icebath.backup.v1.BackupService.Snapshots:output_type -> icebath.backup.v1.SnapshotsResponse
+	20, // 33: icebath.backup.v1.BackupService.Snapshot:output_type -> icebath.backup.v1.SnapshotResponse
+	22, // 34: icebath.backup.v1.BackupService.RemoveSnapshot:output_type -> icebath.backup.v1.RemoveSnapshotResponse
+	24, // 35: icebath.backup.v1.BackupService.PruneSnapshots:output_type -> icebath.backup.v1.PruneSnapshotsResponse
+	26, // 36: icebath.backup.v1.BackupService.Contents:output_type -> icebath.backup.v1.ContentsResponse
+	5,  // 37: icebath.backup.v1.BackupService.Check:output_type -> icebath.backup.v1.Event
+	26, // [26:38] is the sub-list for method output_type
+	14, // [14:26] is the sub-list for method input_type
+	14, // [14:14] is the sub-list for extension type_name
+	14, // [14:14] is the sub-list for extension extendee
+	0,  // [0:14] is the sub-list for field type_name
 }
 
 func init() { file_icebath_backup_v1_backup_proto_init() }
@@ -2165,7 +2246,7 @@ func file_icebath_backup_v1_backup_proto_init() {
 	if File_icebath_backup_v1_backup_proto != nil {
 		return
 	}
-	file_icebath_backup_v1_backup_proto_msgTypes[4].OneofWrappers = []any{
+	file_icebath_backup_v1_backup_proto_msgTypes[5].OneofWrappers = []any{
 		(*Event_Line)(nil),
 		(*Event_Progress)(nil),
 		(*Event_Done)(nil),
@@ -2176,7 +2257,7 @@ func file_icebath_backup_v1_backup_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_icebath_backup_v1_backup_proto_rawDesc), len(file_icebath_backup_v1_backup_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   28,
+			NumMessages:   29,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

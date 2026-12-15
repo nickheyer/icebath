@@ -2,9 +2,11 @@ package checkpoints
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -32,10 +34,15 @@ func (s *Store) must(st step, args ...string) (string, error) {
 }
 
 // reclaim expires reflogs, runs git gc, recreates bare repo directories, and clears the pending marker.
+// Store objects needed by active marks are temporarily pinned while gc deletes unreachable objects.
 func (s *Store) reclaim() error {
 	if _, err := s.must(step{}, "reflog", "expire", "--expire=now", "--all"); err != nil {
 		return err
 	}
+	if err := s.pin(); err != nil {
+		return err
+	}
+	defer s.unpin()
 	if _, err := s.must(step{timeout: s.timeout * 3}, "gc", "--prune=now", "--quiet"); err != nil {
 		return err
 	}
@@ -77,8 +84,10 @@ func (s *Store) commits(name string) ([]string, error) {
 // rewrite replays the kept commits with their trees, dates, and messages, then updates the ref if unchanged.
 func (s *Store) rewrite(name string, original, keep []string, collect bool) error {
 	parent := ""
+	replayed := map[string]string{}
 	for _, sha := range keep {
-		metadata, err := s.must(step{}, "log", "-1", "--format=%T%x00%aI%x00%cI%x00%s", sha)
+		// Replays the full commit message because trailing lines record excluded paths.
+		metadata, err := s.must(step{}, "log", "-1", "--format=%T%x00%aI%x00%cI%x00%B", sha)
 		if err != nil {
 			return err
 		}
@@ -86,16 +95,18 @@ func (s *Store) rewrite(name string, original, keep []string, collect bool) erro
 		if len(fields) != 4 {
 			return errors.New("Invalid checkpoint record " + sha + ".")
 		}
-		args := []string{"commit-tree", fields[0], "--no-gpg-sign", "-m", fields[3]}
+		args := []string{"commit-tree", fields[0], "--no-gpg-sign", "-F", "-"}
 		if parent != "" {
 			args = append(args, "-p", parent)
 		}
-		if parent, err = s.must(step{env: map[string]string{"GIT_AUTHOR_DATE": fields[1], "GIT_COMMITTER_DATE": fields[2]}}, args...); err != nil {
+		replay := step{env: map[string]string{"GIT_AUTHOR_DATE": fields[1], "GIT_COMMITTER_DATE": fields[2]}, input: []byte(fields[3] + "\n")}
+		if parent, err = s.must(replay, args...); err != nil {
 			return err
 		}
 		if parent == "" {
 			return errors.New("git did not create a checkpoint.")
 		}
+		replayed[sha] = parent
 	}
 	if parent == "" {
 		return errors.New("Cannot remove a project's last checkpoint.")
@@ -103,11 +114,63 @@ func (s *Store) rewrite(name string, original, keep []string, collect bool) erro
 	if _, err := s.must(step{}, "update-ref", name, parent, original[len(original)-1]); err != nil {
 		return err
 	}
+	s.realias(strings.TrimPrefix(name, refPrefix+"/"), replayed)
 	if collect {
 		return s.reclaim()
 	}
 	s.markPending()
 	return nil
+}
+
+// aliasPath returns the file mapping pre-replay checkpoint IDs for project to their current replayed IDs.
+func (s *Store) aliasPath(project string) string {
+	return filepath.Join(s.store(), aliasDir, project+".json")
+}
+
+// realias updates the project's checkpoint ID alias map under the store lock after history replay.
+// Earlier checkpoint IDs (such as safety checkpoints printed by /rollback) stay resolvable even after gc collects the old commits.
+// Chained replays update existing aliases to the newest ID and drop aliases for pruned checkpoints.
+func (s *Store) realias(project string, replayed map[string]string) {
+	path := s.aliasPath(project)
+	known, err := fsx.ReadJSON[map[string]string](path)
+	if err != nil {
+		log.Warn().Err(err).Str("aliases", path).Msg("Could not read previous checkpoint IDs, rewriting the alias map")
+	}
+	next := maps.Clone(replayed)
+	for earlier, was := range known {
+		if now, kept := replayed[was]; kept {
+			next[earlier] = now
+		}
+	}
+	data, err := json.Marshal(next)
+	if err == nil {
+		if err = os.MkdirAll(filepath.Dir(path), 0o700); err == nil {
+			err = fsx.Write(path, data, 0o600)
+		}
+	}
+	if err != nil {
+		log.Warn().Err(err).Str("aliases", path).Msg("Could not save updated IDs for replayed checkpoints")
+	}
+}
+
+// aliased resolves a full or prefix pre-replay checkpoint ID to its current replayed ID, or returns "" if absent or ambiguous.
+func (s *Store) aliased(project, reference string) string {
+	known, err := fsx.ReadJSON[map[string]string](s.aliasPath(project))
+	if err != nil || reference == "" {
+		return ""
+	}
+	reference = strings.ToLower(strings.TrimSpace(reference))
+	found := ""
+	for earlier, now := range known {
+		if !strings.HasPrefix(earlier, reference) {
+			continue
+		}
+		if found != "" && found != now {
+			return ""
+		}
+		found = now
+	}
+	return found
 }
 
 // keepNewest trims ref name to the newest count snapshots, deferring garbage collection.
@@ -132,9 +195,19 @@ func (s *Store) refs() ([]string, error) {
 }
 
 // dropRound drops the oldest snapshot from each project once if the store exceeds limit, deferring garbage collection.
+// If pending garbage from an earlier rewrite or canceled restore pushes the store over limit, it runs gc first and skips dropping
+// snapshots if that frees enough space. Marks never write to the store, so gc does not run on tool calls unless already pending.
 func (s *Store) dropRound(limit int64) (bool, error) {
 	if limit <= 0 || size(s.store()) <= limit {
 		return false, nil
+	}
+	if s.pending() {
+		if err := s.reclaim(); err != nil {
+			return false, err
+		}
+		if size(s.store()) <= limit {
+			return false, nil
+		}
 	}
 	names, err := s.refs()
 	if err != nil {
@@ -220,7 +293,7 @@ type PruneOptions struct {
 	Orphans bool
 	// Target store size limit in MB (0 disables).
 	MaxTotalMB int
-	// Optional set of project hashes eligible for orphan removal; nil allows all.
+	// Optional set of project hashes eligible for orphan removal (nil allows all).
 	Allow map[string]bool
 }
 
@@ -239,7 +312,7 @@ func (s *Store) Prune(o PruneOptions) (Pruned, error) {
 	if !fsx.Exists(s.base) {
 		return pruned, nil
 	}
-	release, err := lock(s.base)
+	release, err := lock(context.Background(), s.base)
 	if err != nil {
 		pruned.Errors++
 		log.Warn().Err(err).Msg("Checkpoint maintenance stopped")
@@ -279,8 +352,11 @@ func (s *Store) prune(o PruneOptions, pruned *Pruned) error {
 		pruned.Freed = max(pruned.Freed, before-size(s.base))
 		return nil
 	}
+	// Expire stale background command records and their marks before sweeping unreferenced marks.
+	s.expireHeld()
+	s.sweepMarks()
 	git.SweepTemp(s.store(), git.StaleAge)
-	// A git gc killed in the store leaves its commit-graph and pack locks behind, and they would block every later snapshot.
+	// Clear stale commit-graph and pack lock files left if an earlier git gc was killed.
 	git.SweepObjectLocks(s.store())
 	deleted := false
 	for _, meta := range s.projects() {
@@ -302,6 +378,7 @@ func (s *Store) prune(o PruneOptions, pruned *Pruned) error {
 		os.Remove(s.index(meta.Hash))
 		os.Remove(s.meta(meta.Hash))
 		os.Remove(s.ledgerPath(meta.Hash))
+		os.Remove(s.aliasPath(meta.Hash))
 		deleted = true
 		if reason == "orphan" {
 			pruned.Orphans++
@@ -389,7 +466,7 @@ func AutoPrune(cfg *config.Config) (bool, Pruned, error) {
 
 // claim records the cleanup timestamp under the store lock so concurrent startups prune at most once per interval.
 func (s *Store) claim(interval time.Duration) bool {
-	release, err := lock(s.base)
+	release, err := lock(context.Background(), s.base)
 	if err != nil {
 		return false
 	}
@@ -520,7 +597,7 @@ func (s *Store) Clear() (int64, error) {
 		return 0, nil
 	}
 	freed := size(s.base)
-	release, err := lock(s.base)
+	release, err := lock(context.Background(), s.base)
 	if err != nil {
 		return 0, err
 	}
@@ -545,7 +622,7 @@ func (s *Store) ClearLegacy() Cleared {
 	if !fsx.Exists(s.base) {
 		return cleared
 	}
-	release, err := lock(s.base)
+	release, err := lock(context.Background(), s.base)
 	if err != nil {
 		cleared.Errors++
 		log.Warn().Err(err).Msg("Could not clear archived checkpoint directories")

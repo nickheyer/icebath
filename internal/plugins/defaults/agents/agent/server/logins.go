@@ -23,6 +23,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
+	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -32,7 +33,16 @@ const busyRetry = 30 * time.Second
 // accountWaits tracks timers for pending account-reset retries per session.
 type accountWaits struct {
 	mu     sync.Mutex
+	seq    uint64
 	timers map[string]*time.Timer
+	tokens map[string]uint64
+}
+
+// armed reports whether this process has an active account-reset timer for session id.
+func (w *accountWaits) armed(id string) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.timers[id] != nil
 }
 
 // armedWait persists a pending retry scheduled for an account reset.
@@ -46,6 +56,56 @@ type armedWait struct {
 	At       time.Time `json:"at"`
 	// Process key owning this timer.
 	Owner string `json:"owner"`
+	// Unique ID for the last user message when the wait was armed, used after a restart to verify the session did not advance.
+	Message string `json:"message,omitempty"`
+	// True when the wait was adopted from disk across a restart (not persisted to JSON).
+	adopted bool
+	// Run queue sequence and last-active timestamp at adoption time, used to detect turns that ran in this process after adoption.
+	seq    int
+	active time.Time
+}
+
+// lastSent returns the unique ID for the latest retryable user message, or "" if none exists or the store cannot be read.
+func (a *Agent) lastSent(r *run) string {
+	_, sent, err := a.sent(r)
+	if err != nil || len(sent) == 0 {
+		return ""
+	}
+	return sent[len(sent)-1].GetUid()
+}
+
+// awaitingReply reports whether message is still the latest retryable user message with no completed assistant reply after it.
+func (a *Agent) awaitingReply(r *run, message string) bool {
+	if message == "" {
+		return false
+	}
+	history, sent, err := a.sent(r)
+	if err != nil || len(sent) == 0 {
+		return false
+	}
+	last := sent[len(sent)-1]
+	if last.GetUid() != message {
+		return false
+	}
+	at := slices.Index(history, last)
+	if at < 0 {
+		return false
+	}
+	for _, m := range history[at+1:] {
+		if m.GetRole() != sessionsv1.Role_ROLE_ASSISTANT || m.GetFailed() || m.GetModelOnly() {
+			continue
+		}
+		// Ledger settlement closes failed turns with a failed_turn assistant boundary, and hidden or withheld
+		// rows are scaffolding rather than completed replies.
+		switch m.GetDisplay() {
+		case "failed_turn", "hidden", "withheld":
+			continue
+		}
+		if sessions.TurnStatus(m.GetRole(), len(m.GetToolCalls()) > 0, m.GetFinishReason()) == sessions.StatusComplete {
+			return false
+		}
+	}
+	return true
 }
 
 // accountKey and exhaustedKey return per-provider session override keys.
@@ -179,6 +239,8 @@ func (a *Agent) SetAccount(ctx context.Context, id, name, account, onExhausted s
 		out.Said += " It applies once the session uses " + instance.Label() + "."
 	}
 	if retry {
+		// Cancel any armed reset wait because this call retries immediately.
+		a.cancelWait(r.profileName(), id)
 		switch err := a.Retry(ctx, id); {
 		case err == nil:
 			out.Retried = true
@@ -444,6 +506,7 @@ func (a *Agent) cancelWait(profile, id string) bool {
 	a.waits.mu.Lock()
 	timer := a.waits.timers[id]
 	delete(a.waits.timers, id)
+	delete(a.waits.tokens, id)
 	a.waits.mu.Unlock()
 	if timer != nil {
 		timer.Stop()
@@ -463,25 +526,30 @@ func (a *Agent) arm(w armedWait) {
 	if a.waits.timers == nil {
 		a.waits.timers = map[string]*time.Timer{}
 	}
+	if a.waits.tokens == nil {
+		a.waits.tokens = map[string]uint64{}
+	}
 	if prev := a.waits.timers[w.Session]; prev != nil {
 		prev.Stop()
 	}
-	var timer *time.Timer
-	timer = time.AfterFunc(delay, func() {
+	a.waits.seq++
+	token := a.waits.seq
+	a.waits.tokens[w.Session] = token
+	a.waits.timers[w.Session] = time.AfterFunc(delay, func() {
 		defer spared("retrying a reply after its account wait")
-		a.fire(w, timer)
+		a.fire(w, token)
 	})
-	a.waits.timers[w.Session] = timer
 }
 
 // fire retries the session's last turn when an armed wait triggers, rescheduling if busy.
-func (a *Agent) fire(w armedWait, timer *time.Timer) {
+func (a *Agent) fire(w armedWait, token uint64) {
 	a.waits.mu.Lock()
-	if a.waits.timers[w.Session] != timer {
+	if a.waits.timers[w.Session] == nil || a.waits.tokens[w.Session] != token {
 		a.waits.mu.Unlock()
 		return
 	}
 	delete(a.waits.timers, w.Session)
+	delete(a.waits.tokens, w.Session)
 	a.waits.mu.Unlock()
 	if a.ctx.Err() != nil || w.Owner != a.processKey() {
 		return
@@ -512,14 +580,31 @@ func (a *Agent) fire(w armedWait, timer *time.Timer) {
 	if err == nil {
 		r.mu.Lock()
 		busy := r.busy
+		// Retry only when the last turn still failed on this wait's provider.
+		// If a turn succeeded, was stopped, or failed on another provider in this process, drop the wait.
+		sameProvider := r.heldOn == w.Provider ||
+			(r.heldOn == "" && r.limit != nil && (r.limit.GetProvider() == "" || r.limit.GetProvider() == w.Provider) &&
+				(r.sent == nil || r.sent.route.Provider == "" || r.sent.route.Provider == w.Provider))
+		waiting := r.failed && sameProvider
+		ranHere := r.seq != w.seq || r.sent != nil || !r.touched.IsZero() || (!w.active.IsZero() && !r.life.active.Equal(w.active))
 		r.mu.Unlock()
-		if busy {
+		// In-memory failure state is lost across restarts, so an adopted wait falls back to the stored transcript
+		// only if no turn has run in this process yet and no assistant reply completed after the failed message.
+		if !busy && !waiting && w.adopted && !ranHere && w.Message != "" {
+			waiting = a.awaitingReply(r, w.Message)
+		}
+		switch {
+		case busy:
 			w.At = time.Now().Add(busyRetry)
 			a.arm(w)
 			return
-		}
-		if err := a.Retry(a.ctx, w.Session); err != nil {
-			log.Warn().Str("session", w.Session).Err(err).Msg("Armed account wait failed to retry turn")
+		case !waiting:
+			log.Info().Str("session", w.Session).Str("provider", w.Provider).
+				Msg("Dropped armed account wait because the failed turn is no longer pending")
+		default:
+			if err := a.Retry(a.ctx, w.Session); err != nil {
+				log.Warn().Str("session", w.Session).Err(err).Msg("Armed account wait failed to retry turn")
+			}
 		}
 	}
 	a.storeWaits(w.Profile, func(waits []armedWait) []armedWait {
@@ -573,7 +658,8 @@ func (a *Agent) WaitAccount(ctx context.Context, id, name string, now, cancel bo
 		held = instance.Account
 	}
 	out.Account = &agentv1.Account{Id: held, Name: accountTitle(instance, held)}
-	w := armedWait{Session: id, Profile: profile, Provider: instance.ID, Account: held, Name: out.Account.Name, At: until, Owner: a.processKey()}
+	w := armedWait{Session: id, Profile: profile, Provider: instance.ID, Account: held, Name: out.Account.Name, At: until, Owner: a.processKey(),
+		Message: a.lastSent(r)}
 	a.storeWaits(profile, func(waits []armedWait) []armedWait {
 		return append(slices.DeleteFunc(waits, func(kept armedWait) bool { return kept.Session == id }), w)
 	})
@@ -585,12 +671,21 @@ func (a *Agent) WaitAccount(ctx context.Context, id, name string, now, cancel bo
 // adoptWaits claims pending account waits for session from exited processes and arms their timers.
 func (a *Agent) adoptWaits(profile, session string) {
 	self := a.processKey()
+	var seq int
+	var active time.Time
+	if r := a.here(session); r != nil {
+		r.mu.Lock()
+		seq, active = r.seq, r.life.active
+		r.mu.Unlock()
+	}
 	var adopted []armedWait
 	a.storeWaits(profile, func(waits []armedWait) []armedWait {
 		for i := range waits {
 			if waits[i].Session == session && waits[i].Owner != self {
 				waits[i].Owner = self
-				adopted = append(adopted, waits[i])
+				w := waits[i]
+				w.adopted, w.seq, w.active = true, seq, active
+				adopted = append(adopted, w)
 			}
 		}
 		return waits
@@ -610,6 +705,7 @@ func (a *Agent) carryWaits(profile, previous, next string) {
 	if timer != nil {
 		timer.Stop()
 		delete(a.waits.timers, previous)
+		delete(a.waits.tokens, previous)
 	}
 	a.waits.mu.Unlock()
 	if timer == nil {

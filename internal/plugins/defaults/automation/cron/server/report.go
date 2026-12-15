@@ -32,12 +32,19 @@ func (s *Scheduler) FireReporting(ctx context.Context, cfg *config.Config, ref, 
 	if session == "" && author == nil {
 		return s.Fire(ctx, cfg, ref, extra)
 	}
-	job, err := s.Job(ctx, cfg, ref)
+	jobs, err := storeOf(cfg).Load()
+	if err != nil {
+		return err
+	}
+	job, err := Find(jobs, ref)
 	if err != nil {
 		return err
 	}
 	if problem := scanPrompt(extra); problem != "" {
 		return errors.New(problem)
+	}
+	if err := steered(ctx, job, extra != ""); err != nil {
+		return err
 	}
 	var report func(ctx context.Context, done Done)
 	if session != "" {

@@ -153,7 +153,7 @@ func TestTrackAndArchiveIsolationAcrossDeviceLeases(t *testing.T) {
 	if got, want := r.KnownReads(cfg, "sess-1"), []string{"/agent/a.txt", "/c/Users/alice/b.txt"}; !slices.Equal(got, want) {
 		t.Fatalf("KnownReads() = %v, want %v", got, want)
 	}
-	r.Dispatched(&tools.Call{Name: "terminal", SessionID: "sess-1", Env: &tools.Env{Config: cfg}})
+	r.Dispatched(t.Context(), &tools.Call{Name: "terminal", SessionID: "sess-1", Env: &tools.Env{Config: cfg}})
 	if _, ok := r.memory.cachedMissing(agentTrack, "read", "/shared/missing.txt", true); ok {
 		t.Fatal("Dispatched should clear agent missing-path cache")
 	}

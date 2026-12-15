@@ -51,6 +51,9 @@ type Records interface {
 	Clear(ctx context.Context, profile string) error
 	// Rekey updates sessions, chat keys, and routes when a profile is renamed from old to renamed.
 	Rekey(ctx context.Context, old, renamed string) error
+	// Movable reports why Rekey would refuse that rename right now, or nil, and changes nothing. It is asked before the profile's
+	// folder is renamed, since a refusal after it would leave the records under a name that no longer exists.
+	Movable(ctx context.Context, old, renamed string) error
 	// End marks the session ended with reason, preserving the first end reason recorded.
 	End(ctx context.Context, id, reason string) error
 	// Reopen clears a user-initiated boundary end reason when resuming a conversation; compression boundaries are never cleared.
@@ -175,7 +178,8 @@ type Change struct {
 	// ModelConfig merges keys into session model_config (nil values delete keys).
 	ModelConfig map[string]any
 	Peer        *sessionsv1.Peer
-	Yolo        *bool
+	// ApprovalMode sets the session's own approval mode: manual, smart, off, or empty to follow the profile's mode.
+	ApprovalMode *string
 	// Surface updates the current surface while preserving the creation source.
 	Surface *string
 	// Account sets the provider account used by the session.

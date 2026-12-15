@@ -208,3 +208,76 @@ func TestAnswerFailureLogsSafely(t *testing.T) {
 		t.Errorf("log entries = %v", logged)
 	}
 }
+
+// racing is a test transport with an unbuffered receive channel. Sending a request puts its answer on the channel, then a notification
+// that the read loop takes only once it has passed the answer on, and then ends the request's context with cancel, so the answer and the
+// end of the context reach the waiting request together. Notifications sent to the server are recorded.
+type racing struct {
+	recv   chan *Message
+	cancel context.CancelFunc
+	once   sync.Once
+	mu     sync.Mutex
+	sent   []string
+}
+
+func (r *racing) Send(_ context.Context, msg *Message) error {
+	if !msg.IsRequest() {
+		r.mu.Lock()
+		r.sent = append(r.sent, msg.Method)
+		r.mu.Unlock()
+		return nil
+	}
+	answer, err := NewResponse(msg.ID, map[string]any{})
+	if err != nil {
+		return err
+	}
+	note, err := NewNotification(MethodProgress, map[string]any{"progressToken": "token-a", "progress": 1})
+	if err != nil {
+		return err
+	}
+	r.recv <- answer
+	r.recv <- note
+	r.cancel()
+	return nil
+}
+
+func (r *racing) Receive() <-chan *Message { return r.recv }
+
+func (r *racing) Err() error { return nil }
+
+func (r *racing) Close() error {
+	r.once.Do(func() { close(r.recv) })
+	return nil
+}
+
+func (r *racing) Label() string { return "test" }
+
+// TestAnswerArrivingWithTheDeadlineIsKept verifies that an answer the session has already taken when the request's context ends is
+// returned, not reported as the end of the context, and that the server is not asked to cancel a request it answered.
+func TestAnswerArrivingWithTheDeadlineIsKept(t *testing.T) {
+	transport := &racing{recv: make(chan *Message)}
+	session := NewSession(transport, SessionOptions{Name: "srv"})
+	t.Cleanup(func() { session.Close() })
+	for range 64 {
+		ctx, cancel := context.WithCancel(context.Background())
+		transport.cancel = cancel
+		done := make(chan error, 1)
+		go func() { done <- session.Ping(ctx) }()
+		timer := time.NewTimer(10 * time.Second)
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatalf("Ping answered as its context ended = %v, want the answer kept", err)
+			}
+		case <-timer.C:
+			t.Fatal("timed out waiting for Ping to return")
+		}
+		timer.Stop()
+		cancel()
+	}
+	transport.mu.Lock()
+	defer transport.mu.Unlock()
+	if len(transport.sent) != 0 {
+		t.Errorf("the client sent %v for answered requests, want nothing", transport.sent)
+	}
+}

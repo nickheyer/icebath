@@ -139,6 +139,7 @@ func (a *API) botAdmit(ctx context.Context, cfg *config.Config, session string, 
 	if err := a.refusing(cfg); err != nil {
 		return BotReceipt{}, nil, false, err
 	}
+	defer a.attend()()
 	receipt, ours, err := chats.BotTurn(ctx, cfg, session, ask.text, ask.author, wait)
 	if err != nil || !ours {
 		return BotReceipt{}, nil, false, err
@@ -411,7 +412,9 @@ func (a *API) botFollow(cfg *config.Config, chats BotChats, id string, receipt B
 	a.live[id] = run
 	a.mu.Unlock()
 	a.prune()
+	release := a.attend()
 	go func() {
+		defer release()
 		defer cancel()
 		for receipt.open() {
 			next, err := chats.BotWait(ctx, cfg, receipt.Delivery, botWait)

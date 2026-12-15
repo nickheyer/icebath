@@ -320,6 +320,11 @@ type sentBy struct {
 	platform string
 	window   bool
 	stand    standing
+	// Command limits the sender runs under and the chat app the command is judged as coming from, which a command run from inside this
+	// one keeps (writing.commands, writing.derived and writing.app).
+	commands []string
+	derived  bool
+	app      string
 }
 
 type sentByKey struct{}

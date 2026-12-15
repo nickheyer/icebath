@@ -23,7 +23,18 @@ func (r *renderer) filter(n string, v any, argExprs []expr, kwExprs []keyword) (
 	return r.apply(n, v, c)
 }
 
+// apply runs filter n on v, charging step work proportional to v and charging any newly produced output against the render memory
+// budget.
 func (r *renderer) apply(n string, v any, c *call) (any, error) {
+	r.step(weight(v))
+	out, err := r.applied(n, v, c)
+	if err == nil {
+		r.produced(out, v)
+	}
+	return out, err
+}
+
+func (r *renderer) applied(n string, v any, c *call) (any, error) {
 	switch n {
 	case "abs":
 		switch x := v.(type) {
@@ -79,7 +90,7 @@ func (r *renderer) apply(n string, v any, c *call) (any, error) {
 			if !caseSensitive {
 				x, y = lowerIfString(x), lowerIfString(y)
 			}
-			out, _ := compare(x, y)
+			out, _ := r.compare(x, y)
 			return out
 		})
 		if truthy(c.arg(2, "reverse", false)) {
@@ -89,12 +100,12 @@ func (r *renderer) apply(n string, v any, c *call) (any, error) {
 	case "escape", "e", "forceescape":
 		return html.EscapeString(text(v)), nil
 	case "first":
-		if l := iterate(v); len(l) > 0 {
+		if l := r.iterate(v); len(l) > 0 {
 			return l[0], nil
 		}
 		return Undefined{"first"}, nil
 	case "last":
-		if l := iterate(v); len(l) > 0 {
+		if l := r.iterate(v); len(l) > 0 {
 			return l[len(l)-1], nil
 		}
 		return Undefined{"last"}, nil
@@ -172,18 +183,18 @@ func (r *renderer) apply(n string, v any, c *call) (any, error) {
 	case "join":
 		var parts []string
 		attribute := c.arg(1, "attribute", nil)
-		for _, item := range iterate(v) {
+		for _, item := range r.iterate(v) {
 			if attribute != nil {
 				item, _ = getattrPath(item, attribute)
 			}
-			parts = append(parts, toString(item))
+			parts = append(parts, r.str(item))
 		}
-		return strings.Join(parts, text(c.arg(0, "d", ""))), nil
+		return joined(parts, text(c.arg(0, "d", ""))), nil
 	case "list":
 		if s, ok := v.(string); ok {
-			return &List{Items: iterate(s)}, nil
+			return &List{Items: r.iterate(s)}, nil
 		}
-		return &List{Items: slices.Clone(iterate(v))}, nil
+		return &List{Items: slices.Clone(r.iterate(v))}, nil
 	case "lower":
 		return pyLower(text(v)), nil
 	case "upper":
@@ -192,7 +203,7 @@ func (r *renderer) apply(n string, v any, c *call) (any, error) {
 		out := &List{}
 		if attribute := c.arg(-1, "attribute", nil); attribute != nil {
 			def := c.arg(-1, "default", nil)
-			for _, item := range iterate(v) {
+			for _, item := range r.iterate(v) {
 				got, err := getattrPath(item, attribute)
 				if err != nil {
 					return nil, err
@@ -208,7 +219,7 @@ func (r *renderer) apply(n string, v any, c *call) (any, error) {
 			return nil, errors.New("chat: map requires a filter or attribute")
 		}
 		inner := &call{args: c.args[1:], kwargs: c.kwargs, r: r}
-		for _, item := range iterate(v) {
+		for _, item := range r.iterate(v) {
 			got, err := r.apply(text(c.args[0]), item, inner)
 			if err != nil {
 				return nil, err
@@ -217,13 +228,13 @@ func (r *renderer) apply(n string, v any, c *call) (any, error) {
 		}
 		return out, nil
 	case "max", "min":
-		l := iterate(v)
+		l := r.iterate(v)
 		if len(l) == 0 {
 			return Undefined{n}, nil
 		}
 		best := l[0]
 		for _, item := range l[1:] {
-			order, err := compare(lowerIfString(item), lowerIfString(best))
+			order, err := r.compare(lowerIfString(item), lowerIfString(best))
 			if err != nil {
 				return nil, err
 			}
@@ -235,7 +246,7 @@ func (r *renderer) apply(n string, v any, c *call) (any, error) {
 	case "reject", "select", "rejectattr", "selectattr":
 		return r.selectFilter(n, v, c)
 	case "replace":
-		return strings.Replace(text(v), text(c.arg(0, "old", "")), text(c.arg(1, "new", "")), int(intOf(c.arg(2, "count", int64(-1))))), nil
+		return replaced(text(v), text(c.arg(0, "old", "")), text(c.arg(1, "new", "")), int(intOf(c.arg(2, "count", int64(-1))))), nil
 	case "reverse":
 		switch x := v.(type) {
 		case string:
@@ -243,7 +254,7 @@ func (r *renderer) apply(n string, v any, c *call) (any, error) {
 			slices.Reverse(runes)
 			return string(runes), nil
 		}
-		out := &List{Items: slices.Clone(iterate(v))}
+		out := &List{Items: slices.Clone(r.iterate(v))}
 		slices.Reverse(out.Items)
 		return out, nil
 	case "round":
@@ -259,14 +270,14 @@ func (r *renderer) apply(n string, v any, c *call) (any, error) {
 		return math.Round(f*scale) / scale, nil
 	case "safe", "string", "pprint":
 		if n == "pprint" {
-			return repr(v), nil
+			return r.repr(v), nil
 		}
 		if n == "string" {
 			return text(v), nil
 		}
 		return v, nil
 	case "sort":
-		out := &List{Items: slices.Clone(iterate(v))}
+		out := &List{Items: slices.Clone(r.iterate(v))}
 		attribute := c.arg(2, "attribute", nil)
 		caseSensitive := truthy(c.arg(1, "case_sensitive", false))
 		var failed error
@@ -278,7 +289,7 @@ func (r *renderer) apply(n string, v any, c *call) (any, error) {
 			if !caseSensitive {
 				a, b = lowerIfString(a), lowerIfString(b)
 			}
-			order, err := compare(a, b)
+			order, err := r.compare(a, b)
 			if err != nil {
 				failed = err
 			}
@@ -291,7 +302,7 @@ func (r *renderer) apply(n string, v any, c *call) (any, error) {
 	case "sum":
 		var total any = c.arg(1, "start", int64(0))
 		attribute := c.arg(0, "attribute", nil)
-		for _, item := range iterate(v) {
+		for _, item := range r.iterate(v) {
 			if attribute != nil {
 				item, _ = getattrPath(item, attribute)
 			}
@@ -347,7 +358,7 @@ func (r *renderer) apply(n string, v any, c *call) (any, error) {
 		if seps, ok := c.arg(-1, "separators", nil).(*List); ok && len(seps.Items) == 2 {
 			item, key = text(seps.Items[0]), text(seps.Items[1])
 		}
-		return toJSON(v, indent, item, key, truthy(c.arg(-1, "sort_keys", false)), 0), nil
+		return r.json(v, indent, item, key, truthy(c.arg(-1, "sort_keys", false))), nil
 	case "trim":
 		if chars := c.arg(0, "chars", nil); chars != nil {
 			return strings.Trim(text(v), text(chars)), nil
@@ -375,7 +386,7 @@ func (r *renderer) apply(n string, v any, c *call) (any, error) {
 		attribute := c.arg(1, "attribute", nil)
 		caseSensitive := truthy(c.arg(0, "case_sensitive", false))
 		var seen []any
-		for _, item := range iterate(v) {
+		for _, item := range r.iterate(v) {
 			key := item
 			if attribute != nil {
 				key, _ = getattrPath(item, attribute)
@@ -383,7 +394,7 @@ func (r *renderer) apply(n string, v any, c *call) (any, error) {
 			if !caseSensitive {
 				key = lowerIfString(key)
 			}
-			if slices.ContainsFunc(seen, func(s any) bool { return equal(s, key) }) {
+			if slices.ContainsFunc(seen, func(s any) bool { return r.equal(s, key) }) {
 				continue
 			}
 			seen = append(seen, key)
@@ -399,7 +410,7 @@ func (r *renderer) apply(n string, v any, c *call) (any, error) {
 		}
 		out := &List{}
 		var cur *List
-		for _, item := range iterate(v) {
+		for _, item := range r.iterate(v) {
 			if cur == nil || len(cur.Items) == size {
 				cur = &List{}
 				out.Items = append(out.Items, cur)
@@ -416,9 +427,9 @@ func (r *renderer) apply(n string, v any, c *call) (any, error) {
 		attribute := c.arg(0, "attribute", nil)
 		var keys []any
 		groups := map[int]*List{}
-		for _, item := range iterate(v) {
+		for _, item := range r.iterate(v) {
 			key, _ := getattrPath(item, attribute)
-			at := slices.IndexFunc(keys, func(k any) bool { return equal(k, key) })
+			at := slices.IndexFunc(keys, func(k any) bool { return r.equal(k, key) })
 			if at < 0 {
 				at = len(keys)
 				keys = append(keys, key)
@@ -430,7 +441,7 @@ func (r *renderer) apply(n string, v any, c *call) (any, error) {
 		for i := range order {
 			order[i] = i
 		}
-		slices.SortStableFunc(order, func(a, b int) int { out, _ := compare(keys[a], keys[b]); return out })
+		slices.SortStableFunc(order, func(a, b int) int { out, _ := r.compare(keys[a], keys[b]); return out })
 		out := &List{}
 		for _, i := range order {
 			out.Items = append(out.Items, &List{Items: []any{keys[i], groups[i]}, Tuple: true})
@@ -489,7 +500,7 @@ func (r *renderer) selectFilter(n string, v any, c *call) (any, error) {
 	if len(args) > 0 {
 		test, args = text(args[0]), args[1:]
 	}
-	for _, item := range iterate(v) {
+	for _, item := range r.iterate(v) {
 		subject := item
 		if byAttr {
 			subject, _ = getattrPath(item, attribute)
@@ -573,11 +584,11 @@ func (r *renderer) test(n string, v any, args []any) (bool, error) {
 		}
 		return false, nil
 	case "equalto", "eq", "==", "sameas":
-		return equal(v, arg()), nil
+		return r.equal(v, arg()), nil
 	case "ne", "!=":
-		return !equal(v, arg()), nil
+		return !r.equal(v, arg()), nil
 	case "lt", "<", "lessthan", "le", "<=", "gt", ">", "greaterthan", "ge", ">=":
-		order, err := compare(v, arg())
+		order, err := r.compare(v, arg())
 		if err != nil {
 			return false, err
 		}
@@ -591,7 +602,7 @@ func (r *renderer) test(n string, v any, args []any) (bool, error) {
 		}
 		return order >= 0, nil
 	case "in":
-		return contains(arg(), v)
+		return r.contains(arg(), v)
 	case "divisibleby":
 		d := intOf(arg())
 		return d != 0 && intOf(v)%d == 0, nil
@@ -693,7 +704,7 @@ func (r *renderer) builtins() map[string]any {
 			for i := 0; ; i++ {
 				row := &List{Tuple: true}
 				for _, a := range c.args {
-					l := iterate(a)
+					l := r.iterate(a)
 					if i >= len(l) {
 						return out, nil
 					}

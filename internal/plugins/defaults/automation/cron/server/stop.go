@@ -86,7 +86,7 @@ func (s *Scheduler) Stop(cfg *config.Config, ref, why string) (Stopped, error) {
 				return nil
 			}
 			told, stopped.Dequeued = stored.QueuedReport, true
-			stored.Queued, stored.ManualRunPrompt, stored.QueuedReport = time.Time{}, "", nil
+			stored.Queued, stored.ManualRunPrompt, stored.QueuedReport, stored.QueuedKeys = time.Time{}, "", nil, nil
 			stored.QueuedAuthor, stored.QueuedPlace, stored.QueuedAsked = nil, "", ""
 			return nil
 		}); err != nil {

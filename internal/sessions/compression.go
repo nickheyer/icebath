@@ -2,6 +2,7 @@ package sessions
 
 import (
 	"context"
+	"slices"
 
 	"github.com/nickheyer/icebath/v2/internal/sessions/fault"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
@@ -19,6 +20,26 @@ type Compression interface {
 	Tip(ctx context.Context, id string) (string, error)
 	// Lineage returns all session IDs in the compression chain containing id, oldest first.
 	Lineage(ctx context.Context, id string) ([]string, error)
+}
+
+// TurnSegments returns the portion of the compression chain a turn covered. A later turn may already
+// have continued past last when usage is read. If the chain is unavailable, only last is known.
+func TurnSegments(ctx context.Context, store Compression, first, last string) []string {
+	if last == "" {
+		return nil
+	}
+	if first != last {
+		if chain, err := store.Lineage(ctx, last); err == nil {
+			start := 0
+			if first != "" {
+				start = slices.Index(chain, first)
+			}
+			if end := slices.Index(chain, last); start >= 0 && end >= start {
+				return chain[start : end+1]
+			}
+		}
+	}
+	return []string{last}
 }
 
 // ErrStale indicates the session was modified concurrently during summarization, matching fault.ErrHeldRowRewritten and fault.ErrConflict.

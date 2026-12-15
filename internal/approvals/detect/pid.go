@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/terminal"
+	"github.com/nickheyer/icebath/v2/internal/approvals/shell"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -45,10 +45,6 @@ var whatifBound = regexp.MustCompile(`(?i)-(?:wh[a-z]*|wi):`)
 // literal over-blocks, which is harmless for a kill naming the gateway.
 var substitution = regexp.MustCompile("`([^`]*)`|\\$\\(([^()]*)\\)")
 
-// Wrappers whose payload is a command string run in the same process namespace, with the options that introduce it (nil: every
-// operand).
-var stringRunners = map[string][]string{"eval": nil, "powershell": {"-c", "-command"}, "pwsh": {"-c", "-command"}, "cmd": {"/c", "/k"}}
-
 // Separators of a PowerShell comma list split across words.
 var commaSpace = regexp.MustCompile(`\s*,\s*`)
 
@@ -61,7 +57,7 @@ func targetsPID(command string, pid, depth int, rescan func(string) bool) bool {
 	}
 	// Only the top-level command can be a preview: a nested payload, script or substitution never is.
 	preview := depth == 0 && whatifPreview(command)
-	command = terminal.StripInertHeredocs(command)
+	command = shell.StripInertHeredocs(command)
 	if depth < maxScriptDepth {
 		for _, match := range substitution.FindAllStringSubmatchIndex(command, -1) {
 			start, end := match[2], match[3]
@@ -96,24 +92,43 @@ func targetsPID(command string, pid, depth int, rescan func(string) bool) bool {
 			break
 		}
 		segment = segment[min(offset, len(segment)):]
-		index, ok := executedIndex(segment)
+		first, ok := commandIndex(segment)
 		if !ok {
 			continue
 		}
-		name := strings.TrimSuffix(strings.ToLower(executableName(segment[index])), ".exe")
-		if name == "spps" {
-			name = "stop-process"
-		}
-		args := segment[index+1:]
-		switch {
-		case name == "kill" && killTargetsPID(args, pid):
-			return true
-		case (name == "taskkill" || name == "stop-process") && windowsTargetsPID(name, args, pid, preview):
-			return true
-		}
-		if flags, runner := stringRunners[name]; runner && depth < maxScriptDepth {
-			if payload := runnerPayload(flags, args); payload != "" && rescan(payload) {
+		// Inspects the command word and every wrapped command across all wrapper option interpretations.
+		for _, index := range commandStarts(segment, first) {
+			if index >= len(segment) {
+				continue
+			}
+			name := strings.TrimSuffix(strings.ToLower(executableName(segment[index])), ".exe")
+			if name == "spps" {
+				name = "stop-process"
+			}
+			args := segment[index+1:]
+			switch {
+			case name == "kill" && killTargetsPID(args, pid):
 				return true
+			case (name == "taskkill" || name == "stop-process") && windowsTargetsPID(name, args, pid, preview):
+				return true
+			}
+			if depth >= maxScriptDepth {
+				continue
+			}
+			var payloads []string
+			if name == "eval" {
+				payloads = append(payloads, strings.Join(args, " "))
+			}
+			if shell.CmdName(name) {
+				payloads = append(payloads, shell.CmdRuns(args)...)
+			}
+			if _, ps := shell.PowerShellName(name); ps {
+				payloads = append(payloads, shell.PowerShellScripts(name, args)...)
+			}
+			for _, payload := range payloads {
+				if payload != "" && rescan(payload) {
+					return true
+				}
 			}
 		}
 	}
@@ -386,17 +401,4 @@ func whatifPreview(command string) bool {
 		}
 	}
 	return false
-}
-
-// runnerPayload returns the command text a string runner hands to a parser, or "".
-func runnerPayload(flags, args []string) string {
-	if flags == nil {
-		return strings.Join(args, " ")
-	}
-	for i, arg := range args {
-		if slices.Contains(flags, strings.ToLower(arg)) {
-			return strings.Join(args[i+1:], " ")
-		}
-	}
-	return ""
 }

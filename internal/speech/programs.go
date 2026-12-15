@@ -39,7 +39,7 @@ func (s *Speech) SpeechPrograms() Programs {
 		Needs: []Placeholder{{Names: []string{"input_path", "text_path"}, Holds: "the input text file"},
 			{Names: []string{"output_path"}, Holds: "the output audio file"}},
 		names: func(cfg *config.Config) map[string]bool {
-			out := map[string]bool{}
+			out := map[string]bool{None: false, speechconfig.AutoVoice: false}
 			for _, v := range s.Voices(cfg) {
 				if _, seen := out[v.Name]; !seen {
 					out[v.Name] = v.Program

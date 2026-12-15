@@ -58,6 +58,8 @@ func (n *notes) Tools() []tools.Def {
 		Search:  tools.Listed,
 		// Agent's persistent notes.
 		Housekeeping: true,
+		// A change can wait for the user to approve it, so the handler reports when the change starts.
+		Starts: true,
 		Summary: func(args map[string]any, content string, _, _ int) string {
 			return fmt.Sprintf("[%s] %s on %s", Name, tools.SummaryText(args, "action", "?"), tools.SummaryText(args, "target", "?")) +
 				tools.SummaryFailure(content)
@@ -66,7 +68,7 @@ func (n *notes) Tools() []tools.Def {
 }
 
 // Dispatched notifies the review tracker when memory or skill_manage runs.
-func (n *notes) Dispatched(call *tools.Call) {
+func (n *notes) Dispatched(_ context.Context, call *tools.Call) {
 	n.reviews.Called(call.SessionID, call.Name)
 }
 
@@ -145,6 +147,7 @@ func (n *notes) run(ctx context.Context, call *tools.Call) outcome {
 	case gated.Refused != "":
 		return outcome{reply: refused(tools.BoundError(gated.Refused)), shown: gated.Message}
 	}
+	call.Starting(ctx)
 	result, err := store.Apply(ctx, target, ops)
 	if err != nil {
 		return failed(err)

@@ -3,6 +3,7 @@ package shellpath
 import (
 	"context"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -38,7 +39,7 @@ func (s *ShellPath) SetUp(ctx context.Context, files []string) ([]Line, string, 
 	say := func(state State, text string) { lines = append(lines, Line{Text: text, State: state}) }
 	var launchers, rcs, userPath []string
 	aliasDir, _ := profile.AliasDir()
-	aliases, _ := profile.Aliases()
+	aliases, _ := profile.AllAliasesIn(s.config.Dir())
 	if runtime.GOOS == "windows" {
 		for _, dir := range windowsFolders(l, aliasDir, len(aliases) > 0) {
 			if !may(UserPath) {
@@ -87,14 +88,16 @@ func (s *ShellPath) SetUp(ctx context.Context, files []string) ([]Line, string, 
 			}
 		}
 	}
-	for name, alias := range aliases {
-		if path, _ := profile.AliasPath(alias); s.config.Exists(name) || !may(path) {
-			continue
-		}
-		if removed, err := profile.RemoveAlias(alias); err != nil {
-			say(Bad, "Failed to remove shell command "+alias+" for deleted profile "+name+": "+said(err))
-		} else if removed {
-			say(Good, "Removed shell command "+alias+" for deleted profile "+name+".")
+	for _, name := range slices.Sorted(maps.Keys(aliases)) {
+		for _, alias := range aliases[name] {
+			if path, _ := profile.AliasPath(alias); s.config.Exists(name) || !may(path) {
+				continue
+			}
+			if removed, err := profile.RemoveAliasIn(s.config.Dir(), alias); err != nil {
+				say(Bad, "Failed to remove shell command "+alias+" for deleted profile "+name+": "+said(err))
+			} else if removed {
+				say(Good, "Removed shell command "+alias+" for deleted profile "+name+".")
+			}
 		}
 	}
 	shells, err := s.writeCompletions(ctx, in, may)

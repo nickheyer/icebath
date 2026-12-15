@@ -143,6 +143,10 @@ func (r *registrant) Tools() []tools.Def {
 			Live:    true,
 			// Executes Python locally via the code runner; unavailable without terminal access.
 			Runs: tools.RunsCode,
+			// A script can change any file, so the session's project is snapshotted and its changes attributed to the call.
+			Shell: script,
+			// The handler asks for approval to run a script on this computer, so it reports when the script starts.
+			Starts: true,
 			// Keep leading lines when truncating long script output.
 			Preview: tools.Preview{Long: true},
 		},
@@ -196,6 +200,8 @@ func (r *registrant) Tools() []tools.Def {
 			Effect:  tools.Mutates,
 			Search:  tools.Rare,
 			Live:    true,
+			// A card fill waits for the user to confirm it, so the handler reports when each action starts.
+			Starts: true,
 		},
 	}
 }

@@ -80,7 +80,12 @@ func (b *Backup) restored(scope Scope) {
 				Msg("Feature failed to reload restored files; it will reload them on restart")
 		}
 	}
-	// Clear cached profile configs so they reload from the restored files.
+	b.reread(scope)
+}
+
+// reread clears the cached profile settings of scope, and loads the shared settings again when scope holds them, so both are read
+// from the restored files.
+func (b *Backup) reread(scope Scope) {
 	for _, name := range scope.Profiles {
 		b.config.Forget(name)
 	}

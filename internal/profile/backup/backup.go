@@ -23,6 +23,7 @@ func (kept) Keeps(*config.Config) []backup.Kept {
 		{Path: "cache", Shared: true, Kind: backup.Never},
 		{Path: "acts.json", Shared: true, Kind: backup.Never},
 		{Path: "acts.lock", Shared: true, Kind: backup.Never},
+		{Path: "location", Shared: true, Kind: backup.Never},
 		{Path: "profile-exports", Shared: true, Title: "Profile exports"},
 	}
 }

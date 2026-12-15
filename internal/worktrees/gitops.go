@@ -9,12 +9,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/rs/zerolog/log"
 
@@ -30,7 +32,8 @@ func run(ctx context.Context, dir string, env map[string]string, timeout time.Du
 	return git.Run(ctx, dir, env, timeout, nil, args...)
 }
 
-// output executes git and returns trimmed stdout and whether the exit code was zero.
+// output executes git and returns trimmed stdout and whether the exit code was zero. It is for object names, counts and flags: a ref,
+// branch or remote name is read with run and printed, since trimming Unicode spaces would turn it into another name.
 func output(ctx context.Context, dir string, timeout time.Duration, args ...string) (string, bool, error) {
 	result, err := run(ctx, dir, nil, timeout, args...)
 	if err != nil {
@@ -41,6 +44,22 @@ func output(ctx context.Context, dir string, timeout time.Duration, args ...stri
 	}
 	return strings.TrimSpace(result.Stdout), true, nil
 }
+
+// printed splits git output into non-empty lines while trimming only line terminators, preserving trailing spaces in ref, branch, or
+// remote names.
+func printed(out string) []string {
+	var found []string
+	for _, line := range strings.Split(out, "\n") {
+		if line = strings.TrimSuffix(line, "\r"); line != "" {
+			found = append(found, line)
+		}
+	}
+	return found
+}
+
+// nameable reports whether a ref, branch, or file name read from git can be passed back safely. Non-UTF-8 bytes in git output are
+// replaced with U+FFFD, so names containing U+FFFD are never deleted, checked out, or archived.
+func nameable(name string) bool { return !strings.ContainsRune(name, utf8.RuneError) }
 
 // quiet runs git to completion and logs any error at debug level.
 func quiet(dir string, env map[string]string, timeout time.Duration, note string, args ...string) {
@@ -164,8 +183,8 @@ func includeLinks(tree, repo string) map[string]bool {
 		if info, err := os.Lstat(dst); err != nil || info.Mode()&os.ModeSymlink == 0 {
 			continue
 		}
-		a, errA := filepath.EvalSymlinks(dst)
-		b, errB := filepath.EvalSymlinks(filepath.Join(repo, entry))
+		a, errA := fsx.Real(dst)
+		b, errB := fsx.Real(filepath.Join(repo, entry))
 		if errA == nil && errB == nil && a == b {
 			links[strings.TrimRight(filepath.ToSlash(filepath.Clean(entry)), "/")] = true
 		}
@@ -173,10 +192,11 @@ func includeLinks(tree, repo string) map[string]bool {
 	return links
 }
 
-// localTrunk returns main, master, or the main worktree's branch for repositories without remotes.
+// localTrunk returns the full ref for main, master, or the main worktree's branch in repos without remotes, avoiding tag collisions.
+// Detached main worktrees, Claimed branches (which icebath auto-deletes), and non-UTF-8 branch names (see nameable) return "".
 func localTrunk(ctx context.Context, path string, timeout time.Duration) (string, error) {
-	for _, name := range []string{"main", "master"} {
-		out, ok, err := output(ctx, path, timeout, "rev-parse", "--verify", "--quiet", "refs/heads/"+name)
+	for _, name := range []string{"refs/heads/main", "refs/heads/master"} {
+		out, ok, err := output(ctx, path, timeout, "rev-parse", "--verify", "--quiet", name)
 		if err != nil {
 			return "", err
 		}
@@ -184,22 +204,25 @@ func localTrunk(ctx context.Context, path string, timeout time.Duration) (string
 			return name, nil
 		}
 	}
-	listing, _, err := output(ctx, path, timeout, "worktree", "list", "--porcelain")
+	listing, err := run(ctx, path, nil, timeout, "worktree", "list", "--porcelain")
 	if err != nil {
 		return "", err
 	}
-	first, _, _ := strings.Cut(listing, "\n\n")
-	for line := range strings.Lines(first) {
-		if branch, ok := strings.CutPrefix(strings.TrimRight(line, "\r\n"), "branch refs/heads/"); ok {
-			return strings.TrimSpace(branch), nil
+	if listing.Code != 0 {
+		return "", nil
+	}
+	first, _, _ := strings.Cut(listing.Stdout, "\n\n")
+	for _, line := range printed(first) {
+		if branch, ok := strings.CutPrefix(line, "branch refs/heads/"); ok && !Claimed(branch) && nameable(branch) {
+			return "refs/heads/" + branch, nil
 		}
 	}
 	return "", nil
 }
 
-// mergeBase returns the origin trunk ref, or the local trunk if no remotes exist.
+// mergeBase returns the full origin trunk ref, or the local trunk ref when no remotes exist, avoiding short-name tag collisions.
 func mergeBase(ctx context.Context, path string, timeout time.Duration) (string, error) {
-	for _, candidate := range []string{"origin/HEAD", "origin/main", "origin/master"} {
+	for _, candidate := range []string{"refs/remotes/origin/HEAD", "refs/remotes/origin/main", "refs/remotes/origin/master"} {
 		out, ok, err := output(ctx, path, timeout, "rev-parse", "--verify", "--quiet", candidate)
 		if err != nil {
 			return "", err
@@ -237,7 +260,8 @@ func unpushed(ctx context.Context, tree string, timeout time.Duration) bool {
 		}
 		against = []string{trunk}
 	}
-	commits, ok, err := output(ctx, tree, timeout, append([]string{"log", "--oneline", "HEAD", "--not"}, against...)...)
+	// The closing -- keeps a file named HEAD in the tree from making the revision ambiguous, which git refuses.
+	commits, ok, err := output(ctx, tree, timeout, git.LogArgs(slices.Concat([]string{"--oneline", "HEAD", "--not"}, against, []string{"--"})...)...)
 	return err != nil || !ok || commits != ""
 }
 
@@ -288,22 +312,27 @@ func deepen(repo string, env map[string]string, timeout time.Duration) bool {
 	if !Shallow(ctx, repo, 5*time.Second) {
 		return true
 	}
-	remotes, ok, err := output(ctx, repo, 10*time.Second, "remote")
+	remotes, err := run(ctx, repo, nil, 10*time.Second, "remote")
 	if err != nil {
 		log.Debug().Err(err).Msg("Deepening shallow repo failed (non-fatal)")
 		return false
 	}
-	names := git.Lines(remotes)
-	if !ok || len(names) == 0 {
+	names := printed(remotes.Stdout)
+	if remotes.Code != 0 || len(names) == 0 {
 		return false
 	}
 	remote := names[0]
 	if slices.Contains(names, "origin") {
 		remote = "origin"
 	}
+	// Skip option-like remote names from untrusted repository config so git never parses the remote name as a flag.
+	if git.OptionLike(remote) {
+		log.Debug().Str("remote", remote).Msg("Skipping shallow clone deepen: remote name starts with a dash")
+		return false
+	}
 	defer git.MarkPromisor(repo)
 	for _, extra := range [][]string{{"--filter=blob:none"}, nil} {
-		result, err := run(ctx, repo, env, timeout, append([]string{"fetch", remote, "--unshallow"}, extra...)...)
+		result, err := run(ctx, repo, env, timeout, git.FetchArgs(slices.Concat([]string{"--unshallow"}, extra, []string{"--", remote})...)...)
 		if err != nil {
 			log.Debug().Err(err).Msg("Deepening shallow repo failed (non-fatal)")
 			return false
@@ -428,7 +457,7 @@ func allMerged(ctx context.Context, tree string, timeout time.Duration, ahead in
 		}
 		return merged
 	}
-	counted, ok, err := output(ctx, tree, timeout, "rev-list", "--count", base+"..HEAD")
+	counted, ok, err := output(ctx, tree, timeout, "rev-list", "--count", base+"..HEAD", "--")
 	if err != nil || !ok {
 		return false
 	}
@@ -446,40 +475,88 @@ func allMerged(ctx context.Context, tree string, timeout time.Duration, ahead in
 		return false
 	}
 	lines := git.Lines(cherry.Stdout)
-	return keep(len(lines) > 0 && !slices.ContainsFunc(lines, func(line string) bool { return !strings.HasPrefix(line, "-") }))
+	matched := cherryMatched(lines)
+	if len(lines) == 0 || len(matched) < len(lines) {
+		return keep(false)
+	}
+	changes, err := run(ctx, tree, nil, timeout, changeLog(matched)...)
+	if err != nil || changes.Code != 0 {
+		return false
+	}
+	return keep(cherryLacking(lines, changes.Stdout) == 0)
 }
 
-// currentBranch returns tree's checked-out branch name, or empty if detached or unknown.
+// cherryMatched returns the commits git cherry marks with -, which carry a change upstream already has.
+func cherryMatched(lines []string) []string {
+	var out []string
+	for _, line := range lines {
+		if commit, ok := strings.CutPrefix(line, "- "); ok {
+			out = append(out, commit)
+		}
+	}
+	return out
+}
+
+// changeLog returns the git arguments that list commits, each as a NUL and its name followed by the files it changes.
+func changeLog(commits []string) []string {
+	return git.LogArgs(slices.Concat([]string{"--no-walk=unsorted", "--format=%x00%H", "--name-only"}, commits, []string{"--"})...)
+}
+
+// cherryLacking counts commits from git cherry not present upstream: all "+" commits, plus any "-" commits that modify no files
+// according to changes (from changeLog). Because git compares patches, empty commits match any other empty commit regardless of message.
+func cherryLacking(lines []string, changes string) int {
+	changing := map[string]bool{}
+	for _, entry := range strings.Split(changes, "\x00") {
+		commit, files, _ := strings.Cut(entry, "\n")
+		if strings.TrimSpace(files) != "" {
+			changing[strings.TrimSpace(commit)] = true
+		}
+	}
+	lacking := 0
+	for _, line := range lines {
+		if commit, ok := strings.CutPrefix(line, "- "); !ok || !changing[commit] {
+			lacking++
+		}
+	}
+	return lacking
+}
+
+// currentBranch returns tree's checked-out branch name verbatim, or "" if detached, unknown, or not valid UTF-8.
+// Reads the full ref to avoid ambiguity with a tag sharing the same name.
 func currentBranch(ctx context.Context, tree string, timeout time.Duration) string {
-	branch, ok, err := output(ctx, tree, timeout, "rev-parse", "--abbrev-ref", "HEAD")
-	if err != nil || !ok || branch == "HEAD" {
+	result, err := run(ctx, tree, nil, timeout, "symbolic-ref", "--quiet", "HEAD")
+	if err != nil || result.Code != 0 {
+		return ""
+	}
+	branch, attached := strings.CutPrefix(strings.TrimRight(result.Stdout, "\r\n"), "refs/heads/")
+	if !attached || !nameable(branch) {
 		return ""
 	}
 	return branch
 }
 
-// prMerged checks via gh whether tree's branch has a merged PR on GitHub.
+// prMerged reports via gh whether a merged GitHub pull request from tree's branch carried tree's HEAD: the request's head commit is
+// HEAD or descends from it, so every local commit reached the base branch. A request merged before later local commits does not count.
 func prMerged(tree string, env map[string]string, timeout time.Duration, cache *verdicts) bool {
-	branch := currentBranch(context.Background(), tree, timeout)
+	ctx := context.Background()
+	branch := currentBranch(ctx, tree, timeout)
 	if branch == "" {
 		return false
 	}
-	key := ""
+	head := headOf(ctx, tree, timeout)
+	if head == "" {
+		return false
+	}
+	key := "pr-merged:" + branch + ":" + head
 	if cache != nil {
-		sha, _, err := output(context.Background(), tree, timeout, "rev-parse", "HEAD")
-		if err != nil {
-			return false
-		}
-		if sha != "" {
-			key = "pr-merged:" + branch + ":" + sha
-			if merged, ok := cache.get(key); ok && merged {
-				return true
-			}
+		if merged, ok := cache.get(key); ok && merged {
+			return true
 		}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	listing, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, packages.Lookup("gh", env), "pr", "list", "--head", branch, "--state", "merged", "--json", "number", "--limit", "1")
+	cmd := exec.CommandContext(listing, packages.Lookup("gh", env), "pr", "list", "--head="+branch, "--state=merged", "--json=headRefOid",
+		"--limit=50")
 	cmd.Dir = tree
 	cmd.Env = proc.Environ(env)
 	proc.HideWindow(cmd)
@@ -487,15 +564,101 @@ func prMerged(tree string, env map[string]string, timeout time.Duration, cache *
 	if err != nil {
 		return false
 	}
-	var prs []any
+	var prs []struct {
+		Head string `json:"headRefOid"`
+	}
 	if text := strings.TrimSpace(string(out)); text != "" && json.Unmarshal([]byte(text), &prs) != nil {
 		return false
 	}
-	merged := len(prs) > 0
-	if merged && cache != nil && key != "" {
+	tips := make([]string, 0, len(prs))
+	for _, pr := range prs {
+		tips = append(tips, pr.Head)
+	}
+	merged := carried(ctx, tree, head, tips, timeout)
+	if merged && cache != nil {
 		cache.set(key, true)
 	}
 	return merged
+}
+
+// Full SHA-1 or SHA-256 object name.
+var objectName = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
+
+// carried reports whether head matches or precedes any commit in tips within tree's repository.
+func carried(ctx context.Context, tree, head string, tips []string, timeout time.Duration) bool {
+	if slices.Contains(tips, head) {
+		return true
+	}
+	env := plain()
+	for _, tip := range tips {
+		if !objectName.MatchString(tip) {
+			continue
+		}
+		result, err := run(ctx, tree, env, timeout, "merge-base", "--is-ancestor", "--", head, tip)
+		if err == nil && result.Code == 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// headOf returns the commit tree's HEAD is on, or "" when HEAD is unborn or git could not read it.
+func headOf(ctx context.Context, tree string, timeout time.Duration) string {
+	head, ok, err := output(ctx, tree, timeout, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
+	if err != nil || !ok || !objectName.MatchString(head) {
+		return ""
+	}
+	return head
+}
+
+// End of the line git prints after it deletes a branch: the abbreviated commit the branch pointed at.
+var deletedFrom = regexp.MustCompile(`\(was ([0-9a-f]{4,64})\)\.\s*$`)
+
+// deleteAt deletes branch from repo if it still points at tip after the caller proved tip is reachable without it.
+// It returns whether the branch was deleted and, if not, a reason phrased to follow "because". Protected branches, names that cannot
+// be passed safely to git (see nameable), and branches pointing elsewhere are skipped, and git refuses branches checked out or under
+// rebase or bisect in a worktree. Because git lacks an atomic delete that both checks the expected commit and refuses checked-out
+// branches, deleteAt compares the deleted commit printed by git against tip and restores the branch if it moved in between.
+func deleteAt(ctx context.Context, repo, branch, tip string, timeout time.Duration) (bool, string) {
+	switch {
+	case protected[branch]:
+		return false, "it is a protected branch"
+	case !nameable(branch):
+		return false, "its name is not valid UTF-8"
+	case branch == "" || !objectName.MatchString(tip):
+		return false, "its expected commit is unknown"
+	}
+	env := plain()
+	// The line git prints on deleting is read below, so git is asked for it untranslated.
+	env["LC_ALL"] = "C"
+	ref := "refs/heads/" + branch
+	at, err := run(ctx, repo, env, timeout, "rev-parse", "--verify", "--quiet", ref+"^{commit}")
+	switch {
+	case err != nil:
+		return false, "git could not read it (" + strings.TrimRight(err.Error(), ".") + ")"
+	case at.Code != 0:
+		return false, "it no longer exists"
+	case strings.TrimSpace(at.Stdout) != tip:
+		return false, "it moved since it was checked"
+	}
+	deleted, err := run(ctx, repo, env, timeout, "branch", "-D", "--", branch)
+	switch {
+	case err != nil:
+		return false, "git could not delete it (" + strings.TrimRight(err.Error(), ".") + ")"
+	case deleted.Code != 0:
+		return false, "git refused to delete it (" + strings.TrimRight(tail(deleted.Stderr), ".") + ")"
+	}
+	was := deletedFrom.FindStringSubmatch(deleted.Stdout)
+	if was == nil || strings.HasPrefix(tip, was[1]) {
+		return true, ""
+	}
+	restored, err := run(ctx, repo, env, timeout, "update-ref", "--no-deref", ref, was[1], "")
+	if err != nil || restored.Code != 0 {
+		log.Warn().Str("repo", repo).Str("branch", branch).Str("commit", was[1]).
+			Msg("A branch moved during deletion and could not be restored. Recreate it with git branch.")
+		return false, "it moved during deletion and git could not restore it to " + was[1]
+	}
+	return false, "it moved since it was checked"
 }
 
 // remoteHeads returns origin's branch-to-SHA map from ls-remote, or nil on error.
@@ -504,7 +667,7 @@ func remoteHeads(ctx context.Context, repo string, env map[string]string, timeou
 	if env == nil {
 		return nil
 	}
-	result, err := run(ctx, repo, env, timeout, "ls-remote", "--heads", "origin")
+	result, err := run(ctx, repo, env, timeout, git.LsRemoteArgs("--heads", "--", "origin")...)
 	if err != nil || result.Code != 0 {
 		return nil
 	}
@@ -512,7 +675,7 @@ func remoteHeads(ctx context.Context, repo string, env map[string]string, timeou
 	for line := range strings.Lines(result.Stdout) {
 		sha, name, ok := strings.Cut(strings.TrimRight(line, "\r\n"), "\t")
 		if branch, isHead := strings.CutPrefix(name, "refs/heads/"); ok && isHead {
-			heads[strings.TrimSpace(branch)] = strings.TrimSpace(sha)
+			heads[branch] = strings.TrimSpace(sha)
 		}
 	}
 	return heads

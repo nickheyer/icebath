@@ -203,7 +203,7 @@ func (r *registrant) createSandbox(ctx context.Context, cfg *config.Config, key 
 	if err != nil {
 		return nil, err
 	}
-	dir, err := r.desktop.SandboxProfile(env)
+	dir, err := r.desktop.SandboxProfile(cfg, env)
 	if err != nil {
 		return nil, err
 	}
@@ -267,7 +267,7 @@ func (r *registrant) sandboxAlive(ctx context.Context, cfg *config.Config, s *se
 	user, err := r.desktop.User(env)
 	var dir string
 	if err == nil {
-		dir, err = r.desktop.SandboxProfile(env)
+		dir, err = r.desktop.SandboxProfile(cfg, env)
 	}
 	if err != nil {
 		log.Debug().Err(err).Msg("sandbox browser liveness probe failed")

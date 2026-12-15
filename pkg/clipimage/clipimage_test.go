@@ -19,11 +19,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gen2brain/avif"
 	"golang.org/x/image/bmp"
+
+	"github.com/nickheyer/icebath/v2/internal/images/imagestest"
 )
 
-// pictures returns a small test PNG and matching BMP.
-func pictures(t *testing.T) ([]byte, []byte) {
+// samples returns a small test PNG and matching BMP.
+func samples(t *testing.T) ([]byte, []byte) {
 	t.Helper()
 	img := image.NewRGBA(image.Rect(0, 0, 3, 2))
 	img.Set(1, 1, color.RGBA{R: 200, A: 255})
@@ -76,7 +79,7 @@ func TestSourcesOfEachSystem(t *testing.T) {
 }
 
 func TestPngpasteSavesAndAnEmptyFileIsNone(t *testing.T) {
-	picture, _ := pictures(t)
+	picture, _ := samples(t)
 	s := &script{reply: func(argv []string) (Output, error) {
 		if argv[0] == "pngpaste" {
 			if err := os.WriteFile(argv[1], picture, 0o600); err != nil {
@@ -103,7 +106,7 @@ func TestPngpasteSavesAndAnEmptyFileIsNone(t *testing.T) {
 }
 
 func TestOsascriptBitmapAndItsFailure(t *testing.T) {
-	picture, _ := pictures(t)
+	picture, _ := samples(t)
 	for _, reply := range []string{"", "fail"} {
 		s := &script{reply: func(argv []string) (Output, error) {
 			switch {
@@ -130,7 +133,7 @@ func TestOsascriptBitmapAndItsFailure(t *testing.T) {
 }
 
 func TestOnlyCopiedImageFilesAreClipboardImages(t *testing.T) {
-	picture, _ := pictures(t)
+	picture, _ := samples(t)
 	for name, want := range map[string]bool{"shot.png": true, "notes.txt": false} {
 		src := filepath.Join(t.TempDir(), name)
 		os.WriteFile(src, picture, 0o600)
@@ -153,7 +156,7 @@ func TestOnlyCopiedImageFilesAreClipboardImages(t *testing.T) {
 }
 
 func TestWSLStrategiesInTurnAndStrictBase64(t *testing.T) {
-	picture, _ := pictures(t)
+	picture, _ := samples(t)
 	encoded := base64.StdEncoding.EncodeToString(picture) + "\n"
 	replies := []func() (Output, error){failed, failed, func() (Output, error) { return said(encoded) }}
 	s := &script{reply: func(argv []string) (Output, error) {
@@ -180,7 +183,7 @@ func TestWSLStrategiesInTurnAndStrictBase64(t *testing.T) {
 }
 
 func TestWindowsFindsAPowerShellThatAnswers(t *testing.T) {
-	picture, _ := pictures(t)
+	picture, _ := samples(t)
 	s := &script{reply: func(argv []string) (Output, error) {
 		switch {
 		case argv[0] == "powershell":
@@ -205,7 +208,7 @@ func TestWaylandTypesAndPreference(t *testing.T) {
 			t.Errorf("%q: %q, want %q", listed, got, want)
 		}
 	}
-	_, picture := pictures(t)
+	_, picture := samples(t)
 	s := &script{reply: func(argv []string) (Output, error) {
 		switch joined(argv) {
 		case "wl-paste --list-types":
@@ -222,7 +225,7 @@ func TestWaylandTypesAndPreference(t *testing.T) {
 }
 
 func TestX11TargetsAndAFailedExtraction(t *testing.T) {
-	picture, _ := pictures(t)
+	picture, _ := samples(t)
 	for _, breaks := range []bool{false, true} {
 		s := &script{reply: func(argv []string) (Output, error) {
 			switch joined(argv) {
@@ -244,7 +247,7 @@ func TestX11TargetsAndAFailedExtraction(t *testing.T) {
 }
 
 func TestLinuxGoesOnToTheNextDisplay(t *testing.T) {
-	picture, _ := pictures(t)
+	picture, _ := samples(t)
 	s := &script{reply: func(argv []string) (Output, error) {
 		switch {
 		case argv[0] == "powershell.exe":
@@ -265,7 +268,7 @@ func TestLinuxGoesOnToTheNextDisplay(t *testing.T) {
 }
 
 func TestImageMagickWhenTheDecodersFail(t *testing.T) {
-	picture, _ := pictures(t)
+	picture, _ := samples(t)
 	odd := []byte("not an image any decoder reads")
 	if _, err := Made(context.Background(), nil, odd); err == nil {
 		t.Fatal("expected error for unreadable image")
@@ -363,7 +366,7 @@ func TestBlockerOfEachSystem(t *testing.T) {
 }
 
 func TestDataURLs(t *testing.T) {
-	picture, _ := pictures(t)
+	picture, _ := samples(t)
 	url := "data:image/png;base64," + base64.StdEncoding.EncodeToString(picture)
 	if !DataURL(url+"\n") || DataURL("data:text/plain;base64,aGk=") || DataURL("see "+url) {
 		t.Fatal("DataURL classification failed")
@@ -383,7 +386,7 @@ func TestUsableText(t *testing.T) {
 }
 
 func TestKeepAndSweep(t *testing.T) {
-	picture, _ := pictures(t)
+	picture, _ := samples(t)
 	dir := t.TempDir()
 	old := filepath.Join(dir, "clipboard-old.png")
 	os.WriteFile(old, picture, 0o600)
@@ -399,5 +402,230 @@ func TestKeepAndSweep(t *testing.T) {
 	}
 	if _, err := os.Stat(old); err == nil {
 		t.Fatal("stale clipboard image was not pruned")
+	}
+}
+
+// TestPastedAVIFBecomesPNG pastes an AVIF data URL and expects a PNG of the image's size, as the server's attach path converts it, and
+// expects AVIF files with boxes that make the AVIF reader panic to give an error.
+func TestPastedAVIFBecomesPNG(t *testing.T) {
+	var encoded bytes.Buffer
+	if err := avif.Encode(&encoded, image.NewNRGBA(image.Rect(0, 0, 6, 4))); err != nil {
+		t.Fatal(err)
+	}
+	img, err := FromDataURL("data:image/avif;base64," + base64.StdEncoding.EncodeToString(encoded.Bytes()))
+	if err != nil || !bytes.HasPrefix(img.PNG, signature) || img.Width != 6 || img.Height != 4 {
+		t.Fatalf("FromDataURL(AVIF) = %dx%d, %v, want a 6x4 PNG", img.Width, img.Height, err)
+	}
+	for name, data := range map[string][]byte{"empty pitm": imagestest.EmptyPitm(), "wrapped box": imagestest.WrappedBox()} {
+		if _, err := Made(context.Background(), nil, data); err == nil {
+			t.Errorf("Made(%s AVIF) returned no error", name)
+		}
+	}
+}
+
+// TestLargeCopiedBMPConvertsToPNGAndOversizedFileIsRefused verifies a 30 MB copied BMP read via osascript furl
+// converts to PNG without truncation, while a file over maxSource returns tooLarge with its real size and skips
+// ImageMagick completely.
+func TestLargeCopiedBMPConvertsToPNGAndOversizedFileIsRefused(t *testing.T) {
+	dir := t.TempDir()
+
+	// Valid uncompressed 3200x3200 24-bit BMP (~30.7 MB, > MaxBytes, < maxSource).
+	bmpPath := filepath.Join(dir, "large.bmp")
+	var buf bytes.Buffer
+	if err := bmp.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 3200, 3200))); err != nil {
+		t.Fatal(err)
+	}
+	if buf.Len() <= MaxBytes || buf.Len() >= maxSource {
+		t.Fatalf("unexpected BMP size %d, want between %d and %d", buf.Len(), MaxBytes, maxSource)
+	}
+	if err := os.WriteFile(bmpPath, buf.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s := &script{reply: func(argv []string) (Output, error) {
+		switch {
+		case argv[0] == "pngpaste":
+			return missing()
+		case argv[2] == "clipboard info":
+			return said("«class furl», 28")
+		case strings.Contains(argv[2], "«class furl»"):
+			return said(bmpPath + "\n")
+		}
+		return failed()
+	}}
+	img, err := Read(context.Background(), System{OS: "darwin"}, s.run)
+	if err != nil {
+		t.Fatalf("Read(30 MB BMP) failed: %v", err)
+	}
+	if !bytes.HasPrefix(img.PNG, signature) || img.Width != 3200 || img.Height != 3200 {
+		t.Fatalf("Read(30 MB BMP) = %dx%d PNG=%v, want 3200x3200 PNG", img.Width, img.Height, bytes.HasPrefix(img.PNG, signature))
+	}
+
+	// File of maxSource+1 bytes returns tooLarge naming its real size and "64 MB" with no ImageMagick invocation.
+	oversizedPath := filepath.Join(dir, "huge.bmp")
+	f, err := os.Create(oversizedPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Truncate(maxSource + 1); err != nil {
+		f.Close()
+		t.Fatal(err)
+	}
+	f.Close()
+	overScript := &script{reply: func(argv []string) (Output, error) {
+		switch {
+		case argv[0] == "pngpaste":
+			return missing()
+		case argv[2] == "clipboard info":
+			return said("«class furl», 28")
+		case strings.Contains(argv[2], "«class furl»"):
+			return said(oversizedPath + "\n")
+		}
+		return failed()
+	}}
+	_, err = Read(context.Background(), System{OS: "darwin"}, overScript.run)
+	tl, ok := errors.AsType[tooLarge](err)
+	if !ok || tl.size != maxSource+1 {
+		t.Fatalf("Read(maxSource+1) err = %v, want tooLarge(%d)", err, maxSource+1)
+	}
+	if !strings.Contains(err.Error(), "64 MB") || !strings.Contains(err.Error(), "67.1 MB") {
+		t.Fatalf("tooLarge error = %q, want real size and 64 MB limit", err.Error())
+	}
+	for _, argv := range overScript.runs {
+		if argv[0] == "magick" || argv[0] == "convert" {
+			t.Fatalf("ImageMagick was unexpectedly invoked: %v", argv)
+		}
+	}
+}
+
+// TestWrittenEdgeCases verifies written returns (nil, nil) for missing, empty, and directory paths.
+func TestWrittenEdgeCases(t *testing.T) {
+	dir := t.TempDir()
+	empty := filepath.Join(dir, "empty.png")
+	if err := os.WriteFile(empty, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, path := range map[string]string{
+		"missing":   filepath.Join(dir, "missing.png"),
+		"empty":     empty,
+		"directory": dir,
+	} {
+		data, err := written(path)
+		if data != nil || err != nil {
+			t.Errorf("written(%s) = (%d bytes, %v), want (nil, nil)", name, len(data), err)
+		}
+	}
+}
+
+// TestOversizedPowerShellOfferedMagickAndCapped verifies T117 size-limit propagation across PowerShell, offered
+// (wl-paste/xclip), ImageMagick, capped stdout buffering, and unconvertible Made payloads.
+func TestOversizedPowerShellOfferedMagickAndCapped(t *testing.T) {
+	// PowerShell exit code 3 with TOOLARGE <size> returns tooLarge with that size.
+	psTooLarge := &script{reply: func(argv []string) (Output, error) {
+		if argv[0] == "powershell.exe" && strings.Contains(argv[4], "FileDropList") {
+			return Output{Stdout: []byte("TOOLARGE 99999999\r\n"), Code: oversizedCode}, nil
+		}
+		return failed()
+	}}
+	_, err := Read(context.Background(), System{OS: "linux", WSL: true}, psTooLarge.run)
+	if tl, ok := errors.AsType[tooLarge](err); !ok || tl.size != 99999999 {
+		t.Fatalf("PowerShell TOOLARGE = %v, want tooLarge(99999999)", err)
+	}
+
+	// PowerShell exit code 3 with unrecognized text is passed over.
+	psOther := &script{reply: func(argv []string) (Output, error) {
+		if argv[0] == "powershell.exe" {
+			return Output{Stdout: []byte("something else"), Code: oversizedCode}, nil
+		}
+		return missing()
+	}}
+	if _, err := Read(context.Background(), System{OS: "linux", WSL: true}, psOther.run); !errors.Is(err, ErrNone) {
+		t.Fatalf("PowerShell code 3 non-TOOLARGE = %v, want ErrNone", err)
+	}
+
+	// PowerShell runner hitting capped stdout overflow propagates tooLarge instead of ErrNone.
+	psOver := &script{reply: func(argv []string) (Output, error) {
+		if argv[0] == "powershell.exe" {
+			return Output{}, errOutputOver
+		}
+		return missing()
+	}}
+	if _, err := Read(context.Background(), System{OS: "linux", WSL: true}, psOver.run); !errors.As(err, new(tooLarge)) {
+		t.Fatalf("PowerShell errOutputOver = %v, want tooLarge", err)
+	}
+
+	// offered with stdout over maxSource gives tooLarge.
+	bigStdout := make([]byte, maxSource+1)
+	wlOver := &script{reply: func(argv []string) (Output, error) {
+		switch joined(argv) {
+		case "wl-paste --list-types":
+			return said("image/png\n")
+		case "wl-paste --type image/png":
+			return Output{Stdout: bigStdout}, nil
+		}
+		return missing()
+	}}
+	if tl, ok := errors.AsType[tooLarge](func() error {
+		_, err := Read(context.Background(), System{OS: "linux", Wayland: true}, wlOver.run)
+		return err
+	}()); !ok || tl.size != maxSource+1 {
+		t.Fatalf("offered over maxSource = (%+v, %v), want tooLarge(%d)", tl, ok, maxSource+1)
+	}
+
+	// offered when Run overflows capped stdout propagates tooLarge instead of ErrNone.
+	wlCap := &script{reply: func(argv []string) (Output, error) {
+		switch joined(argv) {
+		case "wl-paste --list-types":
+			return said("image/png\n")
+		case "wl-paste --type image/png":
+			return Output{}, errOutputOver
+		}
+		return missing()
+	}}
+	if _, err := Read(context.Background(), System{OS: "linux", Wayland: true}, wlCap.run); !errors.As(err, new(tooLarge)) {
+		t.Fatalf("offered errOutputOver = %v, want tooLarge", err)
+	}
+
+	// ImageMagick output larger than maxSource propagates tooLarge out of magick and Made.
+	magickOver := &script{reply: func(argv []string) (Output, error) {
+		outPath := strings.TrimPrefix(argv[2], "png:")
+		f, err := os.Create(outPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := f.Truncate(maxSource + 5); err != nil {
+			f.Close()
+			t.Fatal(err)
+		}
+		f.Close()
+		return Output{}, nil
+	}}
+	_, err = Made(context.Background(), magickOver.run, []byte("unrecognized-format-bytes"))
+	if tl, ok := errors.AsType[tooLarge](err); !ok || tl.size != maxSource+5 {
+		t.Fatalf("Made(oversized magick output) = %v, want tooLarge(%d)", err, maxSource+5)
+	}
+
+	// capped accepts exact base64(maxSource bytes) without overflowing.
+	exactB64 := base64.StdEncoding.EncodedLen(maxSource)
+	c := &capped{}
+	chunk := bytes.Repeat([]byte("A"), 1<<20)
+	for rem := exactB64; rem > 0; {
+		n := min(rem, len(chunk))
+		if _, err := c.Write(chunk[:n]); err != nil {
+			t.Fatalf("capped refused exact base64(maxSource) at remaining %d: %v", rem, err)
+		}
+		rem -= n
+	}
+	if c.over || c.Len() != exactB64 {
+		t.Fatalf("capped state = (len=%d, over=%v), want (len=%d, over=false)", c.Len(), c.over, exactB64)
+	}
+	if _, err := c.Write(make([]byte, maxOutput-exactB64+1)); !errors.Is(err, errOutputOver) || !c.over {
+		t.Fatalf("capped past maxOutput = (%v, over=%v), want errOutputOver and over=true", err, c.over)
+	}
+
+	// Made with unconvertible data larger than MaxBytes reports "Cannot convert" without naming a size.
+	unconvertible := bytes.Repeat([]byte("Z"), MaxBytes+1)
+	_, err = Made(context.Background(), nil, unconvertible)
+	if err == nil || !strings.Contains(err.Error(), "Cannot convert") || strings.Contains(err.Error(), "MB") {
+		t.Fatalf("Made(unconvertible > MaxBytes) = %v, want Cannot convert without size", err)
 	}
 }

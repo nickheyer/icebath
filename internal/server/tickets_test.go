@@ -15,7 +15,7 @@ func TestAHostTicketServesEveryHostedProfile(t *testing.T) {
 	}
 	mint := func(scope string) string {
 		t.Helper()
-		text, err := tickets.Mint("default", "uid:1000", PurposeInteractive, scope, false)
+		text, err := tickets.Mint("default", "uid:1000", PurposeInteractive, scope, false, Peer{})
 		if err != nil {
 			t.Fatal(err)
 		}

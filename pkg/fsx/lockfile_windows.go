@@ -66,7 +66,9 @@ func openLockFile(path string, flags int, perm os.FileMode) (*os.File, error) {
 	return f, nil
 }
 
-// tighten refuses a lock file f opened at path that is not a singly linked regular file, and restricts its DACL before writing into it.
+// tighten validates lock file f before writing to it, rejecting non-regular or multi-linked files
+// because stamping truncates the file. It then enforces private or group-shared ACLs via
+// settleLockACL, matching the permission contract on Unix.
 func tighten(f *os.File, path string) error {
 	var info windows.ByHandleFileInformation
 	if err := windows.GetFileInformationByHandle(windows.Handle(f.Fd()), &info); err != nil {
@@ -78,7 +80,7 @@ func tighten(f *os.File, path string) error {
 	if info.NumberOfLinks > 1 {
 		return &UnsafeLockError{Path: path, Linked: true}
 	}
-	return tightenLockACL(f, path)
+	return settleLockACL(f, path)
 }
 
 // planted reports whether err already signals an unsafe planted lock entry.
@@ -87,8 +89,51 @@ func planted(err error) bool {
 	return errors.As(err, &unsafe)
 }
 
-// replaceStale never removes a lock file on Windows: an open that fails there is a sharing violation, which means a live holder.
-func replaceStale(_ string, cause error) (bool, error) { return false, cause }
+// replaceStale removes an inaccessible lock file at path after proving no process holds it: it
+// opens the file read-only, checks that any recorded holder is dead, acquires a read-only lock,
+// and moves the file aside while holding that lock so late lockers cannot share locks across old
+// and new files (callers verify stillNames). Returns true when path can be retried, or a
+// ForeignLockError if the file is actively held, unreadable, or cannot be removed.
+func replaceStale(path string, cause error) (bool, error) {
+	if !errors.Is(cause, windows.ERROR_ACCESS_DENIED) || reparseTag(path) != 0 {
+		return false, cause
+	}
+	probe, err := openLockFile(path, os.O_RDONLY, 0)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return true, nil
+	case planted(err):
+		return false, err
+	case errors.Is(err, fs.ErrPermission):
+		return false, &ForeignLockError{Path: path}
+	case err != nil:
+		return false, cause
+	}
+	defer probe.Close()
+	if r, _ := recorded(probe); alive(r) {
+		return false, &ForeignLockError{Path: path, Held: true}
+	}
+	free, err := tryLock(probe)
+	switch {
+	case err != nil:
+		// Cannot verify the file is free on a volume that does not support file locks.
+		return false, &ForeignLockError{Path: path}
+	case !free:
+		if !sameFile(probe, path) {
+			// Another same-account process already replaced the stale file, so retry opening it.
+			return true, nil
+		}
+		return false, &ForeignLockError{Path: path, Held: true}
+	}
+	defer unlock(probe)
+	if !sameFile(probe, path) {
+		return true, nil
+	}
+	if err := discard(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return false, &ForeignLockError{Path: path}
+	}
+	return true, nil
+}
 
 // sameFile reports whether path (without traversing reparse points) still resolves to the same underlying file as f.
 func sameFile(f *os.File, path string) bool {

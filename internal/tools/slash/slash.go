@@ -3,6 +3,7 @@ package slash
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -59,7 +60,7 @@ func (f filler) run(ctx context.Context, call *slash.Call) (string, error) {
 	case search:
 		return f.searched(call, words[1:])
 	case enable, disable:
-		return f.turned(call, verb, words[1:])
+		return f.turned(ctx, call, verb, words[1:])
 	case place:
 		return f.placed(ctx, call, words[1:])
 	case "":
@@ -207,10 +208,13 @@ func (f filler) searched(call *slash.Call, words []string) (string, error) {
 }
 
 // turned enables or disables the named tools, toolsets, groups, or "server:tool" MCP tools for the session's profile.
-func (f filler) turned(call *slash.Call, verb string, names []string) (string, error) {
+func (f filler) turned(ctx context.Context, call *slash.Call, verb string, names []string) (string, error) {
 	if len(names) == 0 {
 		return fmt.Sprintf("Usage: /tools %s <tool or group>...\n  Example: /tools %s web\n  For one MCP server tool: /tools %s github:create_issue",
 			verb, verb, verb), nil
+	}
+	if err := widening(ctx, verb == enable); err != nil {
+		return "", err
 	}
 	response, err := toolsserver.Turned(f.tools, call.Config, names, verb == enable)
 	if err != nil {
@@ -256,7 +260,20 @@ func (f filler) placed(ctx context.Context, call *slash.Call, words []string) (s
 	default:
 		return "", fmt.Errorf("Unknown /tools place action %q. Use enable, disable, base, or reset.", words[1])
 	}
+	// A toolset added to a place, a new base toolset and a reset to the defaults can each turn tools on there.
+	if err := widening(ctx, arrangement.On || arrangement.Base != nil || arrangement.Reset); err != nil {
+		return "", err
+	}
 	return toolsserver.Arranged(f.tools, call.Config, at.GetName(), arrangement)
+}
+
+// widening blocks profile-wide changes that enable tools when the sender cannot relax session-wide protections (see tools.GuardOf),
+// such as shared-chat members, restricted senders, or chat-scheduled runs. Disabling tools is always allowed.
+func widening(ctx context.Context, adds bool) error {
+	if why := tools.GuardOf(ctx); adds && why != "" {
+		return errors.New(why)
+	}
+	return nil
 }
 
 // placeDetail describes a place's toolset configuration and the tools it resolves to.

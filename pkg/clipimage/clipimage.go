@@ -7,9 +7,6 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
-	"image"
-	_ "image/gif"
-	_ "image/jpeg"
 	"image/png"
 	"io"
 	"io/fs"
@@ -24,11 +21,8 @@ import (
 	"unicode/utf16"
 	"unicode/utf8"
 
-	_ "golang.org/x/image/bmp"
-	_ "golang.org/x/image/tiff"
-	_ "golang.org/x/image/webp"
-
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/pictures"
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -39,8 +33,12 @@ const (
 	MaxPixels = 100_000_000
 	// Limit is the maximum duration for reading a clipboard image.
 	Limit = 15 * time.Second
-	// maxOutput caps stdout read from clipboard helper commands.
-	maxOutput = 64 << 20
+	// maxSource caps raw clipboard image bytes before PNG conversion because uncompressed or alternate formats
+	// (BMP, TIFF, JPEG, WebP) can be larger than the resulting PNG bounded by MaxBytes. Larger sources are
+	// rejected with their actual size (tooLarge) rather than truncated.
+	maxSource = 64 << 20
+	// maxOutput caps stdout read from clipboard helper commands: the largest source in the base64 form PowerShell sends it in.
+	maxOutput = (maxSource+2)/3*4 + 4096
 	// KeptFor is the retention window before saved clipboard images are pruned.
 	KeptFor = 7 * 24 * time.Hour
 )
@@ -95,6 +93,9 @@ type Runner func(ctx context.Context, argv []string, limit time.Duration) (Outpu
 var desktop = []string{"DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "WSL_INTEROP", "WSL_DISTRO_NAME",
 	"WSLENV"}
 
+// errOutputOver indicates a clipboard helper's stdout exceeded maxOutput.
+var errOutputOver = errors.New("clipboard command output exceeds size limit")
+
 // capped buffers stdout up to maxOutput bytes.
 type capped struct {
 	bytes.Buffer
@@ -104,13 +105,13 @@ type capped struct {
 func (c *capped) Write(p []byte) (int, error) {
 	if c.Len()+len(p) > maxOutput {
 		c.over = true
-		return 0, errors.New("clipboard command output exceeds size limit")
+		return 0, errOutputOver
 	}
 	return c.Buffer.Write(p)
 }
 
-// Run executes argv as a clean helper process with desktop environment variables. The program is looked up with Find, so only a
-// copy in a PATH folder nobody else can change ever runs.
+// Run executes argv as a clean helper process with desktop environment variables.
+// Only executables located in trusted PATH directories (Find) are run.
 func Run(ctx context.Context, argv []string, limit time.Duration) (Output, error) {
 	program, err := Find(argv[0])
 	if err != nil {
@@ -124,7 +125,7 @@ func Run(ctx context.Context, argv []string, limit time.Duration) (Output, error
 	err = cmd.Run()
 	switch exit, exited := errors.AsType[*exec.ExitError](err); {
 	case out.over:
-		return Output{}, fmt.Errorf("%s output exceeds clipboard image size limit", argv[0])
+		return Output{}, fmt.Errorf("%s output exceeds clipboard image size limit: %w", argv[0], errOutputOver)
 	case ctx.Err() != nil:
 		return Output{}, fmt.Errorf("%s timed out after %s", argv[0], limit)
 	case exited:
@@ -259,25 +260,31 @@ func Read(ctx context.Context, sys System, run Runner) (Image, error) {
 	defer os.RemoveAll(dir)
 	for _, source := range Sources(sys) {
 		var data []byte
+		var refused error
 		switch source {
 		case "pngpaste":
-			data = pngpaste(ctx, run, dir)
+			data, refused = pngpaste(ctx, run, dir)
 		case "osascript":
-			data = osascript(ctx, run, dir)
+			data, refused = osascript(ctx, run, dir)
 		case "powershell":
 			if exe := powershellOf(ctx, run); exe != "" {
-				data = fromPowershell(ctx, run, exe, 15*time.Second)
+				data, refused = fromPowershell(ctx, run, exe, 15*time.Second)
 			}
 		case "powershell.exe":
-			data = fromPowershell(ctx, run, source, 15*time.Second)
+			data, refused = fromPowershell(ctx, run, source, 15*time.Second)
 		case "wl-paste":
-			data = offered(ctx, run, []string{"wl-paste", "--list-types"}, func(mime string) []string { return []string{"wl-paste", "--type", mime} })
+			data, refused = offered(ctx, run, []string{"wl-paste", "--list-types"},
+				func(mime string) []string { return []string{"wl-paste", "--type", mime} })
 		case "xclip":
-			data = offered(ctx, run, []string{"xclip", "-selection", "clipboard", "-t", "TARGETS", "-o"},
+			data, refused = offered(ctx, run, []string{"xclip", "-selection", "clipboard", "-t", "TARGETS", "-o"},
 				func(mime string) []string { return []string{"xclip", "-selection", "clipboard", "-t", mime, "-o"} })
 		}
 		if ctx.Err() != nil {
 			return Image{}, fmt.Errorf("Reading the clipboard image timed out after %d seconds.", int(Limit/time.Second))
+		}
+		// Stop probing other clipboard sources once one rejects an oversized image so the user sees its size error directly.
+		if refused != nil {
+			return Image{From: source}, refused
 		}
 		if len(data) > 0 {
 			img, err := Made(ctx, run, data)
@@ -370,29 +377,52 @@ func powershellHas(ctx context.Context, run Runner, exe string, limit time.Durat
 	return false
 }
 
-// written reads up to MaxBytes+1 bytes from path if it is a non-empty regular file.
-func written(path string) []byte {
+// tooLarge reports that a clipboard image source exceeded maxSource. When size > 0, it carries the actual byte size.
+type tooLarge struct {
+	size int64
+}
+
+func (e tooLarge) Error() string {
+	if e.size <= 0 {
+		return fmt.Sprintf("The clipboard image is over the %s limit for images icebath converts.", strs.Size(maxSource))
+	}
+	return fmt.Sprintf("The clipboard image file is %s, over the %s limit for images icebath converts.", strs.Size(float64(e.size)),
+		strs.Size(maxSource))
+}
+
+// written reads the file at path when it is a regular file that holds something, whole or not at all: a file larger than maxSource
+// is refused as tooLarge with its real size, since part of an image decodes to nothing or, worse, to a damaged picture. A file that
+// is missing, empty or unreadable gives nothing and no error.
+func written(path string) ([]byte, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return nil
+		return nil, nil
 	}
 	defer f.Close()
-	if info, err := f.Stat(); err != nil || !info.Mode().IsRegular() {
-		return nil
+	info, err := f.Stat()
+	switch {
+	case err != nil || !info.Mode().IsRegular():
+		return nil, nil
+	case info.Size() > maxSource:
+		return nil, tooLarge{info.Size()}
 	}
-	data, err := io.ReadAll(io.LimitReader(f, MaxBytes+1))
-	if err != nil || len(data) == 0 {
-		return nil
+	data, err := io.ReadAll(io.LimitReader(f, maxSource+1))
+	switch {
+	case err != nil || len(data) == 0:
+		return nil, nil
+	case len(data) > maxSource:
+		// The file grew while it was read.
+		return nil, tooLarge{int64(len(data))}
 	}
-	return data
+	return data, nil
 }
 
 // pngpaste extracts a clipboard image on macOS using pngpaste.
-func pngpaste(ctx context.Context, run Runner, dir string) []byte {
+func pngpaste(ctx context.Context, run Runner, dir string) ([]byte, error) {
 	dest := filepath.Join(dir, "pngpaste.png")
 	out, err := run(ctx, []string{"pngpaste", dest}, 3*time.Second)
 	if err != nil || out.Code != 0 {
-		return nil
+		return nil, nil
 	}
 	return written(dest)
 }
@@ -411,19 +441,19 @@ func bitmap(info string) bool {
 	return strings.Contains(info, "«class PNGf»") || strings.Contains(info, "«class TIFF»")
 }
 
-// fileImages lists image extensions accepted from Finder or Explorer file drops.
-var fileImages = []string{".bmp", ".gif", ".jpeg", ".jpg", ".png", ".tif", ".tiff", ".webp"}
+// fileImages lists image extensions accepted from Finder or Explorer file drops: every format the server's attach path takes.
+var fileImages = []string{".avif", ".bmp", ".gif", ".heic", ".heif", ".ico", ".jpeg", ".jpg", ".png", ".tif", ".tiff", ".webp"}
 
 // osascript extracts a macOS clipboard bitmap or copied image file via AppleScript.
-func osascript(ctx context.Context, run Runner, dir string) []byte {
+func osascript(ctx context.Context, run Runner, dir string) ([]byte, error) {
 	info := applescript(ctx, run, "clipboard info", 3*time.Second)
 	if !bitmap(info) {
 		if !strings.Contains(info, "«class furl»") {
-			return nil
+			return nil, nil
 		}
 		path := copiedImage(ctx, run)
 		if path == "" {
-			return nil
+			return nil, nil
 		}
 		return written(path)
 	}
@@ -438,7 +468,7 @@ func osascript(ctx context.Context, run Runner, dir string) []byte {
 		"end try\n"
 	out, err := run(ctx, []string{"osascript", "-e", script}, 5*time.Second)
 	if err != nil || out.Code != 0 || strings.Contains(string(out.Stdout), "fail") {
-		return nil
+		return nil, nil
 	}
 	return written(dest)
 }
@@ -493,26 +523,44 @@ func powershellScripts() []string {
 			"$hit = $files | Where-Object { $exts -contains ([System.IO.Path]::GetExtension($_).ToLowerInvariant()) } | Select-Object -First 1;" +
 			"if ($null -eq $hit) { exit 1 }" +
 			"$info = Get-Item -LiteralPath $hit -ErrorAction Stop;" +
-			"if ($info.Length -gt " + strconv.Itoa(MaxBytes+1) + ") {" +
-			"$buf = New-Object byte[] " + strconv.Itoa(MaxBytes+1) + ";" +
-			"$fs = [System.IO.File]::OpenRead($hit);" +
-			"try { [void]$fs.Read($buf, 0, $buf.Length) } finally { $fs.Dispose() };" +
-			"[System.Convert]::ToBase64String($buf)" +
-			"} else {" +
+			// Report oversized files via a dedicated exit code and byte length instead of streaming partial bytes.
+			"if ($info.Length -gt " + strconv.Itoa(maxSource) + ") { '" + oversized + " ' + $info.Length; exit " + strconv.Itoa(oversizedCode) +
+			" }" +
 			"[System.Convert]::ToBase64String([System.IO.File]::ReadAllBytes($hit))" +
-			"}" +
 			"} catch { exit 1 }",
 	}
 }
 
-// fromPowershell runs PowerShell clipboard scripts in order and returns the first decoded image.
-func fromPowershell(ctx context.Context, run Runner, exe string, limit time.Duration) []byte {
+// oversized is the word a PowerShell script writes before the size of a copied image file larger than maxSource, and oversizedCode
+// the code it then exits with.
+const (
+	oversized     = "TOOLARGE"
+	oversizedCode = 3
+)
+
+// fromPowershell runs PowerShell clipboard scripts in order and returns the first decoded image, or tooLarge for a copied image
+// file or helper output exceeding maxSource.
+func fromPowershell(ctx context.Context, run Runner, exe string, limit time.Duration) ([]byte, error) {
 	for _, script := range powershellScripts() {
 		out, err := run(ctx, append(append([]string{exe}, powershellFlags...), "-Command", script), limit)
 		switch {
 		case err != nil && errors.Is(err, exec.ErrNotFound):
-			return nil
-		case err != nil || out.Code != 0:
+			return nil, nil
+		case errors.Is(err, errOutputOver):
+			return nil, tooLarge{}
+		case err != nil:
+			if _, oversized := errors.AsType[tooLarge](err); oversized {
+				return nil, err
+			}
+			continue
+		case out.Code == oversizedCode:
+			if word, size, ok := strings.Cut(strings.TrimSpace(string(out.Stdout)), " "); ok && word == oversized {
+				if length, err := strconv.ParseInt(strings.TrimSpace(size), 10, 64); err == nil {
+					return nil, tooLarge{length}
+				}
+			}
+			continue
+		case out.Code != 0:
 			continue
 		}
 		text := strings.TrimSpace(string(out.Stdout))
@@ -520,11 +568,14 @@ func fromPowershell(ctx context.Context, run Runner, exe string, limit time.Dura
 			continue
 		}
 		data, err := base64.StdEncoding.Strict().DecodeString(text)
+		if err == nil && len(data) > maxSource {
+			return nil, tooLarge{int64(len(data))}
+		}
 		if err == nil && len(data) > 0 {
-			return data
+			return data, nil
 		}
 	}
-	return nil
+	return nil, nil
 }
 
 // preferred lists clipboard MIME types in selection priority order.
@@ -542,20 +593,29 @@ func Preferred(listed string) string {
 }
 
 // offered queries supported clipboard targets via list and fetches the highest-priority image with get.
-func offered(ctx context.Context, run Runner, list []string, get func(mime string) []string) []byte {
+func offered(ctx context.Context, run Runner, list []string, get func(mime string) []string) ([]byte, error) {
 	out, err := run(ctx, list, 3*time.Second)
 	if err != nil || out.Code != 0 {
-		return nil
+		return nil, nil
 	}
 	mime := Preferred(string(out.Stdout))
 	if mime == "" {
-		return nil
+		return nil, nil
 	}
 	read, err := run(ctx, get(mime), 5*time.Second)
-	if err != nil || read.Code != 0 {
-		return nil
+	if errors.Is(err, errOutputOver) {
+		return nil, tooLarge{}
 	}
-	return read.Stdout
+	if _, oversized := errors.AsType[tooLarge](err); oversized {
+		return nil, err
+	}
+	if err != nil || read.Code != 0 {
+		return nil, nil
+	}
+	if len(read.Stdout) > maxSource {
+		return nil, tooLarge{int64(len(read.Stdout))}
+	}
+	return read.Stdout, nil
 }
 
 // signature is the PNG magic header.
@@ -564,17 +624,16 @@ var signature = []byte("\x89PNG\r\n\x1a\n")
 // Made normalizes raw image bytes to a bounded PNG, falling back to ImageMagick when run is non-nil.
 func Made(ctx context.Context, run Runner, data []byte) (Image, error) {
 	if !bytes.HasPrefix(data, signature) {
-		if config, _, err := image.DecodeConfig(bytes.NewReader(data)); err == nil && int64(config.Width)*int64(config.Height) > MaxPixels {
-			return Image{}, tooManyPixels(config)
+		if _, width, height, err := pictures.Probe(data); err == nil && int64(width)*int64(height) > MaxPixels {
+			return Image{}, tooManyPixels(width, height)
 		}
 		made, err := toPNG(data)
 		if err != nil && run != nil {
 			made, err = magick(ctx, run, data)
 		}
 		if err != nil {
-			if len(data) > MaxBytes {
-				return Image{}, fmt.Errorf("The clipboard image is %s, over the %s image limit.", strs.Size(float64(len(data))),
-					strs.Size(MaxBytes))
+			if _, oversized := errors.AsType[tooLarge](err); oversized {
+				return Image{}, err
 			}
 			return Image{}, errors.New("Cannot convert this clipboard image format to PNG.")
 		}
@@ -588,19 +647,20 @@ func Made(ctx context.Context, run Runner, data []byte) (Image, error) {
 		return Image{}, fmt.Errorf("The clipboard image is %s, over the %s image limit.", strs.Size(float64(len(data))),
 			strs.Size(MaxBytes))
 	case int64(config.Width)*int64(config.Height) > MaxPixels:
-		return Image{}, tooManyPixels(config)
+		return Image{}, tooManyPixels(config.Width, config.Height)
 	}
 	return Image{PNG: data, Width: config.Width, Height: config.Height}, nil
 }
 
 // tooManyPixels returns an error when image dimensions exceed MaxPixels.
-func tooManyPixels(config image.Config) error {
-	return fmt.Errorf("The clipboard image is %d by %d pixels, over the image size limit.", config.Width, config.Height)
+func tooManyPixels(width, height int) error {
+	return fmt.Errorf("The clipboard image is %d by %d pixels, over the image size limit.", width, height)
 }
 
-// toPNG decodes an image using registered Go decoders and re-encodes it as PNG.
+// toPNG decodes an image through the guarded pictures reader, which checks the header against MaxPixels before decoding and contains
+// a decoder that panics on malformed input, and re-encodes it as PNG.
 func toPNG(data []byte) ([]byte, error) {
-	decoded, _, err := image.Decode(bytes.NewReader(data))
+	decoded, _, err := pictures.Read(data, MaxPixels)
 	if err != nil {
 		return nil, err
 	}
@@ -629,7 +689,11 @@ func magick(ctx context.Context, run Runner, data []byte) ([]byte, error) {
 	}
 	for _, argv := range tries {
 		if result, err := run(ctx, argv, 10*time.Second); err == nil && result.Code == 0 {
-			if made := written(out); bytes.HasPrefix(made, signature) {
+			made, werr := written(out)
+			if _, oversized := errors.AsType[tooLarge](werr); oversized {
+				return nil, werr
+			}
+			if werr == nil && bytes.HasPrefix(made, signature) {
 				return made, nil
 			}
 		}

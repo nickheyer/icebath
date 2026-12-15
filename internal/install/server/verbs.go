@@ -32,19 +32,6 @@ var TicketPurposes = []string{server.PurposeNativeHTTP, server.PurposeProfileCre
 var ErrElsewhere = errors.New("The background service of this computer can be changed only from this computer. Run /service in an " +
 	"icebath terminal on it.")
 
-// Here reports whether a request comes from this computer with the reach of the whole settings folder, which installing, starting,
-// stopping, restarting and removing its background service need: the server's own process, or a process of this account on this
-// computer that redeemed a ticket reaching every profile on its own behalf. A client that signed in with the server password, a
-// connection bound to one profile and a ticket a web front end redeemed for a signed-in person do not qualify.
-func Here(ctx context.Context) bool {
-	if server.Own(ctx) {
-		return true
-	}
-	grant, ticketed := server.Granted(ctx)
-	return ticketed && grant.Purpose == server.PurposeInteractive && grant.Scope == server.ScopeHost &&
-		!strings.HasPrefix(grant.Subject, server.LoginSubjectPrefix)
-}
-
 // Parked is a profile the server of the settings folder does not serve on this computer, and why.
 type Parked struct {
 	Profile, Why string

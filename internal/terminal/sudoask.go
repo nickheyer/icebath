@@ -23,6 +23,10 @@ import (
 // How long a terminal prompt waits for a sudo password.
 const sudoAskWait = 2 * time.Minute
 
+// sudoLeftWait is how long a prompt with no active displaying window waits for a terminal to reconnect before resolving
+// as unheard. Reconnecting streams reopen within a few seconds, while closed windows never return.
+var sudoLeftWait = 10 * time.Second
+
 // Timeouts for probing passwordless sudo and validating a password (sudo delays on failure).
 const (
 	sudoProbe = 3 * time.Second
@@ -66,6 +70,19 @@ type SudoEvent struct {
 type pendingSudo struct {
 	ask    SudoAsk
 	answer chan string
+	// shown holds the listeners the prompt was sent to that still listen: the windows that can answer it. It is read and changed
+	// under sudoAsks.mu.
+	shown map[int]bool
+	// wake tells the command that waits when shown became empty or stopped being empty.
+	wake chan struct{}
+}
+
+// woken tells the waiting command that the set of windows showing the prompt changed between some and none.
+func (p pendingSudo) woken() {
+	select {
+	case p.wake <- struct{}{}:
+	default:
+	}
 }
 
 // sudoListener represents a subscribed terminal receiving SudoEvents for a profile.
@@ -170,6 +187,7 @@ func (t *Terminal) askWindows(ctx context.Context, cfg *config.Config, session, 
 	ask := SudoAsk{ID: strs.Random(8), Profile: cfg.Profile(), Session: session, Command: tools.Visible(RedactCommand(cfg, command, true)),
 		At: time.Now(), Again: again}
 	answer := make(chan string, 1)
+	pending := pendingSudo{ask: ask, answer: answer, shown: map[int]bool{}, wake: make(chan struct{}, 1)}
 	for {
 		a.mu.Lock()
 		stamp := a.next
@@ -191,20 +209,6 @@ func (t *Terminal) askWindows(ctx context.Context, cfg *config.Config, session, 
 			a.mu.Unlock()
 			continue
 		}
-		heard := false
-		for i, listener := range candidates {
-			if allowed[i] {
-				if _, live := a.listening[listener.id]; live {
-					heard = true
-					break
-				}
-			}
-		}
-		if !heard {
-			a.mu.Unlock()
-			return "", sudoUnheard
-		}
-		a.waiting[ask.ID] = pendingSudo{ask: ask, answer: answer}
 		for i, listener := range candidates {
 			if !allowed[i] {
 				continue
@@ -214,9 +218,15 @@ func (t *Terminal) askWindows(ctx context.Context, cfg *config.Config, session, 
 			}
 			select {
 			case listener.events <- SudoEvent{Ask: ask}:
+				pending.shown[listener.id] = true
 			default:
 			}
 		}
+		if len(pending.shown) == 0 {
+			a.mu.Unlock()
+			return "", sudoUnheard
+		}
+		a.waiting[ask.ID] = pending
 		a.mu.Unlock()
 		break
 	}
@@ -225,11 +235,49 @@ func (t *Terminal) askWindows(ctx context.Context, cfg *config.Config, session, 
 	t.hooks.Fire(ctx, cfg, human)
 	wait, cancel := context.WithTimeout(ctx, sudoAskWait)
 	defer cancel()
-	password, answered := "", false
-	select {
-	case password = <-answer:
-		answered = true
-	case <-wait.Done():
+	password, answered, unheard := "", false, false
+	// Keep waiting while at least one window is displaying the prompt. Once none remain, start the reconnect grace timer
+	// so the command does not stall for the full sudoAskWait behind an invisible prompt.
+	a.mu.Lock()
+	shown := len(pending.shown) > 0
+	a.mu.Unlock()
+	grace := sudoLeftWait
+	left := time.NewTimer(grace)
+	defer left.Stop()
+	if shown {
+		left.Stop()
+	}
+	recheck := time.NewTicker(min(max(grace/4, 5*time.Millisecond), time.Second))
+	defer recheck.Stop()
+waiting:
+	for {
+		select {
+		case password = <-answer:
+			answered = true
+			break waiting
+		case <-wait.Done():
+			break waiting
+		case <-recheck.C:
+			a.refreshShown(ask.ID)
+		case <-pending.wake:
+			a.mu.Lock()
+			now := len(pending.shown) > 0
+			a.mu.Unlock()
+			switch {
+			case now && !shown:
+				left.Stop()
+			case !now && shown:
+				left.Reset(grace)
+			}
+			shown = now
+		case <-left.C:
+			a.mu.Lock()
+			unheard = len(pending.shown) == 0
+			a.mu.Unlock()
+			if unheard {
+				break waiting
+			}
+		}
 	}
 	a.mu.Lock()
 	delete(a.waiting, ask.ID)
@@ -249,6 +297,8 @@ func (t *Terminal) askWindows(ctx context.Context, cfg *config.Config, session, 
 		outcome = sudoSkipped
 	case ctx.Err() != nil:
 		outcome = sudoCancelled
+	case unheard:
+		outcome = sudoUnheard
 	}
 	t.hooks.Fire(context.WithoutCancel(ctx), cfg, hooks.HumanAnswered{HumanInput: human, Outcome: outcome})
 	if password != "" {
@@ -257,14 +307,9 @@ func (t *Terminal) askWindows(ctx context.Context, cfg *config.Config, session, 
 	return password, outcome
 }
 
-// SudoAsks subscribes to sudo prompt events for profile, syncing any already-pending or stale prompts, and returns an unsubscribe function.
-func (t *Terminal) SudoAsks(profile string, shown []string) (<-chan SudoEvent, func()) {
-	return t.SudoAsksFor(profile, shown, nil)
-}
-
-// SudoAsksFor subscribes to sudo prompt events for profile filtered by hears (nil accepts all prompts for profile), syncing any
+// SudoAsks subscribes to sudo prompt events for profile filtered by hears (nil accepts all prompts for profile), syncing any
 // already-pending or stale prompts, and returns an unsubscribe function.
-func (t *Terminal) SudoAsksFor(profile string, shown []string, hears func(SudoAsk) bool) (<-chan SudoEvent, func()) {
+func (t *Terminal) SudoAsks(profile string, shown []string, hears func(SudoAsk) bool) (<-chan SudoEvent, func()) {
 	a := t.asks
 	checked := map[string]bool{}
 	eligible := map[string]bool{}
@@ -286,6 +331,11 @@ func (t *Terminal) SudoAsksFor(profile string, shown []string, hears func(SudoAs
 			for _, pending := range a.waiting {
 				if pending.ask.Profile == profile && eligible[pending.ask.ID] {
 					events <- SudoEvent{Ask: pending.ask}
+					// This window shows the prompt now, which takes it back up when every window that showed it had gone.
+					pending.shown[id] = true
+					if len(pending.shown) == 1 {
+						pending.woken()
+					}
 				}
 			}
 			for _, ask := range shown {
@@ -309,19 +359,94 @@ func (t *Terminal) SudoAsksFor(profile string, shown []string, hears func(SudoAs
 		once.Do(func() {
 			a.mu.Lock()
 			delete(a.listening, id)
+			// Decrement remaining windows displaying this prompt, waking the caller when none remain.
+			for _, pending := range a.waiting {
+				if pending.shown[id] {
+					delete(pending.shown, id)
+					if len(pending.shown) == 0 {
+						pending.woken()
+					}
+				}
+			}
 			close(events)
 			a.mu.Unlock()
 		})
 	}
 }
 
-// AnswerSudo submits a password (or "" to decline) for a pending prompt, returning false if missing or already answered.
-func (t *Terminal) AnswerSudo(profile, id, password string) bool {
-	a := t.asks
+// refreshShown re-evaluates filtered listeners for pending prompt id after session ownership may have changed.
+// Listeners that no longer qualify are removed from shown and sent a Settled event, while newly qualifying listeners
+// receive the prompt. If shown transitions between empty and non-empty, pending.woken() wakes the waiting command.
+func (a *sudoAsks) refreshShown(id string) {
+	a.mu.Lock()
+	pending, ok := a.waiting[id]
+	if !ok {
+		a.mu.Unlock()
+		return
+	}
+	var filtered []sudoListener
+	for _, listener := range a.listening {
+		if listener.profile == pending.ask.Profile && listener.hears != nil {
+			filtered = append(filtered, listener)
+		}
+	}
+	a.mu.Unlock()
+	if len(filtered) == 0 {
+		return
+	}
+	allowed := make([]bool, len(filtered))
+	for i, listener := range filtered {
+		allowed[i] = listener.hears(pending.ask)
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	pending, ok = a.waiting[id]
+	if !ok {
+		return
+	}
+	wasEmpty := len(pending.shown) == 0
+	for i, listener := range filtered {
+		if _, live := a.listening[listener.id]; !live {
+			continue
+		}
+		switch {
+		case pending.shown[listener.id] && !allowed[i]:
+			delete(pending.shown, listener.id)
+			select {
+			case listener.events <- SudoEvent{Settled: id}:
+			default:
+			}
+		case !pending.shown[listener.id] && allowed[i]:
+			select {
+			case listener.events <- SudoEvent{Ask: pending.ask}:
+				pending.shown[listener.id] = true
+			default:
+			}
+		}
+	}
+	if isEmpty := len(pending.shown) == 0; wasEmpty != isEmpty {
+		pending.woken()
+	}
+}
+
+// AnswerSudo submits a password (or "" to decline) for a pending prompt, returning false if missing or already answered.
+// When non-nil, allowed must accept the prompt before the answer is recorded, matching the window's subscription filter.
+func (t *Terminal) AnswerSudo(profile, id, password string, allowed func(SudoAsk) bool) bool {
+	a := t.asks
+	a.mu.Lock()
 	pending, ok := a.waiting[id]
+	a.mu.Unlock()
 	if !ok || pending.ask.Profile != profile {
+		return false
+	}
+	// Run allowed outside a.mu because it may call SudoFor, which acquires a.mu.
+	if allowed != nil && !allowed(pending.ask) {
+		a.refreshShown(id)
+		return false
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if _, waits := a.waiting[id]; !waits {
 		return false
 	}
 	select {

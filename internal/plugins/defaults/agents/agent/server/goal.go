@@ -19,6 +19,7 @@ import (
 	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
 	"github.com/nickheyer/icebath/v2/internal/server"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/internal/worktrees"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
@@ -79,14 +80,35 @@ func (c goalContract) over(other goalContract) goalContract {
 		StopWhen: cmp.Or(other.StopWhen, c.StopWhen)}
 }
 
-// keep copies subgoals, reset quality gates, and unset contract fields from previous.
+// keep copies subgoals, reset quality gates, and unset contract fields from previous. If the local user creates a new goal
+// over parts written by a chat sender, the goal inherits that sender so continuation prompts keep the sender's permissions.
+// If all kept parts belong to the local user, the goal stays local.
 func (g *goalState) keep(previous *goalState) {
-	g.Subgoals = slices.Clone(previous.Subgoals)
+	g.Subgoals, g.SubgoalsBy = slices.Clone(previous.Subgoals), previous.subgoalsBy()
 	for _, gate := range previous.Gates {
 		gate.Attempts, gate.ExitCode, gate.Tail = 0, nil, ""
 		g.Gates = append(g.Gates, gate)
 	}
-	g.Contract = previous.Contract.over(g.Contract)
+	merged := previous.Contract.over(g.Contract)
+	if merged != g.Contract {
+		g.ContractBy = cmp.Or(g.ContractBy, previous.ContractBy)
+	}
+	g.Contract = merged
+	if g.By != (tools.Author{}) {
+		return
+	}
+	writers := append(slices.Clone(g.SubgoalsBy), g.ContractBy)
+	for _, gate := range g.Gates {
+		writers = append(writers, gate.By)
+	}
+	g.By = cmp.Or(writers...)
+}
+
+// subgoalsBy returns the chat sender who wrote each subgoal, by position, with the local user for a subgoal that records none.
+func (g *goalState) subgoalsBy() []tools.Author {
+	by := make([]tools.Author, len(g.Subgoals))
+	copy(by, g.SubgoalsBy)
+	return by
 }
 
 func (c goalContract) empty() bool {
@@ -119,6 +141,8 @@ type goalGate struct {
 	Tail       string `json:"last_output_tail,omitempty"`
 	// Frozen maps each frozen path, relative to the session folder, to the digest taken when the gate was added (frozen.go).
 	Frozen map[string]string `json:"frozen,omitempty"`
+	// Chat sender who added the gate, or zero when added locally or by a client.
+	By tools.Author `json:"by,omitzero"`
 }
 
 // goalState persists a session's goal progress, wait state, contract, and quality gates.
@@ -144,6 +168,13 @@ type goalState struct {
 	WaitSince         time.Time    `json:"waiting_since,omitzero"`
 	Contract          goalContract `json:"contract,omitzero"`
 	Gates             []goalGate   `json:"gates,omitempty"`
+	// Chat sender who set the goal or changed it last, or zero when only the local user or a client has. Its continuation prompts
+	// carry their text, so the turns they start run as that sender.
+	By tools.Author `json:"by,omitzero"`
+	// Chat sender who wrote each subgoal (by index) and the contract, or zero when written locally or by a client. New goals keeping
+	// prior parts inherit their sender from these fields (keep).
+	SubgoalsBy []tools.Author `json:"subgoals_by,omitempty"`
+	ContractBy tools.Author   `json:"contract_by,omitzero"`
 	// Optimistic concurrency timestamp checked on write to detect concurrent updates.
 	read time.Time
 }
@@ -444,9 +475,10 @@ func (g goalTrees) Hooks() worktrees.Hooks {
 // GoalTrees returns the worktree registrant that holds worktrees with active goals.
 func (a *Agent) GoalTrees() worktrees.Registrant { return goalTrees{a} }
 
-// goalNext holds the kickoff or continuation prompt to queue after a goal mutation.
+// goalNext holds the kickoff or continuation prompt to queue after a goal mutation, along with the goal's author.
 type goalNext struct {
 	prompt, display string
+	by              tools.Author
 }
 
 // errNoGoal is returned when a goal mutation is attempted without an active or paused goal.
@@ -464,10 +496,10 @@ func (a *Agent) goOn(ctx context.Context, r *run, note string, next goalNext) (s
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	item := queued{text: next.prompt, display: next.display, hidden: next.display == "", goal: next.display == ""}
+	// Run kickoffs and continuations under the command sender, falling back to the goal's author.
+	by, _ := ctx.Value(sentByKey{}).(sentBy)
+	item.author = cmp.Or(by.author, next.by)
 	if next.display != "" {
-		// Attribute command kickoffs to their sender, while hidden continuations remain internal.
-		by, _ := ctx.Value(sentByKey{}).(sentBy)
-		item.author = by.author
 		item.admission = a.admit(r, next.prompt, item.byline)
 	}
 	// Release queued items so pending messages proceed alongside the updated goal.
@@ -509,6 +541,9 @@ func (a *Agent) changeGoal(ctx context.Context, r *run, change func(g *goalState
 	if err != nil {
 		return "", goalNext{}, err
 	}
+	// Attribute subsequent goal continuations to the most recent chat sender who modified the goal.
+	g.By = cmp.Or(tools.AuthorOf(ctx), g.By)
+	next.by = cmp.Or(next.by, g.By)
 	if err := a.saveGoal(ctx, r, g); err != nil {
 		return "", goalNext{}, err
 	}
@@ -544,7 +579,7 @@ func (a *Agent) resumeGoal(ctx context.Context, r *run) (string, goalNext, error
 	return a.changeGoal(ctx, r, func(g *goalState) (string, goalNext, error) {
 		g.Status, g.PausedReason, g.TurnsUsed = agentconfig.GoalActive, "", 0
 		g.clearWait()
-		return fmt.Sprintf("Goal resumed (%d turns remaining): %s", g.MaxTurns, g.Goal), goalNext{prompt: goalPrompt(g)}, nil
+		return fmt.Sprintf("Goal resumed (%d turns remaining): %s", g.MaxTurns, g.Goal), goalNext{prompt: goalPrompt(g), by: g.By}, nil
 	})
 }
 
@@ -615,7 +650,11 @@ func (a *Agent) setGoal(ctx context.Context, r *run, text string, drafting, keep
 	if recorded != nil && recorded.Status != agentconfig.GoalCleared {
 		previous = recorded
 	}
-	g := &goalState{Goal: headline, Status: agentconfig.GoalActive, MaxTurns: goalTurns(a.settings(r)), Created: time.Now(), Contract: contract}
+	g := &goalState{Goal: headline, Status: agentconfig.GoalActive, MaxTurns: goalTurns(a.settings(r)), Created: time.Now(), Contract: contract,
+		By: tools.AuthorOf(ctx)}
+	if !contract.empty() {
+		g.ContractBy = g.By
+	}
 	if keep && previous.held() {
 		g.keep(previous)
 	}
@@ -643,7 +682,7 @@ func (a *Agent) setGoal(ctx context.Context, r *run, text string, drafting, keep
 	default:
 		lines = append(lines, "", "A judge evaluates progress after each reply. Run /goal status to check progress.")
 	}
-	return strings.Join(lines, "\n"), goalNext{prompt: kickoff(g.Goal, a.lastUserText(ctx, r)), display: g.Goal}, nil
+	return strings.Join(lines, "\n"), goalNext{prompt: kickoff(g.Goal, a.lastUserText(ctx, r)), display: g.Goal, by: g.By}, nil
 }
 
 // lastUserText returns the most recent visible user message text in the session.
@@ -706,7 +745,8 @@ func (a *Agent) addGate(ctx context.Context, r *run, command string, freeze []st
 		}
 	}
 	note, _, err := a.changeGoal(ctx, r, func(g *goalState) (string, goalNext, error) {
-		g.Gates = append(g.Gates, goalGate{Command: command, Timeout: int(gateTimeout / time.Second), MaxRetries: gateRetries, Frozen: frozen})
+		g.Gates = append(g.Gates, goalGate{Command: command, Timeout: int(gateTimeout / time.Second), MaxRetries: gateRetries, Frozen: frozen,
+			By: tools.AuthorOf(ctx)})
 		said := fmt.Sprintf("Quality gate added: `%s`. It must pass before the goal completes (%d attempts max, %s timeout per run).", command,
 			gateRetries, strs.Span(gateTimeout))
 		if len(frozen) > 0 {
@@ -746,6 +786,7 @@ func (a *Agent) addSubgoal(ctx context.Context, r *run, text string) (string, er
 		return "", errors.New("Enter the criterion to add.")
 	}
 	note, _, err := a.changeGoal(ctx, r, func(g *goalState) (string, goalNext, error) {
+		g.SubgoalsBy = append(g.subgoalsBy(), tools.AuthorOf(ctx))
 		g.Subgoals = append(g.Subgoals, text)
 		return fmt.Sprintf("Subgoal %d added: %s\n\nThe goal will complete only after this is also met.", len(g.Subgoals), text), goalNext{}, nil
 	})
@@ -759,6 +800,7 @@ func (a *Agent) removeSubgoal(ctx context.Context, r *run, n int) (string, error
 			return "", goalNext{}, fmt.Errorf("Subgoal %d does not exist. The goal has %s.", n, strs.Count(len(g.Subgoals), "subgoal"))
 		}
 		removed := g.Subgoals[n-1]
+		g.SubgoalsBy = slices.Delete(g.subgoalsBy(), n-1, n)
 		g.Subgoals = slices.Delete(g.Subgoals, n-1, n)
 		return "Subgoal removed: " + removed, goalNext{}, nil
 	})
@@ -772,7 +814,7 @@ func (a *Agent) clearSubgoals(ctx context.Context, r *run) (string, error) {
 		if n == 0 {
 			return "The goal has no subgoals to clear.", goalNext{}, nil
 		}
-		g.Subgoals = nil
+		g.Subgoals, g.SubgoalsBy = nil, nil
 		return "Removed " + strs.Count(n, "subgoal") + ".", goalNext{}, nil
 	})
 	return note, err

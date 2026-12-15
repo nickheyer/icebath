@@ -14,6 +14,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/acp"
 	"github.com/nickheyer/icebath/v2/internal/approvals"
+	approvalsconfig "github.com/nickheyer/icebath/v2/internal/approvals/config"
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/hooks"
 	"github.com/nickheyer/icebath/v2/internal/models"
@@ -27,10 +28,11 @@ import (
 )
 
 const (
-	// ACP option IDs for session model, reasoning effort and service tier.
-	modelOption  = "model"
-	effortOption = "reasoning_effort"
-	tierOption   = "service_tier"
+	// ACP option IDs for session model, reasoning effort, service tier and approval mode.
+	modelOption     = "model"
+	effortOption    = "reasoning_effort"
+	tierOption      = "service_tier"
+	approvalsOption = "approvals"
 	// Effort value that reverts a session to the profile default.
 	effortDefault = "default"
 	// Maximum models offered per provider in the editor model picker.
@@ -150,9 +152,32 @@ func (e Editors) Options(cfg *config.Config, session *sessionsv1.Session) []acp.
 		}
 	}
 	if len(picking.Choices) == 0 {
-		return []acp.Option{thinking, speeding}
+		return []acp.Option{thinking, speeding, a.asks(settings, id)}
 	}
-	return []acp.Option{picking, thinking, speeding}
+	return []acp.Option{picking, thinking, speeding, a.asks(settings, id)}
+}
+
+// asks returns the approval mode selector for session id (profile default or a session override). Changes run through
+// /approvals --session so relaxing approvals follows the same guard rules. Modes weaker than the managed policy pin are omitted,
+// and when approvals are disabled process-wide the option is hidden.
+func (a *Agent) asks(settings *config.Config, id string) acp.Option {
+	option := acp.Option{ID: approvalsOption, Title: "Approvals", Value: cmp.Or(a.approvals.Own(settings, id), approvalsDefault),
+		Choices: []acp.Choice{{Value: approvalsDefault, Title: "Profile default",
+			About: "Ask as the profile does (" + approvals.ModeShown(settings) + ")"}},
+		Set: func(ctx context.Context, value string) (string, error) {
+			return a.Approvals(ctx, id, value+" --session")
+		}}
+	pin := approvals.Pinned(settings)
+	for _, mode := range approvalsconfig.Modes() {
+		if pin != "" && approvals.Asking(mode.Value) < approvals.Asking(pin) {
+			continue
+		}
+		option.Choices = append(option.Choices, acp.Choice{Value: mode.Value, Title: mode.Title, About: mode.About})
+	}
+	if a.approvals.Launching(settings) {
+		option.Off = a.approvals.Winning(settings)
+	}
+	return option
 }
 
 // tiers returns the service tier option of session id: the speeds its model can answer at, and the one in force. A model without a
@@ -601,7 +626,7 @@ func (w *window) Approve(id, choice string) error {
 	if choice == approvals.Deny {
 		_, err = w.agent.Deny(w.watched().sessionID(), approvals.Answer{ID: id})
 	} else {
-		_, err = w.agent.Approve(w.watched().sessionID(), approvals.Answer{ID: id, Choice: choice})
+		_, err = w.agent.Approve(w.ctx, w.watched().sessionID(), approvals.Answer{ID: id, Choice: choice})
 	}
 	return err
 }

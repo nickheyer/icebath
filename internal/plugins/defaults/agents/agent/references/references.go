@@ -46,13 +46,15 @@ func Register(registry *references.Registry, guards *tools.Registry, chats *gate
 
 func (b *builtin) Prefixes(*config.Config) []references.Prefix {
 	return []references.Prefix{
-		{Name: "diff", About: "Unstaged working tree changes", From: from, Bare: true, Expand: b.diff, Lacks: gitLacks},
-		{Name: "staged", About: "Changes staged for the next commit", From: from, Bare: true, Expand: b.staged, Lacks: gitLacks},
+		{Name: "diff", About: "Unstaged working tree changes", From: from, Bare: true, Expand: b.diff, Lacks: b.gitLacks, Host: true,
+			Redacts: true},
+		{Name: "staged", About: "Changes staged for the next commit", From: from, Bare: true, Expand: b.staged, Lacks: b.gitLacks, Host: true,
+			Redacts: true},
 		{Name: "file", About: "A file, or lines of it such as :10-20", From: from, Lines: true, Expand: b.file, Complete: b.files,
-			Matches: b.matches},
-		{Name: "folder", About: "A folder's file list", From: from, Expand: b.folder, Complete: b.folders},
+			Matches: b.matches, Host: true, Redacts: true, Secret: b.holdsSecrets},
+		{Name: "folder", About: "A folder's file list", From: from, Expand: b.folder, Complete: b.folders, Host: true},
 		{Name: "git", About: "The last commits with their changes, up to 10", Example: "@git:5", From: from, Expand: b.log,
-			Complete: b.commits, Lacks: gitLacks},
+			Complete: b.commits, Lacks: b.gitLacks, Host: true, Redacts: true},
 		{Name: "url", About: "A web page's text", From: from, Expand: b.page, Lacks: b.reading},
 	}
 }

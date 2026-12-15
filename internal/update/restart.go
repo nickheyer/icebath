@@ -5,8 +5,6 @@ import (
 	"context"
 	"errors"
 	"os"
-	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -458,7 +456,7 @@ func (u *Updater) restartRoute(ctx context.Context) (restartRoute, string) {
 	case sup.Kind == install.Task && !task:
 		return restartRoute{}, "This icebath server runs under a scheduled task, but no task restart is available in this process. " +
 			"Restart it on the computer where it runs."
-	case sup.Kind == install.Systemd && sup.Scope != "user" && os.Geteuid() != 0 && exits && restartsOnFailure(ctx, sup):
+	case sup.Kind == install.Systemd && sup.Scope != "user" && os.Geteuid() != 0 && exits && restartsOnExit(ctx, sup):
 		// A system unit is restarted by its own policy, which needs no administrator rights.
 		return restartRoute{sup: sup, exit: true, said: sup.Said()}, ""
 	case sup.Kind != "":
@@ -473,31 +471,10 @@ func (u *Updater) restartRoute(ctx context.Context) (restartRoute, string) {
 		"the computer where it was started, or install it as a service to restart it from here."
 }
 
-// restartsOnFailure reports whether the systemd unit sup starts the server again after it exits with the restart status: its restart
-// policy restarts after a failure status, or the unit forces a restart on that status.
-func restartsOnFailure(ctx context.Context, sup install.Supervisor) bool {
-	argv := []string{"systemctl"}
-	if sup.Scope == "user" {
-		argv = append(argv, "--user")
-	}
-	out, err := systemOutput(ctx, append(argv, "show", "--property=Restart", "--property=RestartForceExitStatus", sup.Name)...)
-	if err != nil {
-		return false
-	}
-	for line := range strings.Lines(out) {
-		name, value, _ := strings.Cut(strings.TrimSpace(line), "=")
-		switch name {
-		case "Restart":
-			if value == "on-failure" || value == "always" {
-				return true
-			}
-		case "RestartForceExitStatus":
-			if slices.Contains(strings.Fields(value), strconv.Itoa(launch.RestartExit)) {
-				return true
-			}
-		}
-	}
-	return false
+// restartsOnExit reports whether the unit would restart this server on launch.RestartExit.
+func restartsOnExit(ctx context.Context, sup install.Supervisor) bool {
+	_, restarts := unitRestart(ctx, sup)
+	return restarts
 }
 
 // containerized reports whether this process runs inside a Docker or Podman container, whose restart policy starts it again.

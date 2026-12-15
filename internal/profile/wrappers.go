@@ -110,15 +110,6 @@ func sameFolder(a, b string) bool {
 	return a != "" && b != "" && fsx.Resolved(filepath.Clean(a)) == fsx.Resolved(filepath.Clean(b))
 }
 
-// currentFolder returns the active icebath data directory from Home, or empty if unavailable.
-func currentFolder() string {
-	root, _, err := Home()
-	if err != nil {
-		return ""
-	}
-	return root
-}
-
 // OurAlias returns the script path if alias is an icebath-managed launcher command, or empty otherwise.
 func OurAlias(alias string) (string, error) {
 	path, err := AliasPath(alias)
@@ -131,11 +122,8 @@ func OurAlias(alias string) (string, error) {
 	return "", nil
 }
 
-// Collision checks whether name conflicts with reserved names, icebath subcommands, other data directories' aliases, or existing PATH binaries.
-func Collision(name string) (string, error) {
-	return collision(currentFolder(), name)
-}
-
+// collision returns why shell command name cannot be created for a profile in folder, or "":
+// invalid command name, reserved icebath command, alias for another data folder, or an existing PATH binary.
 func collision(folder, name string) (string, error) {
 	canon, err := Normalize(name)
 	if err != nil {
@@ -192,11 +180,6 @@ func AliasesOnPath() (bool, error) {
 	return slices.Contains(filepath.SplitList(os.Getenv("PATH")), dir), nil
 }
 
-// MakeAlias writes a launcher command named name that opens target (or name if target is empty) in the current data directory.
-func MakeAlias(name, target string) (string, error) {
-	return makeAlias(currentFolder(), name, target)
-}
-
 // makeAlias writes the launcher script with folder embedded so it targets the same data directory regardless of ICEBATH_HOME.
 func makeAlias(folder, name, target string) (string, error) {
 	canon, err := Normalize(name)
@@ -249,9 +232,9 @@ func failure(err error) string {
 	return strings.TrimSuffix(strings.TrimSpace(err.Error()), ".")
 }
 
-// RemoveAlias deletes the icebath alias script named name if it belongs to the current data directory.
-func RemoveAlias(name string) (bool, error) {
-	return removeAlias(currentFolder(), name)
+// RemoveAliasIn deletes the shell command named name if it opens a profile in the data folder folder, and reports whether it did.
+func RemoveAliasIn(folder, name string) (bool, error) {
+	return removeAlias(filepath.Clean(folder), name)
 }
 
 // removeAlias deletes the alias script named name if it belongs to folder.
@@ -272,27 +255,6 @@ func removeAlias(folder, name string) (bool, error) {
 		return false, nil
 	}
 	return os.Remove(path) == nil, nil
-}
-
-// Command creates a launcher command named after profile name and returns status or error sentences.
-func Command(name string) (done, failed string) {
-	collision, err := Collision(name)
-	switch {
-	case err != nil:
-		return "", "Could not create shell command: " + failure(err) + "."
-	case collision != "":
-		return "", "Shell command not created because " + strs.Lower(strings.TrimSuffix(collision, ".")) + "."
-	}
-	path, err := MakeAlias(name, "")
-	if err != nil {
-		return "", strs.Sentence(err.Error())
-	}
-	if onPath, err := AliasesOnPath(); err == nil && !onPath {
-		dir, _ := AliasDir()
-		return "Created shell command " + filepath.Clean(path) + ". " + filepath.Clean(dir) + " is not in your PATH yet; run /path to add it.", ""
-	}
-	canon, _ := Normalize(name)
-	return "Shell command " + canon + " now opens icebath on this profile.", ""
 }
 
 // followAlias updates all launcher scripts for a renamed profile within folder.
@@ -383,29 +345,9 @@ func dropAlias(folder, name string) (done, failed string) {
 	return done, failed
 }
 
-// AliasOf returns the launcher alias name for profile in the current data directory, or empty if none exists.
-func AliasOf(profile string) (string, error) {
-	canon, err := Normalize(profile)
-	if err != nil {
-		return "", err
-	}
-	aliases, err := Aliases()
-	return aliases[canon], err
-}
-
-// Aliases returns a map from profile name to launcher alias for the current data directory.
-func Aliases() (map[string]string, error) {
-	return aliasesOf(currentFolder())
-}
-
-// AllAliases returns a map from profile name to all sorted launcher aliases for the current data directory.
-func AllAliases() (map[string][]string, error) {
-	return allAliasesOf(currentFolder())
-}
-
-// AllAliasesIn returns a map from profile name to all sorted launcher aliases for folder.
+// AllAliasesIn returns every shell command that opens a profile in the data folder folder, sorted, by profile name.
 func AllAliasesIn(folder string) (map[string][]string, error) {
-	return allAliasesOf(folder)
+	return allAliasesOf(filepath.Clean(folder))
 }
 
 // aliasesOf scans AliasDir for aliases belonging to folder, preferring custom-named aliases over profile-named aliases.

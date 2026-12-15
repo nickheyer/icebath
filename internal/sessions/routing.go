@@ -100,9 +100,6 @@ type OrphanRepair interface {
 	// NeverActive lists keyed open sessions in profile (or all profiles if empty) older than olderThan that have no title, activity,
 	// messages, counts, pin, or archive flag. Rejects negative durations with invalid_params.
 	NeverActive(ctx context.Context, profile string, olderThan time.Duration) ([]NeverActive, error)
-	// PruneNeverActive deletes standalone never-active sessions in profile older than olderThan, skipping owned/active sessions and
-	// sweeping routes pointing to deleted sessions.
-	PruneNeverActive(ctx context.Context, profile string, olderThan time.Duration) (NeverActivePrune, error)
 }
 
 // Orphan describes an unkeyed session with messages, its candidate donor, matching evidence, and adoptability status.
@@ -123,7 +120,7 @@ type NeverActive struct {
 	Started              time.Time
 }
 
-// NeverActivePrune summarizes the sessions and routes removed and skipped by PruneNeverActive.
+// NeverActivePrune summarizes the sessions and routes removed and skipped by pruneListed.
 type NeverActivePrune struct {
 	Sessions, Routes, Skipped int
 	Deleted, Removed          []string

@@ -257,6 +257,11 @@ func (a *API) chatCompletions(w http.ResponseWriter, r *http.Request, cfg *confi
 		headers[keyHeader] = key
 	}
 	if Flag(body.Stream, false) {
+		// Reject blocked requests before deriving or creating a session so retrying a refusal leaves nothing in the store.
+		if err := a.refusing(cfg); err != nil {
+			return err
+		}
+		defer a.attend()()
 		session, err := place()
 		if err != nil {
 			return err
@@ -269,6 +274,10 @@ func (a *API) chatCompletions(w http.ResponseWriter, r *http.Request, cfg *confi
 	}
 	ask.unattended, ask.whole = true, true
 	return a.once(w, r, cfg, "chat_completions", raw, false, func(*claim) (int, map[string]string, any, error) {
+		// The refusal comes after the idempotency reservation, so a kept answer is still replayed, and before any session is made.
+		if err := a.refusing(cfg); err != nil {
+			return 0, nil, nil, err
+		}
 		session, err := place()
 		if err != nil {
 			return 0, nil, nil, err

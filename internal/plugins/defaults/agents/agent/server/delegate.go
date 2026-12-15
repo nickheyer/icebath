@@ -286,6 +286,8 @@ type batch struct {
 	// External initiator identifier and whether results bypass the parent session.
 	by    string
 	quiet bool
+	// Chat sender from the delegating turn (zero when local). Subagent turns, notices, and results inherit this author.
+	author tools.Author
 	// True when running asynchronously as a ledger unit (set before launching the unit goroutine).
 	background bool
 	// Spawn-tree concurrency and depth limits inherited from the root session.
@@ -391,7 +393,7 @@ func (a *Agent) prepared(ctx context.Context, parent *run, call *tools.Call, how
 		}
 	}
 	b := &batch{a: a, parent: parent, call: call, cfg: cfg, tasks: tasks, children: make([]*child, len(tasks)), started: time.Now(),
-		context: argText(args, "context"), role: topRole, by: how.by, quiet: how.quiet, limit: limit,
+		context: argText(args, "context"), role: topRole, by: how.by, quiet: how.quiet, author: call.Env.Author, limit: limit,
 		detached: parent.child == nil && (how.background || !a.joinsCarried(parent, call.Env)), routed: route != nil}
 	var reasons []string
 	for i, p := range places {

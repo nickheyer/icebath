@@ -38,10 +38,26 @@ func (e *exitedError) Error() string { return e.msg }
 
 func (e *exitedError) Unwrap() error { return e.cause }
 
-// tornError reports a tool call aborted by an intentional reconnect teardown.
-type tornError struct{ msg string }
+// tornError reports a tool call aborted by an intentional reconnect teardown, wrapping the underlying error so callers can tell whether
+// the server may have acted on the call.
+type tornError struct {
+	msg   string
+	cause error
+}
 
 func (e *tornError) Error() string { return e.msg }
+
+func (e *tornError) Unwrap() error { return e.cause }
+
+// timedOutError reports a timed-out tool call, wrapping the underlying error so callers can tell whether the server may have acted on it.
+type timedOutError struct {
+	msg   string
+	cause error
+}
+
+func (e *timedOutError) Error() string { return e.msg }
+
+func (e *timedOutError) Unwrap() error { return e.cause }
 
 // failure formats a JSON error payload with optional extra key-value pairs.
 func failure(message string, extra ...any) string {
@@ -58,11 +74,24 @@ func told(call *tools.Call, server, result string) string {
 		return result
 	}
 	object := tools.Object(result)
+	uncertain := object["outcome_uncertain"] == true
 	switch {
+	case uncertain && object["needs_reauth"] == true:
+		call.Display = server + " requires signing in again in /mcp, and it is unknown whether the call took effect."
+	case uncertain && object["reauthorized"] == true:
+		call.Display = server + " requested re-authentication during the call, so it is unknown whether it took effect."
 	case object["needs_reauth"] == true:
-		call.Display = server + " needs you to sign in again, in /mcp."
-	case object["outcome_uncertain"] == true:
-		call.Display = "The connection to " + server + " broke during the call, so whether it took effect is not known."
+		call.Display = server + " requires signing in again in /mcp."
+	case uncertain && object["too_large"] == true:
+		call.Display = server + " returned a response larger than icebath allows, so it is unknown whether the call took effect."
+	case uncertain && object["timed_out"] == true:
+		call.Display = server + " timed out, so it is unknown whether the call took effect."
+	case uncertain && object["interrupted"] == true:
+		call.Display = "The call to " + server + " was canceled after being sent, so it is unknown whether it took effect."
+	case uncertain && object["server_failed"] == true:
+		call.Display = server + " failed while handling the call, so it is unknown whether it took effect."
+	case uncertain:
+		call.Display = "The connection to " + server + " dropped during the call, so it is unknown whether it took effect."
 	default:
 		call.Display = strs.Opening(tools.ErrorText(result))
 	}
@@ -90,6 +119,7 @@ func (p *pool) call(ctx context.Context, call *tools.Call, server string, tool *
 	if refusal := p.gate(ctx, call, s, tool, &booked); refusal != "" {
 		return refusal
 	}
+	call.Starting(ctx)
 	refund := func() {
 		for _, c := range booked {
 			c.refund()
@@ -151,17 +181,22 @@ func (p *pool) invoke(ctx context.Context, call *tools.Call, srv *server, tool *
 	}
 	result, err := session.CallTool(callCtx, tool.Name, call.Args, progress)
 	if err != nil {
+		// A call that never reached the server whole is safe to run again, whatever ended it.
+		_, unsent := errors.AsType[*mcp.UnsentError](err)
 		switch {
 		case stdio != nil && (!stdio.Alive() || mcp.SessionExpired(err)):
+			if unsent {
+				return "", &exitedError{msg: fmt.Sprintf("MCP stdio subprocess for '%s' exited before the call reached it", srv.name), cause: err}
+			}
 			return "", &exitedError{msg: fmt.Sprintf("MCP stdio subprocess for '%s' exited mid-call", srv.name), inFlight: true, cause: err}
 		case errors.Is(err, context.Canceled) && ctx.Err() == nil && srv.reconnecting():
 			advice := "The request may already have been dispatched, so verify its effect before re-invoking."
-			if tool.ReadOnly() {
+			if tool.ReadOnly() || unsent {
 				advice = "Retry the request on the rebuilt session."
 			}
-			return "", &tornError{msg: fmt.Sprintf("MCP %s on '%s' was aborted by a reconnect teardown. %s", op, srv.name, advice)}
+			return "", &tornError{msg: fmt.Sprintf("MCP %s on '%s' was aborted by a reconnect teardown. %s", op, srv.name, advice), cause: err}
 		case errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil:
-			return "", fmt.Errorf("MCP tool '%s' on '%s' timed out after %s", tool.Name, srv.name, timeout)
+			return "", &timedOutError{msg: fmt.Sprintf("MCP tool '%s' on '%s' timed out after %s", tool.Name, srv.name, timeout), cause: err}
 		}
 		return "", err
 	}
@@ -180,12 +215,30 @@ const (
 		"this tool. Ask the user to check the server's command and its stderr log."
 	uncertainStdioMessage = "MCP server '%s' lost its stdio subprocess after the tool call began. The operation may have completed, so icebath did not " +
 		"replay it. Do NOT retry automatically. Inspect the external state first."
-	uncertainSessionMessage = "The MCP transport session to '%s' expired while this write-capable call was in flight, so the outcome is UNKNOWN: the " +
-		"operation may or may not have taken effect server-side. It was NOT automatically retried to avoid a duplicate side effect. The connection has %s. " +
-		"Verify whether the operation took effect (e.g. with a read-only tool) before re-invoking it."
+	uncertainSessionMessage = "The MCP transport session to '%s' expired or its connection broke while this write-capable call was in flight, so " +
+		"the outcome is UNKNOWN: the operation may or may not have taken effect server-side. It was NOT automatically retried to avoid a duplicate " +
+		"side effect. The connection has %s. Verify whether the operation took effect (e.g. with a read-only tool) before re-invoking it."
+	uncertainAuthMessage = "MCP server '%[1]s' asked for authorization again while this write-capable call was in flight, so the outcome is UNKNOWN: the " +
+		"operation may or may not have taken effect server-side. It was NOT automatically retried to avoid a duplicate side effect.%[2]s %[3]s Verify " +
+		"whether the operation took effect (e.g. with a read-only tool) before re-invoking it."
+	oversizeMessage = "MCP server '%s' returned a response larger than icebath allows for this write-capable call, so the outcome is UNKNOWN: " +
+		"the operation may or may not have taken effect server-side. It was NOT automatically retried to avoid a duplicate side effect. Verify " +
+		"whether the operation took effect (e.g. with a read-only tool) before re-invoking it."
+	uncertainTimeoutMessage = "MCP server '%[1]s' did not answer this write-capable call in time after it received the call (%[2]s), so the " +
+		"outcome is UNKNOWN: the operation may or may not have taken effect server-side, and icebath asked the server to cancel it. It was NOT " +
+		"automatically retried to avoid a duplicate side effect. Verify whether the operation took effect (e.g. with a read-only tool) before " +
+		"re-invoking it."
+	uncertainAnswerMessage = "MCP server '%[1]s' received this write-capable call, but its answer could not be received (%[2]s), so the outcome is " +
+		"UNKNOWN: the operation may or may not have taken effect server-side. It was NOT automatically retried to avoid a duplicate side effect. Verify " +
+		"whether the operation took effect (e.g. with a read-only tool) before re-invoking it."
+	uncertainStoppedMessage = "This write-capable call to MCP server '%s' was stopped after the server received it, so the outcome is UNKNOWN: the " +
+		"operation may or may not have taken effect server-side, and icebath asked the server to cancel it. Verify whether the operation took effect " +
+		"(e.g. with a read-only tool) before re-invoking it."
 )
 
-// dispatch runs an operation and performs one-time recovery on subprocess exit, auth error, or expired session.
+// dispatch runs an operation and performs one-time recovery on subprocess exit, auth error, or expired session. A write-capable call the
+// server may have acted on (mcp.UnansweredError) is never run again, and its outcome is reported as unknown. A call that certainly never
+// reached the server (mcp.UnsentError), or a read-only one, is run again once its session is back.
 func (p *pool) dispatch(ctx context.Context, srv *server, op string, once func() (string, error), readOnly, record bool) string {
 	text, err := once()
 	if err == nil {
@@ -194,56 +247,124 @@ func (p *pool) dispatch(ctx context.Context, srv *server, op string, once func()
 		}
 		return text
 	}
+	_, accepted := errors.AsType[*mcp.UnansweredError](err)
+	_, unsent := errors.AsType[*mcp.UnsentError](err)
 	if ctx.Err() != nil {
+		if accepted && !readOnly {
+			return p.uncertain(ctx, srv, op, err)
+		}
 		return failure(mcp.Redact("MCP call failed: " + err.Error()))
 	}
 	if exited, ok := errors.AsType[*exitedError](err); ok {
-		return p.respawn(ctx, srv, exited, once, op)
+		return p.respawn(ctx, srv, exited, once, op, readOnly)
 	}
 	if mcp.AuthFailure(err) {
 		detail := ""
 		if registration, ok := errors.AsType[*mcp.OAuthRegistrationError](err); ok {
 			detail = " " + mcp.Redact(registration.Error())
 		}
-		if p.reauthorized(ctx, srv) {
-			if text, err := once(); err == nil {
+		reauthorized := p.reauthorized(ctx, srv)
+		// A write-capable call the server accepted before its answer was lost may have taken effect, so it is not replayed.
+		if accepted && !readOnly {
+			state := "Ask the user to sign in again in /mcp."
+			if reauthorized {
+				srv.reset()
+				state = "The connection has been re-established."
+			} else {
+				srv.strike(false)
+			}
+			log.Warn().Str("server", srv.name).Str("op", op).
+				Msg("MCP write-capable call failed authorization after it was dispatched, so it is not retried")
+			return failure(fmt.Sprintf(uncertainAuthMessage, srv.name, detail, state), "needs_reauth", !reauthorized, "reauthorized", reauthorized,
+				"outcome_uncertain", true, "server", srv.name)
+		}
+		if reauthorized {
+			text, again := once()
+			if again == nil {
 				srv.outcome(text)
 				return text
+			}
+			if !mcp.AuthFailure(again) {
+				return p.failed(ctx, srv, op, again, readOnly)
 			}
 		}
 		srv.strike(false)
 		return failure(fmt.Sprintf(reauthMessage, srv.name, detail), "needs_reauth", true, "server", srv.name)
 	}
+	if accepted && !readOnly {
+		return p.uncertain(ctx, srv, op, err)
+	}
 	if mcp.SessionExpired(err) {
-		if !readOnly {
-			state := "not recovered yet"
-			if p.reconnect(ctx, srv) {
-				srv.reset()
-				state = "been re-established"
-			} else {
-				srv.strike(false)
-			}
-			log.Warn().Str("server", srv.name).Str("op", op).
-				Msg("MCP write-capable call failed with an expired session after it may have been dispatched, so it is not retried")
-			return failure(fmt.Sprintf(uncertainSessionMessage, srv.name, state), "outcome_uncertain", true, "server", srv.name)
+		// An expired session may have come after the server acted, unless the call is known to be unsent.
+		if !readOnly && !unsent {
+			return p.uncertain(ctx, srv, op, err)
 		}
-		log.Info().Str("server", srv.name).Str("op", op).Err(err).Msg("MCP session expired, reconnecting and retrying once")
+		log.Info().Str("server", srv.name).Str("op", op).Str("error", mcp.Redact(err.Error())).
+			Msg("MCP session expired before the call reached the server, reconnecting and retrying once")
 		if p.reconnect(ctx, srv) {
-			if text, err := once(); err == nil {
+			text, again := once()
+			if again == nil {
 				srv.outcome(text)
 				return text
-			} else {
-				log.Warn().Str("server", srv.name).Str("op", op).Err(err).Msg("MCP retry after a session reconnect failed")
 			}
+			log.Warn().Str("server", srv.name).Str("op", op).Str("error", mcp.Redact(again.Error())).Msg("MCP retry after a session reconnect failed")
+			return p.failed(ctx, srv, op, again, readOnly)
 		}
 	}
+	return p.failed(ctx, srv, op, err, readOnly)
+}
+
+// failed returns the result of a call that failed with err and is not run again: an unknown outcome when the call is write-capable and
+// the server may have acted on it (uncertain), a plain failure otherwise.
+func (p *pool) failed(ctx context.Context, srv *server, op string, err error, readOnly bool) string {
+	if _, accepted := errors.AsType[*mcp.UnansweredError](err); accepted && !readOnly {
+		return p.uncertain(ctx, srv, op, err)
+	}
 	srv.strike(false)
-	log.Error().Str("server", srv.name).Str("op", op).Err(err).Msg("MCP call failed")
+	log.Error().Str("server", srv.name).Str("op", op).Str("error", mcp.Redact(err.Error())).Msg("MCP call failed")
 	return failure(mcp.Redact("MCP call failed: " + err.Error()))
 }
 
+// uncertain reports a write-capable call that lost its answer after the server may have acted on it as having an unknown outcome, and
+// never runs it again, since a second run could repeat its side effect. The report says what lost the answer: the call being stopped,
+// a reconnect teardown, an answer too large to read, no answer in time, a broken connection or ended session (which reconnects for the
+// calls that follow), or an answer that could not be received or read.
+func (p *pool) uncertain(ctx context.Context, srv *server, op string, err error) string {
+	log.Warn().Str("server", srv.name).Str("op", op).Str("error", mcp.Redact(err.Error())).
+		Msg("MCP write-capable call lost its answer after the server may have acted on it, so it is not retried")
+	if ctx.Err() != nil {
+		return failure(fmt.Sprintf(uncertainStoppedMessage, srv.name), "outcome_uncertain", true, "interrupted", true, "server", srv.name)
+	}
+	if torn, ok := errors.AsType[*tornError](err); ok {
+		srv.strike(false)
+		return failure(mcp.Redact(torn.msg), "outcome_uncertain", true, "server", srv.name)
+	}
+	switch {
+	case errors.Is(err, mcp.ErrBodyTooLarge):
+		srv.strike(false)
+		return failure(fmt.Sprintf(oversizeMessage, srv.name), "outcome_uncertain", true, "too_large", true, "server", srv.name)
+	case mcp.Timeout(err):
+		srv.strike(false)
+		return failure(mcp.Redact(fmt.Sprintf(uncertainTimeoutMessage, srv.name, err.Error())), "outcome_uncertain", true, "timed_out", true,
+			"server", srv.name)
+	case mcp.SessionExpired(err):
+		state := "not recovered yet"
+		if p.reconnect(ctx, srv) {
+			srv.reset()
+			state = "been re-established"
+		} else {
+			srv.strike(false)
+		}
+		return failure(fmt.Sprintf(uncertainSessionMessage, srv.name, state), "outcome_uncertain", true, "server", srv.name)
+	}
+	srv.strike(false)
+	status, _ := errors.AsType[*mcp.HTTPStatusError](err)
+	return failure(mcp.Redact(fmt.Sprintf(uncertainAnswerMessage, srv.name, err.Error())), "outcome_uncertain", true,
+		"server_failed", status != nil && status.Status >= 500, "server", srv.name)
+}
+
 // respawn restarts a dead stdio subprocess and retries the call once if it had not been sent yet.
-func (p *pool) respawn(ctx context.Context, srv *server, exited *exitedError, once func() (string, error), op string) string {
+func (p *pool) respawn(ctx context.Context, srv *server, exited *exitedError, once func() (string, error), op string, readOnly bool) string {
 	action := "respawning and retrying once"
 	if exited.inFlight {
 		action = "reconnecting without replay"
@@ -263,8 +384,8 @@ func (p *pool) respawn(ctx context.Context, srv *server, exited *exitedError, on
 		srv.outcome(text)
 		return text
 	}
-	srv.strike(false)
 	if again, ok := errors.AsType[*exitedError](err); ok {
+		srv.strike(false)
 		log.Warn().Str("server", srv.name).Str("detail", again.msg).
 			Msg("MCP stdio subprocess exited again immediately after respawn, skipping further retries")
 		if again.inFlight {
@@ -272,6 +393,10 @@ func (p *pool) respawn(ctx context.Context, srv *server, exited *exitedError, on
 		}
 		return failure(fmt.Sprintf(diedAgainMessage, srv.name))
 	}
+	if _, accepted := errors.AsType[*mcp.UnansweredError](err); accepted && !readOnly {
+		return p.uncertain(ctx, srv, op, err)
+	}
+	srv.strike(false)
 	return failure(mcp.Redact(fmt.Sprintf("MCP call failed after respawning the stdio subprocess for '%s': %s", srv.name, err)))
 }
 

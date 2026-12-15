@@ -451,7 +451,7 @@ func (c *Config) loadLayers() envLayers {
 		over = read
 	}
 	// Notify freshness listeners before releasing the lock if layer variables changed.
-	if was, ok := c.layers[name]; !ok || !maps.Equal(was.over, over) || !maps.Equal(was.fill, fill) {
+	if was := c.layers[name]; !maps.Equal(was.over, over) || !maps.Equal(was.fill, fill) {
 		defer c.core.freshened(name)
 	}
 	c.layers[name] = envLayers{over: over, fill: fill, stamp: stamp, settled: settled}
@@ -517,7 +517,7 @@ func (c *Config) loadDotenv(path string) map[string]string {
 	}
 	c.tellMalformed(path, stamp)
 	// Notify freshness listeners before releasing the lock if .env variables changed.
-	if was, ok := c.dotenvs[path]; !ok || !maps.Equal(was.values, read) {
+	if was := c.dotenvs[path]; !maps.Equal(was.values, read) {
 		defer c.core.freshened(c.core.profileOfFile(path))
 	}
 	c.dotenvs[path] = envFile{stamp: stamp, settled: settled, values: read}

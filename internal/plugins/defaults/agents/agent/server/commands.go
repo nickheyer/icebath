@@ -25,6 +25,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/sessions/fault"
 	"github.com/nickheyer/icebath/v2/internal/skills"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
@@ -296,10 +297,29 @@ func (a *Agent) takeBack(r *run, history []*sessionsv1.Message, ordinal int, tar
 	return rewound, nil
 }
 
-// Approve resolves one or all pending approval prompts with yes.
-func (a *Agent) Approve(id string, answer approvals.Answer) (int, error) {
+// errAbsentAnswer rejects approvals triggered by unattended runs (scheduled or relayed), which cannot answer interactive prompts.
+var errAbsentAnswer = errors.New("A scheduled or relayed run cannot answer an approval prompt. Answer this prompt in the chat it was asked in.")
+
+// errMemberAnswer rejects approvals routed through the agent's /approve command by non-admin chat members.
+var errMemberAnswer = errors.New("Only a chat admin can approve via another command. Answer this prompt with its buttons, or " +
+	"type /approve yourself.")
+
+// Approve resolves one or all pending approval prompts. Interactive clients and chat-app button checks call it without command
+// restrictions. When invoked via the agent's /approve command directly, unattended runs and non-admin chat members are rejected,
+// and restricted senders (heldBack) cannot approve commands for the whole session or permanently.
+func (a *Agent) Approve(ctx context.Context, id string, answer approvals.Answer) (int, error) {
 	if _, err := a.run(id); err != nil {
 		return 0, err
+	}
+	switch {
+	case tools.GuardOf(ctx) == scheduledGuard:
+		return 0, errAbsentAnswer
+	case chatMember(ctx):
+		return 0, errMemberAnswer
+	case approvals.Canonical(answer.Choice) != approvals.Once:
+		if err := heldBack(ctx); err != nil {
+			return 0, err
+		}
 	}
 	count := a.approvals.Resolve(id, answer)
 	if count == 0 {
@@ -371,45 +391,46 @@ func (c Chats) AnswerCards(_ context.Context, session string, ids []string, answ
 // Yolo toggles session-wide approval skipping and returns its status message. Turning approvals off is refused to a chat sender who
 // may not lower a protection of the whole session; turning them back on never is.
 func (a *Agent) Yolo(ctx context.Context, id string) (string, error) {
-	if _, err := a.run(id); err != nil {
+	r, err := a.run(id)
+	if err != nil {
 		return "", err
 	}
-	skip := !a.approvals.Skips(id)
+	settings := a.settings(r)
+	skip := !a.approvals.Skipping(settings, id)
 	if skip {
 		if err := heldBack(ctx); err != nil {
 			return "", err
 		}
 	}
-	return a.approvals.Skip(id, skip)
+	return a.approvals.Skip(settings, id, skip)
 }
 
-// scheduledGuard refuses a protection-lowering command that a run a chat sender scheduled would run later.
-const scheduledGuard = "A run scheduled from a chat cannot turn a protection off for everyone the session answers. Turn it off yourself " +
-	"where you may."
+// scheduledGuard rejects protection-relaxing commands invoked by runs scheduled from a chat.
+const scheduledGuard = "A run scheduled from a chat cannot disable session protections. Change the setting directly in icebath or as an authorized chat user."
 
-// heldBack refuses a change that lowers a protection for everyone the session answers when the chat sender who asked for it may not
-// lower it (writing.guarded). The gateway refuses such a command when it reads it in a message; this holds the change itself to the
-// same rule however it was reached, such as through a command of the profile's own or a pre_command hook that rewrote the command.
+// heldBack rejects session-wide protection reductions when ctx carries a sender guard (tools.GuardOf). While chat gateways
+// block these commands on arrival, this check enforces the same rule through every path (quick commands, pre_command rewrites,
+// and scheduled loop wakeups).
 func heldBack(ctx context.Context) error {
-	if by, _ := ctx.Value(sentByKey{}).(sentBy); by.stand.guarded != "" {
-		return errors.New(by.stand.guarded)
+	if why := tools.GuardOf(ctx); why != "" {
+		return errors.New(why)
 	}
 	return nil
 }
 
-// errGateAdmins refuses a goal gate asked for by a chat sender who is no admin of the chat: a gate runs a shell command at every turn
-// boundary without an approval, so in a chat only its admins may add one. The person at a local session may.
+// errGateAdmins rejects goal gates requested by non-admin chat users since gates execute shell commands without approval.
 var errGateAdmins = errors.New("Only command admins can add a goal gate here, because a gate runs a shell command.")
 
-// gateAdmits refuses a gate asked for by a chat sender who is no admin there (errGateAdmins).
+// gateAdmits rejects goal gates from non-admin chat members (errGateAdmins) or guarded senders (heldBack), because gates run
+// commands automatically at every turn boundary without prompting.
 func gateAdmits(ctx context.Context) error {
 	if chatMember(ctx) {
 		return errGateAdmins
 	}
-	return nil
+	return heldBack(ctx)
 }
 
-// chatMember reports whether the command running in ctx was sent by a chat sender who is no admin of that chat.
+// chatMember reports whether ctx belongs to a non-admin chat user.
 func chatMember(ctx context.Context) bool {
 	by, _ := ctx.Value(sentByKey{}).(sentBy)
 	return by.stand.chat && !by.stand.admin
@@ -613,8 +634,11 @@ func (a *Agent) Status(id string, local bool) (string, error) {
 	}
 	settings := a.settings(r)
 	fmt.Fprintf(&out, "- **Approvals** %s\n", approvals.ModeShown(settings))
-	if a.approvals.Skips(id) {
+	switch own := a.approvals.Own(settings, id); {
+	case a.approvals.Skipping(settings, id):
 		fmt.Fprintf(&out, "- **%s** On\n", approvalsconfig.SkipTitle)
+	case own != "":
+		fmt.Fprintf(&out, "- **Approvals in this session** %s\n", approvals.ModeTitle(settings, own))
 	}
 	if waiting := len(a.approvals.Pending(id)); waiting > 0 {
 		fmt.Fprintf(&out, "- **Waiting for approval** %s\n", strs.Count(waiting, "command"))
@@ -638,54 +662,58 @@ func (a *Agent) Status(id string, local bool) (string, error) {
 	return out.String(), nil
 }
 
-// Approvals handles /approvals by displaying status, toggling session skip, or updating the profile approval mode. A change that asks
-// less than before is refused to a chat sender who may not lower a protection of the whole session (heldBack).
+// Approvals handles /approvals: shows current approval status with no argument, sets or toggles this session's override with
+// --session, or updates/resets the profile mode otherwise. Relaxing approvals requires an unguarded sender (heldBack).
 func (a *Agent) Approvals(ctx context.Context, id, argument string) (string, error) {
 	r, err := a.run(id)
 	if err != nil {
 		return "", err
 	}
-	mode, chat := "", false
-	for _, word := range strings.Fields(strings.ToLower(argument)) {
-		switch word {
-		case "--session":
-			chat = true
-		case approvalsconfig.Manual, approvalsconfig.Smart, approvalsconfig.Off:
-			mode = word
-		default:
-			return "", errors.New("Usage: /approvals [manual|smart|off] [--session]")
-		}
+	ask, ok := readApprovals(argument)
+	if !ok {
+		return "", errors.New("Usage: /approvals " + approvalsUsage)
 	}
-	skip := !a.approvals.Skips(id)
-	if chat && mode != "" {
-		skip = mode == approvalsconfig.Off
-	}
-	stopsAsking := chat && skip && !a.approvals.Skips(id)
-	asksLess := !chat && mode != "" && asking[mode] < asking[approvals.Mode(a.config.In(r.profileName()))]
-	if stopsAsking || asksLess {
+	settings := a.settings(r)
+	profile := a.config.In(r.profileName())
+	if a.asksLess(a.ownSettings(r), profile, id, ask) {
 		if err := heldBack(ctx); err != nil {
 			return "", err
 		}
 	}
 	switch {
-	case chat:
-		return a.approvals.Skip(id, skip)
-	case mode == "":
-		return a.approvals.Standing(a.settings(r), id), nil
+	case ask.session && ask.named():
+		return a.approvals.SetSessionMode(settings, id, ask.mode)
+	case ask.session:
+		return a.approvals.Skip(settings, id, !a.approvals.Skipping(settings, id))
+	case !ask.named():
+		return a.approvals.Standing(settings, id), nil
 	}
-	note, err := a.approvals.SetMode(a.config.In(r.profileName()), mode)
+	note := ""
+	if ask.reset {
+		note, err = a.approvals.ResetMode(profile)
+	} else {
+		note, err = a.approvals.SetMode(profile, ask.mode)
+	}
 	if err != nil {
 		return "", err
 	}
-	// A session-level Mode overrides the profile setting.
-	if own := approvals.Mode(a.settings(r)); own != mode && a.approvals.Winning(a.settings(r)) == "" {
-		note += " This session started with Mode set to " + approvals.ModeShown(a.settings(r)) + ", which takes precedence."
+	// Session-specific approval modes override the profile setting as well as managed or environment overrides, unless the
+	// entire process launched with approvals disabled.
+	switch own := a.approvals.Own(settings, id); {
+	case a.approvals.Launching(settings):
+	case own != "" && own != approvals.Mode(profile):
+		note += " This session has its own mode, " + approvals.ModeTitle(settings, own) + ", which takes precedence. /approvals default --session " +
+			"makes it follow the profile."
+	case own == "" && approvals.Mode(settings) != approvals.Mode(profile):
+		note += " This session started with Mode set to " + approvals.ModeShown(settings) + ", which takes precedence."
 	}
 	return note, nil
 }
 
 // Profile shows or switches the session's profile, clearing per-profile provider, model, effort, and account overrides.
-func (a *Agent) Profile(id, name string) (string, error) {
+// Switching profiles changes all session protections at once (approvals, execution environment, and tools), so guarded senders
+// are rejected (heldBack).
+func (a *Agent) Profile(ctx context.Context, id, name string) (string, error) {
 	r, err := a.run(id)
 	if err != nil {
 		return "", err
@@ -705,6 +733,9 @@ func (a *Agent) Profile(id, name string) (string, error) {
 		return "", a.noProfile(id, name, current)
 	case busy:
 		return "", errors.New("Wait for the reply to finish, or stop it, before switching profiles.")
+	}
+	if err := heldBack(ctx); err != nil {
+		return "", err
 	}
 	store, err := a.store()
 	if err != nil {

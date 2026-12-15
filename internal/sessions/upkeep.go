@@ -12,6 +12,8 @@ import (
 // Upkeep manages pruning, archiving, stats, and store maintenance tasks.
 type Upkeep interface {
 	Prune(ctx context.Context, request *sessionsv1.PruneRequest) (*sessionsv1.PruneResponse, error)
+	// PruneGuarded filters candidates through allow before writing, retaining the request's deletion and retention rules.
+	PruneGuarded(ctx context.Context, request *sessionsv1.PruneRequest, allow func(id string) bool) (*sessionsv1.PruneResponse, error)
 	Archive(ctx context.Context, filter *sessionsv1.Filter, dryRun bool) (*sessionsv1.ArchiveResponse, error)
 	// Stats reports session and message counts, storage size, and file path for profile (or all profiles if empty).
 	Stats(ctx context.Context, profile string) (*sessionsv1.StatsResponse, error)

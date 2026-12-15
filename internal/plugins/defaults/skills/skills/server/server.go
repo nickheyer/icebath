@@ -54,6 +54,21 @@ func (s *service) Mount(services *connect.Server) {
 	skillsv1connect.RegisterSkillsServiceHandler(services, s)
 }
 
+// Guards keeps to the user what can change a locked skill (resetting, repairing, updating, removing and importing skills) and what
+// brings in skills or trust from outside (installing a staged skill, trusting a source, adding a tap).
+func (s *service) Guards() map[string]string {
+	return map[string]string{
+		skillsv1connect.SkillsServiceResetProcedure:     server.CanLock,
+		skillsv1connect.SkillsServiceRepairProcedure:    server.CanLock,
+		skillsv1connect.SkillsServiceUpdateProcedure:    server.CanLock,
+		skillsv1connect.SkillsServiceUninstallProcedure: server.CanLock,
+		skillsv1connect.SkillsServiceImportProcedure:    server.CanLock,
+		skillsv1connect.SkillsServiceCommitProcedure:    server.CanLower,
+		skillsv1connect.SkillsServiceTrustProcedure:     server.CanLower,
+		skillsv1connect.SkillsServiceTapProcedure:       server.CanLower,
+	}
+}
+
 // profile resolves the profile a request's scope names. The transport checks a profile-scoped ticket against a request's top-level
 // profile only, and this one sits inside the scope message, so the resolved profile is checked against the ticket here.
 func (s *service) profile(ctx context.Context, scope *skillsv1.Scope) (*config.Config, error) {

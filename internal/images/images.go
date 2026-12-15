@@ -27,6 +27,7 @@ import (
 	"golang.org/x/image/webp"
 
 	"github.com/nickheyer/icebath/v2/internal/heic"
+	"github.com/nickheyer/icebath/v2/internal/heic/heif"
 )
 
 // MaxPixels is the maximum decoded pixel count allowed before rejecting an image as a decompression bomb.
@@ -115,7 +116,7 @@ func brand(data []byte) string {
 	switch {
 	case among("avif", "avis", "av01"):
 		return "image/avif"
-	case among("heic", "heix", "heim", "heis", "hevc", "hevx", "mif1", "msf1"):
+	case among("heic", "heix", "heim", "heis", "hevc", "hevx", "hevm", "hevs", "mif1", "msf1"):
 		return "image/heic"
 	}
 	return ""
@@ -294,19 +295,11 @@ func put24(b []byte, v int) {
 
 // decodeWebP decodes a static or animated WebP image (first frame only).
 func decodeWebP(data []byte) (image.Image, error) {
-	chunks := webpChunks(data)
-	var canvas image.Point
-	animated := false
-	for _, c := range chunks {
-		if c.kind == "VP8X" && len(c.data) >= 10 {
-			animated = c.data[0]&0x02 != 0
-			canvas = image.Pt(uint24(c.data[4:])+1, uint24(c.data[7:])+1)
-		}
-	}
+	canvas, animated := webpAnimation(data)
 	if !animated {
 		return webp.Decode(bytes.NewReader(data))
 	}
-	for _, c := range chunks {
+	for _, c := range webpChunks(data) {
 		if c.kind != "ANMF" || len(c.data) < 16 {
 			continue
 		}
@@ -326,55 +319,153 @@ func decodeWebP(data []byte) (image.Image, error) {
 	return nil, errors.New("webp: animation has no frames")
 }
 
-// still wraps a single WebP animation frame's bitstream chunks into a standalone RIFF WebP container.
+// still wraps a single WebP animation frame in a standalone RIFF WebP container. Its VP8X chunk carries
+// the bounded ANMF dimensions so the WebP decoder rejects a mismatched VP8/VP8L bitstream before allocating.
+// The alpha flag is set when the frame starts with an ALPH chunk.
 func still(frame []byte, width, height int) []byte {
 	var body bytes.Buffer
 	body.WriteString("WEBP")
+	header := make([]byte, 10)
 	if bytes.HasPrefix(frame, []byte("ALPH")) {
-		header := make([]byte, 10)
 		header[0] = 0x10
-		put24(header[4:], width-1)
-		put24(header[7:], height-1)
-		body.WriteString("VP8X")
-		body.Write(binary.LittleEndian.AppendUint32(nil, uint32(len(header))))
-		body.Write(header)
 	}
+	put24(header[4:], width-1)
+	put24(header[7:], height-1)
+	body.WriteString("VP8X")
+	body.Write(binary.LittleEndian.AppendUint32(nil, uint32(len(header))))
+	body.Write(header)
 	body.Write(frame)
 	out := []byte("RIFF")
 	out = binary.LittleEndian.AppendUint32(out, uint32(body.Len()))
 	return append(out, body.Bytes()...)
 }
 
-// isoDecode decodes a HEIC/AVIF container, trying the brand-indicated decoder first and falling back to the other.
+// isoReader pairs a HEIC or AVIF config reader with its decoder.
+type isoReader struct {
+	config func([]byte) (image.Config, error)
+	decode func([]byte) (image.Image, error)
+}
+
+// heicConfig and heicDecode read a HEIC image.
+func heicConfig(data []byte) (image.Config, error) { return heic.DecodeConfig(bytes.NewReader(data)) }
+func heicDecode(data []byte) (image.Image, error)  { return heic.Decode(bytes.NewReader(data)) }
+
+// isoDecode decodes a HEIC or AVIF container, trying the brand-indicated decoder first and falling back to
+// the other. Each decoder runs only after its own config reader reports display dimensions within MaxPixels,
+// and any decoded image larger than those dimensions is rejected. If both fail, the first error is returned.
 func isoDecode(data []byte, mime string) (image.Image, error) {
-	decoders := []func(io.Reader) (image.Image, error){heic.Decode, func(r io.Reader) (image.Image, error) { return avif.Decode(r) }}
+	pairs := []isoReader{{heicConfig, heicDecode}, {avifConfig, avifDecode}}
 	if mime == "image/avif" {
-		slices.Reverse(decoders)
+		slices.Reverse(pairs)
 	}
-	img, err := decoders[0](bytes.NewReader(data))
-	if err == nil {
-		return img, nil
+	var first error
+	for _, pair := range pairs {
+		config, err := pair.config(data)
+		if err == nil {
+			if err := bounded(config.Width, config.Height); err != nil {
+				return nil, err
+			}
+			var img image.Image
+			if img, err = pair.decode(data); err == nil {
+				b := img.Bounds()
+				if b.Dx() <= config.Width && b.Dy() <= config.Height {
+					return img, nil
+				}
+				err = fmt.Errorf("The image decodes at %dx%d but its header declares %dx%d. Re-encode it and try again.", b.Dx(), b.Dy(),
+					config.Width, config.Height)
+			} else {
+				var bomb *Bomb
+				if errors.As(err, &bomb) {
+					return nil, err
+				}
+			}
+		}
+		if first == nil {
+			first = err
+		}
 	}
-	if img, other := decoders[1](bytes.NewReader(data)); other == nil {
-		return img, nil
-	}
-	return nil, err
+	return nil, first
 }
 
 // isoConfig reads dimensions from a HEIC/AVIF container using the same fallback order as isoDecode.
 func isoConfig(data []byte, mime string) (image.Config, error) {
-	readers := []func(io.Reader) (image.Config, error){heic.DecodeConfig, avif.DecodeConfig}
+	readers := []func([]byte) (image.Config, error){heicConfig, avifConfig}
 	if mime == "image/avif" {
 		slices.Reverse(readers)
 	}
-	config, err := readers[0](bytes.NewReader(data))
+	config, err := readers[0](data)
 	if err == nil {
 		return config, nil
 	}
-	if config, other := readers[1](bytes.NewReader(data)); other == nil {
+	if config, other := readers[1](data); other == nil {
 		return config, nil
 	}
 	return image.Config{}, err
+}
+
+var (
+	// errMalformedAVIF reports an AVIF container with malformed box headers or structure.
+	errMalformedAVIF = errors.New("The AVIF image has a malformed box structure and cannot be read. Convert it to PNG or JPEG and try again.")
+	// errAVIFPlacement reports an AVIF with invalid crop, rotation, or mirror metadata.
+	errAVIFPlacement = errors.New("The AVIF image has invalid crop, rotation, or mirror metadata. Convert it to PNG or JPEG and try again.")
+)
+
+// avifPlacement reads clean aperture, rotation, and mirror transforms for an AVIF primary item using
+// the HEIF container reader. If no placement metadata is readable, ok is false and the image is left untransformed.
+func avifPlacement(data []byte) (*heif.Placement, bool) {
+	placement, err := heif.ReadPlacement(bytes.NewReader(data))
+	return placement, err == nil
+}
+
+// avifConfig reads AVIF display dimensions by applying the primary item's clean aperture, rotation, and
+// mirror transforms to its declared coded dimensions. Panics inside the AVIF box parser (such as an empty
+// pitm box or a wrapping 64-bit box size) are recovered as errMalformedAVIF.
+func avifConfig(data []byte) (config image.Config, err error) {
+	defer func() {
+		if recover() != nil {
+			config, err = image.Config{}, errMalformedAVIF
+		}
+	}()
+	if config, err = avif.DecodeConfig(bytes.NewReader(data)); err != nil {
+		return image.Config{}, err
+	}
+	if placement, ok := avifPlacement(data); ok {
+		if config.Width, config.Height, err = placement.Size(config.Width, config.Height); err != nil {
+			return image.Config{}, errAVIFPlacement
+		}
+	}
+	return config, nil
+}
+
+// avifDecode decodes the first AVIF frame and applies the primary item's clean aperture, rotation, and
+// mirror transforms so the output matches avifConfig. Before calling avif.Decode, it checks the declared
+// coded dimensions against MaxPixels and validates every AV1 Sequence Header OBU against those dimensions.
+// Panics inside the AVIF library are recovered as errMalformedAVIF.
+func avifDecode(data []byte) (img image.Image, err error) {
+	defer func() {
+		if recover() != nil {
+			img, err = nil, errMalformedAVIF
+		}
+	}()
+	coded, err := avif.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		return nil, err
+	}
+	if err := bounded(coded.Width, coded.Height); err != nil {
+		return nil, err
+	}
+	if err := validateAVIF(data, coded.Width, coded.Height); err != nil {
+		return nil, err
+	}
+	if img, err = avif.Decode(bytes.NewReader(data)); err != nil {
+		return nil, err
+	}
+	if placement, ok := avifPlacement(data); ok {
+		if img, err = placement.Apply(img); err != nil {
+			return nil, errAVIFPlacement
+		}
+	}
+	return img, nil
 }
 
 // DIB compression method constants.
@@ -633,7 +724,7 @@ func (b *bitmap) runs(pix []byte) image.Image {
 		x++
 	}
 	four := b.compression == biRLE4
-	// Extract the full byte (RLE8) or high/low nibble (RLE4) for the pixel index.
+	// pixel extracts a full byte for RLE8 or a 4-bit nibble for RLE4.
 	pixel := func(value byte, place int) byte {
 		switch {
 		case !four:
@@ -1220,7 +1311,7 @@ func tiffJPEG(stream []byte, photometric int) (image.Image, error) {
 	if err != nil {
 		return nil, err
 	}
-	// Adobe JPEG inverts CMYK values, whereas TIFF stores plain CMYK; undo the decoder's inversion.
+	// Adobe JPEG inverts CMYK values while TIFF stores plain CMYK, so undo the inversion.
 	if cmyk, ok := img.(*image.CMYK); ok && photometric == photometricCMYK {
 		for i, v := range cmyk.Pix {
 			cmyk.Pix[i] = 255 - v

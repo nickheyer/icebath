@@ -95,6 +95,8 @@ type Diagnostics struct {
 	prior Prior
 	// Shutdown watchdog armed when shutdown began, nil until then.
 	watchdog *watchdog
+	// Process exit status callback used by the shutdown watchdog on a wedged stop, nil until wired by main.
+	exits func() int
 	// Liveness watchdog hand-overs and decision, with a lock of its own so a firing watchdog never waits on mu.
 	live liveness
 	// Continuous CPU profile from settings, nil when none records

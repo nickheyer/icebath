@@ -148,7 +148,7 @@ func TestSpawnTreesFollowTheirSessions(t *testing.T) {
 	deleted(archived)
 	gone(folder("default", archived))
 
-	if _, err := agent.Profile(moved, "work"); err != nil {
+	if _, err := agent.Profile(context.Background(), moved, "work"); err != nil {
 		t.Fatal(err)
 	}
 	gone(folder("default", moved))

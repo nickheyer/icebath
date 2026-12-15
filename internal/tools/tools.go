@@ -154,6 +154,10 @@ type Def struct {
 	MCP string
 	// Classifies whether the tool executes model-authored commands or code.
 	Runs Runs
+	// Set on tools that execute local programs capable of modifying files (shell commands, scripts, desktop actions, or local extensions).
+	// Returns the command label, target directory ("" for session cwd), and ok=true when execution occurs (ok=false for read-only actions
+	// like polling output). Checkpoints snapshot that directory before execution and attribute subsequent changes to the call.
+	Shell func(call *Call) (command, folder string, ok bool)
 	// True for bookkeeping tools (notes, task lists, skills, session search) with reply text that can finalize a turn.
 	Housekeeping bool
 	// Controls how transcript previews truncate large results for this tool.
@@ -168,6 +172,9 @@ type Def struct {
 	Worked func(env *Env, args map[string]any, result string) []string
 	// Pre-computes approval decisions before parallel dispatch (returns false if evaluation must happen at execution time).
 	Prepare func(ctx context.Context, call *Call) (Prepared, bool)
+	// True when the handler handles its own interactive waits or pre-flight checks (approvals, sudo password, clarification, consent)
+	// and invokes Call.Starting right before mutating state. For other tools, the registry invokes Starting right before the handler runs.
+	Starts bool
 	// Formats a one-line summary for pruned results from args, content, char length, and line count.
 	Summary func(args map[string]any, content string, length, lines int) string
 	// True when the tool was retained in a pinned request definition (Refit) and must verify readiness at execution time.
@@ -440,6 +447,21 @@ type Call struct {
 	strays *strays
 	// Tool-specific facts the handler recorded with Note for the debug log.
 	notes map[string]any
+	// Registry executing the call (notifies Starter registrants via Starting), or nil when invoked outside a registry.
+	starter *Registry
+	// True once Starter registrants have been notified, or for device="user" calls that skip local Starter notifications.
+	started bool
+}
+
+// Starting notifies Starter registrants at most once that the call is cleared to execute locally.
+// Tools with Def.Starts set invoke this after interactive waits and checks, right before mutating state. For other tools, the registry
+// calls Starting automatically. No-op outside a registry or for device="user" calls.
+func (c *Call) Starting(ctx context.Context) {
+	if c.started || c.starter == nil {
+		return
+	}
+	c.started = true
+	c.starter.Starting(ctx, c)
 }
 
 // Note records a tool-specific fact about the call (a result count, a payload size, a processing step) that the tool's debug log
@@ -473,8 +495,13 @@ type Env struct {
 	Approve func(ctx context.Context, action, reason string) error
 	// Gate-based approval prompt supporting strict re-asking and custom refusal copy.
 	Gate func(ctx context.Context, gate Gate) error
-	// Evaluates a shell command against approval rules (isolated disables host-level checks).
-	Command func(ctx context.Context, command, cwd string, isolated bool) Verdict
+	// Evaluates a shell command against approval rules (isolated disables host-level checks). carried is the shell state the command starts
+	// in from the session's earlier commands, as the text the session's shell restores before it runs it, which every rule reads as set
+	// before the line, or "" for a command that starts in a fresh shell.
+	Command func(ctx context.Context, command, cwd string, isolated bool, carried string) Verdict
+	// Lifecycle checks whether running command in cwd would stop, restart, or uninstall this server, returning a refusal or "".
+	// Nil when no approval guards are bound. Non-terminal tools that execute commands check Lifecycle before Command.
+	Lifecycle func(command, cwd string) string
 	// Prompts the user with clarifying questions and waits for answers (nil when non-interactive).
 	Clarify func(ctx context.Context, questions []Question) (Reply, error)
 	// Helper models routed from the session's main model (nil outside an active session).
@@ -719,9 +746,16 @@ type Registrant interface {
 	Tools() []Def
 }
 
-// Watcher receives a notification before each tool call executes.
+// Watcher receives a notification before each tool call executes, with the call's context so work it does for the call ends with it.
 type Watcher interface {
-	Dispatched(call *Call)
+	Dispatched(ctx context.Context, call *Call)
+}
+
+// Starter receives a notification once a tool call is cleared to execute locally, after interactive approvals, sudo prompts,
+// clarifications, or consent checks, right before mutating state. Refused, blocked, and device="user" calls never trigger Starting.
+// Package installer consent is managed separately by the installer.
+type Starter interface {
+	Starting(ctx context.Context, call *Call)
 }
 
 // Finisher receives a notification after each tool call completes with its final redacted result.
@@ -917,11 +951,21 @@ func (r *Registry) Prepare(env *Env) {
 	}
 }
 
-// Dispatched notifies Watcher registrants that a tool call is about to run.
-func (r *Registry) Dispatched(call *Call) {
+// Dispatched notifies Watcher registrants that a tool call is about to run under ctx.
+func (r *Registry) Dispatched(ctx context.Context, call *Call) {
 	for _, registrant := range r.registrants {
 		if watcher, ok := registrant.(Watcher); ok {
-			watcher.Dispatched(call)
+			watcher.Dispatched(ctx, call)
+		}
+	}
+}
+
+// Starting notifies Starter registrants that a tool call is cleared to execute locally, right after interactive checks and before any
+// side effects, via Call.Starting (invoked by the registry or by handlers with Def.Starts set).
+func (r *Registry) Starting(ctx context.Context, call *Call) {
+	for _, registrant := range r.registrants {
+		if starter, ok := registrant.(Starter); ok {
+			starter.Starting(ctx, call)
 		}
 	}
 }
@@ -1206,7 +1250,9 @@ func (r *Registry) run(ctx context.Context, def Def, call *Call) string {
 	}
 	inner := func(ctx context.Context) string {
 		return r.hooked(ctx, def, call, func(ctx context.Context) string {
-			r.Dispatched(call)
+			// Starter registrants are the ones that heard of the call being dispatched.
+			call.starter, call.started = r, false
+			r.Dispatched(ctx, call)
 			// Redact vault-injected secrets before the result leaves the handler.
 			result := redact.Filled(call.Env.Config.Profile(), r.root().device(ctx, def, call))
 			result = flagStrays(result, def.Name, call.strays)
@@ -1326,7 +1372,13 @@ func (r *Registry) deviceRouter() DeviceRouter {
 // device="agent" or none on this machine. The argument never reaches the tool's handler, and a call meant for the user's computer never
 // runs on this machine instead.
 func (r *Registry) device(ctx context.Context, def Def, call *Call) string {
-	run := func(ctx context.Context) string { return handle(ctx, def, call) }
+	run := func(ctx context.Context) string {
+		// A tool that waits for approval inside its handler reports the moment it is cleared itself.
+		if !def.Starts {
+			call.Starting(ctx)
+		}
+		return handle(ctx, def, call)
+	}
 	if def.Device == nil {
 		return run(ctx)
 	}
@@ -1358,12 +1410,13 @@ func (r *Registry) device(ctx context.Context, def Def, call *Call) string {
 	if def.Device.Describe != nil {
 		summary, detail = def.Device.Describe(call.Args)
 	}
-	// Folders on the user's computer are not this machine's, so nothing records them as the session's worked folders.
+	// Remote device paths do not exist on this host, so disable local worked-directory tracking and Starter notifications.
 	if call.Env != nil && call.Env.Worked != nil {
 		env := *call.Env
 		env.Worked = nil
 		call.Env = &env
 	}
+	call.started = true
 	return router.Route(ctx, call, def.Device.Screen, summary, detail, run)
 }
 

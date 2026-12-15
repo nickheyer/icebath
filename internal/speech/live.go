@@ -281,6 +281,14 @@ func (s *Session) socket() (Transcript, error) {
 		resp.Body.Close()
 	}
 	if err != nil {
+		// A service that answered the handshake with an HTTP error is reported by that status, and a refusal of who the request is
+		// from carries the wire's advice on which key to set.
+		if resp != nil && resp.StatusCode >= 300 {
+			err = &StatusError{Status: resp.StatusCode, Reason: http.StatusText(resp.StatusCode), URL: redactedURL(s.url)}
+			if adviser, ok := s.wire.(interface{ KeyAdvice() string }); ok {
+				err = Unkeyed(err, adviser.KeyAdvice())
+			}
+		}
 		return Transcript{}, err
 	}
 	socket := &Socket{conn: conn, messages: make(chan message, 64)}

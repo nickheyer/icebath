@@ -113,6 +113,10 @@ type Server struct {
 	// The window publication whose terminals share this window's sessions: the one hosted holds, or one a server took over that still
 	// serves the terminals attached to it. Nil when no window shares its sessions.
 	sharing atomic.Pointer[Hosted]
+	// Optional callback identifying agent-spawned processes running outside this process tree.
+	spawned atomic.Pointer[func(pid int) bool]
+	// Pending /confirm requests from unproven local callers.
+	confirms confirms
 }
 
 // Close stops extending systemd's start deadline and closes every registrant in reverse order.
@@ -288,8 +292,8 @@ func Profile(ctx context.Context, cfg *config.Config, name string) (*config.Conf
 // Services builds and returns the Connect server on first call after all registrants are registered.
 func (s *Server) Services() *connect.Server {
 	s.servicesOnce.Do(func() {
-		s.services = connect.NewServer(s.spoken, public, windowed, guarded(s.guards()), s.presenced(s.presenceRoles(), s.attenders()),
-			s.shared)
+		s.services = connect.NewServer(s.spoken, public, windowed, s.guarded(s.guards(), s.reads()),
+			s.presenced(s.presenceRoles(), s.attenders()), s.shared)
 		s.Mount(s.services)
 	})
 	return s.services
@@ -338,7 +342,13 @@ func (s *Server) handler(token string) http.Handler {
 				return
 			}
 		}
+		// A password or an API key says nothing about the process presenting it: an agent process on this machine is held to what a
+		// ticket would give it. A ticket was judged when it was minted.
 		if _, pattern := routes.Handler(r); pattern != "" {
+			if !ticketed && s.agentConnection(r) != 0 {
+				refuse(w, http.StatusForbidden, "agent_process", agentHTTP)
+				return
+			}
 			routes.ServeHTTP(w, r)
 			return
 		}
@@ -346,6 +356,11 @@ func (s *Server) handler(token string) http.Handler {
 			w.Header().Set("WWW-Authenticate", `Basic realm="icebath"`)
 			http.Error(w, "Invalid password. View the server password on the /server page.", http.StatusUnauthorized)
 			return
+		}
+		if !ticketed {
+			if agent := s.agentConnection(r); agent != 0 {
+				r = r.WithContext(context.WithValue(r.Context(), grantKey{}, agentGrant(s.control.instance, agent)))
+			}
 		}
 		if grant, ok := Granted(r.Context()); ok && grant.RefuseDrain && s.control.get() == StateDraining {
 			http.Error(w, errDraining.Error(), http.StatusServiceUnavailable)
@@ -409,6 +424,7 @@ func (s *Server) Serve(ctx context.Context) error {
 	httpServer := &http.Server{
 		Handler:           guarded,
 		Protocols:         protocols,
+		HTTP2:             &http.HTTP2Config{MaxConcurrentStreams: streamsMost},
 		ReadHeaderTimeout: 10 * time.Second,
 		// Cancel in-flight request contexts on shutdown so open streams do not block server exit.
 		BaseContext: func(net.Listener) context.Context { return ctx },

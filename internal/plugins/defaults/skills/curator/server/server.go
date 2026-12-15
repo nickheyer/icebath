@@ -44,6 +44,24 @@ func (s *service) Mount(services *connect.Server) {
 	curatorv1connect.RegisterCuratorServiceHandler(services, s)
 }
 
+// Guards keeps to the user every procedure that changes a skill lock or can change a locked skill: an agent process never calls
+// them, and a program nothing shows to be the user's waits for the user's word.
+func (s *service) Guards() map[string]string {
+	return map[string]string{
+		curatorv1connect.CuratorServiceLockProcedure:            server.CanLock,
+		curatorv1connect.CuratorServiceArchiveProcedure:         server.CanLock,
+		curatorv1connect.CuratorServiceRestoreProcedure:         server.CanLock,
+		curatorv1connect.CuratorServiceUndoProcedure:            server.CanLock,
+		curatorv1connect.CuratorServicePruneProcedure:           server.CanLock,
+		curatorv1connect.CuratorServicePurgeProcedure:           server.CanLock,
+		curatorv1connect.CuratorServiceRevertProcedure:          server.CanLock,
+		curatorv1connect.CuratorServiceRestoreSnapshotProcedure: server.CanLock,
+		curatorv1connect.CuratorServiceRemoveSnapshotProcedure:  server.CanLock,
+		curatorv1connect.CuratorServiceRunProcedure:             server.CanLock,
+		curatorv1connect.CuratorServiceAdoptProcedure:           server.CanLock,
+	}
+}
+
 // stamp converts at to a protobuf Timestamp, or nil if at is zero.
 func stamp(at time.Time) *timestamppb.Timestamp {
 	if at.IsZero() {
@@ -98,6 +116,8 @@ func (s *service) State(ctx context.Context, request *curatorv1.StateRequest) (*
 			Uses: skill.Uses, Views: skill.Views, Patches: skill.Patches, LastActive: stamp(skill.LastActive), Pinned: skill.Pinned,
 			Locked: skill.Locked, Provenance: skill.Provenance, Eligible: skill.Eligible, Tended: skill.Tended, Needed: skill.Needed})
 	}
+	hold := s.curator.skills.Scope(cfg, "").LockHold()
+	response.LockHold = &curatorv1.LockHold{Enforced: hold.Enforced, Text: hold.Text, Limits: hold.Limits, Why: hold.Why}
 	return response, nil
 }
 

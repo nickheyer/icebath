@@ -12,11 +12,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
-)
 
-// ResumeVariable is the environment variable a terminal sets in a pane that accepts OSC 7577 Program Resume reports. Its value
-// authenticates the reports, so whoever holds it can register a command the terminal runs later.
-const ResumeVariable = "OSC7577_TOKEN"
+	"github.com/nickheyer/icebath/v2/pkg/term"
+)
 
 // Limits of the OSC 7577 Program Resume Protocol.
 const (
@@ -24,25 +22,8 @@ const (
 	resumeMaxArgs  = 64
 )
 
-// resumeToken matches a valid pane token.
-var resumeToken = regexp.MustCompile(`^[A-Za-z0-9_-]{22,64}$`)
-
 // winDrive matches a drive letter followed by a separator at the start of a Windows path.
 var winDrive = regexp.MustCompile(`^[A-Za-z]:[\\/]`)
-
-// ClaimResumeToken removes the pane token from this process's environment, so no child process inherits the right to register a
-// command, and returns it when it is valid. Call it before starting any child process; later calls return "".
-func ClaimResumeToken() string {
-	token, held := os.LookupEnv(ResumeVariable)
-	if !held {
-		return ""
-	}
-	os.Unsetenv(ResumeVariable)
-	if !resumeToken.MatchString(token) {
-		return ""
-	}
-	return token
-}
 
 // ResumeSequence encodes an authenticated OSC 7577 report asking the terminal to run argv in cwd (omitted when empty) to bring
 // the program with process id pid back after the pane or the terminal restarts.
@@ -86,7 +67,7 @@ func ResumeClearSequence(token string, pid int, now time.Time) (string, error) {
 // resumeHeader validates and encodes the fields every OSC 7577 report starts with.
 func resumeHeader(token string, pid int, now time.Time) (string, error) {
 	switch {
-	case !resumeToken.MatchString(token):
+	case !term.ValidResumeToken(token):
 		return "", errors.New("the terminal's resume token is missing or malformed")
 	case pid < 1:
 		return "", errors.New("a resume report needs a positive process id")
@@ -139,7 +120,7 @@ type Resumer struct {
 
 // NewResumer returns a Resumer for a pane token, or nil when the token is not valid.
 func NewResumer(token string) *Resumer {
-	if !resumeToken.MatchString(token) {
+	if !term.ValidResumeToken(token) {
 		return nil
 	}
 	return &Resumer{token: token, pid: os.Getpid()}

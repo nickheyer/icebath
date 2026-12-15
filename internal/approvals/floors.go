@@ -21,7 +21,9 @@ import (
 
 // Hardline bypass-proof floor checks (deleting icebath, sudo password guesses on stdin, and approvals.deny) and allowlist matching.
 
-// userDeny returns the matching approvals.deny pattern using ${NAME} literals, detect.ParserLimit if rules could not inspect the full command, or "" if none matches.
+// userDeny returns the matching approvals.deny pattern using ${NAME} literals, detect.ParserLimit if rules could not inspect the full
+// command within their bounds, detect.ScanIncomplete if the command runs a program the rules cannot see (a script piped from a
+// download, a command built at run time), or "" if none matches.
 func userDeny(r *detect.Reader, cfg *config.Config, command string) string {
 	// Pair each expanded glob rule (or nil when invalid) with its raw pattern.
 	type glob struct {
@@ -53,6 +55,8 @@ func userDeny(r *detect.Reader, cfg *config.Config, command string) string {
 		return matched
 	case !complete:
 		return detect.ParserLimit
+	case r.DenyUnread(command) != "":
+		return detect.ScanIncomplete
 	}
 	return ""
 }
@@ -135,13 +139,14 @@ func sudoRefusal(description string) *tools.Refusal {
 		"needs passwordless sudo, or run the sudo command manually in your own terminal."}
 }
 
-// floor runs all bypass-proof checks and returns a refusal or nil. cwd defaults to the process directory; passwordSet indicates a configured sudo password.
+// floor runs all bypass-proof checks and returns a refusal or nil. cwd defaults to the process directory, and passwordSet indicates a
+// configured sudo password. Every check evaluates the command starting from r's carried shell state.
 func floor(r *detect.Reader, cfg *config.Config, command, cwd string, passwordSet bool) *tools.Refusal {
 	if description := r.Hardline(command); description != "" {
 		log.Warn().Str("description", description).Str("command", strs.Head(command, logged)).Msg("Hardline block")
 		return hardlineRefusal(cfg, description, command)
 	}
-	if target := deletesRuntime(cfg, command, cwd); target != "" {
+	if target := deletesRuntimeIn(cfg, command, cwd, r.Carried()); target != "" {
 		log.Warn().Str("target", target).Str("command", strs.Head(command, logged)).Msg("Runtime self-protection block")
 		description, _, _ := runtimeVerdict(target)
 		return hardlineRefusal(cfg, description, command)
@@ -150,7 +155,8 @@ func floor(r *detect.Reader, cfg *config.Config, command, cwd string, passwordSe
 		log.Warn().Str("description", description).Str("command", strs.Head(command, logged)).Msg("Sudo stdin guard block")
 		return sudoRefusal(description)
 	}
-	if pattern := userDeny(r, cfg, command); pattern != "" {
+	// Any program invisible to deny rules falls through to the scan-incomplete verdict from the hardline detector.
+	if pattern := userDeny(r, cfg, command); pattern != "" && pattern != detect.ScanIncomplete {
 		log.Warn().Str("rule", pattern).Str("command", strs.Head(command, logged)).Msg("User deny rule blocked command")
 		return userDenyRefusal(pattern)
 	}

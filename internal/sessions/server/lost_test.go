@@ -24,8 +24,9 @@ import (
 // ledgered is a mock store backed by preset unknown admissions, compression chains, and epochs.
 type ledgered struct {
 	sessions.Store
-	chains map[string][]string
-	ledger *lostLedger
+	chains    map[string][]string
+	delegates map[string][]string
+	ledger    *lostLedger
 }
 
 func (l *ledgered) Stores() map[string]sessions.Store { return map[string]sessions.Store{"sqlite": l} }
@@ -33,6 +34,20 @@ func (l *ledgered) Stores() map[string]sessions.Store { return map[string]sessio
 func (l *ledgered) Ledger() authority.Admissions { return l.ledger }
 
 func (l *ledgered) Epochs() authority.Epochs { return l.ledger.epochs }
+
+func (l *ledgered) Bindings() authority.Bindings { return nil }
+
+func (l *ledgered) Runtime() authority.Runtime { return nil }
+
+func (l *ledgered) Get(_ context.Context, id string) (*sessionsv1.Session, error) {
+	return &sessionsv1.Session{Id: id, Profile: "default"}, nil
+}
+
+func (l *ledgered) Tip(_ context.Context, id string) (string, error) { return id, nil }
+
+func (l *ledgered) Delegates(_ context.Context, id string) ([]string, error) {
+	return slices.Clone(l.delegates[id]), nil
+}
 
 func (l *ledgered) Lineage(_ context.Context, id string) ([]string, error) {
 	return slices.Clone(l.chains[id]), nil
@@ -421,4 +436,78 @@ func TestDiscardAnswersThroughTheService(t *testing.T) {
 	if err != nil || len(lost.GetAdmissions()) != 0 {
 		t.Errorf("Lost after Discard = (%v, %v), want empty", lost.GetAdmissions(), err)
 	}
+}
+
+func TestDiscardUsesConversationGuardNotDeleteGuard(t *testing.T) {
+	ctx := t.Context()
+
+	t.Run("beside window and live delegate allow Discard but block Delete", func(t *testing.T) {
+		store := lostStore(lostTurn(t, "a", 1, "s1", 1), lostTurn(t, "b", 2, "s0", 2))
+		store.delegates = map[string][]string{"s1": {"subagent-live"}}
+		srv := lostService(t, store)
+
+		besideRefusal := connect.NewError(connect.CodeFailedPrecondition, "ending refused for window beside holder")
+		delegateRefusal := connect.NewError(connect.CodeFailedPrecondition, "live subagent delegate")
+		srv.sessions.Guarding(func(ctx context.Context, id string) error {
+			if id == "subagent-live" {
+				return delegateRefusal
+			}
+			if sessions.Ending(ctx) {
+				return besideRefusal
+			}
+			return nil
+		})
+
+		got, err := srv.Discard(ctx, &sessionsv1.DiscardRequest{Session: "s1"})
+		if err != nil || !slices.Equal(got.GetDiscarded(), []string{"a", "b"}) || len(store.ledger.unknown) != 0 {
+			t.Fatalf("Discard from beside window with live delegate = (%v, %v) remaining=%d, want [a b] resolved",
+				got, err, len(store.ledger.unknown))
+		}
+
+		// Delete from the same window is refused because guardDelete sets Ending(ctx).
+		if _, err := srv.Delete(ctx, &sessionsv1.DeleteRequest{Id: "s1"}); !errors.Is(err, besideRefusal) {
+			t.Fatalf("Delete from beside window = %v, want %v", err, besideRefusal)
+		}
+	})
+
+	t.Run("live delegate alone refuses Delete while Discard succeeds", func(t *testing.T) {
+		store := lostStore(lostTurn(t, "a", 1, "s1", 1))
+		store.delegates = map[string][]string{"s1": {"subagent-live"}}
+		srv := lostService(t, store)
+
+		delegateRefusal := connect.NewError(connect.CodeFailedPrecondition, "live subagent delegate")
+		srv.sessions.Guarding(func(_ context.Context, id string) error {
+			if id == "subagent-live" {
+				return delegateRefusal
+			}
+			return nil
+		})
+
+		if got, err := srv.Discard(ctx, &sessionsv1.DiscardRequest{Session: "s1"}); err != nil || !slices.Equal(got.GetDiscarded(), []string{"a"}) {
+			t.Fatalf("Discard with live delegate = (%v, %v), want [a]", got, err)
+		}
+		if _, err := srv.Delete(ctx, &sessionsv1.DeleteRequest{Id: "s1"}); !errors.Is(err, delegateRefusal) {
+			t.Fatalf("Delete with live delegate = %v, want %v", err, delegateRefusal)
+		}
+	})
+
+	t.Run("guard refusing plain writes refuses Discard", func(t *testing.T) {
+		store := lostStore(lostTurn(t, "a", 1, "s1", 1))
+		srv := lostService(t, store)
+
+		plainRefusal := connect.NewError(connect.CodeFailedPrecondition, "session write blocked")
+		srv.sessions.Guarding(func(ctx context.Context, id string) error {
+			if !sessions.Ending(ctx) && id == "s1" {
+				return plainRefusal
+			}
+			return nil
+		})
+
+		if _, err := srv.Discard(ctx, &sessionsv1.DiscardRequest{Session: "s1"}); !errors.Is(err, plainRefusal) {
+			t.Fatalf("Discard under plain-write refusal = %v, want %v", err, plainRefusal)
+		}
+		if len(store.ledger.resolved) != 0 || len(store.ledger.unknown) != 1 {
+			t.Fatalf("refused Discard mutated ledger: resolved=%v unknown=%d", store.ledger.resolved, len(store.ledger.unknown))
+		}
+	})
 }

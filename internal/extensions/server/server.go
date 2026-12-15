@@ -43,6 +43,21 @@ func (s *service) Mount(services *connect.Server) {
 	extensionsv1connect.RegisterExtensionServiceHandler(services, s)
 }
 
+// Guards keeps to the user what adds code that runs with the user's authority or widens what an extension may do: installing,
+// updating and turning on an extension or a pack, and allowing one in a project.
+func (s *service) Guards() map[string]string {
+	return map[string]string{
+		extensionsv1connect.ExtensionServiceInstallProcedure:           server.CanLower,
+		extensionsv1connect.ExtensionServiceUpdateProcedure:            server.CanLower,
+		extensionsv1connect.ExtensionServiceUpdateAllProcedure:         server.CanLower,
+		extensionsv1connect.ExtensionServiceTurnProcedure:              server.CanLower,
+		extensionsv1connect.ExtensionServiceInstallPackProcedure:       server.CanLower,
+		extensionsv1connect.ExtensionServiceAllowProjectProcedure:      server.CanLower,
+		extensionsv1connect.ExtensionServiceTurnProjectProcedure:       server.CanLower,
+		extensionsv1connect.ExtensionServiceSetProjectSettingProcedure: server.CanLower,
+	}
+}
+
 // failed translates extension and wire errors into Connect RPC errors.
 func failed(err error) error {
 	if err == nil {

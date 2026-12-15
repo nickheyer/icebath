@@ -1,5 +1,6 @@
 // Package slash implements the /pairing command for managing chat app access.
-// Local clients can manage any profile; chat app calls require an approver in a direct chat for that profile.
+// Local clients can manage any profile. Chat app calls require an approver in a direct chat for
+// that profile, and guarded callers (such as runs scheduled by a chat sender) can only list.
 package slash
 
 import (
@@ -7,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
@@ -19,6 +21,9 @@ import (
 
 const usage = "/pairing [@profile] [list | <code> | approve <code> | deny <request> | add <app> <id> [name] | revoke <app> <id> | " +
 	"block <app> <id> | unblock <app> <id> | clear [app]]"
+
+// changing lists the /pairing verbs that change who can reach the bot.
+var changing = []string{"approve", "deny", "add", "revoke", "block", "unblock", "clear"}
 
 type commands struct {
 	config   *config.Config
@@ -35,36 +40,37 @@ func (c commands) Commands(*config.Config) []slash.Command {
 		Run: c.run}}
 }
 
-// allowed returns the target profile config and enforces that remote calls come from an approver in a direct chat.
-func (c commands) allowed(ctx context.Context, call *slash.Call, named string) (*config.Config, error) {
+// allowed resolves the target profile config and caller standing. Chat app calls require an
+// approver in a direct chat for that profile, evaluated against the original author (access.Standing)
+// even when triggered later from a window-hosted session.
+func (c commands) allowed(ctx context.Context, call *slash.Call, named string) (*config.Config, access.Standing, error) {
 	store, err := c.sessions.Of(c.config)
 	if err != nil {
-		return nil, err
+		return nil, access.Standing{}, err
 	}
 	session, err := store.Get(ctx, call.SessionID)
 	if err != nil {
-		return nil, err
+		return nil, access.Standing{}, err
 	}
 	cfg := c.config.In(session.GetProfile())
-	// Resolve the surface where the command was issued.
-	source := sessions.Surface(session)
-	if access.Local(source) {
+	at := c.access.Standing(ctx, cfg, call.Platform, session.GetPeer())
+	if at.Local {
 		if named == "" {
-			return cfg, nil
+			return cfg, at, nil
 		}
-		return c.config.Of(named)
+		cfg, err := c.config.Of(named)
+		return cfg, at, err
 	}
-	peer := session.GetPeer()
-	if peer.GetChatType() == access.Direct && c.access.Approver(cfg, source, peer.GetUserId()) && (named == "" || named == cfg.Profile()) {
-		return cfg, nil
+	if at.Approver && (named == "" || named == cfg.Profile()) {
+		return cfg, at, nil
 	}
-	return nil, errors.New("Only approvers in a direct chat with the bot can change access from a chat app. Open icebath " +
+	return nil, at, errors.New("Only approvers in a direct chat with the bot can change access from a chat app. Open icebath " +
 		"on your computer and run /pairing, or add yourself to Approvers in chat app settings.")
 }
 
 func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
 	named, argument := profile.Split(call.Argument)
-	cfg, err := c.allowed(ctx, call, named)
+	cfg, at, err := c.allowed(ctx, call, named)
 	if err != nil {
 		return "", err
 	}
@@ -76,6 +82,12 @@ func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
 	// Treat a bare pairing code as an approve subcommand.
 	if len(words) == 1 && access.Coded(words[0]) {
 		verb, rest = "approve", words
+	}
+	// Every verb but the list changes who can reach the bot, which a sender who may not lower a protection may not do.
+	if slices.Contains(changing, verb) {
+		if err := at.Lowers("/pairing "+verb, "changes who can reach the bot"); err != nil {
+			return "", err
+		}
 	}
 	takes := func(least, most int) error {
 		if len(rest) < least || len(rest) > most {

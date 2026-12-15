@@ -313,16 +313,21 @@ func shellLines(in install.Install) []uninstall.Leftover {
 	return out
 }
 
-// holdsOnlyIcebath reports whether every file in dir will be removed by uninstall, making it safe to strip dir from PATH.
-func holdsOnlyIcebath(dir string, in install.Install) bool {
+// holdsOnlyIcebath reports whether every file in dir will be removed by uninstall, making it safe to strip dir from PATH. The shell
+// commands counted as icebath's are all those that open a profile in cfg's data folder, which are the ones uninstall removes.
+func holdsOnlyIcebath(dir string, cfg *config.Config, in install.Install) bool {
 	entries, err := os.ReadDir(dir)
 	if err != nil || len(entries) == 0 {
 		return false
 	}
 	aliases := map[string]bool{}
-	if names, err := profile.Aliases(); err == nil {
-		for _, alias := range names {
-			aliases[strings.ToLower(alias)], aliases[strings.ToLower(alias)+".bat"] = true, true
+	if cfg != nil {
+		if names, err := profile.AllAliasesIn(cfg.Dir()); err == nil {
+			for _, of := range names {
+				for _, alias := range of {
+					aliases[strings.ToLower(alias)], aliases[strings.ToLower(alias)+".bat"] = true, true
+				}
+			}
 		}
 	}
 	aside := install.Aside(in.Program)
@@ -348,7 +353,7 @@ func environment(cfg *config.Config, in install.Install) []uninstall.Leftover {
 	if published(in) {
 		for _, entry := range install.UserPath() {
 			if !slices.ContainsFunc(in.Stamp.UserPath, func(recorded string) bool { return strings.EqualFold(recorded, entry) }) &&
-				(in.Tree == "" || !fsx.Within(entry, in.Tree)) && !holdsOnlyIcebath(entry, in) {
+				(in.Tree == "" || !fsx.Within(entry, in.Tree)) && !holdsOnlyIcebath(entry, cfg, in) {
 				continue
 			}
 			out = append(out, uninstall.Leftover{Title: "PATH entry", Where: entry, Part: uninstall.Program,

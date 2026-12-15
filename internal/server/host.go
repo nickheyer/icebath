@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -20,8 +21,7 @@ import (
 )
 
 const (
-	// yieldWait bounds how long a starting server waits for the terminal window that hosts its settings folder to let go of the control
-	// channel.
+	// yieldWait bounds how long a starting server waits for a hosting window to release the control channel.
 	yieldWait = 10 * time.Second
 	// hostGrace bounds how long a window that stops hosting waits for the terminals attached to it to leave, and then for its listener
 	// to finish the requests still open.
@@ -135,6 +135,9 @@ type Hosted struct {
 	// yielded is closed when a server starting for the folder asked this window to hand the folder over, dropped when Drop closed the
 	// control channel, and closed when Close starts.
 	yielded, dropped, closed chan struct{}
+	// Features and PID from the server that took over. Written before yielded closes and read only after.
+	successor    []string
+	successorPID int
 	// left is set once Leave notified attached terminals that the window stops hosting, and drained once Drain stopped the listener.
 	left     atomic.Bool
 	drained  atomic.Bool
@@ -164,7 +167,7 @@ func (s *Server) Host(ctx context.Context) (*Hosted, error) {
 	listener, err := listenLoopback(life)
 	if err != nil {
 		cancel()
-		return nil, fmt.Errorf("No loopback port could be opened for the other terminals of this computer: %w", err)
+		return nil, fmt.Errorf("Failed to open a loopback port for local terminals: %w", err)
 	}
 	// The server password stays the server's: without one, the listener admits tickets only.
 	token := s.config.GetString(serverconfig.Token)
@@ -179,6 +182,7 @@ func (s *Server) Host(ctx context.Context) (*Hosted, error) {
 	h.http = &http.Server{
 		Handler:           s.handler(token),
 		Protocols:         protocols,
+		HTTP2:             &http.HTTP2Config{MaxConcurrentStreams: streamsMost},
 		ReadHeaderTimeout: 10 * time.Second,
 		BaseContext:       func(net.Listener) context.Context { return life },
 		// Each connection gets its own link, so the ticket redeemed on it authenticates the connection's later requests.
@@ -209,11 +213,11 @@ func (s *Server) Host(ctx context.Context) (*Hosted, error) {
 	go func() {
 		defer close(h.served)
 		if err := h.http.Serve(listener); !errors.Is(err, http.ErrServerClosed) {
-			log.Warn().Err(err).Msg("The listener this window shares its sessions on stopped")
+			log.Warn().Err(err).Msg("Window session-sharing listener stopped")
 		}
 	}()
 	log.Info().Str("address", h.address).Str("settings", s.config.Dir()).
-		Msg("This window hosts the sessions of its settings folder for the other terminals of this computer")
+		Msg("Window started hosting sessions for this settings folder")
 	return h, nil
 }
 
@@ -259,6 +263,16 @@ func (h *Hosted) Yielded() <-chan struct{} {
 	return h.yielded
 }
 
+// SuccessorOffers reports whether the server that took over advertised feature.
+func (h *Hosted) SuccessorOffers(feature string) bool {
+	select {
+	case <-h.yielded:
+		return slices.Contains(h.successor, feature)
+	default:
+		return false
+	}
+}
+
 // Closed is closed when Close starts.
 func (h *Hosted) Closed() <-chan struct{} {
 	return h.closed
@@ -281,13 +295,24 @@ func (h *Hosted) Publishing() bool {
 // yield hands the folder over to the server that asked. The control channel closes once the answer is written, before the connection
 // that asked does, so the server opens it the moment it reads the end of that connection. The terminals attached here stay until this
 // window closes.
-func (h *Hosted) yield() {
+func (h *Hosted) yield(features []string, pid int) {
 	h.yielding.Do(func() {
 		if h.s.hosted.CompareAndSwap(h, nil) {
 			h.s.control.set(StateDraining)
 		}
+		h.successor, h.successorPID = features, pid
 		close(h.yielded)
 	})
+}
+
+// Successor returns the takeover server's PID, or 0 if none has taken over.
+func (h *Hosted) Successor() int {
+	select {
+	case <-h.yielded:
+		return h.successorPID
+	default:
+		return 0
+	}
 }
 
 // Drop stops publishing at once while the process goes on, as when the window moves to another server: it closes the control channel
@@ -354,7 +379,7 @@ func (h *Hosted) Drain() {
 		<-h.served
 		h.s.tenure.CompareAndSwap(h.tenure, nil)
 		h.s.sharing.CompareAndSwap(h, nil)
-		log.Info().Str("address", h.address).Msg("This window stopped hosting the sessions of its settings folder")
+		log.Info().Str("address", h.address).Msg("Window stopped hosting sessions for this settings folder")
 	})
 }
 
@@ -368,25 +393,38 @@ func (h *Hosted) Close() {
 	})
 }
 
-// yield answers VerbYield: a window that hosts the folder hands it over to the server that asks, and a server never yields. Only a
-// server of this settings folder may ask: the peer is a verified process of this account, and the process the operating system
-// recorded for its end of the connection is live and registered in this account's process registry as a server of this folder, which
-// only a process started to serve it is. A window or a command of the same person never takes the folder from the window that hosts it.
-func (s *Server) yield(peer Peer) (any, error) {
+// The successor cannot serve Hello until the window releases the socket.
+type yieldRequest struct {
+	Features []string `json:"features,omitempty"`
+}
+
+// yield handles VerbYield: a hosting window yields the settings folder to a starting server, while
+// a dedicated server never yields. Only a verified same-account peer registered as an icebath
+// server for this folder can request a takeover.
+func (s *Server) yield(peer Peer, params json.RawMessage) (any, error) {
 	hosted := s.hosted.Load()
 	switch {
 	case peer.Subject == "":
-		return nil, errors.New("Only a verified process of this account may take this settings folder over.")
+		return nil, errors.New("Only a verified process running under this account can take over this settings folder.")
+	case peer.Agent:
+		return nil, errors.New("A server started by the agent cannot take over this settings folder. Start the server from a terminal you " +
+			"opened yourself.")
 	case !s.serverPeer(peer.PID):
-		return nil, errors.New("Only an icebath server of this settings folder may take it over from the window that hosts it.")
+		return nil, errors.New("Only an icebath server for this settings folder can take it over from the hosting window.")
 	case hosted == nil:
-		return nil, errors.New("A server serves this settings folder and keeps it. Stop that server before starting another one.")
+		return nil, errors.New("An icebath server already owns this settings folder. Stop that server before starting another one.")
 	}
-	hosted.yield()
+	var request yieldRequest
+	if len(params) > 0 {
+		if err := json.Unmarshal(params, &request); err != nil {
+			return nil, err
+		}
+	}
+	hosted.yield(request.Features, peer.PID)
 	return struct{}{}, nil
 }
 
-// serverPeer reports whether pid is a live icebath server of this settings folder other than this process.
+// serverPeer reports whether pid is a live icebath server for this settings folder other than this process.
 func (s *Server) serverPeer(pid int) bool {
 	if pid <= 0 || pid == os.Getpid() {
 		return false
@@ -396,7 +434,7 @@ func (s *Server) serverPeer(pid int) bool {
 	})
 }
 
-// takenError refuses a server the folder that a terminal window hosts and did not hand over. It counts as ErrControlConflict.
+// takenError reports that a hosting window did not hand over the settings folder. It matches ErrControlConflict.
 type takenError struct {
 	text string
 }
@@ -409,10 +447,9 @@ func (e *takenError) Is(target error) bool {
 	return target == ErrControlConflict
 }
 
-// takeOver opens the control channel that a terminal window of this folder holds, once that window handed the folder over. The window
-// closes the channel before it closes the connection that asked, so the channel is opened the moment that connection ends. A window
-// that took the folder in between is asked as well, until yieldWait ends. A server that holds the channel, or a holder this process
-// cannot identify, is never asked, and the conflict stands.
+// takeOver asks any hosting terminal window to release the control channel and retries opening it
+// until yieldWait expires. Dedicated servers and unidentifiable holders are left untouched so
+// ErrControlConflict is returned.
 func (s *Server) takeOver(ctx context.Context) (func(), error) {
 	dir := s.config.Dir()
 	bounded, cancel := context.WithTimeout(ctx, yieldWait)
@@ -428,21 +465,22 @@ func (s *Server) takeOver(ctx context.Context) (func(), error) {
 			return nil, ErrControlConflict
 		}
 		if asked[holder.Instance] {
-			return nil, &takenError{text: fmt.Sprintf("The icebath window process %d still hosts this settings folder after it handed it "+
-				"over to this server. Close that window, then start the server again.", holder.PID)}
+			return nil, &takenError{text: fmt.Sprintf("Icebath window (PID %d) still hosts this settings folder after yielding. "+
+				"Close that window, then start the server again.", holder.PID)}
 		}
 		asked[holder.Instance] = true
-		log.Info().Int("window", holder.PID).Msg("Asking the icebath window that hosts this settings folder to hand it over to this server")
-		if err := query(bounded, dir, VerbYield, nil, nil, true); err != nil {
+		log.Info().Int("window", holder.PID).Msg("Asking hosting icebath window to yield settings folder")
+		request := yieldRequest{Features: s.offered().Features}
+		if err := query(bounded, dir, VerbYield, request, nil, true); err != nil {
 			why := err.Error()
 			switch {
 			case ctx.Err() != nil:
 				return nil, ctx.Err()
 			case bounded.Err() != nil:
-				why = "It did not let go of it in time."
+				why = "The window did not release it in time."
 			}
-			return nil, &takenError{text: fmt.Sprintf("The icebath window process %d hosts this settings folder and did not hand it over "+
-				"to this server. %s Close that window, then start the server again.", holder.PID, why)}
+			return nil, &takenError{text: fmt.Sprintf("Icebath window (PID %d) hosts this settings folder and did not yield. %s "+
+				"Close that window, then start the server again.", holder.PID, why)}
 		}
 	}
 }

@@ -334,6 +334,28 @@ func hold(f *os.File) func() {
 	return stamped(f, string(data))
 }
 
+// Stamped reports whether path is an icebath lock file: either empty (unlocked) or a pad byte
+// followed by a holder Record. Unrelated lock files (such as uv.lock, Cargo.lock, or flake.lock),
+// missing paths, directories, and symlinks return false.
+func Stamped(path string) bool {
+	f, err := openLockFile(path, os.O_RDONLY, 0)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	switch {
+	case err != nil || !info.Mode().IsRegular():
+		return false
+	case info.Size() == 0:
+		return true
+	case info.Size() > recordMax+2:
+		return false
+	}
+	record, _ := recorded(f)
+	return record != nil
+}
+
 // recorded reads and unmarshals the holder Record from f past the leading pad byte.
 func recorded(f *os.File) (*Record, string) {
 	buf := make([]byte, recordMax)
@@ -640,13 +662,9 @@ type ForeignLockError struct {
 	Held bool
 }
 
+// Error returns platform-specific instructions for finding the lock holder or removing the lock file.
 func (e *ForeignLockError) Error() string {
-	if e.Held {
-		return "This account cannot write the lock file " + e.Path + ", and a running process holds it, often icebath running as " +
-			"another account such as root. Stop that process (`sudo lsof " + e.Path + "` names it) and try again."
-	}
-	return "The lock file " + e.Path + " belongs to another account (often root), so icebath cannot prove that no process holds it. " +
-		"If `sudo lsof " + e.Path + "` lists no process, remove it with `sudo rm " + e.Path + "` and try again."
+	return foreignHelp(e.Path, e.Held)
 }
 
 // Unwrap lets errors.Is match fs.ErrPermission: the lock file is not this account's to use.

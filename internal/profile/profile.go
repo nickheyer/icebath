@@ -67,6 +67,13 @@ type Needer interface {
 	Needs(profile string) string
 }
 
+// Checker is implemented by Mover registrants that may refuse a profile rename. CheckMove returns nil or a
+// blocking error without modifying state. It runs after profile work stops and before renaming the profile folder
+// so any refusal leaves the profile intact under its original name.
+type Checker interface {
+	CheckMove(old, renamed string) error
+}
+
 // Mover migrates per-profile feature state when a profile is renamed, returning summary lines (moving already-migrated state must succeed).
 type Mover interface {
 	Move(old, renamed string) ([]string, error)
@@ -358,6 +365,19 @@ func (r *Registry) freeze(profiles []string) (release func()) {
 	}
 }
 
+// CheckMove asks every Checker registrant whether its part of a rename from old to renamed would be refused, and returns the first
+// refusal.
+func (r *Registry) CheckMove(old, renamed string) error {
+	for _, registrant := range r.registrants {
+		if checker, ok := registrant.(Checker); ok {
+			if err := checker.CheckMove(old, renamed); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 // Move notifies all Mover registrants about a profile rename and returns their summary lines.
 func (r *Registry) Move(old, renamed string) ([]string, error) {
 	var lines []string
@@ -568,6 +588,8 @@ func New(cfg *config.Config) *Profiles {
 	p := &Profiles{config: cfg, windows: windows{using: map[string]bool{}, worked: make(chan struct{}, 1)}}
 	profileconfig.Register(cfg, p.options)
 	cfg.Guard(profileconfig.Start, config.Guard{Check: p.checkOpening})
+	// Junctions inside a renamed profile are set first, so every feature that moves its data afterwards reads through them.
+	p.Register(joints{config: cfg})
 	// Keep shell aliases updated across profile renames and deletions.
 	p.Register(aliases{config: cfg})
 	return p
@@ -692,6 +714,8 @@ func (p *Profiles) load(ctx context.Context, picked, by string, warn io.Writer) 
 	}
 	// Apply configured home permissions and ownership.
 	p.settle(ctx)
+	// Junctions lead to their folders again when the icebath folder was moved since the last start, before any feature reads through one.
+	p.rejoin(ctx)
 	if picked != "" {
 		name, err := Canon(picked)
 		switch {

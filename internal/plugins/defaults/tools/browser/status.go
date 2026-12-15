@@ -23,7 +23,8 @@ func (report) Sections(context.Context, status.Ask) []status.Section {
 func (report) Logs(cfg *config.Config) []status.Log {
 	var out []status.Log
 	for _, capture := range tools.Captures(cfg) {
-		out = append(out, status.Log{Title: capture.Title, Path: capture.Path})
+		// Each is the output of a browser process that runs on.
+		out = append(out, status.Log{Title: capture.Title, Path: capture.Path, Held: true})
 	}
 	return out
 }

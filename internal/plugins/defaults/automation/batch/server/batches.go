@@ -21,7 +21,6 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/logs"
 	batchconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/batch/config"
-	filesconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/files/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/runner"
 	runnerconfig "github.com/nickheyer/icebath/v2/internal/runner/config"
@@ -29,6 +28,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/terminal"
 	terminalconfig "github.com/nickheyer/icebath/v2/internal/terminal/config"
 	"github.com/nickheyer/icebath/v2/internal/tools"
+	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
 	"github.com/nickheyer/icebath/v2/internal/trajectories"
 	trajectoriesconfig "github.com/nickheyer/icebath/v2/internal/trajectories/config"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
@@ -377,7 +377,7 @@ func (b *Batches) checked(cfg *config.Config, given Options) (Options, error) {
 	o := given
 	defaults := Defaults(cfg)
 	o.Name = strings.TrimSpace(o.Name)
-	folders, refused := filesconfig.JobFolders(o.Writable)
+	folders, refused := toolsconfig.JobFolders(o.Writable)
 	if refused != nil {
 		return Options{}, refused
 	}
@@ -1158,7 +1158,7 @@ func (b *Batches) attempt(ctx context.Context, r *running, number int, e entry, 
 	r.mu.Unlock()
 	// Disable automatic trajectory saving because the batch writes its own combined trajectory file.
 	settings := map[string]any{trajectoriesconfig.Save: false}
-	maps.Copy(settings, filesconfig.JobSettings(o.Writable))
+	maps.Copy(settings, toolsconfig.JobSettings(o.Writable))
 	if image := e.image(); image != "" {
 		key, err := b.image(ctx, r, image)
 		if err != nil {
@@ -1176,11 +1176,17 @@ func (b *Batches) attempt(ctx context.Context, r *running, number int, e entry, 
 		failRow(r, row, "Row working directory "+dir+" does not exist.")
 		return false
 	}
+	// Rows in a chat-started batch only run while the initiator still has access in that chat.
+	if why := b.host.Refuses(ctx, cfg, o.Asked, o.By); why != "" {
+		failRow(r, row, "The row did not run. "+why)
+		return false
+	}
 	instructions := strings.TrimSpace(strings.Join([]string{o.Instructions, e.text("system_prompt")}, "\n\n"))
 	request := runner.Request{Profile: cfg.Profile(), Source: Source, Origin: origin(o.Name, number, e.index),
-		Title: fmt.Sprintf("%s #%d", o.Name, e.index), Directory: dir, Text: text, Media: media, Instructions: instructions, Prefill: o.Prefill,
-		Provider: o.Provider, Model: o.Model, Effort: o.Effort, Speed: o.Speed, Toolsets: given, Restricted: true, Settings: settings, Steps: o.Turns,
-		Unattended: true, Finite: true, Hidden: true, Limit: o.limit()}
+		Title: fmt.Sprintf("%s #%d", o.Name, e.index), Directory: dir, Text: text, Media: media, Author: o.By, Asked: o.Asked,
+		Instructions: instructions,
+		Prefill:      o.Prefill, Provider: o.Provider, Model: o.Model, Effort: o.Effort, Speed: o.Speed, Toolsets: given, Restricted: true,
+		Settings: settings, Steps: o.Turns, Unattended: true, Finite: true, Hidden: true, Limit: o.limit()}
 	ended := make(chan *runner.Run, 1)
 	run, err := b.host.Dispatch(ctx, request, func(finished *runner.Run) { ended <- finished })
 	if err != nil {

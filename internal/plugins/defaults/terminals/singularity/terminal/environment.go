@@ -184,7 +184,7 @@ func (i *instance) Run(_ context.Context, script string, login bool, _ time.Dura
 	}
 	cmd.Env = proc.Environ(env)
 	terminal.NewSession(cmd)
-	p, err := terminal.Start(cmd, stdin)
+	p, err := terminal.Carry(cmd, stdin)
 	if err != nil {
 		return nil, err
 	}

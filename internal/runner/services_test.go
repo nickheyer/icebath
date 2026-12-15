@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -18,11 +19,12 @@ import (
 
 // starter is a configurable mock Starter that records start timestamps and appends events to said.
 type starter struct {
-	name  string
-	last  bool
-	limit time.Duration
-	plan  func(ctx context.Context, n int) error
-	said  *journal
+	name   string
+	last   bool
+	claims bool
+	limit  time.Duration
+	plan   func(ctx context.Context, n int) error
+	said   *journal
 
 	mu     sync.Mutex
 	starts []time.Time
@@ -31,7 +33,7 @@ type starter struct {
 func (s *starter) Sources() []runner.Source { return nil }
 
 func (s *starter) Service() runner.Service {
-	return runner.Service{Name: s.name, Title: "Service " + s.name, Last: s.last, Limit: s.limit}
+	return runner.Service{Name: s.name, Title: "Service " + s.name, Last: s.last, Claims: s.claims, Limit: s.limit}
 }
 
 func (s *starter) Start(ctx context.Context, _ *runner.Runner) error {
@@ -402,6 +404,28 @@ func TestServices(t *testing.T) {
 		})
 	})
 
+	t.Run("AwaitVisible selects names and checks readiness only within the visible services", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			warm := &readying{starter: &starter{name: "warm", plan: works}, why: "Warming up."}
+			rn := started(t, folder(t), warm, &starter{name: "hidden", plan: works})
+			defer closed(t, rn)
+			synctest.Wait()
+			visible := func(rows []runner.Standing) []runner.Standing {
+				return slices.DeleteFunc(rows, func(s runner.Standing) bool { return s.Name != "warm" })
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+			rows, met, err := rn.AwaitVisible(ctx, nil, runner.UntilReady, true, 0, visible)
+			if err != nil || met || ctx.Err() == nil || len(rows) != 1 || rows[0].Name != "warm" {
+				t.Fatalf("hidden service satisfied wait: rows=%+v, met=%v, err=%v", rows, met, err)
+			}
+			_, _, err = rn.AwaitVisible(ctx, []string{"missing"}, runner.UntilUp, false, 0, visible)
+			if err == nil || strings.Contains(err.Error(), "hidden") || !strings.Contains(err.Error(), "warm") {
+				t.Fatalf("unexpected available services: %v", err)
+			}
+		})
+	})
+
 	t.Run("Await waits for up, ready, and down across all or any services", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			warm := &readying{starter: &starter{name: "warm", plan: works}, why: "Warming up."}
@@ -572,6 +596,279 @@ func TestServices(t *testing.T) {
 				}
 			}
 			closed(t, rn)
+		})
+	})
+}
+
+func TestVisibleKeepsTheServicesOfReachedProfiles(t *testing.T) {
+	in := []runner.Standing{
+		{Service: runner.Service{Name: "a"}, Profiles: []string{"work"}},
+		{Service: runner.Service{Name: "b"}, Profiles: []string{"work", "home"}},
+		{Service: runner.Service{Name: "c"}, Profiles: []string{"home"}},
+		{Service: runner.Service{Name: "d"}, Profiles: nil},
+		{Service: runner.Service{Name: "e"}, Profiles: []string{""}},
+	}
+	got := runner.Visible(in, func(p string) bool { return p == "work" })
+	if len(got) != 2 || got[0].Name != "a" || got[1].Name != "b" {
+		t.Fatalf("Visible() = %+v, want a and b", got)
+	}
+	if !slices.Equal(got[0].Profiles, []string{"work"}) || !slices.Equal(got[1].Profiles, []string{"work"}) {
+		t.Fatalf("Visible() profiles = %q and %q, want [work] each", got[0].Profiles, got[1].Profiles)
+	}
+	if !slices.Equal(in[1].Profiles, []string{"work", "home"}) {
+		t.Fatalf("Visible mutated input slice B profiles to %q", in[1].Profiles)
+	}
+}
+
+func TestScopedClaimsServicesAndWaits(t *testing.T) {
+	defaultFilter := func(rows []runner.Standing) []runner.Standing {
+		return runner.Visible(rows, func(p string) bool { return p == "default" })
+	}
+	otherFilter := func(rows []runner.Standing) []runner.Standing {
+		return runner.Visible(rows, func(p string) bool { return p == "other" })
+	}
+
+	t.Run("stopped claims service stays visible and up waits for it", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			rn := started(t, folder(t), &starter{name: "sched", claims: true, plan: works})
+			synctest.Wait()
+			if !rn.Claimed("default") {
+				t.Fatal("expected runner to claim default profile")
+			}
+			control(t, rn, "sched", runner.VerbDown)
+			st := standing(t, rn, "sched")
+			if st.Up || !slices.Equal(st.Profiles, []string{"default"}) {
+				t.Fatalf("stopped claims standing = %+v, want Up=false Profiles=[default]", st)
+			}
+			if kept := defaultFilter([]runner.Standing{st}); len(kept) != 1 || kept[0].Name != "sched" {
+				t.Fatalf("filter dropped stopped claims service: %+v", kept)
+			}
+
+			go func() {
+				time.Sleep(3 * time.Second)
+				_, _ = rn.Control("sched", runner.VerbUp, 0)
+			}()
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			rows, met, err := rn.AwaitVisible(ctx, []string{"sched"}, runner.UntilUp, false, 0, defaultFilter)
+			if err != nil || !met || len(rows) != 1 || rows[0].Name != "sched" {
+				t.Fatalf("AwaitVisible(up) = (rows=%+v, met=%v, err=%v), want met with sched", rows, met, err)
+			}
+			closed(t, rn)
+		})
+	})
+
+	t.Run("AwaitVisible down on already stopped claims service returns immediately", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			rn := started(t, folder(t), &starter{name: "sched", claims: true, plan: works})
+			synctest.Wait()
+			if !rn.Claimed("default") {
+				t.Fatal("expected runner to claim default profile")
+			}
+			control(t, rn, "sched", runner.VerbDown)
+			began := time.Now()
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			_, met, err := rn.AwaitVisible(ctx, []string{"sched"}, runner.UntilDown, false, 0, defaultFilter)
+			if err != nil || !met || time.Since(began) != 0 {
+				t.Fatalf("AwaitVisible(down) = (met=%v, err=%v, took=%v), want immediate met", met, err, time.Since(began))
+			}
+			closed(t, rn)
+		})
+	})
+
+	t.Run("AwaitVisible nil until up waits when one of two claims services is down", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			rn := started(t, folder(t),
+				&starter{name: "a", claims: true, plan: works},
+				&starter{name: "b", claims: true, plan: works},
+			)
+			synctest.Wait()
+			if !rn.Claimed("default") {
+				t.Fatal("expected runner to claim default profile")
+			}
+			control(t, rn, "b", runner.VerbDown)
+			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+			defer cancel()
+			rows, met, err := rn.AwaitVisible(ctx, nil, runner.UntilUp, false, 0, defaultFilter)
+			if err != nil || met || len(rows) != 2 {
+				t.Fatalf("AwaitVisible(nil, up) = (rows=%+v, met=%v, err=%v), want 2 rows and met=false", rows, met, err)
+			}
+			closed(t, rn)
+		})
+	})
+
+	t.Run("restart during ready wait succeeds once service becomes ready", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			warm := &readying{starter: &starter{name: "warm", claims: true, plan: works}, why: "Warming up."}
+			rn := started(t, folder(t), warm)
+			synctest.Wait()
+			if !rn.Claimed("default") {
+				t.Fatal("expected runner to claim default profile")
+			}
+			go func() {
+				time.Sleep(time.Second)
+				_, _ = rn.Control("warm", runner.VerbRestart, 0)
+				time.Sleep(4 * time.Second)
+				warm.set("")
+			}()
+			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+			defer cancel()
+			rows, met, err := rn.AwaitVisible(ctx, []string{"warm"}, runner.UntilReady, false, 0, defaultFilter)
+			if err != nil || !met || len(rows) != 1 || rows[0].Name != "warm" {
+				t.Fatalf("AwaitVisible(ready) across restart = (rows=%+v, met=%v, err=%v)", rows, met, err)
+			}
+			closed(t, rn)
+		})
+	})
+
+	t.Run("process claiming none of caller profiles treats claims services as down and plain as unknown", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			rn := started(t, folder(t),
+				&starter{name: "sched", claims: true, plan: works},
+				&starter{name: "host", claims: false, plan: works},
+			)
+			synctest.Wait()
+			if !rn.Claimed("default") {
+				t.Fatal("expected runner to claim default profile")
+			}
+
+			ctx1, cancel1 := context.WithTimeout(t.Context(), 2*time.Second)
+			defer cancel1()
+			rows, met, err := rn.AwaitVisible(ctx1, []string{"sched"}, runner.UntilUp, false, 0, otherFilter)
+			if err != nil || met || len(rows) != 0 {
+				t.Fatalf("AwaitVisible([sched], up, other) = (rows=%+v, met=%v, err=%v)", rows, met, err)
+			}
+
+			began := time.Now()
+			ctx2, cancel2 := context.WithTimeout(t.Context(), 2*time.Second)
+			defer cancel2()
+			_, met, err = rn.AwaitVisible(ctx2, []string{"sched"}, runner.UntilDown, false, 0, otherFilter)
+			if err != nil || !met || time.Since(began) != 0 {
+				t.Fatalf("AwaitVisible([sched], down, other) = (met=%v, err=%v, took=%v)", met, err, time.Since(began))
+			}
+
+			ctx3, cancel3 := context.WithTimeout(t.Context(), 2*time.Second)
+			defer cancel3()
+			_, met, err = rn.AwaitVisible(ctx3, nil, runner.UntilReady, false, 0, otherFilter)
+			if err != nil || met {
+				t.Fatalf("AwaitVisible(nil, ready, other) = (met=%v, err=%v)", met, err)
+			}
+
+			began = time.Now()
+			ctx4, cancel4 := context.WithTimeout(t.Context(), 2*time.Second)
+			defer cancel4()
+			_, met, err = rn.AwaitVisible(ctx4, nil, runner.UntilDown, false, 0, otherFilter)
+			if err != nil || !met || time.Since(began) != 0 {
+				t.Fatalf("AwaitVisible(nil, down, other) = (met=%v, err=%v, took=%v)", met, err, time.Since(began))
+			}
+
+			_, _, err = rn.AwaitVisible(t.Context(), []string{"host"}, runner.UntilUp, false, 0, otherFilter)
+			if err == nil || !strings.Contains(err.Error(), `Unknown service "host"`) {
+				t.Fatalf("AwaitVisible([host], up, other) err = %v, want Unknown service \"host\"", err)
+			}
+			if tail := strings.TrimPrefix(err.Error(), `Unknown service "host"`); strings.Contains(tail, "host") {
+				t.Fatalf("unknown service error leaked host in available list: %v", err)
+			}
+			closed(t, rn)
+		})
+	})
+
+	t.Run("only plain services registered meets scoped AwaitVisible nil immediately with no rows", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			rn := started(t, folder(t), &starter{name: "host", claims: false, plan: works})
+			synctest.Wait()
+			began := time.Now()
+			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+			defer cancel()
+			rows, met, err := rn.AwaitVisible(ctx, nil, runner.UntilUp, false, 0, defaultFilter)
+			if err != nil || !met || len(rows) != 0 || time.Since(began) != 0 {
+				t.Fatalf("AwaitVisible(nil, up) with only plain services = (rows=%+v, met=%v, err=%v, took=%v)", rows, met, err, time.Since(began))
+			}
+			closed(t, rn)
+		})
+	})
+
+	t.Run("Await before Start does not reject unknown services", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			dir := folder(t)
+			cfg := config.New(dir)
+			rn := runner.New(cfg, nil, &sessions.Registry{}, nil)
+			rn.Register(&starter{name: "x", plan: works})
+			if err := cfg.Load(); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(cfg.ProfileDir("default"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := cfg.Use("default"); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { cfg.Close() })
+
+			ctx1, cancel1 := context.WithTimeout(t.Context(), time.Second)
+			defer cancel1()
+			_, met, err := rn.Await(ctx1, []string{"x"}, runner.UntilUp, false, 0)
+			if err != nil || met {
+				t.Fatalf("Await([x], up) before Start = (met=%v, err=%v), want (false, nil)", met, err)
+			}
+
+			ctx2, cancel2 := context.WithTimeout(t.Context(), time.Second)
+			defer cancel2()
+			_, met, err = rn.Await(ctx2, nil, runner.UntilReady, false, 0)
+			if err != nil || met {
+				t.Fatalf("Await(nil, ready) before Start = (met=%v, err=%v), want (false, nil)", met, err)
+			}
+			closed(t, rn)
+		})
+	})
+
+	t.Run("claim changes propagate to the published page", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			dir := folder(t)
+			one := started(t, dir, &starter{name: "sched", claims: true, plan: works})
+			two := started(t, dir, &starter{name: "sched", claims: true, plan: works})
+			time.Sleep(5 * time.Second)
+			synctest.Wait()
+
+			oneHolds := one.Claimed("default")
+			twoHolds := two.Claimed("default")
+			if oneHolds == twoHolds {
+				t.Fatalf("expected exactly one runner to claim default: one=%v two=%v", oneHolds, twoHolds)
+			}
+			holder, other := one, two
+			if twoHolds {
+				holder, other = two, one
+			}
+
+			elsewhereRow := func(rn *runner.Runner) (runner.Standing, bool) {
+				for _, s := range rn.Services() {
+					if s.Elsewhere && s.Name == "sched" {
+						return s, true
+					}
+				}
+				return runner.Standing{}, false
+			}
+
+			row, ok := elsewhereRow(other)
+			if !ok || !slices.Equal(row.Profiles, []string{"default"}) {
+				t.Fatalf("peer published row while held = (%+v, %v), want Profiles=[default]", row, ok)
+			}
+
+			holder.Schedules(false)
+			time.Sleep(5 * time.Second)
+			synctest.Wait()
+
+			row, ok = elsewhereRow(other)
+			if !ok {
+				t.Fatal("peer published row missing after releasing schedule")
+			}
+			if slices.Contains(row.Profiles, "default") {
+				t.Fatalf("peer published row still lists default after Schedules(false): %+v", row)
+			}
+
+			closed(t, two)
+			closed(t, one)
 		})
 	})
 }

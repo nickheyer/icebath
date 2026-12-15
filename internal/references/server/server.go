@@ -34,12 +34,10 @@ func (s *service) Mount(services *connect.Server) {
 	referencesv1connect.RegisterReferencesServiceHandler(services, s)
 }
 
+// here reports whether the caller is a local process running under this user account (server.Local).
+// Password-authenticated clients and web frontends may connect from remote machines.
 func here(ctx context.Context) bool {
-	if _, granted := server.Granted(ctx); granted || server.Own(ctx) {
-		return true
-	}
-	info, ok := connect.CallInfoForServerContext(ctx)
-	return ok && info.PeerAddr == ""
+	return server.Local(ctx)
 }
 
 // Complete returns @ reference completions for the session's working directory.

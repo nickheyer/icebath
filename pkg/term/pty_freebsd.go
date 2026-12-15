@@ -14,8 +14,8 @@ func OpenPty() (*os.File, *os.File, error) {
 		return nil, nil, errno
 	}
 	unix.CloseOnExec(int(fd))
-	master := os.NewFile(fd, "/dev/ptmx")
 	n, err := unix.IoctlGetInt(int(fd), unix.TIOCGPTN)
+	master := pollable(int(fd), "/dev/ptmx")
 	if err != nil {
 		master.Close()
 		return nil, nil, err

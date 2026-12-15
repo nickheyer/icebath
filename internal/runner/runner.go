@@ -161,8 +161,12 @@ type Scheduler interface {
 	Job(ctx context.Context, cfg *config.Config, ref string) (Job, error)
 	// Fire triggers the job immediately with context appended for this run only.
 	Fire(ctx context.Context, cfg *config.Config, ref, context string) error
-	// Event triggers the job for an external event payload; strict prompt-scan blocks fail and record on the job.
-	Event(ctx context.Context, cfg *config.Config, ref, event string) error
+	// Event triggers the job with an external event payload, failing and recording on strict prompt-scan
+	// blocks. When key is non-empty, it tags the triggered run in the ledger (Request.Events) and lets
+	// Took report whether the event is still queued waiting for the job's current run to finish.
+	Event(ctx context.Context, cfg *config.Config, ref, event, key string) error
+	// Took reports whether an event given to Event with key still waits on the job, taken but not yet in a run.
+	Took(ctx context.Context, cfg *config.Config, ref, key string) (bool, error)
 }
 
 // Job summarizes a scheduled job for external callers.
@@ -215,6 +219,68 @@ func (r *Runner) Refuses(ctx context.Context, cfg *config.Config, session string
 		}
 	}
 	return ""
+}
+
+// Allowance describes what commands and protections apply to a recurring prompt's author in the session's chat.
+type Allowance struct {
+	// Platform is the chat platform linked to the session.
+	Platform string
+	// Commands lists the slash commands the author may run, or nil if unrestricted.
+	Commands []string
+	// Guarded holds the refusal reason if the author cannot lower session-wide protections in that
+	// chat (withholding auto-writable schedule directories while set), or "" if permitted.
+	Guarded string
+}
+
+// Commander is implemented by registrants that evaluate chat command permissions for a session,
+// ensuring scheduled commands run with no more authority than the author currently has in that chat.
+type Commander interface {
+	// Allows returns author's current command allowance in session's chat, or false if this
+	// registrant does not own a chat for session.
+	Allows(ctx context.Context, cfg *config.Config, session string, author tools.Author) (Allowance, bool)
+}
+
+// Allows returns author's current command allowance from the first registered Commander owning
+// session's chat, or false when none matches or author is zero (local user or client). When
+// Allows returns false on a non-zero author, callers fall back to the minimal command set.
+func (r *Runner) Allows(ctx context.Context, cfg *config.Config, session string, author tools.Author) (Allowance, bool) {
+	if author == (tools.Author{}) || session == "" {
+		return Allowance{}, false
+	}
+	for _, registrant := range r.all() {
+		if commander, ok := registrant.(Commander); ok {
+			if allowed, fronts := commander.Allows(ctx, cfg, session, author); fronts {
+				return allowed, true
+			}
+		}
+	}
+	return Allowance{}, false
+}
+
+// Tightener is implemented by registrants that track session-scoped relaxed protections (such as
+// auto-writable loop or heartbeat directories) and restore them when a session moves to a guarded chat.
+type Tightener interface {
+	// Tighten restores relaxed protections for session and its compression lineage, returning any
+	// directories that require confirmation again.
+	Tighten(ctx context.Context, cfg *config.Config, session string) ([]string, error)
+}
+
+// Tighten asks every registered Tightener to put back what session had lowered, and returns the folders that are changed only after
+// asking again, sorted and without repeats, with every error a Tightener gave. A Tightener that fails does not stop the others.
+func (r *Runner) Tighten(ctx context.Context, cfg *config.Config, session string) ([]string, error) {
+	if session == "" {
+		return nil, nil
+	}
+	var folders []string
+	var errs []error
+	for _, registrant := range r.all() {
+		if tightener, ok := registrant.(Tightener); ok {
+			put, err := tightener.Tighten(ctx, cfg, session)
+			folders, errs = append(folders, put...), append(errs, err)
+		}
+	}
+	slices.Sort(folders)
+	return slices.Compact(folders), errors.Join(errs...)
 }
 
 // Steerer injects mid-turn guidance into an active session reply.
@@ -740,9 +806,10 @@ func (r *Runner) Settings(profile string) *config.Config {
 	return r.config.In(profile)
 }
 
-// Unwritable returns the tool security refusal reason for writing to path, or empty if allowed.
-func (r *Runner) Unwritable(cfg *config.Config, path string) string {
-	return r.tools.Unwritable(cfg, path)
+// Unprompted returns the tool security refusal reason for a background write to path, which nobody is there to approve, or empty if
+// allowed.
+func (r *Runner) Unprompted(cfg *config.Config, path string) string {
+	return r.tools.Unprompted(cfg, path)
 }
 
 // Unreadable returns the tool security refusal reason for reading path, or empty if allowed.

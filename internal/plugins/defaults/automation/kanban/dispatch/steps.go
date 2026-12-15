@@ -140,9 +140,10 @@ func (a *attempt) collect() {
 func (a *attempt) steer() {
 	a.collect()
 	a.mu.Lock()
-	session, waiting := a.session, slices.Clone(a.waiting)
+	session, waiting, by := a.session, slices.Clone(a.waiting), a.by
 	a.mu.Unlock()
-	if session == "" || len(waiting) == 0 {
+	// If a comment transferred task attribution to another chat sender, defer delivery until the next turn runs under them.
+	if session == "" || len(waiting) == 0 || a.current().By != by {
 		return
 	}
 	took, err := a.dispatcher.host.Steer(a.quiet, session, notesText(waiting))

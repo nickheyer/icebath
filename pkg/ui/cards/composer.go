@@ -1697,17 +1697,6 @@ func without(notes []string, sent tea.Cmd) tea.Cmd {
 	return tea.Batch(wm.Notify(strings.Join(notes, " ")+" "+lang.T("Sent the message without these attachments."), wm.Warn), sent)
 }
 
-var imageTypes = map[string]string{
-	".png":  "image/png",
-	".jpg":  "image/jpeg",
-	".jpeg": "image/jpeg",
-	".gif":  "image/gif",
-	".webp": "image/webp",
-	".bmp":  "image/png",
-	".tif":  "image/png",
-	".tiff": "image/png",
-}
-
 // attachPath loads an image file asynchronously and attaches it to the next message.
 func (c *Composer) attach(path string) tea.Cmd {
 	path = strings.TrimSpace(path)
@@ -1715,8 +1704,9 @@ func (c *Composer) attach(path string) tea.Cmd {
 		return wm.Notify(lang.T("Enter a file path."), wm.Warn)
 	}
 	path = fsx.ExpandHome(path)
-	if _, ok := imageTypes[strings.ToLower(filepath.Ext(filepath.Clean(path)))]; !ok {
-		return wm.Notify(lang.T("Choose a PNG, JPEG, GIF, WebP, BMP or TIFF image."), wm.Warn)
+	ext := strings.ToLower(filepath.Ext(filepath.Clean(path)))
+	if !filedrop.ImageExtensions[ext] || ext == ".svg" {
+		return wm.Notify(lang.T("Choose a PNG, JPEG, GIF, WebP, BMP, TIFF, ICO, AVIF or HEIC image."), wm.Warn)
 	}
 	c.readSeq++
 	id := c.readSeq

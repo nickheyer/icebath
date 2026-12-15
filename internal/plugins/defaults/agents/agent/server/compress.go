@@ -1746,7 +1746,7 @@ func (a *Agent) moveOnto(ctx context.Context, r *run, next string) error {
 	if err := store.Own(ctx, next); err != nil {
 		return err
 	}
-	yolo := a.approvals.Yolo(previous)
+	mode := a.approvals.SessionMode(previous)
 	a.mu.Lock()
 	if a.runs == nil {
 		a.runs = map[string]*run{}
@@ -1772,7 +1772,7 @@ func (a *Agent) moveOnto(ctx context.Context, r *run, next string) error {
 	a.carryWaits(profile, previous, next)
 	// Refresh tool pins for the new session on the next turn.
 	a.refreshPin(ctx, r, store)
-	a.approvals.Restore(next, yolo)
+	a.approvals.Restore(a.settings(r), next, mode)
 	a.approvals.Watch(next, func() { a.prompted(r, next) })
 	// Carry session-scoped approvals over to the continuation session.
 	a.approvals.Continue(previous, next, "The conversation continued in a new session after its context was compressed.")

@@ -172,8 +172,12 @@ func (s *service) Restore(ctx context.Context, request *backupv1.RestoreRequest,
 	if err != nil {
 		return refusal(err)
 	}
-	events.done(&backupv1.Done{Signer: signer(outcome.Signer), Written: int32(outcome.Written), Kept: outcome.Kept,
-		Problems: outcome.Failed, Undo: outcome.Undo, Fewer: outcome.Fewer, Windows: int32(outcome.Windows)})
+	done := &backupv1.Done{Signer: signer(outcome.Signer), Written: int32(outcome.Written), Kept: outcome.Kept,
+		Problems: outcome.Failed, Undo: outcome.Undo, Fewer: outcome.Fewer, Windows: int32(outcome.Windows)}
+	for _, parked := range outcome.Parked {
+		done.Parked = append(done.Parked, &backupv1.Parked{Path: parked.Path, Staged: parked.Staged, Reason: parked.Reason})
+	}
+	events.done(done)
 	return nil
 }
 

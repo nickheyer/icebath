@@ -254,6 +254,10 @@ type FocusMsg struct {
 // ClosedMsg is sent to a card when it closes.
 type ClosedMsg struct{}
 
+// EndedMsg notifies open cards that the host window is exiting due to quit, signal, lost terminal, or reconnect. Because the card
+// remains in the saved layout, handlers should release only external resources like child processes.
+type EndedMsg struct{}
+
 // keyOf returns c's stable key, falling back to its title.
 func keyOf(c Card) string {
 	if k, ok := c.(Keyed); ok {

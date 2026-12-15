@@ -314,6 +314,11 @@ func (v *Verbs) restoring(c *call, path string, r backup.Restoring) (string, err
 	if err != nil {
 		return "", err
 	}
+	return restoreText(outcome), nil
+}
+
+// restoreText formats a completed restore outcome for chat output.
+func restoreText(outcome backup.Outcome) string {
 	parts := slices.Clone(outcome.Scope.Profiles)
 	if outcome.Scope.Shared {
 		parts = append(parts, "shared data")
@@ -329,10 +334,20 @@ func (v *Verbs) restoring(c *call, path string, r backup.Restoring) (string, err
 			lines = append(lines, "  "+failed)
 		}
 	}
-	if len(outcome.Kept) > 0 {
-		lines = append(lines, "Preserved "+strs.Count(len(outcome.Kept), "local file")+".")
+	local, relinked := backup.Relinked(outcome.Kept)
+	if local > 0 {
+		lines = append(lines, "Preserved "+strs.Count(local, "local file")+".")
 	}
-	return strings.Join(lines, "\n"), nil
+	if relinked != "" {
+		lines = append(lines, relinked)
+	}
+	if len(outcome.Parked) > 0 {
+		lines = append(lines, backup.Staging(len(outcome.Parked)))
+		for _, parked := range outcome.Parked {
+			lines = append(lines, "  "+backup.Staged(parked.Path, parked.Staged, parked.Reason))
+		}
+	}
+	return strings.Join(lines, "\n")
 }
 
 func (v *Verbs) remove(c *call) (string, error) {

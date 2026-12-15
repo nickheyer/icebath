@@ -13,9 +13,14 @@ type sweeper map[string]int64
 // sweep rotates crash.log and any feature-owned logs that grew past the configured max size since the last check.
 func (l *Logs) sweep(r *router, last sweeper) {
 	s := r.settings.Load()
+	// Logs written through long-lived file descriptors (Go runtime crash.log and feature-marked logs) must be rotated in place.
+	held := map[string]bool{l.Path(Crashes): true}
 	paths := []string{l.Path(Crashes)}
 	for _, profile := range l.profiles() {
 		for _, named := range l.Named(l.config.In(profile)) {
+			if named.Held {
+				held[named.Path] = true
+			}
 			if !slices.Contains(paths, named.Path) {
 				paths = append(paths, named.Path)
 			}
@@ -34,7 +39,7 @@ func (l *Logs) sweep(r *router, last sweeper) {
 		}
 		size, seen := last[at]
 		last[at] = info.Size()
-		if seen && info.Size() > size && info.Size() > s.size && logx.Trim(at, s.size, s.keep) == nil {
+		if seen && info.Size() > size && info.Size() > s.size && logx.Trim(at, s.size, s.keep, held[at]) == nil {
 			last[at] = 0
 		}
 	}

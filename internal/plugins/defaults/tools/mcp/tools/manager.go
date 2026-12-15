@@ -888,19 +888,28 @@ func lookPath(command string, env map[string]string) string {
 // osvBound limits how long the OSV malware check can delay a stdio launch.
 const osvBound = 12 * time.Second
 
-// preflight runs the OSV malware check for npx/uvx/pipx launches and substitutes cached npx binaries when available.
+// preflight runs the OSV malware check on every package a package runner launch names and substitutes cached npx binaries when available.
 func (p *pool) preflight(ctx context.Context, server, command string, args []string, env map[string]string) (string, []string, error) {
+	checking, cancel := context.WithTimeout(ctx, osvBound)
+	defer cancel()
 	verdict := make(chan string, 1)
-	go func() { verdict <- osv.Launch(ctx, p.cfg, command, args) }()
+	go func() { verdict <- osv.Launch(checking, p.cfg, command, args) }()
+	message := ""
 	select {
-	case message := <-verdict:
-		if message != "" {
-			return "", nil, fmt.Errorf("MCP server %s was not started. %s", server, message)
+	case message = <-verdict:
+	case <-checking.Done():
+		if err := ctx.Err(); err != nil {
+			return "", nil, err
 		}
-	case <-time.After(osvBound):
-		log.Warn().Str("server", server).Msg("MCP malware check timed out (network slow or unreachable), starting without check")
-	case <-ctx.Done():
-		return "", nil, ctx.Err()
+		// A verdict that arrived together with the bound still counts.
+		select {
+		case message = <-verdict:
+		default:
+			log.Warn().Str("server", server).Msg("MCP malware check timed out (network slow or unreachable), starting without check")
+		}
+	}
+	if message != "" {
+		return "", nil, fmt.Errorf("MCP server %s was not started. %s", server, message)
 	}
 	if strings.HasPrefix(strings.ToLower(filepath.Base(command)), "npx") {
 		if bin, rest, ok := npxCached(env, args); ok {

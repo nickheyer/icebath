@@ -144,8 +144,8 @@ func (f *firstRun) fetch(kit *tui.Kit) ([]firstrun.Step, []firstrun.Step, firstr
 	return append(stepsOf(response.GetSteps()), here...), here, progressOf(response.GetProgress()), nil
 }
 
-// due opens setup automatically when automatic setup is enabled and the first run is due: the first required step when one is missing,
-// or the setup list on a computer this OS user never used icebath on, until a run is started.
+// due automatically opens setup when auto-setup is enabled, showing either the single missing required step's
+// editor or the full setup list as decided by opening.
 func (f *firstRun) due(kit *tui.Kit) tea.Cmd {
 	return tui.Async(func() func() tea.Cmd {
 		steps, _, progress, err := f.fetch(kit)
@@ -155,18 +155,47 @@ func (f *firstRun) due(kit *tui.Kit) tea.Cmd {
 				return nil
 			}
 			plan := firstrun.Make(steps, progress)
-			due := stateErr == nil && state.GetDue()
-			switch {
-			case plan.Finished:
-				return nil
-			case !due && len(plan.Needs) == 1:
-				return f.alone(kit, plan.Needs[0])
-			case due && progress.Finished.IsZero(), len(plan.Needs) > 0:
+			step, list := opening(plan, progress, stateErr == nil && state.GetDue())
+			for _, need := range plan.Needs {
+				if need.ID == step {
+					return f.alone(kit, need)
+				}
+			}
+			if list {
 				return f.show(kit, "")
 			}
 			return nil
 		}
 	})
+}
+
+// opening decides what a window opens automatically for profile setup: a single required step's editor (step ID),
+// the full setup list (list), or nothing. due reports whether the server considers first-run setup due (for example,
+// a fresh OS user who has never configured icebath).
+//
+// Completed setups with no remaining steps open nothing. Required steps still needing attention exclude those
+// skipped during a completed setup (which can still be reopened with /setup). A single missing step opens its
+// editor directly unless first-run is due. The full setup list opens when first-run is due and unfinished, or
+// when multiple required steps are missing. Required steps that become missing after completion, or were skipped
+// in an unfinished run, prompt again.
+func opening(plan firstrun.Plan, progress firstrun.Progress, due bool) (step string, list bool) {
+	if plan.Finished {
+		return "", false
+	}
+	finished := !progress.Finished.IsZero()
+	var needs []string
+	for _, need := range plan.Needs {
+		if !finished || !slices.Contains(progress.Skipped, need.ID) {
+			needs = append(needs, need.ID)
+		}
+	}
+	switch {
+	case !due && len(needs) == 1:
+		return needs[0], false
+	case due && !finished, len(needs) > 0:
+		return "", true
+	}
+	return "", false
 }
 
 // alone opens a single required step editor directly over the main window.

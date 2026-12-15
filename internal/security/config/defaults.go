@@ -29,7 +29,7 @@ func Register(cfg *config.Config, checks func(values *config.Config) []config.Op
 				)},
 			{Key: Skip, Title: "Skipped checks", About: "Checks the audit never runs.",
 				Help:    "Use a name followed by a dot to skip all checks with that prefix.",
-				Default: []string{}, Empty: true, OptionsOf: checks, Entry: &config.Entry{Noun: "check"}, Advanced: true},
+				Default: []string{}, Empty: true, NamesOf: checks, Entry: &config.Entry{Noun: "check"}, Advanced: true},
 			{Key: Dismissed, Title: "Dismissed", About: "Dismissed findings excluded from audit totals.",
 				Help: "Use finding IDs from /security. Remove an ID to include that finding again.", Default: []string{},
 				Empty: true, Split: config.SplitLines, Entry: &config.Entry{Noun: "finding"}, Advanced: true},

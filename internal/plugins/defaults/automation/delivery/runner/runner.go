@@ -128,7 +128,7 @@ func (t targets) checkFile(cfg *config.Config, rest string) error {
 	if strings.TrimSpace(rest) == "" {
 		return errors.New("file target requires a path, such as file:~/digest.md.")
 	}
-	if refusal := t.host().Unwritable(cfg, path(cfg, rest)); refusal != "" {
+	if refusal := t.host().Unprompted(cfg, path(cfg, rest)); refusal != "" {
 		return errors.New(strs.Full(refusal))
 	}
 	return nil
@@ -162,7 +162,7 @@ func holds(path, line string) bool {
 // file appends the delivery text under a timestamped heading, skipping duplicates if the delivery marker already exists.
 func (t targets) file(_ context.Context, cfg *config.Config, rest string, delivery runner.Delivery) error {
 	target := path(cfg, rest)
-	if refusal := t.host().Unwritable(cfg, target); refusal != "" {
+	if refusal := t.host().Unprompted(cfg, target); refusal != "" {
 		return runner.Permanent(errors.New(strs.Full(refusal)))
 	}
 	marked := mark(delivery)

@@ -3,6 +3,7 @@
 package install
 
 import (
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -17,8 +18,9 @@ func TestLaunchdWrappersAndReloadLaterQuoting(t *testing.T) {
 	if !ok || !slices.Equal(got, []string{exe, "server"}) {
 		t.Fatalf("unwrapped(wrapped) = (%q, %v), want ([%q server], true)", got, ok, exe)
 	}
-	if !strings.Contains(agent[4], "code === "+strconv.Itoa(HeldExit)+" ? 0 : code") || !strings.Contains(agent[4], "$.kill(pid, 15)") {
-		t.Errorf("agent wrapper missing HeldExit->0 mapping or SIGTERM forwarding: %s", agent[4])
+	if agent[8] != strconv.Itoa(HeldExit) || !strings.Contains(agent[4], "const held = parseInt(argv[3], 10)") ||
+		!strings.Contains(agent[4], "code === held ? 0 : code") || !strings.Contains(agent[4], "$.kill(pid, 15)") {
+		t.Errorf("agent wrapper missing HeldExit->0 mapping or SIGTERM forwarding: %q then %s", agent[5:], agent[4])
 	}
 
 	daemon := wrappedDaemon(exe)
@@ -46,5 +48,34 @@ func TestLaunchdWrappersAndReloadLaterQuoting(t *testing.T) {
 	cleaned = strings.ReplaceAll(cleaned, shellQuoted(u.Scope+"/"+u.Name+".reload"), "")
 	if strings.Contains(cleaned, "$(touch") || strings.Contains(cleaned, "`id`") {
 		t.Errorf("reloadLaterScript left unquoted shell metacharacters from target: %s", cleaned)
+	}
+}
+
+func TestEnrollLaunchdAgentPlistParsesBack(t *testing.T) {
+	dir := t.TempDir()
+	exe := "/Applications/My Apps/icebath"
+	unit, _, err := enroll(t.Context(), dir, exe, shape{manual: true, off: true, stop: defaultStop})
+	if err != nil {
+		t.Fatalf("enroll failed: %v", err)
+	}
+	parsed, ok := readJob(unit.File)
+	if !ok {
+		t.Fatalf("readJob(%s) returned false", unit.File)
+	}
+	if !parsed.owned {
+		t.Error("parsed plist not marked owned")
+	}
+	if !slices.Equal(parsed.args, []string{exe, "server"}) {
+		t.Errorf("parsed args = %q, want [%q server]", parsed.args, exe)
+	}
+	wantExit := min(defaultStop, agentExitMost)
+	if os.Geteuid() == 0 {
+		wantExit = defaultStop
+	}
+	if parsed.exit != wantExit {
+		t.Errorf("parsed exit timeout = %v, want %v", parsed.exit, wantExit)
+	}
+	if parsed.env["ICEBATH_HOME"] != dir {
+		t.Errorf("parsed ICEBATH_HOME = %q, want %q", parsed.env["ICEBATH_HOME"], dir)
 	}
 }

@@ -12,7 +12,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -53,6 +52,8 @@ type TreeRecord struct {
 	Reason  string  `json:"reason"`
 	// Untracked files to archive before removal
 	Untracked []string `json:"untracked"`
+	// The worktree's HEAD commit when it was audited, the only commit Verdict covers
+	head string
 }
 
 // BranchRecord stores the cleanup verdict for a local branch.
@@ -60,6 +61,8 @@ type BranchRecord struct {
 	Name    string `json:"name"`
 	Verdict string `json:"verdict"`
 	Reason  string `json:"reason"`
+	// The branch's commit when it was classified, the only commit Verdict covers
+	tip string
 }
 
 // ExternalTree describes a git worktree registered outside .worktrees.
@@ -89,33 +92,46 @@ func dirtySplit(ctx context.Context, path string) (bool, []string) {
 	if env == nil {
 		return true, nil
 	}
-	result, err := run(ctx, path, lockless(env), 10*time.Second, "status", "--porcelain", "--untracked-files=normal")
+	// NUL-terminated entries carry each path exactly, unquoted and with any trailing space, so the archive copies the files that are
+	// there. A rename or copy entry is followed by its source path.
+	result, err := run(ctx, path, lockless(env), 10*time.Second, "status", "--porcelain", "-z", "--untracked-files=normal")
 	if err != nil || result.Code != 0 {
 		return true, nil
 	}
-	var lines, others []string
-	for line := range strings.Lines(result.Stdout) {
-		line = strings.TrimRight(line, "\r\n")
-		if strings.TrimSpace(line) == "" {
+	var others []string
+	entries := 0
+	records := strings.Split(result.Stdout, "\x00")
+	for i := 0; i < len(records); i++ {
+		record := records[i]
+		if len(record) < 4 {
 			continue
 		}
-		lines = append(lines, line)
-		if rest, ok := strings.CutPrefix(line, "??"); ok {
-			others = append(others, strings.TrimSpace(rest))
+		entries++
+		code, file := record[:2], record[3:]
+		if code == "??" {
+			others = append(others, file)
+		}
+		if strings.ContainsAny(code, "RC") {
+			i++
 		}
 	}
-	if len(others) == len(lines) {
+	if len(others) == entries {
 		if edits, err := hiddenEdits(ctx, path, nil); err != nil || len(edits) > 0 {
 			return true, nil
 		}
 	}
-	return len(others) != len(lines), others
+	return len(others) != entries, others
 }
 
 // archiveUntracked copies untracked paths from tree into the profile's prune archive directory.
 func archiveUntracked(cfg *config.Config, tree string, paths []string) string {
 	dest := filepath.Join(profileDir(cfg), "archive", "worktree-prune", filepath.Base(tree)+"-"+time.Now().Format("20060102-150405"))
 	for _, rel := range paths {
+		// Non-UTF-8 paths are corrupted to U+FFFD in git output and cannot be opened reliably, so keep the worktree intact.
+		if !nameable(rel) {
+			log.Warn().Str("path", rel).Msg("Could not archive untracked files from " + tree + " because a filename is not valid UTF-8")
+			return ""
+		}
 		src := filepath.Join(tree, rel)
 		info, err := os.Lstat(src)
 		if err != nil || info.Mode()&os.ModeSymlink != 0 {
@@ -230,7 +246,8 @@ func External(ctx context.Context, repo string) ([]ExternalTree, error) {
 		records = append(records, ExternalTree{Path: path, Branch: branch, Locked: locked, Missing: err != nil})
 	}
 	for line := range strings.Lines(result.Stdout) {
-		line = strings.TrimRight(line, " \t\r\n")
+		// Only the line end goes, so a worktree folder with a name ending in a space keeps it.
+		line = strings.TrimRight(line, "\r\n")
 		switch {
 		case line == "":
 			flush()
@@ -335,9 +352,11 @@ func (w *Worktrees) audited(ctx context.Context, repo, path string, sizes bool, 
 		return nil
 	}
 	age := time.Since(info.ModTime()).Hours() / 24
+	// Read before the tree is classified, so a tree that commits while it is being checked no longer matches when it is reclaimed.
+	head := headOf(ctx, path, 5*time.Second)
 	branch := ""
 	if result, err := gcGit(ctx, path, 5*time.Second, "branch", "--show-current"); err == nil {
-		branch = strings.TrimSpace(result.Stdout)
+		branch = strings.TrimRight(result.Stdout, "\r\n")
 	}
 	verdict, reason, others := w.classifyTree(ctx, repo, path, cache, heads, shallow)
 	if olderThanDays != nil && reapVerdicts[verdict] && age < *olderThanDays {
@@ -352,7 +371,7 @@ func (w *Worktrees) audited(ctx context.Context, repo, path string, sizes bool, 
 		others = []string{}
 	}
 	return &TreeRecord{Name: filepath.Base(path), Path: path, Branch: branch, AgeDays: age, SizeMB: mb, Verdict: verdict, Reason: reason,
-		Untracked: others}
+		Untracked: others, head: head}
 }
 
 // Reclaim removes worktrees marked for removal, archiving untracked files first.
@@ -364,6 +383,11 @@ func (w *Worktrees) Reclaim(cfg *config.Config, repo string, dryRun bool, record
 		}
 		if dryRun {
 			actions = append(actions, fmt.Sprintf("Would remove %s: %s.", record.Name, record.Reason))
+			continue
+		}
+		// The verdict holds for the commit the tree was audited on: a tree on another commit since then is judged again next time.
+		if head := headOf(context.Background(), record.Path, 5*time.Second); head == "" || head != record.head {
+			actions = append(actions, fmt.Sprintf("Kept %s, because its commit changed since it was checked.", record.Name))
 			continue
 		}
 		if len(record.Untracked) > 0 {
@@ -388,8 +412,17 @@ func (w *Worktrees) Reclaim(cfg *config.Config, repo string, dryRun bool, record
 			actions = append(actions, fmt.Sprintf("Removed %s and kept its branch %s, which is pushed for a pull request.", record.Name, record.Branch))
 			continue
 		}
+		if !nameable(record.Branch) {
+			log.Debug().Str("tree", record.Name).Str("branch", record.Branch).Msg("Kept removed worktree branch because its name is not valid UTF-8")
+			actions = append(actions, fmt.Sprintf("Removed %s and kept its branch because its name is not valid UTF-8.", record.Name))
+			continue
+		}
 		if record.Branch != "" && !protected[record.Branch] {
-			gcGit(context.Background(), repo, 10*time.Second, "branch", "-D", "--", record.Branch)
+			if gone, why := deleteAt(context.Background(), repo, record.Branch, record.head, 10*time.Second); !gone {
+				log.Debug().Str("tree", record.Name).Str("branch", record.Branch).Msg("Did not delete removed worktree branch because " + why)
+				actions = append(actions, fmt.Sprintf("Removed %s without deleting its branch %s, because %s.", record.Name, record.Branch, why))
+				continue
+			}
 		}
 		actions = append(actions, "Removed "+record.Name+".")
 	}
@@ -406,43 +439,56 @@ func (w *Worktrees) Branches(ctx context.Context, cfg *config.Config, repo strin
 	if err != nil || upstream == "" {
 		return nil, nil
 	}
-	listed, err := gcGit(ctx, repo, 10*time.Second, "branch", "--format=%(refname:short)")
+	// Branches are listed by full ref with the commit each points at, and every check below judges that commit, so the verdict holds
+	// for it and ReclaimBranches deletes a branch only while it still points there.
+	listed, err := gcGit(ctx, repo, 10*time.Second, "for-each-ref", tipFormat, "refs/heads/")
 	if err != nil || listed.Code != 0 {
 		return nil, err
 	}
-	branches := git.Lines(listed.Stdout)
+	branches := listedTips(listed.Stdout)
 	trees, err := gcGit(ctx, repo, 10*time.Second, "worktree", "list", "--porcelain")
-	if err != nil {
+	if err != nil || trees.Code != 0 {
 		return nil, err
 	}
 	active := map[string]bool{}
-	for line := range strings.Lines(trees.Stdout) {
-		if branch, ok := strings.CutPrefix(strings.TrimRight(line, "\r\n"), "branch refs/heads/"); ok {
-			active[strings.TrimSpace(branch)] = true
+	for _, line := range printed(trees.Stdout) {
+		if branch, ok := strings.CutPrefix(line, "branch refs/heads/"); ok {
+			active[branch] = true
 		}
 	}
-	mergedOut, err := gcGit(ctx, repo, 15*time.Second, "branch", "--merged", upstream, "--format=%(refname:short)")
+	mergedOut, err := gcGit(ctx, repo, 15*time.Second, "for-each-ref", "--merged="+upstream, tipFormat, "refs/heads/")
 	if err != nil {
 		return nil, err
 	}
-	merged := map[string]bool{}
-	for _, branch := range git.Lines(mergedOut.Stdout) {
-		merged[branch] = true
-	}
-	classify := func(branch string) (BranchRecord, error) {
-		switch {
-		case protected[branch] || active[branch]:
-			return BranchRecord{branch, "keep", "protected or checked out"}, nil
-		case merged[branch]:
-			return BranchRecord{branch, "delete", "fully merged into " + upstream}, nil
+	// The merged branches, each with the commit git found it merged at. A failed listing leaves every branch to the count below.
+	merged := map[string]string{}
+	if mergedOut.Code == 0 {
+		for _, branch := range listedTips(mergedOut.Stdout) {
+			merged[branch.name] = branch.tip
 		}
-		ahead, err := gcGit(ctx, repo, 10*time.Second, "rev-list", "--count", upstream+".."+branch)
+	}
+	trunk := strings.TrimPrefix(strings.TrimPrefix(upstream, "refs/heads/"), "refs/remotes/")
+	classify := func(branch branchTip) (BranchRecord, error) {
+		record := BranchRecord{Name: branch.name, Verdict: "keep", tip: branch.tip}
+		switch {
+		case !nameable(branch.name):
+			record.Reason = "could not be checked because its name is not valid UTF-8"
+			return record, nil
+		case protected[branch.name] || active[branch.name]:
+			record.Reason = "protected or checked out"
+			return record, nil
+		case merged[branch.name] == branch.tip:
+			record.Verdict, record.Reason = "delete", "fully merged into "+trunk
+			return record, nil
+		}
+		ahead, err := gcGit(ctx, repo, 10*time.Second, "rev-list", "--count", upstream+".."+branch.tip, "--")
 		if err != nil {
 			return BranchRecord{}, err
 		}
 		// Do not treat a failed or timed-out rev-list count as zero commits.
 		if ahead.Code != 0 {
-			return BranchRecord{branch, "keep", "could not be checked, because git rev-list failed"}, nil
+			record.Reason = "could not be checked, because git rev-list failed"
+			return record, nil
 		}
 		count, err := strconv.Atoi(cmp.Or(strings.TrimSpace(ahead.Stdout), "0"))
 		if err != nil {
@@ -450,28 +496,41 @@ func (w *Worktrees) Branches(ctx context.Context, cfg *config.Config, repo strin
 		}
 		switch {
 		case count == 0:
-			return BranchRecord{branch, "delete", "no commits beyond " + upstream}, nil
+			record.Verdict, record.Reason = "delete", "no commits beyond "+trunk
+			return record, nil
 		case count > cherryAhead:
-			return BranchRecord{branch, "keep", strs.Count(count, "commit") + " ahead, on an old base" + shallow}, nil
+			record.Reason = strs.Count(count, "commit") + " ahead, on an old base" + shallow
+			return record, nil
 		}
-		cherry, err := gcGit(ctx, repo, 30*time.Second, "cherry", upstream, branch)
+		cherry, err := gcGit(ctx, repo, 30*time.Second, "cherry", upstream, branch.tip)
 		if err != nil {
 			return BranchRecord{}, err
 		}
 		if cherry.Code != 0 {
-			return BranchRecord{branch, "keep", "could not be checked, because git cherry failed"}, nil
+			record.Reason = "could not be checked, because git cherry failed"
+			return record, nil
 		}
 		lines := git.Lines(cherry.Stdout)
-		unique := 0
-		for _, line := range lines {
-			if strings.HasPrefix(line, "+") {
-				unique++
+		// git matches a commit without file changes to any other such commit, so each matched commit is also checked for changed files.
+		changes := ""
+		if matched := cherryMatched(lines); len(matched) > 0 {
+			listed, err := gcGit(ctx, repo, 30*time.Second, changeLog(matched)...)
+			if err != nil {
+				return BranchRecord{}, err
 			}
+			if listed.Code != 0 {
+				record.Reason = "could not be checked, because git log failed"
+				return record, nil
+			}
+			changes = listed.Stdout
 		}
-		if len(lines) > 0 && !slices.ContainsFunc(lines, func(line string) bool { return !strings.HasPrefix(line, "-") }) {
-			return BranchRecord{branch, "delete", "every commit has the same change upstream"}, nil
+		unique := cherryLacking(lines, changes)
+		if len(lines) > 0 && unique == 0 {
+			record.Verdict, record.Reason = "delete", "every commit has the same change upstream"
+			return record, nil
 		}
-		return BranchRecord{branch, "keep", strs.Count(unique, "commit") + " not upstream" + shallow}, nil
+		record.Reason = strs.Count(unique, "commit") + " not upstream" + shallow
+		return record, nil
 	}
 	records := make([]BranchRecord, len(branches))
 	errs := make([]error, len(branches))
@@ -494,28 +553,30 @@ func (w *Worktrees) Branches(ctx context.Context, cfg *config.Config, repo strin
 	return records, nil
 }
 
-// ReclaimBranches deletes local branches marked for deletion (or lists them in dry-run mode).
-func ReclaimBranches(repo string, dryRun bool, records []BranchRecord) ([]string, error) {
+// ReclaimBranches deletes local branches marked for deletion (or lists them in dry-run mode). A verdict holds for the commit the
+// branch pointed at when Branches classified it, so a branch that has moved since is left alone.
+func ReclaimBranches(repo string, dryRun bool, records []BranchRecord) []string {
 	var actions []string
 	for _, record := range records {
 		if record.Verdict != "delete" {
+			continue
+		}
+		if !nameable(record.Name) {
+			log.Debug().Str("branch", record.Name).Msg("Kept branch marked for deletion because its name is not valid UTF-8")
+			actions = append(actions, fmt.Sprintf("Kept branch %s because its name is not valid UTF-8.", record.Name))
 			continue
 		}
 		if dryRun {
 			actions = append(actions, fmt.Sprintf("Would delete branch %s: %s.", record.Name, record.Reason))
 			continue
 		}
-		result, err := gcGit(context.Background(), repo, 10*time.Second, "branch", "-D", "--", record.Name)
-		if err != nil {
-			return nil, err
-		}
-		if result.Code == 0 {
+		if gone, why := deleteAt(context.Background(), repo, record.Name, record.tip, 10*time.Second); gone {
 			actions = append(actions, "Deleted branch "+record.Name+".")
 		} else {
-			actions = append(actions, fmt.Sprintf("Failed to delete branch %s: %s", record.Name, strings.TrimSpace(result.Stderr)))
+			actions = append(actions, fmt.Sprintf("Did not delete branch %s, because %s.", record.Name, why))
 		}
 	}
-	return actions, nil
+	return actions
 }
 
 // SizeMB returns the disk usage of path in megabytes using du or directory traversal, or nil on failure.

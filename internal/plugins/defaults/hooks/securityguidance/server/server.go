@@ -32,6 +32,14 @@ func (s *service) Mount(services *connect.Server) {
 	securityguidancev1connect.RegisterSecurityGuidanceServiceHandler(services, s)
 }
 
+// Guards keeps turning the guidance or one of its rules down to the user.
+func (s *service) Guards() map[string]string {
+	return map[string]string{
+		securityguidancev1connect.SecurityGuidanceServiceRuleProcedure:    server.CanLower,
+		securityguidancev1connect.SecurityGuidanceServiceCommandProcedure: server.CanLower,
+	}
+}
+
 func (s *service) Status(ctx context.Context, request *securityguidancev1.StatusRequest) (*securityguidancev1.StatusResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {

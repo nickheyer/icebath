@@ -82,6 +82,10 @@ func (r *registrant) Tools() []tools.Def {
 		Search:  tools.Listed,
 		// Scripts can run arbitrary programs bypassing command approvals.
 		Runs: tools.RunsCode,
+		// A script can change any file, so the session's project is snapshotted and its changes attributed to the call.
+		Shell: script,
+		// The handler asks for approval to run a script on this computer, so it reports when the script starts.
+		Starts: true,
 		// Scripts invoke other tools directly, so script-only turns do not consume a step.
 		Stepless: true,
 		// Execution count and duration change on every call.
@@ -91,6 +95,12 @@ func (r *registrant) Tools() []tools.Def {
 			Scalars: []string{"exit_code", "success", "ok", "status", "duration_s", "duration_seconds"}},
 		Summary: scriptSummary,
 	}}
+}
+
+// script reports the code an execute_code call runs, in the session's folder.
+func script(call *tools.Call) (string, string, bool) {
+	code, _ := call.Args["code"].(string)
+	return code, "", true
 }
 
 // scriptSummary formats a one-line summary for pruned execute_code results.
@@ -250,6 +260,7 @@ func (r *registrant) execute(ctx context.Context, call *tools.Call) string {
 			return failed(terminal.RedactError(err.Error()), 0, 0, "")
 		}
 		defer lease.Release()
+		call.Starting(ctx)
 		return r.remote(ctx, call, lease, code, c)
 	}
 	env := r.host.SessionEnv(cfg, call.SessionID)
@@ -260,6 +271,7 @@ func (r *registrant) execute(ctx context.Context, call *tools.Call) string {
 		return failed(err.Error(), 0, 0, "")
 	}
 	c.cwd, c.missing = r.folder(call, "")
+	call.Starting(ctx)
 	return r.local(ctx, call, code, c)
 }
 

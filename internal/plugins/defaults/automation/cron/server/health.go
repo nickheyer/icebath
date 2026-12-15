@@ -80,7 +80,7 @@ type storeNotice struct {
 
 // storeKey returns the canonical path for dir, resolving symlinks when present so shared or symlinked cron directories share one record.
 func storeKey(dir string) string {
-	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+	if resolved, err := fsx.Real(dir); err == nil {
 		return resolved
 	}
 	return filepath.Clean(dir)
@@ -717,7 +717,7 @@ func probeStore(dir string) error {
 		size += info.Size()
 	}
 	target := jobs
-	if resolved, err := filepath.EvalSymlinks(jobs); err == nil {
+	if resolved, err := fsx.Real(jobs); err == nil {
 		target = resolved
 	}
 	for _, path := range []string{target, filepath.Join(dir, ".jobs.lock")} {

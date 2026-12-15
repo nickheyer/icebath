@@ -39,6 +39,8 @@ const folder = "logs"
 type Named struct {
 	Title string
 	Path  string
+	// Held is set for a log a process writes through a descriptor it keeps open, which is rotated in place (logx.Trim).
+	Held bool
 }
 
 type Logs struct {

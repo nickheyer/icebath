@@ -24,11 +24,10 @@ func (s *service) Direct(ctx context.Context, request *speechv1.DirectRequest) (
 	return &speechv1.DirectReply{Recognition: route(profile, directions.Recognition), Speaking: route(profile, directions.Speaking)}, nil
 }
 
-// here reports whether the caller runs on this computer: inside this process, or on a connection that redeemed a ticket minted over this
-// computer's private control channel. A client that signed in with the server password may be on any computer.
+// here reports whether the caller is a local process running under this user account (server.Local). Clients authenticating
+// with the server password or proxied through a web front end may be remote.
 func here(ctx context.Context) bool {
-	_, granted := server.Granted(ctx)
-	return server.Own(ctx) || granted
+	return server.Local(ctx)
 }
 
 // route converts a client route, removing credentials from its relay reason.

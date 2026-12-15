@@ -10,6 +10,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/hooks"
+	"github.com/nickheyer/icebath/v2/internal/skills"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
@@ -46,7 +47,7 @@ func sudoing(t *testing.T) (*registrant, *config.Config) {
 	}
 	// Clear published passwords for the profile so subsequent tests are unaffected.
 	t.Cleanup(func() { redact.Forget(cfg.Profile()) })
-	return &registrant{host: host, config: cfg, tools: &tools.Registry{}, hooks: points}, cfg
+	return &registrant{host: host, config: cfg, skills: &skills.Registry{}, tools: &tools.Registry{}, hooks: points}, cfg
 }
 
 // calling constructs a headless terminal call with no clarification handler.

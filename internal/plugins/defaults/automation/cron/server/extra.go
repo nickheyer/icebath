@@ -31,6 +31,18 @@ type queuedRun struct {
 	place  string
 	// asked is the session of the chat that decides whether author may still start the run.
 	asked string
+	// keys lists event deduplication keys attached to this queued run (Job.QueuedKeys).
+	keys []string
+}
+
+// keyed returns have with each key of more it does not hold yet added.
+func keyed(have, more []string) []string {
+	for _, key := range more {
+		if !slices.Contains(have, key) {
+			have = append(have, key)
+		}
+	}
+	return have
 }
 
 // bind makes the chat user who asked for a run-now, if one did, the one a queued run acts for: the latest chat user binds it, as their
@@ -59,6 +71,7 @@ func (s *Scheduler) manualRun(ctx context.Context, cfg *config.Config, id string
 			job.Queued = time.Now()
 		}
 		job.ManualRunPrompt = joined(job.ManualRunPrompt, f.extra)
+		job.QueuedKeys = keyed(job.QueuedKeys, f.keys)
 		bind(job, f.author, f.place, f.asked)
 		if session != "" && !slices.Contains(job.QueuedReport, session) {
 			job.QueuedReport = append(job.QueuedReport, session)
@@ -75,7 +88,8 @@ func (s *Scheduler) manualRun(ctx context.Context, cfg *config.Config, id string
 // dequeued starts a run-now the due check claimed from its job and reports whether it started. When another run took the job's lock in
 // between, the run-now goes back on the job so it is not lost.
 func (s *Scheduler) dequeued(ctx context.Context, cfg *config.Config, w queuedRun) bool {
-	f := fire{extra: w.extra, manual: true, report: s.reporting(cfg, w.id, w.report), author: w.author, place: w.place, asked: w.asked}
+	f := fire{extra: w.extra, manual: true, report: s.reporting(cfg, w.id, w.report), author: w.author, place: w.place, asked: w.asked,
+		keys: w.keys}
 	err := s.launch(cfg, w.id, f)
 	if err == nil {
 		return true
@@ -85,6 +99,7 @@ func (s *Scheduler) dequeued(ctx context.Context, cfg *config.Config, w queuedRu
 			job.Queued = time.Now()
 		}
 		job.ManualRunPrompt = joined(w.extra, job.ManualRunPrompt)
+		job.QueuedKeys = keyed(slices.Clone(w.keys), job.QueuedKeys)
 		if job.QueuedAuthor == nil {
 			bind(job, w.author, w.place, w.asked)
 		}
@@ -109,22 +124,23 @@ func (s *Scheduler) claimQueued(ctx context.Context, cfg *config.Config, job *Jo
 		return f
 	}
 	var extra string
-	var sessions []string
+	var sessions, keys []string
 	var author *tools.Author
 	var place, asked string
 	if _, err := storeOf(cfg).Update(ctx, job.ID, func(stored *Job) error {
 		extra, sessions, author, place = stored.ManualRunPrompt, stored.QueuedReport, stored.QueuedAuthor, stored.QueuedPlace
-		asked = stored.QueuedAsked
-		stored.Queued, stored.ManualRunPrompt, stored.QueuedReport = time.Time{}, "", nil
+		asked, keys = stored.QueuedAsked, stored.QueuedKeys
+		stored.Queued, stored.ManualRunPrompt, stored.QueuedReport, stored.QueuedKeys = time.Time{}, "", nil, nil
 		stored.QueuedAuthor, stored.QueuedPlace, stored.QueuedAsked = nil, "", ""
 		return nil
 	}); err != nil {
 		log.Debug().Str("profile", cfg.Profile()).Str("job", job.ID).Err(err).Msg("Failed to claim a queued run-now into a manual run")
 		return f
 	}
-	job.Queued, job.ManualRunPrompt, job.QueuedReport = time.Time{}, "", nil
+	job.Queued, job.ManualRunPrompt, job.QueuedReport, job.QueuedKeys = time.Time{}, "", nil, nil
 	job.QueuedAuthor, job.QueuedPlace, job.QueuedAsked = nil, "", ""
 	f.extra = joined(extra, f.extra)
+	f.keys = keyed(slices.Clone(keys), f.keys)
 	// The queued context joins this run, so a chat user it came from binds this run too.
 	if f.author == nil && author != nil {
 		f.author, f.place, f.asked = author, place, asked

@@ -16,6 +16,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/auxiliary"
 	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -391,9 +392,10 @@ func (a *Agent) draftContract(ctx context.Context, r *run, objective string) *go
 	return &contract
 }
 
-// goalStep holds the post-turn user notice and optional continuation prompt for a goal.
+// goalStep holds the post-turn user notice, optional continuation prompt, and the goal's author.
 type goalStep struct {
 	note, prompt string
+	by           tools.Author
 }
 
 // haltGoal pauses g with reason, drops queued goal continuations, and returns note.
@@ -491,15 +493,16 @@ func (a *Agent) evaluateGoal(ctx context.Context, r *run, reply string, began ti
 	if reason != "" {
 		note = fmt.Sprintf("Not done yet, turn %d of %d: %s.", g.TurnsUsed, g.MaxTurns, reason)
 	}
-	return goalStep{note: note, prompt: goalPrompt(g)}, nil
+	return goalStep{note: note, prompt: goalPrompt(g), by: g.By}, nil
 }
 
-// continueGoal queues a goal continuation prompt and starts a turn if idle, unless one is already queued. Caller holds r.mu.
-func (a *Agent) continueGoal(r *run, prompt string) {
+// continueGoal queues a goal continuation prompt and starts a turn if idle, unless one is already queued. The turn runs as by
+// (the goal's chat sender, or the local user when zero). Caller holds r.mu.
+func (a *Agent) continueGoal(r *run, by tools.Author, prompt string) {
 	if prompt == "" || r.child != nil || slices.ContainsFunc(r.queue, func(q queued) bool { return q.goal }) {
 		return
 	}
-	r.push(queued{text: prompt, hidden: true, goal: true})
+	r.push(queued{text: prompt, hidden: true, goal: true, byline: byline{author: by}})
 	if err := a.kick(r); err != nil {
 		log.Debug().Str("session", r.sessionID()).Err(err).Msg("Failed to start goal continuation turn")
 	}
@@ -525,8 +528,8 @@ func (a *Agent) commitGoal(ctx context.Context, r *run, g *goalState) error {
 	if current == nil || current.Status != agentconfig.GoalActive || !current.Created.Equal(g.Created) || current.Goal != g.Goal {
 		return errGoalChanged
 	}
-	// Preserve subgoals and gates added concurrently.
-	g.Subgoals = current.Subgoals
+	// Preserve subgoals and gates added concurrently, and the chat sender who wrote them into the goal meanwhile.
+	g.Subgoals, g.SubgoalsBy, g.By = current.Subgoals, current.SubgoalsBy, current.By
 	if len(current.Gates) != len(g.Gates) {
 		g.Gates = current.Gates
 	}
@@ -554,5 +557,5 @@ func (a *Agent) afterTurn(ctx context.Context, r *run, reply string, began time.
 	if step.note != "" {
 		a.notify(r, step.note)
 	}
-	a.continueGoal(r, step.prompt)
+	a.continueGoal(r, step.by, step.prompt)
 }

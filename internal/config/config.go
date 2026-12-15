@@ -493,10 +493,16 @@ func (s Setting) zeroHeld() bool {
 	return false
 }
 
+// allowedShown caps how many allowed option values appear inline in validation errors.
+const allowedShown = 12
+
 func (s Setting) allowed() string {
 	var values []string
 	for _, option := range s.Options() {
 		values = append(values, cmp.Or(option.Value, `""`))
+	}
+	if len(values) > allowedShown {
+		return strings.Join(values[:allowedShown], ", ") + " and " + strconv.Itoa(len(values)-allowedShown) + " more"
 	}
 	return strings.Join(values, ", ")
 }
@@ -585,7 +591,13 @@ func (s Setting) checked(value any, written bool) (any, error) {
 			text = option
 		}
 		if !s.option(text) && !(s.Empty && strings.TrimSpace(text) == "") {
-			return nil, fmt.Errorf("%s must be one of: %s.", s.Title, s.allowed())
+			if options := s.allowed(); options != "" {
+				return nil, fmt.Errorf("%s must be one of: %s.", s.Title, options)
+			}
+			if s.Secret {
+				return nil, fmt.Errorf("%s has no available choices.", s.Title)
+			}
+			return nil, fmt.Errorf("%s has no available choices for %q.", s.Title, text)
 		}
 		if err := s.started(text); err != nil {
 			return nil, err
@@ -615,7 +627,14 @@ func (s Setting) checked(value any, written bool) (any, error) {
 				text = option
 			}
 			if !s.option(text) && !(written && Referencing(text)) {
-				return nil, fmt.Errorf("%s must be one of: %s.", s.Title, s.allowed())
+				problem := fmt.Sprintf("%s contains unknown item %q.", s.Title, text)
+				if s.Secret {
+					problem = fmt.Sprintf("%s contains an invalid item.", s.Title)
+				}
+				if options := s.allowed(); options != "" {
+					return nil, fmt.Errorf("%s Valid items are: %s.", problem, options)
+				}
+				return nil, errors.New(problem)
 			}
 			if !slices.Contains(list, text) {
 				list = append(list, text)
@@ -2200,7 +2219,14 @@ func (c *Config) tellMisfit(setting Setting, path keyPath, written, value any, t
 	if !strings.HasSuffix(reason, ".") {
 		reason += "."
 	}
-	message := fmt.Sprintf("%s sets %s to %s, which is invalid: %s", where, setting.Key, misfitSaid(setting, written), reason)
+	var message string
+	_, isList := written.([]any)
+	_, isTable := written.(map[string]any)
+	if setting.Kind() == List && isList || setting.Kind() == Table && isTable {
+		message = fmt.Sprintf("%s has an invalid value for %s: %s", where, setting.Key, reason)
+	} else {
+		message = fmt.Sprintf("%s sets %s to %s, which is invalid: %s", where, setting.Key, misfitSaid(setting, written), reason)
+	}
 	if !taken {
 		message += " Until it is fixed, " + setting.Key + " uses its default."
 	}

@@ -35,7 +35,7 @@ type Session struct {
 // Open starts command c in a cols-by-rows terminal session with options o.
 func Open(c term.Command, cols, rows int, o Options) (*Session, error) {
 	if c.Path == "" {
-		return nil, errors.New("term: command path is required")
+		return nil, errors.New("No command specified to run in the terminal.")
 	}
 	s := &Session{cmd: c, wake: make(chan struct{}, 1), done: make(chan struct{}), kick: make(chan struct{}, 1)}
 	o.Reply = s

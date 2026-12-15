@@ -1,6 +1,7 @@
 package checkpoints
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,7 +21,7 @@ func (s *Store) Rekey(oldRoot, newRoot string) (int, error) {
 	if !git.Installed(machine()) {
 		return 0, errors.New("Could not move checkpoints for the renamed profile because git is not installed or not on your PATH.")
 	}
-	release, err := lock(s.base)
+	release, err := lock(context.Background(), s.base)
 	if err != nil {
 		return 0, err
 	}
@@ -45,6 +46,21 @@ func (s *Store) Rekey(oldRoot, newRoot string) (int, error) {
 			continue
 		}
 		migrated++
+	}
+	// Update directory paths in active background command records so changes are tracked at the new location.
+	for _, h := range s.records() {
+		rel, err := filepath.Rel(from, h.Dir)
+		if err != nil || !filepath.IsLocal(rel) || !fsx.IsDir(filepath.Join(to, rel)) {
+			continue
+		}
+		h.Dir = filepath.Join(to, rel)
+		data, err := json.Marshal(h)
+		if err == nil {
+			err = fsx.Write(s.heldPath(h.Session, h.Call), data, 0o600)
+		}
+		if err != nil {
+			errs = append(errs, fmt.Errorf("Could not update background command record to %s for the renamed profile: %w", h.Dir, err))
+		}
 	}
 	return migrated, errors.Join(errs...)
 }
@@ -94,7 +110,13 @@ func (s *Store) rekeyProject(meta project, old, workdir string) error {
 			return fmt.Errorf("could not delete %s.", oldRef)
 		}
 	}
-	for _, path := range []string{s.meta(meta.Hash), s.ledgerPath(meta.Hash), s.index(meta.Hash)} {
+	// Carry over checkpoint ID aliases unless the target path already has its own checkpoints.
+	if newTip == "" && fsx.Exists(s.aliasPath(meta.Hash)) {
+		if err := os.MkdirAll(filepath.Dir(s.aliasPath(newHash)), 0o700); err == nil {
+			os.Rename(s.aliasPath(meta.Hash), s.aliasPath(newHash))
+		}
+	}
+	for _, path := range []string{s.meta(meta.Hash), s.ledgerPath(meta.Hash), s.index(meta.Hash), s.aliasPath(meta.Hash)} {
 		os.Remove(path)
 	}
 	return nil

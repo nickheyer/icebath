@@ -131,6 +131,10 @@ func (c commands) discard(ctx context.Context, call *slash.Call) (string, error)
 	if err != nil {
 		return "", err
 	}
+	// Run the same conversation write guard as the Discard RPC so both entry points enforce identical permissions.
+	if err := sessionsserver.Guard(ctx, c.sessions, store, call.SessionID); err != nil {
+		return "", err
+	}
 	discarded, err := sessionsserver.DiscardTurns(ctx, store, call.SessionID, strings.Fields(call.Argument))
 	if err != nil {
 		return "", err

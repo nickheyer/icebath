@@ -5,7 +5,6 @@ import (
 	"errors"
 	"io"
 	"net"
-	"os"
 	"sync"
 	"time"
 
@@ -13,8 +12,8 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/terminal"
 )
 
-// rfbRelay splices its stdin and stdout onto the sandbox screen's RFB socket, so a viewer reaches an Xvnc whose socket is not on this
-// filesystem. python3 ships in every sandbox image and socat does not.
+// rfbRelay splices its stdin and stdout onto the sandbox desktop's RFB socket so a viewer can reach an Xvnc socket outside the local
+// filesystem. python3 ships in every sandbox image while socat does not.
 const rfbRelay = `import os,socket,sys,threading
 s=socket.socket(socket.AF_UNIX);s.connect(sys.argv[1])
 def up():
@@ -37,31 +36,26 @@ const (
 	activityStamp = time.Minute
 )
 
-// ErrNotRunning reports that the screen a viewer asked for is not running or cannot be reached.
+// ErrNotRunning reports that the requested agent desktop is not running or cannot be reached.
 var ErrNotRunning = errors.New("The agent desktop is not running. Start it first.")
 
-// GateError reports viewer bytes the input gate refused to frame; the viewer is disconnected with a protocol close.
+// GateError reports viewer bytes the input gate refused to frame. The viewer is disconnected with a protocol close.
 type GateError struct{ err error }
 
 func (e *GateError) Error() string { return e.err.Error() }
 func (e *GateError) Unwrap() error { return e.err }
 
-// relay adapts a sandbox exec stream whose stdin and stdout carry the screen's RFB bytes.
+// relay adapts a sandbox exec stream carrying the desktop's RFB traffic over stdin and stdout.
 type relay struct{ stream *terminal.Stream }
 
 func (r relay) Read(p []byte) (int, error)  { return r.stream.Stdout.Read(p) }
 func (r relay) Write(p []byte) (int, error) { return r.stream.Stdin.Write(p) }
 
-// Close ends the exec client only; Xvnc inside the sandbox stays up. A client that already exited is not an error.
+// Close stops only the exec relay and unregisters it from the supervisor, leaving Xvnc running inside the sandbox. An already-exited
+// client is not treated as an error.
 func (r relay) Close() error {
-	r.stream.Stdin.Close()
-	err := r.stream.Kill()
-	if errors.Is(err, os.ErrProcessDone) {
-		err = nil
-	}
-	r.stream.Wait(5 * time.Second)
-	r.stream.Stdout.Close()
-	return err
+	r.stream.Close(5 * time.Second)
+	return nil
 }
 
 // OpenRFB connects to cfg's running screen: the host screen's private Unix socket, or an exec relay into the sandbox that hosts it.
@@ -91,7 +85,11 @@ func (d *Desktop) OpenRFB(ctx context.Context, cfg *config.Config) (io.ReadWrite
 		if err != nil {
 			return err
 		}
-		opened, err := terminal.OpenStream(env, []string{"python3", "-c", rfbRelay, remoteDir(env, cfg.Profile()) + "/rfb.sock"}, nil, user, nil)
+		dir, err := d.remoteDir(env, cfg)
+		if err != nil {
+			return err
+		}
+		opened, err := terminal.OpenStream(env, []string{"python3", "-c", rfbRelay, dir + "/rfb.sock"}, nil, user, nil, d.terminal.Supervisor)
 		if err != nil {
 			return err
 		}
@@ -158,8 +156,8 @@ func (v *Viewer) may() bool {
 	return v.allowed
 }
 
-// heard applies a lease change: it refreshes the input decision and evicts a viewer whose control another human took. A hand-back to
-// the agent forgets that this viewer held control, so a later takeover by someone else leaves it watching.
+// heard applies a lease change, refreshing the input decision and evicting this viewer if another human took over its control lease.
+// Returning control to the agent clears prior lease history so a later takeover by another user leaves this viewer watching.
 func (v *Viewer) heard(of *config.Config, event Event) {
 	if event.Kind != Leased || of.Profile() != v.cfg.Profile() {
 		return
@@ -199,8 +197,8 @@ func (v *Viewer) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// Write passes the viewer's bytes through the input gate and forwards what it allows. A *GateError means the viewer must be
-// disconnected with a protocol close; any other error means the screen went away.
+// Write passes viewer bytes through the input gate and forwards what is allowed. A *GateError requires disconnecting the viewer with a
+// protocol close, while any other error means the desktop connection ended.
 func (v *Viewer) Write(p []byte) (int, error) {
 	allowed, err := v.filter.Feed(p)
 	if len(allowed) > 0 {
@@ -217,8 +215,8 @@ func (v *Viewer) Write(p []byte) (int, error) {
 // Evicted is closed when another human takes control that this viewer held during the connection.
 func (v *Viewer) Evicted() <-chan struct{} { return v.evicted }
 
-// Close detaches the viewer. clean means the viewer closed its window on purpose, which hands control back when it holds it; a
-// dropped link keeps the human's control, because they may be mid-login on that screen and reconnect into the same lease.
+// Close detaches the viewer. When clean is true (explicit window close), any active control lease is released back to the agent.
+// A dropped connection preserves the human lease so the user can reconnect mid-login into the same session.
 func (v *Viewer) Close(clean bool) error {
 	v.mu.Lock()
 	if v.gone {

@@ -535,8 +535,8 @@ func (g *Gateway) produced(f *follow, text string) string {
 	return b.String()
 }
 
-// mediaHosts returns the host paths of the local files the MEDIA tags of text send, a path the session's sandbox shows mapped to the
-// host file it stands for, so a file a tool made is not sent a second time when the reply names it the way the sandbox sees it.
+// mediaHosts returns the host paths of local files referenced by MEDIA tags in text, mapping
+// sandbox paths back to host paths so files already emitted by tools are not sent twice.
 func (g *Gateway) mediaHosts(cfg *config.Config, text string) map[string]bool {
 	out := map[string]bool{}
 	if !strings.Contains(text, "MEDIA:") {
@@ -544,11 +544,13 @@ func (g *Gateway) mediaHosts(cfg *config.Config, text string) map[string]bool {
 	}
 	MediaTags(text, func(tag, named, cut string) string {
 		for _, candidate := range []string{named, cut} {
-			path := fsx.ExpandHome(candidate)
+			// Map sandbox-relative ~ paths before expanding against the local host's home directory.
+			path := ""
 			if g.terminal != nil {
-				if host := g.terminal.Hosted(cfg, path); host != "" {
-					path = host
-				}
+				path = g.terminal.Hosted(cfg, candidate)
+			}
+			if path == "" {
+				path = fsx.ExpandHome(candidate)
 			}
 			if filepath.IsAbs(path) {
 				out[filepath.Clean(path)] = true

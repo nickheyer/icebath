@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"runtime"
@@ -15,7 +16,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/rs/zerolog/log"
@@ -356,6 +356,106 @@ func (s *Shell) Seed(_ context.Context, session, parent string) {
 	}
 	s.parents[session] = parent
 	s.mu.Unlock()
+}
+
+// Most bytes of a snapshot Carried reads, and how long it waits for a backend to print one.
+const (
+	snapshotRead    = 4 << 20
+	snapshotTimeout = 10 * time.Second
+)
+
+// Carried returns the saved shell state text sourced before session's next command: the first existing snapshot along the session's
+// delegation chain (export -p output plus login functions and aliases), followed by in-memory secret export declarations for local shells.
+// Guards read this state alongside each command so prior variables, functions, and aliases carry the same meaning as in the shell.
+// Returns "" when no snapshot exists yet. Unreadable or oversized snapshots return an error so commands never run with uninspected state.
+func (s *Shell) Carried(ctx context.Context, session string) (string, error) {
+	s.mu.Lock()
+	ready := s.ready
+	s.mu.Unlock()
+	if !ready {
+		return "", nil
+	}
+	chain := s.chainOf(session)
+	if s.handoff == nil {
+		return s.printedSnapshot(ctx, chain)
+	}
+	// Local shell snapshots live on disk with in-memory secrets matched by generation header, opening the first readable snapshot like openSource.
+	for _, path := range chain {
+		f, err := os.Open(path)
+		if err != nil {
+			continue
+		}
+		generation := fileGeneration(f)
+		data, err := io.ReadAll(io.LimitReader(f, snapshotRead+1))
+		f.Close()
+		switch {
+		case err != nil:
+			return "", fmt.Errorf("could not read saved shell state (%w)", err)
+		case len(data) > snapshotRead:
+			return "", fmt.Errorf("saved shell state exceeds the %d-byte inspection limit", snapshotRead)
+		}
+		var text strings.Builder
+		text.Write(data)
+		s.handoff.mu.Lock()
+		if kept := s.handoff.paths[path]; kept != nil && generation != "" {
+			for _, d := range kept.by[generation] {
+				text.WriteString("\n" + d.decl)
+			}
+		}
+		s.handoff.mu.Unlock()
+		return text.String(), nil
+	}
+	return "", nil
+}
+
+// Carried returns the shell state text env restores before a command of session (see Shell.Carried), or "" for an environment that
+// restores none.
+func Carried(ctx context.Context, env Environment, session string) (string, error) {
+	if shell, ok := env.(interface {
+		Carried(ctx context.Context, session string) (string, error)
+	}); ok {
+		return shell.Carried(ctx, session)
+	}
+	return "", nil
+}
+
+// snapshotMarker is the line printedSnapshot prints before the snapshot it found.
+func (s *Shell) snapshotMarker() string {
+	return "__ICEBATH_SNAPSHOT_" + s.id + "__"
+}
+
+// printedSnapshot returns the first snapshot along chain that exists, printed through the runner without the wrapper a command gets, so
+// reading it sources and rewrites nothing, or "" when none exists. A computer that has to allow a command first allows the read as it
+// would the command. A backend that cannot print it, one that does not allow it, and one larger than the guard reads, are errors.
+func (s *Shell) printedSnapshot(ctx context.Context, chain []string) (string, error) {
+	if a, ok := s.runner.(Admitter); ok {
+		if refused := a.Admit(ctx); refused != nil {
+			return "", fmt.Errorf("the target host denied reading the session's saved shell state (%s)",
+				strings.TrimSpace(refused.Output))
+		}
+	}
+	quoted := make([]string, len(chain))
+	for i, path := range chain {
+		quoted[i] = s.quotePath(path)
+	}
+	script := "for __icebath_s in " + strings.Join(quoted, " ") + `; do if [ -f "$__icebath_s" ]; then printf '%s\n' ` + s.snapshotMarker() +
+		`; head -c ` + strconv.Itoa(snapshotRead+1) + ` < "$__icebath_s" || exit 1; break; fi; done`
+	p, err := s.runner.Run(ctx, script, false, snapshotTimeout, nil)
+	if err != nil {
+		return "", fmt.Errorf("could not read saved shell state (%w)", err)
+	}
+	result := s.wait(ctx, p, wait{timeout: snapshotTimeout})
+	if result.Code != 0 {
+		return "", fmt.Errorf("could not read saved shell state (exit code %d)", result.Code)
+	}
+	_, text, found := strings.Cut(result.Output, s.snapshotMarker()+"\n")
+	switch {
+	case !found:
+		return "", nil
+	case len(text) > snapshotRead:
+		return "", fmt.Errorf("saved shell state exceeds the %d-byte inspection limit", snapshotRead)
+	}
+	return text, nil
 }
 
 // Shell variable holding the temporary snapshot path from mktemp.
@@ -765,11 +865,7 @@ func (s *Shell) await(ctx context.Context, p Proc, w wait) *Result {
 	if output == nil {
 		output = newCollector(0, "", "", nil, nil)
 	}
-	var stop *atomic.Bool
-	if w.handoff != nil {
-		stop = new(atomic.Bool)
-	}
-	d := startDrain(p, output, stop)
+	d := draining(p, output)
 	trace := newWaitTrace(ctx, p, w.timeout)
 	trace.enter()
 	deadline := time.NewTimer(w.timeout)
@@ -833,14 +929,13 @@ func (s *Shell) await(ctx context.Context, p Proc, w wait) *Result {
 		}
 		trace.woke()
 		if yielding && w.yield() {
-			stop.Store(true)
+			d.stop()
 			d.join(time.Second)
 			if handed := handoff(w.handoff, p, output.render("", false), output.held()); handed != nil {
 				output.closeSpill()
 				return handed
 			}
-			stop.Store(false)
-			d = startDrain(p, output, stop)
+			d = draining(p, output)
 		}
 		if exited == nil || yielding {
 			pause = min(time.Duration(float64(pause)*1.5), 200*time.Millisecond)
@@ -1048,6 +1143,31 @@ func (s *Shell) SudoWithoutPassword(ctx context.Context) bool {
 		return false
 	}
 	return s.wait(ctx, p, wait{timeout: sudoProbeTimeout}).Code == 0
+}
+
+// Head returns up to limit bytes of path in the environment (relative paths resolved from cwd), reading directly through the runner
+// without restoring saved shell state so pre-execution script checks never trigger uninspected shell hooks. Synced files are pushed first
+// and host admission checks apply. Returns ok=false if the file cannot be read.
+func (s *Shell) Head(ctx context.Context, path, cwd string, limit int) (string, bool) {
+	if p, ok := s.runner.(Preparer); ok && p.Prepare(ctx) != nil {
+		return "", false
+	}
+	if a, ok := s.runner.(Admitter); ok && a.Admit(ctx) != nil {
+		return "", false
+	}
+	script := "head -c " + strconv.Itoa(limit) + " < " + s.quotePath(path)
+	if cwd != "" {
+		script = "builtin cd -- " + s.quoteCwd(cwd) + " || exit 126\n" + script
+	}
+	p, err := s.runner.Run(ctx, script, false, snapshotTimeout, nil)
+	if err != nil {
+		return "", false
+	}
+	result := s.wait(ctx, p, wait{timeout: snapshotTimeout})
+	if result.Code != 0 {
+		return "", false
+	}
+	return result.Output, true
 }
 
 // FetchFile copies a regular file up to max bytes from the environment via base64.

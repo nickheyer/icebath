@@ -375,9 +375,9 @@ func refuseLinks(staged string) error {
 		if err != nil || at == staged {
 			return nil
 		}
-		if entry.Type()&fs.ModeSymlink != 0 {
+		if _, linked := fsx.LinkText(staged, at, entry.Type()); linked || entry.Type()&fs.ModeSymlink != 0 {
 			rel, _ := filepath.Rel(staged, at)
-			return distError("A profile distribution cannot contain symlinks (%s).", rel)
+			return distError("A profile distribution cannot contain symlinks or junctions (%s).", rel)
 		}
 		return nil
 	})
@@ -534,15 +534,30 @@ func replaceEntry(src, dest string) error {
 		}
 		return err
 	}
+	rejoined(dest, staging)
 	return removeEntry(backup)
 }
 
-// refuseLink returns an error if at is a symlink.
+// refuseLink returns an error if at is a symlink or a junction.
 func refuseLink(at string) error {
-	if info, err := os.Lstat(at); err == nil && info.Mode()&fs.ModeSymlink != 0 {
-		return distError("%s is a symlink, and icebath will not replace symlinks. Remove the symlink or use a real directory, then try again.", at)
+	info, err := os.Lstat(at)
+	if err != nil {
+		return nil
 	}
-	return nil
+	kind := ""
+	switch {
+	case info.Mode()&fs.ModeSymlink != 0:
+		kind = "symlink"
+	case info.Mode()&fs.ModeIrregular != 0:
+		if _, _, ok := fsx.Joint(at); ok {
+			kind = "junction"
+		}
+	}
+	if kind == "" {
+		return nil
+	}
+	return distError("%s is a %s, and icebath will not replace %ss. Remove the %s or use a real directory, then try again.", at, kind,
+		kind, kind)
 }
 
 // realDir ensures base/parts exists as real directories, replacing non-directory files and rejecting symlinks.
@@ -923,7 +938,11 @@ func (p *Profiles) Install(ctx context.Context, source, name string, force bool,
 		return nil
 	}
 	_, err = p.act(ctx, actCreate, []string{target}, "", Asking{}, check, func() (bool, error) {
-		return true, os.Rename(staging, plan.Target)
+		if err := os.Rename(staging, plan.Target); err != nil {
+			return true, err
+		}
+		rejoined(plan.Target, staging)
+		return true, nil
 	})
 	if err != nil {
 		return nil, err

@@ -17,6 +17,7 @@ import (
 
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	approvalsconfig "github.com/nickheyer/icebath/v2/internal/approvals/config"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/jsonx"
@@ -266,7 +267,7 @@ func TranscriptOf(item sessions.ImportItem) *sessionsv1.Transcript {
 		Title: textOf(o, "title"), TitleSource: textOf(o, "title_source"), Updated: instant(o, "last_activity_at", id, "session.last_activity_at"),
 		Activity: textOf(o, "last_activity_description"), LastActivityProvenance: sessions.NormalizeProvenance(textOf(o, "last_activity_provenance")),
 		Rewinds: whole(o, "rewind_count"), Archived: flag(o, "archived", false), AutoArchived: flag(o, "auto_archived", false),
-		Pinned: flag(o, "pinned", false), Hidden: flag(o, "hidden", false), Yolo: flag(o, "yolo", false),
+		Pinned: flag(o, "pinned", false), Hidden: flag(o, "hidden", false), ApprovalMode: modeOf(o),
 		Read: instant(o, "last_read_at", id, "session.last_read_at"), ProjectId: textOf(o, "project_id"), ProjectDetached: o.Value("project_id") == "",
 		TransportProfile: textOf(o, "transport_profile"), ForkAfterRowId: whole(o, "fork_after_row_id"),
 		Peer: &sessionsv1.Peer{UserId: textOf(o, "user_id"), SessionKey: textOf(o, "session_key"), ChatId: textOf(o, "chat_id"),
@@ -626,6 +627,24 @@ func billed(o *jsonx.Object, key string) bool {
 	}
 	f, err := jsonx.PyFloat(value)
 	return err == nil && !math.IsNaN(f) && !math.IsInf(f, 0)
+}
+
+// modeOf returns the approval mode for a restored session. When approval_mode is present and valid
+// (manual, smart, off, or null), it takes precedence over the boolean yolo flag. Otherwise, exports without
+// a valid approval_mode fall back to yolo (returning off, or empty to inherit the profile mode).
+func modeOf(o *jsonx.Object) string {
+	if value, has := o.Get("approval_mode"); has {
+		switch mode, _ := value.(string); {
+		case value == nil:
+			return ""
+		case mode == approvalsconfig.Manual, mode == approvalsconfig.Smart, mode == approvalsconfig.Off:
+			return mode
+		}
+	}
+	if flag(o, "yolo", false) {
+		return approvalsconfig.Off
+	}
+	return ""
 }
 
 // flag parses a boolean integer flag, returning fallback if missing or unparseable.

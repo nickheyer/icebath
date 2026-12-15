@@ -126,6 +126,18 @@ func (h hookset) Hooks(cfg *config.Config) []hooks.Hook {
 			host.End(cfg, finalized.Session, conversation)
 			return nil, nil
 		}},
+		{Point: hooks.SessionDelete, Name: "memory[deleted]", Owner: "memory", Run: func(_ context.Context, event hooks.Event) (*hooks.Result, error) {
+			// A session removed for good has its review stopped. An archived one is kept, and so is its review.
+			deleted, ok := event.(hooks.Deleted)
+			if !ok {
+				return nil, nil
+			}
+			switch deleted.Reason {
+			case "delete", "prune", "empty_sweep":
+				h.reviews.Deleted(append([]string{deleted.Session}, deleted.IDs...))
+			}
+			return nil, nil
+		}},
 		{Point: hooks.PostCompaction, Name: "memory[compacted]", Owner: "memory", Run: func(ctx context.Context, event hooks.Event) (*hooks.Result, error) {
 			compacted, ok := event.(hooks.Compacted)
 			if !ok {

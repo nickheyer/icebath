@@ -54,19 +54,20 @@ func (a *App) keepWindows(layout wm.Layout) {
 	}
 }
 
-// carry saves layout and retains it in memory for the next Run after a reconnect.
-func (a *App) carry(layout wm.Layout) {
+// carry saves layout and retains it in memory for the next Run after a reconnect, with panes, the cards that live on in the window
+// that Run opens (tui.Kit.Carry).
+func (a *App) carry(layout wm.Layout, panes map[string]wm.Card) {
 	a.keepWindows(layout)
 	a.mu.Lock()
-	a.carried = &layout
+	a.carried, a.panes = &layout, panes
 	a.mu.Unlock()
 }
 
-// takeCarried returns and clears the in-memory layout carried across a reconnect, or nil if none.
-func (a *App) takeCarried() *wm.Layout {
+// takeCarried returns and clears the in-memory layout carried across a reconnect and the cards that came with it, or nil if none.
+func (a *App) takeCarried() (*wm.Layout, map[string]wm.Card) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	carried := a.carried
-	a.carried = nil
-	return carried
+	carried, panes := a.carried, a.panes
+	a.carried, a.panes = nil, nil
+	return carried, panes
 }

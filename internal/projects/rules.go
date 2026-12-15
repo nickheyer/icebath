@@ -279,7 +279,7 @@ func folderOf(text string) (string, error) {
 		return "", fmt.Errorf("%s is not an absolute path. Provide an absolute path, such as ~/code/site.", text)
 	}
 	path = filepath.Clean(path)
-	folder, err := filepath.EvalSymlinks(path)
+	folder, err := fsx.Real(path)
 	if err == nil {
 		var info os.FileInfo
 		if info, err = os.Stat(folder); err == nil && !info.IsDir() {

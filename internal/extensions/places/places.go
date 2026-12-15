@@ -137,7 +137,7 @@ func extension(dir, name, category, holder, at, root string, refused *[]Refused)
 
 // inside resolves symlinks for path and verifies the target stays within root.
 func inside(path, root string, refused *[]Refused) (string, bool) {
-	real, err := filepath.EvalSymlinks(path)
+	real, err := fsx.Real(path)
 	if err != nil {
 		*refused = append(*refused, Refused{Dir: path, Why: "Cannot read path: " + err.Error()})
 		return "", false

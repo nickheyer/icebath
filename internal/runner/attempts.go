@@ -8,6 +8,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/tools/redact"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -80,9 +81,9 @@ func (r *Runner) claimedRun(run *Run) {
 	}
 	run.try = strs.Random(16)
 	r.ledgered(run.Profile, "run", func(tx *sql.Tx) error {
-		_, err := tx.Exec(`INSERT INTO attempts (id, kind, run, source, origin, title, attempt, owner, pid, status, scheduled, claimed_at, session)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, run.try, KindRun, run.ID, run.Source, run.Origin, run.Title, run.Attempt,
-			r.services.id, os.Getpid(), AttemptClaimed, stamp(run.Occurrence), stamp(run.Started), run.Session)
+		_, err := tx.Exec(`INSERT INTO attempts (id, kind, run, source, origin, title, attempt, owner, pid, status, scheduled, claimed_at, session,
+			events) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, run.try, KindRun, run.ID, run.Source, run.Origin, run.Title, run.Attempt,
+			r.services.id, os.Getpid(), AttemptClaimed, stamp(run.Occurrence), stamp(run.Started), run.Session, eventsText(run.Events))
 		return err
 	})
 }
@@ -217,19 +218,9 @@ func (r *Runner) used(run *Run, last string) spent {
 	earlier := run.used
 	run.mu.Unlock()
 	ctx := context.Background()
-	if tip := last; tip != "" {
+	if tip := last; tip != "" && tip != first {
 		if store, err := r.Store(r.Settings(run.Profile)); err == nil {
-			if chain, err := store.Lineage(ctx, tip); err == nil && len(chain) > 0 {
-				start := 0
-				if first != "" {
-					if idx := slices.Index(chain, first); idx >= 0 {
-						start = idx
-					} else {
-						start = len(chain)
-					}
-				}
-				ran = append(ran, chain[start:]...)
-			}
+			ran = append(ran, sessions.TurnSegments(ctx, store, first, tip)...)
 		}
 	}
 	var total spent

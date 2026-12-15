@@ -91,12 +91,6 @@ type RunOptions struct {
 	ResumeToken string
 }
 
-// Module registers optional or plugin features with the headless registries and may also expose frontend facets.
-type Module interface {
-	ID() string
-	Register(*plugins.Registries) error
-}
-
 // Program stores constructed core hosts and headless registries for a process run.
 type Program struct {
 	ctx        context.Context
@@ -108,7 +102,6 @@ type Program struct {
 	stopFn     func() error
 	stopStatus func()
 	self       *running.Self
-	mods       []Module
 
 	// front is the attached frontend, or nil when running headless.
 	front Frontend
@@ -216,9 +209,4 @@ type Program struct {
 // Stop releases every constructed host in shutdown order.
 func (p *Program) Stop() error {
 	return p.stopFn()
-}
-
-// Modules returns the registered kernel modules.
-func (p *Program) Modules() []Module {
-	return p.mods
 }

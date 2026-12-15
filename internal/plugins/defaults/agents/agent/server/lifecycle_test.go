@@ -5,19 +5,52 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
+	"connectrpc.com/connect/v2"
+	"connectrpc.com/connect/v2/connecthttp"
+	"connectrpc.com/connect/v2/connectinprocess"
 	"google.golang.org/protobuf/encoding/protojson"
 
+	"github.com/nickheyer/icebath/v2/internal/approvals"
+	"github.com/nickheyer/icebath/v2/internal/auxiliary"
+	"github.com/nickheyer/icebath/v2/internal/botdesktop"
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/contexts"
+	"github.com/nickheyer/icebath/v2/internal/credentials"
+	"github.com/nickheyer/icebath/v2/internal/delegation"
+	"github.com/nickheyer/icebath/v2/internal/hooks"
+	"github.com/nickheyer/icebath/v2/internal/models"
+	modelsconfig "github.com/nickheyer/icebath/v2/internal/models/config"
 	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
+	sqliteconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/sessions/sqlite/config"
+	sqlitesessions "github.com/nickheyer/icebath/v2/internal/plugins/defaults/sessions/sqlite/sessions"
+	"github.com/nickheyer/icebath/v2/internal/projects"
+	"github.com/nickheyer/icebath/v2/internal/prompt"
+	"github.com/nickheyer/icebath/v2/internal/provider"
+	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
+	"github.com/nickheyer/icebath/v2/internal/running"
+	"github.com/nickheyer/icebath/v2/internal/server"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
+	"github.com/nickheyer/icebath/v2/internal/skills"
+	"github.com/nickheyer/icebath/v2/internal/slash"
+	"github.com/nickheyer/icebath/v2/internal/terminal"
+	"github.com/nickheyer/icebath/v2/internal/tools"
+	"github.com/nickheyer/icebath/v2/internal/trajectories"
+	"github.com/nickheyer/icebath/v2/internal/transport"
+	"github.com/nickheyer/icebath/v2/internal/web"
+	"github.com/nickheyer/icebath/v2/internal/worktrees"
+	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1/agentv1connect"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
@@ -283,5 +316,526 @@ func TestStoredPick(t *testing.T) {
 		if model, _, ok := storedPick(&sessionsv1.Session{Model: "model-a", ModelConfig: cell}); ok {
 			t.Errorf("storedPick(%s) unexpectedly returned (%q, ok=true)", name, model)
 		}
+	}
+}
+
+const (
+	windowA = "aaaaaaaaaaaaaaaa"
+	windowB = "bbbbbbbbbbbbbbbb"
+)
+
+// fakeWindows implements Windows with mutable liveness answers for X032 tests.
+type fakeWindows struct {
+	mu     sync.Mutex
+	live   map[string]bool
+	onGone []func(string)
+}
+
+func (w *fakeWindows) Live(id string) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.live[id]
+}
+
+func (w *fakeWindows) OnGone(fn func(string)) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.onGone = append(w.onGone, fn)
+}
+
+func (w *fakeWindows) setLive(id string, on bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.live == nil {
+		w.live = map[string]bool{}
+	}
+	w.live[id] = on
+}
+
+// endCountingStore wraps a SQLite Store to record End calls.
+type endCountingStore struct {
+	sessions.Store
+	ends atomic.Int32
+}
+
+func (s *endCountingStore) Stores() map[string]sessions.Store {
+	return map[string]sessions.Store{"sqlite": s}
+}
+
+func (s *endCountingStore) End(ctx context.Context, id, reason string) error {
+	s.ends.Add(1)
+	return s.Store.End(ctx, id, reason)
+}
+
+// ctxRunner mounts a test-only Connect unary procedure on server.Server so tests can execute helpers
+// with a real request context populated by the server's windowed interceptor chain.
+type ctxRunner struct {
+	mu sync.Mutex
+	fn func(context.Context) error
+}
+
+const probeProcedure = "/test.Probe/Run"
+
+func (c *ctxRunner) Mount(services *connect.Server) {
+	services.Register(connect.Method{
+		Spec: connect.Spec{StreamType: connect.StreamTypeUnary, Procedure: probeProcedure},
+		Handler: func(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+			var req agentv1.StopRequest
+			if err := stream.Receive(&req); err != nil {
+				return err
+			}
+			c.mu.Lock()
+			fn := c.fn
+			c.mu.Unlock()
+			if fn != nil {
+				if err := fn(ctx); err != nil {
+					return err
+				}
+			}
+			return stream.Send(&agentv1.StopResponse{})
+		},
+	})
+}
+
+type windowRig struct {
+	a       *Agent
+	cfg     *config.Config
+	store   *endCountingStore
+	wire    *scripted
+	windows *fakeWindows
+	srv     *server.Server
+	ts      *httptest.Server
+	probe   *ctxRunner
+	id      string
+}
+
+func newWindowRig(t *testing.T) *windowRig {
+	t.Helper()
+	dir := t.TempDir()
+	cfg := config.New(dir)
+	host := sessions.New(cfg, nil)
+	self, err := running.Join(dir, running.Process{Purpose: running.AsCommand})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { self.Close() })
+	host.Running(self)
+	sqliteconfig.Register(cfg)
+	sqlitesessions.Register(&host.Registry, cfg)
+
+	srv := server.New(cfg)
+	probe := &ctxRunner{}
+	srv.Register(probe)
+
+	wire := &scripted{reply: "ok", arrived: make(chan string, 256)}
+	providers := provider.New(cfg)
+	providers.Register(ledgerSpecs{})
+	creds := credentials.New()
+	creds.Register(credentials.Keyed{Provider: "acme"})
+	wires := transport.New(cfg)
+	wires.Register(wire)
+	toolset := tools.New(cfg, nil)
+	agentconfig.Register(cfg, providers.Options, func(*config.Config) func() []config.Option { return func() []config.Option { return nil } }, providers.Kept, nil)
+	catalog := models.New(cfg, &providers.Registry)
+	helpers := auxiliary.New(cfg, &providers.Registry, catalog, nil)
+	checks := new(approvals.Registry)
+	approvals.New(cfg, helpers, nil).Register(checks)
+
+	a := Register(&srv.Registry, cfg, &providers.Registry, &wires.Registry, &creds.Registry, &catalog.Registry, &toolset.Registry,
+		&host.Registry, &slash.New().Registry, &helpers.Registry, &prompt.New().Registry, checks, new(web.Registry), new(skills.Registry),
+		&contexts.New(cfg, &toolset.Registry).Registry, new(terminal.Registry), new(worktrees.Registry), new(delegation.Registry),
+		new(botdesktop.Registry), new(hooks.Registry), new(projects.Registry), new(trajectories.Registry))
+
+	fake := &fakeWindows{live: map[string]bool{}}
+	a.mu.Lock()
+	a.lifeLocked().windows = fake
+	a.mu.Unlock()
+
+	if err := cfg.Use("default"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(cfg.ProfileDir("default"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	settings := cfg.In("default")
+	if _, err := providers.Add(settings, "acme", "", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := providers.Connect(settings, "acme", "", "", "", map[string]any{providerconfig.APIKeyField: "key-default"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := settings.Set(providerconfig.Key+".acme."+providerconfig.DefaultModel, "a1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := settings.Set(modelsconfig.Overrides, map[string]any{"acme": map[string]any{modelsconfig.EveryModel: map[string]any{
+		modelsconfig.OverrideContext: 128000}}}); err != nil {
+		t.Fatal(err)
+	}
+
+	plain, err := host.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	counted := &endCountingStore{Store: plain}
+	host.Register(counted)
+
+	session, err := counted.Create(t.Context(), &sessionsv1.Session{Directory: dir, Profile: "default", Source: "tui"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	mux := http.NewServeMux()
+	connecthttp.Mount(mux, srv.Services())
+	ts := httptest.NewServer(mux)
+	t.Cleanup(func() {
+		ts.Close()
+		a.Close()
+		host.Close()
+		cfg.Close()
+	})
+	return &windowRig{
+		a:       a,
+		cfg:     cfg,
+		store:   counted,
+		wire:    wire,
+		windows: fake,
+		srv:     srv,
+		ts:      ts,
+		probe:   probe,
+		id:      session.GetId(),
+	}
+}
+
+func (w *windowRig) run(t *testing.T) *run {
+	t.Helper()
+	r, err := w.a.run(w.id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+func windowHeaderInterceptor(windowID string) connect.ClientInterceptor {
+	return func(next connect.ClientFunc) connect.ClientFunc {
+		return func(ctx context.Context, spec connect.Spec) (connect.ClientStream, error) {
+			if windowID != "" {
+				if info, ok := connect.CallInfoForClientContext(ctx); ok {
+					info.RequestHeader().Set(server.WindowHeader, windowID)
+				}
+			}
+			return next(ctx, spec)
+		}
+	}
+}
+
+func (w *windowRig) remoteConn(windowID string) *connect.Client {
+	return connect.NewClient(connecthttp.NewTransport(w.ts.Client(), w.ts.URL), windowHeaderInterceptor(windowID))
+}
+
+func (w *windowRig) remoteClient(windowID string) agentv1connect.AgentServiceClient {
+	return agentv1connect.NewAgentServiceClient(w.remoteConn(windowID))
+}
+
+func (w *windowRig) inProcConn(windowID string) *connect.Client {
+	return connect.NewClient(connectinprocess.New(w.srv.Services()), windowHeaderInterceptor(windowID))
+}
+
+func (w *windowRig) runInContext(t *testing.T, conn *connect.Client, fn func(context.Context) error) error {
+	t.Helper()
+	w.probe.mu.Lock()
+	w.probe.fn = fn
+	w.probe.mu.Unlock()
+	var res agentv1.StopResponse
+	return conn.CallUnary(t.Context(), connect.Spec{StreamType: connect.StreamTypeUnary, Procedure: probeProcedure}, &agentv1.StopRequest{}, &res)
+}
+
+// TestALiveClaimKeepsOtherWindowsOut covers X032 #1: a live gone claim blocks other windows from Send, End, Leave, and Interrupt.
+func TestALiveClaimKeepsOtherWindowsOut(t *testing.T) {
+	w := newWindowRig(t)
+	r := w.run(t)
+	w.windows.setLive(windowA, true)
+	r.mu.Lock()
+	r.holder, r.life.gone = "", windowA
+	canWriteB := w.a.mayWrite(r, windowB, false)
+	canWriteA := w.a.mayWrite(r, windowA, false)
+	r.mu.Unlock()
+	if canWriteB {
+		t.Fatal("mayWrite(r, B, false) = true while A is live, want false")
+	}
+	if !canWriteA {
+		t.Fatal("mayWrite(r, A, false) = false for claiming window A, want true")
+	}
+
+	bClient := w.remoteClient(windowB)
+	ctx := t.Context()
+
+	_, err := bClient.Send(ctx, &agentv1.SendRequest{Profile: "default", SessionId: w.id, Text: "blocked"})
+	if connect.CodeOf(err) != connect.CodeFailedPrecondition ||
+		!strings.Contains(err.Error(), "This session is open in another terminal. Clone it to continue here.") {
+		t.Fatalf("Send from B err = %v, want FailedPrecondition 'open in another terminal'", err)
+	}
+	r.mu.Lock()
+	holder, gone := r.holder, r.life.gone
+	r.mu.Unlock()
+	if holder != "" || gone != windowA {
+		t.Fatalf("after refused Send from B: holder=%q gone=%q, want ('', %q)", holder, gone, windowA)
+	}
+
+	if _, err := bClient.End(ctx, &agentv1.EndRequest{Profile: "default", SessionId: w.id}); connect.CodeOf(err) != connect.CodeFailedPrecondition ||
+		!strings.Contains(err.Error(), "open in another terminal") {
+		t.Fatalf("End from B err = %v, want FailedPrecondition 'open in another terminal'", err)
+	}
+	if w.store.ends.Load() != 0 {
+		t.Fatalf("store.End called %d times after refused End from B, want 0", w.store.ends.Load())
+	}
+	if _, err := bClient.Interrupt(ctx, &agentv1.InterruptRequest{Profile: "default", SessionId: w.id}); connect.CodeOf(err) != connect.CodeFailedPrecondition {
+		t.Fatalf("Interrupt from B err = %v, want FailedPrecondition", err)
+	}
+	leaveResp, err := bClient.Leave(ctx, &agentv1.LeaveRequest{Profile: "default", SessionId: w.id})
+	if err != nil {
+		t.Fatalf("Leave from B err = %v, want nil", err)
+	}
+	if leaveResp.GetEnded() || leaveResp.GetPending() {
+		t.Fatalf("Leave from B = %+v, want empty response", leaveResp)
+	}
+	if stored, err := w.store.Get(ctx, w.id); err != nil || stored.GetEnded() != nil || w.store.ends.Load() != 0 {
+		t.Fatalf("session ended after refused Leave from B: stored=%v err=%v ends=%d", stored.GetEnded(), err, w.store.ends.Load())
+	}
+}
+
+// TestALapsedClaimPassesToTheNextWindow covers X032 #2: once the claiming window is no longer live,
+// Send and attach hand ownership to the next window.
+func TestALapsedClaimPassesToTheNextWindow(t *testing.T) {
+	w := newWindowRig(t)
+	r := w.run(t)
+	w.windows.setLive(windowA, false)
+	r.mu.Lock()
+	r.holder, r.life.gone = "", windowA
+	canWriteB := w.a.mayWrite(r, windowB, false)
+	r.mu.Unlock()
+	if !canWriteB {
+		t.Fatal("mayWrite(r, B, false) = false after A lapsed, want true")
+	}
+
+	if _, err := w.remoteClient(windowB).Send(t.Context(), &agentv1.SendRequest{Profile: "default", SessionId: w.id, Text: "take over"}); err != nil {
+		t.Fatalf("Send from B after A lapsed: %v", err)
+	}
+	w.wire.next(t)
+	waitIdle(t, r)
+	r.mu.Lock()
+	holder, gone := r.holder, r.life.gone
+	r.mu.Unlock()
+	if holder != windowB || gone != "" {
+		t.Fatalf("after Send from B: holder=%q gone=%q, want (%q, '')", holder, gone, windowB)
+	}
+
+	// Separately verify attach transfers ownership on a fresh state with a lapsed claim.
+	w2 := newWindowRig(t)
+	r2 := w2.run(t)
+	w2.windows.setLive(windowA, false)
+	r2.mu.Lock()
+	r2.holder, r2.life.gone = "", windowA
+	r2.mu.Unlock()
+	if err := w2.a.attach(r2, windowB); err != nil {
+		t.Fatalf("attach(r2, B): %v", err)
+	}
+	r2.mu.Lock()
+	holder2, gone2 := r2.holder, r2.life.gone
+	r2.mu.Unlock()
+	if holder2 != windowB || gone2 != "" {
+		t.Fatalf("after attach(B): holder=%q gone=%q, want (%q, '')", holder2, gone2, windowB)
+	}
+}
+
+// TestAReleasedSessionKeepsItsClaimOnlyWhileTheWindowLives covers X032 #3:
+// remains.holder keeps another window out while live and yields once the claiming window dies.
+func TestAReleasedSessionKeepsItsClaimOnlyWhileTheWindowLives(t *testing.T) {
+	ctx := t.Context()
+
+	t.Run("live claiming window keeps B out", func(t *testing.T) {
+		w := newWindowRig(t)
+		w.windows.setLive(windowA, true)
+		w.a.mu.Lock()
+		w.a.lifeLocked().remains[w.id] = runRemains{holder: windowA}
+		w.a.mu.Unlock()
+
+		if err := w.a.mayEndUnheld(ctx, w.id, windowB); connect.CodeOf(err) != connect.CodeFailedPrecondition || !strings.Contains(err.Error(), heldElsewhere) {
+			t.Fatalf("mayEndUnheld(B) = %v, want FailedPrecondition heldElsewhere", err)
+		}
+		if err := w.a.mayEndUnheld(ctx, w.id, windowA); err != nil {
+			t.Fatalf("mayEndUnheld(A) = %v, want nil", err)
+		}
+
+		session, err := w.store.Get(ctx, w.id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, made := w.a.shown(session, windowB)
+		if !made || r == nil {
+			t.Fatalf("shown(B) = (%v, %v), want created run", r, made)
+		}
+		r.mu.Lock()
+		holder, gone := r.holder, r.life.gone
+		r.mu.Unlock()
+		if holder != "" || gone != windowA {
+			t.Fatalf("shown(B) with live A: holder=%q gone=%q, want ('', %q)", holder, gone, windowA)
+		}
+
+		// Fresh unheld session: Send from B that creates the run is refused.
+		w2 := newWindowRig(t)
+		w2.windows.setLive(windowA, true)
+		w2.a.mu.Lock()
+		w2.a.lifeLocked().remains[w2.id] = runRemains{holder: windowA}
+		w2.a.mu.Unlock()
+		if _, err := w2.remoteClient(windowB).Send(ctx, &agentv1.SendRequest{Profile: "default", SessionId: w2.id, Text: "blocked"}); connect.CodeOf(err) != connect.CodeFailedPrecondition ||
+			!strings.Contains(err.Error(), "open in another terminal") {
+			t.Fatalf("Send from B on unheld claimed session = %v, want FailedPrecondition 'open in another terminal'", err)
+		}
+	})
+
+	t.Run("lapsed claiming window hands session to B", func(t *testing.T) {
+		w := newWindowRig(t)
+		w.windows.setLive(windowA, false)
+		w.a.mu.Lock()
+		w.a.lifeLocked().remains[w.id] = runRemains{holder: windowA}
+		w.a.mu.Unlock()
+
+		if err := w.a.mayEndUnheld(ctx, w.id, windowB); err != nil {
+			t.Fatalf("mayEndUnheld(B) after A lapsed = %v, want nil", err)
+		}
+		session, err := w.store.Get(ctx, w.id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, made := w.a.shown(session, windowB)
+		if !made || r == nil {
+			t.Fatalf("shown(B) after A lapsed = (%v, %v), want created run", r, made)
+		}
+		r.mu.Lock()
+		holder, gone := r.holder, r.life.gone
+		r.mu.Unlock()
+		if holder != windowB || gone != "" {
+			t.Fatalf("shown(B) after A lapsed: holder=%q gone=%q, want (%q, '')", holder, gone, windowB)
+		}
+	})
+}
+
+// TestARemoteWindowLeavesAnUnheldSession covers X032 #4: a remote window leaving an unheld unclaimed session ends it.
+func TestARemoteWindowLeavesAnUnheldSession(t *testing.T) {
+	w := newWindowRig(t)
+	ctx := t.Context()
+
+	resp, err := w.remoteClient(windowB).Leave(ctx, &agentv1.LeaveRequest{Profile: "default", SessionId: w.id})
+	if err != nil {
+		t.Fatalf("remote Leave err = %v", err)
+	}
+	if !resp.GetEnded() {
+		t.Fatalf("remote Leave Ended = false, want true")
+	}
+	stored, err := w.store.Get(ctx, w.id)
+	if err != nil || stored.GetEnded() == nil || stored.GetEndReason() != EndClientClose {
+		t.Fatalf("session after remote Leave: ended=%v reason=%q err=%v, want ended with %q", stored.GetEnded(), stored.GetEndReason(), err, EndClientClose)
+	}
+}
+
+// TestEndAndInterruptOfAnUnheldSessionRespectTheClaim covers X032 #5: End and Interrupt on an unheld session
+// honor a live remains claim and proceed once that claim lapses.
+func TestEndAndInterruptOfAnUnheldSessionRespectTheClaim(t *testing.T) {
+	w := newWindowRig(t)
+	ctx := t.Context()
+	w.windows.setLive(windowA, true)
+	w.a.mu.Lock()
+	w.a.lifeLocked().remains[w.id] = runRemains{holder: windowA}
+	w.a.mu.Unlock()
+
+	bClient := w.remoteClient(windowB)
+	if _, err := bClient.End(ctx, &agentv1.EndRequest{Profile: "default", SessionId: w.id}); connect.CodeOf(err) != connect.CodeFailedPrecondition ||
+		!strings.Contains(err.Error(), heldElsewhere) {
+		t.Fatalf("End from B with live claim = %v, want FailedPrecondition heldElsewhere", err)
+	}
+	if w.store.ends.Load() != 0 {
+		t.Fatalf("store.End called %d times under live claim, want 0", w.store.ends.Load())
+	}
+	if _, err := bClient.Interrupt(ctx, &agentv1.InterruptRequest{Profile: "default", SessionId: w.id}); connect.CodeOf(err) != connect.CodeFailedPrecondition ||
+		!strings.Contains(err.Error(), heldElsewhere) {
+		t.Fatalf("Interrupt from B with live claim = %v, want FailedPrecondition heldElsewhere", err)
+	}
+
+	w.windows.setLive(windowA, false)
+	if _, err := bClient.Interrupt(ctx, &agentv1.InterruptRequest{Profile: "default", SessionId: w.id}); err != nil {
+		t.Fatalf("Interrupt from B after claim lapsed = %v, want nil", err)
+	}
+	if _, err := bClient.End(ctx, &agentv1.EndRequest{Profile: "default", SessionId: w.id}); err != nil {
+		t.Fatalf("End from B after claim lapsed = %v, want nil", err)
+	}
+	if w.store.ends.Load() != 1 {
+		t.Fatalf("store.End calls after claim lapsed = %d, want 1", w.store.ends.Load())
+	}
+}
+
+// TestTheServersOwnCallerIsNotAWindow covers X032 #6: an in-process caller with no window ID
+// succeeds through gated on an unheld claimed session without taking holder or clearing gone.
+func TestTheServersOwnCallerIsNotAWindow(t *testing.T) {
+	w := newWindowRig(t)
+	w.windows.setLive(windowA, true)
+	w.a.mu.Lock()
+	w.a.lifeLocked().remains[w.id] = runRemains{holder: windowA}
+	w.a.mu.Unlock()
+
+	var r *run
+	var gotErr error
+	if err := w.runInContext(t, w.inProcConn(""), func(ctx context.Context) error {
+		r, gotErr = w.a.gated(ctx, "default", w.id, true)
+		return nil
+	}); err != nil {
+		t.Fatalf("probe RPC failed: %v", err)
+	}
+	if gotErr != nil || r == nil {
+		t.Fatalf("gated(in-process, no window) = (%v, %v), want run and nil error", r, gotErr)
+	}
+	r.mu.Lock()
+	holder, gone := r.holder, r.life.gone
+	r.mu.Unlock()
+	if holder != "" || gone != windowA {
+		t.Fatalf("after in-process gated: holder=%q gone=%q, want ('', %q)", holder, gone, windowA)
+	}
+}
+
+// TestWritableNamesTheOtherWindowForALiveClaim covers X032 #7: writable reports "open in another window"
+// while a gone claim is live and "The server runs this session for tui" once gone is empty.
+func TestWritableNamesTheOtherWindowForALiveClaim(t *testing.T) {
+	w := newWindowRig(t)
+	r := w.run(t)
+	w.windows.setLive(windowA, true)
+	r.mu.Lock()
+	r.holder, r.life.gone = "", windowA
+	r.mu.Unlock()
+
+	var gotErr error
+	if err := w.runInContext(t, w.remoteConn(windowB), func(ctx context.Context) error {
+		gotErr = w.a.writable(ctx, w.id)
+		return nil
+	}); err != nil {
+		t.Fatalf("probe RPC failed: %v", err)
+	}
+	if connect.CodeOf(gotErr) != connect.CodeFailedPrecondition ||
+		!strings.Contains(gotErr.Error(), "This session is open in another window. Clone it to change it here.") {
+		t.Fatalf("writable(live gone=A) = %v, want 'open in another window'", gotErr)
+	}
+
+	r.mu.Lock()
+	r.life.gone = ""
+	r.mu.Unlock()
+
+	gotErr = nil
+	if err := w.runInContext(t, w.remoteConn(windowB), func(ctx context.Context) error {
+		gotErr = w.a.writable(ctx, w.id)
+		return nil
+	}); err != nil {
+		t.Fatalf("probe RPC failed: %v", err)
+	}
+	if connect.CodeOf(gotErr) != connect.CodeFailedPrecondition ||
+		!strings.Contains(gotErr.Error(), "The server runs this session for tui. Clone it to change it here.") {
+		t.Fatalf("writable(gone='') = %v, want 'The server runs this session for tui'", gotErr)
 	}
 }

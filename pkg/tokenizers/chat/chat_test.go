@@ -1,6 +1,8 @@
 package chat
 
 import (
+	"errors"
+	"strings"
 	"testing"
 	"time"
 )
@@ -426,5 +428,242 @@ func TestPythonCase(t *testing.T) {
 		if got := v.f(v.in); got != v.want {
 			t.Errorf("test %d: %q.%s() is %v, want %v", i, v.in, v.name, got, v.want)
 		}
+	}
+}
+
+func TestTemplateRenderLimits(t *testing.T) {
+	limitCases := []struct {
+		name string
+		src  string
+	}{
+		{
+			name: "recursive loop bomb",
+			src:  `{% for x in [1] recursive %}{{ loop([1]) }}{% endfor %}`,
+		},
+		{
+			name: "self-recursive macro",
+			src:  `{% macro m() %}{{ m() }}{% endmacro %}{{ m() }}`,
+		},
+		{
+			name: "tilde concatenation doubling",
+			src:  `{% set ns = namespace(s='x') %}{% for i in range(40) %}{% set ns.s = ns.s ~ ns.s %}{% endfor %}`,
+		},
+		{
+			name: "plus concatenation doubling",
+			src:  `{% set ns = namespace(s='x') %}{% for i in range(40) %}{% set ns.s = ns.s + ns.s %}{% endfor %}`,
+		},
+		{
+			name: "list extend doubling",
+			src:  `{% set a = [1] %}{% for i in range(40) %}{% do a.extend(a) %}{% endfor %}`,
+		},
+		{
+			name: "list plus doubling",
+			src:  `{% set ns = namespace(a=[1]) %}{% for i in range(40) %}{% set ns.a = ns.a + ns.a %}{% endfor %}`,
+		},
+		{
+			name: "append past maxListItems",
+			src:  `{% set a = [] %}{% for i in range(2000) %}{% for j in range(1000) %}{% do a.append(1) %}{% endfor %}{% endfor %}`,
+		},
+		{
+			name: "nested ranges",
+			src:  `{% for i in range(100000) %}{% for j in range(100000) %}{% endfor %}{% endfor %}`,
+		},
+		{
+			name: "long expression chain",
+			src:  `{{ 1` + strings.Repeat(` + 1`, 100000) + ` }}`,
+		},
+		{
+			name: "direct output cap",
+			src:  `{% set s = 'x' * 1000000 %}{% for i in range(100) %}{{ s }}{% endfor %}`,
+		},
+		{
+			name: "captured set block output cap",
+			src:  `{% set s = 'x' * 1000000 %}{% set x %}{% for i in range(100) %}{{ s }}{% endfor %}{% endset %}`,
+		},
+		{
+			name: "memory allocation cap",
+			src:  `{% set l = [] %}{% set s = 'x' * 1000000 %}{% for i in range(1000) %}{% do l.append(s ~ i) %}{% endfor %}`,
+		},
+		{
+			name: "shared structure repr blow-up",
+			src:  `{% set ns = namespace(a=[1]) %}{% for i in range(60) %}{% set ns.a = [ns.a, ns.a] %}{% endfor %}{{ ns.a }}`,
+		},
+		{
+			name: "shared structure tojson blow-up",
+			src:  `{% set ns = namespace(a=[1]) %}{% for i in range(60) %}{% set ns.a = [ns.a, ns.a] %}{% endfor %}{{ ns.a|tojson }}`,
+		},
+		{
+			name: "shared structure equality blow-up",
+			src:  `{% set ns = namespace(a=[1], b=[1]) %}{% for i in range(60) %}{% set ns.a = [ns.a, ns.a] %}{% set ns.b = [ns.b, ns.b] %}{% endfor %}{{ ns.a == ns.b }}`,
+		},
+		{
+			name: "shared structure ordering blow-up",
+			src:  `{% set ns = namespace(a=[1], b=[1]) %}{% for i in range(60) %}{% set ns.a = [ns.a, ns.a] %}{% set ns.b = [ns.b, ns.b] %}{% endfor %}{{ ns.a < ns.b }}`,
+		},
+		{
+			name: "replace filter blow-up",
+			src:  `{{ ('a' * 1000000)|replace('a', 'b' * 1000000) }}`,
+		},
+		{
+			name: "replace method blow-up",
+			src:  `{{ ('a' * 1000000).replace('a', 'b' * 1000000) }}`,
+		},
+		{
+			name: "join filter blow-up",
+			src:  `{{ range(100000)|join('x' * 1000000) }}`,
+		},
+		{
+			name: "iterating over giant string",
+			src:  `{% for c in 'x' * 2000000 %}{% endfor %}`,
+		},
+	}
+	for _, tc := range limitCases {
+		t.Run(tc.name, func(t *testing.T) {
+			tmpl, err := Parse(tc.src, HuggingFace)
+			if err != nil {
+				t.Fatalf("Parse() error = %v", err)
+			}
+			if _, err := tmpl.Render(nil); !errors.Is(err, ErrLimit) {
+				t.Fatalf("Render() error = %v, want errors.Is(_, ErrLimit)", err)
+			}
+		})
+	}
+}
+
+func TestTemplateParseLimits(t *testing.T) {
+	parseLimitCases := []struct {
+		name string
+		src  string
+	}{
+		{name: "100000 not operators", src: "{{ " + strings.Repeat("not ", 100000) + "x }}"},
+		{name: "1000 nested parens", src: "{{ " + strings.Repeat("(", 1000) + "1" + strings.Repeat(")", 1000) + " }}"},
+		{name: "1000 nested if blocks", src: strings.Repeat("{% if x %}", 1000) + strings.Repeat("{% endif %}", 1000)},
+		{name: "2 MiB source", src: strings.Repeat("a", 2<<20)},
+	}
+	for _, tc := range parseLimitCases {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := Parse(tc.src, HuggingFace); !errors.Is(err, ErrLimit) {
+				t.Fatalf("Parse() error = %v, want errors.Is(_, ErrLimit)", err)
+			}
+		})
+	}
+
+	t.Run("100000 adjacent string literals parse linearly", func(t *testing.T) {
+		src := "{{ " + strings.Repeat("'a'", 100000) + " }}"
+		tmpl, err := Parse(src, HuggingFace)
+		if err != nil {
+			t.Fatalf("Parse() error = %v", err)
+		}
+		got, err := tmpl.Render(nil)
+		if err != nil {
+			t.Fatalf("Render() error = %v", err)
+		}
+		if len(got) != 100000 || got != strings.Repeat("a", 100000) {
+			t.Fatalf("Render() len = %d, want 100000 'a's", len(got))
+		}
+	})
+}
+
+func TestSelfReferentialAndFaultCases(t *testing.T) {
+	renderCases := []struct {
+		name string
+		src  string
+		want string
+	}{
+		{name: "self-append list repr", src: `{% set a = [] %}{% do a.append(a) %}{{ a }}`, want: `[[...]]`},
+		{name: "self-update dict repr", src: `{% set d = {} %}{% do d.update({'k': d}) %}{{ d }}`, want: `{'k': {...}}`},
+		{name: "self-referencing namespace repr", src: `{% set ns = namespace() %}{% set ns.s = ns %}{{ ns }}`, want: `<Namespace {'s': <Namespace {...}>}>`},
+		{name: "loop context repr", src: `{% for x in [1] %}{{ loop }}{% endfor %}`, want: `<LoopContext 1/1>`},
+		{name: "callable equality", src: `{{ range == range }}`, want: `False`},
+		{name: "loop changed", src: `{% for x in [1,1,2] %}{{ loop.changed(x) }} {% endfor %}`, want: `True False True `},
+	}
+	for _, tc := range renderCases {
+		t.Run(tc.name, func(t *testing.T) {
+			tmpl, err := Parse(tc.src, HuggingFace)
+			if err != nil {
+				t.Fatalf("Parse() error = %v", err)
+			}
+			got, err := tmpl.Render(nil)
+			if err != nil {
+				t.Fatalf("Render() error = %v", err)
+			}
+			if got != tc.want {
+				t.Fatalf("Render() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+
+	errCases := []struct {
+		name string
+		src  string
+		want string
+	}{
+		{name: "circular tojson", src: `{% set a = [] %}{% do a.append(a) %}{{ a|tojson }}`, want: "chat: circular reference detected"},
+		{name: "function as dict key", src: `{{ {range: 1} }}`, want: "chat: a function cannot be a dict key"},
+	}
+	for _, tc := range errCases {
+		t.Run(tc.name, func(t *testing.T) {
+			tmpl, err := Parse(tc.src, HuggingFace)
+			if err != nil {
+				t.Fatalf("Parse() error = %v", err)
+			}
+			_, err = tmpl.Render(nil)
+			if err == nil || err.Error() != tc.want {
+				t.Fatalf("Render() error = %v, want %q", err, tc.want)
+			}
+			if errors.Is(err, ErrLimit) {
+				t.Fatalf("Render() error %v unexpectedly wrapped ErrLimit", err)
+			}
+		})
+	}
+}
+
+func TestRecursiveLoopFieldsMatchJinja(t *testing.T) {
+	src := `{% for x in [{'k': 'a', 'c': [{'k': 'a1', 'c': []}]}, {'k': 'b', 'c': []}] recursive %}` +
+		`{{ x.k }}:{{ loop.index }}/{{ loop.index0 }}/{{ loop.revindex }}/{{ loop.revindex0 }}/` +
+		`{{ loop.first }}/{{ loop.last }}/{{ loop.length }}/{{ loop.depth }}/{{ loop.depth0 }}/` +
+		`{{ loop.previtem.k if loop.previtem is defined else '-' }}/` +
+		`{{ loop.nextitem.k if loop.nextitem is defined else '-' }}/` +
+		`{{ loop.cycle('odd', 'even') }};` +
+		`{% if x.c %}{{ loop(x.c) }}{% endif %}` +
+		`{% endfor %}`
+	tmpl, err := Parse(src, HuggingFace)
+	if err != nil {
+		t.Fatalf("Parse() error = %v", err)
+	}
+	got, err := tmpl.Render(nil)
+	if err != nil {
+		t.Fatalf("Render() error = %v", err)
+	}
+	want := "a:1/0/2/1/True/False/2/1/0/-/b/odd;a1:1/0/1/0/True/True/1/2/1/-/-/odd;b:2/1/1/0/False/True/2/1/0/a/-/even;"
+	if got != want {
+		t.Fatalf("Render() = %q, want %q", got, want)
+	}
+}
+
+func TestRenderTimeLimit(t *testing.T) {
+	tmpl, err := Parse(`{% for i in range(1000) %}{% endfor %}`, HuggingFace)
+	if err != nil {
+		t.Fatalf("Parse() error = %v", err)
+	}
+	runWithExpiredDeadline := func() (err error) {
+		defer func() {
+			if failed := failure(recover()); failed != nil {
+				err = failed
+			}
+		}()
+		r := &renderer{
+			budget: &budget{deadline: time.Now().Add(-time.Second)},
+			scopes: []map[string]any{{}},
+			out:    []*strings.Builder{{}},
+			now:    time.Now,
+		}
+		r.globals = r.builtins()
+		return r.run(tmpl.nodes)
+	}
+	err = runWithExpiredDeadline()
+	want := "chat: template evaluation exceeded its time limit"
+	if err == nil || err.Error() != want || !errors.Is(err, ErrLimit) {
+		t.Fatalf("expired deadline error = %v, want %q wrapping ErrLimit", err, want)
 	}
 }

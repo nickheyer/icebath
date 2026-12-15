@@ -1,7 +1,6 @@
 package server
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"slices"
@@ -27,11 +26,15 @@ const (
 	viewPage = 100
 	// viewReads is the maximum consistent-read retry attempts per peek before falling back or failing.
 	viewReads = 4
+	// viewRetry is how long a view waits before it reads the store again after the store failed to answer.
+	viewRetry = 250 * time.Millisecond
 )
 
 // view streams store updates for a session not actively run in this process, switching to watch() once this process acquires the run.
-// After the initial full read, append-only updates fetch incrementally via keyset pagination.
-func (a *Agent) view(ctx context.Context, session *sessionsv1.Session, client string, scoped bool, deliver func(*agentv1.WatchResponse) error) error {
+// After the initial full read, append-only updates fetch incrementally via keyset pagination. unfollowed says the store failed to tell
+// the caller where a compaction continued the session, so the view asks again without waiting for a change.
+func (a *Agent) view(ctx context.Context, session *sessionsv1.Session, client string, scoped, unfollowed bool,
+	deliver func(*agentv1.WatchResponse) error) error {
 	store, err := a.store()
 	if err != nil {
 		return err
@@ -205,6 +208,17 @@ func (a *Agent) view(ctx context.Context, session *sessionsv1.Session, client st
 	// Poll foreign owner liveness so viewers notice if the owning process exits without releasing ownership.
 	recheck := time.NewTicker(ownerRecheck)
 	defer recheck.Stop()
+	// again fires after the store failed to answer, so what a change announced is read without waiting for the next change. Each
+	// failure in a row doubles the wait, up to ownerRecheck.
+	var again <-chan time.Time
+	wait := viewRetry
+	retry := func() {
+		again = time.After(wait)
+		wait = min(2*wait, ownerRecheck)
+	}
+	if unfollowed {
+		retry()
+	}
 	for {
 		// Poll only while a live remote process owns the session.
 		var due <-chan time.Time
@@ -239,7 +253,10 @@ func (a *Agent) view(ctx context.Context, session *sessionsv1.Session, client st
 			if len(ids) > 0 && !slices.ContainsFunc(ids, shows) {
 				continue
 			}
+		case <-again:
 		}
+		// Everything is read again from here, which is all a pending retry would do.
+		again = nil
 		// Attempt to join a locally claimed run, or remain read-only if it already released.
 		ready := followed()
 		if ready {
@@ -252,25 +269,26 @@ func (a *Agent) view(ctx context.Context, session *sessionsv1.Session, client st
 			return connect.NewError(connect.CodeNotFound, "The session was deleted.")
 		}
 		if err != nil {
+			retry()
 			continue
 		}
-		// Follow compression continuations seamlessly to the tip session.
-		if read.GetEndReason() == sessions.EndCompression {
-			if tip, err := store.Tip(ctx, id); err == nil && tip != "" && tip != id {
-				profile := read.GetProfile()
-				if nextRead, nextErr := store.Get(ctx, tip); nextErr == nil {
-					profile = cmp.Or(nextRead.GetProfile(), profile)
-				}
-				server.RetargetView(ctx, profile, tip)
-				if err := deliver(&agentv1.WatchResponse{Event: &agentv1.WatchResponse_Continued{Continued: tip}}); err != nil {
-					return err
-				}
-				id, cursor, following = tip, nil, true
-				if read, err = store.Get(ctx, id); err != nil {
-					continue
-				}
-				ready = followed()
+		if !server.Reaches(ctx, read.GetProfile()) {
+			return connect.NewError(connect.CodeNotFound, "This session moved to a profile this connection cannot open.")
+		}
+		// A continuation this connection may not follow leaves the stream on the session it shows.
+		next, _, err := sessionTipInProfile(ctx, store, read)
+		if err != nil {
+			retry()
+			continue
+		}
+		if read = next; read.GetId() != id {
+			tip := read.GetId()
+			server.RetargetView(ctx, read.GetProfile(), tip)
+			if err := deliver(&agentv1.WatchResponse{Event: &agentv1.WatchResponse_Continued{Continued: tip}}); err != nil {
+				return err
 			}
+			id, cursor, following = tip, nil, true
+			ready = followed()
 		}
 		// Re-claim unowned sessions when scoped so this process takes over cleanly.
 		if ready {
@@ -293,15 +311,20 @@ func (a *Agent) view(ctx context.Context, session *sessionsv1.Session, client st
 		if err := tellState(read); err != nil {
 			return err
 		}
-		// Retry reading the continuation session on the next change if the initial peek failed.
+		// Retry reading the continuation after the initial lookup failed.
 		if !ready {
+			retry()
 			continue
 		}
-		if seen, err := a.peek(ctx, store, id, cursor); err == nil {
-			if err := looked(seen); err != nil {
-				return err
-			}
+		seen, err := a.peek(ctx, store, id, cursor)
+		if err != nil {
+			retry()
+			continue
 		}
+		if err := looked(seen); err != nil {
+			return err
+		}
+		wait = viewRetry
 	}
 }
 

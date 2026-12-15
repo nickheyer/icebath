@@ -70,8 +70,12 @@ func Own(ctx context.Context) bool {
 	return false
 }
 
-// Yolo reports whether the request's window runs sessions without confirmation prompts.
+// Yolo reports whether the calling window disables confirmation prompts. The yolo header is
+// always ignored on connections from agent-spawned processes.
 func Yolo(ctx context.Context) bool {
+	if grant, ticketed := Granted(ctx); ticketed && grant.Agent {
+		return false
+	}
 	on, _ := ctx.Value(yoloKey{}).(bool)
 	return on
 }
@@ -122,7 +126,9 @@ const windowGrace = 2 * AttendPauseMost
 
 // Windows tracks active client windows. In-process windows stay live for the process lifetime. Remote windows stay live while streaming or within windowGrace.
 type Windows struct {
-	mu sync.Mutex
+	// Serialize view changes through their Showing callbacks. Acquire before mu and release mu before calling registrants.
+	viewMu sync.Mutex
+	mu     sync.Mutex
 	// Active stream counts per window ID.
 	open map[string]int
 	// In-process window IDs.

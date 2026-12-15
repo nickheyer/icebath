@@ -10,13 +10,17 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/approvals"
 	approvalsconfig "github.com/nickheyer/icebath/v2/internal/approvals/config"
+	lex "github.com/nickheyer/icebath/v2/internal/approvals/shell"
 	"github.com/nickheyer/icebath/v2/internal/auxiliary"
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/hooks"
+	"github.com/nickheyer/icebath/v2/internal/skills"
+	skillsconfig "github.com/nickheyer/icebath/v2/internal/skills/config"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
 	terminalconfig "github.com/nickheyer/icebath/v2/internal/terminal/config"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // preparing creates a test registrant with default profile config and no sudo password.
@@ -51,7 +55,8 @@ func preparing(t *testing.T) (*registrant, *config.Config, *approvals.Approvals)
 	}
 	// Register a local default backend and an isolated sandbox backend.
 	host.Register(places{{Name: cfg.GetString(terminalconfig.Backend), Title: "Here"}, {Name: "box", Title: "Box", Isolated: true}})
-	return &registrant{host: host, config: cfg, approvals: checks, tools: &tools.Registry{}, hooks: points}, cfg, checks
+	// The skills registry is the one production gives the tool: the skill lock reads it for every command and for text typed into a process.
+	return &registrant{host: host, config: cfg, approvals: checks, skills: &skills.Registry{}, tools: &tools.Registry{}, hooks: points}, cfg, checks
 }
 
 // places is a mock backend provider for tests.
@@ -70,7 +75,7 @@ type asking struct {
 	during func()
 }
 
-func (a *asking) check(_ context.Context, command, cwd string, isolated bool) tools.Verdict {
+func (a *asking) check(_ context.Context, command, cwd string, isolated bool, _ string) tools.Verdict {
 	a.asked++
 	a.command, a.cwd, a.isolated = command, cwd, isolated
 	if a.during != nil {
@@ -118,11 +123,11 @@ func TestADecisionMadeAheadIsUsedOnceForTheSameCommand(t *testing.T) {
 
 	check := refusing()
 	call := preparedCall(cfg, check, &tools.Prepared{Key: preparedKey(command, "", false), Verdict: yes})
-	refusal, note := r.approve(ctx, call, &terminal.Lease{}, request{command: command}, command, cwd)
+	refusal, note := r.approve(ctx, call, &terminal.Lease{}, request{command: command}, command, cwd, "")
 	if refusal != "" || note != yes.Note || check.asked != 0 || call.Prepared != nil {
 		t.Fatalf("prepared decision gave %q / %q after %d asks, remaining prepared=%+v", refusal, note, check.asked, call.Prepared)
 	}
-	refusal, note = r.approve(ctx, call, &terminal.Lease{}, request{command: command}, command, cwd)
+	refusal, note = r.approve(ctx, call, &terminal.Lease{}, request{command: command}, command, cwd, "")
 	if got := refusalOf(t, refusal); got.Error != "BLOCKED: asked again." || got.Status != "blocked" || note != "" || check.asked != 1 {
 		t.Fatalf("second approve gave %+v / %q after %d asks", got, note, check.asked)
 	}
@@ -144,7 +149,7 @@ func TestADecisionMadeAheadIsUsedOnceForTheSameCommand(t *testing.T) {
 	for _, c := range cases {
 		check := refusing()
 		call := preparedCall(cfg, check, &tools.Prepared{Key: c.key, Verdict: yes})
-		refusal, _ := r.approve(ctx, call, &terminal.Lease{Backend: terminal.Backend{Isolated: c.isolated}}, c.req, c.command, cwd)
+		refusal, _ := r.approve(ctx, call, &terminal.Lease{Backend: terminal.Backend{Isolated: c.isolated}}, c.req, c.command, cwd, "")
 		if refusalOf(t, refusal).Error != "BLOCKED: asked again." || check.asked != 1 || call.Prepared != nil {
 			t.Errorf("%s: prepared decision was reused (%d asks) or retained: %+v", c.name, check.asked, call.Prepared)
 		}
@@ -156,7 +161,7 @@ func TestADecisionMadeAheadIsUsedOnceForTheSameCommand(t *testing.T) {
 	check = refusing()
 	call = preparedCall(cfg, check, &tools.Prepared{Key: preparedKey(command, "sub", true), Verdict: yes})
 	if refusal, _ := r.approve(ctx, call, &terminal.Lease{Backend: terminal.Backend{Isolated: true}}, request{command: command, workdir: "sub"}, command,
-		cwd); refusal != "" || check.asked != 0 {
+		cwd, ""); refusal != "" || check.asked != 0 {
 		t.Fatalf("matching prepared decision on isolated backend was rejected: %s", refusal)
 	}
 }
@@ -173,7 +178,7 @@ func TestAPolicyYesIsNeverReused(t *testing.T) {
 	} {
 		check := refusing()
 		call := preparedCall(cfg, check, &tools.Prepared{Key: preparedKey(command, "", false), Verdict: yes})
-		refusal, note := r.approve(ctx, call, &terminal.Lease{}, request{command: command}, command, t.TempDir())
+		refusal, note := r.approve(ctx, call, &terminal.Lease{}, request{command: command}, command, t.TempDir(), "")
 		if refusalOf(t, refusal).Error != "BLOCKED: asked again." || note != "" || check.asked != 1 || call.Prepared != nil {
 			t.Errorf("policy verdict %+v was reused: %q after %d asks", yes, refusal, check.asked)
 		}
@@ -198,7 +203,7 @@ func TestAReviewersYesHoldsOnlyWhileTheModeIsSmart(t *testing.T) {
 		}
 		check := refusing()
 		call := preparedCall(cfg, check, &tools.Prepared{Key: preparedKey(command, "", false), Verdict: yes})
-		refusal, note := r.approve(ctx, call, &terminal.Lease{}, request{command: command}, command, t.TempDir())
+		refusal, note := r.approve(ctx, call, &terminal.Lease{}, request{command: command}, command, t.TempDir(), "")
 		if used := refusal == "" && note == yes.Note && check.asked == 0; used != mode.used {
 			t.Errorf("mode %s: smart approval used=%v, want %v (%q after %d asks)", mode.value, used, mode.used, refusal, check.asked)
 		}
@@ -214,7 +219,7 @@ func TestARefusalMadeAheadStandsUnlessAFloorMadeIt(t *testing.T) {
 		check := &asking{verdict: tools.Verdict{Policy: true}}
 		no := tools.Verdict{Refusal: &tools.Refusal{Message: "BLOCKED: refused ahead (" + outcome + ").", Outcome: outcome}}
 		call := preparedCall(cfg, check, &tools.Prepared{Key: preparedKey(command, "", false), Verdict: no})
-		refusal, _ := r.approve(ctx, call, &terminal.Lease{}, request{command: command}, command, t.TempDir())
+		refusal, _ := r.approve(ctx, call, &terminal.Lease{}, request{command: command}, command, t.TempDir(), "")
 		if got := refusalOf(t, refusal); got.Error != no.Refusal.Message || check.asked != 0 {
 			t.Errorf("prepared %s refusal gave %+v after %d asks", outcome, got, check.asked)
 		}
@@ -224,7 +229,7 @@ func TestARefusalMadeAheadStandsUnlessAFloorMadeIt(t *testing.T) {
 		no := tools.Verdict{Refusal: &tools.Refusal{Message: "BLOCKED: a floor ahead.", Outcome: outcome}}
 		call := preparedCall(cfg, check, &tools.Prepared{Key: preparedKey(command, "", false), Verdict: no})
 		cwd := t.TempDir()
-		refusal, _ := r.approve(ctx, call, &terminal.Lease{}, request{command: command}, command, cwd)
+		refusal, _ := r.approve(ctx, call, &terminal.Lease{}, request{command: command}, command, cwd, "")
 		if refusal != "" || check.asked != 1 || check.cwd != cwd {
 			t.Errorf("prepared %s refusal was not re-evaluated in %s: %q after %d asks in %q", outcome, cwd, refusal, check.asked, check.cwd)
 		}
@@ -257,14 +262,14 @@ func TestTheFloorsRunAgainInTheRealFolder(t *testing.T) {
 		}
 		check := refusing()
 		call := preparedCall(cfg, check, &tools.Prepared{Key: preparedKey(deletion, "", false), Verdict: yes})
-		refusal, note := r.approve(ctx, call, &terminal.Lease{}, request{command: deletion}, deletion, parent)
+		refusal, note := r.approve(ctx, call, &terminal.Lease{}, request{command: deletion}, deletion, parent, "")
 		got := refusalOf(t, refusal)
 		if !strings.HasPrefix(got.Error, "BLOCKED (hardline): ") || !strings.Contains(got.Error, "own icebath binary") || got.Status != "blocked" ||
 			note != "" || check.asked != 0 {
 			t.Errorf("prepared verdict %+v gave %+v in binary parent after %d asks", yes, got, check.asked)
 		}
 		call = preparedCall(cfg, check, &tools.Prepared{Key: preparedKey(deletion, "", false), Verdict: yes})
-		if refusal, note := r.approve(ctx, call, &terminal.Lease{}, request{command: deletion}, deletion, t.TempDir()); refusal != "" ||
+		if refusal, note := r.approve(ctx, call, &terminal.Lease{}, request{command: deletion}, deletion, t.TempDir(), ""); refusal != "" ||
 			note != yes.Note {
 			t.Errorf("prepared verdict %+v failed in safe temp directory: %s", yes, refusal)
 		}
@@ -280,29 +285,29 @@ func TestTheFloorsRunAgainInTheRealFolder(t *testing.T) {
 	}
 	check := refusing()
 	call := preparedCall(cfg, check, &tools.Prepared{Key: preparedKey(push, "", false), Verdict: tools.Verdict{User: true}})
-	refusal, _ := r.approve(ctx, call, &terminal.Lease{}, request{command: push}, push, t.TempDir())
+	refusal, _ := r.approve(ctx, call, &terminal.Lease{}, request{command: push}, push, t.TempDir(), "")
 	if got := refusalOf(t, refusal); !strings.Contains(got.Error, "'git push --force*'") || check.asked != 0 {
 		t.Fatalf("prepared approval bypassed deny rule: %+v after %d asks", got, check.asked)
 	}
 	// On an isolated backend the host binary path is unreachable, while deny rules still apply.
 	call = preparedCall(cfg, check, &tools.Prepared{Key: preparedKey(deletion, "", true), Verdict: tools.Verdict{User: true, Note: "isolated"}})
 	if refusal, note := r.approve(ctx, call, &terminal.Lease{Backend: terminal.Backend{Isolated: true}}, request{command: deletion}, deletion,
-		parent); refusal != "" || note != "isolated" {
+		parent, ""); refusal != "" || note != "isolated" {
 		t.Fatalf("prepared approval failed on isolated backend: %s", refusal)
 	}
 	call = preparedCall(cfg, check, &tools.Prepared{Key: preparedKey(push, "", true), Verdict: tools.Verdict{User: true}})
 	if refusal, _ := r.approve(ctx, call, &terminal.Lease{Backend: terminal.Backend{Isolated: true}}, request{command: push}, push,
-		parent); !strings.Contains(refusalOf(t, refusal).Error, "'git push --force*'") {
+		parent, ""); !strings.Contains(refusalOf(t, refusal).Error, "'git push --force*'") {
 		t.Fatalf("prepared approval on isolated backend bypassed deny rule: %s", refusal)
 	}
 	// A bound backend (device="user") gets its consent on the client, so approve does not re-prompt on the server, while deny rules still apply.
 	call = &tools.Call{Name: Terminal, SessionID: "s", Env: &tools.Env{Config: cfg, Command: check.check}}
 	if refusal, note := r.approve(ctx, call, &terminal.Lease{Backend: terminal.Backend{Bound: true}}, request{command: deletion}, deletion,
-		parent); refusal != "" || note != "" || check.asked != 0 {
+		parent, ""); refusal != "" || note != "" || check.asked != 0 {
 		t.Fatalf("bound backend approve gave %q / %q after %d asks", refusal, note, check.asked)
 	}
 	if refusal, _ := r.approve(ctx, call, &terminal.Lease{Backend: terminal.Backend{Bound: true}}, request{command: push}, push,
-		parent); !strings.Contains(refusalOf(t, refusal).Error, "'git push --force*'") || check.asked != 0 {
+		parent, ""); !strings.Contains(refusalOf(t, refusal).Error, "'git push --force*'") || check.asked != 0 {
 		t.Fatalf("bound backend bypassed deny rule: %s after %d asks", refusal, check.asked)
 	}
 }
@@ -328,12 +333,12 @@ func TestACommandTooComplexToReadStandsOnAPersonsYesAlone(t *testing.T) {
 	}
 	check := refusing()
 	call := preparedCall(cfg, check, &tools.Prepared{Key: preparedKey(unread, "", false), Verdict: tools.Verdict{User: true, Note: "approved"}})
-	if refusal, note := r.approve(ctx, call, &terminal.Lease{}, request{command: unread}, unread, t.TempDir()); refusal != "" || note != "approved" ||
+	if refusal, note := r.approve(ctx, call, &terminal.Lease{}, request{command: unread}, unread, t.TempDir(), ""); refusal != "" || note != "approved" ||
 		check.asked != 0 {
 		t.Fatalf("user approval for unscannable command gave %q after %d asks", refusal, check.asked)
 	}
 	call = preparedCall(cfg, check, &tools.Prepared{Key: preparedKey(unread, "", false), Verdict: tools.Verdict{Smart: true, Note: "approved"}})
-	if refusal, _ := r.approve(ctx, call, &terminal.Lease{}, request{command: unread}, unread, t.TempDir()); refusalOf(t, refusal).Error !=
+	if refusal, _ := r.approve(ctx, call, &terminal.Lease{}, request{command: unread}, unread, t.TempDir(), ""); refusalOf(t, refusal).Error !=
 		"BLOCKED: asked again." || check.asked != 1 {
 		t.Fatalf("smart approval for unscannable command gave %q after %d asks", refusal, check.asked)
 	}
@@ -344,7 +349,7 @@ func TestNoApprovalSystemRunsNothing(t *testing.T) {
 	r, cfg, _ := preparing(t)
 	call := &tools.Call{Name: Terminal, SessionID: "s", Env: &tools.Env{Config: cfg},
 		Prepared: &tools.Prepared{Key: preparedKey("ls", "", false), Verdict: tools.Verdict{User: true}}}
-	refusal, _ := r.approve(context.Background(), call, &terminal.Lease{}, request{command: "ls"}, "ls", t.TempDir())
+	refusal, _ := r.approve(context.Background(), call, &terminal.Lease{}, request{command: "ls"}, "ls", t.TempDir(), "")
 	if got := refusalOf(t, refusal); got.Error != "Command not run: no approval system can check it in this session." || got.Status != "blocked" {
 		t.Fatalf("call without approval system gave %+v", got)
 	}
@@ -471,11 +476,11 @@ func TestThePassAheadThroughTheApprovals(t *testing.T) {
 		t.Fatalf("prepare gave %+v, ok=%v after %d answers", p, ok, answers)
 	}
 	call.Prepared = &p
-	refusal, note := r.approve(ctx, call, &terminal.Lease{}, request{command: command}, command, cwd)
+	refusal, note := r.approve(ctx, call, &terminal.Lease{}, request{command: command}, command, cwd, "")
 	if refusal != "" || !strings.Contains(note, "approved by the user") || answers != 1 {
 		t.Fatalf("approve after prepare gave %q / %q after %d answers", refusal, note, answers)
 	}
-	if refusal, _ := r.approve(ctx, call, &terminal.Lease{}, request{command: command}, command, cwd); refusal != "" || answers != 2 {
+	if refusal, _ := r.approve(ctx, call, &terminal.Lease{}, request{command: command}, command, cwd, ""); refusal != "" || answers != 2 {
 		t.Fatalf("second approve gave %q after %d answers", refusal, answers)
 	}
 
@@ -487,8 +492,226 @@ func TestThePassAheadThroughTheApprovals(t *testing.T) {
 	checks.SetYolo("s", false)
 	answer = approvals.Deny
 	call.Prepared = &p
-	refusal, _ = r.approve(ctx, call, &terminal.Lease{}, request{command: command}, command, cwd)
+	refusal, _ = r.approve(ctx, call, &terminal.Lease{}, request{command: command}, command, cwd, "")
 	if got := refusalOf(t, refusal); !strings.Contains(got.Error, "denied by user") || got.Status != "blocked" || answers != 3 {
 		t.Fatalf("approve after disabling yolo gave %+v after %d answers", got, answers)
+	}
+}
+
+// exposedEnv is a minimal sandbox Environment with configurable read-write host bind mounts for guard tests.
+type exposedEnv struct {
+	cwd       string
+	mounts    []terminal.Mount
+	home      string
+	temp      string
+	headCalls int
+}
+
+func (e *exposedEnv) Execute(_ context.Context, _ string, _ terminal.Exec) (*terminal.Result, error) {
+	return &terminal.Result{Code: 1}, nil
+}
+func (e *exposedEnv) Head(_ context.Context, p, _ string, _ int) (string, bool) {
+	e.headCalls++
+	box := &terminal.Exposure{Mounts: e.mounts, Home: e.home, Temp: e.temp}
+	if host := box.Host(box.Resolved(p)); host != "" {
+		text, ok, _ := approvals.ReadHostScript("", host)
+		return text, ok
+	}
+	return "", false
+}
+func (e *exposedEnv) Cleanup(bool) error                                   { return nil }
+func (e *exposedEnv) Backend() string                                      { return "docker-exposed" }
+func (e *exposedEnv) Cwd() string                                          { return e.cwd }
+func (e *exposedEnv) SetCwd(cwd string)                                    { e.cwd = cwd }
+func (e *exposedEnv) TempDir() string                                      { return e.temp }
+func (e *exposedEnv) SandboxHome() string                                  { return e.home }
+func (e *exposedEnv) Persistent() bool                                     { return false }
+func (e *exposedEnv) SessionScoped() bool                                  { return false }
+func (e *exposedEnv) HostFiles() bool                                      { return false }
+func (e *exposedEnv) FetchFile(context.Context, string, string, int) error { return os.ErrNotExist }
+func (e *exposedEnv) FetchRealpath(context.Context, string) string         { return "" }
+func (e *exposedEnv) HostMounts() []terminal.Mount                         { return e.mounts }
+func (e *exposedEnv) Mount() (string, string) {
+	if len(e.mounts) == 0 {
+		return "", ""
+	}
+	return e.mounts[0].Host, e.mounts[0].Sandbox
+}
+
+// lockSkillFixture creates and locks ops/locked-skill under cfg's default profile and returns its directory.
+func lockSkillFixture(t *testing.T, r *registrant, cfg *config.Config, cwd string) string {
+	t.Helper()
+	skillsconfig.Register(cfg, func(*config.Config) []config.Option { return nil }, func() []config.Option { return nil })
+	scope := r.skills.Scope(cfg, cwd)
+	dir := filepath.Join(scope.Dir(), "ops", "locked-skill")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte("---\nname: locked-skill\ndescription: x\n---\nbody\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := scope.SetLocked(context.Background(), "locked-skill", true); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = scope.SetLocked(context.Background(), "locked-skill", false) })
+	return dir
+}
+
+// TestSandboxGuardsUseExposureWithoutTextReplacement verifies T113 end-to-end through r.guards, r.typedLock, and lockScript.
+func TestSandboxGuardsUseExposureWithoutTextReplacement(t *testing.T) {
+	r, cfg, _ := preparing(t)
+	ctx := context.Background()
+	workspace := t.TempDir()
+	lockSkillFixture(t, r, cfg, workspace)
+	scope := r.skills.Scope(cfg, workspace)
+
+	env := &exposedEnv{
+		cwd:  "/workspace",
+		home: "/root",
+		temp: "/tmp",
+		mounts: []terminal.Mount{
+			{Host: workspace, Sandbox: "/workspace"},
+			{Host: scope.Dir(), Sandbox: "/skills"},
+		},
+	}
+	r.host.Register(places{{
+		Name:      "docker-exposed",
+		Title:     "Exposed",
+		Remote:    true,
+		Container: true,
+		Isolated:  true,
+		Exposed:   func(*config.Config) bool { return true },
+		Create:    func(context.Context, *terminal.Spec) (terminal.Environment, error) { return env, nil },
+	}})
+	if err := cfg.Set(terminalconfig.Backend, "docker-exposed"); err != nil {
+		t.Fatal(err)
+	}
+	lease, err := r.host.Acquire(ctx, cfg, "s", workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lease.Release()
+
+	call := &tools.Call{Name: Terminal, SessionID: "s", Env: &tools.Env{Config: cfg, Cwd: workspace}}
+
+	for _, cmd := range []string{
+		"echo x > /skills/ops/locked-skill/SKILL.md",
+		"cd /; rm -rf skills/ops/locked-skill",
+		`D=/skills/ops; rm -rf "$D/locked-skill"`,
+		"rm -rf /",
+	} {
+		got := refusalOf(t, r.guards(ctx, call, lease, request{command: cmd}, cmd, nil))
+		if got.Status != "blocked" {
+			t.Errorf("guards(%q) = %+v, want blocked", cmd, got)
+		}
+	}
+
+	for _, cmd := range []string{
+		"echo x > /data/workspace/x",
+		"echo x > /data/skills/ops/locked-skill/SKILL.md",
+		"cat /skills/ops/locked-skill/SKILL.md",
+	} {
+		if got := r.guards(ctx, call, lease, request{command: cmd}, cmd, nil); got != "" {
+			t.Errorf("guards(%q) unexpectedly blocked: %s", cmd, got)
+		}
+	}
+
+	// Verify cwd outside every mount does not treat sandbox paths as host paths, while cd into a mount is still blocked.
+	env.SetCwd("/unmounted")
+	if got := r.guards(ctx, call, lease, request{command: "rm -rf /tmp/scratch", workdir: "/unmounted"}, "rm -rf /tmp/scratch", nil); got != "" {
+		t.Errorf("guards(unmounted scratch delete) unexpectedly blocked: %s", got)
+	}
+	if got := refusalOf(t, r.guards(ctx, call, lease, request{command: "cd /skills/ops/locked-skill && echo x > SKILL.md", workdir: "/unmounted"},
+		"cd /skills/ops/locked-skill && echo x > SKILL.md", nil)); got.Status != "blocked" {
+		t.Errorf("guards(cd from unmounted into mount) = %+v, want blocked", got)
+	}
+
+	// Verify lockScript maps mounted sandbox paths through Exposure to ReadHostScript without calling the backend, and falls back to the
+	// backend for unmounted sandbox paths.
+	scriptPath := filepath.Join(workspace, "edit.sh")
+	if err := os.WriteFile(scriptPath, []byte("echo x > /skills/ops/locked-skill/SKILL.md\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	env.SetCwd("/workspace")
+	env.headCalls = 0
+	read := lockScript(ctx, lease, lease.Exposure(), "/workspace", false)
+	if text, ok := read("/workspace/edit.sh"); !ok || !strings.Contains(text, "locked-skill") || env.headCalls != 0 {
+		t.Errorf("lockScript(mounted) = (%q, %v) after %d backend reads, want script content with 0 backend reads", text, ok, env.headCalls)
+	}
+	_, _ = read("/unmounted/sandbox-only.sh")
+	if env.headCalls != 1 {
+		t.Errorf("lockScript(unmounted) made %d backend reads, want 1", env.headCalls)
+	}
+	if got := refusalOf(t, r.guards(ctx, call, lease, request{command: "sh /workspace/edit.sh", workdir: "/workspace"},
+		"sh /workspace/edit.sh", nil)); got.Status != "blocked" || !strings.Contains(got.Error, "locked-skill") {
+		t.Errorf("guards(sh /workspace/edit.sh) = %+v, want blocked for locked-skill", got)
+	}
+
+	// Verify typedLock uses Exposure for the held sandbox session.
+	checkTyped := r.typedLock(ctx, cfg, "s", workspace, "/workspace", nil)
+	if checkTyped == nil {
+		t.Fatal("typedLock returned nil with a locked skill")
+	}
+	if got := checkTyped("echo x > /skills/ops/locked-skill/SKILL.md"); got == "" {
+		t.Error("typedLock allowed write into mounted locked skill")
+	}
+	if got := checkTyped("echo x > /data/workspace/x"); got != "" {
+		t.Errorf("typedLock unexpectedly refused unrelated sandbox path: %s", got)
+	}
+}
+
+// TestGuardsHonorCarriedAliasesAndFunctionsInSkillLock verifies T419 through r.guards and r.typedLock.
+func TestGuardsHonorCarriedAliasesAndFunctionsInSkillLock(t *testing.T) {
+	r, cfg, _ := preparing(t)
+	ctx := context.Background()
+	cwd := t.TempDir()
+	locked := filepath.ToSlash(lockSkillFixture(t, r, cfg, cwd))
+
+	env := &exposedEnv{cwd: cwd, home: cwd, temp: cwd}
+	r.host.Register(places{{
+		Name:   "here-test",
+		Title:  "HereTest",
+		Create: func(context.Context, *terminal.Spec) (terminal.Environment, error) { return env, nil },
+	}})
+	if err := cfg.Set(terminalconfig.Backend, "here-test"); err != nil {
+		t.Fatal(err)
+	}
+	lease, err := r.host.Acquire(ctx, cfg, "s", cwd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lease.Release()
+
+	call := &tools.Call{Name: Terminal, SessionID: "s", Env: &tools.Env{Config: cfg, Cwd: cwd}}
+	carried := lex.ReadCarried("alias g='cd'\ngo () {\n  cd \"$1\"\n}\n")
+
+	for _, cmd := range []string{
+		"g " + locked + " && echo x > SKILL.md",
+		"go " + locked + " && echo x > SKILL.md",
+	} {
+		got := refusalOf(t, r.guards(ctx, call, lease, request{command: cmd}, cmd, carried))
+		if got.Status != "blocked" || !strings.Contains(got.Error, "locked-skill") {
+			t.Errorf("guards(%q) with carried alias/func = %+v, want blocked for locked-skill", cmd, got)
+		}
+	}
+
+	startup := filepath.Join(cwd, "startup.sh")
+	if err := os.WriteFile(startup, []byte("rm -rf "+locked+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	bashEnv := lex.ReadCarried("declare -x BASH_ENV=" + strs.Quote(startup) + "\n")
+	if got := refusalOf(t, r.guards(ctx, call, lease, request{command: "bash -c 'echo hi'"}, "bash -c 'echo hi'", bashEnv)); got.Status != "blocked" || !strings.Contains(got.Error, "locked-skill") {
+		t.Errorf("guards(bash -c with carried BASH_ENV) = %+v, want blocked for locked-skill", got)
+	}
+
+	checkTyped := r.typedLock(ctx, cfg, "s", cwd, cwd, carried)
+	if checkTyped == nil {
+		t.Fatal("typedLock returned nil with a locked skill")
+	}
+	if got := checkTyped("go " + locked + " && echo x > SKILL.md"); got == "" {
+		t.Error("typedLock allowed carried function writing locked skill")
+	}
+	if got := checkTyped("ls"); got != "" {
+		t.Errorf("typedLock unexpectedly refused ls: %s", got)
 	}
 }

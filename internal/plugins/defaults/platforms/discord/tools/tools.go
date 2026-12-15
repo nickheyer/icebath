@@ -829,6 +829,7 @@ func (r *registrant) run(chat bool) tools.Handler {
 				return failed(fmt.Sprintf("The user declined %q. It was not run. Do not retry without their permission.", wanted), nil)
 			}
 		}
+		call.Starting(ctx)
 		out, err := found.run(ctx, cfg, a)
 		if err == nil {
 			return out
@@ -889,6 +890,8 @@ func (r *registrant) Tools() []tools.Def {
 				return schema(offered, seen, chat)
 			},
 			Handler: r.run(chat), Check: r.offered(chat), Unfocused: true,
+			// Mutating actions wait for the user to allow them, so the handler reports when each action starts.
+			Starts: true,
 			// Treat user-generated Discord content as untrusted data.
 			Untrusted: true,
 			Lacks: func(*tools.Env) string {

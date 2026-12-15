@@ -113,6 +113,9 @@ message ListResponse {
   bool launched = 6;
   // Active per-session approval mode override ("manual", "smart", or "off"), or empty when inheriting the profile mode.
   string session_mode = 7;
+  // Approval mode the administrator's managed policy pins for the profile ("manual", "smart", or "off"), or empty when the mode is not
+  // pinned. A session override that asks less than it is refused, and a session holding one runs under the pinned mode.
+  string pinned_mode = 8;
 }
 
 message AllowRequest {

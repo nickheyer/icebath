@@ -22,7 +22,7 @@ func Register(host *status.Status, ap *approvals.Approvals) {
 func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	cfg := ask.Config
 	mode := status.Row{Label: "Approvals", Value: approvals.ModeShown(cfg), Mark: status.Good}
-	if approvals.Mode(cfg) == approvalsconfig.Off || r.approvals.Launched() {
+	if approvals.Mode(cfg) == approvalsconfig.Off || r.approvals.Launching(cfg) {
 		mode.Mark = status.Warn
 	}
 	if winning := r.approvals.Winning(cfg); winning != "" {

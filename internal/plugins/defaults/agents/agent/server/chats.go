@@ -456,12 +456,12 @@ func (c Chats) Stop(_ context.Context, session string) error {
 }
 
 // Approve resolves an approval prompt with the given choice.
-func (c Chats) Approve(_ context.Context, session, id, choice string) error {
+func (c Chats) Approve(ctx context.Context, session, id, choice string) error {
 	var err error
 	if choice == approvals.Deny {
 		_, err = c.Agent.Deny(session, approvals.Answer{ID: id})
 	} else {
-		_, err = c.Agent.Approve(session, approvals.Answer{ID: id, Choice: choice})
+		_, err = c.Agent.Approve(ctx, session, approvals.Answer{ID: id, Choice: choice})
 	}
 	return err
 }

@@ -2,6 +2,7 @@ package slash
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -148,7 +149,7 @@ func (c *commands) share(ctx context.Context, call *slash.Call) (string, error) 
 	}
 	shared, err := c.debug.Share(ctx, call.Config, token)
 	if err != nil {
-		if strings.Contains(err.Error(), "expired") {
+		if errors.Is(err, debug.ErrExpired) {
 			c.mu.Lock()
 			if c.made[call.SessionID] == token {
 				delete(c.made, call.SessionID)

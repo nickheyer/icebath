@@ -91,6 +91,9 @@ type Skills struct {
 	Project       []string
 	// Relative paths of profile credential files read by active skills.
 	Files []string
+	// Resolved directories for user-locked skills (or all skills if the lock record cannot be read). Sync-back never creates,
+	// replaces, or modifies files inside these directories.
+	Locked []string
 }
 
 // Homes returns the home folders of this computer whose credential locations are withheld, with links resolved: the user's home, the
@@ -179,6 +182,12 @@ func Handed(cfg *config.Config, base string, skills Skills) (files, folders []Mo
 			add(&folders, mount)
 		}
 	}
+	// Always include the profile's own skills folder alongside cache folders so even a profile without skills yet syncs newly created skills back.
+	if skills.Own != "" {
+		if err := os.MkdirAll(skills.Own, 0o755); err != nil {
+			log.Debug().Str("path", skills.Own).Err(err).Msg("Failed to create the profile skills folder")
+		}
+	}
 	folder(skills.Own, base+"/skills", skills.Own)
 	for i, external := range skills.External {
 		shown := external
@@ -201,7 +210,7 @@ func Handed(cfg *config.Config, base string, skills Skills) (files, folders []Mo
 	return files, folders
 }
 
-// CacheDirs lists profile-relative cache directories mounted under the backend's Home.
+// CacheDirs lists profile-relative cache directories mounted under the profile's sandbox folder (Backend.ProfileHome).
 var CacheDirs = []string{"cache/documents", "cache/images", "cache/audio", "cache/videos", "cache/screenshots", "cache/web", "cache/delegation",
 	"cache/spillover", "cache/pruned", "cache/terminal-output", "cache/generated", "cache/computer_use", "images", "attachments", "composer-pastes"}
 
@@ -211,16 +220,27 @@ func (t *Terminal) Sandboxed(cfg *config.Config) bool {
 	return err == nil && (backend.Home != "" || backend.Container || backend.Remote)
 }
 
-// Hosted maps a sandbox or host cache path back to its host file path, or returns empty if outside CacheDirs.
+// Hosted maps a sandbox or host cache path back to its host file path, or returns empty if outside CacheDirs. Sandbox paths match
+// against Backend.ProfileHome directly and, when ~ is used, against each running environment's resolved sandbox home so absolute paths
+// printed by commands map identically to ~ paths. When no environment is running, only the configured form is matched.
 func (t *Terminal) Hosted(cfg *config.Config, named string) string {
 	dir := cfg.ProfileDir(cfg.Profile())
 	if backend, err := t.Configured(cfg); err == nil && backend.Home != "" {
 		clean := path.Clean(filepath.ToSlash(named))
-		home := strings.TrimRight(backend.Home, "/")
-		for _, cache := range CacheDirs {
-			root := home + "/" + cache
-			if strings.HasPrefix(clean, root+"/") {
-				return filepath.Join(dir, filepath.FromSlash(cache), filepath.FromSlash(clean[len(root)+1:]))
+		folder := strings.TrimRight(backend.ProfileHome(cfg), "/")
+		if host := cached(dir, folder, clean); host != "" {
+			return host
+		}
+		if strings.HasPrefix(folder, "~") || strings.HasPrefix(clean, "~") {
+			for _, home := range t.sandboxHomes(cfg, backend) {
+				placed, ok := rooted(folder, home)
+				at, fine := rooted(clean, home)
+				if !ok || !fine {
+					continue
+				}
+				if host := cached(dir, strings.TrimRight(path.Clean(placed), "/"), path.Clean(at)); host != "" {
+					return host
+				}
 			}
 		}
 	}
@@ -232,6 +252,51 @@ func (t *Terminal) Hosted(cfg *config.Config, named string) string {
 		}
 	}
 	return ""
+}
+
+// cached returns the file on this computer that at, a clean sandbox path, stands for when it lies in a media cache folder (CacheDirs) of
+// folder, the profile's sandbox folder written without a trailing slash, or empty when it lies anywhere else.
+func cached(dir, folder, at string) string {
+	for _, cache := range CacheDirs {
+		if named, ok := strings.CutPrefix(at, folder+"/"+cache+"/"); ok && named != "" {
+			return filepath.Join(dir, filepath.FromSlash(cache), filepath.FromSlash(named))
+		}
+	}
+	return ""
+}
+
+// sandboxHomes returns the sandbox user's home, cleaned, of each environment cfg's profile keeps running on backend.
+func (t *Terminal) sandboxHomes(cfg *config.Config, backend Backend) []string {
+	t.mu.Lock()
+	var envs []Environment
+	for _, k := range t.kept {
+		if k.backend.Name == backend.Name && k.config.Profile() == cfg.Profile() {
+			envs = append(envs, k.env)
+		}
+	}
+	t.mu.Unlock()
+	var homes []string
+	for _, env := range envs {
+		if home := strings.TrimSpace(env.SandboxHome()); strings.HasPrefix(home, "/") && !slices.Contains(homes, path.Clean(home)) {
+			homes = append(homes, path.Clean(home))
+		}
+	}
+	slices.Sort(homes)
+	return homes
+}
+
+// Shared returns the host folder mounted into a session's sandbox for dir along with its sandbox path.
+// Both are empty when cfg's backend does not mount a local host folder (such as local, remote, or hosted sandboxes).
+// Uses configuration alone so it works before the sandbox starts.
+func (t *Terminal) Shared(cfg *config.Config, dir string) (host, sandbox string) {
+	backend, err := t.Configured(cfg)
+	if err != nil || backend.Mount == nil || dir == "" {
+		return "", ""
+	}
+	if _, hosted := Hosted(cfg); hosted {
+		return "", ""
+	}
+	return backend.Mount(cfg, dir)
 }
 
 // Visible maps a host file path inside CacheDirs to its sandbox path (syncing sandbox copies first), or returns host unchanged.
@@ -247,7 +312,7 @@ func (t *Terminal) Visible(cfg *config.Config, host string) string {
 			for _, base := range []string{root, fsx.Written(root)} {
 				if rel, err := filepath.Rel(base, candidate); err == nil && filepath.IsLocal(rel) {
 					t.push(cfg)
-					return path.Join(backend.Home, cache, filepath.ToSlash(rel))
+					return path.Join(backend.ProfileHome(cfg), cache, filepath.ToSlash(rel))
 				}
 			}
 		}
@@ -295,8 +360,8 @@ func skillMount(sandbox string) bool {
 	return path.Base(sandbox) == "skills" || slices.Contains([]string{"external_skills", "project_skills"}, path.Base(path.Dir(sandbox)))
 }
 
-// copy returns dir itself when it holds no symlink, else a sanitized copy that skips symlinks and bookkeeping folders: the existing one
-// while dir is unchanged, a fresh one otherwise.
+// copy returns dir directly if it has no symlinks, or a sanitized copy skipping symlinks and excluded upload entries
+// (reusing the existing copy if dir is unchanged, or creating a new one otherwise).
 func (c *safeCopies) copy(dir string) string {
 	var links []string
 	sum := sha256.New()
@@ -336,6 +401,7 @@ func (c *safeCopies) copy(dir string) string {
 		log.Warn().Err(err).Str("folder", dir).Msg("credential_files: could not create a symlink-free skills copy, so the folder is not mounted")
 		return ""
 	}
+	shaped := map[string]bool{}
 	filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return nil
@@ -344,10 +410,14 @@ func (c *safeCopies) copy(dir string) string {
 		if relErr != nil {
 			return nil
 		}
+		left := p != dir && (skipped(d.Name(), false) || shaped[filepath.Dir(p)] && gitDirNames[fsx.FoldAll(d.Name())])
 		switch {
-		case d.IsDir() && p != dir && uncopied[d.Name()]:
+		case left && d.IsDir():
 			return filepath.SkipDir
+		case left:
+			return nil
 		case d.IsDir():
+			shaped[p] = shapedFolder(p)
 			os.MkdirAll(filepath.Join(safe, rel), 0o755)
 		case d.Type().IsRegular():
 			if err := fsx.Copy(p, filepath.Join(safe, rel)); err != nil {

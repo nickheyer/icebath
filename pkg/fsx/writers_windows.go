@@ -59,36 +59,61 @@ func Writers(path string) (string, error) {
 	return daclOtherWriter(dacl, self)
 }
 
+// readRights are the access mask bits that let a holder read a file's contents.
+const readRights = windows.FILE_READ_DATA | windows.GENERIC_READ | windows.GENERIC_ALL
+
+// broadlyRead reports whether path's DACL grants read access to any broad well-known group.
+// Files without a DACL are readable by everyone, while unreadable DACLs return false.
+func broadlyRead(path string) bool {
+	sd, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
+	if err != nil {
+		return false
+	}
+	dacl, _, err := sd.DACL()
+	if err != nil {
+		return noSecuritySupport(err)
+	}
+	return daclBroadlyRead(dacl)
+}
+
+// daclBroadlyRead reports whether dacl grants read access to any broad well-known group.
+// A nil DACL grants read access to everyone.
+func daclBroadlyRead(dacl *windows.ACL) bool {
+	if dacl == nil {
+		return true
+	}
+	for i := uint32(0); i < uint32(dacl.AceCount); i++ {
+		var ace *windows.ACCESS_ALLOWED_ACE
+		if windows.GetAce(dacl, i, &ace) != nil {
+			return false
+		}
+		if ace.Header.AceType != windows.ACCESS_ALLOWED_ACE_TYPE || ace.Header.AceFlags&windows.INHERIT_ONLY_ACE != 0 ||
+			ace.Mask&readRights == 0 {
+			continue
+		}
+		sid := (*windows.SID)(unsafe.Pointer(&ace.SidStart))
+		for _, group := range broad {
+			if sid.IsWellKnown(group.kind) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // daclOtherWriter inspects dacl and returns a description of the first non-admin, non-self principal granted writeRights, or "".
 func daclOtherWriter(dacl *windows.ACL, self *windows.SID) (string, error) {
 	if dacl == nil {
 		return "everyone", nil
 	}
-	installer, _ := windows.StringToSid(trustedInstallerSIDString)
-	var sids []*windows.SID
-	for i := uint32(0); i < uint32(dacl.AceCount); i++ {
-		var ace *windows.ACCESS_ALLOWED_ACE
-		if err := windows.GetAce(dacl, i, &ace); err != nil {
-			return "", err
-		}
-		if ace.Header.AceType != windows.ACCESS_ALLOWED_ACE_TYPE || ace.Header.AceFlags&windows.INHERIT_ONLY_ACE != 0 ||
-			ace.Mask&writeRights == 0 {
-			continue
-		}
-		sids = append(sids, (*windows.SID)(unsafe.Pointer(&ace.SidStart)))
-	}
-	for _, group := range broad {
-		for _, sid := range sids {
-			if sid.IsWellKnown(group.kind) {
-				return group.who, nil
-			}
-		}
-	}
-	for _, sid := range sids {
-		if allowedWriter(sid, self, installer) {
-			continue
-		}
-		return describeSID(sid), nil
+	broadly, others, err := daclGrants(dacl, self, writeRights)
+	switch {
+	case err != nil:
+		return "", err
+	case broadly != "":
+		return broadly, nil
+	case len(others) > 0:
+		return describeSID(others[0]), nil
 	}
 	return "", nil
 }

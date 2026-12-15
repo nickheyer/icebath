@@ -14,9 +14,9 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/nickheyer/icebath/v2/internal/approvals/shell"
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Inspect embedded code and secondary execution paths: inline interpreter snippets, git config hooks, archive extractions, SSH commands, container mounts, Makefiles, package scripts, go:generate directives, justfiles, cron/at jobs, key bindings, and deferred startup files.
@@ -26,6 +26,8 @@ type language struct {
 	code, files []string
 	operand     int
 	file        bool
+	// The program reads commands on standard input besides the code its options give (vim's keys and Ex mode's lines).
+	typed bool
 }
 
 // Supported non-shell language interpreters.
@@ -46,9 +48,10 @@ var interpreters = map[string]language{
 	"clisp": {code: []string{"-x"}, operand: 1, file: true}, "ocaml": {operand: 1, file: true}, "swift": {operand: 1, file: true},
 	"awk": {files: []string{"-f"}, operand: 1}, "gawk": {code: []string{"-e", "--source"}, files: []string{"-f", "--file"}, operand: 1},
 	"mawk": {files: []string{"-f"}, operand: 1}, "nawk": {files: []string{"-f"}, operand: 1},
-	"sed": {code: []string{"-e", "--expression"}, files: []string{"-f", "--file"}, operand: 1},
-	"vim": {code: []string{"-c", "--cmd"}, files: []string{"-S"}}, "vi": {code: []string{"-c", "--cmd"}, files: []string{"-S"}},
-	"nvim": {code: []string{"-c", "--cmd"}, files: []string{"-S"}}, "ex": {code: []string{"-c"}, files: []string{"-S"}},
+	"sed":   {code: []string{"-e", "--expression"}, files: []string{"-f", "--file"}, operand: 1},
+	"vim":   {code: []string{"-c", "--cmd"}, files: []string{"-S"}, typed: true},
+	"nvim":  {code: []string{"-c", "--cmd"}, files: []string{"-S"}, typed: true},
+	"ex":    {code: []string{"-c", "--cmd"}, files: []string{"-S"}, typed: true},
 	"emacs": {code: []string{"--eval"}, files: []string{"-l", "--load"}},
 	"gdb":   {code: []string{"-ex", "--eval-command"}, files: []string{"-x", "--command"}},
 	"lldb":  {code: []string{"-o", "--one-line"}, files: []string{"-s", "--source"}}, "sqlite3": {code: []string{"-cmd"}, operand: 2},
@@ -63,20 +66,66 @@ func (rd *reading) interpreted(w *walk, name string, args []string, here string,
 	for i, arg := range args {
 		spelled[i] = rd.first(arg, depth)
 	}
+	// Inspect commands launched via tool options, embedded script languages (tar --to-command, git -c core.pager, rsync -e, scp -S, sed e,
+	// awk system(), vim !, trap, complete -C, bind -x), or runner subcommands (npm exec, uv run, poetry run, conda run) using the shared
+	// shell table, then inspect files referenced by these tools below.
+	if shell.Ordinary(name) {
+		for _, run := range shell.Runs(name, spelled) {
+			if run.Unknown != "" && !run.Executes() {
+				// The program this run executes comes from the program's input and is not written on the line.
+				rd.unread = true
+			}
+			switch {
+			case run.Executes():
+				// A here-document or the stage before the program gives the input it runs, which is read. sed and awk also run lines from
+				// anywhere else, which are not on the line. vim reads a script file or typed keys there.
+				text, fed := "", false
+				switch {
+				case here != "":
+					text, fed = rd.first(here, depth), true
+				case piped != nil:
+					_, text = piped.read(rd)
+					fed = true
+				}
+				if strings.TrimSpace(text) == "" {
+					rd.unread = rd.unread || fed || run.Unknown != ""
+					continue
+				}
+				commands, unknown := run.Typed(text)
+				rd.unread = rd.unread || unknown != ""
+				for _, command := range commands {
+					if found := rd.code(w, command, depth); found != "" {
+						return found, nil, nil
+					}
+				}
+			case run.Shell && run.Code != "":
+				// A command run on the other end (rsync --rsync-path) is read too, since that end may be this machine.
+				if found := rd.code(w, run.Code, depth); found != "" {
+					return found, nil, nil
+				}
+			case run.Shell || run.Remote || run.At >= run.End || run.End > len(args):
+			case depth >= maxDepth:
+				rd.unread = true
+			default:
+				// Evaluates each spawned argument vector as an independent command.
+				found := ""
+				rd.apart(func() { found, _, _ = rd.act(w, slices.Clone(args[run.At:run.End]), nil, "", false, piped, depth+1) })
+				if found != "" {
+					return found, nil, nil
+				}
+			}
+		}
+	}
 	found := ""
 	switch name {
 	case "git":
-		found = rd.git(w, spelled, depth)
+		found = rd.git(w, spelled)
 	case "tar", "bsdtar", "gtar":
-		found = rd.tar(w, spelled, depth)
+		found = rd.tar(w, spelled)
 	case "unzip", "cpio", "7z", "7za", "7zz", "ar", "unrar", "jar", "bsdcpio":
 		found = rd.extracted(w, name, spelled)
-	case "rsync":
-		found = rd.optionCode(w, spelled, depth, "-e", "--rsh", "--rsync-path")
-	case "ssh", "scp", "sftp", "autossh", "slogin":
-		found = rd.ssh(w, name, spelled, depth)
-	case "docker", "podman", "nerdctl":
-		found = rd.container(w, spelled, depth)
+	case "scp", "sftp":
+		found = rd.sshConfigs(w, spelled, depth)
 	case "make", "gmake", "bmake":
 		found = rd.makefile(w, spelled, here, piped, depth)
 	case "npm", "pnpm", "yarn", "bun":
@@ -89,26 +138,16 @@ func (rd *reading) interpreted(w *walk, name string, args []string, here string,
 		found = rd.crontab(w, spelled, here, piped, depth)
 	case "at", "batch":
 		found = rd.at(w, spelled, here, piped, depth)
-	case "trap":
-		for _, arg := range spelled {
-			if !strings.HasPrefix(arg, "-") {
-				found = rd.code(w, arg, depth)
-				break
-			}
-		}
-	case "complete", "compgen":
-		found = rd.optionCode(w, spelled, depth, "-C")
-	case "bind":
-		found = rd.bindings(w, spelled, depth)
-	case "bindkey":
-		if slices.Contains(spelled, "-s") && len(spelled) > 0 {
-			found = rd.code(w, readlineText(spelled[len(spelled)-1]), depth)
-		}
 	}
 	if found != "" {
 		return found, nil, nil
 	}
-	if lang, ok := interpreters[name]; ok || pythons.MatchString(name) {
+	lang, ok := interpreters[name]
+	if base, wrapper := shell.WrapperName(name); wrapper && !ok {
+		// A program the shell package's table reads under another name (vi and view as vim, gsed as sed) is read as that one.
+		lang, ok = interpreters[base]
+	}
+	if ok || pythons.MatchString(name) {
 		if !ok {
 			lang = interpreters["python"]
 		}
@@ -163,7 +202,7 @@ func (rd *reading) foreign(w *walk, args []string, lang language, here string, p
 			codes = append(codes, rd.files(w, operand)...)
 		}
 	}
-	if len(codes) == 0 {
+	if len(codes) == 0 || lang.typed {
 		switch {
 		case here != "":
 			codes = append(codes, rd.first(here, depth))
@@ -202,36 +241,9 @@ func literals(code string) []string {
 	return out
 }
 
-// flagCodeAction evaluates code passed via matching flags (including --flag=value and -Xvalue forms).
-func (rd *reading) optionCode(w *walk, args []string, depth int, options ...string) string {
-	for i := 0; i < len(args); i++ {
-		option, value, inline := strings.Cut(args[i], "=")
-		switch {
-		case slices.Contains(options, option) && !inline && i+1 < len(args):
-			value = args[i+1]
-			i++
-		case slices.Contains(options, option) && inline:
-		case slices.ContainsFunc(options, func(o string) bool { return len(o) == 2 && strings.HasPrefix(args[i], o) && len(args[i]) > 2 }):
-			value = args[i][2:]
-		default:
-			continue
-		}
-		if found := rd.code(w, value, depth); found != "" {
-			return found
-		}
-	}
-	return ""
-}
-
-// Git config keys with values executing shell commands (plus '!' aliases and credential helpers).
-var gitCommands = regexp.MustCompile(`^(core\.(sshcommand|editor|pager|fsmonitor|askpass|gitproxy|hookspath)|sequence\.editor|diff\.external|` +
-	`diff\..+\.(command|textconv)|difftool\..+\.cmd|mergetool\..+\.cmd|merge\..+\.driver|filter\..+\.(clean|smudge|process)|` +
-	`credential(\..+)?\.helper|alias\..+|gpg(\..+)?\.program|pager\..+|uploadpack\.packobjectshook|remote\..+\.(uploadpack|receivepack|vcs)|` +
-	`interactive\.difffilter|sendemail\.(smtpserver|tocmd|cccmd)|web\.browser|browser\..+\.(cmd|path)|man\..+\.(cmd|path)|` +
-	`gc\.(auto|)?detach|ssh\.variant)$`)
-
-// gitAction evaluates commands configured via `git -c` / `git config` and checks `git clean -f` targets against protected directories.
-func (rd *reading) git(w *walk, args []string, depth int) string {
+// git reads git clean -f, which deletes the untracked files under its pathspecs, against the runtime's paths. The commands git runs
+// through -c settings and git config are read through the shell package's table.
+func (rd *reading) git(w *walk, args []string) string {
 	var dirs []string
 	sub, rest := "", []string(nil)
 	for i := 0; i < len(args); i++ {
@@ -240,12 +252,8 @@ func (rd *reading) git(w *walk, args []string, depth int) string {
 		case arg == "-C" && i+1 < len(args):
 			dirs = append(dirs, args[i+1])
 			i++
-		case arg == "-c" && i+1 < len(args):
-			if found := rd.gitSetting(w, args[i+1], depth); found != "" {
-				return found
-			}
-			i++
-		case (arg == "--git-dir" || arg == "--work-tree" || arg == "--namespace" || arg == "--exec-path" || arg == "--config-env") && i+1 < len(args):
+		case (arg == "-c" || arg == "--git-dir" || arg == "--work-tree" || arg == "--namespace" || arg == "--exec-path" ||
+			arg == "--config-env") && i+1 < len(args):
 			i++
 		case strings.HasPrefix(arg, "-"):
 		default:
@@ -253,69 +261,46 @@ func (rd *reading) git(w *walk, args []string, depth int) string {
 			i = len(args)
 		}
 	}
-	switch sub {
-	case "config":
-		var operands []string
-		for i := 0; i < len(rest); i++ {
-			switch arg := rest[i]; {
-			case arg == "-f" || arg == "--file" || arg == "--blob" || arg == "--type" || arg == "--default" || arg == "--comment":
-				i++
-			case strings.HasPrefix(arg, "-"):
-			default:
-				operands = append(operands, arg)
+	if sub != "clean" {
+		return ""
+	}
+	force, dry := false, false
+	var specs []string
+	for _, arg := range rest {
+		switch {
+		case arg == "--force" || len(arg) > 1 && arg[0] == '-' && arg[1] != '-' && strings.ContainsRune(arg, 'f'):
+			force = true
+			dry = dry || strings.ContainsRune(arg[1:], 'n')
+		case arg == "--dry-run" || len(arg) > 1 && arg[0] == '-' && arg[1] != '-' && strings.ContainsRune(arg, 'n'):
+			dry = true
+		case strings.HasPrefix(arg, "-"):
+		default:
+			specs = append(specs, arg)
+		}
+	}
+	if !force || dry {
+		return ""
+	}
+	if len(specs) == 0 {
+		specs = []string{"."}
+	}
+	bases := w.bases()
+	if len(dirs) > 0 {
+		bases = nil
+		for _, dir := range dirs {
+			for _, base := range w.bases() {
+				bases = append(bases, under(base, native(dir)))
 			}
 		}
-		if len(operands) >= 2 {
-			return rd.gitSetting(w, operands[0]+"="+operands[1], depth)
-		}
-	case "clean":
-		force, dry := false, false
-		var specs []string
-		for _, arg := range rest {
-			switch {
-			case arg == "--force" || len(arg) > 1 && arg[0] == '-' && arg[1] != '-' && strings.ContainsRune(arg, 'f'):
-				force = true
-				dry = dry || strings.ContainsRune(arg[1:], 'n')
-			case arg == "--dry-run" || len(arg) > 1 && arg[0] == '-' && arg[1] != '-' && strings.ContainsRune(arg, 'n'):
-				dry = true
-			case strings.HasPrefix(arg, "-"):
-			default:
-				specs = append(specs, arg)
-			}
-		}
-		if !force || dry {
-			return ""
-		}
-		if len(specs) == 0 {
-			specs = []string{"."}
-		}
-		bases := w.bases()
-		if len(dirs) > 0 {
-			bases = nil
-			for _, dir := range dirs {
-				for _, base := range w.bases() {
-					bases = append(bases, under(base, native(dir)))
-				}
-			}
-		}
-		for _, base := range bases {
-			for _, spec := range specs {
-				if root := canonical(under(base, native(spec))); root != "" && fsx.Within(program, root) {
-					return runtimeTarget
-				}
+	}
+	for _, base := range bases {
+		for _, spec := range specs {
+			if root := canonical(under(base, native(spec))); root != "" && fsx.Within(program, root) {
+				return runtimeTarget
 			}
 		}
 	}
 	return ""
-}
-
-// gitConfigAction inspects a git `key=value` setting with a key that runs an external command.
-func (rd *reading) gitSetting(w *walk, setting string, depth int) string {
-	key, value, ok := strings.Cut(setting, "=")
-	if !ok || !gitCommands.MatchString(strings.ToLower(key)) {
-		return ""
-	}
-	return rd.code(w, strings.TrimPrefix(value, "!"), depth)
 }
 
 // Maximum archive entries and decompressed bytes inspected when checking extractions.
@@ -324,19 +309,9 @@ const (
 	maxArchiveBytes = 256 << 20
 )
 
-// tarAction evaluates tar checkpoint/compression command flags and extraction destinations against protected runtime paths.
-func (rd *reading) tar(w *walk, args []string, depth int) string {
-	if found := rd.optionCode(w, args, depth, "--to-command", "-I", "--use-compress-program", "-F", "--info-script", "--new-volume-script",
-		"--rsh-command"); found != "" {
-		return found
-	}
-	for _, arg := range args {
-		if action, ok := strings.CutPrefix(arg, "--checkpoint-action=exec="); ok {
-			if found := rd.code(w, action, depth); found != "" {
-				return found
-			}
-		}
-	}
+// tar reads a tar extraction's destinations against protected runtime paths. The commands tar runs through its options are read
+// through the shell package's table.
+func (rd *reading) tar(w *walk, args []string) string {
 	extract, archive, dir := false, "", ""
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
@@ -507,152 +482,60 @@ func local(host string) bool {
 	return err == nil && strings.EqualFold(host, name)
 }
 
-// SSH flags that consume the next argument.
-var sshValues = strs.Set("-b", "-c", "-D", "-E", "-e", "-F", "-I", "-i", "-J", "-L", "-l", "-m", "-O", "-o", "-p", "-Q", "-R", "-S", "-W", "-w",
-	"-B", "-P")
-
-// sshAction inspects local ssh/scp/sftp hooks (-o ProxyCommand/LocalCommand/KnownHostsCommand/Match exec, -S, -F configs) and remote commands targeting localhost.
-func (rd *reading) ssh(w *walk, name string, args []string, depth int) string {
-	setting := func(text string) string {
-		key, value, ok := strings.Cut(text, "=")
-		if !ok {
-			key, value, _ = strings.Cut(strings.TrimSpace(text), " ")
-		}
-		switch strings.ToLower(strings.TrimSpace(key)) {
-		case "proxycommand", "localcommand", "knownhostscommand", "remotecommand":
-			return rd.code(w, strings.TrimSpace(value), depth)
-		}
-		return ""
-	}
-	host := -1
+// sshConfigs parses -F config files from ssh, scp, or sftp invocations for local command directives (ProxyCommand, LocalCommand,
+// KnownHostsCommand, Match exec). Inline -o options and scp -S programs are handled by the shell wrapper table.
+func (rd *reading) sshConfigs(w *walk, args []string, depth int) string {
 	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		switch {
-		case arg == "-o" && i+1 < len(args):
-			if found := setting(args[i+1]); found != "" {
-				return found
-			}
-			i++
-		case strings.HasPrefix(arg, "-o") && len(arg) > 2:
-			if found := setting(arg[2:]); found != "" {
-				return found
-			}
-		case arg == "-S" && name != "ssh" && i+1 < len(args):
-			if found := rd.code(w, args[i+1], depth); found != "" {
-				return found
-			}
-			i++
+		file := ""
+		switch arg := args[i]; {
 		case arg == "-F" && i+1 < len(args):
-			for _, text := range rd.files(w, args[i+1]) {
-				for _, line := range strings.Split(text, "\n") {
-					line = strings.TrimSpace(line)
-					if rest, ok := strings.CutPrefix(strings.ToLower(line), "match exec "); ok {
-						if found := rd.code(w, strings.Trim(line[len(line)-len(rest):], `"`), depth); found != "" {
-							return found
-						}
+			file = args[i+1]
+			i++
+		case strings.HasPrefix(arg, "-F") && len(arg) > 2:
+			file = arg[2:]
+		default:
+			continue
+		}
+		for _, text := range rd.files(w, file) {
+			for _, line := range strings.Split(text, "\n") {
+				line = strings.TrimSpace(line)
+				if rest, ok := strings.CutPrefix(strings.ToLower(line), "match exec "); ok {
+					if found := rd.code(w, strings.Trim(line[len(line)-len(rest):], `"`), depth); found != "" {
+						return found
 					}
-					if found := setting(line); found != "" {
+				}
+				key, value, ok := strings.Cut(line, "=")
+				if !ok {
+					key, value, _ = strings.Cut(line, " ")
+				}
+				switch strings.ToLower(strings.TrimSpace(key)) {
+				case "proxycommand", "localcommand", "knownhostscommand":
+					if found := rd.code(w, strings.TrimSpace(value), depth); found != "" {
 						return found
 					}
 				}
 			}
-			i++
-		case sshValues[arg] && i+1 < len(args):
-			i++
-		case strings.HasPrefix(arg, "-"):
-		default:
-			if host < 0 {
-				host = i
-			}
 		}
-		if host >= 0 {
-			break
-		}
-	}
-	if name == "ssh" && host >= 0 && local(args[host]) && host+1 < len(args) {
-		return rd.code(w, strings.Join(args[host+1:], " "), depth)
 	}
 	return ""
 }
 
-// docker run flags that consume the next argument.
-var containerValues = strs.Set("-a", "--attach", "--add-host", "--blkio-weight", "--cap-add", "--cap-drop", "--cgroup-parent", "--cidfile",
-	"--cpu-shares", "-c", "--cpus", "--cpuset-cpus", "--device", "--dns", "-e", "--env", "--env-file", "--entrypoint", "--expose", "--gpus",
-	"--group-add", "-h", "--hostname", "--health-cmd", "--ip", "--ipc", "-l", "--label", "--label-file", "--log-driver", "--log-opt", "-m",
-	"--memory", "--mount", "--name", "--network", "--net", "--pid", "--platform", "-p", "--publish", "--pull", "--restart", "--runtime",
-	"--security-opt", "--shm-size", "--stop-signal", "--tmpfs", "-u", "--user", "--userns", "--uts", "-v", "--volume", "--volumes-from",
-	"-w", "--workdir", "--ulimit", "--init-path", "--cgroupns", "--annotation", "--secret", "--arch", "--os")
-
-// containerAction evaluates `docker run` / `podman run` / `nerdctl run` entrypoints and commands with bind-mounted host paths mapped back to host coordinates.
-func (rd *reading) container(w *walk, args []string, depth int) string {
-	sub := 0
-	for sub < len(args) && strings.HasPrefix(args[sub], "-") {
-		sub++
-	}
-	if sub >= len(args) || args[sub] != "run" && args[sub] != "create" && args[sub] != "container" {
-		return ""
-	}
-	if args[sub] == "container" {
-		sub++
-		if sub >= len(args) || args[sub] != "run" && args[sub] != "create" {
-			return ""
-		}
-	}
-	type mount struct{ from, to string }
-	var mounts []mount
-	entrypoint := ""
-	image := -1
-	for i := sub + 1; i < len(args); i++ {
-		arg := args[i]
-		option, value, inline := strings.Cut(arg, "=")
-		if containerValues[option] && !inline && i+1 < len(args) {
-			value, inline = args[i+1], true
-			i++
-		}
-		switch {
-		case option == "-v" || option == "--volume":
-			if from, to, ok := strings.Cut(value, ":"); ok && filepath.IsAbs(from) {
-				to, _, _ = strings.Cut(to, ":")
-				mounts = append(mounts, mount{from, to})
-			}
-		case option == "--mount":
-			var from, to string
-			for _, field := range strings.Split(value, ",") {
-				key, v, _ := strings.Cut(field, "=")
-				switch key {
-				case "source", "src":
-					from = v
-				case "target", "dst", "destination":
-					to = v
-				}
-			}
-			if filepath.IsAbs(from) && to != "" {
-				mounts = append(mounts, mount{from, to})
-			}
-		case option == "--entrypoint":
-			entrypoint = value
-		case strings.HasPrefix(arg, "-") || inline:
-		default:
-			image = i
-		}
-		if image >= 0 {
-			break
-		}
-	}
-	if image < 0 || len(mounts) == 0 {
-		return ""
-	}
-	slices.SortFunc(mounts, func(a, b mount) int { return len(b.to) - len(a.to) })
-	command := strings.Join(slices.Concat([]string{entrypoint}, args[image+1:]), " ")
-	for _, m := range mounts {
-		to := strings.TrimRight(m.to, "/")
+// hostPaths rewrites container-side paths inside bind mounts back to their host directories (longest mount target first)
+// so container commands can be checked against local runtime files.
+func hostPaths(command string, mounts []shell.Mount) string {
+	sorted := slices.Clone(mounts)
+	slices.SortFunc(sorted, func(a, b shell.Mount) int { return len(b.To) - len(a.To) })
+	for _, m := range sorted {
+		// Expand leading ~ on mount sources since the rewritten text may sit inside quotes, while leaving shell variables for later expansion.
+		from := strings.ReplaceAll(fsx.ExpandHome(m.From), "$", "$$")
+		to := strings.TrimRight(m.To, "/")
 		if to == "" {
-			command = regexp.MustCompile(`(^|[\s'"=])/`).ReplaceAllString(command, "${1}"+strings.TrimRight(m.from, "/")+"/")
+			command = regexp.MustCompile(`(^|[\s'"=])/`).ReplaceAllString(command, "${1}"+strings.TrimRight(from, "/")+"/")
 			continue
 		}
-		command = regexp.MustCompile(`(^|[\s'"=])`+regexp.QuoteMeta(to)+`(/|$|[\s'"])`).ReplaceAllString(command, "${1}"+m.from+"${2}")
+		command = regexp.MustCompile(`(^|[\s'"=])`+regexp.QuoteMeta(to)+`(/|$|[\s'"])`).ReplaceAllString(command, "${1}"+from+"${2}")
 	}
-	return rd.code(w, command, depth)
+	return command
 }
 
 // makeRule stores targets, prerequisites, and recipe commands for one Makefile rule.
@@ -1018,39 +901,6 @@ func (rd *reading) at(w *walk, args []string, here string, piped *printed, depth
 	return ""
 }
 
-// bindAction evaluates `bind -x` shell bindings and text macros containing Enter keys.
-func (rd *reading) bindings(w *walk, args []string, depth int) string {
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		command := false
-		switch {
-		case (arg == "-x" || arg == "-X") && i+1 < len(args):
-			arg, command = args[i+1], true
-			i++
-		case (arg == "-m" || arg == "-f" || arg == "-q" || arg == "-u" || arg == "-r") && i+1 < len(args):
-			i++
-			continue
-		case strings.HasPrefix(arg, "-"):
-			continue
-		}
-		_, value, ok := strings.Cut(arg, ":")
-		if !ok {
-			continue
-		}
-		value = strings.TrimSpace(value)
-		if !command {
-			if len(value) < 2 || value[0] != '"' && value[0] != '\'' {
-				continue
-			}
-			value = readlineText(value[1 : len(value)-1])
-		}
-		if found := rd.code(w, value, depth); found != "" {
-			return found
-		}
-	}
-	return ""
-}
-
 // trackCopyContents records written file payloads from cp/mv/ln and checks deferred execution when targets are auto-run files (shell rc, git hooks, cron).
 func (rd *reading) copied(w *walk, args []string, depth int) string {
 	var operands []string
@@ -1143,9 +993,4 @@ func ActsLater(cfg *config.Config, path, content string) string {
 	description, _, _ := runtimeVerdict(target)
 	return "Write denied: '" + path + "' is a file executed automatically by a shell, git, or cron, and this write " + description +
 		", which is always blocked."
-}
-
-// expandMacroEscapes decodes readline/zsh key-binding macro escapes (\n, \r, \C-m, \C-j, and escaped characters).
-func readlineText(text string) string {
-	return regexp.MustCompile(`\\(C-[mjMJ]|[nr])`).ReplaceAllString(strings.NewReplacer(`\"`, `"`, `\'`, "'", `\\`, `\`).Replace(text), "\n")
 }

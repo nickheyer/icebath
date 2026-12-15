@@ -71,11 +71,17 @@ func (s *Server) startupWatched() bool {
 // notifyReady tells systemd the server is serving and feeds its watchdog until ctx ends, then reports stopping once.
 func (s *Server) notifyReady(ctx context.Context, address net.Addr) {
 	s.boot.end()
-	if !proc.Notify("READY=1\nSTATUS=icebath serving at " + address.String()) {
+	interval, watched := proc.WatchdogInterval()
+	ready := "READY=1\nSTATUS=icebath serving at " + address.String()
+	if watched && !s.config.GetBool(serverconfig.ServiceWatchdog) {
+		// Leaving WatchdogSec armed without a feed would restart a healthy server.
+		ready += "\nWATCHDOG_USEC=0"
+		watched = false
+	}
+	if !proc.Notify(ready) {
 		return
 	}
-	interval, watched := proc.WatchdogInterval()
-	if watched && s.config.GetBool(serverconfig.ServiceWatchdog) {
+	if watched {
 		go s.feed(ctx, interval, probeAddress(address))
 	}
 	context.AfterFunc(ctx, func() { proc.Notify("STOPPING=1") })

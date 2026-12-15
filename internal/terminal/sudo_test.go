@@ -27,3 +27,105 @@ func TestWhatSudoSaysOfAPasswordIsRead(t *testing.T) {
 		}
 	}
 }
+
+// TestRewriteSudoThroughEnvOptions verifies RewriteSudo finds sudo behind env's GNU option prefixes, grouped
+// short options, lone "-", assignments, and chained env wrappers while leaving non-command or ambiguous cases untouched.
+func TestRewriteSudoThroughEnvOptions(t *testing.T) {
+	cases := []struct {
+		in    string
+		want  string
+		count int
+	}{
+		{
+			in:    "env --uns V sudo x",
+			want:  "env --uns V sudo -S -p '' x",
+			count: 1,
+		},
+		{
+			in:    "env -iu V sudo x",
+			want:  "env -iu V sudo -S -p '' x",
+			count: 1,
+		},
+		{
+			in:    "env - sudo x",
+			want:  "env - sudo -S -p '' x",
+			count: 1,
+		},
+		{
+			in:    "env --unset=V sudo x",
+			want:  "env --unset=V sudo -S -p '' x",
+			count: 1,
+		},
+		{
+			in:    "env --chdir /tmp FOO=1 sudo x",
+			want:  "env --chdir /tmp FOO=1 sudo -S -p '' x",
+			count: 1,
+		},
+		{
+			in:    "env -C /tmp -u FOO BAR=2 sudo x",
+			want:  "env -C /tmp -u FOO BAR=2 sudo -S -p '' x",
+			count: 1,
+		},
+		{
+			in:    "env -- sudo x",
+			want:  "env -- sudo -S -p '' x",
+			count: 1,
+		},
+		{
+			in:    "env -i env --uns V sudo x",
+			want:  "env -i env --uns V sudo -S -p '' x",
+			count: 1,
+		},
+		{
+			in:    "/usr/bin/env -u V /usr/bin/sudo x",
+			want:  "/usr/bin/env -u V /usr/bin/sudo -S -p '' x",
+			count: 1,
+		},
+		{
+			in:    "A=1 env -i sudo x && env - sudo y",
+			want:  "A=1 env -i sudo -S -p '' x && env - sudo -S -p '' y",
+			count: 2,
+		},
+		{
+			in:    "env --frob V sudo x",
+			want:  "env --frob V sudo x",
+			count: 0,
+		},
+		{
+			in:    "env -S 'sudo x'",
+			want:  "env -S 'sudo x'",
+			count: 0,
+		},
+		{
+			in:    "env FOO=sudo printenv FOO",
+			want:  "env FOO=sudo printenv FOO",
+			count: 0,
+		},
+		{
+			in:    "env echo sudo",
+			want:  "env echo sudo",
+			count: 0,
+		},
+		{
+			in:    "env -- - sudo x",
+			want:  "env -- - sudo x",
+			count: 0,
+		},
+		{
+			in:    "env --help sudo x",
+			want:  "env --help sudo x",
+			count: 0,
+		},
+		{
+			in:    "env $FLAGS sudo x",
+			want:  "env $FLAGS sudo x",
+			count: 0,
+		},
+	}
+	for _, tc := range cases {
+		got, count := RewriteSudo(tc.in)
+		if got != tc.want || count != tc.count {
+			t.Errorf("RewriteSudo(%q) = (%q, %d), want (%q, %d)", tc.in, got, count, tc.want, tc.count)
+		}
+	}
+}

@@ -3,6 +3,7 @@ package doctor
 import (
 	"cmp"
 	"context"
+	"errors"
 	"slices"
 	"strconv"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/doctor"
 	"github.com/nickheyer/icebath/v2/internal/runner"
 	runnerconfig "github.com/nickheyer/icebath/v2/internal/runner/config"
+	"github.com/nickheyer/icebath/v2/internal/server"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -110,9 +112,14 @@ func (c checks) attempts(_ context.Context, cfg *config.Config) ([]doctor.Findin
 }
 
 // services checks local and peer icebath services for fatal stops, crash loops, shutdown timeouts, unreadiness, and manual stops.
-func (c checks) services(context.Context, *config.Config) ([]doctor.Finding, error) {
+func (c checks) services(ctx context.Context, _ *config.Config) ([]doctor.Finding, error) {
 	var out []doctor.Finding
-	for _, standing := range c.runner.Services() {
+	standings := c.runner.Services()
+	// Restrict profile-scoped connections to services claiming that profile, matching runner RPCs.
+	if reaches, scoped := server.Scoped(ctx); scoped {
+		standings = runner.Visible(standings, reaches)
+	}
+	for _, standing := range standings {
 		where, pid := "", 0
 		if standing.Elsewhere {
 			pid = standing.PID
@@ -153,7 +160,10 @@ func (c checks) services(context.Context, *config.Config) ([]doctor.Finding, err
 
 // repair returns a repair callback that executes verb on service name in process pid.
 func (c checks) repair(name, verb string, pid int) func(ctx context.Context) (string, error) {
-	return func(context.Context) (string, error) {
+	return func(ctx context.Context) (string, error) {
+		if _, scoped := server.Scoped(ctx); scoped {
+			return "", errors.New(runner.HostOnly)
+		}
 		return c.runner.Control(name, verb, pid)
 	}
 }

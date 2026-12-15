@@ -219,7 +219,7 @@ func (r *run) tags(ctx context.Context, st *checkoutState) {
 	if st.remote == "origin" {
 		_, err = git.FetchGraph(ctx, st.root, gitEnv())
 	} else {
-		_, err = gitIn(ctx, st.root, "fetch", "--quiet", "--no-tags", st.remote, "refs/tags/v*:refs/tags/v*")
+		_, err = gitIn(ctx, st.root, git.FetchArgs("--quiet", "--no-tags", "--", st.remote, "refs/tags/v*:refs/tags/v*")...)
 	}
 	if err != nil {
 		r.say("Could not refresh the release tags of " + st.root + ", so the new build's version label may be stale or unknown until " +
@@ -254,7 +254,7 @@ func (r *run) fetchCheckout(ctx context.Context, st *checkoutState) error {
 		}
 	}
 	result, err := git.FetchRecovering(root, func() (*git.Result, error) {
-		return git.Run(ctx, root, gitEnv(), gitTimeout, nil, "fetch", "--no-tags", st.remote, refspec)
+		return git.Run(ctx, root, gitEnv(), gitTimeout, nil, git.FetchArgs("--no-tags", "--", st.remote, refspec)...)
 	})
 	if err != nil {
 		return fmt.Errorf("failed to run git fetch in %s: %w", root, err)

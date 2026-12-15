@@ -29,11 +29,7 @@ func Register(cfg *config.Config, transports func(values *config.Config) []confi
 		Order: 10,
 		Settings: []config.Setting{
 			{Key: Mode, Title: "Mode", About: "Whether the agent asks you before it runs a risky command.", Default: Smart, Slash: "approvals",
-				Options: config.Options(
-					config.Option{Value: Manual, Title: "Always", About: "Ask before every risky command"},
-					config.Option{Value: Smart, Title: "Smart", About: "A helper model approves clearly safe commands"},
-					config.Option{Value: Off, Title: "Never", About: "Skip approval requests. Blocked commands still cannot run"},
-				)},
+				Options: config.Options(Modes()...)},
 			{Key: Allowlist, Title: "Allowed", About: "Commands and action kinds that run without asking.",
 				Help: "An exact command, a glob pattern using *, or a risky action kind.", Default: []string{},
 				Custom: true, Split: config.SplitLines, Entry: &config.Entry{Noun: "command or pattern"}},
@@ -81,4 +77,26 @@ func Register(cfg *config.Config, transports func(values *config.Config) []confi
 				Advanced: true},
 		},
 	}})
+}
+
+// Modes returns the available approval modes for profiles and sessions along with their display titles.
+func Modes() []config.Option {
+	return []config.Option{
+		{Value: Manual, Title: "Always", About: "Ask before every risky command"},
+		{Value: Smart, Title: "Smart", About: "A helper model approves clearly safe commands"},
+		{Value: Off, Title: "Never", About: "Skip approval requests. Blocked commands still cannot run"},
+	}
+}
+
+// ModeBadge returns the short badge shown for a session with an explicit approval mode override, or "" when following the profile.
+func ModeBadge(mode string) string {
+	if mode == Off {
+		return "Approvals skipped"
+	}
+	for _, option := range Modes() {
+		if option.Value == mode {
+			return "Approvals: " + option.Title
+		}
+	}
+	return ""
 }

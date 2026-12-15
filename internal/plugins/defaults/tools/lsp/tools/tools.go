@@ -193,7 +193,7 @@ func (m *Manager) Notes(ctx context.Context, session string, deadline time.Time)
 }
 
 // Dispatched trusts the active working directory when the platform vouches for its workspace.
-func (m *Manager) Dispatched(call *tools.Call) {
+func (m *Manager) Dispatched(_ context.Context, call *tools.Call) {
 	env := call.Env
 	if env == nil || env.Config == nil || env.Cwd == "" || !tools.Vouches(env.Platform) {
 		return

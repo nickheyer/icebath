@@ -2,6 +2,7 @@
 package chat
 
 import (
+	"fmt"
 	"maps"
 	"strings"
 	"time"
@@ -12,8 +13,17 @@ type Template struct {
 	nodes []node
 }
 
-// Parse compiles a Jinja chat template source with whitespace behavior controlled by opts.
-func Parse(source string, opts Options) (*Template, error) {
+// Parse compiles a Jinja chat template source using whitespace rules from opts. Sources exceeding maxSource bytes or maxDepth nesting
+// return an error wrapping ErrLimit.
+func Parse(source string, opts Options) (parsed *Template, err error) {
+	if len(source) > maxSource {
+		return nil, limitError(fmt.Sprintf("a template of %d bytes exceeds the %d-byte limit", len(source), maxSource))
+	}
+	defer func() {
+		if failed := failure(recover()); failed != nil {
+			parsed, err = nil, failed
+		}
+	}()
 	chunks, err := scan(source, opts)
 	if err != nil {
 		return nil, err
@@ -30,12 +40,19 @@ func (t *Template) Render(vars map[string]any) (string, error) {
 	return t.render(vars, time.Now)
 }
 
-func (t *Template) render(vars map[string]any, now func() time.Time) (string, error) {
+// render evaluates the template within a single-render resource budget, recovering limit errors and unexpected panics into returned
+// errors.
+func (t *Template) render(vars map[string]any, now func() time.Time) (out string, err error) {
+	defer func() {
+		if failed := failure(recover()); failed != nil {
+			out, err = "", failed
+		}
+	}()
 	scope := map[string]any{}
 	for k, v := range vars {
 		scope[k] = FromGo(v)
 	}
-	r := &renderer{scopes: []map[string]any{scope}, out: []*strings.Builder{{}}, now: now}
+	r := &renderer{budget: &budget{deadline: time.Now().Add(maxRender)}, scopes: []map[string]any{scope}, out: []*strings.Builder{{}}, now: now}
 	r.globals = r.builtins()
 	if err := r.run(t.nodes); err != nil {
 		return "", err

@@ -85,6 +85,9 @@ func (r *registrant) finish(ctx context.Context, call *tools.Call, lease *termin
 		lease.Record(res.Cwd)
 	}
 	output, authFailed, cleared := r.sudoNotes(call, command, res.Output, res.Signals)
+	if res.Code != 0 {
+		output += holdNote(lease, output)
+	}
 	// Run transform_terminal_output hooks before truncation.
 	code := res.Code
 	output = r.hooks.TransformTerminal(ctx, cfg, hooks.TerminalOutput{Command: command, Output: output, ReturnCode: &code,

@@ -31,7 +31,7 @@ func Named(host *status.Status) func(cfg *config.Config) []logs.Named {
 	return func(cfg *config.Config) []logs.Named {
 		var out []logs.Named
 		for _, file := range host.Logs(cfg) {
-			out = append(out, logs.Named{Title: file.Title, Path: file.Path})
+			out = append(out, logs.Named{Title: file.Title, Path: file.Path, Held: file.Held})
 		}
 		return out
 	}
@@ -153,5 +153,6 @@ func (r report) Logs(cfg *config.Config) []status.Log {
 		out = append(out, status.Log{Title: "icebath (shared)", Path: filepath.Join(own, logs.Main), Whole: true},
 			status.Log{Title: "Warnings and errors (shared)", Path: filepath.Join(own, logs.Errors), Lines: 100})
 	}
-	return append(out, status.Log{Title: "Crash reports", Path: filepath.Join(own, logs.Crashes), Lines: 200})
+	// The Go runtime writes crash reports through a descriptor it keeps.
+	return append(out, status.Log{Title: "Crash reports", Path: filepath.Join(own, logs.Crashes), Lines: 200, Held: true})
 }

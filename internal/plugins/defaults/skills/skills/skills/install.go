@@ -688,6 +688,12 @@ func (r *run) place(ctx context.Context, st *staged, category string) (string, e
 	if linked != "" {
 		return "", refuse("Skill contains symlinks, which are not allowed: %s.", linked)
 	}
+	// Installs the skill under the lockfile write lock so the locked-skills seal recognizes it as an authorized change.
+	ctx, done, err := r.scope.Writing(ctx)
+	if err != nil {
+		return "", err
+	}
+	defer done(dir)
 	if fsx.Exists(dir) {
 		if err := fsx.RemoveTree(dir); err != nil {
 			return "", err
@@ -721,7 +727,7 @@ func (r *run) place(ctx context.Context, st *staged, category string) (string, e
 		return "", err
 	}
 	stamp := time.Now().UTC().Format("2006-01-02T15:04:05.000000+00:00")
-	err = skills.UpdateLock(ctx, r.scope.Dir(), func(lock *skills.Lock) (bool, error) {
+	err = r.scope.UpdateLock(ctx, func(lock *skills.Lock) (bool, error) {
 		lock.Installed[name] = &skills.Installed{Source: b.Source, Identifier: b.Identifier, Trust: b.Trust, Verdict: st.result.Verdict,
 			ContentHash: hash, InstallPath: installPath, Files: files, Metadata: metadata, ScanProvenance: attested, InstalledAt: stamp, UpdatedAt: stamp}
 		return true, nil

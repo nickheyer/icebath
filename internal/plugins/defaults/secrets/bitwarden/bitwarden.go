@@ -17,6 +17,6 @@ func Register(registries *plugins.Registries) {
 	vault.Register(registries.Vault)
 	server.Register(registries.Server, registries.Config, store)
 	cli.Register(registries.SecretCommands)
-	registerSecurity(registries.Security)
+	registerSecurity(registries.Security, store)
 	registerBackup(registries.Backup)
 }

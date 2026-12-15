@@ -8,7 +8,6 @@ import (
 	"github.com/dlclark/regexp2/v2"
 
 	"github.com/nickheyer/icebath/v2/internal/approvals/shell"
-	"github.com/nickheyer/icebath/v2/internal/terminal"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -61,17 +60,12 @@ func psRead(group string) string {
 	return `\b(?:gc|get-content|cat|type)(?:` + inlineSpace + `++-\w++)*+` + inlineSpace + `++['"]?(?P<` + group + `>` + fetchFile + `)`
 }
 
-// Syntax-check-only flags per tool (perl -c is excluded because it runs BEGIN/use blocks).
-var (
-	shellCheckFlag = regexp.MustCompile(`\A-[vx]*n[nvx]*\z`)
-	checkOnlyFlags = map[string]*regexp.Regexp{
-		"node": regexp.MustCompile(`\A(?:-c|--check)\z`),
-		"ruby": regexp.MustCompile(`\A-w?c[cw]*\z`),
-		"php":  regexp.MustCompile(`\A-l\z`),
-	}
-	// PowerShell flags taking a separate value token.
-	psValueFlag = regexp2.MustCompile(dialect(`\A-(?:ep|ex\w*|w\w*|config\w*)\z`), regexp2.IgnoreCase)
-)
+// Syntax-check-only flags per interpreter (perl -c is excluded because it runs BEGIN/use blocks). A shell's -n is read by shell.Calls.
+var checkOnlyFlags = map[string]*regexp.Regexp{
+	"node": regexp.MustCompile(`\A(?:-c|--check)\z`),
+	"ruby": regexp.MustCompile(`\A-w?c[cw]*\z`),
+	"php":  regexp.MustCompile(`\A-l\z`),
+}
 
 // downloadThenRun detects when a file written earlier in the same command is executed.
 type downloadThenRun struct {
@@ -115,9 +109,8 @@ func newDownloadThenRun(shellNames string, writer *regexp2.Regexp) *downloadThen
 		checks:     map[string]*regexp.Regexp{},
 		shellTools: map[string]bool{},
 	}
-	for _, name := range strings.Split(shellNames, "|") {
+	for name := range shell.Shells {
 		d.shellTools[name] = true
-		d.checks[name] = shellCheckFlag
 	}
 	for name, flag := range checkOnlyFlags {
 		d.checks[name] = flag
@@ -229,16 +222,20 @@ func remoteName(rt *runeText, from, end int) bool {
 	return false
 }
 
-// syntaxCheckOnly reports whether all matched flags are syntax-check-only flags for the tool.
+// syntaxCheckOnly reports whether all matched flags are syntax-check-only flags for the tool. Shells qualify only when no option
+// interpretation executes the file (for example bash -n).
 func (d *downloadThenRun) syntaxCheckOnly(m *regexp2.Match) bool {
 	tool, _ := captured(m, "tool")
-	check := d.checks[strings.ToLower(tool)]
+	tool = toolName(tool)
 	flags, _ := captured(m, "flags")
-	if check == nil || flags == "" {
-		return false
-	}
 	words := strings.FieldsFunc(flags, strs.Space)
-	if len(words) == 0 {
+	if d.shellTools[tool] {
+		file, _ := captured(m, "file")
+		runs, stdin, _ := readRuns(tool, append(words, file))
+		return len(words) > 0 && !stdin && !slices.Contains(runs, file)
+	}
+	check := d.checks[tool]
+	if check == nil || len(words) == 0 {
 		return false
 	}
 	for _, flag := range words {
@@ -249,24 +246,71 @@ func (d *downloadThenRun) syntaxCheckOnly(m *regexp2.Match) bool {
 	return true
 }
 
-// splitArgs separates leading flags (and their option values) from remaining positional operands.
+// toolName returns the name a matched tool is read under: the shell shell.ShellName reads it as, or the lowercased name.
+func toolName(tool string) string {
+	if base, ok := shell.ShellName(tool); ok {
+		return base
+	}
+	return strings.ToLower(tool)
+}
+
+// readRuns extracts script operands, inline command strings, and stdin-execution flags across all executing option interpretations for
+// shell, PowerShell, and cmd invocations. Returns ok=false for other tools.
+func readRuns(tool string, words []string) (runs []string, stdin, ok bool) {
+	if shell.CmdName(tool) {
+		// cmd runs the program at the front of its /c, /k or /r line (after call), and reads commands from standard input without one.
+		lines := shell.CmdRuns(words)
+		for _, line := range lines {
+			if parts, err := shell.SplitPunct(line, "", false); err == nil && len(parts) > 0 {
+				if strings.EqualFold(parts[0], "call") && len(parts) > 1 {
+					parts = parts[1:]
+				}
+				runs = append(runs, parts[0])
+			}
+		}
+		return runs, len(lines) == 0, true
+	}
+	if _, ps := shell.PowerShellName(tool); ps {
+		for _, run := range shell.PowerShellRuns(tool, words) {
+			value := run.Value(words)
+			switch {
+			case (run.Kind == "file" || run.Kind == "command") && len(value) > 0:
+				runs = append(runs, value[0])
+			case run.Kind == "command":
+				stdin = true
+			}
+		}
+		return runs, stdin, true
+	}
+	if _, isShell := shell.ShellName(tool); !isShell {
+		return nil, false, false
+	}
+	for _, call := range shell.Calls(tool, words) {
+		if call.NoExec {
+			continue
+		}
+		if call.Has {
+			runs = append(runs, call.Code)
+		}
+		if script, ok := call.Script(words); ok {
+			runs = append(runs, script)
+		}
+		stdin = stdin || call.ReadsStdin(words)
+	}
+	return runs, stdin, true
+}
+
+// splitArgs separates leading flags (and their option values) from positional operands for interpreters not handled by readRuns.
 func (d *downloadThenRun) splitArgs(tool string, words []string) (flags, rest []string) {
 	option := func(word string) bool { return strings.HasPrefix(word, "-") }
 	valued := func(string) bool { return false }
 	switch {
-	case d.shellTools[tool]:
-		option = func(word string) bool { return strings.HasPrefix(word, "-") || strings.HasPrefix(word, "+") }
-		valued = shellValueFlag
-	case tool == "cmd":
-		option = func(word string) bool { return strings.HasPrefix(word, "/") || strings.ToLower(word) == "call" }
 	case strings.HasPrefix(tool, "python"):
 		valued = func(word string) bool { return word == "-W" || word == "-X" }
 	case tool == "node":
 		valued = func(word string) bool { return word == "-r" || word == "--require" || word == "--import" }
 	case tool == "ruby":
 		valued = func(word string) bool { return word == "-r" || word == "-I" }
-	case tool == "pwsh" || tool == "powershell":
-		valued = func(word string) bool { return matches(psValueFlag, word) }
 	}
 	i := 0
 	for i < len(words) && option(words[i]) {
@@ -278,19 +322,6 @@ func (d *downloadThenRun) splitArgs(tool string, words []string) (flags, rest []
 		}
 	}
 	return flags, words[min(i, len(words)):]
-}
-
-// shellValueFlag reports whether word is a shell option cluster ending in o or O that consumes the next argument.
-func shellValueFlag(word string) bool {
-	if len(word) < 2 || word[0] != '-' && word[0] != '+' || word[len(word)-1] != 'o' && word[len(word)-1] != 'O' {
-		return false
-	}
-	for _, c := range word[1 : len(word)-1] {
-		if !('a' <= c && c <= 'z' || 'A' <= c && c <= 'Z') {
-			return false
-		}
-	}
-	return true
 }
 
 // checkOnly reports whether flags is non-empty and consists solely of syntax-check flags for tool.
@@ -310,23 +341,34 @@ func (d *downloadThenRun) checkOnly(tool string, flags []string) bool {
 // operandRan reports whether the run's target operand or stdin redirect matches a previously written file.
 func (d *downloadThenRun) operandRan(rt *runeText, m *regexp2.Match, targets writes) bool {
 	tool, _ := captured(m, "tool")
-	tool = strings.ToLower(tool)
+	tool = toolName(tool)
 	args := ""
 	if a := rt.find(runArgs, matchEnd(&m.GroupByName("prog").Capture), len(rt.r)); a != nil {
 		args = a.String()
 	}
 	cleaned, _ := runRedirect.Replace(args, " ", -1, -1)
-	flags, rest := d.splitArgs(tool, strings.FieldsFunc(cleaned, strs.Space))
+	words := strings.FieldsFunc(cleaned, strs.Space)
+	redirected := ""
+	if stdin, _ := runStdin.FindStringMatch(args); stdin != nil {
+		redirected = stdin.GroupByNumber(1).String()
+	}
+	written := func(operand string) bool {
+		return targets.before(fileBase(strings.ReplaceAll(strings.Trim(operand, `'"`), `\`, "/")), m.RuneIndex)
+	}
+	if runs, stdin, ok := readRuns(tool, words); ok {
+		return slices.ContainsFunc(runs, written) || stdin && redirected != "" && written(redirected)
+	}
+	flags, rest := d.splitArgs(tool, words)
 	operand, found := "", len(rest) > 0
 	if found {
 		operand = rest[0]
-	} else if stdin, _ := runStdin.FindStringMatch(args); stdin != nil {
-		operand, found = stdin.GroupByNumber(1).String(), true
+	} else if redirected != "" {
+		operand, found = redirected, true
 	}
 	if !found || d.checkOnly(tool, flags) {
 		return false
 	}
-	return targets.before(fileBase(strings.ReplaceAll(strings.Trim(operand, `'"`), `\`, "/")), m.RuneIndex)
+	return written(operand)
 }
 
 // runsContent reports whether a matched substitution or pipeline executes the read file's content.
@@ -335,50 +377,39 @@ func (d *downloadThenRun) runsContent(m *regexp2.Match) bool {
 	if tool == "" {
 		tool, _ = captured(m, "ptool")
 	}
-	tool = strings.ToLower(tool)
+	tool = toolName(tool)
 	raw, _ := captured(m, "rflags")
 	if raw == "" {
 		raw, _ = captured(m, "pargs")
 	}
 	// Strip redirections such as > run.log and 2>&1 before checking operands.
 	cleaned, _ := runRedirect.Replace(raw, " ", -1, -1)
-	flags, rest := d.splitArgs(tool, strings.FieldsFunc(cleaned, strs.Space))
+	words := strings.FieldsFunc(cleaned, strs.Space)
+	_, piped := captured(m, "piped")
+	// Content to inspect appears either as the positional word after flags or piped on stdin.
+	const content = "\x00content"
+	if !piped {
+		words = append(words, content)
+	}
+	if runs, stdin, ok := readRuns(tool, words); ok {
+		return piped && stdin || slices.Contains(runs, content)
+	}
+	flags, rest := d.splitArgs(tool, words)
 	if d.checkOnly(tool, flags) {
 		return false
 	}
-	if _, piped := captured(m, "piped"); !piped {
-		return len(rest) == 0
+	if !piped {
+		return len(rest) == 1
 	}
-	if len(rest) == 0 {
-		return true
-	}
-	for _, flag := range flags {
-		if flag == "-" || d.shellTools[tool] && stdinScript(flag) {
-			return true
-		}
-	}
-	return false
-}
-
-// stdinScript reports whether a short shell flag cluster contains -s (read commands from stdin).
-func stdinScript(flag string) bool {
-	if len(flag) < 2 || flag[0] != '-' {
-		return false
-	}
-	for _, c := range flag[1:] {
-		if !('a' <= c && c <= 'z' || 'A' <= c && c <= 'Z') {
-			return false
-		}
-	}
-	return strings.Contains(flag[1:], "s")
+	return len(rest) == 0 || slices.Contains(flags, "-")
 }
 
 // heredocSources returns command copies for detection passes: with data heredocs dropped, with inert heredocs dropped,
 // and (for floors or when a cat heredoc file is executed later) the full raw command.
 func heredocSources(l shell.Lexer, command string, floors bool) []string {
-	data := terminal.DropDataHeredocs(command)
+	data := shell.DropDataHeredocs(command)
 	sources := []string{data}
-	if code := terminal.DropInertHeredocs(command); code != data {
+	if code := shell.DropInertHeredocs(command); code != data {
 		sources = append(sources, code)
 	}
 	if (floors || data != command && catThenRun.search(l, data)) && !slices.Contains(sources, command) {

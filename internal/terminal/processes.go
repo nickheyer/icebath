@@ -254,12 +254,12 @@ func (t *processTable) spawn(env Environment, argv []string, vars map[string]str
 	record := `echo $$ $({ read -r s < /proc/$$/stat; } 2>/dev/null; s=${s##*\)}; set -- $s; echo "${20:-}") > ` + strs.Quote(pidfile) +
 		" 2>/dev/null"
 	wrapper := append([]string{"/bin/sh", "-c", record + `; exec "$@"`, "sh"}, argv...)
-	s, err := OpenStream(env, wrapper, vars, "", nil)
+	s, err := OpenStream(env, wrapper, vars, "", nil, t.supervisor)
 	if err != nil {
 		return nil, err
 	}
 	return &longLived{stdin: s.Stdin, stdout: s.Stdout, done: s.proc.done, code: func() int { return s.proc.code }, pidfile: pidfile,
-		kill: func() { s.Kill() }}, nil
+		kill: func() { s.Kill() }, release: s.release}, nil
 }
 
 // spawnHost starts a host command in its own process group owned by the supervisor, with stdin and stdout as pipes.
@@ -287,14 +287,7 @@ func (t *processTable) spawnHost(command Command) (*longLived, error) {
 	}
 	stdinR.Close()
 	stdoutW.Close()
-	p := &HostProc{Cmd: cmd, done: make(chan struct{})}
-	go func() {
-		defer close(p.done)
-		p.code = exitCode(cmd, cmd.Wait())
-	}()
-	if t.supervisor != nil {
-		p.Own(t.supervisor)
-	}
+	p := WatchOwned(cmd, t.supervisor)
 	return &longLived{stdin: stdinW, stdout: stdoutR, done: p.done, code: func() int { return p.code }, kill: p.KillTree,
 		release: p.Release}, nil
 }

@@ -58,13 +58,18 @@ type finding struct {
 	at         time.Time
 }
 
+// following registers a provider.Follower on the provider registry without declaring provider specs.
+type following struct{ provider.Follower }
+
+func (following) Specs() []provider.Spec { return nil }
+
 // Register mounts ProviderService on the server and returns the handler.
 func Register(host *server.Server, cfg *config.Config, p *provider.Provider, t *transport.Transport, c *credentials.Credentials,
 	m *models.Models) providerv1connect.ProviderServiceHandler {
 	s := &service{config: cfg, providers: p, transports: t, credentials: c, models: m}
 	s.guard()
 	// Propagate account renames and removals to credential state.
-	p.Follow(c)
+	p.Register(following{c})
 	host.Register(s)
 	return s
 }

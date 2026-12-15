@@ -633,7 +633,7 @@ type Response struct {
 	Usage *Usage
 	// Header holds response headers such as rate-limit metadata.
 	Header http.Header
-	// Cut describes premature stream termination or runaway loop cutoff.
+	// Cut describes premature stream termination, a runaway loop cutoff, or the tool calls the output limit cut.
 	Cut *Cut
 	// Model is the actual serving model ID reported by the provider.
 	Model string
@@ -663,7 +663,7 @@ type Cut struct {
 	Stream bool
 	// CleanEOF reports whether the stream closed without an explicit error or finish event.
 	CleanEOF bool
-	// Dropped lists names of tools with incomplete calls when the stream ended.
+	// Dropped lists tools that had incomplete calls when the reply ended (due to a broken stream or output limit).
 	Dropped []string
 	// Runaway reports whether the stream was aborted due to a repetitive output loop.
 	Runaway bool
@@ -1046,8 +1046,6 @@ type Primary interface {
 
 type Registry struct {
 	registrants registry.List[Registrant]
-	// followers are notified of provider and account renames and removals.
-	followers []Follower
 	// mu guards index, which caches the fixed spec kinds and is rebuilt when the registrant count changes.
 	mu    sync.Mutex
 	index *kinds

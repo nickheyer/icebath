@@ -222,6 +222,12 @@ func (p *page) partState(part string) string {
 		return r.GetTitle() + " · " + p.stateWords(r.GetState(), r.GetHindrance() != nil)
 	case speechconfig.TTS:
 		s := p.voice.GetSpeaking()
+		switch {
+		case s.GetChosen() == "" && s.GetHindrance() != nil:
+			return "Automatic · " + render.Warm("None ready", t)
+		case s.GetChosen() == "":
+			return "Automatic · " + s.GetTitle()
+		}
 		return s.GetTitle() + " · " + p.stateWords(s.GetState(), s.GetHindrance() != nil)
 	case speechconfig.Live:
 		if p.voice.GetMode().GetChatMode() != speechconfig.LiveChat {

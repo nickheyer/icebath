@@ -13,7 +13,9 @@ type keeper struct {
 
 // Register adds the Microsoft Graph subscription maintenance service to the runner.
 func Register(host *runner.Runner, graph *msgraph.Graph) {
-	graph.Scheduling(host.Starts, host.Shifted)
+	// Only ownership controls subscription maintenance, not pauses: paused profiles keep renewing subscriptions
+	// so Microsoft does not expire them and drop events generated during the pause.
+	graph.Scheduling(host.Scheduling, host.Shifted)
 	host.Register(keeper{graph: graph})
 }
 

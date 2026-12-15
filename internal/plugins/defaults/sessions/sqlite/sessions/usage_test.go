@@ -5,6 +5,7 @@ import (
 	"errors"
 	"maps"
 	"math"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strconv"
@@ -13,6 +14,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rs/zerolog"
+
+	sqliteconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/sessions/sqlite/config"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/sessions/fault"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
@@ -1407,4 +1411,128 @@ func TestExactReadersDrainTheQueue(t *testing.T) {
 		}
 		flushed(t, st)
 	}
+}
+
+func readStoredTokens(t *testing.T, dbPath, id string) (int64, int64, int64) {
+	t.Helper()
+	uri, err := sqlitex.URI(dbPath, "_pragma=busy_timeout(2000)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", uri)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var inTok, outTok, calls int64
+	if err := db.QueryRowContext(t.Context(), `SELECT input_tokens, output_tokens, api_call_count FROM sessions WHERE id = ?`, id).
+		Scan(&inTok, &outTok, &calls); err != nil {
+		t.Fatalf("query %s for %s: %v", dbPath, id, err)
+	}
+	return inTok, outTok, calls
+}
+
+func TestFollowSwitchesDatabaseWithoutStallingUsageWrites(t *testing.T) {
+	ctx := t.Context()
+
+	t.Run("inline FlushUsage drains to first database before switch", func(t *testing.T) {
+		dir := t.TempDir()
+		st, _ := openTestStore(t, dir)
+		t.Cleanup(func() { st.stopUsage(true) })
+
+		id := usageSession(t, st, "")
+		firstPath := st.currentPath()
+		parkUsage(t, st)
+		queue(t, st, id, usageCall(routeA, 12, 3, 1, 0), usageCall(routeA, 8, 2, 1, 0))
+
+		secondPath := filepath.Join(dir, "second-inline.db")
+		if err := st.config.Set(sqliteconfig.Path, secondPath); err != nil {
+			t.Fatal(err)
+		}
+
+		start := time.Now()
+		ok := st.FlushUsage(ctx, time.Second)
+		elapsed := time.Since(start)
+		if !ok || elapsed >= time.Second {
+			t.Fatalf("FlushUsage returned %v in %v, want true under 1s", ok, elapsed)
+		}
+
+		inTok, outTok, calls := readStoredTokens(t, firstPath, id)
+		if inTok != 20 || outTok != 5 || calls != 2 {
+			t.Fatalf("first DB tokens = (%d, %d, %d), want (20, 5, 2)", inTok, outTok, calls)
+		}
+
+		// Clear the test-only parked stopping flag so follow can switch to the second database.
+		st.usage.mu.Lock()
+		st.usage.stopping = false
+		st.usage.mu.Unlock()
+
+		// The next plain write switches to the second database file.
+		if _, err := st.Create(ctx, &sessionsv1.Session{Profile: "default", Source: "cli"}); err != nil {
+			t.Fatal(err)
+		}
+		if got := st.currentPath(); got != secondPath {
+			t.Fatalf("currentPath after next write = %q, want %q", got, secondPath)
+		}
+	})
+
+	t.Run("background writer drains to first database without stalling follow", func(t *testing.T) {
+		dir := t.TempDir()
+		st, _ := openTestStore(t, dir)
+		t.Cleanup(func() { st.stopUsage(true) })
+		cap := captureLog(t, zerolog.WarnLevel)
+
+		id := usageSession(t, st, "")
+		firstPath := st.currentPath()
+		// Start and keep the background writer goroutine active.
+		queue(t, st, id, usageCall(routeA, 5, 1, 1, 0))
+		flushed(t, st)
+
+		// Hold a write lock briefly so queued deltas sit in the live background writer while the path changes.
+		addr, err := sqlitex.URI(firstPath, "_pragma=busy_timeout(0)&_txlock=immediate")
+		if err != nil {
+			t.Fatal(err)
+		}
+		blocker, err := sql.Open("sqlite", addr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer blocker.Close()
+		held, err := blocker.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		queue(t, st, id, usageCall(routeA, 15, 4, 1, 0))
+		secondPath := filepath.Join(dir, "second-bg.db")
+		if err := st.config.Set(sqliteconfig.Path, secondPath); err != nil {
+			held.Rollback()
+			t.Fatal(err)
+		}
+		if err := held.Rollback(); err != nil {
+			t.Fatal(err)
+		}
+
+		start := time.Now()
+		ok := st.FlushUsage(ctx, time.Second)
+		if !ok || time.Since(start) >= time.Second {
+			t.Fatalf("background FlushUsage returned %v in %v, want true under 1s", ok, time.Since(start))
+		}
+		if _, err := st.Create(ctx, &sessionsv1.Session{Profile: "default", Source: "cli"}); err != nil {
+			t.Fatal(err)
+		}
+		if elapsed := time.Since(start); elapsed >= time.Second {
+			t.Fatalf("background drain + switch took %v, want under 1s", elapsed)
+		}
+		if strings.Contains(cap.String(), "did not stop in time") {
+			t.Fatalf("unexpected stop-wait warning in logs:\n%s", cap.String())
+		}
+		if got := st.currentPath(); got != secondPath {
+			t.Fatalf("currentPath after next write = %q, want %q", got, secondPath)
+		}
+		inTok, outTok, calls := readStoredTokens(t, firstPath, id)
+		if inTok != 20 || outTok != 5 || calls != 2 {
+			t.Fatalf("first DB tokens after background drain = (%d, %d, %d), want (20, 5, 2)", inTok, outTok, calls)
+		}
+	})
 }

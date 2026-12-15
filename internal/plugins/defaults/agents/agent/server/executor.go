@@ -668,8 +668,8 @@ func (w *waiting) asks(env *tools.Env, denied func()) {
 		}
 	}
 	if command := env.Command; command != nil {
-		env.Command = func(ctx context.Context, line, cwd string, isolated bool) tools.Verdict {
-			verdict := waitFor(w, func() tools.Verdict { return command(ctx, line, cwd, isolated) })
+		env.Command = func(ctx context.Context, line, cwd string, isolated bool, carried string) tools.Verdict {
+			verdict := waitFor(w, func() tools.Verdict { return command(ctx, line, cwd, isolated, carried) })
 			deny(ctx, verdict.Refusal)
 			return verdict
 		}

@@ -166,9 +166,30 @@ func fileVersions(dir string) (string, bool) {
 	return b.String(), settled
 }
 
-// signature computes a cache key from root signatures, disabled skill names, and the current OS.
+// signature computes a cache key from root signatures, disabled skill names, the locks that decide which folders load under a locked
+// name, and the current OS.
 func (s *Scope) signature(roots []root, disabled map[string]bool) string {
-	return strings.Join(lookAt(roots), "\x02") + "\x03" + strings.Join(sorted(disabled), "\x01") + "\x03" + runtime.GOOS
+	return strings.Join(lookAt(roots), "\x02") + "\x03" + strings.Join(sorted(disabled), "\x01") + "\x03" + s.lockMark() + "\x03" +
+		runtime.GOOS
+}
+
+// lockMark describes the locks that decide which folders load under a locked name, each with its folders and whether they exist, or the
+// failure to read the lock record, so a cached catalog or index is not reused across a change to them.
+func (s *Scope) lockMark() string {
+	guarded, err := s.guarded()
+	if err != nil {
+		return "unreadable"
+	}
+	var marks []string
+	for name, folders := range guarded {
+		mark := name
+		for _, folder := range folders {
+			mark += fmt.Sprintf("\x00%s\x00%t", folder, fsx.Exists(folder))
+		}
+		marks = append(marks, mark)
+	}
+	slices.Sort(marks)
+	return strings.Join(marks, "\x01")
 }
 
 // sorted returns the true keys of set in sorted order.
@@ -311,7 +332,10 @@ func pick(candidates []candidate) (int, []int) {
 	return -1, contenders
 }
 
-// resolveEntries assigns Status and Load for each entry by declared name, directory name, and relative path.
+// resolveEntries assigns Status and Load for each entry by declared name, directory name, and relative path. A locked name loads
+// only from its recorded folders while at least one exists: any other entry declaring that name is ignored as a copy, and other entries
+// with that folder name or path do not claim the name. When the lock record cannot be read, higher tiers do not shadow lower tiers on a
+// shared name because copies cannot be distinguished from locked originals.
 func (s *Scope) resolveEntries(entries []Entry) []Entry {
 	out := slices.Clone(entries)
 	owners := map[string][]int{}
@@ -320,13 +344,42 @@ func (s *Scope) resolveEntries(entries []Entry) []Entry {
 			owners[alias] = append(owners[alias], i)
 		}
 	}
+	guarded, err := s.guarded()
+	damaged := err != nil
+	var roots []string
+	for _, e := range out {
+		if !slices.Contains(roots, e.Root) {
+			roots = append(roots, e.Root)
+		}
+	}
+	copied := map[int]bool{}
+	// A locked skill's folder name and path are guarded like its name, so no copy takes it by either.
+	for name, folders := range aliased(guarded, roots) {
+		owners[name] = slices.DeleteFunc(owners[name], func(i int) bool {
+			if heldIn(out[i].Dir(), folders) {
+				return false
+			}
+			copied[i] = copied[i] || out[i].Name == name
+			return true
+		})
+	}
+	for alias, indexes := range owners {
+		owners[alias] = slices.DeleteFunc(indexes, func(i int) bool { return copied[i] })
+	}
 	winner := map[string]int{}
 	for alias, indexes := range owners {
+		if len(indexes) == 0 {
+			continue
+		}
 		candidates := make([]candidate, len(indexes))
 		for k, j := range indexes {
 			candidates[k] = candidate{out[j].Tier, out[j].Root, rank(out[j].Path, out[j].Root), out[j].Path}
 		}
-		if won, _ := pick(candidates); won < 0 {
+		won, _ := pick(candidates)
+		if damaged && slices.ContainsFunc(candidates, func(c candidate) bool { return c.tier != candidates[0].tier }) {
+			won = -1
+		}
+		if won < 0 {
 			winner[alias] = -1
 		} else {
 			winner[alias] = indexes[won]
@@ -334,9 +387,17 @@ func (s *Scope) resolveEntries(entries []Entry) []Entry {
 	}
 	for i := range out {
 		name := out[i].Name
+		if copied[i] {
+			out[i].Status, out[i].Load = Shadowed, ""
+			if s.registry.first("copy\x00" + out[i].Path) {
+				log.Warn().Str("skill", name).Str("path", out[i].Path).
+					Msg("skills: ignored copy of a locked skill outside its locked folders")
+			}
+			continue
+		}
 		var higher []string
 		for _, j := range owners[name] {
-			if out[j].Tier < out[i].Tier {
+			if !damaged && out[j].Tier < out[i].Tier {
 				higher = append(higher, out[j].Path)
 			}
 		}
@@ -352,7 +413,7 @@ func (s *Scope) resolveEntries(entries []Entry) []Entry {
 			out[i].Status, out[i].Load = Unique, name
 		default:
 			out[i].Status, out[i].Load = Ambiguous, ""
-			if winner[out[i].Rel] == i {
+			if won, ok := winner[out[i].Rel]; ok && won == i {
 				out[i].Load = out[i].Rel
 			}
 		}

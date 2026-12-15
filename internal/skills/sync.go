@@ -149,7 +149,7 @@ func treeFiles(tree fs.FS, dir string) []string {
 	return out
 }
 
-func (s *Scope) manifestPath() string { return filepath.Join(s.Dir(), ".bundled_manifest") }
+func (s *Scope) manifestPath() string { return filepath.Join(s.Dir(), manifestRecord) }
 
 // manifest reads .bundled_manifest mapping tracked built-in skill names to their installed digests.
 func (s *Scope) manifest() (map[string]string, error) {
@@ -205,6 +205,8 @@ type Synced struct {
 	OptedOut bool
 	// User-facing errors or action items encountered during sync.
 	Problems []string
+	// Skill folders written, moved, or removed by sync so the locked-skill seal accepts these internal changes
+	wrote []string
 }
 
 // problem appends a formatted notice to Problems.
@@ -234,6 +236,8 @@ func (s *Scope) Seed(ctx context.Context) error {
 	if done {
 		return nil
 	}
+	// Seeding writes the profile's skills folder, so a call that seeds starts first.
+	s.started(ctx)
 	if _, err := s.Sync(ctx); err != nil {
 		return err
 	}
@@ -255,7 +259,13 @@ func (s *Scope) Sync(ctx context.Context) (*Synced, error) {
 	if err := os.MkdirAll(s.Dir(), 0o755); err != nil {
 		return nil, err
 	}
-	_, release, err := hold(ctx, filepath.Join(s.Dir(), ".locks", "sync.lock"))
+	// The lock record's file lock comes first, then the sync lock, the order every writer takes them in.
+	ctx, done, err := s.Writing(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { done(append(result.wrote, s.manifestPath(), lockPath(s.Dir()))...) }()
+	_, release, err := hold(ctx, filepath.Join(s.Dir(), locksFolder, "sync.lock"))
 	if err != nil {
 		return nil, err
 	}
@@ -286,7 +296,9 @@ func (s *Scope) Sync(ctx context.Context) (*Synced, error) {
 		}
 		dest := filepath.Join(s.Dir(), filepath.FromSlash(p.dir))
 		digest := treeHash(p.tree, p.dir, false)
-		recoverBackup(dest)
+		if recoverBackup(dest) {
+			result.wrote = append(result.wrote, dest)
+		}
 		if _, tracked := manifest[p.name]; tracked && !fsx.Exists(dest) {
 			if index == nil {
 				index, hubPaths = s.installedByName(), s.hubPaths()
@@ -376,7 +388,9 @@ func (s *Scope) follow(result *Synced, manifest map[string]string, index map[str
 			result.problem("%s moved to %s, but your edited copy in %s stays in place and is not updated. Reset it in /skills to move to the new location.", name, destRel, rel)
 			continue
 		}
-		if err := move(dir, dest); err != nil {
+		err := move(dir, dest)
+		result.wrote = append(result.wrote, dir, dest)
+		if err != nil {
 			result.problem("%s moved to %s, but your copy in %s could not follow it there: %s.", name, destRel, rel, pathError(err))
 			return false
 		}
@@ -390,11 +404,13 @@ func backupOf(dest string) string {
 	return withExt(dest, ".bak")
 }
 
-// recoverBackup restores an orphaned .bak directory left behind by an interrupted update.
-func recoverBackup(dest string) {
+// recoverBackup restores an orphaned .bak directory left behind by an interrupted update, reporting whether it moved one.
+func recoverBackup(dest string) bool {
 	if orphan := backupOf(dest); fsx.Exists(orphan) && !fsx.Exists(dest) {
 		move(orphan, dest)
+		return true
 	}
+	return false
 }
 
 // deferTo removes an unmodified bundled copy when an external directory provides the same skill.
@@ -402,6 +418,7 @@ func (s *Scope) deferTo(result *Synced, manifest map[string]string, name, dest, 
 	result.Deferred = append(result.Deferred, name)
 	result.Skipped++
 	if fsx.Exists(dest) && dirHash(dest) == digest {
+		result.wrote = append(result.wrote, dest)
 		if err := s.removeTree(dest); err != nil {
 			return err
 		}
@@ -421,6 +438,7 @@ func (s *Scope) install(result *Synced, manifest map[string]string, p packaged, 
 		}
 		return
 	}
+	result.wrote = append(result.wrote, dest)
 	if err := copyTree(p.tree, p.dir, dest, false, false); err != nil {
 		result.problem("%s could not be copied: %s.", p.name, pathError(err))
 		return
@@ -445,6 +463,7 @@ func (s *Scope) refresh(result *Synced, manifest map[string]string, p packaged, 
 		result.Modified = append(result.Modified, p.name)
 		return
 	}
+	result.wrote = append(result.wrote, dest)
 	if err := s.replace(p, dest); err != nil {
 		result.problem("%s could not be updated: %s.", p.name, pathError(err))
 		return
@@ -668,7 +687,14 @@ func (s *Scope) Repair(name string, restore bool) (*Repaired, error) {
 		}
 	}
 	result := &Repaired{Restored: []string{}, BackedUp: []string{}}
-	backupRoot := filepath.Join(s.Dir(), ".restore-backups", "official-optional-"+time.Now().UTC().Format("20060102-150405"))
+	_, done, err := s.Writing(context.Background())
+	if err != nil {
+		return nil, err
+	}
+	// Report moved, restored, and hub-lock paths so the locked-skill seal accepts these internal changes.
+	wrote := []string{lockPath(s.Dir())}
+	defer func() { done(wrote...) }()
+	backupRoot := filepath.Join(s.Dir(), restoreFolder, "official-optional-"+time.Now().UTC().Format("20060102-150405"))
 	if restore {
 		for _, o := range targets {
 			dest := filepath.Join(s.Dir(), filepath.FromSlash(o.installPath))
@@ -677,6 +703,7 @@ func (s *Scope) Repair(name string, restore bool) (*Repaired, error) {
 			for _, skillMD := range skillFiles(s.Dir()) {
 				dir := filepath.Dir(skillMD)
 				if dir != dest && fsx.Exists(dir) && (filepath.Base(dir) == folder || readName(skillMD, filepath.Base(dir)) == o.name) {
+					wrote = append(wrote, dir)
 					rel, err := s.moveAside(dir, backupRoot)
 					if err != nil {
 						return nil, err
@@ -684,6 +711,7 @@ func (s *Scope) Repair(name string, restore bool) (*Repaired, error) {
 					result.BackedUp = append(result.BackedUp, rel)
 				}
 			}
+			wrote = append(wrote, dest)
 			if fsx.Exists(dest) && !canonical {
 				rel, err := s.moveAside(dest, backupRoot)
 				if err != nil {
@@ -736,6 +764,12 @@ func (s *Scope) seeded(name string) (packaged, bool) {
 
 // Reset re-enables automatic updates for a built-in skill, optionally replacing the local copy with the shipped version first.
 func (s *Scope) Reset(ctx context.Context, name string, restore bool) (string, *Synced, error) {
+	ctx, done, err := s.Writing(ctx)
+	if err != nil {
+		return "", nil, err
+	}
+	var wrote []string
+	defer func() { done(append(wrote, s.manifestPath())...) }()
 	manifest, err := s.manifest()
 	if err != nil {
 		return "", nil, err
@@ -752,6 +786,7 @@ func (s *Scope) Reset(ctx context.Context, name string, restore bool) (string, *
 		}
 		dest := filepath.Join(s.Dir(), filepath.FromSlash(p.dir))
 		if deleted = fsx.Exists(dest); deleted {
+			wrote = append(wrote, dest)
 			if err := s.removeTree(dest); err != nil {
 				return "", nil, fmt.Errorf("Failed to delete %s: %s. Nothing changed.", dest, pathError(err))
 			}
@@ -819,6 +854,11 @@ func (s *Scope) Ensure(ctx context.Context, name string) (Ensured, error) {
 	refuse := func(reason string) (Ensured, error) {
 		return Ensured{}, fmt.Errorf("Failed to copy built-in skill %s to %s: %s.", name, dest, strings.TrimSuffix(reason, "."))
 	}
+	ctx, done, err := s.Writing(ctx)
+	if err != nil {
+		return Ensured{}, err
+	}
+	defer done(dest, s.manifestPath())
 	for at := dest; fsx.Within(at, s.Dir()) && at != filepath.Clean(s.Dir()); at = filepath.Dir(at) {
 		if redirect(at) {
 			return refuse("destination traverses a symlink")
@@ -848,7 +888,7 @@ func (s *Scope) Ensure(ctx context.Context, name string) (Ensured, error) {
 	if err := s.writeManifest(manifest); err != nil {
 		return Ensured{}, err
 	}
-	if err := s.suppress(name, false); err != nil {
+	if err := s.suppress(ctx, name, false); err != nil {
 		return Ensured{}, err
 	}
 	if err := s.setState(ctx, name, StateActive, nil); err != nil {
@@ -980,6 +1020,12 @@ type Kept struct {
 
 // RemovePristine deletes unmodified tracked built-in skills while preserving user-modified copies.
 func (s *Scope) RemovePristine(dry bool) ([]string, []Kept, error) {
+	_, done, err := s.Writing(context.Background())
+	if err != nil {
+		return nil, nil, err
+	}
+	wrote := []string{s.manifestPath()}
+	defer func() { done(wrote...) }()
 	manifest, err := s.manifest()
 	if err != nil {
 		return nil, nil, err
@@ -1006,6 +1052,7 @@ func (s *Scope) RemovePristine(dry bool) ([]string, []Kept, error) {
 			continue
 		}
 		if !dry {
+			wrote = append(wrote, dest)
 			if err := s.removeTree(dest); err != nil {
 				kept = append(kept, Kept{name, "delete failed: " + pathError(err)})
 				continue

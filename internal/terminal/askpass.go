@@ -2,14 +2,13 @@ package terminal
 
 import (
 	"context"
-	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/approvals/shell"
 )
 
 // AskpassTimeoutToken stands for the askpass watchdog's seconds in a prologue until Execute knows the command's timeout.
@@ -140,120 +139,81 @@ func RewriteSudoAskpass(command string) (string, int) {
 	return rewriteSudo(command, true)
 }
 
-// sudo options that take a separate value word (sudo 1.9 and sudo-rs).
-var (
-	sudoValueShort = "ugpCDrtUTRhc"
-	sudoValueLong  = map[string]bool{"--user": true, "--group": true, "--prompt": true, "--close-from": true, "--chdir": true, "--chroot": true,
-		"--role": true, "--type": true, "--other-user": true, "--command-timeout": true, "--host": true, "--login-class": true}
-	redirection     = regexp.MustCompile(`^[0-9]*(?:[<>]|&>)`)
-	bareRedirection = regexp.MustCompile(`^[0-9]*(?:<<<|<<-?|<>|>>|>\||<|>)$`)
-)
-
-// carriesOwnInput reports whether sudo's option words, up to its command, include a stdin or askpass option. An expansion could produce
-// one, so it counts too.
-func carriesOwnInput(words []string) bool {
-	skip := false
-	for _, raw := range words {
-		if skip {
-			skip = false
-			continue
-		}
-		if redirection.MatchString(raw) {
-			skip = bareRedirection.MatchString(raw)
-			continue
-		}
-		if strings.ContainsAny(raw, "$`") {
-			return true
-		}
-		parsed, err := strs.Shell(raw)
-		if err != nil || len(parsed) != 1 {
-			return true
-		}
-		word := parsed[0]
-		switch {
-		case word == "--stdin" || word == "--askpass":
-			return true
-		case word == "--" || !strings.HasPrefix(word, "-") || word == "-":
-			return false
-		case strings.HasPrefix(word, "--"):
-			skip = sudoValueLong[word]
-			continue
-		}
-		for i, ch := range word[1:] {
-			if ch == 'S' || ch == 'A' {
-				return true
-			}
-			if strings.ContainsRune(sudoValueShort, ch) {
-				skip = i == len(word)-2
-				break
-			}
-		}
-	}
-	return false
-}
-
-// OwnSudoInput reports whether any counted sudo already carries its own stdin or askpass option; such a command keeps the stdin form,
-// since sudo rejects -A with -S.
+// OwnSudoInput reports whether any counted sudo already passes its own stdin or askpass option. Such commands keep the stdin rewrite
+// because sudo rejects combining -A and -S. Option parsing delegates to the approvals reader so the rewriter and approval floors agree.
+// If a sudo command's words cannot be parsed, it is conservatively treated as managing its own input.
 func OwnSudoInput(command string) bool {
-	_, lists := countedSudoWords(command)
-	for _, words := range lists {
-		if len(words) > 2 && carriesOwnInput(words[2:]) {
+	events, _, counted := countedSudos(command)
+	l := shell.New(command)
+	own := false
+	err := l.Run(func() {
+		for _, at := range counted {
+			words, ok := l.Words(command, events[at].start)
+			if args := shell.Arguments(words); !ok || len(args) == 0 || ownInput(l, args[1:]) {
+				own = true
+				return
+			}
+		}
+	})
+	return own || err != nil
+}
+
+// ownInput reports whether the arguments after sudo may supply a stdin or askpass option under any option-parsing interpretation,
+// or include a dynamic word in option position that could expand to one at runtime.
+func ownInput(l shell.Lexer, words []shell.Word) bool {
+	args := make([]string, len(words))
+	var computed []int
+	for i, word := range words {
+		args[i] = word.Value
+		if optionable(word) {
+			// A plain placeholder represents non-option words so option parsing treats them as option values or ends option scanning.
+			args[i] = "x"
+			computed = append(computed, i)
+		}
+	}
+	for _, reading := range l.Readings("sudo", args) {
+		if reading.Has("-S", "--stdin", "-A", "--askpass") || slices.Contains(computed, reading.Rest) {
 			return true
 		}
 	}
 	return false
 }
 
-// countedSudoWords returns the askpass rewrite count and the words of each counted sudo after its marker: the sudo word, the option
-// word, then its own options. Text that happens to contain the marker adds a list, so the lists can outnumber the count.
-func countedSudoWords(command string) (int, [][]string) {
-	marked, count := rewriteSudo(command, true)
-	if count == 0 {
-		return 0, nil
+// optionable reports whether word could expand at runtime into a leading-dash option (via variable expansion, glob, or brace list).
+// Long options with globs or braces only after '=' preserve their option name.
+func optionable(word shell.Word) bool {
+	if strings.ContainsAny(word.Raw, "$`") {
+		return true
 	}
-	var lists [][]string
-	chunks := strings.Split(marked, askpassPrefix)
-	for _, chunk := range chunks[1:] {
-		var words []string
-		for _, ev := range scan(chunk, false) {
-			text := chunk[ev.start:ev.end]
-			if ev.kind == "op" && text == "&" && (ev.start > 0 && (chunk[ev.start-1] == '<' || chunk[ev.start-1] == '>') ||
-				ev.end < len(chunk) && chunk[ev.end] == '>') {
-				continue
-			}
-			if ev.kind == "op" || ev.kind == "comment" || ev.kind == "ws" && chunk[ev.start] == '\n' {
-				break
-			}
-			if ev.kind == "word" {
-				words = append(words, text)
-			}
-		}
-		lists = append(lists, words)
+	if word.Value == "" {
+		return false
 	}
-	return count, lists
+	switch word.Value[0] {
+	case '-':
+		made := strings.IndexAny(word.Value, "*?[{")
+		named := strings.HasPrefix(word.Value, "--") && strings.Contains(word.Value[:max(made, 0)], "=")
+		return made >= 0 && !named
+	case '*', '?':
+		return true
+	case '[':
+		return strings.Contains(word.Value[1:], "]")
+	case '{':
+		return strings.Contains(word.Value, "}")
+	}
+	return false
 }
 
-// SudoWords returns the distinct sudo command words of the counted invocations as written, which the prologue checks for -A support. It
-// returns false when the words cannot be collected or one holds an expansion that could differ; the caller then uses the stdin form.
+// SudoWords returns the distinct literal sudo command words from counted invocations so the prologue can probe -A support,
+// or false if no counted sudo appears. Counted words are always literal and cannot change at runtime.
 func SudoWords(command string) ([]string, bool) {
-	count, lists := countedSudoWords(command)
-	if count == 0 || len(lists) != count {
-		return nil, false
-	}
+	_, texts, counted := countedSudos(command)
 	var words []string
-	for _, list := range lists {
-		if len(list) == 0 {
-			return nil, false
-		}
-		word := list[0]
-		if strings.ContainsAny(word, "$`") {
-			return nil, false
-		}
-		if !slices.Contains(words, word) {
-			words = append(words, word)
+	for _, at := range counted {
+		if !slices.Contains(words, texts[at]) {
+			words = append(words, texts[at])
 		}
 	}
-	return words, true
+	return words, len(words) > 0
 }
 
 // BackgroundSudo reports whether a counted sudo may still ask after the command's shell exited: one followed by a background & in the

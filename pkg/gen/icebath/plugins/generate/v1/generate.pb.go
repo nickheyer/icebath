@@ -818,7 +818,10 @@ type GenerateRequest struct {
 	// If true, reports only whether image generation is available without generating anything.
 	Probe bool `protobuf:"varint,4,opt,name=probe,proto3" json:"probe,omitempty"`
 	// Largest data URL returned, in bytes; defaults to 8 MB and is capped at 16 MB.
-	MaxBytes      int64 `protobuf:"varint,5,opt,name=max_bytes,json=maxBytes,proto3" json:"max_bytes,omitempty"`
+	MaxBytes int64 `protobuf:"varint,5,opt,name=max_bytes,json=maxBytes,proto3" json:"max_bytes,omitempty"`
+	// Model ID to generate with for this request only, from the Models list of the profile's image service; empty uses the configured
+	// model. An ID the service's model list does not hold is refused, naming the configured model.
+	Model         string `protobuf:"bytes,6,opt,name=model,proto3" json:"model,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -886,6 +889,13 @@ func (x *GenerateRequest) GetMaxBytes() int64 {
 		return x.MaxBytes
 	}
 	return 0
+}
+
+func (x *GenerateRequest) GetModel() string {
+	if x != nil {
+		return x.Model
+	}
+	return ""
 }
 
 type GenerateResponse struct {
@@ -1257,13 +1267,14 @@ const file_icebath_plugins_generate_v1_generate_proto_rawDesc = "" +
 	"\x04note\x18\x01 \x01(\tR\x04note\"9\n" +
 	"\rVideosRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x0e\n" +
-	"\x02on\x18\x02 \x01(\bR\x02on\"\x8e\x01\n" +
+	"\x02on\x18\x02 \x01(\bR\x02on\"\xa4\x01\n" +
 	"\x0fGenerateRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x16\n" +
 	"\x06prompt\x18\x02 \x01(\tR\x06prompt\x12\x16\n" +
 	"\x06aspect\x18\x03 \x01(\tR\x06aspect\x12\x14\n" +
 	"\x05probe\x18\x04 \x01(\bR\x05probe\x12\x1b\n" +
-	"\tmax_bytes\x18\x05 \x01(\x03R\bmaxBytes\"\xe6\x01\n" +
+	"\tmax_bytes\x18\x05 \x01(\x03R\bmaxBytes\x12\x14\n" +
+	"\x05model\x18\x06 \x01(\tR\x05model\"\xe6\x01\n" +
 	"\x10GenerateResponse\x12\x1c\n" +
 	"\tavailable\x18\x01 \x01(\bR\tavailable\x12\x18\n" +
 	"\asuccess\x18\x02 \x01(\bR\asuccess\x12\x14\n" +

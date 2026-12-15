@@ -80,7 +80,7 @@ func Register(srv *server.Registry, cfg *config.Config, accounts *credentials.Re
 	kinds.Register(signer{accounts: accounts, providers: providers})
 	srv.Register(s)
 	accounts.Register(s)
-	providers.Follow(s)
+	providers.Register(s)
 	kept.Register(s)
 	measures.Register(s)
 }
@@ -518,6 +518,9 @@ func (s *signins) Report(ctx context.Context, account credentials.Account) ([]cr
 	}
 	return details, true
 }
+
+// Specs satisfies provider.Registrant without declaring provider kinds so signins receives change notifications.
+func (*signins) Specs() []provider.Spec { return nil }
 
 // Follow signs out removed accounts at the provider using cached sign-in metadata.
 func (s *signins) Follow(ctx context.Context, cfg *config.Config, change provider.Change) ([]string, error) {

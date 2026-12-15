@@ -80,11 +80,13 @@ func (w *Worktrees) Retain(repo, tree, session string) bool {
 
 // lockReason checks whether tree is a registered worktree and reads its lock reason.
 func lockReason(ctx context.Context, repo, tree string, timeout time.Duration) (bool, *string, error) {
-	common, ok, err := output(ctx, repo, timeout, "rev-parse", "--git-common-dir")
+	listed, err := run(ctx, repo, nil, timeout, "rev-parse", "--git-common-dir")
 	if err != nil {
 		return false, nil, err
 	}
-	if !ok || common == "" {
+	// Preserve trailing spaces in directory names by trimming only line terminators.
+	common := strings.TrimRight(listed.Stdout, "\r\n")
+	if listed.Code != 0 || common == "" {
 		return false, nil, errors.New("Directory is not a git repository.")
 	}
 	dotGit := filepath.Join(tree, ".git")
@@ -99,18 +101,19 @@ func lockReason(ctx context.Context, repo, tree string, timeout time.Duration) (
 	if !ok {
 		return false, nil, fmt.Errorf("Cannot parse .git file in %s.", tree)
 	}
-	target := strings.TrimSpace(link)
+	// git writes "gitdir: <folder>" and reads the folder up to the line end, so only the space after the colon and the line end go.
+	target := strings.TrimRight(strings.TrimPrefix(link, " "), "\r\n")
 	if !filepath.IsAbs(target) {
 		target = filepath.Join(tree, target)
 	}
-	admin, err := filepath.EvalSymlinks(target)
+	admin, err := fsx.Real(target)
 	if err != nil {
 		return false, nil, err
 	}
 	if !filepath.IsAbs(common) {
 		common = filepath.Join(repo, common)
 	}
-	trees, err := filepath.EvalSymlinks(filepath.Join(common, "worktrees"))
+	trees, err := fsx.Real(filepath.Join(common, "worktrees"))
 	if err != nil {
 		return false, nil, err
 	}
@@ -401,7 +404,7 @@ func lastActivity(tree string) time.Time {
 		return time.Now()
 	}
 	var candidates []string
-	if dir := strings.TrimSpace(gitDir.Stdout); dir != "" {
+	if dir := strings.TrimRight(gitDir.Stdout, "\r\n"); dir != "" {
 		candidates = append(candidates, filepath.Join(dir, "HEAD"), filepath.Join(dir, "logs", "HEAD"))
 	}
 	var changed []string
@@ -614,7 +617,8 @@ func Toplevel(ctx context.Context, dir string) string {
 	if err != nil || result.Code != 0 {
 		return ""
 	}
-	top, _, _ := strings.Cut(strings.TrimSpace(result.Stdout), "\n")
+	top, _, _ := strings.Cut(result.Stdout, "\n")
+	top = strings.TrimSuffix(top, "\r")
 	if top == "" {
 		return ""
 	}
@@ -699,12 +703,24 @@ func inspectSubagent(tree Tree) (Leftover, bool) {
 	if env == nil {
 		return l.unproven("filter discovery failed", "dirty"), false
 	}
+	// Commits are counted on HEAD and on the tree's own branch, so work committed to the branch counts when the tree has since moved
+	// off it. A branch that is gone, renamed or deleted by the subagent, leaves HEAD alone to count.
+	counted := []string{"rev-list", "--count", "HEAD"}
+	if tree.Branch != "" {
+		own, err := run(ctx, tree.Path, env, subagentGit, "rev-parse", "--verify", "--quiet", "refs/heads/"+tree.Branch+"^{commit}")
+		if err != nil {
+			return l.unproven(fmt.Sprintf("git rev-parse could not run: %v", err), "commits/dirty"), false
+		}
+		if own.Code == 0 {
+			counted = append(counted, "refs/heads/"+tree.Branch)
+		}
+	}
 	var failed, unmeasured []string
 	for _, probe := range []struct {
 		field, label string
 		args         []string
 	}{
-		{"commits", "rev-list", []string{"rev-list", "--count", tree.Base + "..HEAD"}},
+		{"commits", "rev-list", append(counted, "--not", tree.Base, "--")},
 		{"dirty", "status", []string{"status", "--porcelain", "--untracked-files=normal"}},
 	} {
 		result, err := run(ctx, tree.Path, env, subagentGit, probe.args...)

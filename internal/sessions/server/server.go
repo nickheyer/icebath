@@ -15,6 +15,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/prompt"
 	"github.com/nickheyer/icebath/v2/internal/server"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
+	"github.com/nickheyer/icebath/v2/internal/sessions/fault"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/internal/transport"
@@ -48,6 +49,16 @@ func Register(host *server.Server, cfg *config.Config, s *sessions.Sessions, pro
 
 func (s *service) Mount(services *connect.Server) {
 	sessionsv1connect.RegisterSessionServiceHandler(services, s)
+}
+
+// Reads opens to an agent process the procedures that only read sessions and their transcripts, which its account's files show it
+// already.
+func (s *service) Reads() []string {
+	return []string{sessionsv1connect.SessionServiceListProcedure, sessionsv1connect.SessionServiceGetProcedure,
+		sessionsv1connect.SessionServiceResolveProcedure, sessionsv1connect.SessionServiceSearchProcedure,
+		sessionsv1connect.SessionServicePromptsProcedure, sessionsv1connect.SessionServicePageProcedure,
+		sessionsv1connect.SessionServiceExpandProcedure, sessionsv1connect.SessionServiceTimelineProcedure,
+		sessionsv1connect.SessionServiceStoredProcedure, sessionsv1connect.SessionServiceStatsProcedure}
 }
 
 func (s *service) store() (sessions.Store, error) {
@@ -151,64 +162,74 @@ func (s *service) scoped(ctx context.Context, filter *sessionsv1.Filter) (*sessi
 
 // guardConversation runs registered write guards across session id, its compression chain and tip, and its local conversation members.
 func (s *service) guardConversation(ctx context.Context, store sessions.Store, id string) error {
-	if !s.sessions.Guarded() {
-		return nil
-	}
-	return s.guardConversationWith(ctx, store, id, map[string]bool{})
+	return Guard(ctx, s.sessions, store, id)
 }
 
-func (s *service) guardConversationWith(ctx context.Context, store sessions.Store, id string, seen map[string]bool) error {
+// Guard runs registered write guards across session id, its compression chain and tip, and its local conversation
+// members, returning the first refusal. Used for non-destructive writes (renaming, marking, discarding lost turns)
+// from both RPCs and slash commands, allowing sibling windows that the stricter delete guard would block.
+func Guard(ctx context.Context, host *sessions.Sessions, store sessions.Store, id string) error {
+	if !host.Guarded() {
+		return nil
+	}
+	return guardWith(ctx, host, store, id, map[string]bool{})
+}
+
+// guardWith runs Guard on session id and its related sessions, tracking visited IDs in seen.
+func guardWith(ctx context.Context, host *sessions.Sessions, store sessions.Store, id string, seen map[string]bool) error {
 	check := func(target string) error {
 		if target == "" || seen[target] {
 			return nil
 		}
 		seen[target] = true
-		return s.sessions.Guard(ctx, target)
+		return host.Guard(ctx, target)
 	}
 	if err := check(id); err != nil {
 		return err
 	}
-	if tip, err := store.Tip(ctx, id); err == nil {
-		if err := check(tip); err != nil {
+	// Each lookup below widens the guard to related sessions affected by the write. Any lookup error fails
+	// closed rather than proceeding unguarded against a session owned by another window. Missing sessions
+	// are ignored via gone.
+	tip, err := store.Tip(ctx, id)
+	if err := gone(err); err != nil {
+		return failure(err)
+	}
+	if err := check(tip); err != nil {
+		return err
+	}
+	chain, err := store.Lineage(ctx, id)
+	if err := gone(err); err != nil {
+		return failure(err)
+	}
+	for _, member := range chain {
+		if err := check(member); err != nil {
 			return err
 		}
 	}
-	if chain, err := store.Lineage(ctx, id); err == nil {
-		for _, member := range chain {
+	if bindings := store.Bindings(); bindings != nil {
+		members, err := bindings.ConversationIDs(ctx, id)
+		if err := gone(err); err != nil {
+			return failure(err)
+		}
+		for _, member := range members {
 			if err := check(member); err != nil {
 				return err
-			}
-		}
-	}
-	if bindings := store.Bindings(); bindings != nil {
-		if members, err := bindings.ConversationIDs(ctx, id); err == nil {
-			for _, member := range members {
-				if err := check(member); err != nil {
-					return err
-				}
 			}
 		}
 	}
 	return nil
 }
 
-// guardOwnedProfile runs conversation write guards against every currently owned session in profile.
-func (s *service) guardOwnedProfile(ctx context.Context, store sessions.Store, profile string) error {
-	if !s.sessions.Guarded() {
+// gone returns err unless it says the session no longer exists, which a guard reads as nothing more to guard: a session deleted while
+// the guard ran is no reason to refuse the write.
+func gone(err error) error {
+	if err == nil || errors.Is(err, sessions.ErrNotFound) {
 		return nil
 	}
-	owned, _, err := sessions.ListBare(ctx, store, &sessionsv1.Filter{Profile: profile, OnlyOwned: true, IncludeOwned: true,
-		IncludeArchived: true, IncludeHidden: true, IncludeEmpty: true, IncludeChildren: true})
-	if err != nil {
-		return failure(err)
+	if refused, ok := errors.AsType[*fault.Refusal](err); ok && refused.Reason == fault.ReasonNotFound {
+		return nil
 	}
-	seen := map[string]bool{}
-	for _, item := range owned {
-		if err := s.guardConversationWith(ctx, store, item.GetId(), seen); err != nil {
-			return err
-		}
-	}
-	return nil
+	return err
 }
 
 // guardDelete runs ending write guards across session id, its conversation, its delete footprint, and any subagent delegates.
@@ -218,7 +239,7 @@ func (s *service) guardDelete(ctx context.Context, store sessions.Store, id stri
 	}
 	ctx = sessions.WithEnd(ctx)
 	seen := map[string]bool{}
-	if err := s.guardConversationWith(ctx, store, id, seen); err != nil {
+	if err := guardWith(ctx, s.sessions, store, id, seen); err != nil {
 		return err
 	}
 	check := func(target string) error {
@@ -229,24 +250,28 @@ func (s *service) guardDelete(ctx context.Context, store sessions.Store, id stri
 		return s.sessions.Guard(ctx, target)
 	}
 	if runtime := store.Runtime(); runtime != nil {
-		if footprint, err := runtime.DeleteFootprint(ctx, id, ownerRule()); err == nil {
-			for _, member := range footprint.Targets {
-				if err := check(member); err != nil {
-					return err
-				}
+		footprint, err := runtime.DeleteFootprint(ctx, id, ownerRule())
+		if err := gone(err); err != nil {
+			return failure(err)
+		}
+		for _, member := range footprint.Targets {
+			if err := check(member); err != nil {
+				return err
 			}
-			for _, child := range footprint.Children {
-				if err := check(child); err != nil {
-					return err
-				}
+		}
+		for _, child := range footprint.Children {
+			if err := check(child); err != nil {
+				return err
 			}
 		}
 	}
-	if delegates, err := store.Delegates(ctx, id); err == nil {
-		for _, delegate := range delegates {
-			if err := check(delegate); err != nil {
-				return err
-			}
+	delegates, err := store.Delegates(ctx, id)
+	if err := gone(err); err != nil {
+		return failure(err)
+	}
+	for _, delegate := range delegates {
+		if err := check(delegate); err != nil {
+			return err
 		}
 	}
 	return nil

@@ -39,6 +39,16 @@ func (s *service) Mount(services *connect.Server) {
 	cronv1connect.RegisterCronServiceHandler(services, s)
 }
 
+// Guards keeps saving a job, which sets what it runs and the folders it writes without asking, and accepting a suggested one to the
+// user.
+func (s *service) Guards() map[string]string {
+	return map[string]string{
+		cronv1connect.CronServiceSaveProcedure:   server.CanLower,
+		cronv1connect.CronServiceAcceptProcedure: server.CanLower,
+		cronv1connect.CronServiceFillProcedure:   server.CanLower,
+	}
+}
+
 func invalid(err error) error {
 	if err == nil {
 		return nil

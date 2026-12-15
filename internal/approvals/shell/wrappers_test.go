@@ -31,6 +31,10 @@ func (writtenRules) Payloads(_ Lexer, command string) iter.Seq[string] {
 	}
 }
 
+func (writtenRules) Local() bool {
+	return false
+}
+
 func (writtenRules) RmOperands(variant string) []int {
 	var ends []int
 	for _, m := range writtenRm.FindAllStringIndex(variant, -1) {
@@ -39,76 +43,125 @@ func (writtenRules) RmOperands(variant string) []int {
 	return ends
 }
 
-func TestShortBundleWalksGetopt(t *testing.T) {
+// runStarts returns the first word of every argument-vector command Runs reads in line, and every command string it hands to a shell.
+func runStarts(line string) (starts, codes []string) {
+	words := strings.Fields(line)
+	for _, run := range Runs(words[0], words[1:]) {
+		if run.Shell {
+			codes = append(codes, run.Code)
+		} else {
+			starts = append(starts, words[1+run.At])
+		}
+	}
+	return starts, codes
+}
+
+// Verify a cluster of short wrapper options ends at the first letter taking a value, which takes the rest of its word or the next word.
+func TestWrapperClustersReadGetopt(t *testing.T) {
 	cases := []struct {
-		wrapper, word      string
-		flags, owner, rest string
+		line   string
+		starts []string
+		codes  []string
 	}{
-		{"xargs", "-IfooI", "", "-I", "fooI"},
-		{"sudo", "-ul", "", "-u", "l"},
-		{"sudo", "-nl", "nl", "", ""},
-		{"env", "-viS/bin/sh", "vi", "-S", "/bin/sh"},
-		{"env", "-uS", "", "-u", "S"},
-		{"env", "-iv", "iv", "", ""},
-		{"nice", "-n5", "", "-n", "5"},
-		{"screen", "-dmS", "dm", "-S", ""},
-		{"timeout", "-", "", "", ""},
-		{"unknown", "-abc", "abc", "", ""},
+		{"xargs -IfooI echo x", []string{"echo"}, nil},
+		{"sudo -ul reboot", []string{"reboot"}, nil},
+		{"sudo -nl reboot", nil, nil},
+		{"env -viS/bin/sh x", nil, []string{"/bin/sh x"}},
+		{"env -uS x", []string{"x"}, nil},
+		{"env -iv reboot", []string{"reboot"}, nil},
+		{"nice -n5 reboot", []string{"reboot"}, nil},
+		{"screen -dmS name reboot", []string{"reboot"}, nil},
+		{"timeout - reboot", []string{"-", "reboot"}, nil},
+		{"unknown -abc reboot", nil, nil},
 	}
 	for _, c := range cases {
-		flags, owner, rest := ShortBundle(c.wrapper, c.word)
-		if flags != c.flags || owner != c.owner || rest != c.rest {
-			t.Errorf("ShortBundle(%q, %q) = %q, %q, %q, want %q, %q, %q", c.wrapper, c.word, flags, owner, rest, c.flags, c.owner, c.rest)
+		if starts, codes := runStarts(c.line); !slices.Equal(starts, c.starts) || !slices.Equal(codes, c.codes) {
+			t.Errorf("Runs(%q) starts %q and codes %q, want %q and %q", c.line, starts, codes, c.starts, c.codes)
 		}
 	}
 }
 
-func TestLongOptionCompletesSudoAbbreviations(t *testing.T) {
+// Verify LongName spells out an exact or unambiguous abbreviation of a wrapper's long option and keeps any =value.
+func TestLongNameCompletesAbbreviations(t *testing.T) {
 	cases := []struct{ wrapper, word, want string }{
 		{"sudo", "--chd=x", "--chdir=x"},
 		{"sudo", "--us", "--user"},
 		{"sudo", "--non", "--non-interactive"},
 		{"sudo", "--user", "--user"},
 		{"sudo", "--user=root", "--user=root"},
-		// Ambiguous prefixes and -- stay unchanged.
+		// Ambiguous prefixes, unknown names, short options and -- stay unchanged.
 		{"sudo", "--l", "--l"},
 		{"sudo", "--", "--"},
 		{"sudo", "--nothing", "--nothing"},
 		{"sudo", "-u", "-u"},
-		{"env", "--chd", "--chd"},
+		// Every GNU wrapper's long options abbreviate, not only sudo's.
+		{"env", "--chd", "--chdir"},
+		{"env", "--uns", "--unset"},
+		{"timeout", "--kill=1", "--kill-after=1"},
+		{"su", "--comm", "--command"},
+		{"flock", "--time", "--timeout"},
+		{"/usr/bin/chrt", "--sched-r", "--sched-runtime"},
+		{"ls", "--al", "--al"},
 	}
 	for _, c := range cases {
-		if got := LongOption(c.wrapper, c.word); got != c.want {
-			t.Errorf("LongOption(%q, %q) = %q, want %q", c.wrapper, c.word, got, c.want)
+		if got := LongName(c.wrapper, c.word); got != c.want {
+			t.Errorf("LongName(%q, %q) = %q, want %q", c.wrapper, c.word, got, c.want)
 		}
 	}
 }
 
-func TestOptionOperandTellsValuesApart(t *testing.T) {
+// Verify which wrapper options take the next word, which need an integer, and that an option the table does not know is read both ways.
+// A value strtol rejects makes the wrapper fail, but the reading is kept as a guess so the command behind it stays read; leading blanks
+// are a number, as strtol reads them.
+func TestWrapperOptionsTellValuesApart(t *testing.T) {
 	cases := []struct {
-		wrapper, word  string
-		takes, numeric bool
+		line   string
+		starts []string
 	}{
-		{"sudo", "-u", true, false},
-		{"sudo", "-h", true, false},
-		{"sudo", "-H", false, false},
-		{"sudo", "-C", true, true},
-		{"sudo", "--close-from", true, true},
-		{"sudo", "-nu", true, false},
-		{"nice", "-n", true, true},
-		{"nice", "--adjustment", true, true},
-		{"nice", "-10", false, false},
-		{"xargs", "-IfooI", false, false},
-		{"timeout", "--signal", true, false},
-		{"timeout", "--preserve-status", false, false},
-		{"ionice", "-c", true, false},
-		{"ionice", "-n", true, true},
-		{"env", "-i", false, false},
+		{"sudo -u root reboot", []string{"reboot"}},
+		{"sudo -h host reboot", []string{"host", "reboot"}},
+		{"sudo -H reboot", []string{"reboot"}},
+		{"sudo -C 3 reboot", []string{"reboot"}},
+		{"sudo -C x reboot", []string{"reboot"}},
+		{"sudo --close-from 3 reboot", []string{"reboot"}},
+		{"sudo --close-from x reboot", []string{"reboot"}},
+		{"sudo -nu root reboot", []string{"reboot"}},
+		{"nice -n 5 reboot", []string{"reboot"}},
+		{"nice -n x reboot", []string{"reboot"}},
+		{"nice --adjustment 5 reboot", []string{"reboot"}},
+		{"nice -10 reboot", []string{"reboot"}},
+		{"xargs -IfooI echo", []string{"echo"}},
+		{"timeout --signal KILL 5 reboot", []string{"reboot"}},
+		{"timeout --preserve-status 5 reboot", []string{"reboot"}},
+		{"ionice -c 3 reboot", []string{"reboot"}},
+		{"ionice -n x reboot", []string{"reboot"}},
+		{"env -i reboot", []string{"reboot"}},
+		{"env - reboot", []string{"reboot"}},
+		{"env -- - x", []string{"-"}},
+		{"nocache -D f reboot", []string{"reboot"}},
+		{"nsenter -t 1 -W reboot", []string{"reboot"}},
+		{"chrt -o reboot", []string{"reboot"}},
+		{"chrt -o 5 reboot", []string{"reboot"}},
+		{"script -q /dev/null reboot", []string{"reboot"}},
+		{"run0 -u root reboot", []string{"reboot"}},
+		{"gosu root reboot", []string{"reboot"}},
+		{"su-exec root reboot", []string{"reboot"}},
+		{"s6-setuidgid app reboot", []string{"reboot"}},
+		{"bwrap --ro-bind / / --dev /dev reboot", []string{"reboot"}},
+		{"flatpak-spawn --host reboot", []string{"reboot"}},
+		{"dbus-run-session -- reboot", []string{"reboot"}},
+		{"xvfb-run -a -s x reboot", []string{"reboot"}},
+		{"start /wait reboot", []string{"reboot"}},
+		{"call reboot", []string{"reboot"}},
+		{"env --frob V sh", []string{"V", "sh"}},
+		{"chrt -T 1000 -P 2000 0 sh", []string{"sh"}},
+		{"setpriv --ruid 0 sh", []string{"sh"}},
 	}
 	for _, c := range cases {
-		takes, numeric := OptionOperand(c.wrapper, c.word)
-		if takes != c.takes || numeric != c.numeric {
-			t.Errorf("OptionOperand(%q, %q) = %v, %v, want %v, %v", c.wrapper, c.word, takes, numeric, c.takes, c.numeric)
+		starts, _ := runStarts(c.line)
+		slices.Sort(starts)
+		if want := slices.Sorted(slices.Values(c.starts)); !slices.Equal(starts, want) {
+			t.Errorf("Runs(%q) starts %q, want %q", c.line, starts, want)
 		}
 	}
 }
@@ -177,48 +230,54 @@ func TestWholeNumberAndScreenLists(t *testing.T) {
 	}
 }
 
+// Verify a query or listing option makes a wrapper run nothing, and env -S (or an abbreviation of --split-string) hands its string to
+// be split into the command.
 func TestQueryAndSplitOptions(t *testing.T) {
 	queries := []struct {
-		wrapper, word string
-		want          bool
+		line string
+		runs bool
 	}{
-		{"command", "-v", true},
-		{"command", "-pv", true},
-		{"command", "-p", false},
-		{"sudo", "-l", true},
-		{"sudo", "-nl", true},
-		{"sudo", "-ln", true},
-		{"sudo", "-ul", false},
-		{"sudo", "-k", false},
-		{"sudo", "--list", true},
-		{"sudo", "--list=x", true},
-		{"ionice", "-p", true},
-		{"screen", "-r", true},
-		{"screen", "-ls", true},
-		{"screen", "-S", false},
-		{"nice", "-l", false},
+		{"command -v reboot", false},
+		{"command -pv reboot", false},
+		{"command -p reboot", true},
+		{"sudo -l reboot", false},
+		{"sudo -nl reboot", false},
+		{"sudo -ln reboot", false},
+		{"sudo -ul reboot", true},
+		{"sudo -k reboot", true},
+		{"sudo --list reboot", false},
+		{"sudo --list=x reboot", false},
+		{"ionice -p 1 reboot", false},
+		{"screen -r name", false},
+		{"screen -ls reboot", false},
+		{"screen -S x reboot", true},
+		{"nice -l reboot", true},
+		{"xargs --show-limits reboot", true},
+		{"screen -S s -X stuff reboot", true},
+		{"screen -S s -X quit", false},
 	}
 	for _, c := range queries {
-		if got := queryOption(c.wrapper, c.word); got != c.want {
-			t.Errorf("queryOption(%q, %q) = %v, want %v", c.wrapper, c.word, got, c.want)
+		words := strings.Fields(c.line)
+		if runs := len(Runs(words[0], words[1:])) > 0; runs != c.runs {
+			t.Errorf("Runs(%q) runs something = %v, want %v", c.line, runs, c.runs)
 		}
 	}
 	splits := []struct {
-		wrapper, word string
-		want          bool
+		line string
+		want bool
 	}{
-		{"env", "-S", true},
-		{"env", "-iS", true},
-		{"env", "-Secho", true},
-		{"env", "--split-string", true},
-		{"env", "--split-string=x", true},
-		{"env", "-uS", false},
-		{"env", "--split", false},
-		{"sudo", "-S", false},
+		{"env -S x", true},
+		{"env -iS x", true},
+		{"env -Secho", true},
+		{"env --split-string x", true},
+		{"env --split-string=x", true},
+		{"env --split x", true},
+		{"env -uS x", false},
+		{"sudo -S reboot", false},
 	}
 	for _, c := range splits {
-		if got := envSplitOption(c.wrapper, c.word); got != c.want {
-			t.Errorf("envSplitOption(%q, %q) = %v, want %v", c.wrapper, c.word, got, c.want)
+		if _, codes := runStarts(c.line); (len(codes) > 0) != c.want {
+			t.Errorf("Runs(%q) splits a string = %v, want %v", c.line, len(codes) > 0, c.want)
 		}
 	}
 }
@@ -311,7 +370,8 @@ func TestStripWrappersPutsTheVerbAtCommandPosition(t *testing.T) {
 		{"timeout +5 reboot", " reboot"},
 		{"timeout +.5 reboot", " reboot"},
 		{"timeout -s KILL .5s reboot", " reboot"},
-		{"timeout 5 5 reboot", " reboot"},
+		// timeout takes one duration, so the second 5 is the command it runs.
+		{"timeout 5 5 reboot", " 5 reboot"},
 		{"timeout " + string(rune(0x131)) + "nf reboot", " reboot"},
 		{"timeout -- 5 reboot", " reboot"},
 		{"timeout -s KILL -- 5 reboot", " reboot"},
@@ -350,12 +410,18 @@ func TestStripWrappersPutsTheVerbAtCommandPosition(t *testing.T) {
 	}
 }
 
-func TestSuCommandFindsTheCarriedString(t *testing.T) {
+// Verify su hands its -c, --command or --session-command string to the user's shell however the options are clustered, attached,
+// abbreviated or placed after the user, and that values of other options are never read as that string.
+func TestSuRunsTheCarriedString(t *testing.T) {
 	cases := []struct {
 		args []string
 		want string
 		ok   bool
 	}{
+		{[]string{"--comm", "reboot"}, "reboot", true},
+		{[]string{"--sess=reboot"}, "reboot", true},
+		// An option letter su does not know is read both ways, so the string behind it stays in view.
+		{[]string{"-\nc", "reboot"}, "reboot", true},
 		{[]string{"-c", "reboot"}, "reboot", true},
 		{[]string{"root", "-c", "reboot"}, "reboot", true},
 		{[]string{"--command", "reboot", "root"}, "reboot", true},
@@ -384,12 +450,17 @@ func TestSuCommandFindsTheCarriedString(t *testing.T) {
 		{[]string{"-u", "deploy", "--", "ls"}, "", false},
 		{[]string{"-c"}, "", false},
 		{[]string{"--command"}, "", false},
-		{[]string{"-\nc", "reboot"}, "", false},
 		{nil, "", false},
 	}
 	for _, c := range cases {
-		if got, ok := suCommand(c.args); got != c.want || ok != c.ok {
-			t.Errorf("suCommand(%q) = %q, %v, want %q, %v", c.args, got, ok, c.want, c.ok)
+		var codes []string
+		for _, run := range Runs("su", c.args) {
+			if run.Shell {
+				codes = append(codes, run.Code)
+			}
+		}
+		if ok := slices.Contains(codes, c.want); ok != c.ok || !c.ok && len(codes) > 0 {
+			t.Errorf("Runs(su %q) hands %q to the shell, want %q (%v)", c.args, codes, c.want, c.ok)
 		}
 	}
 }
@@ -543,6 +614,37 @@ func TestCarrierPayloadsBoundEachCarrierAtItsCommand(t *testing.T) {
 	for _, c := range cases {
 		if got := slices.Collect((Lexer{}).carrierPayloads(c.command, writtenRules{})); !slices.Equal(got, c.want) {
 			t.Errorf("carrierPayloads(%q) = %q, want %q", c.command, got, c.want)
+		}
+	}
+}
+
+func TestWrappedTextOnWrapperRunWithoutWords(t *testing.T) {
+	cmd := "make -f - <<< $'x:\\n\\treboot'"
+	l := New(cmd)
+	if got := l.WrappedText(cmd, 0); len(got) != 0 {
+		t.Fatalf("WrappedText(%q) = %+v, want empty", cmd, got)
+	}
+	if got := l.Incomplete(); got != "" {
+		t.Fatalf("Incomplete() = %q, want empty", got)
+	}
+}
+
+func TestPipelineFindsSimpleChainAndStopsAtCompound(t *testing.T) {
+	if got := New("a | b | sh").Pipeline("a | b | sh", 8); got != 0 {
+		t.Errorf("Pipeline(%q, 8) = %d, want 0", "a | b | sh", got)
+	}
+	if got := New("sh").Pipeline("sh", 0); got != -1 {
+		t.Errorf("Pipeline(%q, 0) = %d, want -1", "sh", got)
+	}
+	for _, compound := range []string{
+		"{ a; b; } | sh",
+		"(a; b) | sh",
+		"if true; then a; fi | sh",
+		"for x in 1; do a; done | sh",
+		"case a in a) echo x;; esac | sh",
+	} {
+		if got := New(compound).Pipeline(compound, strings.Index(compound, "sh")); got != -1 {
+			t.Errorf("Pipeline(%q, sh) = %d, want -1", compound, got)
 		}
 	}
 }

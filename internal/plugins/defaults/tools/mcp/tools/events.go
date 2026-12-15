@@ -168,6 +168,10 @@ func (p *pool) eventUtility(ctx context.Context, call *tools.Call, server, key s
 			return denied
 		}
 	}
+	// Subscribing and unsubscribing change the server's subscriptions, so each reports its start here, after any consent it waited for.
+	if key != listEvents {
+		call.Starting(ctx)
+	}
 	once := func() (string, error) {
 		callCtx, cancel := context.WithTimeout(ctx, timeout)
 		defer cancel()

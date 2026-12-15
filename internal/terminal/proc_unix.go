@@ -8,11 +8,15 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"runtime"
+	"sync"
 	"syscall"
 	"time"
 
 	"golang.org/x/sys/unix"
 
+	"github.com/nickheyer/icebath/v2/pkg/fence"
+	"github.com/nickheyer/icebath/v2/pkg/proc"
 	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
@@ -31,21 +35,15 @@ func signalOf(state *os.ProcessState) int {
 
 func brokenPipe(err error) bool { return errors.Is(err, syscall.EPIPE) }
 
-// readChunk reads from f within timeout, returning ready=false on deadline expiration.
-func readChunk(f *os.File, buf []byte, timeout time.Duration) (int, bool, error) {
-	if err := f.SetReadDeadline(time.Now().Add(timeout)); err != nil {
-		n, err := f.Read(buf)
-		if n > 0 {
-			return n, true, nil
-		}
-		return 0, false, cmp.Or(err, io.EOF)
-	}
+// OutputPipe makes the pipe a process writes its output to. Its read end takes read deadlines, so a reader can wait on it with no timer
+// and still be woken.
+func OutputPipe() (*os.File, *os.File, error) { return os.Pipe() }
+
+// readUnpolled reads from an output pipe that does not support read deadlines, blocking until output arrives or EOF regardless of timeout.
+func readUnpolled(f *os.File, buf []byte, _ time.Duration) (int, bool, error) {
 	n, err := f.Read(buf)
 	if n > 0 {
 		return n, true, nil
-	}
-	if errors.Is(err, os.ErrDeadlineExceeded) {
-		return 0, false, nil
 	}
 	return 0, false, cmp.Or(err, io.EOF)
 }
@@ -58,13 +56,86 @@ func NewSession(cmd *exec.Cmd) {
 	cmd.SysProcAttr.Setsid = true
 }
 
-// launch starts cmd as its own process group leader.
-func launch(cmd *exec.Cmd) error { return cmd.Start() }
+// launch starts cmd as its own process group leader under the hold the operating system keeps on the locked skills, so neither cmd nor
+// anything it starts can write them, and keeps the session it leads.
+func launch(cmd *exec.Cmd) error { return begin(cmd, fence.Start) }
+
+// carry starts cmd like launch, but outside OS skill-lock protection. Used for transport clients targeting remote hosts or containers
+// (which do not write locally on the command's behalf) and commands permitted to elevate to root (which unprivileged OS locks cannot bind).
+func carry(cmd *exec.Cmd) error { return begin(cmd, (*exec.Cmd).Start) }
+
+// begin starts cmd through start and keeps the session it leads.
+func begin(cmd *exec.Cmd, start func(*exec.Cmd) error) error {
+	err := start(cmd)
+	if err == nil {
+		lead(cmd)
+	}
+	return err
+}
+
+// ledMost bounds the sessions kept.
+const ledMost = 1 << 16
+
+// led tracks process sessions launched by this process, keyed by session leader PID and start time, oldest first.
+// Child processes remain in their session even after their parent exits, distinguishing detached commands from user programs
+// unless a command creates a new session.
+var led = struct {
+	sync.Mutex
+	born  map[int]int64
+	order []int
+}{born: map[int]int64{}}
+
+// lead keeps the session a started command leads.
+func lead(cmd *exec.Cmd) {
+	if cmd.Process == nil || cmd.SysProcAttr == nil || !cmd.SysProcAttr.Setsid {
+		return
+	}
+	pid := cmd.Process.Pid
+	born, _ := proc.Born(pid)
+	led.Lock()
+	defer led.Unlock()
+	if _, kept := led.born[pid]; !kept {
+		led.order = append(led.order, pid)
+	}
+	led.born[pid] = born
+	for len(led.order) > ledMost {
+		delete(led.born, led.order[0])
+		led.order = led.order[1:]
+	}
+}
+
+// inLed reports whether process pid is in a session this process started a command in. The number of a session is not given to
+// another process while any process is left in the session, so a leader that is alive with another birth is a later process that
+// took the number once the session was gone, and the session is forgotten.
+func inLed(pid int) bool {
+	session, ok := proc.Session(pid)
+	if !ok {
+		return false
+	}
+	led.Lock()
+	defer led.Unlock()
+	born, kept := led.born[session]
+	if !kept {
+		return false
+	}
+	if now, alive := proc.Born(session); alive && now != born {
+		delete(led.born, session)
+		return false
+	}
+	return true
+}
 
 // enter is a no-op on Unix because NewSession already assigns the process group.
 func enter(*exec.Cmd) {}
 
-func groupOf(pid int) (int, error) { return syscall.Getpgid(pid) }
+func groupOf(pid int) (int, error) { return unix.Getpgid(pid) }
+
+// selfPgrp returns the current process's process group ID across all Unix platforms (including Solaris and AIX,
+// where syscall.Getpgrp is absent and unix.Getpgrp signatures differ).
+func selfPgrp() int {
+	pgrp, _ := unix.Getpgid(0)
+	return pgrp
+}
 
 func terminate(pid int) { signal(pid, syscall.SIGTERM) }
 func kill(pid int)      { signal(pid, syscall.SIGKILL) }
@@ -77,7 +148,7 @@ func signal(pid int, sig syscall.Signal) {
 
 // GroupGone reports whether no processes remain in pgid.
 func GroupGone(pgid int) bool {
-	if pgid <= 0 || pgid == syscall.Getpgrp() {
+	if pgid <= 0 || pgid == selfPgrp() {
 		return true
 	}
 	return errors.Is(syscall.Kill(-pgid, 0), syscall.ESRCH)
@@ -85,7 +156,7 @@ func GroupGone(pgid int) bool {
 
 // SignalGroup sends SIGTERM (or SIGKILL if force) to pgid, returning ErrGone when empty.
 func SignalGroup(pgid int, force bool) error {
-	if pgid <= 0 || pgid == syscall.Getpgrp() {
+	if pgid <= 0 || pgid == selfPgrp() {
 		return ErrGone
 	}
 	sig := syscall.SIGTERM
@@ -104,8 +175,8 @@ var ErrGone = errors.New("The process is no longer running.")
 
 // leadsGroup reports whether pid is the leader of a distinct process group.
 func leadsGroup(pid int) bool {
-	pgid, err := syscall.Getpgid(pid)
-	return err == nil && pgid == pid && pgid != syscall.Getpgrp()
+	pgid, err := unix.Getpgid(pid)
+	return err == nil && pgid == pid && pgid != selfPgrp()
 }
 
 // descendant records a child PID and its start timestamp to guard against PID reuse.
@@ -156,7 +227,7 @@ func sweep(descendants []descendant, pgid int) {
 		if !d.running() {
 			continue
 		}
-		if g, err := syscall.Getpgid(d.pid); err == nil && g == pgid {
+		if g, err := unix.Getpgid(d.pid); err == nil && g == pgid {
 			continue
 		}
 		kill(d.pid)
@@ -206,12 +277,12 @@ func killTree(p *HostProc) error {
 	pid := p.Pid()
 	if _, exited := p.Poll(); exited {
 		// Once reaped, pid may be reused; only signal the recorded group if its leader start time still matches.
-		if p.pgid > 0 && p.pgidStart != 0 && p.pgid != syscall.Getpgrp() && leaderIsOurs(p.pgid, p.pgidStart) {
+		if p.pgid > 0 && p.pgidStart != 0 && p.pgid != selfPgrp() && leaderIsOurs(p.pgid, p.pgidStart) {
 			signalGroup(p, p.pgid)
 		}
 		return nil
 	}
-	pgid, err := syscall.Getpgid(pid)
+	pgid, err := unix.Getpgid(pid)
 	if err != nil {
 		if p.pgid == 0 {
 			return err
@@ -225,7 +296,7 @@ func killTree(p *HostProc) error {
 		killKnown(p, descendants)
 		return nil
 	}
-	if pgid == syscall.Getpgrp() {
+	if pgid == selfPgrp() {
 		killKnown(p, descendants)
 	} else {
 		switch err := signalGroup(p, pgid); {
@@ -243,11 +314,11 @@ func killTree(p *HostProc) error {
 func forceKillTree(p *HostProc) {
 	pgid := p.pgid
 	if pgid == 0 {
-		if g, err := syscall.Getpgid(p.Pid()); err == nil {
+		if g, err := unix.Getpgid(p.Pid()); err == nil {
 			pgid = g
 		}
 	}
-	if pgid != 0 && pgid != syscall.Getpgrp() && leaderIsOurs(pgid, p.pgidStart) {
+	if pgid != 0 && pgid != selfPgrp() && leaderIsOurs(pgid, p.pgidStart) {
 		syscall.Kill(-pgid, syscall.SIGKILL)
 	}
 	p.Kill()
@@ -277,8 +348,14 @@ func Searchable(path string) bool { return unix.Access(path, unix.X_OK) == nil }
 // Writable reports whether the directory at path has write and execute permissions.
 func Writable(path string) bool { return unix.Access(path, unix.W_OK|unix.X_OK) == nil }
 
-// ptyAvailable reports whether /dev/ptmx is present on this host.
+// ptyAvailable reports whether a PTY master clone device is present on this host.
 func ptyAvailable() bool {
-	_, err := os.Stat("/dev/ptmx")
-	return err == nil
+	if _, err := os.Stat("/dev/ptmx"); err == nil {
+		return true
+	}
+	if runtime.GOOS == "aix" {
+		_, err := os.Stat("/dev/ptc")
+		return err == nil
+	}
+	return false
 }

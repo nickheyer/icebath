@@ -189,6 +189,8 @@ type facts struct {
 	By        string   `json:"started_by,omitempty"`
 	Quiet     bool     `json:"quiet,omitempty"`
 	Subagents []string `json:"subagent_ids,omitempty"`
+	// Chat sender from the delegating turn (zero when local). Result turns and resumed units inherit this author.
+	Sender tools.Author `json:"sender,omitzero"`
 	// Process key that queued a late result into the session.
 	Placed string `json:"placed_by,omitempty"`
 	// One-time notification flags for title announcement and late-result explanation.
@@ -729,7 +731,7 @@ func (g *delegations) taskFailed(b *batch, e *entry) {
 	if e.TaskIndex >= 0 && e.TaskIndex < len(b.children) && b.children[e.TaskIndex] != nil {
 		notice.DataUse = g.a.sessionsUse(b.children[e.TaskIndex].session())
 	}
-	if err := g.a.deliver(b.parent, notice); err != nil {
+	if err := g.a.deliver(b.parent, notice, b.author); err != nil {
 		log.Debug().Err(err).Msg("task failure notice failed")
 	}
 }
@@ -926,7 +928,8 @@ func (g *delegations) start(b *batch) error {
 	a := b.a
 	r := &record{ID: b.unit, Session: b.parent.sessionID(), Profile: b.cfg.Profile(), Context: b.context, Role: b.role,
 		State: string(authority.DelegationRunning), Dispatched: time.Now(), Owner: a.processKey(),
-		facts: facts{By: b.by, Quiet: b.quiet, Transcripts: map[string]string{}, Cwd: a.workspace(b.parent, b.cfg, b.call.Env.Cwd)}}
+		facts: facts{By: b.by, Quiet: b.quiet, Sender: b.author, Transcripts: map[string]string{}, Cwd: a.workspace(b.parent, b.cfg,
+			b.call.Env.Cwd)}}
 	r.origin = r.Session
 	if b.grouped {
 		r.Group = &b.group
@@ -1908,17 +1911,23 @@ func gitHint(cwd string) string {
 	if !fsx.IsDir(cwd) {
 		return ""
 	}
-	ctx := context.Background()
-	head, ok := git.Output(ctx, cwd, nil, 5*time.Second, "log", "-1", "--format=%h %s")
+	ctx := git.Remembering(context.Background())
+	// Uses a hardened git environment because the subagent working directory is untrusted and repo git config could run
+	// arbitrary hooks, fsmonitor helpers, filters, or signing programs.
+	env := git.RepoEnv(ctx, nil, cwd)
+	if env == nil {
+		return ""
+	}
+	head, ok := git.Output(ctx, cwd, env, 5*time.Second, git.LogArgs("-1", "--format=%h %s")...)
 	if !ok {
 		return ""
 	}
 	branch := "?"
-	if b, ok := git.Output(ctx, cwd, nil, 5*time.Second, "rev-parse", "--abbrev-ref", "HEAD"); ok && b != "" {
+	if b, ok := git.Output(ctx, cwd, env, 5*time.Second, "rev-parse", "--abbrev-ref", "HEAD"); ok && b != "" {
 		branch = b
 	}
 	dirty := "an unknown number of uncommitted files"
-	if status, ok := git.Output(ctx, cwd, nil, 5*time.Second, "status", "--porcelain"); ok {
+	if status, ok := git.Output(ctx, cwd, env, 5*time.Second, "status", "--porcelain"); ok {
 		dirty = strs.Count(len(git.Lines(status)), "uncommitted file")
 	}
 	return fmt.Sprintf("%s @ %s (%s) in %s", strings.TrimSpace(branch), strings.TrimSpace(head), dirty, cwd)

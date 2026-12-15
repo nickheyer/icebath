@@ -42,7 +42,9 @@ CREATE TABLE IF NOT EXISTS tasks (
   scheduled_until INTEGER,
   role TEXT NOT NULL DEFAULT '',
   project TEXT NOT NULL DEFAULT '',
-  writable TEXT NOT NULL DEFAULT '[]'
+  writable TEXT NOT NULL DEFAULT '[]',
+  author TEXT NOT NULL DEFAULT '',
+  guard TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS task_links (
   parent_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
@@ -109,6 +111,7 @@ CREATE TABLE IF NOT EXISTS subscriptions (
   seen INTEGER NOT NULL DEFAULT 0,
   pinged INTEGER NOT NULL DEFAULT 0,
   failures INTEGER NOT NULL DEFAULT 0,
+  author TEXT NOT NULL DEFAULT '',
   PRIMARY KEY (task_id, place, chat, thread)
 );
 CREATE INDEX IF NOT EXISTS tasks_lane ON tasks(status, priority DESC, created_at);

@@ -51,3 +51,36 @@ func TestPathsCompleted(t *testing.T) {
 		}
 	}
 }
+
+// TestServedPathsCompleteNothingWhileTheServerIsElsewhere verifies that a path the server reads completes from this computer's files
+// while the server shares them, and completes nothing, with help naming whose files the path is on, while the server runs on another
+// computer. A path field the window reads keeps completing.
+func TestServedPathsCompleteNothingWhileTheServerIsElsewhere(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "beta"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	completed := func(env *Env, served bool) (*Form, string) {
+		form := NewForm(env, FormSpec{Fields: []Field{{ID: "path", Value: dir + "/b", Path: PathFolder, Served: served}}})
+		for read := form.complete(); read != nil; {
+			_, read = form.Update(read())
+		}
+		return form, form.Values()["path"]
+	}
+	if _, got := completed(&Env{ProjectDir: dir}, true); got != dir+"/beta/" {
+		t.Errorf("a served path with the server on this computer completed to %q, want %q", got, dir+"/beta/")
+	}
+	form, got := completed(&Env{ProjectDir: dir, Elsewhere: true}, true)
+	if got != dir+"/b" {
+		t.Errorf("a served path with the server elsewhere completed to %q, want it left as typed", got)
+	}
+	if form.Answers("form.complete") {
+		t.Error("Tab is offered for path completion on a served path while the server is elsewhere")
+	}
+	if help := form.fields[0].Help; help != servedElsewhere {
+		t.Errorf("served path help = %q, want %q", help, servedElsewhere)
+	}
+	if _, got := completed(&Env{ProjectDir: dir, Elsewhere: true}, false); got != dir+"/beta/" {
+		t.Errorf("a path the window reads completed to %q with the server elsewhere, want %q", got, dir+"/beta/")
+	}
+}

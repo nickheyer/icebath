@@ -14,10 +14,10 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	cronconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/pausing"
-	filesconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/files/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/runner"
 	"github.com/nickheyer/icebath/v2/internal/tools"
+	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -131,6 +131,9 @@ func (s *Scheduler) Edit(ctx context.Context, cfg *config.Config, ref string, sp
 		if err := s.apply(cfg, &changed, spec, false); err != nil {
 			return nil, err
 		}
+		if err := steered(ctx, job, repurposed(job, &changed)); err != nil {
+			return nil, err
+		}
 		if changed.Name != "" && !strings.EqualFold(changed.Name, job.Name) &&
 			slices.ContainsFunc(jobs, func(j *Job) bool { return j != job && strings.EqualFold(j.Name, changed.Name) }) {
 			return nil, fmt.Errorf("A job named %q already exists.", changed.Name)
@@ -193,7 +196,7 @@ func (s *Scheduler) apply(cfg *config.Config, job *Job, spec Spec, creating bool
 		job.Skills = strs.Unique(strs.List(*spec.Skills))
 	}
 	if spec.Writable != nil {
-		folders, err := filesconfig.JobFolders(*spec.Writable)
+		folders, err := toolsconfig.JobFolders(*spec.Writable)
 		if err != nil {
 			return err
 		}

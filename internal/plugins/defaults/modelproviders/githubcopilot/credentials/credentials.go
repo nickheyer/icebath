@@ -419,7 +419,9 @@ func (s *source) Due(account credentials.Account) bool {
 	return true
 }
 
-// Renew exchanges the account's GitHub token for a Copilot API token, preserving any valid cached token on failure.
+// Renew exchanges the account's GitHub token for a Copilot API token. A token that is close to its expiry stays in use when the
+// exchange fails. A fresh token is only renewed because the provider turned it down, so it is dropped before the exchange and the
+// renewal never answers with it again.
 func (s *source) Renew(ctx context.Context, account credentials.Account) (bool, error) {
 	if account.Spec() != githubcopilotconfig.CopilotName || !chosen(account) {
 		return false, nil
@@ -431,6 +433,8 @@ func (s *source) Renew(ctx context.Context, account credentials.Account) (bool, 
 	rawToken := found.APIKey
 	isOAuth := authKind(rawToken) == provider.AuthOAuth
 	key := s.id(account, rawToken)
+	// The fresh token the caller was handed, if any. A renewal asked for while one exists means the provider turned that token down.
+	seen, _ := s.cached(key)
 	s.mu.Lock()
 	lock, ok := s.locks[key]
 	if !ok {
@@ -440,13 +444,29 @@ func (s *source) Renew(ctx context.Context, account credentials.Account) (bool, 
 	s.mu.Unlock()
 	lock.Lock()
 	defer lock.Unlock()
-	if _, fresh := s.cached(key); fresh {
+	// A different fresh token is the renewal: another caller exchanged while this one waited for the lock, or another process did
+	// and left its token in the profile cache.
+	if now, fresh := s.cached(key); fresh && now.Token != seen.Token {
+		return true, nil
+	}
+	profile, hash, _ := strings.Cut(key, "/")
+	if kept, ok := s.load(profile)[hash]; ok && kept.fresh() && kept.Token != seen.Token {
+		s.mu.Lock()
+		s.tokens[key] = kept
+		s.mu.Unlock()
 		return true, nil
 	}
 	s.mu.Lock()
 	delete(s.failures, key)
 	delete(s.lastErr, key)
+	if seen.Token != "" {
+		delete(s.tokens, key)
+	}
 	s.mu.Unlock()
+	// Clears the rejected token on disk so it is never reused even if the refresh exchange below fails.
+	if seen.Token != "" {
+		s.save(key, exchanged{})
+	}
 	token, permanent, err := s.exchange(ctx, account.Fields.Getenv, rawToken, key)
 	if err != nil {
 		if ctx.Err() != nil && !permanent {

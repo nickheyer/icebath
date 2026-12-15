@@ -621,7 +621,7 @@ func (p *Pump) sendFrom(ctx context.Context, installation, called string, op que
 		}
 		files = append(files, kept)
 	}
-	sender := room.Actor{Kind: room.ActorUser, ID: "peer:" + installation, Name: strs.Filled(strings.TrimSpace(said.Name), called)}
+	sender := room.Actor{Kind: room.ActorUser, ID: room.PeerActor + installation, Name: strs.Filled(strings.TrimSpace(said.Name), called)}
 	draft, err := policy.Say(found, said.Client, sender, said.Thread, said.Text, files)
 	if err != nil {
 		return ruled(err)

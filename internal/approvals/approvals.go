@@ -2,6 +2,7 @@ package approvals
 
 import (
 	"context"
+	"errors"
 	"os"
 	"slices"
 	"strconv"
@@ -127,8 +128,10 @@ type Approvals struct {
 	// observers are notified whenever pending prompts change for any session, keyed by registration ID.
 	observers map[int]func(session string, prompts []Prompt)
 	observed  int
-	// yoloed callbacks run when per-session yolo mode changes.
-	yoloed []func(session string)
+	// modeChanged callbacks run whenever a session's approval mode changes.
+	modeChanged []func(session string)
+	// follows maps an inheriting session (via Inherit) to its parent session until it sets an explicit mode override.
+	follows map[string]string
 	// hooks receives approval request, response, and human-input events.
 	hooks *hooks.Hooks
 	// transportEnds records transport prompt outcomes by transport name, or nil.
@@ -141,12 +144,12 @@ type Approvals struct {
 	rule atomic.Pointer[func() *regexp2.Regexp]
 }
 
-// session stores per-session approval grants, mode overrides, yolo state, and pending prompts.
+// session stores per-session approval grants, the mode override, and pending prompts.
 type session struct {
 	// approved stores session-scoped grant keys scoped by profile via grantKey.
 	approved map[string]bool
-	yolo     bool
-	// Explicit per-session approval mode ("manual", "smart", or "off"), or "" when inheriting the profile mode.
+	// Explicit per-session approval mode ("manual", "smart", or "off"), or "" when inheriting the profile mode. Off is what skipping
+	// approvals (yolo) means for a session: there is no second field that could say otherwise.
 	mode string
 	// queue stores pending prompts in FIFO order.
 	queue []*prompt
@@ -260,17 +263,13 @@ func (a *Approvals) session(id string) *session {
 	return s
 }
 
-// Skips reports whether session id bypasses approval prompts via launch flag or session yolo mode.
-func (a *Approvals) Skips(id string) bool {
-	return a.launch || a.Yolo(id)
-}
-
-// Yolo reports whether per-session yolo mode is enabled for session id.
+// Yolo reports whether the mode session id holds for itself is the off mode, whether or not that mode governs the session: Skipping
+// reports whether the session runs without asking.
 func (a *Approvals) Yolo(id string) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	s := a.sessions[id]
-	return s != nil && (s.yolo || s.mode == approvalsconfig.Off)
+	return s != nil && s.mode == approvalsconfig.Off
 }
 
 // SessionMode returns the active per-session mode override ("manual", "smart", or "off") for id, or "" when inheriting the profile mode.
@@ -280,113 +279,227 @@ func (a *Approvals) SessionMode(id string) string {
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	s := a.sessions[id]
-	if s == nil {
-		return ""
-	}
-	if s.mode != "" {
+	if s := a.sessions[id]; s != nil {
 		return s.mode
-	}
-	if s.yolo {
-		return approvalsconfig.Off
 	}
 	return ""
 }
 
 // EffectiveMode returns the approval mode governing session id ("manual", "smart", or "off"), honoring launch and per-session overrides.
+// A mode the managed policy pins is the least any session asks: neither the launch setting nor a session's own mode asks less.
 func (a *Approvals) EffectiveMode(cfg *config.Config, id string) string {
-	if a.launch {
-		return approvalsconfig.Off
+	mode := Mode(cfg)
+	switch override := a.SessionMode(id); {
+	case a.launch:
+		mode = approvalsconfig.Off
+	case override != "":
+		mode = override
 	}
-	if id != "" {
-		a.mu.Lock()
-		s := a.sessions[id]
-		var override string
-		if s != nil {
-			switch {
-			case s.yolo || s.mode == approvalsconfig.Off:
-				override = approvalsconfig.Off
-			case s.mode != "":
-				override = s.mode
-			}
-		}
-		a.mu.Unlock()
-		if override != "" {
-			return override
-		}
+	if pin, ok := pinned(cfg); ok && Asking(mode) < Asking(pin) {
+		return pin
 	}
-	return Mode(cfg)
+	return mode
 }
 
-// Launched reports whether ICEBATH_YOLO_MODE was enabled at startup.
-func (a *Approvals) Launched() bool {
-	return a.launch
+// pinned returns the mode the managed policy pins approvals.mode to in cfg, and whether it pins one.
+func pinned(cfg *config.Config) (string, bool) {
+	_, setting, _ := cfg.Setting(approvalsconfig.Mode)
+	if source, _ := cfg.Source(setting); source != config.FromManaged {
+		return "", false
+	}
+	return Mode(cfg), true
 }
 
-// SetYolo enables or disables per-session yolo mode for id, clearing any per-session mode override when disabled, and notifies OnYolo hooks on changes.
+// Pinned returns the mode the managed policy pins the profile of cfg to ("manual", "smart" or "off"), or "" when it pins none. No
+// session's own mode and no launch setting has the agent ask less than a pinned mode.
+func Pinned(cfg *config.Config) string {
+	pin, _ := pinned(cfg)
+	return pin
+}
+
+// belowPin reports whether mode asks less than the mode the managed policy pins in cfg, so it cannot govern a session there.
+func belowPin(cfg *config.Config, mode string) bool {
+	pin, ok := pinned(cfg)
+	return ok && Asking(mode) < Asking(pin)
+}
+
+// pinRefusal says why a session of cfg cannot be given a mode that asks less than the pinned one.
+func pinRefusal(cfg *config.Config) error {
+	return errors.New(cfg.Pinner() + " pins Mode to " + ModeTitle(cfg, Pinned(cfg)) + ", so this session cannot ask less.")
+}
+
+// Launching reports whether ICEBATH_YOLO_MODE disables approvals for cfg: set at startup and not overridden by a stricter managed pin.
+func (a *Approvals) Launching(cfg *config.Config) bool {
+	return a.launch && !belowPin(cfg, approvalsconfig.Off)
+}
+
+// Own returns the mode session id has for itself as it counts under cfg ("manual", "smart" or "off"), or "" when it follows its
+// profile's mode, which it also does while its own mode asks less than the mode the managed policy pins.
+func (a *Approvals) Own(cfg *config.Config, id string) string {
+	if mode := a.SessionMode(id); mode != "" && !belowPin(cfg, mode) {
+		return mode
+	}
+	return ""
+}
+
+// Skipping reports whether session id of cfg runs without asking on its own account: by the launch setting or by its own off mode,
+// and never while the managed policy pins a mode that asks more.
+func (a *Approvals) Skipping(cfg *config.Config, id string) bool {
+	return a.Launching(cfg) || a.Own(cfg, id) == approvalsconfig.Off
+}
+
+// SetYolo makes session id skip approvals (the off mode) or follow the profile's mode again, and notifies the OnMode hooks when that
+// changes the session's mode.
 func (a *Approvals) SetYolo(id string, on bool) {
-	a.mu.Lock()
-	s := a.session(id)
-	changed := s.yolo != on
-	s.yolo = on
+	mode := ""
 	if on {
-		s.mode = approvalsconfig.Off
-	} else {
-		s.mode = ""
+		mode = approvalsconfig.Off
 	}
-	hooks := a.yoloed
+	a.setMode(id, mode)
+}
+
+// setMode updates session id's explicit mode override, detaches it from any inherited parent, propagates the mode to dependent sessions,
+// and triggers OnMode hooks for every affected session.
+func (a *Approvals) setMode(id, mode string) {
+	a.mu.Lock()
+	delete(a.follows, id)
+	changed := a.spread(id, mode, nil)
+	hooks := a.modeChanged
 	a.mu.Unlock()
-	if changed {
+	for _, session := range changed {
+		for _, hook := range hooks {
+			hook(session)
+		}
+	}
+}
+
+// spread applies mode to session id and all dependent sessions, appending every updated session ID to changed.
+// Caller must hold a.mu.
+func (a *Approvals) spread(id, mode string, changed []string) []string {
+	s := a.session(id)
+	if s.mode != mode {
+		s.mode = mode
+		changed = append(changed, id)
+	}
+	for follower, followed := range a.follows {
+		// A session is listed once, so a ring of followers, which nothing makes, would end here too.
+		if followed == id && !slices.Contains(changed, follower) && a.sessions[follower] != nil && a.sessions[follower].mode != mode {
+			changed = a.spread(follower, mode, changed)
+		}
+	}
+	return changed
+}
+
+// Inherit copies session parent's mode override (or profile default) to child and keeps child synchronized until child sets an explicit
+// override, so subagents mirror their parent session even across mid-run mode changes. Fires OnMode hooks if child's mode changes.
+func (a *Approvals) Inherit(child, parent string) {
+	if child == "" || parent == "" || child == parent {
+		return
+	}
+	a.mu.Lock()
+	mode := ""
+	if s := a.sessions[parent]; s != nil {
+		mode = s.mode
+	}
+	if a.follows == nil {
+		a.follows = map[string]string{}
+	}
+	a.follows[child] = parent
+	changed := a.spread(child, mode, nil)
+	hooks := a.modeChanged
+	a.mu.Unlock()
+	for _, session := range changed {
+		for _, hook := range hooks {
+			hook(session)
+		}
+	}
+}
+
+// OnMode registers a callback invoked whenever a session's approval mode changes via SetSessionMode, SetYolo, Skip, or session
+// continuation. SessionMode returns the new mode.
+func (a *Approvals) OnMode(fn func(session string)) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.modeChanged = append(a.modeChanged, fn)
+}
+
+// Restore applies a persisted approval mode ("manual", "smart", "off", or "" for profile default) to a loaded session and reports whether
+// it was applied. Unknown modes and modes less strict than cfg's managed policy pin are cleared. If the session already received an
+// explicit override before loading, that override stays and OnMode hooks run to update storage. Ignored under launch-wide skip mode.
+func (a *Approvals) Restore(cfg *config.Config, id, mode string) bool {
+	if a.Launching(cfg) || id == "" {
+		return false
+	}
+	if mode != "" && (!moded(mode) || belowPin(cfg, mode)) {
+		mode = ""
+	}
+	a.mu.Lock()
+	s := a.sessions[id]
+	switch {
+	case s != nil && s.mode != "" && s.mode != mode:
+		hooks := a.modeChanged
+		a.mu.Unlock()
 		for _, hook := range hooks {
 			hook(id)
 		}
-	}
-}
-
-// OnYolo registers a callback invoked whenever per-session yolo mode changes.
-func (a *Approvals) OnYolo(fn func(session string)) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.yoloed = append(a.yoloed, fn)
-}
-
-// Restore enables yolo mode for a session loaded with persisted=true, returning true if changed. Ignored under launch-level yolo.
-func (a *Approvals) Restore(id string, persisted bool) bool {
-	if !persisted || a.launch {
+		return false
+	case mode == "" || s != nil && s.mode == mode:
+		a.mu.Unlock()
 		return false
 	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	s := a.session(id)
-	if s.yolo {
-		return false
-	}
-	s.yolo = true
-	if s.mode == "" {
-		s.mode = approvalsconfig.Off
-	}
+	a.session(id).mode = mode
+	a.mu.Unlock()
 	return true
+}
+
+// Asking ranks approval modes by strictness: off=0, smart=1, manual=2. Lowering the rank reduces protection. Unrecognized mode strings
+// default to manual's rank, matching Mode.
+func Asking(mode string) int {
+	switch mode {
+	case approvalsconfig.Off:
+		return 0
+	case approvalsconfig.Smart:
+		return 1
+	}
+	return 2
 }
 
 // Mode returns the effective approval mode (manual, smart, or off). Boolean YAML values map false to off and true to manual, and unknown strings
 // default to manual with a warning.
 func Mode(cfg *config.Config) string {
-	switch value := cfg.Get(approvalsconfig.Mode).(type) {
+	mode, known := modeOf(cfg.Get(approvalsconfig.Mode))
+	if !known {
+		log.Warn().Msgf("Unknown approvals.mode %q, defaulting to 'manual'. Valid values: manual, smart, off",
+			cast.ToString(cfg.Written(approvalsconfig.Mode)))
+	}
+	return mode
+}
+
+// DefaultMode returns the default approval mode for an unconfigured profile (used by ResetMode), parsed identically to Mode.
+func DefaultMode(cfg *config.Config) string {
+	_, setting, _ := cfg.Setting(approvalsconfig.Mode)
+	mode, _ := modeOf(setting.Default)
+	return mode
+}
+
+// modeOf parses a configured mode value: case-insensitive mode names, false as off, and anything else as manual.
+// known is false for non-empty unrecognized strings.
+func modeOf(value any) (mode string, known bool) {
+	switch value := value.(type) {
 	case bool:
 		if !value {
-			return approvalsconfig.Off
+			return approvalsconfig.Off, true
 		}
 	case string:
 		switch mode := strings.ToLower(strings.TrimSpace(value)); mode {
 		case approvalsconfig.Manual, approvalsconfig.Smart, approvalsconfig.Off:
-			return mode
+			return mode, true
 		case "":
 		default:
-			log.Warn().Msgf("Unknown approvals.mode %q, defaulting to 'manual'. Valid values: manual, smart, off",
-				cast.ToString(cfg.Written(approvalsconfig.Mode)))
+			return approvalsconfig.Manual, false
 		}
 	}
-	return approvalsconfig.Manual
+	return approvalsconfig.Manual, true
 }
 
 // Confirms reports whether destructive slash commands require user confirmation.

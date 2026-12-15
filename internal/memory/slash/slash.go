@@ -87,7 +87,7 @@ func (c commands) answer(ctx context.Context, call *slash.Call) (string, error) 
 		}
 		return c.refused(ctx, cfg, id)
 	case "approval", "mode":
-		return approval(cfg, given)
+		return approval(ctx, cfg, given)
 	case "status":
 		return c.status(ctx, cfg), nil
 	case "services", "providers":
@@ -247,7 +247,7 @@ func (c commands) refused(ctx context.Context, cfg *config.Config, id string) (s
 }
 
 // approval turns approval for note changes on or off, or reports the current approval state
-func approval(cfg *config.Config, given slash.Given) (string, error) {
+func approval(ctx context.Context, cfg *config.Config, given slash.Given) (string, error) {
 	if len(given.Words) == 0 {
 		return state(cfg) + "\nSet it with /memory approval on or off.", nil
 	}
@@ -259,8 +259,13 @@ func approval(cfg *config.Config, given slash.Given) (string, error) {
 	if !known {
 		return "", given.Wrong("Say on or off.")
 	}
+	// Disabling approval lets the agent edit profile notes automatically for all users, so senders restricted by
+	// tools.GuardOf cannot disable it. Re-enabling approval is always allowed.
+	if why := tools.GuardOf(ctx); !on && why != "" {
+		return "", errors.New(why)
+	}
 	if err := cfg.Change(memoryconfig.WriteApproval, on); err != nil {
-		return "", fmt.Errorf("failed to update note approval setting: %s", strs.Sentence(err.Error()))
+		return "", fmt.Errorf("Failed to update the note approval setting: %s", strs.Sentence(err.Error()))
 	}
 	return state(cfg), nil
 }

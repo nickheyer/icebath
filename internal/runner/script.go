@@ -21,6 +21,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/profile"
 	profileconfig "github.com/nickheyer/icebath/v2/internal/profile/config"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
+	"github.com/nickheyer/icebath/v2/pkg/fence"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -47,12 +48,12 @@ func scriptPath(cfg *config.Config, script string) (string, error) {
 	if !filepath.IsAbs(path) {
 		path = filepath.Join(dir, path)
 	}
-	resolved, err := filepath.EvalSymlinks(path)
+	resolved, err := fsx.Real(path)
 	if err != nil {
 		return "", fmt.Errorf("Script %s not found. Scripts are looked up only in this profile's scripts folder, %s. If the job was copied "+
 			"from another profile, copy the script there too, or edit the job to name a script that is there.", script, dir)
 	}
-	root, err := filepath.EvalSymlinks(dir)
+	root, err := fsx.Real(dir)
 	if err != nil || !fsx.Within(resolved, root) {
 		return "", fmt.Errorf("Script %s is outside %s, where scripts must reside.", script, dir)
 	}
@@ -120,7 +121,7 @@ var pythonImage = regexp.MustCompile(`^python[0-9]*(\.[0-9]+)*$`)
 // pythonic reports whether the executable at path, and the file a link there points to, are console Python executables.
 func pythonic(path string) bool {
 	names := []string{filepath.Base(path)}
-	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+	if resolved, err := fsx.Real(path); err == nil {
 		names = append(names, filepath.Base(resolved))
 	}
 	for _, name := range names {
@@ -185,7 +186,8 @@ func (r *Runner) Exec(ctx context.Context, cfg *config.Config, p Process) (Ran, 
 	cmd.Stdout, cmd.Stderr = outW, errW
 	terminal.NewSession(cmd)
 	proc.HideWindow(cmd)
-	err = cmd.Start()
+	// A scheduled script can be one the agent wrote, so it starts under the hold the operating system keeps on the locked skills.
+	err = fence.Start(cmd)
 	fsx.CloseAll(outW, errW)
 	if err != nil {
 		fsx.CloseAll(outR, errR)

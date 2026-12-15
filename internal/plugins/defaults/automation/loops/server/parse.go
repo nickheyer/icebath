@@ -42,12 +42,16 @@ const LoopHelp = "/loop [interval] <prompt> [--times N] [--forever] [--later] [-
 	"  /loop every 1.5h summarize the inbox   1.5h, 90min, and 1d spellings work too\n" +
 	"/loop status, /loop pause, /loop resume, and /loop stop control it; /loops lists all loops.\n" +
 	"Without a loop on the session, those controls reach its heartbeat.\n" +
+	"/loop writable <folder>... sets the folders its wakeups may change without asking, /loop writable clear removes them, and\n" +
+	"/loop writable shows them. Quote a folder whose name has spaces.\n" +
 	"A loop also ends when the agent ends a reply with " + Complete + "."
 
 // HeartbeatHelp describes /heartbeat usage and subcommands.
 const HeartbeatHelp = "/heartbeat every <interval> <prompt>, such as /heartbeat every 10m check CI or /heartbeat every 2 hours read the inbox.\n" +
 	"The prompt runs once the session has been idle for the interval, and again after each further idle interval.\n" +
 	"/heartbeat status, /heartbeat pause, /heartbeat resume, and /heartbeat stop control it; /loops lists all heartbeats.\n" +
+	"/heartbeat writable <folder>... sets the folders its wakeups may change without asking, /heartbeat writable clear removes them,\n" +
+	"and /heartbeat writable shows them. Quote a folder whose name has spaces.\n" +
 	"For a fixed schedule that does not wait for idle time, use /loop <interval> <prompt> --later --forever."
 
 // minHeartbeat is the minimum allowed heartbeat interval.

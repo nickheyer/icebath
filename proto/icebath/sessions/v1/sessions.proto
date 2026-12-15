@@ -157,8 +157,8 @@ message Session {
   string activity = 28;
   // Outcome of the last turn: "complete", "interrupted", "error", or "empty" (populated on request in List).
   string status = 29;
-  // True if approval prompts are disabled for this session.
-  bool yolo = 32;
+  reserved 30, 31, 32, 34;
+  reserved "branched_from", "delegated_from", "yolo", "created_source";
   // Session-specific configuration overrides as JSON.
   string model_config = 33;
   // Usage breakdown for helper tasks, voice routing, and subagent costs not included in top-level usage (populated by Get).
@@ -208,6 +208,9 @@ message Session {
   string last_reply = 57;
   // Git repository root, else working directory, of the conversation's first session (populated by List with picker).
   string workspace = 58;
+  // Per-session approval mode kept across releases, restarts and resumes: "manual", "smart", or "off" (approval prompts skipped), or
+  // empty when the session uses the profile mode. Its subagents run under the same mode.
+  string approval_mode = 59;
 }
 
 message ToolCall {
@@ -1452,12 +1455,19 @@ message RepairPromptsRequest {
 }
 
 message RepairPromptsResponse {
+  // Sessions whose stored prompt needs repair, each with reason saying what was found wrong with it, as the check found them before
+  // any repair: an apply that repairs a session one at a time still reports the reason it was found, never the way it was selected.
   repeated PromptFinding findings = 1;
+  // Sessions whose stored prompt could not be checked, each with reason saying why.
   repeated PromptFinding unverifiable = 2;
+  // IDs of the sessions an apply repaired; empty for a check.
   repeated string cleared = 3;
   // True if the requested session has no stored system prompt.
   bool empty = 4;
   string session_id = 5;
+  // Findings a profile-wide apply left unrepaired because another window, another process or the server runs that session. Each is
+  // also listed in findings with the reason it was found; reason here is the refusal, which says who runs it and how to change it.
+  repeated PromptFinding held = 6;
 }
 
 // Durable input admission record for a session turn.

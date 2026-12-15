@@ -171,6 +171,8 @@ type Presence struct {
 	// restarts marks the coming stop of this process as a planned restart, and restarted holds the requests it was called for.
 	restarts  func()
 	restarted map[string]bool
+	// An update awaiting a possible service manager restart. The updater can still skip it.
+	updateRestart string
 	// restarter restarts this process through its own service manager once its active work finishes, or nil when it cannot.
 	restarter func(why string) error
 	// idle holds why this process ends at its first idle moment, or empty when no such end is pending. idled wakes the watcher when

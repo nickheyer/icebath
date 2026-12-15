@@ -1084,6 +1084,8 @@ message State {
   string provider = 1;
   string model = 2;
   string reasoning_effort = 3;
+  // True when approval prompts are skipped in this session, because its approval mode is off or icebath was started with prompts
+  // skipped for every session.
   bool yolo = 4;
   // Active profile name for the session.
   string profile = 5;
@@ -1159,6 +1161,9 @@ message State {
   // Terminal size the holding client reported with Resize; 0 until one is reported.
   int32 columns = 43;
   int32 rows = 44;
+  // Per-session approval mode override: "manual", "smart", or "off", or empty when the session uses the profile mode. The same value
+  // the session record keeps in approval_mode.
+  string approval_mode = 45;
 }
 
 // Observed provider prompt cache lifetime tracking for a session.
@@ -2447,6 +2452,9 @@ message RenewRequest {
   string profile = 2;
   // Title for the new session; empty leaves it untitled.
   string title = 3;
+  // Idempotency key for a renewal a client may send again after a lost response. A key the server already renewed with returns that
+  // renewal's new session and no messages, without ending the session again or making another. Empty renews without deduplication.
+  string request_id = 4;
 }
 
 message RenewResponse {

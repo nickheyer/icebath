@@ -17,9 +17,10 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/board"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/dispatch"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/triage"
-	filesconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/files/config"
 	"github.com/nickheyer/icebath/v2/internal/runner"
 	"github.com/nickheyer/icebath/v2/internal/server"
+	"github.com/nickheyer/icebath/v2/internal/tools"
+	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
 	kanbanv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/kanban/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/kanban/v1/kanbanv1connect"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -43,6 +44,16 @@ func Register(registry *server.Registry, cfg *config.Config, boards *board.Board
 
 func (s *service) Mount(services *connect.Server) {
 	kanbanv1connect.RegisterKanbanServiceHandler(services, s)
+}
+
+// Guards keeps saving a board or a task, which sets the folders its work writes without asking, and running a board command to the
+// user.
+func (s *service) Guards() map[string]string {
+	return map[string]string{
+		kanbanv1connect.KanbanServiceSaveBoardProcedure: server.CanLower,
+		kanbanv1connect.KanbanServiceSaveProcedure:      server.CanLower,
+		kanbanv1connect.KanbanServiceCommandProcedure:   server.CanLower,
+	}
 }
 
 // Close closes open board database stores during server shutdown.
@@ -329,7 +340,7 @@ func (s *service) Save(ctx context.Context, request *kanbanv1.SaveRequest) (*kan
 	}
 	var folders []string
 	if request.Writable != nil {
-		if folders, err = filesconfig.JobFolders(request.GetWritable().GetFolders()); err != nil {
+		if folders, err = toolsconfig.JobFolders(request.GetWritable().GetFolders()); err != nil {
 			return nil, invalid(err)
 		}
 	}
@@ -412,7 +423,7 @@ func (s *service) Comment(ctx context.Context, request *kanbanv1.CommentRequest)
 	if err != nil {
 		return nil, err
 	}
-	if _, err := store.Comment(ctx, request.GetId(), cfg.Profile(), request.GetText()); err != nil {
+	if _, err := store.Comment(ctx, request.GetId(), cfg.Profile(), tools.Author{}, "", request.GetText()); err != nil {
 		return nil, invalid(err)
 	}
 	return s.whole(ctx, store, request.GetId(), "")

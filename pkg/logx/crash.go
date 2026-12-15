@@ -13,7 +13,8 @@ func Crashes(path string, size int64, keep int) error {
 	if err := folders(filepath.Dir(path), filepath.Dir(filepath.Dir(path))); err != nil {
 		return err
 	}
-	if err := Trim(path, size, keep); err != nil {
+	// An earlier instance or sibling process may still keep the crash log file open.
+	if err := Trim(path, size, keep, true); err != nil {
 		return err
 	}
 	made := !fsx.Lexists(path)

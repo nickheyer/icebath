@@ -39,9 +39,10 @@ const unsupportedNote = "notify_on_complete / watch_patterns are unavailable in 
 	"supported or are disabled in settings. The process is running in the background; retrieve its result with " +
 	"process_manage(action='poll') or process_manage(action='wait')."
 
-// background launches command as a tracked background process and configures completion notifications.
+// background launches command as a tracked background process and configures completion notifications. carried holds the initial shell
+// state used to inspect text later written to the process's stdin.
 func (r *registrant) background(ctx context.Context, call *tools.Call, lease *terminal.Lease, req request, command string, notify bool,
-	watch []string, note string, ptyOff, auto bool) string {
+	watch []string, note string, ptyOff, auto bool, carried string) string {
 	cfg := call.Env.Config
 	send := deliver(call.Env)
 	out := result{Output: "Background process started", ExitCode: ptr(0), Persist: req.persist, Approval: note}
@@ -56,6 +57,12 @@ func (r *registrant) background(ctx context.Context, call *tools.Call, lease *te
 		log.Warn().Str("note", out.WatchIgnored).Msg("background proc flag conflict")
 		watch = nil
 	}
+	// A background command is given no sudo password, so its sudo could only fail under a hold that keeps commands from gaining root.
+	if _, held := r.sudoHeld(ctx, call, lease, command, nil); held != "" {
+		call.Refused = true
+		return failure(held, 1, "")
+	}
+	begin(ctx, call, lease)
 	job, err := r.host.Jobs.Spawn(ctx, terminal.Launch{
 		Config:      cfg,
 		Session:     call.SessionID,
@@ -74,6 +81,7 @@ func (r *registrant) background(ctx context.Context, call *tools.Call, lease *te
 		Attribution: attribution(call.Env.Delegated),
 		// A working folder the model named is refused, never swapped for a parent.
 		CwdFallback: req.workdir == "",
+		Carried:     carried,
 	})
 	if err != nil {
 		return failure(terminal.RedactError(fmt.Sprintf("Failed to start background process: %s", err)), -1, "")

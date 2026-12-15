@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -211,5 +212,64 @@ func TestResponses(t *testing.T) {
 	}
 	if drove = agent.runs(); drove[len(drove)-1].Unattended {
 		t.Error("streaming request should allow interactive approvals")
+	}
+}
+
+func TestRefusedResponseMakesNoSession(t *testing.T) {
+	a, cfg, agent, at := answering(t)
+	if err := cfg.Set(apiconfig.MaxRuns, 1); err != nil {
+		t.Fatal(err)
+	}
+	release, done := holdRun(t, agent, at+"/v1/responses", map[string]any{"input": "Hold"}, 1)
+
+	history := []any{
+		map[string]any{"role": "user", "content": "Prior question"},
+		map[string]any{"role": "assistant", "content": "Prior answer"},
+	}
+	before := sessionCount(t, a, cfg)
+
+	status, _, got := call(t, http.MethodPost, at+"/v1/responses", map[string]any{
+		"input":                "Refused",
+		"conversation_history": history,
+	}, nil)
+	if status != http.StatusTooManyRequests || got["error"].(map[string]any)["code"] != "rate_limit_exceeded" {
+		t.Fatalf("refused response = %d %v, want 429 rate_limit_exceeded", status, got)
+	}
+	if after := sessionCount(t, a, cfg); after != before {
+		t.Fatalf("refused response created a session: before=%d after=%d", before, after)
+	}
+
+	status, _, got = call(t, http.MethodPost, at+"/v1/responses", map[string]any{
+		"input":                "Refused named",
+		"conversation":         "name-a",
+		"conversation_history": history,
+	}, nil)
+	if status != http.StatusTooManyRequests || got["error"].(map[string]any)["code"] != "rate_limit_exceeded" {
+		t.Fatalf("refused named response = %d %v, want 429 rate_limit_exceeded", status, got)
+	}
+	if after := sessionCount(t, a, cfg); after != before {
+		t.Fatalf("refused named response created a session: before=%d after=%d", before, after)
+	}
+
+	raw, _ := json.Marshal(map[string]any{
+		"input":                "Refused stream",
+		"stream":               true,
+		"conversation_history": history,
+	})
+	resp, err := http.Post(at+"/v1/responses", "application/json", bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("refused streaming response status = %d, want 429", resp.StatusCode)
+	}
+	if after := sessionCount(t, a, cfg); after != before {
+		t.Fatalf("refused streaming response created a session: before=%d after=%d", before, after)
+	}
+
+	release()
+	if held := <-done; held.err != nil || held.status != http.StatusOK {
+		t.Fatalf("held response = status %d err %v, want 200", held.status, held.err)
 	}
 }

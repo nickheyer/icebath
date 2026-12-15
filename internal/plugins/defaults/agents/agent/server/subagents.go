@@ -20,6 +20,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	delegationconfig "github.com/nickheyer/icebath/v2/internal/delegation/config"
+	"github.com/nickheyer/icebath/v2/internal/server"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/sessions/authority"
 	"github.com/nickheyer/icebath/v2/internal/sessions/workers"
@@ -697,11 +698,11 @@ func readTree(path string) (*agentv1.SpawnTree, error) {
 
 // LoadTree reads a saved spawn tree after verifying the path stays within profile's spawn-trees directory.
 func (a *Agent) LoadTree(profile, path string) (*agentv1.SpawnTree, error) {
-	resolved, err := filepath.EvalSymlinks(path)
+	resolved, err := fsx.Real(path)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeNotFound, "The saved subagent tree could not be opened. "+strs.Full(err.Error()))
 	}
-	trees, err := filepath.EvalSymlinks(treesRoot(a.config, profile))
+	trees, err := fsx.Real(treesRoot(a.config, profile))
 	if err != nil || !fsx.Within(resolved, trees) {
 		return nil, connect.NewError(connect.CodePermissionDenied, fmt.Sprintf("%s is not a saved subagent tree in profile %s, so it can't be opened.", resolved,
 			profile))
@@ -744,7 +745,8 @@ func (s *service) Interrupt(ctx context.Context, request *agentv1.InterruptReque
 		return nil, err
 	}
 	if s.agent.here(id) == nil {
-		if err := s.agent.elsewhere(id); err != nil {
+		// Stopping a subagent or dismissing a pending resume for an unheld session follows the same ownership checks as ending it.
+		if err := s.agent.mayEndUnheld(ctx, id, server.WindowID(ctx)); err != nil {
 			return nil, err
 		}
 	} else {

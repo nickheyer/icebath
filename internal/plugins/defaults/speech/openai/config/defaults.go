@@ -6,6 +6,9 @@ import (
 	speechconfig "github.com/nickheyer/icebath/v2/internal/speech/config"
 )
 
+// keyRule describes which API key is sent to the configured speech, transcription, or live voice URL.
+const keyRule = "Audio goes only to this URL. " + AudioKeyEnv + " works with any server. Your main OpenAI key is sent only to OpenAI, never to other servers."
+
 func Register(cfg *config.Config) {
 	cfg.Register(config.Sections{
 		{Key: TTS, Parent: speechconfig.TTS, Title: "OpenAI", About: "Speech generation through OpenAI-compatible services", Order: 20,
@@ -17,7 +20,7 @@ func Register(cfg *config.Config) {
 					Default: "", Empty: true},
 				{Key: Speed, Title: "Speed", About: "Speech speed multiplier.", Help: "1 is normal speed.",
 					Default: 0.0, Empty: true, Follows: speechconfig.Speed, Least: config.Num(0.25), Most: config.Num(4)},
-				{Key: TTSBaseURL, Title: "Address", About: "OpenAI or compatible speech API URL.",
+				{Key: TTSBaseURL, Title: "Address", About: "OpenAI or compatible speech API URL.", Help: keyRule,
 					Default: openaiconfig.BaseURL, Advanced: true},
 				{Key: TTSLanguage, Title: "Language", About: "Language hint for compatible speech services.", Default: "", Advanced: true},
 				{Key: ConsentAttestation, Title: "Consent", About: "Consent statement for custom cloned voices.", Default: "", Advanced: true},
@@ -33,8 +36,8 @@ func Register(cfg *config.Config) {
 					Default: "", Empty: true},
 				{Key: LiveVoice, Title: "Voice", About: "Voice the live model speaks with.", Help: "Leave empty to use the default voice.",
 					Default: "", Empty: true},
-				{Key: LiveBaseURL, Title: "Address", About: "OpenAI or compatible live voice API URL.", Default: openaiconfig.BaseURL,
-					Advanced: true},
+				{Key: LiveBaseURL, Title: "Address", About: "OpenAI or compatible live voice API URL.", Help: keyRule,
+					Default: openaiconfig.BaseURL, Advanced: true},
 			}},
 		{Key: STT, Parent: speechconfig.STT, Title: "OpenAI", About: "Transcription through OpenAI-compatible services", Order: 30,
 			Settings: []config.Setting{
@@ -45,7 +48,7 @@ func Register(cfg *config.Config) {
 				{Key: StreamingModel, Title: "Streaming model", About: "Model for live transcription.",
 					Help: "Leave empty to use the first accepted model.", Default: "", Empty: true, Advanced: true},
 				{Key: STTBaseURL, Title: "Address", About: "OpenAI or compatible transcription API URL.",
-					Help:    "Your default OpenAI key is sent only if " + BaseURLEnv + " sets this URL. Private addresses do not require a key.",
+					Help:    keyRule,
 					Default: openaiconfig.BaseURL, Env: []string{BaseURLEnv}, Advanced: true},
 				{Key: MaxRetries, Title: "Retries", About: "Maximum retries for failed requests.", Default: 1, Counts: "retries",
 					Least: config.Num(0), Advanced: true},

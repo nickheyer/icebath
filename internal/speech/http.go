@@ -133,6 +133,35 @@ func (e *StatusError) Error() string {
 	return message
 }
 
+// HTTPStatus returns the status the service answered with.
+func (e *StatusError) HTTPStatus() int { return e.Status }
+
+// advised wraps an error with trailing user guidance.
+type advised struct {
+	error
+	advice string
+}
+
+func (a *advised) Error() string { return strings.TrimRight(a.error.Error(), " ") + " " + a.advice }
+func (a *advised) Unwrap() error { return a.error }
+
+// Unkeyed appends advice to err when it represents an HTTP 401 or 403 authentication failure, leaving other errors unchanged.
+// Unauthenticated requests often return a bare 401 without indicating which key to configure. The underlying error remains
+// accessible via errors.As.
+func Unkeyed(err error, advice string) error {
+	if err == nil || advice == "" {
+		return err
+	}
+	if _, already := errors.AsType[*advised](err); already {
+		return err
+	}
+	var status interface{ HTTPStatus() int }
+	if !errors.As(err, &status) || status.HTTPStatus() != http.StatusUnauthorized && status.HTTPStatus() != http.StatusForbidden {
+		return err
+	}
+	return &advised{error: err, advice: advice}
+}
+
 // Readable replaces invalid UTF-8 bytes in text with the Unicode replacement character.
 func Readable(text string) string {
 	return strings.ToValidUTF8(text, "�")
@@ -160,6 +189,16 @@ func elsewhere(response *http.Response) string {
 		return ""
 	}
 	shown := url.URL{Scheme: target.Scheme, Host: target.Host, Path: target.Path}
+	return shown.String()
+}
+
+// redactedURL returns address with only its scheme, host and path, since a query or a user part can carry a key.
+func redactedURL(address string) string {
+	parsed, err := url.Parse(address)
+	if err != nil {
+		return "the service"
+	}
+	shown := url.URL{Scheme: parsed.Scheme, Host: parsed.Host, Path: parsed.Path}
 	return shown.String()
 }
 

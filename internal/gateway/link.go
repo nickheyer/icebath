@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/rs/zerolog"
@@ -68,8 +69,10 @@ type Link struct {
 	// Settings digest used to detect config changes requiring reconnection.
 	made string
 
-	mu      sync.Mutex
-	conn    Connection
+	mu   sync.Mutex
+	conn Connection
+	// failed wakes connect if an adapter reports loss before the connection is published.
+	failed  chan struct{}
 	state   string
 	problem string
 	since   time.Time
@@ -121,6 +124,8 @@ type Link struct {
 	crashed  map[string]int64
 	// Messages scheduled deliveries posted through this link, read from disk on first use (quoted.go).
 	scheduled posts
+	// Display replacements for the platform's setting values, kept until the configuration changes (said.go).
+	swapped atomic.Pointer[swapsKept]
 }
 
 // wakes returns the channel the catch-up loop waits on, initializing it on first use.
@@ -341,13 +346,16 @@ func (l *Link) Lost(err error) {
 	}
 	l.mu.Lock()
 	wasConnected := l.state == Connected
-	if !wasConnected && (l.state != Connecting || l.conn == nil) {
+	if (!wasConnected && l.state != Connecting) || (l.ctx != nil && l.ctx.Err() != nil) {
 		l.mu.Unlock()
 		return
 	}
 	conn := l.conn
 	l.conn = nil
 	l.fail(err)
+	if !wasConnected && l.failed != nil {
+		close(l.failed)
+	}
 	problem, next := l.problem, l.next
 	l.mu.Unlock()
 	if wasConnected {
@@ -988,7 +996,7 @@ func (g *Gateway) ensure(key linkKey, cfg *config.Config, platform Platform) {
 // link constructs an unstarted Link for cfg and platform.
 func (g *Gateway) link(cfg *config.Config, platform Platform, made string) *Link {
 	link := &Link{Config: cfg, Settings: cfg.View(gatewayconfig.Platform(platform.Name)), Platform: platform, host: g, made: made,
-		state: Connecting, since: time.Now(), lanes: map[string][]Message{}}
+		state: Connecting, since: time.Now(), lanes: map[string][]Message{}, failed: make(chan struct{})}
 	link.ctx, link.cancel = context.WithCancel(g.ctx)
 	return link
 }
@@ -1052,64 +1060,41 @@ func (g *Gateway) connect(link *Link) {
 	case <-link.ctx.Done():
 		go g.closeLate(link, done)
 		return
+	case <-link.failed:
+		go g.closeLate(link, done)
+		return
 	}
-	if result.err == nil {
-		if pending, ok := result.conn.(Pending); ok {
-			if ready := pending.Ready(); ready != nil {
-				select {
-				case <-ready:
-				default:
-					link.mu.Lock()
-					if link.ctx.Err() != nil {
-						link.mu.Unlock()
-						result.conn.Close()
-						link.letGo()
-						return
-					}
-					link.conn = result.conn
-					served := link.served()
-					link.mu.Unlock()
-					g.platformsMoved(served...)
-					select {
-					case <-ready:
-					case <-link.ctx.Done():
-						return
-					}
-					link.mu.Lock()
-					stillPending := link.ctx.Err() == nil && link.state == Connecting && link.conn == result.conn
-					link.mu.Unlock()
-					if !stillPending {
-						return
-					}
-				}
-			}
-		}
-	}
-	// Reject connections if another profile or process already locks the account.
-	if result.err == nil {
-		if refusal := g.claim(link, result.conn); refusal != nil {
+	// The dialing goroutine may start adapter workers before returning, so keep the connection
+	// private until admission to prevent an early Lost call from closing it or overwriting its error.
+	if pending, ok := result.conn.(Pending); result.err == nil && ok {
+		if ready := pending.Ready(); ready != nil {
 			link.mu.Lock()
-			if link.conn == result.conn {
-				link.conn = nil
-			}
+			served := link.served()
 			link.mu.Unlock()
-			result.conn.Close()
-			result.conn, result.err = nil, refusal
+			g.platformsMoved(served...)
+			select {
+			case <-ready:
+			case <-link.failed:
+			case <-link.ctx.Done():
+			}
 		}
 	}
 	link.mu.Lock()
-	if link.ctx.Err() != nil {
+	if result.err == nil && link.state == Connecting && link.ctx.Err() == nil {
+		link.mu.Unlock()
+		result.err = g.claim(link, result.conn)
+		link.mu.Lock()
+	}
+	if link.ctx.Err() != nil || link.state != Connecting || result.err != nil {
+		if link.ctx.Err() == nil && link.state == Connecting {
+			link.fail(result.err)
+		}
+		release := link.ctx.Err() != nil || link.outage.parked
 		link.mu.Unlock()
 		if result.conn != nil {
 			result.conn.Close()
 		}
-		link.letGo()
-		return
-	}
-	if result.err != nil {
-		link.fail(result.err)
-		link.mu.Unlock()
-		if link.parked() {
+		if release {
 			link.letGo()
 		}
 		return

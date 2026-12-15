@@ -249,6 +249,8 @@ func (s *store) applyUsageBatch(ctx context.Context, batch []queuedUsage) bool {
 		}
 	}()
 	merged := mergeUsage(batch)
+	// These writes are the usage drain itself: marked, so they do not follow a changed database path, which would wait on this drain.
+	ctx = context.WithValue(ctx, usageApplyKey{}, true)
 	for i, item := range merged {
 		err := s.landUsage(ctx, item.id, item.delta)
 		if errors.Is(err, errWriterBusy) {

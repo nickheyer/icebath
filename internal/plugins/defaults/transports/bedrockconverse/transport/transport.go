@@ -38,7 +38,7 @@ const deniedNotice = "⚠ AWS IAM denied streaming permissions. Falling back to 
 
 // finishes maps Converse stop reasons to normalized finish reasons.
 var finishes = map[string]string{"end_turn": "stop", "stop_sequence": "stop", "tool_use": "tool_calls", "max_tokens": "length",
-	"content_filtered": "content_filter", "guardrail_intervened": "content_filter"}
+	"model_context_window_exceeded": "length", "content_filtered": "content_filter", "guardrail_intervened": "content_filter"}
 
 type registrant struct {
 	// Transport registry used for prompt caching policy.
@@ -501,6 +501,9 @@ func (c *client) stream(ctx context.Context, p *prepared, fn provider.StreamFunc
 		return nil, s.delivered, err
 	}
 	reply := s.parts.build(p, s.ordered(), s.usage, s.reason)
+	if len(s.dropped) > 0 {
+		reply.Cut = &provider.Cut{Dropped: s.dropped}
+	}
 	identify(p, reply, response.Header, response.StatusCode, s.metadata)
 	return reply, s.delivered, nil
 }
@@ -764,7 +767,9 @@ type stream struct {
 	open      bool
 	tools     map[int]*bedrockToolBlock
 	doneTools []*bedrockToolBlock
-	text      []string
+	// Tool names truncated by the output limit, populated by finalizeTools.
+	dropped []string
+	text    []string
 	// Suppress streaming text deltas once a tool call begins.
 	calling   bool
 	stopped   bool
@@ -907,31 +912,45 @@ func (s *stream) frame(f *transport.Frame) (bool, bool, error) {
 	return true, false, nil
 }
 
-// finalizeTools validates or repairs streamed toolUse JSON inputs after messageStop establishes the stop reason.
+// finalizeTools validates or repairs streamed toolUse JSON inputs after messageStop sets the stop reason. Replies that hit the
+// output limit preserve every toolUse block (repairing incomplete or invalid JSON when possible, falling back to empty JSON) and
+// record truncated blocks in dropped. Any other reply with an unclosed or invalid tool block fails as a broken stream.
 func (s *stream) finalizeTools() error {
-	truncated := s.reason == "max_tokens"
-	for _, i := range slices.Sorted(maps.Keys(s.tools)) {
-		tb := s.tools[i]
-		delete(s.blocks, i)
-		if !truncated {
-			return transport.FrameError(tb.input.String(), s.header)
-		}
+	truncated := finishes[s.reason] == "length"
+	open := slices.Sorted(maps.Keys(s.tools))
+	if len(open) > 0 && !truncated {
+		return transport.FrameError(s.tools[open[0]].input.String(), s.header)
 	}
-	for _, tb := range s.doneTools {
+	pending := slices.Clone(s.doneTools)
+	for _, i := range open {
+		pending = append(pending, s.tools[i])
+	}
+	slices.SortStableFunc(pending, func(a, b *bedrockToolBlock) int { return cmp.Compare(a.index, b.index) })
+	// Blocks are written in order, so the output limit can only have cut the last one.
+	last := -1
+	for i := range s.blocks {
+		last = max(last, i)
+	}
+	s.dropped = nil
+	for _, tb := range pending {
 		raw := tb.input.String()
 		var input any = map[string]any{}
-		if strings.TrimSpace(raw) != "" {
-			if !exact([]byte(raw), &input) {
-				repaired := transport.RepairArguments(raw, tb.name)
-				if repaired != "{}" && exact([]byte(repaired), &input) {
-					// Keep repaired JSON arguments.
-				} else if truncated {
-					delete(s.blocks, tb.index)
-					continue
-				} else {
+		cut := s.tools[tb.index] == tb
+		if strings.TrimSpace(raw) != "" && !exact([]byte(raw), &input) {
+			if repaired := transport.RepairArguments(raw, tb.name); repaired == "{}" || !exact([]byte(repaired), &input) {
+				if !truncated {
 					return transport.FrameError(raw, s.header)
 				}
+				input = map[string]any{}
 			}
+			cut = cut || truncated
+		}
+		if cut && tb.index == last {
+			name := tb.name
+			if original, ok := s.p.aliases[name]; ok {
+				name = original
+			}
+			s.dropped = append(s.dropped, name)
 		}
 		s.parts.call(tb.id, tb.name, input)
 		if b, ok := s.blocks[tb.index]; ok {

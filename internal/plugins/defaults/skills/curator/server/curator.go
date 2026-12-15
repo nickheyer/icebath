@@ -26,7 +26,6 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/runner"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
-	"github.com/nickheyer/icebath/v2/internal/sessions/fault"
 	"github.com/nickheyer/icebath/v2/internal/sessions/insights"
 	"github.com/nickheyer/icebath/v2/internal/skills"
 	skillsconfig "github.com/nickheyer/icebath/v2/internal/skills/config"
@@ -136,6 +135,16 @@ type state struct {
 	Since time.Time `json:"since,omitzero"`
 	// Run history ordered oldest to newest.
 	History []Run `json:"history,omitempty"`
+	// Temporary merge sessions awaiting spend settlement or transcript cleanup, retried on startup and at the next run.
+	Pending []pendingSpend `json:"pending,omitempty"`
+}
+
+// pendingSpend is one temporary merge session still to settle: how many of its spend entries are on a ledger already, out of how
+// many, so none is recorded twice, and what is left is its deletion once all are.
+type pendingSpend struct {
+	Session string `json:"session"`
+	Done    int    `json:"done,omitempty"`
+	Total   int    `json:"total,omitempty"`
 }
 
 // clock returns the reference time for scheduling the next run, or zero if never inspected.
@@ -209,7 +218,17 @@ func (c *Curator) Start(ctx context.Context, host *runner.Runner) error {
 				continue
 			}
 			cfg, err := c.config.Of(name)
-			if err != nil || !c.due(ctx, cfg, now) {
+			if err != nil {
+				continue
+			}
+			// Settle leftover merge sessions under the run lock even when no pass is due, avoiding concurrent double-settlement.
+			if len(c.read(cfg).Pending) > 0 {
+				if release, err := c.hold(cfg); err == nil {
+					c.settleSpend(ctx, cfg)
+					release()
+				}
+			}
+			if !c.due(ctx, cfg, now) {
 				continue
 			}
 			if err := c.Begin(cfg, false, nil, nil); err != nil && !errors.Is(err, ErrRunning) {
@@ -533,6 +552,8 @@ func stopped(ctx context.Context) string {
 // run executes a full curator pass under the run lock: optional snapshot, lifecycle transitions, optional merge pass, and history
 // persistence.
 func (c *Curator) run(ctx context.Context, cfg *config.Config, preview bool, emit func(Event)) (Run, error) {
+	// Settle any pending temporary merge sessions left over from an earlier pass first.
+	c.settleSpend(context.WithoutCancel(ctx), cfg)
 	scope := c.scope(cfg)
 	run := Run{ID: strs.Random(6), Started: time.Now().UTC(), Preview: preview}
 	if host := c.runner.Host(); host != nil {
@@ -867,15 +888,16 @@ func (c *Curator) merge(ctx context.Context, cfg *config.Config, scope *skills.S
 				emit(Event{Line: run.Failure, Tone: curatorv1.Tone_TONE_WARN})
 			}
 			if session := cmp.Or(reply.Session, finished.Current()); session != "" {
-				if store, err := c.sessions.Of(cfg); err == nil {
-					cleanCtx := context.WithoutCancel(ctx)
-					if preserveMergeSpend(cleanCtx, store, cfg.Profile(), session) {
-						if _, err := store.Delete(cleanCtx, session); err != nil {
-							log.Debug().Str("profile", cfg.Profile()).Str("session", session).Err(err).
-								Msg("failed to delete temporary merge pass session")
-						}
+				// The session is written down before anything is done with it, so a pass cut short here is settled by the next one.
+				if err := c.change(cfg, func(st *state) {
+					if !slices.ContainsFunc(st.Pending, func(p pendingSpend) bool { return p.Session == session }) {
+						st.Pending = append(st.Pending, pendingSpend{Session: session})
 					}
+				}); err != nil {
+					log.Warn().Str("profile", cfg.Profile()).Str("session", session).Err(err).
+						Msg("Failed to record the temporary merge session, so its transcript stays until it is deleted by hand")
 				}
+				c.settleSpend(context.WithoutCancel(ctx), cfg)
 			}
 			return
 		case <-stopping:
@@ -888,31 +910,66 @@ func (c *Curator) merge(ctx context.Context, cfg *config.Config, scope *skills.S
 	}
 }
 
-// preserveMergeSpend attributes all model and auxiliary usage across the temporary merge session lineage to a persistent hidden curator
-// ledger session before the temporary transcript session is deleted. Returns false if attribution failed so deletion is skipped.
-func preserveMergeSpend(ctx context.Context, store sessions.Store, profileName, fork string) bool {
+// settleSpend records spend from pending temporary merge sessions onto the daily ledger and deletes their transcripts so neither
+// cost nor skill content leaks after failures. Unfinished items retain progress and retry at startup and on the next run.
+func (c *Curator) settleSpend(ctx context.Context, cfg *config.Config) {
+	pending := c.read(cfg).Pending
+	if len(pending) == 0 {
+		return
+	}
+	store, err := c.sessions.Of(cfg)
+	if err != nil {
+		log.Debug().Str("profile", cfg.Profile()).Err(err).Msg("curator: no session store to settle temporary merge sessions")
+		return
+	}
+	var left []pendingSpend
+	for _, p := range pending {
+		if p.Total == 0 || p.Done < p.Total {
+			done, total, err := mergeSpend(ctx, store, cfg.Profile(), p.Session, p.Done, time.Now())
+			p.Done, p.Total = done, total
+			if err != nil {
+				log.Warn().Str("profile", cfg.Profile()).Str("session", p.Session).Err(err).
+					Msg("Failed to record curator merge spend, will retry on the next run")
+				left = append(left, p)
+				continue
+			}
+		}
+		if _, err := store.Delete(ctx, p.Session); err != nil && !errors.Is(err, sessions.ErrNotFound) {
+			log.Warn().Str("profile", cfg.Profile()).Str("session", p.Session).Err(err).
+				Msg("Failed to delete temporary curator merge session, will retry on the next run")
+			left = append(left, p)
+		}
+	}
+	if err := c.change(cfg, func(st *state) {
+		// Sessions recorded while this ran stay.
+		st.Pending = slices.DeleteFunc(st.Pending, func(now pendingSpend) bool {
+			return slices.ContainsFunc(pending, func(was pendingSpend) bool { return was.Session == now.Session })
+		})
+		st.Pending = append(left, st.Pending...)
+	}); err != nil && !errors.Is(err, errGone) {
+		log.Debug().Str("profile", cfg.Profile()).Err(err).Msg("curator: failed to save the temporary merge sessions left to settle")
+	}
+}
+
+// mergeSpend records model and auxiliary usage from fork and its lineage (starting at index from) onto the curator's daily
+// ledger (sessions.Ledger), returning recorded and total entry counts (both zero if the session is gone).
+func mergeSpend(ctx context.Context, store sessions.Store, profileName, fork string, from int, now time.Time) (done, total int, err error) {
 	chain, err := store.Lineage(ctx, fork)
 	if err != nil || len(chain) == 0 {
 		chain = []string{fork}
 	}
-	type taskCall struct {
-		task string
-		call sessions.AuxiliaryCall
-	}
-	var entries []taskCall
+	var entries []sessions.Spend
 	for _, seg := range chain {
 		segSession, err := store.Get(ctx, seg)
 		if err != nil {
 			if errors.Is(err, sessions.ErrNotFound) {
 				continue
 			}
-			log.Debug().Str("profile", profileName).Str("session", seg).Err(err).Msg("failed to read merge session usage before delete")
-			return false
+			return from, 0, err
 		}
 		rows, err := store.Usages(ctx, []string{seg})
 		if err != nil {
-			log.Debug().Str("profile", profileName).Str("session", seg).Err(err).Msg("failed to read merge session usage rows before delete")
-			return false
+			return from, 0, err
 		}
 		var counted insights.Usage
 		for _, row := range rows {
@@ -924,7 +981,7 @@ func preserveMergeSpend(ctx context.Context, store sessions.Store, profileName, 
 				task = "curator_" + strings.TrimPrefix(sub, "curator_")
 			}
 			for _, call := range curatorCarryRow(row, profileName) {
-				entries = append(entries, taskCall{task: task, call: call})
+				entries = append(entries, sessions.Spend{Task: task, Call: call})
 			}
 		}
 		usage := segSession.GetUsage()
@@ -936,57 +993,13 @@ func preserveMergeSpend(ctx context.Context, store sessions.Store, profileName, 
 			Actual: curatorBeyond(usage.GetActualCost(), counted.Actual), CostStatus: usage.GetCostStatus(), CostSource: usage.GetCostSource(),
 			Profile: profileName}
 		if rest.Calls > 0 || rest.Tokens.Any() || rest.Estimated != 0 || rest.Actual != 0 {
-			entries = append(entries, taskCall{task: curatorconfig.Task, call: rest})
+			entries = append(entries, sessions.Spend{Task: curatorconfig.Task, Call: rest})
 		}
 	}
-	if len(entries) == 0 {
-		return true
-	}
-	target := ""
-	if existing, _, err := sessions.ListBare(ctx, store, &sessionsv1.Filter{Profile: profileName, Source: Source, Limit: 8,
-		IncludeHidden: true, IncludeArchived: true}); err == nil {
-		for _, cand := range existing {
-			if id := cand.GetId(); id != "" && !slices.Contains(chain, id) {
-				target = id
-				break
-			}
-		}
-	}
-	makeLedger := func() (string, error) {
-		holder, createErr := store.Create(ctx, &sessionsv1.Session{Profile: profileName, Source: Source, Title: "Skill curator",
-			Hidden: true})
-		if createErr != nil {
-			return "", createErr
-		}
-		_ = store.End(ctx, holder.GetId(), "curator_ledger")
-		return holder.GetId(), nil
-	}
-	if target == "" {
-		created, createErr := makeLedger()
-		if createErr != nil {
-			log.Debug().Str("profile", profileName).Err(createErr).Msg("failed to create curator usage ledger session")
-			return false
-		}
-		target = created
-	}
-	fresh := false
-	for _, entry := range entries {
-		err := store.AuxiliaryUsage(ctx, target, entry.task, entry.call)
-		if _, retired := errors.AsType[*fault.Retired](err); retired && !fresh {
-			created, createErr := makeLedger()
-			if createErr != nil {
-				log.Debug().Str("profile", profileName).Err(createErr).Msg("failed to recreate curator usage ledger session")
-				return false
-			}
-			target, fresh = created, true
-			err = store.AuxiliaryUsage(ctx, target, entry.task, entry.call)
-		}
-		if err != nil {
-			log.Debug().Str("profile", profileName).Err(err).Msg("failed to record curator merge usage")
-			return false
-		}
-	}
-	return true
+	done, err = sessions.Attribute(ctx, store, entries, from, func(bool) (string, error) {
+		return sessions.Ledger(ctx, store, profileName, Source, "Skill curator", sessions.LedgerCurator, now)
+	})
+	return done, len(entries), err
 }
 
 func curatorOwnRow(row insights.Row) bool {

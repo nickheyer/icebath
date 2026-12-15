@@ -2,10 +2,15 @@ package terminal
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"os"
+	"path"
+	"strings"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
 // Backend defines an execution environment registered by a backend plugin.
@@ -30,8 +35,12 @@ type Backend struct {
 	Bound bool
 	// Exposed reports whether host directories are mounted into the sandbox, overriding Isolated and requiring approval for risky commands.
 	Exposed func(cfg *config.Config) bool
-	// Sandbox path for the profile directory when mounting profile files; empty when host paths apply directly.
+	// Sandbox path for the profile directory when mounting profile files, or empty when host paths apply directly.
+	// When HomeFor is set, this is the parent directory containing per-profile directories so files under it stay isolated.
 	Home string
+	// HomeFor returns the sandbox path for cfg's profile folder inside Home on persistent multi-profile backends (such as SSH hosts),
+	// keeping profiles and machines isolated so sync-back never confuses files across sessions. Nil means every profile uses Home directly.
+	HomeFor func(cfg *config.Config) string
 	// Default starting directory when no working directory is specified (~ or an absolute path; defaults to /root).
 	Cwd string
 	// Environment variables containing backend credentials, stripped from all commands across all backends.
@@ -71,6 +80,50 @@ type Backend struct {
 	Decide func(cfg *config.Config, s *Switch, approve bool) (string, error)
 	// Create constructs a new Environment from spec.
 	Create func(ctx context.Context, spec *Spec) (Environment, error)
+}
+
+// ProfileHome returns the sandbox path for cfg's profile directory using HomeFor when set, or Home otherwise.
+func (b Backend) ProfileHome(cfg *config.Config) string {
+	if b.HomeFor != nil {
+		return b.HomeFor(cfg)
+	}
+	return b.Home
+}
+
+// ProfileFolder returns a unique per-profile directory under root for persistent multi-profile hosts (using ProfileTag),
+// isolating each profile and host while keeping the same path across sessions for the same profile. Backends that isolate profiles
+// under Home return this from HomeFor.
+func ProfileFolder(root string, cfg *config.Config) string {
+	return strings.TrimRight(root, "/") + "/" + ProfileTag(cfg)
+}
+
+// ProfileTag uniquely identifies cfg's local profile on shared remote hosts using the profile name plus 12 hex digits
+// hashed from the local hostname and resolved profile directory path.
+func ProfileTag(cfg *config.Config) string {
+	host, _ := os.Hostname()
+	sum := sha256.Sum256([]byte(host + "\x00" + fsx.Resolved(cfg.ProfileDir(cfg.Profile()))))
+	return SafeName(cfg.Profile()) + "-" + hex.EncodeToString(sum[:])[:12]
+}
+
+// Located reports whether clean absolute sandbox path p lies within declared sandbox folder (Home or a profile folder), returning the
+// matched folder prefix. Folders under ~ expand against home. When home is unknown or the folder targets another user's home, the subpath
+// below ~ is matched on path-segment boundaries, returning empty if the folder is the entire home directory.
+func Located(folder, home, p string) (string, bool) {
+	if folder = strings.TrimSpace(folder); folder == "" || !strings.HasPrefix(p, "/") {
+		return "", false
+	}
+	if placed, ok := rooted(folder, strings.TrimSpace(home)); ok {
+		placed = path.Clean(placed)
+		return placed, placed == "/" || p == placed || strings.HasPrefix(p, placed+"/")
+	}
+	_, below, _ := strings.Cut(folder, "/")
+	if below = strings.Trim(path.Clean("/"+below), "/"); below == "" {
+		return "", true
+	}
+	if i := strings.Index(p+"/", "/"+below+"/"); i >= 0 {
+		return p[:i+1+len(below)], true
+	}
+	return "", false
 }
 
 // Switch describes a default image change affecting existing sandboxes.

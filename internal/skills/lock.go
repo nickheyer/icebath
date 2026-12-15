@@ -47,7 +47,7 @@ type Installed struct {
 }
 
 func lockPath(skillsDir string) string {
-	return filepath.Join(skillsDir, ".hub", "lock.json")
+	return filepath.Join(skillsDir, hubFolder, "lock.json")
 }
 
 // ReadLock reads .hub/lock.json under skillsDir, returning an empty Lock if absent.

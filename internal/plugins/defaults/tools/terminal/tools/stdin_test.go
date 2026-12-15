@@ -49,7 +49,7 @@ type stdinCase struct {
 // floorRefuses asserts that stdinRefusal blocks the write as a runtime self-protection violation.
 func floorRefuses(t *testing.T, r *registrant, cfg *config.Config, c stdinCase) {
 	t.Helper()
-	got := refusalOf(t, r.stdinRefusal(context.Background(), cfg, c.sent, c.data, c.cwd))
+	got := refusalOf(t, r.stdinRefusal(context.Background(), cfg, c.sent, c.data, c.cwd, nil, nil))
 	if got.Status != "blocked" || !strings.Contains(got.Error, ownProgram) {
 		t.Errorf("%s: %q after %q in %q gave %+v, want blocked for targeting runtime", c.name, c.data, c.sent, c.cwd, got)
 	}
@@ -58,7 +58,7 @@ func floorRefuses(t *testing.T, r *registrant, cfg *config.Config, c stdinCase) 
 // floorLets asserts that stdinRefusal permits the write.
 func floorLets(t *testing.T, r *registrant, cfg *config.Config, c stdinCase) {
 	t.Helper()
-	if got := r.stdinRefusal(context.Background(), cfg, c.sent, c.data, c.cwd); got != "" {
+	if got := r.stdinRefusal(context.Background(), cfg, c.sent, c.data, c.cwd, nil, nil); got != "" {
 		t.Errorf("%s: %q after %q in %q was blocked: %s", c.name, c.data, c.sent, c.cwd, got)
 	}
 }

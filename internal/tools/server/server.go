@@ -31,6 +31,15 @@ func (s *service) Mount(services *connect.Server) {
 	toolsv1connect.RegisterToolServiceHandler(services, s)
 }
 
+// Guards keeps turning tools on and rearranging them to the user: an agent process never does it, and a program nothing shows to be
+// the user's waits for the user's word.
+func (s *service) Guards() map[string]string {
+	return map[string]string{
+		toolsv1connect.ToolServiceTurnProcedure:    server.CanLower,
+		toolsv1connect.ToolServiceArrangeProcedure: server.CanLower,
+	}
+}
+
 // List returns the profile's tool groups, individual tools, search configuration, toolsets, and places.
 func (s *service) List(ctx context.Context, request *toolsv1.ListRequest) (*toolsv1.ListResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())

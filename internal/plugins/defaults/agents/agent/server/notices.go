@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"fmt"
 	"regexp"
 	"slices"
@@ -116,6 +117,8 @@ func (q queued) folded(waiting queued) queued {
 	}
 	q.text = fmt.Sprintf(foldHead, len(ids)) + "\n\n" + body(waiting.text) + "\n\n" + body(q.text)
 	q.key = noticeCompletion + ":" + strings.Join(ids, ",")
+	// The folded turn reads both reports, so it runs as a chat sender behind either one rather than as the local user.
+	q.author = cmp.Or(q.author, waiting.author)
 	switch {
 	case waiting.title == "":
 	case q.title == "":

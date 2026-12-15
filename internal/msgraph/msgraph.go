@@ -135,8 +135,7 @@ type Graph struct {
 	counts     map[string]*Counts
 	told       atomic.Pointer[func(Told)]
 	wake       chan struct{}
-	keeping    map[string]bool
-	starts     func(profile string) bool
+	owns       func(profile string) bool
 	shifted    func() <-chan struct{}
 	follows    map[string]func()
 	lifecycles map[string]*profileLifecycle
@@ -145,15 +144,17 @@ type Graph struct {
 func New(cfg *config.Config, chats *gateway.Gateway) *Graph {
 	msgraphconfig.Register(cfg)
 	g := &Graph{config: cfg, chats: chats, tokens: newTokens(), counts: map[string]*Counts{}, wake: make(chan struct{}, 1),
-		keeping: map[string]bool{}, follows: map[string]func(){}, lifecycles: map[string]*profileLifecycle{}}
+		follows: map[string]func(){}, lifecycles: map[string]*profileLifecycle{}}
 	g.Registry.host = g
 	return g
 }
 
-// Scheduling wires runner schedule-ownership and pause shift callbacks so Graph only reconciles profiles active in this process.
-func (g *Graph) Scheduling(starts func(profile string) bool, shifted func() <-chan struct{}) {
+// Scheduling binds the runner's schedule ownership check and shift channel so Graph reconciles only profiles
+// owned by this process and reacts immediately when ownership changes. Pauses do not affect subscription maintenance:
+// paused profiles still create and renew subscriptions, while incoming notifications are gated by recipients.
+func (g *Graph) Scheduling(owns func(profile string) bool, shifted func() <-chan struct{}) {
 	g.mu.Lock()
-	g.starts, g.shifted = starts, shifted
+	g.owns, g.shifted = owns, shifted
 	g.mu.Unlock()
 }
 

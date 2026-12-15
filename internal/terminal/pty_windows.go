@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -16,6 +17,8 @@ import (
 	"github.com/rs/zerolog/log"
 	"golang.org/x/sys/windows"
 
+	"github.com/nickheyer/icebath/v2/pkg/proc"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
@@ -30,22 +33,34 @@ type ptyProc struct {
 	process windows.Handle
 	pid     int
 	in      *os.File
-	out     *os.File
-	done    chan struct{}
-	code    *int
-	mu      sync.Mutex
-	closed  bool
+	// Read end of the pipe the pseudo-console writes its output to, opened for overlapped reads.
+	out    windows.Handle
+	done   chan struct{}
+	code   *int
+	mu     sync.Mutex
+	closed bool
 	// Creation timestamp used to identify the process tree's job object after the process exits.
 	born int64
+	// Held by the reader while it reads and waits, and by Close while it closes what the reader uses.
+	live sync.Mutex
+	// Synchronization events for the reader: arrived signals read completion, gone signals process exit, and quit signals PTY close.
+	// gone and quit remain signaled once set.
+	arrived, gone, quit windows.Handle
+	// One read is kept pending on the pipe from call to call. It fills chunk, and rest is what the caller's buffer did not take.
+	over    windows.Overlapped
+	pending bool
+	chunk   []byte
+	rest    []byte
 }
 
 // startPty launches argv in a new Windows pseudo-console with the given dimensions.
 func startPty(argv []string, dir string, env []string, rows, cols int) (*ptyProc, error) {
-	var inRead, inWrite, outRead, outWrite windows.Handle
+	var inRead, inWrite windows.Handle
 	if err := windows.CreatePipe(&inRead, &inWrite, nil, 0); err != nil {
 		return nil, err
 	}
-	if err := windows.CreatePipe(&outRead, &outWrite, nil, 0); err != nil {
+	outRead, outWrite, err := overlappedPipe()
+	if err != nil {
 		windows.CloseHandle(inRead)
 		windows.CloseHandle(inWrite)
 		return nil, err
@@ -59,11 +74,16 @@ func startPty(argv []string, dir string, env []string, rows, cols int) (*ptyProc
 	}
 	windows.CloseHandle(inRead)
 	windows.CloseHandle(outWrite)
-	p := &ptyProc{console: console, in: os.NewFile(uintptr(inWrite), "conpty-in"), out: os.NewFile(uintptr(outRead), "conpty-out"), done: make(chan struct{})}
-	if err := p.spawn(argv, dir, env); err != nil {
+	p := &ptyProc{console: console, in: os.NewFile(uintptr(inWrite), "conpty-in"), out: outRead, done: make(chan struct{}),
+		chunk: make([]byte, 4096)}
+	err = p.events()
+	if err == nil {
+		err = p.spawn(argv, dir, env)
+	}
+	if err != nil {
 		windows.ClosePseudoConsole(console)
 		p.in.Close()
-		p.out.Close()
+		p.release()
 		return nil, err
 	}
 	go func() {
@@ -74,8 +94,80 @@ func startPty(argv []string, dir string, env []string, rows, cols int) (*ptyProc
 			p.code = &c
 		}
 		close(p.done)
+		// The console host holds the write end of the output pipe until the pseudo-console is closed, so a read waiting on the pipe
+		// ends only then. Closing it can block until the last output is read, which is why the exit is announced, and the reader's
+		// wait ended, first.
+		p.mu.Lock()
+		if p.gone != 0 {
+			windows.SetEvent(p.gone)
+		}
+		console := p.console
+		p.console = 0
+		p.mu.Unlock()
+		if console != 0 {
+			windows.ClosePseudoConsole(console)
+		}
 	}()
 	return p, nil
+}
+
+// overlappedPipe creates a named pipe with an overlapped read end so reads can wait alongside cancellation events (unlike CreatePipe).
+// The random single-use pipe name allows only one local instance and rejects remote clients. The write end is synchronous for ConPTY
+// and child process compatibility.
+func overlappedPipe() (windows.Handle, windows.Handle, error) {
+	name, err := windows.UTF16PtrFromString(`\\.\pipe\icebath-out-` + strconv.Itoa(os.Getpid()) + "-" + strs.Token(16))
+	if err != nil {
+		return 0, 0, err
+	}
+	read, err := windows.CreateNamedPipe(name, windows.PIPE_ACCESS_INBOUND|windows.FILE_FLAG_OVERLAPPED|windows.FILE_FLAG_FIRST_PIPE_INSTANCE,
+		windows.PIPE_TYPE_BYTE|windows.PIPE_READMODE_BYTE|windows.PIPE_WAIT|windows.PIPE_REJECT_REMOTE_CLIENTS, 1, 0, 64<<10, 0, nil)
+	if err != nil {
+		return 0, 0, err
+	}
+	write, err := windows.CreateFile(name, windows.GENERIC_WRITE|windows.FILE_READ_ATTRIBUTES, 0, nil, windows.OPEN_EXISTING, 0, 0)
+	if err != nil {
+		windows.CloseHandle(read)
+		return 0, 0, err
+	}
+	return read, write, nil
+}
+
+// events allocates manual-reset events for the reader. Each starts unsignaled, and each new read resets the read-completion event.
+func (p *ptyProc) events() error {
+	for _, event := range []*windows.Handle{&p.arrived, &p.gone, &p.quit} {
+		made, err := windows.CreateEvent(nil, 1, 0, nil)
+		if err != nil {
+			return err
+		}
+		*event = made
+	}
+	return nil
+}
+
+// release ends the reader's wait, then closes the output pipe and the events the reader waits on.
+func (p *ptyProc) release() {
+	if p.quit != 0 {
+		windows.SetEvent(p.quit)
+	}
+	p.live.Lock()
+	defer p.live.Unlock()
+	if p.out != 0 {
+		if p.pending {
+			// Wait for the cancelled overlapped read to complete because Windows writes into buf and overlapped until completion.
+			windows.CancelIoEx(p.out, &p.over)
+			var n uint32
+			windows.GetOverlappedResult(p.out, &p.over, &n, true)
+			p.pending = false
+		}
+		windows.CloseHandle(p.out)
+		p.out = 0
+	}
+	for _, event := range []*windows.Handle{&p.arrived, &p.gone, &p.quit} {
+		if *event != 0 {
+			windows.CloseHandle(*event)
+			*event = 0
+		}
+	}
 }
 
 // spawn starts the process suspended, assigns it to a job object (trees_windows.go) so all descendants are tracked, and resumes it.
@@ -110,23 +202,19 @@ func (p *ptyProc) spawn(argv []string, dir string, env []string) error {
 		return err
 	}
 	defer windows.CloseHandle(pi.Thread)
-	job, err := jobFor(pi.Process)
+	// Allow background processes in this Job Object to outlive icebath, matching standard background job behavior.
+	held := &proc.Tree{Lasting: true}
+	err = held.Hold(pi.Process)
 	if _, err := windows.ResumeThread(pi.Thread); err != nil {
-		if job != 0 {
-			windows.CloseHandle(job)
-		}
+		held.Close()
 		windows.TerminateProcess(pi.Process, 1)
 		windows.CloseHandle(pi.Process)
 		return err
 	}
-	p.process, p.pid, p.born = pi.Process, int(pi.ProcessId), bornOf(pi.Process)
+	p.process, p.pid, p.born = pi.Process, int(pi.ProcessId), held.Born()
 	if err == nil {
-		var root windows.Handle
-		if root, err = windows.OpenProcess(rootAccess, false, uint32(p.pid)); err == nil {
-			keepTree(p.pid, &tree{job: job, root: root, born: p.born})
-			return nil
-		}
-		windows.CloseHandle(job)
+		keepTree(p.pid, held)
+		return nil
 	}
 	log.Debug().Int("pid", p.pid).Err(err).Msg("Command has no separate job object; only known descendants will be terminated on exit")
 	return nil
@@ -134,44 +222,79 @@ func (p *ptyProc) spawn(argv []string, dir string, env []string) error {
 
 func (p *ptyProc) Pid() int { return p.pid }
 
-func (p *ptyProc) Read(buf []byte) (int, error) {
-	n, err := p.out.Read(buf)
-	if err != nil {
-		return n, io.EOF
+// ReadLive waits for output for as long as the process lives, with no time limit and without waking in between: the wait ends when
+// output arrives, when the process exits, and when the PTY closes. It reports ready=false with no error once the process has exited,
+// and io.EOF when the PTY is closed or the pseudo-console is gone. A job has one reader, and only that reader calls ReadLive and
+// ReadWithin.
+func (p *ptyProc) ReadLive(buf []byte) (int, bool, error) {
+	if !p.Alive() {
+		return 0, false, nil
 	}
-	return n, nil
+	return p.take(buf, windows.INFINITE, true)
 }
 
-// ReadWithin polls the ConPTY output pipe without blocking indefinitely after child exit, waiting up to timeout when positive.
+// ReadWithin reads output from the pseudo-console, waiting up to timeout before returning ready=false.
+// Bounds post-exit draining once the child process exits.
 func (p *ptyProc) ReadWithin(buf []byte, timeout time.Duration) (int, bool, error) {
-	p.mu.Lock()
-	out := p.out
-	closed := p.closed
-	p.mu.Unlock()
-	if closed || out == nil {
+	if timeout <= 0 {
+		return 0, false, nil
+	}
+	return p.take(buf, uint32(min(max(timeout.Milliseconds(), 1), 1<<30)), false)
+}
+
+// take reads output from the pseudo-console, waiting up to wait milliseconds (or indefinitely when wait is windows.INFINITE).
+// Waits on the overlapped read event alongside PTY close and (for live reads) process exit. Pending reads continue across calls.
+func (p *ptyProc) take(buf []byte, wait uint32, live bool) (int, bool, error) {
+	p.live.Lock()
+	defer p.live.Unlock()
+	if p.out == 0 {
 		return 0, false, io.EOF
 	}
-	if timeout <= 0 {
-		n, ready, err := readChunk(out, buf, 50*time.Millisecond)
-		if err != nil {
-			return n, ready, io.EOF
+	if len(p.rest) == 0 {
+		if !p.pending {
+			var n uint32
+			p.over = windows.Overlapped{HEvent: p.arrived}
+			err := windows.ReadFile(p.out, p.chunk, &n, &p.over)
+			switch {
+			case err == nil:
+				return p.got(buf)
+			case !errors.Is(err, windows.ERROR_IO_PENDING):
+				return 0, false, io.EOF
+			}
+			p.pending = true
 		}
-		return n, ready, nil
+		handles := []windows.Handle{p.arrived, p.quit}
+		if live {
+			handles = append(handles, p.gone)
+		}
+		event, err := windows.WaitForMultipleObjects(handles, false, wait)
+		switch {
+		case err != nil:
+			return 0, false, err
+		case event == windows.WAIT_OBJECT_0:
+			return p.got(buf)
+		case event == windows.WAIT_OBJECT_0+1:
+			return 0, false, io.EOF
+		}
+		// The time ran out, or the process exited with nothing read.
+		return 0, false, nil
 	}
-	deadline := time.Now().Add(timeout)
-	for {
-		remaining := time.Until(deadline)
-		if remaining <= 0 {
-			return 0, false, nil
-		}
-		n, ready, err := readChunk(out, buf, min(remaining, 50*time.Millisecond))
-		if err != nil {
-			return n, ready, io.EOF
-		}
-		if ready {
-			return n, true, nil
-		}
+	n := copy(buf, p.rest)
+	p.rest = p.rest[n:]
+	return n, true, nil
+}
+
+// got retrieves bytes from a completed overlapped read into buf. An error or zero-byte read indicates the pseudo-console closed the pipe.
+func (p *ptyProc) got(buf []byte) (int, bool, error) {
+	var read uint32
+	err := windows.GetOverlappedResult(p.out, &p.over, &read, false)
+	p.pending = false
+	if err != nil || read == 0 {
+		return 0, false, io.EOF
 	}
+	n := copy(buf, p.chunk[:read])
+	p.rest = p.chunk[n:read]
+	return n, true, nil
 }
 
 func (p *ptyProc) Write(data []byte) error {
@@ -235,10 +358,7 @@ func (p *ptyProc) Close() error {
 		p.in.Close()
 		p.in = nil
 	}
-	if p.out != nil {
-		p.out.Close()
-		p.out = nil
-	}
+	p.release()
 	if p.Alive() && !p.Terminate(true) {
 		return errNotTerminated
 	}

@@ -311,7 +311,7 @@ func (g *Guest) granted(cfg *config.Config, p string, write bool) (string, error
 	}
 	refusal := g.host.tools.Unreadable(cfg, target)
 	if write {
-		refusal = g.host.tools.Unwritable(cfg, target)
+		refusal = g.host.tools.Unprompted(cfg, target)
 	}
 	if refusal != "" {
 		return "", wire.Denied("%s", refusal)

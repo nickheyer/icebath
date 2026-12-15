@@ -95,9 +95,8 @@ func writeTar(w io.WriteCloser, files []terminal.SyncFile, names []string) error
 	return err
 }
 
-// download streams the remote .icebath directory into dest as a tar archive, ignoring skipped socket warnings.
-func (r *runner) download(dest string) error {
-	rel := strings.TrimLeft(r.base(), "/")
+// download streams the requested subdirectories under the remote profile folder into dest as a tar archive, ignoring skipped socket warnings.
+func (r *runner) download(dest string, folders []string) error {
 	out, err := os.Create(dest)
 	if err != nil {
 		return err
@@ -105,7 +104,7 @@ func (r *runner) download(dest string) error {
 	defer out.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), transferTimeout)
 	defer cancel()
-	argv := append(r.command(nil), "tar cf - --exclude='*.sock' -C / "+strs.Quote(rel))
+	argv := append(r.command(nil), terminal.ArchiveCommand("-", folders))
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.Env = proc.Environ(r.env)
 	proc.HideWindow(cmd)

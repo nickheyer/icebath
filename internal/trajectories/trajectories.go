@@ -85,7 +85,8 @@ type Ended struct {
 	Seconds           float64
 }
 
-// Host supplies profile scheduling and emergency-stop pause state to the trajectories service.
+// Host supplies profile scheduling and emergency-stop pause state to the trajectories service. A pause that stops active work stops
+// compressions through Halt, and one that only blocks new work leaves them running: Held is asked only before work starts.
 type Host interface {
 	Starts(profile string) bool
 	Held(profile string) string
@@ -115,6 +116,8 @@ type Trajectories struct {
 	up bool
 	// Active compression jobs keyed by profile/id.
 	live map[string]*job
+	// Buffered (size 1) signal channel that wakes Hold to resume interrupted jobs when a pause lifts.
+	wake chan struct{}
 	// Tracks active compression goroutines for clean shutdown.
 	group sync.WaitGroup
 }
@@ -122,7 +125,7 @@ type Trajectories struct {
 func New(cfg *config.Config, ax *auxiliary.Auxiliary, providers *provider.Registry, transports *transport.Registry,
 	accounts *credentials.Registry, tk *tokenizers.Tokenizers) *Trajectories {
 	t := &Trajectories{config: cfg, tasks: &ax.Registry, providers: providers, transports: transports, credentials: accounts,
-		tokenizers: tk, live: map[string]*job{}}
+		tokenizers: tk, live: map[string]*job{}, wake: make(chan struct{}, 1)}
 	t.Registry.host = t
 	trajectoriesconfig.Register(cfg)
 	return t

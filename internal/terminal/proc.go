@@ -11,6 +11,7 @@ import (
 
 	"github.com/rs/zerolog/log"
 
+	"github.com/nickheyer/icebath/v2/pkg/fence"
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
@@ -46,9 +47,30 @@ func (p *HostProc) Pidfile() string { return p.pidfile }
 // reparented to init still dies with its cgroup.
 func (p *HostProc) Scoped(unit string) { p.unit = unit }
 
-// Start launches cmd with merged stdout/stderr and optional stdin text.
-func Start(cmd *exec.Cmd, stdin *string) (*HostProc, error) {
-	r, w, err := os.Pipe()
+// Start launches cmd with merged stdout/stderr and optional stdin text, under the hold the operating system keeps on the locked skills.
+func Start(cmd *exec.Cmd, stdin *string) (*HostProc, error) { return started(cmd, stdin, launch) }
+
+// Carry launches cmd like Start, but outside OS skill-lock protection (for wrapper clients that forward commands to another host or container).
+func Carry(cmd *exec.Cmd, stdin *string) (*HostProc, error) { return started(cmd, stdin, carry) }
+
+// outsideKey marks a context so commands launched with it skip OS skill-lock protection.
+type outsideKey struct{}
+
+// Outside returns ctx marked so that the command started with it on this computer runs outside the hold the operating system keeps on
+// the locked skills: one the user gave the means to gain root, which the hold would take from it.
+func Outside(ctx context.Context) context.Context { return context.WithValue(ctx, outsideKey{}, true) }
+
+// StartIn launches cmd via Start, or via Carry when ctx is marked Outside.
+func StartIn(ctx context.Context, cmd *exec.Cmd, stdin *string) (*HostProc, error) {
+	if ctx.Value(outsideKey{}) != nil {
+		return Carry(cmd, stdin)
+	}
+	return Start(cmd, stdin)
+}
+
+// started launches cmd through begin with merged stdout/stderr and optional stdin text.
+func started(cmd *exec.Cmd, stdin *string, begin func(*exec.Cmd) error) (*HostProc, error) {
+	r, w, err := OutputPipe()
 	if err != nil {
 		return nil, err
 	}
@@ -63,7 +85,7 @@ func Start(cmd *exec.Cmd, stdin *string) (*HostProc, error) {
 		cmd.Stdin = stdinR
 	}
 	proc.HideWindow(cmd)
-	if err := launch(cmd); err != nil {
+	if err := begin(cmd); err != nil {
 		r.Close()
 		w.Close()
 		if stdinR != nil {
@@ -103,9 +125,16 @@ func StartTo(cmd *exec.Cmd, out *os.File) (*HostProc, error) {
 
 // Watch wraps an already-started cmd for supervision, polling, and tree termination.
 func Watch(cmd *exec.Cmd) *HostProc {
+	return WatchOwned(cmd, nil)
+}
+
+// WatchOwned wraps an already-started cmd and registers it with supervisor before cmd.Wait can reap its PID.
+func WatchOwned(cmd *exec.Cmd, supervisor *Supervisor) *HostProc {
 	enter(cmd)
 	p := &HostProc{Cmd: cmd, done: make(chan struct{})}
-	if pid := p.Pid(); pid != 0 {
+	if supervisor != nil {
+		p.Own(supervisor)
+	} else if pid := p.Pid(); pid != 0 {
 		if pgid, err := groupOf(pid); err == nil {
 			p.pgid = pgid
 		}
@@ -118,6 +147,18 @@ func Watch(cmd *exec.Cmd) *HostProc {
 		p.code = exitCode(cmd, cmd.Wait())
 	}()
 	return p
+}
+
+// Follow terminates the process tree if OS skill-lock protection changes past stamp on platforms where live processes cannot be updated.
+// Callers observe the exit and can restart the command under the updated lock state.
+func (p *HostProc) Follow(stamp uint64) {
+	go func() {
+		select {
+		case <-p.done:
+		case <-fence.Moved(stamp):
+			p.KillTree()
+		}
+	}()
 }
 
 // feed asynchronously writes data to stdin and closes the pipe, ignoring EPIPE.
@@ -298,7 +339,7 @@ var funcProcs atomic.Int64
 
 // NewFuncProc executes run in a goroutine and streams its output through a pipe (panics exit with code 1).
 func NewFuncProc(run func() (string, int), cancel func()) (*FuncProc, error) {
-	r, w, err := os.Pipe()
+	r, w, err := OutputPipe()
 	if err != nil {
 		return nil, err
 	}

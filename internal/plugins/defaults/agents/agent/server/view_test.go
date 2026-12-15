@@ -4,19 +4,49 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
+	"path/filepath"
 	"slices"
+	"strings"
+	"sync"
 	"testing"
+	"time"
 
+	"connectrpc.com/connect/v2"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/nickheyer/icebath/v2/internal/approvals"
+	"github.com/nickheyer/icebath/v2/internal/auxiliary"
+	"github.com/nickheyer/icebath/v2/internal/botdesktop"
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/contexts"
+	"github.com/nickheyer/icebath/v2/internal/credentials"
+	"github.com/nickheyer/icebath/v2/internal/delegation"
+	"github.com/nickheyer/icebath/v2/internal/hooks"
+	"github.com/nickheyer/icebath/v2/internal/models"
+	modelsconfig "github.com/nickheyer/icebath/v2/internal/models/config"
+	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
 	sqliteconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/sessions/sqlite/config"
 	sqlitesessions "github.com/nickheyer/icebath/v2/internal/plugins/defaults/sessions/sqlite/sessions"
+	"github.com/nickheyer/icebath/v2/internal/projects"
+	"github.com/nickheyer/icebath/v2/internal/prompt"
+	"github.com/nickheyer/icebath/v2/internal/provider"
+	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
 	"github.com/nickheyer/icebath/v2/internal/running"
+	"github.com/nickheyer/icebath/v2/internal/server"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	sessionsconfig "github.com/nickheyer/icebath/v2/internal/sessions/config"
 	"github.com/nickheyer/icebath/v2/internal/sessions/fault"
+	"github.com/nickheyer/icebath/v2/internal/skills"
+	"github.com/nickheyer/icebath/v2/internal/slash"
+	"github.com/nickheyer/icebath/v2/internal/terminal"
+	"github.com/nickheyer/icebath/v2/internal/tools"
+	"github.com/nickheyer/icebath/v2/internal/trajectories"
+	"github.com/nickheyer/icebath/v2/internal/transport"
+	"github.com/nickheyer/icebath/v2/internal/web"
+	"github.com/nickheyer/icebath/v2/internal/worktrees"
+	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
@@ -192,6 +222,36 @@ func TestPeekReadsEverythingAgainAfterAnyOtherChange(t *testing.T) {
 	}
 }
 
+func TestCompactionCannotMoveAViewerIntoAnotherProfile(t *testing.T) {
+	a, store, _, parent := viewStore(t)
+	ctx := t.Context()
+	_, _, revision, err := store.TranscriptMark(ctx, parent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	child, err := store.Continue(ctx, parent, revision, &sessionsv1.Session{Profile: "other"}, viewMessages("summary", 0, 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.runs = map[string]*run{child.GetId(): {profile: "other"}}
+	// A read stays on the session the request was allowed to open, as it was stored.
+	if id, err := a.scopedTip(ctx, "default", parent); id != parent || err != nil {
+		t.Fatalf("scopedTip returned %q, %v", id, err)
+	}
+	r, err := a.look(ctx, "default", parent)
+	if err != nil || r == nil || !r.reading || r.sessionID() != parent {
+		t.Fatalf("look returned %v, %v", r, err)
+	}
+	// A write is refused with where the session went, and never reaches the run in the other profile.
+	refusal := "failed_precondition: This session continued in another profile. Open it there to keep going."
+	if r, err := a.gate(ctx, "default", parent); r != nil || err == nil || err.Error() != refusal {
+		t.Fatalf("gate returned %v, %v", r, err)
+	}
+	if r, err := a.run(parent); r != nil || err == nil || err.Error() != refusal {
+		t.Fatalf("run returned %v, %v", r, err)
+	}
+}
+
 // Compression lineages stay visible within MaxResumeMessages, keep incremental tip appends, and preserve prior full-lineage views after the limit is lowered.
 func TestPeekShowsTheLineageWithinTheReopenLimit(t *testing.T) {
 	a, store, cfg, parent := viewStore(t)
@@ -321,5 +381,545 @@ func TestPeekLeavesAnUnpinnedViewAWriteBrokeIntoUnproven(t *testing.T) {
 	if probe.views != 1 || !next.reset || !next.cursor.proven || !slices.Equal(viewedTexts(next.messages), all) {
 		t.Fatalf("recovery peek read %q in %d views, reset=%v, proven=%v", viewedTexts(next.messages), probe.views,
 			next.reset, next.cursor.proven)
+	}
+}
+
+// tipFaultStore wraps a sessions.Store to inject Tip failures and selective Get ErrNotFound responses for X074 tests.
+type tipFaultStore struct {
+	sessions.Store
+	mu         sync.Mutex
+	tipFails   int // >0 fails that many Tip calls; <0 always fails
+	tipErr     error
+	missingIDs map[string]bool
+}
+
+func (s *tipFaultStore) Stores() map[string]sessions.Store {
+	return map[string]sessions.Store{"sqlite": s}
+}
+
+func (s *tipFaultStore) Tip(ctx context.Context, id string) (string, error) {
+	s.mu.Lock()
+	fail := s.tipFails != 0
+	if s.tipFails > 0 {
+		s.tipFails--
+	}
+	err := s.tipErr
+	s.mu.Unlock()
+	if fail {
+		if err == nil {
+			err = errors.New("locked")
+		}
+		return "", err
+	}
+	return s.Store.Tip(ctx, id)
+}
+
+func (s *tipFaultStore) Get(ctx context.Context, id string) (*sessionsv1.Session, error) {
+	s.mu.Lock()
+	missing := s.missingIDs[id]
+	s.mu.Unlock()
+	if missing {
+		return nil, sessions.ErrNotFound
+	}
+	return s.Store.Get(ctx, id)
+}
+
+func (s *tipFaultStore) failTips(count int, err error) {
+	s.mu.Lock()
+	s.tipFails, s.tipErr = count, err
+	s.mu.Unlock()
+}
+
+func (s *tipFaultStore) hide(id string) {
+	s.mu.Lock()
+	if s.missingIDs == nil {
+		s.missingIDs = map[string]bool{}
+	}
+	s.missingIDs[id] = true
+	s.mu.Unlock()
+}
+
+// viewGrantProbe runs a test callback inside an HTTP request authenticated by a profile-scoped ticket.
+type viewGrantProbe struct {
+	mu  sync.Mutex
+	run func(context.Context)
+}
+
+func (*viewGrantProbe) Mount(*connect.Server) {}
+
+func (p *viewGrantProbe) Routes(mux *http.ServeMux, keyed func(http.Handler) http.Handler) {
+	for _, prefix := range []string{"", "/p/{profile}"} {
+		mux.Handle("GET "+prefix+"/v1/view-probe", keyed(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			p.mu.Lock()
+			run := p.run
+			p.mu.Unlock()
+			if run != nil {
+				run(r.Context())
+			}
+			w.WriteHeader(http.StatusNoContent)
+		})))
+	}
+}
+
+// viewRig builds a full Agent (safe for watchSession and view) backed by a fault-injecting SQLite store
+// and an owned session in profile "default".
+func viewRig(t *testing.T) (*Agent, *tipFaultStore, *config.Config, *server.Server, *viewGrantProbe, string) {
+	t.Helper()
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+	t.Setenv("USERPROFILE", dir)
+	t.Setenv(config.ManagedDirEnv, filepath.Join(dir, "managed"))
+	t.Setenv(config.ManagedSystemEnv, "")
+	cfg := config.New(dir)
+	host := sessions.New(cfg, nil)
+	self, err := running.Join(dir, running.Process{Purpose: running.AsCommand})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { self.Close() })
+	host.Running(self)
+	sqliteconfig.Register(cfg)
+	sqlitesessions.Register(&host.Registry, cfg)
+
+	srv := server.New(cfg)
+	probe := &viewGrantProbe{}
+	srv.Register(probe)
+
+	providers := provider.New(cfg)
+	providers.Register(ledgerSpecs{})
+	creds := credentials.New()
+	creds.Register(credentials.Keyed{Provider: "acme"})
+	wires := transport.New(cfg)
+	wires.Register(&scripted{reply: "ok", arrived: make(chan string, 16)})
+	toolset := tools.New(cfg, nil)
+	agentconfig.Register(cfg, providers.Options, func(*config.Config) func() []config.Option { return func() []config.Option { return nil } }, providers.Kept, nil)
+	catalog := models.New(cfg, &providers.Registry)
+	helpers := auxiliary.New(cfg, &providers.Registry, catalog, nil)
+	checks := new(approvals.Registry)
+	approvals.New(cfg, helpers, nil).Register(checks)
+
+	a := Register(&srv.Registry, cfg, &providers.Registry, &wires.Registry, &creds.Registry, &catalog.Registry, &toolset.Registry,
+		&host.Registry, &slash.New().Registry, &helpers.Registry, &prompt.New().Registry, checks, new(web.Registry), new(skills.Registry),
+		&contexts.New(cfg, &toolset.Registry).Registry, new(terminal.Registry), new(worktrees.Registry), new(delegation.Registry),
+		new(botdesktop.Registry), new(hooks.Registry), new(projects.Registry), new(trajectories.Registry))
+
+	for _, name := range []string{"default", "other"} {
+		if err := os.MkdirAll(cfg.ProfileDir(name), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := cfg.Load(); err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.Use("default"); err != nil {
+		t.Fatal(err)
+	}
+	settings := cfg.In("default")
+	if _, err := providers.Add(settings, "acme", "", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := providers.Connect(settings, "acme", "", "", "", map[string]any{providerconfig.APIKeyField: "key-default"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := settings.Set(providerconfig.Key+".acme."+providerconfig.DefaultModel, "a1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := settings.Set(modelsconfig.Overrides, map[string]any{"acme": map[string]any{modelsconfig.EveryModel: map[string]any{
+		modelsconfig.OverrideContext: 128000}}}); err != nil {
+		t.Fatal(err)
+	}
+
+	plain, err := host.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrapped := &tipFaultStore{Store: plain}
+	host.Register(wrapped)
+
+	session, err := wrapped.Create(t.Context(), &sessionsv1.Session{Directory: dir, Profile: "default", Source: "testapp"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := wrapped.Own(t.Context(), session.GetId()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		a.Close()
+		host.Close()
+		cfg.Close()
+	})
+	return a, wrapped, cfg, srv, probe, session.GetId()
+}
+
+func continueParent(t *testing.T, store sessions.Store, parent, profile string) *sessionsv1.Session {
+	t.Helper()
+	_, _, revision, err := store.TranscriptMark(t.Context(), parent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	child, err := store.Continue(t.Context(), parent, revision, &sessionsv1.Session{Profile: profile}, viewMessages("summary", 0, 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return child
+}
+
+// TestWatchOutlivesAFailedTipLookup covers X074 #1: watchSession survives an initial Tip failure
+// and emits Continued on the retry timer without needing any store change, staying open until ctx is cancelled.
+func TestWatchOutlivesAFailedTipLookup(t *testing.T) {
+	a, store, _, _, _, parent := viewRig(t)
+	ctx := t.Context()
+	child := continueParent(t, store, parent, "default")
+	parentSession, err := store.Get(ctx, parent)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	store.failTips(1, errors.New("locked"))
+
+	watchCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	events := make(chan *agentv1.WatchResponse, 64)
+	done := make(chan error, 1)
+	go func() {
+		done <- a.watchSession(watchCtx, parentSession, "", true, replayCursor{}, func(ev *agentv1.WatchResponse) error {
+			events <- ev
+			return nil
+		})
+	}()
+
+	deadline := time.After(5 * time.Second)
+	for {
+		select {
+		case err := <-done:
+			t.Fatalf("watchSession returned before Continued arrived: %v", err)
+		case ev := <-events:
+			if ev.GetContinued() == child.GetId() {
+				goto continued
+			}
+		case <-deadline:
+			t.Fatal("timed out waiting for Continued event from retry timer")
+		}
+	}
+
+continued:
+	select {
+	case err := <-done:
+		t.Fatalf("watchSession exited right after Continued: %v", err)
+	default:
+	}
+
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("watchSession exit error = %v, want context.Canceled", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("watchSession did not return after cancel")
+	}
+}
+
+// TestViewRetriesAFailedTipLookupInTheLoop covers X074 #2: view retries a Tip failure triggered by
+// a live compaction store change and delivers Continued without dropping the stream.
+func TestViewRetriesAFailedTipLookupInTheLoop(t *testing.T) {
+	a, store, _, _, _, parent := viewRig(t)
+	ctx := t.Context()
+	parentSession, err := store.Get(ctx, parent)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	viewCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	events := make(chan *agentv1.WatchResponse, 64)
+	done := make(chan error, 1)
+	go func() {
+		done <- a.view(viewCtx, parentSession, "", true, false, func(ev *agentv1.WatchResponse) error {
+			events <- ev
+			return nil
+		})
+	}()
+
+	// Wait for the initial State snapshot so view is subscribed to store changes.
+	deadline := time.After(5 * time.Second)
+	for {
+		select {
+		case err := <-done:
+			t.Fatalf("view exited before initial state: %v", err)
+		case ev := <-events:
+			if ev.GetState() != nil {
+				goto subscribed
+			}
+		case <-deadline:
+			t.Fatal("timed out waiting for initial view State event")
+		}
+	}
+
+subscribed:
+	store.failTips(1, errors.New("locked"))
+	child := continueParent(t, store, parent, "default")
+
+	deadline = time.After(5 * time.Second)
+	for {
+		select {
+		case err := <-done:
+			t.Fatalf("view exited before Continued arrived: %v", err)
+		case ev := <-events:
+			if ev.GetContinued() == child.GetId() {
+				goto followed
+			}
+		case <-deadline:
+			t.Fatal("timed out waiting for Continued event after Tip retry")
+		}
+	}
+
+followed:
+	select {
+	case err := <-done:
+		t.Fatalf("view exited right after Continued: %v", err)
+	default:
+	}
+
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("view exit error = %v, want context.Canceled", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("view did not exit after cancel")
+	}
+}
+
+// TestReadsAnswerUnavailableWhenTheTipCannotBeRead covers X074 #3: scopedTip, look, gate, and run
+// all return CodeUnavailable with the user-facing busy message and never expose raw store error text.
+func TestReadsAnswerUnavailableWhenTheTipCannotBeRead(t *testing.T) {
+	a, store, _, _, _, parent := viewRig(t)
+	ctx := t.Context()
+	_ = continueParent(t, store, parent, "default")
+	store.failTips(-1, errors.New("locked"))
+
+	const wantMsg = "The session store is busy, so the session could not be read. Try again."
+	check := func(name string, err error) {
+		t.Helper()
+		if connect.CodeOf(err) != connect.CodeUnavailable {
+			t.Errorf("%s code = %v (err=%v), want CodeUnavailable", name, connect.CodeOf(err), err)
+		}
+		if err == nil || !strings.Contains(err.Error(), wantMsg) {
+			t.Errorf("%s error = %v, want message %q", name, err, wantMsg)
+		}
+		if err != nil && strings.Contains(err.Error(), "locked") {
+			t.Errorf("%s leaked raw store error in %q", name, err.Error())
+		}
+	}
+
+	_, err := a.scopedTip(ctx, "default", parent)
+	check("scopedTip", err)
+	_, err = a.look(ctx, "default", parent)
+	check("look", err)
+	_, err = a.gate(ctx, "default", parent)
+	check("gate", err)
+	_, err = a.run(parent)
+	check("run", err)
+}
+
+// TestADeletedTipLeavesTheSessionAskedFor covers X074 #4: when the continuation child is missing from the store,
+// scopedTip and look fall back cleanly to the requested parent session.
+func TestADeletedTipLeavesTheSessionAskedFor(t *testing.T) {
+	a, store, _, _, _, parent := viewRig(t)
+	ctx := t.Context()
+	child := continueParent(t, store, parent, "default")
+	store.hide(child.GetId())
+
+	gotID, err := a.scopedTip(ctx, "default", parent)
+	if err != nil || gotID != parent {
+		t.Fatalf("scopedTip = (%q, %v), want (%q, nil)", gotID, err, parent)
+	}
+	r, err := a.look(ctx, "default", parent)
+	if err != nil || r == nil || !r.reading || r.sessionID() != parent {
+		t.Fatalf("look = (%v, %v), want reading run for %q", r, err, parent)
+	}
+}
+
+// TestWatchStaysOnTheSessionWhenItsContinuationCrossedProfiles covers X074 #5: when a continuation lands in another profile,
+// watchSession delivers no Continued event and keeps emitting State/messages for the parent session.
+func TestWatchStaysOnTheSessionWhenItsContinuationCrossedProfiles(t *testing.T) {
+	a, store, _, _, _, parent := viewRig(t)
+	ctx := t.Context()
+	viewAppend(t, store, parent, viewMessages("parent-only", 0, 1)...)
+	_ = continueParent(t, store, parent, "other")
+	parentSession, err := store.Get(ctx, parent)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	watchCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	events := make(chan *agentv1.WatchResponse, 64)
+	done := make(chan error, 1)
+	go func() {
+		done <- a.watchSession(watchCtx, parentSession, "", true, replayCursor{}, func(ev *agentv1.WatchResponse) error {
+			events <- ev
+			return nil
+		})
+	}()
+
+	var sawState, sawParentMsg bool
+	deadline := time.After(5 * time.Second)
+	for !(sawState && sawParentMsg) {
+		select {
+		case err := <-done:
+			t.Fatalf("watchSession exited early: %v", err)
+		case ev := <-events:
+			if ev.GetContinued() != "" {
+				t.Fatalf("unexpected Continued event %q across profiles", ev.GetContinued())
+			}
+			if st := ev.GetState(); st != nil {
+				if st.GetProfile() != "default" || st.GetParentId() != "" {
+					t.Fatalf("State event shifted away from parent: profile=%q parent_id=%q", st.GetProfile(), st.GetParentId())
+				}
+				sawState = true
+			}
+			if msg := ev.GetMessage(); msg != nil {
+				if msg.GetText() == "summary-0" {
+					t.Fatalf("unexpected child message %q delivered on parent watch", msg.GetText())
+				}
+				if msg.GetText() == "parent-only-0" {
+					sawParentMsg = true
+				}
+			}
+		case <-deadline:
+			t.Fatalf("timed out waiting for parent watch events (sawState=%v sawParentMsg=%v)", sawState, sawParentMsg)
+		}
+	}
+
+	// Trigger a store change on parent to confirm the view loop also refuses to cross profiles.
+	const updatedTitle = "stay on parent"
+	if _, err := store.SetTitle(ctx, parent, updatedTitle, sessions.TitleUser); err != nil {
+		t.Fatal(err)
+	}
+	deadline = time.After(5 * time.Second)
+	for {
+		select {
+		case err := <-done:
+			t.Fatalf("watchSession exited on parent title update: %v", err)
+		case ev := <-events:
+			if ev.GetContinued() != "" {
+				t.Fatalf("unexpected Continued event %q after store change", ev.GetContinued())
+			}
+			if st := ev.GetState(); st != nil && (st.GetProfile() != "default" || st.GetParentId() != "") {
+				t.Fatalf("State event shifted after update: profile=%q parent_id=%q", st.GetProfile(), st.GetParentId())
+			}
+			if ev.GetTitle() == updatedTitle {
+				goto verified
+			}
+		case <-deadline:
+			t.Fatal("timed out waiting for title update on parent watch")
+		}
+	}
+
+verified:
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("watchSession exit error = %v, want context.Canceled", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("watchSession did not return after cancel")
+	}
+}
+
+// TestViewEndsWhenTheSessionMovesOutOfReach covers X074 #6: a profile-scoped view returns CodeNotFound
+// when the watched session is moved to a profile outside the connection's grant.
+func TestViewEndsWhenTheSessionMovesOutOfReach(t *testing.T) {
+	a, store, cfg, srv, probe, parent := viewRig(t)
+	hosted, err := srv.Host(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(hosted.Close)
+
+	var issued server.TicketAnswer
+	if err := server.Query(t.Context(), cfg.Dir(), server.VerbTicket, server.TicketAsk{
+		Profile:  "default",
+		Instance: srv.Instance(),
+		Purpose:  server.PurposeNativeHTTP,
+		Scope:    server.ScopeProfile,
+	}, &issued); err != nil {
+		t.Fatal(err)
+	}
+
+	ran := false
+	var viewErr error
+	probe.mu.Lock()
+	probe.run = func(reqCtx context.Context) {
+		ran = true
+		if !server.Reaches(reqCtx, "default") || server.Reaches(reqCtx, "other") {
+			t.Errorf("grant scope mismatch: reaches(default)=%v reaches(other)=%v", server.Reaches(reqCtx, "default"), server.Reaches(reqCtx, "other"))
+			return
+		}
+		parentSession, err := store.Get(t.Context(), parent)
+		if err != nil {
+			t.Errorf("store.Get(parent): %v", err)
+			return
+		}
+		events := make(chan *agentv1.WatchResponse, 64)
+		done := make(chan error, 1)
+		go func() {
+			done <- a.view(reqCtx, parentSession, "", true, false, func(ev *agentv1.WatchResponse) error {
+				events <- ev
+				return nil
+			})
+		}()
+
+		// Wait until view has emitted its initial State event and is watching store changes.
+		deadline := time.After(5 * time.Second)
+		for {
+			select {
+			case err := <-done:
+				t.Errorf("view exited before Move: %v", err)
+				return
+			case ev := <-events:
+				if ev.GetState() != nil {
+					goto moveSession
+				}
+			case <-deadline:
+				t.Error("timed out waiting for initial State event")
+				return
+			}
+		}
+
+	moveSession:
+		if err := store.Move(t.Context(), parent, "other"); err != nil {
+			t.Errorf("store.Move(parent, other): %v", err)
+			return
+		}
+		select {
+		case viewErr = <-done:
+		case <-time.After(5 * time.Second):
+			t.Error("timed out waiting for view to terminate after session moved out of reach")
+		}
+	}
+	probe.mu.Unlock()
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+hosted.Address()+"/p/default/v1/view-probe", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set(server.TicketHeader, issued.Ticket)
+	req.Header.Set(server.ProfileHeader, "default")
+	resp, err := (&http.Client{Transport: &http.Transport{DisableKeepAlives: true}}).Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNoContent || !ran {
+		t.Fatalf("probe status = %d (ran=%v), want 204", resp.StatusCode, ran)
+	}
+	if connect.CodeOf(viewErr) != connect.CodeNotFound ||
+		!strings.Contains(viewErr.Error(), "This session moved to a profile this connection cannot open.") {
+		t.Fatalf("view error after Move = %v, want CodeNotFound 'This session moved to a profile this connection cannot open.'", viewErr)
 	}
 }

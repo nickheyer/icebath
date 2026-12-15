@@ -23,7 +23,6 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/crontab"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/incidents"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/pausing"
-	filesconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/files/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/runner"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
@@ -31,6 +30,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/sessions/workers"
 	"github.com/nickheyer/icebath/v2/internal/skills"
 	"github.com/nickheyer/icebath/v2/internal/tools"
+	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
 	"github.com/nickheyer/icebath/v2/internal/tools/redact"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -277,8 +277,8 @@ func (s *Scheduler) due(ctx context.Context, cfg *config.Config, outside bool) (
 			// process cannot run it; claiming it here keeps it from starting twice.
 			if startable(store, job) && holdOf(holds, cfg, job, now) == nil && s.dispatchable(job) {
 				queued = append(queued, queuedRun{id: job.ID, extra: job.ManualRunPrompt, report: job.QueuedReport, author: job.QueuedAuthor,
-					place: job.QueuedPlace, asked: job.QueuedAsked})
-				job.Queued, job.ManualRunPrompt, job.QueuedReport = time.Time{}, "", nil
+					place: job.QueuedPlace, asked: job.QueuedAsked, keys: job.QueuedKeys})
+				job.Queued, job.ManualRunPrompt, job.QueuedReport, job.QueuedKeys = time.Time{}, "", nil, nil
 				job.QueuedAuthor, job.QueuedPlace, job.QueuedAsked = nil, "", ""
 			}
 			if !job.Runnable() || job.NextRunAt.IsZero() || job.NextRunAt.After(now) || store.held(job, now) ||
@@ -589,7 +589,9 @@ type fire struct {
 	extra, by string
 	at        time.Time
 	manual    bool
-	report    func(ctx context.Context, done Done)
+	// keys lists event deduplication keys handled by this run (runner.Request.Events).
+	keys   []string
+	report func(ctx context.Context, done Done)
 	// author, when set, is the chat user who started this extra run with one-time context from the chat app whose tool surface is place:
 	// the run acts for them and keeps to their limits there, as a job they made does (Job.Author). asked is the session of the chat
 	// that decides whether they may still start it (Job.Asked).
@@ -734,7 +736,7 @@ func (s *Scheduler) run(ctx context.Context, cfg *config.Config, id string, f fi
 	defer func() { s.forgetRuns(firedRuns) }()
 	request := runner.Request{Profile: cfg.Profile(), Source: Source, Origin: job.ID, Title: job.Title(), Directory: fsx.ExpandHome(job.Workdir),
 		Display: job.Prompt, Model: model, Provider: provider, Effort: job.ReasoningEffort, Skills: job.Skills, Unattended: true, Limit: job.Limit,
-		Settings: filesconfig.JobSettings(job.Writable),
+		Settings: toolsconfig.JobSettings(job.Writable),
 		// Use job speed, falling back to jobs settings or normal (never the profile's interactive Speed).
 		Speed: Speed(cfg, job),
 		// Suppress mid-run deliveries since the final answer is delivered once on completion.
@@ -743,6 +745,8 @@ func (s *Scheduler) run(ctx context.Context, cfg *config.Config, id string, f fi
 		Worker: string(workers.KindCron), Principal: authority.CronPrincipal,
 		// Record the scheduled instant served in the run ledger, so a check after a restart can tell the occurrence reached the runner.
 		Occurrence: f.at,
+		// And the events the run was asked for, so whoever sent one finds the run it started.
+		Events: f.keys,
 		Prepare: func(ctx context.Context, run *runner.Run) (string, *runner.Reply, error) {
 			// Bind the request ID to the job and run ID for ledger tracking.
 			run.RequestID = authority.CronRequest(job.ID, run.ID)
@@ -1381,17 +1385,35 @@ func (s *Scheduler) Fire(ctx context.Context, cfg *config.Config, ref, extra str
 
 // Event triggers an extra run of job ref for an external event like Fire; unsafe event payloads fail during the run so the error is
 // recorded.
-func (s *Scheduler) Event(ctx context.Context, cfg *config.Config, ref, event string) error {
+func (s *Scheduler) Event(ctx context.Context, cfg *config.Config, ref, event, key string) error {
 	job, err := s.Job(ctx, cfg, ref)
 	if err != nil {
 		return err
 	}
+	f := fire{extra: event}
+	if key != "" {
+		f.keys = []string{key}
+	}
 	// A queued event run is accepted like a started one: it runs once the job's current run ends.
-	if err := s.manualRun(ctx, cfg, job.ID, fire{extra: event}, ""); !errors.Is(err, Queued) {
+	if err := s.manualRun(ctx, cfg, job.ID, f, ""); !errors.Is(err, Queued) {
 		return err
 	}
 	log.Info().Str("profile", cfg.Profile()).Str("job", job.ID).Msg("Event run queued behind the job's current run")
 	return nil
+}
+
+// Took reports whether an event given to Event with key still waits on the job for the job's current run to end (runner.Scheduler).
+// Once its run started, the run's ledger entry carries the key.
+func (s *Scheduler) Took(_ context.Context, cfg *config.Config, ref, key string) (bool, error) {
+	jobs, err := storeOf(cfg).Load()
+	if err != nil {
+		return false, err
+	}
+	job, err := Find(jobs, ref)
+	if err != nil {
+		return false, err
+	}
+	return key != "" && !job.Queued.IsZero() && slices.Contains(job.QueuedKeys, key), nil
 }
 
 // FireWaiting runs job ref like Fire and waits for the outcome once the run is booked and its delivery settles. A run that has to queue

@@ -414,7 +414,8 @@ func (m *Model) RestoreWorkspace(ws *Workspace, l WorkspaceLayout, resolve func(
 				// Dissolve single-tab groups into the remaining card.
 				c = held[0]
 			default:
-				g := m.newGroup(held[0])
+				// Keeping the saved key ensures tiles, floats, layout tree, focus, zoom, and saved state still reference this tab group.
+				g := m.groupNamed(key, held[0])
 				g.cards = held
 				if raw, kept := l.Cards[key]; kept {
 					if err := g.SetState(raw); err != nil {
@@ -427,11 +428,10 @@ func (m *Model) RestoreWorkspace(ws *Workspace, l WorkspaceLayout, resolve func(
 		if c == nil {
 			return nil
 		}
+		// Index by the saved key so layout references resolve here. A fallback generated group title belongs to the new run and might
+		// collide with another saved key.
 		e := m.newEntry(c, ws)
 		have[key] = e
-		if ck := keyOf(c); ck != "" {
-			have[ck] = e
-		}
 		return e
 	}
 	var tiles, floats []*entry

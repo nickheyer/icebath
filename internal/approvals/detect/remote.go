@@ -71,7 +71,7 @@ var remoteWrites = compile([]rule{
 // Evaluates hardline variants (including stripped wrappers and carried commands) and appends ScanIncomplete on budget exhaustion.
 func (r *Reader) RemoteWrites(command string) []string {
 	var found []string
-	l := shell.New(command)
+	l := shell.NewIn(command, r.carried)
 	if l.Run(func() {
 		for variant := range l.HardlineVariants(command, &floors{r: r}, nil) {
 			lowered := lowerKeepingFlags(variant)

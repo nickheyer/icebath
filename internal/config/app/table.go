@@ -500,7 +500,7 @@ func fieldWords(field *configv1.Setting, value any) string {
 		return config.Hidden
 	case field.GetSecret():
 		return ""
-	case listed && len(field.GetOptions()) > 0 && len(items) > 0:
+	case listed && (len(field.GetOptions()) > 0 || len(field.GetNames()) > 0) && len(items) > 0:
 		values := make([]string, len(items))
 		for i, item := range items {
 			values[i] = fmt.Sprint(item)

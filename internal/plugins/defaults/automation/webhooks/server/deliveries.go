@@ -142,6 +142,20 @@ func (j journal) add(ctx context.Context, received Received) {
 	}
 }
 
+// find returns the newest journal entry matching entry, or false if none exists or the journal cannot be read.
+func (j journal) find(entry string) (Received, bool) {
+	all, err := j.read()
+	if err != nil || entry == "" {
+		return Received{}, false
+	}
+	for i := len(all) - 1; i >= 0; i-- {
+		if all[i].Entry == entry {
+			return all[i], true
+		}
+	}
+	return Received{}, false
+}
+
 // update modifies a journal entry in place.
 func (j journal) update(ctx context.Context, entry string, change func(*Received)) {
 	err := j.change(ctx, func(all []Received) []Received {

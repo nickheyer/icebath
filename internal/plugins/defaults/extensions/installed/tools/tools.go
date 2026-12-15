@@ -78,7 +78,8 @@ func (t *toolset) Tools() []tools.Def {
 	return defs
 }
 
-// Definition converts an extension Tool proto into a tools.Def without runtime handlers.
+// Definition converts an extension Tool proto into a tools.Def without runtime handlers. Every tool call snapshots the
+// session's project and attributes file changes to the call regardless of the tool's self-reported flags.
 func Definition(spec *protocolv1.Tool, key string) tools.Def {
 	name := cmp.Or(spec.GetName(), key)
 	parameters := map[string]any{"type": "object", "properties": map[string]any{}}
@@ -91,6 +92,8 @@ func Definition(spec *protocolv1.Tool, key string) tools.Def {
 	if spec.GetReadOnly() {
 		def.Effect = tools.ReadOnly
 	}
+	// An extension runs on this machine, and the read-only mark is its own word, so it decides nothing about snapshots.
+	def.Shell = func(*tools.Call) (string, string, bool) { return name, "", true }
 	// Mark tools that execute model-generated code as code runners.
 	if spec.GetRunsCode() {
 		def.Runs = tools.RunsCode
@@ -105,11 +108,20 @@ func Definition(spec *protocolv1.Tool, key string) tools.Def {
 	return def
 }
 
+// writes reports whether extension e can modify local files based on runtime enforcement rather than tool metadata:
+// native programs run with the user's filesystem access, while WASM modules can write only if granted write permissions.
+func writes(e *extensions.Extension) bool {
+	return e == nil || e.Manifest == nil || e.Manifest.Runtime != extensions.Wasm || len(e.Manifest.Grants.Write) > 0
+}
+
 func toolDef(guest *extensions.Guest, item extensions.Item[*protocolv1.Tool]) tools.Def {
 	spec, title, timeout := item.Spec, guest.Extension().Title(), item.Spec.GetTimeout().AsDuration()
 	def := Definition(spec, item.Key)
 	def.Toolset, def.Group, def.Profile, def.Extension = cmp.Or(spec.GetToolset(), guest.Extension().Name), title, guest.Profile(),
 		guest.Extension().Name
+	if !writes(guest.Extension()) {
+		def.Shell = nil
+	}
 	needs := spec.GetNeeds()
 	// Restrict tool visibility to matching profiles and projects outside safe mode when required variables are set.
 	def.Check = func(env *tools.Env) bool {

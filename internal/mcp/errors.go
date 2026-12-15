@@ -48,6 +48,23 @@ func ValidURL(server string, raw any) (string, error) {
 	return stripped, nil
 }
 
+// UnansweredError reports that the server may have received a request and acted on it while its answer could not be received or read:
+// the request reached the server whole, and the server neither answered nor refused it in a way that says it did not act. A
+// write-capable call failing this way is never run again on its own, since it may already have taken effect.
+type UnansweredError struct{ Err error }
+
+func (e *UnansweredError) Error() string { return e.Err.Error() }
+
+func (e *UnansweredError) Unwrap() error { return e.Err }
+
+// UnsentError reports that the server certainly did not act on a request: it never reached the server whole, or the server refused it
+// with an answer that says it did not act, such as a client error status or 404 for an ended session. Running it again is safe.
+type UnsentError struct{ Err error }
+
+func (e *UnsentError) Error() string { return e.Err.Error() }
+
+func (e *UnsentError) Unwrap() error { return e.Err }
+
 // Lowercase substrings indicating the server session ended while credentials remain valid.
 var expiredMarkers = []string{"invalid or expired session", "expired session", "session expired", "session not found", "unknown session",
 	"session terminated", "closedresourceerror", "closed resource", "transport is closed", "connection closed", "broken pipe", "end of file"}

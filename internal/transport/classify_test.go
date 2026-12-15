@@ -165,6 +165,17 @@ func TestAnsweredRefusalsAreReadIntoTheirReasonAndCure(t *testing.T) {
 		{"429 terminal quota code", 429, `{"error":{"code":"terminal_quota_exhausted","message":"request failed"}}`, nil,
 			provider.ReasonBilling, moveOn},
 		{"429 rate limit phrase", 429, "Rate limit exceeded, please slow down.", nil, provider.ReasonRateLimit, waitOrMove},
+		{"429 too many requests with retry shortly", 429, "Too many requests, please try again shortly.",
+			http.Header{"X-Ratelimit-Reset-Requests": {"7s"}}, provider.ReasonRateLimit, waitOrMove},
+		{"429 high demand retry shortly", 429, "We are experiencing high demand. Retry shortly.", nil,
+			provider.ReasonRateLimit, waitOrMove},
+		{"429 overloaded with rate limit exceeded", 429, "Server overloaded, rate limit exceeded", nil,
+			provider.ReasonRateLimit, waitOrMove},
+		{"429 overloaded with rate_limit_exceeded code", 429,
+			`{"error":{"code":"rate_limit_exceeded","message":"server is overloaded"}}`, nil,
+			provider.ReasonRateLimit, waitOrMove},
+		{"429 usage limit during high demand", 429, "Your account has reached its usage limit during high demand.", nil,
+			provider.ReasonRateLimit, waitOrMove},
 		{"429 weekly limit with reset", 429, "Weekly usage limit reached. Resets in 6hr 29min.", nil,
 			provider.ReasonRateLimit, waitOrMove},
 		{"429 weekly limit without reset", 429, "Weekly usage limit reached.", nil, provider.ReasonBilling, moveOn},
@@ -394,6 +405,14 @@ func TestFailuresWithNoStatusAreReadIntoTheirReasonAndCure(t *testing.T) {
 			"RequestSize(bytes): 34021227, Limit(bytes): 33554432."), provider.ReasonPayloadTooLarge, shrink},
 		{"statusless overload", errors.New("API error: Overloaded - the service is temporarily overloaded"), provider.ReasonOverloaded,
 			onlyRetry},
+		{"statusless high demand retry shortly", errors.New("high demand, retry shortly"), provider.ReasonOverloaded,
+			onlyRetry},
+		{"statusless too many requests try again shortly", errors.New("Too many requests, try again shortly"),
+			provider.ReasonRateLimit, waitOrMove},
+		{"statusless prompt too long try again shortly", errors.New("prompt is too long, try again shortly"),
+			provider.ReasonContextOverflow, shrink},
+		{"statusless declared wording with retry shortly", errors.New("unsupported_country_region_territory, retry shortly"),
+			provider.ReasonRegionBlocked, elsewhere},
 		{"statusless RESOURCE_EXHAUSTED", errors.New("RESOURCE_EXHAUSTED: Worker local total request limit reached (32/32)"),
 			provider.ReasonRateLimit, waitOrMove},
 		{"statusless memory limit", errors.New("process memory limit exceeded: predicted peak would require ~78.57 GB."),
@@ -543,6 +562,8 @@ func TestTheWaitARefusalStates(t *testing.T) {
 		{"resets_in_seconds in body", 429, `{"error":{"message":"Your account has reached its usage limit.","resets_in_seconds":3600}}`, nil,
 			time.Hour, ""},
 		{"Retry-After header", 429, "", http.Header{"Retry-After": {"90"}}, 90 * time.Second, ""},
+		{"X-Ratelimit-Reset-Requests on 429 try again shortly", 429, "Too many requests, please try again shortly.",
+			http.Header{"X-Ratelimit-Reset-Requests": {"7s"}}, 7 * time.Second, ""},
 		{"reset duration in message", 429, "Weekly usage limit reached. Resets in 6hr 29min.", nil, 6*time.Hour + 29*time.Minute, ""},
 		{"403 throttle reset duration", 403, "HTTP 403 (reset after 2m)", nil, 2 * time.Minute, ""},
 		{"account-wide unified plan window", 429, "", plan("rejected", "five_hour"), 3 * time.Hour, "five_hour"},
@@ -691,5 +712,13 @@ func TestAReadingThatChangedTheVerdictDropsTheGatedFacts(t *testing.T) {
 	}
 	if f := read(func(f *provider.APIError) { f.Fallback, f.Retry = new(true), new(true) }).HTTP(500, []byte("oops"), nil); !f.Retryable() {
 		t.Error("hook explicit Retry=true should not be overridden")
+	}
+}
+
+func TestTransientRecognizesHighDemandUsageLimit(t *testing.T) {
+	t.Parallel()
+	c := &classing{message: "your account has reached its usage limit during high demand"}
+	if !c.transient() {
+		t.Error("transient() = false for high-demand usage limit, want true")
 	}
 }

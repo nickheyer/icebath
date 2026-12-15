@@ -259,7 +259,10 @@ func (b *Backup) add(ctx context.Context, zw *zip.Writer, x member, staging stri
 		}
 		cfg, at := b.placed(Entry{Name: x.name, Kind: x.kind.String(), Title: x.title})
 		for _, scrubber := range capable[Scrubber](&b.Registry) {
-			data = scrubber.Scrub(cfg, at, data)
+			// Skip any file if its credentials cannot be scrubbed so a secret-free archive never includes raw secrets.
+			if data, err = scrubber.Scrub(cfg, at, data); err != nil {
+				return Entry{}, strs.Sentence(err.Error()), nil
+			}
 		}
 		header.SetMode(x.mode)
 		w, err := zw.CreateHeader(header)

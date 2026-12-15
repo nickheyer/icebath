@@ -331,7 +331,7 @@ func TestPictureWithNoneShowsNothing(t *testing.T) {
 
 func TestWordmarksAreAsWideForTheirHeightAsTheRoomForOneIsToldBy(t *testing.T) {
 	for _, surface := range []color.RGBA{night, paper} {
-		_, mark, err := pictures(surface, true)
+		_, mark, err := artwork(surface, true)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -562,7 +562,7 @@ func TestFileThatIsNoPictureShowsNothing(t *testing.T) {
 	}
 	gone := filepath.Join(t.TempDir(), "gone.png")
 	slot := Slot{Size: Medium}
-	for path, why := range map[string]string{words: "is not a PNG, JPEG, GIF, or WebP image", gone: "file not found"} {
+	for path, why := range map[string]string{words: "is not a PNG, JPEG, GIF, WebP, BMP, TIFF, ICO, AVIF or HEIC image", gone: "file not found"} {
 		if err := Probe(path); err == nil || !strings.Contains(err.Error(), why) {
 			t.Errorf("Probe(%s) err = %v, want substring %q", path, err, why)
 		}

@@ -31,7 +31,8 @@ func (t *Triage) Decompose(ctx context.Context, store *board.Store, id, author s
 	owner := pick(known, as, planner, task.Assignee)
 	fallback := pick(known, as, t.config.GetString(kanbanconfig.DefaultAssignee), task.Assignee)
 	reply, reason := t.ask(ctx, as, question{task: kanbanconfig.DecomposeTask, title: "Task splitting", board: store.Slug(), id: task.ID,
-		display: "Splitting task " + task.ID, instructions: decomposePrompt, text: decomposeAsk(fieldsOf(task), rosterLines(roster), fallback)})
+		display: "Splitting task " + task.ID, instructions: decomposePrompt, text: decomposeAsk(fieldsOf(task), rosterLines(roster), fallback),
+		by: task.By})
 	if reason != "" {
 		log.Info().Str("board", store.Slug()).Str("task", task.ID).Str("reason", reason).Msg("Helper model failed to decompose triage task")
 		return Outcome{Task: task.ID, Reason: reason}

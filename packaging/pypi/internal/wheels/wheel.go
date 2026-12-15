@@ -56,6 +56,7 @@ func metadata(version string) string {
 		"Author: Nicholas W. Heyer",
 		"License-Expression: MIT",
 		"License-File: LICENSE",
+		"License-File: THIRD_PARTY_NOTICES",
 	}
 	for _, classifier := range classifiers {
 		lines = append(lines, "Classifier: "+classifier)
@@ -93,14 +94,16 @@ func digest(data []byte) string {
 	return "sha256=" + base64.RawURLEncoding.EncodeToString(sum[:])
 }
 
-// writeWheel writes a binary wheel for tags to out and returns the output path.
-func writeWheel(out, version, script string, program []byte, tags []string, license []byte) (string, error) {
+// writeWheel writes a binary wheel for tags to out and returns the output path. license is icebath's own LICENSE and notices the
+// THIRD_PARTY_NOTICES of the code the program contains, which both ship in the wheel's licenses folder.
+func writeWheel(out, version, script string, program []byte, tags []string, license, notices []byte) (string, error) {
 	info := fileName + "-" + version + ".dist-info"
 	members := []member{
 		{fileName + "-" + version + ".data/scripts/" + script, program, 0o755},
 		{info + "/METADATA", []byte(metadata(version)), 0o644},
 		{info + "/WHEEL", []byte(wheelFile(tags)), 0o644},
 		{info + "/licenses/LICENSE", license, 0o644},
+		{info + "/licenses/THIRD_PARTY_NOTICES", notices, 0o644},
 	}
 	var record strings.Builder
 	for _, m := range members {

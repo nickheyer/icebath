@@ -649,7 +649,7 @@ func (p *page) form(hook *webhooksv1.Hook, kindName string, skills, toolsets []c
 		{ID: "skills", Label: "Skills", Kind: cards.FieldList, Value: cards.ItemsValue(hook.GetSkills()), Choices: skills, More: true,
 			Adding: "Add a skill"},
 		{ID: "writable", Label: "Writable folders", Kind: cards.FieldList, Value: cards.ItemsValue(hook.GetWritable()), Path: cards.PathFolder,
-			Adding: "Add a folder", Help: "Folders where runs may write."},
+			Served: true, Adding: "Add a folder", Help: "Folders where runs may write."},
 		{ID: "deliver_only", Label: "Relay", Kind: cards.FieldBool, Value: strconv.FormatBool(hook.GetDeliverOnly()), More: true,
 			Help: "Deliver the prompt directly, without running the agent."},
 		{ID: "mirror", Label: "Mirror to chat", Kind: cards.FieldBool, Value: strconv.FormatBool(hook.GetMirror()), More: true,

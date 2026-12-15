@@ -30,11 +30,12 @@ func (p *prepared) inbound(name string) string {
 	return name
 }
 
-// normalize parses a Messages response payload and returns an empty-reply error if content is missing unexpectedly.
+// normalize parses a Messages response payload and returns an empty-reply error if content is missing unexpectedly. A reply the output
+// limit ended before any content is a cut reply, which the caller continues with more room, and not an empty one to resend unchanged.
 func (c *client) normalize(p *prepared, message map[string]any, header http.Header, status int) (*provider.Response, error) {
 	content, ok := message["content"].([]any)
 	stop := transport.Text(message["stop_reason"])
-	if !ok || len(content) == 0 && stop != "end_turn" && stop != "refusal" {
+	if !ok || len(content) == 0 && stop != "end_turn" && stop != "refusal" && finishes[stop] != "length" {
 		return nil, p.refused.Empty("The provider returned an empty reply. Resend your message.", nil)
 	}
 	return c.replied(p, message, header, status), nil

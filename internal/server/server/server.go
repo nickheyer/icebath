@@ -32,6 +32,12 @@ func (s *service) Mount(services *connect.Server) {
 	serverv1connect.RegisterServerServiceHandler(services, s)
 }
 
+// Reads opens to an agent process the procedures that only report how the server is doing.
+func (s *service) Reads() []string {
+	return []string{serverv1connect.ServerServiceHealthProcedure, serverv1connect.ServerServicePingProcedure,
+		serverv1connect.ServerServiceCapabilitiesProcedure, serverv1connect.ServerServiceViewersProcedure}
+}
+
 func (s *service) Health(ctx context.Context, _ *serverv1.HealthRequest) (*serverv1.HealthResponse, error) {
 	return s.health(ctx), nil
 }

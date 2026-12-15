@@ -35,6 +35,9 @@ type OpenAI struct {
 	Env httpx.Env
 	// Base headers included on every request (such as OpenAI-Project), overridden by per-call headers.
 	Headers map[string]string
+	// KeyAdvice is added to the error when the service refuses who the request is from (HTTP 401 or 403): which key to set so the
+	// service is sent one. Empty adds nothing.
+	KeyAdvice string
 }
 
 // SpeechClient constructs an OpenAI client with two retries and a 10-minute per-attempt timeout.
@@ -52,6 +55,9 @@ type APIError struct {
 func (e *APIError) Error() string {
 	return fmt.Sprintf("Error code %d: %s", e.Status, cmp.Or(httpx.Message(e.Body), Text(e.Body)))
 }
+
+// HTTPStatus returns the status the service answered with.
+func (e *APIError) HTTPStatus() int { return e.Status }
 
 // ConnectionError represents a transport failure or request timeout.
 type ConnectionError struct {
@@ -243,7 +249,7 @@ func (c OpenAI) send(ctx context.Context, path, kind, accept string, payload []b
 			}
 			detail = parsed
 		}
-		return nil, &APIError{Status: response.StatusCode, Body: detail}
+		return nil, Unkeyed(&APIError{Status: response.StatusCode, Body: detail}, c.KeyAdvice)
 	}
 }
 

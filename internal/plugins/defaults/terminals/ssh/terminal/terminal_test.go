@@ -11,6 +11,39 @@ import (
 	terminalconfig "github.com/nickheyer/icebath/v2/internal/terminal/config"
 )
 
+// Verify every profile of this computer, and the same profile on another computer, keeps its files in a folder of its own on the SSH host,
+// none inside another nor inside the ~/.icebath of an icebath installed there, and that a profile gets the same folder every session.
+func TestEachProfileKeepsItsOwnRemoteFolder(t *testing.T) {
+	here, there := config.New(filepath.Join(t.TempDir(), "here")), config.New(filepath.Join(t.TempDir(), "there"))
+	t.Cleanup(func() {
+		here.Close()
+		there.Close()
+	})
+	backend := registrant{}.Backends()[0]
+	folders := map[string]string{}
+	for name, cfg := range map[string]*config.Config{"default": here.In("default"), "work": here.In("work"),
+		"default elsewhere": there.In("default")} {
+		folder := backend.ProfileHome(cfg)
+		if folder != remoteHome(cfg) || folder != backend.ProfileHome(cfg) {
+			t.Errorf("%s: the remote folder %q is not the same every time", name, folder)
+		}
+		if !strings.HasPrefix(folder, backend.Home+"/") || strings.Contains(strings.TrimPrefix(folder, backend.Home+"/"), "/") {
+			t.Errorf("%s: the remote folder %q is not a folder of its own under %s", name, folder, backend.Home)
+		}
+		if folder == "~/.icebath" || strings.HasPrefix(folder, "~/.icebath/") {
+			t.Errorf("%s: the remote folder %q is inside the host's own icebath folder", name, folder)
+		}
+		folders[name] = folder
+	}
+	for a, first := range folders {
+		for b, second := range folders {
+			if a != b && (first == second || strings.HasPrefix(second, first+"/")) {
+				t.Errorf("%s keeps its files at %q, which holds the files of %s at %q", a, first, b, second)
+			}
+		}
+	}
+}
+
 // TestTheTargetIsToldAsWritten verifies that targetOf resolves env vars for connection use while preserving ${NAME} syntax for display.
 func TestTheTargetIsToldAsWritten(t *testing.T) {
 	dir := t.TempDir()

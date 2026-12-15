@@ -19,9 +19,6 @@ import (
 // toolTimeout bounds how long a clipboard helper or tmux buffer load may run.
 const toolTimeout = 2 * time.Second
 
-// querySequence requests clipboard contents from the terminal via OSC 52.
-const querySequence = "\x1b]52;c;?\x07"
-
 // forcedSequence overrides automatic OSC 52 sequence emission when non-nil.
 var forcedSequence atomic.Pointer[bool]
 
@@ -233,14 +230,4 @@ func Copy(text string) tea.Cmd {
 		}
 		return tea.RawMsg{Msg: seq}
 	}
-}
-
-// Send writes text directly to the terminal clipboard via OSC 52, wrapped for tmux or screen if active.
-func Send(text string) tea.Cmd {
-	return tea.Raw(wrapForMultiplexer("\x1b]52;c;"+base64.StdEncoding.EncodeToString([]byte(text))+"\x07", os.LookupEnv))
-}
-
-// Query requests the terminal clipboard contents via OSC 52.
-func Query() tea.Cmd {
-	return tea.Raw(wrapForMultiplexer(querySequence, os.LookupEnv))
 }

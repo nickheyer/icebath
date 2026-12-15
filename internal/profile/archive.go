@@ -19,6 +19,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/rs/zerolog/log"
 	"go.yaml.in/yaml/v3"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
@@ -105,13 +106,54 @@ func unexportable(entry fs.DirEntry) bool {
 		strings.HasSuffix(name, ".pyo") {
 		return true
 	}
+	// Windows junctions are distinguished from other irregular entries when read via fsx.LinkText.
 	mode := entry.Type()
-	return !(mode.IsRegular() || mode.IsDir() || mode&fs.ModeSymlink != 0)
+	return !(mode.IsRegular() || mode.IsDir() || mode&(fs.ModeSymlink|fs.ModeIrregular) != 0)
 }
 
-// copyTree copies src to dst preserving symlinks and permissions, omitting entries for which skip returns true.
+// waiting holds a deferred symlink's target text and destination path until its target exists.
+type waiting struct {
+	text, at string
+}
+
+// placeLinks creates deferred links once regular files and directories are in place.
+// Where symlinks are unavailable, fsx.Relink creates a fallback junction or file copy, retrying chained
+// links across passes. Broken links that remain dangling are skipped with a warning.
+func placeLinks(left []waiting) error {
+	for len(left) > 0 {
+		var still []waiting
+		for _, link := range left {
+			err := fsx.Relink(link.text, link.at)
+			switch {
+			case err == nil:
+			case errors.Is(err, fsx.ErrDangling):
+				still = append(still, link)
+			default:
+				return err
+			}
+		}
+		if len(still) == len(left) {
+			for _, link := range still {
+				log.Warn().Str("link", link.at).Str("target", link.text).Msg("Skipped a broken link because symbolic links cannot be created here " +
+					"and no fallback copy can be made")
+			}
+			return nil
+		}
+		left = still
+	}
+	return nil
+}
+
+// copyTree copies src to dst preserving links and permissions, omitting entries for which skip returns true. A junction is copied as
+// the link it stands for, and where no symbolic link can be made a junction or a copy stands for each link.
 func copyTree(src, dst string, skip func(rel string, entry fs.DirEntry) bool) error {
-	return filepath.WalkDir(src, func(at string, entry fs.DirEntry, err error) error {
+	// The tree is the folder src leads to, so a link or a junction at src itself is followed. One inside the tree is copied as a link
+	// and never entered.
+	if followed := fsx.Resolved(src); fsx.IsDir(followed) {
+		src = followed
+	}
+	var links []waiting
+	err := filepath.WalkDir(src, func(at string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -135,7 +177,14 @@ func copyTree(src, dst string, skip func(rel string, entry fs.DirEntry) bool) er
 			if err != nil {
 				return err
 			}
-			return os.Symlink(link, target)
+			links = append(links, waiting{text: link, at: target})
+			return nil
+		case entry.Type()&fs.ModeIrregular != 0:
+			// Any other special file has no copy.
+			if link, ok := fsx.LinkText(src, at, entry.Type()); ok {
+				links = append(links, waiting{text: link, at: target})
+			}
+			return nil
 		case entry.IsDir():
 			info, err := entry.Info()
 			if err != nil {
@@ -145,6 +194,11 @@ func copyTree(src, dst string, skip func(rel string, entry fs.DirEntry) bool) er
 		}
 		return fsx.Copy(at, target)
 	})
+	if err != nil {
+		return err
+	}
+	// Create links after files and directories so fallback copies or junctions find their targets in place.
+	return placeLinks(links)
 }
 
 // parts splits a slash-separated relative path into components.
@@ -168,6 +222,27 @@ func derefNode(node *yaml.Node) *yaml.Node {
 	return node
 }
 
+// YAML can represent an alias back to an enclosing collection. Reject those edges before
+// walking credentials, retaining the remaining settings and ordinary shared anchors.
+func omitRecursiveAliases(root *yaml.Node) {
+	active := make(map[*yaml.Node]bool)
+	var walk func(*yaml.Node)
+	walk = func(node *yaml.Node) {
+		if node.Kind == yaml.AliasNode && active[node.Alias] {
+			*node = yaml.Node{Kind: yaml.ScalarNode, Tag: "!!null", Value: "null"}
+			return
+		}
+		if node.Anchor != "" {
+			active[node] = true
+			defer delete(active, node)
+		}
+		for _, child := range node.Content {
+			walk(child)
+		}
+	}
+	walk(root)
+}
+
 // scalarCredential reports whether a YAML scalar at path holds a literal credential value rather than empty, null, or an env reference.
 func scalarCredential(secret func([]string) bool, path []string, value *yaml.Node) bool {
 	value = derefNode(value)
@@ -180,19 +255,36 @@ func scalarCredential(secret func([]string) bool, path []string, value *yaml.Nod
 	return secret(path) || redact.File(value.Value, true) != value.Value
 }
 
-// stripSecrets removes credential keys and secret sequence elements recursively while preserving remaining order and formatting.
-func stripSecrets(cfg *config.Config, node *yaml.Node, path []string) {
-	stripNode(cfg.SecretAt(), cfg.DeclaredSecretAt(), node, path)
+// takeVisit consumes one YAML node visit from budget and reports whether visits remain.
+func takeVisit(budget *int) bool {
+	if *budget <= 0 {
+		return false
+	}
+	*budget--
+	return true
 }
 
-func stripNode(secret, declaredSecret func([]string) bool, node *yaml.Node, path []string) {
+// stripSecrets removes credential keys and secret sequence elements recursively while preserving remaining order and formatting.
+// It returns false when alias fan-out exhausts budget.
+func stripSecrets(cfg *config.Config, node *yaml.Node, path []string, budget *int) bool {
+	omitRecursiveAliases(node)
+	return stripNode(cfg.SecretAt(), cfg.DeclaredSecretAt(), node, path, budget)
+}
+
+func stripNode(secret, declaredSecret func([]string) bool, node *yaml.Node, path []string, budget *int) bool {
+	if !takeVisit(budget) {
+		return false
+	}
 	node = derefNode(node)
 	if node == nil {
-		return
+		return true
 	}
 	switch node.Kind {
 	case yaml.MappingNode:
 		for i := 0; i+1 < len(node.Content); {
+			if !takeVisit(budget) {
+				return false
+			}
 			keyNode, value := node.Content[i], node.Content[i+1]
 			at := append(slices.Clip(path), keyNode.Value)
 			target := derefNode(value)
@@ -202,7 +294,9 @@ func stripNode(secret, declaredSecret func([]string) bool, node *yaml.Node, path
 			}
 			if target != nil && (target.Kind == yaml.MappingNode || target.Kind == yaml.SequenceNode) {
 				had := len(target.Content) > 0
-				stripNode(secret, declaredSecret, target, at)
+				if !stripNode(secret, declaredSecret, target, at, budget) {
+					return false
+				}
 				if had && len(target.Content) == 0 && declaredSecret(at) {
 					node.Content = slices.Delete(node.Content, i, i+2)
 					continue
@@ -213,6 +307,9 @@ func stripNode(secret, declaredSecret func([]string) bool, node *yaml.Node, path
 	case yaml.SequenceNode:
 		var kept []*yaml.Node
 		for idx, item := range node.Content {
+			if !takeVisit(budget) {
+				return false
+			}
 			at := append(slices.Clip(path), strconv.Itoa(idx))
 			target := derefNode(item)
 			if scalarCredential(secret, at, target) {
@@ -220,7 +317,9 @@ func stripNode(secret, declaredSecret func([]string) bool, node *yaml.Node, path
 			}
 			if target != nil && (target.Kind == yaml.MappingNode || target.Kind == yaml.SequenceNode) {
 				had := len(target.Content) > 0
-				stripNode(secret, declaredSecret, target, at)
+				if !stripNode(secret, declaredSecret, target, at, budget) {
+					return false
+				}
 				if had && len(target.Content) == 0 && declaredSecret(at) {
 					continue
 				}
@@ -229,21 +328,26 @@ func stripNode(secret, declaredSecret func([]string) bool, node *yaml.Node, path
 		}
 		node.Content = kept
 	}
+	return true
 }
 
 // scrub removes secrets from config.yaml and masks secret patterns in exported text files.
-func scrub(cfg *config.Config, rel string, data []byte) []byte {
+// Unparseable config.yaml files return an error with no bytes written so credentials are never leaked.
+func scrub(cfg *config.Config, rel string, data []byte) ([]byte, error) {
+	if rel == "config.yaml" {
+		// Always strip config.yaml regardless of text encoding since the YAML parser accepts more encodings than text masking.
+		stripped, err := Unkeyed(cfg, data)
+		if err != nil {
+			return nil, err
+		}
+		data = config.Recoded(stripped)
+	}
 	if !textFile(path.Base(rel)) || !utf8.Valid(data) {
-		return data
+		return data, nil
 	}
 	data = bytes.TrimPrefix(data, bom)
-	if rel == "config.yaml" {
-		if stripped, err := config.Without(data, func(settings *yaml.Node) { stripSecrets(cfg, settings, nil) }); err == nil {
-			data = stripped
-		}
-	}
 	// Redact profile-specific secret values before pattern-based masking.
-	return []byte(redact.File(redact.Filled(cfg.Profile(), string(data)), true))
+	return []byte(redact.File(redact.Filled(cfg.Profile(), string(data)), true)), nil
 }
 
 // Export writes a .tar.gz archive of profile name without credentials or runtime trees, returning the bytes and suggested filename.
@@ -256,6 +360,11 @@ func (p *Profiles) Export(name string) ([]byte, string, error) {
 		return nil, "", unknown(canon)
 	}
 	dir, settings := p.Dir(canon), p.config.In(canon)
+	// The profile is the folder its path leads to, so a link or a junction at that path itself is followed. One inside the profile goes
+	// into the archive as a link and is never entered.
+	if followed := fsx.Resolved(dir); fsx.IsDir(followed) {
+		dir = followed
+	}
 	kept := storesOf(settings)
 	var buf bytes.Buffer
 	zw := gzip.NewWriter(&buf)
@@ -284,6 +393,17 @@ func (p *Profiles) Export(name string) ([]byte, string, error) {
 			if link, err = os.Readlink(at); err != nil {
 				return err
 			}
+			// Archives store symlink targets with forward slashes for cross-platform extraction.
+			link = filepath.ToSlash(link)
+		}
+		if info.Mode()&fs.ModeIrregular != 0 {
+			// A junction goes into the archive as the link it stands for, and any other special file is left out.
+			text, ok := fsx.LinkText(dir, at, info.Mode())
+			if !ok {
+				return nil
+			}
+			return tw.WriteHeader(&tar.Header{Typeflag: tar.TypeSymlink, Name: canon + "/" + rel, Linkname: text, Mode: 0o777,
+				ModTime: info.ModTime()})
 		}
 		header, err := tar.FileInfoHeader(info, link)
 		if err != nil {
@@ -301,7 +421,9 @@ func (p *Profiles) Export(name string) ([]byte, string, error) {
 		if err != nil {
 			return err
 		}
-		data = scrub(settings, rel, data)
+		if data, err = scrub(settings, rel, data); err != nil {
+			return unkeyable(err, canon, "it cannot be exported without its keys", "export again")
+		}
 		header.Size = int64(len(data))
 		if err := tw.WriteHeader(header); err != nil {
 			return err
@@ -330,22 +452,15 @@ func memberPath(name string) (string, error) {
 	return cleaned, nil
 }
 
-// leadsInside reports whether symlink target link inside dir stays within root when resolved step by step.
+// leadsInside reports whether a symlink in dir pointing to link stays inside root.
+// It resolves via fsx.Leads (matching fsx.Relink) so symlinks, junctions, and fallback copies are validated
+// against the same resolved destination. Symlink loops return false.
 func leadsInside(dir, link, root string) bool {
-	if filepath.IsAbs(link) || strings.HasPrefix(link, "/") || strings.HasPrefix(link, `\`) || filepath.VolumeName(link) != "" {
+	if fsx.Rooted(link) {
 		return false
 	}
-	at := fsx.Resolved(dir)
-	for _, part := range strings.FieldsFunc(link, func(r rune) bool { return r == '/' || r == '\\' }) {
-		switch part {
-		case ".":
-		case "..":
-			at = filepath.Dir(at)
-		default:
-			at = fsx.Resolved(filepath.Join(at, part))
-		}
-	}
-	return fsx.Within(at, root)
+	at, followed := fsx.Leads(dir, link)
+	return followed && fsx.Within(at, fsx.Resolved(root))
 }
 
 // safeMode strips set-id/sticky bits and group/other write bits while ensuring owner read/write permissions.
@@ -376,7 +491,7 @@ func unpack(data []byte, dest string) (map[string]bool, error) {
 	if err != nil {
 		return nil, &ValueError{"This is not a valid profile archive (.tar.gz): " + strs.Sentence(err.Error())}
 	}
-	root, err := filepath.EvalSymlinks(dest)
+	root, err := fsx.Real(dest)
 	if err != nil {
 		return nil, err
 	}
@@ -386,8 +501,10 @@ func unpack(data []byte, dest string) (map[string]bool, error) {
 	type made struct {
 		path, name, top string
 		at              time.Time
+		// Link target text deferred for fallback creation
+		text string
 	}
-	var links, dirs []made
+	var links, dirs, stood []made
 	for {
 		header, err := tr.Next()
 		if errors.Is(err, io.EOF) {
@@ -461,7 +578,12 @@ func unpack(data []byte, dest string) (map[string]bool, error) {
 				return nil, err
 			}
 			if err := os.Symlink(header.Linkname, target); err != nil {
-				return nil, err
+				if !fsx.LinkRefused(err) {
+					return nil, err
+				}
+				// No symbolic link can be made here, so a junction or a copy stands for this one once every member is in place.
+				stood = append(stood, made{path: target, name: header.Name, top: filepath.Join(root, top), text: header.Linkname})
+				continue
 			}
 			links = append(links, made{path: target, name: header.Name, top: filepath.Join(root, top)})
 		case tar.TypeLink:
@@ -510,6 +632,22 @@ func unpack(data []byte, dest string) (map[string]bool, error) {
 	}
 	if outside != nil {
 		return nil, outside
+	}
+	// Fallback entries for links that could not be created as symlinks run last once all targets exist
+	// and no subsequent archive entry can alter their resolved destination.
+	var left []waiting
+	for _, link := range stood {
+		switch {
+		case fsx.Lexists(link.path):
+			// A later member of the archive took the link's place.
+		case !leadsInside(filepath.Dir(link.path), link.text, link.top):
+			return nil, escapes(link.name)
+		default:
+			left = append(left, waiting{text: link.text, at: link.path})
+		}
+	}
+	if err := placeLinks(left); err != nil {
+		return nil, err
 	}
 	slices.SortFunc(dirs, func(a, b made) int { return strings.Compare(b.path, a.path) })
 	for _, dir := range dirs {
@@ -588,7 +726,11 @@ func (p *Profiles) Import(ctx context.Context, data []byte, name string, allow f
 		return nil
 	}
 	_, err = p.act(ctx, actCreate, []string{canon}, "", Asking{}, check, func() (bool, error) {
-		return true, os.Rename(extracted, dir)
+		if err := os.Rename(extracted, dir); err != nil {
+			return true, err
+		}
+		rejoined(dir, extracted)
+		return true, nil
 	})
 	if err != nil {
 		return "", err

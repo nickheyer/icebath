@@ -306,17 +306,23 @@ func (c Archive) Payload() map[string]any { return map[string]any{"archived": c.
 
 func (Archive) mutation() {}
 
-// Sidebar updates conversation display metadata (at least one field must be set).
+// APISystemPrompt is the model_config key for the HTTP session's instruction override.
+const APISystemPrompt = "api_system_prompt"
+
+// Sidebar updates conversation metadata. A session PATCH can also edit the addressed segment's
+// system prompt (empty clears it) and end it in the same receipted transaction.
 type Sidebar struct {
 	Title                            *string
 	Archived, Hidden, Pinned, Unread *bool
 	Project                          *ProjectMembership
+	SystemPrompt                     *string
+	EndReason                        string
 }
 
 // Operation returns OperationSidebar.
 func (Sidebar) Operation() string { return OperationSidebar }
 
-// Payload returns set fields among title, archived, hidden, pinned, unread, and project_membership.
+// Payload includes every requested change in the receipt fingerprint.
 func (c Sidebar) Payload() map[string]any {
 	payload := map[string]any{}
 	if c.Title != nil {
@@ -332,6 +338,12 @@ func (c Sidebar) Payload() map[string]any {
 	}
 	if c.Project != nil {
 		payload["project_membership"] = c.Project.Wire()
+	}
+	if c.SystemPrompt != nil {
+		payload["system_prompt"] = *c.SystemPrompt
+	}
+	if c.EndReason != "" {
+		payload["end_reason"] = c.EndReason
 	}
 	return payload
 }
@@ -893,10 +905,24 @@ func (f cmdFields) sidebar() (Command, error) {
 	if len(f.keys) == 0 {
 		return nil, cmdRefuse("payload", "sidebar mutation requires at least one field")
 	}
-	if err := f.within(OperationSidebar, append(MetadataFields(), "project_membership")...); err != nil {
+	if err := f.within(OperationSidebar, append(MetadataFields(), "project_membership", "system_prompt", "end_reason")...); err != nil {
 		return nil, err
 	}
 	var sidebar Sidebar
+	if f.has("system_prompt") {
+		prompt, err := f.text("system_prompt")
+		if err != nil {
+			return nil, err
+		}
+		sidebar.SystemPrompt = &prompt
+	}
+	if f.has("end_reason") {
+		reason, err := f.filled("end_reason")
+		if err != nil {
+			return nil, err
+		}
+		sidebar.EndReason = reason
+	}
 	if f.has("project_membership") {
 		membership, err := ParseProjectMembership(f.value("project_membership"))
 		if err != nil {

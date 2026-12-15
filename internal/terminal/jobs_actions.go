@@ -602,7 +602,8 @@ const typedKept = 64 * 1024
 // Maximum bytes of trimmed stdin lines retained before dropping oldest entries.
 const forgetKept = 256 * 1024
 
-// Dropped delimits trimmed stdin lines from the retained tail; the following byte flags truncation ('1'), clean trim ('0'), or a leading NUL ('2').
+// Dropped delimits trimmed stdin lines from the retained tail. The following byte flags truncation ('1'), clean trim ('0'), or a
+// leading NUL ('2').
 const Dropped = "\x00"
 
 // Write rejected because the pending line exceeds typedKept.
@@ -930,12 +931,14 @@ func (r *Jobs) ReleaseOn(ctx context.Context, session, backend string) int {
 		true)
 }
 
-// Close terminates all active jobs on shutdown (unless Outlive survives a crash).
+// Close terminates all active jobs on shutdown (unless Outlive survives a crash), and returns once the Exiters heard of every job that
+// ended, so what a job killed here changed is still recorded.
 func (r *Jobs) Close() {
 	r.closing.Store(true)
 	if killed := r.KillAll(context.Background(), "", "shutdown", false); killed > 0 {
 		log.Info().Msgf("Shutdown: killed %d background process(es)", killed)
 	}
+	r.settled()
 }
 
 // Stdin pipe only accepts initial input and closes immediately.

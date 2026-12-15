@@ -247,11 +247,11 @@ func (s *store) branchIn(ctx context.Context, tx *sql.Tx, session string, comman
 	cwd, _ := bindingText(policy["cwd"])
 	made, err := tx.ExecContext(ctx, `INSERT INTO sessions (id, profile, source, surface, created_by, relation, conversation_id, user_id, session_key,
 		chat_id, chat_type, thread_id, display_name, origin_json, model, model_config, system_prompt_hash, tool_names, tools_hash, parent_session_id,
-		started_at, cwd, git_branch, git_repo_root, billing_provider, billing_base_url, billing_mode, project_id, effort, speed, yolo)
+		started_at, cwd, git_branch, git_repo_root, billing_provider, billing_base_url, billing_mode, project_id, effort, speed, approval_mode)
 		SELECT ?1, profile, source, COALESCE(NULLIF(?2, ''), surface), ?3, ?4, ?1, ?5, ?6, ?1, 'dm', thread_id, display_name, ?7, ?8,
 		CASE WHEN json_valid(model_config) THEN json_remove(model_config, '$.`+goalKey+`', '$.`+sessions.SeatsKey+`', '$.`+sessions.ClientKey+`',
 		'$.`+resetMarker+`') ELSE NULL END, system_prompt_hash, tool_names, tools_hash, id, ?9, COALESCE(NULLIF(?10, ''), cwd), git_branch,
-		git_repo_root, billing_provider, billing_base_url, billing_mode, project_id, effort, speed, yolo FROM sessions WHERE id = ?11`,
+		git_repo_root, billing_provider, billing_base_url, billing_mode, project_id, effort, speed, approval_mode FROM sessions WHERE id = ?11`,
 		child, label, s.self(), sessions.RelationBranch, string(receipt.Principal), route, originText, textOrNull(policy["model"]), seconds(at),
 		cwd, target)
 	if err != nil {
@@ -518,10 +518,10 @@ func (s *store) publishReset(ctx context.Context, tx *sql.Tx, receipt authority.
 	made, err := tx.ExecContext(ctx, `INSERT INTO sessions (id, profile, source, surface, owner, owner_since, created_by, conversation_id,
 		account, effort, speed, route_from, user_id, session_key, chat_id, chat_type, thread_id, display_name, origin_json, transport_profile,
 		model, model_config, tool_names, parent_session_id, started_at, cwd, git_branch, git_repo_root, billing_provider, billing_base_url,
-		billing_mode, yolo)
+		billing_mode, approval_mode)
 		SELECT ?, profile, source, ?, ?, ?, ?, ?, account, effort, speed, route_from, user_id, session_key, chat_id, chat_type, thread_id,
 		display_name, origin_json, transport_profile, ?, ?, tool_names, id, ?, COALESCE(?, cwd), git_branch, git_repo_root, billing_provider,
-		billing_base_url, billing_mode, yolo FROM sessions WHERE id = ?`, child, source, s.self(), at, s.self(), child,
+		billing_base_url, billing_mode, approval_mode FROM sessions WHERE id = ?`, child, source, s.self(), at, s.self(), child,
 		textOrNull(receipt.Policy["model"]), marker, at, cwd, parent)
 	if err != nil {
 		return 0, err

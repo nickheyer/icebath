@@ -25,7 +25,8 @@ func (a *Agent) hosting(r *run, env *tools.Env, store sessions.Store) *provider.
 			if cwd != "" && !filepath.IsAbs(cwd) {
 				cwd = filepath.Join(env.Cwd, cwd)
 			}
-			verdict := env.Command(ctx, command, cmp.Or(cwd, env.Cwd), false)
+			// The provider runs the command in its own process, which starts in no shell state this session's commands left.
+			verdict := env.Command(ctx, command, cmp.Or(cwd, env.Cwd), false, "")
 			if verdict.Refusal != nil {
 				return verdict.User, verdict.Refusal
 			}

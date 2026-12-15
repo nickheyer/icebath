@@ -173,6 +173,10 @@ func searchWhere(where []string, args []any, r *sessionsv1.SearchRequest) ([]str
 	}
 	if scope := r.GetSessions(); scope != nil {
 		where, args = inList(where, args, "m.session_id", scope.GetIds())
+	} else if r.GetCompactedIn() == "" {
+		// Broad searches without explicit session IDs exclude hidden sessions (such as background transcripts).
+		// Hidden sessions are only matched when targeted explicitly.
+		where = append(where, "s.hidden = 0")
 	}
 	return where, args
 }

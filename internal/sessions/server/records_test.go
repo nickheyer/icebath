@@ -455,3 +455,98 @@ func TestDeleteMarksGuardContextAsEndingWhileRenameAndMarkDoNot(t *testing.T) {
 		t.Fatalf("session after refused Delete = (%v, %v), want Renamed and Pinned", kept, err)
 	}
 }
+
+func TestReceiptedRenameReplaysWithoutExpectedRevision(t *testing.T) {
+	srv, _, store := sqliteService(t)
+	ctx := t.Context()
+	made, err := srv.Create(ctx, &sessionsv1.CreateRequest{Directory: t.TempDir(), Title: "Start"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, before := made.GetSession().GetId(), made.GetSession().GetRuntimeRevision()
+
+	first, err := srv.Rename(ctx, &sessionsv1.RenameRequest{Id: id, Title: "One", RequestId: "R"})
+	if err != nil || first.GetTitle() != "One" {
+		t.Fatalf("first Rename = (%v, %v), want title One", first, err)
+	}
+	after, err := store.Get(ctx, id)
+	if err != nil || after.GetRuntimeRevision() != before+1 {
+		t.Fatalf("after first Rename = (%v, %v), want revision %d", after, err, before+1)
+	}
+
+	// Retry omitting expected_revision replays instead of failing as a conflicting request ID.
+	again, err := srv.Rename(ctx, &sessionsv1.RenameRequest{Id: id, Title: "One", RequestId: "R"})
+	if err != nil || again.GetTitle() != "One" {
+		t.Fatalf("retried Rename without expected_revision = (%v, %v), want replayed title One", again, err)
+	}
+	if kept, err := store.Get(ctx, id); err != nil || kept.GetRuntimeRevision() != before+1 {
+		t.Fatalf("revision after replay = (%v, %v), want %d", kept, err, before+1)
+	}
+
+	// Reusing the same request ID for another title is still refused as a different mutation.
+	if _, err := srv.Rename(ctx, &sessionsv1.RenameRequest{Id: id, Title: "Two", RequestId: "R"}); err == nil {
+		t.Fatal("expected Rename with different title under same request ID to fail")
+	} else {
+		createRefused(t, err, fault.ReasonAdmissionConflict, "receipt", "Rename with another title reusing request_id")
+	}
+
+	// A retry that explicitly names the original revision also replays.
+	explicit, err := srv.Rename(ctx, &sessionsv1.RenameRequest{Id: id, Title: "One", RequestId: "R", ExpectedRevision: new(before)})
+	if err != nil || explicit.GetTitle() != "One" {
+		t.Fatalf("retried Rename with original expected_revision = (%v, %v), want replayed title One", explicit, err)
+	}
+	if kept, err := store.Get(ctx, id); err != nil || kept.GetTitle() != "One" || kept.GetRuntimeRevision() != before+1 {
+		t.Fatalf("session after explicit replay = (%v, %v), want title One at revision %d", kept, err, before+1)
+	}
+}
+
+func TestReceiptedGenerationMutationReplaysWithoutExpectedGeneration(t *testing.T) {
+	srv, _, store := sqliteService(t)
+	ctx := t.Context()
+	made, err := store.Create(ctx,
+		&sessionsv1.Session{Profile: "default", Source: "tui", Directory: t.TempDir(), Title: "Rewindable"},
+		&sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: "first prompt"},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := made.GetId()
+	msgs, err := store.Messages(ctx, id, sessions.Model)
+	if err != nil || len(msgs) == 0 {
+		t.Fatalf("Messages = (%v, %v), want stored user message", msgs, err)
+	}
+	target := msgs[0].GetId()
+	before, err := store.Get(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	first, err := srv.writer().mutate(ctx, store, before, "rewind-req", nil, nil, authority.Rewind{Target: target})
+	if err != nil || first.Replayed {
+		t.Fatalf("first Rewind = (%+v, %v), want fresh commit", first, err)
+	}
+	after, err := store.Get(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.GetRuntimeGeneration() != before.GetRuntimeGeneration()+1 || after.GetRuntimeRevision() != before.GetRuntimeRevision()+1 {
+		t.Fatalf("after Rewind counters = (rev %d, gen %d), want (%d, %d)",
+			after.GetRuntimeRevision(), after.GetRuntimeGeneration(),
+			before.GetRuntimeRevision()+1, before.GetRuntimeGeneration()+1)
+	}
+
+	// Retry against the updated session without expected_revision or expected_generation replays from receipt.
+	again, err := srv.writer().mutate(ctx, store, after, "rewind-req", nil, nil, authority.Rewind{Target: target})
+	if err != nil || !again.Replayed {
+		t.Fatalf("retried Rewind without fences = (%+v, %v), want replayed", again, err)
+	}
+	final, err := store.Get(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if final.GetRuntimeGeneration() != after.GetRuntimeGeneration() || final.GetRuntimeRevision() != after.GetRuntimeRevision() {
+		t.Fatalf("counters changed on replay: got (%d, %d), want (%d, %d)",
+			final.GetRuntimeRevision(), final.GetRuntimeGeneration(),
+			after.GetRuntimeRevision(), after.GetRuntimeGeneration())
+	}
+}

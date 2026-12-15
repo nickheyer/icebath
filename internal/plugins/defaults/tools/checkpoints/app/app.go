@@ -627,7 +627,8 @@ func (r *rollback) restore(hub *cards.Hub, checkpoint, file string, all bool) te
 		response, err := r.checkpoints.Restore(ctx, &checkpointsv1.RestoreRequest{SessionId: r.session, Checkpoint: checkpoint, File: file, All: all,
 			Profile: r.profile})
 		took := ""
-		if err == nil && file == "" && (len(response.GetRestored()) > 0 || !response.GetSafe()) {
+		// Only roll back the last chat turn after a full-project restore that actually changed files.
+		if err == nil && file == "" && response.GetSafety() != "" {
 			took = r.takeBack()
 		}
 		return func() tea.Cmd {
@@ -635,18 +636,18 @@ func (r *rollback) restore(hub *cards.Hub, checkpoint, file string, all bool) te
 				return r.ended(hub, command, "Could not restore checkpoint "+checkpoint+". "+strs.Full(lang.Reason(err)), wm.Error)
 			}
 			// Show the restore summary and message-rollback result in a toast, and list details on the report page.
-			said := "Restored checkpoint " + checkpoint + "."
-			if response.GetSafe() && len(response.GetRestored()) == 0 && len(response.GetKeptEdits()) > 0 {
-				said = "Nothing was restored from checkpoint " + checkpoint + " because you edited every file changed after it was saved."
-			}
-			done := wm.Notify(strings.TrimSpace(said+" "+took), wm.Info)
+			done := wm.Notify(strings.TrimSpace(summary(response, checkpoint)+" "+took), wm.Info)
 			kept := file == "" && response.GetSafe() && len(response.GetKeptEdits()) > 0
 			owner := hub
+			title := "Restored checkpoint " + checkpoint
+			if response.GetSafety() == "" {
+				title = "Nothing restored from checkpoint " + checkpoint
+			}
 			page := cards.NewPage(r.kit.Env, cards.PageSpec{
-				Title:   "Restored checkpoint " + checkpoint,
+				Title:   title,
 				Key:     "checkpoints:restored:" + r.session,
 				Context: rollbackContext,
-				Lines:   func(int) []string { return r.report(response) },
+				Lines:   func(int) []string { return r.report(response, checkpoint) },
 				Hints: func(*cards.Page) []wm.Hint {
 					if kept {
 						return []wm.Hint{{Action: "checkpoints.restore.all"}}
@@ -680,8 +681,38 @@ func (r *rollback) restore(hub *cards.Hub, checkpoint, file string, all bool) te
 	}))
 }
 
+// summary builds the toast message summarizing a restore outcome or why nothing changed.
+func summary(restored *checkpointsv1.RestoreResponse, checkpoint string) string {
+	if restored.GetSafety() != "" {
+		if deleted := len(restored.GetDeleted()); deleted > 0 {
+			return "Restored checkpoint " + checkpoint + " and removed " + strs.Count(deleted, "file") + " not in that checkpoint."
+		}
+		return "Restored checkpoint " + checkpoint + "."
+	}
+	edits, oversize, failed, linked := len(restored.GetKeptEdits()), len(restored.GetKeptOversize()), len(restored.GetFailedDeletes()),
+		len(restored.GetLinked())
+	switch {
+	case edits > 0 && oversize == 0 && failed == 0 && linked == 0:
+		return "Nothing was restored from checkpoint " + checkpoint + " because you edited every file changed after it was saved."
+	case edits > 0 || oversize > 0 || failed > 0 || linked > 0:
+		return "Nothing was restored from checkpoint " + checkpoint + ", so no file changed."
+	}
+	return "Nothing was restored because your files already match checkpoint " + checkpoint + "."
+}
+
+// undoing returns the undo hint naming the pre-rollback safety checkpoint and rollback command (--all for whole-project restores so
+// rollback writes are not skipped as user edits, or the explicit path for single-file/folder restores).
+func undoing(restored *checkpointsv1.RestoreResponse) string {
+	safety := render.CleanLine(restored.GetSafety())
+	command := "/rollback " + safety + " --all"
+	if file := render.CleanLine(restored.GetFile()); file != "" {
+		command = "/rollback " + safety + " " + file
+	}
+	return "Checkpoint " + safety + " saved your files before this rollback. Run " + command + " to undo it."
+}
+
 // report formats the detail lines for the restore result page.
-func (r *rollback) report(restored *checkpointsv1.RestoreResponse) []string {
+func (r *rollback) report(restored *checkpointsv1.RestoreResponse, checkpoint string) []string {
 	t := r.kit.Env.Theme
 	files := func(heading string, paths []string) []string {
 		cleaned := make([]string, len(paths))
@@ -690,8 +721,16 @@ func (r *rollback) report(restored *checkpointsv1.RestoreResponse) []string {
 		}
 		return render.Section(heading, cleaned, t)
 	}
-	if restored.GetSafe() && len(restored.GetRestored()) == 0 && len(restored.GetKeptEdits()) > 0 {
-		return render.Blocks(files("Your edits, kept", restored.GetKeptEdits()), []string{render.Dim("Use Restore all to revert these edits too.", t)})
+	var kept []string
+	if edits := restored.GetKeptEdits(); len(edits) > 0 {
+		kept = append(files("Your edits, kept", edits), render.Dim("Use Restore all to revert these edits too.", t))
+	}
+	oversize := files("Skipped (no checkpoint could save them)", restored.GetKeptOversize())
+	failed := files("Could not delete (files remain)", restored.GetFailedDeletes())
+	linked := files("Skipped (blocked by a link, junction, or mount point)", restored.GetLinked())
+	// When nothing changed, show the summary and only the skipped/kept sections.
+	if restored.GetSafety() == "" {
+		return render.Blocks([]string{summary(restored, checkpoint)}, kept, oversize, failed, linked)
 	}
 	var lines []string
 	if file := render.CleanLine(restored.GetFile()); file != "" {
@@ -700,13 +739,11 @@ func (r *rollback) report(restored *checkpointsv1.RestoreResponse) []string {
 	if reason := strings.TrimSpace(restored.GetReason()); reason != "" {
 		lines = append(lines, render.Dim("The checkpoint was saved "+strs.Lower(r.reason(reason))+".", t))
 	}
-	lines = append(lines, "Your files were saved in a new checkpoint first, so you can undo this rollback.")
-	var kept []string
-	if edits := restored.GetKeptEdits(); len(edits) > 0 {
-		kept = append(files("Your edits, kept", edits), render.Dim("Use Restore all to revert these edits too.", t))
-	}
-	return render.Blocks(lines, files("Restored", restored.GetRestored()), kept, files("Skipped (too large for a checkpoint)",
-		restored.GetKeptOversize()), files("Could not delete (files remain)", restored.GetFailedDeletes()))
+	lines = append(lines, undoing(restored))
+	// Safe restores include deleted paths in Restored, so split them into separate sections here.
+	deleted := restored.GetDeleted()
+	written := slices.DeleteFunc(slices.Clone(restored.GetRestored()), func(rel string) bool { return slices.Contains(deleted, rel) })
+	return render.Blocks(lines, files("Restored", written), files("Removed (not in the checkpoint)", deleted), kept, oversize, failed, linked)
 }
 
 // takeBack removes the last user message and its reply after a full-project restore.

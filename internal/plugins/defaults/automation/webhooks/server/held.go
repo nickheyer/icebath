@@ -15,6 +15,7 @@ import (
 	"github.com/rs/zerolog/log"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/runner"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -37,6 +38,9 @@ type heldEvent struct {
 	Body   []byte      `json:"body"`
 	Count  int         `json:"count,omitempty"`
 	At     time.Time   `json:"at"`
+	// Dispatching records when replay began processing this event, persisted before dispatch so a subsequent restart
+	// checks whether a run already started.
+	Dispatching time.Time `json:"dispatching,omitzero"`
 }
 
 // Pausing sets the callback that reports whether a profile is currently paused.
@@ -90,6 +94,14 @@ func (s *Service) Held(cfg *config.Config) int {
 	return held
 }
 
+// Unread returns how many of the profile's queued events the last replay could not read and left where they are, and the folder
+// they are in.
+func (s *Service) Unread(cfg *config.Config) (int, string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.unread[cfg.Profile()]), heldFolder(cfg)
+}
+
 // RunHeld replays queued events for profile (or all active profiles if empty) in chronological order.
 func (s *Service) RunHeld(ctx context.Context, profile string) {
 	profiles := []string{profile}
@@ -109,10 +121,33 @@ func (s *Service) RunHeld(ctx context.Context, profile string) {
 
 // runHeldOf replays queued events for a single profile oldest first and updates their journal entries.
 func (s *Service) runHeldOf(ctx context.Context, cfg *config.Config) {
+	if s.Held(cfg) == 0 {
+		s.mu.Lock()
+		delete(s.unread, cfg.Profile())
+		s.mu.Unlock()
+		return
+	}
 	dir := heldFolder(cfg)
+	// A concurrent resume or a previous schedule owner may still be using a .taking file.
+	release, free, err := fsx.TryLock(filepath.Join(dir, "replay.lock"))
+	if err != nil {
+		log.Warn().Str("profile", cfg.Profile()).Err(err).Msg("Failed to lock held webhook events")
+		return
+	}
+	if !free {
+		return
+	}
+	defer release()
+	if ctx.Err() != nil || !s.host.Scheduling(cfg.Profile()) || s.paused(cfg.Profile()) {
+		return
+	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		if !errors.Is(err, fs.ErrNotExist) {
+		if errors.Is(err, fs.ErrNotExist) {
+			s.mu.Lock()
+			delete(s.unread, cfg.Profile())
+			s.mu.Unlock()
+		} else {
 			log.Warn().Str("profile", cfg.Profile()).Err(err).Msg("Failed to read held webhook events")
 		}
 		return
@@ -137,6 +172,24 @@ func (s *Service) runHeldOf(ctx context.Context, cfg *config.Config) {
 		path  string
 	}
 	var items []queued
+	// Keeps unreadable event files for future retries without blocking other queued events (e.g., wrong permissions or a directory
+	// at the event path), warning once per file until its error changes.
+	unread := map[string]string{}
+	defer func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.unread == nil {
+			s.unread = map[string]map[string]string{}
+		}
+		if len(unread) == 0 {
+			delete(s.unread, cfg.Profile())
+		} else {
+			s.unread[cfg.Profile()] = unread
+		}
+	}()
+	s.mu.Lock()
+	warned := s.unread[cfg.Profile()]
+	s.mu.Unlock()
 	for _, entry := range entries {
 		if !strings.HasSuffix(entry.Name(), ".json") {
 			continue
@@ -147,8 +200,9 @@ func (s *Service) runHeldOf(ctx context.Context, cfg *config.Config) {
 			if errors.Is(err, fs.ErrNotExist) {
 				continue
 			}
-			log.Warn().Str("path", path).Err(err).Msg("Dropping unreadable held webhook event")
-			os.Remove(path)
+			if unread[path] = err.Error(); warned[path] != unread[path] {
+				log.Warn().Str("path", path).Err(err).Msg("Held webhook event could not be read. Keeping it to retry on future replays")
+			}
 			continue
 		}
 		var event heldEvent
@@ -169,18 +223,75 @@ func (s *Service) runHeldOf(ctx context.Context, cfg *config.Config) {
 		if os.Rename(item.path, taking) != nil {
 			continue
 		}
-		if ctx.Err() != nil || s.paused(cfg.Profile()) {
+		if ctx.Err() != nil || !s.host.Scheduling(cfg.Profile()) || s.paused(cfg.Profile()) {
 			_ = os.Rename(taking, item.path)
 			return
 		}
+		// Process each event at most once. If replay crashed before deleting the file, check both the journal (for a
+		// non-held status or run ID) and prior dispatch markers (run ledger or queued cron job) to avoid duplicate runs.
+		if received, found := journal.find(item.event.Entry); found && (received.Status != statusHeld || received.Run != "") {
+			s.replayed(taking)
+			continue
+		}
+		if !item.event.Dispatching.IsZero() {
+			if run, taken := s.acted(ctx, cfg, item.event); taken {
+				journal.update(context.WithoutCancel(ctx), item.event.Entry, func(r *Received) {
+					r.Status, r.Reason, r.Code, r.Run = statusAccepted, "", http.StatusAccepted, run
+				})
+				s.replayed(taking)
+				continue
+			}
+		}
+		item.event.Dispatching = time.Now()
+		if data, err := json.Marshal(item.event); err == nil {
+			err = fsx.Write(taking, data, 0o600)
+			if err != nil {
+				// The event is still acted on: left alone it would never run, and what the mark guards against needs the process
+				// to stop within the next moments as well.
+				log.Warn().Str("path", taking).Err(err).Msg("Failed to mark a held webhook event as being replayed")
+			}
+		}
 		result := s.retake(ctx, cfg, item.event)
-		journal.update(ctx, item.event.Entry, func(r *Received) {
+		if ctx.Err() != nil && result.run == "" && (result.status == statusFailed || result.status == statusIgnored) {
+			_ = os.Rename(taking, item.path)
+			return
+		}
+		journal.update(context.WithoutCancel(ctx), item.event.Entry, func(r *Received) {
 			r.Status, r.Reason, r.Code, r.Run = result.status, result.reason, result.code, result.run
 		})
-		if err := os.Remove(taking); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			log.Warn().Str("path", taking).Err(err).Msg("Failed to remove replayed held webhook event")
+		s.replayed(taking)
+	}
+}
+
+// replayed deletes the file for a processed held event.
+func (s *Service) replayed(taking string) {
+	if err := os.Remove(taking); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		log.Warn().Str("path", taking).Err(err).Msg("Failed to remove replayed held webhook event")
+	}
+}
+
+// acted reports whether an interrupted replay already triggered a run for event, returning its run ID if found in the ledger.
+// Checks both the run ledger (by eventKey) and any queued scheduled job for cron-triggered routes.
+func (s *Service) acted(ctx context.Context, cfg *config.Config, event heldEvent) (run string, taken bool) {
+	key := eventKey(event.Hook, event.Entry)
+	if key == "" {
+		return "", false
+	}
+	if attempts, err := s.host.Attempts(cfg, runner.Query{Kind: runner.KindRun, Event: key, Limit: 1}); err == nil && len(attempts) > 0 {
+		return attempts[0].Run, true
+	}
+	hooks, err := s.routes(ctx, cfg)
+	if err != nil {
+		return "", false
+	}
+	if hook := hooks[normalName(event.Hook)]; hook != nil && hook.CronJob != "" {
+		if scheduler, err := s.host.Scheduler(); err == nil {
+			if took, err := scheduler.Took(ctx, cfg, hook.CronJob, key); err == nil && took {
+				return "", true
+			}
 		}
 	}
+	return "", false
 }
 
 // retake dispatches a previously held event against the current webhook configuration.

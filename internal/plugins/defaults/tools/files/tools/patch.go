@@ -21,6 +21,10 @@ type patchCall struct {
 
 // patch executes a replace or V4A patch under path guards and per-file locks.
 func (o *ops) patch(c patchCall) string {
+	// Reject invalid arguments up front before running approvals, trials, or Starter notifications.
+	if out := unfit(c); out != nil {
+		return result(out)
+	}
 	var paths []string
 	if c.path != "" {
 		paths = []string{c.path}
@@ -108,6 +112,26 @@ func (o *ops) patch(c patchCall) string {
 	return result(out)
 }
 
+// unfit validates patch arguments and returns an error result for missing required fields or an unknown mode, or nil if valid.
+func unfit(c patchCall) *patchResult {
+	switch c.mode {
+	case "replace":
+		switch {
+		case c.path == "":
+			return &patchResult{Error: "path required"}
+		case c.old == nil || c.new == nil:
+			return &patchResult{Error: "old_string and new_string required"}
+		}
+	case "patch":
+		if c.patch == "" {
+			return &patchResult{Error: "patch content required"}
+		}
+	default:
+		return &patchResult{Error: "Unknown mode: " + c.mode}
+	}
+	return nil
+}
+
 // patchLocked applies a patch while target files are locked, returning early on validation failure or direct notes/skill replies.
 func (o *ops) patchLocked(c patchCall, paths []string, resolved, entry map[string]string, values []string) (*patchResult, string, bool) {
 	if c.mode == "patch" && o.host && !o.unguarded() {
@@ -131,23 +155,12 @@ func (o *ops) patchLocked(c patchCall, paths []string, resolved, entry map[strin
 	if o.host {
 		known = o.r.memory.known(o.track, values)
 	}
-	apply := func() (*patchResult, bool) {
-		switch c.mode {
-		case "replace":
-			switch {
-			case c.path == "":
-				return &patchResult{Error: "path required"}, true
-			case c.old == nil || c.new == nil:
-				return &patchResult{Error: "old_string and new_string required"}, true
-			}
-			return o.patchReplace(resolved[c.path], *c.old, *c.new, c.all), false
-		case "patch":
-			if c.patch == "" {
-				return &patchResult{Error: "patch content required"}, true
-			}
-			return o.patchV4A(rewriteHeaders(c.patch, resolved, entry)), false
+	// patch has refused every call unfit names, so the mode is replace with both strings or patch with content.
+	apply := func() *patchResult {
+		if c.mode == "replace" {
+			return o.patchReplace(resolved[c.path], *c.old, *c.new, c.all)
 		}
-		return &patchResult{Error: "Unknown mode: " + c.mode}, true
+		return o.patchV4A(rewriteHeaders(c.patch, resolved, entry))
 	}
 	hasNotes := o.hasNotes(values, entry)
 	if o.asking() || o.skillsApproving() || hasNotes {
@@ -167,10 +180,8 @@ func (o *ops) patchLocked(c patchCall, paths []string, resolved, entry map[strin
 			return nil, o.patchNotes(planned), true
 		}
 	}
-	out, early := apply()
-	if early {
-		return out, "", true
-	}
+	o.starting()
+	out := apply()
 	out.Error = tools.BoundError(out.Error)
 	if len(warnings) > 0 {
 		out.Warning = strings.Join(warnings, " | ")

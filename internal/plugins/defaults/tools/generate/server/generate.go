@@ -29,12 +29,10 @@ const (
 	drawTool = "image_generate"
 )
 
+// here reports whether the caller is a local process owned by this user on this host (server.Local).
+// Password-authenticated clients and web front ends may connect remotely.
 func here(ctx context.Context) bool {
-	if _, granted := server.Granted(ctx); granted || server.Own(ctx) {
-		return true
-	}
-	info, ok := connect.CallInfoForServerContext(ctx)
-	return ok && info.PeerAddr == ""
+	return server.Local(ctx)
 }
 
 // Generate runs one image request on the active image service, through the same dispatcher image_generate uses, and returns the result

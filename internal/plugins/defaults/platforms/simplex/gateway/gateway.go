@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"image"
 	"image/color"
-	_ "image/gif"
 	"image/jpeg"
 	"image/png"
 	"io"
@@ -21,15 +20,13 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
-	_ "golang.org/x/image/bmp"
 	"golang.org/x/image/draw"
-	_ "golang.org/x/image/tiff"
-	_ "golang.org/x/image/webp"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/gateway"
 	"github.com/nickheyer/icebath/v2/internal/gateway/markup"
 	"github.com/nickheyer/icebath/v2/internal/gateway/wire"
+	"github.com/nickheyer/icebath/v2/internal/images"
 	simplexconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/simplex/config"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -941,14 +938,51 @@ func (c *client) fetched(ctx context.Context, file gateway.File) (string, error)
 	return path, nil
 }
 
-// prepared converts unsupported image formats to PNG and generates a JPEG thumbnail data URL.
+// prepared converts unsupported image formats to PNG and generates a JPEG thumbnail data URL via the guarded images reader
+// (which catches decoder panics and enforces images.MaxPixels). Regular files up to fetchLimit are processed, while others send as files.
 func (c *client) prepared(path string) (string, string, error) {
+	// Opening a named pipe waits for a writer, so the kind of file is checked before it is opened.
+	if info, err := os.Stat(path); err != nil {
+		return "", "", err
+	} else if !info.Mode().IsRegular() {
+		return "", "", errors.New("The path is not a regular file, so it cannot be shown inline.")
+	}
 	source, err := os.Open(path)
 	if err != nil {
 		return "", "", err
 	}
-	picture, _, err := image.Decode(source)
-	source.Close()
+	defer source.Close()
+	info, err := source.Stat()
+	if err != nil {
+		return "", "", err
+	}
+	if !info.Mode().IsRegular() {
+		return "", "", errors.New("The path is not a regular file, so it cannot be shown inline.")
+	}
+	if info.Size() > fetchLimit {
+		return "", "", fmt.Errorf("The image is over the %s limit for showing inline.", strs.Size(fetchLimit))
+	}
+	// Sniff format from the first 512 bytes (all images.Sniff needs) to avoid reading non-image files into memory.
+	head := make([]byte, 512)
+	read, err := io.ReadFull(source, head)
+	if err != nil && read == 0 {
+		return "", "", err
+	}
+	mime := images.Sniff(head[:read])
+	if mime == "" || mime == "image/svg+xml" {
+		return "", "", errors.New("The file is not an image format that can be shown inline.")
+	}
+	if _, err := source.Seek(0, io.SeekStart); err != nil {
+		return "", "", err
+	}
+	data, err := io.ReadAll(io.LimitReader(source, fetchLimit+1))
+	if err != nil {
+		return "", "", err
+	}
+	if len(data) > fetchLimit {
+		return "", "", fmt.Errorf("The image is over the %s limit for showing inline.", strs.Size(fetchLimit))
+	}
+	picture, err := images.Decode(data, mime)
 	if err != nil {
 		return "", "", err
 	}

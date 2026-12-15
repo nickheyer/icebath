@@ -10,6 +10,7 @@ import (
 	"github.com/spf13/cast"
 
 	approvalsconfig "github.com/nickheyer/icebath/v2/internal/approvals/config"
+	"github.com/nickheyer/icebath/v2/internal/approvals/shell"
 	"github.com/nickheyer/icebath/v2/internal/auxiliary"
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/tools"
@@ -46,6 +47,9 @@ type Context struct {
 	Fork string
 	// Lease links a background child task to its parent session for prompt delivery.
 	Lease *Lease
+	// Carried holds the saved shell state restored before the command (exported variables, functions, and aliases from earlier commands),
+	// or nil when running in a fresh shell. Every approval floor treats this state as active before the command executes.
+	Carried *shell.Carried
 }
 
 // Asker identifies the user and chat context that originated a turn.

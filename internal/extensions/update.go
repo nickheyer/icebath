@@ -104,7 +104,7 @@ func (h *Extensions) newer(ctx context.Context, cfg *config.Config, e *Extension
 	case FromGit:
 		ref := cmp.Or(e.Record.Ref, "HEAD")
 		result, err := git.Fetch(ctx, "", cfg.GetDuration(extensionsconfig.DownloadLimit), e.Record.URL, h.terminal.ChildEnv(cfg, nil), cfg.Getenv,
-			"ls-remote", "--", e.Record.URL, ref)
+			git.LsRemoteArgs("--", e.Record.URL, ref)...)
 		if err != nil || result.Code != 0 {
 			return Available{}, false, false
 		}

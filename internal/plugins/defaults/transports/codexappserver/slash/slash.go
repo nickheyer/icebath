@@ -16,6 +16,7 @@ import (
 	codexapptransport "github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/codexappserver/transport"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/slash"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -61,6 +62,11 @@ func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
 		if !here && limited {
 			return "", errors.New("Toggling the Codex app for the entire profile is not available in this chat. Run /codex " + verb +
 				" here for this session only, or use an icebath terminal.")
+		}
+		// Enabling the Codex app delegates command execution and approvals to its own sandbox, so guarded senders are rejected
+		// (tools.GuardOf). Disabling it to return to icebath approvals is always permitted.
+		if why := tools.GuardOf(ctx); verb == "on" && why != "" {
+			return "", errors.New(why)
 		}
 		name := c.provider(call.Config)
 		if name == "" {

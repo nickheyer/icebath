@@ -4,13 +4,14 @@ package server
 import (
 	"context"
 	"errors"
-	"fmt"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"connectrpc.com/connect/v2"
 
 	"github.com/nickheyer/icebath/v2/internal/approvals"
+	"github.com/nickheyer/icebath/v2/internal/approvals/detect"
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/verify/recipes"
 	verifytools "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/verify/tools"
@@ -43,12 +44,10 @@ func (s *service) Mount(services *connect.Server) {
 	verifyv1connect.RegisterVerifyServiceHandler(services, s)
 }
 
+// here reports whether the caller is a local process owned by this user on this host (server.Local).
+// Password-authenticated clients and web front ends may connect remotely.
 func here(ctx context.Context) bool {
-	if _, granted := server.Granted(ctx); granted || server.Own(ctx) {
-		return true
-	}
-	info, ok := connect.CallInfoForServerContext(ctx)
-	return ok && info.PeerAddr == ""
+	return server.Local(ctx)
 }
 
 func (s *service) Run(ctx context.Context, request *verifyv1.RunRequest, out verifyv1connect.VerifyServiceRunServerStream) error {
@@ -88,34 +87,42 @@ func (s *service) Run(ctx context.Context, request *verifyv1.RunRequest, out ver
 	if seconds := request.GetReadyTimeout(); seconds > 0 {
 		o.ReadyTimeout = time.Duration(seconds * float64(time.Second))
 	}
+	// Because the local user initiated the save explicitly, only unconditional Unwritable paths are blocked without prompting for approval.
 	if s.tools != nil {
 		o.Unwritable = func(path string) string { return s.tools.Unwritable(cfg, path) }
 	}
 	resolvedRoot := fsx.Resolved(request.GetFolder())
-	o.Allow = func(command string) error {
-		if s.approvals == nil {
-			return nil
-		}
-		if refusal := s.approvals.Lifecycle(cfg, command, resolvedRoot, nil); refusal != "" {
-			return errors.New(refusal)
-		}
-		ev := s.approvals.Evaluate(cfg, request.GetSessionId(), command, backend.Name, backend.Isolated)
-		switch ev.Verdict {
-		case approvals.Hardline, approvals.UserDeny:
-			return fmt.Errorf("Command %q blocked by approval policy: %s", command, ev.Detail)
-		case approvals.Asks:
-			if !server.Yolo(ctx) {
-				return fmt.Errorf("Command %q requires explicit approval (%s); add it to Allowed in /approvals before running verify", command, ev.Rule)
-			}
-		}
-		return nil
-	}
 	// Stream live progress events, retaining the first send error.
 	var sendErr error
 	o.Doing = func(text string) {
 		if sendErr == nil {
 			sendErr = out.Send(&verifyv1.RunEvent{Kind: &verifyv1.RunEvent_Status{Status: text}})
 		}
+	}
+	// Recipe commands come from project files, so each runs through approvals.Recipe (lifecycle guard plus session approval rules and prompts).
+	// When an attached UI with yolo mode runs outside a session, auto-approve normal prompts while still denying uninspectable commands.
+	asked := approvals.Context{Session: request.GetSessionId(), Config: cfg, Source: "client", Viewer: true, Activity: o.Doing}
+	if asked.Session == "" && server.Yolo(ctx) {
+		asked.Answer = func(_, description string) string {
+			if strings.Contains(description, detect.ScanIncomplete) {
+				return approvals.Deny
+			}
+			return approvals.Once
+		}
+	}
+	notes := map[string]string{}
+	o.Allow = func(command string) error {
+		if s.approvals == nil {
+			return nil
+		}
+		verdict := s.approvals.Recipe(ctx, asked, command, resolvedRoot, true, approvals.HostScript(resolvedRoot))
+		if verdict.Refusal != nil {
+			return errors.New(verdict.Refusal.Message)
+		}
+		if verdict.Note != "" {
+			notes[command] = verdict.Note
+		}
+		return nil
 	}
 	env := verifytools.Env{Config: cfg, Ledger: s.ledger, Terminal: s.terminal, Session: request.GetSessionId()}
 	report, err := verifytools.Run(ctx, env, request.GetFolder(), o)
@@ -125,7 +132,20 @@ func (s *service) Run(ctx context.Context, request *verifyv1.RunRequest, out ver
 	if sendErr != nil {
 		return sendErr
 	}
-	return out.Send(&verifyv1.RunEvent{Kind: &verifyv1.RunEvent_Report{Report: reported(report)}})
+	told := reported(report)
+	// Collect approval notes for flagged commands in execution order.
+	if report.Result != nil {
+		for _, phase := range report.Result.Phases {
+			if note := notes[phase.Command]; note != "" {
+				told.Notes = append(told.Notes, note)
+				delete(notes, phase.Command)
+			}
+		}
+		if started := report.Recipe; started != nil && report.Result.Readiness != nil && notes[started.Start] != "" {
+			told.Notes = append(told.Notes, notes[started.Start])
+		}
+	}
+	return out.Send(&verifyv1.RunEvent{Kind: &verifyv1.RunEvent_Report{Report: told}})
 }
 
 // Status reports the best known verification evidence for a working directory or session. It never runs a check.

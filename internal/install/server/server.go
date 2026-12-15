@@ -77,7 +77,7 @@ func outcome(u install.Unit, lines []string, err error) (*installv1.Outcome, err
 }
 
 func (s *service) Install(ctx context.Context, request *installv1.InstallRequest) (*installv1.InstallResponse, error) {
-	if !Here(ctx) {
+	if !server.Here(ctx) {
 		return nil, connect.NewError(connect.CodePermissionDenied, ErrElsewhere.Error())
 	}
 	result, err := outcome(s.daemon.Install(ctx, request.GetStart(), request.GetBoot(), request.GetManual()))
@@ -88,7 +88,7 @@ func (s *service) Install(ctx context.Context, request *installv1.InstallRequest
 }
 
 func (s *service) Remove(ctx context.Context, _ *installv1.RemoveRequest) (*installv1.RemoveResponse, error) {
-	if !Here(ctx) {
+	if !server.Here(ctx) {
 		return nil, connect.NewError(connect.CodePermissionDenied, ErrElsewhere.Error())
 	}
 	result, err := outcome(s.daemon.Remove(ctx))
@@ -99,7 +99,7 @@ func (s *service) Remove(ctx context.Context, _ *installv1.RemoveRequest) (*inst
 }
 
 func (s *service) Start(ctx context.Context, _ *installv1.StartRequest) (*installv1.StartResponse, error) {
-	if !Here(ctx) {
+	if !server.Here(ctx) {
 		return nil, connect.NewError(connect.CodePermissionDenied, ErrElsewhere.Error())
 	}
 	result, err := outcome(s.daemon.Start(ctx))
@@ -110,7 +110,7 @@ func (s *service) Start(ctx context.Context, _ *installv1.StartRequest) (*instal
 }
 
 func (s *service) Stop(ctx context.Context, request *installv1.StopRequest) (*installv1.StopResponse, error) {
-	if !Here(ctx) {
+	if !server.Here(ctx) {
 		return nil, connect.NewError(connect.CodePermissionDenied, ErrElsewhere.Error())
 	}
 	if !request.GetInterrupt() {
@@ -126,7 +126,7 @@ func (s *service) Stop(ctx context.Context, request *installv1.StopRequest) (*in
 }
 
 func (s *service) Restart(ctx context.Context, request *installv1.RestartRequest) (*installv1.RestartResponse, error) {
-	if !Here(ctx) {
+	if !server.Here(ctx) {
 		return nil, connect.NewError(connect.CodePermissionDenied, ErrElsewhere.Error())
 	}
 	if !request.GetInterrupt() {

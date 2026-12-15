@@ -56,14 +56,20 @@ func Hold(ctx context.Context, path string) (func(), error) {
 	return release, err
 }
 
-// UpdateLock reads, mutates, and writes the hub lock file under an exclusive lock.
-func UpdateLock(ctx context.Context, skillsDir string, change func(lock *Lock) (bool, error)) error {
-	release, err := Hold(ctx, lockPath(skillsDir)+".lock")
+// UpdateLock reads, mutates, and writes the profile's hub lock file under the lock record file lock and the hub lock file lock,
+// so the locked-skill seal accepts icebath's own hub lock updates.
+func (s *Scope) UpdateLock(ctx context.Context, change func(lock *Lock) (bool, error)) error {
+	ctx, done, err := s.Writing(ctx)
+	if err != nil {
+		return err
+	}
+	defer done(lockPath(s.Dir()))
+	release, err := Hold(ctx, lockPath(s.Dir())+".lock")
 	if err != nil {
 		return err
 	}
 	defer release()
-	lock, err := ReadLock(skillsDir)
+	lock, err := ReadLock(s.Dir())
 	if err != nil {
 		return err
 	}
@@ -71,7 +77,7 @@ func UpdateLock(ctx context.Context, skillsDir string, change func(lock *Lock) (
 	if err != nil || !dirty {
 		return err
 	}
-	return WriteLock(skillsDir, lock)
+	return WriteLock(s.Dir(), lock)
 }
 
 // Display returns the cleaned display path for p.

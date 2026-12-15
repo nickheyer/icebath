@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
@@ -21,6 +22,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/tools"
+	"github.com/nickheyer/icebath/v2/pkg/fence"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/term"
 )
@@ -61,9 +63,13 @@ type Job struct {
 	Config  *config.Config
 	Cwd     string
 	Pid     int
+	// Saved shell state text from earlier session commands (see Shell.Carried) used when checking stdin writes, or "" for a fresh shell
+	Carried string
 	// Conversation the owning session belonged to when the job started (the parent session of a subagent), whose sessions may act on
 	// the job too.
 	root string
+	// Session that originally started the job, preserved when a subagent transfers the job to its parent.
+	origin string
 	// Hosted sandbox the job runs in, or "" for a profile that runs on this computer; only that sandbox's profile sees the job.
 	sandbox string
 	// File the job writes its output to, so it survives icebath exiting and a later process can adopt it, or "" for a pipe or PTY.
@@ -333,10 +339,108 @@ type Jobs struct {
 	unresolved map[string][]checkpointEntry
 	// Serializes checkpoint reads and writes so the latest state wins.
 	saving sync.Mutex
+	// Ended jobs the Exiters are still to hear of, and whether the goroutine that tells them is running. told wakes Close, under ends,
+	// each time that goroutine ran out of jobs.
+	ends       sync.Mutex
+	ending     []exit
+	delivering bool
+	told       *sync.Cond
+}
+
+// Exiter is implemented by Registrants notified whenever a background job ends (normal exit, kill, session or icebath shutdown, or
+// crash recovery on restart). session identifies the owning session and call identifies the launching tool call (or "" if none).
+// Notifications run sequentially on a dedicated goroutine without holding job locks so implementations may safely acquire locks and query
+// jobs without deadlock.
+type Exiter interface {
+	Exited(cfg *config.Config, session, call string)
+}
+
+// Exited notifies every registered Exiter (including nested registries) that a background job for session and call finished.
+// Panics in one Exiter are logged without blocking subsequent Exiters.
+func (r *Registry) Exited(cfg *config.Config, session, call string) {
+	for _, registrant := range r.registrants {
+		if nested, ok := registrant.(*Registry); ok {
+			nested.Exited(cfg, session, call)
+			continue
+		}
+		if exiter, ok := registrant.(Exiter); ok {
+			hear(exiter, cfg, session, call)
+		}
+	}
+}
+
+// hear invokes one Exiter for a finished job and recovers any panic as a logged error.
+func hear(exiter Exiter, cfg *config.Config, session, call string) {
+	defer func() {
+		if cause := recover(); cause != nil {
+			log.Error().Interface("panic", cause).Bytes("stack", debug.Stack()).Str("session", session).
+				Msg("A hook on background process exits panicked")
+		}
+	}()
+	exiter.Exited(cfg, session, call)
+}
+
+// exit is a job's end the Exiters are still to hear of.
+type exit struct {
+	cfg           *config.Config
+	session, call string
+}
+
+// ended enqueues a job-exit notification for registered Exiters and starts the delivery goroutine if idle.
+// Delivery is asynchronous so callers holding job or wrapper locks never re-enter Exiter hooks synchronously.
+func (r *Jobs) ended(cfg *config.Config, session, call string) {
+	r.ends.Lock()
+	defer r.ends.Unlock()
+	r.ending = append(r.ending, exit{cfg, session, call})
+	if !r.delivering {
+		r.delivering = true
+		go r.deliver()
+	}
+}
+
+// deliver dispatches queued job-exit notifications in order until the queue drains, even during shutdown so killed jobs are still
+// reported before Close returns.
+func (r *Jobs) deliver() {
+	r.ends.Lock()
+	for len(r.ending) > 0 {
+		next := r.ending[0]
+		r.ending = r.ending[1:]
+		r.ends.Unlock()
+		r.t.Registry.Exited(next.cfg, next.session, next.call)
+		r.ends.Lock()
+	}
+	r.delivering = false
+	r.told.Broadcast()
+	r.ends.Unlock()
+}
+
+// settled waits until the Exiters heard of every job that ended so far.
+func (r *Jobs) settled() {
+	r.ends.Lock()
+	for r.delivering {
+		r.told.Wait()
+	}
+	r.ends.Unlock()
+}
+
+// Calling reports whether a job started by tool call is still running and either belongs to session or was started by session before
+// being transferred.
+func (r *Jobs) Calling(session, call string) bool {
+	if call == "" {
+		return false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, j := range r.running {
+		if (j.Session == session || j.origin == session) && j.Call == call && !j.Exited() {
+			return true
+		}
+	}
+	return false
 }
 
 func newJobs(t *Terminal) *Jobs {
-	return &Jobs{
+	r := &Jobs{
 		t:          t,
 		running:    map[string]*Job{},
 		finished:   map[string]*Job{},
@@ -347,6 +451,8 @@ func newJobs(t *Terminal) *Jobs {
 		scopes:     newScopes(),
 		unresolved: map[string][]checkpointEntry{},
 	}
+	r.told = sync.NewCond(&r.ends)
+	return r
 }
 
 func (r *Jobs) consume(id string) {
@@ -426,6 +532,8 @@ type Launch struct {
 	// CwdFallback starts the job in the nearest usable ancestor when Cwd is gone, which Job.Fallback then reports. Only a launch in the
 	// session folder sets it: a working folder the model named is refused instead of swapped for a parent.
 	CwdFallback bool
+	// Saved shell state text from earlier session commands used when checking stdin writes, or "" for a fresh shell
+	Carried string
 }
 
 func (r *Jobs) newJob(s Launch, command string) *Job {
@@ -434,7 +542,8 @@ func (r *Jobs) newJob(s Launch, command string) *Job {
 		profile = s.Config.Profile()
 	}
 	j := newJob("proc_"+strs.Random(6), command, profile)
-	j.Session, j.Config, j.Cwd, j.Persist = s.Session, s.Config, s.Cwd, s.Persist
+	j.Session, j.Config, j.Cwd, j.Persist, j.Carried = s.Session, s.Config, s.Cwd, s.Persist, s.Carried
+	j.origin = s.Session
 	j.sandbox = sandboxOf(s.Config)
 	if s.Config != nil && s.Session != "" {
 		j.root = r.t.aliasOf(s.Config, s.Session)
@@ -661,7 +770,27 @@ func (r *Jobs) track(j *Job, reader func()) {
 		defer close(j.readerDone)
 		reader()
 	}()
+	if j.env == nil {
+		go r.follow(j, fence.Stamp())
+	}
 	r.checkpoint(j.Config)
+}
+
+// lockChanged is appended to a local job's output when it is stopped due to a skill lock change.
+const lockChanged = "\n[icebath stopped this process because skill locks changed after it started, and OS-level protection only applies to " +
+	"newly started processes. Run it again.]\n"
+
+// follow terminates a local running job if OS-level skill lock protection changes past stamp on platforms where locks cannot update live
+// processes. icebath does not restart the command automatically because commands may not be idempotent. The agent sees the exit and can
+// re-run it.
+func (r *Jobs) follow(j *Job, stamp uint64) {
+	select {
+	case <-j.readerDone:
+	case <-fence.Moved(stamp):
+		if j.addIfRunning(lockChanged) {
+			r.kill(context.Background(), j, j.ID, "skill lock change", false, false)
+		}
+	}
 }
 
 // startup buffers job output until the startup marker line to discard shell startup noise.
@@ -734,18 +863,38 @@ func (r *Jobs) readPipe(j *Job) {
 			r.ingest(j, chunk, false)
 		}
 	}
-	stdout := j.proc.Output()
+	stdout := newTap(j.proc.Output())
 	j.selectable = true
+	// While the process runs the reader waits for output with no timer. The exit and a request to finish end that wait.
+	left := make(chan struct{})
+	go func() {
+		select {
+		case <-j.proc.Done():
+		case <-j.finishRequested.ch:
+		case <-left:
+			return
+		}
+		stdout.rouse()
+	}()
 	idle, drained := 0, 0
 	buf := make([]byte, 4096)
 	for {
-		timeout := 200 * time.Millisecond
-		if j.finishRequested.isSet() {
-			timeout = 0
+		var n int
+		var ready bool
+		var err error
+		finishing := j.finishRequested.isSet()
+		switch {
+		case finishing:
+			// Once asked to finish, drain only buffered pipe output and stop.
+			n, ready, err = stdout.within(buf, finalGrace)
+		case stdout.isRoused():
+			// A descendant can keep the pipe open after the process exits, so the reader goes once the pipe has stayed quiet.
+			n, ready, err = stdout.within(buf, 200*time.Millisecond)
+		default:
+			n, ready, err = stdout.wait(buf)
 		}
-		n, ready, err := readChunk(stdout, buf, timeout)
 		if !ready && err == nil {
-			if j.finishRequested.isSet() {
+			if finishing {
 				break
 			}
 			if _, done := j.proc.Poll(); done {
@@ -771,6 +920,8 @@ func (r *Jobs) readPipe(j *Job) {
 		}
 		idle = 0
 	}
+	close(left)
+	stdout.end()
 	r.finishReader(j, dec, start, add, func() error { _, err := j.proc.Wait(0); return err }, func() *int {
 		code, done := j.proc.Poll()
 		if !done {
@@ -791,13 +942,26 @@ func (r *Jobs) readPty(j *Job) {
 		}
 	}
 	buf := make([]byte, 4096)
+	var deadline time.Time
+	drained := 0
 	for {
-		alive := j.pty.Alive()
-		wait := time.Duration(0)
-		if !alive {
-			wait = 200 * time.Millisecond
+		var n int
+		var ready bool
+		var err error
+		if j.pty.Alive() {
+			// The wait ends when output arrives, when the process exits, and when the PTY closes, so a quiet job costs nothing.
+			n, ready, err = j.pty.ReadLive(buf)
+		} else {
+			// A descendant can keep the PTY open after the process exits, so what is left is read within a bounded time and size.
+			if deadline.IsZero() {
+				deadline = time.Now().Add(finalDrainWait)
+			}
+			wait := min(200*time.Millisecond, time.Until(deadline))
+			if wait <= 0 {
+				break
+			}
+			n, ready, err = j.pty.ReadWithin(buf, wait)
 		}
-		n, ready, err := j.pty.ReadWithin(buf, wait)
 		if n > 0 {
 			chunk, replies := responder.process(buf[:n])
 			if len(replies) > 0 && j.pty.Alive() {
@@ -810,8 +974,11 @@ func (r *Jobs) readPty(j *Job) {
 		if err != nil {
 			break
 		}
-		if !alive && !ready {
-			break
+		if !deadline.IsZero() {
+			drained += n
+			if !ready || drained >= finalDrainMax {
+				break
+			}
 		}
 	}
 	add(dec.decode(responder.flush()))
@@ -877,6 +1044,8 @@ func (r *Jobs) moveToFinished(j *Job, fromReader bool) bool {
 	r.policy.forget(j.ID)
 	if wasRunning {
 		r.completion(j)
+		// Only the caller that removed the job from running jobs reaches here, ensuring Exiters are notified once.
+		r.ended(j.Config, j.Session, j.Call)
 	}
 	return wasRunning
 }
@@ -1133,6 +1302,7 @@ func (r *Jobs) refresh(j *Job) *Job {
 			r.mu.Unlock()
 			r.checkpoint(j.Config)
 			j.completed.set()
+			r.ended(j.Config, j.Session, j.Call)
 		}
 		if j.unit != "" {
 			return j
@@ -1160,6 +1330,8 @@ func (r *Jobs) closeReused(j *Job) {
 	r.mu.Unlock()
 	r.checkpoint(j.Config)
 	j.completed.set()
+	// The process that held the PID is gone, so the job ended.
+	r.ended(j.Config, j.Session, j.Call)
 }
 
 // fate checks a PID and start time, returning "running", "reused", or "gone".
@@ -1174,7 +1346,8 @@ func fate(pid int, start int64) string {
 	return "reused"
 }
 
-// reconcile transitions a local job after its child exited with an orphaned pipe, optionally waiting up to finalDrainWait for the reader to finish draining.
+// reconcile transitions a local job after its child exited with an orphaned pipe, optionally waiting up to finalDrainWait for the
+// reader to finish draining.
 func (r *Jobs) reconcile(j *Job, wait bool) {
 	if j == nil || j.Exited() || j.proc == nil {
 		return

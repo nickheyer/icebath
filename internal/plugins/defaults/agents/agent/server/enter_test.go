@@ -515,7 +515,7 @@ func TestATurnThatEndsWellSupersedesTurnsCutShort(t *testing.T) {
 	r := rig.run(t)
 	lost := rig.cut(t, map[string]any{"text": "an old ask"})
 	// A process-initiated turn (e.g., for a background result) supersedes the cut-short turn.
-	if err := rig.a.deliver(r, tools.Notice{Text: "The background job finished."}); err != nil {
+	if err := rig.a.deliver(r, tools.Notice{Text: "The background job finished."}, tools.Author{}); err != nil {
 		t.Fatal(err)
 	}
 	rows := rig.until(t, "cut-short turn superseded", settled("an old ask", authority.OutcomeInterrupted))
@@ -581,7 +581,7 @@ func TestEveryRootTurnRunsAsAnExecution(t *testing.T) {
 	// A process-initiated turn creates its own turn execution at the next generation.
 	again := rig.wire.hold()
 	defer again()
-	if err := rig.a.deliver(r, tools.Notice{Text: "The background job finished."}); err != nil {
+	if err := rig.a.deliver(r, tools.Notice{Text: "The background job finished."}, tools.Author{}); err != nil {
 		t.Fatal(err)
 	}
 	rig.wire.next(t)

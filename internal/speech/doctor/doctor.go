@@ -5,7 +5,6 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -43,25 +42,29 @@ func (c checks) Checks(cfg *config.Config) []doctor.Check {
 	return out
 }
 
-// voice checks whether the configured TTS provider exists and is ready.
+// voice checks whether the configured tts.provider exists and is ready, or whether Automatic finds a ready voice.
 func (c checks) voice(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
-	name := cfg.GetString(speechconfig.TTSProvider)
-	found, ok := c.speech.Voice(cfg, name)
-	if !ok {
-		return []doctor.Finding{{Status: doctor.Fail, Text: "Unknown voice " + name, Key: "unknown",
+	spoken := c.speech.Job(cfg).Speaking()
+	h := spoken.Hindrance
+	// A voice that cannot speak fails the check only while replies are read aloud.
+	status := doctor.Note
+	if cfg.GetBool(speechconfig.SpeakReplies) {
+		status = doctor.Fail
+	}
+	switch {
+	case h == nil:
+		return []doctor.Finding{{Status: doctor.Good, Text: spoken.Voice.Title + " is ready"}}, nil
+	case spoken.Voice.Name == "" && spoken.Chosen != "":
+		return []doctor.Finding{{Status: doctor.Fail, Text: "Unknown voice " + spoken.Chosen, Key: "unknown",
 			Fix: "Pick a voice in /voice.", Repair: func(context.Context) (string, error) {
-				return "Switched replies to the default voice", cfg.Set(speechconfig.TTSProvider, speechconfig.DefaultVoice)
+				return "Replies now use the first ready voice", cfg.Set(speechconfig.TTSProvider, speechconfig.AutoVoice)
 			}}}, nil
+	case spoken.Voice.Name == "":
+		return []doctor.Finding{{Status: status, Text: "No voice is ready", Key: "none", Fix: "Set one up in /voice."}}, nil
 	}
-	if found.Ready != nil && !found.Ready(c.speech.Job(cfg)) {
-		status := doctor.Note
-		if cfg.GetBool(speechconfig.SpeakReplies) {
-			status = doctor.Fail
-		}
-		return []doctor.Finding{{Status: status, Text: found.Title + " is not ready", Key: "unready",
-			Fix: "Configure " + found.Title + " in /voice, or select another voice."}}, nil
-	}
-	return []doctor.Finding{{Status: doctor.Good, Text: found.Title + " is ready"}}, nil
+	missing := cmp.Or(spoken.Standing.Missing, h.Sentence())
+	return []doctor.Finding{{Status: status, Text: spoken.Voice.Title + " is not ready", Detail: strings.TrimSuffix(missing, "."), Key: "unready",
+		Fix: "Configure " + spoken.Voice.Title + " in /voice, or select another voice."}}, nil
 }
 
 // recognizer checks whether the configured STT provider exists and is ready when transcription is enabled.
@@ -117,8 +120,7 @@ func (c checks) wake(_ context.Context, cfg *config.Config) ([]doctor.Finding, e
 	}
 	rawProvider := strings.TrimSpace(cfg.GetString(speechconfig.WakeProvider))
 	provider := speech.Normal(rawProvider)
-	standings := c.speech.EngineStandings(cfg)
-	hasModel := slices.ContainsFunc(standings, func(s speech.EngineStanding) bool { return s.ModelNeeded && s.Model })
+	hasModel := c.speech.WakeModel(cfg, nil)
 	engine, ok := c.speech.WakeEngine(cfg, provider, hasModel)
 	if !ok {
 		if provider == "" || provider == speechconfig.AutoWake {

@@ -17,16 +17,20 @@ import (
 type service struct {
 	config *config.Config
 	doctor *doctor.Doctor
+	// windows queries the calling window for its local terminal checks (window.go).
+	windows *windows
 }
 
-// Register mounts DoctorService and returns the Verbs slash-command handler.
+// Register mounts DoctorService and DoctorWindowService and returns the Verbs slash-command handler.
 func Register(host *server.Server, cfg *config.Config, dr *doctor.Doctor) *Verbs {
-	host.Register(&service{config: cfg, doctor: dr})
-	return &Verbs{doctor: dr}
+	asked := &windows{doctor: dr}
+	host.Register(&service{config: cfg, doctor: dr, windows: asked})
+	return &Verbs{doctor: dr, windows: asked}
 }
 
 func (s *service) Mount(services *connect.Server) {
 	doctorv1connect.RegisterDoctorServiceHandler(services, s)
+	doctorv1connect.RegisterDoctorWindowServiceHandler(services, s)
 }
 
 func (s *service) Checks(ctx context.Context, request *doctorv1.ChecksRequest) (*doctorv1.ChecksResponse, error) {
@@ -34,7 +38,8 @@ func (s *service) Checks(ctx context.Context, request *doctorv1.ChecksRequest) (
 	if err != nil {
 		return nil, err
 	}
-	plan, err := s.doctor.Plan(cfg, doctor.Ask{Only: request.GetOnly(), Live: request.GetLive(), Offline: request.GetOffline()})
+	plan, err := s.doctor.Plan(cfg, s.windows.join(ctx, cfg, doctor.Ask{Only: request.GetOnly(), Live: request.GetLive(),
+		Offline: request.GetOffline()}))
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
 	}
@@ -55,7 +60,7 @@ func planned(l *lang.Language, plan []doctor.Check) *doctorv1.ChecksResponse {
 
 func checked(l *lang.Language, check doctor.Check) *doctorv1.Check {
 	return &doctorv1.Check{Name: check.Name, Title: l.Copy("check:"+check.Name+":title", check.Title), Area: string(check.Area),
-		Reach: reaches[check.Reach]}
+		Reach: reaches[check.Reach], Window: check.Window, Order: int32(check.Order)}
 }
 
 var reaches = map[doctor.Reach]doctorv1.Reach{doctor.Local: doctorv1.Reach_REACH_LOCAL, doctor.Online: doctorv1.Reach_REACH_ONLINE,
@@ -70,8 +75,8 @@ func (s *service) Run(ctx context.Context, request *doctorv1.RunRequest, stream 
 	if err != nil {
 		return err
 	}
-	ask := doctor.Ask{Only: request.GetOnly(), Live: request.GetLive(), Offline: request.GetOffline(), Repair: request.GetRepair(),
-		Finding: request.GetFinding()}
+	ask := s.windows.join(ctx, cfg, doctor.Ask{Only: request.GetOnly(), Live: request.GetLive(), Offline: request.GetOffline(),
+		Repair: request.GetRepair(), Finding: request.GetFinding()})
 	plan, err := s.doctor.Plan(cfg, ask)
 	if err != nil {
 		return connect.NewError(connect.CodeInvalidArgument, err.Error())
@@ -133,7 +138,7 @@ func (s *service) Dismiss(ctx context.Context, request *doctorv1.DismissRequest)
 	if err != nil {
 		return nil, err
 	}
-	if err := s.doctor.Dismiss(cfg, request.GetRef(), request.GetRestore()); err != nil {
+	if err := s.doctor.Dismiss(cfg, request.GetRef(), request.GetRestore(), s.windows.join(ctx, cfg, doctor.Ask{})); err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
 	}
 	return &doctorv1.DismissResponse{}, nil

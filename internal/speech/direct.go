@@ -168,10 +168,10 @@ func (j *Job) directRecognition(ctx context.Context) Route {
 
 // directSpeaking resolves the text-to-speech route through the configured voice's own resolver.
 func (j *Job) directSpeaking(ctx context.Context) Route {
-	voice, name := j.speaker()
+	voice, name, ok := j.speaker()
 	switch {
-	case voice.Name != name:
-		return Relay("No voice is named " + name + ".")
+	case !ok:
+		return Relay(unspoken(name))
 	case voice.Program:
 		return Relay(voice.Name + " is a program on the server.")
 	case voice.Local:

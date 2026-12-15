@@ -2,7 +2,9 @@ package config
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"slices"
 	"strconv"
@@ -148,6 +150,27 @@ func cloneNode(node *yaml.Node) *yaml.Node {
 	return &out
 }
 
+// PlainKeys expands any mapping key under node that is an alias to a scalar into a concrete scalar copy,
+// preserving comments attached to the alias. Without this, alias nodes would expose their anchor name
+// instead of the scalar key value when matching keys or building setting paths.
+func PlainKeys(node *yaml.Node) {
+	if node.Kind == yaml.MappingNode {
+		for i := 0; i+1 < len(node.Content); i += 2 {
+			key := node.Content[i]
+			if key.Kind != yaml.AliasNode || key.Alias == nil || key.Alias.Kind != yaml.ScalarNode {
+				continue
+			}
+			named := *key.Alias
+			named.Anchor = ""
+			named.HeadComment, named.LineComment, named.FootComment = key.HeadComment, key.LineComment, key.FootComment
+			node.Content[i] = &named
+		}
+	}
+	for _, child := range node.Content {
+		PlainKeys(child)
+	}
+}
+
 // own dereferences an alias at mapping.Content[i] into a cloned copy so edits do not mutate the anchor target.
 func own(mapping *yaml.Node, i int) *yaml.Node {
 	if value := mapping.Content[i]; value.Kind == yaml.AliasNode {
@@ -252,17 +275,83 @@ func unalias(doc *yaml.Node, copies bool) {
 	walk(doc)
 }
 
-// Without removes nodes from the top-level settings mapping via take and prunes dangling aliases while preserving comments, key formatting, and indentation.
-// Returns data unchanged if it cannot be parsed or lacks a top-level mapping.
+// UnparsedError reports settings text that cannot be parsed as a YAML mapping, preventing secret stripping
+// and leaving the original content intact.
+type UnparsedError struct {
+	// Err is the YAML parse error or the unexpected root node type found instead of a mapping.
+	Err error
+}
+
+func (e *UnparsedError) Error() string {
+	fault, parsing := e.fault()
+	if parsing {
+		fault += ": " + details(e.Err)
+	}
+	return "The settings text " + fault + ". Fix it under Settings files in /settings and try again."
+}
+
+func (e *UnparsedError) Unwrap() error { return e.Err }
+
+// fault describes what is wrong with the settings text and reports whether the YAML parser itself failed.
+func (e *UnparsedError) fault() (string, bool) {
+	if shape, ok := errors.AsType[*shapeError](e.Err); ok {
+		return "contains " + shape.kind + " instead of named settings", false
+	}
+	if errors.Is(e.Err, errDocuments) {
+		return "contains more than one YAML document", false
+	}
+	if where := location(e.Err); where != "" {
+		return "is not valid YAML at " + where, true
+	}
+	return "is not valid YAML", true
+}
+
+// Refusal formats a user-facing refusal message for an invalid settings file: file identifies the file
+// ("config.yaml in profile work"), refused states the blocked operation ("it cannot be exported without its keys"),
+// and again states the action to retry after fixing ("export again").
+func (e *UnparsedError) Refusal(file, refused, again string) string {
+	fault, _ := e.fault()
+	return fmt.Sprintf("%s %s, so %s. Fix it under Settings files in /settings and %s.", file, fault, refused, again)
+}
+
+// errDocuments is returned when settings text contains trailing content after an empty first YAML document.
+var errDocuments = errors.New("the file contains more than one YAML document")
+
+// trails reports whether data contains another YAML document or unparseable trailing content after the first document.
+func trails(data []byte) bool {
+	decoder := yaml.NewDecoder(bytes.NewReader(data))
+	var first, second yaml.Node
+	if decoder.Decode(&first) != nil {
+		return false
+	}
+	return !errors.Is(decoder.Decode(&second), io.EOF)
+}
+
+// Without removes nodes from the top-level settings mapping via take and prunes dangling aliases while preserving comments,
+// key formatting, and indentation. PlainKeys expands alias mapping keys beforehand so take always sees concrete key names.
+// Empty, comment-only, or null documents are returned unchanged. Invalid YAML or non-mapping roots return *UnparsedError
+// rather than returning raw content that could still contain secrets.
 func Without(data []byte, take func(settings *yaml.Node)) ([]byte, error) {
 	var doc yaml.Node
-	if yaml.Unmarshal(data, &doc) != nil {
-		return data, nil
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return nil, &UnparsedError{Err: err}
 	}
 	settings := content(&doc)
-	if settings == nil || settings.Kind != yaml.MappingNode {
+	if settings == nil {
+		// Only the first document is read and written back, so text after an empty first document would come back unread.
+		if trails(data) {
+			return nil, &UnparsedError{Err: errDocuments}
+		}
 		return data, nil
 	}
+	if settings.Kind != yaml.MappingNode {
+		var root any
+		if settings.Decode(&root) != nil {
+			root = nil
+		}
+		return nil, &UnparsedError{Err: &shapeError{kindOf(root)}}
+	}
+	PlainKeys(settings)
 	take(settings)
 	unalias(&doc, false)
 	return render(&doc, data, false)
@@ -303,6 +392,57 @@ func opened(node *yaml.Node) {
 	if len(node.Content) == 0 {
 		node.Style &^= yaml.FlowStyle
 	}
+}
+
+// exactNode returns the value node at path when every hop already exists with exact key spelling and no alias indirection.
+func exactNode(mapping *yaml.Node, path keyPath) *yaml.Node {
+	node := mapping
+	for i, part := range path.parts {
+		if node == nil || node.Kind == yaml.AliasNode {
+			return nil
+		}
+		switch node.Kind {
+		case yaml.SequenceNode:
+			at, err := path.item(len(node.Content), i)
+			if err != nil {
+				return nil
+			}
+			node = node.Content[at]
+		case yaml.MappingNode:
+			at, n := path.keyIn(node, i)
+			if at < 0 || n != 1 || node.Content[at].Value != part {
+				return nil
+			}
+			node = node.Content[at+1]
+		default:
+			return nil
+		}
+	}
+	if node == nil || node.Kind == yaml.AliasNode {
+		return nil
+	}
+	return node
+}
+
+// plainNode reports whether node and its descendants are free of aliases and YAML merge keys.
+func plainNode(node *yaml.Node) bool {
+	if node == nil || node.Kind == yaml.AliasNode {
+		return false
+	}
+	if node.Kind == yaml.MappingNode {
+		for i := 0; i+1 < len(node.Content); i += 2 {
+			if merging(node.Content[i]) || !plainNode(node.Content[i+1]) {
+				return false
+			}
+		}
+		return true
+	}
+	for _, child := range node.Content {
+		if !plainNode(child) {
+			return false
+		}
+	}
+	return true
 }
 
 // put sets path to value inside mapping using assign.

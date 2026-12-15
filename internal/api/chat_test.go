@@ -847,3 +847,191 @@ func TestBotSessionGuardrailsAndRecovery(t *testing.T) {
 		t.Errorf("resolve-unknown on settled Bot Session run after restart returned %d %v", status, resolved)
 	}
 }
+
+// sessionCount returns the number of stored sessions for profile "default".
+func sessionCount(t *testing.T, a *API, cfg *config.Config) int {
+	t.Helper()
+	store, err := a.runner.Store(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	listed, _, err := store.List(context.Background(), &sessionsv1.Filter{
+		Profile:         "default",
+		IncludeChildren: true,
+		IncludePinned:   true,
+		IncludeHidden:   true,
+		IncludeArchived: true,
+		IncludeEmpty:    true,
+		IncludeOwned:    true,
+		Limit:           200,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return len(listed)
+}
+
+// waitRuns waits until the scripted agent has recorded at least want runs.
+func waitRuns(t *testing.T, agent *scripted, want int) {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); len(agent.runs()) < want; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %d runs (have %d)", want, len(agent.runs()))
+		}
+	}
+}
+
+type heldReply struct {
+	status int
+	err    error
+}
+
+// holdRun starts a blocking POST request against address and returns a release callback and result channel.
+func holdRun(t *testing.T, agent *scripted, address string, body any, wantRunsCount int) (func(), <-chan heldReply) {
+	t.Helper()
+	raw, err := json.Marshal(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hold := make(chan struct{})
+	agent.mu.Lock()
+	agent.hold = hold
+	agent.mu.Unlock()
+	var once sync.Once
+	release := func() { once.Do(func() { close(hold) }) }
+	t.Cleanup(release)
+	done := make(chan heldReply, 1)
+	go func() {
+		resp, err := http.Post(address, "application/json", bytes.NewReader(raw))
+		if err != nil {
+			done <- heldReply{err: err}
+			return
+		}
+		resp.Body.Close()
+		done <- heldReply{status: resp.StatusCode}
+	}()
+	waitRuns(t, agent, wantRunsCount)
+	return release, done
+}
+
+func TestRefusedChatCompletionMakesNoSession(t *testing.T) {
+	a, cfg, agent, at := answering(t)
+	if err := cfg.Set(apiconfig.MaxRuns, 1); err != nil {
+		t.Fatal(err)
+	}
+	release, done := holdRun(t, agent, at+"/v1/chat/completions", map[string]any{"messages": talk("user", "Hold")}, 1)
+
+	before := sessionCount(t, a, cfg)
+	status, _, got := call(t, http.MethodPost, at+"/v1/chat/completions", map[string]any{"messages": talk("user", "Refused sync")}, nil)
+	if status != http.StatusTooManyRequests || got["error"].(map[string]any)["code"] != "rate_limit_exceeded" {
+		t.Fatalf("refused sync chat completion = %d %v, want 429 rate_limit_exceeded", status, got)
+	}
+	if after := sessionCount(t, a, cfg); after != before {
+		t.Fatalf("sync refusal created a session: before=%d after=%d", before, after)
+	}
+
+	raw, _ := json.Marshal(map[string]any{"stream": true, "messages": talk("user", "Refused stream")})
+	resp, err := http.Post(at+"/v1/chat/completions", "application/json", bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("refused streaming chat completion status = %d, want 429", resp.StatusCode)
+	}
+	if after := sessionCount(t, a, cfg); after != before {
+		t.Fatalf("streaming refusal created a session: before=%d after=%d", before, after)
+	}
+
+	release()
+	if held := <-done; held.err != nil || held.status != http.StatusOK {
+		t.Fatalf("held request = status %d err %v, want 200", held.status, held.err)
+	}
+}
+
+func TestPausedProfileRefusesBeforeASessionIsMade(t *testing.T) {
+	a, cfg, _, at := answering(t)
+	a.runner.Pausing(func(string) string { return "Emergency Stop is active." })
+
+	before := sessionCount(t, a, cfg)
+	status, _, got := call(t, http.MethodPost, at+"/v1/chat/completions", map[string]any{"messages": talk("user", "Hi")}, nil)
+	if status != http.StatusServiceUnavailable || got["error"].(map[string]any)["code"] != "profile_paused" {
+		t.Fatalf("paused chat completion = %d %v, want 503 profile_paused", status, got)
+	}
+	if after := sessionCount(t, a, cfg); after != before {
+		t.Fatalf("paused chat completion created a session: before=%d after=%d", before, after)
+	}
+
+	status, _, got = call(t, http.MethodPost, at+"/v1/responses", map[string]any{
+		"input": "Follow up",
+		"conversation_history": []any{
+			map[string]any{"role": "user", "content": "Earlier"},
+			map[string]any{"role": "assistant", "content": "Reply"},
+		},
+	}, nil)
+	if status != http.StatusServiceUnavailable || got["error"].(map[string]any)["code"] != "profile_paused" {
+		t.Fatalf("paused responses = %d %v, want 503 profile_paused", status, got)
+	}
+	if after := sessionCount(t, a, cfg); after != before {
+		t.Fatalf("paused responses created a session: before=%d after=%d", before, after)
+	}
+}
+
+func TestDrainingRefusesBeforeASessionIsMade(t *testing.T) {
+	a, cfg, _, at := answering(t)
+	if err := a.runner.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	before := sessionCount(t, a, cfg)
+	status, _, got := call(t, http.MethodPost, at+"/v1/chat/completions", map[string]any{"messages": talk("user", "Hi")}, nil)
+	if status != http.StatusServiceUnavailable || got["error"].(map[string]any)["code"] != "gateway_draining" {
+		t.Fatalf("draining chat completion = %d %v, want 503 gateway_draining", status, got)
+	}
+	if after := sessionCount(t, a, cfg); after != before {
+		t.Fatalf("draining chat completion created a session: before=%d after=%d", before, after)
+	}
+
+	status, _, got = call(t, http.MethodPost, at+"/v1/responses", map[string]any{
+		"input": "Follow up",
+		"conversation_history": []any{
+			map[string]any{"role": "user", "content": "Earlier"},
+			map[string]any{"role": "assistant", "content": "Reply"},
+		},
+	}, nil)
+	if status != http.StatusServiceUnavailable || got["error"].(map[string]any)["code"] != "gateway_draining" {
+		t.Fatalf("draining responses = %d %v, want 503 gateway_draining", status, got)
+	}
+	if after := sessionCount(t, a, cfg); after != before {
+		t.Fatalf("draining responses created a session: before=%d after=%d", before, after)
+	}
+}
+
+func TestKeptChatCompletionReplaysWhileFull(t *testing.T) {
+	_, cfg, agent, at := answering(t)
+	body := map[string]any{"messages": talk("user", "Charge once")}
+	keyHeaders := map[string]string{"Idempotency-Key": "replay-while-full"}
+
+	status, _, first := call(t, http.MethodPost, at+"/v1/chat/completions", body, keyHeaders)
+	if status != http.StatusOK || len(agent.runs()) != 1 {
+		t.Fatalf("initial request = %d %v (runs=%d)", status, first, len(agent.runs()))
+	}
+
+	if err := cfg.Set(apiconfig.MaxRuns, 1); err != nil {
+		t.Fatal(err)
+	}
+	release, done := holdRun(t, agent, at+"/v1/chat/completions", map[string]any{"messages": talk("user", "Occupier")}, 2)
+
+	status, headers, replayed := call(t, http.MethodPost, at+"/v1/chat/completions", body, keyHeaders)
+	if status != http.StatusOK || headers.Get("Idempotency-Replayed") != "true" || replayed["id"] != first["id"] {
+		t.Fatalf("replayed request while full = %d headers=%v body=%v", status, headers, replayed)
+	}
+	if len(agent.runs()) != 2 {
+		t.Fatalf("agent runs grew during replay: got %d, want 2", len(agent.runs()))
+	}
+
+	release()
+	if held := <-done; held.err != nil || held.status != http.StatusOK {
+		t.Fatalf("held request = status %d err %v, want 200", held.status, held.err)
+	}
+}

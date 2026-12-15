@@ -39,6 +39,14 @@ func (s service) Mount(services *connect.Server) {
 	batchv1connect.RegisterBatchServiceHandler(services, s)
 }
 
+// Guards keeps starting a batch, which sets what its runs may write without asking, to the user.
+func (s service) Guards() map[string]string {
+	return map[string]string{
+		batchv1connect.BatchServiceStartProcedure:    server.CanLower,
+		batchv1connect.BatchServiceContinueProcedure: server.CanLower,
+	}
+}
+
 // refused maps batch domain errors to Connect status codes.
 func refused(err error) error {
 	if err == nil {

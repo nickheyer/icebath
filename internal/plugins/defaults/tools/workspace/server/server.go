@@ -106,14 +106,15 @@ type opened struct {
 	cfg   *config.Config
 	files place
 	lease *terminal.Lease
-	// staged lists this computer's folders of the profile's staged attachment copies, links resolved.
+	// staged lists host directories containing staged attachment copies for this profile (symlinks resolved).
 	staged []string
-	// here is true when the files are on this computer, so icebath's own data folder and the tool guards apply to them.
+	// here is true when the files live on the local host, so icebath's data directory and local tool guards apply.
 	here bool
-	// data is icebath's data folder, links resolved on this computer, or where it sits under the workspace user's home elsewhere.
+	// trusted is set for local clients acting on a local profile (interactive host user), allowing writes that remote callers cannot make.
+	trusted bool
+	// data is icebath's data directory (symlink-resolved locally, or its expected path under the remote workspace user's home).
 	data string
-	// root and real confine every path to the session's workspace folder, as written and with links resolved, or are empty when
-	// the caller may name any path.
+	// root and real confine paths to the session's workspace directory (raw and symlink-resolved), or empty when unconstrained.
 	root, real string
 }
 
@@ -123,11 +124,10 @@ func (o *opened) close() {
 	}
 }
 
-// here reports whether the caller runs on this computer: inside this process, or on a connection that redeemed a ticket minted over
-// this computer's private control channel. A client that signed in with the server password may be on any computer.
+// here reports whether the caller is a local process owned by this user on this host (server.Local).
+// Password-authenticated clients and web front ends may connect remotely.
 func here(ctx context.Context) bool {
-	_, granted := server.Granted(ctx)
-	return server.Own(ctx) || granted
+	return server.Local(ctx)
 }
 
 // session returns the session id names, refusing one that does not belong to cfg's profile.
@@ -177,7 +177,8 @@ func (s *service) open(ctx context.Context, scope *workspacev1.Scope) (*opened, 
 	if err != nil {
 		return nil, connect.NewError(connect.CodeUnavailable, "The workspace could not be opened. "+strs.Full(err.Error()))
 	}
-	out := &opened{cfg: settings, lease: lease, here: lease.Env.HostFiles() || !lease.Backend.Remote && !lease.Backend.Container}
+	out := &opened{cfg: settings, lease: lease, here: lease.Env.HostFiles() || !lease.Backend.Remote && !lease.Backend.Container,
+		trusted: trusted}
 	for _, dir := range stagedDirs {
 		out.staged = append(out.staged, fsx.Resolved(filepath.Join(cfg.ProfileDir(cfg.Profile()), filepath.FromSlash(dir))))
 	}
@@ -299,20 +300,28 @@ func (s *service) reach(ctx context.Context, o *opened, files place, raw, resolv
 		return failure(codeDenied, "That path is outside the session's workspace folder.")
 	}
 	if o.data != "" && (inside(raw, o.data, local) || inside(resolved, o.data, local)) {
-		return failure(codeDenied, "That path is inside icebath's own data folder, which workspace files never reach.")
+		return failure(codeDenied, "Cannot access icebath's data folder through the workspace API.")
 	}
 	if secrets := o.cfg.Secrets(); secrets.Marked(raw) || secrets.Marked(resolved) {
-		return failure(codeDenied, "That path holds credentials, so workspace files never reach it.")
+		return failure(codeDenied, "Cannot access credential files through the workspace API.")
 	}
 	if !o.here {
-		if write && (guarded(raw, files.home()) || guarded(resolved, files.home())) {
-			return failure(codeDenied, "That is a shell startup file or a system account file, which workspace files never change.")
+		switch home := files.home(); {
+		case !write:
+		case system(raw) || system(resolved):
+			return failure(codeDenied, "Cannot modify system account or privilege files through the workspace API.")
+		case !o.trusted && (guarded(raw, home) || guarded(resolved, home)):
+			return failure(codeDenied, "Shell startup files can only be modified by a local client for a local profile.")
 		}
 		return nil
 	}
+	// Trusted local clients may edit instruction, startup, and auto-run files directly, while untrusted callers fail unprompted checks.
 	refuses := s.guards.Unreadable
-	if write {
+	switch {
+	case write && o.trusted:
 		refuses = s.guards.Unwritable
+	case write:
+		refuses = s.guards.Unprompted
 	}
 	for _, p := range []string{raw, resolved} {
 		if refusal := refuses(o.cfg, p); refusal != "" {

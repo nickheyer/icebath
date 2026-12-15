@@ -50,6 +50,10 @@ func write() error {
 	if err != nil {
 		return fmt.Errorf("read LICENSE: %v", err)
 	}
+	notices, err := os.ReadFile("THIRD_PARTY_NOTICES")
+	if err != nil {
+		return fmt.Errorf("read THIRD_PARTY_NOTICES: %v", err)
+	}
 	if err := os.MkdirAll(out, 0o755); err != nil {
 		return err
 	}
@@ -68,7 +72,7 @@ func write() error {
 		if entry.Name() != install.Archive(version, m[1], m[2]) {
 			continue
 		}
-		b, path, err := wheelOf(filepath.Join(dir, entry.Name()), sums, version, m[1], m[2], out, license)
+		b, path, err := wheelOf(filepath.Join(dir, entry.Name()), sums, version, m[1], m[2], out, license, notices)
 		if err != nil {
 			return err
 		}
@@ -114,7 +118,7 @@ func checked(path string, sums []byte) error {
 }
 
 // wheelOf verifies archive, validates its binary metadata against version/goos/goarch, and writes a platform wheel.
-func wheelOf(archive string, sums []byte, version, goos, goarch, out string, license []byte) (install.Build, string, error) {
+func wheelOf(archive string, sums []byte, version, goos, goarch, out string, license, notices []byte) (install.Build, string, error) {
 	if err := checked(archive, sums); err != nil {
 		return install.Build{}, "", err
 	}
@@ -143,6 +147,6 @@ func wheelOf(archive string, sums []byte, version, goos, goarch, out string, lic
 	if err != nil {
 		return install.Build{}, "", err
 	}
-	path, err := writeWheel(out, version, install.ProgramName(goos), data, tags, license)
+	path, err := writeWheel(out, version, install.ProgramName(goos), data, tags, license, notices)
 	return b, path, err
 }

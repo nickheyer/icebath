@@ -31,6 +31,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/pet"
 	"github.com/nickheyer/icebath/v2/pkg/pet/hatch"
+	"github.com/nickheyer/icebath/v2/pkg/pictures"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -689,7 +690,9 @@ func (h *Hatchery) rows(ctx context.Context, cfg *config.Config, id string) {
 	})
 }
 
-// frames loads all saved PNG frames for state, returning nil if any frame is missing or unreadable.
+// frames loads all saved PNG frames for state, returning nil if any frame is missing or unreadable. The hatch folder is in the profile
+// and its files can be replaced, so each frame is read through the guarded pictures reader, which refuses one past pet.MaxPixels from
+// its header before decoding it.
 func (h *Hatchery) frames(id, state string) []*image.NRGBA {
 	count := hatch.FramesOf(state)
 	if count == 0 {
@@ -701,7 +704,7 @@ func (h *Hatchery) frames(id, state string) []*image.NRGBA {
 		if err != nil {
 			return nil
 		}
-		img, err := png.Decode(bytes.NewReader(data))
+		img, _, err := pictures.Read(data, pet.MaxPixels)
 		if err != nil {
 			return nil
 		}

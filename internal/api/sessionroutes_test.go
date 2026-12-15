@@ -321,6 +321,33 @@ func TestSessionChangesAreReceipted(t *testing.T) {
 		http.StatusBadRequest || told["error"].(map[string]any)["field"] != "expected_revision" {
 		t.Fatalf("negative expected_revision returned %d %v", status, told)
 	}
+	patch := func(body map[string]any, want int) map[string]any {
+		t.Helper()
+		status, _, response := call(t, http.MethodPatch, at+"/api/sessions/"+id, body, nil)
+		if status != want {
+			t.Fatalf("PATCH %v returned %d %v, want %d", body, status, response, want)
+		}
+		session, _ := response["session"].(map[string]any)
+		return session
+	}
+	patch(map[string]any{"pinned": false, "system_prompt": "old", "end_reason": "invalid"}, http.StatusBadRequest)
+	patch(map[string]any{"unread": nil, "system_prompt": "old"}, http.StatusBadRequest)
+	if got := revision(); got != after {
+		t.Fatalf("invalid PATCH advanced revision from %v to %v", after, got)
+	}
+	edit := map[string]any{"system_prompt": "new", "request_id": "prompt"}
+	if got := patch(edit, http.StatusOK); got["has_system_prompt"] != true || got["pinned"] != true || revision() != after+1 {
+		t.Fatalf("prompt-only PATCH did not advance once or changed pin: %v", got)
+	}
+	patch(map[string]any{"system_prompt": nil, "expected_revision": after}, http.StatusConflict)
+	combined := map[string]any{"system_prompt": nil, "pinned": false, "request_id": "combined", "expected_revision": after + 1}
+	patch(combined, http.StatusOK)
+	patch(combined, http.StatusOK)
+	combined["system_prompt"] = "different"
+	patch(combined, http.StatusConflict)
+	if got := patch(edit, http.StatusOK); got["has_system_prompt"] != false || got["pinned"] != false || revision() != after+2 {
+		t.Fatalf("replayed prompt overwrote a later edit: %v", got)
+	}
 	status, _, gone := call(t, http.MethodDelete, at+"/api/sessions/"+id+"?request_id=delete-1", nil, nil)
 	if ids, _ := gone["sessions"].([]any); status != http.StatusOK || gone["deleted"] != true || len(ids) != 1 || ids[0] != id {
 		t.Fatalf("receipted DELETE returned %d %v", status, gone)

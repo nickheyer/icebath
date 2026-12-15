@@ -14,11 +14,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// System folders and home folders excluded from host delivery beyond the credential locations (config.Secrets): a home's settings folder
-// holds many tools' tokens.
+// System and home directories excluded from host delivery in addition to credential locations (config.Secrets), since user config
+// directories often store tokens. System paths include resolved targets behind common symlinks (/var/run -> /run on Linux; /etc and
+// /var under /private on macOS, where root's home is /var/root) because paths are checked again after resolving symlinks.
 var (
-	KeptFolders = []string{"/etc", "/proc", "/sys", "/dev", "/root", "/boot", "/var/log", "/var/lib", "/var/run"}
-	KeptHome    = []string{".config"}
+	KeptFolders = []string{"/etc", "/proc", "/sys", "/dev", "/root", "/boot", "/var/log", "/var/lib", "/var/run", "/run", "/var/root",
+		"/private/etc", "/private/var/log", "/private/var/lib", "/private/var/run", "/private/var/root"}
+	KeptHome = []string{".config"}
 )
 
 // Reasons a sandbox file path cannot be fetched to the host.
@@ -45,17 +47,28 @@ type Unsent struct {
 	Reason string
 }
 
-// Withheld reports whether p is inside a restricted system or profile directory, or is a credential location of secrets or a settings
-// folder of the sandbox home. When the sandbox home is unknown, credential locations and settings folders are matched wherever they sit.
+// Withheld reports whether p lies inside a restricted system or profile directory, matches a credential path in secrets, or targets a
+// settings folder inside the sandbox home. Profile paths under ~ (Backend.Home) resolve against the sandbox home. When the sandbox home is
+// unknown, credential paths, settings folders, and ~ profile paths match anywhere, and a profile path equal to ~ withholds every path.
 func Withheld(secrets config.Secrets, p, home, profile string) bool {
 	under := func(root string) bool {
 		root = strings.TrimSuffix(root, "/")
 		return root != "" && (p == root || strings.HasPrefix(p, root+"/"))
 	}
-	if !strings.HasPrefix(p, "/") || under(profile) {
+	if !strings.HasPrefix(p, "/") {
 		return true
 	}
 	home = strings.TrimSuffix(home, "/")
+	if folder, placed := rooted(profile, home); placed {
+		if under(folder) {
+			return true
+		}
+	} else {
+		_, below, _ := strings.Cut(profile, "/")
+		if below = strings.Trim(path.Clean("/"+below), "/"); below == "" || strings.Contains(p+"/", "/"+below+"/") {
+			return true
+		}
+	}
 	for _, folder := range KeptFolders {
 		if folder != home && under(folder) && !(home != "" && strings.HasPrefix(home, folder+"/") && under(home)) {
 			return true
@@ -66,6 +79,72 @@ func Withheld(secrets config.Secrets, p, home, profile string) bool {
 	}
 	padded := p + "/"
 	return secrets.Marked(p) || slices.ContainsFunc(KeptHome, func(kept string) bool { return strings.Contains(padded, "/"+kept+"/") })
+}
+
+// rooted returns folder, a sandbox folder a backend declares, as a path to compare with absolute paths: one under ~ is placed in home,
+// the sandbox user's home without a trailing slash. It reports false when a folder under ~ cannot be placed, because home is unknown or
+// the folder is in another account's home.
+func rooted(folder, home string) (string, bool) {
+	below, tilde := strings.CutPrefix(folder, "~")
+	switch {
+	case !tilde:
+		return folder, true
+	case home == "" || below != "" && !strings.HasPrefix(below, "/"):
+		return "", false
+	}
+	return path.Clean(home + "/" + below), true
+}
+
+// sandboxHome returns the sandbox user's home without a trailing slash, from the running environment or else from what a stopped sandbox
+// keeps.
+func (l *Lease) sandboxHome() string {
+	switch {
+	case l.Env != nil:
+		return strings.TrimSuffix(l.Env.SandboxHome(), "/")
+	case l.stopped != nil:
+		return strings.TrimSuffix(l.stopped.home, "/")
+	}
+	return ""
+}
+
+// Hosted returns the file on this computer that at, a clean absolute path in the lease's sandbox, stands for when it lies in a media cache
+// folder (CacheDirs) of the profile's sandbox folder (Backend.ProfileHome), placing a folder declared under ~ in the sandbox home, so the
+// path a command shows for a cached file reads the same file as the path tools hand out. Hosted returns empty when at lies anywhere else.
+func (l *Lease) Hosted(at string) string {
+	folder, placed := rooted(l.Backend.ProfileHome(l.cfg), l.sandboxHome())
+	if folder = strings.TrimSuffix(folder, "/"); !placed || folder == "" {
+		return ""
+	}
+	return cached(l.cfg.ProfileDir(l.cfg.Profile()), folder, at)
+}
+
+// Resolved returns at, a clean absolute path in the lease's sandbox, with its symbolic links resolved by the sandbox, or empty when the
+// sandbox cannot resolve it, and reports whether at or the resolved path is withheld (Withheld, with Backend.Home as the profile folder).
+// The resolved path is also checked against the sandbox home and the profile folder the way the sandbox resolves them, so a link cannot
+// carry a credential out through a home or profile folder that is itself a link. A lease without a running sandbox resolves nothing.
+func (l *Lease) Resolved(ctx context.Context, secrets config.Secrets, at string) (real string, kept bool) {
+	home, profile := l.sandboxHome(), l.Backend.Home
+	if Withheld(secrets, at, home, profile) {
+		return "", true
+	}
+	if l.Env == nil {
+		return "", false
+	}
+	if real = l.Env.FetchRealpath(ctx, at); real == "" {
+		return "", false
+	}
+	if home != "" {
+		if found := strings.TrimSuffix(l.Env.FetchRealpath(ctx, home), "/"); found != "" {
+			home = found
+		}
+	}
+	if folder, placed := rooted(profile, home); placed && folder != "" {
+		profile = folder
+		if found := l.Env.FetchRealpath(ctx, folder); found != "" {
+			profile = found
+		}
+	}
+	return real, Withheld(secrets, real, home, profile)
 }
 
 // Leased lazily acquires the session's active sandbox lease on the first held call and returns a release function. held returns nil if
@@ -114,7 +193,7 @@ func (t *Terminal) Fetched(ctx context.Context, cfg *config.Config, sandbox func
 	case lease.Env == nil:
 		return keptFile(lease, named, strict)
 	}
-	home := strings.TrimSuffix(lease.Env.SandboxHome(), "/")
+	home := lease.sandboxHome()
 	at := named
 	if at == "~" || strings.HasPrefix(at, "~/") {
 		if home == "" {
@@ -126,6 +205,13 @@ func (t *Terminal) Fetched(ctx context.Context, cfg *config.Config, sandbox func
 		return "", &Unsent{Kind: UnsentPartial}
 	}
 	at = path.Clean(at)
+	// The profile's media cache files are read from this computer, where they live, whichever form of the sandbox path is named.
+	if host := lease.Hosted(at); host != "" {
+		if fsx.IsFile(host) {
+			return host, nil
+		}
+		return "", &Unsent{Kind: UnsentMissing}
+	}
 	// Files inside the shared mount directory are already accessible on the host.
 	if shared, mount := lease.Env.Mount(); shared != "" {
 		if host := Unmounted(at, shared, mount); host != "" && fsx.IsFile(host) {
@@ -136,16 +222,13 @@ func (t *Terminal) Fetched(ctx context.Context, cfg *config.Config, sandbox func
 	if strict {
 		return "", &Unsent{Kind: UnsentStrict}
 	}
-	if Withheld(cfg.Secrets(), at, home, lease.Backend.Home) {
+	// Symlinks are resolved before the restricted paths are checked again, so links cannot bypass Withheld.
+	real, kept := lease.Resolved(ctx, cfg.Secrets(), at)
+	switch {
+	case kept:
 		return "", &Unsent{Kind: UnsentKept}
-	}
-	// Resolve symlinks before checking restricted paths so links cannot bypass Withheld.
-	real := lease.Env.FetchRealpath(ctx, at)
-	if real == "" {
+	case real == "":
 		return "", &Unsent{Kind: UnsentMissing}
-	}
-	if Withheld(cfg.Secrets(), real, home, lease.Backend.Home) {
-		return "", &Unsent{Kind: UnsentKept}
 	}
 	scratch, err := os.CreateTemp(Scratch(cfg.ProfileDir(cfg.Profile())), "icebath-sent-*")
 	if err != nil {
@@ -164,11 +247,11 @@ func (t *Terminal) Fetched(ctx context.Context, cfg *config.Config, sandbox func
 		return "", &Unsent{Kind: UnsentUnread, Reason: err.Error()}
 	}
 	defer body.Close()
-	kept, err := mediacache.Keep(cfg, mediacache.Source{Name: path.Base(real)}, body, 0)
+	saved, err := mediacache.Keep(cfg, mediacache.Source{Name: path.Base(real)}, body, 0)
 	if err != nil {
 		return "", &Unsent{Kind: UnsentUnread, Reason: err.Error()}
 	}
-	return kept.Path, nil
+	return saved.Path, nil
 }
 
 // stoppedSandbox is what a session's sandbox keeps on this computer while it is not running.
@@ -225,6 +308,12 @@ func keptFile(lease *Lease, named string, strict bool) (string, *Unsent) {
 		return "", &Unsent{Kind: UnsentPartial}
 	}
 	at = path.Clean(at)
+	if host := lease.Hosted(at); host != "" {
+		if fsx.IsFile(host) {
+			return host, nil
+		}
+		return "", &Unsent{Kind: UnsentMissing}
+	}
 	if host := Unmounted(at, s.host, s.mount); host != "" && fsx.IsFile(host) {
 		return host, nil
 	}
@@ -239,11 +328,11 @@ func keptFile(lease *Lease, named string, strict bool) (string, *Unsent) {
 		if root == "" || at != root && !strings.HasPrefix(at, root+"/") {
 			continue
 		}
-		top, err := filepath.EvalSymlinks(b.Host)
+		top, err := fsx.Real(b.Host)
 		if err != nil {
 			continue
 		}
-		real, err := filepath.EvalSymlinks(filepath.Join(top, filepath.FromSlash(strings.TrimPrefix(at, root))))
+		real, err := fsx.Real(filepath.Join(top, filepath.FromSlash(strings.TrimPrefix(at, root))))
 		if err != nil {
 			continue
 		}

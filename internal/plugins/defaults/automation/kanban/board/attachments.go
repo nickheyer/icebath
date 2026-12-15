@@ -172,11 +172,11 @@ var ErrTooLarge = errors.New("The file exceeds the " + strs.Size(AttachmentLimit
 // the board's attachments folder is refused: only a tampered record could point elsewhere.
 func (s *Store) Stored(a Attachment) (string, error) {
 	unavailable := fmt.Errorf("The file of attachment %d is unavailable.", a.ID)
-	root, err := filepath.EvalSymlinks(s.attachments())
+	root, err := fsx.Real(s.attachments())
 	if err != nil {
 		return "", unavailable
 	}
-	path, err := filepath.EvalSymlinks(a.Path)
+	path, err := fsx.Real(a.Path)
 	if err != nil || !fsx.Below(path, root) || !fsx.IsFile(path) {
 		return "", unavailable
 	}

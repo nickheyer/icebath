@@ -98,13 +98,10 @@ func (s *service) repository(ctx context.Context, dir string, read bool) (string
 	return "", connect.NewError(connect.CodeFailedPrecondition, "This folder is not inside a git repository.")
 }
 
-// here reports whether the caller is connected locally on the machine running icebath.
+// here reports whether the caller is a local process owned by this user on this host (server.Local).
+// Password-authenticated clients and web front ends may connect remotely.
 func here(ctx context.Context) bool {
-	if _, granted := server.Granted(ctx); granted || server.Own(ctx) {
-		return true
-	}
-	info, ok := connect.CallInfoForServerContext(ctx)
-	return ok && info.PeerAddr == ""
+	return server.Local(ctx)
 }
 
 // guardLocal refuses mutating host git worktree operations from remote callers or hosted profiles.
@@ -312,11 +309,7 @@ func (s *service) Prune(ctx context.Context, request *worktreesv1.PruneRequest) 
 		if err != nil {
 			return nil, err
 		}
-		actions, err := worktrees.ReclaimBranches(repo, dry, branches)
-		if err != nil {
-			return nil, err
-		}
-		response.Actions = append(response.Actions, actions...)
+		response.Actions = append(response.Actions, worktrees.ReclaimBranches(repo, dry, branches)...)
 	}
 	return response, nil
 }

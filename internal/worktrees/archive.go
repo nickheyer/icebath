@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -350,7 +351,7 @@ func SubmoduleWork(ctx context.Context, tree string, gitlinks bool) (string, err
 	if err != nil {
 		return "", err
 	}
-	modules := filepath.Join(strings.TrimSpace(gitDir), "modules")
+	modules := filepath.Join(strings.TrimRight(gitDir, "\r\n"), "modules")
 	if entries, err := os.ReadDir(modules); err == nil && len(entries) > 0 {
 		return fmt.Sprintf("%srepositories in %s would be deleted with it", SubmoduleReason, modules), nil
 	}
@@ -460,16 +461,25 @@ func Snapshot(repo, tree, reason string, maxMB float64) (*Archive, error) {
 		return nil, err
 	}
 	head = strings.TrimSpace(head)
-	symbolic, err := archiveRun(ctx, tree, env, 0, nil, "symbolic-ref", "--short", "-q", "HEAD")
+	symbolic, err := archiveRun(ctx, tree, env, 0, nil, "symbolic-ref", "-q", "HEAD")
 	if err != nil {
 		return nil, err
 	}
-	branch := strings.TrimSpace(symbolic.Stdout)
+	// Read the full ref name verbatim so a tag with the same short name never collides.
+	// Detached HEAD and non-UTF-8 branch names are omitted so restores stay detached and cleanup never targets an invalid name.
+	branch, attached := strings.CutPrefix(strings.TrimRight(symbolic.Stdout, "\r\n"), "refs/heads/")
+	switch {
+	case !attached:
+		branch = ""
+	case !nameable(branch):
+		log.Debug().Str("tree", tree).Str("branch", branch).Msg("Skipping branch metadata during archive because its name is not valid UTF-8")
+		branch = ""
+	}
 	gitDir, err := archiveOK(ctx, tree, env, 0, nil, "rev-parse", "--absolute-git-dir")
 	if err != nil {
 		return nil, err
 	}
-	gitDir = strings.TrimSpace(gitDir)
+	gitDir = strings.TrimRight(gitDir, "\r\n")
 	paths, err := untracked(ctx, tree, env)
 	if err != nil {
 		return nil, err
@@ -611,7 +621,8 @@ func Find(repo, name string) *Archive {
 	return nil
 }
 
-// Expire deletes archives older than retentionDays (or lists them when dryRun is true).
+// Expire deletes archives older than retentionDays (or lists them when dryRun is true). Archives for branches that still contain
+// commits unreachable from any other ref (see held) are retained past expiration so those commits are never left unprotected.
 func Expire(repo string, retentionDays float64, dryRun bool) ([]string, error) {
 	if retentionDays <= 0 {
 		return nil, nil
@@ -624,6 +635,7 @@ func Expire(repo string, retentionDays float64, dryRun bool) ([]string, error) {
 			expired = append(expired, archive)
 		}
 	}
+	expired = releasable(ctx, repo, expired)
 	refs := []string{}
 	if dryRun || len(expired) == 0 {
 		for _, archive := range expired {
@@ -636,7 +648,7 @@ func Expire(repo string, retentionDays float64, dryRun bool) ([]string, error) {
 		return nil, err
 	}
 	for _, archive := range expired {
-		result, err := archiveRun(ctx, repo, env, 0, nil, "update-ref", "-d", archive.Ref, archive.Sha)
+		result, err := archiveRun(ctx, repo, env, 30*time.Second, nil, "update-ref", "--no-deref", "-d", "--", archive.Ref, archive.Sha)
 		if err != nil {
 			return nil, err
 		}
@@ -647,34 +659,56 @@ func Expire(repo string, retentionDays float64, dryRun bool) ([]string, error) {
 	return refs, nil
 }
 
-// addArgs builds git worktree add arguments to restore branch if available, or a detached HEAD otherwise.
+// releasable returns the expired archives eligible for deletion: those without a recorded branch, with a deleted branch, or with a branch
+// tip reachable from another ref. Archives for branches with unique commits are retained and logged.
+func releasable(ctx context.Context, repo string, expired []Archive) []Archive {
+	if !slices.ContainsFunc(expired, func(archive Archive) bool { return archive.Meta.Branch != "" }) {
+		return expired
+	}
+	env := plain()
+	tips, listed := branchTips(ctx, repo, env)
+	if !listed {
+		log.Warn().Str("repo", repo).Msg("Kept expired worktree archives referencing a branch because git could not list branches")
+		return slices.DeleteFunc(expired, func(archive Archive) bool { return archive.Meta.Branch != "" })
+	}
+	tipOf := make(map[string]string, len(tips))
+	for _, branch := range tips {
+		tipOf[branch.name] = branch.tip
+	}
+	return slices.DeleteFunc(expired, func(archive Archive) bool {
+		branch := archive.Meta.Branch
+		tip, exists := tipOf[branch]
+		if branch == "" || !exists || held(ctx, repo, env, tip, keepers(tips, branch)) {
+			return false
+		}
+		log.Info().Msg("Kept expired worktree archive " + archive.Ref + " because branch " + branch + " still has unmerged commits")
+		return true
+	})
+}
+
+// addArgs builds git worktree add arguments to restore branch if available, or detached HEAD otherwise (including when branch is not
+// valid UTF-8, see nameable). Positional arguments follow -- so paths and branch names cannot be parsed as flags.
 func addArgs(ctx context.Context, repo, dest, branch, head string, env map[string]string) ([]string, bool, error) {
 	base := []string{"worktree", "add", "--no-checkout"}
-	if branch != "" {
+	if branch != "" && nameable(branch) {
 		tip, err := archiveRun(ctx, repo, env, 0, nil, "rev-parse", "--verify", "-q", "refs/heads/"+branch+"^{commit}")
 		if err != nil {
 			return nil, false, err
 		}
 		if tip.Code != 0 {
-			return append(base, "-b", branch, dest, head), false, nil
+			return append(base, "-b", branch, "--", dest, head), false, nil
 		}
 		if strings.TrimSpace(tip.Stdout) == head {
 			listing, err := archiveRun(ctx, repo, env, 0, nil, "worktree", "list", "--porcelain")
 			if err != nil {
 				return nil, false, err
 			}
-			checkedOut := false
-			for line := range strings.Lines(listing.Stdout) {
-				if strings.TrimRight(line, "\r\n") == "branch refs/heads/"+branch {
-					checkedOut = true
-				}
-			}
-			if !checkedOut {
-				return append(base, dest, branch), false, nil
+			if !slices.Contains(printed(listing.Stdout), "branch refs/heads/"+branch) {
+				return append(base, "--", dest, branch), false, nil
 			}
 		}
 	}
-	return append(base, "--detach", dest, head), true, nil
+	return append(base, "--detach", "--", dest, head), true, nil
 }
 
 // Restored describes a worktree recreated from an archive.

@@ -667,10 +667,10 @@ func addRepairPrompts(parent *cobra.Command, at func(*cobra.Command) *run) {
 				}
 				return err
 			}
-			// payload prints the repair report as JSON with an empty array when nothing was cleared.
-			payload := func(cleared []string) error {
+			// payload prints the repair report as JSON, including cleared and held sessions (empty arrays for dry runs).
+			payload := func(applied *sessionsv1.RepairPromptsResponse) error {
 				return r.printJSON(jsonx.Indent(jsonx.NewObject("findings", prompts(report.GetFindings()), "unverifiable",
-					prompts(report.GetUnverifiable()), "apply", apply, "cleared", cleared), true))
+					prompts(report.GetUnverifiable()), "apply", apply, "cleared", applied.GetCleared(), "held", prompts(applied.GetHeld())), true))
 			}
 			if len(report.GetFindings()) == 0 {
 				switch {
@@ -715,9 +715,23 @@ func addRepairPrompts(parent *cobra.Command, at func(*cobra.Command) *run) {
 				return err
 			}
 			if asJSON {
-				return payload(applied.GetCleared())
+				return payload(applied)
 			}
-			r.printf("\n✓ Cleared %s. Each session will rebuild and save a new prompt on its next reply.", strs.Count(len(applied.GetCleared()), "saved prompt"))
+			if n := len(applied.GetCleared()); n > 0 {
+				r.printf("\n✓ Cleared %s. Each session will rebuild and save a new prompt on its next reply.", strs.Count(n, "saved prompt"))
+			} else {
+				r.print("\nNo saved prompts were cleared.")
+			}
+			held := applied.GetHeld()
+			if len(held) == 0 {
+				return nil
+			}
+			r.printf("\nSkipped %s currently running in another window, process, or the server:", strs.Count(len(held), "saved prompt"))
+			for _, f := range held {
+				r.printf("  %s: %s", plain(f.GetId()), strs.Sentence(plain(f.GetReason())))
+			}
+			r.print("These sessions keep their current prompts. Run icebath sessions refresh-prompts to rebuild prompts across the whole " +
+				"profile on each session's next message, or run repair-prompts --apply again once they stop.")
 			return nil
 		}}
 	command.Flags().BoolVar(&apply, "apply", false, "Clear damaged prompts instead of only reporting them")

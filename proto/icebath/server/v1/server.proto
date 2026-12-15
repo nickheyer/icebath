@@ -85,7 +85,8 @@ message Client {
   string name = 1;
   // 1-64 printable ASCII characters without spaces, or empty.
   string version = 2;
-  // desktop, webapp, tui or mobile. Another kind is kept off the label rather than refused.
+  // desktop, webapp, tui, mobile or cli, the last for a command of the standard binary that does its work and exits rather than a
+  // window. Empty when the client names no kind. Another kind is kept off the label rather than refused.
   string kind = 3;
 }
 

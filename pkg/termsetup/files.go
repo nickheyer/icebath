@@ -139,7 +139,7 @@ func luaLongOpen(s string) (string, int) {
 	return "", 0
 }
 
-// stripLuaComments removes Lua line and block comments (and blanks string literal contents) while preserving newlines.
+// stripLuaComments replaces Lua comments and string bodies with spaces while keeping newlines and byte offsets intact.
 func stripLuaComments(src string) string {
 	var b strings.Builder
 	b.Grow(len(src))
@@ -151,7 +151,12 @@ func stripLuaComments(src string) string {
 			i++
 			for i < len(src) && src[i] != quote {
 				if src[i] == '\\' && i+1 < len(src) {
-					b.WriteString("  ")
+					b.WriteByte(' ')
+					if src[i+1] == '\n' {
+						b.WriteByte('\n')
+					} else {
+						b.WriteByte(' ')
+					}
 					i += 2
 					continue
 				}
@@ -168,38 +173,37 @@ func stripLuaComments(src string) string {
 			}
 		case strings.HasPrefix(src[i:], "--"):
 			if close, n := luaLongOpen(src[i+2:]); n > 0 {
+				start := i
 				i += 2 + n
-				end := strings.Index(src[i:], close)
-				span := src[i:]
-				if end >= 0 {
-					span = src[i : i+end]
+				if end := strings.Index(src[i:], close); end >= 0 {
 					i += end + len(close)
 				} else {
 					i = len(src)
 				}
-				for j := 0; j < len(span); j++ {
-					if span[j] == '\n' {
+				for j := start; j < i; j++ {
+					if src[j] == '\n' {
 						b.WriteByte('\n')
+					} else {
+						b.WriteByte(' ')
 					}
 				}
 				continue
 			}
 			for i < len(src) && src[i] != '\n' {
+				b.WriteByte(' ')
 				i++
 			}
 		case src[i] == '[':
 			if close, n := luaLongOpen(src[i:]); n > 0 {
+				start := i
 				i += n
-				end := strings.Index(src[i:], close)
-				span := src[i:]
-				if end >= 0 {
-					span = src[i : i+end]
+				if end := strings.Index(src[i:], close); end >= 0 {
 					i += end + len(close)
 				} else {
 					i = len(src)
 				}
-				for j := 0; j < len(span); j++ {
-					if span[j] == '\n' {
+				for j := start; j < i; j++ {
+					if src[j] == '\n' {
 						b.WriteByte('\n')
 					} else {
 						b.WriteByte(' ')
@@ -231,7 +235,8 @@ func weztermPlan(t Terminal, sys System) Plan {
 		return plan
 	}
 	content := string(before)
-	if found := luaKitty.FindStringSubmatch(stripLuaComments(content)); found != nil {
+	stripped := stripLuaComments(content)
+	if found := luaKitty.FindStringSubmatch(stripped); found != nil {
 		if found[1] == "true" {
 			plan.Notes = append(plan.Notes, "WezTerm already sends all required keys.")
 			return plan
@@ -239,16 +244,20 @@ func weztermPlan(t Terminal, sys System) Plan {
 		plan.Refused = file + " disables enable_kitty_keyboard, so icebath left it unchanged. Enable it for WezTerm to send all required keys."
 		return plan
 	}
+	if holds(before) {
+		plan.Notes = append(plan.Notes, "WezTerm already sends all required keys.")
+		return plan
+	}
 	plan.Missing = []string{"shift+enter", "ctrl+enter", "alt and ctrl with every key"}
 	var after string
 	if before == nil {
 		after = strings.Join(append(append([]string{"local wezterm = require 'wezterm'", "local config = wezterm.config_builder()", ""},
 			marked("--", "config.enable_kitty_keyboard = true")...), "", "return config"), "\n") + "\n"
-	} else if at := luaReturnName.FindAllStringSubmatchIndex(content, -1); len(at) > 0 {
+	} else if at := luaReturnName.FindAllStringSubmatchIndex(stripped, -1); len(at) > 0 {
 		last := at[len(at)-1]
 		name := content[last[2]:last[3]]
 		after = content[:last[0]] + strings.Join(marked("--", name+".enable_kitty_keyboard = true"), "\n") + "\n" + content[last[0]:]
-	} else if at := luaReturnTable.FindAllStringIndex(content, -1); len(at) > 0 {
+	} else if at := luaReturnTable.FindAllStringIndex(stripped, -1); len(at) > 0 {
 		last := at[len(at)-1]
 		after = content[:last[1]] + "\n" + strings.Join(marked("  --", "  enable_kitty_keyboard = true,"), "\n") + content[last[1]:]
 	} else {

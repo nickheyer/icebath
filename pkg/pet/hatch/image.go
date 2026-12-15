@@ -1,17 +1,12 @@
 package hatch
 
 import (
-	"bytes"
 	"fmt"
 	"image"
-	_ "image/gif"
-	_ "image/jpeg"
-	_ "image/png"
 	"math"
 
-	_ "golang.org/x/image/webp"
-
 	"github.com/nickheyer/icebath/v2/pkg/pet"
+	"github.com/nickheyer/icebath/v2/pkg/pictures"
 )
 
 // Box represents a pixel rectangle [left, top, right, bottom) with exclusive right and bottom bounds.
@@ -23,16 +18,17 @@ func boxArea(b Box) int { return max(b[2]-b[0], 0) * max(b[3]-b[1], 0) }
 // blank allocates a transparent w-by-h NRGBA image.
 func blank(w, h int) *image.NRGBA { return image.NewNRGBA(image.Rect(0, 0, w, h)) }
 
-// decode decodes PNG, WebP, GIF, or JPEG bytes into a fresh zero-origin NRGBA copy within pet.MaxPixels.
+// decode decodes PNG, WebP, GIF, JPEG, BMP, TIFF, ICO, AVIF or HEIC bytes into a fresh zero-origin NRGBA copy within pet.MaxPixels,
+// through the guarded pictures reader, which checks the header before decoding and contains a decoder that panics on malformed input.
 func decode(data []byte) (*image.NRGBA, error) {
-	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
+	_, width, height, err := pictures.Probe(data)
 	if err != nil {
 		return nil, err
 	}
-	if cfg.Width <= 0 || cfg.Height <= 0 || int64(cfg.Width)*int64(cfg.Height) > pet.MaxPixels {
-		return nil, fmt.Errorf("image dimensions %dx%d exceed %d-pixel limit", cfg.Width, cfg.Height, pet.MaxPixels)
+	if width <= 0 || height <= 0 || int64(width)*int64(height) > pet.MaxPixels {
+		return nil, fmt.Errorf("image dimensions %dx%d exceed %d-pixel limit", width, height, pet.MaxPixels)
 	}
-	img, _, err := image.Decode(bytes.NewReader(data))
+	img, _, err := pictures.Read(data, pet.MaxPixels)
 	if err != nil {
 		return nil, err
 	}

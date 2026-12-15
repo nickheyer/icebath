@@ -23,8 +23,10 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	osvconfig "github.com/nickheyer/icebath/v2/internal/osv/config"
+	"github.com/nickheyer/icebath/v2/internal/packages"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Package identifies an installed package using its ecosystem naming (Go, npm, PyPI, crates.io).
@@ -40,10 +42,15 @@ type Advisory struct {
 	// Severity rating: CRITICAL, HIGH, MODERATE, LOW, or empty if unspecified.
 	Severity string `json:"severity,omitempty"`
 	Summary  string `json:"summary,omitempty"`
-	// Versions that fix the issue, in the order listed by the advisory.
-	Fixed []string `json:"fixed,omitempty"`
+	// Fixed lists advisory fix versions newer than the queried version in advisory order, populated per package by Audit.
+	Fixed []string `json:"-"`
+	// Fixes maps each normalized packageKey to the advisory's fix versions across affected packages and release lines.
+	Fixes map[string][]string `json:"fixes,omitempty"`
 	// True if this is a MAL-series malware advisory rather than a vulnerability.
 	Malware bool `json:"malware,omitempty"`
+	// Withdrawn is set for a record its database took back, which reports nothing. It is kept so the record is not fetched again
+	// for every audit, and Audit leaves it out.
+	Withdrawn bool `json:"withdrawn,omitempty"`
 }
 
 // Page returns the web URL for an OSV advisory.
@@ -91,11 +98,59 @@ func Audit(ctx context.Context, cfg *config.Config, packages []Package) (map[int
 	read := recorded(ctx, cfg, wanted)
 	out := map[int][]Advisory{}
 	for i, list := range ids {
+		asked := packages[i]
 		for _, id := range slices.Compact(slices.Sorted(slices.Values(list))) {
-			out[i] = append(out[i], read[id])
+			advisory := read[id]
+			if advisory.Withdrawn {
+				continue
+			}
+			advisory.Fixed = newer(asked.Ecosystem, advisory.Fixes[packageKey(asked.Ecosystem, asked.Name)], asked.Version)
+			out[i] = append(out[i], advisory)
 		}
 	}
 	return out, nil
+}
+
+// packageKey normalizes an ecosystem and package name for Advisory.Fixes lookups so advisory names match installed names.
+// PyPI folds case and runs of dots, dashes, and underscores (PEP 503). npm and crates.io fold case, and crates.io equates
+// dashes and underscores. Go module paths stay exact. Release suffixes after a colon (such as "Debian:12") are stripped.
+func packageKey(ecosystem, name string) string {
+	ecosystem, _, _ = strings.Cut(strings.TrimSpace(ecosystem), ":")
+	name = strings.TrimSpace(name)
+	switch ecosystem {
+	case "PyPI":
+		name = strings.Join(strings.FieldsFunc(strings.ToLower(name), func(r rune) bool { return r == '-' || r == '_' || r == '.' }), "-")
+	case "npm":
+		name = strings.ToLower(name)
+	case "crates.io":
+		name = strings.ReplaceAll(strings.ToLower(name), "_", "-")
+	}
+	return ecosystem + "|" + name
+}
+
+// newer returns fix versions newer than the installed version using ecosystem ordering. Advisories covering multiple release
+// lines list a fix per line, so fixes at or older than version are excluded. An empty version returns all fixes unchanged.
+func newer(ecosystem string, fixed []string, version string) []string {
+	if version == "" {
+		return slices.Clone(fixed)
+	}
+	var out []string
+	for _, candidate := range fixed {
+		if later(ecosystem, candidate, version) {
+			out = append(out, candidate)
+		}
+	}
+	return out
+}
+
+// later reports whether version a is newer than version b using PEP 440 ordering for PyPI and numeric/pre-release ordering otherwise.
+func later(ecosystem, a, b string) bool {
+	if ecosystem == "PyPI" {
+		if order, ok := packages.ComparePython(a, b); ok {
+			return order > 0
+		}
+	}
+	return strs.CompareVersions(a, b) > 0
 }
 
 // question represents a single entry in an OSV batch query request.
@@ -128,6 +183,10 @@ func batch(ctx context.Context, cfg *config.Config, packages []Package) ([][]str
 		}
 		if err := post(ctx, cfg, base(cfg)+"/querybatch", map[string]any{"queries": queries}, &replied); err != nil {
 			return nil, err
+		}
+		// An answer that leaves queries out says nothing about their packages, which must not pass for packages without advisories.
+		if len(replied.Results) != len(queries) {
+			return nil, fmt.Errorf("OSV answered %d of %d batch queries", len(replied.Results), len(queries))
 		}
 		var next []question
 		var nextAsked []int
@@ -205,6 +264,9 @@ type shelf struct {
 	Entries map[string]shelved `json:"entries"`
 }
 
+// shelfVersion is the schema version for osv_advisories.json. Older cache files are ignored and rewritten.
+const shelfVersion = 2
+
 func shelfPath(cfg *config.Config) string {
 	return filepath.Join(cfg.ProfileDir(cfg.Profile()), "cache", "osv_advisories.json")
 }
@@ -216,7 +278,8 @@ var shelfMu sync.Mutex
 func loadRecordsLocked(path string) map[string]shelved {
 	data, err := os.ReadFile(path)
 	var disk shelf
-	if err != nil || json.Unmarshal(bytes.TrimPrefix(data, []byte("\xEF\xBB\xBF")), &disk) != nil || disk.Version != 1 || disk.Entries == nil {
+	if err != nil || json.Unmarshal(bytes.TrimPrefix(data, []byte("\xEF\xBB\xBF")), &disk) != nil || disk.Version != shelfVersion ||
+		disk.Entries == nil {
 		return map[string]shelved{}
 	}
 	return disk.Entries
@@ -298,7 +361,7 @@ func keepRecords(path string, read map[string]Advisory, now, expiry float64) {
 			delete(entries, id)
 		}
 	}
-	data, err := json.Marshal(shelf{Version: 1, Entries: entries})
+	data, err := json.Marshal(shelf{Version: shelfVersion, Entries: entries})
 	if err == nil {
 		err = fsx.Write(path, data, 0o600)
 	}
@@ -312,10 +375,12 @@ const keptRecords = 2048
 
 // osvRecord models the subset of OSV vulnerability JSON fields used by Audit.
 type osvRecord struct {
-	ID               string           `json:"id"`
-	Summary          string           `json:"summary"`
-	Details          string           `json:"details"`
-	Aliases          []string         `json:"aliases"`
+	ID      string   `json:"id"`
+	Summary string   `json:"summary"`
+	Details string   `json:"details"`
+	Aliases []string `json:"aliases"`
+	// Withdrawn is the withdrawal timestamp, or empty if the advisory is still active.
+	Withdrawn        string           `json:"withdrawn"`
 	DatabaseSpecific map[string]any   `json:"database_specific"`
 	Severity         []scored         `json:"severity"`
 	Affected         []affectedRecord `json:"affected"`
@@ -327,10 +392,16 @@ type scored struct {
 }
 
 type affectedRecord struct {
+	Package struct {
+		Ecosystem string `json:"ecosystem"`
+		Name      string `json:"name"`
+	} `json:"package"`
 	EcosystemSpecific map[string]any `json:"ecosystem_specific"`
 	DatabaseSpecific  map[string]any `json:"database_specific"`
 	Severity          []scored       `json:"severity"`
 	Ranges            []struct {
+		// Range type: version ranges (SEMVER, ECOSYSTEM) or repository commits (GIT).
+		Type   string              `json:"type"`
 		Events []map[string]string `json:"events"`
 	} `json:"ranges"`
 }
@@ -343,8 +414,8 @@ func record(ctx context.Context, cfg *config.Config, id string) (Advisory, error
 	}
 	summary := cmp.Or(strings.TrimSpace(r.Summary), strings.TrimSpace(r.Details))
 	named := cmp.Or(r.ID, id)
-	advisory := Advisory{ID: named, Aliases: r.Aliases, Severity: graded(r), Summary: strings.TrimSpace(summary), Fixed: fixed(r),
-		Malware: strings.HasPrefix(named, "MAL-")}
+	advisory := Advisory{ID: named, Aliases: r.Aliases, Severity: graded(r), Summary: strings.TrimSpace(summary), Fixes: fixes(r),
+		Malware: strings.HasPrefix(named, "MAL-"), Withdrawn: strings.TrimSpace(r.Withdrawn) != ""}
 	// Records without a severity (such as Go advisories) inherit severity from their GHSA alias.
 	for _, alias := range r.Aliases {
 		if advisory.Severity != "" || !strings.HasPrefix(alias, "GHSA-") {
@@ -402,17 +473,27 @@ func graded(r osvRecord) string {
 	return ""
 }
 
-// fixed extracts unique fix versions from affected ranges in declaration order.
-func fixed(r osvRecord) []string {
-	var out []string
+// fixes extracts fixed versions per affected package in advisory order, skipping GIT commit ranges.
+func fixes(r osvRecord) map[string][]string {
+	out := map[string][]string{}
 	for _, a := range r.Affected {
+		if strings.TrimSpace(a.Package.Name) == "" {
+			continue
+		}
+		key := packageKey(a.Package.Ecosystem, a.Package.Name)
 		for _, rng := range a.Ranges {
+			if rng.Type != "SEMVER" && rng.Type != "ECOSYSTEM" {
+				continue
+			}
 			for _, event := range rng.Events {
-				if version, ok := event["fixed"]; ok && version != "" && !slices.Contains(out, version) {
-					out = append(out, version)
+				if version := strings.TrimSpace(event["fixed"]); version != "" && !slices.Contains(out[key], version) {
+					out[key] = append(out[key], version)
 				}
 			}
 		}
+	}
+	if len(out) == 0 {
+		return nil
 	}
 	return out
 }

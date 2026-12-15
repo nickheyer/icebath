@@ -153,48 +153,47 @@ func (c checks) arguments(_ context.Context, cfg *config.Config) ([]security.Fin
 	return out, nil
 }
 
-// versions flags package-runner servers (such as npx or uvx) configured without a pinned package version.
+// versions flags every package a package-runner server (such as npx or uvx) fetches without a pinned version.
 func (c checks) versions(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	var out []security.Finding
 	for _, s := range c.servers(cfg) {
 		command := cast.ToString(s.settings[mcpconfig.Command])
-		ecosystem := osv.Ecosystem(command)
-		if ecosystem == "" {
-			continue
+		seen := map[string]bool{}
+		for _, target := range osv.Targets(command, tools.Args(s.settings[mcpconfig.Args])) {
+			name, version := osv.Parse(target.Launcher, target.Ecosystem, target.Token)
+			if name == "" || version != "" || seen[name] {
+				continue
+			}
+			seen[name] = true
+			pinned := name + "@1.2.3"
+			if target.Ecosystem == "PyPI" {
+				pinned = name + "==1.2.3"
+			}
+			out = append(out, security.Finding{Key: s.name + "/" + name, Severity: security.Low,
+				Title: "MCP server " + s.name + " uses an unpinned version of " + name,
+				About: fmt.Sprintf("%s fetches the latest %s release on every start, so a compromised release would run automatically.",
+					target.Launcher, name),
+				Fix: "Pin the package version in Arguments in /mcp (for example, " + pinned + ") and update it intentionally."})
 		}
-		token := osv.Launched(command, tools.Args(s.settings[mcpconfig.Args]))
-		name, version := osv.Parse(ecosystem, token)
-		if name == "" || version != "" {
-			continue
-		}
-		pinned := name + "@1.2.3"
-		if ecosystem == "PyPI" {
-			pinned = name + "==1.2.3"
-		}
-		out = append(out, security.Finding{Key: s.name, Severity: security.Low,
-			Title: "MCP server " + s.name + " uses an unpinned version of " + name,
-			About: fmt.Sprintf("%s fetches the latest %s release on every start, so a compromised release would run automatically.",
-				command, name),
-			Fix: "Pin the package version in Arguments in /mcp (for example, " + pinned + ") and update it intentionally."})
 	}
 	return out, nil
 }
 
-// Components returns pinned packages launched via npx, uvx, or pipx for OSV vulnerability auditing.
+// Components returns every pinned package the configured servers launch through a package runner, for OSV vulnerability auditing.
 func (c checks) Components(_ context.Context, cfg *config.Config) ([]security.Component, error) {
 	var out []security.Component
 	for _, s := range c.servers(cfg) {
 		command := cast.ToString(s.settings[mcpconfig.Command])
-		ecosystem := osv.Ecosystem(command)
-		if ecosystem == "" {
-			continue
+		seen := map[string]bool{}
+		for _, target := range osv.Targets(command, tools.Args(s.settings[mcpconfig.Args])) {
+			name, version := osv.Parse(target.Launcher, target.Ecosystem, target.Token)
+			if name == "" || version == "" || seen[target.Ecosystem+"/"+name+"@"+version] {
+				continue
+			}
+			seen[target.Ecosystem+"/"+name+"@"+version] = true
+			out = append(out, security.Component{Ecosystem: target.Ecosystem, Name: name, Version: version, Source: "MCP server " + s.name,
+				Fix: "Update " + name + " to a patched version in Arguments in /mcp."})
 		}
-		name, version := osv.Parse(ecosystem, osv.Launched(command, tools.Args(s.settings[mcpconfig.Args])))
-		if name == "" || version == "" {
-			continue
-		}
-		out = append(out, security.Component{Ecosystem: ecosystem, Name: name, Version: version, Source: "MCP server " + s.name,
-			Fix: "Update " + name + " to a patched version in Arguments in /mcp."})
 	}
 	return out, nil
 }

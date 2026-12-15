@@ -13,6 +13,9 @@ service LoopsService {
   rpc SetLoop(SetLoopRequest) returns (ChangeResponse);
   // Configures an idle heartbeat on a session, replacing any existing heartbeat.
   rpc SetHeartbeat(SetHeartbeatRequest) returns (ChangeResponse);
+  // Replaces the folders that wakeups of a session's loop or heartbeat may modify without prompting, keeping its schedule, run count
+  // and creation time. A session with no entry of the kind asked for returns NotFound.
+  rpc SetWritable(SetWritableRequest) returns (ChangeResponse);
   // Pauses a session's loop or heartbeat.
   rpc Pause(LoopRequest) returns (ChangeResponse);
   // Resumes a paused or ended loop or heartbeat.
@@ -100,6 +103,17 @@ message SetHeartbeatRequest {
   string every = 3;
   string prompt = 4;
   repeated string writable = 5;
+}
+
+// Names the loop or heartbeat on a session whose writable folders change, and the folders it gets.
+message SetWritableRequest {
+  string profile = 1;
+  string session = 2;
+  // Schedule type: "loop" or "heartbeat".
+  string kind = 3;
+  // Absolute folders that wakeups may modify without prompting, besides the session directory. An empty list clears them, so wakeups
+  // use the profile's writable folders.
+  repeated string writable = 4;
 }
 
 // Identifies a loop or heartbeat on a session.

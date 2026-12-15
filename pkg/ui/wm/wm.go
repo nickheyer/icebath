@@ -365,8 +365,11 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if o := m.overlayOf(msg.Addressee()); o != nil {
 			return m, m.after(m.send(o, msg))
 		}
+		// Deliver late messages even after a card leaves the window manager (for example when its tab or window closed mid-operation)
+		// so it can finish cleanup or reap child processes.
 		if c := msg.Addressee(); c != nil {
-			c.Update(msg)
+			_, cmd := c.Update(msg)
+			return m, cmd
 		}
 		return m, nil
 	}
@@ -524,6 +527,51 @@ func (m *Model) ActiveIndex() int { return m.active }
 
 // Workspaces returns a copy of all workspaces in order.
 func (m *Model) Workspaces() []*Workspace { return append([]*Workspace(nil), m.spaces...) }
+
+// Cards returns every open card across all workspaces, expanding tab groups into individual tabs and including attached sheets and
+// overlays. Closing cards are excluded.
+func (m *Model) Cards() []Card {
+	var out []Card
+	m.each(func(e *entry) {
+		if e.closing || e == m.parting {
+			return
+		}
+		if g, grouped := e.card.(*Tabs); grouped {
+			out = append(out, g.cards...)
+			return
+		}
+		out = append(out, e.card)
+	})
+	return out
+}
+
+// End sends EndedMsg to every open card (individually for tabs inside tab groups) and batches their returned commands. Cards for
+// which keep returns true are skipped because another window is adopting them. Cards remain in place so subsequent layout saves
+// include them.
+func (m *Model) End(keep func(c Card) bool) tea.Cmd {
+	var cmds []tea.Cmd
+	m.each(func(e *entry) {
+		if e.closing || e == m.parting {
+			return
+		}
+		g, grouped := e.card.(*Tabs)
+		if !grouped {
+			if !keep(e.card) {
+				cmds = append(cmds, m.send(e, EndedMsg{}))
+			}
+			return
+		}
+		for i, c := range slices.Clone(g.cards) {
+			if keep(c) {
+				continue
+			}
+			next, cmd := c.Update(EndedMsg{})
+			g.keep(i, c, next)
+			cmds = append(cmds, cmd)
+		}
+	})
+	return tea.Batch(cmds...)
+}
 
 // IndexOf returns ws's index, or -1 if not found.
 func (m *Model) IndexOf(ws *Workspace) int { return slices.Index(m.spaces, ws) }

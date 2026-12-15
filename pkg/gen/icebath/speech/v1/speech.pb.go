@@ -648,7 +648,7 @@ func (x *Recognition) GetHindrance() *Hindrance {
 // Text-to-speech status for the profile.
 type Speaking struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Configured tts.provider identifier.
+	// Effective voice: the configured one, the one Automatic selects, or "none" when Automatic finds none ready.
 	Voice string `protobuf:"bytes,1,opt,name=voice,proto3" json:"voice,omitempty"`
 	Title string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
 	// True if the voice is ready for synthesis.
@@ -660,7 +660,9 @@ type Speaking struct {
 	// Standardized UI status label.
 	State string `protobuf:"bytes,6,opt,name=state,proto3" json:"state,omitempty"`
 	// Active hindrance blocking speech synthesis, if any.
-	Hindrance     *Hindrance `protobuf:"bytes,7,opt,name=hindrance,proto3" json:"hindrance,omitempty"`
+	Hindrance *Hindrance `protobuf:"bytes,7,opt,name=hindrance,proto3" json:"hindrance,omitempty"`
+	// Configured tts.provider value; empty for Automatic.
+	Chosen        string `protobuf:"bytes,8,opt,name=chosen,proto3" json:"chosen,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -742,6 +744,13 @@ func (x *Speaking) GetHindrance() *Hindrance {
 		return x.Hindrance
 	}
 	return nil
+}
+
+func (x *Speaking) GetChosen() string {
+	if x != nil {
+		return x.Chosen
+	}
+	return ""
 }
 
 // Wake-word configuration for microphone-owning clients.
@@ -3645,7 +3654,9 @@ type ServicesReply struct {
 	// Configured live voice service; empty for Automatic.
 	Talker string `protobuf:"bytes,7,opt,name=talker,proto3" json:"talker,omitempty"`
 	// Currently resolved live voice service for Automatic; empty if none is ready.
-	Talking       string `protobuf:"bytes,8,opt,name=talking,proto3" json:"talking,omitempty"`
+	Talking string `protobuf:"bytes,8,opt,name=talking,proto3" json:"talking,omitempty"`
+	// Currently resolved voice for Automatic; empty if none is ready.
+	Speaking      string `protobuf:"bytes,9,opt,name=speaking,proto3" json:"speaking,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3732,6 +3743,13 @@ func (x *ServicesReply) GetTalker() string {
 func (x *ServicesReply) GetTalking() string {
 	if x != nil {
 		return x.Talking
+	}
+	return ""
+}
+
+func (x *ServicesReply) GetSpeaking() string {
+	if x != nil {
+		return x.Speaking
 	}
 	return ""
 }
@@ -4824,7 +4842,7 @@ const file_icebath_speech_v1_speech_proto_rawDesc = "" +
 	"\x06chosen\x18\x05 \x01(\tR\x06chosen\x12\x14\n" +
 	"\x05title\x18\x06 \x01(\tR\x05title\x12\x14\n" +
 	"\x05state\x18\a \x01(\tR\x05state\x12:\n" +
-	"\thindrance\x18\b \x01(\v2\x1c.icebath.speech.v1.HindranceR\thindrance\"\xce\x01\n" +
+	"\thindrance\x18\b \x01(\v2\x1c.icebath.speech.v1.HindranceR\thindrance\"\xe6\x01\n" +
 	"\bSpeaking\x12\x14\n" +
 	"\x05voice\x18\x01 \x01(\tR\x05voice\x12\x14\n" +
 	"\x05title\x18\x02 \x01(\tR\x05title\x12\x14\n" +
@@ -4832,7 +4850,8 @@ const file_icebath_speech_v1_speech_proto_rawDesc = "" +
 	"\astreams\x18\x04 \x01(\bR\astreams\x12\x14\n" +
 	"\x05least\x18\x05 \x01(\x05R\x05least\x12\x14\n" +
 	"\x05state\x18\x06 \x01(\tR\x05state\x12:\n" +
-	"\thindrance\x18\a \x01(\v2\x1c.icebath.speech.v1.HindranceR\thindrance\"\xfd\x03\n" +
+	"\thindrance\x18\a \x01(\v2\x1c.icebath.speech.v1.HindranceR\thindrance\x12\x16\n" +
+	"\x06chosen\x18\b \x01(\tR\x06chosen\"\xfd\x03\n" +
 	"\x04Wake\x12\x18\n" +
 	"\aenabled\x18\x01 \x01(\bR\aenabled\x12\x18\n" +
 	"\asurface\x18\x02 \x01(\tR\asurface\x12!\n" +
@@ -5058,7 +5077,7 @@ const file_icebath_speech_v1_speech_proto_rawDesc = "" +
 	"\aservice\x18\x03 \x01(\tR\aservice\x12\x14\n" +
 	"\x05model\x18\x04 \x01(\tR\x05model\"+\n" +
 	"\x0fServicesRequest\x12\x18\n" +
-	"\aprofile\x18\x01 \x01(\tR\aprofile\"\xbd\x02\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\"\xd9\x02\n" +
 	"\rServicesReply\x122\n" +
 	"\x06voices\x18\x01 \x03(\v2\x1a.icebath.speech.v1.ServiceR\x06voices\x12<\n" +
 	"\vrecognizers\x18\x02 \x03(\v2\x1a.icebath.speech.v1.ServiceR\vrecognizers\x12\x14\n" +
@@ -5069,7 +5088,8 @@ const file_icebath_speech_v1_speech_proto_rawDesc = "" +
 	"\tautomatic\x18\x05 \x01(\tR\tautomatic\x124\n" +
 	"\atalkers\x18\x06 \x03(\v2\x1a.icebath.speech.v1.ServiceR\atalkers\x12\x16\n" +
 	"\x06talker\x18\a \x01(\tR\x06talker\x12\x18\n" +
-	"\atalking\x18\b \x01(\tR\atalking\"\xe1\x03\n" +
+	"\atalking\x18\b \x01(\tR\atalking\x12\x1a\n" +
+	"\bspeaking\x18\t \x01(\tR\bspeaking\"\xe1\x03\n" +
 	"\aService\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
 	"\x05title\x18\x02 \x01(\tR\x05title\x12\x14\n" +

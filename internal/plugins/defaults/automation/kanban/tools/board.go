@@ -125,7 +125,7 @@ func (r registrant) create(ctx context.Context, c *call) (string, error) {
 	}
 	spec := board.Spec{Title: title, Body: c.kept("body"), Assignee: assignee, Tenant: c.text("tenant"), Key: c.text("idempotency_key"),
 		Model: model, Provider: provider, Effort: effort, Contract: c.text("completion_contract"), CreatedBy: c.actor,
-		Workspace: board.Workspace{Kind: c.text("workspace_kind"), Path: c.text("workspace_path")}}
+		Workspace: board.Workspace{Kind: c.text("workspace_kind"), Path: c.text("workspace_path")}, By: c.Env.Author, Guard: c.guard()}
 	// "none" or "-" explicitly unlinks the task from any parent or board project.
 	if project := c.text("project"); board.NoProject(project) {
 		spec.Unlinked = true
@@ -242,6 +242,7 @@ func (r registrant) follow(ctx context.Context, c *call, store *board.Store, id 
 		sub = board.Subscription{Task: id, Place: surface, Chat: peer.GetChatId(), Thread: peer.GetThreadId(),
 			Kind: peer.GetChatType(), Person: peer.GetUserId(), Scope: origin.Scope, Profile: profile, Mode: board.ModeBoth}
 	}
+	sub.By = c.Env.Author
 	if _, err := store.Subscribe(ctx, sub); err != nil {
 		log.Warn().Str("task", id).Str("place", sub.Place).Err(err).
 			Msg("Failed to subscribe creating session to new task")
@@ -327,7 +328,7 @@ func (r registrant) comment(ctx context.Context, c *call) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	comment, err := store.Comment(ctx, id, c.actor, body)
+	comment, err := store.Comment(ctx, id, c.actor, c.Env.Author, c.guard(), body)
 	if errors.Is(err, board.ErrNoTask) {
 		return "", refused(c.tool + ": unknown task " + id)
 	}

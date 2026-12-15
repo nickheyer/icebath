@@ -662,6 +662,17 @@ func (d *decoder) finish() string {
 // drain coordinates asynchronous reading of a process's output pipe.
 type drain struct {
 	done chan struct{}
+	// Active reader tap on the output pipe, or nil when the process has no output pipe.
+	tap     *tap
+	stopped atomic.Bool
+}
+
+// stop ends reading immediately and leaves the pipe with any buffered data for the next reader.
+func (d *drain) stop() {
+	d.stopped.Store(true)
+	if d.tap != nil {
+		d.tap.rouse()
+	}
 }
 
 func (d *drain) join(timeout time.Duration) {
@@ -673,28 +684,44 @@ func (d *drain) join(timeout time.Duration) {
 	}
 }
 
-// startDrain reads process output until EOF, stop, or 300ms of idle time after process exit.
-func startDrain(p Proc, output *collector, stop *atomic.Bool) *drain {
+// draining reads the output of p into output until the pipe ends, until stop, or until the pipe has stayed quiet for 300 ms after the
+// process exited. While the process runs the reader waits for output with no timer: the exit and stop end that wait.
+func draining(p Proc, output *collector) *drain {
 	d := &drain{done: make(chan struct{})}
+	stream := p.Output()
+	if stream == nil {
+		close(d.done)
+		return d
+	}
+	d.tap = newTap(stream)
+	gone := exitOf(p)
+	go func() {
+		select {
+		case <-gone:
+			d.tap.rouse()
+		case <-d.done:
+		}
+	}()
 	go func() {
 		defer close(d.done)
-		stream := p.Output()
-		if stream == nil {
-			return
-		}
+		defer d.tap.end()
 		dec := &decoder{}
 		defer func() { output.add(dec.finish()) }()
 		buf := make([]byte, 4096)
 		idle := 0
-		for stop == nil || !stop.Load() {
-			n, ready, err := readChunk(stream, buf, 100*time.Millisecond)
+		for !d.stopped.Load() {
+			var n int
+			var ready bool
+			var err error
+			if d.tap.isRoused() {
+				n, ready, err = d.tap.within(buf, 100*time.Millisecond)
+			} else {
+				n, ready, err = d.tap.wait(buf)
+			}
 			if err != nil {
 				return
 			}
 			if ready {
-				if n == 0 {
-					return
-				}
 				output.add(dec.decode(buf[:n]))
 				idle = 0
 				continue

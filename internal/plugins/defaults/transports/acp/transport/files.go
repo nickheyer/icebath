@@ -25,14 +25,14 @@ func within(named, dir string) (string, error) {
 	if strings.TrimSpace(named) == "" || !filepath.IsAbs(filepath.Clean(named)) {
 		return "", acp.InvalidParams("File path must be absolute.")
 	}
-	root, err := filepath.EvalSymlinks(dir)
+	root, err := fsx.Real(dir)
 	if err != nil {
 		return "", acp.InternalError("Failed to resolve session directory: " + err.Error())
 	}
 	// Target files may not exist yet, so resolve the deepest existing ancestor directory.
 	path, rest := filepath.Clean(named), ""
 	for {
-		resolved, err := filepath.EvalSymlinks(path)
+		resolved, err := fsx.Real(path)
 		if err == nil {
 			path = filepath.Join(resolved, rest)
 			break
@@ -120,7 +120,7 @@ func writeFile(cfg *config.Config, toolset *tools.Registry, dir string, request 
 		return acp.InvalidParams("Content exceeds the file size limit.")
 	}
 	if toolset != nil {
-		if refusal := toolset.Unwritable(cfg, path); refusal != "" {
+		if refusal := toolset.Unprompted(cfg, path); refusal != "" {
 			return acp.InvalidParams(refusal)
 		}
 	}

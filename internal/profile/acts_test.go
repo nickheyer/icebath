@@ -1,9 +1,11 @@
 package profile
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -192,5 +194,80 @@ func TestFollowingHoldsTheFilesUntilTheActIsDone(t *testing.T) {
 	}
 	if p.Halted("work") || p.Halted("spare") {
 		t.Fatal("profiles remained halted after operation completed")
+	}
+}
+
+// renameChecker mocks Checker, Mover, Stopper, and User for testing pre-move rename refusals.
+type renameChecker struct {
+	refuse  error
+	stopped []string
+	resumed []string
+	moved   []string
+}
+
+func (*renameChecker) Delete(string) error { return nil }
+func (c *renameChecker) Stop(profile string) error {
+	c.stopped = append(c.stopped, profile)
+	return nil
+}
+func (c *renameChecker) Use(profile string) error {
+	c.resumed = append(c.resumed, profile)
+	return nil
+}
+func (c *renameChecker) CheckMove(string, string) error { return c.refuse }
+func (c *renameChecker) Move(old, renamed string) ([]string, error) {
+	c.moved = append(c.moved, old+"->"+renamed)
+	return nil, nil
+}
+
+func TestRenameRefusedByCheckerLeavesProfileWholeAndResumes(t *testing.T) {
+	p, cfg, _ := profilesIn(t)
+	if err := cfg.Use("work"); err != nil {
+		t.Fatal(err)
+	}
+	checker := &renameChecker{refuse: errors.New("Session sess-1 is busy.")}
+	p.Register(checker)
+
+	_, err := p.Rename("work", "job", Asking{})
+	val, ok := errors.AsType[*ValueError](err)
+	if !ok {
+		t.Fatalf("Rename error = %v, want *ValueError", err)
+	}
+	if !strings.HasPrefix(val.Error(), "Cannot rename work right now: ") || !strings.Contains(val.Error(), "session sess-1 is busy") {
+		t.Fatalf("Rename refusal = %q", val.Error())
+	}
+	if !fsx.IsDir(cfg.ProfileDir("work")) {
+		t.Fatal("old profile folder disappeared after Checker refusal")
+	}
+	if fsx.Lexists(cfg.ProfileDir("job")) {
+		t.Fatal("new profile folder was created despite Checker refusal")
+	}
+	if len(checker.moved) != 0 {
+		t.Fatalf("Move called despite Checker refusal: %v", checker.moved)
+	}
+	if !slices.Equal(checker.stopped, []string{"work"}) {
+		t.Fatalf("stopped = %v, want [work]", checker.stopped)
+	}
+	if !slices.Equal(checker.resumed, []string{"work"}) {
+		t.Fatalf("resumed = %v, want [work]", checker.resumed)
+	}
+	j, err := fsx.ReadJSON[journal](p.journalPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(j.Acts) == 0 || j.Acts[len(j.Acts)-1].State != actOff {
+		t.Fatalf("journal acts = %+v, want last act state %q", j.Acts, actOff)
+	}
+
+	// Clearing the refusal lets rename proceed and invokes Move.
+	checker.refuse = nil
+	if _, err := p.Rename("work", "job", Asking{}); err != nil {
+		t.Fatalf("Rename after clearing refusal failed: %v", err)
+	}
+	if !slices.Equal(checker.moved, []string{"work->job"}) {
+		t.Fatalf("moved = %v, want [work->job]", checker.moved)
+	}
+	if fsx.Lexists(cfg.ProfileDir("work")) || !fsx.IsDir(cfg.ProfileDir("job")) {
+		t.Fatal("profile folder did not move after passing Checker")
 	}
 }

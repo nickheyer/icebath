@@ -5,8 +5,10 @@ import (
 	"strings"
 	"time"
 
+	skillsconfig "github.com/nickheyer/icebath/v2/internal/skills/config"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
 	"github.com/nickheyer/icebath/v2/internal/tools"
+	"github.com/nickheyer/icebath/v2/pkg/fence"
 )
 
 // sudoWait caps how long sudo prompts wait for user input.
@@ -72,6 +74,64 @@ func (r *registrant) sudo(ctx context.Context, call *tools.Call, lease *terminal
 		}
 	}
 	return rewritten, &stdin
+}
+
+// sudoHeld decides how a local sudo command interacts with OS-level skill locks that also block privilege escalation (such as Landlock
+// on Linux). Under HoldAll it returns a refusal. Under HoldSudo, commands with a piped sudo password (non-nil stdin) or passwordless
+// sudo run outside OS-level locking, while commands lacking both are refused because sudo would fail anyway.
+func (r *registrant) sudoHeld(ctx context.Context, call *tools.Call, lease *terminal.Lease, command string, stdin *string) (outside bool, refusal string) {
+	if lease == nil || lease.Backend.Remote || fence.Elevates() {
+		return false, ""
+	}
+	if _, count := terminal.RewriteSudo(command); count == 0 {
+		return false, ""
+	}
+	if skillsconfig.Hold(call.Env.Config) == skillsconfig.HoldSudo {
+		if stdin != nil {
+			return true, ""
+		}
+		if sudoer, ok := lease.Env.(terminal.Sudoer); ok && sudoer.SudoWithoutPassword(ctx) {
+			return true, ""
+		}
+		return false, "sudo cannot run in this command because skills are locked and no sudo password was provided to bypass OS-level skill " +
+			"protection. Run it without sudo, or ask the user to configure Sudo in /sandbox or run the command themselves."
+	}
+	return false, "sudo cannot run in this command because skills are locked, and Linux OS-level skill protection also prevents privilege " +
+		"escalation. Run it without sudo, or ask the user to run it themselves, change Lock protection under Skills in /config to Except sudo, " +
+		"or unlock the skills in /curator."
+}
+
+// holdNote explains when a local command failed due to OS-level skill lock restrictions (which surface as read-only filesystem, busy
+// file, or permission errors). Matches references to locked skill paths directly, and under Landlock explains permission errors because
+// ancestor directories (such as the home folder) also block entry creation and renaming.
+func holdNote(lease *terminal.Lease, output string) string {
+	if lease == nil || lease.Backend.Remote {
+		return ""
+	}
+	kept := fence.Kept()
+	if len(kept) == 0 {
+		return ""
+	}
+	refused := false
+	for _, sign := range []string{"Read-only file system", "Permission denied", "Operation not permitted", "Device or resource busy",
+		"Access is denied", "being used by another process"} {
+		refused = refused || strings.Contains(output, sign)
+	}
+	if !refused {
+		return ""
+	}
+	for _, path := range kept {
+		if strings.Contains(output, path) {
+			return "\n\n💡 Tip: " + path + " belongs to a locked skill, so the operating system blocks shell writes there. Only the user can " +
+				"unlock it in /curator."
+		}
+	}
+	if fence.Read().Mode == fence.Landlock && strings.Contains(output, "Permission denied") {
+		return "\n\n💡 Tip: While a skill is locked, local shell commands cannot create, delete, or rename entries directly in ancestor folders " +
+			"(such as the home folder), though they can edit existing files there and modify other folders normally. Use the file tools " +
+			"instead of a shell command to create or rename entries there."
+	}
+	return ""
 }
 
 // promptable reports whether anyone can answer a sudo prompt for this call. A delegated subagent or a single-question run has no person

@@ -94,11 +94,9 @@ func (p *page) removeProgram(k kind, l *cards.List, name string) tea.Cmd {
 		}, func(reply *speechv1.ProgramReply) tea.Cmd {
 			return tea.Batch(p.back(k), p.follow(map[string]any{k.choice: nil}), p.load(func() tea.Cmd {
 				note := "Removed command " + name + "."
-				switch {
-				case reply.GetChosen() && k.auto:
+				// The removed command's kind falls back to its default choice, which is Automatic for every kind that takes commands.
+				if reply.GetChosen() {
 					note += " " + k.title + " switched back to automatic selection."
-				case reply.GetChosen():
-					note += " " + p.voice.GetSpeaking().GetTitle() + " will read replies aloud."
 				}
 				return p.hub.Done(note)
 			}))

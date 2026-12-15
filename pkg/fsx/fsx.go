@@ -47,6 +47,12 @@ func write(path string, data []byte, perm, folder os.FileMode) error {
 		return err
 	}
 	defer os.Remove(f.Name())
+	// Restrict access before writing any bytes so unauthorized accounts cannot read or write the
+	// file. On Windows, the replaced file's mode does not reflect its ACL, so the caller's mode governs.
+	if err := Restrict(f, folder); err != nil {
+		f.Close()
+		return err
+	}
 	if _, err := f.Write(data); err != nil {
 		f.Close()
 		return err
@@ -262,13 +268,22 @@ func Within(path, root string) bool {
 	return err == nil && filepath.IsLocal(rel)
 }
 
+// Rooted reports whether target (such as an untrusted archive link target) is anchored rather than
+// relative: an absolute path, a path with a volume name, or a path starting with "/" or "\".
+// On Windows, a leading separator resolves against the current drive root even though filepath.IsAbs
+// treats it as relative. Both separators are checked on all platforms because archives travel across OSes.
+func Rooted(target string) bool {
+	return filepath.IsAbs(target) || filepath.VolumeName(target) != "" || strings.HasPrefix(target, "/") || strings.HasPrefix(target, `\`)
+}
+
 // Below reports whether path lies strictly beneath root after cleaning.
 func Below(path, root string) bool {
 	rel, err := filepath.Rel(root, path)
 	return err == nil && rel != "." && filepath.IsLocal(rel)
 }
 
-// Resolved converts path to an absolute path and resolves existing symlink prefixes, leaving non-existent trailing segments intact.
+// Resolved converts path to an absolute path and follows the links on the existing part of it, symbolic links and Windows junctions
+// alike (Real), leaving non-existent trailing segments intact.
 func Resolved(path string) string {
 	if !filepath.IsAbs(path) {
 		if abs, err := filepath.Abs(path); err == nil {
@@ -283,10 +298,19 @@ func Written(path string) string {
 	return Resolved(ExpandHome(path))
 }
 
-// followed resolves symlinks along the existing prefix of path by peeling trailing segments until EvalSymlinks succeeds.
+// followed resolves the links along the existing prefix of path (Real) by peeling trailing segments until the rest resolves.
 func followed(path string) string {
-	if real, err := filepath.EvalSymlinks(path); err == nil {
+	return followedFrom(path, 0)
+}
+
+// followedFrom resolves path after traversing hops dangling junctions, capping cycles at realHops.
+func followedFrom(path string, hops int) string {
+	if real, err := Real(path); err == nil {
 		return real
+	}
+	// Dangling junctions still redirect filesystem creation once their target directory reappears.
+	if folder, _, ok := Joint(path); ok && hops < realHops {
+		return followedFrom(folder, hops+1)
 	}
 	separators := "/" + string(filepath.Separator)
 	volume := filepath.VolumeName(path)
@@ -302,12 +326,55 @@ func followed(path string) string {
 	if parent == path {
 		return filepath.Clean(path)
 	}
-	return filepath.Join(followed(parent), path[at+1:])
+	return filepath.Join(followedFrom(parent, hops), path[at+1:])
 }
 
 // Inside reports whether Resolved(path) equals or lies beneath Resolved(root).
 func Inside(path, root string) bool {
 	return Within(Resolved(path), Resolved(root))
+}
+
+// Covers reports whether path equals or lies beneath root in any equivalent form (raw, resolved,
+// or dangling creation target), using case-folded comparison and directory identity so
+// case-insensitive volumes, 8.3 short names, bind mounts, and dangling links are handled accurately.
+// Non-existent paths compare from their deepest existing ancestor directory. Links are resolved
+// upfront without re-following during identity checks. Equivalent to Place(path).In(Place(root)),
+// and callers testing multiple paths against one root can precompute Place(root) once.
+func Covers(path, root string) bool {
+	return Place(path).In(Place(root))
+}
+
+// absolute returns path made absolute and cleaned, or only cleaned when the working folder is unknown.
+func absolute(path string) string {
+	if abs, err := filepath.Abs(path); err == nil {
+		return abs
+	}
+	return filepath.Clean(path)
+}
+
+// ancestor is an existing entry at or above a path, with the part of the path below it, case folded.
+type ancestor struct {
+	info os.FileInfo
+	rest string
+}
+
+// ancestors lists the existing entries from path up to its volume root, each read without following a link, with the rest of path
+// below it, case folded. The walk stops at the volume root and never takes more steps than path has bytes.
+func ancestors(path string) []ancestor {
+	var out []ancestor
+	for cur, steps := path, 0; steps <= len(path); steps++ {
+		if info, err := os.Lstat(cur); err == nil {
+			if rest, err := filepath.Rel(cur, path); err == nil {
+				out = append(out, ancestor{info, FoldAll(rest)})
+			}
+		}
+		up := filepath.Dir(cur)
+		if up == cur {
+			break
+		}
+		cur = up
+	}
+	return out
 }
 
 // Digest returns the lowercase hex SHA-256 digest of the file at path.

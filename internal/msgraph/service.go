@@ -114,13 +114,13 @@ func (g *Graph) pass(ctx context.Context) time.Time {
 		return time.Now().Add(keepEvery)
 	}
 	g.mu.Lock()
-	starts := g.starts
+	owns := g.owns
 	g.mu.Unlock()
 	for _, name := range names {
 		if ctx.Err() != nil {
 			return next
 		}
-		if starts != nil && !starts(name) {
+		if owns != nil && !owns(name) {
 			continue
 		}
 		cfg := g.config.In(name)

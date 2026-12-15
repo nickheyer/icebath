@@ -220,7 +220,15 @@ func (s *Scope) locate(name, category string, roots []root) (location, Result) {
 			tiers[r.dir] = r.tier
 		}
 	}
-	found := candidates(name, category, dirs)
+	guarded, err := s.guarded()
+	damaged := err != nil
+	found, copies := s.lockedOnly(name, candidates(name, category, dirs), aliased(guarded, dirs))
+	if len(found) == 0 && copies > 0 {
+		return location{}, failure(fmt.Sprintf("Skill '%s' was not loaded: every match is a copy of a locked skill outside its locked "+
+			"folders, and only those folders load under a locked name. Load the locked skill itself, or ask the user to lock it again on the "+
+			"Curator screen if this copy should replace it.", name), nil)
+	}
+	across := false
 	if len(found) > 1 {
 		ranked := make([]candidate, len(found))
 		for i, loc := range found {
@@ -228,6 +236,13 @@ func (s *Scope) locate(name, category string, roots []root) (location, Result) {
 			ranked[i] = candidate{tiers[rootDir], rootDir, rank(loc.md, rootDir), loc.md}
 		}
 		won, contenders := pick(ranked)
+		// When the lock record cannot be read, copies cannot be distinguished from locked originals, so no tier overrides another.
+		if across = damaged && slices.ContainsFunc(ranked, func(c candidate) bool { return c.tier != ranked[0].tier }); across {
+			won, contenders = -1, make([]int, len(ranked))
+			for i := range contenders {
+				contenders[i] = i
+			}
+		}
 		if won >= 0 {
 			found = []location{found[won]}
 		} else {
@@ -251,6 +266,15 @@ func (s *Scope) locate(name, category string, roots []root) (location, Result) {
 		if len(loadNames) > 0 {
 			use = "use one of " + strings.Join(loadNames, ", ") + ". "
 		}
+		if across {
+			return location{}, failure(fmt.Sprintf("%s'%s': %s%d skills in different folders share this name, and while the lock record cannot be read, "+
+				"icebath refuses to pick one over another.", AmbiguousPrefix, name, use, len(found)), Result{
+				"matches":    paths,
+				"load_names": loadNames,
+				"hint": "Tell the user their skill lock record is damaged. Repairing or deleting skills/.usage.json restores the usual priority order " +
+					"(project, profile, create folder, external folders).",
+			})
+		}
 		return location{}, failure(fmt.Sprintf("%s'%s': %s%d different skills share this name in the same skills directory tier, and icebath does not guess which.", AmbiguousPrefix, name, use, len(found)), Result{
 			"matches":    paths,
 			"load_names": loadNames,
@@ -273,6 +297,58 @@ func (s *Scope) locate(name, category string, roots []root) (location, Result) {
 		return location{}, failure(fmt.Sprintf("Skill '%s' not found.", name), Result{"available_skills": available, "hint": "Use skills_list to see all available skills"})
 	}
 	return found[0], nil
+}
+
+// lockedOnly drops from found every location a lock keeps from loading under name, as resolveEntries does for the catalog: while name is
+// locked and a folder that held it still exists, every location outside those folders, and for any locked name, a location declaring it
+// from outside its folders, which is a copy. It returns the locations kept and the number of copies dropped, logging each copy once.
+func (s *Scope) lockedOnly(name string, found []location, guarded map[string][]string) ([]location, int) {
+	if len(guarded) == 0 {
+		return found, 0
+	}
+	var kept []location
+	copies := 0
+	for _, loc := range found {
+		fallback := filepath.Base(loc.dir)
+		if loc.dir == "" {
+			fallback = filepath.Base(withExt(loc.md, ""))
+		}
+		declared := readName(loc.md, fallback)
+		outside := func(folders []string) bool { return loc.dir == "" || !heldIn(loc.dir, folders) }
+		folders, locked := guarded[name]
+		mine, claimed := guarded[declared]
+		copied := claimed && outside(mine)
+		if !copied && !(locked && outside(folders)) {
+			kept = append(kept, loc)
+			continue
+		}
+		if copied {
+			copies++
+			if s.registry.first("copy\x00" + loc.md) {
+				log.Warn().Str("skill", declared).Str("path", loc.md).
+					Msg("skills: ignored copy of a locked skill outside its locked folders")
+			}
+		}
+	}
+	return kept, copies
+}
+
+// Inline reports whether loading skill name via View runs inline shell snippets locally, and returns the skill folder they run in.
+// Snippets run when enabled for the profile, the skill is not from the community hub, and SKILL.md contains a snippet. Plugin skills
+// return ("", true) without lookup so they run in the session working folder.
+func (s *Scope) Inline(name string) (string, bool) {
+	if !s.Config.GetBool(skillsconfig.InlineShell) || lookupError(name) != "" {
+		return "", false
+	}
+	if strings.Contains(name, ":") {
+		return "", true
+	}
+	loc, refused := s.locate(name, "", s.searched())
+	if refused != nil || loc.dir == "" || s.community(loc.dir) {
+		return "", false
+	}
+	content, err := readText(loc.md)
+	return loc.dir, err == nil && strings.Contains(content, "!`")
 }
 
 // View loads a skill's SKILL.md or supporting file, optionally preprocessing template variables and inline shell snippets.
@@ -326,6 +402,8 @@ func (s *Scope) View(ctx context.Context, name, file string, preprocess bool) Re
 		skillName = filepath.Base(withExt(loc.md, ""))
 	}
 	skillName = fm.Name(skillName)
+	// Missing secrets are asked for first, so the dependency install and inline shell below see them and start after every answer.
+	ready := s.readiness(ctx, fm, skillName)
 	python, deps := "", ""
 	if !s.Peek {
 		python, deps = s.provide(ctx, fm, skillName)
@@ -360,7 +438,7 @@ func (s *Scope) View(ctx context.Context, name, file string, preprocess bool) Re
 		result["linked_files"] = linked
 		result["usage_hint"] = "To view linked files, call skill_view(name, file_path) where file_path is e.g. 'references/api.md' or 'assets/config.yaml'"
 	}
-	for key, value := range s.readiness(ctx, fm, skillName) {
+	for key, value := range ready {
 		result[key] = value
 	}
 	if deps != "" {
@@ -1007,6 +1085,7 @@ func (s *Scope) collect(ctx context.Context, skill string, required []Variable, 
 				strings.Join(absent, ", ") + " under the skill secrets in /skills, or open icebath to be asked, then load the skill again."
 		}
 		if err == nil && value != "" {
+			s.started(ctx)
 			if err = s.Config.Set(variableKey(v.Name), value); err != nil {
 				log.Warn().Str("skill", skill).Str("variable", v.Name).Err(err).Msg("skills: failed to save a skill secret")
 			}

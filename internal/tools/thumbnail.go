@@ -4,14 +4,13 @@ import (
 	"bytes"
 	"encoding/base64"
 	"image"
-	_ "image/gif"
 	"image/jpeg"
 	"image/png"
 	"os"
 
 	"golang.org/x/image/draw"
-	_ "golang.org/x/image/webp"
 
+	"github.com/nickheyer/icebath/v2/internal/images"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
@@ -24,20 +23,22 @@ const (
 )
 
 // Thumbnail scales an encoded image down to at most thumbnailSide pixels per side, returning JPEG (opaque) or PNG bytes and MIME type.
-// Returns nil, "" if the image cannot be decoded or exceeds size limits.
+// The image is read through the guarded images reader once its header shows at most thumbnailPixels. Returns nil, "" if the image
+// cannot be decoded or exceeds size limits.
 func Thumbnail(data []byte) ([]byte, string) {
 	if len(data) == 0 || len(data) > thumbnailBytes {
 		return nil, ""
 	}
-	config, _, err := image.DecodeConfig(bytes.NewReader(data))
-	if err != nil || config.Width <= 0 || config.Height <= 0 || config.Width*config.Height > thumbnailPixels {
+	kind := images.Sniff(data)
+	width, height, err := images.Size(data, kind)
+	if err != nil || width <= 0 || height <= 0 || int64(width)*int64(height) > thumbnailPixels {
 		return nil, ""
 	}
-	img, _, err := image.Decode(bytes.NewReader(data))
+	img, err := images.Decode(data, kind)
 	if err != nil {
 		return nil, ""
 	}
-	w, h := config.Width, config.Height
+	w, h := img.Bounds().Dx(), img.Bounds().Dy()
 	if w > thumbnailSide || h > thumbnailSide {
 		if w >= h {
 			w, h = thumbnailSide, max(h*thumbnailSide/w, 1)

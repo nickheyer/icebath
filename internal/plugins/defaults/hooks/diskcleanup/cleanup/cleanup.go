@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/backup"
@@ -97,7 +98,15 @@ type Cleanup struct {
 	kept *backup.Backup
 	mu   sync.Mutex
 	// Profiles currently running cleanup.
-	running map[string]bool
+	running map[string]*sweeping
+	// Root context canceled by Close, bounding background sweeps such as post-turn cleanup.
+	root context.Context
+	stop context.CancelFunc
+	// Held for reading by every write below a profile's cleanup folder, and for writing while profile folders are moved or deleted
+	// (Freeze), so no write lands in a folder that is on its way out and none recreates one that is gone.
+	writes sync.RWMutex
+	// Reports that a profile's folder is being moved or deleted, so no sweep starts for it. Nil when nothing asks.
+	moving atomic.Pointer[func(profile string) bool]
 	// Open audit log files keyed by log path.
 	logs map[string]*logx.File
 	// Profiles with a corrupt tracking file restored or reset since startup.
@@ -111,9 +120,68 @@ type Mend struct {
 	Copy bool
 }
 
-func New(cfg *config.Config, kept *backup.Backup) *Cleanup {
-	return &Cleanup{config: cfg, kept: kept, running: map[string]bool{}, logs: map[string]*logx.File{}, mended: map[string]Mend{}}
+// sweeping tracks an in-flight cleanup pass with its cancel function and completion channel.
+type sweeping struct {
+	cancel context.CancelFunc
+	done   chan struct{}
 }
+
+func New(cfg *config.Config, kept *backup.Backup) *Cleanup {
+	root, stop := context.WithCancel(context.Background())
+	return &Cleanup{config: cfg, kept: kept, running: map[string]*sweeping{}, logs: map[string]*logx.File{}, mended: map[string]Mend{},
+		root: root, stop: stop}
+}
+
+// Context returns the context that ends when the cleanup closes, for a sweep that no request and no service bounds.
+func (c *Cleanup) Context() context.Context { return c.root }
+
+// Moving registers a check for profiles currently being moved or deleted (profile.Registry.Halted) so new sweeps skip them.
+func (c *Cleanup) Moving(moving func(profile string) bool) {
+	c.moving.Store(&moving)
+}
+
+// haltWait bounds how long Halt waits for a canceled sweep to end, as the other features wait for their work on a profile stop.
+var haltWait = 30 * time.Second
+
+// ErrSlow is returned by Halt when a canceled sweep has not ended in time.
+var ErrSlow = errors.New("Disk cleanup did not stop in time. Try again in a moment.")
+
+// Halt cancels the sweep running for profile and waits for it to end, so a profile's folder is not moved or deleted under a sweep that
+// still writes its record there. The sweep saves what it deleted so far before it ends.
+func (c *Cleanup) Halt(profile string) error {
+	c.mu.Lock()
+	active := c.running[profile]
+	c.mu.Unlock()
+	if active == nil {
+		return nil
+	}
+	active.cancel()
+	timer := time.NewTimer(haltWait)
+	defer timer.Stop()
+	select {
+	case <-active.done:
+		return nil
+	case <-timer.C:
+		return ErrSlow
+	}
+}
+
+// Busy reports whether a sweep is running for profile.
+func (c *Cleanup) Busy(profile string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.running[profile] != nil
+}
+
+// Freeze blocks new writes under cleanup folders until the returned function is called, waiting for active writes to finish first.
+// Profile moves and deletions run under Freeze.
+func (c *Cleanup) Freeze() (release func()) {
+	c.writes.Lock()
+	return sync.OnceFunc(c.writes.Unlock)
+}
+
+// ErrGone is returned when writing for a profile with a missing directory so late writes never recreate deleted or renamed folders.
+var ErrGone = errors.New("This profile's folder no longer exists, so disk cleanup wrote nothing for it.")
 
 // Dir returns the disk cleanup directory for the active profile.
 func Dir(cfg *config.Config) string {
@@ -164,8 +232,25 @@ func (c *Cleanup) Evict(profile string) error {
 	return errors.Join(errs...)
 }
 
-// Close closes all open audit log files.
+// Close stops every sweep, waits for each to save what it did, and closes all open audit log files.
 func (c *Cleanup) Close() error {
+	c.stop()
+	c.mu.Lock()
+	var active []*sweeping
+	for _, one := range c.running {
+		active = append(active, one)
+	}
+	c.mu.Unlock()
+	deadline := time.NewTimer(haltWait)
+	defer deadline.Stop()
+wait:
+	for _, one := range active {
+		select {
+		case <-one.done:
+		case <-deadline.C:
+			break wait
+		}
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	var errs []error
@@ -246,6 +331,13 @@ func save(cfg *config.Config, record Record) error {
 
 // change acquires the cross-process lock, loads the record, applies change, and saves the result.
 func (c *Cleanup) change(ctx context.Context, cfg *config.Config, change func(record *Record) error) error {
+	// Acquires the write read-lock and checks directory existence first because lock and save create missing folders.
+	// Profile moves and deletions acquire the exclusive Freeze lock, so the directory cannot disappear mid-write.
+	c.writes.RLock()
+	defer c.writes.RUnlock()
+	if !fsx.IsDir(cfg.ProfileDir(cfg.Profile())) {
+		return ErrGone
+	}
 	release, err := fsx.Lock(ctx, filepath.Join(Dir(cfg), lock), held)
 	if err != nil {
 		return err
@@ -264,6 +356,10 @@ func (c *Cleanup) change(ctx context.Context, cfg *config.Config, change func(re
 // Writable verifies that the profile's disk cleanup directory can be created and written to.
 func Writable(cfg *config.Config) error {
 	dir := Dir(cfg)
+	// A profile that is gone is not made again by a check.
+	if !fsx.IsDir(cfg.ProfileDir(cfg.Profile())) {
+		return ErrGone
+	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}

@@ -18,6 +18,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/packages"
 	skillsconfig "github.com/nickheyer/icebath/v2/internal/skills/config"
 	"github.com/nickheyer/icebath/v2/internal/tools"
+	"github.com/nickheyer/icebath/v2/pkg/fence"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
@@ -72,6 +73,7 @@ func (s *Scope) expand(ctx context.Context, content, dir string, timeout time.Du
 		if command == "" {
 			return ""
 		}
+		s.started(ctx)
 		return s.snippet(ctx, command, dir, timeout)
 	})
 }
@@ -101,7 +103,8 @@ func (s *Scope) snippet(ctx context.Context, command, dir string, timeout time.D
 	proc.HideWindow(cmd)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	err = cmd.Run()
+	// A snippet is whatever the skill's author wrote, the agent included, so it runs under the hold on the locked skills.
+	err = fence.Run(cmd)
 	if errors.Is(run.Err(), context.DeadlineExceeded) {
 		return fmt.Sprintf("[inline-shell timeout after %s: %s]", timeout, command)
 	}

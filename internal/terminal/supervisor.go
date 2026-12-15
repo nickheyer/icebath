@@ -12,7 +12,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/rs/zerolog/log"
@@ -41,6 +40,8 @@ type Supervisor struct {
 	idle   *time.Timer
 	// Set when the running shell was immediately restarted after a signal to prevent tight restart loops.
 	youngRestart bool
+	// Optional test hook that intercepts register/unregister updates instead of spawning the helper shell.
+	observe func(verb string, pgids []int)
 }
 
 func NewSupervisor() *Supervisor {
@@ -89,7 +90,7 @@ func (s *supervisorShell) exited() bool {
 
 // startSupervisorShell launches the supervisor shell in its own session connected via stdin pipe.
 func startSupervisorShell() (*supervisorShell, error) {
-	cmd := exec.Command(proc.Shell(), "-c", supervisorScript, supervisorName, strconv.Itoa(syscall.Getpgrp()))
+	cmd := exec.Command(proc.Shell(), "-c", supervisorScript, supervisorName, strconv.Itoa(selfPgrp()))
 	cmd.Env = proc.Environ(proc.Machine())
 	NewSession(cmd)
 	stdin, err := cmd.StdinPipe()
@@ -126,6 +127,10 @@ func (s *Supervisor) update(verb string, pgids []int) {
 		} else {
 			delete(s.groups, pgid)
 		}
+	}
+	if s.observe != nil {
+		s.observe(verb, pgids)
+		return
 	}
 	stale := s.pruneLocked()
 	if s.shell == nil || s.shell.exited() {

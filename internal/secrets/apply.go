@@ -45,19 +45,7 @@ type Report struct {
 
 // ConflictingVariables returns deduplicated, sorted variable names claimed by multiple stores.
 func (r Report) ConflictingVariables() []string {
-	if len(r.ConflictNames) > 0 {
-		return r.ConflictNames
-	}
-	var names []string
-	for _, s := range r.Sources {
-		for _, name := range s.Claimed {
-			if !slices.Contains(names, name) {
-				names = append(names, name)
-			}
-		}
-	}
-	slices.Sort(names)
-	return names
+	return r.ConflictNames
 }
 
 // alias strips the profile suffix from a matching secret name (for example, ACME_API_KEY_WORK -> ACME_API_KEY in profile work).

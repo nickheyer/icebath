@@ -5,11 +5,12 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/nickheyer/icebath/v2/internal/approvals/shell"
 )
 
 // Global git options that take a separate value argument (also matched as --opt=value).
-var gitValueOptions = []string{"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--super-prefix", "--config-env",
-	"--attr-source"}
+var gitValueOptions = shell.GitValuedOptions
 
 const (
 	// Maximum $(...) nesting depth supported inside a git option value (e.g., -C $(realpath $(pwd))).

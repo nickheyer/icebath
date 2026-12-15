@@ -20,7 +20,6 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/terminal"
 	"github.com/nickheyer/icebath/v2/pkg/proc"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // TimeoutError is returned when a user-configured command produces no output within Timeout.
@@ -63,50 +62,327 @@ func (e *ExitError) Detail() string {
 	return strings.Join(parts, "; ")
 }
 
-// quoteAt returns the active quote character (' or ") at byte offset position, or empty if unquoted.
-func quoteAt(template string, position int) string {
-	return quoteAtFor(template, position, runtime.GOOS == "windows")
+// Command templates reference values as {name} or {{name}}. Values are never interpolated directly into the command line:
+// each placeholder is bound to an environment variable and replaced with the shell's expansion syntax for its quoting context.
+// Every value is also exported under a stable ICEBATH_<NAME> variable (such as ICEBATH_INPUT_PATH) so scripts invoked via
+// nested interpreters (sh -c, bash -c, powershell -Command) can read it safely without reparsing the value as code.
+
+// place describes how a POSIX shell parses text at a given byte offset in a command line.
+type place int
+
+const (
+	// placeBare is unquoted command text where an unquoted expansion undergoes word splitting.
+	placeBare place = iota
+	// placeDouble is inside double quotes, an arithmetic expansion, or an expanding here-document body.
+	placeDouble
+	// placeSingle is inside single quotes.
+	placeSingle
+	// placeLiteral is inside a here-document with a quoted delimiter, where the shell does not expand variables.
+	placeLiteral
+	// placeAnsi is inside $'...', where backslash escapes are processed until the closing quote.
+	placeAnsi
+)
+
+// frame is an open syntactic construct on a POSIX command line.
+type frame byte
+
+const (
+	frameTop     frame = iota // top-level command line
+	frameDouble               // "..."
+	frameSingle               // '...'
+	frameCommand              // $( ... )
+	frameParen                // ( ... ) inside a command
+	frameTick                 // ` ... `
+	frameBrace                // ${ ... }
+	frameArith                // $(( ... ))
+	frameDoc                  // expanding here-document body
+	frameDocRaw               // here-document body with a quoted delimiter
+	frameAnsi                 // $'...'
+)
+
+// hereDoc is a here-document announced by << on a line: the word that ends its body, whether leading tabs are stripped (<<-), and
+// whether the word was quoted, which makes the body literal.
+type hereDoc struct {
+	word      string
+	tabs, raw bool
 }
 
-// quoteAtFor returns the active quote character at byte offset position for either Windows cmd.exe or a POSIX shell.
-func quoteAtFor(template string, position int, windows bool) string {
-	if windows {
-		quote := ""
-		for i := 0; i < position && i < len(template); i++ {
-			if template[i] == '"' {
-				if quote == `"` {
-					quote = ""
-				} else {
-					quote = `"`
+// readHereDoc reads the delimiter that follows << at the start of rest, and returns it with the bytes it took.
+func readHereDoc(rest string) (hereDoc, int) {
+	var doc hereDoc
+	i := 0
+	if i < len(rest) && rest[i] == '-' {
+		doc.tabs = true
+		i++
+	}
+	for i < len(rest) && (rest[i] == ' ' || rest[i] == '\t') {
+		i++
+	}
+	var word strings.Builder
+	for i < len(rest) {
+		c := rest[i]
+		switch {
+		case c == '\'' || c == '"':
+			doc.raw = true
+			end := strings.IndexByte(rest[i+1:], c)
+			if end < 0 {
+				word.WriteString(rest[i+1:])
+				return hereDoc{word: word.String(), tabs: doc.tabs, raw: true}, len(rest)
+			}
+			word.WriteString(rest[i+1 : i+1+end])
+			i += end + 2
+			continue
+		case c == '\\' && i+1 < len(rest):
+			doc.raw = true
+			word.WriteByte(rest[i+1])
+			i += 2
+			continue
+		case strings.IndexByte(" \t\n;&|<>()", c) >= 0:
+			doc.word = word.String()
+			return doc, i
+		}
+		word.WriteByte(c)
+		i++
+	}
+	doc.word = word.String()
+	return doc, i
+}
+
+// posixPlace reports how a POSIX shell parses text at byte offset position in template, tracking quotes, command and arithmetic
+// substitutions, parameter expansions, comments, and here-documents. For example, a placeholder inside $( ) within double quotes
+// starts a nested command context where an unquoted expansion undergoes word splitting.
+func posixPlace(template string, position int) place {
+	stack := []frame{frameTop}
+	var pending, reading []hereDoc
+	top := func() frame { return stack[len(stack)-1] }
+	push := func(f frame) { stack = append(stack, f) }
+	pop := func() {
+		if len(stack) > 1 {
+			stack = stack[:len(stack)-1]
+		}
+	}
+	body := func(doc hereDoc) frame {
+		if doc.raw {
+			return frameDocRaw
+		}
+		return frameDoc
+	}
+	// quoted reports whether the nearest construct that decides quoting is a double-quoted one, where a single quote is a plain
+	// character.
+	quoted := func() bool {
+		for n := len(stack) - 1; n >= 0; n-- {
+			switch stack[n] {
+			case frameBrace, frameArith:
+				continue
+			case frameDouble, frameDoc:
+				return true
+			}
+			return false
+		}
+		return false
+	}
+	// dollar opens what the $ at i starts and returns the bytes it took.
+	dollar := func(i int) int {
+		switch rest := template[i:]; {
+		case strings.HasPrefix(rest, "$'") && !quoted():
+			// A template that writes $'...' runs under a shell that has it, where a backslash keeps the quote after it from ending it.
+			push(frameAnsi)
+			return 2
+		case strings.HasPrefix(rest, "$(("):
+			push(frameArith)
+			return 3
+		case strings.HasPrefix(rest, "$("):
+			push(frameCommand)
+			return 2
+		case strings.HasPrefix(rest, "${"):
+			push(frameBrace)
+			return 2
+		}
+		return 1
+	}
+	for i := 0; i < position && i < len(template); {
+		c := template[i]
+		switch top() {
+		case frameSingle:
+			if c == '\'' {
+				pop()
+			}
+			i++
+		case frameAnsi:
+			switch c {
+			case '\\':
+				i += 2
+				continue
+			case '\'':
+				pop()
+			}
+			i++
+		case frameDouble:
+			switch c {
+			case '\\':
+				i += 2
+				continue
+			case '"':
+				pop()
+			case '`':
+				push(frameTick)
+			case '$':
+				i += dollar(i)
+				continue
+			}
+			i++
+		case frameDoc, frameDocRaw:
+			// A line matching only the delimiter ends the body and starts the next queued here-document.
+			if i == 0 || template[i-1] == '\n' {
+				line, next := template[i:], len(template)
+				if end := strings.IndexByte(line, '\n'); end >= 0 {
+					line, next = line[:end], i+end+1
+				}
+				if reading[0].tabs {
+					line = strings.TrimLeft(line, "\t")
+				}
+				if strings.TrimRight(line, "\r") == reading[0].word {
+					pop()
+					if reading = reading[1:]; len(reading) > 0 {
+						push(body(reading[0]))
+					}
+					i = next
+					continue
 				}
 			}
-		}
-		return quote
-	}
-	quote, escaped := "", false
-	for i := 0; i < position && i < len(template); i++ {
-		c := template[i]
-		switch {
-		case quote == "'":
-			if c == '\'' {
-				quote = ""
+			if top() == frameDoc {
+				switch c {
+				case '\\':
+					i += 2
+					continue
+				case '`':
+					push(frameTick)
+				case '$':
+					i += dollar(i)
+					continue
+				}
 			}
-		case quote == `"`:
+			i++
+		case frameBrace:
+			switch c {
+			case '\\':
+				i += 2
+				continue
+			case '}':
+				pop()
+			case '"':
+				push(frameDouble)
+			case '\'':
+				if !quoted() {
+					push(frameSingle)
+				}
+			case '`':
+				push(frameTick)
+			case '$':
+				i += dollar(i)
+				continue
+			}
+			i++
+		case frameArith:
 			switch {
-			case escaped:
-				escaped = false
-			case c == '\\':
-				escaped = true
-			case c == '"':
-				quote = ""
+			case strings.HasPrefix(template[i:], "))"):
+				pop()
+				i += 2
+				continue
+			case c == ')':
+				// One closing parenthesis: this was $( (...) ... ), a command substitution starting with a subshell.
+				stack[len(stack)-1] = frameCommand
+			case c == '(':
+				push(frameParen)
+			case c == '`':
+				push(frameTick)
+			case c == '$':
+				i += dollar(i)
+				continue
 			}
-		case c == '\'' || c == '"':
-			quote = string(c)
-		case c == '\\':
+			i++
+		default:
+			// Command words: top-level command line, command substitution, or subshell.
+			rest := template[i:]
+			switch {
+			case c == '\\':
+				i += 2
+				continue
+			case c == '\'':
+				push(frameSingle)
+			case c == '"':
+				push(frameDouble)
+			case c == '`':
+				if top() == frameTick {
+					pop()
+				} else {
+					push(frameTick)
+				}
+			case c == '$':
+				i += dollar(i)
+				continue
+			case c == '(':
+				push(frameParen)
+			case c == ')':
+				if f := top(); f == frameParen || f == frameCommand {
+					pop()
+				}
+			case c == '#' && (i == 0 || strings.IndexByte(" \t\n;&|()", template[i-1]) >= 0):
+				// A comment runs to the end of its line, quotes and all.
+				end := strings.IndexByte(rest, '\n')
+				if end < 0 {
+					return placeBare
+				}
+				i += end
+				continue
+			case strings.HasPrefix(rest, "<<<"):
+				i += 3
+				continue
+			case strings.HasPrefix(rest, "<<"):
+				doc, took := readHereDoc(rest[2:])
+				if doc.word != "" {
+					pending = append(pending, doc)
+				}
+				i += 2 + took
+				continue
+			case c == '\n' && len(pending) > 0 && top() != frameTick:
+				reading, pending = pending, nil
+				push(body(reading[0]))
+			}
 			i++
 		}
 	}
-	return quote
+	for n := len(stack) - 1; n >= 0; n-- {
+		switch stack[n] {
+		case frameBrace:
+			continue
+		case frameSingle:
+			return placeSingle
+		case frameAnsi:
+			return placeAnsi
+		case frameDouble, frameDoc, frameArith:
+			return placeDouble
+		case frameDocRaw:
+			return placeLiteral
+		}
+		return placeBare
+	}
+	return placeBare
+}
+
+// cmdQuoted reports whether byte offset position of a cmd.exe command line is inside double quotes. Outside quotes a caret makes the
+// next character plain, a quote included.
+func cmdQuoted(template string, position int) bool {
+	quoted := false
+	for i := 0; i < position && i < len(template); i++ {
+		switch {
+		case template[i] == '^' && !quoted:
+			i++
+		case template[i] == '"':
+			quoted = !quoted
+		}
+	}
+	return quoted
 }
 
 // doubleTrailingSlashes doubles any trailing backslashes in s so a following closing quote is not escaped in CommandLineToArgvW.
@@ -121,104 +397,48 @@ func doubleTrailingSlashes(s string) string {
 	return s
 }
 
-// windowsCmdQuote escapes s for safe interpolation into a Windows cmd.exe command line.
-func windowsCmdQuote(s, quote string, closingQuoteFollows bool) string {
-	clean := strings.NewReplacer("\r", "", "\n", "", "\x00", "").Replace(s)
-	escaped := strings.NewReplacer("%", "%%", `"`, `""`).Replace(clean)
-	if quote == `"` {
-		if closingQuoteFollows {
-			return doubleTrailingSlashes(escaped)
-		}
-		return escaped
-	}
-	if clean != "" && !strings.ContainsAny(clean, " \t\v\"&|<>()^%!;=,") {
-		return clean
-	}
-	return `"` + doubleTrailingSlashes(escaped) + `"`
+// ValueError reports that a placeholder or its value cannot be rendered safely into a command template.
+type ValueError struct {
+	// Name is the placeholder name without braces.
+	Name string
+	// Why explains why the placeholder or value was rejected, continuing a sentence starting with "{Name} ".
+	Why string
 }
 
-// quoteValue escapes value for placement inside quote, or quotes it for the platform shell if unquoted.
-func quoteValue(value, quote string) string {
-	return quoteValueFor(value, quote, false, runtime.GOOS == "windows")
+func (e *ValueError) Error() string { return "{" + e.Name + "} " + e.Why }
+
+// StableName returns the ICEBATH_<NAME> environment variable exported for placeholder name.
+func StableName(name string) string {
+	return "ICEBATH_" + strings.ToUpper(name)
 }
 
-func quoteValueFor(value, quote string, closingQuoteFollows, windows bool) string {
-	if windows {
-		return windowsCmdQuote(value, quote, closingQuoteFollows)
-	}
-	switch quote {
-	case "'":
-		return strings.ReplaceAll(value, "'", `'\''`)
-	case `"`:
-		return strings.NewReplacer(`\`, `\\`, `"`, `\"`, "$", `\$`, "`", "\\`").Replace(value)
-	}
-	return strs.Quote(value)
-}
+// unknownPlaceholder matches unescaped {name} or {{name}} tokens not preceded by $.
+var unknownPlaceholder = regexp2.MustCompile(`(?<!\$)(?:\{\{(?<double>[a-z_]+)\}\}|\{(?<single>[a-z_]+)\})`, regexp2.None)
 
-// Render substitutes {name} and {{name}} placeholders with shell-quoted values,
-// preserving ${name} env vars and unescaping remaining doubled braces.
-func Render(template string, values map[string]string) string {
-	return renderForOS(template, values, runtime.GOOS)
-}
-
-func renderForOS(template string, values map[string]string, goos string) string {
+// renderShellForOS renders template for goos and returns the shell command line and bound environment variables.
+// Known placeholders bind to per-occurrence __ICEBATH_ARG_N variables formatted for the enclosing quoting context
+// (posixPlace or cmdQuoted), and every value is also exported under StableName. Unknown placeholders, NUL bytes,
+// Windows values with double quotes or line breaks, and POSIX placeholders inside quoted here-documents return *ValueError.
+func renderShellForOS(template string, values map[string]string, goos string) (string, map[string]string, error) {
 	if len(values) == 0 {
-		return strings.ReplaceAll(strings.ReplaceAll(template, "{{", "{"), "}}", "}")
+		return strings.ReplaceAll(strings.ReplaceAll(template, "{{", "{"), "}}", "}"), nil, nil
 	}
 	windows := goos == "windows"
 	names := make([]string, 0, len(values))
-	for name := range values {
-		names = append(names, regexp.QuoteMeta(name))
-	}
-	slices.Sort(names)
-	alternatives := strings.Join(names, "|")
-	re := regexp2.MustCompile(`(?<!\$)(?:\{\{(?<double>`+alternatives+`)\}\}|\{(?<single>`+alternatives+`)\})`, regexp2.None)
-	runes := []rune(template)
-	var out strings.Builder
-	var tokens [][2]string
-	last := 0
-	m, _ := re.FindStringMatch(template)
-	for m != nil {
-		name := m.GroupByName("double").String()
-		if name == "" {
-			name = m.GroupByName("single").String()
-		}
-		endRune := m.RuneIndex + m.RuneLength
-		closingQuote := endRune < len(runes) && runes[endRune] == '"'
-		quote := quoteAtFor(template, len(string(runes[:m.RuneIndex])), windows)
-		token := fmt.Sprintf("__ICEBATH_CMD_PLACEHOLDER_%d__", len(tokens))
-		tokens = append(tokens, [2]string{token, quoteValueFor(values[name], quote, closingQuote, windows)})
-		out.WriteString(string(runes[last:m.RuneIndex]))
-		out.WriteString(token)
-		last = endRune
-		m, _ = re.FindNextMatch(m)
-	}
-	out.WriteString(string(runes[last:]))
-	rendered := strings.ReplaceAll(strings.ReplaceAll(out.String(), "{{", "{"), "}}", "}")
-	for _, t := range tokens {
-		rendered = strings.ReplaceAll(rendered, t[0], t[1])
-	}
-	return rendered
-}
-
-// renderShellForOS binds each matched placeholder to a dedicated __ICEBATH_ARG_N environment variable
-// and substitutes an expansion reference for the target OS shell.
-func renderShellForOS(template string, values map[string]string, goos string) (string, map[string]string) {
-	if len(values) == 0 {
-		return strings.ReplaceAll(strings.ReplaceAll(template, "{{", "{"), "}}", "}"), nil
-	}
-	windows := goos == "windows"
-	names := make([]string, 0, len(values))
-	for name := range values {
-		names = append(names, regexp.QuoteMeta(name))
-	}
-	slices.Sort(names)
-	alternatives := strings.Join(names, "|")
-	re := regexp2.MustCompile(`(?<!\$)(?:\{\{(?<double>`+alternatives+`)\}\}|\{(?<single>`+alternatives+`)\})`, regexp2.None)
-	runes := []rune(template)
-	var out strings.Builder
-	var tokens [][2]string
 	env := map[string]string{}
+	for name, value := range values {
+		if strings.ContainsRune(value, 0) {
+			return "", nil, &ValueError{Name: name, Why: "contains a NUL byte, which cannot be passed to a command."}
+		}
+		names = append(names, regexp.QuoteMeta(name))
+		env[StableName(name)] = value
+	}
+	slices.Sort(names)
+	alternatives := strings.Join(names, "|")
+	re := regexp2.MustCompile(`(?<!\$)(?:\{\{(?<double>`+alternatives+`)\}\}|\{(?<single>`+alternatives+`)\})`, regexp2.None)
+	runes := []rune(template)
+	var out strings.Builder
+	var tokens [][2]string
 	last := 0
 	m, _ := re.FindStringMatch(template)
 	for m != nil {
@@ -229,29 +449,51 @@ func renderShellForOS(template string, values map[string]string, goos string) (s
 		idx := len(tokens)
 		envName := fmt.Sprintf("__ICEBATH_ARG_%d", idx)
 		endRune := m.RuneIndex + m.RuneLength
-		closingQuote := endRune < len(runes) && runes[endRune] == '"'
-		quote := quoteAtFor(template, len(string(runes[:m.RuneIndex])), windows)
+		at := len(string(runes[:m.RuneIndex]))
 		var ref string
 		if windows {
-			val := strings.NewReplacer("\r", "", "\n", "", "\x00", "", `"`, `""`).Replace(values[name])
-			if quote != `"` || closingQuote {
-				val = doubleTrailingSlashes(val)
+			value := values[name]
+			if strings.ContainsAny(value, "\"\r\n") {
+				return "", nil, &ValueError{Name: name, Why: "contains a double quote or line break, which a Windows command line cannot " +
+					"carry safely. Read %" + StableName(name) + "% in the command instead, or pass a value without them."}
 			}
-			env[envName] = val
-			if quote == `"` {
-				ref = "%" + envName + "%"
+			quoted := cmdQuoted(template, at)
+			if value == "" {
+				// In cmd.exe command-line mode, an empty variable leaves %VAR% unexpanded as literal text.
+				// Emit empty quotes when unquoted and nothing when inside double quotes, without binding envName.
+				if quoted {
+					ref = ""
+				} else {
+					ref = `""`
+				}
 			} else {
-				ref = `"%` + envName + `%"`
+				// Inside double quotes, cmd.exe treats & | < > ( ) ^ as literal text, while the target program's
+				// CommandLineToArgvW treats a trailing backslash before the closing quote as an escape.
+				if !quoted || endRune < len(runes) && runes[endRune] == '"' {
+					value = doubleTrailingSlashes(value)
+				}
+				env[envName] = value
+				if quoted {
+					ref = "%" + envName + "%"
+				} else {
+					ref = `"%` + envName + `%"`
+				}
 			}
 		} else {
 			env[envName] = values[name]
-			switch quote {
-			case `"`:
-				ref = "$" + envName
-			case "'":
-				ref = `'"$` + envName + `"'`
+			// Braces separate the variable name from any trailing identifier characters.
+			switch posixPlace(template, at) {
+			case placeDouble:
+				ref = "${" + envName + "}"
+			case placeSingle:
+				ref = `'"${` + envName + `}"'`
+			case placeAnsi:
+				ref = `'"${` + envName + `}"$'`
+			case placeLiteral:
+				return "", nil, &ValueError{Name: name, Why: "appears in a quoted here-document, where the shell does not expand variables. " +
+					"Remove the quotes from the delimiter, or read " + StableName(name) + " from the environment."}
 			default:
-				ref = `"$` + envName + `"`
+				ref = `"${` + envName + `}"`
 			}
 		}
 		token := fmt.Sprintf("__ICEBATH_CMD_PLACEHOLDER_%d__", idx)
@@ -262,18 +504,34 @@ func renderShellForOS(template string, values map[string]string, goos string) (s
 		m, _ = re.FindNextMatch(m)
 	}
 	out.WriteString(string(runes[last:]))
+	if bad, _ := unknownPlaceholder.FindStringMatch(out.String()); bad != nil {
+		name := bad.GroupByName("double").String()
+		if name == "" {
+			name = bad.GroupByName("single").String()
+		}
+		accepted := make([]string, 0, len(values))
+		for k := range values {
+			accepted = append(accepted, "{"+k+"}")
+		}
+		slices.Sort(accepted)
+		return "", nil, &ValueError{
+			Name: name,
+			Why:  fmt.Sprintf("is not a recognized placeholder. Supported placeholders: %s.", strings.Join(accepted, ", ")),
+		}
+	}
 	rendered := strings.ReplaceAll(strings.ReplaceAll(out.String(), "{{", "{"), "}}", "}")
 	for _, t := range tokens {
 		rendered = strings.ReplaceAll(rendered, t[0], t[1])
 	}
-	return rendered, env
+	return rendered, env, nil
 }
 
 // shell builds an exec.Cmd that runs command through the platform shell.
 func shell(command string) *exec.Cmd {
 	if runtime.GOOS == "windows" {
 		cmd := exec.Command(cmp.Or(os.Getenv("COMSPEC"), "cmd.exe"))
-		cmd.SysProcAttr = commandLine("/d /s /c \"" + command + "\"")
+		// /v:off disables delayed expansion regardless of registry settings so '!' stays literal.
+		cmd.SysProcAttr = commandLine("/d /v:off /s /c \"" + command + "\"")
 		return cmd
 	}
 	return exec.Command(proc.Shell(), "-c", command)
@@ -303,20 +561,15 @@ func (o *output) text() string {
 	return strings.ToValidUTF8(o.buf.String(), "�")
 }
 
-// ShellTemplate binds template placeholders via process environment variables and runs the command through Shell.
+// ShellTemplate renders template for the platform shell with placeholders bound to environment variables,
+// then runs it in a tracked process group with filtered credentials and passthrough env vars.
+// It returns a *ValueError without starting a process if any placeholder or value is invalid.
 func (j *Job) ShellTemplate(ctx context.Context, template string, values map[string]string, timeout time.Duration, passthrough []string, purpose string) (string, string, error) {
-	command, argEnv := renderShellForOS(template, values, runtime.GOOS)
-	return j.runShell(ctx, command, argEnv, timeout, passthrough, purpose)
-}
-
-// Shell runs command in a tracked process group with filtered credentials and passthrough env vars,
-// killing the process tree if idle past timeout.
-func (j *Job) Shell(ctx context.Context, command string, timeout time.Duration, passthrough []string, purpose string) (string, string, error) {
-	return j.runShell(ctx, command, nil, timeout, passthrough, purpose)
-}
-
-func (j *Job) runShell(ctx context.Context, command string, argEnv map[string]string, timeout time.Duration, passthrough []string, purpose string) (string, string, error) {
-	// A profile a plugin runs elsewhere starts none of the commands its config names on this host.
+	command, argEnv, err := renderShellForOS(template, values, runtime.GOOS)
+	if err != nil {
+		return "", "", err
+	}
+	// Do not run local profile commands on this host when the profile is hosted remotely.
 	if away := j.Config.Away(); away != nil {
 		return "", "", errors.New(away.Error())
 	}

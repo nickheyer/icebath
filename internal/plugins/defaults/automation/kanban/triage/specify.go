@@ -22,7 +22,7 @@ func (t *Triage) Specify(ctx context.Context, store *board.Store, id, author str
 	_, known := t.roster()
 	as := pick(known, profile.Default, t.config.GetString(kanbanconfig.Planner))
 	reply, reason := t.ask(ctx, as, question{task: kanbanconfig.SpecifyTask, title: "Task specs", board: store.Slug(), id: task.ID,
-		display: "Specifying task " + task.ID, instructions: specifyPrompt, text: specifyAsk(fieldsOf(task))})
+		display: "Specifying task " + task.ID, instructions: specifyPrompt, text: specifyAsk(fieldsOf(task)), by: task.By})
 	if reason != "" {
 		log.Info().Str("board", store.Slug()).Str("task", task.ID).Str("reason", reason).
 			Msg("Helper model failed to specify triage task")

@@ -8,7 +8,6 @@ import (
 	"maps"
 	"math"
 	"os"
-	"path"
 	"slices"
 	"strings"
 	"sync"
@@ -103,7 +102,7 @@ func create(ctx context.Context, spec *terminal.Spec, skillset *skills.Registry)
 		client:     client,
 		persistent: resources.Persistent && !spec.Probe,
 		params: types.ImageParams{
-			SandboxBaseParams: types.SandboxBaseParams{Name: "icebath-" + task, Labels: map[string]string{taskLabel: task}, AutoStopInterval: &never},
+			SandboxBaseParams: types.SandboxBaseParams{Name: sandboxName(cfg, task), Labels: labels(cfg, task), AutoStopInterval: &never},
 			Image:             image(cfg),
 			Resources:         &types.Resources{CPU: cpu, Memory: memoryGB, Disk: diskGB},
 		},
@@ -213,16 +212,15 @@ func (r *runner) upload(files []terminal.SyncFile) error {
 	return nil
 }
 
-// download archives the sandbox ~/.icebath directory to a local tar file.
-func (r *runner) download(dest string) error {
-	sandbox, home, _ := r.current()
+// download archives the requested subdirectories under the sandbox profile folder to a local tar file.
+func (r *runner) download(dest string, folders []string) error {
+	sandbox, _, _ := r.current()
 	if sandbox == nil {
 		return cleaned
 	}
 	ctx := context.Background()
 	remote := fmt.Sprintf("/tmp/.icebath_sync.%d.tar", os.Getpid())
-	command := "tar cf " + strs.Quote(remote) + " --exclude='*.sock' -C / " + strs.Quote(strings.TrimLeft(path.Join(home, ".icebath"), "/"))
-	if _, err := sandbox.Process.ExecuteCommand(ctx, command); err != nil {
+	if _, err := sandbox.Process.ExecuteCommand(ctx, terminal.ArchiveCommand(remote, folders)); err != nil {
 		return err
 	}
 	if _, err := sandbox.FileSystem.DownloadFile(ctx, remote, &dest); err != nil {

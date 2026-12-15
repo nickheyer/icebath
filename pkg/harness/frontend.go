@@ -47,7 +47,8 @@ type Shedder interface {
 }
 
 // Mover is an optional interface for frontends that can save layout and exit with *Rejoin when switching profiles. Otherwise the harness
-// cancels the run context with *Rejoin.
+// cancels the run context with *Rejoin as its cause (context.Cause), which tells a profile switch, after which Run is called again
+// on the new connection, from the process ending.
 type Mover interface {
 	Move(profile string)
 }
@@ -73,10 +74,20 @@ type SessionPicker interface {
 	PickSession(ctx context.Context, attended bool, sessions []*sessionsv1.Session, remove func(session *sessionsv1.Session) error) (string, bool)
 }
 
-// ClientInfo describes a frontend's identity during capability declaration.
+// ClientInfo describes a frontend's identity during capability declaration. The server displays windows under this label,
+// without granting extra privileges. Invalid fields are normalized instead of rejected (names are lowercased with invalid
+// character runs collapsed to "-") and logged as warnings so windows still receive server prompts and approvals.
 type ClientInfo struct {
-	Name         string
-	Kind         string
+	// Name is the frontend's own name: 1 to 64 characters of a-z, 0-9, ".", "_" and "-" that start with a letter or a digit, matching
+	// ^[a-z0-9][a-z0-9._-]{0,63}$. Empty declares icebath.
+	Name string
+	// Kind is one of desktop, webapp, tui and mobile. Another kind of up to 32 characters is accepted and left off the label. Empty
+	// declares tui for a window.
+	Kind string
+	// Version is the frontend's own version: 1 to 64 printable ASCII characters without spaces. Empty declares the version of the
+	// icebath build the frontend runs on.
+	Version string
+	// DesktopLocal declares a desktop app on the same machine as the server
 	DesktopLocal bool
 }
 
@@ -366,12 +377,37 @@ func (a *kernelAdapter) Attach(prog *kernel.Program) {
 	}
 }
 
+// Run executes the frontend under a derived context canceled with the same cause as the kernel context,
+// translating internal *kernel.Rejoin causes into public *Rejoin causes (per Mover). Any *Rejoin returned by
+// the frontend is translated back to *kernel.Rejoin for the kernel.
 func (a *kernelAdapter) Run(ctx context.Context, conn *connect.Client) error {
-	err := a.front.Run(ctx, conn)
+	base := context.WithoutCancel(ctx)
+	if deadline, ok := ctx.Deadline(); ok {
+		var release context.CancelFunc
+		base, release = context.WithDeadline(base, deadline)
+		defer release()
+	}
+	front, cancel := context.WithCancelCause(base)
+	end := func() { cancel(shown(context.Cause(ctx))) }
+	if ctx.Err() != nil {
+		end()
+	}
+	stop := context.AfterFunc(ctx, end)
+	err := a.front.Run(front, conn)
+	stop()
+	cancel(nil)
 	if again, ok := errors.AsType[*Rejoin](err); ok {
 		return &kernel.Rejoin{Profile: again.Profile}
 	}
 	return err
+}
+
+// shown translates *kernel.Rejoin causes into *Rejoin for external frontends and passes other causes through unchanged.
+func shown(cause error) error {
+	if again, ok := errors.AsType[*kernel.Rejoin](cause); ok {
+		return &Rejoin{Profile: again.Profile}
+	}
+	return cause
 }
 
 func (a *kernelAdapter) Seat(term *kernel.Terminal) {
@@ -444,7 +480,7 @@ func (a *kernelAdapter) Picker() sessionscli.Picker {
 func (a *kernelAdapter) ClientInfo() kernel.ClientInfo {
 	if id, ok := a.front.(Identifier); ok {
 		info := id.ClientInfo()
-		return kernel.ClientInfo{Name: info.Name, Kind: info.Kind, DesktopLocal: info.DesktopLocal}
+		return kernel.ClientInfo{Name: info.Name, Kind: info.Kind, Version: info.Version, DesktopLocal: info.DesktopLocal}
 	}
 	return kernel.ClientInfo{}
 }

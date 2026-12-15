@@ -12,7 +12,7 @@ func (p *Process) Cwd() string {
 		return ""
 	}
 	select {
-	case <-p.done:
+	case <-p.reaped:
 		return ""
 	default:
 	}

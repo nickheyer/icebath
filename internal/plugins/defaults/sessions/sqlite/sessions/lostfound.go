@@ -21,6 +21,7 @@ import (
 
 	"github.com/rs/zerolog/log"
 
+	approvalsconfig "github.com/nickheyer/icebath/v2/internal/approvals/config"
 	"github.com/nickheyer/icebath/v2/internal/profile"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
@@ -397,6 +398,7 @@ var textShapes = map[string]map[string]func(string) bool{
 		"profile":            blankOr(profile.Shaped),
 		"title_source":       blankOr(oneOf(sessions.TitleDerived, sessions.TitleLLM, sessions.TitleUser)),
 		"handoff_state":      blankOr(oneOf("pending", "running", "completed", "failed")),
+		"approval_mode":      blankOr(oneOf(approvalsconfig.Manual, approvalsconfig.Smart, approvalsconfig.Off)),
 		"parent_session_id":  sessions.KnownID,
 		"system_prompt_hash": blankOr(hashShape.MatchString),
 		"tools_hash":         blankOr(hashShape.MatchString),

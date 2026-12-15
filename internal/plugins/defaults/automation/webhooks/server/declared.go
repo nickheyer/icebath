@@ -15,8 +15,8 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	webhooksconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/webhooks/config"
-	filesconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/files/config"
 	"github.com/nickheyer/icebath/v2/internal/tools"
+	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/hookroutes"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -36,7 +36,7 @@ func (s *Service) declared(ctx context.Context, cfg *config.Config, made map[str
 	unshared := tools.Unusable(cfg, webhooksconfig.Secret)
 	var out []*Hook
 	for _, r := range hookroutes.Parse(webhooksconfig.Routes, table, cfg.GetString(webhooksconfig.Secret), posted) {
-		folders, err := filesconfig.JobFolders(r.Writable)
+		folders, err := toolsconfig.JobFolders(r.Writable)
 		if err != nil {
 			r.Problems = append(r.Problems, r.Key+".writable: "+err.Error())
 		}

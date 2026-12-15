@@ -15,6 +15,7 @@ import (
 
 	approvalsconfig "github.com/nickheyer/icebath/v2/internal/approvals/config"
 	"github.com/nickheyer/icebath/v2/internal/approvals/detect"
+	"github.com/nickheyer/icebath/v2/internal/approvals/shell"
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/hooks"
 	"github.com/nickheyer/icebath/v2/internal/launch"
@@ -42,18 +43,23 @@ func (a *Approvals) policy() *regexp2.Regexp {
 	return nil
 }
 
-// reader creates a command detector configured for cfg and launch policy flags.
+// reader creates a command detector configured for cfg and launch policy flags, for commands that start in a fresh shell.
 func (a *Approvals) reader(cfg *config.Config) *detect.Reader {
-	return newReader(cfg, a.policy())
+	return a.readerIn(cfg, nil)
 }
 
-// newReader builds a command detector for cfg and policy.
-func newReader(cfg *config.Config, policy *regexp2.Regexp) *detect.Reader {
+// readerIn creates a command detector configured for cfg, launch policy flags, and optional carried shell state (nil when starting fresh).
+func (a *Approvals) readerIn(cfg *config.Config, carried *shell.Carried) *detect.Reader {
+	return newReader(cfg, a.policy(), carried)
+}
+
+// newReader builds a command detector for cfg, policy, and optional carried shell state (nil when starting fresh).
+func newReader(cfg *config.Config, policy *regexp2.Regexp, carried *shell.Carried) *detect.Reader {
 	homes := []string{cfg.Dir(), cfg.ProfileDir(cfg.Profile())}
 	for _, dir := range homes[:2] {
 		homes = append(homes, fsx.Resolved(dir))
 	}
-	return detect.New(detect.Options{Profile: cfg.Profile(), Homes: homes, Policy: policy, Secrets: cfg.Secrets()})
+	return detect.New(detect.Options{Profile: cfg.Profile(), Homes: homes, Policy: policy, Secrets: cfg.Secrets(), Carried: carried})
 }
 
 // display redacts secrets and reveals hidden characters in text before showing it in an approval prompt.
@@ -457,17 +463,22 @@ func (a *Approvals) unattendedDeny(r *detect.Reader, cfg *config.Config, u unatt
 }
 
 // Command checks command against hardline, deny, allowlist, unattended, and interactive approval rules. On isolated sandboxes only user
-// deny rules apply. Commands exceeding scanner limits always require direct human approval.
+// deny rules apply. Commands exceeding scanner limits always require direct human approval. Every rule reads the command as starting in
+// c.Carried, the shell state the session's earlier commands left.
 func (a *Approvals) Command(ctx context.Context, c Context, command, cwd string, isolated bool) tools.Verdict {
 	c.Session = a.home(c)
 	cfg := c.Config
-	r := a.reader(cfg)
+	r := a.readerIn(cfg, c.Carried)
 	if isolated {
-		if pattern := userDeny(r, cfg, command); pattern != "" {
+		switch pattern := userDeny(r, cfg, command); pattern {
+		case "":
+			return tools.Verdict{Policy: true}
+		case detect.ScanIncomplete:
+			return a.unreadIsolated(ctx, c, command)
+		default:
 			log.Warn().Str("rule", pattern).Str("command", strs.Head(command, logged)).Msg("User deny rule blocked command")
 			return tools.Verdict{Refusal: userDenyRefusal(pattern)}
 		}
-		return tools.Verdict{Policy: true}
 	}
 	if blocked := floor(r, cfg, command, cwd, cfg.GetString(terminalconfig.SudoPassword) != ""); blocked != nil {
 		return tools.Verdict{Refusal: blocked}
@@ -538,17 +549,58 @@ func (a *Approvals) Command(ctx context.Context, c Context, command, cwd string,
 	return tools.Verdict{Policy: true}
 }
 
+// Covered reports whether every approval finding a command raises when it starts in the carried shell state is one it raises in a fresh
+// shell, so an approval given for its fresh reading covers it. A nil state is covered.
+func (a *Approvals) Covered(cfg *config.Config, command string, carried *shell.Carried) bool {
+	if carried == nil {
+		return true
+	}
+	fresh := findings(a.reader(cfg), command)
+	for _, f := range findings(a.readerIn(cfg, carried), command) {
+		if !slices.ContainsFunc(fresh, func(g finding) bool { return g.key == f.key }) {
+			return false
+		}
+	}
+	return true
+}
+
+// unreadIsolated evaluates an isolated-sandbox command containing code hidden from Blocked rules (such as piped downloads or dynamic code):
+// only interactive user approval can allow it once, and it is refused when approvals are skipped or unattended.
+func (a *Approvals) unreadIsolated(ctx context.Context, c Context, command string) tools.Verdict {
+	cfg := c.Config
+	if a.EffectiveMode(cfg, c.Session) == approvalsconfig.Off {
+		return tools.Verdict{Refusal: scanIncomplete(noReviewerBypass)}
+	}
+	if !a.present(c) {
+		return tools.Verdict{Refusal: scanIncomplete(noReviewerPresent)}
+	}
+	d := a.decide(ctx, c, commandSpec, ask{target: command, description: detect.ScanIncomplete, keys: []string{detect.ScanIncomplete}})
+	switch {
+	case d.refusal != nil:
+		return tools.Verdict{Refusal: d.refusal}
+	case d.user && d.by != "":
+		return tools.Verdict{User: true, Note: fmt.Sprintf("Command required approval (%s) and was approved through %s.", detect.ScanIncomplete, d.by)}
+	case d.user:
+		return tools.Verdict{User: true, Note: fmt.Sprintf("Command required approval (%s) and was approved by the user.", detect.ScanIncomplete)}
+	}
+	return tools.Verdict{Refusal: scanIncomplete(noReviewerPresent)}
+}
+
 // Preconfirmed verifies floor rules (hardline, runtime self-protection, sudo stdin, user deny, and scan completeness) for caller-confirmed
-// commands. On isolated sandboxes only user deny rules apply.
+// commands. On isolated sandboxes only user deny rules apply. Every rule reads the command as starting in c.Carried.
 func (a *Approvals) Preconfirmed(_ context.Context, c Context, command, cwd string, isolated bool) tools.Verdict {
 	cfg := c.Config
-	r := a.reader(cfg)
+	r := a.readerIn(cfg, c.Carried)
 	if isolated {
-		if pattern := userDeny(r, cfg, command); pattern != "" {
+		switch pattern := userDeny(r, cfg, command); pattern {
+		case "":
+			return tools.Verdict{Policy: true}
+		case detect.ScanIncomplete:
+			return tools.Verdict{Refusal: scanIncomplete(noReviewerPreconfirmed)}
+		default:
 			log.Warn().Str("rule", pattern).Str("command", strs.Head(command, logged)).Msg("User deny rule blocked command")
 			return tools.Verdict{Refusal: userDenyRefusal(pattern)}
 		}
-		return tools.Verdict{Policy: true}
 	}
 	if blocked := floor(r, cfg, command, cwd, cfg.GetString(terminalconfig.SudoPassword) != ""); blocked != nil {
 		return tools.Verdict{Refusal: blocked}
@@ -721,14 +773,30 @@ func (a *Approvals) Bind(env *tools.Env, c Context) {
 	env.Approve = func(ctx context.Context, action, reason string) error {
 		return a.Gate(ctx, c, tools.Gate{Key: reason, Target: action})
 	}
-	env.Command = func(ctx context.Context, command, cwd string, isolated bool) tools.Verdict {
+	env.Command = func(ctx context.Context, command, cwd string, isolated bool, carried string) tools.Verdict {
+		c := c
+		c.Carried = shell.ReadCarried(carried)
 		return a.Command(ctx, c, command, cwd, isolated)
 	}
+	env.Lifecycle = func(command, cwd string) string {
+		return a.LifecycleIn(c.Config, command, cwd, true, HostScript(cwd), nil)
+	}
+}
+
+// Recipe gates an unreviewed project-supplied command (such as a verify recipe step) running in a fresh shell in cwd.
+// Lifecycle checks run first (reading referenced scripts via read) to block server stop, restart, or uninstall actions, then Command
+// applies normal session approval grants, interactive user prompts, and fail-closed refusals. local is true when running in this host's PID namespace.
+func (a *Approvals) Recipe(ctx context.Context, c Context, command, cwd string, local bool, read func(path string) (string, bool)) tools.Verdict {
+	if refusal := a.LifecycleIn(c.Config, command, cwd, local, read, nil); refusal != "" {
+		return tools.Verdict{Refusal: &tools.Refusal{Message: refusal, Outcome: "blocked",
+			Summary: "It would stop or restart icebath itself, or runs a script icebath could not read."}}
+	}
+	return a.Command(ctx, c, command, cwd, false)
 }
 
 // Identity returns a canonical JSON key covering every rule input for command so equivalent commands share the same identity.
 func Identity(cfg *config.Config, command string) string {
-	r := newReader(cfg, nil)
+	r := newReader(cfg, nil, nil)
 	key, _ := json.Marshal([]any{r.Hardline(command), r.Dangerous(command), r.Contents(command), r.ScanIncomplete(command),
 		r.RemoteWrites(command), r.SudoStdin(command, cfg.GetString(terminalconfig.SudoPassword) != ""), deletesRuntime(cfg, command, ""),
 		userDeny(r, cfg, command), allowlistEntry(cfg, command)})
@@ -758,14 +826,22 @@ const (
 
 var exits = map[string]int{Allowed: 0, Asks: 2, Hardline: 3, UserDeny: 3}
 
-// Evaluate performs a dry-run evaluation of command for session and backend without executing or modifying state.
+// Evaluate performs a dry-run evaluation of command for session and backend without executing or modifying state. Its callers
+// (the approvals test RPC and verify recipe checks) always evaluate commands starting in a fresh shell.
 func (a *Approvals) Evaluate(cfg *config.Config, session, command, backend string, isolated bool) Evaluation {
 	r := a.reader(cfg)
 	result := func(verdict, rule, detail string) Evaluation {
 		return Evaluation{Command: command, Backend: backend, Verdict: verdict, Code: exits[verdict], Rule: rule, Detail: detail, Variants: r.Variants(command)}
 	}
 	if isolated {
-		if pattern := userDeny(r, cfg, command); pattern != "" {
+		switch pattern := userDeny(r, cfg, command); {
+		case pattern == detect.ScanIncomplete && a.EffectiveMode(cfg, session) == approvalsconfig.Off:
+			return result(Hardline, detect.ScanIncomplete, "Runs a program that Blocked rules cannot inspect, so only interactive user "+
+				"approval can allow it, and prompts are disabled because approvals are skipped or Mode is Never.")
+		case pattern == detect.ScanIncomplete:
+			return result(Asks, detect.ScanIncomplete, "Runs a program that Blocked rules cannot inspect, so the agent asks the user before "+
+				"running it.")
+		case pattern != "":
 			return result(UserDeny, pattern, "Matches a rule in Blocked, which still applies in an isolated sandbox, when approvals "+
 				"are skipped, or when Mode is Never.")
 		}
@@ -781,7 +857,7 @@ func (a *Approvals) Evaluate(cfg *config.Config, session, command, backend strin
 	if description := r.SudoStdin(command, cfg.GetString(terminalconfig.SudoPassword) != ""); description != "" {
 		return result(Hardline, description, "Pipes a password into sudo, which is always blocked.")
 	}
-	if pattern := userDeny(r, cfg, command); pattern != "" {
+	if pattern := userDeny(r, cfg, command); pattern != "" && pattern != detect.ScanIncomplete {
 		return result(UserDeny, pattern, "Matches a rule in Blocked, which still applies even when approvals are skipped or Mode is Never.")
 	}
 	unread := r.ScanIncomplete(command)
@@ -853,15 +929,16 @@ func (a *Approvals) CronJob(cfg *config.Config, prompt, script string) string {
 // Longest lifecycle match quoted in a script refusal.
 const scriptMatchChars = 120
 
-// Lifecycle is LifecycleIn for a command that runs on this computer, in this process's process table.
+// Lifecycle is LifecycleIn for a command that runs on this computer, in this process's process table, in a fresh shell.
 func (a *Approvals) Lifecycle(cfg *config.Config, command, cwd string, read func(path string) (string, bool)) string {
-	return a.LifecycleIn(cfg, command, cwd, true, read)
+	return a.LifecycleIn(cfg, command, cwd, true, read, nil)
 }
 
 // LifecycleIn returns a refusal message if command or any referenced script would stop, restart, or uninstall the gateway server, or
-// cannot be scanned safely. local reports that the command runs in this process's process table (the local backend), where an
-// executed kill naming the gateway's own process id is refused too; a sandbox or remote machine numbers its processes on its own.
-func (a *Approvals) LifecycleIn(cfg *config.Config, command, cwd string, local bool, read func(path string) (string, bool)) string {
+// cannot be scanned safely. local is true when running in this process's PID namespace (blocking literal kills targeting the gateway PID),
+// while sandboxes and remote hosts have independent PID tables. carried supplies prior session shell state, or nil when starting fresh.
+func (a *Approvals) LifecycleIn(cfg *config.Config, command, cwd string, local bool, read func(path string) (string, bool),
+	carried *shell.Carried) string {
 	if !a.serving.Load() {
 		return ""
 	}
@@ -875,7 +952,7 @@ func (a *Approvals) LifecycleIn(cfg *config.Config, command, cwd string, local b
 			"Perform authorized LaunchAgent maintenance from a separate shell outside the gateway, not by switching launchctl verbs to bypass " +
 			"this rejection."
 	}
-	unsafe, why := detect.ScanLifecycle(command, cwd, cfg.Profile(), pid, read)
+	unsafe, why := detect.ScanLifecycle(command, cwd, cfg.Profile(), pid, read, carried)
 	switch {
 	case unsafe && why != "":
 		return fmt.Sprintf("Blocked: the lifecycle guard could not scan this command or referenced script: %s. ", why) +

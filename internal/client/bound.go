@@ -427,6 +427,12 @@ func (w *watched) ended(err error) error {
 	return err
 }
 
+// keptAlive returns a dial function that enables TCP keepalives so a dead peer is detected within about wait.
+func keptAlive(wait time.Duration) func(ctx context.Context, network, address string) (net.Conn, error) {
+	return httpx.Dialing(&net.Dialer{Timeout: 30 * time.Second, KeepAliveConfig: net.KeepAliveConfig{Enable: true, Idle: wait / 2,
+		Interval: max(wait/6, time.Second), Count: 3}})
+}
+
 // lively configures HTTP/2 ping timeouts, TCP keepalives, and unencrypted HTTP/2 (h2c) for direct HTTP connections when wait > 0.
 func lively(shared *http.Transport, address string, wait time.Duration) *http.Transport {
 	if wait = calls.Waited(wait); wait == 0 {
@@ -434,8 +440,7 @@ func lively(shared *http.Transport, address string, wait time.Duration) *http.Tr
 	}
 	transport := shared.Clone()
 	transport.HTTP2 = &http.HTTP2Config{SendPingTimeout: wait, PingTimeout: min(wait, pingAnswer)}
-	transport.DialContext = httpx.Dialing(&net.Dialer{Timeout: 30 * time.Second, KeepAliveConfig: net.KeepAliveConfig{Enable: true,
-		Idle: wait / 2, Interval: max(wait/6, time.Second), Count: 3}})
+	transport.DialContext = keptAlive(wait)
 	parsed, err := url.Parse(address)
 	if err != nil || parsed.Scheme != "http" {
 		return transport

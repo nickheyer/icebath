@@ -55,6 +55,8 @@ type runner struct {
 	// spec and asked are nil during backend readiness checks.
 	spec  *protocolv1.TerminalBackend
 	asked *terminal.Spec
+	// Remote profile directory inside the environment (terminal.Backend.ProfileHome), or empty when sharing local host files.
+	home  string
 	shell *terminal.Shell
 	// ctx and cancel terminate active command output readers on cleanup.
 	ctx    context.Context
@@ -73,14 +75,15 @@ type runner struct {
 // cleaned is returned when starting a command in a cleaned-up environment.
 var cleaned = errors.New("Extension terminal environment was removed. Run the command again.")
 
-// create initializes an extension terminal environment, captures its shell snapshot, and starts file synchronization.
-func (p *places) create(ctx context.Context, at site, name string, spec *protocolv1.TerminalBackend, asked *terminal.Spec) (terminal.Environment,
-	error) {
+// create initializes an extension terminal environment, captures its shell snapshot, and starts file synchronization with home, the
+// profile's folder inside the environment (terminal.Backend.ProfileHome).
+func (p *places) create(ctx context.Context, at site, name string, spec *protocolv1.TerminalBackend, asked *terminal.Spec,
+	home string) (terminal.Environment, error) {
 	cfg := asked.Config
 	if err := p.check(cfg, at, cmp.Or(spec.GetTitle(), name), variables(spec.GetNeeds())); err != nil {
 		return nil, err
 	}
-	r := &runner{places: p, site: at, cfg: cfg, spec: spec, asked: asked}
+	r := &runner{places: p, site: at, cfg: cfg, spec: spec, asked: asked, home: strings.TrimSpace(home)}
 	r.ctx, r.cancel = context.WithCancel(context.Background())
 	if err := r.make(ctx); err != nil {
 		r.cancel()
@@ -91,9 +94,12 @@ func (p *places) create(ctx context.Context, at site, name string, spec *protoco
 	if asked.HostCwd != "" {
 		mount = strings.TrimSpace(spec.GetMount())
 	}
+	// A machine that keeps a folder for each profile outlives its environments, so its files, the profile's copy of its icebath folder
+	// among them, outlive every session.
 	r.shell = terminal.NewShell(asked, r, terminal.ShellOptions{Backend: name, Cwd: cmp.Or(asked.Cwd, made.GetCwd(), "~"),
-		Timeout: asked.Timeout, Persist: true, Heredoc: spec.GetHeredoc(), SudoProbe: spec.GetSudo(), Persistent: made.GetPersistent(),
-		SessionScoped: made.GetSessionScoped(), HostFiles: made.GetHostFiles(), HostCwd: asked.HostCwd, Mount: mount, Forwarded: r.forwarded})
+		Timeout: asked.Timeout, Persist: true, Heredoc: spec.GetHeredoc(), SudoProbe: spec.GetSudo(),
+		Persistent: made.GetPersistent() || (spec.GetPerProfile() && r.home != ""), SessionScoped: made.GetSessionScoped(),
+		HostFiles: made.GetHostFiles(), HostCwd: asked.HostCwd, Mount: mount, Forwarded: r.forwarded})
 	r.shell.StampHome(made.GetHome())
 	if !asked.Probe {
 		r.syncing()
@@ -392,21 +398,34 @@ func (e *environment) FetchFile(ctx context.Context, remote, local string, max i
 	return e.runner.get(ctx, remote, local, int64(max))
 }
 
-// syncing sets up bidirectional profile file synchronization for environments with a separate home directory.
+// syncing sets up bidirectional profile file synchronization with the profile's folder for environments with a separate home directory.
 func (r *runner) syncing() {
-	home, made := strings.TrimSpace(r.spec.GetHome()), r.current()
+	home, made := r.home, r.current()
 	if home == "" || made == nil || made.GetHostFiles() {
 		return
 	}
-	if rest, ok := strings.CutPrefix(home, "~"); ok {
-		home = cmp.Or(made.GetHome(), "/root") + rest
+	if home == "~" || strings.HasPrefix(home, "~/") {
+		home = cmp.Or(made.GetHome(), "/root") + home[1:]
+	}
+	// Relative paths or paths under another user's home have no stable absolute sync root.
+	if !strings.HasPrefix(home, "/") {
+		log.Warn().Str("extension", r.site.extension).Str("folder", home).
+			Msg("Extension terminal declares a profile folder that is not an absolute path or under ~/, so profile files are not synced")
+		return
 	}
 	base := path.Clean(home)
+	// Ensures the profile folder and sync subdirectories exist before the first sync, matching the SSH backend.
+	// The extension does not know per-profile folder names, so icebath creates them here.
+	folders := []string{base, base + "/skills", base + "/credentials", base + "/cache"}
+	if _, err := r.command(r.ctx, terminal.MkdirCommand(folders)); err != nil {
+		log.Warn().Str("extension", r.site.extension).Str("folder", base).Err(err).
+			Msg("Extension terminal could not create the profile folder before syncing profile files")
+	}
 	files := terminal.NewFileSync(r.cfg, func() []terminal.SyncFile {
 		needs, _ := r.asked.Skills(r.places.skills)
 		return terminal.SyncFiles(r.cfg, base, needs)
 	}, terminal.Transport{Upload: r.upload, Delete: r.remove, BulkUpload: r.uploads,
-		BulkDownload: func(tar string) error { return r.download(base, tar) }})
+		BulkDownload: r.download})
 	r.mu.Lock()
 	r.files = files
 	r.mu.Unlock()
@@ -505,12 +524,12 @@ func (r *runner) remove(remotes []string) error {
 	return err
 }
 
-// download archives synced profile files into a tar file and copies it locally.
-func (r *runner) download(base, tar string) error {
+// download archives the requested subdirectories under the synced profile folder into a tar file and copies it locally.
+func (r *runner) download(tar string, folders []string) error {
 	remote := cmp.Or(strings.TrimRight(r.current().GetTemp(), "/"), "/tmp") + "/.icebath_sync." + strs.Random(8) + ".tar"
 	ctx, cancel := context.WithTimeout(r.ctx, pieceLimit)
 	defer cancel()
-	if _, err := r.command(ctx, "tar cf "+strs.Quote(remote)+" --exclude='*.sock' -C / "+strs.Quote(strings.TrimLeft(base, "/"))); err != nil {
+	if _, err := r.command(ctx, terminal.ArchiveCommand(remote, folders)); err != nil {
 		return err
 	}
 	defer r.command(context.WithoutCancel(ctx), "rm -f "+strs.Quote(remote))

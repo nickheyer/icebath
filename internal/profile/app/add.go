@@ -159,8 +159,9 @@ func (p *profiles) create(flow *tui.Flow, a *adding, bare, essential bool) tea.C
 			return made{}, err
 		}
 		name := created.GetProfile().GetName()
-		_, failed := profile.Command(name)
-		return made{name: name, told: append(created.GetSeeded(), created.GetNotes()...), failed: append(created.GetWarnings(), failed)}, nil
+		command, failed := p.command(name)
+		return made{name: name, told: append(append(created.GetSeeded(), created.GetNotes()...), command),
+			failed: append(created.GetWarnings(), failed)}, nil
 	}, func(m made) tea.Cmd {
 		return p.added(flow, m.name, joined(append([]string{"Added " + m.name + "."}, m.told...)...), m.failed...)
 	})
@@ -204,10 +205,10 @@ func (p *profiles) askFile(flow *tui.Flow, a *adding) tea.Cmd {
 			if err != nil {
 				return made{}, err
 			}
-			_, failed := profile.Command(imported.GetName())
-			return made{name: imported.GetName(), failed: []string{failed}}, nil
+			command, failed := p.command(imported.GetName())
+			return made{name: imported.GetName(), told: []string{command}, failed: []string{failed}}, nil
 		}, func(m made) tea.Cmd {
-			return p.added(flow, m.name, "Imported "+m.name+".", m.failed...)
+			return p.added(flow, m.name, joined(append([]string{"Imported " + m.name + "."}, m.told...)...), m.failed...)
 		})
 	})
 }
@@ -273,16 +274,17 @@ func (p *profiles) planPage(flow *tui.Flow, plan *profilev1.Plan, source, name s
 	install := func() tea.Cmd {
 		p.hub.Busy("Installing " + m.GetName() + "...")
 		type installing struct {
-			plan   *profilev1.Plan
-			failed string
+			plan *profilev1.Plan
+			// Server note about the created shell command, or failure message if creation failed.
+			command, failed string
 		}
 		return tui.Call(p.hub, func() (installing, error) {
 			installed, err := p.service.Install(p.kit.Env.Ctx, &profilev1.InstallRequest{Source: source, Name: name, Force: plan.GetExisting()})
 			if err != nil {
 				return installing{}, err
 			}
-			_, failed := profile.Command(filepath.Base(installed.GetPlan().GetTarget()))
-			return installing{plan: installed.GetPlan(), failed: failed}, nil
+			command, failed := p.command(filepath.Base(installed.GetPlan().GetTarget()))
+			return installing{plan: installed.GetPlan(), command: command, failed: failed}, nil
 		}, func(i installing) tea.Cmd {
 			done := i.plan
 			told := "Installed " + done.GetManifest().GetName() + version(done.GetManifest().GetVersion()) + "."
@@ -292,7 +294,7 @@ func (p *profiles) planPage(flow *tui.Flow, plan *profilev1.Plan, source, name s
 			if done.GetHasCron() {
 				told += " Included scheduled jobs run while icebath is running (see /cron)."
 			}
-			return p.added(flow, filepath.Base(done.GetTarget()), told, i.failed)
+			return p.added(flow, filepath.Base(done.GetTarget()), joined(told, i.command), i.failed)
 		})
 	}
 	var page *cards.Page

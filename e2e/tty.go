@@ -1,3 +1,5 @@
+//go:build linux
+
 // Package e2e drives the compiled icebath binary inside a real terminal window in an isolated environment.
 package e2e
 

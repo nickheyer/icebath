@@ -107,13 +107,23 @@ var loaded struct {
 	module *Module
 }
 
-// Load downloads if needed and loads the process-wide sherpa-onnx module.
+// DeviceError is what Load returns when the process already runs the engine on the other device: one process loads the library
+// once, for the GPU or for the CPU. Loaded is whether the running engine uses the GPU and Wanted whether the caller asked for it,
+// so a caller that can work on either device loads again with Loaded.
+type DeviceError struct{ Loaded, Wanted bool }
+
+func (e *DeviceError) Error() string {
+	return fmt.Sprintf("Local speech engine is already running on %s. Restart icebath to switch to %s.", device(e.Loaded), device(e.Wanted))
+}
+
+// Load downloads if needed and loads the process-wide sherpa-onnx module. It returns a *DeviceError when the module already runs
+// on the other device.
 func Load(ctx context.Context, env httpx.Env, s *speech.Speech, gpu bool) (*Module, error) {
 	loaded.Lock()
 	defer loaded.Unlock()
 	if m := loaded.module; m != nil {
 		if m.gpu != gpu {
-			return nil, fmt.Errorf("Local speech engine is already running on %s; restart icebath to switch to %s.", device(m.gpu), device(gpu))
+			return nil, &DeviceError{Loaded: m.gpu, Wanted: gpu}
 		}
 		return m, nil
 	}

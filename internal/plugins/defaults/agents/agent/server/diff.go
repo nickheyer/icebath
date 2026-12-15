@@ -33,7 +33,7 @@ type workingDiff struct {
 // diffGit runs git without external diff drivers or textconv filters.
 func diffGit(ctx context.Context, dir string, env map[string]string, timeout time.Duration, args ...string) (*git.Result, error) {
 	if len(args) > 0 && args[0] == "diff" {
-		args = slices.Insert(slices.Clone(args), 1, "--no-ext-diff", "--no-textconv")
+		args = git.DiffArgs(args[1:]...)
 	}
 	return git.Run(ctx, dir, env, timeout, nil, append([]string{"-c", "core.quotePath=false"}, args...)...)
 }
@@ -59,6 +59,11 @@ func collect(ctx context.Context, dir, mode string, paths []string) workingDiff 
 		return workingDiff{failure: gitFailure(err)}
 	case inside.Code != 0:
 		return workingDiff{failure: "This session's folder is not in a git repository, so there are no git changes to show."}
+	}
+	// A diff reads the working tree through the filter programs the repository's config names, so it runs with those turned off.
+	if env = git.RepoEnv(ctx, nil, dir); env == nil {
+		return workingDiff{failure: "git cannot run safely in this folder, because the repository's git config includes files that could " +
+			"not be checked. Remove the include from the repository's config, then run /diff again."}
 	}
 	base := []string{"diff"}
 	switch mode {

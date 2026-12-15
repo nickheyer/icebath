@@ -51,6 +51,9 @@ type Request struct {
 	Media []*sessionsv1.Media
 	// Author identifies the external sender (such as a relay bot), or zero when initiated by icebath or the local user.
 	Author tools.Author
+	// Asked identifies the originating session (for example, the session that launched a batch or
+	// background task) used to evaluate Author's chat command permissions, or empty for this session.
+	Asked string
 	// Instructions appends run-specific instructions to the session prompt (persisted on new sessions, turn-only on existing sessions).
 	Instructions string
 	// Prefill specifies a JSON file of role/content messages prepended to each model call (persisted on new sessions, turn-only on existing sessions).
@@ -107,6 +110,10 @@ type Request struct {
 	Attempt int
 	// Occurrence is the scheduled timestamp served by this run, or zero for non-scheduled runs.
 	Occurrence time.Time
+	// Events lists source-chosen external trigger keys (such as a replayed webhook event or queued
+	// run-now trigger) recorded in the ledger so a source restarting mid-dispatch can detect the
+	// existing run via Query.Event instead of starting a duplicate. Empty for most runs.
+	Events []string
 	// Quiet asks the session's linked chats to show only the final reply of the run's turn, without typing, progress, drafts, reasoning,
 	// or activity notices. Approvals, questions, and failures still show.
 	Quiet bool

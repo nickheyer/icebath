@@ -78,9 +78,11 @@ func shown(of map[string]any, key, missing string) string {
 	return missing
 }
 
-// allowed requests user approval before contacting a peer URL that is not configured in settings.
+// allowed requests user approval before contacting a peer URL that is not configured in settings, and reports the call's start once it
+// may go ahead.
 func allowed(ctx context.Context, call *tools.Call, peer a2a.Peer, doing string) error {
 	if peer.Name != peer.URL {
+		call.Starting(ctx)
 		return nil
 	}
 	where := peer.URL
@@ -93,6 +95,7 @@ func allowed(ctx context.Context, call *tools.Call, peer a2a.Peer, doing string)
 	if err := call.Env.Approve(ctx, fmt.Sprintf("The agent wants to %s %s, which is not configured in settings.", doing, peer.URL), "a2a:"+where); err != nil {
 		return fmt.Errorf("Error: the user denied access to %s. Do not retry without their direction.", peer.URL)
 	}
+	call.Starting(ctx)
 	return nil
 }
 
@@ -384,6 +387,8 @@ func (r registrant) Tools() []tools.Def {
 		handler tools.Handler) tools.Def {
 		return tools.Def{Name: name, Toolset: toolset, Title: title, About: about, Group: group, Icon: icon, Subject: subject,
 			Schema: tools.Schema(description, required, properties), Handler: handler, Check: offered, Effect: effect, Unfocused: true,
+			// Reaching a peer that is not configured waits for the user to allow it, so those handlers report when they start.
+			Starts: name == "a2a_discover" || name == "a2a_call",
 			// Remote peer output is untrusted external data.
 			Untrusted: name != "a2a_list",
 			Lacks: func(*tools.Env) string {

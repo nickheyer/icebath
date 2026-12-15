@@ -196,6 +196,8 @@ func releaseProbes(path string) {
 		defer repairOpen.Unlock()
 		if repairOpen.paths[key] == 0 {
 			probes.CloseUnder(path)
+			// A file tool that read the database or a sidecar left a descriptor parked on it, which would keep a removed file alive.
+			sqlitex.ReleaseRegular(path)
 		}
 		return nil
 	})
@@ -596,6 +598,9 @@ func (s *store) inUse(path string) bool {
 // connect opens and initializes the writer connection after checking for orphaned WAL locks and setting owner-only permissions.
 func (s *store) connect(ctx context.Context, path string) (*sql.DB, error) {
 	launch.StartupOf(ctx).Lease(schemaLease, "sessions_schema")
+	// Release parked descriptors for unlinked files (such as removed WAL sidecars) without disturbing
+	// files that another connection to this database might currently be opening.
+	sqlitex.ReleaseRegular("")
 	if err := refuseHeldLog(path); err != nil {
 		return nil, err
 	}

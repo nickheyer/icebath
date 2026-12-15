@@ -73,20 +73,31 @@ func (r *registrant) confine(ctx context.Context, call *tools.Call, sources []st
 	return out, nil
 }
 
+// cached reads host (the host-side file backing a sandbox media cache path) and reports whether the read completed there.
+// It returns false when host is empty or not a regular file so the caller falls back to reading the sandbox copy.
+func (r *registrant) cached(call *tools.Call, host string) ([]byte, bool, error) {
+	if host == "" {
+		return nil, false, nil
+	}
+	if refused := r.guard.Unreadable(call.Env.Config, host); refused != "" {
+		return nil, true, &refusal{"SourceUnsafe", refused}
+	}
+	info, err := os.Stat(host)
+	if err == nil && info.Size() > maxSource {
+		return nil, true, &refusal{"SourceTooLarge", "media exceeds size limit"}
+	}
+	if err != nil || !info.Mode().IsRegular() {
+		return nil, false, nil
+	}
+	data, err := os.ReadFile(host)
+	return data, true, err
+}
+
 // read loads bytes for a sandbox path from host cache mounts or via FetchFile.
 func (r *registrant) read(ctx context.Context, call *tools.Call, p string) ([]byte, error) {
 	cfg := call.Env.Config
-	if host := r.terminal.Hosted(cfg, p); host != "" {
-		if refused := r.guard.Unreadable(cfg, host); refused != "" {
-			return nil, &refusal{"SourceUnsafe", refused}
-		}
-		info, err := os.Stat(host)
-		if err == nil && info.Size() > maxSource {
-			return nil, &refusal{"SourceTooLarge", "media exceeds size limit"}
-		}
-		if err == nil && info.Mode().IsRegular() {
-			return os.ReadFile(host)
-		}
+	if data, settled, err := r.cached(call, r.terminal.Hosted(cfg, p)); settled {
+		return data, err
 	}
 	lease, err := r.terminal.Acquire(ctx, cfg, call.SessionID, call.Env.Cwd)
 	if err != nil {
@@ -98,8 +109,15 @@ func (r *registrant) read(ctx context.Context, call *tools.Call, p string) ([]by
 		p = translated
 	}
 	home := strings.TrimSuffix(lease.Env.SandboxHome(), "/")
-	if (p == "~" || strings.HasPrefix(p, "~/")) && home != "" {
+	// Never join a ~ path to the working directory, which would look for a literal "~" folder.
+	switch {
+	case p == "~" || strings.HasPrefix(p, "~/"):
+		if home == "" {
+			return nil, &refusal{"SourceNotFound", fmt.Sprintf("'%s' starts with ~, but the sandbox has no known home folder. Pass the full path.", p)}
+		}
 		p = home + p[1:]
+	case strings.HasPrefix(p, "~"):
+		return nil, &refusal{"SourceNotFound", fmt.Sprintf("'%s' references another account's home folder. Pass the full path inside the sandbox.", p)}
 	}
 	if !strings.HasPrefix(p, "/") {
 		cwd := lease.Env.Cwd()
@@ -108,16 +126,16 @@ func (r *registrant) read(ctx context.Context, call *tools.Call, p string) ([]by
 		}
 		p = path.Join(cwd, p)
 	}
-	// Resolve symlinks before the protected-folder check so a link cannot reach a credential file.
-	protected := &refusal{"SourceUnsafe", fmt.Sprintf("'%s' is inside a system or credential folder of the sandbox, which is never sent to a "+
-		"media service.", p)}
-	if p = path.Clean(p); terminal.Withheld(cfg.Secrets(), p, home, lease.Backend.Home) {
-		return nil, protected
+	p = path.Clean(p)
+	if data, settled, err := r.cached(call, lease.Hosted(p)); settled {
+		return data, err
 	}
-	if real := lease.Env.FetchRealpath(ctx, p); real != "" {
-		if terminal.Withheld(cfg.Secrets(), real, home, lease.Backend.Home) {
-			return nil, protected
-		}
+	// Resolve symlinks before the protected-folder check so a link cannot reach a credential file.
+	real, kept := lease.Resolved(ctx, cfg.Secrets(), p)
+	if kept {
+		return nil, &refusal{"SourceUnsafe", fmt.Sprintf("'%s' is inside a sandbox system or credential folder and cannot be sent to a media service.", p)}
+	}
+	if real != "" {
 		p = real
 	}
 	temp, err := os.CreateTemp(terminal.Scratch(cfg.ProfileDir(cfg.Profile())), "icebath-source-*")

@@ -33,9 +33,23 @@ const (
 	ScopeHost    = "host"
 )
 
+// Guarded procedure capabilities restricted to user-initiated callers.
+const (
+	// CanApprove answers a pending approval, question, or other interactive session prompt.
+	CanApprove = "session:approve"
+	// CanLower relaxes a protection (command approvals, auto-writable directories, enabled tools,
+	// extensions, servers, chat allowlists, or emergency stop).
+	CanLower = "protections:lower"
+	// CanLock changes a skill lock or edits a locked skill.
+	CanLock = "skills:locks"
+	// CanRead is the sole capability granted to agent-spawned processes.
+	CanRead = "session:read"
+)
+
 // purposeCapabilities lists the capabilities each purpose grants.
 var purposeCapabilities = map[string][]string{
-	PurposeInteractive:     {"session:create", "session:read", "session:submit", "session:control", "session:approve", "session:respond"},
+	PurposeInteractive: {"session:create", CanRead, "session:submit", "session:control", CanApprove, "session:respond", CanLower,
+		CanLock},
 	PurposeNativeHTTP:      {"http:owner"},
 	PurposeProfileCreate:   {"profiles:create"},
 	PurposeProfileRegistry: {"profiles:registry"},
@@ -75,6 +89,13 @@ type Grant struct {
 	// RefuseDrain refuses the connection while the server is stopping, for machine pollers that must not attach to a server on its
 	// way out.
 	RefuseDrain bool
+	// Agent reports that the ticket was minted for a process this one started for the agent. Such a grant carries CanRead alone and
+	// reaches only the procedures registrants list as Readable.
+	Agent bool
+	// Seated reports that the ticket was minted for a process running at a terminal somebody opened.
+	Seated bool
+	// PID is the peer process ID recorded for display in interactive confirmation prompts.
+	PID int
 	// window is the terminal window publication that minted the ticket, nil for a server's ticket.
 	window *Hosted
 }
@@ -122,16 +143,20 @@ func (t *Tickets) Instance() string {
 	return t.instance
 }
 
-// Mint returns a new ticket for subject to redeem once within 30 seconds for purpose on profile. A host scope lets an interactive
-// connection select every profile this server hosts; the default binds exactly profile.
-func (t *Tickets) Mint(profile, subject, purpose, scope string, refuseDrain bool) (string, error) {
+// Mint creates a single-use ticket valid for 30 seconds for subject, purpose, and profile.
+// ScopeHost lets an interactive connection access every hosted profile, while the default scope
+// binds only profile. Agent peers are restricted to read-only interactive tickets with CanRead.
+func (t *Tickets) Mint(profile, subject, purpose, scope string, refuseDrain bool, peer Peer) (string, error) {
 	if scope == "" {
 		scope = ScopeProfile
 	}
 	capabilities, known := purposeCapabilities[purpose]
 	if !known || subject == "" || len(subject) > ticketLongest || !t.hosted(profile) || scope != ScopeProfile && scope != ScopeHost ||
-		scope == ScopeHost && purpose != PurposeInteractive {
+		scope == ScopeHost && purpose != PurposeInteractive || peer.Agent && purpose != PurposeInteractive {
 		return "", ErrTicketBinding
+	}
+	if peer.Agent {
+		capabilities = []string{CanRead}
 	}
 	raw := make([]byte, 32)
 	rand.Read(raw)
@@ -145,7 +170,7 @@ func (t *Tickets) Mint(profile, subject, purpose, scope string, refuseDrain bool
 	}
 	t.kept[sha256.Sum256([]byte(text))] = ticket{expires: now.Add(TicketLife), grant: Grant{Instance: t.instance, Profile: profile,
 		Subject: subject, Purpose: purpose, Scope: scope, Capabilities: slices.Sorted(slices.Values(capabilities)), RefuseDrain: refuseDrain,
-		window: t.window}}
+		Agent: peer.Agent, Seated: peer.Seated && !peer.Agent, PID: peer.PID, window: t.window}}
 	return text, nil
 }
 

@@ -11,78 +11,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Wrapper-peeling and carrier-walking projections expose wrapped or carried commands at command position for hardline rules.
-
-// peelWrappers lists wrapper commands that execute a subsequent command operand.
-var peelWrappers = strs.Set("sudo", "doas", "env", "exec", "nohup", "setsid", "time", "command", "builtin", "nice", "ionice", "stdbuf",
-	"timeout", "xargs", "prlimit", "flock", "unbuffer", "screen")
-
-// peelPositionals counts positional arguments consumed before the wrapped command (e.g., flock lockfile).
-var peelPositionals = map[string]int{"flock": 1}
-
-// multiCall lists multi-call binaries that select an applet from their first operand.
-var multiCall = strs.Set("busybox", "toybox")
-
-// textOperand maps wrapper names to options that take the next word as a string value.
-var textOperand = map[string]map[string]bool{
-	"sudo": strs.Set("-u", "-g", "-h", "-p", "-U", "-D", "-R", "-T", "-a", "-c", "-r", "-t", "--user", "--group", "--host", "--prompt",
-		"--chdir", "--auth-type", "--login-class", "--role", "--type", "--chroot", "--command-timeout", "--other-user"),
-	"doas": strs.Set("-u", "-C"),
-	// -S and --split-string pass the target command string to carrierPayloads.
-	"env":     strs.Set("-u", "-C", "-a", "-S", "--unset", "--chdir", "--argv0", "--split-string"),
-	"exec":    strs.Set("-a"),
-	"flock":   strs.Set("-w", "-E", "--wait", "--timeout", "--conflict-exit-code"),
-	"prlimit": strs.Set("-p", "--pid", "-o", "--output"),
-	"screen":  strs.Set("-S", "-c", "-e", "-h", "-p", "-s", "-t", "-T"),
-	"ionice":  strs.Set("-c", "-p", "--class", "--pid"),
-	"stdbuf":  strs.Set("-i", "-o", "-e", "--input", "--output", "--error"),
-	"time":    strs.Set("-f", "-o", "--format", "--output"),
-	"timeout": strs.Set("-s", "-k", "--signal", "--kill-after"),
-	"xargs": strs.Set("-a", "-d", "-E", "-I", "-L", "-n", "-P", "-s", "--arg-file", "--delimiter", "--max-args", "--max-procs",
-		"--max-chars", "--process-slot-var"),
-}
-
-// numberOperand maps wrapper names to options that require an integer argument.
-var numberOperand = map[string]map[string]bool{
-	"sudo":   strs.Set("-C", "--close-from"),
-	"nice":   strs.Set("-n", "--adjustment"),
-	"ionice": strs.Set("-n", "--classdata"),
-}
-
-// queryOptions lists wrapper modes that inspect or query without executing a trailing command.
-var queryOptions = map[string]map[string]bool{
-	"command": strs.Set("-v", "-V"),
-	"ionice":  strs.Set("-p", "--pid", "--pgid", "--uid"),
-	"screen":  strs.Set("-r", "-x"),
-	"sudo":    strs.Set("-l", "--list", "-v", "--validate", "-K", "--remove-timestamp"),
-}
-
-// sudoFlags lists sudo long options without an argument.
-var sudoFlags = strs.Set("--askpass", "--background", "--bell", "--preserve-env", "--edit", "--set-home", "--help", "--login",
-	"--reset-timestamp", "--non-interactive", "--preserve-groups", "--stdin", "--shell", "--version")
-
-// sudoLong indexes all known sudo long options for unambiguous prefix matching.
-var sudoLong = func() map[string]bool {
-	out := map[string]bool{}
-	for _, set := range []map[string]bool{textOperand["sudo"], numberOperand["sudo"], queryOptions["sudo"], sudoFlags} {
-		for option := range set {
-			if strings.HasPrefix(option, "--") {
-				out[option] = true
-			}
-		}
-	}
-	return out
-}()
-
-// Short options for su and runuser that take a value (util-linux su-common.c).
-const suValueShort = "sgGwu"
-
-var (
-	// Long options for su and runuser that take a value.
-	suValueLong = strs.Set("--shell", "--group", "--supp-group", "--whitelist-environment", "--user")
-	// Long options for su and runuser that pass an executed command string.
-	suCommandLong = strs.Set("--command", "--session-command")
-)
+// Wrapper-peeling and carrier-walking projections expose wrapped or carried commands at command position for hardline rules. Every
+// wrapper is read through the one table in run.go.
 
 // literalReaders lists commands that only copy quoted-delimiter heredocs as passive text.
 var literalReaders = strs.Set("cat", "tee")
@@ -112,61 +42,9 @@ type Rules interface {
 	Payloads(l Lexer, command string) iter.Seq[string]
 	// RmOperands returns non-overlapping byte offsets immediately past each rm command and its flags.
 	RmOperands(variant string) []int
-}
-
-// ShortBundle splits a short option cluster into leading boolean flags, the first valued option, and its attached value.
-func ShortBundle(wrapper, word string) (flags, owner, rest string) {
-	_, size := utf8.DecodeRuneInString(word)
-	body := word[size:]
-	for i := 0; i < len(body); {
-		_, n := utf8.DecodeRuneInString(body[i:])
-		if option := "-" + body[i:i+n]; textOperand[wrapper][option] || numberOperand[wrapper][option] {
-			return body[:i], option, body[i+n:]
-		}
-		i += n
-	}
-	return body, "", ""
-}
-
-// LongOption expands an unambiguous abbreviated sudo long option while preserving any =value suffix.
-func LongOption(wrapper, word string) string {
-	name, _, _ := strings.Cut(word, "=")
-	if wrapper != "sudo" || !strings.HasPrefix(name, "--") || sudoLong[name] {
-		return word
-	}
-	hit := ""
-	for option := range sudoLong {
-		if !strings.HasPrefix(option, name) {
-			continue
-		}
-		if hit != "" {
-			return word
-		}
-		hit = option
-	}
-	if hit == "" {
-		return word
-	}
-	return hit + word[len(name):]
-}
-
-// OptionOperand reports whether word consumes the next token as its value and whether that value must be numeric.
-func OptionOperand(wrapper, word string) (takes, numeric bool) {
-	option := word
-	if !strings.HasPrefix(word, "--") {
-		var rest string
-		_, option, rest = ShortBundle(wrapper, word)
-		if option == "" || rest != "" {
-			return false, false
-		}
-	}
-	switch {
-	case textOperand[wrapper][option]:
-		return true, false
-	case numberOperand[wrapper][option]:
-		return true, true
-	}
-	return false, false
+	// Local reports that only commands run on this machine are read, leaving out those a wrapper runs on another machine or in a
+	// container (ssh, docker exec).
+	Local() bool
 }
 
 // SkipRedirects advances pos past any leading redirection operators and their target tokens.
@@ -309,62 +187,6 @@ func screenList(word string) bool {
 	return false
 }
 
-// queryOption reports whether word puts wrapper into a non-executing query or listing mode.
-func queryOption(wrapper, word string) bool {
-	if wrapper == "screen" && screenList(word) {
-		return true
-	}
-	queries := queryOptions[wrapper]
-	if strings.HasPrefix(word, "--") {
-		name, _, _ := strings.Cut(word, "=")
-		return queries[name]
-	}
-	flags, owner, _ := ShortBundle(wrapper, word)
-	if queries[owner] {
-		return true
-	}
-	for i := 0; i < len(flags); {
-		_, n := utf8.DecodeRuneInString(flags[i:])
-		if queries["-"+flags[i:i+n]] {
-			return true
-		}
-		i += n
-	}
-	return false
-}
-
-// envSplitOption reports whether word is env's -S or --split-string option.
-func envSplitOption(wrapper, word string) bool {
-	if wrapper != "env" {
-		return false
-	}
-	if strings.HasPrefix(word, "--") {
-		name, _, _ := strings.Cut(word, "=")
-		return name == "--split-string"
-	}
-	_, owner, _ := ShortBundle(wrapper, word)
-	return owner == "-S"
-}
-
-// afterDoubleDash skips wrapper positional arguments that remain after -- (such as timeout's duration or flock's lockfile).
-func (l Lexer) afterDoubleDash(text, wrapper string, pos, positionals int) int {
-	if wrapper == "timeout" {
-		if _, end, word := l.ReadWord(text, pos); timeoutDuration(word) {
-			return end
-		}
-		return pos
-	}
-	for range positionals {
-		_, pos, _ = l.ReadWord(text, l.SkipRedirects(text, pos))
-	}
-	return pos
-}
-
-// leadingPositional reports whether word is a positional argument consumed before the wrapped command.
-func leadingPositional(wrapper, word string, remaining int) bool {
-	return remaining > 0 || wrapper == "timeout" && timeoutDuration(word)
-}
-
 // lastPiece returns the substring after the last slash or backslash.
 func lastPiece(word string) string {
 	return word[strings.LastIndexAny(word, `\/`)+1:]
@@ -377,100 +199,67 @@ func lowerName(word string) string {
 
 // WrapperEnd returns the byte offset of the command after any leading exec wrappers, or start if none apply.
 // When wrappers is non-nil, it appends the offset of each wrapper token encountered.
+// Using the wrapper table, it follows the first unambiguous run or otherwise the latest-starting run (stripping the most prefix).
+// Non-executing wrappers (queries or invalid numeric options) leave text unchanged, and shell-string wrappers (env -S) remain intact for carriedVariants.
 func (l Lexer) WrapperEnd(text string, start int, wrappers *[]int) int {
-	pos, seen := start, false
-	for {
-		if after := l.SkipRedirects(text, pos); after != pos {
-			pos, seen = after, true
+	found, _ := l.Words(text, start)
+	args := Arguments(found)
+	// The word at k is the first one after a leading redirection, assignment or wrapper.
+	seen := len(found) > 0 && found[0].Op != ""
+	k := 0
+	for depth := 0; ; depth++ {
+		for k < len(args) && Assignment(args[k].Raw) {
+			k, seen = k+1, true
 		}
-		ws, we, word := l.ReadWord(text, pos)
-		if ws == we {
+		if k >= len(args) || depth > maxWrapperDepth {
 			// Trailing prefixes with no command execute nothing.
 			return start
 		}
-		if Assignment(word) {
-			pos, seen = we, true
-			continue
-		}
-		name := lowerName(lastPiece(l.Deobfuscate(word)))
-		if multiCall[name] {
-			// busybox executes its first non-option argument. Leading options select no applet.
-			if nws, nwe, next := l.ReadWord(text, we); nws == nwe || strings.HasPrefix(next, "-") {
-				if seen {
-					return ws
-				}
-				return start
-			}
-			seen, pos = true, we
-			continue
-		}
-		if !peelWrappers[name] {
+		w := args[k]
+		name := l.Deobfuscate(w.Raw)
+		if _, ok := WrapperName(name); !ok {
 			if seen {
-				return ws
+				return w.Start
 			}
 			return start
 		}
 		wrapperStart := start
 		if seen {
-			wrapperStart = ws
+			wrapperStart = w.Start
 		}
-		seen, pos = true, we
 		if wrappers != nil {
-			*wrappers = append(*wrappers, ws)
+			*wrappers = append(*wrappers, w.Start)
 		}
-		positionals := peelPositionals[name]
-		for {
-			pos = l.SkipRedirects(text, pos)
-			ows, owe, option := l.ReadWord(text, pos)
-			// Quoted options are not parsed as wrapper options here.
-			option = LongOption(name, option)
-			if ows == owe || option == "--" {
-				pos = owe
-				if ows != owe {
-					pos = l.afterDoubleDash(text, name, owe, positionals)
-				}
-				break
-			}
-			if strings.HasPrefix(option, "-") && option != "-" {
-				if queryOption(name, option) {
-					return start
-				}
-				if envSplitOption(name, option) {
-					// Keep env -S in place so carriedVariants parses its split string.
-					return wrapperStart
-				}
-				if strings.Contains(option, "=") {
-					pos = owe
-					continue
-				}
-				takes, numeric := OptionOperand(name, option)
-				if !takes {
-					pos = owe
-					continue
-				}
-				vws, vwe, value := l.ReadWord(text, owe)
-				if vws == vwe {
-					pos = owe
-					continue
-				}
-				if numeric && !wholeNumber(value) {
-					// Wrapper fails on invalid numeric operand and executes nothing.
-					return start
-				}
-				pos = vwe
-				continue
-			}
-			if name == "env" && Assignment(option) {
-				pos = owe
-				continue
-			}
-			if leadingPositional(name, option, positionals) {
-				positionals, pos = max(positionals-1, 0), owe
-				continue
-			}
-			break
+		runs := l.Runs(name, WordValues(args[k+1:]))
+		next := followedRun(runs, len(args)-k-1)
+		switch {
+		case next >= 0:
+			k, seen = k+1+runs[next].At, true
+		case slices.ContainsFunc(runs, func(r Run) bool { return r.Shell }):
+			return wrapperStart
+		default:
+			return start
 		}
 	}
+}
+
+// followedRun picks which run index WrapperEnd strips to (or -1): among full-tail argument-vector runs, prefers the first unambiguous run
+// or else the latest-starting one. Early-ending runs (find -exec ... ;), remote runs, rejected-option runs, and wordless stdin runs are
+// left for carrierPayloads instead of prefix stripping.
+func followedRun(runs []Run, last int) int {
+	next := -1
+	for i, run := range runs {
+		switch {
+		case run.Shell || run.End != last || run.End <= run.At || run.Fill != "" || run.Remote || run.Rejected:
+		case !run.Guess:
+			if next < 0 || runs[next].Guess {
+				next = i
+			}
+		case next < 0 || runs[next].Guess && run.At > runs[next].At:
+			next = i
+		}
+	}
+	return next
 }
 
 // StripWrappers replaces each leading exec-wrapper chain with a single space so wrapped verbs land at command position.
@@ -494,96 +283,89 @@ func (l Lexer) StripWrappers(text string) string {
 	return Splice(text, edits)
 }
 
-// suCommand extracts the -c or --command payload from su or runuser arguments.
-func suCommand(args []string) (string, bool) {
-	for i := 0; i < len(args); {
-		token := args[i]
-		i++
-		if token == "--" {
-			return "", false
-		}
-		option, value, equals := strings.Cut(token, "=")
-		if suCommandLong[option] {
-			if equals {
-				return value, true
-			}
-			if i < len(args) {
-				return args[i], true
-			}
-			return "", false
-		}
-		if suValueLong[option] {
-			if !equals {
-				i++
-			}
-			continue
-		}
-		if !suShortOptions(token) {
-			// Skip positional username or unknown long option.
-			continue
-		}
-		for k := 1; k < len(token); {
-			r, n := utf8.DecodeRuneInString(token[k:])
-			k += n
-			if r == 'c' {
-				if token[k:] != "" {
-					return token[k:], true
-				}
-				if i < len(args) {
-					return args[i], true
-				}
-				return "", false
-			}
-			if strings.ContainsRune(suValueShort, r) {
-				if token[k:] == "" {
-					i++
-				}
-				break
-			}
-		}
+// Wrapped pairs a wrapper-launched shell text string with its originating Run. Followed is true when StripWrappers already stripped the
+// wrapper down to this run so it sits in command position.
+type Wrapped struct {
+	Text     string
+	Run      Run
+	Followed bool
+}
+
+// WrappedText extracts every command launched by the wrapper at start as shell text across all option interpretations: shell strings
+// (su -c, env -S, watch, ssh) and literal argument vectors (such as find -exec ... ; with {} substituted). Runs with unseen programs
+// (such as bare sed e) mark the scan incomplete.
+func (l Lexer) WrappedText(text string, start int) []Wrapped {
+	found, _ := l.Words(text, start)
+	args := Arguments(found)
+	if len(args) == 0 {
+		return nil
 	}
-	return "", false
+	name := l.Deobfuscate(args[0].Raw)
+	if _, ok := WrapperName(name); !ok {
+		return nil
+	}
+	runs := l.Runs(name, WordValues(args[1:]))
+	followed := followedRun(runs, len(args)-1)
+	var out []Wrapped
+	index := map[string]int{}
+	for i, run := range runs {
+		// The pipeline reader decides a run that executes standard input, since it may see the input (see Run.Executes).
+		if run.Unknown != "" && !run.Executes() {
+			l.Unread(run.Unknown)
+		}
+		code := run.Code
+		// Wordless runs (such as make reading a makefile from stdin) have no inline command text to extract here.
+		if !run.Shell && run.End > run.At && run.At < len(args)-1 {
+			first, last := args[1+run.At], args[min(run.End, len(args)-1)]
+			code = text[first.Start:last.End]
+			if run.Fill != "" {
+				code = strings.ReplaceAll(code, "{}", Join(run.Fill))
+			}
+		}
+		if code == "" {
+			continue
+		}
+		l.spend(len(code) + 1)
+		if at, ok := index[code]; ok {
+			out[at].Followed = out[at].Followed || i == followed
+			continue
+		}
+		index[code] = len(out)
+		out = append(out, Wrapped{code, run, i == followed})
+	}
+	return out
 }
 
-// suShortOptions reports whether word is a short option bundle without embedded newlines.
-func suShortOptions(word string) bool {
-	return len(word) >= 2 && word[0] == '-' && (word[1] >= 'a' && word[1] <= 'z' || word[1] >= 'A' && word[1] <= 'Z') &&
-		!strings.Contains(word[2:], "\n")
-}
-
-// carrierPayloads yields inline command strings executed via interpreter flags, shell -c, env -S, su -c, or runuser -c.
+// carrierPayloads yields inline interpreter and shell -c strings plus wrapped commands from WrappedText so unstrippable wrappers
+// (find -exec, watch, ssh, unknown options) still expose their inner commands at command position, excluding the run StripWrappers already
+// stripped to. When r.Local is set, remote and container runs are skipped.
 func (l Lexer) carrierPayloads(command string, r Rules) iter.Seq[string] {
 	return func(yield func(string) bool) {
 		for payload := range r.Payloads(l, command) {
-			if payload != "" && !yield(payload) {
+			if payload != "" && l.Candidate() && !yield(payload) {
 				return
 			}
 		}
 		for segment := range l.Segments(command) {
 			for word := range l.CommandWords(segment) {
-				name := lowerName(lastPiece(l.Deobfuscate(word.Word)))
-				if name != "env" && name != "su" && name != "runuser" {
+				if r.Local() && word.Remote {
 					continue
 				}
-				tokens, ok := SegmentTokens(l.CommandAt(segment, word.Start), 0)
-				if !ok || len(tokens) == 0 {
-					continue
-				}
-				var payload string
-				if name == "env" {
-					payload, _ = l.EnvSplit(tokens, false, nil)
-				} else {
-					payload, _ = suCommand(tokens[1:])
-				}
-				if payload != "" && !yield(payload) {
-					return
+				for _, wrapped := range l.WrappedText(segment[:max(word.Limit, word.End)], word.Start) {
+					if wrapped.Followed || r.Local() && wrapped.Run.Remote {
+						continue
+					}
+					if l.Candidate() && !yield(wrapped.Text) {
+						return
+					}
 				}
 			}
 		}
 	}
 }
 
-// carriedVariants yields variants of carried command strings up to maxCarrierDepth levels deep, both raw and wrapper-stripped.
+// carriedVariants yields variants of carried command strings up to maxCarrierDepth levels deep, both raw and wrapper-stripped. Command
+// strings carried deeper than that are not read, and the scan is marked incomplete.
 func (l Lexer) carriedVariants(command string, r Rules, capped *[]string) iter.Seq[string] {
 	return func(yield func(string) bool) {
 		seen := map[string]bool{command: true}
@@ -616,6 +398,14 @@ func (l Lexer) carriedVariants(command string, r Rules, capped *[]string) iter.S
 				}
 			}
 			frontier = nested
+		}
+		for _, source := range frontier {
+			for payload := range l.carrierPayloads(source, r) {
+				if !seen[payload] {
+					l.Unread("command strings nested deeper than the analyzer allows")
+					return
+				}
+			}
 		}
 	}
 }

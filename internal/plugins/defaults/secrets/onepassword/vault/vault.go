@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -88,7 +89,30 @@ func (m *manager) env() map[string]string {
 	return env
 }
 
-// Unlock exchanges the master password on stdin for an op session token and verifies sign-in.
+// granted reads the session variable op signin prints for a shell to evaluate: the variable's name, which is OP_SESSION_ and the ID op
+// gives the account, and the session token it is set to. It reads the export line POSIX shells take, the $env: line PowerShell takes
+// and a set command.
+var granted = regexp.MustCompile(`\b(OP_SESSION_[A-Za-z0-9_]+)(?:\s*=\s*|\s+)["']?([^"'\s;]+)`)
+
+// ambient marks a vault session backed by the 1Password desktop app, which does not require a session environment variable.
+const ambient = "app"
+
+// issued parses op signin stdout into "OP_SESSION_<id>=<token>", or returns "" if none was printed.
+func issued(stdout string) string {
+	for line := range strings.Lines(stdout) {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "#") {
+			continue
+		}
+		if found := granted.FindStringSubmatch(line); found != nil {
+			return found[1] + "=" + found[2]
+		}
+	}
+	return ""
+}
+
+// Unlock exchanges the master password on stdin for an op session and verifies sign-in. The returned session encodes the
+// environment variable name so subsequent commands pass the token via environment variables rather than command-line arguments.
 func (m *manager) Unlock(ctx context.Context, master string) (string, error) {
 	if m.service != "" {
 		_, err := m.run(ctx, "", "whoami")
@@ -98,7 +122,7 @@ func (m *manager) Unlock(ctx context.Context, master string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	argv := []string{op, "signin", "--raw"}
+	argv := []string{op, "signin"}
 	if m.account != "" {
 		argv = append(argv, "--account", m.account)
 	}
@@ -107,14 +131,19 @@ func (m *manager) Unlock(ctx context.Context, master string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	token := strings.TrimSpace(out.Stdout)
-	if out.Code != 0 || token == "" {
+	if out.Code != 0 {
 		return "", unlockError(out.Stderr)
 	}
-	if _, err := m.run(ctx, token, "whoami"); err != nil {
+	// When the 1Password desktop app handles sign-in, op omits the session variable and runs authenticated without an explicit token.
+	session := cmp.Or(issued(out.Stdout), ambient)
+	checked, err := m.call(ctx, session, "whoami")
+	if err != nil {
 		return "", err
 	}
-	return token, nil
+	if checked.Code != 0 {
+		return "", unlockError(cmp.Or(strings.TrimSpace(checked.Stderr), out.Stderr))
+	}
+	return session, nil
 }
 
 // unlockError formats an unlock failure using the first ErrorChars scrubbed stderr characters.
@@ -126,25 +155,34 @@ func unlockError(stderr string) error {
 	return fmt.Errorf("1Password did not unlock: %s", strs.Sentence(detail))
 }
 
-// run executes an op command and maps session failures to vault.ErrLocked.
-func (m *manager) run(ctx context.Context, session string, args ...string) (string, error) {
-	if m.service == "" && session == "" {
-		return "", vault.ErrLocked
+// call runs an op command signed in with session and returns what op wrote. The session token goes into the environment variable op
+// named for it at sign-in: a command line can be read by every local user and by any process the agent starts, the environment only by
+// the user icebath runs as.
+func (m *manager) call(ctx context.Context, session string, args ...string) (secrets.Output, error) {
+	env := m.env()
+	if m.service == "" && session != ambient {
+		name, token, ok := strings.Cut(session, "=")
+		if !ok || !strings.HasPrefix(name, "OP_SESSION_") || token == "" {
+			return secrets.Output{}, vault.ErrLocked
+		}
+		env[name] = token
 	}
 	op, err := m.op()
 	if err != nil {
-		return "", err
+		return secrets.Output{}, err
 	}
-	argv := make([]string, 0, 1+len(args)+4)
+	argv := make([]string, 0, 1+len(args)+2)
 	argv = append(argv, op)
 	argv = append(argv, args...)
 	if m.account != "" {
 		argv = append(argv, "--account", m.account)
 	}
-	if m.service == "" && session != "" {
-		argv = append(argv, "--session", session)
-	}
-	out, err := secrets.Run(ctx, argv, m.env(), timeout, "op", "op timed out after "+strs.Span(timeout)+".", nil)
+	return secrets.Run(ctx, argv, env, timeout, "op", "op timed out after "+strs.Span(timeout)+".", nil)
+}
+
+// run executes an op command and maps session failures to vault.ErrLocked.
+func (m *manager) run(ctx context.Context, session string, args ...string) (string, error) {
+	out, err := m.call(ctx, session, args...)
 	if err != nil {
 		return "", err
 	}

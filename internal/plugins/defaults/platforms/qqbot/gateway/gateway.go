@@ -526,12 +526,8 @@ func (b *bot) serve(ctx context.Context, conn *websocket.Conn) error {
 	}
 	serving, stop := context.WithCancel(ctx)
 	defer stop()
-	var beatStop context.CancelFunc
-	defer func() {
-		if beatStop != nil {
-			beatStop()
-		}
-	}()
+	// Closed to stop the prior heartbeat goroutine when the server sends a new hello. Also terminates when serving ends.
+	var beat chan struct{}
 	go func() {
 		<-serving.Done()
 		// Unblock ReadJSON when context is canceled.
@@ -569,18 +565,19 @@ func (b *bot) serve(ctx context.Context, conn *websocket.Conn) error {
 			if err != nil {
 				return err
 			}
-			if beatStop != nil {
-				beatStop()
+			if beat != nil {
+				close(beat)
 			}
-			var beating context.Context
-			beating, beatStop = context.WithCancel(serving)
+			beat = make(chan struct{})
 			every := time.Duration(max(hello.Interval, 5000)) * time.Millisecond * 4 / 5
-			go func(done <-chan struct{}) {
+			go func(replaced <-chan struct{}) {
 				ticker := time.NewTicker(every)
 				defer ticker.Stop()
 				for {
 					select {
-					case <-done:
+					case <-replaced:
+						return
+					case <-serving.Done():
 						return
 					case <-ticker.C:
 						b.mu.Lock()
@@ -589,7 +586,7 @@ func (b *bot) serve(ctx context.Context, conn *websocket.Conn) error {
 						write(opHeartbeat, sequence)
 					}
 				}
-			}(beating.Done())
+			}(beat)
 		case opReconnect:
 			return nil
 		case opInvalid:

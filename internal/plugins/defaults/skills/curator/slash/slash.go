@@ -13,6 +13,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/curator/server"
 	"github.com/nickheyer/icebath/v2/internal/skills"
 	"github.com/nickheyer/icebath/v2/internal/slash"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -260,6 +261,10 @@ func (c commands) act(ctx context.Context, cfg *config.Config, verb, name string
 	case "pin", "unpin":
 		return c.curator.Pin(ctx, cfg, name, verb == "pin")
 	case "lock", "unlock":
+		// Unlocking a skill removes agent write protection profile-wide, so guarded senders are rejected (tools.GuardOf). Locking is always allowed.
+		if why := tools.GuardOf(ctx); verb == "unlock" && why != "" {
+			return "", errors.New(why)
+		}
 		return c.curator.Lock(ctx, cfg, name, verb == "lock")
 	case "adopt":
 		return c.curator.Adopt(ctx, cfg, name)

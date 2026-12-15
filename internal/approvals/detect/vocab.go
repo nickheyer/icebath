@@ -1,5 +1,13 @@
 package detect
 
+import (
+	"regexp"
+	"slices"
+	"strings"
+
+	"github.com/nickheyer/icebath/v2/internal/approvals/shell"
+)
+
 // Sensitive paths and command-position fragments matched against lowercased, home-folded commands (icebath paths are in store.go).
 const (
 	// User .ssh directory or any subpath inside it.
@@ -45,15 +53,29 @@ const (
 	targetBound = `(?=[\s;&|<>"']|$)`
 )
 
+// Optional executable directory prefix; excludes ), =, <, and > so substitutions/assignments/redirects cannot pose as folders.
+const cmdPath = `(?:/?+(?:[^\s/)=<>]++/)*+)?+`
+
 // Command-position anchors for executable-based rules.
-const (
-	// Optional executable directory prefix; excludes ), =, <, and > so substitutions/assignments/redirects cannot pose as folders.
-	cmdPath = `(?:/?+(?:[^\s/)=<>]++/)*+)?+`
-	// Optional multi-call binary (busybox/toybox) preceding an applet name.
-	multiCall = `(?:` + cmdPath + `(?:busybox|toybox)\b\s++)?+`
-	// Command start anchor: string start, final newline of a blank run, backtick, or $(, followed by optional sudo/env/exec wrappers.
-	cmdPos = `(?:^|\n(?![^\S\n]*+\n)|` + "`" + `|\$\()\s*+(?:sudo\s++(?:-[^\s]++\s++)*+)?(?:env\s++(?:\w+=\S*+\s++)*+)?` +
-		`(?:(?:exec|nohup|setsid|time)\s++)*+\s*+` + multiCall + cmdPath
+var (
+	// Wrapper commands from the shell table that execute their next word after options (sudo, env, nohup, time, busybox, etc.) as regex
+	// alternations, split between wrappers that accept options and those without options (busybox/toybox flags query without running).
+	optionedPrefixes, barePrefixes = func() (string, string) {
+		var optioned, bare []string
+		for _, name := range shell.Prefixes() {
+			if shell.Optioned(name) {
+				optioned = append(optioned, regexp.QuoteMeta(name))
+			} else {
+				bare = append(bare, regexp.QuoteMeta(name))
+			}
+		}
+		return `(?:` + strings.Join(optioned, "|") + `)`, `(?:` + strings.Join(bare, "|") + `)`
+	}()
+	// Optional chain of path-qualified wrappers preceding the command, each with its options and NAME=value assignments when it takes
+	// any.
+	prefixChain = `(?:` + cmdPath + `(?:` + optionedPrefixes + `\s++(?:-[^\s]++\s++|\w+=\S*+\s++)*+|` + barePrefixes + `\s++))*+`
+	// Command start anchor: string start, final newline after blank lines, backtick, or $(, followed by optional wrappers.
+	cmdPos = `(?:^|\n(?![^\S\n]*+\n)|` + "`" + `|\$\()\s*+` + prefixChain + `\s*+` + cmdPath
 )
 
 // Hardline rm path helpers matching operands that collapse to /, system directories, or ~/$HOME.
@@ -68,8 +90,6 @@ const (
 	// Quoted root concatenated with a system directory name (e.g., "/"etc, "/""etc").
 	quotedRootSystemDir = `["']/+["']["']*(?:h["']*o["']*m["']*e|r["']*o["']*o["']*t|e["']*t["']*c|u["']*s["']*r|v["']*a["']*r` +
 		`|b["']*i["']*n|s["']*b["']*i["']*n|b["']*o["']*o["']*t|l["']*i["']*b)["']?` + rmCollapseTail
-	// Command-position rm/rm.exe and leading flags.
-	rmFlags = cmdPos + `rm(?:\.exe)?\s+(-[^\s]*\s+)*`
 	// Negative lookahead lifting drive-root blocks when PowerShell rm has a literal narrowing -Include (e.g., *.tmp).
 	psIncludeNarrows = `(?!(?!(?:[^\r\n;&|]*\s)?(?:/s\b|--(?:\s|$)))(?:[^\r\n;&|#"'` + "`" + `)]|"[^"\n]*"|'[^'\n]*')*[^\S\r\n]-inc[a-z]*` +
 		`(?::|\s+)["']?(?=[^\s,;&|"'$` + "`" + `(){}@]*[^\s,;&|"'$` + "`" + `(){}@*?.])[^\s,;&|"'$` + "`" + `(){}@]+["']?(?!\s*,)` +
@@ -81,18 +101,18 @@ func hardlineRmPath(alt, tail string) string {
 	return `(?:["'](?:` + alt + `)["']` + rmCollapseTail + `|(?:` + alt + `)` + tail + `)`
 }
 
+// Command-position rm/rm.exe and leading flags.
+var rmFlags = cmdPos + `rm(?:\.exe)?\s+(-[^\s]*\s+)*`
+
 // Delimiter ending a bare rm operand on the hardline floor.
 const rmPathEnd = `(?:\s|$|[)` + "`" + `;|&])`
 
-// Package manager options and shell lists.
-const (
-	// Package manager global options before the subcommand.
-	pkgOpts = `(?:-[^\s]+(?:\s+[^-\s][^\s]*)?\s+)*`
-	// Shells supporting -c execution scanning.
-	shells = `bash|sh|zsh|ksh|dash`
-	// Additional shells scanned as pipeline sinks.
-	pipeShells = shells + `|fish|csh|tcsh|ash`
-)
+// Package manager global options before the subcommand.
+const pkgOpts = `(?:-[^\s]+(?:\s+[^-\s][^\s]*)?\s+)*`
+
+// Every program name shell.ShellName reads as a shell (versioned, static and restricted names included), as a regular expression
+// alternation for rules that run on command text.
+var shells = shell.ShellPattern
 
 // PowerShell parameter prefixes and launcher anchors (Remove-Item -f is -Filter, whereas Stop-Process/Stop-Service -f is -Force).
 const (
@@ -102,13 +122,30 @@ const (
 	psDeleteVerb = `(?:remove-item|rmdir|erase|del|rd|ri|rm)`
 	// Wrapper/launcher options and assignments preceding powershell/pwsh.
 	psLauncherOptions = `(?:\s+-\S+(?:\s+[^\s;&|=-][^\s=]*(?!\S))?|\s+\w+=\S*)*`
-	// Command-position anchor for powershell or pwsh across separators, launchers, cmd /c, and ssh.
-	psExeAtCmdPos = `(?:^|[;&|({` + "`" + `]|\n(?![^\S\n]*+\n)` +
-		`|(?:^|[;&|({` + "`" + `]|\n(?![^\S\n]*+\n))\s*+(?:sudo|doas|env|exec|nohup|start|time|nice|command|xargs|wsl|busybox|timeout\s+\S+)` +
-		psLauncherOptions + `\s` +
-		`|\bcmd(?:\.exe)?\s+/[ck]\s+["']?` +
-		`|(?:^|[;&|({` + "`" + `]|\n(?![^\S\n]*+\n))[^\S\n]*+ssh(?:[^\S\n]+-[^\s;&|]+(?:[^\S\n]+[^\s;&|-][^\s;&|]*)?)*[^\S\n]+[^\s;&|-][^\s;&|]*` +
-		`[^\S\n]+["']?)\s*+(?:[^\s;&|"'(){}\x60]*[\\/])?(?:powershell|pwsh)(?:\.exe)?(?=\s)`
 	// PowerShell verbs/aliases that write registry entries when given a registry provider path.
 	regWriteVerb = `(?:sp|si|ni|set-item|new-item|md|mkdir)`
 )
+
+// Wrapper names in the shell package's table that read as ssh, and every other wrapper name, longest first, as regular expression
+// alternations for the PowerShell launcher anchor.
+var sshNames, wrapperNames = func() (string, string) {
+	var ssh, others []string
+	for _, name := range shell.WrapperNames() {
+		if base, _ := shell.WrapperName(name); base == "ssh" {
+			ssh = append(ssh, regexp.QuoteMeta(name))
+		} else {
+			others = append(others, regexp.QuoteMeta(name))
+		}
+	}
+	slices.SortStableFunc(others, func(a, b string) int { return len(b) - len(a) })
+	return `(?:` + strings.Join(ssh, "|") + `)`, `(?:` + strings.Join(others, "|") + `)`
+}()
+
+// Command-position anchor for powershell or pwsh across separators, launchers (any wrapper in the table, cmd's start, and timeout with
+// its duration), cmd /c, and ssh.
+var psExeAtCmdPos = `(?:^|[;&|({` + "`" + `]|\n(?![^\S\n]*+\n)` +
+	`|(?:^|[;&|({` + "`" + `]|\n(?![^\S\n]*+\n))\s*+(?:timeout\s+\S+|` + wrapperNames + `|start)` +
+	psLauncherOptions + `\s` +
+	`|\bcmd(?:\.exe)?\s+/[ck]\s+["']?` +
+	`|(?:^|[;&|({` + "`" + `]|\n(?![^\S\n]*+\n))[^\S\n]*+` + sshNames + `(?:[^\S\n]+-[^\s;&|]+(?:[^\S\n]+[^\s;&|-][^\s;&|]*)?)*[^\S\n]+[^\s;&|-][^\s;&|]*` +
+	`[^\S\n]+["']?)\s*+(?:[^\s;&|"'(){}\x60]*[\\/])?(?:powershell|pwsh)(?:\.exe)?(?=\s)`

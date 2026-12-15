@@ -17,7 +17,7 @@ import (
 var modes = []string{ModeNotify, ModeBoth, ModeWake}
 
 // SQL columns matching scanSubscription field order.
-const subscriptionColumns = "task_id, place, chat, thread, kind, person, scope, profile, mode, created_at, seen, pinged, failures"
+const subscriptionColumns = "task_id, place, chat, thread, kind, person, scope, profile, mode, created_at, seen, pinged, failures, author"
 
 // SQL WHERE predicate matching a subscription composite primary key.
 const subscriptionKey = "task_id = ? AND place = ? AND chat = ? AND thread = ?"
@@ -31,16 +31,18 @@ func (sub Subscription) key() []any {
 func scanSubscription(row scanner) (Subscription, error) {
 	var sub Subscription
 	var created int64
+	var author string
 	err := row.Scan(&sub.Task, &sub.Place, &sub.Chat, &sub.Thread, &sub.Kind, &sub.Person, &sub.Scope, &sub.Profile, &sub.Mode, &created,
-		&sub.Seen, &sub.Pinged, &sub.Failures)
+		&sub.Seen, &sub.Pinged, &sub.Failures, &author)
 	if err != nil {
 		return Subscription{}, err
 	}
-	sub.Created = time.Unix(created, 0)
+	sub.Created, sub.By = time.Unix(created, 0), authorOf(author)
 	return sub, nil
 }
 
-// Subscribe inserts or updates a subscription, returning whether a new row was created.
+// Subscribe inserts or updates a subscription, returning whether a new row was created. When a chat sender (sub.By) updates
+// an existing subscription, triggered wakes switch to that sender. Local users preserve the existing sender.
 func (s *Store) Subscribe(ctx context.Context, sub Subscription) (bool, error) {
 	sub.Place, sub.Chat, sub.Thread = strings.TrimSpace(sub.Place), strings.TrimSpace(sub.Chat), strings.TrimSpace(sub.Thread)
 	sub.Profile, sub.Person, sub.Scope = strings.TrimSpace(sub.Profile), strings.TrimSpace(sub.Person), strings.TrimSpace(sub.Scope)
@@ -58,10 +60,11 @@ func (s *Store) Subscribe(ctx context.Context, sub Subscription) (bool, error) {
 		if _, err := t.task(sub.Task); err != nil {
 			return err
 		}
+		by := authorText(sub.By)
 		made, err := t.Exec(`INSERT OR IGNORE INTO subscriptions (task_id, place, chat, thread, kind, person, scope, profile, mode, `+
-			`created_at, seen) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(id), 0) FROM task_events WHERE task_id = ?))`,
-			sub.Task, sub.Place, sub.Chat, sub.Thread, cmp.Or(kind, "dm"), sub.Person, sub.Scope, sub.Profile, cmp.Or(mode, ModeNotify),
-			t.now.Unix(), sub.Task)
+			`created_at, seen, author) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(id), 0) FROM task_events WHERE task_id = ?), `+
+			`?)`, sub.Task, sub.Place, sub.Chat, sub.Thread, cmp.Or(kind, "dm"), sub.Person, sub.Scope, sub.Profile, cmp.Or(mode, ModeNotify),
+			t.now.Unix(), sub.Task, by)
 		if err != nil {
 			return err
 		}
@@ -76,8 +79,9 @@ func (s *Store) Subscribe(ctx context.Context, sub Subscription) (bool, error) {
 		_, err = t.Exec(`UPDATE subscriptions SET kind = CASE WHEN ? = '' THEN kind ELSE ? END, `+
 			`mode = CASE WHEN ? = '' THEN mode ELSE ? END, scope = CASE WHEN ? = '' THEN scope ELSE ? END, `+
 			`person = CASE WHEN person = '' THEN ? ELSE person END, `+
-			`profile = CASE WHEN profile = '' THEN ? ELSE profile END, failures = 0 WHERE `+subscriptionKey,
-			append([]any{kind, kind, mode, mode, sub.Scope, sub.Scope, sub.Person, sub.Profile}, sub.key()...)...)
+			`profile = CASE WHEN profile = '' THEN ? ELSE profile END, author = CASE WHEN ? = '' THEN author ELSE ? END, `+
+			`failures = 0 WHERE `+subscriptionKey,
+			append([]any{kind, kind, mode, mode, sub.Scope, sub.Scope, sub.Person, sub.Profile, by, by}, sub.key()...)...)
 		return err
 	})
 	return added, err
@@ -224,7 +228,8 @@ func (t *tx) inherit(from, to string) error {
 		return nil
 	}
 	_, err := t.Exec(`INSERT OR IGNORE INTO subscriptions (task_id, place, chat, thread, kind, person, scope, profile, mode, `+
-		`created_at, seen) SELECT ?, place, chat, thread, kind, person, scope, profile, mode, ?, `+
-		`(SELECT COALESCE(MAX(id), 0) FROM task_events WHERE task_id = ?) FROM subscriptions WHERE task_id = ?`, to, t.now.Unix(), to, from)
+		`created_at, seen, author) SELECT ?, place, chat, thread, kind, person, scope, profile, mode, ?, `+
+		`(SELECT COALESCE(MAX(id), 0) FROM task_events WHERE task_id = ?), author FROM subscriptions WHERE task_id = ?`, to, t.now.Unix(),
+		to, from)
 	return err
 }

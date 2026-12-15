@@ -2,6 +2,7 @@ package gguf
 
 import (
 	"crypto/sha256"
+	"errors"
 	"slices"
 	"strings"
 	"sync"
@@ -48,12 +49,18 @@ func probe(source string) Abilities {
 		return Abilities{}
 	}
 	messages := []map[string]any{{"role": "system", "content": "s"}, {"role": "user", "content": "u"}}
+	// Stop probing once a render hits the time or step limit, keeping whatever capabilities were detected so far.
+	spent := false
 	render := func(c chat.Conversation) (string, bool) {
+		if spent {
+			return "", false
+		}
 		if c.Messages == nil {
 			c.Messages = messages
 		}
 		c.AddGenerationPrompt = c.Messages[len(c.Messages)-1]["role"] != "assistant"
 		out, err := t.Conversation(c)
+		spent = errors.Is(err, chat.ErrLimit)
 		return out, err == nil
 	}
 	plain, ok := render(chat.Conversation{})

@@ -318,7 +318,9 @@ func (s *store) historyWrite(ctx context.Context, tx *sql.Tx, c change) (*author
 }
 
 // mutationResult builds the stored receipt map containing session_id, revision, execution_generation,
-// operation, and any command-specific result fields.
+// operation, and any command-specific result fields. It also records expected_revision (and expected_generation
+// when provided) so a retry omitting the fence can read back the original fence and match the first attempt's
+// digest after the committed change has advanced the session revision.
 func mutationResult(ctx context.Context, tx *sql.Tx, c change, fields map[string]any) (map[string]any, error) {
 	var revision, generation any
 	var stored, turn int64
@@ -334,7 +336,11 @@ func mutationResult(ctx context.Context, tx *sql.Tx, c change, fields map[string
 	default:
 		revision, generation = stored, turn
 	}
-	result := map[string]any{"session_id": c.Session, "revision": revision, "execution_generation": generation, "operation": c.command.Operation()}
+	result := map[string]any{"session_id": c.Session, "revision": revision, "execution_generation": generation, "operation": c.command.Operation(),
+		"expected_revision": int64(c.Revision)}
+	if c.Generation != nil {
+		result["expected_generation"] = int64(*c.Generation)
+	}
 	maps.Copy(result, fields)
 	return result, nil
 }
@@ -437,6 +443,24 @@ func (s *store) applyMetadata(ctx context.Context, tx *sql.Tx, session string, p
 	for _, key := range slices.Sorted(maps.Keys(payload)) {
 		value := payload[key]
 		switch key {
+		case "system_prompt":
+			if value == "" {
+				value = nil
+			}
+			if err := mergeConfig(ctx, tx, session, map[string]any{authority.APISystemPrompt: value}); err != nil {
+				return applied{}, err
+			}
+			// Only the command digest needs the prompt, so its contents stay out of the receipt result.
+			add(session)
+		case "end_reason":
+			reason, _ := value.(string)
+			if !sessions.Boundary(reason) && reason != sessions.EndImported && !sessions.IsLedger(reason) {
+				return applied{}, fault.Refuse(fault.ReasonInvalidParams, "end_reason", "invalid conversation end reason")
+			}
+			if _, err := endSession(ctx, tx, session, reason); err != nil {
+				return applied{}, err
+			}
+			add(session)
 		case "title":
 			title, _ := value.(string)
 			if fields[key], err = s.renameOn(ctx, tx, session, title, scope, add); err != nil {

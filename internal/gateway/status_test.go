@@ -2,16 +2,68 @@ package gateway
 
 import (
 	"context"
+	"errors"
 	"os"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/gateway/access"
 	accessconfig "github.com/nickheyer/icebath/v2/internal/gateway/access/config"
 	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 )
+
+type provisioningConnection struct {
+	Connection
+	ready, closed chan struct{}
+	onIdentity    func()
+}
+
+func (c *provisioningConnection) Ready() <-chan struct{} { return c.ready }
+
+func (c *provisioningConnection) Identity() Person {
+	if c.onIdentity != nil {
+		c.onIdentity()
+	}
+	return Person{}
+}
+
+func (c *provisioningConnection) Close() error {
+	close(c.closed)
+	return nil
+}
+
+func TestLossWhileConnectingCannotPublishAFailedAdapter(t *testing.T) {
+	for _, phase := range []string{"during dial", "during claim"} {
+		t.Run(phase, func(t *testing.T) {
+			g, original, _, conn, cfg := routed(t)
+			platform := original.Platform
+			pending := &provisioningConnection{Connection: conn, ready: make(chan struct{}), closed: make(chan struct{})}
+			platform.Connect = func(_ context.Context, l *Link) (Connection, error) {
+				lost := func() { l.Lost(Stop(errors.New("provisioning failed"))) }
+				if phase == "during dial" {
+					lost()
+				} else {
+					pending.onIdentity = lost
+				}
+				close(pending.ready)
+				return pending, nil
+			}
+			link := g.link(cfg, platform, "")
+			g.connect(link)
+			select {
+			case <-pending.closed:
+			case <-time.After(time.Second):
+				t.Fatal("failed adapter was not closed")
+			}
+			if link.state != Failed || !link.parked() || link.conn != nil || link.tries != 1 {
+				t.Fatalf("state=%s, parked=%v, conn=%v, tries=%d", link.state, link.parked(), link.conn, link.tries)
+			}
+		})
+	}
+}
 
 // Verify platform status reporting, enable/disable listing, and profile-specific hints.
 func TestHowTheChatAppsStand(t *testing.T) {

@@ -114,6 +114,21 @@ func TestAPingPongStopsAtTheLimitOnBothSides(t *testing.T) {
 	}
 }
 
+// Verify that turns a webhook route starts never use up a bot exchange: the route's sender is no bot, so each event's first message to
+// a teammate is the first of a fresh exchange however many events came before.
+func TestWebhookEventsEachStartAFreshExchange(t *testing.T) {
+	t.Parallel()
+	s := chainStore(t)
+	guard := guardOf(2, true)
+	route := tools.Author{ID: "webhook:deploys", Name: "Webhook deploys"}
+	for n := 1; n <= 5; n++ {
+		a := admit(t, s, "alpha", []string{"bot:beta"}, fmt.Sprint(n), fmt.Sprintf("turn-%d", n), route, guard)
+		if why := refusalOf(a, "bot:beta"); why != "" || a.Hop != 1 {
+			t.Fatalf("message of webhook event %d: hop %d, refusal %q; want hop 1 and no refusal", n, a.Hop, why)
+		}
+	}
+}
+
 // Verify that a sender cannot lower the hop counter and that each call within a turn increments hops.
 func TestTheCountCannotBeLoweredAndEveryCallIsAMessageMore(t *testing.T) {
 	t.Parallel()

@@ -218,9 +218,14 @@ func (x *Row) GetRows() []*Row {
 type Section struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Section identifier used to filter single-section reports (for example, "models").
-	Name          string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	Title         string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
-	Rows          []*Row `protobuf:"bytes,3,rep,name=rows,proto3" json:"rows,omitempty"`
+	Name  string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Title string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
+	Rows  []*Row `protobuf:"bytes,3,rep,name=rows,proto3" json:"rows,omitempty"`
+	// True for a section about the calling window's own terminal, which that window built in its own process.
+	Window bool `protobuf:"varint,4,opt,name=window,proto3" json:"window,omitempty"`
+	// Display position of the section; lower appears first. A server merging a window's sections into its own report sorts by it, so
+	// each window section lands where it would on the window's own server.
+	Order         int32 `protobuf:"varint,5,opt,name=order,proto3" json:"order,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -274,6 +279,20 @@ func (x *Section) GetRows() []*Row {
 		return x.Rows
 	}
 	return nil
+}
+
+func (x *Section) GetWindow() bool {
+	if x != nil {
+		return x.Window
+	}
+	return false
+}
+
+func (x *Section) GetOrder() int32 {
+	if x != nil {
+		return x.Order
+	}
+	return 0
 }
 
 type ReportRequest struct {
@@ -1189,6 +1208,238 @@ func (x *HealthResponse) GetReport() *ReportDelivery {
 	return nil
 }
 
+// Opens the stream of asks the server sends the calling window.
+type AsksRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AsksRequest) Reset() {
+	*x = AsksRequest{}
+	mi := &file_icebath_status_v1_status_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AsksRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AsksRequest) ProtoMessage() {}
+
+func (x *AsksRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_status_v1_status_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AsksRequest.ProtoReflect.Descriptor instead.
+func (*AsksRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_status_v1_status_proto_rawDescGZIP(), []int{13}
+}
+
+// Report sections the server asks the window to build in its own process for one Report or Dump call.
+type Ask struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Identifier the window echoes in its Answer.
+	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// The report the window's sections join: profile, depth, section filter and secret masking. The window builds only its own
+	// sections, the ones it marks window, and a section filter that names none of them leaves its answer empty.
+	Report *ReportRequest `protobuf:"bytes,2,opt,name=report,proto3" json:"report,omitempty"`
+	// True when the call that asked ended before the window answered: it was cancelled or passed its deadline. The server sends it as
+	// a further Ask carrying only the id of the earlier one; the window stops building the sections of that ask and sends no answer.
+	Ended         bool `protobuf:"varint,3,opt,name=ended,proto3" json:"ended,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Ask) Reset() {
+	*x = Ask{}
+	mi := &file_icebath_status_v1_status_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Ask) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Ask) ProtoMessage() {}
+
+func (x *Ask) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_status_v1_status_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Ask.ProtoReflect.Descriptor instead.
+func (*Ask) Descriptor() ([]byte, []int) {
+	return file_icebath_status_v1_status_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *Ask) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *Ask) GetReport() *ReportRequest {
+	if x != nil {
+		return x.Report
+	}
+	return nil
+}
+
+func (x *Ask) GetEnded() bool {
+	if x != nil {
+		return x.Ended
+	}
+	return false
+}
+
+// The window's answer to one ask.
+type AnswerRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Identifier of the ask answered.
+	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// Sections the window built for the ask, each marked window.
+	Sections []*Section `protobuf:"bytes,2,rep,name=sections,proto3" json:"sections,omitempty"`
+	// Why the window could not build its sections, as a sentence, or empty when it built them. The server counts it as one broken
+	// section of the report.
+	Error string `protobuf:"bytes,3,opt,name=error,proto3" json:"error,omitempty"`
+	// Count of the window's sections it omitted because they took too long, which the server adds to ReportResponse.late.
+	Late int32 `protobuf:"varint,4,opt,name=late,proto3" json:"late,omitempty"`
+	// Count of the window's sections it omitted because they failed, which the server adds to ReportResponse.broken.
+	Broken        int32 `protobuf:"varint,5,opt,name=broken,proto3" json:"broken,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AnswerRequest) Reset() {
+	*x = AnswerRequest{}
+	mi := &file_icebath_status_v1_status_proto_msgTypes[15]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AnswerRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AnswerRequest) ProtoMessage() {}
+
+func (x *AnswerRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_status_v1_status_proto_msgTypes[15]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AnswerRequest.ProtoReflect.Descriptor instead.
+func (*AnswerRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_status_v1_status_proto_rawDescGZIP(), []int{15}
+}
+
+func (x *AnswerRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *AnswerRequest) GetSections() []*Section {
+	if x != nil {
+		return x.Sections
+	}
+	return nil
+}
+
+func (x *AnswerRequest) GetError() string {
+	if x != nil {
+		return x.Error
+	}
+	return ""
+}
+
+func (x *AnswerRequest) GetLate() int32 {
+	if x != nil {
+		return x.Late
+	}
+	return 0
+}
+
+func (x *AnswerRequest) GetBroken() int32 {
+	if x != nil {
+		return x.Broken
+	}
+	return 0
+}
+
+// Whether the server still wanted the answer.
+type AnswerResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// True when the call that asked already ended or stopped waiting, so the answer was dropped.
+	Gone          bool `protobuf:"varint,1,opt,name=gone,proto3" json:"gone,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AnswerResponse) Reset() {
+	*x = AnswerResponse{}
+	mi := &file_icebath_status_v1_status_proto_msgTypes[16]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AnswerResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AnswerResponse) ProtoMessage() {}
+
+func (x *AnswerResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_status_v1_status_proto_msgTypes[16]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AnswerResponse.ProtoReflect.Descriptor instead.
+func (*AnswerResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_status_v1_status_proto_rawDescGZIP(), []int{16}
+}
+
+func (x *AnswerResponse) GetGone() bool {
+	if x != nil {
+		return x.Gone
+	}
+	return false
+}
+
 var File_icebath_status_v1_status_proto protoreflect.FileDescriptor
 
 const file_icebath_status_v1_status_proto_rawDesc = "" +
@@ -1199,11 +1450,13 @@ const file_icebath_status_v1_status_proto_rawDesc = "" +
 	"\x05value\x18\x02 \x01(\tR\x05value\x12+\n" +
 	"\x04mark\x18\x03 \x01(\x0e2\x17.icebath.status.v1.MarkR\x04mark\x12\x14\n" +
 	"\x05notes\x18\x04 \x03(\tR\x05notes\x12*\n" +
-	"\x04rows\x18\x05 \x03(\v2\x16.icebath.status.v1.RowR\x04rows\"_\n" +
+	"\x04rows\x18\x05 \x03(\v2\x16.icebath.status.v1.RowR\x04rows\"\x8d\x01\n" +
 	"\aSection\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
 	"\x05title\x18\x02 \x01(\tR\x05title\x12*\n" +
-	"\x04rows\x18\x03 \x03(\v2\x16.icebath.status.v1.RowR\x04rows\"\x8b\x01\n" +
+	"\x04rows\x18\x03 \x03(\v2\x16.icebath.status.v1.RowR\x04rows\x12\x16\n" +
+	"\x06window\x18\x04 \x01(\bR\x06window\x12\x14\n" +
+	"\x05order\x18\x05 \x01(\x05R\x05order\"\x8b\x01\n" +
 	"\rReportRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12.\n" +
 	"\x05depth\x18\x02 \x01(\x0e2\x18.icebath.status.v1.DepthR\x05depth\x12\x18\n" +
@@ -1296,7 +1549,20 @@ const file_icebath_status_v1_status_proto_rawDesc = "" +
 	"\aversion\x18\x05 \x01(\tR\aversion\x127\n" +
 	"\x06memory\x18\x06 \x01(\v2\x1f.icebath.status.v1.MemoryHealthR\x06memory\x121\n" +
 	"\x04disk\x18\a \x01(\v2\x1d.icebath.status.v1.DiskHealthR\x04disk\x129\n" +
-	"\x06report\x18\b \x01(\v2!.icebath.status.v1.ReportDeliveryR\x06report*>\n" +
+	"\x06report\x18\b \x01(\v2!.icebath.status.v1.ReportDeliveryR\x06report\"\r\n" +
+	"\vAsksRequest\"e\n" +
+	"\x03Ask\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x128\n" +
+	"\x06report\x18\x02 \x01(\v2 .icebath.status.v1.ReportRequestR\x06report\x12\x14\n" +
+	"\x05ended\x18\x03 \x01(\bR\x05ended\"\x99\x01\n" +
+	"\rAnswerRequest\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x126\n" +
+	"\bsections\x18\x02 \x03(\v2\x1a.icebath.status.v1.SectionR\bsections\x12\x14\n" +
+	"\x05error\x18\x03 \x01(\tR\x05error\x12\x12\n" +
+	"\x04late\x18\x04 \x01(\x05R\x04late\x12\x16\n" +
+	"\x06broken\x18\x05 \x01(\x05R\x06broken\"$\n" +
+	"\x0eAnswerResponse\x12\x12\n" +
+	"\x04gone\x18\x01 \x01(\bR\x04gone*>\n" +
 	"\x05Depth\x12\x15\n" +
 	"\x11DEPTH_UNSPECIFIED\x10\x00\x12\x0e\n" +
 	"\n" +
@@ -1312,7 +1578,10 @@ const file_icebath_status_v1_status_proto_rawDesc = "" +
 	"\rStatusService\x12M\n" +
 	"\x06Report\x12 .icebath.status.v1.ReportRequest\x1a!.icebath.status.v1.ReportResponse\x12G\n" +
 	"\x04Dump\x12\x1e.icebath.status.v1.DumpRequest\x1a\x1f.icebath.status.v1.DumpResponse\x12M\n" +
-	"\x06Health\x12 .icebath.status.v1.HealthRequest\x1a!.icebath.status.v1.HealthResponseB\xce\x01\n" +
+	"\x06Health\x12 .icebath.status.v1.HealthRequest\x1a!.icebath.status.v1.HealthResponse2\xa6\x01\n" +
+	"\x13StatusWindowService\x12@\n" +
+	"\x04Asks\x12\x1e.icebath.status.v1.AsksRequest\x1a\x16.icebath.status.v1.Ask0\x01\x12M\n" +
+	"\x06Answer\x12 .icebath.status.v1.AnswerRequest\x1a!.icebath.status.v1.AnswerResponseB\xce\x01\n" +
 	"\x15com.icebath.status.v1B\vStatusProtoP\x01ZBgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/status/v1;statusv1\xa2\x02\x03ISX\xaa\x02\x11Icebath.Status.V1\xca\x02\x11Icebath\\Status\\V1\xe2\x02\x1dIcebath\\Status\\V1\\GPBMetadata\xea\x02\x13Icebath::Status::V1b\x06proto3"
 
 var (
@@ -1328,7 +1597,7 @@ func file_icebath_status_v1_status_proto_rawDescGZIP() []byte {
 }
 
 var file_icebath_status_v1_status_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_icebath_status_v1_status_proto_msgTypes = make([]protoimpl.MessageInfo, 13)
+var file_icebath_status_v1_status_proto_msgTypes = make([]protoimpl.MessageInfo, 17)
 var file_icebath_status_v1_status_proto_goTypes = []any{
 	(Depth)(0),                    // 0: icebath.status.v1.Depth
 	(Mark)(0),                     // 1: icebath.status.v1.Mark
@@ -1345,8 +1614,12 @@ var file_icebath_status_v1_status_proto_goTypes = []any{
 	(*DiskHealth)(nil),            // 12: icebath.status.v1.DiskHealth
 	(*ReportDelivery)(nil),        // 13: icebath.status.v1.ReportDelivery
 	(*HealthResponse)(nil),        // 14: icebath.status.v1.HealthResponse
-	(*timestamppb.Timestamp)(nil), // 15: google.protobuf.Timestamp
-	(*durationpb.Duration)(nil),   // 16: google.protobuf.Duration
+	(*AsksRequest)(nil),           // 15: icebath.status.v1.AsksRequest
+	(*Ask)(nil),                   // 16: icebath.status.v1.Ask
+	(*AnswerRequest)(nil),         // 17: icebath.status.v1.AnswerRequest
+	(*AnswerResponse)(nil),        // 18: icebath.status.v1.AnswerResponse
+	(*timestamppb.Timestamp)(nil), // 19: google.protobuf.Timestamp
+	(*durationpb.Duration)(nil),   // 20: google.protobuf.Duration
 }
 var file_icebath_status_v1_status_proto_depIdxs = []int32{
 	1,  // 0: icebath.status.v1.Row.mark:type_name -> icebath.status.v1.Mark
@@ -1354,30 +1627,36 @@ var file_icebath_status_v1_status_proto_depIdxs = []int32{
 	2,  // 2: icebath.status.v1.Section.rows:type_name -> icebath.status.v1.Row
 	0,  // 3: icebath.status.v1.ReportRequest.depth:type_name -> icebath.status.v1.Depth
 	3,  // 4: icebath.status.v1.ReportResponse.sections:type_name -> icebath.status.v1.Section
-	15, // 5: icebath.status.v1.ReportResponse.read:type_name -> google.protobuf.Timestamp
-	15, // 6: icebath.status.v1.PlatformHealth.retrying_since:type_name -> google.protobuf.Timestamp
-	15, // 7: icebath.status.v1.PlatformHealth.updated_at:type_name -> google.protobuf.Timestamp
-	15, // 8: icebath.status.v1.MemoryHealth.sampled_at:type_name -> google.protobuf.Timestamp
+	19, // 5: icebath.status.v1.ReportResponse.read:type_name -> google.protobuf.Timestamp
+	19, // 6: icebath.status.v1.PlatformHealth.retrying_since:type_name -> google.protobuf.Timestamp
+	19, // 7: icebath.status.v1.PlatformHealth.updated_at:type_name -> google.protobuf.Timestamp
+	19, // 8: icebath.status.v1.MemoryHealth.sampled_at:type_name -> google.protobuf.Timestamp
 	10, // 9: icebath.status.v1.MemoryHealth.memory_stall:type_name -> icebath.status.v1.PressureStall
 	10, // 10: icebath.status.v1.MemoryHealth.io_stall:type_name -> icebath.status.v1.PressureStall
-	15, // 11: icebath.status.v1.ReportDelivery.last_at:type_name -> google.protobuf.Timestamp
-	15, // 12: icebath.status.v1.ReportDelivery.next_at:type_name -> google.protobuf.Timestamp
-	16, // 13: icebath.status.v1.ReportDelivery.interval:type_name -> google.protobuf.Duration
+	19, // 11: icebath.status.v1.ReportDelivery.last_at:type_name -> google.protobuf.Timestamp
+	19, // 12: icebath.status.v1.ReportDelivery.next_at:type_name -> google.protobuf.Timestamp
+	20, // 13: icebath.status.v1.ReportDelivery.interval:type_name -> google.protobuf.Duration
 	9,  // 14: icebath.status.v1.HealthResponse.platforms:type_name -> icebath.status.v1.PlatformHealth
 	11, // 15: icebath.status.v1.HealthResponse.memory:type_name -> icebath.status.v1.MemoryHealth
 	12, // 16: icebath.status.v1.HealthResponse.disk:type_name -> icebath.status.v1.DiskHealth
 	13, // 17: icebath.status.v1.HealthResponse.report:type_name -> icebath.status.v1.ReportDelivery
-	4,  // 18: icebath.status.v1.StatusService.Report:input_type -> icebath.status.v1.ReportRequest
-	6,  // 19: icebath.status.v1.StatusService.Dump:input_type -> icebath.status.v1.DumpRequest
-	8,  // 20: icebath.status.v1.StatusService.Health:input_type -> icebath.status.v1.HealthRequest
-	5,  // 21: icebath.status.v1.StatusService.Report:output_type -> icebath.status.v1.ReportResponse
-	7,  // 22: icebath.status.v1.StatusService.Dump:output_type -> icebath.status.v1.DumpResponse
-	14, // 23: icebath.status.v1.StatusService.Health:output_type -> icebath.status.v1.HealthResponse
-	21, // [21:24] is the sub-list for method output_type
-	18, // [18:21] is the sub-list for method input_type
-	18, // [18:18] is the sub-list for extension type_name
-	18, // [18:18] is the sub-list for extension extendee
-	0,  // [0:18] is the sub-list for field type_name
+	4,  // 18: icebath.status.v1.Ask.report:type_name -> icebath.status.v1.ReportRequest
+	3,  // 19: icebath.status.v1.AnswerRequest.sections:type_name -> icebath.status.v1.Section
+	4,  // 20: icebath.status.v1.StatusService.Report:input_type -> icebath.status.v1.ReportRequest
+	6,  // 21: icebath.status.v1.StatusService.Dump:input_type -> icebath.status.v1.DumpRequest
+	8,  // 22: icebath.status.v1.StatusService.Health:input_type -> icebath.status.v1.HealthRequest
+	15, // 23: icebath.status.v1.StatusWindowService.Asks:input_type -> icebath.status.v1.AsksRequest
+	17, // 24: icebath.status.v1.StatusWindowService.Answer:input_type -> icebath.status.v1.AnswerRequest
+	5,  // 25: icebath.status.v1.StatusService.Report:output_type -> icebath.status.v1.ReportResponse
+	7,  // 26: icebath.status.v1.StatusService.Dump:output_type -> icebath.status.v1.DumpResponse
+	14, // 27: icebath.status.v1.StatusService.Health:output_type -> icebath.status.v1.HealthResponse
+	16, // 28: icebath.status.v1.StatusWindowService.Asks:output_type -> icebath.status.v1.Ask
+	18, // 29: icebath.status.v1.StatusWindowService.Answer:output_type -> icebath.status.v1.AnswerResponse
+	25, // [25:30] is the sub-list for method output_type
+	20, // [20:25] is the sub-list for method input_type
+	20, // [20:20] is the sub-list for extension type_name
+	20, // [20:20] is the sub-list for extension extendee
+	0,  // [0:20] is the sub-list for field type_name
 }
 
 func init() { file_icebath_status_v1_status_proto_init() }
@@ -1393,9 +1672,9 @@ func file_icebath_status_v1_status_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_icebath_status_v1_status_proto_rawDesc), len(file_icebath_status_v1_status_proto_rawDesc)),
 			NumEnums:      2,
-			NumMessages:   13,
+			NumMessages:   17,
 			NumExtensions: 0,
-			NumServices:   1,
+			NumServices:   2,
 		},
 		GoTypes:           file_icebath_status_v1_status_proto_goTypes,
 		DependencyIndexes: file_icebath_status_v1_status_proto_depIdxs,

@@ -234,6 +234,45 @@ func TestValidate(t *testing.T) {
 	if text := Validate("mcp_probe_format", formatted, map[string]any{"when": "tomorrow"}); text != "" {
 		t.Fatalf("format constraint unexpectedly enforced: %s", text)
 	}
+
+	anyOf := object(map[string]any{
+		"x": map[string]any{
+			"anyOf": []any{
+				map[string]any{"type": "string"},
+				map[string]any{
+					"type":       "object",
+					"properties": map[string]any{"b": map[string]any{"type": "integer"}},
+				},
+			},
+		},
+	}, "x")
+	if got := refused(t, Validate("mcp_probe_anyof", anyOf, map[string]any{"x": map[string]any{"b": "y"}})); got["path"] != "arguments.x.b" ||
+		got["constraint"] != "type" {
+		t.Fatalf("anyOf deeper branch mismatch: %v", got)
+	}
+	if got := refused(t, Validate("mcp_probe_anyof", anyOf, map[string]any{"x": 5})); got["path"] != "arguments.x" ||
+		got["constraint"] != "anyOf" {
+		t.Fatalf("anyOf tied branch mismatch: %v", got)
+	}
+	withReq := object(map[string]any{
+		"req": map[string]any{"type": "string"},
+		"x":   anyOf["properties"].(map[string]any)["x"],
+	}, "req", "x")
+	if got := refused(t, Validate("mcp_probe_anyof_req", withReq, map[string]any{"x": map[string]any{"b": "y"}})); got["path"] != "arguments" ||
+		got["constraint"] != "required" {
+		t.Fatalf("top-level required over anyOf: %v", got)
+	}
+	nestedReq := object(map[string]any{
+		"outer": map[string]any{
+			"type":       "object",
+			"required":   []any{"req"},
+			"properties": map[string]any{"req": map[string]any{"type": "string"}, "x": anyOf["properties"].(map[string]any)["x"]},
+		},
+	}, "outer")
+	if got := refused(t, Validate("mcp_probe_nested_req", nestedReq, map[string]any{"outer": map[string]any{"x": map[string]any{"b": "y"}}})); got["path"] != "arguments.outer" ||
+		got["constraint"] != "required" {
+		t.Fatalf("shallow required over deeper anyOf: %v", got)
+	}
 }
 
 func TestCalls(t *testing.T) {

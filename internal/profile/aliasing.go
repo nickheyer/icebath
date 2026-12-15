@@ -2,13 +2,10 @@ package profile
 
 import (
 	"cmp"
-	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -126,28 +123,20 @@ func (p *Profiles) ShellAliases() ([]ShellAlias, string, bool, error) {
 	if folder == "" {
 		return nil, "", false, nil
 	}
-	entries, err := os.ReadDir(folder)
+	all, err := p.AllAliases()
 	if err != nil {
-		if os.IsNotExist(err) {
-			return nil, folder, onPath, nil
-		}
 		return nil, folder, onPath, err
 	}
-	data := filepath.Clean(p.config.Dir())
-	windows := runtime.GOOS == "windows"
 	var out []ShellAlias
-	for _, entry := range entries {
-		path := filepath.Join(folder, entry.Name())
-		ext := filepath.Ext(entry.Name())
-		if strings.HasPrefix(entry.Name(), ".") || !fsx.IsFile(path) || windows && !strings.EqualFold(ext, ".bat") || !windows && ext != "" {
-			continue
+	for name, commands := range all {
+		orphan := !p.Exists(name)
+		for _, command := range commands {
+			path, err := AliasPath(command)
+			if err != nil {
+				continue
+			}
+			out = append(out, ShellAlias{Alias: command, Profile: name, Path: filepath.Clean(path), Orphan: orphan})
 		}
-		found, ok := readAlias(path)
-		if !ok || !sameFolder(found.folder, data) {
-			continue
-		}
-		out = append(out, ShellAlias{Alias: strings.TrimSuffix(entry.Name(), ext), Profile: found.profile, Path: path,
-			Orphan: !p.Exists(found.profile)})
 	}
 	slices.SortFunc(out, func(a, b ShellAlias) int { return strings.Compare(a.Alias, b.Alias) })
 	return out, folder, onPath, nil
@@ -161,14 +150,4 @@ func (p *Profiles) Aliases() (map[string]string, error) {
 // AllAliases returns a map from profile name to all sorted launcher aliases for this Profiles data directory.
 func (p *Profiles) AllAliases() (map[string][]string, error) {
 	return allAliasesOf(filepath.Clean(p.config.Dir()))
-}
-
-// AliasOf returns the primary launcher alias for profile in this Profiles data directory, or empty if none exists.
-func (p *Profiles) AliasOf(profile string) (string, error) {
-	canon, err := Normalize(profile)
-	if err != nil {
-		return "", err
-	}
-	aliases, err := p.Aliases()
-	return aliases[canon], err
 }

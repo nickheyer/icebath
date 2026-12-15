@@ -2,13 +2,16 @@
 package tools
 
 import (
+	"cmp"
 	"context"
 	"fmt"
+	"path/filepath"
 	"strconv"
 	"strings"
 
 	"github.com/nickheyer/icebath/v2/internal/speech"
 	speechconfig "github.com/nickheyer/icebath/v2/internal/speech/config"
+	"github.com/nickheyer/icebath/v2/internal/terminal"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -18,7 +21,7 @@ import (
 const Name = "text_to_speech"
 
 // configured is appended to the tool description when the user configures the voice directly.
-const configured = "Voice and provider are user-configured (built-in providers like edge/openai or custom command providers under tts.providers.<name>), " +
+const configured = "Voice and provider are user-configured (a built-in service, or a custom command under tts.providers.<name>), " +
 	"not model-selected."
 
 // description is the base tool description before appending the audio cache directory.
@@ -27,10 +30,12 @@ const description = "Convert text to speech audio. Returns a MEDIA: path that th
 
 type registrant struct {
 	speech *speech.Speech
+	// Terminal host providing the session working directory for relative output paths when commands run locally
+	terminal *terminal.Terminal
 }
 
-func Register(registry *tools.Registry, sp *speech.Speech) {
-	registry.Register(&registrant{speech: sp})
+func Register(registry *tools.Registry, sp *speech.Speech, host *terminal.Terminal) {
+	registry.Register(&registrant{speech: sp, terminal: host})
 }
 
 func (r *registrant) Tools() []tools.Def {
@@ -39,7 +44,7 @@ func (r *registrant) Tools() []tools.Def {
 		Icon: tools.IconRecord, Subject: "text",
 		Schema:  schema("the profile's audio cache", nil, 0),
 		Dynamic: r.schema,
-		// Advertised only for voice providers with per-call voice selection; the handler explains when one is not.
+		// Advertised only for voice providers with per-call voice selection, and otherwise the handler returns an explanation.
 		Accepts: []string{"voice_id", "find_voices"},
 		Handler: r.speak,
 		// Check readiness without network probes or token renewal; speaking refreshes credentials as needed.
@@ -53,7 +58,47 @@ func (r *registrant) Tools() []tools.Def {
 		Summary: func(_ map[string]any, content string, length, _ int) string {
 			return fmt.Sprintf("[%s] generated audio (%s chars)", Name, strs.Thousands(length)) + tools.SummaryFailure(content)
 		},
+		// A clip saved where the model asks can land in a project and replace a file there, so that project is snapshotted first and
+		// what the call wrote is attributed to it.
+		Shell: r.saving,
+		// The output path and the request are checked inside the handler, which reports the start once nothing is left to refuse.
+		Starts: true,
 	}}
+}
+
+// saving reports the target directory for a text_to_speech call with an explicit output_path.
+// Clips written to the audio cache or rejected paths do not modify project files, so they return ok=false.
+func (r *registrant) saving(call *tools.Call) (string, string, bool) {
+	path, refusal := r.placed(call)
+	if path == "" || refusal != "" {
+		return "", "", false
+	}
+	given, _ := call.Args["output_path"].(string)
+	return "save speech to " + strings.TrimSpace(given), filepath.Dir(fsx.ExpandHome(path)), true
+}
+
+// placed resolves output_path for a text_to_speech call: absolute or ~/ paths are kept verbatim, while relative paths join against the
+// local session directory (or call.Env.Cwd) without cleaning so downstream path checks still catch "..". Returns ("", "") when no
+// output_path was provided, or a refusal when a relative path has no local session folder.
+func (r *registrant) placed(call *tools.Call) (string, string) {
+	given, _ := call.Args["output_path"].(string)
+	if strings.TrimSpace(given) == "" {
+		return "", ""
+	}
+	if filepath.IsAbs(fsx.ExpandHome(given)) {
+		return given, ""
+	}
+	cfg, base := call.Env.Config, ""
+	// A folder recorded for commands that run in a container, on another machine or on the user's computer is not a folder here.
+	if backend, err := r.terminal.Configured(cfg); err == nil && !backend.Remote && !backend.Container && !backend.Bound {
+		if recorded := r.terminal.Folder(cfg, call.SessionID); filepath.IsAbs(recorded) {
+			base = recorded
+		}
+	}
+	if base = cmp.Or(base, call.Env.Cwd); base == "" {
+		return "", "output_path " + given + " is relative, and this session has no folder to save it in. Use an absolute path."
+	}
+	return strings.TrimRight(base, `/\`) + string(filepath.Separator) + given, ""
 }
 
 // job constructs a speech.Job with profile settings, auxiliary models, and target platform.
@@ -98,10 +143,10 @@ func schema(cache string, picker *speech.Picker, limit int) map[string]any {
 // schema builds the dynamic session schema using the active profile's audio cache and voice limits.
 func (r *registrant) schema(env *tools.Env) map[string]any {
 	job := r.job(env)
-	voice := job.Speaker()
+	voice, ok := job.Speaker()
 	limit := 0
-	// Only include a specific character limit when a valid configured provider is selected.
-	if voice.Name == speech.Chosen(env.Config, speechconfig.TTSProvider) {
+	// Includes a character limit only when a speech voice is configured, because the limit belongs to that voice.
+	if ok {
 		limit = job.Limit(voice)
 	}
 	return schema(fsx.Tilde(job.AudioCache()), voice.Picker, limit)
@@ -116,11 +161,17 @@ func (r *registrant) speak(ctx context.Context, call *tools.Call) string {
 	job := r.job(call.Env)
 	args := call.Args
 	if query, ok := args["find_voices"]; ok && query != nil {
+		// Finding voices asks nothing and writes nothing here, so it starts at once.
+		call.Starting(ctx)
 		return r.find(ctx, job, query)
 	}
 	text, _ := args["text"].(string)
 	request := speech.Call{Text: text}
-	request.OutputPath, _ = args["output_path"].(string)
+	path, refusal := r.placed(call)
+	if refusal != "" {
+		return failure(refusal)
+	}
+	request.OutputPath, request.Start = path, call.Starting
 	request.Instructions, _ = args["instructions"].(string)
 	request.Voice, _ = args["voice_id"].(string)
 	if value, ok := args["speed"]; ok && value != nil {
@@ -131,7 +182,7 @@ func (r *registrant) speak(ctx context.Context, call *tools.Call) string {
 		request.Speed = &speed
 	}
 	spoken := job.TextToSpeech(ctx, request)
-	// The clip is for the person: a chat sends it when the reply does not, as a voice message where it is one.
+	// Attaches the audio clip to the call so chat platforms can send it as a voice note or attachment when the reply does not.
 	if spoken.Success {
 		call.Made, call.Voice = spoken.FilePaths, spoken.VoiceCompatible
 		if len(call.Made) == 0 && spoken.FilePath != "" {
@@ -175,10 +226,13 @@ func (r *registrant) find(ctx context.Context, job *speech.Job, query any) strin
 	if !ok {
 		return failure(`find_voices must be an object, e.g. {"query": "orc"}`)
 	}
-	voice := job.Speaker()
+	voice, ok := job.Speaker()
+	if !ok {
+		return failure("find_voices requires a configured text-to-speech voice for this profile. Configure a voice in /voice.")
+	}
 	if voice.Picker == nil {
-		return failure("find_voices needs a voice provider with per-call voice selection, such as ElevenLabs or an extension voice that lists its " +
-			"voices. The user's voice (tts.provider: " + voice.Name + ") is picked by the user.")
+		return failure("find_voices requires a voice provider that supports per-call voice selection and voice listing. The configured voice (" +
+			voice.Name + ") does not support voice search.")
 	}
 	page, err := voice.Picker.Find(ctx, job, asked)
 	if err != nil {

@@ -163,45 +163,11 @@ func readJob(file string) (job, bool) {
 	}
 }
 
-// wrapped returns the program arguments that start exe under a launchd agent via osascript. macOS Local Network Privacy attributes an
-// agent's sockets to the root process launchd spawns and blocks LAN connections from binaries without an application identity. Because
-// osascript is an Apple platform binary, spawning the server through NSTask preserves local network access. osascript ignores stop
-// signals, waits on a kernel event queue without polling WindowServer, forwards SIGTERM to the server until the queue reports the
-// server's exit, which ends the wait whether or not NSTask has noticed it yet, and maps HeldExit to 0 so KeepAlive leaves a held
-// settings folder stopped.
+// wrapped returns the program arguments that start exe under a launchd agent: osascript running agentScript, which starts the
+// server so that macOS lets it reach the local network, adds its output to out and errs, passes stop signals on to it and maps
+// HeldExit to 0 so KeepAlive leaves a held settings folder stopped (see launchd-agent.js).
 func wrapped(exe, out, errs string) []string {
-	held := strconv.Itoa(HeldExit)
-	script := `ObjC.import("Foundation"); ObjC.import("stdlib"); ` +
-		`ObjC.bindFunction("signal", ["unsigned long", ["int", "unsigned long"]]); ` +
-		`ObjC.bindFunction("kill", ["int", ["int", "int"]]); ` +
-		`ObjC.bindFunction("kqueue", ["int", []]); ` +
-		`ObjC.bindFunction("kevent", ["int", ["int", "void *", "int", "void *", "int", "unsigned long"]]); ` +
-		`function ev(id, f, ff) { return [id & 255, (id >>> 8) & 255, (id >>> 16) & 255, (id >>> 24) & 255, 0, 0, 0, 0, ` +
-		`f & 255, (f >>> 8) & 255, 1, 0, ff & 255, (ff >>> 8) & 255, (ff >>> 16) & 255, (ff >>> 24) & 255, ` +
-		`0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]; } ` +
-		`function bytes(b) { const a = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"; let s = ""; ` +
-		`for (let i = 0; i < b.length; i += 3) { const n = (b[i] << 16) | ((b[i + 1] || 0) << 8) | (b[i + 2] || 0); ` +
-		`s += a[(n >> 18) & 63] + a[(n >> 12) & 63] + (i + 1 < b.length ? a[(n >> 6) & 63] : "=") + (i + 2 < b.length ? a[n & 63] : "="); } ` +
-		`return $.NSData.alloc.initWithBase64EncodedStringOptions($(s), 0); } ` +
-		`function filter(d) { const a = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"; ` +
-		`const s = ObjC.unwrap(d.base64EncodedStringWithOptions(0)); return ((a.indexOf(s[10]) << 6) | a.indexOf(s[11])) & 255; } ` +
-		`function logHandle(path) { const fm = $.NSFileManager.defaultManager; const p = $(path); ` +
-		`if (!fm.fileExistsAtPath(p)) fm.createFileAtPathContentsAttributes(p, $.NSData.data, null); ` +
-		`const h = $.NSFileHandle.fileHandleForWritingAtPath(p); if (h && !h.isNil()) h.seekToEndOfFile(); return h; } ` +
-		`function run(argv) { const kq = $.kqueue(); const task = $.NSTask.alloc.init; ` +
-		`task.launchPath = $(argv[0]); task.arguments = $(["server"]); ` +
-		`if (argv[1]) { const h = logHandle(argv[1]); if (h && !h.isNil()) task.standardOutput = h; } ` +
-		`if (argv[2]) { const h = logHandle(argv[2]); if (h && !h.isNil()) task.standardError = h; } ` +
-		`try { task.launch(); } catch (e) { $.exit(1); } ` +
-		`const pid = task.processIdentifier; $.signal(15, 1); $.signal(2, 1); $.signal(1, 1); ` +
-		`if (kq >= 0 && pid > 0) { const buf = $.NSMutableData.dataWithLength(32); ` +
-		`const watched = bytes(ev(15, -6, 0).concat(ev(2, -6, 0), ev(1, -6, 0), ev(pid, -5, 0x80000000))); ` +
-		`if ($.kevent(kq, watched.bytes, 4, buf.mutableBytes, 0, 0) === 0) { for (;;) { ` +
-		`const n = $.kevent(kq, buf.mutableBytes, 0, buf.mutableBytes, 1, 0); if (n < 0 || n > 0 && filter(buf) === 251) break; ` +
-		`if (n > 0) $.kill(pid, 15); } } } ` +
-		`task.waitUntilExit(); const status = task.terminationStatus; ` +
-		`const code = task.terminationReason === 2 ? 128 + status : status; $.exit(code === ` + held + ` ? 0 : code); }`
-	return []string{osascript, "-l", "JavaScript", "-e", script, exe, out, errs}
+	return []string{osascript, "-l", "JavaScript", "-e", agentScript, exe, out, errs, strconv.Itoa(HeldExit)}
 }
 
 // wrappedDaemon returns the program arguments that start exe under a system launchd daemon: the shell forwards stop signals to the
@@ -219,7 +185,7 @@ func wrappedDaemon(exe string) []string {
 // command lines.
 func unwrapped(raw []string) ([]string, bool) {
 	switch {
-	case len(raw) == 8 && raw[0] == osascript && raw[1] == "-l" && raw[2] == "JavaScript" && raw[3] == "-e" && raw[5] != "":
+	case len(raw) == 9 && raw[0] == osascript && raw[1] == "-l" && raw[2] == "JavaScript" && raw[3] == "-e" && raw[5] != "":
 		return []string{raw[5], "server"}, true
 	case len(raw) == 5 && raw[0] == "/bin/sh" && raw[1] == "-c" && raw[3] == "_" && raw[4] != "":
 		return []string{raw[4], "server"}, true

@@ -207,7 +207,7 @@ func (r *runner) Run(ctx context.Context, script string, login bool, timeout tim
 
 // RunFiles starts bash in its own process group supervised by icebath, handing it files as descriptors 3 and up. On a systemd-managed
 // server the command runs in its own transient scope, so a memory-heavy one cannot take the server's cgroup down with it.
-func (r *runner) RunFiles(_ context.Context, script string, login bool, _ time.Duration, stdin *string, files []*os.File) (terminal.Proc, error) {
+func (r *runner) RunFiles(ctx context.Context, script string, login bool, _ time.Duration, stdin *string, files []*os.File) (terminal.Proc, error) {
 	env, bash, err := r.env()
 	if err != nil {
 		return nil, err
@@ -229,7 +229,7 @@ func (r *runner) RunFiles(_ context.Context, script string, login bool, _ time.D
 	cmd.Env, cmd.Dir, cmd.ExtraFiles = proc.Environ(env), r.spawnCwd(), files
 	terminal.NewSession(cmd)
 	unit := r.spec.Terminal.ForegroundScope(cmd)
-	p, err := terminal.Start(cmd, stdin)
+	p, err := terminal.StartIn(ctx, cmd, stdin)
 	if err != nil {
 		if staged != "" {
 			os.Remove(staged)

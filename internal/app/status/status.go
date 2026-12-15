@@ -34,8 +34,10 @@ const (
 
 type report struct{}
 
+// Register registers the section as one about this window's own terminal, so a window attached to another process's server builds
+// it itself when that server asks (status.Window).
 func Register(host *status.Status) {
-	host.Register(report{})
+	host.Register(status.Window(report{}))
 }
 
 // Sections reports keybindings, process name, notification settings, and image rendering status.

@@ -47,7 +47,7 @@ func StartSSE(ctx context.Context, opts HTTPOptions, connectTimeout time.Duratio
 	t.cancel = cancel
 	detach := context.AfterFunc(ctx, cancel)
 	defer detach()
-	resp, err := t.do(streamCtx, http.MethodGet, opts.URL, nil)
+	resp, _, err := t.do(streamCtx, http.MethodGet, opts.URL, nil)
 	if err != nil {
 		cancel()
 		return nil, err
@@ -82,17 +82,19 @@ func StartSSE(ctx context.Context, opts HTTPOptions, connectTimeout time.Duratio
 	}
 }
 
-// do sends an HTTP request with auth headers and retries once if HandleUnauthorized requests it.
-func (t *SSE) do(ctx context.Context, method, target string, body []byte) (*http.Response, error) {
+// do sends an HTTP request with auth headers and retries once if HandleUnauthorized requests it. When it fails, reached reports whether
+// the server may have the request, the way StreamableHTTP.exchange does.
+func (t *SSE) do(ctx context.Context, method, target string, body []byte) (*http.Response, bool, error) {
 	auth := t.client.opts.Auth
 	for attempt := 0; ; attempt++ {
 		var reader io.Reader
 		if body != nil {
 			reader = bytes.NewReader(body)
 		}
-		req, err := http.NewRequestWithContext(ctx, method, target, reader)
+		sent := &delivery{}
+		req, err := http.NewRequestWithContext(sent.traced(ctx), method, target, reader)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		if body != nil {
 			req.Header.Set("Content-Type", "application/json")
@@ -105,16 +107,16 @@ func (t *SSE) do(ctx context.Context, method, target string, body []byte) (*http
 		}
 		if auth != nil {
 			if err := auth.Prepare(ctx, req); err != nil {
-				return nil, err
+				return nil, false, err
 			}
 		}
 		resp, err := t.client.Do(req)
 		if err != nil {
-			return nil, err
+			return nil, sent.reached(err), err
 		}
 		resp, asked := unchallenged(ctx, auth, attempt, req, resp)
 		if auth == nil || attempt > 0 || resp.StatusCode != http.StatusUnauthorized && resp.StatusCode != http.StatusForbidden {
-			return resp, nil
+			return resp, true, nil
 		}
 		if !asked {
 			peek, _ := readCapped(resp.Body, 64<<10, target)
@@ -124,10 +126,10 @@ func (t *SSE) do(ctx context.Context, method, target string, body []byte) (*http
 		}
 		retry, err := auth.HandleUnauthorized(ctx, req, resp)
 		if err != nil {
-			return nil, err
+			return nil, asked, err
 		}
 		if !retry {
-			return resp, nil
+			return resp, true, nil
 		}
 	}
 }
@@ -214,36 +216,45 @@ func sameOrigin(base, endpoint string) (string, error) {
 	return resolved.String(), nil
 }
 
+// Send posts msg to the endpoint the server announced, and the answer arrives on the event stream. Every error it returns says whether
+// the server may have acted on the message, the way StreamableHTTP.Send does.
 func (t *SSE) Send(ctx context.Context, msg *Message) error {
 	select {
 	case <-t.done:
-		return errors.New("connection closed")
+		return &UnsentError{Err: errors.New("connection closed")}
 	default:
 	}
 	t.mu.Lock()
 	endpoint := t.endpoint
 	t.mu.Unlock()
 	if endpoint == "" {
-		return errors.New("SSE server has not announced a message endpoint yet")
+		return &UnsentError{Err: errors.New("SSE server has not announced a message endpoint yet")}
 	}
 	body, err := json.Marshal(msg)
 	if err != nil {
-		return err
+		return &UnsentError{Err: err}
 	}
-	resp, err := t.do(ctx, http.MethodPost, endpoint, body)
+	resp, reached, err := t.do(ctx, http.MethodPost, endpoint, body)
 	if err != nil {
-		return err
+		return outcome(err, reached)
 	}
 	raw, _ := readCapped(resp.Body, 64<<10, endpoint)
 	resp.Body.Close()
 	if !success(resp) {
 		t.client.rejected.record(resp, raw)
-		return &HTTPStatusError{Status: resp.StatusCode, Method: http.MethodPost, URL: endpoint, Body: t.client.Rejection().Body}
+		failure := &HTTPStatusError{Status: resp.StatusCode, Method: http.MethodPost, URL: endpoint, Body: t.client.Rejection().Body}
+		return outcome(failure, !refused(resp.StatusCode))
 	}
 	return nil
 }
 
+// setErr records the first stop reason, and nothing once Close has started, since closing ends the stream without a failure.
 func (t *SSE) setErr(err error) {
+	select {
+	case <-t.done:
+		return
+	default:
+	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.err == nil {

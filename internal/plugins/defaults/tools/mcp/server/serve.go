@@ -102,7 +102,7 @@ func serveEnv(cfg *config.Config, directory string) *tools.Env {
 		Gate: func(context.Context, tools.Gate) error {
 			return &tools.Refusal{Message: "BLOCKED: this needs approval and no one can approve it over MCP.", Outcome: "blocked"}
 		},
-		Command: func(context.Context, string, string, bool) tools.Verdict {
+		Command: func(context.Context, string, string, bool, string) tools.Verdict {
 			return tools.Verdict{Refusal: &tools.Refusal{Message: "BLOCKED: commands need approval and no one can approve them over MCP.", Outcome: "blocked"}}
 		},
 		Clarify: func(context.Context, []tools.Question) (tools.Reply, error) {
@@ -710,11 +710,10 @@ func (s *service) Bridge(ctx context.Context, request *mcpv1.BridgeRequest) (*mc
 	return &mcpv1.BridgeResponse{Result: result}, nil
 }
 
-// here reports whether the caller runs on this computer: inside this process, or on a connection that redeemed a ticket minted over
-// this computer's private control channel. A client that signed in with the server password may be on any computer.
+// here reports whether the caller is a local process owned by this user on this host (server.Local).
+// Password-authenticated clients and web front ends may connect remotely.
 func here(ctx context.Context) bool {
-	_, granted := server.Granted(ctx)
-	return server.Own(ctx) || granted
+	return server.Local(ctx)
 }
 
 // apps returns the active gateway host, or nil if no chat registry is configured.

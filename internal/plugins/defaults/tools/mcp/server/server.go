@@ -57,6 +57,20 @@ func (s *service) Mount(services *connect.Server) {
 	mcpv1connect.RegisterMcpServiceHandler(services, s)
 }
 
+// Guards keeps adding and turning on tool servers, their credentials and their filters to the user.
+func (s *service) Guards() map[string]string {
+	return map[string]string{
+		mcpv1connect.McpServiceSaveProcedure:          server.CanLower,
+		mcpv1connect.McpServiceEnableProcedure:        server.CanLower,
+		mcpv1connect.McpServiceInstallConfigProcedure: server.CanLower,
+		mcpv1connect.McpServiceGitInstallProcedure:    server.CanLower,
+		mcpv1connect.McpServiceSaveBearerProcedure:    server.CanLower,
+		mcpv1connect.McpServiceSaveKeyProcedure:       server.CanLower,
+		mcpv1connect.McpServiceSetValueProcedure:      server.CanLower,
+		mcpv1connect.McpServiceSetFilterProcedure:     server.CanLower,
+	}
+}
+
 // Close stops all active bridges and MCP server connections during shutdown.
 func (s *service) Close() error {
 	s.mu.Lock()

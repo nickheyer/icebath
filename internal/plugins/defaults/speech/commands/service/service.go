@@ -1,4 +1,3 @@
-// Package service implements user-configured local CLI commands for TTS and STT.
 package service
 
 import (
@@ -6,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -233,6 +234,44 @@ func (p program) formatFor(path string) string {
 	return p.format
 }
 
+// plainValue matches shell-safe values (letters, digits, and punctuation used in model names, language tags, and versions).
+// Untrusted request fields such as transcription model or language must match before being passed to a command.
+var plainValue = regexp.MustCompile(`^[A-Za-z0-9._:/@+-]*$`)
+
+// settingValue matches profile-configured placeholder values (Unicode letters/digits, spaces, and punctuation used in voice names
+// like "Eddy (English (US))"). It rejects shell metacharacters (quotes, $, backtick, ;, &, |, <, >, backslash, newlines) to guard
+// against accidental injection when a command forwards arguments to another interpreter.
+var settingValue = regexp.MustCompile(`^[\p{L}\p{N} ._:/@+,=()-]*$`)
+
+// extension matches a file extension that is safe as part of a file name icebath makes.
+var extension = regexp.MustCompile(`^\.[A-Za-z0-9]{1,10}$`)
+
+// refused checks whether any named placeholder value violates pattern, returning a description of the first mismatch or "".
+func refused(values map[string]string, pattern *regexp.Regexp, names ...string) string {
+	allowed := "letters, digits and . _ : / @ + -"
+	if pattern == settingValue {
+		allowed = "letters, digits, spaces and . _ : / @ + , = ( ) -"
+	}
+	for _, name := range names {
+		if !pattern.MatchString(values[name]) {
+			return fmt.Sprintf("the value for {%s} (%q) contains unsafe command-line characters. Allowed characters: %s", name,
+				values[name], allowed)
+		}
+	}
+	return ""
+}
+
+// moved moves the file from to the path to, replacing what is there, by copying when the two are on different volumes.
+func moved(from, to string) error {
+	if err := os.Rename(from, to); err == nil {
+		return nil
+	}
+	if err := fsx.Copy(from, to); err != nil {
+		return err
+	}
+	return os.Remove(from)
+}
+
 func (p program) synthesize(ctx context.Context, job *speech.Job, request speech.Request) (string, error) {
 	output := fsx.ExpandHome(request.Path)
 	if err := os.MkdirAll(filepath.Dir(output), 0o777); err != nil {
@@ -252,8 +291,15 @@ func (p program) synthesize(ctx context.Context, job *speech.Job, request speech
 	if err := os.WriteFile(text, []byte(request.Text), 0o666); err != nil {
 		return "", err
 	}
-	values := map[string]string{"input_path": text, "text_path": text, "output_path": output, "format": p.formatFor(output),
+	// Write audio to a scratch file named by icebath, then move it to the requested path, since caller-supplied paths may
+	// include shell metacharacters that a nested interpreter could execute.
+	format := p.formatFor(output)
+	written := filepath.Join(work, "output."+format)
+	values := map[string]string{"input_path": text, "text_path": text, "output_path": written, "format": format,
 		"voice": p.voice, "model": p.model, "speed": p.speedText(request)}
+	if why := refused(values, settingValue, "voice", "model", "format", "speed"); why != "" {
+		return "", fmt.Errorf("TTS provider '%s' was not run: %s.", p.name, why)
+	}
 	if _, _, err := job.ShellTemplate(ctx, p.command, values, p.timeout, p.passthrough, "tts-command"); err != nil {
 		if _, ok := errors.AsType[*speech.TimeoutError](err); ok {
 			return "", fmt.Errorf("TTS provider '%s' timed out after %ss", p.name, strconv.FormatFloat(p.timeout.Seconds(), 'g', 6, 64))
@@ -263,16 +309,38 @@ func (p program) synthesize(ctx context.Context, job *speech.Job, request speech
 		}
 		return "", err
 	}
+	if info, err := os.Stat(written); err != nil || !info.Mode().IsRegular() || info.Size() <= 0 {
+		return "", fmt.Errorf("TTS provider '%s' did not write output at {output_path} (%s)", p.name, written)
+	}
+	if err := moved(written, output); err != nil {
+		return "", fmt.Errorf("TTS provider '%s' wrote its audio, which could not be moved to %s: %w", p.name, output, err)
+	}
 	if info, err := os.Stat(output); err != nil || info.Size() <= 0 {
 		return "", fmt.Errorf("TTS provider '%s' did not write output at %s", p.name, output)
 	}
 	return output, nil
 }
 
+// placed makes the file from readable at the path to: by a hard link, which costs nothing, then by a symbolic link, then by a copy
+// when the volume or the system allows neither.
+func placed(from, to string) error {
+	if err := os.Link(from, to); err == nil {
+		return nil
+	}
+	if err := os.Symlink(from, to); err == nil {
+		return nil
+	}
+	return fsx.Copy(from, to)
+}
+
 // signal runs a lifecycle hook command asynchronously and logs any failure.
 func (p program) signal(ctx context.Context, job *speech.Job, hook, template string, request speech.Request) {
 	trimmed := strings.TrimSpace(template)
 	values := map[string]string{"voice": p.voice, "model": p.model, "speed": p.speedText(request)}
+	if why := refused(values, settingValue, "voice", "model", "speed"); why != "" {
+		log.Warn().Msgf("[TTS] %s_command for %s was not run: %s.", hook, p.name, why)
+		return
+	}
 	bound := context.WithoutCancel(ctx)
 	go func() {
 		if _, _, err := job.ShellTemplate(bound, trimmed, values, p.timeout, p.passthrough, "tts-command"); err != nil {
@@ -297,7 +365,16 @@ func (p program) transcribe(ctx context.Context, job *speech.Job, path string, h
 		return r.Failure(fmt.Sprintf("STT command provider '%s' failed: %v", p.name, err))
 	}
 	defer os.RemoveAll(work)
-	input := fsx.Resolved(audio)
+	// Stages the recording in a scratch directory under a safe filename because caller-provided filenames may contain shell
+	// metacharacters, preserving safe extensions so commands can infer the audio format.
+	suffix := filepath.Ext(audio)
+	if !extension.MatchString(suffix) {
+		suffix = ""
+	}
+	input := filepath.Join(work, "input"+suffix)
+	if err := placed(fsx.Resolved(audio), input); err != nil {
+		return r.Failure(fmt.Sprintf("STT command provider '%s' failed: could not stage recording file: %v", p.name, err))
+	}
 	if p.normalize {
 		converted, why := job.Compact(ctx, input, work)
 		if converted == "" {
@@ -310,6 +387,13 @@ func (p program) transcribe(ctx context.Context, job *speech.Job, path string, h
 	output := filepath.Join(work, "transcript."+format)
 	values := map[string]string{"input_path": input, "output_path": output, "output_dir": work, "format": format,
 		"language": language, "model": hints.Model}
+	// The language and the model come with the request.
+	if why := refused(values, plainValue, "language", "model"); why != "" {
+		return r.Failure(fmt.Sprintf("STT command provider '%s' was not run: %s.", p.name, why))
+	}
+	if why := refused(values, settingValue, "format"); why != "" {
+		return r.Failure(fmt.Sprintf("STT command provider '%s' was not run: %s.", p.name, why))
+	}
 	log.Info().Msgf("Transcribing %s via command STT provider '%s'...", filepath.Base(audio), p.name)
 	stdout, _, err := job.ShellTemplate(ctx, p.command, values, p.timeout, p.passthrough, "stt-command")
 	if err != nil {
@@ -322,14 +406,22 @@ func (p program) transcribe(ctx context.Context, job *speech.Job, path string, h
 		return r.Failure(fmt.Sprintf("STT command provider '%s' failed: %v", p.name, err))
 	}
 	text := ""
-	if data, ok := readTranscriptOutput(work, output, input, audio, format); ok {
+	writtenFile := ""
+	if data, file, ok := findTranscriptOutput(work, output, input, audio, format); ok {
+		writtenFile = file
 		text = parseTranscriptOutput(speech.Decoded(data), format)
 	}
 	if text == "" {
 		text = parseTranscriptOutput(speech.Decoded([]byte(stdout)), format)
 	}
 	if text == "" {
-		return r.Failure(fmt.Sprintf("Command STT provider wrote neither an output file at %s nor stdout output", output))
+		if writtenFile != "" {
+			return r.Failure(fmt.Sprintf("Command STT provider '%s' wrote %s, but no transcript text could be read from it as %s.", p.name, writtenFile, format))
+		}
+		if strings.TrimSpace(stdout) != "" {
+			return r.Failure(fmt.Sprintf("Command STT provider '%s' wrote stdout, but no transcript text could be read from it as %s.", p.name, format))
+		}
+		return r.Failure(fmt.Sprintf("Command STT provider '%s' wrote neither an output file at %s nor stdout output.", p.name, output))
 	}
 	log.Info().Msgf("Transcribed %s via command STT provider '%s' (%d chars)", filepath.Base(audio), p.name, utf8.RuneCountInString(text))
 	return r.Heard(text)
@@ -337,6 +429,12 @@ func (p program) transcribe(ctx context.Context, job *speech.Job, path string, h
 
 // readTranscriptOutput locates the transcript written to work, checking transcript.<format>, <input_stem>.<format>, and any single *.<format>.
 func readTranscriptOutput(work, output, input, audio, format string) ([]byte, bool) {
+	data, _, ok := findTranscriptOutput(work, output, input, audio, format)
+	return data, ok
+}
+
+// findTranscriptOutput locates the transcript written to work and returns its contents and matched file path.
+func findTranscriptOutput(work, output, input, audio, format string) ([]byte, string, bool) {
 	ext := "." + format
 	candidates := []string{
 		output,
@@ -345,12 +443,12 @@ func readTranscriptOutput(work, output, input, audio, format string) ([]byte, bo
 	}
 	for _, candidate := range candidates {
 		if data, err := os.ReadFile(candidate); err == nil {
-			return data, true
+			return data, candidate, true
 		}
 	}
 	entries, err := os.ReadDir(work)
 	if err != nil {
-		return nil, false
+		return nil, "", false
 	}
 	var matches []string
 	for _, entry := range entries {
@@ -361,10 +459,10 @@ func readTranscriptOutput(work, output, input, audio, format string) ([]byte, bo
 	slices.Sort(matches)
 	if len(matches) == 1 {
 		if data, err := os.ReadFile(matches[0]); err == nil {
-			return data, true
+			return data, matches[0], true
 		}
 	}
-	return nil, false
+	return nil, "", false
 }
 
 // parseTranscriptOutput extracts plain spoken text from txt, json, srt, or vtt output.
@@ -446,7 +544,7 @@ func parseSubtitleTranscript(raw, format string) string {
 			return
 		}
 		for _, line := range block[arrow+1:] {
-			cleaned := strings.TrimSpace(stripSubtitleTags(line))
+			cleaned := strings.TrimSpace(html.UnescapeString(stripSubtitleTags(line)))
 			if cleaned != "" {
 				cues = append(cues, cleaned)
 			}

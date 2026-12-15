@@ -20,6 +20,7 @@ import (
 
 	"github.com/rs/zerolog/log"
 
+	"github.com/nickheyer/icebath/v2/internal/config"
 	sshconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/terminals/ssh/config"
 	"github.com/nickheyer/icebath/v2/internal/skills"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
@@ -104,12 +105,14 @@ func create(ctx context.Context, spec *terminal.Spec, skillset *skills.Registry)
 		return nil, err
 	}
 	r.shell = terminal.NewShell(spec, r, terminal.ShellOptions{
-		Backend:   "ssh",
-		Cwd:       cmp.Or(spec.Cwd, "~"),
-		Timeout:   spec.Timeout,
-		Persist:   cfg.GetBool(sshconfig.Persistent),
-		SudoProbe: true,
-		Forwarded: r.forwarded,
+		Backend: "ssh",
+		Cwd:     cmp.Or(spec.Cwd, "~"),
+		Timeout: spec.Timeout,
+		Persist: cfg.GetBool(sshconfig.Persistent),
+		// The host's files, the profile's copy of its icebath folder among them, outlive every session.
+		Persistent: true,
+		SudoProbe:  true,
+		Forwarded:  r.forwarded,
 	})
 	env := &environment{Shell: r.shell, runner: r}
 	if spec.Probe {
@@ -131,8 +134,17 @@ func create(ctx context.Context, spec *terminal.Spec, skillset *skills.Registry)
 	return env, nil
 }
 
-// base returns the remote .icebath directory path.
-func (r *runner) base() string { return r.home + "/.icebath" }
+// base returns the remote folder holding the profile's files.
+func (r *runner) base() string { return r.home + strings.TrimPrefix(remoteHome(r.spec.Config), "~") }
+
+// Root directory on the SSH host storing synced profile folders separately from any local ~/.icebath install on that host.
+const remoteRoot = "~/.icebath-remote"
+
+// remoteHome returns the isolated remote directory for cfg's profile (terminal.ProfileFolder) so profiles, client machines,
+// and any icebath installation on the SSH host do not share or overwrite each other's synced files.
+func remoteHome(cfg *config.Config) string {
+	return terminal.ProfileFolder(remoteRoot, cfg)
+}
 
 // socketFor returns the ControlMaster socket path for the given SendEnv variable names.
 func (r *runner) socketFor(names []string) string {
@@ -270,7 +282,7 @@ func (r *runner) Run(_ context.Context, script string, login bool, _ time.Durati
 	maps.Copy(env, values)
 	cmd.Env = proc.Environ(env)
 	terminal.NewSession(cmd)
-	p, err := terminal.Start(cmd, stdin)
+	p, err := terminal.Carry(cmd, stdin)
 	if err != nil {
 		return nil, err
 	}

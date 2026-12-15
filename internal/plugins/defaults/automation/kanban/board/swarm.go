@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -44,6 +45,10 @@ type SwarmSpec struct {
 	// Optional project ID, slug, or name for all swarm tasks; Unlinked clears inheritance.
 	Project  string
 	Unlinked bool
+	// Chat sender creating the swarm (zero when local, client, or icebath) and their optional guard reason.
+	// Every swarm task inherits these fields.
+	By    tools.Author
+	Guard string
 }
 
 // SwarmWorker defines one parallel worker task in a swarm.
@@ -131,7 +136,8 @@ func (s *Store) Swarm(ctx context.Context, spec SwarmSpec) (Swarm, error) {
 func (t *tx) layOut(ctx context.Context, spec SwarmSpec, place Spec, goal, createdBy string) (Swarm, bool, error) {
 	root, err := t.create(Spec{Title: cmp.Or(strings.TrimSpace(spec.Title), "Swarm: "+strs.Line(goal)), Body: swarmRoot + goal,
 		Assignee: createdBy, Priority: spec.Priority, Key: spec.Key, Blocked: true, Tenant: spec.Tenant, Workspace: place.Workspace,
-		CreatedBy: createdBy, Role: RoleRoot, Project: place.Project, repo: place.repo, slug: place.slug})
+		CreatedBy: createdBy, Role: RoleRoot, Project: place.Project, By: spec.By, Guard: spec.Guard, repo: place.repo,
+		slug: place.slug})
 	if err != nil {
 		return Swarm{}, false, err
 	}
@@ -156,7 +162,7 @@ func (t *tx) layOut(ctx context.Context, spec SwarmSpec, place Spec, goal, creat
 		"structured comments.\n- Goal: %s\n", id, goal)
 	add := func(task Spec) (string, error) {
 		task.Tenant, task.Workspace, task.CreatedBy, task.Effort = spec.Tenant, place.Workspace, createdBy, spec.Effort
-		task.Project, task.repo, task.slug = place.Project, place.repo, place.slug
+		task.Project, task.repo, task.slug, task.By, task.Guard = place.Project, place.repo, place.slug, spec.By, spec.Guard
 		created, err := t.create(task)
 		return created.Task.ID, err
 	}
@@ -229,8 +235,9 @@ func ParseWorker(text string) (SwarmWorker, error) {
 	return worker, nil
 }
 
-// Post appends a structured key/value JSON update comment to the swarm root task.
-func (s *Store) Post(ctx context.Context, root, author, key string, value any) error {
+// Post appends a structured key/value JSON update comment to the swarm root task, from the chat sender by (guarded by guard) or the
+// local user when by is zero.
+func (s *Store) Post(ctx context.Context, root, author string, by tools.Author, guard, key string, value any) error {
 	root, author, key = strings.TrimSpace(root), strings.TrimSpace(author), strings.TrimSpace(key)
 	switch {
 	case root == "":
@@ -244,7 +251,7 @@ func (s *Store) Post(ctx context.Context, root, author, key string, value any) e
 	if err != nil {
 		return err
 	}
-	_, err = s.Comment(ctx, root, author, update)
+	_, err = s.Comment(ctx, root, author, by, guard, update)
 	return err
 }
 

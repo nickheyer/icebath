@@ -91,6 +91,7 @@ func (s *Scope) provide(ctx context.Context, fm Frontmatter, skill string) (stri
 			case set.Unsupported != "":
 				notes = append(notes, "Its scripts require "+set.Title+", which cannot be installed on this machine: "+strs.Full(set.Unsupported))
 			default:
+				s.started(ctx)
 				got, err := pm.UseExtra(ctx, s.Config, dep)
 				switch {
 				case err != nil:
@@ -108,6 +109,7 @@ func (s *Scope) provide(ctx context.Context, fm Frontmatter, skill string) (stri
 		}
 		if pm != nil {
 			if p, err := pm.Package(dep); err == nil {
+				s.started(ctx)
 				if _, err := pm.Ensure(ctx, s.Config, dep, packages.Ensuring{}); err != nil {
 					if p.Internal {
 						notes = append(notes, dep+" could not be installed. "+cause(err)+remedy(err))

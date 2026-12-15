@@ -496,7 +496,8 @@ type Client struct {
 	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	// 1-64 printable ASCII characters without spaces, or empty.
 	Version string `protobuf:"bytes,2,opt,name=version,proto3" json:"version,omitempty"`
-	// desktop, webapp, tui or mobile. Another kind is kept off the label rather than refused.
+	// desktop, webapp, tui, mobile or cli, the last for a command of the standard binary that does its work and exits rather than a
+	// window. Empty when the client names no kind. Another kind is kept off the label rather than refused.
 	Kind          string `protobuf:"bytes,3,opt,name=kind,proto3" json:"kind,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

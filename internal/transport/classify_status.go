@@ -228,7 +228,7 @@ func (c *classing) limited() verdict {
 	switch {
 	case c.coded(provider.ReasonBilling, billingCodes):
 		return vBilling
-	case c.says(provider.ReasonOverloaded, overloaded):
+	case !c.rateLimited() && c.says(provider.ReasonOverloaded, overloaded):
 		return vOverloaded
 	case c.wrapped():
 		v := verdictOf(provider.ReasonUpstreamRateLimit)

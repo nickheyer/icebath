@@ -209,6 +209,30 @@ func denying(t *testing.T, patterns ...string) *config.Config {
 	return cfg
 }
 
+// Spellings of git push --force x through a shell's name or option grammar, a redirection, or a wrapper, each of which the deny rules
+// must see through.
+var shellGrammarDenials = []string{
+	// Shells installed under other names, shells outside the POSIX family, and multi-call binaries.
+	"fish -c 'git push --force x'", "tcsh -c 'git push --force x'", "zsh-5.9.2 -c 'git push --force x'",
+	"/usr/bin/bash-static -c 'git push --force x'", "rzsh -c 'git push --force x'", "fish --command='git push --force x'",
+	"busybox sh -c 'git push --force x'", "toybox sh -c 'git push --force x'",
+	// Redirections between the shell and its command string.
+	"sh -c >/dev/null 'git push --force x'", "bash -c 2>&1 'git push --force x'", "bash 2>&1 -c 'git push --force x'",
+	// Shell option grammars: zsh under sh option letters, ksh93 -o with an optional value, yash -o, fish -C, and unknown letters.
+	"zsh --emulate rksh -b -c 'git push --force x'", "ksh -o -c 'git push --force x'", "yash -oerrexit -c 'git push --force x'",
+	"fish -C 'git push --force x'", "bash -c -Q true 'git push --force x'",
+	// Abbreviated long options of wrappers, and options a wrapper's table does not know.
+	"sudo --us root sh -c 'git push --force x'", "timeout --kill 1 5 sh -c 'git push --force x'", "su --comm 'git push --force x'",
+	"flock --time 5 /tmp/l -c 'git push --force x'", "env --uns V git push --force x", "env --frob V git push --force x",
+	"chrt -T 1000 -P 2000 0 git push --force x",
+	// Wrappers that run a command from an expression, through a shell, or on another machine or in a container.
+	"watch -n 1 git push --force x", "ssh host git push --force x", "ssh -p 22 host 'git push --force x'",
+	"script -qc 'git push --force x' /dev/null", "docker exec -it c git push --force x", "parallel ::: 'git push --force x'",
+	`find . -maxdepth 0 -exec git push --force x \;`, "kubectl exec pod -- git push --force x", "tmux new-session -d 'git push --force x'",
+	"sg wheel -c 'git push --force x'", "ssh -o RemoteCommand='git push --force x' host", "podman run --rm img git push --force x",
+	"strace -f git push --force x", "wsl -e git push --force x", "su root -c 'git push --force x'",
+}
+
 func TestDenyRulesReadEverySpelling(t *testing.T) {
 	// Empty deny rules block nothing, including commands exceeding parser limits.
 	cfg := denying(t)
@@ -220,6 +244,20 @@ func TestDenyRulesReadEverySpelling(t *testing.T) {
 	cfg = denying(t, "git push --force*")
 	if got := userDeny(denyReader(cfg), cfg, `git pu""sh --force origin main`); got != "git push --force*" {
 		t.Fatalf("quoted command blocked by %q, want git push --force*", got)
+	}
+	// Options between -c and its string, shell option grammars, clustered wrapper options, and carried su and flock strings.
+	for _, command := range []string{"bash -c -- 'git push --force origin main'", "sh -c -e 'git push --force x'", "zsh -c- 'git push --force x'",
+		"bash -rcfile /dev/null -c 'git push --force x'", "ksh -c -o errexit 'git push --force x'", "sudo -Eu root git push --force x",
+		"doas git push --force x", "su -lc 'git push --force x'", "runuser -u deploy -c 'git push --force x'",
+		"flock /tmp/lock -c 'git push --force x'"} {
+		if got := userDeny(denyReader(cfg), cfg, command); got != "git push --force*" {
+			t.Errorf("%q blocked by %q, want git push --force*", command, got)
+		}
+	}
+	for _, command := range shellGrammarDenials {
+		if got := userDeny(denyReader(cfg), cfg, command); got != "git push --force*" {
+			t.Errorf("%q blocked by %q, want git push --force*", command, got)
+		}
 	}
 	// Shell quoting is stripped during rule matching, while literal whitespace/escapes inside quotes stay distinct.
 	cfg = denying(t, "git status", "rm -rf /important*")

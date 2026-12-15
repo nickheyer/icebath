@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -16,6 +15,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/sessions/export"
 	"github.com/nickheyer/icebath/v2/internal/transport"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -45,7 +45,7 @@ func newest(cfg *config.Config, paths []string) []file {
 	var files []file
 	seen := map[string]bool{}
 	for _, path := range paths {
-		real, err := filepath.EvalSymlinks(path)
+		real, err := fsx.Real(path)
 		if err != nil || seen[real] {
 			continue
 		}

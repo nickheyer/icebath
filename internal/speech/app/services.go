@@ -28,11 +28,11 @@ import (
 // kind describes a Voice subsection (speech to text, text to speech or live voice) and its services.
 type kind struct {
 	part, title, about string
-	// choice is the setting key for the selected service; enabled is the toggle key, if any.
+	// choice is the setting key for the selected service, and enabled is the toggle key if any.
 	choice, enabled string
 	// does is the active-state verb phrase appended after a service name.
 	does string
-	// table is the custom programs setting key, empty where no custom program can stand in; program is the description suffix for
+	// table is the custom programs setting key, or empty if custom programs are unsupported. program is the description suffix for
 	// custom commands.
 	table, program string
 	kind           speechv1.Kind
@@ -49,7 +49,8 @@ var (
 		program: "turns a recording into text", kind: speechv1.Kind_KIND_RECOGNIZER, auto: true, automatic: speechconfig.AutoRecognizer,
 		first: "First ready service, preferring local engines.", leave: []string{speechconfig.STTEnabled, speechconfig.LocalCommand}}
 	voices = kind{part: speechconfig.TTS, title: "Text to speech", about: "Voice that reads replies aloud.", choice: speechconfig.TTSProvider,
-		does: "reads replies aloud", table: speechconfig.TTSCommands, program: "reads text aloud", kind: speechv1.Kind_KIND_VOICE,
+		does: "reads replies aloud", table: speechconfig.TTSCommands, program: "reads text aloud", kind: speechv1.Kind_KIND_VOICE, auto: true,
+		automatic: speechconfig.AutoVoice, first: "First ready voice, preferring local engines.",
 		leave: []string{speechconfig.PluginVoice, speechconfig.PluginModel, speechconfig.OutputFormat}}
 	talkers = kind{part: speechconfig.Live, title: "Live voice", about: "A voice model that talks and passes work to the agent.",
 		choice: speechconfig.LiveService, does: "holds live voice sessions", kind: speechv1.Kind_KIND_TALKER, auto: true,
@@ -87,7 +88,7 @@ func (p *page) automatic(k kind) string {
 	case speechv1.Kind_KIND_TALKER:
 		return p.services.GetTalking()
 	}
-	return ""
+	return p.services.GetSpeaking()
 }
 
 // find returns the service matching name from the last read, or nil if not found.

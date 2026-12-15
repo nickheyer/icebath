@@ -103,6 +103,9 @@ type Env struct {
 	Send func(tea.Msg)
 	// Screen returns the terminal dimensions in cells to compute horizontal insets, or is nil before initialization.
 	Screen func() (cols, rows int)
+	// Elsewhere reports whether the window is connected to a remote server, disabling local filesystem completion for server-side path
+	// fields (Field.Served).
+	Elsewhere bool
 }
 
 // InsetX returns the horizontal margin in columns next to vertical borders, matching space.InsetX when screen size is unknown.

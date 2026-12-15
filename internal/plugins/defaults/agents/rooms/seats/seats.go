@@ -21,6 +21,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/runner"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -380,8 +381,11 @@ func (s *Seats) Dispatch(ctx context.Context, cfg *config.Config, token, key str
 	}
 	kept.Status = room.GuestRunning
 	g := &guest{run: kept, settings: settings, session: session, changed: make(chan struct{}, 1), done: make(chan struct{}), seq: 1}
+	// Attributes the run to the remote room host as a bot author so no chat app fronts it and it cannot relax session protections.
+	hosting := tools.Author{ID: tools.BotID(claims.Room, claims.Authority), Name: strs.Head(title, tools.MaxAuthorField), Bot: true}
 	request := runner.Request{Profile: claims.Profile, Source: room.Source, Origin: kept.Origin, Title: title, Session: session,
-		Text: dispatch.Prompt + lines, Media: media, Instructions: dispatch.Instructions, Hidden: true, Settings: policy.Overrides(settings),
+		Text: dispatch.Prompt + lines, Media: media, Instructions: dispatch.Instructions, Author: hosting, Hidden: true,
+		Settings: policy.Overrides(settings),
 		Watch: func(step runner.Step) {
 			s.watched(g, step)
 		}}

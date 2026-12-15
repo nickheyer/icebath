@@ -58,9 +58,19 @@ func (r *registrant) project() tools.Def {
 		Timeout:  projectTimeout,
 		// Referenced by name in verification nudges.
 		Search: tools.Listed,
+		// Recipe commands wait for command approval, so the handler reports when the run starts.
+		Starts: true,
 		// Runs shell commands from recipes, so it follows terminal permissions.
 		Runs: tools.RunsCode,
+		// Recipe commands can modify any project file, so snapshot the project and attribute changes to the call.
+		Shell: recipe,
 	}
+}
+
+// recipe reports the project folder a verify_project call runs its recipe in, "" for the session's folder.
+func recipe(call *tools.Call) (string, string, bool) {
+	path, _ := call.Args["path"].(string)
+	return "verify " + cmp.Or(strings.TrimSpace(path), "."), path, true
 }
 
 // offered reports whether verify_project is available, enabled, and permitted in env.
@@ -118,7 +128,15 @@ func (r *registrant) verify(ctx context.Context, call *tools.Call) string {
 		if env.Command == nil {
 			return errors.New("Command not run: no command approval handler is configured for this session.")
 		}
-		verdict := env.Command(ctx, command, fsx.Resolved(path), false)
+		// Checks the lifecycle guard before approval rules so project recipes cannot stop, restart, or uninstall icebath directly or via scripts.
+		if env.Lifecycle != nil {
+			if refusal := env.Lifecycle(command, fsx.Resolved(path)); refusal != "" {
+				held = "Nothing ran because “" + strs.Line(command) + "” is not allowed: it would stop or restart icebath, or it runs an unreadable script."
+				return errors.New(refusal)
+			}
+		}
+		// Recipe commands run as fresh local processes without carried session shell state.
+		verdict := env.Command(ctx, command, fsx.Resolved(path), false, "")
 		if refusal := verdict.Refusal; refusal != nil {
 			held = "Nothing ran, because “" + strs.Line(command) + "” was not allowed."
 			if refusal.Summary != "" {
@@ -135,6 +153,32 @@ func (r *registrant) verify(ctx context.Context, call *tools.Call) string {
 		return nil
 	}
 	o.Unwritable = func(path string) string { return r.tools.Unwritable(env.Config, path) }
+	// Prompt for user approval before saving a recipe inside .icebath because files there influence agent behavior.
+	o.Approve = func(manifest string) error {
+		risk, noun := r.tools.Approval(env.Config, manifest)
+		if risk == "" {
+			return nil
+		}
+		unanswered := "Could not save the recipe. Writing the " + noun + " " + manifest + " requires interactive user approval, which is " +
+			"unavailable here. Run the checks without save, or ask the user to save the recipe."
+		if env.Gate == nil {
+			return errors.New(unanswered)
+		}
+		err := env.Gate(ctx, tools.Gate{Key: risk, Description: "Save the verify recipe to " + manifest + ".", Target: "Write to " + manifest,
+			Strict: true, Unanswered: unanswered})
+		if refusal, ok := errors.AsType[*tools.Refusal](err); ok {
+			held = "Nothing was saved or run because writing " + manifest + " was not allowed."
+			if refusal.Summary != "" {
+				held += " " + strs.Full(refusal.Summary)
+			}
+			return errors.New(refusal.Message)
+		}
+		if err != nil {
+			return fmt.Errorf("Could not save the recipe. Failed to request approval to write %s: %s", manifest, strs.Full(err.Error()))
+		}
+		return nil
+	}
+	o.Start = func() { call.Starting(ctx) }
 	report, err := Run(ctx, Env{Config: env.Config, Ledger: r.ledger, Terminal: r.terminal, Session: call.SessionID}, path, o)
 	switch {
 	case err != nil && held != "":

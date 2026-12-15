@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -189,8 +190,8 @@ func (v *Verbs) compress(c *call) (string, error) {
 	o.Target, o.Summary, o.Seed = int(target), int(summary), seed
 	if c.Has("sample") {
 		percent, err := strconv.ParseFloat(strings.TrimSuffix(c.Value("sample"), "%"), 64)
-		if err != nil {
-			return "", c.Wrong("--sample must be a percentage (for example, 10).")
+		if err != nil || math.IsNaN(percent) || math.IsInf(percent, 0) {
+			return "", c.Wrong("--sample must be a percentage from 0 to 100 (for example, 10).")
 		}
 		o.Sample = percent
 	}

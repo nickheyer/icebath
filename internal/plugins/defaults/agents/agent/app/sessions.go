@@ -13,6 +13,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	approvalsconfig "github.com/nickheyer/icebath/v2/internal/approvals/config"
 	"github.com/nickheyer/icebath/v2/internal/profile"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
@@ -636,8 +637,8 @@ func (b *browser) detail(i int) []string {
 	if cost := cmp.Or(s.GetUsage().GetActualCost(), s.GetUsage().GetEstimatedCost()); cost > 0 {
 		size = append(size, "Cost "+money(cost))
 	}
-	if s.GetYolo() {
-		size = append(size, "Approvals skipped")
+	if badge := approvalsconfig.ModeBadge(s.GetApprovalMode()); badge != "" {
+		size = append(size, badge)
 	}
 	if len(size) > 0 {
 		meta = append(meta, render.Dim(strings.Join(size, " · "), t))

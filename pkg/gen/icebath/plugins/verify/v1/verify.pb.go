@@ -469,7 +469,10 @@ type Report struct {
 	// True if all executed phases passed and readiness succeeded (if started).
 	Ok bool `protobuf:"varint,4,opt,name=ok,proto3" json:"ok,omitempty"`
 	// Project root directory.
-	Root          string `protobuf:"bytes,5,opt,name=root,proto3" json:"root,omitempty"`
+	Root string `protobuf:"bytes,5,opt,name=root,proto3" json:"root,omitempty"`
+	// Approval notes for recipe commands that were flagged and still ran, such as one a person approved or a session grant allowed, one
+	// sentence each in the order the commands ran.
+	Notes         []string `protobuf:"bytes,6,rep,name=notes,proto3" json:"notes,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -537,6 +540,13 @@ func (x *Report) GetRoot() string {
 		return x.Root
 	}
 	return ""
+}
+
+func (x *Report) GetNotes() []string {
+	if x != nil {
+		return x.Notes
+	}
+	return nil
 }
 
 type RunEvent struct {
@@ -958,13 +968,14 @@ const file_icebath_plugins_verify_v1_verify_proto_rawDesc = "" +
 	"\aseconds\x18\x04 \x01(\x01R\aseconds\x12\x14\n" +
 	"\x05error\x18\x05 \x01(\tR\x05error\x12\x12\n" +
 	"\x04tail\x18\x06 \x01(\tR\x04tailB\t\n" +
-	"\a_status\"\xe5\x01\n" +
+	"\a_status\"\xfb\x01\n" +
 	"\x06Report\x129\n" +
 	"\x06recipe\x18\x01 \x01(\v2!.icebath.plugins.verify.v1.RecipeR\x06recipe\x128\n" +
 	"\x06phases\x18\x02 \x03(\v2 .icebath.plugins.verify.v1.PhaseR\x06phases\x12B\n" +
 	"\treadiness\x18\x03 \x01(\v2$.icebath.plugins.verify.v1.ReadinessR\treadiness\x12\x0e\n" +
 	"\x02ok\x18\x04 \x01(\bR\x02ok\x12\x12\n" +
-	"\x04root\x18\x05 \x01(\tR\x04root\"i\n" +
+	"\x04root\x18\x05 \x01(\tR\x04root\x12\x14\n" +
+	"\x05notes\x18\x06 \x03(\tR\x05notes\"i\n" +
 	"\bRunEvent\x12\x18\n" +
 	"\x06status\x18\x01 \x01(\tH\x00R\x06status\x12;\n" +
 	"\x06report\x18\x02 \x01(\v2!.icebath.plugins.verify.v1.ReportH\x00R\x06reportB\x06\n" +

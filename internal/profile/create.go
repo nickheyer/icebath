@@ -198,7 +198,7 @@ func (p *Profiles) create(canon string, r Request) (Made, error) {
 	left := p.Leaves(making)
 	gone, err := leave(staging, left)
 	if err != nil {
-		return Made{}, err
+		return Made{}, unkeyable(err, label, "it cannot be copied without the settings the new profile leaves out", "create the profile again")
 	}
 	if err := finish(staging, r); err != nil {
 		return Made{}, err
@@ -206,6 +206,7 @@ func (p *Profiles) create(canon string, r Request) (Made, error) {
 	if err := os.Rename(staging, dir); err != nil {
 		return Made{}, err
 	}
+	rejoined(dir, staging)
 	published = true
 	p.secureProfile(canon)
 	made := Made{Name: canon, Path: dir, Source: label, Launch: r.Launch}
@@ -479,9 +480,9 @@ func forgetKeys(source *config.Config, dir string) error {
 	if err != nil {
 		return err
 	}
-	stripped, err := config.Without(data, func(settings *yaml.Node) { stripSecrets(source, settings, nil) })
+	stripped, err := Unkeyed(source, data)
 	if err != nil {
-		return err
+		return unkeyable(err, source.Profile(), "it cannot be copied without its keys", "create the profile again")
 	}
 	return fsx.Write(path, stripped, 0o600)
 }

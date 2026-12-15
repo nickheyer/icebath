@@ -345,7 +345,10 @@ func compare(a, b [2]int) int {
 	return a[1] - b[1]
 }
 
-// bestMatch selects the most relevant validation error, descending into unambiguous branching causes.
+// bestMatch selects the most helpful validation error to report, porting Python jsonschema's best_match heuristic.
+// Across top-level errors, relevance prefers shallower errors and plain keywords over anyOf/oneOf.
+// Inside an anyOf or oneOf, only one branch needs to match, so it descends into the deepest branch error
+// (the branch the input matched furthest) and stops at the anyOf/oneOf itself if the top two branches tie.
 func bestMatch(errs []*jsonschema.ValidationError) *jsonschema.ValidationError {
 	if len(errs) == 0 {
 		return nil
@@ -361,7 +364,7 @@ func bestMatch(errs []*jsonschema.ValidationError) *jsonschema.ValidationError {
 		for _, cause := range best.Causes {
 			context = append(context, flatten(cause)...)
 		}
-		slices.SortStableFunc(context, func(a, b *jsonschema.ValidationError) int { return compare(relevance(b), relevance(a)) })
+		slices.SortStableFunc(context, func(a, b *jsonschema.ValidationError) int { return compare(relevance(a), relevance(b)) })
 		if len(context) >= 2 && compare(relevance(context[0]), relevance(context[1])) == 0 {
 			return best
 		}

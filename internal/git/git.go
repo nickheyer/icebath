@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"os/exec"
@@ -89,6 +90,17 @@ func Installed(env map[string]string) bool {
 // Run executes git in dir with env and optional stdin, killing its process group on timeout.
 // Non-zero exit codes are returned in Result; start failures and timeouts return an error.
 func Run(ctx context.Context, dir string, env map[string]string, timeout time.Duration, input []byte, args ...string) (*Result, error) {
+	var stdout bytes.Buffer
+	result, err := run(ctx, dir, env, timeout, input, &stdout, args...)
+	if result != nil {
+		result.Stdout = strings.ToValidUTF8(stdout.String(), "�")
+	}
+	return result, err
+}
+
+// run executes git like Run while streaming stdout to an io.Writer so callers filtering a few entries do not
+// buffer the entire output in memory. The returned Result leaves Stdout empty.
+func run(ctx context.Context, dir string, env map[string]string, timeout time.Duration, input []byte, stdout io.Writer, args ...string) (*Result, error) {
 	if timeout > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, timeout)
@@ -116,15 +128,15 @@ func Run(ctx context.Context, dir string, env map[string]string, timeout time.Du
 	if input != nil {
 		cmd.Stdin = bytes.NewReader(input)
 	}
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	var stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = stdout, &stderr
 	group(cmd)
 	cmd.WaitDelay = time.Second
 	err := cmd.Run()
 	if timeout > 0 && errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		return nil, &TimeoutError{Args: args, Timeout: timeout}
 	}
-	result := &Result{Stdout: strings.ToValidUTF8(stdout.String(), "�"), Stderr: strings.ToValidUTF8(stderr.String(), "�")}
+	result := &Result{Stderr: strings.ToValidUTF8(stderr.String(), "�")}
 	if exit, ok := errors.AsType[*exec.ExitError](err); ok {
 		result.Code = exit.ExitCode()
 		return result, nil
@@ -155,7 +167,10 @@ func Lines(text string) []string {
 	return lines
 }
 
-// overrides disables interactive prompts, hooks, pagers, editors, external diff/proxy helpers, ext remote transport, and fsmonitor.
+// overrides disables interactive prompts, hooks, pagers, editors, external diff programs, ext remote transport, fsmonitor,
+// commit signing and signature verification, and submodule recursion (uninitialized submodules could carry unchecked config).
+// Each key uses last-value-wins semantics, so these trailing values override repository config. The git:// proxy command is
+// first-value-wins and is disabled via environment variable in Env.
 var overrides = [][2]string{
 	{"credential.helper", ""},
 	{"core.askPass", ""},
@@ -166,18 +181,76 @@ var overrides = [][2]string{
 	{"core.editor", "true"},
 	{"sequence.editor", "true"},
 	{"diff.external", ""},
-	{"core.gitProxy", ""},
 	{"protocol.ext.allow", "never"},
 	{"core.sshCommand", "ssh -o BatchMode=yes"},
+	{"log.showSignature", "false"},
+	{"commit.gpgSign", "false"},
+	{"tag.gpgSign", "false"},
+	{"push.gpgSign", "false"},
+	{"merge.verifySignatures", "false"},
+	{"submodule.recurse", "false"},
+	{"fetch.recurseSubmodules", "false"},
+	{"push.recurseSubmodules", "no"},
 }
 
+// The repository config keys RepoEnv looks for. A filter driver, a remote helper and the command that lists an alternate's refs are
+// read last-value-wins, so an empty value appended after the repository's turns each off. The programs a remote names for upload-pack
+// and receive-pack are first-value-wins and a diff driver's command stays a command when it is empty, so neither is a key here: the
+// argument helpers (FetchArgs, LsRemoteArgs, DiffArgs, LogArgs) turn those off on the command line. Those arguments do not reach the
+// git diff that git starts inside a submodule to show its changes inline, so the format that asks for it is a key here.
 var (
-	discoveryKeys = `^(filter\..*\.(clean|smudge|process)|remote\..*\.(uploadpack|receivepack|vcs|proxyauthmethod)|diff\..*\.(textconv|command)|include\.path|includeif\..*\.path)$`
+	discoveryKeys = `^(filter\..*\.(clean|smudge|process)|remote\..*\.(vcs|proxyauthmethod)|core\.alternaterefscommand|diff\.submodule|include\.path|includeif\..*\.path)$`
 	includeIfKey  = regexp.MustCompile(`(?i)^includeif\..*\.path$`)
 	includeKey    = regexp.MustCompile(`(?i)^include(?:if\..*)?\.path$`)
 	filterKey     = regexp.MustCompile(`(?i)^filter\..+\.(?:clean|smudge|process)$`)
-	execDriverKey = regexp.MustCompile(`(?i)^(?:remote\..+\.(?:uploadpack|receivepack|vcs|proxyauthmethod)|diff\..+\.(?:textconv|command))$`)
+	execDriverKey = regexp.MustCompile(`(?i)^(?:remote\..+\.(?:vcs|proxyauthmethod)|core\.alternaterefscommand)$`)
 )
+
+const (
+	// submoduleFormat controls how git diff displays submodules with changed commits.
+	submoduleFormat = "diff.submodule"
+	// inlineFormat causes git to spawn an inline diff inside each submodule.
+	inlineFormat = "diff"
+	// listedFormat lists submodule commits directly without spawning child commands.
+	listedFormat = "log"
+)
+
+// repoVars are the environment variables that point git at one repository, which git drops when it starts inside a submodule.
+var repoVars = []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+	"GIT_NAMESPACE", "GIT_PREFIX", "GIT_SHALLOW_FILE", "GIT_GRAFT_FILE"}
+
+// uploadPack is the stock upload-pack program git invokes on the remote side of a fetch by default.
+const uploadPack = "git-upload-pack"
+
+// FetchArgs builds git fetch arguments that prevent executing repository-configured programs: the CLI upload-pack
+// overrides remote.<name>.uploadpack, and submodule recursion is disabled so submodule remote configs are ignored.
+// Place options before "--" and remote/refspecs after it so config values cannot be interpreted as flags.
+func FetchArgs(args ...string) []string {
+	return append([]string{"fetch", "--upload-pack=" + uploadPack, "--no-recurse-submodules"}, args...)
+}
+
+// LsRemoteArgs builds git ls-remote arguments forcing the stock upload-pack program regardless of remote config.
+// Place options before "--" and remote/patterns after it.
+func LsRemoteArgs(args ...string) []string {
+	return append([]string{"ls-remote", "--upload-pack=" + uploadPack}, args...)
+}
+
+// DiffArgs builds git diff arguments that disable repository-configured external diff and textconv drivers.
+func DiffArgs(args ...string) []string {
+	return append([]string{"diff", "--no-ext-diff", "--no-textconv"}, args...)
+}
+
+// LogArgs builds git log arguments that disable signature verification (which spawns configured signing programs
+// and injects status output) and diff drivers. Safe under any environment for non-patch logs. When printing patches,
+// pair with RepoEnv so inline submodule diffs cannot run submodule diff drivers.
+func LogArgs(args ...string) []string {
+	return append([]string{"log", "--no-show-signature", "--no-ext-diff", "--no-textconv"}, args...)
+}
+
+// OptionLike reports whether name, a remote or ref name read from a repository, would be taken for an option where git expects it.
+func OptionLike(name string) bool {
+	return strings.HasPrefix(name, "-")
+}
 
 const (
 	// includeTargets caps included config files inspected for filter drivers before untrusting a repository.
@@ -185,12 +258,20 @@ const (
 	// filterKeys caps filter driver keys disabled before untrusting a repository.
 	filterKeys    = 256
 	configTimeout = 2 * time.Second
+	// modulesMost caps checked-out submodules inspected for config before treating a repository as untrusted.
+	modulesMost = 64
+	// indexTimeout bounds listing a working tree's index, which grows with the number of files tracked.
+	indexTimeout = 20 * time.Second
+	// gitlinkMode is the file mode the index records for a path that holds another repository's commit.
+	gitlinkMode = "160000"
 )
 
-// stripInjected removes GIT_CONFIG_* environment injection variables.
+// stripInjected removes the environment variables that inject config, and the one that points git config at a single file in place
+// of the config git itself reads.
 func stripInjected(env map[string]string) {
 	for key := range env {
-		if key == "GIT_CONFIG_PARAMETERS" || key == "GIT_CONFIG_COUNT" || strings.HasPrefix(key, "GIT_CONFIG_KEY_") || strings.HasPrefix(key, "GIT_CONFIG_VALUE_") {
+		if key == "GIT_CONFIG" || key == "GIT_CONFIG_PARAMETERS" || key == "GIT_CONFIG_COUNT" || strings.HasPrefix(key, "GIT_CONFIG_KEY_") ||
+			strings.HasPrefix(key, "GIT_CONFIG_VALUE_") {
 			delete(env, key)
 		}
 	}
@@ -283,7 +364,9 @@ func Env(ctx context.Context, base map[string]string) map[string]string {
 		"GIT_PAGER":           "cat",
 		"PAGER":               "cat",
 		"GIT_EDITOR":          "true",
-		"GIT_CONFIG_COUNT":    strconv.Itoa(len(settings)),
+		// GIT_PROXY_COMMAND overrides core.gitProxy, which uses first-value-wins semantics and cannot be overridden via appended config.
+		"GIT_PROXY_COMMAND": "",
+		"GIT_CONFIG_COUNT":  strconv.Itoa(len(settings)),
 	})
 	for i, setting := range settings {
 		env["GIT_CONFIG_KEY_"+strconv.Itoa(i)] = setting[0]
@@ -302,42 +385,155 @@ func Configure(env map[string]string, settings ...[2]string) {
 	env["GIT_CONFIG_COUNT"] = strconv.Itoa(count)
 }
 
-// RepoEnv returns a cloned Env for dir with repository filter drivers disabled, or nil if included configs cannot be verified.
+// RepoEnv returns a cloned Env for dir with repository-configured executable hooks disabled, covering filter drivers,
+// remote helpers, alternate-ref commands across the repo and all checked-out submodules, and inline submodule diffs.
+// Returns nil if any included config file cannot be verified. First-value-wins and attribute-driven programs are disabled
+// via FetchArgs, LsRemoteArgs, DiffArgs, and LogArgs.
 func RepoEnv(ctx context.Context, base map[string]string, dir string) map[string]string {
 	env := recall(ctx, "repo\x00"+dir+"\x00"+keyOf(environ(base)), func() map[string]string { return repoEnv(ctx, base, dir) })
 	return maps.Clone(env)
 }
 
-// repoEnv builds a RepoEnv by inspecting dir's config and included files for filter drivers.
+// repoEnv constructs a RepoEnv by scanning dir's repo config, included config files, and every checked-out
+// submodule for keys that spawn external commands. Status and diff runs inside checked-out submodules inherit
+// these appended overrides as well.
 func repoEnv(ctx context.Context, base map[string]string, dir string) map[string]string {
 	env := Env(ctx, base)
+	names, ok := driverKeys(ctx, env, dir)
+	if !ok {
+		return nil
+	}
+	nested, ok := moduleKeys(ctx, env, dir)
+	if !ok {
+		return nil
+	}
+	return disabled(env, append(names, nested...))
+}
+
+// moduleKeys collects command-spawning config keys recursively from every checked-out submodule under dir's
+// working tree, returning false if any submodule cannot be inspected or the count exceeds modulesMost.
+func moduleKeys(ctx context.Context, env map[string]string, dir string) ([]string, bool) {
+	// git starts inside a submodule without the variables that name the outer repository, so a submodule is inspected without them.
+	inner := maps.Clone(env)
+	for _, name := range repoVars {
+		delete(inner, name)
+	}
+	var names []string
+	seen := map[string]bool{}
+	for queue, scope := []string{dir}, env; len(queue) > 0; queue, scope = queue[1:], inner {
+		modules, ok := checkedOut(ctx, scope, queue[0])
+		if !ok {
+			return nil, false
+		}
+		for _, module := range modules {
+			at := fsx.Resolved(module)
+			if seen[at] {
+				continue
+			}
+			if len(seen) >= modulesMost {
+				return nil, false
+			}
+			seen[at] = true
+			found, ok := driverKeys(ctx, inner, module)
+			if !ok {
+				return nil, false
+			}
+			// A submodule's diff.submodule setting only applies when diffing inside it directly, where that repo gets its own RepoEnv.
+			found = slices.DeleteFunc(found, func(key string) bool { return strings.EqualFold(key, submoduleFormat) })
+			names, queue = append(names, found...), append(queue, module)
+		}
+	}
+	return names, true
+}
+
+// checkedOut returns directories for all checked-out submodules in dir's working tree: every gitlink entry in the
+// index that has a .git entry (regardless of .gitmodules, because git traverses all of them). Directories without
+// a working tree return an empty slice. Returns false if the index cannot be listed.
+func checkedOut(ctx context.Context, env map[string]string, dir string) ([]string, bool) {
+	top, err := Run(ctx, "", env, configTimeout, nil, "-C", dir, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return nil, false
+	}
+	if top.Code != 0 {
+		return nil, true
+	}
+	root := hostPath(strings.TrimRight(top.Stdout, "\r\n"))
+	var links gitlinks
+	listed, err := run(ctx, "", env, indexTimeout, nil, &links, "-C", root, "ls-files", "--stage", "-z")
+	if err != nil || listed.Code != 0 {
+		return nil, false
+	}
+	var out []string
+	for _, name := range links.paths {
+		module := filepath.Join(root, filepath.FromSlash(name))
+		if _, err := os.Lstat(filepath.Join(module, ".git")); err == nil {
+			out = append(out, module)
+		}
+	}
+	return out, true
+}
+
+// gitlinks streams `git ls-files --stage -z` output (mode, object, stage, tab, path, NUL) and extracts gitlink
+// paths without buffering multi-megabyte working-tree listings in memory.
+type gitlinks struct {
+	// Partial entry buffered across Write calls until the terminating NUL byte arrives
+	entry []byte
+	paths []string
+}
+
+func (g *gitlinks) Write(listing []byte) (int, error) {
+	written := len(listing)
+	for {
+		end := bytes.IndexByte(listing, 0)
+		if end < 0 {
+			g.entry = append(g.entry, listing...)
+			return written, nil
+		}
+		g.entry = append(g.entry, listing[:end]...)
+		if meta, name, ok := bytes.Cut(g.entry, []byte{'\t'}); ok && bytes.HasPrefix(meta, []byte(gitlinkMode+" ")) {
+			g.paths = append(g.paths, string(name))
+		}
+		g.entry, listing = g.entry[:0], listing[end+1:]
+	}
+}
+
+// driverKeys lists the program-naming config keys set in the repository dir is in and in the files its config includes, or false if
+// an included file cannot be verified. The submodule diff format is one of them when the value git uses asks for a diff inside each
+// submodule, or when a file included on a condition sets it at all.
+func driverKeys(ctx context.Context, env map[string]string, dir string) ([]string, bool) {
 	listed, err := Run(ctx, "", env, configTimeout, nil, "-C", dir, "config", "--includes", "--show-origin", "-z", "--get-regexp", discoveryKeys)
 	if err != nil || listed.Code != 0 && listed.Code != 1 {
-		return nil
+		return nil, false
 	}
 	var names []string
 	followed := map[string]bool{}
 	toplevel := ""
+	// Whether the last diff.submodule value listed, the one git uses, asks for a diff run inside each submodule
+	inline := false
 	fields := strings.Split(listed.Stdout, "\x00")
 	for i := 0; i+1 < len(fields); i += 2 {
 		origin, entry := fields[i], fields[i+1]
 		key, value, _ := strings.Cut(entry, "\n")
+		if strings.EqualFold(key, submoduleFormat) {
+			inline = value == inlineFormat
+			continue
+		}
 		if !includeIfKey.MatchString(key) {
 			names = append(names, key)
 			continue
 		}
 		file, ok := strings.CutPrefix(origin, "file:")
 		if !ok {
-			return nil
+			return nil, false
 		}
 		if !filepath.IsAbs(file) {
 			if env["GIT_DIR"] != "" || env["GIT_WORK_TREE"] != "" {
-				return nil
+				return nil, false
 			}
 			if toplevel == "" {
 				top, err := Run(ctx, "", env, configTimeout, nil, "-C", dir, "rev-parse", "--show-toplevel")
 				if err != nil || top.Code != 0 {
-					return nil
+					return nil, false
 				}
 				toplevel = strings.TrimRight(top.Stdout, "\r\n")
 			}
@@ -349,25 +545,40 @@ func repoEnv(ctx context.Context, base map[string]string, dir string) map[string
 			continue
 		}
 		if !info.Mode().IsRegular() || len(followed) >= includeTargets {
-			return nil
+			return nil, false
 		}
 		followed[target] = true
 		included, err := Run(ctx, "", env, configTimeout, nil, "config", "--file", target, "--name-only", "-z", "--get-regexp", discoveryKeys)
 		if err != nil || included.Code != 0 && included.Code != 1 {
-			return nil
+			return nil, false
 		}
 		found := strings.Split(included.Stdout, "\x00")
 		if slices.ContainsFunc(found, includeKey.MatchString) {
-			return nil
+			return nil, false
 		}
 		names = append(names, found...)
 	}
+	if inline {
+		names = append(names, submoduleFormat)
+	}
+	return names, true
+}
+
+// disabled appends empty overrides to env for every command-spawning key in names so they override repository config,
+// marks filter drivers non-required so files are read unmodified, and replaces inline submodule diff formats with
+// commit-list format. Returns nil if the number of keys exceeds filterKeys.
+func disabled(env map[string]string, names []string) map[string]string {
 	var off [][2]string
 	var required []string
 	seen := map[string]bool{}
 	for _, name := range names {
 		key := strings.TrimSpace(name)
 		if key == "" || seen[key] {
+			continue
+		}
+		if strings.EqualFold(key, submoduleFormat) {
+			seen[key] = true
+			off = append(off, [2]string{submoduleFormat, listedFormat})
 			continue
 		}
 		isFilter := filterKey.MatchString(key)
@@ -402,6 +613,11 @@ func Root(ctx context.Context, dir string, env map[string]string) string {
 	if !ok {
 		return ""
 	}
+	return hostPath(root)
+}
+
+// hostPath returns a folder path git printed as this system writes it: a Git Bash drive path becomes a drive-letter path on Windows.
+func hostPath(root string) string {
 	if runtime.GOOS == "windows" {
 		if m := bashDrive.FindStringSubmatch(root); m != nil {
 			root = strings.ToUpper(m[1]) + `:\` + strings.ReplaceAll(m[2], "/", `\`)

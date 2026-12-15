@@ -1,16 +1,12 @@
 package pet
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"image"
 	"image/draw"
-	_ "image/gif"
-	_ "image/jpeg"
-	_ "image/png"
 
-	_ "golang.org/x/image/webp"
+	"github.com/nickheyer/icebath/v2/pkg/pictures"
 )
 
 // Alpha threshold at or below which a pixel is treated as transparent.
@@ -22,6 +18,9 @@ const (
 	mostRows = 32
 )
 
+// Maximum pixel count for a sprite sheet within mostCols by mostRows frames, including a partial border frame on each edge.
+const sheetPixels = int64((mostCols+1)*FrameW) * int64((mostRows+1)*FrameH)
+
 // Column index in row 0 reserved for the front-facing neutral frame in v2 sheets.
 const neutralCol = 6
 
@@ -31,20 +30,21 @@ type Sheet struct {
 	cols, rows int
 }
 
-// Decode parses WebP, PNG, GIF, or JPEG image bytes into a Sheet, validating grid dimensions.
+// Decode parses WebP, PNG, GIF, JPEG, BMP, TIFF, ICO, AVIF or HEIC image bytes into a Sheet, validating grid dimensions from the
+// header before decoding through the guarded pictures reader.
 func Decode(data []byte) (*Sheet, error) {
-	config, _, err := image.DecodeConfig(bytes.NewReader(data))
+	_, width, height, err := pictures.Probe(data)
 	if err != nil {
 		return nil, fmt.Errorf("invalid sprite sheet image: %w", err)
 	}
-	cols, rows := config.Width/FrameW, config.Height/FrameH
+	cols, rows := width/FrameW, height/FrameH
 	switch {
 	case cols < 1 || rows < 1:
-		return nil, fmt.Errorf("sprite sheet is %dx%d pixels, smaller than minimum %dx%d frame", config.Width, config.Height, FrameW, FrameH)
+		return nil, fmt.Errorf("sprite sheet is %dx%d pixels, smaller than minimum %dx%d frame", width, height, FrameW, FrameH)
 	case cols > mostCols || rows > mostRows:
-		return nil, fmt.Errorf("sprite sheet is %dx%d pixels, exceeding maximum size limit", config.Width, config.Height)
+		return nil, fmt.Errorf("sprite sheet is %dx%d pixels, exceeding maximum size limit", width, height)
 	}
-	decoded, _, err := image.Decode(bytes.NewReader(data))
+	decoded, _, err := pictures.Read(data, sheetPixels)
 	if err != nil {
 		return nil, fmt.Errorf("invalid sprite sheet image: %w", err)
 	}

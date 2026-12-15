@@ -23,6 +23,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/shellhooks/folders"
 	profileconfig "github.com/nickheyer/icebath/v2/internal/profile/config"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
+	"github.com/nickheyer/icebath/v2/pkg/fence"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -182,7 +183,8 @@ func (r *Registrant) exec(ctx context.Context, cfg *config.Config, argv []string
 		return nil, err
 	}
 	cmd.Stdout, cmd.Stderr = outW, errW
-	err = cmd.Start()
+	// Run the hook under OS locked-skill protection because it receives and may execute agent-authored output.
+	err = fence.Start(cmd)
 	fsx.CloseAll(outW, errW)
 	if err != nil {
 		fsx.CloseAll(outR, errR)

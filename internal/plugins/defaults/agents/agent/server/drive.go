@@ -174,13 +174,14 @@ func (d Driver) Drive(ctx context.Context, job *runs.Run) (runs.Reply, error) {
 			}
 			r.mu.Unlock()
 		}()
-		// A command a chat sender scheduled runs with nobody there to vouch for it, so it may not lower a protection of the whole session
-		// (heldBack).
-		if job.Author.ID != "" {
-			ctx = context.WithValue(ctx, sentByKey{}, sentBy{stand: standing{chat: true, guarded: scheduledGuard}})
+		scheduled := writing{text: text, byline: byline{author: author}}
+		// Unattended commands (loops, heartbeats, jobs, or relayed messages) run under the requester's restricted permissions
+		// via absent, anchored to job.Asked when originating from another session (such as batch rows or /bg tasks).
+		if author != (tools.Author{}) {
+			a.absent(ctx, r, cmp.Or(job.Asked, id), job.Source, author, &scheduled)
 		}
 		// Forward run overrides and author metadata into skill commands.
-		if err := a.Message(quieting(tools.WithAuthor(unwatching(wanting(ctx, asked), job), author), job.Quiet), id, text, false, false); err != nil {
+		if err := a.wrote(quieting(tools.WithAuthor(unwatching(wanting(ctx, asked), job), author), job.Quiet), id, scheduled); err != nil {
 			return reply, err
 		}
 		reply = d.follow(ctx, job, r, events, behind, busy, reply)
@@ -217,6 +218,41 @@ func (d Driver) Drive(ctx context.Context, job *runs.Run) (runs.Reply, error) {
 		d.release(reply.Session)
 	}
 	return reply, nil
+}
+
+// unplaced is the fallback platform name used when no chat app vouches for an unattended command sender.
+const unplaced = "unattended"
+
+// absent restricts commands sent on behalf of an unattended sender (scheduled chat tasks, relayed bots, or proxied clients).
+// Such commands cannot relax protections (heldBack, tools.GuardOf), lack admin rights, and are limited to what the sender may
+// run in session chat. If no chat app vouches for the sender, only profile skill commands are allowed under a non-local surface.
+func (a *Agent) absent(ctx context.Context, r *run, chat, source string, author tools.Author, message *writing) {
+	message.stand = standing{chat: true, guarded: scheduledGuard}
+	message.derived = true
+	cfg := a.config.In(r.profileName())
+	if a.runner != nil {
+		if allowed, fronts := a.runner.Allows(ctx, cfg, chat, author); fronts {
+			message.commands, message.app = allowed.Commands, judgedFrom(allowed.Platform, source)
+			return
+		}
+	}
+	names := []string{}
+	for _, command := range a.slash.Commands(cfg) {
+		if command.Skill {
+			names = append(names, strings.ToLower(command.Name))
+		}
+	}
+	message.commands, message.app = names, judgedFrom(source)
+}
+
+// judgedFrom returns the first non-local surface lowercased, or unplaced if all inputs are local or empty.
+func judgedFrom(surfaces ...string) string {
+	for _, surface := range surfaces {
+		if surface = strings.ToLower(strings.TrimSpace(surface)); !tools.Local(surface) {
+			return surface
+		}
+	}
+	return unplaced
 }
 
 // wants stores per-turn overrides (settings, tools, max turns, model, effort, and skills) on an existing session.

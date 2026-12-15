@@ -37,7 +37,8 @@ func (b *Backup) databases() ([]member, error) {
 	if err != nil {
 		return nil, err
 	}
-	parts, err := b.parts(names, true)
+	// The default profile is listed whether or not it has a folder yet.
+	parts, err := b.parts(b.present(names), true)
 	if err != nil {
 		return nil, err
 	}
@@ -74,7 +75,7 @@ func (b *Backup) Check(ctx context.Context) ([]Damage, error) {
 		}
 		d := b.damage(db, problem)
 		if scratch == "" {
-			if scratch, err = os.MkdirTemp("", "icebath-check-"); err != nil {
+			if scratch, err = b.scratch(nil); err != nil {
 				return out, err
 			}
 			if snapshots, err = b.Snapshots(); err != nil {

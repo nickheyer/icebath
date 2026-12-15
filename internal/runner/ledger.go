@@ -57,7 +57,8 @@ CREATE TABLE IF NOT EXISTS attempts (
 	session TEXT NOT NULL DEFAULT '',
 	address TEXT NOT NULL DEFAULT '',
 	delivery TEXT NOT NULL DEFAULT '',
-	outcome TEXT NOT NULL DEFAULT ''
+	outcome TEXT NOT NULL DEFAULT '',
+	events TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS attempts_run ON attempts (run, attempt);
 CREATE INDEX IF NOT EXISTS attempts_origin ON attempts (source, origin, claimed_at DESC);
@@ -147,6 +148,8 @@ type Attempt struct {
 	Session string
 	// Address is the destination for a delivery attempt, and Delivery is the queued item ID. Outcome summarizes delivery status.
 	Address, Delivery, Outcome string
+	// Events holds external trigger keys associated with this run (Request.Events), or nil.
+	Events []string
 }
 
 // Query filters ledger attempt reads. Empty fields match all rows, and results are newest first.
@@ -155,6 +158,8 @@ type Query struct {
 	Kind, Run, Source, Origin, Status string
 	// Session matches attempts with this latest session ID.
 	Session string
+	// Event matches attempts triggered by this external key (Request.Events).
+	Event string
 	// Before restricts results to attempts claimed before this timestamp for pagination.
 	Before time.Time
 	// Limit caps returned attempts (up to 500, defaulting to 100 when zero).
@@ -481,16 +486,32 @@ func (r *Runner) placed(run *Run) {
 
 // attemptColumns lists the attempt columns in the order that scanAttempt reads them.
 const attemptColumns = `id, kind, run, source, origin, title, attempt, owner, pid, status, scheduled, claimed_at, started_at, finished_at,
-	progress_at, error, halt, cause, reason, exit_code, input_tokens, output_tokens, cost, session, address, delivery, outcome`
+	progress_at, error, halt, cause, reason, exit_code, input_tokens, output_tokens, cost, session, address, delivery, outcome, events`
+
+// eventsText encodes deduplicated trigger keys as newline-separated ledger text after collapsing
+// whitespace within each key.
+func eventsText(keys []string) string {
+	var kept []string
+	for _, key := range keys {
+		if key = strings.Join(strings.Fields(key), " "); key != "" && !slices.Contains(kept, key) {
+			kept = append(kept, key)
+		}
+	}
+	return strings.Join(kept, "\n")
+}
 
 // scanAttempt reads the attempt at the current row.
 func scanAttempt(rows *sql.Rows) (Attempt, error) {
 	var a Attempt
 	var scheduled, claimed, started, finished, progress sql.NullString
 	var exit sql.NullInt64
+	var events string
 	err := rows.Scan(&a.ID, &a.Kind, &a.Run, &a.Source, &a.Origin, &a.Title, &a.Number, &a.Owner, &a.PID, &a.Status, &scheduled, &claimed,
 		&started, &finished, &progress, &a.Error, &a.Halt, &a.Cause, &a.Reason, &exit, &a.Input, &a.Output, &a.Cost, &a.Session, &a.Address,
-		&a.Delivery, &a.Outcome)
+		&a.Delivery, &a.Outcome, &events)
+	if events != "" {
+		a.Events = strings.Split(events, "\n")
+	}
 	a.Scheduled, a.Claimed, a.Started, a.Finished, a.Progress = unstamp(scheduled), unstamp(claimed), unstamp(started), unstamp(finished),
 		unstamp(progress)
 	a.Exit, a.Exited = int(exit.Int64), exit.Valid
@@ -533,6 +554,11 @@ func (r *Runner) Attempts(cfg *config.Config, query Query) ([]Attempt, error) {
 	// SQLite uses the partial index attempts_session only for a query that repeats the index condition
 	if query.Session != "" {
 		where = append(where, "session <> ''")
+	}
+	// The keys are kept one a line, so a key matches as a whole line.
+	if key := eventsText([]string{query.Event}); key != "" {
+		where = append(where, "events <> '' AND instr(char(10) || events || char(10), char(10) || ? || char(10)) > 0")
+		args = append(args, key)
 	}
 	if !query.Before.IsZero() {
 		where = append(where, "claimed_at < ?")

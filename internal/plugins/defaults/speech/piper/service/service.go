@@ -4,6 +4,7 @@ package service
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"math"
 	"os"
@@ -91,9 +92,11 @@ func (p *piper) acquire(ctx context.Context, job *speech.Job) (*sherpa.Voice, bo
 	key := fmt.Sprintf("%s::cuda=%t::scales=%g,%g,%g", files.model, gpu, files.lengthScale, files.noiseScale, files.noiseW)
 	return p.voices.Acquire(key, func() (*sherpa.Voice, error) {
 		log.Info().Msg("[Piper] Loading voice: " + files.model)
+		// One process loads the engine once. When something else loaded it for the other device, the voice speaks on that device.
 		engine, err := sherpa.Load(ctx, job.Config.Getenv, job.Speech, gpu)
-		if err != nil && strings.Contains(err.Error(), "already runs on the") {
-			engine, err = sherpa.Load(ctx, job.Config.Getenv, job.Speech, !gpu)
+		if other, ok := errors.AsType[*sherpa.DeviceError](err); ok {
+			log.Info().Bool("gpu", other.Loaded).Msg("[Piper] Local speech engine is already loaded on another device, reusing it")
+			engine, err = sherpa.Load(ctx, job.Config.Getenv, job.Speech, other.Loaded)
 		}
 		if err != nil {
 			return nil, err

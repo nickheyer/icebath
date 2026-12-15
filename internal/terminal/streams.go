@@ -90,10 +90,15 @@ type Stream struct {
 	Stdin  *os.File
 	Stdout *os.File
 	proc   *HostProc
+	// released makes the supervisor forget the client once, however many of those that hold the stream close it.
+	released sync.Once
 }
 
-// OpenStream starts argv inside env with stdin/stdout pipes, discarding stderr when nil.
-func OpenStream(env Environment, argv []string, vars map[string]string, user string, stderr *os.File) (*Stream, error) {
+// OpenStream starts argv inside env with stdin/stdout pipes, discarding stderr when nil. The transport client (docker exec, ssh,
+// singularity exec) runs in a dedicated session and process group so controlling-terminal signals do not kill it. When supervisor is
+// non-nil, it registers the client so it is reaped if icebath exits unexpectedly before Close unregisters it.
+func OpenStream(env Environment, argv []string, vars map[string]string, user string, stderr *os.File, supervisor *Supervisor) (*Stream,
+	error) {
 	command := RemoteCommand(env, argv, vars, user, true)
 	if command == nil {
 		return nil, fmt.Errorf("icebath cannot stream a process inside the %q sandbox.", env.Backend())
@@ -116,7 +121,7 @@ func OpenStream(env Environment, argv []string, vars map[string]string, user str
 	}
 	NewSession(cmd)
 	proc.HideWindow(cmd)
-	if err := launch(cmd); err != nil {
+	if err := carry(cmd); err != nil {
 		for _, f := range []*os.File{stdinR, stdinW, stdoutR, stdoutW} {
 			f.Close()
 		}
@@ -124,18 +129,30 @@ func OpenStream(env Environment, argv []string, vars map[string]string, user str
 	}
 	stdinR.Close()
 	stdoutW.Close()
-	return &Stream{Cmd: cmd, Stdin: stdinW, Stdout: stdoutR, proc: Watch(cmd)}, nil
+	started := WatchOwned(cmd, supervisor)
+	return &Stream{Cmd: cmd, Stdin: stdinW, Stdout: stdoutR, proc: started}, nil
 }
 
+// Kill ends the client and everything it started.
 func (s *Stream) Kill() error {
-	if s.proc != nil {
-		s.proc.KillTree()
-		return nil
-	}
-	if s.Cmd.Process == nil {
-		return nil
-	}
-	return s.Cmd.Process.Kill()
+	s.proc.KillTree()
+	return nil
+}
+
+// Close ends the stream for good: it closes the client's input, ends the client and everything it started, waits for it to be gone
+// for up to within, closes its output and takes it back from the supervisor. It may be called more than once, and by several holders
+// at a time.
+func (s *Stream) Close(within time.Duration) {
+	s.Stdin.Close()
+	s.proc.KillTree()
+	s.proc.Wait(within)
+	s.Stdout.Close()
+	s.release()
+}
+
+// release takes the client back from the supervisor, once.
+func (s *Stream) release() {
+	s.released.Do(s.proc.Release)
 }
 
 // Wait blocks until the stream exits or timeout elapses, waiting indefinitely if timeout <= 0.
@@ -207,16 +224,18 @@ const relayScript = "import os,socket,sys,threading\n" +
 
 // Forward proxies connections from a local loopback port to a port inside an environment.
 type Forward struct {
-	Env      Environment
-	Host     string
-	Port     int
-	User     string
-	Local    int
-	listener net.Listener
-	failures atomic.Int64
-	mu       sync.Mutex
-	closed   bool
-	active   map[net.Conn]*Stream
+	Env   Environment
+	Host  string
+	Port  int
+	User  string
+	Local int
+	// Registers each relayed connection client with supervisor so none outlive icebath.
+	supervisor *Supervisor
+	listener   net.Listener
+	failures   atomic.Int64
+	mu         sync.Mutex
+	closed     bool
+	active     map[net.Conn]*Stream
 }
 
 type forwardKey struct {
@@ -234,13 +253,13 @@ type forwards struct {
 // Failures returns the count of failed forwarded connections.
 func (f *Forward) Failures() int { return int(f.failures.Load()) }
 
-func newForward(env Environment, host string, port int, user string) (*Forward, error) {
+func newForward(env Environment, host string, port int, user string, supervisor *Supervisor) (*Forward, error) {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return nil, err
 	}
-	f := &Forward{Env: env, Host: host, Port: port, User: user, Local: listener.Addr().(*net.TCPAddr).Port, listener: listener,
-		active: map[net.Conn]*Stream{}}
+	f := &Forward{Env: env, Host: host, Port: port, User: user, Local: listener.Addr().(*net.TCPAddr).Port, supervisor: supervisor,
+		listener: listener, active: map[net.Conn]*Stream{}}
 	go func() {
 		for {
 			conn, err := listener.Accept()
@@ -255,7 +274,7 @@ func newForward(env Environment, host string, port int, user string) (*Forward, 
 
 // serve relays a single connection through the in-sandbox relay stream.
 func (f *Forward) serve(conn net.Conn) {
-	s, err := OpenStream(f.Env, []string{"python3", "-c", relayScript, f.Host, strconv.Itoa(f.Port)}, nil, f.User, nil)
+	s, err := OpenStream(f.Env, []string{"python3", "-c", relayScript, f.Host, strconv.Itoa(f.Port)}, nil, f.User, nil, f.supervisor)
 	if err != nil {
 		conn.Close()
 		f.failures.Add(1)
@@ -266,10 +285,7 @@ func (f *Forward) serve(conn net.Conn) {
 		delete(f.active, conn)
 		f.mu.Unlock()
 		conn.Close()
-		s.Stdin.Close()
-		s.Kill()
-		s.Wait(2 * time.Second)
-		s.Stdout.Close()
+		s.Close(2 * time.Second)
 	}()
 	f.mu.Lock()
 	if f.closed {
@@ -335,9 +351,7 @@ func (f *Forward) close() {
 	f.mu.Unlock()
 	for conn, s := range active {
 		conn.Close()
-		s.Stdin.Close()
-		s.Kill()
-		s.Stdout.Close()
+		s.Close(2 * time.Second)
 	}
 }
 
@@ -363,7 +377,7 @@ func (t *Terminal) ForwardPort(env Environment, port int, host, user string) (in
 	if f := t.ports.m[key]; f != nil {
 		return f.Local, nil
 	}
-	f, err := newForward(env, host, port, user)
+	f, err := newForward(env, host, port, user, t.Supervisor)
 	if err != nil {
 		return 0, err
 	}

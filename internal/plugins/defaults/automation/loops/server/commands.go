@@ -8,11 +8,13 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	loopsconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/loops/config"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/tools"
+	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -32,6 +34,8 @@ const (
 	verbResume = "resume"
 	verbStop   = "stop"
 	verbHelp   = "help"
+	// verbWritable shows, replaces or clears the folders that wakeups may change without asking.
+	verbWritable = "writable"
 )
 
 // control parses a /loop or /heartbeat argument as a control verb, or returns "" for a new loop or heartbeat definition.
@@ -62,6 +66,15 @@ type LoopSpec struct {
 	Later, Forever bool
 	// Writable lists directories that wakeups may modify without confirmation, besides the session directory.
 	Writable []string
+}
+
+// widens rejects a new loop or heartbeat specifying unattended writable folders when the sender carries a guard (tools.GuardOf),
+// matching Writable's restriction on existing entries.
+func widens(ctx context.Context, kind string, folders []string) error {
+	if why := tools.GuardOf(ctx); why != "" && len(folders) > 0 {
+		return fmt.Errorf("Could not configure the %s because it specifies writable folders that skip approval. %s", kind, why)
+	}
+	return nil
 }
 
 // owned verifies that session exists and belongs to the active profile, and returns it.
@@ -154,6 +167,9 @@ func (o owners) at(kind, session string) string {
 // Loop handles a /loop command by dispatching a control verb or creating a new loop. Without a loop on the session, the control verbs
 // reach its heartbeat.
 func (l *Loops) Loop(ctx context.Context, cfg *config.Config, session, argument string) (string, error) {
+	if word, rest := firstWord(argument); strings.EqualFold(word, verbWritable) {
+		return l.folders(ctx, cfg, session, KindLoop, rest)
+	}
 	if verb := control(argument); verb != "" {
 		return l.apply(ctx, cfg, session, KindLoop, verb, true)
 	}
@@ -166,6 +182,9 @@ func (l *Loops) Loop(ctx context.Context, cfg *config.Config, session, argument 
 
 // Heartbeat handles a /heartbeat command by dispatching a control verb or creating a new heartbeat.
 func (l *Loops) Heartbeat(ctx context.Context, cfg *config.Config, session, argument string) (string, error) {
+	if word, rest := firstWord(argument); strings.EqualFold(word, verbWritable) {
+		return l.folders(ctx, cfg, session, KindHeartbeat, rest)
+	}
 	if verb := control(argument); verb != "" {
 		return l.apply(ctx, cfg, session, KindHeartbeat, verb, false)
 	}
@@ -184,8 +203,11 @@ func (l *Loops) SetLoop(ctx context.Context, cfg *config.Config, session string,
 	if strings.TrimSpace(spec.Prompt) == "" {
 		return "", errors.New("The loop requires a prompt.")
 	}
-	checked, err := checkWritable(spec.Writable)
+	checked, err := toolsconfig.JobFolders(spec.Writable)
 	if err != nil {
+		return "", err
+	}
+	if err := widens(ctx, KindLoop, checked); err != nil {
 		return "", err
 	}
 	now := time.Now()
@@ -262,8 +284,11 @@ func (l *Loops) SetHeartbeat(ctx context.Context, cfg *config.Config, session st
 	if strings.TrimSpace(prompt) == "" {
 		return "", errors.New("The heartbeat requires a prompt.")
 	}
-	checked, err := checkWritable(writable)
+	checked, err := toolsconfig.JobFolders(writable)
 	if err != nil {
+		return "", err
+	}
+	if err := widens(ctx, KindHeartbeat, checked); err != nil {
 		return "", err
 	}
 	beat := &Heartbeat{Prompt: strings.TrimSpace(prompt), Interval: interval, Status: active, Created: time.Now(), Writable: checked,
@@ -285,6 +310,53 @@ func (l *Loops) SetHeartbeat(ctx context.Context, cfg *config.Config, session st
 		msg += "\nReplaces the previous heartbeat on this session."
 	}
 	return msg, nil
+}
+
+// firstWord splits text into its first word and the trimmed rest.
+func firstWord(text string) (string, string) {
+	text = strings.TrimSpace(text)
+	if at := strings.IndexFunc(text, unicode.IsSpace); at >= 0 {
+		return text[:at], strings.TrimSpace(text[at:])
+	}
+	return text, ""
+}
+
+// folders handles /loop writable and /heartbeat writable for session: prints current folders with no arguments, clears them
+// with clear/none/off, or replaces them with the provided paths (quote paths containing spaces).
+func (l *Loops) folders(ctx context.Context, cfg *config.Config, session, kind, rest string) (string, error) {
+	words, err := strs.Chat(rest)
+	if err != nil {
+		return "", err
+	}
+	if len(words) == 0 {
+		held, _, err := l.viewed(ctx, cfg, session)
+		if err != nil {
+			return "", err
+		}
+		switch {
+		case kind == KindLoop && held.set.Loop != nil:
+			return writableSaid(kind, held.set.Loop.Writable), nil
+		case kind == KindHeartbeat && held.set.Heartbeat != nil:
+			return writableSaid(kind, held.set.Heartbeat.Writable), nil
+		}
+		return "", unset(kind)
+	}
+	var given []string
+	if len(words) > 1 || !cleared(words[0].Text) {
+		for _, word := range words {
+			given = append(given, word.Text)
+		}
+	}
+	return l.Writable(ctx, cfg, session, kind, given)
+}
+
+// cleared reports whether word asks /loop writable or /heartbeat writable to remove every writable folder.
+func cleared(word string) bool {
+	switch strings.ToLower(word) {
+	case "clear", "none", "off":
+		return true
+	}
+	return false
 }
 
 // Control applies status, pause, resume, stop, or help to a session's loop or heartbeat.

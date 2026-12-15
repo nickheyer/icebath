@@ -3,6 +3,7 @@
 package install
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -134,5 +135,387 @@ func TestS6ScannedStateRestartAndScanKindIsolation(t *testing.T) {
 	foundSecond := scannedUnits(t.Context(), dir2)
 	if len(foundSecond) != 1 || foundSecond[0].Kind != Runit || foundSecond[0].Name != "02-plain" {
 		t.Fatalf("scannedUnits(dir2) = %+v, want 1 runit unit named 02-plain without kind leakage", foundSecond)
+	}
+}
+
+func TestEffectiveUnitSettingsFolder(t *testing.T) {
+	root := t.TempDir()
+	name := "icebath.service"
+	high, low := filepath.Join(root, "etc"), filepath.Join(root, "lib")
+	write := func(path, data string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	unitFile := filepath.Join(low, name)
+	write(unitFile, "[Service]\nExecStart=/bin/icebath server\nEnvironment=ICEBATH_HOME=/inline\n")
+	write(filepath.Join(low, name+".d", "20-home.conf"), "[Service]\nEnvironmentFile=/missing\n")
+	first := filepath.Join(low, name+".d", "10-home.conf")
+	last := filepath.Join(high, name+".d", "20-home.conf")
+	write(first, "[Service]\nEnvironmentFile="+filepath.Join(root, "first")+"\n")
+	write(last, "[Service]\nEnvironmentFile="+filepath.Join(root, "last")+"\n")
+	write(filepath.Join(root, "first"), "ICEBATH_HOME=/first\n")
+	want := filepath.Join(root, "last%home")
+	write(filepath.Join(root, "last"), "ICEBATH_HOME="+want+"\nPATH=/last/bin\n")
+	drops := unitDropIns([]string{high, low}, name)
+	if !slices.Equal(drops, []string{first, last}) {
+		t.Fatalf("effective drop-ins = %v", drops)
+	}
+	definition, ok := readUnit(unitFile, drops)
+	if !ok {
+		t.Fatal("could not read unit")
+	}
+	var inherited map[string]string
+	unit, ok := definition.unit(t.Context(), name, unitFile, true, &inherited)
+	if !ok || unit.Folder != want || unit.search != "/last/bin" {
+		t.Fatalf("effective folder = %q, PATH = %q, ok = %t", unit.Folder, unit.search, ok)
+	}
+
+	// Same-name precedence: an earlier folder (etc) overrides a later folder (share).
+	etcDir := filepath.Join(root, "etc-user")
+	shareDir := filepath.Join(root, "share-user")
+	etcDrop := filepath.Join(etcDir, name+".d", "20-home.conf")
+	shareDrop := filepath.Join(shareDir, name+".d", "20-home.conf")
+	write(etcDrop, "[Service]\nEnvironment=ICEBATH_HOME=/from-etc\n")
+	write(shareDrop, "[Service]\nEnvironment=ICEBATH_HOME=/from-share\n")
+	if got := unitDropIns([]string{etcDir, shareDir}, name); !slices.Equal(got, []string{etcDrop}) {
+		t.Fatalf("same-name precedence drop-ins = %v, want [%s]", got, etcDrop)
+	}
+
+	// Prefix drop-in applies to dashed service names.
+	dashed := "icebath-abc.service"
+	dashedUnit := filepath.Join(shareDir, dashed)
+	write(dashedUnit, "[Service]\nExecStart=/bin/icebath server\n")
+	prefixEnv := filepath.Join(root, "prefix")
+	write(prefixEnv, "ICEBATH_HOME=/prefix\n")
+	prefixDrop := filepath.Join(etcDir, "icebath-.service.d", "30-home.conf")
+	write(prefixDrop, "[Service]\nEnvironmentFile="+prefixEnv+"\n")
+	prefixDrops := unitDropIns([]string{etcDir, shareDir}, dashed)
+	if !slices.Equal(prefixDrops, []string{prefixDrop}) {
+		t.Fatalf("prefix drop-ins = %v, want [%s]", prefixDrops, prefixDrop)
+	}
+	prefDef, ok := readUnit(dashedUnit, prefixDrops)
+	if !ok {
+		t.Fatal("could not read dashed unit")
+	}
+	prefUnit, ok := prefDef.unit(t.Context(), dashed, dashedUnit, true, &inherited)
+	if !ok || prefUnit.Folder != "/prefix" {
+		t.Fatalf("prefix drop-in folder = %q, ok = %t, want /prefix", prefUnit.Folder, ok)
+	}
+}
+
+func TestDropInsFollowSystemdsOrder(t *testing.T) {
+	write := func(path string) string {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("[Service]\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+
+	// Levels in one folder: full name > longest prefix > shorter prefix > type.
+	root := t.TempDir()
+	high, low := filepath.Join(root, "high"), filepath.Join(root, "low")
+	name := "a-b-c.service"
+	full := write(filepath.Join(low, "a-b-c.service.d", "10-x.conf"))
+	prefAB := write(filepath.Join(low, "a-b-.service.d", "10-x.conf"))
+	prefA := write(filepath.Join(low, "a-.service.d", "10-x.conf"))
+	kind := write(filepath.Join(low, "service.d", "10-x.conf"))
+
+	if got := unitDropIns([]string{high, low}, name); !slices.Equal(got, []string{full}) {
+		t.Fatalf("all levels present = %v, want [%s]", got, full)
+	}
+	if err := os.Remove(full); err != nil {
+		t.Fatal(err)
+	}
+	if got := unitDropIns([]string{high, low}, name); !slices.Equal(got, []string{prefAB}) {
+		t.Fatalf("without full level = %v, want [%s]", got, prefAB)
+	}
+	if err := os.Remove(prefAB); err != nil {
+		t.Fatal(err)
+	}
+	if got := unitDropIns([]string{high, low}, name); !slices.Equal(got, []string{prefA}) {
+		t.Fatalf("without a-b- level = %v, want [%s]", got, prefA)
+	}
+	if err := os.Remove(prefA); err != nil {
+		t.Fatal(err)
+	}
+	if got := unitDropIns([]string{high, low}, name); !slices.Equal(got, []string{kind}) {
+		t.Fatalf("only type level = %v, want [%s]", got, kind)
+	}
+
+	// Higher folder outranks a more specific prefix level in a lower folder.
+	full = write(filepath.Join(low, "a-b-c.service.d", "10-x.conf"))
+	highPrefA := write(filepath.Join(high, "a-.service.d", "10-x.conf"))
+	if got := unitDropIns([]string{high, low}, name); !slices.Equal(got, []string{highPrefA}) {
+		t.Fatalf("folder vs level = %v, want [%s]", got, highPrefA)
+	}
+	if err := os.Remove(highPrefA); err != nil {
+		t.Fatal(err)
+	}
+
+	// Type-level drop-in in a higher folder loses to a unit-level drop-in in a lower folder.
+	highKind := write(filepath.Join(high, "service.d", "10-x.conf"))
+	if got := unitDropIns([]string{high, low}, name); !slices.Equal(got, []string{full}) {
+		t.Fatalf("low unit vs high type = %v, want [%s]", got, full)
+	}
+	if err := os.Remove(highKind); err != nil {
+		t.Fatal(err)
+	}
+
+	// Different base names from every level are all returned, sorted by base name.
+	bConf := write(filepath.Join(high, "a-.service.d", "20-b.conf"))
+	cConf := write(filepath.Join(high, "service.d", "30-c.conf"))
+	aConf := write(filepath.Join(low, "a-b-.service.d", "05-a.conf"))
+	if got := unitDropIns([]string{high, low}, name); !slices.Equal(got, []string{aConf, full, bConf, cConf}) {
+		t.Fatalf("mixed base names = %v, want [%s %s %s %s]", got, aConf, full, bConf, cConf)
+	}
+
+	// A symlink to /dev/null in a higher folder masks the lower folder's file of the same name.
+	mask := filepath.Join(high, "a-b-c.service.d", "10-x.conf")
+	if err := os.MkdirAll(filepath.Dir(mask), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("/dev/null", mask); err != nil {
+		t.Fatal(err)
+	}
+	if got := unitDropIns([]string{high, low}, name); !slices.Equal(got, []string{aConf, mask, bConf, cConf}) {
+		t.Fatalf("masked drop-in = %v, want mask %s in place of %s", got, mask, full)
+	}
+
+	// A service name ending with a dash lists its drop-in directory only once.
+	dashRoot := t.TempDir()
+	dashDrop := write(filepath.Join(dashRoot, "a-.service.d", "10-x.conf"))
+	if got := unitDropIns([]string{dashRoot}, "a-.service"); !slices.Equal(got, []string{dashDrop}) {
+		t.Fatalf("trailing-dash name drop-ins = %v, want [%s]", got, dashDrop)
+	}
+}
+
+func TestUnitFoldersFollowSystemdsOrder(t *testing.T) {
+	root := t.TempDir()
+	home := filepath.Join(root, "home")
+	cfgHome := filepath.Join(root, "config")
+	dataHome := filepath.Join(root, "data")
+	rt := filepath.Join(root, "runtime")
+	for _, d := range []string{home, cfgHome, dataHome, rt} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", cfgHome)
+	t.Setenv("XDG_DATA_HOME", dataHome)
+	t.Setenv("XDG_CONFIG_DIRS", "/c1:/c2")
+	t.Setenv("XDG_DATA_DIRS", "/d1:rel:/d2")
+	t.Setenv("XDG_RUNTIME_DIR", rt)
+
+	want := []string{
+		filepath.Join(cfgHome, "systemd", "user.control"),
+		filepath.Join(rt, "systemd", "user.control"),
+		filepath.Join(rt, "systemd", "transient"),
+		filepath.Join(rt, "systemd", "generator.early"),
+		filepath.Join(cfgHome, "systemd", "user"),
+		"/c1/systemd/user",
+		"/c2/systemd/user",
+		"/etc/systemd/user",
+		filepath.Join(rt, "systemd", "user"),
+		"/run/systemd/user",
+		filepath.Join(rt, "systemd", "generator"),
+		filepath.Join(dataHome, "systemd", "user"),
+		"/d1/systemd/user",
+		"/d2/systemd/user",
+		"/usr/local/lib/systemd/user",
+		"/usr/lib/systemd/user",
+		filepath.Join(rt, "systemd", "generator.late"),
+	}
+	if got := unitFolders(true); !slices.Equal(got, want) {
+		t.Fatalf("unitFolders(true) =\n%v\nwant:\n%v", got, want)
+	}
+
+	// Unset XDG variables fall back to systemd defaults.
+	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("XDG_DATA_HOME", "")
+	t.Setenv("XDG_CONFIG_DIRS", "")
+	t.Setenv("XDG_DATA_DIRS", "")
+	defaults := unitFolders(true)
+	for _, expected := range []string{
+		filepath.Join(home, ".config", "systemd", "user"),
+		"/etc/xdg/systemd/user",
+		filepath.Join(home, ".local", "share", "systemd", "user"),
+		"/usr/local/share/systemd/user",
+		"/usr/share/systemd/user",
+	} {
+		if !slices.Contains(defaults, expected) {
+			t.Errorf("default unitFolders(true) missing %q: %v", expected, defaults)
+		}
+	}
+
+	sys := unitFolders(false)
+	if len(sys) == 0 || sys[0] != "/etc/systemd/system.control" || sys[len(sys)-1] != "/run/systemd/generator.late" {
+		t.Fatalf("unitFolders(false) bounds unexpected: %v", sys)
+	}
+	etcIdx := slices.Index(sys, "/etc/systemd/system")
+	runIdx := slices.Index(sys, "/run/systemd/system")
+	libIdx := slices.Index(sys, "/usr/lib/systemd/system")
+	if etcIdx < 0 || runIdx < 0 || libIdx < 0 || !(etcIdx < runIdx && runIdx < libIdx) {
+		t.Fatalf("unitFolders(false) order wrong (etc=%d run=%d lib=%d): %v", etcIdx, runIdx, libIdx, sys)
+	}
+}
+
+func TestTheLastAssignmentDecidesWhetherAUnitIsOpaque(t *testing.T) {
+	root := t.TempDir()
+	write := func(name, data string) string {
+		t.Helper()
+		p := filepath.Join(root, name)
+		if err := os.WriteFile(p, []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+
+	dynUnit := write("dyn.service", "[Service]\nExecStart=/bin/icebath server\nDynamicUser=yes\n")
+	dynDrop := write("dyn.conf", "[Service]\nDynamicUser=no\n")
+	if def, ok := readUnit(dynUnit, []string{dynDrop}); !ok || def.opaque() {
+		t.Fatalf("DynamicUser=yes overridden by DynamicUser=no: ok=%v opaque=%v", ok, def.opaque())
+	}
+
+	rootUnit := write("root.service", "[Service]\nExecStart=/bin/icebath server\nRootDirectory=/x\n")
+	rootDrop := write("root.conf", "[Service]\nRootDirectory=\n")
+	if def, ok := readUnit(rootUnit, []string{rootDrop}); !ok || def.opaque() {
+		t.Fatalf("RootDirectory=/x cleared by RootDirectory=: ok=%v opaque=%v", ok, def.opaque())
+	}
+
+	pamUnit := write("pam.service", "[Service]\nExecStart=/bin/icebath server\nPAMName=login\n")
+	if def, ok := readUnit(pamUnit, nil); !ok || !def.opaque() {
+		t.Fatalf("PAMName=login alone: ok=%v opaque=%v, want opaque=true", ok, def.opaque())
+	}
+}
+
+func TestUnitMadeAndSystemdUnitsMasking(t *testing.T) {
+	root := t.TempDir()
+	bin := filepath.Join(root, "bin")
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	outFile := filepath.Join(root, "out.txt")
+	codeFile := filepath.Join(root, "code.txt")
+	script := "#!/bin/sh\ncat '" + outFile + "'\nexit \"$(cat '" + codeFile + "')\"\n"
+	if err := os.WriteFile(filepath.Join(bin, "systemctl"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	setFake := func(code, body string) {
+		t.Helper()
+		if err := os.WriteFile(codeFile, []byte(code), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(outFile, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	setFake("0", "LoadState=loaded\nFragmentPath=/a/x.service\nDropInPaths=/b/1.conf \"/c d/2.conf\"\n")
+	made, ok := unitMade(t.Context(), true, "x.service")
+	if !ok || made.masked || made.fragment != "/a/x.service" || !slices.Equal(made.dropIns, []string{"/b/1.conf", "/c d/2.conf"}) {
+		t.Fatalf("unitMade(loaded) = (%+v, %v)", made, ok)
+	}
+
+	setFake("0", "LoadState=masked\n")
+	made, ok = unitMade(t.Context(), true, "x.service")
+	if !ok || !made.masked {
+		t.Fatalf("unitMade(masked) = (%+v, %v)", made, ok)
+	}
+
+	setFake("0", "LoadState=not-found\n")
+	if _, ok := unitMade(t.Context(), true, "x.service"); ok {
+		t.Fatal("unitMade(not-found) = true, want false")
+	}
+
+	setFake("1", "")
+	if _, ok := unitMade(t.Context(), true, "x.service"); ok {
+		t.Fatal("unitMade(failed command) = true, want false")
+	}
+
+	// An empty file in an earlier folder masks the icebath unit in a later folder.
+	cfgHome := filepath.Join(root, "cfg")
+	dataHome := filepath.Join(root, "data")
+	rt := filepath.Join(root, "rt")
+	targetDir := filepath.Join(root, "settings")
+	for _, d := range []string{
+		filepath.Join(cfgHome, "systemd", "user"),
+		filepath.Join(dataHome, "systemd", "user"),
+		rt,
+		targetDir,
+	} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(cfgHome, "systemd", "user", "icebath-masktest.service"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	unitBody := "[Service]\nExecStart=/bin/icebath server\nEnvironment=ICEBATH_HOME=" + targetDir + "\n"
+	if err := os.WriteFile(filepath.Join(dataHome, "systemd", "user", "icebath-masktest.service"), []byte(unitBody), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("XDG_CONFIG_HOME", cfgHome)
+	t.Setenv("XDG_DATA_HOME", dataHome)
+	t.Setenv("XDG_CONFIG_DIRS", "")
+	t.Setenv("XDG_DATA_DIRS", "")
+	t.Setenv("XDG_RUNTIME_DIR", rt)
+
+	_, err := systemdUnits(t.Context(), targetDir, true)
+	refusal, isRefusal := errors.AsType[*Refusal](err)
+	if !isRefusal || refusal.Code != ServiceMasked {
+		t.Fatalf("systemdUnits on masked unit = %v, want Refusal with code %q", err, ServiceMasked)
+	}
+}
+
+func TestEnrollSystemdWritesCgroupReaperAndParsesBack(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("user systemd unit enroll test requires non-root")
+	}
+	root := t.TempDir()
+	bin := filepath.Join(root, "bin")
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bin, "systemctl"), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("SVDIR", "")
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(root, "xdg"))
+
+	dir := filepath.Join(root, "settings")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	exe := "/usr/local/bin/icebath"
+	unit, _, err := enroll(t.Context(), dir, exe, shape{off: true, stop: defaultStop})
+	if err != nil {
+		t.Fatalf("enroll failed: %v", err)
+	}
+	raw, err := os.ReadFile(unit.File)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), "ExecStopPost="+cgroupReaper+"\n") {
+		t.Fatalf("generated unit missing ExecStopPost=%s:\n%s", cgroupReaper, string(raw))
+	}
+	parsed, ok := readUnit(unit.File, nil)
+	if !ok {
+		t.Fatalf("readUnit(%s) returned false", unit.File)
+	}
+	if !parsed.owned || !slices.Equal(parsed.exec, []string{exe, "server"}) || parsed.stop != defaultStop {
+		t.Fatalf("parsed unit = %+v, want owned=true exec=[%q server] stop=%v", parsed, exe, defaultStop)
 	}
 }

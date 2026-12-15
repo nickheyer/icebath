@@ -5,99 +5,115 @@ package term
 import (
 	"errors"
 	"os"
-	"runtime"
-	"strconv"
-	"unsafe"
+	"sync"
 
 	"golang.org/x/sys/unix"
 )
 
-const (
-	openbsdPtmGet       = 0x40287401
-	netbsdPtmGet        = 0x48087446
-	netbsdPtmGetShort   = 0x40287446
-	dragonflyIsPtMaster = 0x20007455
-)
+// ends is one PTY as raw descriptors, both blocking and both marked close-on-exec, with the device names they answer to
+type ends struct {
+	master, slave int
+	mname, sname  string
+}
 
-// OpenPty opens a PTY master and slave file pair via /dev/ptm, /dev/ptmx, or classic BSD PTY devices.
+// hangup remembers whether this kernel's poll filter for a PTY master fires when the slave side closes, once a spare PTY has shown it
+var hangup struct {
+	sync.Mutex
+	shown, polled bool
+}
+
+// OpenPty allocates a PTY master/slave pair. The master uses Go's netpoller only when kqueue
+// reports slave hangup (hangupPolled), otherwise staying in blocking mode. The slave stays blocking
+// because child processes inherit it.
 func OpenPty() (*os.File, *os.File, error) {
-	if master, slave, ok := openPtm(); ok {
-		return master, slave, nil
+	e, err := allocate()
+	if err != nil {
+		return nil, nil, err
 	}
-	if master, slave, ok := openDragonflyPtmx(); ok {
-		return master, slave, nil
+	slave := os.NewFile(uintptr(e.slave), e.sname)
+	if hangupPolled() {
+		return pollable(e.master, e.mname), slave, nil
+	}
+	return os.NewFile(uintptr(e.master), e.mname), slave, nil
+}
+
+// allocate returns one PTY from the system's own allocator, or the first free pair of classic devices where that allocator is missing.
+func allocate() (ends, error) {
+	if e, ok := native(); ok {
+		return e, nil
 	}
 	const letters = "pqrstuvwxyzabcdePQRSTUVWXYZABCDE"
 	const digits = "0123456789abcdefghijklmnopqrstuv"
-	for i := 0; i < len(letters); i++ {
-		for j := 0; j < len(digits); j++ {
+	for i := range len(letters) {
+		for j := range len(digits) {
 			suffix := string([]byte{letters[i], digits[j]})
-			master, err := os.OpenFile("/dev/pty"+suffix, os.O_RDWR|unix.O_NOCTTY|unix.O_CLOEXEC, 0)
+			master, err := open("/dev/pty" + suffix)
 			if err != nil {
 				continue
 			}
-			slave, err := os.OpenFile("/dev/tty"+suffix, os.O_RDWR|unix.O_NOCTTY|unix.O_CLOEXEC, 0)
+			slave, err := open("/dev/tty" + suffix)
 			if err != nil {
-				master.Close()
+				unix.Close(master)
 				continue
 			}
-			return master, slave, nil
+			return ends{master: master, slave: slave, mname: "/dev/pty" + suffix, sname: "/dev/tty" + suffix}, nil
 		}
 	}
-	return nil, nil, errors.New("term: no available pty devices")
+	return ends{}, errors.New("No free PTY device available on this system. Close an unused terminal session and try again.")
 }
 
-// openPtm allocates a master/slave pair through /dev/ptm on OpenBSD and NetBSD using libc-backed ioctl wrappers.
-func openPtm() (*os.File, *os.File, bool) {
-	var reqs []uint
-	switch runtime.GOOS {
-	case "openbsd":
-		reqs = []uint{openbsdPtmGet}
-	case "netbsd":
-		reqs = []uint{netbsdPtmGet, netbsdPtmGetShort}
-	default:
-		return nil, nil, false
-	}
-	ptm, err := os.OpenFile("/dev/ptm", os.O_RDWR|unix.O_NOCTTY|unix.O_CLOEXEC, 0)
-	if err != nil {
-		return nil, nil, false
-	}
-	defer ptm.Close()
-	var buf [2056]byte
-	for _, req := range reqs {
-		err := unix.IoctlSetInt(int(ptm.Fd()), req, int(uintptr(unsafe.Pointer(&buf[0]))))
-		runtime.KeepAlive(&buf)
-		if err != nil {
-			continue
+// open opens the PTY device at path for reading and writing, closed on exec and without making it the controlling terminal.
+func open(path string) (int, error) {
+	for {
+		fd, err := unix.Open(path, unix.O_RDWR|unix.O_NOCTTY|unix.O_CLOEXEC, 0)
+		if err != unix.EINTR {
+			return fd, err
 		}
-		cfd := int(*(*int32)(unsafe.Pointer(&buf[0])))
-		sfd := int(*(*int32)(unsafe.Pointer(&buf[4])))
-		unix.CloseOnExec(cfd)
-		unix.CloseOnExec(sfd)
-		return os.NewFile(uintptr(cfd), "pty-master"), os.NewFile(uintptr(sfd), "pty-slave"), true
 	}
-	return nil, nil, false
 }
 
-// openDragonflyPtmx allocates a master/slave pair through cloning /dev/ptmx on DragonFlyBSD.
-func openDragonflyPtmx() (*os.File, *os.File, bool) {
-	if runtime.GOOS != "dragonfly" {
-		return nil, nil, false
+// hangupPolled probes a temporary PTY with kqueue EVFILT_READ to check whether closing the slave
+// wakes Go's netpoller. Kernels where EVFILT_READ stays silent on hangup would deadlock polled
+// readers after session exit, so masters remain blocking there.
+func hangupPolled() bool {
+	hangup.Lock()
+	defer hangup.Unlock()
+	if hangup.shown {
+		return hangup.polled
 	}
-	master, err := os.OpenFile("/dev/ptmx", os.O_RDWR|unix.O_NOCTTY|unix.O_CLOEXEC, 0)
+	e, err := allocate()
 	if err != nil {
-		return nil, nil, false
+		return false
 	}
-	var st unix.Stat_t
-	if unix.IoctlSetInt(int(master.Fd()), dragonflyIsPtMaster, 0) != nil || unix.Fstat(int(master.Fd()), &st) != nil {
-		master.Close()
-		return nil, nil, false
-	}
-	name := "/dev/pts/" + strconv.FormatUint(uint64(unix.Minor(uint64(st.Rdev))), 10)
-	slave, err := os.OpenFile(name, os.O_RDWR|unix.O_NOCTTY|unix.O_CLOEXEC, 0)
+	defer unix.Close(e.master)
+	// Kqueue descriptors are not inherited across fork, so close-on-exec is unnecessary.
+	kq, err := unix.Kqueue()
 	if err != nil {
-		master.Close()
-		return nil, nil, false
+		unix.Close(e.slave)
+		return false
 	}
-	return master, slave, true
+	defer unix.Close(kq)
+	var watch unix.Kevent_t
+	unix.SetKevent(&watch, e.master, unix.EVFILT_READ, unix.EV_ADD|unix.EV_CLEAR)
+	_, err = kevent(kq, []unix.Kevent_t{watch}, nil)
+	unix.Close(e.slave)
+	if err != nil {
+		return false
+	}
+	n, err := kevent(kq, nil, make([]unix.Kevent_t, 1))
+	if err != nil {
+		return false
+	}
+	hangup.shown, hangup.polled = true, n > 0
+	return hangup.polled
+}
+
+// kevent applies changes to the queue kq and collects the events that already wait on it, without waiting for more.
+func kevent(kq int, changes, events []unix.Kevent_t) (int, error) {
+	for {
+		n, err := unix.Kevent(kq, changes, events, &unix.Timespec{})
+		if err != unix.EINTR {
+			return n, err
+		}
+	}
 }

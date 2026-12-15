@@ -15,12 +15,8 @@ func (s *service) Asks(ctx context.Context, request *terminalv1.SudoAsksRequest,
 	if err != nil {
 		return err
 	}
-	// Send only prompts without a session, for sessions not open in any window, or for sessions open or attached in this window.
-	window := server.WindowID(ctx)
-	hears := func(ask terminal.SudoAsk) bool {
-		return s.terminal.SudoFor(window, ask) || server.Attached(ctx, ask.Session)
-	}
-	events, stop := s.terminal.SudoAsksFor(cfg.Profile(), request.GetShown(), hears)
+	hears := s.hears(ctx)
+	events, stop := s.terminal.SudoAsks(cfg.Profile(), request.GetShown(), hears)
 	defer stop()
 	if err := out.SendHeaders(); err != nil {
 		return err
@@ -43,6 +39,15 @@ func (s *service) Asks(ctx context.Context, request *terminalv1.SudoAsksRequest,
 	}
 }
 
+// hears returns a filter for prompts the calling window may see and answer: sessionless prompts, prompts for sessions not open in any
+// window, and prompts for sessions open or attached in this window.
+func (s *service) hears(ctx context.Context) func(terminal.SudoAsk) bool {
+	window := server.WindowID(ctx)
+	return func(ask terminal.SudoAsk) bool {
+		return s.terminal.SudoFor(window, ask) || server.Attached(ctx, ask.Session)
+	}
+}
+
 // sudoEvent converts an internal sudo event to its protobuf representation.
 func sudoEvent(event terminal.SudoEvent) *terminalv1.SudoAsksResponse {
 	if event.Settled != "" {
@@ -59,7 +64,9 @@ func (s *service) Answer(ctx context.Context, request *terminalv1.AnswerSudoRequ
 	if err != nil {
 		return nil, err
 	}
-	return &terminalv1.AnswerSudoResponse{Gone: !s.terminal.AnswerSudo(cfg.Profile(), request.GetId(), request.GetPassword())}, nil
+	// A window answers the prompts it is shown and no other, so the rule its stream is filtered by applies here too.
+	answered := s.terminal.AnswerSudo(cfg.Profile(), request.GetId(), request.GetPassword(), s.hears(ctx))
+	return &terminalv1.AnswerSudoResponse{Gone: !answered}, nil
 }
 
 // Offers names the prompt the terminal adds to capability negotiation: a sudo password asked of the windows that stream Asks.

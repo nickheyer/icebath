@@ -23,14 +23,25 @@ import (
 type service struct {
 	config *config.Config
 	status *status.Status
+	// windows queries the calling window for its local terminal sections (window.go).
+	windows *windows
 }
 
+// Register mounts StatusService and StatusWindowService and connects status reports to window asks.
 func Register(host *server.Server, cfg *config.Config, su *status.Status) {
-	host.Register(&service{config: cfg, status: su})
+	register(host, cfg, su)
+}
+
+func register(host *server.Server, cfg *config.Config, su *status.Status) *windows {
+	asked := &windows{}
+	su.Join(asked)
+	host.Register(&service{config: cfg, status: su, windows: asked})
+	return asked
 }
 
 func (s *service) Mount(services *connect.Server) {
 	statusv1connect.RegisterStatusServiceHandler(services, s)
+	statusv1connect.RegisterStatusWindowServiceHandler(services, s)
 }
 
 // depths maps protobuf report depths to internal status depths.
@@ -60,12 +71,18 @@ func (s *service) Report(ctx context.Context, request *statusv1.ReportRequest) (
 	report := s.status.Report(ctx, cfg, depths[request.GetDepth()], form, request.GetSection())
 	response := &statusv1.ReportResponse{Late: int32(report.Late), Broken: int32(report.Broken), Left: report.Left(),
 		Read: timestamppb.New(report.Read)}
-	said := lang.Of(ctx)
-	for _, section := range report.Sections {
-		response.Sections = append(response.Sections, &statusv1.Section{Name: section.Name,
-			Title: said.Copy("report:"+section.Name+":title", section.Title), Rows: rows(section.Rows)})
-	}
+	response.Sections = sectioned(lang.Of(ctx), report.Sections)
 	return response, nil
+}
+
+// sectioned converts report sections into protobuf sections with localized titles.
+func sectioned(said *lang.Language, sections []status.Section) []*statusv1.Section {
+	out := make([]*statusv1.Section, len(sections))
+	for i, section := range sections {
+		out[i] = &statusv1.Section{Name: section.Name, Title: said.Copy("report:"+section.Name+":title", section.Title),
+			Rows: rows(section.Rows), Window: section.Window, Order: int32(section.Order)}
+	}
+	return out
 }
 
 // rows converts status rows into protobuf rows with secrets already redacted.

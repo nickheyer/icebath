@@ -123,6 +123,23 @@ func (a *Access) Commanding(cfg *config.Config, request Request, command string)
 	return may, admin, limited
 }
 
+// Allowed returns the commands the sender of request may run under the chat's command restrictions, /help and /whoami first, or nil
+// when commands are not restricted there or the sender may run every command: the list a message from them carries
+// (Decision.Commands). A chat app that is not named runs nothing but /help and /whoami.
+func (a *Access) Allowed(cfg *config.Config, request Request) []string {
+	app := normal(request.Platform)
+	if app == "" || !config.Named(app) {
+		return permitted(nil)
+	}
+	p := policy{cfg: cfg, app: app, view: cfg.View(gatewayconfig.Platform(app))}
+	who := known(append([]string{request.User}, request.Aliases...)...)
+	limited, all, allowed := p.commands(who, request.Kind == Group || request.Kind == Channel)
+	if !limited || all {
+		return nil
+	}
+	return permitted(allowed)
+}
+
 // call resolves the registered command a typed command calls and the argument after it, false when the registry is not handed over
 // or knows no such command (or the command is off for the profile).
 func (a *Access) call(cfg *config.Config, command, text string) (slash.Command, string, bool) {

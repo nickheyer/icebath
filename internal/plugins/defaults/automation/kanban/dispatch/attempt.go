@@ -25,12 +25,12 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/images"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/board"
 	kanbanconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/config"
-	filesconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/files/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/runner"
 	"github.com/nickheyer/icebath/v2/internal/sessions/authority"
 	"github.com/nickheyer/icebath/v2/internal/sessions/workers"
 	terminalconfig "github.com/nickheyer/icebath/v2/internal/terminal/config"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
 	"github.com/nickheyer/icebath/v2/internal/web"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
@@ -79,6 +79,8 @@ type attempt struct {
 	// Highest task comment ID processed, plus unread comments queued for steering or the next turn.
 	seen    int64
 	waiting []board.Comment
+	// Chat sender attributed to the current turn (task.By at send time), so comments changing attribution wait for the next turn.
+	by tools.Author
 	// Log steps dropped due to backpressure, and timestamp of the last recorded heartbeat.
 	dropped int
 	beaten  time.Time
@@ -445,21 +447,35 @@ const (
 	staleGap     = time.Hour
 )
 
+// senderRefused aborts a worker turn when the task's chat sender no longer has access in their originating chat.
+type senderRefused struct{ why string }
+
+func (e *senderRefused) Error() string { return e.why }
+
 // turn dispatches one worker turn through the runner host and waits for it to finish.
 func (a *attempt) turn(next message, limit time.Duration) (*runner.Run, error) {
 	host := a.dispatcher.host
 	text := a.told(next.text)
+	// Attributes the turn to the task's current chat sender, which edits or comments may have updated since claiming.
+	now := a.current()
+	by := now.By
+	// Requeues the task if the chat sender lost access in their originating chat.
+	if why := a.dispatcher.refused(a.quiet, now); why != "" {
+		a.log("The worker was not sent its next message. " + why)
+		return nil, &senderRefused{why: why}
+	}
 	a.mu.Lock()
 	session := a.session
 	a.questions = nil
+	a.by = by
 	a.mu.Unlock()
 	a.log("Sent to worker: " + cmp.Or(next.display, strs.Line(text)))
 	steps := make(chan runner.Step, stepBuffer)
 	ended := make(chan struct{})
 	request := runner.Request{Profile: a.task.Assignee, Source: board.Source, Origin: a.origin, Title: a.task.Title, Session: session,
-		Directory: a.task.Workspace.Path, Text: text, Display: next.display, Media: next.media, Model: a.task.Model,
-		Provider: a.task.Provider, Effort: a.task.Effort, Skills: a.skills, Settings: a.settings(), Scope: a.scope, Unattended: true,
-		Finite: true, Hidden: true, Limit: limit, Idle: workerIdle, Watch: a.watch(steps),
+		Directory: a.task.Workspace.Path, Text: text, Display: next.display, Media: next.media, Author: by, Asked: now.Session,
+		Model: a.task.Model, Provider: a.task.Provider, Effort: a.task.Effort, Skills: a.skills, Settings: a.settings(now), Scope: a.scope,
+		Unattended: true, Finite: true, Hidden: true, Limit: limit, Idle: workerIdle, Watch: a.watch(steps),
 		// Identify each worker turn as a kanban execution scoped to the task's board.
 		Worker: string(workers.KindKanban), Principal: authority.PrincipalKanban.With(a.slug)}
 	ran, err := host.Dispatch(a.quiet, request, func(*runner.Run) { close(ended) })
@@ -483,11 +499,22 @@ func (a *attempt) turn(next message, limit time.Duration) (*runner.Run, error) {
 	return ran, nil
 }
 
+// current reloads the task from the board to get the latest author and guard, falling back to the claimed snapshot on error.
+func (a *attempt) current() board.Task {
+	task, err := a.store.Task(a.quiet, a.task.ID)
+	if err != nil {
+		log.Debug().Str("board", a.slug).Str("task", a.task.ID).Err(err).Msg("Failed to reread task sender before a worker turn")
+		return a.task
+	}
+	return task
+}
+
 // Disable runner idle timeouts for board workers; progress is tracked via board heartbeats so quiet long commands are not mistaken for hangs.
 const workerIdle = -1
 
 // settings returns per-attempt config overrides for required board tools, writable folders, and raised command timeouts.
-func (a *attempt) settings() map[string]any {
+// Guarded chat tasks (now.Guard) do not receive extra writable folders because those skip approval for local work.
+func (a *attempt) settings(now board.Task) map[string]any {
 	values := map[string]any{}
 	disabled := a.config.GetStringSlice(toolsconfig.Disabled)
 	kept := slices.DeleteFunc(slices.Clone(disabled), func(name string) bool { return slices.Contains(workerTools, name) })
@@ -501,7 +528,13 @@ func (a *attempt) settings() map[string]any {
 			folders = owner.Writable
 		}
 	}
-	maps.Copy(values, filesconfig.JobSettings(folders))
+	if len(folders) > 0 && now.Guard != "" {
+		a.log("Writable folders " + strings.Join(folders, ", ") + " were not given to this worker. " + now.Guard)
+		// An earlier turn may have stored the folders on the worker session, so this turn sets the profile's own value back.
+		values[toolsconfig.WriteSafeRoot] = a.config.GetString(toolsconfig.WriteSafeRoot)
+		folders = nil
+	}
+	maps.Copy(values, toolsconfig.JobSettings(folders))
 	if a.task.MaxRuntime > 0 {
 		raised := max(a.task.MaxRuntime-board.TerminalGrace, time.Second)
 		for _, key := range []string{terminalconfig.Timeout, toolsconfig.MaxForeground} {

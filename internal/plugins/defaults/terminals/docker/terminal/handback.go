@@ -339,7 +339,8 @@ func (r *registrant) stripPrivileges(ctx context.Context, cfg *config.Config, do
 }
 
 // handBack transfers ownership of root-owned files in bound sandbox directories to the host user and records those paths.
-func (r *registrant) handBack(ctx context.Context, cfg *config.Config, docker engine, id string, binds []bind) {
+// When i is nil, it inspects the container first.
+func (r *registrant) handBack(ctx context.Context, cfg *config.Config, docker engine, id string, binds []bind, i *inspected) {
 	record := recordPath(binds)
 	if record == "" {
 		return
@@ -348,7 +349,9 @@ func (r *registrant) handBack(ctx context.Context, cfg *config.Config, docker en
 	if !ok {
 		return
 	}
-	i := inspect(ctx, docker, id)
+	if i == nil {
+		i = inspect(ctx, docker, id)
+	}
 	if i == nil || !i.root() {
 		return
 	}

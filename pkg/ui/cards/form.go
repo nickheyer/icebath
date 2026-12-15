@@ -123,7 +123,13 @@ type Field struct {
 	Path PathKind
 	// Base is the working directory used to resolve relative paths during completion; empty defaults to the process directory.
 	Base string
+	// Served marks a path resolved on the server host (such as schedule output directories).
+	// When connected to a remote server (Env.Elsewhere), Tab completion is disabled and help notes that paths live on the server.
+	Served bool
 }
+
+// servedElsewhere is appended to Served path field help when connected to a remote server.
+const servedElsewhere = "Paths are resolved on the server host, where ~ is the server user's home directory."
 
 // FormSpec configures a form's fields, submission handler, and custom actions.
 type FormSpec struct {
@@ -342,14 +348,19 @@ func (f *Form) Answers(id string) bool {
 		return true
 	}
 	fd := f.field()
-	return fd != nil && typed(fd.Kind) && fd.Path != PathNone
+	return fd != nil && typed(fd.Kind) && f.completes(fd)
+}
+
+// completes reports whether Tab should complete local paths for fd (disabled for remote server paths).
+func (f *Form) completes(fd *Field) bool {
+	return fd.Path != PathNone && !(fd.Served && f.env != nil && f.env.Elsewhere)
 }
 
 // complete performs Tab path completion on the focused field, inserting a single match or common prefix,
 // or cycling through matches in the help pane. Uncached directories are read asynchronously.
 func (f *Form) complete() tea.Cmd {
 	fd := f.field()
-	if fd == nil || fd.Path == PathNone {
+	if fd == nil || !f.completes(fd) {
 		return nil
 	}
 	base := f.env.ProjectDir
@@ -466,6 +477,9 @@ func (f *Form) place(fields []Field) {
 	for i := range f.fields {
 		fd := &f.fields[i]
 		fd.Help, fd.Unit, fd.Adding = drawn(fd.Help), named(fd.Unit), named(fd.Adding)
+		if fd.Served && fd.Path != PathNone && f.env != nil && f.env.Elsewhere && !strings.Contains(fd.Help, servedElsewhere) {
+			fd.Help = strings.TrimSpace(fd.Help + " " + servedElsewhere)
+		}
 		if fd.Kind == FieldNote {
 			fd.Label = drawn(fd.Label)
 		} else {
@@ -858,7 +872,7 @@ func (f *Form) openList(fd Field) tea.Cmd {
 			}
 			return cmd
 		},
-		Field: Field{Label: fd.Label, Help: fd.Help, Check: fd.Check, Path: fd.Path, Base: fd.Base}}
+		Field: Field{Label: fd.Label, Help: fd.Help, Check: fd.Check, Path: fd.Path, Base: fd.Base, Served: fd.Served}}
 	if fd.Help != "" {
 		spec.Intro = func() []string { return []string{fd.Help} }
 	}
@@ -1361,7 +1375,7 @@ func (f *Form) helpWith(fd Field, c int) []string {
 
 // statused reports whether the form contains any path-completing text field that needs help pane status rows.
 func (f *Form) statused() bool {
-	return slices.ContainsFunc(f.fields, func(fd Field) bool { return typed(fd.Kind) && fd.Path != PathNone })
+	return slices.ContainsFunc(f.fields, func(fd Field) bool { return typed(fd.Kind) && f.completes(&fd) })
 }
 
 // statusRows returns the fixed row count reserved for path field completion status in the help pane at width w.

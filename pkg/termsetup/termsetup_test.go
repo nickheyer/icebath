@@ -223,6 +223,99 @@ func TestOtherTerminals(t *testing.T) {
 			t.Fatalf("plan %+v", off)
 		}
 	})
+	t.Run("WezTerm ignores commented return statements and keeps offsets aligned", func(t *testing.T) {
+		file := "/home/u/.wezterm.lua"
+		wez := find("wezterm")
+		mine := strings.Join([]string{
+			"-- c.enable_kitty_keyboard = true",
+			"local wezterm = require 'wezterm'",
+			"local c = wezterm.config_builder()",
+			"return c",
+			"--[[",
+			"return config",
+			"]]",
+			"--[[ return config ]]",
+			"",
+		}, "\n")
+		plan := Setup(wez, system("linux", nil, map[string]string{file: mine}, nil))
+		if plan.Refused != "" || len(plan.Changes) != 1 {
+			t.Fatalf("plan %+v", plan)
+		}
+		after := string(plan.Changes[0].After)
+		want := strings.Join([]string{
+			"-- c.enable_kitty_keyboard = true",
+			"local wezterm = require 'wezterm'",
+			"local c = wezterm.config_builder()",
+			"-- " + beginMark,
+			"c.enable_kitty_keyboard = true",
+			"-- " + endMark,
+			"return c",
+			"--[[",
+			"return config",
+			"]]",
+			"--[[ return config ]]",
+			"",
+		}, "\n")
+		if after != want {
+			t.Fatalf("got:\n%s\nwant:\n%s", after, want)
+		}
+		if count := strings.Count(after, beginMark); count != 1 {
+			t.Fatalf("expected 1 setup block, got %d:\n%s", count, after)
+		}
+		again := Setup(wez, system("linux", nil, map[string]string{file: after}, nil))
+		if !again.Done() {
+			t.Fatalf("second setup should be done: %+v", again)
+		}
+		undone := Undo(wez, system("linux", nil, map[string]string{file: after}, nil))
+		if len(undone.Changes) != 1 || string(undone.Changes[0].After) != mine {
+			t.Fatalf("undo wrote:\n%s\nwant:\n%s", undone.Changes[0].After, mine)
+		}
+
+		tableSrc := "return {\n  font_size = 13,\n}\n--[[\nreturn {\n}\n]]\n"
+		tablePlan := Setup(wez, system("linux", nil, map[string]string{file: tableSrc}, nil))
+		if tablePlan.Refused != "" || len(tablePlan.Changes) != 1 {
+			t.Fatalf("table plan %+v", tablePlan)
+		}
+		wantTable := "return {\n  -- " + beginMark + "\n  enable_kitty_keyboard = true,\n  -- " + endMark + "\n  font_size = 13,\n}\n--[[\nreturn {\n}\n]]\n"
+		if got := string(tablePlan.Changes[0].After); got != wantTable {
+			t.Fatalf("table got:\n%s\nwant:\n%s", got, wantTable)
+		}
+
+		longStrSrc := "local c = {}\nreturn c\n-- example:\nlocal doc = [[\nreturn fake\n]]\n"
+		longPlan := Setup(wez, system("linux", nil, map[string]string{file: longStrSrc}, nil))
+		if longPlan.Refused != "" || len(longPlan.Changes) != 1 {
+			t.Fatalf("long string plan %+v", longPlan)
+		}
+		wantLong := "local c = {}\n-- " + beginMark + "\nc.enable_kitty_keyboard = true\n-- " + endMark + "\nreturn c\n-- example:\nlocal doc = [[\nreturn fake\n]]\n"
+		if got := string(longPlan.Changes[0].After); got != wantLong {
+			t.Fatalf("long string got:\n%s\nwant:\n%s", got, wantLong)
+		}
+
+		markedOnly := "-- " + beginMark + "\n-- commented out\n-- " + endMark + "\nreturn c\n"
+		held := Setup(wez, system("linux", nil, map[string]string{file: markedOnly}, nil))
+		if !held.Done() {
+			t.Fatalf("existing marker should prevent a second block: %+v", held)
+		}
+	})
+	t.Run("stripLuaComments preserves byte length and newlines", func(t *testing.T) {
+		samples := []string{
+			"-- line comment\nreturn c\n",
+			"--[[ block\ncomment ]]\nreturn c",
+			"--[==[ nested ]] still comment ]==]\nreturn c",
+			"--[[ unclosed\ncomment",
+			"local s = \"a\\nb\\\nc\"\nreturn c",
+			"local s = 'x\\'y'\nlocal t = [=[multi\nline]=]\nreturn c",
+		}
+		for _, src := range samples {
+			got := stripLuaComments(src)
+			if len(got) != len(src) {
+				t.Errorf("length mismatch for %q: got %d, want %d", src, len(got), len(src))
+			}
+			if strings.Count(got, "\n") != strings.Count(src, "\n") {
+				t.Errorf("newline count mismatch for %q: got %d, want %d", src, strings.Count(got, "\n"), strings.Count(src, "\n"))
+			}
+		}
+	})
 	t.Run("kitty and Ghostty require no changes", func(t *testing.T) {
 		for _, id := range []string{"kitty", "ghostty"} {
 			if plan := Setup(find(id), system("linux", nil, nil, nil)); !plan.Done() {

@@ -123,9 +123,8 @@ func (k *Kit) Still() *Kit {
 		still.Env = &env
 	}
 	if k.shared != nil {
-		// Pre-populate pickers and page cache pointer on the UI loop so Still copies share the per-Kit pageCache.
+		// Pre-populate pickers on the UI loop so Still copies share the map.
 		k.pickers()
-		k.pageCache()
 		common := *k.shared
 		common.screens = slices.Clone(k.screens)
 		common.values = maps.Clone(k.values)
@@ -155,33 +154,12 @@ type pageCache struct {
 	slots map[string]*pageSlot
 }
 
-var (
-	globalRemembered pageCache
-	pageCacheMu      sync.Mutex
-)
-
-func (k *Kit) pageCache() *pageCache {
-	if k == nil || k.shared == nil {
-		return &globalRemembered
-	}
-	pageCacheMu.Lock()
-	c := k.shared.remembered
-	if c == nil {
-		c = &pageCache{}
-		k.shared.remembered = c
-	}
-	pageCacheMu.Unlock()
-	return c
-}
-
 // Remembered returns cached pages for key on this Kit and refreshes them asynchronously if idle; the first call waits for the cold read.
 func (k *Kit) Remembered(key string, read func() []Page) []Page {
-	return k.pageCache().get(key, read)
-}
-
-// Remembered returns cached pages for key and refreshes them asynchronously if not already running; the first call blocks.
-func Remembered(key string, read func() []Page) []Page {
-	return globalRemembered.get(key, read)
+	if k == nil || k.shared == nil || k.shared.remembered == nil {
+		return read()
+	}
+	return k.shared.remembered.get(key, read)
 }
 
 func (c *pageCache) get(key string, read func() []Page) []Page {
@@ -302,9 +280,14 @@ type Options struct {
 	Graphics func(report gfx.Report)
 	// Own indicates the server runs in-process so replies pause while suspended.
 	Own bool
+	// Elsewhere indicates the server runs on a remote machine without shared filesystem access (cards.Env.Elsewhere).
+	Elsewhere bool
 	// Layout restores windows from the previous run; Keep persists layout changes off the UI loop.
 	Layout *wm.Layout
 	Keep   func(layout wm.Layout)
+	// Carried maps card keys to live cards transferred across a reconnect from the previous window (Kit.Carry).
+	// Matching keys are placed directly in Layout with their child processes still running. Unmatched cards are closed.
+	Carried map[string]wm.Card
 	// Presence receives the window's presence reports off the UI loop: at start, when the window gains or loses focus, and when the
 	// sessions it shows change.
 	Presence func(report Presence)
@@ -338,6 +321,8 @@ type shared struct {
 	status    wm.Status
 	restatus  bool
 	terminals int
+	// Tracks cards transferred to the replacement window via Carry so closing this window leaves them running.
+	handed map[wm.Card]bool
 	// own indicates whether the server runs in-process.
 	own bool
 	// refuses checks whether switching profile/backend would abandon active in-process work.
@@ -881,6 +866,27 @@ func (k *Kit) Terminal() *cards.Terminal {
 	return cards.NewTerminal(k.Env, k.terminals, k.Env.WorkDir())
 }
 
+// Carry returns open cards (terminal panes with running shells) keyed by card key to transfer to a replacement
+// window on reconnect. Closing this window leaves them running for Options.Carried. Must be called on the UI loop
+// alongside capturing the layout.
+func (k *Kit) Carry() map[string]wm.Card {
+	carried := map[string]wm.Card{}
+	k.handed = map[wm.Card]bool{}
+	for _, card := range k.WM.Cards() {
+		if pane, ok := card.(*cards.Terminal); ok && pane.Carries() {
+			carried[pane.Key()], k.handed[card] = card, true
+		}
+	}
+	return carried
+}
+
+// Discard tells each of the carried cards, which no window took, that the window ended, so a shell one of them runs is closed.
+func Discard(carried map[string]wm.Card) {
+	for _, card := range carried {
+		card.Update(wm.EndedMsg{})
+	}
+}
+
 // TerminalCommand creates a terminal card that runs line in a shell and closes on exit.
 func (k *Kit) TerminalCommand(line string) *cards.Terminal {
 	k.terminals++
@@ -1124,6 +1130,8 @@ type Window struct {
 func New(ctx context.Context, screens []Screen, options Options) (*Window, error) {
 	m, err := newModel(ctx, screens, options)
 	if err != nil {
+		// Close carried cards since this window failed to start.
+		Discard(options.Carried)
 		return nil, err
 	}
 	return &Window{model: m, options: options}, nil
@@ -1169,15 +1177,30 @@ func (w *Window) Run() error {
 	frames.start(program.Send)
 	defer context.AfterFunc(ctx, func() { program.Send(endMsg{}) })()
 	_, err := program.Run()
-	// Save layout only on clean exit after any saved layout was restored.
-	if err == nil && m.ended && m.kept == nil && options.Keep != nil {
-		options.Keep(m.kit.WM.Layout())
+	return m.finish(ctx, err, options.Keep)
+}
+
+// finish settles what running the window came to, given what the program returned, and saves the layout.
+//
+// Normal exits (user quit, signal, lost terminal, or reconnect via m.ended) and context cancellations (uninstall,
+// SIGTERM, SIGHUP, or server switch) return nil so callers inspect context.Cause directly. Terminal errors during
+// shutdown (such as writing to a closed terminal) are logged rather than returned. Program errors are returned only
+// if the terminal failed to open or crashed before ending.
+//
+// Because the window manager layout is independent of terminal I/O, it is saved on any clean end once initial layout
+// restoration completed regardless of terminal exit errors. Crashed windows are not saved because their state may be corrupt.
+func (m *model) finish(ctx context.Context, err error, keep func(layout wm.Layout)) error {
+	if m.ended && m.kept == nil && keep != nil {
+		keep(m.kit.WM.Layout())
 	}
-	if err != nil {
+	// Close any carried cards that were never placed because layout restoration did not run.
+	Discard(m.carried)
+	m.carried = nil
+	if !m.ended && ctx.Err() == nil {
 		return err
 	}
-	if ctx.Err() != nil {
-		return context.Cause(ctx)
+	if err != nil {
+		log.Warn().Err(err).Msg("The terminal reported an error while the window closed")
 	}
 	return nil
 }
@@ -1251,6 +1274,8 @@ type model struct {
 	ended       bool
 	// kept holds the saved layout to restore at startup, then cleared.
 	kept *wm.Layout
+	// carried stores cards transferred from the previous window until the saved layout places them, then clears.
+	carried map[string]wm.Card
 	// keep persists layout changes; keeping indicates a pending debounced save.
 	keep    func(layout wm.Layout)
 	keeping bool
@@ -1299,7 +1324,7 @@ func newModel(ctx context.Context, screens []Screen, options Options) (*model, e
 	if values == nil {
 		values = map[string]string{}
 	}
-	m := &model{kept: options.Layout, keep: options.Keep, present: options.Presence != nil || options.Resume != nil, kit: &Kit{
+	m := &model{kept: options.Layout, carried: options.Carried, keep: options.Keep, present: options.Presence != nil || options.Resume != nil, kit: &Kit{
 		shared: &shared{screens: screens, settings: map[string]string{}, saved: maps.Clone(options.Keys), values: values,
 			read: options.Read, shown: options.Shown, own: options.Own, remembered: &pageCache{}},
 		History: new(history),
@@ -1313,6 +1338,7 @@ func newModel(ctx context.Context, screens []Screen, options Options) (*model, e
 			ShellEnv:   options.ShellEnv,
 			Styles:     styles,
 			Graphics:   gfx.New(),
+			Elsewhere:  options.Elsewhere,
 		},
 		WM: wm.New(wm.WithTheme(look), wm.WithKeys(bindings), wm.WithWindowTitle("icebath"), wm.WithMouse(options.Mouse)),
 	}}
@@ -1564,8 +1590,10 @@ func (m *model) startup() tea.Cmd {
 
 // reopen restores saved layout state and recreates saved cards across workspaces.
 func (m *model) reopen() tea.Cmd {
-	kept := m.kept
-	m.kept = nil
+	kept, carried := m.kept, m.carried
+	m.kept, m.carried = nil, nil
+	// Close any carried cards that do not appear in the restored layout once all workspaces finish loading.
+	defer func() { Discard(carried) }()
 	if kept == nil {
 		return nil
 	}
@@ -1573,6 +1601,12 @@ func (m *model) reopen() tea.Cmd {
 	m.kit.WM.Restore(*kept)
 	if len(kept.Workspaces) == 0 {
 		return nil
+	}
+	// A terminal pane opened in this window is numbered after every carried one, so no two panes share a key.
+	for _, card := range carried {
+		if pane, ok := card.(*cards.Terminal); ok {
+			m.kit.terminals = max(m.kit.terminals, pane.ID())
+		}
 	}
 	var cmds []tea.Cmd
 	// Map saved workspace indices to restored workspace indices.
@@ -1587,6 +1621,14 @@ func (m *model) reopen() tea.Cmd {
 				return to
 			}
 			renamed[key] = ""
+			// Reusing a carried terminal pane directly while its shell is still running avoids creating a duplicate.
+			// Panes with exited shells fall through to normal screen reopening.
+			if pane, ok := carried[key].(*cards.Terminal); ok && pane.Carries() {
+				delete(carried, key)
+				pane.Adopt(m.kit.Env)
+				made[key], renamed[key] = pane, key
+				return key
+			}
 			for _, screen := range m.kit.screens {
 				if screen.Reopen == nil {
 					continue
@@ -1646,6 +1688,8 @@ func (m *model) end(last string) tea.Cmd {
 	if lang.RightToLeft() {
 		cmds = append(cmds, tea.Raw(implicitBidi))
 	}
+	// Notifying every card that the window ended lets embedded shells exit cleanly while skipping cards transferred on reconnect.
+	cmds = append(cmds, m.kit.WM.End(func(card wm.Card) bool { return m.kit.handed[card] }))
 	return tea.Sequence(append(cmds, tea.Quit)...)
 }
 

@@ -25,15 +25,11 @@ func Register(host *uninstall.Uninstall) {
 // Leftovers returns profile shell aliases (removed with program or profile data) and export directories (removed with all data).
 func (left) Leftovers(_ context.Context, cfg *config.Config) []uninstall.Leftover {
 	var out []uninstall.Leftover
-	var (
-		aliases map[string][]string
-		err     error
-	)
-	if cfg != nil {
-		aliases, err = profile.AllAliasesIn(cfg.Dir())
-	} else {
-		aliases, err = profile.AllAliases()
+	// Without a configuration there is no data directory to look up shell commands for.
+	if cfg == nil {
+		return out
 	}
+	aliases, err := profile.AllAliasesIn(cfg.Dir())
 	if err != nil {
 		log.Warn().Err(err).Msg("Failed to list profile shell commands for uninstall")
 		dir, _ := profile.AliasDir()

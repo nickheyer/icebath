@@ -112,18 +112,26 @@ func (p *places) Live(profile string) []terminal.Backend {
 // backend converts an extension TerminalBackend registration into a terminal.Backend.
 func (p *places) backend(guest *extensions.Guest, key string, spec *protocolv1.TerminalBackend, name string) terminal.Backend {
 	e := guest.Extension()
-	at := site{extension: e.Name, key: key, from: e.Title(), program: program(e)}
+	return p.shaped(site{extension: e.Name, key: key, from: e.Title(), program: program(e)}, spec, name)
+}
+
+// shaped converts an extension's TerminalBackend proto registration into a terminal.Backend named name.
+func (p *places) shaped(at site, spec *protocolv1.TerminalBackend, name string) terminal.Backend {
 	title := cmp.Or(strings.TrimSpace(spec.GetTitle()), name)
 	out := terminal.Backend{Name: name, Title: title, About: cmp.Or(strings.TrimSpace(spec.GetAbout()), "Provided by extension "+at.from),
 		Where: cmp.Or(strings.TrimSpace(spec.GetWhere()), title), Remote: spec.GetRemote(), Container: spec.GetContainer(),
 		Isolated: spec.GetIsolated(), Home: strings.TrimSpace(spec.GetHome()), Cwd: strings.TrimSpace(spec.GetCwd()),
 		Secrets: variables(spec.GetSecrets()), Readies: strings.TrimSpace(spec.GetReadies())}
+	// On shared remote hosts, give each profile and host its own isolated subdirectory under the declared home folder.
+	if home := out.Home; spec.GetPerProfile() && home != "" {
+		out.HomeFor = func(cfg *config.Config) string { return terminal.ProfileFolder(home, cfg) }
+	}
 	// Only program extensions can provide local exec prefixes for streaming.
 	out.Streams = spec.GetStreams() && at.program
 	// A hosted profile needs a sandbox that suspends when idle and runs long-lived processes inside it.
 	out.ServesHosted = spec.GetServesHosted() && spec.GetProcesses() && spec.GetIdles()
 	if image := strings.TrimSpace(spec.GetImage()); config.Named(image) {
-		out.Image = extensionsconfig.Of(e.Name, image)
+		out.Image = extensionsconfig.Of(at.extension, image)
 	}
 	if mount := strings.TrimSpace(spec.GetMount()); mount != "" {
 		out.Exposed = func(*config.Config) bool { return true }
@@ -158,8 +166,9 @@ func (p *places) backend(guest *extensions.Guest, key string, spec *protocolv1.T
 			return p.decide(cfg, at, s, approve)
 		}
 	}
+	// Each environment syncs the profile's files with the profile's own folder, read when it is made.
 	out.Create = func(ctx context.Context, asked *terminal.Spec) (terminal.Environment, error) {
-		return p.create(ctx, at, name, spec, asked)
+		return p.create(ctx, at, name, spec, asked, out.ProfileHome(asked.Config))
 	}
 	return out
 }
