@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"regexp"
 	"slices"
 	"strings"
 
@@ -150,14 +149,16 @@ func recentConversation(history []*sessionsv1.Message) [][2]string {
 	return out
 }
 
-var preloadedSkill = regexp.MustCompile(`with the "([^"]+)" skill\s+preloaded`)
+// preloadedSkill matches the note a user message carries when its session was launched with a skill preloaded, and captures the skill name.
+var preloadedSkill = lazyRegexp(`with the "([^"]+)" skill\s+preloaded`)
 
 // loadedSkills extracts unique skill names from session startup and skill_view calls.
 func loadedSkills(launched []string, history []*sessionsv1.Message) []string {
 	candidates := append([]string{}, launched...)
+	preloaded := preloadedSkill()
 	for _, m := range history {
 		if m.GetRole() == sessionsv1.Role_ROLE_USER {
-			for _, found := range preloadedSkill.FindAllStringSubmatch(m.GetSent(), -1) {
+			for _, found := range preloaded.FindAllStringSubmatch(m.GetSent(), -1) {
 				candidates = append(candidates, found[1])
 			}
 		}

@@ -67,7 +67,7 @@ func cameBackWithin(ctx context.Context, id string, sup install.Supervisor, buil
 	deadline := time.Now().Add(wait)
 	for time.Now().Before(deadline) {
 		for _, p := range install.OfInstall(install.Processes(), id) {
-			if p.Supervisor == sup && p.Since.After(since) && serves(p.Build, built, checkout) {
+			if p.Supervisor == sup && p.Since.After(since) && serves(ctx, p.Build, built, func() string { return checkout }) {
 				return true
 			}
 		}

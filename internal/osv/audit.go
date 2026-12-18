@@ -67,6 +67,8 @@ const (
 	asking = 20 * time.Second
 	// Maximum response body size read from OSV.
 	answerMost = 32 << 20
+	// Maximum pagination rounds followed for a single OSV query or batch.
+	maxPages = 100
 )
 
 // base returns the OSV API root URL derived from the configured query endpoint.
@@ -172,7 +174,10 @@ func batch(ctx context.Context, cfg *config.Config, packages []Package) ([][]str
 		queries[i].Package.Name, queries[i].Package.Ecosystem, queries[i].Version = p.Name, p.Ecosystem, p.Version
 		asked[i] = i
 	}
-	for len(queries) > 0 {
+	for round := 0; len(queries) > 0; round++ {
+		if round >= maxPages {
+			return nil, errors.New("OSV kept paging past 100 pages, so the audit stopped.")
+		}
 		var replied struct {
 			Results []struct {
 				Vulns []struct {
@@ -271,7 +276,7 @@ func shelfPath(cfg *config.Config) string {
 	return filepath.Join(cfg.ProfileDir(cfg.Profile()), "cache", "osv_advisories.json")
 }
 
-// shelfMu serializes in-process reads and updates of osv_advisories.json.
+// shelfMu serializes in-process writes to osv_advisories.json.
 var shelfMu sync.Mutex
 
 // loadRecordsLocked reads cached advisories from disk, returning an empty map if missing or invalid.
@@ -285,10 +290,8 @@ func loadRecordsLocked(path string) map[string]shelved {
 	return disk.Entries
 }
 
-// loadRecords reads cached advisories from disk under shelfMu.
+// loadRecords reads cached advisories from disk without waiting on the writer mutex.
 func loadRecords(path string) map[string]shelved {
-	shelfMu.Lock()
-	defer shelfMu.Unlock()
 	return loadRecordsLocked(path)
 }
 
@@ -339,15 +342,20 @@ func recorded(ctx context.Context, cfg *config.Config, ids []string) map[string]
 }
 
 // keepRecords merges newly fetched advisories into the disk cache atomically with owner-only permissions, pruning expired entries
-// and enforcing keptRecords.
+// and enforcing keptRecords. It skips writing if the file lock cannot be acquired.
 func keepRecords(path string, read map[string]Advisory, now, expiry float64) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		log.Debug().Str("path", path).Err(err).Msg("Skipped saving OSV advisory cache because its directory could not be created")
+		return
+	}
+	release, err := fsx.Lock(context.Background(), path+".lock", cacheLockWait)
+	if err != nil {
+		log.Debug().Str("path", path).Err(err).Msg("Skipped saving OSV advisory cache because the file lock could not be acquired")
+		return
+	}
+	defer release()
 	shelfMu.Lock()
 	defer shelfMu.Unlock()
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err == nil {
-		if release, err := fsx.Lock(context.Background(), path+".lock", cacheLockWait); err == nil {
-			defer release()
-		}
-	}
 	entries := loadRecordsLocked(path)
 	for id, advisory := range read {
 		entries[id] = shelved{Expiry: expiry, Advisory: advisory}
@@ -499,14 +507,16 @@ func fixes(r osvRecord) map[string][]string {
 }
 
 // CVSS v3 base metric weights.
-var weights = map[string]map[string]float64{
-	"AV": {"N": 0.85, "A": 0.62, "L": 0.55, "P": 0.2},
-	"AC": {"L": 0.77, "H": 0.44},
-	"UI": {"N": 0.85, "R": 0.62},
-	"C":  {"H": 0.56, "L": 0.22, "N": 0},
-	"I":  {"H": 0.56, "L": 0.22, "N": 0},
-	"A":  {"H": 0.56, "L": 0.22, "N": 0},
-}
+var weights = sync.OnceValue(func() map[string]map[string]float64 {
+	return map[string]map[string]float64{
+		"AV": {"N": 0.85, "A": 0.62, "L": 0.55, "P": 0.2},
+		"AC": {"L": 0.77, "H": 0.44},
+		"UI": {"N": 0.85, "R": 0.62},
+		"C":  {"H": 0.56, "L": 0.22, "N": 0},
+		"I":  {"H": 0.56, "L": 0.22, "N": 0},
+		"A":  {"H": 0.56, "L": 0.22, "N": 0},
+	}
+})
 
 // cvss3 computes the CVSS 3.0 or 3.1 base score for vector, returning false if invalid.
 func cvss3(vector string) (float64, bool) {
@@ -525,7 +535,7 @@ func cvss3(vector string) (float64, bool) {
 		return 0, false
 	}
 	value := map[string]float64{}
-	for metric, table := range weights {
+	for metric, table := range weights() {
 		weight, ok := table[metrics[metric]]
 		if !ok {
 			return 0, false

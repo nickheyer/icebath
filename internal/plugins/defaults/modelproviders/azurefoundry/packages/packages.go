@@ -21,7 +21,7 @@ func Register(registry *packages.Registry) {
 func msalRuntime(pin packages.Pin) packages.Package {
 	gaps := map[string]string{packages.Android: "Microsoft does not publish msalruntime for Android",
 		"linux-arm64": "Microsoft does not publish msalruntime for Linux on ARM"}
-	for target := range packages.Musl {
+	for target := range packages.Musl() {
 		gaps[target] = "Microsoft does not publish msalruntime for musl-based Linux systems such as Alpine"
 	}
 	return packages.Package{

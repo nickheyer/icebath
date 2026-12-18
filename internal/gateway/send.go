@@ -10,7 +10,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -67,7 +66,7 @@ func Decline(err error) error {
 }
 
 // mediaTag matches MEDIA: file references, optionally wrapped in quotes or backticks.
-var mediaTag = regexp.MustCompile("[`\"']?MEDIA:\\s*(?:\"([^\"\\n]+)\"|'([^'\\n]+)'|`([^`\\n]+)`|(\\S+))[`\"']?")
+var mediaTag = lazyRegexp("[`\"']?MEDIA:\\s*(?:\"([^\"\\n]+)\"|'([^'\\n]+)'|`([^`\\n]+)`|(\\S+))[`\"']?")
 
 // Reply directives that send audio files as voice messages or images as uncompressed documents.
 const (
@@ -81,8 +80,9 @@ const trailing = ".,;:!?)]}>*_"
 // MediaTags replaces each MEDIA: reference in markdown using replace(tag, path, trimmedPath).
 // trimmedPath equals path when quoted or when path has no trailing sentence punctuation.
 func MediaTags(markdown string, replace func(tag, named, cut string) string) string {
-	return mediaTag.ReplaceAllStringFunc(markdown, func(tag string) string {
-		groups := mediaTag.FindStringSubmatch(tag)
+	pattern := mediaTag()
+	return pattern.ReplaceAllStringFunc(markdown, func(tag string) string {
+		groups := pattern.FindStringSubmatch(tag)
 		inQuotes := strs.Filled(groups[1], groups[2], groups[3])
 		named := strings.TrimSpace(strs.Filled(inQuotes, groups[4]))
 		cut := named
@@ -106,18 +106,17 @@ func LocalFiles(markdown string) bool {
 	return found
 }
 
-// kinds maps lowercase file extensions to gateway attachment kinds.
-var kinds = map[string]string{
-	".png": Image, ".jpg": Image, ".jpeg": Image, ".webp": Image, ".bmp": Image, ".heic": Image, ".avif": Image, ".tiff": Image,
-	".gif": Animation,
-	".mp3": Audio, ".wav": Audio, ".m4a": Audio, ".flac": Audio, ".aac": Audio, ".ogg": Audio, ".opus": Audio, ".oga": Audio,
-	".mp4": Video, ".mov": Video, ".webm": Video, ".mkv": Video, ".avi": Video, ".m4v": Video,
-}
-
-// KindOf returns the attachment kind for name based on its extension, defaulting to Document.
+// KindOf returns the attachment kind for name based on its lowercase file extension, defaulting to Document.
 func KindOf(name string) string {
-	if kind, ok := kinds[strings.ToLower(filepath.Ext(name))]; ok {
-		return kind
+	switch strings.ToLower(filepath.Ext(name)) {
+	case ".png", ".jpg", ".jpeg", ".webp", ".bmp", ".heic", ".avif", ".tiff":
+		return Image
+	case ".gif":
+		return Animation
+	case ".mp3", ".wav", ".m4a", ".flac", ".aac", ".ogg", ".opus", ".oga":
+		return Audio
+	case ".mp4", ".mov", ".webm", ".mkv", ".avi", ".m4v":
+		return Video
 	}
 	return Document
 }
@@ -200,7 +199,7 @@ func (g *Gateway) attachments(cfg *config.Config, markdown string) (string, []Fi
 	for _, file := range pictured {
 		add(file, file.URL)
 	}
-	return strings.TrimSpace(blank.ReplaceAllString(text, "\n\n")), files, problems
+	return strings.TrimSpace(blank().ReplaceAllString(text, "\n\n")), files, problems
 }
 
 // draft strips MEDIA: tags and directives for streaming drafts; in sandboxed profiles, files are resolved after completion (sandbox.go).
@@ -209,12 +208,12 @@ func (g *Gateway) draft(cfg *config.Config, markdown string) string {
 		text, _ := g.media(cfg, markdown)
 		return text
 	}
-	text := unpictured(mediaTag.ReplaceAllString(strings.NewReplacer(asVoice, "", asDocument, "").Replace(markdown), ""))
-	return strings.TrimSpace(blank.ReplaceAllString(text, "\n\n"))
+	text := unpictured(mediaTag().ReplaceAllString(strings.NewReplacer(asVoice, "", asDocument, "").Replace(markdown), ""))
+	return strings.TrimSpace(blank().ReplaceAllString(text, "\n\n"))
 }
 
 // blank collapses runs of three or more newlines left after stripping tags.
-var blank = regexp.MustCompile(`\n{3,}`)
+var blank = lazyRegexp(`\n{3,}`)
 
 // unreadable returns the guard error if path cannot be read for chat delivery, or empty if allowed.
 func (g *Gateway) unreadable(cfg *config.Config, path string) string {
@@ -558,7 +557,7 @@ func (g *Gateway) postSealed(ctx context.Context, link *Link, chat Chat, text st
 }
 
 // fence matches opening or closing markdown code fences at the start of a line.
-var fence = regexp.MustCompile("(?m)^(```+|~~~+)([^\\n`]*)$")
+var fence = lazyRegexp("(?m)^(```+|~~~+)([^\\n`]*)$")
 
 // split breaks markdown into parts sized for chat, appending (i/n) suffixes when multiple parts are needed.
 func (l *Link) split(chat Chat, markdown string) []string {
@@ -632,7 +631,7 @@ func pieces(markdown string, limit int, render func(string) string, measure func
 }
 
 // tableSeparator matches the row under a pipe table's header, with at least one inner pipe so a lone rule never counts.
-var tableSeparator = regexp.MustCompile(`^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)+\|?\s*$`)
+var tableSeparator = lazyRegexp(`^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)+\|?\s*$`)
 
 // tableHead returns the header and separator rows of the pipe table part ends in when rest continues it, so the next part repeats them
 // and its rows still read under their column names, or "" when no table is cut.
@@ -641,12 +640,13 @@ func tableHead(part, rest string) string {
 		return ""
 	}
 	lines := strings.Split(part, "\n")
+	separator := tableSeparator()
 	for i := len(lines) - 1; i >= 1; i-- {
 		line := lines[i]
 		if !strings.Contains(line, "|") {
 			return ""
 		}
-		if tableSeparator.MatchString(line) && strings.Contains(lines[i-1], "|") {
+		if separator.MatchString(line) && strings.Contains(lines[i-1], "|") {
 			return lines[i-1] + "\n" + line
 		}
 	}
@@ -681,7 +681,7 @@ func boundary(text []rune, most int) int {
 // opened returns the unclosed code fence line at the end of text, or empty if all fences are closed.
 func opened(text string) string {
 	open := ""
-	for _, match := range fence.FindAllStringSubmatch(text, -1) {
+	for _, match := range fence().FindAllStringSubmatch(text, -1) {
 		switch {
 		case open == "":
 			open = match[0]
@@ -694,7 +694,7 @@ func opened(text string) string {
 
 // fenceOf returns the fence marker characters from an opening fence line.
 func fenceOf(line string) string {
-	return fence.FindStringSubmatch(line)[1]
+	return fence().FindStringSubmatch(line)[1]
 }
 
 // Targets returns scheduled delivery targets for each enabled platform.

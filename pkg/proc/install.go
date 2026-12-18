@@ -15,20 +15,36 @@ type Installer struct {
 	Manager, Package string
 }
 
-// Non-interactive install command prefixes for each package manager.
-var installWords = map[string][]string{
-	"apt-get": {"apt-get", "install", "-y"},
-	"dnf":     {"dnf", "install", "-y"},
-	"yum":     {"yum", "install", "-y"},
-	"zypper":  {"zypper", "--non-interactive", "install"},
-	"pacman":  {"pacman", "-S", "--needed", "--noconfirm"},
-	"apk":     {"apk", "add"},
-	"brew":    {"brew", "install"},
-	"port":    {"port", "-N", "install"},
-	"pkg":     {"pkg", "install", "-y"},
-	"winget":  {"winget", "install", "--exact", "--silent", "--accept-package-agreements", "--accept-source-agreements", "--id"},
-	"scoop":   {"scoop", "install"},
-	"choco":   {"choco", "install", "-y"},
+// installPrefix returns a new copy of the non-interactive install command prefix for a package manager, or nil when the manager is
+// unknown.
+func installPrefix(manager string) []string {
+	switch manager {
+	case "apt-get":
+		return []string{"apt-get", "install", "-y"}
+	case "dnf":
+		return []string{"dnf", "install", "-y"}
+	case "yum":
+		return []string{"yum", "install", "-y"}
+	case "zypper":
+		return []string{"zypper", "--non-interactive", "install"}
+	case "pacman":
+		return []string{"pacman", "-S", "--needed", "--noconfirm"}
+	case "apk":
+		return []string{"apk", "add"}
+	case "brew":
+		return []string{"brew", "install"}
+	case "port":
+		return []string{"port", "-N", "install"}
+	case "pkg":
+		return []string{"pkg", "install", "-y"}
+	case "winget":
+		return []string{"winget", "install", "--exact", "--silent", "--accept-package-agreements", "--accept-source-agreements", "--id"}
+	case "scoop":
+		return []string{"scoop", "install"}
+	case "choco":
+		return []string{"choco", "install", "-y"}
+	}
+	return nil
 }
 
 // System-wide package managers that require root privileges.
@@ -106,7 +122,7 @@ func Installs(names map[string]string) (Installer, bool) {
 
 // Args returns the non-interactive install command arguments without sudo.
 func (i Installer) Args() []string {
-	return append(slices.Clone(installWords[i.Manager]), i.Package)
+	return append(installPrefix(i.Manager), i.Package)
 }
 
 // Root reports whether running this installer requires sudo.

@@ -46,7 +46,8 @@ func (d *desk) openNewest() tea.Cmd {
 		return func() tea.Cmd {
 			for _, session := range candidates {
 				id := session.GetId()
-				if d.heldElsewhere(id) || d.sessionRunBy(id, session.GetSource(), session.GetOwner()) != "" {
+				said, _ := d.sessionRunBy(id, session.GetSource(), session.GetOwner())
+				if d.heldElsewhere(id) || said != "" {
 					continue
 				}
 				return d.show(session)

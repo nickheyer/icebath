@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -33,7 +32,7 @@ const muteKept = 10 * time.Minute
 const muteRecheck = time.Second
 
 // muteLength matches a /mute duration: a bare number of minutes or a number with a minute, hour, or day unit.
-var muteLength = regexp.MustCompile(`^(\d+)\s*(m|min|mins|minutes?|h|hr|hrs|hours?|d|days?)?$`)
+var muteLength = lazyRegexp(`^(\d+)\s*(m|min|mins|minutes?|h|hr|hrs|hours?|d|days?)?$`)
 
 // muteSpan is one mute of a chat, from when it started until it ended; a zero Until lasts until unmuted.
 type muteSpan struct {
@@ -254,7 +253,7 @@ const muteMost = 366 * 24 * time.Hour
 
 // muteLasting parses a /mute duration: a bare number counts minutes. It returns false for anything else.
 func muteLasting(text string) (time.Duration, bool) {
-	found := muteLength.FindStringSubmatch(strings.ToLower(strings.TrimSpace(text)))
+	found := muteLength().FindStringSubmatch(strings.ToLower(strings.TrimSpace(text)))
 	if found == nil {
 		return 0, false
 	}

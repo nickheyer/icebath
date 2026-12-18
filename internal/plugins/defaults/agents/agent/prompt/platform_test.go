@@ -55,3 +55,21 @@ func TestChatAppsSayHowToWriteThere(t *testing.T) {
 		t.Errorf("lantern hint with replace = %q", got)
 	}
 }
+
+// Verifies each built-in surface has its own hint and other surfaces get an empty hint.
+func TestBuiltInSurfacesHaveHints(t *testing.T) {
+	for surface, says := range map[string]string{"cron": "scheduled cron job", "cli": "plain terminal (CLI)", "tui": "terminal UI (TUI)",
+		"acp": "Agent Client Protocol", "api_server": "through an API server"} {
+		if hint, ok := surfaceHint(surface); !ok || !strings.Contains(hint, says) {
+			t.Errorf("surfaceHint(%q) = %q, %v, want a hint containing %q", surface, hint, ok, says)
+		}
+		if hint := PlatformHint(&prompt.Env{Platform: " " + strings.ToUpper(surface) + " "}, nil); !strings.Contains(hint, says) {
+			t.Errorf("PlatformHint without a config for %q = %q, want a hint containing %q", surface, hint, says)
+		}
+	}
+	for _, surface := range []string{"", "pigeon", "CLI"} {
+		if hint, ok := surfaceHint(surface); ok || hint != "" {
+			t.Errorf("surfaceHint(%q) = %q, %v, want \"\", false", surface, hint, ok)
+		}
+	}
+}

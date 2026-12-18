@@ -38,9 +38,10 @@ func workingIn(places []string) (bool, bool) {
 	defer windows.CloseHandle(snap)
 	self := uint32(os.Getpid())
 	entry := windows.ProcessEntry32{Size: uint32(unsafe.Sizeof(windows.ProcessEntry32{}))}
+	never := neverLocks()
 	for err = windows.Process32First(snap, &entry); err == nil; err = windows.Process32Next(snap, &entry) {
 		name := windows.UTF16ToString(entry.ExeFile[:])
-		if entry.ProcessID == self || !program(name) || neverLocks[subcommand([]string{name})] {
+		if entry.ProcessID == self || !program(name) || never[subcommand([]string{name})] {
 			continue
 		}
 		args, cwd, env, err := inspect(entry.ProcessID)
@@ -53,7 +54,7 @@ func workingIn(places []string) (bool, bool) {
 		if len(args) == 0 {
 			args = []string{name}
 		}
-		if neverLocks[subcommand(args)] {
+		if never[subcommand(args)] {
 			continue
 		}
 		if worksIn(args, cwd, env, places) {

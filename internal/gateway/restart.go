@@ -63,6 +63,9 @@ type lifecycle struct {
 	sessionsOnly bool
 	// winding is set once the process began to stop (Halting), after which nothing new is injected into a chat's session (errand.go).
 	winding bool
+	// served is set once the chat apps service started in this process (Start), and stays set after it stops, and server when this
+	// process is the server of its settings folder (Serves). Either makes its stop one the notice loop chain counts (homes.go hosting).
+	served, server bool
 }
 
 // restartAsker is a chat owed the notice that icebath is back after the restart it asked for.

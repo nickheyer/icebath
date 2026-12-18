@@ -30,13 +30,15 @@ import (
 )
 
 // origins maps internal credential origins to proto Origin values, and command-minted keys count as saved.
-var origins = map[credentials.Origin]providerv1.Origin{
-	credentials.Saved:       providerv1.Origin_ORIGIN_SAVED,
-	credentials.Environment: providerv1.Origin_ORIGIN_ENVIRONMENT,
-	credentials.External:    providerv1.Origin_ORIGIN_EXTERNAL,
-	credentials.Unneeded:    providerv1.Origin_ORIGIN_UNNEEDED,
-	credentials.Command:     providerv1.Origin_ORIGIN_SAVED,
-}
+var origins = sync.OnceValue(func() map[credentials.Origin]providerv1.Origin {
+	return map[credentials.Origin]providerv1.Origin{
+		credentials.Saved:       providerv1.Origin_ORIGIN_SAVED,
+		credentials.Environment: providerv1.Origin_ORIGIN_ENVIRONMENT,
+		credentials.External:    providerv1.Origin_ORIGIN_EXTERNAL,
+		credentials.Unneeded:    providerv1.Origin_ORIGIN_UNNEEDED,
+		credentials.Command:     providerv1.Origin_ORIGIN_SAVED,
+	}
+})
 
 type service struct {
 	// Legacy per-kind model list RPCs return Unimplemented until removed from the proto.
@@ -119,9 +121,9 @@ func (s *service) List(ctx context.Context, request *providerv1.ListRequest) (*p
 	return response, nil
 }
 
-// holds reports whether a credential supplies an API key, signing function, or token.
+// holds reports whether a credential supplies an API key, signing function, token, or ACP program.
 func holds(credential credentials.Credential) bool {
-	return credential.APIKey != "" || credential.Sign != nil || credential.Token != nil
+	return credential.APIKey != "" || credential.Sign != nil || credential.Token != nil || credential.Program
 }
 
 // off builds a Disabled error for a disabled provider.
@@ -176,10 +178,10 @@ func (s *service) message(cfg *config.Config, instance provider.Instance, wired 
 	case !holds(credential):
 		message.CredentialOrigin, message.Using = providerv1.Origin_ORIGIN_UNNEEDED, using.Name
 	default:
-		message.CredentialOrigin, message.CredentialSource, message.Using = origins[credential.Origin], credential.Source, using.Name
+		message.CredentialOrigin, message.CredentialSource, message.Using = origins()[credential.Origin], credential.Source, using.Name
 	}
 	if outside, ok := look.Credential(credentials.Outside(instance)); ok && holds(outside) {
-		message.OutsideOrigin, message.OutsideSource = origins[outside.Origin], outside.Source
+		message.OutsideOrigin, message.OutsideSource = origins()[outside.Origin], outside.Source
 		message.OutsideUsed = unready == nil && using.Name == "" && holds(credential)
 	}
 	for _, name := range instance.Accounts {
@@ -226,6 +228,7 @@ func (s *service) Specs(ctx context.Context, request *providerv1.SpecsRequest) (
 	response := &providerv1.SpecsResponse{}
 	specs := slices.DeleteFunc(s.providers.Specs(), func(spec provider.Spec) bool { return spec.Hidden })
 	found := s.detect(cfg, specs)
+	kinds := origins()
 	for i, spec := range specs {
 		_, usable := wired[spec.Mode]
 		detected := found[i]
@@ -238,7 +241,7 @@ func (s *service) Specs(ctx context.Context, request *providerv1.SpecsRequest) (
 			Local:          spec.Local,
 			Aggregator:     spec.Aggregator,
 			Usable:         usable,
-			DetectedOrigin: origins[detected.Origin],
+			DetectedOrigin: kinds[detected.Origin],
 			DetectedSource: detected.Source,
 			KeyEnv:         spec.KeyEnvNames(),
 			Aliases:        spec.Aliases,
@@ -422,7 +425,11 @@ func (s *service) Models(ctx context.Context, request *providerv1.ModelsRequest)
 		response.AccountLimitedUntil = timestamppb.New(limits.Account)
 	}
 	for _, detail := range response.Details {
-		if until, ok := limits.Models[detail.GetId()]; ok {
+		if cooldown, ok := limits.Models[detail.GetId()]; ok {
+			until := cooldown.Until
+			if !cooldown.Resets.IsZero() {
+				until = cooldown.Resets
+			}
 			detail.LimitedUntil = timestamppb.New(until)
 		}
 	}

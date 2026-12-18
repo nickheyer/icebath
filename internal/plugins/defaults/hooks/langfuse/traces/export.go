@@ -136,6 +136,22 @@ func (t *Traces) Send(ctx context.Context, profile string) (int, error) {
 	return t.send(ctx, profile, true)
 }
 
+// Stop flushes pending observations for profile while its configuration and keys are still in place.
+func (t *Traces) Stop(profile string) error {
+	if profile == "" {
+		return nil
+	}
+	base := context.Background()
+	if t.runs != nil {
+		base = t.runs.Context()
+	}
+	ctx, cancel := context.WithTimeout(base, lastSend)
+	defer cancel()
+	_, _ = t.send(ctx, profile, true)
+	t.tell()
+	return nil
+}
+
 // send batches waiting observations and posts due batches for profile, discarding queued data if tracing is off.
 func (t *Traces) send(ctx context.Context, profile string, now bool) (int, error) {
 	cfg := t.config.In(profile)

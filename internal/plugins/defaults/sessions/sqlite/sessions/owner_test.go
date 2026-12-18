@@ -65,7 +65,7 @@ func TestLadderNamesTheStoreWritePath(t *testing.T) {
 	t.Parallel()
 	for _, method := range []any{(*store).write, (*store).writeWithin, (*store).once, (*store).read} {
 		name := runtime.FuncForPC(reflect.ValueOf(method).Pointer()).Name()
-		if !ladder[name] {
+		if !ladder()[name] {
 			t.Errorf("write path function %s not skipped by ladder", name)
 		}
 	}
@@ -121,6 +121,9 @@ func TestContentionInThisProcessNamesItsHolder(t *testing.T) {
 		t.Errorf("holder logged %d times within one window, want 1", got)
 	}
 	ownerLog.Lock()
+	if ownerLog.at == nil {
+		ownerLog.at = map[string]time.Time{}
+	}
 	ownerLog.at[path] = time.Now().Add(-ownerLogEvery - time.Second)
 	ownerLog.Unlock()
 	contended(path, waitingWrite(), 20*time.Second, foreign, busy)

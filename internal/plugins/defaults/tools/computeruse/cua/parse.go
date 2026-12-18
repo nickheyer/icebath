@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/dlclark/regexp2/v2"
 
@@ -102,16 +103,23 @@ func zValue(v any) float64 {
 	return 0
 }
 
+// lazyRegexp returns an accessor that compiles expr on first use and returns the same regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
+
 var (
-	xpropWindow = regexp.MustCompile(`window id # (0x[0-9a-fA-F]+)`)
-	xpropHex    = regexp.MustCompile(`(0x[0-9a-fA-F]+)`)
+	// xpropWindow takes the hexadecimal ID that xprop prints after "window id #".
+	xpropWindow = lazyRegexp(`window id # (0x[0-9a-fA-F]+)`)
+	// xpropHex takes the first hexadecimal number in xprop output.
+	xpropHex = lazyRegexp(`(0x[0-9a-fA-F]+)`)
 )
 
 // xpropActive parses the hexadecimal window ID from xprop _NET_ACTIVE_WINDOW output.
 func xpropActive(stdout string) (int64, bool) {
-	m := xpropWindow.FindStringSubmatch(stdout)
+	m := xpropWindow().FindStringSubmatch(stdout)
 	if m == nil {
-		m = xpropHex.FindStringSubmatch(stdout)
+		m = xpropHex().FindStringSubmatch(stdout)
 	}
 	if m == nil {
 		return 0, false
@@ -120,14 +128,19 @@ func xpropActive(stdout string) (int64, bool) {
 	return n, err == nil
 }
 
-// Matches element lines in get_window_state markdown output (index, role, and label).
-var elementLine = regexp2.MustCompile(`^\s*(?:-\s+)?\[([0-9]+)\]\s+(\w+)(?:\s*=\s*"([^"]*)"|\s+"([^"]*)"|\s+\((?!\d+\))([^)]*)\))?`+
-	`(?:\s+(?:\(\d+\)\s+)?id=([^\s\[\]]+))?`, regexp2.Multiline|regexp2.Unicode)
+// elementLine matches element lines in get_window_state markdown output (index, role, and label). Without IgnoreCase, RE2 or
+// ECMAScript, regexp2 keeps \s, \w and \d as Unicode categories and [^"], [^)] and [^\s\[\]] as negated sets, so it never builds or folds
+// a range up to U+10FFFF for this pattern.
+var elementLine = sync.OnceValue(func() *regexp2.Regexp {
+	return regexp2.MustCompile(`^\s*(?:-\s+)?\[([0-9]+)\]\s+(\w+)(?:\s*=\s*"([^"]*)"|\s+"([^"]*)"|\s+\((?!\d+\))([^)]*)\))?`+
+		`(?:\s+(?:\(\d+\)\s+)?id=([^\s\[\]]+))?`, regexp2.Multiline|regexp2.Unicode)
+})
 
 // treeElements parses element metadata from markdown when structured element data is absent.
 func treeElements(markdown string) []Element {
 	out := []Element{}
-	m, _ := elementLine.FindStringMatch(markdown)
+	lines := elementLine()
+	m, _ := lines.FindStringMatch(markdown)
 	for m != nil {
 		g := m.Groups()
 		index, _ := strconv.Atoi(g[1].String())
@@ -139,7 +152,7 @@ func treeElements(markdown string) []Element {
 			}
 		}
 		out = append(out, Element{Index: index, Role: g[2].String(), Label: label})
-		m, _ = elementLine.FindNextMatch(m)
+		m, _ = lines.FindNextMatch(m)
 	}
 	return out
 }
@@ -215,16 +228,27 @@ func metrics(b64 string, width, height int) (int, int, int) {
 	return len(raw), width, height
 }
 
+// chordSplit matches the plus or minus signs joining the keys in a chord.
+var chordSplit = lazyRegexp(`[+\-]`)
+
 // keyCombo splits a key chord such as "cmd+s" or "ctrl-alt-t" into the primary key and modifier list.
 func keyCombo(keys string) (string, []string) {
 	modifiers := []string{}
 	key := ""
-	for _, part := range regexp.MustCompile(`[+\-]`).Split(keys, -1) {
+	for _, part := range chordSplit().Split(keys, -1) {
 		part = strings.ToLower(strings.TrimSpace(part))
 		if part == "" {
 			continue
 		}
-		normalized := cmp.Or(map[string]string{"command": "cmd", "alt": "option", "control": "ctrl"}[part], part)
+		normalized := part
+		switch part {
+		case "command":
+			normalized = "cmd"
+		case "alt":
+			normalized = "option"
+		case "control":
+			normalized = "ctrl"
+		}
 		if slices.Contains([]string{"cmd", "shift", "option", "ctrl", "fn"}, normalized) {
 			modifiers = append(modifiers, normalized)
 		} else {

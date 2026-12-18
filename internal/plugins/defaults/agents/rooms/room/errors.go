@@ -45,11 +45,26 @@ const (
 	causeMemberPeer
 )
 
-// within maps a specific cause to its parent cause for errors.Is matching.
-var within = map[cause]cause{causeExpired: causeNoRoom, causeFiles: causeChanged, causeNoFile: causeFile, causeFileTaken: causeFile,
-	causeQuota: causeFile, causeDamaged: causeFile, causeReauthorize: causeGrant, causeGap: causeInvalid, causeRegression: causeAuthority,
-	causeOwedFull: causeFull, causeMembersChanged: causeChanged, causeMemberIdentity: causeInvalid, causeMemberLead: causeInvalid,
-	causeMemberPeer: causeInvalid}
+// within returns the parent cause that errors.Is matches a specific cause against, and reports false when the cause has no parent.
+func within(specific cause) (cause, bool) {
+	switch specific {
+	case causeExpired:
+		return causeNoRoom, true
+	case causeFiles, causeMembersChanged:
+		return causeChanged, true
+	case causeNoFile, causeFileTaken, causeQuota, causeDamaged:
+		return causeFile, true
+	case causeReauthorize:
+		return causeGrant, true
+	case causeGap, causeMemberIdentity, causeMemberLead, causeMemberPeer:
+		return causeInvalid, true
+	case causeRegression:
+		return causeAuthority, true
+	case causeOwedFull:
+		return causeFull, true
+	}
+	return 0, false
+}
 
 // Refusal is a user-facing store error. errors.Is matches it against sentinel errors by cause regardless of message text.
 type Refusal struct {
@@ -68,7 +83,7 @@ func (r *Refusal) Is(target error) bool {
 	if other.cause == r.cause {
 		return true
 	}
-	wider, ok := within[r.cause]
+	wider, ok := within(r.cause)
 	return ok && wider == other.cause
 }
 

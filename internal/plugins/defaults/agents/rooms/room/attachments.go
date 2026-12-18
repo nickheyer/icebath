@@ -176,7 +176,7 @@ func asked(room, file, member string) (string, string, error) {
 	if err != nil {
 		return "", "", err
 	}
-	if !fileID.MatchString(file) {
+	if !fileID().MatchString(file) {
 		return "", "", refuse(causeFile, "%q is not a valid room file ID. Use the ID returned by the upload.", file)
 	}
 	if member == "" {
@@ -406,8 +406,9 @@ func (s *Store) Commit(ctx context.Context, commit Commit) ([]File, error) {
 		return nil, refuse(causeFile, "A message can have at most %d files.", MaxMessageFiles)
 	}
 	listed := map[string]bool{}
+	valid := fileID()
 	for _, id := range commit.Files {
-		if !fileID.MatchString(id) {
+		if !valid.MatchString(id) {
 			return nil, refuse(causeFile, "%q is not a valid room file ID. Use the ID returned by the upload.", id)
 		}
 		if listed[id] {
@@ -531,8 +532,9 @@ func (s *Store) Abort(ctx context.Context, room, event string, files []string) (
 	if event, err = ident(event, "event id"); err != nil {
 		return 0, err
 	}
+	valid := fileID()
 	for _, id := range files {
-		if !fileID.MatchString(id) {
+		if !valid.MatchString(id) {
 			return 0, refuse(causeFile, "%q is not a valid room file ID. Use the ID returned by the upload.", id)
 		}
 	}

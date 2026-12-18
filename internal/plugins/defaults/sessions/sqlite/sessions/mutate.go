@@ -455,7 +455,7 @@ func (s *store) applyMetadata(ctx context.Context, tx *sql.Tx, session string, p
 		case "end_reason":
 			reason, _ := value.(string)
 			if !sessions.Boundary(reason) && reason != sessions.EndImported && !sessions.IsLedger(reason) {
-				return applied{}, fault.Refuse(fault.ReasonInvalidParams, "end_reason", "invalid conversation end reason")
+				return applied{}, fault.Refuse(fault.ReasonInvalidParams, "end_reason", "The end reason is not a valid way to end a conversation.")
 			}
 			if _, err := endSession(ctx, tx, session, reason); err != nil {
 				return applied{}, err

@@ -181,7 +181,7 @@ func synthesize(ctx context.Context, job *speech.Job, request speech.Request) (s
 	}
 	n, err := io.Copy(f, io.LimitReader(response.Body, speech.AudioCap+1))
 	if err == nil && n > speech.AudioCap {
-		err = fmt.Errorf("ElevenLabs audio response exceeds %d bytes", speech.AudioCap)
+		err = fmt.Errorf("ElevenLabs audio response exceeds %d bytes.", speech.AudioCap)
 	}
 	if cerr := f.Close(); err == nil {
 		err = cerr

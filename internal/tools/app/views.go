@@ -352,6 +352,18 @@ func (s *Surround) pointed(a *area) (Pointed, bool) {
 	return p, ok
 }
 
+// Covered calls cut with the columns [from, to) each widget of region covers in row y, whether or not it takes the pointer.
+func (s *Surround) Covered(region string, y int, cut func(from, to int)) {
+	if s.Empty() {
+		return
+	}
+	for _, a := range s.areas[region] {
+		if y >= a.y && y < a.y+a.h {
+			cut(a.x, a.x+a.w)
+		}
+	}
+}
+
 // On reports whether (x, y) in region hits an interactive ambient widget.
 func (s *Surround) On(region string, x, y int) bool {
 	if s.Empty() {
@@ -670,16 +682,17 @@ type basis struct {
 }
 
 // seed is the hash seed for basis text and settings digests.
-var seed = maphash.MakeSeed()
+var seed = sync.OnceValue(maphash.MakeSeed)
 
 // keyOf constructs a basis cache key for a call, hashing arguments, result, display, and settings.
 func keyOf(kind int, tool string, call Call, width int, look theme.ID) basis {
 	key := basis{kind: kind, tool: tool, width: width, look: look, failed: call.Failed, ended: call.Ended,
 		sizes: [3]int{len(call.Arguments), len(call.Result), len(call.Display)}}
 	key.text = summed(call)
+	hashSeed := seed()
 	for setting, value := range call.Settings {
 		var h maphash.Hash
-		h.SetSeed(seed)
+		h.SetSeed(hashSeed)
 		h.WriteString(setting)
 		h.WriteByte(0)
 		h.WriteString(value)
@@ -704,7 +717,7 @@ func summed(call Call) uint64 {
 		return last.sum
 	}
 	var h maphash.Hash
-	h.SetSeed(seed)
+	h.SetSeed(seed())
 	h.WriteString(call.Arguments)
 	h.WriteByte(0)
 	h.WriteString(call.Result)

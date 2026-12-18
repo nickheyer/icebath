@@ -14,9 +14,9 @@ func registerPrompt(registry *prompt.Registry) {
 	registry.Register(sections{})
 }
 
-// Sections injects the configured model ID into the system prompt because Qwen Cloud may report a different model name in API responses.
+// Sections injects the configured model ID into the system prompt because Alibaba Cloud may report a different model name in API responses.
 func (sections) Sections(_ context.Context, env *prompt.Env) ([]prompt.Section, error) {
-	if env.Kind != alibabaconfig.IntlName || env.Model == "" {
+	if env.Kind != alibabaconfig.Name || env.Model == "" {
 		return nil, nil
 	}
 	short := env.Model[strings.LastIndex(env.Model, "/")+1:]

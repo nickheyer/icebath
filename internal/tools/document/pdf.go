@@ -34,6 +34,8 @@ const (
 	ocrDPI           = "300"
 	ocrRenderTimeout = 60 * time.Second
 	ocrReadTimeout   = 120 * time.Second
+	// Maximum scanned pages processed by local OCR in a single extraction.
+	ocrMostPages = 50
 )
 
 // LocalOCR reports whether all required local OCR binaries exist on PATH (using host env if nil).
@@ -167,6 +169,7 @@ func ocr(ctx context.Context, data []byte, pages []int, using Using) (string, er
 		last = max(last, n)
 	}
 	var read []string
+	var skipped []int
 	var b strings.Builder
 	for n := 1; n <= last; n++ {
 		text := ""
@@ -174,6 +177,10 @@ func ocr(ctx context.Context, data []byte, pages []int, using Using) (string, er
 			text = texts[n-1]
 		}
 		if len(pages) == 0 || scannedPages[n] {
+			if len(read) >= ocrMostPages {
+				skipped = append(skipped, n)
+				continue
+			}
 			if text, err = tesseractPage(ctx, using, bins, langs, pdf, dir, n); err != nil {
 				return "", err
 			}
@@ -181,8 +188,16 @@ func ocr(ctx context.Context, data []byte, pages []int, using Using) (string, er
 		}
 		fmt.Fprintf(&b, "## Page %d\n\n%s\n\n", n, strings.TrimSpace(text))
 	}
-	return "[OCR: pages " + strings.Join(read, ", ") + " had no text layer and were processed with tesseract; text may contain OCR errors]\n" +
-		strings.TrimRight(b.String(), "\n") + "\n", nil
+	note := "[OCR: pages " + strings.Join(read, ", ") + " lacked a text layer and were processed with tesseract, so text may contain OCR errors."
+	switch len(skipped) {
+	case 0:
+	case 1:
+		note += fmt.Sprintf(" Page %d also needs OCR and was not read. Read it with a page range.", skipped[0])
+	default:
+		note += fmt.Sprintf(" Pages %d-%d also need OCR and were not read. Read them with a page range.", skipped[0], skipped[len(skipped)-1])
+	}
+	note += "]\n"
+	return note + strings.TrimRight(b.String(), "\n") + "\n", nil
 }
 
 // tesseractLanguages returns "eng" if installed, or all installed tesseract languages except "osd".

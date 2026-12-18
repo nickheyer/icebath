@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -153,7 +154,7 @@ func (s *servers) valueList(title, key, about, empty string, add bool, names fun
 // newValue prompts for a new value name and then its secret value.
 func (s *servers) newValue() tea.Cmd {
 	field := cards.Field{Label: "Name", Help: "Reference this value in settings as ${NAME}.", Check: func(typed string) string {
-		if !valueName.MatchString(strings.TrimSpace(typed)) {
+		if !valueName().MatchString(strings.TrimSpace(typed)) {
 			return "letters, digits and underscores"
 		}
 		return ""
@@ -161,8 +162,8 @@ func (s *servers) newValue() tea.Cmd {
 	return s.kit.Ask(s.hub, "Add", field, "Next", func(text string) tea.Cmd { return s.askValue(strings.TrimSpace(text)) })
 }
 
-// Valid variable name pattern.
-var valueName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+// valueName matches a valid variable name: a letter or underscore, then letters, digits and underscores.
+var valueName = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`) })
 
 // askValue prompts for the secret value of variable.
 func (s *servers) askValue(variable string) tea.Cmd {

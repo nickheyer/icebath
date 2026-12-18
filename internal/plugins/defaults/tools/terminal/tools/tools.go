@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -121,7 +120,7 @@ func (r *registrant) Tools() []tools.Def {
 			Group:     group,
 			Icon:      tools.IconOutput,
 			Subject:   "session_id",
-			Schema:    processSchema,
+			Schema:    processSchema(),
 			Sandboxed: true,
 			Handler:   r.process,
 			Effect:    tools.Mutates,
@@ -143,7 +142,7 @@ func (r *registrant) Tools() []tools.Def {
 			Group:     group,
 			Icon:      tools.IconOutput,
 			Subject:   "process_id",
-			Schema:    closeViewSchema,
+			Schema:    closeViewSchema(),
 			Sandboxed: true,
 			Handler:   r.closeView,
 			// Offered only while a client follows a background process of the profile, since there is no view to close otherwise, and
@@ -187,13 +186,13 @@ func (r *registrant) typing(call *tools.Call) (string, string, bool) {
 // summaryChars caps compact summary lines below the truncation threshold.
 const summaryChars = 199
 
-// exitCode extracts the exit_code field even from truncated JSON result text.
-var exitCode = regexp.MustCompile(`"exit_code"\s*:\s*(-?\d+)`)
+// exitCode extracts the exit_code field even from truncated JSON result text, compiled on first use.
+var exitCode = lazyRegexp(`"exit_code"\s*:\s*(-?\d+)`)
 
 // commandSummary builds a single-line summary of a terminal call with exit code, line count, and last non-empty output line on failure.
 func commandSummary(args map[string]any, content string, _, lines int) string {
 	code := "?"
-	if m := exitCode.FindStringSubmatch(content); m != nil {
+	if m := exitCode().FindStringSubmatch(content); m != nil {
 		code = m[1]
 	}
 	// Count lines from the wrapped JSON output field.

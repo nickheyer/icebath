@@ -38,6 +38,56 @@ type capturedTail struct {
 	dropped int
 }
 
+// runeCounter counts runes across arbitrarily split byte chunks, matching utf8.RuneCount on the full stream.
+type runeCounter struct {
+	rem   [utf8.UTFMax]byte
+	n     int
+	count int
+}
+
+func (c *runeCounter) write(p []byte) {
+	if c.n > 0 {
+		take := min(len(p), utf8.UTFMax-c.n)
+		var scratch [utf8.UTFMax]byte
+		buf := scratch[:c.n+take]
+		copy(buf, c.rem[:c.n])
+		copy(buf[c.n:], p[:take])
+		consumed := 0
+		for consumed < c.n && consumed < len(buf) {
+			if !utf8.FullRune(buf[consumed:]) {
+				c.n = copy(c.rem[:], buf[consumed:])
+				return
+			}
+			_, size := utf8.DecodeRune(buf[consumed:])
+			c.count++
+			consumed += size
+		}
+		p = p[consumed-c.n:]
+		c.n = 0
+	}
+	cut := len(p)
+	for tail := 1; tail <= min(utf8.UTFMax-1, len(p)); tail++ {
+		if utf8.RuneStart(p[len(p)-tail]) {
+			if !utf8.FullRune(p[len(p)-tail:]) {
+				cut = len(p) - tail
+			}
+			break
+		}
+	}
+	c.count += utf8.RuneCount(p[:cut])
+	if cut < len(p) {
+		c.n = copy(c.rem[:], p[cut:])
+	}
+}
+
+func (c *runeCounter) finish() int {
+	if c.n > 0 {
+		c.count += utf8.RuneCount(c.rem[:c.n])
+		c.n = 0
+	}
+	return c.count
+}
+
 // drainTail drains r while retaining at most tailBytes of trailing output and counting dropped runes.
 func drainTail(r io.Reader) capturedTail {
 	if r == nil {
@@ -45,11 +95,13 @@ func drainTail(r io.Reader) capturedTail {
 	}
 	ring := make([]byte, tailBytes)
 	var total, pos int
+	var runes runeCounter
 	buf := make([]byte, 16<<10)
 	for {
 		n, err := r.Read(buf)
 		if n > 0 {
 			chunk := buf[:n]
+			runes.write(chunk)
 			if len(chunk) >= tailBytes {
 				chunk = chunk[len(chunk)-tailBytes:]
 				copy(ring, chunk)
@@ -79,7 +131,8 @@ func drainTail(r io.Reader) capturedTail {
 	for trim < min(3, len(out)) && (out[trim]&0xc0) == 0x80 {
 		trim++
 	}
-	return capturedTail{data: out[trim:], dropped: total - tailBytes + trim}
+	kept := out[trim:]
+	return capturedTail{data: kept, dropped: max(0, runes.finish()-utf8.RuneCount(kept))}
 }
 
 // tail returns the trailing tailChars runes of output, prepending a truncation notice when earlier characters were omitted.

@@ -316,6 +316,16 @@ func TestYieldOverTheControlChannelCarriesTheServersFeatures(t *testing.T) {
 	}
 	defer presence.Close()
 
+	// Malformed yield parameters with unknown keys are refused with a plain sentence and leave the host publishing.
+	const badYield = "The hand-over request may include only a list of features."
+	if err := Query(t.Context(), dir, VerbYield, map[string]any{"features": []string{"sessions_only"}, "extra": true}, nil); err == nil ||
+		err.Error() != badYield {
+		t.Fatalf("malformed VerbYield err = %v, want %q", err, badYield)
+	}
+	if err := Query(t.Context(), dir, VerbIdentify, nil, &still); err != nil || !still.Window || still.State != StateReady {
+		t.Fatalf("after malformed VerbYield, identify = (%+v, %v), want ready window host", still, err)
+	}
+
 	if err := Query(t.Context(), dir, VerbYield, map[string]any{"features": []string{"sessions_only"}}, nil); err != nil {
 		t.Fatalf("registered VerbYield failed: %v", err)
 	}

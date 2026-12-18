@@ -10,6 +10,24 @@ import (
 	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 )
 
+// Serves records that this process is the server of its settings folder. The kernel says so before any other step of the start, so
+// the stop of a server whose start fails early, before it registers or reaches its chat apps, still counts as a stop of the host the
+// notice loop chain follows (hosting).
+func (g *Gateway) Serves() {
+	g.lifecycle.mu.Lock()
+	defer g.lifecycle.mu.Unlock()
+	g.lifecycle.server = true
+}
+
+// hosting reports whether this process hosts the chat apps of its settings folder, so its stop tells chats and counts in the notice
+// loop chain: it is the server (Serves), whether or not it got as far as connecting its chat apps, or its chat apps service started, as
+// it does in a window whose runner starts. A sessions-only server runs the chat apps service with no profile to connect.
+func (g *Gateway) hosting() bool {
+	g.lifecycle.mu.Lock()
+	defer g.lifecycle.mu.Unlock()
+	return g.lifecycle.server || g.lifecycle.served
+}
+
 // homeChat is the home chat of one scheduled profile's chat app, with the connected link that reaches it.
 type homeChat struct {
 	link *Link

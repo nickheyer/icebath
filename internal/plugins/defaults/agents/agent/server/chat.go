@@ -444,7 +444,7 @@ func (a *Agent) newChat(ctx context.Context, profile string) (*agentv1.ChatRespo
 	values, said := a.sessionValues(settings)
 	if said != "" {
 		a.mu.Lock()
-		a.lifeLocked().adopted[settings.Profile()] = said
+		a.life.adopted[settings.Profile()] = said
 		a.mu.Unlock()
 	}
 	r := &run{profile: settings.Profile(), watchers: map[chan *agentv1.WatchResponse]*backlog{},

@@ -1,6 +1,7 @@
 package generate
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,9 +13,12 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/generation"
 	generationconfig "github.com/nickheyer/icebath/v2/internal/generation/config"
 	falconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/generators/fal/config"
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
@@ -251,5 +255,64 @@ func TestQueueAddress(t *testing.T) {
 		if got := queue(cfg); got != c.want {
 			t.Errorf("queue(%q) = %q, want %q", c.written, got, c.want)
 		}
+	}
+}
+
+// TestSendDoesNotRetryOversizeReply verifies that a reply exceeding generation.MaxReply fails permanently on the first attempt.
+func TestSendDoesNotRetryOversizeReply(t *testing.T) {
+	var hits atomic.Int32
+	chunk := bytes.Repeat([]byte("a"), 1<<20)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		for range 65 {
+			if _, err := w.Write(chunk); err != nil {
+				return
+			}
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	_, err := send(context.Background(), none, falKey, http.MethodGet, srv.URL+"/oversize", nil, 0, nil)
+	if _, ok := errors.AsType[*generation.TooLarge](err); !ok {
+		t.Fatalf("send error = %v, want *generation.TooLarge", err)
+	}
+	if got := hits.Load(); got != 1 {
+		t.Fatalf("oversize endpoint requested %d times, want 1", got)
+	}
+}
+
+// TestWaitTimeoutCancelsJob verifies that exceeding the queue wait sends PUT to cancel_url and wraps context.DeadlineExceeded.
+func TestWaitTimeoutCancelsJob(t *testing.T) {
+	var canceled atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodPut && r.URL.Path == jobPath+"/cancel":
+			canceled.Add(1)
+			io.WriteString(w, "{}")
+		default:
+			io.WriteString(w, `{"status":"IN_PROGRESS"}`)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	h := &handle{
+		env:        none,
+		key:        falKey,
+		id:         "req-a",
+		status:     srv.URL + jobPath + "/status",
+		response:   srv.URL + jobPath,
+		cancelling: srv.URL + jobPath + "/cancel",
+	}
+	_, err := h.waitWithin(context.Background(), 40*time.Millisecond)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("waitWithin error = %v, want context.DeadlineExceeded", err)
+	}
+	if !strings.Contains(err.Error(), "canceled") {
+		t.Fatalf("waitWithin error = %q, expected cancel explanation", err.Error())
+	}
+	if got := canceled.Load(); got != 1 {
+		t.Fatalf("cancel requests = %d, want 1", got)
 	}
 }

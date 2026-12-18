@@ -367,7 +367,7 @@ func (p *page) save() tea.Cmd {
 func (p *page) upload(file *trajectoriesv1.File) tea.Cmd {
 	form := cards.NewForm(p.kit.Env, cards.FormSpec{
 		Title: "Upload " + file.GetTitle(),
-		Intro: []string{"Upload to your Hugging Face trajectory dataset at " + strs.Line(term.StripToolMetadata(term.SanitizeDisplay(file.GetName()))) +
+		Intro: []string{"Upload to your Hugging Face trajectory dataset at " + strs.Line(term.CleanText(file.GetName())) +
 			", with known secrets masked."},
 		Fields: []cards.Field{
 			{ID: "public", Label: "Public", Kind: cards.FieldBool, Value: "false",

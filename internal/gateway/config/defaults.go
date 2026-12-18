@@ -4,6 +4,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
@@ -274,7 +275,7 @@ type Has struct {
 }
 
 // tiers defines display defaults per tier, inheriting from higher tiers and overriding specific keys.
-var tiers = func() map[string]map[string]any {
+var tiers = sync.OnceValue(func() map[string]map[string]any {
 	high := map[string]any{LeafProgress: ProgressAll, LeafStreaming: true, LeafInterim: true,
 		LeafLongRunning: LongOn, LeafBusyDetail: true, LeafReasoning: false}
 	over := func(base, own map[string]any) map[string]any {
@@ -286,14 +287,14 @@ var tiers = func() map[string]map[string]any {
 		LeafBusyDetail: false})
 	return map[string]map[string]any{TierHigh: high, TierMedium: over(high, map[string]any{LeafProgress: ProgressNew}), TierLow: low,
 		TierMinimal: low}
-}()
+})
 
 // displayed resolves the default value for an app display leaf: app override, then tier default, then fallback.
 func displayed(has Has, leaf string, every any) any {
 	if value, ok := has.Display[leaf]; ok {
 		return value
 	}
-	if value, ok := tiers[has.Tier][leaf]; ok {
+	if value, ok := tiers()[has.Tier][leaf]; ok {
 		return value
 	}
 	return every

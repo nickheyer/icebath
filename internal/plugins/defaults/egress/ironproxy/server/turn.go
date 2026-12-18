@@ -237,7 +237,8 @@ func (t *turn) write(request *egressv1.TurnRequest, minted []ironterminal.Mappin
 		audit = ""
 	}
 	plan := ironterminal.Plan{Mappings: minted, CA: certificate, Key: key, Port: port, Hosts: hosts,
-		DenyCIDRs: cfg.GetStringSlice(ironconfig.DenyCIDRs), DenySet: cfg.Stored(ironconfig.DenyCIDRs) != nil}
+		DenyCIDRs: cfg.GetStringSlice(ironconfig.DenyCIDRs), DenySet: cfg.Stored(ironconfig.DenyCIDRs) != nil,
+		Docker: t.egress.Docker(cfg), DockerEnv: t.egress.DockerEnv(cfg), Enforce: cfg.GetBool(ironconfig.Enforce)}
 	written, err := t.egress.WriteConfig(cfg, t.egress.Build(t.ctx, plan))
 	if err != nil {
 		t.done(false, "Failed to write proxy.yaml. "+strs.Full(err.Error()))

@@ -28,6 +28,11 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
+
 const windows = runtime.GOOS == "windows"
 
 // Age threshold for pruning unused terminal temp files.
@@ -485,7 +490,7 @@ func initialCwd(cwd string) string {
 		expanded, _ = os.Getwd()
 	}
 	if windows {
-		if expanded = msysToWindows(expanded); windowsDrive.MatchString(expanded) || strings.HasPrefix(expanded, `\\`) {
+		if expanded = msysToWindows(expanded); windowsDrive().MatchString(expanded) || strings.HasPrefix(expanded, `\\`) {
 			return expanded
 		}
 	}
@@ -516,10 +521,11 @@ func parts(path string) []string {
 	return out
 }
 
+// Windows, native and MSYS drive path patterns, compiled on first use.
 var (
-	windowsDrive = regexp.MustCompile(`^[A-Za-z]:[\\/]`)
-	nativeDrive  = regexp.MustCompile(`^([a-zA-Z]):[\\/]*(.*)$`)
-	msysDrive    = regexp.MustCompile(`^/(?:(?:cygdrive|mnt)/)?([a-zA-Z])(/.*)?$`)
+	windowsDrive = lazyRegexp(`^[A-Za-z]:[\\/]`)
+	nativeDrive  = lazyRegexp(`^([a-zA-Z]):[\\/]*(.*)$`)
+	msysDrive    = lazyRegexp(`^/(?:(?:cygdrive|mnt)/)?([a-zA-Z])(/.*)?$`)
 )
 
 // windowsToMsys converts a Windows drive path to a Git Bash path on Windows.
@@ -527,7 +533,7 @@ func windowsToMsys(path string) string {
 	if !windows || path == "" {
 		return path
 	}
-	m := nativeDrive.FindStringSubmatch(path)
+	m := nativeDrive().FindStringSubmatch(path)
 	if m == nil {
 		return path
 	}
@@ -539,7 +545,7 @@ func msysToWindows(path string) string {
 	if !windows || path == "" {
 		return path
 	}
-	m := msysDrive.FindStringSubmatch(path)
+	m := msysDrive().FindStringSubmatch(path)
 	if m == nil {
 		return path
 	}

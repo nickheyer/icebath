@@ -3,6 +3,7 @@ package app
 import (
 	"errors"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -127,9 +128,9 @@ func (p *page) wakePage() tea.Cmd {
 			case row.listener:
 				return []string{"Wake word detection engine."}
 			case row.recognition:
-				return []string{partAbout[speechconfig.STT]}
+				return []string{partAbout()[speechconfig.STT]}
 			case row.speaking:
-				return []string{partAbout[speechconfig.TTS]}
+				return []string{partAbout()[speechconfig.TTS]}
 			}
 			return nil
 		},
@@ -268,9 +269,9 @@ func (p *page) wakeCells(row wakeRow) []string {
 		standing := p.listen.of(e)
 		return []string{"Listener", opens, title + " · " + p.stateWords(standing.State, standing.Cause != "")}
 	case row.recognition:
-		return []string{partTitle[speechconfig.STT], opens, p.partState(speechconfig.STT)}
+		return []string{partTitle()[speechconfig.STT], opens, p.partState(speechconfig.STT)}
 	case row.speaking:
-		return []string{partTitle[speechconfig.TTS], opens, p.partState(speechconfig.TTS)}
+		return []string{partTitle()[speechconfig.TTS], opens, p.partState(speechconfig.TTS)}
 	}
 	return p.advancedRow(speechconfig.Wake, speechconfig.WakeEnabled)
 }
@@ -624,6 +625,10 @@ func (p *page) changePath(setting *configv1.Setting) tea.Cmd {
 	}
 	var held string
 	yaml.Unmarshal([]byte(setting.GetValue()), &held)
+	startHint := "starting with / or ~"
+	if runtime.GOOS == "windows" {
+		startHint = `starting with a drive letter such as C:\ or with ~`
+	}
 	// written resolves and validates the entered path string.
 	written := func(typed string) (string, string) {
 		if typed = strings.TrimSpace(typed); typed == "" {
@@ -632,13 +637,13 @@ func (p *page) changePath(setting *configv1.Setting) tea.Cmd {
 		if path := fsx.ExpandHome(typed); filepath.IsAbs(path) {
 			return filepath.Clean(path), ""
 		}
-		return "", "Enter an absolute path to the " + what + ", starting with / or ~."
+		return "", "Enter an absolute path to the " + what + ", " + startHint + "."
 	}
 	help := []string{strs.Full(setting.GetDescription())}
 	if more := setting.GetHelp(); more != "" {
 		help = append(help, strs.Full(more))
 	}
-	help = append(help, "Absolute path to the "+what+" on this computer, starting with / or ~. Tab completes.")
+	help = append(help, "Absolute path to the "+what+" on this computer, "+startHint+". Tab completes.")
 	field := cards.Field{ID: "path", Label: setting.GetTitle(), Value: held, Select: true, Path: kind, Help: strings.Join(help, "\n"),
 		Check: func(typed string) string { _, wrong := written(typed); return wrong }}
 	var form *cards.Form

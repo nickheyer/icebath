@@ -342,3 +342,150 @@ func TestShapes(t *testing.T) {
 		t.Errorf("unmarshal RequestPermissionResponse = %+v (%v)", asked, err)
 	}
 }
+
+type idHandler struct {
+	started    chan struct{}
+	canceled   chan struct{}
+	afterBegan chan struct{}
+	afterHold  chan struct{}
+}
+
+func (h *idHandler) Request(ctx context.Context, method string, _ json.RawMessage) (any, error) {
+	switch method {
+	case "park":
+		select {
+		case h.started <- struct{}{}:
+		default:
+		}
+		<-ctx.Done()
+		select {
+		case h.canceled <- struct{}{}:
+		default:
+		}
+		return nil, ctx.Err()
+	case "after":
+		return Then{
+			Result: map[string]any{"ok": true},
+			After: func() {
+				close(h.afterBegan)
+				<-h.afterHold
+			},
+		}, nil
+	case "echo":
+		return map[string]any{"ok": true}, nil
+	}
+	return nil, MethodNotFound(method)
+}
+
+func (*idHandler) Notification(context.Context, string, json.RawMessage) {}
+
+// TestRequestIDs verifies request ID normalization, string and numeric cancellation, duplicate in-flight rejection,
+// and immediate ID reuse after a response is written while Then.After is still running.
+func TestRequestIDs(t *testing.T) {
+	if got, want := requestKey(json.RawMessage("1")), requestKey(json.RawMessage("1.0")); got != want {
+		t.Fatalf("requestKey(1) = %q, requestKey(1.0) = %q, want equal", got, want)
+	}
+	if got, want := requestKey(json.RawMessage("100")), requestKey(json.RawMessage("1e2")); got != want {
+		t.Fatalf("requestKey(100) = %q, requestKey(1e2) = %q, want equal", got, want)
+	}
+	if got, want := requestKey(json.RawMessage(`"1"`)), requestKey(json.RawMessage("1")); got == want {
+		t.Fatalf("string and numeric request IDs collided at %q", got)
+	}
+
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+	h := &idHandler{
+		started:    make(chan struct{}, 4),
+		canceled:   make(chan struct{}, 4),
+		afterBegan: make(chan struct{}),
+		afterHold:  make(chan struct{}),
+	}
+	conn := NewConn(inR, outW, h)
+	go conn.Serve(t.Context())
+	releaseAfter := sync.OnceFunc(func() { close(h.afterHold) })
+	t.Cleanup(func() {
+		releaseAfter()
+		inW.Close()
+		outW.Close()
+		<-conn.Done()
+	})
+	answers := bufio.NewReader(outR)
+	next := func() map[string]any {
+		t.Helper()
+		type read struct {
+			line []byte
+			err  error
+		}
+		came := make(chan read, 1)
+		go func() {
+			line, err := answers.ReadBytes('\n')
+			came <- read{line, err}
+		}()
+		select {
+		case got := <-came:
+			if got.err != nil {
+				t.Fatal(got.err)
+			}
+			var decoded map[string]any
+			if err := json.Unmarshal(got.line, &decoded); err != nil {
+				t.Fatalf("invalid JSON response %q: %v", got.line, err)
+			}
+			return decoded
+		case <-time.After(5 * time.Second):
+			t.Fatal("timed out waiting for response")
+			return nil
+		}
+	}
+	send := func(line string) {
+		t.Helper()
+		if _, err := io.WriteString(inW, line+"\n"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	waitCh := func(ch <-chan struct{}, what string) {
+		t.Helper()
+		select {
+		case <-ch:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("timed out waiting for %s", what)
+		}
+	}
+
+	// String request ID canceled by $/cancel_request with matching string requestId.
+	send(`{"jsonrpc":"2.0","id":"a","method":"park","params":{}}`)
+	waitCh(h.started, "string-id park start")
+	send(`{"jsonrpc":"2.0","method":"$/cancel_request","params":{"requestId":"a"}}`)
+	waitCh(h.canceled, "string-id park cancel")
+	if got := next(); got["id"] != "a" || got["error"] == nil {
+		t.Fatalf("canceled string-id response = %v, want id \"a\" with error", got)
+	}
+
+	// Duplicate in-flight numeric ID (1 vs 1.0) returns CodeInvalidRequest, and 1.0 cancels 1.
+	send(`{"jsonrpc":"2.0","id":1,"method":"park","params":{}}`)
+	waitCh(h.started, "numeric-id park start")
+	send(`{"jsonrpc":"2.0","id":1.0,"method":"echo","params":{}}`)
+	dup := next()
+	errObj, _ := dup["error"].(map[string]any)
+	dataObj, _ := errObj["data"].(map[string]any)
+	if errObj == nil || errObj["code"] != float64(CodeInvalidRequest) ||
+		dataObj["details"] != "The request id is already in use by a request that has not finished." {
+		t.Fatalf("duplicate id response = %v, want CodeInvalidRequest with full detail", dup)
+	}
+	send(`{"jsonrpc":"2.0","method":"$/cancel_request","params":{"requestId":1.0}}`)
+	waitCh(h.canceled, "numeric-id park cancel via 1.0")
+	if got := next(); got["id"] != float64(1) || got["error"] == nil {
+		t.Fatalf("canceled numeric-id response = %v, want id 1 with error", got)
+	}
+
+	// Reusing an ID right after its response is served succeeds even while Then.After is still running.
+	send(`{"jsonrpc":"2.0","id":7,"method":"after","params":{}}`)
+	if got := next(); got["id"] != float64(7) || got["error"] != nil {
+		t.Fatalf("first id 7 response = %v, want success", got)
+	}
+	waitCh(h.afterBegan, "Then.After running")
+	send(`{"jsonrpc":"2.0","id":7,"method":"echo","params":{}}`)
+	if got := next(); got["id"] != float64(7) || got["error"] != nil {
+		t.Fatalf("reused id 7 response while After ran = %v, want success", got)
+	}
+	releaseAfter()
+}

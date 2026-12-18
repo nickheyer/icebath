@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/gateway"
@@ -62,8 +63,8 @@ type Ask struct {
 	Session string
 }
 
-// barePhone matches a phone number written with an optional plus and any spaces, parentheses, dots or dashes.
-var barePhone = regexp.MustCompile(`^\+?[0-9\s().-]+$`)
+// barePhone matches a phone number written with an optional plus and any spaces, parentheses, dots or dashes, compiled on first use.
+var barePhone = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^\+?[0-9\s().-]+$`) })
 
 // Mention returns the WhatsApp participant ID for a phone number or participant ID, or "" when value names no participant.
 func Mention(value string) string {
@@ -71,7 +72,7 @@ func Mention(value string) string {
 	if user, domain, ok := strings.Cut(jid, "@"); ok {
 		user, _, _ = strings.Cut(user, ":")
 		jid = user + "@" + domain
-	} else if barePhone.MatchString(jid) {
+	} else if barePhone().MatchString(jid) {
 		jid = strings.Map(func(r rune) rune {
 			if r >= '0' && r <= '9' {
 				return r

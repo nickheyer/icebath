@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -175,8 +176,8 @@ func (s *State) Vanished(server string) []string {
 	return routes
 }
 
-// Pattern matching characters disallowed in route name slugs.
-var unslugged = regexp.MustCompile(`[^a-z0-9_-]+`)
+// Pattern matching characters disallowed in route name slugs, compiled on first use.
+var unslugged = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`[^a-z0-9_-]+`) })
 
 // RouteName returns a deterministic webhook route name for server, event, and args.
 func RouteName(server, event string, args map[string]any) string {
@@ -185,7 +186,7 @@ func RouteName(server, event string, args map[string]any) string {
 	}
 	data, _ := json.Marshal([]any{server, event, args})
 	sum := sha256.Sum256(data)
-	slug := strings.Trim(unslugged.ReplaceAllString(strings.ToLower(server), "-"), "-")
+	slug := strings.Trim(unslugged().ReplaceAllString(strings.ToLower(server), "-"), "-")
 	if len(slug) > 32 {
 		slug = slug[:32]
 	}
@@ -273,8 +274,8 @@ func Instant(text string) time.Time {
 	return time.Time{}
 }
 
-// Never is the sentinel due date for non-expiring grants.
-var Never = time.Date(9999, time.December, 31, 0, 0, 0, 0, time.UTC)
+// Never returns the sentinel due date for non-expiring grants, the same instant on every call.
+func Never() time.Time { return time.Date(9999, time.December, 31, 0, 0, 0, 0, time.UTC) }
 
 // Due computes the next scheduled refresh time for the subscription.
 func (sub *Subscription) Due() time.Time {
@@ -282,7 +283,7 @@ func (sub *Subscription) Due() time.Time {
 	switch {
 	case sub.Granted.IsZero():
 	case sub.Expires.IsZero():
-		due = Never
+		due = Never()
 	default:
 		life := sub.Expires.Sub(sub.Granted)
 		due = sub.Granted.Add(time.Duration(float64(life) * refreshAt))

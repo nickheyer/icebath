@@ -158,7 +158,7 @@ func TestBannerIsDrawnOnceForTheSizeAWindowComesToRestAt(t *testing.T) {
 	look := theme.Taro()
 	look.Surface = color.RGBA{R: 0x07, G: 0x13, B: 0x29, A: 0xff}
 	told := make(chan tea.Msg, 16)
-	c := &chat{kit: &tui.Kit{Env: &cards.Env{Send: func(msg tea.Msg) { told <- msg }}}}
+	c := &chat{kit: &tui.Kit{Env: &cards.Env{Ctx: t.Context(), Send: func(msg tea.Msg) { told <- msg }}}}
 	s := &c.intro
 	// Simulate transient resize steps before settling at the final width.
 	sizes := []int{96, 104, 118}

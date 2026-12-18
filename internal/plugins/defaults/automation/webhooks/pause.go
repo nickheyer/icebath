@@ -24,9 +24,13 @@ func registerPause(registry *pause.Registry, hooks *server.Service) {
 	})
 }
 
-// Holds reports the count of webhook events currently queued during pause.
+// Holds reports the count and disk usage of webhook events currently queued during pause.
 func (h held) Holds(cfg *config.Config) []pause.Hold {
+	waiting, used := h.hooks.HeldUsage(cfg)
 	resume := "Events received while paused are queued and processed oldest first when pause is lifted."
+	if waiting > 0 {
+		resume += " Currently queued: " + strs.Count(waiting, "event") + " (" + strs.Bytes(used) + ")."
+	}
 	// Events the last replay could not read wait too, and stay queued until their files can be read.
 	switch unread, folder := h.hooks.Unread(cfg); {
 	case unread == 1:
@@ -35,7 +39,7 @@ func (h held) Holds(cfg *config.Config) []pause.Hold {
 		resume += " " + strs.Count(unread, "queued event") + " could not be read and remain in " + fsx.Tilde(folder) +
 			" until the files are readable."
 	}
-	return []pause.Hold{{Title: "Webhooks", Waiting: h.hooks.Held(cfg), Resume: resume}}
+	return []pause.Hold{{Title: "Webhooks", Waiting: waiting, Resume: resume}}
 }
 
 // Resume processes webhook events queued while paused.

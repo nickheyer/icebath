@@ -204,7 +204,7 @@ func alike(a, b entry) bool {
 func (s *sheet) intro() []string {
 	r := s.r
 	t := r.d.kit.Env.Theme
-	return []string{render.Heading(r.Title(), t) + apart + render.Dim(plain(r.id), t)}
+	return []string{render.Heading(r.Title(), t) + apart() + render.Dim(plain(r.id), t)}
 }
 
 // Formats the page footer summarizing room status and reply counts.

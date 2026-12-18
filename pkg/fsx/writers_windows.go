@@ -31,8 +31,9 @@ var broad = []struct {
 	{windows.WinAnonymousSid, "anonymous users"},
 }
 
-// Writers reports who besides this account and the system's administrators can change path: the first broad group or non-admin
-// user/group its access list lets write, or everyone when it has no access list. It returns "" when nobody else can.
+// Writers reports who besides this account and administrators can modify path: a foreign owner who can
+// rewrite the access list, the first broad group or non-admin principal granted write access, or everyone
+// when no access list exists. Returns "" when nobody else has write access.
 func Writers(path string) (string, error) {
 	sd, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT,
 		windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
@@ -42,6 +43,15 @@ func Writers(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	self, err := tokenUser()
+	if err != nil {
+		return "", err
+	}
+	return sdOtherWriter(sd, self)
+}
+
+// sdOtherWriter inspects sd's DACL and owner and returns the first non-admin, non-self principal who can modify the object.
+func sdOtherWriter(sd *windows.SECURITY_DESCRIPTOR, self *windows.SID) (string, error) {
 	dacl, _, err := sd.DACL()
 	if noSecuritySupport(err) {
 		return "everyone", nil
@@ -52,11 +62,33 @@ func Writers(path string) (string, error) {
 	if dacl == nil {
 		return "everyone", nil
 	}
-	self, err := tokenUser()
+	owner, _, err := sd.Owner()
 	if err != nil {
-		return "", err
+		if !noSecuritySupport(err) {
+			return "", err
+		}
+	} else if owner != nil {
+		installer, _ := windows.StringToSid(trustedInstallerSIDString)
+		if !allowedOwner(owner, self, installer) {
+			return describeSID(owner), nil
+		}
 	}
 	return daclOtherWriter(dacl, self)
+}
+
+// allowedOwner reports whether owner is the current user, Administrators, SYSTEM, or TrustedInstaller.
+func allowedOwner(owner, self, installer *windows.SID) bool {
+	if owner == nil {
+		return false
+	}
+	if self != nil && owner.Equals(self) {
+		return true
+	}
+	if installer != nil && owner.Equals(installer) {
+		return true
+	}
+	return owner.IsWellKnown(windows.WinLocalSystemSid) ||
+		owner.IsWellKnown(windows.WinBuiltinAdministratorsSid)
 }
 
 // readRights are the access mask bits that let a holder read a file's contents.

@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/packages"
@@ -15,11 +16,18 @@ import (
 )
 
 // githubHosts lists hostnames that accept GitHub tokens.
-var githubHosts = map[string]bool{"github.com": true, "www.github.com": true, "gist.github.com": true}
+var githubHosts = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{"github.com": true, "www.github.com": true, "gist.github.com": true}
+})
 
 // credentialRequired matches git error messages indicating missing or rejected credentials.
-var credentialRequired = regexp.MustCompile(`(?i)could not read (?:username|password)|terminal prompts disabled|authentication failed|` +
+var credentialRequired = lazyRegexp(`(?i)could not read (?:username|password)|terminal prompts disabled|authentication failed|` +
 	`(?:error|status|http)[: ]+40[13]\b`)
+
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 // basicAuth stores credentials for HTTP Basic authentication.
 type basicAuth struct{ username, password string }
@@ -88,7 +96,7 @@ func Fetch(ctx context.Context, dir string, timeout time.Duration, address strin
 	delete(env, "GIT_ASKPASS")
 	delete(env, "SSH_ASKPASS")
 	result, err := Run(ctx, dir, env, timeout, nil, args...)
-	if err != nil || result.Code == 0 || !credentialRequired.MatchString(result.Stderr+"\n"+result.Stdout) {
+	if err != nil || result.Code == 0 || !credentialRequired().MatchString(result.Stderr+"\n"+result.Stdout) {
 		return result, err
 	}
 	origin, ok := httpsOrigin(address)
@@ -102,7 +110,7 @@ func Fetch(ctx context.Context, dir string, timeout time.Duration, address strin
 		find   func() (basicAuth, bool)
 	}
 	var candidates []candidate
-	if parsed, _ := url.Parse(origin); githubHosts[parsed.Hostname()] {
+	if parsed, _ := url.Parse(origin); githubHosts()[parsed.Hostname()] {
 		token := func(value string) (basicAuth, bool) { return basicAuth{"x-access-token", value}, value != "" }
 		candidates = append(candidates,
 			candidate{envToken, func() (basicAuth, bool) {
@@ -118,6 +126,7 @@ func Fetch(ctx context.Context, dir string, timeout time.Duration, address strin
 	candidates = append(candidates, candidate{"helper", func() (basicAuth, bool) { return fill(ctx, base, origin) }})
 	tried := map[basicAuth]bool{}
 	refusedEnv := false
+	required := credentialRequired()
 	for _, c := range candidates {
 		auth, ok := c.find()
 		if !ok || tried[auth] {
@@ -128,7 +137,7 @@ func Fetch(ctx context.Context, dir string, timeout time.Duration, address strin
 		Configure(authed, [2]string{"http." + origin + "/.extraheader",
 			"Authorization: basic " + base64.StdEncoding.EncodeToString([]byte(auth.username+":"+auth.password))})
 		if result, err = Run(ctx, dir, authed, timeout, nil, args...); err != nil || result.Code == 0 ||
-			!credentialRequired.MatchString(result.Stderr+"\n"+result.Stdout) {
+			!required.MatchString(result.Stderr+"\n"+result.Stdout) {
 			return result, err
 		}
 		refusedEnv = refusedEnv || c.source == envToken

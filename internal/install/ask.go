@@ -158,13 +158,16 @@ func readAsk(id string) (record, bool) {
 	return r, json.Unmarshal(data, &r) == nil
 }
 
+// writeAsk publishes the request record r without waiting for the disk. Targets act on a request only while its requester holds its
+// registry lock, and only that live requester reads the acknowledgments. A crash or a reboot frees the lock, after which targets remove
+// the request without acting on it, so neither file ever needs to be durable.
 func writeAsk(r record) error {
 	r.At = time.Now()
 	data, err := json.Marshal(r)
 	if err != nil {
 		return err
 	}
-	return fsx.Write(filepath.Join(asksDir(), r.ID+".json"), data, 0o600)
+	return fsx.Publish(filepath.Join(asksDir(), r.ID+".json"), data, 0o600)
 }
 
 // removeAsk deletes the request record and its acknowledgments.
@@ -227,16 +230,21 @@ func (a *Asked) Want(p Process) Want {
 	return a.record.wantOf(p.PID)
 }
 
+// readAck loads the acknowledgment written for key under this request.
+func (a *Asked) readAck(key string) (Ack, bool) {
+	data, err := os.ReadFile(filepath.Join(answersDir(a.record.ID), key+".json"))
+	if err != nil {
+		return Ack{}, false
+	}
+	var ack Ack
+	return ack, json.Unmarshal(data, &ack) == nil
+}
+
 // Acks returns the latest acknowledgment from each responding process.
 func (a *Asked) Acks() []Ack {
 	var out []Ack
 	for _, p := range a.processes {
-		data, err := os.ReadFile(filepath.Join(answersDir(a.record.ID), p.key+".json"))
-		if err != nil {
-			continue
-		}
-		var ack Ack
-		if json.Unmarshal(data, &ack) == nil {
+		if ack, ok := a.readAck(p.key); ok {
 			out = append(out, ack)
 		}
 	}
@@ -245,9 +253,12 @@ func (a *Asked) Acks() []Ack {
 
 // Ack returns the acknowledgment from p, or false if it has not responded.
 func (a *Asked) Ack(p Process) (Ack, bool) {
-	for _, ack := range a.Acks() {
-		if ack.PID == p.PID {
-			return ack, true
+	if p.key != "" {
+		return a.readAck(p.key)
+	}
+	for _, target := range a.processes {
+		if target.PID == p.PID {
+			return a.readAck(target.key)
 		}
 	}
 	return Ack{}, false
@@ -255,8 +266,18 @@ func (a *Asked) Ack(p Process) (Ack, bool) {
 
 // Wait blocks until all processes requested to End are Ready, have exited, the deadline (plus a short grace period) passes, or ctx is canceled.
 func (a *Asked) Wait(ctx context.Context) []Ack {
+	if len(a.processes) == 0 {
+		return nil
+	}
 	deadline := a.record.Until.Add(3 * askPoll)
+	watch := fsx.NewWatch(answersDir(a.record.ID))
+	defer watch.Close()
 	for {
+		acks := a.Acks()
+		byPID := make(map[int]Ack, len(acks))
+		for _, ack := range acks {
+			byPID[ack.PID] = ack
+		}
 		settled := true
 		for _, p := range a.processes {
 			want := a.Want(p)
@@ -264,7 +285,7 @@ func (a *Asked) Wait(ctx context.Context) []Ack {
 				continue
 			}
 			// A report is settled by any answer, an end only once the process is ready to go.
-			switch ack, ok := a.Ack(p); {
+			switch ack, ok := byPID[p.PID]; {
 			case !ok:
 				settled = false
 			case want == Report:
@@ -272,13 +293,22 @@ func (a *Asked) Wait(ctx context.Context) []Ack {
 				settled = false
 			}
 		}
-		if settled || time.Now().After(deadline) {
-			return a.Acks()
+		remaining := time.Until(deadline)
+		if settled || remaining <= 0 {
+			return acks
 		}
+		wait := remaining
+		if !watch.Trusted() {
+			wait = min(remaining, askPoll)
+		}
+		timer := time.NewTimer(wait)
 		select {
 		case <-ctx.Done():
+			timer.Stop()
 			return a.Acks()
-		case <-time.After(askPoll / 2):
+		case <-watch.Changed():
+			timer.Stop()
+		case <-timer.C:
 		}
 	}
 }
@@ -307,25 +337,41 @@ func (a *Asked) WaitNoticed(ctx context.Context, grace time.Duration) {
 		return
 	}
 	deadline := time.Now().Add(grace)
+	watch := fsx.NewWatch(answersDir(a.record.ID))
+	defer watch.Close()
 	for {
+		acks := a.Acks()
+		byPID := make(map[int]Ack, len(acks))
+		for _, ack := range acks {
+			byPID[ack.PID] = ack
+		}
 		settled := true
 		for _, p := range a.processes {
 			if a.Want(p) == Report || !p.Live() {
 				continue
 			}
-			ack, ok := a.Ack(p)
+			ack, ok := byPID[p.PID]
 			if !ok || ack.State != Ending && ack.State != Noticed && ack.State != Draining && ack.State != Restarts {
 				settled = false
 				break
 			}
 		}
-		if settled || time.Now().After(deadline) {
+		remaining := time.Until(deadline)
+		if settled || remaining <= 0 {
 			return
 		}
+		wait := remaining
+		if !watch.Trusted() {
+			wait = min(remaining, askPoll)
+		}
+		timer := time.NewTimer(wait)
 		select {
 		case <-ctx.Done():
+			timer.Stop()
 			return
-		case <-time.After(50 * time.Millisecond):
+		case <-watch.Changed():
+			timer.Stop()
+		case <-timer.C:
 		}
 	}
 }
@@ -349,20 +395,28 @@ func (a *Asked) Close() error {
 	return removeAsk(a.record.ID)
 }
 
-// MarkUpdateRestart is called as shutdown begins. The updater holds the request open
-// through the service manager restart and closes it if the server is left running.
+// MarkUpdateRestart marks a planned restart when a live update request spares this supervised server for an external restart.
 func (p *Presence) MarkUpdateRestart() {
 	if p == nil {
 		return
 	}
-	p.mu.Lock()
-	id := p.updateRestart
-	p.mu.Unlock()
-	if id == "" {
+	entries, err := os.ReadDir(asksDir())
+	if err != nil {
 		return
 	}
-	if r, ok := readAsk(id); ok && r.State == going && held(r.By) {
-		p.restart(id)
+	self := p.Self()
+	for _, entry := range entries {
+		id, ok := strings.CutSuffix(entry.Name(), ".json")
+		if !ok || entry.IsDir() {
+			continue
+		}
+		r, ok := readAsk(id)
+		if !ok || r.By == self.key || r.Reason != Updating || r.State != going || !held(r.By) {
+			continue
+		}
+		if r.names(self) && sparedRestart(r.Reason, r.wantOf(self.PID), self) {
+			p.restart(id)
+		}
 	}
 }
 
@@ -419,12 +473,7 @@ func (p *Presence) answer() {
 				continue
 			}
 			ack.State = Noticed
-			if spared {
-				// The manager may decline or skip the restart after we acknowledge the update.
-				p.mu.Lock()
-				p.updateRestart = id
-				p.mu.Unlock()
-			} else {
+			if !spared {
 				switch {
 				case want == End, want == Idle && !p.working():
 					ack.State = Ending
@@ -452,7 +501,8 @@ func (p *Presence) answer() {
 		p.answered[id] = ack
 		data, err := json.Marshal(ack)
 		if err == nil {
-			err = fsx.Write(filepath.Join(answersDir(id), self.key+".json"), data, 0o600)
+			// Only the live requester reads the acknowledgment, so it is published without waiting for the disk like the request.
+			err = fsx.Publish(filepath.Join(answersDir(id), self.key+".json"), data, 0o600)
 		}
 		if err != nil {
 			log.Debug().Err(err).Msg("Failed to write coordination acknowledgment")

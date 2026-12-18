@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -19,7 +18,7 @@ import (
 const pnpmNoMature = "ERR_PNPM_NO_MATURE_MATCHING_VERSION"
 
 // pnpmViolation matches the lines of pnpm's refusal that name each too-young version.
-var pnpmViolation = regexp.MustCompile(`(?m)^\s+(\S+@\S+) was published at `)
+var pnpmViolation = lazyRegexp(`(?m)^\s+(\S+@\S+) was published at `)
 
 // Longest putting a Node project back after a refused install may take.
 const nodeRestoreWait = 900 * time.Second
@@ -153,7 +152,7 @@ func Exempt(cfg *config.Config, name, version string) bool {
 func (h *Packages) HeldBack(ctx context.Context, runner *Runner, npm, dir, output string) string {
 	if strings.Contains(output, pnpmNoMature) {
 		var picks []string
-		for _, m := range pnpmViolation.FindAllStringSubmatch(output, -1) {
+		for _, m := range pnpmViolation().FindAllStringSubmatch(output, -1) {
 			if !slices.Contains(picks, m[1]) {
 				picks = append(picks, m[1])
 			}
@@ -161,7 +160,7 @@ func (h *Packages) HeldBack(ctx context.Context, runner *Runner, npm, dir, outpu
 		slices.Sort(picks)
 		return exemptHint(picks)
 	}
-	if !noMatureVersion.MatchString(output) {
+	if !noMatureVersion().MatchString(output) {
 		return ""
 	}
 	return exemptHint(immaturePicks(ctx, runner, npm, dir, output))

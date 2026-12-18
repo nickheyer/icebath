@@ -261,14 +261,14 @@ type Program struct {
 }
 
 // Fallback binary names keyed by primary binary name.
-var stands = map[string][]string{"espeak-ng": {"espeak"}}
+var stands = sync.OnceValue(func() map[string][]string { return map[string][]string{"espeak-ng": {"espeak"}} })
 
 // AbsentPrograms returns any required binaries missing from the profile PATH along with install commands.
 func (j *Job) AbsentPrograms(programs []string) []Program {
 	var out []Program
 	for _, program := range programs {
 		found := false
-		for _, name := range append([]string{program}, stands[program]...) {
+		for _, name := range append([]string{program}, stands()[program]...) {
 			if j.Which(name) != "" {
 				found = true
 				break

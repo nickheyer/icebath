@@ -14,6 +14,8 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/peers"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/link"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/room"
+	"github.com/nickheyer/icebath/v2/internal/runner"
+	"github.com/nickheyer/icebath/v2/internal/sessions"
 )
 
 // remoteHouse provides a test room with remote member bob, a queued task, and a leased worker.
@@ -67,7 +69,13 @@ func remoteSeated(t *testing.T, address, status string) *remoteHouse {
 		Catalog: "{}", Status: status}))
 	found, err := store.Room(ctx, made.ID, false)
 	remoteFine(t, "reading room", err)
-	r := New(cfg, store, nil, nil, nil, nil, nil, Helpers{})
+	stores := sessions.New(cfg, nil)
+	host := runner.New(cfg, nil, &stores.Registry, nil)
+	t.Cleanup(func() {
+		host.Close()
+		stores.Close()
+	})
+	r := New(cfg, store, host, nil, nil, nil, nil, Helpers{})
 	lease, err := store.Acquire(ctx, found.Binding(), "process-1", room.LeaseTTL)
 	remoteFine(t, "acquiring room lease", err)
 	return &remoteHouse{runtime: r, worker: &worker{runtime: r, binding: found.Binding(), lease: lease}, found: found, member: bob,

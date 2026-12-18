@@ -9,7 +9,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -45,7 +44,7 @@ const resolvedFor = time.Minute
 const resolvedKept = 512
 
 // hubPart matches a hub repository's owner or name.
-var hubPart = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+var hubPart = lazyRegexp(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 
 // routeKey identifies a route's model among the resolved routes.
 func routeKey(cfg *config.Config, route provider.Route) string {
@@ -169,7 +168,7 @@ func RepoSource(stated string) (Source, bool) {
 // hubRepo parses an owner/name[@revision] string into repository name and revision.
 func hubRepo(stated string) (string, string, bool) {
 	stated = strings.TrimSpace(stated)
-	if !repoName.MatchString(stated) {
+	if !repoName().MatchString(stated) {
 		return "", "", false
 	}
 	repo, revision, _ := strings.Cut(stated, "@")
@@ -179,7 +178,7 @@ func hubRepo(stated string) (string, string, bool) {
 // listedRepo extracts a hub repository ID when id is formatted as owner/name.
 func listedRepo(id string) (string, bool) {
 	owner, name, ok := strings.Cut(strings.TrimSpace(id), "/")
-	if !ok || !hubPart.MatchString(owner) || !hubPart.MatchString(name) {
+	if !ok || !hubPart().MatchString(owner) || !hubPart().MatchString(name) {
 		return "", false
 	}
 	return owner + "/" + name, true
@@ -290,6 +289,16 @@ func (t *Tokenizers) published(ctx context.Context, cfg *config.Config, s Source
 // lookedFor is how long a local cache completeness check is cached in memory.
 const lookedFor = time.Minute
 
+// mark records the cached completeness status for folder.
+func (t *Tokenizers) mark(folder string, whole bool) {
+	t.checks.mu.Lock()
+	if t.checks.looked == nil {
+		t.checks.looked = map[string]folderLook{}
+	}
+	t.checks.looked[folder] = folderLook{whole: whole, at: time.Now()}
+	t.checks.mu.Unlock()
+}
+
 // saved reports whether all required files for s are cached on disk, rate-limiting filesystem checks to once per minute.
 func (t *Tokenizers) saved(s Source) bool {
 	folder := t.hubFolder(s.Repo, s.Revision)
@@ -301,12 +310,7 @@ func (t *Tokenizers) saved(s Source) bool {
 	}
 	kept, err := readRecord(folder)
 	whole := err == nil && kept.whole(folder)
-	t.checks.mu.Lock()
-	if t.checks.looked == nil {
-		t.checks.looked = map[string]folderLook{}
-	}
-	t.checks.looked[folder] = folderLook{whole: whole, at: time.Now()}
-	t.checks.mu.Unlock()
+	t.mark(folder, whole)
 	return whole
 }
 

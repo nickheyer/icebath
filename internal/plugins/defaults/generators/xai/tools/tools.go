@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 
 	"github.com/nickheyer/icebath/v2/internal/generation"
 	xaiconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/generators/xai/config"
@@ -29,13 +30,16 @@ func Register(registry *tools.Registry, services *xaigenerate.Services) {
 	registry.Register(registrant{services: services, guard: registry})
 }
 
-var videoURL = tools.Property("string", "The source video's public HTTPS MP4 URL: the `video` or `public_url` from an earlier xAI result.")
+// videoURL is the schema property of the source video URL, built on first use.
+var videoURL = sync.OnceValue(func() map[string]any {
+	return tools.Property("string", "The source video's public HTTPS MP4 URL: the `video` or `public_url` from an earlier xAI result.")
+})
 
 // schema builds the JSON schema for an xAI video operation.
 func schema(verb, noun, action string, extra map[string]any) map[string]any {
 	properties := map[string]any{
 		"prompt":    tools.Property("string", "Instruction for how xAI should "+action+" the source video."),
-		"video_url": videoURL,
+		"video_url": videoURL(),
 	}
 	for name, property := range extra {
 		properties[name] = property

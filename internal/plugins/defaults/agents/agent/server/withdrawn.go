@@ -1,7 +1,6 @@
 package server
 
 import (
-	"cmp"
 	"context"
 
 	"connectrpc.com/connect/v2"
@@ -84,7 +83,7 @@ func (a *Agent) Acknowledge(id, prompt string) bool {
 		return false
 	}
 	session := id
-	r := a.serving(cmp.Or(a.ctx, context.Background()), id)
+	r := a.serving(a.ctx, id)
 	if r != nil {
 		session = r.sessionID()
 		r.mu.Lock()

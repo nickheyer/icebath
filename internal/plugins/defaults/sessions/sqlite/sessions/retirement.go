@@ -9,6 +9,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/nickheyer/icebath/v2/internal/sessions/authority"
 	"github.com/nickheyer/icebath/v2/internal/sessions/fault"
@@ -43,8 +44,11 @@ var changeTranscript = []string{"target_message", "summary", "title"}
 // derivedRequests lists request ID prefixes for conversations with derived IDs that retain permanent retirement markers.
 var derivedRequests = []string{"bot-chat:", "a2a:"}
 
-// derivedAPI matches sessions with derived IDs (hosted rooms or 16-hex API generations); binds RoomSource and APISource.
-var derivedAPI = `(source = ? OR (source = ? AND id GLOB 'api-` + strings.Repeat("[0-9a-f]", 16) + `'))`
+// derivedAPI returns the predicate matching sessions with derived IDs (hosted rooms or 16-hex API generations). Its two parameters
+// take RoomSource and APISource.
+var derivedAPI = sync.OnceValue(func() string {
+	return `(source = ? OR (source = ? AND id GLOB 'api-` + strings.Repeat("[0-9a-f]", 16) + `'))`
+})
 
 // retire fences ids inside tx before their rows are deleted. It rejects live
 // work, archives settled admissions and ended workers, redacts mutation
@@ -494,7 +498,7 @@ func retirePrunable(ctx context.Context, tx *sql.Tx, ids []string, mediaRoot str
 	if err != nil {
 		return nil, err
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT id FROM sessions WHERE id IN (SELECT value FROM json_each(?)) AND `+derivedAPI, string(listed),
+	rows, err := tx.QueryContext(ctx, `SELECT id FROM sessions WHERE id IN (SELECT value FROM json_each(?)) AND `+derivedAPI(), string(listed),
 		authority.RoomSource, authority.APISource)
 	if err != nil {
 		return nil, err

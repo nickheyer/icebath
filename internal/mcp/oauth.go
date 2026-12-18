@@ -394,14 +394,15 @@ const CIMDURL = "https://icebath.app/oauth/client-metadata.json"
 // Loopback callback ports and hosts declared in the published CIMD document.
 var (
 	cimdPorts = []int{27890, 27891, 27892, 27893, 27894}
-	cimdHosts = map[string]bool{"127.0.0.1": true, "localhost": true}
+	// Loopback redirect hosts, sorted
+	cimdHosts = []string{"127.0.0.1", "localhost"}
 )
 
 // ClientMetadata returns the client ID metadata document JSON published at CIMDURL.
 func ClientMetadata() []byte {
 	var redirects []string
 	for _, port := range cimdPorts {
-		for _, host := range slices.Sorted(maps.Keys(cimdHosts)) {
+		for _, host := range cimdHosts {
 			redirects = append(redirects, loopback(host, port))
 		}
 	}
@@ -672,7 +673,7 @@ func (p *Provider) cimdEligible(cached *ClientInfo) bool {
 		return false
 	}
 	return c.CIMD && validCIMD(c.MetadataURL) && c.ClientID == "" && c.ClientSecret == "" && c.ClientName == "" && c.AuthMethod == "none" &&
-		c.RedirectURI == "" && c.RedirectPort == 0 && cimdHosts[c.RedirectHost] && cached == nil && !p.store.CIMDRejected()
+		c.RedirectURI == "" && c.RedirectPort == 0 && slices.Contains(cimdHosts, c.RedirectHost) && cached == nil && !p.store.CIMDRejected()
 }
 
 // validCIMD reports whether raw is an HTTPS URL with a non-root path and no userinfo, fragment, or dot segments.
@@ -916,22 +917,22 @@ func (p *Provider) post(ctx context.Context, target string, data url.Values) (*f
 	return p.do(req)
 }
 
-var invalidClient = regexp.MustCompile(`\binvalid_client\b`)
+var invalidClient = lazyRegexp(`\binvalid_client\b`)
 
 // htmlTag matches HTML tags stripped from error excerpts.
-var htmlTag = regexp.MustCompile(`<[^>]+>`)
+var htmlTag = lazyRegexp(`<[^>]+>`)
 
 // Maximum characters included in an error excerpt.
 const excerptLimit = 200
 
 // excerpt strips HTML tags, collapses whitespace, redacts secrets and TAG characters, and truncates to excerptLimit.
 func excerpt(body string) string {
-	return strs.Head(Redact(strs.Line(htmlTag.ReplaceAllString(body, " "))), excerptLimit)
+	return strs.Head(Redact(strs.Line(htmlTag().ReplaceAllString(body, " "))), excerptLimit)
 }
 
 // inspect clears stored client registration (and rejects CIMD if active) when the token endpoint returns invalid_client.
 func (p *Provider) inspect(resp *flowResponse) {
-	if p.preloaded || resp.status != http.StatusBadRequest && resp.status != http.StatusUnauthorized || !invalidClient.Match(bytes.ToLower(resp.body)) {
+	if p.preloaded || resp.status != http.StatusBadRequest && resp.status != http.StatusUnauthorized || !invalidClient().Match(bytes.ToLower(resp.body)) {
 		return
 	}
 	if p.cimd != "" && p.info != nil && p.info.ClientID == p.cimd {
@@ -1822,7 +1823,7 @@ func (p *Provider) LoginDevice(ctx context.Context, show func(link, code string)
 			return errors.New("Device authorization response has an invalid verification_uri.")
 		}
 	}
-	code := strs.Line(term.SanitizeDisplay(term.StripToolMetadata(started.UserCode)))
+	code := strs.Line(term.CleanText(started.UserCode))
 	if code == "" {
 		return errors.New("Device authorization response has an invalid user_code.")
 	}
@@ -1997,12 +1998,12 @@ func (p *Provider) registerDevice(ctx context.Context) error {
 }
 
 // secretShapes matches common credential patterns that Redact replaces with [REDACTED].
-var secretShapes = regexp.MustCompile(`(?i)(?:ghp_[A-Za-z0-9_]{1,255}|sk-[A-Za-z0-9_-](?:\.?[A-Za-z0-9_-]){0,254}|Bearer\s+\S+` +
+var secretShapes = lazyRegexp(`(?i)(?:ghp_[A-Za-z0-9_]{1,255}|sk-[A-Za-z0-9_-](?:\.?[A-Za-z0-9_-]){0,254}|Bearer\s+\S+` +
 	`|(?:token|key|API_KEY|password|secret)=[^\s&,;"']{1,255})`)
 
 // Redact strips Unicode TAG characters and masks credential patterns, JWTs, private keys, and URL passwords.
 func Redact(text string) string {
-	return redact.File(secretShapes.ReplaceAllString(term.StripTags(text), "[REDACTED]"), true)
+	return redact.File(secretShapes().ReplaceAllString(term.StripTags(text), "[REDACTED]"), true)
 }
 
 // ShownLink percent-encodes non-graphic characters and invalid UTF-8 across the full URL so it displays safely and opens identically.

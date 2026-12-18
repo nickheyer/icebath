@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -1073,7 +1074,7 @@ func getitem(obj, key any) (any, error) {
 func getattr(obj any, n string) (any, error) {
 	switch o := obj.(type) {
 	case *Dict:
-		if _, ok := dictMethods[n]; ok {
+		if _, ok := dictMethods()[n]; ok {
 			return method(obj, n)
 		}
 		if v, ok := o.Get(n); ok {
@@ -1181,21 +1182,21 @@ func text(v any) string {
 func method(obj any, n string) (any, error) {
 	switch o := obj.(type) {
 	case string:
-		if f, ok := stringMethods[n]; ok {
+		if f, ok := stringMethods()[n]; ok {
 			return Callable(func(c *call) (any, error) {
 				c.r.step(weight(o))
 				return f(o, c)
 			}), nil
 		}
 	case *List:
-		if f, ok := listMethods[n]; ok {
+		if f, ok := listMethods()[n]; ok {
 			return Callable(func(c *call) (any, error) {
 				c.r.step(weight(o))
 				return f(o, c)
 			}), nil
 		}
 	case *Dict:
-		if f, ok := dictMethods[n]; ok {
+		if f, ok := dictMethods()[n]; ok {
 			return Callable(func(c *call) (any, error) {
 				c.r.step(weight(o))
 				return f(o, c)
@@ -1299,11 +1300,11 @@ func pyFormat(format string, c *call) (string, error) {
 	return b.String(), nil
 }
 
-// Built-in method tables for string, list, and dict values.
+// Built-in method tables for string, list, and dict values, built on first use.
 var (
-	stringMethods = stringTable()
-	listMethods   = listTable()
-	dictMethods   = dictTable()
+	stringMethods = sync.OnceValue(stringTable)
+	listMethods   = sync.OnceValue(listTable)
+	dictMethods   = sync.OnceValue(dictTable)
 )
 
 func stringTable() map[string]func(s string, c *call) (any, error) {

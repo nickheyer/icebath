@@ -9,6 +9,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/spf13/cast"
@@ -29,7 +30,7 @@ import (
 )
 
 // kind identifies the ImageService extension spec.
-var kind = extensions.KindOf(&protocolv1.ImageService{})
+var kind = sync.OnceValue(func() string { return extensions.KindOf(&protocolv1.ImageService{}) })
 
 // upscaleLimit caps how long an extension upscale job may run.
 const upscaleLimit = 10 * time.Minute
@@ -249,7 +250,7 @@ func (o offer) draw(ctx context.Context, job *generation.Job, request generation
 		return call.Fail("Arguments must be a JSON object: "+err.Error(), "invalid_request")
 	}
 	var picture protocolv1.Picture
-	if err := o.guest.Call(ctx, kind, o.key, draw, &picture, 0); err != nil {
+	if err := o.guest.Call(ctx, kind(), o.key, draw, &picture, 0); err != nil {
 		return call.Fail(err.Error(), "provider_error")
 	}
 	if strings.TrimSpace(picture.GetImage()) == "" {
@@ -299,7 +300,7 @@ func (o offer) upscaling(ctx context.Context, job *generation.Job, request gener
 	progress := &protocolv1.UpscaleProgress{}
 	job.Report(-1, "Extension "+title+" is starting upscale")
 	start := &protocolv1.UpscaleStart{Image: image, Factor: int32(request.Factor), Prompt: request.Prompt, Model: request.Model}
-	if err := started.Call(bounded, kind, o.key, start, progress, startLimit); err != nil {
+	if err := started.Call(bounded, kind(), o.key, start, progress, startLimit); err != nil {
 		return call.Fail("Extension "+title+" failed to start upscale: "+strs.Lower(strs.Full(err.Error())), "provider_error")
 	}
 	handle := progress.GetHandle()
@@ -330,7 +331,7 @@ func (o offer) upscaling(ctx context.Context, job *generation.Job, request gener
 				"provider_error")
 		}
 		next := &protocolv1.UpscaleProgress{}
-		err := guest.Ask(bounded, kind, o.key, &protocolv1.UpscalePoll{Handle: handle}, next, pollLimit)
+		err := guest.Ask(bounded, kind(), o.key, &protocolv1.UpscalePoll{Handle: handle}, next, pollLimit)
 		if answered, coded := errors.AsType[*wire.Error](err); coded && answered.Code == protocolv1.Code_CODE_UNKNOWN {
 			return call.Fail("Extension "+title+" lost upscale job state after restart. Please retry.",
 				"provider_error")
@@ -367,7 +368,7 @@ func (o offer) upscaling(ctx context.Context, job *generation.Job, request gener
 // cancel requests cancellation of an active upscale job if the extension is running.
 func (o offer) cancel(cfg *config.Config, handle string) {
 	if guest, ok := o.host.Runs(cfg.Profile(), o.guest.Extension().Name); ok && handle != "" {
-		guest.Ask(context.Background(), kind, o.key, &protocolv1.UpscaleCancel{Handle: handle}, nil, cancelLimit)
+		guest.Ask(context.Background(), kind(), o.key, &protocolv1.UpscaleCancel{Handle: handle}, nil, cancelLimit)
 	}
 }
 

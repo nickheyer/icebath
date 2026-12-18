@@ -4,6 +4,7 @@ import (
 	"context"
 	"slices"
 	"strings"
+	"sync"
 
 	tea "charm.land/bubbletea/v2"
 	"connectrpc.com/connect/v2"
@@ -50,12 +51,14 @@ const (
 )
 
 // wayWords maps each way through the first run to its title and its description.
-var wayWords = map[string][2]string{
-	firstrun.Quick:  {"Quick", "Set your language and model, then finish configuring enabled features"},
-	firstrun.Full:   {"Full", "Review every setup step, including completed steps"},
-	firstrun.Blank:  {"Blank", "Set up the essentials and disable optional features"},
-	firstrun.Import: {"Import", "Set up the essentials and import settings from another agent"},
-}
+var wayWords = sync.OnceValue(func() map[string][2]string {
+	return map[string][2]string{
+		firstrun.Quick:  {"Quick", "Set your language and model, then finish configuring enabled features"},
+		firstrun.Full:   {"Full", "Review every setup step, including completed steps"},
+		firstrun.Blank:  {"Blank", "Set up the essentials and disable optional features"},
+		firstrun.Import: {"Import", "Set up the essentials and import settings from another agent"},
+	}
+})
 
 type screens struct {
 	host *app.App
@@ -425,9 +428,10 @@ func (f *firstRun) status() string {
 func (f *firstRun) rows() [][]string {
 	t := f.kit.Env.Theme
 	cells := make([][]string, len(f.shown))
+	ways := wayWords()
 	for i, r := range f.shown {
 		if r.way {
-			words := wayWords[f.plan.Way]
+			words := ways[f.plan.Way]
 			cells[i] = []string{"", "Mode", words[0], render.Dim(words[1], t)}
 			continue
 		}
@@ -480,7 +484,7 @@ func (f *firstRun) detail(i int) []string {
 		return nil
 	}
 	if f.shown[i].way {
-		return []string{wayWords[f.plan.Way][1] + "."}
+		return []string{wayWords()[f.plan.Way][1] + "."}
 	}
 	step := f.shown[i].step.Step
 	lines := []string{step.About}
@@ -541,8 +545,9 @@ func (f *firstRun) use(_ *cards.List, i int) tea.Cmd {
 // pickWay opens the setup mode picker.
 func (f *firstRun) pickWay() tea.Cmd {
 	var choices []tui.Choice
+	ways := wayWords()
 	for _, way := range firstrun.Ways {
-		choices = append(choices, tui.Choice{ID: way, Title: wayWords[way][0], Detail: wayWords[way][1]})
+		choices = append(choices, tui.Choice{ID: way, Title: ways[way][0], Detail: ways[way][1]})
 	}
 	return f.kit.PickFrom(f.hub, "Mode", []string{"Choose a setup mode. All steps remain available."}, "choose",
 		choices, f.plan.Way, func(choice tui.Choice) tea.Cmd {

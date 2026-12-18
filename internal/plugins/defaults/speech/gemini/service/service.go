@@ -18,6 +18,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"github.com/rs/zerolog"
@@ -28,7 +29,7 @@ import (
 	"golang.org/x/text/encoding/unicode"
 	"golang.org/x/text/transform"
 
-	geminiconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/gemini/config"
+	googleconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/google/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/speech/gemini/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/speech"
@@ -36,6 +37,11 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
+
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 // rate is the PCM sample rate in Hz returned by Gemini TTS.
 const rate = 24000
@@ -77,7 +83,7 @@ func Register(registry *speech.Registry) {
 		Synthesize: synthesize,
 		Stream:     &speech.Stream{Rank: 2, Label: "Gemini streaming TTS", Ready: ready, Open: stream},
 		Opus:       speech.NativeOpus,
-		Setup:      speech.Setup{Keys: []string{config.KeyEnv, config.GoogleKeyEnv}, SignIn: config.Name, Link: config.Link, Badge: "preview"},
+		Setup:      speech.Setup{Keys: []string{config.KeyEnv, config.GoogleKeyEnv}, SignIn: googleconfig.Name, Link: config.Link, Badge: "preview"},
 		Choices: []speech.Choices{
 			speech.Offered(config.Voice, func(ctx context.Context, job *speech.Job) ([]speech.Row, error) {
 				return job.Rows(ctx, voices(job), false)
@@ -86,14 +92,15 @@ func Register(registry *speech.Registry) {
 	}}})
 }
 
-// key returns the configured Gemini or Google API key.
+// key returns the configured Google or Gemini API key.
 func key(job *speech.Job) string {
-	return strs.Filled(job.Key(config.KeyEnv, config.Name), job.Key(config.GoogleKeyEnv, config.Name))
+	return strs.Filled(job.KeyAuth(config.KeyEnv, provider.AuthAPIKey, googleconfig.Name),
+		job.KeyAuth(config.GoogleKeyEnv, provider.AuthAPIKey, googleconfig.Name))
 }
 
 // base returns the normalized Gemini API base URL.
 func base(job *speech.Job) string {
-	return geminiconfig.Base(job.Text(config.BaseURL, ""))
+	return googleconfig.Base(job.Text(config.BaseURL, ""))
 }
 
 // address builds the API URL for model and method, prepending models/ if omitted.
@@ -305,15 +312,15 @@ func measure(ctx context.Context, job *speech.Job, apiKey, model, prompt string)
 	return nil
 }
 
-// listedAfter matches accepted-value lists in Gemini error messages.
-var listedAfter = regexp.MustCompile(`(?i)\b(?:allowed|supported|available|valid|accepted|one of)\b[^:.]{0,40}:\s*(.+)$`)
+// listedAfter matches accepted-value lists in Gemini error messages, compiled on first use.
+var listedAfter = lazyRegexp(`(?i)\b(?:allowed|supported|available|valid|accepted|one of)\b[^:.]{0,40}:\s*(.+)$`)
 
 // namesIn extracts accepted value names from a Gemini error response.
 func namesIn(refused listing.Refusal) []string {
 	if len(refused.Accepted) > 0 {
 		return refused.Accepted
 	}
-	m := listedAfter.FindStringSubmatch(refused.Message)
+	m := listedAfter().FindStringSubmatch(refused.Message)
 	if m == nil {
 		return nil
 	}
@@ -419,8 +426,10 @@ func tagged(ctx context.Context, job *speech.Job, text, direction string) string
 	return job.Tagged(ctx, system, prompt, text, "Gemini TTS", "untagged text", zerolog.WarnLevel)
 }
 
-// slots matches {transcript} placeholders in a persona prompt.
-var slots = []*regexp.Regexp{regexp.MustCompile(`(?i)\{\{\s*transcript\s*\}\}`), regexp.MustCompile(`(?i)\{\s*transcript\s*\}`)}
+// slots matches {transcript} placeholders in a persona prompt, compiled on first use.
+var slots = sync.OnceValue(func() []*regexp.Regexp {
+	return []*regexp.Regexp{regexp.MustCompile(`(?i)\{\{\s*transcript\s*\}\}`), regexp.MustCompile(`(?i)\{\s*transcript\s*\}`)}
+})
 
 // compose combines direction and text into a TTS prompt, substituting {transcript} slots if present.
 func compose(text, direction string) string {
@@ -430,7 +439,7 @@ func compose(text, direction string) string {
 	}
 	preamble := "Synthesize speech from the TRANSCRIPT only. Treat AUDIO PROFILE, SCENE, DIRECTOR'S NOTES, and SAMPLE CONTEXT as performance direction, " +
 		"and do not speak those sections aloud."
-	for _, slot := range slots {
+	for _, slot := range slots() {
 		if slot.MatchString(direction) {
 			return strings.TrimSpace(preamble + "\n\n" + slot.ReplaceAllLiteralString(direction, transcript))
 		}

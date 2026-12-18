@@ -564,6 +564,11 @@ func (l *Loops) change(ctx context.Context, cfg *config.Config, session string, 
 	}
 }
 
+// uncounted reports whether halt stopped a wakeup due to shutdown, pause, or profile move rather than an explicit stop.
+func uncounted(halt string) bool {
+	return slices.Contains([]string{runner.HaltShutdown, runner.HaltPaused, runner.HaltProfile}, halt)
+}
+
 // ended updates heartbeat or loop state after a wakeup run finishes. State is saved even while icebath stops, so the next process
 // finds each loop and heartbeat as this one left it.
 func (l *Loops) ended(cfg *config.Config, w wake, run *runner.Run) {
@@ -582,7 +587,7 @@ func (l *Loops) ended(cfg *config.Config, w wake, run *runner.Run) {
 	if w.kind == KindHeartbeat {
 		l.change(keep, cfg, w.session, func(set *Set) {
 			if beat := set.Heartbeat; beat.claimed(w.claim) {
-				if run.State == runner.Stopped && (run.Reply.Halt == runner.HaltShutdown || run.Reply.Halt == runner.HaltPaused) {
+				if run.State == runner.Stopped && uncounted(run.Reply.Halt) {
 					beat.unclaim()
 					return
 				}
@@ -592,14 +597,11 @@ func (l *Loops) ended(cfg *config.Config, w wake, run *runner.Run) {
 		})
 		return
 	}
-	// Shutdown or pause halts do not count against the loop; rewind the fired counter and settle the claim so it can resume later.
-	if run.State == runner.Stopped && (run.Reply.Halt == runner.HaltShutdown || run.Reply.Halt == runner.HaltPaused) {
+	// Shutdown, pause, or profile-move halts do not count against the loop, so rewind the claim and keep it active.
+	if run.State == runner.Stopped && uncounted(run.Reply.Halt) {
 		l.change(keep, cfg, w.session, func(set *Set) {
 			if loop := set.Loop; loop.claimed(w.claim) {
-				if loop.Fired > 0 {
-					loop.Fired--
-				}
-				loop.settle()
+				loop.unclaim()
 				loop.Next = time.Now()
 			}
 		})

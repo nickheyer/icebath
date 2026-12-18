@@ -52,18 +52,22 @@ type poolStats struct {
 }
 
 // budgets maps each resolved database file path to its shared budget and caches path symlink resolutions
-// while the file remains open so reads do not re-resolve paths and symlink swaps do not split a live pool.
-var budgets = struct {
+// while the file remains open so reads do not re-resolve paths and symlink swaps do not split a live pool. Each map is made by its
+// first entry.
+var budgets struct {
 	sync.Mutex
 	all      map[string]*budget
 	resolved map[string]string
-}{all: map[string]*budget{}, resolved: map[string]string{}}
+}
 
 // budgetKey returns the resolved path for path from the cache when already opened. Caller must hold budgets.
 func budgetKey(path string) string {
 	key, ok := budgets.resolved[path]
 	if !ok {
 		key = fsx.Resolved(path)
+		if budgets.resolved == nil {
+			budgets.resolved = map[string]string{}
+		}
 		budgets.resolved[path] = key
 	}
 	return key
@@ -75,6 +79,9 @@ func budgetLocked(path string) *budget {
 	b, ok := budgets.all[key]
 	if !ok {
 		b = &budget{path: key, searches: make(chan struct{}, searchPool), logged: time.Now()}
+		if budgets.all == nil {
+			budgets.all = map[string]*budget{}
+		}
 		budgets.all[key] = b
 	}
 	return b

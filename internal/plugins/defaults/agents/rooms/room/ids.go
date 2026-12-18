@@ -3,7 +3,6 @@ package room
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"regexp"
 	"strconv"
 	"unicode/utf8"
 
@@ -16,12 +15,12 @@ import (
 const maxID = 128
 
 // idShape matches valid identifiers: ASCII letters, digits, dots, dashes, underscores, and colons, starting with a letter or digit.
-var idShape = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]*$`)
+var idShape = lazyRegexp(`^[A-Za-z0-9][A-Za-z0-9._:-]*$`)
 
 // ident trims whitespace matching Python's str.strip and validates that text is a well-formed identifier.
 func ident(text, what string) (string, error) {
 	id := jsonx.PyStrip(text)
-	if id == "" || utf8.RuneCountInString(id) > maxID || !idShape.MatchString(id) {
+	if id == "" || utf8.RuneCountInString(id) > maxID || !idShape().MatchString(id) {
 		return "", refuse(causeInvalid, "%s is not a valid %s. Use up to %d letters, digits, dots, dashes, underscores, or colons, starting with a letter or digit.", strconv.Quote(text), what, maxID)
 	}
 	return id, nil

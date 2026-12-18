@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -128,6 +127,11 @@ type Agent struct {
 	// Sessions that already ran on_session_finalize, and pending pre_command hooks by session.
 	ended    map[string]bool
 	commands map[string]*observing
+	// Completed session renewals keyed by request ID, with insertion order for oldest-first eviction (under a.mu).
+	renewals     map[string]string
+	renewalOrder []string
+	// Serializes concurrent Renew RPCs per session so retried calls never overlap.
+	renewing keyedLocks
 	// Messages sent to a released session before being read, restored when the session restarts.
 	left map[string][]queued
 	// Observers notified of background agent activity such as measurements (told.go).
@@ -159,6 +163,9 @@ type Agent struct {
 	forks forkTable
 	// Set once icebath begins to stop, which ends the background wait of every turn an integration started (forks.go, drive.go Halting).
 	stopping atomic.Bool
+	// Set once a subagent of this process records its start, the one write that leaves a running subagent record owned by this process,
+	// which markShutdown marks at Close (resumable.go).
+	spawned atomic.Bool
 	// Active one-shot calls by profile (oneshot.go).
 	oneshots oneShots
 	// Pending ends of sessions their last client left, and timers ending sessions whose window vanished (closes.go).
@@ -270,7 +277,7 @@ type run struct {
 	// Active clarify tool questions and settlement channel.
 	questions *agentv1.Questions
 	settled   chan string
-	// Closed when the active question set ends, which wakes a prompt waiting to be shown after it (clarify.go); nil until one waits.
+	// Closed when the active question set ends, which wakes a prompt waiting to be shown after it (clarify.go), and nil until one waits.
 	freed chan struct{}
 	// Why the active question set ended undelivered, told to the model with its answers (stalled.go).
 	undelivered string
@@ -574,7 +581,8 @@ type notice struct {
 	text  string
 }
 
-var named = regexp.MustCompile(`^/[A-Za-z][A-Za-z0-9_-]*$`)
+// named matches a slash command word: a slash, then a letter, then letters, digits, underscores, or hyphens.
+var named = lazyRegexp(`^/[A-Za-z][A-Za-z0-9_-]*$`)
 
 func echo(line string) string {
 	return "`" + strings.ReplaceAll(line, "`", "'") + "`"
@@ -618,9 +626,10 @@ func (a *Agent) Close() error {
 	}
 	// Leave armed account retry timers persisted for the next process.
 	a.waits.mu.Lock()
-	for id, timer := range a.waits.timers {
-		timer.Stop()
+	for id, armed := range a.waits.timers {
+		armed.timer.Stop()
 		delete(a.waits.timers, id)
+		delete(a.waits.tokens, id)
 	}
 	a.waits.mu.Unlock()
 	a.working.Wait()
@@ -663,7 +672,7 @@ type writing struct {
 	picks bool
 	// Image attachments sent with the message.
 	media []*sessionsv1.Media
-	// Grace period after reply start during which new input queues instead of interrupting; 0 disables grace.
+	// Grace period after reply start during which new input queues instead of interrupting, where 0 disables grace.
 	grace time.Duration
 	// Chat platform identifier (empty for local windows).
 	platform string
@@ -850,7 +859,7 @@ func (a *Agent) wrote(ctx context.Context, id string, message writing) error {
 		}
 		return nil
 	}
-	if named.MatchString(word) && !a.editorText(ctx, r, settings, word, message) {
+	if named().MatchString(word) && !a.editorText(ctx, r, settings, word, message) {
 		// Omit project commands from suggestions if the session directory cannot be read.
 		folder, _ := a.sessionDir(ctx, r)
 		unknown := a.unknownCommand(settings, folder, word, message.known)
@@ -909,7 +918,7 @@ func (a *Agent) wrote(ctx context.Context, id string, message writing) error {
 	// Only a plain message joins a running reply: images, a hidden send and a live voice delegation each need a turn of their own.
 	plain := len(message.media) == 0 && !message.unshown && !message.live
 	// A joining message is admitted under its request without waiting, so a client's repeat the session already holds is found in the
-	// ledger first and joins nothing (the queue path learns it from its own admission below; a chat message was looked up above).
+	// ledger first and joins nothing (the queue path learns it from its own admission below, and a chat message was looked up above).
 	joining := message.byline
 	joining.request = message.request
 	if plain && message.request != "" && !message.picks && (mode == agentconfig.BusySteer || mode == agentconfig.BusyInterrupt) {
@@ -1007,10 +1016,15 @@ func (a *Agent) Stop(id string) error {
 // set it stops only that turn: a reply that already ended, or a later turn that started meanwhile, is refused, so a stop sent for one
 // reply never ends the next.
 func (a *Agent) StopTurn(id, turn string) (string, error) {
-	r := a.here(id)
+	r := a.serving(a.ctx, id)
 	if r == nil {
 		return "", a.elsewhere(id)
 	}
+	return a.stopRun(r, turn)
+}
+
+// stopRun stops the active reply on r and returns the stopped turn ID, or "" if idle. When turn is set, only that turn is stopped.
+func (a *Agent) stopRun(r *run, turn string) (string, error) {
 	r.mu.Lock()
 	current := r.turnID
 	if turn != "" && turn != current {
@@ -1066,7 +1080,7 @@ func (a *Agent) Watch(ctx context.Context, id, client string, deliver func(*agen
 }
 
 // watchSession streams active run events or stored state to a client, activating unowned terminal sessions when scoped.
-// A cursor the run still covers continues the stream after it; any other cursor gets the full session again.
+// A cursor the run still covers continues the stream after it, and any other cursor gets the full session again.
 func (a *Agent) watchSession(ctx context.Context, session *sessionsv1.Session, client string, scoped bool, from replayCursor,
 	deliver func(*agentv1.WatchResponse) error) error {
 	// Set when the store failed to say where a compaction continued the session: the stream opens on the session asked for and the
@@ -1150,23 +1164,10 @@ func (a *Agent) watch(ctx context.Context, r *run, client string, after int64, n
 		window = settings.Profile()
 	}
 	own := server.Own(ctx)
-	viewedID := r.sessionID()
-	stopViewing := server.Viewing(ctx, r.profileName(), viewedID)
-	defer func() { stopViewing() }()
-	syncViewing := func(now string) {
-		if now == "" || now == viewedID {
-			return
-		}
-		prev := stopViewing
-		viewedID = now
-		stopViewing = server.Viewing(ctx, r.profileName(), now)
-		prev()
-	}
+	server.RetargetView(ctx, r.profileName(), r.sessionID())
 	send := func(event *agentv1.WatchResponse) error {
 		if continued := event.GetContinued(); continued != "" {
-			syncViewing(continued)
-		} else {
-			syncViewing(r.sessionID())
+			server.RetargetView(ctx, r.profileName(), continued)
 		}
 		if state := event.GetState(); state != nil {
 			event = proto.Clone(event).(*agentv1.WatchResponse)
@@ -1638,7 +1639,7 @@ func (a *Agent) work(r *run) {
 			admission = text.admission
 			r.publishQueue()
 			// A notice whose results the agent already read, such as a process completion it waited on, polled or read the log of,
-			// starts no turn and counts as no resume; its title was shown when it was delivered.
+			// starts no turn and counts as no resume, as its title was shown when it was delivered.
 			if unclaimed(text) && a.tools.Settled(text.key) {
 				r.mu.Unlock()
 				continue
@@ -1656,7 +1657,7 @@ func (a *Agent) work(r *run) {
 			}
 		}
 		held.took, held.admission = true, admission
-		// Any job ends the idle stretch; only the idle summary itself keeps the stretch marked as handled (idle.go).
+		// Any job ends the idle stretch, and only the idle summary itself keeps the stretch marked as handled (idle.go).
 		r.idler.stop()
 		r.idler.ran = text.compact != nil && text.compact.idle
 		r.quiet = text.quiet
@@ -2151,7 +2152,7 @@ func (r *run) ownStands() string {
 // openEngine initializes the context engine for a newly claimed session while holding the ownership lock.
 func (a *Agent) openEngine(r *run, settings *config.Config, instance provider.Instance, route provider.Route) {
 	id := r.sessionID()
-	unlock := a.ensureLife().owning.lock(id)
+	unlock := a.life.owning.lock(id)
 	defer unlock()
 	if a.here(id) == r {
 		// Initialize offline from local config to avoid network calls during state inspection.
@@ -2529,7 +2530,7 @@ func (a *Agent) showMessage(cfg *config.Config, message *sessionsv1.Message) *se
 		return message
 	}
 	message = sessionsserver.Projection(cfg, a.sessions)(message)
-	// Cut arguments and results too large for a live event; the stored transcript keeps them whole (shown.go).
+	// Cut arguments and results too large for a live event, while the stored transcript keeps them whole (shown.go).
 	message = boundedMessage(message)
 	if a.tools == nil {
 		return message
@@ -2619,7 +2620,7 @@ func (a *Agent) noteClosed(r *run, notice tools.Notice) (bool, error) {
 	}
 	// Hide diagnostic notice titles when quiet.
 	titled := notice.Title != "" && !(notice.Diagnostic && a.quiet(a.settings(r), session))
-	// A finished process or delegation result is drawn as its card with the producer's line, as the live notice turn's row is; any
+	// A finished process or delegation result is drawn as its card with the producer's line, as the live notice turn's row is, and any
 	// other machinery row stays hidden and keeps its title as a separate notice.
 	carded := titled && (notice.Kind == noticeCompletion || notice.Kind == noticeDelegation)
 	if carded {

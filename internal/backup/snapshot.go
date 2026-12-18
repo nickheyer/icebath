@@ -9,7 +9,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -57,7 +56,7 @@ func (b *Backup) Snapshot(ctx context.Context, label string) (string, error) {
 }
 
 // unsafeLabel matches characters disallowed in snapshot directory slugs.
-var unsafeLabel = regexp.MustCompile(`[^a-z0-9._-]+`)
+var unsafeLabel = lazyRegexp(`[^a-z0-9._-]+`)
 
 // snapshot creates a quick snapshot for scope while holding the backup lock and returns its ID,
 // or "" if scope contains nothing eligible for a quick snapshot.
@@ -94,9 +93,9 @@ func (b *Backup) publish(ctx context.Context, label, reason string, p plan) (str
 		return "", err
 	}
 	os.Chmod(root, 0o700)
-	sweepLeft(root, partialName)
+	sweepLeft(root, partialName())
 	id := time.Now().UTC().Format(stamp)
-	if slug := strings.Trim(unsafeLabel.ReplaceAllString(strings.ToLower(strings.TrimSpace(label)), "-"), "-._"); slug != "" {
+	if slug := strings.Trim(unsafeLabel().ReplaceAllString(strings.ToLower(strings.TrimSpace(label)), "-"), "-._"); slug != "" {
 		// Cap the ASCII slug at 200 bytes so timestamp and collision suffix stay under 255-byte path limits.
 		id += "-" + strs.Head(slug, 200)
 	}

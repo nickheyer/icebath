@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/rs/zerolog/log"
 
@@ -76,11 +77,12 @@ func arguments(raw any) any {
 	return decoded
 }
 
-var badToolID = regexp.MustCompile(`[^a-zA-Z0-9_-]`)
+// badToolID matches each character a tool call ID may not hold, compiled on first use.
+var badToolID = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`[^a-zA-Z0-9_-]`) })
 
 // toolID sanitizes a tool call ID to [a-zA-Z0-9_-].
 func toolID(id string) string {
-	if out := badToolID.ReplaceAllString(id, "_"); out != "" {
+	if out := badToolID().ReplaceAllString(id, "_"); out != "" {
 		return out
 	}
 	return "tool_0"

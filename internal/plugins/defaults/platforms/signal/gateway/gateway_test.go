@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/gateway"
 	"github.com/nickheyer/icebath/v2/internal/gateway/gatewaytest"
@@ -136,7 +137,7 @@ func TestSend(t *testing.T) {
 	api := &fake{}
 	conn, _ := connected(t, api)
 	ctx := context.Background()
-	rendered := markup.Render("**bold** and `code` 😀 *it*", dialect)
+	rendered := markup.Render("**bold** and `code` 😀 *it*", dialect())
 	if plain, marks := ranges(rendered); plain != "bold and code 😀 it" || !reflect.DeepEqual(marks, []string{"0:4:BOLD", "9:4:MONOSPACE", "17:2:ITALIC"}) {
 		t.Fatalf("unexpected ranges: plain=%q marks=%v", plain, marks)
 	}
@@ -176,5 +177,24 @@ func TestSend(t *testing.T) {
 	_, err = conn.Send(ctx, gateway.Chat{ID: "+1999"}, gateway.Outgoing{Text: "x"})
 	if _, ok := err.(*gateway.Refusal); !ok {
 		t.Errorf("expected Refusal for unregistered recipient, got %v", err)
+	}
+}
+
+// TestSignalThrottling verifies rate limit errors yield the longest retry delay from the response or the error text, and that each
+// account number keeps one upload budget.
+func TestSignalThrottling(t *testing.T) {
+	data := json.RawMessage(`{"response":{"results":[{"retryAfterSeconds":3},{"retryAfterSeconds":7}]}}`)
+	if after, limited := throttling(rateLimited, "Rate limit", data); !limited || after != 7*time.Second {
+		t.Errorf("throttling(results) = %v, %t, want 7s, true", after, limited)
+	}
+	if after, limited := throttling(0, "[429] Retry after 2.5 seconds", nil); !limited || after != 2500*time.Millisecond {
+		t.Errorf("throttling(text) = %v, %t, want 2.5s, true", after, limited)
+	}
+	if after, limited := throttling(0, "unrelated failure", nil); limited {
+		t.Errorf("throttling(unrelated) = %v, true, want false", after)
+	}
+	first, again, other := &account{number: "+15550000001"}, &account{number: "+15550000001"}, &account{number: "+15550000002"}
+	if first.budget() != again.budget() || first.budget() == other.budget() {
+		t.Error("expected one shared upload budget per account number")
 	}
 }

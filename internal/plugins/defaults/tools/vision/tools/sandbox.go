@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path"
+	"slices"
 	"strings"
 
 	"github.com/nickheyer/icebath/v2/internal/terminal"
@@ -155,12 +156,16 @@ func carried(ctx context.Context, env terminal.Environment, producer string, std
 	return data, nil
 }
 
-// Draws an SVG read from stdin as PNG on stdout with rsvg-convert, or with Inkscape when rsvg-convert is missing.
-const sandboxRasterizer = "if command -v rsvg-convert > /dev/null 2>&1; then rsvg-convert; " +
-	"else inkscape --pipe --export-type=png --export-filename=- 2> /dev/null; fi"
+// sandboxRasterizer returns the shell command that draws an SVG read from stdin as PNG on stdout with rsvg-convert, or with Inkscape
+// when rsvg-convert is missing, fitting an SVG that does not declare its canvas size (sized is false) to the unsizedSVG square.
+func sandboxRasterizer(sized bool) string {
+	rsvg, inkscape := svgFit(sized)
+	return strings.Join(slices.Concat([]string{"if command -v rsvg-convert > /dev/null 2>&1; then rsvg-convert"}, rsvg,
+		[]string{"; else inkscape --pipe --export-type=png"}, inkscape, []string{"--export-filename=- 2> /dev/null; fi"}), " ")
+}
 
 // rasterizeInside renders an SVG to PNG inside a hosted profile's sandbox, so neither the drawing nor its files run on this computer.
-func (r *registrant) rasterizeInside(ctx context.Context, call *tools.Call, data []byte) ([]byte, error) {
+func (r *registrant) rasterizeInside(ctx context.Context, call *tools.Call, data []byte, sized bool) ([]byte, error) {
 	if r.terminal == nil {
 		return nil, &prepError{"This is an SVG, which must be drawn inside the sandbox, and this server has no command sandbox."}
 	}
@@ -171,7 +176,7 @@ func (r *registrant) rasterizeInside(ctx context.Context, call *tools.Call, data
 	}
 	defer lease.Release()
 	drawing := string(data)
-	drawn, err := carried(ctx, lease.Env, sandboxRasterizer, &drawing, maxMedia)
+	drawn, err := carried(ctx, lease.Env, sandboxRasterizer(sized), &drawing, maxMedia)
 	if err != nil {
 		return nil, &prepError{"This is an SVG, which vision models cannot read directly, and the sandbox could not draw it (tried rsvg-convert " +
 			"and inkscape). Install librsvg in the sandbox, or convert the SVG to PNG there, then re-run vision_analyze on the PNG."}

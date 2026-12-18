@@ -5,10 +5,10 @@ import (
 	"maps"
 	"net/netip"
 	"net/url"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/rs/zerolog/log"
@@ -31,7 +31,8 @@ const (
 
 const probeCache = "local_endpoint_probes.json"
 
-var tailscale = netip.MustParsePrefix("100.64.0.0/10")
+// tailscale is the address range Tailscale gives its machines.
+var tailscale = sync.OnceValue(func() netip.Prefix { return netip.MustParsePrefix("100.64.0.0/10") })
 
 // Local reports whether base is a local, loopback, private, link-local, Tailscale, or single-label host.
 func Local(base string) bool {
@@ -49,7 +50,7 @@ func Local(base string) bool {
 		return true
 	}
 	if addr, err := netip.ParseAddr(host); err == nil {
-		return addr.IsPrivate() || addr.IsLoopback() || addr.IsLinkLocalUnicast() || addr.Is4() && tailscale.Contains(addr)
+		return addr.IsPrivate() || addr.IsLoopback() || addr.IsLinkLocalUnicast() || addr.Is4() && tailscale().Contains(addr)
 	}
 	return false
 }
@@ -70,11 +71,11 @@ func parse(base, scheme string) *url.URL {
 	return parsed
 }
 
-var localhost = regexp.MustCompile(`^(https?://)localhost([:/]|$)`)
+var localhost = lazyRegexp(`^(https?://)localhost([:/]|$)`)
 
 // ipv4 rewrites localhost to 127.0.0.1 to avoid IPv6 loopback delays.
 func ipv4(address string) string {
-	return localhost.ReplaceAllString(address, "${1}127.0.0.1${2}")
+	return localhost().ReplaceAllString(address, "${1}127.0.0.1${2}")
 }
 
 // IPv4 rewrites localhost to 127.0.0.1 to avoid IPv6 loopback timeouts on local endpoints.

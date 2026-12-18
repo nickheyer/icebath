@@ -41,6 +41,9 @@ func (s *Steps) Title() string    { return s.title }
 func (s *Steps) Init() tea.Cmd    { return nil }
 func (s *Steps) Selectable() bool { return true }
 
+// Sweeps returns the text of row y as the active step tells it.
+func (s *Steps) Sweeps(y int, spans []wm.Span) []wm.Span { return sweepsOf(s.Step(), y, spans) }
+
 // Step returns the active step, or nil if empty.
 func (s *Steps) Step() wm.Card {
 	if len(s.steps) == 0 {

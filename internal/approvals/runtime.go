@@ -26,18 +26,23 @@ import (
 
 // Inspect shell commands for operations that delete, overwrite, stop, or uninstall icebath's running binary, process, service, or package across wrappers, evals, scripts, and cd transitions.
 
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
+
 var (
 	// Separators preserved to track cwd transitions across subsequent segments.
-	runtimeSeparators = regexp.MustCompile(`\n|&&|\|\||[;|]`)
-	posixDrive        = regexp.MustCompile(`^/(?:(mnt)/)?([a-zA-Z])/([^\n]+)\n?$`)
+	runtimeSeparators = lazyRegexp(`\n|&&|\|\||[;|]`)
+	posixDrive        = lazyRegexp(`^/(?:(mnt)/)?([a-zA-Z])/([^\n]+)\n?$`)
 	// Comment delimiter that can hide command separators after cd.
-	runtimeComment = regexp.MustCompile(`(?:^|[` + strs.SpaceClass + `;&|()])#`)
+	runtimeComment = lazyRegexp(`(?:^|[` + strs.SpaceClass + `;&|()])#`)
 	// Parameter reference to HOME.
-	homeNamed = regexp.MustCompile(`\bHOME\b`)
+	homeNamed = lazyRegexp(`\bHOME\b`)
 	// Shell builtins that change working directory.
-	directoryWords = regexp.MustCompile(`cd|pushd|popd`)
+	directoryWords = lazyRegexp(`cd|pushd|popd`)
 	// Windows cmd.exe cd flags such as /d.
-	driveOption = regexp.MustCompile(`^/[A-Za-z]$`)
+	driveOption = lazyRegexp(`^/[A-Za-z]$`)
 )
 
 const (
@@ -92,7 +97,7 @@ func native(path string) string {
 	if runtime.GOOS != "windows" {
 		return path
 	}
-	if m := posixDrive.FindStringSubmatch(path); m != nil {
+	if m := posixDrive().FindStringSubmatch(path); m != nil {
 		path = m[2] + `:\` + m[3]
 	}
 	return strings.ReplaceAll(path, "/", `\`)
@@ -342,7 +347,7 @@ func moves(words []string) bool {
 
 // mentionsCd reports whether text contains a standalone cd, pushd, or popd command word.
 func mentionsDirectoryChange(text string) bool {
-	for _, at := range directoryWords.FindAllStringIndex(text, -1) {
+	for _, at := range directoryWords().FindAllStringIndex(text, -1) {
 		before, _ := utf8.DecodeLastRuneInString(text[:at[0]])
 		after, _ := utf8.DecodeRuneInString(text[at[1]:])
 		if !pathRune(before) && !pathRune(after) {
@@ -385,7 +390,7 @@ func directoryChange(words []string, segment string, homeKnown bool, getenv func
 			return change{}
 		case strings.HasPrefix(word, "-") && len(operands) == 0:
 			options = append(options, word)
-		case runtime.GOOS == "windows" && driveOption.MatchString(word):
+		case runtime.GOOS == "windows" && driveOption().MatchString(word):
 			options = append(options, word)
 		default:
 			operands = append(operands, word)
@@ -469,7 +474,7 @@ func walkFrom(cwd string) *walk {
 // nested creates a sub-walk inheriting the current candidate directories for nested evaluation.
 func (w *walk) nested(text string) *walk {
 	return &walk{cwds: slices.Clone(w.cwds), seen: slices.Clone(w.cwds), unknown: w.unknown, certain: true, trusted: w.trusted, cdpath: w.cdpath,
-		commented: runtimeComment.MatchString(text)}
+		commented: runtimeComment().MatchString(text)}
 }
 
 // applyCd applies a cdEffect to candidate working directories.
@@ -567,7 +572,7 @@ type linePart struct{ segment, joiner string }
 func lineParts(command string) []linePart {
 	var parts []linePart
 	at := 0
-	for _, separator := range runtimeSeparators.FindAllStringIndex(command, -1) {
+	for _, separator := range runtimeSeparators().FindAllStringIndex(command, -1) {
 		parts = append(parts, linePart{command[at:separator[0]], command[separator[0]:separator[1]]})
 		at = separator[1]
 	}
@@ -597,7 +602,7 @@ func deletesRuntimeIn(cfg *config.Config, command, cwd string, carried *shell.Ca
 		rd := newReading(l, coarse, env, command)
 		w := walkFrom(cwd)
 		w.cdpath = strings.Contains(command, "CDPATH") || env("CDPATH") != ""
-		w.commented = runtimeComment.MatchString(command)
+		w.commented = runtimeComment().MatchString(command)
 		found := ""
 		if coarse {
 			// The word-level pass uses a separate parse budget, and any incomplete portion is treated as unread.
@@ -685,7 +690,7 @@ func bracedNames(text string) bool {
 // printed carries piped operands and text across pipeline segments.
 func newReading(l shell.Lexer, coarse bool, env func(string) string, command string) *reading {
 	return &reading{l: l, coarse: coarse, env: env, set: map[string]string{}, lists: map[string][]string{}, listsCut: map[string]bool{},
-		functions: map[string]string{}, aliases: map[string]string{}, homeKnown: !homeNamed.MatchString(command), written: map[string]*string{}}
+		functions: map[string]string{}, aliases: map[string]string{}, homeKnown: !homeNamed().MatchString(command), written: map[string]*string{}}
 }
 
 // reading tracks environment, functions, aliases, cwd, recursion depth, unread flags, and written files across one command line evaluation.
@@ -754,7 +759,7 @@ func (rd *reading) values(name string) []string {
 }
 
 // Matches shell function declarations (`name ()` or `function name`).
-var functionDefinition = regexp.MustCompile(`(?:^|[\s;&|(){}` + "`" + `])(?:function[ \t]+([A-Za-z_][A-Za-z0-9_.:-]*)(?:[ \t]*\(\s*\))?|` +
+var functionDefinition = lazyRegexp(`(?:^|[\s;&|(){}` + "`" + `])(?:function[ \t]+([A-Za-z_][A-Za-z0-9_.:-]*)(?:[ \t]*\(\s*\))?|` +
 	`([A-Za-z_][A-Za-z0-9_.:-]*)[ \t]*\(\s*\))\s*[{(]`)
 
 // collectFunctions records function bodies defined in text so later calls can evaluate them.
@@ -763,7 +768,7 @@ func (rd *reading) define(text string) []string {
 		return nil
 	}
 	var bodies []string
-	for _, m := range functionDefinition.FindAllStringSubmatchIndex(text, -1) {
+	for _, m := range functionDefinition().FindAllStringSubmatchIndex(text, -1) {
 		name := ""
 		switch {
 		case m[2] >= 0:
@@ -971,15 +976,108 @@ func (rd *reading) redirected(w *walk, command string, writes []string, out *pri
 	return ""
 }
 
-// Shell startup files, git hooks, and cron files executed automatically by filename.
-var runsLater = regexp.MustCompile(`(?i)(^|/)(\.bashrc|\.bash_profile|\.bash_login|\.bash_logout|\.profile|\.zshrc|\.zshenv|\.zprofile|\.zlogin|` +
-	`\.zlogout|\.kshrc|\.mkshrc|\.cshrc|\.tcshrc|\.login|\.logout|\.envrc|bash\.bashrc|profile(\.d/[^/]+)?|config\.fish|conf\.d/[^/]+\.fish|` +
-	`[^/]*profile\.ps1|\.git/hooks/[^/]+|cron\.(d|daily|hourly|weekly|monthly)/[^/]+|crontab|spool/cron/.+|crontabs/.+)$`)
+// RunsLater matches shell startup files, git hooks and configs, autostart entries, and cron files executed automatically by filename.
+var RunsLater = lazyRegexp(`(?i)(^|/)(\.bashrc|\.bash_profile|\.bash_login|\.bash_logout|\.bash_aliases|\.profile|\.zshrc|\.zshenv|` +
+	`\.zprofile|\.zlogin|\.zlogout|\.kshrc|\.mkshrc|\.cshrc|\.tcshrc|\.login|\.logout|\.envrc|\.xprofile|\.xsessionrc|\.xinitrc|\.ssh/rc|` +
+	`\.gitconfig|\.config/git/config|\.config/autostart/[^/]+|Start Menu/Programs/Startup/[^/]+|bash\.bashrc|profile(\.d/[^/]+)?|` +
+	`config\.fish|conf\.d/[^/]+\.fish|[^/]*profile\.ps1|\.git/(hooks/[^/]+|config)|cron\.(d|daily|hourly|weekly|monthly)/[^/]+|crontab|` +
+	`spool/cron/.+|crontabs/.+)$`)
+
+// runsLater aliases RunsLater for sibling files in this package.
+var runsLater = RunsLater
+
+// ActsLaterPath returns a category description when raw or resolved targets an icebath hook, service unit or launch agent, BASH_ENV/ENV
+// target, or auto-run path matched by RunsLater, or "" otherwise.
+func ActsLaterPath(cfg *config.Config, homes, icebathDirs []string, raw, resolved string) string {
+	var candidates []string
+	if raw != "" {
+		candidates = append(candidates, raw)
+	}
+	if resolved != "" && resolved != raw {
+		candidates = append(candidates, resolved)
+	}
+	for _, dir := range icebathDirs {
+		if dir == "" {
+			continue
+		}
+		hooksDir := fsx.Fold(fsx.Resolved(filepath.Join(dir, "hooks")))
+		for _, c := range candidates {
+			if fsx.Within(fsx.Fold(c), hooksDir) {
+				return "icebath hook file"
+			}
+		}
+	}
+	var serviceDirs []string
+	for _, home := range homes {
+		if home == "" {
+			continue
+		}
+		serviceDirs = append(serviceDirs,
+			filepath.Join(home, "Library", "LaunchAgents"),
+			filepath.Join(home, ".config", "systemd", "user"),
+			filepath.Join(home, ".local", "share", "systemd", "user"),
+		)
+	}
+	var xdg string
+	if cfg != nil {
+		if v := strings.TrimSpace(cfg.Getenv("XDG_CONFIG_HOME")); v != "" && filepath.IsAbs(v) {
+			xdg = v
+			serviceDirs = append(serviceDirs, filepath.Join(xdg, "systemd", "user"))
+		}
+	}
+	serviceDirs = append(serviceDirs, "/Library/LaunchAgents", "/Library/LaunchDaemons", "/etc/systemd/user",
+		"/usr/local/lib/systemd/user", "/usr/lib/systemd/user", "/lib/systemd/user")
+	for _, svc := range serviceDirs {
+		folded := fsx.Fold(fsx.Resolved(svc))
+		for _, c := range candidates {
+			if fsx.Within(fsx.Fold(c), folded) {
+				return "service or launch agent file"
+			}
+		}
+	}
+	if cfg != nil {
+		for _, name := range []string{"BASH_ENV", "ENV"} {
+			value := strings.TrimSpace(cfg.Getenv(name))
+			if value == "" {
+				continue
+			}
+			targets := []string{fsx.Fold(fsx.Resolved(fsx.ExpandFrom(value, cfg.Getenv)))}
+			for _, home := range homes {
+				if home != "" {
+					targets = append(targets, fsx.Fold(fsx.Resolved(fsx.Expand(value, home))))
+				}
+			}
+			for _, target := range targets {
+				for _, c := range candidates {
+					if fsx.Fold(c) == target {
+						return name + " startup file"
+					}
+				}
+			}
+		}
+	}
+	if xdg != "" {
+		autostart := fsx.Fold(fsx.Resolved(filepath.Join(xdg, "autostart")))
+		gitConfig := fsx.Fold(fsx.Resolved(filepath.Join(xdg, "git", "config")))
+		for _, c := range candidates {
+			folded := fsx.Fold(c)
+			if fsx.Below(folded, autostart) || folded == gitConfig {
+				return "automatically executed file"
+			}
+		}
+	}
+	for _, c := range candidates {
+		if RunsLater().MatchString(strings.ReplaceAll(c, `\`, "/")) {
+			return "automatically executed file"
+		}
+	}
+	return ""
+}
 
 // runsLater reports whether target is an auto-run shell startup file, git hook, crontab, or BASH_ENV/ENV file.
 func (rd *reading) runsLater(w *walk, target string) bool {
 	path := filepath.ToSlash(native(target))
-	if runsLater.MatchString(path) {
+	if RunsLater().MatchString(path) {
 		return true
 	}
 	for _, name := range []string{"BASH_ENV", "ENV"} {
@@ -1293,7 +1391,7 @@ func (rd *reading) act(w *walk, words, writes []string, here string, xargs bool,
 			if out != nil {
 				out.cut = true
 			}
-		case readNames[name] || isShell(name) || pythons.MatchString(name):
+		case readNames[name] || isShell(name) || pythons().MatchString(name):
 			// Inspection bounds prevented full scanning of this actionable command.
 			rd.unread = true
 		}
@@ -2802,7 +2900,7 @@ func (rd *reading) kills(name string, args []string, depth int) bool {
 		if !strings.Contains(joined, "delete") && !strings.Contains(joined, "terminate") {
 			return false
 		}
-		for _, m := range wmicTarget.FindAllStringSubmatch(joined, -1) {
+		for _, m := range wmicTarget().FindAllStringSubmatch(joined, -1) {
 			if m[1] == "processid" && ids(m[2:3]) || m[1] == "name" && namesMatch(m[2], me, true) {
 				return true
 			}
@@ -2812,7 +2910,7 @@ func (rd *reading) kills(name string, args []string, depth int) bool {
 }
 
 // Matches WMIC `where` clauses targeting a process by ID or name.
-var wmicTarget = regexp.MustCompile(`(processid|name)\s*=\s*['"]?([^'"\s)]+)`)
+var wmicTarget = lazyRegexp(`(processid|name)\s*=\s*['"]?([^'"\s)]+)`)
 
 // Process-killing and service-management command names.
 var (

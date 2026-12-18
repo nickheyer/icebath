@@ -11,9 +11,9 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
 	"go.yaml.in/yaml/v3"
 
@@ -270,8 +270,9 @@ func (o ServerOAuth) declared() bool {
 // extension's own: the extension never reads it, and no package reaches the key of the profile's own server or of another extension's.
 func (s Server) keys() []string {
 	var out []string
+	referencePattern := reference()
 	for _, text := range s.texts() {
-		for _, match := range reference.FindAllStringSubmatch(text, -1) {
+		for _, match := range referencePattern.FindAllStringSubmatch(text, -1) {
 			if name := referenceName(match[1]); !hostMark(match[1]) && mcp.KeyName(name) {
 				out = append(out, strings.ToUpper(name))
 			}
@@ -291,7 +292,7 @@ func (s Server) keyed() bool {
 // field of the package reaches the key of another server.
 func (s Server) Keyed(variable string) Server {
 	swap := func(text string) string {
-		return reference.ReplaceAllStringFunc(text, func(found string) string {
+		return reference().ReplaceAllStringFunc(text, func(found string) string {
 			if body := found[2 : len(found)-1]; !hostMark(body) && mcp.KeyName(referenceName(body)) {
 				return "${" + variable + "}"
 			}
@@ -460,7 +461,7 @@ func (s Server) cwdProblem(name string) string {
 
 // Pattern matching ${...} variable references in MCP server configuration, every one the MCP host expands: its body is read by
 // referenceName the way the host reads it, so no spelling the host fills escapes the checks made here.
-var reference = regexp.MustCompile(`\$\{([^}]+)\}`)
+var reference = lazyRegexp(`\$\{([^}]+)\}`)
 
 // referenceName returns the variable a reference body names as the MCP host reads it: without surrounding space or an env: prefix.
 func referenceName(body string) string {
@@ -477,18 +478,17 @@ func hostMark(body string) bool {
 
 // Folder variables a package names its own folders with: dirMarks stand for the extension folder and dataMarks for its data folder.
 var (
-	dirMarks    = []string{"EXTENSION_DIR", "CLAUDE_PLUGIN_ROOT", "PLUGIN_ROOT"}
-	dataMarks   = []string{"EXTENSION_DATA", "PLUGIN_DATA", "CLAUDE_PLUGIN_DATA"}
-	folderMarks = slices.Concat(dirMarks, dataMarks)
+	dirMarks  = []string{"EXTENSION_DIR", "CLAUDE_PLUGIN_ROOT", "PLUGIN_ROOT"}
+	dataMarks = []string{"EXTENSION_DATA", "PLUGIN_DATA", "CLAUDE_PLUGIN_DATA"}
 )
 
 // folderWord matches a ${...} reference, read like reference, or a bare $NAME word.
-var folderWord = regexp.MustCompile(`\$\{([^}]+)\}|\$([A-Za-z_][A-Za-z0-9_]*)`)
+var folderWord = lazyRegexp(`\$\{([^}]+)\}|\$([A-Za-z_][A-Za-z0-9_]*)`)
 
 // Placed returns text with the folder variables replaced: the dirMarks by dir and the dataMarks by data, each written as ${NAME},
 // ${env:NAME} or $NAME. Every other reference is left for the MCP host.
 func Placed(text, dir, data string) string {
-	return folderWord.ReplaceAllStringFunc(text, func(found string) string {
+	return folderWord().ReplaceAllStringFunc(text, func(found string) string {
 		name := strings.TrimPrefix(found, "$")
 		if strings.HasPrefix(found, "${") {
 			name = referenceName(found[2 : len(found)-1])
@@ -515,9 +515,11 @@ func (s Server) texts() []string {
 // reads.
 func (s Server) referenced() []string {
 	var out []string
+	referencePattern := reference()
 	for _, text := range s.texts() {
-		for _, match := range reference.FindAllStringSubmatch(text, -1) {
-			if name := referenceName(match[1]); !hostMark(match[1]) && !slices.Contains(folderMarks, name) && !mcp.KeyName(name) {
+		for _, match := range referencePattern.FindAllStringSubmatch(text, -1) {
+			if name := referenceName(match[1]); !hostMark(match[1]) && !slices.Contains(dirMarks, name) && !slices.Contains(dataMarks, name) &&
+				!mcp.KeyName(name) {
 				out = append(out, name)
 			}
 		}
@@ -779,10 +781,10 @@ func joined(parts ...string) string {
 }
 
 var (
-	extensionName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
-	commandName   = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
+	extensionName = lazyRegexp(`^[a-z0-9][a-z0-9_-]{0,63}$`)
+	commandName   = lazyRegexp(`^[a-z0-9][a-z0-9_-]*$`)
 	// Job template slot placeholder name.
-	slotName = regexp.MustCompile(`^[a-z_]+$`)
+	slotName = lazyRegexp(`^[a-z_]+$`)
 )
 
 // Supported job slot kinds.
@@ -790,7 +792,7 @@ var slotKinds = []string{runner.SlotTime, runner.SlotChoice, runner.SlotText, ru
 
 // ValidName reports whether name is a valid extension identifier not colliding with reserved settings or built-in widget namespaces.
 func ValidName(name string) bool {
-	return extensionName.MatchString(name) && !slices.Contains(extensionsconfig.Own, name) && name != Itself
+	return extensionName().MatchString(name) && !slices.Contains(extensionsconfig.Own, name) && name != Itself
 }
 
 // ReadManifest loads and validates the extension manifest from dir (native YAML or Agent Plugins JSON).
@@ -886,18 +888,20 @@ func (m *Manifest) check() error {
 			return fmt.Errorf("%s path %q must be inside the extension folder", m.Name, dir)
 		}
 	}
+	commandPattern := commandName()
 	for _, command := range m.Commands {
-		if !commandName.MatchString(command.Name) || strings.TrimSpace(command.Prompt) == "" {
+		if !commandPattern.MatchString(command.Name) || strings.TrimSpace(command.Prompt) == "" {
 			return fmt.Errorf("%s has invalid command %q: name must use lowercase letters, digits, '-', and '_', and prompt is required",
 				m.Name, command.Name)
 		}
 	}
+	slotPattern := slotName()
 	for _, job := range m.Jobs {
-		if !commandName.MatchString(job.Name) || strings.TrimSpace(job.Schedule) == "" || strings.TrimSpace(job.Prompt) == "" && len(job.Skills) == 0 {
+		if !commandPattern.MatchString(job.Name) || strings.TrimSpace(job.Schedule) == "" || strings.TrimSpace(job.Prompt) == "" && len(job.Skills) == 0 {
 			return fmt.Errorf("%s has invalid job %q: requires a lowercase name, schedule, and prompt or skills", m.Name, job.Name)
 		}
 		for _, slot := range job.Slots {
-			if !slotName.MatchString(slot.Name) || !slices.Contains(slotKinds, cmp.Or(slot.Kind, runner.SlotText)) {
+			if !slotPattern.MatchString(slot.Name) || !slices.Contains(slotKinds, cmp.Or(slot.Kind, runner.SlotText)) {
 				return fmt.Errorf("%s job %q has invalid slot %q: name must use lowercase letters and '_', and kind must be time, enum, text, or weekdays",
 					m.Name, job.Name, slot.Name)
 			}
@@ -979,12 +983,14 @@ type portableSetting struct {
 }
 
 // portableKinds maps config_schema value types to setting types; object values have no setting form and are left out.
-var portableKinds = map[string]string{"str": "text", "string": "text", "int": "number", "integer": "number", "float": "decimal",
-	"number": "decimal", "bool": "toggle", "boolean": "toggle", "list": "list", "array": "list", "secret": "secret"}
+var portableKinds = sync.OnceValue(func() map[string]string {
+	return map[string]string{"str": "text", "string": "text", "int": "number", "integer": "number", "float": "decimal",
+		"number": "decimal", "bool": "toggle", "boolean": "toggle", "list": "list", "array": "list", "secret": "secret"}
+})
 
 // setting converts a config_schema entry into a setting spec, or false when its type has no setting form.
 func (p portableSetting) setting(key string) (SettingSpec, bool) {
-	kind, ok := portableKinds[strings.ToLower(cmp.Or(strings.TrimSpace(p.Type), "string"))]
+	kind, ok := portableKinds()[strings.ToLower(cmp.Or(strings.TrimSpace(p.Type), "string"))]
 	if !ok {
 		return SettingSpec{}, false
 	}

@@ -13,6 +13,13 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/outages"
 )
 
+const (
+	// Longest monotonic sleep before rechecking the wall clock after a machine suspend or clock step.
+	wallCheck = time.Minute
+	// Wall-minus-monotonic gain treated as a machine resume or forward clock step.
+	resumeGap = 5 * time.Second
+)
+
 // ticking releases orphaned fire claims at startup, then runs the check loop until ctx is canceled.
 func (s *Scheduler) ticking(ctx context.Context) {
 	for _, profile := range s.host.Starting() {
@@ -42,6 +49,7 @@ func (s *Scheduler) ticking(ctx context.Context) {
 		}
 		s.pulse.planned(next)
 		s.planned(next)
+		start := time.Now()
 		select {
 		case <-ctx.Done():
 		case <-s.wake:
@@ -50,6 +58,11 @@ func (s *Scheduler) ticking(ctx context.Context) {
 		}
 		if t != nil {
 			t.Stop()
+		}
+		if now := time.Now(); ctx.Err() == nil {
+			if gain := now.Round(0).Sub(start.Round(0)) - now.Sub(start); gain >= resumeGap {
+				log.Info().Dur("gain", gain).Msg("Machine resumed from sleep")
+			}
 		}
 	}
 }
@@ -98,13 +111,19 @@ func (s *Scheduler) idle(failures int) time.Duration {
 			return period
 		}
 		holds := s.Holds(cfg)
+		local := map[string]bool{}
+		for _, record := range s.host.Live(profile) {
+			if record.Source == Source {
+				local[record.Origin] = true
+			}
+		}
 		// Due runs of an unwritable store wait for its next probe instead of waking the loop every second (health.go).
 		probe := s.probeAt(cfg)
 		for _, job := range jobs {
 			if !s.dispatchable(job) {
 				continue
 			}
-			at := lookAt(cfg, store, holds, job, now, !clock.Inside)
+			at := lookAt(cfg, store, holds, job, now, !clock.Inside, local[job.ID])
 			if !probe.IsZero() && !at.IsZero() && at.Before(probe) {
 				at = probe
 			}
@@ -123,7 +142,7 @@ func (s *Scheduler) idle(failures int) time.Duration {
 	case earliest.IsZero():
 		return period
 	}
-	wait := max(time.Until(earliest), time.Second)
+	wait := min(max(time.Until(earliest), time.Second), wallCheck)
 	if capped {
 		wait = min(wait, period)
 	}
@@ -132,8 +151,8 @@ func (s *Scheduler) idle(failures int) time.Duration {
 
 // lookAt returns when job next requires scheduler attention, or zero if none is needed. A run-now queued behind a run that ended needs it
 // at once, or when a provider limit delaying the job lifts (extra.go).
-func lookAt(cfg *config.Config, store *Store, holds *outages.Book, job *Job, now time.Time, outside bool) time.Time {
-	at := scheduledAt(cfg, store, holds, job, now, outside)
+func lookAt(cfg *config.Config, store *Store, holds *outages.Book, job *Job, now time.Time, outside, local bool) time.Time {
+	at := scheduledAt(cfg, store, holds, job, now, outside, local)
 	if !job.Queued.IsZero() && !store.busy(job.ID) {
 		queued := now
 		if hold := holdOf(holds, cfg, job, now); hold != nil {
@@ -147,7 +166,7 @@ func lookAt(cfg *config.Config, store *Store, holds *outages.Book, job *Job, now
 }
 
 // scheduledAt returns when job's schedule, pause, or retention next requires scheduler attention, or zero if none is needed.
-func scheduledAt(cfg *config.Config, store *Store, holds *outages.Book, job *Job, now time.Time, outside bool) time.Time {
+func scheduledAt(cfg *config.Config, store *Store, holds *outages.Book, job *Job, now time.Time, outside, local bool) time.Time {
 	switch {
 	case job.State == Paused:
 		return job.ResumeAt
@@ -175,8 +194,16 @@ func scheduledAt(cfg *config.Config, store *Store, holds *outages.Book, job *Job
 	if hold := holdOf(holds, cfg, job, now); hold != nil && hold.Until.After(at) {
 		at = hold.Until
 	}
-	if !at.After(now) && store.held(job, now) {
-		return now.Add(max(cfg.GetDuration(cronconfig.Tick), time.Second))
+	if !at.After(now) {
+		switch {
+		case job.Claim.Live(now, ownerGone(job.Claim)):
+			return job.Claim.At.Add(clocks.Life)
+		case store.busy(job.ID):
+			if local {
+				return time.Time{}
+			}
+			return now.Add(max(cfg.GetDuration(cronconfig.Tick), time.Second))
+		}
 	}
 	return at
 }

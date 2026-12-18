@@ -293,6 +293,12 @@ func TestBackdropIsIcebathByDefault(t *testing.T) {
 		if logo != Own || (art == Own) != (size != Small) || (art == None) != (size == Small) {
 			t.Errorf("size %d defaults = (%q, %q), want Own (None for Small art)", size, art, logo)
 		}
+		held.mu.Lock()
+		put := held.put
+		held.mu.Unlock()
+		if put[0][size] != art || put[1][size] != logo {
+			t.Errorf("size %d slots start at (%q, %q), want the defaults (%q, %q)", size, put[0][size], put[1][size], art, logo)
+		}
 	}
 	// Small windows show the stacked logo; tiny windows fall back to text.
 	back, err := Draw(40, 12, night)

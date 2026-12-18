@@ -6,9 +6,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/actual"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/aigateway"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/alibaba"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/alibabacodingplan"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/anthropic"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/antigravity"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/arcee"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/azurefoundry"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/bedrock"
@@ -17,9 +15,9 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/deepinfra"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/deepseek"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/fireworks"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/gemini"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/githubcopilot"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/gmi"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/google"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/huggingface"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/kilocode"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/kimicoding"
@@ -34,12 +32,10 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/openai"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/opencodezen"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/openrouter"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/qwenoauth"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/router"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/stepfun"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/tencenttokenhub"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/upstage"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/vertex"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/xai"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/xiaomi"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/zai"
@@ -48,13 +44,11 @@ import (
 func Register(registries *plugins.Registries) {
 	openai.Register(registries)
 	xai.Register(registries)
-	qwenoauth.Register(registries)
 	lmstudio.Register(registries)
 	llamacpp.Register(registries)
 	githubcopilot.Register(registries)
 	acpagent.Register(registries)
-	gemini.Register(registries)
-	antigravity.Register(registries)
+	google.Register(registries)
 	zai.Register(registries)
 	kimicoding.Register(registries)
 	stepfun.Register(registries)
@@ -64,7 +58,6 @@ func Register(registries *plugins.Registries) {
 	minimax.Register(registries)
 	anthropic.Register(registries)
 	alibaba.Register(registries)
-	alibabacodingplan.Register(registries)
 	deepseek.Register(registries)
 	nvidia.Register(registries)
 	aigateway.Register(registries)
@@ -75,7 +68,6 @@ func Register(registries *plugins.Registries) {
 	tencenttokenhub.Register(registries)
 	ollamacloud.Register(registries)
 	bedrock.Register(registries)
-	vertex.Register(registries)
 	azurefoundry.Register(registries)
 	openrouter.Register(registries)
 	router.Register(registries)

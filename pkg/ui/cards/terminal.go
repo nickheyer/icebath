@@ -1919,18 +1919,13 @@ func (t *Terminal) ReadRow(i int) string {
 	return t.sess.Emu.Text(emu.Selection{Anchor: emu.Pos{Row: row}, Head: emu.Pos{Row: row, Col: max(t.w-1, 0)}, Mode: emu.SelLines})
 }
 
-// ScrollSnapshot atomically captures total row count and an emulator-locked row reader for off-UI search.
-func (t *Terminal) ReadAll() (int, func(i int) string) {
-	if t.sess == nil {
-		return 0, func(int) string { return "" }
+// ReadAll returns a lazy snapshot function that reads emulator lines off the UI loop for background search.
+func (t *Terminal) ReadAll() func() []string {
+	sess := t.sess
+	if sess == nil {
+		return nil
 	}
-	lines := t.sess.Emu.PlainLines()
-	return len(lines), func(i int) string {
-		if i < 0 || i >= len(lines) {
-			return ""
-		}
-		return lines[i]
-	}
+	return func() []string { return sess.Emu.PlainLines() }
 }
 
 // ScrollView returns the first visible row index (from oldest retained) and viewport height.

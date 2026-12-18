@@ -7,11 +7,17 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
 	"github.com/nickheyer/icebath/v2/internal/migrate"
 )
+
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 // Export document format identifier.
 const format = "grok-bot-export"
@@ -58,26 +64,26 @@ const prompt = "I'm moving to another assistant and need a complete, machine-rea
 	"name; they will be merged on import.\n"
 
 var (
-	// Markdown fenced JSON code block matcher.
-	fence = regexp.MustCompile("(?s)```(?:json)?\\s*\\n(.*?)\\n```")
-	// Patterns matching common API keys, tokens, and bearer credentials for redaction.
-	tokens = regexp.MustCompile(`\b(?:sk-[A-Za-z0-9_-]{16,}|xox[abprs]-[A-Za-z0-9-]{10,}|gh[pousr]_[A-Za-z0-9]{20,}|` +
+	// Markdown fenced JSON code block matcher, compiled on first use.
+	fence = lazyRegexp("(?s)```(?:json)?\\s*\\n(.*?)\\n```")
+	// Patterns matching common API keys, tokens, and bearer credentials for redaction, compiled on first use.
+	tokens = lazyRegexp(`\b(?:sk-[A-Za-z0-9_-]{16,}|xox[abprs]-[A-Za-z0-9-]{10,}|gh[pousr]_[A-Za-z0-9]{20,}|` +
 		`eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})|(?i:bearer\s+[A-Za-z0-9._~+/-]{20,})`)
-	// Normalizes typographic quotes into straight ASCII quotes for JSON parsing.
-	quotes = strings.NewReplacer("“", `"`, "”", `"`, "‘", "'", "'", "'")
+	// Normalizes typographic quotes into straight ASCII quotes for JSON parsing, built on first use.
+	quotes = sync.OnceValue(func() *strings.Replacer { return strings.NewReplacer("“", `"`, "”", `"`, "‘", "'", "'", "'") })
 	// List fields merged across split export documents for the same bot.
 	lists = []string{"routines", "skills", "apps", "memories", "user_facts"}
 	// Trigger names representing scheduled execution.
 	scheduled = []string{"schedule", "scheduled", "time", "cron", "interval"}
-	// 5-field cron or simple "every N <unit>" interval patterns.
-	cronFields = regexp.MustCompile(`^[0-9*/,\-A-Za-z]+(\s+[0-9*/,\-A-Za-z?LW#]+){4}$`)
-	everySpan  = regexp.MustCompile(`(?i)^every\s+\d+\s*(s|m|h|d|sec|min|hour|day|second|minute)s?$`)
+	// 5-field cron or simple "every N <unit>" interval patterns, compiled on first use.
+	cronFields = lazyRegexp(`^[0-9*/,\-A-Za-z]+(\s+[0-9*/,\-A-Za-z?LW#]+){4}$`)
+	everySpan  = lazyRegexp(`(?i)^every\s+\d+\s*(s|m|h|d|sec|min|hour|day|second|minute)s?$`)
 )
 
 // parse extracts and merges Grok Bot definitions from JSON or fenced JSON blocks in text.
 func parse(text string) ([]migrate.Bot, error) {
 	var candidates []string
-	blocks := fence.FindAllStringSubmatch(text, -1)
+	blocks := fence().FindAllStringSubmatch(text, -1)
 	for _, block := range blocks {
 		candidates = append(candidates, block[1])
 	}
@@ -118,7 +124,7 @@ func parse(text string) ([]migrate.Bot, error) {
 
 // load parses candidate as a Grok Bot export envelope, or wraps bare bot objects/arrays when bare is true.
 func load(candidate string, bare bool) map[string]any {
-	for _, attempt := range []string{candidate, trailing(candidate), trailing(quotes.Replace(candidate))} {
+	for _, attempt := range []string{candidate, trailing(candidate), trailing(quotes().Replace(candidate))} {
 		var data any
 		if json.Unmarshal([]byte(attempt), &data) != nil {
 			continue
@@ -308,7 +314,7 @@ func schedule(text string) bool {
 	if _, err := time.Parse(time.RFC3339, text); err == nil {
 		return true
 	}
-	return cronFields.MatchString(text) || everySpan.MatchString(text)
+	return cronFields().MatchString(text) || everySpan().MatchString(text)
 }
 
 // merge combines split export entries sharing the same bot name, deduplicating list items.
@@ -364,7 +370,7 @@ func union[T any](held, more []T, key func(T) string) []T {
 func redact(bot *migrate.Bot) int {
 	n := 0
 	masked := func(text string) string {
-		return tokens.ReplaceAllStringFunc(text, func(string) string {
+		return tokens().ReplaceAllStringFunc(text, func(string) string {
 			n++
 			return "[redacted]"
 		})

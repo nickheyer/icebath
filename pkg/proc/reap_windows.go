@@ -37,7 +37,7 @@ func Main(program func()) {
 			console()
 			program()
 		},
-		stopped: stopping,
+		stopped: stopping(),
 	}
 	err := svc.Run("", s)
 	if !s.entered.Load() {

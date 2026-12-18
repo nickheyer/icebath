@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -63,33 +64,36 @@ const (
 	deny = "deny"
 )
 
-var roomsKeys = []keys.Action{
-	{ID: "rooms.stop", Context: roomsContext, Label: "stop", Doc: "Stop the work in the selected room", Default: []string{"s"}},
-	{ID: "rooms.continue", Context: roomsContext, Label: "continue", Doc: "Continue the paused discussion", Default: []string{"c"}},
-	{ID: "rooms.disbanded", Context: roomsContext, Label: "disbanded", Doc: "Show or hide disbanded rooms", Default: []string{"tab"}},
-	{ID: "rooms.approve", Context: roomsContext, Label: "approve once", Doc: "Approve the member's request once",
-		Default: []string{"y"}},
-	{ID: "rooms.deny", Context: roomsContext, Label: "deny", Doc: "Deny the member's request", Default: []string{"n"}},
-	{ID: "rooms.retry", Context: roomsContext, Label: "retry", Doc: "Retry the selected reply", Default: []string{"r"}},
-	{ID: "rooms.discard", Context: roomsContext, Label: "discard", Doc: "Discard the selected reply and continue",
-		Default: []string{"d"}},
-	{ID: "rooms.save", Context: roomsContext, Label: "save", Doc: "Save the selected file to the working directory",
-		Default: []string{"w"}},
-	// Leader-chorded actions for open room windows (avoids macOS Alt-key character issues)
-	{ID: "rooms.room.page", Context: roomContext, Label: "room",
-		Doc: "Open the room page: pending items, members, files, and actions"},
-	{ID: "rooms.room.attach", Context: roomContext, Label: "attach", Doc: "Attach a local file to the next message"},
-	{ID: "rooms.room.detach", Context: roomContext, Label: "drop files", Doc: "Remove files attached to the next message"},
-	{ID: "rooms.room.files", Context: roomContext, Label: "files", Doc: "Open or save a file from room messages"},
-	{ID: "rooms.room.continue", Context: roomContext, Label: "continue", Doc: "Continue the paused discussion"},
-	{ID: "rooms.room.stop", Context: roomContext, Label: "stop", Doc: "Stop the work in the room"},
-	keys.Leading("room", "rooms.room.attach", "attach", "Attach a file to the next message", "u"),
-	keys.Leading("room", "rooms.room.detach", "drop files", "Remove files attached to the next message", "U"),
-	keys.Leading("room", "rooms.room.files", "files", "Open or save a file from room messages", "F"),
-	keys.Leading("room", "rooms.room.page", "room", "Open the room page: pending items, members, and files", "M", "P"),
-	keys.Leading("room", "rooms.room.continue", "continue", "Continue the paused discussion", "G"),
-	keys.Leading("room", "rooms.room.stop", "stop", "Stop the work running in the room", "X"),
-}
+// roomsKeys lists the Rooms screen actions, built the first time the screen is made.
+var roomsKeys = sync.OnceValue(func() []keys.Action {
+	return []keys.Action{
+		{ID: "rooms.stop", Context: roomsContext, Label: "stop", Doc: "Stop the work in the selected room", Default: []string{"s"}},
+		{ID: "rooms.continue", Context: roomsContext, Label: "continue", Doc: "Continue the paused discussion", Default: []string{"c"}},
+		{ID: "rooms.disbanded", Context: roomsContext, Label: "disbanded", Doc: "Show or hide disbanded rooms", Default: []string{"tab"}},
+		{ID: "rooms.approve", Context: roomsContext, Label: "approve once", Doc: "Approve the member's request once",
+			Default: []string{"y"}},
+		{ID: "rooms.deny", Context: roomsContext, Label: "deny", Doc: "Deny the member's request", Default: []string{"n"}},
+		{ID: "rooms.retry", Context: roomsContext, Label: "retry", Doc: "Retry the selected reply", Default: []string{"r"}},
+		{ID: "rooms.discard", Context: roomsContext, Label: "discard", Doc: "Discard the selected reply and continue",
+			Default: []string{"d"}},
+		{ID: "rooms.save", Context: roomsContext, Label: "save", Doc: "Save the selected file to the working directory",
+			Default: []string{"w"}},
+		// Leader-chorded actions for open room windows (avoids macOS Alt-key character issues)
+		{ID: "rooms.room.page", Context: roomContext, Label: "room",
+			Doc: "Open the room page: pending items, members, files, and actions"},
+		{ID: "rooms.room.attach", Context: roomContext, Label: "attach", Doc: "Attach a local file to the next message"},
+		{ID: "rooms.room.detach", Context: roomContext, Label: "drop files", Doc: "Remove files attached to the next message"},
+		{ID: "rooms.room.files", Context: roomContext, Label: "files", Doc: "Open or save a file from room messages"},
+		{ID: "rooms.room.continue", Context: roomContext, Label: "continue", Doc: "Continue the paused discussion"},
+		{ID: "rooms.room.stop", Context: roomContext, Label: "stop", Doc: "Stop the work in the room"},
+		keys.Leading("room", "rooms.room.attach", "attach", "Attach a file to the next message", "u"),
+		keys.Leading("room", "rooms.room.detach", "drop files", "Remove files attached to the next message", "U"),
+		keys.Leading("room", "rooms.room.files", "files", "Open or save a file from room messages", "F"),
+		keys.Leading("room", "rooms.room.page", "room", "Open the room page: pending items, members, and files", "M", "P"),
+		keys.Leading("room", "rooms.room.continue", "continue", "Continue the paused discussion", "G"),
+		keys.Leading("room", "rooms.room.stop", "stop", "Stop the work running in the room", "X"),
+	}
+})
 
 type screens struct{}
 
@@ -107,7 +111,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 		Short:   "Chat with several profiles in one room",
 		Slash:   []string{"rooms"},
 		Usage:   "[open <room>|<command> ...]",
-		Actions: roomsKeys,
+		Actions: roomsKeys(),
 		Where:   map[string]string{roomsContext: "rooms", roomContext: "an open room"},
 		Open:    func(kit *tui.Kit, argument string) tea.Cmd { return d.at(kit).lobby(argument) },
 		// Restore a persisted room window from its key; its title loads asynchronously
@@ -135,7 +139,7 @@ type desk struct {
 
 // Binds the desk to kit and registers its status bar reporter for the active run.
 func (d *desk) at(kit *tui.Kit) *desk {
-	if kit != nil && d.kit != kit {
+	if kit != nil && kit.WM != nil && d.kit != kit {
 		d.kit = kit
 		kit.Report(d.report)
 	}
@@ -287,7 +291,7 @@ func ago(stamp *timestamppb.Timestamp) string {
 
 // Sanitizes untrusted room, member, or peer text for safe multi-line terminal rendering.
 func drawable(text string) string {
-	return term.StripToolMetadata(term.SanitizeDisplay(text))
+	return term.CleanText(text)
 }
 
 // Sanitizes untrusted text and collapses whitespace and newlines into a single line.

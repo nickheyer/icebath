@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"fmt"
+	"hash/crc32"
 	"io"
 	"io/fs"
 	"path"
@@ -19,14 +20,82 @@ import (
 // Executable permissions and nested project files like go.mod are preserved; decoded on first use.
 func Archive(data []byte) fs.FS {
 	a := &archive{load: sync.OnceValues(func() (*tree, error) { return decodeArchive(data) })}
+	a.paths = sync.OnceValue(func() []string { return walkPaths(a, ".") })
 	a.skills = sync.OnceValue(func() []treeSkill { return readTreeSkills(a) })
+	a.mark = sync.OnceValue(func() string {
+		return fmt.Sprintf("%d:%08x:%08x", len(data), crc32.Checksum(data, crc32.MakeTable(crc32.Castagnoli)), crc32.ChecksumIEEE(data))
+	})
 	return a
+}
+
+// ArchiveMark returns the content mark of an archive made by Archive: the size and two independent checksums of its compressed bytes,
+// computed once without decoding. It reports false for any other fs.FS.
+func ArchiveMark(files fs.FS) (string, bool) {
+	if a, ok := files.(*archive); ok {
+		return a.mark(), true
+	}
+	return "", false
 }
 
 type archive struct {
 	load func() (*tree, error)
+	// Every path of the tree in the order treePaths gives, listed once
+	paths func() []string
 	// Cached skills in path order, populated once.
 	skills func() []treeSkill
+	// Digests of folders of the tree, each computed once, keyed by digestKey
+	digests sync.Map
+	// Size and two independent 32-bit checksums of the compressed bytes, computed once without decoding. Two different archives match on
+	// all three only by a chance near one in 2^64, and both checksums run on processor instructions where the platform has them
+	mark func() string
+}
+
+// under returns the paths below dir in the order treePaths gives, as a window of the full list that callers only read. The paths below
+// one folder lie together in that order, right after the folder itself, since paths compare folder by folder.
+func (a *archive) under(dir string) []string {
+	all := a.paths()
+	if dir == "." {
+		return all[:len(all):len(all)]
+	}
+	if !fs.ValidPath(dir) {
+		return nil
+	}
+	start, found := slices.BinarySearchFunc(all, strings.Split(dir, "/"), func(p string, parts []string) int {
+		return slices.Compare(strings.Split(p, "/"), parts)
+	})
+	if found {
+		start++
+	}
+	end := start
+	for end < len(all) && strings.HasPrefix(all[end], dir+"/") {
+		end++
+	}
+	return all[start:end:end]
+}
+
+// digestKey keys a folder's digest by the folder and whether runtime caches count.
+type digestKey struct {
+	dir     string
+	runtime bool
+}
+
+// digested is a folder digest and whether every file of the folder could be read.
+type digested struct {
+	digest string
+	whole  bool
+}
+
+// digest returns what hashTree returns for dir, computing it once per folder and runtime flag. The archive never changes, so the first
+// answer holds for the life of the process.
+func (a *archive) digest(dir string, runtime bool) (string, bool) {
+	key := digestKey{dir: dir, runtime: runtime}
+	if known, ok := a.digests.Load(key); ok {
+		d := known.(digested)
+		return d.digest, d.whole
+	}
+	digest, whole := hashTree(a, dir, runtime)
+	a.digests.Store(key, digested{digest: digest, whole: whole})
+	return digest, whole
 }
 
 type tree struct {

@@ -157,12 +157,12 @@ func joins(env *tools.Env) bool {
 }
 
 // Surfaces without a user chat thread.
-var nonMessaging = map[string]bool{"": true, "acp": true, "api_server": true, "cli": true, "codex": true, "gateway": true, "kanban": true, "local": true,
-	"msgraph_webhook": true, "tool": true, "tui": true, "webhook": true, "oneshot": true, "subagent": true, "desktop": true}
+var nonMessaging = []string{"", "acp", "api_server", "cli", "codex", "gateway", "kanban", "local", "msgraph_webhook", "tool", "tui", "webhook",
+	"oneshot", "subagent", "desktop"}
 
 // inlineChats reports whether a messaging platform session joins subagents inline according to config.
 func inlineChats(settings *config.Config, platform string) bool {
-	if nonMessaging[strings.ToLower(strings.TrimSpace(platform))] {
+	if slices.Contains(nonMessaging, strings.ToLower(strings.TrimSpace(platform))) {
 		return false
 	}
 	switch settings.GetString(delegationconfig.GatewayMode) {
@@ -620,7 +620,7 @@ func (a *Agent) parallel(ctx context.Context, b *batch, running []*child, honour
 			delete(pending, f.c)
 			results = append(results, f.e)
 			a.async.recordChild(b, f.e, honour)
-			if !honour && b.unit != "" && failedStatuses[f.e.Status] && !waitingOnResume(f.e) && len(pending) > 0 {
+			if !honour && b.unit != "" && slices.Contains(failedStatuses, f.e.Status) && !waitingOnResume(f.e) && len(pending) > 0 {
 				a.async.taskFailed(b, f.e)
 			}
 		case <-stopped:

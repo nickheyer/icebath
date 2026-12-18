@@ -11,6 +11,10 @@ const (
 	Script = Key + ".script_timeout"
 	// Number of recent delivery records retained.
 	Kept = Key + ".kept_deliveries"
+	// Maximum events queued on disk while a profile is paused.
+	HeldMost = Key + ".held_most"
+	// Maximum disk space for events queued while a profile is paused.
+	HeldBytes = Key + ".held_bytes"
 	// Duration the previous signing secret remains valid after rotation.
 	Overlap = Key + ".rotation_overlap"
 	// Static webhook routes declared in configuration alongside UI-created hooks.

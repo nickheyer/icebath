@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -146,20 +147,20 @@ const (
 	cnbcChart = "https://ts-api.cnbc.com/harmony/app/charts/1D.json"
 )
 
-// pairShape matches crypto pairs formatted as BASE-QUOTE (e.g. BTC-USD).
-var pairShape = regexp.MustCompile(`^([A-Z0-9]{2,10})-([A-Z]{3,5})$`)
+// pairShape matches crypto pairs formatted as BASE-QUOTE (e.g. BTC-USD), compiled on first use.
+var pairShape = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^([A-Z0-9]{2,10})-([A-Z]{3,5})$`) })
 
 // pair accepts crypto pairs for Coinbase as-is.
-func pair(symbol string) (string, bool) { return symbol, pairShape.MatchString(symbol) }
+func pair(symbol string) (string, bool) { return symbol, pairShape().MatchString(symbol) }
 
 // stock accepts non-pair ticker symbols.
 func stock(symbol string) (string, bool) {
-	return symbol, symbol != "" && !pairShape.MatchString(symbol)
+	return symbol, symbol != "" && !pairShape().MatchString(symbol)
 }
 
 // slashed formats crypto pairs with a slash for Twelve Data (e.g. BTC/USD).
 func slashed(symbol string) (string, bool) {
-	if parts := pairShape.FindStringSubmatch(symbol); parts != nil {
+	if parts := pairShape().FindStringSubmatch(symbol); parts != nil {
 		return parts[1] + "/" + parts[2], true
 	}
 	return symbol, symbol != ""
@@ -167,7 +168,7 @@ func slashed(symbol string) (string, bool) {
 
 // cnbcSpelling converts USD crypto pairs to Coin Metrics format (e.g. BTC.CM=).
 func cnbcSpelling(symbol string) (string, bool) {
-	if parts := pairShape.FindStringSubmatch(symbol); parts != nil {
+	if parts := pairShape().FindStringSubmatch(symbol); parts != nil {
 		return parts[1] + ".CM=", parts[2] == "USD"
 	}
 	return symbol, symbol != ""

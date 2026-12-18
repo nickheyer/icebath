@@ -39,19 +39,33 @@ var variables = []string{"AZURE_TENANT_ID", "AZURE_CLIENT_ID", "AZURE_CLIENT_SEC
 	"AZURE_POD_IDENTITY_AUTHORITY_HOST", "IDENTITY_ENDPOINT", "IDENTITY_HEADER", "IDENTITY_SERVER_THUMBPRINT", "IMDS_ENDPOINT", "MSI_ENDPOINT", "MSI_SECRET",
 	"DEFAULT_IDENTITY_CLIENT_ID"}
 
-// overlay maps Azure environment variables to account config fields.
-var overlay = map[string]string{"AZURE_TENANT_ID": azurefoundryconfig.TenantID, "AZURE_CLIENT_ID": azurefoundryconfig.ClientID,
-	"AZURE_CLIENT_SECRET": azurefoundryconfig.ClientSecret, "AZURE_CLIENT_CERTIFICATE_PATH": azurefoundryconfig.CertificatePath,
-	"AZURE_CLIENT_CERTIFICATE_PASSWORD": azurefoundryconfig.CertificatePassword}
+// overlay maps Azure environment variables to account config fields, built on first use.
+var overlay = sync.OnceValue(func() map[string]string {
+	return map[string]string{"AZURE_TENANT_ID": azurefoundryconfig.TenantID, "AZURE_CLIENT_ID": azurefoundryconfig.ClientID,
+		"AZURE_CLIENT_SECRET": azurefoundryconfig.ClientSecret, "AZURE_CLIENT_CERTIFICATE_PATH": azurefoundryconfig.CertificatePath,
+		"AZURE_CLIENT_CERTIFICATE_PASSWORD": azurefoundryconfig.CertificatePassword}
+})
 
-// secretOf maps credential type names to their user-facing source descriptions.
-var secretOf = map[string]string{"EnvironmentCredential": "the AZURE_ variables", "ClientSecretCredential": "AZURE_CLIENT_SECRET",
-	"CertificateCredential": "AZURE_CLIENT_CERTIFICATE_PATH", "WorkloadIdentityCredential": "AZURE_FEDERATED_TOKEN_FILE",
-	"UsernamePasswordCredential": "AZURE_PASSWORD"}
+// secretOf returns the user-facing source description of a secret-based credential type name, or an empty string for any other.
+func secretOf(name string) string {
+	switch name {
+	case "EnvironmentCredential":
+		return "the AZURE_ variables"
+	case "ClientSecretCredential":
+		return "AZURE_CLIENT_SECRET"
+	case "CertificateCredential":
+		return "AZURE_CLIENT_CERTIFICATE_PATH"
+	case "WorkloadIdentityCredential":
+		return "AZURE_FEDERATED_TOKEN_FILE"
+	case "UsernamePasswordCredential":
+		return "AZURE_PASSWORD"
+	}
+	return ""
+}
 
 // sourceOf returns the display source name for an Entra credential type.
 func sourceOf(name string) string {
-	return cmp.Or(secretOf[name], SignedInBy(name))
+	return cmp.Or(secretOf(name), SignedInBy(name))
 }
 
 // Source provides Azure Foundry credentials (API key or Microsoft Entra ID tokens).
@@ -135,13 +149,14 @@ func scopeOf(setting string) string {
 // and reports whether own service principal fields are set.
 func env(account credentials.Account) (environment, bool) {
 	owned := false
+	fields := overlay()
 	if account.Name != "" {
-		for _, field := range overlay {
+		for _, field := range fields {
 			owned = owned || strings.TrimSpace(account.Fields.GetString(field)) != ""
 		}
 	}
 	return func(name string) (string, bool) {
-		if field, ok := overlay[name]; ok && account.Name != "" {
+		if field, ok := fields[name]; ok && account.Name != "" {
 			if value := strings.TrimSpace(account.Fields.GetString(field)); value != "" {
 				return value, true
 			}
@@ -287,7 +302,7 @@ func (s *Source) Credential(account credentials.Account) (credentials.Credential
 	switch name := m.answered(); {
 	case m.own:
 		credential.Origin = credentials.Saved
-	case secretOf[name] != "":
+	case secretOf(name) != "":
 		credential.Origin, credential.Source = credentials.Environment, sourceOf(name)
 	default:
 		credential.Origin, credential.Source = credentials.External, sourceOf(cmp.Or(name, "DefaultAzureCredential"))

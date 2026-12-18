@@ -1,6 +1,9 @@
 package tty
 
-import "strings"
+import (
+	"strings"
+	"sync"
+)
 
 // Identity describes the detected terminal emulator and any multiplexer or SSH session wrapping it.
 type Identity struct {
@@ -71,17 +74,19 @@ func named(getenv func(string) string) string {
 	return term
 }
 
-// titles maps recognized terminal identifiers to display names.
-var titles = map[string]string{
-	"kitty": "kitty", "ghostty": "Ghostty", "wezterm": "WezTerm", "konsole": "Konsole", "rio": "Rio", "vscode": "the VS Code terminal",
-	"iterm": "iTerm2", "mintty": "mintty", "hyper": "Hyper", "foot": "foot", "xterm": "xterm", "mlterm": "mlterm", "alacritty": "Alacritty",
-	"warp": "Warp", "apple": "macOS Terminal", "urxvt": "urxvt", "vte": "a VTE terminal", "linux": "the Linux console",
-	"dumb": "a dumb terminal",
-}
+// titles maps recognized terminal identifiers to display names, built on first use.
+var titles = sync.OnceValue(func() map[string]string {
+	return map[string]string{
+		"kitty": "kitty", "ghostty": "Ghostty", "wezterm": "WezTerm", "konsole": "Konsole", "rio": "Rio", "vscode": "the VS Code terminal",
+		"iterm": "iTerm2", "mintty": "mintty", "hyper": "Hyper", "foot": "foot", "xterm": "xterm", "mlterm": "mlterm",
+		"alacritty": "Alacritty", "warp": "Warp", "apple": "macOS Terminal", "urxvt": "urxvt", "vte": "a VTE terminal",
+		"linux": "the Linux console", "dumb": "a dumb terminal",
+	}
+})
 
 // Title returns the display name for the terminal, falling back to i.Name or "this terminal".
 func (i Identity) Title() string {
-	if title, ok := titles[i.Name]; ok {
+	if title, ok := titles()[i.Name]; ok {
 		return title
 	}
 	if i.Name != "" {

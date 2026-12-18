@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	langfuseconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/langfuse/config"
@@ -26,8 +27,8 @@ const (
 	tailLines = 15
 )
 
-// numberedLine matches a line-numbered read_file output line.
-var numberedLine = regexp.MustCompile(`^\s*(\d+)\|(.*)$`)
+// numberedLine matches a line-numbered read_file output line, compiled on first use.
+var numberedLine = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^\s*(\d+)\|(.*)$`) })
 
 // readFacts lists metadata fields preserved on shortened file-read outputs.
 var readFacts = []string{"total_lines", "file_size", "truncated", "is_binary", "is_image", "hint", "_warning", "mime_type", "dimensions",
@@ -378,8 +379,9 @@ func shorten(value map[string]any, tool string, args map[string]any) (map[string
 	}
 	var lines []any
 	if text != "" {
+		numbered := numberedLine()
 		for line := range strings.SplitSeq(text, "\n") {
-			match := numberedLine.FindStringSubmatch(strings.TrimRight(line, "\r"))
+			match := numbered.FindStringSubmatch(strings.TrimRight(line, "\r"))
 			if match == nil {
 				lines = nil
 				break

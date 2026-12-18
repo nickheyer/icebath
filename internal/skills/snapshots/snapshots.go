@@ -5,6 +5,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,6 +18,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -38,16 +40,27 @@ const (
 )
 
 // excluded lists tree entries omitted from snapshots and preserved across restores.
-// .usage.json.lock must stay in place because restoring may happen while it is locked.
-var excluded = map[string]bool{".curator_backups": true, ".hub": true, ".locks": true, ".git": true, ".archive": true,
-	".curator_ledger.jsonl": true, ".usage.json.lock": true}
+// .usage.json.lock must stay in place because restoring may happen while it is locked. .bundled_synced records the files of this
+// computer as the last sync that changed nothing saw them, so a copy of it is never worth restoring. .bundled_copying names copies under
+// way, which a restored tree does not hold, so restoring one would have the next start remove restored skills.
+var excluded = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{".curator_backups": true, ".hub": true, ".locks": true, ".git": true, ".archive": true,
+		".curator_ledger.jsonl": true, ".usage.json.lock": true, ".bundled_synced": true, ".bundled_copying": true}
+})
 
 // Transient lists tool-managed directories omitted from snapshots and skill changelogs.
-var Transient = map[string]bool{".venv": true, "venv": true, "env": true, ".env": true, "node_modules": true, "__pycache__": true,
-	".pytest_cache": true, ".mypy_cache": true, ".ruff_cache": true, ".git": true}
+var Transient = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{".venv": true, "venv": true, "env": true, ".env": true, "node_modules": true, "__pycache__": true,
+		".pytest_cache": true, ".mypy_cache": true, ".ruff_cache": true, ".git": true}
+})
 
 // idPattern matches snapshot directory names (UTC timestamp with optional collision suffix).
-var idPattern = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}Z(-\d{2})?$`)
+var idPattern = lazyRegexp(`^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}Z(-\d{2})?$`)
+
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 // Sentinel errors for missing trees, missing snapshots, and missing skill folders.
 var (
@@ -98,8 +111,8 @@ func Left(rel string, dir bool) bool {
 	if !dir {
 		folders = parts[:len(parts)-1]
 	}
-	return slices.ContainsFunc(parts, func(p string) bool { return excluded[p] }) ||
-		slices.ContainsFunc(folders, func(p string) bool { return Transient[p] })
+	return slices.ContainsFunc(parts, func(p string) bool { return excluded()[p] }) ||
+		slices.ContainsFunc(folders, func(p string) bool { return Transient()[p] })
 }
 
 // entry represents a directory, regular file, or symlink in a tree or snapshot.
@@ -206,6 +219,11 @@ func (s Store) Take(tree, reason, run string, now time.Time) (Snapshot, error) {
 		}
 	}
 	err = pack(entries, filepath.Join(dest, Archive))
+	// The manifest vouches for the archive, so the archive and its folder are on the disk before the manifest is written. A crash before
+	// then leaves a folder without a manifest, which listing skips.
+	if err == nil {
+		err = fsx.Durable(context.Background(), s.Dir, []string{filepath.Join(dest, Archive)})
+	}
 	if err == nil {
 		var info os.FileInfo
 		if info, err = os.Stat(filepath.Join(dest, Archive)); err == nil {
@@ -364,7 +382,7 @@ func PackageFiles(snap Snapshot, prefixes []string) (map[string][]byte, error) {
 
 // Get loads a complete snapshot by ID, returning ErrGone if missing or invalid.
 func (s Store) Get(id string) (Snapshot, error) {
-	if !idPattern.MatchString(id) {
+	if !idPattern().MatchString(id) {
 		return Snapshot{}, ErrGone
 	}
 	dir := filepath.Join(s.Dir, id)
@@ -408,11 +426,12 @@ func (s Store) Strays() (unrestored, broken []string, err error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	ids := idPattern()
 	for _, e := range entries {
 		switch {
 		case strings.HasPrefix(e.Name(), unrestoredPrefix):
 			unrestored = append(unrestored, filepath.Join(s.Dir, e.Name()))
-		case idPattern.MatchString(e.Name()):
+		case ids.MatchString(e.Name()):
 			if _, err := s.Get(e.Name()); err != nil {
 				broken = append(broken, filepath.Join(s.Dir, e.Name()))
 			}
@@ -554,8 +573,9 @@ func (s Store) Restore(snap Snapshot, tree, folder string) error {
 			os.RemoveAll(staging)
 			return err
 		}
+		skipped := excluded()
 		for _, e := range top {
-			if !excluded[e.Name()] {
+			if !skipped[e.Name()] {
 				replaced = append(replaced, e.Name())
 			}
 		}
@@ -617,6 +637,9 @@ func (s Store) Restore(snap Snapshot, tree, folder string) error {
 		}
 		return -1
 	})
+	// The restored entries reach the disk as one batch before the replaced ones in staging are carried back or removed, so a crash never
+	// loses both, and each restored file is whole or still missing, never empty or cut.
+	b := fsx.NewBatch(tree)
 	for _, rel := range paths {
 		e, target := entries[rel], filepath.Join(tree, filepath.FromSlash(rel))
 		top, _, _ := strings.Cut(rel, "/")
@@ -627,20 +650,29 @@ func (s Store) Restore(snap Snapshot, tree, folder string) error {
 		switch {
 		case e.dir:
 			if err := os.MkdirAll(target, 0o755); err != nil {
+				b.Drop("")
 				return fail(err)
 			}
+			b.Add(target)
 		case e.link != "":
 			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+				b.Drop("")
 				return fail(err)
 			}
 			if err := os.Symlink(e.link, target); err != nil {
+				b.Drop("")
 				return fail(err)
 			}
+			b.Add(target)
 		default:
-			if err := fsx.Write(target, e.data, e.mode); err != nil {
+			if err := b.Write(target, e.data, e.mode); err != nil {
+				b.Drop("")
 				return fail(err)
 			}
 		}
+	}
+	if err := b.Commit(context.Background()); err != nil {
+		return fail(err)
 	}
 	if stranded := carry(staging, tree); len(stranded) > 0 {
 		kept, err := s.strand(staging, snap.ID)
@@ -662,9 +694,11 @@ func carry(staging, tree string) []string {
 		if err != nil {
 			return
 		}
+		skipped := excluded()
+		fleeting := Transient()
 		for _, e := range entries {
 			p := filepath.Join(dir, e.Name())
-			if !excluded[e.Name()] && !(e.IsDir() && Transient[e.Name()]) {
+			if !skipped[e.Name()] && !(e.IsDir() && fleeting[e.Name()]) {
 				if e.IsDir() {
 					walk(p)
 				}

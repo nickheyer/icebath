@@ -335,7 +335,7 @@ func (a *Agent) compress(ctx context.Context, r *run, settings *config.Config, e
 	}
 	p := r.pricing()
 	list = keepReply(p, history, list, env.Session)
-	list, heads := a.carry(env, list)
+	list, heads := a.carry(parent, env, list)
 	list = withUserTurn(history, list)
 	if original, candidate := p.estimate(history), p.estimate(list); candidate > original {
 		if salvaged := salvage(p, engine, history, list, heads, original); salvaged != nil {
@@ -1472,8 +1472,8 @@ func salvage(p pricing, engine contexts.Engine, original, candidate []*sessionsv
 }
 
 // carry replaces older tool state blocks and appends current carried tool state and pruned-skill notices to the compacted messages.
-func (a *Agent) carry(env *contexts.Env, list []*sessionsv1.Message) ([]*sessionsv1.Message, []string) {
-	carried := a.tools.Carried(&tools.Env{Config: env.Config, Window: env.Window}, env.Session)
+func (a *Agent) carry(ctx context.Context, env *contexts.Env, list []*sessionsv1.Message) ([]*sessionsv1.Message, []string) {
+	carried := a.tools.Carried(ctx, &tools.Env{Config: env.Config, Window: env.Window}, env.Session)
 	if len(carried) == 0 {
 		return list, nil
 	}
@@ -1748,15 +1748,11 @@ func (a *Agent) moveOnto(ctx context.Context, r *run, next string) error {
 	}
 	mode := a.approvals.SessionMode(previous)
 	a.mu.Lock()
-	if a.runs == nil {
-		a.runs = map[string]*run{}
-	}
-	life := a.lifeLocked()
 	delete(a.runs, previous)
 	a.runs[next] = r
-	if started, ok := life.turns[previous]; ok {
-		delete(life.turns, previous)
-		life.turns[next] = started
+	if started, ok := a.life.turns[previous]; ok {
+		delete(a.life.turns, previous)
+		a.life.turns[next] = started
 	}
 	a.carryNotesLocked(previous, next)
 	a.mu.Unlock()
@@ -1779,7 +1775,7 @@ func (a *Agent) moveOnto(ctx context.Context, r *run, next string) error {
 	if a.contexts != nil {
 		a.contexts.Move(previous, next)
 	}
-	a.moveViews(ctx, profile, previous, next)
+	a.moveViews(profile, previous, next)
 	a.stir()
 	log.Info().Msgf("Compression continued session %s in %s", previous, next)
 	r.mu.Lock()

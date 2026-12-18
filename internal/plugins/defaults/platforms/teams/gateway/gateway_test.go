@@ -368,3 +368,20 @@ func TestTeamsAddresses(t *testing.T) {
 		}
 	}
 }
+
+// TestTeamsPatterns verifies button style hints, the object ID shape that opens a 1:1 chat, and the file ID read from an ETag.
+func TestTeamsPatterns(t *testing.T) {
+	if looks := styles(); len(looks) != 3 || looks[gateway.ButtonGo] != "positive" || looks[gateway.ButtonMain] != "positive" ||
+		looks[gateway.ButtonStop] != "destructive" {
+		t.Errorf("styles() = %v", looks)
+	}
+	for id, want := range map[string]bool{"11111111-aaaa-BBBB-1111-111111111111": true, "29:ada": false,
+		"11111111-1111-1111-1111-11111111111": false, "x11111111-1111-1111-1111-111111111111": false} {
+		if got := objectID().MatchString(id); got != want {
+			t.Errorf("objectID matches %q = %t, want %t", id, got, want)
+		}
+	}
+	if got := itemID().FindString(`"{11111111-2222-3333-4444-555555555555},2"`); got != "11111111-2222-3333-4444-555555555555" {
+		t.Errorf("itemID in an ETag = %q", got)
+	}
+}

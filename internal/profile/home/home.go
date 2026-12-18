@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode"
 )
 
@@ -45,7 +46,12 @@ const suffixMost = 48
 const idMost = min(4294967294, math.MaxInt)
 
 // profileName matches valid profile directory names.
-var profileName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
+var profileName = lazyRegexp(`^[a-z0-9][a-z0-9_-]{0,63}$`)
+
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 // Facts describes the process environment and system state used to resolve Home.
 type Facts struct {
@@ -97,11 +103,41 @@ func (h Home) Open() bool {
 
 // Resolve computes the Home directory path, permissions, and ownership from Facts.
 func Resolve(f Facts) (Home, error) {
-	h := Home{UID: -1, GID: -1, Mode: Private, Made: Private}
-	getenv := f.Getenv
-	if getenv == nil {
-		getenv = func(string) string { return "" }
+	h, err := f.root(func() string { return f.Cwd })
+	if err != nil {
+		return h, err
 	}
+	h.mode(f, func() string { return f.Managed }, func() bool { return f.Contained })
+	h.owner(f, f.env())
+	return h, nil
+}
+
+// Kept returns the Kept that Resolve reports for f, or "" when Resolve fails. The working directory, the package manager and the
+// container check cost system calls, so Kept takes them as cwd, managed and contained in place of the Cwd, Managed and Contained fields
+// of f, and calls each only when the answer depends on it: cwd when ICEBATH_HOME names a relative path, managed off Windows, and
+// contained when no variable or earlier fact decides who keeps the modes.
+func Kept(f Facts, cwd, managed func() string, contained func() bool) string {
+	h, err := f.root(cwd)
+	if err != nil {
+		return ""
+	}
+	h.mode(f, managed, contained)
+	return h.Kept
+}
+
+// env returns the Getenv of f, or a lookup that finds nothing when f has none.
+func (f Facts) env() func(name string) string {
+	if f.Getenv == nil {
+		return func(string) string { return "" }
+	}
+	return f.Getenv
+}
+
+// root resolves the directory path, suffix and any pinned profile from f, with private modes and unchanged ownership. It calls cwd for
+// the working directory only when ICEBATH_HOME names a relative path.
+func (f Facts) root(cwd func() string) (Home, error) {
+	h := Home{UID: -1, GID: -1, Mode: Private, Made: Private}
+	getenv := f.env()
 	suffix, problem := Suffix(getenv(SuffixVariable))
 	if problem != "" {
 		h.Refused = append(h.Refused, problem)
@@ -109,15 +145,16 @@ func Resolve(f Facts) (Home, error) {
 	if raw := strings.TrimSpace(getenv(Variable)); raw != "" {
 		dir := expand(raw, f.User, getenv)
 		if !filepath.IsAbs(dir) {
-			if f.Cwd == "" {
+			at := cwd()
+			if at == "" {
 				return h, fmt.Errorf("%s is %q, a relative path, without a working directory. Provide an absolute "+
 					"path, such as %s.", Variable, raw, filepath.Join(string(filepath.Separator)+"srv", Name))
 			}
-			dir = filepath.Join(f.Cwd, dir)
+			dir = filepath.Join(at, dir)
 		}
 		dir = filepath.Clean(dir)
 		h.Root = dir
-		if filepath.Base(filepath.Dir(dir)) == "profiles" && profileName.MatchString(filepath.Base(dir)) {
+		if filepath.Base(filepath.Dir(dir)) == "profiles" && profileName().MatchString(filepath.Base(dir)) {
 			h.Root, h.Pinned = filepath.Dir(filepath.Dir(dir)), filepath.Base(dir)
 		}
 		if suffix != "" {
@@ -131,8 +168,6 @@ func Resolve(f Facts) (Home, error) {
 		}
 		h.Root, h.Suffix = filepath.Join(f.Config, Name+suffix), suffix
 	}
-	h.mode(f, getenv)
-	h.owner(f, getenv)
 	return h, nil
 }
 
@@ -201,8 +236,10 @@ func Octal(mode fs.FileMode) string {
 	return fmt.Sprintf("%04o", bits)
 }
 
-// mode determines directory permissions and records warnings when ICEBATH_HOME_MODE is invalid or overridden.
-func (h *Home) mode(f Facts, getenv func(string) string) {
+// mode determines directory permissions and records warnings when ICEBATH_HOME_MODE is invalid or overridden. It calls managed for the
+// package manager only off Windows, and contained only when no variable or earlier fact decides who keeps the modes.
+func (h *Home) mode(f Facts, managed func() string, contained func() bool) {
+	getenv := f.env()
 	asked := strings.TrimSpace(getenv(ModeVariable))
 	var mode fs.FileMode
 	var err error
@@ -212,6 +249,10 @@ func (h *Home) mode(f Facts, getenv func(string) string) {
 			asked = ""
 		}
 	}
+	manager := ""
+	if !f.Windows {
+		manager = managed()
+	}
 	switch {
 	case f.Windows:
 		h.Kept = "Windows"
@@ -220,18 +261,18 @@ func (h *Home) mode(f Facts, getenv func(string) string) {
 			h.Refused = append(h.Refused, ModeVariable+" is ignored because Windows uses ACLs instead of "+
 				"POSIX modes, so icebath creates owner-only directories.")
 		}
-	case f.Managed != "":
-		h.Kept = "the package manager " + f.Managed
+	case manager != "":
+		h.Kept = "the package manager " + manager
 		h.Made = 0o770
 		if asked != "" {
-			h.Refused = append(h.Refused, ModeVariable+" is ignored because "+f.Managed+" manages installation directory modes.")
+			h.Refused = append(h.Refused, ModeVariable+" is ignored because "+manager+" manages installation directory modes.")
 		}
 	case asked != "":
 		h.Mode, h.Made, h.ModeAsked = mode, mode, true
 	case strings.TrimSpace(getenv(SkipVariable)) != "":
 		h.Kept = SkipVariable
 		h.Made = 0o777
-	case strings.TrimSpace(getenv(ContainerVariable)) != "" || f.Contained:
+	case strings.TrimSpace(getenv(ContainerVariable)) != "" || contained():
 		h.Kept = "the container"
 		h.Made = 0o777
 	default:

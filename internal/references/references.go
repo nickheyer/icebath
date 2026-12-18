@@ -215,7 +215,12 @@ func (h *References) Observing(observe func(Expanded)) {
 }
 
 // Valid prefix name pattern: lowercase letter followed by lowercase letters, digits, dashes, or underscores.
-var named = regexp.MustCompile(`^[a-z][a-z0-9_-]*$`)
+var named = lazyRegexp(`^[a-z][a-z0-9_-]*$`)
+
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 // Known returns active prefixes for cfg in registration order, skipping invalid or duplicate names.
 func (h *References) Known(cfg *config.Config) []Prefix {
@@ -227,10 +232,11 @@ func (h *References) Known(cfg *config.Config) []Prefix {
 func (h *References) sorted(cfg *config.Config) ([]Prefix, []string) {
 	var known, left []string
 	var out []Prefix
+	namePattern := named()
 	for _, prefix := range h.Prefixes(cfg) {
 		from := cmp.Or(prefix.From, "a plugin")
 		switch {
-		case !named.MatchString(prefix.Name):
+		case !namePattern.MatchString(prefix.Name):
 			left = append(left, fmt.Sprintf("Prefix %q from %s was ignored: prefix names must start with a lowercase letter and contain only lowercase letters, "+
 				"digits, dashes, and underscores.", prefix.Name, from))
 		case prefix.Expand == nil:
@@ -283,11 +289,11 @@ func (h *References) Stripped(cfg *config.Config, text string) string {
 		last = ref.Ends
 	}
 	out.WriteString(text[last:])
-	return strings.TrimSpace(spaces.ReplaceAllString(out.String(), " "))
+	return strings.TrimSpace(spaces().ReplaceAllString(out.String(), " "))
 }
 
 // Collapses consecutive spaces and tabs left behind after stripping references.
-var spaces = regexp.MustCompile(`[ \t]{2,}`)
+var spaces = lazyRegexp(`[ \t]{2,}`)
 
 // Block icon markers grouped by attachment type.
 const (

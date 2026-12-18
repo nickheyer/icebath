@@ -7,7 +7,9 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
@@ -18,11 +20,16 @@ import (
 	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
 )
 
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
+
 // Call kinds for extension voices, recognizers and wake engines.
 var (
-	voiceKind      = extensions.KindOf(&protocolv1.Voice{})
-	recognizerKind = extensions.KindOf(&protocolv1.Recognizer{})
-	wakeKind       = extensions.KindOf(&protocolv1.WakeEngine{})
+	voiceKind      = sync.OnceValue(func() string { return extensions.KindOf(&protocolv1.Voice{}) })
+	recognizerKind = sync.OnceValue(func() string { return extensions.KindOf(&protocolv1.Recognizer{}) })
+	wakeKind       = sync.OnceValue(func() string { return extensions.KindOf(&protocolv1.WakeEngine{}) })
 )
 
 // frameLimit is the RPC timeout for processing a single wake-engine audio frame.
@@ -90,7 +97,7 @@ func engine(cfg *config.Config, guest *extensions.Guest, item extensions.Item[*p
 				profiles = append(profiles, &protocolv1.WakePhrase{Profile: p.Profile, Phrase: p.Phrase})
 			}
 			var detector protocolv1.Detector
-			err := guest.Call(ctx, wakeKind, item.Key, &protocolv1.WakeOpen{Phrase: wake.Phrase, Sensitivity: wake.Sensitivity, Frames: int32(wake.Frames),
+			err := guest.Call(ctx, wakeKind(), item.Key, &protocolv1.WakeOpen{Phrase: wake.Phrase, Sensitivity: wake.Sensitivity, Frames: int32(wake.Frames),
 				Profiles: profiles}, &detector, 0)
 			if err != nil {
 				return nil, err
@@ -120,7 +127,7 @@ func (h *hotword) Process(frame []int16) (bool, error) {
 		h.pcm = append(h.pcm, byte(sample), byte(uint16(sample)>>8))
 	}
 	var heard protocolv1.WakeHeard
-	if err := h.guest.Ask(context.Background(), wakeKind, h.key, &protocolv1.WakeFrame{Handle: h.handle, Pcm: h.pcm}, &heard, frameLimit); err != nil {
+	if err := h.guest.Ask(context.Background(), wakeKind(), h.key, &protocolv1.WakeFrame{Handle: h.handle, Pcm: h.pcm}, &heard, frameLimit); err != nil {
 		return false, err
 	}
 	if heard.GetFired() {
@@ -136,11 +143,11 @@ func (h *hotword) LastMatch() (string, string, bool) {
 
 func (h *hotword) Reset() error {
 	h.phrase, h.profile = "", ""
-	return h.guest.Ask(context.Background(), wakeKind, h.key, &protocolv1.WakeReset{Handle: h.handle}, nil, frameLimit)
+	return h.guest.Ask(context.Background(), wakeKind(), h.key, &protocolv1.WakeReset{Handle: h.handle}, nil, frameLimit)
 }
 
 func (h *hotword) Close() {
-	h.guest.Ask(context.Background(), wakeKind, h.key, &protocolv1.WakeClose{Handle: h.handle}, nil, frameLimit)
+	h.guest.Ask(context.Background(), wakeKind(), h.key, &protocolv1.WakeClose{Handle: h.handle}, nil, frameLimit)
 }
 
 func (s services) Checks(*config.Config) []doctor.Check {

@@ -54,6 +54,8 @@ type Announce struct {
 	Purpose  Purpose
 	Settings string
 	Profile  string
+	// Supervisor overrides Supervised when Kind is set.
+	Supervisor Supervisor
 	// Optional callback returning the OS start timestamp for pid.
 	Started func(pid int) (int64, bool)
 }
@@ -171,8 +173,6 @@ type Presence struct {
 	// restarts marks the coming stop of this process as a planned restart, and restarted holds the requests it was called for.
 	restarts  func()
 	restarted map[string]bool
-	// An update awaiting a possible service manager restart. The updater can still skip it.
-	updateRestart string
 	// restarter restarts this process through its own service manager once its active work finishes, or nil when it cannot.
 	restarter func(why string) error
 	// idle holds why this process ends at its first idle moment, or empty when no such end is pending. idled wakes the watcher when
@@ -188,8 +188,12 @@ type Presence struct {
 func Present(announce Announce, busy func() string, end func()) (*Presence, error) {
 	p := &Presence{busy: busy, end: end, change: make(chan struct{}), answered: map[string]Ack{}, idled: make(chan struct{}, 1),
 		stop: make(chan struct{}), done: make(chan struct{})}
+	sup := announce.Supervisor
+	if sup.Kind == "" {
+		sup = Supervised()
+	}
 	p.self = Process{PID: os.Getpid(), Purpose: announce.Purpose, Install: ID(), Program: program(), Build: Running(),
-		Settings: announce.Settings, Profile: announce.Profile, Supervisor: Supervised(), Since: time.Now()}
+		Settings: announce.Settings, Profile: announce.Profile, Supervisor: sup, Since: time.Now()}
 	if announce.Started != nil {
 		p.self.Start, _ = announce.Started(p.self.PID)
 	}
@@ -220,27 +224,35 @@ func Present(announce Announce, busy func() string, end func()) (*Presence, erro
 	return p, nil
 }
 
-// save writes the current process record to disk.
+// save publishes the current process record without waiting for the disk. Processes reads an entry only while its lock is held by the
+// live process it names, and a crash or a reboot frees that lock, so an entry left behind is removed unread and never needs to be
+// durable.
 func (p *Presence) save() error {
 	data, err := json.Marshal(p.self)
 	if err != nil {
 		return err
 	}
-	return fsx.Write(recordPath(p.self.key), data, 0o600)
+	return fsx.Publish(recordPath(p.self.key), data, 0o600)
 }
 
-// SetProfile updates the active profile in this process's registry record.
+// SetProfile updates the active profile in this process's registry record, writing only when it changes.
 func (p *Presence) SetProfile(profile string) error {
 	if p == nil {
 		return nil
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.release == nil {
+	if p.release == nil || p.self.Profile == profile {
 		return nil
 	}
+	was := p.self.Profile
 	p.self.Profile = profile
-	return p.save()
+	if err := p.save(); err != nil {
+		// The record on disk still has the old profile, so the next call writes again.
+		p.self.Profile = was
+		return err
+	}
+	return nil
 }
 
 // Self returns a snapshot of this process's registry record.
@@ -375,7 +387,7 @@ func (p *Presence) settle() {
 		if _, ok := readAsk(id); ok {
 			ack.State, ack.At = Ending, time.Now()
 			if data, err := json.Marshal(ack); err == nil {
-				fsx.Write(filepath.Join(answersDir(id), p.self.key+".json"), data, 0o600)
+				fsx.Publish(filepath.Join(answersDir(id), p.self.key+".json"), data, 0o600)
 			}
 		}
 		p.answered[id] = ack

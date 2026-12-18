@@ -15,6 +15,7 @@ import (
 
 	"connectrpc.com/connect/v2"
 
+	"github.com/nickheyer/icebath/v2/internal/approvals"
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/credentials"
 	"github.com/nickheyer/icebath/v2/internal/models"
@@ -22,6 +23,8 @@ import (
 	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
 	"github.com/nickheyer/icebath/v2/internal/server"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
+	"github.com/nickheyer/icebath/v2/internal/skills"
+	"github.com/nickheyer/icebath/v2/internal/terminal"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/internal/transport"
 	"github.com/nickheyer/icebath/v2/pkg/acp"
@@ -42,6 +45,9 @@ type registrant struct {
 	providers *provider.Registry
 	sessions  *sessions.Registry
 	tools     *tools.Registry
+	approvals *approvals.Approvals
+	terminal  *terminal.Terminal
+	skills    *skills.Registry
 	// Spawns the ACP subprocess for a request.
 	start func(ctx context.Context, l launch) (*process, error)
 	// Active subprocesses tracked so none outlive icebath.
@@ -177,8 +183,10 @@ func (r *registrant) look(command string, lookup func(name string) (string, bool
 
 // Register registers the ACP transport, credential checks, model catalog, and server shutdown hook.
 func Register(registry *transport.Registry, creds *credentials.Registry, catalog *models.Registry, cfg *config.Config,
-	providers *provider.Registry, stores *sessions.Registry, toolset *tools.Registry, served *server.Registry) {
-	r := &registrant{config: cfg, providers: providers, sessions: stores, tools: toolset, start: start}
+	providers *provider.Registry, stores *sessions.Registry, toolset *tools.Registry, served *server.Registry,
+	gate *approvals.Approvals, shells *terminal.Terminal, skillSet *skills.Registry) {
+	r := &registrant{config: cfg, providers: providers, sessions: stores, tools: toolset, approvals: gate, terminal: shells,
+		skills: skillSet, start: start}
 	registry.Register(r)
 	creds.Register(r)
 	catalog.Register(r)
@@ -199,7 +207,7 @@ func (r *registrant) instance(cfg *config.Config, route provider.Route) (provide
 	if instance, ok := r.providers.Instance(cfg, route.Provider); ok {
 		return instance, nil
 	}
-	if spec, ok := r.providers.Spec(cmp.Or(route.Spec, route.Provider)); ok && spec.Mode == provider.ModeACP {
+	if spec, ok := r.providers.Spec(cmp.Or(route.Spec, route.Provider)); ok && (spec.Mode == provider.ModeACP || spec.ProcessCommand != "") {
 		view := cfg.View(providerconfig.Key).View(spec.Name)
 		if spec.Resolve != nil {
 			spec = spec.Resolve(spec, view)
@@ -268,7 +276,7 @@ func (r *registrant) List(ctx context.Context, env *models.Env) ([]provider.Fact
 	if err != nil {
 		return nil, false
 	}
-	s, err := r.open(asking, cfg, route, instance, dir, false, nil)
+	s, err := r.open(asking, cfg, route, instance, openOptions{dir: dir})
 	if err != nil {
 		return nil, false
 	}
@@ -284,19 +292,32 @@ type client struct {
 
 func (c *client) Route() provider.Route { return c.route }
 
-// folder returns the session working directory, falling back to the user's home directory.
-func (r *registrant) folder(ctx context.Context, cfg *config.Config, session string) string {
-	if session != "" && r.sessions != nil {
+// location returns the session working directory (falling back to the user's home directory) and client surface name.
+func (r *registrant) location(ctx context.Context, cfg *config.Config, request *provider.Request) (dir, source string) {
+	source = strings.TrimSpace(request.Source)
+	if request.Session != nil && request.Session.Folder != "" {
+		if info, err := os.Stat(request.Session.Folder); err == nil && info.IsDir() {
+			dir = request.Session.Folder
+		}
+	}
+	if request.SessionID != "" && r.sessions != nil && (dir == "" || source == "") {
 		if store, err := r.sessions.Of(cfg); err == nil {
-			if kept, err := store.Get(ctx, session); err == nil {
-				if info, err := os.Stat(kept.GetDirectory()); err == nil && info.IsDir() {
-					return kept.GetDirectory()
+			if kept, err := store.Get(ctx, request.SessionID); err == nil {
+				if dir == "" {
+					if info, err := os.Stat(kept.GetDirectory()); err == nil && info.IsDir() {
+						dir = kept.GetDirectory()
+					}
+				}
+				if source == "" {
+					source = sessions.Surface(kept)
 				}
 			}
 		}
 	}
-	dir, _ := os.UserHomeDir()
-	return dir
+	if dir == "" {
+		dir, _ = os.UserHomeDir()
+	}
+	return dir, source
 }
 
 // Stream runs an ACP subprocess for one request, streaming text/reasoning deltas and extracting tool calls.
@@ -319,7 +340,15 @@ func (c *client) Stream(ctx context.Context, request *provider.Request, fn provi
 	}
 	ctx, cancel := context.WithDeadline(ctx, until)
 	defer cancel()
-	s, err := c.r.open(ctx, cfg, c.route, instance, c.r.folder(ctx, cfg, request.SessionID), true, fn)
+	dir, source := c.r.location(ctx, cfg, request)
+	s, err := c.r.open(ctx, cfg, c.route, instance, openOptions{
+		dir:       dir,
+		files:     true,
+		sessionID: request.SessionID,
+		source:    source,
+		host:      request.Session,
+		fn:        fn,
+	})
 	if err != nil {
 		return nil, err
 	}

@@ -22,8 +22,10 @@ import (
 var registries = []string{"clawhub", "skills.sh", "github", "lobehub", "browse-sh"}
 
 // registryTitles maps registry source IDs to display titles.
-var registryTitles = map[string]string{"clawhub": "ClawHub", "skills.sh": "skills.sh", "github": "GitHub", "lobehub": "LobeHub",
-	"browse-sh": "browse.sh"}
+var registryTitles = sync.OnceValue(func() map[string]string {
+	return map[string]string{"clawhub": "ClawHub", "skills.sh": "skills.sh", "github": "GitHub", "lobehub": "LobeHub",
+		"browse-sh": "browse.sh"}
+})
 
 // listBudget limits how long a single registry catalog fetch may take during index rebuild.
 const listBudget = 25 * time.Minute
@@ -71,7 +73,7 @@ func Rebuild(ctx context.Context, client *http.Client, token string) ([]byte, []
 	for i, source := range registries {
 		entries, kept := merged(fresh[i], whole[i], held[source])
 		all = append(all, entries...)
-		found := Listed{Source: source, Title: registryTitles[source], Skills: len(entries), Whole: whole[i], Kept: kept}
+		found := Listed{Source: source, Title: registryTitles()[source], Skills: len(entries), Whole: whole[i], Kept: kept}
 		if kept > 0 {
 			found.From = from
 		}
@@ -110,7 +112,7 @@ func listRegistry(ctx context.Context, source string, at *reach, gh *github) ([]
 	case "skills.sh":
 		return skillsShCatalog(ctx, at, skillsShSitemap)
 	case "github":
-		return tapsCatalog(ctx, gh, defaultTaps)
+		return tapsCatalog(ctx, gh, defaultTaps())
 	case "lobehub":
 		return lobeHubCatalog(ctx, at, lobeHubIndex)
 	case "browse-sh":

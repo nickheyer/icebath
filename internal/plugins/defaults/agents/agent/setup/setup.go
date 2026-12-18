@@ -118,14 +118,24 @@ func (s steps) Blank(cfg *config.Config) []setup.Blank {
 	return []setup.Blank{{Key: agentconfig.MaxTurns, To: 0, Title: setting.Title, Said: setting.Say(0)}}
 }
 
-// Human-readable descriptions for ToolProgress display modes.
-var progressWords = map[string]string{display.ProgressOff: "hide tool calls",
-	display.ProgressNew: "show changing tool calls", display.ProgressAll: "show all tool calls",
-	display.ProgressVerbose: "show all tool calls with inputs"}
+// progressWords describes a ToolProgress display mode in plain words, and reports whether it knows the mode.
+func progressWords(mode string) (string, bool) {
+	switch mode {
+	case display.ProgressOff:
+		return "hide tool calls", true
+	case display.ProgressNew:
+		return "show changing tool calls", true
+	case display.ProgressAll:
+		return "show all tool calls", true
+	case display.ProgressVerbose:
+		return "show all tool calls with inputs", true
+	}
+	return "", false
+}
 
 // Reports the current ToolProgress display setting.
 func (s steps) defaults(_ context.Context, cfg *config.Config) firstrun.Found {
-	if words, ok := progressWords[cfg.GetString(agentconfig.ToolProgress)]; ok {
+	if words, ok := progressWords(cfg.GetString(agentconfig.ToolProgress)); ok {
 		return firstrun.Found{Done: true, Said: strs.Capital(words) + "."}
 	}
 	return firstrun.Found{Done: true}

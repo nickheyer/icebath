@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"regexp"
 	"strconv"
 	"sync"
 	"time"
@@ -13,7 +12,7 @@ import (
 )
 
 // glibcRelease matches the glibc version reported by getconf (glibc 2.39) or ldd (ldd (GNU libc) 2.39).
-var glibcRelease = regexp.MustCompile(`(?m)(?:^glibc |GNU libc\)? |GLIBC )(\d+)\.(\d+)`)
+var glibcRelease = lazyRegexp(`(?m)(?:^glibc |GNU libc\)? |GLIBC )(\d+)\.(\d+)`)
 
 // glibc returns the host glibc version as (major, minor), probed once per process.
 var glibc = sync.OnceValues(func() ([2]int, error) {
@@ -43,7 +42,7 @@ var glibc = sync.OnceValues(func() ([2]int, error) {
 
 // parseGlibc extracts the (major, minor) glibc version from getconf or ldd output.
 func parseGlibc(text string) ([2]int, bool) {
-	m := glibcRelease.FindStringSubmatch(text)
+	m := glibcRelease().FindStringSubmatch(text)
 	if m == nil {
 		return [2]int{}, false
 	}

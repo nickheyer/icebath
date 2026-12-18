@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
@@ -36,8 +37,8 @@ const (
 	keptFor = 7 * 24 * time.Hour
 )
 
-// rangeSpec matches a single page ("3") or page range ("2-5").
-var rangeSpec = regexp.MustCompile(`^(\d+)(?:\s*-\s*(\d+))?$`)
+// rangeSpec matches a single page ("3") or page range ("2-5"), compiled on first use.
+var rangeSpec = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^(\d+)(?:\s*-\s*(\d+))?$`) })
 
 // Range parses a page selection spec against total pages, defaulting to 1..min(total, MaxPages) when empty.
 func Range(spec string, total int) (int, int, error) {
@@ -48,7 +49,7 @@ func Range(spec string, total int) (int, int, error) {
 	if spec == "" {
 		return 1, min(total, MaxPages), nil
 	}
-	m := rangeSpec.FindStringSubmatch(spec)
+	m := rangeSpec().FindStringSubmatch(spec)
 	if m == nil {
 		return 0, 0, fmt.Errorf("Invalid page selection: %s. Enter a page (3) or range (2-5).", spec)
 	}
@@ -95,10 +96,12 @@ func Run(ctx context.Context, argv []string, limit time.Duration) (Output, error
 	return Output{Stdout: stdout.Bytes(), Stderr: stderr.Bytes()}, nil
 }
 
-// poppler maps package manager names to poppler package names.
-var poppler = map[string]string{"apt-get": "poppler-utils", "dnf": "poppler-utils", "yum": "poppler-utils", "zypper": "poppler-tools",
-	"pacman": "poppler", "apk": "poppler-utils", "brew": "poppler", "port": "poppler", "pkg": "poppler", "winget": "oschwartz10612.Poppler",
-	"scoop": "poppler", "choco": "poppler"}
+// poppler maps package manager names to poppler package names, built on first use.
+var poppler = sync.OnceValue(func() map[string]string {
+	return map[string]string{"apt-get": "poppler-utils", "dnf": "poppler-utils", "yum": "poppler-utils", "zypper": "poppler-tools",
+		"pacman": "poppler", "apk": "poppler-utils", "brew": "poppler", "port": "poppler", "pkg": "poppler",
+		"winget": "oschwartz10612.Poppler", "scoop": "poppler", "choco": "poppler"}
+})
 
 // Missing describes missing poppler binaries and platform installation instructions.
 type Missing struct {
@@ -129,7 +132,7 @@ func Lacks(has func(program string) bool) *Missing {
 	if len(missing) == 0 {
 		return nil
 	}
-	return &Missing{Programs: missing, Packages: poppler}
+	return &Missing{Programs: missing, Packages: poppler()}
 }
 
 // Header reports whether head contains a "%PDF-" header within the first 1024 bytes.

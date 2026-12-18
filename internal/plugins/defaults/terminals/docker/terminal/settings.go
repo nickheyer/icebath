@@ -16,6 +16,18 @@ import (
 	terminalconfig "github.com/nickheyer/icebath/v2/internal/terminal/config"
 )
 
+// networkKind selects how a Docker container connects to the network.
+type networkKind int
+
+const (
+	// networkOn uses Docker's default bridge network.
+	networkOn networkKind = iota
+	// networkNone disables all container networking (--network=none).
+	networkNone
+	// networkProxyOnly attaches the container only to the internal egress network.
+	networkProxyOnly
+)
+
 // options stores resolved container settings for a profile.
 type options struct {
 	image string
@@ -32,8 +44,10 @@ type options struct {
 	forward []string
 	env     map[string]string
 	network bool
-	asUser  bool
-	extra   []string
+	// Attach the container only to the internal proxy egress network.
+	proxyOnly bool
+	asUser    bool
+	extra     []string
 	// Reuse existing containers instead of creating new ones.
 	reuse  bool
 	shm    string
@@ -43,6 +57,18 @@ type options struct {
 	sessionScoped bool
 	// Unexpanded setting values mapped to their expanded forms for display.
 	said terminal.Said
+}
+
+// networkKind returns the container network isolation mode from Network and Required key proxy settings.
+func (o *options) networkKind() networkKind {
+	switch {
+	case !o.network:
+		return networkNone
+	case o.proxyOnly:
+		return networkProxyOnly
+	default:
+		return networkOn
+	}
 }
 
 // readOptions resolves Docker container options from profile configuration.

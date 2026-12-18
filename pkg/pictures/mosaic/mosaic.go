@@ -6,6 +6,7 @@ import (
 	"image/color"
 	"math"
 	"math/bits"
+	"sync"
 )
 
 // Sub is the sub-cell sample grid resolution per cell (8x8).
@@ -20,8 +21,9 @@ const (
 	closer = 1e-9
 )
 
-// linear converts 8-bit sRGB channel values to linear light.
-var linear = func() (lut [256]float32) {
+// linear converts 8-bit sRGB channel values to linear light, built on first use.
+var linear = sync.OnceValue(func() *[256]float32 {
+	var lut [256]float32
 	for i := range lut {
 		if v := float64(i) / 255; v <= 0.04045 {
 			lut[i] = float32(v / 12.92)
@@ -29,13 +31,15 @@ var linear = func() (lut [256]float32) {
 			lut[i] = float32(math.Pow((v+0.055)/1.055, 2.4))
 		}
 	}
-	return lut
-}()
+	return &lut
+})
 
 // curveSteps is the lookup table resolution for linear-to-sRGB conversion.
 const curveSteps = 4096
 
-var curve = func() (lut [curveSteps + 1]float32) {
+// curve converts linear light to sRGB at curveSteps+1 evenly spaced points, built on first use.
+var curve = sync.OnceValue(func() *[curveSteps + 1]float32 {
+	var lut [curveSteps + 1]float32
 	for i := range lut {
 		if v := float64(i) / curveSteps; v <= 0.0031308 {
 			lut[i] = float32(v * 12.92)
@@ -43,8 +47,8 @@ var curve = func() (lut [curveSteps + 1]float32) {
 			lut[i] = float32(1.055*math.Pow(v, 1/2.4) - 0.055)
 		}
 	}
-	return lut
-}()
+	return &lut
+})
 
 // screened converts linear light [0, 1] to sRGB [0, 1] via linear interpolation.
 func screened(v float32) float32 {
@@ -56,7 +60,8 @@ func screened(v float32) float32 {
 	}
 	at := v * curveSteps
 	i := int(at)
-	return curve[i] + (curve[i+1]-curve[i])*(at-float32(i))
+	lut := curve()
+	return lut[i] + (lut[i+1]-lut[i])*(at-float32(i))
 }
 
 // Canvas is a Sub-sampled linear-light image buffer.
@@ -125,15 +130,16 @@ func (c *Canvas) Draw(img *image.NRGBA, src image.Rectangle, x, y, w, h int) {
 // squeeze downsamples one source image row horizontally into linear premultiplied samples.
 func squeeze(line []float32, img *image.NRGBA, src image.Rectangle, row int, across []span) {
 	base := img.PixOffset(src.Min.X, src.Min.Y+row)
+	lut := linear()
 	for tx, part := range across {
 		var r, g, b, a float32
 		at := base + 4*part.from
 		for _, weight := range part.weights {
 			p := img.Pix[at : at+4 : at+4]
 			cover := float32(p[3]) / 255 * weight
-			r += linear[p[0]] * cover
-			g += linear[p[1]] * cover
-			b += linear[p[2]] * cover
+			r += lut[p[0]] * cover
+			g += lut[p[1]] * cover
+			b += lut[p[2]] * cover
 			a += cover
 			at += 4
 		}
@@ -177,8 +183,8 @@ type block struct {
 	count int
 }
 
-// blocks lists half, quarter, and eighth block glyphs (fg/bg swapping handles complementary shapes).
-var blocks = func() []block {
+// blocks lists half, quarter, and eighth block glyphs (fg/bg swapping handles complementary shapes), built on first use.
+var blocks = sync.OnceValue(func() []block {
 	of := func(glyph string, in func(x, y int) bool) block {
 		b := block{glyph: glyph}
 		for y := range Sub {
@@ -212,12 +218,13 @@ var blocks = func() []block {
 		}
 	}
 	return out
-}()
+})
 
 // Cells converts the canvas into terminal cells over surface, selecting the best block glyph and two colors per cell.
 func (c *Canvas) Cells(surface color.Color) [][]Cell {
 	r, g, b, _ := surface.RGBA()
-	behind := [3]float32{linear[r>>8], linear[g>>8], linear[b>>8]}
+	lut := linear()
+	behind := [3]float32{lut[r>>8], lut[g>>8], lut[b>>8]}
 	width := c.cols * Sub
 	out := make([][]Cell, c.rows)
 	var samples [Sub * Sub][3]float32
@@ -257,8 +264,9 @@ func fit(samples *[Sub * Sub][3]float32) Cell {
 	}
 	best, off := -1, squares-dot(total, total)/n
 	var fg, bg [3]float64
+	shapes := blocks()
 	if off > even {
-		for i, b := range blocks {
+		for i, b := range shapes {
 			var in [3]float64
 			for fills := b.fills; fills != 0; fills &= fills - 1 {
 				s := samples[bits.TrailingZeros64(fills)]
@@ -276,7 +284,7 @@ func fit(samples *[Sub * Sub][3]float32) Cell {
 	if best < 0 {
 		return Cell{Glyph: " ", Bg: tone([3]float64{total[0] / n, total[1] / n, total[2] / n})}
 	}
-	return Cell{Glyph: blocks[best].glyph, Fg: tone(fg), Bg: tone(bg)}
+	return Cell{Glyph: shapes[best].glyph, Fg: tone(fg), Bg: tone(bg)}
 }
 
 func dot(a, b [3]float64) float64 { return a[0]*b[0] + a[1]*b[1] + a[2]*b[2] }

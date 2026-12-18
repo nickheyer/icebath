@@ -1,12 +1,15 @@
 package generation
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -198,4 +201,49 @@ func (o *origins) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	io.WriteString(w, "{}")
+}
+
+func TestIdleAndPostEnforceReplySizeLimit(t *testing.T) {
+	if _, err := Idle(bytes.NewReader(make([]byte, 17)), time.Second, 16, nil); err == nil {
+		t.Fatal("Idle allowed a body larger than most, want *TooLarge")
+	} else if large, ok := errors.AsType[*TooLarge](err); !ok || large.Most != 16 {
+		t.Fatalf("Idle error = %T (%v), want *TooLarge{Most: 16}", err, err)
+	}
+	if got, err := Idle(bytes.NewReader(make([]byte, 16)), time.Second, 16, nil); err != nil || len(got) != 16 {
+		t.Fatalf("Idle at exact limit = %d bytes, %v, want 16, nil", len(got), err)
+	}
+	oversize := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		chunk := make([]byte, 1<<20)
+		for range 65 {
+			if _, err := w.Write(chunk); err != nil {
+				return
+			}
+		}
+	}))
+	defer oversize.Close()
+	reply, failure := Post(context.Background(), func(string) string { return "" }, oversize.URL, nil, map[string]string{"prompt": "hi"},
+		5*time.Second, 10*time.Second, "Stub", nil)
+	if reply != nil || failure == nil || !strings.Contains(failure.Error, "The response exceeded the 64 MB limit.") {
+		t.Fatalf("Post over 65 MiB returned reply=%v failure=%+v, want 64 MB limit error", reply, failure)
+	}
+}
+
+func TestSaveRefusesOversizedPayloadWithoutLeavingAFile(t *testing.T) {
+	job := cacher(t)
+	oversized := make([]byte, stores()[Image].max+1)
+	path, err := job.Save(Image, oversized, "big", "png")
+	if err == nil || path != "" || !strings.Contains(err.Error(), "25MB cap") {
+		t.Fatalf("Save above image cap = %q, %v, want 25MB cap error", path, err)
+	}
+	dir, err := Dir(job.Config, Image)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("image cache dir has %d files after refused Save, want 0", len(entries))
+	}
 }

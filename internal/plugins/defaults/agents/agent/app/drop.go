@@ -3,6 +3,7 @@ package app
 import (
 	"regexp"
 	"strings"
+	"sync"
 
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -12,8 +13,13 @@ import (
 // quoteMarks lists quoting delimiters tried in order by referenceTo.
 const quoteMarks = "`\"'"
 
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
+
 // lineRange matches a trailing :line or :start-end suffix in a reference.
-var lineRange = regexp.MustCompile(`:[0-9]+(-[0-9]+)?$`)
+var lineRange = lazyRegexp(`:[0-9]+(-[0-9]+)?$`)
 
 // referenceTo formats a file or folder path as an @file or @folder reference, quoting as needed.
 func referenceTo(path string, folder bool) string {
@@ -24,7 +30,7 @@ func referenceTo(path string, folder bool) string {
 	if path == "" {
 		return ""
 	}
-	if !strings.ContainsAny(path, " \t\r\n"+quoteMarks) && !strings.ContainsAny(path[len(path)-1:], ",.;!?)]}") && !lineRange.MatchString(path) {
+	if !strings.ContainsAny(path, " \t\r\n"+quoteMarks) && !strings.ContainsAny(path[len(path)-1:], ",.;!?)]}") && !lineRange().MatchString(path) {
 		return prefix + path
 	}
 	for _, mark := range quoteMarks {

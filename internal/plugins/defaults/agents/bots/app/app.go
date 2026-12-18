@@ -206,7 +206,7 @@ func (d *desk) unpause(hub *cards.Hub, bot *botsv1.Bot, then func() tea.Cmd) tea
 
 // drawable strips terminal escape sequences, control characters, bidi overrides, and tag characters while preserving line breaks.
 func drawable(text string) string {
-	return term.StripToolMetadata(term.SanitizeDisplay(text))
+	return term.CleanText(text)
 }
 
 // plain sanitizes text and collapses whitespace and line breaks into a single line.

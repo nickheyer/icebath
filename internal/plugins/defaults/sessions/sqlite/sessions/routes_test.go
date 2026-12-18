@@ -200,7 +200,7 @@ func TestCompressionLineageClimbsContinuationsOnly(t *testing.T) {
 	ledgerRun(t, db, `UPDATE sessions SET parent_session_id = 'y' WHERE id = 'x'`)
 	for from, want := range map[string][]string{"c2": {"c1", "c2", "root"}, "branch": {"branch"}, "sub": {"sub"}, "reset": {"reset"},
 		"x": {"x", "y"}} {
-		rows, err := db.QueryContext(t.Context(), compressionAncestry+` SELECT id FROM compression_lineage ORDER BY id`, from)
+		rows, err := db.QueryContext(t.Context(), compressionAncestry()+` SELECT id FROM compression_lineage ORDER BY id`, from)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -230,7 +230,7 @@ func TestPeerQueriesTakeUpTheChatSession(t *testing.T) {
 	t.Parallel()
 	db := ledgerDB(t)
 	key := "agent:main:chatapp:dm:1"
-	byKey := func() (string, bool) { return peerRead(t, db, peerByKey, "default", key, "chatapp") }
+	byKey := func() (string, bool) { return peerRead(t, db, peerByKey(), "default", key, "chatapp") }
 	chatRow(t, db, "old", map[string]any{"session_key": key, "last_activity_at": 150.0, "message_count": 2})
 	chatRow(t, db, "fresh", map[string]any{"session_key": key, "started_at": 200.0, "last_activity_at": 250.0})
 	chatRow(t, db, "sub", map[string]any{"session_key": key, "parent_session_id": "old", "relation": "subagent", "started_at": 300.0,
@@ -273,7 +273,7 @@ func TestPeerQueriesTakeUpTheChatSession(t *testing.T) {
 		t.Fatalf("byKey = %q, %v, want reset-c1 with messages", id, messages)
 	}
 	byTuple := func(thread string) (string, bool) {
-		return peerRead(t, db, peerByTuple, "default", "chatapp", "u", "c", "dm", thread)
+		return peerRead(t, db, peerByTuple(), "default", "chatapp", "u", "c", "dm", thread)
 	}
 	chatRow(t, db, "t1", map[string]any{"user_id": "u", "chat_id": "c", "chat_type": "dm", "message_count": 1})
 	chatRow(t, db, "t2", map[string]any{"user_id": "u", "chat_id": "c", "chat_type": "dm", "started_at": 200.0})
@@ -359,7 +359,7 @@ func TestOrphanQueriesNameTheirDonors(t *testing.T) {
 	chatRow(t, db, "elsewhere", map[string]any{"profile": "work", "started_at": 1500.0})
 	chatMessage(t, db, "elsewhere", 1500.0)
 	orphans := func(profile string) []string {
-		rows, err := db.QueryContext(t.Context(), orphansSQL, profile)
+		rows, err := db.QueryContext(t.Context(), orphansSQL(), profile)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -396,7 +396,7 @@ func TestOrphanQueriesNameTheirDonors(t *testing.T) {
 		t.Fatalf("cross-profile lineageDonor = %v", ids)
 	}
 	window := func() []string {
-		return donorRead(t, db, contiguityDonors, "orphan", "chatapp", "u", 200.0, 2000.0, 1200.0, "default")
+		return donorRead(t, db, contiguityDonors(), "orphan", "chatapp", "u", 200.0, 2000.0, 1200.0, "default")
 	}
 	if ids := window(); !slices.Equal(ids, []string{"donor"}) {
 		t.Fatalf("contiguityDonors = %v", ids)

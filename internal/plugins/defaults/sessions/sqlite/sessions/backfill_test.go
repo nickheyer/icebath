@@ -247,8 +247,8 @@ func TestRebuildSearchRemakesDetachedIndexes(t *testing.T) {
 	if rebuilt != 3 || st.stale.Load() {
 		t.Errorf("detached rebuild = %d (stale=%v)", rebuilt, st.stale.Load())
 	}
-	if n := indexTriggerCount(t, st); n != len(indexTriggers) {
-		t.Errorf("created %d index triggers, want %d", n, len(indexTriggers))
+	if n := indexTriggerCount(t, st); n != len(indexTriggers()) {
+		t.Errorf("created %d index triggers, want %d", n, len(indexTriggers()))
 	}
 	if got := indexing(t, st); got != nil {
 		t.Errorf("rebuilt indexes still filling: %v", got)
@@ -292,8 +292,8 @@ func TestRetrySearchRecoveryTriesOnceWhenTheBackoffAllows(t *testing.T) {
 		if !recovered || st.stale.Load() || st.retrying.retry.interval != 0 {
 			t.Errorf("retry after holder change = %v, interval=%s", recovered, st.retrying.retry.interval)
 		}
-		if n := indexTriggerCount(t, st); n != len(indexTriggers) {
-			t.Errorf("retry created %d triggers, want %d", n, len(indexTriggers))
+		if n := indexTriggerCount(t, st); n != len(indexTriggers()) {
+			t.Errorf("retry created %d triggers, want %d", n, len(indexTriggers()))
 		}
 		if st.RetrySearchRecovery(ctx) {
 			t.Error("second retry after recovery returned true")

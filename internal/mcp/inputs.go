@@ -110,6 +110,14 @@ func (s *Session) roundTrip(ctx context.Context, method string, params map[strin
 		defer func() {
 			s.mu.Lock()
 			delete(s.progress, key)
+			if queued := s.progressQueue[key]; len(queued) > 0 {
+				s.progressQueued -= len(queued)
+				delete(s.progressQueue, key)
+				s.progressOrder = slices.DeleteFunc(s.progressOrder, func(k string) bool { return k == key })
+			}
+			for s.progressBusy == key {
+				s.progressDone.Wait()
+			}
 			s.mu.Unlock()
 		}()
 	}

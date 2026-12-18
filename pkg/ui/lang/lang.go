@@ -29,7 +29,7 @@ func Window() *base.Language {
 	if l := window.Load(); l != nil {
 		return l
 	}
-	return base.English
+	return base.English()
 }
 
 // T translates english into the UI language and expands {key:action.id} placeholders.

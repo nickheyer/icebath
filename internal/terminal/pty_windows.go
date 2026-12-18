@@ -17,6 +17,7 @@ import (
 	"github.com/rs/zerolog/log"
 	"golang.org/x/sys/windows"
 
+	"github.com/nickheyer/icebath/v2/pkg/fence"
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/term"
@@ -172,6 +173,8 @@ func (p *ptyProc) release() {
 
 // spawn starts the process suspended, assigns it to a job object (trees_windows.go) so all descendants are tracked, and resumes it.
 func (p *ptyProc) spawn(argv []string, dir string, env []string) error {
+	// The operating system holds the locked skills before the shell starts, since Windows holds them on the files for every process.
+	fence.Hold()
 	attrs, err := windows.NewProcThreadAttributeList(1)
 	if err != nil {
 		return err

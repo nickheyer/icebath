@@ -5,7 +5,6 @@ import (
 	"errors"
 	"maps"
 	"os"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -22,7 +21,7 @@ import (
 const followPoll = time.Second
 
 // windowShape matches valid hexadecimal window IDs.
-var windowShape = regexp.MustCompile(`^[0-9a-f]{1,64}$`)
+var windowShape = lazyRegexp(`^[0-9a-f]{1,64}$`)
 
 // Change describes a profile rename or deletion affecting an active window.
 type Change struct {
@@ -48,6 +47,10 @@ type windows struct {
 	here []*Attendance
 	// Profiles with User.Use hooks already run in this process.
 	using map[string]bool
+	// Set from Load until Activate: the User hooks wait, and Activate runs them for every profile in use at that moment
+	waiting bool
+	// Context for the User hooks: derived from the process context by Activate, Background before Activate
+	hooks context.Context
 	// Profiles with active sessions in this process from the latest refresh.
 	sessions []string
 	// Callback invoked whenever the local window list updates (nil if unset).
@@ -71,7 +74,7 @@ func (p *Profiles) Attend(window, name string) (*Attendance, error) {
 	if !p.Exists(canon) {
 		return nil, missing(canon)
 	}
-	if !windowShape.MatchString(window) {
+	if !windowShape().MatchString(window) {
 		window = strs.Random(16)
 	}
 	a := &Attendance{p: p, window: window, on: canon, ready: make(chan struct{}, 1)}
@@ -146,8 +149,9 @@ func (a *Attendance) Close() {
 	a.p.refresh()
 }
 
-// writeWindows publishes this process's attached windows to its shared running-process record.
-func (p *Profiles) writeWindows() {
+// writeWindows publishes this process's attached windows to its shared running-process record, applying each of more in the same
+// write, so a caller that changes other record fields together with the windows writes it once.
+func (p *Profiles) writeWindows(more ...func(record *running.Process)) {
 	self := p.Self()
 	if self == nil {
 		return
@@ -160,6 +164,9 @@ func (p *Profiles) writeWindows() {
 	p.windows.mu.Unlock()
 	err := self.Update(func(record *running.Process) {
 		record.Windows = list
+		for _, change := range more {
+			change(record)
+		}
 	})
 	if err != nil {
 		log.Warn().Err(err).Msg("Failed to write window list to process record")
@@ -268,7 +275,8 @@ func (p *Profiles) Worked() {
 	}
 }
 
-// refresh updates active profiles and invokes User.Use hooks for newly active profiles.
+// refresh updates active profiles and invokes User.Use hooks for newly active profiles. While the hooks wait for Activate it leaves the
+// hooked profiles unrecorded, so Activate runs User hooks for every profile in use at that moment.
 func (p *Profiles) refresh() {
 	p.windows.refreshing.Lock()
 	p.windows.mu.Lock()
@@ -284,6 +292,12 @@ func (p *Profiles) refresh() {
 	}
 	now := p.InUse()
 	p.windows.mu.Lock()
+	if p.windows.waiting {
+		p.windows.mu.Unlock()
+		p.windows.refreshing.Unlock()
+		return
+	}
+	ctx := p.windows.hooks
 	var fresh []string
 	for _, name := range now {
 		if !p.windows.using[name] {
@@ -300,10 +314,17 @@ func (p *Profiles) refresh() {
 		if !p.Exists(name) {
 			continue
 		}
-		if err := p.Registry.Use(name); err != nil {
+		if err := p.Registry.Use(ctx, name); err != nil {
 			log.Warn().Str("profile", name).Err(err).Msg("Failed to initialize feature state for active profile")
 		}
 	}
+}
+
+// hooked returns the context the User hooks run under, and false while they wait for Activate.
+func (p *Profiles) hooked() (context.Context, bool) {
+	p.windows.mu.Lock()
+	defer p.windows.mu.Unlock()
+	return p.windows.hooks, !p.windows.waiting
 }
 
 // watch starts the background watcher for journal updates, process directory changes, and session activity.
@@ -356,8 +377,18 @@ func (p *Profiles) followDue() bool {
 }
 
 // Close stops the watcher, detaches all open windows, records a clean container stop, and finalizes directory ownership if running as
-// root.
+// root. It works whether or not Activate ran: no Activate starts after it, and a running one ends its hooks' context and finishes first.
+// After Peek it writes nothing, matching Peek.
 func (p *Profiles) Close() error {
+	p.start.mu.Lock()
+	p.start.done = true
+	unhook, peeked := p.start.stop, p.start.peeked
+	p.start.mu.Unlock()
+	if unhook != nil {
+		unhook()
+	}
+	p.start.running.Lock()
+	defer p.start.running.Unlock()
 	p.windows.mu.Lock()
 	stop, done := p.windows.stop, p.windows.done
 	p.windows.stop, p.windows.closed = nil, true
@@ -369,6 +400,9 @@ func (p *Profiles) Close() error {
 	}
 	for _, a := range attending {
 		a.Close()
+	}
+	if peeked {
+		return nil
 	}
 	// The next container start reads this stop as clean.
 	p.leftBoot()

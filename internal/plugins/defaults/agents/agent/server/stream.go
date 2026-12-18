@@ -125,7 +125,9 @@ const echoWindow = 400
 var echoWords = []string{"compacted", "handoff"}
 
 // Required task snapshot heading used to distinguish real echoed handoffs from ordinary discussion.
-var echoTask = regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(contexts.TaskHeading) + `[` + strs.SpaceClass + `]*\n`)
+var echoTask = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(contexts.TaskHeading) + `[` + strs.SpaceClass + `]*\n`)
+})
 
 // echoed reports whether a reply (excluding reasoning) echoes a compaction frame rather than merely mentioning its label.
 func echoed(text string) bool {
@@ -133,6 +135,7 @@ func echoed(text string) bool {
 	if contexts.Classify(visible) == "standalone" {
 		return true
 	}
+	heading := echoTask()
 	for _, frame := range contexts.Frames() {
 		rest, found := strings.CutPrefix(visible, frame)
 		switch {
@@ -141,7 +144,7 @@ func echoed(text string) bool {
 		case !strings.HasPrefix(contexts.Handoff, frame):
 			return true
 		// A merged carrier puts the handoff after its own text, never as the entire reply.
-		case strings.Contains(visible, contexts.Delimiter) || !echoTask.MatchString(visible):
+		case strings.Contains(visible, contexts.Delimiter) || !heading.MatchString(visible):
 		default:
 			window := strings.ToLower(strs.Head(rest, echoWindow))
 			if slices.ContainsFunc(echoWords, func(word string) bool { return strings.Contains(window, word) }) {

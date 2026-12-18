@@ -3,7 +3,9 @@ package voice
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"math"
@@ -31,15 +33,18 @@ const (
 	// Peak amplitude threshold below which a frame counts as silence
 	silencePeak  = 10
 	cooldown     = 2 * time.Second
-	startTimeout = 5 * time.Second
 	readPoll     = 50 * time.Millisecond
 	stallLimit   = 2 * time.Second
-	haltJoin     = 2 * time.Second
 	silenceAlert = 10 * time.Second
 	// clientWait is how long a client-capture listener waits for a frame before counting the gap as silence.
 	clientWait = 250 * time.Millisecond
 	// fedQueue is the number of client-captured frames held for the engine before the oldest is dropped.
 	fedQueue = 64
+)
+
+var (
+	startTimeout = 5 * time.Second
+	haltJoin     = 2 * time.Second
 )
 
 // ErrOwned indicates another icebath terminal already owns the wake-word microphone lock.
@@ -269,12 +274,6 @@ func (d *detector) halt() {
 	d.life.Lock()
 	defer d.life.Unlock()
 	d.end()
-}
-
-// close stops the reader loop for good and closes the engine. The engine closes only once the loop has let go of it: a loop still
-// inside the audio library after its stream was aborted keeps the engine until it returns.
-func (d *detector) close() {
-	d.closeAnd(nil)
 }
 
 // closeAnd stops the reader loop for good, closes the engine, and runs after only once the reader loop and engine teardown complete.
@@ -652,11 +651,12 @@ func (d *detector) run(stop chan struct{}, ready chan error) (failed bool) {
 	return false
 }
 
-// listener wraps an active wake-word detector and its machine-wide file lock.
-// wakeSpec fingerprints an armed wake-word configuration so changes to profile, engine, phrase, sensitivity, device, or routing rebuild the detector.
+// wakeSpec fingerprints an armed wake-word configuration so changes to profile, engine, access key, phrase, sensitivity, device,
+// or routing rebuild the detector.
 type wakeSpec struct {
 	profile     string
 	engine      string
+	key         string
 	phrase      string
 	sensitivity float64
 	frames      int32
@@ -668,7 +668,7 @@ type wakeSpec struct {
 	extra       string
 }
 
-func makeWakeSpec(settings *speechv1.VoiceReply, engineName, surface, capture string) wakeSpec {
+func makeWakeSpec(settings *speechv1.VoiceReply, e speech.Engine, cfg *config.Config, surface, capture string) wakeSpec {
 	w := settings.GetWake()
 	var routes []string
 	for _, p := range w.GetProfiles() {
@@ -679,9 +679,17 @@ func makeWakeSpec(settings *speechv1.VoiceReply, engineName, surface, capture st
 		extra = append(extra, k+"="+v)
 	}
 	slices.Sort(extra)
+	var keyHash string
+	if e.KeyEnv != "" && cfg != nil {
+		if val := strings.TrimSpace(cfg.Getenv(e.KeyEnv)); val != "" {
+			sum := sha256.Sum256([]byte(val))
+			keyHash = hex.EncodeToString(sum[:])
+		}
+	}
 	return wakeSpec{
 		profile:     settings.GetProfile(),
-		engine:      engineName,
+		engine:      e.Name,
+		key:         keyHash,
 		phrase:      strings.TrimSpace(w.GetPhrase()),
 		sensitivity: w.GetSensitivity(),
 		frames:      w.GetFrames(),
@@ -694,6 +702,7 @@ func makeWakeSpec(settings *speechv1.VoiceReply, engineName, surface, capture st
 	}
 }
 
+// listener wraps an active wake-word detector and its machine-wide file lock.
 type listener struct {
 	detector *detector
 	release  func()
@@ -703,13 +712,29 @@ type listener struct {
 	spec     wakeSpec
 	// gone closes when the listener stops or fails, ending any resume retry.
 	gone chan struct{}
+	// released closes once the detector finishes teardown and releases the file lock.
+	released chan struct{}
+	stopOnce sync.Once
 	// retrying is true while a resume retries a busy microphone in the background.
 	retrying atomic.Bool
 }
 
-// engine selects the wake-word engine for the given voice settings.
-func (m *Mode) engine(settings *speechv1.VoiceReply) (speech.Engine, bool) {
-	return Listener(m.speech, Here(m.speech, settings.GetProfile()), settings.GetWake())
+// stop tears down the detector and releases the file lock once, returning a channel closed when release completes.
+func (l *listener) stop() <-chan struct{} {
+	l.stopOnce.Do(func() {
+		if l.gone != nil {
+			close(l.gone)
+		}
+		l.detector.closeAnd(func() {
+			if l.release != nil {
+				l.release()
+			}
+			if l.released != nil {
+				close(l.released)
+			}
+		})
+	})
+	return l.released
 }
 
 // Here loads the profile config on this machine, or returns nil if the profile is missing.
@@ -895,9 +920,13 @@ type WakeStart struct {
 
 // StartWake acquires the machine-wide lock and starts wake-word listening on surface if enabled and ready.
 func (m *Mode) StartWake(ctx context.Context, surface string, enabled bool) WakeStart {
+	return m.startWake(ctx, surface, enabled, speechconfig.CaptureLocal)
+}
+
+func (m *Mode) startWake(ctx context.Context, surface string, enabled bool, capture string) WakeStart {
 	settings := m.Settings()
 	w := settings.GetWake()
-	check := m.WakeCheck()
+	check := checkWake(m.speech, settings, capture, false)
 	if !check.Available {
 		log.Warn().Msgf("wake.start(%s): unavailable: %s", surface, check.Line())
 		return WakeStart{Reason: WakeUnavailable, Hint: check.Line()}
@@ -911,8 +940,9 @@ func (m *Mode) StartWake(ctx context.Context, surface string, enabled bool) Wake
 		log.Info().Msgf("wake.start(%s): %s (enabled=%t, surface=%q)", surface, reason, enabled, w.GetSurface())
 		return WakeStart{Reason: reason}
 	}
-	e, _ := m.engine(settings)
-	currentSpec := makeWakeSpec(settings, e.Name, surface, speechconfig.CaptureLocal)
+	here := Here(m.speech, settings.GetProfile())
+	e, _ := Listener(m.speech, here, w)
+	currentSpec := makeWakeSpec(settings, e, here, surface, capture)
 	m.mu.Lock()
 	if l := m.wake; l != nil {
 		if l.spec == currentSpec {
@@ -922,8 +952,14 @@ func (m *Mode) StartWake(ctx context.Context, surface string, enabled bool) Wake
 			}
 			return WakeStart{Started: true, Phrase: l.phrase, Engine: l.engine}
 		}
+		m.wake = nil
 		m.mu.Unlock()
-		m.StopWake()
+		done := l.stop()
+		select {
+		case <-done:
+		case <-time.After(startTimeout):
+			return WakeStart{Reason: WakeUnavailable, Hint: "The previous wake word listener is still shutting down. Try again in a moment."}
+		}
 	} else {
 		m.mu.Unlock()
 	}
@@ -941,9 +977,9 @@ func (m *Mode) StartWake(ctx context.Context, surface string, enabled bool) Wake
 		return WakeStart{Reason: WakeUnavailable, Hint: err.Error()}
 	}
 	routed := w.GetRouting()
-	d := newDetector(hotword, inputSelector(w.GetInputDevice()), m.wakeFailed, false)
+	d := newDetector(hotword, inputSelector(w.GetInputDevice()), m.wakeFailed, capture == speechconfig.CaptureClient)
 	l := &listener{detector: d, release: release, phrase: w.GetPhrase(), engine: e.Title, surface: surface, spec: currentSpec,
-		gone: make(chan struct{})}
+		gone: make(chan struct{}), released: make(chan struct{})}
 	d.onWake = func() {
 		if !m.pauseWake() {
 			return
@@ -982,22 +1018,27 @@ func (m *Mode) wakeFailed(d *detector) {
 	}
 	m.wake = nil
 	m.mu.Unlock()
-	close(l.gone)
-	d.closeAnd(l.release)
+	l.stop()
 }
 
-// StopWake stops wake-word listening and releases the file lock.
-func (m *Mode) StopWake() (string, string, bool) {
+// stopWake stops wake-word listening and returns a channel closed once the detector and file lock are released.
+func (m *Mode) stopWake() (string, string, bool, <-chan struct{}) {
 	m.mu.Lock()
 	l := m.wake
 	m.wake = nil
 	m.mu.Unlock()
 	if l == nil {
-		return "", "", false
+		done := make(chan struct{})
+		close(done)
+		return "", "", false, done
 	}
-	close(l.gone)
-	l.detector.closeAnd(l.release)
-	return l.phrase, l.engine, true
+	return l.phrase, l.engine, true, l.stop()
+}
+
+// StopWake stops wake-word listening and releases the file lock.
+func (m *Mode) StopWake() (string, string, bool) {
+	phrase, engine, ok, _ := m.stopWake()
+	return phrase, engine, ok
 }
 
 // pauseWake temporarily stops microphone capture while keeping the hotword engine loaded.

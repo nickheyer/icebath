@@ -48,9 +48,6 @@ func (s *colorScan) scan(chunk []byte) {
 		if utf8ST := bytes.Index(rest, []byte("\xc2\x9c")); utf8ST >= 0 && (end < 0 || utf8ST < end) {
 			end, size = utf8ST, 2
 		}
-		if c1 := bytes.IndexByte(rest, 0x9c); c1 >= 0 && (end < 0 || c1 < end) {
-			end, size = c1, 1
-		}
 		if st := bytes.Index(rest, []byte("\x1b\\")); st >= 0 && (end < 0 || st < end) {
 			end, size = st, 2
 		}
@@ -67,7 +64,7 @@ func (s *colorScan) scan(chunk []byte) {
 	}
 }
 
-// osc1Start finds the earliest OSC 1x prefix ("\x1b]1", "\xc2\x9d1", or "\x9d1") and returns its index and introducer byte length before '1'.
+// osc1Start finds the earliest OSC 1x prefix ("\x1b]1" or "\xc2\x9d1") and returns its index and introducer byte length before '1'.
 func osc1Start(data []byte) (start, introLen int) {
 	start = -1
 	for _, p := range []struct {
@@ -76,7 +73,6 @@ func osc1Start(data []byte) (start, introLen int) {
 	}{
 		{[]byte("\x1b]1"), 2},
 		{[]byte("\xc2\x9d1"), 2},
-		{[]byte("\x9d1"), 1},
 	} {
 		if i := bytes.Index(data, p.seq); i >= 0 && (start < 0 || i < start) {
 			start, introLen = i, p.len
@@ -93,7 +89,7 @@ func partialOSC1Tail(data []byte) int {
 		return n - 2
 	case n >= 2 && data[n-2] == 0xc2 && data[n-1] == 0x9d:
 		return n - 2
-	case n >= 1 && (data[n-1] == 0x1b || data[n-1] == 0xc2 || data[n-1] == 0x9d):
+	case n >= 1 && (data[n-1] == 0x1b || data[n-1] == 0xc2):
 		return n - 1
 	default:
 		return -1

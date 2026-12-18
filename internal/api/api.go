@@ -151,9 +151,10 @@ type API struct {
 	// Protects per-profile API state files under state.json.
 	state sync.Mutex
 	mu    sync.Mutex
-	// Admitted turns, open streams and delivery waits, and the last time any of them finished.
+	// Admitted turns per profile, active request/stream handlers, detached background runs, and the last time any finished.
 	answering map[string]int
 	attached  int
+	detached  int
 	lastDone  time.Time
 	// In-flight idempotency keys, closed when the response is persisted.
 	flights map[string]chan struct{}
@@ -165,8 +166,11 @@ type API struct {
 	usaging map[string]bool
 	// Delegated child sessions that followed runs reach, keyed by child session ID, so nested subagents reach the run's stream.
 	kids map[string]kid
-	// Identifies this API instance on idempotency reservations, so a reservation another process left behind is told apart.
+	// Identifies this API instance on idempotency reservations, so a reservation another process left behind is told apart. Mount
+	// makes it, before any route that reserves a key is served.
 	instance string
+	// Makes instance once, however many listeners mount the routes.
+	named sync.Once
 	// Lazily initialized document text extractor.
 	documents *document.Reader
 }
@@ -176,7 +180,7 @@ func New(cfg *config.Config, host *runner.Runner, stores *sessions.Registry, pro
 	apiconfig.Register(cfg)
 	a := &API{config: cfg, runner: host, sessions: stores, providers: providers, terminal: sandboxes, tools: toolset, skills: skillset,
 		started: time.Now(), answering: map[string]int{}, flights: map[string]chan struct{}{}, live: map[string]*tracked{},
-		meters: map[string]*meter{}, usaging: map[string]bool{}, kids: map[string]kid{}, instance: strs.Random(16)}
+		meters: map[string]*meter{}, usaging: map[string]bool{}, kids: map[string]kid{}}
 	// Avoid storing a typed nil interface when apps is nil.
 	if apps != nil {
 		a.apps = apps
@@ -203,7 +207,7 @@ func (a *API) Sources() []runner.Source {
 	return []runner.Source{{Name: Source, Title: "API", Finishes: true}}
 }
 
-// attend keeps the server awake during a stream or bot delivery wait, independently of turn admission.
+// attend counts an active API request, stream, or bot delivery wait so the server stays awake while it runs.
 func (a *API) attend() func() {
 	a.mu.Lock()
 	a.attached++
@@ -216,13 +220,10 @@ func (a *API) attend() func() {
 	}
 }
 
-// Attached counts API turns, open streams and delivery waits and reports the last time any were active.
+// Attached counts active API requests, open streams, delivery waits, and detached runs, and reports the last time any were active.
 func (a *API) Attached() (int, time.Time) {
 	a.mu.Lock()
-	active := a.attached
-	for _, n := range a.answering {
-		active += n
-	}
+	active := a.attached + a.detached
 	last := a.lastDone
 	a.mu.Unlock()
 	if active > 0 {
@@ -250,6 +251,8 @@ var places = []string{"/v1/", "/api/", "/p/", "/health", "/health/"}
 
 // Mount registers all API routes under the default and /p/{profile} prefixes, applying keyed auth to non-open routes.
 func (a *API) Mount(mux *http.ServeMux, keyed func(http.Handler) http.Handler) {
+	// Only the routes mounted here reserve idempotency keys, so the instance name is made when the first listener mounts them.
+	a.named.Do(func() { a.instance = strs.Random(16) })
 	for _, served := range a.routes() {
 		for _, prefix := range []string{"", "/p/{profile}"} {
 			var answer http.Handler = a.answer(served.Handle)

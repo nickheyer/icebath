@@ -59,7 +59,7 @@ func pointNames(t *testing.T) map[string]string {
 					continue
 				}
 				if text, err := strconv.Unquote(written.Value); err == nil {
-					if _, known := points[text]; known {
+					if _, known := points()[text]; known {
 						names[name.Name] = text
 					}
 				}
@@ -211,8 +211,8 @@ func readSources(t *testing.T, names, events map[string]string) sources {
 
 func TestEveryPointIsFired(t *testing.T) {
 	names := pointNames(t)
-	if len(names) != len(points) {
-		t.Fatalf("hooks.go defines %d point constants, but points map declares %d", len(names), len(points))
+	if len(names) != len(points()) {
+		t.Fatalf("hooks.go defines %d point constants, but points map declares %d", len(names), len(points()))
 	}
 	// Verify every hook point has a unique example Event type that serializes to a non-empty payload.
 	events := map[string]string{}
@@ -234,8 +234,8 @@ func TestEveryPointIsFired(t *testing.T) {
 		}
 		events[kind] = point
 	}
-	for point := range declared {
-		if _, known := points[point]; !known {
+	for point := range declared() {
+		if _, known := points()[point]; !known {
 			t.Errorf("an example is declared for %s, which is not a hook point", point)
 		}
 	}
@@ -359,7 +359,7 @@ func TestTheSitesOfAPointAreThoseItsFirersDeclare(t *testing.T) {
 		t.Error("nested registry Host() did not return parent host")
 	}
 	// Verify every known stop cause maps to a distinct description.
-	for cause, reason := range stopReasons {
+	for cause, reason := range stopReasons() {
 		if reason == "" || reason == cause || StopReason(cause) != reason {
 			t.Errorf("StopReason(%q) = %q, want %q", cause, StopReason(cause), reason)
 		}

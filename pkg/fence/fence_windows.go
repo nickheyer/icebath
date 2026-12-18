@@ -183,8 +183,7 @@ func unbar(dir string) {
 // Holders keep a shared byte-range lock on gate and listen on wake. A writer signals wake and acquires
 // an exclusive lock on gate, and holders close their handles and release the shared lock until the write finishes.
 var yard struct {
-	once       sync.Once
-	listenOnce sync.Once
+	once sync.Once
 	// Primary manual-reset event (Local\ for interactive sessions, Global\ for Session 0 services).
 	wake windows.Handle
 	// Optional Global\ event handle opened in an interactive session when a Session 0 service created that event.
@@ -194,10 +193,17 @@ var yard struct {
 	// Gate lock file with byte 0 locked shared by holders and exclusively by writers.
 	gate windows.Handle
 
-	// Serializes non-blocking LockFileEx/UnlockFileEx calls and protects shared/whole flags.
+	// Serializes non-blocking LockFileEx/UnlockFileEx calls and protects shared/whole flags and the listener fields.
 	mu            sync.Mutex
 	shared, whole bool
+	// True while the wake listener runs
+	listening bool
+	// Unnamed manual-reset event set when the protection ends, so the wake listener returns, or 0 while no listener runs
+	stop windows.Handle
 }
+
+// holdsAll is true because the handles and deny ACEs hold kept paths against every process, this one included.
+const holdsAll = true
 
 // Maximum time a writer waits for holders to release the gate, or a listener waits for a writer to clear wake.
 const yardWait = 5 * time.Second
@@ -262,11 +268,23 @@ func meet() {
 	})
 }
 
-// watchYard starts the background wake listener once when this process holds files.
+// watchYard starts the background wake listener when this process holds files and none runs, until the protection ends.
 func watchYard() {
-	if meet(); yard.wake != 0 {
-		yard.listenOnce.Do(func() { go listen() })
+	if meet(); yard.wake == 0 {
+		return
 	}
+	yard.mu.Lock()
+	defer yard.mu.Unlock()
+	if yard.listening || life.over.Load() {
+		return
+	}
+	stop, err := windows.CreateEvent(nil, 1, 0, nil)
+	if err != nil {
+		return
+	}
+	yard.stop, yard.listening = stop, true
+	life.work.Add(1)
+	go listen(stop)
 }
 
 // signalWake sets or clears the wake event (and any reachable Global\ event for Session 0 services).
@@ -445,20 +463,23 @@ func releaseWhole() {
 
 // listen waits for wake signals from other icebath writers, closes all handles and releases the shared
 // gate lock (without wiping grip.barred), waits for the writer to finish, and re-acquires holds outside grip.Mutex.
-func listen() {
-	handles := []windows.Handle{yard.wake}
+// It returns once stop is set when the protection ends.
+func listen(stop windows.Handle) {
+	defer func() {
+		yard.mu.Lock()
+		windows.CloseHandle(stop)
+		yard.stop, yard.listening = 0, false
+		yard.mu.Unlock()
+		life.work.Done()
+	}()
+	// The stop event comes first, so it wins over a wake signaled at the same moment.
+	handles := []windows.Handle{stop, yard.wake}
 	if yard.global != 0 {
 		handles = append(handles, yard.global)
 	}
 	for {
-		var err error
-		var state uint32
-		if len(handles) == 1 {
-			state, err = windows.WaitForSingleObject(handles[0], windows.INFINITE)
-		} else {
-			state, err = windows.WaitForMultipleObjects(handles, false, windows.INFINITE)
-		}
-		if err != nil || state >= windows.WAIT_OBJECT_0+uint32(len(handles)) {
+		state, err := windows.WaitForMultipleObjects(handles, false, windows.INFINITE)
+		if err != nil || state == windows.WAIT_OBJECT_0 || state >= windows.WAIT_OBJECT_0+uint32(len(handles)) {
 			return
 		}
 		grip.Lock()
@@ -472,9 +493,11 @@ func listen() {
 			leaveLocked()
 		}
 		grip.Unlock()
-		// Wait up to yardWait for the writer to clear wake after taking the gate.
+		// Wait up to yardWait for the writer to clear wake after taking the gate, in steps the stop event cuts short.
 		for start := time.Now(); signaled() && time.Since(start) < yardWait; {
-			time.Sleep(2 * time.Millisecond)
+			if state, _ := windows.WaitForSingleObject(stop, 2); state == windows.WAIT_OBJECT_0 {
+				return
+			}
 		}
 		if signaled() {
 			signalWake(false)
@@ -532,10 +555,10 @@ func releaseLocked(among []string, keep func(path string) bool) {
 	}
 }
 
-// apply releases handles and ACEs for removed paths and acquires them for newly kept paths.
-// Because Keep calls apply while holding kept.Mutex, apply never blocks waiting on another writer's gate.
-// If the gate is currently held exclusively by another process, a background goroutine finishes grabbing once free.
-func apply(paths []string) bool {
+// apply releases handles and ACEs for removed paths and acquires them for newly kept paths, which holds them against commands started
+// while nothing is kept as well. Because Keep calls apply while holding kept.Mutex, apply never blocks waiting on another writer's
+// gate. If the gate is currently held exclusively by another process, a background goroutine finishes grabbing once free.
+func apply(paths []string, _ bool) bool {
 	grip.Lock()
 	if grip.handles == nil {
 		grip.handles, grip.barred = map[string]windows.Handle{}, map[string]bool{}
@@ -553,8 +576,10 @@ func apply(paths []string) bool {
 	}
 	leaveLocked()
 	grip.Unlock()
-	if deferRenew {
+	if deferRenew && !life.over.Load() {
+		life.work.Add(1)
 		go func() {
+			defer life.work.Done()
 			if armed() {
 				renew(held())
 			}
@@ -697,6 +722,24 @@ func renew(paths []string) {
 	}
 	if grip.lifts == 0 && len(latest) > 0 {
 		grabLocked(latest)
+	}
+	leaveLocked()
+}
+
+// halt ends the protection's background work: the wake listener returns, and this process closes the handles it holds on kept paths
+// and releases its shared lock on the gate, since no listener answers another process's write after that. Deny ACEs stay on disk, the
+// same as when this process exits, and holds deferred while another process wrote see the protection ended and return.
+func halt() {
+	yard.mu.Lock()
+	if yard.stop != 0 {
+		windows.SetEvent(yard.stop)
+	}
+	yard.mu.Unlock()
+	grip.Lock()
+	defer grip.Unlock()
+	for path, h := range grip.handles {
+		windows.CloseHandle(h)
+		delete(grip.handles, path)
 	}
 	leaveLocked()
 }

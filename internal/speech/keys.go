@@ -40,9 +40,6 @@ func (j *Job) credential(kind string) (credentials.Credential, bool) {
 }
 
 func (j *Job) credentialAuth(kind string, auth provider.AuthKind) (credentials.Credential, bool) {
-	if j.Speech == nil || j.Speech.providers == nil || j.Speech.credentials == nil {
-		return credentials.Credential{}, false
-	}
 	if j.survey != nil {
 		key := kind + ":" + string(auth)
 		found := j.survey.credentials.get(key, func() glanced {

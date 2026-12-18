@@ -174,12 +174,17 @@ func (m *PostedMessage) Edit(ctx context.Context, text string) MessageResult {
 	return m.last
 }
 
-// eventSegments is the shape of an event name: dot-separated segments of letters, digits, dashes, and underscores.
-var eventSegments = regexp.MustCompile(`^[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*$`)
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
+
+// eventSegments matches an event name: dot-separated segments of letters, digits, dashes, and underscores. It is compiled on first use.
+var eventSegments = lazyRegexp(`^[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*$`)
 
 // eventPayload checks an event name and converts its payload.
 func eventPayload(event string, payload map[string]any) (*structpb.Struct, error) {
-	if len(event) > 128 || !eventSegments.MatchString(event) {
+	if len(event) > 128 || !eventSegments().MatchString(event) {
 		return nil, fmt.Errorf("event %q must be dot-separated segments of letters, digits, dashes, and underscores", event)
 	}
 	if payload == nil {
@@ -383,8 +388,8 @@ type IdleTask struct {
 	Run         func(ctx context.Context, run IdleRun) (string, error)
 }
 
-// idleTaskName is the shape of an idle task name.
-var idleTaskName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
+// idleTaskName matches an idle task name, compiled on first use.
+var idleTaskName = lazyRegexp(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 
 func (t IdleTask) bind() (*binding, error) {
 	name, err := named("idle task", "a name", t.Name)
@@ -392,7 +397,7 @@ func (t IdleTask) bind() (*binding, error) {
 		return nil, err
 	}
 	switch {
-	case !idleTaskName.MatchString(name):
+	case !idleTaskName().MatchString(name):
 		return nil, fmt.Errorf("idle task %q must be a lowercase letter or digit followed by up to 63 lowercase letters, digits, dashes, or "+
 			"underscores", name)
 	case t.Run == nil:

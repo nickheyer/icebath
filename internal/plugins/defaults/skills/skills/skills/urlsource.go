@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"maps"
 	"net/url"
-	"regexp"
 	"slices"
 	"strings"
 
@@ -22,7 +21,8 @@ type urlSource struct {
 
 func (u *urlSource) ID() string { return "url" }
 
-var installableName = regexp.MustCompile(`^[a-z][a-z0-9_-]*$`)
+// installableName matches a lowercase skill identifier made of letters, digits, underscores, and dashes.
+var installableName = lazyRegexp(`^[a-z][a-z0-9_-]*$`)
 
 // installable reports whether name is a valid, non-generic skill identifier.
 func installable(name string) bool {
@@ -31,7 +31,7 @@ func installable(name string) bool {
 	case "", "skill", "readme", "index", "unnamed-skill":
 		return false
 	}
-	return installableName.MatchString(candidate)
+	return installableName().MatchString(candidate)
 }
 
 // claims reports whether identifier is an HTTP(S) markdown URL handled here rather than by well-known discovery.

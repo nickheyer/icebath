@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dlclark/regexp2/v2"
+
 	"github.com/nickheyer/icebath/v2/internal/mcp"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 )
@@ -238,5 +240,98 @@ func TestLinkTextShowsHiddenCharacters(t *testing.T) {
 func TestElicitorMetricsStartAtZero(t *testing.T) {
 	if got, want := elicitorFor(nil).Metrics(), map[string]int{"requests": 0, "accepted": 0, "declined": 0, "errors": 0}; !maps.Equal(got, want) {
 		t.Errorf("metrics = %v, want %v", got, want)
+	}
+}
+
+// TestSchemaPatternsMatchAsWritten verifies that narrowed schema patterns compile and match exactly the strings the patterns match as
+// written, including case variants that regexp2 adds through U+0130, U+212A and U+017F under the i option, and classes whose set
+// regexp2 turns negated while it scans, lowercases, or folds them.
+func TestSchemaPatternsMatchAsWritten(t *testing.T) {
+	texts := []string{"", "a", "A", "b", "B", "i", "I", "k", "K", "s", "S", "x", "X", "z", "Z", "\u0130", "\u212a", "\u017f", "0", "9", "_",
+		"-", "@", "[", " ", "\t", "\n", "\v", "\f", "\r", "\u00a0", "\u2028", "\u00e9", "\u00c9", "\u00df", "\u1e9e", "\u03a3", "\u03c3",
+		"\u03c2", "\u01c5", "\u00f7", "\u2126", "\u03c9", "\u00e5", "\u212b", "\u65e5\u672c", "a\u65e5", "a b", "k-", "a-", "ab ab", "x1",
+		"\x1bA", "\U00010400", "\U00010428", "\U0010fffe", "\U0010ffff"}
+	top := "\U0010ffff"
+	for _, pattern := range []string{
+		`^\S+$`, `\s*\S`, `^\W*$`, `(?i)^\W+$`, `^(?i:\W)(\W)$`, `\D`, `(?i)\D+`, `(?i)^\D$`, `^.$`, `(?s)^.$`, `(?i)^.+$`, `^[\S]+$`,
+		`^[^\S]+$`, `(?i)^[\W]+$`, `(?i)^[^\W]+$`, `^[a\S]$`, `(?i)^[k\D]$`, `^[\u0080-\uFFFF]+$`, `(?i)^[\u0080-\uFFFF]$`,
+		`(?i)^[^\u0080-\uFFFF]$`, `(?i)^[\u0100-\uFFFF-[\u0130]]$`, `(?i)^[^\S-[a-z]]$`, `[a-z]+[\u4e00-\u9fff]`, `(?i)(?u)^[\p{Lu}\S]$`,
+		"(?x) \\S + # [ and \\S", `(?#[)^\S$`, `\c[\S`, `(?<=\S)a`, `^(?<w>\S+) \k<w>$`, `^[a-z]+$`,
+		`^[\Dx]$`, `(?i)^[\Dx]$`, `^[x\D]$`, `^[\S\t\n\r]+$`, `(?i)^[\S\t\n\r]+$`, `^[\Wa-z0-9_]$`, `(?i)^[\Wa-z0-9_]$`,
+		`^[\x00-\x40\x5B-` + top + `]$`, `(?i)^[\x00-\x40\x5B-` + top + `]$`, `(?i)^[\x00-\x4A\x4C-\x6A\x6C-` + top + `]$`,
+		`(?i)^[\x00-\u00FF\u0101-` + top + `]$`, `(?i)^[A-JL-Z\u2100-\u3200]$`, `(?i)^[^\W-[k]]$`, `(?i)^[\W-[k]]$`,
+	} {
+		narrow, ok := narrowed(pattern)
+		if !ok {
+			t.Errorf("narrowed(%q) could not read the pattern", pattern)
+			continue
+		}
+		written, err := regexp2.Compile(pattern, regexp2.ECMAScript)
+		if err != nil {
+			t.Fatalf("regexp2.Compile(%q): %v", pattern, err)
+		}
+		rewritten, err := regexp2.Compile(narrow, regexp2.ECMAScript)
+		if err != nil {
+			t.Errorf("narrowed(%q) = %q, which does not compile: %v", pattern, narrow, err)
+			continue
+		}
+		for _, text := range texts {
+			want, _ := written.MatchString(text)
+			if got, _ := rewritten.MatchString(text); got != want {
+				t.Errorf("narrowed(%q) = %q matches %q: %t, want %t", pattern, narrow, text, got, want)
+			}
+		}
+	}
+}
+
+// TestSchemaPatternsNarrowWideSets verifies which shorthands, dots and classes narrowed rewrites and the forms it writes for them.
+func TestSchemaPatternsNarrowWideSets(t *testing.T) {
+	for pattern, want := range map[string]string{
+		`\S\D`:            `[^\s][^\d]`,
+		`\W(?i)\W`:        `[^\w](?i)[^0-9A-JL-RT-Z_a-jl-rt-z]`,
+		`a.b`:             `a[^\n\r]b`,
+		`(?s)a.b`:         `(?s)a.b`,
+		`[a-z]`:           `[a-z]`,
+		`[\u0080-\uFFFF]`: `[^\uD800-[^\u0080-\uFFFF]]`,
+		`[^\S]`:           `[^\S]`,
+		`[\S-[a]]`:        `[\S-[a]]`,
+		`\c[\S`:           `\c[[^\s]`,
+		`(?#\S)\S`:        `(?#\S)[^\s]`,
+		`(?i)[^\S]`:       `(?i)(?:(?![^\uD800-[^\S]])[^\uD800])`,
+		`(?i)[\W]`:        `(?i)(?:[^\uD800-[^\W]]|(?-i:[\u0049\u004B\u0053\u006B\u0073]))`,
+		`(?i)\D`:          `(?i)` + foldedNonDigits(),
+		`[\Dx]`:           `[\Dx]`,
+		`(?i)[\Wa-z0-9_]`: `(?i)[\Wa-z0-9_]`,
+		`(?i)[\S\t\n\r]`:  `(?i)[^\uD800-[^\S\t\n\r]]`,
+		`(?i)[A-JL-Z℀-㈀]`: `(?i)[A-JL-Z℀-㈀]`,
+		`(?i)[\x00-\x4A\x4C-\x6A\x6C-` + "\U0010ffff" + `]`: `(?i)[\x00-\x4A\x4C-\x6A\x6C-` + "\U0010ffff" + `]`,
+	} {
+		if got, ok := narrowed(pattern); !ok || got != want {
+			t.Errorf("narrowed(%q) = %q, %t, want %q, true", pattern, got, ok, want)
+		}
+	}
+	for _, pattern := range []string{`[a`, `a)`, `(?`, `\`} {
+		if got, ok := narrowed(pattern); ok {
+			t.Errorf("narrowed(%q) = %q, true, want false", pattern, got)
+		}
+	}
+	if re, err := schemaPattern(`[a`); err == nil || re != nil {
+		t.Errorf("schemaPattern([a) = %v, %v, want the error regexp2 reports", re, err)
+	}
+}
+
+// TestFoldedNonDigitsMatchAsRegexp2Does checks foldedNonDigits against regexp2 compiling \D case-insensitively in ECMAScript mode on
+// every character up to U+1FFFF outside the surrogates, and on U+10FFFE and U+10FFFF.
+func TestFoldedNonDigitsMatchAsRegexp2Does(t *testing.T) {
+	written := regexp2.MustCompile(`(?i)^\D$`, regexp2.ECMAScript)
+	rewritten := regexp2.MustCompile(`(?i)^`+foldedNonDigits()+`$`, regexp2.ECMAScript)
+	for _, span := range [][2]rune{{0, 0xd7ff}, {0xe000, 0x1ffff}, {0x10fffe, 0x10ffff}} {
+		for r := span[0]; r <= span[1]; r++ {
+			want, _ := written.MatchString(string(r))
+			got, _ := rewritten.MatchString(string(r))
+			if want != got {
+				t.Fatalf("(?i)\\D matches U+%04X: %t, its rewrite: %t", r, want, got)
+			}
+		}
 	}
 }

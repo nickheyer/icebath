@@ -237,7 +237,7 @@ func (s *Scheduler) due(ctx context.Context, cfg *config.Config, outside bool) (
 				continue
 			}
 			// An agent job this process cannot run is due only until its hold is recorded (gate.go).
-			if at := lookAt(cfg, store, holds, job, now, outside); !at.IsZero() && !at.After(now) &&
+			if at := lookAt(cfg, store, holds, job, now, outside, false); !at.IsZero() && !at.After(now) &&
 				(s.dispatchable(job) || job.LastFireError != sessionless) {
 				waiting = append(waiting, job)
 			}

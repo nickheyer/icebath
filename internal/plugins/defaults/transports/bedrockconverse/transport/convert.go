@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/rs/zerolog/log"
 
@@ -17,6 +18,11 @@ import (
 	transportconfig "github.com/nickheyer/icebath/v2/internal/transport/config"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
+
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 // anthropicCarrier identifies stored turns produced by the Anthropic Messages transport.
 const anthropicCarrier = string(provider.ModeAnthropicMessages)
@@ -470,7 +476,8 @@ func cachePoint(lifetime string) map[string]any {
 // placements lists request sections that support cachePoint markers.
 var placements = []string{"tools", "system", "messages"}
 
-var markerPath = regexp.MustCompile(`(?i)#/([A-Za-z0-9_./\[\]-]*)`)
+// markerPath matches the JSON path of a cachePoint marker named in a validation message, compiled on first use.
+var markerPath = lazyRegexp(`(?i)#/([A-Za-z0-9_./\[\]-]*)`)
 
 // refusedPlacement identifies which section's cachePoint marker Bedrock rejected.
 func refusedPlacement(message string) string {
@@ -479,7 +486,7 @@ func refusedPlacement(message string) string {
 		return ""
 	}
 	path := ""
-	if m := markerPath.FindStringSubmatch(message); m != nil {
+	if m := markerPath().FindStringSubmatch(message); m != nil {
 		path = strings.ToLower(m[1])
 	}
 	if strings.Contains(path, "toolconfig") || strings.Contains(path, "tools") {
@@ -501,7 +508,8 @@ func shallow(m map[string]any) map[string]any {
 	return out
 }
 
-var redactedRefusal = regexp.MustCompile(`(?is)ValidationException.*(?:redacted|encrypt)`)
+// redactedRefusal matches a validation refusal of redacted or encrypted reasoning, compiled on first use.
+var redactedRefusal = lazyRegexp(`(?is)ValidationException.*(?:redacted|encrypt)`)
 
 // stripRedacted removes replayed redactedContent blocks and any turns they leave empty.
 func stripRedacted(body map[string]any) (map[string]any, bool) {

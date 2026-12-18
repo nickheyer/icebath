@@ -46,7 +46,7 @@ func SignIns(conn *connect.Client, spec string, ways ...credentials.SignIn) Conn
 	settings := configv1connect.NewConfigServiceClient(conn)
 	connector := Connector{Spec: spec}
 	for _, way := range ways {
-		connector.Ways = append(connector.Ways, Way{Title: way.Title, Kind: way.Type, Open: func(kit *tui.Kit, target Target) tea.Cmd {
+		connector.Ways = append(connector.Ways, Way{Title: way.Title, About: way.About, Kind: way.Type, Open: func(kit *tui.Kit, target Target) tea.Cmd {
 			return (&signing{kit: kit, settings: settings, target: target, way: way}).run()
 		}})
 	}

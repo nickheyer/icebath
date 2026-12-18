@@ -60,7 +60,7 @@ func (s *Scope) Owner(path string) (Owned, bool) {
 	}
 	parts := strings.Split(filepath.ToSlash(rel), "/")
 	for i := len(parts); i >= 1; i-- {
-		if slices.ContainsFunc(parts[:i], func(part string) bool { return excluded[part] }) {
+		if slices.ContainsFunc(parts[:i], excludedDir) {
 			continue
 		}
 		dir := filepath.Join(root, filepath.FromSlash(strings.Join(parts[:i], "/")))

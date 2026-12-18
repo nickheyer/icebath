@@ -63,10 +63,15 @@ func categories(kind generation.Kind) (string, string) {
 
 // modelList returns the FAL model listing configuration for kind.
 func modelList(cfg *config.Config, kind generation.Kind) generation.Listing {
-	return generation.Listing{Service: falconfig.Name, Name: string(kind), Source: []string{falconfig.Platform, key(cfg)},
+	return modelListAt(cfg, kind, falconfig.Platform)
+}
+
+// modelListAt returns the FAL model listing configuration for kind against platform.
+func modelListAt(cfg *config.Config, kind generation.Kind, platform string) generation.Listing {
+	return generation.Listing{Service: falconfig.Name, Name: string(kind), Source: []string{platform, key(cfg)},
 		Read: func(ctx context.Context) ([]generation.Model, error) {
 			text, image := categories(kind)
-			return readModels(ctx, cfg, kind, url.Values{"category": {text}}, url.Values{"category": {image}})
+			return readModelsAt(ctx, cfg, kind, platform, url.Values{"category": {text}}, url.Values{"category": {image}})
 		}}
 }
 
@@ -84,9 +89,14 @@ func upscalerList(cfg *config.Config, kind generation.Kind) generation.Listing {
 
 // readModels fetches endpoints for the given queries, pairs text and image variants, and attaches pricing.
 func readModels(ctx context.Context, cfg *config.Config, kind generation.Kind, queries ...url.Values) ([]generation.Model, error) {
+	return readModelsAt(ctx, cfg, kind, falconfig.Platform, queries...)
+}
+
+// readModelsAt fetches endpoints from platform for the given queries, pairs text and image variants, and attaches pricing.
+func readModelsAt(ctx context.Context, cfg *config.Config, kind generation.Kind, platform string, queries ...url.Values) ([]generation.Model, error) {
 	var rows []generation.Model
 	for _, query := range queries {
-		entries, err := pages(ctx, cfg, query)
+		entries, err := pagesAt(ctx, cfg, platform, query)
 		if err != nil {
 			return nil, err
 		}
@@ -97,12 +107,12 @@ func readModels(ctx context.Context, cfg *config.Config, kind generation.Kind, q
 		}
 	}
 	paired(rows, kind)
-	priced(ctx, cfg, rows)
+	pricedAt(ctx, cfg, platform, rows)
 	return rows, nil
 }
 
-// pages fetches all paginated results for a FAL model listing query.
-func pages(ctx context.Context, cfg *config.Config, query url.Values) ([]map[string]any, error) {
+// pagesAt fetches all paginated results for a FAL model listing query against platform.
+func pagesAt(ctx context.Context, cfg *config.Config, platform string, query url.Values) ([]map[string]any, error) {
 	var out []map[string]any
 	cursor := ""
 	for page := 0; page < maxPages; page++ {
@@ -114,7 +124,7 @@ func pages(ctx context.Context, cfg *config.Config, query url.Values) ([]map[str
 		if cursor != "" {
 			asked.Set("cursor", cursor)
 		}
-		address := falconfig.Platform + "/models?" + asked.Encode()
+		address := platform + "/models?" + asked.Encode()
 		reply, err := generation.Get(ctx, cfg.Getenv, address, headers(cfg), listWait)
 		if err != nil {
 			return nil, err
@@ -271,8 +281,8 @@ func common(a, b string) int {
 	return n
 }
 
-// priced fetches and attaches pricing to rows when a FAL API key is available.
-func priced(ctx context.Context, cfg *config.Config, rows []generation.Model) {
+// pricedAt fetches and attaches pricing from platform to rows when a FAL API key is available.
+func pricedAt(ctx context.Context, cfg *config.Config, platform string, rows []generation.Model) {
 	if key(cfg) == "" {
 		return
 	}
@@ -285,7 +295,7 @@ func priced(ctx context.Context, cfg *config.Config, rows []generation.Model) {
 		for _, m := range rows[start:min(start+priceBatch, len(rows))] {
 			query.Add("endpoint_id", m.ID)
 		}
-		address := falconfig.Platform + "/models/pricing?" + query.Encode()
+		address := platform + "/models/pricing?" + query.Encode()
 		reply, err := generation.Get(ctx, cfg.Getenv, address, headers(cfg), listWait)
 		if err != nil {
 			log.Debug().Err(err).Msg("Failed to fetch FAL prices, omitting pricing")

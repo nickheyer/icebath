@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/jsonx"
 )
 
@@ -515,5 +516,36 @@ func TestStoredInstant(t *testing.T) {
 	if !Trusted(InstantFloor) || !Trusted(InstantCeiling) || Trusted(math.Nextafter(InstantFloor, -1)) ||
 		Trusted(math.Nextafter(InstantCeiling, math.Inf(1))) || Trusted(math.NaN()) {
 		t.Error("Trusted does not match [InstantFloor, InstantCeiling]")
+	}
+}
+
+// TestImportSaid verifies Said drops blank and scaffolding-only user text and keeps assistant text as written.
+func TestImportSaid(t *testing.T) {
+	for _, text := range []string{"  ", "<environment_context>cwd</environment_context>", "\n <System-Reminder>x"} {
+		if got := Said("user", text, ""); got != nil {
+			t.Errorf("Said(user, %q) = %v, want nil", text, got)
+		}
+	}
+	if got := Said("user", "hello", ""); len(got) != 1 || got[0].GetRole() != sessionsv1.Role_ROLE_USER || got[0].GetText() != "hello" {
+		t.Errorf("Said(user, hello) = %v, want one user message", got)
+	}
+	got := Said("assistant", "<environment_context>", "why")
+	if len(got) != 1 || got[0].GetRole() != sessionsv1.Role_ROLE_ASSISTANT || got[0].GetText() != "<environment_context>" ||
+		got[0].GetReasoning() != "why" {
+		t.Errorf("Said(assistant) = %v, want one assistant message with its text and reasoning", got)
+	}
+}
+
+// TestImportSettleTitle verifies an imported session takes its title from the request after a "My request:" heading.
+func TestImportSettleTitle(t *testing.T) {
+	for text, want := range map[string]string{
+		"# Files\n- a.go\n- b.go\n\n## My request:\nRename the helper\nand more": "Rename the helper",
+		"# Fix the parser\nDetails follow":                                       "Fix the parser",
+	} {
+		f := &Imported{Messages: []*sessionsv1.Message{{Role: sessionsv1.Role_ROLE_USER, Text: text}}}
+		f.Settle()
+		if f.Title != want {
+			t.Errorf("Settle title for %q = %q, want %q", text, f.Title, want)
+		}
 	}
 }

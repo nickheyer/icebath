@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/dlclark/regexp2/v2"
@@ -271,8 +272,10 @@ type ReplyError struct{ Message string }
 func (e *ReplyError) Error() string { return e.Message }
 
 // asrText strips leading language tags and <asr_text> wrappers emitted by some ASR models.
-var asrText = regexp2.MustCompile(`^\s*language\s+[\w.-]+(?:\s*<audio_language>[^<]*</audio_language>)?\s*<asr_text>\s*(?<text>.*)`,
-	regexp2.IgnoreCase|regexp2.Singleline|regexp2.Unicode)
+var asrText = sync.OnceValue(func() *regexp2.Regexp {
+	return regexp2.MustCompile(`^\s*language\s+[\w.-]+(?:\s*<audio_language>[^<]*</audio_language>)?\s*<asr_text>\s*(?<text>.*)`,
+		regexp2.IgnoreCase|regexp2.Singleline|regexp2.Unicode)
+})
 
 // TranscriptOf extracts transcript text from a plain string or JSON transcription response.
 func TranscriptOf(reply any) (string, error) {
@@ -292,7 +295,7 @@ func TranscriptOf(reply any) (string, error) {
 	default:
 		text = strings.TrimSpace(Text(v))
 	}
-	if m, _ := asrText.FindStringMatch(text); m != nil {
+	if m, _ := asrText().FindStringMatch(text); m != nil {
 		return strings.TrimSpace(m.GroupByName("text").String()), nil
 	}
 	return text, nil

@@ -421,7 +421,6 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/worktrees"
 	worktreesbackup "github.com/nickheyer/icebath/v2/internal/worktrees/backup"
 	worktreesrunner "github.com/nickheyer/icebath/v2/internal/worktrees/runner"
-	"github.com/nickheyer/icebath/v2/pkg/fence"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
@@ -429,8 +428,6 @@ import (
 // listeners or opening stores. Frontends attach their own facets afterward and pass themselves to Start.
 func ComposeHeadless(ctx context.Context, end context.CancelFunc, cfg *config.Config) *Program {
 	prog := &Program{ctx: ctx, end: end, Config: cfg}
-	// Every process started from here on is tellable from the user's own programs at the control channel.
-	server.Enclose()
 	// Grant startup watchdog leases for remote config fetches and default image seeding.
 	cfg.Leasing(launch.StartupOf(ctx).Lease)
 	prog.initCoreHosts()
@@ -448,25 +445,27 @@ func ComposeHeadless(ctx context.Context, end context.CancelFunc, cfg *config.Co
 	defaults.Register(regs)
 	// Declaring hands the masker the token shapes plugins declare for the services they speak to, read once every plugin registered.
 	prog.rd.Declaring(cfg.CredentialShapes)
-	prog.rd.Refresh()
+	// Lazily has the masker read the patterns extensions added at its first use, so composing reads no profile and no extension.
+	prog.rd.Lazily()
 
 	prog.wireFacets()
-	// Naming hands the prompt host the variable names every credential and setting declares, read once every plugin and facet
-	// registered, so the threat scanner knows which variables a command that unsets them would take from the agent.
-	prog.pm.Naming(prompt.DeclaredEnv(cfg))
+	// Naming tells the prompt host how to read the variables that credentials and settings declare, so the threat scanner knows which
+	// variables a command that unsets them would take from the agent. The scanner reads them on its first scan.
+	prog.pm.Naming(func() []string { return prompt.DeclaredEnv(cfg) })
 	// Screening hands memory the prompt host, so the built-in note stores screen entries with that same scanner.
 	prog.mh.Screening(prog.pm)
 	prog.stopFn = func() error {
 		if prog.stopStatus != nil {
+			// Stop status reporting before tearing down the runner and server.
 			prog.stopStatus()
 		}
 		// Closing the server ends the open sessions, whose close hooks queue memory commits and may keep running in the background.
-		closed := errors.Join(prog.up.Close(), prog.sh.Close(), prog.rn.Close(), prog.Server.Close())
+		closed := errors.Join(prog.up.Close(), prog.sh.Close(), prog.mg.Close(), prog.rn.Close(), prog.Server.Close())
 		// Let those hooks finish or stop them, then drain the memory work they queued, before the stores they use close.
 		prog.hk.Settle()
 		return errors.Join(
-			closed, prog.mh.Close(), prog.pr.Close(), prog.tl.Close(), prog.tm.Close(),
-			prog.ex.Close(), prog.spills.Close(), prog.s.Close(), prog.va.Close(), prog.cr.Close(), prog.hk.Close(),
+			closed, prog.sp.Close(), prog.m.Close(), prog.mh.Close(), prog.pr.Close(), prog.tl.Close(), prog.bd.Close(), prog.tm.Close(),
+			prog.ex.Close(), prog.spills.Close(), prog.s.Close(), prog.va.Close(), prog.cr.Close(), prog.hk.Close(), prog.sk.Close(),
 			prog.Server.End(), prog.nw.Close(), prog.di.Close(), prog.Config.Close(),
 			prog.lg.Close(),
 		)
@@ -487,7 +486,7 @@ func (p *Program) initCoreHosts() {
 	p.di = diagnostics.New(cfg)
 	p.pr = profile.New(cfg)
 	// Preserve file modes required by package managers or containers.
-	cfg.KeepModes(func() string { return profile.Settled(cfg).Kept })
+	cfg.KeepModes(func() string { return profile.Kept(cfg) })
 	// A profile a plugin runs elsewhere has none of its keys read and none of its commands started on this host.
 	cfg.UseAway(func(home string) config.Away {
 		if away := profile.AwayAt(home); away != nil {
@@ -560,8 +559,8 @@ func (p *Program) initCoreHosts() {
 	p.pk.Spawning(p.tm.ChildEnv)
 	p.pk.Sudoing(p.tm.Sudo)
 	p.sk = skills.New(cfg, &p.tl.Registry, p.pk, p.hk)
-	// Arm OS-level skill locks for the profile before starting any tool server, extension, or command.
-	fence.Arm()
+	// Fence gives the skills fence the settings without reading them, so this process's first command, writing tool run or sudo check
+	// protects the active profile's locked skills, and every earlier profile's locked skills, before it goes ahead.
 	p.sk.Fence(cfg)
 	// Pass non-passthrough provider key names to the skills guard.
 	p.sk.ProviderKeys(func(cfg *config.Config) []string {
@@ -632,7 +631,8 @@ func (p *Program) wireRuntimeAndExtensions() {
 	p.pr.Register(speech.Profiles{Config: cfg})
 
 	p.rn = runner.New(cfg, &p.tl.Registry, &p.s.Registry, p.tm)
-	p.rn.Notices(fsx.NewWatch(), fsx.NewNameWatch())
+	// Notices hands the runner how its service watch loop opens its file and database watchers, which it does when its services start.
+	p.rn.Notices(fsx.NewWatch, fsx.NewNameWatch)
 	// The run drain of a stop a signal began fits inside launchd's live exit timeout, which kills the stop at its end.
 	p.rn.Budgeting(p.di.StopBudget)
 	// Scheduled jobs and API runs finish on their own at a stop only while the shutdown watchdog's leash leaves time for the teardown.
@@ -811,6 +811,8 @@ func (p *Program) wireDiagnosticsAndLifecycle() {
 
 	p.tj = trajectories.New(cfg, p.ax, &p.p.Registry, &p.t.Registry, &p.cr.Registry, p.tk)
 	trajectoriesrunner.Register(p.rn, p.tj)
+	// Register trajectories with the profile registry so active compression jobs hold profile moves, deletes, and idle exits.
+	p.pr.Register(trajectoriesProfileAdapter{trajectories: p.tj})
 	trajectoriesauxiliary.Register(p.ax)
 	profileauxiliary.Register(p.ax)
 
@@ -1209,13 +1211,15 @@ func (p *Program) wireFacets() {
 	modelsdoctor.Register(dr, m)
 	modelsstatus.Register(su, m)
 	modelsmonitoring.Register(mo, m)
-	// Queue a startup notice for configured models their provider no longer serves, judged from cached model lists only.
+	// Telling hands the models host where its startup check of retired configured models tells, and Start runs the check.
 	m.Telling(p.ctx, cfg, srv.Notices.Tell)
 	providercli.Register(c, si)
 
 	// Provide transport registry so session imports drop obsolete provider compaction checkpoints.
 	sessionsserver.Register(srv, cfg, s, pm, &tl.Registry, &t.Registry, tm)
 	sessionscli.Register(c, p.ssc)
+	// Register session launch flags (-r/--resume, -c/--continue, --no-restore-cwd) so launch.Take parses them generically.
+	sessionscli.RegisterLaunch(&p.ln.Registry)
 	sessionsslash.Register(sl, cfg, s, &tl.Registry)
 	slashserver.Register(srv, cfg, sl)
 	toolsserver.Register(srv, cfg, tl)
@@ -1240,4 +1244,16 @@ func (p *Program) wireFacets() {
 	speechcli.Register(c)
 	extensionsslash.Register(sl, extensionsserver.Register(srv, cfg, ex, dr, dv))
 	extensionscli.Register(c)
+}
+
+type trajectoriesProfileAdapter struct {
+	trajectories *trajectories.Trajectories
+}
+
+func (trajectoriesProfileAdapter) Delete(string) error {
+	return nil
+}
+
+func (a trajectoriesProfileAdapter) Holds(profileName string) string {
+	return a.trajectories.Holds(profileName)
 }

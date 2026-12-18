@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 
@@ -38,27 +39,32 @@ const (
 var pictures = []string{"image/png", "image/jpeg", "image/gif", "image/webp"}
 
 // Base32 encoding used to map room/task IDs into case-insensitive filesystem-safe directory names
-var folderNames = base32.StdEncoding.WithPadding(base32.NoPadding)
+var folderNames = sync.OnceValue(func() *base32.Encoding { return base32.StdEncoding.WithPadding(base32.NoPadding) })
+
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 // Valid room and task ID pattern for directory name decoding
-var idShape = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
+var idShape = lazyRegexp(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
 
 // Windows reserved device names disallowed as filenames
-var reserved = strs.Set("CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9", "LPT1", "LPT2",
-	"LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9")
+var reserved = []string{"CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9", "LPT1", "LPT2",
+	"LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"}
 
 // Maximum byte length for sanitized attachment filenames
 const nameBytes = 200
 
 // Encodes an ID into a filesystem-safe base32 directory name.
 func key(id string) string {
-	return folderNames.EncodeToString([]byte(id))
+	return folderNames().EncodeToString([]byte(id))
 }
 
 // Decodes a base32 directory name back to a valid room or task ID.
 func unkey(name string) (string, bool) {
-	raw, err := folderNames.DecodeString(name)
-	if err != nil || !idShape.Match(raw) {
+	raw, err := folderNames().DecodeString(name)
+	if err != nil || !idShape().Match(raw) {
 		return "", false
 	}
 	return string(raw), true
@@ -366,7 +372,7 @@ func diskName(name string) string {
 		}
 		safe = strings.TrimRight(strings.TrimSpace(stem), ". ") + ending
 	}
-	if base, _, _ := strings.Cut(safe, "."); reserved[strings.ToUpper(strings.TrimSpace(base))] {
+	if base, _, _ := strings.Cut(safe, "."); slices.Contains(reserved, strings.ToUpper(strings.TrimSpace(base))) {
 		safe = "_" + safe
 	}
 	if strings.Trim(safe, "._ ") == "" {

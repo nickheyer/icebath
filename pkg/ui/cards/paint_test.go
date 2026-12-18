@@ -6,8 +6,16 @@ import (
 
 	uv "github.com/charmbracelet/ultraviolet"
 
+	"github.com/nickheyer/icebath/v2/pkg/ui/space"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
+
+// Verifies the margin padding strings are as wide as the margins they pad.
+func TestMarginPaddingIsAsWideAsTheMargins(t *testing.T) {
+	if strings.Repeat(" ", space.Lead) != leadPad || strings.Repeat(" ", litEdge) != edgePad {
+		t.Errorf("leadPad = %q and edgePad = %q, want %d and %d spaces", leadPad, edgePad, space.Lead, litEdge)
+	}
+}
 
 // paintedRow returns the trimmed text content of row y in buf.
 func paintedRow(buf *uv.Buffer, y int) string {

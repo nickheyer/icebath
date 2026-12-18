@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/rs/zerolog/log"
@@ -30,9 +31,10 @@ type Repair struct {
 // Maximum corrupt database backups retained per board.
 const keptAside = 10
 
-// Patterns matching PRAGMA integrity_check index errors repairable via REINDEX.
-var repairable = []*regexp.Regexp{regexp.MustCompile(`^wrong # of entries in index (.+)$`),
-	regexp.MustCompile(`^row \d+ missing from index (.+)$`)}
+// Patterns matching PRAGMA integrity_check index errors repairable via REINDEX, compiled on first use.
+var repairable = sync.OnceValue(func() []*regexp.Regexp {
+	return []*regexp.Regexp{regexp.MustCompile(`^wrong # of entries in index (.+)$`), regexp.MustCompile(`^row \d+ missing from index (.+)$`)}
+})
 
 // Repair backs up the board database and repairs index-only corruption using REINDEX.
 func (b *Boards) Repair(ctx context.Context, slug string) (Repair, error) {
@@ -214,13 +216,14 @@ func integrity(ctx context.Context, q sqlitex.Querier) ([]string, bool, error) {
 // indexOnly extracts unique index names if all integrity errors are repairable by REINDEX, or nil otherwise.
 func indexOnly(messages []string) []string {
 	var names []string
+	patterns := repairable()
 	for _, message := range messages {
 		message = strings.TrimSpace(message)
 		if message == "" {
 			continue
 		}
 		name := ""
-		for _, pattern := range repairable {
+		for _, pattern := range patterns {
 			if found := pattern.FindStringSubmatch(message); found != nil {
 				name = strings.TrimSpace(found[1])
 				break

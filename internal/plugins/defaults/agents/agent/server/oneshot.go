@@ -212,7 +212,7 @@ func (a *Agent) profileHelpers(ctx context.Context, settings *config.Config) *au
 		// Record auto-adopted provider details for the next new session.
 		if said != "" {
 			a.mu.Lock()
-			a.lifeLocked().adopted[settings.Profile()] = said
+			a.life.adopted[settings.Profile()] = said
 			a.mu.Unlock()
 		}
 		target.Provider = first

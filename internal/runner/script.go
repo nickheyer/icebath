@@ -10,7 +10,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -116,7 +115,7 @@ func (r *Runner) Script(cfg *config.Config, script, interpreter string) ([]strin
 }
 
 // pythonImage matches the file name of a console Python executable, such as python, python3 or python3.12.
-var pythonImage = regexp.MustCompile(`^python[0-9]*(\.[0-9]+)*$`)
+var pythonImage = lazyRegexp(`^python[0-9]*(\.[0-9]+)*$`)
 
 // pythonic reports whether the executable at path, and the file a link there points to, are console Python executables.
 func pythonic(path string) bool {
@@ -124,9 +123,10 @@ func pythonic(path string) bool {
 	if resolved, err := fsx.Real(path); err == nil {
 		names = append(names, filepath.Base(resolved))
 	}
+	image := pythonImage()
 	for _, name := range names {
 		name = strings.TrimSuffix(strings.ToLower(name), ".exe")
-		if !pythonImage.MatchString(name) {
+		if !image.MatchString(name) {
 			return false
 		}
 	}

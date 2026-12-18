@@ -3,6 +3,7 @@ package provider
 import (
 	"maps"
 	"strings"
+	"sync"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
@@ -56,5 +57,7 @@ func codingRoute(r provider.Route, _ config.View) provider.Route {
 	return r
 }
 
-// keyHeaders configures x-api-key authentication for Moonshot's Anthropic Messages endpoint.
-var keyHeaders = map[provider.APIMode]provider.KeyHeader{provider.ModeAnthropicMessages: provider.KeyXAPIKey}
+// keyHeaders configures x-api-key authentication for Moonshot's Anthropic Messages endpoint, built on first use.
+var keyHeaders = sync.OnceValue(func() map[provider.APIMode]provider.KeyHeader {
+	return map[provider.APIMode]provider.KeyHeader{provider.ModeAnthropicMessages: provider.KeyXAPIKey}
+})

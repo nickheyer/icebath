@@ -229,6 +229,9 @@ func (r *Registrant) Check(ctx context.Context, cfg *config.Config, spec Spec) (
 	switch stdout := strings.TrimSpace(run.Stdout); {
 	case run.TimedOut, run.Error != "":
 		check.Problems++
+	case run.cutStdout():
+		check.Output = "invalid"
+		check.Problems++
 	case stdout == "":
 		check.Output = "empty"
 	case json.Valid([]byte(stdout)):

@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
@@ -63,5 +64,31 @@ func TestTheStoreOpensItsFileInAFolderOfAnyName(t *testing.T) {
 	}
 	if _, err := os.Lstat(filepath.Join(filepath.Dir(dir), "a")); err == nil {
 		t.Fatal("SQLite created a truncated file before # in the path")
+	}
+}
+
+// Verify that Shaped accepts 32 to 64 lowercase hex digits, and that Linkable and Clean accept relayed names of up to 64 characters only.
+func TestDeliveryIDsAndRelayedRowsHaveTheirShapes(t *testing.T) {
+	for id, want := range map[string]bool{
+		strings.Repeat("a", 32): true, strings.Repeat("0", 64): true, strings.Repeat("a", 31): false, strings.Repeat("a", 65): false,
+		strings.Repeat("A", 32): false,
+	} {
+		if got := Shaped(id); got != want {
+			t.Errorf("Shaped(%q) = %v, want %v", id, got, want)
+		}
+	}
+	for name, want := range map[string]bool{
+		"conn-1": true, "a": true, strings.Repeat("b", 64): true, strings.Repeat("b", 65): false, "-lead": false, "two words": false,
+	} {
+		if got := Linkable(name); got != want {
+			t.Errorf("Linkable(%q) = %v, want %v", name, got, want)
+		}
+	}
+	clean, ok := Link{Connection: " c1 ", Profile: "work", Handle: "@helper"}.Clean()
+	if !ok || clean.Connection != "c1" || clean.Handle != "helper" {
+		t.Errorf("Clean = %+v, %v, want connection c1 and handle helper", clean, ok)
+	}
+	if _, ok := (Link{Connection: "c1", Profile: "work", Handle: "two words"}).Clean(); ok {
+		t.Error("Clean accepted a handle with a space")
 	}
 }

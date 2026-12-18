@@ -3,6 +3,7 @@ package provider
 import (
 	"slices"
 	"strings"
+	"sync"
 )
 
 // Ladder lists all reasoning effort levels from weakest to strongest.
@@ -209,14 +210,16 @@ func (f Facts) EffortsFor(field string) []string {
 }
 
 // budgets maps effort levels to thinking token budgets.
-var budgets = map[string]int{"minimal": 1024, "low": 4000, "medium": 8000, "high": 16000, "xhigh": 32000, "max": 32000, "ultra": 32000}
+var budgets = sync.OnceValue(func() map[string]int {
+	return map[string]int{"minimal": 1024, "low": 4000, "medium": 8000, "high": 16000, "xhigh": 32000, "max": 32000, "ultra": 32000}
+})
 
 // Budget returns the thinking token budget for effort, defaulting to medium.
 func Budget(effort string) int {
-	if budget, ok := budgets[strings.ToLower(strings.TrimSpace(effort))]; ok {
+	if budget, ok := budgets()[strings.ToLower(strings.TrimSpace(effort))]; ok {
 		return budget
 	}
-	return budgets["medium"]
+	return budgets()["medium"]
 }
 
 // ChatReasoning builds the reasoning_effort payload for OpenAI-compatible chat completions, or nil if omitted.
@@ -287,8 +290,16 @@ func ThinkingToggle(facts Facts, ask Ask, always bool) (extra, top map[string]an
 	return emptied(facts.ApplyRefused(map[string]any{FieldThinking: map[string]any{"type": "enabled"}})), nil
 }
 
-// anthropicEfforts maps Ladder levels missing from Anthropic adaptive thinking to supported equivalents.
-var anthropicEfforts = map[string]string{"minimal": "low", "ultra": "max"}
+// anthropicEffort maps a Ladder level missing from Anthropic adaptive thinking to its supported equivalent and reports whether it did.
+func anthropicEffort(effort string) (string, bool) {
+	switch effort {
+	case "minimal":
+		return "low", true
+	case "ultra":
+		return "max", true
+	}
+	return "", false
+}
 
 // AnthropicThinking builds Anthropic Messages thinking and output_config fields for ask and maxTokens.
 func AnthropicThinking(facts Facts, ask Ask, maxTokens int) map[string]any {
@@ -306,7 +317,7 @@ func AnthropicThinking(facts Facts, ask Ask, maxTokens int) map[string]any {
 	default:
 		out[FieldThinking] = map[string]any{"type": "adaptive", "display": "summarized"}
 		if effort := reasoned.Effort; effort != "" {
-			if named, ok := anthropicEfforts[effort]; ok && len(facts.EffortsFor(FieldOutputEffort)) == 0 {
+			if named, ok := anthropicEffort(effort); ok && len(facts.EffortsFor(FieldOutputEffort)) == 0 {
 				effort = named
 			}
 			out["output_config"] = map[string]any{"effort": effort}

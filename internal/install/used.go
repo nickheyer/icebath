@@ -9,7 +9,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
@@ -58,14 +57,14 @@ const usedMost = 1 << 20
 
 // Patterns extracting ICEBATH_HOME and referenced launcher scripts from service definitions across launchd, Windows VBS/CMD, and shell.
 var (
-	plistHome       = regexp.MustCompile(`<key>\s*` + home.Variable + `\s*</key>\s*<string>([\s\S]*?)</string>`)
-	vbsHome         = regexp.MustCompile(`(?im)(?:env|Item)\(\s*"` + home.Variable + `"\s*\)\s*=\s*"((?:[^"\r\n]|"")+)"`)
-	cmdHome         = regexp.MustCompile(`(?im)^\s*set\s+(?:"` + home.Variable + `=([^"\r\n]+)"|` + home.Variable + `=([^\r\n]+))`)
-	quotedLaunchers = regexp.MustCompile(`(?i)"((?:[A-Za-z]:[\\/]|\\\\|/)[^"\r\n]*\.(?:vbs|cmd))"`)
+	plistHome       = lazyRegexp(`<key>\s*` + home.Variable + `\s*</key>\s*<string>([\s\S]*?)</string>`)
+	vbsHome         = lazyRegexp(`(?im)(?:env|Item)\(\s*"` + home.Variable + `"\s*\)\s*=\s*"((?:[^"\r\n]|"")+)"`)
+	cmdHome         = lazyRegexp(`(?im)^\s*set\s+(?:"` + home.Variable + `=([^"\r\n]+)"|` + home.Variable + `=([^\r\n]+))`)
+	quotedLaunchers = lazyRegexp(`(?i)"((?:[A-Za-z]:[\\/]|\\\\|/)[^"\r\n]*\.(?:vbs|cmd))"`)
 )
 
 // unitUser finds the account a systemd unit runs as.
-var unitUser = regexp.MustCompile(`(?m)^\s*User=\s*(\S+)\s*$`)
+var unitUser = lazyRegexp(`(?m)^\s*User=\s*(\S+)\s*$`)
 
 // usedMarker returns the machine marker path, or empty when the user config folder is unknown.
 func usedMarker() string {
@@ -309,13 +308,13 @@ func definitionHomes(text, homeDir string) (homes, envFiles, launchers []string)
 			homes = append(homes, val)
 		}
 	}
-	for _, match := range plistHome.FindAllStringSubmatch(text, -1) {
+	for _, match := range plistHome().FindAllStringSubmatch(text, -1) {
 		addHome(html.UnescapeString(match[1]))
 	}
-	for _, match := range vbsHome.FindAllStringSubmatch(text, -1) {
+	for _, match := range vbsHome().FindAllStringSubmatch(text, -1) {
 		addHome(strings.ReplaceAll(match[1], `""`, `"`))
 	}
-	for _, match := range cmdHome.FindAllStringSubmatch(text, -1) {
+	for _, match := range cmdHome().FindAllStringSubmatch(text, -1) {
 		if match[1] != "" {
 			addHome(match[1])
 		} else {
@@ -370,7 +369,7 @@ func definitionHomes(text, homeDir string) (homes, envFiles, launchers []string)
 // definitionLaunchers extracts deduplicated quoted absolute paths to .vbs and .cmd scripts started by a definition.
 func definitionLaunchers(text string) []string {
 	var out []string
-	for _, match := range quotedLaunchers.FindAllStringSubmatch(text, -1) {
+	for _, match := range quotedLaunchers().FindAllStringSubmatch(text, -1) {
 		path := strings.TrimSpace(match[1])
 		if path != "" && !slices.Contains(out, path) {
 			out = append(out, path)
@@ -488,12 +487,13 @@ func rootEvidence(root string, protected []string) (Finding, bool) {
 		return Finding{Evidence: UsedUnreadable, Where: root}, true
 	}
 	var folders []string
+	shaped := shapedProfile()
 	for _, entry := range entries {
 		if !entry.IsDir() {
 			continue
 		}
 		folders = append(folders, filepath.Join(root, "profiles", entry.Name()))
-		if entry.Name() != "default" && shapedProfile.MatchString(entry.Name()) {
+		if entry.Name() != "default" && shaped.MatchString(entry.Name()) {
 			return Finding{Evidence: UsedProfile, Where: folders[len(folders)-1]}, true
 		}
 	}
@@ -516,7 +516,7 @@ func rootEvidence(root string, protected []string) (Finding, bool) {
 }
 
 // shapedProfile matches profile folder names.
-var shapedProfile = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
+var shapedProfile = lazyRegexp(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 
 // setupFile is the first-run progress file of internal/setup (setup.File), which this package cannot import without a cycle.
 const setupFile = "setup.json"
@@ -587,11 +587,15 @@ func signedIn(folder string) (bool, error) {
 	return len(ledger.Accounts) > 0, nil
 }
 
-// readSmall reads a file of at most usedMost bytes; a larger file is an error, so doubt counts as used.
+// readSmall reads a regular file of at most usedMost bytes. Anything else is an error, so doubt counts as used: a larger file, and a
+// FIFO, device or folder in its place, which is refused before it is opened so a FIFO cannot stall the reader.
 func readSmall(path string) ([]byte, error) {
 	info, err := os.Stat(path)
 	if err != nil {
 		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, errors.New(path + " is not a regular file")
 	}
 	if info.Size() > usedMost {
 		return nil, errors.New(path + " is larger than 1 MiB")

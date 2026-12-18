@@ -2,7 +2,6 @@ package policy
 
 import (
 	"fmt"
-	"regexp"
 	"slices"
 	"strings"
 
@@ -11,7 +10,7 @@ import (
 )
 
 // frame matches notice prefixes wrapped around system notes to an agent so member replies cannot spoof them.
-var frame = regexp.MustCompile(`(?i)\[(?:/?OUT-OF-BAND USER MESSAGE|CONTEXT COMPACTION|CONTEXT SUMMARY\]|END OF PRIOR CONTEXT|` +
+var frame = compiled(`(?i)\[(?:/?OUT-OF-BAND USER MESSAGE|CONTEXT COMPACTION|CONTEXT SUMMARY\]|END OF PRIOR CONTEXT|` +
 	`PRIOR CONTEXT|Runtime note:|System note:|System:|SYSTEM\]|IMPORTANT:|Planning state preserved|ASYNC DELEGATION|` +
 	`Your active task list|Skill config|Skill setup note:|This skill has supporting files|Loaded as part of the)`)
 
@@ -236,7 +235,7 @@ func lineOf(roster []room.Member, event room.Event, member room.Member) string {
 
 // unframed rewrites notice prefixes in text so they appear as quoted member output.
 func unframed(text string) string {
-	return frame.ReplaceAllStringFunc(text, func(head string) string {
+	return frame().ReplaceAllStringFunc(text, func(head string) string {
 		return quoted + head[1:]
 	})
 }

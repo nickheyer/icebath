@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net"
 	"net/http"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	webhooksconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/webhooks/config"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/hooksig"
 )
 
@@ -193,5 +195,57 @@ func TestForwardNeverFollowsARedirect(t *testing.T) {
 				t.Errorf("%d to %s: redirect target received %+v", status, to, gone)
 			}
 		}
+	}
+}
+
+// TestLoopbackUsesBoundSocketFromListenerStatus verifies that another process judges loopback from the bound socket in listener.json,
+// refusing unsigned events when Bound is non-loopback or missing even if Address says localhost.
+func TestLoopbackUsesBoundSocketFromListenerStatus(t *testing.T) {
+	cfg := profiled(t)
+	ctx := t.Context()
+	s := &Service{config: cfg, boxes: map[string]func(){}}
+	hook := &Hook{Name: "local", Unsigned: true}
+	if err := storeOf(cfg).Change(ctx, func(hooks map[string]*Hook) error {
+		hooks[hook.Name] = hook
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	writeStatus := func(st listenerStatus) {
+		t.Helper()
+		data, err := json.Marshal(st)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := fsx.Write(s.statusPath(), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Configured Address says localhost, but actual Bound socket is non-loopback: unsigned events must be refused.
+	writeStatus(listenerStatus{Address: "localhost:1", Bound: "192.0.2.1:1"})
+	if s.loopback() {
+		t.Fatal("loopback() = true when status.Bound is 192.0.2.1:1, want false")
+	}
+	code, reply := s.receive(ctx, cfg, hook.Name, http.Header{}, []byte(`{"ok":true}`))
+	if code != http.StatusForbidden || reply["status"] != statusRefused {
+		t.Fatalf("receive(non-loopback Bound) = (%d, %v), want 403 refused", code, reply)
+	}
+
+	// Status file exists without Bound: refuse unsigned events.
+	writeStatus(listenerStatus{Address: "localhost:1"})
+	if s.loopback() {
+		t.Fatal("loopback() = true when status.Bound is empty, want false")
+	}
+	code, reply = s.receive(ctx, cfg, hook.Name, http.Header{}, []byte(`{"ok":true}`))
+	if code != http.StatusForbidden || reply["status"] != statusRefused {
+		t.Fatalf("receive(missing Bound) = (%d, %v), want 403 refused", code, reply)
+	}
+
+	// Status file with loopback Bound allows loopback checks.
+	writeStatus(listenerStatus{Address: "localhost:1", Bound: "127.0.0.1:1"})
+	if !s.loopback() {
+		t.Fatal("loopback() = false when status.Bound is 127.0.0.1:1, want true")
 	}
 }

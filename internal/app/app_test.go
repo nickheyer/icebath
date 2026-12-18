@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -16,12 +17,14 @@ import (
 
 	appconfig "github.com/nickheyer/icebath/v2/internal/app/config"
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/launch"
 	appv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/app/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/app/v1/appv1connect"
 	configv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1/configv1connect"
 	"github.com/nickheyer/icebath/v2/pkg/harness"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
+	"github.com/nickheyer/icebath/v2/pkg/ui/gfx"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
@@ -286,5 +289,119 @@ func TestRunDiscardsCarriedPanesWhenItFailsBeforeTheWindow(t *testing.T) {
 	}
 	if pane.ended != 1 {
 		t.Fatalf("carried pane received %d EndedMsg, want 1", pane.ended)
+	}
+}
+
+func TestUnseatedAppDoesNotPersistToWorkingDir(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+
+	a := New()
+	a.home = "work"
+	if got := a.windows(); got != nil {
+		t.Fatalf("windows() = %+v, want nil", got)
+	}
+	a.keepWindows(wm.Layout{Workspaces: []wm.WorkspaceLayout{{ID: "1"}}})
+	if got := a.background(); got != "" {
+		t.Fatalf("background() = %q, want empty", got)
+	}
+	a.rememberBackground(true)
+	a.rememberGraphics(gfx.Report{Terminal: "test"})
+
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("unseated app created files in working directory: %v", entries)
+	}
+
+	// Pre-existing files in the working directory are not read either.
+	if err := os.WriteFile(filepath.Join(dir, layoutsFile), []byte(`{"work":{"workspaces":[{"id":"1"}]}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, backgroundsFile), []byte(`{"`+terminalName()+`":"dark"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := a.windows(); got != nil {
+		t.Fatalf("windows() read working-directory file: %+v", got)
+	}
+	if got := a.background(); got != "" {
+		t.Fatalf("background() read working-directory file: %q", got)
+	}
+}
+
+func TestWindowsLayoutScopesWorkspacesByLaunchFolder(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, layoutsFile)
+	realmDir := filepath.Join(dir, "realm")
+	icebathDir := filepath.Join(dir, "icebath")
+
+	// Legacy unscoped workspaces under "default" must not reopen inside an unrelated launch folder.
+	legacy := `{"default":{"ratio":0.6,"mode":"dwindle","main":2,"recent":["open.sessions"],"workspaces":[{"id":"1","tiles":[{"key":"old-realm"}]}]}}`
+	if err := os.WriteFile(path, []byte(legacy), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	icebath := &App{home: "default", folder: icebathDir}
+	loaded := loadWindows(path, icebath.layoutKey(), icebath.spaceLayoutKey())
+	if loaded == nil {
+		t.Fatal("loadWindows returned nil, want global preferences")
+	}
+	if len(loaded.Workspaces) != 0 {
+		t.Fatalf("unrelated folder inherited legacy workspaces: %+v", loaded.Workspaces)
+	}
+	if loaded.Ratio != 0.6 || loaded.Mode != "dwindle" || loaded.Main != 2 {
+		t.Fatalf("global preferences were not preserved: %+v", loaded)
+	}
+
+	// Saving in realm stores workspaces only under realm's key while updating shared global preferences.
+	realm := &App{home: "default", folder: realmDir}
+	realmLayout := wm.Layout{
+		Ratio:      0.55,
+		Mode:       "tile",
+		Main:       1,
+		Recent:     []string{"open.chat"},
+		Workspaces: []wm.WorkspaceLayout{{ID: "1", Tiles: []wm.TileLayout{{Key: "realm-session"}}}},
+	}
+	saveWindows(path, realm.layoutKey(), realm.spaceLayoutKey(), realmLayout)
+
+	gotIcebath := loadWindows(path, icebath.layoutKey(), icebath.spaceLayoutKey())
+	if gotIcebath == nil || len(gotIcebath.Workspaces) != 0 {
+		t.Fatalf("icebath folder saw realm workspaces: %+v", gotIcebath)
+	}
+	if gotIcebath.Ratio != 0.55 || gotIcebath.Mode != "tile" {
+		t.Fatalf("icebath folder missed updated preferences: %+v", gotIcebath)
+	}
+
+	gotRealm := loadWindows(path, realm.layoutKey(), realm.spaceLayoutKey())
+	if gotRealm == nil || len(gotRealm.Workspaces) != 1 || gotRealm.Workspaces[0].Tiles[0].Key != "realm-session" {
+		t.Fatalf("realm folder did not restore its own workspaces: %+v", gotRealm)
+	}
+
+	// Remote runs do not scope workspace keys by local directory.
+	remote := &App{home: "default", started: "http://remote.example:7433", away: true, folder: icebathDir}
+	if got, want := remote.spaceLayoutKey(), remote.layoutKey(); got != want {
+		t.Fatalf("remote spaceLayoutKey() = %q, want %q", got, want)
+	}
+}
+
+func TestAppRunPassesLaunchFolderToOptions(t *testing.T) {
+	prev := runWindow
+	t.Cleanup(func() { runWindow = prev })
+
+	wantDir := t.TempDir()
+	var gotDir string
+	runWindow = func(_ context.Context, _ []tui.Screen, options tui.Options) error {
+		gotDir = options.Directory
+		return nil
+	}
+
+	a := New()
+	ctx := launch.WithFolder(t.Context(), wantDir)
+	if err := a.Run(ctx, testAppConn(&configServiceStub{})); err != nil {
+		t.Fatalf("Run() = %v", err)
+	}
+	if gotDir != wantDir {
+		t.Fatalf("options.Directory = %q, want %q", gotDir, wantDir)
 	}
 }

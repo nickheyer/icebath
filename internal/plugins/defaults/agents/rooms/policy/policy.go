@@ -5,6 +5,7 @@ import (
 	"math"
 	"regexp"
 	"strings"
+	"sync"
 
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/room"
 )
@@ -37,8 +38,13 @@ const (
 // Suffix appended when a reply exceeds MaxTextBytes.
 const truncated = "\n\n[Reply truncated. Ask the member to share the full result as a file.]"
 
+// compiled returns an accessor that compiles expr on first use and returns the same regexp on every call.
+func compiled(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
+
 // Pattern for valid store identifiers.
-var idShape = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]*$`)
+var idShape = compiled(`^[A-Za-z0-9][A-Za-z0-9._:-]*$`)
 
 // Limits configures the maximum rounds and replies per user message before pausing.
 type Limits struct{ Rounds, Messages int }
@@ -69,7 +75,7 @@ type Decision struct {
 
 // shaped reports whether text is a valid store identifier within maxID bytes.
 func shaped(text string) bool {
-	return len(text) <= maxID && idShape.MatchString(text)
+	return len(text) <= maxID && idShape().MatchString(text)
 }
 
 // refused formats a room.Refusal error.

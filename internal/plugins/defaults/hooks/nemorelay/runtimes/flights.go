@@ -170,15 +170,17 @@ func (h *Host) await(ctx context.Context, f *flight, child *bridge.Child, ask fu
 	}
 }
 
-// calls maps monitoring event kinds to display labels.
-var calls = map[string]string{"tool": "tool call", "model": "model request", "stream": "streamed reply"}
+// calls maps monitoring event kinds to display labels, built on first use.
+var calls = sync.OnceValue(func() map[string]string {
+	return map[string]string{"tool": "tool call", "model": "model request", "stream": "streamed reply"}
+})
 
 // fellBack logs one fallback warning per session and reports it to monitoring.
 func (h *Host) fellBack(session, kind string, why gaveUp) {
 	h.mu.Lock()
 	h.counts.Fallbacks++
 	h.mu.Unlock()
-	h.once("fallback:"+session+":"+string(why), fmt.Sprintf("A %s in this session proceeded without NeMo Relay: %s.", calls[kind], why))
+	h.once("fallback:"+session+":"+string(why), fmt.Sprintf("A %s in this session proceeded without NeMo Relay: %s.", calls()[kind], why))
 	h.runtimes.tell(monitoring.Event{Name: HappeningFallback, Cause: monitoring.Classify(string(why)), Labels: map[string]string{"kind": kind,
 		"profile": h.Profile}})
 }

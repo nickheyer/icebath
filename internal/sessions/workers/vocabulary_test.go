@@ -45,13 +45,13 @@ func TestVocabularyValues(t *testing.T) {
 // TestMessageFieldsAreTheMessageModel checks that MessageFields matches all proto field names on sessionsv1.Message.
 func TestMessageFieldsAreTheMessageModel(t *testing.T) {
 	fields := (&sessionsv1.Message{}).ProtoReflect().Descriptor().Fields()
-	if len(workers.MessageFields) != fields.Len() {
-		t.Fatalf("MessageFields has %d keys, want %d", len(workers.MessageFields), fields.Len())
+	if len(workers.MessageFields()) != fields.Len() {
+		t.Fatalf("MessageFields has %d keys, want %d", len(workers.MessageFields()), fields.Len())
 	}
 	for _, key := range []string{"role", "text", "tool_calls", "tool_call_id", "id", "time", "uid", "absorbed", "tool_call_uid", "display",
 		"version", "sent"} {
-		if !slices.Contains(workers.MessageFields, key) {
-			t.Errorf("MessageFields = %q missing %q", workers.MessageFields, key)
+		if !slices.Contains(workers.MessageFields(), key) {
+			t.Errorf("MessageFields = %q missing %q", workers.MessageFields(), key)
 		}
 	}
 	data, err := protojson.MarshalOptions{UseProtoNames: true, EmitUnpopulated: true}.Marshal(&sessionsv1.Message{})
@@ -63,8 +63,8 @@ func TestMessageFieldsAreTheMessageModel(t *testing.T) {
 		t.Fatalf("unmarshal row: %v", err)
 	}
 	for key := range row {
-		if !slices.Contains(workers.MessageFields, key) {
-			t.Errorf("MessageFields = %q missing emitted key %q", workers.MessageFields, key)
+		if !slices.Contains(workers.MessageFields(), key) {
+			t.Errorf("MessageFields = %q missing emitted key %q", workers.MessageFields(), key)
 		}
 	}
 	if err := protojson.Unmarshal([]byte(`{"role":"ROLE_USER","text":"hi","foreign":1}`), &sessionsv1.Message{}); err == nil {

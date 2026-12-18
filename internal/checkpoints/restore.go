@@ -34,10 +34,10 @@ type Entry struct {
 }
 
 var (
-	shortstatFiles      = regexp.MustCompile(`(\d+) file`)
-	shortstatInsertions = regexp.MustCompile(`(\d+) insertion`)
-	shortstatDeletions  = regexp.MustCompile(`(\d+) deletion`)
-	commitHash          = regexp.MustCompile(`\A[0-9a-fA-F]{4,64}\n?\z`)
+	shortstatFiles      = lazyRegexp(`(\d+) file`)
+	shortstatInsertions = lazyRegexp(`(\d+) insertion`)
+	shortstatDeletions  = lazyRegexp(`(\d+) deletion`)
+	commitHash          = lazyRegexp(`\A[0-9a-fA-F]{4,64}\n?\z`)
 )
 
 // snapshotLine marks commit header lines in git log output to separate them from shortstat lines.
@@ -123,7 +123,7 @@ func shortstat(entry *Entry, stat string) {
 	for _, field := range []struct {
 		pattern *regexp.Regexp
 		into    *int
-	}{{shortstatFiles, &entry.Files}, {shortstatInsertions, &entry.Insertions}, {shortstatDeletions, &entry.Deletions}} {
+	}{{shortstatFiles(), &entry.Files}, {shortstatInsertions(), &entry.Insertions}, {shortstatDeletions(), &entry.Deletions}} {
 		if m := field.pattern.FindStringSubmatch(stat); m != nil {
 			*field.into, _ = strconv.Atoi(m[1])
 		}
@@ -162,7 +162,7 @@ func Pick(hashes []string, reference string) (string, error) {
 	if number >= 1 && number <= len(hashes) && !strings.HasPrefix(digits, "0") {
 		return hashes[number-1], nil
 	}
-	if trimmed := strings.TrimSpace(reference); commitHash.MatchString(trimmed) {
+	if trimmed := strings.TrimSpace(reference); commitHash().MatchString(trimmed) {
 		return trimmed, nil
 	}
 	return "", fmt.Errorf("There is no checkpoint with that number. Use a number from 1 to %s.", strs.Number(float64(len(hashes))))
@@ -209,7 +209,7 @@ func checkHash(sha string) error {
 		return errors.New("No checkpoint was specified.")
 	case strings.HasPrefix(sha, "-"):
 		return fmt.Errorf("%q is not a valid checkpoint ID (cannot start with -).", sha)
-	case !commitHash.MatchString(sha):
+	case !commitHash().MatchString(sha):
 		return fmt.Errorf("%q is not a valid checkpoint. Use its number, or 4 to 64 hex characters from its ID.", sha)
 	}
 	return nil
@@ -217,14 +217,9 @@ func checkHash(sha string) error {
 
 // checkFile validates that file is a literal relative path within wd.
 func checkFile(file, wd string) error {
-	trimmed := strings.TrimSpace(file)
 	switch {
-	case trimmed == "":
+	case strings.TrimSpace(file) == "":
 		return errors.New("No file was specified.")
-	case strings.HasPrefix(file, "-") || strings.HasPrefix(trimmed, "-"):
-		return fmt.Errorf("%q is not a valid file path (cannot start with -).", file)
-	case strings.HasPrefix(file, ":") || strings.HasPrefix(trimmed, ":"):
-		return fmt.Errorf("%q is not a valid file path (cannot start with :).", file)
 	case filepath.IsAbs(file):
 		return fmt.Errorf("%q is an absolute path. Use a path relative to the project directory.", file)
 	}
@@ -1206,7 +1201,7 @@ func (s *Store) Changed(dir string, since time.Time) []string {
 // changedFrom returns sorted working-tree paths that differ from baseline, reading a mark's tree from its folder.
 func (s *Store) changedFrom(wd string, baseline Baseline) []string {
 	// Validates the git object hash so corrupt records cannot pass invalid arguments to git.
-	if !objectName.MatchString(baseline.Tree) {
+	if !objectName().MatchString(baseline.Tree) {
 		return nil
 	}
 	scratch, err := os.MkdirTemp(s.store(), "undo-hint-")

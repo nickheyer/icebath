@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -76,9 +75,9 @@ const linearQuery = "query LinearIssuePreview($id: String!) { organization { url
 
 // Workspace keys and identifiers as they appear in https://linear.app/<workspace>/issue/<KEY-N>, and label and state colors.
 var (
-	workspaceShape  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
-	identifierShape = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9]{0,9}-[1-9][0-9]{0,9}$`)
-	colorShape      = regexp.MustCompile(`^#(?:[0-9A-Fa-f]{3}|[0-9A-Fa-f]{6})$`)
+	workspaceShape  = compiled(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
+	identifierShape = compiled(`^[A-Za-z][A-Za-z0-9]{0,9}-[1-9][0-9]{0,9}$`)
+	colorShape      = compiled(`^#(?:[0-9A-Fa-f]{3}|[0-9A-Fa-f]{6})$`)
 )
 
 // stateTypes are Linear's workflow state types; settledStates are the ones that no longer move.
@@ -109,10 +108,10 @@ var (
 // CheckIssue returns workspace trimmed and identifier upper-cased when they name a valid issue, or an Invalid failure.
 func CheckIssue(workspace, identifier string) (string, string, error) {
 	workspace, identifier = strings.TrimSpace(workspace), strings.TrimSpace(identifier)
-	if !workspaceShape.MatchString(workspace) {
+	if !workspaceShape().MatchString(workspace) {
 		return "", "", &Failure{Kind: Invalid, Detail: "The workspace is not a valid Linear workspace key."}
 	}
-	if !identifierShape.MatchString(identifier) {
+	if !identifierShape().MatchString(identifier) {
 		return "", "", &Failure{Kind: Invalid, Detail: "The issue identifier must look like ENG-12."}
 	}
 	return workspace, strings.ToUpper(identifier), nil
@@ -374,7 +373,7 @@ func (d *linearData) card(workspace, identifier string) *Issue {
 	if d.Organization != nil && strings.TrimSpace(d.Organization.URLKey) != "" {
 		out.Workspace = strings.TrimSpace(d.Organization.URLKey)
 	}
-	if found := strings.ToUpper(strings.TrimSpace(issue.Identifier)); identifierShape.MatchString(found) {
+	if found := strings.ToUpper(strings.TrimSpace(issue.Identifier)); identifierShape().MatchString(found) {
 		out.Identifier = found
 	}
 	if issue.State != nil {
@@ -421,7 +420,7 @@ func (d *linearData) card(workspace, identifier string) *Issue {
 // color returns value when it is a hex color, else "".
 func color(value string) string {
 	value = strings.TrimSpace(value)
-	if colorShape.MatchString(value) {
+	if colorShape().MatchString(value) {
 		return value
 	}
 	return ""

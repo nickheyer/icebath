@@ -2,6 +2,7 @@ package wm
 
 import (
 	"encoding/json"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -61,9 +62,14 @@ const (
 	arrowAhead
 )
 
-// NewTabs creates a Tabs container with title, glyph, and initial cards.
+// NewTabs creates a Tabs container with title, glyph, and initial cards, flattening any nested Tabs.
 func NewTabs(t theme.Theme, title, glyph string, cards ...Card) *Tabs {
-	return &Tabs{title: title, glyph: glyph, cards: cards, theme: t, ahead: -1, revealed: -1}
+	var flat []Card
+	for _, c := range cards {
+		leaves, _ := flattenTabs(c)
+		flat = append(flat, leaves...)
+	}
+	return &Tabs{title: title, glyph: glyph, cards: flat, theme: t, ahead: -1, revealed: -1}
 }
 
 // SetTheme updates the tab strip theme and invalidates its render cache.
@@ -371,6 +377,42 @@ func shiftMouse(msg tea.MouseMsg) tea.Msg {
 	mo := msg.Mouse()
 	mo.Y -= tabHead
 	return relocate(msg, mo)
+}
+
+// Sweeps returns the text of the active tab below the tab header, which is furniture itself.
+func (g *Tabs) Sweeps(y int, spans []Span) []Span {
+	if y < tabHead {
+		return spans
+	}
+	if card, ok := g.current().(Sweepable); ok {
+		return card.Sweeps(y-tabHead, spans)
+	}
+	return append(spans, Span{0, math.MaxInt})
+}
+
+// SweepArea returns the rows the active tab scrolls its text in, below the tab header, or none when it scrolls no text.
+func (g *Tabs) SweepArea() (top, bottom int) {
+	if sc, ok := g.current().(SweepScroller); ok {
+		top, bottom = sc.SweepArea()
+		return top + tabHead, bottom + tabHead
+	}
+	return 0, 0
+}
+
+// SweepScroll scrolls the text of the active tab.
+func (g *Tabs) SweepScroll(rows int) int {
+	if sc, ok := g.current().(SweepScroller); ok {
+		return sc.SweepScroll(rows)
+	}
+	return 0
+}
+
+// SweepRows returns rows of the active tab's text, counted from below the tab header.
+func (g *Tabs) SweepRows(from, to int) []Swept {
+	if sc, ok := g.current().(SweepScroller); ok {
+		return sc.SweepRows(from-tabHead, to-tabHead)
+	}
+	return nil
 }
 
 // Grabs forwards pointer-grab checks below the tab header to the active tab.

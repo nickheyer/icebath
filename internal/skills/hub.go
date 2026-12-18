@@ -223,10 +223,10 @@ func (s *Scope) SetTrusted(path string, trusted bool) (Trust, error) {
 
 // Excluded reports whether any segment of slash-separated path p is in the excluded directory set.
 func Excluded(p string) bool {
-	return slices.ContainsFunc(strings.Split(p, "/"), func(part string) bool { return excluded[part] })
+	return slices.ContainsFunc(strings.Split(p, "/"), excludedDir)
 }
 
 // ProjectSkillDirs returns the relative directories scanned for project-local skills.
 func ProjectSkillDirs() []string {
-	return slices.Clone(projectSkillDirs)
+	return []string{filepath.Join(".icebath", "skills"), filepath.Join(".agents", "skills")}
 }

@@ -2,6 +2,7 @@ package keys
 
 import (
 	"slices"
+	"sync"
 	"sync/atomic"
 
 	tea "charm.land/bubbletea/v2"
@@ -16,8 +17,8 @@ const optionRow = "¡™£¢∞§¶•ªº–≠œ∑´®†¥¨ˆøπ“‘«å
 // optionShiftRow lists characters produced by macOS Option+Shift with optionBase keys.
 const optionShiftRow = "⁄€‹›ﬁﬂ‡°·‚—±Œ„´‰ˇÁ¨ˆØ∏”'»ÅÍÎÏ˝ÓÔÒÚÆ¸˛Ç◊ı˜Â¯˘¿"
 
-// option maps macOS Option characters to candidate alt chords, unshifted first.
-var option = func() map[rune][]string {
+// option maps macOS Option characters to candidate alt chords, unshifted first, built on first use.
+var option = sync.OnceValue(func() map[rune][]string {
 	base, plain, shift := []rune(optionBase), []rune(optionRow), []rune(optionShiftRow)
 	if len(plain) != len(base) || len(shift) != len(base) {
 		panic("keys: Option character tables do not match optionBase length")
@@ -33,7 +34,7 @@ var option = func() map[rune][]string {
 		}
 	}
 	return out
-}()
+})
 
 // optionOn enables mapping macOS Option-typed symbols to alt chords.
 var optionOn atomic.Bool
@@ -49,10 +50,11 @@ func optionChords(msg tea.KeyPressMsg) []string {
 	if !optionOn.Load() || msg.Mod&^(tea.ModShift|tea.ModCapsLock|tea.ModNumLock|tea.ModScrollLock) != 0 {
 		return nil
 	}
-	if chords, ok := option[msg.ShiftedCode]; ok {
-		return chords
+	chords := option()
+	if typed, ok := chords[msg.ShiftedCode]; ok {
+		return typed
 	}
-	return option[msg.Code]
+	return chords[msg.Code]
 }
 
 // OptionAlt reports whether msg is an Option-typed symbol mapped to an alt chord.

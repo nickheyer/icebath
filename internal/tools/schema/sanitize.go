@@ -18,9 +18,14 @@ import (
 
 // Property key constraints the Messages format and the gateways in front of servers enforce.
 var (
-	keyPattern  = regexp.MustCompile(`^[a-zA-Z0-9_.-]{1,64}$`)
-	keyBadChars = regexp.MustCompile(`[^a-zA-Z0-9_.-]`)
+	keyPattern  = lazyRegexp(`^[a-zA-Z0-9_.-]{1,64}$`)
+	keyBadChars = lazyRegexp(`[^a-zA-Z0-9_.-]`)
 )
+
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 // Sanitizer keyword classifications.
 var (
@@ -28,15 +33,15 @@ var (
 	nullUnions = []string{"anyOf", "oneOf"}
 	unionMeta  = []string{"title", "description", "default", "examples"}
 	// Bare type strings converted into type schemas.
-	bareTypes = map[string]bool{"object": true, "string": true, "number": true, "integer": true, "boolean": true, "array": true, "null": true}
+	bareTypes = []string{"object", "string", "number", "integer", "boolean", "array", "null"}
 	// Keywords containing non-schema data lists.
-	dataLists = map[string]bool{"required": true, "enum": true, "examples": true, "dependentRequired": true}
+	dataLists = []string{"required", "enum", "examples", "dependentRequired"}
 	// Keywords mapping names to subschemas.
-	schemaMaps = map[string]bool{"properties": true, "$defs": true, "definitions": true, "patternProperties": true, "dependentSchemas": true}
+	schemaMaps = []string{"properties", "$defs", "definitions", "patternProperties", "dependentSchemas"}
 	// Keywords containing a subschema or list of subschemas.
-	schemaChildren = map[string]bool{"items": true, "additionalItems": true, "additionalProperties": true, "unevaluatedItems": true,
-		"unevaluatedProperties": true, "contains": true, "propertyNames": true, "not": true, "if": true, "then": true, "else": true,
-		"anyOf": true, "oneOf": true, "allOf": true, "prefixItems": true}
+	schemaChildren = []string{"items", "additionalItems", "additionalProperties", "unevaluatedItems",
+		"unevaluatedProperties", "contains", "propertyNames", "not", "if", "then", "else",
+		"anyOf", "oneOf", "allOf", "prefixItems"}
 	// Sibling keywords some strict servers reject alongside $ref.
 	refSiblings = []string{"default"}
 	// Top-level combinators rejected by strict providers.
@@ -50,7 +55,7 @@ func emptyObject() map[string]any {
 
 // Key sanitizes a property name to [a-zA-Z0-9_.-] (max 64 chars), defaulting to "param".
 func Key(key string) string {
-	out := keyBadChars.ReplaceAllString(key, "_")
+	out := keyBadChars().ReplaceAllString(key, "_")
 	if len(out) > 64 {
 		out = out[:64]
 	}
@@ -66,13 +71,14 @@ func Renames(properties any) map[string]string {
 	renames := map[string]string{}
 	taken := map[string]bool{}
 	keys := slices.Sorted(maps.Keys(props))
+	keyShape := keyPattern()
 	for _, key := range keys {
-		if keyPattern.MatchString(key) {
+		if keyShape.MatchString(key) {
 			taken[key] = true
 		}
 	}
 	for _, key := range keys {
-		if keyPattern.MatchString(key) {
+		if keyShape.MatchString(key) {
 			continue
 		}
 		base := Key(key)
@@ -176,7 +182,7 @@ func rewrite(node any, fn func(map[string]any) any) any {
 func sanitizeNode(node any) any {
 	switch v := node.(type) {
 	case string:
-		if bareTypes[v] {
+		if slices.Contains(bareTypes, v) {
 			if v == "object" {
 				return emptyObject()
 			}
@@ -211,7 +217,7 @@ func sanitizeMap(node map[string]any) map[string]any {
 		switch {
 		case key == "type" && isList(value):
 			typeArray(listed(value), out)
-		case schemaMaps[key] && isMap:
+		case slices.Contains(schemaMaps, key) && isMap:
 			named, _ := asMap(value)
 			sub := map[string]any{}
 			for _, name := range slices.Sorted(maps.Keys(named)) {
@@ -241,7 +247,7 @@ func sanitizeMap(node map[string]any) map[string]any {
 			} else {
 				out[key] = sanitizeNode(value)
 			}
-		case dataLists[key]:
+		case slices.Contains(dataLists, key):
 			if key == "required" {
 				if _, flag := value.(bool); flag {
 					continue
@@ -263,7 +269,7 @@ func sanitizeMap(node map[string]any) map[string]any {
 				}
 			}
 			out[key] = clone(value)
-		case schemaChildren[key]:
+		case slices.Contains(schemaChildren, key):
 			out[key] = sanitizeNode(value)
 		default:
 			out[key] = clone(value)

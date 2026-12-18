@@ -3,6 +3,7 @@ package transport
 import (
 	"regexp"
 	"strings"
+	"sync"
 )
 
 // XML tag names some models use to emit inline tool calls in response text.
@@ -18,21 +19,33 @@ const (
 	namespace = `(?:[` + wordChars + `.-]+:)?`
 )
 
+// Patterns that strip reasoning and tool-call markup, compiled on first use. Those naming ThinkTags or toolCallTags join the names
+// inside their own builders.
 var (
-	reasoningNames = alternatives(ThinkTags)
-	toolCallNames  = alternatives(toolCallTags)
-	reasoningOpen  = regexp.MustCompile(`(?i)<(?:` + reasoningNames + `)[^>]*>`)
-	toolCallBlocks = closedBlocks(toolCallTags)
-	functionOpen   = regexp.MustCompile(`(?i)<function`)
-	namedFunction  = regexp.MustCompile(`(?is)\A[ \t]*<function[^` + wordChars + `>](?:[^>]*[^` + wordChars + `>])?name[` + spaceChars +
+	reasoningOpen = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`(?i)<(?:` + alternatives(ThinkTags) + `)[^>]*>`)
+	})
+	toolCallBlocks = sync.OnceValue(func() []*regexp.Regexp { return closedBlocks(toolCallTags) })
+	functionOpen   = compiled(`(?i)<function`)
+	namedFunction  = compiled(`(?is)\A[ \t]*<function[^` + wordChars + `>](?:[^>]*[^` + wordChars + `>])?name[` + spaceChars +
 		`]*=[^>]*>.*?</function>`)
-	unterminatedReasoning = regexp.MustCompile(`(?is)(?:\A|\n)[ \t]*<(?:` + reasoningNames + `)` + tagRest + `.*`)
-	orphanReasoning       = regexp.MustCompile(`(?i)</?(?:` + reasoningNames + `)>[` + spaceChars + `]*`)
-	strayCallClosers      = regexp.MustCompile(`(?i)</` + namespace + `(?:` + toolCallNames + `|function)>[` + spaceChars + `]*`)
-	callMarkup            = regexp.MustCompile(`(?i)<` + namespace + `(?:` + toolCallNames + `)|arg_(?:key|value)`)
-	unterminatedCall      = regexp.MustCompile(`(?is)\A[ \t]*<` + namespace + `(?:` + toolCallNames + `)` + tagRest)
-	argumentLine          = regexp.MustCompile(`(?i)\A[ \t]*[` + wordChars + `.:-]*</?arg_(?:key|value)(?:[^` + wordChars + `]|\z)`)
-	argumentEnd           = regexp.MustCompile(`(?i)\A[^<]*</arg_(?:key|value)>[ \t\r]*\z`)
+	unterminatedReasoning = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`(?is)(?:\A|\n)[ \t]*<(?:` + alternatives(ThinkTags) + `)` + tagRest + `.*`)
+	})
+	orphanReasoning = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`(?i)</?(?:` + alternatives(ThinkTags) + `)>[` + spaceChars + `]*`)
+	})
+	strayCallClosers = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`(?i)</` + namespace + `(?:` + alternatives(toolCallTags) + `|function)>[` + spaceChars + `]*`)
+	})
+	callMarkup = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`(?i)<` + namespace + `(?:` + alternatives(toolCallTags) + `)|arg_(?:key|value)`)
+	})
+	unterminatedCall = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`(?is)\A[ \t]*<` + namespace + `(?:` + alternatives(toolCallTags) + `)` + tagRest)
+	})
+	argumentLine = compiled(`(?i)\A[ \t]*[` + wordChars + `.:-]*</?arg_(?:key|value)(?:[^` + wordChars + `]|\z)`)
+	argumentEnd  = compiled(`(?i)\A[^<]*</arg_(?:key|value)>[ \t\r]*\z`)
 )
 
 // alternatives joins names into a regex alternation of literal patterns.
@@ -56,7 +69,7 @@ func closedBlocks(names []string) []*regexp.Regexp {
 
 // OpensReasoning reports whether text contains an opening tag from ThinkTags (case-insensitive).
 func OpensReasoning(text string) bool {
-	return reasoningOpen.MatchString(text)
+	return reasoningOpen().MatchString(text)
 }
 
 // StripReasoning removes closed/unterminated reasoning blocks, tool-call XML markup,
@@ -65,22 +78,22 @@ func StripReasoning(text string) string {
 	if text == "" {
 		return ""
 	}
-	for _, pattern := range inlineTags {
+	for _, pattern := range reasoningTags().inline {
 		text = pattern.ReplaceAllLiteralString(text, "")
 	}
-	for _, pattern := range toolCallBlocks {
+	for _, pattern := range toolCallBlocks() {
 		text = pattern.ReplaceAllLiteralString(text, "")
 	}
 	text = withoutNamedFunctions(text)
-	text = unterminatedReasoning.ReplaceAllLiteralString(text, "")
-	text = orphanReasoning.ReplaceAllLiteralString(text, "")
-	text = strayCallClosers.ReplaceAllLiteralString(text, "")
+	text = unterminatedReasoning().ReplaceAllLiteralString(text, "")
+	text = orphanReasoning().ReplaceAllLiteralString(text, "")
+	text = strayCallClosers().ReplaceAllLiteralString(text, "")
 	return withoutOpenCalls(text)
 }
 
 // withoutNamedFunctions removes <function ... name=...>...</function> blocks at the start of text or after [.!?:] or newlines.
 func withoutNamedFunctions(text string) string {
-	if !functionOpen.MatchString(text) {
+	if !functionOpen().MatchString(text) {
 		return text
 	}
 	var out strings.Builder
@@ -93,7 +106,7 @@ func withoutNamedFunctions(text string) string {
 		if len(rest) < len("<function") || !strings.EqualFold(rest[:len("<function")], "<function") {
 			continue
 		}
-		if found := namedFunction.FindStringIndex(text[at:]); found != nil {
+		if found := namedFunction().FindStringIndex(text[at:]); found != nil {
 			out.WriteString(text[kept:at])
 			kept = at + found[1]
 			at = kept - 1
@@ -105,7 +118,7 @@ func withoutNamedFunctions(text string) string {
 
 // withoutOpenCalls removes line-start unclosed tool calls through EOF and lines matching arg_key/arg_value fragments.
 func withoutOpenCalls(text string) string {
-	if !callMarkup.MatchString(text) {
+	if !callMarkup().MatchString(text) {
 		return text
 	}
 	var out strings.Builder
@@ -136,11 +149,11 @@ func openCall(text string, at int) (int, bool) {
 		starts = append(starts, at+1)
 	}
 	for _, from := range starts {
-		if strings.HasPrefix(strings.TrimLeft(text[from:], " \t"), "<") && unterminatedCall.MatchString(text[from:]) {
+		if strings.HasPrefix(strings.TrimLeft(text[from:], " \t"), "<") && unterminatedCall().MatchString(text[from:]) {
 			return len(text), true
 		}
 	}
-	for _, kind := range []*regexp.Regexp{argumentLine, argumentEnd} {
+	for _, kind := range []*regexp.Regexp{argumentLine(), argumentEnd()} {
 		for _, from := range starts {
 			line, _, _ := strings.Cut(text[from:], "\n")
 			if kind.MatchString(line) {

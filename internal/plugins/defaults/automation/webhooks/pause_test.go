@@ -75,4 +75,15 @@ func TestHoldsReportsUnreadFolderAndCount(t *testing.T) {
 	if len(got) != 1 || got[0].Waiting != 0 || got[0].Resume != plainResume {
 		t.Fatalf("Holds(cleared) = %+v, want Waiting=0 and plain Resume", got)
 	}
+
+	// A queued event file reports both its count and byte usage in Holds.
+	queuedFile := filepath.Join(heldDir, "queued.json")
+	payload := []byte(`{"hook":"build","id":"1","entry":"queued","body":"e30="}`)
+	if err := os.WriteFile(queuedFile, payload, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got = h.Holds(cfg)
+	if len(got) != 1 || got[0].Waiting != 1 || !strings.Contains(got[0].Resume, "1 event") || !strings.Contains(got[0].Resume, "56 bytes)") {
+		t.Fatalf("Holds(queued) = %+v, want Waiting=1 with count and bytes", got)
+	}
 }

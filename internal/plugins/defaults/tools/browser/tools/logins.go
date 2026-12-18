@@ -71,7 +71,7 @@ func (r *registrant) loginsMissing(cfg *config.Config) string {
 
 // loginsTitle returns the vault source display title for the default Chromium browser.
 func (r *registrant) loginsTitle(*config.Config) string {
-	return "Browser profile: " + cmp.Or(productTitles[defaultSeen.get("", defaultChromium)], "Chromium")
+	return "Browser profile: " + cmp.Or(productTitle(defaultSeen.get("", defaultChromium)), "Chromium")
 }
 
 // profileLogins reads saved logins from a snapshot of the user's browser profile and resolves passwords via browser autofill.

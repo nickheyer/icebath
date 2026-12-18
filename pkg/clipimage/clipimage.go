@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf16"
 	"unicode/utf8"
@@ -180,12 +181,16 @@ func (u *Unreachable) Error() string {
 	return u.Why + " Paste or drop the image path into the prompt instead."
 }
 
-// Missing-tool definitions with Linux and Windows package mappings.
+// Missing-tool definitions with Linux and Windows package mappings, built on first use.
 var (
-	wlPaste    = Missing{Program: "wl-paste", Package: "wl-clipboard", Packages: everywhere("wl-clipboard")}
-	xclip      = Missing{Program: "xclip", Package: "xclip", Packages: everywhere("xclip")}
-	powershell = Missing{Program: "PowerShell", Package: "Microsoft.PowerShell", Packages: map[string]string{"winget": "Microsoft.PowerShell",
-		"scoop": "pwsh", "choco": "powershell-core"}}
+	wlPaste = sync.OnceValue(func() *Missing {
+		return &Missing{Program: "wl-paste", Package: "wl-clipboard", Packages: everywhere("wl-clipboard")}
+	})
+	xclip      = sync.OnceValue(func() *Missing { return &Missing{Program: "xclip", Package: "xclip", Packages: everywhere("xclip")} })
+	powershell = sync.OnceValue(func() *Missing {
+		return &Missing{Program: "PowerShell", Package: "Microsoft.PowerShell", Packages: map[string]string{"winget": "Microsoft.PowerShell",
+			"scoop": "pwsh", "choco": "powershell-core"}}
+	})
 )
 
 // everywhere maps a single package name across common Linux package managers.
@@ -206,7 +211,7 @@ func Blocker(sys System, has func(program string) bool) error {
 		if has("powershell") || has("pwsh") {
 			return nil
 		}
-		return &powershell
+		return powershell()
 	case sys.Termux:
 		return &Unreachable{Why: "Termux only supports clipboard text."}
 	case sys.WSL && has("powershell.exe"):
@@ -215,12 +220,12 @@ func Blocker(sys System, has func(program string) bool) error {
 		if has("wl-paste") {
 			return nil
 		}
-		return &wlPaste
+		return wlPaste()
 	case sys.X11:
 		if has("xclip") {
 			return nil
 		}
-		return &xclip
+		return xclip()
 	case sys.WSL:
 		return &Unreachable{Why: "WSL cannot start powershell.exe to read the Windows clipboard."}
 	case sys.Remote:

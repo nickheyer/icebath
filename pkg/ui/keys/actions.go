@@ -1,6 +1,9 @@
 package keys
 
-import "strconv"
+import (
+	"strconv"
+	"sync"
+)
 
 // Keybinding contexts. The focused window determines which contexts are active.
 // Global bindings are checked last.
@@ -28,29 +31,31 @@ const (
 	ViNormal = "vinormal"
 )
 
-// ContextDocs describes each context in the keybind editor.
-var ContextDocs = map[string]string{
-	Global:   "everywhere",
-	Panel:    "panels",
-	Session:  "chats",
-	Complete: "suggestions",
-	Search:   "search fields",
-	Confirm:  "confirmations",
-	Edit:     "cell editing",
-	Capture:  "key recording",
-	Palette:  "command palette",
-	Tabs:     "tabs",
-	List:     "lists",
-	Filter:   "filterable lists",
-	Detail:   "detail panes",
-	View:     "read mode",
-	Terminal: "terminals",
-	Text:     "text fields",
-	Leader:   "after the leader key",
-	Stash:    "stashed messages",
-	ViInsert: "vi insert mode",
-	ViNormal: "vi normal mode",
-}
+// contextDocs describes each context in the keybind editor, built on first use and guarded by contextMu.
+var contextDocs = sync.OnceValue(func() map[string]string {
+	return map[string]string{
+		Global:   "everywhere",
+		Panel:    "panels",
+		Session:  "chats",
+		Complete: "suggestions",
+		Search:   "search fields",
+		Confirm:  "confirmations",
+		Edit:     "cell editing",
+		Capture:  "key recording",
+		Palette:  "command palette",
+		Tabs:     "tabs",
+		List:     "lists",
+		Filter:   "filterable lists",
+		Detail:   "detail panes",
+		View:     "read mode",
+		Terminal: "terminals",
+		Text:     "text fields",
+		Leader:   "after the leader key",
+		Stash:    "stashed messages",
+		ViInsert: "vi insert mode",
+		ViNormal: "vi normal mode",
+	}
+})
 
 // QuitID and SuspendID identify global window actions.
 const (
@@ -66,8 +71,8 @@ func quiet(a Action) Action { a.Quiet = true; return a }
 
 func overlay(a Action) Action { a.Overlay = true; return a }
 
-// registry lists the available actions in display order.
-var registry = func() []Action {
+// registry lists the available actions in display order, built on first use.
+var registry = sync.OnceValue(func() []Action {
 	out := append(leaders(),
 		overlay(act("palette", Global, "commands", "Search and run any command", "ctrl+g")),
 		overlay(act(QuitID, Global, "quit", "Quit icebath", "ctrl+q")),
@@ -253,4 +258,4 @@ var registry = func() []Action {
 		act("terminal.restart", Terminal, "restart", "Restart the shell in the same folder"),
 	)
 	return out
-}()
+})

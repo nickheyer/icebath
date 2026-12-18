@@ -5,8 +5,6 @@ package sqlitex
 import (
 	"errors"
 	"io"
-	"os"
-	"strconv"
 	"sync/atomic"
 
 	"golang.org/x/sys/unix"
@@ -38,21 +36,6 @@ func ownNumbers() ([]int, bool) {
 		return numbers, true
 	}
 	return guardProbed()
-}
-
-// guardListed parses numeric descriptor entries from dir.
-func guardListed(dir string) ([]int, bool) {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return nil, false
-	}
-	out := make([]int, 0, len(entries))
-	for _, entry := range entries {
-		if fd, err := strconv.Atoi(entry.Name()); err == nil {
-			out = append(out, fd)
-		}
-	}
-	return out, true
 }
 
 // guardTargets returns the database and SHM targets, omitting the database if the SQLite driver already uses OFD locks.

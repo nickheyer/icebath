@@ -194,11 +194,6 @@ func (d Distributor) Distribute(ctx context.Context, profile, src, dest, reason 
 	return store.Import(ctx, authored, reason, loc)
 }
 
-// Stop halts any external clock and forgets cached scheduler state for profile before its folder moves or is deleted.
-func (d Distributor) Stop(profile string) error {
-	return d.Delete(profile)
-}
-
 // Delete forgets the in-process scheduler state of a deleted profile: its external clock, its dispatch hold, and its cached jobs.
 func (d Distributor) Delete(profile string) error {
 	if d.Scheduler == nil {

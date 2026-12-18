@@ -87,23 +87,24 @@ func (c *cabac) coeffAbsLevelRemaining(rice, rng int) int32 {
 // sigCtxSet is 9.3.4.2.5 with everything that is fixed for a sub-block already
 // resolved, so a coefficient costs one table lookup and an add.
 type sigCtxSet struct {
-	base     int
-	dc       int
-	small    int
-	prevCsbf int
-	is4x4    bool
-	sbDC     bool
+	base  int
+	dc    int
+	small int
+	// pos is the row of sigCtxByCsbf for the two neighbouring sub-block flags.
+	pos   *[numSbCoeff]uint8
+	is4x4 bool
+	sbDC  bool
 
 	// 9.3.4.2.5 gives a skipped block one context for every position.
 	flat bool
 }
 
-func newSigCtxSet(xS, yS, log2Size, cIdx, scanIdx, prevCsbf int, flat bool) sigCtxSet {
+func newSigCtxSet(xS, yS, log2Size, cIdx, scanIdx, prevCsbf int, flat bool, t *tables) sigCtxSet {
 	c := sigCtxSet{
-		prevCsbf: prevCsbf,
-		is4x4:    log2Size == 2,
-		sbDC:     xS|yS == 0,
-		flat:     flat,
+		pos:   &t.sigCtxByCsbf[prevCsbf],
+		is4x4: log2Size == 2,
+		sbDC:  xS|yS == 0,
+		flat:  flat,
 	}
 
 	if flat {
@@ -152,7 +153,7 @@ func (c sigCtxSet) at(x, y int) int {
 		return c.dc
 	}
 
-	return c.base + int(sigCtxByCsbf[c.prevCsbf][y&3<<2|x&3])
+	return c.base + int(c.pos[y&3<<2|x&3])
 }
 
 // sigCoeffCtx is 9.3.4.2.5 transcribed, which sigCtxSet is held to by
@@ -166,7 +167,7 @@ func sigCoeffCtx(xC, yC, log2Size, cIdx, scanIdx int, prevCsbf int) int {
 	case xC+yC == 0:
 		sig = 0
 	default:
-		sig = int(sigCtxByCsbf[prevCsbf][yC&3<<2|xC&3])
+		sig = int(decodingTables().sigCtxByCsbf[prevCsbf][yC&3<<2|xC&3])
 
 		if cIdx == 0 {
 			if xC>>2+yC>>2 > 0 {
@@ -240,8 +241,8 @@ func decodeResidual(c *cabac, s *sps, p *pps, sh *sliceHeader, coef []int32,
 	}
 
 	sbLog2 := b.log2Size - 2
-	sbScan := scanOrder[sbLog2][scanIdx]
-	coeffScan := scanOrder[2][scanIdx]
+	sbScan := c.tab.scanOrder[sbLog2][scanIdx]
+	coeffScan := c.tab.scanOrder[2][scanIdx]
 
 	lastSubBlock := len(sbScan) - 1
 	lastScanPos := numSbCoeff
@@ -330,7 +331,7 @@ func decodeResidual(c *cabac, s *sps, p *pps, sh *sliceHeader, coef []int32,
 
 		// 9.3.4.2.5 varies with the coefficient only through its place inside
 		// the sub-block; everything else is fixed for the whole of it.
-		sigSet := newSigCtxSet(xS, yS, b.log2Size, b.cIdx, scanIdx, prevCsbf, flatCtx)
+		sigSet := newSigCtxSet(xS, yS, b.log2Size, b.cIdx, scanIdx, prevCsbf, flatCtx, c.tab)
 
 		for k := start; k >= 0; k-- {
 			if k == 0 && inferSbDcSig && !anyTrue(sig[1:]) {
@@ -564,10 +565,10 @@ func updateStatCoeff(stat *[4]uint8, i int, rem int32) {
 	}
 }
 
-// sigCtxByCsbf is the position part of 9.3.4.2.5, which depends only on the
-// coefficient's place within its sub-block and on the two neighbouring
+// sigCtxByCsbf builds the position part of 9.3.4.2.5, which depends only on
+// the coefficient's place within its sub-block and on the two neighbouring
 // sub-block flags. Built from the derivation rather than transcribed.
-var sigCtxByCsbf = func() [4][numSbCoeff]uint8 {
+func sigCtxByCsbf() [4][numSbCoeff]uint8 {
 	var t [4][numSbCoeff]uint8
 
 	for csbf := range 4 {
@@ -607,4 +608,4 @@ var sigCtxByCsbf = func() [4][numSbCoeff]uint8 {
 	}
 
 	return t
-}()
+}

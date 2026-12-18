@@ -40,7 +40,7 @@ const (
 const systemTopic = "System"
 
 // topicWords lists /topic subcommands that show help or disable topic mode rather than resuming a session.
-var topicWords = map[string]bool{"help": true, "?": true, "-h": true, "--help": true, "off": true, "disable": true, "stop": true}
+var topicWords = []string{"help", "?", "-h", "--help", "off", "disable", "stop"}
 
 // restorableMost caps the number of unbound historical sessions listed by /topic.
 const restorableMost = 10
@@ -447,6 +447,7 @@ type keptTopic struct {
 func (b *bot) kept() []keptTopic {
 	listed, _ := b.link.Config.Get(telegramconfig.Topics).([]any)
 	var out []keptTopic
+	colors := telegramconfig.TopicColors()
 	for _, item := range listed {
 		entry, ok := item.(map[string]any)
 		if !ok {
@@ -454,7 +455,7 @@ func (b *bot) kept() []keptTopic {
 		}
 		field := func(key string) string { return strings.TrimSpace(cast.ToString(entry[key])) }
 		kept := keptTopic{name: field(telegramconfig.TopicName), chat: field(telegramconfig.TopicChat), thread: field(telegramconfig.TopicThread),
-			icon: field(telegramconfig.TopicIcon), color: telegramconfig.TopicColors[strings.ToLower(field(telegramconfig.TopicColor))]}
+			icon: field(telegramconfig.TopicIcon), color: colors[strings.ToLower(field(telegramconfig.TopicColor))]}
 		if kept.name != "" && kept.chat != "" {
 			out = append(out, kept)
 		}

@@ -3,6 +3,7 @@ package lang
 import (
 	"slices"
 	"strings"
+	"sync"
 
 	"golang.org/x/text/language"
 	"golang.org/x/text/language/display"
@@ -70,27 +71,29 @@ func rightToLeft(tag language.Tag) bool {
 	return false
 }
 
-// aliases maps common language names, endonyms, and regional tags to canonical bundled language IDs.
-var aliases = map[string]string{
-	"english": "en", "en-us": "en", "en-gb": "en",
-	"chinese": "zh", "mandarin": "zh", "zh-cn": "zh", "zh-hans": "zh", "zh-sg": "zh", "zh-hans-cn": "zh", "简体中文": "zh", "中文": "zh",
-	"traditional-chinese": "zh-hant", "zh-tw": "zh-hant", "zh-hk": "zh-hant", "zh-mo": "zh-hant", "zh-hant-tw": "zh-hant",
-	"zh-hant-hk": "zh-hant", "繁體中文": "zh-hant",
-	"japanese": "ja", "jp": "ja", "ja-jp": "ja", "日本語": "ja",
-	"german": "de", "deutsch": "de", "de-de": "de", "de-at": "de", "de-ch": "de",
-	"spanish": "es", "español": "es", "espanol": "es", "es-es": "es", "es-mx": "es", "es-ar": "es",
-	"french": "fr", "français": "fr", "francais": "fr", "fr-fr": "fr", "fr-be": "fr", "fr-ca": "fr", "fr-ch": "fr",
-	"ukrainian": "uk", "українська": "uk", "uk-ua": "uk", "ua": "uk",
-	"turkish": "tr", "türkçe": "tr", "turkce": "tr", "tr-tr": "tr",
-	"afrikaans": "af", "af-za": "af",
-	"korean": "ko", "한국어": "ko", "ko-kr": "ko",
-	"italian": "it", "italiano": "it", "it-it": "it", "it-ch": "it",
-	"irish": "ga", "gaeilge": "ga", "ga-ie": "ga",
-	"portuguese": "pt", "português": "pt", "portugues": "pt", "pt-pt": "pt", "pt-br": "pt", "brazilian": "pt", "brasileiro": "pt",
-	"russian": "ru", "русский": "ru", "ru-ru": "ru",
-	"hungarian": "hu", "magyar": "hu", "hu-hu": "hu",
-	"arabic": "ar", "العربية": "ar", "ar-sa": "ar", "ar-eg": "ar", "ar-ae": "ar", "ar-ma": "ar", "ar-dz": "ar",
-}
+// aliases maps common language names, endonyms, and regional tags to canonical bundled language IDs, built on first use.
+var aliases = sync.OnceValue(func() map[string]string {
+	return map[string]string{
+		"english": "en", "en-us": "en", "en-gb": "en",
+		"chinese": "zh", "mandarin": "zh", "zh-cn": "zh", "zh-hans": "zh", "zh-sg": "zh", "zh-hans-cn": "zh", "简体中文": "zh", "中文": "zh",
+		"traditional-chinese": "zh-hant", "zh-tw": "zh-hant", "zh-hk": "zh-hant", "zh-mo": "zh-hant", "zh-hant-tw": "zh-hant",
+		"zh-hant-hk": "zh-hant", "繁體中文": "zh-hant",
+		"japanese": "ja", "jp": "ja", "ja-jp": "ja", "日本語": "ja",
+		"german": "de", "deutsch": "de", "de-de": "de", "de-at": "de", "de-ch": "de",
+		"spanish": "es", "español": "es", "espanol": "es", "es-es": "es", "es-mx": "es", "es-ar": "es",
+		"french": "fr", "français": "fr", "francais": "fr", "fr-fr": "fr", "fr-be": "fr", "fr-ca": "fr", "fr-ch": "fr",
+		"ukrainian": "uk", "українська": "uk", "uk-ua": "uk", "ua": "uk",
+		"turkish": "tr", "türkçe": "tr", "turkce": "tr", "tr-tr": "tr",
+		"afrikaans": "af", "af-za": "af",
+		"korean": "ko", "한국어": "ko", "ko-kr": "ko",
+		"italian": "it", "italiano": "it", "it-it": "it", "it-ch": "it",
+		"irish": "ga", "gaeilge": "ga", "ga-ie": "ga",
+		"portuguese": "pt", "português": "pt", "portugues": "pt", "pt-pt": "pt", "pt-br": "pt", "brazilian": "pt", "brasileiro": "pt",
+		"russian": "ru", "русский": "ru", "ru-ru": "ru",
+		"hungarian": "hu", "magyar": "hu", "hu-hu": "hu",
+		"arabic": "ar", "العربية": "ar", "ar-sa": "ar", "ar-eg": "ar", "ar-ae": "ar", "ar-ma": "ar", "ar-dz": "ar",
+	}
+})
 
 // Normalize converts a locale or language tag to lowercase hyphenated form without encoding or modifier suffixes.
 func Normalize(value string) string {
@@ -110,7 +113,7 @@ func Resolve(value string, have func(id string) bool) (string, bool) {
 	if have(key) {
 		return key, true
 	}
-	if id, ok := aliases[key]; ok && have(id) {
+	if id, ok := aliases()[key]; ok && have(id) {
 		return id, true
 	}
 	tag, err := language.Parse(key)

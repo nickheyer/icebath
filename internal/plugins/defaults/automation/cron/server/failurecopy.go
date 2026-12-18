@@ -3,6 +3,7 @@ package server
 import (
 	"fmt"
 	"strings"
+	"sync"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/pausing"
@@ -19,31 +20,35 @@ const (
 )
 
 // causes says what happened for each provider failure reason, with the job as the subject.
-var causes = map[provider.Reason]string{
-	provider.ReasonAuth:              "the provider rejected the job's credentials",
-	provider.ReasonAuthPermanent:     "the provider kept rejecting the job's credentials after a refresh",
-	provider.ReasonBilling:           "the provider account is out of credit or over its quota",
-	provider.ReasonRateLimit:         "the provider rate-limited the job",
-	provider.ReasonUpstreamRateLimit: "the model behind the provider was rate-limited",
-	provider.ReasonUpstreamBlocked:   "a firewall in front of the provider blocked the request",
-	provider.ReasonRegionBlocked:     "the provider does not serve this region",
-	provider.ReasonOverloaded:        "the provider was overloaded",
-	provider.ReasonServerError:       "the provider had an internal error",
-	provider.ReasonTimeout:           "the connection to the provider failed or timed out",
-	provider.ReasonContextOverflow:   "the job's prompt and context did not fit the model's context window",
-	provider.ReasonPayloadTooLarge:   "the request was larger than the provider accepts",
-	provider.ReasonModelNotFound:     "the provider does not have the job's model",
-	provider.ReasonPolicyBlocked:     "the provider's account policy blocked the request",
-	provider.ReasonContentPolicy:     "the provider's safety filter rejected the job's prompt",
-	provider.ReasonGuardrail:         "the provider's prompt-injection guardrail blocked the request",
-	provider.ReasonReasoningConfig:   "the provider rejected the requested reasoning effort",
-	provider.ReasonEntitlement:       "the account is not entitled to use the job's model",
-	provider.ReasonCertificate:       "the provider's TLS certificate could not be verified",
-}
+var causes = sync.OnceValue(func() map[provider.Reason]string {
+	return map[provider.Reason]string{
+		provider.ReasonAuth:              "the provider rejected the job's credentials",
+		provider.ReasonAuthPermanent:     "the provider kept rejecting the job's credentials after a refresh",
+		provider.ReasonBilling:           "the provider account is out of credit or over its quota",
+		provider.ReasonRateLimit:         "the provider rate-limited the job",
+		provider.ReasonUpstreamRateLimit: "the model behind the provider was rate-limited",
+		provider.ReasonUpstreamBlocked:   "a firewall in front of the provider blocked the request",
+		provider.ReasonRegionBlocked:     "the provider does not serve this region",
+		provider.ReasonOverloaded:        "the provider was overloaded",
+		provider.ReasonServerError:       "the provider had an internal error",
+		provider.ReasonTimeout:           "the connection to the provider failed or timed out",
+		provider.ReasonContextOverflow:   "the job's prompt and context did not fit the model's context window",
+		provider.ReasonPayloadTooLarge:   "the request was larger than the provider accepts",
+		provider.ReasonModelNotFound:     "the provider does not have the job's model",
+		provider.ReasonPolicyBlocked:     "the provider's account policy blocked the request",
+		provider.ReasonContentPolicy:     "the provider's safety filter rejected the job's prompt",
+		provider.ReasonGuardrail:         "the provider's prompt-injection guardrail blocked the request",
+		provider.ReasonReasoningConfig:   "the provider rejected the requested reasoning effort",
+		provider.ReasonEntitlement:       "the account is not entitled to use the job's model",
+		provider.ReasonCertificate:       "the provider's TLS certificate could not be verified",
+	}
+})
 
 // transient lists the reasons a later run may well not hit: the job simply runs again at its next time.
-var transient = map[provider.Reason]bool{provider.ReasonTimeout: true, provider.ReasonRateLimit: true,
-	provider.ReasonUpstreamRateLimit: true, provider.ReasonOverloaded: true, provider.ReasonServerError: true}
+var transient = sync.OnceValue(func() map[provider.Reason]bool {
+	return map[provider.Reason]bool{provider.ReasonTimeout: true, provider.ReasonRateLimit: true,
+		provider.ReasonUpstreamRateLimit: true, provider.ReasonOverloaded: true, provider.ReasonServerError: true}
+})
 
 // action says what to do for a provider failure reason; %[1]s is the job ID.
 func action(reason provider.Reason) string {
@@ -102,11 +107,11 @@ func (s *Scheduler) failureNotice(cfg *config.Config, job *Job, result outcome, 
 	// An agentless job never reaches a model, so its script's own words, such as a status code it printed, are not a provider failure.
 	if ran != nil && !job.NoAgent {
 		reason := provider.Reason(ran.Reply.Reason)
-		if cause, ok := causes[reason]; ok {
+		if cause, ok := causes()[reason]; ok {
 			act := fmt.Sprintf(action(reason), id)
 			pinned := pausing.Pinned(job.Provider, job.Model)
 			switch {
-			case transient[reason]:
+			case transient()[reason]:
 				// A pinned job's failure notice explains its pin after this text (pinnedNote), so only an unpinned job's fallbacks are told here.
 				act = "It runs again at its next scheduled time; /cron run " + id + " tries now."
 				if !pinned {

@@ -40,11 +40,10 @@ const (
 )
 
 // Callback commands for recalled messages in group and direct chats.
-var recalls = map[string]bool{"Group.CallbackAfterRecallMsg": true, "C2C.CallbackAfterMsgWithDraw": true}
+var recalls = []string{"Group.CallbackAfterRecallMsg", "C2C.CallbackAfterMsgWithDraw"}
 
 // Placeholder strings emitted by Yuanbao when an attachment payload is omitted.
-var placeholders = map[string]bool{"[image]": true, "[图片]": true, "[file]": true, "[文件]": true, "[video]": true, "[视频]": true,
-	"[voice]": true, "[语音]": true}
+var placeholders = []string{"[image]", "[图片]", "[file]", "[文件]", "[video]", "[视频]", "[voice]", "[语音]"}
 
 // decoded parses an incoming Yuanbao push payload from JSON or protobuf wire format.
 func decoded(data []byte) (push, bool) {
@@ -61,16 +60,30 @@ func (b *bot) gather(data []byte) {
 		return
 	}
 	// Process recall events immediately without buffering.
-	if recalls[told.Command] {
+	if slices.Contains(recalls, told.Command) {
+		if b.link.Context().Err() != nil {
+			return
+		}
 		b.recalled(told)
 		return
 	}
 	key := told.From + "\x00" + told.Group
 	b.mu.Lock()
-	defer b.mu.Unlock()
+	if b.closed {
+		b.mu.Unlock()
+		return
+	}
+	if b.link.Context().Err() != nil {
+		b.arrivals++
+		waiting := &gathered{arrival: b.arrivals, frames: [][]byte{data}}
+		b.mu.Unlock()
+		b.deliver(waiting)
+		return
+	}
 	held := b.gathering[key]
 	if held == nil {
-		held = &gathered{}
+		b.arrivals++
+		held = &gathered{arrival: b.arrivals}
 		b.gathering[key] = held
 	} else {
 		held.timer.Stop()
@@ -78,15 +91,17 @@ func (b *bot) gather(data []byte) {
 	held.frames = append(held.frames, data)
 	held.timer = time.AfterFunc(gatherFor, func() {
 		b.mu.Lock()
-		if b.gathering[key] != held {
+		if b.closed || b.gathering[key] != held {
 			b.mu.Unlock()
 			return
 		}
 		delete(b.gathering, key)
-		frames := held.frames
+		b.delivering.Add(1)
 		b.mu.Unlock()
-		b.arrived(frames)
+		defer b.delivering.Done()
+		b.deliver(held)
 	})
+	b.mu.Unlock()
 }
 
 // placed builds the gateway Chat and Person metadata for a decoded push event.
@@ -204,7 +219,7 @@ func (b *bot) arrived(frames [][]byte) {
 	if rest, wide := strings.CutPrefix(out.Text, "／"); wide {
 		out.Text = "/" + rest
 	}
-	if len(out.Files) == 0 && (out.Text == "" || placeholders[out.Text]) {
+	if len(out.Files) == 0 && (out.Text == "" || slices.Contains(placeholders, out.Text)) {
 		return
 	}
 	// Always mark group steering commands as mentioned so Command() can inspect and enforce owner permissions.

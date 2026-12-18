@@ -41,7 +41,7 @@ func (r *registrant) project() tools.Def {
 			"check the change end to end. For one quick test command, run that command in the terminal instead. Returns the recipe and step "+
 			"results as JSON.", []string{}, map[string]any{
 			"path": tools.Property("string", "Project folder (default: the working directory)"),
-			"phases": map[string]any{"type": "array", "items": map[string]any{"type": "string", "enum": Steps},
+			"phases": map[string]any{"type": "array", "items": map[string]any{"type": "string", "enum": Steps()},
 				"description": "Steps to run (default: all)"},
 			"skip_start":    tools.Property("boolean", "Run the steps without starting the app"),
 			"detect_only":   tools.Property("boolean", "Only return the recipe without running anything"),

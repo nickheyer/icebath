@@ -32,7 +32,7 @@ func (r *Registrant) matcher(profile, kind, text, written string) Matcher {
 	if m.Text == "" {
 		return Matcher{}
 	}
-	re, err := regexp2.Compile(`\A(?:`+m.Text+`)\z`, regexp2.None)
+	re, err := shellconfig.Pattern(m.Text)
 	if err != nil {
 		// Omit the compile error when written uses env vars so expanded values are not logged.
 		why := ""

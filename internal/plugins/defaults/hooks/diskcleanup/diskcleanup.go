@@ -18,7 +18,7 @@ import (
 func Register(registries *plugins.Registries) {
 	config.Register(registries.Config)
 	tidy := cleanup.New(registries.Config, registries.Backup.Host())
-	hooks.Register(registries.Hooks, tidy, registries.Tools)
+	hooks.Register(registries.Hooks, tidy, registries.Tools, registries.Runner)
 	runner.Register(registries.Runner, registries.Config, tidy)
 	registerProfile(registries.Profile, tidy)
 	verbs := server.Register(registries.Server, registries.Config, tidy)
@@ -29,5 +29,5 @@ func Register(registries *plugins.Registries) {
 	registerBackup(registries.Backup)
 	registerUninstall(registries.Uninstall, tidy)
 	monitoring.Register(registries.Monitoring, registries.Config, tidy)
-	registerPause(registries.Pause)
+	registerPause(registries.Pause, tidy)
 }

@@ -105,8 +105,10 @@ type Chosen struct {
 	Installed string
 }
 
-// lineBreaks removes carriage returns and line feeds from a setting value.
-var lineBreaks = strings.NewReplacer("\r", "", "\n", "")
+// oneLine removes carriage returns and line feeds from a setting value.
+func oneLine(value string) string {
+	return strings.ReplaceAll(strings.ReplaceAll(value, "\r", ""), "\n", "")
+}
 
 // ErrNoService reports a memory service name no registrant provides.
 var ErrNoService = errors.New("no such memory service")
@@ -138,7 +140,7 @@ func (m *Memory) Choose(ctx context.Context, cfg *config.Config, name string, va
 			return Chosen{}, fmt.Errorf("%s is not a setting of %s. Its settings are %s.", key, kind.Title, strs.And(kind.Settings))
 		}
 		// A line break pasted with a key or address would split the secrets file or the setting, so it is dropped.
-		if err := own.Change(key, strings.TrimSpace(lineBreaks.Replace(values[key]))); err != nil {
+		if err := own.Change(key, strings.TrimSpace(oneLine(values[key]))); err != nil {
 			return Chosen{}, fmt.Errorf("Failed to save %s: %w", key, err)
 		}
 	}

@@ -33,7 +33,7 @@ import (
 )
 
 // kind identifies the ChatApp extension spec.
-var kind = extensions.KindOf(&protocolv1.ChatApp{})
+var kind = sync.OnceValue(func() string { return extensions.KindOf(&protocolv1.ChatApp{}) })
 
 // pollLimit and pollPause configure long-poll timeout and minimum backoff for inbound chat events.
 const (
@@ -146,17 +146,19 @@ func (r registered) has() gatewayconfig.Has {
 	return has
 }
 
-// allowed lists valid string values for display settings.
-var allowed = map[string][]string{
-	gatewayconfig.LeafProgress: {gatewayconfig.ProgressOff, gatewayconfig.ProgressNew, gatewayconfig.ProgressAll,
-		gatewayconfig.ProgressVerbose, gatewayconfig.ProgressLog},
-	gatewayconfig.LeafGrouping:       {gatewayconfig.ProgressTogether, gatewayconfig.ProgressApart},
-	gatewayconfig.LeafLongRunning:    {gatewayconfig.LongOn, gatewayconfig.LongGeneric, gatewayconfig.LongOff},
-	gatewayconfig.LeafReasoningStyle: {gatewayconfig.ReasoningCode, gatewayconfig.ReasoningQuote, gatewayconfig.ReasoningSubtext},
-	gatewayconfig.LeafLiveStatus:     {gatewayconfig.StatusFull, gatewayconfig.StatusVerb, gatewayconfig.StatusOff},
-	gatewayconfig.LeafFooterFields: {gatewayconfig.FooterModel, gatewayconfig.FooterServed, gatewayconfig.FooterContext,
-		gatewayconfig.FooterLatency, gatewayconfig.FooterFolder},
-}
+// allowed lists valid string values for display settings, built on first use.
+var allowed = sync.OnceValue(func() map[string][]string {
+	return map[string][]string{
+		gatewayconfig.LeafProgress: {gatewayconfig.ProgressOff, gatewayconfig.ProgressNew, gatewayconfig.ProgressAll,
+			gatewayconfig.ProgressVerbose, gatewayconfig.ProgressLog},
+		gatewayconfig.LeafGrouping:       {gatewayconfig.ProgressTogether, gatewayconfig.ProgressApart},
+		gatewayconfig.LeafLongRunning:    {gatewayconfig.LongOn, gatewayconfig.LongGeneric, gatewayconfig.LongOff},
+		gatewayconfig.LeafReasoningStyle: {gatewayconfig.ReasoningCode, gatewayconfig.ReasoningQuote, gatewayconfig.ReasoningSubtext},
+		gatewayconfig.LeafLiveStatus:     {gatewayconfig.StatusFull, gatewayconfig.StatusVerb, gatewayconfig.StatusOff},
+		gatewayconfig.LeafFooterFields: {gatewayconfig.FooterModel, gatewayconfig.FooterServed, gatewayconfig.FooterContext,
+			gatewayconfig.FooterLatency, gatewayconfig.FooterFolder},
+	}
+})
 
 // switches lists boolean display settings.
 var switches = []string{gatewayconfig.LeafCleanup, gatewayconfig.LeafStreaming, gatewayconfig.LeafInterim, gatewayconfig.LeafBusyDetail,
@@ -166,6 +168,7 @@ var switches = []string{gatewayconfig.LeafCleanup, gatewayconfig.LeafStreaming, 
 // displays extracts valid default display overrides from a ChatApp spec.
 func displays(given *structpb.Struct) map[string]any {
 	out := map[string]any{}
+	valid := allowed()
 	for leaf, value := range given.AsMap() {
 		switch v := value.(type) {
 		case bool:
@@ -173,13 +176,13 @@ func displays(given *structpb.Struct) map[string]any {
 				out[leaf] = v
 			}
 		case string:
-			if leaf == gatewayconfig.LeafTypingText || leaf != gatewayconfig.LeafFooterFields && slices.Contains(allowed[leaf], v) {
+			if leaf == gatewayconfig.LeafTypingText || leaf != gatewayconfig.LeafFooterFields && slices.Contains(valid[leaf], v) {
 				out[leaf] = v
 			}
 		case []any:
 			fields := []string{}
 			for _, one := range v {
-				if field, ok := one.(string); ok && slices.Contains(allowed[gatewayconfig.LeafFooterFields], field) {
+				if field, ok := one.(string); ok && slices.Contains(valid[gatewayconfig.LeafFooterFields], field) {
 					fields = append(fields, field)
 				}
 			}
@@ -441,7 +444,7 @@ type (
 
 // ask invokes the extension chat app.
 func (h *hosted) ask(ctx context.Context, request, result proto.Message, limit time.Duration) error {
-	return h.guest.Call(ctx, kind, h.key, request, result, limit)
+	return h.guest.Call(ctx, kind(), h.key, request, result, limit)
 }
 
 // poll continuously fetches inbound events, dispatches messages and queries, and reports lost connections.
@@ -1092,7 +1095,7 @@ func (h *hosted) Close() error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	return h.optional(h.guest.Ask(ctx, kind, h.key, &protocolv1.ChatClose{}, nil, 0))
+	return h.optional(h.guest.Ask(ctx, kind(), h.key, &protocolv1.ChatClose{}, nil, 0))
 }
 
 func (e editor) Edit(ctx context.Context, chat gateway.Chat, target string, out gateway.Outgoing) error {

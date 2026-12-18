@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	"github.com/rs/zerolog/log"
 
 	"github.com/nickheyer/icebath/v2/internal/mcp"
+	"github.com/nickheyer/icebath/v2/internal/packages"
 )
 
 // logged captures zerolog output for the duration of a test as newline-delimited JSON.
@@ -207,5 +209,57 @@ func TestDroppedToolsLogSafely(t *testing.T) {
 	}
 	if line := out.String(); strings.Contains(line, "secretvalue") || tagged(line) {
 		t.Errorf("dropped tools log leaked credential or TAG character: %q", line)
+	}
+}
+
+// TestDescribeSuggestsNodeForItsPrograms verifies that a missing npx gets the Node.js install hint and another missing program does not.
+func TestDescribeSuggestsNodeForItsPrograms(t *testing.T) {
+	if got := describe(&exec.Error{Name: "npx", Err: exec.ErrNotFound}); !strings.Contains(got, "Install Node.js") {
+		t.Errorf("describe(missing npx) = %q, want the Node.js hint", got)
+	}
+	if got := describe(&exec.Error{Name: "uvx", Err: exec.ErrNotFound}); strings.Contains(got, "Install Node.js") {
+		t.Errorf("describe(missing uvx) = %q, want no Node.js hint", got)
+	}
+}
+
+// TestNodeLoadErrorsNameTheAddOn verifies the add-on path and module versions read from a Node.js native module load error.
+func TestNodeLoadErrorsNameTheAddOn(t *testing.T) {
+	stderr := "Error: The module '/srv/node_modules/db/build/Release/db.node'\nwas compiled against a different Node.js version using\n" +
+		"NODE_MODULE_VERSION 108. This version of Node.js requires\nNODE_MODULE_VERSION 115. Please try re-compiling."
+	if m := abiModule().FindStringSubmatch(stderr); m == nil || m[1] != "/srv/node_modules/db/build/Release/db.node" {
+		t.Errorf("abiModule matched %q", m)
+	}
+	if v := abiVersions().FindStringSubmatch(stderr); v == nil || v[1] != "108" || v[2] != "115" {
+		t.Errorf("abiVersions matched %q", v)
+	}
+}
+
+// TestLauncherTables verifies Windows launcher suffixes, the managed launchers, and the Windows variables stdio servers inherit.
+func TestLauncherTables(t *testing.T) {
+	if got := windowsLauncher().ReplaceAllString(`C:\nodejs\NPX.CMD`, ""); got != `C:\nodejs\NPX` {
+		t.Errorf("windowsLauncher left %q", got)
+	}
+	if launchers := managedLaunchers(); launchers["npx"] != packages.NPM || launchers["uvx"] != packages.UV || launchers["python"] != "" {
+		t.Errorf("managedLaunchers() = %v", launchers)
+	}
+	if env := safeWindowsEnv(); !env["APPDATA"] || !env["USERPROFILE"] || env["PATH"] {
+		t.Errorf("safeWindowsEnv() = %v", env)
+	}
+}
+
+// TestSettingWordsAndReferences verifies stamped log lines, setting words read as booleans, commit hashes told apart from branch
+// names, and ${NAME} references.
+func TestSettingWordsAndReferences(t *testing.T) {
+	if !stamped().MatchString("2026-07-05 14:30:00,123 started") || !stamped().MatchString(stamp()) || stamped().MatchString("started") {
+		t.Error("stamped does not tell stamped log lines from bare ones")
+	}
+	if !boolish("Yes", "Yes", false) || boolish(" off ", " off ", true) {
+		t.Error("boolish does not read yes as true and off as false")
+	}
+	if !shaRef().MatchString("0a1b2c3") || shaRef().MatchString("0a1b2c") || shaRef().MatchString("main") {
+		t.Error("shaRef does not tell commit hashes from branch names")
+	}
+	if got := reference().FindAllStringSubmatch("${A} and ${env:B}", -1); len(got) != 2 || got[0][1] != "A" || got[1][1] != "env:B" {
+		t.Errorf("reference matched %q", got)
 	}
 }

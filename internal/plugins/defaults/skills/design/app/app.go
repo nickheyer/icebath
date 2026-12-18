@@ -5,6 +5,7 @@ package app
 import (
 	"cmp"
 	"strings"
+	"sync"
 
 	tea "charm.land/bubbletea/v2"
 	"connectrpc.com/connect/v2"
@@ -262,10 +263,12 @@ func (p *page) cells(r row) []string {
 	return p.advanced
 }
 
-// sources describes where an Impeccable engine binary was located.
-var sources = map[string]string{"named": "Configured in settings.", "bundled": "Bundled with the skill.",
-	"home": "Installed in your home folder by Impeccable's installer.", "cached": "Cached download verified against the skill's pinned digest.",
-	"path": "Found on PATH.", "downloaded": "Downloaded and verified."}
+// sources describes where an Impeccable engine binary was located, built on first use.
+var sources = sync.OnceValue(func() map[string]string {
+	return map[string]string{"named": "Configured in settings.", "bundled": "Bundled with the skill.",
+		"home": "Installed in your home folder by Impeccable's installer.", "cached": "Cached download verified against the skill's pinned digest.",
+		"path": "Found on PATH.", "downloaded": "Downloaded and verified."}
+})
 
 // detail returns detail lines for the selected row.
 func (p *page) detail(r row) []string {
@@ -283,7 +286,7 @@ func (p *page) detail(r row) []string {
 		var lines []string
 		switch {
 		case e.GetProgram() != "":
-			lines = append(lines, sources[e.GetSource()])
+			lines = append(lines, sources()[e.GetSource()])
 		case e.GetError() != "":
 			lines = append(lines, render.Warm(drawable(e.GetError()), t))
 		}

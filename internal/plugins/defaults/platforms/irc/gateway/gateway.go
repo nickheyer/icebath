@@ -119,12 +119,14 @@ func parse(raw string) line {
 	return l
 }
 
-// IRCv3 tag value escape sequences.
-var tagMarks = strings.NewReplacer(`\`, `\\`, ";", `\:`, " ", `\s`, "\r", `\r`, "\n", `\n`)
+// tagMarks returns the replacer applying the IRCv3 tag value escape sequences.
+var tagMarks = sync.OnceValue(func() *strings.Replacer {
+	return strings.NewReplacer(`\`, `\\`, ";", `\:`, " ", `\s`, "\r", `\r`, "\n", `\n`)
+})
 
 // escaped encodes an IRCv3 tag value.
 func escaped(value string) string {
-	return tagMarks.Replace(value)
+	return tagMarks().Replace(value)
 }
 
 // unescaped decodes an IRCv3 tag value.

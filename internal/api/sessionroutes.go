@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -359,7 +360,12 @@ func sessionPrompt(session *sessionsv1.Session) string {
 }
 
 // Allowed pattern for client-supplied session IDs (safe for filenames and HTTP headers).
-var sessionID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$`)
+var sessionID = lazyRegexp(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$`)
+
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 // createSession creates a session in the profile using optional id, title, directory, model, and system prompt fields.
 func (a *API) createSession(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
@@ -399,7 +405,7 @@ func (a *API) createSession(w http.ResponseWriter, r *http.Request, cfg *config.
 	ctx := r.Context()
 	id := strs.Filled(fields["id"], fields["session_id"])
 	if id != "" {
-		if !sessionID.MatchString(id) {
+		if !sessionID().MatchString(id) {
 			return &failure{Status: http.StatusBadRequest, Kind: invalidRequest, Code: "invalid_session_id",
 				Message: "Invalid session id. Use 1 to 256 letters, digits, dots, colons, hyphens, or underscores, starting " +
 					"with a letter or digit."}
@@ -1066,6 +1072,7 @@ func (a *API) sessionChat(w http.ResponseWriter, r *http.Request, cfg *config.Co
 	if answered, err := a.botAnswer(w, r, cfg, session, ask); answered || err != nil {
 		return err
 	}
+	defer a.attend()()
 	ask.unattended, ask.whole = true, true
 	ctx := r.Context()
 	t, err := a.begin(ctx, cfg, ask)
@@ -1106,10 +1113,10 @@ func (a *API) sessionChatStream(w http.ResponseWriter, r *http.Request, cfg *con
 	if err != nil {
 		return err
 	}
-	defer a.attend()()
 	if answered, err := a.botStream(w, r, cfg, session, ask, said); answered || err != nil {
 		return err
 	}
+	defer a.attend()()
 	ctx := r.Context()
 	t, err := a.begin(ctx, cfg, ask)
 	if err != nil {

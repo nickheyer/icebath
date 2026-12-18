@@ -3,7 +3,6 @@ package detect
 import (
 	"net/netip"
 	"os"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -16,7 +15,7 @@ import (
 var syntaxPrefixes = strs.Set("then", "do", "else", "elif", "if", "while", "until", "!", "{", "time")
 
 // Matches a redirection operator at the start of a word, longest first, so a here-string word is not read as an argument.
-var redirectOp = regexp.MustCompile(`^\d*(?:<<<|<<-|<<|<>|>>|>\||<|>)`)
+var redirectOp = native(`^\d*(?:<<<|<<-|<<|<>|>>|>\||<|>)`)
 
 var (
 	killListing     = strs.Set("-l", "-L", "--list", "--table")
@@ -35,18 +34,18 @@ var (
 // Anything that disqualifies a Stop-Process preview wherever it appears, quoted or not: line breaks other than space and tab,
 // statement and pipeline separators, call or background ampersands, blocks, subexpressions, splats, backtick escapes, comments,
 // redirections, double dashes, Unicode dashes and quotes, and a nested PowerShell.
-var previewDisqualifier = regexp.MustCompile("(?i)[\\x{0b}\\x{0c}\\r\\n\\x{1c}-\\x{1f}\\x{85}\\x{a0}\\x{1680}\\x{2000}-\\x{200a}\\x{2028}\\x{2029}" +
+var previewDisqualifier = native("(?i)[\\x{0b}\\x{0c}\\r\\n\\x{1c}-\\x{1f}\\x{85}\\x{a0}\\x{1680}\\x{2000}-\\x{200a}\\x{2028}\\x{2029}" +
 	"\\x{202f}\\x{205f}\\x{3000}]|[;|&{}()@$#`,%\\\\<>\\x{2010}-\\x{201f}]|--|powershell|pwsh")
 
 // Matches a colon-bound WhatIf or a prefix of it: only :$true previews, while :$false or :0 run the stop.
-var whatifBound = regexp.MustCompile(`(?i)-(?:wh[a-z]*|wi):`)
+var whatifBound = native(`(?i)-(?:wh[a-z]*|wi):`)
 
 // Command-substitution bodies (backticks and $(...), double-quoted ones included) run as commands; matched on raw text, so a single-quoted
 // literal over-blocks, which is harmless for a kill naming the gateway.
-var substitution = regexp.MustCompile("`([^`]*)`|\\$\\(([^()]*)\\)")
+var substitution = native("`([^`]*)`|\\$\\(([^()]*)\\)")
 
 // Separators of a PowerShell comma list split across words.
-var commaSpace = regexp.MustCompile(`\s*,\s*`)
+var commaSpace = native(`\s*,\s*`)
 
 // targetsPID reports whether an executed kill, taskkill, or Stop-Process names pid literally. Dynamic process ids ($(pgrep ...), $PPID)
 // are not resolved. Command substitutions are rescanned by this check alone, and eval, powershell -c and cmd /c payloads go to rescan
@@ -59,7 +58,7 @@ func targetsPID(command string, pid, depth int, rescan func(string) bool) bool {
 	preview := depth == 0 && whatifPreview(command)
 	command = shell.StripInertHeredocs(command)
 	if depth < maxScriptDepth {
-		for _, match := range substitution.FindAllStringSubmatchIndex(command, -1) {
+		for _, match := range substitution().FindAllStringSubmatchIndex(command, -1) {
 			start, end := match[2], match[3]
 			if start < 0 {
 				start, end = match[4], match[5]
@@ -81,7 +80,7 @@ func targetsPID(command string, pid, depth int, rescan func(string) bool) bool {
 				}
 				continue
 			}
-			if at := redirectOp.FindStringIndex(token); at != nil {
+			if at := redirectOp().FindStringIndex(token); at != nil {
 				if at[1] == len(token) {
 					offset += 2
 				} else {
@@ -220,7 +219,7 @@ func killTargetsPID(args []string, pid int) bool {
 			position++
 			continue
 		}
-		if at := redirectOp.FindStringIndex(arg); at != nil {
+		if at := redirectOp().FindStringIndex(arg); at != nil {
 			if at[1] == len(arg) {
 				position += 2
 			} else {
@@ -301,7 +300,7 @@ func taskkillRemote(lowered []string) bool {
 // windowsTargetsPID reports whether taskkill /PID n (local only: /S names another host) or Stop-Process -Id n signals pid, including
 // /PID:n, -Id:n, comma lists split across words, and Stop-Process's positional id. A whole-command -WhatIf preview signals nothing.
 func windowsTargetsPID(name string, args []string, pid int, preview bool) bool {
-	args = strings.Fields(commaSpace.ReplaceAllString(strings.Join(args, " "), ","))
+	args = strings.Fields(commaSpace().ReplaceAllString(strings.Join(args, " "), ","))
 	lowered := make([]string, len(args))
 	for i, arg := range args {
 		lowered[i] = strings.ToLower(arg)
@@ -388,7 +387,7 @@ func whatifPreview(command string) bool {
 		if whatifSwitches[strings.ToLower(word.text)] {
 			continue
 		}
-		if whatifBound.MatchString(word.text) || previewDisqualifier.MatchString(word.text) {
+		if whatifBound().MatchString(word.text) || previewDisqualifier().MatchString(word.text) {
 			return false
 		}
 	}

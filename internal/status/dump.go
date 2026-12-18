@@ -7,6 +7,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 
@@ -22,7 +23,7 @@ const (
 )
 
 // Text labels for status marks in plain-text dumps (Plain has no label).
-var markWords = map[Mark]string{Good: "ok", Off: "off", Warn: "warn", Bad: "failed"}
+var markWords = sync.OnceValue(func() map[Mark]string { return map[Mark]string{Good: "ok", Off: "off", Warn: "warn", Bad: "failed"} })
 
 // Dump formats a plain-text status report for the profile with all secrets redacted.
 func (s *Status) Dump(ctx context.Context, cfg *config.Config, keys bool) string {
@@ -63,7 +64,7 @@ func plain(out *strings.Builder, row Row, depth int) {
 	if row.Value != "" {
 		line += ": " + row.Value
 	}
-	if word := markWords[row.Mark]; word != "" {
+	if word := markWords()[row.Mark]; word != "" {
 		line += " [" + word + "]"
 	}
 	out.WriteString(line + "\n")

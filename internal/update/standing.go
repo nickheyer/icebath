@@ -132,19 +132,25 @@ type Inventory struct {
 func (Inventory) Sections(context.Context, *prompt.Env) ([]prompt.Section, error) { return nil, nil }
 
 // Volatile fills the update part of a session inventory on every build, since a check can answer at any time. Behind stays nil until a
-// check answered for the running build.
-func (i Inventory) Volatile(_ context.Context, _ *prompt.Env, into *prompt.Inventory) error {
-	in := install.Current()
-	into.UpdateCommand = "/update"
-	if refused := refusal(in, i.Updater.config); refused != nil {
-		into.UpdateCommand = refused.Words
-	}
+// check answered for the running build. An answer that says how this installation updates is the command, so the installation is only
+// inspected when no answer says it.
+func (i Inventory) Volatile(ctx context.Context, _ *prompt.Env, into *prompt.Inventory) error {
 	o, ok := i.Updater.Offered()
-	if !ok || o.Failure != "" || o.Version == "" {
-		return nil
-	}
-	if o.Updating != "" {
+	answered := ok && o.Failure == "" && o.Version != ""
+	if answered && o.Updating != "" {
 		into.UpdateCommand = o.Updating
+	} else {
+		in := install.Of(ctx, install.Program())
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		into.UpdateCommand = "/update"
+		if refused := refusal(in, i.Updater.config); refused != nil {
+			into.UpdateCommand = refused.Words
+		}
+	}
+	if !answered {
+		return nil
 	}
 	behind := 0
 	switch {

@@ -33,17 +33,11 @@ func (s *Security) Start(ctx context.Context) {
 		default:
 		}
 	}
-	stopRoot := s.config.Follow(wake)
-	defer stopRoot()
-	watching := map[string]func(){}
-	defer func() {
-		for _, stop := range watching {
-			stop()
-		}
-	}()
+	stop := s.config.FollowProfiles(wake)
+	defer stop()
 	last := map[string]time.Time{}
 	for {
-		next, ok := s.round(ctx, last, watching, wake)
+		next, ok := s.round(ctx, last)
 		if ctx.Err() != nil {
 			return
 		}
@@ -68,8 +62,8 @@ func (s *Security) Start(ctx context.Context) {
 	}
 }
 
-// round audits each due profile with an interval configured, updates per-profile config watchers, and returns the earliest next deadline.
-func (s *Security) round(ctx context.Context, last map[string]time.Time, watching map[string]func(), wake func()) (time.Time, bool) {
+// round audits each due profile with an interval configured and returns the earliest next deadline.
+func (s *Security) round(ctx context.Context, last map[string]time.Time) (time.Time, bool) {
 	names, err := profile.Names(s.config)
 	if err != nil {
 		log.Warn().Err(err).Msg("Failed to list profiles during background security audit")
@@ -79,10 +73,8 @@ func (s *Security) round(ctx context.Context, last map[string]time.Time, watchin
 	}
 	slices.Sort(names)
 	names = slices.Compact(names)
-	for name, stop := range watching {
+	for name := range last {
 		if !slices.Contains(names, name) {
-			stop()
-			delete(watching, name)
 			delete(last, name)
 		}
 	}
@@ -95,9 +87,6 @@ func (s *Security) round(ctx context.Context, last map[string]time.Time, watchin
 		cfg, err := s.config.Of(name)
 		if err != nil {
 			continue
-		}
-		if _, ok := watching[name]; !ok {
-			watching[name] = cfg.Follow(wake)
 		}
 		every := cfg.GetDuration(securityconfig.Interval)
 		if every <= 0 {

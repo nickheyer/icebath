@@ -431,7 +431,7 @@ func (w *Watch) Run(ctx context.Context, next func() (*Frame, error), handle fun
 				deadline = &Deadline{Label: "stream stale", Remaining: limit - silence}
 			}
 			if !notice.emits(phase, deadline) {
-				w.emit(provider.EventActivity, "waiting for response, "+fmt.Sprintf(waitPhases[phase], strs.Span(seconds(silence))))
+				w.emit(provider.EventActivity, "waiting for response, "+fmt.Sprintf(waitPhases()[phase], strs.Span(seconds(silence))))
 				continue
 			}
 			noticeAt = beat
@@ -547,14 +547,17 @@ func (n *wait) emits(phase string, deadline *Deadline) bool {
 	return emit
 }
 
-var waitPhases = map[string]string{
-	"first_event":  "%s with no response yet",
-	"reconnect":    "%s with no response since reconnecting",
-	"pre_progress": "%s with stream open but no progress",
-	"post_event":   "%s with stream open but idle",
-	"first_chunk":  "%s with no output yet",
-	"post_chunk":   "%s since last output",
-}
+// waitPhases words each watchdog wait phase around the formatted silence duration.
+var waitPhases = sync.OnceValue(func() map[string]string {
+	return map[string]string{
+		"first_event":  "%s with no response yet",
+		"reconnect":    "%s with no response since reconnecting",
+		"pre_progress": "%s with stream open but no progress",
+		"post_event":   "%s with stream open but idle",
+		"first_chunk":  "%s with no output yet",
+		"post_chunk":   "%s since last output",
+	}
+})
 
 // WaitText formats a status line describing the current wait phase and upcoming watchdog deadline.
 func WaitText(model string, silence time.Duration, phase string, deadline *Deadline) string {
@@ -562,7 +565,7 @@ func WaitText(model string, silence time.Duration, phase string, deadline *Deadl
 	if deadline != nil && deadline.Remaining <= nearDeadline {
 		lead = "Still waiting for"
 	}
-	text := fmt.Sprintf("%s %s, ", lead, model) + fmt.Sprintf(waitPhases[phase], strs.Span(seconds(silence))) + "."
+	text := fmt.Sprintf("%s %s, ", lead, model) + fmt.Sprintf(waitPhases()[phase], strs.Span(seconds(silence))) + "."
 	if deadline != nil {
 		text += fmt.Sprintf(" Reconnecting in %s.", strs.Span(seconds(max(0, deadline.Remaining))))
 	}

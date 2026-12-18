@@ -1,6 +1,10 @@
 package bridge
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/nickheyer/icebath/v2/internal/server"
+)
 
 // A declined standing grant is remembered until a call brings a grant or the device is declared again.
 func TestADeclinedStandingGrantIsNotAskedForAgain(t *testing.T) {
@@ -33,5 +37,49 @@ func TestADeclinedStandingGrantIsNotAskedForAgain(t *testing.T) {
 	g.drop("")
 	if g.declined() || g.standing() != "" {
 		t.Fatalf("after the device was declared again: declined=%v standing=%q", g.declined(), g.standing())
+	}
+}
+
+// TestMovedWithdrawsContinuationRouteAndRepointsEnvs verifies that Moved withdraws a pre-existing continuation route,
+// repoints bound environments onto the moved route, and leaves view counts managed by Showing alone.
+func TestMovedWithdrawsContinuationRouteAndRepointsEnvs(t *testing.T) {
+	b := New(nil)
+	const (
+		win     = "win-1"
+		profile = "default"
+		devID   = "device-1234"
+	)
+	b.Declared(win, &server.Device{ID: devID, Mode: "ask"})
+	b.Showing(win, profile, "from", true)
+	fromRoute := b.route(profile, "from", "")
+	if fromRoute == nil {
+		t.Fatal("expected route for source session")
+	}
+	b.bindEnv(profile, "env-from", fromRoute)
+
+	b.Showing(win, profile, "to", true)
+	toRoute := b.route(profile, "to", "")
+	if toRoute == nil || toRoute == fromRoute {
+		t.Fatalf("expected distinct route for continuation session, got %v", toRoute)
+	}
+	b.bindEnv(profile, "env-to", toRoute)
+
+	b.Moved(profile, "from", "to")
+	if !toRoute.Withdrawn() {
+		t.Fatal("expected overwritten continuation route to be withdrawn immediately")
+	}
+	if got := b.EnvRoute(profile, "env-to"); got != fromRoute {
+		t.Fatalf("env-to route = %v, want moved route %v", got, fromRoute)
+	}
+	if views := b.clients[win].views[sessionKey{profile: profile, session: "to"}]; views != 1 {
+		t.Fatalf("continuation view count = %d, want 1", views)
+	}
+
+	b.Declared(win, &server.Device{ID: devID, Mode: "off"})
+	if !b.EnvRoute(profile, "env-from").Withdrawn() {
+		t.Fatal("expected env-from route to be withdrawn after Declared(off)")
+	}
+	if !b.EnvRoute(profile, "env-to").Withdrawn() {
+		t.Fatal("expected env-to route to be withdrawn after Declared(off)")
 	}
 }

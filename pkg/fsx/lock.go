@@ -270,17 +270,55 @@ func later(a, b time.Time) time.Time {
 // Dead reports whether the process in r has definitely exited (missing PID, zombie on Linux or macOS, or mismatched start time).
 // Ambiguous cases (nil record, out-of-range PID, foreign namespace, inaccessible process, or missing start time) return false.
 func Dead(r *Record) bool {
-	if r == nil || r.PID <= 0 || r.PID > math.MaxInt32 || !checkable(r.Namespace) {
+	if r == nil {
 		return false
 	}
-	ended, start, known := lifeOf(r.PID)
+	alive, known := judged(r)
+	return known && !alive
+}
+
+// judged reports whether the process in r still runs (alive), and whether this process can tell that from the PID and start time
+// alone (known). It can when the Record was written in this PID namespace and its process has ended, or when both the Record and this
+// system give the start time. Every other Record is unknown here.
+func judged(r *Record) (alive, known bool) {
+	if r.PID <= 0 || r.PID > math.MaxInt32 || !checkable(r.Namespace) {
+		return false, false
+	}
+	ended, start, ok := lifeOf(r.PID)
 	switch {
 	case ended:
-		return true
-	case r.Ticks == nil || !known:
-		return false
+		return false, true
+	case r.Ticks == nil || !ok:
+		return false, false
 	}
-	return start != *r.Ticks
+	return start == *r.Ticks, true
+}
+
+// Holding reports whether a live process holds the lock at path, with the Record the holder stamped into the lock file when it can be
+// read. A Record this process can judge by PID and start time (judged) is judged that way, and the lock is not touched. A Record it
+// cannot judge, written in another PID namespace or without a start time this system can compare, and a stamp it cannot parse, are
+// settled by what the kernel says about the lock itself (lockedNow). A missing or empty lock file means that nothing holds the lock,
+// since a holder stamps the file as soon as it takes the lock and empties it before it releases the lock. A lock file this account
+// cannot open is reported as not held, because nothing about it can be learned without a descriptor.
+func Holding(path string) (*Record, bool) {
+	f, err := openLockFile(path, os.O_RDONLY, 0)
+	if err != nil {
+		return nil, false
+	}
+	defer f.Close()
+	record, raw := recorded(f)
+	if record == nil && raw == "" {
+		return nil, false
+	}
+	if record != nil {
+		if alive, known := judged(record); known {
+			if alive {
+				return record, true
+			}
+			return nil, false
+		}
+	}
+	return record, lockedNow(f, path)
 }
 
 // checkable reports whether a PID recorded under stamp belongs to the local PID namespace.
@@ -397,11 +435,11 @@ type lockWait struct {
 	sys lockSys
 }
 
-// idleWaits parks canceled lockWait instances by path for reuse by subsequent callers.
-var idleWaits = struct {
+// idleWaits parks canceled lockWait instances by path for reuse by subsequent callers. Its map is made on the first park.
+var idleWaits struct {
 	sync.Mutex
 	byPath map[string]*lockWait
-}{byPath: map[string]*lockWait{}}
+}
 
 // shareLook is the polling interval on remote or virtual filesystems where blocking locks may miss server notifications.
 const shareLook = 2 * time.Second
@@ -483,6 +521,9 @@ func park(path string, w *lockWait) {
 	idleWaits.Lock()
 	parked := idleWaits.byPath[path] == nil
 	if parked {
+		if idleWaits.byPath == nil {
+			idleWaits.byPath = map[string]*lockWait{}
+		}
 		idleWaits.byPath[path] = w
 	}
 	idleWaits.Unlock()
@@ -572,6 +613,7 @@ func openLock(path string) (*os.File, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o777); err != nil {
 		return nil, err
 	}
+	sweepBroken(path)
 	f, err := openChecked(path)
 	if err == nil || !errors.Is(err, fs.ErrPermission) {
 		return f, err

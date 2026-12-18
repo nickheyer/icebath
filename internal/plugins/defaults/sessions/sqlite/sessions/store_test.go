@@ -57,7 +57,7 @@ type logRouter struct {
 // WriteLevel forwards the complete log line written by zerolog to matching captures at level and writes it to the process sink.
 func (r *logRouter) WriteLevel(level zerolog.Level, line []byte) (int, error) {
 	r.route(level, line)
-	return logx.Out.WriteLevel(level, line)
+	return logx.Out().WriteLevel(level, line)
 }
 
 // Write forwards the log line to matching captures at the parsed log level and writes it to the process sink.
@@ -72,7 +72,7 @@ func (r *logRouter) Write(line []byte) (int, error) {
 		}
 	}
 	r.route(level, line)
-	return logx.Out.Write(line)
+	return logx.Out().Write(line)
 }
 
 // route adds the line to every capture matching its log level and referencing its database path or session ID.

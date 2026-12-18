@@ -12,8 +12,17 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nickheyer/icebath/v2/internal/auxiliary"
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/credentials"
+	"github.com/nickheyer/icebath/v2/internal/hooks"
+	"github.com/nickheyer/icebath/v2/internal/models"
+	"github.com/nickheyer/icebath/v2/internal/packages"
+	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/speech"
+	"github.com/nickheyer/icebath/v2/internal/terminal"
+	"github.com/nickheyer/icebath/v2/internal/tools"
+	"github.com/nickheyer/icebath/v2/internal/transport"
 )
 
 // Settings the sample service reads in these tests.
@@ -34,6 +43,13 @@ func sampled(t *testing.T) *speech.Job {
 		{Key: sampleModel, Title: "Model", About: "Model to use.", Default: "", Empty: true},
 		{Key: sampleVoice, Title: "Voice", About: "Voice to use.", Default: "", Empty: true},
 	}}})
+	providers := provider.New(cfg)
+	catalog := models.New(cfg, &providers.Registry)
+	helpers := auxiliary.New(cfg, &providers.Registry, catalog, nil)
+	hk := hooks.New(cfg)
+	tm := terminal.New(cfg, hk)
+	sp := speech.New(cfg, packages.New(cfg), tm, &providers.Registry, &credentials.New().Registry, &transport.New(cfg).Registry,
+		helpers, hk, &tools.New(cfg, nil).Registry)
 	if err := cfg.Load(); err != nil {
 		t.Fatal(err)
 	}
@@ -43,8 +59,11 @@ func sampled(t *testing.T) *speech.Job {
 	if err := cfg.Use("default"); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { cfg.Close() })
-	return &speech.Job{Config: cfg}
+	t.Cleanup(func() {
+		tm.Close()
+		cfg.Close()
+	})
+	return sp.Job(cfg)
 }
 
 // listed starts a service whose GET /models lists items, and whose other routes answer through rest when it is not nil.

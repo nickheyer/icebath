@@ -10,7 +10,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -207,9 +206,9 @@ func download(ctx context.Context, client *msgraph.Client, m Meeting, a Artifact
 
 // WebVTT cue timestamp, speaker voice tag, and HTML tag patterns.
 var (
-	cueTime = regexp.MustCompile(`^(\d{1,2}:)?(\d{2}):(\d{2})[.,]\d{3}\s+-->`)
-	voice   = regexp.MustCompile(`^<v(?:\.[^ >]*)?\s+([^>]+)>(.*?)(?:</v>)?$`)
-	tags    = regexp.MustCompile(`</?[^>]+>`)
+	cueTime = lazyRegexp(`^(\d{1,2}:)?(\d{2}):(\d{2})[.,]\d{3}\s+-->`)
+	voice   = lazyRegexp(`^<v(?:\.[^ >]*)?\s+([^>]+)>(.*?)(?:</v>)?$`)
+	tags    = lazyRegexp(`</?[^>]+>`)
 )
 
 // readVTT formats WebVTT cues as "[HH:MM:SS] Speaker: text", returning non-VTT input trimmed as-is.
@@ -221,13 +220,14 @@ func readVTT(text string) string {
 	at := ""
 	scan := bufio.NewScanner(strings.NewReader(text))
 	scan.Buffer(make([]byte, 64<<10), 4<<20)
+	cue, spoken, tag := cueTime(), voice(), tags()
 	for scan.Scan() {
 		line := strings.TrimSpace(scan.Text())
 		switch {
 		case line == "", strings.HasPrefix(line, "WEBVTT"), strings.HasPrefix(line, "NOTE"):
 			continue
-		case cueTime.MatchString(line):
-			m := cueTime.FindStringSubmatch(line)
+		case cue.MatchString(line):
+			m := cue.FindStringSubmatch(line)
 			hours, _ := strconv.Atoi(strings.TrimSuffix(m[1], ":"))
 			at = fmt.Sprintf("[%02d:%s:%s] ", hours, m[2], m[3])
 			continue
@@ -235,11 +235,11 @@ func readVTT(text string) string {
 			// Skip cue identifier lines before the first timestamp.
 			continue
 		}
-		if m := voice.FindStringSubmatch(line); m != nil {
-			lines = append(lines, at+strings.TrimSpace(m[1])+": "+strings.TrimSpace(tags.ReplaceAllString(m[2], "")))
+		if m := spoken.FindStringSubmatch(line); m != nil {
+			lines = append(lines, at+strings.TrimSpace(m[1])+": "+strings.TrimSpace(tag.ReplaceAllString(m[2], "")))
 			continue
 		}
-		lines = append(lines, at+strings.TrimSpace(tags.ReplaceAllString(line, "")))
+		lines = append(lines, at+strings.TrimSpace(tag.ReplaceAllString(line, "")))
 	}
 	return strings.Join(lines, "\n")
 }

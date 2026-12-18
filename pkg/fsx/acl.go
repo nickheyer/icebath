@@ -3,6 +3,7 @@ package fsx
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -12,6 +13,18 @@ import (
 
 // ErrNotElevated indicates that repairing Administrator-owned files requires an elevated Windows process.
 var ErrNotElevated = errors.New("Administrator privileges are required because Administrators own the files.")
+
+// UnsafeFileError reports that icebath refused to change permissions on Path because it is not a regular file.
+type UnsafeFileError struct {
+	Path string
+}
+
+func (e *UnsafeFileError) Error() string {
+	return e.Path + " is not a regular file, so icebath did not change its permissions."
+}
+
+// Unwrap lets errors.Is match fs.ErrPermission.
+func (e *UnsafeFileError) Unwrap() error { return fs.ErrPermission }
 
 // Seen describes a single directory tree entry inspected for permission repair.
 type Seen struct {

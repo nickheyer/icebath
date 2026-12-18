@@ -79,7 +79,16 @@ const bridgeScript = `
 })();
 `
 
-var autoAttach = map[string]any{"autoAttach": true, "waitForDebuggerOnStart": false, "flatten": true}
+// autoAttach returns the Target.setAutoAttach parameters that attach nested targets flattened onto the same connection.
+func autoAttach() map[string]any {
+	return map[string]any{"autoAttach": true, "waitForDebuggerOnStart": false, "flatten": true}
+}
+
+// navFetchPattern returns the Fetch pattern that intercepts top-level and iframe document requests (including every redirect hop) before
+// they load.
+func navFetchPattern() map[string]any {
+	return map[string]any{"urlPattern": "*", "resourceType": "Document", "requestStage": "Request"}
+}
 
 // pageText redacts stored secrets and credential patterns from page or browser text regardless of the redaction toggle.
 func pageText(profile, text string) string {
@@ -209,13 +218,19 @@ type supervisor struct {
 	// Endpoint redaction helper for logs and errors.
 	said func(string) string
 
-	mu      sync.Mutex
-	keys    []string
-	pending map[string]pendingDialog
-	recent  []dialogRecord
-	frames  frames
-	active  bool
-	page    string
+	mu sync.Mutex
+	// Navigation URL policy checker for Fetch.requestPaused document interception.
+	check func(raw string) map[string]any
+	local bool
+	// Recorded navigation refusals keyed by CDP session ID, plus the most recent refusal.
+	refusals    map[string]string
+	lastRefusal string
+	keys        []string
+	pending     map[string]pendingDialog
+	recent      []dialogRecord
+	frames      frames
+	active      bool
+	page        string
 	// Number of top-level documents committed per page session to invalidate stale checks.
 	documents map[string]int
 	conn      *browser.DevTools
@@ -230,14 +245,49 @@ type supervisor struct {
 	ready chan error
 }
 
-// newSupervisor constructs a supervisor for task on cdp using policy and dialog timeout.
-func newSupervisor(env httpx.Env, profile, task, cdp, policy string, timeout time.Duration, said func(string) string) (*supervisor, error) {
+// newSupervisor constructs a supervisor for task on cdp using policy, dialog timeout, and navigation checker.
+func newSupervisor(env httpx.Env, profile, task, cdp, policy string, timeout time.Duration, said func(string) string,
+	check func(string) map[string]any, local bool) (*supervisor, error) {
 	if !slices.Contains([]string{browserconfig.AutoAccept, browserconfig.AutoDismiss, browserconfig.MustRespond}, policy) {
 		return nil, fmt.Errorf("Invalid dialog_policy %q, which must be one of ['auto_accept', 'auto_dismiss', 'must_respond']", policy)
 	}
-	return &supervisor{task: task, cdp: cdp, policy: policy, timeout: timeout, env: env, profile: profile, said: said,
-		pending: map[string]pendingDialog{}, documents: map[string]int{}, dogs: map[string]*time.Timer{}, stop: make(chan struct{}),
-		done: make(chan struct{}), ready: make(chan error, 1)}, nil
+	return &supervisor{task: task, cdp: cdp, policy: policy, timeout: timeout, env: env, profile: profile, said: said, check: check, local: local,
+		refusals: map[string]string{}, pending: map[string]pendingDialog{}, documents: map[string]int{}, dogs: map[string]*time.Timer{},
+		stop: make(chan struct{}), done: make(chan struct{}), ready: make(chan error, 1)}, nil
+}
+
+func (s *supervisor) setCheck(check func(string) map[string]any, local bool) {
+	s.mu.Lock()
+	s.check, s.local = check, local
+	s.mu.Unlock()
+}
+
+func (s *supervisor) recordRefusal(session, msg string) {
+	s.mu.Lock()
+	if s.refusals == nil {
+		s.refusals = map[string]string{}
+	}
+	if session != "" {
+		s.refusals[session] = msg
+	}
+	s.lastRefusal = msg
+	s.mu.Unlock()
+}
+
+func (s *supervisor) clearRefusals() {
+	s.mu.Lock()
+	clear(s.refusals)
+	s.lastRefusal = ""
+	s.mu.Unlock()
+}
+
+func (s *supervisor) takeRefusal() string {
+	s.mu.Lock()
+	msg := s.lastRefusal
+	s.lastRefusal = ""
+	clear(s.refusals)
+	s.mu.Unlock()
+	return msg
 }
 
 func (s *supervisor) healthy() bool {
@@ -476,16 +526,18 @@ func (s *supervisor) enable(conn *browser.DevTools, session string, timeout time
 			return err
 		}
 	}
-	_, err := s.call(conn, "Target.setAutoAttach", autoAttach, session, timeout)
+	_, err := s.call(conn, "Target.setAutoAttach", autoAttach(), session, timeout)
 	return err
 }
 
-// bridge installs the dialog bridge script and Fetch interception on session.
+// bridge installs the dialog bridge script and Fetch interception for dialogs and document navigations on session.
 func (s *supervisor) bridge(conn *browser.DevTools, session string) {
 	what := "dialog bridge sid=" + strs.Head(session, 16)
 	s.quiet(conn, "Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": bridgeScript, "runImmediately": true}, session, 5*time.Second, what)
-	s.quiet(conn, "Fetch.enable", map[string]any{"patterns": []any{map[string]any{"urlPattern": bridgePattern, "requestStage": "Request"}},
-		"handleAuthRequests": false}, session, 5*time.Second, what)
+	s.quiet(conn, "Fetch.enable", map[string]any{"patterns": []any{
+		map[string]any{"urlPattern": bridgePattern, "requestStage": "Request"},
+		navFetchPattern(),
+	}, "handleAuthRequests": false}, session, 5*time.Second, what)
 	s.quiet(conn, "Runtime.evaluate", map[string]any{"expression": bridgeScript, "returnByValue": true}, session, 3*time.Second,
 		"dialog bridge inject sid="+strs.Head(session, 16))
 }
@@ -620,7 +672,7 @@ func (s *supervisor) targetAttached(p map[string]any) {
 	}()
 }
 
-// paused intercepts dialog bridge requests as pending dialogs and continues other Fetch requests.
+// paused intercepts dialog bridge requests as pending dialogs and judges document navigation requests against URL policy.
 func (s *supervisor) paused(p map[string]any, session string) {
 	request := str(p, "requestId")
 	if request == "" {
@@ -629,7 +681,7 @@ func (s *supervisor) paused(p map[string]any, session string) {
 	raw := str(obj(p, "request"), "url")
 	conn := s.connection()
 	if !strings.Contains(raw, bridgeHost) {
-		go s.quiet(conn, "Fetch.continueRequest", map[string]any{"requestId": request}, session, 3*time.Second, "passthrough")
+		go s.handleNavPaused(conn, request, raw, session)
 		return
 	}
 	query := map[string]string{}
@@ -647,6 +699,22 @@ func (s *supervisor) paused(p map[string]any, session string) {
 		}
 	}
 	s.admit(cmp.Or(query["kind"], "alert"), query["message"], query["default_prompt"], session, p["frameId"], request)
+}
+
+// handleNavPaused judges a paused document navigation (including redirect hops) off the CDP read loop.
+func (s *supervisor) handleNavPaused(conn *browser.DevTools, request, raw, session string) {
+	s.mu.Lock()
+	check := s.check
+	s.mu.Unlock()
+	if check != nil && raw != "" {
+		if refused := check(raw); refused != nil {
+			msg, _ := refused["error"].(string)
+			s.recordRefusal(session, cmp.Or(msg, "Blocked: unsafe URL"))
+			s.quiet(conn, "Fetch.failRequest", map[string]any{"requestId": request, "errorReason": "BlockedByClient"}, session, 3*time.Second, "nav block")
+			return
+		}
+	}
+	s.quiet(conn, "Fetch.continueRequest", map[string]any{"requestId": request}, session, 3*time.Second, "passthrough")
 }
 
 // admit applies the configured dialog policy or queues the dialog with a watchdog timer.
@@ -1114,12 +1182,14 @@ func (r *supervisors) pop(task string) *supervisor {
 }
 
 // ensure returns a healthy supervisor for task on cdp, replacing any stale or retargeted instance.
-func (r *supervisors) ensure(cfg *config.Config, task, cdp string, said func(string) string) (*supervisor, error) {
+func (r *supervisors) ensure(cfg *config.Config, task, cdp string, said func(string) string,
+	check func(string) map[string]any, local bool) (*supervisor, error) {
 	r.mu.Lock()
 	existing := r.byTask[task]
 	if existing != nil {
 		if existing.cdp == cdp && existing.healthy() {
 			r.mu.Unlock()
+			existing.setCheck(check, local)
 			return existing, nil
 		}
 		delete(r.byTask, task)
@@ -1130,7 +1200,7 @@ func (r *supervisors) ensure(cfg *config.Config, task, cdp string, said func(str
 		existing.end(5 * time.Second)
 	}
 	policy, timeout := dialogPolicy(cfg)
-	s, err := newSupervisor(cfg.Getenv, cfg.Profile(), task, cdp, policy, timeout, said)
+	s, err := newSupervisor(cfg.Getenv, cfg.Profile(), task, cdp, policy, timeout, said, check, local)
 	if err != nil {
 		return nil, err
 	}
@@ -1148,6 +1218,7 @@ func (r *supervisors) ensure(cfg *config.Config, task, cdp string, said func(str
 	r.mu.Lock()
 	if already := r.byTask[task]; already != nil && already.cdp == cdp {
 		r.mu.Unlock()
+		already.setCheck(check, local)
 		s.end(5 * time.Second)
 		return already, nil
 	}
@@ -1193,19 +1264,21 @@ func (r *supervisors) stopAll() {
 
 // ensureSupervisor starts a supervisor for key's session on the attached or session endpoint, logging failures.
 func (r *registrant) ensureSupervisor(ctx context.Context, cfg *config.Config, key string) {
+	local := false
 	endpoint := r.override(ctx, cfg)
 	if endpoint == "" {
 		r.sessions.mu.Lock()
 		s := r.sessions.get(key)
 		r.sessions.mu.Unlock()
 		if s != nil && s.cdp != "" {
+			local = s.features["local"]
 			endpoint = resolveCDP(ctx, cfg.Getenv, s.cdp, r.sayer(cfg))
 		}
 	}
 	if endpoint == "" {
 		return
 	}
-	if _, err := r.supervisors.ensure(cfg, key, endpoint, r.sayer(cfg)); err != nil {
+	if _, err := r.supervisors.ensure(cfg, key, endpoint, r.sayer(cfg), r.navChecker(cfg, local), local); err != nil {
 		log.Debug().Msgf("CDP supervisor attach for task=%s failed (non-fatal): %s", key, r.echo(cfg, err.Error()))
 	}
 }

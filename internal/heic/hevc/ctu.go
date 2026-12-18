@@ -37,6 +37,8 @@ type ctuDecoder struct {
 	p   *pps
 	sh  *sliceHeader
 	pic *Picture
+	// k is the kernels for the running CPU, resolved by newCTUDecoder.
+	k *dspContext
 
 	minTbLog2  int
 	minTbWidth int
@@ -185,7 +187,7 @@ func newCTUDecoder(prev *ctuDecoder, s *sps, p *pps, sh *sliceHeader, pic *Pictu
 	threads := d.threads
 
 	*d = ctuDecoder{
-		s: s, p: p, sh: sh, pic: pic,
+		s: s, p: p, sh: sh, pic: pic, k: kernels(),
 
 		minTbLog2:  minTbLog2,
 		minTbWidth: tbW,
@@ -959,7 +961,7 @@ func reconstructPlane[P pixel](d *ctuDecoder, plane []P, stride, x, y, log2Size,
 	}
 
 	if !d.bypass {
-		k := dsp
+		k := d.k
 
 		k.dequant(coef, d.scalingFactor(log2Size, cIdx, skip), n, int(qp), bitDepth,
 			d.s.extendedPrecision)
@@ -983,13 +985,13 @@ func reconstructPlane[P pixel](d *ctuDecoder, plane []P, stride, x, y, log2Size,
 		}
 	}
 
-	addResidual(plane, stride, x, y, n, shift, coef, bitDepth)
+	addResidual(d.k, plane, stride, x, y, n, shift, coef, bitDepth)
 
 	return nil
 }
 
 // addResidual is bdShift of 8.6.2 and the sum of 8.6.6, in one pass.
-func addResidual[P pixel](plane []P, stride, x, y, n, shift int, coef []int32, bitDepth int) {
+func addResidual[P pixel](dsp *dspContext, plane []P, stride, x, y, n, shift int, coef []int32, bitDepth int) {
 	if n >= 8 {
 		if p, ok := any(plane).([]uint8); ok && bitDepth == 8 {
 			if k := dsp.addResidual8; k != nil {

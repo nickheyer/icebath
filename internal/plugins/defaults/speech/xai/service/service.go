@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -27,6 +28,11 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
+
 // Message displayed when xAI credentials are missing.
 const noCredentials = "xAI requires an API key or Grok sign-in. Configure credentials in Settings › Voice under Speech to text or Text to speech."
 
@@ -42,8 +48,8 @@ const textCap = 60000
 // uploadCap is the per-upload byte limit for xAI transcription.
 const uploadCap = 500 << 20
 
-// User-Agent header sent to xAI.
-var agent = provider.UserAgent("Icebath-Agent")
+// User-Agent header sent to xAI, made on first use.
+var agent = sync.OnceValue(func() string { return provider.UserAgent("Icebath-Agent") })
 
 func Register(registry *speech.Registry) {
 	setup := speech.Setup{Keys: []string{config.KeyEnv}, SignIn: config.Lender, Link: "https://console.x.ai"}
@@ -124,7 +130,7 @@ func voices(job *speech.Job) speech.List {
 			if !ok || bearer.Key == "" {
 				return nil, speech.Misconfigured(noCredentials)
 			}
-			headers := map[string]string{"Authorization": "Bearer " + bearer.Key, "User-Agent": agent, "Accept": "application/json"}
+			headers := map[string]string{"Authorization": "Bearer " + bearer.Key, "User-Agent": agent(), "Accept": "application/json"}
 			address := base + "/tts/voices"
 			reply, err := listing.Get(ctx, job.Config.Getenv, address, headers)
 			if err != nil {
@@ -195,12 +201,17 @@ var (
 		"laugh-speak", "emphasis"}
 )
 
+// Speech tag, first sentence and whitespace patterns, compiled on first use.
 var (
-	speechTag      = regexp.MustCompile(`(?i)(\[(?:` + strings.Join(inline, "|") + `)\]|</?(?:` + strings.Join(wrapping, "|") + `)>)`)
-	firstSentence  = regexp2.MustCompile(`(?s)^(.{12,120}?[.!?\u2026])\s+(?=\S)`, regexp2.None)
-	paragraphBreak = regexp.MustCompile(`\n\s*\n+`)
-	lineBreak      = regexp.MustCompile(`\s*\n\s*`)
-	multiSpace     = regexp.MustCompile(`\s{2,}`)
+	speechTag = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`(?i)(\[(?:` + strings.Join(inline, "|") + `)\]|</?(?:` + strings.Join(wrapping, "|") + `)>)`)
+	})
+	firstSentence = sync.OnceValue(func() *regexp2.Regexp {
+		return regexp2.MustCompile(`(?s)^(.{12,120}?[.!?\u2026])\s+(?=\S)`, regexp2.None)
+	})
+	paragraphBreak = lazyRegexp(`\n\s*\n+`)
+	lineBreak      = lazyRegexp(`\s*\n\s*`)
+	multiSpace     = lazyRegexp(`\s{2,}`)
 )
 
 // tagged inserts pause tags at paragraph breaks and after the first sentence, then applies expressive tags via the speech tags model if none exist.
@@ -209,14 +220,15 @@ func tagged(ctx context.Context, job *speech.Job, text string) string {
 	if clean == "" {
 		return text
 	}
-	local := lineBreak.ReplaceAllString(paragraphBreak.ReplaceAllString(clean, " [pause] "), " ")
-	if !speechTag.MatchString(local) {
-		if replaced, err := firstSentence.Replace(local, "$1 [pause] ", -1, 1); err == nil {
+	local := lineBreak().ReplaceAllString(paragraphBreak().ReplaceAllString(clean, " [pause] "), " ")
+	tags := speechTag()
+	if !tags.MatchString(local) {
+		if replaced, err := firstSentence().Replace(local, "$1 [pause] ", -1, 1); err == nil {
 			local = replaced
 		}
 	}
-	local = strings.TrimSpace(multiSpace.ReplaceAllString(local, " "))
-	if speechTag.MatchString(clean) {
+	local = strings.TrimSpace(multiSpace().ReplaceAllString(local, " "))
+	if tags.MatchString(clean) {
 		return local
 	}
 	system := "You rewrite transcripts for the xAI /v1/tts endpoint by inserting expressive speech tags.\n\n" +
@@ -287,7 +299,7 @@ func synthesize(ctx context.Context, job *speech.Job, request speech.Request) (s
 		if job.Config.GetBool(config.TextNormalization) {
 			payload["text_normalization"] = true
 		}
-		response, err := speech.PostJSON(ctx, job.Config.Getenv, base+"/tts", payload, map[string]string{"Authorization": "Bearer " + bearer.Key, "User-Agent": agent})
+		response, err := speech.PostJSON(ctx, job.Config.Getenv, base+"/tts", payload, map[string]string{"Authorization": "Bearer " + bearer.Key, "User-Agent": agent()})
 		if err != nil {
 			return err
 		}
@@ -349,7 +361,7 @@ func transcribe(ctx context.Context, job *speech.Job, path string, hints speech.
 	}
 	parts = append(parts, speech.Part{Name: "file", File: path})
 	send := func(b web.Bearer) (*http.Response, error) {
-		return speech.Upload(ctx, job.Config.Getenv, address(job, b)+"/stt", parts, map[string]string{"Authorization": "Bearer " + b.Key, "User-Agent": agent}, 120*time.Second)
+		return speech.Upload(ctx, job.Config.Getenv, address(job, b)+"/stt", parts, map[string]string{"Authorization": "Bearer " + b.Key, "User-Agent": agent()}, 120*time.Second)
 	}
 	response, err := send(bearer)
 	if err == nil && (response.StatusCode == 401 || response.StatusCode == 403) && bearer.OAuth {

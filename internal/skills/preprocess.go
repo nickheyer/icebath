@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
@@ -24,17 +25,23 @@ import (
 )
 
 var (
-	templateVariable = regexp.MustCompile(`\$\{(ICEBATH_PYTHON|(?:ICEBATH|HERMES)_(?:SKILL_DIR|SESSION_ID))\}`)
-	inlineShell      = regexp.MustCompile("!`([^`\n]+)`")
+	templateVariable = lazyRegexp(`\$\{(ICEBATH_PYTHON|(?:ICEBATH|HERMES)_(?:SKILL_DIR|SESSION_ID))\}`)
+	inlineShell      = lazyRegexp("!`([^`\n]+)`")
 )
+
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 // snippetOutput caps the maximum bytes kept from an inline shell snippet's output.
 const snippetOutput = 4000
 
 // substitute replaces ${ICEBATH_SKILL_DIR}, ${ICEBATH_SESSION_ID}, and ${ICEBATH_PYTHON} when non-empty.
 func substitute(content, dir, session, python string) string {
-	return templateVariable.ReplaceAllStringFunc(content, func(m string) string {
-		name := templateVariable.FindStringSubmatch(m)[1]
+	variables := templateVariable()
+	return variables.ReplaceAllStringFunc(content, func(m string) string {
+		name := variables.FindStringSubmatch(m)[1]
 		value := session
 		switch {
 		case name == "ICEBATH_PYTHON":
@@ -68,8 +75,9 @@ func (s *Scope) expand(ctx context.Context, content, dir string, timeout time.Du
 	if !strings.Contains(content, "!`") {
 		return content
 	}
-	return inlineShell.ReplaceAllStringFunc(content, func(m string) string {
-		command := strings.TrimSpace(inlineShell.FindStringSubmatch(m)[1])
+	snippets := inlineShell()
+	return snippets.ReplaceAllStringFunc(content, func(m string) string {
+		command := strings.TrimSpace(snippets.FindStringSubmatch(m)[1])
 		if command == "" {
 			return ""
 		}

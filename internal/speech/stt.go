@@ -557,9 +557,10 @@ func tooLarge(path string, limit Limit, reason string) Transcript {
 	return Failure(fmt.Sprintf("File is %s, exceeding the %s limit, and could not be split: %s.", strs.Size(float64(size(path))), strs.Size(float64(limit.Bytes)), strings.TrimSuffix(reason, ".")))
 }
 
+// ffmpeg silencedetect report lines giving where each silence starts and ends, in seconds.
 var (
-	silenceStart = regexp.MustCompile(`silence_start: (-?[\d.]+)`)
-	silenceEnd   = regexp.MustCompile(`silence_end: ([\d.]+)`)
+	silenceStart = compiled(`silence_start: (-?[\d.]+)`)
+	silenceEnd   = compiled(`silence_end: ([\d.]+)`)
 )
 
 // pauses detects silence midpoints in path via ffmpeg, returning nil on failure.
@@ -570,16 +571,22 @@ func (j *Job) pauses(ctx context.Context, path string) []float64 {
 		log.Debug().Msgf("silencedetect failed for %s: %v", path, err)
 		return nil
 	}
+	return midpoints(captured.Stderr)
+}
+
+// midpoints pairs the silence starts and ends of an ffmpeg silencedetect report and returns the middle of each silence, counting a
+// silence that starts before the audio from zero.
+func midpoints(report string) []float64 {
 	times := func(re *regexp.Regexp) []float64 {
 		var out []float64
-		for _, m := range re.FindAllStringSubmatch(captured.Stderr, -1) {
+		for _, m := range re.FindAllStringSubmatch(report, -1) {
 			if t, err := strconv.ParseFloat(m[1], 64); err == nil {
 				out = append(out, t)
 			}
 		}
 		return out
 	}
-	starts, ends := times(silenceStart), times(silenceEnd)
+	starts, ends := times(silenceStart()), times(silenceEnd())
 	var middles []float64
 	for i := 0; i < len(starts) && i < len(ends); i++ {
 		middles = append(middles, (math.Max(starts[i], 0)+ends[i])/2)

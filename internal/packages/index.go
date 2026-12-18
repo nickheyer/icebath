@@ -70,8 +70,9 @@ func GitHubDigests(cfg *config.Config, repo, tag string) (map[string]string, err
 		return nil, err
 	}
 	out := map[string]string{}
+	digestPattern := fullSHA256()
 	for _, asset := range published.Assets {
-		if digest, ok := strings.CutPrefix(asset.Digest, "sha256:"); ok && fullSHA256.MatchString(digest) {
+		if digest, ok := strings.CutPrefix(asset.Digest, "sha256:"); ok && digestPattern.MatchString(digest) {
 			out[asset.Name] = digest
 		}
 	}

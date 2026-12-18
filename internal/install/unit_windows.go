@@ -15,7 +15,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -34,7 +33,7 @@ import (
 const oemCodePage = 1
 
 // launcherName is the script, inside the settings folder, the scheduled task runs to start the server without a console window.
-var launcherName = filepath.Join("service", "server.vbs")
+const launcherName = `service\server.vbs`
 
 // Restart rule of a launcher the task scheduler does not run: a failed server is started again after failureWait, at most failuresMost
 // times in a row, as the task's own restart rule does.
@@ -112,10 +111,11 @@ func launcher(dir, exe, task string) string {
 		"WScript.Quit code\r\n"
 }
 
+// Patterns reading the settings folder, the program and the task name back out of a launcher icebath wrote.
 var (
-	launcherFolder  = regexp.MustCompile(`(?m)^env\("ICEBATH_HOME"\) = "([^"\r\n]*)"\r?$`)
-	launcherProgram = regexp.MustCompile(`(?m)^  code = shell\.Run\("""([^"\r\n]*)"" server", 0, True\)\r?$`)
-	launcherTask    = regexp.MustCompile(`(?m)^env\("` + TaskVariable + `"\) = "([^"\r\n]*)"\r?$`)
+	launcherFolder  = lazyRegexp(`(?m)^env\("ICEBATH_HOME"\) = "([^"\r\n]*)"\r?$`)
+	launcherProgram = lazyRegexp(`(?m)^  code = shell\.Run\("""([^"\r\n]*)"" server", 0, True\)\r?$`)
+	launcherTask    = lazyRegexp(`(?m)^env\("` + TaskVariable + `"\) = "([^"\r\n]*)"\r?$`)
 )
 
 // startupEntry returns the file, in the account's Startup folder, that runs the launcher of dir at sign-in when Windows refused the
@@ -143,7 +143,7 @@ func startupScript(dir string) string {
 }
 
 // startupScripted matches the launcher a Startup folder entry runs.
-var startupScripted = regexp.MustCompile(`(?m)^If Not files\.FileExists\("([^"\r\n]*)"\) Then WScript\.Quit 0\r?$`)
+var startupScripted = lazyRegexp(`(?m)^If Not files\.FileExists\("([^"\r\n]*)"\) Then WScript\.Quit 0\r?$`)
 
 // wide encodes text as UTF-16 with a byte order mark, which the script host and the task scheduler both need to read text outside
 // the system code page.
@@ -212,7 +212,7 @@ func manage(ctx context.Context, argv ...string) (string, error) {
 
 // errManagerWait reports a Windows tool that did not finish within managerWait, which a locked-down account's task scheduler does before
 // it refuses.
-var errManagerWait = refused(ServiceCommandFailed, "The Windows task scheduler did not answer in time.")
+var errManagerWait = &Refusal{Code: ServiceCommandFailed, Said: "The Windows task scheduler did not answer in time."}
 
 // own returns the security identifier and the name of the account of this process.
 func own() (sid, name string, err error) {
@@ -290,8 +290,8 @@ func launched(dir string) (folder, exe, task string, ok bool) {
 		return "", "", "", false
 	}
 	written := narrow(data)
-	found, program, told := launcherFolder.FindStringSubmatch(written), launcherProgram.FindStringSubmatch(written),
-		launcherTask.FindStringSubmatch(written)
+	found, program, told := launcherFolder().FindStringSubmatch(written), launcherProgram().FindStringSubmatch(written),
+		launcherTask().FindStringSubmatch(written)
 	if found == nil || program == nil || told == nil || launcher(found[1], program[1], told[1]) != written {
 		return "", "", "", false
 	}
@@ -320,7 +320,7 @@ func taskUnit(ctx context.Context, dir string) (Unit, bool, error) {
 	text, err := manage(ctx, system32("schtasks.exe"), "/Query", "/TN", name, "/XML")
 	if err != nil {
 		// schtasks fails the same way for a task that does not exist and for a scheduler it cannot reach, so the list of every task tells
-		// the two apart. Only a well-formed row can name the task; the scheduler prints other lines among them for broken entries.
+		// the two apart. Only a well-formed row can name the task, as the scheduler prints other lines among them for broken entries.
 		listed, listErr := manage(ctx, system32("schtasks.exe"), "/Query", "/FO", "CSV", "/NH")
 		if listErr != nil {
 			return unit, false, refused(ManagerUnavailable, "The Windows task scheduler did not answer about the icebath server task of this "+
@@ -372,7 +372,7 @@ func taskUnit(ctx context.Context, dir string) (Unit, bool, error) {
 		return unverified("its launcher " + unit.File + " is missing or is not the one icebath writes")
 	}
 	unit.Folder, unit.Program, unit.Owned, unit.Manual = folder, exe, true, len(task.Logons) == 0
-	if found := fingerprinted.FindStringSubmatch(task.Description); found != nil {
+	if found := fingerprinted().FindStringSubmatch(task.Description); found != nil {
 		unit.defined = found[1]
 	}
 	if runsUnder(dir, unit.Supervisor) {
@@ -409,7 +409,7 @@ func startupUnit(dir string) (Unit, bool) {
 		return Unit{}, false
 	}
 	written := narrow(data)
-	target := startupScripted.FindStringSubmatch(written)
+	target := startupScripted().FindStringSubmatch(written)
 	if !strings.HasPrefix(written, "' "+ownedMark) || target == nil || folded(target[1]) != folded(filepath.Join(dir, launcherName)) ||
 		written != startupScript(filepath.Dir(filepath.Dir(target[1]))) {
 		return Unit{}, false
@@ -488,53 +488,60 @@ func serviceUnits(dir string) []Unit {
 	}
 	var out []Unit
 	for _, name := range names {
-		service, err := open(m, name, windows.SERVICE_QUERY_CONFIG|windows.SERVICE_QUERY_STATUS)
-		if err != nil {
-			continue
+		if unit, ok := serviceUnit(m, name, dir); ok {
+			out = append(out, unit)
 		}
-		config, err := service.Config()
-		status, queried := service.Query()
-		service.Close()
-		if err != nil {
-			continue
-		}
-		argv, err := windows.DecomposeCommandLine(config.BinaryPathName)
-		if err != nil || !serves(argv) {
-			continue
-		}
-		profile, other, ok := serviceAccount(config.ServiceStartName)
-		if !ok {
-			continue
-		}
-		env := map[string]string{}
-		if key, err := registry.OpenKey(registry.LOCAL_MACHINE, `SYSTEM\CurrentControlSet\Services\`+name, registry.QUERY_VALUE); err == nil {
-			pairs, _, _ := key.GetStringsValue("Environment")
-			key.Close()
-			for _, pair := range pairs {
-				if variable, value, ok := strings.Cut(pair, "="); ok {
-					env[strings.ToUpper(variable)] = value
-				}
-			}
-		}
-		folder, ok := folderOf(func(variable string) string { return env[strings.ToUpper(variable)] }, profile)
-		if !ok || folded(folder) != folded(dir) {
-			continue
-		}
-		unit := Unit{Supervisor: Supervisor{Kind: Service, Name: name}, Program: argv[0], Folder: folder, Account: other, State: UnitStopped,
-			Enabled: config.StartType == mgr.StartAutomatic, Lingers: true, loaded: true}
-		if queried == nil {
-			switch status.State {
-			case svc.Running, svc.Paused, svc.PausePending:
-				unit.State = UnitRunning
-			case svc.StartPending, svc.ContinuePending:
-				unit.State = UnitStarting
-			case svc.StopPending:
-				unit.State = UnitStopping
-			}
-		}
-		out = append(out, unit)
 	}
 	return out
+}
+
+// serviceUnit returns the Windows service name when it runs icebath server for dir. Only such a service is asked for its state, so a
+// service that does not run icebath server costs one look at its configuration.
+func serviceUnit(m *mgr.Mgr, name, dir string) (Unit, bool) {
+	service, err := open(m, name, windows.SERVICE_QUERY_CONFIG|windows.SERVICE_QUERY_STATUS)
+	if err != nil {
+		return Unit{}, false
+	}
+	defer service.Close()
+	config, err := service.Config()
+	if err != nil {
+		return Unit{}, false
+	}
+	argv, err := windows.DecomposeCommandLine(config.BinaryPathName)
+	if err != nil || !serves(argv) {
+		return Unit{}, false
+	}
+	profile, other, ok := serviceAccount(config.ServiceStartName)
+	if !ok {
+		return Unit{}, false
+	}
+	env := map[string]string{}
+	if key, err := registry.OpenKey(registry.LOCAL_MACHINE, `SYSTEM\CurrentControlSet\Services\`+name, registry.QUERY_VALUE); err == nil {
+		pairs, _, _ := key.GetStringsValue("Environment")
+		key.Close()
+		for _, pair := range pairs {
+			if variable, value, ok := strings.Cut(pair, "="); ok {
+				env[strings.ToUpper(variable)] = value
+			}
+		}
+	}
+	folder, ok := folderOf(func(variable string) string { return env[strings.ToUpper(variable)] }, profile)
+	if !ok || folded(folder) != folded(dir) {
+		return Unit{}, false
+	}
+	unit := Unit{Supervisor: Supervisor{Kind: Service, Name: name}, Program: argv[0], Folder: folder, Account: other, State: UnitStopped,
+		Enabled: config.StartType == mgr.StartAutomatic, Lingers: true, loaded: true}
+	if status, err := service.Query(); err == nil {
+		switch status.State {
+		case svc.Running, svc.Paused, svc.PausePending:
+			unit.State = UnitRunning
+		case svc.StartPending, svc.ContinuePending:
+			unit.State = UnitStarting
+		case svc.StopPending:
+			unit.State = UnitStopping
+		}
+	}
+	return unit, true
 }
 
 // control opens a Windows service with access and hands it to act.
@@ -584,7 +591,7 @@ func (u Unit) stop(ctx context.Context) error {
 			return err
 		})
 	case u.State != UnitRunning, u.Scope == StartupScope:
-		// A server a launcher runs is asked to stop through the process registry; the Startup folder has no stop of its own.
+		// A server a launcher runs is asked to stop through the process registry, and the Startup folder has no stop of its own.
 		return nil
 	}
 	_, err := manage(ctx, system32("schtasks.exe"), "/End", "/TN", u.Name)
@@ -639,7 +646,7 @@ func remembered(string) []string {
 
 // blocked reports whether the task scheduler refused to register a task in a way a Startup folder entry gets around: access denied, in
 // any of the languages schtasks answers in, or no answer in time.
-var blocked = regexp.MustCompile(`(?i)access is denied|acceso denegado|accès refusé|zugriff verweigert|accesso negato|acesso negado|` +
+var blocked = lazyRegexp(`(?i)access is denied|acceso denegado|accès refusé|zugriff verweigert|accesso negato|acesso negado|` +
 	`přístup byl odepřen|отказано в доступе|拒绝访问|拒絕存取|アクセスが拒否されました|액세스가 거부되었습니다`)
 
 // enroll writes the launcher and registers the task, or, where Windows refuses the task or would start it with administrator rights
@@ -705,9 +712,17 @@ func enroll(ctx context.Context, dir, exe string, s shape) (Unit, []string, erro
 	print := fingerprint(defined(described))
 	definition := defined(described + " Definition " + print + ".")
 	if s.refresh && same && !s.startup && !elevates {
-		if existing, has, err := taskUnit(ctx, dir); err == nil && has && existing.defined == print {
+		// A check compares with the task UnitOf already read for the folder, so the scheduler is asked once.
+		existing, has, err := s.seen, s.seen.Kind == Task, error(nil)
+		if !s.check || !has {
+			existing, has, err = taskUnit(ctx, dir)
+		}
+		if err == nil && has && existing.defined == print {
 			return existing, nil, nil
 		}
+	}
+	if s.check {
+		return unit, differs(unit.File), nil
 	}
 	if err := os.MkdirAll(filepath.Dir(unit.File), 0o700); err != nil {
 		return unit, nil, refused(ServiceCommandFailed, "The folder "+filepath.Dir(unit.File)+" could not be created: "+err.Error()+".")
@@ -739,7 +754,7 @@ func enroll(ctx context.Context, dir, exe string, s shape) (Unit, []string, erro
 	}
 	if said, err := manage(ctx, system32("schtasks.exe"), "/Create", "/TN", name, "/XML", staged.Name(), "/F"); err != nil {
 		// A scheduler that refuses access, answers nothing in time, or fails without a word is one a locked-down account gets.
-		if !errors.Is(err, errManagerWait) && strings.TrimSpace(said) != "" && !blocked.MatchString(err.Error()) {
+		if !errors.Is(err, errManagerWait) && strings.TrimSpace(said) != "" && !blocked().MatchString(err.Error()) {
 			os.Remove(unit.File)
 			return unit, nil, refused(ServiceCommandFailed, err.Error()+" Windows refused to register the task. Fix the cause it names, then "+
 				"install the service again.")
@@ -932,4 +947,4 @@ func fingerprint(definition string) string {
 }
 
 // fingerprinted matches the fingerprint a task description records.
-var fingerprinted = regexp.MustCompile(`Definition ([0-9a-f]{8})\.`)
+var fingerprinted = lazyRegexp(`Definition ([0-9a-f]{8})\.`)

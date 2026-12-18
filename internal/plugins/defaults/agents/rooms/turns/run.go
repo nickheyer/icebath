@@ -294,30 +294,18 @@ func (w *worker) next(ctx context.Context, found room.Room) bool {
 	if len(queued) == 0 {
 		return false
 	}
-	var chosen *room.Task
-	var member room.Member
-	var seated bool
-	for i := range queued {
-		cand := &queued[i]
-		m, ok := found.Member(cand.Work.Member)
-		if !ok {
-			chosen, member, seated = cand, m, false
-			break
+	task := queued[0]
+	member, seated := found.Member(task.Work.Member)
+	if seated {
+		if !member.Remote() && r.host.Held(member.Profile) != "" {
+			r.holdPaused(found.ID, member.Profile)
+			return false
 		}
-		if !m.Remote() && r.host != nil && r.host.Held(m.Profile) != "" {
-			continue
-		}
-		if until := r.waits(found.ID, m.Profile); !until.IsZero() {
+		if until := r.waits(found.ID, member.Profile); !until.IsZero() {
 			w.wait(until)
-			continue
+			return false
 		}
-		chosen, member, seated = cand, m, true
-		break
 	}
-	if chosen == nil {
-		return false
-	}
-	task := *chosen
 	try, err := r.store.Start(ctx, task.Identity, w.lease, task.Cancels)
 	switch {
 	case w.fenced(err) || moved(err):
@@ -391,8 +379,8 @@ func (w *worker) answer(ctx context.Context, a *attempt) {
 		w.remote(ctx, a)
 		return
 	}
-	if r.host != nil && r.host.Held(a.member.Profile) != "" {
-		w.unstarted(ctx, a, room.ErrBusy)
+	if r.host.Held(a.member.Profile) != "" {
+		w.unstarted(ctx, a, room.ErrPaused)
 		return
 	}
 	// The member check comes before staging, so no file is written into a profile that is gone, moving, or no longer seated.
@@ -460,6 +448,7 @@ func (w *worker) answer(ctx context.Context, a *attempt) {
 	}
 	r.mu.Lock()
 	delete(r.backoff, a.found.ID)
+	delete(r.paused, a.found.ID)
 	r.mu.Unlock()
 	log.Info().Str("room", a.found.ID).Str("member", a.member.ID).Str("task", a.task.Task).Int64("try", a.try.Generation).
 		Str("run", run.ID).Msg("Room member reply started")
@@ -485,12 +474,15 @@ func (w *worker) unstarted(ctx context.Context, a *attempt, cause error) {
 		_, err := r.store.DeferRunning(ctx, a.try, why)
 		return err
 	}
-	// A start that failed before anything ran (shutdown, a busy writer, or reply files a later try may stage) is queued again.
+	// A start that failed before anything ran (shutdown, a busy writer, a paused profile, or reply files a later try may stage) is queued again.
 	if errors.Is(cause, runner.ErrStopping) || errors.Is(cause, runner.ErrBusy) || errors.Is(cause, room.ErrBusy) ||
-		errors.Is(cause, files.ErrUnstaged) {
+		errors.Is(cause, room.ErrPaused) || errors.Is(cause, files.ErrUnstaged) {
 		move = func() error {
 			_, err := r.store.RequeueRunning(ctx, a.try)
 			return err
+		}
+		if errors.Is(cause, room.ErrPaused) {
+			r.holdPaused(a.found.ID, a.member.Profile)
 		}
 		if !errors.Is(cause, runner.ErrStopping) {
 			w.wait(r.backOff(a.found.ID))

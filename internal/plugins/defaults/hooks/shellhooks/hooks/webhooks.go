@@ -304,8 +304,10 @@ func delivery(cfg *config.Config, event string, target *Target, body []byte, id 
 // queue manages bounded asynchronous delivery of outbound webhook payloads using a single worker goroutine.
 type queue struct {
 	posts   chan *sending
+	done    chan struct{}
 	mu      sync.Mutex
 	started bool
+	closed  bool
 	pending int
 	idle    *sync.Cond
 	// Per-profile HTTP clients that enforce profile blocklists and disable redirects.
@@ -319,25 +321,32 @@ type profileClient struct {
 }
 
 func newQueue() *queue {
-	q := &queue{posts: make(chan *sending, queueSize), clients: map[string]profileClient{}}
+	q := &queue{posts: make(chan *sending, queueSize), done: make(chan struct{}), clients: map[string]profileClient{}}
 	q.idle = sync.NewCond(&q.mu)
 	return q
 }
 
 // client returns a cached HTTP client for the profile, recreating it if proxy or certificate env settings changed.
-func (q *queue) client(cfg *config.Config) *http.Client {
+// When the profile no longer exists on disk or the queue is closed, it returns an uncached one-off client.
+func (q *queue) client(cfg *config.Config) (*http.Client, bool) {
+	if !cfg.Exists(cfg.Profile()) {
+		return web.Client(cfg, 0, false), false
+	}
 	network := httpx.Transport(cfg.Getenv)
 	q.mu.Lock()
 	defer q.mu.Unlock()
+	if q.closed {
+		return web.Client(cfg, 0, false), false
+	}
 	kept, ok := q.clients[cfg.Profile()]
 	if !ok || kept.network != network {
-		if ok && kept.client != nil {
+		if ok {
 			kept.client.CloseIdleConnections()
 		}
 		kept = profileClient{network: network, client: web.Client(cfg, 0, false)}
 		q.clients[cfg.Profile()] = kept
 	}
-	return kept.client
+	return kept.client, true
 }
 
 // evict removes and closes idle connections on the cached HTTP client for profile.
@@ -346,19 +355,22 @@ func (q *queue) evict(profile string) {
 	kept, ok := q.clients[profile]
 	delete(q.clients, profile)
 	q.mu.Unlock()
-	if ok && kept.client != nil {
+	if ok {
 		kept.client.CloseIdleConnections()
 	}
 }
 
-// closeClients closes idle connections across all cached per-profile HTTP clients.
-func (q *queue) closeClients() {
+// close flushes pending deliveries up to wait, stops accepting new events, closes the worker channel, and closes cached clients.
+func (q *queue) close(wait time.Duration) {
+	q.flush(wait)
 	q.mu.Lock()
+	if !q.closed {
+		q.closed = true
+		close(q.posts)
+	}
 	clients := make([]*http.Client, 0, len(q.clients))
 	for _, kept := range q.clients {
-		if kept.client != nil {
-			clients = append(clients, kept.client)
-		}
+		clients = append(clients, kept.client)
 	}
 	clear(q.clients)
 	q.mu.Unlock()
@@ -367,24 +379,28 @@ func (q *queue) closeClients() {
 	}
 }
 
-// put enqueues s for background delivery, starting the worker on first use and dropping events if full.
+// put enqueues s for background delivery, starting the worker on first use and dropping events if closed or full.
 func (q *queue) put(s *sending) {
 	q.mu.Lock()
+	if q.closed {
+		q.mu.Unlock()
+		return
+	}
 	if !q.started {
 		q.started = true
 		go q.work()
 	}
-	q.pending++
-	q.mu.Unlock()
 	select {
 	case q.posts <- s:
+		q.pending++
+		q.mu.Unlock()
 	default:
-		q.done()
+		q.mu.Unlock()
 		log.Warn().Msgf("outbound webhook queue full (%d pending); dropping %s event for %s", queueSize, s.event, s.label)
 	}
 }
 
-func (q *queue) done() {
+func (q *queue) finish() {
 	q.mu.Lock()
 	q.pending--
 	q.mu.Unlock()
@@ -392,9 +408,10 @@ func (q *queue) done() {
 }
 
 func (q *queue) work() {
+	defer close(q.done)
 	for s := range q.posts {
 		func() {
-			defer q.done()
+			defer q.finish()
 			defer func() {
 				if p := recover(); p != nil {
 					log.Warn().Str("error", fmt.Sprint(p)).Msgf("outbound webhook delivery crashed (target=%s)", s.label)
@@ -474,7 +491,11 @@ func (q *queue) send(s *sending) (int, string, error) {
 		// Sign with the attempt timestamp so retries remain within receiver replay windows.
 		hooksig.Sign(hooksig.Generic, request.Header, s.body, s.secret, time.Now())
 	}
-	response, err := q.client(s.cfg).Do(request)
+	client, cached := q.client(s.cfg)
+	if !cached {
+		defer client.CloseIdleConnections()
+	}
+	response, err := client.Do(request)
 	if err != nil {
 		if blocked, ok := errors.AsType[*web.BlockedError](err); ok {
 			return 0, "", &web.BlockedError{Message: s.unread(blocked.Message)}

@@ -15,8 +15,8 @@ import (
 // Windows-1250 is tried after Windows-1252 because "à" (0xC3 0xA0) decodes in Windows-1250 as "Ă" + NBSP, which whitespace collapse would corrupt.
 var mojibakePages = []*charmap.Charmap{charmap.Windows1252, charmap.Windows1250, charmap.ISO8859_1}
 
-// Code pages used to reverse per-glyph UTF-8 byte spelling, including Greek and Turkish for mixed-script replies.
-var spellingPages = slices.Concat(mojibakePages, []*charmap.Charmap{charmap.Windows1253, charmap.Windows1254})
+// Code pages tried after mojibakePages to reverse per-glyph UTF-8 byte spelling, adding Greek and Turkish for mixed-script replies.
+var spellingPages = []*charmap.Charmap{charmap.Windows1253, charmap.Windows1254}
 
 // repairMojibake restores UTF-8 bytes that were misdecoded through one of mojibakePages.
 // If typed is non-nil, repairs are accepted only when every resulting non-ASCII rune exists in typed (preventing valid text like Romanian "Ăş" from turning into "ú").
@@ -77,10 +77,10 @@ func typedRunes(source string) map[rune]bool {
 	return typed
 }
 
-// spellings maps each high-byte glyph (0x80-0xFF) across spellingPages to its candidate byte values in priority order.
+// spellings maps each high-byte glyph (0x80-0xFF) across mojibakePages and spellingPages to its candidate byte values in priority order.
 var spellings = sync.OnceValue(func() map[rune][]byte {
 	table := map[rune][]byte{}
-	for _, page := range spellingPages {
+	for _, page := range slices.Concat(mojibakePages, spellingPages) {
 		for b := 0x80; b <= 0xff; b++ {
 			glyph := page.DecodeByte(byte(b))
 			if glyph == utf8.RuneError {

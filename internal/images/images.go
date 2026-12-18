@@ -20,6 +20,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/gen2brain/avif"
 	"golang.org/x/image/tiff"
@@ -51,18 +52,20 @@ var decodable = []string{"image/png", "image/jpeg", "image/gif", "image/webp", "
 	"image/x-icon"}
 
 // aliases maps alternate client MIME types to canonical decodable types.
-var aliases = map[string]string{
-	"image/jpg": "image/jpeg", "image/pjpeg": "image/jpeg", "image/x-png": "image/png", "image/x-ms-bmp": "image/bmp",
-	"image/x-bmp": "image/bmp", "image/tif": "image/tiff", "image/heif": "image/heic", "image/heic-sequence": "image/heic",
-	"image/heif-sequence": "image/heic", "image/avif-sequence": "image/avif", "image/vnd.microsoft.icon": "image/x-icon",
-	"image/ico": "image/x-icon",
-}
+var aliases = sync.OnceValue(func() map[string]string {
+	return map[string]string{
+		"image/jpg": "image/jpeg", "image/pjpeg": "image/jpeg", "image/x-png": "image/png", "image/x-ms-bmp": "image/bmp",
+		"image/x-bmp": "image/bmp", "image/tif": "image/tiff", "image/heif": "image/heic", "image/heic-sequence": "image/heic",
+		"image/heif-sequence": "image/heic", "image/avif-sequence": "image/avif", "image/vnd.microsoft.icon": "image/x-icon",
+		"image/ico": "image/x-icon",
+	}
+})
 
 // kind resolves the effective MIME type from mime (if decodable) or Sniff(data).
 func kind(data []byte, mime string) string {
 	mime, _, _ = strings.Cut(mime, ";")
 	mime = strings.ToLower(strings.TrimSpace(mime))
-	if mime = cmp.Or(aliases[mime], mime); slices.Contains(decodable, mime) {
+	if mime = cmp.Or(aliases()[mime], mime); slices.Contains(decodable, mime) {
 		return mime
 	}
 	return Sniff(data)
@@ -178,7 +181,7 @@ func unknown(mime string) error {
 // bounded returns an error if dimensions are non-positive or *Bomb if width*height exceeds MaxPixels.
 func bounded(width, height int) error {
 	if width <= 0 || height <= 0 {
-		return fmt.Errorf("invalid image dimensions %dx%d", width, height)
+		return fmt.Errorf("image: invalid size %dx%d", width, height)
 	}
 	if pixels := int64(width) * int64(height); pixels > MaxPixels {
 		return &Bomb{Pixels: pixels}
@@ -934,8 +937,8 @@ type ifd struct {
 	raw    map[uint16][]byte
 }
 
-// fieldWidths maps TIFF field type codes to byte widths.
-var fieldWidths = map[uint16]int{1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 6: 1, 7: 1, 8: 2, 9: 4, 10: 8, 11: 4, 12: 8, 13: 4}
+// fieldWidths holds the byte width of each TIFF field type, indexed by type code, zero for unknown codes.
+var fieldWidths = [...]int{1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 6: 1, 7: 1, 8: 2, 9: 4, 10: 8, 11: 4, 12: 8, 13: 4}
 
 // readIFD parses the first TIFF image file directory.
 func readIFD(data []byte) (*ifd, error) {
@@ -964,8 +967,11 @@ func readIFD(data []byte) (*ifd, error) {
 	for i := range count {
 		record := data[at+2+12*i:]
 		tag, form, rawN := order.Uint16(record), order.Uint16(record[2:]), uint64(order.Uint32(record[4:]))
-		width, ok := fieldWidths[form]
-		if !ok || rawN > uint64(len(data)/width) {
+		width := 0
+		if int(form) < len(fieldWidths) {
+			width = fieldWidths[form]
+		}
+		if width == 0 || rawN > uint64(len(data)/width) {
 			continue
 		}
 		n := int(rawN)
@@ -1011,6 +1017,31 @@ func (d *ifd) first(tag uint16) int {
 	return 0
 }
 
+// tileLimit returns n rounded up to the next multiple of 16, matching TIFF's tile-size alignment.
+func tileLimit(n int) int64 {
+	return (int64(n) + 15) / 16 * 16
+}
+
+// validTiles checks declared tile dimensions and total tile pixel budget when the IFD describes a tiled image.
+func (d *ifd) validTiles() error {
+	if len(d.values[tagTiles]) == 0 && d.first(tagTileWidth) == 0 && d.first(tagTileHeight) == 0 {
+		return nil
+	}
+	width, height := d.first(tagWidth), d.first(tagHeight)
+	tileWidth, tileHeight := d.first(tagTileWidth), d.first(tagTileHeight)
+	if tileWidth <= 0 || tileHeight <= 0 || int64(tileWidth) > tileLimit(width) || int64(tileHeight) > tileLimit(height) ||
+		bounded(tileWidth, tileHeight) != nil {
+		return errors.New("tiff: invalid tile dimensions")
+	}
+	across := int64((width + tileWidth - 1) / tileWidth)
+	down := int64((height + tileHeight - 1) / tileHeight)
+	tilePixels := int64(tileWidth) * int64(tileHeight)
+	if across > 0 && down > 0 && across*down > (2*int64(MaxPixels))/tilePixels {
+		return errors.New("tiff: decoded pieces exceed size limit")
+	}
+	return nil
+}
+
 // decodeTIFF decodes the first TIFF page, handling JPEG-in-TIFF and fallback interleaved formats.
 func decodeTIFF(data []byte) (image.Image, error) {
 	d, err := readIFD(data)
@@ -1018,6 +1049,9 @@ func decodeTIFF(data []byte) (image.Image, error) {
 		return nil, err
 	}
 	if err := bounded(d.first(tagWidth), d.first(tagHeight)); err != nil {
+		return nil, err
+	}
+	if err := d.validTiles(); err != nil {
 		return nil, err
 	}
 	switch d.first(tagCompression) {
@@ -1060,7 +1094,7 @@ func (d *ifd) samples() (image.Image, error) {
 	if tiled {
 		offsets, lengths = d.values[tagTiles], d.values[tagTileBytes]
 		blockWidth, blockHeight = d.first(tagTileWidth), d.first(tagTileHeight)
-		if blockWidth <= 0 || blockHeight <= 0 || blockWidth > max(width, 4096)*2 || blockHeight > max(height, 4096)*2 ||
+		if blockWidth <= 0 || blockHeight <= 0 || int64(blockWidth) > tileLimit(width) || int64(blockHeight) > tileLimit(height) ||
 			bounded(blockWidth, blockHeight) != nil {
 			return nil, errors.New("tiff: invalid tile dimensions")
 		}
@@ -1104,6 +1138,7 @@ func (d *ifd) samples() (image.Image, error) {
 		p := out.Pix[y*out.Stride+x*4:]
 		p[0], p[1], p[2], p[3] = r, g, b, a
 	}
+	var totalBytes, totalPixels int64
 	for i, offset := range offsets {
 		x0, y0 := i%across*blockWidth, i/across*blockHeight
 		if y0 >= height {
@@ -1113,12 +1148,18 @@ func (d *ifd) samples() (image.Image, error) {
 		if !tiled {
 			rows = min(blockHeight, height-y0)
 		}
+		pixels := int64(blockWidth) * int64(rows)
+		if pixels <= 0 || pixels > 2*int64(MaxPixels)-totalPixels {
+			return nil, errors.New("tiff: decoded pieces exceed size limit")
+		}
+		totalPixels += pixels
 		if photometric == 6 {
 			unitsAcross, unitsDown, unit := (blockWidth+wide-1)/wide, (rows+tall-1)/tall, wide*tall+2
 			need64 := int64(unitsAcross) * int64(unitsDown) * int64(unit)
-			if need64 <= 0 || need64 > int64(MaxPixels)*16 {
+			if need64 <= 0 || need64 > int64(MaxPixels)*16-totalBytes {
 				return nil, errors.New("tiff: invalid tile dimensions")
 			}
+			totalBytes += need64
 			block, err := d.block(offset, lengths[i], int(need64))
 			if err != nil {
 				return nil, err
@@ -1134,9 +1175,10 @@ func (d *ifd) samples() (image.Image, error) {
 		}
 		stride64 := (int64(blockWidth)*int64(perPixel)*int64(depth) + 7) / 8
 		need64 := int64(rows) * stride64
-		if stride64 <= 0 || need64 <= 0 || need64 > int64(MaxPixels)*16 {
+		if stride64 <= 0 || need64 <= 0 || need64 > int64(MaxPixels)*16-totalBytes {
 			return nil, errors.New("tiff: invalid tile dimensions")
 		}
+		totalBytes += need64
 		stride := int(stride64)
 		block, err := d.block(offset, lengths[i], int(need64))
 		if err != nil {
@@ -1256,19 +1298,30 @@ const (
 // jpeg decodes JPEG-compressed TIFF pages (single-stream or per-strip/tile with shared tables).
 func (d *ifd) jpeg() (image.Image, error) {
 	photometric := d.first(tagPhotometric)
+	width, height := d.first(tagWidth), d.first(tagHeight)
 	if d.first(tagCompression) == 6 {
 		if start, length := d.first(tagJPEGStart), d.first(tagJPEGLength); start > 0 && start < len(d.data) {
 			end := len(d.data)
 			if length > 0 && length <= len(d.data)-start {
 				end = start + length
 			}
-			return tiffJPEG(spliced(nil, d.data[start:end], photometric), photometric)
+			stream := spliced(nil, d.data[start:end], photometric)
+			cfg, err := jpeg.DecodeConfig(bytes.NewReader(stream))
+			if err != nil {
+				return nil, err
+			}
+			if err := bounded(cfg.Width, cfg.Height); err != nil {
+				return nil, err
+			}
+			if cfg.Width > width || cfg.Height > height {
+				return nil, errors.New("tiff: a strip or tile is larger than its declared size")
+			}
+			return tiffJPEG(stream, photometric)
 		}
 	}
 	if d.first(tagPlanar) == 2 {
 		return nil, errors.New("tiff: JPEG compression with separate color planes is not supported")
 	}
-	width, height := d.first(tagWidth), d.first(tagHeight)
 	offsets, lengths := d.values[tagStrips], d.values[tagStripBytes]
 	across, tileWidth, tileHeight := 1, width, height
 	if rows := d.first(tagRowsPerStrip); rows > 0 && rows < height {
@@ -1277,7 +1330,7 @@ func (d *ifd) jpeg() (image.Image, error) {
 	if tiles := d.values[tagTiles]; len(tiles) > 0 {
 		offsets, lengths = tiles, d.values[tagTileBytes]
 		tileWidth, tileHeight = d.first(tagTileWidth), d.first(tagTileHeight)
-		if tileWidth <= 0 || tileHeight <= 0 || tileWidth > max(width, 4096)*2 || tileHeight > max(height, 4096)*2 ||
+		if tileWidth <= 0 || tileHeight <= 0 || int64(tileWidth) > tileLimit(width) || int64(tileHeight) > tileLimit(height) ||
 			bounded(tileWidth, tileHeight) != nil {
 			return nil, errors.New("tiff: invalid tile dimensions")
 		}
@@ -1287,18 +1340,41 @@ func (d *ifd) jpeg() (image.Image, error) {
 		return nil, errors.New("tiff: missing pixel data offsets")
 	}
 	canvas := image.NewNRGBA(image.Rect(0, 0, width, height))
+	var totalBytes, totalPixels int64
 	for i, offset := range offsets {
-		if i/across*tileHeight >= height {
+		y0 := i / across * tileHeight
+		if y0 >= height {
 			break
 		}
 		if offset < 0 || lengths[i] <= 0 || offset > len(d.data)-lengths[i] {
 			return nil, errors.New("tiff: truncated pixel data")
 		}
-		piece, err := tiffJPEG(spliced(d.raw[tagTables], d.data[offset:offset+lengths[i]], photometric), photometric)
+		if int64(len(d.raw[tagTables]))+int64(lengths[i]) > int64(MaxPixels)*16-totalBytes {
+			return nil, errors.New("tiff: decoded pieces exceed size limit")
+		}
+		stream := spliced(d.raw[tagTables], d.data[offset:offset+lengths[i]], photometric)
+		cfg, err := jpeg.DecodeConfig(bytes.NewReader(stream))
 		if err != nil {
 			return nil, err
 		}
-		at := image.Pt(i%across*tileWidth, i/across*tileHeight)
+		if err := bounded(cfg.Width, cfg.Height); err != nil {
+			return nil, err
+		}
+		if cfg.Width > tileWidth || cfg.Height > tileHeight {
+			return nil, errors.New("tiff: a strip or tile is larger than its declared size")
+		}
+		pixels := int64(cfg.Width) * int64(cfg.Height)
+		pieceBytes := max(int64(len(stream)), pixels*4)
+		if pixels > 2*int64(MaxPixels)-totalPixels || pieceBytes > int64(MaxPixels)*16-totalBytes {
+			return nil, errors.New("tiff: decoded pieces exceed size limit")
+		}
+		totalPixels += pixels
+		totalBytes += pieceBytes
+		piece, err := tiffJPEG(stream, photometric)
+		if err != nil {
+			return nil, err
+		}
+		at := image.Pt(i%across*tileWidth, y0)
 		bounds := piece.Bounds()
 		draw.Draw(canvas, image.Rectangle{Min: at, Max: at.Add(bounds.Size())}, piece, bounds.Min, draw.Src)
 	}
@@ -1337,18 +1413,24 @@ const spaces = `\s\x{0B}\x{1C}-\x{1F}\x{85}\x{A0}\x{1680}\x{2000}-\x{200A}\x{202
 
 var (
 	// Matches HTTP(S) URLs ending in a recognized image extension.
-	addressed = regexp.MustCompile(`(?i)https?://[^` + spaces + `<>"']+?\.(?:` + strings.Join(Endings, "|") + `)(?:\?[^` + spaces +
-		`<>"']*)?`)
+	addressed = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`(?i)https?://[^` + spaces + `<>"']+?\.(?:` + strings.Join(Endings, "|") + `)(?:\?[^` + spaces + `<>"']*)?`)
+	})
 	// Fenced and inline code patterns excluded from URL extraction.
-	fences = regexp.MustCompile("(?s)```[^\\n]*\\n.*?```")
-	ticks  = regexp.MustCompile("`[^`\\n]+`")
+	fences = lazyRegexp("(?s)```[^\\n]*\\n.*?```")
+	ticks  = lazyRegexp("`[^`\\n]+`")
 )
+
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 // URLs extracts unique image URLs from text outside code blocks and inline code spans, preserving order.
 func URLs(text string) []string {
-	spans := append(fences.FindAllStringIndex(text, -1), ticks.FindAllStringIndex(text, -1)...)
+	spans := append(fences().FindAllStringIndex(text, -1), ticks().FindAllStringIndex(text, -1)...)
 	var out []string
-	for _, at := range addressed.FindAllStringIndex(text, -1) {
+	for _, at := range addressed().FindAllStringIndex(text, -1) {
 		if slices.ContainsFunc(spans, func(span []int) bool { return span[0] <= at[0] && at[0] < span[1] }) {
 			continue
 		}

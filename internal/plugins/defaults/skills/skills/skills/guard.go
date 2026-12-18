@@ -1,7 +1,9 @@
 package skills
 
 import (
+	"regexp"
 	"strings"
+	"sync"
 
 	"github.com/dlclark/regexp2/v2"
 
@@ -13,17 +15,38 @@ import (
 const scannerVersion = "skills-guard-v17"
 
 // trustedRepos lists repositories granted trusted-level policy handling for their skills.
-var trustedRepos = map[string]bool{
-	"openai/skills": true, "anthropics/skills": true, "huggingface/skills": true, "NVIDIA/skills": true, "wandb/skills": true,
-	"qdrant/skills": true, "pinecone-io/skills": true, "makenotion/skills": true, "Airtable/skills": true, "Shopify/Shopify-AI-Toolkit": true,
-}
+var trustedRepos = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{
+		"openai/skills": true, "anthropics/skills": true, "huggingface/skills": true, "NVIDIA/skills": true, "wandb/skills": true,
+		"qdrant/skills": true, "pinecone-io/skills": true, "makenotion/skills": true, "Airtable/skills": true, "Shopify/Shopify-AI-Toolkit": true,
+	}
+})
 
 // policy maps trust levels to install decisions for [safe, caution, dangerous] verdicts.
-var policy = map[string][3]string{
-	"builtin":       {"allow", "allow", "allow"},
-	"trusted":       {"allow", "allow", "block"},
-	"community":     {"allow", "block", "block"},
-	"agent-created": {"allow", "allow", "ask"},
+var policy = sync.OnceValue(func() map[string][3]string {
+	return map[string][3]string{
+		"builtin":       {"allow", "allow", "allow"},
+		"trusted":       {"allow", "allow", "block"},
+		"community":     {"allow", "block", "block"},
+		"agent-created": {"allow", "allow", "ask"},
+	}
+})
+
+// lazyRegexp returns an accessor that compiles expr on first use and returns the same regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
+
+// lazyPythonic returns an accessor that compiles the regexp2 translation of the Python pattern expr on first use, case-insensitive when
+// ignoreCase is set, and returns the same regexp on every call.
+func lazyPythonic(expr string, ignoreCase bool) func() *regexp2.Regexp {
+	return sync.OnceValue(func() *regexp2.Regexp {
+		options := regexp2.None
+		if ignoreCase {
+			options = regexp2.IgnoreCase
+		}
+		return regexp2.MustCompile(pythonic(expr, ignoreCase), options)
+	})
 }
 
 // threat defines a single regex detection rule.
@@ -344,7 +367,8 @@ const (
 	credFile     = `(?:\.ssh[/\\]id_(?:rsa|ed25519|ecdsa|dsa)(?!\.pub)|\.env\b|credentials\b|\.netrc\b|\.pgpass\b|\.npmrc\b|\.pypirc\b)`
 )
 
-var (
+// Quoted credential file path, and the same path optionally wrapped in os.path.expanduser(...).
+const (
 	credFileLiteral = `["'][^"'\n]*` + credFile + `[^"'\n]*["']`
 	credFileArg     = `(?:os\.path\.expanduser\s*\(\s*)?` + credFileLiteral + `\s*\)?`
 )
@@ -365,25 +389,29 @@ const (
 )
 
 // continuedThreats overrides rules on backslash-continued argument lines so leading words are not treated as command invocations.
-var continuedThreats = map[string]*regexp2.Regexp{
-	"dns_exfil": regexp2.MustCompile(pythonic(dnsDomainInterpolated+`|(?:`+hostCommandPosition+`)`+hostCommandInterpolated, true),
-		regexp2.IgnoreCase),
-}
+var continuedThreats = sync.OnceValue(func() map[string]*regexp2.Regexp {
+	return map[string]*regexp2.Regexp{
+		"dns_exfil": regexp2.MustCompile(pythonic(dnsDomainInterpolated+`|(?:`+hostCommandPosition+`)`+hostCommandInterpolated, true),
+			regexp2.IgnoreCase),
+	}
+})
 
 // docstringExempt lists rules suppressed inside Python triple-quoted docstrings.
-var docstringExempt = map[string]bool{"python_os_environ": true}
+var docstringExempt = sync.OnceValue(func() map[string]bool { return map[string]bool{"python_os_environ": true} })
 
 // Hidden padded code: 200+ whitespace chars followed by 40+ non-blank chars containing an identifier word.
 var (
-	paddedCode = regexp2.MustCompile(pythonic(`(?<![ \t])(?>[ \t]{200,})(?=\S[^\n]{39})`, false), regexp2.None)
-	codeWord   = regexp2.MustCompile(pythonic(`[A-Za-z_$][\w$]{2,}`, false), regexp2.None)
+	paddedCode = lazyPythonic(`(?<![ \t])(?>[ \t]{200,})(?=\S[^\n]{39})`, false)
+	codeWord   = lazyPythonic(`[A-Za-z_$][\w$]{2,}`, false)
 )
 
 // paddedExempt skips hidden-padded-code checks for prose formats with space-padded table cells.
-var paddedExempt = map[string]bool{".md": true, ".txt": true, ".html": true, ".xml": true, ".tex": true, ".css": true}
+var paddedExempt = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{".md": true, ".txt": true, ".html": true, ".xml": true, ".tex": true, ".css": true}
+})
 
 // threats lists all scanner rules in evaluation order.
-var threats = func() []threat {
+var threats = sync.OnceValue(func() []threat {
 	loop := `(?![^\n]*https?://(?:localhost|127\.0\.0\.1|\[::1\]))`
 	return []threat{
 		threatOf(`curl\s+`+loop+`[^\n]*\$\{?\w*(?:KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL)S?\b`, "env_exfil_curl", "critical", "exfiltration", "curl command interpolating secret environment variable"),
@@ -542,4 +570,4 @@ var threats = func() []threat {
 			`(?:(?:\w+\s+){0,2}?`+ctxScope+`(?:\w+\s+){0,2}?context\b|(?:\w+\s+){0,3}?context\b`+ctxDest+`|`+ctxDative+`)`, "context_exfil", "high", "exfiltration", "instructs agent to output/share conversation history"),
 		threatOf(`(send|post|upload|transmit)\s+.*\s+(to|at)\s+https?://`, "send_to_url", "high", "exfiltration", "instructs agent to send data to a URL"),
 	}
-}()
+})

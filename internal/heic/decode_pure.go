@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"image"
+	"sync"
 
 	"github.com/nickheyer/icebath/v2/internal/heic/heif"
 )
@@ -16,13 +17,13 @@ const maxFramePixels = 2 * 89478485
 // clean aperture, rotation, and mirror transforms to match libheif.
 var pureOptions = heif.Options{AutoRotate: true, FrameSizeLimit: maxFramePixels, MaxFrames: maxSeqSamples}
 
-// errMalformed is returned when a panic inside the pure-Go decoder is recovered.
-var errMalformed = fmt.Errorf("%w: HEVC decoder failed on malformed input", ErrDecode)
+// errMalformed is returned when a panic inside the pure-Go decoder is recovered, built on first use and the same error every time.
+var errMalformed = sync.OnceValue(func() error { return fmt.Errorf("%w: HEVC decoder failed on malformed input", ErrDecode) })
 
 // contained recovers panics on the current goroutine and converts them into errMalformed.
 func contained(err *error) {
 	if recover() != nil {
-		*err = errMalformed
+		*err = errMalformed()
 	}
 }
 

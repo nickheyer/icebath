@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -152,29 +151,20 @@ func TestPiecesStallAndFail(t *testing.T) {
 }
 
 func TestCatalogVoicesMergedWithBuiltIn(t *testing.T) {
-	dir := t.TempDir()
-	t.Setenv(config.ManagedDirEnv, filepath.Join(dir, "managed"))
-	t.Setenv(config.ManagedSystemEnv, "")
-	cfg := config.New(dir)
-	if err := cfg.Load(); err != nil {
-		t.Fatal(err)
-	}
-	if err := cfg.Use("default"); err != nil {
-		t.Fatal(err)
-	}
-	var registry Registry
-	registry.Register(Services{Speakers: []Voice{{Name: "herald", Title: "Built-in herald"}}})
+	sp, cfg := testSpeechHost(t)
+	sp.Register(Services{Speakers: []Voice{{Name: "herald", Title: "Built-in herald"}}})
 	pieces := NewPieces(24000, 0, time.Second, time.Second)
-	registry.Register(ownVoices{pieces: pieces})
-	voices := registry.Voices(cfg)
+	sp.Register(ownVoices{pieces: pieces})
+	voices := sp.Voices(cfg)
 	if len(voices) != 2 || voices[0].Name != "herald" || voices[0].Title != "Built-in herald" || voices[1].Name != "narrator" {
 		t.Fatalf("voices = %v; expected built-in herald then narrator without duplicate", voices)
 	}
-	narrator, ok := registry.Voice(cfg, "Narrator")
+	narrator, ok := sp.Voice(cfg, "Narrator")
 	if !ok || len(narrator.Choices) != 1 || narrator.Choices[0].Setting != "extensions.test.voices.narrator.voice" {
 		t.Fatalf("catalog voice Choices missing expected setting: %+v", narrator.Choices)
 	}
-	picks, err := narrator.Choices[0].List(context.Background(), &Job{Config: cfg})
+	job := sp.Job(cfg)
+	picks, err := narrator.Choices[0].List(context.Background(), job)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -185,7 +175,7 @@ func TestCatalogVoicesMergedWithBuiltIn(t *testing.T) {
 	if narrator.Picker == nil || narrator.Picker.Valid("voice-a") != nil || narrator.Picker.Valid("") == nil {
 		t.Fatal("catalog Picker validation did not behave as expected")
 	}
-	page, err := narrator.Picker.Find(context.Background(), &Job{Config: cfg}, map[string]any{"query": "voice-a", "page_size": 500})
+	page, err := narrator.Picker.Find(context.Background(), job, map[string]any{"query": "voice-a", "page_size": 500})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -194,7 +184,7 @@ func TestCatalogVoicesMergedWithBuiltIn(t *testing.T) {
 	}
 	pieces.Put(context.Background(), 0, []byte{1, 2})
 	pieces.End(1, nil)
-	pcm, err := narrator.Stream.Open(context.Background(), &Job{Config: cfg}, "Hello.")
+	pcm, err := narrator.Stream.Open(context.Background(), job, "Hello.")
 	if err != nil {
 		t.Fatal(err)
 	}

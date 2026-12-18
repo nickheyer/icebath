@@ -68,7 +68,31 @@ func besideTile(ws *Workspace, e *entry) *entry {
 	return nil
 }
 
-// JoinTab merges the focused tiled card into an adjacent tile as a tab.
+// flattenTabs extracts all leaf cards in order along with the active leaf index (0 for a single card).
+func flattenTabs(c Card) ([]Card, int) {
+	if c == nil {
+		return nil, 0
+	}
+	sub, grouped := c.(*Tabs)
+	if !grouped {
+		return []Card{c}, 0
+	}
+	var out []Card
+	active := 0
+	for i, child := range sub.cards {
+		leaves, childActive := flattenTabs(child)
+		if i == sub.active {
+			active = len(out) + childActive
+		}
+		out = append(out, leaves...)
+	}
+	if len(out) == 0 {
+		return nil, 0
+	}
+	return out, min(active, len(out)-1)
+}
+
+// JoinTab merges the focused tiled card (or flattened tab group) into an adjacent tile as tabs.
 func (m *Model) JoinTab() tea.Cmd {
 	ws, e := m.Active(), m.focused()
 	if ws == nil || e == nil || e.floating {
@@ -79,8 +103,20 @@ func (m *Model) JoinTab() tea.Cmd {
 		return m.nudge()
 	}
 	moving := e.card
-	_, cmd := moving.Update(FocusMsg{})
-	cmds := []tea.Cmd{cmd}
+	added, activeOff := flattenTabs(moving)
+	if len(added) == 0 {
+		return m.nudge()
+	}
+	var cmds []tea.Cmd
+	if sub, grouped := moving.(*Tabs); grouped {
+		if shown, _ := sub.Active(); shown != nil {
+			_, cmd := shown.Update(FocusMsg{})
+			cmds = append(cmds, cmd)
+		}
+	} else {
+		_, cmd := moving.Update(FocusMsg{})
+		cmds = append(cmds, cmd)
+	}
 	wasShowing := showing(target)
 	for _, s := range e.sheets {
 		s.host = target
@@ -97,8 +133,9 @@ func (m *Model) JoinTab() tea.Cmd {
 		_, cmd := shown.Update(FocusMsg{})
 		cmds = append(cmds, cmd)
 	}
-	g.cards = append(g.cards, moving)
-	g.active = len(g.cards) - 1
+	base := len(g.cards)
+	g.cards = append(g.cards, added...)
+	g.active = base + activeOff
 	if now := showing(target); now != nil && now != wasShowing {
 		cmds = append(cmds, m.showSheet(target))
 	}
@@ -192,23 +229,33 @@ func (m *Model) OpenTab(c Card) tea.Cmd {
 	if e == nil || e.floating {
 		return m.Open(ws, c)
 	}
+	added, activeOff := flattenTabs(c)
+	if len(added) == 0 {
+		return nil
+	}
 	g, grouped := e.card.(*Tabs)
 	if !grouped {
 		g = m.newGroup(e.card)
 		g.focused = ws.focus == e && m.overlay == nil
 		e.card = g
 	}
-	shown, _ := g.Active()
-	_, cmd := shown.Update(FocusMsg{})
-	g.cards = append(g.cards, c)
-	g.active = len(g.cards) - 1
+	var cmds []tea.Cmd
+	if shown, _ := g.Active(); shown != nil {
+		_, cmd := shown.Update(FocusMsg{})
+		cmds = append(cmds, cmd)
+	}
+	base := len(g.cards)
+	g.cards = append(g.cards, added...)
+	g.active = base + activeOff
 	e.dirty = true
 	m.retarget(ws)
-	var focusCmd tea.Cmd
-	if ws.focus == e && m.overlay == nil {
-		focusCmd = m.send(e, FocusMsg{Focused: true})
+	for _, tab := range added {
+		cmds = append(cmds, tab.Init())
 	}
-	return tea.Batch(cmd, c.Init(), focusCmd, m.wake())
+	if ws.focus == e && m.overlay == nil {
+		cmds = append(cmds, m.send(e, FocusMsg{Focused: true}))
+	}
+	return tea.Batch(append(cmds, m.wake())...)
 }
 
 // closeTab closes tab c in g, dissolving single-tab groups or closing empty frames.

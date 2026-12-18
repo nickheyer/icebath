@@ -10,5 +10,5 @@ type Holder struct {
 
 // Language helpers speak
 func Language() *lang.Language {
-	return lang.English
+	return lang.English()
 }

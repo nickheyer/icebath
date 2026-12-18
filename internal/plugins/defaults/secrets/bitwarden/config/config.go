@@ -8,11 +8,12 @@ import (
 // Name is the Bitwarden store, config section, and subcommand name.
 const Name = "bitwarden"
 
-var (
-	Key            = secretsconfig.Section(Name)
-	Enabled        = secretsconfig.Of(Name, secretsconfig.Enabled)
-	Override       = secretsconfig.Of(Name, secretsconfig.Override)
-	Timeout        = secretsconfig.Of(Name, secretsconfig.Timeout)
+// Config keys of the store settings: secrets.<Name> and the settings under it.
+const (
+	Key            = secretsconfig.Key + "." + Name
+	Enabled        = Key + "." + secretsconfig.Enabled
+	Override       = Key + "." + secretsconfig.Override
+	Timeout        = Key + "." + secretsconfig.Timeout
 	TokenEnv       = Key + "." + TokenSetting
 	AutoInstall    = Key + ".auto_install"
 	CacheTTL       = Key + ".cache_ttl_seconds"

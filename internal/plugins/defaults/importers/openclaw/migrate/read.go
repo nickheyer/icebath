@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/migrate"
@@ -36,12 +37,12 @@ type reading struct {
 // Settings filenames checked in preference order.
 var settingsFiles = []string{"openclaw.json", "clawdbot.json", "moltbot.json"}
 
-// Matches legacy OpenClaw brand names for replacement in imported instructions and notes.
-var brand = regexp.MustCompile(`(?i)\b(open[\s-]?claw|clawdbot|moltbot)\b`)
+// Matches legacy OpenClaw brand names for replacement in imported instructions and notes, compiled on first use.
+var brand = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?i)\b(open[\s-]?claw|clawdbot|moltbot)\b`) })
 
 // rebrand replaces OpenClaw, ClawdBot, and MoltBot brand references with icebath.
 func rebrand(text string) string {
-	return brand.ReplaceAllString(text, "icebath")
+	return brand().ReplaceAllString(text, "icebath")
 }
 
 func read(_ context.Context, cfg *config.Config, place migrate.Place, ask migrate.Ask) (migrate.Setup, error) {

@@ -57,7 +57,7 @@ func (s sections) Sections(ctx context.Context, env *prompt.Env) ([]prompt.Secti
 		help = helpSkillGuidance
 	}
 	out := []prompt.Section{
-		{Tier: prompt.Stable, Name: "identity", Text: identity(ctx, env)},
+		{Tier: prompt.Identity, Name: "identity", Text: identity(ctx, env)},
 		{Tier: prompt.Stable, Name: "help", Text: help},
 	}
 	out = append(out, guidance(env)...)

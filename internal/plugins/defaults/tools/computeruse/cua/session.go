@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -36,18 +37,24 @@ type Result struct {
 	IsError    bool
 }
 
-// Error messages for non-replayable failures with unknown screen effects.
-var unknownOutcomes = map[string]string{
-	"transport_outcome_unknown": "cua-driver transport failed during {name}. The action outcome is unknown, so icebath did not replay it. Take " +
-		"fresh state before deciding whether to act again.",
-	"timeout_outcome_unknown": "cua-driver MCP call {name} timed out. The action outcome is unknown and may still have taken effect on the remote " +
-		"screen. The session has been marked suspect and will be recreated before the next computer-use call. Take fresh state before deciding " +
-		"whether to act again.",
+// unknownOutcomeText returns the error message for a non-replayable failure code with unknown screen effects, with {name} standing for
+// the tool, or "" for any other code.
+func unknownOutcomeText(code string) string {
+	switch code {
+	case "transport_outcome_unknown":
+		return "cua-driver transport failed during {name}. The action outcome is unknown, so icebath did not replay it. Take fresh state " +
+			"before deciding whether to act again."
+	case "timeout_outcome_unknown":
+		return "cua-driver MCP call {name} timed out. The action outcome is unknown and may still have taken effect on the remote screen. " +
+			"The session has been marked suspect and will be recreated before the next computer-use call. Take fresh state before deciding " +
+			"whether to act again."
+	}
+	return ""
 }
 
 // unknownOutcome builds an error envelope for a call that cannot be safely replayed.
 func unknownOutcome(name string, cause error, code string) *Result {
-	message := strings.ReplaceAll(unknownOutcomes[code], "{name}", name)
+	message := strings.ReplaceAll(unknownOutcomeText(code), "{name}", name)
 	return &Result{IsError: true, Data: message, Images: []string{}, Mimes: []string{}, Structured: map[string]any{"ok": false, "code": code,
 		"message": message, "operation": name, "next_step": "fresh_state", "detail": cause.Error()}}
 }
@@ -127,11 +134,10 @@ func (e *Result) endedSession() bool {
 }
 
 // Session lifecycle tools exempt from automatic reconnect-before-call logic.
-var lifecycleCalls = map[string]bool{"start_session": true, "end_session": true}
+var lifecycleCalls = []string{"start_session", "end_session"}
 
 // Read-only tools safe to retry after a transport failure.
-var replaySafe = map[string]bool{"get_cursor_position": true, "get_displays": true, "get_screen_size": true, "get_window_state": true, "list_apps": true,
-	"list_windows": true}
+var replaySafe = []string{"get_cursor_position", "get_displays", "get_screen_size", "get_window_state", "list_apps", "list_windows"}
 
 // Maximum duration allowed for initial MCP server startup.
 const readyTimeout = 30 * time.Second
@@ -557,7 +563,7 @@ func (s *session) call(ctx context.Context, name string, args map[string]any, ti
 	if s.remote != nil {
 		return s.remoteCall(ctx, name, args, timeout)
 	}
-	if !lifecycleCalls[name] {
+	if !slices.Contains(lifecycleCalls, name) {
 		if s.suspect.Load() {
 			if err := s.recreate(ctx, name, timeout, "cua-driver session marked suspect after prior timeout, recreating before %s", true,
 				true); err != nil {
@@ -581,7 +587,7 @@ func (s *session) call(ctx context.Context, name string, args map[string]any, ti
 			log.Warn().Msgf("cua-driver MCP timed out on %s; marking session suspect for recreation", name)
 			return unknownOutcome(name, err, "timeout_outcome_unknown"), nil
 		case transientErr(err):
-			if !replaySafe[name] {
+			if !slices.Contains(replaySafe, name) {
 				s.transportReset()
 				return unknownOutcome(name, err, "transport_outcome_unknown"), nil
 			}
@@ -593,7 +599,7 @@ func (s *session) call(ctx context.Context, name string, args map[string]any, ti
 		if rerr := s.recreate(ctx, name, timeout, "cua-driver MCP session closed during %s, reconnecting", true, false); rerr != nil {
 			return nil, rerr
 		}
-		if !replaySafe[name] {
+		if !slices.Contains(replaySafe, name) {
 			return unknownOutcome(name, err, "transport_outcome_unknown"), nil
 		}
 		if result, err = s.once(ctx, name, args, timeout); err != nil {
@@ -605,7 +611,7 @@ func (s *session) call(ctx context.Context, name string, args map[string]any, ti
 	case name == "start_session" && !result.IsError && declared != "":
 		s.declared = declared
 	case result.endedSession():
-		if s.declared != "" && !lifecycleCalls[name] {
+		if s.declared != "" && !slices.Contains(lifecycleCalls, name) {
 			log.Warn().Msgf("cua-driver session %s ended during %s, restarting session and retrying", s.declared, name)
 			revived, err := s.redeclare(ctx, timeout, "failed to restart cua-driver session %s: %s")
 			if err != nil {
@@ -776,7 +782,7 @@ func (s *session) remoteCall(ctx context.Context, name string, args map[string]a
 		if err != nil {
 			return nil, err
 		}
-		if opened && s.declared != "" && !lifecycleCalls[name] {
+		if opened && s.declared != "" && !slices.Contains(lifecycleCalls, name) {
 			if _, err := s.redeclare(ctx, timeout, "failed to restore cua-driver session label %s: %s"); err != nil {
 				return nil, err
 			}
@@ -791,7 +797,7 @@ func (s *session) remoteCall(ctx context.Context, name string, args map[string]a
 	case name == "start_session" && !result.IsError && declared != "":
 		s.declared = declared
 	case result.endedSession():
-		if s.declared != "" && !lifecycleCalls[name] {
+		if s.declared != "" && !slices.Contains(lifecycleCalls, name) {
 			log.Warn().Msgf("cua-driver session %s ended during %s, restarting session and retrying", s.declared, name)
 			revived, err := s.redeclare(ctx, timeout, "failed to restart cua-driver session %s: %s")
 			if err != nil {

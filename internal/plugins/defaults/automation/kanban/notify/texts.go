@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"fmt"
 	"math"
-	"regexp"
 	"strconv"
 	"strings"
 	"unicode"
@@ -195,14 +194,14 @@ func trouble(event board.Event) bool {
 }
 
 // Matches local filesystem paths in reviewer feedback for redaction.
-var localPath = regexp.MustCompile(`/(?:Users|home|private|tmp|var|etc|workspace)/[^\s,;]+|[A-Za-z]:\\[^\s,;]+`)
+var localPath = lazyRegexp(`/(?:Users|home|private|tmp|var|etc|workspace)/[^\s,;]+|[A-Za-z]:\\[^\s,;]+`)
 
 // reviewed redacts secrets and replaces local filesystem paths with [local path] on a single line.
 func reviewed(said any) string {
 	words := redact.File(text(said), true)
 	var out strings.Builder
 	last := 0
-	for _, at := range localPath.FindAllStringIndex(words, -1) {
+	for _, at := range localPath().FindAllStringIndex(words, -1) {
 		// Skip path-like substrings inside identifiers or URLs such as https://host/home/x.
 		if before, _ := utf8.DecodeLastRuneInString(words[:at[0]]); at[0] > 0 && (before == '_' || before == ':' || before == '/' ||
 			unicode.IsLetter(before) || unicode.IsDigit(before)) {

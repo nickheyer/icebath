@@ -4,6 +4,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/dlclark/regexp2/v2"
 
@@ -52,7 +53,16 @@ func credentialOverwriting(secrets config.Secrets) string {
 		`|\b(?:perl|ruby)\b.*(?:^|\s)-[^\s]*i\b.*` + target + `)`
 }
 
-// credentialMatch compiles pattern like every rule and wraps it as a rule matcher.
+// credentialRules keeps the credential rule compiled for each pattern, so the readers made for one set of credential locations share it.
+// A process sees as many patterns as its profiles differ in the locations their plugins declare.
+var credentialRules sync.Map
+
+// credentialMatch returns a rule matcher for pattern. The pattern compiles the way every rule does, the first time the matcher reads a
+// command.
 func credentialMatch(pattern string) func(shell.Lexer, string) bool {
-	return policyMatch(regexp2.MustCompile(dialect(pattern), regexp2.IgnoreCase|regexp2.Singleline))
+	rule, kept := credentialRules.Load(pattern)
+	if !kept {
+		rule, _ = credentialRules.LoadOrStore(pattern, python(pattern, regexp2.IgnoreCase|regexp2.Singleline))
+	}
+	return func(_ shell.Lexer, text string) bool { return matches(rule.(func() *regexp2.Regexp)(), text) }
 }

@@ -6,6 +6,8 @@ import (
 	"slices"
 	"testing"
 
+	"connectrpc.com/connect/v2"
+
 	"github.com/nickheyer/icebath/v2/internal/git"
 	launching "github.com/nickheyer/icebath/v2/internal/launch"
 	sessionsconfig "github.com/nickheyer/icebath/v2/internal/sessions/config"
@@ -87,5 +89,51 @@ func TestContinuingTakesTheLastSessionOfTheWorkspaceFirst(t *testing.T) {
 	service.last[""] = ""
 	if got, err := continued(ctx, nil, service, t.TempDir(), ""); err == nil {
 		t.Errorf("continued() with no sessions = %v, want error", got)
+	}
+}
+
+type extraLaunchFlag struct{}
+
+func (extraLaunchFlag) Flags() []launching.Flag {
+	return []launching.Flag{{Names: []string{"-w", "--worktree"}, Help: "Run in a git worktree"}}
+}
+
+func (extraLaunchFlag) Around(ctx context.Context, _ *connect.Client, _ launching.Given, run launching.Run) error {
+	return run(ctx)
+}
+
+func TestSessionLaunchFlagsTakeAndParse(t *testing.T) {
+	var reg launching.Registry
+	RegisterLaunch(&reg)
+	reg.Register(extraLaunchFlag{})
+
+	rest, given := reg.Take([]string{"-r", "Fix login, signup", "--worktree", "--no-restore-cwd"})
+	if len(rest) != 0 || !given.Has("-w") {
+		t.Fatalf("Take(-r ... --worktree) = (rest=%q, given=%v), want empty rest and -w", rest, given)
+	}
+	got, ok, err := parseLaunch(rest, given)
+	if err != nil || !ok || got.resume != "Fix login, signup" || !got.keepCwd || got.continuing {
+		t.Fatalf("parseLaunch(-r) = (%+v, %v, %v)", got, ok, err)
+	}
+
+	rest, given = reg.Take([]string{"--continue", "--worktree"})
+	got, ok, err = parseLaunch(rest, given)
+	if err != nil || !ok || !got.continuing || got.name != "" || !given.Has("-w") {
+		t.Fatalf("parseLaunch(-c --worktree) = (%+v, %v, %v, given=%v)", got, ok, err, given)
+	}
+
+	rest, given = reg.Take([]string{"-r", "--worktree"})
+	if _, ok, err := parseLaunch(rest, given); !ok || err == nil {
+		t.Fatalf("parseLaunch(-r without value) = (ok=%v, err=%v), want error", ok, err)
+	}
+
+	rest, given = reg.Take([]string{"-r", "abc", "-c"})
+	if _, ok, err := parseLaunch(rest, given); !ok || err == nil {
+		t.Fatalf("parseLaunch(-r + -c) = (ok=%v, err=%v), want error", ok, err)
+	}
+
+	rest, given = reg.Take([]string{"sessions", "list"})
+	if _, ok, err := parseLaunch(rest, given); ok || err != nil {
+		t.Fatalf("parseLaunch(sessions list) = (ok=%v, err=%v), want (false, nil)", ok, err)
 	}
 }

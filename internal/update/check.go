@@ -3,6 +3,7 @@ package update
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"time"
@@ -90,23 +91,33 @@ func lastOffer() (Offer, bool) {
 	return o, true
 }
 
-// Check checks the active channel for updates and caches the result. Externally managed installs check the latest stable release.
+// Check checks the active channel for updates and caches the result. Externally managed installs check the latest stable release. A
+// check that ctx cancels records nothing, because a stop cut its answer short. A check that runs out of time records the failure. When
+// time runs out before the package managers answer, the check stops there, since it knows the installation only in part.
 func (u *Updater) Check(ctx context.Context) (Offer, error) {
-	in, b := install.Current(), install.Running()
+	in, b := install.Of(ctx, install.Program()), install.Running()
 	o := Offer{Checked: time.Now(), Build: b.Version, Commit: b.Commit, Ahead: -1}
-	var err error
-	if refused := refusal(in, u.config); refused != nil && refused.Code != codeFolder {
-		err = u.checkRefused(ctx, in, b, refused, &o)
-	} else {
-		var p *Plan
-		if p, err = u.Plan(ctx, Options{}); err == nil {
-			o.Channel, o.Version, o.Tag, o.Target, o.Published, o.Page = p.Channel, p.Target.Version, p.Target.Tag, p.Target.Commit,
-				p.Target.Published, p.Target.Page
-			o.Moves, o.Back, o.Ahead, o.Waits = p.Moves, p.Back, p.Ahead, p.Waits
-			if refused != nil {
-				o.Updating = refused.Words
+	if errors.Is(ctx.Err(), context.Canceled) {
+		return o, ctx.Err()
+	}
+	err := ctx.Err()
+	if err == nil {
+		if refused := refusal(in, u.config); refused != nil && refused.Code != codeFolder {
+			err = u.checkRefused(ctx, in, b, refused, &o)
+		} else {
+			var p *Plan
+			if p, err = u.plan(ctx, in, Options{}); err == nil {
+				o.Channel, o.Version, o.Tag, o.Target, o.Published, o.Page = p.Channel, p.Target.Version, p.Target.Tag, p.Target.Commit,
+					p.Target.Published, p.Target.Page
+				o.Moves, o.Back, o.Ahead, o.Waits = p.Moves, p.Back, p.Ahead, p.Waits
+				if refused != nil {
+					o.Updating = refused.Words
+				}
 			}
 		}
+	}
+	if errors.Is(ctx.Err(), context.Canceled) {
+		return o, ctx.Err()
 	}
 	if err != nil {
 		o.Failure = err.Error()
@@ -142,7 +153,7 @@ func (u *Updater) checkRefused(ctx context.Context, in install.Install, b instal
 
 // lookIfDue runs a background update check if enabled, due, and not blocked by battery policy.
 func (u *Updater) lookIfDue(ctx context.Context) {
-	if !u.config.GetBool(updatesconfig.Check) {
+	if ctx.Err() != nil || !u.config.GetBool(updatesconfig.Check) {
 		return
 	}
 	if o, ok := u.Offered(); ok {

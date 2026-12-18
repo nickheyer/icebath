@@ -25,8 +25,18 @@ const (
 	noKey      = "No xAI credentials found. Connect xAI or xAI OAuth (SuperGrok / Premium+) with /providers, or set XAI_API_KEY."
 )
 
-// ratios maps generic aspect shapes to default xAI aspect ratios.
-var ratios = map[string]string{"landscape": "16:9", "square": "1:1", "portrait": "9:16"}
+// ratios returns the default xAI aspect ratio of a generic aspect shape, or an empty string for an unknown shape.
+func ratios(shape string) string {
+	switch shape {
+	case "landscape":
+		return "16:9"
+	case "square":
+		return "1:1"
+	case "portrait":
+		return "9:16"
+	}
+	return ""
+}
 
 // rawBody returns the raw HTTP error body for structured refusal parsing.
 func rawBody(_ int, body []byte) string { return string(body) }
@@ -160,7 +170,7 @@ func (s *Services) draw(ctx context.Context, job *generation.Job, request genera
 				payload["images"] = used
 			}
 		} else {
-			ratio := ratios[aspect]
+			ratio := ratios(aspect)
 			payload["aspect_ratio"] = strs.Filled(generation.Nearest(ratio, known.Aspects), ratio)
 			if resolution := strings.TrimSpace(cfg.GetString(xaiconfig.Resolution)); resolution != "" {
 				if len(known.Resolutions) == 0 || slices.Contains(known.Resolutions, resolution) {

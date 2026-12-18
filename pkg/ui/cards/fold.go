@@ -223,7 +223,7 @@ func (c *Composer) labelSpans(value string) []foldSpan {
 			from += k + len(chip.Label)
 		}
 	}
-	for _, span := range imageLabel.FindAllStringIndex(value, -1) {
+	for _, span := range imageLabel().FindAllStringIndex(value, -1) {
 		found = append(found, [2]int{span[0], span[1]})
 	}
 	slices.SortFunc(found, func(a, b [2]int) int { return a[0] - b[0] })

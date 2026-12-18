@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/security"
@@ -63,14 +64,20 @@ func sudo(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 }
 
 // Matches environment variable names likely to hold secrets.
-var secretName = regexp.MustCompile(`(?i)(?:^|_)(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|PASS|PWD|CREDENTIALS?|AUTH|SESSION|COOKIE)(?:_|$)`)
+var secretName = lazyRegexp(`(?i)(?:^|_)(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|PASS|PWD|CREDENTIALS?|AUTH|SESSION|COOKIE)(?:_|$)`)
+
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 // passthrough checks whether secret-like environment variables are exposed via env_passthrough.
 func passthrough(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	listed := cfg.GetStringSlice(terminalconfig.EnvPassthrough)
 	var secret []string
+	namePattern := secretName()
 	for _, name := range listed {
-		if name = strings.TrimSpace(name); config.Credential(name) || secretName.MatchString(name) {
+		if name = strings.TrimSpace(name); config.Credential(name) || namePattern.MatchString(name) {
 			secret = append(secret, name)
 		}
 	}
@@ -91,7 +98,7 @@ func passthrough(_ context.Context, cfg *config.Config) ([]security.Finding, err
 }
 
 // Matches filenames commonly used for credentials or private keys.
-var keyFile = regexp.MustCompile(`(?i)(?:^\.env(?:\..+)?$|\.pem$|\.key$|\.p12$|\.pfx$|^id_(?:rsa|ed25519|ecdsa|dsa)$|credentials|` +
+var keyFile = lazyRegexp(`(?i)(?:^\.env(?:\..+)?$|\.pem$|\.key$|\.p12$|\.pfx$|^id_(?:rsa|ed25519|ecdsa|dsa)$|credentials|` +
 	`secrets?|token|\.netrc$|auth\.json$)`)
 
 // files checks whether credential or key files are copied into remote sandboxes.
@@ -99,8 +106,9 @@ func files(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	listed := cfg.GetStringSlice(terminalconfig.CredentialFiles)
 	secrets := cfg.Secrets()
 	var keys []string
+	filePattern := keyFile()
 	for _, path := range listed {
-		if keyFile.MatchString(filepath.Base(strings.TrimSpace(path))) || secrets.Marked(strings.TrimSpace(path)) {
+		if filePattern.MatchString(filepath.Base(strings.TrimSpace(path))) || secrets.Marked(strings.TrimSpace(path)) {
 			keys = append(keys, strings.TrimSpace(path))
 		}
 	}

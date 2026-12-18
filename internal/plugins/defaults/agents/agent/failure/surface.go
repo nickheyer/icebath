@@ -3,7 +3,6 @@ package failure
 import (
 	"errors"
 	"io"
-	"regexp"
 	"strings"
 	"syscall"
 	"time"
@@ -64,31 +63,45 @@ type Surface struct {
 	Message string
 }
 
-// layers maps failure codes and reasons to the layer responsible for handling or retrying them.
-var layers = map[string]string{
-	string(provider.ReasonAuth): LayerAuth, string(provider.ReasonAuthPermanent): LayerAuth, string(provider.ReasonBilling): LayerBilling,
-	string(Loop): LayerGateway, string(Shutdown): LayerGateway, string(Busy): LayerGateway, string(Backend): LayerGateway,
-	string(Host): LayerGateway, string(Persistence): LayerGateway, string(Crashed): LayerGateway, string(LocalError): LayerGateway,
-	string(Truncated): LayerProvider, string(provider.ReasonEmpty): LayerProvider, string(Invalid): LayerProvider,
+// layerFor returns the layer responsible for handling or retrying a failure code or reason, and reports whether the code has a
+// fixed layer.
+func layerFor(code string) (string, bool) {
+	switch code {
+	case string(provider.ReasonAuth), string(provider.ReasonAuthPermanent):
+		return LayerAuth, true
+	case string(provider.ReasonBilling):
+		return LayerBilling, true
+	case string(Loop), string(Shutdown), string(Busy), string(Backend), string(Host), string(Persistence), string(Crashed),
+		string(LocalError):
+		return LayerGateway, true
+	case string(Truncated), string(provider.ReasonEmpty), string(Invalid):
+		return LayerProvider, true
 	// A larger context window resolves overflow, so keep it on the provider layer.
-	string(provider.ReasonContextOverflow): LayerProvider,
+	case string(provider.ReasonContextOverflow):
+		return LayerProvider, true
+	}
+	return "", false
 }
 
-// Transport-level reasons attributed to LayerEndpoint when using a user-configured server.
-var transports = map[provider.Reason]bool{provider.ReasonTimeout: true, provider.ReasonCertificate: true}
+// transported reports whether reason is transport-level, attributed to LayerEndpoint when using a user-configured server.
+func transported(reason provider.Reason) bool {
+	return reason == provider.ReasonTimeout || reason == provider.ReasonCertificate
+}
 
-// Non-retryable reasons and error kinds used when a failure does not include an explicit retry flag.
-var nonRetryable = strs.Set(string(provider.ReasonAuth), string(provider.ReasonAuthPermanent), string(provider.ReasonBilling),
-	string(provider.ReasonEntitlement), string(provider.ReasonContentPolicy), string(provider.ReasonPolicyBlocked),
-	string(provider.ReasonDataPolicy), string(provider.ReasonModelNotFound), string(provider.ReasonFormat),
-	string(provider.ReasonRoleAlternation), string(provider.ReasonCertificate), string(provider.ReasonContextOverflow),
-	string(provider.ReasonPayloadTooLarge), string(provider.ReasonImageTooLarge), string(provider.ReasonImageCorrupt),
-	string(provider.ReasonUpstreamBlocked), string(provider.ReasonRegionBlocked), string(provider.ReasonGuardrail),
-	string(provider.ReasonReasoningConfig), string(LocalError), string(provider.ErrQuota), string(provider.ErrContentFilter))
-
-// NonRetryable reports whether reason is non-retryable by default.
+// NonRetryable reports whether reason is non-retryable by default: a reason or error kind used when a failure does not include an
+// explicit retry flag.
 func NonRetryable(reason string) bool {
-	return nonRetryable[strings.ToLower(strings.TrimSpace(reason))]
+	switch strings.ToLower(strings.TrimSpace(reason)) {
+	case string(provider.ReasonAuth), string(provider.ReasonAuthPermanent), string(provider.ReasonBilling),
+		string(provider.ReasonEntitlement), string(provider.ReasonContentPolicy), string(provider.ReasonPolicyBlocked),
+		string(provider.ReasonDataPolicy), string(provider.ReasonModelNotFound), string(provider.ReasonFormat),
+		string(provider.ReasonRoleAlternation), string(provider.ReasonCertificate), string(provider.ReasonContextOverflow),
+		string(provider.ReasonPayloadTooLarge), string(provider.ReasonImageTooLarge), string(provider.ReasonImageCorrupt),
+		string(provider.ReasonUpstreamBlocked), string(provider.ReasonRegionBlocked), string(provider.ReasonGuardrail),
+		string(provider.ReasonReasoningConfig), string(LocalError), string(provider.ErrQuota), string(provider.ErrContentFilter):
+		return true
+	}
+	return false
 }
 
 // HasLimitReset reports whether failure represents a rate or quota limit with a reset window rather than transient server overload.
@@ -111,7 +124,7 @@ func HasLimitReset(failure *provider.APIError) bool {
 }
 
 // streamWords matches error strings indicating a mid-stream connection drop.
-var streamWords = regexp.MustCompile(`(?i)stream connection|peer closed connection|incomplete chunked read|connection broken|` +
+var streamWords = lazyRegexp(`(?i)stream connection|peer closed connection|incomplete chunked read|connection broken|` +
 	`stream ended prematurely|\bsse\b|mid-stream|connection lost|connection reset|connection closed|network connection|network error|` +
 	`terminated`)
 
@@ -240,13 +253,13 @@ func (s Surface) unready(unready *credentials.Unready, gone bool, route provider
 
 // layerOf maps a failure code, reason, and route to its UI failure layer.
 func layerOf(code string, reason provider.Reason, err error, route provider.Route, instance provider.Instance) string {
-	if layer, ok := layers[code]; ok {
+	if layer, ok := layerFor(code); ok {
 		return layer
 	}
 	switch {
 	case code == codeStreamDrop:
 		return LayerStreaming
-	case transports[reason] && own(route, instance):
+	case transported(reason) && own(route, instance):
 		return LayerEndpoint
 	case cut(err):
 		return LayerStreaming
@@ -290,7 +303,7 @@ func cut(err error) bool {
 	if failure.Err != nil {
 		text += " " + failure.Err.Error()
 	}
-	return streamWords.MatchString(text)
+	return streamWords().MatchString(text)
 }
 
 // stored reports whether a storage failure is transient and safe to retry.
@@ -348,7 +361,7 @@ func (e Exit) Surface(route provider.Route, instance provider.Instance) Surface 
 		s.Title = instance.Label()
 	}
 	s.Layer = LayerProvider
-	if layer, ok := layers[e.Code]; ok {
+	if layer, ok := layerFor(e.Code); ok {
 		s.Layer = layer
 	}
 	return s

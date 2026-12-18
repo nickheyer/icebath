@@ -23,10 +23,34 @@ const (
 	linkReauthorize = "reauthorize"
 )
 
-// Labels for pending replica operations queued for the home server
-var queuedOps = map[string]string{"send": "a message", "rename": "a rename", "stop": "a stop", "continue": "continuing the discussion",
-	"approve": "an approval response", "retry": "a retry", "discard": "a discarded reply", "disband": "disbanding the room",
-	"fetch": "a file download", "configure": "a settings change", "members": "a member change"}
+// queuedOp returns the label for a pending replica operation queued for the home server, or "" for an operation it does not know.
+func queuedOp(op string) string {
+	switch op {
+	case "send":
+		return "a message"
+	case "rename":
+		return "a rename"
+	case "stop":
+		return "a stop"
+	case "continue":
+		return "continuing the discussion"
+	case "approve":
+		return "an approval response"
+	case "retry":
+		return "a retry"
+	case "discard":
+		return "a discarded reply"
+	case "disband":
+		return "disbanding the room"
+	case "fetch":
+		return "a file download"
+	case "configure":
+		return "a settings change"
+	case "members":
+		return "a member change"
+	}
+	return ""
+}
 
 // Builds the sharing and host history rows for the room page.
 func (s *sheet) sharing() []entry {
@@ -225,7 +249,7 @@ func (r *room) copyRows(got *roomsv1.ReplicaStateResponse) []string {
 	if queued := got.GetQueued(); len(queued) > 0 {
 		lines = append(append(lines, make([]string, space.Gap)...), render.Heading("Queued for home", t))
 		for _, op := range queued {
-			what := cmp.Or(queuedOps[op.GetOp()], plain(op.GetOp()))
+			what := cmp.Or(queuedOp(op.GetOp()), plain(op.GetOp()))
 			line := strs.Sentence(what) + render.Dim(" · "+cmp.Or(ago(op.GetQueued()), "now"), t)
 			if refused := plain(op.GetError()); refused != "" {
 				line += " · " + render.Bad("refused: "+refused, t)

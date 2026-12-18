@@ -18,8 +18,20 @@ import (
 // Maximum rows shown expanded in a session list; longer lists start collapsed
 const listOpen = 10
 
-// Display labels for message roles in a session transcript
-var roles = map[string]string{"user": "You", "assistant": "Agent", "tool": "Tool", "system": "System"}
+// roleLabel returns the display label for a message role in a session transcript, or "" for a role without one.
+func roleLabel(role string) string {
+	switch role {
+	case "user":
+		return "You"
+	case "assistant":
+		return "Agent"
+	case "tool":
+		return "Tool"
+	case "system":
+		return "System"
+	}
+	return ""
+}
 
 func Register(registry *toolsapp.Registry) {
 	registry.Register(views{})
@@ -201,7 +213,7 @@ func transcript(r answer, width int, look theme.Theme) *toolsapp.Shown {
 		if m.Anchor {
 			text = render.Warm(text, look)
 		}
-		said = append(said, render.Fact{Label: cmp.Or(roles[m.Role], strs.Capital(m.Role)), Value: text})
+		said = append(said, render.Fact{Label: cmp.Or(roleLabel(m.Role), strs.Capital(m.Role)), Value: text})
 	}
 	shown.Rows = append(shown.Rows, render.Facts(said, width, look)...)
 	return shown

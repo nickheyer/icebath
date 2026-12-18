@@ -69,11 +69,13 @@ type Credential struct {
 	Endpoint func(service, region string) (string, error)
 	// Project is the Google Cloud project ID for requests, or empty if unset.
 	Project string
+	// Program reports that this credential runs a local ACP process that manages its own sign-in.
+	Program bool
 }
 
-// held reports whether the credential provides a usable key, token function, or request signer.
+// held reports whether the credential provides a usable key, token function, request signer, or ACP program.
 func (c Credential) held() bool {
-	return c.APIKey != "" || c.Sign != nil || c.Token != nil
+	return c.APIKey != "" || c.Sign != nil || c.Token != nil || c.Program
 }
 
 // Account represents a configured provider account, or the provider-level fallback credential when Name is empty.
@@ -81,6 +83,19 @@ type Account struct {
 	Name     string
 	Provider provider.Instance
 	Fields   config.View
+	// Unwrapped fields view used when persisting Rewrite calls for an account carrying a pending-rotation overlay.
+	base *config.View
+	// Shared pool and rotating flag attached during Renew so failed saves persist rotated tokens to the pending store.
+	pool    *pool
+	rotates bool
+}
+
+// targetFields returns the unwrapped account fields view used for direct reads and writes against config storage.
+func (a Account) targetFields() config.View {
+	if a.base != nil {
+		return *a.base
+	}
+	return a.Fields
 }
 
 // Spec returns the provider spec name for the account.
@@ -132,6 +147,7 @@ func (r *Registry) Credential(account Account) (Credential, bool) {
 		return Credential{Token: minter.token, Origin: Command, Source: commandSource, Auth: account.Provider.Spec.Auth,
 			Identity: minter.source.Identity()}, true
 	}
+	account = r.withPending(account)
 	if p := r.root().pool; p != nil && (account.Name == "" || account.Program() != "") {
 		if cfg := account.Fields.Config(); cfg != nil && !adopts(cfg) {
 			p.unadopted.Do(func() {
@@ -276,8 +292,10 @@ func Lookup(fields config.View, field string, variables ...string) (Credential, 
 }
 
 // exampleKeys lists common documentation placeholder values that should not be treated as real keys.
-var exampleKeys = map[string]bool{"*": true, "**": true, "***": true, "changeme": true, "your_api_key": true, "your_api_key_here": true,
-	"your-api-key": true, "place" + "holder": true, "example": true, "dummy": true, "null": true, "none": true}
+var exampleKeys = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{"*": true, "**": true, "***": true, "changeme": true, "your_api_key": true, "your_api_key_here": true,
+		"your-api-key": true, "place" + "holder": true, "example": true, "dummy": true, "null": true, "none": true}
+})
 
 // exampleFamilies lists key prefixes used for dummy placeholder keys.
 var exampleFamilies = []string{"sk-", "ghp_", "hf_"}
@@ -286,7 +304,7 @@ var exampleFamilies = []string{"sk-", "ghp_", "hf_"}
 func Usable(value string) bool {
 	value = strings.TrimSpace(value)
 	lower := strings.ToLower(value)
-	if utf8.RuneCountInString(value) < 4 || exampleKeys[lower] || strings.HasPrefix(lower, "your_") && strings.HasSuffix(lower, "_here") {
+	if utf8.RuneCountInString(value) < 4 || exampleKeys()[lower] || strings.HasPrefix(lower, "your_") && strings.HasSuffix(lower, "_here") {
 		return false
 	}
 	xs := func(s string) bool { return s != "" && strings.Trim(s, "x") == "" }
@@ -436,10 +454,39 @@ func ASCIIKey(key string) (string, bool) {
 }
 
 // Rewrite atomically updates account fields, storing secret values in the profile keys file.
+// When saving fails for a rotating credential source, the rotated fields are persisted to the pending store.
 func (a Account) Rewrite(fields map[string]any) error {
+	target := a.targetFields()
+	var over map[string]string
+	if a.rotates && a.pool != nil && a.Name != "" {
+		over = snapshotFields(target, fields)
+	}
+	err := a.rewriteFields(fields)
+	if err != nil {
+		if a.rotates && a.pool != nil && a.Name != "" && !errors.Is(err, config.ErrGone) {
+			if saveErr := a.pool.savePending(pendingScope(target), ledgerKey(a.Provider.ID, a.Name), target, pendingEntry{Over: over, Fields: fields}); saveErr != nil {
+				log.Warn().Str("account", target.Prefix()).Err(saveErr).Msg("Failed to persist pending rotated tokens")
+			}
+		}
+		if errors.Is(err, config.ErrGone) {
+			return fmt.Errorf("Account %s no longer exists, so its sign-in was not saved.", a.Name)
+		}
+		return err
+	}
+	if a.pool != nil && a.Name != "" {
+		if clearErr := a.pool.clearPending(pendingScope(target), ledgerKey(a.Provider.ID, a.Name)); clearErr != nil {
+			log.Warn().Str("account", target.Prefix()).Err(clearErr).Msg("Failed to clear pending rotated tokens")
+		}
+	}
+	return nil
+}
+
+// rewriteFields atomically persists fields to the underlying config and profile keys file without touching pending state.
+func (a Account) rewriteFields(fields map[string]any) error {
 	if a.Name == "" {
 		return errors.New("No account specified to save sign-in.")
 	}
+	target := a.targetFields()
 	// Store renewed secret fields in the profile keys file and retain references in the account config.
 	secret := map[string]bool{providerconfig.APIKeyField: true, providerconfig.SignInKept: true}
 	for _, field := range a.Provider.Spec.AccountFields() {
@@ -450,13 +497,13 @@ func (a Account) Rewrite(fields map[string]any) error {
 	routed := maps.Clone(fields)
 	var holds []config.Held
 	befores := map[string]map[string]string{}
-	if cfg := a.Fields.Config(); cfg != nil {
+	if cfg := target.Config(); cfg != nil {
 		for _, name := range slices.Sorted(maps.Keys(fields)) {
 			text, ok := fields[name].(string)
 			if !ok || !secret[name] || strings.TrimSpace(text) == "" {
 				continue
 			}
-			key := a.Fields.Key(name)
+			key := target.Key(name)
 			profiles := []string{cfg.Profile()}
 			if cfg.Global(key) {
 				profiles = cfg.Profiles()
@@ -475,14 +522,11 @@ func (a Account) Rewrite(fields map[string]any) error {
 		}
 	}
 	// Merge atomically under the settings file lock to preserve concurrent changes.
-	err := a.Fields.Merge(routed)
+	err := target.Merge(routed)
 	if err != nil {
-		if cfg := a.Fields.Config(); cfg != nil {
+		if cfg := target.Config(); cfg != nil {
 			err = errors.Join(err, putHeldBack(cfg, holds, befores))
 		}
-	}
-	if errors.Is(err, config.ErrGone) {
-		return fmt.Errorf("Account %s no longer exists, so its sign-in was not saved.", a.Name)
 	}
 	return err
 }

@@ -3,7 +3,6 @@ package extensionsdk
 import (
 	"context"
 	"fmt"
-	"regexp"
 	"strings"
 
 	"google.golang.org/protobuf/proto"
@@ -85,7 +84,8 @@ type Completion struct {
 	Value, Display, Meta string
 }
 
-var prefixWord = regexp.MustCompile(`^[a-z][a-z0-9_-]*$`)
+// prefixWord matches a reference prefix, compiled on first use.
+var prefixWord = lazyRegexp(`^[a-z][a-z0-9_-]*$`)
 
 func offered(values []Completion) *protocolv1.ReferenceOffers {
 	out := &protocolv1.ReferenceOffers{Offers: make([]*protocolv1.ReferenceOffer, len(values))}
@@ -100,7 +100,7 @@ func (r Reference) bind() (*binding, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !prefixWord.MatchString(prefix) {
+	if !prefixWord().MatchString(prefix) {
 		return nil, fmt.Errorf("reference prefix %s must start with a lowercase letter followed by lowercase letters, digits, dashes, or underscores", prefix)
 	}
 	if r.Expand == nil {

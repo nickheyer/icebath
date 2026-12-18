@@ -116,7 +116,8 @@ func (s *service) Turn(ctx context.Context, request *gatewayv1.TurnRequest) (*ga
 	}
 	if request.GetOn() && platform.Ready != nil && !platform.Ready(cfg) {
 		return nil, connect.NewError(connect.CodeFailedPrecondition,
-			fmt.Sprintf("Configure %s credentials in /settings %s before enabling it.", platform.Title, gatewayconfig.Platform(platform.Name)))
+			fmt.Sprintf("%s is missing required settings. Fill them in under /settings %s, then turn it on.",
+				platform.Title, gatewayconfig.Platform(platform.Name)))
 	}
 	if err := cfg.Set(gatewayconfig.Enabled(platform.Name), request.GetOn()); err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())

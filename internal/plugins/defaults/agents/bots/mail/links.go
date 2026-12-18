@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -21,11 +20,11 @@ const (
 )
 
 // Profile names, handles, and connection IDs a relaying client sends share one shape.
-var linked = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`)
+var linked = lazyRegexp(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`)
 
 // Linkable reports whether s has the shape of a relaying client's connection ID, profile name, or handle.
 func Linkable(s string) bool {
-	return linked.MatchString(s)
+	return linked().MatchString(s)
 }
 
 // Link is a bot on another connection of a relaying client.
@@ -46,8 +45,8 @@ func (l Link) Clean() (Link, bool) {
 	if l.Handle == "" {
 		l.Handle = HandleOf(l.Profile)
 	}
-	if l.Profile == "" || l.Connection == "" || !linked.MatchString(l.Profile) || !linked.MatchString(l.Handle) ||
-		!linked.MatchString(l.Connection) {
+	if shaped := linked(); l.Profile == "" || l.Connection == "" || !shaped.MatchString(l.Profile) || !shaped.MatchString(l.Handle) ||
+		!shaped.MatchString(l.Connection) {
 		return Link{}, false
 	}
 	l.Label = strs.Head(strings.TrimSpace(l.Label), linkLabelChars)

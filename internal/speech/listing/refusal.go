@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // Refusal parses an HTTP error response for the rejected field, accepted values, and numeric limits.
@@ -144,25 +145,34 @@ func valuesOf(value any) []string {
 
 var (
 	// fieldNamed matches common patterns that identify a rejected request field.
-	fieldNamed = []*regexp.Regexp{
-		regexp.MustCompile("(?i)(?:parameter|param|field|argument|property|key)\\s*[:=]?\\s*[`'\"]([\\w.\\[\\]-]+)[`'\"]"),
-		regexp.MustCompile("(?i)[`'\"]([\\w.\\[\\]-]+)[`'\"]\\s*(?:parameter|param|field|argument|property)"),
-		regexp.MustCompile("(?i)(?:invalid|unsupported|unknown|unrecognized)\\s+(?:value\\s+for\\s+)?[`'\"]?([a-z_][\\w.\\[\\]-]*)[`'\"]?\\s*(?:parameter|param|field|value)?"),
-	}
+	fieldNamed = sync.OnceValue(func() []*regexp.Regexp {
+		return []*regexp.Regexp{
+			regexp.MustCompile("(?i)(?:parameter|param|field|argument|property|key)\\s*[:=]?\\s*[`'\"]([\\w.\\[\\]-]+)[`'\"]"),
+			regexp.MustCompile("(?i)[`'\"]([\\w.\\[\\]-]+)[`'\"]\\s*(?:parameter|param|field|argument|property)"),
+			regexp.MustCompile("(?i)(?:invalid|unsupported|unknown|unrecognized)\\s+(?:value\\s+for\\s+)?[`'\"]?([a-z_][\\w.\\[\\]-]*)[`'\"]?\\s*(?:parameter|param|field|value)?"),
+		}
+	})
 	// acceptedAfter matches phrases introducing a list of accepted values.
-	acceptedAfter = regexp.MustCompile(`(?i)(one of|supported values?(?: are| is)?|valid values?(?: are| is)?|allowed values?(?: are| is)?|` +
+	acceptedAfter = lazyRegexp(`(?i)(one of|supported values?(?: are| is)?|valid values?(?: are| is)?|allowed values?(?: are| is)?|` +
 		`accepted values?(?: are| is)?|possible values?(?: are| is)?|available [\w ]{0,20}?(?: are| is)?|expected|must be|should be|` +
 		`options are|choose from|choices are|supported [\w ]{0,20}?(?: are| is)|use)\s*[:=]?\s*`)
-	quotedValue = regexp.MustCompile("[`'\"“‘]([^`'\"”’\\s,][^`'\"”’]{0,120}?)[`'\"”’]")
-	bracketed   = regexp.MustCompile(`^[\[{(]([^\]})]*)[\]})]`)
-	ceilingAt   = regexp.MustCompile(`(?i)(?:maximum(?: of| is| allowed)?|max(?:imum)?\.?|at most|up to|limit(?: of| is)?|no more than|` +
+	quotedValue = lazyRegexp("[`'\"“‘]([^`'\"”’\\s,][^`'\"”’]{0,120}?)[`'\"”’]")
+	bracketed   = lazyRegexp(`^[\[{(]([^\]})]*)[\]})]`)
+	// listSeparator splits a delimited list of values.
+	listSeparator = lazyRegexp(`\s*(?:,|;|\||/|\bor\b|\band\b)\s*`)
+	ceilingAt     = lazyRegexp(`(?i)(?:maximum(?: of| is| allowed)?|max(?:imum)?\.?|at most|up to|limit(?: of| is)?|no more than|` +
 		`less than|fewer than|cannot exceed|must not exceed|exceeds?(?: the)?(?: limit| maximum)?(?: of)?|longer than|larger than|greater than)` +
 		`\s*[:=]?\s*\(?\s*([0-9][0-9,_]*(?:\.[0-9]+)?)\s*([a-zA-Z]+)?`)
 )
 
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
+
 // fieldIn returns the rejected field name from message, or empty if none is found.
 func fieldIn(message string) string {
-	for _, pattern := range fieldNamed {
+	for _, pattern := range fieldNamed() {
 		if m := pattern.FindStringSubmatch(message); m != nil {
 			field := strings.Trim(m[1], ".")
 			if field != "" && !slices.Contains([]string{"the", "a", "an", "request", "value", "input"}, strings.ToLower(field)) {
@@ -175,9 +185,10 @@ func fieldIn(message string) string {
 
 // acceptedIn extracts accepted values from a refusal message, or returns nil.
 func acceptedIn(message string) []string {
-	for _, at := range acceptedAfter.FindAllStringSubmatchIndex(message, -1) {
+	bracketPattern := bracketed()
+	for _, at := range acceptedAfter().FindAllStringSubmatchIndex(message, -1) {
 		rest := message[at[1]:]
-		if m := bracketed.FindStringSubmatch(rest); m != nil {
+		if m := bracketPattern.FindStringSubmatch(rest); m != nil {
 			if quoted := quotedIn(m[1]); len(quoted) > 0 {
 				return quoted
 			}
@@ -198,7 +209,7 @@ func acceptedIn(message string) []string {
 // quotedIn extracts all quoted strings from text.
 func quotedIn(text string) []string {
 	var out []string
-	for _, m := range quotedValue.FindAllStringSubmatch(text, -1) {
+	for _, m := range quotedValue().FindAllStringSubmatch(text, -1) {
 		if value := strings.TrimSpace(m[1]); value != "" && !slices.Contains(out, value) {
 			out = append(out, value)
 		}
@@ -210,8 +221,9 @@ func quotedIn(text string) []string {
 func quotedRun(text string) []string {
 	var out []string
 	rest := strings.TrimSpace(text)
+	quotedPattern := quotedValue()
 	for {
-		loc := quotedValue.FindStringSubmatchIndex(rest)
+		loc := quotedPattern.FindStringSubmatchIndex(rest)
 		if loc == nil || loc[0] != 0 {
 			return out
 		}
@@ -242,7 +254,7 @@ func sentence(text string) string {
 
 // listIn splits a delimited list of single-word values, or returns nil if any item contains whitespace.
 func listIn(text string) []string {
-	parts := regexp.MustCompile(`\s*(?:,|;|\||/|\bor\b|\band\b)\s*`).Split(strings.TrimSpace(text), -1)
+	parts := listSeparator().Split(strings.TrimSpace(text), -1)
 	var out []string
 	for _, part := range parts {
 		part = strings.Trim(strings.TrimSpace(part), "`'\"“”‘’()[]{}")
@@ -261,7 +273,7 @@ func listIn(text string) []string {
 
 // ceilingIn extracts the first numeric limit and unit from message.
 func ceilingIn(message string) (float64, string) {
-	m := ceilingAt.FindStringSubmatch(message)
+	m := ceilingAt().FindStringSubmatch(message)
 	if m == nil {
 		return 0, ""
 	}

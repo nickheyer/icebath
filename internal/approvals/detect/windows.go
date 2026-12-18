@@ -24,19 +24,19 @@ const (
 
 var (
 	// Matches a guarded cmdlet lacking a valid -WhatIf in a single statement.
-	whatIfUnguarded = regexp2.MustCompile(dialect(psWhatIfGuarded+psNotWhatIf), regexp2.IgnoreCase)
+	whatIfUnguarded = python(psWhatIfGuarded+psNotWhatIf, regexp2.IgnoreCase)
 	// Matches any other destructive verb that invalidates a -WhatIf preview across the command.
-	whatIfOtherHardline = regexp2.MustCompile(dialect(`(?<![\w.\\/$-])(?:format-volume|format(?:\.com)?|remove-item|ri|rm|rd|rmdir|del`+
-		`|erase|mkfs(?:\.\w+)?|dd|kill|shutdown|reboot|halt|poweroff|init|telinit|systemctl)(?![\w-])`), regexp2.IgnoreCase)
+	whatIfOtherHardline = python(`(?<![\w.\\/$-])(?:format-volume|format(?:\.com)?|remove-item|ri|rm|rd|rmdir|del`+
+		`|erase|mkfs(?:\.\w+)?|dd|kill|shutdown|reboot|halt|poweroff|init|telinit|systemctl)(?![\w-])`, regexp2.IgnoreCase)
 )
 
 // whatIfPreviewIsReal reports whether every guarded cmdlet statement includes its own -WhatIf and no other destructive verb appears.
 func whatIfPreviewIsReal(command string) bool {
-	if matches(whatIfOtherHardline, command) {
+	if matches(whatIfOtherHardline(), command) {
 		return false
 	}
 	for _, statement := range strings.FieldsFunc(command, statementBreak) {
-		if matches(whatIfUnguarded, statement) {
+		if matches(whatIfUnguarded(), statement) {
 			return false
 		}
 	}

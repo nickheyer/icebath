@@ -545,7 +545,7 @@ func historyLines(path string) ([]string, bool) {
 }
 
 // Octal space escape sequence written in psql and mysql history.
-var octalEscape = regexp.MustCompile(`\\([0-7]{3})`)
+var octalEscape = lazyRegexp(`\\([0-7]{3})`)
 
 // parseHistoryLines decodes commands from a history file according to its shell/interpreter format.
 func parseHistory(path string, data []byte) []string {
@@ -579,7 +579,7 @@ func parseHistory(path string, data []byte) []string {
 			line = line[:len(line)-1] + "\n" + raw[i]
 		}
 		if strings.Contains(path, "psql") || strings.Contains(path, "mysql") {
-			line = octalEscape.ReplaceAllStringFunc(line, func(m string) string {
+			line = octalEscape().ReplaceAllStringFunc(line, func(m string) string {
 				n, _ := strconv.ParseInt(m[1:], 8, 32)
 				return string(rune(n))
 			})
@@ -726,7 +726,7 @@ func Resumes(line string) []string {
 			end++
 		}
 		name := commandName(line[i:end])
-		if readNames[name] || isShell(name) || pythons.MatchString(name) || name == "xargs" || name == "crontab" || name == "at" || name == "batch" {
+		if readNames[name] || isShell(name) || pythons().MatchString(name) || name == "xargs" || name == "crontab" || name == "at" || name == "batch" {
 			out = append(out, line[i:])
 		}
 	}

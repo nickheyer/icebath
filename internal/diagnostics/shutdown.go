@@ -123,7 +123,7 @@ func signalOf(cause error) (os.Signal, bool) {
 
 // signalName returns the conventional SIG name of sig.
 func signalName(sig os.Signal) string {
-	if name, ok := signalNames[sig]; ok {
+	if name, ok := knownSignal(sig); ok {
 		return name
 	}
 	if number, ok := sig.(syscall.Signal); ok {

@@ -8,8 +8,8 @@ import (
 	"net"
 	"net/url"
 	"os"
-	"regexp"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -68,16 +68,18 @@ const (
 const passing = "temporarily_unavailable"
 
 // entitlements maps billing and subscription error codes to user-facing messages, or "" to use the provider message.
-var entitlements = map[string]string{
-	"subscription_required": "This account does not have an active paid subscription. Buy or enable a subscription with the provider, then " +
-		"try again.",
-	"insufficient_credits": "This account's subscription credits are used up. Top them up or renew them with the provider, then try " +
-		"again.",
-	"subscription_expired":      "",
-	"no_usable_credits":         "",
-	"account_missing":           "",
-	"member_spend_cap_exceeded": "",
-}
+var entitlements = sync.OnceValue(func() map[string]string {
+	return map[string]string{
+		"subscription_required": "This account does not have an active paid subscription. Buy or enable a subscription with the provider, then " +
+			"try again.",
+		"insufficient_credits": "This account's subscription credits are used up. Top them up or renew them with the provider, then try " +
+			"again.",
+		"subscription_expired":      "",
+		"no_usable_credits":         "",
+		"account_missing":           "",
+		"member_spend_cap_exceeded": "",
+	}
+})
 
 // Limited reports whether err is a rate-limit or quota failure rather than an auth error.
 func Limited(err error) bool {
@@ -90,13 +92,13 @@ func Limited(err error) bool {
 
 // Entitlement reports whether code indicates a missing subscription, credit, or spend cap.
 func Entitlement(code string) bool {
-	_, ok := entitlements[code]
+	_, ok := entitlements()[code]
 	return ok
 }
 
 // Refused reports whether code indicates a permanently rejected credential.
 func Refused(code string) bool {
-	return terminal[code]
+	return terminal()[code]
 }
 
 // Explain formats a sign-in or refresh error into an actionable message for profile.
@@ -127,8 +129,8 @@ func explained(err error, profile string) (string, bool) {
 			" to get a new code.", true
 	case failure.Relogin:
 		return signInAgain(strs.Filled(text, "This sign-in can't be used any more."), profile), true
-	case entitlements[failure.Code] != "":
-		return entitlements[failure.Code], true
+	case entitlements()[failure.Code] != "":
+		return entitlements()[failure.Code], true
 	case failure.Code == passing:
 		return strs.Filled(text, "The provider can't take the sign-in right now.") + " Try again " +
 			retryIn(failure.RetryAfter, "in a few seconds") + ".", true
@@ -153,11 +155,11 @@ func signInPlace(name string) string {
 }
 
 // signInAt matches an existing sign-in instruction targeting a slash command.
-var signInAt = regexp.MustCompile(`(?i)\bsign in\b[^.]*?\bin /[a-z]+`)
+var signInAt = lazyRegexp(`(?i)\bsign in\b[^.]*?\bin /[a-z]+`)
 
 // signInAgain appends or qualifies a re-authentication location with the profile name.
 func signInAgain(text, name string) string {
-	at := signInAt.FindStringIndex(text)
+	at := signInAt().FindStringIndex(text)
 	switch {
 	case at == nil:
 		return text + " Sign in again " + signInPlace(name) + "."

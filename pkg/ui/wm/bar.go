@@ -1193,15 +1193,6 @@ func (m *Model) paintBar(buf screen) {
 	m.paintField(buf)
 }
 
-func sameColor(a, b color.Color) bool {
-	if a == nil || b == nil {
-		return a == b
-	}
-	r1, g1, b1, a1 := a.RGBA()
-	r2, g2, b2, a2 := b.RGBA()
-	return r1 == r2 && g1 == g2 && b1 == b2 && a1 == a2
-}
-
 // familyColor returns the color for session family i, picked in start order from the theme accent colors.
 func (m *Model) familyColor(i int) color.Color {
 	t := m.theme
@@ -1231,7 +1222,7 @@ func (m *Model) childColor(family color.Color, relation string, sibling int) col
 		primary, fallback = t.Pulse, t.Ice
 	}
 	target := primary
-	if sameColor(family, target) {
+	if theme.SameColor(family, target) {
 		target = fallback
 	}
 	c := theme.Mix(family, target, 0.45)
@@ -1242,7 +1233,7 @@ func (m *Model) childColor(family color.Color, relation string, sibling int) col
 		c = theme.Mix(c, t.SteelBright, 0.28)
 	case 3:
 		alt := t.Pulse
-		if sameColor(c, alt) {
+		if theme.SameColor(c, alt) {
 			alt = t.TextDim
 		}
 		c = theme.Mix(c, alt, 0.25)

@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/rs/zerolog/log"
@@ -35,7 +36,9 @@ const (
 )
 
 // Archive filename prefixes keyed by backup reason.
-var prefixes = map[string]string{ByHand: "icebath-backup-", BySchedule: "scheduled-", ByUpdate: "pre-update-"}
+var prefixes = sync.OnceValue(func() map[string]string {
+	return map[string]string{ByHand: "icebath-backup-", BySchedule: "scheduled-", ByUpdate: "pre-update-"}
+})
 
 // copyWait bounds how long SQLite backup waits for active writers.
 const copyWait = 10 * time.Second
@@ -136,7 +139,7 @@ func (b *Backup) create(ctx context.Context, ask Ask, reason string, why purpose
 
 // output resolves a unique destination .zip path for the archive.
 func (b *Backup) output(asked, reason string) (string, error) {
-	name := prefixes[cmp.Or(reason, ByHand)] + time.Now().UTC().Format(stamp) + ".zip"
+	name := prefixes()[cmp.Or(reason, ByHand)] + time.Now().UTC().Format(stamp) + ".zip"
 	out := filepath.Join(b.Folder(), name)
 	if asked = strings.TrimSpace(asked); asked != "" {
 		out = fsx.ExpandHome(asked)
@@ -167,7 +170,7 @@ const stamp = "20060102-150405"
 // Unreadable individual members are recorded in m.Failed and skipped.
 func (b *Backup) write(ctx context.Context, out string, m *Manifest, members []member, progress Progress) (err error) {
 	dir, mine := filepath.Dir(out), ".icebath-backup-"+strconv.Itoa(os.Getpid())+"-"
-	sweepLeft(dir, archiveName, stageName)
+	sweepLeft(dir, archiveName(), stageName())
 	partial := filepath.Join(dir, mine+filepath.Base(out)+".partial")
 	file, err := os.OpenFile(partial, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
 	if err != nil {
@@ -411,7 +414,7 @@ func (a Archive) Reason() string {
 
 // reasonOf infers the backup reason from a filename prefix, or "" if unrecognized.
 func reasonOf(name string) string {
-	for reason, prefix := range prefixes {
+	for reason, prefix := range prefixes() {
 		if strings.HasPrefix(name, prefix) {
 			return reason
 		}

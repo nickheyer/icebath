@@ -1,7 +1,6 @@
 package skills
 
 import (
-	"regexp"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -108,7 +107,7 @@ func codeViews(lines []string) (view []string, inText [][]bool, ok bool) {
 }
 
 // tripleOpen matches a Python triple-quoted string opener with an optional prefix.
-var tripleOpen = regexp.MustCompile(`^[A-Za-z]{0,2}(?:"""|''')`)
+var tripleOpen = lazyRegexp(`^[A-Za-z]{0,2}(?:"""|''')`)
 
 // docstringLines returns 1-based line numbers belonging to Python triple-quoted string literals
 // (excluding f-string expression lines). Returns an empty map if the source fails to tokenize.
@@ -127,7 +126,7 @@ func docstringLines(lines []string) map[int]bool {
 		text := src[max(0, min(t.Start, len(src))):max(0, min(t.End, len(src)))]
 		switch t.Kind {
 		case pyast.FStringStart:
-			fstrings = append(fstrings, tripleOpen.MatchString(text))
+			fstrings = append(fstrings, tripleOpen().MatchString(text))
 		case pyast.FStringEnd:
 			if len(fstrings) > 0 {
 				fstrings = fstrings[:len(fstrings)-1]
@@ -135,7 +134,7 @@ func docstringLines(lines []string) map[int]bool {
 		}
 		boundary := t.Kind == pyast.FStringStart || t.Kind == pyast.FStringEnd
 		switch {
-		case (t.Kind == pyast.String || boundary) && tripleOpen.MatchString(text),
+		case (t.Kind == pyast.String || boundary) && tripleOpen().MatchString(text),
 			t.Kind == pyast.FStringMiddle && len(fstrings) > 0 && fstrings[len(fstrings)-1]:
 			for r := t.Row; r <= t.EndRow; r++ {
 				doc[r] = true

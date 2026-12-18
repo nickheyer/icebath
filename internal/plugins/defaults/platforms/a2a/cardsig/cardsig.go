@@ -46,8 +46,7 @@ type Signers map[string]Key
 
 // algorithms lists the JWS algorithms a card signature may use. "none" and the symmetric HS* family are never accepted: card keys are
 // public, so an HMAC "verification" would accept anyone who knows the public key.
-var algorithms = map[string]bool{"RS256": true, "RS384": true, "RS512": true, "PS256": true, "PS384": true, "PS512": true,
-	"ES256": true, "ES256K": true, "ES384": true, "ES512": true, "EdDSA": true}
+var algorithms = []string{"RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES256K", "ES384", "ES512", "EdDSA"}
 
 // textMember reads the JSON string member name of object, or "" with false when it is missing or not a string.
 func textMember(object map[string]json.RawMessage, name string) (string, bool) {
@@ -197,7 +196,7 @@ func verifyEntry(entry map[string]json.RawMessage, payload string, signers Signe
 		return false
 	}
 	alg, _ := textMember(header, "alg")
-	if !algorithms[alg] {
+	if !slices.Contains(algorithms, alg) {
 		return false
 	}
 	kid, _ := textMember(header, "kid")
@@ -283,11 +282,21 @@ func field(name, text string) ([]byte, error) {
 	return value, nil
 }
 
-// curves gives the JWS curve name and coordinate size each ES algorithm requires (RFC 7518 section 3.4, RFC 8812 section 3.2).
-var curves = map[string]struct {
-	name string
-	size int
-}{"ES256": {"P-256", 32}, "ES384": {"P-384", 48}, "ES512": {"P-521", 66}, "ES256K": {"secp256k1", 32}}
+// curveOf returns the JWS curve name and coordinate size an ES algorithm requires (RFC 7518 section 3.4, RFC 8812 section 3.2). Any
+// other algorithm gets "" and 0.
+func curveOf(alg string) (string, int) {
+	switch alg {
+	case "ES256":
+		return "P-256", 32
+	case "ES384":
+		return "P-384", 48
+	case "ES512":
+		return "P-521", 66
+	case "ES256K":
+		return "secp256k1", 32
+	}
+	return "", 0
+}
 
 // verifyWith checks signature over input with key under alg. An error means the key itself is unusable for alg.
 func verifyWith(key Key, alg string, input, signature []byte) (bool, error) {
@@ -318,9 +327,9 @@ func verifyWith(key Key, alg string, input, signature []byte) (bool, error) {
 		if key.Kty != "EC" {
 			return false, fmt.Errorf("an %s signature needs an EC key, not %q", alg, key.Kty)
 		}
-		want := curves[alg]
-		if key.Crv != want.name {
-			return false, fmt.Errorf("an %s signature needs a %s key, not %q", alg, want.name, key.Crv)
+		crv, size := curveOf(alg)
+		if key.Crv != crv {
+			return false, fmt.Errorf("an %s signature needs a %s key, not %q", alg, crv, key.Crv)
 		}
 		x, err := field("x", key.X)
 		if err != nil {
@@ -330,14 +339,14 @@ func verifyWith(key Key, alg string, input, signature []byte) (bool, error) {
 		if err != nil {
 			return false, err
 		}
-		if len(x) != want.size || len(y) != want.size {
-			return false, fmt.Errorf("the %s key coordinates must be %d bytes", want.name, want.size)
+		if len(x) != size || len(y) != size {
+			return false, fmt.Errorf("the %s key coordinates must be %d bytes", crv, size)
 		}
 		// JWS carries the fixed-width R || S concatenation, never DER.
-		if len(signature) != 2*want.size {
+		if len(signature) != 2*size {
 			return false, nil
 		}
-		r, s := new(big.Int).SetBytes(signature[:want.size]), new(big.Int).SetBytes(signature[want.size:])
+		r, s := new(big.Int).SetBytes(signature[:size]), new(big.Int).SetBytes(signature[size:])
 		hashed := digest(hashFor(alg), input)
 		if alg == "ES256K" {
 			public, err := newK1Key(x, y)
@@ -349,7 +358,7 @@ func verifyWith(key Key, alg string, input, signature []byte) (bool, error) {
 		curve := map[string]elliptic.Curve{"ES256": elliptic.P256(), "ES384": elliptic.P384(), "ES512": elliptic.P521()}[alg]
 		public, err := ecdsa.ParseUncompressedPublicKey(curve, append(append([]byte{4}, x...), y...))
 		if err != nil {
-			return false, fmt.Errorf("the %s key is not a valid curve point: %w", want.name, err)
+			return false, fmt.Errorf("the %s key is not a valid curve point: %w", crv, err)
 		}
 		return ecdsa.Verify(public, hashed, r, s), nil
 	case alg == "EdDSA":

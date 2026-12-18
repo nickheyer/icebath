@@ -744,9 +744,6 @@ func (a *Agent) stored(ctx context.Context, id string) (*sessionsv1.Session, *co
 // endSession runs on_session_finalize hooks once per session, optionally recording its replacement ID.
 func (a *Agent) endSession(ctx context.Context, id, reason, replaced string) []string {
 	a.mu.Lock()
-	if a.ended == nil {
-		a.ended = map[string]bool{}
-	}
 	done := a.ended[id]
 	a.ended[id] = true
 	a.mu.Unlock()
@@ -821,7 +818,7 @@ func (a *Agent) reset(ctx context.Context, left, id string) error {
 const commandQueue = 32
 
 // escapes are slash commands that interrupt or answer a waiting turn and bypass pre_command queuing while busy.
-var escapes = map[string]bool{"stop": true, "approve": true, "deny": true}
+var escapes = []string{"stop", "approve", "deny"}
 
 // observing tracks serialized pre_command hook deliveries for a session.
 type observing struct {
@@ -837,7 +834,7 @@ func (a *Agent) precommand(ctx context.Context, id, name, alias, args string) (<
 		return nil, verdict
 	}
 	platform := platformOf(session)
-	if escapes[name] {
+	if slices.Contains(escapes, name) {
 		a.mu.Lock()
 		r := a.runs[id]
 		a.mu.Unlock()
@@ -851,9 +848,6 @@ func (a *Agent) precommand(ctx context.Context, id, name, alias, args string) (<
 		}
 	}
 	a.mu.Lock()
-	if a.commands == nil {
-		a.commands = map[string]*observing{}
-	}
 	q := a.commands[id]
 	if q == nil {
 		q = &observing{}

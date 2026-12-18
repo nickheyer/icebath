@@ -2,6 +2,7 @@
 package tools
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -58,8 +59,11 @@ const (
 var cookieFields = []string{"name", "value", "domain", "path", "expires", "httpOnly", "secure", "sameSite"}
 
 var (
-	imgAlt = regexp2.MustCompile(`img\s+"([^"]*)"`, regexp2.RE2)
-	imgURL = regexp2.MustCompile(`/url:\s*(\S+)`, regexp2.RE2)
+	// imgAlt takes the alt text of an image line in a snapshot.
+	imgAlt = sync.OnceValue(func() *regexp2.Regexp { return compile(`img\s+"([^"]*)"`) })
+	// imgURL takes the address on the line after an image. [^\s] is the RE2 complement of \s written as a negated class: \S under
+	// RE2 is an explicit range up to U+10FFFF, and after \s* the compiler would walk every code point of it looking for an overlap.
+	imgURL = sync.OnceValue(func() *regexp2.Regexp { return compile(`/url:\s*([^\s]+)`) })
 )
 
 type registrant struct {
@@ -183,11 +187,32 @@ func (s *scope) navigateTab(task, target string) (*session, any, error) {
 		log.Warn().Msgf("Camofox tab %s returned %d; creating a new tab.", text(ss.tab()), he.status)
 		ss.setTab(nil)
 	}
-	ss, err := s.ensureTab(task, target)
+	ss, data, err := s.ensureTab(task, target)
 	if err != nil {
 		return nil, nil, err
 	}
-	return ss, map[string]any{"ok": true, "url": target}, nil
+	if m, ok := data.(map[string]any); ok && text(m["url"]) != "" {
+		return ss, m, nil
+	}
+	landed := cmp.Or(s.tabURL(ss), target)
+	return ss, map[string]any{"ok": true, "url": landed}, nil
+}
+
+// checkLanded re-checks the tab's landed URL against navigationPolicy. On refusal it navigates the tab to about:blank.
+func (s *scope) checkLanded(ss *session, landed string) map[string]any {
+	current := strings.TrimSpace(landed)
+	if current == "" {
+		current = strings.TrimSpace(s.tabURL(ss))
+	}
+	if current == "" {
+		return nil
+	}
+	_, refused := s.navigationPolicy(current)
+	if refused == nil {
+		return nil
+	}
+	_, _ = s.post(tabPath(ss, "navigate"), map[string]any{"userId": ss.userID, "url": "about:blank"}, commandTimeout)
+	return refused
 }
 
 // onTab runs body on ss, retrying read-only operations after resyncing a stale tab.
@@ -265,7 +290,7 @@ func (s *scope) withTab(task string, body tabBody, readOnly bool) string {
 }
 
 // tabAction posts a tab action payload and formats the JSON result.
-func (s *scope) tabAction(task, suffix string, body map[string]any, result func(data any) (map[string]any, error)) string {
+func (s *scope) tabAction(task, suffix string, body map[string]any, result func(ss *session, data any) (map[string]any, error)) string {
 	return s.withTab(task, func(ss *session) (string, error) {
 		payload := map[string]any{"userId": ss.userID}
 		for k, v := range body {
@@ -275,7 +300,7 @@ func (s *scope) tabAction(task, suffix string, body map[string]any, result func(
 		if err != nil {
 			return "", err
 		}
-		r, err := result(data)
+		r, err := result(ss, data)
 		if err != nil {
 			return "", err
 		}
@@ -325,6 +350,10 @@ func (s *scope) navigate(raw, task string) string {
 		if err != nil {
 			return err
 		}
+		if refused := s.checkLanded(ss, text(landed)); refused != nil {
+			out = dumps(refused)
+			return nil
+		}
 		title, err := s.navigateTitle(ss, data)
 		if err != nil {
 			return err
@@ -364,6 +393,9 @@ func (s *scope) navigate(raw, task string) string {
 
 func (s *scope) snapshotTool(task string) string {
 	return s.withTab(task, func(ss *session) (string, error) {
+		if refused := s.checkLanded(ss, ""); refused != nil {
+			return dumps(refused), nil
+		}
 		snapshot, refs, err := s.snapshot(ss)
 		if err != nil {
 			return "", err
@@ -374,10 +406,13 @@ func (s *scope) snapshotTool(task string) string {
 
 func (s *scope) click(ref, task string) string {
 	clean := strings.TrimLeft(ref, "@")
-	return s.tabAction(task, "click", map[string]any{"ref": clean}, func(data any) (map[string]any, error) {
+	return s.tabAction(task, "click", map[string]any{"ref": clean}, func(ss *session, data any) (map[string]any, error) {
 		landed, err := field(data, "url", "")
 		if err != nil {
 			return nil, err
+		}
+		if refused := s.checkLanded(ss, text(landed)); refused != nil {
+			return refused, nil
 		}
 		return map[string]any{"success": true, "clicked": clean, "url": landed}, nil
 	})
@@ -419,7 +454,7 @@ func (s *scope) scroll(direction, task string) string {
 	}
 	result := ""
 	for range scrollRepeat {
-		result = s.tabAction(task, "scroll", map[string]any{"direction": direction}, func(any) (map[string]any, error) {
+		result = s.tabAction(task, "scroll", map[string]any{"direction": direction}, func(*session, any) (map[string]any, error) {
 			return map[string]any{"success": true, "scrolled": direction}, nil
 		})
 		var parsed map[string]any
@@ -431,17 +466,24 @@ func (s *scope) scroll(direction, task string) string {
 }
 
 func (s *scope) back(task string) string {
-	return s.tabAction(task, "back", map[string]any{}, func(data any) (map[string]any, error) {
+	return s.tabAction(task, "back", map[string]any{}, func(ss *session, data any) (map[string]any, error) {
 		landed, err := field(data, "url", "")
 		if err != nil {
 			return nil, err
+		}
+		if refused := s.checkLanded(ss, text(landed)); refused != nil {
+			return refused, nil
 		}
 		return map[string]any{"success": true, "url": landed}, nil
 	})
 }
 
 func (s *scope) press(key, task string) string {
-	return s.tabAction(task, "press", map[string]any{"key": key}, func(any) (map[string]any, error) {
+	return s.tabAction(task, "press", map[string]any{"key": key}, func(ss *session, data any) (map[string]any, error) {
+		landed, _ := field(data, "url", "")
+		if refused := s.checkLanded(ss, text(landed)); refused != nil {
+			return refused, nil
+		}
 		return map[string]any{"success": true, "pressed": key}, nil
 	})
 }
@@ -460,11 +502,11 @@ func snapshotImages(snapshot any) ([]any, error) {
 			continue
 		}
 		alt, src := "", ""
-		if m, _ := imgAlt.FindStringMatch(stripped); m != nil {
+		if m, _ := imgAlt().FindStringMatch(stripped); m != nil {
 			alt = m.GroupByNumber(1).String()
 		}
 		if i+1 < len(lines) {
-			if m, _ := imgURL.FindStringMatch(strings.TrimSpace(lines[i+1])); m != nil {
+			if m, _ := imgURL().FindStringMatch(strings.TrimSpace(lines[i+1])); m != nil {
 				src = m.GroupByNumber(1).String()
 			}
 		}
@@ -540,6 +582,9 @@ func (s *scope) evaluate(expression, task string) string {
 			resp, err := s.post(tabPath(sess, "evaluate"), map[string]any{"expression": expression, "userId": sess.userID}, commandTimeout)
 			if err != nil {
 				return "", err
+			}
+			if refused := s.checkLanded(sess, ""); refused != nil {
+				return dumps(refused), nil
 			}
 			raw := resp
 			if o, ok := resp.(map[string]any); ok {
@@ -758,7 +803,7 @@ func (r *registrant) hasPage(cfg *config.Config, task string) bool {
 	return ss != nil && ss.hasTab()
 }
 
-var loopbacks = map[string]bool{"localhost": true, "127.0.0.1": true, "::1": true}
+var loopbacks = sync.OnceValue(func() map[string]bool { return map[string]bool{"localhost": true, "127.0.0.1": true, "::1": true} })
 
 // secretTransport reports whether raw is HTTPS or loopback HTTP without userinfo, query, or fragment.
 func secretTransport(raw string) (bool, error) {
@@ -770,7 +815,7 @@ func secretTransport(raw string) (bool, error) {
 	if u.User.Username() != "" || pass != "" || u.RawQuery != "" || u.Fragment != "" {
 		return false, nil
 	}
-	return u.Scheme == "https" || u.Scheme == "http" && loopbacks[strings.ToLower(u.Hostname())], nil
+	return u.Scheme == "https" || u.Scheme == "http" && loopbacks()[strings.ToLower(u.Hostname())], nil
 }
 
 // evaluatePage runs a script on the task's tab, restricting secret fills to loopback or HTTPS without proxies or redirects.

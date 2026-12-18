@@ -371,9 +371,6 @@ func (a *API) respond(w http.ResponseWriter, r *http.Request, cfg *config.Config
 		return err
 	}
 	streaming := Flag(body.Stream, false)
-	if streaming {
-		defer a.attend()()
-	}
 	// Streaming and buffered requests share one Idempotency-Key record: the transport is not part of the request's identity.
 	var identity map[string]json.RawMessage
 	json.Unmarshal(raw, &identity)
@@ -394,6 +391,7 @@ func (a *API) respond(w http.ResponseWriter, r *http.Request, cfg *config.Config
 	if err := a.refusing(cfg); err != nil {
 		return err
 	}
+	defer a.attend()()
 	store, err := a.runner.Store(cfg)
 	if err != nil {
 		return err

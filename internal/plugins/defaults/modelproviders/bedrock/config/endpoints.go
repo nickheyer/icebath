@@ -3,9 +3,15 @@ package config
 import (
 	"regexp"
 	"strings"
+	"sync"
 
 	"github.com/nickheyer/icebath/v2/internal/credentials/aws"
 )
+
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 // Runtime describes the Bedrock Runtime service and its FIPS regions. It publishes no dual-stack hosts.
 var Runtime = aws.Service{ID: "bedrock_runtime", Title: "Bedrock Runtime", Prefix: "bedrock-runtime", FIPSPrefix: "bedrock-runtime-fips",
@@ -24,12 +30,12 @@ const SigningName = "bedrock"
 // DefaultRegion is the region Bedrock requests go to when neither the settings nor the address name one.
 const DefaultRegion = "us-east-1"
 
-// hostRegion matches the region in a Bedrock runtime, control plane, Mantle or VPC endpoint host name.
-var hostRegion = regexp.MustCompile(`(?:^|\.)bedrock(?:-runtime|-mantle)?(?:-fips)?\.([a-z]{2,4}(?:-[a-z]+)+-\d+)\.`)
+// hostRegion matches the region in a Bedrock runtime, control plane, Mantle or VPC endpoint host name, compiled on first use.
+var hostRegion = lazyRegexp(`(?:^|\.)bedrock(?:-runtime|-mantle)?(?:-fips)?\.([a-z]{2,4}(?:-[a-z]+)+-\d+)\.`)
 
 // RegionOf returns the AWS region a Bedrock address or host name names, or empty when it names none.
 func RegionOf(address string) string {
-	if m := hostRegion.FindStringSubmatch(strings.ToLower(aws.HostOf(address)) + "."); m != nil {
+	if m := hostRegion().FindStringSubmatch(strings.ToLower(aws.HostOf(address)) + "."); m != nil {
 		return m[1]
 	}
 	return ""

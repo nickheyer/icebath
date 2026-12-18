@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/pkg/jsonx"
@@ -144,7 +145,12 @@ const FloodWaitDefault = time.Minute
 const floodPrefix = "flood_control:"
 
 // floodRaw matches platform rate-limit error messages containing a retry delay in seconds.
-var floodRaw = regexp.MustCompile(`(?i)flood control exceeded.*?retry in[\t\n\v\f\r\x1c-\x1f\x85\p{Z}]+(\p{Nd}+(?:\.\p{Nd}+)?)`)
+var floodRaw = lazyRegexp(`(?i)flood control exceeded.*?retry in[\t\n\v\f\r\x1c-\x1f\x85\p{Z}]+(\p{Nd}+(?:\.\p{Nd}+)?)`)
+
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 // FloodFailure formats a rate-limit error string for wait ("flood_control:<seconds>").
 func FloodFailure(wait time.Duration) string {
@@ -191,7 +197,7 @@ func FloodNotBefore(updated time.Time, failure string) time.Time {
 
 // floodSeconds extracts the numeric retry delay from a platform rate-limit message.
 func floodSeconds(text string) (float64, bool) {
-	match := floodRaw.FindStringSubmatch(text)
+	match := floodRaw().FindStringSubmatch(text)
 	if match == nil {
 		return 0, false
 	}

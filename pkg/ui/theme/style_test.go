@@ -124,11 +124,11 @@ func TestEveryPartAndGlyphOfAStyleFileHasAField(t *testing.T) {
 			painting++
 		}
 	}
-	if len(painted) != len(stylefile.Parts()) || painting != len(painted) {
-		t.Errorf("len(stylefile.Parts())=%d len(painted)=%d themeColorFields=%d", len(stylefile.Parts()), len(painted), painting)
+	if len(painted()) != len(stylefile.Parts()) || painting != len(painted()) {
+		t.Errorf("len(stylefile.Parts())=%d len(painted)=%d themeColorFields=%d", len(stylefile.Parts()), len(painted()), painting)
 	}
 	for _, part := range stylefile.Parts() {
-		if i, ok := painted[part]; !ok || themes.Field(i).Type != reflect.TypeFor[color.Color]() {
+		if i, ok := painted()[part]; !ok || themes.Field(i).Type != reflect.TypeFor[color.Color]() {
 			t.Errorf("part %s is missing a Theme color field", part)
 		}
 	}
@@ -137,7 +137,7 @@ func TestEveryPartAndGlyphOfAStyleFileHasAField(t *testing.T) {
 	glyphs := reflect.TypeFor[Glyphs]()
 	taken := map[int]string{}
 	for name, shape := range stylefile.Glyphs() {
-		i, ok := drawn[name]
+		i, ok := drawn()[name]
 		if !ok {
 			t.Errorf("glyph %s is missing a Glyphs field", name)
 			continue

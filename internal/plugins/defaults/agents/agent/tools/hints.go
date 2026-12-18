@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 
@@ -33,14 +34,14 @@ var (
 	// Tool argument keys that may contain a target file or directory path.
 	pathArguments = []string{"path", "file_path", "workdir", "cwd"}
 	// Shell directory-change builtins and command-separating tokens.
-	navigation = strs.Set("cd", "pushd")
-	operators  = strs.Set("&&", "||", "|", ";", "&", ";;", "|&", "(", ")")
-	// Shell operators that may appear unspaced inside a token.
-	joined = regexp.MustCompile(`&&|\|\||;;|\|&|[;|&()]`)
+	navigation = []string{"cd", "pushd"}
+	operators  = []string{"&&", "||", "|", ";", "&", ";;", "|&", "(", ")"}
+	// Shell operators that may appear unspaced inside a token, compiled on first use.
+	joined = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`&&|\|\||;;|\|&|[;|&()]`) })
 	// Home and container root directories excluded from subdirectory hint scanning.
 	containerHomes = []string{"/home", "/root", "/workspace"}
 	// Path segments identifying a sandbox-mounted home directory.
-	mountedHomes = strs.Set(".home", "host-home", "host_home")
+	mountedHomes = []string{".home", "host-home", "host_home"}
 )
 
 // visit tracks subdirectory hints already inspected and injected for a session.
@@ -120,9 +121,10 @@ func commanded(command string) []string {
 	}
 	// Split attached shell operators into separate tokens so "cd sub&&ls" still detects "sub".
 	var split []string
+	joins := joined()
 	for _, word := range words {
 		at := 0
-		for _, found := range joined.FindAllStringIndex(word, -1) {
+		for _, found := range joins.FindAllStringIndex(word, -1) {
 			if found[0] > at {
 				split = append(split, word[at:found[0]])
 			}
@@ -136,13 +138,13 @@ func commanded(command string) []string {
 	var out []string
 	start := true
 	for i, word := range split {
-		if operators[word] {
+		if slices.Contains(operators, word) {
 			start = true
 			continue
 		}
-		if start && navigation[word] {
+		if start && slices.Contains(navigation, word) {
 			for _, next := range split[i+1:] {
-				if operators[next] {
+				if slices.Contains(operators, next) {
 					break
 				}
 				if !strings.HasPrefix(next, "-") {
@@ -154,8 +156,8 @@ func commanded(command string) []string {
 		start = false
 	}
 	for _, word := range split {
-		if operators[word] || strings.HasPrefix(word, "-") || strings.HasPrefix(word, "http://") || strings.HasPrefix(word, "https://") ||
-			strings.HasPrefix(word, "git@") || !strings.ContainsAny(word, "/.") {
+		if slices.Contains(operators, word) || strings.HasPrefix(word, "-") || strings.HasPrefix(word, "http://") ||
+			strings.HasPrefix(word, "https://") || strings.HasPrefix(word, "git@") || !strings.ContainsAny(word, "/.") {
 			continue
 		}
 		out = append(out, word)
@@ -345,7 +347,7 @@ func homeLike(dir string) bool {
 		}
 	}
 	for part := range strings.SplitSeq(filepath.ToSlash(dir), "/") {
-		if mountedHomes[part] {
+		if slices.Contains(mountedHomes, part) {
 			return true
 		}
 	}

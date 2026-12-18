@@ -1,16 +1,20 @@
 package server
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/credentials"
 	delegationconfig "github.com/nickheyer/icebath/v2/internal/delegation/config"
+	"github.com/nickheyer/icebath/v2/internal/gateway"
 	"github.com/nickheyer/icebath/v2/internal/models"
 	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
+	agentlaunch "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/launch"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/transport"
+	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
 )
 
 // Verify model rejection warnings preserve unexpanded ${NAME} placeholders.
@@ -38,7 +42,7 @@ func TestTheRefusedSubagentModelIsNamedAsWritten(t *testing.T) {
 	}
 	// Match against the configured ${NAME} model name.
 	results := []*entry{{Status: "failed", Error: "secret-model-name is not a valid model ID"}}
-	said := strings.Join((&Agent{}).modelRejected(cfg, results), "\n")
+	said := strings.Join(newTestAgent(t, nil, nil).modelRejected(cfg, results), "\n")
 	if !strings.Contains(said, `"${ICEBATH_TEST_MODEL}"`) || !strings.Contains(said, `"${ICEBATH_TEST_PROVIDER}"`) ||
 		strings.Contains(said, "secret-model-name") || strings.Contains(said, "secret-provider-name") {
 		t.Fatalf("warning = %q", said)
@@ -62,7 +66,8 @@ func TestChoicesOfTheChatAreSaidAsWritten(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { cfg.Close() })
-	a := &Agent{config: cfg, providers: providers, transports: &transport.Registry{}, credentials: &credentials.Registry{}, models: &catalog.Registry}
+	a := newTestAgent(t, cfg, nil)
+	a.providers, a.transports, a.credentials, a.models = providers, &transport.Registry{}, &credentials.Registry{}, &catalog.Registry
 	r := &run{profile: "default"}
 	if a.shownBusy(r) != agentconfig.BusyTitle(agentconfig.BusySteer) {
 		t.Fatalf("default shownBusy = %q", a.shownBusy(r))
@@ -85,5 +90,60 @@ func TestChoicesOfTheChatAreSaidAsWritten(t *testing.T) {
 	r.effort = "low"
 	if a.shownEffort(r) != effortWords("low") {
 		t.Fatalf("subagent shownEffort = %q", a.shownEffort(r))
+	}
+}
+
+// Verify that a busy notice becomes the chat event with the tip for its outcome, that an editor's own commands get its answer, and
+// that the /diff mode words, the nudge kinds, and the compaction triggers read as written.
+func TestBusyTipsEditorActionsAndWords(t *testing.T) {
+	for notice, want := range map[string]gateway.Event{
+		agentlaunch.Queued:                   {Taken: gateway.TakenQueued, Tip: queuedTip},
+		agentlaunch.Stopping:                 {Taken: gateway.TakenStopping, Tip: stoppingTip},
+		agentlaunch.Redirected:               {Taken: gateway.TakenRedirected, Tip: redirectedTip},
+		agentlaunch.Steered + "fix the test": {Taken: gateway.TakenSteered, Tip: steeredTip},
+	} {
+		got, shown := chatEvent(&agentv1.WatchResponse{Event: &agentv1.WatchResponse_Notice{Notice: notice}})
+		if !shown || got.Taken != want.Taken || got.Tip != want.Tip {
+			t.Errorf("chatEvent(%q) = %q with the tip %q, shown %v, want %q with the tip %q", notice, got.Taken, got.Tip, shown, want.Taken,
+				want.Tip)
+		}
+	}
+	if want := "💡 Tip: your message was queued rather than interrupting the reply. Send /busy interrupt to make new messages interrupt " +
+		"the reply right away, or /busy status to see the current mode. This tip shows once."; queuedTip != want {
+		t.Errorf("queued tip = %q, want %q", queuedTip, want)
+	}
+	answer, own := editorAnswer("  /Fork now")
+	if want := "✗ /fork is your editor's action here: use its fork session action to continue in a copy of this session."; !own || answer != want {
+		t.Errorf("editorAnswer(/Fork now) = %q, %v, want %q", answer, own, want)
+	}
+	for _, text := range []string{"/model", "fork", "/branches"} {
+		if _, own := editorAnswer(text); own {
+			t.Errorf("editorAnswer(%q) answered, want it left to the agent", text)
+		}
+	}
+	actions := Editors{}.EditorActions()
+	if !slices.Equal(actions, []string{"branch", "fork"}) {
+		t.Errorf("EditorActions = %q, want branch and fork", actions)
+	}
+	actions[0] = "changed"
+	if again := (Editors{}).EditorActions(); again[0] != "branch" {
+		t.Errorf("EditorActions after a caller changed its copy = %q, want branch first", again)
+	}
+	for flag, want := range map[string]string{"cached": "staged", "--staged": "staged", "--all": "all", "head": "all", "session": "session",
+		"--stat": "", "readme.md": ""} {
+		if got := diffMode(flag); got != want {
+			t.Errorf("diffMode(%q) = %q, want %q", flag, got, want)
+		}
+	}
+	for kind, want := range map[string]string{NudgePromise: "a promise of work", NudgePlan: "a plan that was only in its reasoning",
+		NudgeVerify: ""} {
+		if got := endedOn(kind); got != want {
+			t.Errorf("endedOn(%q) = %q, want %q", kind, got, want)
+		}
+	}
+	for trigger, want := range map[string]string{"preflight": "turn_start_threshold", cleanupTrigger: "gateway_hygiene", "manual": ""} {
+		if got := attemptTrigger(trigger); got != want {
+			t.Errorf("attemptTrigger(%q) = %q, want %q", trigger, got, want)
+		}
 	}
 }

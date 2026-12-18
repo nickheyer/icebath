@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -375,8 +374,10 @@ var (
 	fullScreen      = []string{"screen", "fullscreen", "full screen", "all"}
 	desktopWindows  = []string{"progman", "workerw", "program manager", "shell_traywnd", "taskbar", "finder", "desktop", "dock"}
 	desktopBackdrop = []string{"progman", "workerw", "program manager", "finder", "desktop"}
-	windowTitle     = regexp.MustCompile(`AXWindow[\s\p{Zs}]+"([^"]+)"`)
-	appPid          = regexp.MustCompile(`(.+?)[\s\p{Zs}]+\(pid[\s\p{Zs}]+([0-9]+)\)`)
+	// windowTitle takes the quoted title of the AXWindow line in an accessibility tree.
+	windowTitle = lazyRegexp(`AXWindow[\s\p{Zs}]+"([^"]+)"`)
+	// appPid takes the app name and process ID from a line written as name (pid N).
+	appPid = lazyRegexp(`(.+?)[\s\p{Zs}]+\(pid[\s\p{Zs}]+([0-9]+)\)`)
 )
 
 const (
@@ -751,7 +752,7 @@ func treeOf(e *Result) (string, string) {
 	if title, ok := e.Structured["window_title"].(string); ok && title != "" {
 		return tree, title
 	}
-	if m := windowTitle.FindStringSubmatch(tree); m != nil {
+	if m := windowTitle().FindStringSubmatch(tree); m != nil {
 		return tree, m[1]
 	}
 	return tree, ""
@@ -928,8 +929,9 @@ func (b *Backend) ListApps(ctx context.Context) ([]any, error) {
 	}
 	text, _ := out.Data.(string)
 	apps := []any{}
+	named := appPid()
 	for _, line := range strings.Split(text, "\n") {
-		if m := appPid.FindStringSubmatch(line); m != nil {
+		if m := named.FindStringSubmatch(line); m != nil {
 			pid, _ := strconv.Atoi(m[2])
 			apps = append(apps, map[string]any{"name": strings.TrimSpace(m[1]), "pid": pid})
 		}

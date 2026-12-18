@@ -4,7 +4,10 @@ import (
 	"slices"
 	"time"
 
+	"github.com/spf13/cast"
+
 	"github.com/nickheyer/icebath/v2/internal/config"
+	promptconfig "github.com/nickheyer/icebath/v2/internal/prompt/config"
 	transportconfig "github.com/nickheyer/icebath/v2/internal/transport/config"
 )
 
@@ -67,6 +70,8 @@ const (
 	CatalogURL = "catalog_url"
 	// Maximum prompt cache TTL for this provider (empty uses the transport setting).
 	PromptCacheMaxTTL = "prompt_cache_max_ttl"
+	// Parts of the system prompt this provider receives: those its kind accepts when empty, none with promptconfig.None listed.
+	PromptParts = "prompt_parts"
 	// Header used to send API keys (defaults to bearer unless specified).
 	KeyHeader = "key_header"
 )
@@ -253,7 +258,25 @@ func Instance(kind, title, base, baseEnv, keyHeader string, own bool, accounts f
 			Help: "A shorter duration in Connections still applies. Leave empty for no limit.", Default: "", Empty: true, Advanced: true,
 			Options: config.Options(config.Option{Value: transportconfig.CacheShort, Title: "5 minutes"},
 				config.Option{Value: transportconfig.CacheLong, Title: "1 hour"})},
+		{Key: PromptParts, Title: "System prompt", About: "Parts of icebath's system prompt sent to this provider.",
+			Help: "Leave empty to send what the service accepts: every part, or every part but those it refuses requests over. Custom " +
+				"instructions, a personality and a subagent's task are always sent.", Default: []string{}, Empty: true, Options: promptconfig.Options,
+			Apply: config.NextMessage, Advanced: true},
 	}
+}
+
+func PromptChoice(cfg *config.Config, provider string) ([]string, bool) {
+	if cfg == nil || provider == "" {
+		return nil, false
+	}
+	chosen := cast.ToStringSlice(cfg.View(Key).View(provider).Get(PromptParts))
+	if len(chosen) == 0 {
+		return nil, false
+	}
+	if slices.Contains(chosen, promptconfig.None) {
+		return nil, true
+	}
+	return slices.DeleteFunc(promptconfig.Parts(), func(part string) bool { return !slices.Contains(chosen, part) }), true
 }
 
 // Modes returns supported API format options.

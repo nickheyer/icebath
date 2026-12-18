@@ -65,8 +65,8 @@ type limits struct {
 // taught persists learned route limits per profile.
 var taught = listing.Learned[limits]{File: "vision_limits.json"}
 
-// pixelCeiling extracts pixel dimension limits from provider error messages.
-var pixelCeiling = regexp.MustCompile(`(?i)([0-9][0-9,]{1,6})\s*(?:px|pixels?)\b`)
+// pixelCeiling extracts pixel dimension limits from provider error messages, compiled on first use.
+var pixelCeiling = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?i)([0-9][0-9,]{1,6})\s*(?:px|pixels?)\b`) })
 
 // routeKey builds the cache key for a provider route.
 func routeKey(route provider.Route) string {
@@ -92,7 +92,7 @@ func learn(cfg *config.Config, route provider.Route, err error) limits {
 	if bytes, ok := refusal.Bytes(); ok && bytes > 0 {
 		stated.Payload = int(bytes)
 	}
-	if m := pixelCeiling.FindStringSubmatch(refusal.Message); m != nil {
+	if m := pixelCeiling().FindStringSubmatch(refusal.Message); m != nil {
 		if side, err := strconv.Atoi(strings.ReplaceAll(m[1], ",", "")); err == nil && side > 0 {
 			stated.Side = side
 		}

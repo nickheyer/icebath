@@ -1,6 +1,7 @@
 package wm
 
 import (
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -1170,6 +1171,12 @@ type selection struct {
 	tick   int
 	// scroller is set when the selection started inside a SweepScroller.
 	scroller SweepScroller
+	// from and to bound the column of text the sweep began in. In each row it takes the runs of text that reach into that column,
+	// and none of the furniture between and around them.
+	from, to int
+	// whole backs the one run of a row in a card that is all text, and kept the runs of the row being read.
+	whole [1]Span
+	kept  []Span
 }
 
 // sweepRepeatEvery is the interval between auto-scroll steps during an out-of-bounds selection drag.
@@ -1239,29 +1246,77 @@ func (s *selection) covers(x, y int) bool {
 	return true
 }
 
-// text extracts selected plain text, reading off-screen rows from SweepScroller when available.
+// runs appends to into the runs of text in content row y that the sweep takes: those reaching into the column it began in.
+func (s *selection) runs(y int, into []Span) []Span {
+	for _, run := range s.e.textIn(y, &s.whole) {
+		if run.From < s.to && run.To > s.from {
+			into = append(into, run)
+		}
+	}
+	return into
+}
+
+// settle picks the column of text the sweep keeps to: the run nearest its anchor in the anchor's row, or in the nearest row that has
+// text when the anchor's row is all furniture. An anchor on furniture beside text moves onto the nearest cell of that text.
+func (s *selection) settle() {
+	s.from, s.to = 0, math.MaxInt
+	if s.e.raw.Buffer == nil {
+		return
+	}
+	for d, h := 0, s.e.raw.Height(); d < h; d++ {
+		for _, y := range [2]int{s.y0 - d, s.y0 + d} {
+			if y < 0 || y >= h {
+				continue
+			}
+			near, gap := Span{}, -1
+			for _, run := range s.e.textIn(y, &s.whole) {
+				if run.From >= run.To {
+					continue
+				}
+				if apart := max(run.From-s.x0, s.x0-(run.To-1), 0); gap < 0 || apart < gap {
+					near, gap = run, apart
+				}
+			}
+			if gap < 0 {
+				continue
+			}
+			s.from, s.to = near.From, near.To
+			if y == s.y0 {
+				s.x0 = min(max(s.x0, near.From), near.To-1)
+			}
+			return
+		}
+	}
+}
+
+// text extracts selected plain text, reading off-screen rows from SweepScroller when available. A row the sweep takes no text of is
+// left out rather than copied as a blank line.
 func (s *selection) text() string {
 	raw := s.e.raw
 	if raw.Buffer == nil {
 		return ""
 	}
 	x0, y0, x1, y1 := s.span()
-	if sc := s.scroller; sc != nil && (y0 < 0 || y1 >= raw.Height()) {
-		rows := sc.SweepRows(y0, y1)
-		for i := range rows {
-			from, to := 0, ansi.StringWidth(rows[i])
-			if i == 0 {
-				from = x0
-			}
-			if i == len(rows)-1 {
-				to = x1 + 1
-			}
-			// Trim each row to the selected columns.
-			rows[i] = strings.TrimRight(ansi.Cut(rows[i], from, to), " ")
-		}
-		return strings.Join(rows, "\n")
-	}
 	var lines []string
+	if sc := s.scroller; sc != nil {
+		if top, bottom := sc.SweepArea(); y0 < top || y1 >= bottom {
+			for i, row := range sc.SweepRows(y0, y1) {
+				from, to := row.From, row.To
+				if i == 0 {
+					from = max(from, x0)
+				}
+				if y0+i == y1 {
+					to = min(to, x1+1)
+				}
+				if from >= to {
+					continue
+				}
+				// Trim each row to the selected columns.
+				lines = append(lines, strings.TrimRight(ansi.Cut(row.Text, from, to), " "))
+			}
+			return strings.Join(lines, "\n")
+		}
+	}
 	for y := max(y0, 0); y <= y1 && y < raw.Height(); y++ {
 		from, to := 0, raw.Width()-1
 		if y == y0 {
@@ -1270,15 +1325,31 @@ func (s *selection) text() string {
 		if y == y1 {
 			to = min(x1, raw.Width()-1)
 		}
-		var sb strings.Builder
-		for x := from; x <= to; x++ {
-			c := raw.CellAt(x, y)
-			if c == nil || c.Width == 0 {
+		line, took := "", false
+		s.kept = s.runs(y, s.kept[:0])
+		for _, run := range s.kept {
+			first, last := max(run.From, from), min(run.To-1, to)
+			if first > last {
 				continue
 			}
-			sb.WriteString(c.Content)
+			var sb strings.Builder
+			for x := first; x <= last; x++ {
+				c := raw.CellAt(x, y)
+				if c == nil || c.Width == 0 {
+					continue
+				}
+				sb.WriteString(c.Content)
+			}
+			// Text on either side of furniture in a row reads on across it, one space apart.
+			if took {
+				line = strings.TrimRight(line, " ") + " " + strings.TrimLeft(sb.String(), " ")
+			} else {
+				line, took = sb.String(), true
+			}
 		}
-		lines = append(lines, strings.TrimRight(sb.String(), " "))
+		if took {
+			lines = append(lines, strings.TrimRight(line, " "))
+		}
 	}
 	return strings.Join(lines, "\n")
 }
@@ -1291,6 +1362,7 @@ func (m *Model) beginSelection(e *entry, x, y int) {
 	}
 	c := m.contentRect(e.frame())
 	m.sel = &selection{e: e, x0: min(max(x-c.X, 0), max(c.W-1, 0)), y0: min(max(y-c.Y, 0), max(c.H-1, 0)), px: x, py: y}
+	m.sel.settle()
 	m.sel.x1, m.sel.y1 = m.sel.x0, m.sel.y0
 	if sc, ok := e.card.(SweepScroller); ok {
 		if top, bottom := sc.SweepArea(); m.sel.y0 >= top && m.sel.y0 < bottom {

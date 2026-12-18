@@ -4,30 +4,36 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/nickheyer/icebath/v2/internal/approvals/shell"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
+
 // Valid shell variable name.
-var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+var envName = lazyRegexp(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 // VariableName reports whether name is a valid shell identifier.
 func VariableName(name string) bool {
-	return envName.MatchString(name)
+	return envName().MatchString(name)
 }
 
 // assignment reports whether token is a leading VAR=value assignment.
 func assignment(token string) bool {
 	name, _, ok := strings.Cut(token, "=")
-	return ok && name != "" && envName.MatchString(name)
+	return ok && name != "" && envName().MatchString(name)
 }
 
 // Matches a single shell word preserving quotes and escapes.
-var shellWord = regexp.MustCompile(`(?s)^(?:'[^']*'?|"(?:\\.|[^"])*"?|\\.|[^\s;|&()])*`)
+var shellWord = lazyRegexp(`(?s)^(?:'[^']*'?|"(?:\\.|[^"])*"?|\\.|[^\s;|&()])*`)
 
 func readToken(command string, start int) (string, int) {
-	end := start + shellWord.FindStringIndex(command[start:])[1]
+	end := start + shellWord().FindStringIndex(command[start:])[1]
 	return command[start:end], end
 }
 
@@ -282,15 +288,17 @@ const sudoWrongPattern = `^[ \t]*(?:\[sudo[^\]\n]*\][^\n]*?:[ \t]*)?` +
 	`(?:sudo(?:-rs)?:[ \t]*(?:(?:maximum[ \t]+)?\p{Nd}+[ \t]+)?(?:incorrect (?:password|authentication) attempts?|authentication failed)` +
 	`|(?:sudo(?:-rs)?:[ \t]*)?(?:sorry|authentication failed), try again)`
 
-var sudoWrong = regexp.MustCompile(`(?im)` + sudoWrongPattern)
+var sudoWrong = lazyRegexp(`(?im)` + sudoWrongPattern)
 
 // SudoWrongPassword reports whether output indicates sudo rejected the provided password.
 func SudoWrongPassword(output string) bool {
-	return sudoWrong.MatchString(output)
+	return sudoWrong().MatchString(output)
 }
 
 // Raw output watcher for sudo messages so detection works even if a masked password matches words like "sudo" or "sorry".
-var sudoWatch = &rawWatch{pattern: sudoDiagnostics(), cues: cased("sudo", "sorry", "authentication")}
+var sudoWatch = sync.OnceValue(func() *rawWatch {
+	return &rawWatch{pattern: sudoDiagnostics(), cues: cased("sudo", "sorry", "authentication")}
+})
 
 // sudoDiagnostics builds the combined case-insensitive regex for sudo headless and wrong-password messages.
 func sudoDiagnostics() *regexp.Regexp {

@@ -362,10 +362,18 @@ func (c *call) kept(name string) string {
 	return redact.Text("", c.text(name), redact.Mode{Force: true, Read: true, Secret: true})
 }
 
-// Accepted string representations for boolean tool arguments.
-var flags = map[string]bool{"true": true, "1": true, "yes": true, "false": false, "0": false, "no": false}
+// flagWord reads a lowercase word written for a boolean tool argument and reports whether word spells a boolean.
+func flagWord(word string) (value, ok bool) {
+	switch word {
+	case "true", "1", "yes":
+		return true, true
+	case "false", "0", "no":
+		return false, true
+	}
+	return false, false
+}
 
-// flag parses a boolean argument, accepting booleans, 0/1, or string literals in flags.
+// flag parses a boolean argument, accepting booleans, 0/1, or string literals read by flagWord.
 func (c *call) flag(name string) (bool, error) {
 	switch value := c.Args[name].(type) {
 	case nil:
@@ -381,7 +389,7 @@ func (c *call) flag(name string) (bool, error) {
 			return value == 1, nil
 		}
 	case string:
-		if parsed, ok := flags[strings.ToLower(strings.TrimSpace(value))]; ok {
+		if parsed, ok := flagWord(strings.ToLower(strings.TrimSpace(value))); ok {
 			return parsed, nil
 		}
 	}

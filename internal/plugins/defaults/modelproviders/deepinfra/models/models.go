@@ -78,17 +78,33 @@ func Read(item map[string]any, facts *provider.Facts) {
 	}
 }
 
-// Map of DeepInfra surface tags to internal model kinds.
-var surfaces = map[string]string{"chat": "chat", "embed": "embedding", "image-gen": "image", "tts": "speech", "stt": "transcription",
-	"video-gen": "video"}
+// surfaces returns the internal model kind of a DeepInfra surface tag, or false if the tag names none.
+func surfaces(tag string) (string, bool) {
+	switch tag {
+	case "chat":
+		return "chat", true
+	case "embed":
+		return "embedding", true
+	case "image-gen":
+		return "image", true
+	case "tts":
+		return "speech", true
+	case "stt":
+		return "transcription", true
+	case "video-gen":
+		return "video", true
+	}
+	return "", false
+}
 
 // surface maps DeepInfra tags to a model kind, preferring "chat" when present.
 func surface(tags []string) string {
 	if slices.Contains(tags, "chat") {
-		return surfaces["chat"]
+		kind, _ := surfaces("chat")
+		return kind
 	}
 	for _, tag := range tags {
-		if kind, ok := surfaces[tag]; ok {
+		if kind, ok := surfaces(tag); ok {
 			return kind
 		}
 	}

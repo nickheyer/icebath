@@ -92,19 +92,23 @@ func (m *manager) env() map[string]string {
 // granted reads the session variable op signin prints for a shell to evaluate: the variable's name, which is OP_SESSION_ and the ID op
 // gives the account, and the session token it is set to. It reads the export line POSIX shells take, the $env: line PowerShell takes
 // and a set command.
-var granted = regexp.MustCompile(`\b(OP_SESSION_[A-Za-z0-9_]+)(?:\s*=\s*|\s+)["']?([^"'\s;]+)`)
+// It is compiled on first use.
+var granted = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`\b(OP_SESSION_[A-Za-z0-9_]+)(?:\s*=\s*|\s+)["']?([^"'\s;]+)`)
+})
 
 // ambient marks a vault session backed by the 1Password desktop app, which does not require a session environment variable.
 const ambient = "app"
 
 // issued parses op signin stdout into "OP_SESSION_<id>=<token>", or returns "" if none was printed.
 func issued(stdout string) string {
+	session := granted()
 	for line := range strings.Lines(stdout) {
 		line = strings.TrimSpace(line)
 		if strings.HasPrefix(line, "#") {
 			continue
 		}
-		if found := granted.FindStringSubmatch(line); found != nil {
+		if found := session.FindStringSubmatch(line); found != nil {
 			return found[1] + "=" + found[2]
 		}
 	}

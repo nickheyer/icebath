@@ -32,12 +32,16 @@ type service struct {
 	// layouts caches decoded sheet row layouts and frame counts keyed by sheet path and revision.
 	mu      sync.Mutex
 	layouts map[string]layout
-	// changes carries the pet change signal to clients; seen holds the pet each profile's clients were last told about.
+	// changes carries the pet change signal to clients, and seen holds the pet each profile's clients were last told about.
 	changes *hooks.Changes
 	seenMu  sync.Mutex
 	seen    map[string]string
-	// unfollow stops the settings watcher that notices pet changes made outside the pet service, or is nil without one.
+	// followMu guards unfollow and closed.
+	followMu sync.Mutex
+	// unfollow stops the settings watcher that notices pet changes made outside the pet service, nil until the service is mounted.
 	unfollow func()
+	// closed is set by Close, so a mount that comes after it starts no watcher.
+	closed bool
 }
 
 // layout stores a sheet's ordered rows, per-row frame counts, and whether it includes looking poses.
@@ -52,14 +56,13 @@ func Register(registry *server.Registry, cfg *config.Config, pets *store.Store, 
 	s := &service{config: cfg, store: pets, hatches: hatches, monitor: mo, layouts: map[string]layout{}, changes: changes,
 		seen: map[string]string{}}
 	registry.Register(s)
-	// Pet settings edited anywhere else reach clients as a pet change too.
-	if changes != nil {
-		s.unfollow = cfg.Follow(s.noticed)
-	}
 }
 
 // Close stops the settings watcher when the server shuts down.
 func (s *service) Close() error {
+	s.followMu.Lock()
+	defer s.followMu.Unlock()
+	s.closed = true
 	if s.unfollow != nil {
 		s.unfollow()
 	}
@@ -73,8 +76,25 @@ func (s *service) installed(source string) {
 	}
 }
 
+// Mount serves the pet service to clients and starts noticing pet settings edited anywhere else, which reach clients as a pet change too.
 func (s *service) Mount(services *connect.Server) {
 	petv1connect.RegisterPetServiceHandler(services, s)
+	s.follow()
+}
+
+// follow starts the settings watcher once, when clients can first hear pet changes, unless the server already closed or no change carrier
+// exists. Every profile's pet is recorded right after the watcher starts, so the first edit made after that is told as a change.
+func (s *service) follow() {
+	if s.changes == nil {
+		return
+	}
+	s.followMu.Lock()
+	defer s.followMu.Unlock()
+	if s.unfollow != nil || s.closed {
+		return
+	}
+	s.unfollow = s.config.Follow(s.noticed)
+	s.noticed()
 }
 
 // pet converts an installed pet into its protobuf representation, caching decoded sheet metadata per revision.

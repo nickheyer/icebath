@@ -27,8 +27,18 @@ const (
 	forPages  = "pages"
 )
 
-// useOf maps role choice IDs to webv1.Use enum values.
-var useOf = map[string]webv1.Use{forBoth: webv1.Use_USE_BOTH, forSearch: webv1.Use_USE_SEARCH, forPages: webv1.Use_USE_PAGES}
+// useOf returns the webv1.Use enum value for a role choice ID, and Use_USE_UNSPECIFIED for any other ID.
+func useOf(id string) webv1.Use {
+	switch id {
+	case forBoth:
+		return webv1.Use_USE_BOTH
+	case forSearch:
+		return webv1.Use_USE_SEARCH
+	case forPages:
+		return webv1.Use_USE_PAGES
+	}
+	return webv1.Use_USE_UNSPECIFIED
+}
 
 // serviceRow represents a row in a backend's detail page.
 type serviceRow struct {
@@ -95,7 +105,7 @@ func (p *page) useFor(name string) tea.Cmd {
 	choices, current := p.uses(s)
 	intro := []string{"What " + s.GetTitle() + " does for the agent."}
 	pick := func(choice tui.Choice) tea.Cmd {
-		return p.choose(&webv1.ChooseRequest{Backend: name, Use: useOf[choice.ID]})
+		return p.choose(&webv1.ChooseRequest{Backend: name, Use: useOf(choice.ID)})
 	}
 	plan := needing(s)
 	if s.GetUsable() || plan == nil {
@@ -105,7 +115,7 @@ func (p *page) useFor(name string) tea.Cmd {
 	return f.Ask("", []cards.Field{keyField(s, plan)}, "Next", func(values map[string]string) tea.Cmd {
 		typed := strings.TrimSpace(values["value"])
 		return f.PickVerb(intro[0], choices, current, "Save", func(choice tui.Choice) tea.Cmd {
-			return p.keyed(plan.GetKey(), typed, &webv1.ChooseRequest{Backend: name, Use: useOf[choice.ID]}, f.End)
+			return p.keyed(plan.GetKey(), typed, &webv1.ChooseRequest{Backend: name, Use: useOf(choice.ID)}, f.End)
 		})
 	})
 }

@@ -17,8 +17,18 @@ const taskHeading = "icebath is working"
 // ErrNoCard indicates the chat does not support task cards (such as unthreaded Slack channels).
 var ErrNoCard = errors.New("This chat does not support task cards.")
 
-// taskWords maps task status constants to text labels for text-mode fallback.
-var taskWords = map[string]string{TaskRunning: "running", TaskDone: "done", TaskFailed: "failed"}
+// taskWord returns the text label for a task status in text-mode fallback, and an empty string when the status is unknown.
+func taskWord(status string) string {
+	switch status {
+	case TaskRunning:
+		return "running"
+	case TaskDone:
+		return "done"
+	case TaskFailed:
+		return "failed"
+	}
+	return ""
+}
 
 // card tracks tool call progress for a reply's task card or its editable text fallback.
 type card struct {
@@ -96,7 +106,7 @@ func (g *Gateway) cardText(ctx context.Context, f *follow, tasks []Task) {
 	}
 	lines := []string{taskHeading}
 	for _, task := range tasks {
-		lines = append(lines, "- "+task.Title+" - "+taskWords[task.Status])
+		lines = append(lines, "- "+task.Title+" - "+taskWord(task.Status))
 	}
 	t.mu.Lock()
 	t.lines = lines

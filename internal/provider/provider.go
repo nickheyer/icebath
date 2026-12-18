@@ -279,6 +279,8 @@ type Spec struct {
 	Evicts func(cfg *config.Config, route Route) time.Duration
 	// Assist configures Google Code Assist API behavior, or nil if unused.
 	Assist *Assist
+	// PromptRefused names the parts of icebath's system prompt the service refuses requests over
+	PromptRefused []string
 }
 
 // Lending declares the addresses a kind's borrowed credential may be sent to.
@@ -442,8 +444,10 @@ func (s Spec) Owns(address string) bool {
 }
 
 // effortTitles maps effort keys to UI labels.
-var effortTitles = map[string]string{"none": "No reasoning", "minimal": "Minimal", "low": "Low", "medium": "Medium", "high": "High",
-	"xhigh": "Extra high", "max": "Maximum"}
+var effortTitles = sync.OnceValue(func() map[string]string {
+	return map[string]string{"none": "No reasoning", "minimal": "Minimal", "low": "Low", "medium": "Medium", "high": "High",
+		"xhigh": "Extra high", "max": "Maximum"}
+})
 
 // EffortChoices returns every reasoning effort as an option.
 func EffortChoices() []config.Option {
@@ -869,18 +873,20 @@ type APIError struct {
 type Hints struct{ Retry, Compress, Rotate, Fallback bool }
 
 // kindHints maps ErrorKind values to default recovery hints when Reason is unset.
-var kindHints = map[ErrorKind]Hints{
-	ErrAuth:            {Rotate: true, Fallback: true},
-	ErrQuota:           {Rotate: true, Fallback: true},
-	ErrRateLimit:       {Retry: true, Rotate: true, Fallback: true},
-	ErrServer:          {Retry: true},
-	ErrNetwork:         {Retry: true},
-	ErrEmptyResponse:   {Retry: true},
-	ErrContextOverflow: {Retry: true, Compress: true},
-	ErrModelNotFound:   {Fallback: true},
-	ErrContentFilter:   {Fallback: true},
-	ErrInvalidRequest:  {Fallback: true},
-}
+var kindHints = sync.OnceValue(func() map[ErrorKind]Hints {
+	return map[ErrorKind]Hints{
+		ErrAuth:            {Rotate: true, Fallback: true},
+		ErrQuota:           {Rotate: true, Fallback: true},
+		ErrRateLimit:       {Retry: true, Rotate: true, Fallback: true},
+		ErrServer:          {Retry: true},
+		ErrNetwork:         {Retry: true},
+		ErrEmptyResponse:   {Retry: true},
+		ErrContextOverflow: {Retry: true, Compress: true},
+		ErrModelNotFound:   {Fallback: true},
+		ErrContentFilter:   {Fallback: true},
+		ErrInvalidRequest:  {Fallback: true},
+	}
+})
 
 func (e *APIError) Error() string {
 	if message := strs.Sentence(e.Message); e.Own && message != "" {
@@ -972,7 +978,7 @@ func (e *APIError) verdict() Hints {
 	if e.Reason != "" {
 		return e.Hints
 	}
-	return kindHints[e.Kind]
+	return kindHints()[e.Kind]
 }
 
 // Retryable reports whether the request may be retried without context compression.
@@ -1205,7 +1211,7 @@ func (r *Registry) ShortcutsKey() string {
 func (r *Registry) LaunchEnv() []string {
 	var names []string
 	for _, spec := range r.Specs() {
-		if spec.Mode != ModeACP {
+		if spec.Mode != ModeACP && spec.ProcessCommand == "" {
 			continue
 		}
 		for _, name := range append(slices.Clone(spec.ProcessCommandEnvVars), spec.ProcessArgsEnvVar) {

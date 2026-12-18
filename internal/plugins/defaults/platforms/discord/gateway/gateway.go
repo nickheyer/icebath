@@ -66,11 +66,12 @@ const (
 const taggedKept = 256
 
 // Pattern matching a Discord channel or message URL (guild ID or @me, and channel ID).
-var channelLink = regexp.MustCompile(`^https?://(?:(?:ptb|canary)\.)?discord(?:app)?\.com/channels/(@me|\d+)/(\d+)(?:/\d+)?/?$`)
+var channelLink = lazyRegexp(`^https?://(?:(?:ptb|canary)\.)?discord(?:app)?\.com/channels/(@me|\d+)/(\d+)(?:/\d+)?/?$`)
 
-// Maximum upload size per Discord server boost tier (and for DMs).
-var uploadLimits = map[discordgo.PremiumTier]int64{discordgo.PremiumTierNone: 10 << 20, discordgo.PremiumTier1: 10 << 20,
-	discordgo.PremiumTier2: 50 << 20, discordgo.PremiumTier3: 100 << 20}
+// lazyRegexp returns an accessor that compiles expr on first use and returns the same regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 // Cache TTL for DM member roles and max number of own message IDs tracked to ignore self-deletions.
 const (
@@ -86,8 +87,7 @@ const (
 )
 
 // final lists Discord REST error codes that cannot succeed on retry (missing resource, missing permissions, DMs disabled, invalid content).
-var final = map[int]bool{10003: true, 10004: true, 10008: true, 10013: true, 40005: true, 50001: true, 50006: true, 50007: true,
-	50008: true, 50013: true, 50024: true, 50035: true, 50083: true, 160005: true}
+var final = []int{10003, 10004, 10008, 10013, 40005, 50001, 50006, 50007, 50008, 50013, 50024, 50035, 50083, 160005}
 
 const hint = "You are on Discord. Markdown renders: bold, italic, strikethrough, headings, lists, quotes, inline code, and fenced code " +
 	"blocks with a language for highlighting. Tables do not render and appear as plain text, so prefer lists. Messages are limited to " +
@@ -114,7 +114,7 @@ func Register(registry *gateway.Registry, sounds *speech.Speech, listed *skills.
 		// Channel or message URLs map directly to that channel. Otherwise parse chatID:threadID.
 		Address: func(address string) gateway.Chat {
 			address = strings.TrimSpace(address)
-			if found := channelLink.FindStringSubmatch(address); found != nil {
+			if found := channelLink().FindStringSubmatch(address); found != nil {
 				return gateway.Chat{ID: found[2], Scope: strings.TrimPrefix(found[1], "@me")}
 			}
 			id, thread, _ := strings.Cut(address, ":")
@@ -207,6 +207,7 @@ type held struct {
 // connect authenticates the bot and opens the Discord gateway connection.
 func connect(ctx context.Context, link *gateway.Link, apps *gateway.Registry, sounds *speech.Speech, listed *skills.Registry,
 	commands *slash.Registry, offered *tools.Registry) (gateway.Connection, error) {
+	logsRouted.Do(routeLogs)
 	session, err := discordgo.New("Bot " + strings.TrimSpace(link.Config.GetString(discordconfig.Token)))
 	if err != nil {
 		return nil, err
@@ -444,8 +445,11 @@ func explained(err error) error {
 	return fmt.Errorf("Discord could not be reached: %w", err)
 }
 
-// Route discordgo warnings and errors through icebath's logger.
-func init() {
+// logsRouted guards the single assignment of discordgo's package logger, made before the first session is created.
+var logsRouted sync.Once
+
+// routeLogs sends discordgo warnings and errors through icebath's logger.
+func routeLogs() {
 	discordgo.Logger = func(level, _ int, format string, a ...any) {
 		line := fmt.Sprintf(format, a...)
 		switch level {
@@ -569,7 +573,7 @@ func (b *bot) rolesIn(server, user string, fresh bool) []string {
 }
 
 // Matches Discord user and role mentions in message text.
-var called = regexp.MustCompile(`<@[!&]?(\d+)>`)
+var called = lazyRegexp(`<@[!&]?(\d+)>`)
 
 // deleted notifies the host that a user deleted a message, naming its author when known and ignoring messages deleted by this bot.
 func (b *bot) deleted(channelID, guildID, id string) {
@@ -606,7 +610,7 @@ func (b *bot) mine(id string) bool {
 }
 
 // Matches Discord channel mentions in message text.
-var channelMark = regexp.MustCompile(`<#(\d+)>`)
+var channelMark = lazyRegexp(`<#(\d+)>`)
 
 // continued reports whether a message from another bot arrives inside the window its recent mention of this one opened, so the chunks
 // of a long handoff stay addressed, reply pings among them. A mention that admits the message, named, opens a window as long as the
@@ -686,9 +690,9 @@ func (b *bot) roleNames(guild string, roles []string) []string {
 
 // written resolves Discord user, role, and channel mentions in m.Content to readable names and strips mentions of this bot.
 func (b *bot) written(m *discordgo.Message) string {
-	self := b.self()
-	text := called.ReplaceAllStringFunc(m.Content, func(mention string) string {
-		id := called.FindStringSubmatch(mention)[1]
+	self, calls, marks := b.self(), called(), channelMark()
+	text := calls.ReplaceAllStringFunc(m.Content, func(mention string) string {
+		id := calls.FindStringSubmatch(mention)[1]
 		if strings.HasPrefix(mention, "<@&") {
 			if b.ownRole(m.GuildID, id) {
 				return ""
@@ -711,8 +715,8 @@ func (b *bot) written(m *discordgo.Message) string {
 		}
 		return mention
 	})
-	text = channelMark.ReplaceAllStringFunc(text, func(mark string) string {
-		if channel, err := b.session.State.Channel(channelMark.FindStringSubmatch(mark)[1]); err == nil && channel.Name != "" {
+	text = marks.ReplaceAllStringFunc(text, func(mark string) string {
+		if channel, err := b.session.State.Channel(marks.FindStringSubmatch(mark)[1]); err == nil && channel.Name != "" {
 			return "#" + channel.Name
 		}
 		return mark
@@ -970,14 +974,14 @@ func rejection(err error) int {
 
 // lost marks Discord refusals proving the bot lost a channel or person for good: the channel, server or user no longer exists, the bot
 // has no access to the channel, or the person takes no messages from it.
-var lost = map[int]bool{10003: true, 10004: true, 10013: true, 50001: true, 50007: true}
+var lost = []int{10003, 10004, 10013, 50001, 50007}
 
 // settledIn is settled for a send to place: a refusal proving the bot lost the channel itself is marked gone, so scheduled deliveries
 // stop trying it. Missing permissions count when the message carries no files, since only then is posting itself refused. A refusal
 // inside a thread loses only that thread.
 func settledIn(place gateway.Chat, files bool, err error) error {
 	if refused, ok := errors.AsType[*discordgo.RESTError](err); ok && place.Thread == "" && refused.Message != nil &&
-		(lost[refused.Message.Code] || refused.Message.Code == 50013 && !files) {
+		(slices.Contains(lost, refused.Message.Code) || refused.Message.Code == 50013 && !files) {
 		return gateway.RefuseGone(fmt.Errorf("Discord rejected the request: %s", refused.Message.Message))
 	}
 	return settled(err)
@@ -985,7 +989,7 @@ func settledIn(place gateway.Chat, files bool, err error) error {
 
 // settled wraps permanent Discord API errors with gateway.Refuse so the host does not retry them.
 func settled(err error) error {
-	if refused, ok := errors.AsType[*discordgo.RESTError](err); ok && refused.Message != nil && final[refused.Message.Code] {
+	if refused, ok := errors.AsType[*discordgo.RESTError](err); ok && refused.Message != nil && slices.Contains(final, refused.Message.Code) {
 		return gateway.Refuse(fmt.Errorf("Discord rejected the request: %s", refused.Message.Message))
 	}
 	return err
@@ -1299,14 +1303,18 @@ func (b *bot) mentions() *discordgo.MessageAllowedMentions {
 	return allowed
 }
 
-// uploadLimit returns the maximum attachment size for the guild's boost tier, or the default limit.
+// uploadLimit returns the maximum attachment size for the guild's boost tier: 50 MiB at tier 2, 100 MiB at tier 3, and 10 MiB without
+// boosts, at tier 1, for an unknown tier and outside a server.
 func (b *bot) uploadLimit(place gateway.Chat) int64 {
 	if guild, err := b.session.State.Guild(place.Scope); err == nil {
-		if limit, ok := uploadLimits[guild.PremiumTier]; ok {
-			return limit
+		switch guild.PremiumTier {
+		case discordgo.PremiumTier2:
+			return 50 << 20
+		case discordgo.PremiumTier3:
+			return 100 << 20
 		}
 	}
-	return uploadLimits[discordgo.PremiumTierNone]
+	return 10 << 20
 }
 
 // Edit updates a previously sent message or ephemeral command reply.
@@ -1341,7 +1349,7 @@ func (b *bot) Edit(ctx context.Context, place gateway.Chat, id string, out gatew
 func (b *bot) Delete(ctx context.Context, place gateway.Chat, id string) error {
 	if command := b.answering(id); command != nil {
 		err := b.session.FollowupMessageDelete(command, id, discordgo.WithContext(ctx))
-		if expired[rejection(err)] {
+		if slices.Contains(expired, rejection(err)) {
 			return gateway.Refuse(fmt.Errorf("Discord no longer allows deleting this command response: %w", err))
 		}
 		return settled(err)

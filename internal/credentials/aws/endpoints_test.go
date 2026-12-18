@@ -21,24 +21,24 @@ func TestEndpoints(t *testing.T) {
 	}{
 		// "| US East (Ohio) | us-east-2 | sts.us-east-2.amazonaws.com <br /> sts-fips.us-east-2.api.aws <br /> sts.us-east-2.api.aws <br />
 		// sts-fips.us-east-2.amazonaws.com |"
-		{STS, "us-east-2", none, "sts.us-east-2.amazonaws.com"},
-		{STS, "us-east-2", fips, "sts-fips.us-east-2.amazonaws.com"},
-		{STS, "us-east-2", dual, "sts.us-east-2.api.aws"},
-		{STS, "us-east-2", both, "sts-fips.us-east-2.api.aws"},
+		{STS(), "us-east-2", none, "sts.us-east-2.amazonaws.com"},
+		{STS(), "us-east-2", fips, "sts-fips.us-east-2.amazonaws.com"},
+		{STS(), "us-east-2", dual, "sts.us-east-2.api.aws"},
+		{STS(), "us-east-2", both, "sts-fips.us-east-2.api.aws"},
 		// "| Canada West (Calgary) | ca-west-1 | sts.ca-west-1.amazonaws.com <br /> sts-fips.ca-west-1.amazonaws.com <br />
 		// sts-fips.ca-west-1.api.aws <br /> sts.ca-west-1.api.aws |"
-		{STS, "ca-west-1", both, "sts-fips.ca-west-1.api.aws"},
+		{STS(), "ca-west-1", both, "sts-fips.ca-west-1.api.aws"},
 		// "| Europe (Ireland) | eu-west-1 | sts.eu-west-1.amazonaws.com <br /> sts.eu-west-1.api.aws |"
-		{STS, "eu-west-1", none, "sts.eu-west-1.amazonaws.com"},
-		{STS, "eu-west-1", dual, "sts.eu-west-1.api.aws"},
-		{STS, "eu-west-1", fips, ""},
-		{STS, "eu-west-1", both, ""},
+		{STS(), "eu-west-1", none, "sts.eu-west-1.amazonaws.com"},
+		{STS(), "eu-west-1", dual, "sts.eu-west-1.api.aws"},
+		{STS(), "eu-west-1", fips, ""},
+		{STS(), "eu-west-1", both, ""},
 		// "| AWS GovCloud (US-West) | us-gov-west-1 | sts.us-gov-west-1.amazonaws.com <br /> sts.us-gov-west-1.api.aws |", and the SDK's
 		// "us-gov-west-1 (FIPSVariant): \"sts.us-gov-west-1.amazonaws.com\""
-		{STS, "us-gov-west-1", none, "sts.us-gov-west-1.amazonaws.com"},
-		{STS, "us-gov-west-1", fips, "sts.us-gov-west-1.amazonaws.com"},
-		{STS, "us-gov-west-1", dual, "sts.us-gov-west-1.api.aws"},
-		{STS, "us-gov-west-1", both, ""},
+		{STS(), "us-gov-west-1", none, "sts.us-gov-west-1.amazonaws.com"},
+		{STS(), "us-gov-west-1", fips, "sts.us-gov-west-1.amazonaws.com"},
+		{STS(), "us-gov-west-1", dual, "sts.us-gov-west-1.api.aws"},
+		{STS(), "us-gov-west-1", both, ""},
 		// "| US East (N. Virginia) | us-east-1 | oidc.us-east-1.amazonaws.com <br /> oidc-fips.us-east-1.api.aws <br /> oidc.us-east-1.api.aws |"
 		{SSOOIDC, "us-east-1", none, "oidc.us-east-1.amazonaws.com"},
 		{SSOOIDC, "us-east-1", dual, "oidc.us-east-1.api.aws"},
@@ -57,9 +57,9 @@ func TestEndpoints(t *testing.T) {
 		// docs.amazonaws.cn/en_us/general/latest/gr/endpoints-Beijing.html: "sts.cn-north-1.amazonaws.com.cn <br />
 		// sts.cn-north-1.api.amazonwebservices.com.cn", "portal.sso.cn-north-1.amazonaws.com.cn <br />
 		// portal.sso.cn-north-1.api.amazonwebservices.com.cn", and no FIPS host
-		{STS, "cn-north-1", none, "sts.cn-north-1.amazonaws.com.cn"},
-		{STS, "cn-north-1", dual, "sts.cn-north-1.api.amazonwebservices.com.cn"},
-		{STS, "cn-north-1", fips, ""},
+		{STS(), "cn-north-1", none, "sts.cn-north-1.amazonaws.com.cn"},
+		{STS(), "cn-north-1", dual, "sts.cn-north-1.api.amazonwebservices.com.cn"},
+		{STS(), "cn-north-1", fips, ""},
 		{SSO, "cn-north-1", none, "portal.sso.cn-north-1.amazonaws.com.cn"},
 		{SSO, "cn-north-1", dual, "portal.sso.cn-north-1.api.amazonwebservices.com.cn"},
 		{sampleControl, "cn-north-1", fips, ""},
@@ -132,7 +132,7 @@ func TestRegionsStayOutOfHosts(t *testing.T) {
 				t.Errorf("invalid region %q produced URL %s", region, address)
 			}
 		}
-		for _, service := range []Service{sample, sampleControl, sampleStacked, STS, SSO, SSOOIDC} {
+		for _, service := range []Service{sample, sampleControl, sampleStacked, STS(), SSO, SSOOIDC} {
 			for _, v := range variants {
 				if host := service.host(region, v); host != "" {
 					t.Errorf("invalid region %q produced %s host %s", region, service.Title, host)

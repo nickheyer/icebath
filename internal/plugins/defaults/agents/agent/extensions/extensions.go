@@ -236,8 +236,8 @@ const (
 // heardLimit is the timeout for notifying an extension of a fork tool invocation.
 const heardLimit = 5 * time.Second
 
-// toolKind identifies registered extension tools for fork tool-call notifications.
-var toolKind = extensions.KindOf(&protocolv1.Tool{})
+// toolKind identifies registered extension tools for fork tool-call notifications, read from the message descriptor on first use.
+var toolKind = sync.OnceValue(func() string { return extensions.KindOf(&protocolv1.Tool{}) })
 
 // fork starts a background session fork scoped to the extension's tools and optional helper task.
 func (a answers) fork(ctx context.Context, asker extensions.Asker, request proto.Message) (proto.Message, error) {
@@ -398,7 +398,7 @@ func (a answers) heard(asker extensions.Asker) func(ctx context.Context, fork, t
 			}
 		}
 		notice := &protocolv1.ForkTool{Fork: fork, Tool: tool, Arguments: arguments}
-		if err := guest.Ask(ctx, toolKind, key, notice, nil, heardLimit); err != nil && ctx.Err() == nil {
+		if err := guest.Ask(ctx, toolKind(), key, notice, nil, heardLimit); err != nil && ctx.Err() == nil {
 			log.Debug().Str("extension", name).Str("fork", fork).Str("tool", tool).Err(err).Msg("Failed to notify extension of fork tool call")
 		}
 	}

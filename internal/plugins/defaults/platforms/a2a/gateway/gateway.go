@@ -34,7 +34,7 @@ const (
 )
 
 // reserved lists top-level URL path segments reserved for server endpoints.
-var reserved = map[string]bool{"health": true, "metrics": true, ".well-known": true}
+var reserved = []string{"health", "metrics", ".well-known"}
 
 // hint instructs the model how to treat incoming A2A peer messages.
 const hint = "You are reachable over the A2A (Agent-to-Agent) protocol. Messages prefixed with [A2A inbound ...] come from another agent, " +
@@ -66,10 +66,7 @@ func Register(registry *gateway.Registry, toolset *tools.Registry) *Agents {
 		Hint:      hint,
 		Soundless: true,
 		Access:    a2aconfig.Shape,
-		Ready: func(cfg *config.Config) bool {
-			return securityOf(cfg).refusal() == nil
-		},
-		Connect: s.connect,
+		Connect:   s.connect,
 	}
 	registry.Register(s)
 	return s
@@ -276,7 +273,7 @@ func (s *Agents) connect(_ context.Context, link *gateway.Link) (gateway.Connect
 		nearby:       nearby(link.Env()),
 	}
 	a.shownSlug = slugOf(written(cfg, a2aconfig.Path))
-	if reserved[a.slug] {
+	if slices.Contains(reserved, a.slug) {
 		return nil, fmt.Errorf("Path %s is reserved by A2A. Configure a different path in /settings a2a.", a.shownSlug)
 	}
 	a.security = securityOf(cfg)
@@ -302,22 +299,12 @@ func (s *Agents) connect(_ context.Context, link *gateway.Link) (gateway.Connect
 	case a.security.unusable() && a.security.bearer != "":
 		link.Tell("Agent tokens in /settings a2a have no name:token pair (expected alice:token1,bob:token2), so only the shared token " +
 			"is accepted. Fix the agent tokens to let named agents connect.")
-	case a.security.unusable():
-		link.Tell("Agent tokens in /settings a2a have no name:token pair (expected alice:token1,bob:token2), so every request is " +
-			"refused until they are fixed.")
 	case a.security.skipped > 0:
 		link.Tell(fmt.Sprintf("%d agent token entries in /settings a2a are not name:token pairs and were ignored.", a.security.skipped))
 	}
-	switch {
-	case a.security.narrowed():
+	if a.security.narrowed() {
 		link.Tell("Your A2A agent only accepts local requests because no token is configured. Set a token in /settings a2a to listen on " +
 			written(cfg, a2aconfig.Host) + ".")
-	case a.security.closed():
-		link.Tell("Your A2A agent is reachable externally but has no trusted peers, so all requests will be rejected. " +
-			"Add peers under Trusted agents in /settings a2a, or enable Any agent.")
-	case a.security.unlisted():
-		link.Tell("Your A2A agent requires a token but lists no trusted agents, so all requests will be rejected. " +
-			"Add peers under Trusted agents in /settings a2a, or enable Any agent.")
 	}
 	link.Log().Info().Str("address", a.told()).Str("path", a.shownSlug).Bool("guarded", !a.security.local()).
 		Msg("A2A agent started")

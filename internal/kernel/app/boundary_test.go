@@ -480,8 +480,8 @@ func TestHeadlessBinaryTypeChecks(t *testing.T) {
 	}
 }
 
-// TestHeadlessFilesNeverMentionTheTerminalKit verifies that non-app Go files under cmd, internal, and pkg/harness do not mention terminal UI
-// package paths or toolkit names.
+// TestHeadlessFilesNeverMentionTheTerminalKit verifies that non-app Go files under cmd, internal, and pkg/harness do not mention
+// terminal UI package paths or toolkit names.
 func TestHeadlessFilesNeverMentionTheTerminalKit(t *testing.T) {
 	root, _ := module(t)
 	words := []string{"pkg/tui", "pkg/ui", "pkg/term/emu", "bubbletea", "charm.land/", "ultraviolet", "colorprofile", "internal/kernel/app"}

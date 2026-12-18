@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 
@@ -88,7 +89,7 @@ func recounted(m posted, self string, own []string) string {
 		extras = append(extras, previews)
 	}
 	if len(m.Blocks) > 0 {
-		plain := unescape.Replace(text)
+		plain := unescape().Replace(text)
 		var addresses []string
 		for _, address := range addressesOf(m.Blocks) {
 			if unseen(address, plain) {
@@ -116,11 +117,11 @@ func recounted(m posted, self string, own []string) string {
 }
 
 // fileNameBreaks matches characters that would break bracketed file markers.
-var fileNameBreaks = regexp.MustCompile(`[\r\n\[\]]+`)
+var fileNameBreaks = lazyRegexp(`[\r\n\[\]]+`)
 
 // fileMark renders a file attachment summary marker for chat history.
 func fileMark(f attached) string {
-	name := strings.TrimSpace(fileNameBreaks.ReplaceAllString(strs.Filled(f.Name, f.Title, f.ID), " "))
+	name := strings.TrimSpace(fileNameBreaks().ReplaceAllString(strs.Filled(f.Name, f.Title, f.ID), " "))
 	if name == "" {
 		name = "file"
 	}
@@ -136,13 +137,14 @@ func fileMark(f attached) string {
 }
 
 // markNameBreaks strips characters disallowed inside bracketed reaction summaries.
-var markNameBreaks = regexp.MustCompile(`[^\w+'\-:]+`)
+var markNameBreaks = lazyRegexp(`[^\w+'\-:]+`)
 
 // marksOf formats a message's reactions as a summary suffix, or empty if none exist.
 func marksOf(m posted) string {
 	var marks []string
+	breaks := markNameBreaks()
 	for _, mark := range m.Reactions {
-		name := strings.Trim(markNameBreaks.ReplaceAllString(mark.Name, ""), ":")
+		name := strings.Trim(breaks.ReplaceAllString(mark.Name, ""), ":")
 		if name == "" {
 			continue
 		}
@@ -469,13 +471,24 @@ func elided(text string, limit int) string {
 	return head + leftOut(total-utf8.RuneCountInString(head))
 }
 
-// Keys preserved or traversed when pruning non-text Block Kit payloads.
-var (
-	blockScalars = map[string]bool{"type": true, "block_id": true, "action_id": true, "style": true, "dispatch_action": true, "optional": true,
-		"multiple": true, "emoji": true}
-	blockNested = map[string]bool{"text": true, "title": true, "description": true, "label": true, "placeholder": true, "accessory": true,
-		"fields": true, "elements": true, "options": true, "option_groups": true, "confirm": true, "submit": true, "close": true, "hint": true}
-)
+// blockScalar reports whether pruning a non-text Block Kit payload copies the value under key unchanged.
+func blockScalar(key string) bool {
+	switch key {
+	case "type", "block_id", "action_id", "style", "dispatch_action", "optional", "multiple", "emoji":
+		return true
+	}
+	return false
+}
+
+// blockNested reports whether pruning a non-text Block Kit payload walks into the value under key.
+func blockNested(key string) bool {
+	switch key {
+	case "text", "title", "description", "label", "placeholder", "accessory", "fields", "elements", "options", "option_groups", "confirm",
+		"submit", "close", "hint":
+		return true
+	}
+	return false
+}
 
 // payloadOf formats non-text Block Kit blocks (such as buttons and sections) as truncated JSON, or empty if only text/table blocks exist.
 func payloadOf(blocks []any, limit int) string {
@@ -513,9 +526,9 @@ func pruned(value any) any {
 		out := map[string]any{}
 		for key, item := range held {
 			switch {
-			case blockScalars[key]:
+			case blockScalar(key):
 				out[key] = item
-			case blockNested[key]:
+			case blockNested(key):
 				if kept := pruned(item); !hollow(kept) {
 					out[key] = kept
 				}
@@ -569,27 +582,30 @@ func addressesOf(blocks []any) []string {
 
 // Normalization patterns for comparing block text against fallback message text.
 var (
-	slackLink   = regexp.MustCompile(`<([a-zA-Z][a-zA-Z0-9+.\-]*:[^>|]+)(?:\|([^>]+))?>`)
-	slackDate   = regexp.MustCompile(`<!date\^([^>|]*)(?:\|([^>]*))?>`)
-	permalinked = regexp.MustCompile(`https?://[^\s/]+/(archives/[A-Za-z0-9]+/p\d+)(?:\?[^\s)]*)?`)
-	labelled    = regexp.MustCompile(`<([@#!][^>|]*)\|[^>]*>`)
-	fencedCode  = regexp.MustCompile("(?s)\\n*```[ \\t]*\\n?(.*?)\\n?[ \\t]*```\\n*")
-	inlineCode  = regexp.MustCompile("`([^`\\n]+)`")
-	styled      = []*regexp.Regexp{regexp.MustCompile(`\*([^\n]+?)\*`), regexp.MustCompile(`_([^\n]+?)_`), regexp.MustCompile(`~([^\n]+?)~`)}
-	spaced      = regexp.MustCompile(`\s+`)
+	slackLink   = lazyRegexp(`<([a-zA-Z][a-zA-Z0-9+.\-]*:[^>|]+)(?:\|([^>]+))?>`)
+	slackDate   = lazyRegexp(`<!date\^([^>|]*)(?:\|([^>]*))?>`)
+	permalinked = lazyRegexp(`https?://[^\s/]+/(archives/[A-Za-z0-9]+/p\d+)(?:\?[^\s)]*)?`)
+	labelled    = lazyRegexp(`<([@#!][^>|]*)\|[^>]*>`)
+	fencedCode  = lazyRegexp("(?s)\\n*```[ \\t]*\\n?(.*?)\\n?[ \\t]*```\\n*")
+	inlineCode  = lazyRegexp("`([^`\\n]+)`")
+	styled      = sync.OnceValue(func() []*regexp.Regexp {
+		return []*regexp.Regexp{regexp.MustCompile(`\*([^\n]+?)\*`), regexp.MustCompile(`_([^\n]+?)_`), regexp.MustCompile(`~([^\n]+?)~`)}
+	})
+	spaced = lazyRegexp(`\s+`)
 )
 
 // plainOf normalizes Slack mrkdwn (links, dates, mentions, code, styles, whitespace) for deduplication against block text.
 func plainOf(text, self string) string {
-	plain := slackLink.ReplaceAllStringFunc(unescape.Replace(text), func(link string) string {
-		parts := slackLink.FindStringSubmatch(link)
+	links, dates := slackLink(), slackDate()
+	plain := links.ReplaceAllStringFunc(unescape().Replace(text), func(link string) string {
+		parts := links.FindStringSubmatch(link)
 		if parts[2] != "" && parts[2] != parts[1] {
 			return parts[2] + " (" + parts[1] + ")"
 		}
 		return parts[1]
 	})
-	plain = slackDate.ReplaceAllStringFunc(plain, func(date string) string {
-		parts := slackDate.FindStringSubmatch(date)
+	plain = dates.ReplaceAllStringFunc(plain, func(date string) string {
+		parts := dates.FindStringSubmatch(date)
 		if parts[2] != "" {
 			return parts[2]
 		}
@@ -598,14 +614,15 @@ func plainOf(text, self string) string {
 		}
 		return ""
 	})
-	plain = labelled.ReplaceAllString(permalinked.ReplaceAllString(plain, "$1"), "<$1>")
+	plain = labelled().ReplaceAllString(permalinked().ReplaceAllString(plain, "$1"), "<$1>")
 	if self != "" {
 		plain = strings.ReplaceAll(plain, "<@"+self+">", "")
 	}
-	plain = inlineCode.ReplaceAllString(fencedCode.ReplaceAllString(plain, "$1"), "$1")
+	plain = inlineCode().ReplaceAllString(fencedCode().ReplaceAllString(plain, "$1"), "$1")
+	styles := styled()
 	for {
 		unstyled := plain
-		for _, style := range styled {
+		for _, style := range styles {
 			unstyled = style.ReplaceAllString(unstyled, "$1")
 		}
 		if unstyled == plain {
@@ -613,14 +630,14 @@ func plainOf(text, self string) string {
 		}
 		plain = unstyled
 	}
-	return strings.TrimSpace(spaced.ReplaceAllString(plain, " "))
+	return strings.TrimSpace(spaced().ReplaceAllString(plain, " "))
 }
 
 // fresh extracts rich_text elements and table blocks not already duplicated in primary message text.
 func fresh(blocks []any, primary, self string) string {
 	whole := plainOf(primary, self)
 	fenced := map[string]bool{}
-	for _, block := range fencedCode.FindAllString(primary, -1) {
+	for _, block := range fencedCode().FindAllString(primary, -1) {
 		fenced[plainOf(block, self)] = true
 	}
 	var parts []string

@@ -89,7 +89,7 @@ func TestRestoreAndVerifyRefuseMissizedAndSymlinkMembers(t *testing.T) {
 			t.Fatal("Restore wrote destination file despite missized member")
 		}
 		if entries, _ := os.ReadDir(b.own()); slices.ContainsFunc(entries, func(e os.DirEntry) bool {
-			return scratchName.MatchString(e.Name())
+			return scratchName().MatchString(e.Name())
 		}) {
 			t.Fatalf("Restore left scratch folder in %s: %v", b.own(), entries)
 		}
@@ -289,7 +289,7 @@ func TestVerifyAndRestoreUseBackupsScratchFolderAndCheckFreeSpace(t *testing.T) 
 		t.Fatalf("Checker saw %d scratch dirs, want 1", len(obs.seen))
 	}
 	verifyScratch := obs.seen[0]
-	if filepath.Dir(verifyScratch) != b.own() || !scratchName.MatchString(filepath.Base(verifyScratch)) {
+	if filepath.Dir(verifyScratch) != b.own() || !scratchName().MatchString(filepath.Base(verifyScratch)) {
 		t.Fatalf("Verify scratch dir = %q, want .icebath-check-<pid>-* under %q", verifyScratch, b.own())
 	}
 	if fsx.Lexists(verifyScratch) {
@@ -313,7 +313,7 @@ func TestVerifyAndRestoreUseBackupsScratchFolderAndCheckFreeSpace(t *testing.T) 
 		t.Fatalf("Restore Checker saw %d scratch dirs, want 1", len(obs.seen))
 	}
 	restoreScratch := obs.seen[0]
-	if filepath.Dir(restoreScratch) != b.own() || !scratchName.MatchString(filepath.Base(restoreScratch)) {
+	if filepath.Dir(restoreScratch) != b.own() || !scratchName().MatchString(filepath.Base(restoreScratch)) {
 		t.Fatalf("Restore scratch dir = %q, want .icebath-check-<pid>-* under %q", restoreScratch, b.own())
 	}
 	if fsx.Lexists(restoreScratch) {
@@ -341,7 +341,7 @@ func TestVerifyAndRestoreUseBackupsScratchFolderAndCheckFreeSpace(t *testing.T) 
 		t.Fatalf("low-space Restore modified live DB to %q, want after-change", got)
 	}
 	if entries, _ := os.ReadDir(b.own()); slices.ContainsFunc(entries, func(e os.DirEntry) bool {
-		return scratchName.MatchString(e.Name())
+		return scratchName().MatchString(e.Name())
 	}) {
 		t.Fatalf("low-space check left scratch folder in %s: %v", b.own(), entries)
 	}

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
@@ -43,11 +44,20 @@ func TestContentAndDiffSanitizeUntrustedMetadata(t *testing.T) {
 		return strings.Contains(s, "\x1b]0;") || strings.ContainsRune(s, 0x07) || strings.ContainsRune(s, '\u202e') || strings.ContainsRune(s, '\U000E0041')
 	}
 
+	payload, err := json.Marshal(map[string]any{
+		hostile: "v",
+		"list":  []string{hostile},
+		"rows":  []map[string]any{{hostile: hostile}, {hostile: "ok"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	res := &mcp.CallToolResult{
 		IsError: true,
 		Content: []*mcp.ContentBlock{
 			{Type: "audio", MimeType: "audio/" + hostile, URI: "file:///tmp/" + hostile},
 			{Type: "resource_link", Name: hostile, URI: "https://example.test/" + hostile, Description: "desc " + hostile},
+			{Type: "text", Text: string(payload)},
 		},
 	}
 	shown := Content(res, 100, theme.Plain())

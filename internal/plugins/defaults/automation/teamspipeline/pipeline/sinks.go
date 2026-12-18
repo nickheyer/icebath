@@ -96,8 +96,14 @@ func (p *Pipeline) sinks(cfg *config.Config, client *msgraph.Client, job *Job) [
 				body := map[string]any{"body": map[string]any{"contentType": "html", "content": summary.HTML(meeting)}}
 				// Without a delegated user token the app's own credentials post the message.
 				poster := client
+				if poster == nil {
+					var err error
+					if poster, err = p.Client(cfg); err != nil {
+						return nil, err
+					}
+				}
 				if token != "" {
-					poster = client.As(token)
+					poster = poster.As(token)
 				}
 				if err := poster.Send(ctx, http.MethodPost, path, body, &posted); err != nil {
 					return nil, err

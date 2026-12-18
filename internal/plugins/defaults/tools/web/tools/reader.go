@@ -9,20 +9,9 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/web"
 )
 
-// Fetch retrieves and extracts pages for internal callers (such as @url references) using web_extract's validation, caching, and truncation rules.
-func (r *registrant) Fetch(ctx context.Context, cfg *config.Config, session string, urls []string) ([]*web.Page, error) {
-	items := make([]any, len(urls))
-	for i, url := range urls {
-		items[i] = url
-	}
-	asked, blocked := validate(cfg, items)
-	if blocked {
-		return nil, errors.New("Blocked: URL appears to contain an API key or token; secrets must not be sent in URLs.")
-	}
-	call := &tools.Call{SessionID: session, Env: &tools.Env{Config: cfg}}
-	fixed := asked.invalid
-	var safe []string
-	var positions []int
+// screened separates validated URLs into policy/safety failures and safe fetch targets.
+func (r *registrant) screened(cfg *config.Config, asked wanted) (fixed map[int]*web.Page, safe []string, positions []int) {
+	fixed = asked.invalid
 	for i, url := range asked.urls {
 		if block := web.Blocked(cfg, url); block != nil {
 			fixed[asked.positions[i]] = &web.Page{URL: url, Error: block.Message, Blocked: block}
@@ -35,6 +24,21 @@ func (r *registrant) Fetch(ctx context.Context, cfg *config.Config, session stri
 			fixed[asked.positions[i]] = web.Unread(url, web.BlockedPrivate)
 		}
 	}
+	return fixed, safe, positions
+}
+
+// Fetch retrieves and extracts pages for internal callers (such as @url references) using web_extract's validation, caching, and truncation rules.
+func (r *registrant) Fetch(ctx context.Context, cfg *config.Config, session string, urls []string) ([]*web.Page, error) {
+	items := make([]any, len(urls))
+	for i, url := range urls {
+		items[i] = url
+	}
+	asked, blocked := validate(cfg, items)
+	if blocked {
+		return nil, errors.New("Blocked: URL appears to contain an API key or token. Secrets must not be sent in URLs.")
+	}
+	call := &tools.Call{SessionID: session, Env: &tools.Env{Config: cfg}}
+	fixed, safe, positions := r.screened(cfg, asked)
 	var pages []*web.Page
 	if len(safe) > 0 {
 		backend, err := r.backends.Serving(cfg, web.Reading)

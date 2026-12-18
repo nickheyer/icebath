@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -15,13 +14,13 @@ import (
 )
 
 // declaredTable matches CREATE TABLE IF NOT EXISTS statements in schema DDL fragments.
-var declaredTable = regexp.MustCompile(`(?i)CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(`)
+var declaredTable = lazyRegexp(`(?i)CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(`)
 
 // declaredTables caches lowercase table names parsed from tableFragments.
 var declaredTables = sync.OnceValue(func() map[string]bool {
 	out := map[string]bool{}
-	for _, ddl := range tableFragments {
-		for _, found := range declaredTable.FindAllStringSubmatch(ddl, -1) {
+	for _, ddl := range tableFragments() {
+		for _, found := range declaredTable().FindAllStringSubmatch(ddl, -1) {
 			out[strings.ToLower(found[1])] = true
 		}
 	}

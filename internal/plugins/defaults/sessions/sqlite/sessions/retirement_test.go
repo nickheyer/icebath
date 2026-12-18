@@ -1124,3 +1124,55 @@ func TestRuntimeDeleteIsOneWrite(t *testing.T) {
 		t.Fatalf("late worker execution write restored %d rows", n)
 	}
 }
+
+// TestResolveUnknownRetiresWorkerAndAllowsDeletingArchivedSession reproduces deleting an archived session left with an
+// unknown admission and unknown worker execution from an earlier process epoch.
+func TestResolveUnknownRetiresWorkerAndAllowsDeletingArchivedSession(t *testing.T) {
+	t.Parallel()
+	st, _ := openTestStore(t, t.TempDir())
+	ctx := t.Context()
+
+	id := authoritySession(t, st)
+	fencedExec(t, st, `UPDATE sessions SET archived = 1 WHERE id = ?`, id)
+	ledgerInsert(t, st, "adm-lost", id, `["`+id+`"]`, "unknown", "", int64(1), int64(1))
+	endsWorker(t, st, "admission-worker:adm-lost", id, "unknown")
+
+	// Direct delete refuses until the unknown execution is resolved.
+	if _, err := st.Delete(ctx, id); err == nil {
+		t.Fatal("Delete succeeded with unknown admission and worker, want unknown_execution refusal")
+	} else {
+		refusedWith(t, err, fault.ReasonUnknownExecution, "archived unknown turn")
+	}
+
+	// Resolve finds the archived session by ID and ResolveUnknown under a newer epoch retires both admission and worker.
+	resolved, err := st.Resolve(ctx, "default", id)
+	if err != nil || resolved.GetId() != id || !resolved.GetArchived() {
+		t.Fatalf("Resolve(archived) = %+v, %v, want archived session %s", resolved, err, id)
+	}
+	if _, err := st.Epochs().BeginEpoch(ctx, "first"); err != nil {
+		t.Fatal(err)
+	}
+	epoch2, err := st.Epochs().BeginEpoch(ctx, "restart")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Ledger().ResolveUnknown(ctx, epoch2, "adm-lost", 1, "", nil); err != nil {
+		t.Fatalf("ResolveUnknown on archived session failed: %v", err)
+	}
+
+	// Reading the updated fences and deleting via the runtime mutator permanently removes the archived session.
+	refreshed, err := st.Resolve(ctx, "default", id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mutSend(t, st, epoch2, id, "req-delete-archived",
+		authority.Revision(refreshed.GetRuntimeRevision()), authority.Generation(refreshed.GetRuntimeGeneration()),
+		authority.Delete{}); err != nil {
+		t.Fatalf("Delete after ResolveUnknown failed: %v", err)
+	}
+	goneForGood(t, st, "archived session deleted after ResolveUnknown", id)
+	if n := readCount(t, st, `SELECT (SELECT COUNT(*) FROM admissions WHERE session_id = ?1) +
+		(SELECT COUNT(*) FROM worker_executions WHERE session_id = ?1)`, id); n != 0 {
+		t.Fatalf("delete left %d live admission/worker rows", n)
+	}
+}

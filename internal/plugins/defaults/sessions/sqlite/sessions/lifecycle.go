@@ -38,7 +38,7 @@ const discardBlockers = `SELECT 1 FROM admissions WHERE session_id = ?1
 
 func (s *store) End(ctx context.Context, id, reason string) error {
 	if !sessions.Boundary(reason) && reason != sessions.EndImported && !sessions.IsLedger(reason) {
-		return fault.Refuse(fault.ReasonInvalidParams, "reason", "invalid conversation end reason")
+		return fault.Refuse(fault.ReasonInvalidParams, "reason", "The end reason is not a valid way to end a conversation.")
 	}
 	var ended bool
 	err := s.write(ctx, func(tx *sql.Tx) error {

@@ -32,6 +32,8 @@ type Provider struct {
 	Create func(ctx context.Context, cfg *config.Config, task string) (*Session, error)
 	// Closes the remote browser session by ID.
 	Close func(ctx context.Context, cfg *config.Config, id string) bool
+	// Fetches a URL through the provider's HTTP service when available.
+	Fetch func(ctx context.Context, cfg *config.Config, url string, headers map[string]string, timeout time.Duration) (string, error)
 	// Pricing description shown to users, or empty if omitted.
 	Cost string
 	// Probes provider status, live-view URL, and readiness (defaults to Available if nil).

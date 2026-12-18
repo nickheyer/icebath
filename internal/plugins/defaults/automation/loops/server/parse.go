@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -19,17 +20,22 @@ import (
 const Complete = "LOOP_COMPLETE"
 
 var (
-	timesFlag    = regexp.MustCompile(`\s--times\s+(\S+)`)
-	untilFlag    = regexp.MustCompile(`(?s)\s--until\s+(.+)$`)
-	laterFlag    = regexp.MustCompile(`(^|\s)--later(\s|$)`)
-	foreverFlag  = regexp.MustCompile(`(^|\s)--forever(\s|$)`)
-	bareNumber   = regexp.MustCompile(`^\d+(\.\d+)?$`)
-	completeLine = regexp.MustCompile(`(?im)^\s*LOOP_COMPLETE\s*[.!]?\s*$`)
-	digestClock  = regexp.MustCompile(`\d{1,2}:\d{2}(:\d{2})?`)
-	digestDate   = regexp.MustCompile(`\d{4}-\d{2}-\d{2}`)
-	digestSpan   = regexp.MustCompile(`\b\d+(\.\d+)?\s*(s|sec|secs|seconds|m|min|mins|minutes|h|hr|hrs|hours)\b`)
-	digestSpaces = regexp.MustCompile(`\s+`)
+	timesFlag    = lazyRegexp(`\s--times\s+(\S+)`)
+	untilFlag    = lazyRegexp(`(?s)\s--until\s+(.+)$`)
+	laterFlag    = lazyRegexp(`(^|\s)--later(\s|$)`)
+	foreverFlag  = lazyRegexp(`(^|\s)--forever(\s|$)`)
+	bareNumber   = lazyRegexp(`^\d+(\.\d+)?$`)
+	completeLine = lazyRegexp(`(?im)^\s*LOOP_COMPLETE\s*[.!]?\s*$`)
+	digestClock  = lazyRegexp(`\d{1,2}:\d{2}(:\d{2})?`)
+	digestDate   = lazyRegexp(`\d{4}-\d{2}-\d{2}`)
+	digestSpan   = lazyRegexp(`\b\d+(\.\d+)?\s*(s|sec|secs|seconds|m|min|mins|minutes|h|hr|hrs|hours)\b`)
+	digestSpaces = lazyRegexp(`\s+`)
 )
+
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 // LoopHelp describes /loop usage and subcommands.
 const LoopHelp = "/loop [interval] <prompt> [--times N] [--forever] [--later] [--until <condition>]\n" +
@@ -79,11 +85,11 @@ func flagged(text string, flag *regexp.Regexp) (string, bool) {
 // flags may appear anywhere; --until takes the rest of the line.
 func parseLoop(text string) (LoopSpec, error) {
 	var out LoopSpec
-	trimmed, later := flagged(strings.TrimSpace(text), laterFlag)
-	trimmed, forever := flagged(trimmed, foreverFlag)
+	trimmed, later := flagged(strings.TrimSpace(text), laterFlag())
+	trimmed, forever := flagged(trimmed, foreverFlag())
 	out.Later, out.Forever = later, forever
 	raw := " " + trimmed
-	if m := timesFlag.FindStringSubmatchIndex(raw); m != nil {
+	if m := timesFlag().FindStringSubmatchIndex(raw); m != nil {
 		value := raw[m[2]:m[3]]
 		n, err := strconv.Atoi(value)
 		if err != nil || n < 1 {
@@ -92,7 +98,7 @@ func parseLoop(text string) (LoopSpec, error) {
 		out.Times = n
 		raw = raw[:m[0]] + raw[m[1]:]
 	}
-	if m := untilFlag.FindStringSubmatchIndex(raw); m != nil {
+	if m := untilFlag().FindStringSubmatchIndex(raw); m != nil {
 		out.Until = strings.TrimSpace(raw[m[2]:m[3]])
 		raw = raw[:m[0]]
 	}
@@ -121,7 +127,7 @@ func parseHeartbeat(text string) (time.Duration, string, error) {
 	}
 	first, prompt, _ := strings.Cut(raw, " ")
 	interval, ok := runner.Interval(first)
-	if !ok && bareNumber.MatchString(first) {
+	if !ok && bareNumber().MatchString(first) {
 		unit, rest, _ := strings.Cut(strings.TrimSpace(prompt), " ")
 		if joined, fits := runner.Interval(first + unit); fits && unit != "" && !unicode.IsDigit(rune(unit[0])) {
 			interval, ok, prompt = joined, true, rest
@@ -140,16 +146,16 @@ func parseHeartbeat(text string) (time.Duration, string, error) {
 
 // completed reports whether reply includes the Complete marker on its own line.
 func completed(reply string) bool {
-	return completeLine.MatchString(reply)
+	return completeLine().MatchString(reply)
 }
 
 // digest hashes reply after stripping timestamps and durations to detect unchanged output in self-paced mode.
 func digest(reply string) string {
 	text := strings.ToLower(strings.TrimSpace(reply))
-	text = digestClock.ReplaceAllString(text, "")
-	text = digestDate.ReplaceAllString(text, "")
-	text = digestSpan.ReplaceAllString(text, "")
-	text = digestSpaces.ReplaceAllString(text, " ")
+	text = digestClock().ReplaceAllString(text, "")
+	text = digestDate().ReplaceAllString(text, "")
+	text = digestSpan().ReplaceAllString(text, "")
+	text = digestSpaces().ReplaceAllString(text, " ")
 	sum := sha256.Sum256([]byte(text))
 	return hex.EncodeToString(sum[:])
 }

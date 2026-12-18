@@ -96,6 +96,34 @@ func TestCompose(t *testing.T) {
 	if got := answering("re: twice"); got != "re: twice" {
 		t.Errorf("answering(\"re: twice\") = %q", got)
 	}
+	small := compose(from, "ada@example.com", "Note", "-# from the kitchen", "<n@example.com>", "", "", nil, time.Unix(1700000000, 0))
+	if !strings.Contains(strings.ReplaceAll(string(small), "=\r\n", ""), "<small>from the kitchen</small>") {
+		t.Errorf("composed subtext is not small HTML text:\n%s", small)
+	}
+}
+
+// TestConfirmed verifies sender authentication reads DMARC, SPF and DKIM verdicts and their domains from the trusted server's header.
+func TestConfirmed(t *testing.T) {
+	for _, c := range []struct {
+		result string
+		want   bool
+	}{
+		{"mx.example.net; dmarc=pass header.from=example.com; spf=fail smtp.mailfrom=other.org", true},
+		{`mx.example.net; DMARC=PASS header.from="Example.com"`, true},
+		{"mx.example.net; dmarc=fail header.from=example.com; spf=pass smtp.mailfrom=bounce.example.com", true},
+		{"mx.example.net; spf=pass smtp.mailfrom=other.org", false},
+		{"mx.example.net; dkim=pass header.d=other.org header.from=example.com", false},
+		{"mx.example.net; dkim=pass header.d=mail.example.com", true},
+		{"mx.example.net; dmarc=pass header.from=example.com; dmarc=pass header.from=example.com", false},
+	} {
+		if got, reason := confirmed([]string{c.result}, "ada@example.com", "mx.example.net"); got != c.want {
+			t.Errorf("confirmed(%q) = %t (%s), want %t", c.result, got, reason, c.want)
+		}
+	}
+	if got, reason := confirmed([]string{"evil.net; dmarc=pass header.from=example.com"}, "ada@example.com", "mx.example.net"); got ||
+		reason != "top Authentication-Results header is from an untrusted server" {
+		t.Errorf("header from another server = %t, %q", got, reason)
+	}
 }
 
 // servers runs mock IMAP and SMTP servers for mailbox tests.

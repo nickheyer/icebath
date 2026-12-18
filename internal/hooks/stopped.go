@@ -1,5 +1,7 @@
 package hooks
 
+import "sync"
+
 // Standard invalidation_reason values for agent_loop_stopped events.
 const (
 	// User-initiated stop via /stop, keyboard shortcut, chat command, or editor action.
@@ -27,23 +29,25 @@ const (
 )
 
 // Human-readable descriptions for standard stop reasons.
-var stopReasons = map[string]string{
-	StopAsked:        "Stop requested",
-	StopInterrupted:  "Interrupted by a new message",
-	StopNewSession:   "Session reset requested",
-	StopClosed:       "Session ended while the turn was running",
-	StopPaused:       "icebath was paused",
-	StopShutdown:     "icebath shutting down",
-	StopRunCancelled: "The run requesting the reply was cancelled",
-	StopUnattended:   "The agent requested input in an unattended run",
-	StopCancelled:    "The reply was cancelled",
-	StopLeaseLost:    "The turn lost its session lease",
-	StopStalled:      "The turn timed out without making progress",
-}
+var stopReasons = sync.OnceValue(func() map[string]string {
+	return map[string]string{
+		StopAsked:        "Stop requested",
+		StopInterrupted:  "Interrupted by a new message",
+		StopNewSession:   "Session reset requested",
+		StopClosed:       "Session ended while the turn was running",
+		StopPaused:       "icebath was paused",
+		StopShutdown:     "icebath shutting down",
+		StopRunCancelled: "The run requesting the reply was cancelled",
+		StopUnattended:   "The agent requested input in an unattended run",
+		StopCancelled:    "The reply was cancelled",
+		StopLeaseLost:    "The turn lost its session lease",
+		StopStalled:      "The turn timed out without making progress",
+	}
+})
 
 // StopReason returns a human-readable explanation for cause, or cause itself if unknown.
 func StopReason(cause string) string {
-	if reason, ok := stopReasons[cause]; ok {
+	if reason, ok := stopReasons()[cause]; ok {
 		return reason
 	}
 	return cause

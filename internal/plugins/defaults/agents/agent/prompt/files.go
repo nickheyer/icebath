@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -38,7 +39,7 @@ const (
 
 // InstructionFiles lists supported project instruction filenames grouped by precedence order (icebath, agents, claude, cursor).
 var InstructionFiles = [][]string{{".icebath.md", "ICEBATH.md"}, {"AGENTS.override.md", "AGENTS.md", "agents.md"},
-	{"CLAUDE.md", "claude.md", filepath.Join(".claude", "CLAUDE.md")}, {".cursorrules"}}
+	{"CLAUDE.md", "claude.md", ".claude" + string(filepath.Separator) + "CLAUDE.md"}, {".cursorrules"}}
 
 // Indices into InstructionFiles by instruction format.
 const (
@@ -49,7 +50,7 @@ const (
 )
 
 // Glob pattern for Cursor rule files relative to a workspace directory.
-var CursorRules = filepath.Join(".cursor", "rules", "*.mdc")
+const CursorRules = ".cursor" + string(filepath.Separator) + "rules" + string(filepath.Separator) + "*.mdc"
 
 // Markers used in place of blocked or truncated context file content.
 const (
@@ -139,18 +140,19 @@ func cut(env *prompt.Env, content, name, path string, most int) string {
 		"instructions, read the complete file with the read_file tool: %s]\n\n", name, head, tail, len(runes), sections, path) + string(runes[len(runes)-tail:])
 }
 
-var heading = regexp.MustCompile(`^#{1,6} \S`)
+// heading matches a Markdown heading line, compiled on first use.
+var heading = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^#{1,6} \S`) })
 
 // Extracts Markdown headings within [start, end) rune offsets, ignoring fenced code blocks.
 func omittedHeadings(runes []rune, start, end int) []string {
 	var headings []string
-	offset, fenced := 0, false
+	offset, fenced, headed := 0, false, heading()
 	for line := range strings.Lines(string(runes)) {
 		stripped := strings.TrimSpace(line)
 		switch {
 		case strings.HasPrefix(stripped, "```") || strings.HasPrefix(stripped, "~~~"):
 			fenced = !fenced
-		case !fenced && start <= offset && offset < end && heading.MatchString(stripped):
+		case !fenced && start <= offset && offset < end && headed.MatchString(stripped):
 			headings = append(headings, strings.TrimSpace(strings.TrimLeft(stripped, "#")))
 		}
 		offset += utf8.RuneCountInString(line)

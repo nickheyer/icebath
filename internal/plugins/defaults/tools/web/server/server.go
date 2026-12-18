@@ -115,15 +115,25 @@ func (s *service) List(ctx context.Context, request *webv1.ListRequest) (*webv1.
 	return response, nil
 }
 
-// uses maps proto Use enums to internal web.Use constants.
-var uses = map[webv1.Use]web.Use{webv1.Use_USE_BOTH: web.Both, webv1.Use_USE_SEARCH: web.Searches, webv1.Use_USE_PAGES: web.Pages}
+// uses returns the internal web.Use constant for a proto Use enum, and web.Unchanged for an unspecified or unknown one.
+func uses(use webv1.Use) web.Use {
+	switch use {
+	case webv1.Use_USE_BOTH:
+		return web.Both
+	case webv1.Use_USE_SEARCH:
+		return web.Searches
+	case webv1.Use_USE_PAGES:
+		return web.Pages
+	}
+	return web.Unchanged
+}
 
 func (s *service) Choose(ctx context.Context, request *webv1.ChooseRequest) (*webv1.ChooseResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}
-	note, err := s.backends.Choose(cfg, request.GetBackend(), uses[request.GetUse()], request.GetPlan())
+	note, err := s.backends.Choose(cfg, request.GetBackend(), uses(request.GetUse()), request.GetPlan())
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
 	}

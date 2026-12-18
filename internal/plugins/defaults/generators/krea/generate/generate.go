@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/rs/zerolog/log"
@@ -36,12 +37,26 @@ const (
 	maxLocal = 3 << 20
 )
 
-var agent = provider.UserAgent("Icebath-Agent") + " (krea-image-gen)"
+// agent is the User-Agent header sent to Krea, made on first use.
+var agent = sync.OnceValue(func() string { return provider.UserAgent("Icebath-Agent") + " (krea-image-gen)" })
 
-var (
-	retried = map[int]bool{408: true, 409: true, 425: true, 429: true, 500: true, 502: true, 503: true, 504: true}
-	ended   = strs.Set("completed", "failed", "cancelled")
-)
+// retried reports whether an HTTP status is worth retrying.
+func retried(status int) bool {
+	switch status {
+	case 408, 409, 425, 429, 500, 502, 503, 504:
+		return true
+	}
+	return false
+}
+
+// ended reports whether a generation job status is final.
+func ended(status string) bool {
+	switch status {
+	case "completed", "failed", "cancelled":
+		return true
+	}
+	return false
+}
 
 // Services is the Krea image and video generation registrant.
 type Services struct{}
@@ -134,7 +149,7 @@ func inline(job *generation.Job, sources []string) ([]string, string, string) {
 }
 
 func headers(token string) map[string]string {
-	return map[string]string{"Authorization": "Bearer " + token, "User-Agent": agent}
+	return map[string]string{"Authorization": "Bearer " + token, "User-Agent": agent()}
 }
 
 // submitMessage extracts the error message from a failed submit response, falling back to message, detail, or the raw body.
@@ -333,7 +348,7 @@ func watch(ctx context.Context, env httpx.Env, base, token, id string, limit tim
 			if fail != nil {
 				log.Error().Msgf("Krea poll failed (%d) for job %s", status, id)
 			}
-			if !retried[status] || expired {
+			if !retried(status) || expired {
 				return quit(fmt.Sprintf("Krea poll failed (%d) for job %s", status, id), "api_error", fmt.Sprintf("Krea enhance poll failed (%d) for job %s", status, id))
 			}
 			continue
@@ -348,7 +363,7 @@ func watch(ctx context.Context, env httpx.Env, base, token, id string, limit tim
 		if state := generation.Text(job, "status"); state != "" {
 			last = state
 		}
-		if ended[generation.Text(job, "status")] || generation.Text(job, "completed_at") != "" {
+		if ended(generation.Text(job, "status")) || generation.Text(job, "completed_at") != "" {
 			return job, nil
 		}
 		if expired {

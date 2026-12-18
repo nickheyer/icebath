@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"context"
 	"strings"
+	"sync"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/extensions"
@@ -14,7 +15,7 @@ import (
 )
 
 // kind is the extension protocol identifier for slash commands.
-var kind = extensions.KindOf(&protocolv1.Command{})
+var kind = sync.OnceValue(func() string { return extensions.KindOf(&protocolv1.Command{}) })
 
 type commands struct {
 	host *extensions.Extensions
@@ -65,7 +66,7 @@ func run(guest *extensions.Guest, item extensions.Item[*protocolv1.Command]) sla
 		Help: cmp.Or(spec.GetHelp(), "Run a command from "+guest.Extension().Title()), Extra: true,
 		Run: func(ctx context.Context, call *slash.Call) (string, error) {
 			var text protocolv1.Text
-			err := guest.Call(extensions.ForSession(ctx, call.SessionID), kind, item.Key, &protocolv1.CommandRun{Argument: call.Argument, Session: call.SessionID, Cwd: call.Cwd}, &text, 0)
+			err := guest.Call(extensions.ForSession(ctx, call.SessionID), kind(), item.Key, &protocolv1.CommandRun{Argument: call.Argument, Session: call.SessionID, Cwd: call.Cwd}, &text, 0)
 			return text.GetText(), err
 		}}
 }

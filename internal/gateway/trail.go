@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"maps"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -50,13 +49,21 @@ const progressTip = "💡 That tool took a while. Use /verbose to cycle progress
 var verbosities = []string{gatewayconfig.ProgressOff, gatewayconfig.ProgressNew, gatewayconfig.ProgressAll, gatewayconfig.ProgressVerbose,
 	gatewayconfig.ProgressLog}
 
-// progressSaid describes each progress mode for /verbose responses.
-var progressSaid = map[string]string{
-	gatewayconfig.ProgressOff:     "tool calls are hidden",
-	gatewayconfig.ProgressNew:     "shows a line when switching to a different tool",
-	gatewayconfig.ProgressAll:     "shows a line for each tool call",
-	gatewayconfig.ProgressVerbose: "shows each tool call with its arguments",
-	gatewayconfig.ProgressLog:     "hidden in chat; logged to tool_calls.log in the profile logs folder",
+// progressSaid returns the description of a progress mode for /verbose responses, and an empty string when the mode is unknown.
+func progressSaid(mode string) string {
+	switch mode {
+	case gatewayconfig.ProgressOff:
+		return "tool calls are hidden"
+	case gatewayconfig.ProgressNew:
+		return "shows a line when switching to a different tool"
+	case gatewayconfig.ProgressAll:
+		return "shows a line for each tool call"
+	case gatewayconfig.ProgressVerbose:
+		return "shows each tool call with its arguments"
+	case gatewayconfig.ProgressLog:
+		return "hidden in chat and logged to tool_calls.log in the profile logs folder"
+	}
+	return ""
 }
 
 // trail manages tool progress messages for a reply, either editing a single message or posting per line.
@@ -255,7 +262,7 @@ func argument(arguments, name string) string {
 }
 
 // escaped matches JSON newline and tab escape sequences for readable verbose output.
-var escaped = regexp.MustCompile(`\\(.)`)
+var escaped = lazyRegexp(`\\(.)`)
 
 // arguedWith formats sorted argument keys and a JSON code block for verbose progress lines.
 func arguedWith(arguments string) ([]string, string) {
@@ -273,7 +280,7 @@ func arguedWith(arguments string) ([]string, string) {
 		return keys, text
 	}
 	// Render escaped newlines and tabs literally inside code blocks.
-	text = escaped.ReplaceAllStringFunc(text, func(escape string) string {
+	text = escaped().ReplaceAllStringFunc(text, func(escape string) string {
 		switch escape[1:] {
 		case "n":
 			return "\n"
@@ -644,5 +651,5 @@ func (g *Gateway) Verbose(ctx context.Context, cfg *config.Config, session strin
 		return "", fmt.Errorf("Failed to update tool progress in %s. %s", link.Platform.Title, strs.Full(err.Error()))
 	}
 	return fmt.Sprintf("Tool progress in %s set to %s: %s. Applies from the next message.", link.Platform.Title, next,
-		progressSaid[next]), nil
+		progressSaid(next)), nil
 }

@@ -79,20 +79,21 @@ func Booted(prepares bool) (Boot, error) {
 }
 
 // Hand prepares container resources (socket groups, data volume ownership, feature preparation, and runtime dir)
-// and returns the target account for privilege drop, or a zero account if no privilege drop is needed.
+// and returns the target account for privilege drop, or a zero account if no privilege drop is needed. A container started as its image
+// account does not need root for its runtime dir, so Hand leaves that dir to Runtime, which runs before the first reader of
+// XDG_RUNTIME_DIR.
 func (p *Profiles) Hand(ctx context.Context, boot Boot) server.Account {
+	due := false
 	defer func() {
 		p.mu.Lock()
-		p.boot = boot
+		p.boot, p.runtimeDue = boot, due
 		p.mu.Unlock()
 	}()
 	if !boot.Marked || !boot.Account.Named() || boot.Stays {
 		return server.Account{}
 	}
 	if !boot.Root {
-		if os.Geteuid() == boot.Account.UID {
-			boot.Account.Runtime = boot.runtime()
-		}
+		due = os.Geteuid() == boot.Account.UID
 		return server.Account{}
 	}
 	if boot.Prepares {
@@ -108,6 +109,28 @@ func (p *Profiles) Hand(ctx context.Context, boot Boot) server.Account {
 	}
 	boot.Account.Runtime = boot.runtime()
 	return boot.Account
+}
+
+// Runtime prepares the runtime dir Hand leaves for later: running from the container image as its own account, the private
+// XDG_RUNTIME_DIR, set in the environment once it is ready or unset when no safe folder can be made, and recorded as the account's
+// runtime dir. It runs once and is safe from any goroutine: a concurrent call returns once the folder is ready. It does nothing in every
+// other case, since Hand prepares the folder itself in a container started as root and nothing needs one outside the image.
+func (p *Profiles) Runtime() {
+	p.runtimeMu.Lock()
+	defer p.runtimeMu.Unlock()
+	p.mu.Lock()
+	due, boot := p.runtimeDue, p.boot
+	p.runtimeDue = false
+	p.mu.Unlock()
+	if !due {
+		return
+	}
+	staged := Boot{Account: boot.Account, before: boot.before}
+	path := staged.runtime()
+	p.mu.Lock()
+	p.boot.Account.Runtime = path
+	p.boot.Problems = append(p.boot.Problems, staged.Problems...)
+	p.mu.Unlock()
 }
 
 // join adds the image account to the group owning each mounted socket in joins (including GID 0 for Docker Desktop).
@@ -172,17 +195,22 @@ func Mounted(path string) bool {
 // startRecord is written inside the account runtime directory for peer processes in the container.
 const startRecord = "icebath-start.json"
 
-// record saves the container startup record after privileges have been dropped to the image account.
+// record saves the container startup record after privileges have been dropped to the image account. Prepared accepts the record only
+// while the PID 1 that wrote it still runs, and a system crash restarts PID 1, so the record never needs to survive a crash and is
+// published without waiting for the disk. The boot sentinel bootLog writes stays durable, since the next start reads it after a crash.
 func (p *Profiles) record() {
-	p.mu.Lock()
-	boot := p.boot
-	p.mu.Unlock()
-	if !boot.Marked || !boot.Prepares || boot.Account.Runtime == "" || os.Getuid() != boot.Account.UID {
+	if !p.Boot().Prepares {
+		return
+	}
+	// The record lives in the runtime dir, which a container started as its image account prepares here.
+	p.Runtime()
+	boot := p.Boot()
+	if !boot.Marked || boot.Account.Runtime == "" || os.Getuid() != boot.Account.UID {
 		return
 	}
 	data, err := json.Marshal(boot)
 	if err == nil {
-		err = fsx.Write(filepath.Join(boot.Account.Runtime, startRecord), data, 0o600)
+		err = fsx.Publish(filepath.Join(boot.Account.Runtime, startRecord), data, 0o600)
 	}
 	if err != nil {
 		log.Warn().Err(err).Msg("Failed to write container start record for peer processes")
@@ -354,7 +382,9 @@ func login(account server.Account) {
 	}
 }
 
-// firstStarted returns PID 1's start time in clock ticks from /proc/1/stat to detect container restarts.
+// firstStarted identifies the life of PID 1 to detect container restarts: its start time in clock ticks from /proc/1/stat, after the
+// host boot ID when the kernel offers it. Ticks count from the host boot, so a PID 1 started after a reboot can match the ticks of the
+// PID 1 before it, and the boot ID tells the two apart.
 func firstStarted() string {
 	data, err := os.ReadFile("/proc/1/stat")
 	if err != nil {
@@ -364,8 +394,12 @@ func firstStarted() string {
 	if end < 0 {
 		return ""
 	}
-	if fields := strings.Fields(string(data[end+1:])); len(fields) > 19 {
-		return fields[19]
+	fields := strings.Fields(string(data[end+1:]))
+	if len(fields) <= 19 {
+		return ""
 	}
-	return ""
+	if boot, err := os.ReadFile("/proc/sys/kernel/random/boot_id"); err == nil && len(bytes.TrimSpace(boot)) > 0 {
+		return string(bytes.TrimSpace(boot)) + ":" + fields[19]
+	}
+	return fields[19]
 }

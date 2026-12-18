@@ -256,9 +256,22 @@ type stream interface {
 	Close() error
 }
 
-// tones maps server event tones to UI display tones.
-var tones = map[computerusev1.Tone]tui.Tone{computerusev1.Tone_TONE_STEP: tui.ToneStep, computerusev1.Tone_TONE_GOOD: tui.ToneGood,
-	computerusev1.Tone_TONE_WARN: tui.ToneWarn, computerusev1.Tone_TONE_BAD: tui.ToneBad, computerusev1.Tone_TONE_DIM: tui.ToneDim}
+// tone returns the UI display tone for a server event tone, plain for an unspecified one.
+func tone(t computerusev1.Tone) tui.Tone {
+	switch t {
+	case computerusev1.Tone_TONE_STEP:
+		return tui.ToneStep
+	case computerusev1.Tone_TONE_GOOD:
+		return tui.ToneGood
+	case computerusev1.Tone_TONE_WARN:
+		return tui.ToneWarn
+	case computerusev1.Tone_TONE_BAD:
+		return tui.ToneBad
+	case computerusev1.Tone_TONE_DIM:
+		return tui.ToneDim
+	}
+	return tui.TonePlain
+}
 
 // run streams a computer-use RPC onto a job page, separating stdout and stderr lines.
 func (p *page) run(title string, start func() (stream, error)) tea.Cmd {
@@ -277,7 +290,7 @@ func (p *page) run(title string, start func() (stream, error)) tea.Cmd {
 		outcome := tui.Stream(s.Receive, func(event *computerusev1.Event, outcome *tui.Outcome) {
 			switch kind := event.GetKind().(type) {
 			case *computerusev1.Event_Line:
-				out.Line(kind.Line.GetText(), tones[kind.Line.GetTone()])
+				out.Line(kind.Line.GetText(), tone(kind.Line.GetTone()))
 			case *computerusev1.Event_Out:
 				stdout.WriteString(kind.Out)
 			case *computerusev1.Event_Err:

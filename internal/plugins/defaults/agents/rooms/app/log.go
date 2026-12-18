@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 
 	roomsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/rooms/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -44,34 +45,53 @@ const restBounded = "bounded"
 // Actor ID used on messages sent by the local user
 const localActor = "local"
 
-// Matches @handle mentions in message text
-var mentionShape = regexp.MustCompile(`(?i)@([A-Za-z0-9][A-Za-z0-9._:-]*)`)
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
-// Human-readable descriptions for room policy and runtime reason codes
-var reasons = map[string]string{
-	"max_messages":                "reached reply limit",
-	"max_rounds":                  "reached round limit",
-	"silent_round":                "a round passed with no reply",
-	"superseded_by_newer_message": "superseded by a newer message",
-	"member_unavailable":          "member was unavailable",
-	"member_unreachable":          "member could not be reached",
-	"member_unseated":             "member could not be re-seated",
-	"outcome_unknown":             "outcome is unknown",
-	"run_cut_off":                 "run was interrupted repeatedly",
-	"turn_deadline_exceeded":      "timed out",
-	"prepare_failed":              "room preparation failed",
+// Matches @handle mentions in message text
+var mentionShape = lazyRegexp(`(?i)@([A-Za-z0-9][A-Za-z0-9._:-]*)`)
+
+// reasons returns the human-readable description matching a room policy or runtime reason code, and reports false when the code is unknown.
+func reasons(code string) (string, bool) {
+	switch code {
+	case "max_messages":
+		return "reached reply limit", true
+	case "max_rounds":
+		return "reached round limit", true
+	case "silent_round":
+		return "a round passed with no reply", true
+	case "superseded_by_newer_message":
+		return "superseded by a newer message", true
+	case "member_unavailable":
+		return "member was unavailable", true
+	case "member_unreachable":
+		return "member could not be reached", true
+	case "member_unseated":
+		return "member could not be re-seated", true
+	case "outcome_unknown":
+		return "outcome is unknown", true
+	case "run_cut_off":
+		return "run was interrupted repeatedly", true
+	case "turn_deadline_exceeded":
+		return "timed out", true
+	case "prepare_failed":
+		return "room preparation failed", true
+	}
+	return "", false
 }
 
 // Matches snake_case reason codes
-var codeShape = regexp.MustCompile(`^[a-z0-9]+(?:_[a-z0-9]+)*$`)
+var codeShape = lazyRegexp(`^[a-z0-9]+(?:_[a-z0-9]+)*$`)
 
 // Formats a service reason code or free-text reason into a single plain-text line.
 func plainly(reason string) string {
 	reason = strings.TrimSpace(reason)
-	if words, known := reasons[reason]; known {
+	if words, known := reasons(reason); known {
 		return words
 	}
-	if codeShape.MatchString(reason) {
+	if codeShape().MatchString(reason) {
 		return strings.ReplaceAll(reason, "_", " ")
 	}
 	return plain(reason)
@@ -196,7 +216,7 @@ func (r *room) said(e *roomsv1.Event, w int) []string {
 	case kindCancellation:
 		cancellation := e.GetCancellation()
 		text := r.who(cancellation.GetCoordinates().GetMember()) + " was stopped"
-		if why, known := reasons[cancellation.GetReason()]; known {
+		if why, known := reasons(cancellation.GetReason()); known {
 			text += ": " + why
 		}
 		return note(text, render.Dim)
@@ -359,7 +379,7 @@ func (r *room) message(head string, e *roomsv1.Event, text string, files []*room
 	case len(names) > 0:
 		head += render.Dim(" · to "+strs.And(names), t)
 	}
-	lines := markRows("", head+render.Dim(apart+strs.When(timeOf(e.GetAt())), t), w, nil)
+	lines := markRows("", head+render.Dim(apart()+strs.When(timeOf(e.GetAt())), t), w, nil)
 	if body := drawable(text); strings.TrimSpace(body) != "" {
 		// Fall back to column 0 when the viewport is narrower than space.Lead
 		lead, room := strings.Repeat(" ", space.Lead), w-space.Lead
@@ -396,7 +416,7 @@ func (r *room) message(head string, e *roomsv1.Event, text string, files []*room
 func (r *room) addressed(text string) ([]string, bool) {
 	var names []string
 	seen := map[string]bool{}
-	for _, match := range mentionShape.FindAllStringSubmatch(text, -1) {
+	for _, match := range mentionShape().FindAllStringSubmatch(text, -1) {
 		for handle := match[1]; handle != ""; {
 			if strings.EqualFold(handle, "all") || strings.EqualFold(handle, "everyone") {
 				return nil, true

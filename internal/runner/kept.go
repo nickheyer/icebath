@@ -100,7 +100,7 @@ func (r *Runner) publish() {
 	if due {
 		s.dirty = false
 	}
-	id, since := s.id, s.since
+	id, since := s.own(), s.since
 	s.mu.Unlock()
 	if !due {
 		return
@@ -125,7 +125,7 @@ func (r *Runner) publish() {
 func (r *Runner) unpublish() {
 	s := &r.services
 	s.mu.Lock()
-	held, id := s.held, s.id
+	held, id := s.held, s.known()
 	s.held = nil
 	s.mu.Unlock()
 	if held == nil {
@@ -162,7 +162,7 @@ func readPage(path string) (page, bool) {
 func (r *Runner) pages() map[string]page {
 	s := &r.services
 	s.mu.Lock()
-	own := s.id
+	own := s.known()
 	s.mu.Unlock()
 	matches, _ := filepath.Glob(r.pagePath("*", recordExt))
 	out := map[string]page{}
@@ -264,9 +264,10 @@ func (r *Runner) askOf(pid int, name, verb string) (string, error) {
 func (r *Runner) answer() {
 	s := &r.services
 	s.mu.Lock()
-	id, halting := s.id, s.halting
+	id, halting := s.known(), s.halting
 	s.mu.Unlock()
-	if halting {
+	// Another process asks an instance only through the page it published, which carries its id.
+	if halting || id == "" {
 		return
 	}
 	asks, _ := filepath.Glob(r.askPath(id, "*"))

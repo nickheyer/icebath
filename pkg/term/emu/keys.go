@@ -3,6 +3,7 @@ package emu
 import (
 	"strconv"
 	"strings"
+	"sync"
 	"unicode"
 
 	uv "github.com/charmbracelet/ultraviolet"
@@ -87,51 +88,63 @@ func (e *Emulator) Focus(in bool) []byte {
 	return []byte("\x1b[O")
 }
 
-// keypadPlain maps keypad keys to standard keys when application keypad mode is off.
-var keypadPlain = map[rune]rune{
-	uv.KeyKpEnter: uv.KeyEnter, uv.KeyKpUp: uv.KeyUp, uv.KeyKpDown: uv.KeyDown, uv.KeyKpLeft: uv.KeyLeft, uv.KeyKpRight: uv.KeyRight,
-	uv.KeyKpPgUp: uv.KeyPgUp, uv.KeyKpPgDown: uv.KeyPgDown, uv.KeyKpHome: uv.KeyHome, uv.KeyKpEnd: uv.KeyEnd, uv.KeyKpInsert: uv.KeyInsert,
-	uv.KeyKpDelete: uv.KeyDelete, uv.KeyKpBegin: uv.KeyBegin, uv.KeyKpEqual: '=', uv.KeyKpMultiply: '*', uv.KeyKpPlus: '+', uv.KeyKpComma: ',',
-	uv.KeyKpMinus: '-', uv.KeyKpDecimal: '.', uv.KeyKpDivide: '/', uv.KeyKp0: '0', uv.KeyKp1: '1', uv.KeyKp2: '2', uv.KeyKp3: '3', uv.KeyKp4: '4',
-	uv.KeyKp5: '5', uv.KeyKp6: '6', uv.KeyKp7: '7', uv.KeyKp8: '8', uv.KeyKp9: '9',
-}
+// keypadPlain maps keypad keys to standard keys when application keypad mode is off, built on first use.
+var keypadPlain = sync.OnceValue(func() map[rune]rune {
+	return map[rune]rune{
+		uv.KeyKpEnter: uv.KeyEnter, uv.KeyKpUp: uv.KeyUp, uv.KeyKpDown: uv.KeyDown, uv.KeyKpLeft: uv.KeyLeft, uv.KeyKpRight: uv.KeyRight,
+		uv.KeyKpPgUp: uv.KeyPgUp, uv.KeyKpPgDown: uv.KeyPgDown, uv.KeyKpHome: uv.KeyHome, uv.KeyKpEnd: uv.KeyEnd, uv.KeyKpInsert: uv.KeyInsert,
+		uv.KeyKpDelete: uv.KeyDelete, uv.KeyKpBegin: uv.KeyBegin, uv.KeyKpEqual: '=', uv.KeyKpMultiply: '*', uv.KeyKpPlus: '+', uv.KeyKpComma: ',',
+		uv.KeyKpMinus: '-', uv.KeyKpDecimal: '.', uv.KeyKpDivide: '/', uv.KeyKp0: '0', uv.KeyKp1: '1', uv.KeyKp2: '2', uv.KeyKp3: '3', uv.KeyKp4: '4',
+		uv.KeyKp5: '5', uv.KeyKp6: '6', uv.KeyKp7: '7', uv.KeyKp8: '8', uv.KeyKp9: '9',
+	}
+})
 
-// keypadApp maps keypad keys to SS3 final bytes in application keypad mode.
-var keypadApp = map[rune]byte{
-	uv.KeyKpEnter: 'M', uv.KeyKpEqual: 'X', uv.KeyKpMultiply: 'j', uv.KeyKpPlus: 'k', uv.KeyKpComma: 'l', uv.KeyKpMinus: 'm', uv.KeyKpDecimal: 'n',
-	uv.KeyKpDivide: 'o', uv.KeyKp0: 'p', uv.KeyKp1: 'q', uv.KeyKp2: 'r', uv.KeyKp3: 's', uv.KeyKp4: 't', uv.KeyKp5: 'u', uv.KeyKp6: 'v', uv.KeyKp7: 'w',
-	uv.KeyKp8: 'x', uv.KeyKp9: 'y',
-}
+// keypadApp maps keypad keys to SS3 final bytes in application keypad mode, built on first use.
+var keypadApp = sync.OnceValue(func() map[rune]byte {
+	return map[rune]byte{
+		uv.KeyKpEnter: 'M', uv.KeyKpEqual: 'X', uv.KeyKpMultiply: 'j', uv.KeyKpPlus: 'k', uv.KeyKpComma: 'l', uv.KeyKpMinus: 'm', uv.KeyKpDecimal: 'n',
+		uv.KeyKpDivide: 'o', uv.KeyKp0: 'p', uv.KeyKp1: 'q', uv.KeyKp2: 'r', uv.KeyKp3: 's', uv.KeyKp4: 't', uv.KeyKp5: 'u', uv.KeyKp6: 'v', uv.KeyKp7: 'w',
+		uv.KeyKp8: 'x', uv.KeyKp9: 'y',
+	}
+})
 
-// cursorKeys maps cursor navigation keys to CSI/SS3 final bytes.
-var cursorKeys = map[rune]byte{uv.KeyUp: 'A', uv.KeyDown: 'B', uv.KeyRight: 'C', uv.KeyLeft: 'D', uv.KeyHome: 'H', uv.KeyEnd: 'F', uv.KeyBegin: 'E'}
+// cursorKeys maps cursor navigation keys to CSI/SS3 final bytes, built on first use.
+var cursorKeys = sync.OnceValue(func() map[rune]byte {
+	return map[rune]byte{uv.KeyUp: 'A', uv.KeyDown: 'B', uv.KeyRight: 'C', uv.KeyLeft: 'D', uv.KeyHome: 'H', uv.KeyEnd: 'F', uv.KeyBegin: 'E'}
+})
 
-// tildeKeys maps navigation and function keys to CSI ~ numeric codes.
-var tildeKeys = map[rune]int{
-	uv.KeyFind: 1, uv.KeyInsert: 2, uv.KeyDelete: 3, uv.KeySelect: 4, uv.KeyPgUp: 5, uv.KeyPgDown: 6,
-	uv.KeyF5: 15, uv.KeyF6: 17, uv.KeyF7: 18, uv.KeyF8: 19, uv.KeyF9: 20, uv.KeyF10: 21, uv.KeyF11: 23, uv.KeyF12: 24,
-	uv.KeyF13: 25, uv.KeyF14: 26, uv.KeyF15: 28, uv.KeyF16: 29, uv.KeyF17: 31, uv.KeyF18: 32, uv.KeyF19: 33, uv.KeyF20: 34,
-}
+// tildeKeys maps navigation and function keys to CSI ~ numeric codes, built on first use.
+var tildeKeys = sync.OnceValue(func() map[rune]int {
+	return map[rune]int{
+		uv.KeyFind: 1, uv.KeyInsert: 2, uv.KeyDelete: 3, uv.KeySelect: 4, uv.KeyPgUp: 5, uv.KeyPgDown: 6,
+		uv.KeyF5: 15, uv.KeyF6: 17, uv.KeyF7: 18, uv.KeyF8: 19, uv.KeyF9: 20, uv.KeyF10: 21, uv.KeyF11: 23, uv.KeyF12: 24,
+		uv.KeyF13: 25, uv.KeyF14: 26, uv.KeyF15: 28, uv.KeyF16: 29, uv.KeyF17: 31, uv.KeyF18: 32, uv.KeyF19: 33, uv.KeyF20: 34,
+	}
+})
 
-// fnKeys maps F1-F4 to SS3/CSI final bytes.
-var fnKeys = map[rune]byte{uv.KeyF1: 'P', uv.KeyF2: 'Q', uv.KeyF3: 'R', uv.KeyF4: 'S'}
+// fnKeys maps F1-F4 to SS3/CSI final bytes, built on first use.
+var fnKeys = sync.OnceValue(func() map[rune]byte {
+	return map[rune]byte{uv.KeyF1: 'P', uv.KeyF2: 'Q', uv.KeyF3: 'R', uv.KeyF4: 'S'}
+})
 
-// kittyCodes maps keys without legacy sequences to Kitty Unicode key codes.
-var kittyCodes = map[rune]int{
-	uv.KeyCapsLock: 57358, uv.KeyScrollLock: 57359, uv.KeyNumLock: 57360, uv.KeyPrintScreen: 57361, uv.KeyPause: 57362, uv.KeyMenu: 57363,
-	uv.KeyF13: 57376, uv.KeyF14: 57377, uv.KeyF15: 57378, uv.KeyF16: 57379, uv.KeyF17: 57380, uv.KeyF18: 57381, uv.KeyF19: 57382, uv.KeyF20: 57383,
-	uv.KeyF21: 57384, uv.KeyF22: 57385, uv.KeyF23: 57386, uv.KeyF24: 57387, uv.KeyF25: 57388, uv.KeyF26: 57389, uv.KeyF27: 57390, uv.KeyF28: 57391,
-	uv.KeyF29: 57392, uv.KeyF30: 57393, uv.KeyF31: 57394, uv.KeyF32: 57395, uv.KeyF33: 57396, uv.KeyF34: 57397, uv.KeyF35: 57398,
-	uv.KeyKp0: 57399, uv.KeyKp1: 57400, uv.KeyKp2: 57401, uv.KeyKp3: 57402, uv.KeyKp4: 57403, uv.KeyKp5: 57404, uv.KeyKp6: 57405, uv.KeyKp7: 57406,
-	uv.KeyKp8: 57407, uv.KeyKp9: 57408, uv.KeyKpDecimal: 57409, uv.KeyKpDivide: 57410, uv.KeyKpMultiply: 57411, uv.KeyKpMinus: 57412, uv.KeyKpPlus: 57413,
-	uv.KeyKpEnter: 57414, uv.KeyKpEqual: 57415, uv.KeyKpSep: 57416, uv.KeyKpLeft: 57417, uv.KeyKpRight: 57418, uv.KeyKpUp: 57419, uv.KeyKpDown: 57420,
-	uv.KeyKpPgUp: 57421, uv.KeyKpPgDown: 57422, uv.KeyKpHome: 57423, uv.KeyKpEnd: 57424, uv.KeyKpInsert: 57425, uv.KeyKpDelete: 57426, uv.KeyKpBegin: 57427,
-	uv.KeyMediaPlay: 57428, uv.KeyMediaPause: 57429, uv.KeyMediaPlayPause: 57430, uv.KeyMediaReverse: 57431, uv.KeyMediaStop: 57432, uv.KeyMediaFastForward: 57433,
-	uv.KeyMediaRewind: 57434, uv.KeyMediaNext: 57435, uv.KeyMediaPrev: 57436, uv.KeyMediaRecord: 57437, uv.KeyLowerVol: 57438, uv.KeyRaiseVol: 57439, uv.KeyMute: 57440,
-	uv.KeyLeftShift: 57441, uv.KeyLeftCtrl: 57442, uv.KeyLeftAlt: 57443, uv.KeyLeftSuper: 57444, uv.KeyLeftHyper: 57445, uv.KeyLeftMeta: 57446,
-	uv.KeyRightShift: 57447, uv.KeyRightCtrl: 57448, uv.KeyRightAlt: 57449, uv.KeyRightSuper: 57450, uv.KeyRightHyper: 57451, uv.KeyRightMeta: 57452,
-	uv.KeyIsoLevel3Shift: 57453, uv.KeyIsoLevel5Shift: 57454,
-}
+// kittyCodes maps keys without legacy sequences to Kitty Unicode key codes, built on first use.
+var kittyCodes = sync.OnceValue(func() map[rune]int {
+	return map[rune]int{
+		uv.KeyCapsLock: 57358, uv.KeyScrollLock: 57359, uv.KeyNumLock: 57360, uv.KeyPrintScreen: 57361, uv.KeyPause: 57362, uv.KeyMenu: 57363,
+		uv.KeyF13: 57376, uv.KeyF14: 57377, uv.KeyF15: 57378, uv.KeyF16: 57379, uv.KeyF17: 57380, uv.KeyF18: 57381, uv.KeyF19: 57382, uv.KeyF20: 57383,
+		uv.KeyF21: 57384, uv.KeyF22: 57385, uv.KeyF23: 57386, uv.KeyF24: 57387, uv.KeyF25: 57388, uv.KeyF26: 57389, uv.KeyF27: 57390, uv.KeyF28: 57391,
+		uv.KeyF29: 57392, uv.KeyF30: 57393, uv.KeyF31: 57394, uv.KeyF32: 57395, uv.KeyF33: 57396, uv.KeyF34: 57397, uv.KeyF35: 57398,
+		uv.KeyKp0: 57399, uv.KeyKp1: 57400, uv.KeyKp2: 57401, uv.KeyKp3: 57402, uv.KeyKp4: 57403, uv.KeyKp5: 57404, uv.KeyKp6: 57405, uv.KeyKp7: 57406,
+		uv.KeyKp8: 57407, uv.KeyKp9: 57408, uv.KeyKpDecimal: 57409, uv.KeyKpDivide: 57410, uv.KeyKpMultiply: 57411, uv.KeyKpMinus: 57412, uv.KeyKpPlus: 57413,
+		uv.KeyKpEnter: 57414, uv.KeyKpEqual: 57415, uv.KeyKpSep: 57416, uv.KeyKpLeft: 57417, uv.KeyKpRight: 57418, uv.KeyKpUp: 57419, uv.KeyKpDown: 57420,
+		uv.KeyKpPgUp: 57421, uv.KeyKpPgDown: 57422, uv.KeyKpHome: 57423, uv.KeyKpEnd: 57424, uv.KeyKpInsert: 57425, uv.KeyKpDelete: 57426, uv.KeyKpBegin: 57427,
+		uv.KeyMediaPlay: 57428, uv.KeyMediaPause: 57429, uv.KeyMediaPlayPause: 57430, uv.KeyMediaReverse: 57431, uv.KeyMediaStop: 57432, uv.KeyMediaFastForward: 57433,
+		uv.KeyMediaRewind: 57434, uv.KeyMediaNext: 57435, uv.KeyMediaPrev: 57436, uv.KeyMediaRecord: 57437, uv.KeyLowerVol: 57438, uv.KeyRaiseVol: 57439, uv.KeyMute: 57440,
+		uv.KeyLeftShift: 57441, uv.KeyLeftCtrl: 57442, uv.KeyLeftAlt: 57443, uv.KeyLeftSuper: 57444, uv.KeyLeftHyper: 57445, uv.KeyLeftMeta: 57446,
+		uv.KeyRightShift: 57447, uv.KeyRightCtrl: 57448, uv.KeyRightAlt: 57449, uv.KeyRightSuper: 57450, uv.KeyRightHyper: 57451, uv.KeyRightMeta: 57452,
+		uv.KeyIsoLevel3Shift: 57453, uv.KeyIsoLevel5Shift: 57454,
+	}
+})
 
 // modifierKey reports whether code is a standalone modifier key.
 func modifierKey(code rune) bool {
@@ -216,7 +229,7 @@ func legacyEncode(k Key, st keyState) []byte {
 	shift := mod&uv.ModShift != 0
 	xm := xtermMod(mod)
 	code := k.Code
-	if plain, ok := keypadPlain[code]; ok && !st.keypadApp {
+	if plain, ok := keypadPlain()[code]; ok && !st.keypadApp {
 		code = plain
 	}
 	other := func(key rune) []byte {
@@ -228,7 +241,7 @@ func legacyEncode(k Key, st keyState) []byte {
 		}
 		return b
 	}
-	if letter, ok := cursorKeys[code]; ok {
+	if letter, ok := cursorKeys()[code]; ok {
 		if xm > 1 {
 			return []byte("\x1b[1;" + strconv.Itoa(xm) + string(letter))
 		}
@@ -237,19 +250,19 @@ func legacyEncode(k Key, st keyState) []byte {
 		}
 		return []byte{0x1b, '[', letter}
 	}
-	if n, ok := tildeKeys[code]; ok {
+	if n, ok := tildeKeys()[code]; ok {
 		if xm > 1 {
 			return []byte("\x1b[" + strconv.Itoa(n) + ";" + strconv.Itoa(xm) + "~")
 		}
 		return []byte("\x1b[" + strconv.Itoa(n) + "~")
 	}
-	if letter, ok := fnKeys[code]; ok {
+	if letter, ok := fnKeys()[code]; ok {
 		if xm > 1 {
 			return []byte("\x1b[1;" + strconv.Itoa(xm) + string(letter))
 		}
 		return []byte{0x1b, 'O', letter}
 	}
-	if final, ok := keypadApp[code]; ok && st.keypadApp {
+	if final, ok := keypadApp()[code]; ok && st.keypadApp {
 		if xm > 1 {
 			return []byte("\x1bO" + strconv.Itoa(xm) + string(final))
 		}
@@ -343,7 +356,7 @@ func kittyEncode(k Key, st keyState) []byte {
 	code := k.Code
 	text := k.Text
 	textKey := code <= unicode.MaxRune && unicode.IsPrint(code) && !modifierKey(code)
-	if n, ok := kittyCodes[code]; ok && (text == "" || all || plainMods != 0) {
+	if n, ok := kittyCodes()[code]; ok && (text == "" || all || plainMods != 0) {
 		return kittyCSI(n, 0, 0, 'u', mod, event, "")
 	}
 	if textKey && !all && plainMods == 0 {
@@ -369,16 +382,16 @@ func kittyEncode(k Key, st keyState) []byte {
 	case uv.KeyF3:
 		return kittyCSI(13, 0, 0, '~', mod, event, "")
 	}
-	if letter, ok := cursorKeys[code]; ok {
+	if letter, ok := cursorKeys()[code]; ok {
 		return kittyCSI(1, 0, 0, letter, mod, event, "")
 	}
-	if n, ok := tildeKeys[code]; ok && code < uv.KeyF13 {
+	if n, ok := tildeKeys()[code]; ok && code < uv.KeyF13 {
 		return kittyCSI(n, 0, 0, '~', mod, event, "")
 	}
-	if letter, ok := fnKeys[code]; ok {
+	if letter, ok := fnKeys()[code]; ok {
 		return kittyCSI(1, 0, 0, letter, mod, event, "")
 	}
-	if n, ok := kittyCodes[code]; ok {
+	if n, ok := kittyCodes()[code]; ok {
 		return kittyCSI(n, 0, 0, 'u', mod, event, "")
 	}
 	if !textKey {

@@ -3,6 +3,7 @@ package transport
 import (
 	"regexp"
 	"slices"
+	"sync"
 
 	"github.com/dlclark/regexp2/v2"
 
@@ -23,25 +24,35 @@ var (
 	longQuotaWindow = []string{
 		"tokens per day", "daily limit", "daily quota", "weekly usage limit", "weekly limit", "reached your session usage limit",
 	}
-	quotaWindow = slices.Concat(longQuotaWindow, []string{"quota exceeded", "quota_exceeded", "upgrade for higher limits"})
-	// Account-level quota/spending walls on 403/404/429 or statusless errors.
-	accountWall = slices.Concat(billing, quotaWindow, []string{
-		"key limit exceeded", "spending limit", "budget limit", "requires a subscription", "upgrade for access",
+	quotaWindow = sync.OnceValue(func() []string {
+		return slices.Concat(longQuotaWindow, []string{"quota exceeded", "quota_exceeded", "upgrade for higher limits"})
 	})
-	wallWords         = slices.Concat(accountWall, []string{"quota", "billing", "free tier", "free-tier"})
+	// Account-level quota/spending walls on 403/404/429 or statusless errors.
+	accountWall = sync.OnceValue(func() []string {
+		return slices.Concat(billing, quotaWindow(), []string{
+			"key limit exceeded", "spending limit", "budget limit", "requires a subscription", "upgrade for access",
+		})
+	})
+	wallWords = sync.OnceValue(func() []string {
+		return slices.Concat(accountWall(), []string{"quota", "billing", "free tier", "free-tier"})
+	})
 	resourceExhausted = []string{"resource exhausted", "resource_exhausted", "resource-exhausted", "resourceexhausted"}
-	wall403404        = slices.Concat(accountWall, resourceExhausted)
-	billingCodes      = strs.Set("insufficient_quota", "billing_not_active", "payment_required", "insufficient_credits", "balance_depleted")
+	wall403404        = sync.OnceValue(func() []string { return slices.Concat(accountWall(), resourceExhausted) })
+	billingCodes      = setOf("insufficient_quota", "billing_not_active", "payment_required", "insufficient_credits", "balance_depleted")
 	// Wording that states a rate limit: what was refused, not how to come back.
-	rateLimitStated = slices.Concat([]string{
-		"rate limit", "rate_limit", "too many requests", "throttled", "requests per minute",
-		"tokens per minute", "requests per day",
-	}, resourceExhausted, []string{"rate increased too quickly", "too many concurrent requests", "throttling"})
+	rateLimitStated = sync.OnceValue(func() []string {
+		return slices.Concat([]string{
+			"rate limit", "rate_limit", "too many requests", "throttled", "requests per minute",
+			"tokens per minute", "requests per day",
+		}, resourceExhausted, []string{"rate increased too quickly", "too many concurrent requests", "throttling"})
+	})
 	// A rate limit is also read from a stated wait, which an overloaded or failing service words the same way ("try again in a
 	// moment"): enough to call a refusal a rate limit when nothing says otherwise, not enough to overrule what does.
-	rateLimit = slices.Concat(rateLimitStated, []string{"try again in", "please retry after"})
+	rateLimit = sync.OnceValue(func() []string {
+		return slices.Concat(rateLimitStated(), []string{"try again in", "please retry after"})
+	})
 	// Rate-limit codes that rotate credentials without falling back to another model.
-	rateLimitCodes = strs.Set("resource_exhausted", "throttled", "rate_limit_exceeded")
+	rateLimitCodes = setOf("resource_exhausted", "throttled", "rate_limit_exceeded")
 	// Phrases explicitly indicating service overload rather than generic retry advice. Errors that also state
 	// a rate limit are classified as rateLimited so credentials rotate and reset timestamps are honored.
 	overloaded = []string{
@@ -79,7 +90,7 @@ var (
 	// Memory ceilings a self-hosted server reports in bytes when a prefill would not fit, never a token count.
 	memoryCeiling = []string{"memory limit exceeded", "memory ceiling", "available memory", "out of memory", "insufficient memory"}
 	// Error codes that always indicate context overflow regardless of surrounding text.
-	overflowCodes   = strs.Set("context_length_exceeded", "context_window_exceeded")
+	overflowCodes   = setOf("context_length_exceeded", "context_window_exceeded")
 	contextOverflow = []string{
 		"context length", "context size", "maximum context", "token limit", "too many tokens",
 		"reduce the length", "exceeds the limit", "context window", "prompt is too long",
@@ -97,7 +108,7 @@ var (
 		"is not a valid model", "invalid model", "model not found", "model_not_found", "does not exist",
 		"no such model", "unknown model", "unsupported model",
 	}
-	modelNotFoundCodes = strs.Set("model_not_found", "model_not_available", "invalid_model")
+	modelNotFoundCodes = setOf("model_not_found", "model_not_available", "invalid_model")
 	noUserQuery        = "no user query found"
 	invalidBody        = []string{
 		"must have non-empty content", "messages must have non-empty", "invalid_request_body",
@@ -123,9 +134,9 @@ var (
 	validation400 = []string{
 		"unknown parameter", "unsupported parameter", "unrecognized request argument", "unknown_parameter", "unsupported_parameter",
 	}
-	validationCodes = strs.Set("unknown_parameter", "unsupported_parameter")
+	validationCodes = setOf("unknown_parameter", "unsupported_parameter")
 	// Error codes indicating invalid request format when returned with HTTP 5xx.
-	validation5xxCodes = strs.Set("unknown_parameter", "unsupported_parameter", "invalid_request_error")
+	validation5xxCodes = setOf("unknown_parameter", "unsupported_parameter", "invalid_request_error")
 	// Rejection verbs paired with rejected parameter names.
 	paramRejection = []string{"not supported", "unsupported", "unknown", "unrecognized"}
 	// Phrases indicating a thinking block signature was invalidated by transcript edits.
@@ -188,9 +199,9 @@ var (
 		"network is unreachable", "network unreachable",
 	}
 	// Error types indicating permission denial rather than billing exhaustion.
-	permissionTypes = strs.Set("permission_error", "permission_denied")
+	permissionTypes = setOf("permission_error", "permission_denied")
 	// Gateway 403 error codes indicating temporary upstream unavailability.
-	transient403Codes = strs.Set("upstream_unavailable")
+	transient403Codes = setOf("upstream_unavailable")
 	// Relay wrapper text for unreadable upstream responses wrapped as 403 server_error.
 	serverErrorWrapper = []string{"upstream request failed: [server_error]"}
 	renderError        = []string{"error rendering", "rendering prompt", "jinja template", "jinja render"}
@@ -205,16 +216,43 @@ const modelID = "(?=[^\\s,]{0,64}[\\d\\-:/.'\"`])(?>[^\\s,]{1,96})(?<!:)"
 // Regex matchers for refusal classification on lowercase text.
 var (
 	// Request body byte-size limits, excluding response-size and parameter-length messages.
-	byteSubject = regexp2.MustCompile(`(?<!response )\b(?:(?:request ?size|(?:request )?(?:body|payload) size)(?: is)? `+
+	byteSubject = compiled2(`(?<!response )\b(?:(?:request ?size|(?:request )?(?:body|payload) size)(?: is)? `+
 		`(?:exceed|too large|too big)|request body(?: is)? too large|(?:request )?payload(?: is)? too large|`+
 		`\b(?:decoded|request) body exceeds \d+ bytes)`, regexp2.None)
-	tokenCount = regexp2.MustCompile(`\btokens?\b`, regexp2.None)
+	tokenCount = compiled2(`\btokens?\b`, regexp2.None)
 	// Account-gating suffix pattern.
-	gatingTail = regexp.MustCompile(`is not supported (?:when using|for) this account`)
+	gatingTail = compiled(`is not supported (?:when using|for) this account`)
 	// Model reference immediately preceding gatingTail.
-	gatedModel = regexp2.MustCompile(`(?:^|[^\w\s,]\s*)(?:(?:the|this|your|requested)\s+(?:`+modelID+`\s+)?model(?:\s+`+modelID+`)?|`+
+	gatedModel = compiled2(`(?:^|[^\w\s,]\s*)(?:(?:the|this|your|requested)\s+(?:`+modelID+`\s+)?model(?:\s+`+modelID+`)?|`+
 		`model\s+`+modelID+`|`+modelID+`\s+model)\s+$`, regexp2.None)
 	// Proxy-to-upstream connection failure pattern.
-	upstreamConnect = regexp2.MustCompile(`\b(?:cannot|can't|could not|couldn't|unable to|failed to) connect to (?:the )?`+
+	upstreamConnect = compiled2(`\b(?:cannot|can't|could not|couldn't|unable to|failed to) connect to (?:the )?`+
 		`(?:upstream|backend|host|server|origin|endpoint|deployment)\b`, regexp2.None)
 )
+
+// compiled returns an accessor that compiles expr on first use and returns the same regexp on every call.
+func compiled(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
+
+// compiled2 returns an accessor that compiles expr with opts on first use and returns the same regexp2 pattern on every call.
+func compiled2(expr string, opts regexp2.RegexOptions) func() *regexp2.Regexp {
+	return sync.OnceValue(func() *regexp2.Regexp { return regexp2.MustCompile(expr, opts) })
+}
+
+// eachWord returns an accessor that compiles expr(word) for every one of words on first use and returns the same patterns, in the
+// order of words, on every call.
+func eachWord(words []string, expr func(word string) string) func() []*regexp.Regexp {
+	return sync.OnceValue(func() []*regexp.Regexp {
+		out := make([]*regexp.Regexp, len(words))
+		for i, word := range words {
+			out[i] = regexp.MustCompile(expr(word))
+		}
+		return out
+	})
+}
+
+// setOf returns an accessor that builds the lookup set of items on first use and returns the same set on every call.
+func setOf(items ...string) func() map[string]bool {
+	return sync.OnceValue(func() map[string]bool { return strs.Set(items...) })
+}

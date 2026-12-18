@@ -202,9 +202,18 @@ func (g *Gateway) setVoiceMode(ctx context.Context, link *Link, chat Chat, mode 
 	}
 }
 
-// voiceLabels describes each voice mode in the /voice status answer.
-var voiceLabels = map[string]string{voiceOff: "off (text only)", voiceSpoken: "on for voice messages",
-	voiceAll: "on for all replies"}
+// voiceLabel describes a voice mode in the /voice status answer, and returns an empty string when the mode is unknown.
+func voiceLabel(mode string) string {
+	switch mode {
+	case voiceOff:
+		return "off (text only)"
+	case voiceSpoken:
+		return "on for voice messages"
+	case voiceAll:
+		return "on for all replies"
+	}
+	return ""
+}
 
 // Voice answers /voice for the chat linked to the profile session and posts the answer in that chat. The argument on makes the bot
 // answer voice messages with voice, tts reads every reply aloud, off sends replies as text only, status shows the chat voice mode, join
@@ -247,7 +256,7 @@ func (g *Gateway) voice(ctx context.Context, link *Link, r *route, from Person, 
 		g.setVoiceMode(ctx, link, chat, voiceAll)
 		said, on = "All replies will now be spoken aloud as well as sent as text.", true
 	case "status":
-		said = "Voice replies are " + voiceLabels[g.voiceMode(ctx, link, chat)] + "."
+		said = "Voice replies are " + voiceLabel(g.voiceMode(ctx, link, chat)) + "."
 		if !calls {
 			break
 		}
@@ -819,14 +828,24 @@ func (g *Gateway) aloud(ctx context.Context, link *Link, r *route, chat Chat, ma
 // voiceLimit is the maximum size in bytes for a recording that icebath downloads from a URL to convert into a voice message
 const voiceLimit = 50 << 20
 
-// voiceTypes maps each voice message file extension to its media type
-var voiceTypes = map[string]string{"ogg": "audio/ogg", "m4a": "audio/mp4", "amr": "audio/amr"}
+// voiceType returns the media type of a voice message file extension, or an empty string for any other extension
+func voiceType(format string) string {
+	switch format {
+	case "ogg":
+		return "audio/ogg"
+	case "m4a":
+		return "audio/mp4"
+	case "amr":
+		return "audio/amr"
+	}
+	return ""
+}
 
 // VoiceFormat returns the voice message format that word identifies, in the same form as Platform.VoiceFormat: the file extension in lower
 // case, without the dot. It returns an empty string when word is not a known voice message format
 func VoiceFormat(word string) string {
 	format := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(word), "."))
-	if voiceTypes[format] == "" {
+	if voiceType(format) == "" {
 		return ""
 	}
 	return format
@@ -876,7 +895,7 @@ func (g *Gateway) voiceNotes(ctx context.Context, link *Link, files []File, all 
 		if voice != file.Path {
 			made = append(made, voice)
 		}
-		file.Kind, file.Path, file.URL, file.ID, file.MIME = Voice, voice, "", "", voiceTypes[format]
+		file.Kind, file.Path, file.URL, file.ID, file.MIME = Voice, voice, "", "", voiceType(format)
 		if name := strs.Filled(file.Name, filepath.Base(path)); !strings.EqualFold(filepath.Ext(name), "."+format) {
 			file.Name = strings.TrimSuffix(name, filepath.Ext(name)) + "." + format
 		}

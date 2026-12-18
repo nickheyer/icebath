@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -393,18 +394,22 @@ const (
 )
 
 // abilityTitles maps limit ability fields to row titles.
-var abilityTitles = map[string]string{fieldTools: "Tools", fieldVision: "Images", fieldReasoning: "Reasoning", fieldCaching: "Prompt caching",
-	fieldAnswer: "Answers in reasoning", fieldDeveloper: "Developer instructions"}
+var abilityTitles = sync.OnceValue(func() map[string]string {
+	return map[string]string{fieldTools: "Tools", fieldVision: "Images", fieldReasoning: "Reasoning", fieldCaching: "Prompt caching",
+		fieldAnswer: "Answers in reasoning", fieldDeveloper: "Developer instructions"}
+})
 
 // abilityAbout describes each configurable model capability override.
-var abilityAbout = map[string]string{
-	fieldTools:     "Whether the model supports tool calling.",
-	fieldVision:    "Whether the model accepts image inputs.",
-	fieldReasoning: "Whether the model accepts a reasoning effort setting.",
-	fieldCaching:   "Whether requests mark prompts for provider caching.",
-	fieldAnswer:    "Whether replies returned only in reasoning fields become the final answer.",
-	fieldDeveloper: "Whether instructions use the developer role instead of system.",
-}
+var abilityAbout = sync.OnceValue(func() map[string]string {
+	return map[string]string{
+		fieldTools:     "Whether the model supports tool calling.",
+		fieldVision:    "Whether the model accepts image inputs.",
+		fieldReasoning: "Whether the model accepts a reasoning effort setting.",
+		fieldCaching:   "Whether requests mark prompts for provider caching.",
+		fieldAnswer:    "Whether replies returned only in reasoning fields become the final answer.",
+		fieldDeveloper: "Whether instructions use the developer role instead of system.",
+	}
+})
 
 // abilityOf returns a pointer to the boolean capability field on limit.
 func abilityOf(limit *providerv1.Limit, field string) **bool {
@@ -439,6 +444,7 @@ func (m *modelList) limitPage(provider, model string) tea.Cmd {
 		Columns: pageColumns,
 		Rows: func() [][]string {
 			limit := current()
+			titles := abilityTitles()
 			rows := make([][]string, 0, len(fields))
 			for _, field := range fields {
 				switch field {
@@ -447,7 +453,7 @@ func (m *modelList) limitPage(provider, model string) tea.Cmd {
 				case fieldRemove:
 					rows = append(rows, []string{"Remove", "", ""})
 				default:
-					rows = append(rows, []string{abilityTitles[field], "", ability(*abilityOf(limit, field))})
+					rows = append(rows, []string{titles[field], "", ability(*abilityOf(limit, field))})
 				}
 			}
 			return rows
@@ -458,8 +464,8 @@ func (m *modelList) limitPage(provider, model string) tea.Cmd {
 				return nil
 			case fields[i] == fieldContext:
 				return []string{"Context window size in tokens."}
-			case abilityAbout[fields[i]] != "":
-				return []string{abilityAbout[fields[i]]}
+			case abilityAbout()[fields[i]] != "":
+				return []string{abilityAbout()[fields[i]]}
 			}
 			return nil
 		},
@@ -531,13 +537,13 @@ func (m *modelList) changeLimit(l *cards.List, limit *providerv1.Limit, field st
 		current = held[**target]
 	}
 	choices := []tui.Choice{{ID: "yes", Title: "Yes"}, {ID: "no", Title: "No"}}
-	title := abilityTitles[field]
+	title := abilityTitles()[field]
 	// Clearing the selection reverts the capability to auto-detection.
 	ask := tui.Ask{Empty: func() tea.Cmd {
 		*target = nil
 		return m.keep(next)
 	}}
-	return m.kit.PickAsked(m.hub, ask, title, []string{abilityAbout[field]}, "choose", choices, current, func(choice tui.Choice) tea.Cmd {
+	return m.kit.PickAsked(m.hub, ask, title, []string{abilityAbout()[field]}, "choose", choices, current, func(choice tui.Choice) tea.Cmd {
 		on := choice.ID == "yes"
 		*target = &on
 		return m.keep(next)

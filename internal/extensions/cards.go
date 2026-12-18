@@ -35,10 +35,15 @@ const (
 )
 
 var (
-	cardID       = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
-	cardRenderer = regexp.MustCompile(`^[a-z][a-z0-9-]{0,63}$`)
-	cardAttr     = regexp.MustCompile(`^[a-z][A-Za-z0-9_-]{0,63}$`)
+	cardID       = lazyRegexp(`^[A-Za-z0-9_-]{1,64}$`)
+	cardRenderer = lazyRegexp(`^[a-z][a-z0-9-]{0,63}$`)
+	cardAttr     = lazyRegexp(`^[a-z][A-Za-z0-9_-]{0,63}$`)
 )
+
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 // Card is a display-only card an extension posts into a conversation. It never starts an agent reply: the model only sees Line.
 type Card struct {
@@ -159,7 +164,7 @@ func (h *Extensions) postCard(ctx context.Context, asker Asker, request proto.Me
 		rand.Read(raw[:])
 		id = hex.EncodeToString(raw[:])
 	}
-	if !cardID.MatchString(id) {
+	if !cardID().MatchString(id) {
 		return cardFailed("invalid_card", "A card id is 1 to 64 letters, digits, dashes, or underscores."), nil
 	}
 	directive := asked.GetDirective()
@@ -167,13 +172,14 @@ func (h *Extensions) postCard(ctx context.Context, asker Asker, request proto.Me
 		attrs := directive.GetAttrs()
 		encoded, _ := json.Marshal(attrs)
 		switch {
-		case !cardRenderer.MatchString(directive.GetName()):
+		case !cardRenderer().MatchString(directive.GetName()):
 			return cardFailed("invalid_card", "A directive name is a lowercase letter followed by up to 63 lowercase letters, digits, or dashes."), nil
 		case len(attrs) > cardAttrs || len(encoded) > cardAttrSize:
 			return cardFailed("invalid_card", "A directive takes at most 16 attributes and 2048 characters of them."), nil
 		}
+		attrPattern := cardAttr()
 		for key := range attrs {
-			if !cardAttr.MatchString(key) {
+			if !attrPattern.MatchString(key) {
 				return cardFailed("invalid_card", "Directive attribute "+key+" is not a valid name."), nil
 			}
 		}

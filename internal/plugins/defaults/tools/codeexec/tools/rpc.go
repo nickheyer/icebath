@@ -213,19 +213,22 @@ func serveOne(ctx context.Context, ln net.Listener, token string, b *budget, sto
 	reader := bufio.NewReaderSize(conn, 65536)
 	for !stopped(stop) {
 		conn.SetReadDeadline(time.Now().Add(300 * time.Second))
-		rawLine, long, err := lines.Next(reader, maxRPCLine)
+		rawLine, long, err := lines.NextBytes(reader, maxRPCLine)
+		if err != nil {
+			if ne, ok := errors.AsType[net.Error](err); ok && ne.Timeout() {
+				log.Debug().Msg("RPC listener socket timeout")
+			}
+			return true
+		}
 		if long {
 			resp := tools.ErrorResult(errors.New("Invalid RPC request: the request exceeds the 16 MiB size limit"))
 			if _, werr := conn.Write(line(resp)); werr != nil {
 				log.Debug().Err(werr).Msg("RPC listener socket error")
 				return true
 			}
-			if err != nil {
-				return true
-			}
 			continue
 		}
-		if text := bytes.TrimSpace([]byte(rawLine)); len(text) > 0 {
+		if text := bytes.TrimSpace(rawLine); len(text) > 0 {
 			var resp string
 			var r request
 			switch {
@@ -243,12 +246,6 @@ func serveOne(ctx context.Context, ln net.Listener, token string, b *budget, sto
 				log.Debug().Err(werr).Msg("RPC listener socket error")
 				return true
 			}
-		}
-		if err != nil {
-			if ne, ok := errors.AsType[net.Error](err); ok && ne.Timeout() {
-				log.Debug().Msg("RPC listener socket timeout")
-			}
-			return true
 		}
 	}
 	return true

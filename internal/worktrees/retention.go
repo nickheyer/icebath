@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -15,10 +16,12 @@ import (
 )
 
 // Directories skipped when scanning for nested repositories.
-var opaque = map[string]bool{
-	"node_modules": true, ".venv": true, "venv": true, "__pycache__": true, ".pytest_cache": true, ".mypy_cache": true,
-	".ruff_cache": true, ".tox": true, ".next": true, ".turbo": true, ".cache": true, ".gradle": true,
-}
+var opaque = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{
+		"node_modules": true, ".venv": true, "venv": true, "__pycache__": true, ".pytest_cache": true, ".mypy_cache": true,
+		".ruff_cache": true, ".tox": true, ".next": true, ".turbo": true, ".cache": true, ".gradle": true,
+	}
+})
 
 // Worktree-local ref namespaces checked for unmerged commits.
 var ownRefs = []string{"refs/worktree/", "refs/bisect/", "refs/rewritten/"}
@@ -63,6 +66,7 @@ type treeScan struct {
 // walk recursively searches an ignored directory for nested .git entries without following symlinks.
 func (s *treeScan) walk(tree, start string) {
 	stack := []string{start}
+	opaqueNames := opaque()
 	for len(stack) > 0 && !s.truncated {
 		rel := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
@@ -79,7 +83,7 @@ func (s *treeScan) walk(tree, start string) {
 				s.embedded = append(s.embedded, rel)
 				continue
 			}
-			if entry.IsDir() && !opaque[entry.Name()] {
+			if entry.IsDir() && !opaqueNames[entry.Name()] {
 				stack = append(stack, rel+"/"+entry.Name())
 			}
 		}
@@ -134,11 +138,12 @@ func scanTree(ctx context.Context, tree string) (*treeScan, error) {
 	if err != nil {
 		return nil, err
 	}
+	opaqueNames := opaque()
 	for _, rel := range paths {
 		clean := strings.TrimRight(rel, "/")
 		path := filepath.Join(tree, clean)
 		info, err := os.Lstat(path)
-		if !strings.HasSuffix(rel, "/") || err == nil && info.Mode()&os.ModeSymlink != 0 || opaque[clean[strings.LastIndex(clean, "/")+1:]] {
+		if !strings.HasSuffix(rel, "/") || err == nil && info.Mode()&os.ModeSymlink != 0 || opaqueNames[clean[strings.LastIndex(clean, "/")+1:]] {
 			continue
 		}
 		if fsx.Exists(filepath.Join(path, ".git")) {

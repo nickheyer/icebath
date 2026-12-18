@@ -49,9 +49,20 @@ func Register(registry *app.Registry, trees ActiveTrees) {
 	registry.Register(screens{trees: trees})
 }
 
-// handlers maps /worktree subcommand aliases to handler names.
-var handlers = map[string]string{"": "status", "status": "status", "show": "status", "prune": "prune", "gc": "prune", "clean": "prune",
-	"list": "list", "ls": "list", "new": "new", "add": "new", "create": "new"}
+// handlerOf returns the handler name for a /worktree subcommand alias. It reports false when the subcommand is unknown.
+func handlerOf(sub string) (string, bool) {
+	switch sub {
+	case "", "status", "show":
+		return "status", true
+	case "prune", "gc", "clean":
+		return "prune", true
+	case "list", "ls":
+		return "list", true
+	case "new", "add", "create":
+		return "new", true
+	}
+	return "", false
+}
 
 func (s screens) Screens(conn *connect.Client) []tui.Screen {
 	service := worktreesv1connect.NewWorktreeServiceClient(conn)
@@ -136,7 +147,7 @@ func dry(rest string) bool {
 // run opens the worktree list and dispatches the requested subcommand.
 func (w *worktree) run(argument string) tea.Cmd {
 	sub, rest := split(argument)
-	handler, known := handlers[sub]
+	handler, known := handlerOf(sub)
 	open := w.open()
 	return w.load(open, func() tea.Cmd {
 		switch {

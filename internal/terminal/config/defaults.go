@@ -60,7 +60,7 @@ func Register(cfg *config.Config, backends func(values *config.Config) []config.
 			{Key: ContainerDisk, Title: "Disk", About: "Disk space for a container or cloud sandbox.", Default: 51200, Counts: "MB",
 				Empty: true, Least: config.Num(1), Env: []string{"TERMINAL_CONTAINER_DISK"}, Advanced: true},
 			{Key: LocalMemoryMax, Title: "Cap", About: "Maximum memory per background command.",
-				Help: "Applies when icebath runs as a systemd service on Linux.", Default: 0, Empty: true, Follows: HalfMemory, Counts: "MB",
+				Help: "Applies when icebath runs as a systemd service on Linux.", Default: 0, Empty: true, Follows: HalfMemory(), Counts: "MB",
 				Least: config.Num(64), Env: []string{"TERMINAL_LOCAL_MEMORY_MAX_MB"}, Advanced: true},
 			{Key: SyncBackMax, Title: "Copyback", About: "Maximum size of an archive copied from a remote sandbox.",
 				Help: "A larger archive is not copied back.", Default: int64(2 << 30), Counts: config.Bytes, Advanced: true},

@@ -2,7 +2,6 @@ package app
 
 import (
 	"cmp"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -16,7 +15,7 @@ import (
 )
 
 // Matches valid member handles (same syntax as room IDs)
-var handleShape = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]*$`)
+var handleShape = lazyRegexp(`^[A-Za-z0-9][A-Za-z0-9._:-]*$`)
 
 // Maximum character length for a member handle
 const handleChars = 128
@@ -231,7 +230,7 @@ func handled(value string) string {
 		return ""
 	case strings.EqualFold(handle, "all") || strings.EqualFold(handle, "everyone"):
 		return "@all and @everyone address all members and cannot be used as a handle."
-	case len(handle) > handleChars || !handleShape.MatchString(handle):
+	case len(handle) > handleChars || !handleShape().MatchString(handle):
 		return "Handles must start with a letter or digit, contain only letters, digits, or . _ : -, and be at most " +
 			strconv.Itoa(handleChars) + " characters."
 	}

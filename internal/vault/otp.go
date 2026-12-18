@@ -14,15 +14,23 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
-var otpHashes = map[string]func() hash.Hash{"SHA1": sha1.New, "SHA256": sha256.New, "SHA512": sha512.New}
+var otpHashes = sync.OnceValue(func() map[string]func() hash.Hash {
+	return map[string]func() hash.Hash{"SHA1": sha1.New, "SHA256": sha256.New, "SHA512": sha512.New}
+})
 
 var (
-	otpStrip   = regexp.MustCompile(`[\s-]`)
-	otpBadSeed = regexp.MustCompile(`[^A-Z2-7]`)
+	otpStrip   = lazyRegexp(`[\s-]`)
+	otpBadSeed = lazyRegexp(`[^A-Z2-7]`)
 )
+
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 // NormalizeOTP parses a base32 secret or otpauth://totp URI into a canonical seed string (appending digits, period, and hash if non-default).
 func NormalizeOTP(value string) (string, error) {
@@ -71,12 +79,12 @@ func NormalizeOTP(value string) (string, error) {
 			algo = a
 		}
 		algo = strings.ReplaceAll(strings.ToUpper(algo), "-", "")
-		if _, known := otpHashes[algo]; digits < 6 || digits > 8 || period <= 0 || !known {
+		if _, known := otpHashes()[algo]; digits < 6 || digits > 8 || period <= 0 || !known {
 			return "", &Error{"Unsupported otpauth:// parameters: digits must be 6-8, period > 0, and algorithm SHA1, SHA256, or SHA512."}
 		}
 	}
-	seed := strings.TrimRight(strings.ToUpper(otpStrip.ReplaceAllString(value, "")), "=")
-	if seed == "" || otpBadSeed.MatchString(seed) {
+	seed := strings.TrimRight(strings.ToUpper(otpStrip().ReplaceAllString(value, "")), "=")
+	if seed == "" || otpBadSeed().MatchString(seed) {
 		return "", &Error{"Enter a valid base32 setup key or an otpauth://totp URI."}
 	}
 	if digits == 6 && period == 30 && algo == "SHA1" {
@@ -99,7 +107,7 @@ func totp(seed string, at time.Time) (string, error) {
 			return "", fmt.Errorf("Corrupted authenticator key: invalid digits or period.")
 		}
 		seed, digits, period = parts[0], d, p
-		if h, ok := otpHashes[strings.ToUpper(parts[3])]; ok {
+		if h, ok := otpHashes()[strings.ToUpper(parts[3])]; ok {
 			newHash = h
 		}
 	}
@@ -150,7 +158,7 @@ func NormalizeOrigin(raw string) (string, error) {
 	return fmt.Sprintf("%s://%s:%d", scheme, host, n), nil
 }
 
-var passwordEcho = regexp.MustCompile(`(password['"]?\s*[:=]\s*)\S+`)
+var passwordEcho = lazyRegexp(`(password['"]?\s*[:=]\s*)\S+`)
 
 // Scrub redacts secret values (3+ runes) and password assignments from text.
 func Scrub(text string, secret map[string]string) string {
@@ -159,5 +167,5 @@ func Scrub(text string, secret map[string]string) string {
 			text = strings.ReplaceAll(text, value, "[REDACTED]")
 		}
 	}
-	return passwordEcho.ReplaceAllString(text, "${1}[REDACTED]")
+	return passwordEcho().ReplaceAllString(text, "${1}[REDACTED]")
 }

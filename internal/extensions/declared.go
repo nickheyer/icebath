@@ -23,6 +23,9 @@ type appGate struct {
 	host *Extensions
 }
 
+// Ships reports that the gate returns no sources of any kind, since it only judges applications.
+func (appGate) Ships(skills.Kind) bool { return false }
+
 // Sources returns no skills: the gate only judges applications.
 func (appGate) Sources(*config.Config) []skills.Source { return nil }
 

@@ -87,11 +87,11 @@ type sighting struct {
 	at    time.Time
 }
 
-// sightings caches recent executable lookups.
-var sightings = struct {
+// sightings caches recent executable lookups. The map is made on the first write.
+var sightings struct {
 	mu   sync.Mutex
 	held map[lookup]sighting
-}{held: map[lookup]sighting{}}
+}
 
 // Which returns the path of name on path, caching results for lookAgain.
 func Which(name, path string) string {
@@ -112,6 +112,9 @@ func Which(name, path string) string {
 			clear(sightings.held)
 		}
 	}
+	if sightings.held == nil {
+		sightings.held = map[lookup]sighting{}
+	}
 	sightings.held[key] = sighting{found: found, at: now}
 	return found
 }
@@ -122,11 +125,11 @@ type said struct {
 	text string
 }
 
-// versions caches binary version strings when run with the default machine environment.
-var versions = struct {
+// versions caches binary version strings when run with the default machine environment. The map is made on the first write.
+var versions struct {
 	mu   sync.Mutex
 	held map[string]said
-}{held: map[string]said{}}
+}
 
 // Version returns the first line of --version output for binary, or "version unknown" on failure.
 // Results with nil env are cached until the file changes.
@@ -146,6 +149,9 @@ func Version(ctx context.Context, binary string, env map[string]string) string {
 		versions.mu.Lock()
 		if len(versions.held) >= versionsKept {
 			clear(versions.held)
+		}
+		if versions.held == nil {
+			versions.held = map[string]said{}
 		}
 		versions.held[binary] = said{file: file, text: text}
 		versions.mu.Unlock()

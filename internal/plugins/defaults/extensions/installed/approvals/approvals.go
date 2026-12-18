@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/rs/zerolog/log"
@@ -18,7 +19,7 @@ import (
 )
 
 // kind identifies the ApprovalTransport extension spec.
-var kind = extensions.KindOf(&protocolv1.ApprovalTransport{})
+var kind = sync.OnceValue(func() string { return extensions.KindOf(&protocolv1.ApprovalTransport{}) })
 
 // Grant key and user-facing trust description for approval transport extensions.
 const (
@@ -101,7 +102,7 @@ func (t *transports) present(ctx context.Context, at site, request approvals.Req
 		asked.Edits = append(asked.Edits, &protocolv1.ApprovalEdit{Path: edit.Path, Before: edit.Before, After: edit.After})
 	}
 	var answer protocolv1.ApprovalAnswer
-	if err := guest.Call(ctx, kind, at.key, asked, &answer, showFor); err != nil {
+	if err := guest.Call(ctx, kind(), at.key, asked, &answer, showFor); err != nil {
 		return approvals.Decision{}, fmt.Errorf("extension %s failed to show prompt: %w", at.from, err)
 	}
 	for answer.GetChoice() == "" {
@@ -114,7 +115,7 @@ func (t *transports) present(ctx context.Context, at site, request approvals.Req
 		}
 		answer.Reset()
 		// Do not restart the extension if it stopped after showing the prompt.
-		if err := guest.Ask(ctx, kind, at.key, &protocolv1.ApprovalPoll{Id: request.ID, Wait: wait.Milliseconds()}, &answer,
+		if err := guest.Ask(ctx, kind(), at.key, &protocolv1.ApprovalPoll{Id: request.ID, Wait: wait.Milliseconds()}, &answer,
 			wait+slack); err != nil {
 			return approvals.Decision{}, fmt.Errorf("extension %s failed to return an answer: %w", at.from, err)
 		}
@@ -130,7 +131,7 @@ func (t *transports) settled(ctx context.Context, at site, request approvals.Req
 		return
 	}
 	told := &protocolv1.ApprovalSettled{Id: request.ID, How: settlement.How, Choice: settlement.Choice, Where: settlement.Where}
-	if err := guest.Ask(ctx, kind, at.key, told, nil, settleFor); err != nil {
+	if err := guest.Ask(ctx, kind(), at.key, told, nil, settleFor); err != nil {
 		log.Warn().Str("extension", at.extension).Str("transport", at.key).Str("settled", settlement.How).Err(err).
 			Msg("Failed to notify approval transport of settled prompt, so the prompt may remain visible")
 	}

@@ -1,9 +1,11 @@
 package fsx
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -17,6 +19,13 @@ const proofWait = time.Second
 
 // proofSettle is the delay between proveWatch steps so prior events drain before the next mutation.
 const proofSettle = 50 * time.Millisecond
+
+// proofPrefix starts the name every self-test folder gets in the temporary folder.
+const proofPrefix = "icebath-watch-"
+
+// proofStale is how long a self-test folder stays untouched before another process removes it as left behind. A self-test lasts
+// seconds and changes its folder at every step, so no running one is that old.
+const proofStale = 10 * time.Minute
 
 // linkHops limits how many symlink hops watchTargets follows per path.
 const linkHops = 8
@@ -118,27 +127,91 @@ func (w *Watch) Works() bool {
 // Trusted reports whether Works is true and the process-wide self-test (proveWatch) has succeeded.
 // The first call launches proveWatch asynchronously and returns false until the self-test finishes.
 func (w *Watch) Trusted() bool {
-	watchProof.once.Do(func() { go proveWatch() })
+	if watchProof.passed.Load() {
+		return w.Works()
+	}
+	startProof()
 	works := w.Works()
 	return works && watchProof.passed.Load()
 }
 
-// watchProof stores the result of the one-time OS watch self-test.
+// watchProof stores the result of the one-time OS watch self-test, and what ends one that still runs when the process stops.
 var watchProof struct {
-	once   sync.Once
 	passed atomic.Bool
+	mu     sync.Mutex
+	// proving is set while a self-test runs, and settled once one ran to its end, after which its verdict stands for the process.
+	proving, settled bool
+	cancel           context.CancelFunc
+	done             chan struct{}
 }
 
-// proveWatch verifies OS watch delivery end-to-end in a temporary directory before Trusted returns true.
-func proveWatch() {
-	dir, err := os.MkdirTemp("", "icebath-watch-")
+// startProof launches the self-test unless one runs or one already ran to its end.
+func startProof() {
+	watchProof.mu.Lock()
+	defer watchProof.mu.Unlock()
+	if watchProof.proving || watchProof.settled {
+		return
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	watchProof.proving, watchProof.cancel, watchProof.done = true, cancel, done
+	go func() {
+		defer close(done)
+		defer cancel()
+		finished := proveWatch(ctx)
+		watchProof.mu.Lock()
+		watchProof.proving, watchProof.settled = false, finished
+		watchProof.mu.Unlock()
+		if finished {
+			sweepProofs()
+		}
+	}()
+}
+
+// EndWatchProof ends a self-test that still runs and returns once it has closed its watches and removed its folder. A process calls it
+// as it stops, since a process that ends in the middle of a self-test would leave the folder in the temporary folder. A self-test
+// ended this way leaves the verdict open, so a later Trusted starts another.
+func EndWatchProof() {
+	watchProof.mu.Lock()
+	proving, cancel, done := watchProof.proving, watchProof.cancel, watchProof.done
+	watchProof.mu.Unlock()
+	if !proving {
+		return
+	}
+	cancel()
+	<-done
+}
+
+// sweepProofs removes the self-test folders that processes killed in the middle of a self-test left in the temporary folder. It runs
+// after a self-test that ran to its end, so a short-lived process never lists the temporary folder.
+func sweepProofs() {
+	root := os.TempDir()
+	entries, err := os.ReadDir(root)
 	if err != nil {
 		return
+	}
+	for _, entry := range entries {
+		// A link is never followed: only a real folder with the self-test's name is removed.
+		if !entry.IsDir() || !strings.HasPrefix(entry.Name(), proofPrefix) {
+			continue
+		}
+		if info, err := entry.Info(); err == nil && time.Since(info.ModTime()) > proofStale {
+			os.RemoveAll(filepath.Join(root, entry.Name()))
+		}
+	}
+}
+
+// proveWatch verifies OS watch delivery end-to-end in a temporary directory before Trusted returns true. It reports whether it ran to
+// its end, which a ctx that ends first keeps it from: it then stops at the next step, removes its folder and leaves the verdict open.
+func proveWatch(ctx context.Context) bool {
+	dir, err := os.MkdirTemp("", proofPrefix)
+	if err != nil {
+		return true
 	}
 	defer os.RemoveAll(dir)
 	file, spare, sub := filepath.Join(dir, "file"), filepath.Join(dir, "spare"), filepath.Join(dir, "sub")
 	if os.Mkdir(sub, 0o700) != nil {
-		return
+		return true
 	}
 	named, folder := NewWatch(file), NewWatch(sub)
 	defer named.Close()
@@ -156,7 +229,12 @@ func proveWatch() {
 	}
 	// Drain any pending event from the previous mutation before performing the next one.
 	quiet := func(w *Watch) {
-		time.Sleep(proofSettle)
+		settle := time.NewTimer(proofSettle)
+		defer settle.Stop()
+		select {
+		case <-settle.C:
+		case <-ctx.Done():
+		}
 		select {
 		case <-w.Changed():
 		default:
@@ -164,13 +242,17 @@ func proveWatch() {
 	}
 	heard := func(w *Watch, change func() error) bool {
 		quiet(w)
-		if change() != nil {
+		if ctx.Err() != nil || change() != nil {
 			return false
 		}
+		wait := time.NewTimer(proofWait)
+		defer wait.Stop()
 		select {
 		case <-w.Changed():
 			return true
-		case <-time.After(proofWait):
+		case <-wait.C:
+			return false
+		case <-ctx.Done():
 			return false
 		}
 	}
@@ -189,7 +271,11 @@ func proveWatch() {
 		heard(folder, func() error { return os.Remove(sub) }) &&
 		heard(folder, func() error { return os.Mkdir(sub, 0o700) }) &&
 		heard(folder, func() error { return write(entry) })
+	if ctx.Err() != nil {
+		return false
+	}
 	watchProof.passed.Store(passed && named.Works() && folder.Works())
+	return true
 }
 
 // Set updates the watched path list, signaling Changed if the normalized set changed.

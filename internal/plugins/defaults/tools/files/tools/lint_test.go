@@ -1,9 +1,16 @@
 package tools
 
 import (
+	"os"
+	"path/filepath"
+	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/nickheyer/icebath/v2/internal/terminal"
 )
 
 // TestNotUsableTrimsLikeUpstream verifies that notUsable strips ANSI sequences and whitespace (including U+001C-U+001F) and caps lines at 200 chars.
@@ -35,5 +42,42 @@ func TestIntroducedComparesStrippedLines(t *testing.T) {
 	}
 	if got, want := introduced("", "\n only\x1d"), []string{" only"}; !slices.Equal(got, want) {
 		t.Fatalf(`introduced("", ...) = %q, want %q`, got, want)
+	}
+}
+
+// TestManagedLintKillsDescendantHoldingPipeAndDrainsOversizedOutput verifies that runManagedLint enforces its timeout when a
+// background descendant holds stdout after the direct child exits, and drains output exceeding 1 MiB instead of timing out.
+func TestManagedLintKillsDescendantHoldingPipeAndDrainsOversizedOutput(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell descendant pipe test requires Unix")
+	}
+	dir := t.TempDir()
+	pidFile := filepath.Join(dir, "bg.pid")
+	started := time.Now()
+	got := runManagedLint(t.Context(), "/bin/sh", []string{"-c", "sleep 120 & echo $! > " + quote(pidFile) + "; exit 0"},
+		dir, os.Environ(), "node", 300*time.Millisecond)
+	if elapsed := time.Since(started); elapsed > 5*time.Second {
+		t.Fatalf("runManagedLint blocked for %v, want return near 300ms timeout", elapsed)
+	}
+	if got.code != 124 || !strings.Contains(got.output, "timed out") {
+		t.Fatalf("descendant pipe run = %+v, want exit 124 timeout", got)
+	}
+	rawPID, err := os.ReadFile(pidFile)
+	if err != nil {
+		t.Fatalf("read descendant pid: %v", err)
+	}
+	bgPID, err := strconv.Atoi(strings.TrimSpace(string(rawPID)))
+	if err != nil {
+		t.Fatalf("parse descendant pid %q: %v", string(rawPID), err)
+	}
+	if terminal.Running(bgPID) {
+		t.Fatalf("background descendant pid %d is still running after managed lint timeout", bgPID)
+	}
+
+	// Oversized output (>1 MiB) drains cleanly and reports the size limit rather than blocking until timeout.
+	big := runManagedLint(t.Context(), "/bin/sh", []string{"-c", "dd if=/dev/zero bs=1024 count=1100 2>/dev/null | tr '\\000' 'a'"},
+		dir, os.Environ(), "tsc", 5*time.Second)
+	if big.code != 1 || big.output != "tsc output exceeded 1 MiB" {
+		t.Fatalf("oversized output run = %+v, want code 1 and size limit message", big)
 	}
 }

@@ -79,6 +79,7 @@ func unitRestart(ctx context.Context, sup install.Supervisor) (state string, res
 	return restartPolicy(shown)
 }
 
+// restartPolicy reads systemctl show output into the unit's active state and whether it restarts the server after launch.RestartExit.
 func restartPolicy(shown string) (state string, restarts bool) {
 	code := strconv.Itoa(launch.RestartExit)
 	var policy string

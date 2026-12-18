@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -34,10 +35,12 @@ const ArchivePrefix = "refs/icebath/archive/"
 const archiveSubject = "icebath worktree archive: "
 
 // Git author and committer identity for archive commits.
-var archiveIdentity = map[string]string{
-	"GIT_AUTHOR_NAME": "icebath worktree archive", "GIT_AUTHOR_EMAIL": "icebath-archive@localhost",
-	"GIT_COMMITTER_NAME": "icebath worktree archive", "GIT_COMMITTER_EMAIL": "icebath-archive@localhost",
-}
+var archiveIdentity = sync.OnceValue(func() map[string]string {
+	return map[string]string{
+		"GIT_AUTHOR_NAME": "icebath worktree archive", "GIT_AUTHOR_EMAIL": "icebath-archive@localhost",
+		"GIT_COMMITTER_NAME": "icebath worktree archive", "GIT_COMMITTER_EMAIL": "icebath-archive@localhost",
+	}
+})
 
 // Git config settings to preserve exact file bytes on disk.
 var rawContent = [][2]string{{"core.autocrlf", "false"}, {"core.safecrlf", "false"}, {"core.eol", "lf"}}
@@ -85,7 +88,7 @@ func archiveEnv(ctx context.Context, dir, index string) (map[string]string, erro
 	if env == nil {
 		return nil, &ArchiveError{FilterDiscoveryFailed}
 	}
-	for key, value := range archiveIdentity {
+	for key, value := range archiveIdentity() {
 		env[key] = value
 	}
 	git.Configure(env, rawContent...)
@@ -265,11 +268,11 @@ func writeRaw(ctx context.Context, dest string, env map[string]string) error {
 		pos = min(start+size+1, len(out))
 		rel := filepath.FromSlash(entry.path)
 		if filepath.IsAbs(rel) || !filepath.IsLocal(rel) {
-			return fmt.Errorf("archive entry %q escapes destination", entry.path)
+			return fmt.Errorf("The archive entry %s points outside the restored folder, so the restore stopped.", entry.path)
 		}
 		target := filepath.Join(dest, rel)
 		if !fsx.Within(target, dest) {
-			return fmt.Errorf("archive entry %q escapes destination", entry.path)
+			return fmt.Errorf("The archive entry %s points outside the restored folder, so the restore stopped.", entry.path)
 		}
 		// Reject any intermediate directory component that is a symbolic link before creating subdirectories.
 		cur := dest
@@ -282,7 +285,7 @@ func writeRaw(ctx context.Context, dest string, env map[string]string) error {
 				break
 			}
 			if st, lerr := os.Lstat(next); lerr == nil && st.Mode()&fs.ModeSymlink != 0 {
-				return fmt.Errorf("archive entry %q traverses symbolic link %q", entry.path, seg)
+				return fmt.Errorf("The archive entry %s passes through the symbolic link %s, so the restore stopped. Remove the link and restore again.", entry.path, seg)
 			}
 			cur = next
 		}
@@ -290,7 +293,7 @@ func writeRaw(ctx context.Context, dest string, env map[string]string) error {
 			return err
 		}
 		if !fsx.Within(fsx.Resolved(filepath.Dir(target)), destReal) {
-			return fmt.Errorf("archive entry %q escapes destination", entry.path)
+			return fmt.Errorf("The archive entry %s points outside the restored folder, so the restore stopped.", entry.path)
 		}
 		info, statErr := os.Lstat(target)
 		if statErr == nil && info.Mode()&fs.ModeSymlink != 0 {
@@ -311,11 +314,16 @@ func writeRaw(ctx context.Context, dest string, env map[string]string) error {
 	return nil
 }
 
-var refUnsafe = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
+var refUnsafe = lazyRegexp(`[^A-Za-z0-9._-]+`)
+
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 // RefSafe sanitizes name into a valid git ref component.
 func RefSafe(name string) string {
-	safe := strings.Trim(refUnsafe.ReplaceAllString(name, "-"), "-.")
+	safe := strings.Trim(refUnsafe().ReplaceAllString(name, "-"), "-.")
 	if safe == "" {
 		safe = "tree"
 	}

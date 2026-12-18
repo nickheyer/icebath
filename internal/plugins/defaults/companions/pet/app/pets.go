@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -572,7 +573,7 @@ func (c *companion) info(kit *tui.Kit) tea.Cmd {
 		fmt.Sprintf("Sheet: %d by %d frames of %dx%d pixels", cols, rows, pet.FrameW, pet.FrameH),
 		"Frames: " + strings.Join(frames, " · "),
 		"Size: " + strconv.FormatFloat(c.set.scale, 'g', 4, 64),
-		"State: " + stageWords[c.state],
+		"State: " + stageWords()[c.state],
 		"Follow activity: " + c.lookWords(),
 		"Rendering: " + c.wayWords(c.set.way),
 		"Terminal: " + kit.Env.Graphics.Describe(),
@@ -582,12 +583,14 @@ func (c *companion) info(kit *tui.Kit) tea.Cmd {
 	return cmd
 }
 
-// modeWords maps forced Rendering options to their display labels.
-var modeWords = map[string]string{pictures.Kitty: "kitty graphics", pictures.ITerm: "iTerm2 images", pictures.Sixel: "sixel"}
+// modeWords maps forced Rendering options to their display labels, built on first use.
+var modeWords = sync.OnceValue(func() map[string]string {
+	return map[string]string{pictures.Kitty: "kitty graphics", pictures.ITerm: "iTerm2 images", pictures.Sixel: "sixel"}
+})
 
 // fallback returns the reason text blocks are used when a requested graphics protocol is unsupported.
 func (c *companion) fallback(mode string) string {
-	asked, forced := modeWords[mode]
+	asked, forced := modeWords()[mode]
 	if !forced || c.kit.Env.Graphics.Pick(mode).Protocol != gfx.None {
 		return ""
 	}

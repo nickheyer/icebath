@@ -23,11 +23,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// knownAuthorities lists Microsoft's published authority hosts that skip instance discovery.
-var knownAuthorities = map[string]bool{"login.microsoftonline.com": true, "login.microsoft.com": true, "login.windows.net": true,
-	"sts.windows.net": true, "login.chinacloudapi.cn": true, "login.partner.microsoftonline.cn": true, "login.microsoftonline.de": true,
-	"login-us.microsoftonline.com": true, "login.microsoftonline.us": true, "login.usgovcloudapi.net": true, "login.sovcloud-identity.fr": true,
-	"login.sovcloud-identity.de": true, "login.sovcloud-identity.sg": true}
+// knownAuthorities lists Microsoft's published authority hosts that skip instance discovery, built on first use.
+var knownAuthorities = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{"login.microsoftonline.com": true, "login.microsoft.com": true, "login.windows.net": true,
+		"sts.windows.net": true, "login.chinacloudapi.cn": true, "login.partner.microsoftonline.cn": true, "login.microsoftonline.de": true,
+		"login-us.microsoftonline.com": true, "login.microsoftonline.us": true, "login.usgovcloudapi.net": true, "login.sovcloud-identity.fr": true,
+		"login.sovcloud-identity.de": true, "login.sovcloud-identity.sg": true}
+})
 
 // b2cHosts lists B2C and CIAM authority hosts that skip instance discovery.
 var b2cHosts = []string{"b2clogin.com", "b2clogin.cn", "b2clogin.us", "b2clogin.de", "ciamlogin.com"}
@@ -227,7 +229,7 @@ func (a *confidential) discover(ctx context.Context) error {
 	discovery := *u
 	discovery.Path = u.Path + version + "/.well-known/openid-configuration"
 	endpoint := discovery.String()
-	if !knownAuthorities[instance] && !vouched {
+	if !knownAuthorities()[instance] && !vouched {
 		authorize := "https://" + instance + u.Path + "/oauth2/v2.0/authorize"
 		status, raw, err := send(ctx, a.env, http.MethodGet, "https://"+defaultAuthority+"/common/discovery/instance?"+
 			url.Values{"authorization_endpoint": {authorize}, "api-version": {"1.0"}}.Encode(), nil, nil, false)

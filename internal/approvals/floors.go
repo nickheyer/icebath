@@ -73,7 +73,7 @@ func userDenyRefusal(pattern string) *tools.Refusal {
 		"command. The user has explicitly forbidden it."}
 }
 
-var blockedScript = regexp.MustCompile(`^blocked-.*\.sh$`)
+var blockedScript = lazyRegexp(`^blocked-.*\.sh$`)
 
 // saveBlocked writes an oversized or deeply nested command to a review script and returns its path (or "" on failure), pruning scripts older than one week.
 func saveBlocked(cfg *config.Config, command string) string {
@@ -85,7 +85,7 @@ func saveBlocked(cfg *config.Config, command string) string {
 	if entries, err := os.ReadDir(dir); err == nil {
 		cutoff := time.Now().Add(-7 * 24 * time.Hour)
 		for _, entry := range entries {
-			if !blockedScript.MatchString(entry.Name()) {
+			if !blockedScript().MatchString(entry.Name()) {
 				continue
 			}
 			// Follow symlinks to verify the entry is a regular file.
@@ -170,7 +170,7 @@ const logged = 200
 const shellControls = "\n\r;&|<>`$()"
 
 // Options that pass the following argument to another interpreter (-c, -e, bundled flags ending in c/e, --command, --eval).
-var reinterpreted = regexp.MustCompile(`(?:^|[ \t])(?:-[^-` + strs.SpaceClass + `]*[ce]|--(?:command|eval))(?:[= \t]|$)`)
+var reinterpreted = lazyRegexp(`(?:^|[ \t])(?:-[^-` + strs.SpaceClass + `]*[ce]|--(?:command|eval))(?:[= \t]|$)`)
 
 // Bash builtins that evaluate an operand as an array subscript or arithmetic expression (running $(...) or backticks inside single quotes), mapped to required flag if any.
 var subscriptEvaluators = map[string]string{"test": "-v", "[": "-v", "[[": "", "printf": "-v", "unset": "", "read": "", "declare": "",
@@ -178,7 +178,7 @@ var subscriptEvaluators = map[string]string{"test": "-v", "[": "-v", "[[": "", "
 
 var (
 	// Array element assignment a[...]=v also evaluates its subscript.
-	subscriptAssignment = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*\[.*\]\+?=`)
+	subscriptAssignment = lazyRegexp(`^[A-Za-z_][A-Za-z0-9_]*\[.*\]\+?=`)
 	// Command prefix keywords/builtins allowed before the actual command name.
 	commandPrefixes = strs.Set("builtin", "command", "time", "!")
 )
@@ -191,7 +191,7 @@ func subscripted(command string) bool {
 	}
 	for len(words) > 0 {
 		word := words[0]
-		if subscriptAssignment.MatchString(word) {
+		if subscriptAssignment().MatchString(word) {
 			return true
 		}
 		switch {
@@ -271,7 +271,7 @@ func compound(command string) bool {
 	case (evaluates || expansion) && reinterpretable:
 		return true
 	}
-	return reinterpretable && reinterpreted.MatchString(command)
+	return reinterpretable && reinterpreted().MatchString(command)
 }
 
 // allowlistEntry returns the matching config allowlist entry with ${NAME} literals preserved, or "" when none matches or command is compound.

@@ -11,7 +11,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -35,7 +34,7 @@ const (
 )
 
 // GitHub owner/repository shorthand, such as nickheyer/clock-widget.
-var shorthand = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
+var shorthand = lazyRegexp(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
 
 // Review summarizes a staged extension source before installation.
 type Review struct {
@@ -127,7 +126,7 @@ func (h *Extensions) stage(ctx context.Context, cfg *config.Config, r *review, s
 		address, ref = address[:at], cmp.Or(ref, address[at+1:])
 	}
 	switch {
-	case shorthand.MatchString(address):
+	case shorthand().MatchString(address):
 		address = "https://github.com/" + address
 	case strings.HasPrefix(address, "https://"), strings.HasPrefix(address, "ssh://"), strings.HasPrefix(address, "git@"):
 	case strings.HasPrefix(address, "http://"):

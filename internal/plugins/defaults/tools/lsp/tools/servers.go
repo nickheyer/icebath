@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"github.com/rs/zerolog"
@@ -21,8 +22,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Maps file extensions to LSP language IDs.
-var languages = func() map[string]string {
+// Maps file extensions to LSP language IDs, built on first use.
+var languages = sync.OnceValue(func() map[string]string {
 	out := map[string]string{}
 	for _, l := range []struct {
 		id   string
@@ -47,7 +48,7 @@ var languages = func() map[string]string {
 		}
 	}
 	return out
-}()
+})
 
 // Multi-part extensions checked before single-suffix extensions.
 var compound = []string{".blade.php"}
@@ -117,7 +118,7 @@ func (s *server) languageFor(path string) string {
 	if s != nil && s.language != "" {
 		return s.language
 	}
-	if id, ok := languages[extOrName(path)]; ok {
+	if id, ok := languages()[extOrName(path)]; ok {
 		return id
 	}
 	return "plaintext"
@@ -131,8 +132,8 @@ type build struct {
 }
 
 // Servers safe to run in untrusted workspaces because they do not execute project code.
-var untrustedSafe = map[string]bool{"ty": true, "pyright": true, "tsrs": true, "typescript": true, "svelte-language-server": true,
-	"bash-language-server": true, "yaml-language-server": true, "dockerfile-ls": true, "intelephense": true, "clangd": true}
+var untrustedSafe = []string{"ty", "pyright", "tsrs", "typescript", "svelte-language-server", "bash-language-server", "yaml-language-server",
+	"dockerfile-ls", "intelephense", "clangd"}
 
 // Maximum ancestor directories traversed when locating a project root.
 const maxWalk = 64
@@ -469,15 +470,35 @@ func spawnTypescript(b *build) (*spec, error) {
 	return b.spec("typescript", []string{bin, "--stdio"}, base, true), nil
 }
 
-// Platform identifiers matching @tsrs/<os>-<arch> npm packages.
-var (
-	npmOS   = map[string]string{"linux": "linux", "darwin": "darwin", "windows": "win32"}[runtime.GOOS]
-	npmArch = map[string]string{"amd64": "x64", "arm64": "arm64"}[runtime.GOARCH]
-)
+// npmOS returns the operating system name in the @tsrs/<os>-<arch> npm packages for this build, or an empty string when tsrs does not
+// publish a package for this operating system.
+func npmOS() string {
+	switch runtime.GOOS {
+	case "linux":
+		return "linux"
+	case "darwin":
+		return "darwin"
+	case "windows":
+		return "win32"
+	}
+	return ""
+}
+
+// npmArch returns the architecture name in the @tsrs/<os>-<arch> npm packages for this build, or an empty string when tsrs does not
+// publish a package for this architecture.
+func npmArch() string {
+	switch runtime.GOARCH {
+	case "amd64":
+		return "x64"
+	case "arm64":
+		return "arm64"
+	}
+	return ""
+}
 
 // tsrsNative locates the native tsrs binary in @tsrs/<os>-<arch> to avoid Node wrapper overhead.
 func tsrsNative(launcher string) string {
-	if npmOS == "" || npmArch == "" {
+	if npmOS() == "" || npmArch() == "" {
 		return launcher
 	}
 	modules := ""
@@ -491,10 +512,10 @@ func tsrsNative(launcher string) string {
 		}
 	}
 	exe := "tsrs"
-	if npmOS == "win32" {
+	if npmOS() == "win32" {
 		exe = "tsrs.exe"
 	}
-	base := npmOS + "-" + npmArch
+	base := npmOS() + "-" + npmArch()
 	for _, pkg := range []string{base, base + "-gnu", base + "-musl"} {
 		if candidate := filepath.Join(modules, "@tsrs", pkg, exe); fsx.Executable(candidate) {
 			return candidate
@@ -608,86 +629,89 @@ func entry(id string, extensions []string, about string, o entryOptions) *server
 }
 
 var (
-	jsMarkers      = []string{"package-lock.json", "bun.lockb", "bun.lock", "pnpm-lock.yaml", "yarn.lock", "package.json", "tsconfig.json"}
-	rootTypescript = markersRoot(jsMarkers, []string{"deno.json", "deno.jsonc"})
-	pyMarkers      = []string{"pyproject.toml", "setup.py", "setup.cfg", "requirements.txt", "Pipfile", "pyrightconfig.json"}
-	tsExts         = []string{".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts"}
+	jsMarkers = []string{"package-lock.json", "bun.lockb", "bun.lock", "pnpm-lock.yaml", "yarn.lock", "package.json", "tsconfig.json"}
+	pyMarkers = []string{"pyproject.toml", "setup.py", "setup.cfg", "requirements.txt", "Pipfile", "pyrightconfig.json"}
+	tsExts    = []string{".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts"}
 )
 
-// Built-in language servers in priority order; pinned commands take precedence and native checkers lead for low latency.
-var builtins = []*server{
-	entry("ty", []string{".py", ".pyi"}, "Python: Astral ty", entryOptions{markers: pyMarkers, args: []string{"server"}, recipe: "ty",
-		untrusted: map[string]any{"untrustedWorkspace": true}, multiRoot: true, defersTo: "pyright", declines: configuresPyright}),
-	entry("pyright", []string{".py", ".pyi"}, "Python: Microsoft pyright", entryOptions{markers: pyMarkers, spawn: spawnPyright, multiRoot: true,
-		names: []string{"pyright-langserver", "pyright"}}),
-	entry("tsrs", tsExts, "JavaScript/TypeScript: tsrs, TypeScript 7 in Rust", entryOptions{root: rootTypescript, spawn: spawnTsrs,
-		names: []string{"tsrs"}, defersTo: "typescript", declines: needsTypeScript6}),
-	entry("typescript", tsExts, "JavaScript/TypeScript: typescript-language-server", entryOptions{root: rootTypescript, spawn: spawnTypescript,
-		seeds: true, names: []string{"typescript-language-server"}}),
-	entry("vue-language-server", []string{".vue"}, "Vue.js: @vue/language-server", entryOptions{root: rootTypescript, spawn: spawnVue,
-		names: []string{"vue-language-server"}}),
-	entry("svelte-language-server", []string{".svelte"}, "Svelte: svelte-language-server", entryOptions{root: rootTypescript,
-		names: []string{"svelteserver", "svelte-language-server"}, args: []string{"--stdio"}, recipe: "svelte-language-server",
-		untrusted: map[string]any{"isTrusted": false}}),
-	entry("astro-language-server", []string{".astro"}, "Astro: @astrojs/language-server", entryOptions{root: rootTypescript,
-		names: []string{"astro-ls", "astro-language-server"}, args: []string{"--stdio"}, recipe: "@astrojs/language-server"}),
-	entry("gopls", []string{".go"}, "Go: gopls", entryOptions{markers: []string{"go.work", "go.mod", "go.sum"}, recipe: "gopls"}),
-	entry("rust-analyzer", []string{".rs"}, "Rust: rust-analyzer", entryOptions{markers: []string{"Cargo.toml", "Cargo.lock"}, recipe: "rust-analyzer",
-		install: "Install rust-analyzer with rustup component add rust-analyzer."}),
-	entry("clangd", []string{".c", ".cpp", ".cc", ".cxx", ".h", ".hh", ".hpp", ".hxx"}, "C/C++: clangd", entryOptions{
-		markers: []string{"compile_commands.json", "compile_flags.txt", ".clangd"}, args: []string{"--background-index", "--clang-tidy"}, recipe: "clangd",
-		install: "Install clangd with your system's package manager, such as apt install clangd or brew install llvm."}),
-	entry("bash-language-server", []string{".sh", ".bash", ".zsh", ".ksh"}, "Bash: bash-language-server", entryOptions{spawn: spawnBash, names: []string{"bash-language-server"}}),
-	entry("yaml-language-server", []string{".yaml", ".yml"}, "YAML: yaml-language-server", entryOptions{args: []string{"--stdio"},
-		recipe: "yaml-language-server"}),
-	entry("lua-language-server", []string{".lua"}, "Lua: emmylua_ls or lua-language-server", entryOptions{
-		markers: []string{".emmyrc.json", ".luarc.json", ".luarc.jsonc", ".luacheckrc", ".stylua.toml", "stylua.toml", "selene.toml", "selene.yml"},
-		names:   []string{"emmylua_ls", "lua-language-server"}, recipe: "lua-language-server",
-		install: "Install emmylua_ls with cargo install emmylua_ls, or lua-language-server with your system's package manager, such as brew " +
-			"install lua-language-server."}),
-	entry("laravel-lsp", []string{".blade.php"}, "Laravel Blade: laravel-lsp, installed with composer global require laravel/lsp", entryOptions{
-		markers: []string{"artisan", "composer.json", "composer.lock"}, args: []string{"lsp"}, install: "Install laravel-lsp with composer global require laravel/lsp."}),
-	entry("intelephense", []string{".php"}, "PHP: intelephense", entryOptions{markers: []string{"composer.json", "composer.lock", ".php-version"},
-		args: []string{"--stdio"}, recipe: "intelephense", init: map[string]any{"telemetry": map[string]any{"enabled": false}}}),
-	entry("ocaml-lsp", []string{".ml", ".mli"}, "OCaml: ocaml-lsp", entryOptions{markers: []string{"dune-project", "dune-workspace", ".merlin", "opam"},
-		names: []string{"ocamllsp"}, install: "Install ocaml-lsp with opam install ocaml-lsp-server."}),
-	entry("dockerfile-ls", []string{".dockerfile", "Dockerfile"}, "Dockerfile: dockerfile-language-server-nodejs", entryOptions{
-		names: []string{"docker-langserver"}, args: []string{"--stdio"}, recipe: "dockerfile-language-server-nodejs"}),
-	entry("terraform-ls", []string{".tf", ".tfvars"}, "Terraform: terraform-ls", entryOptions{markers: []string{".terraform.lock.hcl", "terraform.tfstate"},
-		args: []string{"serve"}, init: map[string]any{"experimentalFeatures": map[string]any{"prefillRequiredFields": true, "validateOnSave": true}},
-		install: "Install terraform-ls from HashiCorp, such as brew install hashicorp/tap/terraform-ls."}),
-	entry("dart", []string{".dart"}, "Dart: built-in language server", entryOptions{markers: []string{"pubspec.yaml", "analysis_options.yaml"},
-		args: []string{"language-server", "--lsp"}, install: "Install the Dart SDK, which includes the dart language server."}),
-	entry("haskell-language-server", []string{".hs", ".lhs"}, "Haskell: haskell-language-server", entryOptions{
-		markers: []string{"stack.yaml", "cabal.project", "hie.yaml"}, names: []string{"haskell-language-server-wrapper", "haskell-language-server"},
-		args: []string{"--lsp"}, install: "Install haskell-language-server with ghcup install hls."}),
-	entry("julia", []string{".jl"}, "Julia: LanguageServer.jl", entryOptions{markers: []string{"Project.toml", "Manifest.toml"},
-		args:    []string{"--startup-file=no", "--history-file=no", "-e", "using LanguageServer; runserver()"},
-		install: "Install Julia, then add the Julia package LanguageServer."}),
-	entry("clojure-lsp", []string{".clj", ".cljs", ".cljc", ".edn"}, "Clojure: clojure-lsp", entryOptions{
-		markers: []string{"deps.edn", "project.clj", "shadow-cljs.edn", "bb.edn", "build.boot"}, args: []string{"listen"},
-		install: "Install clojure-lsp with brew install clojure-lsp/brew/clojure-lsp."}),
-	entry("nixd", []string{".nix"}, "Nix: nixd", entryOptions{root: func(file, workspace string) string {
-		if root := nearestRoot(file, []string{"flake.nix"}, nil, ""); root != "" {
-			return root
-		}
-		return workspace
-	}, install: "Install nixd with nix profile install nixpkgs#nixd."}),
-	entry("zls", []string{".zig", ".zon"}, "Zig: zls", entryOptions{markers: []string{"build.zig"}, install: "Install zls with your system's package manager, such as brew install zls."}),
-	entry("gleam", []string{".gleam"}, "Gleam: built-in language server", entryOptions{markers: []string{"gleam.toml"}, args: []string{"lsp"}, install: "Install Gleam, which includes the gleam language server."}),
-	entry("elixir-ls", []string{".ex", ".exs"}, "Elixir: elixir-ls", entryOptions{markers: []string{"mix.exs", "mix.lock"},
-		names: []string{"elixir-ls", "language_server.sh"}, install: "Install elixir-ls with brew install elixir-ls, or from the elixir-ls releases on GitHub."}),
-	entry("prisma", []string{".prisma"}, "Prisma: built-in language server", entryOptions{markers: []string{"schema.prisma", "prisma/schema.prisma"},
-		args: []string{"language-server"}, install: "Install the Prisma CLI (npm install -g prisma), which includes the prisma language server."}),
-	entry("kotlin-language-server", []string{".kt", ".kts"}, "Kotlin: kotlin-language-server", entryOptions{
-		markers: []string{"settings.gradle", "settings.gradle.kts", "build.gradle", "build.gradle.kts", "pom.xml"},
-		install: "Install kotlin-language-server with brew install kotlin-language-server."}),
-	entry("jdtls", []string{".java"}, "Java: Eclipse JDT Language Server", entryOptions{
-		markers: []string{"pom.xml", "build.gradle", "build.gradle.kts", ".project", ".classpath", "settings.gradle"}, install: "Install jdtls with brew install jdtls."}),
-	entry("powershell", []string{".ps1", ".psm1", ".psd1"}, "PowerShell: PowerShellEditorServices (manual install)", entryOptions{
-		markers: []string{"PSScriptAnalyzerSettings.psd1"}, spawn: spawnPowershell, names: []string{"pwsh", "powershell"},
-		install: "Install PowerShell, then extract PowerShellEditorServices from GitHub into the profile's lsp folder."}),
-}
+// Built-in language servers in priority order, built on first use. Pinned commands take precedence, and native checkers lead for low
+// latency.
+var builtins = sync.OnceValue(func() []*server {
+	rootTypescript := markersRoot(jsMarkers, []string{"deno.json", "deno.jsonc"})
+	return []*server{
+		entry("ty", []string{".py", ".pyi"}, "Python: Astral ty", entryOptions{markers: pyMarkers, args: []string{"server"}, recipe: "ty",
+			untrusted: map[string]any{"untrustedWorkspace": true}, multiRoot: true, defersTo: "pyright", declines: configuresPyright}),
+		entry("pyright", []string{".py", ".pyi"}, "Python: Microsoft pyright", entryOptions{markers: pyMarkers, spawn: spawnPyright, multiRoot: true,
+			names: []string{"pyright-langserver", "pyright"}}),
+		entry("tsrs", tsExts, "JavaScript/TypeScript: tsrs, TypeScript 7 in Rust", entryOptions{root: rootTypescript, spawn: spawnTsrs,
+			names: []string{"tsrs"}, defersTo: "typescript", declines: needsTypeScript6}),
+		entry("typescript", tsExts, "JavaScript/TypeScript: typescript-language-server", entryOptions{root: rootTypescript, spawn: spawnTypescript,
+			seeds: true, names: []string{"typescript-language-server"}}),
+		entry("vue-language-server", []string{".vue"}, "Vue.js: @vue/language-server", entryOptions{root: rootTypescript, spawn: spawnVue,
+			names: []string{"vue-language-server"}}),
+		entry("svelte-language-server", []string{".svelte"}, "Svelte: svelte-language-server", entryOptions{root: rootTypescript,
+			names: []string{"svelteserver", "svelte-language-server"}, args: []string{"--stdio"}, recipe: "svelte-language-server",
+			untrusted: map[string]any{"isTrusted": false}}),
+		entry("astro-language-server", []string{".astro"}, "Astro: @astrojs/language-server", entryOptions{root: rootTypescript,
+			names: []string{"astro-ls", "astro-language-server"}, args: []string{"--stdio"}, recipe: "@astrojs/language-server"}),
+		entry("gopls", []string{".go"}, "Go: gopls", entryOptions{markers: []string{"go.work", "go.mod", "go.sum"}, recipe: "gopls"}),
+		entry("rust-analyzer", []string{".rs"}, "Rust: rust-analyzer", entryOptions{markers: []string{"Cargo.toml", "Cargo.lock"}, recipe: "rust-analyzer",
+			install: "Install rust-analyzer with rustup component add rust-analyzer."}),
+		entry("clangd", []string{".c", ".cpp", ".cc", ".cxx", ".h", ".hh", ".hpp", ".hxx"}, "C/C++: clangd", entryOptions{
+			markers: []string{"compile_commands.json", "compile_flags.txt", ".clangd"}, args: []string{"--background-index", "--clang-tidy"}, recipe: "clangd",
+			install: "Install clangd with your system's package manager, such as apt install clangd or brew install llvm."}),
+		entry("bash-language-server", []string{".sh", ".bash", ".zsh", ".ksh"}, "Bash: bash-language-server", entryOptions{spawn: spawnBash, names: []string{"bash-language-server"}}),
+		entry("yaml-language-server", []string{".yaml", ".yml"}, "YAML: yaml-language-server", entryOptions{args: []string{"--stdio"},
+			recipe: "yaml-language-server"}),
+		entry("lua-language-server", []string{".lua"}, "Lua: emmylua_ls or lua-language-server", entryOptions{
+			markers: []string{".emmyrc.json", ".luarc.json", ".luarc.jsonc", ".luacheckrc", ".stylua.toml", "stylua.toml", "selene.toml", "selene.yml"},
+			names:   []string{"emmylua_ls", "lua-language-server"}, recipe: "lua-language-server",
+			install: "Install emmylua_ls with cargo install emmylua_ls, or lua-language-server with your system's package manager, such as brew " +
+				"install lua-language-server."}),
+		entry("laravel-lsp", []string{".blade.php"}, "Laravel Blade: laravel-lsp, installed with composer global require laravel/lsp", entryOptions{
+			markers: []string{"artisan", "composer.json", "composer.lock"}, args: []string{"lsp"}, install: "Install laravel-lsp with composer global require laravel/lsp."}),
+		entry("intelephense", []string{".php"}, "PHP: intelephense", entryOptions{markers: []string{"composer.json", "composer.lock", ".php-version"},
+			args: []string{"--stdio"}, recipe: "intelephense", init: map[string]any{"telemetry": map[string]any{"enabled": false}}}),
+		entry("ocaml-lsp", []string{".ml", ".mli"}, "OCaml: ocaml-lsp", entryOptions{markers: []string{"dune-project", "dune-workspace", ".merlin", "opam"},
+			names: []string{"ocamllsp"}, install: "Install ocaml-lsp with opam install ocaml-lsp-server."}),
+		entry("dockerfile-ls", []string{".dockerfile", "Dockerfile"}, "Dockerfile: dockerfile-language-server-nodejs", entryOptions{
+			names: []string{"docker-langserver"}, args: []string{"--stdio"}, recipe: "dockerfile-language-server-nodejs"}),
+		entry("terraform-ls", []string{".tf", ".tfvars"}, "Terraform: terraform-ls", entryOptions{markers: []string{".terraform.lock.hcl", "terraform.tfstate"},
+			args: []string{"serve"}, init: map[string]any{"experimentalFeatures": map[string]any{"prefillRequiredFields": true, "validateOnSave": true}},
+			install: "Install terraform-ls from HashiCorp, such as brew install hashicorp/tap/terraform-ls."}),
+		entry("dart", []string{".dart"}, "Dart: built-in language server", entryOptions{markers: []string{"pubspec.yaml", "analysis_options.yaml"},
+			args: []string{"language-server", "--lsp"}, install: "Install the Dart SDK, which includes the dart language server."}),
+		entry("haskell-language-server", []string{".hs", ".lhs"}, "Haskell: haskell-language-server", entryOptions{
+			markers: []string{"stack.yaml", "cabal.project", "hie.yaml"}, names: []string{"haskell-language-server-wrapper", "haskell-language-server"},
+			args: []string{"--lsp"}, install: "Install haskell-language-server with ghcup install hls."}),
+		entry("julia", []string{".jl"}, "Julia: LanguageServer.jl", entryOptions{markers: []string{"Project.toml", "Manifest.toml"},
+			args:    []string{"--startup-file=no", "--history-file=no", "-e", "using LanguageServer; runserver()"},
+			install: "Install Julia, then add the Julia package LanguageServer."}),
+		entry("clojure-lsp", []string{".clj", ".cljs", ".cljc", ".edn"}, "Clojure: clojure-lsp", entryOptions{
+			markers: []string{"deps.edn", "project.clj", "shadow-cljs.edn", "bb.edn", "build.boot"}, args: []string{"listen"},
+			install: "Install clojure-lsp with brew install clojure-lsp/brew/clojure-lsp."}),
+		entry("nixd", []string{".nix"}, "Nix: nixd", entryOptions{root: func(file, workspace string) string {
+			if root := nearestRoot(file, []string{"flake.nix"}, nil, ""); root != "" {
+				return root
+			}
+			return workspace
+		}, install: "Install nixd with nix profile install nixpkgs#nixd."}),
+		entry("zls", []string{".zig", ".zon"}, "Zig: zls", entryOptions{markers: []string{"build.zig"}, install: "Install zls with your system's package manager, such as brew install zls."}),
+		entry("gleam", []string{".gleam"}, "Gleam: built-in language server", entryOptions{markers: []string{"gleam.toml"}, args: []string{"lsp"}, install: "Install Gleam, which includes the gleam language server."}),
+		entry("elixir-ls", []string{".ex", ".exs"}, "Elixir: elixir-ls", entryOptions{markers: []string{"mix.exs", "mix.lock"},
+			names: []string{"elixir-ls", "language_server.sh"}, install: "Install elixir-ls with brew install elixir-ls, or from the elixir-ls releases on GitHub."}),
+		entry("prisma", []string{".prisma"}, "Prisma: built-in language server", entryOptions{markers: []string{"schema.prisma", "prisma/schema.prisma"},
+			args: []string{"language-server"}, install: "Install the Prisma CLI (npm install -g prisma), which includes the prisma language server."}),
+		entry("kotlin-language-server", []string{".kt", ".kts"}, "Kotlin: kotlin-language-server", entryOptions{
+			markers: []string{"settings.gradle", "settings.gradle.kts", "build.gradle", "build.gradle.kts", "pom.xml"},
+			install: "Install kotlin-language-server with brew install kotlin-language-server."}),
+		entry("jdtls", []string{".java"}, "Java: Eclipse JDT Language Server", entryOptions{
+			markers: []string{"pom.xml", "build.gradle", "build.gradle.kts", ".project", ".classpath", "settings.gradle"}, install: "Install jdtls with brew install jdtls."}),
+		entry("powershell", []string{".ps1", ".psm1", ".psd1"}, "PowerShell: PowerShellEditorServices (manual install)", entryOptions{
+			markers: []string{"PSScriptAnalyzerSettings.psd1"}, spawn: spawnPowershell, names: []string{"pwsh", "powershell"},
+			install: "Install PowerShell, then extract PowerShellEditorServices from GitHub into the profile's lsp folder."}),
+	}
+})
 
 // matching returns all servers in the slice that handle path, preserving order.
 func matching(path string, servers []*server) []*server {
@@ -702,7 +726,7 @@ func matching(path string, servers []*server) []*server {
 
 // builtinHandles reports whether any built-in server handles extension.
 func builtinHandles(extension string) bool {
-	for _, s := range builtins {
+	for _, s := range builtins() {
 		if slices.Contains(s.extensions, extension) {
 			return true
 		}
@@ -711,7 +735,7 @@ func builtinHandles(extension string) bool {
 }
 
 func builtin(id string) bool {
-	return slices.ContainsFunc(builtins, func(s *server) bool { return s.id == id })
+	return slices.ContainsFunc(builtins(), func(s *server) bool { return s.id == id })
 }
 
 // spawnCustom builds a spawn function for a user-defined server.

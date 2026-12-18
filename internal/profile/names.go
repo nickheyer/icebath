@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -14,20 +15,37 @@ import (
 const Default = "default"
 
 // Valid profile name pattern: lowercase alphanumeric start, followed by up to 63 lowercase alphanumeric, dash, or underscore characters.
-var id = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
+var id = lazyRegexp(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 
-// Names reserved to avoid colliding with icebath itself or common system commands.
-var reserved = map[string]bool{"icebath": true, "default": true, "test": true, "tmp": true, "root": true, "sudo": true}
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
-// The top-level icebath subcommands that profile aliases must not shadow.
-var subcommands = map[string]bool{"chat": true, "model": true, "gateway": true, "whatsapp": true, "login": true, "logout": true, "status": true,
-	"cron": true, "doctor": true, "dump": true, "config": true, "pairing": true, "skills": true, "tools": true, "mcp": true, "sessions": true,
-	"insights": true, "version": true, "update": true, "uninstall": true, "profile": true, "profiles": true, "plugins": true, "acp": true}
+// reserved reports whether name is refused for profiles and aliases because it would collide with icebath itself or a common system
+// command.
+func reserved(name string) bool {
+	switch name {
+	case "icebath", "default", "test", "tmp", "root", "sudo":
+		return true
+	}
+	return false
+}
+
+// subcommand reports whether name is a top-level icebath subcommand, which a profile alias must not shadow.
+func subcommand(name string) bool {
+	switch name {
+	case "chat", "model", "gateway", "whatsapp", "login", "logout", "status", "cron", "doctor", "dump", "config", "pairing", "skills", "tools",
+		"mcp", "sessions", "insights", "version", "update", "uninstall", "profile", "profiles", "plugins", "acp":
+		return true
+	}
+	return false
+}
 
 const rule = "Names must start with a lowercase letter or digit and use up to 64 lowercase letters, digits, dashes, and underscores"
 
 // Pattern matching characters stripped when generating suggested profile names.
-var unsuggested = regexp.MustCompile(`[^a-z0-9_-]+`)
+var unsuggested = lazyRegexp(`[^a-z0-9_-]+`)
 
 // ValueError indicates an invalid profile name or operation argument.
 type ValueError struct{ Msg string }
@@ -60,13 +78,13 @@ func taken(name string) error {
 
 // Shaped reports whether name matches the profile name pattern (including reserved names).
 func Shaped(name string) bool {
-	return id.MatchString(name)
+	return id().MatchString(name)
 }
 
 // Suggest derives a valid profile name from name, falling back to "my-work" if nothing usable remains.
 func Suggest(name string) string {
-	candidate := strs.Head(strings.Trim(unsuggested.ReplaceAllString(strings.ToLower(strings.TrimSpace(name)), "-"), "-_"), 64)
-	if id.MatchString(candidate) {
+	candidate := strs.Head(strings.Trim(unsuggested().ReplaceAllString(strings.ToLower(strings.TrimSpace(name)), "-"), "-_"), 64)
+	if id().MatchString(candidate) {
 		return candidate
 	}
 	return "my-work"
@@ -95,10 +113,10 @@ func Validate(name string) error {
 	if name == Default {
 		return nil
 	}
-	if !id.MatchString(name) {
+	if !id().MatchString(name) {
 		return Invalid(name)
 	}
-	if reserved[name] {
+	if reserved(name) {
 		return &ValueError{fmt.Sprintf("%s is reserved (icebath or a common system command) and cannot be a profile name. "+
 			"Choose another name.", strconv.Quote(name))}
 	}
@@ -119,7 +137,7 @@ func Canon(name string) (string, error) {
 
 // ValidAlias checks that name is safe to use as an alias filename.
 func ValidAlias(name string) error {
-	if !id.MatchString(name) {
+	if !id().MatchString(name) {
 		return &ValueError{fmt.Sprintf("%s is not a valid alias name. %s.", strconv.Quote(name), rule)}
 	}
 	return nil

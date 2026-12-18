@@ -2,8 +2,9 @@ package config
 
 import "github.com/nickheyer/icebath/v2/internal/config"
 
-// HalfMemory returns half the host memory in MB (clamped to 64 MB - 4 GB) as the default cap.
-var HalfMemory = config.Fact("memory_half_mb", halfMemory)
+// HalfMemory registers the host fact giving half the host memory in MB (clamped to 64 MB - 4 GB), the default cap, and returns its
+// key.
+func HalfMemory() string { return config.Fact("memory_half_mb", halfMemory) }
 
 const (
 	Key = "terminal"

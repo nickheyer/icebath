@@ -5,7 +5,6 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -245,11 +244,11 @@ func systemPower(line, flag, percent, saver uint8, seconds uint32) (Battery, boo
 }
 
 var (
-	pmsetSource  = regexp.MustCompile(`Now drawing from '([^']+)'`)
-	pmsetLine    = regexp.MustCompile(`^ -(.*?)(?: ?\(id=-?\d+\))?\t(.*)$`)
-	pmsetPercent = regexp.MustCompile(`^(\d+)%; `)
-	pmsetLeft    = regexp.MustCompile(`; (\d+):(\d\d) remaining`)
-	pmsetSaver   = regexp.MustCompile(`(?m)^\s*(lowpowermode|powermode)\s+(-?\d+)\s*$`)
+	pmsetSource  = lazyRegexp(`Now drawing from '([^']+)'`)
+	pmsetLine    = lazyRegexp(`^ -(.*?)(?: ?\(id=-?\d+\))?\t(.*)$`)
+	pmsetPercent = lazyRegexp(`^(\d+)%; `)
+	pmsetLeft    = lazyRegexp(`; (\d+):(\d\d) remaining`)
+	pmsetSaver   = lazyRegexp(`(?m)^\s*(lowpowermode|powermode)\s+(-?\d+)\s*$`)
 )
 
 // pmsetStates maps pmset -g batt status prefixes to charging state.
@@ -261,12 +260,13 @@ var pmsetStates = []struct {
 // pmsetBattery parses pmset -g batt output for internal batteries, falling back to the first non-UPS source if none match InternalBattery.
 func pmsetBattery(text string) (Battery, bool) {
 	source := ""
-	if m := pmsetSource.FindStringSubmatch(text); m != nil {
+	if m := pmsetSource().FindStringSubmatch(text); m != nil {
 		source = m[1]
 	}
 	var named, other [][]string
+	listed := pmsetLine()
 	for line := range strings.Lines(text) {
-		m := pmsetLine.FindStringSubmatch(strings.TrimRight(line, "\r\n"))
+		m := listed.FindStringSubmatch(strings.TrimRight(line, "\r\n"))
 		switch {
 		case m == nil:
 		case strings.Contains(m[1], "InternalBattery"):
@@ -284,7 +284,7 @@ func pmsetBattery(text string) (Battery, bool) {
 	}
 	rest := lines[0][2]
 	b := Battery{Percent: -1, Cells: len(lines)}
-	if m := pmsetPercent.FindStringSubmatch(rest); m != nil {
+	if m := pmsetPercent().FindStringSubmatch(rest); m != nil {
 		b.Percent, _ = strconv.Atoi(m[1])
 		b.Percent = min(b.Percent, 100)
 		rest = rest[len(m[0]):]
@@ -295,7 +295,7 @@ func pmsetBattery(text string) (Battery, bool) {
 			break
 		}
 	}
-	if m := pmsetLeft.FindStringSubmatch(rest); m != nil {
+	if m := pmsetLeft().FindStringSubmatch(rest); m != nil {
 		hours, _ := strconv.Atoi(m[1])
 		minutes, _ := strconv.Atoi(m[2])
 		b.Left = time.Duration(hours)*time.Hour + time.Duration(minutes)*time.Minute
@@ -306,7 +306,7 @@ func pmsetBattery(text string) (Battery, bool) {
 
 // pmsetSaves parses pmset -g output to report whether Low Power Mode is enabled and whether the setting was present.
 func pmsetSaves(text string) (saves, told bool) {
-	m := pmsetSaver.FindStringSubmatch(text)
+	m := pmsetSaver().FindStringSubmatch(text)
 	if m == nil {
 		return false, false
 	}

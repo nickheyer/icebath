@@ -1,6 +1,7 @@
 package profile
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -210,7 +211,7 @@ func (c *renameChecker) Stop(profile string) error {
 	c.stopped = append(c.stopped, profile)
 	return nil
 }
-func (c *renameChecker) Use(profile string) error {
+func (c *renameChecker) Use(_ context.Context, profile string) error {
 	c.resumed = append(c.resumed, profile)
 	return nil
 }

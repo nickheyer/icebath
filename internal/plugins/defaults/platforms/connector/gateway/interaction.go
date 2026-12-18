@@ -3,7 +3,6 @@ package gateway
 import (
 	"cmp"
 	"encoding/json"
-	"regexp"
 	"slices"
 	"strings"
 
@@ -22,7 +21,7 @@ const (
 var threadChannels = []int{10, 11, 12}
 
 // promptPart is one segment of a prompt callback token, in the connector codec's alphabet.
-var promptPart = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,32}$`)
+var promptPart = lazyRegexp(`^[A-Za-z0-9_.-]{1,32}$`)
 
 // unvouchedCommands are the commands an unadmitted Discord sender's interaction may still run: prompt answers, which the gateway
 // limits to the requester, an approver or an admin.
@@ -196,7 +195,7 @@ func (c *conn) interaction(forward wire.Forward) (gateway.Message, wire.Source, 
 // token decodes an "hp1:<prompt>:<option>" prompt callback token.
 func token(custom string) (string, string, bool) {
 	parts := strings.Split(custom, ":")
-	if len(parts) != 3 || parts[0] != "hp1" || !promptPart.MatchString(parts[1]) || !promptPart.MatchString(parts[2]) {
+	if len(parts) != 3 || parts[0] != "hp1" || !promptPart().MatchString(parts[1]) || !promptPart().MatchString(parts[2]) {
 		return "", "", false
 	}
 	return parts[1], parts[2], true

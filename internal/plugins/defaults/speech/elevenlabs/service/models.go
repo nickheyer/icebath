@@ -191,7 +191,7 @@ func realtimeModels(job *speech.Job) speech.List {
 func voice(ctx context.Context, job *speech.Job, picked string) (string, error) {
 	if picked = strings.TrimSpace(picked); picked != "" {
 		if err := validVoiceID(picked); err != nil {
-			return "", speech.Misconfigured(err.Error())
+			return "", err
 		}
 		return picked, nil
 	}

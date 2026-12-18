@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"strings"
+	"sync"
 	"unicode/utf16"
 	"unicode/utf8"
 
@@ -98,7 +99,8 @@ func quote(value string) string {
 	if value == "" || !strings.ContainsAny(value, `#"'`) && strings.IndexFunc(value, strs.Space) < 0 {
 		return value
 	}
-	return `"` + quoteEscapes.Replace(value) + `"`
+	// Backslashes are doubled before quotes are escaped, so the backslash added before each quote stays single.
+	return `"` + strings.ReplaceAll(strings.ReplaceAll(value, `\`, `\\`), `"`, `\"`) + `"`
 }
 
 // Recoded converts non-UTF-8 .env content (UTF-16/UTF-32 with BOM, or invalid UTF-8 bytes treated as Latin-1) to UTF-8.
@@ -115,13 +117,12 @@ const utf8Mark = "\xef\xbb\xbf"
 
 // Escape sequences supported in double-quoted and single-quoted .env values, matching python-dotenv.
 var (
-	doubleEscapes = strings.NewReplacer(`\\`, `\`, `\'`, `'`, `\"`, `"`, `\a`, "\a", `\b`, "\b", `\f`, "\f", `\n`, "\n", `\r`, "\r",
-		`\t`, "\t", `\v`, "\v")
-	singleEscapes = strings.NewReplacer(`\\`, `\`, `\'`, `'`)
+	doubleEscapes = sync.OnceValue(func() *strings.Replacer {
+		return strings.NewReplacer(`\\`, `\`, `\'`, `'`, `\"`, `"`, `\a`, "\a", `\b`, "\b", `\f`, "\f", `\n`, "\n", `\r`, "\r",
+			`\t`, "\t", `\v`, "\v")
+	})
+	singleEscapes = sync.OnceValue(func() *strings.Replacer { return strings.NewReplacer(`\\`, `\`, `\'`, `'`) })
 )
-
-// quoteEscapes escapes backslashes and double quotes in double-quoted .env values.
-var quoteEscapes = strings.NewReplacer(`\`, `\\`, `"`, `\"`)
 
 // dotenvChars decodes .env bytes into runes and their source byte offsets (plus len(data) at EOF).
 // Handles UTF-32/UTF-16 BOMs, UTF-8, Latin-1 fallback, leading U+FEFF, and strips NUL bytes.
@@ -350,9 +351,9 @@ func (d *dotenvReader) value() (string, bool) {
 		raw := string(c[d.p+1 : q])
 		d.p = q + 1
 		if quote == '"' {
-			return doubleEscapes.Replace(raw), true
+			return doubleEscapes().Replace(raw), true
 		}
-		return singleEscapes.Replace(raw), true
+		return singleEscapes().Replace(raw), true
 	}
 	q := d.p
 	for q < n && !lineBreak(c[q]) {

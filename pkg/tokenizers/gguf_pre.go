@@ -1,63 +1,90 @@
 package tokenizers
 
-// preSplit defines the Split regexes and ignore_merges behavior for a GGUF byte-level BPE pre-tokenizer.
-type preSplit struct {
-	splits       []string
-	ignoreMerges bool
-}
-
-// Shared pre-tokenizer split patterns derived from llama.cpp's src/llama-vocab.cpp.
-const (
-	// wordsDigits3Split splits words with one leading non-letter, up to 3 digits, and English contractions.
-	wordsDigits3Split = `(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?\p{L}+|\p{N}{1,3}| ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+`
-	// wordsDigitSplit splits like wordsDigits3Split but matches single digits.
-	wordsDigitSplit = `(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?\p{L}+|\p{N}| ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+`
-	// wordsMarksDigitSplit splits like wordsDigitSplit while including combining marks with letters.
-	wordsMarksDigitSplit = `(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?[\p{L}\p{M}]+|\p{N}| ?[^\s\p{L}\p{M}\p{N}]+[\r\n]*|\s*[\r\n]+|` +
-		`\s+(?!\S)|\s+`
-	// casedWordsDigitSplit splits camelCase transitions and single digits without contraction handling.
-	casedWordsDigitSplit = `[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]*[\p{Ll}\p{Lm}\p{Lo}\p{M}]+|[^\r\n\p{L}\p{N}]?` +
-		`[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]+[\p{Ll}\p{Lm}\p{Lo}\p{M}]*|\p{N}| ?[^\s\p{L}\p{N}]+[\r\n/]*|\s*[\r\n]+|\s+(?!\S)|\s+`
-	// casedWordsDigits3Split splits camelCase transitions with contractions and up to 3 digits.
-	casedWordsDigits3Split = `[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]*[\p{Ll}\p{Lm}\p{Lo}\p{M}]+(?i:'s|'t|'re|'ve|'m|'ll|'d)?|` +
-		`[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]+[\p{Ll}\p{Lm}\p{Lo}\p{M}]*(?i:'s|'t|'re|'ve|'m|'ll|'d)?|\p{N}{1,3}|` +
-		` ?[^\s\p{L}\p{N}]+[\r\n/]*|\s*[\r\n]+|\s+(?!\S)|\s+`
-	// punctuationRunSplit splits runs excluding whitespace and sentence punctuation, preserving one leading space.
-	punctuationRunSplit = ` ?[^(\s|.,!?\x{2026}。，、।۔،)]+`
-	// punctuationWordsSplit splits punctuation-prefixed Latin words, words with marks, and punctuation runs.
-	punctuationWordsSplit = "[!\"#$%&'()*+,\\-./:;<=>?@\\[\\\\\\]^_`{|}~][A-Za-z]+|[^\\r\\n\\p{L}\\p{P}\\p{S}]?[\\p{L}\\p{M}]+| ?[\\p{P}\\p{S}]+[\\r\\n]*|" +
-		"\\s*[\\r\\n]+|\\s+(?!\\S)|\\s+"
-	// symbolRunSplit splits runs of punctuation and math/logic symbols.
-	symbolRunSplit = `[\p{P}\$\+<=>\^~\|]+`
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
 )
 
-// ggufPre maps tokenizer.ggml.pre names from llama.cpp to their split rules, defaulting to "default" when unset.
-var ggufPre = func() map[string]preSplit {
-	out := map[string]preSplit{}
-	set := func(split preSplit, stated ...string) {
-		for _, value := range stated {
-			out[value] = split
+// symbolRunSplit splits runs of punctuation and math or logic symbols.
+const symbolRunSplit = `[\p{P}\$\+<=>\^~\|]+`
+
+// ggufDefaultPre lists the generic byte-level BPE pre-tokenizer split patterns, which files stating no pre-tokenizer or the default one
+// use, and which serve as the fallback when no tokenizer.json describing a stated pre-tokenizer is at hand.
+var ggufDefaultPre = []string{symbolRunSplit, ByteLevelSplit, `\p{N}+`, `[0-9][0-9][0-9]`}
+
+// Pre holds the parts of a byte-level BPE tokenizer.json that do not depend on its vocabulary: the format version its patterns are read
+// in, the normalizer, the pre-tokenizer, the decoder, and the settings of its BPE model. A GGUF file names its pre-tokenizer only by its
+// tokenizer.ggml.pre identifier, so a Pre read from the tokenizer.json of a model that states the same identifier makes the file's own
+// vocabulary, merges, and special tokens tokenize exactly as that model does.
+type Pre struct {
+	// Stated is the tokenizer.ggml.pre identifier of the GGUF files the Pre serves.
+	Stated       string          `json:"stated"`
+	Version      string          `json:"version,omitempty"`
+	Normalizer   json.RawMessage `json:"normalizer,omitempty"`
+	PreTokenizer json.RawMessage `json:"pre_tokenizer,omitempty"`
+	Decoder      json.RawMessage `json:"decoder,omitempty"`
+	// Model is the BPE model object without its vocabulary and merges.
+	Model json.RawMessage `json:"model"`
+}
+
+// PreOf reads the vocabulary-independent parts of the byte-level BPE tokenizer.json in data for GGUF files stating stated. It refuses a
+// tokenizer.json whose model is not BPE or that never maps text to byte-level characters, since a GGUF byte-level vocabulary holds
+// tokens only in that form.
+func PreOf(stated string, data []byte) (Pre, error) {
+	if stated == "" {
+		return Pre{}, errors.New("tokenizers: a pre-tokenizer read from tokenizer.json needs the GGUF identifier it serves")
+	}
+	var doc struct {
+		Version      string                     `json:"version"`
+		Normalizer   json.RawMessage            `json:"normalizer"`
+		PreTokenizer json.RawMessage            `json:"pre_tokenizer"`
+		Decoder      json.RawMessage            `json:"decoder"`
+		Model        map[string]json.RawMessage `json:"model"`
+	}
+	if err := json.Unmarshal(data, &doc); err != nil {
+		return Pre{}, fmt.Errorf("tokenizers: tokenizer.json: %w", err)
+	}
+	var kind string
+	byteLevel := false
+	if err := firstErr(field(doc.Model, "type", &kind), field(doc.Model, "byte_level", &byteLevel)); err != nil {
+		return Pre{}, err
+	}
+	if _, merges := doc.Model["merges"]; kind != "BPE" && (kind != "" || !merges) {
+		return Pre{}, fmt.Errorf("tokenizers: tokenizer.json model %q is not BPE, so it cannot describe GGUF pre-tokenizer %q", kind, stated)
+	}
+	if !byteLevel && !bytesFirst(doc.PreTokenizer) {
+		return Pre{}, fmt.Errorf("tokenizers: tokenizer.json never maps text to byte-level characters, so it cannot describe GGUF "+
+			"pre-tokenizer %q", stated)
+	}
+	settings := map[string]json.RawMessage{}
+	for key, value := range doc.Model {
+		if key != "vocab" && key != "merges" {
+			settings[key] = value
 		}
 	}
-	set(preSplit{splits: []string{wordsDigits3Split}, ignoreMerges: true}, "llama3", "llama-v3", "llama-bpe", "falcon3", "falcon-h1",
-		"midm-2.0", "jina-v5-nano", "lfm2", "glm4", "glm5")
-	set(preSplit{splits: []string{wordsDigits3Split}}, "dbrx", "smaug-bpe", "chatglm-bpe")
-	set(preSplit{splits: []string{wordsDigitSplit}}, "qwen2", "deepseek-r1-qwen", "kormo", "f2llmv2", "domyn-edge", "megrez", "stablelm2")
-	set(preSplit{splits: []string{wordsMarksDigitSplit}}, "qwen35")
-	set(preSplit{splits: []string{ByteLevelSplit}}, "gpt-2", "phi-2", "jina-es", "jina-de", "gigachat", "jina-v2-es", "jina-v2-de", "a.x-4.0",
-		"mellum", "modern-bert", "jina-v1-en", "jina-v2-code", "roberta-bpe", "mpt", "olmo", "jais", "exaone4")
-	set(preSplit{splits: []string{`\p{N}`, ByteLevelSplit}}, "starcoder", "refact", "command-r", "smollm", "codeshell", "exaone", "minerva-7b")
-	set(preSplit{splits: []string{symbolRunSplit, ByteLevelSplit, `[0-9][0-9][0-9]`}}, "falcon")
-	set(preSplit{splits: []string{symbolRunSplit, ByteLevelSplit, `\p{N}+`, `[0-9][0-9][0-9]`}}, "default")
-	set(preSplit{splits: []string{`[\r\n]`, `\s?\p{L}+`, `\s?\p{P}+`, `[一-龥ࠀ-一가-퟿]+`, `\p{N}`}}, "deepseek-coder")
-	set(preSplit{splits: []string{`\p{N}{1,3}`, `[一-龥぀-ゟ゠-ヿ]+`, punctuationWordsSplit}}, "deepseek-v3")
-	set(preSplit{splits: []string{casedWordsDigitSplit}, ignoreMerges: true}, "tekken", "pixtral")
-	set(preSplit{splits: []string{casedWordsDigits3Split}}, "gpt-4o", "llama4", "kanana2", "talkie", "inkling2")
-	set(preSplit{splits: []string{punctuationRunSplit}}, "bloom", "poro-chat", "gpt3-finnish")
-	set(preSplit{splits: []string{punctuationRunSplit, `\p{N}`}}, "viking")
-	set(preSplit{splits: []string{`\p{N}{1,3}`, `(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?\p{L}+|\p{N}+| ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|` +
-		`\s+(?!\S)|\s+`}, ignoreMerges: true}, "minicpm5")
-	set(preSplit{splits: []string{`<sentinel:[0-9]+>`, `(IMGIMG)((A|B|C|D|E|F|G|H|I){1,4})Z`, `([\t\n]|    |  )`, `\p{N}`, `[\p{P}!-/:-@\[-` +
-		"`" + `{-~]`, ByteLevelSplit}}, "chameleon")
-	return out
-}()
+	settings["type"] = json.RawMessage(`"BPE"`)
+	model, err := json.Marshal(settings)
+	if err != nil {
+		return Pre{}, err
+	}
+	return Pre{Stated: stated, Version: doc.Version, Normalizer: doc.Normalizer, PreTokenizer: doc.PreTokenizer, Decoder: doc.Decoder,
+		Model: model}, nil
+}
+
+// bytesFirst reports whether a tokenizer.json pre-tokenizer, or one in its sequence, is a ByteLevel step mapping text to byte-level
+// characters.
+func bytesFirst(raw json.RawMessage) bool {
+	if isNull(raw) {
+		return false
+	}
+	var node struct {
+		Type          string            `json:"type"`
+		Pretokenizers []json.RawMessage `json:"pretokenizers"`
+	}
+	if json.Unmarshal(raw, &node) != nil {
+		return false
+	}
+	return node.Type == "ByteLevel" || slices.ContainsFunc(node.Pretokenizers, bytesFirst)
+}

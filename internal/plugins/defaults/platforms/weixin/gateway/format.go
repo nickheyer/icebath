@@ -3,6 +3,7 @@ package gateway
 import (
 	"regexp"
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 )
@@ -10,15 +11,19 @@ import (
 // Line width limit before wrapping, since WeChat renders and copies long lines poorly.
 const lineWidth = 120
 
-// Markdown line patterns for code fences, headings, table rules, standalone bold lines, numbered items, and -# subtext.
+// Markdown line patterns for code fences, headings, table rules, numbered items, and -# subtext.
 var (
-	fenced    = regexp.MustCompile("^```[^`]*$")
-	heading   = regexp.MustCompile(`^#{1,6}\s+\S`)
-	tableRule = regexp.MustCompile(`^\s*\|?(?:\s*:?-{3,}:?\s*\|)+\s*:?-{3,}:?\s*\|?\s*$`)
-	boldLine  = regexp.MustCompile(`^\*\*[^*]+\*\*$`)
-	numbered  = regexp.MustCompile(`^\d+\.\s`)
-	small     = regexp.MustCompile(`^-#(?:\s+(.*))?$`)
+	fenced    = lazyRegexp("^```[^`]*$")
+	heading   = lazyRegexp(`^#{1,6}\s+\S`)
+	tableRule = lazyRegexp(`^\s*\|?(?:\s*:?-{3,}:?\s*\|)+\s*:?-{3,}:?\s*\|?\s*$`)
+	numbered  = lazyRegexp(`^\d+\.\s`)
+	small     = lazyRegexp(`^-#(?:\s+(.*))?$`)
 )
+
+// lazyRegexp returns an accessor that compiles expr on first use and returns the same regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 // line tracks a Markdown line, whether it is a code fence, and whether it sits inside an open code block.
 type line struct {
@@ -30,9 +35,10 @@ type line struct {
 func lines(markdown string) []line {
 	var out []line
 	coded := false
+	fences := fenced()
 	for _, text := range strings.Split(strings.ReplaceAll(markdown, "\r\n", "\n"), "\n") {
 		text = strings.TrimRightFunc(text, unicode.IsSpace)
-		fence := fenced.MatchString(strings.TrimSpace(text))
+		fence := fences.MatchString(strings.TrimSpace(text))
 		out = append(out, line{text: text, fence: fence, coded: coded})
 		if fence {
 			coded = !coded
@@ -45,8 +51,9 @@ func lines(markdown string) []line {
 func render(markdown string) string {
 	var out []string
 	blank := 0
+	subtext, rule := small(), tableRule()
 	for _, l := range lines(markdown) {
-		if found := small.FindStringSubmatch(l.text); found != nil && !l.fence && !l.coded {
+		if found := subtext.FindStringSubmatch(l.text); found != nil && !l.fence && !l.coded {
 			l.text = found[1]
 		}
 		if !l.fence && !l.coded && strings.TrimSpace(l.text) == "" {
@@ -60,7 +67,7 @@ func render(markdown string) string {
 		}
 		trimmed := strings.TrimSpace(l.text)
 		short := l.fence || l.coded || utf8.RuneCountInString(l.text) <= lineWidth
-		if short || strings.HasPrefix(trimmed, "|") || tableRule.MatchString(trimmed) {
+		if short || strings.HasPrefix(trimmed, "|") || rule.MatchString(trimmed) {
 			out = append(out, l.text)
 			continue
 		}
@@ -119,9 +126,10 @@ func units(text string, apart bool) []string {
 		return []string{text}
 	}
 	var out []string
+	fences := fenced()
 	for _, block := range paragraphs(text) {
 		lines := strings.Split(block, "\n")
-		if fenced.MatchString(strings.TrimSpace(lines[0])) {
+		if fences.MatchString(strings.TrimSpace(lines[0])) {
 			out = append(out, block)
 			continue
 		}
@@ -163,7 +171,7 @@ func chatty(text string) bool {
 		return false
 	}
 	first := strings.TrimSpace(nonEmpty[0])
-	if heading.MatchString(first) || utf8.RuneCountInString(first) <= 24 && (strings.HasSuffix(first, ":") || strings.HasSuffix(first, "：")) {
+	if heading().MatchString(first) || utf8.RuneCountInString(first) <= 24 && (strings.HasSuffix(first, ":") || strings.HasSuffix(first, "：")) {
 		return false
 	}
 	for _, each := range nonEmpty {
@@ -185,5 +193,5 @@ func casual(text string) bool {
 			return false
 		}
 	}
-	return !tableRule.MatchString(trimmed) && !boldLine.MatchString(trimmed) && !numbered.MatchString(trimmed)
+	return !tableRule().MatchString(trimmed) && !numbered().MatchString(trimmed)
 }

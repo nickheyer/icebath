@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // Weather API endpoints (Open-Meteo geocoding/forecast and ipwho.is IP geolocation). Ticker endpoints live in quotes.go.
@@ -197,25 +198,43 @@ func ParseWeather(data []byte, place string, imperial bool) (Weather, error) {
 		Imperial: imperial}, nil
 }
 
-// conditions maps WMO weather codes to human-readable descriptions.
-var conditions = map[int]string{0: "Clear sky", 1: "Mainly clear", 2: "Partly cloudy", 3: "Overcast", 45: "Fog", 48: "Rime fog",
-	51: "Light drizzle", 53: "Drizzle", 55: "Heavy drizzle", 56: "Light freezing drizzle", 57: "Freezing drizzle", 61: "Light rain",
-	63: "Rain", 65: "Heavy rain", 66: "Light freezing rain", 67: "Freezing rain", 71: "Light snow", 73: "Snow", 75: "Heavy snow",
-	77: "Snow grains", 80: "Light rain showers", 81: "Rain showers", 82: "Heavy rain showers", 85: "Light snow showers",
-	86: "Heavy snow showers", 95: "Thunderstorm", 96: "Thunderstorm with hail", 99: "Severe thunderstorm with hail"}
+// conditions maps WMO weather codes to human-readable descriptions, built on first use.
+var conditions = sync.OnceValue(func() map[int]string {
+	return map[int]string{0: "Clear sky", 1: "Mainly clear", 2: "Partly cloudy", 3: "Overcast", 45: "Fog", 48: "Rime fog",
+		51: "Light drizzle", 53: "Drizzle", 55: "Heavy drizzle", 56: "Light freezing drizzle", 57: "Freezing drizzle", 61: "Light rain",
+		63: "Rain", 65: "Heavy rain", 66: "Light freezing rain", 67: "Freezing rain", 71: "Light snow", 73: "Snow", 75: "Heavy snow",
+		77: "Snow grains", 80: "Light rain showers", 81: "Rain showers", 82: "Heavy rain showers", 85: "Light snow showers",
+		86: "Heavy snow showers", 95: "Thunderstorm", 96: "Thunderstorm with hail", 99: "Severe thunderstorm with hail"}
+})
 
-// art defines 13-column ASCII sky icons by weather category.
-var art = map[string][]string{
-	"sun":     {`    \   /    `, `     .-.     `, `  ― (   ) ―  `, "     `-'     ", `    /   \    `},
-	"cloud":   {`             `, `     .--.    `, `  .-(    ).  `, ` (___.__)__) `, `             `},
-	"fog":     {`             `, ` _ - _ - _ - `, `  _ - _ - _  `, ` _ - _ - _ - `, `             `},
-	"rain":    {`     .-.     `, `    (   ).   `, `   (___(__)  `, `  ‚ʻ‚ʻ‚ʻ‚ʻ   `, `  ‚ʻ‚ʻ‚ʻ‚ʻ   `},
-	"snow":    {`     .-.     `, `    (   ).   `, `   (___(__)  `, `   * * * *   `, `  * * * *    `},
-	"thunder": {`     .-.     `, `    (   ).   `, `   (___(__)  `, `  ⚡‚ʻ⚡‚ʻ   `, `  ‚ʻ⚡‚ʻ⚡   `},
+// art defines 13-column ASCII sky icons by weather category, built on first use.
+var art = sync.OnceValue(func() map[string][]string {
+	return map[string][]string{
+		"sun":     {`    \   /    `, `     .-.     `, `  ― (   ) ―  `, "     `-'     ", `    /   \    `},
+		"cloud":   {`             `, `     .--.    `, `  .-(    ).  `, ` (___.__)__) `, `             `},
+		"fog":     {`             `, ` _ - _ - _ - `, `  _ - _ - _  `, ` _ - _ - _ - `, `             `},
+		"rain":    {`     .-.     `, `    (   ).   `, `   (___(__)  `, `  ‚ʻ‚ʻ‚ʻ‚ʻ   `, `  ‚ʻ‚ʻ‚ʻ‚ʻ   `},
+		"snow":    {`     .-.     `, `    (   ).   `, `   (___(__)  `, `   * * * *   `, `  * * * *    `},
+		"thunder": {`     .-.     `, `    (   ).   `, `   (___(__)  `, `  ⚡‚ʻ⚡‚ʻ   `, `  ‚ʻ⚡‚ʻ⚡   `},
+	}
+})
+
+// artRole returns the theme color role for a sky icon category.
+func artRole(kind string) string {
+	switch kind {
+	case "cloud", "fog":
+		return "muted"
+	case "rain":
+		return "accent"
+	case "snow":
+		return "text"
+	case "sun":
+		return "primary"
+	case "thunder":
+		return "warn"
+	}
+	return ""
 }
-
-// artRole maps each sky icon category to a theme color role.
-var artRole = map[string]string{"cloud": "muted", "fog": "muted", "rain": "accent", "snow": "text", "sun": "primary", "thunder": "warn"}
 
 const (
 	// artCols is the fixed width of each sky icon in columns.
@@ -248,7 +267,7 @@ func drawing(code int) string {
 
 // Condition returns the description for the WMO weather code, or a numeric fallback.
 func (w Weather) Condition() string {
-	if words := conditions[w.Code]; words != "" {
+	if words := conditions()[w.Code]; words != "" {
 		return words
 	}
 	return "Weather code " + strconv.Itoa(w.Code)
@@ -264,6 +283,7 @@ func (w Weather) Lines(width int) []Line {
 		fmt.Sprintf("wind %.0f %s", w.Wind, speed), fmt.Sprintf("humidity %.0f%%", w.Humidity)}
 	kind := drawing(w.Code)
 	var out []Line
+	icon, tint := art()[kind], artRole(kind)
 	for i, fact := range facts {
 		role := "text"
 		if i == 0 {
@@ -271,7 +291,7 @@ func (w Weather) Lines(width int) []Line {
 		}
 		row := Line{{Text: fact, Role: role, Bold: i == 0}}
 		if width >= drawn+beside {
-			row = append(Line{{Text: art[kind][i] + strings.Repeat(" ", artGap), Role: artRole[kind]}}, row...)
+			row = append(Line{{Text: icon[i] + strings.Repeat(" ", artGap), Role: tint}}, row...)
 		}
 		out = append(out, row)
 	}

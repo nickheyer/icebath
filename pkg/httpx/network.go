@@ -55,6 +55,24 @@ func Proxy(env Env) func(*http.Request) (*url.URL, error) {
 	return func(req *http.Request) (*url.URL, error) { return find(req.URL) }
 }
 
+// ProxyChoices returns a request proxy selector like Proxy(env) together with every proxy URL that selector can return, both read
+// from one look at env. NO_PROXY only narrows which requests go through a proxy, so the list holds the proxies configured for http and
+// https requests whatever NO_PROXY says, except an HTTP_PROXY the selector refuses to use under CGI.
+func ProxyChoices(env Env) (func(*http.Request) (*url.URL, error), []*url.URL) {
+	settings := proxies(env)
+	find := settings.ProxyFunc()
+	settings.NoProxy = ""
+	every := settings.ProxyFunc()
+	var choices []*url.URL
+	for _, scheme := range []string{"http", "https"} {
+		// Without NO_PROXY the selector picks by scheme alone for any host that is neither localhost nor a loopback address.
+		if via, err := every(&url.URL{Scheme: scheme, Host: "proxy.invalid"}); err == nil && via != nil {
+			choices = append(choices, via)
+		}
+	}
+	return func(req *http.Request) (*url.URL, error) { return find(req.URL) }, choices
+}
+
 // Proxied reports whether env configures any proxy.
 func Proxied(env Env) bool {
 	return env.first(proxyNames...) != ""

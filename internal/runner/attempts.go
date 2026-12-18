@@ -43,7 +43,7 @@ func (r *Runner) present() error {
 	if s.held != nil {
 		return nil
 	}
-	release, ok, err := fsx.TryLock(r.pagePath(s.id, lockExt))
+	release, ok, err := fsx.TryLock(r.pagePath(s.own(), lockExt))
 	if err == nil && !ok {
 		err = errors.New("another icebath process holds the instance lock")
 	}
@@ -58,7 +58,7 @@ func (r *Runner) present() error {
 
 // ownerGone reports whether the runner instance with the given owner ID has exited, removing any stale lock file.
 func (r *Runner) ownerGone(owner string) bool {
-	if owner == "" || owner == r.services.id {
+	if owner == "" || owner == r.services.known() {
 		return false
 	}
 	path := r.pagePath(owner, lockExt)
@@ -83,7 +83,7 @@ func (r *Runner) claimedRun(run *Run) {
 	r.ledgered(run.Profile, "run", func(tx *sql.Tx) error {
 		_, err := tx.Exec(`INSERT INTO attempts (id, kind, run, source, origin, title, attempt, owner, pid, status, scheduled, claimed_at, session,
 			events) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, run.try, KindRun, run.ID, run.Source, run.Origin, run.Title, run.Attempt,
-			r.services.id, os.Getpid(), AttemptClaimed, stamp(run.Occurrence), stamp(run.Started), run.Session, eventsText(run.Events))
+			r.services.own(), os.Getpid(), AttemptClaimed, stamp(run.Occurrence), stamp(run.Started), run.Session, eventsText(run.Events))
 		return err
 	})
 }
@@ -136,7 +136,7 @@ func (r *Runner) endedRun(run *Run) {
 		_, err := tx.Exec(`UPDATE attempts SET status = ?, finished_at = ?, error = ?, halt = ?, cause = ?, reason = ?, exit_code = ?,
 			input_tokens = ?, output_tokens = ?, cost = ?, session = ? WHERE id = ? AND status IN (?, ?) AND owner = ?`, status, stamp(ended),
 			keptError(run.Profile, reply.Failure), reply.Halt, reply.Cause, reply.Reason, code, used.input, used.output, used.cost, reply.Session,
-			run.try, AttemptClaimed, AttemptRunning, r.services.id)
+			run.try, AttemptClaimed, AttemptRunning, r.services.own())
 		if err != nil {
 			return err
 		}

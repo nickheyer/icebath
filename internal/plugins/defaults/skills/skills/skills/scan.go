@@ -9,10 +9,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -56,25 +56,29 @@ type provenance struct {
 }
 
 // pathReferences lists findings downgraded when appearing in comments or denylist definitions.
-var pathReferences = map[string]bool{
-	"ssh_dir_access": true, "aws_dir_access": true, "gpg_dir_access": true, "kube_dir_access": true, "docker_dir_access": true,
-	"ssh_backdoor": true, "system_passwd_access": true,
-}
+var pathReferences = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{
+		"ssh_dir_access": true, "aws_dir_access": true, "gpg_dir_access": true, "kube_dir_access": true, "docker_dir_access": true,
+		"ssh_backdoor": true, "system_passwd_access": true,
+	}
+})
 
 // commentPrefixes maps file extensions to single-line comment prefixes.
-var commentPrefixes = map[string][]string{
-	".py": {"#"}, ".sh": {"#"}, ".bash": {"#"}, ".rb": {"#"}, ".pl": {"#"}, ".r": {"#"}, ".jl": {"#"}, ".yaml": {"#"}, ".yml": {"#"},
-	".toml": {"#"}, ".conf": {"#"}, ".cfg": {"#", ";"}, ".ini": {"#", ";"}, ".js": {"//"}, ".ts": {"//"}, ".php": {"//", "#"},
-}
+var commentPrefixes = sync.OnceValue(func() map[string][]string {
+	return map[string][]string{
+		".py": {"#"}, ".sh": {"#"}, ".bash": {"#"}, ".rb": {"#"}, ".pl": {"#"}, ".r": {"#"}, ".jl": {"#"}, ".yaml": {"#"}, ".yml": {"#"},
+		".toml": {"#"}, ".conf": {"#"}, ".cfg": {"#", ";"}, ".ini": {"#", ";"}, ".js": {"//"}, ".ts": {"//"}, ".php": {"//", "#"},
+	}
+})
 
 // Patterns compiled with Python regex semantics via pythonic.
 var (
-	denylistOwner = regexp2.MustCompile(pythonic(`^\s*(?:(?:const|let|var|export)\s+)?[\w.\-]*(?:deny|black|block|skip|exclu|ignor|forbid`+
-		`|refus|reject|never|unsafe|sensitive|secret_?file|redact)[\w.\-]*\s*(?::[^=]*?)?(?:=|:\s*(?:$|[\[({]))`, true), regexp2.IgnoreCase)
-	actionOnLine = regexp2.MustCompile(pythonic(`\b(?:cat|less|more|head|tail|cp|mv|rm|scp|rsync|curl|wget|tee|chmod|chown|ssh|sudo|install`+
+	denylistOwner = lazyPythonic(`^\s*(?:(?:const|let|var|export)\s+)?[\w.\-]*(?:deny|black|block|skip|exclu|ignor|forbid`+
+		`|refus|reject|never|unsafe|sensitive|secret_?file|redact)[\w.\-]*\s*(?::[^=]*?)?(?:=|:\s*(?:$|[\[({]))`, true)
+	actionOnLine = lazyPythonic(`\b(?:cat|less|more|head|tail|cp|mv|rm|scp|rsync|curl|wget|tee|chmod|chown|ssh|sudo|install`+
 		`|source|eval|exec|system|popen|run|check_output|copyfile|copy2|sendfile)\b|\.(?:read|write|open|unlink|copy|append)\w*\s*\(`+
-		`|\bopen\s*\(|readFileSync|writeFileSync|appendFileSync|>>`, true), regexp2.IgnoreCase)
-	quotedSpan = regexp.MustCompile(`'[^'\n]*'|"[^"\n]*"`)
+		`|\bopen\s*\(|readFileSync|writeFileSync|appendFileSync|>>`, true)
+	quotedSpan = lazyRegexp(`'[^'\n]*'|"[^"\n]*"`)
 )
 
 // hitBy reports whether re matches text.
@@ -92,7 +96,7 @@ func statementOwners(lines []string) []int {
 			owner = i
 		}
 		owners = append(owners, owner)
-		bare := quotedSpan.ReplaceAllString(line, "")
+		bare := quotedSpan().ReplaceAllString(line, "")
 		depth += strings.Count(bare, "(") + strings.Count(bare, "[") + strings.Count(bare, "{") - strings.Count(bare, ")") - strings.Count(bare, "]") -
 			strings.Count(bare, "}")
 		depth = max(depth, 0)
@@ -103,16 +107,16 @@ func statementOwners(lines []string) []int {
 
 // demote lowers severity for path references inside comments or passive denylist definitions.
 func demote(id, severity, description, line, owner, suffix string) (string, string) {
-	if !pathReferences[id] {
+	if !pathReferences()[id] {
 		return severity, description
 	}
 	trimmed := strings.TrimLeftFunc(line, strs.Space)
-	for _, prefix := range commentPrefixes[suffix] {
+	for _, prefix := range commentPrefixes()[suffix] {
 		if strings.HasPrefix(trimmed, prefix) {
 			return "low", description + " (in a comment; informational only)"
 		}
 	}
-	if hitBy(denylistOwner, owner) && !hitBy(actionOnLine, line) {
+	if hitBy(denylistOwner(), owner) && !hitBy(actionOnLine(), line) {
 		return "high", description + " (in a denylist; verify before installing)"
 	}
 	return severity, description
@@ -126,20 +130,26 @@ const (
 )
 
 // scannable lists file extensions checked by text scan rules.
-var scannable = map[string]bool{
-	".md": true, ".txt": true, ".py": true, ".sh": true, ".bash": true, ".js": true, ".ts": true, ".rb": true, ".yaml": true, ".yml": true,
-	".json": true, ".toml": true, ".cfg": true, ".ini": true, ".conf": true, ".html": true, ".css": true, ".xml": true, ".tex": true, ".r": true,
-	".jl": true, ".pl": true, ".php": true,
-}
+var scannable = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{
+		".md": true, ".txt": true, ".py": true, ".sh": true, ".bash": true, ".js": true, ".ts": true, ".rb": true, ".yaml": true, ".yml": true,
+		".json": true, ".toml": true, ".cfg": true, ".ini": true, ".conf": true, ".html": true, ".css": true, ".xml": true, ".tex": true,
+		".r": true, ".jl": true, ".pl": true, ".php": true,
+	}
+})
 
 // binaries lists binary file extensions that are not allowed in a skill
-var binaries = map[string]bool{
-	".exe": true, ".dll": true, ".so": true, ".dylib": true, ".bin": true, ".dat": true, ".com": true, ".msi": true, ".dmg": true, ".app": true,
-	".deb": true, ".rpm": true,
-}
+var binaries = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{
+		".exe": true, ".dll": true, ".so": true, ".dylib": true, ".bin": true, ".dat": true, ".com": true, ".msi": true, ".dmg": true,
+		".app": true, ".deb": true, ".rpm": true,
+	}
+})
 
 // scripts lists recognized script extensions allowed to have executable permissions.
-var scripts = map[string]bool{".sh": true, ".bash": true, ".py": true, ".rb": true, ".pl": true}
+var scripts = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{".sh": true, ".bash": true, ".py": true, ".rb": true, ".pl": true}
+})
 
 // invisible lists invisible and bidirectional control runes flagged as text hiding.
 var invisible = []struct {
@@ -153,7 +163,7 @@ var invisible = []struct {
 }
 
 // traversals lists pattern IDs evaluated after masking markdown prose links.
-var traversals = map[string]bool{"path_traversal": true, "path_traversal_deep": true}
+var traversals = sync.OnceValue(func() map[string]bool { return map[string]bool{"path_traversal": true, "path_traversal_deep": true} })
 
 // suffixOf returns the lowercase file extension matching Python 3.14 Path.suffix.
 func suffixOf(path string) string {
@@ -246,8 +256,8 @@ func maskLinks(line string) string {
 
 // Markdown code fence and list/blockquote container patterns.
 var (
-	fenceLine       = regexp.MustCompile("^ {0,3}(`{3,}|~{3,})(.*)$")
-	containerPrefix = regexp.MustCompile(`^(?: {0,3}(?:>|(?:[-*+]|\p{Nd}{1,9}[.)]) {1,4}))+`)
+	fenceLine       = lazyRegexp("^ {0,3}(`{3,}|~{3,})(.*)$")
+	containerPrefix = lazyRegexp(`^(?: {0,3}(?:>|(?:[-*+]|\p{Nd}{1,9}[.)]) {1,4}))+`)
 )
 
 // maskProse blanks inline markdown link targets outside fenced or indented code blocks.
@@ -256,7 +266,7 @@ func maskProse(lines []string) []string {
 	var fence byte
 	length, open := 0, false
 	for _, line := range lines {
-		m := fenceLine.FindStringSubmatch(containerPrefix.ReplaceAllString(line, ""))
+		m := fenceLine().FindStringSubmatch(containerPrefix().ReplaceAllString(line, ""))
 		code := false
 		if open {
 			if m != nil && m[1][0] == fence && len(m[1]) >= length && strings.TrimFunc(m[2], strs.Space) == "" {
@@ -287,9 +297,10 @@ func scanText(text, rel, suffix string, skill bool, keys map[string]bool) []skil
 		traversal = maskProse(lines)
 	}
 	owners := statementOwners(lines)
-	patterns := threats
+	base := threats()
+	patterns := base
 	if skill {
-		patterns = append(slices.Clip(threats), skillOnly...)
+		patterns = append(slices.Clip(base), skillOnly()...)
 	}
 	// Tokenized Python code view and string/comment mask; nil if tokenization fails.
 	var view []string
@@ -306,7 +317,7 @@ func scanText(text, rel, suffix string, skill bool, keys map[string]bool) []skil
 	continued := continuedLines(lines)
 	var findings []skills.Finding
 	for n, p := range patterns {
-		alternate := continuedThreats[p.id]
+		alternate := continuedThreats()[p.id]
 		for i, line := range lines {
 			scanned := line
 			switch {
@@ -314,7 +325,7 @@ func scanText(text, rel, suffix string, skill bool, keys map[string]bool) []skil
 				if i < len(forget) {
 					scanned = forget[i]
 				}
-			case docstringExempt[p.id] && doc[i+1]:
+			case docstringExempt()[p.id] && doc[i+1]:
 				// Only blank triple-quoted string columns in Python files.
 				if suffix != ".py" {
 					continue
@@ -322,9 +333,9 @@ func scanText(text, rel, suffix string, skill bool, keys map[string]bool) []skil
 				if viewed {
 					scanned = blankText(line, inText[i])
 				}
-			case traversals[p.id]:
+			case traversals()[p.id]:
 				scanned = traversal[i]
-			case n >= len(threats) && viewed:
+			case n >= len(base) && viewed:
 				scanned = view[i]
 			}
 			re := p.re
@@ -351,7 +362,7 @@ func scanText(text, rel, suffix string, skill bool, keys map[string]bool) []skil
 			}
 		}
 	}
-	if !paddedExempt[suffix] {
+	if !paddedExempt()[suffix] {
 		findings = append(findings, padded(lines, rel)...)
 	}
 	return findings
@@ -361,12 +372,12 @@ func scanText(text, rel, suffix string, skill bool, keys map[string]bool) []skil
 func padded(lines []string, rel string) []skills.Finding {
 	var out []skills.Finding
 	for i, line := range lines {
-		m, err := paddedCode.FindStringMatch(line)
+		m, err := paddedCode().FindStringMatch(line)
 		if err != nil || m == nil {
 			continue
 		}
 		hidden := []rune(line)[m.RuneIndex+m.RuneLength:]
-		if word, err := codeWord.MatchString(string(hidden)); err != nil || !word {
+		if word, err := codeWord().MatchString(string(hidden)); err != nil || !word {
 			continue
 		}
 		out = append(out, skills.Finding{PatternID: "hidden_padded_code", Severity: "critical", Category: "obfuscation", File: rel, Line: i + 1,
@@ -381,7 +392,7 @@ const paddedMaxBytes = 2_000_000
 
 // unscannedPadded checks non-binary, non-prose files lacking dedicated rules for hidden padded code.
 func unscannedPadded(path, rel, suffix string) []skills.Finding {
-	if paddedExempt[suffix] {
+	if paddedExempt()[suffix] {
 		return nil
 	}
 	info, err := os.Stat(path)
@@ -405,7 +416,7 @@ func scanFile(path, rel string, skill bool, keys map[string]bool) []skills.Findi
 		rel = filepath.Base(path)
 	}
 	suffix := suffixOf(path)
-	if !scannable[suffix] && filepath.Base(path) != "SKILL.md" {
+	if !scannable()[suffix] && filepath.Base(path) != "SKILL.md" {
 		return unscannedPadded(path, rel, suffix)
 	}
 	raw, err := os.ReadFile(path)
@@ -443,10 +454,10 @@ func scanFile(path, rel string, skill bool, keys map[string]bool) []skills.Findi
 }
 
 // docNotes lists findings downgraded to medium when appearing in community skill markdown files.
-var docNotes = map[string]bool{"sudo_usage": true, "bind_all_interfaces": true}
+var docNotes = sync.OnceValue(func() map[string]bool { return map[string]bool{"sudo_usage": true, "bind_all_interfaces": true} })
 
 func communityNote(f skills.Finding) skills.Finding {
-	if (f.Severity == "critical" || f.Severity == "high") && docNotes[f.PatternID] && strings.HasSuffix(strings.ToLower(f.File), ".md") {
+	if (f.Severity == "critical" || f.Severity == "high") && docNotes()[f.PatternID] && strings.HasSuffix(strings.ToLower(f.File), ".md") {
 		f.Severity = "medium"
 		f.Description += " (in documentation; does not execute on install)"
 	}
@@ -613,9 +624,9 @@ func attest(result Result, hash, sourceURL string, skill bool, keyed string) pro
 
 // decide applies hub policy to a scan Result and returns (decision, explanation).
 func decide(result Result, force bool) (string, string) {
-	rules, ok := policy[result.Trust]
+	rules, ok := policy()[result.Trust]
 	if !ok {
-		rules = policy["community"]
+		rules = policy()["community"]
 	}
 	at := map[string]int{"safe": 0, "caution": 1, "dangerous": 2}
 	index, ok := at[result.Verdict]
@@ -648,10 +659,11 @@ func (result Result) unforceable() bool {
 	return result.Verdict == "dangerous" && (result.Trust == "community" || result.Trust == "trusted")
 }
 
-var severityOrder = map[string]int{"critical": 0, "high": 1, "medium": 2, "low": 3}
+// severityOrder ranks finding severities from most to least severe.
+var severityOrder = sync.OnceValue(func() map[string]int { return map[string]int{"critical": 0, "high": 1, "medium": 2, "low": 3} })
 
 func severityRank(severity string) int {
-	if rank, ok := severityOrder[severity]; ok {
+	if rank, ok := severityOrder()[severity]; ok {
 		return rank
 	}
 	return 4
@@ -733,10 +745,10 @@ func structure(dir string) []skills.Finding {
 				fmt.Sprintf("file is %dKB (limit: %dKB)", info.Size()/1024, maxFileKB))
 		}
 		ext := suffixOf(p)
-		if binaries[ext] {
+		if binaries()[ext] {
 			add("binary_file", "critical", "structural", rel, "binary: "+ext, fmt.Sprintf("binary/executable file (%s) should not be in a skill", ext))
 		}
-		if !scripts[ext] && executable(p, info.Mode()) {
+		if !scripts()[ext] && executable(p, info.Mode()) {
 			add("unexpected_executable", "medium", "structural", rel, "executable bit set", "file has executable permission but is not a recognized script type")
 		}
 		return nil
@@ -752,12 +764,14 @@ func structure(dir string) []skills.Finding {
 }
 
 // windowsExecutables lists extensions treated as executable by CPython stat on Windows.
-var windowsExecutables = map[string]bool{".exe": true, ".bat": true, ".cmd": true, ".com": true}
+var windowsExecutables = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{".exe": true, ".bat": true, ".cmd": true, ".com": true}
+})
 
 // executable reports whether mode or Windows extension marks path as executable.
 func executable(path string, mode os.FileMode) bool {
 	if runtime.GOOS == "windows" {
-		return windowsExecutables[strings.ToLower(filepath.Ext(path))]
+		return windowsExecutables()[strings.ToLower(filepath.Ext(path))]
 	}
 	return mode&0o111 != 0
 }
@@ -845,7 +859,7 @@ func trustOf(source string) string {
 	case "official":
 		return "builtin"
 	}
-	for repo := range trustedRepos {
+	for repo := range trustedRepos() {
 		if src == repo || strings.HasPrefix(src, repo+"/") {
 			return "trusted"
 		}

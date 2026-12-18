@@ -108,15 +108,17 @@ func (r *registrant) exited(cfg *config.Config, session, call string) {
 	checkpoints.Open(cfg).Ended(session, call, func(other string) bool { return r.terminal.Jobs.Calling(other, call) })
 }
 
-// Shell command patterns that create, overwrite, or delete files.
-var destructive = regexp.MustCompile("(?:^|\\s|&&|\\|\\||;|`|\\()(?:rm\\s|rmdir\\s|mkdir\\s|touch\\s|tee\\s|patch\\s|cp\\s|install\\s|mv\\s|ln\\s|unlink\\s|chmod\\s|chown\\s|sed\\s+-i|perl\\s+-[^\\s]*i|truncate\\s|dd\\s|shred\\s|gofmt\\s|python3?\\s|node\\s|ruby\\s|npm\\s|pnpm\\s|yarn\\s|pip3?\\s|uv\\s|cargo\\s|git\\s+(?:reset|clean|checkout|restore|apply|merge|rebase|cherry-pick|revert|stash|pull|am)\\b)")
+// Shell command patterns that create, overwrite, or delete files, compiled on first use.
+var destructive = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile("(?:^|\\s|&&|\\|\\||;|`|\\()(?:rm\\s|rmdir\\s|mkdir\\s|touch\\s|tee\\s|patch\\s|cp\\s|install\\s|mv\\s|ln\\s|unlink\\s|chmod\\s|chown\\s|sed\\s+-i|perl\\s+-[^\\s]*i|truncate\\s|dd\\s|shred\\s|gofmt\\s|python3?\\s|node\\s|ruby\\s|npm\\s|pnpm\\s|yarn\\s|pip3?\\s|uv\\s|cargo\\s|git\\s+(?:reset|clean|checkout|restore|apply|merge|rebase|cherry-pick|revert|stash|pull|am)\\b)")
+})
 
-// Shell output redirection that overwrites or appends to a file while ignoring fd duplications and arrow tokens.
-var overwrite = regexp.MustCompile(`(?:^|[^<>=-])>>?\s*[^>&\s]`)
+// Shell output redirection that overwrites or appends to a file while ignoring fd duplications and arrow tokens, compiled on first use.
+var overwrite = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?:^|[^<>=-])>>?\s*[^>&\s]`) })
 
 // changes reports whether a shell command appears to modify or delete files.
 func changes(command string) bool {
-	return command != "" && (destructive.MatchString(command) || overwrite.MatchString(command))
+	return command != "" && (destructive().MatchString(command) || overwrite().MatchString(command))
 }
 
 // store returns the checkpoint store when enabled and supported by the terminal backend.

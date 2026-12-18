@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -93,8 +94,17 @@ type row struct {
 type job struct {
 	title, value, about, verb string
 	run                       func(l *cards.List) tea.Cmd
-	// lines holds optional detail lines displayed above about.
-	lines []string
+	// lines holds optional static detail lines displayed above about, and detail computes them lazily.
+	lines  []string
+	detail func() []string
+}
+
+func (j *job) details() []string {
+	lines := j.lines
+	if j.detail != nil {
+		lines = j.detail()
+	}
+	return append(append([]string(nil), lines...), j.about+".")
 }
 
 func (p *page) open(target string) tea.Cmd {
@@ -119,20 +129,20 @@ func (p *page) open(target string) tea.Cmd {
 		Status:  p.status,
 		Columns: configapp.Columns,
 		Rows: func() [][]string {
-			now := p.kit.Env.Theme
+			cur := p.kit.Env.Theme
 			rows := p.rows()
 			cells := make([][]string, len(rows))
 			for i, r := range rows {
 				switch {
 				case r.job != nil:
-					cells[i] = []string{r.job.title, render.Dim(r.job.value, now), r.job.about}
+					cells[i] = []string{r.job.title, render.Dim(r.job.value, cur), r.job.about}
 				case r.setting != nil:
 					cells[i] = p.options.Cells(r.setting)
 				default:
 					cells[i], _, _ = p.options.OwnAdvanced(curatorconfig.Key)
 				}
 			}
-			if look := now.ID(); !made.ok || made.gen != p.gen || made.look != look || !slices.EqualFunc(cells, made.cells, same) {
+			if look := cur.ID(); !made.ok || made.gen != p.gen || made.look != look || !slices.EqualFunc(cells, made.cells, same) {
 				made.ok, made.gen, made.look, made.rows, made.cells = true, p.gen, look, rows, cells
 			}
 			shown = made.rows
@@ -148,7 +158,7 @@ func (p *page) open(target string) tea.Cmd {
 		Detail: func(i int) []string {
 			switch r := shown[i]; {
 			case r.job != nil:
-				return append(append([]string(nil), r.job.lines...), r.job.about+".")
+				return r.job.details()
 			case r.setting != nil:
 				return p.options.Detail(r.setting)
 			}
@@ -1292,13 +1302,15 @@ func activity(s *curatorv1.Skill) string {
 	return text
 }
 
-// Human-readable provenance descriptions mapped by skill origin.
-var provenances = map[string]string{"agent": "Written by the agent", "learn": "Created with /learn", "bundled": "Bundled with icebath",
-	"hub": "Installed from skill hub", "external": "From an extra skills folder"}
+// Human-readable provenance descriptions mapped by skill origin, built on first use.
+var provenances = sync.OnceValue(func() map[string]string {
+	return map[string]string{"agent": "Written by the agent", "learn": "Created with /learn", "bundled": "Bundled with icebath",
+		"hub": "Installed from skill hub", "external": "From an extra skills folder"}
+})
 
 // provenanceWords formats the origin and curator management status of a skill.
 func provenanceWords(s *curatorv1.Skill) string {
-	from := cmp.Or(provenances[s.GetProvenance()], "Custom")
+	from := cmp.Or(provenances()[s.GetProvenance()], "Custom")
 	switch {
 	case s.GetNeeded():
 		return from + ". Required by a scheduled job, bundle, or always-loaded config, so the curator never modifies it."

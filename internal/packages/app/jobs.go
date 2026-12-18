@@ -2,6 +2,7 @@ package app
 
 import (
 	"errors"
+	"sync"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -17,24 +18,28 @@ type Stream interface {
 }
 
 // streamTones maps protobuf event tones to UI output tones.
-var streamTones = map[packagesv1.Tone]tui.Tone{
-	packagesv1.Tone_TONE_UNSPECIFIED: tui.TonePlain,
-	packagesv1.Tone_TONE_STEP:        tui.ToneStep,
-	packagesv1.Tone_TONE_GOOD:        tui.ToneGood,
-	packagesv1.Tone_TONE_WARN:        tui.ToneWarn,
-	packagesv1.Tone_TONE_BAD:         tui.ToneBad,
-	packagesv1.Tone_TONE_DIM:         tui.ToneDim,
-}
+var streamTones = sync.OnceValue(func() map[packagesv1.Tone]tui.Tone {
+	return map[packagesv1.Tone]tui.Tone{
+		packagesv1.Tone_TONE_UNSPECIFIED: tui.TonePlain,
+		packagesv1.Tone_TONE_STEP:        tui.ToneStep,
+		packagesv1.Tone_TONE_GOOD:        tui.ToneGood,
+		packagesv1.Tone_TONE_WARN:        tui.ToneWarn,
+		packagesv1.Tone_TONE_BAD:         tui.ToneBad,
+		packagesv1.Tone_TONE_DIM:         tui.ToneDim,
+	}
+})
 
 // localTones maps in-process package reporter tones to UI output tones.
-var localTones = map[packages.Tone]tui.Tone{
-	packages.TonePlain: tui.TonePlain,
-	packages.ToneStep:  tui.ToneStep,
-	packages.ToneGood:  tui.ToneGood,
-	packages.ToneWarn:  tui.ToneWarn,
-	packages.ToneBad:   tui.ToneBad,
-	packages.ToneDim:   tui.ToneDim,
-}
+var localTones = sync.OnceValue(func() map[packages.Tone]tui.Tone {
+	return map[packages.Tone]tui.Tone{
+		packages.TonePlain: tui.TonePlain,
+		packages.ToneStep:  tui.ToneStep,
+		packages.ToneGood:  tui.ToneGood,
+		packages.ToneWarn:  tui.ToneWarn,
+		packages.ToneBad:   tui.ToneBad,
+		packages.ToneDim:   tui.ToneDim,
+	}
+})
 
 // Terminal returns terminal dimensions for a job page. Call on the UI loop before starting the job.
 func Terminal(kit *tui.Kit) *packagesv1.Terminal {
@@ -49,7 +54,7 @@ func Follow(out tui.Output, s Stream) tui.Outcome {
 	outcome := tui.Stream(s.Receive, func(event *packagesv1.Event, outcome *tui.Outcome) {
 		switch kind := event.GetKind().(type) {
 		case *packagesv1.Event_Line:
-			out.Line(kind.Line.GetText(), streamTones[kind.Line.GetTone()])
+			out.Line(kind.Line.GetText(), streamTones()[kind.Line.GetTone()])
 		case *packagesv1.Event_Status:
 			out.Status(kind.Status)
 		case *packagesv1.Event_Done:
@@ -74,7 +79,7 @@ type output struct {
 	width int
 }
 
-func (o output) Line(text string, tone packages.Tone) { o.out.Line(text, localTones[tone]) }
+func (o output) Line(text string, tone packages.Tone) { o.out.Line(text, localTones()[tone]) }
 
 func (o output) Status(text string) { o.out.Status(text) }
 

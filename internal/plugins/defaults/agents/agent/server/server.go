@@ -104,6 +104,7 @@ func Register(
 		ended:        map[string]bool{},
 		commands:     map[string]*observing{},
 		left:         map[string][]queued{},
+		renewals:     map[string]string{},
 		rechecks:     make(chan struct{}, 1),
 	}
 	agent.mu.Named("agent")
@@ -129,9 +130,7 @@ func Register(
 		if store, err := agent.store(); err == nil {
 			if _, err := store.Get(ctx, session); errors.Is(err, sessions.ErrNotFound) {
 				agent.mu.Lock()
-				if agent.life != nil {
-					delete(agent.life.remains, session)
-				}
+				delete(agent.life.remains, session)
 				agent.mu.Unlock()
 			}
 		}
@@ -339,8 +338,10 @@ func (s *service) Close() error {
 }
 
 func (s *service) Send(ctx context.Context, request *agentv1.SendRequest) (*agentv1.SendResponse, error) {
-	// Terminal paste debris never reaches the transcript or the model.
+	// Terminal paste debris and hidden control characters never reach the transcript or the model.
 	request.Text = pasted.Sanitize(request.GetText())
+	request.Shown = pasted.Sanitize(request.GetShown())
+	request.TitlePreview = pasted.Sanitize(request.GetTitlePreview())
 	if err := checkedImages(request.GetMedia()); err != nil {
 		return nil, err
 	}
@@ -357,7 +358,7 @@ func (s *service) Send(ctx context.Context, request *agentv1.SendRequest) (*agen
 		return nil, err
 	}
 	id := r.sessionID()
-	// A hidden send is text for the model; a command is answered to the person who typed it, so it is never hidden.
+	// A hidden send is text for the model, while a command is answered to the person who typed it, so it is never hidden.
 	if request.GetHidden() && s.agent.commandLine(r, request.GetText()) {
 		return nil, connect.NewError(connect.CodeInvalidArgument, "A slash command cannot be sent hidden. Send it without the hidden mark.")
 	}
@@ -391,7 +392,7 @@ func (a *Agent) commandLine(r *run, text string) bool {
 		return true
 	}
 	word, _, _ := slash.Split(text)
-	return named.MatchString(word)
+	return named().MatchString(word)
 }
 
 // send validates and enqueues an incoming client message on an authorized run. It reports false, with no error, for a retry of a
@@ -556,21 +557,29 @@ func (s *service) Observe(ctx context.Context, request *agentv1.ObserveRequest) 
 
 // Stop cancels the running turn for a session owned locally.
 func (s *service) Stop(ctx context.Context, request *agentv1.StopRequest) (*agentv1.StopResponse, error) {
-	id, err := s.agent.scopedTip(ctx, request.GetProfile(), request.GetSessionId())
+	session, crossed, err := s.agent.currentSession(ctx, request.GetProfile(), request.GetSessionId())
 	if err != nil {
 		return nil, err
 	}
-	if s.agent.here(id) == nil {
+	if crossed {
+		return nil, continuedElsewhere()
+	}
+	id := session.GetId()
+	r := s.agent.serving(ctx, id)
+	if r == nil {
 		if err := s.agent.elsewhere(id); err != nil {
 			return nil, err
 		}
 		return &agentv1.StopResponse{}, nil
 	}
-	r, err := s.agent.gate(ctx, request.GetProfile(), id)
+	if r.profileName() != session.GetProfile() {
+		return nil, continuedElsewhere()
+	}
+	r, err = s.agent.gate(ctx, request.GetProfile(), r.sessionID())
 	if err != nil {
 		return nil, err
 	}
-	stopped, err := s.agent.StopTurn(r.sessionID(), request.GetTurnId())
+	stopped, err := s.agent.stopRun(r, request.GetTurnId())
 	if err != nil {
 		return nil, err
 	}
@@ -591,6 +600,7 @@ func (s *service) Watch(ctx context.Context, request *agentv1.WatchRequest, stre
 			return err
 		}
 		session = moved
+		server.RetargetView(ctx, moved.GetProfile(), moved.GetId())
 	}
 	from := replayCursor{sequence: request.GetAfterSequence(), epoch: request.GetEpoch()}
 	return s.agent.watchSession(ctx, session, server.WindowID(ctx), err == nil, from, stream.Send)

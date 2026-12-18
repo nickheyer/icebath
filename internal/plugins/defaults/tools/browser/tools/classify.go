@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/spf13/cast"
 	"golang.org/x/text/unicode/norm"
@@ -26,34 +27,40 @@ type heuristic struct {
 	token   string
 }
 
-var checkoutHeuristics = []heuristic{
-	{regexp.MustCompile(`\b(?:card\s*number|cardnumber|ccnumber|cc\s*num|pan)\b`), "cc-number"},
-	{regexp.MustCompile(`\b(?:name\s*on\s*card|cardholder|cc\s*name|ccname)\b`), "cc-name"},
-	{regexp.MustCompile(`\b(?:cvc|cvv|csc|security\s*code|card\s*code)\b`), "cc-csc"},
-	{regexp.MustCompile(`\b(?:exp(?:iry|iration)?\s*month|exp\s*mm|ccmonth)\b`), "cc-exp-month"},
-	{regexp.MustCompile(`\b(?:exp(?:iry|iration)?\s*year|exp\s*yy(?:yy)?|ccyear)\b`), "cc-exp-year"},
-	{regexp.MustCompile(`\b(?:exp(?:iry|iration)?(?:\s*date)?|mm\s*yy|valid\s*thru)\b`), "cc-exp"},
-	{regexp.MustCompile(`\b(?:address\s*(?:line\s*)?2|apt|suite|unit)\b`), "address-line2"},
-	{regexp.MustCompile(`\b(?:address(?:\s*line\s*1)?|street)\b`), "address-line1"},
-	{regexp.MustCompile(`\b(?:city|town|locality)\b`), "address-level2"},
-	{regexp.MustCompile(`\b(?:state|province|region|county)\b`), "address-level1"},
-	{regexp.MustCompile(`\b(?:zip|postal|postcode)\b`), "postal-code"},
-	{regexp.MustCompile(`\b(?:country)\b`), "country-name"},
-}
+// checkoutHeuristics match the normalized name and label text of a payment or address control, in the order they are tried, compiled on
+// first use.
+var checkoutHeuristics = sync.OnceValue(func() []heuristic {
+	return []heuristic{
+		{regexp.MustCompile(`\b(?:card\s*number|cardnumber|ccnumber|cc\s*num|pan)\b`), "cc-number"},
+		{regexp.MustCompile(`\b(?:name\s*on\s*card|cardholder|cc\s*name|ccname)\b`), "cc-name"},
+		{regexp.MustCompile(`\b(?:cvc|cvv|csc|security\s*code|card\s*code)\b`), "cc-csc"},
+		{regexp.MustCompile(`\b(?:exp(?:iry|iration)?\s*month|exp\s*mm|ccmonth)\b`), "cc-exp-month"},
+		{regexp.MustCompile(`\b(?:exp(?:iry|iration)?\s*year|exp\s*yy(?:yy)?|ccyear)\b`), "cc-exp-year"},
+		{regexp.MustCompile(`\b(?:exp(?:iry|iration)?(?:\s*date)?|mm\s*yy|valid\s*thru)\b`), "cc-exp"},
+		{regexp.MustCompile(`\b(?:address\s*(?:line\s*)?2|apt|suite|unit)\b`), "address-line2"},
+		{regexp.MustCompile(`\b(?:address(?:\s*line\s*1)?|street)\b`), "address-line1"},
+		{regexp.MustCompile(`\b(?:city|town|locality)\b`), "address-level2"},
+		{regexp.MustCompile(`\b(?:state|province|region|county)\b`), "address-level1"},
+		{regexp.MustCompile(`\b(?:zip|postal|postcode)\b`), "postal-code"},
+		{regexp.MustCompile(`\b(?:country)\b`), "country-name"},
+	}
+})
 
+// Patterns over the normalized text of a control that mark it as a new password, email, phone, user name or one-time code field, and
+// the runs normalizeText collapses.
 var (
-	newPassword = regexp.MustCompile(`\b(?:new|confirm|create|repeat)\s*password\b`)
-	emailText   = regexp.MustCompile(`\b(?:e[\s-]?mail|email address)\b`)
-	phoneText   = regexp.MustCompile(`\b(?:phone|telephone|mobile)\b`)
-	userText    = regexp.MustCompile(`\b(?:user\s*name|username|login|account|member|membership|mileageplus)\b`)
-	codeText    = regexp.MustCompile(`\b(?:one[\s-]?time|verification|security|auth(?:entication|enticator)?|2fa|two[\s-]?factor|mfa|totp|otp|` +
+	newPassword = lazyRegexp(`\b(?:new|confirm|create|repeat)\s*password\b`)
+	emailText   = lazyRegexp(`\b(?:e[\s-]?mail|email address)\b`)
+	phoneText   = lazyRegexp(`\b(?:phone|telephone|mobile)\b`)
+	userText    = lazyRegexp(`\b(?:user\s*name|username|login|account|member|membership|mileageplus)\b`)
+	codeText    = lazyRegexp(`\b(?:one[\s-]?time|verification|security|auth(?:entication|enticator)?|2fa|two[\s-]?factor|mfa|totp|otp|` +
 		`passcode|sms)\b.*\b(?:code|pin|token)\b|\b(?:otp|totp|2fa|mfa|verification\s*code|passcode)\b`)
-	nonAlnum = regexp.MustCompile(`[^a-z0-9]+`)
+	nonAlnum = lazyRegexp(`[^a-z0-9]+`)
 )
 
 // normalizeText decomposes compatibility characters, lowercases, and collapses non-alphanumeric runs to single spaces.
 func normalizeText(value string) string {
-	return strings.TrimSpace(nonAlnum.ReplaceAllString(strings.ToLower(norm.NFKD.String(value)), " "))
+	return strings.TrimSpace(nonAlnum().ReplaceAllString(strings.ToLower(norm.NFKD.String(value)), " "))
 }
 
 // control describes a visible page input reported by the inspection script.
@@ -134,7 +141,7 @@ func isExcludedLogin(c control) bool {
 	if slices.Contains(tokens, "new-password") || slices.Contains(tokens, "one-time-code") {
 		return true
 	}
-	return newPassword.MatchString(searchable(c))
+	return newPassword().MatchString(searchable(c))
 }
 
 // classifyLogin scores a control as a login fill target, or returns nil. Explicit login autocomplete tokens outrank password-text exclusions.
@@ -161,11 +168,11 @@ func classifyLogin(c control) *classified {
 		return &classified{c, 85, "tel"}
 	}
 	switch {
-	case emailText.MatchString(s):
+	case emailText().MatchString(s):
 		return &classified{c, 75, "email"}
-	case phoneText.MatchString(s):
+	case phoneText().MatchString(s):
 		return &classified{c, 75, "tel"}
-	case userText.MatchString(s):
+	case userText().MatchString(s):
 		return &classified{c, 70, "username"}
 	}
 	return nil
@@ -174,6 +181,7 @@ func classifyLogin(c control) *classified {
 // classifyCodes returns controls that accept a second-factor code in page order.
 func classifyCodes(controls []control) []classified {
 	var out []classified
+	code := codeText()
 	for _, c := range controls {
 		if slices.Contains(strings.Fields(strings.ToLower(c.Autocomplete)), "one-time-code") {
 			out = append(out, classified{c, 100, "one-time-code"})
@@ -184,7 +192,7 @@ func classifyCodes(controls []control) []classified {
 		default:
 			continue
 		}
-		if codeText.MatchString(searchable(c)) {
+		if code.MatchString(searchable(c)) {
 			out = append(out, classified{c, 70, "one-time-code"})
 		}
 	}
@@ -243,7 +251,7 @@ func classifyCheckout(c control) *classified {
 		return nil
 	}
 	s := searchable(c)
-	for _, h := range checkoutHeuristics {
+	for _, h := range checkoutHeuristics() {
 		if h.pattern.MatchString(s) {
 			return &classified{c, 70, h.token}
 		}

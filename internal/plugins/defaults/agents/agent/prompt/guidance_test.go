@@ -45,3 +45,20 @@ func TestEditFormatComesFromTheListing(t *testing.T) {
 		}
 	}
 }
+
+// Verifies every word toggle turns guidance on or off under any conduct, and other words fall back to the conduct.
+func TestGateWordsTurnGuidanceOnAndOff(t *testing.T) {
+	narrating := prompt.Conduct{Replies: 4, Announced: 1}
+	for word, want := range map[string]bool{"true": true, "always": true, "yes": true, "on": true, " ON ": true, "false": false,
+		"never": false, "no": false, "off": false, "Off": false} {
+		if got := gate(word, "model-a", narrating); got != want {
+			t.Errorf("gate(%q) while narrating = %v, want %v", word, got, want)
+		}
+		if got := gate(word, "model-a", prompt.Conduct{Replies: 4}); got != want {
+			t.Errorf("gate(%q) with clean replies = %v, want %v", word, got, want)
+		}
+	}
+	if !gate("sometimes", "model-a", narrating) || gate("sometimes", "model-a", prompt.Conduct{Replies: 4}) {
+		t.Errorf("an unknown word did not follow the conduct")
+	}
+}

@@ -3,7 +3,10 @@ package cards
 import (
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestPathsCompleted(t *testing.T) {
@@ -82,5 +85,53 @@ func TestServedPathsCompleteNothingWhileTheServerIsElsewhere(t *testing.T) {
 	}
 	if _, got := completed(&Env{ProjectDir: dir, Elsewhere: true}, false); got != dir+"/beta/" {
 		t.Errorf("a path the window reads completed to %q with the server elsewhere, want %q", got, dir+"/beta/")
+	}
+}
+
+func TestPathOffersSkipControlCharactersAndEscapes(t *testing.T) {
+	const evil = "a\x1b_Ga=d\x1b\\b"
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "alpha.txt"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS != "windows" {
+		if err := os.WriteFile(filepath.Join(dir, evil), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "a\nb"), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		var folders Folders
+		offers, ready, read := folders.Offers(nil, dir+"/a", dir, PathFile, 10)
+		if !ready {
+			read()
+			offers, _, _ = folders.Offers(nil, dir+"/a", dir, PathFile, 10)
+		}
+		for _, offer := range offers {
+			if strings.ContainsRune(offer.Display, '\x1b') || strings.ContainsRune(offer.Display, '\n') {
+				t.Errorf("offer display contains control character: %q", offer.Display)
+			}
+		}
+		if len(offers) != 1 || offers[0].Display != "alpha.txt" {
+			t.Fatalf("offers = %+v, want only alpha.txt", offers)
+		}
+	}
+
+	// Verify cached entries with escape sequences or bidi controls are skipped on every OS.
+	now := time.Now()
+	folders := Folders{read: map[string]*folder{
+		dir + string(filepath.Separator): {
+			at:    now,
+			asked: now,
+			entries: []pathEntry{
+				{name: evil},
+				{name: "alpha.txt"},
+				{name: "a\u202eb"},
+			},
+		},
+	}}
+	offers, ready, _ := folders.Offers(nil, dir+string(filepath.Separator)+"a", dir, PathFile, 10)
+	if !ready || len(offers) != 1 || offers[0].Display != "alpha.txt" {
+		t.Fatalf("cached offers = %+v (ready=%v), want only alpha.txt", offers, ready)
 	}
 }

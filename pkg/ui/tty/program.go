@@ -34,32 +34,31 @@ var ErrTerminalGone = errors.New("tty: the terminal is gone")
 
 // Program is a Bubble Tea program with terminal bytes, modes, size, job control and restore owned by tty.
 type Program struct {
-	ctx       context.Context
-	model     tea.Model
-	tea       *tea.Program
-	r         *Renderer
-	in        *os.File
-	out       *os.File
-	opened    []*os.File
-	unadopt   func() error
-	tty       *ttyState
-	guard     *guard
-	last      atomic.Pointer[tea.View]
-	mu        sync.Mutex
-	held      bool
-	execing   bool
-	conts     int
-	ended     syscall.Signal
-	fault     error
-	done      chan struct{}
-	ready     chan struct{}
-	onFrame   func(FrameStat)
-	onPanic   func(any)
-	line      func() string
-	forget    func() []byte
-	sweep     func() string
-	lost      sync.Once
-	suspended atomic.Bool
+	ctx     context.Context
+	model   tea.Model
+	tea     *tea.Program
+	r       *Renderer
+	in      *os.File
+	out     *os.File
+	opened  []*os.File
+	unadopt func() error
+	tty     *ttyState
+	guard   *guard
+	last    atomic.Pointer[tea.View]
+	mu      sync.Mutex
+	held    bool
+	execing bool
+	conts   int
+	ended   syscall.Signal
+	fault   error
+	done    chan struct{}
+	ready   chan struct{}
+	onFrame func(FrameStat)
+	onPanic func(any)
+	line    func() string
+	forget  func() []byte
+	sweep   func() string
+	lost    sync.Once
 	// colors reports whether the input tap delivers OSC 10/11 replies directly, so Bubble Tea's parsed color messages are dropped.
 	colors bool
 }
@@ -447,12 +446,7 @@ func (p *Program) filter(_ tea.Model, msg tea.Msg) tea.Msg {
 		}
 		return SuspendRefusedMsg{}
 	case tea.ResumeMsg:
-		if p.suspended.CompareAndSwap(true, false) {
-			p.release()
-			p.reclaim()
-		} else {
-			p.refresh()
-		}
+		p.refresh()
 	case tea.MouseClickMsg, tea.MouseReleaseMsg, tea.MouseMotionMsg:
 		if v := p.last.Load(); v != nil && v.OnMouse != nil {
 			if cmd := v.OnMouse(m.(tea.MouseMsg)); cmd != nil {
@@ -507,7 +501,7 @@ func (p *Program) reclaim() {
 	go p.tea.Send(tea.WindowSizeMsg{Width: w, Height: h})
 }
 
-// refresh non-destructively re-applies raw mode and triggers a full repaint on external SIGCONT without draining unread input.
+// refresh non-destructively re-applies raw mode and re-enters terminal modes on external SIGCONT without draining unread input.
 func (p *Program) refresh() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -520,7 +514,7 @@ func (p *Program) refresh() {
 	}
 	w, h := p.size()
 	p.r.Resize(w, h)
-	p.r.Clear()
+	p.r.Reenter()
 	go p.tea.Send(tea.WindowSizeMsg{Width: w, Height: h})
 }
 

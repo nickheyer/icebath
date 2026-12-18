@@ -215,11 +215,12 @@ func (i *instance) killInside(p terminal.Proc) {
 	i.kills.Add(terminal.LaunchRemoteKill(argv, proc.Environ(i.env), terminal.RemoteKillTimeout, "singularity-exec-kill"))
 }
 
-// Cleanup stops the instance. Persistent overlays remain until icebath exits.
+// Cleanup waits for in-flight remote kills and stops the instance. Persistent overlays remain until icebath exits.
 func (i *instance) Cleanup(bool) error {
 	if !i.started.Load() {
 		return nil
 	}
+	i.kills.Wait(terminal.RemoteKillTimeout)
 	argv := []string{i.exe, "instance", "stop", i.id}
 	_, err := terminal.Capture(context.Background(), argv, 30*time.Second, proc.Environ(i.env))
 	switch {

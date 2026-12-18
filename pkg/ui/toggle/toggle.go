@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/nickheyer/icebath/v2/pkg/display"
 )
@@ -22,10 +23,12 @@ func Flag(word string, now bool) (bool, bool) {
 	return now, false
 }
 
-// mouseWords maps /mouse arguments to display mouse-tracking modes.
-var mouseWords = map[string]string{"all": display.MouseAll, "any": display.MouseAll, "full": display.MouseAll, "on": display.MouseAll,
-	"button": display.MouseClicks, "buttons": display.MouseClicks, "click": display.MouseClicks, "clicks": display.MouseClicks,
-	"scroll": display.MouseClicks, "wheel": display.MouseClicks, "off": display.MouseOff}
+// mouseWords maps /mouse arguments to display mouse-tracking modes, built on first use.
+var mouseWords = sync.OnceValue(func() map[string]string {
+	return map[string]string{"all": display.MouseAll, "any": display.MouseAll, "full": display.MouseAll, "on": display.MouseAll,
+		"button": display.MouseClicks, "buttons": display.MouseClicks, "click": display.MouseClicks, "clicks": display.MouseClicks,
+		"scroll": display.MouseClicks, "wheel": display.MouseClicks, "off": display.MouseOff}
+})
 
 // MouseWords lists the accepted /mouse argument completions.
 var MouseWords = []string{"on", "off", "toggle", "wheel", "buttons", "all"}
@@ -39,7 +42,7 @@ func Mouse(word, now string) (string, bool) {
 		}
 		return display.MouseOff, true
 	}
-	next, ok := mouseWords[word]
+	next, ok := mouseWords()[word]
 	if !ok {
 		return now, false
 	}
@@ -167,17 +170,22 @@ const FocusProgress = display.ProgressOff
 // FocusBadge is the status bar segment shown while focus view is on; it is short because the bar is narrow.
 const FocusBadge = "◉ focus"
 
-// focusWords maps /verbose focus arguments to their action and target state.
-var focusWords = map[string]struct {
+// focusWord is the action a /verbose focus argument asks for and the state it sets.
+type focusWord struct {
 	action FocusAction
 	on     bool
-}{
-	"status": {FocusStatus, false}, "show": {FocusStatus, false}, "?": {FocusStatus, false},
-	"on": {FocusSet, true}, "enable": {FocusSet, true}, "enabled": {FocusSet, true}, "true": {FocusSet, true}, "yes": {FocusSet, true},
-	"1":   {FocusSet, true},
-	"off": {FocusSet, false}, "disable": {FocusSet, false}, "disabled": {FocusSet, false}, "false": {FocusSet, false},
-	"no": {FocusSet, false}, "0": {FocusSet, false},
 }
+
+// focusWords maps /verbose focus arguments to their action and target state, built on first use.
+var focusWords = sync.OnceValue(func() map[string]focusWord {
+	return map[string]focusWord{
+		"status": {FocusStatus, false}, "show": {FocusStatus, false}, "?": {FocusStatus, false},
+		"on": {FocusSet, true}, "enable": {FocusSet, true}, "enabled": {FocusSet, true}, "true": {FocusSet, true}, "yes": {FocusSet, true},
+		"1":   {FocusSet, true},
+		"off": {FocusSet, false}, "disable": {FocusSet, false}, "disabled": {FocusSet, false}, "false": {FocusSet, false},
+		"no": {FocusSet, false}, "0": {FocusSet, false},
+	}
+})
 
 // Focus parses a /verbose focus argument given whether focus view is on now: empty or "toggle" flips it, on and off words set it,
 // status words report it, and anything else asks for usage.
@@ -186,7 +194,7 @@ func Focus(word string, now bool) (FocusAction, bool) {
 	if word == "" || word == "toggle" {
 		return FocusSet, !now
 	}
-	if found, ok := focusWords[word]; ok {
+	if found, ok := focusWords()[word]; ok {
 		return found.action, found.on
 	}
 	return FocusUsage, false

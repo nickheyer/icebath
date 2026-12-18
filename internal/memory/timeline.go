@@ -3,6 +3,7 @@ package memory
 import (
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
@@ -37,7 +38,9 @@ type Event struct {
 }
 
 // changers maps skill audit actors to sentence subjects.
-var changers = map[string]string{skills.ActorAgent: "The agent", skills.ActorCurator: "The curator", skills.ActorUser: "You"}
+var changers = sync.OnceValue(func() map[string]string {
+	return map[string]string{skills.ActorAgent: "The agent", skills.ActorCurator: "The curator", skills.ActorUser: "You"}
+})
 
 // events builds the chronological timeline from current journey nodes and the skill audit log.
 func (m *Memory) events(cfg *config.Config, nodes []Node) []Event {
@@ -53,6 +56,7 @@ func (m *Memory) events(cfg *config.Config, nodes []Node) []Event {
 		}
 	}
 	entries, _ := m.skills.Scope(cfg, "").Entries("", -1)
+	named := changers()
 	for _, entry := range entries {
 		at, err := time.Parse(time.RFC3339Nano, entry.TS)
 		if err != nil || entry.Skill == "" || entry.Action == "pre-rollback" || entry.Action == "create" && held[entry.Skill] {
@@ -63,7 +67,7 @@ func (m *Memory) events(cfg *config.Config, nodes []Node) []Event {
 			event.Node = NodeSkill + ":" + entry.Skill
 		}
 		wording, _ := skills.Worded(entry.Action)
-		who := changers[entry.Actor]
+		who := named[entry.Actor]
 		if who == "" {
 			who = "The agent"
 		}

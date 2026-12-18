@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"regexp"
 	"strings"
+	"sync"
 	"unicode/utf8"
 )
 
@@ -13,7 +14,9 @@ import (
 // Trailing dots end a sentence unless followed by another segment character (e.g., <token>.attr).
 
 // Escape sequences ending in an alphanumeric character that may immediately precede a token (\n, \xHH, %HH, \uHHHH, or ANSI SGR).
-var escapeTail = regexp.MustCompile(`(?:\\[nrtbf]|\\x[0-9A-Fa-f]{2}|%[0-9A-Fa-f]{2}|\\u[0-9A-Fa-f]{4}|(?:\x1b|\\x1b|\\033|\\e)\[[0-9;]*m)\z`)
+var escapeTail = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?:\\[nrtbf]|\\x[0-9A-Fa-f]{2}|%[0-9A-Fa-f]{2}|\\u[0-9A-Fa-f]{4}|(?:\x1b|\\x1b|\\033|\\e)\[[0-9;]*m)\z`)
+})
 
 const (
 	// Secret length after the "mfa." prefix.
@@ -120,7 +123,7 @@ func mfaLeft(text string, start int) bool {
 		_, size := utf8.DecodeLastRuneInString(text[:from])
 		from -= size
 	}
-	return escapeTail.MatchString(text[from:start])
+	return escapeTail().MatchString(text[from:start])
 }
 
 // snowflake reports whether head decodes as padded URL-safe base64 to a 17-20 digit ASCII Discord user ID.

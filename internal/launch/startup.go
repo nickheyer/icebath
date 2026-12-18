@@ -52,6 +52,8 @@ const (
 	leaseMost = 15 * time.Minute
 	// markWait bounds the exit-record write in case a deadlocked goroutine holds the lock.
 	markWait = 5 * time.Second
+	// flushWait bounds flushing queued log records so a wedged logger cannot prevent exit.
+	flushWait = 3 * time.Second
 	// fireBound bounds the entire fire sequence so the escort exits even if forensics hang.
 	fireBound = 10 * time.Second
 	// dumpFile is the log filename for goroutine stack dumps when the watchdog fires.
@@ -142,6 +144,8 @@ type Startup struct {
 	logs string
 	// record writes the exit code and reason to the process record if non-nil.
 	record func(code int, reason string)
+	// flush spills queued log records before exit if non-nil.
+	flush func()
 	// off disables arming once configured off without an env override.
 	off bool
 	// stopped permanently disarms the watchdog when the process context ends.
@@ -282,6 +286,16 @@ func (s *Startup) Recording(record func(code int, reason string)) {
 	s.record = record
 }
 
+// Flushing sets the callback used to flush queued log records before exit.
+func (s *Startup) Flushing(flush func()) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.flush = flush
+}
+
 // Configure applies config settings after loading, letting environment overrides take precedence and carrying over active progress leases.
 func (s *Startup) Configure(cfg *config.Config) {
 	if s == nil {
@@ -346,6 +360,8 @@ type watch struct {
 	phase string
 	// leases counts total leases granted.
 	leases int
+	// flush spills queued log records before escort forces exit, set when fire starts.
+	flush func()
 
 	// stopped closes on disarm.
 	stopped chan struct{}
@@ -521,12 +537,15 @@ func cpuSeconds() float64 {
 	return proc.ReadSelf().CPU()
 }
 
-// fire dumps goroutine stacks, records the exit, and terminates the process under an escort timer.
+// fire dumps goroutine stacks, records the exit, flushes queued logs, and terminates the process under an escort timer.
 func (s *Startup) fire(w *watch) {
-	go w.escort()
 	s.mu.Lock()
-	logs, record := s.logs, s.record
+	logs, record, flush := s.logs, s.record, s.flush
 	s.mu.Unlock()
+	w.mu.Lock()
+	w.flush = flush
+	w.mu.Unlock()
+	go w.escort()
 	if logs == "" {
 		logs = homeLogs()
 	}
@@ -545,6 +564,7 @@ func (s *Startup) fire(w *watch) {
 		log.Debug().Err(err).Msg("Failed to write goroutine stacks to stderr.")
 	}
 	mark(record, w.code)
+	spill(flush)
 	close(w.done)
 	proc.Exit(w.code)
 }
@@ -556,6 +576,10 @@ func (w *watch) escort() {
 	select {
 	case <-w.done:
 	case <-timer.C:
+		w.mu.Lock()
+		flush := w.flush
+		w.mu.Unlock()
+		spill(flush)
 		proc.Exit(w.code)
 	}
 }
@@ -601,6 +625,25 @@ func mark(record func(code int, reason string), code int) {
 	defer timer.Stop()
 	select {
 	case <-marked:
+	case <-timer.C:
+	}
+}
+
+// spill invokes flush under flushWait, recovering from panics so a wedged logger cannot block exit.
+func spill(flush func()) {
+	if flush == nil {
+		return
+	}
+	flushed := make(chan struct{})
+	go func() {
+		defer close(flushed)
+		defer func() { recover() }()
+		flush()
+	}()
+	timer := time.NewTimer(flushWait)
+	defer timer.Stop()
+	select {
+	case <-flushed:
 	case <-timer.C:
 	}
 }

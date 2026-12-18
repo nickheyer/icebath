@@ -30,7 +30,7 @@ func (c *chat) attachImage(argument string) (tea.Cmd, bool) {
 		return nil, true
 	}
 	token, rest := filedrop.Split(strings.TrimSpace(argument))
-	path, err := filedrop.Resolve(token, c.kit.Env.WorkDir())
+	path, err := filedrop.Resolve(token, c.workDir())
 	if err != nil {
 		c.say(echo, "Could not attach file. "+strs.Full(err.Error()))
 		return nil, true
@@ -41,7 +41,7 @@ func (c *chat) attachImage(argument string) (tea.Cmd, bool) {
 		return c.pages(path, rest, echo), true
 	case rest != "":
 		c.say(echo, "Could not attach file. Page ranges only apply to PDFs, not "+filepath.Base(path)+".")
-	case !filedrop.ImageExtensions[ext]:
+	case !filedrop.ImageExtensions()[ext]:
 		c.say(echo, "Could not attach file. "+filepath.Base(path)+" is not an image or PDF. Use "+referenceTo(path, false)+" to attach any file.")
 	default:
 		c.say(echo, "Attached "+filepath.Base(path)+" to your next message.")

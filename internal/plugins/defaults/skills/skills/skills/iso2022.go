@@ -2,6 +2,7 @@ package skills
 
 import (
 	"strings"
+	"sync"
 )
 
 // CPython ISO-2022 codecs (Modules/cjkcodecs/_codecs_iso2022.c): escape sequences designate G0/G1/G2 character sets,
@@ -110,31 +111,29 @@ func isoJISX0213Plane2(t *charsetTables, d []byte) rune {
 	return isoUnmappable
 }
 
-var (
-	isoSetJISX0208    = isoSet{'B' | isoDBCS, 2, isoJISX0208}
-	isoSetJISX0208Old = isoSet{'@' | isoDBCS, 2, isoJISX0208}
-	isoSetJISX0212    = isoSet{'D' | isoDBCS, 2, isoTable(func(t *charsetTables) *grid { return t.jisx0212 })}
-	isoSetKSX1001     = isoSet{'C' | isoDBCS, 2, isoTable(func(t *charsetTables) *grid { return t.ksx1001 })}
-	isoSetGB2312      = isoSet{'A' | isoDBCS, 2, isoTable(func(t *charsetTables) *grid { return t.gb2312 })}
-	isoSetRoman       = isoSet{'J', 1, isoJISX0201Roman}
-	isoSetKana        = isoSet{'I', 1, isoJISX0201Kana}
-	isoSetPlane2      = isoSet{'P' | isoDBCS, 2, isoJISX0213Plane2}
-)
-
 // isoConfigs maps the seven ISO-2022 module names to their configurations.
-var isoConfigs = map[string]isoConfig{
-	"iso2022_kr":   {0, []isoSet{isoSetKSX1001}},
-	"iso2022_jp":   {isoNoShift | isoJISX0208Ext, []isoSet{isoSetJISX0208, isoSetRoman, isoSetJISX0208Old}},
-	"iso2022_jp_1": {isoNoShift | isoJISX0208Ext, []isoSet{isoSetJISX0208, isoSetJISX0212, isoSetRoman, isoSetJISX0208Old}},
-	"iso2022_jp_2": {isoNoShift | isoUseG2 | isoJISX0208Ext, []isoSet{isoSetJISX0208, isoSetJISX0212, isoSetKSX1001, isoSetGB2312,
-		isoSetRoman, isoSetJISX0208Old, {isoLatin1, 1, isoNone}, {isoGreek, 1, isoNone}}},
-	"iso2022_jp_2004": {isoNoShift | isoJISX0208Ext, []isoSet{{'Q' | isoDBCS, 2, isoJISX0213Plane1(2004)}, isoSetJISX0208,
-		isoSetPlane2}},
-	"iso2022_jp_3": {isoNoShift | isoJISX0208Ext, []isoSet{{'O' | isoDBCS, 2, isoJISX0213Plane1(2000)}, isoSetJISX0208,
-		isoSetPlane2}},
-	"iso2022_jp_ext": {isoNoShift | isoJISX0208Ext, []isoSet{isoSetJISX0208, isoSetJISX0212, isoSetRoman, isoSetKana,
-		isoSetJISX0208Old}},
-}
+var isoConfigs = sync.OnceValue(func() map[string]isoConfig {
+	var (
+		jisx0208    = isoSet{'B' | isoDBCS, 2, isoJISX0208}
+		jisx0208Old = isoSet{'@' | isoDBCS, 2, isoJISX0208}
+		jisx0212    = isoSet{'D' | isoDBCS, 2, isoTable(func(t *charsetTables) *grid { return t.jisx0212 })}
+		ksx1001     = isoSet{'C' | isoDBCS, 2, isoTable(func(t *charsetTables) *grid { return t.ksx1001 })}
+		gb2312      = isoSet{'A' | isoDBCS, 2, isoTable(func(t *charsetTables) *grid { return t.gb2312 })}
+		roman       = isoSet{'J', 1, isoJISX0201Roman}
+		kana        = isoSet{'I', 1, isoJISX0201Kana}
+		plane2      = isoSet{'P' | isoDBCS, 2, isoJISX0213Plane2}
+	)
+	return map[string]isoConfig{
+		"iso2022_kr":   {0, []isoSet{ksx1001}},
+		"iso2022_jp":   {isoNoShift | isoJISX0208Ext, []isoSet{jisx0208, roman, jisx0208Old}},
+		"iso2022_jp_1": {isoNoShift | isoJISX0208Ext, []isoSet{jisx0208, jisx0212, roman, jisx0208Old}},
+		"iso2022_jp_2": {isoNoShift | isoUseG2 | isoJISX0208Ext, []isoSet{jisx0208, jisx0212, ksx1001, gb2312, roman, jisx0208Old,
+			{isoLatin1, 1, isoNone}, {isoGreek, 1, isoNone}}},
+		"iso2022_jp_2004": {isoNoShift | isoJISX0208Ext, []isoSet{{'Q' | isoDBCS, 2, isoJISX0213Plane1(2004)}, jisx0208, plane2}},
+		"iso2022_jp_3":    {isoNoShift | isoJISX0208Ext, []isoSet{{'O' | isoDBCS, 2, isoJISX0213Plane1(2000)}, jisx0208, plane2}},
+		"iso2022_jp_ext":  {isoNoShift | isoJISX0208Ext, []isoSet{jisx0208, jisx0212, roman, kana, jisx0208Old}},
+	}
+})
 
 // set returns the isoSet matching mark.
 func (c isoConfig) set(mark byte) (isoSet, bool) {

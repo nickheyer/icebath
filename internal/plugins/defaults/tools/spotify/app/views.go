@@ -3,6 +3,7 @@ package app
 import (
 	"encoding/json"
 	"strings"
+	"sync"
 
 	spotifytools "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/spotify/tools"
 	toolsapp "github.com/nickheyer/icebath/v2/internal/tools/app"
@@ -29,12 +30,14 @@ func (views) Views() []toolsapp.View {
 	}
 }
 
-// Display labels for Spotify tool actions
-var actions = map[string]string{"get_state": "what plays", "get_currently_playing": "what plays", "play": "play", "pause": "pause",
-	"next": "next", "previous": "previous", "seek": "seek", "set_repeat": "repeat", "set_shuffle": "shuffle", "set_volume": "volume",
-	"recently_played": "played lately", "list": "list", "transfer": "move playback", "get": "read", "add": "add", "items": "items",
-	"create": "make", "add_items": "add", "remove_items": "remove", "update_details": "change", "reorder": "reorder", "replace_items": "replace",
-	"tracks": "tracks", "save": "save", "remove": "remove", "contains": "saved?"}
+// Display labels for Spotify tool actions, built on first use
+var actions = sync.OnceValue(func() map[string]string {
+	return map[string]string{"get_state": "what plays", "get_currently_playing": "what plays", "play": "play", "pause": "pause",
+		"next": "next", "previous": "previous", "seek": "seek", "set_repeat": "repeat", "set_shuffle": "shuffle", "set_volume": "volume",
+		"recently_played": "played lately", "list": "list", "transfer": "move playback", "get": "read", "add": "add", "items": "items",
+		"create": "make", "add_items": "add", "remove_items": "remove", "update_details": "change", "reorder": "reorder",
+		"replace_items": "replace", "tracks": "tracks", "save": "save", "remove": "remove", "contains": "saved?"}
+})
 
 // Formats a summary line from the action, target query or identifier, item count, and volume
 func line(call toolsapp.Call) string {
@@ -48,7 +51,7 @@ func line(call toolsapp.Call) string {
 	}
 	var parts []string
 	if action := text("action"); action != "" {
-		parts = append(parts, strs.Filled(actions[action], action))
+		parts = append(parts, strs.Filled(actions()[action], action))
 	}
 	if kind := text("kind"); kind != "" {
 		parts = append(parts, kind)

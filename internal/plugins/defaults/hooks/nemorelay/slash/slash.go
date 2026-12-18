@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
@@ -168,9 +169,11 @@ func (c commands) said(cfg *config.Config) string {
 	return strings.Join(lines, "\n")
 }
 
-// held maps bridge plugin states to short display labels.
-var held = map[string]string{bridge.HeldLoaded: "on", bridge.HeldKeptOff: "disabled", bridge.HeldRefused: "loaded while disabled",
-	bridge.HeldOff: "disabled in file", bridge.HeldUnselected: "not selected", bridge.HeldFailed: "failed"}
+// held maps bridge plugin states to short display labels, built on first use.
+var held = sync.OnceValue(func() map[string]string {
+	return map[string]string{bridge.HeldLoaded: "on", bridge.HeldKeptOff: "disabled", bridge.HeldRefused: "loaded while disabled",
+		bridge.HeldOff: "disabled in file", bridge.HeldUnselected: "not selected", bridge.HeldFailed: "failed"}
+})
 
 // plugins formats the profile's plugins file status and validation results.
 func (c commands) plugins(ctx context.Context, cfg *config.Config) (string, error) {
@@ -183,12 +186,13 @@ func (c commands) plugins(ctx context.Context, cfg *config.Config) (string, erro
 		return "", err
 	}
 	lines := []string{"Plugins file: " + file}
+	states := held()
 	for _, plugin := range validated.Plugins {
 		name := plugin.Name
 		if plugin.Dynamic {
 			name += " (" + plugin.Kind + ")"
 		}
-		state := held[plugin.State]
+		state := states[plugin.State]
 		if plugin.Failure != "" {
 			state += ": " + plugin.Failure
 		}

@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
@@ -31,12 +32,12 @@ func Register(registry *migrate.Registry, manager *tools.Manager) {
 // Maximum time allowed for checking a server package for malware during planning.
 const checking = 12 * time.Second
 
-// Characters disallowed in environment variable names.
-var valueChars = regexp.MustCompile(`[^A-Z0-9_]+`)
+// Characters disallowed in environment variable names, compiled on first use.
+var valueChars = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`[^A-Z0-9_]+`) })
 
 // valueName returns the scoped secret variable name for a server and key so two servers do not collide.
 func valueName(server, name string) string {
-	return strings.Trim(valueChars.ReplaceAllString(strings.ToUpper("MCP_"+server+"_"+name), "_"), "_")
+	return strings.Trim(valueChars().ReplaceAllString(strings.ToUpper("MCP_"+server+"_"+name), "_"), "_")
 }
 
 // serverName returns a valid MCP server name from v.Name.

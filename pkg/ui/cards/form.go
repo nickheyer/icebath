@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -441,7 +442,7 @@ func NewForm(env *Env, spec FormSpec) *Form {
 // drawn strips escape sequences, control characters, bidirectional controls, and Unicode tag characters
 // from untrusted display strings rendered in labels, help, choices, and validation errors.
 func drawn(text string) string {
-	return term.StripToolMetadata(term.SanitizeDisplay(text))
+	return term.CleanText(text)
 }
 
 // named sanitizes text like drawn and collapses line breaks into spaces for single-line slots
@@ -450,8 +451,8 @@ func named(text string) string {
 	return strings.ReplaceAll(strings.Trim(drawn(text), "\n"), "\n", " ")
 }
 
-// colored matches a single SGR color or text style escape sequence.
-var colored = regexp.MustCompile(`\x1b\[[0-9;:]*m`)
+// colored matches a single SGR color or text style escape sequence, compiled on first use.
+var colored = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`\x1b\[[0-9;:]*m`) })
 
 // painted preserves SGR color and style sequences while sanitizing all surrounding text with drawn.
 func painted(line string) string {
@@ -460,7 +461,7 @@ func painted(line string) string {
 	}
 	var b strings.Builder
 	at := 0
-	for _, found := range colored.FindAllStringIndex(line, -1) {
+	for _, found := range colored().FindAllStringIndex(line, -1) {
 		b.WriteString(drawn(line[at:found[0]]))
 		b.WriteString(line[found[0]:found[1]])
 		at = found[1]

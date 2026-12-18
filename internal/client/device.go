@@ -148,7 +148,12 @@ type DeviceSettings struct {
 }
 
 // deviceID matches a device ID a server accepts.
-var deviceID = regexp.MustCompile(`^[A-Za-z0-9_-]{8,64}$`)
+var deviceID = lazyRegexp(`^[A-Za-z0-9_-]{8,64}$`)
+
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 // LoadDevice reads the device settings kept in dir. A missing or malformed file reads as a fresh install with execution off, and an ID
 // is created and kept the first time one is missing.
@@ -158,7 +163,7 @@ func LoadDevice(dir string) (DeviceSettings, error) {
 		json.Unmarshal(data, &settings)
 	}
 	settings.Mode = deviceMode(settings.Mode)
-	if deviceID.MatchString(settings.ID) {
+	if deviceID().MatchString(settings.ID) {
 		return settings, nil
 	}
 	id := make([]byte, 16)
@@ -625,7 +630,7 @@ func (d *Device) home() string {
 
 // deviceWithheld matches the environment variables a command for a remote agent never gets: anything named like a credential, this
 // app's own settings, which carry the connection's own secrets, and a package manager's launch state.
-var deviceWithheld = regexp.MustCompile(`(?i)TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|_KEY$|^ICEBATH_|^npm_config_|^npm_package_|^pnpm_config_`)
+var deviceWithheld = lazyRegexp(`(?i)TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|_KEY$|^ICEBATH_|^npm_config_|^npm_package_|^pnpm_config_`)
 
 // deviceEnviron returns base without the variables deviceWithheld matches, with the cua-driver's folder first on PATH so a command naming
 // cua-driver runs that one, and on Windows with Git Bash told not to rewrite slash-prefixed arguments into paths.
@@ -633,9 +638,10 @@ func deviceEnviron(base []string, windows bool, driver string) []string {
 	out := make([]string, 0, len(base)+2)
 	pathAt := -1
 	present := map[string]bool{}
+	withheld := deviceWithheld()
 	for _, entry := range base {
 		name, value, ok := strings.Cut(entry, "=")
-		if !ok || name == "" || deviceWithheld.MatchString(name) {
+		if !ok || name == "" || withheld.MatchString(name) {
 			continue
 		}
 		if strings.EqualFold(name, "PATH") && (windows || name == "PATH") {
@@ -708,11 +714,11 @@ func (t *tail) settle() (string, bool) {
 }
 
 // drivePath matches a Windows drive path.
-var drivePath = regexp.MustCompile(`^([A-Za-z]):[\\/]?`)
+var drivePath = lazyRegexp(`^([A-Za-z]):[\\/]?`)
 
 // gitBashPath returns a Windows path in the /c/Users form Git Bash takes.
 func gitBashPath(path string) string {
-	if m := drivePath.FindStringSubmatch(path); m != nil {
+	if m := drivePath().FindStringSubmatch(path); m != nil {
 		path = "/" + strings.ToLower(m[1]) + "/" + path[len(m[0]):]
 	}
 	return strings.TrimSuffix(strings.ReplaceAll(path, `\`, "/"), "/")

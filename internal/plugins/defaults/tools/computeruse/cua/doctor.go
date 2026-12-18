@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"maps"
-	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -20,16 +19,48 @@ import (
 )
 
 var (
-	// Display tone for each check status.
-	statusTone = map[string]Tone{"pass": Good, "fail": Bad, "skip": Dim}
-	// Display tone and summary text for overall report verdicts.
-	overallTone  = map[string]Tone{"ok": Good, "degraded": Warn, "failed": Bad}
-	overallSaid  = map[string]string{"ok": "is working", "degraded": "is partially working", "failed": "is not working"}
-	versionRe    = regexp.MustCompile(`(\p{Nd}+\.\p{Nd}+\.\p{Nd}+(?:[-+][\p{L}\p{N}_.]+)?)`)
-	versionToken = regexp.MustCompile(`(\p{Nd}+\.\p{Nd}+(?:\.\p{Nd}+)?(?:[-+][\p{L}\p{N}_.]+)?)`)
-	// Maps macOS TCC health check names to check_permissions fields.
-	tccChecks = map[string]string{"tcc_accessibility": "accessibility", "tcc_screen_recording": "screen_recording"}
+	// versionRe takes the first x.y.z version, with any pre-release or build suffix, from cua-driver --version output.
+	versionRe = lazyRegexp(`(\p{Nd}+\.\p{Nd}+\.\p{Nd}+(?:[-+][\p{L}\p{N}_.]+)?)`)
+	// versionToken takes the first x.y or x.y.z version, with any suffix, used to compare the CLI with the health report.
+	versionToken = lazyRegexp(`(\p{Nd}+\.\p{Nd}+(?:\.\p{Nd}+)?(?:[-+][\p{L}\p{N}_.]+)?)`)
 )
+
+// statusTone returns the display tone for a check status and whether the status has a tone.
+func statusTone(status string) (Tone, bool) {
+	switch status {
+	case "pass":
+		return Good, true
+	case "fail":
+		return Bad, true
+	case "skip":
+		return Dim, true
+	}
+	return Plain, false
+}
+
+// overallSaid returns the summary text and display tone for an overall report verdict and whether the verdict has them.
+func overallSaid(overall string) (string, Tone, bool) {
+	switch overall {
+	case "ok":
+		return "is working", Good, true
+	case "degraded":
+		return "is partially working", Warn, true
+	case "failed":
+		return "is not working", Bad, true
+	}
+	return "", Plain, false
+}
+
+// tccField returns the check_permissions field a macOS TCC health check reports, or "" for any other check.
+func tccField(check string) string {
+	switch check {
+	case "tcc_accessibility":
+		return "accessibility"
+	case "tcc_screen_recording":
+		return "screen_recording"
+	}
+	return ""
+}
 
 const (
 	tccHint         = "Grant %s to CuaDriver in System Settings > Privacy & Security."
@@ -241,7 +272,7 @@ func (d *Driver) versionCheck(ctx context.Context, cfg *config.Config, binary st
 	if out.code != 0 {
 		status = "fail"
 	}
-	if m := versionRe.FindStringSubmatch(text); m != nil {
+	if m := versionRe().FindStringSubmatch(text); m != nil {
 		return status, m[1]
 	}
 	return status, firstLine(text)
@@ -403,7 +434,7 @@ func displayGuard(r map[string]any) {
 func staleGrantGuard(r map[string]any) {
 	for _, c := range checksOf(r) {
 		name, _ := c["name"].(string)
-		if field := tccChecks[name]; field != "" && c["status"] == "fail" {
+		if field := tccField(name); field != "" && c["status"] == "fail" {
 			c["hint"] = strings.TrimSpace(textField(c, "hint") + " " + staleGrantHint(field))
 		}
 	}
@@ -452,7 +483,7 @@ func (d *Driver) daemonGuard(ctx context.Context, cfg *config.Config, r map[stri
 }
 
 func tokenOf(text string) string {
-	if m := versionToken.FindStringSubmatch(text); text != "" && m != nil {
+	if m := versionToken().FindStringSubmatch(text); text != "" && m != nil {
 		return m[1]
 	}
 	return strings.ToLower(strings.TrimSpace(text))
@@ -491,8 +522,8 @@ func sayReport(say Say, r map[string]any, identity, environment map[string]any) 
 	if platform != "" {
 		driver += " on " + platform
 	}
-	if said, known := overallSaid[overall]; known {
-		say(driver+" "+said+".", overallTone[overall])
+	if said, tone, known := overallSaid(overall); known {
+		say(driver+" "+said+".", tone)
 	} else {
 		say(driver+" reported status "+overall+".", Plain)
 	}
@@ -515,7 +546,7 @@ func sayReport(say Say, r map[string]any, identity, environment map[string]any) 
 			message = show(m)
 		}
 		name := show(or(c, "name", "check"))
-		switch tone, known := statusTone[status]; {
+		switch tone, known := statusTone(status); {
 		case status == "skip":
 			say(fmt.Sprintf("  Skipped %s: %s", name, message), tone)
 		case known:

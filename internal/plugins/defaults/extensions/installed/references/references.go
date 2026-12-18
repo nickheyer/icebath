@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -21,7 +22,7 @@ import (
 )
 
 // kind is the extension protocol identifier for reference prefixes.
-var kind = extensions.KindOf(&protocolv1.Reference{})
+var kind = sync.OnceValue(func() string { return extensions.KindOf(&protocolv1.Reference{}) })
 
 const (
 	// Timeout limits for expanding a reference and fetching completions.
@@ -29,9 +30,11 @@ const (
 	completeLimit = 3 * time.Second
 )
 
-// signs maps extension sign names to reference block markers.
-var signs = map[string]string{"file": references.SignFile, "folder": references.SignFolder, "git": references.SignGit,
-	"page": references.SignPage}
+// signs maps extension sign names to reference block markers, built on first use.
+var signs = sync.OnceValue(func() map[string]string {
+	return map[string]string{"file": references.SignFile, "folder": references.SignFolder, "git": references.SignGit,
+		"page": references.SignPage}
+})
 
 type prefixes struct {
 	host *extensions.Extensions
@@ -63,7 +66,7 @@ func (p prefixes) Prefixes(cfg *config.Config) []references.Prefix {
 func (p prefixes) prefix(e *extensions.Extension, item extensions.Item[*protocolv1.Reference]) references.Prefix {
 	spec, title := item.Spec, e.Title()
 	name := strings.ToLower(strings.TrimSpace(cmp.Or(spec.GetPrefix(), item.Key)))
-	sign := cmp.Or(signs[strings.ToLower(strings.TrimSpace(spec.GetSign()))], references.SignOther)
+	sign := cmp.Or(signs()[strings.ToLower(strings.TrimSpace(spec.GetSign()))], references.SignOther)
 	needs := spec.GetNeeds()
 	// Extension attachments come from external code and may contain secrets, so redact them like tool output.
 	out := references.Prefix{Name: name, About: cmp.Or(spec.GetAbout(), "Provided by extension "+title), Example: spec.GetExample(),
@@ -90,7 +93,7 @@ func (p prefixes) prefix(e *extensions.Extension, item extensions.Item[*protocol
 		var got protocolv1.Text
 		request := &protocolv1.ReferenceExpand{Value: ref.Target, Session: ask.Session, Cwd: ask.Folder, Surface: ask.Surface, Raw: ref.Raw,
 			Start: int32(ref.Start), End: int32(ref.End), Chat: ask.Chat, Window: int32(ask.Window), Budget: int32(ask.Budget)}
-		if err := guest.Call(ctx, kind, item.Key, request, &got, expandLimit); err != nil {
+		if err := guest.Call(ctx, kind(), item.Key, request, &got, expandLimit); err != nil {
 			return "", fmt.Errorf("Extension %s failed to attach reference: %s", title, strs.Lower(strs.Full(err.Error())))
 		}
 		text := strings.TrimSpace(got.GetText())
@@ -121,7 +124,7 @@ func (p prefixes) offers(ctx context.Context, ask references.Ask, extension, key
 		return nil
 	}
 	var got protocolv1.ReferenceOffers
-	if guest.Ask(ctx, kind, key, request, &got, completeLimit) != nil {
+	if guest.Ask(ctx, kind(), key, request, &got, completeLimit) != nil {
 		return nil
 	}
 	offers := make([]references.Offer, 0, len(got.GetOffers()))

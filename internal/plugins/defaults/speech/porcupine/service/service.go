@@ -38,7 +38,7 @@ func Register(registry *speech.Registry) {
 			if !known || reason != "" {
 				return false
 			}
-			_, _, err := host()
+			_, err := probed()
 			return err == nil
 		},
 		Installed: func(sp *speech.Speech, _ map[string]string) bool {
@@ -81,11 +81,29 @@ func (f *failure) Error() string {
 	return text
 }
 
-// piCores maps /proc/cpuinfo CPU part IDs to Raspberry Pi core names.
-var piCores = map[string]string{"0xb76": "arm11", "0xd03": "cortex-a53", "0xd08": "cortex-a72", "0xd0b": "cortex-a76"}
+// piCores returns the Raspberry Pi core name of a /proc/cpuinfo CPU part ID, or false for a part that is not one.
+func piCores(part string) (string, bool) {
+	switch part {
+	case "0xb76":
+		return "arm11", true
+	case "0xd03":
+		return "cortex-a53", true
+	case "0xd08":
+		return "cortex-a72", true
+	case "0xd0b":
+		return "cortex-a76", true
+	}
+	return "", false
+}
 
-// piMachines are the Raspberry Pi cores with Porcupine builds, including the 64-bit builds.
-var piMachines = strs.Set("arm11", "cortex-a53", "cortex-a72", "cortex-a76", "cortex-a53-aarch64", "cortex-a72-aarch64", "cortex-a76-aarch64")
+// piMachines reports whether machine is a Raspberry Pi core with Porcupine builds, including the 64-bit builds.
+func piMachines(machine string) bool {
+	switch machine {
+	case "arm11", "cortex-a53", "cortex-a72", "cortex-a76", "cortex-a53-aarch64", "cortex-a72-aarch64", "cortex-a76-aarch64":
+		return true
+	}
+	return false
+}
 
 // uname returns the machine architecture from uname -m, falling back to runtime.GOARCH.
 func uname() string {
@@ -97,6 +115,18 @@ func uname() string {
 	}
 	return runtime.GOARCH
 }
+
+// platform holds the Picovoice platform and machine names identified for the current host.
+type platform struct {
+	system  string
+	machine string
+}
+
+// probed caches the host processor probe so engine listings and opens do not repeat /proc/cpuinfo reads or warnings.
+var probed = sync.OnceValues(func() (platform, error) {
+	s, m, err := host()
+	return platform{system: s, machine: m}, err
+})
 
 // host maps the current OS and architecture to Picovoice platform and machine names.
 func host() (string, string, error) {
@@ -142,7 +172,7 @@ func host() (string, string, error) {
 	if !found {
 		return "", "", errors.New("Failed to identify processor: /proc/cpuinfo missing CPU part entry.")
 	}
-	if core, ok := piCores[part]; ok {
+	if core, ok := piCores(part); ok {
 		return "Linux", core + suffix, nil
 	}
 	if machine == "armv7l" {
@@ -163,7 +193,7 @@ func library(dir, system, machine string) (string, error) {
 		return filepath.Join(dir, "lib", "mac", machine, "libpv_porcupine.dylib"), nil
 	case system == "Linux" && machine == "x86_64":
 		return filepath.Join(dir, "lib", "linux", "x86_64", "libpv_porcupine.so"), nil
-	case system == "Linux" && piMachines[machine]:
+	case system == "Linux" && piMachines(machine):
 		return filepath.Join(dir, "lib", "raspberry-pi", machine, "libpv_porcupine.so"), nil
 	case system == "Windows" && (strings.EqualFold(machine, "amd64") || strings.EqualFold(machine, "arm64")):
 		return filepath.Join(dir, "lib", "windows", strings.ToLower(machine), "libpv_porcupine.dll"), nil
@@ -179,7 +209,7 @@ func keywords(dir, system, machine string) (map[string]string, error) {
 		subdir = "mac"
 	case system == "Linux" && machine == "x86_64":
 		subdir = "linux"
-	case system == "Linux" && piMachines[machine]:
+	case system == "Linux" && piMachines(machine):
 		subdir = "raspberry-pi"
 	case system == "Windows":
 		subdir = "windows"
@@ -205,11 +235,11 @@ func Keywords(installed *packages.Packages) func(values *settings.Config) []sett
 		if !ok {
 			return nil
 		}
-		system, machine, err := host()
+		p, err := probed()
 		if err != nil {
 			return nil
 		}
-		builtin, err := keywords(dir, system, machine)
+		builtin, err := keywords(dir, p.system, p.machine)
 		if err != nil {
 			return nil
 		}
@@ -280,11 +310,11 @@ func open(ctx context.Context, wake *speech.Wake) (speech.Hotword, error) {
 	if !ok {
 		return nil, errors.New("Porcupine is missing the pvporcupine package. Reinstall it in " + place + ".")
 	}
-	system, machine, err := host()
+	p, err := probed()
 	if err != nil {
 		return nil, err
 	}
-	builtin, err := keywords(dir, system, machine)
+	builtin, err := keywords(dir, p.system, p.machine)
 	if err != nil {
 		return nil, err
 	}
@@ -310,7 +340,7 @@ func open(ctx context.Context, wake *speech.Wake) (speech.Hotword, error) {
 		}
 		shown = path
 	}
-	lib, err := library(dir, system, machine)
+	lib, err := library(dir, p.system, p.machine)
 	if err != nil {
 		return nil, err
 	}

@@ -21,7 +21,20 @@ const (
 	maxSource     = 80
 )
 
-var severities = map[int]string{1: "ERROR", 2: "WARN", 3: "INFO", 4: "HINT"}
+// severityName returns the label for an LSP severity number and whether the number lies between 1 and 4.
+func severityName(severity int) (string, bool) {
+	switch severity {
+	case 1:
+		return "ERROR", true
+	case 2:
+		return "WARN", true
+	case 3:
+		return "INFO", true
+	case 4:
+		return "HINT", true
+	}
+	return "", false
+}
 
 // sanitize normalizes a server field to one escaped line within limit.
 func sanitize(s string, limit int) string {
@@ -38,7 +51,7 @@ func sanitize(s string, limit int) string {
 
 // format formats a diagnostic as a single 1-based line.
 func (d diagnostic) format() string {
-	severity, ok := severities[d.severity()]
+	severity, ok := severityName(d.severity())
 	if !ok {
 		severity = "ERROR"
 	}

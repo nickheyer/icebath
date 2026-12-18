@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -36,7 +35,7 @@ const (
 const growingKept = 1024
 
 // Matches automated offline notices posted by external proxies that do not count as bot replies.
-var downNotice = regexp.MustCompile(`\b(?:icebath|the agent|agent|the gateway|gateway)\s+` +
+var downNotice = lazyRegexp(`\b(?:icebath|the agent|agent|the gateway|gateway)\s+` +
 	`(?:is|was|appears to be|is currently|was currently)\s+(?:down|offline|unavailable|not running)\b`)
 
 // ledger stores persistent missed-message catch-up state per bot user.
@@ -671,9 +670,9 @@ func (b *bot) after(ctx context.Context, channel *discordgo.Channel, since time.
 
 // replied reports whether the bot already replied to m (ignoring automated offline notices).
 func (b *bot) replied(ctx context.Context, m *discordgo.Message) bool {
-	self := b.self()
+	self, notice := b.self(), downNotice()
 	answers := func(later *discordgo.Message, inThread bool) bool {
-		if later.Author == nil || later.Author.ID != self || downNotice.MatchString(strings.ToLower(later.Content)) {
+		if later.Author == nil || later.Author.ID != self || notice.MatchString(strings.ToLower(later.Content)) {
 			return false
 		}
 		return inThread || later.MessageReference != nil && later.MessageReference.MessageID == m.ID

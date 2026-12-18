@@ -53,7 +53,7 @@ func keptFiles(t *testing.T, root string) []string {
 func TestTreesDir(t *testing.T) {
 	cfg := config.New(t.TempDir())
 	t.Cleanup(func() { cfg.Close() })
-	a := &Agent{config: cfg}
+	a := newTestAgent(t, cfg, nil)
 	root := filepath.Join(cfg.ProfileDir("work"), "spawn-trees")
 	for _, id := range []string{"20261208_120000_abcdef", "a..b", "a_b", "api-0123456789abcdef", "default"} {
 		if dir, ok := a.treesDir("work", id); !ok || dir != filepath.Join(root, id) {
@@ -72,7 +72,7 @@ func TestTreesDir(t *testing.T) {
 func TestTreeFoldersLayout(t *testing.T) {
 	cfg := config.New(t.TempDir())
 	t.Cleanup(func() { cfg.Close() })
-	a := &Agent{config: cfg}
+	a := newTestAgent(t, cfg, nil)
 	layouts := treeFolders{}.Leaves(cfg.In("work"))
 	if len(layouts) != 1 {
 		t.Fatalf("got %d spawn tree folder layouts, want 1", len(layouts))
@@ -104,7 +104,7 @@ func TestDeletedRemovesTrees(t *testing.T) {
 	host := sessions.New(cfg, nil)
 	host.Register(treeFolders{})
 	// Without a registered store, saveTree writes under the run's profile.
-	a := &Agent{config: cfg, sessions: &host.Registry}
+	a := newTestAgent(t, cfg, &host.Registry)
 	r := &run{profile: "work"}
 	var want []string
 	for _, id := range []string{"s1", "s2"} {
@@ -200,7 +200,7 @@ func placedAgent(t *testing.T) (*Agent, *run, *sessions.Sessions, *placed, *conf
 	if err := cfg.Use("default"); err != nil {
 		t.Fatal(err)
 	}
-	return &Agent{ctx: t.Context(), config: cfg, sessions: &host.Registry}, &run{profile: "default"}, host, store, cfg
+	return newTestAgent(t, cfg, &host.Registry), &run{profile: "default"}, host, store, cfg
 }
 
 // treeAt returns a spawn tree timestamped at minute so each tree uses a distinct file.
@@ -360,7 +360,7 @@ func TestSaveTreeWaitsForMove(t *testing.T) {
 	t.Cleanup(func() { self.Close() })
 	host.Running(self)
 	ctx := t.Context()
-	a := &Agent{ctx: ctx, config: cfg, sessions: &host.Registry}
+	a := newTestAgent(t, cfg, &host.Registry)
 	// Keep run.profile stale ("default") to verify store lookup determines the final target profile.
 	r := &run{profile: "default"}
 	var id string

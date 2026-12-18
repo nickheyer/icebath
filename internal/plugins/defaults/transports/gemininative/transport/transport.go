@@ -21,12 +21,17 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/models"
-	chatcompletions "github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/chatcompletions/transport"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/transport"
+	"github.com/nickheyer/icebath/v2/internal/transport/chat"
 	"github.com/nickheyer/icebath/v2/pkg/jsonx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
+
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 // tokenSends caps retries for a single continuation token after stream drops.
 const tokenSends = 3
@@ -50,7 +55,7 @@ const (
 )
 
 type registrant struct {
-	builder   *chatcompletions.Builder
+	builder   *chat.Builder
 	providers *provider.Registry
 	pool      transport.Pool
 }
@@ -63,7 +68,7 @@ var chatFields = []string{"service_tier", "tool_choice", "thinking_config", "thi
 	"max_output_tokens", "temperature", "top_p", "stop", "response_format"}
 
 func Register(registry *transport.Registry, cfg *config.Config, providers *provider.Registry, m *models.Models) {
-	registry.Register(&registrant{builder: chatcompletions.NewBuilder(registry, cfg, providers, m), providers: providers})
+	registry.Register(&registrant{builder: chat.NewBuilder(registry, cfg, providers, m), providers: providers})
 }
 
 func (r *registrant) Factories() map[provider.APIMode]provider.Factory {
@@ -92,8 +97,8 @@ func (r *registrant) Factories() map[provider.APIMode]provider.Factory {
 	}
 }
 
-// assistVersion matches a Code Assist API version segment such as v1internal or v1alpha.
-var assistVersion = regexp.MustCompile(`(?i)^v\d+(?:alpha|beta|internal)?\d*$`)
+// assistVersion matches a Code Assist API version segment such as v1internal or v1alpha, compiled on first use.
+var assistVersion = lazyRegexp(`(?i)^v\d+(?:alpha|beta|internal)?\d*$`)
 
 // assistBase returns the Code Assist base URL for route. A provider kind that declares a rewrite supplies the base; otherwise the route
 // address, or the kind's own default address when the route has none, gets /v1internal when it names no API version.
@@ -106,17 +111,18 @@ func assistBase(route provider.Route, spec provider.Spec, assist *provider.Assis
 		return "", fmt.Errorf("%s has no Base URL to send Code Assist requests to. Set its Base URL in /providers.",
 			cmp.Or(spec.DisplayName, route.Provider))
 	}
-	if assistVersion.MatchString(trimmed[strings.LastIndex(trimmed, "/")+1:]) {
+	if assistVersion().MatchString(trimmed[strings.LastIndex(trimmed, "/")+1:]) {
 		return trimmed, nil
 	}
 	return trimmed + "/v1internal", nil
 }
 
-// versionSegment matches an API version path segment such as v1 or v1beta.
-var versionSegment = regexp.MustCompile(`(?i)^v\p{Nd}+(?:alpha|beta)?\p{Nd}*$`)
+// versionSegment matches an API version path segment such as v1 or v1beta, compiled on first use.
+var versionSegment = lazyRegexp(`(?i)^v\p{Nd}+(?:alpha|beta)?\p{Nd}*$`)
 
-// openaiSuffix matches the /openai suffix of an OpenAI-compatible endpoint, including the Turkish dotted and dotless i.
-var openaiSuffix = regexp.MustCompile(`(?i)/opena[i\x{130}\x{131}]\z`)
+// openaiSuffix matches the /openai suffix of an OpenAI-compatible endpoint, including the Turkish dotted and dotless i, compiled on
+// first use.
+var openaiSuffix = lazyRegexp(`(?i)/opena[i\x{130}\x{131}]\z`)
 
 // nativeBase returns the generateContent base URL for route. An empty address falls back to the default address of the route's provider
 // kind. A provider kind that declares a rewrite for the address supplies the base; otherwise the /openai suffix is removed and v1beta is
@@ -133,11 +139,11 @@ func (r *registrant) nativeBase(route provider.Route) (string, error) {
 			return rewrite(address), nil
 		}
 	}
-	trimmed := strings.TrimRight(openaiSuffix.ReplaceAllString(strings.TrimRight(jsonx.PyStrip(address), "/"), ""), "/")
+	trimmed := strings.TrimRight(openaiSuffix().ReplaceAllString(strings.TrimRight(jsonx.PyStrip(address), "/"), ""), "/")
 	if trimmed == "" {
 		return "", fmt.Errorf("%s has no Base URL to send native Gemini requests to. Set its Base URL in /providers.", route.Provider)
 	}
-	if versionSegment.MatchString(trimmed[strings.LastIndex(trimmed, "/")+1:]) {
+	if versionSegment().MatchString(trimmed[strings.LastIndex(trimmed, "/")+1:]) {
 		return trimmed, nil
 	}
 	return trimmed + "/v1beta", nil
@@ -175,7 +181,7 @@ func (c *client) Route() provider.Route {
 
 // prepared stores a translated generateContent request, optional Code Assist envelope, and headers.
 type prepared struct {
-	built    *chatcompletions.Built
+	built    *chat.Built
 	model    string
 	request  map[string]any
 	header   http.Header
@@ -220,7 +226,7 @@ func (c *client) build(ctx context.Context, request *provider.Request, known *tr
 	spec, hosted := built.Kinds()
 	asked := c.asks(request.Extra, provider.ModeAt(c.route.BaseURL, spec, hosted) == provider.ModeGeminiNative)
 	native := map[string]any{}
-	chat, copied := body, false
+	chatBody, copied := body, false
 	for key, value := range transport.ExtraBody(built.Settings(), cmp.Or(strings.TrimSpace(request.Model), c.route.Model)) {
 		if !slices.Contains(chatFields, key) {
 			native[key] = value
@@ -230,12 +236,12 @@ func (c *client) build(ctx context.Context, request *provider.Request, known *tr
 			continue
 		}
 		if !copied {
-			chat, copied = maps.Clone(body), true
+			chatBody, copied = maps.Clone(body), true
 		}
-		chat[key] = cloned(value)
+		chatBody[key] = cloned(value)
 	}
 	facts := built.Known().Facts
-	generate := generateBody(chat, facts, jsonSchema, thoughts, schemas)
+	generate := generateBody(chatBody, facts, jsonSchema, thoughts, schemas)
 	if len(native) > 0 {
 		layer(generate, native, generateBody(asked, provider.Facts{}, jsonSchema, false, provider.Schemas{}))
 	}
@@ -256,7 +262,7 @@ func (c *client) build(ctx context.Context, request *provider.Request, known *tr
 }
 
 // header builds HTTP headers and authentication credentials for the request.
-func (c *client) header(ctx context.Context, request *provider.Request, built *chatcompletions.Built) (http.Header, error) {
+func (c *client) header(ctx context.Context, request *provider.Request, built *chat.Built) (http.Header, error) {
 	h := http.Header{}
 	h.Set("Content-Type", "application/json")
 	if !c.plain() {
@@ -315,7 +321,7 @@ func (c *client) refusal(p *prepared, status int, header http.Header, data []byt
 func (c *client) refusalOf(refused transport.Refused, service string, status int, header http.Header, data []byte) *provider.APIError {
 	failure := refused.HTTP(status, data, header)
 	if c.assist != nil {
-		return assistRefusal(failure, status, data)
+		return assistRefusal(failure, status, data, c.route.Resolved != nil && len(c.route.Resolved.PromptRefused) > 0)
 	}
 	var payload map[string]any
 	_ = json.Unmarshal(data, &payload)
@@ -411,12 +417,29 @@ func jsonWithTools(failure *provider.APIError, sent map[string]any, _ provider.F
 	return []transport.Lesson{{Field: fieldJSONWithTools, Remedy: provider.RemedyDrop}}
 }
 
+// streamArgsRefusal detects errors caused by sending toolConfig.functionCallingConfig.streamFunctionCallArguments.
+func streamArgsRefusal(failure *provider.APIError, sent map[string]any, _ provider.Facts) []transport.Lesson {
+	tc, _ := sent["toolConfig"].(map[string]any)
+	fcc, _ := tc["functionCallingConfig"].(map[string]any)
+	if fcc["streamFunctionCallArguments"] == nil {
+		return nil
+	}
+	text := strings.ToLower(failure.Message)
+	if raw, err := json.Marshal(failure.Body); err == nil {
+		text += " " + strings.ToLower(string(raw))
+	}
+	if !strings.Contains(text, "streamfunctioncallarguments") && !strings.Contains(text, "stream_function_call_arguments") {
+		return nil
+	}
+	return []transport.Lesson{{Field: fieldStreamToolArgs, Remedy: provider.RemedyDrop}}
+}
+
 // readers returns Gemini-specific refusal parsers.
 func (c *client) readers() []transport.Reader {
 	if c.assist == nil {
-		return []transport.Reader{jsonWithTools}
+		return []transport.Reader{jsonWithTools, streamArgsRefusal}
 	}
-	return []transport.Reader{jsonWithTools, emptySchema}
+	return []transport.Reader{jsonWithTools, streamArgsRefusal, emptySchema}
 }
 
 // emptySchema detects rejections of strict object schemas with no required properties.
@@ -645,6 +668,7 @@ func (c *client) streamed(ctx context.Context, p *prepared, fn provider.StreamFu
 			return false, false, nil
 		}
 		transport.ExactFields(event, []byte(f.Data), "args")
+		transport.ExactFields(event, []byte(f.Data), "partialArgs")
 		id = cmp.Or(id, strings.TrimSpace(transport.Text(event["responseId"])))
 		upstream = cmp.Or(transport.Upstream(event), upstream)
 		if errObj, ok := event["error"].(map[string]any); ok && len(errObj) > 0 {
@@ -681,7 +705,7 @@ func (c *client) streamed(ctx context.Context, p *prepared, fn provider.StreamFu
 		if ctx.Err() == nil && !chunks.Delivered() {
 			return nil, p.built.Refused().Transport(ctx, err)
 		}
-		return nil, chatcompletions.Unstopped(err)
+		return nil, chat.Unstopped(err)
 	}
 	response, err := chunks.Finish()
 	if err != nil || response == nil {
@@ -778,6 +802,7 @@ func (s *source) next() (*transport.Frame, error) {
 					continue
 				}
 				transport.ExactFields(event, []byte(data), "args")
+				transport.ExactFields(event, []byte(data), "partialArgs")
 				if s.c.assist != nil {
 					event = unwrapped(event)
 				}
@@ -804,6 +829,12 @@ func (s *source) next() (*transport.Frame, error) {
 			}
 		}
 		if !errors.Is(err, io.EOF) {
+			if stream, ok := errors.AsType[*transport.StreamError](err); ok {
+				if stream.Header == nil && s.response != nil {
+					stream.Header = s.response.Header
+				}
+				return nil, stream
+			}
 			if s.resume == "" || s.sends >= tokenSends {
 				return nil, fmt.Errorf("Gemini request failed: %w", err)
 			}

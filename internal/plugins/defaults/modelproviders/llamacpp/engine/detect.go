@@ -95,7 +95,7 @@ func probe(ctx context.Context, at spot) (Server, bool) {
 			if json.Unmarshal(data, &router) == nil && router.Data != nil {
 				for _, m := range router.Data {
 					s.Models = append(s.Models, m.ID)
-					if resident[m.Status.Value] {
+					if resident(m.Status.Value) {
 						s.Loaded = append(s.Loaded, m.ID)
 					}
 				}

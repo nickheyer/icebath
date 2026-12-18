@@ -575,10 +575,11 @@ func (b *Backup) putBack(ctx context.Context, src source, m *Manifest, writes []
 	trusted := out.Signer >= Trusted
 	// Clean up temporary files left by any previously interrupted restore in target directories.
 	swept := map[string]bool{}
+	stagedPattern := stagedName()
 	for _, w := range writes {
 		if dir := filepath.Dir(w.at); !swept[dir] {
 			swept[dir] = true
-			sweepLeft(dir, stagedName)
+			sweepLeft(dir, stagedPattern)
 		}
 	}
 	before := b.counts(ctx, writes)
@@ -688,10 +689,11 @@ func (b *Backup) unpark(ctx context.Context, src source, m *Manifest, staged []w
 		log.Warn().Err(err).Str("backup", m.ID).Msg("Failed to save files outside the icebath folder before restore, leaving them in place")
 	}
 	swept := map[string]bool{}
+	stagedPattern := stagedName()
 	for _, w := range writes {
 		if dir := filepath.Dir(w.at); !swept[dir] {
 			swept[dir] = true
-			sweepLeft(dir, stagedName)
+			sweepLeft(dir, stagedPattern)
 		}
 	}
 	for name, found := range b.counts(ctx, writes) {

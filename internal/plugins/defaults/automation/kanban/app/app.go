@@ -485,7 +485,7 @@ func (p *page) label(status string) string {
 
 // drawable strips terminal escape sequences, control characters, bidi overrides, and TAG runes while preserving newlines.
 func drawable(text string) string {
-	return term.StripToolMetadata(term.SanitizeDisplay(text))
+	return term.CleanText(text)
 }
 
 // plain returns drawable text collapsed onto a single line.

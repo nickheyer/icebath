@@ -54,7 +54,7 @@ func TestACodeAssistEventIsUnwrapped(t *testing.T) {
 
 func refused(t *testing.T, status int, body string) *provider.APIError {
 	t.Helper()
-	return assistRefusal(&provider.APIError{StatusCode: status}, status, []byte(body))
+	return assistRefusal(&provider.APIError{StatusCode: status}, status, []byte(body), false)
 }
 
 func TestCodeAssistRefusalsAreReadForWhatToDo(t *testing.T) {
@@ -80,6 +80,48 @@ func TestCodeAssistRefusalsAreReadForWhatToDo(t *testing.T) {
 		"violations":[{"quotaId":"GenerateRequestsPerDayPerProjectPerModel"}]}]}}`)
 	if daily.Kind != provider.ErrQuota {
 		t.Errorf("daily quota error = %+v", daily)
+	}
+	// Google refuses a system prompt with the same error, bare of a reason or a reset time, so only that one says what else to try.
+	const hint = "under System prompt in /providers"
+	bare := refused(t, 429, `{"error":{"code":429,"message":"Resource has been exhausted (e.g. check quota).","status":"RESOURCE_EXHAUSTED"}}`)
+	if bare.Kind != provider.ErrQuota || !strings.Contains(bare.Message, "quota for this model is exhausted") || !strings.Contains(bare.Message, hint) {
+		t.Errorf("bare exhausted error = %+v", bare)
+	}
+	for name, told := range map[string]*provider.APIError{"exhausted quota": quota, "daily quota": daily} {
+		if strings.Contains(told.Message, hint) {
+			t.Errorf("%s error points at the system prompt: %q", name, told.Message)
+		}
+	}
+	// A service known to turn requests down over their system prompt answers that way with the bare error. It is no limit, so no
+	// account is rotated out or counted as spent and the request is not sent again, while every error that does name a limit, to
+	// the same service, is still read as that limit.
+	picky := func(body string) *provider.APIError {
+		t.Helper()
+		return assistRefusal(&provider.APIError{StatusCode: 429}, 429, []byte(body), true)
+	}
+	turned := picky(`{"error":{"code":429,"message":"Resource has been exhausted (e.g. check quota).","status":"RESOURCE_EXHAUSTED"}}`)
+	if turned.Reason != provider.ReasonPolicyBlocked || turned.Kind != provider.ErrContentFilter || turned.Rotate == nil || *turned.Rotate ||
+		turned.Retry == nil || *turned.Retry || !turned.Hints.Fallback || turned.Hints.Rotate || turned.Hints.Retry ||
+		!strings.Contains(turned.Message, "This is not a quota") || !strings.Contains(turned.Message, hint) ||
+		strings.Contains(turned.Message, "quota for this model is exhausted") {
+		t.Errorf("bare exhausted error from a service that turns prompts down = %+v", turned)
+	}
+	for name, body := range map[string]string{
+		"exhausted quota": `{"error":{"code":429,"message":"You have exhausted your capacity on this model. Your quota will reset after 6h0m0s.",
+			"status":"RESOURCE_EXHAUSTED","details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"QUOTA_EXHAUSTED",
+			"metadata":{"quotaResetDelay":"6h0m0s"}}]}}`,
+		"worded quota": `{"error":{"code":429,"message":"You have exhausted your capacity on this model.","status":"RESOURCE_EXHAUSTED"}}`,
+		"daily quota": `{"error":{"code":429,"message":"Quota exceeded","details":[{"@type":"type.googleapis.com/google.rpc.QuotaFailure",
+			"violations":[{"quotaId":"GenerateRequestsPerDayPerProjectPerModel"}]}]}}`,
+	} {
+		if told := picky(body); told.Kind != provider.ErrQuota || strings.Contains(told.Message, "This is not a quota") {
+			t.Errorf("%s error from a service that turns prompts down = %+v", name, told)
+		}
+	}
+	limited := picky(`{"error":{"code":429,"status":"RESOURCE_EXHAUSTED","details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo",
+		"reason":"RATE_LIMIT_EXCEEDED"},{"@type":"type.googleapis.com/google.rpc.RetryInfo","retryDelay":"30s"}]}}`)
+	if limited.Kind != provider.ErrRateLimit || limited.RetryAfter != 30*time.Second {
+		t.Errorf("rate limit error from a service that turns prompts down = %+v", limited)
 	}
 	capacity := refused(t, 429, `{"error":{"code":429,"details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"MODEL_CAPACITY_EXHAUSTED"}]}}`)
 	if capacity.Kind != provider.ErrServer || capacity.Rotate == nil || *capacity.Rotate {
@@ -150,12 +192,14 @@ func TestARepliesThinkingSignatureAndPlaceholdersAreHandled(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, piece := range pieces {
-		delta := piece["choices"].([]any)[0].(map[string]any)["delta"].(map[string]any)
-		if extra, ok := delta["extra_content"].(map[string]any); ok {
-			signature = extra["google"].(map[string]any)["thought_signature"].(string)
+		if piece.Body != nil {
+			delta := piece.Body["choices"].([]any)[0].(map[string]any)["delta"].(map[string]any)
+			if extra, ok := delta["extra_content"].(map[string]any); ok {
+				signature = extra["google"].(map[string]any)["thought_signature"].(string)
+			}
 		}
-		if calls, ok := delta["tool_calls"].([]any); ok {
-			arguments = calls[0].(map[string]any)["function"].(map[string]any)["arguments"].(string)
+		if len(piece.ToolCalls) > 0 {
+			arguments = piece.ToolCalls[0].Arguments
 		}
 	}
 	if signature != "sig-2" {

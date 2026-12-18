@@ -7,11 +7,11 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/rs/zerolog/log"
 
@@ -33,7 +33,7 @@ type Environment interface {
 }
 
 // envName matches valid environment variable identifiers.
-var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+var envName = lazyRegexp(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 // Process environment variables propagated to child processes for a profile.
 const (
@@ -60,43 +60,43 @@ func (c *Config) Carried() map[string]string {
 
 // EnvName reports whether name is a valid environment variable identifier.
 func EnvName(name string) bool {
-	return envName.MatchString(name)
+	return envName().MatchString(name)
 }
 
 // unwritable lists environment variables that .env writes reject for security and process isolation.
-var unwritable = map[string]bool{
-	"LD_PRELOAD": true, "LD_LIBRARY_PATH": true, "LD_AUDIT": true, "LD_DEBUG": true, "DYLD_INSERT_LIBRARIES": true, "DYLD_LIBRARY_PATH": true,
-	"DYLD_FRAMEWORK_PATH": true, "DYLD_FALLBACK_LIBRARY_PATH": true, "DYLD_FALLBACK_FRAMEWORK_PATH": true, "PYTHONPATH": true, "PYTHONHOME": true,
-	"PYTHONSTARTUP": true, "PYTHONUSERBASE": true, "PYTHONEXECUTABLE": true, "PYTHONNOUSERSITE": true, "PYTHONBREAKPOINT": true,
-	"PYTHONCASEOK": true, "NODE_OPTIONS": true, "NODE_PATH": true, "PERL5OPT": true, "PERL5LIB": true, "PERLLIB": true, "RUBYOPT": true,
-	"RUBYLIB": true, "CLASSPATH": true, "JAVA_TOOL_OPTIONS": true, "_JAVA_OPTIONS": true, "JDK_JAVA_OPTIONS": true, "GOFLAGS": true,
-	"RUSTFLAGS": true, "PATH": true, "SHELL": true, "BROWSER": true, "EDITOR": true, "VISUAL": true, "PAGER": true, "MANPAGER": true,
-	"GIT_SSH_COMMAND": true, "GIT_EXEC_PATH": true, "GIT_SHELL": true, "GIT_SSH": true, "GIT_ASKPASS": true, "SSH_ASKPASS": true,
-	"SUDO_ASKPASS": true, "GIT_EDITOR": true, "GIT_SEQUENCE_EDITOR": true, "GIT_PAGER": true, "GIT_EXTERNAL_DIFF": true, "GIT_PROXY_COMMAND": true,
-	"GIT_TEMPLATE_DIR": true, "GIT_DIR": true, "BASH_ENV": true, "ENV": true, "ZDOTDIR": true, "PROMPT_COMMAND": true, "VIMINIT": true,
-	"EXINIT": true, HomeVariable: true, ProfileVariable: true, WindowVariable: true, "ICEBATH_CONFIG": true, "ICEBATH_ENV": true,
-	"ICEBATH_CONFIG_PATH": true, "ICEBATH_ENV_PATH": true, "ICEBATH_OPTIONAL_MCPS": true, "ICEBATH_YOLO_MODE": true, "ICEBATH_ACCEPT_HOOKS": true,
-	"ICEBATH_REDACT_SECRETS": true, "ICEBATH_INTERACTIVE": true, "ICEBATH_EXEC_ASK": true, "ICEBATH_GATEWAY_SESSION": true,
-	"ICEBATH_CRON_SESSION": true, "ICEBATH_SINGLE_QUERY_SESSION": true, "ICEBATH_SESSION_KEY": true, "ICEBATH_SESSION_PLATFORM": true,
-	"ICEBATH_RUNTIME_DIR": true, "ICEBATH_LAZY_INSTALLS": true, EnvironVariable: true, ManagedDirEnv: true, ManagedSystemEnv: true,
-	BackendEnv: true, remote.URLEnv: true, remote.InstanceEnv: true,
-}
+var unwritable = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{
+		"LD_PRELOAD": true, "LD_LIBRARY_PATH": true, "LD_AUDIT": true, "LD_DEBUG": true, "DYLD_INSERT_LIBRARIES": true, "DYLD_LIBRARY_PATH": true,
+		"DYLD_FRAMEWORK_PATH": true, "DYLD_FALLBACK_LIBRARY_PATH": true, "DYLD_FALLBACK_FRAMEWORK_PATH": true, "PYTHONPATH": true, "PYTHONHOME": true,
+		"PYTHONSTARTUP": true, "PYTHONUSERBASE": true, "PYTHONEXECUTABLE": true, "PYTHONNOUSERSITE": true, "PYTHONBREAKPOINT": true,
+		"PYTHONCASEOK": true, "NODE_OPTIONS": true, "NODE_PATH": true, "PERL5OPT": true, "PERL5LIB": true, "PERLLIB": true, "RUBYOPT": true,
+		"RUBYLIB": true, "CLASSPATH": true, "JAVA_TOOL_OPTIONS": true, "_JAVA_OPTIONS": true, "JDK_JAVA_OPTIONS": true, "GOFLAGS": true,
+		"RUSTFLAGS": true, "PATH": true, "SHELL": true, "BROWSER": true, "EDITOR": true, "VISUAL": true, "PAGER": true, "MANPAGER": true,
+		"GIT_SSH_COMMAND": true, "GIT_EXEC_PATH": true, "GIT_SHELL": true, "GIT_SSH": true, "GIT_ASKPASS": true, "SSH_ASKPASS": true,
+		"SUDO_ASKPASS": true, "GIT_EDITOR": true, "GIT_SEQUENCE_EDITOR": true, "GIT_PAGER": true, "GIT_EXTERNAL_DIFF": true, "GIT_PROXY_COMMAND": true,
+		"GIT_TEMPLATE_DIR": true, "GIT_DIR": true, "BASH_ENV": true, "ENV": true, "ZDOTDIR": true, "PROMPT_COMMAND": true, "VIMINIT": true,
+		"EXINIT": true, HomeVariable: true, ProfileVariable: true, WindowVariable: true, "ICEBATH_CONFIG": true, "ICEBATH_ENV": true,
+		"ICEBATH_CONFIG_PATH": true, "ICEBATH_ENV_PATH": true, "ICEBATH_OPTIONAL_MCPS": true, "ICEBATH_YOLO_MODE": true, "ICEBATH_ACCEPT_HOOKS": true,
+		"ICEBATH_REDACT_SECRETS": true, "ICEBATH_INTERACTIVE": true, "ICEBATH_EXEC_ASK": true, "ICEBATH_GATEWAY_SESSION": true,
+		"ICEBATH_CRON_SESSION": true, "ICEBATH_SINGLE_QUERY_SESSION": true, "ICEBATH_SESSION_KEY": true, "ICEBATH_SESSION_PLATFORM": true,
+		"ICEBATH_RUNTIME_DIR": true, "ICEBATH_LAZY_INSTALLS": true, EnvironVariable: true, ManagedDirEnv: true, ManagedSystemEnv: true,
+		BackendEnv: true, remote.URLEnv: true, remote.InstanceEnv: true,
+	}
+})
 
-// launchOnlyNames lists variables restricted to process launch or deployment, never read from .env or secret stores.
-var launchOnlyNames = map[string]bool{
-	HomeVariable:       true,
-	ProfileVariable:    true,
-	EnvironVariable:    true,
-	ManagedDirEnv:      true,
-	ManagedSystemEnv:   true,
-	BackendEnv:         true,
-	remote.URLEnv:      true,
-	remote.InstanceEnv: true,
+// launchOnly reports whether the upper-case name is a variable restricted to process launch or deployment, never read from .env or
+// secret stores.
+func launchOnly(upper string) bool {
+	switch upper {
+	case HomeVariable, ProfileVariable, EnvironVariable, ManagedDirEnv, ManagedSystemEnv, BackendEnv, remote.URLEnv, remote.InstanceEnv:
+		return true
+	}
+	return false
 }
 
 // LaunchOnly reports whether name is a launch-only or deployment-only environment variable.
 func LaunchOnly(name string) bool {
-	return launchOnlyNames[strings.ToUpper(name)]
+	return launchOnly(strings.ToUpper(name))
 }
 
 func fold(name string) string {
@@ -111,7 +111,7 @@ var unwritablePrefixes = []string{"LD_", "DYLD_", "GIT_CONFIG_"}
 
 // controlled reports whether the already folded name is a loader, interpreter, command, or icebath variable that .env writes refuse.
 func controlled(folded string) bool {
-	return unwritable[folded] || slices.ContainsFunc(unwritablePrefixes, func(prefix string) bool { return strings.HasPrefix(folded, prefix) })
+	return unwritable()[folded] || slices.ContainsFunc(unwritablePrefixes, func(prefix string) bool { return strings.HasPrefix(folded, prefix) })
 }
 
 // Controls reports whether name is a variable that controls program startup, file locations, or security policy (the names .env writes
@@ -119,7 +119,7 @@ func controlled(folded string) bool {
 // may reach commands on another system, such as a container or a remote machine, whose case rules differ from this one.
 func Controls(name string) bool {
 	upper := strings.ToUpper(name)
-	return launchOnlyNames[upper] || controlled(upper)
+	return launchOnly(upper) || controlled(upper)
 }
 
 // Controls reports whether name is a variable Controls refuses or one a plugin declares as deciding how processes launch, ignoring case.
@@ -166,15 +166,14 @@ func (c *Config) Plain() *Config {
 }
 
 // LookupEnv resolves a variable for the profile across managed .env, Environment providers, profile .env, layers, and process env.
+// The layers it passes, which read the away markers and the profile .env more than once, are read once for the call (calling).
 func (c *Config) LookupEnv(name string) (string, bool) {
-	if kept := c.standing(); kept != nil {
-		found := keep(kept, topic{kind: "variable", name: name}, func() lookedUp {
-			value, ok := c.lookupEnv(name)
-			return lookedUp{value: value, ok: ok}
-		})
-		return found.value, found.ok
-	}
-	return c.lookupEnv(name)
+	c = c.calling()
+	found := keep(c.standing(), topic{kind: "variable", name: name}, func() lookedUp {
+		value, ok := c.lookupEnv(name)
+		return lookedUp{value: value, ok: ok}
+	})
+	return found.value, found.ok
 }
 
 // lookedUp caches a LookupEnv result.
@@ -333,8 +332,10 @@ func (c *Config) Variable(name string) string {
 	return c.Getenv(name)
 }
 
-// Environ returns the merged environment map for the profile in precedence order.
+// Environ returns the merged environment map for the profile in precedence order. The layers and the .env beside the program, read
+// once for each deployment variable, are read once for the call (calling).
 func (c *Config) Environ() map[string]string {
+	c = c.calling()
 	var out map[string]string
 	if environment := c.layer(); environment != nil {
 		out = environment.Environ(c)
@@ -390,14 +391,21 @@ const opToken = "OP_SERVICE_ACCOUNT_TOKEN"
 // opFile is the fallback environment file in a profile directory for service account tokens.
 const opFile = ".op.env"
 
-// ProjectEnvPath returns the .env path alongside the icebath executable, or "" if unavailable.
+// ProjectEnvPath returns the .env path alongside the icebath executable, or "" if unavailable. The path names the folder of the program
+// this process runs and is resolved once for the process, so the program layer, the deployment variables and the follow watcher all
+// read and watch the same file, and a lookup costs no walk of the program's path.
 func ProjectEnvPath() string {
+	return projectEnv()
+}
+
+// projectEnv resolves ProjectEnvPath on its first call.
+var projectEnv = sync.OnceValue(func() string {
 	exe, err := os.Executable()
 	if err != nil {
 		return ""
 	}
 	return filepath.Join(filepath.Dir(fsx.Resolved(exe)), ".env")
-}
+})
 
 // Layers returns the override (over) and fallback (fill) environment maps from .op.env and the program .env.
 func (c *Config) Layers() (over, fill map[string]string) {

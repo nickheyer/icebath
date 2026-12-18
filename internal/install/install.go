@@ -3,6 +3,7 @@ package install
 
 import (
 	"bufio"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"runtime/debug"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
@@ -188,25 +190,38 @@ type Install struct {
 	Checkout string
 }
 
-// program returns the resolved executable path of the current process.
-func program() string {
+// program returns the current process's resolved executable path, or empty if unknown. It is read once: a process runs the binary it
+// started from, and a link that an upgrade moves later leads to another installation than the one this process belongs to.
+var program = sync.OnceValue(func() string {
 	exe, err := os.Executable()
 	if err != nil {
 		return ""
 	}
 	return fsx.Resolved(exe)
-}
+})
+
+// ownID is the current process's installation identifier, worked out once from program.
+var ownID = sync.OnceValue(func() string { return idOf(program()) })
 
 // ID returns the installation identifier for the current process.
 func ID() string {
-	return IDOf(program())
+	return ownID()
 }
 
 // IDOf returns a 12-hex-digit hash identifying the resolved installation directory of exe.
 func IDOf(exe string) string {
-	dir := ""
 	if exe != "" {
-		dir = filepath.Dir(fsx.Resolved(exe))
+		exe = fsx.Resolved(exe)
+	}
+	return idOf(exe)
+}
+
+// idOf returns the installation identifier for resolved, a path with its links already resolved, and the identifier for an unknown
+// path when resolved is empty.
+func idOf(resolved string) string {
+	dir := ""
+	if resolved != "" {
+		dir = filepath.Dir(resolved)
 	}
 	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
 		dir = strings.ToLower(dir)
@@ -217,11 +232,52 @@ func IDOf(exe string) string {
 
 // Current returns installation details for the running process.
 func Current() Install {
-	return Of(program())
+	return Of(context.Background(), program())
 }
 
-// Inspect the binary at exe and return its installation details.
-func Of(exe string) Install {
+// Program returns the resolved path to the running binary, or empty if unknown. Current reports the same path but also asks the package
+// managers about the binary, and Program skips that.
+func Program() string {
+	return program()
+}
+
+// Source returns the source checkout where the running binary was built, or empty if none. Current reports the same checkout. Source
+// asks the package managers about the binary only when a checkout surrounds a binary that no stamp names, because any other binary has
+// no checkout either way. A canceled ctx ends those queries.
+func Source(ctx context.Context) string {
+	in := stamped(program())
+	switch {
+	case in.Program == "", in.Method == Script:
+		return ""
+	case in.Method == Loose && checkout(filepath.Dir(in.Program)) == "":
+		return ""
+	}
+	in.own(ctx)
+	in.checkedOut()
+	return in.Checkout
+}
+
+// Installation details for the binary at exe, from its install stamp, the package manager or image that owns it, and its source
+// checkout. A canceled ctx ends the package manager queries.
+func Of(ctx context.Context, exe string) Install {
+	in := stamped(exe)
+	if exe == "" {
+		return in
+	}
+	in.own(ctx)
+	in.checkedOut()
+	in.Steward = stewardOf(in.Method)
+	// Distinguish between pip, pipx, and uv using pip's dist-info metadata.
+	if in.Method == Pip {
+		if p, ok := pythonOf(exe); ok {
+			in.Steward = p.tool
+		}
+	}
+	return in
+}
+
+// stamped returns the binary at exe as the install stamp in its folder or the folder above describes it.
+func stamped(exe string) Install {
 	in := Install{Program: exe, ID: IDOf(exe)}
 	if exe == "" {
 		return in
@@ -233,26 +289,30 @@ func Of(exe string) Install {
 			break
 		}
 	}
-	if in.Method == Loose || in.Method == Script {
-		if method, pkg := owner(exe); method != Loose {
-			in.Method, in.Package = method, pkg
-		}
-	}
-	if in.Method == Loose || in.Method == Checkout {
-		if root := checkout(dir); root != "" {
-			in.Method, in.Checkout = Checkout, root
-		} else if in.Method == Checkout {
-			in.Checkout = in.Tree
-		}
-	}
-	in.Steward = stewardOf(in.Method)
-	// Distinguish between pip, pipx, and uv using pip's dist-info metadata.
-	if in.Method == Pip {
-		if p, ok := pythonOf(exe); ok {
-			in.Steward = p.tool
-		}
-	}
 	return in
+}
+
+// own adopts the package manager or container image that owns a binary without a stamp or with the install script's stamp.
+func (i *Install) own(ctx context.Context) {
+	if i.Method != Loose && i.Method != Script {
+		return
+	}
+	if method, pkg := owner(ctx, i.Program); method != Loose {
+		i.Method, i.Package = method, pkg
+	}
+}
+
+// checkedOut finds the source checkout for a binary that nothing owns or that its stamp calls a checkout build. A checkout build with
+// no go.mod above it falls back to the stamped folder.
+func (i *Install) checkedOut() {
+	if i.Method != Loose && i.Method != Checkout {
+		return
+	}
+	if root := checkout(filepath.Dir(i.Program)); root != "" {
+		i.Method, i.Checkout = Checkout, root
+	} else if i.Method == Checkout {
+		i.Checkout = i.Tree
+	}
 }
 
 // checkout searches dir and parent directories for a go.mod declaring this binary's main module.

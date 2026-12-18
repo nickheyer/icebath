@@ -12,7 +12,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -234,8 +233,8 @@ const (
 
 // Patterns for fallback @username detection and identifying bot usernames (which end in "bot").
 var (
-	atHandle = regexp.MustCompile("(?:^|[^A-Za-z0-9_`/])@([A-Za-z0-9_]{2,31})\\b")
-	botLike  = regexp.MustCompile(`(?i)^[a-z0-9_]{2,29}bot$`)
+	atHandle = lazyRegexp("(?:^|[^A-Za-z0-9_`/])@([A-Za-z0-9_]{2,31})\\b")
+	botLike  = lazyRegexp(`(?i)^[a-z0-9_]{2,29}bot$`)
 )
 
 // business extracts the business connection ID from thread if prefixed with businessMark.
@@ -579,7 +578,8 @@ func (b *bot) arrived(m *message) {
 		if out.Chat.Thread != "" {
 			b.topics.open(out.Chat.ID, out.Chat.Thread)
 			// Inside a topic, "/topic <session>" acts as "/resume <session>".
-			if word, rest := command(out.Text); (word == "topic" || word == "topics") && rest != "" && !topicWords[strings.ToLower(rest)] {
+			if word, rest := command(out.Text); (word == "topic" || word == "topics") && rest != "" &&
+				!slices.Contains(topicWords, strings.ToLower(rest)) {
 				out.Text = "/resume " + rest
 			}
 		}
@@ -860,12 +860,13 @@ func (b *bot) convert(m *message) gateway.Message {
 	}
 	// Fall back to plain-text @handle matching when entities are absent (e.g. messages from other bots).
 	if len(entities) == 0 && handle != "" {
-		for _, found := range atHandle.FindAllStringSubmatch(text, -1) {
+		for _, found := range atHandle().FindAllStringSubmatch(text, -1) {
 			if strings.ToLower(found[1]) == handle {
 				out.Mentioned = true
 			}
 		}
 	}
+	bots := botLike()
 	// Only an opening command or a leading run of handles addresses another bot: a foreign handle later in the text only talks about it.
 	switch target := foreignCommand(text, entities, units, handle); {
 	case target != "":
@@ -874,7 +875,7 @@ func (b *bot) convert(m *message) gateway.Message {
 			out.Mentioned = false
 		}
 	case handle != "" && !out.Mentioned && slices.ContainsFunc(leadingHandles(text, entities, units), func(called string) bool {
-		return called != handle && botLike.MatchString(called)
+		return called != handle && bots.MatchString(called)
 	}):
 		out.Others = true
 	}

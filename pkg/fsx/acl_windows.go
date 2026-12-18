@@ -295,7 +295,7 @@ func MakeUserDir(path string, mode os.FileMode) error {
 	}
 	if mode.Perm()&0o077 == 0 {
 		for i := len(made) - 1; i >= 0; i-- {
-			if err := TightenFile(made[i]); err != nil {
+			if err := tightenDir(made[i]); err != nil {
 				return err
 			}
 		}
@@ -360,9 +360,32 @@ func Protect(path string, dir, readable bool) error {
 	return writeDACL(0, path, acl, windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION)
 }
 
-// TightenFile applies a protected DACL to path without traversing reparse points, granting access only to the current user,
-// Administrators, and SYSTEM. Volumes without DACL support return nil.
-func TightenFile(path string) error {
+// tightenHandle checks that h refers to a regular file (not a directory, reparse point, or device)
+// and applies a protected DACL granting access only to the current user, Administrators, and SYSTEM.
+// Volumes without DACL support return nil.
+func tightenHandle(h windows.Handle, path string) error {
+	var info windows.ByHandleFileInformation
+	if err := windows.GetFileInformationByHandle(h, &info); err != nil {
+		return err
+	}
+	if info.FileAttributes&(windows.FILE_ATTRIBUTE_REPARSE_POINT|windows.FILE_ATTRIBUTE_DIRECTORY|windows.FILE_ATTRIBUTE_DEVICE) != 0 {
+		return &UnsafeFileError{Path: path}
+	}
+	acl, pinner, err := protectedACL(false, false)
+	if err != nil {
+		return err
+	}
+	defer pinner.Unpin()
+	err = writeDACL(h, "", acl, windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION)
+	if noSecuritySupport(err) {
+		return nil
+	}
+	return err
+}
+
+// tightenDir applies an inheritable protected DACL to the directory at path without traversing reparse points,
+// granting access only to the current user, Administrators, and SYSTEM. Volumes without DACL support return nil.
+func tightenDir(path string) error {
 	h, err := openEntry(path, windows.READ_CONTROL|windows.WRITE_DAC|windows.FILE_READ_ATTRIBUTES)
 	if err != nil {
 		if noSecuritySupport(err) {
@@ -375,11 +398,11 @@ func TightenFile(path string) error {
 	if err := windows.GetFileInformationByHandle(h, &info); err != nil {
 		return err
 	}
-	if info.FileAttributes&(windows.FILE_ATTRIBUTE_REPARSE_POINT|windows.FILE_ATTRIBUTE_DEVICE) != 0 {
-		return &UnsafeLockError{Path: path}
+	if info.FileAttributes&(windows.FILE_ATTRIBUTE_REPARSE_POINT|windows.FILE_ATTRIBUTE_DEVICE) != 0 ||
+		info.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY == 0 {
+		return &UnsafeFileError{Path: path}
 	}
-	dir := info.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY != 0
-	acl, pinner, err := protectedACL(dir, false)
+	acl, pinner, err := protectedACL(true, false)
 	if err != nil {
 		return err
 	}
@@ -389,6 +412,21 @@ func TightenFile(path string) error {
 		return nil
 	}
 	return err
+}
+
+// TightenFile applies a protected DACL to the regular file at path without traversing reparse points,
+// granting access only to the current user, Administrators, and SYSTEM. Directories, reparse points,
+// and device files are refused with UnsafeFileError. Volumes without DACL support return nil.
+func TightenFile(path string) error {
+	h, err := openEntry(path, windows.READ_CONTROL|windows.WRITE_DAC|windows.FILE_READ_ATTRIBUTES)
+	if err != nil {
+		if noSecuritySupport(err) {
+			return nil
+		}
+		return err
+	}
+	defer windows.CloseHandle(h)
+	return tightenHandle(h, path)
 }
 
 var reopenFile = windows.NewLazySystemDLL("kernel32.dll").NewProc("ReOpenFile")
@@ -442,7 +480,7 @@ func Restrict(f *os.File, perm os.FileMode) error {
 		return err
 	}
 	if info.FileAttributes&(windows.FILE_ATTRIBUTE_REPARSE_POINT|windows.FILE_ATTRIBUTE_DEVICE) != 0 {
-		return &UnsafeLockError{Path: f.Name()}
+		return &UnsafeFileError{Path: f.Name()}
 	}
 	dir := info.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY != 0
 	readable := false

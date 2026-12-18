@@ -86,7 +86,7 @@ sched_reserve:  CUDA_Host compute buffer size =    40.00 MiB
 	if sliding != 40 || attending != 48 || compute != 1240.5 {
 		t.Fatalf("loadLines() = (%d, %d, %.2f), want (40, 48, 1240.50)", sliding, attending, compute)
 	}
-	if m := unknownArch.FindStringSubmatch("llama_model_load: error loading model architecture: unknown model architecture: 'arch-b'"); m == nil || m[1] != "arch-b" {
+	if m := unknownArch().FindStringSubmatch("llama_model_load: error loading model architecture: unknown model architecture: 'arch-b'"); m == nil || m[1] != "arch-b" {
 		t.Fatalf("unknownArch match = %v, want arch-b", m)
 	}
 }

@@ -1,6 +1,7 @@
 package incidents
 
 import (
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -88,6 +89,48 @@ func TestKindsOfFailure(t *testing.T) {
 	for text, want := range cases {
 		if got := Classify(text); got != want {
 			t.Errorf("%q: %s, want %s", text, got, want)
+		}
+	}
+}
+
+// TestKindsAgreeWithWordPatterns verifies that Classify picks the same kind as the rules written as regexps, a status code bounded by \b
+// or a quoted phrase, over codes touching letters, digits, underscores, punctuation, and bytes outside ASCII.
+func TestKindsAgreeWithWordPatterns(t *testing.T) {
+	rules := []struct {
+		kind     string
+		patterns []string
+	}{
+		{"rate_limit", []string{`\b429\b`, "rate limit", "usage limit", "quota"}},
+		{"timeout", []string{"timeout", "timed out"}},
+		{"auth", []string{`\b401\b`, "unauthorized", "authentication", "auth"}},
+		{"delivery", []string{"delivery", "deliver", "delivering"}},
+		{"config", []string{"config", "configuration", "validation"}},
+		{"script", []string{"script", "no_agent"}},
+		{"agent", []string{"agent", "model", "provider", "inference"}},
+	}
+	classify := func(text string) string {
+		if text = normal(text); text == "" {
+			return "unknown"
+		}
+		for _, rule := range rules {
+			for _, pattern := range rule.patterns {
+				if !strings.HasPrefix(pattern, `\b`) {
+					pattern = regexp.QuoteMeta(pattern)
+				}
+				if regexp.MustCompile(pattern).MatchString(text) {
+					return rule.kind
+				}
+			}
+		}
+		return "unknown"
+	}
+	texts := []string{"", " ", "429", "401", "x429", "429x", "4290", "1429", "_429", "429_", "-429-", "(429)", "429.", "a 429 b",
+		"1429 then 429", "4290 4291", "é429", "429é", "\xff429", "429\xff", "status 401: unauthorized", "4011", "a401", "401_x",
+		"Rate Limit", "rate  limit", "rate\tlimit", "QUOTA", "timed\u00a0out", "no_agent", "No_Agent", "deliverable", "configure",
+		"inference provider", "authority", "scripted model", "nothing to see", "4 29", "42 9", "\u2028429\u2028"}
+	for _, text := range texts {
+		if got, want := Classify(text), classify(text); got != want {
+			t.Errorf("Classify(%q) = %s, want %s", text, got, want)
 		}
 	}
 }

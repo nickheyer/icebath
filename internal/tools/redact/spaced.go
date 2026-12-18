@@ -1,8 +1,8 @@
 package redact
 
 import (
-	"regexp"
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 
@@ -31,27 +31,29 @@ const (
 
 var (
 	// Fast gate checking for whitespace adjacent to '='.
-	spacedEq = regexp.MustCompile(`[ \t]=|=[ \t]`)
+	spacedEq = compiled(`[ \t]=|=[ \t]`)
 	// Dotted config key anywhere on a line (e.g., db.password = "x"), using atomic quantifiers for linear scans.
-	spacedDotted = regexp2.MustCompile(`(?<![A-Za-z0-9_.\-])(?!(?<=[Aa][Pp][Ii] )[Kk][Ee][Yy])`+
+	spacedDotted = compiled2(`(?<![A-Za-z0-9_.\-])(?!(?<=[Aa][Pp][Ii] )[Kk][Ee][Yy])`+
 		`(?<key>(?<name>(?>(?:[A-Za-z0-9_\-]|`+apiKeySpace+`)*)\.(?>(?:[A-Za-z0-9_.\-]|`+apiKeySpace+`)*)))`+spacedValue, regexp2.Multiline)
 	// Line-anchored bare key with optional line gutter or "export" prefix (e.g., password = "x").
-	spacedAnchored = regexp2.MustCompile(pyCase(`(?<key>^[ \t]*`+gutter+`(?:export[ \t]+)?(?<name>(?>(?:[A-Za-z0-9_.\-]|`+apiKeySpace+
-		`)+)))`+spacedValue), regexp2.IgnoreCase|regexp2.Multiline)
+	spacedAnchored = compiled2(`(?<key>^[ \t]*`+gutter+`(?:export[ \t]+)?(?<name>(?>(?:[A-Za-z0-9_.\-]|`+apiKeySpace+
+		`)+)))`+spacedValue, regexp2.IgnoreCase|regexp2.Multiline)
 	// Code identifier or dotted attribute path (e.g., AUTH_TOKEN_ENV, self.x).
-	identifierPath = regexp.MustCompile(`\A[A-Za-z_$][` + pyWord + `$]*(?:\.[A-Za-z_$][` + pyWord + `$]*)*\z`)
+	identifierPath = compiled(`\A[A-Za-z_$][` + pyWord + `$]*(?:\.[A-Za-z_$][` + pyWord + `$]*)*\z`)
 )
 
 // Language literal keywords that are never config secrets.
-var codeKeywords = map[string]bool{"none": true, "null": true, "true": true, "false": true, "nil": true, "undefined": true}
+var codeKeywords = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{"none": true, "null": true, "true": true, "false": true, "nil": true, "undefined": true}
+})
 
 // spaced masks spaced config assignment values (dotted keys first, then line-anchored bare keys), preserving keys and quotes.
 func spaced(text string, with func(string) string) string {
-	if !spacedEq.MatchString(text) {
+	if !spacedEq().MatchString(text) {
 		return text
 	}
-	text = sub(spacedDotted, text, spacedMask(text, with, true))
-	return sub(spacedAnchored, text, spacedMask(text, with, false))
+	text = sub(spacedDotted(), text, spacedMask(text, with, true))
+	return sub(spacedAnchored(), text, spacedMask(text, with, false))
 }
 
 // spacedMask returns a replacement callback that masks a spaced config assignment in src when key/value policy agrees.
@@ -79,7 +81,7 @@ func spacedMask(src string, with func(string) string, dotted bool) func(m *regex
 }
 
 // spacedKey reports whether name contains a config secret word in a valid position
-// (bare keys allow only "api key" / "api.key"; dotted keys require a non-empty segment before/after the dot).
+// (bare keys allow only "api key" / "api.key", and dotted keys require a non-empty segment before/after the dot).
 func spacedKey(name string, dotted bool) bool {
 	if !dotted {
 		r := []rune(name)
@@ -97,17 +99,17 @@ func spacedKey(name string, dotted bool) bool {
 			!strings.EqualFold(string(r[sep+1:min(sep+4, len(r))]), "key")) {
 			return false
 		}
-		return cfgSecretWord.MatchString(name)
+		return cfgSecretWord().MatchString(name)
 	}
 	first, last := strings.IndexByte(name, '.'), strings.LastIndexByte(name[:len(name)-1], '.')
-	return first > 0 && cfgSecretWord.MatchString(name[first+1:]) || last > 0 && cfgSecretWord.MatchString(name[:last])
+	return first > 0 && cfgSecretWord().MatchString(name[first+1:]) || last > 0 && cfgSecretWord().MatchString(name[:last])
 }
 
 // codeExpression reports whether an unquoted value looks like source code rather than a config secret
 // (calls, brackets, trailing semicolons, keywords, self-assignment, non-opaque values, or digitless/dotted identifiers).
 func codeExpression(key, value string) bool {
 	folded := cases.Fold().String(value)
-	if strings.ContainsAny(value, "([{") || strings.HasSuffix(value, ";") || codeKeywords[folded] {
+	if strings.ContainsAny(value, "([{") || strings.HasSuffix(value, ";") || codeKeywords()[folded] {
 		return true
 	}
 	if folded == cases.Fold().String(keyTail(key, true)) {
@@ -116,11 +118,11 @@ func codeExpression(key, value string) bool {
 	if !opaque(value) {
 		return true
 	}
-	return identifierPath.MatchString(value) && (strings.Contains(value, ".") || !strings.ContainsFunc(value, strs.Digit))
+	return identifierPath().MatchString(value) && (strings.Contains(value, ".") || !strings.ContainsFunc(value, strs.Digit))
 }
 
 // quotedSecret reports whether a quoted value looks like a config secret
-// (credential-named keys accept any non-echoed literal; weaker keys require a single opaque token).
+// (credential-named keys accept any non-echoed literal, while weaker keys require a single opaque token).
 func quotedSecret(key, value string) bool {
 	name := strings.ReplaceAll(keyTail(key, false), "-", "_")
 	if cases.Fold().String(value) == cases.Fold().String(name) {

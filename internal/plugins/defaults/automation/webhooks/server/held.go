@@ -13,8 +13,10 @@ import (
 	"time"
 
 	"github.com/rs/zerolog/log"
+	"github.com/spf13/cast"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	webhooksconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/webhooks/config"
 	"github.com/nickheyer/icebath/v2/internal/runner"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -28,6 +30,9 @@ const heldReason = "icebath is paused; the event is queued and will run when res
 
 // takingExt is the suffix appended to claim a held event file for processing.
 const takingExt = ".taking"
+
+// errHeldFull reports that the profile's paused webhook queue has reached its event or byte limit.
+var errHeldFull = errors.New("The paused queue for this profile is full. Retry after it is resumed.")
 
 // heldEvent stores a raw webhook request captured while icebath is paused.
 type heldEvent struct {
@@ -68,30 +73,68 @@ func (s *Service) hold(cfg *config.Config, hook *Hook, header http.Header, body 
 	return s.holdCount(cfg, hook, header, body, id, entry, 1)
 }
 
-// holdCount writes a raw or coalesced webhook event to disk while the profile is paused.
+// holdCount writes a raw or coalesced webhook event to disk while the profile is paused, refusing writes past the queue limits.
 func (s *Service) holdCount(cfg *config.Config, hook *Hook, header http.Header, body []byte, id, entry string, count int) error {
 	data, err := json.Marshal(heldEvent{Hook: hook.Name, ID: id, Entry: entry, Header: header, Body: body, Count: max(count, 1),
 		At: time.Now()})
 	if err != nil {
 		return err
 	}
-	return fsx.Write(filepath.Join(heldFolder(cfg), entry+".json"), data, 0o600)
+	dir := heldFolder(cfg)
+	release, err := fsx.Lock(context.Background(), filepath.Join(folder(cfg), ".hold.lock"), lockWait)
+	if err != nil {
+		return err
+	}
+	defer release()
+	queued, used, err := heldStats(dir)
+	if err != nil {
+		return err
+	}
+	most := cfg.GetInt(webhooksconfig.HeldMost)
+	budget := cast.ToInt64(cfg.Get(webhooksconfig.HeldBytes))
+	if (most > 0 && queued >= most) || (budget > 0 && used+int64(len(data)) > budget) {
+		return errHeldFull
+	}
+	return fsx.Write(filepath.Join(dir, entry+".json"), data, 0o600)
+}
+
+// heldStats returns the count and total byte size of queued event files in dir. Missing directories return zero without error.
+func heldStats(dir string) (int, int64, error) {
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return 0, 0, nil
+	}
+	if err != nil {
+		return 0, 0, err
+	}
+	var count int
+	var size int64
+	for _, entry := range entries {
+		name := entry.Name()
+		if !strings.HasSuffix(name, ".json") && !strings.HasSuffix(name, ".json"+takingExt) {
+			continue
+		}
+		count++
+		if info, err := entry.Info(); err == nil && !info.IsDir() {
+			size += info.Size()
+		}
+	}
+	return count, size, nil
+}
+
+// HeldUsage returns the number and total byte size of queued events for the profile.
+func (s *Service) HeldUsage(cfg *config.Config) (int, int64) {
+	count, size, err := heldStats(heldFolder(cfg))
+	if err != nil {
+		return 0, 0
+	}
+	return count, size
 }
 
 // Held returns the number of queued events for the profile.
 func (s *Service) Held(cfg *config.Config) int {
-	entries, err := os.ReadDir(heldFolder(cfg))
-	if err != nil {
-		return 0
-	}
-	held := 0
-	for _, entry := range entries {
-		name := entry.Name()
-		if strings.HasSuffix(name, ".json") || strings.HasSuffix(name, ".json"+takingExt) {
-			held++
-		}
-	}
-	return held
+	count, _ := s.HeldUsage(cfg)
+	return count
 }
 
 // Unread returns how many of the profile's queued events the last replay could not read and left where they are, and the folder

@@ -30,38 +30,71 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
-// Shell linters keyed by file extension; .tsx is delegated to language servers.
-var shellLinters = map[string]string{
-	".js": "node --check {file} 2>&1",
-	".ts": "npx tsc --noEmit {file} 2>&1",
-	".go": "go vet {file} 2>&1",
-	".rs": "rustfmt --check {file} 2>&1",
+// shellLinter returns the shell linter command for a file extension. It reports false when no shell linter checks the extension, and
+// a .tsx file is left to language servers.
+func shellLinter(extension string) (string, bool) {
+	switch extension {
+	case ".js":
+		return "node --check {file} 2>&1", true
+	case ".ts":
+		return "npx tsc --noEmit {file} 2>&1", true
+	case ".go":
+		return "go vet {file} 2>&1", true
+	case ".rs":
+		return "rustfmt --check {file} 2>&1", true
+	}
+	return "", false
 }
 
-// Host linters executed via managed Node.js instead of shell commands.
-var managedLinters = map[string][]string{".js": {"node", "--check"}, ".ts": {"npx", "tsc", "--noEmit"}}
+// managedLinter returns the host linter run through managed Node.js instead of a shell command for a file extension. It reports false
+// when the extension is not JavaScript or TypeScript.
+func managedLinter(extension string) ([]string, bool) {
+	switch extension {
+	case ".js":
+		return []string{"node", "--check"}, true
+	case ".ts":
+		return []string{"npx", "tsc", "--noEmit"}, true
+	}
+	return nil, false
+}
 
 // Extensions skipped when an active language server already checks the file.
-var serverChecked = strs.Set(".ts", ".go", ".rs")
+var serverChecked = []string{".ts", ".go", ".rs"}
 
 // Extensions that invoke workspace-local toolchains.
-var projectToolchain = strs.Set(".ts", ".rs")
+var projectToolchain = []string{".ts", ".rs"}
 
-// Lowercase output substrings indicating a linter binary is present but unusable.
-var unusable = map[string][]string{
-	"npx":     {"this is not the tsc command", "could not determine executable to run", "not found in npm registry"},
-	"rustfmt": {"no input filename given", "error: not a workspace"},
-	"go":      {"cannot find package", "go: cannot find main module"},
+// unusable returns the lowercase output substrings indicating that the linter binary program is present but unusable.
+func unusable(program string) []string {
+	switch program {
+	case "npx":
+		return []string{"this is not the tsc command", "could not determine executable to run", "not found in npm registry"}
+	case "rustfmt":
+		return []string{"no input filename given", "error: not a workspace"}
+	case "go":
+		return []string{"cannot find package", "go: cannot find main module"}
+	}
+	return nil
 }
 
 // lintSkip is an in-process check's result when its required program is missing.
 const lintSkip = "__SKIP__"
 
-// In-process syntax validators for structured file formats.
-var parsers = map[string]func(content string) (bool, string){".json": lintJSON, ".yaml": lintYAML, ".yml": lintYAML, ".toml": lintTOML}
+// parser returns the in-process syntax validator for a structured file format by extension, or nil when no validator checks the format.
+func parser(extension string) func(content string) (bool, string) {
+	switch extension {
+	case ".json":
+		return lintJSON
+	case ".yaml", ".yml":
+		return lintYAML
+	case ".toml":
+		return lintTOML
+	}
+	return nil
+}
 
 // contentChecked reports whether the linter for extension operates on in-memory content.
-func contentChecked(extension string) bool { return parsers[extension] != nil || extension == ".py" }
+func contentChecked(extension string) bool { return parser(extension) != nil || extension == ".py" }
 
 // position returns the 1-based line and column for a byte offset in text.
 func position(text string, offset int) (int, int) {
@@ -254,7 +287,7 @@ func refuseConstant(path, content string, before *string) string {
 // refuseUnparsed rejects invalid JSON, YAML, or TOML content before writing to disk.
 func refuseUnparsed(path, content string) string {
 	extension := ext(path)
-	parse := parsers[extension]
+	parse := parser(extension)
 	if parse == nil {
 		return ""
 	}
@@ -269,7 +302,7 @@ func refuseUnparsed(path, content string) string {
 // lint runs either an in-process syntax check or a shell/managed linter for path.
 func (o *ops) lint(path string, content *string) *lintResult {
 	extension := ext(path)
-	check := parsers[extension]
+	check := parser(extension)
 	if extension == ".py" {
 		check = o.lintPython
 	}
@@ -290,7 +323,7 @@ func (o *ops) lint(path string, content *string) *lintResult {
 		}
 		return &lintResult{output: message}
 	}
-	command, ok := shellLinters[extension]
+	command, ok := shellLinter(extension)
 	if !ok {
 		return &lintResult{ok: true, skipped: true, message: "No linter for " + extension + " files"}
 	}
@@ -299,14 +332,14 @@ func (o *ops) lint(path string, content *string) *lintResult {
 	case extension == ".ts" && o.tsconfig(path):
 		return &lintResult{ok: true, skipped: true, message: "Project tsconfig.json found, so per-file tsc is skipped (single-file tsc can't resolve " +
 			"project aliases/globals, so use the LSP tier or `tsc -p tsconfig.json` for real diagnostics)."}
-	case serverChecked[extension] && o.serverChecks(path):
+	case slices.Contains(serverChecked, extension) && o.serverChecks(path):
 		return &lintResult{ok: true, skipped: true, message: "LSP server handles " + extension + ", so the shell linter is skipped"}
-	case projectToolchain[extension] && o.host && !tools.Trusted(o.cfg, o.base, o.working()...):
+	case slices.Contains(projectToolchain, extension) && o.host && !tools.Trusted(o.cfg, o.base, o.working()...):
 		return &lintResult{ok: true, skipped: true, message: program + " skipped: untrusted workspace (add it to " + toolsconfig.TrustedWorkspaces +
 			" to lint " + extension + " here)"}
 	}
 	var result run
-	if spec, managed := managedLinters[extension]; managed && o.host {
+	if spec, managed := managedLinter(extension); managed && o.host {
 		program = spec[0]
 		checked, found := o.managedLint(spec, path)
 		if !found {
@@ -337,6 +370,9 @@ func notUsable(program, output string) string {
 	return program + " not usable: " + strs.Head(line, 200)
 }
 
+// managedLintLimit caps captured managed linter output bytes before draining the rest.
+const managedLintLimit = 1 << 20
+
 // managedLint runs a Node-based linter on the host using an already-installed managed Node binary.
 func (o *ops) managedLint(spec []string, path string) (run, bool) {
 	executable := packages.Which(spec[0], o.r.packages.EnvFor([]string{packages.NPM}, map[string]string{"PATH": ""})["PATH"])
@@ -347,38 +383,56 @@ func (o *ops) managedLint(spec []string, path string) (run, bool) {
 	if windows {
 		file, dir = msysToWindows(file), msysToWindows(dir)
 	}
-	ctx, cancel := context.WithTimeout(o.ctx, 30*time.Second)
+	env := proc.Environ(o.r.packages.EnvFor([]string{packages.NPM}, o.r.terminal.ChildEnv(o.cfg, nil)))
+	return runManagedLint(o.ctx, executable, append(slices.Clone(spec[1:]), file), dir, env, spec[0], 30*time.Second), true
+}
+
+// runManagedLint executes a managed linter command under timeout, draining output past managedLintLimit and killing surviving descendants on timeout.
+func runManagedLint(parent context.Context, executable string, args []string, dir string, env []string, program string, timeout time.Duration) run {
+	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
-	cmd := exec.Command(executable, append(slices.Clone(spec[1:]), file)...)
+	cmd := exec.Command(executable, args...)
 	cmd.Dir = dir
-	cmd.Env = proc.Environ(o.r.packages.EnvFor([]string{packages.NPM}, o.r.terminal.ChildEnv(o.cfg, nil)))
+	cmd.Env = env
 	terminal.NewSession(cmd)
 	watched, err := terminal.Start(cmd, nil)
 	if err != nil {
-		return run{output: err.Error(), code: 1}, true
+		return run{output: err.Error(), code: 1}
 	}
 	defer watched.Output().Close()
 	stopWatch := make(chan struct{})
+	watchDone := make(chan struct{})
 	go func() {
+		defer close(watchDone)
 		select {
 		case <-ctx.Done():
 			watched.KillTree()
-		case <-watched.Done():
+			// Closing the read end unblocks io.ReadAll if an escaped descendant keeps the pipe open.
+			watched.Output().Close()
 		case <-stopWatch:
 		}
 	}()
-	output, _ := io.ReadAll(io.LimitReader(watched.Output(), 1<<20))
+	output, _ := io.ReadAll(io.LimitReader(watched.Output(), managedLintLimit+1))
+	overflow := len(output) > managedLintLimit
+	if overflow {
+		output = output[:managedLintLimit]
+		_, _ = io.Copy(io.Discard, watched.Output())
+	}
 	code, _ := watched.Wait(0)
 	close(stopWatch)
+	<-watchDone
 	if ctx.Err() == context.DeadlineExceeded {
-		return run{output: spec[0] + " timed out after 30s", code: 124}, true
+		return run{output: program + " timed out after " + timeout.String(), code: 124}
 	}
-	return run{output: strings.ToValidUTF8(string(output), "\uFFFD"), code: code}, true
+	if overflow {
+		return run{output: program + " output exceeded 1 MiB", code: 1}
+	}
+	return run{output: strings.ToValidUTF8(string(output), "\uFFFD"), code: code}
 }
 
 func unusableLinter(program, output string) bool {
 	lower := strings.ToLower(output)
-	for _, fragment := range unusable[program] {
+	for _, fragment := range unusable(program) {
 		if strings.Contains(lower, fragment) {
 			return true
 		}

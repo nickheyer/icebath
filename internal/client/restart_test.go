@@ -2,6 +2,7 @@ package client
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"connectrpc.com/connect/v2"
@@ -9,6 +10,8 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/server"
 	serverv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/server/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/server/v1/serverv1connect"
+	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1/sessionsv1connect"
 )
 
 func TestRestartedResendClosesItsTransportOnClose(t *testing.T) {
@@ -63,5 +66,41 @@ func TestRestartedResendClosesItsTransportOnClose(t *testing.T) {
 	captured.mu.Unlock()
 	if liveAfter != 0 || openAfter != 0 {
 		t.Fatalf("resent transport still holds connections after Close: live=%d open=%d", liveAfter, openAfter)
+	}
+}
+
+// TestRestartedReceiveDoesNotReplayWithoutRequestID verifies Receive returns the lost-connection error without replaying when a
+// mutating session open omits request_id.
+func TestRestartedReceiveDoesNotReplayWithoutRequestID(t *testing.T) {
+	dir, _, _ := hostedTestServer(t, &testRPC{})
+
+	dialedCount := 0
+	orig := dialLocal
+	dialLocal = func(ctx context.Context, d string, window *Window) (*connect.Client, server.Identity, *ticketed, error) {
+		dialedCount++
+		return orig(ctx, d, window)
+	}
+	t.Cleanup(func() { dialLocal = orig })
+
+	lostErr := connect.NewError(connect.CodeUnavailable, "server restarting")
+	r := &restarted{
+		bounds: &bounds{window: NewWindow("default"), served: &served{dir: dir, instance: "previous-instance"}},
+		ctx:    t.Context(),
+		spec: connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Procedure:  sessionsv1connect.SessionServiceCreateProcedure,
+		},
+		failed:  lostErr,
+		request: &sessionsv1.CreateRequest{},
+		closed:  true,
+	}
+
+	var reply sessionsv1.CreateResponse
+	err := r.Receive(&reply)
+	if !errors.Is(err, lostErr) {
+		t.Fatalf("Receive returned %v, want %v", err, lostErr)
+	}
+	if dialedCount != 0 {
+		t.Fatalf("Receive replayed a request without request_id (%d dial attempts)", dialedCount)
 	}
 }

@@ -35,12 +35,42 @@ const (
 var Errands = []string{ErrandPost, ErrandFiles, ErrandVoice, ErrandEdit, ErrandDelete, ErrandReact, ErrandUnreact, ErrandTyping, ErrandPin,
 	ErrandUnpin, ErrandThread, ErrandRename, ErrandTopic, ErrandDescribe, ErrandHistory}
 
-// errandWords maps each errand action to a verb phrase for error messages.
-var errandWords = map[string]string{ErrandPost: "post messages", ErrandFiles: "post files", ErrandVoice: "post voice messages",
-	ErrandEdit: "edit bot messages", ErrandDelete: "delete messages", ErrandReact: "react to messages",
-	ErrandUnreact: "remove reactions", ErrandTyping: "send typing indicators", ErrandPin: "pin messages",
-	ErrandUnpin: "unpin messages", ErrandThread: "start threads", ErrandRename: "rename threads", ErrandTopic: "find threads by name",
-	ErrandDescribe: "describe a chat", ErrandHistory: "read message history"}
+// errandWords returns the verb phrase error messages use for an errand action, and an empty string when the action is unknown.
+func errandWords(kind string) string {
+	switch kind {
+	case ErrandPost:
+		return "post messages"
+	case ErrandFiles:
+		return "post files"
+	case ErrandVoice:
+		return "post voice messages"
+	case ErrandEdit:
+		return "edit bot messages"
+	case ErrandDelete:
+		return "delete messages"
+	case ErrandReact:
+		return "react to messages"
+	case ErrandUnreact:
+		return "remove reactions"
+	case ErrandTyping:
+		return "send typing indicators"
+	case ErrandPin:
+		return "pin messages"
+	case ErrandUnpin:
+		return "unpin messages"
+	case ErrandThread:
+		return "start threads"
+	case ErrandRename:
+		return "rename threads"
+	case ErrandTopic:
+		return "find threads by name"
+	case ErrandDescribe:
+		return "describe a chat"
+	case ErrandHistory:
+		return "read message history"
+	}
+	return ""
+}
 
 // Errand describes a non-reply chat action performed via Gateway.Carry.
 type Errand struct {
@@ -72,7 +102,7 @@ type Carried struct {
 type Unable struct{ App, Kind string }
 
 func (u Unable) Error() string {
-	return fmt.Sprintf("%s cannot %s.", u.App, strs.Filled(errandWords[u.Kind], u.Kind))
+	return fmt.Sprintf("%s cannot %s.", u.App, strs.Filled(errandWords(u.Kind), u.Kind))
 }
 
 // historyMost caps the number of messages returned by ErrandHistory.
@@ -177,7 +207,7 @@ func (g *Gateway) Carry(ctx context.Context, profile string, errand Errand) (Car
 	}
 	needs := func(what string, given string) error {
 		if strings.TrimSpace(given) == "" {
-			return fmt.Errorf("Missing %s to %s.", what, errandWords[errand.Kind])
+			return fmt.Errorf("Missing %s to %s.", what, errandWords(errand.Kind))
 		}
 		return nil
 	}

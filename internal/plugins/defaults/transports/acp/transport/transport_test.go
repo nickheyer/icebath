@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -13,10 +14,17 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nickheyer/icebath/v2/internal/approvals"
+	approvalsconfig "github.com/nickheyer/icebath/v2/internal/approvals/config"
+	"github.com/nickheyer/icebath/v2/internal/auxiliary"
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/credentials"
+	"github.com/nickheyer/icebath/v2/internal/hooks"
 	"github.com/nickheyer/icebath/v2/internal/models"
 	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/nickheyer/icebath/v2/internal/terminal"
+	"github.com/nickheyer/icebath/v2/internal/tools"
+	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
 	"github.com/nickheyer/icebath/v2/pkg/acp"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
@@ -679,5 +687,403 @@ after <acp_call_1 read {"path":"a.txt"}, x write {}>`,
 		if got := shown(reply); got != want {
 			t.Errorf("shown(%q) = %d, want %d", reply, got, want)
 		}
+	}
+}
+
+// testLocalReg provides a minimal local sh-backed terminal backend for ACP transport tests without importing terminal plugins.
+type testLocalReg struct{}
+
+func (testLocalReg) Backends() []terminal.Backend {
+	return []terminal.Backend{{
+		Name:  "local",
+		Title: "Local",
+		Create: func(_ context.Context, spec *terminal.Spec) (terminal.Environment, error) {
+			return &testLocalEnv{cwd: spec.Cwd}, nil
+		},
+	}}
+}
+
+type testLocalEnv struct {
+	mu  sync.Mutex
+	cwd string
+}
+
+func (e *testLocalEnv) Execute(ctx context.Context, command string, opts terminal.Exec) (*terminal.Result, error) {
+	cmd := exec.CommandContext(ctx, "sh", "-c", command)
+	cmd.Dir = opts.Cwd
+	out, err := cmd.CombinedOutput()
+	code := 0
+	if exited, ok := errors.AsType[*exec.ExitError](err); ok {
+		code = exited.ExitCode()
+		err = nil
+	}
+	return &terminal.Result{Output: string(out), Code: code}, err
+}
+
+func (e *testLocalEnv) Command(_ context.Context, script, dir string) (terminal.Command, error) {
+	return terminal.Command{Argv: []string{"sh", "-c", script}, Dir: dir, Env: os.Environ()}, nil
+}
+
+func (e *testLocalEnv) Cleanup(bool) error      { return nil }
+func (e *testLocalEnv) Backend() string         { return "local" }
+func (e *testLocalEnv) Cwd() string             { e.mu.Lock(); defer e.mu.Unlock(); return e.cwd }
+func (e *testLocalEnv) SetCwd(cwd string)       { e.mu.Lock(); e.cwd = cwd; e.mu.Unlock() }
+func (e *testLocalEnv) TempDir() string         { return os.TempDir() }
+func (e *testLocalEnv) Mount() (string, string) { return "", "" }
+func (e *testLocalEnv) SandboxHome() string     { return "" }
+func (e *testLocalEnv) Persistent() bool        { return false }
+func (e *testLocalEnv) SessionScoped() bool     { return false }
+func (e *testLocalEnv) HostFiles() bool         { return true }
+func (e *testLocalEnv) FetchFile(context.Context, string, string, int) error {
+	return errors.New("not supported")
+}
+func (e *testLocalEnv) FetchRealpath(_ context.Context, remote string) string { return remote }
+
+// wiredFull sets up an ACP registrant wired with approvals, terminal, and tools registries.
+func wiredFull(t *testing.T) (*registrant, *client, *config.Config, *program, *approvals.Approvals, string) {
+	t.Helper()
+	dir := t.TempDir()
+	home := filepath.Join(dir, "home")
+	if err := os.MkdirAll(home, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	t.Setenv(config.ManagedDirEnv, filepath.Join(dir, "managed"))
+	t.Setenv(config.ManagedSystemEnv, "")
+	t.Setenv("ICEBATH_YOLO_MODE", "")
+	t.Setenv("ROBOT_COMMAND", "")
+	t.Setenv("ROBOT_ARGS", "")
+	cfg := config.New(filepath.Join(dir, "icebath"))
+	hk := hooks.New(cfg)
+	gate := approvals.New(cfg, &auxiliary.Auxiliary{}, hk)
+	shells := terminal.New(cfg, hk)
+	shells.Register(testLocalReg{})
+	toolset := tools.New(cfg, hk)
+	providers := provider.New(cfg)
+	providers.Register(kinds{})
+	if err := os.MkdirAll(cfg.ProfileDir("default"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.Load(); err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.Use("default"); err != nil {
+		t.Fatal(err)
+	}
+	settings := cfg.In("default")
+	instance, err := providers.Add(settings, "robot", "", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fake := &program{t: t, state: acp.SessionState{SessionID: "s-full"}, refuse: map[string]error{}}
+	r := &registrant{config: settings, providers: &providers.Registry, tools: &toolset.Registry,
+		approvals: gate, terminal: shells, start: fake.start}
+	route := provider.Route{Provider: instance.ID, Spec: "robot", Model: "robot", Mode: provider.ModeACP}
+	made, err := r.Factories()[provider.ModeACP](route)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		shells.Close()
+		cfg.Close()
+	})
+	return r, made.(*client), settings, fake, gate, home
+}
+
+// TestPermissionsWriteApprovalAndTerminals verifies ACP permission routing through internal/approvals,
+// approval-gated fs/write_text_file, terminal capability advertisement, and the full terminal/* lifecycle and guards.
+func TestPermissionsWriteApprovalAndTerminals(t *testing.T) {
+	r, c, cfg, fake, gate, home := wiredFull(t)
+	if err := cfg.Set(toolsconfig.EditApproval, toolsconfig.EditsAsk); err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.Set(approvalsconfig.Mode, approvalsconfig.Manual); err != nil {
+		t.Fatal(err)
+	}
+
+	const sessID = "acp-test-session"
+	var promptMu sync.Mutex
+	var seen []approvals.Prompt
+	decide := func(p approvals.Prompt) string {
+		promptMu.Lock()
+		seen = append(seen, p)
+		promptMu.Unlock()
+		switch {
+		case strings.Contains(p.Description, "Fetch release notes"):
+			return approvals.Always
+		case strings.Contains(p.Description, "Delete old.log"):
+			return approvals.Deny
+		case strings.Contains(p.Command, "rm -rf"):
+			return approvals.Deny
+		case strings.Contains(p.Description, "denied.txt"):
+			return approvals.Deny
+		default:
+			return approvals.Once
+		}
+	}
+
+	wake := make(chan struct{}, 32)
+	stopWatch := make(chan struct{})
+	gate.Watch(sessID, func() {
+		select {
+		case wake <- struct{}{}:
+		default:
+		}
+	})
+	go func() {
+		for {
+			select {
+			case <-stopWatch:
+				return
+			case <-wake:
+				for _, p := range gate.Pending(sessID) {
+					gate.Resolve(sessID, approvals.Answer{ID: p.ID, Choice: decide(p)})
+				}
+			}
+		}
+	}()
+	t.Cleanup(func() {
+		close(stopWatch)
+		gate.Unwatch(sessID, "test ended")
+	})
+
+	var (
+		editOutcome   acp.RequestPermissionResponse
+		alwaysOutcome acp.RequestPermissionResponse
+		denyOutcome   acp.RequestPermissionResponse
+		execOutcome   acp.RequestPermissionResponse
+		writeOK       error
+		writeDenied   error
+		termOut       acp.TerminalOutputResponse
+		termWait      acp.TerminalExitStatus
+		afterRelease  error
+		killedWait    acp.TerminalExitStatus
+		escapedErr    error
+		envBlockedErr error
+		dangerTermErr error
+	)
+
+	fake.answer = func(p *program, session string) (acp.PromptResponse, error) {
+		ctx := context.Background()
+		editTitle := "Update README.md"
+		oldText := "old\n"
+		if err := p.conn.Call(ctx, acp.MethodSessionRequestPermission, acp.RequestPermissionRequest{
+			SessionID: session,
+			ToolCall: acp.ToolCallUpdate{
+				ToolCallID: "tc-edit",
+				Kind:       acp.KindEdit,
+				Title:      &editTitle,
+				Content:    []acp.ToolCallContent{{Diff: &acp.Diff{Path: filepath.Join(home, "README.md"), OldText: &oldText, NewText: "new\n"}}},
+			},
+			Options: []acp.PermissionOption{
+				{OptionID: "opt-once", Name: "Allow once", Kind: acp.AllowOnce},
+				{OptionID: "opt-always", Name: "Always allow", Kind: acp.AllowAlways},
+				{OptionID: "opt-reject", Name: "Reject", Kind: acp.RejectOnce},
+			},
+		}, &editOutcome); err != nil {
+			t.Errorf("edit permission call failed: %v", err)
+		}
+
+		fetchTitle := "Fetch release notes"
+		if err := p.conn.Call(ctx, acp.MethodSessionRequestPermission, acp.RequestPermissionRequest{
+			SessionID: session,
+			ToolCall:  acp.ToolCallUpdate{ToolCallID: "tc-fetch", Kind: acp.KindFetch, Title: &fetchTitle, RawInput: map[string]any{"url": "https://example.com"}},
+			Options: []acp.PermissionOption{
+				{OptionID: "opt-once", Name: "Allow once", Kind: acp.AllowOnce},
+				{OptionID: "opt-always", Name: "Always allow", Kind: acp.AllowAlways},
+				{OptionID: "opt-reject", Name: "Reject", Kind: acp.RejectOnce},
+			},
+		}, &alwaysOutcome); err != nil {
+			t.Errorf("fetch permission call failed: %v", err)
+		}
+
+		deleteTitle := "Delete old.log"
+		if err := p.conn.Call(ctx, acp.MethodSessionRequestPermission, acp.RequestPermissionRequest{
+			SessionID: session,
+			ToolCall:  acp.ToolCallUpdate{ToolCallID: "tc-del", Kind: acp.KindDelete, Title: &deleteTitle},
+			Options: []acp.PermissionOption{
+				{OptionID: "opt-once", Name: "Allow once", Kind: acp.AllowOnce},
+				{OptionID: "opt-reject", Name: "Reject", Kind: acp.RejectOnce},
+			},
+		}, &denyOutcome); err != nil {
+			t.Errorf("delete permission call failed: %v", err)
+		}
+
+		execTitle := "Clean temp folder"
+		if err := p.conn.Call(ctx, acp.MethodSessionRequestPermission, acp.RequestPermissionRequest{
+			SessionID: session,
+			ToolCall:  acp.ToolCallUpdate{ToolCallID: "tc-exec", Kind: acp.KindExecute, Title: &execTitle, RawInput: map[string]any{"command": "rm -rf ./tmp-dir"}},
+			Options: []acp.PermissionOption{
+				{OptionID: "opt-once", Name: "Allow once", Kind: acp.AllowOnce},
+				{OptionID: "opt-reject", Name: "Reject", Kind: acp.RejectOnce},
+			},
+		}, &execOutcome); err != nil {
+			t.Errorf("execute permission call failed: %v", err)
+		}
+
+		writeOK = p.conn.Call(ctx, acp.MethodFSWriteTextFile, acp.WriteTextFileRequest{
+			SessionID: session,
+			Path:      filepath.Join(home, "approved.txt"),
+			Content:   "approved content",
+		}, nil)
+		writeDenied = p.conn.Call(ctx, acp.MethodFSWriteTextFile, acp.WriteTextFileRequest{
+			SessionID: session,
+			Path:      filepath.Join(home, "denied.txt"),
+			Content:   "blocked content",
+		}, nil)
+
+		// Terminal lifecycle: create with env and OutputByteLimit, wait_for_exit, output, release.
+		limit := 10
+		var created acp.CreateTerminalResponse
+		if err := p.conn.Call(ctx, acp.MethodTerminalCreate, acp.CreateTerminalRequest{
+			SessionID:       session,
+			Command:         "sh",
+			Args:            []string{"-c", `printf 'prefix-%s-tail' "$GREETING"`},
+			Cwd:             home,
+			Env:             []acp.Named{{Name: "GREETING", Value: "hello"}},
+			OutputByteLimit: &limit,
+		}, &created); err != nil {
+			t.Errorf("terminal/create failed: %v", err)
+		} else {
+			if err := p.conn.Call(ctx, acp.MethodTerminalWaitForExit, acp.TerminalRequest{SessionID: session, TerminalID: created.TerminalID}, &termWait); err != nil {
+				t.Errorf("terminal/wait_for_exit failed: %v", err)
+			}
+			if err := p.conn.Call(ctx, acp.MethodTerminalOutput, acp.TerminalRequest{SessionID: session, TerminalID: created.TerminalID}, &termOut); err != nil {
+				t.Errorf("terminal/output failed: %v", err)
+			}
+			if err := p.conn.Call(ctx, acp.MethodTerminalRelease, acp.TerminalRequest{SessionID: session, TerminalID: created.TerminalID}, nil); err != nil {
+				t.Errorf("terminal/release failed: %v", err)
+			}
+			afterRelease = p.conn.Call(ctx, acp.MethodTerminalOutput, acp.TerminalRequest{SessionID: session, TerminalID: created.TerminalID}, nil)
+		}
+
+		// Terminal kill + wait_for_exit + release.
+		var sleeping acp.CreateTerminalResponse
+		if err := p.conn.Call(ctx, acp.MethodTerminalCreate, acp.CreateTerminalRequest{
+			SessionID: session,
+			Command:   "sleep 30",
+			Cwd:       home,
+		}, &sleeping); err != nil {
+			t.Errorf("terminal/create (sleep) failed: %v", err)
+		} else {
+			if err := p.conn.Call(ctx, acp.MethodTerminalKill, acp.TerminalRequest{SessionID: session, TerminalID: sleeping.TerminalID}, nil); err != nil {
+				t.Errorf("terminal/kill failed: %v", err)
+			}
+			if err := p.conn.Call(ctx, acp.MethodTerminalWaitForExit, acp.TerminalRequest{SessionID: session, TerminalID: sleeping.TerminalID}, &killedWait); err != nil {
+				t.Errorf("terminal/wait_for_exit (killed) failed: %v", err)
+			}
+			if err := p.conn.Call(ctx, acp.MethodTerminalRelease, acp.TerminalRequest{SessionID: session, TerminalID: sleeping.TerminalID}, nil); err != nil {
+				t.Errorf("terminal/release (killed) failed: %v", err)
+			}
+		}
+
+		// Terminal guards: cwd escape, internal env override, and dangerous command refused via approvals.
+		escapedErr = p.conn.Call(ctx, acp.MethodTerminalCreate, acp.CreateTerminalRequest{
+			SessionID: session,
+			Command:   "pwd",
+			Cwd:       filepath.Dir(home),
+		}, nil)
+		envBlockedErr = p.conn.Call(ctx, acp.MethodTerminalCreate, acp.CreateTerminalRequest{
+			SessionID: session,
+			Command:   "env",
+			Cwd:       home,
+			Env:       []acp.Named{{Name: "ICEBATH_YOLO_MODE", Value: "1"}},
+		}, nil)
+		dangerTermErr = p.conn.Call(ctx, acp.MethodTerminalCreate, acp.CreateTerminalRequest{
+			SessionID: session,
+			Command:   "rm -rf ./tmp-dir",
+			Cwd:       home,
+		}, nil)
+
+		if got := selectPermissionOption([]acp.PermissionOption{
+			{OptionID: "opt-once", Kind: acp.AllowOnce},
+			{OptionID: "opt-reject", Kind: acp.RejectOnce},
+		}, false, false, true); !got.Cancelled || got.OptionID != "" {
+			t.Errorf("canceled permission outcome = %+v, want Cancelled=true", got)
+		}
+
+		p.says(session, "All checked.", false)
+		return acp.PromptResponse{StopReason: acp.StopEndTurn}, nil
+	}
+
+	resp, err := c.Stream(t.Context(), &provider.Request{
+		Config:    cfg,
+		SessionID: sessID,
+		Source:    "tui",
+		Messages:  []*sessionsv1.Message{{Role: sessionsv1.Role_ROLE_USER, Text: "Test ACP capabilities"}},
+	}, nil)
+	if err != nil || resp.Message.GetText() != "All checked." {
+		t.Fatalf("Stream returned resp=%+v err=%v", resp, err)
+	}
+
+	// Verify capabilities advertised during Stream vs model List.
+	if len(fake.hello) != 1 || !fake.hello[0].ClientCapabilities.Terminal || !fake.hello[0].ClientCapabilities.FS.WriteTextFile {
+		t.Errorf("Stream initialize capabilities = %+v, want Terminal=true and WriteTextFile=true", fake.hello[0].ClientCapabilities)
+	}
+	fake.state.Models = &acp.SessionModelState{AvailableModels: []acp.ModelInfo{{ModelID: "m1"}}}
+	r.List(t.Context(), &models.Env{Config: cfg, Route: c.route})
+	if last := fake.hello[len(fake.hello)-1]; last.ClientCapabilities.Terminal || last.ClientCapabilities.FS.WriteTextFile {
+		t.Errorf("List exposed capabilities: %+v", last.ClientCapabilities)
+	}
+
+	// Verify permission option mapping.
+	if editOutcome.Outcome.OptionID != "opt-once" || editOutcome.Outcome.Cancelled {
+		t.Errorf("edit permission outcome = %+v, want opt-once", editOutcome.Outcome)
+	}
+	if alwaysOutcome.Outcome.OptionID != "opt-always" || alwaysOutcome.Outcome.Cancelled {
+		t.Errorf("fetch permission outcome = %+v, want opt-always", alwaysOutcome.Outcome)
+	}
+	if denyOutcome.Outcome.OptionID != "opt-reject" || denyOutcome.Outcome.Cancelled {
+		t.Errorf("delete permission outcome = %+v, want opt-reject", denyOutcome.Outcome)
+	}
+	if execOutcome.Outcome.OptionID != "opt-reject" || execOutcome.Outcome.Cancelled {
+		t.Errorf("dangerous execute permission outcome = %+v, want opt-reject", execOutcome.Outcome)
+	}
+
+	// Verify approval-gated fs/write_text_file.
+	if writeOK != nil {
+		t.Errorf("approved fs/write_text_file failed: %v", writeOK)
+	}
+	if data, err := os.ReadFile(filepath.Join(home, "approved.txt")); err != nil || string(data) != "approved content" {
+		t.Errorf("approved.txt content = %q (%v), want approved content", data, err)
+	}
+	if writeDenied == nil {
+		t.Error("denied fs/write_text_file succeeded, want error")
+	}
+	if _, err := os.Stat(filepath.Join(home, "denied.txt")); err == nil {
+		t.Error("denied.txt was created despite user denial")
+	}
+
+	// Verify terminal output, byte-limit front truncation, exit status, kill signal, and release.
+	if termWait.ExitCode == nil || *termWait.ExitCode != 0 || termWait.Signal != nil {
+		t.Errorf("terminal wait_for_exit = %+v, want exitCode=0", termWait)
+	}
+	if termOut.Output != "hello-tail" || !termOut.Truncated || termOut.ExitStatus == nil || termOut.ExitStatus.ExitCode == nil || *termOut.ExitStatus.ExitCode != 0 {
+		t.Errorf("terminal output = %+v, want output=hello-tail truncated=true exitCode=0", termOut)
+	}
+	if released, ok := errors.AsType[*acp.Error](afterRelease); !ok || released.Code != acp.CodeResourceNotFound {
+		t.Errorf("terminal/output after release = %v, want CodeResourceNotFound", afterRelease)
+	}
+	if killedWait.Signal == nil || *killedWait.Signal != "SIGTERM" {
+		t.Errorf("killed terminal wait_for_exit = %+v, want signal SIGTERM", killedWait)
+	}
+
+	// Verify terminal guards consulted approvals and blocked escapes/env overrides.
+	if escaped, ok := errors.AsType[*acp.Error](escapedErr); !ok || escaped.Code != acp.CodeInvalidParams {
+		t.Errorf("escaped cwd error = %v, want CodeInvalidParams", escapedErr)
+	}
+	if envErr, ok := errors.AsType[*acp.Error](envBlockedErr); !ok || envErr.Code != acp.CodeInvalidParams {
+		t.Errorf("ICEBATH_ env error = %v, want CodeInvalidParams", envBlockedErr)
+	}
+	if dangerErr, ok := errors.AsType[*acp.Error](dangerTermErr); !ok || dangerErr.Code != acp.CodeInvalidParams {
+		t.Errorf("dangerous terminal command error = %v, want CodeInvalidParams", dangerTermErr)
+	}
+
+	promptMu.Lock()
+	promptCount := len(seen)
+	promptMu.Unlock()
+	// 4 permission requests + 2 file writes (approved + denied) + 1 dangerous terminal/create = 7 approval consultations.
+	if promptCount < 7 {
+		t.Errorf("approvals consulted %d times, want at least 7", promptCount)
 	}
 }

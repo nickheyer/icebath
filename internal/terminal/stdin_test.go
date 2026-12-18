@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -262,6 +263,27 @@ func TestARefusedWriteSendsNothingToTheProcess(t *testing.T) {
 	r.Write(nil, "", c.j.ID, "x", recording(&asks))
 	if len(asks) != 1 || asks[0].sent != "after"+ptyEnter {
 		t.Fatalf("subsequent check received %+v, want only accepted text", asks)
+	}
+}
+
+// A write that leaves a pending line longer than typedKept sends nothing, says why, and adds nothing to the input history.
+func TestALineOverTheLimitIsNotSent(t *testing.T) {
+	t.Parallel()
+	r := newJobs(&Terminal{})
+	c := catting(t, r, "proc_w4over")
+	report := r.Write(nil, "", c.j.ID, strings.Repeat("y", typedKept+1), nil)
+	want := "The input was not sent because the line exceeds the " + strconv.Itoa(typedKept) + "-byte limit. Send Enter before the line " +
+		"reaches that length."
+	if report.Status != "error" || report.Error != want || report.BytesWritten != nil {
+		t.Fatalf("long write reported %+v", report)
+	}
+	var asks []asked
+	r.Submit(nil, "", c.j.ID, "after", recording(&asks))
+	if len(asks) != 1 || asks[0].sent != "" {
+		t.Fatalf("check after the refused line received %+v, want one check with empty earlier input", asks)
+	}
+	if seen := c.until(t, "after"); strings.Contains(seen, "yyyy") {
+		t.Fatalf("refused line reached process: %q", seen)
 	}
 }
 

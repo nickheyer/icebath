@@ -92,7 +92,7 @@ func goalAgent(t *testing.T, store sessions.Registrant) *Agent {
 	if err := cfg.Use("default"); err != nil {
 		t.Fatal(err)
 	}
-	return &Agent{ctx: t.Context(), config: cfg, sessions: &host.Registry}
+	return newTestAgent(t, cfg, &host.Registry)
 }
 
 // Verify that goal reads follow compression-chain tips across concurrent continuation publishes.
@@ -195,5 +195,26 @@ func TestATreeAnActiveGoalWorksInStays(t *testing.T) {
 	store.failing = true
 	if why := holds(ctx, tree); why != "unreadable" {
 		t.Errorf("Holds = %q on store error, want \"unreadable\"", why)
+	}
+}
+
+// Verify that parseContract files each known line prefix under its contract field and keeps every other line in the headline, and that
+// replyObject finds the object a judge reply wraps in other text.
+func TestGoalContractFieldsAndJudgeObjects(t *testing.T) {
+	headline, contract := parseContract("Ship the fix\nGoal: tests pass\nVerify: make test is green\nMust not: touch the API\n" +
+		"Scope: server only\nGive up when: CI is down\nNote: keep it short\nDone:")
+	if want := "Ship the fix Note: keep it short Done:"; headline != want {
+		t.Errorf("headline = %q, want %q", headline, want)
+	}
+	want := goalContract{Outcome: "tests pass", Verification: "make test is green", Constraints: "touch the API", Boundaries: "server only",
+		StopWhen: "CI is down"}
+	if contract != want {
+		t.Errorf("contract = %+v, want %+v", contract, want)
+	}
+	if got := replyObject(`The verdict is {"done": true} as checked.`); got == nil || got["done"] != true {
+		t.Errorf("replyObject(wrapped object) = %v, want done", got)
+	}
+	if got := replyObject("no object here"); got != nil {
+		t.Errorf("replyObject(plain text) = %v, want nil", got)
 	}
 }

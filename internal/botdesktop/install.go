@@ -255,7 +255,7 @@ func keepInstalled(cfg *config.Config) {
 	if manager == "" {
 		return
 	}
-	lines := append([]string{manager}, Packages[manager]...)
+	lines := append([]string{manager}, Packages()[manager]...)
 	if err := fsx.Write(filepath.Join(cfg.Dir(), installedRecord), []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
 		log.Warn().Err(err).Msg("Failed to record installed agent desktop packages for uninstall")
 	}

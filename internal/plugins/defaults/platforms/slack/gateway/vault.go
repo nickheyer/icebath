@@ -60,12 +60,13 @@ func (a *app) askCode(ctx context.Context, chat gateway.Chat, user, site, hint s
 	submit func(code string) bool) error {
 	token := rand.Text()
 	title := "Verification code for " + site
-	body := "The page at " + escaped.Replace(site) + " sent you a one-time code. Press Enter code to type it privately. It is never " +
+	escape := escaped()
+	body := "The page at " + escape.Replace(site) + " sent you a one-time code. Press Enter code to type it privately. It is never " +
 		"posted in this chat."
 	if hint = strs.Line(hint); hint != "" {
-		body += "\n" + escaped.Replace(strs.Head(hint, hintLimit))
+		body += "\n" + escape.Replace(strs.Head(hint, hintLimit))
 	}
-	text := strs.Head("*"+escaped.Replace(title)+"*\n"+body, sectionText)
+	text := strs.Head("*"+escape.Replace(title)+"*\n"+body, sectionText)
 	button := slack.NewButtonBlockElement(codeOpen, token, slack.NewTextBlockObject(slack.PlainTextType, "Enter code", false, false))
 	button.Style = slack.StylePrimary
 	blocks := []slack.Block{slack.NewSectionBlock(slack.NewTextBlockObject(slack.MarkdownType, text, false, false), nil, nil),

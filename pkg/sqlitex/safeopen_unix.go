@@ -36,8 +36,9 @@ type parked struct {
 // safeFiles retains descriptors opened by OpenRegular on SQLite databases, sidecars, or files concurrently held open by other descriptors
 // in this process so closing a RegularFile never drops process-wide POSIX fcntl record locks. A descriptor stays parked only while closing
 // it could drop locks: releaseParked closes it once no other process descriptor references the file and either the file is unlinked,
-// was parked only due to a concurrent descriptor, or sits under a root where the owner ensures connections are not opening.
-var safeFiles = struct {
+// was parked only due to a concurrent descriptor, or sits under a root where the owner ensures connections are not opening. The maps are
+// made on first write.
+var safeFiles struct {
 	mu sync.Mutex
 	// All parked descriptors, plus the primary parked descriptor per file ID shared by later readers.
 	parked []*parked
@@ -45,7 +46,7 @@ var safeFiles = struct {
 	// All active and parked file descriptors managed by OpenRegular.
 	fds   map[int]bool
 	clock uint64
-}{byID: map[guardFile]*parked{}, fds: map[int]bool{}}
+}
 
 // parkedFloor and parkedCeiling bound how many parked descriptors are kept before the least recently used are closed: an eighth of the
 // descriptors this process may open, within these.
@@ -108,18 +109,23 @@ func nonSafeDescriptors() ([]Descriptor, bool) {
 	return slices.DeleteFunc(own, func(d Descriptor) bool { return safeFiles.fds[d.FD] }), true
 }
 
-// descriptorOpenElsewhere reports whether any descriptor in this process outside safeFiles refers to id (or whether enumeration failed).
-func descriptorOpenElsewhere(id guardFile) bool {
-	descriptors, listed := nonSafeDescriptors()
-	if !listed {
-		return true
-	}
+// descriptorHasID reports whether any entry in descriptors refers to id.
+func descriptorHasID(descriptors []Descriptor, id guardFile) bool {
 	for _, d := range descriptors {
 		if d.Dev == id.dev && d.Ino == id.ino {
 			return true
 		}
 	}
 	return false
+}
+
+// descriptorOpenElsewhere reports whether any descriptor in this process outside safeFiles refers to id (or whether enumeration failed).
+func descriptorOpenElsewhere(id guardFile) bool {
+	descriptors, listed := nonSafeDescriptors()
+	if !listed {
+		return true
+	}
+	return descriptorHasID(descriptors, id)
 }
 
 // sqliteDescriptorHeld reports whether descriptors contains an open descriptor on id reading as a SQLite database or active sidecar.
@@ -200,8 +206,9 @@ func OpenRegular(path string) (*RegularFile, os.FileInfo, error) {
 		return nil, info, ErrNotRegular
 	}
 	releaseParked("")
-	if id, ok := fileIDOf(info); ok {
-		if kept := reusableSafeFile(id); kept != nil {
+	statID, hasStatID := fileIDOf(info)
+	if hasStatID {
+		if kept := reusableSafeFile(statID); kept != nil {
 			// A parked descriptor keeps its original open permissions, so recheck read access for each new caller.
 			if err := checkReadAccess(path); err != nil {
 				returnSafeFile(kept)
@@ -223,10 +230,6 @@ func OpenRegular(path string) (*RegularFile, os.FileInfo, error) {
 			return &RegularFile{info: cur, name: path}, cur, nil
 		}
 	}
-	mustKeep := false
-	if id, ok := fileIDOf(info); ok && descriptorOpenElsewhere(id) {
-		mustKeep = true
-	}
 	f, err := os.OpenFile(path, os.O_RDONLY|unix.O_NONBLOCK|unix.O_NOCTTY, 0)
 	if err != nil {
 		return nil, nil, err
@@ -234,6 +237,9 @@ func OpenRegular(path string) (*RegularFile, os.FileInfo, error) {
 	fd := rawFD(f)
 	safeFiles.mu.Lock()
 	if fd >= 0 {
+		if safeFiles.fds == nil {
+			safeFiles.fds = map[int]bool{}
+		}
 		safeFiles.fds[fd] = true
 	}
 	safeFiles.mu.Unlock()
@@ -248,14 +254,20 @@ func OpenRegular(path string) (*RegularFile, os.FileInfo, error) {
 		return nil, opened, ErrNotRegular
 	}
 	openedID, hasID := fileIDOf(opened)
-	if !hasID || descriptorOpenElsewhere(openedID) {
-		mustKeep = true
-	}
 	var head []byte
 	if fd >= 0 && hasID {
 		head, _ = preadOn(fd, openedID.dev, openedID.ino, len(sqliteMagic))
 	}
-	if maybe := mayBeSQLiteFile(opened, path, head); mustKeep || maybe {
+	maybe := mayBeSQLiteFile(opened, path, head)
+	mustKeep := !hasID
+	if !maybe && !mustKeep {
+		// List descriptors once after open and match both pre-open and post-open identities against the same slice.
+		descriptors, listed := nonSafeDescriptors()
+		if !listed || descriptorHasID(descriptors, openedID) || (hasStatID && statID != openedID && descriptorHasID(descriptors, statID)) {
+			mustKeep = true
+		}
+	}
+	if mustKeep || maybe {
 		kept := parkSafeFile(f, fd, opened, path, !maybe, true)
 		return &RegularFile{file: f, info: opened, name: path, done: kept.returned}, opened, nil
 	}
@@ -266,6 +278,7 @@ func OpenRegular(path string) (*RegularFile, os.FileInfo, error) {
 		if fd >= 0 && curOK {
 			latestHead, _ = preadOn(fd, curID.dev, curID.ino, len(sqliteMagic))
 		}
+		// Only list descriptors again when the file is not already known to be SQLite-like.
 		maybe := statErr != nil || !curOK || mayBeSQLiteFile(cur, path, latestHead)
 		if maybe || descriptorOpenElsewhere(curID) {
 			parkSafeFile(f, fd, cur, path, !maybe, false)
@@ -327,6 +340,9 @@ func parkSafeFile(f *os.File, fd int, info os.FileInfo, path string, plain, held
 	kept.id, kept.known = fileIDOf(info)
 	safeFiles.parked = append(safeFiles.parked, kept)
 	if kept.known && safeFiles.byID[kept.id] == nil {
+		if safeFiles.byID == nil {
+			safeFiles.byID = map[guardFile]*parked{}
+		}
 		safeFiles.byID[kept.id] = kept
 	}
 	return kept

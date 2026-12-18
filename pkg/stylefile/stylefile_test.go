@@ -180,15 +180,16 @@ func TestColorReadsRRGGBB(t *testing.T) {
 
 // Verify that glyph names fold uniquely and built-in style names are sorted and include DefaultName.
 func TestTheFormatListsAgree(t *testing.T) {
-	if len(folded) != len(shapes) {
-		t.Errorf("%d glyph names fold to %d forms", len(shapes), len(folded))
+	names := folded()
+	if len(names) != len(shapes()) {
+		t.Errorf("%d glyph names fold to %d forms", len(shapes()), len(names))
 	}
 	for name, shape := range Glyphs() {
 		if shape < Text || shape > Fixed {
 			t.Errorf("glyph %s has invalid shape %d", name, shape)
 		}
-		if folded[Fold(name)] != name {
-			t.Errorf("glyph %s folds to %s, mapped to %s", name, Fold(name), folded[Fold(name)])
+		if names[Fold(name)] != name {
+			t.Errorf("glyph %s folds to %s, mapped to %s", name, Fold(name), names[Fold(name)])
 		}
 	}
 	if !slices.IsSorted(Builtin()) || !slices.Contains(Builtin(), DefaultName) {

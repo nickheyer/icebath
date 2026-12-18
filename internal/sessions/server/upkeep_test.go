@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"testing"
 
 	"google.golang.org/protobuf/proto"
@@ -133,11 +134,88 @@ func TestBlockedArchiveReplayStaysWithinNamedIDs(t *testing.T) {
 	}
 }
 
+func TestDryRunGuardsPruneAndArchive(t *testing.T) {
+	store := &archiving{rows: map[string]*sessionsv1.Session{
+		"free": {Id: "free", Profile: "default"},
+		"held": {Id: "held", Profile: "default"},
+	}, receipts: map[string]authority.Mutated{}}
+	srv := archiveService(t, store)
+	srv.sessions.Guarding(func(_ context.Context, id string) error {
+		if id == "held" {
+			return sessions.ErrNotFound
+		}
+		return nil
+	})
+	pruned, err := srv.Prune(t.Context(), &sessionsv1.PruneRequest{Filter: &sessionsv1.Filter{}, DryRun: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pruned.GetSessions()) != 1 || pruned.GetSessions()[0].GetId() != "free" ||
+		pruned.GetOwned() != 1 || !slices.Equal(pruned.GetSkipped(), []string{"held"}) {
+		t.Fatalf("Prune dry run = %v, want sessions=[free] owned=1 skipped=[held]", pruned)
+	}
+	archived, err := srv.Archive(t.Context(), &sessionsv1.ArchiveRequest{Filter: &sessionsv1.Filter{}, DryRun: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(archived.GetSessions()) != 1 || archived.GetSessions()[0].GetId() != "free" || archived.GetOwned() != 1 {
+		t.Fatalf("Archive dry run = %v, want sessions=[free] owned=1", archived)
+	}
+	if store.rows["free"].GetArchived() || store.rows["held"].GetArchived() {
+		t.Fatal("dry run modified session archived state")
+	}
+}
+
+func TestBlockedArchivedReplayCountsAsOwned(t *testing.T) {
+	store := &archiving{rows: map[string]*sessionsv1.Session{
+		"done": {Id: "done", Profile: "default", Archived: true},
+	}, receipts: map[string]authority.Mutated{}}
+	srv := archiveService(t, store)
+	srv.sessions.Guarding(func(_ context.Context, id string) error {
+		if id == "done" {
+			return sessions.ErrNotFound
+		}
+		return nil
+	})
+	got, err := srv.Archive(t.Context(), &sessionsv1.ArchiveRequest{
+		RequestId: "retry-archived",
+		Filter:    &sessionsv1.Filter{Ids: []string{"done"}, IncludeArchived: true},
+	})
+	if err != nil || got.GetOwned() != 1 || got.GetArchived() != 0 || len(store.receipts) != 0 {
+		t.Fatalf("blocked archived replay returned %v, %v with receipts %v", got, err, store.receipts)
+	}
+}
+
 func (a *archiving) Sessions(_ context.Context, ids []string) ([]*sessionsv1.Session, error) {
 	var out []*sessionsv1.Session
 	for _, id := range ids {
 		if row := a.rows[id]; row != nil {
 			out = append(out, proto.CloneOf(row))
+		}
+	}
+	return out, nil
+}
+
+func (a *archiving) Tip(_ context.Context, id string) (string, error)    { return id, nil }
+func (a *archiving) Lineage(context.Context, string) ([]string, error)   { return nil, nil }
+func (a *archiving) Delegates(context.Context, string) ([]string, error) { return nil, nil }
+func (a *archiving) Bindings() authority.Bindings                        { return nil }
+func (a *archiving) CountPrune(context.Context, *sessionsv1.Filter) (*sessionsv1.PruneCounts, error) {
+	return &sessionsv1.PruneCounts{Matches: int64(len(a.rows))}, nil
+}
+
+func (a *archiving) Prune(_ context.Context, request *sessionsv1.PruneRequest) (*sessionsv1.PruneResponse, error) {
+	out := &sessionsv1.PruneResponse{}
+	ids := request.GetFilter().GetIds()
+	if len(ids) == 0 {
+		for id := range a.rows {
+			ids = append(ids, id)
+		}
+		slices.Sort(ids)
+	}
+	for _, id := range ids {
+		if row := a.rows[id]; row != nil && row.GetProfile() == request.GetFilter().GetProfile() {
+			out.Sessions = append(out.Sessions, proto.CloneOf(row))
 		}
 	}
 	return out, nil
@@ -198,6 +276,10 @@ func (r archivingRuntime) Mutate(_ context.Context, _ authority.Epoch, m authori
 func (r archivingRuntime) MutationReceipt(_ context.Context, _ authority.Principal, session, request string) (map[string]any, bool, error) {
 	stored, ok := r.a.receipts[session+"\x00"+request]
 	return stored.Result, ok, nil
+}
+
+func (r archivingRuntime) DeleteFootprint(context.Context, string, *authority.OwnerRule) (authority.Footprint, error) {
+	return authority.Footprint{}, nil
 }
 
 // archiveService creates a sessions service backed by store in the default profile.

@@ -48,7 +48,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 		Usage: "[@profile]",
 		Open: func(kit *tui.Kit, argument string) tea.Cmd {
 			name, _ := profile.Split(argument)
-			p := &page{kit: kit, service: service, folder: kit.Env.WorkDir(), steps: slices.Clone(verifytools.Steps),
+			p := &page{kit: kit, service: service, folder: kit.Env.WorkDir(), steps: verifytools.Steps(),
 				limit: seconds(recipes.PhaseTimeout), wait: seconds(recipes.ReadyTimeout)}
 			// Associate runs opened beside a session window with that session and profile unless another profile is given.
 			if shown, ok := kit.Focused().(tui.Sessioned); ok && (name == "" || name == shown.Profile()) {
@@ -128,7 +128,7 @@ func (p *page) open() tea.Cmd {
 // order builds the current list of actions and option rows.
 func (p *page) order() []row {
 	chosen := make([]string, 0, len(p.steps))
-	for _, step := range verifytools.Steps {
+	for _, step := range verifytools.Steps() {
 		if slices.Contains(p.steps, step) {
 			chosen = append(chosen, strings.ToLower(verifytools.Word(step)))
 		}
@@ -155,11 +155,11 @@ func (p *page) order() []row {
 
 // stepsValue formats the selected phases, or "All" if all are enabled.
 func (p *page) stepsValue() string {
-	if len(p.steps) == len(verifytools.Steps) {
+	if len(p.steps) == len(verifytools.Steps()) {
 		return "All"
 	}
 	var words []string
-	for _, step := range verifytools.Steps {
+	for _, step := range verifytools.Steps() {
 		if slices.Contains(p.steps, step) {
 			words = append(words, verifytools.Word(step))
 		}
@@ -177,7 +177,7 @@ func (p *page) portValue() string {
 // run starts verification for the selected phases.
 func (p *page) run() tea.Cmd {
 	request := &verifyv1.RunRequest{Save: p.save}
-	if len(p.steps) < len(verifytools.Steps) {
+	if len(p.steps) < len(verifytools.Steps()) {
 		request.Phases, request.SkipStart = slices.Clone(p.steps), !slices.Contains(p.steps, "start")
 	}
 	return p.verify("Verify", request)
@@ -186,14 +186,14 @@ func (p *page) run() tea.Cmd {
 // chooseSteps opens a form to toggle verification phases.
 func (p *page) chooseSteps() tea.Cmd {
 	var fields []cards.Field
-	for _, step := range verifytools.Steps {
+	for _, step := range verifytools.Steps() {
 		fields = append(fields, cards.Field{ID: step, Label: verifytools.Word(step), Kind: cards.FieldBool,
-			Value: strconv.FormatBool(slices.Contains(p.steps, step)), Help: stepHelp[step]})
+			Value: strconv.FormatBool(slices.Contains(p.steps, step)), Help: stepHelp(step)})
 	}
 	f := p.kit.Flow(p.hub, "Steps")
 	return f.Ask("Select phases to run, in order.", fields, "Keep", func(values map[string]string) tea.Cmd {
 		var steps []string
-		for _, step := range verifytools.Steps {
+		for _, step := range verifytools.Steps() {
 			if values[step] == "true" {
 				steps = append(steps, step)
 			}
@@ -207,12 +207,19 @@ func (p *page) chooseSteps() tea.Cmd {
 	})
 }
 
-// stepHelp describes each verification phase.
-var stepHelp = map[string]string{
-	"bootstrap": "Install project dependencies.",
-	"build":     "Build the project.",
-	"test":      "Run tests and checks.",
-	"start":     "Start the app, wait for readiness, and stop it.",
+// stepHelp describes a verification phase, or returns "" for an unknown phase.
+func stepHelp(step string) string {
+	switch step {
+	case "bootstrap":
+		return "Install project dependencies."
+	case "build":
+		return "Build the project."
+	case "test":
+		return "Run tests and checks."
+	case "start":
+		return "Start the app, wait for readiness, and stop it."
+	}
+	return ""
 }
 
 // changePort opens a form to configure the readiness check port.

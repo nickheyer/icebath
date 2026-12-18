@@ -249,17 +249,11 @@ func startHold(t *testing.T, tj *Trajectories, host *fakeHost) {
 		host.waitPasses(t, 1)
 		host.settle(t)
 	} else {
-		deadline := time.Now().Add(5 * time.Second)
-		for time.Now().Before(deadline) {
-			tj.mu.Lock()
-			up := tj.up
-			tj.mu.Unlock()
-			if up {
-				return
-			}
-			time.Sleep(5 * time.Millisecond)
+		waitCtx, stopWait := context.WithTimeout(t.Context(), 5*time.Second)
+		defer stopWait()
+		if err := tj.awaitUp(waitCtx); err != nil {
+			t.Fatalf("Hold did not become ready: %v", err)
 		}
-		t.Fatal("Hold did not become ready")
 	}
 }
 

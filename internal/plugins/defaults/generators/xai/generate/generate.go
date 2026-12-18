@@ -103,7 +103,7 @@ func (s *Services) Ready(cfg *config.Config) bool {
 
 // headers returns standard HTTP headers for xAI API requests.
 func headers(key string) map[string]string {
-	return map[string]string{"Authorization": "Bearer " + key, "Content-Type": "application/json", "User-Agent": generation.Agent}
+	return map[string]string{"Authorization": "Bearer " + key, "Content-Type": "application/json", "User-Agent": generation.Agent()}
 }
 
 // routeHeaders returns xAI API request headers including any custom headers or key formatting on the profile's xAI route.

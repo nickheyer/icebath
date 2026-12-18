@@ -10,13 +10,16 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"sync"
 
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
 // ambientToken matches the body of an ambient token endpoint that is a bare token: a JWT (three or more dotted segments) or a long
 // opaque bearer. Short bare words such as "unauthorized" share the alphabet but are plain-text error bodies and must fail closed.
-var ambientToken = regexp.MustCompile(`^(?:[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+){2,}|[A-Za-z0-9_-]{32,})$`)
+var ambientToken = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^(?:[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+){2,}|[A-Za-z0-9_-]{32,})$`)
+})
 
 // ErrNoIdentity reports that no identity token URL is configured, so the link cannot ask the connector for a secret.
 var ErrNoIdentity = errors.New("No identity token URL is configured, so this agent cannot request a connector secret. Set Identity token URL, or set Agent ID and Agent secret.")
@@ -92,7 +95,7 @@ func (i Provider) ambient(ctx context.Context, env httpx.Env) (string, error) {
 				token = strings.TrimSpace(found)
 			}
 		}
-	} else if ambientToken.MatchString(text) {
+	} else if ambientToken().MatchString(text) {
 		token = text
 	}
 	if token == "" {

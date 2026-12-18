@@ -16,6 +16,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -32,27 +33,31 @@ const (
 	keepAlive = 5 * time.Second
 )
 
-// methods maps canonical A2A v1.0 and legacy method names to internal handler names.
-var methods = map[string][]string{
-	"send":       {"SendMessage", "message/send"},
-	"stream":     {"SendStreamingMessage", "message/stream"},
-	"get":        {"GetTask", "tasks/get"},
-	"list":       {"ListTasks", "tasks/list"},
-	"cancel":     {"CancelTask", "tasks/cancel"},
-	"subscribe":  {"SubscribeToTask", "tasks/subscribe"},
-	"pushSet":    {"CreateTaskPushNotificationConfig", "tasks/pushNotificationConfig/create", "tasks/pushNotificationConfig/set", "tasks/pushNotification/set"},
-	"pushGet":    {"GetTaskPushNotificationConfig", "tasks/pushNotificationConfig/get"},
-	"pushList":   {"ListTaskPushNotificationConfigs", "tasks/pushNotificationConfig/list"},
-	"pushDelete": {"DeleteTaskPushNotificationConfig", "tasks/pushNotificationConfig/delete"},
-	"card":       {"GetExtendedAgentCard", "agent/getAuthenticatedExtendedCard"},
+// methods pairs each internal handler name with its A2A v1.0 method name, followed by its legacy method names.
+var methods = []struct {
+	request string
+	names   []string
+}{
+	{"send", []string{"SendMessage", "message/send"}},
+	{"stream", []string{"SendStreamingMessage", "message/stream"}},
+	{"get", []string{"GetTask", "tasks/get"}},
+	{"list", []string{"ListTasks", "tasks/list"}},
+	{"cancel", []string{"CancelTask", "tasks/cancel"}},
+	{"subscribe", []string{"SubscribeToTask", "tasks/subscribe"}},
+	{"pushSet", []string{"CreateTaskPushNotificationConfig", "tasks/pushNotificationConfig/create", "tasks/pushNotificationConfig/set",
+		"tasks/pushNotification/set"}},
+	{"pushGet", []string{"GetTaskPushNotificationConfig", "tasks/pushNotificationConfig/get"}},
+	{"pushList", []string{"ListTaskPushNotificationConfigs", "tasks/pushNotificationConfig/list"}},
+	{"pushDelete", []string{"DeleteTaskPushNotificationConfig", "tasks/pushNotificationConfig/delete"}},
+	{"card", []string{"GetExtendedAgentCard", "agent/getAuthenticatedExtendedCard"}},
 }
 
 // method returns the internal handler key and whether name is the A2A v1.0 method name.
 func method(name string) (string, bool) {
-	for request, names := range methods {
-		for i, known := range names {
+	for _, each := range methods {
+		for i, known := range each.names {
 			if known == name {
-				return request, i == 0
+				return each.request, i == 0
 			}
 		}
 	}
@@ -84,7 +89,7 @@ func caller(r *http.Request) string {
 func (e *exchange) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	a, path := e.routed(r.URL.Path)
 	head, _, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/"), "/")
-	if slug := slugOf(head); (a == nil || a.slug == "") && slug != "" && !reserved[slug] && e.handOn(w, r, nil, slug, "") {
+	if slug := slugOf(head); (a == nil || a.slug == "") && slug != "" && !slices.Contains(reserved, slug) && e.handOn(w, r, nil, slug, "") {
 		return
 	}
 	if a == nil && e.handOn(w, r, nil, "", "") {

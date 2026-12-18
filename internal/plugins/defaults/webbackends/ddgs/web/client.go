@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -51,11 +52,12 @@ func hit(title, href, body string) result {
 	return result{title: normalText(title), href: normalURL(href), body: normalText(body)}
 }
 
-var tags = regexp.MustCompile(`<.*?>`)
+// tags matches an HTML tag in result text, compiled on first use.
+var tags = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`<.*?>`) })
 
 // normalText strips HTML tags, unescapes entities, normalizes to NFC, drops control/unassigned runes, and collapses whitespace.
 func normalText(text string) string {
-	text = norm.NFC.String(html.UnescapeString(tags.ReplaceAllString(text, "")))
+	text = norm.NFC.String(html.UnescapeString(tags().ReplaceAllString(text, "")))
 	text = strings.Map(func(r rune) rune {
 		if unicode.In(r, unicode.L, unicode.M, unicode.N, unicode.P, unicode.S, unicode.Z) {
 			return r

@@ -92,7 +92,7 @@ func mendRow(ctx context.Context, q querier, id string, m *sessionsv1.Message) (
 // compaction copy if the original row was folded. Returns nil if absent or of a different role.
 func addressedRow(ctx context.Context, q querier, id string, message int64, r sessionsv1.Role) (*sessionsv1.Message, error) {
 	var active int
-	err := q.QueryRowContext(ctx, `SELECT active FROM messages WHERE id = ? AND session_id = ? AND role = ?`, message, id, roles[r]).Scan(&active)
+	err := q.QueryRowContext(ctx, `SELECT active FROM messages WHERE id = ? AND session_id = ? AND role = ?`, message, id, roles()[r]).Scan(&active)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -146,7 +146,7 @@ func addressedRow(ctx context.Context, q querier, id string, message int64, r se
 // currentRow returns the newest active row in session id matching role r and uid, or nil if none exists.
 func currentRow(ctx context.Context, q querier, id string, r sessionsv1.Role, uid string) (*sessionsv1.Message, error) {
 	rows, err := query(ctx, q, `SELECT `+messageColumns+` FROM messages WHERE session_id = ? AND active = 1 AND role = ? AND message_uid = ?
-		ORDER BY id DESC LIMIT 1`, id, roles[r], uid)
+		ORDER BY id DESC LIMIT 1`, id, roles()[r], uid)
 	if err != nil || len(rows) == 0 {
 		return nil, err
 	}
@@ -157,7 +157,7 @@ func currentRow(ctx context.Context, q querier, id string, r sessionsv1.Role, ui
 // Matching rows adopt the newest row's identity without re-inserting; modified messages are inserted as new.
 func replayedRow(ctx context.Context, q querier, id string, m *sessionsv1.Message) (rowOutcome, bool, error) {
 	rows, err := query(ctx, q, `SELECT `+messageColumns+` FROM messages WHERE session_id = ? AND active = 1 AND role = ? AND message_uid = ?
-		ORDER BY id DESC`, id, roles[m.GetRole()], m.GetUid())
+		ORDER BY id DESC`, id, roles()[m.GetRole()], m.GetUid())
 	if err != nil {
 		return rowOutcome{}, false, err
 	}

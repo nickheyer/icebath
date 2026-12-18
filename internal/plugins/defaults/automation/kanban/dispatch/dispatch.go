@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"maps"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -549,13 +548,24 @@ const (
 	printLength     = 80
 )
 
-// Matches digit runs normalized to '#' in crash fingerprints.
-var digits = regexp.MustCompile(`\d+`)
-
-// fingerprint normalizes the leading crash text so crashes from the same cause share a key.
+// fingerprint normalizes the leading crash text so crashes from the same cause share a key. Each run of ASCII digits becomes one '#'.
 func fingerprint(words string) string {
-	return strings.TrimSpace(digits.ReplaceAllString(strings.ToLower(strs.Head(words, printLength)), "#"))
+	text := strings.ToLower(strs.Head(words, printLength))
+	var b strings.Builder
+	b.Grow(len(text))
+	for i := range len(text) {
+		switch {
+		case !digit(text[i]):
+			b.WriteByte(text[i])
+		case i == 0 || !digit(text[i-1]):
+			b.WriteByte('#')
+		}
+	}
+	return strings.TrimSpace(b.String())
 }
+
+// digit reports whether c is an ASCII digit.
+func digit(c byte) bool { return '0' <= c && c <= '9' }
 
 // systemic records counted crashes and reports whether each reached systemicCrashes within one dispatch window.
 func (d *Dispatcher) systemic(slug string, failures ...string) []bool {

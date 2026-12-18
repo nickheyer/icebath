@@ -2,9 +2,11 @@ package app
 
 import (
 	"cmp"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -138,11 +140,30 @@ func newRoom(d *desk, id, name string) *room {
 	return r
 }
 
-func (r *room) Title() string       { return cmp.Or(plain(r.found.GetName()), plain(r.name), "Room") }
-func (r *room) Key() string         { return roomKey(r.id) }
-func (r *room) Kind() string        { return "Room" }
-func (r *room) Glyph() string       { return r.d.kit.Env.Theme.Glyphs.Agent }
-func (r *room) Selectable() bool    { return true }
+func (r *room) Title() string    { return cmp.Or(plain(r.found.GetName()), plain(r.name), "Room") }
+func (r *room) Key() string      { return roomKey(r.id) }
+func (r *room) Kind() string     { return "Room" }
+func (r *room) Glyph() string    { return r.d.kit.Env.Theme.Glyphs.Agent }
+func (r *room) Selectable() bool { return true }
+
+// Sweeps returns the text of row y: a log row's short of the scrollbar rail, an activity row's short of its band's rail, and none in
+// the prompt, which selects its own text.
+func (r *room) Sweeps(y int, spans []wm.Span) []wm.Span {
+	switch {
+	case y < 0 || y >= r.prompt-space.Gap:
+		return spans
+	case y < r.rows:
+		to := math.MaxInt
+		if r.barX > 0 {
+			to = r.barX
+		}
+		return append(spans, wm.Span{From: 0, To: to})
+	}
+	if from, to, ok := r.bandScroll.Text(y); ok {
+		return append(spans, wm.Span{From: from, To: to})
+	}
+	return append(spans, wm.Span{From: 0, To: math.MaxInt})
+}
 func (r *room) MinSize() (int, int) { return 40, 10 }
 
 func (r *room) Init() tea.Cmd {
@@ -1215,7 +1236,7 @@ func (r *room) drawBand(w int) (active, own []string) {
 }
 
 // Column separator padding between a title and its details
-var apart = strings.Repeat(" ", render.ColumnGap)
+var apart = sync.OnceValue(func() string { return strings.Repeat(" ", render.ColumnGap) })
 
 // Wraps and indents text at space.Lead with mark in the gutter, replacing carriage returns so lines cannot overwrite the mark.
 func markRows(mark, text string, w int, paint func(string) string) []string {

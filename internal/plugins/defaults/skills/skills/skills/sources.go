@@ -184,15 +184,19 @@ func (r *run) sources() ([]Source, error) {
 	}
 	return []Source{
 		&official{r: r}, &indexSource{r: r}, &skillsSh{r: r}, &wellKnown{r: r}, &urlSource{r: r},
-		&githubSource{r: r, taps: append(slices.Clone(defaultTaps), taps...)}, &clawhub{r: r}, &lobehub{r: r}, &browseSh{r: r},
+		&githubSource{r: r, taps: append(slices.Clone(defaultTaps()), taps...)}, &clawhub{r: r}, &lobehub{r: r}, &browseSh{r: r},
 	}, nil
 }
 
 // Sources covered by the centralized index when querying all sources.
-var indexed = map[string]bool{"github": true, "skills-sh": true, "clawhub": true, "lobehub": true, "well-known": true}
+var indexed = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{"github": true, "skills-sh": true, "clawhub": true, "lobehub": true, "well-known": true}
+})
 
 // Registries queried as fallback after an index miss (excluding GitHub to preserve unauthenticated quota).
-var fallbacks = map[string]bool{"skills-sh": true, "clawhub": true, "lobehub": true, "well-known": true}
+var fallbacks = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{"skills-sh": true, "clawhub": true, "lobehub": true, "well-known": true}
+})
 
 // Timeout budget for fallback registry searches after an index miss.
 const fallbackBudget = 8 * time.Second
@@ -200,7 +204,7 @@ const fallbackBudget = 8 * time.Second
 // providerOf returns the lowercased provider name if filter selects a GitHub tap provider, or empty otherwise.
 func providerOf(filter string) string {
 	value := strings.ToLower(strings.TrimSpace(filter))
-	for _, provider := range tapProviders {
+	for _, provider := range tapProviders() {
 		if strings.ToLower(provider) == value {
 			return value
 		}
@@ -225,7 +229,7 @@ func (r *run) active(ctx context.Context, sources []Source, filter string) []Sou
 	var out []Source
 	for _, src := range sources {
 		id := src.ID()
-		if effective != "all" && id != effective && id != "official" || stands && indexed[id] {
+		if effective != "all" && id != effective && id != "official" || stands && indexed()[id] {
 			continue
 		}
 		out = append(out, src)
@@ -336,7 +340,7 @@ func (r *run) parallel(ctx context.Context, sources []Source, query string, limi
 	}
 	var more []Source
 	for _, src := range sources {
-		if fallbacks[src.ID()] && !slices.Contains(active, src) {
+		if fallbacks()[src.ID()] && !slices.Contains(active, src) {
 			more = append(more, src)
 		}
 	}
@@ -369,10 +373,14 @@ func (r *run) searched(ctx context.Context, sources []Source, query, filter stri
 
 // Per-source item limits for CLI browsing and interactive screen browsing.
 var (
-	browseLimits = map[string]int{"skills-index": 1_000_000, "official": 200, "skills-sh": 200, "well-known": 50, "github": 200, "clawhub": 500,
-		"lobehub": 500, "browse-sh": 500}
-	screenLimits = map[string]int{"skills-index": 5000, "official": 100, "skills-sh": 100, "well-known": 25, "github": 100, "clawhub": 50,
-		"lobehub": 50, "browse-sh": 500}
+	browseLimits = sync.OnceValue(func() map[string]int {
+		return map[string]int{"skills-index": 1_000_000, "official": 200, "skills-sh": 200, "well-known": 50, "github": 200, "clawhub": 500,
+			"lobehub": 500, "browse-sh": 500}
+	})
+	screenLimits = sync.OnceValue(func() map[string]int {
+		return map[string]int{"skills-index": 5000, "official": 100, "skills-sh": 100, "well-known": 25, "github": 100, "clawhub": 50,
+			"lobehub": 50, "browse-sh": 500}
+	})
 )
 
 // Page represents a single paginated slice of browsed skills.
@@ -394,9 +402,9 @@ type Page struct {
 // official before non-official, then alphabetically by name). done receives progress per source.
 func (r *run) browsed(ctx context.Context, sources []Source, filter string, screen bool, done func(source string, n int)) *gathered {
 	began := time.Now()
-	limits := browseLimits
+	limits := browseLimits()
 	if screen {
-		limits = screenLimits
+		limits = screenLimits()
 	}
 	got := r.parallel(ctx, sources, "", limits, filter, 30*time.Second, done)
 	all := dedupe(got.results)

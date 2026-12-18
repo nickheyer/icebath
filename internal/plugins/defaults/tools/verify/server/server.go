@@ -44,14 +44,8 @@ func (s *service) Mount(services *connect.Server) {
 	verifyv1connect.RegisterVerifyServiceHandler(services, s)
 }
 
-// here reports whether the caller is a local process owned by this user on this host (server.Local).
-// Password-authenticated clients and web front ends may connect remotely.
-func here(ctx context.Context) bool {
-	return server.Local(ctx)
-}
-
 func (s *service) Run(ctx context.Context, request *verifyv1.RunRequest, out verifyv1connect.VerifyServiceRunServerStream) error {
-	if !here(ctx) {
+	if !server.Local(ctx) {
 		return connect.NewError(connect.CodePermissionDenied, "Project verification on the server computer can only be run from a local client.")
 	}
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())

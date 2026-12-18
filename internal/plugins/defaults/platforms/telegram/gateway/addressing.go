@@ -1,7 +1,6 @@
 package gateway
 
 import (
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -204,7 +203,7 @@ func foreignCommand(text string, entities []entity, units []uint16, handle strin
 }
 
 // leadingHandle matches an @handle, or /cmd@handle, at the head of an entity-less text.
-var leadingHandle = regexp.MustCompile(`^(?:/[A-Za-z0-9_]+)?@([A-Za-z0-9_]{2,31})`)
+var leadingHandle = lazyRegexp(`^(?:/[A-Za-z0-9_]+)?@([A-Za-z0-9_]{2,31})`)
 
 // leadingHandles returns the handles at the head of text, separated by whitespace or , : ;. With entities a handle counts only where a
 // mention or bot_command entity starts, so a handle inside code addresses no one; without them @handle and /cmd@handle are read from the
@@ -212,8 +211,9 @@ var leadingHandle = regexp.MustCompile(`^(?:/[A-Za-z0-9_]+)?@([A-Za-z0-9_]{2,31}
 func leadingHandles(text string, entities []entity, units []uint16) []string {
 	var out []string
 	if len(entities) == 0 {
+		heads := leadingHandle()
 		for at := skipSpace(text, 0); at < len(text); {
-			found := leadingHandle.FindStringSubmatchIndex(text[at:])
+			found := heads.FindStringSubmatchIndex(text[at:])
 			if found == nil {
 				return out
 			}

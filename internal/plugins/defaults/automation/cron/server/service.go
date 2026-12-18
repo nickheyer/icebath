@@ -449,7 +449,7 @@ func (s *service) Blueprints(ctx context.Context, request *cronv1.BlueprintsRequ
 		for _, slot := range b.Slots {
 			// Populate valid day choices and enforce strict selection for day-recurrence slots.
 			if slot.Kind == runner.SlotDays {
-				slot.Options, slot.Strict = dayChoices, true
+				slot.Options, slot.Strict = dayChoices(), true
 			}
 			out.Slots = append(out.Slots, &cronv1.Slot{Name: slot.Name, Kind: slot.Kind, Label: slot.Label, Default: slot.Default,
 				Options: slot.Options, Optional: slot.Optional, Help: slot.Help, Strict: slot.Strict})

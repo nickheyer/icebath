@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
@@ -32,7 +33,12 @@ type Log struct {
 }
 
 // turned matches rotated log filenames such as foo.log.1.
-var turned = regexp.MustCompile(`\.log\.\d+$`)
+var turned = lazyRegexp(`\.log\.\d+$`)
+
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 // Catalog returns all available logs for the active profile in cfg: icebath logs, component logs, crash reports, feature logs, and any
 // remaining .log or .jsonl files in the profile or shared logs folders.
@@ -131,7 +137,7 @@ func loose(dir string) []string {
 			return nil
 		}
 		name := entry.Name()
-		if entry.Type().IsRegular() && (strings.HasSuffix(name, ".log") || strings.HasSuffix(name, ".jsonl")) && !turned.MatchString(name) {
+		if entry.Type().IsRegular() && (strings.HasSuffix(name, ".log") || strings.HasSuffix(name, ".jsonl")) && !turned().MatchString(name) {
 			out = append(out, at)
 		}
 		return nil

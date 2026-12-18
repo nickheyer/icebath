@@ -24,6 +24,12 @@ func Register(registry *skills.Registry, kinds *extensions.Registry) {
 	registry.Register(sources{host: kinds.Host()})
 }
 
+// Ships reports that extension skill folders are only ever namespaced, so a lookup of seeded or offered skills, such as the sync on every
+// start, never reads extension state or lists their folders.
+func (sources) Ships(kind skills.Kind) bool {
+	return kind == skills.Namespaced
+}
+
 // Sources returns skill directories from manifest declarations and running extensions for the profile.
 func (s sources) Sources(cfg *config.Config) []skills.Source {
 	var out []skills.Source

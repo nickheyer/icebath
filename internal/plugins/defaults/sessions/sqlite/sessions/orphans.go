@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/sessions"
@@ -44,9 +45,11 @@ const (
 		AND ` + routeNamesText + ` GROUP BY 1`
 )
 
-// neverActiveSQL queries sessions matching neverActiveWhere ordered oldest-first.
-var neverActiveSQL = `SELECT s.id, s.session_key, ` + surfaceOf("s") + `, COALESCE(s.chat_id, ''), COALESCE(s.chat_type, ''),
+// neverActiveSQL returns the query for sessions matching neverActiveWhere ordered oldest-first.
+var neverActiveSQL = sync.OnceValue(func() string {
+	return `SELECT s.id, s.session_key, ` + surfaceOf("s") + `, COALESCE(s.chat_id, ''), COALESCE(s.chat_type, ''),
 	COALESCE(s.user_id, ''), s.started_at FROM sessions s WHERE ` + neverActiveWhere + ` ORDER BY s.started_at, s.id`
+})
 
 // orphanCells scans one row of orphansSQL.
 type orphanCells struct {
@@ -70,7 +73,7 @@ func orphanTime(cell sql.NullFloat64) time.Time {
 
 // orphanRows reads orphan sessions for profile (or all profiles when empty), oldest-first.
 func orphanRows(ctx context.Context, q querier, profile string) ([]orphanCells, error) {
-	rows, err := q.QueryContext(ctx, orphansSQL, profile)
+	rows, err := q.QueryContext(ctx, orphansSQL(), profile)
 	if err != nil {
 		return nil, err
 	}
@@ -145,7 +148,7 @@ func (r routing) Orphans(ctx context.Context, profile string, gap time.Duration)
 			evidence = sessions.EvidenceContiguity
 			// Missing start time defaults to 0; orphans without a trusted timestamp cannot match recency.
 			started := row.started.Float64
-			if donors, err = donorsOf(ctx, db, contiguityDonors, row.id, row.surface, row.user, started-gap.Seconds(), started+gap.Seconds(),
+			if donors, err = donorsOf(ctx, db, contiguityDonors(), row.id, row.surface, row.user, started-gap.Seconds(), started+gap.Seconds(),
 				row.active, row.profile); err != nil {
 				return nil, err
 			}
@@ -234,7 +237,7 @@ func (r routing) NeverActive(ctx context.Context, profile string, olderThan time
 		return nil, err
 	}
 	defer done()
-	rows, err := db.QueryContext(ctx, neverActiveSQL, profile, profile, now()-olderThan.Seconds())
+	rows, err := db.QueryContext(ctx, neverActiveSQL(), profile, profile, now()-olderThan.Seconds())
 	if err != nil {
 		return nil, err
 	}

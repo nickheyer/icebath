@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/spf13/cast"
 
@@ -45,7 +46,12 @@ func labelOptions() []config.Option {
 }
 
 // safeValue restricts user resource attribute values to safe identifier characters.
-var safeValue = regexp.MustCompile(`^[A-Za-z0-9._:/-]{1,128}$`)
+var safeValue = lazyRegexp(`^[A-Za-z0-9._:/-]{1,128}$`)
+
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 // cleanKept caps the cached redaction checks for label values.
 const cleanKept = 4096
@@ -190,7 +196,7 @@ func (m *Monitoring) given() (map[string]string, []string) {
 			dropped = append(dropped, "Label "+name+" from "+from+" is not in the allowed resource attribute list.")
 			return
 		}
-		if !safeValue.MatchString(value) || !m.clean(value) {
+		if !safeValue().MatchString(value) || !m.clean(value) {
 			dropped = append(dropped, "Label "+name+" from "+from+" contains disallowed characters or secrets and was skipped.")
 			return
 		}

@@ -36,7 +36,7 @@ const (
 // Names lists all design packs in display order.
 var Names = []string{EGM, Hallmark, Impeccable}
 
-// Pack describes a design skill pack and its metadata.
+// Pack describes a design skill pack. Its upstream manifest comes from Packs.Manifests.
 type Pack struct {
 	Name  string
 	Title string
@@ -44,27 +44,24 @@ type Pack struct {
 	About string
 	// Config key enabling the pack.
 	Key string
-	// Upstream plugin manifest metadata.
-	Manifest payload.Manifest
 }
 
-// List returns all design packs with metadata loaded once from embedded manifests.
-var List = sync.OnceValue(func() []Pack {
-	egm, _ := payload.Goldfish()
-	hallmark, _ := payload.Hallmark()
-	impeccable, _ := payload.Impeccable()
+// List returns all design packs in display order. It reads nothing, so finding or toggling a pack never decodes the embedded payload.
+func List() []Pack {
 	return []Pack{
-		{Name: EGM, Title: "Elephant-Goldfish Model", Key: keys[EGM], Manifest: egm,
+		{Name: EGM, Title: "Elephant-Goldfish Model", Key: keys()[EGM],
 			About: "Drafts design documents and reviews them using reviewers in fresh subagents."},
-		{Name: Hallmark, Title: "Hallmark", Key: keys[Hallmark], Manifest: hallmark,
+		{Name: Hallmark, Title: "Hallmark", Key: keys()[Hallmark],
 			About: "Designs pages with human-crafted themes and enforces rules via lint."},
-		{Name: Impeccable, Title: "Impeccable", Key: keys[Impeccable], Manifest: impeccable,
+		{Name: Impeccable, Title: "Impeccable", Key: keys()[Impeccable],
 			About: "Designs, critiques, and polishes interfaces with checks on agent-written pages."},
 	}
-})
+}
 
-// Config keys controlling each pack.
-var keys = map[string]string{EGM: designconfig.EGM, Hallmark: designconfig.Hallmark, Impeccable: designconfig.Impeccable}
+// Config keys controlling each pack, built on first use.
+var keys = sync.OnceValue(func() map[string]string {
+	return map[string]string{EGM: designconfig.EGM, Hallmark: designconfig.Hallmark, Impeccable: designconfig.Impeccable}
+})
 
 // Find looks up a pack by name (case-insensitive).
 func Find(name string) (Pack, bool) {
@@ -78,7 +75,7 @@ func Find(name string) (Pack, bool) {
 
 // On reports whether the named pack is enabled in cfg.
 func On(cfg *config.Config, name string) bool {
-	key, ok := keys[name]
+	key, ok := keys()[name]
 	return ok && cfg.GetBool(key)
 }
 
@@ -165,18 +162,23 @@ const (
 	HallmarkLint   = "hallmark_lint"
 )
 
-// Display titles and outcome labels for check tallies.
+// Display titles and outcome labels for check tallies, built on first use.
 var (
-	CheckTitles = map[string]string{ImpeccableEdit: "Impeccable on writes", ImpeccableStop: "Impeccable before replies end",
-		HallmarkLint: "Hallmark lint"}
-	OutcomeWords = map[string]string{Found: "found issues", Clean: "clean", Held: "blocked reply", Failed: "failed"}
+	CheckTitles = sync.OnceValue(func() map[string]string {
+		return map[string]string{ImpeccableEdit: "Impeccable on writes", ImpeccableStop: "Impeccable before replies end",
+			HallmarkLint: "Hallmark lint"}
+	})
+	OutcomeWords = sync.OnceValue(func() map[string]string {
+		return map[string]string{Found: "found issues", Clean: "clean", Held: "blocked reply", Failed: "failed"}
+	})
 )
 
 // Said returns human-readable tally summaries keyed by check title.
 func (p *Packs) Said() map[string]string {
 	said := map[string][]string{}
+	titles, words := CheckTitles(), OutcomeWords()
 	for _, t := range p.Tallies() {
-		said[CheckTitles[t.Check]] = append(said[CheckTitles[t.Check]], strconv.Itoa(t.Count)+" "+OutcomeWords[t.Outcome])
+		said[titles[t.Check]] = append(said[titles[t.Check]], strconv.Itoa(t.Count)+" "+words[t.Outcome])
 	}
 	out := make(map[string]string, len(said))
 	for title, parts := range said {
@@ -194,6 +196,8 @@ type Packs struct {
 	tallies  map[[2]string]int
 	// Last Impeccable launcher used per session, reused by the stop hook.
 	launchers map[string]launched
+	// Materialized pack tree and this process's serving lock on it
+	trees payload.Trees
 }
 
 // launched records a session's launcher path and whether it belongs to the materialized tree.
@@ -211,13 +215,27 @@ func (p *Packs) Skills() *skills.Registry {
 	return p.skills
 }
 
-// Tree returns the materialized design pack tree, writing it if missing.
+// Tree returns the materialized design pack tree, writing it if missing. Callers ask for it when they need the tree on disk, never to
+// list sources.
 func (p *Packs) Tree(cfg *config.Config) (*payload.Tree, error) {
-	tree, err := payload.Materialize(cfg)
+	tree, err := p.trees.Materialize(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("failed to write design skill files to %s: %w", payload.Folder(cfg), err)
 	}
 	return tree, nil
+}
+
+// Manifests returns each pack's upstream plugin manifest by pack name, read once per process from the pack tree on disk when it is
+// complete and from the embedded payload otherwise. A manifest that cannot be read is empty.
+func (p *Packs) Manifests(cfg *config.Config) map[string]payload.Manifest {
+	egm, hallmark, impeccable := p.trees.Manifests(cfg)
+	return map[string]payload.Manifest{EGM: egm, Hallmark: hallmark, Impeccable: impeccable}
+}
+
+// Usage returns the Impeccable skill description and /impeccable argument hint, read once per process from the pack tree on disk when it
+// is complete and from the embedded payload otherwise.
+func (p *Packs) Usage(cfg *config.Config) (description, argument string, err error) {
+	return p.trees.Usage(cfg)
 }
 
 // Env returns the child process environment for pack commands.
@@ -323,8 +341,8 @@ func (p *Packs) Node() (string, bool) {
 	return installed.Binary, true
 }
 
-// Project skill folders searched for custom Impeccable launchers.
-var projectSkills = []string{filepath.Join(".icebath", "skills"), filepath.Join(".agents", "skills")}
+// Project skill folders searched for custom Impeccable launchers, each as its two path elements.
+var projectSkills = [...][2]string{{".icebath", "skills"}, {".agents", "skills"}}
 
 // Launcher returns the Impeccable launcher for start (checking trusted project folders, profile skills, and the materialized tree) and
 // whether it belongs to the materialized tree.
@@ -337,7 +355,7 @@ func (p *Packs) Launcher(cfg *config.Config, start string) (string, bool) {
 	}
 	for current != "" {
 		for _, dir := range projectSkills {
-			if candidate := filepath.Join(current, dir, rel); fsx.IsFile(candidate) && scope.Trusted(current) {
+			if candidate := filepath.Join(current, dir[0], dir[1], rel); fsx.IsFile(candidate) && scope.Trusted(current) {
 				return candidate, false
 			}
 		}

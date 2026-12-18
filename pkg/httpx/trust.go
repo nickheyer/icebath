@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/rs/zerolog/log"
 
@@ -49,22 +50,23 @@ func (t Trust) Config(env Env) (*tls.Config, error) {
 		strings.TrimRight(why, ".") + "."}
 }
 
-// unproxied lists environment variables controlling proxy selection, and trusted adds those controlling CA certificate selection.
+// unproxied lists environment variables controlling proxy selection, and trusted adds those controlling CA certificate selection. Both
+// are built on first use.
 var (
-	unproxied = slices.Concat(proxyNames, []string{"NO_PROXY", "no_proxy"})
-	trusted   = slices.Concat(unproxied, authorityFiles, []string{authorityDirs})
+	unproxied = sync.OnceValue(func() []string { return slices.Concat(proxyNames, []string{"NO_PROXY", "no_proxy"}) })
+	trusted   = sync.OnceValue(func() []string { return slices.Concat(unproxied(), authorityFiles, []string{authorityDirs}) })
 )
 
 // Untrusted returns an Env wrapper that clears proxy and CA variables so connections bypass inherited proxies and use system CAs.
 // Variable names match case-insensitively on Windows.
 func Untrusted(env Env) Env {
-	return cleared(env, trusted)
+	return cleared(env, trusted())
 }
 
 // Unproxied returns an Env wrapper that clears proxy variables so connections bypass inherited proxies while keeping the CA settings
 // of env. Variable names match case-insensitively on Windows.
 func Unproxied(env Env) Env {
-	return cleared(env, unproxied)
+	return cleared(env, unproxied())
 }
 
 // cleared returns an Env wrapper that answers "" for each variable in names.

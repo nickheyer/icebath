@@ -11,7 +11,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 )
 
-// pageKey builds a profile-scoped Remembered cache key, resolving the active profile when name is empty.
+// rememberKey builds a profile-scoped Remembered cache key, resolving the active profile when name is empty.
 func rememberKey(kit *tui.Kit, prefix, name string) string {
 	if name == "" && kit.Env != nil && kit.Env.Settings != nil {
 		raw := kit.Env.Settings()[profileconfig.Active]

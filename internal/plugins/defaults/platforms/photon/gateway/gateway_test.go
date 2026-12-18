@@ -587,3 +587,36 @@ func TestPhotonStarts(t *testing.T) {
 		t.Errorf("missing /shutdown call on Close; last calls=%+v", program.calls[max(0, len(program.calls)-3):])
 	}
 }
+
+// TestPhotonRefusalsAndPatterns verifies which sidecar errors are permanent, and the chat ID, link and phone number patterns.
+func TestPhotonRefusalsAndPatterns(t *testing.T) {
+	for _, c := range []struct {
+		failed        *refusal
+		refused, gone bool
+	}{
+		{&refusal{said: "x", class: "auth_or_config"}, true, false},
+		{&refusal{said: "x", class: "auth_or_config", later: true}, false, false},
+		{&refusal{said: "x", class: "target_not_allowed"}, true, true},
+		{&refusal{said: "x", class: "rate_limited"}, false, false},
+		{&refusal{said: "x", class: "rate_limited", status: http.StatusBadRequest}, true, false},
+	} {
+		held, ok := errors.AsType[*gateway.Refusal](settled(c.failed))
+		if ok != c.refused || ok && held.Gone != c.gone {
+			t.Errorf("settled(%+v) refused %t, gone %t, want %t, %t", *c.failed, ok, ok && held.Gone, c.refused, c.gone)
+		}
+	}
+	if found := directChat().FindStringSubmatch("any;-;+15551234567"); len(found) != 2 || found[1] != "+15551234567" {
+		t.Errorf("direct chat number = %q", found)
+	}
+	if !onlyLink().MatchString("https://example.com/a") || onlyLink().MatchString("see https://example.com/a") {
+		t.Error("onlyLink must match a message that is only a link")
+	}
+	if got := linked().FindString("Visit HTTP://example.com/a) now"); got != "HTTP://example.com/a" {
+		t.Errorf("linked found %q", got)
+	}
+	for number, want := range map[string]bool{"+15551234567": true, "+05551234567": false, "15551234567": false, "+1555": false} {
+		if got := phone().MatchString(number); got != want {
+			t.Errorf("phone matches %q = %t, want %t", number, got, want)
+		}
+	}
+}

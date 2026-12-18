@@ -10,7 +10,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -220,11 +219,12 @@ func (r *registrant) managedRg() string {
 	return strings.ReplaceAll(installed.Binary, `\`, "/")
 }
 
-var bareExecutable = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
+// bareExecutable matches an executable name that a shell command can hold without quotes, compiled on first use.
+var bareExecutable = lazyRegexp(`^[A-Za-z0-9_.-]+$`)
 
 // executable quotes an executable path for shell invocation without applying host-only Windows conversions on remotes.
 func (o *ops) executable(p string) string {
-	if bareExecutable.MatchString(p) {
+	if bareExecutable().MatchString(p) {
 		return p
 	}
 	if o.host {
@@ -252,9 +252,10 @@ const (
 	missingMark    = "__icebath_missing__"
 )
 
+// Terminal OSC sequences and shell fence markers that clean strips, each compiled on first use.
 var (
-	osc   = regexp.MustCompile("\x1b\\][^\x07\x1b]*(?:\x07|\x1b\\\\)")
-	fence = regexp.MustCompile("'?\x07?__ICEBATH_FENCE_[A-Za-z0-9]+__\x07?'?")
+	osc   = lazyRegexp("\x1b\\][^\x07\x1b]*(?:\x07|\x1b\\\\)")
+	fence = lazyRegexp("'?\x07?__ICEBATH_FENCE_[A-Za-z0-9]+__\x07?'?")
 )
 
 // clean strips terminal OSC title sequences and shell fence markers from command output.
@@ -263,9 +264,10 @@ func clean(text string) string {
 		return text
 	}
 	var b strings.Builder
+	sequence, marker := osc(), fence()
 	for _, line := range strings.SplitAfter(text, "\n") {
 		wrapped := strings.Contains(line, "__ICEBATH_FENCE_") || strings.Contains(line, "\x1b]")
-		cleaned := strings.ReplaceAll(fence.ReplaceAllString(osc.ReplaceAllString(line, ""), ""), "\x07", "")
+		cleaned := strings.ReplaceAll(marker.ReplaceAllString(sequence.ReplaceAllString(line, ""), ""), "\x07", "")
 		if wrapped && strings.Trim(cleaned, "'\r\n\t ") == "" {
 			continue
 		}
@@ -282,7 +284,8 @@ func integer(s string) (int, bool) {
 	return n, err == nil
 }
 
-var base64Text = regexp.MustCompile(`^[A-Za-z0-9+/]+={0,2}$`)
+// base64Text matches standard base64 text with its padding, compiled on first use.
+var base64Text = lazyRegexp(`^[A-Za-z0-9+/]+={0,2}$`)
 
 // unbase64 strips whitespace and decodes base64 output, returning false on invalid input.
 func unbase64(text string) ([]byte, bool) {
@@ -290,7 +293,7 @@ func unbase64(text string) ([]byte, bool) {
 	if encoded == "" {
 		return []byte{}, true
 	}
-	if !base64Text.MatchString(encoded) {
+	if !base64Text().MatchString(encoded) {
 		return nil, false
 	}
 	data, err := base64.StdEncoding.DecodeString(encoded)

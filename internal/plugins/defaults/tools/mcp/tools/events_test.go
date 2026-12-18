@@ -142,7 +142,7 @@ func TestSubscribeStartsOnlyOnceConsented(t *testing.T) {
 	p.servers["srv"] = srv
 	p.mu.Unlock()
 	defs := map[string]tools.Def{}
-	for _, u := range utilities {
+	for _, u := range utilities() {
 		defs[u.key] = p.utilityDef(srv, s, u)
 	}
 	starts := heard{}

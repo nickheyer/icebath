@@ -142,7 +142,7 @@ func TestRescueInspectsWithoutWritingAnything(t *testing.T) {
 		t.Fatalf("unexpected inspection report: %v", doc)
 	}
 	tables := doc["tables"].(map[string]tableReport)
-	for _, table := range inventory {
+	for _, table := range inventory() {
 		if !tables[table].Available || tables[table].Rows == nil {
 			t.Errorf("failed to inspect %s: %+v", table, tables[table])
 		}

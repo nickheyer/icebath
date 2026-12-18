@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/nickheyer/icebath/v2/internal/transport"
 )
 
 // countFields lists the Messages request fields accepted by /v1/messages/count_tokens.
@@ -53,15 +54,16 @@ func (c *client) Count(ctx context.Context, request *provider.Request) (int, err
 		return 0, err
 	}
 	defer response.Body.Close()
-	data, err := io.ReadAll(response.Body)
-	if err != nil {
-		return 0, err
-	}
 	switch {
 	case response.StatusCode == http.StatusNotFound:
 		return 0, provider.ErrNoCount
 	case response.StatusCode < 200 || response.StatusCode >= 300:
+		data, _ := io.ReadAll(io.LimitReader(response.Body, transport.ErrorBodyLimit))
 		return 0, c.refusal(p, response, data)
+	}
+	data, err := transport.ReadReply(response.Body, response.Header)
+	if err != nil {
+		return 0, err
 	}
 	var answer struct {
 		InputTokens *int `json:"input_tokens"`

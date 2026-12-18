@@ -193,8 +193,8 @@ func (a *API) full(cfg *config.Config) *failure {
 	return nil
 }
 
-// refusing returns why the profile takes no new agent work now: the server is shutting down or the profile is at MaxRuns. It reserves
-// nothing.
+// refusing reports why the profile cannot accept new agent work right now: the server is shutting down, Emergency Stop is active, or
+// the profile is at MaxRuns. It does not reserve a slot.
 func (a *API) refusing(cfg *config.Config) error {
 	if a.runner.Context().Err() != nil {
 		return draining()

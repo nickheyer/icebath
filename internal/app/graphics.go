@@ -44,6 +44,9 @@ func graphicsPath(dir string) string {
 
 // Drawn reads the saved terminal graphics capability map from dir, returning an empty map if missing or unreadable.
 func Drawn(dir string) map[string]Graphics {
+	if dir == "" {
+		return map[string]Graphics{}
+	}
 	kept, _ := fsx.ReadJSON[map[string]Graphics](graphicsPath(dir))
 	if kept == nil {
 		kept = map[string]Graphics{}
@@ -53,8 +56,12 @@ func Drawn(dir string) map[string]Graphics {
 
 // rememberGraphics persists detected terminal graphics capabilities under a file lock.
 func (a *App) rememberGraphics(report gfx.Report) {
+	dir := a.hostDir()
+	if dir == "" {
+		return
+	}
 	record := Graphics{Report: report, At: time.Now()}
-	err := fsx.UpdateJSON(graphicsPath(a.hostDir()), 0o600, func(kept *map[string]Graphics) error {
+	err := fsx.UpdateJSON(graphicsPath(dir), 0o600, func(kept *map[string]Graphics) error {
 		if *kept == nil {
 			*kept = map[string]Graphics{}
 		}

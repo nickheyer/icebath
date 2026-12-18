@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"encoding/json"
 	"math/rand/v2"
-	"regexp"
 	"slices"
 	"strings"
 
@@ -118,7 +117,7 @@ const nearEnough = 50
 func AnySticker() Sticker { return stickers[rand.IntN(len(stickers))] }
 
 // Separators ignored when normalizing sticker search strings.
-var divides = regexp.MustCompile(`[\s\v\x{85}\p{Z}\-_·.,，。!！?？"“”'‘'、/\\]+`)
+var divides = lazyRegexp(`[\s\v\x{85}\p{Z}\-_·.,，。!！?？"“”'‘'、/\\]+`)
 
 // folded normalizes Unicode width/compatibility forms and case for sticker matching.
 func folded(text string) string {
@@ -131,7 +130,8 @@ func answers(text, query string) float64 {
 	if hay == "" || q == "" {
 		return 0
 	}
-	packedHay, packedQuery := []rune(divides.ReplaceAllLiteralString(hay, "")), []rune(divides.ReplaceAllLiteralString(q, ""))
+	split := divides()
+	packedHay, packedQuery := []rune(split.ReplaceAllLiteralString(hay, "")), []rune(split.ReplaceAllLiteralString(q, ""))
 	length := len([]rune(q))
 	best := 0.0
 	consider := func(holds bool, score float64) {

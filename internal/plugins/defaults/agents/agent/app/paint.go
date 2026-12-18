@@ -230,7 +230,7 @@ func (c *chat) paint(w int) []row {
 		case p.view.settled == 0:
 			var opening []row
 			for _, text := range spinning(openingWords, p.began, w, look) {
-				opening = append(opening, row{text: text})
+				opening = append(opening, row{text: text, lead: led(w)})
 			}
 			return opening
 		}
@@ -456,7 +456,7 @@ func (c *chat) tail(w int) {
 	for _, e := range c.errands {
 		d.opening = true
 		d.gap()
-		d.adds(spinning(e.text, e.since, w, look))
+		d.adds(spinning(e.text, e.since, w, look), led(w))
 	}
 	p.rows = d.rows
 }
@@ -513,11 +513,11 @@ type drawer struct {
 	opening bool
 }
 
-// indent pads text to align at space.Lead past the mark column.
-var indent = strings.Repeat(" ", space.Lead)
+// indent pads text to align at space.Lead past the mark column: space.Lead spaces.
+const indent = "  "
 
-// apart separates a tool title from its summary on the same line.
-var apart = strings.Repeat(" ", render.ColumnGap)
+// apart separates a tool title from its summary on the same line: render.ColumnGap spaces.
+const apart = "   "
 
 // markCell formats mark padded to space.Lead columns.
 func markCell(mark string) string {
@@ -545,6 +545,18 @@ func hanging(head, text string, w int, paint func(string) string) []string {
 	}
 	return parts
 }
+
+// headed returns how many cells of margin head leaves ahead of text hanging from it in a span w wide: its own width, or none when
+// the span is too narrow to keep it.
+func headed(head string, w int) int {
+	if width := ansi.StringWidth(head); w-width >= 1 {
+		return width
+	}
+	return 0
+}
+
+// led returns how many cells of margin a row laid by atLead in a span w wide opens with.
+func led(w int) int { return headed(markCell(""), w) }
 
 // atLead formats text at space.Lead with mark in the first row's mark column.
 func atLead(mark, text string, w int, paint func(string) string) []string {
@@ -649,27 +661,50 @@ func (d *drawer) add(text string) {
 	d.rows = append(d.rows, row{text: text})
 }
 
-// adds appends pre-laid-out rows.
-func (d *drawer) adds(rows []string) {
+// put appends a text row that opens with lead cells of margin.
+func (d *drawer) put(text string, lead int) {
+	d.add(text)
+	d.rows[len(d.rows)-1].lead = lead
+}
+
+// adds appends pre-laid-out rows that open with lead cells of margin.
+func (d *drawer) adds(rows []string, lead int) {
 	for _, text := range rows {
-		d.add(text)
+		d.put(text, lead)
 	}
 }
 
-// lay indents non-blank rows to the current mark column.
-func (d *drawer) lay(rows []string) {
+// lay indents non-blank rows to the current mark column. Each opens with lead cells of margin from there.
+func (d *drawer) lay(rows []string, lead int) {
 	pad := d.pad()
 	for _, text := range rows {
-		if text != "" {
-			text = pad + text
+		if text == "" {
+			d.add(text)
+			continue
 		}
-		d.add(text)
+		d.put(pad+text, len(pad)+lead)
+	}
+}
+
+// layIndented lays rows that drawer.indented aligned: one indented to the text column opens with that indent as margin, and one
+// left with its own symbol in the mark column opens with none.
+func (d *drawer) layIndented(rows []string) {
+	pad := d.pad()
+	for _, text := range rows {
+		switch {
+		case text == "":
+			d.add(text)
+		case !d.narrow() && strings.HasPrefix(text, indent):
+			d.put(pad+text, len(pad)+len(indent))
+		default:
+			d.put(pad+text, len(pad))
+		}
 	}
 }
 
 // text wraps and appends text with mark in the mark column.
 func (d *drawer) text(mark, text string, paint func(string) string) {
-	d.lay(atLead(mark, text, d.span(), paint))
+	d.lay(atLead(mark, text, d.span(), paint), led(d.span()))
 }
 
 // fold appends foldable rows and registers their owning part and open state.
@@ -696,7 +731,7 @@ func (d *drawer) dim(text string) string { return render.Dim(text, d.look) }
 
 // safe strips terminal escape sequences, control chars, bidi controls, and TAG characters while preserving newlines.
 func safe(text string) string {
-	return term.StripToolMetadata(term.SanitizeDisplay(text))
+	return term.CleanText(text)
 }
 
 // safeLine sanitizes untrusted text and collapses whitespace onto a single line.
@@ -715,13 +750,16 @@ func (d *drawer) mark(open bool) string {
 // prose appends indented markdown lines with a preceding gap.
 func (d *drawer) prose(lines []string) {
 	d.gap()
-	d.lay(d.indented(lines))
+	d.layIndented(d.indented(lines))
 }
+
+// quoteLead is how many cells a quoted line opens with before its text: the quote bar and the space after it.
+const quoteLead = 2
 
 // quote appends user message quote lines with a preceding gap.
 func (d *drawer) quote(lines []string) {
 	d.gap()
-	d.lay(lines)
+	d.lay(lines, quoteLead)
 }
 
 // block renders sanitized, wrapped lines beside a vertical bar (or bare when narrow).
@@ -743,7 +781,7 @@ func (d *drawer) block(lines []string, bad bool) {
 			if bad {
 				part = render.Bad(part, look)
 			}
-			d.add(bar + part)
+			d.put(bar+part, ansi.StringWidth(bar))
 		}
 	}
 }
@@ -767,7 +805,7 @@ func (d *drawer) thinking(id string, lines func() []string) {
 			d.reasoned(id, d.indented(lines()))
 			return
 		}
-		d.lay(d.indented(lines()))
+		d.layIndented(d.indented(lines()))
 	})
 }
 
@@ -1093,7 +1131,7 @@ func outcome(message *sessionsv1.Message) string {
 
 // failureOf extracts and caches the error sentence from a JSON tool error payload.
 func failureOf(text string) string {
-	key := readKey{sum: maphash.String(readSeed, text), size: len(text)}
+	key := readKey{sum: maphash.String(readSeed(), text), size: len(text)}
 	if said, ok := failuresRead.get(key); ok {
 		return said
 	}
@@ -1115,7 +1153,8 @@ type readKey struct {
 	subject string
 }
 
-var readSeed = maphash.MakeSeed()
+// readSeed seeds the content hashes of cached parsed tool text, made on first use.
+var readSeed = sync.OnceValue(maphash.MakeSeed)
 
 // readingsKept is the maximum number of cached entries before clearing.
 const readingsKept = 4096
@@ -1160,7 +1199,7 @@ var (
 func arguments(raw, subject string) (string, func(width int, look theme.Theme) []string) {
 	whole := func(width int, look theme.Theme) []string { return toolsapp.Arguments(raw, width, look) }
 	// Cache parsed summaries across transcript redraws.
-	key := readKey{sum: maphash.String(readSeed, raw), size: len(raw), subject: subject}
+	key := readKey{sum: maphash.String(readSeed(), raw), size: len(raw), subject: subject}
 	if sum, ok := argumentsRead.get(key); ok {
 		if !sum.more {
 			return sum.first, nil

@@ -142,9 +142,23 @@ type device struct {
 	// Tracks login completion and notifies connect until the client connects.
 	up    atomic.Bool
 	ready chan error
+	// Closed when linking ends (after Link.Lost on failure), implementing gateway.Pending.
+	linked     chan struct{}
+	linkedOnce sync.Once
+	paired     atomic.Bool
 	// Serializes outgoing sends with the configured per-message delay.
 	pace sync.Mutex
 	last time.Time
+}
+
+// Ready returns a channel closed when linking ends, after Lost on failure.
+func (d *device) Ready() <-chan struct{} {
+	return d.linked
+}
+
+// markReady closes the readiness channel once.
+func (d *device) markReady() {
+	d.linkedOnce.Do(func() { close(d.linked) })
 }
 
 // held caches a WhatsApp message for quote resolution, media fetching, poll tracking, and reaction tracking.
@@ -164,7 +178,7 @@ type held struct {
 func newDevice(link *gateway.Link, client *whatsmeow.Client, db *sql.DB, sounds *speech.Speech) *device {
 	return &device{link: link, client: client, db: db, speech: sounds, messages: map[types.MessageID]*held{},
 		unread: map[string][]*held{}, retries: map[types.MessageID][]chan *events.MediaRetry{}, opened: make(chan struct{}),
-		ready: make(chan error, 1)}
+		ready: make(chan error, 1), linked: make(chan struct{})}
 }
 
 // keyStore opens and upgrades the SQLite device keystore at whatsapp.db inside folder using a properly escaped URI.
@@ -253,6 +267,7 @@ func connect(ctx context.Context, link *gateway.Link, sounds *speech.Speech, loo
 		d.Close()
 		return nil, errors.New("WhatsApp did not finish signing in. Check that the phone is online and try again.")
 	}
+	d.markReady()
 	return d, nil
 }
 
@@ -358,6 +373,7 @@ func (d *device) reconnecting(err error) bool {
 }
 
 // lost reports connection failure asynchronously so whatsmeow's event callback does not block Close.
+// On an active link it calls Link.Lost before closing Ready so connect never promotes a failed pairing.
 func (d *device) lost(err error) {
 	if !d.up.Load() {
 		select {
@@ -366,21 +382,26 @@ func (d *device) lost(err error) {
 		}
 		return
 	}
-	go d.link.Lost(err)
+	go func() {
+		d.link.Lost(err)
+		d.markReady()
+	}()
 }
 
-// bans maps WhatsApp temporary ban codes to human-readable reasons.
-var bans = map[events.TempBanReason]string{
-	events.TempBanSentToTooManyPeople:    "it messaged too many non-contacts",
-	events.TempBanBlockedByUsers:         "too many users blocked it",
-	events.TempBanCreatedTooManyGroups:   "it created too many groups with non-contacts",
-	events.TempBanSentTooManySameMessage: "it sent the same message to too many recipients",
-	events.TempBanBroadcastList:          "it sent too many broadcast messages",
-}
+// bans returns the map from WhatsApp temporary ban codes to human-readable reasons.
+var bans = sync.OnceValue(func() map[events.TempBanReason]string {
+	return map[events.TempBanReason]string{
+		events.TempBanSentToTooManyPeople:    "it messaged too many non-contacts",
+		events.TempBanBlockedByUsers:         "too many users blocked it",
+		events.TempBanCreatedTooManyGroups:   "it created too many groups with non-contacts",
+		events.TempBanSentTooManySameMessage: "it sent the same message to too many recipients",
+		events.TempBanBroadcastList:          "it sent too many broadcast messages",
+	}
+})
 
 // banned formats a temporary ban error with its expiration time for host backoff.
 func banned(e *events.TemporaryBan) error {
-	why, ok := bans[e.Code]
+	why, ok := bans()[e.Code]
 	if !ok {
 		why = fmt.Sprintf("WhatsApp returned temporary ban code %d", int(e.Code))
 	}
@@ -402,9 +423,13 @@ func (d *device) event(raw any) {
 		case d.ready <- nil:
 		default:
 		}
+		if d.paired.Load() {
+			d.markReady()
+		}
 	case *events.QR:
 		d.once.Do(func() { close(d.opened) })
 	case *events.PairSuccess:
+		d.paired.Store(true)
 		d.link.Tell("")
 		d.link.Log().Info().Str("account", e.ID.User).Msg("WhatsApp device linked")
 	case *events.PairError:
@@ -416,7 +441,10 @@ func (d *device) event(raw any) {
 			d.lost(errors.New("The WhatsApp linking code expired before it was entered. Reconnecting to generate a new one."))
 		}
 	case *events.ConnectFailure:
-		if !e.Reason.IsLoggedOut() {
+		if e.Reason.IsLoggedOut() {
+			d.lost(fmt.Errorf("WhatsApp rejected the login: %s. Reconnecting to generate a new linking code.",
+				strs.Filled(e.Message, e.Reason.String())))
+		} else {
 			d.lost(fmt.Errorf("WhatsApp connection failed: %s.", strs.Filled(e.Message, e.Reason.String())))
 		}
 	case *events.KeepAliveTimeout:

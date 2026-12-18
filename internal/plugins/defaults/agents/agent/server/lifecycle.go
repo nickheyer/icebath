@@ -42,6 +42,8 @@ type Windows interface {
 	Live(id string) bool
 	// OnGone registers fn to run when a window disconnects.
 	OnGone(fn func(id string))
+	// MoveViews moves open views on from in profile to to when a live session compacts.
+	MoveViews(profile, from, to string)
 }
 
 // Attended connects the window tracker so sessions held by disconnected windows can transfer to the next writer.
@@ -50,29 +52,22 @@ func (a *Agent) Attended(windows *server.Windows) {
 		return
 	}
 	a.mu.Lock()
-	a.lifeLocked().windows = windows
+	a.life.windows = windows
 	a.mu.Unlock()
 	windows.OnGone(a.windowGone)
 }
 
 // moveViews migrates active window view handles from previous to next when a live session compacts onto a continuation ID.
-func (a *Agent) moveViews(ctx context.Context, profile, previous, next string) {
+func (a *Agent) moveViews(profile, previous, next string) {
 	if previous == "" || next == "" || previous == next {
 		return
 	}
 	a.mu.Lock()
-	var windows Windows
-	if a.life != nil {
-		windows = a.life.windows
-	}
+	windows := a.life.windows
 	a.mu.Unlock()
-	if mover, ok := windows.(interface {
-		MoveViews(profile, from, to string)
-	}); ok {
-		mover.MoveViews(profile, previous, next)
-		return
+	if windows != nil {
+		windows.MoveViews(profile, previous, next)
 	}
-	server.MoveViews(ctx, profile, previous, next)
 }
 
 // agentLife tracks server-level session lifecycle state outside individual runs.
@@ -102,57 +97,24 @@ type agentLife struct {
 func (a *Agent) subagentOf(session string, held bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	life := a.lifeLocked()
 	if held {
-		life.subagents[session] = true
+		a.life.subagents[session] = true
 		return
 	}
-	delete(life.subagents, session)
+	delete(a.life.subagents, session)
 }
 
 // Halting registers a predicate that blocks taking sessions in profiles being moved or deleted.
 func (a *Agent) Halting(halted func(profile string) bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.lifeLocked().halted = halted
+	a.life.halted = halted
 }
 
 // newAgentLife initializes an empty agentLife.
 func newAgentLife() *agentLife {
 	return &agentLife{turns: map[string]time.Time{}, adopted: map[string]string{}, subagents: map[string]bool{}, taking: map[string]int{},
 		remains: map[string]runRemains{}}
-}
-
-// lifeLocked returns a.life with all maps initialized. Caller locks a.mu.
-func (a *Agent) lifeLocked() *agentLife {
-	if a.life == nil {
-		a.life = newAgentLife()
-		return a.life
-	}
-	if a.life.turns == nil {
-		a.life.turns = map[string]time.Time{}
-	}
-	if a.life.taking == nil {
-		a.life.taking = map[string]int{}
-	}
-	if a.life.adopted == nil {
-		a.life.adopted = map[string]string{}
-	}
-	if a.life.subagents == nil {
-		a.life.subagents = map[string]bool{}
-	}
-	if a.life.remains == nil {
-		a.life.remains = map[string]runRemains{}
-	}
-	return a.life
-}
-
-// ensureLife returns a.life, initializing it under a.mu if needed.
-func (a *Agent) ensureLife() *agentLife {
-	a.mu.Lock()
-	life := a.lifeLocked()
-	a.mu.Unlock()
-	return life
 }
 
 // runLife tracks per-run client attachment, activity, and release state.
@@ -195,10 +157,9 @@ func (a *Agent) processKey() string {
 func (a *Agent) take(store sessions.Store, session *sessionsv1.Session) (*run, bool, error) {
 	id := session.GetId()
 	a.mu.Lock()
-	life := a.lifeLocked()
 	r := a.runs[id]
-	closing := a.ctx != nil && a.ctx.Err() != nil
-	_, released := life.remains[id]
+	closing := a.ctx.Err() != nil
+	_, released := a.life.remains[id]
 	a.mu.Unlock()
 	switch {
 	case r != nil:
@@ -213,9 +174,8 @@ func (a *Agent) take(store sessions.Store, session *sessionsv1.Session) (*run, b
 	// Increment taking before checking halted so StopProfile waits for in-flight takes.
 	profile := session.GetProfile()
 	a.mu.Lock()
-	life = a.lifeLocked()
-	halted := life.halted
-	life.taking[profile]++
+	halted := a.life.halted
+	a.life.taking[profile]++
 	a.mu.Unlock()
 	defer a.taken(profile)
 	if halted != nil && halted(profile) {
@@ -223,7 +183,7 @@ func (a *Agent) take(store sessions.Store, session *sessionsv1.Session) (*run, b
 			"deleted. Try again in a moment.")
 	}
 	// Serialize take and release per session ID so release never drops a newly taken run.
-	unlock := sync.OnceFunc(life.owning.lock(id))
+	unlock := sync.OnceFunc(a.life.owning.lock(id))
 	defer unlock()
 	if r := a.here(id); r != nil {
 		return r, false, nil
@@ -294,10 +254,6 @@ func (a *Agent) take(store sessions.Store, session *sessionsv1.Session) (*run, b
 		}
 		// Restore account selections from the session record.
 		r.seat = a.seatOf(store, session, r.sessionID)
-		if a.runs == nil {
-			a.runs = map[string]*run{}
-		}
-		a.lifeLocked()
 		a.runs[id] = r
 	}
 	a.mu.Unlock()
@@ -345,9 +301,8 @@ func (a *Agent) take(store sessions.Store, session *sessionsv1.Session) (*run, b
 func (a *Agent) taken(profile string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	life := a.lifeLocked()
-	if life.taking[profile]--; life.taking[profile] <= 0 {
-		delete(life.taking, profile)
+	if a.life.taking[profile]--; a.life.taking[profile] <= 0 {
+		delete(a.life.taking, profile)
 	}
 }
 
@@ -418,7 +373,7 @@ func (a *Agent) reclaim(r *run) {
 			return
 		}
 		// Serialize with release so a released run is not re-owned.
-		unlock := a.ensureLife().owning.lock(id)
+		unlock := a.life.owning.lock(id)
 		if a.here(id) != r {
 			unlock()
 			return
@@ -591,10 +546,7 @@ func leftBehind(surface string) bool {
 // windowLive reports whether window id is still connected (unknown windows count as live).
 func (a *Agent) windowLive(id string) bool {
 	a.mu.Lock()
-	var windows Windows
-	if a.life != nil {
-		windows = a.life.windows
-	}
+	windows := a.life.windows
 	a.mu.Unlock()
 	return windows == nil || windows.Live(id)
 }
@@ -654,10 +606,7 @@ func (a *Agent) mayWrite(r *run, window string, own bool) bool {
 // missing sessions return the store error, and kanban worker transcripts remain owned by their board.
 func (a *Agent) mayEndUnheld(ctx context.Context, tip, window string) error {
 	a.mu.Lock()
-	var left runRemains
-	if a.life != nil {
-		left = a.life.remains[tip]
-	}
+	left := a.life.remains[tip]
 	a.mu.Unlock()
 	if a.claimed(left.holder, window) {
 		return connect.NewError(connect.CodeFailedPrecondition, heldElsewhere)
@@ -746,8 +695,7 @@ func (a *Agent) evict(taken *run) {
 // heldByWork reports whether active subagents, background tasks or side questions require keeping r open, so their answers reach the
 // session's watchers. Caller holds r.mu and a.mu.
 func (a *Agent) heldByWork(r *run) bool {
-	return r.child != nil || a.life != nil && a.life.subagents[r.sessionID()] || a.async != nil && a.async.liveFor(r.sessionID()) > 0 ||
-		r.background > 0 || r.asking > 0
+	return r.child != nil || a.life.subagents[r.sessionID()] || a.async.liveFor(r.sessionID()) > 0 || r.background > 0 || r.asking > 0
 }
 
 // closeIdle atomically drops and releases r if no client, turn, live holder, user prompt, or background work keeps it open.
@@ -806,9 +754,6 @@ func (a *Agent) drop(r *run) bool {
 
 // revive restores ephemeral state left by the previous run onto r. Caller holds a.mu.
 func (a *Agent) revive(r *run, id string) {
-	if a.life == nil {
-		return
-	}
 	left, ok := a.life.remains[id]
 	if !ok {
 		return
@@ -836,18 +781,13 @@ func (a *Agent) carryQueue(r *run) {
 // closed tears down a dropped run, stops its turn, notifies watchers, preserves remains, and starts async release (letGo).
 func (a *Agent) closed(r *run, id, reason string) {
 	// Guard state cleanup with owning lock so it never races with a new take.
-	life := a.ensureLife()
-	unlock := life.owning.lock(id)
+	unlock := a.life.owning.lock(id)
 	r.mu.Lock()
 	left := runRemains{failed: r.failed, spent: r.spent, holder: cmp.Or(r.holder, r.life.gone)}
 	// Only interactive terminal sessions preserve state for window reconnection.
 	terminal := leftBehind(r.surface) && !r.delegated
 	r.mu.Unlock()
 	a.mu.Lock()
-	life = a.lifeLocked()
-	if a.ended == nil {
-		a.ended = map[string]bool{}
-	}
 	_, again := a.runs[id]
 	ended := again || a.ended[id]
 	if !again {
@@ -856,10 +796,10 @@ func (a *Agent) closed(r *run, id, reason string) {
 	// Preserve ephemeral state only for idle releases without ending the session.
 	switch {
 	case again:
-	case reason == "" && terminal && (a.ctx == nil || a.ctx.Err() == nil):
-		life.remains[id] = left
+	case reason == "" && terminal && a.ctx.Err() == nil:
+		a.life.remains[id] = left
 	default:
-		delete(life.remains, id)
+		delete(a.life.remains, id)
 	}
 	a.mu.Unlock()
 	if !again {
@@ -916,9 +856,8 @@ func (a *Agent) letGo(r *run, id, reason string) {
 		// An ended session lets go of the example messages it started with (prefills.go).
 		a.examples.drop(id)
 	}
-	life := a.ensureLife()
 	waiting, stop := context.WithTimeout(ctx, stopGrace)
-	err = life.gates.idle(waiting, id)
+	err = a.life.gates.idle(waiting, id)
 	stop()
 	if err != nil {
 		log.Warn().Str("session", id).Msg("Released session turn did not finish within grace period")
@@ -926,7 +865,7 @@ func (a *Agent) letGo(r *run, id, reason string) {
 	// Extension cards that waited for the reply the release ended are written now (extended.go).
 	a.keepCards(ctx, store, r)
 	// Hold owning lock while checking a.runs and disowning so a concurrent take cannot race.
-	unlock := life.owning.lock(id)
+	unlock := a.life.owning.lock(id)
 	defer unlock()
 	a.mu.Lock()
 	_, again := a.runs[id]
@@ -1026,10 +965,9 @@ func (a *Agent) attach(r *run, client string) error {
 // advise shows a low-disk warning to the session window at most once per week.
 func (a *Agent) advise(r *run) {
 	a.mu.Lock()
-	life := a.lifeLocked()
-	due := time.Since(life.advised) >= 7*24*time.Hour
+	due := time.Since(a.life.advised) >= 7*24*time.Hour
 	if due {
-		life.advised = time.Now()
+		a.life.advised = time.Now()
 	}
 	a.mu.Unlock()
 	if !due {
@@ -1042,7 +980,7 @@ func (a *Agent) advise(r *run) {
 	lines, ask := sessions.Advice(a.ctx, store, a.config, "/")
 	if !ask {
 		a.mu.Lock()
-		a.lifeLocked().advised = time.Time{}
+		a.life.advised = time.Time{}
 		a.mu.Unlock()
 		return
 	}
@@ -1132,27 +1070,25 @@ func (a *Agent) shutdown() {
 	// Queued messages the session store never recorded are kept in files and recorded at the next start (flush.go).
 	a.spoolInputs(a.held())
 	// Return unclaimed background results to the ledger for the next process.
-	if a.async != nil {
-		var owed []string
-		for _, r := range a.held() {
-			r.mu.Lock()
-			for _, q := range r.queue {
-				owed = append(owed, q.delegations()...)
-			}
-			r.mu.Unlock()
+	var owed []string
+	for _, r := range a.held() {
+		r.mu.Lock()
+		for _, q := range r.queue {
+			owed = append(owed, q.delegations()...)
 		}
-		a.mu.Lock()
-		for _, kept := range a.left {
-			for _, q := range kept {
-				owed = append(owed, q.delegations()...)
-			}
-		}
-		a.mu.Unlock()
-		a.async.mu.Lock()
-		a.async.returned = append(a.async.returned, owed...)
-		a.async.mu.Unlock()
-		a.async.returning()
+		r.mu.Unlock()
 	}
+	a.mu.Lock()
+	for _, kept := range a.left {
+		for _, q := range kept {
+			owed = append(owed, q.delegations()...)
+		}
+	}
+	a.mu.Unlock()
+	a.async.mu.Lock()
+	a.async.returned = append(a.async.returned, owed...)
+	a.async.mu.Unlock()
+	a.async.returning()
 	store, err := a.store()
 	if err != nil {
 		return

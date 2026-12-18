@@ -35,7 +35,14 @@ const (
 	videoResultMissing = "OpenRouter submit response did not contain a job id"
 )
 
-var videoEnded = strs.Set("completed", "failed", "cancelled", "canceled", "expired")
+// videoEnded reports whether a video job status is final.
+func videoEnded(status string) bool {
+	switch status {
+	case "completed", "failed", "cancelled", "canceled", "expired":
+		return true
+	}
+	return false
+}
 
 // videoList builds a generation.Listing for OpenRouter's video models.
 func (s *Services) videoList(cfg *config.Config, route provider.Route) generation.Listing {
@@ -319,15 +326,6 @@ type videoRefusal struct {
 	body   string
 }
 
-// validJobID rejects empty or path-traversing upstream job IDs and returns a URL-path-escaped segment.
-func validJobID(id string) (string, error) {
-	id = strings.TrimSpace(id)
-	if id == "" || id == "." || id == ".." || strings.ContainsAny(id, "/\\?#%\r\n") {
-		return "", fmt.Errorf("OpenRouter returned an invalid video job ID %q", id)
-	}
-	return url.PathEscape(id), nil
-}
-
 // runVideo submits a video generation job, polls until completion, and downloads the resulting video.
 func (s *Services) runVideo(ctx context.Context, job *generation.Job, route provider.Route, payload map[string]any) (string, map[string]any, string, string,
 	string, *videoRefusal, error) {
@@ -353,10 +351,11 @@ func (s *Services) runVideo(ctx context.Context, job *generation.Job, route prov
 	if id == "" {
 		return "", nil, "", videoResultMissing, "api_error", nil, nil
 	}
-	safeID, err := validJobID(id)
+	id, err = generation.JobID("OpenRouter", id)
 	if err != nil {
 		return "", nil, "", "", "", nil, err
 	}
+	safeID := url.PathEscape(id)
 	deadline := time.Now().Add(videoPollFor)
 	last := ""
 	var reply map[string]any
@@ -381,7 +380,7 @@ func (s *Services) runVideo(ctx context.Context, job *generation.Job, route prov
 			return "", nil, "", "", "", nil, err
 		}
 		last = strings.ToLower(generation.Text(reply, "status"))
-		if videoEnded[last] {
+		if videoEnded(last) {
 			break
 		}
 		if last != "" {
@@ -442,6 +441,6 @@ func request(ctx context.Context, env httpx.Env, method, address string, headers
 		return response.StatusCode, nil, fmt.Errorf("OpenRouter returned a redirect (HTTP %d) that was not followed.",
 			response.StatusCode)
 	}
-	raw, err := generation.Idle(response.Body, limit, cancel)
+	raw, err := generation.Idle(response.Body, limit, generation.MaxReply, cancel)
 	return response.StatusCode, raw, err
 }

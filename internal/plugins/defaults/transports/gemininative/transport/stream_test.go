@@ -10,16 +10,17 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sync"
 	"testing"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/models"
 	modelsconfig "github.com/nickheyer/icebath/v2/internal/models/config"
-	chatcompletions "github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/chatcompletions/transport"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
 	"github.com/nickheyer/icebath/v2/internal/transport"
+	"github.com/nickheyer/icebath/v2/internal/transport/chat"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
@@ -59,7 +60,7 @@ func assistClient(t *testing.T, spec provider.Spec, own map[string]any) (provide
 	}
 	wires := transport.New(settings)
 	catalog := models.New(settings, &providers.Registry)
-	r := &registrant{builder: chatcompletions.NewBuilder(&wires.Registry, settings, &providers.Registry, catalog), providers: &providers.Registry}
+	r := &registrant{builder: chat.NewBuilder(&wires.Registry, settings, &providers.Registry, catalog), providers: &providers.Registry}
 	route := provider.Route{Provider: "assist", Spec: spec.Name, Model: "asked-model", BaseURL: spec.BaseURL, APIKey: "token-1",
 		Project: "proj-1", Headers: spec.Headers, Mode: provider.ModeGeminiNative, Auth: provider.AuthOAuth, Resolved: &spec}
 	made, err := r.Factories()[provider.ModeGeminiNative](route)
@@ -189,5 +190,142 @@ func TestAPlainCodeAssistTurnGoesAsItsProgramsOwnClientSendsIt(t *testing.T) {
 	if header.Get("Accept") != "" || header.Get("X-Goog-Api-Client") != "" || header.Get("User-Agent") != "antigravity/hub/2.37.0 (test)" ||
 		header.Get("Authorization") != "Bearer token-1" || header.Get("Content-Type") != "application/json" {
 		t.Errorf("unexpected headers: %v", header)
+	}
+}
+
+func nativeStreamResponse(t *testing.T, frames ...string) *provider.Response {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		for _, frame := range frames {
+			fmt.Fprintf(w, "data: %s\n\n", frame)
+		}
+	}))
+	defer server.Close()
+	spec := provider.Spec{Name: "test-assist", DisplayName: "Test Assist", BaseURL: server.URL, Mode: provider.ModeGeminiNative,
+		Auth: provider.AuthOAuth, Assist: &provider.Assist{}}
+	made, settings := assistClient(t, spec, nil)
+	response, err := made.Stream(context.Background(), &provider.Request{Config: settings, Model: "model-a",
+		Messages: []*sessionsv1.Message{{Role: sessionsv1.Role_ROLE_USER, Text: "Go"}}}, func(provider.StreamEvent) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	return response
+}
+
+func TestProgressiveFunctionCallAssemblesPartialArgsAcrossFrames(t *testing.T) {
+	response := nativeStreamResponse(t,
+		`{"response":{"candidates":[{"content":{"role":"model","parts":[{"functionCall":{"name":"write_note","partialArgs":[`+
+			`{"jsonPath":"$.path","stringValue":"notes.txt"},`+
+			`{"jsonPath":"$.body","stringValue":"Hel","willContinue":true}`+
+			`],"willContinue":true}}]}}]}}`,
+		`{"response":{"candidates":[{"content":{"role":"model","parts":[{"functionCall":{"partialArgs":[`+
+			`{"jsonPath":"$.body","stringValue":"lo ","willContinue":true},`+
+			`{"jsonPath":"$.meta.tags[0]","stringValue":"alpha"}`+
+			`],"willContinue":true}}]}}]}}`,
+		`{"response":{"candidates":[{"content":{"role":"model","parts":[{"functionCall":{"partialArgs":[`+
+			`{"jsonPath":"$.body","stringValue":"world","willContinue":false},`+
+			`{"jsonPath":"$.meta.count","numberValue":3},`+
+			`{"jsonPath":"$.meta.pinned","boolValue":true},`+
+			`{"jsonPath":"$.meta.note","nullValue":"NULL_VALUE"}`+
+			`],"willContinue":false}}]},"finishReason":"STOP"}]}}`,
+	)
+	if response.FinishReason != "tool_calls" {
+		t.Fatalf("FinishReason = %q, want tool_calls", response.FinishReason)
+	}
+	calls := response.Message.GetToolCalls()
+	if len(calls) != 1 {
+		t.Fatalf("got %d tool calls, want 1", len(calls))
+	}
+	if calls[0].GetName() != "write_note" {
+		t.Fatalf("tool name = %q, want write_note", calls[0].GetName())
+	}
+	var got map[string]any
+	if err := json.Unmarshal([]byte(calls[0].GetArguments()), &got); err != nil {
+		t.Fatalf("unmarshal arguments %q: %v", calls[0].GetArguments(), err)
+	}
+	want := map[string]any{
+		"path": "notes.txt",
+		"body": "Hello world",
+		"meta": map[string]any{
+			"tags":   []any{"alpha"},
+			"count":  float64(3),
+			"pinned": true,
+			"note":   nil,
+		},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("assembled arguments = %#v, want %#v", got, want)
+	}
+}
+
+func TestOpenProgressiveCallOrMaxTokensReportsLength(t *testing.T) {
+	openAtMax := nativeStreamResponse(t,
+		`{"response":{"candidates":[{"content":{"role":"model","parts":[{"functionCall":{"name":"write_note","partialArgs":[`+
+			`{"jsonPath":"$.body","stringValue":"cut off","willContinue":true}],"willContinue":true}}]},"finishReason":"MAX_TOKENS"}]}}`,
+	)
+	if openAtMax.FinishReason != "length" {
+		t.Errorf("open progressive call at MAX_TOKENS FinishReason = %q, want length", openAtMax.FinishReason)
+	}
+
+	completeAtMax := nativeStreamResponse(t,
+		`{"response":{"candidates":[{"content":{"role":"model","parts":[{"functionCall":{"name":"read_file","args":{"path":"a.go"}}}]},`+
+			`"finishReason":"MAX_TOKENS"}]}}`,
+	)
+	if completeAtMax.FinishReason != "length" {
+		t.Errorf("completed call at MAX_TOKENS FinishReason = %q, want length", completeAtMax.FinishReason)
+	}
+}
+
+func TestTwoNonProgressiveCallsWithSameNameKeepSeparateSlots(t *testing.T) {
+	response := nativeStreamResponse(t,
+		`{"response":{"candidates":[{"content":{"role":"model","parts":[{"functionCall":{"name":"read_file","args":{"path":"a.go"}}}]}}]}}`,
+		`{"response":{"candidates":[{"content":{"role":"model","parts":[{"functionCall":{"name":"read_file","args":{"path":"b.go"}}}]},`+
+			`"finishReason":"STOP"}]}}`,
+	)
+	if response.FinishReason != "tool_calls" {
+		t.Fatalf("FinishReason = %q, want tool_calls", response.FinishReason)
+	}
+	calls := response.Message.GetToolCalls()
+	if len(calls) != 2 {
+		t.Fatalf("got %d tool calls, want 2", len(calls))
+	}
+	for i, wantPath := range []string{"a.go", "b.go"} {
+		if calls[i].GetName() != "read_file" {
+			t.Errorf("call %d name = %q, want read_file", i, calls[i].GetName())
+		}
+		var args map[string]any
+		if err := json.Unmarshal([]byte(calls[i].GetArguments()), &args); err != nil || args["path"] != wantPath {
+			t.Errorf("call %d args = %q, want path=%s", i, calls[i].GetArguments(), wantPath)
+		}
+	}
+}
+
+func TestStreamFunctionCallArgumentsRespectsFactsAndRefusal(t *testing.T) {
+	chatBody := map[string]any{
+		"messages": []any{map[string]any{"role": "user", "content": "hi"}},
+		"tools":    []any{map[string]any{"type": "function", "function": map[string]any{"name": "lookup", "parameters": map[string]any{"type": "object"}}}},
+	}
+	without := generateBody(chatBody, provider.Facts{}, true, false, provider.Schemas{})
+	if without["toolConfig"] != nil {
+		t.Fatalf("toolConfig = %v, want nil when StreamToolArgs is unknown", without["toolConfig"])
+	}
+
+	facts := provider.Facts{StreamToolArgs: provider.Yes}
+	with := generateBody(chatBody, facts, true, false, provider.Schemas{})
+	tc, _ := with["toolConfig"].(map[string]any)
+	fcc, _ := tc["functionCallingConfig"].(map[string]any)
+	if fcc["streamFunctionCallArguments"] != true {
+		t.Fatalf("expected streamFunctionCallArguments=true, got %v", with["toolConfig"])
+	}
+
+	lessons := streamArgsRefusal(&provider.APIError{StatusCode: 400, Message: "Invalid value for streamFunctionCallArguments"}, with, facts)
+	if len(lessons) != 1 || lessons[0].Field != fieldStreamToolArgs || lessons[0].Remedy != provider.RemedyDrop {
+		t.Fatalf("streamArgsRefusal lessons = %+v, want drop %s", lessons, fieldStreamToolArgs)
+	}
+	facts.Refuse(lessons[0].Field, lessons[0].Remedy)
+	retried := generateBody(chatBody, facts, true, false, provider.Schemas{})
+	if retried["toolConfig"] != nil {
+		t.Fatalf("expected toolConfig omitted after refusal, got %v", retried["toolConfig"])
 	}
 }

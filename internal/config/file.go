@@ -9,7 +9,6 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -430,7 +429,9 @@ func (f *fileLayer) load() error {
 	return nil
 }
 
-// refresh reloads the file under f.mu, falling back and warning on errors while always retrying unreadable files on the next check.
+// reread reloads the file under f.mu, falling back and warning on errors while always retrying unreadable files on the next check.
+// The file is read once: a clean parse of new bytes saves those same bytes as a Good backup, and the warning about a broken parse saves
+// the bytes that failed as a Corrupt backup. While peeking (Peeking) neither backup is saved.
 func (f *fileLayer) reread() {
 	f.read = true
 	f.seen, f.settled = fsx.Settled(f.path)
@@ -459,17 +460,20 @@ func (f *fileLayer) reread() {
 		f.tree, f.names, f.good = next, orderOf(doc), true
 		f.parsed, f.parsedTree, f.parsedNames = data, f.tree, f.names
 		f.failed, f.fallback = nil, Fresh
-		backup(f.path, Good, BackupKeep, f.core.othersKept())
+		if !f.core.peeking.Load() {
+			backup(f.path, Good, BackupKeep, data, f.core.othersKept)
+		}
 		return
 	}
 	if osError(err) {
 		f.settled = false
 	}
-	f.broken(err)
+	f.broken(err, data)
 }
 
-// fallback activates the best available fallback on read failure (last good parse, newest valid backup, or empty defaults) and warns once.
-func (f *fileLayer) broken(err error) {
+// broken activates the best available fallback on read failure (last good parse, newest valid backup, or empty defaults) and warns once.
+// data holds the bytes read when they failed to parse.
+func (f *fileLayer) broken(err error, data []byte) {
 	if !f.good {
 		f.tree, f.names, f.fallback = map[string]any{}, nil, Defaults
 		if spare := f.goodCopy(); spare.tree != nil {
@@ -479,31 +483,34 @@ func (f *fileLayer) broken(err error) {
 		f.fallback = LastGood
 	}
 	f.failed = err
-	f.warn(err, f.fallback.status())
+	f.warn(err, f.fallback.status(), data)
 }
 
-// good returns the newest valid backup copy cached under f.mu, re-scanning if backup stamps changed or were unsettled.
+// goodCopy returns the newest valid backup copy cached under f.mu, re-scanning if backup stamps changed or were unsettled. One listing
+// of the backups gives both the stamps and the copy that is read, so the cached copy is the one those stamps describe.
 func (f *fileLayer) goodCopy() *goodCopy {
-	stamp, settled := versions(Backups(f.path, Good)...)
+	copies := Backups(f.path, Good)
+	stamp, settled := versions(copies...)
 	if spare := f.spare; spare != nil && spare.settled && settled && spare.stamp == stamp {
 		return spare
 	}
 	spare := &goodCopy{stamp: stamp, settled: settled}
-	if doc, tree := newestGood(f.path); tree != nil {
+	if doc, tree := newestGood(copies); tree != nil {
 		spare.tree, spare.names = tree, orderOf(doc)
 	}
 	f.spare = spare
 	return spare
 }
 
-// warn reports an unreadable or invalid config file once per file version and archives a copy of corrupt files.
-func (f *fileLayer) warn(err error, status string) {
+// warn reports an unreadable or invalid config file once per file version and saves data, the bytes that failed to parse, as a Corrupt
+// backup unless peeking.
+func (f *fileLayer) warn(err error, status string, data []byte) {
 	if !f.core.once("parse", f.path, version(f.path)) {
 		return
 	}
 	message := parseFailure(f.path, err, status)
-	if !osError(err) {
-		if copied := backup(f.path, Corrupt, BackupKeep, f.core.othersKept()); copied != "" {
+	if !osError(err) && !f.core.peeking.Load() {
+		if copied, _ := backup(f.path, Corrupt, BackupKeep, data, f.core.othersKept); copied != "" {
 			message += " A copy of the broken file was saved to " + copied + "."
 		}
 	}
@@ -521,11 +528,11 @@ func (f *fileLayer) onDisk() ([]byte, *yaml.Node, map[string]any, error) {
 	}
 	doc, settings, err := parse(data)
 	if shape, ok := errors.AsType[*shapeError](err); ok {
-		f.warn(err, unsaved)
+		f.warn(err, unsaved, data)
 		return nil, nil, nil, refuseOverwrite(f.path, "must be a YAML mapping of named settings, not "+shape.kind, err, f.fixYAML())
 	}
 	if err != nil {
-		f.warn(err, unsaved)
+		f.warn(err, unsaved, data)
 		return nil, nil, nil, refuseOverwrite(f.path, "has a formatting error", err, f.fixYAML())
 	}
 	return data, doc, settings, nil
@@ -706,13 +713,13 @@ func (f *fileLayer) fixYAML() string {
 
 // Regexes for locating "line N" and stripping leading yaml error prefixes.
 var (
-	yamlLine   = regexp.MustCompile(`line (\d+)`)
-	yamlPrefix = regexp.MustCompile(`^(?:While parsing config: )?(?:yaml: )?(?:line \d+: )?`)
+	yamlLine   = lazyRegexp(`line (\d+)`)
+	yamlPrefix = lazyRegexp(`^(?:While parsing config: )?(?:yaml: )?(?:line \d+: )?`)
 )
 
 // location extracts "line N" from a YAML error message, or "" if absent.
 func location(err error) string {
-	if m := yamlLine.FindStringSubmatch(err.Error()); m != nil {
+	if m := yamlLine().FindStringSubmatch(err.Error()); m != nil {
 		return "line " + m[1]
 	}
 	return ""
@@ -720,7 +727,7 @@ func location(err error) string {
 
 // details returns a single-line summary of err with any leading YAML line prefix stripped.
 func details(err error) string {
-	return strs.Line(yamlPrefix.ReplaceAllString(err.Error(), ""))
+	return strs.Line(yamlPrefix().ReplaceAllString(err.Error(), ""))
 }
 
 // osError reports whether err is a filesystem/OS error rather than a YAML parse error.

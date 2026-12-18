@@ -11,11 +11,17 @@ import (
 // typePerKey is the delay between keystrokes during key-by-key retyping so input masks can process each key.
 const typePerKey = 60 * time.Millisecond
 
-// insertRefusals maps supervisor insertText movement error codes to tool error types and messages.
-var insertRefusals = map[string][2]string{
-	"session_changed": {"supervisor_required", movedWhileTyping},
-	"document_changed": {"page_navigated", "The page navigated after the focus check, before the value could be typed. Nothing further was " +
-		"typed. Retry once the page settles."},
+// insertRefusal returns the tool error type and message for a supervisor insertText movement error code, and true when it knows the
+// code.
+func insertRefusal(code string) (kind, message string, known bool) {
+	switch code {
+	case "session_changed":
+		return "supervisor_required", movedWhileTyping, true
+	case "document_changed":
+		return "page_navigated", "The page navigated after the focus check, before the value could be typed. Nothing further was typed. " +
+			"Retry once the page settles.", true
+	}
+	return "", "", false
 }
 
 // sameForm reports whether two controls belong to the same form, or are both formless.
@@ -117,7 +123,7 @@ func (v *vaultCall) typist() *supervisor {
 	if s == nil {
 		return nil
 	}
-	if probe := v.eval(frameProbe); probe["result"] == true {
+	if probe := v.eval(frameProbe()); probe["result"] == true {
 		return nil
 	}
 	return s
@@ -161,8 +167,8 @@ func (v *vaultCall) trustedTyping(s *supervisor, typed, scripted []fill, origin,
 		if got["ok"] == true {
 			return nil
 		}
-		if r, known := insertRefusals[text(got["code"])]; known {
-			return abort(r[0], r[1])
+		if kind, message, known := insertRefusal(text(got["code"])); known {
+			return abort(kind, message)
 		}
 		return abort("fill_unverified", "The browser rejected trusted input for a field: "+cmp.Or(text(got["error"]), "input failed"))
 	}

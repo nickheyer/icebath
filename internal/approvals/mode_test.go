@@ -281,3 +281,34 @@ func TestModeKeptTexts(t *testing.T) {
 		}
 	}
 }
+
+func TestGoverningFollowsLeaseSessionMode(t *testing.T) {
+	t.Setenv("ICEBATH_YOLO_MODE", "")
+	a, cfg, _ := approving(t, "approvals:\n  mode: smart\n")
+	lease := a.Acquire("parent")
+	defer lease.Release()
+
+	child := Context{Session: "child", Config: cfg, Lease: lease}
+	if got := a.Governing(child); got != approvalsconfig.Smart {
+		t.Fatalf("Governing before parent change = %q, want %q", got, approvalsconfig.Smart)
+	}
+	if _, err := a.SetSessionMode(cfg, "parent", approvalsconfig.Manual); err != nil {
+		t.Fatal(err)
+	}
+	// The child's own session still inherits profile smart, while Governing follows the parent lease.
+	if got := a.EffectiveMode(cfg, "child"); got != approvalsconfig.Smart {
+		t.Fatalf("EffectiveMode(child) = %q, want %q", got, approvalsconfig.Smart)
+	}
+	if got := a.Governing(child); got != approvalsconfig.Manual {
+		t.Fatalf("Governing after parent->manual = %q, want %q", got, approvalsconfig.Manual)
+	}
+
+	// Continuation transfers both the parent's mode and the child's lease to the next session.
+	a.Continue("parent", "next", "compaction")
+	if _, err := a.SetSessionMode(cfg, "next", approvalsconfig.Off); err != nil {
+		t.Fatal(err)
+	}
+	if got := a.Governing(child); got != approvalsconfig.Off {
+		t.Fatalf("Governing after Continue and next->off = %q, want %q", got, approvalsconfig.Off)
+	}
+}

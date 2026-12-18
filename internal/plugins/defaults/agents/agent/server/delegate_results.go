@@ -24,7 +24,7 @@ import (
 )
 
 // failedStatuses lists subagent statuses indicating the task did not complete.
-var failedStatuses = map[string]bool{"failed": true, "error": true, "timeout": true}
+var failedStatuses = []string{"failed", "error", "timeout"}
 
 // entry represents a single subagent's execution outcome returned to the parent agent.
 type entry struct {

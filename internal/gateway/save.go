@@ -15,10 +15,19 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// saveFormats maps the format words /save accepts to export formats.
-var saveFormats = map[string]string{
-	"json": export.FormatJSONL, "jsonl": export.FormatJSONL, "md": export.FormatMD, "markdown": export.FormatMD, "qmd": export.FormatQMD,
-	"html": export.FormatHTML,
+// saveFormat returns the export format that word names when typed after /save, and whether /save accepts the word.
+func saveFormat(word string) (string, bool) {
+	switch word {
+	case "json", "jsonl":
+		return export.FormatJSONL, true
+	case "md", "markdown":
+		return export.FormatMD, true
+	case "qmd":
+		return export.FormatQMD, true
+	case "html":
+		return export.FormatHTML, true
+	}
+	return "", false
 }
 
 // saveUsage explains /save.
@@ -39,7 +48,7 @@ func (g *Gateway) Save(ctx context.Context, cfg *config.Config, session, argumen
 	if len(words) == 0 {
 		return saveUsage, nil
 	}
-	format, known := saveFormats[strings.ToLower(words[0])]
+	format, known := saveFormat(strings.ToLower(words[0]))
 	if !known {
 		return "", fmt.Errorf("Unknown format %q. Choose json, md, qmd, or html.", words[0])
 	}

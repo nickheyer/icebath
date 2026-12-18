@@ -122,11 +122,11 @@ func TestReferenceValues(t *testing.T) {
 func TestSecretKeyTurkishI(t *testing.T) {
 	dotless, dotted := string(rune(0x131)), string(rune(0x130))
 	for _, key := range []string{"CREDENT" + dotted + "AL", "db_credent" + dotless + "al"} {
-		if !secretKey(key) || !strongKeyword.MatchString(key) {
+		if !secretKey(key) || !strongKeyword().MatchString(key) {
 			t.Errorf("key %q was not recognized as a secret key", key)
 		}
 	}
-	if !configSample.MatchString("<your-ap" + dotless + "-key>") {
+	if !configSample().MatchString("<your-ap" + dotless + "-key>") {
 		t.Errorf("angle-bracket sample with dotless i was not recognized")
 	}
 }

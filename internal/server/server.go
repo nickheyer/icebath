@@ -104,8 +104,8 @@ type Server struct {
 	control controlState
 	// Single-use tickets for local clients, set while serving.
 	tickets atomic.Pointer[Tickets]
-	// Extends systemd's start deadline until the server reports ready.
-	boot *booting
+	// Extends systemd's start deadline from Boot until the server reports ready.
+	boot booting
 	// The stretch of this process hosting its settings folder for other terminals, nil while it hosts nothing.
 	tenure atomic.Pointer[Tenure]
 	// The publication of this window's in-process server to the other terminals of its settings folder, nil unless a window hosts.
@@ -119,7 +119,7 @@ type Server struct {
 	confirms confirms
 }
 
-// Close stops extending systemd's start deadline and closes every registrant in reverse order.
+// Close stops extending systemd's start deadline, waits for the request under way and closes every registrant in reverse order.
 func (s *Server) Close() error {
 	s.boot.end()
 	return s.Registry.Close()
@@ -261,9 +261,7 @@ func (s *Server) keyed(next http.Handler) http.Handler {
 func New(cfg *config.Config) *Server {
 	serverconfig.Register(cfg)
 	s := &Server{config: cfg, Windows: newWindows(), Notices: newNotices()}
-	s.control.instance = strs.Random(32)
 	s.control.set(StateStarting)
-	s.boot = s.startBoot()
 	// Tell device executors when a window that declared a device is gone.
 	s.Windows.withdrawn = func(id string) {
 		for _, registrant := range s.registrants {
@@ -359,7 +357,7 @@ func (s *Server) handler(token string) http.Handler {
 		}
 		if !ticketed {
 			if agent := s.agentConnection(r); agent != 0 {
-				r = r.WithContext(context.WithValue(r.Context(), grantKey{}, agentGrant(s.control.instance, agent)))
+				r = r.WithContext(context.WithValue(r.Context(), grantKey{}, agentGrant(s.control.id(), agent)))
 			}
 		}
 		if grant, ok := Granted(r.Context()); ok && grant.RefuseDrain && s.control.get() == StateDraining {
@@ -387,7 +385,7 @@ func (s *Server) Serve(ctx context.Context) error {
 		stopControl = func() {}
 	}
 	defer stopControl()
-	tickets, err := NewTickets(s.control.instance, s.config.Exists)
+	tickets, err := NewTickets(s.control.id(), s.config.Exists)
 	if err != nil {
 		return err
 	}
@@ -399,11 +397,12 @@ func (s *Server) Serve(ctx context.Context) error {
 	tenure := newTenure(false)
 	s.tenure.Store(tenure)
 	defer s.tenure.CompareAndSwap(tenure, nil)
-	// Terminals attached to this server hear it is leaving the moment it starts to stop, so they attach to the next host.
-	context.AfterFunc(ctx, func() {
+	// Terminals attached to this server hear it is leaving the moment it starts to stop, or stops serving on its own, so they attach to
+	// the next host.
+	defer whenDone(ctx, func() {
 		s.control.set(StateDraining)
 		tenure.end(false)
-	})
+	})()
 	listener, err := net.Listen("tcp", s.config.GetString(serverconfig.Address))
 	if err != nil {
 		return fmt.Errorf("failed to listen on %s: %w. Stop the process using that address or update Address in /server.",
@@ -421,25 +420,27 @@ func (s *Server) Serve(ctx context.Context) error {
 	protocols := new(http.Protocols)
 	protocols.SetHTTP1(true)
 	protocols.SetUnencryptedHTTP2(true)
+	// Request contexts end when the server stops, at a stop or when it stops serving on its own, so open streams never hold up its
+	// shutdown.
+	served, endServed := context.WithCancel(ctx)
+	defer endServed()
 	httpServer := &http.Server{
 		Handler:           guarded,
 		Protocols:         protocols,
 		HTTP2:             &http.HTTP2Config{MaxConcurrentStreams: streamsMost},
 		ReadHeaderTimeout: 10 * time.Second,
-		// Cancel in-flight request contexts on shutdown so open streams do not block server exit.
-		BaseContext: func(net.Listener) context.Context { return ctx },
+		BaseContext:       func(net.Listener) context.Context { return served },
 		// Give each client connection its own link so a ticket redeemed on it authenticates the connection's later requests.
 		ConnContext: func(ctx context.Context, _ net.Conn) context.Context { return linked(ctx) },
 	}
 
 	shutdown := make(chan error, 1)
-	go func() {
-		<-ctx.Done()
+	stopShutdown := context.AfterFunc(ctx, func() {
 		// The control channel answers draining before the listener closes, so a client that reads ready after it connected knows it
 		// reached this server and not something that took the port over.
 		s.control.set(StateDraining)
 		shutdown <- httpServer.Shutdown(context.Background())
-	}()
+	})
 	address, password := s.told(listener.Addr())
 	s.mu.Lock()
 	s.at, s.since = listener.Addr().String(), time.Now()
@@ -448,7 +449,8 @@ func (s *Server) Serve(ctx context.Context) error {
 	launch.StartupOf(ctx).Disarm()
 	// A stop that began meanwhile keeps the channel draining.
 	s.control.ready()
-	s.notifyReady(ctx, listener.Addr())
+	stopNotifying := s.notifyReady(ctx, listener.Addr())
+	defer stopNotifying()
 	defer func() {
 		s.mu.Lock()
 		s.at, s.since = "", time.Time{}
@@ -458,9 +460,28 @@ func (s *Server) Serve(ctx context.Context) error {
 	fmt.Fprintln(os.Stderr, "icebath serving at "+address+". "+password+".")
 	log.Info().Bool(logx.Told, true).Str("address", address).Str("password", password).Msg("serving")
 	if err := httpServer.Serve(listener); !errors.Is(err, http.ErrServerClosed) {
+		if stopShutdown() {
+			// The listener failed with no stop under way: the requests it accepted end and the server shuts down as it does at a stop.
+			endServed()
+			httpServer.Shutdown(context.Background())
+		} else {
+			<-shutdown
+		}
 		return err
 	}
 	return <-shutdown
+}
+
+// whenDone runs f once, when ctx ends or when the returned function runs, whichever comes first. The returned function waits for f to
+// finish, so nothing f does outlives its caller.
+func whenDone(ctx context.Context, f func()) func() {
+	var once sync.Once
+	run := func() { once.Do(f) }
+	stop := context.AfterFunc(ctx, run)
+	return func() {
+		stop()
+		run()
+	}
 }
 
 // told returns the display address (preserving env var references) and password hint without exposing the token.

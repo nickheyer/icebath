@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -184,15 +183,16 @@ func (v *Vault) Register(registrant Registrant) {
 	v.Registry.Register(registrant)
 }
 
-var backendName = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
+var backendName = lazyRegexp(`^[a-z][a-z0-9_]*$`)
 
 // all validates and caches all statically registered backends.
 func (v *Vault) all() []Backend {
 	v.once.Do(func() {
 		seen := map[string]bool{}
+		named := backendName()
 		for _, b := range v.Registry.Backends() {
 			switch {
-			case !backendName.MatchString(b.Name):
+			case !named.MatchString(b.Name):
 				panic(fmt.Sprintf("vault: password manager name %q is not a lower case identifier", b.Name))
 			case b.Name == "local" || b.Name == "vault":
 				panic("vault: password manager name " + b.Name + " is reserved for the profile's built-in store")
@@ -215,8 +215,9 @@ func (v *Vault) Of(cfg *config.Config) []Backend {
 	for _, b := range out {
 		seen[b.Name] = true
 	}
+	named := backendName()
 	for _, b := range v.Registry.Live(cfg.Profile()) {
-		if !backendName.MatchString(b.Name) || b.Name == "local" || b.Name == "vault" || seen[b.Name] || b.Open == nil {
+		if !named.MatchString(b.Name) || b.Name == "local" || b.Name == "vault" || seen[b.Name] || b.Open == nil {
 			continue
 		}
 		seen[b.Name] = true
@@ -775,8 +776,9 @@ func KindFields(kind string) []Field {
 			fields = PaymentFields
 		}
 		out := make([]Field, len(fields))
+		need := required()[kind]
 		for i, f := range fields {
-			out[i] = Field{Key: f[0], Required: slices.Contains(required[kind], f[0]), Secret: kind == "payment"}
+			out[i] = Field{Key: f[0], Required: slices.Contains(need, f[0]), Secret: kind == "payment"}
 		}
 		return out
 	}

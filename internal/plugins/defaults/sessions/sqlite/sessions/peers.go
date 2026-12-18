@@ -45,11 +45,11 @@ func (r routing) StampPeer(ctx context.Context, id, surface string, peer *sessio
 	err := r.s.write(ctx, func(tx *sql.Tx) error {
 		touched = nil
 		if stamp.Ancestors {
-			if _, err := tx.ExecContext(ctx, compressionAncestry+` `+peerStamped+` WHERE id IN (SELECT id FROM compression_lineage)`,
+			if _, err := tx.ExecContext(ctx, compressionAncestry()+` `+peerStamped+` WHERE id IN (SELECT id FROM compression_lineage)`,
 				append([]any{id}, identity...)...); err != nil {
 				return err
 			}
-			rows, err := tx.QueryContext(ctx, compressionAncestry+` SELECT lineage.id FROM compression_lineage lineage
+			rows, err := tx.QueryContext(ctx, compressionAncestry()+` SELECT lineage.id FROM compression_lineage lineage
 				JOIN sessions s ON s.id = lineage.id`, id)
 			if err != nil {
 				return err
@@ -114,12 +114,12 @@ func (r routing) LatestPeer(ctx context.Context, profile, surface string, peer *
 // latestPeer queries LatestPeer candidates along with auxiliary usage and message presence.
 func latestPeer(ctx context.Context, q querier, profile, surface, key string, peer *sessionsv1.Peer) (*sessionsv1.Session, bool, error) {
 	var messages bool
-	session, err := scan(q.QueryRowContext(ctx, peerByKey, profile, key, surface), &messages)
+	session, err := scan(q.QueryRowContext(ctx, peerByKey(), profile, key, surface), &messages)
 	if errors.Is(err, sql.ErrNoRows) {
 		if peer.GetChatId() == "" || peer.GetChatType() == "" {
 			return nil, false, nil
 		}
-		session, err = scan(q.QueryRowContext(ctx, peerByTuple, profile, surface, peer.GetUserId(), peer.GetChatId(), peer.GetChatType(),
+		session, err = scan(q.QueryRowContext(ctx, peerByTuple(), profile, surface, peer.GetUserId(), peer.GetChatId(), peer.GetChatType(),
 			peer.GetThreadId()), &messages)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, false, nil

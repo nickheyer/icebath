@@ -55,7 +55,7 @@ func testOpenAISpeechJob(t *testing.T) *speech.Job {
 		tm.Close()
 		cfg.Close()
 	})
-	return &speech.Job{Config: cfg, Speech: sp}
+	return sp.Job(cfg)
 }
 
 // Verify speakRoute and talkRoute never leak OPENAI_API_KEY to custom or LAN base_url endpoints.
@@ -231,10 +231,10 @@ func TestKeylessUnauthorizedIncludesAdvice(t *testing.T) {
 			}
 			for key, value := range map[string]any{
 				config.STTBaseURL: srv.URL,
-				config.STTModel:   "whisper-1",
+				config.STTModel:   "model-a",
 				config.MaxRetries: 0,
 				config.TTSBaseURL: srv.URL,
-				config.TTSModel:   "tts-1",
+				config.TTSModel:   "model-b",
 				config.TTSVoice:   "alloy",
 			} {
 				if err := job.Config.Set(key, value); err != nil {
@@ -250,7 +250,7 @@ func TestKeylessUnauthorizedIncludesAdvice(t *testing.T) {
 			if err := os.WriteFile(audioPath, []byte("RIFF0000WAVE"), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			transcript := transcribe(t.Context(), job, audioPath, speech.Hints{Model: "whisper-1"})
+			transcript := transcribe(t.Context(), job, audioPath, speech.Hints{Model: "model-a"})
 			if transcript.Success {
 				t.Fatalf("transcribe() succeeded on HTTP %d", tc.status)
 			}

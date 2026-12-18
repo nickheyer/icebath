@@ -44,7 +44,8 @@ func TestEachProfilePlansInItsOwnSandboxFolder(t *testing.T) {
 	on := func(profile, backend string) *config.Config {
 		return cfg.In(profile).With(&config.Layer{Values: map[string]any{terminalconfig.Backend: backend}})
 	}
-	a := &Agent{terminal: shells}
+	a := newTestAgent(t, nil, nil)
+	a.terminal = shells
 	plans := map[string]string{}
 	for _, profile := range []string{"default", "work"} {
 		settings := on(profile, "far")

@@ -125,19 +125,15 @@ func (h *handle) release() {
 	}
 }
 
-type loadingHandle struct {
-	done chan struct{}
-	err  error
-}
-
 // engine manages the active faster-whisper model handle and its idle-unload timer.
 type engine struct {
-	mu      sync.Mutex
-	model   *handle
-	key     string
-	name    string
-	loading map[string]*loadingHandle
-	last    time.Time
+	mu    sync.Mutex
+	model *handle
+	key   string
+	name  string
+	// loads are the model loads in flight by device and compute type, guarded by mu.
+	loads speech.Flights[*handle, *handle]
+	last  time.Time
 	// Fires when the owner's idle window runs out, nil until a model is first watched.
 	idle *time.Timer
 	// Latest user of the shared model, whose idle setting applies.
@@ -162,7 +158,7 @@ func cuda(err error) bool {
 }
 
 // forcedCPU reports whether faster-whisper must use CPU mode (device detection crashes on Apple Silicon and Rosetta).
-func forcedCPU() bool {
+var forcedCPU = sync.OnceValue(func() bool {
 	if runtime.GOOS != "darwin" {
 		return false
 	}
@@ -179,10 +175,10 @@ func forcedCPU() bool {
 		return strings.TrimSpace(string(out))
 	}
 	return sysctl("sysctl.proc_translated") == "1" || sysctl("hw.optional.arm64") == "1"
-}
+})
 
 // construct starts a Python worker and loads the model, setting KMP_DUPLICATE_LIB_OK on macOS CPU runs if unset.
-func construct(job *speech.Job, name, device, compute string, offline bool) (*handle, error) {
+func construct(ctx context.Context, job *speech.Job, name, device, compute string, offline bool) (*handle, error) {
 	env := map[string]string{}
 	if _, set := job.Config.LookupEnv("KMP_DUPLICATE_LIB_OK"); !set && forcedCPU() {
 		env["KMP_DUPLICATE_LIB_OK"] = "TRUE"
@@ -196,7 +192,7 @@ func construct(job *speech.Job, name, device, compute string, offline bool) (*ha
 		OK        bool     `json:"ok"`
 		Languages []string `json:"supported_languages"`
 	}
-	if err := w.Ask(map[string]any{"model": name, "device": device, "compute_type": compute, "local_files_only": offline}, &reply); err != nil {
+	if err := w.Ask(ctx, map[string]any{"model": name, "device": device, "compute_type": compute, "local_files_only": offline}, &reply); err != nil {
 		w.Close()
 		return nil, err
 	}
@@ -209,8 +205,8 @@ func construct(job *speech.Job, name, device, compute string, offline bool) (*ha
 }
 
 // create loads the model from the local cache first, falling back to downloading from Hugging Face Hub.
-func create(job *speech.Job, name, device, compute string) (*handle, error) {
-	h, err := construct(job, name, device, compute, true)
+func create(ctx context.Context, job *speech.Job, name, device, compute string) (*handle, error) {
+	h, err := construct(ctx, job, name, device, compute, true)
 	if err == nil {
 		return h, nil
 	}
@@ -219,7 +215,7 @@ func create(job *speech.Job, name, device, compute string) (*handle, error) {
 		return nil, err
 	}
 	log.Info().Msgf("faster-whisper model %q is not cached; downloading from Hugging Face Hub", name)
-	h, err = construct(job, name, device, compute, false)
+	h, err = construct(ctx, job, name, device, compute, false)
 	if f, ok := errors.AsType[*failure](err); ok && f.OSError {
 		return nil, fmt.Errorf("Failed to download faster-whisper model %s: %s If huggingface.co is unreachable, set HF_ENDPOINT and "+
 			"HF_HUB_DISABLE_XET=1 in your keys file.", name, strs.Sentence(f.Message))
@@ -240,72 +236,81 @@ func specKey(name, device, compute string) string {
 }
 
 // load initializes the model on the requested device/compute_type, falling back to CPU (int8) on Apple Silicon or CUDA errors.
-func load(job *speech.Job, name, device, compute string) (*handle, error) {
+func load(ctx context.Context, job *speech.Job, name, device, compute string) (*handle, error) {
 	if forcedCPU() {
 		log.Info().
 			Msg("Apple Silicon or Rosetta detected; loading faster-whisper on CPU (int8)")
-		return create(job, name, "cpu", "int8")
+		return create(ctx, job, name, "cpu", "int8")
 	}
-	h, err := create(job, name, device, compute)
+	h, err := create(ctx, job, name, device, compute)
 	if err == nil || !cuda(err) {
 		return h, err
 	}
 	log.Warn().Msgf("faster-whisper failed to load on CUDA (%v); falling back to CPU (int8). Install CUDA libraries "+
 		"(libcublas/libcudnn) for GPU support.", err)
-	return create(job, name, "cpu", "int8")
+	return create(ctx, job, name, "cpu", "int8")
 }
 
-// acquire returns a reference-counted handle to the requested model/device/compute_type, loading it outside e.mu if needed.
-func (e *engine) acquire(job *speech.Job, name string) (*handle, error) {
+// acquire returns a reference-counted handle to the requested model/device/compute_type, loading it outside e.mu if needed. A load runs
+// under a context of its own, so one caller's context ending never fails it for the others waiting on it: that caller returns at once,
+// the load is canceled only when no caller is left waiting for it, and a load that still ends well becomes the active model.
+func (e *engine) acquire(ctx context.Context, job *speech.Job, name string) (*handle, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	device, compute := requestedSpec(job)
 	key := specKey(name, device, compute)
 	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		e.mu.Lock()
 		if e.model != nil && e.key == key {
+			if !e.model.worker.Alive() {
+				dead := e.model
+				e.model, e.key, e.name = nil, "", ""
+				e.mu.Unlock()
+				dead.release()
+				continue
+			}
 			h := e.model
 			h.acquire()
 			e.mu.Unlock()
 			return h, nil
 		}
-		if wait := e.loading[key]; wait != nil {
-			e.mu.Unlock()
-			<-wait.done
-			if wait.err != nil {
-				return nil, wait.err
-			}
-			continue
-		}
-		if e.loading == nil {
-			e.loading = map[string]*loadingHandle{}
-		}
-		wait := &loadingHandle{done: make(chan struct{})}
-		e.loading[key] = wait
-		e.mu.Unlock()
-
-		log.Info().Msgf("Loading faster-whisper model %q (first load downloads the model)...", name)
-		h, err := load(job, name, device, compute)
-
-		e.mu.Lock()
-		delete(e.loading, key)
+		h, joined, err := e.loads.Load(ctx, &e.mu, key, func(loadCtx context.Context) (*handle, error) {
+			log.Info().Msgf("Loading faster-whisper model %q (first load downloads the model)...", name)
+			return load(loadCtx, job, name, device, compute)
+		}, speech.Landing[*handle, *handle]{
+			Land: func(h *handle, leased bool) (*handle, func()) { return e.land(job, name, key, h, leased) },
+			Drop: (*handle).release,
+		})
 		if err != nil {
-			wait.err = err
-			close(wait.done)
-			e.mu.Unlock()
 			return nil, err
 		}
-		h.acquire()
-		prev := e.model
-		e.model, e.key, e.name = h, key, name
-		close(wait.done)
-		e.mu.Unlock()
+		if joined {
+			continue
+		}
+		return h, nil
+	}
+}
 
+// land makes a loaded model the active one, with e.mu held, and returns it with the work left to do once e.mu is released: releasing
+// the model it replaced and recording the languages it reports. The handle holds one more reference for the caller that began the
+// load when leased is set.
+func (e *engine) land(job *speech.Job, name, key string, h *handle, leased bool) (*handle, func()) {
+	if leased {
+		h.acquire()
+	}
+	prev := e.model
+	e.model, e.key, e.name = h, key, name
+	return h, func() {
 		if prev != nil {
 			prev.release()
 		}
 		if len(h.languages) > 0 {
 			job.Learn(config.Name, name, func(learned *speech.Row) { learned.Languages = h.languages })
 		}
-		return h, nil
 	}
 }
 
@@ -324,10 +329,10 @@ func (e *engine) evict(failed *handle) {
 }
 
 // onCPU replaces the active model with a CPU (int8) instance after a mid-run CUDA failure.
-func (e *engine) onCPU(job *speech.Job, name string, failed *handle) (*handle, error) {
+func (e *engine) onCPU(ctx context.Context, job *speech.Job, name string, failed *handle) (*handle, error) {
 	device, compute := requestedSpec(job)
 	key := specKey(name, device, compute)
-	h, err := create(job, name, "cpu", "int8")
+	h, err := create(ctx, job, name, "cpu", "int8")
 	if err != nil {
 		return nil, err
 	}
@@ -419,9 +424,9 @@ type heard struct {
 	PromptRead *int      `json:"prompt_read"`
 }
 
-func ask(h *handle, path string, kwargs map[string]any) (heard, error) {
+func ask(ctx context.Context, h *handle, path string, kwargs map[string]any) (heard, error) {
 	var reply heard
-	if err := h.worker.Ask(map[string]any{"path": path, "kwargs": kwargs}, &reply); err != nil {
+	if err := h.worker.Ask(ctx, map[string]any{"path": path, "kwargs": kwargs}, &reply); err != nil {
 		return reply, err
 	}
 	if reply.Class != "" {
@@ -450,7 +455,7 @@ func (e *engine) warm(ctx context.Context, job *speech.Job, hints speech.Hints) 
 	e.mu.Lock()
 	cached := e.model != nil && e.key == key
 	e.mu.Unlock()
-	h, err := e.acquire(job, model)
+	h, err := e.acquire(ctx, job, model)
 	if err != nil {
 		return speech.WarmFailed, err
 	}
@@ -475,7 +480,7 @@ func (e *engine) transcribe(ctx context.Context, job *speech.Job, path string, h
 		}
 		hints.Model = model
 	}
-	text, filtered, err := e.run(job, path, hints)
+	text, filtered, err := e.run(ctx, job, path, hints)
 	if err != nil {
 		log.Error().Msgf("Local transcription failed: %v", err)
 		return r.Failure(fmt.Sprintf("Local transcription failed: %v", err))
@@ -486,10 +491,10 @@ func (e *engine) transcribe(ctx context.Context, job *speech.Job, path string, h
 }
 
 // run executes transcription, retrying once on CPU if CUDA fails mid-decode. filtered is true if all segments were dropped as silence.
-func (e *engine) run(job *speech.Job, path string, hints speech.Hints) (text string, filtered bool, err error) {
+func (e *engine) run(ctx context.Context, job *speech.Job, path string, hints speech.Hints) (text string, filtered bool, err error) {
 	e.touch()
 	model := hints.Model
-	h, err := e.acquire(job, model)
+	h, err := e.acquire(ctx, job, model)
 	if err != nil {
 		return "", false, err
 	}
@@ -506,7 +511,7 @@ func (e *engine) run(job *speech.Job, path string, hints speech.Hints) (text str
 	if hints.Prompt != "" {
 		kwargs["initial_prompt"] = hints.Prompt
 	}
-	reply, err := ask(h, path, kwargs)
+	reply, err := ask(ctx, h, path, kwargs)
 	if err != nil {
 		if _, structured := errors.AsType[*failure](err); !structured {
 			e.evict(h)
@@ -515,13 +520,13 @@ func (e *engine) run(job *speech.Job, path string, hints speech.Hints) (text str
 			return "", false, err
 		}
 		log.Warn().Msgf("faster-whisper CUDA failed during transcription (%v); retrying on CPU (int8)", err)
-		replacement, rerr := e.onCPU(job, model, h)
+		replacement, rerr := e.onCPU(ctx, job, model, h)
 		if rerr != nil {
 			return "", false, rerr
 		}
 		h.release()
 		h = replacement
-		if reply, err = ask(h, path, kwargs); err != nil {
+		if reply, err = ask(ctx, h, path, kwargs); err != nil {
 			if _, structured := errors.AsType[*failure](err); !structured {
 				e.evict(h)
 			}

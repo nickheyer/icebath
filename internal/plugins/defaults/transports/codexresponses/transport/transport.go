@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -202,17 +203,25 @@ func (c *client) Stream(ctx context.Context, request *provider.Request, fn provi
 		if !ok {
 			return nil, err
 		}
-		shaped := failure.StatusCode == 0 || failure.StatusCode == http.StatusBadRequest
 		switch {
-		case shaped && failure.Reason == provider.ReasonEncrypted && c.recoverReplay(fn, asked, p, recovered, cut):
+		case shaped(failure) && failure.Reason == provider.ReasonEncrypted && c.recoverReplay(fn, asked, p, recovered, cut):
 		// Codex backend returns 401 token_expired for unreadable encrypted blobs; strip blobs before refreshing credentials.
 		case expiredReplay(failure) && len(p.replayed) > 0 && c.recoverReplay(fn, asked, p, recovered, cut):
-		case shaped && !delivered && known.Taught(err, p.body, allTurns):
+		case shaped(failure) && !delivered && known.Taught(err, p.body, allTurns, customTools):
 			transport.Say(fn, provider.EventStatus, "Provider rejected part of the request; retrying with updated parameters.")
 		default:
 			return nil, err
 		}
 	}
+}
+
+// shaped reports whether failure refuses the shape of the request: a 400, 404 or 422 response, or a failure without a status.
+func shaped(failure *provider.APIError) bool {
+	switch failure.StatusCode {
+	case 0, http.StatusBadRequest, http.StatusNotFound, http.StatusUnprocessableEntity:
+		return true
+	}
+	return false
 }
 
 // dropped returns the sorted union of cut and withheld blob digests, or nil if empty.
@@ -301,6 +310,165 @@ func allTurns(failure *provider.APIError, sent map[string]any, _ provider.Facts)
 		return nil
 	}
 	return []transport.Lesson{{Field: fieldTurns, Remedy: provider.RemedyDrop}}
+}
+
+// Responses input item types that carry custom tool calls and their outputs.
+var customItems = []string{"custom_tool_call", "custom_tool_call_output"}
+
+// Words with which a provider refuses a value it does not accept.
+var refusing = []string{"unsupported", "not supported", "does not support", "doesn't support", "unknown", "unrecognized", "unrecognised",
+	"expected", "invalid", "not valid", "not allowed", "not permitted", "does not match", "doesn't match", "should be", "must be", "not one of"}
+
+var (
+	// customNamed matches custom given as a type, tag, value, variant or kind, the words custom tool, or the custom tool call item types.
+	customNamed = lazyRegexp(`\b(?:type|tag|value|variant|kind)\W{0,4}custom\b|\bcustom[ _]tools?\b|custom_tool_call`)
+	// customQuoted matches custom as a quoted value, including quotes escaped inside a serialized message.
+	customQuoted = lazyRegexp("[`'\"]custom\\\\?[`'\"]")
+	// placePath matches a dotted, bracketed or slash-separated location in error text under tools or input that starts with an array index.
+	placePath = lazyRegexp(`\b(?:tools|input)(?:\[\d+\]|[./]\d+)(?:[./][a-z_]+|\[\d+\])*`)
+)
+
+// customTools detects a refusal of Responses custom tools or of replayed custom tool call items and records a drop remedy, so the retry
+// declares freeform tools as functions and replays custom tool calls as function calls. The refusal must use refusing words and either
+// name the custom type or locate the error at a custom tool or custom tool call item that the request sent.
+func customTools(failure *provider.APIError, sent map[string]any, _ provider.Facts) []transport.Lesson {
+	declared, items := customAt(sent["tools"], "custom"), customAt(sent["input"], customItems...)
+	if len(declared) == 0 && len(items) == 0 {
+		return nil
+	}
+	var words strings.Builder
+	words.WriteString(strings.ToLower(failure.Message + " " + fmt.Sprint(failure.Err)))
+	wording(failure.Body, &words)
+	text := words.String()
+	if !slices.ContainsFunc(refusing, func(word string) bool { return strings.Contains(text, word) }) {
+		return nil
+	}
+	named := customNamed().MatchString(text) || customQuoted().MatchString(text) && strings.Contains(text, "tool")
+	if !named && !customLocated(failure.Body, declared, items) && !customLocated(failure.Message, declared, items) {
+		return nil
+	}
+	return []transport.Lesson{{Field: fieldCustomTools, Remedy: provider.RemedyDrop}}
+}
+
+// customAt returns the positions in list, a tools or input array, of the entries whose type is one of kinds.
+func customAt(list any, kinds ...string) map[int]bool {
+	at := map[int]bool{}
+	mark := func(i int, entry map[string]any) {
+		if kind, _ := entry["type"].(string); slices.Contains(kinds, kind) {
+			at[i] = true
+		}
+	}
+	switch entries := list.(type) {
+	case []map[string]any:
+		for i, entry := range entries {
+			mark(i, entry)
+		}
+	case []any:
+		for i, raw := range entries {
+			entry, _ := raw.(map[string]any)
+			mark(i, entry)
+		}
+	}
+	return at
+}
+
+// wording appends the provider's own words in node to words: every string except error types, error codes and echoed input values.
+func wording(node any, words *strings.Builder) {
+	switch typed := node.(type) {
+	case map[string]any:
+		for key, value := range typed {
+			switch strings.ToLower(key) {
+			case "type", "code", "input":
+				continue
+			}
+			wording(value, words)
+		}
+	case []any:
+		for _, value := range typed {
+			wording(value, words)
+		}
+	case string:
+		words.WriteString(" " + strings.ToLower(typed))
+	}
+}
+
+// customLocated reports whether a location in node addresses a sent custom tool or custom tool call item. Locations are error params,
+// validation locs and paths, schema issues serialized into a message, and locations written in error text. Echoed input values are skipped.
+func customLocated(node any, declared, items map[int]bool) bool {
+	switch typed := node.(type) {
+	case map[string]any:
+		for key, value := range typed {
+			switch strings.ToLower(key) {
+			case "input":
+				continue
+			case "param", "loc", "path", "field":
+				if customPath(segments(value), declared, items) {
+					return true
+				}
+			}
+			if customLocated(value, declared, items) {
+				return true
+			}
+		}
+	case []any:
+		for _, value := range typed {
+			if customLocated(value, declared, items) {
+				return true
+			}
+		}
+	case string:
+		if text := strings.TrimSpace(typed); strings.HasPrefix(text, "[") || strings.HasPrefix(text, "{") {
+			var nested any
+			if json.Unmarshal([]byte(text), &nested) == nil {
+				return customLocated(nested, declared, items)
+			}
+		}
+		for _, place := range placePath().FindAllString(strings.ToLower(typed), -1) {
+			if customPath(segments(place), declared, items) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// segments splits a location given as a dotted, bracketed or slash-separated string, or as a list of keys and indexes, into lowercase keys.
+func segments(value any) []string {
+	switch typed := value.(type) {
+	case string:
+		return strings.FieldsFunc(strings.ToLower(typed), func(r rune) bool { return r == '.' || r == '[' || r == ']' || r == '/' })
+	case []any:
+		keys := make([]string, 0, len(typed))
+		for _, key := range typed {
+			keys = append(keys, strings.ToLower(fmt.Sprint(key)))
+		}
+		return keys
+	}
+	return nil
+}
+
+// customPath reports whether keys address a sent custom tool as a whole, its type or its format, or the type of a sent custom tool call
+// item. Locations inside such an entry that any tool or item carries (a name, a description, a call ID) are not custom refusals.
+func customPath(keys []string, declared, items map[int]bool) bool {
+	for i := 0; i+1 < len(keys); i++ {
+		at, err := strconv.Atoi(keys[i+1])
+		if err != nil {
+			continue
+		}
+		rest := keys[i+2:]
+		typed := len(rest) > 0 && rest[len(rest)-1] == "type"
+		switch keys[i] {
+		case "tools":
+			if declared[at] && (len(rest) == 0 || typed || rest[0] == "format") {
+				return true
+			}
+		case "input":
+			if items[at] && typed {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // flexBound is the timeout floor for flex-tier requests; flexWait is the maximum Retry-After wait before falling back.
@@ -429,7 +597,7 @@ func spill(p *prepared, attempt int) {
 		out[i] = item
 		entry, ok := item.(map[string]any)
 		output, isText := entry["output"].(string)
-		if !ok || entry["type"] != "function_call_output" || !isText {
+		if !ok || (entry["type"] != "function_call_output" && entry["type"] != "custom_tool_call_output") || !isText {
 			continue
 		}
 		id, _ := entry["call_id"].(string)
@@ -793,7 +961,7 @@ func (c *client) once(ctx context.Context, p *prepared, w watchdogs, attempt int
 			}
 			kind := strings.ToLower(response.Header.Get("Content-Type"))
 			if strings.Contains(kind, "application/json") && !strings.Contains(kind, "event-stream") {
-				data, err := io.ReadAll(response.Body)
+				data, err := transport.ReadReply(response.Body, response.Header)
 				if err != nil {
 					return nil, 0, err
 				}
@@ -857,6 +1025,9 @@ func (c *client) once(ctx context.Context, p *prepared, w watchdogs, attempt int
 		case f := <-frames:
 			if f.err != nil {
 				if !errors.Is(f.err, io.EOF) {
+					if streamErr, ok := errors.AsType[*transport.StreamError](f.err); ok && streamErr.Header == nil {
+						streamErr.Header = response.Header
+					}
 					return nil, events, f.err
 				}
 				if !a.terminal && a.short() {
@@ -905,6 +1076,9 @@ func (c *client) once(ctx context.Context, p *prepared, w watchdogs, attempt int
 			_ = emit(fn, provider.EventActivity, "receiving response")
 			done, err := a.feed(event)
 			if err != nil {
+				if streamErr, ok := errors.AsType[*transport.StreamError](err); ok && streamErr.Header == nil {
+					streamErr.Header = response.Header
+				}
 				return nil, events, err
 			}
 			if done {

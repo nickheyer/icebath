@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -38,10 +39,12 @@ const (
 )
 
 // SignIn runs the ChatGPT OAuth flow (device code or browser) for the openai provider.
-// OpenAI invalidates prior sessions when the same account signs in again, so the sign-in is exclusive.
-var SignIn = credentials.SignIn{Spec: openaiconfig.Name, Title: "ChatGPT account", Type: credentials.OAuth, Run: signIn, Exclusive: true,
-	Browser: fmt.Sprintf("redirects back to http://localhost:%d%s and falls back to device code if that port is busy "+
-		"(also configurable via providers.<name>.%s).", callbackPort, callbackPath, openaiconfig.LoginFlow)}
+// OpenAI invalidates prior sessions when the same account signs in again, so the sign-in is exclusive. It is built on first use.
+var SignIn = sync.OnceValue(func() credentials.SignIn {
+	return credentials.SignIn{Spec: openaiconfig.Name, Title: "ChatGPT account", Type: credentials.OAuth, Run: signIn, Exclusive: true,
+		Browser: fmt.Sprintf("redirects back to http://localhost:%d%s and falls back to device code if that port is busy "+
+			"(also configurable via providers.<name>.%s).", callbackPort, callbackPath, openaiconfig.LoginFlow)}
+})
 
 func settingString(raw string) string {
 	raw = strings.TrimSpace(raw)

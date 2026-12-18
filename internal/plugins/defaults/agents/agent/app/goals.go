@@ -202,8 +202,8 @@ func (b *goalBoard) reread() tea.Cmd {
 	return b.load()
 }
 
-// runBy returns the owner notice if goal's session is read-only to this terminal.
-func (b *goalBoard) runBy(goal *agentv1.Goal) string {
+// runBy returns the owner notice if goal's session is read-only to this terminal, and reports whether it already advises cloning.
+func (b *goalBoard) runBy(goal *agentv1.Goal) (string, bool) {
 	id := goal.GetSessionId()
 	return b.desk.sessionRunBy(id, b.sources[id], b.owners[id])
 }
@@ -281,9 +281,9 @@ func (b *goalBoard) row(goal *agentv1.Goal) pageRow {
 			detail = append(detail, line)
 		}
 	}
-	if said := b.runBy(goal); said != "" {
+	if said, advised := b.runBy(goal); said != "" {
 		note := said
-		if !strings.Contains(note, "Clone it") {
+		if !advised {
 			note += " You can view it or clone it."
 		}
 		detail = append(detail, render.Warm(note, b.desk.kit.Env.Theme))
@@ -338,7 +338,8 @@ func (b *goalBoard) page(goal *agentv1.Goal) *cards.List {
 		made:  func() uint64 { return moved + b.desk.registry.version },
 		rows: func() []pageRow {
 			// Goals in read-only sessions cannot be modified.
-			fixed := b.runBy(goal) != ""
+			said, _ := b.runBy(goal)
+			fixed := said != ""
 			held := goalHeld(goal) && !fixed
 			state := []string{goalState(goal)}
 			for _, line := range []string{goalJudged(goal), goalTimes(goal)} {

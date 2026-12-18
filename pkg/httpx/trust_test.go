@@ -134,7 +134,7 @@ func TestTrustInsecureChecksNothing(t *testing.T) {
 // TestUntrustedHidesTheProxyAndTheAuthorities verifies that Untrusted clears proxy and CA variables while preserving others.
 func TestUntrustedHidesTheProxyAndTheAuthorities(t *testing.T) {
 	values := map[string]string{"HOME": "/home/user-a", "Https_Proxy": "http://proxy-b.example.test:3128"}
-	for _, name := range trusted {
+	for _, name := range trusted() {
 		values[name] = "http://proxy-a.example.test:3128"
 	}
 	values["SSL_CERT_FILE"] = filepath.Join(t.TempDir(), "ca.pem")
@@ -149,7 +149,7 @@ func TestUntrustedHidesTheProxyAndTheAuthorities(t *testing.T) {
 			t.Errorf("%s = %q, want empty", name, got)
 		}
 	}
-	for _, name := range trusted {
+	for _, name := range trusted() {
 		if got := untrusted(name); got != "" {
 			t.Errorf("%s = %q, want empty", name, got)
 		}
@@ -174,13 +174,13 @@ func TestUntrustedHidesTheProxyAndTheAuthorities(t *testing.T) {
 // pass through.
 func TestUnproxiedHidesTheProxyAndKeepsTheAuthorities(t *testing.T) {
 	values := map[string]string{"HOME": "/home/user-a"}
-	for _, name := range unproxied {
+	for _, name := range unproxied() {
 		values[name] = "http://proxy-a.example.test:3128"
 	}
 	values["SSL_CERT_FILE"] = filepath.Join(t.TempDir(), "ca.pem")
 	values["SSL_CERT_DIR"] = t.TempDir()
 	direct := Unproxied(lookup(values))
-	for _, name := range unproxied {
+	for _, name := range unproxied() {
 		if got := direct(name); got != "" {
 			t.Errorf("%s = %q, want empty", name, got)
 		}

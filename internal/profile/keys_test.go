@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"go.yaml.in/yaml/v3"
+
+	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
 func unmarshalMap(t *testing.T, data []byte) map[string]any {
@@ -152,5 +154,74 @@ func TestUnkeyedNeverReturnsWhatItCannotStrip(t *testing.T) {
 	out, err := Unkeyed(nil, []byte("a:\n\tb: {password: plain}\n"))
 	if err == nil || out != nil {
 		t.Fatalf("Unkeyed on broken YAML = (%q, %v), want (nil, error)", out, err)
+	}
+}
+
+func TestUnkeyedAndRekeyedHonorMergeKeysOnDeclaredSecrets(t *testing.T) {
+	cfg := config.New(t.TempDir())
+	t.Cleanup(func() { cfg.Close() })
+	cfg.Register(config.Sections{{Key: "service", Title: "Service", Settings: []config.Setting{
+		{Key: "service.env", Title: "Variables", Default: map[string]any{}, Secret: true},
+	}}})
+
+	// Declared-secret entries supplied only through <<: *base must be stripped and pruned, then restored on rekey.
+	live := []byte("base: &base\n  CUSTOM_VAR: plain-secret-val\nservice:\n  env:\n    <<: *base\n")
+	stripped, err := Unkeyed(cfg, live)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(stripped, []byte("plain-secret-val")) {
+		t.Fatalf("declared secret leaked through merge key:\n%s", stripped)
+	}
+	m := unmarshalMap(t, stripped)
+	service, _ := m["service"].(map[string]any)
+	if _, hasEnv := service["env"]; hasEnv {
+		t.Fatalf("emptied declared-secret group remained after stripping merge key:\n%s", stripped)
+	}
+	restored := Rekeyed(cfg, stripped, live)
+	m = unmarshalMap(t, restored)
+	service, _ = m["service"].(map[string]any)
+	env, _ := service["env"].(map[string]any)
+	if env["CUSTOM_VAR"] != "plain-secret-val" {
+		t.Fatalf("service.env.CUSTOM_VAR = %v, want plain-secret-val\n%s", env["CUSTOM_VAR"], restored)
+	}
+
+	// Merge key on an enclosing mapping carries a nested declared secret and a non-secret sibling.
+	nestedLive := []byte("defaults: &defaults\n  host: example.com\n  env:\n    CUSTOM_VAR: nested-secret\nservice:\n  <<: *defaults\n")
+	nestedStripped, err := Unkeyed(cfg, nestedLive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(nestedStripped, []byte("nested-secret")) {
+		t.Fatalf("nested declared secret leaked through merge key:\n%s", nestedStripped)
+	}
+	nestedRestored := Rekeyed(cfg, nestedStripped, nestedLive)
+	m = unmarshalMap(t, nestedRestored)
+	service, _ = m["service"].(map[string]any)
+	env, _ = service["env"].(map[string]any)
+	if service["host"] != "example.com" || env["CUSTOM_VAR"] != "nested-secret" {
+		t.Fatalf("nested rekey = %v, want host=example.com and env.CUSTOM_VAR=nested-secret\n%s", service, nestedRestored)
+	}
+}
+
+func TestRekeyedRestoresCredentialKeyFieldsInSequenceRecords(t *testing.T) {
+	live := []byte("entries:\n  - key: sk-first\n    label: a\n  - key: sk-second\n    label: b\n")
+	stripped, err := Unkeyed(nil, live)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(stripped, []byte("sk-first")) || bytes.Contains(stripped, []byte("sk-second")) {
+		t.Fatalf("credential key fields remained in stripped output:\n%s", stripped)
+	}
+	restored := Rekeyed(nil, stripped, live)
+	m := unmarshalMap(t, restored)
+	entries, ok := m["entries"].([]any)
+	if !ok || len(entries) != 2 {
+		t.Fatalf("entries = %v, want 2 items\n%s", m["entries"], restored)
+	}
+	first, _ := entries[0].(map[string]any)
+	second, _ := entries[1].(map[string]any)
+	if first["key"] != "sk-first" || first["label"] != "a" || second["key"] != "sk-second" || second["label"] != "b" {
+		t.Fatalf("restored entries = %v, want [{key:sk-first label:a} {key:sk-second label:b}]\n%s", entries, restored)
 	}
 }

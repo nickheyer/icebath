@@ -74,7 +74,7 @@ func (s *store) DeactivateKind(ctx context.Context, id, display string) (int, er
 }
 
 func (s *store) Restamp(ctx context.Context, id string, r sessionsv1.Role, text, display string, metadata map[string]any) (bool, error) {
-	name := roles[r]
+	name := roles()[r]
 	if id == "" || text == "" || display == "" || name == "" {
 		return false, nil
 	}

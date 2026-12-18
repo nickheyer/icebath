@@ -52,38 +52,49 @@ type Tally struct {
 
 // Guidance tracks compiled rules, per-session shown warnings, and match tallies.
 type Guidance struct {
-	rules []compiled
-	// Rules with patterns that failed to compile, keyed by rule name.
-	broken map[string]string
-	mu     sync.Mutex
+	// Built-in rules, compiled once the first time a scan or a check for broken patterns needs them.
+	rules func() ruleset
+	mu    sync.Mutex
 	// Warnings already shown per session: (file path, rule name).
 	shown map[string]map[[2]string]bool
 	// Match counts since startup, keyed by (rule name, outcome).
 	tallies map[[2]string]int
 }
 
+// ruleset holds the built-in rules whose patterns compiled, and the error of every rule whose pattern failed to compile, keyed by rule
+// name.
+type ruleset struct {
+	rules  []compiled
+	broken map[string]string
+}
+
 func New() *Guidance {
-	g := &Guidance{broken: map[string]string{}, shown: map[string]map[[2]string]bool{}, tallies: map[[2]string]int{}}
+	return &Guidance{rules: sync.OnceValue(compile), shown: map[string]map[[2]string]bool{}, tallies: map[[2]string]int{}}
+}
+
+// compile compiles the built-in rule patterns, logging and leaving out each rule whose pattern fails to compile.
+func compile() ruleset {
+	set := ruleset{broken: map[string]string{}}
 	for _, rule := range Rules {
 		c := compiled{Rule: rule}
 		if rule.Pattern != "" {
 			re, err := regexp2.Compile(rule.Pattern)
 			if err != nil {
 				log.Warn().Str("rule", rule.Name).Err(err).Msg("Failed to compile security guidance pattern, skipping rule")
-				g.broken[rule.Name] = err.Error()
+				set.broken[rule.Name] = err.Error()
 				continue
 			}
 			re.MatchTimeout = matchLimit
 			c.re = re
 		}
-		g.rules = append(g.rules, c)
+		set.rules = append(set.rules, c)
 	}
-	return g
+	return set
 }
 
 // Broken returns rules with patterns that failed to compile, keyed by rule name.
 func (g *Guidance) Broken() map[string]string {
-	return g.broken
+	return g.rules().broken
 }
 
 // On reports whether security guidance is enabled via config and not disabled by env.
@@ -151,7 +162,7 @@ func (g *Guidance) Scan(cfg *config.Config, path, content string) []Finding {
 	}
 	off := cfg.GetStringSlice(securityguidanceconfig.RulesOff)
 	var out []Finding
-	for _, rule := range g.rules {
+	for _, rule := range g.rules().rules {
 		if !slices.Contains(off, rule.Name) && rule.matches(path, content) {
 			out = append(out, Finding{Name: rule.Name, Reminder: rule.Reminder})
 		}
@@ -176,7 +187,7 @@ func (g *Guidance) Brought(cfg *config.Config, path string, before, after string
 }
 
 func (g *Guidance) rule(name string) Rule {
-	for _, c := range g.rules {
+	for _, c := range g.rules().rules {
 		if c.Name == name {
 			return c.Rule
 		}

@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 
@@ -17,12 +18,17 @@ const Hidden = "••••••••"
 
 var (
 	// shortened matches truncated key masks like sk-p...7890, sk-pro...WXYZ, or sk-....
-	shortened = regexp.MustCompile(`^\S{0,8}(?:\.\.\.|\x{2026})(?:\S{4})?$`)
+	shortened = lazyRegexp(`^\S{0,8}(?:\.\.\.|\x{2026})(?:\S{4})?$`)
 	// starred matches star-masked values with at most four trailing characters (e.g. *** or ****WXYZ).
-	starred = regexp.MustCompile(`^\*{3,}\S{0,4}$`)
+	starred = lazyRegexp(`^\*{3,}\S{0,4}$`)
 	// prefixed matches a Telegram bot ID or vendor prefix (e.g. sk- or xoxb-) retained before a masked body.
-	prefixed = regexp.MustCompile(`^(?:\p{Nd}+:|[A-Za-z][A-Za-z0-9]{0,7}[-_])`)
+	prefixed = lazyRegexp(`^(?:\p{Nd}+:|[A-Za-z][A-Za-z0-9]{0,7}[-_])`)
 )
+
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 // markerWords lists case-insensitive full-value redaction markers.
 var markerWords = []string{"[redacted]", "<redacted>", "(redacted)", "redacted", "[redaction-unverified]"}
@@ -197,12 +203,12 @@ func maskedWord(word string, shapes bool) bool {
 	if bare(word, shapes) {
 		return true
 	}
-	at := prefixed.FindStringIndex(word)
+	at := prefixed().FindStringIndex(word)
 	return at != nil && bare(word[at[1]:], shapes)
 }
 
 func bare(word string, shapes bool) bool {
-	return marker(word) || shapes && (starred.MatchString(word) || shortened.MatchString(word))
+	return marker(word) || shapes && (starred().MatchString(word) || shortened().MatchString(word))
 }
 
 // space reports whether r is Unicode whitespace or an ASCII separator (0x1C-0x1F).

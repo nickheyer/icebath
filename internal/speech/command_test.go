@@ -1,6 +1,7 @@
 package speech
 
 import (
+	"context"
 	"errors"
 	"os"
 	"os/exec"
@@ -8,6 +9,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestRenderShellPOSIXExecution(t *testing.T) {
@@ -254,5 +256,83 @@ func TestShellCommandConstruction(t *testing.T) {
 	cmd := shell("echo hi")
 	if len(cmd.Args) < 3 || cmd.Args[len(cmd.Args)-2] != "-c" || cmd.Args[len(cmd.Args)-1] != "echo hi" {
 		t.Fatalf("POSIX shell Args = %q, want ending in [-c echo hi]", cmd.Args)
+	}
+}
+
+func TestOutputCapsStdoutAndKeepsStderrTail(t *testing.T) {
+	poke := make(chan struct{}, 1)
+	overflow := make(chan struct{}, 1)
+	stdout := &output{limit: 5, poke: poke, overflow: overflow}
+	_, _ = stdout.Write([]byte("abc"))
+	if stdout.overflowed() || stdout.text() != "abc" {
+		t.Fatalf("stdout before cap = (%q, overflow=%v), want (abc, false)", stdout.text(), stdout.overflowed())
+	}
+	_, _ = stdout.Write([]byte("defgh"))
+	if !stdout.overflowed() || stdout.text() != "abcde" {
+		t.Fatalf("stdout past cap = (%q, overflow=%v), want (abcde, true)", stdout.text(), stdout.overflowed())
+	}
+	select {
+	case <-overflow:
+	default:
+		t.Fatal("stdout overflow channel did not signal")
+	}
+
+	stderr := &output{limit: 4, keepTail: true, poke: poke}
+	_, _ = stderr.Write([]byte("ab"))
+	_, _ = stderr.Write([]byte("cde"))
+	if got := stderr.text(); got != "bcde" {
+		t.Fatalf("stderr ring after partial wrap = %q, want bcde", got)
+	}
+	_, _ = stderr.Write([]byte("fg"))
+	_, _ = stderr.Write([]byte("hi"))
+	if got := stderr.text(); got != "fghi" {
+		t.Fatalf("stderr ring after full wrap = %q, want fghi", got)
+	}
+	_, _ = stderr.Write([]byte("123456"))
+	if got := stderr.text(); got != "3456" {
+		t.Fatalf("stderr ring after oversized write = %q, want 3456", got)
+	}
+}
+
+func TestShellTemplateAbsoluteLimitKillsChattyCommand(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell loop test runs on Unix")
+	}
+	sp, cfg := testSpeechHost(t)
+	job := sp.Job(cfg)
+	timeout := 40 * time.Millisecond
+	_, stderr, err := job.ShellTemplate(context.Background(), `while echo tick >&2; do :; done`, nil, timeout, nil, "test-chatty")
+	timed, ok := errors.AsType[*TimeoutError](err)
+	if !ok {
+		t.Fatalf("ShellTemplate(chatty) err = %v, want *TimeoutError", err)
+	}
+	if !timed.Total {
+		t.Fatalf("TimeoutError.Total = false, want true (%v)", timed)
+	}
+	if want := timeout * commandTotalFactor; timed.Timeout != want {
+		t.Fatalf("TimeoutError.Timeout = %v, want %v", timed.Timeout, want)
+	}
+	if len(stderr) > commandStderrCap {
+		t.Fatalf("stderr length = %d, exceeds cap %d", len(stderr), commandStderrCap)
+	}
+}
+
+func TestShellTemplateCapsStdoutAndKillsExcessiveCommand(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell loop test runs on Unix")
+	}
+	sp, cfg := testSpeechHost(t)
+	job := sp.Job(cfg)
+	const capBytes = 128
+	stdout, _, err := job.runShell(context.Background(), `while echo 0123456789abcdef; do :; done`, nil, 5*time.Second, nil, "test-stdout-cap", capBytes)
+	exited, ok := errors.AsType[*ExitError](err)
+	if !ok {
+		t.Fatalf("runShell(excessive stdout) err = %v, want *ExitError", err)
+	}
+	if len(stdout) != capBytes {
+		t.Fatalf("stdout length = %d, want %d", len(stdout), capBytes)
+	}
+	if detail := exited.Detail(); !strings.Contains(detail, "exceeded") || !strings.Contains(detail, "128") {
+		t.Fatalf("ExitError.Detail() = %q, want message noting output exceeded limit", detail)
 	}
 }

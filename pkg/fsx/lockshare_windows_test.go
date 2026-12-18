@@ -357,3 +357,27 @@ func TestLockReportsReadableUnwritableHeldFile(t *testing.T) {
 		t.Fatalf("Lock on held unreadable-for-write file = %v, want ForeignLockError{Held: true}", err)
 	}
 }
+
+func TestOpenLockSweepsBrokenSiblings(t *testing.T) {
+	dir := t.TempDir()
+	lockPath := filepath.Join(dir, "service.lock")
+	broken := lockPath + ".deadbeef01234567.broken"
+	unrelated := lockPath + ".keep.txt"
+	if err := os.WriteFile(broken, []byte("stale"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(unrelated, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f, err := openLock(lockPath)
+	if err != nil {
+		t.Fatalf("openLock failed: %v", err)
+	}
+	_ = f.Close()
+	if _, err := os.Lstat(broken); !os.IsNotExist(err) {
+		t.Fatalf("expected %s to be swept by openLock, got err=%v", broken, err)
+	}
+	if _, err := os.Lstat(unrelated); err != nil {
+		t.Fatalf("openLock removed unrelated sibling %s: %v", unrelated, err)
+	}
+}

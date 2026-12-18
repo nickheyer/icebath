@@ -4,7 +4,9 @@
 package running
 
 import (
+	"bytes"
 	"cmp"
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -21,6 +23,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/rs/zerolog/log"
+
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
@@ -34,6 +38,13 @@ const lockWait = 3 * lockMend
 
 // lockLook is the polling interval when watching a free lock during lockWait.
 const lockLook = 250 * time.Millisecond
+
+// flushWait is how long changes to the record gather before the flusher makes them durable, so one flush covers a burst of updates and
+// a process that ends sooner never waits on a flush at all.
+const flushWait = time.Second
+
+// flushTries is how many flushes in a row run again after a rename refused because another process had the record open.
+const flushTries = 5
 
 // endedKept is how long records and lock files from remote exited processes are retained before cleanup.
 const endedKept = 30 * 24 * time.Hour
@@ -88,6 +99,19 @@ type Child struct {
 	Spawner string `json:"spawner,omitempty"`
 }
 
+// Runs reports whether c still runs: its process exists and is not a zombie, it started under the current boot when the boot is
+// recorded, and its start time matches the recorded one, so a reused PID never counts.
+func (c Child) Runs() bool {
+	if c.PID <= 0 || c.Start == 0 || !proc.Running(c.PID) || proc.Zombie(c.PID) {
+		return false
+	}
+	if c.Boot != "" && c.Boot != bootID() {
+		return false
+	}
+	start, ok := proc.StartTime(c.PID)
+	return ok && start == c.Start
+}
+
 // Process represents a running or recently exited icebath process.
 type Process struct {
 	Key     string    `json:"key"`
@@ -135,7 +159,7 @@ func (p Process) SameBoot() bool {
 	return p.Boot != "" && p.Boot == bootID()
 }
 
-// Recorded reports whether the process logged its own exit via Self.Exiting.
+// Recorded reports whether the process logged its own exit details through Self.Update.
 func (p Process) Recorded() bool {
 	return p.ExitReason != "" || !p.Exited.IsZero()
 }
@@ -151,11 +175,20 @@ func (p Process) Profiles() []string {
 	return out
 }
 
-// Self manages the live process record and lock file for the current process until Close.
+// Self manages the live process record and lock file for the current process until Close. Peers read the record while this process
+// runs, through the system's file cache, so every write publishes it without waiting for the disk. The next start also reads a record
+// that a crash left behind, even after a reboot, to report how this process ended: its purpose, windows, memory samples and exit details.
+// So a flusher makes the record durable in the background flushWait after each write, and a change to the exit details is durable before
+// Update returns.
 type Self struct {
 	dir     string
 	mu      sync.Mutex
 	process Process
+	// path is the record file and data the content last written to it, so an update that changes nothing writes nothing. written
+	// counts the writes, so a durable copy of older content is never put in place over newer content.
+	path    string
+	data    []byte
+	written int
 	// lock is the open lock file handle, and held is its FileInfo to detect external replacement.
 	lock *os.File
 	held os.FileInfo
@@ -165,6 +198,12 @@ type Self struct {
 	// kept tracks external resources owned by this process; looks stops the self-lock monitor when empty.
 	kept  map[string]bool
 	looks chan struct{}
+	// looking counts the self-lock monitors started, so Close waits for the last one to return
+	looking sync.WaitGroup
+	// due wakes the flusher after a write, stop ends the flusher, and flushed closes once it returned
+	due     chan struct{}
+	stop    context.CancelFunc
+	flushed chan struct{}
 }
 
 // known caches process key liveness and active lock-watch state.
@@ -175,6 +214,19 @@ var known struct {
 	lapsed  map[string]bool
 	unheld  map[string]int
 	watches int
+	// records counts this process's open records, and watching runs the lock watches while one is open, nil while none is
+	records  int
+	watching *watchers
+	// asked maps keys to their folders for lock watches asked for while no record was open, which the next record starts
+	asked map[string]string
+}
+
+// watchers runs lock watches while this process has a record open. They end when its last open record closes, and that Close waits for
+// them.
+type watchers struct {
+	ctx  context.Context
+	stop context.CancelFunc
+	wait sync.WaitGroup
 }
 
 // here caches the host+boot place identifier for this process.
@@ -296,17 +348,34 @@ func Join(dir string, p Process) (*Self, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Self{dir: dir, process: p, lock: lock, held: held, counted: fsx.Linked(lock)}
+	s := &Self{dir: dir, process: p, path: recordPath(dir, p.Key), lock: lock, held: held, counted: fsx.Linked(lock),
+		due: make(chan struct{}, 1)}
 	if err := s.write(p); err != nil {
 		lock.Close()
 		os.Remove(lockPath(dir, p.Key))
 		return nil, err
 	}
+	// The first write left the flusher due, so the new record reaches the disk without Join waiting for it.
+	ctx, stop := context.WithCancel(context.Background())
+	s.stop, s.flushed = stop, make(chan struct{})
+	go s.flushes(ctx)
 	known.Lock()
 	if known.own == nil {
 		known.own = map[string]bool{}
 	}
 	known.own[p.Key] = true
+	known.records++
+	if known.watching == nil {
+		life, end := context.WithCancel(context.Background())
+		known.watching = &watchers{ctx: life, stop: end}
+		// Lock watches asked for before this record opened, while this process had every record closed, start with this one.
+		for key, at := range known.asked {
+			if known.unheld[key] != 0 {
+				awaiting(at, key)
+			}
+		}
+		known.asked = nil
+	}
 	known.Unlock()
 	return s, nil
 }
@@ -339,13 +408,124 @@ func locked(path string, again int) (*os.File, os.FileInfo, error) {
 	}
 }
 
-// write persists the process record with world-readable mode so peers can inspect it.
+// write publishes p as the process record with world-readable mode so peers can inspect it, unless the record already holds exactly
+// this content. It never waits for the disk. Every write replaces the whole file, including any durable copy the flusher put in place,
+// so every write leaves the flusher due. Caller must hold s.mu.
 func (s *Self) write(p Process) error {
 	data, err := json.MarshalIndent(p, "", "  ")
 	if err != nil {
 		return err
 	}
-	return fsx.Write(recordPath(s.dir, p.Key), append(data, '\n'), 0o644)
+	data = append(data, '\n')
+	if bytes.Equal(data, s.data) {
+		return nil
+	}
+	if err := fsx.Publish(s.path, data, 0o644); err != nil {
+		return err
+	}
+	s.data = data
+	s.written++
+	s.owe()
+	return nil
+}
+
+// owe leaves the flusher due without waiting for it.
+func (s *Self) owe() {
+	select {
+	case s.due <- struct{}{}:
+	default:
+	}
+}
+
+// exits reports whether next holds other exit details than p.
+func exits(p, next Process) bool {
+	return p.ExitCode != next.ExitCode || p.ExitReason != next.ExitReason || !p.Exited.Equal(next.Exited)
+}
+
+// flushes makes the record durable flushWait after a write leaves it due, until ctx ends. Every flush copies the content current at that
+// moment, so the last change always reaches the disk, and no writer waits for it.
+func (s *Self) flushes(ctx context.Context) {
+	defer close(s.flushed)
+	refused := 0
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-s.due:
+		}
+		gather := time.NewTimer(flushWait)
+		select {
+		case <-ctx.Done():
+			gather.Stop()
+			return
+		case <-gather.C:
+		}
+		// The flush copies whatever was published while the changes gathered, so the wake-ups they left are spent.
+		select {
+		case <-s.due:
+		default:
+		}
+		err := s.flush()
+		switch {
+		case err == nil:
+			refused = 0
+		case fsx.Held(err) && refused < flushTries:
+			// Windows refuses the rename while another process has the record open, so the flush runs again after the next wait.
+			refused++
+			s.owe()
+		default:
+			refused = 0
+			log.Warn().Err(err).Str("record", s.path).Msg("Failed to save the process record to disk, so a system crash may lose what it " +
+				"says about this process")
+		}
+	}
+}
+
+// flush replaces the record with a durable copy that a system crash keeps. The copy is written and flushed without the lock, so no
+// update waits on the disk, and put in place under the lock only while no newer write came in between, which otherwise starts the copy
+// over from the newer content. A record Close removed needs nothing, and neither does a missing record mend could not write again, which
+// the next update writes.
+func (s *Self) flush() error {
+	for {
+		s.mu.Lock()
+		closed := s.closed
+		if !closed {
+			// Files removed from outside go back through mend before the copy, which keeps the processes folder private and undoes a
+			// premature reap.
+			s.mend(false)
+		}
+		data, at := s.data, s.written
+		s.mu.Unlock()
+		if closed || data == nil {
+			return nil
+		}
+		draft, err := fsx.NewDraft(s.path, data, 0o644)
+		if err != nil {
+			return err
+		}
+		s.mu.Lock()
+		current := !s.closed && s.written == at
+		if current {
+			// A record removed while the copy reached the disk goes back through mend too, and the copy then starts over from what mend
+			// wrote instead of bringing the record back unnoticed.
+			s.mend(false)
+			current = s.written == at
+		}
+		if current {
+			err = draft.Commit()
+		}
+		s.mu.Unlock()
+		switch {
+		case !current:
+			draft.Drop()
+		case err != nil:
+			draft.Drop()
+			return err
+		default:
+			draft.Sync()
+			return nil
+		}
+	}
 }
 
 // Key returns the process record key.
@@ -371,32 +551,39 @@ func (s *Self) Process() Process {
 	return clone(s.process)
 }
 
-// Update mutates the process record via change and writes it to disk, preserving Key, PID, and Started.
+// Update mutates the process record via change and writes it when the content changed, preserving Key, PID, and Started. A change to
+// the exit details is on the disk before Update returns, since the process may end right after and the next start reads them to explain
+// the exit, also after a system crash. That flush runs outside the lock, so updates from other goroutines never wait on it.
 func (s *Self) Update(change func(*Process)) error {
 	if s == nil {
 		return nil
 	}
+	exit, err := s.update(change)
+	if err != nil || !exit {
+		return err
+	}
+	return fsx.Retry(s.flush)
+}
+
+// update applies change to the record under s.mu and writes it, reporting whether the exit details changed.
+func (s *Self) update(change func(*Process)) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
-		return nil
+		return false, nil
 	}
 	s.mend(false)
 	next := clone(s.process)
 	change(&next)
 	next.Key, next.PID, next.Started = s.process.Key, s.process.PID, s.process.Started
 	if err := s.write(next); err != nil {
-		return err
+		return false, err
 	}
+	exit := exits(s.process, next)
 	s.process = next
 	// Start or stop the self-lock monitor based on whether windows or children remain.
 	s.guard()
-	return nil
-}
-
-// Exiting records exit code and reason before process termination so subsequent processes can inspect why it exited.
-func (s *Self) Exiting(code int, reason string) {
-	s.Update(func(p *Process) { p.ExitCode, p.ExitReason, p.Exited = code, reason, time.Now() })
+	return exit, nil
 }
 
 // Keep marks whether this process owns a named resource (such as a session or profile operation), enabling periodic lock monitoring while
@@ -423,8 +610,9 @@ func (s *Self) guard() {
 	wanted := !s.closed && (len(s.kept) > 0 || len(s.process.Windows) > 0 || len(s.process.Children) > 0)
 	switch {
 	case wanted && s.looks == nil:
-		s.looks = make(chan struct{})
-		go s.look(s.looks)
+		looks := make(chan struct{})
+		s.looks = looks
+		s.looking.Go(func() { s.look(looks) })
 	case !wanted && s.looks != nil:
 		close(s.looks)
 		s.looks = nil
@@ -525,6 +713,8 @@ func (s *Self) mend(sure bool) {
 		s.remake(path)
 	}
 	if !written {
+		// Nothing is on disk any more, so the record is written again in full and flushed.
+		s.data = nil
 		s.write(s.process)
 		s.unbury()
 	}
@@ -579,24 +769,48 @@ func (s *Self) unbury() {
 	}
 }
 
-// Close removes the process record and lock, moves remaining children to orphans, and archives recorded exits for Ended/LastServer.
+// Close removes the process record and lock, moves remaining children to orphans, and archives recorded exits for Ended/LastServer. It
+// waits for the flusher and the self-lock monitor. When this process has no other record open, it also ends the lock watches on other
+// processes and waits for them.
 func (s *Self) Close() error {
 	if s == nil {
 		return nil
 	}
+	first, watching, err := s.end()
+	if watching != nil {
+		watching.stop()
+	}
+	if first {
+		// The wait runs outside the lock, which a running flush takes to find the record closed and drop its copy.
+		<-s.flushed
+	}
+	if watching != nil {
+		// Each lock watch removes its probe as it ends.
+		watching.wait.Wait()
+	}
+	// The monitor stopped once the record closed and may take the lock once more on its way out, so the wait runs outside it.
+	s.looking.Wait()
+	return err
+}
+
+// end closes the record under s.mu for Close, reporting whether this call closed it, and the lock watches to end when this process has no
+// other record open.
+func (s *Self) end() (bool, *watchers, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
-		return nil
+		return false, nil, nil
 	}
 	s.closed = true
 	s.guard()
+	// The record is removed below, so the flusher stops here, and Close waits for it last so a running flush overlaps the rest.
+	s.stop()
 	err := adopt(s.dir, s.process.Children)
 	keepLast(s.dir, s.process)
 	if s.process.Recorded() {
 		err = errors.Join(err, bank(s.dir, s.process))
 	}
-	if removed := os.Remove(recordPath(s.dir, s.process.Key)); removed != nil && !errors.Is(removed, fs.ErrNotExist) {
+	if removed := os.Remove(s.path); removed != nil && !errors.Is(removed, fs.ErrNotExist) {
 		err = errors.Join(err, removed)
 	}
 	if s.lock != nil {
@@ -611,8 +825,13 @@ func (s *Self) Close() error {
 		known.dead = map[string]bool{}
 	}
 	known.dead[s.process.Key] = true
+	known.records--
+	var watching *watchers
+	if known.records == 0 {
+		watching, known.watching = known.watching, nil
+	}
 	known.Unlock()
-	return err
+	return true, watching, err
 }
 
 // clone returns a shallow copy of p with cloned Windows and Children slices.
@@ -698,7 +917,8 @@ func bury(key string, watch int) bool {
 	return true
 }
 
-// ended checks OS process liveness for local keys or starts an async lockWait watch for remote/unverifiable keys. sure indicates OS proof.
+// ended checks OS process liveness for local keys or starts an async lockWait watch for remote/unverifiable keys, which runs while this
+// process has a record open. sure indicates OS proof.
 func ended(dir, key string) (gone, sure bool) {
 	pid, start, where, ok := named(key)
 	if !ok {
@@ -720,9 +940,33 @@ func ended(dir, key string) (gone, sure bool) {
 		}
 		known.watches++
 		known.unheld[key] = known.watches
-		go await(dir, key, known.watches)
+		awaiting(dir, key)
 	}
 	return false, false
+}
+
+// awaiting starts the lock watch for key while this process has a record open, and otherwise keeps it for the next record this process
+// opens. Callers hold known.
+func awaiting(dir, key string) {
+	w := known.watching
+	if w == nil {
+		if known.asked == nil {
+			known.asked = map[string]string{}
+		}
+		known.asked[key] = dir
+		return
+	}
+	watch := known.unheld[key]
+	w.wait.Go(func() { await(w.ctx, dir, key, watch) })
+}
+
+// unwatch forgets the lock watch numbered watch for key, unless a newer watch took its place.
+func unwatch(key string, watch int) {
+	known.Lock()
+	defer known.Unlock()
+	if known.unheld[key] == watch {
+		delete(known.unheld, key)
+	}
 }
 
 // old reports whether an unheld lock and its record have aged past endedKept and can be cleaned up without reporting.
@@ -735,14 +979,26 @@ func old(dir, key string) bool {
 	return err != nil || time.Since(record.ModTime()) >= endedKept
 }
 
-// await probes key via askPath and polls its lock for lockWait; if still free, marks it lapsed and archives local processes or cleans up old
-// remote files.
-func await(dir, key string, watch int) {
+// await probes key via askPath and polls its lock for lockWait. If the lock stays free, it marks the key lapsed and archives a local
+// process or removes the old files left by a remote process. When ctx ends first, it forgets the watch, so a later look at key watches it
+// again. The probe is removed on every way out.
+func await(ctx context.Context, dir, key string, watch int) {
+	if ctx.Err() != nil {
+		unwatch(key, watch)
+		return
+	}
 	ask := askPath(dir, key)
 	os.WriteFile(ask, nil, 0o644)
 	defer os.Remove(ask)
+	look := time.NewTimer(lockLook)
+	defer look.Stop()
 	for until := time.Now().Add(lockWait); time.Now().Before(until); {
-		time.Sleep(lockLook)
+		select {
+		case <-ctx.Done():
+			unwatch(key, watch)
+			return
+		case <-look.C:
+		}
 		known.Lock()
 		watched := known.unheld[key] == watch
 		known.Unlock()
@@ -750,13 +1006,14 @@ func await(dir, key string, watch int) {
 			return
 		}
 		if held, err := holds(dir, key, true); err != nil || held {
-			known.Lock()
-			if known.unheld[key] == watch {
-				delete(known.unheld, key)
-			}
-			known.Unlock()
+			unwatch(key, watch)
 			return
 		}
+		look.Reset(lockLook)
+	}
+	if ctx.Err() != nil {
+		unwatch(key, watch)
+		return
 	}
 	if !bury(key, watch) {
 		return
@@ -768,6 +1025,7 @@ func await(dir, key string, watch int) {
 		os.Remove(recordPath(dir, key))
 		os.Remove(lockPath(dir, key))
 		os.Remove(bornPath(dir, key))
+		strays(dir, key)
 	}
 }
 
@@ -790,10 +1048,16 @@ func Folder(dir string) string {
 	return filepath.Join(dir, folder)
 }
 
-// Orphaned reports whether orphans.json exists and contains a non-empty list.
+// Orphaned reports whether a child process that outlived its parent icebath process still runs. Entries for ended processes count for
+// nothing, so children a crashed parent left behind stop counting once they exit. While orphans.json is empty its size answers without
+// reading it. Orphaned writes nothing, which keeps it cheap for callers that ask often, and adopt and PruneOrphans drop the ended
+// entries.
 func Orphaned(dir string) bool {
 	info, err := os.Stat(filepath.Join(dir, folder, orphansFile))
-	return err == nil && info.Size() > int64(len("null\n"))
+	if err != nil || info.Size() <= int64(len("null\n")) {
+		return false
+	}
+	return slices.ContainsFunc(Orphans(dir), Child.Runs)
 }
 
 // List returns all live processes in dir sorted by start time, reaping any dead ones found.
@@ -871,9 +1135,26 @@ func reap(dir, key string) {
 	os.Remove(lockPath(dir, key))
 	os.Remove(bornPath(dir, key))
 	os.Remove(askPath(dir, key))
+	strays(dir, key)
 }
 
-// bank writes p into the ended directory for consumption by Ended.
+// strays removes the temporary files that a write of key's record leaves beside it when its process dies before the rename. Only that
+// process writes its record, so once it is dead nothing else is writing them.
+func strays(dir, key string) {
+	entries, err := os.ReadDir(filepath.Join(dir, folder))
+	if err != nil {
+		return
+	}
+	stem := "." + filepath.Base(recordPath(dir, key)) + "."
+	for _, entry := range entries {
+		if name := entry.Name(); strings.HasPrefix(name, stem) && strings.HasSuffix(name, ".tmp") {
+			os.Remove(filepath.Join(dir, folder, name))
+		}
+	}
+}
+
+// bank writes p into the ended directory for consumption by Ended. The write is durable because the next start reads it to report the
+// exit, also after a system crash.
 func bank(dir string, p Process) error {
 	data, err := json.MarshalIndent(p, "", "  ")
 	if err != nil {
@@ -882,7 +1163,8 @@ func bank(dir string, p Process) error {
 	return fsx.Write(filepath.Join(dir, folder, endedFolder, p.Key+".json"), append(data, '\n'), 0o644)
 }
 
-// keepLast updates last_server.json if p is a server started at least as recently as the stored entry for this host.
+// keepLast updates last_server.json if p is a server started at least as recently as the stored entry for this host. The write is
+// durable because the next start judges how the previous server ended from it, also after a system crash.
 func keepLast(dir string, p Process) {
 	_, _, where, ok := named(p.Key)
 	if !ok || p.Purpose != AsServer {
@@ -933,12 +1215,16 @@ func Ended(dir string) []Process {
 	return out
 }
 
-// adopt appends children to orphans.json, deduplicating by PID and Start.
+// adopt appends the children that still run to orphans.json, deduplicating by PID and Start, and drops entries for ended processes in
+// the same write. A child of a process ended by a reboot never runs again, so it is left out. Only running processes read orphans.json,
+// about children still running, so the write never waits for the disk.
 func adopt(dir string, children []Child) error {
+	children = slices.DeleteFunc(slices.Clone(children), func(c Child) bool { return !c.Runs() })
 	if len(children) == 0 {
 		return nil
 	}
-	return fsx.UpdateJSON(filepath.Join(dir, folder, orphansFile), 0o644, func(kept *[]Child) error {
+	return fsx.PublishJSON(filepath.Join(dir, folder, orphansFile), 0o644, func(kept *[]Child) error {
+		*kept = slices.DeleteFunc(*kept, func(c Child) bool { return !c.Runs() })
 		for _, child := range children {
 			if !slices.ContainsFunc(*kept, func(c Child) bool { return c.PID == child.PID && c.Start == child.Start }) {
 				*kept = append(*kept, child)
@@ -954,13 +1240,13 @@ func Orphans(dir string) []Child {
 	return kept
 }
 
-// PruneOrphans filters orphans.json to keep only entries where keep returns true.
+// PruneOrphans filters orphans.json to keep only entries where keep returns true, without waiting for the disk like adopt.
 func PruneOrphans(dir string, keep func(Child) bool) error {
 	path := filepath.Join(dir, folder, orphansFile)
 	if !fsx.Exists(path) {
 		return nil
 	}
-	return fsx.UpdateJSON(path, 0o644, func(kept *[]Child) error {
+	return fsx.PublishJSON(path, 0o644, func(kept *[]Child) error {
 		*kept = slices.DeleteFunc(*kept, func(c Child) bool { return !keep(c) })
 		return nil
 	})

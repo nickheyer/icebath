@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 )
 
 // Partition defines an AWS partition's DNS suffixes and matching region pattern.
@@ -14,25 +15,26 @@ type Partition struct {
 	Name            string
 	DNSSuffix       string
 	DualStackSuffix string
-	regions         *regexp.Regexp
+	// Pattern matching the partition's region names, compiled on first use
+	regions func() *regexp.Regexp
 }
 
 // partitions lists AWS partitions with the standard "aws" partition last as the fallback.
 var partitions = []Partition{
-	{Name: "aws-cn", DNSSuffix: "amazonaws.com.cn", DualStackSuffix: "api.amazonwebservices.com.cn", regions: regexp.MustCompile(`^cn-\w+-\d+$`)},
-	{Name: "aws-us-gov", DNSSuffix: "amazonaws.com", DualStackSuffix: "api.aws", regions: regexp.MustCompile(`^us-gov-\w+-\d+$`)},
-	{Name: "aws-iso", DNSSuffix: "c2s.ic.gov", DualStackSuffix: "api.aws.ic.gov", regions: regexp.MustCompile(`^us-iso-\w+-\d+$`)},
-	{Name: "aws-iso-b", DNSSuffix: "sc2s.sgov.gov", DualStackSuffix: "api.aws.scloud", regions: regexp.MustCompile(`^us-isob-\w+-\d+$`)},
-	{Name: "aws-iso-e", DNSSuffix: "cloud.adc-e.uk", DualStackSuffix: "api.cloud-aws.adc-e.uk", regions: regexp.MustCompile(`^eu-isoe-\w+-\d+$`)},
-	{Name: "aws-iso-f", DNSSuffix: "csp.hci.ic.gov", DualStackSuffix: "api.aws.hci.ic.gov", regions: regexp.MustCompile(`^us-isof-\w+-\d+$`)},
-	{Name: "aws-eusc", DNSSuffix: "amazonaws.eu", DualStackSuffix: "api.amazonwebservices.eu", regions: regexp.MustCompile(`^eusc-(de)-\w+-\d+$`)},
-	{Name: "aws", DNSSuffix: "amazonaws.com", DualStackSuffix: "api.aws", regions: regexp.MustCompile(`^(us|eu|ap|sa|ca|me|af|il|mx)-\w+-\d+$`)},
+	{Name: "aws-cn", DNSSuffix: "amazonaws.com.cn", DualStackSuffix: "api.amazonwebservices.com.cn", regions: lazyRegexp(`^cn-\w+-\d+$`)},
+	{Name: "aws-us-gov", DNSSuffix: "amazonaws.com", DualStackSuffix: "api.aws", regions: lazyRegexp(`^us-gov-\w+-\d+$`)},
+	{Name: "aws-iso", DNSSuffix: "c2s.ic.gov", DualStackSuffix: "api.aws.ic.gov", regions: lazyRegexp(`^us-iso-\w+-\d+$`)},
+	{Name: "aws-iso-b", DNSSuffix: "sc2s.sgov.gov", DualStackSuffix: "api.aws.scloud", regions: lazyRegexp(`^us-isob-\w+-\d+$`)},
+	{Name: "aws-iso-e", DNSSuffix: "cloud.adc-e.uk", DualStackSuffix: "api.cloud-aws.adc-e.uk", regions: lazyRegexp(`^eu-isoe-\w+-\d+$`)},
+	{Name: "aws-iso-f", DNSSuffix: "csp.hci.ic.gov", DualStackSuffix: "api.aws.hci.ic.gov", regions: lazyRegexp(`^us-isof-\w+-\d+$`)},
+	{Name: "aws-eusc", DNSSuffix: "amazonaws.eu", DualStackSuffix: "api.amazonwebservices.eu", regions: lazyRegexp(`^eusc-(de)-\w+-\d+$`)},
+	{Name: "aws", DNSSuffix: "amazonaws.com", DualStackSuffix: "api.aws", regions: lazyRegexp(`^(us|eu|ap|sa|ca|me|af|il|mx)-\w+-\d+$`)},
 }
 
 // PartitionOf returns the AWS partition matching region, falling back to the standard "aws" partition.
 func PartitionOf(region string) Partition {
 	for _, p := range partitions {
-		if p.regions.MatchString(region) {
+		if p.regions().MatchString(region) {
 			return p
 		}
 	}
@@ -123,7 +125,7 @@ func (s Service) Publishes(region string, v Variant) bool {
 
 // host constructs the service hostname for region and variant, or "" if region is not a valid AWS region name.
 func (s Service) host(region string, v Variant) string {
-	if !regionName.MatchString(region) {
+	if !regionName().MatchString(region) {
 		return ""
 	}
 	if host, ok := s.Hosts[region][v]; ok {
@@ -315,13 +317,13 @@ func words(v Variant) string {
 }
 
 // regionName matches valid AWS region identifiers (lowercase letters, digits, and hyphens).
-var regionName = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$`)
+var regionName = lazyRegexp(`^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$`)
 
 // Resolve returns the endpoint URL for service in region, preferring custom configured URLs over published AWS hosts.
 // Returns an error for invalid region names, malformed custom URLs, or unpublished endpoint variants.
 func Resolve(service Service, region string, asked Choice, configured, from string) (Endpoint, error) {
 	region = strings.TrimSpace(region)
-	if region != "" && !regionName.MatchString(region) {
+	if region != "" && !regionName().MatchString(region) {
 		return Endpoint{}, fmt.Errorf("%q is not an AWS region such as us-east-1. Fix the region in provider or "+
 			"AWS settings.", region)
 	}
@@ -364,9 +366,11 @@ var identityRegions = []string{"us-east-1", "us-east-2", "us-west-1", "us-west-2
 	"sa-east-1", "us-gov-east-1", "us-gov-west-1", "cn-north-1", "cn-northwest-1"}
 
 // STS describes AWS Security Token Service endpoints (GovCloud FIPS reuses the standard host).
-var STS = Service{ID: "sts", Title: "AWS STS", Prefix: "sts", FIPSPrefix: "sts-fips", FIPS: identityFIPS, DualStack: identityRegions,
-	Both: identityFIPS, Hosts: map[string]map[Variant]string{"us-gov-east-1": {{FIPS: true}: "sts.us-gov-east-1.amazonaws.com"},
-		"us-gov-west-1": {{FIPS: true}: "sts.us-gov-west-1.amazonaws.com"}}}
+var STS = sync.OnceValue(func() Service {
+	return Service{ID: "sts", Title: "AWS STS", Prefix: "sts", FIPSPrefix: "sts-fips", FIPS: identityFIPS, DualStack: identityRegions,
+		Both: identityFIPS, Hosts: map[string]map[Variant]string{"us-gov-east-1": {{FIPS: true}: "sts.us-gov-east-1.amazonaws.com"},
+			"us-gov-west-1": {{FIPS: true}: "sts.us-gov-west-1.amazonaws.com"}}}
+})
 
 // SSO describes the IAM Identity Center portal service (FIPS endpoints are dual-stack only).
 var SSO = Service{ID: "sso", Title: "IAM Identity Center portal", Prefix: "portal.sso", FIPSPrefix: "portal.sso-fips",

@@ -141,7 +141,7 @@ func (r records) redacted(said string) string {
 	if said == "" {
 		return said
 	}
-	return emailAddress.ReplaceAllLiteralString(redact.Egress(r.cfg.Profile(), said, false, false), "[redacted-email]")
+	return emailAddress().ReplaceAllLiteralString(redact.Egress(r.cfg.Profile(), said, false, false), "[redacted-email]")
 }
 
 // conversations returns sorted context IDs of persisted A2A conversations.

@@ -11,7 +11,8 @@ import (
 // DeviceHeader opens the system prompt section about the user's own computer.
 const DeviceHeader = "## User's computer"
 
-// DeviceArgument is the tool parameter whose value "user" sends a call to the user's computer and "agent" keeps it on the agent's machine.
+// DeviceArgument is the tool parameter that sends a call to the user's computer with the value "user" and keeps it on the agent's
+// machine with "agent".
 const DeviceArgument = "device"
 
 // Values of DeviceArgument.

@@ -27,11 +27,19 @@ var bundled embed.FS
 // Supported catalog manifest format version.
 const manifestVersion = 1
 
+// lazyRegexp returns an accessor that compiles expr on first use and returns the same regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
+
 var (
-	envPattern   = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
-	envReference = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)\}`)
-	slugPattern  = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
-	oauthKeys    = []string{"client_id", "client_secret", "client_name", "redirect_host", "redirect_port", "scope", "token_endpoint_auth_method"}
+	// envPattern matches a valid environment variable name.
+	envPattern = lazyRegexp(`^[A-Za-z_][A-Za-z0-9_]*$`)
+	// envReference takes the variable name of each ${NAME} reference.
+	envReference = lazyRegexp(`\$\{([A-Za-z_][A-Za-z0-9_]*)\}`)
+	// slugPattern matches a hosted connector slug.
+	slugPattern = lazyRegexp(`^[a-z0-9][a-z0-9_-]*$`)
+	oauthKeys   = []string{"client_id", "client_secret", "client_name", "redirect_host", "redirect_port", "scope", "token_endpoint_auth_method"}
 	// authMethods are the client authentication methods a catalog entry may declare.
 	authMethods = []string{"none", "client_secret_post", "client_secret_basic"}
 )
@@ -182,7 +190,7 @@ func manifest(data []byte, path string) (mcp.Entry, error) {
 	}
 	if slug, present := doc["connector_slug"]; present && slug != nil {
 		text, ok := slug.(string)
-		if !ok || !slugPattern.MatchString(text) {
+		if !ok || !slugPattern().MatchString(text) {
 			return mcp.Entry{}, fmt.Errorf("connector_slug in the catalog file %s must be a hosted connector.", path)
 		}
 		entry.ConnectorSlug = text
@@ -301,13 +309,14 @@ func auth(path string, raw any, name string, http bool) (mcp.Auth, error) {
 	}
 	out := mcp.Auth{Type: kind, Provider: text(a["provider"])}
 	declared := map[string]bool{}
+	named := envPattern()
 	for _, raw := range envs {
 		e, ok := raw.(map[string]any)
 		if !ok {
 			return mcp.Auth{}, fmt.Errorf("Each auth.env entry must be a table, not %T.", raw)
 		}
 		envName, _ := e["name"].(string)
-		if !envPattern.MatchString(envName) {
+		if !named.MatchString(envName) {
 			return mcp.Auth{}, fmt.Errorf("“%s” is not a valid variable name.", envName)
 		}
 		spec := mcp.EnvSpec{Name: envName, Prompt: envName, Required: true, Secret: true}
@@ -335,13 +344,14 @@ func auth(path string, raw any, name string, http bool) (mcp.Auth, error) {
 		return mcp.Auth{}, fmt.Errorf("auth.oauth in the catalog file %s works only when auth.type is oauth.", path)
 	}
 	var unknown, undeclared []string
+	references := envReference()
 	for k, v := range oauth {
 		if !slices.Contains(oauthKeys, k) {
 			unknown = append(unknown, k)
 		}
 		switch value := v.(type) {
 		case string:
-			for _, m := range envReference.FindAllStringSubmatch(value, -1) {
+			for _, m := range references.FindAllStringSubmatch(value, -1) {
 				if !declared[m[1]] && !slices.Contains(undeclared, m[1]) {
 					undeclared = append(undeclared, m[1])
 				}

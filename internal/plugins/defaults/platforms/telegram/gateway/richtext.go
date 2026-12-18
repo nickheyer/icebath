@@ -4,6 +4,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 )
@@ -16,24 +17,29 @@ type span struct {
 // Patterns shared by the code-region and literal-region scans. Every scan is linear: backtick runs are indexed once by width, so an
 // unclosed run never rescans the rest of the text.
 var (
-	fenceCloseLine = regexp.MustCompile("^[ \t]*(?:(?:>[ \t]*|[-+*][ \t]+|\\d+[.)][ \t]+))*(`{3,}|~{3,})[ \t]*\r?$")
-	listItemLine   = regexp.MustCompile(`^[ \t]*(?:[-+*]|\d+[.)])[ \t]`)
-	indentedLine   = regexp.MustCompile(`^(?: {4}| {0,3}\t)`)
-	backtickRun    = regexp.MustCompile("`+")
-	htmlCodeOpen   = regexp.MustCompile(`(?i)<(pre|code)\b[^<>\n]*>`)
-	htmlCodeClose  = regexp.MustCompile(`(?i)</(pre|code)[ \t]*>`)
+	fenceCloseLine = lazyRegexp("^[ \t]*(?:(?:>[ \t]*|[-+*][ \t]+|\\d+[.)][ \t]+))*(`{3,}|~{3,})[ \t]*\r?$")
+	listItemLine   = lazyRegexp(`^[ \t]*(?:[-+*]|\d+[.)])[ \t]`)
+	indentedLine   = lazyRegexp(`^(?: {4}| {0,3}\t)`)
+	backtickRun    = lazyRegexp("`+")
+	htmlCodeOpen   = lazyRegexp(`(?i)<(pre|code)\b[^<>\n]*>`)
+	htmlCodeClose  = lazyRegexp(`(?i)</(pre|code)[ \t]*>`)
 	// richProtected matches fenced code blocks and pipe tables, whose newlines Telegram renders natively.
-	richProtected = regexp.MustCompile("(?m)(?:```[^\\n]*\\n[\\s\\S]*?```)|(?:^[^\\n]*\\|[^\\n]*\\n[ \\t]*\\|?[ \\t]*:?-+:?[ \\t]*" +
+	richProtected = lazyRegexp("(?m)(?:```[^\\n]*\\n[\\s\\S]*?```)|(?:^[^\\n]*\\|[^\\n]*\\n[ \\t]*\\|?[ \\t]*:?-+:?[ \\t]*" +
 		"(?:\\|[ \\t]*:?-+:?[ \\t]*)+\\|?[ \\t]*(?:\\n[^\\n]*\\|[^\\n]*)*)")
 	// emailToken spots an email-shaped token, which Telegram's rich entity detection may turn into an invalid email entity.
-	emailToken = regexp.MustCompile("(?i)[A-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Z0-9](?:[A-Z0-9-]{0,61}[A-Z0-9])?(?:\\.[A-Z0-9](?:[A-Z0-9-]{0,61}[A-Z0-9])?)+")
+	emailToken = lazyRegexp("(?i)[A-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Z0-9](?:[A-Z0-9-]{0,61}[A-Z0-9])?(?:\\.[A-Z0-9](?:[A-Z0-9-]{0,61}[A-Z0-9])?)+")
 	// mdLink matches a Markdown link whose target may hold one level of parentheses.
-	mdLink = regexp.MustCompile(`\[([^\]]+)\]\(([^()]*(?:\([^()]*\)[^()]*)*)\)`)
+	mdLink = lazyRegexp(`\[([^\]]+)\]\(([^()]*(?:\([^()]*\)[^()]*)*)\)`)
 	// openable matches a link target Telegram can open: a scheme URL or a bare domain.
-	openable = regexp.MustCompile(`(?i)^(?:[a-z][a-z0-9+.-]*:[^\s@]\S*|[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:[/?#:]\S*)?)$`)
+	openable = lazyRegexp(`(?i)^(?:[a-z][a-z0-9+.-]*:[^\s@]\S*|[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:[/?#:]\S*)?)$`)
 	// bracketMath matches \[...\] and \(...\) math, which the rich client typesets itself.
-	bracketMath = regexp.MustCompile(`\\\[[\s\S]*?\\\]|\\\([\s\S]*?\\\)`)
+	bracketMath = lazyRegexp(`\\\[[\s\S]*?\\\]|\\\([\s\S]*?\\\)`)
 )
+
+// lazyRegexp returns an accessor that compiles expr on first use and returns the same regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 // blockPrefixLen returns the length of the quote and list markers at the start of line that a fence may sit behind.
 func blockPrefixLen(line string) int {
@@ -112,7 +118,7 @@ func leadinFence(line string) (string, int) {
 
 // closingRun returns the fence run a line closes a block with, or empty when the line is not a closing fence.
 func closingRun(line string) string {
-	found := fenceCloseLine.FindStringSubmatch(line)
+	found := fenceCloseLine().FindStringSubmatch(line)
 	if found == nil {
 		return ""
 	}
@@ -142,6 +148,7 @@ func blockRegions(text string) []span {
 	indented := -1
 	prevBlank, inList := true, false
 	lines := lineSpans(text)
+	indent, item := indentedLine(), listItemLine()
 	var closerAfter []int
 	for i, ln := range lines {
 		line := text[ln.start:ln.end]
@@ -153,7 +160,7 @@ func blockRegions(text string) []span {
 			continue
 		}
 		blank := strings.TrimSpace(line) == ""
-		if indented >= 0 && !blank && !indentedLine.MatchString(line) {
+		if indented >= 0 && !blank && !indent.MatchString(line) {
 			regions = append(regions, span{indented, ln.start - 1})
 			indented = -1
 		}
@@ -174,10 +181,10 @@ func blockRegions(text string) []span {
 			continue
 		}
 		switch {
-		case indented < 0 && !blank && prevBlank && !inList && indentedLine.MatchString(line):
+		case indented < 0 && !blank && prevBlank && !inList && indent.MatchString(line):
 			indented = ln.start
 		case !blank && indented < 0:
-			inList = listItemLine.MatchString(line) || inList && blankByte(line[0])
+			inList = item.MatchString(line) || inList && blankByte(line[0])
 		}
 		prevBlank = blank
 	}
@@ -232,7 +239,7 @@ type htmlTag struct {
 // run of exactly its width before a blank line; an unclosed run is literal and the scan goes on after it.
 func inlineRegions(text string, lo, hi int, html bool) []span {
 	var runs []span
-	for _, found := range backtickRun.FindAllStringIndex(text[lo:hi], -1) {
+	for _, found := range backtickRun().FindAllStringIndex(text[lo:hi], -1) {
 		runs = append(runs, span{lo + found[0], lo + found[1]})
 	}
 	byWidth := map[int][]int{}
@@ -241,13 +248,13 @@ func inlineRegions(text string, lo, hi int, html bool) []span {
 	}
 	blanks := blankLines(text, lo, hi)
 	closes := map[string][]int{}
-	for _, found := range htmlCodeClose.FindAllStringSubmatchIndex(text[lo:hi], -1) {
+	for _, found := range htmlCodeClose().FindAllStringSubmatchIndex(text[lo:hi], -1) {
 		name := strings.ToLower(text[lo+found[2] : lo+found[3]])
 		closes[name] = append(closes[name], lo+found[0])
 	}
 	var tags []htmlTag
 	if html {
-		for _, found := range htmlCodeOpen.FindAllStringSubmatchIndex(text[lo:hi], -1) {
+		for _, found := range htmlCodeOpen().FindAllStringSubmatchIndex(text[lo:hi], -1) {
 			tags = append(tags, htmlTag{lo + found[0], lo + found[1], strings.ToLower(text[lo+found[2] : lo+found[3]])})
 		}
 	}
@@ -351,7 +358,7 @@ type literalIndex struct {
 // backtick, blank line, or fence opener; an inline span closes at the next run of its width inside the same paragraph.
 func literals(text string, hashes bool) []literal {
 	index := literalIndex{byWidth: map[int][]int{}}
-	for _, found := range backtickRun.FindAllStringIndex(text, -1) {
+	for _, found := range backtickRun().FindAllStringIndex(text, -1) {
 		index.runStarts = append(index.runStarts, found[0])
 		index.runEnds = append(index.runEnds, found[1])
 		index.byWidth[found[1]-found[0]] = append(index.byWidth[found[1]-found[0]], found[0])
@@ -948,7 +955,7 @@ func richBreaks(text string) string {
 	}
 	var out strings.Builder
 	pos := 0
-	for _, found := range richProtected.FindAllStringIndex(text, -1) {
+	for _, found := range richProtected().FindAllStringIndex(text, -1) {
 		out.WriteString(hardBreaks(separateLists(text[pos:found[0]])))
 		out.WriteString(text[found[0]:found[1]])
 		pos = found[1]
@@ -978,10 +985,11 @@ func degradeLinks(markdown string) string {
 	if !strings.Contains(markdown, "](") {
 		return markdown
 	}
+	links, opens := mdLink(), openable()
 	return outsideCode(markdown, func(prose string) string {
-		return mdLink.ReplaceAllStringFunc(prose, func(link string) string {
-			parts := mdLink.FindStringSubmatch(link)
-			if openable.MatchString(strings.TrimSpace(parts[2])) {
+		return links.ReplaceAllStringFunc(prose, func(link string) string {
+			parts := links.FindStringSubmatch(link)
+			if opens.MatchString(strings.TrimSpace(parts[2])) {
 				return link
 			}
 			return parts[1]
@@ -995,7 +1003,7 @@ func degradeLinks(markdown string) string {
 // Telegram may otherwise reject the whole message for an invalid email entity.
 func richMarkdown(content string) (string, bool) {
 	markdown := degradeLinks(escapeCurrency(richBreaks(escapeHashes(normalizeRichLatex(content)))))
-	return markdown, emailToken.MatchString(content)
+	return markdown, emailToken().MatchString(content)
 }
 
 // richPayload returns the rich_message object for content.
@@ -1333,7 +1341,7 @@ func normalizeRichLatex(text string) string {
 				kept = append(kept, span{found.start, found.end})
 			}
 		}
-		for _, found := range bracketMath.FindAllStringIndex(prose, -1) {
+		for _, found := range bracketMath().FindAllStringIndex(prose, -1) {
 			kept = append(kept, span{found[0], found[1]})
 		}
 		sort.Slice(kept, func(i, j int) bool {

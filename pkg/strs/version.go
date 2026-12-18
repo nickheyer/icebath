@@ -4,12 +4,13 @@ import (
 	"math/big"
 	"regexp"
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 )
 
-// versionPart matches digit runs or ASCII letter runs in a version string.
-var versionPart = regexp.MustCompile(`\p{Nd}+|[A-Za-z]+`)
+// versionPart matches digit runs or ASCII letter runs in a version string, compiled on first use.
+var versionPart = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`\p{Nd}+|[A-Za-z]+`) })
 
 // keyPart represents one numeric or alphabetic segment of a version sort key.
 type keyPart struct {
@@ -22,8 +23,9 @@ type keyPart struct {
 func versionKey(version string) []keyPart {
 	version, _, _ = strings.Cut(version, "+")
 	var key []keyPart
+	parts := versionPart()
 	for _, chunk := range strings.Split(strings.ReplaceAll(version, "-", "."), ".") {
-		for _, m := range versionPart.FindAllString(chunk, -1) {
+		for _, m := range parts.FindAllString(chunk, -1) {
 			if r, _ := utf8.DecodeRuneInString(m); unicode.Is(unicode.Nd, r) {
 				n, _ := new(big.Int).SetString(m, 10)
 				if n == nil {
@@ -79,7 +81,7 @@ func CompareVersions(a, b string) int {
 // MinorVersion returns the "major.minor" prefix of version, or false if fewer than two numeric segments exist.
 func MinorVersion(version string) (string, bool) {
 	var nums []string
-	for _, m := range versionPart.FindAllString(version, -1) {
+	for _, m := range versionPart().FindAllString(version, -1) {
 		if r, _ := utf8.DecodeRuneInString(m); unicode.Is(unicode.Nd, r) {
 			n, _ := new(big.Int).SetString(m, 10)
 			if n == nil {

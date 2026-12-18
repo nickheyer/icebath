@@ -6,11 +6,17 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/nickheyer/icebath/v2/internal/migrate"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
+
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 // walk invokes each for every non-directory file under dir.
 func walk(dir string, each func(path string)) {
@@ -85,11 +91,11 @@ func (r *reading) skills() {
 	}
 }
 
-// Regexes matching Codex prefix_rule() calls and their decision and pattern fields.
+// Regexes matching Codex prefix_rule() calls and their decision and pattern fields, compiled on first use.
 var (
-	ruleCall     = regexp.MustCompile(`prefix_rule\s*\(`)
-	ruleDecision = regexp.MustCompile(`decision\s*=\s*["']([a-z_]+)["']`)
-	rulePattern  = regexp.MustCompile(`pattern\s*=\s*\[`)
+	ruleCall     = lazyRegexp(`prefix_rule\s*\(`)
+	ruleDecision = lazyRegexp(`decision\s*=\s*["']([a-z_]+)["']`)
+	rulePattern  = lazyRegexp(`pattern\s*=\s*\[`)
 )
 
 // call extracts the argument text of a parenthesized call starting at open, ignoring quoted delimiters.
@@ -183,19 +189,20 @@ func (r *reading) rules() {
 	files, _ := filepath.Glob(filepath.Join(r.root, "rules", "*.rules"))
 	slices.Sort(files)
 	var asked []string
+	calls, decisions, patterns := ruleCall(), ruleDecision(), rulePattern()
 	for _, path := range files {
 		text, err := migrate.ReadText(path)
 		if err != nil {
 			r.note("Could not read " + fsx.Tilde(path) + "; skipping rules.")
 			continue
 		}
-		for _, at := range ruleCall.FindAllStringIndex(text, -1) {
+		for _, at := range calls.FindAllStringIndex(text, -1) {
 			body := call(text, at[1]-1)
 			decision := "allow"
-			if match := ruleDecision.FindStringSubmatch(body); match != nil {
+			if match := decisions.FindStringSubmatch(body); match != nil {
 				decision = match[1]
 			}
-			found := rulePattern.FindStringIndex(body)
+			found := patterns.FindStringIndex(body)
 			if found == nil {
 				continue
 			}

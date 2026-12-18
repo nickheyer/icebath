@@ -11,9 +11,9 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
-	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
@@ -31,10 +31,12 @@ const (
 )
 
 // Validation pattern for Mattermost slash command triggers.
-var triggerShape = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]{0,127}$`)
+var triggerShape = lazyRegexp(`^[a-z0-9][a-z0-9_.-]{0,127}$`)
 
-// Maps gateway button styles to Mattermost integration button style names.
-var buttonStyles = map[string]string{gateway.ButtonGo: "success", gateway.ButtonMain: "primary", gateway.ButtonStop: "danger"}
+// Returns the map from gateway button styles to Mattermost integration button style names.
+var buttonStyles = sync.OnceValue(func() map[string]string {
+	return map[string]string{gateway.ButtonGo: "success", gateway.ButtonMain: "primary", gateway.ButtonStop: "danger"}
+})
 
 // Pending interactive button/menu press awaiting an acknowledgment.
 type waiting struct {
@@ -114,6 +116,7 @@ func (b *bot) choices(rows [][]gateway.Button, list []gateway.Button) []map[stri
 		return nil
 	}
 	var attachments []map[string]any
+	styles := buttonStyles()
 	for r, row := range rows {
 		var actions []map[string]any
 		for i, button := range row {
@@ -121,7 +124,7 @@ func (b *bot) choices(rows [][]gateway.Button, list []gateway.Button) []map[stri
 				continue
 			}
 			actions = append(actions, map[string]any{"id": fmt.Sprintf("r%db%d", r, i), "name": button.Label, "type": "button",
-				"style": strs.Filled(buttonStyles[button.Style], "default"), "integration": map[string]any{"url": address,
+				"style": strs.Filled(styles[button.Style], "default"), "integration": map[string]any{"url": address,
 					"context": map[string]any{"data": button.Data, "seal": b.seal(button.Data)}}})
 		}
 		if len(actions) > 0 {
@@ -359,10 +362,11 @@ func (b *bot) learn(ctx context.Context) {
 func (b *bot) Menu(ctx context.Context, commands []gateway.Command) error {
 	address := b.actions()
 	wanted := map[string]gateway.Command{}
+	shape := triggerShape()
 	for _, offered := range commands {
 		for _, name := range append([]string{offered.Name}, offered.Aliases...) {
 			trigger := strings.ToLower(strings.TrimSpace(name))
-			if _, taken := wanted[trigger]; address != "" && !taken && triggerShape.MatchString(trigger) {
+			if _, taken := wanted[trigger]; address != "" && !taken && shape.MatchString(trigger) {
 				wanted[trigger] = offered
 			}
 		}

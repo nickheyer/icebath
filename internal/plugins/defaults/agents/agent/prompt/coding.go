@@ -65,8 +65,10 @@ const (
 // Interactive surfaces where a code directory automatically enables coding posture.
 var interactive = []string{"cli", "tui", "acp", ""}
 
-var codeExtensions = strings.Fields(`.py .pyi .ipynb .js .jsx .ts .tsx .mjs .cjs .go .rs .java .kt .kts .scala .rb .php .c .h .cc .cpp .hpp
-	.cs .swift .m .mm .dart .ex .exs .lua .sh .bash .zsh .sql .vue .svelte .r .jl .hs .clj .erl .pl`)
+// Source file extensions: a directory with a file ending in one of them counts as a code workspace.
+var codeExtensions = []string{".py", ".pyi", ".ipynb", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".go", ".rs", ".java", ".kt", ".kts",
+	".scala", ".rb", ".php", ".c", ".h", ".cc", ".cpp", ".hpp", ".cs", ".swift", ".m", ".mm", ".dart", ".ex", ".exs", ".lua", ".sh",
+	".bash", ".zsh", ".sql", ".vue", ".svelte", ".r", ".jl", ".hs", ".clj", ".erl", ".pl"}
 
 // Directories skipped when scanning for source files.
 var codeScanSkipped = []string{".git", "node_modules", "venv", ".venv", "__pycache__", "dist", "build", "target", ".next", ".turbo", "vendor"}

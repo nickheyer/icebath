@@ -4,19 +4,22 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/room"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // authors maps each event kind to the actor kind authorized to write it.
-var authors = map[string]string{room.KindMessage: room.ActorUser, room.KindReply: room.ActorMember, room.KindStart: room.ActorHost,
-	room.KindSettlement: room.ActorHost, room.KindFailure: room.ActorHost, room.KindCancellation: room.ActorHost,
-	room.KindDeferral: room.ActorHost, room.KindHalt: room.ActorHost, room.KindActivity: room.ActorHost,
-	room.KindContinuation: room.ActorHost, room.KindRouted: room.ActorHost, room.KindAssignment: room.ActorHost, room.KindTools: room.ActorHost,
-	room.KindOutage: room.ActorHost, room.KindCreation: room.ActorSystem, room.KindRenaming: room.ActorSystem,
-	room.KindDisbanding: room.ActorSystem, room.KindSettings: room.ActorSystem, room.KindMembers: room.ActorSystem,
-	room.KindClaim: room.ActorSystem, room.KindLoss: room.ActorSystem}
+var authors = sync.OnceValue(func() map[string]string {
+	return map[string]string{room.KindMessage: room.ActorUser, room.KindReply: room.ActorMember, room.KindStart: room.ActorHost,
+		room.KindSettlement: room.ActorHost, room.KindFailure: room.ActorHost, room.KindCancellation: room.ActorHost,
+		room.KindDeferral: room.ActorHost, room.KindHalt: room.ActorHost, room.KindActivity: room.ActorHost,
+		room.KindContinuation: room.ActorHost, room.KindRouted: room.ActorHost, room.KindAssignment: room.ActorHost,
+		room.KindTools: room.ActorHost, room.KindOutage: room.ActorHost, room.KindCreation: room.ActorSystem,
+		room.KindRenaming: room.ActorSystem, room.KindDisbanding: room.ActorSystem, room.KindSettings: room.ActorSystem,
+		room.KindMembers: room.ActorSystem, room.KindClaim: room.ActorSystem, room.KindLoss: room.ActorSystem}
+})
 
 // seats validates that roster can host a discussion (2 to 6 members, unique case-insensitive IDs/handles/profiles, valid non-reserved handles).
 func seats(roster []room.Member, subject string) error {
@@ -32,7 +35,7 @@ func seats(roster []room.Member, subject string) error {
 		switch {
 		case !shaped(member.Handle):
 			return broken("%s has member %s with an invalid handle.", subject, member.ID)
-		case everyone[handle]:
+		case everyone()[handle]:
 			return broken("%s assigns member %s the reserved handle @%s.", subject, member.ID, member.Handle)
 		case handles[handle]:
 			return broken("%s assigns two members the handle @%s.", subject, member.Handle)
@@ -107,7 +110,7 @@ func placed(roster []room.Member, at room.Coordinates) (turn, error) {
 	}
 	parsed, ok := parseTurn(at.Turn)
 	switch {
-	case !ok || !taskShape.MatchString(at.Task) || !messageShape.MatchString(at.Discussion) || !shaped(at.Thread):
+	case !ok || !taskShape().MatchString(at.Task) || !messageShape().MatchString(at.Discussion) || !shaped(at.Thread):
 		return turn{}, broken("The log contains a reply from @%s with invalid coordinate IDs.", member.Handle)
 	case parsed.round != at.Round || parsed.index != at.Index || parsed.member != memberDigest(member):
 		return turn{}, broken("The log contains a reply from @%s with turn %s that does not match its position.", member.Handle,
@@ -145,7 +148,7 @@ func follow(found room.Room, events []room.Event, rosters [][]room.Member) (map[
 		}
 		last = event.Seq
 		kind := event.Kind()
-		author, known := authors[kind]
+		author, known := authors()[kind]
 		switch {
 		case !known:
 			return nil, broken("The log contains an event with unknown kind %s.", kind)
@@ -187,7 +190,7 @@ func formed(roster []room.Member, event room.Event, written map[string]room.Even
 	switch said := event.Payload.(type) {
 	case room.Message:
 		switch {
-		case !messageShape.MatchString(event.ID):
+		case !messageShape().MatchString(event.ID):
 			return broken("The log contains a user message with invalid ID %s.", event.ID)
 		case !shaped(said.Thread):
 			return broken("The log contains a user message on an invalid thread.")
@@ -223,15 +226,15 @@ func formed(roster []room.Member, event room.Event, written map[string]room.Even
 			return broken("The log settles a reply from @%s referencing a missing or mismatched reply.", member.Handle)
 		}
 	case room.Failure:
-		if said.Reason != "" && !kinds[said.Reason] {
+		if said.Reason != "" && !kinds()[said.Reason] {
 			return broken("The log contains an unknown failure reason %s.", said.Reason)
 		}
 	case room.Continuation:
-		if !messageShape.MatchString(said.Discussion) || event.ID != continueID(said.Discussion, said.Grant) {
+		if !messageShape().MatchString(said.Discussion) || event.ID != continueID(said.Discussion, said.Grant) {
 			return broken("The log contains a continuation with an invalid ID.")
 		}
 	case room.Activity:
-		if !messageShape.MatchString(said.Discussion) {
+		if !messageShape().MatchString(said.Discussion) {
 			return broken("The log contains an activity event for an unknown discussion.")
 		}
 	case room.Routed:

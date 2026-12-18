@@ -43,14 +43,30 @@ func unitWord(unit time.Duration) string {
 	return "s"
 }
 
-// byteUnits maps each typed size unit, in lower case, to its bytes.
+// byteUnit returns the bytes of a typed size unit in lower case and reports whether unit is one.
 // K, M, G and T count 1024s like KiB to TiB, and KB to TB count 1000s.
-var byteUnits = map[string]float64{
-	"b": 1, "byte": 1, "bytes": 1,
-	"k": 1 << 10, "kib": 1 << 10, "kb": 1e3,
-	"m": 1 << 20, "mib": 1 << 20, "mb": 1e6,
-	"g": 1 << 30, "gib": 1 << 30, "gb": 1e9,
-	"t": 1 << 40, "tib": 1 << 40, "tb": 1e12,
+func byteUnit(unit string) (float64, bool) {
+	switch unit {
+	case "b", "byte", "bytes":
+		return 1, true
+	case "k", "kib":
+		return 1 << 10, true
+	case "kb":
+		return 1e3, true
+	case "m", "mib":
+		return 1 << 20, true
+	case "mb":
+		return 1e6, true
+	case "g", "gib":
+		return 1 << 30, true
+	case "gb":
+		return 1e9, true
+	case "t", "tib":
+		return 1 << 40, true
+	case "tb":
+		return 1e12, true
+	}
+	return 0, false
 }
 
 // Input parsing errors for invalid values.
@@ -127,7 +143,7 @@ func Typed(text, counts string, unit time.Duration, tag string) (any, error) {
 		if word == "" {
 			word = tag
 		}
-		scale, known := byteUnits[strings.ToLower(word)]
+		scale, known := byteUnit(strings.ToLower(word))
 		switch {
 		case !ok || word != "" && !known:
 			return nil, errNoSize

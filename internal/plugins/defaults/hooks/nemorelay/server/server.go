@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"connectrpc.com/connect/v2"
@@ -72,9 +73,11 @@ func stamp(at time.Time) *timestamppb.Timestamp {
 	return timestamppb.New(at)
 }
 
-// standings maps package standing values to protocol strings.
-var standings = map[packages.Standing]string{packages.Absent: "absent", packages.Current: "current", packages.Outdated: "outdated",
-	packages.Broken: "broken", packages.Unsupported: "unsupported"}
+// standings maps package standing values to protocol strings, built on first use.
+var standings = sync.OnceValue(func() map[packages.Standing]string {
+	return map[packages.Standing]string{packages.Absent: "absent", packages.Current: "current", packages.Outdated: "outdated",
+		packages.Broken: "broken", packages.Unsupported: "unsupported"}
+})
 
 // Plugins converts bridge plugin states into protobuf Plugin messages.
 func Plugins(held []bridge.Held, off []string) []*nemorelayv1.Plugin {
@@ -90,7 +93,7 @@ func Plugins(held []bridge.Held, off []string) []*nemorelayv1.Plugin {
 // standing builds a Standing protobuf snapshot for cfg's profile.
 func (s *service) standing(ctx context.Context, cfg *config.Config) *nemorelayv1.Standing {
 	installed, unsupported := s.runtimes.Installed()
-	out := &nemorelayv1.Standing{On: runtimes.On(cfg), Installed: standings[installed], Unsupported: unsupported, PluginsFile: runtimes.PluginsFile(cfg),
+	out := &nemorelayv1.Standing{On: runtimes.On(cfg), Installed: standings()[installed], Unsupported: unsupported, PluginsFile: runtimes.PluginsFile(cfg),
 		Phase: string(runtimes.Stopped)}
 	h := s.runtimes.Host(cfg.Profile())
 	if h == nil {

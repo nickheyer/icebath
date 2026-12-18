@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/backup"
@@ -17,15 +18,19 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Top-level profile entries excluded from tracking to protect state, secrets, and user data.
-var neverTop = strs.Set("disk-cleanup", "logs", "memories", "sessions", "config.yaml", "skills", "plugins", ".env", "USER.md", "MEMORY.md",
-	"SOUL.md", "auth.json", "icebath-agent", "patches", "projects", "skins", "themes", "contributors", "profiles", "backups", "optional-skills",
-	"workspace", "plans", "home", "kanban")
+// Top-level profile entries excluded from tracking to protect state, secrets, and user data, built on first use.
+var neverTop = sync.OnceValue(func() map[string]bool {
+	return strs.Set("disk-cleanup", "logs", "memories", "sessions", "config.yaml", "skills", "plugins", ".env", "USER.md", "MEMORY.md",
+		"SOUL.md", "auth.json", "icebath-agent", "patches", "projects", "skins", "themes", "contributors", "profiles", "backups", "optional-skills",
+		"workspace", "plans", "home", "kanban")
+})
 
-// Top-level profile directories with subdirectories excluded from tracking and removal.
-var protectedTop = strs.Set("logs", "memories", "sessions", "cron", "cronjobs", "cache", "skills", "plugins", "disk-cleanup", "optional-skills",
-	"icebath-agent", "backups", "profiles", ".worktrees", "patches", "projects", "skins", "themes", "contributors", "workspace", "plans",
-	"home", "kanban")
+// Top-level profile directories with subdirectories excluded from tracking and removal, built on first use.
+var protectedTop = sync.OnceValue(func() map[string]bool {
+	return strs.Set("logs", "memories", "sessions", "cron", "cronjobs", "cache", "skills", "plugins", "disk-cleanup", "optional-skills",
+		"icebath-agent", "backups", "profiles", ".worktrees", "patches", "projects", "skins", "themes", "contributors", "workspace", "plans",
+		"home", "kanban")
+})
 
 // Top-level directories containing scheduled job definitions and outputs.
 var cronTops = []string{"cron", "cronjobs"}
@@ -235,9 +240,9 @@ func (c *Cleanup) never(ctx context.Context, cfg *config.Config, resolved, root 
 		switch {
 		case len(parts) == 0:
 			return "profile root directory"
-		case neverTop[parts[0]]:
+		case neverTop()[parts[0]]:
 			return "protected icebath state or secrets"
-		case fsx.IsDir(resolved) && protectedTop[parts[0]]:
+		case fsx.IsDir(resolved) && protectedTop()[parts[0]]:
 			return "protected icebath directory"
 		case cronControl(parts):
 			return "scheduled job control file"
@@ -254,7 +259,7 @@ func (c *Cleanup) never(ctx context.Context, cfg *config.Config, resolved, root 
 func (c *Cleanup) guess(ctx context.Context, cfg *config.Config, resolved, root string) string {
 	if parts, ok := profileParts(cfg, resolved); ok {
 		switch {
-		case len(parts) == 0, neverTop[parts[0]], fsx.IsDir(resolved) && protectedTop[parts[0]]:
+		case len(parts) == 0, neverTop()[parts[0]], fsx.IsDir(resolved) && protectedTop()[parts[0]]:
 			return ""
 		case slices.Contains(cronTops, parts[0]):
 			if len(parts) >= 3 && parts[1] == "output" {

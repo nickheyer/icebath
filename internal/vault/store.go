@@ -68,7 +68,9 @@ func FieldName(key string) string {
 }
 
 // Required fields by item kind.
-var required = map[string][]string{"payment": {"card_number", "exp_month", "exp_year", "cvc"}, "address": {"address_line1", "city", "postal_code", "country"}}
+var required = sync.OnceValue(func() map[string][]string {
+	return map[string][]string{"payment": {"card_number", "exp_month", "exp_year", "cvc"}, "address": {"address_line1", "city", "postal_code", "country"}}
+})
 
 // Error is a user-safe vault error that never exposes secret values.
 type Error struct{ Msg string }
@@ -123,11 +125,11 @@ type sight struct {
 // Maximum number of vault item listings cached in memory.
 const sightsKept = 16
 
-// In-memory metadata cache keyed by vault directory, invalidated when backing files change.
-var sightings = struct {
+// In-memory metadata cache keyed by vault directory, invalidated when backing files change. The map is made on the first write.
+var sightings struct {
 	mu   sync.Mutex
 	held map[string]sight
-}{held: map[string]sight{}}
+}
 
 // unsighted invalidates the cached item listing for dir.
 func unsighted(dir string) {
@@ -576,6 +578,9 @@ func (s *Store) listed() ([]Item, error) {
 		if len(sightings.held) >= sightsKept {
 			clear(sightings.held)
 		}
+		if sightings.held == nil {
+			sightings.held = map[string]sight{}
+		}
 		sightings.held[s.dir] = sight{files: files, items: copied(items)}
 		sightings.mu.Unlock()
 	}
@@ -629,7 +634,7 @@ func build(kind, label, origin string, secret map[string]string) (record, error)
 		}
 	}
 	var missing []string
-	for _, f := range required[kind] {
+	for _, f := range required()[kind] {
 		if _, ok := rec.Secret[f]; !ok {
 			missing = append(missing, FieldName(f))
 		}

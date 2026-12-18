@@ -134,6 +134,14 @@ func (p *Page) Title() string    { return p.spec.Title }
 func (p *Page) Key() string      { return p.spec.Key }
 func (p *Page) Selectable() bool { return true }
 
+// Sweeps returns the text of row y: a body row's from past its left margin to short of the scrollbar rail, and a footer row's whole.
+func (p *Page) Sweeps(y int, spans []wm.Span) []wm.Span {
+	if y >= 0 && y < min(p.h, p.sight) {
+		return append(spans, wm.Span{From: len(leadPad), To: lineWidth(p.w)})
+	}
+	return append(spans, allText)
+}
+
 // Retitle updates the page title displayed in its hub breadcrumb trail.
 func (p *Page) Retitle(title string) { p.spec.Title = title }
 

@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -18,13 +17,13 @@ import (
 var (
 	inplaceEditors = strs.Set("sed", "perl", "ruby")
 	// Code interpreters (besides POSIX shells and PowerShell) checked for inline code, script files, and stdin programs.
-	codeInterpreters = regexp.MustCompile(`^(?:pythonw?[0-9.]*|pypy[0-9.]*|py|node(?:js)?[0-9.]*|deno|bun|ruby[0-9.]*|perl[0-9.]*|php[0-9.]*|lua(?:jit)?[0-9.]*)$`)
+	codeInterpreters = lazyRegexp(`^(?:pythonw?[0-9.]*|pypy[0-9.]*|py|node(?:js)?[0-9.]*|deno|bun|ruby[0-9.]*|perl[0-9.]*|php[0-9.]*|lua(?:jit)?[0-9.]*)$`)
 	// awk variants that have their program text inspected for file writes.
 	awks = strs.Set("awk", "gawk", "mawk", "nawk")
 	// Matches a sed w/W command or `s///w` flag and captures the target filename through end of line.
-	sedWrite = regexp.MustCompile(`(?m)(?:^|[;{}!\s\d$/,])[wW][ \t]+([^\n]+)`)
+	sedWrite = lazyRegexp(`(?m)(?:^|[;{}!\s\d$/,])[wW][ \t]+([^\n]+)`)
 	// Matches an awk print/printf redirecting to a file.
-	awkWrite = regexp.MustCompile(`\bprintf?\b[^;}\n]*>`)
+	awkWrite = lazyRegexp(`\bprintf?\b[^;}\n]*>`)
 	// Package managers that execute scripts defined in package.json.
 	packageRunners = strs.Set("npm", "pnpm", "yarn", "bun")
 )
@@ -38,7 +37,7 @@ func (s *lockScope) interpreter(verb string, args []string, w *where, depth int,
 		return s.shellCall(verb, args, w, depth, seg, assignments)
 	case power:
 		return s.powershell(verb, args, w, seg)
-	case codeInterpreters.MatchString(verb):
+	case codeInterpreters().MatchString(verb):
 		if refusal := s.program(verb, args, w, seg); refusal != "" || !packageRunners[verb] {
 			return refusal
 		}
@@ -189,7 +188,7 @@ func verbOf(word string) string {
 
 // inplaceEditor reports whether verb is sed, perl, or ruby (which support `-i` in-place file editing).
 func inplaceEditor(verb string) bool {
-	return inplaceEditors[verb] || codeInterpreters.MatchString(verb) && inplaceEditors[programFamily(verb)]
+	return inplaceEditors[verb] || codeInterpreters().MatchString(verb) && inplaceEditors[programFamily(verb)]
 }
 
 // onlyReads reports whether an in-place editor invocation neither uses `-i` nor runs inline code that writes files.
@@ -197,7 +196,7 @@ func onlyReads(verb string, args []string) bool {
 	if inplaced(args) {
 		return false
 	}
-	if !codeInterpreters.MatchString(verb) {
+	if !codeInterpreters().MatchString(verb) {
 		return true
 	}
 	run := readProgram(programFamily(verb), args)
@@ -438,7 +437,7 @@ options:
 	}
 	var targets []string
 	for _, op := range ops {
-		if op != "-" && !shellAssignment.MatchString(op) {
+		if op != "-" && !shellAssignment().MatchString(op) {
 			targets = append(targets, op)
 		}
 	}
@@ -452,7 +451,7 @@ func awkInplace(name string) bool {
 
 // awkProgram checks an awk program containing output redirections as file-writing code.
 func (s *lockScope) awkProgram(text string, w *where) string {
-	if !awkWrite.MatchString(text) {
+	if !awkWrite().MatchString(text) {
 		return ""
 	}
 	return s.code(text, w)
@@ -553,7 +552,7 @@ func valueOfAll(args []string, short string, long []string, valued string) []str
 
 // sedScript checks files written by sed `w`, `W`, and `s///w` commands.
 func (s *lockScope) sedScript(text string, w *where) string {
-	for _, m := range sedWrite.FindAllStringSubmatch(text, -1) {
+	for _, m := range sedWrite().FindAllStringSubmatch(text, -1) {
 		file := strings.TrimSpace(m[1])
 		if file == "/dev/stdout" || file == "/dev/stderr" {
 			continue

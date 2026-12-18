@@ -102,12 +102,21 @@ func (a *Agent) Redirect(ctx context.Context, id, text string) (string, error) {
 	if text == "" {
 		return "", connect.NewError(connect.CodeInvalidArgument, "The correction is empty. Type what the reply should do instead.")
 	}
-	r := a.here(id)
+	r := a.serving(ctx, id)
 	if r == nil {
 		if err := a.elsewhere(id); err != nil {
 			return "", err
 		}
 		return correctionRejected, nil
+	}
+	return a.redirectRun(ctx, r, text)
+}
+
+// redirectRun applies a trimmed user correction to the running reply on r, queuing it when summarizing or when r cannot take it directly.
+func (a *Agent) redirectRun(ctx context.Context, r *run, text string) (string, error) {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return "", connect.NewError(connect.CodeInvalidArgument, "The correction is empty. Type what the reply should do instead.")
 	}
 	r.mu.Lock()
 	busy, summarizing := r.busy, r.cx.running
@@ -122,7 +131,7 @@ func (a *Agent) Redirect(ctx context.Context, id, text string) (string, error) {
 			return how, nil
 		}
 	}
-	if err := a.wrote(ctx, id, writing{text: text, waits: true, byline: by}); err != nil {
+	if err := a.wrote(ctx, r.sessionID(), writing{text: text, waits: true, byline: by}); err != nil {
 		return "", err
 	}
 	return correctionQueued, nil
@@ -130,25 +139,37 @@ func (a *Agent) Redirect(ctx context.Context, id, text string) (string, error) {
 
 func (s *service) Redirect(ctx context.Context, request *agentv1.RedirectRequest) (*agentv1.RedirectResponse, error) {
 	request.Text = pasted.Sanitize(request.GetText())
-	if strings.TrimSpace(request.GetText()) == "" {
+	text := strings.TrimSpace(request.GetText())
+	if text == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, "The correction is empty. Type what the reply should do instead.")
 	}
-	id, err := s.agent.scopedTip(ctx, request.GetProfile(), request.GetSessionId())
+	session, crossed, err := s.agent.currentSession(ctx, request.GetProfile(), request.GetSessionId())
 	if err != nil {
 		return nil, err
 	}
-	if s.agent.here(id) != nil {
-		r, err := s.agent.gate(ctx, request.GetProfile(), id)
-		if err != nil {
+	if crossed {
+		return nil, continuedElsewhere()
+	}
+	id := session.GetId()
+	r := s.agent.serving(ctx, id)
+	if r == nil {
+		if err := s.agent.elsewhere(id); err != nil {
 			return nil, err
 		}
-		id = r.sessionID()
+		return &agentv1.RedirectResponse{Status: correctionRejected, Text: text}, nil
 	}
-	status, err := s.agent.Redirect(ctx, id, request.GetText())
+	if r.profileName() != session.GetProfile() {
+		return nil, continuedElsewhere()
+	}
+	r, err = s.agent.gate(ctx, request.GetProfile(), r.sessionID())
 	if err != nil {
 		return nil, err
 	}
-	return &agentv1.RedirectResponse{Status: status, Text: strings.TrimSpace(request.GetText())}, nil
+	status, err := s.agent.redirectRun(ctx, r, text)
+	if err != nil {
+		return nil, err
+	}
+	return &agentv1.RedirectResponse{Status: status, Text: text}, nil
 }
 
 // takeRedirect drains pending redirect corrections unless a stop is pending.

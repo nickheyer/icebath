@@ -1,7 +1,6 @@
 package redact
 
 import (
-	"regexp"
 	"strings"
 	"unicode/utf8"
 
@@ -17,16 +16,9 @@ import (
 // SecretHeaders lists lowercase header names where the entire value is a credential without a scheme prefix.
 var SecretHeaders = []string{"x-api-key", "x-goog-api-key", "api-key", "apikey", "x-api-token", "x-auth-token", "x-access-token"}
 
-// Regex alternation joining all SecretHeaders names.
-var secretHeaderNames = func() string {
-	names := make([]string, len(SecretHeaders))
-	for i, name := range SecretHeaders {
-		names[i] = regexp2.Escape(name)
-	}
-	return "(?:" + strings.Join(names, "|") + ")"
-}()
-
 const (
+	// Regex alternation joining all SecretHeaders names, which regexp2.Escape leaves unchanged.
+	secretHeaderNames = `(?:x-api-key|x-goog-api-key|api-key|apikey|x-api-token|x-auth-token|x-access-token)`
 	// Scheme name with no following token (e.g., "authorization: bearer "), which is not a credential.
 	authScheme = "(?:bearer|basic|bot|token|digest|negotiate|ntlm|oauth)(?=[`)\\],.;:!?]*(?:[" + strs.SpaceClass + "\"']|$))"
 	// Preceding curl header flag (-H or --header) with whitespace, line continuations, or '='.
@@ -39,83 +31,80 @@ const (
 
 var (
 	// Authorization or Proxy-Authorization header (preserves scheme and excludes trailing quotes and regex source like "\s+").
-	authHeader = regexp2.MustCompile(pyCase(`(?<head>(?:Proxy-)?Authorization:`+blank+`*)(?!\\s[*+?])`+
-		"(?<scheme>`?[A-Za-z]["+pyWord+".+-]*"+blank+"+)?(?!"+authScheme+`)(?<value>[^"'`+strs.SpaceClass+`]+)`), regexp2.IgnoreCase)
+	authHeader = compiled2(`(?<head>(?:Proxy-)?Authorization:`+blank+`*)(?!\\s[*+?])`+
+		"(?<scheme>`?[A-Za-z]["+pyWord+".+-]*"+blank+"+)?(?!"+authScheme+`)(?<value>[^"'`+strs.SpaceClass+`]+)`, regexp2.IgnoreCase)
 	// Case-insensitive gate regex for Authorization/Proxy-Authorization headers (including mixed-case variants).
-	authGate = regexp2.MustCompile(pyCase(`uthorization`), regexp2.IgnoreCase)
+	authGate = compiled2(`uthorization`, regexp2.IgnoreCase)
 
 	// Line-anchored API key header (with optional curl -v "<" or ">" prefix).
-	secretHeaderLine = regexp2.MustCompile(pyCase(`(?<head>^[ \t]*(?:[<>][ \t]+)?`+secretHeaderNames+`[ \t]*:[ \t]*)(?<value>[^\r\n]+)`),
+	secretHeaderLine = compiled2(`(?<head>^[ \t]*(?:[<>][ \t]+)?`+secretHeaderNames+`[ \t]*:[ \t]*)(?<value>[^\r\n]+)`,
 		regexp2.IgnoreCase|regexp2.Multiline)
 	// Double-quoted curl API key header argument, supporting backslash escapes and line continuations.
-	secretHeaderDouble = regexp2.MustCompile(pyCase(`(?<head>`+curlArg+`")(?<name>`+secretHeaderNames+`:[ \t]*)`+
-		`(?<value>(?:\\\r?\n|\\.|[^"\\\r\n])+)(?<quote>")`), regexp2.IgnoreCase)
+	secretHeaderDouble = compiled2(`(?<head>`+curlArg+`")(?<name>`+secretHeaderNames+`:[ \t]*)`+
+		`(?<value>(?:\\\r?\n|\\.|[^"\\\r\n])+)(?<quote>")`, regexp2.IgnoreCase)
 	// Single-quoted curl API key header argument.
-	secretHeaderSingle = regexp2.MustCompile(pyCase(`(?<head>`+curlArg+`')(?<name>`+secretHeaderNames+`:[ \t]*)(?<value>[^'\r\n]+)`+
-		`(?<quote>')`), regexp2.IgnoreCase)
+	secretHeaderSingle = compiled2(`(?<head>`+curlArg+`')(?<name>`+secretHeaderNames+`:[ \t]*)(?<value>[^'\r\n]+)`+
+		`(?<quote>')`, regexp2.IgnoreCase)
 	// Unquoted curl API key header argument, stopping at whitespace or shell operators.
-	secretHeaderCurl = regexp2.MustCompile(pyCase(`(?<head>`+curlArg+secretHeaderNames+`:)`+
-		`(?<value>(?:\\[^\r\n]|[^ \t\r\n;&|<>()$`+"`"+`\\])+)`), regexp2.IgnoreCase|regexp2.Multiline)
+	secretHeaderCurl = compiled2(`(?<head>`+curlArg+secretHeaderNames+`:)`+
+		`(?<value>(?:\\[^\r\n]|[^ \t\r\n;&|<>()$`+"`"+`\\])+)`, regexp2.IgnoreCase|regexp2.Multiline)
 	// Inline API key header inside a log line, stopping before shell operators or delimiters.
-	secretHeaderInline = regexp2.MustCompile(pyCase(`(?<head>`+secretHeaderNames+`[ \t]*:[ \t]*)`+
+	secretHeaderInline = compiled2(`(?<head>`+secretHeaderNames+`[ \t]*:[ \t]*)`+
 		`(?<value>(?:[<(&;|]+(?![`+strs.SpaceClass+`;&|<>()]|$))?(?:[^`+strs.SpaceClass+"\"';&|<>()`\\\\]|[;&|](?!["+strs.SpaceClass+
-		`;&|<>()]|$))+)`), regexp2.IgnoreCase)
+		`;&|<>()]|$))+)`, regexp2.IgnoreCase)
 	// JSON API key header field ("name": "value"), where groups 1-3 capture prefix, escaped value, and closing quote.
-	secretHeaderJSON = regexp2.MustCompile(pyCase(`("`+secretHeaderNames+`"`+blank+`*:`+blank+`*")((?:\\[^\r\n]|[^"\\\r\n])+)(")`),
-		regexp2.IgnoreCase)
+	secretHeaderJSON = compiled2(`("`+secretHeaderNames+`"`+blank+`*:`+blank+`*")((?:\\[^\r\n]|[^"\\\r\n])+)(")`, regexp2.IgnoreCase)
 	// Truncated JSON API key header field ending at line end, failing closed.
-	secretHeaderJSONOpen = regexp2.MustCompile(pyCase(`("`+secretHeaderNames+`"`+blank+`*:`+blank+`*")((?:\\[^\r\n]|[^"\\\r\n])*(?:\\)?)`+
-		`(?=\r?\n|\z)`), regexp2.IgnoreCase|regexp2.Multiline)
+	secretHeaderJSONOpen = compiled2(`("`+secretHeaderNames+`"`+blank+`*:`+blank+`*")((?:\\[^\r\n]|[^"\\\r\n])*(?:\\)?)`+
+		`(?=\r?\n|\z)`, regexp2.IgnoreCase|regexp2.Multiline)
 
 	// Line-anchored Cookie or Set-Cookie header requiring at least one name=value pair to exclude prose.
-	cookieHeaderLine = regexp2.MustCompile(pyCase(`(?<head>^[ \t]*(?:[<>][ \t]+)?(?:Set-)?Cookie:[ \t]*)(?<value>`+cookieName+`+=[^\r\n]*)`),
+	cookieHeaderLine = compiled2(`(?<head>^[ \t]*(?:[<>][ \t]+)?(?:Set-)?Cookie:[ \t]*)(?<value>`+cookieName+`+=[^\r\n]*)`,
 		regexp2.IgnoreCase|regexp2.Multiline)
 	// Double-quoted curl Cookie or Set-Cookie header argument.
-	cookieHeaderDouble = regexp2.MustCompile(pyCase(`(?<head>`+curlArg+`")(?<name>(?:Set-)?Cookie:[ \t]*)`+
-		`(?<value>`+cookieName+`+=(?:\\\r?\n|\\.|[^"\\\r\n])*)(?<quote>")`), regexp2.IgnoreCase)
+	cookieHeaderDouble = compiled2(`(?<head>`+curlArg+`")(?<name>(?:Set-)?Cookie:[ \t]*)`+
+		`(?<value>`+cookieName+`+=(?:\\\r?\n|\\.|[^"\\\r\n])*)(?<quote>")`, regexp2.IgnoreCase)
 	// Single-quoted curl Cookie or Set-Cookie header argument.
-	cookieHeaderSingle = regexp2.MustCompile(pyCase(`(?<head>`+curlArg+`')(?<name>(?:Set-)?Cookie:[ \t]*)(?<value>`+cookieName+`+=[^'\r\n]*)`+
-		`(?<quote>')`), regexp2.IgnoreCase)
+	cookieHeaderSingle = compiled2(`(?<head>`+curlArg+`')(?<name>(?:Set-)?Cookie:[ \t]*)(?<value>`+cookieName+`+=[^'\r\n]*)`+
+		`(?<quote>')`, regexp2.IgnoreCase)
 	// Unquoted curl Cookie or Set-Cookie header argument.
-	cookieHeaderCurl = regexp2.MustCompile(pyCase(`(?<head>`+curlArg+`(?:Set-)?Cookie:[ \t]*)`+
-		`(?<value>`+cookieName+`+=(?:\\[^\r\n]|[^ \t\r\n;&|<>()$`+"`"+`\\])*)`), regexp2.IgnoreCase|regexp2.Multiline)
+	cookieHeaderCurl = compiled2(`(?<head>`+curlArg+`(?:Set-)?Cookie:[ \t]*)`+
+		`(?<value>`+cookieName+`+=(?:\\[^\r\n]|[^ \t\r\n;&|<>()$`+"`"+`\\])*)`, regexp2.IgnoreCase|regexp2.Multiline)
 	// JSON "Cookie" or "Set-Cookie" header field (matches secretHeaderJSON group layout).
-	cookieHeaderJSON = regexp2.MustCompile(pyCase(`("(?:Set-)?Cookie"`+blank+`*:`+blank+`*")((?:\\[^\r\n]|[^"\\\r\n])*)(")`),
-		regexp2.IgnoreCase)
+	cookieHeaderJSON = compiled2(`("(?:Set-)?Cookie"`+blank+`*:`+blank+`*")((?:\\[^\r\n]|[^"\\\r\n])*)(")`, regexp2.IgnoreCase)
 	// Truncated JSON Cookie/Set-Cookie field ending at line end (matches secretHeaderJSONOpen group layout).
-	cookieHeaderJSONOpen = regexp2.MustCompile(pyCase(`("(?:Set-)?Cookie"`+blank+`*:`+blank+`*")((?:\\[^\r\n]|[^"\\\r\n])*(?:\\)?)`+
-		`(?=\r?\n|\z)`), regexp2.IgnoreCase|regexp2.Multiline)
+	cookieHeaderJSONOpen = compiled2(`("(?:Set-)?Cookie"`+blank+`*:`+blank+`*")((?:\\[^\r\n]|[^"\\\r\n])*(?:\\)?)`+
+		`(?=\r?\n|\z)`, regexp2.IgnoreCase|regexp2.Multiline)
 	// Inline Cookie/Set-Cookie header in the middle of a line (semicolon-joined pairs, or >=16-char token for Set-Cookie).
-	cookieHeaderInline = regexp2.MustCompile(pyCase(`(?<head>(?<![`+pyWord+`])(?<set>Set-)?Cookie:[ \t]*)(?:`+cookiePair+`(?:;[ \t]*`+
-		cookiePair+`)*|(?(set)(?>[^`+strs.SpaceClass+"\\\\\"';&|<>()$`*=]{16,})(?![^"+strs.SpaceClass+`;])|(?!)))`), regexp2.IgnoreCase)
+	cookieHeaderInline = compiled2(`(?<head>(?<![`+pyWord+`])(?<set>Set-)?Cookie:[ \t]*)(?:`+cookiePair+`(?:;[ \t]*`+
+		cookiePair+`)*|(?(set)(?>[^`+strs.SpaceClass+"\\\\\"';&|<>()$`*=]{16,})(?![^"+strs.SpaceClass+`;])|(?!)))`, regexp2.IgnoreCase)
 
 	// cookie=value or *_COOKIE=value assignment (excludes substring keys like cookie_policy= and query params like ?cookie=).
 	// Supports composite shell-word quoting ('sid='\''opaque') and stops bare values at delimiters.
-	cookieAssign = regexp2.MustCompile(pyCase(`(?<![`+pyWord+`?&])(?<head>(?>(?:[A-Za-z0-9]+_)*)cookie`+blank+`*=(?!=)`+blank+`*)`+
+	cookieAssign = compiled2(`(?<![`+pyWord+`?&])(?<head>(?>(?:[A-Za-z0-9]+_)*)cookie`+blank+`*=(?!=)`+blank+`*)`+
 		`(?:(?<q>["'])(?<quoted>(?:(?!\k<q>)[^\\\r\n]|\\.)*)\k<q>`+
 		`(?<tail>(?>(?:\\.|'(?>[^'\r\n]*)'|"(?>[^"`+strs.SpaceClass+`\\,:{}\[\]]*)"|(?>[^`+strs.SpaceClass+`"'\\;&|<>(),]+))*))`+
-		"|(?<bare>(?:[^"+strs.SpaceClass+"\"'`\\\\;,&|<>()]|&(?![&"+strs.SpaceClass+`]|$)|;(?=[!#$%'*+\-.^_|~0-9A-Za-z]+=))+))`),
+		"|(?<bare>(?:[^"+strs.SpaceClass+"\"'`\\\\;,&|<>()]|&(?![&"+strs.SpaceClass+`]|$)|;(?=[!#$%'*+\-.^_|~0-9A-Za-z]+=))+))`,
 		regexp2.IgnoreCase)
 
 	// Prior redaction marker preventing double-masking (e.g., "x-api-key: *** see docs").
-	maskedValue = regexp.MustCompile(`^(?:\*{3}|«redacted(?::[^»` + strs.SpaceClass + `]*|-secret)»|\[REDACTED\])(?:[` + strs.SpaceClass +
-		`]|$)`)
+	maskedValue = compiled(`^(?:\*{3}|«redacted(?::[^»` + strs.SpaceClass + `]*|-secret)»|\[REDACTED\])(?:[` + strs.SpaceClass + `]|$)`)
 	// Previous line ending with a backslash continuation for a curl -H/--header flag.
-	curlContinued = regexp.MustCompile(pyCase(`(?i)(?:^|[ \t])(?:-H|--header)(?:[ \t]+|=).*\\[ \t]*$`))
+	curlContinued = compiled(`(?i)(?:^|[ \t])(?:-H|--header)(?:[ \t]+|=).*\\[ \t]*$`)
 	// Trailing empty curl -H/--header argument where the next word is a URL rather than a header value.
-	curlEmpty = regexp.MustCompile(pyCase(`(?i)(?:-H|--header)(?:[ \t]*|=)["']?\n?\z`))
+	curlEmpty = compiled(`(?i)(?:-H|--header)(?:[ \t]*|=)["']?\n?\z`)
 	// Exact $VAR or ${VAR} reference.
-	wholeVarRef = regexp.MustCompile(`\A(?:` + shellVarRef + `)\z`)
+	wholeVarRef = compiled(`\A(?:` + shellVarRef + `)\z`)
 )
 
 // authorization masks credentials in Authorization and Proxy-Authorization headers while preserving scheme names and references.
 func authorization(text string, with func(string) string) string {
-	if !hit(authGate, text) {
+	if !hit(authGate(), text) {
 		return text
 	}
 	var s *runes
 	src := text
-	return sub(authHeader, text, func(m *regexp2.Match) string {
+	return sub(authHeader(), text, func(m *regexp2.Match) string {
 		value, _, _ := group(m, "value")
 		if Reference(value) {
 			return m.String()
@@ -137,7 +126,7 @@ func authorization(text string, with func(string) string) string {
 // referenceOpens reports whether a reference expression starting at rune at extends cleanly to end of text, whitespace, or a quote.
 // Uses pre-decoded runes s so multi-header inputs scan in linear time.
 func referenceOpens(s *runes, at int) bool {
-	m := s.find(referenceHere, at)
+	m := s.find(referenceHere(), at)
 	if m == nil {
 		return false
 	}
@@ -151,20 +140,20 @@ func referenceOpens(s *runes, at int) bool {
 
 // headerValues masks API key and cookie headers across raw lines, curl arguments, and inline headers.
 func headerValues(text string) string {
-	text = sub(secretHeaderLine, text, headerLine(text))
-	text = sub(secretHeaderDouble, text, quotedHeader)
-	text = sub(secretHeaderSingle, text, quotedHeader)
-	text = sub(secretHeaderCurl, text, func(m *regexp2.Match) string {
+	text = sub(secretHeaderLine(), text, headerLine(text))
+	text = sub(secretHeaderDouble(), text, quotedHeader)
+	text = sub(secretHeaderSingle(), text, quotedHeader)
+	text = sub(secretHeaderCurl(), text, func(m *regexp2.Match) string {
 		if value, _, _ := group(m, "value"); Reference(value) {
 			return m.String()
 		}
 		head, _, _ := group(m, "head")
 		return head + "***"
 	})
-	text = sub(secretHeaderInline, text, inlineHeader(text))
+	text = sub(secretHeaderInline(), text, inlineHeader(text))
 	// Mask raw Cookie lines even in code mode (e.g., curl -i output).
-	text = sub(cookieHeaderLine, text, headerLine(text))
-	for _, re := range []*regexp2.Regexp{cookieHeaderDouble, cookieHeaderSingle} {
+	text = sub(cookieHeaderLine(), text, headerLine(text))
+	for _, re := range []*regexp2.Regexp{cookieHeaderDouble(), cookieHeaderSingle()} {
 		text = sub(re, text, func(m *regexp2.Match) string {
 			head, _, _ := group(m, "head")
 			name, _, _ := group(m, "name")
@@ -172,7 +161,7 @@ func headerValues(text string) string {
 			return head + name + "***" + quote
 		})
 	}
-	for _, re := range []*regexp2.Regexp{cookieHeaderCurl, cookieHeaderInline} {
+	for _, re := range []*regexp2.Regexp{cookieHeaderCurl(), cookieHeaderInline()} {
 		text = sub(re, text, func(m *regexp2.Match) string {
 			head, _, _ := group(m, "head")
 			return head + "***"
@@ -188,12 +177,12 @@ func headerLine(src string) func(m *regexp2.Match) string {
 		if lineStart := strings.LastIndexByte(src[:start], '\n') + 1; lineStart > 0 {
 			previous := src[strings.LastIndexByte(src[:lineStart-1], '\n')+1 : lineStart-1]
 			previous = strings.TrimRight(previous, "\r")
-			if strings.HasSuffix(strings.TrimRightFunc(previous, strs.Space), `\`) && curlContinued.MatchString(previous) {
+			if strings.HasSuffix(strings.TrimRightFunc(previous, strs.Space), `\`) && curlContinued().MatchString(previous) {
 				return m.String()
 			}
 		}
 		value, _, _ := group(m, "value")
-		if maskedValue.MatchString(value) || Reference(value) {
+		if maskedValue().MatchString(value) || Reference(value) {
 			return m.String()
 		}
 		head, _, _ := group(m, "head")
@@ -223,7 +212,7 @@ func inlineHeader(src string) func(m *regexp2.Match) string {
 			_, size := utf8.DecodeLastRuneInString(src[:from])
 			from -= size
 		}
-		if curlEmpty.MatchString(src[from:start]) {
+		if curlEmpty().MatchString(src[from:start]) {
 			return m.String()
 		}
 		if value, _, _ := group(m, "value"); Reference(value) {
@@ -243,7 +232,7 @@ func inlineHeader(src string) func(m *regexp2.Match) string {
 // cookieAssignments masks cookie=value and *_COOKIE=value assignments while preserving quotes on standalone quoted values.
 func cookieAssignments(text string, with func(string) string) string {
 	src := text
-	return sub(cookieAssign, text, func(m *regexp2.Match) string {
+	return sub(cookieAssign(), text, func(m *regexp2.Match) string {
 		start, length := m.ByteRange()
 		head, _, headEnd := group(m, "head")
 		quote, quoteStart, _ := group(m, "q")
@@ -284,5 +273,5 @@ func jsonHeaderCredential(key, value string) bool {
 	if strings.Contains(strings.ToLower(strings.ReplaceAll(key, string(rune(0x130)), "i"+string(rune(0x307)))), "cookie") {
 		return cookieCredential(value, false)
 	}
-	return value != "***" && !strings.HasPrefix(value, "«redacted") && !envLookup.MatchString(value) && !wholeVarRef.MatchString(value)
+	return value != "***" && !strings.HasPrefix(value, "«redacted") && !envLookup().MatchString(value) && !wholeVarRef().MatchString(value)
 }

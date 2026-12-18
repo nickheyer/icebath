@@ -1,8 +1,8 @@
 package skills
 
 import (
-	"regexp"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"golang.org/x/text/cases"
@@ -13,22 +13,26 @@ import (
 
 // Wrapper commands that execute a trailing command argument; missing an entry suppresses
 // argument exemptions conservatively, whereas adding one keeps findings active.
-var transparentPrefixes = map[string]bool{
-	"sudo": true, "doas": true, "su": true, "runuser": true, "env": true, "nohup": true, "nice": true, "ionice": true, "time": true,
-	"timeout": true, "stdbuf": true, "chrt": true, "taskset": true, "setsid": true, "unbuffer": true, "exec": true, "command": true,
-	"builtin": true, "eval": true, "xargs": true, "parallel": true, "watch": true, "strace": true, "ltrace": true, "nsenter": true,
-	"chroot": true, "flock": true, "firejail": true, "proxychains": true, "proxychains4": true, "torsocks": true, "busybox": true,
-	"ssh": true, "docker": true, "podman": true, "kubectl": true, "systemd-run": true, "caffeinate": true,
-}
+var transparentPrefixes = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{
+		"sudo": true, "doas": true, "su": true, "runuser": true, "env": true, "nohup": true, "nice": true, "ionice": true, "time": true,
+		"timeout": true, "stdbuf": true, "chrt": true, "taskset": true, "setsid": true, "unbuffer": true, "exec": true, "command": true,
+		"builtin": true, "eval": true, "xargs": true, "parallel": true, "watch": true, "strace": true, "ltrace": true, "nsenter": true,
+		"chroot": true, "flock": true, "firejail": true, "proxychains": true, "proxychains4": true, "torsocks": true, "busybox": true,
+		"ssh": true, "docker": true, "podman": true, "kubectl": true, "systemd-run": true, "caffeinate": true,
+	}
+})
 
 // Shell reserved keywords that do not represent executed commands.
-var shellKeywords = map[string]bool{
-	"if": true, "then": true, "else": true, "elif": true, "fi": true, "do": true, "done": true, "while": true, "until": true, "!": true,
-	"{": true, "}": true, "esac": true, "coproc": true,
-}
+var shellKeywords = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{
+		"if": true, "then": true, "else": true, "elif": true, "fi": true, "do": true, "done": true, "while": true, "until": true, "!": true,
+		"{": true, "}": true, "esac": true, "coproc": true,
+	}
+})
 
 // assignmentWord matches leading shell variable assignments such as NAME=, NAME+=, or NAME[key]=.
-var assignmentWord = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*(?:\[[^\]]*\])?\+?=`)
+var assignmentWord = lazyRegexp(`^[A-Za-z_][A-Za-z0-9_]*(?:\[[^\]]*\])?\+?=`)
 
 // lowerWord lowercases word using Unicode rules matching Python str.lower.
 func lowerWord(word string) string {
@@ -78,10 +82,10 @@ func (s *shellWords) argumentNext(line string) bool {
 		words = append(words[:len(words):len(words)], string(s.word))
 	}
 	for _, word := range words {
-		if assignmentWord.MatchString(word) || shellKeywords[word] {
+		if assignmentWord().MatchString(word) || shellKeywords()[word] {
 			continue
 		}
-		return !transparentPrefixes[lowerWord(word[strings.LastIndex(word, "/")+1:])]
+		return !transparentPrefixes()[lowerWord(word[strings.LastIndex(word, "/")+1:])]
 	}
 	return false
 }

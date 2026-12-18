@@ -22,9 +22,6 @@ var itermKeys = []struct {
 	{"0xd-0x40000-0x24", "ctrl+enter", "[13;5u"},
 }
 
-// appleMark records when /terminal-setup enabled Option as Meta in a Terminal profile.
-const appleMark = "icebathOptionAsMeta"
-
 // plistOf returns the preference plist path for domain under the user's Library/Preferences.
 func plistOf(sys System, domain string) string {
 	return underHome(sys, "Library", "Preferences", domain+".plist")
@@ -65,7 +62,7 @@ func throughCopy(sys System, domain string, commands []string, gives []string) [
 		{Run: []string{"defaults", "export", domain, copied}},
 		{Run: append(edit, copied), Gives: gives},
 		{Run: []string{"defaults", "import", domain, copied}, Edits: plist, Backup: backup},
-		{Path: copied},
+		{Path: copied, Cleanup: true},
 	}
 }
 
@@ -147,24 +144,5 @@ func applePlan(t Terminal, sys System) Plan {
 	plan.Notes = append(plan.Notes,
 		"icebath does not modify Terminal's global "+profile+" profile (useOptionAsMetaKey), because enabling it changes how Option types characters across Terminal.",
 		"Use ctrl+j to break a line, or enable \"Use Option as Meta Key\" manually in Terminal -> Settings -> Profiles -> "+profile+" -> Keyboard.")
-	return plan
-}
-
-// appleUndo plans disabling useOptionAsMetaKey in Terminal if /terminal-setup enabled it.
-func appleUndo(t Terminal, sys System) Plan {
-	plan := Plan{Terminal: t}
-	profile := appleProfile(sys)
-	quoted, ok := plistKey(profile)
-	if !ok {
-		plan.Notes = append(plan.Notes, "/terminal-setup did not enable Option as Meta in Terminal, so your setting stays unchanged.")
-		return plan
-	}
-	at := ":'Window Settings':" + quoted
-	if said, err := sys.Ask(plistBuddy, "-c", "Print "+at+":"+appleMark, plistOf(sys, appleApp)); err != nil || strings.TrimSpace(said) != "true" {
-		plan.Notes = append(plan.Notes, "/terminal-setup did not enable Option as Meta in Terminal, so your setting stays unchanged.")
-		return plan
-	}
-	plan.Changes = throughCopy(sys, appleApp, []string{"Set " + at + ":useOptionAsMetaKey false", "Delete " + at + ":" + appleMark}, nil)
-	plan.Notes = append(plan.Notes, "Open a new Terminal window for it to take effect.")
 	return plan
 }

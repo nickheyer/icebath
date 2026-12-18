@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"regexp"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/profile"
@@ -107,12 +108,17 @@ const (
 	MaxText    = 1 << 20
 )
 
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
+
 // Valid delivery ID format: 32 to 64 lowercase hex digits.
-var shape = regexp.MustCompile(`^[0-9a-f]{32,64}$`)
+var shape = lazyRegexp(`^[0-9a-f]{32,64}$`)
 
 // Shaped reports whether id matches the delivery ID format.
 func Shaped(id string) bool {
-	return shape.MatchString(id)
+	return shape().MatchString(id)
 }
 
 // NewID generates a random 32-character hex delivery ID.

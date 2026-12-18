@@ -2,13 +2,18 @@ package images
 
 import (
 	"bytes"
+	"compress/zlib"
 	"encoding/binary"
 	"errors"
 	"go/build"
+	"image"
+	"image/jpeg"
 	"os"
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/gen2brain/avif"
@@ -257,5 +262,162 @@ func TestDecodedSizeStaysWithinTheBoundedSize(t *testing.T) {
 	}
 	if img, err := Decode(data, "image/avif"); err == nil {
 		t.Errorf("Decode returned %v for an image whose header declares 16x16", img.Bounds())
+	}
+}
+
+// tiffField describes one little-endian TIFF IFD entry.
+type tiffField struct {
+	tag    uint16
+	form   uint16
+	values []uint32
+}
+
+// buildTIFF assembles a little-endian TIFF from IFD entries (in ascending tag order) and an appended payload.
+func buildTIFF(makeFields func(payloadAt uint32) []tiffField, payload []byte) []byte {
+	probe := makeFields(0)
+	dataStart := 8 + 2 + 12*len(probe) + 4
+	extraLen := 0
+	for _, f := range probe {
+		width := 4
+		if f.form == 3 {
+			width = 2
+		}
+		if size := width * len(f.values); size > 4 {
+			extraLen += size
+		}
+	}
+	payloadAt := uint32(dataStart + extraLen)
+	fields := makeFields(payloadAt)
+	var extra []byte
+	var entries bytes.Buffer
+	for _, f := range fields {
+		var raw bytes.Buffer
+		for _, v := range f.values {
+			if f.form == 3 {
+				binary.Write(&raw, binary.LittleEndian, uint16(v))
+			} else {
+				binary.Write(&raw, binary.LittleEndian, v)
+			}
+		}
+		binary.Write(&entries, binary.LittleEndian, f.tag)
+		binary.Write(&entries, binary.LittleEndian, f.form)
+		binary.Write(&entries, binary.LittleEndian, uint32(len(f.values)))
+		if raw.Len() <= 4 {
+			var inline [4]byte
+			copy(inline[:], raw.Bytes())
+			entries.Write(inline[:])
+		} else {
+			binary.Write(&entries, binary.LittleEndian, uint32(dataStart+len(extra)))
+			extra = append(extra, raw.Bytes()...)
+		}
+	}
+	var out bytes.Buffer
+	out.WriteString("II*\x00")
+	binary.Write(&out, binary.LittleEndian, uint32(8))
+	binary.Write(&out, binary.LittleEndian, uint16(len(fields)))
+	out.Write(entries.Bytes())
+	binary.Write(&out, binary.LittleEndian, uint32(0))
+	out.Write(extra)
+	out.Write(payload)
+	return out.Bytes()
+}
+
+// TestTIFFRejectsOversizedStripsAndTiles verifies that JPEG strips larger than their declared strip size and tiles
+// wider than the image's 16-pixel-aligned size are rejected while valid strips and tiles decode normally.
+func TestTIFFRejectsOversizedStripsAndTiles(t *testing.T) {
+	// Repeated-strip JPEG TIFF: 1x1000 image with 1-row strips all pointing to a 64x64 JPEG.
+	var bigJPEG bytes.Buffer
+	if err := jpeg.Encode(&bigJPEG, image.NewRGBA(image.Rect(0, 0, 64, 64)), nil); err != nil {
+		t.Fatal(err)
+	}
+	const strips = 1000
+	jpegBomb := buildTIFF(func(at uint32) []tiffField {
+		return []tiffField{
+			{tagWidth, 4, []uint32{1}},
+			{tagHeight, 4, []uint32{strips}},
+			{tagBits, 3, []uint32{8, 8, 8}},
+			{tagCompression, 3, []uint32{7}},
+			{tagPhotometric, 3, []uint32{6}},
+			{tagStrips, 4, slices.Repeat([]uint32{at}, strips)},
+			{tagSamples, 3, []uint32{3}},
+			{tagRowsPerStrip, 4, []uint32{1}},
+			{tagStripBytes, 4, slices.Repeat([]uint32{uint32(bigJPEG.Len())}, strips)},
+		}
+	}, bigJPEG.Bytes())
+	if _, err := Decode(jpegBomb, "image/tiff"); err == nil || !strings.Contains(err.Error(), "larger than its declared size") {
+		t.Fatalf("Decode(repeated-strip JPEG TIFF) error = %v, want strip/tile size rejection", err)
+	}
+
+	// Valid two-strip 16x16 JPEG TIFF with 16x8 strips still decodes.
+	var validStrip bytes.Buffer
+	if err := jpeg.Encode(&validStrip, image.NewRGBA(image.Rect(0, 0, 16, 8)), nil); err != nil {
+		t.Fatal(err)
+	}
+	validJPEG := buildTIFF(func(at uint32) []tiffField {
+		return []tiffField{
+			{tagWidth, 4, []uint32{16}},
+			{tagHeight, 4, []uint32{16}},
+			{tagBits, 3, []uint32{8, 8, 8}},
+			{tagCompression, 3, []uint32{7}},
+			{tagPhotometric, 3, []uint32{6}},
+			{tagStrips, 4, []uint32{at, at}},
+			{tagSamples, 3, []uint32{3}},
+			{tagRowsPerStrip, 4, []uint32{8}},
+			{tagStripBytes, 4, []uint32{uint32(validStrip.Len()), uint32(validStrip.Len())}},
+		}
+	}, validStrip.Bytes())
+	if img, err := Decode(validJPEG, "image/tiff"); err != nil || img.Bounds().Dx() != 16 || img.Bounds().Dy() != 16 {
+		t.Fatalf("Decode(valid JPEG TIFF) = %v, %v, want 16x16 image", img, err)
+	}
+
+	// 1x1 CMYK tiled TIFF with 8,192-wide tiles (reaches d.samples fallback because x/image/tiff rejects CMYK).
+	compressZeros := func(n int) []byte {
+		var buf bytes.Buffer
+		zw := zlib.NewWriter(&buf)
+		if _, err := zw.Write(make([]byte, n)); err != nil {
+			t.Fatal(err)
+		}
+		if err := zw.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return buf.Bytes()
+	}
+	widePayload := compressZeros(8192 * 16 * 4)
+	wideTileTIFF := buildTIFF(func(at uint32) []tiffField {
+		return []tiffField{
+			{tagWidth, 4, []uint32{1}},
+			{tagHeight, 4, []uint32{1}},
+			{tagBits, 3, []uint32{8, 8, 8, 8}},
+			{tagCompression, 3, []uint32{8}},
+			{tagPhotometric, 3, []uint32{5}},
+			{tagSamples, 3, []uint32{4}},
+			{tagTileWidth, 4, []uint32{8192}},
+			{tagTileHeight, 4, []uint32{16}},
+			{tagTiles, 4, []uint32{at}},
+			{tagTileBytes, 4, []uint32{uint32(len(widePayload))}},
+		}
+	}, widePayload)
+	if _, err := Decode(wideTileTIFF, "image/tiff"); err == nil || !strings.Contains(err.Error(), "invalid tile dimensions") {
+		t.Fatalf("Decode(1x1 with 8192-wide tile) error = %v, want invalid tile dimensions", err)
+	}
+
+	// Valid 1x1 CMYK tiled TIFF with 16x16 tile (16-pixel aligned) still decodes.
+	fitPayload := compressZeros(16 * 16 * 4)
+	fitTileTIFF := buildTIFF(func(at uint32) []tiffField {
+		return []tiffField{
+			{tagWidth, 4, []uint32{1}},
+			{tagHeight, 4, []uint32{1}},
+			{tagBits, 3, []uint32{8, 8, 8, 8}},
+			{tagCompression, 3, []uint32{8}},
+			{tagPhotometric, 3, []uint32{5}},
+			{tagSamples, 3, []uint32{4}},
+			{tagTileWidth, 4, []uint32{16}},
+			{tagTileHeight, 4, []uint32{16}},
+			{tagTiles, 4, []uint32{at}},
+			{tagTileBytes, 4, []uint32{uint32(len(fitPayload))}},
+		}
+	}, fitPayload)
+	if img, err := Decode(fitTileTIFF, "image/tiff"); err != nil || img.Bounds().Dx() != 1 || img.Bounds().Dy() != 1 {
+		t.Fatalf("Decode(valid 1x1 16x16 tiled TIFF) = %v, %v, want 1x1 image", img, err)
 	}
 }

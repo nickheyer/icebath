@@ -552,8 +552,8 @@ func cellSource(cell gast.Node, source []byte) string {
 	return strings.TrimSpace(b.String())
 }
 
-// listLead matches an ordered list item prefix such as "1." or "2)".
-var listLead = regexp.MustCompile(`^([0-9]+)([.)])`)
+// listLead matches an ordered list item prefix such as "1." or "2)", compiled on first use.
+var listLead = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^([0-9]+)([.)])`) })
 
 // safeLead escapes leading markdown punctuation and ordered-list markers so text stays a plain paragraph.
 func safeLead(s string) string {
@@ -563,11 +563,11 @@ func safeLead(s string) string {
 	if c := s[0]; c < 0x80 && strings.IndexByte("!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~", c) >= 0 {
 		return "\\" + s
 	}
-	return listLead.ReplaceAllString(s, "$1\\$2")
+	return listLead().ReplaceAllString(s, "$1\\$2")
 }
 
-// brTag matches an HTML <br> line break tag inside table cells.
-var brTag = regexp.MustCompile(`(?i)^<br\s*/?>$`)
+// brTag matches an HTML <br> line break tag inside table cells, compiled on first use.
+var brTag = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?i)^<br\s*/?>$`) })
 
 // cellText renders a table cell's inline markdown (emphasis, code, strikethrough, links, images, and <br>) using theme t.
 func cellText(cell gast.Node, source []byte, t theme.Theme) string {
@@ -646,7 +646,7 @@ func inlineOf(n gast.Node, source []byte, t theme.Theme) string {
 			seg := n.Segments.At(i)
 			b.Write(seg.Value(source))
 		}
-		if brTag.MatchString(strings.TrimSpace(b.String())) {
+		if brTag().MatchString(strings.TrimSpace(b.String())) {
 			return "\n"
 		}
 		return ""

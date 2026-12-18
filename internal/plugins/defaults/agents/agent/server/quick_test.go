@@ -33,7 +33,7 @@ func TestQuickCommandsAreListedAsWritten(t *testing.T) {
 		t.Fatal(err)
 	}
 	helps := map[string]string{}
-	for _, command := range (&Agent{}).Quicks(cfg) {
+	for _, command := range newTestAgent(t, nil, nil).Quicks(cfg) {
 		helps[command.Name] = command.Help
 	}
 	want := map[string]string{"status": "Run git -C ${ICEBATH_TEST_REPO} status", "jump": "Same as /model ${ICEBATH_TEST_REPO}",
@@ -69,7 +69,7 @@ func TestAnIndirectCommandNeedsTheSendersOwnPermission(t *testing.T) {
 		ran++
 		return "done", nil
 	}
-	a, r := &Agent{}, &run{}
+	a, r := newTestAgent(t, nil, nil), &run{}
 	powerful := slash.Command{Name: "model", Aliases: []string{"m"}, Run: counted}
 	limited := &slash.Call{Commands: []string{"jump"}}
 	if _, err := a.commanded(context.Background(), r, powerful, limited, true); err == nil || ran != 0 ||

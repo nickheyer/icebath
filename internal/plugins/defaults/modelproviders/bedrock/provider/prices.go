@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/rs/zerolog/log"
@@ -39,8 +40,8 @@ const (
 	priceWait = 2 * time.Minute
 )
 
-// tierShares defines fallback tier multipliers relative to standard pricing (per AWS Bedrock pricing, Dec 1, 2026).
-var tierShares = map[string]string{"priority": "1.75", "flex": "0.5"}
+// tierShares defines fallback tier multipliers relative to standard pricing (per AWS Bedrock pricing, Dec 1, 2026), built on first use.
+var tierShares = sync.OnceValue(func() map[string]string { return map[string]string{"priority": "1.75", "flex": "0.5"} })
 
 // Price list tier keys under Facts.Modes.
 const (

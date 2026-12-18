@@ -89,6 +89,11 @@ func (t *Tokenizers) Remove(k Kept) error {
 	if err := os.RemoveAll(k.Folder); err != nil {
 		return fmt.Errorf("Failed to remove files for %s: %w", k.Title(), err)
 	}
+	// Pre-tokenizers for GGUF files are learned from a repository's main revision, and go with it.
+	var unlearned error
+	if !k.Encoding && cmp.Or(k.Revision, "main") == "main" {
+		unlearned = t.unlearn(k.Name)
+	}
 	t.mu.Lock()
 	for key, m := range t.loaded {
 		if strings.EqualFold(m.Name(), k.Name) || strings.EqualFold(m.Name(), k.Title()) {
@@ -100,5 +105,8 @@ func (t *Tokenizers) Remove(k Kept) error {
 	t.checks.mu.Lock()
 	clear(t.checks.looked)
 	t.checks.mu.Unlock()
+	if unlearned != nil {
+		return fmt.Errorf("Removed %s, but failed to remove the GGUF pre-tokenizers learned from it: %w", k.Title(), unlearned)
+	}
 	return nil
 }

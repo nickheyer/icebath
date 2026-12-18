@@ -141,8 +141,20 @@ func dialogLine(call toolsapp.Call) string {
 	return render.CleanLine(args.Action)
 }
 
-// Display labels for browser dialog types.
-var dialogKinds = map[string]string{"alert": "alert", "confirm": "confirmation", "prompt": "prompt", "beforeunload": "warning before leaving"}
+// dialogKind returns the display label for a browser dialog type, or "" for an unknown type.
+func dialogKind(kind string) string {
+	switch kind {
+	case "alert":
+		return "alert"
+	case "confirm":
+		return "confirmation"
+	case "prompt":
+		return "prompt"
+	case "beforeunload":
+		return "warning before leaving"
+	}
+	return ""
+}
 
 // dialogResult formats the handled dialog type and message.
 func dialogResult(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
@@ -160,7 +172,7 @@ func dialogResult(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	if r.Action == "dismiss" {
 		verb = "Dismissed"
 	}
-	kind := dialogKinds[r.Dialog.Type]
+	kind := dialogKind(r.Dialog.Type)
 	if kind == "" {
 		kind = "pop-up"
 	}
@@ -235,11 +247,31 @@ func vaultLine(call toolsapp.Call) string {
 	return ""
 }
 
-// Display nouns for autofilled item types.
-var filledWords = map[string]string{"login": "the password", "payment": "the card", "address": "the address"}
+// filledWord returns the display noun for an autofilled item type, or "" for an unknown type.
+func filledWord(kind string) string {
+	switch kind {
+	case "login":
+		return "the password"
+	case "payment":
+		return "the card"
+	case "address":
+		return "the address"
+	}
+	return ""
+}
 
-// Display labels for saved vault item types.
-var kindWords = map[string]string{"login": "Account", "payment": "Card", "address": "Address"}
+// kindWord returns the display label for a saved vault item type, or "" for an unknown type.
+func kindWord(kind string) string {
+	switch kind {
+	case "login":
+		return "Account"
+	case "payment":
+		return "Card"
+	case "address":
+		return "Address"
+	}
+	return ""
+}
 
 // vaultResult shows the saved items, or what was filled, saved or unlocked, by the call's action.
 func vaultResult(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
@@ -277,7 +309,7 @@ func vaultResult(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	case r.Filled > 0 && args.Action == "enter_code":
 		head = render.Good("Entered the code", look)
 	case r.Filled > 0:
-		head = render.Good("Filled "+strs.Filled(filledWords[r.Kind], strs.Count(r.Filled, "field")), look)
+		head = render.Good("Filled "+strs.Filled(filledWord(r.Kind), strs.Count(r.Filled, "field")), look)
 	}
 	if where := site(r.Origin); where != "" {
 		head += render.Dim(" · "+where, look)
@@ -301,7 +333,7 @@ func vaultList(r vaulted, look theme.Theme) *toolsapp.Shown {
 			where = "Any site"
 		}
 		kind := render.CleanLine(item.Kind)
-		parts := []string{strs.Filled(kindWords[kind], strs.Capital(kind))}
+		parts := []string{strs.Filled(kindWord(kind), strs.Capital(kind))}
 		for _, part := range []string{where, render.CleanLine(item.Identity)} {
 			if part != "" {
 				parts = append(parts, part)

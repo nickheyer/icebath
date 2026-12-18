@@ -30,7 +30,7 @@ const (
 )
 
 // billingWords matches provider error messages indicating insufficient credits or billing limits.
-var billingWords = regexp.MustCompile(`(?i)credits|insufficient funds|insufficient_quota|billing|quota exceeded|payment required|can only afford`)
+var billingWords = lazyRegexp(`(?i)credits|insufficient funds|insufficient_quota|billing|quota exceeded|payment required|can only afford`)
 
 // routing selects whether account resolution refreshes credentials or performs a read-only lookup.
 type routing = providertarget.Read
@@ -341,7 +341,7 @@ func fallbackReason(err error, exhausted bool) string {
 	}
 	reason := agentfailure.ReasonOf(failure)
 	// Treat uncategorized 402 or billing-keyword errors as billing failures.
-	billing := reason == provider.ReasonBilling || failure.Reason == "" && (failure.StatusCode == 402 || billingWords.MatchString(failure.Message))
+	billing := reason == provider.ReasonBilling || failure.Reason == "" && (failure.StatusCode == 402 || billingWords().MatchString(failure.Message))
 	limited := reason == provider.ReasonRateLimit || reason == provider.ReasonUpstreamRateLimit
 	switch {
 	case billing:
@@ -623,9 +623,10 @@ func laterOf(a, b time.Time) time.Time {
 	return b
 }
 
+// The Model and Provider lines of a system prompt.
 var (
-	modelLine    = regexp.MustCompile(`(?m)^Model: .*$`)
-	providerLine = regexp.MustCompile(`(?m)^Provider: .*$`)
+	modelLine    = lazyRegexp(`(?m)^Model: .*$`)
+	providerLine = lazyRegexp(`(?m)^Provider: .*$`)
 )
 
 // renamed updates the trailing Model and Provider lines in the system prompt for an active fallback without invalidating earlier cache prefixes.
@@ -634,7 +635,7 @@ func renamed(prompt string, route provider.Route) string {
 		re    *regexp.Regexp
 		label string
 		value string
-	}{{modelLine, "Model", route.Model}, {providerLine, "Provider", route.Provider}} {
+	}{{modelLine(), "Model", route.Model}, {providerLine(), "Provider", route.Provider}} {
 		if line.value == "" {
 			continue
 		}

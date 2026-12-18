@@ -22,7 +22,14 @@ const (
 	videoPollFor   = 900 * time.Second
 )
 
-var videoEnded = strs.Set("completed", "succeeded", "failed", "error", "cancelled", "canceled")
+// videoEnded reports whether a video job status is final.
+func videoEnded(status string) bool {
+	switch status {
+	case "completed", "succeeded", "failed", "error", "cancelled", "canceled":
+		return true
+	}
+	return false
+}
 
 // draw generates or edits images via DeepInfra's OpenAI-compatible images API, learning request constraints from refusals and retrying once.
 func (s *services) draw(ctx context.Context, job *generation.Job, request generation.ImageRequest) generation.Result {
@@ -254,7 +261,7 @@ func (s *services) makeVideo(ctx context.Context, job *generation.Job, request g
 	} else {
 		var raw []byte
 		var safeID string
-		safeID, err = validJobID(generation.Text(video, "id"))
+		safeID, err = generation.JobID("DeepInfra", generation.Text(video, "id"))
 		if err == nil {
 			if raw, err = client.Content(ctx, safeID); err == nil {
 				path, err = job.Save(generation.Video, raw, deepinfraconfig.Name, "mp4")
@@ -292,21 +299,12 @@ func openAIClient(base string, route provider.Route, env func(string) string) ge
 	return generation.OpenAI{BaseURL: base, Headers: headers, Env: env}
 }
 
-// validJobID rejects empty or path-traversing upstream job IDs before constructing poll or download paths.
-func validJobID(id string) (string, error) {
-	id = strings.TrimSpace(id)
-	if id == "" || id == "." || id == ".." || strings.ContainsAny(id, "/\\?#%\r\n") {
-		return "", fmt.Errorf("DeepInfra returned an invalid video job ID %q", id)
-	}
-	return id, nil
-}
-
 // poll checks video job status every five seconds until completion or the 15-minute timeout.
 func poll(ctx context.Context, job *generation.Job, client generation.OpenAI, video map[string]any) (map[string]any, error) {
 	var err error
 	deadline := time.Now().Add(videoPollFor)
-	for !videoEnded[generation.Text(video, "status")] {
-		safeID, idErr := validJobID(generation.Text(video, "id"))
+	for !videoEnded(generation.Text(video, "status")) {
+		safeID, idErr := generation.JobID("DeepInfra", generation.Text(video, "id"))
 		if idErr != nil {
 			return nil, idErr
 		}

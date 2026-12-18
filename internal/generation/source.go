@@ -89,16 +89,32 @@ func TypeOf(name string) string {
 	return strings.TrimSpace(kind)
 }
 
-// Local reads a local file path after expanding ~ and running Job.Guard.
+// Local reads a local file path up to maxSource bytes after expanding ~ and running Job.Guard.
 func (j *Job) Local(path string) ([]byte, error) {
 	path = fsx.ExpandHome(strings.TrimSpace(path))
 	if refusal := j.Unreadable(path); refusal != "" {
 		return nil, &Refusal{refusal}
 	}
-	if !fsx.IsFile(path) {
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() {
 		return nil, &Refusal{"Image input path does not exist or is not a file: " + path}
 	}
-	return os.ReadFile(path)
+	if info.Size() > maxSource {
+		return nil, &Refusal{fmt.Sprintf("Image input file exceeds the %dMB cap: %s", maxSource>>20, path)}
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, maxSource+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > maxSource {
+		return nil, &Refusal{fmt.Sprintf("Image input file exceeds the %dMB cap: %s", maxSource>>20, path)}
+	}
+	return data, nil
 }
 
 // Fetch downloads up to max bytes from an SSRF-safe HTTP(S) URL.
@@ -115,12 +131,13 @@ func (j *Job) Fetch(ctx context.Context, address string, timeout time.Duration, 
 		return nil, err
 	}
 	defer response.Body.Close()
+	if response.StatusCode < 200 || response.StatusCode > 299 {
+		_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 64<<10))
+		return nil, Status(response.StatusCode, response.Request.URL.String())
+	}
 	data, err := io.ReadAll(io.LimitReader(response.Body, max+1))
 	if err != nil {
 		return nil, err
-	}
-	if response.StatusCode < 200 || response.StatusCode > 299 {
-		return nil, Status(response.StatusCode, response.Request.URL.String())
 	}
 	if len(data) == 0 {
 		return nil, errors.New("Image URL returned 0 bytes: " + address)
@@ -174,4 +191,13 @@ func (j *Job) Unreadable(path string) string {
 		return ""
 	}
 	return j.Guard(path)
+}
+
+// JobID trims an upstream job identifier and rejects empty, dot-segment, or path-traversing values.
+func JobID(service, id string) (string, error) {
+	id = strings.TrimSpace(id)
+	if id == "" || id == "." || id == ".." || strings.ContainsAny(id, "/\\?#%\r\n") {
+		return "", fmt.Errorf("%s returned an invalid job ID %q.", service, id)
+	}
+	return id, nil
 }

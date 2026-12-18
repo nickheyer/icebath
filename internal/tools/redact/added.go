@@ -6,7 +6,10 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"unicode"
+
+	"github.com/dlclark/regexp2/v2"
 
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -80,6 +83,39 @@ type Redaction struct {
 	listed     []Listed
 	// declares returns the token shapes plugins declare for the services they speak to, nil until Declaring.
 	declares func() []Shape
+	// shaped puts the built-in and declared shapes in force once, on the first use of a host that refreshes lazily (ready).
+	shaped sync.Once
+}
+
+// waiting holds the host whose first full Refresh waits for the first use of the masker (Lazily, inForce).
+var waiting atomic.Pointer[Redaction]
+
+// Lazily makes the first use of the masker refresh it, instead of a Refresh at once: the first text masked, or the first Listed. Until
+// then nothing is read, so a process that masks nothing never reads the patterns extensions added. A Refresh made before that use does
+// the same work, and the first use then has nothing left to do.
+func (r *Redaction) Lazily() {
+	waiting.Store(r)
+}
+
+// ready completes the first refresh of a host that refreshes lazily. The built-in and declared shapes go in force first, and every
+// concurrent first use waits for them: putting them in force reads nothing and logs nothing, so no use can come back into it. The full
+// Refresh, which reads the patterns extensions added, follows on the first use that gets there. Reading them takes the locks of the
+// hosts it reads from and may log, so no other use of the masker ever waits for it: a text masked meanwhile, whether a line that Refresh
+// logs itself or a line another goroutine logs while it holds one of those locks, uses the shapes already in force.
+func (r *Redaction) ready() {
+	r.shaped.Do(func() { r.refresh(false) })
+	if waiting.CompareAndSwap(r, nil) {
+		r.refresh(true)
+	}
+}
+
+// Settle completes the first refresh of a host that refreshes lazily when it is still to come, and does nothing otherwise. A registrant
+// that reads its patterns under a guard of its own settles the host before it takes that guard outside Patterns, so a line logged
+// during that read is never the first use of the masker and cannot come back into the read through Patterns.
+func (r *Redaction) Settle() {
+	if waiting.Load() == r {
+		r.ready()
+	}
 }
 
 // New creates a Redaction host pre-populated with built-in patterns.
@@ -110,10 +146,25 @@ func (r *Redaction) Declaring(shapes func() []Shape) {
 const declaredSource = "a plugin of icebath"
 
 // Refresh validates the declared shapes and all registered patterns, updates the active token matcher, and records any rejections.
-// Duplicate expressions are included once.
+// Duplicate expressions are included once. It also completes the first refresh of a host that refreshes lazily, with the built-in and
+// declared shapes in force before the patterns are read as on a lazy first use, and it takes the place of any other host still waiting
+// for its first use: the matcher of the latest Refresh stays in force until the next Refresh or Lazily.
 func (r *Redaction) Refresh() {
+	if waiting.Load() == r {
+		r.shaped.Do(func() { r.refresh(false) })
+	}
+	waiting.Store(nil)
+	r.refresh(true)
+}
+
+// refresh is Refresh, with the patterns registrants add when added is set, and with only the built-in and declared shapes otherwise.
+// The second puts nothing in force once a full refresh has begun, so it never replaces a fuller matcher.
+func (r *Redaction) refresh(added bool) {
 	r.refreshing.Lock()
 	defer r.refreshing.Unlock()
+	if !added && waiting.Load() != r {
+		return
+	}
 	var listed []Listed
 	// Declared shapes passed to the token matcher, in the order they are listed.
 	var declared []Shape
@@ -156,6 +207,9 @@ func (r *Redaction) Refresh() {
 			}
 			continue
 		}
+		if !added {
+			continue
+		}
 		for _, pattern := range registrant.Patterns() {
 			entry := Listed{Pattern: pattern}
 			expr := strings.TrimFunc(pattern.Expr, strs.Space)
@@ -194,8 +248,10 @@ func (r *Redaction) Refresh() {
 	r.mu.Unlock()
 }
 
-// Listed returns the built-in and extension patterns evaluated during the last Refresh.
+// Listed returns the built-in and extension patterns evaluated during the last Refresh, refreshing first on the first use of a host
+// that refreshes lazily.
 func (r *Redaction) Listed() []Listed {
+	r.Settle()
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return slices.Clone(r.listed)
@@ -233,41 +289,40 @@ func shapeTitle(shape Shape) string {
 // carried registers the built-in patterns for inspection in Listed.
 type carried struct{}
 
+// Patterns lists the prefixed token shapes, then the other built-in patterns by the text each one compiles (source for the standard
+// library, source2 for regexp2), which is also its String. Listing compiles none of them.
 func (carried) Patterns() []Pattern {
 	var out []Pattern
 	for _, expr := range prefixPatterns {
 		out = append(out, Pattern{Expr: expr, Title: tokenTitle(expr), Source: "icebath"})
 	}
-	for _, kept := range []struct {
-		expr  fmt.Stringer
-		title string
-	}{
-		{privateKey, "Private key"},
-		{pgpKey, "PGP private key block"},
-		{puttyKey, "PuTTY private key"},
-		{ageKey, "age secret key"},
-		{jwt, "JSON web token"},
-		{envAssign, "Secret environment variable assignment"},
-		{jsonField, "Secret JSON field"},
-		{yamlAssign, "Secret config key assignment"},
-		{reprField, "Secret Python mapping field"},
-		{numericField, "Numeric credential field"},
-		{cliFlag, "Secret command-line flag value"},
-		{cliLogin, "Container registry login password"},
-		{dbConnection, "Database URL password"},
-		{dsnQuery, "Database URL query password"},
-		{urlBareToken, "URL userinfo token"},
-		{networkPath, "Network path password (strict mode)"},
-		{basicPair, "NAME=user:pass credential pair (strict mode)"},
-		{webappLink, "icebath web app session ticket"},
-		{strictParam, "URL credential query parameter (strict mode)"},
-		{phone, "Phone number"},
-		{sharedFlag, "Secret command-line flag value (egress)"},
-		{sharedCookie, "HTTP cookies (egress)"},
-		{sharedEncodedParam, "Percent-encoded URL credential parameter (egress)"},
-		{sharedBare, "Bearer or Basic credential (egress)"},
+	for _, kept := range []struct{ expr, title string }{
+		{source(privateKeyExpr), "Private key"},
+		{source(pgpKeyExpr), "PGP private key block"},
+		{source2(puttyKeyExpr, regexp2.ExplicitCapture), "PuTTY private key"},
+		{source(ageKeyExpr), "age secret key"},
+		{source(jwtExpr), "JSON web token"},
+		{source2(envAssignExpr, regexp2.None), "Secret environment variable assignment"},
+		{source2(jsonFieldExpr, regexp2.IgnoreCase), "Secret JSON field"},
+		{source2(yamlAssignExpr, regexp2.IgnoreCase|regexp2.Multiline), "Secret config key assignment"},
+		{source2(reprFieldExpr, regexp2.None), "Secret Python mapping field"},
+		{source2(numericFieldExpr, regexp2.None), "Numeric credential field"},
+		{source2(cliFlagExpr, regexp2.IgnoreCase), "Secret command-line flag value"},
+		{source2(cliLoginExpr, regexp2.None), "Container registry login password"},
+		{source2(dbConnectionExpr, regexp2.IgnoreCase), "Database URL password"},
+		{source2(dsnQueryExpr, regexp2.IgnoreCase), "Database URL query password"},
+		{source2(urlBareTokenExpr, regexp2.IgnoreCase), "URL userinfo token"},
+		{source2(networkPathExpr, regexp2.None), "Network path password (strict mode)"},
+		{source2(basicPairExpr, regexp2.None), "NAME=user:pass credential pair (strict mode)"},
+		{source2(webappLinkExpr, regexp2.None), "icebath web app session ticket"},
+		{source2(strictParamExpr, regexp2.None), "URL credential query parameter (strict mode)"},
+		{source2(phoneExpr, regexp2.None), "Phone number"},
+		{source(sharedFlagExpr), "Secret command-line flag value (egress)"},
+		{source(sharedCookieExpr), "HTTP cookies (egress)"},
+		{source(sharedEncodedParamExpr), "Percent-encoded URL credential parameter (egress)"},
+		{source(sharedBareExpr), "Bearer or Basic credential (egress)"},
 	} {
-		out = append(out, Pattern{Expr: kept.expr.String(), Title: kept.title, Source: "icebath"})
+		out = append(out, Pattern{Expr: kept.expr, Title: kept.title, Source: "icebath"})
 	}
 	return out
 }

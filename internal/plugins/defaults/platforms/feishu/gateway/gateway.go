@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -28,7 +29,7 @@ const callLimit = 60 * time.Second
 const mostKnown = 2000
 
 // Feishu API error codes indicating an expired or invalid tenant access token.
-var staleToken = map[int]bool{99991661: true, 99991663: true, 99991668: true, 99991664: true}
+var staleToken = []int{99991661, 99991663, 99991668, 99991664}
 
 const hint = "You are in Feishu (called Lark outside China). Markdown renders: bold, italic, strikethrough, links, lists, quotes, " +
 	"headings, inline code, and code blocks. Tables render as plain text. To attach a file, put MEDIA:/absolute/path on its own line: " +
@@ -228,7 +229,7 @@ func (b *bot) raw(ctx context.Context, method, path string, query url.Values, bo
 			}
 			return errors.New("Feishu returned unreadable JSON.")
 		}
-		if staleToken[status.Code] && try == 0 {
+		if slices.Contains(staleToken, status.Code) && try == 0 {
 			b.token.Drop()
 			continue
 		}

@@ -26,8 +26,10 @@ import (
 // bodyLimit caps incoming request body size at 10 MB.
 const bodyLimit = 10_000_000
 
-// loopbackHosts lists hostnames treated as loopback.
-var loopbackHosts = map[string]bool{"localhost": true, "127.0.0.1": true, "::1": true}
+// loopbackHost reports whether host is a hostname treated as loopback.
+func loopbackHost(host string) bool {
+	return host == "localhost" || host == "127.0.0.1" || host == "::1"
+}
 
 // source identifies relay-originated requests to provider hosts.
 const source = "relay"
@@ -35,6 +37,15 @@ const source = "relay"
 // limitHeader reports whether header name is a rate-limit header safe to forward to clients.
 func limitHeader(name string) bool {
 	return provider.LimitHeader(name)
+}
+
+// copyLimitHeaders copies recognized rate-limit headers from src into dst.
+func copyLimitHeaders(dst, src http.Header) {
+	for header, values := range src {
+		if limitHeader(header) {
+			dst[header] = slices.Clone(values)
+		}
+	}
 }
 
 // failure represents an HTTP error formatted by the active dialect.
@@ -48,7 +59,8 @@ type failure struct {
 
 func (f *failure) Error() string { return f.Message }
 
-// dialect translates between an external HTTP API format and internal provider requests.
+// dialect translates between an external HTTP API format and internal provider requests. A dialect value serves one request, and answer
+// and stream shape the reply to the request that read last parsed.
 type dialect interface {
 	// read parses the request body into a provider request, model name, and stream flag.
 	read(body []byte) (*provider.Request, string, bool, error)
@@ -105,7 +117,7 @@ func browserRefusal(r *http.Request, bound string) string {
 		wildcard = true
 	}
 	host, port, ok := authority(r.Host)
-	if !ok || !wildcard && !loopbackHosts[host] && host != canonicalHost(bound) {
+	if !ok || !wildcard && !loopbackHost(host) && host != canonicalHost(bound) {
 		return "Relay only accepts requests matching its bound host."
 	}
 	if origin := r.Header.Values("Origin"); len(origin) > 0 {
@@ -142,19 +154,24 @@ func (r *Relay) handler(profile, bound string) http.Handler {
 		w.Header().Set("Content-Type", "application/json")
 		w.Write([]byte(`{"status":"ok"}`))
 	})
-	dialects := map[string]dialect{"chat": chat{}, "responses": responses{}, "messages": messages{}}
+	// Each request gets its own dialect value, since a dialect may keep what read learned about the request for the reply.
+	dialects := map[string]func() dialect{
+		"chat":      func() dialect { return &chat{} },
+		"responses": func() dialect { return &responses{} },
+		"messages":  func() dialect { return messages{} },
+	}
 	for name, path := range map[string]string{"chat": "/v1/chat/completions", "responses": "/v1/responses", "messages": "/v1/messages"} {
-		d := dialects[name]
-		mux.HandleFunc("POST "+path, func(w http.ResponseWriter, request *http.Request) { r.serve(w, request, profile, name, d) })
+		fresh := dialects[name]
+		mux.HandleFunc("POST "+path, func(w http.ResponseWriter, request *http.Request) { r.serve(w, request, profile, name, fresh()) })
 	}
 	mux.HandleFunc("GET /v1/models", func(w http.ResponseWriter, request *http.Request) { r.listModels(w, request, profile) })
 	mux.HandleFunc("/", func(w http.ResponseWriter, request *http.Request) {
-		chat{}.fail(w, &failure{Status: http.StatusNotFound, Kind: "not_found", Message: "Unsupported route " + request.Method + " " +
+		(&chat{}).fail(w, &failure{Status: http.StatusNotFound, Kind: "not_found", Message: "Unsupported route " + request.Method + " " +
 			request.URL.Path + ". Supported routes: POST /v1/chat/completions, POST /v1/responses, POST /v1/messages, GET /v1/models."})
 	})
 	return http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
 		if refusal := browserRefusal(request, host); refusal != "" {
-			chat{}.fail(w, &failure{Status: http.StatusForbidden, Kind: "permission", Message: refusal})
+			(&chat{}).fail(w, &failure{Status: http.StatusForbidden, Kind: "permission", Message: refusal})
 			return
 		}
 		mux.ServeHTTP(w, request)
@@ -231,11 +248,7 @@ func (r *Relay) serve(w http.ResponseWriter, request *http.Request, profile, nam
 		if err != nil {
 			d.fail(w, failed(err, route.Provider))
 		} else {
-			for header, values := range response.Header {
-				if limitHeader(header) {
-					w.Header()[header] = values
-				}
-			}
+			copyLimitHeaders(w.Header(), response.Header)
 			d.answer(w, shown, response)
 		}
 	}
@@ -383,7 +396,7 @@ func (r *Relay) Models(ctx context.Context, cfg *config.Config, client Client) [
 // listModels handles GET /v1/models in OpenAI or Anthropic format depending on anthropic-version.
 func (r *Relay) listModels(w http.ResponseWriter, request *http.Request, profile string) {
 	cfg := r.config.In(profile)
-	var d dialect = chat{}
+	var d dialect = &chat{}
 	if request.Header.Get("anthropic-version") != "" {
 		d = messages{}
 	}

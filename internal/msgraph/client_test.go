@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -20,6 +21,7 @@ import (
 	msgraphconfig "github.com/nickheyer/icebath/v2/internal/msgraph/config"
 	"github.com/nickheyer/icebath/v2/internal/runner"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
+	graph "github.com/nickheyer/icebath/v2/pkg/msgraph"
 )
 
 // graphToken and graphSecret are synthetic test credentials.
@@ -315,5 +317,128 @@ func TestPassKeepsPausedOwnedProfileAndSkipsUnowned(t *testing.T) {
 				t.Fatalf("unowned profile contacted /subscriptions with %q", got)
 			}
 		})
+	}
+}
+
+type blockingTaker struct {
+	wants   []Want
+	entered chan struct{}
+	release chan struct{}
+	once    sync.Once
+	calls   atomic.Int32
+}
+
+func (b *blockingTaker) Wants(*config.Config) []Want { return b.wants }
+
+func (b *blockingTaker) Take(_ context.Context, _ *config.Config, _ string, _ []graph.Notification) error {
+	b.calls.Add(1)
+	b.once.Do(func() { close(b.entered) })
+	<-b.release
+	return nil
+}
+
+func TestStopWaitsForInFlightServeAndBlocksFurtherNotifications(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv(config.ManagedDirEnv, filepath.Join(dir, "managed"))
+	t.Setenv(config.ManagedSystemEnv, "")
+	cfg := config.New(dir)
+	t.Cleanup(func() { cfg.Close() })
+	g := New(cfg, nil)
+	if err := cfg.Load(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(cfg.ProfileDir("default"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.Use("default"); err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.Set(msgraphconfig.AllowedSources, []string{"127.0.0.1"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := update(t.Context(), cfg, func(state *State) error {
+		state.Subscriptions["sub-1"] = &Subscription{ID: "sub-1", Owner: "test:sub", Resource: "users", Secret: "secret-1", Status: Active,
+			Expires: time.Now().Add(time.Hour)}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	taker := &blockingTaker{
+		wants:   []Want{{Owner: "test:sub", Title: "Test", Resource: "users", Changes: []string{"created"}}},
+		entered: make(chan struct{}),
+		release: make(chan struct{}),
+	}
+	g.Register(taker)
+
+	post := func(body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/graph", strings.NewReader(body))
+		req.RemoteAddr = "127.0.0.1:12345"
+		rec := httptest.NewRecorder()
+		g.Serve(rec, req, cfg)
+		return rec
+	}
+
+	serveDone := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		serveDone <- post(`{"value":[{"id":"n-1","subscriptionId":"sub-1","clientState":"secret-1","resource":"users/1","lifecycleEvent":"subscriptionRemoved"}]}`)
+	}()
+	select {
+	case <-taker.entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Serve did not reach Taker")
+	}
+
+	stopDone := make(chan error, 1)
+	go func() { stopDone <- g.Stop("default") }()
+	select {
+	case err := <-stopDone:
+		t.Fatalf("Stop returned while Serve was still in-flight: %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	close(taker.release)
+	rec1 := <-serveDone
+	if err := <-stopDone; err != nil {
+		t.Fatalf("Stop failed: %v", err)
+	}
+	if rec1.Code != http.StatusAccepted {
+		t.Fatalf("in-flight Serve status = %d, want 202", rec1.Code)
+	}
+
+	rec2 := post(`{"value":[{"id":"n-2","subscriptionId":"sub-1","clientState":"secret-1","resource":"users/1","lifecycleEvent":"subscriptionRemoved"}]}`)
+	if rec2.Code != http.StatusServiceUnavailable {
+		t.Fatalf("Serve after Stop status = %d, want 503", rec2.Code)
+	}
+	if taker.calls.Load() != 1 {
+		t.Fatalf("Taker calls after Stop = %d, want 1", taker.calls.Load())
+	}
+	g.mu.Lock()
+	spawned := len(g.lifecycles)
+	g.mu.Unlock()
+	if spawned != 0 {
+		t.Fatalf("lifecycles spawned after Stop = %d, want 0", spawned)
+	}
+
+	if err := g.Use("default"); err != nil {
+		t.Fatalf("Use failed: %v", err)
+	}
+	rec3 := post(`{"value":[{"id":"n-3","subscriptionId":"sub-1","clientState":"secret-1","resource":"users/1","changeType":"created"}]}`)
+	if rec3.Code != http.StatusAccepted || taker.calls.Load() != 2 {
+		t.Fatalf("Serve after Use = status %d, calls %d; want 202 and 2", rec3.Code, taker.calls.Load())
+	}
+
+	// After Watch exits, relay refuses to spawn new lifecycle goroutines.
+	wctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := g.Watch(wctx); err != nil {
+		t.Fatalf("Watch failed: %v", err)
+	}
+	g.relay(cfg, []graph.Notification{{Subscription: "sub-1", Lifecycle: graph.Removed}})
+	g.mu.Lock()
+	afterWatch := len(g.lifecycles)
+	g.mu.Unlock()
+	if afterWatch != 0 {
+		t.Fatalf("lifecycles spawned after Watch closed = %d, want 0", afterWatch)
 	}
 }

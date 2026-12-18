@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	tifflzw "golang.org/x/image/tiff/lzw"
 )
@@ -422,7 +423,7 @@ func (f *pdfFile) scanned() map[int]int {
 		return f.found
 	}
 	f.found = map[int]int{}
-	for _, m := range objectHead.FindAllSubmatchIndex(f.data, -1) {
+	for _, m := range objectHead().FindAllSubmatchIndex(f.data, -1) {
 		if num, err := strconv.Atoi(string(f.data[m[2]:m[3]])); err == nil {
 			f.found[num] = m[0]
 		}
@@ -431,7 +432,12 @@ func (f *pdfFile) scanned() map[int]int {
 }
 
 // objectHead matches indirect object header lines.
-var objectHead = regexp.MustCompile(`(?m)(?:^|\r)[ \t]*(\d+)[ \t\r\n]+\d+[ \t\r\n]+obj\b`)
+var objectHead = lazyRegexp(`(?m)(?:^|\r)[ \t]*(\d+)[ \t\r\n]+\d+[ \t\r\n]+obj\b`)
+
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 // load reads xref sections from startxref back through /Prev, falling back to rebuild if parsing fails.
 func (f *pdfFile) load() error {

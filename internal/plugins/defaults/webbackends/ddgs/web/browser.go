@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/andybalholm/brotli"
@@ -32,7 +33,10 @@ const patience = 10 * time.Second
 // maxBody is the maximum number of response bytes read per page.
 const maxBody = 64 << 20
 
-var errSlow = fmt.Errorf("timed out after %s", patience)
+var (
+	errSlow     = fmt.Errorf("timed out after %s", patience)
+	errTooLarge = errors.New("The search response is larger than 64 MB, so it was not read.")
+)
 
 // browser is an HTTP client for one search engine, using an impersonated browser profile and cookie jar.
 type browser struct {
@@ -115,9 +119,12 @@ func (b *browser) send(ctx context.Context, method, address string, params, form
 		return 0, "", failed(ctx, method, address, err)
 	}
 	defer response.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(response.Body, maxBody))
+	raw, err := io.ReadAll(io.LimitReader(response.Body, maxBody+1))
 	if err != nil {
 		return 0, "", failed(ctx, method, address, err)
+	}
+	if len(raw) > maxBody {
+		return 0, "", errTooLarge
 	}
 	data, err := decode(response.Header, raw)
 	if err != nil {
@@ -149,41 +156,47 @@ func decode(header http.Header, body []byte) ([]byte, error) {
 		}
 	}
 	if len(codings) > 4 {
-		return nil, fmt.Errorf("too many Content-Encoding layers (%d)", len(codings))
+		return nil, fmt.Errorf("The search response used too many Content-Encoding layers (%d).", len(codings))
 	}
+	known := decoders()
 	for _, coding := range slices.Backward(codings) {
-		open, ok := decoders[coding]
+		open, ok := known[coding]
 		if !ok {
 			break
 		}
 		reader, err := open(bytes.NewReader(body))
 		if err == nil {
-			body, err = io.ReadAll(io.LimitReader(reader, maxBody))
+			body, err = io.ReadAll(io.LimitReader(reader, maxBody+1))
 			reader.Close()
 		}
 		if err != nil {
-			return nil, fmt.Errorf("failed to decode %s search response: %w", coding, err)
+			return nil, fmt.Errorf("Could not decode the %s search response: %w", coding, err)
+		}
+		if len(body) > maxBody {
+			return nil, errTooLarge
 		}
 	}
 	return body, nil
 }
 
-// decoders maps supported Content-Encoding names to reader constructors.
-var decoders = map[string]func(io.Reader) (io.ReadCloser, error){
-	"gzip":    gunzip,
-	"x-gzip":  gunzip,
-	"deflate": inflate,
-	"br": func(r io.Reader) (io.ReadCloser, error) {
-		return io.NopCloser(brotli.NewReader(r)), nil
-	},
-	"zstd": func(r io.Reader) (io.ReadCloser, error) {
-		decoder, err := zstd.NewReader(r, zstd.WithDecoderConcurrency(1))
-		if err != nil {
-			return nil, err
-		}
-		return decoder.IOReadCloser(), nil
-	},
-}
+// decoders maps supported Content-Encoding names to reader constructors, built on first use.
+var decoders = sync.OnceValue(func() map[string]func(io.Reader) (io.ReadCloser, error) {
+	return map[string]func(io.Reader) (io.ReadCloser, error){
+		"gzip":    gunzip,
+		"x-gzip":  gunzip,
+		"deflate": inflate,
+		"br": func(r io.Reader) (io.ReadCloser, error) {
+			return io.NopCloser(brotli.NewReader(r)), nil
+		},
+		"zstd": func(r io.Reader) (io.ReadCloser, error) {
+			decoder, err := zstd.NewReader(r, zstd.WithDecoderConcurrency(1))
+			if err != nil {
+				return nil, err
+			}
+			return decoder.IOReadCloser(), nil
+		},
+	}
+})
 
 func gunzip(r io.Reader) (io.ReadCloser, error) {
 	return gzip.NewReader(r)

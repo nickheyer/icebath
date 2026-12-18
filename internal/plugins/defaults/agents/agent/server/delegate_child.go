@@ -1987,8 +1987,8 @@ func trace(settings *config.Config, messages []*sessionsv1.Message) []step {
 }
 
 // Argument keys treated as file or URL targets in tool traces.
-var targetKeys = map[string]bool{"cwd": true, "destination_path": true, "directory": true, "dst": true, "endpoint": true, "file_path": true,
-	"new_path": true, "old_path": true, "path": true, "source_path": true, "src": true, "target_path": true, "url": true, "urls": true}
+var targetKeys = []string{"cwd", "destination_path", "directory", "dst", "endpoint", "file_path", "new_path", "old_path", "path", "source_path",
+	"src", "target_path", "url", "urls"}
 
 // Bounds for tool trace argument summaries in parent context.
 const (
@@ -2010,7 +2010,7 @@ func argumentSummary(settings *config.Config, arguments string) summary {
 			out.Keys = append(out.Keys, strs.Clip(childText(settings, key, false), traceKeyChars))
 		}
 		lower := strings.ToLower(key)
-		if !targetKeys[lower] {
+		if !slices.Contains(targetKeys, lower) {
 			continue
 		}
 		if cleaned := boundTarget(settings, lower, args[key]); cleaned != nil {

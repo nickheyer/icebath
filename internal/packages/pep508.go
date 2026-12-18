@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"fmt"
 	"math"
-	"regexp"
 	"strconv"
 	"strings"
 )
@@ -24,11 +23,11 @@ type requirement struct {
 }
 
 // requirementSyntax splits a PEP 508 specifier into name, extras, version or URL, and marker.
-var requirementSyntax = regexp.MustCompile(`^\s*([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)\s*(?:\[([^\]]*)\])?\s*(?:@\s*(\S+)|\(?\s*([^;()]*?)\s*\)?)\s*(?:;\s*(.*))?$`)
+var requirementSyntax = lazyRegexp(`^\s*([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)\s*(?:\[([^\]]*)\])?\s*(?:@\s*(\S+)|\(?\s*([^;()]*?)\s*\)?)\s*(?:;\s*(.*))?$`)
 
 // parseRequirement parses a PEP 508 dependency specifier.
 func parseRequirement(spec string) (requirement, error) {
-	m := requirementSyntax.FindStringSubmatch(spec)
+	m := requirementSyntax().FindStringSubmatch(spec)
 	if m == nil {
 		return requirement{}, fmt.Errorf("%q is not a valid requirement", spec)
 	}
@@ -69,7 +68,7 @@ func (r requirement) applies(env map[string]string) (bool, error) {
 }
 
 // specifierClause splits one PEP 440 clause into operator and version.
-var specifierClause = regexp.MustCompile(`^\s*(~=|===|==|!=|<=|>=|<|>)\s*(\S+)\s*$`)
+var specifierClause = lazyRegexp(`^\s*(~=|===|==|!=|<=|>=|<|>)\s*(\S+)\s*$`)
 
 // satisfies reports whether version meets every clause of a PEP 440 specifier, allowing prereleases. A version or clause that
 // cannot be parsed is not provably wrong, so it satisfies.
@@ -81,8 +80,9 @@ func satisfies(version, specifier string) bool {
 	if !ok {
 		return true
 	}
+	clausePattern := specifierClause()
 	for _, clause := range strings.Split(specifier, ",") {
-		m := specifierClause.FindStringSubmatch(clause)
+		m := clausePattern.FindStringSubmatch(clause)
 		if m == nil {
 			continue
 		}
@@ -127,12 +127,12 @@ type pep440 struct {
 }
 
 // versionSyntax is PEP 440's permissive version grammar, applied to the lower-cased text.
-var versionSyntax = regexp.MustCompile(`^v?(?:(\d+)!)?(\d+(?:\.\d+)*)(?:[-_.]?(a|b|c|rc|alpha|beta|pre|preview)[-_.]?(\d+)?)?` +
+var versionSyntax = lazyRegexp(`^v?(?:(\d+)!)?(\d+(?:\.\d+)*)(?:[-_.]?(a|b|c|rc|alpha|beta|pre|preview)[-_.]?(\d+)?)?` +
 	`(?:-(\d+)|[-_.]?(post|rev|r)[-_.]?(\d+)?)?(?:[-_.]?(dev)[-_.]?(\d+)?)?(?:\+([a-z0-9]+(?:[-_.][a-z0-9]+)*))?$`)
 
 // parseVersion parses a PEP 440 version.
 func parseVersion(text string) (pep440, bool) {
-	m := versionSyntax.FindStringSubmatch(strings.ToLower(strings.TrimSpace(text)))
+	m := versionSyntax().FindStringSubmatch(strings.ToLower(strings.TrimSpace(text)))
 	if m == nil {
 		return pep440{}, false
 	}

@@ -73,7 +73,7 @@ func (r *Runner) Record(run *Run) Record {
 	defer r.mu.Unlock()
 	out := Record{ID: run.ID, Source: run.Source, Origin: run.Origin, Profile: run.Profile, Title: run.Title, State: run.State,
 		Deliver: run.Deliver, Session: cmp.Or(run.Reply.Session, session), Started: run.Started, Ended: run.Ended, Reply: run.Reply,
-		PID: os.Getpid(), Owner: r.services.id, Attempt: max(run.Attempt, 1)}
+		PID: os.Getpid(), Owner: r.services.own(), Attempt: max(run.Attempt, 1)}
 	if !run.Ended.IsZero() {
 		out.PID = 0
 	}

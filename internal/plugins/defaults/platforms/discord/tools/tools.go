@@ -54,12 +54,12 @@ const (
 	seesContent = 1<<18 | 1<<19
 )
 
-// Discord channel type numbers mapped to readable names.
-var channelKinds = map[int]string{0: "text", 2: "voice", 4: "category", 5: "announcement", 10: "announcement_thread", 11: "public_thread",
+// Readable names of the Discord channel types, indexed by type number. A type without a name here is unknown.
+var channelKinds = [...]string{0: "text", 2: "voice", 4: "category", 5: "announcement", 10: "announcement_thread", 11: "public_thread",
 	12: "private_thread", 13: "stage", 15: "forum", 16: "media"}
 
 // Pattern matching a valid Discord snowflake ID.
-var snowflake = regexp.MustCompile(`^[0-9]{1,24}$`)
+var snowflake = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[0-9]{1,24}$`) })
 
 // refusal represents a non-2xx HTTP response from the Discord API.
 type refusal struct {
@@ -189,9 +189,10 @@ func listing(name string, items []any) string {
 
 // channelKind returns the human-readable name for a Discord channel type number.
 func channelKind(value any) string {
-	n, isNumber := value.(float64)
-	if name, known := channelKinds[int(n)]; isNumber && known {
-		return name
+	if n, isNumber := value.(float64); isNumber {
+		if kind := int(n); kind >= 0 && kind < len(channelKinds) && channelKinds[kind] != "" {
+			return channelKinds[kind]
+		}
 	}
 	return fmt.Sprintf("unknown(%v)", value)
 }
@@ -318,58 +319,58 @@ func change(method, path, done string) func(ctx context.Context, cfg *config.Con
 	}
 }
 
-// init ensures every action is registered in discordconfig.ServerActionNames.
-func init() {
-	for _, each := range actions {
+// actions returns all supported Discord tool actions in display order. Every action must be listed in discordconfig.ServerActionNames,
+// which the Allowed actions setting offers, so building the table panics on an action missing there.
+var actions = sync.OnceValue(func() []action {
+	all := []action{
+		{name: "list_guilds", about: "list servers the bot is in", run: guilds},
+		{name: "server_info", needs: []string{"guild_id"}, about: "server details + member counts", run: server},
+		{name: "list_channels", needs: []string{"guild_id"}, about: "all channels grouped by category", run: channels},
+		{name: "channel_info", needs: []string{"channel_id"}, about: "single channel details", run: channel,
+			forbidden: "Bot cannot view this channel (missing VIEW_CHANNEL)."},
+		{name: "list_roles", needs: []string{"guild_id"}, about: "roles sorted by position", run: roles},
+		{name: "member_info", needs: []string{"guild_id", "user_id"}, about: "lookup a specific member", members: true, run: memberOf,
+			forbidden: "Bot cannot see this guild member (missing Server Members intent or insufficient permissions)."},
+		{name: "search_members", needs: []string{"guild_id", "query"}, about: "find members by name prefix", chat: true, members: true, run: search,
+			forbidden: "Likely missing the Server Members privileged intent. Enable it in the Discord Developer Portal under your bot's settings."},
+		{name: "fetch_messages", needs: []string{"channel_id"}, about: "recent messages, with optional before/after snowflakes", chat: true, run: messages,
+			forbidden: noHistory},
+		{name: "list_pins", needs: []string{"channel_id"}, about: "pinned messages in a channel", run: pins, forbidden: noHistory},
+		{name: "pin_message", needs: []string{"channel_id", "message_id"}, about: "pin a message",
+			asks:      "pin the message {message_id} in the Discord channel {channel_id}",
+			risk:      pinRisk,
+			run:       change(http.MethodPut, "/channels/{channel_id}/pins/{message_id}", "Message {message_id} pinned."),
+			forbidden: noManageMessages + ". Ask the server admin to grant the bot a role with MANAGE_MESSAGES, or a per-channel overwrite."},
+		{name: "unpin_message", needs: []string{"channel_id", "message_id"}, about: "unpin a message",
+			asks:      "unpin the message {message_id} in the Discord channel {channel_id}",
+			risk:      pinRisk,
+			run:       change(http.MethodDelete, "/channels/{channel_id}/pins/{message_id}", "Message {message_id} unpinned."),
+			forbidden: noManageMessages + "."},
+		{name: "delete_message", needs: []string{"channel_id", "message_id"}, about: "delete a message",
+			asks:      "delete the message {message_id} in the Discord channel {channel_id}",
+			risk:      deleteRisk,
+			run:       change(http.MethodDelete, "/channels/{channel_id}/messages/{message_id}", "Message {message_id} deleted."),
+			forbidden: noManageMessages + ", or cannot view the channel/message."},
+		{name: "create_thread", needs: []string{"channel_id", "name"}, about: "create a public thread, with an optional message_id anchor", chat: true,
+			run: thread, forbidden: "Bot lacks CREATE_PUBLIC_THREADS in this channel, or cannot view it."},
+		{name: "add_role", needs: []string{"guild_id", "user_id", "role_id"}, about: "assign a role",
+			asks:      "give the role {role_id} to the member {user_id} of the Discord server {guild_id}",
+			risk:      roleRisk,
+			run:       change(http.MethodPut, "/guilds/{guild_id}/members/{user_id}/roles/{role_id}", "Role {role_id} added to user {user_id}."),
+			forbidden: noRoles + " Roles can only be assigned below the bot's own position in the role hierarchy."},
+		{name: "remove_role", needs: []string{"guild_id", "user_id", "role_id"}, about: "remove a role",
+			asks:      "take the role {role_id} from the member {user_id} of the Discord server {guild_id}",
+			risk:      roleRisk,
+			run:       change(http.MethodDelete, "/guilds/{guild_id}/members/{user_id}/roles/{role_id}", "Role {role_id} removed from user {user_id}."),
+			forbidden: noRoles},
+	}
+	for _, each := range all {
 		if !slices.Contains(discordconfig.ServerActionNames, each.name) {
 			panic("discord: the action " + each.name + " is missing from discordconfig.ServerActionNames")
 		}
 	}
-}
-
-// actions lists all supported Discord tool actions in display order.
-var actions = []action{
-	{name: "list_guilds", about: "list servers the bot is in", run: guilds},
-	{name: "server_info", needs: []string{"guild_id"}, about: "server details + member counts", run: server},
-	{name: "list_channels", needs: []string{"guild_id"}, about: "all channels grouped by category", run: channels},
-	{name: "channel_info", needs: []string{"channel_id"}, about: "single channel details", run: channel,
-		forbidden: "Bot cannot view this channel (missing VIEW_CHANNEL)."},
-	{name: "list_roles", needs: []string{"guild_id"}, about: "roles sorted by position", run: roles},
-	{name: "member_info", needs: []string{"guild_id", "user_id"}, about: "lookup a specific member", members: true, run: memberOf,
-		forbidden: "Bot cannot see this guild member (missing Server Members intent or insufficient permissions)."},
-	{name: "search_members", needs: []string{"guild_id", "query"}, about: "find members by name prefix", chat: true, members: true, run: search,
-		forbidden: "Likely missing the Server Members privileged intent. Enable it in the Discord Developer Portal under your bot's settings."},
-	{name: "fetch_messages", needs: []string{"channel_id"}, about: "recent messages, with optional before/after snowflakes", chat: true, run: messages,
-		forbidden: noHistory},
-	{name: "list_pins", needs: []string{"channel_id"}, about: "pinned messages in a channel", run: pins, forbidden: noHistory},
-	{name: "pin_message", needs: []string{"channel_id", "message_id"}, about: "pin a message",
-		asks:      "pin the message {message_id} in the Discord channel {channel_id}",
-		risk:      pinRisk,
-		run:       change(http.MethodPut, "/channels/{channel_id}/pins/{message_id}", "Message {message_id} pinned."),
-		forbidden: noManageMessages + ". Ask the server admin to grant the bot a role with MANAGE_MESSAGES, or a per-channel overwrite."},
-	{name: "unpin_message", needs: []string{"channel_id", "message_id"}, about: "unpin a message",
-		asks:      "unpin the message {message_id} in the Discord channel {channel_id}",
-		risk:      pinRisk,
-		run:       change(http.MethodDelete, "/channels/{channel_id}/pins/{message_id}", "Message {message_id} unpinned."),
-		forbidden: noManageMessages + "."},
-	{name: "delete_message", needs: []string{"channel_id", "message_id"}, about: "delete a message",
-		asks:      "delete the message {message_id} in the Discord channel {channel_id}",
-		risk:      deleteRisk,
-		run:       change(http.MethodDelete, "/channels/{channel_id}/messages/{message_id}", "Message {message_id} deleted."),
-		forbidden: noManageMessages + ", or cannot view the channel/message."},
-	{name: "create_thread", needs: []string{"channel_id", "name"}, about: "create a public thread, with an optional message_id anchor", chat: true,
-		run: thread, forbidden: "Bot lacks CREATE_PUBLIC_THREADS in this channel, or cannot view it."},
-	{name: "add_role", needs: []string{"guild_id", "user_id", "role_id"}, about: "assign a role",
-		asks:      "give the role {role_id} to the member {user_id} of the Discord server {guild_id}",
-		risk:      roleRisk,
-		run:       change(http.MethodPut, "/guilds/{guild_id}/members/{user_id}/roles/{role_id}", "Role {role_id} added to user {user_id}."),
-		forbidden: noRoles + " Roles can only be assigned below the bot's own position in the role hierarchy."},
-	{name: "remove_role", needs: []string{"guild_id", "user_id", "role_id"}, about: "remove a role",
-		asks:      "take the role {role_id} from the member {user_id} of the Discord server {guild_id}",
-		risk:      roleRisk,
-		run:       change(http.MethodDelete, "/guilds/{guild_id}/members/{user_id}/roles/{role_id}", "Role {role_id} removed from user {user_id}."),
-		forbidden: noRoles},
-}
+	return all
+})
 
 func guilds(ctx context.Context, cfg *config.Config, _ arguments) (string, error) {
 	answer, err := request(ctx, cfg, http.MethodGet, "/users/@me/guilds", nil, nil, callLimit)
@@ -636,6 +637,10 @@ func detect(ctx context.Context, cfg *config.Config) (sight, error) {
 // sight returns cached bot intent capabilities, triggering a background refresh if stale or missing.
 func (r *registrant) sight(cfg *config.Config) sight {
 	token := strings.TrimSpace(cfg.GetString(discordconfig.Token))
+	if token == "" {
+		// Without a bot token there is no application to ask Discord about, and the tools are not offered.
+		return sight{Members: true, Content: true}
+	}
 	key := mark(token)
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -719,7 +724,7 @@ func offering(cfg *config.Config, chat bool, seen sight) []action {
 	}
 	only := allowed(cfg)
 	var out []action
-	for _, each := range actions {
+	for _, each := range actions() {
 		if each.chat == chat && (seen.Members || !each.members) && slices.Contains(only, each.name) {
 			out = append(out, each)
 		}
@@ -727,12 +732,14 @@ func offering(cfg *config.Config, chat bool, seen sight) []action {
 	return out
 }
 
-// Tool descriptions and usage guidance by tool category (true for chat, false for admin).
-var purposes = map[bool][2]string{
-	false: {"Manage a Discord server via the REST API.", "Call list_guilds first to discover guild_ids, then list_channels for channel_ids. " +
-		"Runtime errors will tell you if the bot lacks a specific per-guild permission (e.g. MANAGE_ROLES for add_role)."},
-	true: {"Read and participate in a Discord server.", "Use the channel_id from the current conversation context. Use search_members to " +
-		"look up user IDs by name prefix."},
+// purpose returns the chat tool's description and usage guidance, or the server management tool's when chat is false.
+func purpose(chat bool) (string, string) {
+	if chat {
+		return "Read and participate in a Discord server.", "Use the channel_id from the current conversation context. Use search_members to " +
+			"look up user IDs by name prefix."
+	}
+	return "Manage a Discord server via the REST API.", "Call list_guilds first to discover guild_ids, then list_channels for channel_ids. " +
+		"Runtime errors will tell you if the bot lacks a specific per-guild permission (e.g. MANAGE_ROLES for add_role)."
 }
 
 // schema builds the JSON Schema for a Discord tool from its offered actions.
@@ -747,7 +754,8 @@ func schema(offered []action, seen sight, chat bool) map[string]any {
 			blind = append(blind, each.name)
 		}
 	}
-	description := purposes[chat][0] + "\n\nAvailable actions:\n" + strings.Join(lines, "\n") + "\n\n" + purposes[chat][1]
+	opening, guide := purpose(chat)
+	description := opening + "\n\nAvailable actions:\n" + strings.Join(lines, "\n") + "\n\n" + guide
 	if len(blind) > 0 && seen.Detected && !seen.Content {
 		description += "\n\nNOTE: Bot does NOT have the MESSAGE_CONTENT privileged intent. " + strings.Join(blind, " and ") + " will return " +
 			"message metadata (author, timestamps, attachments, reactions, pin state) but `content` will be empty for messages not sent " +
@@ -788,13 +796,14 @@ func (r *registrant) run(chat bool) tools.Handler {
 		wanted := a.text("action")
 		var own []string
 		var found *action
-		for i, each := range actions {
+		all := actions()
+		for i, each := range all {
 			if each.chat != chat {
 				continue
 			}
 			own = append(own, each.name)
 			if each.name == wanted {
-				found = &actions[i]
+				found = &all[i]
 			}
 		}
 		if found == nil {
@@ -817,8 +826,9 @@ func (r *registrant) run(chat bool) tools.Handler {
 			return failed(fmt.Sprintf("Missing required parameters for %q: %s", wanted, strings.Join(missing, ", ")), nil)
 		}
 		// Validate snowflake IDs so parameters cannot inject path traversal segments.
+		ids := snowflake()
 		for _, name := range []string{"guild_id", "channel_id", "user_id", "role_id", "message_id", "before", "after"} {
-			if value := a.text(name); value != "" && !snowflake.MatchString(value) {
+			if value := a.text(name); value != "" && !ids.MatchString(value) {
 				return failed(fmt.Sprintf("%s must be a numeric Discord ID, got %q", name, value), nil)
 			}
 		}
@@ -867,7 +877,7 @@ func (r *registrant) Tools() []tools.Def {
 	def := func(name, title, about string, chat bool) tools.Def {
 		var own []action
 		var risks []string
-		for _, each := range actions {
+		for _, each := range actions() {
 			if each.chat == chat {
 				own = append(own, each)
 				if each.risk != "" && !slices.Contains(risks, each.risk) {

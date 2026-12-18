@@ -123,17 +123,17 @@ func TestHistoryReplaysToTheDeclaredSchema(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, name := range slices.Sorted(maps.Keys(shape.Tables)) {
-		if _, ok := schemaHistory[name]; !ok {
+		if _, ok := schemaHistory()[name]; !ok {
 			t.Errorf("table %s is declared in the schema but missing from schemaHistory in layout.go", name)
 		}
 	}
-	for _, name := range slices.Sorted(maps.Keys(schemaHistory)) {
+	for _, name := range slices.Sorted(maps.Keys(schemaHistory())) {
 		table, ok := shape.Tables[name]
 		if !ok {
 			t.Errorf("schemaHistory in layout.go has removed table %s; remove its entry", name)
 			continue
 		}
-		for i, e := range schemaHistory[name].events {
+		for i, e := range schemaHistory()[name].events {
 			fields := strings.Fields(e.label)
 			if len(fields) < 3 {
 				t.Errorf("event %d for %s has invalid label %q; expected number, timestamp, and summary", i+1, name, e.label)

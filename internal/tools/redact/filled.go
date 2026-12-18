@@ -14,11 +14,11 @@ const filledMark = "«redacted-vault-secret»"
 // Maximum number of vault-filled values retained per profile (oldest evicted first).
 const filledKept = 64
 
-// Tracks vault-autofilled values per profile so tool outputs never leak echoed passwords.
-var filled = struct {
+// Tracks vault-autofilled values per profile so tool outputs never leak echoed passwords. Fill makes the map on its first write.
+var filled struct {
 	mu     sync.Mutex
 	values map[string][]string
-}{values: map[string][]string{}}
+}
 
 // Fill records a vault-filled value for profile along with its newline-stripped variant.
 func Fill(profile, value string) {
@@ -37,6 +37,9 @@ func Fill(profile, value string) {
 	}
 	if len(kept) > filledKept {
 		kept = kept[len(kept)-filledKept:]
+	}
+	if filled.values == nil {
+		filled.values = map[string][]string{}
 	}
 	filled.values[profile] = kept
 }
@@ -87,11 +90,12 @@ func scrubbed(text string, values []string, mark string) string {
 const gotKept = 256
 
 // Stores runtime-acquired secrets per profile (empty key applies globally) and notifies the registered listener on new additions.
-var got = struct {
+// Got makes the map on its first write.
+var got struct {
 	mu     sync.Mutex
 	values map[string][]string
 	heard  func(profile string)
-}{values: map[string][]string{}}
+}
 
 // Got records runtime secrets for profile (empty for all profiles) and notifies the listener before returning
 // if any new value of length >= Least was added.
@@ -105,6 +109,9 @@ func Got(profile string, values ...string) {
 	}
 	if len(kept) > gotKept {
 		kept = kept[len(kept)-gotKept:]
+	}
+	if got.values == nil {
+		got.values = map[string][]string{}
 	}
 	got.values[profile] = kept
 	heard := got.heard

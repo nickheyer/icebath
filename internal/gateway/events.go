@@ -20,7 +20,7 @@ import (
 const menuEvery = time.Minute
 
 // selector is the emoji variation selector (U+FE0F) that may appear on reaction emoji.
-var selector = string(rune(0xFE0F))
+const selector = "\uFE0F"
 
 // reactionAuthor is the author key used when storing user reactions in the session transcript.
 const reactionAuthor = "user"
@@ -74,7 +74,7 @@ func (g *Gateway) reacted(ctx context.Context, link *Link, message Message) {
 	if r == nil {
 		return
 	}
-	choice, answers := reactionAnswers[strings.ReplaceAll(reaction.Emoji, selector, "")]
+	choice, answers := reactionAnswers()[strings.ReplaceAll(reaction.Emoji, selector, "")]
 	place, keyed := keycapOf(reaction.Emoji)
 	r.mu.Lock()
 	id, session, prompt := "", r.Session, false

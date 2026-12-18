@@ -28,17 +28,40 @@ type Filter struct {
 	Limit int
 }
 
-// SQL ORDER BY clauses keyed by Filter.Sort names.
-var sorts = map[string]string{
-	"assignee":       "assignee ASC, created_at ASC, id ASC",
-	"completed-desc": "completed_at DESC NULLS LAST, id DESC",
-	"created":        "created_at ASC, id ASC",
-	"created-desc":   "created_at DESC, id DESC",
-	"priority":       "priority ASC, created_at ASC, id ASC",
-	"priority-desc":  "priority DESC, created_at ASC, id ASC",
-	"status":         "status ASC, created_at ASC, id ASC",
-	"title":          "title ASC, id ASC",
-	"updated":        "started_at DESC NULLS LAST, created_at DESC, id DESC",
+// priorityOrder is the SQL ORDER BY clause for the priority-desc sort, the default for Filter.Sort.
+const priorityOrder = "priority DESC, created_at ASC, id ASC"
+
+// SQL ORDER BY clauses for Filter.Sort names, in name order.
+var sorts = []struct{ name, clause string }{
+	{"assignee", "assignee ASC, created_at ASC, id ASC"},
+	{"completed-desc", "completed_at DESC NULLS LAST, id DESC"},
+	{"created", "created_at ASC, id ASC"},
+	{"created-desc", "created_at DESC, id DESC"},
+	{"priority", "priority ASC, created_at ASC, id ASC"},
+	{"priority-desc", priorityOrder},
+	{"status", "status ASC, created_at ASC, id ASC"},
+	{"title", "title ASC, id ASC"},
+	{"updated", "started_at DESC NULLS LAST, created_at DESC, id DESC"},
+}
+
+// sortClause returns the SQL ORDER BY clause for a Filter.Sort name and whether the name is one of sorts.
+func sortClause(name string) (string, bool) {
+	for _, sort := range sorts {
+		if sort.name == name {
+			return sort.clause, true
+		}
+	}
+	return "", false
+}
+
+// sortNames returns the Filter.Sort names in sorted order.
+func sortNames() []string {
+	names := make([]string, len(sorts))
+	for i, sort := range sorts {
+		names[i] = sort.name
+	}
+	slices.Sort(names)
+	return names
 }
 
 // SQL columns matching scanComment field order.
@@ -191,12 +214,11 @@ func (filter Filter) query(columns string) (string, []any, error) {
 	if !filter.Archived && status != Archived {
 		query += " AND status != 'archived'"
 	}
-	order := sorts["priority-desc"]
+	order := priorityOrder
 	if word := strings.ToLower(strings.TrimSpace(filter.Sort)); word != "" {
-		clause, ok := sorts[word]
+		clause, ok := sortClause(word)
 		if !ok {
-			return "", nil, fmt.Errorf("Sort order must be one of %s, got %s.", strs.Or(slices.Sorted(maps.Keys(sorts))),
-				filter.Sort)
+			return "", nil, fmt.Errorf("Sort order must be one of %s, got %s.", strs.Or(sortNames()), filter.Sort)
 		}
 		order = clause
 	}
@@ -209,7 +231,7 @@ func (filter Filter) query(columns string) (string, []any, error) {
 
 // Lane returns unclaimed tasks in status ordered by descending priority then age.
 func (s *Store) Lane(ctx context.Context, status string) ([]Task, error) {
-	return listed(ctx, s, scanTask, `SELECT `+taskColumns+` FROM tasks WHERE status = ? AND claim = '' ORDER BY `+sorts["priority-desc"],
+	return listed(ctx, s, scanTask, `SELECT `+taskColumns+` FROM tasks WHERE status = ? AND claim = '' ORDER BY `+priorityOrder,
 		status)
 }
 

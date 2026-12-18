@@ -32,8 +32,15 @@ var (
 	// ErrSecretSkipped means the person declined to enter the secret.
 	ErrSecretSkipped = errors.New("Secret setup was skipped.")
 	// ErrSecretTimedOut means nobody answered the prompt in time.
-	ErrSecretTimedOut = errors.New("Nobody entered the secret within " + strs.Span(SecretWait) + ".")
+	ErrSecretTimedOut error = secretTimeout{}
 )
+
+// secretTimeout is the error type behind ErrSecretTimedOut. Its text names SecretWait in words when it is read.
+type secretTimeout struct{}
+
+func (secretTimeout) Error() string {
+	return "Nobody entered the secret within " + strs.Span(SecretWait) + "."
+}
 
 // SecretAsk describes a pending masked prompt for a secret that a skill being loaded needs.
 type SecretAsk struct {

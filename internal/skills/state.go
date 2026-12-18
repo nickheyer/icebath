@@ -76,7 +76,7 @@ func (s *Scope) Standing(surface string) Standing {
 // State returns the display state for a skill given its load name and declared name.
 func (st Standing) State(load, name string) string {
 	switch {
-	case Essential[load]:
+	case Essential(load):
 		return AlwaysOn
 	case st.everywhere[load] || st.everywhere[name]:
 		return Off
@@ -106,7 +106,7 @@ func CategoryTitle(category string) string {
 	for i, part := range parts {
 		words := strings.FieldsFunc(part, func(r rune) bool { return r == '-' || r == '_' || r == ' ' })
 		for j, word := range words {
-			if spelled, ok := spellings[strings.ToLower(word)]; ok {
+			if spelled, ok := spelling(strings.ToLower(word)); ok {
 				words[j] = spelled
 			}
 		}
@@ -115,10 +115,47 @@ func CategoryTitle(category string) string {
 	return strings.Join(parts, " › ")
 }
 
-// spellings maps lowercase acronyms and brand words to canonical display casing.
-var spellings = map[string]string{
-	"ai": "AI", "api": "API", "apis": "APIs", "cli": "CLI", "devops": "DevOps", "github": "GitHub", "gpu": "GPU", "ios": "iOS", "llm": "LLM",
-	"llms": "LLMs", "macos": "macOS", "mcp": "MCP", "ml": "ML", "mlops": "MLOps", "pdf": "PDF", "sql": "SQL", "ui": "UI", "ux": "UX",
+// spelling returns how a lowercase acronym or brand word is displayed and reports whether word is one.
+func spelling(word string) (string, bool) {
+	switch word {
+	case "ai":
+		return "AI", true
+	case "api":
+		return "API", true
+	case "apis":
+		return "APIs", true
+	case "cli":
+		return "CLI", true
+	case "devops":
+		return "DevOps", true
+	case "github":
+		return "GitHub", true
+	case "gpu":
+		return "GPU", true
+	case "ios":
+		return "iOS", true
+	case "llm":
+		return "LLM", true
+	case "llms":
+		return "LLMs", true
+	case "macos":
+		return "macOS", true
+	case "mcp":
+		return "MCP", true
+	case "ml":
+		return "ML", true
+	case "mlops":
+		return "MLOps", true
+	case "pdf":
+		return "PDF", true
+	case "sql":
+		return "SQL", true
+	case "ui":
+		return "UI", true
+	case "ux":
+		return "UX", true
+	}
+	return "", false
 }
 
 // CategoryAbout returns the category description from DESCRIPTION.md in the first matching skills root.
@@ -154,7 +191,7 @@ func (s *Scope) KeepOff(names []string, surface string) error {
 		if name = strings.TrimSpace(name); name == "" {
 			continue
 		}
-		if Essential[name] {
+		if Essential(name) {
 			return alwaysOn(name)
 		}
 		set[name] = true
@@ -206,9 +243,9 @@ func (s *Scope) SetDisabled(names []string, enabled bool, surface string) ([]str
 		name = strings.TrimSpace(name)
 		switch {
 		case name == "":
-		case Essential[name] && !enabled:
+		case Essential(name) && !enabled:
 			return nil, alwaysOn(name)
-		case Essential[name], current[name] == !enabled:
+		case Essential(name), current[name] == !enabled:
 		default:
 			current[name] = !enabled
 			changed = append(changed, name)
@@ -250,7 +287,7 @@ func (r *Registry) Guard(cfg *config.Config) {
 	cfg.Guard(skillsconfig.Disabled, config.Guard{
 		Check: func(_ *config.Config, _ string, value any) error {
 			for _, name := range listed(value) {
-				if Essential[strings.TrimSpace(name)] {
+				if Essential(strings.TrimSpace(name)) {
 					return alwaysOn(name)
 				}
 			}
@@ -285,7 +322,7 @@ func (r *Registry) checkApps(_ *config.Config, key string, value any) error {
 			return unknownApp(app)
 		}
 		for _, name := range listed(names) {
-			if Essential[strings.TrimSpace(name)] {
+			if Essential(strings.TrimSpace(name)) {
 				return alwaysOn(name)
 			}
 		}

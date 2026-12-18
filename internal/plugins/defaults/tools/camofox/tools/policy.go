@@ -10,9 +10,9 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
-	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode/utf16"
 	"unicode/utf8"
 
@@ -132,8 +132,6 @@ func (s *scope) secretURL(raw string) map[string]any {
 	return nil
 }
 
-var camofoxPrivateSuffixes = []string{".localhost", ".local", ".lan", ".internal"}
-
 // navigationPolicy normalizes raw and blocks URLs with non-HTTP(S) schemes, secrets, cloud metadata endpoints, private addresses, or policy-denied hosts.
 func (s *scope) navigationPolicy(raw string) (string, map[string]any) {
 	if refused := s.secretURL(raw); refused != nil {
@@ -147,34 +145,22 @@ func (s *scope) navigationPolicy(raw string) (string, map[string]any) {
 	if trimmed == "about:blank" || strings.HasPrefix(trimmed, "about:blank#") {
 		return trimmed, nil
 	}
-	parsed, err := url.Parse(trimmed)
-	if err != nil || parsed.Scheme == "" {
-		return raw, policyErr("Blocked: URL must use http:// or https://")
-	}
-	scheme := strings.ToLower(parsed.Scheme)
-	if scheme != "http" && scheme != "https" {
-		return raw, policyErr(fmt.Sprintf("Blocked: unsupported URL scheme %q (only http:// and https:// are allowed)", scheme))
-	}
-	if parsed.Host == "" {
-		return raw, policyErr("Blocked: URL is missing a host")
-	}
-	if web.AlwaysBlocked(raw) {
-		return raw, policyErr("Blocked: URL targets a cloud metadata endpoint")
-	}
-	if !s.cfg.GetBool(browserconfig.PrivateURLs) {
+	rewrittenLoopback := false
+	if parsed, err := url.Parse(trimmed); err == nil {
 		hostname := strings.TrimRight(strings.ToLower(parsed.Hostname()), ".")
-		rewrittenLoopback := s.flag(camofoxconfig.RewriteLoopbackEnv, camofoxconfig.RewriteLoopback) && loopbackHost(hostname)
-		if !rewrittenLoopback {
-			if hostname == "localhost" || slices.ContainsFunc(camofoxPrivateSuffixes, func(suffix string) bool { return strings.HasSuffix(hostname, suffix) }) ||
-				!web.SafeRemote(s.cfg, raw, false) {
-				return raw, policyErr("Blocked: URL targets a private or internal address")
-			}
-		}
+		rewrittenLoopback = s.flag(camofoxconfig.RewriteLoopbackEnv, camofoxconfig.RewriteLoopback) && loopbackHost(hostname)
 	}
-	if blocked := web.Blocked(s.cfg, raw); blocked != nil {
-		return raw, policyErr(blocked.Message, "blocked_by_policy", map[string]any{"host": blocked.Host, "rule": blocked.Rule, "source": blocked.Source})
+	refused := web.Navigation(s.cfg, trimmed, web.Policy{
+		Private: s.cfg.GetBool(browserconfig.PrivateURLs) || rewrittenLoopback,
+		Remote:  true,
+	})
+	if refused == nil {
+		return raw, nil
 	}
-	return raw, nil
+	if refused.Block != nil {
+		return raw, policyErr(refused.Message, "blocked_by_policy", map[string]any{"host": refused.Block.Host, "rule": refused.Block.Rule, "source": refused.Block.Source})
+	}
+	return raw, policyErr(refused.Message)
 }
 
 type risky struct {
@@ -184,19 +170,25 @@ type risky struct {
 
 func compile(pattern string) *regexp2.Regexp { return regexp2.MustCompile(pattern, regexp2.RE2) }
 
-var riskyPatterns = []risky{
-	{compile(`(?i)\bdocument\s*\.\s*cookie\b`), "document.cookie"},
-	{compile(`(?i)\b(?:localStorage|sessionStorage)\b`), "web storage"},
-	{compile(`(?i)\bindexedDB\b`), "IndexedDB"},
-	{compile(`(?i)\bcaches\s*\.\s*(?:open|match|keys)\b`), "Cache Storage"},
-	{compile(`(?i)\bnavigator\s*\.\s*(?:clipboard|credentials|serviceWorker)\b`), "navigator sensitive API"},
-	{compile(`(?i)\b(?:fetch|XMLHttpRequest|WebSocket|EventSource)\s*\(`), "network request"},
-	{compile(`(?i)\bnavigator\s*\.\s*sendBeacon\s*\(`), "network beacon"},
-	{compile(`(?is)\bdocument\s*\.\s*forms\b.*\bvalue\b`), "form value extraction"},
-	{compile(`(?is)\bquerySelector(?:All)?\s*\([^)]*(?:input|textarea|password)[^)]*\).*\bvalue\b`), "form value extraction"},
-}
+// riskyPatterns are the JavaScript constructs that reach browser secrets or send data out, compiled on first use.
+var riskyPatterns = sync.OnceValue(func() []risky {
+	return []risky{
+		{compile(`(?i)\bdocument\s*\.\s*cookie\b`), "document.cookie"},
+		{compile(`(?i)\b(?:localStorage|sessionStorage)\b`), "web storage"},
+		{compile(`(?i)\bindexedDB\b`), "IndexedDB"},
+		{compile(`(?i)\bcaches\s*\.\s*(?:open|match|keys)\b`), "Cache Storage"},
+		{compile(`(?i)\bnavigator\s*\.\s*(?:clipboard|credentials|serviceWorker)\b`), "navigator sensitive API"},
+		{compile(`(?i)\b(?:fetch|XMLHttpRequest|WebSocket|EventSource)\s*\(`), "network request"},
+		{compile(`(?i)\bnavigator\s*\.\s*sendBeacon\s*\(`), "network beacon"},
+		{compile(`(?is)\bdocument\s*\.\s*forms\b.*\bvalue\b`), "form value extraction"},
+		{compile(`(?is)\bquerySelector(?:All)?\s*\([^)]*(?:input|textarea|password)[^)]*\).*\bvalue\b`), "form value extraction"},
+	}
+})
 
-var stringLiteral = compile("(?s)'(?:\\\\.|[^'\\\\])*'|\"(?:\\\\.|[^\"\\\\])*\"|`(?:\\\\.|[^`\\\\])*`")
+// stringLiteral matches a single-quoted, double-quoted or template JavaScript string literal.
+var stringLiteral = sync.OnceValue(func() *regexp2.Regexp {
+	return compile("(?s)'(?:\\\\.|[^'\\\\])*'|\"(?:\\\\.|[^\"\\\\])*\"|`(?:\\\\.|[^`\\\\])*`")
+})
 
 type sensitive struct {
 	token  string
@@ -206,12 +198,16 @@ type sensitive struct {
 
 func token(t, reason string) sensitive { return sensitive{t, compile(`(?i)\b` + t + `\b`), reason} }
 
-var sensitiveTokens = []sensitive{
-	token("cookie", "document.cookie"), token("localStorage", "web storage"), token("sessionStorage", "web storage"), token("indexedDB", "IndexedDB"),
-	token("caches", "Cache Storage"), token("clipboard", "navigator sensitive API"), token("credentials", "navigator sensitive API"),
-	token("serviceWorker", "navigator sensitive API"), token("fetch", "network request"), token("XMLHttpRequest", "network request"),
-	token("WebSocket", "network request"), token("EventSource", "network request"), token("sendBeacon", "network beacon"),
-}
+// sensitiveTokens are the names of sensitive browser APIs looked for as words and inside string literals, compiled on first use.
+var sensitiveTokens = sync.OnceValue(func() []sensitive {
+	return []sensitive{
+		token("cookie", "document.cookie"), token("localStorage", "web storage"), token("sessionStorage", "web storage"),
+		token("indexedDB", "IndexedDB"), token("caches", "Cache Storage"), token("clipboard", "navigator sensitive API"),
+		token("credentials", "navigator sensitive API"), token("serviceWorker", "navigator sensitive API"), token("fetch", "network request"),
+		token("XMLHttpRequest", "network request"), token("WebSocket", "network request"), token("EventSource", "network request"),
+		token("sendBeacon", "network beacon"),
+	}
+})
 
 // literalBody returns the unquoted and unescaped contents of a JS string literal.
 func literalBody(literal string) string {
@@ -334,19 +330,20 @@ func riskyReason(expression string) string {
 	if expression == "" {
 		return ""
 	}
-	for _, p := range riskyPatterns {
+	for _, p := range riskyPatterns() {
 		if searches(p.re, expression) {
 			return p.reason
 		}
 	}
 	var literals strings.Builder
-	m, _ := stringLiteral.FindStringMatch(expression)
+	literal := stringLiteral()
+	m, _ := literal.FindStringMatch(expression)
 	for m != nil {
 		literals.WriteString(literalBody(m.String()))
-		m, _ = stringLiteral.FindNextMatch(m)
+		m, _ = literal.FindNextMatch(m)
 	}
 	lowered := strings.ToLower(literals.String())
-	for _, t := range sensitiveTokens {
+	for _, t := range sensitiveTokens() {
 		if searches(t.word, expression) || strings.Contains(lowered, strings.ToLower(t.token)) {
 			return t.reason
 		}
@@ -439,12 +436,14 @@ func (s *scope) truncate(snapshot string, limit int64) string {
 }
 
 // cutNote matches the truncation footer appended by truncate.
-var cutNote = regexp.MustCompile(`\n?\n\[\.\.\. (\d+) more lines truncated(?:\. Full snapshot: read_file path="([^"]*)" offset=\d+ ` +
-	`limit=200|, use browser_snapshot for full content)\]$`)
+var cutNote = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`\n?\n\[\.\.\. (\d+) more lines truncated(?:\. Full snapshot: read_file path="([^"]*)" offset=\d+ ` +
+		`limit=200|, use browser_snapshot for full content)\]$`)
+})
 
 // Cut strips a truncation footer from snapshot, returning the body, omitted line count, and saved file path.
 func Cut(snapshot string) (string, int, string) {
-	at := cutNote.FindStringSubmatchIndex(snapshot)
+	at := cutNote().FindStringSubmatchIndex(snapshot)
 	if at == nil {
 		return snapshot, 0, ""
 	}

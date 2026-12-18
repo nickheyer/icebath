@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -250,17 +251,22 @@ func packageManager(root string) (string, error) {
 	return "", nil
 }
 
+// lazyRegexp returns an accessor that compiles expr on first use and returns the same regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
+
 var (
 	// Port extracted from start flags or environment assignments.
-	portFlag   = regexp.MustCompile(`(?:--port|-p)\s+([0-9]{2,5})`)
-	portAssign = regexp.MustCompile(`\bPORT=([0-9]{2,5})\b`)
+	portFlag   = lazyRegexp(`(?:--port|-p)\s+([0-9]{2,5})`)
+	portAssign = lazyRegexp(`\bPORT=([0-9]{2,5})\b`)
 	// Target defined on a Makefile rule line.
-	makeTarget = regexp.MustCompile(`^([A-Za-z0-9_.-]+):(?:\s|$)`)
+	makeTarget = lazyRegexp(`^([A-Za-z0-9_.-]+):(?:\s|$)`)
 )
 
 // portOf extracts a port number from command flags or PORT= assignments, returning 0 if none.
 func portOf(command string) int {
-	for _, re := range []*regexp.Regexp{portFlag, portAssign} {
+	for _, re := range []*regexp.Regexp{portFlag(), portAssign()} {
 		if m := re.FindStringSubmatch(command); m != nil {
 			n, _ := strconv.Atoi(m[1])
 			return n
@@ -282,31 +288,45 @@ func dedupe(values ...string) []string {
 	return out
 }
 
-var (
-	scriptRunners = map[string]string{"pnpm": "pnpm %s", "bun": "bun run %s", "yarn": "yarn %s"}
-	nodeInstalls  = map[string]string{"pnpm": "pnpm install", "bun": "bun install", "yarn": "yarn install"}
-	// Node frameworks ordered by detection priority.
-	nodeFrameworks = []struct {
-		packages    []string
-		kind, label string
-		port        int
-	}{
-		{[]string{"next"}, "nextjs", "Next.js", 3000},
-		{[]string{"@sveltejs/kit"}, "sveltekit", "SvelteKit", 5173},
-		{[]string{"astro"}, "astro", "Astro", 4321},
-		{[]string{"@remix-run/dev", "@remix-run/react"}, "remix", "Remix", 3000},
-		{[]string{"react-scripts"}, "cra", "Create React App", 3000},
-		{[]string{"vite"}, "vite", "Vite", 5173},
-	}
-)
+// Node frameworks ordered by detection priority.
+var nodeFrameworks = []struct {
+	packages    []string
+	kind, label string
+	port        int
+}{
+	{[]string{"next"}, "nextjs", "Next.js", 3000},
+	{[]string{"@sveltejs/kit"}, "sveltekit", "SvelteKit", 5173},
+	{[]string{"astro"}, "astro", "Astro", 4321},
+	{[]string{"@remix-run/dev", "@remix-run/react"}, "remix", "Remix", 3000},
+	{[]string{"react-scripts"}, "cra", "Create React App", 3000},
+	{[]string{"vite"}, "vite", "Vite", 5173},
+}
 
 // runScript formats a package manager script invocation, defaulting to npm run.
 func runScript(manager, script string) string {
-	format, ok := scriptRunners[manager]
-	if !ok {
-		format = "npm run %s"
+	format := "npm run %s"
+	switch manager {
+	case "pnpm":
+		format = "pnpm %s"
+	case "bun":
+		format = "bun run %s"
+	case "yarn":
+		format = "yarn %s"
 	}
 	return fmt.Sprintf(format, script)
+}
+
+// nodeInstall returns the dependency install command for a Node package manager, defaulting to npm install.
+func nodeInstall(manager string) string {
+	switch manager {
+	case "pnpm":
+		return "pnpm install"
+	case "bun":
+		return "bun install"
+	case "yarn":
+		return "yarn install"
+	}
+	return "npm install"
 }
 
 // scripts preserves package.json script key ordering alongside decoded values.
@@ -408,11 +428,7 @@ func detectNode(root string, pkg *nodePackage) (*Recipe, error) {
 		}
 		break
 	}
-	install, ok := nodeInstalls[manager]
-	if !ok {
-		install = "npm install"
-	}
-	r.Bootstrap = []string{install}
+	r.Bootstrap = []string{nodeInstall(manager)}
 	r.Build = runners("build", "typecheck")
 	r.Test = runners("test", "check", "lint")
 	names := strings.Join(pkg.Scripts.names, ", ")
@@ -436,7 +452,18 @@ func readText(root, name string) (string, bool) {
 	return text(data), true
 }
 
-var pythonInstalls = map[string]string{"uv": "uv sync", "poetry": "poetry install", "pipenv": "pipenv install"}
+// pythonInstall returns the dependency install command for a Python package manager, or "" when pip installs the dependencies.
+func pythonInstall(manager string) string {
+	switch manager {
+	case "uv":
+		return "uv sync"
+	case "poetry":
+		return "poetry install"
+	case "pipenv":
+		return "pipenv install"
+	}
+	return ""
+}
 
 // detectPython builds a Recipe for Django, FastAPI/Uvicorn, Flask, or generic Python projects.
 func detectPython(root string) (*Recipe, error) {
@@ -456,7 +483,7 @@ func detectPython(root string) (*Recipe, error) {
 	if err != nil {
 		return nil, err
 	}
-	install := pythonInstalls[manager]
+	install := pythonInstall(manager)
 	if install == "" {
 		install = "pip install -r requirements.txt"
 		if pyproject != "" && requirements == "" {
@@ -516,10 +543,10 @@ func detectPython(root string) (*Recipe, error) {
 	return r, nil
 }
 
-// Single-manifest toolchains and their entry files.
+// Single-manifest toolchains and their entry files. Entry paths are relative and use the platform separator.
 var toolchains = []struct{ manifest, label, kind, build, test, start, entry string }{
 	{"go.mod", "Go project", "go", "go build ./...", "go test ./...", "go run .", "main.go"},
-	{"Cargo.toml", "Rust project", "rust", "cargo build", "cargo test", "cargo run", filepath.Join("src", "main.rs")},
+	{"Cargo.toml", "Rust project", "rust", "cargo build", "cargo test", "cargo run", "src" + string(filepath.Separator) + "main.rs"},
 }
 
 // detectToolchain builds a Recipe for Go or Rust projects.
@@ -589,8 +616,9 @@ func detectMake(root string) (*Recipe, error) {
 	}
 	var targets []string
 	defined := map[string]bool{}
+	rule := makeTarget()
 	for _, line := range strings.Split(makefile, "\n") {
-		if m := makeTarget.FindStringSubmatch(line); m != nil {
+		if m := rule.FindStringSubmatch(line); m != nil {
 			targets = append(targets, m[1])
 			defined[m[1]] = true
 		}

@@ -51,8 +51,8 @@ const hint = "You are in Google Chat. Bold, italic, strikethrough, inline code, 
 	"and tables render as plain text blocks. Keep replies concise. To send a local file, put MEDIA:/absolute/path on its own line " +
 	"(requires the user to authorize uploads via /setup-files); public image URLs work without authorization."
 
-// Google Chat markdown dialect using <url|text> links.
-var dialect = func() markup.Dialect {
+// Returns the Google Chat markdown dialect, which writes links as <url|text>.
+var dialect = sync.OnceValue(func() markup.Dialect {
 	d := markup.Stars
 	d.Link = func(text, address string) string {
 		if text == "" || text == address {
@@ -61,7 +61,7 @@ var dialect = func() markup.Dialect {
 		return "<" + address + "|" + text + ">"
 	}
 	return d
-}()
+})
 
 func Register(registry *gateway.Registry) {
 	registry.Register(gateway.Platform{
@@ -69,7 +69,7 @@ func Register(registry *gateway.Registry) {
 		Title:   "Google Chat",
 		About:   "Your Chat app in Google Workspace",
 		Limit:   messageLimit,
-		Render:  func(markdown string) string { return markup.Render(markdown, dialect) },
+		Render:  func(markdown string) string { return markup.Render(markdown, dialect()) },
 		Buttons: true,
 		Hint:    hint,
 		Access:  chatconfig.Shape,

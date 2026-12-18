@@ -150,12 +150,6 @@ func (r *Registry) Take(args []string) ([]string, Given) {
 		}
 		if !taken {
 			rest = append(rest, arg)
-			name, _, inline := strings.Cut(arg, "=")
-			if !inline && (name == "-r" || name == "--resume" || name == "-c" || name == "--continue") &&
-				i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
-				i++
-				rest = append(rest, args[i])
-			}
 		}
 	}
 	return rest, given

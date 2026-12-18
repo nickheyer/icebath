@@ -1,9 +1,12 @@
 package server
 
 import (
+	"errors"
+	"slices"
 	"testing"
 
 	agentfailure "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/failure"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/ladder"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/sessions/authority"
 )
@@ -102,5 +105,50 @@ func TestAProviderFailedTurnStoresTheVerdictOfItsCard(t *testing.T) {
 	}
 	if value["completed"] != false || value["failed"] != true {
 		t.Errorf("got completed=%v, failed=%v for failed turn", value["completed"], value["failed"])
+	}
+}
+
+// Verify that billing failures, listed reasoning levels, and quoted counts are found in provider errors, that model IDs are put in
+// canonical form and written into the prompt, and that retry ladder failures get their labels.
+func TestProviderErrorWordsAndModelLines(t *testing.T) {
+	for message, want := range map[string]bool{"Insufficient Funds on the account": true, "insufficient_quota": true, "context too long": false} {
+		if got := billingWords().MatchString(message); got != want {
+			t.Errorf("billingWords matches %q = %v, want %v", message, got, want)
+		}
+	}
+	refused := errors.New("Unsupported value. Supported levels: low, medium, HIGH, turbo")
+	if got, want := levelsOf(refused, nil), []string{"low", "medium", "high"}; !slices.Equal(got, want) {
+		t.Errorf("levelsOf = %q, want %q", got, want)
+	}
+	if got, want := levelsOf(refused, []string{"high"}), []string{"high"}; !slices.Equal(got, want) {
+		t.Errorf("levelsOf with known levels = %q, want %q", got, want)
+	}
+	if got := levelsOf(errors.New("reasoning is mandatory"), nil); got != nil {
+		t.Errorf("levelsOf without a list = %q, want nil", got)
+	}
+	for message, want := range map[string]bool{"requested 12345 tokens": true, "over by 123": false, "too large": false} {
+		if got := quotedCount().MatchString(message); got != want {
+			t.Errorf("quotedCount matches %q = %v, want %v", message, got, want)
+		}
+	}
+	for id, want := range map[string]string{"Projects/p1/locations/us/publishers/Acme/models/Model-A": "acme/model-a",
+		"publishers/acme/models/model-c": "acme/model-c", " Vendor/Model-B ": "vendor/model-b"} {
+		if got := canonicalModel(id); got != want {
+			t.Errorf("canonicalModel(%q) = %q, want %q", id, got, want)
+		}
+	}
+	prompt := "Intro\nModel: model-x\nProvider: vendor-x\nModel: model-y\nProvider: vendor-y\nend"
+	if got, want := renamed(prompt, provider.Route{Model: "model-b", Provider: "vendor-b"}),
+		"Intro\nModel: model-x\nProvider: vendor-x\nModel: model-b\nProvider: vendor-b\nend"; got != want {
+		t.Errorf("renamed = %q, want %q", got, want)
+	}
+	if got := renamed(prompt, provider.Route{}); got != prompt {
+		t.Errorf("renamed without a route = %q, want the prompt unchanged", got)
+	}
+	for failure, want := range map[ladder.Failure]string{ladder.Overloaded: FailureOverloaded, ladder.Outage: FailureOutage,
+		ladder.Limited: FailureLimited, ladder.Unreached: FailureUnreached, ladder.Never: ""} {
+		if got := failureName(failure); got != want {
+			t.Errorf("failureName(%d) = %q, want %q", failure, got, want)
+		}
 	}
 }

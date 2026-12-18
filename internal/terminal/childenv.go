@@ -6,7 +6,6 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -72,6 +71,10 @@ type secrets struct {
 	names map[string]bool
 }
 
+// secrets reads the settings through one snapshot (Reading), so the sections are built once and each layer file, pin file and variable
+// is read once for the call instead of once for every setting. The answer is worked out again on every call: the sections come from
+// registrants whose state, such as the installed extensions and skills, changes without any signal the settings carry, so a list kept
+// between calls could miss a credential added since.
 func (t *Terminal) secrets(cfg *config.Config) secrets {
 	names := map[string]bool{}
 	add := func(variables []string) {
@@ -82,8 +85,9 @@ func (t *Terminal) secrets(cfg *config.Config) secrets {
 		}
 	}
 	add(blocked)
-	add(credentialNames(cfg))
-	for _, section := range cfg.Sections() {
+	read := cfg.Reading()
+	add(credentialNames(read))
+	for _, section := range read.Sections() {
 		for _, setting := range section.Settings {
 			if setting.Secret || setting.Private {
 				add(setting.Env)
@@ -112,21 +116,21 @@ func (s secrets) has(name string) bool {
 }
 
 // numberedSibling matches the rotation-pool suffix of a key's siblings (<KEY>_2, <KEY>_3).
-var numberedSibling = regexp.MustCompile(`_\d+$`)
+var numberedSibling = lazyRegexp(`_\d+$`)
 
 // reference matches a ${NAME} or ${env:NAME} reference in a written setting value; wholeReference matches a value that is only one.
 var (
-	reference      = regexp.MustCompile(`\$\{(?:env:)?([A-Za-z_][A-Za-z0-9_]*)\}`)
-	wholeReference = regexp.MustCompile(`^\$\{(?:env:)?([A-Za-z_][A-Za-z0-9_]*)\}$`)
+	reference      = lazyRegexp(`\$\{(?:env:)?([A-Za-z_][A-Za-z0-9_]*)\}`)
+	wholeReference = lazyRegexp(`^\$\{(?:env:)?([A-Za-z_][A-Za-z0-9_]*)\}$`)
 )
 
 // pointerField matches a stored field naming the variable a credential is read from (key_env, api_key_env, token_env, secret_env), and
 // credentialField one holding a credential value (key, api_key, token, secret, password). Both are matched by shape, so a reader added
 // anywhere in the settings is covered without listing it.
 var (
-	pointerField    = regexp.MustCompile(`(?:^|_)(?:key|token|secret|password)_env$`)
-	credentialField = regexp.MustCompile(`(?:^|_)(?:key|token|secret|password)$`)
-	camelBoundary   = regexp.MustCompile(`([a-z0-9])([A-Z])`)
+	pointerField    = lazyRegexp(`(?:^|_)(?:key|token|secret|password)_env$`)
+	credentialField = lazyRegexp(`(?:^|_)(?:key|token|secret|password)$`)
+	camelBoundary   = lazyRegexp(`([a-z0-9])([A-Z])`)
 )
 
 // credentialNames returns the variables the profile's settings point a credential at, which no fixed list can know: the value of a
@@ -136,8 +140,9 @@ var (
 func credentialNames(cfg *config.Config) []string {
 	seen := map[string]bool{}
 	var out []string
+	named, referenced := envName(), reference()
 	add := func(name string) {
-		if name = strings.TrimSpace(name); envName.MatchString(name) && !seen[name] {
+		if name = strings.TrimSpace(name); named.MatchString(name) && !seen[name] {
 			seen[name] = true
 			out = append(out, name)
 		}
@@ -148,7 +153,7 @@ func credentialNames(cfg *config.Config) []string {
 		}
 		for _, setting := range section.Settings {
 			if setting.Secret || setting.Private {
-				for _, match := range reference.FindAllStringSubmatch(Written(cfg, setting.Key), -1) {
+				for _, match := range referenced.FindAllStringSubmatch(Written(cfg, setting.Key), -1) {
 					add(match[1])
 				}
 			}
@@ -166,17 +171,18 @@ func credentialsIn(cfg *config.Config, node any, add func(string)) {
 			credentialsIn(cfg, item, add)
 		}
 	case map[string]any:
+		boundary, pointer, whole, valued, referenced := camelBoundary(), pointerField(), wholeReference(), credentialField(), reference()
 		for key, item := range value {
-			field := strings.ToLower(camelBoundary.ReplaceAllString(key, "${1}_${2}"))
+			field := strings.ToLower(boundary.ReplaceAllString(key, "${1}_${2}"))
 			text, isText := item.(string)
 			switch {
-			case isText && pointerField.MatchString(field):
-				if match := wholeReference.FindStringSubmatch(strings.TrimSpace(text)); match != nil {
+			case isText && pointer.MatchString(field):
+				if match := whole.FindStringSubmatch(strings.TrimSpace(text)); match != nil {
 					text = cfg.Getenv(match[1])
 				}
 				add(text)
-			case isText && credentialField.MatchString(field):
-				for _, match := range reference.FindAllStringSubmatch(text, -1) {
+			case isText && valued.MatchString(field):
+				for _, match := range referenced.FindAllStringSubmatch(text, -1) {
 					add(match[1])
 				}
 			case field != "env":
@@ -190,9 +196,9 @@ func credentialsIn(cfg *config.Config, node any, add func(string)) {
 // operator or server declared: managed and internal secrets, the variables its settings point a credential at (credentialNames), and a
 // numbered rotation sibling of any of them (<KEY>_2). It is resolved per call, since settings and managed names differ per profile.
 func (t *Terminal) Consumed(cfg *config.Config, names []string) []string {
-	known := t.secrets(cfg)
+	known, sibling := t.secrets(cfg), numberedSibling()
 	consumed := func(name string) bool {
-		return known.managed(name) || known.managed(numberedSibling.ReplaceAllString(strings.ToUpper(name), ""))
+		return known.managed(name) || known.managed(sibling.ReplaceAllString(strings.ToUpper(name), ""))
 	}
 	var out []string
 	for _, name := range names {
@@ -255,10 +261,10 @@ func (t *Terminal) passthrough(cfg *config.Config, known secrets) map[string]boo
 // skillValues filters skill-requested variables, removing every credential the profile consumes: icebath-managed and internal secrets,
 // the variables its settings point a credential at, and the numbered rotation siblings of any of them (the set Consumed reports).
 func (t *Terminal) skillValues(cfg *config.Config, values map[string]string) map[string]string {
-	known := t.secrets(cfg)
+	known, sibling := t.secrets(cfg), numberedSibling()
 	out := map[string]string{}
 	for name, value := range values {
-		if known.managed(name) || known.managed(numberedSibling.ReplaceAllString(strings.ToUpper(name), "")) {
+		if known.managed(name) || known.managed(sibling.ReplaceAllString(strings.ToUpper(name), "")) {
 			log.Warn().Str("name", name).
 				Msg("env passthrough: refused icebath-managed skill variable, keeping variable hidden")
 			continue
@@ -290,6 +296,7 @@ func (t *Terminal) SessionEnv(cfg *config.Config, session string) map[string]str
 
 // childEnv constructs ChildEnv from base, merging needed variables into both the environment and passthrough set.
 func (t *Terminal) childEnv(cfg *config.Config, base, extra, needed map[string]string) map[string]string {
+	t.sweepScopes()
 	known := t.secrets(cfg)
 	passed := t.passthrough(cfg, known)
 	for name := range needed {
@@ -374,13 +381,19 @@ func (t *Terminal) forwarded(cfg *config.Config, known secrets, passed map[strin
 	return out
 }
 
-// machineWide lists shared machine variables that sandboxes never unset.
-var machineWide = map[string]bool{"ICEBATH_HOME": true, "ICEBATH_PROFILE": true, "PATH": true, "HOME": true, "USER": true, "LANG": true, "LC_ALL": true,
-	"TZ": true, "PWD": true, "SHELL": true, "TMPDIR": true, "VIRTUAL_ENV": true, "PYTHONPATH": true, "SSL_CERT_FILE": true}
+// machineWide reports whether name, matched exactly, is a shared machine variable that sandboxes never unset.
+func machineWide(name string) bool {
+	switch name {
+	case "ICEBATH_HOME", "ICEBATH_PROFILE", "PATH", "HOME", "USER", "LANG", "LC_ALL", "TZ", "PWD", "SHELL", "TMPDIR", "VIRTUAL_ENV",
+		"PYTHONPATH", "SSL_CERT_FILE":
+		return true
+	}
+	return false
+}
 
 // MachineWide reports whether name (case-insensitive) is a shared machine variable never withheld from commands.
 func MachineWide(name string) bool {
-	return machineWide[strings.ToUpper(name)]
+	return machineWide(strings.ToUpper(name))
 }
 
 // Forward returns variables to set in a remote sandbox and a sorted list of missing names to unset (excluding machine-wide variables such as PATH).
@@ -397,8 +410,10 @@ func (t *Terminal) Forward(cfg *config.Config, extra map[string]string, names ..
 		names = append(names, name)
 	}
 	var unset []string
+	named := envName()
 	for _, name := range names {
-		if _, ok := values[name]; ok || !envName.MatchString(name) || machineWide[name] || strings.HasPrefix(name, "TERMINAL_") || slices.Contains(unset, name) {
+		if _, ok := values[name]; ok || !named.MatchString(name) || machineWide(name) || strings.HasPrefix(name, "TERMINAL_") ||
+			slices.Contains(unset, name) {
 			continue
 		}
 		unset = append(unset, name)

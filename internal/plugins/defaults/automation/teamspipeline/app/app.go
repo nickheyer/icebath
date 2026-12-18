@@ -122,7 +122,7 @@ func timeOf(at *timestamppb.Timestamp) time.Time {
 
 // drawable sanitizes text from Microsoft Teams or the pipeline service for safe terminal display while preserving line breaks.
 func drawable(text string) string {
-	return term.StripToolMetadata(term.SanitizeDisplay(text))
+	return term.CleanText(text)
 }
 
 // plain collapses drawable text onto a single line.

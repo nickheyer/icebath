@@ -80,9 +80,15 @@ type Diagnostics struct {
 	// Shutdown and user notification callbacks, nil until wired by main.
 	end  func()
 	tell func(profile, text string)
-	// Cancels background profiling and monitoring, and waits for completion.
+	// The background work that Start, Activate and Guarding begin ends with ctx, which stop cancels, and done counts it so Close waits
+	// for it. Both ctx and stop are nil until one of those calls starts something.
+	ctx  context.Context
 	stop context.CancelFunc
 	done sync.WaitGroup
+	// Set once Close began, after which spawn refuses work
+	closed bool
+	// Set once Activate started the service manager checks, and once Guarding started the liveness watchdog
+	activated, guarded bool
 	// Shutdown details when the monitor stops the process, nil otherwise.
 	ended *Ended
 	// Most recent dump written by this process, zero if none.
@@ -105,7 +111,8 @@ type Diagnostics struct {
 	profiling sync.Mutex
 	// Held while a memory dump is written, so two dumps never collect and write at once
 	dumping sync.Mutex
-	// launchd's live exit timeout for this process's job, read at start, or zero when launchd does not run it or it could not be read
+	// launchd's live exit timeout for this process's job, read by Activate, or zero before that, when launchd does not run it or it could
+	// not be read
 	launchd time.Duration
 }
 
@@ -179,15 +186,15 @@ func (d *Diagnostics) Telling(tell func(profile, text string)) {
 	d.tell = tell
 }
 
-// Start launches configured CPU profiling, startup memory dumps, and the memory monitor.
+// Start launches configured CPU profiling, startup memory dumps, and the memory monitor. A Start after Close starts nothing.
 func (d *Diagnostics) Start() {
-	ctx, stop := context.WithCancel(context.Background())
 	d.mu.Lock()
-	d.stop = stop
+	closed := d.closed
 	d.mu.Unlock()
+	if closed {
+		return
+	}
 	d.judge()
-	d.aligned()
-	d.exitTimed(ctx)
 	if asked := strings.TrimSpace(d.config.GetString(diagnosticsconfig.CPUProfile)); asked != "" {
 		path, moved := d.profilePath(asked)
 		if moved {
@@ -200,16 +207,16 @@ func (d *Diagnostics) Start() {
 			d.mu.Lock()
 			d.cpu = cpu
 			d.mu.Unlock()
-			d.done.Go(func() {
-				cpu.run(ctx)
-				d.mu.Lock()
-				d.cpu = nil
-				d.mu.Unlock()
-			})
+			if !d.spawn(func(ctx context.Context) { d.recordCPU(ctx, cpu) }) {
+				// Close came first, so the profile ends at once and still writes what it recorded.
+				ended, end := context.WithCancel(context.Background())
+				end()
+				d.recordCPU(ended, cpu)
+			}
 		}
 	}
 	if d.config.GetBool(diagnosticsconfig.DumpAtStart) {
-		d.done.Go(func() {
+		d.spawn(func(context.Context) {
 			if dump, err := d.Dump(Manual); err != nil {
 				log.Warn().Err(err).Msg("Failed to write startup memory dump")
 			} else {
@@ -217,16 +224,56 @@ func (d *Diagnostics) Start() {
 			}
 		})
 	}
-	d.done.Go(func() {
+	d.spawn(func(ctx context.Context) {
 		d.sampleHost(time.Now())
 		d.watch(ctx)
 	})
-	d.done.Go(func() { d.guard(ctx) })
 }
 
-// Close stops CPU profiling and the memory monitor, returning *Ended if the monitor triggered shutdown.
+// recordCPU records the continuous CPU profile from settings until ctx ends.
+func (d *Diagnostics) recordCPU(ctx context.Context, cpu *cpuProfile) {
+	cpu.run(ctx)
+	d.mu.Lock()
+	d.cpu = nil
+	d.mu.Unlock()
+}
+
+// Activate starts, once, the service manager checks that a stop relies on when it drains runs: it warns when the systemd unit running
+// this process allows a stop less time than it needs, and reads the launchd job's live exit timeout, which bounds the run drain and the
+// shutdown watchdog when a signal began the stop. Repeated calls do nothing, and so does a call after Close.
+func (d *Diagnostics) Activate() {
+	d.mu.Lock()
+	activated := d.activated
+	d.activated = true
+	d.mu.Unlock()
+	if activated {
+		return
+	}
+	d.aligned()
+	d.exitTimed()
+}
+
+// spawn runs work in the background with the context Close cancels, and Close waits for it. It reports false, and runs nothing, once
+// Close began.
+func (d *Diagnostics) spawn(work func(ctx context.Context)) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.closed {
+		return false
+	}
+	if d.ctx == nil {
+		d.ctx, d.stop = context.WithCancel(context.Background())
+	}
+	ctx := d.ctx
+	d.done.Go(func() { work(ctx) })
+	return true
+}
+
+// Close stops CPU profiling, the memory monitor, the service manager checks and the liveness watchdog, and waits for them, returning
+// *Ended if the monitor triggered shutdown. Close works whether or not Start, Activate or Guarding ran.
 func (d *Diagnostics) Close() error {
 	d.mu.Lock()
+	d.closed = true
 	stop, ended := d.stop, d.ended
 	d.mu.Unlock()
 	if stop != nil {

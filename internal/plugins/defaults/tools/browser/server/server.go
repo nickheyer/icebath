@@ -30,12 +30,6 @@ func (s *service) Mount(services *connect.Server) {
 	browserv1connect.RegisterBrowserServiceHandler(services, s)
 }
 
-// here reports whether the caller is a local process owned by this user on this host (server.Local).
-// Password-authenticated clients and web front ends may connect remotely.
-func here(ctx context.Context) bool {
-	return server.Local(ctx)
-}
-
 func (s *service) Status(ctx context.Context, request *browserv1.StatusRequest) (*browserv1.StatusResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
@@ -47,7 +41,7 @@ func (s *service) Status(ctx context.Context, request *browserv1.StatusRequest) 
 }
 
 func (s *service) Connect(ctx context.Context, request *browserv1.ConnectRequest, out browserv1connect.BrowserServiceConnectServerStream) error {
-	if !here(ctx) {
+	if !server.Local(ctx) {
 		return connect.NewError(connect.CodePermissionDenied, "A host browser can only be connected from a client on the computer that runs icebath.")
 	}
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
@@ -96,7 +90,7 @@ func (s *service) Disconnect(ctx context.Context, request *browserv1.DisconnectR
 }
 
 func (s *service) CloseProfile(ctx context.Context, request *browserv1.CloseProfileRequest) (*browserv1.CloseProfileResponse, error) {
-	if !here(ctx) {
+	if !server.Local(ctx) {
 		return nil, connect.NewError(connect.CodePermissionDenied, "A host browser can only be closed from a client on the computer that runs icebath.")
 	}
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
@@ -128,7 +122,7 @@ func (s *service) Services(ctx context.Context, request *browserv1.ServicesReque
 }
 
 func (s *service) Installed(ctx context.Context, _ *browserv1.InstalledRequest) (*browserv1.InstalledResponse, error) {
-	if !here(ctx) {
+	if !server.Local(ctx) {
 		return nil, connect.NewError(connect.CodePermissionDenied, "Installed host browsers can only be listed from a client on the computer that runs icebath.")
 	}
 	cfg, err := server.Profile(ctx, s.config, "")

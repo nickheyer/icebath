@@ -43,6 +43,11 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
+
 const (
 	anthropicOAuthClientID = "9d1c250a-e61b-44d9-88ed-5944d1962f5e"
 	// Use an axios User-Agent because the token endpoint rate-limits claude-code and Mozilla agents.
@@ -120,9 +125,11 @@ func commitPrivateJSON(env PoolEnv, path string, payload any, what string) error
 	return nil
 }
 
+// Refresh token fingerprints known dead and spent rotation fingerprints, guarded by spentRotationMu. The map is made on the first
+// dead token.
 var (
 	spentRotationMu           sync.Mutex
-	deadRefreshTokenPrints    = map[string]bool{}
+	deadRefreshTokenPrints    map[string]bool
 	spentRotationFingerprints []string
 )
 
@@ -264,8 +271,11 @@ func claudeOAuthRecord(data map[string]any, source string) map[string]any {
 	return map[string]any{"accessToken": access, "refreshToken": anyString(oauth["refreshToken"]), "expiresAt": expires, "source": source}
 }
 
-var keychainAttrRe = regexp.MustCompile(`(?m)^\s*"acct"<blob>=(?:0x([0-9A-Fa-f]+)\b.*|"(.*)")\s*$`)
-var keychainPasswordRe = regexp.MustCompile(`(?m)^password: (?:0x([0-9A-Fa-f]+)\b.*|"(.*)")\s*$`)
+// Keychain account attribute and password lines printed by the macOS security tool, compiled on first use.
+var (
+	keychainAttrRe     = lazyRegexp(`(?m)^\s*"acct"<blob>=(?:0x([0-9A-Fa-f]+)\b.*|"(.*)")\s*$`)
+	keychainPasswordRe = lazyRegexp(`(?m)^password: (?:0x([0-9A-Fa-f]+)\b.*|"(.*)")\s*$`)
+)
 
 // decodeKeychainAttr decodes a macOS security attribute from hex or quoted text.
 func decodeKeychainAttr(match []string) string {
@@ -308,8 +318,8 @@ func findClaudeCodeKeychainItem(env PoolEnv) (string, map[string]any, bool) {
 	if err != nil || code != 0 {
 		return "", nil, false
 	}
-	account := decodeKeychainAttr(keychainAttrRe.FindStringSubmatch(stdout))
-	raw := decodeKeychainAttr(keychainPasswordRe.FindStringSubmatch(stderr))
+	account := decodeKeychainAttr(keychainAttrRe().FindStringSubmatch(stdout))
+	raw := decodeKeychainAttr(keychainPasswordRe().FindStringSubmatch(stderr))
 	if account == "" || raw == "" {
 		return "", nil, false
 	}
@@ -327,12 +337,12 @@ const (
 	keychainMiss = 5 * time.Second
 )
 
-// Single-flight cache of Keychain payloads keyed by service name.
-var keychainRead = struct {
+// Single-flight cache of Keychain payloads keyed by service name. The maps are made on the first lookup.
+var keychainRead struct {
 	sync.Mutex
 	by      map[string]keychainPayload
 	running map[string]chan struct{}
-}{by: map[string]keychainPayload{}, running: map[string]chan struct{}{}}
+}
 
 // Cached result of a Keychain lookup paired with the Keychain file stamp and timestamp.
 type keychainPayload struct {
@@ -376,6 +386,9 @@ func readClaudeCodeKeychainPayload(env PoolEnv) map[string]any {
 			continue
 		}
 		done := make(chan struct{})
+		if keychainRead.running == nil {
+			keychainRead.by, keychainRead.running = map[string]keychainPayload{}, map[string]chan struct{}{}
+		}
 		keychainRead.running[service] = done
 		keychainRead.Unlock()
 		payload := readKeychainPayload(env, service)
@@ -569,7 +582,7 @@ func (e *AnthropicOAuthError) Error() string {
 
 // ReloginRequired reports whether the grant is permanently invalid (HTTP 401/403 or a terminal OAuth error code).
 func (e *AnthropicOAuthError) ReloginRequired() bool {
-	return e.Status == 401 || e.Status == 403 || oauthGrantDeadCodes[e.Code]
+	return e.Status == 401 || e.Status == 403 || oauthGrantDead(e.Code)
 }
 
 // IsTerminalAnthropicRefreshError reports whether retrying the same refresh token will continue to fail.
@@ -735,6 +748,9 @@ func refreshClaudeCodeOAuthToken(env PoolEnv, creds map[string]any) (string, err
 	if err != nil {
 		if IsTerminalAnthropicRefreshError(err) {
 			spentRotationMu.Lock()
+			if deadRefreshTokenPrints == nil {
+				deadRefreshTokenPrints = map[string]bool{}
+			}
 			deadRefreshTokenPrints[fingerprint] = true
 			spentRotationMu.Unlock()
 			env.log().Warn().Msgf("Claude Code refresh token rejected (%v), re-authentication required", err)
@@ -1254,8 +1270,14 @@ func (env PoolEnv) fileLock(authPath string, timeout time.Duration) (func(), err
 // AuthLockTimeout is the maximum wait for a credential file lock.
 const AuthLockTimeout = 15 * time.Second
 
-// OAuth error codes indicating a permanently invalid refresh token.
-var oauthGrantDeadCodes = map[string]bool{"invalid_grant": true, "invalid_token": true, "refresh_token_reused": true, "unauthorized_client": true}
+// oauthGrantDead reports whether an OAuth error code indicates a permanently invalid refresh token.
+func oauthGrantDead(code string) bool {
+	switch code {
+	case "invalid_grant", "invalid_token", "refresh_token_reused", "unauthorized_client":
+		return true
+	}
+	return false
+}
 
 var nowFunc = time.Now
 
@@ -1376,15 +1398,13 @@ func findClaudeCodeCLI(command string, environ map[string]string) string {
 	return ""
 }
 
-// Terminal-based web browsers that would hijack the TTY.
-var consoleBrowserNames = map[string]bool{
-	"w3m": true, "lynx": true, "links": true, "links2": true, "elinks": true, "www-browser": true, "browsh": true,
-	"carbonyl": true,
-}
-
-// namesConsoleBrowser reports whether program is a terminal-based browser.
+// namesConsoleBrowser reports whether program is a terminal-based web browser that would hijack the TTY.
 func namesConsoleBrowser(program string) bool {
-	return consoleBrowserNames[strings.TrimSuffix(strings.ToLower(filepath.Base(program)), ".exe")]
+	switch strings.TrimSuffix(strings.ToLower(filepath.Base(program)), ".exe") {
+	case "w3m", "lynx", "links", "links2", "elinks", "www-browser", "browsh", "carbonyl":
+		return true
+	}
+	return false
 }
 
 // canOpenGraphicalBrowser reports whether a graphical browser can be launched in the current environment.

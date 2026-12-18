@@ -2,7 +2,9 @@ package promise
 
 import (
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"unicode"
 
 	"github.com/dlclark/regexp2/v2"
@@ -21,7 +23,9 @@ const (
 )
 
 // String values accepted alongside "auto" and whether they enable nudging.
-var words = map[string]bool{"true": true, "always": true, "yes": true, "on": true, "false": false, "never": false, "no": false, "off": false}
+var words = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{"true": true, "always": true, "yes": true, "on": true, "false": false, "never": false, "no": false, "off": false}
+})
 
 // ModeOf returns the promise-nudge mode for setting and model. Booleans, word toggles, and model ID lists resolve to All or Off; otherwise Automatic resolves to Workspace for Codex and Off for other formats.
 func ModeOf(setting any, model string, codex bool) Mode {
@@ -32,7 +36,7 @@ func ModeOf(setting any, model string, codex bool) Mode {
 		}
 		return Off
 	case string:
-		if on, ok := words[strings.ToLower(strings.TrimSpace(value))]; ok {
+		if on, ok := words()[strings.ToLower(strings.TrimSpace(value))]; ok {
 			if on {
 				return All
 			}
@@ -72,8 +76,8 @@ func listed(ids []string, model string) Mode {
 const ackLongest = 1200
 
 var (
-	// Future-tense commitment phrases.
-	future = regexp2.MustCompile(`\b(i['']ll|i will|let me|i can do that|i can help with that)\b`)
+	// Future-tense commitment phrases, with a straight or curly apostrophe.
+	future = compiled(`\b(i['\x{2019}]ll|i will|let me|i can do that|i can help with that)\b`)
 	// Action verbs associated with promised work.
 	actions = []string{"look into", "look at", "inspect", "scan", "check", "analyz", "review", "explore", "read", "open", "run", "test", "fix",
 		"debug", "search", "find", "walkthrough", "report back", "summarize"}
@@ -82,49 +86,85 @@ var (
 		"filesystem", "file tree", "files", "path"}
 
 	// Present-tense action announcements at sentence boundaries, list items, or ", then" clauses.
-	actionClause = regexp2.MustCompile(`(?:^|[.!\u2026—–]\s+|\n+\s*|,\s+then\s+)` +
+	actionClause = compiled(`(?:^|[.!\u2026—–]\s+|\n+\s*|,\s+then\s+)` +
 		`(?:(?<transition>then)\s+)?` +
 		`(?<action>(?:re)?launching|(?:re)?starting|creating|` +
 		`checking|running|writing|opening|reading|inspecting|reviewing|` +
 		`testing|debugging|searching|fixing)\b`)
 	// List item prefix immediately preceding an action verb.
-	listItem = regexp2.MustCompile(`(?:^|\n)\s*(?:[-*+]|\d+[.)])\s*$`)
+	listItem = compiled(`(?:^|\n)\s*(?:[-*+]|\d+[.)])\s*$`)
 	// Numbered list item prefix.
-	numberedItem = regexp2.MustCompile(`(?:^|\s)(\d+)[.)](?=\s)`)
+	numberedItem = compiled(`(?:^|\s)(\d+)[.)](?=\s)`)
 	// Status numbers such as "Exit code 1." or "Step 2." that are not list items.
-	statusNumber = regexp2.MustCompile(`\b(?<label>exit\s+code|attempt|step|retry)\s+(?<number>\d+)[.)](?=\s)`)
-	// Sentence-ending question mark.
-	question = regexp2.MustCompile(`\?(?=\s|$|["''”)\\])`)
+	statusNumber = compiled(`\b(?<label>exit\s+code|attempt|step|retry)\s+(?<number>\d+)[.)](?=\s)`)
+	// Sentence-ending question mark, followed by whitespace, the end, a quote mark, a closing parenthesis, or a backslash.
+	question = compiled(`\?(?=\s|$|["'\x{2019}”)\\])`)
 	// Sentence boundary.
-	boundary = regexp2.MustCompile(`(?:[.!\u2026](?=\s|$)|\?(?=\s|$|["''”)\\])|\n+)`)
+	boundary = compiled(`(?:[.!\u2026](?=\s|$)|\?(?=\s|$|["'\x{2019}”)\\])|\n+)`)
 	// Benign trailing sentence allowed after an announced action.
-	allowedTrailing = whole(`\s*(?:will\s+report\s+back|` +
+	allowedTrailing = anchored(`\s*(?:will\s+report\s+back|` +
 		`then\s+(?:launching|relaunching|starting|restarting|creating)\s+` +
 		`(?:it|(?:the\s+)?(?:session|worker|agent|job|process))|` +
 		`(?:checking|reading|opening|inspecting)\s+(?:the\s+)?(?:log|output))` +
 		`\s*[.!\u2026]?\s*$`)
 	// Cues indicating an announced action is starting immediately.
-	launchNow = whole(`\s+(?:(?:it|(?:the\s+)?(?:session|worker|agent|job|process)|` +
+	launchNow = anchored(`\s+(?:(?:it|(?:the\s+)?(?:session|worker|agent|job|process)|` +
 		`(?:the\s+)?migration\s+file\s+in\s+the\s+repo)\s+)?` +
 		`now(?:\s*\([^)]*\))?\s*$`)
-	runNow = whole(`\s+(?:(?:it|(?:the\s+)?(?:(?:repo\s+)?suite|tests?|job|process|` +
+	runNow = anchored(`\s+(?:(?:it|(?:the\s+)?(?:(?:repo\s+)?suite|tests?|job|process|` +
 		`server|service))\s+)?now(?:\s*\([^)]*\))?\s*$`)
-	checkNow = whole(`\s+(?:the\s+)?(?:log|output|status|service|session|job)\s+` +
+	checkNow = anchored(`\s+(?:the\s+)?(?:log|output|status|service|session|job)\s+` +
 		`now(?:\s*\([^)]*\))?\s*$`)
-	launchURL  = whole(`\s+now\s*[—–-]\s*see\s+https?://\S+(?:\s+for\s+progress)?\s*$`)
-	actualLog  = whole(`\s+(?:the\s+)?actual\s+(?:log|output)\s*$`)
-	healthy    = whole(`\s+whether\b.*\b(?:healthy|ready|running|available|reachable|working)\s*$`)
-	launchWith = whole(`\s+with\s+(?:(?:corrected|updated|new)\s+` +
+	launchURL  = anchored(`\s+now\s*[—–-]\s*see\s+https?://\S+(?:\s+for\s+progress)?\s*$`)
+	actualLog  = anchored(`\s+(?:the\s+)?actual\s+(?:log|output)\s*$`)
+	healthy    = anchored(`\s+whether\b.*\b(?:healthy|ready|running|available|reachable|working)\s*$`)
+	launchWith = anchored(`\s+with\s+(?:(?:corrected|updated|new)\s+` +
 		`(?:arguments?|args?|options?|flags?|parameters?)|` +
 		`globals?\s+before\s+(?:the\s+)?agent\s+name)\s*$`)
 	// Action verbs for starting or inspecting tasks.
-	launches = map[string]bool{"launching": true, "relaunching": true, "starting": true, "restarting": true, "creating": true}
-	looks    = map[string]bool{"checking": true, "reading": true, "opening": true, "inspecting": true}
+	launches = sync.OnceValue(func() map[string]bool {
+		return map[string]bool{"launching": true, "relaunching": true, "starting": true, "restarting": true, "creating": true}
+	})
+	looks = sync.OnceValue(func() map[string]bool {
+		return map[string]bool{"checking": true, "reading": true, "opening": true, "inspecting": true}
+	})
 )
+
+// compiled returns an accessor that compiles expr with options on first use and returns the same regexp on every call.
+func compiled(expr string, options ...regexp2.CompileOption) func() *regexp2.Regexp {
+	return sync.OnceValue(func() *regexp2.Regexp { return regexp2.MustCompile(expr, options...) })
+}
+
+// anchored returns an accessor for pattern anchored to match the entire string, compiled on first use.
+func anchored(pattern string) func() *regexp2.Regexp {
+	return sync.OnceValue(func() *regexp2.Regexp { return whole(pattern) })
+}
 
 // Anchors pattern to match the entire string.
 func whole(pattern string) *regexp2.Regexp {
 	return regexp2.MustCompile(`\A(?:` + pattern + `)\z`)
+}
+
+// regexMeta lists the runes regexp2 reads as syntax outside a character class, the same set regexp2.Escape escapes.
+const regexMeta = `\.+*?()|[]{}^$# `
+
+// literal escapes text so a regexp2 pattern matches it exactly. A rune that is not printable is written as \x{hex}, which the parser
+// reads back for every code point. regexp2.Escape writes such a rune as \u followed by as many hex digits as the code point needs, and \u
+// reads exactly four, so a name holding a rune such as U+061C or U+E0041 fails to compile or matches a different rune.
+func literal(text string) string {
+	var b strings.Builder
+	for _, r := range text {
+		switch {
+		case !unicode.IsPrint(r):
+			b.WriteString(`\x{` + strconv.FormatInt(int64(r), 16) + `}`)
+		case strings.ContainsRune(regexMeta, r):
+			b.WriteByte('\\')
+			b.WriteRune(r)
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
 }
 
 // Reports whether re matches anywhere in text.
@@ -159,11 +199,12 @@ func last(text string, n int) string {
 }
 
 // Builds a pattern matching an action launched on one of the configured provider agents, or a non-matching pattern if agents is empty.
+// Agent names come from provider settings, so each is escaped with literal and matched as written.
 func onAgent(agents []string) *regexp2.Regexp {
 	var names []string
 	for _, name := range agents {
-		if name = strings.ToLower(strings.TrimSpace(name)); name != "" && !slices.Contains(names, regexp2.Escape(name)) {
-			names = append(names, regexp2.Escape(name))
+		if name = strings.ToLower(strings.TrimSpace(name)); name != "" && !slices.Contains(names, literal(name)) {
+			names = append(names, literal(name))
 		}
 	}
 	slices.Sort(names)
@@ -177,42 +218,43 @@ func onAgent(agents []string) *regexp2.Regexp {
 // Reports whether a lowercased reply ends with an immediate present-tense action announcement (without questions, option lists, or substantial follow-up text).
 func announced(text string, agents []string) bool {
 	steps := map[string]bool{}
-	for _, m := range matches(statusNumber, text) {
+	for _, m := range matches(statusNumber(), text) {
 		if m.GroupByName("label").String() == "step" {
 			steps[m.GroupByName("number").String()] = true
 		}
 	}
-	unnumbered, _ := statusNumber.Replace(text, "", -1, -1)
-	numbered := len(steps) >= 2 || found(numberedItem, unnumbered)
-	if found(question, text) {
+	unnumbered, _ := statusNumber().Replace(text, "", -1, -1)
+	numbered := len(steps) >= 2 || found(numberedItem(), unnumbered)
+	if found(question(), text) {
 		return false
 	}
 	runes := []rune(text)
 	var agent *regexp2.Regexp
-	for _, m := range matches(actionClause, text) {
+	for _, m := range matches(actionClause(), text) {
 		action := m.GroupByName("action")
-		if numbered || found(listItem, string(runes[:action.RuneIndex])) {
+		if numbered || found(listItem(), string(runes[:action.RuneIndex])) {
 			continue
 		}
 		tail := runes[m.RuneIndex+m.RuneLength:]
 		clause, rest := string(tail), ""
-		if end, _ := boundary.FindStringMatch(string(tail)); end != nil {
+		if end, _ := boundary().FindStringMatch(string(tail)); end != nil {
 			clause, rest = string(tail[:end.RuneIndex]), string(tail[end.RuneIndex+end.RuneLength:])
 		}
-		if strings.TrimSpace(rest) != "" && !found(allowedTrailing, rest) {
+		if strings.TrimSpace(rest) != "" && !found(allowedTrailing(), rest) {
 			continue
 		}
 		word := action.String()
-		launch := launches[word]
-		cue := launch && found(launchNow, clause) || word == "running" && found(runNow, clause) || word == "checking" && found(checkNow, clause) ||
-			launch && found(launchURL, clause)
+		launch := launches()[word]
+		cue := launch && found(launchNow(), clause) || word == "running" && found(runNow(), clause) ||
+			word == "checking" && found(checkNow(), clause) || launch && found(launchURL(), clause)
 		if !cue && launch {
 			if agent == nil {
 				agent = onAgent(agents)
 			}
 			cue = found(agent, clause)
 		}
-		cue = cue || looks[word] && found(actualLog, clause) || word == "checking" && found(healthy, clause) || launch && found(launchWith, clause)
+		cue = cue || looks()[word] && found(actualLog(), clause) || word == "checking" && found(healthy(), clause) ||
+			launch && found(launchWith(), clause)
 		if cue {
 			return true
 		}
@@ -226,11 +268,11 @@ func Ack(reply, asked string, results int, workspace bool, agents []string) bool
 		return false
 	}
 	text := strings.ToLower(strings.TrimSpace(reply))
-	if text == "" || len([]rune(text)) > ackLongest || found(question, text) {
+	if text == "" || len([]rune(text)) > ackLongest || found(question(), text) {
 		return false
 	}
 	now := announced(text, agents)
-	if !now && !found(future, text) {
+	if !now && !found(future(), text) {
 		return false
 	}
 	if !now && !containsAny(text, actions) {
@@ -255,13 +297,13 @@ const (
 
 var (
 	// Next-step announcement at the very end of a reply.
-	trailing = regexp2.MustCompile(`(?:\blet me now\b|\bi(?:[''])?ll now\b|\bi will now\b`+
-		`|\bnow i(?:['']ll| will)\b|\bnext[,:] i\b)`+
+	trailing = compiled(`(?:\blet me now\b|\bi(?:['\x{2019}])?ll now\b|\bi will now\b`+
+		`|\bnow i(?:['\x{2019}]ll| will)\b|\bnext[,:] i\b)`+
 		`[^.!?\n]{0,100}[.:\u2026]?\s*$`, regexp2.IgnoreCase)
 	// First-person action plan at the end of reasoning text (English and Thai).
-	plan = regexp2.MustCompile(`(?:^|[.!?:。！？—–\n]\s*|\u2026\s*)`+
-		`(?:let(?:['']s| me)\b|i(?:['']ll| will| need to| should| am going to|['']m going to)\b`+
-		`|next[,:]? i\b|now i(?:['']ll| will| need to)\b|first[,:]? i(?:['']ll| will| need to)\b`+
+	plan = compiled(`(?:^|[.!?:。！？—–\n]\s*|\u2026\s*)`+
+		`(?:let(?:['\x{2019}]s| me)\b|i(?:['\x{2019}]ll| will| need to| should| am going to|['\x{2019}]m going to)\b`+
+		`|next[,:]? i\b|now i(?:['\x{2019}]ll| will| need to)\b|first[,:]? i(?:['\x{2019}]ll| will| need to)\b`+
 		`|จะให้ผม|ผมจะ`+
 		`|ต่อไป(?:จะ|ผมจะ)`+
 		`|ขอ(?:เริ่ม|ลอง|ตรวจ|แก้|ส่ง|ทำ|ดู)`+
@@ -280,7 +322,7 @@ func Trailing(reply string) bool {
 	if n := len([]rune(text)); n == 0 || n > trailingLongest {
 		return false
 	}
-	return found(trailing, last(text, trailingEnd))
+	return found(trailing(), last(text, trailingEnd))
 }
 
 // Planned reports whether reasoning-only output ends with a first-person plan to act.
@@ -289,7 +331,7 @@ func Planned(reasoning string) bool {
 	if text == "" {
 		return false
 	}
-	return found(plan, last(text, planEnd))
+	return found(plan(), last(text, planEnd))
 }
 
 // Fragment reports whether a short reply (<= 24 chars, no terminal punctuation) looks like a collapsed fragment rather than a terse answer.

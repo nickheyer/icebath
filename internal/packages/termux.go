@@ -157,15 +157,17 @@ type repository struct {
 }
 
 // Termux architecture names keyed by icebath Android target.
-var bionicArches = map[string]string{"linux-arm64-bionic": "aarch64", "linux-arm-bionic": "arm", "linux-x64-bionic": "x86_64",
-	"linux-x86-bionic": "i686"}
+var bionicArches = sync.OnceValue(func() map[string]string {
+	return map[string]string{"linux-arm64-bionic": "aarch64", "linux-arm-bionic": "arm", "linux-x64-bionic": "x86_64",
+		"linux-x86-bionic": "i686"}
+})
 
 // Filename storing the cached signed InRelease file per architecture.
 const termuxReleaseFile = "InRelease"
 
 // repository selects the first Termux mirror serving a valid, non-expired, non-downgraded signed InRelease for target.
 func (h *Packages) repository(target string, get func(rawURL string) ([]byte, error)) (*repository, error) {
-	arch, ok := bionicArches[target]
+	arch, ok := bionicArches()[target]
 	if !ok {
 		return nil, &termux.Refusal{Reason: fmt.Sprintf("Termux does not support %s.", target)}
 	}
@@ -217,11 +219,11 @@ func (h *Packages) repository(target string, get func(rawURL string) ([]byte, er
 		"Termux, then try again.", strings.Join(failures, " "))
 }
 
-// In-process cache of parsed Termux Packages and Contents indexes keyed by SHA-256.
-var termuxRead = struct {
+// In-process cache of parsed Termux Packages and Contents indexes keyed by SHA-256. The map is made on the first write.
+var termuxRead struct {
 	sync.Mutex
 	files map[string]termuxReading
-}{files: map[string]termuxReading{}}
+}
 
 // termuxReading pairs a parsed Termux index with its source file SHA-256.
 type termuxReading struct {
@@ -239,6 +241,9 @@ func readIndex[T any](name, sha string, read func() (T, error)) (T, error) {
 	value, err := read()
 	if err != nil {
 		return value, err
+	}
+	if termuxRead.files == nil {
+		termuxRead.files = map[string]termuxReading{}
 	}
 	termuxRead.files[name] = termuxReading{sha: sha, read: value}
 	return value, nil
@@ -680,8 +685,8 @@ func termuxCheck(p *Package, entry, target string) string {
 	}
 	usr := filepath.Join(entry, filepath.FromSlash(termux.Root))
 	lib := filepath.Join(usr, "lib")
-	system := termuxSystem(bionicArches[target])
-	machine, _ := termux.Machine(bionicArches[target])
+	system := termuxSystem(bionicArches()[target])
+	machine, _ := termux.Machine(bionicArches()[target])
 	missing := ""
 	_ = filepath.WalkDir(usr, func(file string, d fs.DirEntry, err error) error {
 		if err != nil || !d.Type().IsRegular() {
@@ -765,7 +770,7 @@ func (h *Packages) Closures() []Closure {
 	if err != nil {
 		return nil
 	}
-	device := termuxDevice(bionicArches[target])
+	device := termuxDevice(bionicArches()[target])
 	var out []Closure
 	for _, name := range h.Names() {
 		p, err := h.Package(name)

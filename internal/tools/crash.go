@@ -7,22 +7,25 @@ import (
 	"regexp"
 	"runtime/debug"
 	"strings"
+	"sync"
 
 	"github.com/rs/zerolog/log"
 )
 
 // Framing tokens stripped from tool error text the model reads: role and result tags, code fence lines, and CDATA sections.
-var errorFraming = []*regexp.Regexp{
-	regexp.MustCompile(`(?i)</?(?:tool_call|function_call|result|response|output|input|system|assistant|user)>`),
-	regexp.MustCompile("(?m)^\\s*```(?:json|xml|html|markdown)?\\s*"),
-	regexp.MustCompile("(?m)\\s*```\\s*$"),
-	regexp.MustCompile(`(?s)<!\[CDATA\[.*?\]\]>`),
-}
+var errorFraming = sync.OnceValue(func() []*regexp.Regexp {
+	return []*regexp.Regexp{
+		regexp.MustCompile(`(?i)</?(?:tool_call|function_call|result|response|output|input|system|assistant|user)>`),
+		regexp.MustCompile("(?m)^\\s*```(?:json|xml|html|markdown)?\\s*"),
+		regexp.MustCompile("(?m)\\s*```\\s*$"),
+		regexp.MustCompile(`(?s)<!\[CDATA\[.*?\]\]>`),
+	}
+})
 
 // SanitizeToolError strips structural framing tokens from an unexpected tool failure, caps it at ErrorChars, and marks it as a tool
 // error, so text from a crashed tool cannot pose as conversation structure.
 func SanitizeToolError(text string) string {
-	for _, framing := range errorFraming {
+	for _, framing := range errorFraming() {
 		text = framing.ReplaceAllString(text, "")
 	}
 	if runes := []rune(text); len(runes) > ErrorChars {

@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -32,15 +33,18 @@ const messageColumns = `id, role, COALESCE(content, ''), COALESCE(tool_calls, ''
 const withheldText = `COALESCE(CASE WHEN json_valid(display_metadata) THEN CASE json_type(display_metadata, '$.withheld_prompt') WHEN 'text'
 	THEN json_extract(display_metadata, '$.withheld_prompt') END END, '')`
 
-var roles = map[sessionsv1.Role]string{
-	sessionsv1.Role_ROLE_USER:      "user",
-	sessionsv1.Role_ROLE_ASSISTANT: "assistant",
-	sessionsv1.Role_ROLE_TOOL:      "tool",
-	sessionsv1.Role_ROLE_SYSTEM:    "system",
-}
+// roles returns the map from each message role to the name stored in the messages role column.
+var roles = sync.OnceValue(func() map[sessionsv1.Role]string {
+	return map[sessionsv1.Role]string{
+		sessionsv1.Role_ROLE_USER:      "user",
+		sessionsv1.Role_ROLE_ASSISTANT: "assistant",
+		sessionsv1.Role_ROLE_TOOL:      "tool",
+		sessionsv1.Role_ROLE_SYSTEM:    "system",
+	}
+})
 
 func role(text string) sessionsv1.Role {
-	for value, name := range roles {
+	for value, name := range roles() {
 		if name == text {
 			return value
 		}
@@ -489,7 +493,7 @@ func around(ctx context.Context, db querier, id string, message int64, window, b
 	if keep != nil {
 		names := make([]string, len(keep))
 		for i, r := range keep {
-			names[i] = roles[r]
+			names[i] = roles()[r]
 		}
 		clause, args = " AND role IN ("+marks(len(names))+")", strings2any(names)
 	}

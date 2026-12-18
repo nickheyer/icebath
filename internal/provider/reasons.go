@@ -3,6 +3,7 @@ package provider
 import (
 	"errors"
 	"strings"
+	"sync"
 )
 
 // Reason classifies why a request failed to guide retry, compression, account rotation, and model fallback.
@@ -61,24 +62,26 @@ func ImagePrice(learned int) int {
 }
 
 // reasonKinds maps each Reason to its ErrorKind.
-var reasonKinds = map[Reason]ErrorKind{
-	ReasonAuth: ErrAuth, ReasonAuthPermanent: ErrAuth, ReasonBilling: ErrQuota,
-	ReasonRateLimit: ErrRateLimit, ReasonUpstreamRateLimit: ErrRateLimit, ReasonOverloaded: ErrServer, ReasonServerError: ErrServer,
-	ReasonTimeout: ErrNetwork, ReasonCertificate: ErrNetwork, ReasonUpstreamBlocked: ErrNetwork, ReasonRegionBlocked: ErrNetwork,
-	ReasonContextOverflow: ErrContextOverflow, ReasonPayloadTooLarge: ErrContextOverflow, ReasonLongContextTier: ErrContextOverflow,
-	ReasonModelNotFound: ErrModelNotFound, ReasonEntitlement: ErrModelNotFound,
-	ReasonPolicyBlocked: ErrContentFilter, ReasonDataPolicy: ErrContentFilter, ReasonContentPolicy: ErrContentFilter,
-	ReasonGuardrail: ErrContentFilter, ReasonIncomplete: ErrEmptyResponse, ReasonEmpty: ErrEmptyResponse,
-	ReasonImageTooLarge: ErrInvalidRequest, ReasonImageCorrupt: ErrInvalidRequest, ReasonToolMedia: ErrInvalidRequest,
-	ReasonFormat: ErrInvalidRequest, ReasonRoleAlternation: ErrInvalidRequest, ReasonEncrypted: ErrInvalidRequest,
-	ReasonReasoningMandatory: ErrInvalidRequest, ReasonReasoningConfig: ErrInvalidRequest, ReasonThinkingSignature: ErrInvalidRequest,
-	ReasonLongContextBeta: ErrInvalidRequest, ReasonGrammar: ErrInvalidRequest,
-	ReasonCancelled: ErrUnknown, ReasonUnknown: ErrUnknown,
-}
+var reasonKinds = sync.OnceValue(func() map[Reason]ErrorKind {
+	return map[Reason]ErrorKind{
+		ReasonAuth: ErrAuth, ReasonAuthPermanent: ErrAuth, ReasonBilling: ErrQuota,
+		ReasonRateLimit: ErrRateLimit, ReasonUpstreamRateLimit: ErrRateLimit, ReasonOverloaded: ErrServer, ReasonServerError: ErrServer,
+		ReasonTimeout: ErrNetwork, ReasonCertificate: ErrNetwork, ReasonUpstreamBlocked: ErrNetwork, ReasonRegionBlocked: ErrNetwork,
+		ReasonContextOverflow: ErrContextOverflow, ReasonPayloadTooLarge: ErrContextOverflow, ReasonLongContextTier: ErrContextOverflow,
+		ReasonModelNotFound: ErrModelNotFound, ReasonEntitlement: ErrModelNotFound,
+		ReasonPolicyBlocked: ErrContentFilter, ReasonDataPolicy: ErrContentFilter, ReasonContentPolicy: ErrContentFilter,
+		ReasonGuardrail: ErrContentFilter, ReasonIncomplete: ErrEmptyResponse, ReasonEmpty: ErrEmptyResponse,
+		ReasonImageTooLarge: ErrInvalidRequest, ReasonImageCorrupt: ErrInvalidRequest, ReasonToolMedia: ErrInvalidRequest,
+		ReasonFormat: ErrInvalidRequest, ReasonRoleAlternation: ErrInvalidRequest, ReasonEncrypted: ErrInvalidRequest,
+		ReasonReasoningMandatory: ErrInvalidRequest, ReasonReasoningConfig: ErrInvalidRequest, ReasonThinkingSignature: ErrInvalidRequest,
+		ReasonLongContextBeta: ErrInvalidRequest, ReasonGrammar: ErrInvalidRequest,
+		ReasonCancelled: ErrUnknown, ReasonUnknown: ErrUnknown,
+	}
+})
 
 // Kind returns the ErrorKind for r, or ErrUnknown if unrecognized.
 func (r Reason) Kind() ErrorKind {
-	if kind, ok := reasonKinds[r]; ok {
+	if kind, ok := reasonKinds()[r]; ok {
 		return kind
 	}
 	return ErrUnknown
@@ -107,7 +110,7 @@ func (r Reason) Backs() bool {
 // KnownReason parses s into a known Reason (case-insensitive), or returns false if unknown.
 func KnownReason(s string) (Reason, bool) {
 	reason := Reason(strings.ToLower(strings.TrimSpace(s)))
-	if _, ok := reasonKinds[reason]; !ok {
+	if _, ok := reasonKinds()[reason]; !ok {
 		return "", false
 	}
 	return reason, true

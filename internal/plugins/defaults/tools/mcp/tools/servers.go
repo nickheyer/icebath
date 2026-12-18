@@ -69,7 +69,7 @@ func (m *Manager) SaveKey(cfg *config.Config, name, value, variable string) (str
 		// A server an extension brings keeps its key under a name of its own, which no other server of that name reads.
 		variable = mcp.ExtensionKeyEnv(name, m.pool(cfg).bundler(name))
 	}
-	if !envName.MatchString(variable) {
+	if !envName().MatchString(variable) {
 		return "", fmt.Errorf("“%s” is not a valid variable name. Use letters, digits, and underscores, and do not start with a digit.", variable)
 	}
 	reference := "${" + variable + "}"

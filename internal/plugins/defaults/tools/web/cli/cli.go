@@ -20,8 +20,18 @@ func Register(registry *cli.Registry) {
 	registry.Register(commands{})
 }
 
-// uses maps --for flag values to webv1.Use enum values.
-var uses = map[string]webv1.Use{"both": webv1.Use_USE_BOTH, "searches": webv1.Use_USE_SEARCH, "pages": webv1.Use_USE_PAGES}
+// uses returns the webv1.Use enum value for a --for flag value. It reports false when the value is not both, searches or pages.
+func uses(value string) (webv1.Use, bool) {
+	switch value {
+	case "both":
+		return webv1.Use_USE_BOTH, true
+	case "searches":
+		return webv1.Use_USE_SEARCH, true
+	case "pages":
+		return webv1.Use_USE_PAGES, true
+	}
+	return webv1.Use_USE_UNSPECIFIED, false
+}
 
 func (commands) Commands(conn *connect.Client) []*cobra.Command {
 	service := webv1connect.NewWebServiceClient(conn)
@@ -48,7 +58,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			request := &webv1.ChooseRequest{Profile: named(cmd, profile), Backend: strings.ToLower(args[0]), Plan: plan}
 			if use != "" {
-				chosen, ok := uses[use]
+				chosen, ok := uses(use)
 				if !ok {
 					return errors.New("--for takes both, searches or pages, not " + use + ".")
 				}

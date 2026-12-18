@@ -11,6 +11,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	lsptools "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/lsp/tools"
 	"github.com/nickheyer/icebath/v2/internal/server"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 	lspv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/lsp/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/lsp/v1/lspv1connect"
 )
@@ -74,8 +75,23 @@ func (s *service) Status(ctx context.Context, request *lspv1.StatusRequest) (*ls
 	return response, nil
 }
 
+// localProfile resolves the target profile after verifying the caller is local and the profile is not hosted.
+func (s *service) localProfile(ctx context.Context, name string) (*config.Config, error) {
+	if !server.Local(ctx) {
+		return nil, connect.NewError(connect.CodePermissionDenied, "Language servers on the server computer can only be managed from a local client.")
+	}
+	cfg, err := server.Profile(ctx, s.config, name)
+	if err != nil {
+		return nil, err
+	}
+	if tools.HostedProfile(cfg) {
+		return nil, connect.NewError(connect.CodePermissionDenied, "Language servers on the server computer are not available for a hosted profile.")
+	}
+	return cfg, nil
+}
+
 func (s *service) Install(ctx context.Context, request *lspv1.InstallRequest, out lspv1connect.LspServiceInstallServerStream) error {
-	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	cfg, err := s.localProfile(ctx, request.GetProfile())
 	if err != nil {
 		return err
 	}
@@ -128,7 +144,7 @@ func (s *service) Which(ctx context.Context, request *lspv1.WhichRequest) (*lspv
 }
 
 func (s *service) Stop(ctx context.Context, request *lspv1.StopRequest) (*lspv1.StopResponse, error) {
-	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	cfg, err := s.localProfile(ctx, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}
@@ -136,7 +152,7 @@ func (s *service) Stop(ctx context.Context, request *lspv1.StopRequest) (*lspv1.
 }
 
 func (s *service) Add(ctx context.Context, request *lspv1.AddRequest) (*lspv1.AddResponse, error) {
-	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	cfg, err := s.localProfile(ctx, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}
@@ -147,7 +163,7 @@ func (s *service) Add(ctx context.Context, request *lspv1.AddRequest) (*lspv1.Ad
 }
 
 func (s *service) Turn(ctx context.Context, request *lspv1.TurnRequest) (*lspv1.TurnResponse, error) {
-	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	cfg, err := s.localProfile(ctx, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}
@@ -158,7 +174,7 @@ func (s *service) Turn(ctx context.Context, request *lspv1.TurnRequest) (*lspv1.
 }
 
 func (s *service) Remove(ctx context.Context, request *lspv1.RemoveRequest) (*lspv1.RemoveResponse, error) {
-	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	cfg, err := s.localProfile(ctx, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}
@@ -169,7 +185,7 @@ func (s *service) Remove(ctx context.Context, request *lspv1.RemoveRequest) (*ls
 }
 
 func (s *service) Trust(ctx context.Context, request *lspv1.TrustRequest) (*lspv1.TrustResponse, error) {
-	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	cfg, err := s.localProfile(ctx, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}

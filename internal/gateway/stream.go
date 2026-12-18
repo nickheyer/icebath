@@ -859,7 +859,7 @@ func continuation(final, seen string) (tail string, fragment bool) {
 func openFence(text string, cut int) (start, end int, ok bool) {
 	start = -1
 	marker := ""
-	for _, at := range fence.FindAllStringSubmatchIndex(text[:cut], -1) {
+	for _, at := range fence().FindAllStringSubmatchIndex(text[:cut], -1) {
 		switch {
 		case start < 0:
 			start, marker = at[0], text[at[2]:at[3]]

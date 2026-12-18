@@ -2,6 +2,7 @@ package app
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"maps"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"connectrpc.com/connect/v2"
@@ -88,13 +90,14 @@ type desk struct {
 	windows  int
 	restated uint64
 	// Session registry and tracking maps: unread finished sessions, locally owned sessions, detached live states, top-bar hidden
-	// sessions, sessions closing via /clear, and stable family color slots.
+	// sessions, sessions closing or deleting, pending idle releases, and stable family color slots.
 	registry   *registry
 	fresh      map[string]bool
 	owned      map[string]bool
 	kept       map[string]*agentv1.LiveSession
 	hidden     map[string]bool
 	ending     map[string]bool
+	releasing  map[string]context.CancelFunc
 	familyID   map[string]int
 	nextFamily int
 	// Process identity used to avoid reopening cards owned by another active terminal.
@@ -159,6 +162,7 @@ func (d *desk) Screens(conn *connect.Client) []tui.Screen {
 	d.registry = newRegistry(d)
 	d.fresh, d.numbers, d.owned = map[string]bool{}, map[string]int{}, map[string]bool{}
 	d.kept, d.hidden, d.ending = map[string]*agentv1.LiveSession{}, map[string]bool{}, map[string]bool{}
+	d.releasing = map[string]context.CancelFunc{}
 	d.familyID = map[string]int{}
 	d.processID = strconv.Itoa(os.Getpid()) + "-" + strs.Random(6)
 	d.processStart, _ = proc.StartTime(os.Getpid())
@@ -204,7 +208,7 @@ func (d *desk) Screens(conn *connect.Client) []tui.Screen {
 	maps.Copy(follows, d.worksFollows())
 	chatPlaces := map[string]string{approvalContext: "approvals", questionContext: "agent's questions", rewindContext: "rewind list",
 		spawnContext: "subagents", readOnlyContext: "a session run by another terminal", limitContext: "account limit", factsContext: "session facts"}
-	chatKeys := slices.Concat(approvalKeys, questionKeys, rewindKeys, dockKeys, compactKeys, pasteKeys, spawnKeys, voiceKeys, sessionKeys, leading)
+	chatKeys := slices.Concat(approvalKeys, questionKeys, rewindKeys, dockKeys, compactKeys, pasteKeys, spawnKeys, voiceKeys, sessionKeys, leading())
 	return append([]tui.Screen{
 		{
 			ID:      "chat",
@@ -255,6 +259,7 @@ func (d *desk) Screens(conn *connect.Client) []tui.Screen {
 					Id:             st.Session,
 					Profile:        st.Profile,
 					ConversationId: st.Conversation,
+					Directory:      st.Directory,
 					Title:          st.Title,
 					Preview:        st.Preview,
 					Source:         st.Source,
@@ -297,7 +302,7 @@ func (d *desk) Screens(conn *connect.Client) []tui.Screen {
 			Group:   tui.GroupSessions,
 			Order:   20,
 			Title:   "Sessions",
-			Short:   "Find a session and open, rename, or archive it",
+			Short:   "Find a session and open, rename, archive, or delete it",
 			Slash:   []string{"sessions", "switch", "session"},
 			Usage:   "[@profile] [active | search terms]",
 			Actions: sessionsKeys,
@@ -337,7 +342,7 @@ func (d *desk) Screens(conn *connect.Client) []tui.Screen {
 }
 
 func (d *desk) at(kit *tui.Kit) *desk {
-	if kit != nil && d.kit != kit {
+	if kit != nil && kit.WM != nil && d.kit != kit {
 		d.kit = kit
 		kit.Report(d.report)
 	}
@@ -366,12 +371,26 @@ func (d *desk) start(session *sessionsv1.Session, named string) *chat {
 
 // hold registers c in the open chat list and refreshes the status bar.
 func (d *desk) hold(c *chat) {
+	d.cancelRelease(c.id, c.conversation)
 	if !slices.Contains(d.chats, c) {
 		d.chats = append(d.chats, c)
 		d.windows++
 		d.restatus()
-		if d.kit != nil && d.kit.Env != nil && d.kit.Env.Send != nil && d.registry != nil {
+		if d.kit != nil && d.kit.Env != nil && d.kit.Env.Send != nil {
 			d.kit.ApplyBehind(d.registry.notify)
+		}
+	}
+}
+
+// cancelRelease aborts any pending background idle-release RPC for ids when a session is reopened or deleted.
+func (d *desk) cancelRelease(ids ...string) {
+	for _, id := range ids {
+		if id == "" {
+			continue
+		}
+		if cancel, ok := d.releasing[id]; ok {
+			cancel()
+			delete(d.releasing, id)
 		}
 	}
 }
@@ -380,6 +399,7 @@ func (d *desk) hold(c *chat) {
 func (d *desk) closed(c *chat) tea.Cmd {
 	d.chats = slices.DeleteFunc(d.chats, func(open *chat) bool { return open == c })
 	d.windows++
+	var release tea.Cmd
 	if c.id != "" {
 		if c.swapping && !c.readOnly() && c.log.state.GetRelation() != relationSubagent {
 			d.owned[c.id] = true
@@ -397,6 +417,12 @@ func (d *desk) closed(c *chat) tea.Cmd {
 		} else {
 			ids := append([]string{c.id, c.conversation}, c.lineage...)
 			d.forget(ids...)
+			if !c.readOnly() && !d.ending[c.id] && (c.conversation == "" || !d.ending[c.conversation]) &&
+				c.log.state.GetRelation() != relationSubagent &&
+				d.showing(c.id) == nil && (c.conversation == "" || d.showing(c.conversation) == nil) &&
+				!c.log.busy && len(c.log.approvals) == 0 && c.log.questions == nil {
+				release = d.releaseIdle(c.id, c.conversation, c.on(), c.watchDone)
+			}
 		}
 	}
 	if d.front == c {
@@ -407,11 +433,140 @@ func (d *desk) closed(c *chat) tea.Cmd {
 	// Record the visit for the quit summary if the user sent a message in this window.
 	d.remembered(c)
 	// Release voice input resources without persisting setting changes and notify session watchers.
-	return tea.Batch(d.voice.closed(c), d.registry.notify())
+	return tea.Batch(d.voice.closed(c), d.registry.notify(), release)
+}
+
+// releaseIdle tells the server to release an idle session after its chat window closes so it leaves the top bar and store ownership.
+func (d *desk) releaseIdle(id, conv, on string, watchDone <-chan struct{}) tea.Cmd {
+	if id == "" || d.agents == nil || d.kit == nil || d.kit.Env == nil || d.kit.Env.Ctx == nil {
+		return nil
+	}
+	d.cancelRelease(id, conv)
+	if d.ending == nil {
+		d.ending = map[string]bool{}
+	}
+	d.ending[id] = true
+	if conv != "" {
+		d.ending[conv] = true
+	}
+	if d.releasing == nil {
+		d.releasing = map[string]context.CancelFunc{}
+	}
+	rctx, cancel := context.WithCancel(d.kit.Env.Ctx)
+	d.releasing[id] = cancel
+	if conv != "" && conv != id {
+		d.releasing[conv] = cancel
+	}
+	agents := d.agents
+	return tui.Async(func() func() tea.Cmd {
+		if watchDone != nil {
+			wait := time.NewTimer(500 * time.Millisecond)
+			select {
+			case <-watchDone:
+			case <-rctx.Done():
+			case <-wait.C:
+			}
+			wait.Stop()
+		}
+		var err error
+		for _, delay := range []time.Duration{0, 20 * time.Millisecond, 50 * time.Millisecond, 100 * time.Millisecond, 200 * time.Millisecond} {
+			if delay > 0 {
+				pause := time.NewTimer(delay)
+				select {
+				case <-pause.C:
+				case <-rctx.Done():
+					pause.Stop()
+					return nil
+				}
+			}
+			if rctx.Err() != nil {
+				return nil
+			}
+			_, err = agents.Shut(rctx, &agentv1.ShutRequest{SessionId: id, Profile: on, Idle: true})
+			if err == nil || connect.CodeOf(err) != connect.CodeFailedPrecondition {
+				break
+			}
+		}
+		return func() tea.Cmd {
+			cancel()
+			if rctx.Err() != nil {
+				return nil
+			}
+			delete(d.releasing, id)
+			if conv != "" {
+				delete(d.releasing, conv)
+			}
+			if err == nil {
+				if d.registry == nil || d.registry.of(id) == nil {
+					delete(d.ending, id)
+					if conv != "" {
+						delete(d.ending, conv)
+					}
+				}
+				d.restatus()
+				if d.registry != nil {
+					return d.registry.notify()
+				}
+				return nil
+			}
+			delete(d.ending, id)
+			if conv != "" {
+				delete(d.ending, conv)
+			}
+			d.restatus()
+			return nil
+		}
+	})
+}
+
+// closeDeleted closes or replaces open chat windows whose session was deleted, returning any replacement for replacedFrom.
+func (d *desk) closeDeleted(deleted map[string]bool, replacedFrom *chat) (tea.Cmd, *chat) {
+	var victims []*chat
+	for _, c := range d.chats {
+		if deleted[c.id] || (c.conversation != "" && deleted[c.conversation]) {
+			victims = append(victims, c)
+		}
+	}
+	if len(victims) == 0 {
+		return nil, replacedFrom
+	}
+	var cmds []tea.Cmd
+	nextFrom := replacedFrom
+	remaining := len(d.chats)
+	for _, c := range victims {
+		c.swapping = false
+		if d.ending == nil {
+			d.ending = map[string]bool{}
+		}
+		if c.id != "" {
+			d.ending[c.id] = true
+		}
+		if c.conversation != "" {
+			d.ending[c.conversation] = true
+		}
+		if remaining <= 1 {
+			next := d.start(nil, c.on())
+			if nextFrom == c {
+				nextFrom = next
+			}
+			cmds = append(cmds, d.kit.WM.Replace(c, next))
+		} else {
+			remaining--
+			if nextFrom == c {
+				nextFrom = nil
+			}
+			cmds = append(cmds, d.kit.WM.Close(c))
+		}
+	}
+	return tea.Batch(cmds...), nextFrom
 }
 
 // Close releases open session streams, liner runs, audio devices, and wake-word resources on exit.
 func (d *desk) Close() error {
+	for id, cancel := range d.releasing {
+		cancel()
+		delete(d.releasing, id)
+	}
 	if d.registry != nil {
 		d.registry.close()
 	}
@@ -480,6 +635,7 @@ func (d *desk) openSessionBeside(name, id string) tea.Cmd {
 // show focuses an open window for the session, opens subagents beside their parent, reuses empty draft windows, or opens a new window.
 func (d *desk) show(session *sessionsv1.Session) tea.Cmd {
 	if session != nil {
+		d.cancelRelease(session.GetId(), session.GetConversationId())
 		delete(d.ending, session.GetId())
 		delete(d.ending, session.GetConversationId())
 		if d.unhide(session.GetId(), session.GetConversationId()) {
@@ -504,6 +660,7 @@ func (d *desk) show(session *sessionsv1.Session) tea.Cmd {
 // openBeside opens the session in its own window beside existing windows, or focuses the window already showing it.
 func (d *desk) openBeside(session *sessionsv1.Session) tea.Cmd {
 	if session != nil {
+		d.cancelRelease(session.GetId(), session.GetConversationId())
 		delete(d.ending, session.GetId())
 		delete(d.ending, session.GetConversationId())
 		if d.unhide(session.GetId(), session.GetConversationId()) {
@@ -538,25 +695,27 @@ const (
 
 // runByOf returns a description of the remote owner if id is read-only to this terminal.
 func (d *desk) runByOf(id string, owner *sessionsv1.Owner) string {
-	return d.sessionRunBy(id, "", owner)
+	said, _ := d.sessionRunBy(id, "", owner)
+	return said
 }
 
-// sessionRunBy returns a description of the owner or automation controller if id is read-only to this terminal.
-func (d *desk) sessionRunBy(id, source string, owner *sessionsv1.Owner) string {
+// sessionRunBy returns a description of the owner or automation controller if id is read-only to this terminal,
+// and reports whether that text already advises the user to clone the session.
+func (d *desk) sessionRunBy(id, source string, owner *sessionsv1.Owner) (string, bool) {
 	if source == sessions.SourceKanban {
-		return kanbanRunBy
+		return kanbanRunBy, true
 	}
 	live := d.registry.of(id)
 	switch {
 	case owner.GetProcess() != "" && !owner.GetHere():
-		return runBy(owner, live.GetHolder(), d.host)
+		return runBy(owner, live.GetHolder(), d.host), false
 	case live != nil && !live.GetMine() && !live.GetShared():
-		return runBy(owner, live.GetHolder(), d.host)
+		return runBy(owner, live.GetHolder(), d.host), false
 	}
 	if c := d.showing(id); c != nil && c.readOnly() {
-		return c.runBy()
+		return c.runBy(), c.kanban
 	}
-	return ""
+	return "", false
 }
 
 // runnerOf returns a short owner label for list columns if id is read-only, or "" if writable.

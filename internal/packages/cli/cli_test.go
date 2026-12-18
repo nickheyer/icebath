@@ -42,7 +42,7 @@ func printedSafely(t *testing.T, where, text string) {
 type recorded struct{ lines, statuses []string }
 
 func (r *recorded) line(tone packagesv1.Tone, text string) {
-	r.lines = append(r.lines, marks[tone]+text)
+	r.lines = append(r.lines, marks()[tone]+text)
 }
 
 func (r *recorded) status(text string) { r.statuses = append(r.statuses, text) }

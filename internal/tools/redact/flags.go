@@ -1,7 +1,6 @@
 package redact
 
 import (
-	"regexp"
 	"strings"
 
 	"github.com/dlclark/regexp2/v2"
@@ -18,26 +17,30 @@ const (
 		`|auth[-_]?token|session[-_]?token|secret|bearer|credential)s?`
 	// Quoted argument-list item representing a flag value (non-flag, non-blank).
 	argvValueExpr = `"(?!-)(?>(?:\\.|[^"\\` + strs.SpaceClass + `]){1,512})"|'(?!-)(?>(?:\\.|[^'\\` + strs.SpaceClass + `]){1,512})'`
+	// Expression of cliFlag, which the built-in pattern list shows without compiling it.
+	cliFlagExpr = `(?<flag>(?:(?<![` + pyWord + `-])--|(?<![` + pyWord + `\-)}\]])-)` + flagNames + `)` +
+		`(?<sep>` + blank + `*=|` + blank + `+)(?<value>` + flagValueExpr + `)`
+	// Expression of cliLogin, which the built-in pattern list shows without compiling it.
+	cliLoginExpr = `(?<flag>(?<![` + pyWord + `])(?:docker|podman|nerdctl)` + blank + `+login(?![` + pyWord + `])[^\n;|&]*?` +
+		blank + `-p` + blank + `*)(?<value>` + flagValueExpr + `)`
 )
 
 var (
 	// --password=value, --token value, -token value. Single dashes right after closing delimiters (e.g., (\d+)-token) are treated as code.
-	cliFlag = regexp2.MustCompile(pyCase(`(?<flag>(?:(?<![`+pyWord+`-])--|(?<![`+pyWord+`\-)}\]])-)`+flagNames+`)`+
-		`(?<sep>`+blank+`*=|`+blank+`+)(?<value>`+flagValueExpr+`)`), regexp2.IgnoreCase)
+	cliFlag = compiled2(cliFlagExpr, regexp2.IgnoreCase)
 	// Password passed to container registry login via -p (which otherwise denotes a port or path).
-	cliLogin = regexp2.MustCompile(`(?<flag>(?<![`+pyWord+`])(?:docker|podman|nerdctl)`+blank+`+login(?![`+pyWord+`])[^\n;|&]*?`+blank+`-p`+
-		blank+`*)(?<value>`+flagValueExpr+`)`, regexp2.None)
-	// Same flags represented as quoted argument-list items (e.g., ['cmd', '-token', 'x']); ignores mapping keys followed by ':'.
-	cliArgv = regexp2.MustCompile(pyCase(`(?<flag>(?<q>['"])(?:--?`+flagNames+`|(?:docker|podman|nerdctl)\k<q>`+blank+`*,`+blank+`*\k<q>login\k<q>`+
-		`[^\n\])]*?\k<q>-p)\k<q>)(?<sep>`+blank+`*,`+blank+`*)(?<value>`+argvValueExpr+`)(?!`+blank+`*:)`), regexp2.IgnoreCase)
+	cliLogin = compiled2(cliLoginExpr, regexp2.None)
+	// Same flags represented as quoted argument-list items (e.g., ['cmd', '-token', 'x']), ignoring mapping keys followed by ':'.
+	cliArgv = compiled2(`(?<flag>(?<q>['"])(?:--?`+flagNames+`|(?:docker|podman|nerdctl)\k<q>`+blank+`*,`+blank+`*\k<q>login\k<q>`+
+		`[^\n\])]*?\k<q>-p)\k<q>)(?<sep>`+blank+`*,`+blank+`*)(?<value>`+argvValueExpr+`)(?!`+blank+`*:)`, regexp2.IgnoreCase)
 	// Gate regex checking for any dash-prefixed flag name.
-	cliFlagGate = regexp.MustCompile(`-{1,2}[A-Za-z]`)
+	cliFlagGate = compiled(`-{1,2}[A-Za-z]`)
 	// Gate regex checking for a container registry login command.
-	cliLoginGate = regexp.MustCompile(pyCase(`(?i)(?:docker|podman|nerdctl)[` + strs.SpaceClass + `]+login`))
+	cliLoginGate = compiled(`(?i)(?:docker|podman|nerdctl)[` + strs.SpaceClass + `]+login`)
 	// Prior redaction markers (***, «redacted:ghp_...», «redacted-secret», [REDACTED], [REDACTED PRIVATE KEY]) preserved against re-masking.
-	maskMarker = regexp2.MustCompile(`\A(?:\*{3}|«redacted(?::[^»`+strs.SpaceClass+`]*|-secret)»|\[REDACTED(?: PRIVATE KEY\])?)\z`, regexp2.None)
+	maskMarker = compiled2(`\A(?:\*{3}|«redacted(?::[^»`+strs.SpaceClass+`]*|-secret)»|\[REDACTED(?: PRIVATE KEY\])?)\z`, regexp2.None)
 	// Non-credential token after a space-separated flag: metavar (TOKEN, db_name, stringArray), short prose word, next flag, sub-option, or sample.
-	flagMetavar = regexp2.MustCompile(`\A(?:(?:[A-Z][A-Z_]*|[a-z]{1,8}|[a-z]{1,8}_[a-z]{1,8}|[a-z]{1,8}[A-Z][a-z]{1,8})[\]).,:;]*`+
+	flagMetavar = compiled2(`\A(?:(?:[A-Z][A-Z_]*|[a-z]{1,8}|[a-z]{1,8}_[a-z]{1,8}|[a-z]{1,8}[A-Z][a-z]{1,8})[\]).,:;]*`+
 		`|[-\[(<].*|[a-z][`+pyWord+`-]*=.*|`+notBlank+`*(?:x{3}|X{3}|\.\.\.))\z`, regexp2.None)
 )
 
@@ -52,22 +55,22 @@ const (
 // preserving the flag names.
 func cliSecrets(text string, with func(string) string) string {
 	if strings.ContainsAny(text, "= ") {
-		if cliFlagGate.MatchString(text) {
+		if cliFlagGate().MatchString(text) {
 			src := text
-			text = sub(cliFlag, text, func(m *regexp2.Match) string { return flagMasked(src, m, flagOption, with) })
+			text = sub(cliFlag(), text, func(m *regexp2.Match) string { return flagMasked(src, m, flagOption, with) })
 		}
-		if cliLoginGate.MatchString(text) {
+		if cliLoginGate().MatchString(text) {
 			src := text
-			text = sub(cliLogin, text, func(m *regexp2.Match) string { return flagMasked(src, m, flagOther, with) })
+			text = sub(cliLogin(), text, func(m *regexp2.Match) string { return flagMasked(src, m, flagOther, with) })
 		}
 	}
-	if strings.Contains(text, ",") && cliFlagGate.MatchString(text) {
+	if strings.Contains(text, ",") && cliFlagGate().MatchString(text) {
 		src := text
-		text = sub(cliArgv, text, func(m *regexp2.Match) string { return flagMasked(src, m, flagArgv, with) })
+		text = sub(cliArgv(), text, func(m *regexp2.Match) string { return flagMasked(src, m, flagArgv, with) })
 	}
-	if hit(connGate, text) {
+	if hit(connGate(), text) {
 		src := text
-		text = sub(connKey, text, func(m *regexp2.Match) string { return flagMasked(src, m, flagOther, with) })
+		text = sub(connKey(), text, func(m *regexp2.Match) string { return flagMasked(src, m, flagOther, with) })
 	}
 	return text
 }
@@ -109,17 +112,17 @@ func marked(src string, m *regexp2.Match, value string) bool {
 		_, end := reach(m.GroupByName("value"))
 		return strings.HasPrefix(src[end:], " PRIVATE KEY]")
 	}
-	return hit(maskMarker, value)
+	return hit(maskMarker(), value)
 }
 
 // flagSample reports whether an unquoted word after a space-separated flag is a metavar, sample, or prose word.
 func flagSample(word string) bool {
-	return word != "" && word[0] != '\'' && word[0] != '"' && hit(flagMetavar, word)
+	return word != "" && word[0] != '\'' && word[0] != '"' && hit(flagMetavar(), word)
 }
 
 // flagPath reports whether a non-password flag value is a file path without opaque secret-like segments.
 func flagPath(flag, value string) bool {
-	if passwordKeyword.MatchString(flag) {
+	if passwordKeyword().MatchString(flag) {
 		return false
 	}
 	if !strings.HasPrefix(value, "/") && !strings.HasPrefix(value, "~") && !strings.HasPrefix(value, "./") && !strings.HasPrefix(value, "../") {

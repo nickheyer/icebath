@@ -2,6 +2,7 @@ package app
 
 import (
 	"errors"
+	"sync"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -11,14 +12,16 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
-// tones maps each hub line tone to the job page tone that colors and marks the line
-var tones = map[skillsv1.Tone]tui.Tone{skillsv1.Tone_TONE_DIM: tui.ToneDim, skillsv1.Tone_TONE_GOOD: tui.ToneGood,
-	skillsv1.Tone_TONE_WARN: tui.ToneWarn, skillsv1.Tone_TONE_BAD: tui.ToneBad, skillsv1.Tone_TONE_HEADING: tui.ToneStep,
-	skillsv1.Tone_TONE_ACCENT: tui.ToneNote}
+// tones maps each hub line tone to the job page tone that colors and marks the line, built on first use
+var tones = sync.OnceValue(func() map[skillsv1.Tone]tui.Tone {
+	return map[skillsv1.Tone]tui.Tone{skillsv1.Tone_TONE_DIM: tui.ToneDim, skillsv1.Tone_TONE_GOOD: tui.ToneGood,
+		skillsv1.Tone_TONE_WARN: tui.ToneWarn, skillsv1.Tone_TONE_BAD: tui.ToneBad, skillsv1.Tone_TONE_HEADING: tui.ToneStep,
+		skillsv1.Tone_TONE_ACCENT: tui.ToneNote}
+})
 
 // said returns a line writer that sanitizes hub output lines and renders them with the matching tone.
 func said(out tui.Output) func(*skillsv1.Line) {
-	return func(l *skillsv1.Line) { out.Line(drawable(l.GetText()), tones[l.GetTone()]) }
+	return func(l *skillsv1.Line) { out.Line(drawable(l.GetText()), tones()[l.GetTone()]) }
 }
 
 // errEarly is the error for a stream that stops before its last message.

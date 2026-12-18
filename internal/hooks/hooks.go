@@ -94,7 +94,7 @@ type Point struct {
 }
 
 // points maps hook point names to their execution policies.
-var points = func() map[string]Point {
+var points = sync.OnceValue(func() map[string]Point {
 	bounded := []string{PostToolCall, TransformTerminalOutput, TransformToolResult, TransformLLMOutput, PreLLMCall, PostLLMCall, PreAPIRequest,
 		PostAPIRequest, APIRequestError, PreAuxiliaryCall, PostAuxiliaryCall, PreVerify, SessionStart, SessionOpen, SessionEnd, PostGatewayAdmission,
 		PreCommand, PostCompaction, CompactionMarked, GatewayStartup, AccountExhausted, CronIncident, PreGatewayDispatch, AgentLoopStopped}
@@ -112,16 +112,16 @@ var points = func() map[string]Point {
 			Tool: name == PreToolCall || name == PostToolCall, Blocking: name == PreToolCall, NoShell: name == TransformAPIErrorClassification}
 	}
 	return out
-}()
+})
 
 // Points returns all hook point names in sorted order.
 func Points() []string {
-	return slices.Sorted(maps.Keys(points))
+	return slices.Sorted(maps.Keys(points()))
 }
 
 // PointOf returns the Point policy for name, or false if unknown.
 func PointOf(name string) (Point, bool) {
-	point, ok := points[name]
+	point, ok := points()[name]
 	return point, ok
 }
 
@@ -347,7 +347,7 @@ func (h *Hooks) fire(ctx context.Context, cfg *config.Config, event Event) ([]Re
 	if len(hooks) == 0 {
 		return nil, 0
 	}
-	point := points[event.Point()]
+	point := points()[event.Point()]
 	// Zero disables the callback timeout.
 	limit := cfg.GetDuration(hooksconfig.CallbackTimeout)
 	var results []Result

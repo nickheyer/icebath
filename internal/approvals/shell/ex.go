@@ -650,7 +650,7 @@ func (r *exReader) let(arg string) {
 // expr reads an expression: system() of a string literal runs it, and a call of anything but a function known to run nothing is
 // reported.
 func (r *exReader) expr(text string) {
-	for _, m := range vimSystem.FindAllStringSubmatch(text, -1) {
+	for _, m := range vimSystem().FindAllStringSubmatch(text, -1) {
 		if literal, ok := vimLiteral(m[1]); ok {
 			r.run(literal)
 		} else {

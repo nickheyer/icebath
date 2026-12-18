@@ -35,6 +35,9 @@ func (p *Pipeline) Service() runner.Service {
 
 // Start processes due jobs and sleeps until the next retry, schedule shift, wake signal, or shutdown.
 func (p *Pipeline) Start(ctx context.Context, _ *runner.Runner) error {
+	if p.host != nil {
+		p.watched.Do(func() { p.host.Watch(p.stateFiles) })
+	}
 	for {
 		var shifted <-chan struct{}
 		if p.host != nil {
@@ -60,6 +63,19 @@ func (p *Pipeline) Start(ctx context.Context, _ *runner.Runner) error {
 			return nil
 		}
 	}
+}
+
+// stateFiles returns the state.json path for every profile so writes by another process wake the loop.
+func (p *Pipeline) stateFiles() []string {
+	names, err := profile.Names(p.config)
+	if err != nil {
+		return nil
+	}
+	files := make([]string, 0, len(names))
+	for _, name := range names {
+		files = append(files, statePath(p.config.In(name)))
+	}
+	return files
 }
 
 // Due returns the number of pending jobs for cfg.

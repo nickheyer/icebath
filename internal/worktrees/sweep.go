@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"slices"
 	"sort"
@@ -43,7 +42,7 @@ type candidate struct {
 	force bool
 }
 
-var kanbanPrefix = regexp.MustCompile(`^t_[0-9a-f]+`)
+var kanbanPrefix = lazyRegexp(`^t_[0-9a-f]+`)
 
 // candidates lists .worktrees subdirectories past their idle tier by mtime, excluding kanban trees.
 func candidates(dir string, hours float64, now time.Time) []candidate {
@@ -52,10 +51,11 @@ func candidates(dir string, hours float64, now time.Time) []candidate {
 		return nil
 	}
 	var out []candidate
+	prefixPattern := kanbanPrefix()
 	for _, entry := range entries {
 		path := filepath.Join(dir, entry.Name())
 		info, err := os.Stat(path)
-		if err != nil || !info.IsDir() || kanbanPrefix.MatchString(entry.Name()) {
+		if err != nil || !info.IsDir() || prefixPattern.MatchString(entry.Name()) {
 			continue
 		}
 		tier := time.Duration(Tier(entry.Name(), hours) * float64(time.Hour))
@@ -126,15 +126,18 @@ func (w *Worktrees) classify(cfg *config.Config, repo string, found []candidate)
 }
 
 // Human-readable keep reasons for dirty or unpushed verdicts.
-var keepReasons = map[string]string{"dirty": "uncommitted changes", "unpushed": "commits that are not pushed"}
+var keepReasons = sync.OnceValue(func() map[string]string {
+	return map[string]string{"dirty": "uncommitted changes", "unpushed": "commits that are not pushed"}
+})
 
 // reap removes clean, unlocked worktrees and returns stale unmerged paths and preserved branches.
 func (w *Worktrees) reap(repo string, verdicts []pruneVerdict, staleBefore time.Time) ([]string, map[string]bool) {
 	var stale []string
 	kept := map[string]bool{}
+	reasons := keepReasons()
 	for _, v := range verdicts {
 		name := filepath.Base(v.entry)
-		if reason, ok := keepReasons[v.verdict]; ok {
+		if reason, ok := reasons[v.verdict]; ok {
 			if !v.mtime.After(staleBefore) {
 				stale = append(stale, fmt.Sprintf("%s (%s)", name, reason))
 			}
@@ -426,7 +429,7 @@ func tenths(hours float64) float64 { return float64(int(hours*10+0.5)) / 10 }
 
 // survivor determines the action for an idle dirty or unpushed worktree.
 func (w *Worktrees) survivor(repo, entry, verdict string, settings Settings, tier time.Duration, now time.Time) (string, string, string, time.Time) {
-	what := keepReasons[verdict]
+	what := keepReasons()[verdict]
 	lock := w.lockState(context.Background(), repo, entry, 5*time.Second)
 	if lock == "live" {
 		return "skip-live-lock", "lock owner still running", lock, time.Time{}
@@ -491,6 +494,7 @@ func (w *Worktrees) Plan(cfg *config.Config, repo string, hours float64, olderTh
 	}
 	var decisions []*Decision
 	entries, _ := os.ReadDir(dir)
+	treePattern := kanbanTree()
 	for _, entry := range entries {
 		path := filepath.Join(dir, entry.Name())
 		info, err := os.Stat(path)
@@ -498,7 +502,7 @@ func (w *Worktrees) Plan(cfg *config.Config, repo string, hours float64, olderTh
 			continue
 		}
 		d := &Decision{Name: entry.Name(), Path: path, Action: "skip-young", Reason: "younger than its age limit", AgeHours: tenths(now.Sub(info.ModTime()).Hours())}
-		if kanbanTree.MatchString(entry.Name()) {
+		if treePattern.MatchString(entry.Name()) {
 			d.Action, d.Reason = "skip-kanban", "managed by kanban cleanup"
 		}
 		decisions = append(decisions, d)
@@ -515,19 +519,20 @@ func (w *Worktrees) Plan(cfg *config.Config, repo string, hours float64, olderTh
 		}
 		live = Live(paths)
 	}
+	reasons := keepReasons()
 	for _, v := range verdicts {
 		name := filepath.Base(v.entry)
 		tier := Tier(name, hours)
 		d := &Decision{Name: name, Path: v.entry, AgeHours: tenths(now.Sub(v.mtime).Hours()), Mtime: float64(v.mtime.Unix()), Force: v.force,
 			Verdict: v.verdict, Lock: v.lock, Tier: tier, Planned: float64(now.Unix()), mtime: v.mtime, planned: now, head: v.head}
-		_, archivable := keepReasons[v.verdict]
+		_, archivable := reasons[v.verdict]
 		switch {
 		case len(live[v.entry]) > 0:
 			d.Action, d.Reason = "skip-live-process", "in use by process "+pids(live[v.entry])
 		case v.verdict == "locked-live":
 			d.Action, d.Reason = "skip-live-lock", "lock owner still running"
 		case archivable && settings.Classic():
-			d.Action, d.Reason = "keep-"+v.verdict, keepReasons[v.verdict]
+			d.Action, d.Reason = "keep-"+v.verdict, reasons[v.verdict]
 		case archivable:
 			var active time.Time
 			d.Action, d.Reason, d.Lock, active = w.survivor(repo, v.entry, v.verdict, settings, time.Duration(tier*float64(time.Hour)), now)
@@ -629,7 +634,7 @@ func (w *Worktrees) ArchiveThenRemove(cfg *config.Config, repo, tree, reason str
 		return &ArchiveRemoval{Ref: archive.Ref, WhyKept: cmp.Or(stderr, "git worktree remove failed")}, nil
 	}
 	branch := archive.Meta.Branch
-	if branch == "" || keepBranch || protected[branch] {
+	if branch == "" || keepBranch || protected()[branch] {
 		return &ArchiveRemoval{Ref: archive.Ref, KeptBranch: branch, Removed: true}, nil
 	}
 	if heads == nil {

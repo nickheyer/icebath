@@ -29,6 +29,8 @@ type system struct {
 	// Cache key covering profile, provider, model, directory, posture, tools, skills, and gating settings.
 	key  string
 	text string
+	// Bytes each prompt tier takes in text, so the parts a provider is set not to receive can be cut out as the prompt is sent.
+	spans []int
 	// Static prefix shared across sessions for block-level prompt caching.
 	static string
 	// Dynamic suffix from personality or user instructions.
@@ -50,25 +52,57 @@ type shaping struct {
 	coding  *bool
 }
 
-// messages returns the full leading system prompt (with overlay and fallback route adjustments) and prefill messages.
-func (s *system) messages(route, primary provider.Route) []*sessionsv1.Message {
-	if text := strings.TrimSpace(s.named(route, primary) + "\n\n" + s.overlay); text != "" {
+// messages returns the leading system prompt as route's provider receives it (with overlay and fallback route adjustments) and prefill
+// messages. The overlay is always sent: it is the user's own instructions or a subagent's task, not a part of the built prompt.
+func (s *system) messages(settings *config.Config, route, primary provider.Route) []*sessionsv1.Message {
+	if text := strings.TrimSpace(s.named(settings, route, primary) + "\n\n" + s.overlay); text != "" {
 		return append([]*sessionsv1.Message{{Role: sessionsv1.Role_ROLE_SYSTEM, Text: text}}, s.prefill...)
 	}
 	return s.prefill
 }
 
-// named returns the system prompt adjusted for route when running on a fallback.
-func (s *system) named(route, primary provider.Route) string {
-	if routeKey(route) != routeKey(primary) {
-		return renamed(s.text, route)
+// received returns the prompt text route's provider receives and the tiers it is made of: the whole prompt unless the provider's
+// System prompt setting or the service of the route's kind leaves parts out. A prompt whose parts cannot be told apart is withheld
+// whole, so a provider is never sent a part it goes without.
+func (s *system) received(settings *config.Config, route provider.Route) (string, []prompt.Tier) {
+	tiers := prompt.Received(settings, route)
+	if len(tiers) == len(prompt.Tiers) {
+		return s.text, tiers
 	}
-	return s.text
+	text, ok := prompt.Cut(s.text, s.spans, tiers)
+	if !ok {
+		return "", nil
+	}
+	return text, tiers
+}
+
+// named returns the system prompt route's provider receives, adjusted for route when running on a fallback.
+func (s *system) named(settings *config.Config, route, primary provider.Route) string {
+	text, tiers := s.received(settings, route)
+	// The Model and Provider lines belong to the turn tier, so without it there is nothing of the prompt's own to rename.
+	if routeKey(route) != routeKey(primary) && slices.Contains(tiers, prompt.Turn) {
+		return renamed(text, route)
+	}
+	return text
 }
 
 // session returns the cache-split session prompt prefix before overlay, or empty.
-func (s *system) session(route, primary provider.Route) string {
-	return strings.TrimSpace(s.named(route, primary))
+func (s *system) session(settings *config.Config, route, primary provider.Route) string {
+	return strings.TrimSpace(s.named(settings, route, primary))
+}
+
+// prefix returns the static prefix of the prompt route's provider receives: the static tiers it is sent, or empty when it is sent none.
+func (s *system) prefix(settings *config.Config, route provider.Route) string {
+	_, tiers := s.received(settings, route)
+	static := slices.DeleteFunc(slices.Clone(tiers), func(tier prompt.Tier) bool { return !slices.Contains(prompt.Static, tier) })
+	switch len(static) {
+	case 0:
+		return ""
+	case len(prompt.Static):
+		return s.static
+	}
+	text, _ := prompt.Cut(s.text, s.spans, static)
+	return text
 }
 
 // system returns the session's cached system prompt and prompt.Env, rebuilding if inputs or epoch changed.
@@ -185,8 +219,8 @@ func (a *Agent) system(ctx context.Context, r *run, settings *config.Config, ses
 		if err != nil {
 			notes = append(notes, err.Error())
 		}
-		built = &system{key: keyOn(env.Platform), text: prompt.Join(sections), static: prompt.Prefix(sections), prefill: prefill, epoch: epoch,
-			surface: env.Platform}
+		built = &system{key: keyOn(env.Platform), text: prompt.Join(sections), spans: prompt.Spans(sections), static: prompt.Prefix(sections),
+			prefill: prefill, epoch: epoch, surface: env.Platform}
 		if storeErr == nil {
 			built.saved = a.keepPrompt(ctx, store, r.sessionID(), built, env.Tools)
 		}
@@ -250,6 +284,7 @@ func (a *Agent) promptEnv(settings *config.Config, id, directory, surface string
 		IgnoreRules:   settings.GetBool(agentconfig.IgnoreRules),
 		ContextLength: a.window(a.ctx, settings, route),
 		Facts:         a.facts(a.ctx, settings, route),
+		Unsent:        prompt.Unsent(settings, route),
 	}
 }
 

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 
 	"connectrpc.com/connect/v2"
 	"github.com/spf13/cobra"
@@ -242,7 +243,7 @@ func (v vaultCLI) remove() *cobra.Command {
 }
 
 // fieldNames maps friendly CLI field aliases to internal field keys.
-var fieldNames = map[string]string{"name": "label", "site": "origin"}
+var fieldNames = sync.OnceValue(func() map[string]string { return map[string]string{"name": "label", "site": "origin"} })
 
 func (v vaultCLI) change() *cobra.Command {
 	return &cobra.Command{Use: "change <handle> <field>", Short: "Change one item field",
@@ -255,7 +256,7 @@ func (v vaultCLI) change() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c := cli.NewConsole(cmd)
 			handle, field := args[0], strings.ToLower(args[1])
-			if named, ok := fieldNames[field]; ok {
+			if named, ok := fieldNames()[field]; ok {
 				field = named
 			}
 			listed, err := v.service.Item(cmd.Context(), &vaultv1.ItemRequest{Handle: handle})

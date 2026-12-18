@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/packages"
@@ -23,20 +24,24 @@ const (
 	tagged     = "rust-v"
 )
 
-// release matches semantic version tags stripped of the release tag prefix.
-var release = regexp.MustCompile(`^[0-9]+(?:\.[0-9]+)*(?:-[0-9A-Za-z.]+)?(?:\+[0-9A-Za-z.]+)?$`)
+// release matches semantic version tags stripped of the release tag prefix, compiled on first use.
+var release = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[0-9]+(?:\.[0-9]+)*(?:-[0-9A-Za-z.]+)?(?:\+[0-9A-Za-z.]+)?$`)
+})
 
-// archives maps target triples to Codex release archive suffixes (musl builds run on both glibc and musl Linux).
-var archives = map[string]string{
-	"darwin-arm64":     "aarch64-apple-darwin.tar.gz",
-	"darwin-x64":       "x86_64-apple-darwin.tar.gz",
-	"linux-arm64":      "aarch64-unknown-linux-musl.tar.gz",
-	"linux-arm64-musl": "aarch64-unknown-linux-musl.tar.gz",
-	"linux-x64":        "x86_64-unknown-linux-musl.tar.gz",
-	"linux-x64-musl":   "x86_64-unknown-linux-musl.tar.gz",
-	"win32-arm64":      "aarch64-pc-windows-msvc.exe.zip",
-	"win32-x64":        "x86_64-pc-windows-msvc.exe.zip",
-}
+// archives maps target triples to Codex release archive suffixes (musl builds run on both glibc and musl Linux), built on first use.
+var archives = sync.OnceValue(func() map[string]string {
+	return map[string]string{
+		"darwin-arm64":     "aarch64-apple-darwin.tar.gz",
+		"darwin-x64":       "x86_64-apple-darwin.tar.gz",
+		"linux-arm64":      "aarch64-unknown-linux-musl.tar.gz",
+		"linux-arm64-musl": "aarch64-unknown-linux-musl.tar.gz",
+		"linux-x64":        "x86_64-unknown-linux-musl.tar.gz",
+		"linux-x64-musl":   "x86_64-unknown-linux-musl.tar.gz",
+		"win32-arm64":      "aarch64-pc-windows-msvc.exe.zip",
+		"win32-x64":        "x86_64-pc-windows-msvc.exe.zip",
+	}
+})
 
 //go:embed lock.json
 var lock []byte
@@ -52,21 +57,22 @@ func codex(pin packages.Pin) packages.Package {
 		Gaps:   map[string]string{packages.Android: "Codex does not publish an Android build"},
 		Binary: map[string]string{"posix": "codex", "win32": "codex.exe"},
 		URLs: func(version, target string) ([]string, error) {
-			archive, ok := archives[target]
+			archive, ok := archives()[target]
 			if !ok {
 				return nil, fmt.Errorf("Codex does not publish a build for %s.", target)
 			}
-			if !release.MatchString(version) {
+			if !release().MatchString(version) {
 				return nil, fmt.Errorf("%q is not a valid Codex release version.", version)
 			}
 			return []string{fmt.Sprintf("%s/download/%s%s/codex-%s", Releases, tagged, version, archive)}, nil
 		},
 		Latest: func(cfg *config.Config, _, _ string) ([]string, error) {
 			tags, err := packages.GitHubTags(cfg, repository, tagged)
-			return slices.DeleteFunc(tags, func(tag string) bool { return !release.MatchString(tag) }), err
+			valid := release()
+			return slices.DeleteFunc(tags, func(tag string) bool { return !valid.MatchString(tag) }), err
 		},
 		Digest: func(cfg *config.Config, version, url string) (string, error) {
-			if !release.MatchString(version) {
+			if !release().MatchString(version) {
 				return "", fmt.Errorf("%q is not a valid Codex release version.", version)
 			}
 			digests, err := packages.GitHubDigests(cfg, repository, tagged+version)

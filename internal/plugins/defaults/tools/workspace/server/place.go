@@ -98,6 +98,8 @@ type place interface {
 	write(ctx context.Context, path, text string) (string, int64, error)
 	// footprint returns path and, for a folder, every entry beneath it, failing past renameMost entries.
 	footprint(ctx context.Context, path string) ([]string, error)
+	// isLink reports whether path itself is a symbolic link without following it.
+	isLink(ctx context.Context, path string) bool
 	// rename moves path to destination in the same folder without replacing an existing name.
 	rename(ctx context.Context, path, destination string) error
 	// resolve returns path with the links along its existing part resolved, or path itself when that fails.

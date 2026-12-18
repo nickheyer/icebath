@@ -283,3 +283,8 @@
 "VISUAL LINE": "تحديد أسطر"
 "recording @%s": "تسجيل في @%s"
 "No match for %s.": "لا تطابق لـ %s."
+"%s is not a regular file.": "%s ليس ملفاً عادياً."
+"Some shortcuts were not applied. %s": "لم يتم تطبيق بعض الاختصارات. %s"
+"%s does not exist.": "%s غير موجود."
+"You do not have permission to open %s.": "ليس لديك إذن لفتح %s."
+"%s could not be opened.": "تعذر فتح %s."

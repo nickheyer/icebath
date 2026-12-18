@@ -6,7 +6,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
 	"sync"
 	"time"
 
@@ -68,7 +67,7 @@ type scope struct {
 	group  sync.WaitGroup
 }
 
-// scoped runs background work tied to profile's lifecycle; its context is canceled on runner shutdown or profile move/deletion.
+// scoped runs background work tied to profile's lifecycle, with a context canceled on runner shutdown or profile move/deletion.
 func (r *Runner) scoped(profile string, work func(ctx context.Context)) {
 	r.mu.Lock()
 	s := r.scopes[profile]
@@ -107,24 +106,10 @@ func (r *Runner) unscope(profile string) {
 	}
 }
 
-// Serve marks this process as the long-lived server, which claims schedules for any profile not claimed by a terminal.
+// Serve marks this process as the long-lived server, which claims schedules for every profile with a free lock.
 func (r *Runner) Serve() {
 	r.mu.Lock()
 	r.serving = true
-	r.mu.Unlock()
-}
-
-// Dedicated marks whether this process may request schedule handoffs from a serving host before Serve runs.
-func (r *Runner) Dedicated(on bool) {
-	r.mu.Lock()
-	r.dedicated = on
-	if !on && !r.serving {
-		for profile, release := range r.wants {
-			delete(r.blocked, profile)
-			release()
-			delete(r.wants, profile)
-		}
-	}
 	r.mu.Unlock()
 }
 
@@ -155,20 +140,12 @@ func (r *Runner) Schedules(on bool) {
 		for profile := range r.claims {
 			r.letGo(profile)
 		}
-		for profile := range r.wants {
-			r.letGo(profile)
-		}
 	}
 }
 
 // claimPath returns the schedule ownership lock path for profile.
 func (r *Runner) claimPath(profile string) string {
 	return filepath.Join(r.folder(profile), "schedules"+lockExt)
-}
-
-// wantPath returns the handoff request lock path used by a terminal claiming profile from the server.
-func (r *Runner) wantPath(profile string) string {
-	return filepath.Join(r.folder(profile), "schedules.want"+lockExt)
 }
 
 // awayFrom reports whether the profile in the folder dir is marked as running on another host, which then runs its schedules, chat apps
@@ -200,7 +177,7 @@ func (r *Runner) Scheduling(profile string) bool {
 		delete(r.waived, profile)
 	}
 	// Release claims on deleted profiles so nothing recreates their directories.
-	if r.ctx.Err() != nil || !r.config.Exists(profile) {
+	if !r.config.Exists(profile) {
 		r.letGo(profile)
 		return false
 	}
@@ -209,13 +186,15 @@ func (r *Runner) Scheduling(profile string) bool {
 		r.letGo(profile)
 		return false
 	}
-	if r.serving && r.wanted(profile) {
-		// Yield schedule ownership to the requesting terminal process.
-		r.letGo(profile)
-		return false
-	}
+	// A claim this process holds stays held through its stop, after the runs drained too, until Close releases it, so the services
+	// that stop last, such as the chat apps settling what the next start owes each profile, still see the profiles served here.
 	if _, ok := r.claims[profile]; ok {
 		return true
+	}
+	// A runner winding down for the process stop starts no schedule, so a profile it does not hold already stays free for the processes
+	// that go on running.
+	if r.ending {
+		return false
 	}
 	path := r.claimPath(profile)
 	release, ok, err := fsx.TryLock(path)
@@ -225,17 +204,10 @@ func (r *Runner) Scheduling(profile string) bool {
 	}
 	delete(r.blocked, profile)
 	if !ok {
-		if !r.serving && r.dedicated {
-			r.want(profile)
-		}
 		return false
 	}
 	r.claims[profile] = release
 	r.reclaimed()
-	if want, ok := r.wants[profile]; ok {
-		want()
-		delete(r.wants, profile)
-	}
 	return true
 }
 
@@ -255,7 +227,7 @@ func (r *Runner) Served(profile string) bool {
 	if _, ok := r.claims[profile]; ok {
 		return true
 	}
-	// Missing profiles are unserved; the probe never creates their directory.
+	// Missing profiles are unserved, and the probe never creates their directory.
 	if !r.config.Exists(profile) {
 		return false
 	}
@@ -328,34 +300,14 @@ func (r *Runner) Scheduled() []string {
 	return out
 }
 
-// want acquires the handoff request lock for profile to ask the server to release ownership. Caller must hold r.mu.
-func (r *Runner) want(profile string) {
-	if _, ok := r.wants[profile]; ok {
-		return
-	}
-	if release, ok, err := fsx.TryLock(r.wantPath(profile)); err == nil && ok {
-		r.wants[profile] = release
-	}
-}
-
-// wanted reports whether a terminal process is requesting the schedule lock for profile. Caller must hold r.mu.
-func (r *Runner) wanted(profile string) bool {
-	held, err := fsx.Locked(r.wantPath(profile))
-	return err == nil && held
-}
-
-// letGo releases both the schedule lock and any handoff request lock for profile, and forgets why its lock file was unusable, since
-// this process no longer tries to take it. Caller must hold r.mu.
+// letGo releases the schedule lock for profile and forgets why its lock file was unusable, since this process no longer tries to take it.
+// Caller must hold r.mu.
 func (r *Runner) letGo(profile string) {
 	delete(r.blocked, profile)
 	if release, ok := r.claims[profile]; ok {
 		release()
 		delete(r.claims, profile)
 		r.reclaimed()
-	}
-	if release, ok := r.wants[profile]; ok {
-		release()
-		delete(r.wants, profile)
 	}
 }
 
@@ -370,24 +322,14 @@ func (r *Runner) unclaim(profile string) {
 // Holds returns an error message if active runs or background tasks in this process prevent renaming or deleting profile.
 func (r *Runner) Holds(profile string) string {
 	r.mu.Lock()
-	running := r.busy[profile] > 0
+	defer r.mu.Unlock()
 	for _, run := range r.live {
 		if run.Profile == profile {
-			r.mu.Unlock()
 			return "The profile has active runs. Stop them in Runs, or wait for them to finish."
 		}
 	}
-	registrants := slices.Clone(r.registrants)
-	r.mu.Unlock()
-	if running {
+	if r.busy[profile] > 0 {
 		return "The profile has active background work, such as a scheduled job script. Wait for it to finish."
-	}
-	for _, registrant := range registrants {
-		if holder, ok := registrant.(interface{ Holds(string) string }); ok {
-			if why := holder.Holds(profile); why != "" {
-				return why
-			}
-		}
 	}
 	return ""
 }
@@ -404,6 +346,11 @@ func (r *Runner) Elsewhere(profile string) string {
 // Stop halts profile runs, background work, and schedule claims before moving the profile directory.
 func (r *Runner) Stop(profile string) error {
 	return r.halt(profile, "The profile folder moved, so the run was stopped.")
+}
+
+// Use notifies User registrants when a profile becomes active again after a canceled move or replacement.
+func (r *Runner) Use(_ context.Context, profile string) error {
+	return r.useProfile(profile)
 }
 
 // Delete halts profile runs, background work, and schedule claims before deleting the profile.

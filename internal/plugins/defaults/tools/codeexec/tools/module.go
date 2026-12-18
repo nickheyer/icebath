@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -13,30 +14,32 @@ import (
 // sandboxTools lists tool names exposed inside icebath_tools in schema order.
 var sandboxTools = []string{"web_search", "web_extract", "read_file", "write_file", "search_files", "patch", "terminal"}
 
-// stubs defines Python wrapper signatures, docstrings, and argument dicts for icebath_tools.
-var stubs = map[string]struct{ sig, doc, args string }{
-	"web_search": {"query: str, limit: int = 5",
-		`"""Search the web. Returns dict with data.web list of {url, title, description}."""`,
-		`{"query": query, "limit": limit}`},
-	"web_extract": {"urls: list, char_limit: int = None",
-		`"""Extract content from URLs (no LLM summarization). Returns dict with results list of {url, title, content, error}. Pages over char_limit (default 15000) are head+tail truncated with the full text stored on disk; the content footer gives the path. content is markdown."""`,
-		`{"urls": urls, "char_limit": char_limit}`},
-	"read_file": {"path: str, offset: int = 1, limit: int = 2000",
-		`"""Read a file (1-indexed lines). Returns dict with "content" and "total_lines"."""`,
-		`{"path": path, "offset": offset, "limit": limit}`},
-	"write_file": {"path: str, content: str, cross_profile: bool = False",
-		`"""Write content to a file (always overwrites). Returns dict with status."""`,
-		`{"path": path, "content": content, "cross_profile": cross_profile}`},
-	"search_files": {`pattern: str, target: str = "content", path: str = ".", file_glob: str = None, limit: int = 50, offset: int = 0, output_mode: str = "content", context: int = 0, order: str = "discovery"`,
-		`"""Search file contents (target="content") or find files by name (target="files"). Returns dict with "matches"."""`,
-		`{"pattern": pattern, "target": target, "path": path, "file_glob": file_glob, "limit": limit, "offset": offset, "output_mode": output_mode, "context": context, "order": order}`},
-	"patch": {`path: str = None, old_string: str = None, new_string: str = None, replace_all: bool = False, mode: str = "replace", patch: str = None, cross_profile: bool = False`,
-		`"""Targeted find-and-replace (mode="replace") or V4A multi-file patches (mode="patch"). Returns dict with status."""`,
-		`{"path": path, "old_string": old_string, "new_string": new_string, "replace_all": replace_all, "mode": mode, "patch": patch, "cross_profile": cross_profile}`},
-	"terminal": {"command: str, timeout: int = None, workdir: str = None",
-		`"""Run a shell command (foreground only). Returns dict with "output" and "exit_code"."""`,
-		`{"command": command, "timeout": timeout, "workdir": workdir}`},
-}
+// stubs defines Python wrapper signatures, docstrings, and argument dicts for icebath_tools, built on first use.
+var stubs = sync.OnceValue(func() map[string]struct{ sig, doc, args string } {
+	return map[string]struct{ sig, doc, args string }{
+		"web_search": {"query: str, limit: int = 5",
+			`"""Search the web. Returns dict with data.web list of {url, title, description}."""`,
+			`{"query": query, "limit": limit}`},
+		"web_extract": {"urls: list, char_limit: int = None",
+			`"""Extract content from URLs (no LLM summarization). Returns dict with results list of {url, title, content, error}. Pages over char_limit (default 15000) are head+tail truncated with the full text stored on disk; the content footer gives the path. content is markdown."""`,
+			`{"urls": urls, "char_limit": char_limit}`},
+		"read_file": {"path: str, offset: int = 1, limit: int = 2000",
+			`"""Read a file (1-indexed lines). Returns dict with "content" and "total_lines"."""`,
+			`{"path": path, "offset": offset, "limit": limit}`},
+		"write_file": {"path: str, content: str, cross_profile: bool = False",
+			`"""Write content to a file (always overwrites). Returns dict with status."""`,
+			`{"path": path, "content": content, "cross_profile": cross_profile}`},
+		"search_files": {`pattern: str, target: str = "content", path: str = ".", file_glob: str = None, limit: int = 50, offset: int = 0, output_mode: str = "content", context: int = 0, order: str = "discovery"`,
+			`"""Search file contents (target="content") or find files by name (target="files"). Returns dict with "matches"."""`,
+			`{"pattern": pattern, "target": target, "path": path, "file_glob": file_glob, "limit": limit, "offset": offset, "output_mode": output_mode, "context": context, "order": order}`},
+		"patch": {`path: str = None, old_string: str = None, new_string: str = None, replace_all: bool = False, mode: str = "replace", patch: str = None, cross_profile: bool = False`,
+			`"""Targeted find-and-replace (mode="replace") or V4A multi-file patches (mode="patch"). Returns dict with status."""`,
+			`{"path": path, "old_string": old_string, "new_string": new_string, "replace_all": replace_all, "mode": mode, "patch": patch, "cross_profile": cross_profile}`},
+		"terminal": {"command: str, timeout: int = None, workdir: str = None",
+			`"""Run a shell command (foreground only). Returns dict with "output" and "exit_code"."""`,
+			`{"command": command, "timeout": timeout, "workdir": workdir}`},
+	}
+})
 
 // docs stores schema documentation lines for each sandbox tool.
 var docs = []struct{ name, doc string }{
@@ -204,8 +207,9 @@ func module(tools []string, files bool) string {
 	if files {
 		header = fileHeader
 	}
+	table := stubs()
 	names := slices.Sorted(func(yield func(string) bool) {
-		for name := range stubs {
+		for name := range table {
 			if !yield(name) {
 				return
 			}
@@ -214,7 +218,7 @@ func module(tools []string, files bool) string {
 	var functions []string
 	for _, name := range names {
 		if slices.Contains(tools, name) {
-			s := stubs[name]
+			s := table[name]
 			functions = append(functions, fmt.Sprintf("def %s(%s):\n    %s\n    return _call(%s, %s)\n", name, s.sig, s.doc, strconv.Quote(name), s.args))
 		}
 	}
@@ -484,24 +488,29 @@ func missingImport(missing string, tools []string) string {
 		"tool call instead of execute_code.", missing, strings.Join(available, ", "))
 }
 
-// failures maps common Python exception patterns to actionable hints.
-var failures = []struct {
+// exceptionHint pairs a Python exception pattern with the hint it calls for.
+type exceptionHint struct {
 	pattern *regexp.Regexp
 	hint    func(group string, tools []string) string
-}{
-	{regexp.MustCompile(`cannot import name '(\w+)' from 'icebath_tools'`), missingImport},
-	{regexp.MustCompile(`NameError: name '(json_parse|shell_quote|retry)' is not defined`), func(g string, _ []string) string {
-		return fmt.Sprintf("Import %s before calling it: from icebath_tools import %s", g, g)
-	}},
-	{regexp.MustCompile(`ModuleNotFoundError: No module named '([\w.]+)'`), func(g string, _ []string) string {
-		return fmt.Sprintf("'%s' is not installed in the sandbox interpreter. Use Python stdlib inside execute_code, or run the code via terminal() "+
-			"with the project venv's python instead.", g)
-	}},
-	{regexp.MustCompile(`TypeError: string indices must be integers|AttributeError: 'str' object has no attribute 'get'`), func(string, []string) string {
-		return "Tool functions in the sandbox return DICTS (already parsed), so do not json.loads() them or index them like strings. Example: " +
-			"read_file(path)['content']."
-	}},
 }
+
+// failures maps common Python exception patterns to actionable hints, compiled on first use.
+var failures = sync.OnceValue(func() []exceptionHint {
+	return []exceptionHint{
+		{regexp.MustCompile(`cannot import name '(\w+)' from 'icebath_tools'`), missingImport},
+		{regexp.MustCompile(`NameError: name '(json_parse|shell_quote|retry)' is not defined`), func(g string, _ []string) string {
+			return fmt.Sprintf("Import %s before calling it: from icebath_tools import %s", g, g)
+		}},
+		{regexp.MustCompile(`ModuleNotFoundError: No module named '([\w.]+)'`), func(g string, _ []string) string {
+			return fmt.Sprintf("'%s' is not installed in the sandbox interpreter. Use Python stdlib inside execute_code, or run the code via terminal() "+
+				"with the project venv's python instead.", g)
+		}},
+		{regexp.MustCompile(`TypeError: string indices must be integers|AttributeError: 'str' object has no attribute 'get'`), func(string, []string) string {
+			return "Tool functions in the sandbox return DICTS (already parsed), so do not json.loads() them or index them like strings. Example: " +
+				"read_file(path)['content']."
+		}},
+	}
+})
 
 // failureHint returns an actionable hint for the first matching error pattern in trace.
 func failureHint(trace string, tools []string) string {
@@ -509,7 +518,7 @@ func failureHint(trace string, tools []string) string {
 		return ""
 	}
 	window := strs.Head(trace, 4000)
-	for _, f := range failures {
+	for _, f := range failures() {
 		if m := f.pattern.FindStringSubmatch(window); m != nil {
 			group := ""
 			if len(m) > 1 {

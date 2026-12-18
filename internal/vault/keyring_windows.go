@@ -5,10 +5,13 @@ import (
 	"unicode/utf16"
 	"unicode/utf8"
 	"unsafe"
+
+	"golang.org/x/sys/windows"
 )
 
+// advapi32 and its procedures reach Windows Credential Manager. Windows loads the DLL from the system directory on the first call.
 var (
-	advapi32       = syscall.NewLazyDLL("advapi32.dll")
+	advapi32       = windows.NewLazySystemDLL("advapi32.dll")
 	procCredReadW  = advapi32.NewProc("CredReadW")
 	procCredWriteW = advapi32.NewProc("CredWriteW")
 	procCredDelete = advapi32.NewProc("CredDeleteW")

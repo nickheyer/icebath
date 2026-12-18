@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -44,7 +43,7 @@ type receipt struct {
 	Output   string    `json:"output"`
 }
 
-var receiptName = regexp.MustCompile(`^proc_\w+$`)
+var receiptName = lazyRegexp(`^proc_\w+$`)
 
 func receiptsDir(cfg *config.Config) string {
 	return filepath.Join(cfg.ProfileDir(cfg.Profile()), "logs", "process-results")
@@ -126,9 +125,10 @@ func (r *Jobs) receiptList(cfg *config.Config, session, prefix string) []*Job {
 		return record.Session != "" && a.allows(record.Session, record.Root)
 	}
 	var jobs []*Job
+	named := receiptName()
 	for _, path := range receiptPaths(receiptsDir(cfg)) {
 		id := strings.TrimSuffix(filepath.Base(path), ".json")
-		if !strings.HasPrefix(id, prefix) || !receiptName.MatchString(id) {
+		if !strings.HasPrefix(id, prefix) || !named.MatchString(id) {
 			continue
 		}
 		data, err := os.ReadFile(path)
@@ -251,6 +251,7 @@ func (r *Jobs) checkpoint(cfg *config.Config) {
 // Outlive enables job persistence across shutdowns and recovers detached jobs left by exited processes.
 func (t *Terminal) Outlive() {
 	t.Jobs.outlive = true
+	t.sweepScopes()
 	entries, err := os.ReadDir(filepath.Dir(t.config.ProfileDir("default")))
 	if err != nil {
 		return

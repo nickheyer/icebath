@@ -1,9 +1,9 @@
 package sessions
 
 import (
-	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
@@ -14,14 +14,17 @@ const MomentHelp = "Enter a number of days, a duration (such as 30m, 5h, 2d, or 
 
 var (
 	// spelled matches duration strings with units not parsed by config.Length (days, weeks, or full unit words).
-	spelled = regexp.MustCompile(`^(\d+(?:\.\d+)?)\s*([a-z]+)$`)
-	units   = map[string]time.Duration{
-		"s": time.Second, "sec": time.Second, "secs": time.Second, "second": time.Second, "seconds": time.Second,
-		"m": time.Minute, "min": time.Minute, "mins": time.Minute, "minute": time.Minute, "minutes": time.Minute,
-		"h": time.Hour, "hr": time.Hour, "hrs": time.Hour, "hour": time.Hour, "hours": time.Hour,
-		"d": 24 * time.Hour, "day": 24 * time.Hour, "days": 24 * time.Hour,
-		"w": 7 * 24 * time.Hour, "wk": 7 * 24 * time.Hour, "wks": 7 * 24 * time.Hour, "week": 7 * 24 * time.Hour, "weeks": 7 * 24 * time.Hour,
-	}
+	spelled = lazyRegexp(`^(\d+(?:\.\d+)?)\s*([a-z]+)$`)
+	// units maps each spelled duration unit to its length.
+	units = sync.OnceValue(func() map[string]time.Duration {
+		return map[string]time.Duration{
+			"s": time.Second, "sec": time.Second, "secs": time.Second, "second": time.Second, "seconds": time.Second,
+			"m": time.Minute, "min": time.Minute, "mins": time.Minute, "minute": time.Minute, "minutes": time.Minute,
+			"h": time.Hour, "hr": time.Hour, "hrs": time.Hour, "hour": time.Hour, "hours": time.Hour,
+			"d": 24 * time.Hour, "day": 24 * time.Hour, "days": 24 * time.Hour,
+			"w": 7 * 24 * time.Hour, "wk": 7 * 24 * time.Hour, "wks": 7 * 24 * time.Hour, "week": 7 * 24 * time.Hour, "weeks": 7 * 24 * time.Hour,
+		}
+	})
 	// dates lists accepted date and timestamp layouts.
 	dates = []string{time.RFC3339Nano, "2006-01-02T15:04:05", "2006-01-02T15:04Z07:00", "2006-01-02T15:04", "2006-01-02T15",
 		"2006-01-02 15:04:05Z07:00", "2006-01-02 15:04:05", "2006-01-02 15:04Z07:00", "2006-01-02 15:04", "2006-01-02"}
@@ -34,8 +37,8 @@ func Moment(raw string, now time.Time, zone *time.Location) (time.Time, bool) {
 	if length, ok := config.Length(text, 24*time.Hour); ok && length >= 0 {
 		return before(now, float64(length)), true
 	}
-	if match := spelled.FindStringSubmatch(text); match != nil {
-		if unit, ok := units[match[2]]; ok {
+	if match := spelled().FindStringSubmatch(text); match != nil {
+		if unit, ok := units()[match[2]]; ok {
 			n, _ := strconv.ParseFloat(match[1], 64)
 			return before(now, n*float64(unit)), true
 		}

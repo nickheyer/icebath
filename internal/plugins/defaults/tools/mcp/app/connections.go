@@ -25,14 +25,39 @@ import (
 const rewatch = 3 * time.Second
 
 // Terminal target states that no longer block the operation.
-var resolved = map[string]bool{"connected": true, "skipped": true, "not_connected": true}
+var resolved = []string{"connected", "skipped", "not_connected"}
 
-// Display labels for connection target states.
-var targetWords = map[string]string{"pending": "Waiting for you", "initiated": "Connecting", "connected": "Connected", "skipped": "Skipped",
-	"failed": "Failed", "not_connected": "Not connected"}
+// targetWord returns the display label for a connection target state, or "" for a state without one.
+func targetWord(state string) string {
+	switch state {
+	case "pending":
+		return "Waiting for you"
+	case "initiated":
+		return "Connecting"
+	case "connected":
+		return "Connected"
+	case "skipped":
+		return "Skipped"
+	case "failed":
+		return "Failed"
+	case "not_connected":
+		return "Not connected"
+	}
+	return ""
+}
 
-// Action button labels keyed by requested operation action.
-var verbs = map[string]string{"install": "Add", "enable": "Enable", "authorize": "Sign in to"}
+// actionVerb returns the button label for a requested operation action, or "" for an action without one.
+func actionVerb(action string) string {
+	switch action {
+	case "install":
+		return "Add"
+	case "enable":
+		return "Enable"
+	case "authorize":
+		return "Sign in to"
+	}
+	return ""
+}
 
 // Header line displayed above the target list on connection cards.
 const asked = "The agent asked to connect these MCP servers, which give it more tools."
@@ -285,7 +310,7 @@ func (c *connections) reopen() tea.Cmd {
 // active returns the first target waiting on user input or with a tool discovery error, or nil if none.
 func active(op *mcpv1.Operation) *mcpv1.Target {
 	for _, target := range op.GetTargets() {
-		if !resolved[target.GetState()] || target.GetState() == "connected" && target.GetDiscoveryError() != "" {
+		if !slices.Contains(resolved, target.GetState()) || target.GetState() == "connected" && target.GetDiscoveryError() != "" {
 			return target
 		}
 	}
@@ -469,7 +494,7 @@ func (c *connections) view(card *connection) (wm.Card, string) {
 		fields = append(fields, cards.Field{ID: spec.GetName(), Label: plain(spec.GetName()), Kind: kind, Value: plain(spec.GetDefault()),
 			Required: spec.GetRequired(), Help: help})
 	}
-	verb := cmp.Or(verbs[target.GetAction()], "Connect")
+	verb := cmp.Or(actionVerb(target.GetAction()), "Connect")
 	return cards.NewForm(c.kit.Env, cards.FormSpec{
 		Title:  verb + " " + shown,
 		Intro:  render.Blocks(c.lines(op), append(notes(), "Esc continues without "+shown+".")),

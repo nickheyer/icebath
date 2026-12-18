@@ -439,7 +439,7 @@ func TestReconcileForBrowseRemembersAScanThatRanPastItsBudget(t *testing.T) {
 	}
 	key := fsx.Resolved(path)
 	browseScans.Lock()
-	browseScans.slow[key] = signatureOf(path)
+	noteSlow(key, signatureOf(path))
 	browseScans.Unlock()
 	t.Cleanup(func() {
 		browseScans.Lock()

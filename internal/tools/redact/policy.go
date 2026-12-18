@@ -4,6 +4,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 
@@ -24,38 +25,46 @@ const shellVarRef = `\$(?:\{[A-Za-z_][` + pyWord + `]*[^}]*\}|[A-Za-z_][` + pyWo
 
 var (
 	// Secret keywords matched at word boundaries within a key name.
-	keyKeyword = regexp.MustCompile(pyCase(`(?i)(?:api|auth|access|refresh|session|secret)[ _.\\-]?(?:key|token)|token|secret|passwd|password|pass|pw|credential|auth|key`))
+	keyKeyword = compiled(`(?i)(?:api|auth|access|refresh|session|secret)[ _.\\-]?(?:key|token)` +
+		`|token|secret|passwd|password|pass|pw|credential|auth|key`)
 	// Strong secret keywords that mask values regardless of value shape (excludes bare "token" and "key",
 	// which commonly name model limits, tensors, or cache keys).
-	strongKeyword = regexp.MustCompile(pyCase(`(?i)(?:api|auth|access|refresh|session|id|bearer)[ _.\\-]?(?:key|token)|key[ _.\\-]?material|secret|passwd|password|pass|pw|credential|auth|bearer`))
+	strongKeyword = compiled(`(?i)(?:api|auth|access|refresh|session|id|bearer)[ _.\\-]?(?:key|token)|key[ _.\\-]?material` +
+		`|secret|passwd|password|pass|pw|credential|auth|bearer`)
 	// Password keywords that mask any literal value, including paths or variable references.
-	passwordKeyword = regexp.MustCompile(`(?i)passwd|password|pass|pw`)
+	passwordKeyword = compiled(`(?i)passwd|password|pass|pw`)
 	// Password keywords matched at word end regardless of prefix (matches dbpassword, excludes passwordless).
-	passwordWord = regexp.MustCompile(`(?i)passwd|password`)
+	passwordWord = compiled(`(?i)passwd|password`)
 	// Code expressions that look up an env var rather than holding a literal (os.getenv, process.env, $ENV{...}).
-	envLookup = regexp.MustCompile(`^(?:os\.(?:getenv|environ)|process\.env|\$ENV\{)`)
+	envLookup = compiled(`^(?:os\.(?:getenv|environ)|process\.env|\$ENV\{)`)
 	// Variable reference, command substitution start, home path, or absolute path (allows trailing newline).
-	pathOrVar   = regexp.MustCompile(`^(?:` + shellVarRef + `|\$\(|~|/)(?:[` + pyWord + `./:-]|` + shellVarRef + `)*\n?\z`)
-	hexText     = regexp.MustCompile(`^[A-Fa-f0-9]+$`)
-	opaqueToken = regexp.MustCompile(`^[A-Za-z0-9_./+=-]+$`)
+	pathOrVar   = compiled(`^(?:` + shellVarRef + `|\$\(|~|/)(?:[` + pyWord + `./:-]|` + shellVarRef + `)*\n?\z`)
+	hexText     = compiled(`^[A-Fa-f0-9]+$`)
+	opaqueToken = compiled(`^[A-Za-z0-9_./+=-]+$`)
 	// Placeholder or boolean/default literal under a qualified key (e.g., <your key>, true, default).
-	configSample = regexp.MustCompile(pyCase(`(?i)^(?:<[a-z]+(?:[ _-][a-z]+)+>|<(?:key|token|secret|password|value)>|true|false|yes|no|null|none|default)$`))
+	configSample = compiled(`(?i)^(?:<[a-z]+(?:[ _-][a-z]+)+>|<(?:key|token|secret|password|value)>|true|false|yes|no|null|none|default)$`)
 )
 
 // Configuration literals preserved regardless of key name (e.g., redact_secrets: true).
-var configLiterals = map[string]bool{"true": true, "false": true, "yes": true, "no": true, "on": true, "off": true, "null": true,
-	"none": true}
+var configLiterals = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{"true": true, "false": true, "yes": true, "no": true, "on": true, "off": true, "null": true, "none": true}
+})
 
 // Qualifier words preceding "key" that indicate a credential key (e.g., aws_secret_access_key, signing_key, privateKey).
-var keyQualifiers = map[string]bool{"secret": true, "private": true, "signing": true, "encryption": true, "encrypt": true, "master": true,
-	"hmac": true, "symmetric": true, "access": true}
+var keyQualifiers = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{"secret": true, "private": true, "signing": true, "encryption": true, "encrypt": true, "master": true,
+		"hmac": true, "symmetric": true, "access": true}
+})
 
 // Case-folded mapping keys treated as credentials.
-var reprSecretKeys = map[string]bool{
-	"access_token": true, "refresh_token": true, "id_token": true, "auth_token": true, "token": true, "api_key": true, "apikey": true,
-	"client_secret": true, "secret": true, "password": true, "passwd": true, "private_key": true, "credential": true, "credentials": true,
-	"authorization": true, "bearer": true, "secret_value": true, "raw_secret": true, "secret_input": true, "key_material": true,
-}
+var reprSecretKeys = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{
+		"access_token": true, "refresh_token": true, "id_token": true, "auth_token": true, "token": true, "api_key": true, "apikey": true,
+		"client_secret": true, "secret": true, "password": true, "passwd": true, "private_key": true, "credential": true,
+		"credentials": true, "authorization": true, "bearer": true, "secret_value": true, "raw_secret": true, "secret_input": true,
+		"key_material": true,
+	}
+})
 
 var (
 	// Uppercase env var suffixes indicating credentials.
@@ -102,7 +111,7 @@ func keyword(key string, re *regexp.Regexp) bool {
 // passwordKey reports whether "password" or "passwd" ends a word in key (matching dbpassword, excluding passwordless).
 func passwordKey(key string) bool {
 	s := []rune(key)
-	for _, loc := range passwordWord.FindAllStringIndex(key, -1) {
+	for _, loc := range passwordWord().FindAllStringIndex(key, -1) {
 		if wordEnd(s, utf8.RuneCountInString(key[:loc[1]]), true) {
 			return true
 		}
@@ -118,7 +127,7 @@ func gluedEnv(key string) bool {
 
 // secretKey reports whether key indicates a secret (matching API_KEY/DB_PW, excluding KEYBOARD/secretary).
 func secretKey(key string) bool {
-	return keyword(key, keyKeyword) || passwordKey(key) || gluedEnv(key)
+	return keyword(key, keyKeyword()) || passwordKey(key) || gluedEnv(key)
 }
 
 // SecretKey reports whether key indicates a secret by its word components.
@@ -133,7 +142,7 @@ func opaque(value string) bool {
 		return true
 	}
 	n := utf8.RuneCountInString(value)
-	if n >= 16 && hexText.MatchString(value) || n >= 20 && opaqueToken.MatchString(value) {
+	if n >= 16 && hexText().MatchString(value) || n >= 20 && opaqueToken().MatchString(value) {
 		return true
 	}
 	if n < 12 {
@@ -179,7 +188,7 @@ func qualifiedKey(key string) bool {
 	if len(words) < 2 || words[len(words)-1] != "key" {
 		return false
 	}
-	return slices.ContainsFunc(words[:len(words)-1], func(w string) bool { return keyQualifiers[w] })
+	return slices.ContainsFunc(words[:len(words)-1], func(w string) bool { return keyQualifiers()[w] })
 }
 
 // allUpper reports whether s contains at least one cased rune and all cased runes are uppercase (matching Python str.isupper).
@@ -199,7 +208,7 @@ func allUpper(s string) bool {
 // SecretField reports whether a mapping key (JSON object or Python repr) represents a credential.
 func SecretField(key string) bool {
 	folded := cases.Fold().String(key)
-	if reprSecretKeys[folded] {
+	if reprSecretKeys()[folded] {
 		return true
 	}
 	if allUpper(key) && slices.ContainsFunc(reprEnvSuffixes, func(suffix string) bool { return strings.HasSuffix(key, suffix) }) {
@@ -215,18 +224,19 @@ func SecretField(key string) bool {
 // Env lookups, redaction markers, and config literals are skipped. With checkKeyword, key must indicate a secret.
 // Variable references and paths are skipped on non-password keys unless a path segment is opaque.
 func secretAssignment(key, value string, checkKeyword bool) bool {
-	if envLookup.MatchString(value) || value == "***" || strings.HasPrefix(value, "«redacted") || configLiterals[strings.ToLower(value)] {
+	if envLookup().MatchString(value) || value == "***" || strings.HasPrefix(value, "«redacted") ||
+		configLiterals()[strings.ToLower(value)] {
 		return false
 	}
 	if checkKeyword && !secretKey(key) {
 		return false
 	}
-	password := keyword(key, passwordKeyword) || passwordKey(key)
-	if pathOrVar.MatchString(value) && !password && (value[0] == '$' ||
+	password := keyword(key, passwordKeyword()) || passwordKey(key)
+	if pathOrVar().MatchString(value) && !password && (value[0] == '$' ||
 		!slices.ContainsFunc(strings.Split(value, "/"), opaqueSegment)) {
 		return false
 	}
-	return password || keyword(key, strongKeyword) || gluedEnv(key) || qualifiedKey(key) && !configSample.MatchString(value) ||
+	return password || keyword(key, strongKeyword()) || gluedEnv(key) || qualifiedKey(key) && !configSample().MatchString(value) ||
 		opaque(value)
 }
 
@@ -239,9 +249,9 @@ var secretReaders = []string{
 	"security find-generic-password", "security find-internet-password", "secret-tool lookup",
 }
 
-// Reference expression matcher: shell/env/template references, format slots, read-only secret commands,
+// Reference expression: shell/env/template references, format slots, read-only secret commands,
 // or documentation placeholders with optional trailing closing delimiters.
-var referenceValue = func() *regexp2.Regexp {
+var referenceExpr = sync.OnceValue(func() string {
 	space := `[` + strs.SpaceClass + `]`
 	namePath := `[A-Za-z_$][` + pyWord + `$]*(?:\.[A-Za-z_$][` + pyWord + `$]*)*`
 	readers := make([]string, len(secretReaders))
@@ -257,20 +267,20 @@ var referenceValue = func() *regexp2.Regexp {
 	args := `(?:[ \t]+(?:-(?>` + argChar + `*)(?:=(?>` + argChar + `*))?|(?!-)(?>` + argChar + `+))){0,24}[ \t]*`
 	templatePath := `\.?` + namePath + `(?:\[` + space + `*(?:'[` + pyWord + `.-]+'|"[` + pyWord + `.-]+"|\d+)` + space + `*\])*`
 	templateBody := space + `*` + templatePath + `(?:` + space + `*\|` + space + `*` + namePath + `)*` + space + `*`
-	return regexp2.MustCompile(`(?:(?<name>\\?\$\{(?:env:)?`+namePath+`\}`+
-		`|\$[A-Z_][A-Z0-9_]*|\$env:[A-Za-z_][`+pyWord+`]*`+
-		`|\{[A-Za-z_][`+pyWord+`.]*\}|%(?:\([A-Za-z_][`+pyWord+`]*\))?s|%[A-Z_][A-Z0-9_]*%`+
-		`|(?:\$env|process\.env|import\.meta\.env)\.[A-Za-z_][`+pyWord+`]*)`+
-		`|\$\(`+reader+args+`\)`+
-		`|\{\{(?:`+templateBody+`\}\}|\.?(?:`+namePath+`)?)|<[A-Za-z][`+pyWord+`.-]*>`+
-		")[`)\\]},;]*", regexp2.None)
-}()
+	return `(?:(?<name>\\?\$\{(?:env:)?` + namePath + `\}` +
+		`|\$[A-Z_][A-Z0-9_]*|\$env:[A-Za-z_][` + pyWord + `]*` +
+		`|\{[A-Za-z_][` + pyWord + `.]*\}|%(?:\([A-Za-z_][` + pyWord + `]*\))?s|%[A-Z_][A-Z0-9_]*%` +
+		`|(?:\$env|process\.env|import\.meta\.env)\.[A-Za-z_][` + pyWord + `]*)` +
+		`|\$\(` + reader + args + `\)` +
+		`|\{\{(?:` + templateBody + `\}\}|\.?(?:` + namePath + `)?)|<[A-Za-z][` + pyWord + `.-]*>` +
+		")[`)\\]},;]*"
+})
 
 var (
 	// Reference matcher anchored at the current search position.
-	referenceHere = regexp2.MustCompile(`\G(?:`+referenceValue.String()+`)`, regexp2.None)
+	referenceHere = sync.OnceValue(func() *regexp2.Regexp { return compile2(`\G(?:`+referenceExpr()+`)`, regexp2.None) })
 	// Reference matcher anchored at both ends for whole-value checks.
-	referenceWhole = regexp2.MustCompile(`\A(?:`+referenceValue.String()+`)\z`, regexp2.None)
+	referenceWhole = sync.OnceValue(func() *regexp2.Regexp { return compile2(`\A(?:`+referenceExpr()+`)\z`, regexp2.None) })
 )
 
 // reference validates a matched reference, rejecting expression matches with >=16-char or digit-containing >=8-char alphanumeric runs.
@@ -297,6 +307,6 @@ func reference(m *regexp2.Match) bool {
 
 // Reference reports whether value is an indirect credential reference or placeholder ($TOKEN, ${VAR}, $(gh auth token), <token>, %s).
 func Reference(value string) bool {
-	m, _ := referenceWhole.FindStringMatch(strings.Trim(strings.TrimFunc(value, strs.Space), `"'`))
+	m, _ := referenceWhole().FindStringMatch(strings.Trim(strings.TrimFunc(value, strs.Space), `"'`))
 	return reference(m)
 }

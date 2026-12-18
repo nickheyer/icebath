@@ -28,8 +28,10 @@ import (
 // Maximum retained output bytes for a running line command
 const held = 64 << 10
 
-// Column separator spaces between a title and its details
-var apart = strings.Repeat(" ", render.ColumnGap)
+// Column separator spaces between a title and its details, as wide as the gap between table columns
+func apart() string {
+	return strings.Repeat(" ", render.ColumnGap)
+}
 
 // Strips terminal control sequences, bidi overrides, and TAG characters while preserving line breaks
 func drawable(text string) string {
@@ -212,7 +214,7 @@ func shown(ran toolsapp.Ran, width int, t theme.Theme, stop string) *toolsapp.Sh
 	head := render.Cool("! ", t) + plain(ran.Line)
 	// Show working directory when reported by the server
 	if ran.Folder != "" {
-		head += render.Dim(apart+"in "+plain(fsx.Tilde(ran.Folder)), t)
+		head += render.Dim(apart()+"in "+plain(fsx.Tilde(ran.Folder)), t)
 	}
 	var rows []string
 	limit := max(width, 1)
@@ -240,5 +242,5 @@ func shown(ran toolsapp.Ran, width int, t theme.Theme, stop string) *toolsapp.Sh
 	case len(rows) == 0:
 		rows = append(rows, render.Dim("No output.", t))
 	}
-	return &toolsapp.Shown{Head: head, Folded: head + render.Dim(apart+strs.Count(printed, "line"), t), Rows: rows, Open: true}
+	return &toolsapp.Shown{Head: head, Folded: head + render.Dim(apart()+strs.Count(printed, "line"), t), Rows: rows, Open: true}
 }

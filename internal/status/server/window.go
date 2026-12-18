@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"sync"
 
 	"connectrpc.com/connect/v2"
 
@@ -27,12 +28,16 @@ type windows struct {
 }
 
 // depthOf maps report depths to protobuf values (the reverse of depths).
-var depthOf = map[status.Depth]statusv1.Depth{status.Brief: statusv1.Depth_DEPTH_UNSPECIFIED, status.Full: statusv1.Depth_DEPTH_FULL,
-	status.Deep: statusv1.Depth_DEPTH_DEEP}
+var depthOf = sync.OnceValue(func() map[status.Depth]statusv1.Depth {
+	return map[status.Depth]statusv1.Depth{status.Brief: statusv1.Depth_DEPTH_UNSPECIFIED, status.Full: statusv1.Depth_DEPTH_FULL,
+		status.Deep: statusv1.Depth_DEPTH_DEEP}
+})
 
 // markOf maps protobuf row marks to status marks (the reverse of marks).
-var markOf = map[statusv1.Mark]status.Mark{statusv1.Mark_MARK_UNSPECIFIED: status.Plain, statusv1.Mark_MARK_GOOD: status.Good,
-	statusv1.Mark_MARK_OFF: status.Off, statusv1.Mark_MARK_WARN: status.Warn, statusv1.Mark_MARK_BAD: status.Bad}
+var markOf = sync.OnceValue(func() map[statusv1.Mark]status.Mark {
+	return map[statusv1.Mark]status.Mark{statusv1.Mark_MARK_UNSPECIFIED: status.Plain, statusv1.Mark_MARK_GOOD: status.Good,
+		statusv1.Mark_MARK_OFF: status.Off, statusv1.Mark_MARK_WARN: status.Warn, statusv1.Mark_MARK_BAD: status.Bad}
+})
 
 // Asks streams status requests to the calling window until it closes the stream. Headers are sent
 // after registration so subsequent report calls include the window's sections.
@@ -81,7 +86,7 @@ func (w *windows) Joins(ctx context.Context) bool {
 func (w *windows) Sections(ctx context.Context, cfg *config.Config, depth status.Depth, form status.Form, section string) ([]status.Section, int, int, bool) {
 	answer, err := w.asks.Ask(ctx, server.WindowID(ctx),
 		func(id string) *statusv1.Ask {
-			return &statusv1.Ask{Id: id, Report: &statusv1.ReportRequest{Profile: cfg.Profile(), Depth: depthOf[depth], Section: section,
+			return &statusv1.Ask{Id: id, Report: &statusv1.ReportRequest{Profile: cfg.Profile(), Depth: depthOf()[depth], Section: section,
 				Hidden: form == status.Set}}
 		},
 		func(id string) *statusv1.Ask { return &statusv1.Ask{Id: id, Ended: true} })
@@ -110,8 +115,9 @@ func (w *windows) Sections(ctx context.Context, cfg *config.Config, depth status
 // unrows converts protobuf rows back into status rows (secrets are already masked by the window).
 func unrows(in []*statusv1.Row) []status.Row {
 	out := make([]status.Row, len(in))
+	named := markOf()
 	for i, row := range in {
-		out[i] = status.Row{Label: row.GetLabel(), Value: row.GetValue(), Mark: markOf[row.GetMark()], Notes: row.GetNotes(),
+		out[i] = status.Row{Label: row.GetLabel(), Value: row.GetValue(), Mark: named[row.GetMark()], Notes: row.GetNotes(),
 			Rows: unrows(row.GetRows())}
 	}
 	return out
@@ -139,7 +145,7 @@ func Window(ctx context.Context, conn *connect.Client, su *status.Status, profil
 				if request.GetHidden() {
 					form = status.Set
 				}
-				report := su.Windowed(ctx, cfg, depths[request.GetDepth()], form, request.GetSection())
+				report := su.Windowed(ctx, cfg, depths()[request.GetDepth()], form, request.GetSection())
 				out.Sections, out.Late, out.Broken = sectioned(lang.Of(ctx), report.Sections), int32(report.Late), int32(report.Broken)
 			}
 			if ctx.Err() == nil {

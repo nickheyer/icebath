@@ -313,7 +313,7 @@ func (s *Shell) pathsOf(cwd, session string) scriptPaths {
 }
 
 // mktemp template suffix for atomic snapshot updates.
-var snapTemplate = ".tmp." + strings.Repeat("X", 10)
+const snapTemplate = ".tmp.XXXXXXXXXX"
 
 // snapshotOf returns the snapshot path for session, using a per-session copy when running in another session's sandbox.
 func (s *Shell) snapshotOf(session string) string {
@@ -491,8 +491,9 @@ func (s *Shell) scoped() []string {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	named := envName()
 	for _, name := range names {
-		if envName.MatchString(name) {
+		if named.MatchString(name) {
 			if s.forwarded == nil {
 				s.forwarded = map[string]bool{}
 			}
@@ -576,8 +577,9 @@ func (s *Shell) secretNames() []string {
 		names[name] = true
 	}
 	out := make([]string, 0, len(names))
+	named := envName()
 	for name := range names {
-		if envName.MatchString(name) {
+		if named.MatchString(name) {
 			out = append(out, name)
 		}
 	}
@@ -679,9 +681,10 @@ func (s *Shell) probeNonlogin(ctx context.Context, detail string) (bool, string)
 // commandVars generates sorted export and unset statements for per-command environment variables.
 func commandVars(vars map[string]string) []string {
 	var set, unset []string
+	named := envName()
 	for _, name := range slices.Sorted(maps.Keys(vars)) {
 		switch {
-		case !envName.MatchString(name):
+		case !named.MatchString(name):
 		case vars[name] == "":
 			unset = append(unset, name)
 		default:
@@ -1029,7 +1032,7 @@ func (s *Shell) Execute(ctx context.Context, command string, opts Exec) (*Result
 			return nil, err
 		}
 		defer s.terminal.forget(p)
-		collected := newCollector(opts.Limit, opts.Spill, opts.Profile, markers, sudoWatch)
+		collected := newCollector(opts.Limit, opts.Spill, opts.Profile, markers, sudoWatch())
 		if opts.CwdFallback {
 			collected.leading(s.fallbackMarker)
 		}

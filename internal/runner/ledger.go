@@ -788,7 +788,7 @@ func (r *Runner) Missed(cfg *config.Config, source, origin, title string, count 
 	now := time.Now()
 	return r.write(cfg.Profile(), func(tx *sql.Tx) error {
 		_, err := tx.Exec(`INSERT INTO attempts (id, kind, source, origin, title, owner, pid, status, scheduled, claimed_at, finished_at, error)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, strs.Random(16), KindRun, source, origin, title, r.services.id, os.Getpid(), AttemptMissed,
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, strs.Random(16), KindRun, source, origin, title, r.services.own(), os.Getpid(), AttemptMissed,
 			stamp(first), stamp(now), stamp(now), strs.Full(strs.Count(count, "occurrence")+" missed. "+detail))
 		return err
 	})

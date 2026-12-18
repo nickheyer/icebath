@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"fmt"
-	"maps"
 	"slices"
 	"strings"
 
@@ -14,15 +13,12 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/tools/diff"
 )
 
-// editorOwn maps the commands an editor has an action of its own for to what the agent answers when one is typed as a message.
-var editorOwn = map[string]string{
-	"branch": "✗ /branch is your editor's action here: use its fork session action to continue in a copy of this session.",
-	"fork":   "✗ /fork is your editor's action here: use its fork session action to continue in a copy of this session.",
-}
+// editorOwn lists, in sorted order, the commands that an editor runs as its own action.
+var editorOwn = []string{"branch", "fork"}
 
 // EditorActions returns the commands an editor does with an action of its own, which editors are not offered.
 func (Editors) EditorActions() []string {
-	return slices.Sorted(maps.Keys(editorOwn))
+	return slices.Clone(editorOwn)
 }
 
 // editorAnswer returns what the agent answers when an editor sends text that names a command the editor has an action of its own
@@ -31,11 +27,10 @@ func (Editors) EditorActions() []string {
 func editorAnswer(text string) (string, bool) {
 	word, _, _ := slash.Split(strings.TrimSpace(text))
 	name, slashed := strings.CutPrefix(word, "/")
-	answer, own := editorOwn[strings.ToLower(name)]
-	if !slashed || !own {
+	if name = strings.ToLower(name); !slashed || !slices.Contains(editorOwn, name) {
 		return "", false
 	}
-	return answer, true
+	return "✗ /" + name + " is your editor's action here: use its fork session action to continue in a copy of this session.", true
 }
 
 // editorText reports whether word, which names no command, is text for the model because an editor sent it. A person in an editor

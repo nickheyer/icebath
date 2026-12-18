@@ -33,9 +33,12 @@ const (
 )
 
 // RFC 2409 Second Oakley Group prime for Diffie-Hellman key exchange.
-var ssPrime, _ = new(big.Int).SetString("FFFFFFFFFFFFFFFFC90FDAA22168C234C4C6628B80DC1CD129024E088A67CC74020BBEA63B139B2"+
-	"2514A08798E3404DDEF9519B3CD3A431B302B0A6DF25F14374FE1356D6D51C245E485B576625E7EC6F44C42E9A637ED6B0BFF5CB6"+
-	"F406B7EDEE386BFB5A899FA5AE9F24117C4B1FE649286651ECE65381FFFFFFFFFFFFFFFF", 16)
+var ssPrime = sync.OnceValue(func() *big.Int {
+	prime, _ := new(big.Int).SetString("FFFFFFFFFFFFFFFFC90FDAA22168C234C4C6628B80DC1CD129024E088A67CC74020BBEA63B139B2"+
+		"2514A08798E3404DDEF9519B3CD3A431B302B0A6DF25F14374FE1356D6D51C245E485B576625E7EC6F44C42E9A637ED6B0BFF5CB6"+
+		"F406B7EDEE386BFB5A899FA5AE9F24117C4B1FE649286651ECE65381FFFFFFFFFFFFFFFF", 16)
+	return prime
+})
 
 // secretService implements keyring over the freedesktop.org Secret Service D-Bus API.
 type secretService struct{}
@@ -196,7 +199,7 @@ func ssOpenSession(c *busConn) (*ssSession, error) {
 	secret := make([]byte, 0x80)
 	rand.Read(secret)
 	private := new(big.Int).SetBytes(secret)
-	public := new(big.Int).Exp(big.NewInt(2), private, ssPrime)
+	public := new(big.Int).Exp(big.NewInt(2), private, ssPrime())
 	out, err := c.call(ssBus, ssPath, ssService, "OpenSession", "sv", ssAlgorithm, busVariant{"ay", public.Bytes()})
 	var be *busError
 	if errors.As(err, &be) && be.name == "org.freedesktop.DBus.Error.NotSupported" {
@@ -214,7 +217,7 @@ func ssOpenSession(c *busConn) (*ssSession, error) {
 	if !ok || output.sig != "ay" {
 		return nil, errors.New("Secret Service did not return a transfer encryption key.")
 	}
-	shared := new(big.Int).Exp(new(big.Int).SetBytes(theirs), private, ssPrime).Bytes()
+	shared := new(big.Int).Exp(new(big.Int).SetBytes(theirs), private, ssPrime()).Bytes()
 	shared = append(bytes.Repeat([]byte{0}, 0x80-len(shared)), shared...)
 	key, err := hkdf.Key(sha256.New, shared, make([]byte, 0x20), "", 0x10)
 	if err != nil {

@@ -114,6 +114,8 @@ type Trajectories struct {
 	ctx context.Context
 	// True after startup job resumption completes.
 	up bool
+	// Closed while Hold is ready after startup resumption and replaced when Hold exits
+	upped chan struct{}
 	// Active compression jobs keyed by profile/id.
 	live map[string]*job
 	// Buffered (size 1) signal channel that wakes Hold to resume interrupted jobs when a pause lifts.
@@ -125,7 +127,7 @@ type Trajectories struct {
 func New(cfg *config.Config, ax *auxiliary.Auxiliary, providers *provider.Registry, transports *transport.Registry,
 	accounts *credentials.Registry, tk *tokenizers.Tokenizers) *Trajectories {
 	t := &Trajectories{config: cfg, tasks: &ax.Registry, providers: providers, transports: transports, credentials: accounts,
-		tokenizers: tk, live: map[string]*job{}, wake: make(chan struct{}, 1)}
+		tokenizers: tk, upped: make(chan struct{}), live: map[string]*job{}, wake: make(chan struct{}, 1)}
 	t.Registry.host = t
 	trajectoriesconfig.Register(cfg)
 	return t

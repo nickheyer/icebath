@@ -38,35 +38,40 @@ type Host struct {
 	routes *Routes
 	ctx    context.Context
 	cancel context.CancelFunc
-	wg     sync.WaitGroup
+	// wg counts the scheduler goroutine and every action goroutine it starts
+	wg sync.WaitGroup
 
 	mu    sync.Mutex
 	chats map[string]*Chat
-	// missed tracks routes where keep-alives missed per session; upgraded tracks sessions using the 1h tier
+	// missed tracks routes where keep-alives missed per session, and upgraded tracks sessions using the 1h tier
 	missed   *lru[RouteKey]
 	upgraded *lru[struct{}]
 
-	// timers guards the scheduled action queue; wake signals when an earlier entry is added
+	// timers guards the scheduled action queue and the scheduler start, and wake signals when an earlier entry is added
 	timers sync.Mutex
 	queue  queue
 	wake   chan struct{}
+	// started is set once the first scheduled action starts the scheduler goroutine
+	started bool
 }
 
-// New creates a Host and starts its scheduler under ctx. Close stops it.
+// New creates a Host whose scheduler runs under ctx from the first scheduled action until Close. Creating it starts nothing.
 func New(ctx context.Context, cfg *config.Config, knower transport.Knower, models *models.Models, owner Owner) *Host {
 	ctx, cancel := context.WithCancel(ctx)
 	h := &Host{owner: owner, routes: newRoutes(cfg), cfg: cfg, knower: knower, models: models, ctx: ctx, cancel: cancel,
 		chats: map[string]*Chat{}, missed: newLRU[RouteKey](remembered), upgraded: newLRU[struct{}](remembered), wake: make(chan struct{}, 1)}
 	h.routes.knower = knower
-	h.wg.Add(1)
-	go h.loop()
 	return h
 }
 
 // Close stops the scheduler, waits for running keep-alive and edge tasks, and cancels all active chats.
 // Callers must not hold locks required by Owner methods, because awaited tasks may invoke Owner.
 func (h *Host) Close() {
+	// The cancel happens under timers, so a concurrent at either sees the host closed or has counted the scheduler it started before
+	// the wait begins.
+	h.timers.Lock()
 	h.cancel()
+	h.timers.Unlock()
 	h.wg.Wait()
 	h.mu.Lock()
 	chats := h.chats

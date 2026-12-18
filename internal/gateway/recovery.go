@@ -71,7 +71,8 @@ type outage struct {
 	// strikes counts contended drops of this episode, and struck is when the last one happened.
 	strikes int
 	struck  time.Time
-	// parked is set once another program kept the account through every contended wait: nothing reconnects until someone asks.
+	// parked is set once the link stops reconnecting until settings change or someone asks: a given-up contended account, a Stop error,
+	// or an access refusal
 	parked bool
 }
 
@@ -89,15 +90,16 @@ func (l *Link) contend(now time.Time) (wait time.Duration, parked bool) {
 	return 0, true
 }
 
-// parked reports whether the link stopped reconnecting because another program keeps its account.
+// parked reports whether the link stopped reconnecting until settings change or someone asks: a given-up contended account, a Stop error,
+// or an access refusal.
 func (l *Link) parked() bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.outage.parked
 }
 
-// attention reports whether the link has failed for longer than the reconnect alert time, or gave an account up to another program.
-// Caller must hold l.mu.
+// attention reports whether the link has failed for longer than the reconnect alert time, or stopped reconnecting for a given-up
+// contended account, a Stop error, or an access refusal. Caller must hold l.mu.
 func (l *Link) attention(now time.Time) bool {
 	if l.outage.parked {
 		return true
@@ -168,15 +170,21 @@ func (l *Link) handOver(next *Link) {
 	}
 }
 
-// adopt hands the messages an earlier link of this connection left waiting to this link's chat lanes, in the order they arrived.
-// Their IDs are already among the taken ones, so they bypass the repeat check.
+// adopt hands the messages an earlier link of this connection left waiting to this link's chat lanes, in the order they arrived, with
+// every message this link received behind them since (Receive). Their IDs are already among the taken ones, so they bypass the repeat
+// check. They reach their lanes in one step, so a message that arrives meanwhile is never placed between them.
 func (l *Link) adopt() {
 	l.mu.Lock()
-	held := l.held
+	var idle []string
+	for _, message := range l.held {
+		if lane, free := l.laned(message); free {
+			idle = append(idle, lane)
+		}
+	}
 	l.held = nil
 	l.mu.Unlock()
-	for _, message := range held {
-		l.queue(message)
+	for _, lane := range idle {
+		l.work(lane)
 	}
 }
 

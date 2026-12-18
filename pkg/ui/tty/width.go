@@ -3,6 +3,7 @@ package tty
 import (
 	"sort"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -199,15 +200,17 @@ func widthBound(text string) int {
 	return 2 * utf8.RuneCountInString(text)
 }
 
-// decGraphics maps VT100 line-drawing characters to DEC special graphics bytes.
-var decGraphics = map[string]byte{
-	"◆": '`', "▒": 'a', "␉": 'b', "␌": 'c', "␍": 'd', "␊": 'e', "°": 'f', "±": 'g', "␤": 'h', "␋": 'i',
-	"┘": 'j', "┐": 'k', "┌": 'l', "└": 'm', "┼": 'n', "⎺": 'o', "⎻": 'p', "─": 'q', "⎼": 'r', "⎽": 's',
-	"├": 't', "┤": 'u', "┴": 'v', "┬": 'w', "│": 'x', "≤": 'y', "≥": 'z', "π": '{', "≠": '|', "£": '}', "·": '~',
-}
+// decGraphics maps VT100 line-drawing characters to DEC special graphics bytes, built on first use.
+var decGraphics = sync.OnceValue(func() map[string]byte {
+	return map[string]byte{
+		"◆": '`', "▒": 'a', "␉": 'b', "␌": 'c', "␍": 'd', "␊": 'e', "°": 'f', "±": 'g', "␤": 'h', "␋": 'i',
+		"┘": 'j', "┐": 'k', "┌": 'l', "└": 'm', "┼": 'n', "⎺": 'o', "⎻": 'p', "─": 'q', "⎼": 'r', "⎽": 's',
+		"├": 't', "┤": 'u', "┴": 'v', "┬": 'w', "│": 'x', "≤": 'y', "≥": 'z', "π": '{', "≠": '|', "£": '}', "·": '~',
+	}
+})
 
-// lookalikes maps box-drawing and symbol characters to single-width ASCII equivalents.
-var lookalikes = func() map[rune]byte {
+// lookalikes maps box-drawing and symbol characters to single-width ASCII equivalents, built on first use.
+var lookalikes = sync.OnceValue(func() map[rune]byte {
 	m := map[rune]byte{}
 	put := func(b byte, rs string) {
 		for _, r := range rs {
@@ -230,12 +233,12 @@ var lookalikes = func() map[rune]byte {
 	put('\'', "‘'‚‛′")
 	put('?', "�")
 	return m
-}()
+})
 
 // fallbacks returns ordered fallback encodings to try when a cluster renders wider than laid out.
 func fallbacks(text string) []probeKey {
 	var out []probeKey
-	if _, ok := decGraphics[text]; ok {
+	if _, ok := decGraphics()[text]; ok {
 		out = append(out, probeKey{text, encDEC})
 	}
 	first, size := utf8.DecodeRuneInString(text)
@@ -243,8 +246,8 @@ func fallbacks(text string) []probeKey {
 	if pictographicRune(first) {
 		out = append(out, probeKey{base + "\ufe0e", encText})
 	}
-	if b, ok := lookalikes[first]; ok {
-		out = append(out, probeKey{asciiText[b], encText})
+	if b, ok := lookalikes()[first]; ok {
+		out = append(out, probeKey{asciiText(b), encText})
 	}
 	if size < len(text) {
 		out = append(out, probeKey{base, encText})

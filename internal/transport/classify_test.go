@@ -260,8 +260,10 @@ func TestAnsweredRefusalsAreReadIntoTheirReasonAndCure(t *testing.T) {
 		{"400 structured reasoning param", 400,
 			`{"error":{"param":"reasoning.effort","error_code":"invalid_reasoning_effort","retryable":false}}`, nil,
 			provider.ReasonReasoningMandatory, onlyRetry},
-		{"400 model entitlement with thinking name", 400,
-			"The model acme-k2-thinking is not supported when using this account", nil, provider.ReasonEntitlement, moveOn},
+		{"400 model entitlement", 400,
+			"The model acme-model-c is not supported when using this account", nil, provider.ReasonEntitlement, moveOn},
+		{"400 model entitlement with thinking suffix", 400,
+			"The model acme-model-c-thinking is not supported when using this account", nil, provider.ReasonEntitlement, moveOn},
 		{"400 invalid encrypted content case-insensitive", 400,
 			`{"error":{"code":"Invalid_Encrypted_Content","message":"Bad request"}}`, nil, provider.ReasonEncrypted, onlyRetry},
 		{"400 thinking signature invalid", 400,
@@ -720,5 +722,24 @@ func TestTransientRecognizesHighDemandUsageLimit(t *testing.T) {
 	c := &classing{message: "your account has reached its usage limit during high demand"}
 	if !c.transient() {
 		t.Error("transient() = false for high-demand usage limit, want true")
+	}
+}
+
+// Upstream names a router reply's backend from its provider field, else from the letters before the first separator of its ID.
+func TestTheUpstreamIsReadFromARouterReply(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		reply map[string]any
+		want  string
+	}{
+		{map[string]any{"provider": "acme", "id": "gen-1"}, "acme"},
+		{map[string]any{"id": "gen-123"}, "gen"},
+		{map[string]any{"id": "chatcmpl_9"}, "chatcmpl"},
+		{map[string]any{"id": "123-x"}, ""},
+		{map[string]any{}, ""},
+	} {
+		if got := Upstream(c.reply); got != c.want {
+			t.Errorf("Upstream(%v) = %q, want %q", c.reply, got, c.want)
+		}
 	}
 }

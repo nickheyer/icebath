@@ -109,7 +109,7 @@ func haltingAgent(t *testing.T) (*Agent, *run, *sessions.Sessions, *halting, *co
 	if err := cfg.Use("default"); err != nil {
 		t.Fatal(err)
 	}
-	a := &Agent{ctx: t.Context(), config: cfg, sessions: &host.Registry}
+	a := newTestAgent(t, cfg, &host.Registry)
 	t.Cleanup(a.working.Wait)
 	return a, runFor("s1"), host, store, cfg
 }
@@ -257,7 +257,7 @@ func TestDivertKeepsMessageWhenTheStoreCantBeRead(t *testing.T) {
 	if err := bare.Use("default"); err != nil {
 		t.Fatal(err)
 	}
-	b := &Agent{ctx: t.Context(), config: bare, sessions: &host.Registry}
+	b := newTestAgent(t, bare, &host.Registry)
 	t.Cleanup(b.working.Wait)
 	if _, err := b.store(); err == nil {
 		t.Fatal("expected error when no store is registered")
@@ -343,6 +343,8 @@ func (w *fakeWindows) OnGone(fn func(string)) {
 	w.onGone = append(w.onGone, fn)
 }
 
+func (w *fakeWindows) MoveViews(string, string, string) {}
+
 func (w *fakeWindows) setLive(id string, on bool) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -352,14 +354,20 @@ func (w *fakeWindows) setLive(id string, on bool) {
 	w.live[id] = on
 }
 
-// endCountingStore wraps a SQLite Store to record End calls.
+// endCountingStore wraps a SQLite Store to record Create and End calls.
 type endCountingStore struct {
 	sessions.Store
-	ends atomic.Int32
+	creates atomic.Int32
+	ends    atomic.Int32
 }
 
 func (s *endCountingStore) Stores() map[string]sessions.Store {
 	return map[string]sessions.Store{"sqlite": s}
+}
+
+func (s *endCountingStore) Create(ctx context.Context, session *sessionsv1.Session, initial ...*sessionsv1.Message) (*sessionsv1.Session, error) {
+	s.creates.Add(1)
+	return s.Store.Create(ctx, session, initial...)
 }
 
 func (s *endCountingStore) End(ctx context.Context, id, reason string) error {
@@ -401,6 +409,7 @@ type windowRig struct {
 	a       *Agent
 	cfg     *config.Config
 	store   *endCountingStore
+	hooks   *hooks.Hooks
 	wire    *scripted
 	windows *fakeWindows
 	srv     *server.Server
@@ -441,14 +450,15 @@ func newWindowRig(t *testing.T) *windowRig {
 	checks := new(approvals.Registry)
 	approvals.New(cfg, helpers, nil).Register(checks)
 
+	points := hooks.New(cfg)
 	a := Register(&srv.Registry, cfg, &providers.Registry, &wires.Registry, &creds.Registry, &catalog.Registry, &toolset.Registry,
 		&host.Registry, &slash.New().Registry, &helpers.Registry, &prompt.New().Registry, checks, new(web.Registry), new(skills.Registry),
 		&contexts.New(cfg, &toolset.Registry).Registry, new(terminal.Registry), new(worktrees.Registry), new(delegation.Registry),
-		new(botdesktop.Registry), new(hooks.Registry), new(projects.Registry), new(trajectories.Registry))
+		new(botdesktop.Registry), &points.Registry, new(projects.Registry), new(trajectories.Registry))
 
 	fake := &fakeWindows{live: map[string]bool{}}
 	a.mu.Lock()
-	a.lifeLocked().windows = fake
+	a.life.windows = fake
 	a.mu.Unlock()
 
 	if err := cfg.Use("default"); err != nil {
@@ -490,6 +500,7 @@ func newWindowRig(t *testing.T) *windowRig {
 	t.Cleanup(func() {
 		ts.Close()
 		a.Close()
+		points.Close()
 		host.Close()
 		cfg.Close()
 	})
@@ -497,6 +508,7 @@ func newWindowRig(t *testing.T) *windowRig {
 		a:       a,
 		cfg:     cfg,
 		store:   counted,
+		hooks:   points,
 		wire:    wire,
 		windows: fake,
 		srv:     srv,
@@ -656,7 +668,7 @@ func TestAReleasedSessionKeepsItsClaimOnlyWhileTheWindowLives(t *testing.T) {
 		w := newWindowRig(t)
 		w.windows.setLive(windowA, true)
 		w.a.mu.Lock()
-		w.a.lifeLocked().remains[w.id] = runRemains{holder: windowA}
+		w.a.life.remains[w.id] = runRemains{holder: windowA}
 		w.a.mu.Unlock()
 
 		if err := w.a.mayEndUnheld(ctx, w.id, windowB); connect.CodeOf(err) != connect.CodeFailedPrecondition || !strings.Contains(err.Error(), heldElsewhere) {
@@ -685,7 +697,7 @@ func TestAReleasedSessionKeepsItsClaimOnlyWhileTheWindowLives(t *testing.T) {
 		w2 := newWindowRig(t)
 		w2.windows.setLive(windowA, true)
 		w2.a.mu.Lock()
-		w2.a.lifeLocked().remains[w2.id] = runRemains{holder: windowA}
+		w2.a.life.remains[w2.id] = runRemains{holder: windowA}
 		w2.a.mu.Unlock()
 		if _, err := w2.remoteClient(windowB).Send(ctx, &agentv1.SendRequest{Profile: "default", SessionId: w2.id, Text: "blocked"}); connect.CodeOf(err) != connect.CodeFailedPrecondition ||
 			!strings.Contains(err.Error(), "open in another terminal") {
@@ -697,7 +709,7 @@ func TestAReleasedSessionKeepsItsClaimOnlyWhileTheWindowLives(t *testing.T) {
 		w := newWindowRig(t)
 		w.windows.setLive(windowA, false)
 		w.a.mu.Lock()
-		w.a.lifeLocked().remains[w.id] = runRemains{holder: windowA}
+		w.a.life.remains[w.id] = runRemains{holder: windowA}
 		w.a.mu.Unlock()
 
 		if err := w.a.mayEndUnheld(ctx, w.id, windowB); err != nil {
@@ -745,7 +757,7 @@ func TestEndAndInterruptOfAnUnheldSessionRespectTheClaim(t *testing.T) {
 	ctx := t.Context()
 	w.windows.setLive(windowA, true)
 	w.a.mu.Lock()
-	w.a.lifeLocked().remains[w.id] = runRemains{holder: windowA}
+	w.a.life.remains[w.id] = runRemains{holder: windowA}
 	w.a.mu.Unlock()
 
 	bClient := w.remoteClient(windowB)
@@ -779,7 +791,7 @@ func TestTheServersOwnCallerIsNotAWindow(t *testing.T) {
 	w := newWindowRig(t)
 	w.windows.setLive(windowA, true)
 	w.a.mu.Lock()
-	w.a.lifeLocked().remains[w.id] = runRemains{holder: windowA}
+	w.a.life.remains[w.id] = runRemains{holder: windowA}
 	w.a.mu.Unlock()
 
 	var r *run
@@ -837,5 +849,90 @@ func TestWritableNamesTheOtherWindowForALiveClaim(t *testing.T) {
 	if connect.CodeOf(gotErr) != connect.CodeFailedPrecondition ||
 		!strings.Contains(gotErr.Error(), "The server runs this session for tui. Clone it to change it here.") {
 		t.Fatalf("writable(gone='') = %v, want 'The server runs this session for tui'", gotErr)
+	}
+}
+
+// countingFinalizeHook records how many times on_session_finalize ran and returns a user-facing message.
+type countingFinalizeHook struct {
+	runs atomic.Int32
+}
+
+func (h *countingFinalizeHook) Hooks(*config.Config) []hooks.Hook {
+	return []hooks.Hook{{
+		Point: hooks.SessionFinalize,
+		Name:  "test-finalize-counter",
+		Owner: "test",
+		Run: func(context.Context, hooks.Event) (*hooks.Result, error) {
+			h.runs.Add(1)
+			return &hooks.Result{Message: "finalized once"}, nil
+		},
+	}}
+}
+
+// TestRenewIdempotencyAndEndedGuard verifies that a retried Renew with the same request_id returns the first successor without
+// creating a second session or re-running finalize hooks, and a keyless retry on an already-renewed session is rejected.
+func TestRenewIdempotencyAndEndedGuard(t *testing.T) {
+	w := newWindowRig(t)
+	ctx := t.Context()
+	hook := &countingFinalizeHook{}
+	w.hooks.Register(hook)
+
+	client := w.remoteClient(windowA)
+	first, err := client.Renew(ctx, &agentv1.RenewRequest{Profile: "default", SessionId: w.id, RequestId: "renew-key-1"})
+	if err != nil {
+		t.Fatalf("first Renew failed: %v", err)
+	}
+	if first.GetSessionId() == "" || first.GetSessionId() == w.id {
+		t.Fatalf("first Renew returned session %q, want a new ID", first.GetSessionId())
+	}
+	if !slices.Equal(first.GetMessages(), []string{"finalized once"}) {
+		t.Fatalf("first Renew messages = %v, want [finalized once]", first.GetMessages())
+	}
+
+	retry, err := client.Renew(ctx, &agentv1.RenewRequest{Profile: "default", SessionId: w.id, RequestId: "renew-key-1"})
+	if err != nil {
+		t.Fatalf("retried Renew failed: %v", err)
+	}
+	if retry.GetSessionId() != first.GetSessionId() {
+		t.Fatalf("retried Renew session = %q, want %q", retry.GetSessionId(), first.GetSessionId())
+	}
+	if len(retry.GetMessages()) != 0 {
+		t.Fatalf("retried Renew messages = %v, want empty", retry.GetMessages())
+	}
+
+	if _, err := client.Renew(ctx, &agentv1.RenewRequest{Profile: "default", SessionId: w.id}); connect.CodeOf(err) != connect.CodeFailedPrecondition {
+		t.Fatalf("keyless retry Renew err = %v, want FailedPrecondition", err)
+	}
+	// Initial session plus one successor equals two total Create calls.
+	if got := w.store.creates.Load(); got != 2 {
+		t.Fatalf("store.Create calls = %d, want 2", got)
+	}
+	if got := hook.runs.Load(); got != 1 {
+		t.Fatalf("on_session_finalize ran %d times, want 1", got)
+	}
+}
+
+// TestShutAndShutIdleReleaseHolderClaim verifies explicit Shut and ShutIdle clear the holding window claim so other windows are not blocked.
+func TestShutAndShutIdleReleaseHolderClaim(t *testing.T) {
+	ctx := t.Context()
+	for name, call := range map[string]func(*Agent, string) error{
+		"Shut":     func(a *Agent, id string) error { return a.Shut(id) },
+		"ShutIdle": func(a *Agent, id string) error { return a.ShutIdle(id) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWindowRig(t)
+			r := w.run(t)
+			w.windows.setLive(windowA, true)
+			r.mu.Lock()
+			r.holder = windowA
+			r.mu.Unlock()
+
+			if err := call(w.a, w.id); err != nil {
+				t.Fatalf("%s(%s) = %v, want nil", name, w.id, err)
+			}
+			if err := w.a.mayEndUnheld(ctx, w.id, windowB); err != nil {
+				t.Fatalf("mayEndUnheld(windowB) after %s = %v, want nil", name, err)
+			}
+		})
 	}
 }

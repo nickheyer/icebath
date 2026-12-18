@@ -155,13 +155,30 @@ func Adopt() (Reaping, error) {
 	case !kept:
 		return Unadopted, errUnkept
 	}
-	if err := unix.Prctl(unix.PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0); err != nil {
-		return Unadopted, fmt.Errorf("cannot enable child subreaper: %w", err)
-	}
-	if !onFirst(func() { begin(Adopting) }) {
+	var got Reaping
+	var prctlErr error
+	// Enable PR_SET_CHILD_SUBREAPER on the initial thread right before begin so a failing onFirst never leaves subreaper active.
+	if !onFirst(func() {
+		reaper.mu.Lock()
+		cur := reaper.as
+		reaper.mu.Unlock()
+		if cur != Unadopted {
+			got = cur
+			return
+		}
+		if err := unix.Prctl(unix.PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0); err != nil {
+			prctlErr = fmt.Errorf("cannot enable child subreaper: %w", err)
+			return
+		}
+		begin(Adopting)
+		got = Adopting
+	}) {
 		return Unadopted, errUnkept
 	}
-	return Adopting, nil
+	if prctlErr != nil {
+		return Unadopted, prctlErr
+	}
+	return got, nil
 }
 
 // Adopted returns the active orphan collection mode and the total number of orphans collected.

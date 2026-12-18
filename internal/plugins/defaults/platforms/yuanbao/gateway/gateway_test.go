@@ -408,3 +408,65 @@ func TestYuanbaoSignature(t *testing.T) {
 		t.Errorf("signature = %q", got)
 	}
 }
+
+func TestYuanbaoHeldAcrossReconnect(t *testing.T) {
+	api, values := served(t)
+	cfg := gatewaytest.Config(t, yuanbaoconfig.Register, values)
+	platform := gatewaytest.Platform(t, Register)
+
+	heard1 := make(chan gateway.Message, 8)
+	ctx1, cancel1 := context.WithCancel(context.Background())
+	link1 := gateway.Detached(ctx1, cfg, platform, func(m gateway.Message) { heard1 <- m }, func(error) {}, func(string) {})
+	conn1, err := platform.Connect(context.Background(), link1)
+	if err != nil {
+		cancel1()
+		t.Fatal(err)
+	}
+	b1 := conn1.(*bot)
+	api.pushes <- told("C2C.CallbackAfterSendMsg", "U-ADA", "Ada", "", "", "m-held", "", "",
+		element{Type: textPart, Content: content{Text: "buffered fragment"}})
+	for deadline := time.Now().Add(5 * time.Second); !b1.Holding(); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			cancel1()
+			conn1.Close()
+			t.Fatal("Yuanbao adapter did not buffer fragment")
+		}
+	}
+	cancel1()
+	if err := conn1.Close(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case m := <-heard1:
+		t.Fatalf("closed link unexpectedly received %+v", m)
+	default:
+	}
+
+	link2, heard2 := gatewaytest.Link(t, cfg, platform)
+	conn2, err := platform.Connect(context.Background(), link2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn2.Close()
+	got := heard2.Next(t)
+	if got.ID != "m-held" || got.Text != "buffered fragment" || got.Chat.ID != "U-ADA" {
+		t.Fatalf("redispatched message = %+v", got)
+	}
+	select {
+	case dup := <-heard2.Messages:
+		t.Fatalf("fragment received more than once: %+v", dup)
+	case <-time.After(300 * time.Millisecond):
+	}
+}
+
+// TestClosesAndSeparators verifies which WebSocket close codes stop reconnecting, and the separators sticker search ignores.
+func TestClosesAndSeparators(t *testing.T) {
+	for code, want := range map[int]bool{4012: true, 4013: true, 4014: true, 4018: true, 4019: true, 4021: true, 4011: false, 1000: false} {
+		if got := closedForGood(&websocket.CloseError{Code: code}) != nil; got != want {
+			t.Errorf("closedForGood(code %d) = %t, want %t", code, got, want)
+		}
+	}
+	if got := divides().ReplaceAllLiteralString("a-b_c·d，e。f！g？h、i/j\\k l", ""); got != "abcdefghijkl" {
+		t.Errorf("separators left in %q", got)
+	}
+}

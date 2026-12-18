@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/install"
@@ -31,7 +32,12 @@ const githubTimeout = 60 * time.Second
 const answerLimit = 32 << 20
 
 // commitShape matches 40-character lowercase hex commit SHAs.
-var commitShape = regexp.MustCompile(`^[0-9a-f]{40}$`)
+var commitShape = lazyRegexp(`^[0-9a-f]{40}$`)
+
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 // repo stores parsed repository web, API, owner, and name fields.
 type repo struct {
@@ -39,13 +45,13 @@ type repo struct {
 }
 
 // sshRepo matches SSH git repository URLs.
-var sshRepo = regexp.MustCompile(`^(?:ssh://)?git@([^:/]+)[:/]([^/]+)/([^/]+?)(?:\.git)?/?$`)
+var sshRepo = lazyRegexp(`^(?:ssh://)?git@([^:/]+)[:/]([^/]+)/([^/]+?)(?:\.git)?/?$`)
 
 // parseRepo parses an HTTPS or SSH repository URL into a repo struct.
 func parseRepo(raw string) (repo, error) {
 	raw = strings.TrimSpace(raw)
 	var scheme, host, owner, name string
-	if m := sshRepo.FindStringSubmatch(raw); m != nil {
+	if m := sshRepo().FindStringSubmatch(raw); m != nil {
 		scheme, host, owner, name = "https", m[1], m[2], m[3]
 	} else {
 		u, err := url.Parse(raw)
@@ -385,7 +391,7 @@ func (g *github) commit(ctx context.Context, r *release) error {
 	var named struct {
 		SHA string `json:"sha"`
 	}
-	if apiErr == nil && json.Unmarshal(body, &named) == nil && commitShape.MatchString(named.SHA) {
+	if apiErr == nil && json.Unmarshal(body, &named) == nil && commitShape().MatchString(named.SHA) {
 		if r.Commit != "" && r.Commit != named.SHA {
 			return fmt.Errorf("Tag %s in %s points to commit %s in git and %s in the GitHub API, so it was rejected.", r.Tag,
 				g.repo.Web, r.Commit, named.SHA)
@@ -409,7 +415,7 @@ func (g *github) refs(ctx context.Context) (map[string]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	refs := map[string]string{}
+	refs, commit := map[string]string{}, commitShape()
 	for len(body) >= 4 {
 		n, err := strconv.ParseUint(string(body[:4]), 16, 16)
 		if err != nil {
@@ -427,7 +433,7 @@ func (g *github) refs(ctx context.Context) (map[string]string, error) {
 		if i := strings.IndexByte(line, 0); i >= 0 {
 			line = line[:i]
 		}
-		if sha, ref, ok := strings.Cut(line, " "); ok && commitShape.MatchString(sha) {
+		if sha, ref, ok := strings.Cut(line, " "); ok && commit.MatchString(sha) {
 			refs[ref] = sha
 		}
 	}

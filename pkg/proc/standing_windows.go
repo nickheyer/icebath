@@ -8,7 +8,10 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// StartTime returns the process creation time in centiseconds.
+// startDrift is zero on Windows because GetProcessTimes reports exact creation timestamps.
+const startDrift = 0
+
+// StartTime returns the process creation time in 100-nanosecond intervals since 1601.
 func StartTime(pid int) (int64, bool) {
 	if pid <= 0 {
 		return 0, false
@@ -22,7 +25,7 @@ func StartTime(pid int) (int64, bool) {
 	if windows.GetProcessTimes(h, &created, &exited, &kernel, &user) != nil {
 		return 0, false
 	}
-	return created.Nanoseconds() / 1e7, true
+	return int64(created.HighDateTime)<<32 | int64(created.LowDateTime), true
 }
 
 // Running reports whether pid is still active.

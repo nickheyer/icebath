@@ -3,6 +3,7 @@ package proxy
 import (
 	"bytes"
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -70,6 +71,8 @@ type gate struct {
 	title string
 	paths []string
 	guard guard
+	// Access key required for /v1 requests when the listener is not bound to loopback.
+	accessKey string
 	// Client that sends upstream requests.
 	client *http.Client
 	// Provider kinds whose error wording classifies a refused request, or nil for the wording every format shares.
@@ -95,10 +98,34 @@ func (g *gate) ServeHTTP(w http.ResponseWriter, request *http.Request) {
 		// The health check never goes upstream.
 		answer(w, http.StatusOK, map[string]any{"status": "ok", "upstream": g.title, "authenticated": g.ready()})
 	case strings.HasPrefix(path, "/v1/"):
+		if !g.guard.local && !g.authorized(request) {
+			w.Header().Set("WWW-Authenticate", `Bearer realm="icebath"`)
+			failed(w, http.StatusUnauthorized, keyRequired, "Access key required. Send Authorization: Bearer <key> or X-Api-Key: <key>.")
+			return
+		}
 		g.forward(w, request, "/"+strings.TrimLeft(strings.TrimPrefix(path, "/v1/"), "/"))
 	default:
 		g.unknown(w, path)
 	}
+}
+
+// authorized reports whether request carries g.accessKey in Authorization: Bearer or X-Api-Key.
+func (g *gate) authorized(request *http.Request) bool {
+	if g.accessKey == "" {
+		return false
+	}
+	want := []byte(g.accessKey)
+	if auth := strings.TrimSpace(request.Header.Get("Authorization")); len(auth) > len("bearer ") && strings.EqualFold(auth[:len("bearer ")], "bearer ") {
+		if subtle.ConstantTimeCompare([]byte(strings.TrimSpace(auth[len("bearer "):])), want) == 1 {
+			return true
+		}
+	}
+	if key := strings.TrimSpace(request.Header.Get("X-Api-Key")); key != "" {
+		if subtle.ConstantTimeCompare([]byte(key), want) == 1 {
+			return true
+		}
+	}
+	return false
 }
 
 // unknown answers a request for a path this proxy does not forward.

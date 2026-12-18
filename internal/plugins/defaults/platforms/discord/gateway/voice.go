@@ -51,22 +51,27 @@ const acksKept = 64
 // Base release URL for the pinned libdave binary archive.
 const daveRelease = "https://github.com/discord/libdave/releases/download/v1.2.2/cpp/"
 
-// Pinned libdave release assets and library paths by GOOS/GOARCH.
-var daveAssets = map[string]struct {
+// daveAsset is a pinned libdave release asset and the library's path inside it.
+type daveAsset struct {
 	asset speech.Asset
 	path  string
-}{
-	"linux/amd64": {speech.Asset{Name: "libdave-Linux-X64-boringssl.zip", Size: 3923845,
-		SHA256: "e9688ba3a1b0908e5e7aa037f400a2f59c69c98677a83a857ed0f2849c338312"}, "lib/libdave.so"},
-	"linux/arm64": {speech.Asset{Name: "libdave-Linux-ARM64-boringssl.zip", Size: 3536950,
-		SHA256: "8e33063ef1509b03e1e777aa3bf6e97bbecccc0b9e52cc92b14e6827aad3c3cd"}, "lib/libdave.so"},
-	"darwin/arm64": {speech.Asset{Name: "libdave-macOS-ARM64-boringssl.zip", Size: 1129593,
-		SHA256: "800e3b48879394f71c768af3b00fbf41ea7aa7b5e2971601dd3f2855886b7be4"}, "lib/libdave.dylib"},
-	"darwin/amd64": {speech.Asset{Name: "libdave-macOS-X64-boringssl.zip", Size: 1238121,
-		SHA256: "f5f8cbbc852846804e9124c19d04ac64e9b02d0e4a4de3048dba479a5a062e0f"}, "lib/libdave.dylib"},
-	"windows/amd64": {speech.Asset{Name: "libdave-Windows-X64-boringssl.zip", Size: 984034,
-		SHA256: "65ff3b5c2f0575b31521fee40ee6375c2cef877bb75ac6ea02fa9a7cc464d81a"}, "bin/libdave.dll"},
 }
+
+// daveAssets returns the map from GOOS/GOARCH to the pinned libdave release asset.
+var daveAssets = sync.OnceValue(func() map[string]daveAsset {
+	return map[string]daveAsset{
+		"linux/amd64": {speech.Asset{Name: "libdave-Linux-X64-boringssl.zip", Size: 3923845,
+			SHA256: "e9688ba3a1b0908e5e7aa037f400a2f59c69c98677a83a857ed0f2849c338312"}, "lib/libdave.so"},
+		"linux/arm64": {speech.Asset{Name: "libdave-Linux-ARM64-boringssl.zip", Size: 3536950,
+			SHA256: "8e33063ef1509b03e1e777aa3bf6e97bbecccc0b9e52cc92b14e6827aad3c3cd"}, "lib/libdave.so"},
+		"darwin/arm64": {speech.Asset{Name: "libdave-macOS-ARM64-boringssl.zip", Size: 1129593,
+			SHA256: "800e3b48879394f71c768af3b00fbf41ea7aa7b5e2971601dd3f2855886b7be4"}, "lib/libdave.dylib"},
+		"darwin/amd64": {speech.Asset{Name: "libdave-macOS-X64-boringssl.zip", Size: 1238121,
+			SHA256: "f5f8cbbc852846804e9124c19d04ac64e9b02d0e4a4de3048dba479a5a062e0f"}, "lib/libdave.dylib"},
+		"windows/amd64": {speech.Asset{Name: "libdave-Windows-X64-boringssl.zip", Size: 984034,
+			SHA256: "65ff3b5c2f0575b31521fee40ee6375c2cef877bb75ac6ea02fa9a7cc464d81a"}, "bin/libdave.dll"},
+	}
+})
 
 // Loaded libdave instance, cached for the process lifetime.
 var (
@@ -150,7 +155,7 @@ func (b *bot) dave(ctx context.Context) (voice.E2EE, error) {
 		return daveLoaded, nil
 	}
 	var failure error
-	if pinned, ok := daveAssets[runtime.GOOS+"/"+runtime.GOARCH]; ok && b.speech != nil {
+	if pinned, ok := daveAssets()[runtime.GOOS+"/"+runtime.GOARCH]; ok && b.speech != nil {
 		pinned.asset.URL = daveRelease + pinned.asset.Name
 		tree, err := b.speech.Tree(ctx, b.link.Env(), pinned.asset)
 		if err == nil {

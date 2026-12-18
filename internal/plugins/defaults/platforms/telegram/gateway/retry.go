@@ -8,7 +8,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -108,7 +107,7 @@ func fetchAgain(err error) bool {
 }
 
 // tokenSegment matches a bot token as a path segment: a self-hosted Bot API server stores every file under <dir>/<token>/<kind>/.
-var tokenSegment = regexp.MustCompile(`^\d+:[A-Za-z0-9_-]+$`)
+var tokenSegment = lazyRegexp(`^\d+:[A-Za-z0-9_-]+$`)
 
 // mounted returns the copy of a self-hosted Bot API server's file under root (Server file folder), where the server's storage is mounted
 // on this host: the part of the reported path after the token segment is looked up as root/<token>/<rest>, then root/<rest>. A path
@@ -126,7 +125,7 @@ func mounted(reported, root string) (string, bool) {
 		raw = unescaped
 	}
 	parts := strings.FieldsFunc(strings.ReplaceAll(raw, `\`, "/"), func(r rune) bool { return r == '/' })
-	at := slices.IndexFunc(parts, tokenSegment.MatchString)
+	at := slices.IndexFunc(parts, tokenSegment().MatchString)
 	if at < 0 || at == len(parts)-1 || slices.Contains(parts, "..") {
 		return "", false
 	}

@@ -83,16 +83,30 @@ func (s *service) Mount(services *connect.Server) {
 	workspacev1connect.RegisterWorkspaceServiceHandler(services, s)
 }
 
-// codes maps a workspace failure code to the status a client branches on.
-var codes = map[string]connect.Code{codeMissing: connect.CodeNotFound, codeNotFolder: connect.CodeInvalidArgument,
-	codeNotFile: connect.CodeInvalidArgument, codeDenied: connect.CodePermissionDenied, codeTooBig: connect.CodeResourceExhausted,
-	codeInvalid: connect.CodeInvalidArgument, codeTaken: connect.CodeAlreadyExists, codeUnsupported: connect.CodeFailedPrecondition,
-	codeBroken: connect.CodeUnavailable}
+// statusOf returns the Connect status a client branches on for a workspace failure code. codeBroken and any code outside the set map
+// to unavailable, the status failed also gives errors that are not workspace failures.
+func statusOf(code string) connect.Code {
+	switch code {
+	case codeMissing:
+		return connect.CodeNotFound
+	case codeNotFolder, codeNotFile, codeInvalid:
+		return connect.CodeInvalidArgument
+	case codeDenied:
+		return connect.CodePermissionDenied
+	case codeTooBig:
+		return connect.CodeResourceExhausted
+	case codeTaken:
+		return connect.CodeAlreadyExists
+	case codeUnsupported:
+		return connect.CodeFailedPrecondition
+	}
+	return connect.CodeUnavailable
+}
 
 // failed converts a workspace error into a Connect error.
 func failed(err error) error {
 	if found, ok := err.(*fsError); ok {
-		return connect.NewError(codes[found.code], found.text)
+		return connect.NewError(statusOf(found.code), found.text)
 	}
 	if connected, ok := err.(*connect.Error); ok {
 		return connected
@@ -122,12 +136,6 @@ func (o *opened) close() {
 	if o.lease != nil {
 		o.lease.Release()
 	}
-}
-
-// here reports whether the caller is a local process owned by this user on this host (server.Local).
-// Password-authenticated clients and web front ends may connect remotely.
-func here(ctx context.Context) bool {
-	return server.Local(ctx)
 }
 
 // session returns the session id names, refusing one that does not belong to cfg's profile.
@@ -168,7 +176,7 @@ func (s *service) open(ctx context.Context, scope *workspacev1.Scope) (*opened, 
 		settings, folder = sessions.Settings(cfg, found), found.GetDirectory()
 	}
 	_, hosted := terminal.Hosted(settings)
-	trusted := here(ctx) && !hosted
+	trusted := server.Local(ctx) && !hosted
 	if id == "" && folder != "" && !trusted {
 		return nil, connect.NewError(connect.CodePermissionDenied, "A folder can be named only from a client on the computer that runs "+
 			"icebath, for a profile that runs there. Name a session instead.")
@@ -556,8 +564,10 @@ func (s *service) Rename(ctx context.Context, request *workspacev1.RenameRequest
 			}
 		}
 	}
-	if err := s.reach(ctx, o, o.files, source, "", true); err != nil {
-		return nil, failed(err)
+	if !o.files.isLink(ctx, source) {
+		if err := s.reach(ctx, o, o.files, source, "", true); err != nil {
+			return nil, failed(err)
+		}
 	}
 	if err := s.reach(ctx, o, o.files, source, join(real, base(source)), true); err != nil {
 		return nil, failed(err)
@@ -567,19 +577,13 @@ func (s *service) Rename(ctx context.Context, request *workspacev1.RenameRequest
 	if err != nil {
 		return nil, failed(err)
 	}
-	// A linked folder above or inside the source moves files under the link's target, so each entry is judged both ways.
+	// Each moved entry is checked under the resolved parent folder, not at its symlink target.
 	for _, entry := range moved {
 		mapped := destination
 		if entry != source {
 			mapped = destination + entry[len(source):]
 		}
-		if err := s.reach(ctx, o, o.files, entry, "", true); err != nil {
-			return nil, failed(err)
-		}
 		if err := s.reach(ctx, o, o.files, entry, join(real, entry[len(parent):]), true); err != nil {
-			return nil, failed(err)
-		}
-		if err := s.reach(ctx, o, o.files, mapped, "", true); err != nil {
 			return nil, failed(err)
 		}
 		if err := s.reach(ctx, o, o.files, mapped, join(real, mapped[len(parent):]), true); err != nil {

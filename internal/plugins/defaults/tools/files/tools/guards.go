@@ -33,8 +33,8 @@ const (
 )
 
 // Device and descriptor paths that block or never terminate on read.
-var blockedDevices = strs.Set("/dev/zero", "/dev/random", "/dev/urandom", "/dev/full", "/dev/stdin", "/dev/tty", "/dev/console", "/dev/stdout", "/dev/stderr",
-	"/dev/fd/0", "/dev/fd/1", "/dev/fd/2")
+var blockedDevices = []string{"/dev/zero", "/dev/random", "/dev/urandom", "/dev/full", "/dev/stdin", "/dev/tty", "/dev/console", "/dev/stdout",
+	"/dev/stderr", "/dev/fd/0", "/dev/fd/1", "/dev/fd/2"}
 
 // Procfs path suffixes that expose process secrets, arguments, or memory.
 var blockedProc = []string{"/fd/0", "/fd/1", "/fd/2", "/environ", "/cmdline", "/maps", "/smaps", "/smaps_rollup", "/numa_maps", "/mem", "/auxv", "/pagemap"}
@@ -55,11 +55,11 @@ const defenseInDepth = " (A defense in depth, not a security boundary, because t
 // Sensitive system paths and prefixes blocked from writes.
 var (
 	sensitivePrefixes = []string{"/etc/", "/boot/", "/usr/lib/systemd/", "/private/etc/", "/private/var/db/", "/private/var/root/"}
-	sensitiveExact    = strs.Set("/var/run/docker.sock", "/run/docker.sock")
+	sensitiveExact    = []string{"/var/run/docker.sock", "/run/docker.sock"}
 )
 
 // Filenames of agent instruction files protected across all directories.
-var instructionNames = strs.Set("agents.md", "claude.md", "soul.md", ".cursorrules")
+var instructionNames = []string{"agents.md", "claude.md", "soul.md", ".cursorrules"}
 
 // canonical normalizes p for guard checks, resolving symlinks on host backends and cleaning paths lexically in sandboxes.
 func (o *ops) canonical(p string) string {
@@ -95,7 +95,7 @@ func (o *ops) icebath() []string {
 
 // blockedDevice reports whether p is a blocking device path or a sensitive /proc entry.
 func blockedDevice(p string) bool {
-	if blockedDevices[p] {
+	if slices.Contains(blockedDevices, p) {
 		return true
 	}
 	if !strings.HasPrefix(p, "/proc/") {
@@ -474,7 +474,7 @@ func (o *ops) sensitive(raw, resolved string) string {
 	candidates := []string{resolved, o.lexical(raw)}
 	for _, c := range candidates {
 		key := fsx.Fold(c)
-		if sensitiveExact[key] || slices.ContainsFunc(sensitivePrefixes, func(prefix string) bool { return strings.HasPrefix(key, prefix) }) {
+		if slices.Contains(sensitiveExact, key) || slices.ContainsFunc(sensitivePrefixes, func(prefix string) bool { return strings.HasPrefix(key, prefix) }) {
 			return "Refusing to write to sensitive system path: " + raw + "\nUse the terminal tool with sudo if you need to modify system files."
 		}
 	}
@@ -540,7 +540,7 @@ func (o *ops) instructionFile(raw, resolved string) string {
 		base := basename(candidate)
 		// Check both strings.ToLower and full Unicode case folding so glob wildcards like ? or [ß] still match.
 		keys := []string{strings.ToLower(base), nameKey(base)}
-		if instructionNames[keys[1]] {
+		if slices.Contains(instructionNames, keys[1]) {
 			return base
 		}
 		for _, pattern := range extra {
@@ -617,13 +617,14 @@ func (o *ops) approveInstructions(raws, resolved []string) string {
 	return ""
 }
 
-// Home files that execute commands rather than store secrets; each category uses a distinct approval risk key.
+// Files that execute commands automatically rather than store secrets, each with its own approval risk key.
 var askedWrites = []struct {
 	noun, risk string
 	names      []string
 }{
 	{"SSH config file", sshConfigRisk, []string{".ssh/config"}},
 	{"shell startup file", shellStartupRisk, []string{".bashrc", ".zshrc", ".profile", ".bash_profile", ".zprofile", ".zshenv", ".zlogin", ".bash_login"}},
+	{"automatically executed file", autoRunRisk, nil},
 }
 
 // asked returns the askedWrites index matching raw or resolved, or -1 if no interactive approval category applies.
@@ -637,6 +638,9 @@ func (o *ops) asked(raw, resolved string) int {
 				}
 			}
 		}
+	}
+	if o.actsLaterPath(raw, resolved) != "" {
+		return 2
 	}
 	return -1
 }

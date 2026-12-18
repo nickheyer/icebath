@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"strings"
 
 	"github.com/rs/zerolog/log"
@@ -17,8 +16,8 @@ import (
 
 // Patterns for distro package epochs and release suffixes.
 var (
-	debianEpoch    = regexp.MustCompile(`^[0-9]+:`)
-	packageRelease = regexp.MustCompile(`-(r?[0-9]+)$`)
+	debianEpoch    = lazyRegexp(`^[0-9]+:`)
+	packageRelease = lazyRegexp(`-(r?[0-9]+)$`)
 )
 
 // system inspects the OS package database (or Termux) for the package owning this binary.
@@ -61,7 +60,7 @@ func (i Install) system() Held {
 	if termux {
 		h.By, h.Repair = "Termux", "Reinstall with pkg reinstall "+name+"."
 	}
-	h.Version = debianEpoch.ReplaceAllString(packageRelease.ReplaceAllString(strings.TrimSpace(version), ""), "")
+	h.Version = debianEpoch().ReplaceAllString(packageRelease().ReplaceAllString(strings.TrimSpace(version), ""), "")
 	h.Lost = !found || h.Version == ""
 	return h
 }

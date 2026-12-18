@@ -1,9 +1,6 @@
 package pet
 
-import (
-	"regexp"
-	"time"
-)
+import "time"
 
 // Beat is the display duration for transient event states (failures, cheers, completed turns).
 const Beat = 1600 * time.Millisecond
@@ -42,11 +39,11 @@ func Mood(s Signals, now time.Time, sleep time.Duration) State {
 	return Idle
 }
 
-// Matches expressions of praise, gratitude, or heart emojis (excluding broken hearts).
-var fond = regexp.MustCompile(`(?i)\bgood\s*bot\b|\bi\s*(?:love|luv)\s*(?:you|u|ya)\b|\b(?:love|luv)\s*(?:you|u|ya)\b|\bily(?:sm)?\b|` +
+// Matches expressions of praise, gratitude, or heart emojis (excluding broken hearts), compiled on first use.
+var fond = lazyRegexp(`(?i)\bgood\s*bot\b|\bi\s*(?:love|luv)\s*(?:you|u|ya)\b|\b(?:love|luv)\s*(?:you|u|ya)\b|\bily(?:sm)?\b|` +
 	`\bthank\s*(?:you|u)\b|\b(?:thanks|thx|tysm|ty)\b|<3+|[❤♥🥰😍😘💕💖💗💞💛💜💚💙💓💘💝🩷]`)
 
 // Fond reports whether text contains praise or affection that triggers a Jump reaction.
 func Fond(text string) bool {
-	return fond.MatchString(text)
+	return fond().MatchString(text)
 }

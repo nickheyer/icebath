@@ -179,13 +179,8 @@ type holding struct {
 	serial uint64
 }
 
-var held = func() *holding {
-	h := &holding{}
-	for _, size := range Sizes() {
-		h.put[0][size], h.put[1][size] = Default(Slot{Size: size}), Default(Slot{Logo: true, Size: size})
-	}
-	return h
-}()
+// held starts every slot at its Default: the art slots show icebath except the Small one, and every logo slot shows it.
+var held = &holding{put: [2][sizes]string{{Large: Own, Medium: Own, Small: None}, {Large: Own, Medium: Own, Small: Own}}}
 
 // at returns array indices for s in held.put, clamping Size.
 func (s Slot) at() (kind int, size Size) {

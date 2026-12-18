@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -46,19 +47,24 @@ const (
 
 var (
 	// Matches an archive pointer in a pruned summary line.
-	archivePointer = regexp.MustCompile(` — full result: [^\n]*cache/pruned/[A-Za-z0-9_.-]+`)
+	archivePointer = lazyRegexp(` — full result: [^\n]*cache/pruned/[A-Za-z0-9_.-]+`)
 	// Matches a .json or .txt path inside a cache/pruned directory.
-	archiveFile = regexp.MustCompile(`(?:^|[/\\])cache[/\\]pruned[/\\][^/\\]+\.(?:json|txt)$`)
+	archiveFile = lazyRegexp(`(?:^|[/\\])cache[/\\]pruned[/\\][^/\\]+\.(?:json|txt)$`)
 	// Extracts the archive filename from a cache/pruned pointer in text.
-	prunedName = regexp.MustCompile(`cache/pruned/([A-Za-z0-9_.-]+)`)
+	prunedName = lazyRegexp(`cache/pruned/([A-Za-z0-9_.-]+)`)
 	// Valid characters for an archive filename.
-	archiveName = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
+	archiveName = lazyRegexp(`^[A-Za-z0-9_.-]+$`)
 )
+
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 // ArchivePointer reports whether content is a pruned summary line pointing to an archived original.
 // Pointer lines are never pruned again.
 func ArchivePointer(content string) bool {
-	return strings.Contains(content, pointerLead) && utf8.RuneCountInString(content) < pointerLine && archivePointer.MatchString(content)
+	return strings.Contains(content, pointerLead) && utf8.RuneCountInString(content) < pointerLine && archivePointer().MatchString(content)
 }
 
 // ArchivePruned archives pruned originals for a session that reads host files; see ArchiveOriginals.
@@ -151,7 +157,9 @@ func archiveView(env *Env) (string, bool) {
 const ArchiveHeading = "Archived tool output (exact originals; read_file a path to recover one):"
 
 // Matches exactly the archive list blocks ArchiveList produces: the heading, then only "- <path>/cache/pruned/<name>" lines.
-var archiveList = regexp.MustCompile(`(?m)\n*` + regexp.QuoteMeta(ArchiveHeading) + `(?:\n- [^\n]*cache/pruned/[A-Za-z0-9_.-]+$)+`)
+var archiveList = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?m)\n*` + regexp.QuoteMeta(ArchiveHeading) + `(?:\n- [^\n]*cache/pruned/[A-Za-z0-9_.-]+$)+`)
+})
 
 // StripArchiveList removes the archive list blocks a compaction appended to summary, leaving a quoted heading in the summary text
 // alone. The lists stay on the stored rows the retention sweep reads.
@@ -159,7 +167,7 @@ func StripArchiveList(summary string) string {
 	if !strings.Contains(summary, ArchiveHeading) {
 		return summary
 	}
-	return strings.TrimRightFunc(archiveList.ReplaceAllString(summary, ""), unicode.IsSpace)
+	return strings.TrimRightFunc(archiveList().ReplaceAllString(summary, ""), unicode.IsSpace)
 }
 
 // PrunedRefs returns the cache/pruned archive names the messages point at, each as "cache/pruned/<name>".
@@ -214,7 +222,7 @@ func DiscardArchives(paths []string) {
 
 // PrunedArchive reports whether path points to a .json or .txt file in a cache/pruned directory.
 func PrunedArchive(path string) bool {
-	return archiveFile.MatchString(path)
+	return archiveFile().MatchString(path)
 }
 
 // Archived resolves path to a regular file inside the profile's cache/pruned directory (expanding ~), or returns "" otherwise.
@@ -223,12 +231,12 @@ func Archived(cfg *config.Config, path string) string {
 		return ""
 	}
 	named := filepath.Clean(fsx.ExpandHome(filepath.FromSlash(path)))
-	if !filepath.IsAbs(named) || !archiveName.MatchString(filepath.Base(named)) {
+	if !filepath.IsAbs(named) || !archiveName().MatchString(filepath.Base(named)) {
 		return ""
 	}
 	folder := fsx.Resolved(archiveFolder(cfg, PrunedDir))
 	resolved := fsx.Resolved(named)
-	if filepath.Dir(resolved) != folder || !archiveName.MatchString(filepath.Base(resolved)) {
+	if filepath.Dir(resolved) != folder || !archiveName().MatchString(filepath.Base(resolved)) {
 		return ""
 	}
 	if info, err := os.Stat(resolved); err != nil || !info.Mode().IsRegular() {

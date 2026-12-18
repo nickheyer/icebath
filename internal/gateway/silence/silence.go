@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 
@@ -215,7 +216,12 @@ func leadingCode(text string) string {
 
 // damagedShape is one bracketed token and nothing else, with its closing bracket optional, so a damaged marker followed by prose never
 // matches. White space is every rune space accepts, which the regular expression class \s alone does not cover.
-var damagedShape = regexp.MustCompile(`^\[[\s\v\x1c-\x1f\x{85}\p{Z}]*([^\s\v\x1c-\x1f\x{85}\p{Z}\[\]]*)[\s\v\x1c-\x1f\x{85}\p{Z}]*(\]?)$`)
+var damagedShape = lazyRegexp(`^\[[\s\v\x1c-\x1f\x{85}\p{Z}]*([^\s\v\x1c-\x1f\x{85}\p{Z}\[\]]*)[\s\v\x1c-\x1f\x{85}\p{Z}]*(\]?)$`)
+
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 // silentLetters are the letters of the marker word, compared with a damaged marker's.
 const silentLetters = "silent"
@@ -254,7 +260,7 @@ func damaged(text string) bool {
 	if utf8.RuneCountInString(form) > limit {
 		return false
 	}
-	shape := damagedShape.FindStringSubmatch(form)
+	shape := damagedShape().FindStringSubmatch(form)
 	if shape == nil {
 		return false
 	}
@@ -291,12 +297,12 @@ func Autonomous(text string) bool {
 
 // narration matches text that is only a model narrating its silence, such as "*(silent)*", "_no reply_", a muted speaker emoji, a bare
 // period or an ellipsis, with optional emphasis around it.
-var narration = regexp.MustCompile("(?i)^[\\s*_~`]*\\(?\\s*(silent|silence|no\\s+response|no\\s+reply)\\s*\\.?\\)?[\\s*_~`]*$" +
+var narration = lazyRegexp("(?i)^[\\s*_~`]*\\(?\\s*(silent|silence|no\\s+response|no\\s+reply)\\s*\\.?\\)?[\\s*_~`]*$" +
 	"|^[\\s*_~`]*[\U0001F507.…]+[\\s*_~`]*$")
 
 // Narration reports whether text is only a narration of silence. In chats where bots answer one another, such a reply bounces back and
 // forth until a model fails, so it is dropped before it reaches the chat app.
 func Narration(text string) bool {
 	text = strings.TrimSpace(text)
-	return text != "" && utf8.RuneCountInString(text) <= limit && narration.MatchString(text)
+	return text != "" && utf8.RuneCountInString(text) <= limit && narration().MatchString(text)
 }

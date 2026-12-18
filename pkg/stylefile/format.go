@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // RGB represents a 24-bit color parsed from #rrggbb.
@@ -63,8 +64,8 @@ func Parts() []string {
 	return slices.Clone(parts)
 }
 
-// shapes maps every recognized glyph name to its expected Shape.
-var shapes = func() map[string]Shape {
+// shapes maps every recognized glyph name to its expected Shape, built on first use.
+var shapes = sync.OnceValue(func() map[string]Shape {
 	out := map[string]Shape{"bell": Symbol, "muted": Symbol, "spinner": Frames, "ramp": Ramp, "ellipsis": Fixed, "chords": Fixed}
 	for _, name := range []string{"brand", "session", "trace", "agent", "approval", "metrics", "findings", "jobs", "mission", "sessions",
 		"settings", "config", "palette", "terminal", "card", "profiles", "models", "rules", "hooks", "mcp", "tools", "keys", "ext", "flow",
@@ -76,21 +77,22 @@ var shapes = func() map[string]Shape {
 		out[name] = Text
 	}
 	return out
-}()
+})
 
 // Glyphs returns a map of recognized glyph names to their Shape.
 func Glyphs() map[string]Shape {
-	return maps.Clone(shapes)
+	return maps.Clone(shapes())
 }
 
-// folded maps normalized glyph names to their canonical names.
-var folded = func() map[string]string {
-	out := make(map[string]string, len(shapes))
-	for name := range shapes {
+// folded maps normalized glyph names to their canonical names, built on first use.
+var folded = sync.OnceValue(func() map[string]string {
+	known := shapes()
+	out := make(map[string]string, len(known))
+	for name := range known {
 		out[Fold(name)] = name
 	}
 	return out
-}()
+})
 
 // Fold normalizes a glyph name by trimming whitespace, lowercasing, and removing underscores.
 func Fold(name string) string {

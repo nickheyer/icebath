@@ -21,8 +21,9 @@ func readPages(kit *tui.Kit, service vaultv1connect.VaultServiceClient, name str
 		return nil
 	}
 	pages := []tui.Page{}
+	named := kinds()
 	for _, item := range listed.GetItems() {
-		pages = append(pages, tui.Page{Title: item.GetLabel(), About: withArticle(kinds[item.GetKind()]), Words: item.GetOrigin() + " " + item.GetIdentifier(),
+		pages = append(pages, tui.Page{Title: item.GetLabel(), About: withArticle(named[item.GetKind()]), Words: item.GetOrigin() + " " + item.GetIdentifier(),
 			Argument: ItemOf + item.GetHandle()})
 	}
 	for _, source := range listed.GetSources() {

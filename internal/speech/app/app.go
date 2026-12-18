@@ -143,8 +143,9 @@ func (p *page) load(then func() tea.Cmd) tea.Cmd {
 		var here *config.Config
 		var heard listening
 		if err == nil {
+			order := headings()
 			for _, offered := range [][]*speechv1.Service{services.GetRecognizers(), services.GetVoices(), services.GetTalkers()} {
-				slices.SortStableFunc(offered, func(a, b *speechv1.Service) int { return headings[heading(a)] - headings[heading(b)] })
+				slices.SortStableFunc(offered, func(a, b *speechv1.Service) int { return order[heading(a)] - order[heading(b)] })
 			}
 			hearing, wake, here = voice.Hears(reply, key), voice.CheckWake(p.sp, reply), voice.Here(p.sp, reply.GetProfile())
 			heard = listen(p.sp, here, reply.GetWake())

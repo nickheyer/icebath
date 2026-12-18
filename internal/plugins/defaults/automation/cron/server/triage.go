@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/nickheyer/icebath/v2/internal/auxiliary"
 	"github.com/nickheyer/icebath/v2/internal/config"
@@ -125,7 +126,7 @@ func (s *Scheduler) TriageItems(ctx context.Context, cfg *config.Config, raw str
 		batch := items[start:min(start+triageBatch, len(items))]
 		answer, err := client.Complete(ctx, auxiliary.Request{Task: TriageTask,
 			Messages: auxiliary.Prompt(triageSystem, triagePrompt(batch, t.Criteria)), MaxTokens: triageTokens, Temperature: &zero,
-			Format: &triageFormat})
+			Format: triageFormat()})
 		if err != nil {
 			return "", fmt.Errorf("Scoring the items failed: %s", strs.Full(err.Error()))
 		}
@@ -207,15 +208,18 @@ func triageString(value any) string {
 const triageSystem = "You score items for urgency and importance against the user's rule. Give every item an integer score from 0 " +
 	"(irrelevant) to 10 (needs attention now) and a short reason. Score each item on its own merits and never skip one."
 
-var triageFormat = provider.Format{Name: "triage_scores", Schema: map[string]any{
-	"type": "object", "additionalProperties": false, "required": []string{"scores"},
-	"properties": map[string]any{"scores": map[string]any{"type": "array", "items": map[string]any{
-		"type": "object", "additionalProperties": false, "required": []string{"index", "score", "reason"},
-		"properties": map[string]any{
-			"index":  map[string]any{"type": "integer"},
-			"score":  map[string]any{"type": "integer", "minimum": 0, "maximum": 10},
-			"reason": map[string]any{"type": "string"},
-		}}}}}}
+// triageFormat is the structured answer the scoring model gives: one score and reason per item index.
+var triageFormat = sync.OnceValue(func() *provider.Format {
+	return &provider.Format{Name: "triage_scores", Schema: map[string]any{
+		"type": "object", "additionalProperties": false, "required": []string{"scores"},
+		"properties": map[string]any{"scores": map[string]any{"type": "array", "items": map[string]any{
+			"type": "object", "additionalProperties": false, "required": []string{"index", "score", "reason"},
+			"properties": map[string]any{
+				"index":  map[string]any{"type": "integer"},
+				"score":  map[string]any{"type": "integer", "minimum": 0, "maximum": 10},
+				"reason": map[string]any{"type": "string"},
+			}}}}}}
+})
 
 // triagePrompt lists the rule and a compact view of each item for the scoring model.
 func triagePrompt(items []map[string]any, criteria string) string {

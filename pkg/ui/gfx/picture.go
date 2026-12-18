@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 
 	tea "charm.land/bubbletea/v2"
@@ -34,8 +35,8 @@ const (
 	headRead = 256 << 10
 )
 
-// seed hashes byte payloads for Picture interning.
-var seed = maphash.MakeSeed()
+// seed hashes byte payloads for Picture interning, made on first use.
+var seed = sync.OnceValue(maphash.MakeSeed)
 
 // gallery manages interned pictures, active layouts, placement marks, and background layout workers.
 type gallery struct {
@@ -172,12 +173,12 @@ func (t *Terminal) Laid() uint64 {
 
 // Picture returns an interned Picture for raw image bytes.
 func (t *Terminal) Picture(data []byte) *Picture {
-	return t.interned(pictureKey{sum: maphash.Bytes(seed, data), size: len(data)}, func(p *Picture) { p.data = data })
+	return t.interned(pictureKey{sum: maphash.Bytes(seed(), data), size: len(data)}, func(p *Picture) { p.data = data })
 }
 
 // Encoded returns an interned Picture for base64-encoded image bytes.
 func (t *Terminal) Encoded(text string) *Picture {
-	return t.interned(pictureKey{sum: maphash.String(seed, text), size: len(text), encoded: true}, func(p *Picture) { p.text = text })
+	return t.interned(pictureKey{sum: maphash.String(seed(), text), size: len(text), encoded: true}, func(p *Picture) { p.text = text })
 }
 
 // interned looks up or creates a Picture for key, evicting oldest entries beyond picturesKept.

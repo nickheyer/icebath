@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
@@ -35,12 +36,18 @@ const repository = "ggml-org/llama.cpp"
 // Official installer pointer used to select the latest verified release build.
 const installerLatest = "https://huggingface.co/buckets/ggml-org/install.sh/resolve/latest"
 
-var buildNumber = regexp.MustCompile(`[0-9]+`)
+// buildNumber matches the build number in an installer or release body, compiled on first use.
+var buildNumber = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`[0-9]+`) })
 
-// Ubuntu 22.04 OpenMP runtime packages bundled alongside Linux builds.
-var openMP = map[string]string{
-	"linux-x64":   "https://archive.ubuntu.com/ubuntu/pool/main/g/gcc-12/libgomp1_12-20220319-1ubuntu1_amd64.deb",
-	"linux-arm64": "https://ports.ubuntu.com/ubuntu-ports/pool/main/g/gcc-12/libgomp1_12-20220319-1ubuntu1_arm64.deb",
+// openMP returns the Ubuntu 22.04 OpenMP runtime package bundled alongside the Linux build for target, or false if target has none.
+func openMP(target string) (string, bool) {
+	switch target {
+	case "linux-x64":
+		return "https://archive.ubuntu.com/ubuntu/pool/main/g/gcc-12/libgomp1_12-20220319-1ubuntu1_amd64.deb", true
+	case "linux-arm64":
+		return "https://ports.ubuntu.com/ubuntu-ports/pool/main/g/gcc-12/libgomp1_12-20220319-1ubuntu1_arm64.deb", true
+	}
+	return "", false
 }
 
 // Staging subdirectories for unpacking companion runtime archives.
@@ -56,7 +63,7 @@ const Feature = "llama.cpp"
 func Register(registry *packages.Registry) {
 	pins := packages.Pins(lock)
 	var tools []packages.Package
-	for _, backend := range Backends {
+	for _, backend := range Backends() {
 		tools = append(tools, declare(backend, pins[backend.Package]))
 	}
 	registry.Register(packages.Declared{Tools: tools})
@@ -133,7 +140,7 @@ func files(b Backend, version, target string) ([]string, error) {
 	case build.Runtime:
 		urls = append(urls, base+"cudart-llama-b"+number+"-bin-"+infix+".tar.gz")
 	}
-	if deb, ok := openMP[target]; ok {
+	if deb, ok := openMP(target); ok {
 		urls = append(urls, deb)
 	}
 	return urls, nil
@@ -179,7 +186,7 @@ func latest(cfg *config.Config, b Backend, target string) ([]string, error) {
 		}
 	}
 	if body, err := packages.Fetch(cfg, installerLatest); err == nil {
-		if number := buildNumber.Find(body); number != nil {
+		if number := buildNumber().Find(body); number != nil {
 			for _, version := range versions {
 				if n, _, _ := strings.Cut(version, "+"); n == string(number) {
 					return []string{version}, nil
@@ -198,7 +205,7 @@ const installBucket = "ggml-org/install.sh"
 func bucketVersions(cfg *config.Config, b Backend, target string) []string {
 	var numbers []string
 	if body, err := packages.Fetch(cfg, installerLatest); err == nil {
-		if number := buildNumber.Find(body); number != nil {
+		if number := buildNumber().Find(body); number != nil {
 			numbers = append(numbers, string(number))
 		}
 	}

@@ -111,6 +111,9 @@ func TestISOReadsWhatFromisoformatReads(t *testing.T) {
 		{"2024-03-05T06:07:08+05:30:15", time.Date(2024, 3, 5, 0, 36, 53, 0, time.UTC), 19815},
 		{"2024-03-05T06:07:08+053015", time.Date(2024, 3, 5, 0, 36, 53, 0, time.UTC), 19815},
 		{"2024-03-05T06:07:08+05:30:15.5", time.Date(2024, 3, 5, 0, 36, 52, 5e8, time.UTC), 0},
+		{"2024-03-05T06:07:08+05:60", time.Date(2024, 3, 5, 0, 7, 8, 0, time.UTC), 21600},
+		{"2024-03-05T06:07:08+00:99", time.Date(2024, 3, 5, 4, 28, 8, 0, time.UTC), 5940},
+		{"2024-03-05T06:07:08+05:30:60", time.Date(2024, 3, 5, 0, 36, 8, 0, time.UTC), 19860},
 		{"2024-03-05T06:07:08-00:00", time.Date(2024, 3, 5, 6, 7, 8, 0, time.UTC), 0},
 		{"2024-03-05T24:00", time.Date(2024, 3, 6, 0, 0, 0, 0, time.UTC), 0},
 		{"2024-12-31T24:00:00Z", time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC), 0},
@@ -147,8 +150,8 @@ func TestISORefusesWhatNeitherReads(t *testing.T) {
 		"2024-13-01", "2024-02-30", "2023-02-29", "2024-03-05T25:00", "2024-03-05T06:60", "2024-03-05T06:07:60",
 		"2024-03-05T24:00:01", "2024-03-05T24:00:00.000001", "9999-12-31T24:00", "2024-W54-1", "2024-W10-8", "2024-W10-0", "2025-W53", "2024-W10-", "2024W1",
 		"2024-03-05T06.5", "2024-03-05T06:07.5", "2024-03-05T0607:08", "2024-03-05T06:07:08.", "2024-03-05T06:07:08.12a",
-		"2024-03-05T06:07:08z", "2024-03-05T06:07:08+25:00", "2024-03-05T06:07:08+05:60", "2024-03-05T06:07:08+00:99",
-		"2024-03-05T06:07:08+05:30:60", "2024-03-05T06:07:08+05:3", "2024-03-05T06:07:08+5",
+		"2024-03-05T06:07:08z", "2024-03-05T06:07:08+25:00", "2024-03-05T06:07:08+23:60", "2024-03-05 06:07:08+24:00",
+		"2024-03-05T06:07:08+05:3", "2024-03-05T06:07:08+5",
 		"2024-03-05T06:07:08 +05:30", "2024-03-05T06:07:08Z+01:00", "2024-03-05T06:07:08+05:30Z", "+2024-03-05",
 		"\U0000ff12024-03-05", "2024-03-05T0\U00000666:07",
 	} {
@@ -162,7 +165,7 @@ func TestISORefusesWhatNeitherReads(t *testing.T) {
 
 // TestDeadlineNeverGoesBack verifies Deadline is monotonic and at least time.Since(start).
 func TestDeadlineNeverGoesBack(t *testing.T) {
-	since := time.Since(start)
+	since := time.Since(start())
 	last := Deadline()
 	if last < since {
 		t.Fatalf("Deadline() = %v, less than elapsed %v", last, since)
@@ -181,7 +184,7 @@ func TestDeadlineGoesOnFromTheLastReadingWhenTheSystemRefusesItsClock(t *testing
 	last := Deadline()
 	was := refused.Swap(true)
 	t.Cleanup(func() { refused.Store(was) })
-	since := time.Since(start)
+	since := time.Since(start())
 	next := Deadline()
 	if next < last || next < time.Duration(ahead.Load())+since {
 		t.Fatalf("fallback Deadline() = %v, want >= %v and >= %v+start", next, last, since)

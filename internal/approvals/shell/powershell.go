@@ -2,7 +2,6 @@ package shell
 
 import (
 	"encoding/base64"
-	"regexp"
 	"slices"
 	"strings"
 	"unicode/utf16"
@@ -256,11 +255,11 @@ func PowerShellDecoded(encoded string) (string, bool) {
 // PowerShell commands and forms that run code given to them as text: Invoke-Expression and iex, Invoke-Command and icm with a script
 // block, the call and dot-source operators with a script block, [scriptblock]::Create, and Start-Process, saps and start.
 var (
-	psInvoke      = regexp.MustCompile(`(?i)(?:^|[\s;|({&])(?:iex|invoke-expression)\b(?:\s+-c(?:o(?:m(?:m(?:a(?:n(?:d)?)?)?)?)?)?)?\s*`)
-	psPipedInvoke = regexp.MustCompile(`(?i)\|\s*(?:iex|invoke-expression)\b`)
-	psBlock       = regexp.MustCompile(`(?i)(?:\b(?:invoke-command|icm|start-job|sajb)\b[^{;|]*|[&.]\s*)\{`)
-	psCreate      = regexp.MustCompile(`(?i)\[scriptblock\]::create\(\s*`)
-	psStart       = regexp.MustCompile(`(?i)(?:^|[\s;|({&])(?:start-process|saps|start)\s+`)
+	psInvoke      = lazyRegexp(`(?i)(?:^|[\s;|({&])(?:iex|invoke-expression)\b(?:\s+-c(?:o(?:m(?:m(?:a(?:n(?:d)?)?)?)?)?)?)?\s*`)
+	psPipedInvoke = lazyRegexp(`(?i)\|\s*(?:iex|invoke-expression)\b`)
+	psBlock       = lazyRegexp(`(?i)(?:\b(?:invoke-command|icm|start-job|sajb)\b[^{;|]*|[&.]\s*)\{`)
+	psCreate      = lazyRegexp(`(?i)\[scriptblock\]::create\(\s*`)
+	psStart       = lazyRegexp(`(?i)(?:^|[\s;|({&])(?:start-process|saps|start)\s+`)
 )
 
 // PowerShellCarried extracts nested code or process launches invoked from a PowerShell script: literal strings after iex, script blocks
@@ -273,7 +272,7 @@ func PowerShellCarried(script string) (carried []string, unknown string) {
 		}
 		return text
 	}
-	for _, at := range psInvoke.FindAllStringIndex(script, -1) {
+	for _, at := range psInvoke().FindAllStringIndex(script, -1) {
 		code := statement(script[at[1]:])
 		// Without an inline argument, iex evaluates piped input inspected by the loop below.
 		if strings.TrimSpace(code) == "" {
@@ -285,7 +284,7 @@ func PowerShellCarried(script string) (carried []string, unknown string) {
 			unknown = "PowerShell runs dynamically built code"
 		}
 	}
-	for _, at := range psPipedInvoke.FindAllStringIndex(script, -1) {
+	for _, at := range psPipedInvoke().FindAllStringIndex(script, -1) {
 		before := script[:at[0]]
 		start := strings.LastIndexAny(before, ";|\n")
 		if text, ok := psLiteral(before[start+1:]); ok {
@@ -294,13 +293,13 @@ func PowerShellCarried(script string) (carried []string, unknown string) {
 			unknown = "PowerShell pipes dynamically built code into Invoke-Expression"
 		}
 	}
-	for _, at := range psBlock.FindAllStringIndex(script, -1) {
+	for _, at := range psBlock().FindAllStringIndex(script, -1) {
 		open := at[1] - 1
 		if end := Closing(script, open); end > open {
 			carried = append(carried, script[open+1:end])
 		}
 	}
-	for _, at := range psCreate.FindAllStringIndex(script, -1) {
+	for _, at := range psCreate().FindAllStringIndex(script, -1) {
 		open := strings.LastIndexByte(script[:at[1]], '(')
 		end := Closing(script, open)
 		if text, ok := psLiteral(script[open+1 : max(end, open+1)]); end > open && ok {
@@ -309,7 +308,7 @@ func PowerShellCarried(script string) (carried []string, unknown string) {
 			unknown = "PowerShell creates a script block from dynamically built code"
 		}
 	}
-	for _, at := range psStart.FindAllStringIndex(script, -1) {
+	for _, at := range psStart().FindAllStringIndex(script, -1) {
 		if line := psStartLine(script[at[1]:]); line != "" {
 			carried = append(carried, line)
 		}

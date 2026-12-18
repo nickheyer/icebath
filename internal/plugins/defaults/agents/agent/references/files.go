@@ -27,17 +27,70 @@ import (
 // Shell startup files of a home, never attached because they hold login scripts and often exported keys.
 var startupFiles = []string{".bashrc", ".zshrc", ".profile", ".bash_profile", ".zprofile", ".zshenv", ".zlogin", ".bash_login"}
 
-// Extensions treated as text regardless of MIME type, and syntax-highlighting fence languages.
 var (
-	textExtensions = strs.Set(".py", ".md", ".txt", ".json", ".yaml", ".yml", ".toml", ".js", ".ts")
-	fences         = map[string]string{".py": "python", ".js": "javascript", ".ts": "typescript", ".tsx": "tsx", ".jsx": "jsx",
-		".json": "json", ".md": "markdown", ".sh": "bash", ".yml": "yaml", ".yaml": "yaml", ".toml": "toml", ".go": "go", ".rs": "rust",
-		".java": "java", ".c": "c", ".h": "c", ".cc": "cpp", ".cpp": "cpp", ".hpp": "cpp", ".rb": "ruby", ".php": "php", ".html": "html",
-		".css": "css", ".sql": "sql", ".kt": "kotlin", ".swift": "swift", ".cs": "csharp", ".lua": "lua", ".proto": "protobuf"}
+	// Extensions treated as text regardless of MIME type.
+	textExtensions = []string{".py", ".md", ".txt", ".json", ".yaml", ".yml", ".toml", ".js", ".ts"}
 	// SQLite database and journal extensions never opened raw to avoid dropping connection locks on close.
-	databases = strs.Set(".db", ".sqlite", ".sqlite3", ".db-wal", ".db-shm", ".db-journal", ".sqlite-wal", ".sqlite-shm", ".sqlite-journal",
-		".sqlite3-wal", ".sqlite3-shm", ".sqlite3-journal")
+	databases = []string{".db", ".sqlite", ".sqlite3", ".db-wal", ".db-shm", ".db-journal", ".sqlite-wal", ".sqlite-shm", ".sqlite-journal",
+		".sqlite3-wal", ".sqlite3-shm", ".sqlite3-journal"}
 )
+
+// fence returns the syntax-highlighting fence language for a lowercased file extension, or "" for an extension without one.
+func fence(ext string) string {
+	switch ext {
+	case ".py":
+		return "python"
+	case ".js":
+		return "javascript"
+	case ".ts":
+		return "typescript"
+	case ".tsx":
+		return "tsx"
+	case ".jsx":
+		return "jsx"
+	case ".json":
+		return "json"
+	case ".md":
+		return "markdown"
+	case ".sh":
+		return "bash"
+	case ".yml", ".yaml":
+		return "yaml"
+	case ".toml":
+		return "toml"
+	case ".go":
+		return "go"
+	case ".rs":
+		return "rust"
+	case ".java":
+		return "java"
+	case ".c", ".h":
+		return "c"
+	case ".cc", ".cpp", ".hpp":
+		return "cpp"
+	case ".rb":
+		return "ruby"
+	case ".php":
+		return "php"
+	case ".html":
+		return "html"
+	case ".css":
+		return "css"
+	case ".sql":
+		return "sql"
+	case ".kt":
+		return "kotlin"
+	case ".swift":
+		return "swift"
+	case ".cs":
+		return "csharp"
+	case ".lua":
+		return "lua"
+	case ".proto":
+		return "protobuf"
+	}
+	return ""
+}
 
 const (
 	// Bytes read when sniffing text vs. binary files.
@@ -166,7 +219,7 @@ func (b *builtin) file(ctx context.Context, ask references.Ask, ref references.R
 	defer release()
 	// Labels the file using the path visible to the agent (its sandbox path if fetched from a sandbox).
 	named := strs.Filled(boxed, path)
-	if databases[strings.ToLower(filepath.Ext(named))] {
+	if slices.Contains(databases, strings.ToLower(filepath.Ext(named))) {
 		return b.onDisk(ask, ref, named, info.Size(), "SQLite database", "not previewed: reading the file directly would drop a live "+
 			"database's connection locks.", "Use read_file, which reads databases through SQLite, to see its tables and rows."), nil
 	}
@@ -206,7 +259,7 @@ func (b *builtin) file(ctx context.Context, ask references.Ask, ref references.R
 	if tokens > ask.Budget {
 		return b.oversized(ask, ref, named, info.Size(), tokens), nil
 	}
-	return fmt.Sprintf("%s %s (%d tokens)\n```%s\n%s\n```", references.SignFile, ref.Raw, tokens, fences[strings.ToLower(filepath.Ext(named))],
+	return fmt.Sprintf("%s %s (%d tokens)\n```%s\n%s\n```", references.SignFile, ref.Raw, tokens, fence(strings.ToLower(filepath.Ext(named))),
 		text), nil
 }
 
@@ -225,7 +278,7 @@ func written(path string) string {
 func binary(path string) (string, error) {
 	ext := strings.ToLower(filepath.Ext(path))
 	kind, _, _ := mime.ParseMediaType(mime.TypeByExtension(ext))
-	if kind != "" && !strings.HasPrefix(kind, "text/") && !textExtensions[ext] && !strings.HasSuffix(kind, "json") &&
+	if kind != "" && !strings.HasPrefix(kind, "text/") && !slices.Contains(textExtensions, ext) && !strings.HasSuffix(kind, "json") &&
 		!strings.HasSuffix(kind, "xml") && !strings.HasSuffix(kind, "javascript") {
 		return kind, nil
 	}
@@ -440,7 +493,7 @@ func describe(path string, counted *int) string {
 		return "unknown size"
 	}
 	size := info.Size()
-	if databases[strings.ToLower(filepath.Ext(path))] || size > countedFile || *counted+int(size) > countedFiles {
+	if slices.Contains(databases, strings.ToLower(filepath.Ext(path))) || size > countedFile || *counted+int(size) > countedFiles {
 		return fmt.Sprintf("%d bytes", size)
 	}
 	if size == 0 {

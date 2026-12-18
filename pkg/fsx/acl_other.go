@@ -12,16 +12,28 @@ func Elevated() bool {
 	return false
 }
 
-// TightenFile restricts path to owner read and write permissions, refusing symbolic links.
+// TightenFile restricts the regular file at path to owner read and write permissions without following symbolic links.
+// Directories, symbolic links, and special files are refused with UnsafeFileError.
 func TightenFile(path string) error {
-	info, err := os.Lstat(path)
+	f, err := os.OpenFile(path, os.O_RDONLY|noFollow|nonBlock, 0)
+	if err != nil {
+		if planted(err) {
+			return &UnsafeFileError{Path: path}
+		}
+		if info, lerr := os.Lstat(path); lerr == nil && !info.Mode().IsRegular() {
+			return &UnsafeFileError{Path: path}
+		}
+		return err
+	}
+	defer f.Close()
+	info, err := f.Stat()
 	if err != nil {
 		return err
 	}
 	if !info.Mode().IsRegular() {
-		return &UnsafeLockError{Path: path}
+		return &UnsafeFileError{Path: path}
 	}
-	return os.Chmod(path, 0o600)
+	return f.Chmod(0o600)
 }
 
 // Restrict does nothing here: the permission bits a new file is given with os.Chmod are all the access control it has.

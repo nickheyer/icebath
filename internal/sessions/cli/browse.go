@@ -24,11 +24,13 @@ type Picker interface {
 	Pick(console *cli.Console, sessions []*sessionsv1.Session, remove func(session *sessionsv1.Session) error) (string, bool)
 }
 
-var statusTags = map[string]string{"complete": "Done", "interrupted": "Stopped", "error": "Failed", "empty": "Empty"}
+var statusTags = sync.OnceValue(func() map[string]string {
+	return map[string]string{"complete": "Done", "interrupted": "Stopped", "error": "Failed", "empty": "Empty"}
+})
 
 // Status returns a short status label for the session's last reply: Done, Stopped, Failed, or Empty.
 func Status(s *sessionsv1.Session) string {
-	return statusTags[s.GetStatus()]
+	return statusTags()[s.GetStatus()]
 }
 
 // Label returns the session's display label: Title, then Preview, then the prefix of ID. All values are sanitized for terminal output.
@@ -60,8 +62,9 @@ func addBrowse(parent *cobra.Command, at func(*cobra.Command) *run) {
 	var sourceFlag string
 	var limit int
 	command := &cobra.Command{Use: "browse", Short: "Pick a session from a list and resume it",
-		Long: "Opens an interactive list of your sessions to search, pick, and resume in the app. Without a terminal, browse prompts for a session number instead.",
-		Args: cobra.NoArgs,
+		Long:        "Opens an interactive list of your sessions to search, pick, and resume in the app. Without a terminal, browse prompts for a session number instead.",
+		Args:        cobra.NoArgs,
+		Annotations: map[string]string{opensApp: "true"},
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			r := at(cmd)
 			if limit == 0 {

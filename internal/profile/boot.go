@@ -43,7 +43,7 @@ type Boot struct {
 	UID, GID int
 	// Path to container image default files.
 	Defaults string
-	// Startup timestamp and PID 1 start tick to distinguish container restarts.
+	// Startup timestamp, and the PID 1 start tick with the host boot ID to distinguish container restarts.
 	At    time.Time
 	First string
 	// User-facing descriptions of actions taken and any problems encountered during boot.

@@ -51,6 +51,8 @@ func defaultScalingList() scalingList {
 }
 
 func parseScalingListData(c *getBits, sl *scalingList) error {
+	orders := &decodingTables().scanOrder
+
 	for sizeID := range maxScalingListSizes {
 		step := 1
 		if sizeID == 3 {
@@ -94,9 +96,9 @@ func parseScalingListData(c *getBits, sl *scalingList) error {
 				sl.dc[sizeID-2][matrixID] = uint8(next)
 			}
 
-			scan, size := scanOrder[3][scanDiag], 8
+			scan, size := orders[3][scanDiag], 8
 			if sizeID == 0 {
-				scan, size = scanOrder[2][scanDiag], 4
+				scan, size = orders[2][scanDiag], 4
 			}
 
 			for _, p := range scan {

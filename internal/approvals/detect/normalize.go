@@ -1,7 +1,6 @@
 package detect
 
 import (
-	"regexp"
 	"strings"
 	"unicode/utf8"
 
@@ -22,9 +21,9 @@ const (
 )
 
 var (
-	lineContinuation = regexp.MustCompile(`\\\r?\n`)
-	escaped          = regexp.MustCompile(`\\([^\n])`)
-	ifs              = regexp2.MustCompile(dialect(`\$\{IFS\b[^}]*\}|\$IFS\b`), regexp2.None)
+	lineContinuation = native(`\\\r?\n`)
+	escaped          = native(`\\([^\n])`)
+	ifs              = python(`\$\{IFS\b[^}]*\}|\$IFS\b`, regexp2.None)
 	emptyLiterals    = strings.NewReplacer("''", "", `""`, "")
 )
 
@@ -34,12 +33,12 @@ func (r *Reader) normalize(l shell.Lexer, command string) string {
 	command = shell.ExpandANSIC(command)
 	command = norm.NFKC.String(strings.ReplaceAll(term.StripANSI(command), "\x00", ""))
 	// Strip line continuations before general escape stripping so trailing backslashes do not fuse adjacent tokens.
-	command = lineContinuation.ReplaceAllString(command, "")
+	command = lineContinuation().ReplaceAllString(command, "")
 	// Fold homes before stripping backslashes so Windows paths like C:\Users\me remain intact for matching.
 	command = r.fold(command)
-	command = escaped.ReplaceAllString(command, "${1}")
+	command = escaped().ReplaceAllString(command, "${1}")
 	command = emptyLiterals.Replace(command)
-	if spaced, err := ifs.Replace(command, " ", -1, -1); err == nil {
+	if spaced, err := ifs().Replace(command, " ", -1, -1); err == nil {
 		return spaced
 	}
 	return command

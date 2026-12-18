@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/crontab"
@@ -15,17 +16,22 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
+// compiled returns an accessor that compiles expr on first use and returns the same regexp on every call.
+func compiled(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
+
 var (
-	clockRe     = regexp.MustCompile(`^(\d{1,2})(?::(\d{2}))?(am|pm)?$`)
-	cronFieldRe = regexp.MustCompile(`^[A-Za-z\d*?#\-,/()]+$`)
+	clockRe     = compiled(`^(\d{1,2})(?::(\d{2}))?(am|pm)?$`)
+	cronFieldRe = compiled(`^[A-Za-z\d*?#\-,/()]+$`)
 	// minuteRe matches a valid cron minute field prefix (digit, *, H, or R).
-	minuteRe  = regexp.MustCompile(`^(\*|\d|[HhRr](\(|/|,|$))`)
-	isoDateRe = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}`)
+	minuteRe  = compiled(`^(\*|\d|[HhRr](\(|/|,|$))`)
+	isoDateRe = compiled(`^\d{4}-\d{2}-\d{2}`)
 	// dayNames lists weekday names and aliases indexed by cron weekday number (0 = Sunday).
 	dayNames = [7][]string{{"sunday", "sun"}, {"monday", "mon"}, {"tuesday", "tue", "tues"}, {"wednesday", "wed", "weds"},
 		{"thursday", "thu", "thur", "thurs"}, {"friday", "fri"}, {"saturday", "sat"}}
 	// weekdays maps weekday names and abbreviations to cron day numbers.
-	weekdays = func() map[string]int {
+	weekdays = sync.OnceValue(func() map[string]int {
 		out := map[string]int{}
 		for day, names := range dayNames {
 			for _, name := range names {
@@ -33,18 +39,20 @@ var (
 			}
 		}
 		return out
-	}()
+	})
 	// dayspecs maps recurring day keywords to cron day-of-week expressions.
-	dayspecs = map[string]string{"day": "*", "daily": "*", "everyday": "*", "weekday": "1-5", "weekdays": "1-5", "weekend": "0,6",
-		"weekends": "0,6"}
+	dayspecs = sync.OnceValue(func() map[string]string {
+		return map[string]string{"day": "*", "daily": "*", "everyday": "*", "weekday": "1-5", "weekdays": "1-5", "weekend": "0,6",
+			"weekends": "0,6"}
+	})
 	// dayChoices lists the selectable options for a day-recurrence blueprint slot.
-	dayChoices = func() []string {
+	dayChoices = sync.OnceValue(func() []string {
 		out := []string{"everyday", "weekdays", "weekends"}
 		for _, names := range dayNames {
 			out = append(out, names[0])
 		}
 		return out
-	}()
+	})
 )
 
 // shortest is the minimum interval supported between scheduled job runs.
@@ -59,7 +67,7 @@ func parseClock(text string) (int, int, bool) {
 	case "midnight":
 		return 0, 0, true
 	}
-	m := clockRe.FindStringSubmatch(t)
+	m := clockRe().FindStringSubmatch(t)
 	if m == nil {
 		return 0, 0, false
 	}
@@ -89,7 +97,7 @@ func naturalCron(rest string) (string, bool) {
 	if len(tokens) == 0 {
 		return "", false
 	}
-	dow, ok := dayspecs[tokens[0]]
+	dow, ok := dayspecs()[tokens[0]]
 	idx := 1
 	if !ok {
 		var days []string
@@ -98,7 +106,7 @@ func naturalCron(rest string) (string, bool) {
 			if tok == "and" {
 				continue
 			}
-			day, known := weekdays[tok]
+			day, known := weekdays()[tok]
 			if !known {
 				idx = i
 				break
@@ -170,14 +178,14 @@ func ParseSchedule(text string, now time.Time) (Schedule, error) {
 		}
 		return Schedule{Kind: KindCron, Expr: lower, Display: lower}, nil
 	}
-	if parts := strings.Fields(text); len(parts) >= 5 && len(parts) <= 7 && minuteRe.MatchString(parts[0]) &&
-		!slices.ContainsFunc(parts, func(p string) bool { return !cronFieldRe.MatchString(p) }) {
+	if parts := strings.Fields(text); len(parts) >= 5 && len(parts) <= 7 && minuteRe().MatchString(parts[0]) &&
+		!slices.ContainsFunc(parts, func(p string) bool { return !cronFieldRe().MatchString(p) }) {
 		if _, err := ParseExpr(text, ""); err != nil {
 			return Schedule{}, err
 		}
 		return Schedule{Kind: KindCron, Expr: strings.Join(parts, " "), Display: strings.Join(parts, " ")}, nil
 	}
-	if isoDateRe.MatchString(text) {
+	if isoDateRe().MatchString(text) {
 		at, err := parseTime(text, now.Location())
 		if err != nil {
 			return Schedule{}, fmt.Errorf("%q is not a valid timestamp. Use a format such as 2026-02-03T14:00.", text)

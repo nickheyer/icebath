@@ -247,3 +247,8 @@
 "VISUAL LINE": "ВЫДЕЛЕНИЕ СТРОК"
 "recording @%s": "запись @%s"
 "No match for %s.": "Нет совпадений для %s."
+"%s is not a regular file.": "%s не является обычным файлом."
+"Some shortcuts were not applied. %s": "Некоторые сочетания клавиш не применены. %s"
+"%s does not exist.": "%s не существует."
+"You do not have permission to open %s.": "У вас нет прав на открытие %s."
+"%s could not be opened.": "Не удалось открыть %s."

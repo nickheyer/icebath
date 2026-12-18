@@ -2,7 +2,6 @@ package app
 
 import (
 	"cmp"
-	"regexp"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -18,7 +17,7 @@ import (
 )
 
 // openQuote matches an @ prefix with an unclosed quote so completions may contain spaces.
-var openQuote = regexp.MustCompile("^@[A-Za-z][A-Za-z0-9_-]*:[`\"'][^`\"']*$")
+var openQuote = lazyRegexp("^@[A-Za-z][A-Za-z0-9_-]*:[`\"'][^`\"']*$")
 
 // mentioned returns the trailing @ reference at the end of the prompt when the cursor is at the end, and its rune offset.
 func (c *chat) mentioned() (string, int, bool) {
@@ -37,7 +36,7 @@ func (c *chat) mentioned() (string, int, bool) {
 		return "", 0, false
 	}
 	word := value[at:]
-	if strings.ContainsAny(word, " \t\n") && !openQuote.MatchString(word) {
+	if strings.ContainsAny(word, " \t\n") && !openQuote().MatchString(word) {
 		return "", 0, false
 	}
 	return word, utf8.RuneCountInString(value[:at]), true

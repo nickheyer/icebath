@@ -1,6 +1,7 @@
 package hookroutes
 
 import (
+	"math"
 	"slices"
 	"strings"
 	"testing"
@@ -114,4 +115,50 @@ func TestDeclaredRoutesReadOrSayWhyByTheirKey(t *testing.T) {
 	refused("invalid JSON filters", parse(map[string]any{"hook": map[string]any{"secret": "s", "filters": "{action"}}, "")["webhooks.routes.hook"],
 		"webhooks.routes.hook.filters")
 	refused("non-mapping route", parse(map[string]any{"hook": "github"}, "s")["webhooks.routes.hook"], "route must be a mapping")
+}
+
+// TestDurationBoundsAndNullSecret verifies duration limits (NaN, infinity, int32 cap, negative) and secret: nil fallback.
+func TestDurationBoundsAndNullSecret(t *testing.T) {
+	posted := func(string) bool { return true }
+
+	cases := []struct {
+		name    string
+		value   any
+		wantErr string
+	}{
+		{name: "NaN", value: math.NaN(), wantErr: "duration must be a finite number of seconds below 68 years."},
+		{name: "+Inf", value: math.Inf(1), wantErr: "duration must be a finite number of seconds below 68 years."},
+		{name: "-Inf", value: math.Inf(-1), wantErr: "duration must be a finite number of seconds below 68 years."},
+		{name: "at int32 cap", value: float64(math.MaxInt32), wantErr: "duration must be a finite number of seconds below 68 years."},
+		{name: "negative", value: -1.0, wantErr: "duration cannot be negative."},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			routes := Parse("webhooks.routes", map[string]any{
+				"hook": map[string]any{"secret": "s", "coalesce_key": "repo", "coalesce_window": tc.value},
+			}, "", posted)
+			if len(routes) != 1 || len(routes[0].Problems) == 0 {
+				t.Fatalf("Parse(%v) = %+v, want validation error %q", tc.value, routes, tc.wantErr)
+			}
+			if got := strings.Join(routes[0].Problems, " "); !strings.Contains(got, tc.wantErr) {
+				t.Fatalf("Parse(%v) problems = %q, want %q", tc.value, got, tc.wantErr)
+			}
+		})
+	}
+
+	// Just below the cap is accepted.
+	okRoutes := Parse("webhooks.routes", map[string]any{
+		"hook": map[string]any{"secret": "s", "coalesce_key": "repo", "coalesce_max_wait": float64(math.MaxInt32) - 1},
+	}, "", posted)
+	if len(okRoutes) != 1 || len(okRoutes[0].Problems) > 0 || okRoutes[0].CoalesceMaxWait != float64(math.MaxInt32)-1 {
+		t.Fatalf("Parse(below cap) = %+v, want valid route", okRoutes)
+	}
+
+	// Explicit secret: nil falls back to the shared secret.
+	nullSecret := Parse("webhooks.routes", map[string]any{
+		"hook": map[string]any{"secret": nil, "prompt": "x"},
+	}, "shared-secret", posted)
+	if len(nullSecret) != 1 || len(nullSecret[0].Problems) > 0 || !nullSecret[0].Shared || nullSecret[0].Secret != "shared-secret" {
+		t.Fatalf("Parse(secret: nil) = %+v, want Shared=true and Secret=shared-secret", nullSecret)
+	}
 }

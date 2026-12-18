@@ -319,3 +319,37 @@ func TestADistributionsSoulIsBlockedAndTheUsersIsNot(t *testing.T) {
 		t.Errorf("clean distribution-owned SOUL.md = %q", got)
 	}
 }
+
+// Verifies the nested Claude file and the Cursor rule glob match what filepath.Join writes on this system.
+func TestInstructionPathsUseTheSystemSeparator(t *testing.T) {
+	if got, want := InstructionFiles[claudeKind][2], filepath.Join(".claude", "CLAUDE.md"); got != want {
+		t.Errorf("nested Claude file = %q, want %q", got, want)
+	}
+	if want := filepath.Join(".cursor", "rules", "*.mdc"); CursorRules != want {
+		t.Errorf("CursorRules = %q, want %q", CursorRules, want)
+	}
+}
+
+// Verifies omitted headings are the Markdown headings inside the cut range, skipping fenced code and lines that only look alike.
+func TestOmittedHeadingsSkipFencesAndLookalikes(t *testing.T) {
+	text := "# Kept\nbody\n## Cut one\n```\n# in a fence\n```\n####### seven\n#nospace\n### Cut two\n# Tail\n"
+	runes := []rune(text)
+	start, end := strings.Index(text, "## Cut one"), strings.Index(text, "# Tail")
+	if got, want := omittedHeadings(runes, start, end), []string{"Cut one", "Cut two"}; !slices.Equal(got, want) {
+		t.Errorf("omittedHeadings = %q, want %q", got, want)
+	}
+}
+
+// Verifies example messages name their role in lowercase as system, user, assistant, or tool.
+func TestExampleMessageRolesAreNamed(t *testing.T) {
+	for _, name := range []string{"system", "user", "assistant", "tool"} {
+		if role, ok := roleOf(name); !ok || role.String() != "ROLE_"+strings.ToUpper(name) {
+			t.Errorf("roleOf(%q) = %v, %v", name, role, ok)
+		}
+	}
+	for _, name := range []string{"", "System", "developer"} {
+		if role, ok := roleOf(name); ok {
+			t.Errorf("roleOf(%q) = %v, true, want false", name, role)
+		}
+	}
+}

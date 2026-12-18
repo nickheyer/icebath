@@ -60,3 +60,41 @@ func TestMP4LengthStaysInsideTheFile(t *testing.T) {
 		t.Errorf("mp4Length with a box longer than the file = %v, want 0", got)
 	}
 }
+
+// mp3Frame builds a Layer III frame header for version and sample rate index hertz, followed by a Xing header counting frames.
+func mp3Frame(version, hertz byte, frames uint32) []byte {
+	out := append([]byte{0xFF, 0xE0 | version<<3 | 0x03, 0x90 | hertz<<2, 0}, make([]byte, 32)...)
+	out = binary.BigEndian.AppendUint32(append(out, "Xing"...), 1)
+	return binary.BigEndian.AppendUint32(out, frames)
+}
+
+// TestMP3LengthReadsSampleRates verifies that mp3Length takes the sample rate from the version and rate index of the frame header, and
+// that a frame with the reserved version 1 or the reserved rate index 3 makes mp3Length return 0.
+func TestMP3LengthReadsSampleRates(t *testing.T) {
+	for _, c := range []struct {
+		version, hertz byte
+		frames         uint32
+		want           float64
+	}{
+		{3, 0, 1225, 32},
+		{2, 1, 1000, 24},
+		{0, 2, 1000, 72},
+		{1, 0, 1000, 0},
+		{3, 3, 1000, 0},
+	} {
+		data := mp3Frame(c.version, c.hertz, c.frames)
+		path := filepath.Join(t.TempDir(), "clip.mp3")
+		if err := os.WriteFile(path, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		file, err := os.Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := mp3Length(file, int64(len(data)))
+		file.Close()
+		if got != c.want {
+			t.Errorf("mp3Length of version %d, rate index %d, %d frames = %v, want %v", c.version, c.hertz, c.frames, got, c.want)
+		}
+	}
+}

@@ -451,7 +451,7 @@ func inputOf(setting *configv1.Setting, value any) (text, tag string) {
 	switch setting.GetKind() {
 	case configv1.Kind_KIND_DURATION:
 		text, _ = config.InputOf(value, "", lengthUnit(setting))
-		return text, unitWords[setting.GetUnit()]
+		return text, unitWord(setting.GetUnit())
 	case configv1.Kind_KIND_NUMBER:
 		text, tag = config.InputOf(value, setting.GetCounts(), 0)
 		if setting.GetCounts() == config.Plain {
@@ -487,14 +487,42 @@ func typedOf(setting *configv1.Setting, typed, tag string) (any, error) {
 
 // lengthUnit returns the unit for a setting's stored length, or a second.
 func lengthUnit(setting *configv1.Setting) time.Duration {
-	return cmp.Or(unitLengths[setting.GetUnit()], time.Second)
+	return cmp.Or(unitLength(setting.GetUnit()), time.Second)
 }
 
-// unitWords and unitLengths map each length unit name from the server to the words for what a bare number counts and to the unit length.
-var (
-	unitWords   = map[string]string{"ms": "milliseconds", "s": "seconds", "min": "minutes", "h": "hours", "days": "days"}
-	unitLengths = map[string]time.Duration{"ms": time.Millisecond, "s": time.Second, "min": time.Minute, "h": time.Hour, "days": 24 * time.Hour}
-)
+// unitWord returns the words for what a bare number counts in the length unit the server names, or "" when the unit is unknown.
+func unitWord(unit string) string {
+	switch unit {
+	case "ms":
+		return "milliseconds"
+	case "s":
+		return "seconds"
+	case "min":
+		return "minutes"
+	case "h":
+		return "hours"
+	case "days":
+		return "days"
+	}
+	return ""
+}
+
+// unitLength returns the length of the unit the server names, or 0 when the unit is unknown.
+func unitLength(unit string) time.Duration {
+	switch unit {
+	case "ms":
+		return time.Millisecond
+	case "s":
+		return time.Second
+	case "min":
+		return time.Minute
+	case "h":
+		return time.Hour
+	case "days":
+		return 24 * time.Hour
+	}
+	return 0
+}
 
 // blank reports whether the setting is text or a choice with an empty default that an entry may leave out. An empty input for such a
 // setting puts its default back, matching config.Setting.Blank.

@@ -108,17 +108,27 @@ func size(mb *int32) string {
 // days formats a day count as a human-readable duration.
 func days(n float64) string { return strs.Rounded(time.Duration(n * float64(24*time.Hour))) }
 
-// said maps worktree verdict and decision codes to display labels.
-var said = map[string]string{
-	"reap": "Remove", "reap-keep-branch": "Remove but keep branch", "reap-archive": "Archive and remove", "keep": "Keep", "delete": "Delete",
-	"remove": "Remove", "remove-keep-branch": "Remove but keep branch", "archive-remove": "Archive and remove", "skip-young": "Skip as too new",
-	"skip-live-lock": "Skip as locked", "skip-live-process": "Skip as in use", "skip-kanban": "Skip as a kanban tree",
-}
-
-// words returns the display label for a verdict or decision code.
+// words returns the display label for a verdict or decision code, and the code itself in sentence case for a code without one.
 func words(code string) string {
-	if text, ok := said[code]; ok {
-		return text
+	switch code {
+	case "reap", "remove":
+		return "Remove"
+	case "reap-keep-branch", "remove-keep-branch":
+		return "Remove but keep branch"
+	case "reap-archive", "archive-remove":
+		return "Archive and remove"
+	case "keep":
+		return "Keep"
+	case "delete":
+		return "Delete"
+	case "skip-young":
+		return "Skip as too new"
+	case "skip-live-lock":
+		return "Skip as locked"
+	case "skip-live-process":
+		return "Skip as in use"
+	case "skip-kanban":
+		return "Skip as a kanban tree"
 	}
 	return strs.Capital(strings.ReplaceAll(code, "-", " "))
 }

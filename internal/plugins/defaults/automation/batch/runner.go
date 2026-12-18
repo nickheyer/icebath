@@ -37,12 +37,9 @@ type profileHost struct {
 	batches *server.Batches
 }
 
-func (p profileHost) Delete(profileName string) error {
-	return p.batches.StopProfile(profileName)
-}
-
-func (p profileHost) Stop(profileName string) error {
-	return p.batches.StopProfile(profileName)
+// Batch state lives in the profile folder that the delete removes.
+func (profileHost) Delete(string) error {
+	return nil
 }
 
 func (p profileHost) Holds(profileName string) string {
@@ -54,7 +51,7 @@ func registerRunner(registry *runner.Registry, batches *server.Batches) {
 	registry.Register(runnerHost{batches: batches})
 }
 
-// registerProfile registers Batches as a profile holder and stopper so active batches block idle sleep and stop cleanly on profile move or delete.
+// registerProfile registers Batches as a profile holder so active batches block idle sleep and profile changes.
 func registerProfile(registry *profile.Registry, batches *server.Batches) {
 	registry.Register(profileHost{batches: batches})
 }

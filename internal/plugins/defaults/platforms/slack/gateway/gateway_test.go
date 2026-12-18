@@ -234,3 +234,117 @@ func TestSend(t *testing.T) {
 		t.Errorf("Thread = %+v, %v", thread, err)
 	}
 }
+
+// TestLookupsAndPatterns verifies the lookups that map Slack values and the patterns that read and write Slack text: layout hints,
+// button styles, task card statuses, feedback reactions, Block Kit pruning, send targets, slash names, emoji names, and Markdown
+// conversion both ways.
+func TestLookupsAndPatterns(t *testing.T) {
+	for mode, want := range map[string]string{slackconfig.LayoutText: textHint, slackconfig.LayoutMarkdown: markdownHint,
+		slackconfig.LayoutBlocks: blocksHint, "other": textHint} {
+		if got := layoutHint(mode); got != want {
+			t.Errorf("layoutHint(%q) = %q, want %q", mode, got, want)
+		}
+	}
+	for style, want := range map[string]slack.Style{gateway.ButtonGo: slack.StylePrimary, gateway.ButtonMain: slack.StylePrimary,
+		gateway.ButtonStop: slack.StyleDanger, "": slack.StyleDefault} {
+		if got := buttonStyle(style); got != want {
+			t.Errorf("buttonStyle(%q) = %q, want %q", style, got, want)
+		}
+	}
+	for state, want := range map[string]slack.TaskCardStatus{gateway.TaskRunning: slack.TaskCardStatusInProgress,
+		gateway.TaskDone: slack.TaskCardStatusComplete, gateway.TaskFailed: slack.TaskCardStatusError, "paused": slack.TaskCardStatusInProgress} {
+		if got := taskStatus(state); got != want {
+			t.Errorf("taskStatus(%q) = %q, want %q", state, got, want)
+		}
+	}
+	for value, want := range map[string]string{"positive": "👍", "negative": "👎", "neutral": ""} {
+		if got, ok := feedback(value); got != want || ok != (want != "") {
+			t.Errorf("feedback(%q) = %q, %t, want %q", value, got, ok, want)
+		}
+	}
+	kept, _ := json.Marshal(pruned(map[string]any{"type": "button", "action_id": "a", "value": "secret",
+		"text": map[string]any{"type": "plain_text", "text": "Go", "emoji": true, "verbatim": false}}))
+	if want := `{"action_id":"a","text":{"emoji":true,"text":"Go","type":"plain_text"},"type":"button"}`; string(kept) != want {
+		t.Errorf("pruned button = %s, want %s", kept, want)
+	}
+	for target, want := range map[string]gateway.Chat{
+		"C12345678:1700000000.000100": {ID: "C12345678", Thread: "1700000000.000100"},
+		"<@U12345678|ada>":            {ID: "U12345678"},
+		"@ada.l":                      {ID: "@ada.l"},
+		"C1:5.5":                      {ID: "C1", Thread: "5.5"},
+	} {
+		if got := targeted(target); got != want {
+			t.Errorf("targeted(%q) = %+v, want %+v", target, got, want)
+		}
+	}
+	for id, want := range map[string]bool{"U12345678": true, "@ada": true, "C12345678": false} {
+		if got := personal(id); got != want {
+			t.Errorf("personal(%q) = %t, want %t", id, got, want)
+		}
+	}
+	if found := leadingUser().FindStringSubmatch(" <@U2|ada> hi"); len(found) != 2 || found[1] != "U2" {
+		t.Errorf("leading user of a message opening with <@U2|ada> = %q, want U2", found)
+	}
+	if found := leadingUser().FindStringSubmatch("<!here> hi"); found != nil {
+		t.Errorf("leading user of a message opening with <!here> = %q, want none", found)
+	}
+	for name, want := range map[string]string{"My_Command!": "my_command", "-Ünïcode-": "ncode"} {
+		if got := slashOf(name); got != want {
+			t.Errorf("slashOf(%q) = %q, want %q", name, got, want)
+		}
+	}
+	for name, want := range map[string]string{"thumbsup": "👍", "thinking_face": "🤔", "+1": "👍", "nope_nope": ":nope_nope:"} {
+		if got := emojiOf(name); got != want {
+			t.Errorf("emojiOf(%q) = %q, want %q", name, got, want)
+		}
+	}
+	if got := escaped().Replace("a<b>&c"); got != "a&lt;b&gt;&amp;c" {
+		t.Errorf("escaped a<b>&c = %q", got)
+	}
+	if got := unescape().Replace("a&lt;b&gt;&amp;c"); got != "a<b>&c" {
+		t.Errorf("unescaped a&lt;b&gt;&amp;c = %q", got)
+	}
+	if got := plainOf("<https://x.com|site> *bold*  `code` <!date^1^{date}|Jan 1>", ""); got != "site (https://x.com) bold code Jan 1" {
+		t.Errorf("plainOf = %q", got)
+	}
+	if got := fileMark(attached{Name: "a[1]\n.png", MIME: "image/png"}); got != "[image: a 1 .png]" {
+		t.Errorf("fileMark = %q", got)
+	}
+	var reacted posted
+	if err := json.Unmarshal([]byte(`{"reactions":[{"name":"white_check_mark","count":2},{"name":"thumbs up!","count":1},`+
+		`{"name":"::","count":1}]}`), &reacted); err != nil {
+		t.Fatal(err)
+	}
+	if got := marksOf(reacted); got != "[reactions: :white_check_mark:×2 :thumbsup:]" {
+		t.Errorf("marksOf = %q", got)
+	}
+	spans, _ := json.Marshal(inlines("**bold** `code` <@U1> ~~gone~~"))
+	if want := `[{"style":{"bold":true},"text":"bold","type":"text"},{"text":" ","type":"text"},{"style":{"code":true},"text":"code","type":"text"},` +
+		`{"text":" ","type":"text"},{"type":"user","user_id":"U1"},{"text":" ","type":"text"},{"style":{"strike":true},"text":"gone","type":"text"}]`; string(spans) != want {
+		t.Errorf("inlines = %s, want %s", spans, want)
+	}
+	links, _ := json.Marshal(inlines("see [docs](https://x.io) and <https://y.io|site>"))
+	if want := `[{"text":"see ","type":"text"},{"text":"docs","type":"link","url":"https://x.io"},{"text":" and ","type":"text"},` +
+		`{"text":"site","type":"link","url":"https://y.io"}]`; string(links) != want {
+		t.Errorf("inlines = %s, want %s", links, want)
+	}
+	blocks := layout("# Title\n- one\n1. first\n> quoted\n```\nx\n```\n---\nplain")
+	var kinds []string
+	for _, block := range blocks {
+		kind := str(block["type"])
+		if elements := array(block["elements"]); kind == "rich_text" && len(elements) > 0 {
+			kind = str(object(elements[0])["type"])
+		}
+		kinds = append(kinds, kind)
+	}
+	if got := strings.Join(kinds, " "); got != "header rich_text_list rich_text_quote rich_text_preformatted divider section" {
+		t.Fatalf("layout block kinds = %s", got)
+	}
+	if title := str(object(blocks[0]["text"])["text"]); title != "Title" {
+		t.Errorf("layout header = %q, want Title", title)
+	}
+	if lists := array(blocks[1]["elements"]); len(lists) != 2 || str(object(lists[0])["style"]) != "bullet" ||
+		str(object(lists[1])["style"]) != "ordered" {
+		t.Errorf("layout lists = %v, want a bullet list then an ordered list", lists)
+	}
+}

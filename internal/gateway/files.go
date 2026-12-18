@@ -24,9 +24,10 @@ import (
 )
 
 // sendable lists file extensions eligible for bare-path attachment detection in agent replies.
-var sendable = strings.Fields("png jpg jpeg gif webp bmp tiff svg mp4 mov avi mkv webm 3gp mp3 m2a wav ogg opus m4a flac pdf docx doc " +
-	"odt rtf txt md epub xlsx xls ods csv tsv json xml yaml yml kmz kml geojson gpx pptx ppt odp key zip tar gz tgz bz2 xz 7z rar apk ipa " +
-	"html htm")
+var sendable = []string{"png", "jpg", "jpeg", "gif", "webp", "bmp", "tiff", "svg", "mp4", "mov", "avi", "mkv", "webm", "3gp", "mp3",
+	"m2a", "wav", "ogg", "opus", "m4a", "flac", "pdf", "docx", "doc", "odt", "rtf", "txt", "md", "epub", "xlsx", "xls", "ods", "csv",
+	"tsv", "json", "xml", "yaml", "yml", "kmz", "kml", "geojson", "gpx", "pptx", "ppt", "odp", "key", "zip", "tar", "gz", "tgz", "bz2",
+	"xz", "7z", "rar", "apk", "ipa", "html", "htm"}
 
 // keptBack lists the stores in icebath and profile directories beyond their credential stores (config.Secrets) that cannot be sent to
 // chats: settings, the egress proxy's folder, and session history with its database sidecars.
@@ -267,7 +268,7 @@ func (g *Gateway) bare(ctx context.Context, link *Link, r *route, session, markd
 	if len(mentions) == 0 {
 		return markdown
 	}
-	tags := mediaTag.FindAllStringIndex(markdown, -1)
+	tags := mediaTag().FindAllStringIndex(markdown, -1)
 	sandboxed := g.terminal != nil && g.terminal.Sandboxed(cfg)
 	sandbox, release := g.leased(ctx, cfg, session)
 	defer release()
@@ -310,7 +311,7 @@ func (g *Gateway) bare(ctx context.Context, link *Link, r *route, session, markd
 		at = piece.end
 	}
 	text.WriteString(markdown[at:])
-	lines := []string{strings.TrimSpace(blank.ReplaceAllString(text.String(), "\n\n"))}
+	lines := []string{strings.TrimSpace(blank().ReplaceAllString(text.String(), "\n\n"))}
 	for _, file := range files {
 		lines = append(lines, "MEDIA:"+tagged(file))
 	}

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -20,7 +21,7 @@ import (
 )
 
 // kind identifies the PasswordManager extension spec.
-var kind = extensions.KindOf(&protocolv1.PasswordManager{})
+var kind = sync.OnceValue(func() string { return extensions.KindOf(&protocolv1.PasswordManager{}) })
 
 // limit caps how long password manager extension calls may take.
 const limit = 30 * time.Second
@@ -28,8 +29,8 @@ const limit = 30 * time.Second
 // order places extension password manager sections after built-in vault sections.
 const order = 300
 
-// word validates extension password manager identifiers.
-var word = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
+// word validates extension password manager identifiers, compiled on first use.
+var word = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[a-z][a-z0-9_]*$`) })
 
 type managers struct {
 	host *extensions.Extensions
@@ -58,10 +59,11 @@ type offer struct {
 func (m managers) offered(profile string) []offer {
 	var out []offer
 	taken := map[string]bool{}
+	names := word()
 	for _, guest := range m.host.Running(profile) {
 		for _, item := range extensions.Specs[protocolv1.PasswordManager](guest) {
 			name := strings.ToLower(strings.TrimSpace(cmp.Or(item.Spec.GetName(), item.Key)))
-			if !word.MatchString(name) || taken[name] {
+			if !names.MatchString(name) || taken[name] {
 				continue
 			}
 			taken[name] = true
@@ -99,7 +101,7 @@ func (m manager) call(ctx context.Context, request, result proto.Message) error 
 	if err != nil {
 		return err
 	}
-	return guest.Call(ctx, kind, m.key, request, result, limit)
+	return guest.Call(ctx, kind(), m.key, request, result, limit)
 }
 
 func (m manager) Ready() bool { return !m.spec.GetUnlocks() }

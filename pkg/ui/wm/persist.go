@@ -401,12 +401,24 @@ func (m *Model) RestoreWorkspace(ws *Workspace, l WorkspaceLayout, resolve func(
 		if tabs, grouped := l.Groups[key]; !grouped {
 			c = made(key)
 		} else {
-			var held []Card
-			for _, tab := range tabs {
-				if c := made(tab); c != nil {
-					held = append(held, c)
+			visiting := map[string]bool{key: true}
+			var collect func(names []string) []Card
+			collect = func(names []string) []Card {
+				var out []Card
+				for _, tab := range names {
+					if nested, ok := l.Groups[tab]; ok && !visiting[tab] {
+						visiting[tab] = true
+						out = append(out, collect(nested)...)
+						continue
+					}
+					if c := made(tab); c != nil {
+						leaves, _ := flattenTabs(c)
+						out = append(out, leaves...)
+					}
 				}
+				return out
 			}
+			held := collect(tabs)
 			switch len(held) {
 			case 0:
 				return nil

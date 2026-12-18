@@ -237,6 +237,7 @@ func TestHeldReplayDeduplicatesInterruptedDispatches(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.keep(ctx)
+	s.replays.Wait()
 	drv.wait(t)
 	firstJournal, found := journalOf(cfg).find(e1)
 	if !found || firstJournal.Status != statusAccepted || firstJournal.Run == "" {
@@ -247,6 +248,7 @@ func TestHeldReplayDeduplicatesInterruptedDispatches(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.keep(ctx)
+	s.replays.Wait()
 	if s.Held(cfg) != 0 {
 		t.Fatalf("Held() after recovering journaled .taking = %d, want 0", s.Held(cfg))
 	}
@@ -280,6 +282,7 @@ func TestHeldReplayDeduplicatesInterruptedDispatches(t *testing.T) {
 		Dispatching: time.Now(),
 	})
 	s.keep(ctx)
+	s.replays.Wait()
 	if s.Held(cfg) != 0 {
 		t.Fatalf("Held() after ledger-matched .taking = %d, want 0", s.Held(cfg))
 	}
@@ -307,6 +310,7 @@ func TestHeldReplayDeduplicatesInterruptedDispatches(t *testing.T) {
 		Dispatching: time.Now(),
 	})
 	s.keep(ctx)
+	s.replays.Wait()
 	drv.wait(t)
 	if s.Held(cfg) != 0 {
 		t.Fatalf("Held() after unrecorded Dispatching = %d, want 0", s.Held(cfg))
@@ -332,6 +336,7 @@ func TestHeldReplayDeduplicatesInterruptedDispatches(t *testing.T) {
 		Dispatching: time.Now(),
 	})
 	s.keep(ctx)
+	s.replays.Wait()
 	if s.Held(cfg) != 0 {
 		t.Fatalf("Held() after CronJob Took = %d, want 0", s.Held(cfg))
 	}
@@ -355,6 +360,7 @@ func TestHeldReplayDeduplicatesInterruptedDispatches(t *testing.T) {
 		Dispatching: time.Now(),
 	})
 	s.keep(ctx)
+	s.replays.Wait()
 	drv.wait(t)
 	if s.Held(cfg) != 0 {
 		t.Fatalf("Held() after empty-Entry replay = %d, want 0", s.Held(cfg))

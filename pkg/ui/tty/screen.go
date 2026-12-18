@@ -263,7 +263,7 @@ func (s *screen) print(c Cell, e enc) {
 	s.ride(c.Rider, x, y, dec)
 	switch e {
 	case encDEC:
-		s.out = append(s.out, decGraphics[c.Text])
+		s.out = append(s.out, decGraphics()[c.Text])
 	case encSized:
 		s.out = append(s.out, "\x1b]66;w="...)
 		s.out = num(s.out, int(c.Width))

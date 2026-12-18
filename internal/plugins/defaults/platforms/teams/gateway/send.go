@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/gateway"
@@ -43,7 +44,12 @@ type offer struct {
 }
 
 // objectID matches a user's Azure AD object GUID for opening proactive 1:1 chats.
-var objectID = regexp.MustCompile(`^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$`)
+var objectID = lazyRegexp(`^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$`)
+
+// lazyRegexp returns an accessor that compiles expr on first use and returns the same regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 // call executes a Microsoft API request with bearer auth, refreshing the token once on 401.
 func (b *bot) call(ctx context.Context, token *wire.Token, method, address string, body, out any) error {
@@ -73,7 +79,7 @@ func (b *bot) target(ctx context.Context, chat gateway.Chat) (string, string, er
 		service += "/"
 	}
 	id := chat.ID
-	if !ok && (objectID.MatchString(id) || strings.HasPrefix(id, "29:")) {
+	if !ok && (objectID().MatchString(id) || strings.HasPrefix(id, "29:")) {
 		var opened struct {
 			ID string `json:"id"`
 		}
@@ -142,8 +148,10 @@ func (b *bot) post(ctx context.Context, chat gateway.Chat, activity map[string]a
 	return posted.ID, nil
 }
 
-// styles maps gateway button styles to Adaptive Card action styles.
-var styles = map[string]string{gateway.ButtonGo: "positive", gateway.ButtonMain: "positive", gateway.ButtonStop: "destructive"}
+// styles returns the map from gateway button styles to Adaptive Card action styles.
+var styles = sync.OnceValue(func() map[string]string {
+	return map[string]string{gateway.ButtonGo: "positive", gateway.ButtonMain: "positive", gateway.ButtonStop: "destructive"}
+})
 
 // message builds a Teams message activity with optional Adaptive Card buttons.
 func message(out gateway.Outgoing) map[string]any {
@@ -152,6 +160,7 @@ func message(out gateway.Outgoing) map[string]any {
 		activity["replyToId"] = out.Reply
 	}
 	var actions []map[string]any
+	looks := styles()
 	for _, row := range out.Buttons {
 		for _, button := range row {
 			if button.URL != "" {
@@ -159,7 +168,7 @@ func message(out gateway.Outgoing) map[string]any {
 				continue
 			}
 			action := map[string]any{"type": "Action.Submit", "title": button.Label, "data": map[string]any{"icebath": button.Data}}
-			if style := styles[button.Style]; style != "" {
+			if style := looks[button.Style]; style != "" {
 				action["style"] = style
 			}
 			actions = append(actions, action)
@@ -390,7 +399,7 @@ type driveItem struct {
 }
 
 // itemID extracts the SharePoint file GUID from an ETag string.
-var itemID = regexp.MustCompile(`[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}`)
+var itemID = lazyRegexp(`[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}`)
 
 // share uploads a file to the channel's SharePoint folder via Graph and posts a file info card in the channel.
 func (b *bot) share(ctx context.Context, chat gateway.Chat, known conversation, path, name string, size int64) (string, error) {
@@ -463,7 +472,7 @@ func (b *bot) share(ctx context.Context, chat gateway.Chat, known conversation, 
 	}
 	return b.post(ctx, chat, map[string]any{"type": "message", "attachments": []map[string]any{{
 		"contentType": "application/vnd.microsoft.teams.card.file.info", "contentUrl": kept.WebURL, "name": strs.Filled(kept.Name, name),
-		"content": map[string]any{"uniqueId": itemID.FindString(kept.ETag), "fileType": strings.TrimPrefix(strings.ToLower(filepath.Ext(name)), ".")}}}})
+		"content": map[string]any{"uniqueId": itemID().FindString(kept.ETag), "fileType": strings.TrimPrefix(strings.ToLower(filepath.Ext(name)), ".")}}}})
 }
 
 // Edit updates an existing bot activity in place.

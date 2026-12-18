@@ -13,11 +13,17 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// experiences maps the wire experience to the manifest's.
-var experiences = map[slackv1.Experience]slackgateway.Experience{
-	slackv1.Experience_EXPERIENCE_ASSISTANT_UNSPECIFIED: slackgateway.Assistant,
-	slackv1.Experience_EXPERIENCE_AGENT:                 slackgateway.Agent,
-	slackv1.Experience_EXPERIENCE_NONE:                  slackgateway.Plain,
+// experienceOf returns the manifest's experience for the wire experience, and whether the wire value is known.
+func experienceOf(wire slackv1.Experience) (slackgateway.Experience, bool) {
+	switch wire {
+	case slackv1.Experience_EXPERIENCE_ASSISTANT_UNSPECIFIED:
+		return slackgateway.Assistant, true
+	case slackv1.Experience_EXPERIENCE_AGENT:
+		return slackgateway.Agent, true
+	case slackv1.Experience_EXPERIENCE_NONE:
+		return slackgateway.Plain, true
+	}
+	return "", false
 }
 
 // App returns the complete Slack app manifest for the profile, saved as slack-manifest.json in the profile folder when asked.
@@ -26,7 +32,7 @@ func (s *service) App(ctx context.Context, request *slackv1.AppRequest) (*slackv
 	if err != nil {
 		return nil, err
 	}
-	experience, ok := experiences[request.GetExperience()]
+	experience, ok := experienceOf(request.GetExperience())
 	if !ok {
 		return nil, connect.NewError(connect.CodeInvalidArgument, "The messaging experience is not known. Use assistant, agent or none.")
 	}

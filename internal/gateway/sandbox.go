@@ -66,7 +66,7 @@ func (g *Gateway) fetchedApart(ctx context.Context, cfg *config.Config, session,
 		problems = append(problems, fmt.Sprintf("%s was not sent: %s", named, problem))
 		return ""
 	})
-	return strings.TrimSpace(blank.ReplaceAllString(text, "\n\n")), problems
+	return strings.TrimSpace(blank().ReplaceAllString(text, "\n\n")), problems
 }
 
 // leased returns the session's current command sandbox. held leases the sandbox on its first call and returns it on later calls, or nil

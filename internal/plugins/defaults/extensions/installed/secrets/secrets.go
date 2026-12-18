@@ -19,7 +19,7 @@ import (
 )
 
 // kind is the extension protocol identifier for secret stores.
-var kind = extensions.KindOf(&protocolv1.SecretStore{})
+var kind = sync.OnceValue(func() string { return extensions.KindOf(&protocolv1.SecretStore{}) })
 
 // asked is the setting name listing specific variables to fetch. When unset, all variables are requested.
 const asked = "variables"
@@ -109,7 +109,7 @@ func (s store) Fetch(ctx context.Context, fetch secrets.Fetch) secrets.Result {
 	defer s.guest.Fetching()()
 	names := fetch.Config.GetStringSlice(secretsconfig.Of(s.name(), asked))
 	var answer protocolv1.Secrets
-	if err := s.guest.Ask(ctx, kind, s.key, &protocolv1.SecretFetch{Names: names}, &answer, 0); err != nil {
+	if err := s.guest.Ask(ctx, kind(), s.key, &protocolv1.SecretFetch{Names: names}, &answer, 0); err != nil {
 		return secrets.Failed(err.Error(), secrets.Internal)
 	}
 	values := answer.GetValues()

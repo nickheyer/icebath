@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -135,7 +136,7 @@ type Hosted struct {
 	// yielded is closed when a server starting for the folder asked this window to hand the folder over, dropped when Drop closed the
 	// control channel, and closed when Close starts.
 	yielded, dropped, closed chan struct{}
-	// Features and PID from the server that took over. Written before yielded closes and read only after.
+	// Features and PID from the server that took over, written before yielded closes and read only after
 	successor    []string
 	successorPID int
 	// left is set once Leave notified attached terminals that the window stops hosting, and drained once Drain stopped the listener.
@@ -157,7 +158,7 @@ func (s *Server) Host(ctx context.Context) (*Hosted, error) {
 	if current := s.hosted.Load(); current != nil && current.Publishing() {
 		return nil, errors.New("This window already hosts its settings folder.")
 	}
-	tickets, err := NewTickets(s.control.instance, s.config.Exists)
+	tickets, err := NewTickets(s.control.id(), s.config.Exists)
 	if err != nil {
 		return nil, err
 	}
@@ -393,7 +394,7 @@ func (h *Hosted) Close() {
 	})
 }
 
-// The successor cannot serve Hello until the window releases the socket.
+// yieldRequest is the parameter object for VerbYield: the features offered by the server taking over the folder.
 type yieldRequest struct {
 	Features []string `json:"features,omitempty"`
 }
@@ -415,9 +416,9 @@ func (s *Server) yield(peer Peer, params json.RawMessage) (any, error) {
 		return nil, errors.New("An icebath server already owns this settings folder. Stop that server before starting another one.")
 	}
 	var request yieldRequest
-	if len(params) > 0 {
-		if err := json.Unmarshal(params, &request); err != nil {
-			return nil, err
+	if trimmed := bytes.TrimSpace(params); len(trimmed) > 0 {
+		if !bytes.HasPrefix(trimmed, []byte{'{'}) || strict(trimmed, &request) != nil {
+			return nil, errors.New("The hand-over request may include only a list of features.")
 		}
 	}
 	hosted.yield(request.Features, peer.PID)

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"regexp"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/policy"
@@ -22,7 +23,7 @@ const postCut = "\n\n[Output truncated to fit the room.]"
 const postAuthor = 128
 
 // unkept matches characters not allowed in room event author IDs.
-var unkept = regexp.MustCompile(`[^A-Za-z0-9._:-]`)
+var unkept = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`[^A-Za-z0-9._:-]`) })
 
 // Post appends a scheduled job result or failure notice as a room message under name (defaults to job).
 // Results trigger @mentioned members, notices notify without routing, and duplicate keys return replayed=true.
@@ -42,7 +43,7 @@ func (v *Verbs) Post(ctx context.Context, profile, id, job, name, key, text stri
 	if len(text) > policy.MaxTextBytes {
 		text = strings.ToValidUTF8(text[:policy.MaxTextBytes-len(postCut)], "") + postCut
 	}
-	label := unkept.ReplaceAllString(job, "-")
+	label := unkept().ReplaceAllString(job, "-")
 	label = cmp.Or(label[:min(len(label), postAuthor-len(prefix))], "job")
 	sender := room.Actor{Kind: room.ActorUser, ID: prefix + label, Name: strs.Head(strings.ToValidUTF8(cmp.Or(name, job), ""), room.MaxName),
 		Profile: profile}

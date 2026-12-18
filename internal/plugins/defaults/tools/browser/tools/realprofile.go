@@ -12,7 +12,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
@@ -110,16 +109,39 @@ var (
 	linuxChannels = []string{"google-chrome-beta", "google-chrome-unstable", "google-chrome-canary", "com.google.chrome.beta",
 		"com.google.chrome.dev", "com.google.chrome.canary", "microsoft-edge-beta", "microsoft-edge-dev", "microsoft-edge-canary",
 		"brave-browser-beta", "brave-browser-nightly", "brave-browser-dev", "brave-origin-beta", "brave-origin-nightly", "brave-origin-dev"}
-	flatpakIDs = map[string]string{"chrome": "com.google.Chrome", "chromium": "org.chromium.Chromium", "brave": "com.brave.Browser",
-		"edge": "com.microsoft.Edge"}
-	snapProfiles = map[string][]string{"chromium": {"snap", "chromium", "common", "chromium"},
-		"brave": {"snap", "brave", "current", ".config", "BraveSoftware", "Brave-Browser"}}
 	darwinBundles = []defaultEntry{{"com.google.chrome", "chrome"}, {"com.microsoft.edgemac", "edge"}, {"com.brave.browser", "brave"},
 		{"com.brave.browser.origin", "brave-origin"}, {"org.chromium.chromium", "chromium"}}
 	darwinChannels = []string{"com.google.chrome.beta", "com.google.chrome.dev", "com.google.chrome.canary", "com.microsoft.edgemac.beta",
 		"com.microsoft.edgemac.dev", "com.microsoft.edgemac.canary", "com.brave.browser.beta", "com.brave.browser.nightly",
 		"com.brave.browser.origin.beta", "com.brave.browser.origin.dev", "com.brave.browser.origin.nightly"}
 )
+
+// flatpakID returns the Flatpak application ID browser installs under, or "" when browser has no Flatpak build.
+func flatpakID(browser string) string {
+	switch browser {
+	case "chrome":
+		return "com.google.Chrome"
+	case "chromium":
+		return "org.chromium.Chromium"
+	case "brave":
+		return "com.brave.Browser"
+	case "edge":
+		return "com.microsoft.Edge"
+	}
+	return ""
+}
+
+// snapProfile returns where browser keeps its user data as a Snap, as path segments below the home folder, or nil when browser has no
+// Snap build.
+func snapProfile(browser string) []string {
+	switch browser {
+	case "chromium":
+		return []string{"snap", "chromium", "common", "chromium"}
+	case "brave":
+		return []string{"snap", "brave", "current", ".config", "BraveSoftware", "Brave-Browser"}
+	}
+	return nil
+}
 
 // preRelease marks a recognized pre-release Chromium channel as unsupported.
 const preRelease = "__unsupported_channel__"
@@ -141,10 +163,10 @@ func realDataDir(browser string) string {
 	configDir := cmp.Or(os.Getenv("XDG_CONFIG_HOME"), filepath.Join(h, ".config"))
 	parts := strings.Split(b.linuxConfig, "/")
 	candidates := []string{filepath.Join(append([]string{configDir}, parts...)...)}
-	if snap, ok := snapProfiles[browser]; ok {
+	if snap := snapProfile(browser); snap != nil {
 		candidates = append(candidates, filepath.Join(append([]string{h}, snap...)...))
 	}
-	if id, ok := flatpakIDs[browser]; ok {
+	if id := flatpakID(browser); id != "" {
 		candidates = append(candidates, filepath.Join(append([]string{h, ".var", "app", id, "config"}, parts...)...))
 	}
 	for _, c := range candidates {
@@ -240,10 +262,11 @@ func output(argv ...string) (string, bool) {
 	return strings.ToValidUTF8(stdout.String(), "\uFFFD"), true
 }
 
+// Patterns over a lowered LaunchServices handler entry: the HTTPS scheme, the preferred versions to drop, and each role's bundle ID.
 var (
-	lsHTTPS     = regexp.MustCompile(`lshandlerurlscheme\s*=\s*"?https"?\s*;`)
-	lsPreferred = regexp.MustCompile(`lshandlerpreferredversions\s*=\s*\{[^}]*\}\s*;`)
-	lsRole      = regexp.MustCompile(`lshandlerrole(?:all|viewer)\s*=\s*"?([a-z0-9.\-]+)"?\s*;`)
+	lsHTTPS     = lazyRegexp(`lshandlerurlscheme\s*=\s*"?https"?\s*;`)
+	lsPreferred = lazyRegexp(`lshandlerpreferredversions\s*=\s*\{[^}]*\}\s*;`)
+	lsRole      = lazyRegexp(`lshandlerrole(?:all|viewer)\s*=\s*"?([a-z0-9.\-]+)"?\s*;`)
 )
 
 // httpsHandler extracts the LaunchServices bundle ID registered for HTTPS.
@@ -267,13 +290,14 @@ func httpsHandler(dump string) string {
 			buf = append(buf, ch)
 		}
 	}
+	scheme, preferred, roles := lsHTTPS(), lsPreferred(), lsRole()
 	for _, entry := range entries {
 		low := strings.ToLower(entry)
-		if !lsHTTPS.MatchString(low) {
+		if !scheme.MatchString(low) {
 			continue
 		}
-		low = lsPreferred.ReplaceAllString(low, "")
-		for _, role := range lsRole.FindAllStringSubmatch(low, -1) {
+		low = preferred.ReplaceAllString(low, "")
+		for _, role := range roles.FindAllStringSubmatch(low, -1) {
 			if role[1] != "-" {
 				return role[1]
 			}
@@ -355,11 +379,11 @@ type localState struct {
 	names map[string]string
 }
 
-// localStates caches parsed Local State files by path.
-var localStates = struct {
+// localStates caches parsed Local State files by path. The map is made by the first write.
+var localStates struct {
 	mu   sync.Mutex
 	read map[string]localState
-}{read: map[string]localState{}}
+}
 
 // localStatesKept caps the number of cached Local State entries.
 const localStatesKept = 16
@@ -408,6 +432,9 @@ func readLocalState(src string) localState {
 	localStates.mu.Lock()
 	if _, known := localStates.read[path]; !known && len(localStates.read) >= localStatesKept {
 		clear(localStates.read)
+	}
+	if localStates.read == nil {
+		localStates.read = map[string]localState{}
 	}
 	localStates.read[path] = state
 	localStates.mu.Unlock()
@@ -655,23 +682,6 @@ func holdingProfile(src string) []int {
 		}
 	}
 	return out
-}
-
-// waitGone polls pids until all exit or timeout expires, returning remaining PIDs.
-func waitGone(pids []int, timeout time.Duration) []int {
-	deadline := time.Now().Add(timeout)
-	for {
-		var left []int
-		for _, pid := range pids {
-			if terminal.Alive(pid) {
-				left = append(left, pid)
-			}
-		}
-		if len(left) == 0 || !time.Now().Before(deadline) {
-			return left
-		}
-		time.Sleep(40 * time.Millisecond)
-	}
 }
 
 type heldProc struct {
@@ -1138,7 +1148,7 @@ func purgedCopy(name, dir string, copied, live int) string {
 	return fmt.Sprintf("%s%s deleted the copied cookies when it started on the copy (%d of %d left) because it could not decrypt them: the "+
 		"copy's encryption key differs from your own profile's, as Chrome's app-bound cookie encryption on Windows does. The copy would be "+
 		"signed out of every site. To browse signed in, start your browser with a debugging port and attach it with /browser connect, or "+
-		"turn off Profile in /browser.", realPrefix, cmp.Or(productTitles[name], name), live, copied)
+		"turn off Profile in /browser.", realPrefix, cmp.Or(productTitle(name), name), live, copied)
 }
 
 // realProfileCDP returns the CDP endpoint for the real-profile browser, cleaning up snapshots when disabled.
@@ -1178,9 +1188,22 @@ func (r *registrant) realProfileCDP(ctx context.Context, cfg *config.Config) (st
 	return r.launchReal(ctx, cfg, browser)
 }
 
-// productTitles maps browser keys to user-facing display names.
-var productTitles = map[string]string{"chrome": "Google Chrome", "chromium": "Chromium", "brave": "Brave", "brave-origin": "Brave Origin",
-	"edge": "Microsoft Edge"}
+// productTitle returns the display name of the browser with key, or "" for an unknown key.
+func productTitle(key string) string {
+	switch key {
+	case "chrome":
+		return "Google Chrome"
+	case "chromium":
+		return "Chromium"
+	case "brave":
+		return "Brave"
+	case "brave-origin":
+		return "Brave Origin"
+	case "edge":
+		return "Microsoft Edge"
+	}
+	return ""
+}
 
 // Installed describes a Chromium binary installed on this machine.
 type Installed struct {
@@ -1253,7 +1276,7 @@ func (b *Browser) Installed(cfg *config.Config) []Installed {
 		var out []Installed
 		for _, p := range products {
 			if path := realExecutable(p.key, search); path != "" {
-				out = append(out, Installed{Title: productTitles[p.key], Path: path, Key: p.key})
+				out = append(out, Installed{Title: productTitle(p.key), Path: path, Key: p.key})
 			}
 		}
 		return out
@@ -1284,5 +1307,5 @@ func OwnProfiles() (string, []OwnProfile) {
 		}
 	}
 	slices.SortFunc(out, func(a, b OwnProfile) int { return strings.Compare(a.Folder, b.Folder) })
-	return productTitles[browser], out
+	return productTitle(browser), out
 }

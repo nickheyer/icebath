@@ -3,6 +3,7 @@ package install
 import (
 	_ "embed"
 	"strings"
+	"sync"
 )
 
 // Helper scripts embedded here are shared between the built-in service installer and the Nix
@@ -21,8 +22,11 @@ var agentScript string
 //go:embed cgroup-reaper.sh
 var reaperScript string
 
-// cgroupReaper is the systemd ExecStopPost directive that kills orphan processes left in the unit
+// cgroupReaper returns the systemd ExecStopPost directive that kills orphan processes left in the unit
 // cgroup after the server exits so they cannot block the next start. It runs reaperScript via
 // /bin/sh (never icebath), targets only .service cgroups, escapes "$" as "$$" for systemd, and
-// uses a leading "-" so cleanup failures do not fail unit stop. Shared with nix/common.nix.
-var cgroupReaper = "-/bin/sh -c '" + strings.ReplaceAll(strings.TrimSpace(reaperScript), "$", "$$") + "'"
+// uses a leading "-" so cleanup failures do not fail unit stop. Shared with nix/common.nix. The
+// directive is built from reaperScript on first use.
+var cgroupReaper = sync.OnceValue(func() string {
+	return "-/bin/sh -c '" + strings.ReplaceAll(strings.TrimSpace(reaperScript), "$", "$$") + "'"
+})

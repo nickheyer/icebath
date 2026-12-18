@@ -11,7 +11,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
@@ -200,10 +199,10 @@ var overrides = [][2]string{
 // git diff that git starts inside a submodule to show its changes inline, so the format that asks for it is a key here.
 var (
 	discoveryKeys = `^(filter\..*\.(clean|smudge|process)|remote\..*\.(vcs|proxyauthmethod)|core\.alternaterefscommand|diff\.submodule|include\.path|includeif\..*\.path)$`
-	includeIfKey  = regexp.MustCompile(`(?i)^includeif\..*\.path$`)
-	includeKey    = regexp.MustCompile(`(?i)^include(?:if\..*)?\.path$`)
-	filterKey     = regexp.MustCompile(`(?i)^filter\..+\.(?:clean|smudge|process)$`)
-	execDriverKey = regexp.MustCompile(`(?i)^(?:remote\..+\.(?:vcs|proxyauthmethod)|core\.alternaterefscommand)$`)
+	includeIfKey  = lazyRegexp(`(?i)^includeif\..*\.path$`)
+	includeKey    = lazyRegexp(`(?i)^include(?:if\..*)?\.path$`)
+	filterKey     = lazyRegexp(`(?i)^filter\..+\.(?:clean|smudge|process)$`)
+	execDriverKey = lazyRegexp(`(?i)^(?:remote\..+\.(?:vcs|proxyauthmethod)|core\.alternaterefscommand)$`)
 )
 
 const (
@@ -281,6 +280,15 @@ func stripInjected(env map[string]string) {
 func safeDirectories(ctx context.Context, base map[string]string) []string {
 	env := maps.Clone(base)
 	stripInjected(env)
+	if env["GIT_CONFIG_GLOBAL"] == os.DevNull {
+		delete(env, "GIT_CONFIG_GLOBAL")
+	}
+	if env["GIT_CONFIG_SYSTEM"] == os.DevNull {
+		delete(env, "GIT_CONFIG_SYSTEM")
+	}
+	if env["GIT_CONFIG_NOSYSTEM"] == "1" {
+		delete(env, "GIT_CONFIG_NOSYSTEM")
+	}
 	env["GIT_TERMINAL_PROMPT"] = "0"
 	var dirs []string
 	for _, scope := range []string{"--system", "--global"} {
@@ -289,6 +297,24 @@ func safeDirectories(ctx context.Context, base map[string]string) []string {
 			continue
 		}
 		dirs = append(dirs, strings.Split(strings.TrimSuffix(result.Stdout, "\x00"), "\x00")...)
+	}
+	return dirs
+}
+
+// injectedSafeDirectories collects safe.directory values already injected via GIT_CONFIG_KEY_n entries in base.
+func injectedSafeDirectories(base map[string]string) []string {
+	count, err := strconv.Atoi(base["GIT_CONFIG_COUNT"])
+	if err != nil || count <= 0 {
+		return nil
+	}
+	var dirs []string
+	for i := range count {
+		if !strings.EqualFold(base["GIT_CONFIG_KEY_"+strconv.Itoa(i)], "safe.directory") {
+			continue
+		}
+		if value, ok := base["GIT_CONFIG_VALUE_"+strconv.Itoa(i)]; ok {
+			dirs = append(dirs, value)
+		}
 	}
 	return dirs
 }
@@ -351,7 +377,12 @@ func Env(ctx context.Context, base map[string]string) map[string]string {
 	env := maps.Clone(base)
 	settings := slices.Clone(overrides)
 	safe := recall(ctx, "safe\x00"+keyOf(base), func() []string { return safeDirectories(ctx, base) })
-	for _, dir := range safe {
+	seen := map[string]bool{}
+	for _, dir := range slices.Concat(safe, injectedSafeDirectories(base)) {
+		if seen[dir] {
+			continue
+		}
+		seen[dir] = true
 		settings = append(settings, [2]string{"safe.directory", dir})
 	}
 	stripInjected(env)
@@ -511,6 +542,8 @@ func driverKeys(ctx context.Context, env map[string]string, dir string) ([]strin
 	// Whether the last diff.submodule value listed, the one git uses, asks for a diff run inside each submodule
 	inline := false
 	fields := strings.Split(listed.Stdout, "\x00")
+	includeIfPattern := includeIfKey()
+	includePattern := includeKey()
 	for i := 0; i+1 < len(fields); i += 2 {
 		origin, entry := fields[i], fields[i+1]
 		key, value, _ := strings.Cut(entry, "\n")
@@ -518,7 +551,7 @@ func driverKeys(ctx context.Context, env map[string]string, dir string) ([]strin
 			inline = value == inlineFormat
 			continue
 		}
-		if !includeIfKey.MatchString(key) {
+		if !includeIfPattern.MatchString(key) {
 			names = append(names, key)
 			continue
 		}
@@ -553,7 +586,7 @@ func driverKeys(ctx context.Context, env map[string]string, dir string) ([]strin
 			return nil, false
 		}
 		found := strings.Split(included.Stdout, "\x00")
-		if slices.ContainsFunc(found, includeKey.MatchString) {
+		if slices.ContainsFunc(found, includePattern.MatchString) {
 			return nil, false
 		}
 		names = append(names, found...)
@@ -571,6 +604,8 @@ func disabled(env map[string]string, names []string) map[string]string {
 	var off [][2]string
 	var required []string
 	seen := map[string]bool{}
+	filterPattern := filterKey()
+	driverPattern := execDriverKey()
 	for _, name := range names {
 		key := strings.TrimSpace(name)
 		if key == "" || seen[key] {
@@ -581,8 +616,8 @@ func disabled(env map[string]string, names []string) map[string]string {
 			off = append(off, [2]string{submoduleFormat, listedFormat})
 			continue
 		}
-		isFilter := filterKey.MatchString(key)
-		if !isFilter && !execDriverKey.MatchString(key) {
+		isFilter := filterPattern.MatchString(key)
+		if !isFilter && !driverPattern.MatchString(key) {
 			continue
 		}
 		seen[key] = true
@@ -605,7 +640,7 @@ func disabled(env map[string]string, names []string) map[string]string {
 }
 
 // bashDrive matches Git Bash drive paths such as /c/x, /mnt/c/x, or /cygdrive/c/x.
-var bashDrive = regexp.MustCompile(`^/(?:(?:cygdrive|mnt)/)?([a-zA-Z])/(.*)$`)
+var bashDrive = lazyRegexp(`^/(?:(?:cygdrive|mnt)/)?([a-zA-Z])/(.*)$`)
 
 // Root returns the top-level working tree directory for dir, or an empty string outside a repository.
 func Root(ctx context.Context, dir string, env map[string]string) string {
@@ -619,7 +654,7 @@ func Root(ctx context.Context, dir string, env map[string]string) string {
 // hostPath returns a folder path git printed as this system writes it: a Git Bash drive path becomes a drive-letter path on Windows.
 func hostPath(root string) string {
 	if runtime.GOOS == "windows" {
-		if m := bashDrive.FindStringSubmatch(root); m != nil {
+		if m := bashDrive().FindStringSubmatch(root); m != nil {
 			root = strings.ToUpper(m[1]) + `:\` + strings.ReplaceAll(m[2], "/", `\`)
 		}
 	}

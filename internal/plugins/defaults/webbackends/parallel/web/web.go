@@ -28,11 +28,22 @@ type backends struct {
 	// transports caches HTTP transports keyed by base config transport.
 	transports *sync.Map
 	// session is a per-process correlation ID sent on free-tier MCP requests.
-	session string
+	session correlation
+}
+
+// correlation is a correlation ID that is made the first time a request encodes it, and the same ID every time after.
+type correlation func() string
+
+// MarshalJSON encodes the correlation ID as a JSON string, which is empty for the zero value.
+func (c correlation) MarshalJSON() ([]byte, error) {
+	if c == nil {
+		return json.Marshal("")
+	}
+	return json.Marshal(c())
 }
 
 func Register(registry *web.Registry) {
-	registry.Register(backends{transports: new(sync.Map), session: strs.Random(16)})
+	registry.Register(backends{transports: new(sync.Map), session: sync.OnceValue(func() string { return strs.Random(16) })})
 }
 
 func (b backends) Backends(*config.Config) []web.Backend {

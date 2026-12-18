@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"sync"
 
 	"github.com/nickheyer/icebath/v2/internal/sessions/authority"
 	"github.com/nickheyer/icebath/v2/internal/sessions/fault"
@@ -24,8 +25,10 @@ const (
 	ledgerBatch = 500
 )
 
-// ledgerImageTypes maps supported inline image MIME types to file extensions.
-var ledgerImageTypes = map[string]string{"image/png": ".png", "image/jpeg": ".jpg", "image/gif": ".gif", "image/webp": ".webp"}
+// ledgerImageTypes returns the map from supported inline image MIME types to file extensions.
+var ledgerImageTypes = sync.OnceValue(func() map[string]string {
+	return map[string]string{"image/png": ".png", "image/jpeg": ".jpg", "image/gif": ".gif", "image/webp": ".webp"}
+})
 
 // ledgerCandidates selects terminal API admissions that still contain inline images alongside
 // stored media or client history outside the Responses API.
@@ -619,7 +622,7 @@ func imageBytes(url string) ([]byte, bool) {
 		return nil, false
 	}
 	kind, _, _ := strings.Cut(header[len("data:"):], ";")
-	if _, ok := ledgerImageTypes[strings.ToLower(strings.TrimSpace(kind))]; !ok || !strings.Contains(strings.ToLower(header), ";base64") {
+	if _, ok := ledgerImageTypes()[strings.ToLower(strings.TrimSpace(kind))]; !ok || !strings.Contains(strings.ToLower(header), ";base64") {
 		return nil, false
 	}
 	if strings.ContainsAny(encoded, "\r\n") {

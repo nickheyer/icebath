@@ -11,7 +11,6 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -40,12 +39,13 @@ const (
 )
 
 var (
-	sessionName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
-	unsafeTask  = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
+	// sessionName matches a browser_exec session name. unsafeTask matches the character runs a workspace folder name replaces with "_".
+	sessionName = lazyRegexp(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
+	unsafeTask  = lazyRegexp(`[^A-Za-z0-9._-]+`)
 	// codeURL matches HTTP/HTTPS URLs inside Python code, delimited by Python whitespace.
-	codeURL = regexp.MustCompile(`(?i)https?://[^` + strs.SpaceClass + `'"\\)]+`)
+	codeURL = lazyRegexp(`(?i)https?://[^` + strs.SpaceClass + `'"\\)]+`)
 	// imagePath matches screenshot file paths printed by Python code.
-	imagePath = regexp.MustCompile(`(?i)((?:[A-Za-z]:[\\/]|/)[^` + strs.SpaceClass + `"']+?\.(?:png|jpe?g|webp))`)
+	imagePath = lazyRegexp(`(?i)((?:[A-Za-z]:[\\/]|/)[^` + strs.SpaceClass + `"']+?\.(?:png|jpe?g|webp))`)
 )
 
 // preamble wraps user Python code with browser helper functions backed by an inherited IPC pipe pair.
@@ -469,7 +469,7 @@ func (r *registrant) routeCurrent(ctx context.Context, cfg *config.Config, task,
 // codeVerdict checks all URLs in code against URL policies and reports if any require local sidecar routing.
 func (r *registrant) codeVerdict(cfg *config.Config, code string) (string, bool, error) {
 	sidecar := false
-	for _, u := range codeURL.FindAllString(code, -1) {
+	for _, u := range codeURL().FindAllString(code, -1) {
 		local, err := r.routesLocally(cfg, u)
 		if err != nil {
 			return "", false, err
@@ -496,7 +496,7 @@ func workspace(cfg *config.Config, task string) string {
 	}
 	if path == "" {
 		// Cap folder name at 80 bytes to stay under filesystem component length limits.
-		safe := strs.Head(unsafeTask.ReplaceAllString(cmp.Or(task, "default"), "_"), 80)
+		safe := strs.Head(unsafeTask().ReplaceAllString(cmp.Or(task, "default"), "_"), 80)
 		path = filepath.Join(profileDir(cfg), "cache", "browser-use", "workspace", cmp.Or(safe, "default"))
 	}
 	if err := os.MkdirAll(path, 0o700); err != nil {
@@ -539,7 +539,7 @@ func clampTimeout(value any) int {
 
 // screenshot returns the most recent image path printed to stdout that exists and was written during the call.
 func screenshot(stdout string, since time.Time) string {
-	paths := imagePath.FindAllString(stdout, -1)
+	paths := imagePath().FindAllString(stdout, -1)
 	for i := len(paths) - 1; i >= 0; i-- {
 		if st, err := os.Stat(paths[i]); err == nil && st.Mode().IsRegular() && !st.ModTime().Before(since.Add(-time.Second)) {
 			return paths[i]
@@ -586,7 +586,7 @@ type execProc struct {
 
 // runCode connects to the routed browser, ensures an active tab, and executes Python code with IPC helpers.
 func (r *registrant) runCode(ctx context.Context, cfg *config.Config, python string, rt *route, env map[string]string, code, dir string,
-	timeout int, ownTab bool) execProc {
+	timeout int, ownTab bool, sup *supervisor) execProc {
 	deadline := time.Now().Add(time.Duration(timeout) * time.Second)
 	endpoint := rt.cdp
 	if !strings.HasPrefix(endpoint, "ws://") && !strings.HasPrefix(endpoint, "wss://") {
@@ -595,8 +595,11 @@ func (r *registrant) runCode(ctx context.Context, cfg *config.Config, python str
 	s := r.execs.of(cfg.Profile()+"\x00"+cmp.Or(env["BU_NAME"], "default"), cfg.Profile())
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	local := rt.engine != ""
 	s.eventMu.Lock()
 	s.marker = tabMarker(cfg)
+	s.navCheck = r.navChecker(cfg, local)
+	s.navRefusal = ""
 	s.eventMu.Unlock()
 	limit := time.Now().Add(setupTimeout)
 	if deadline.Before(limit) {
@@ -604,7 +607,7 @@ func (r *registrant) runCode(ctx context.Context, cfg *config.Config, python str
 	}
 	setup, cancel := context.WithDeadline(ctx, limit)
 	defer cancel()
-	h := &helperRun{ctx: setup, reg: r, cfg: cfg, local: rt.engine != "", s: s, workspace: dir, activate: rt.activate, ownTab: ownTab,
+	h := &helperRun{ctx: setup, reg: r, cfg: cfg, local: local, s: s, sup: sup, workspace: dir, activate: rt.activate, ownTab: ownTab,
 		shotDir: cmp.Or(strings.TrimSpace(env["BH_TMP_DIR"]), filepath.Join(profileDir(cfg), "cache", "browser-use", "tmp"))}
 	refuse := func(format string, args ...any) execProc {
 		if time.Now().After(deadline) {
@@ -675,15 +678,7 @@ func (r *registrant) execute(ctx context.Context, call *tools.Call) string {
 			return errorJSON(refusal)
 		}
 	}
-	var isolated bool
-	if r.terminal != nil {
-		backend, err := r.terminal.Configured(cfg)
-		if err != nil {
-			return errorJSON(fmt.Sprintf("browser_exec refused: %s", err))
-		}
-		isolated = backend.Isolated
-	}
-	if !isolated && call.Env.Gate != nil {
+	if call.Env.Gate != nil {
 		const gateAbout = "The agent wants to run a Python browser script, which can start programs and change files without the checks that commands get. " +
 			"Your answer counts for this run only."
 		err := call.Env.Gate(ctx, tools.Gate{Key: Exec, Description: gateAbout, Target: "Python script:\n" + code,
@@ -698,12 +693,12 @@ func (r *registrant) execute(ctx context.Context, call *tools.Call) string {
 	}
 	task := call.SessionID
 	key := execKey(cfg, task, name, false)
-	if !codeURL.MatchString(code) {
+	if !codeURL().MatchString(code) {
 		r.exec.mu.Lock()
 		sidecar = r.exec.sidecar[key]
 		r.exec.mu.Unlock()
 	}
-	if name != "" && !sessionName.MatchString(name) {
+	if name != "" && !sessionName().MatchString(name) {
 		return errorJSON(fmt.Sprintf("Invalid session name %s: use 1-64 letters, digits, dashes, or underscores (e.g. 'r7k2').", strconv.Quote(name)))
 	}
 	rt, failure := r.routeCurrent(ctx, cfg, task, name, local, sidecar, key)
@@ -729,10 +724,13 @@ func (r *registrant) execute(ctx context.Context, call *tools.Call) string {
 	var proc execProc
 	dispatch := func() (any, error) {
 		said := r.sayer(cfg)
-		if _, err := r.supervisors.ensure(cfg, cmp.Or(task, "default"), resolveCDP(ctx, cfg.Getenv, rt.cdp, said), said); err != nil {
+		localRoute := rt.engine != ""
+		sup, err := r.supervisors.ensure(cfg, cmp.Or(task, "default"), resolveCDP(ctx, cfg.Getenv, rt.cdp, said), said,
+			r.navChecker(cfg, localRoute), localRoute)
+		if err != nil {
 			log.Debug().Msgf("browser_exec: CDP supervisor attach failed (non-fatal): %s", said(err.Error()))
 		}
-		proc = r.runCode(ctx, cfg, python, rt, env, code, dir, timeout, name != "" && !rt.private)
+		proc = r.runCode(ctx, cfg, python, rt, env, code, dir, timeout, name != "" && !rt.private, sup)
 		// Tell the task's vault supervisor which tab this run drove, so a later browser_vault fill lands there and not in the first
 		// tab on the origin.
 		if s := r.supervisors.get(cmp.Or(task, "default")); s != nil {

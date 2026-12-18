@@ -21,7 +21,7 @@ func Register(registry *packagesapp.Registry) {
 
 func (programs) Programs(*connect.Client) []packagesapp.Program {
 	var out []packagesapp.Program
-	for _, b := range llamacpppackages.Backends {
+	for _, b := range llamacpppackages.Backends() {
 		out = append(out, packagesapp.Program{Name: b.Package, Actions: []packagesapp.Action{{Title: "Models & engine",
 			About: "Open llama.cpp settings and models", Verb: "open",
 			Run: func(p *packagesapp.Page) tea.Cmd {

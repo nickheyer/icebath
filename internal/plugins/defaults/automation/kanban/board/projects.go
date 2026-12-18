@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
-	"regexp"
 	"strings"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
@@ -16,7 +15,7 @@ import (
 )
 
 // Pattern matching canonical project IDs (p_ followed by 8 hex digits).
-var projectForm = regexp.MustCompile(`^p_[0-9a-f]{8}$`)
+var projectForm = lazyRegexp(`^p_[0-9a-f]{8}$`)
 
 // Projects returns the shared project registry.
 func (b *Boards) Projects() *projects.Projects {
@@ -57,7 +56,7 @@ func (b *Boards) ProjectName(id string) string {
 func (b *Boards) ProjectID(text string) (string, error) {
 	text = strings.TrimSpace(text)
 	// Match canonical project IDs directly, even if archived or deleted.
-	if id := strings.ToLower(text); projectForm.MatchString(id) {
+	if id := strings.ToLower(text); projectForm().MatchString(id) {
 		if place, ok, err := b.placed(id); err == nil && ok {
 			return place.ID, nil
 		}

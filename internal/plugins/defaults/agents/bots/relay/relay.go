@@ -58,8 +58,11 @@ type Relay struct {
 	stores *sessions.Registry
 	// Prompt registry used to refresh Bot Session prompts when teammate rules change
 	prompts *prompt.Registry
-	// Process identifier for delivery claims
-	process string
+	// Process identifier for delivery claims, minted the first time a claim needs it
+	process func() string
+	// Set once pass asks the store to claim or adopt a delivery for process, the only writes that put process on a delivery, so a relay
+	// that never did leaves the database closed when it releases its claims
+	claimed atomic.Bool
 	mu      sync.Mutex
 	// Active delivery followers keyed by delivery ID
 	following map[string]*follow
@@ -97,7 +100,7 @@ func (r *Relay) Unready() string {
 func New(cfg *config.Config, store *mail.Store, bots *roster.Roster, host *runner.Runner, contacts *peers.Peers, stores *sessions.Registry,
 	prompts *prompt.Registry) *Relay {
 	r := &Relay{config: cfg, store: store, bots: bots, host: host, peers: contacts, stores: stores, prompts: prompts,
-		process: strs.Random(16), following: map[string]*follow{}, held: map[string]time.Time{}, recovering: map[string]int{},
+		process: sync.OnceValue(func() string { return strs.Random(16) }), following: map[string]*follow{}, held: map[string]time.Time{}, recovering: map[string]int{},
 		remote: map[string]string{},
 		ranOut: make(chan struct{}), wake: make(chan struct{}, 1)}
 	if host != nil {
@@ -253,10 +256,12 @@ func (r *Relay) pass(ctx context.Context) {
 		// Adopt expired, timed-out, or orphaned deliveries regardless of queue position
 		expired := d.Status == mail.Queued && d.Run == "" && !d.Until.IsZero() && !now.Before(d.Until) || r.stale(d, now)
 		var taken bool
+		// Marked before the write, so a claim that commits although the call failed is still released.
+		r.claimed.Store(true)
 		if d.Process != "" && !d.Held(now) || expired {
-			d, taken, err = r.store.Adopt(ctx, id, r.process)
+			d, taken, err = r.store.Adopt(ctx, id, r.process())
 		} else {
-			d, taken, err = r.store.Claim(ctx, id, r.process)
+			d, taken, err = r.store.Claim(ctx, id, r.process())
 		}
 		if err != nil {
 			log.Warn().Str("delivery", id).Err(err).Msg("Could not claim bot message")
@@ -377,8 +382,12 @@ func (r *Relay) Close() error {
 	return nil
 }
 
-// Signals all followers to exit, waits up to closeWait, and releases all claims owned by this process.
+// Signals all followers to exit, waits up to closeWait, and releases all claims owned by this process. A relay that never claimed or
+// adopted a delivery owns none and follows none, so it leaves the database unopened.
 func (r *Relay) release() {
+	if !r.claimed.Load() {
+		return
+	}
 	wait := time.NewTimer(closeWait)
 	defer wait.Stop()
 	for going := r.going(); len(going) > 0; going = r.going() {
@@ -390,7 +399,7 @@ func (r *Relay) release() {
 			break
 		}
 	}
-	if err := r.store.Leave(context.Background(), r.process); err != nil {
+	if err := r.store.Leave(context.Background(), r.process()); err != nil {
 		log.Debug().Err(err).Msg("Could not release bot message claims on relay stop")
 	}
 }

@@ -69,7 +69,8 @@ type Sleep struct {
 	Busy func() string
 	// Clients reports how many clients are attached to the server and when one was last active.
 	Clients func() (attached int, last time.Time)
-	// Attaching reports whether a client is attaching right now, so its first connection does not find the server gone.
+	// Attaching reports whether a ticket was minted and not yet redeemed, or redeemed within TicketLife while its client finishes
+	// attaching, so its first connection does not find the server gone.
 	Attaching func() bool
 	// Goodbye is the status reporter told before a suspend.
 	Goodbye Goodbyer
@@ -150,12 +151,10 @@ func (s Sleeper) Start(ctx context.Context, _ *runner.Runner) error {
 	}
 }
 
-// awake returns why the server must stay up for an idle time of window, or empty when nothing kept it busy for that long. A source it
-// cannot read keeps it awake.
-func (g *Gateway) awake(window time.Duration) string {
+// active reports work or attached clients keeping the server busy right now, or empty when nothing is active.
+func (g *Gateway) active() string {
 	g.lifecycle.mu.Lock()
 	hands := g.lifecycle.sleep.hands
-	lastBusy := g.lifecycle.sleep.lastBusy
 	g.lifecycle.mu.Unlock()
 	if hands.Busy != nil {
 		if why := hands.Busy(); why != "" {
@@ -166,16 +165,29 @@ func (g *Gateway) awake(window time.Duration) string {
 		}
 	}
 	if hands.Clients != nil {
-		attached, last := hands.Clients()
-		switch {
-		case attached > 0:
+		if attached, _ := hands.Clients(); attached > 0 {
 			return strs.Count(attached, "client") + " attached"
-		case !last.IsZero() && time.Since(last) < window:
-			return "a client was active " + strs.Rounded(time.Since(last)) + " ago"
 		}
 	}
 	if hands.Attaching != nil && hands.Attaching() {
 		return "a client is attaching"
+	}
+	return ""
+}
+
+// recent reports client, chat, or background activity within window, or empty when nothing was active that recently.
+func (g *Gateway) recent(window time.Duration) string {
+	if window <= 0 {
+		return ""
+	}
+	g.lifecycle.mu.Lock()
+	hands := g.lifecycle.sleep.hands
+	lastBusy := g.lifecycle.sleep.lastBusy
+	g.lifecycle.mu.Unlock()
+	if hands.Clients != nil {
+		if _, last := hands.Clients(); !last.IsZero() && time.Since(last) < window {
+			return "a client was active " + strs.Rounded(time.Since(last)) + " ago"
+		}
 	}
 	if heard := g.lastHeard(); !heard.IsZero() && time.Since(heard) < window {
 		return "a message arrived " + strs.Rounded(time.Since(heard)) + " ago"
@@ -257,7 +269,7 @@ func (g *Gateway) suspending(ctx context.Context) bool {
 		return true
 	}
 	window := g.config.GetDuration(gatewayconfig.SuspendIdle)
-	if time.Now().Before(until) || g.awake(window) != "" {
+	if time.Now().Before(until) || cmp.Or(g.active(), g.recent(window)) != "" {
 		return true
 	}
 	dormant, direct, unwoken := g.dormant()
@@ -305,7 +317,7 @@ func (g *Gateway) suspending(ctx context.Context) bool {
 		}
 	}
 	g.suspendAgain(max(sleepLook, suspendCooldown))
-	if why := g.awake(window); why != "" {
+	if why := cmp.Or(g.active(), g.recent(window)); why != "" {
 		log.Info().Str("because", why).Msg("Something happened while the chat connections quieted, so icebath does not suspend")
 		release()
 		return true
@@ -503,13 +515,13 @@ func (g *Gateway) idleExit() {
 		g.lifecycle.mu.Unlock()
 		return
 	}
-	activeNow := g.awake(0)
+	activeNow := g.active()
 	if activeNow == "" && !g.ServesSessionsOnly() {
 		activeNow = g.duties()
 	}
 	why := activeNow
 	if why == "" {
-		why = g.awake(window)
+		why = g.recent(window)
 	}
 	now := time.Now()
 	g.lifecycle.mu.Lock()

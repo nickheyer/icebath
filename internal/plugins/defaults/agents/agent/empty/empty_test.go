@@ -82,12 +82,12 @@ func TestBudgetAtEachCost(t *testing.T) {
 		threshold *big.Rat
 		want      int
 	}{
-		{"unknown cost", true, nil, Threshold, Retries},
-		{"above threshold", true, dollars("0.80"), Threshold, Costly},
-		{"exact threshold", true, dollars("0.25"), Threshold, Costly},
-		{"below threshold", true, dollars("0.01"), Threshold, Retries},
+		{"unknown cost", true, nil, Threshold(), Retries},
+		{"above threshold", true, dollars("0.80"), Threshold(), Costly},
+		{"exact threshold", true, dollars("0.25"), Threshold(), Costly},
+		{"below threshold", true, dollars("0.01"), Threshold(), Retries},
 		{"custom higher threshold", true, dollars("0.80"), five, Retries},
-		{"guard disabled", false, dollars("9.99"), Threshold, Retries},
+		{"guard disabled", false, dollars("9.99"), Threshold(), Retries},
 	}
 	for _, c := range cases {
 		if got := Budget(c.on, c.cost, c.threshold); got != c.want {
@@ -104,6 +104,11 @@ func TestLimitFallsBack(t *testing.T) {
 	}
 	if got := Limit(1.5); got.Cmp(dollars("1.5")) != 0 {
 		t.Fatalf("Limit(1.5) = %v, want 1.5", got)
+	}
+	// Changing a returned default leaves the next default at 0.25.
+	Limit(math.NaN()).SetInt64(9)
+	if got := Limit(math.NaN()); got.Cmp(big.NewRat(1, 4)) != 0 {
+		t.Errorf("Limit(NaN) after a caller changed an earlier default = %v, want 0.25", got)
 	}
 }
 

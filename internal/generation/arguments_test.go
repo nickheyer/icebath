@@ -3,10 +3,12 @@ package generation
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	generationconfig "github.com/nickheyer/icebath/v2/internal/generation/config"
 )
 
 // enlarger is a test image service with schema-validated custom arguments and upscale factors.
@@ -105,5 +107,74 @@ func TestUpscaleTakesTheServicesFactors(t *testing.T) {
 	}
 	if envelope := result.Envelope(Image); envelope["image"] != "/cache/enlarged.png" || envelope["upscale_factor"] != 4 {
 		t.Fatalf("Envelope = %v", envelope)
+	}
+}
+
+type studio struct {
+	got *ImageRequest
+}
+
+func (s studio) Services(*config.Config) []Service {
+	return []Service{{
+		Name:  "studio",
+		Title: "Studio",
+		Ready: func(*config.Config) bool { return true },
+		Images: &Images{
+			Section: "image_gen.studio",
+			Model:   "image_gen.studio.model",
+			Models: func(context.Context, *config.Config) []Model {
+				return []Model{{ID: "model-a", Default: true}, {ID: "model-b"}}
+			},
+			Default: func(context.Context, *config.Config) string { return "model-a" },
+			Takes:   func(*config.Config) ImageTakes { return ImageTakes{} },
+			Generate: func(_ context.Context, _ *Job, request ImageRequest) Result {
+				*s.got = request
+				return Call{Provider: "studio", Model: request.Model, Prompt: request.Prompt}.Made("/cache/out.png", "image", nil)
+			},
+		},
+	}}
+}
+
+func TestDrawValidatesAndAppliesModelOverride(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv(config.ManagedDirEnv, filepath.Join(dir, "managed"))
+	t.Setenv(config.ManagedSystemEnv, "")
+	cfg := config.New(dir)
+	cfg.Register(config.Sections{{
+		Key:   generationconfig.ImageKey,
+		Title: "Images",
+		Settings: []config.Setting{
+			{Key: generationconfig.ImageProvider, Title: "Service", Default: "studio"},
+			{Key: "image_gen.studio.model", Title: "Model", Default: "model-a"},
+		},
+	}})
+	if err := cfg.Load(); err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.Use("default"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cfg.Close() })
+
+	var asked ImageRequest
+	r := &Registry{}
+	r.Register(studio{got: &asked})
+	job := &Job{Config: cfg}
+
+	drawn := r.Draw(context.Background(), job, ImageRequest{Prompt: "sun"}, map[string]any{"model": "model-b"})
+	if !drawn.OK || asked.Model != "model-b" || drawn.Model != "model-b" {
+		t.Fatalf("Draw(given model-b) = %+v (asked=%+v), want OK with model-b", drawn.Result, asked)
+	}
+
+	// Explicit request.Model takes precedence over given["model"].
+	drawn = r.Draw(context.Background(), job, ImageRequest{Prompt: "moon", Model: "model-a"}, map[string]any{"model": "model-b"})
+	if !drawn.OK || asked.Model != "model-a" || drawn.Model != "model-a" {
+		t.Fatalf("Draw(request model-a over given model-b) = %+v (asked=%+v), want model-a", drawn.Result, asked)
+	}
+
+	// An unlisted model ID is refused with the configured model in the message.
+	drawn = r.Draw(context.Background(), job, ImageRequest{Prompt: "stars"}, map[string]any{"model": "vendor/model-z"})
+	if drawn.OK || drawn.Type != "invalid_request" || !strings.Contains(drawn.Error, "model-a") {
+		t.Fatalf("Draw(unlisted model) = %+v, want invalid_request naming model-a", drawn.Result)
 	}
 }

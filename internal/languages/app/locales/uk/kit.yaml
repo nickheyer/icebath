@@ -247,3 +247,8 @@
 "VISUAL LINE": "ВИДІЛЕННЯ РЯДКІВ"
 "recording @%s": "запис @%s"
 "No match for %s.": "Немає збігів для %s."
+"%s is not a regular file.": "%s не є звичайним файлом."
+"Some shortcuts were not applied. %s": "Деякі комбінації клавіш не застосовано. %s"
+"%s does not exist.": "%s не існує."
+"You do not have permission to open %s.": "У вас немає дозволу на відкриття %s."
+"%s could not be opened.": "Не вдалося відкрити %s."

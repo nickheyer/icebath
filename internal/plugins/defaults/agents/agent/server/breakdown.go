@@ -6,7 +6,6 @@ import (
 	"math"
 	"os"
 	"slices"
-	"strings"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/contexts"
@@ -186,7 +185,8 @@ func (a *Agent) fill(ctx context.Context, r *run, store sessions.Store, settings
 	sections, sectionsErr := a.prompts.Sections(ctx, env)
 	env.Keep = nil
 	shares := map[string]int{}
-	for _, section := range sections {
+	// Share the prompt's tokens among the sections this route's provider is sent.
+	for _, section := range prompt.Sent(sections, env.Unsent) {
 		tokens := contexts.EstimateText(section.Text)
 		if p.counter != nil {
 			if n, counted := p.counter.Text(section.Text); counted {
@@ -200,10 +200,10 @@ func (a *Agent) fill(ctx context.Context, r *run, store sessions.Store, settings
 	if built != nil {
 		head = *built
 	} else {
-		if text, err := store.SystemPrompt(ctx, session.GetId()); err == nil && strings.TrimSpace(text) != "" {
-			head.text = text
+		if text, spans := heldPrompt(ctx, store, session.GetId()); text != "" {
+			head.text, head.spans = text, spans
 		} else if sectionsErr == nil {
-			head.text = prompt.Join(sections)
+			head.text, head.spans = prompt.Join(sections), prompt.Spans(sections)
 		}
 		head.prefill, _ = agentprompt.Prefill(settings, r.shell())
 	}
@@ -211,7 +211,7 @@ func (a *Agent) fill(ctx context.Context, r *run, store sessions.Store, settings
 	if c := r.subagent(); c != nil {
 		head.overlay = c.prompt
 	}
-	start := noted(head.messages(route, route), history)
+	start := noted(settings, route, head.messages(settings, route, route), history)
 	messages := sent(history)
 	whole, countedWhole := p.request(start, messages, definitions)
 	bare, countedBare := whole, countedWhole

@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -450,12 +451,13 @@ func (r *renderer) applied(n string, v any, c *call) (any, error) {
 	case "format":
 		return printf(text(v), &List{Items: c.args, Tuple: true})
 	case "striptags":
-		return strings.Join(strings.Fields(tags.ReplaceAllString(text(v), "")), " "), nil
+		return strings.Join(strings.Fields(tags().ReplaceAllString(text(v), "")), " "), nil
 	}
 	return nil, fmt.Errorf("chat: unknown filter %q", n)
 }
 
-var tags = regexp.MustCompile(`(<!--.*?-->|<[^>]*>)`)
+// tags matches HTML comments and tags removed by the striptags filter, compiled on first use.
+var tags = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(<!--.*?-->|<[^>]*>)`) })
 
 func lowerIfString(v any) any {
 	if s, ok := v.(string); ok {

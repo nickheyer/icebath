@@ -8,8 +8,8 @@ import (
 	"sync"
 
 	tea "charm.land/bubbletea/v2"
-	"github.com/dlclark/regexp2/v2"
 
+	shellconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/shellhooks/config"
 	toolsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/tools/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/tools/v1/toolsv1connect"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -146,7 +146,7 @@ func parts(pattern string) []string {
 
 // matcher compiles a full-string tool name regex, falling back to exact match on syntax error.
 func matcher(pattern string) func(name string) bool {
-	re, err := regexp2.Compile(`\A(?:`+pattern+`)\z`, regexp2.None)
+	re, err := shellconfig.Pattern(pattern)
 	if err != nil {
 		return func(name string) bool { return name == pattern }
 	}
@@ -326,7 +326,7 @@ func (t *tools) typed(kit *tui.Kit, hub *cards.Hub, pattern string, keep func(ne
 		if typed == "" {
 			return ""
 		}
-		if _, err := regexp2.Compile(`\A(?:`+typed+`)\z`, regexp2.None); err != nil {
+		if _, err := shellconfig.Pattern(typed); err != nil {
 			return "Invalid tool pattern. Join names with |, such as terminal|write_file."
 		}
 		return ""

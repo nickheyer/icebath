@@ -37,11 +37,11 @@ const callLimit = 30 * time.Second
 const maxPost = 1 << 20
 
 // final lists Twilio error codes that should not be retried (invalid number, opt-out, or unsupported region).
-var final = map[int]bool{21211: true, 21610: true, 21614: true, 21408: true, 21612: true, 21606: true}
+var final = []int{21211, 21610, 21614, 21408, 21612, 21606}
 
 // lost lists Twilio error codes proving a recipient cannot be reached at all: the number is invalid or not a mobile number, it opted out
 // of messages from this number, or no carrier route reaches it.
-var lost = map[int]bool{21211: true, 21610: true, 21614: true, 21612: true}
+var lost = []int{21211, 21610, 21614, 21612}
 
 const hint = "You are answering by SMS in plain text: avoid Markdown, because its syntax will appear literally. Keep replies brief, " +
 	"a few sentences at most, since long messages are split into multiple parts. Local files cannot be sent by SMS, so describe what you " +
@@ -181,9 +181,9 @@ func (n *number) call(ctx context.Context, method, path string, form url.Values,
 		json.Unmarshal([]byte(failed.Body), &bodyErr)
 		refused := &refusal{Status: failed.Status, Code: bodyErr.Code, Message: bodyErr.Message}
 		switch {
-		case lost[refused.Code]:
+		case slices.Contains(lost, refused.Code):
 			return gateway.RefuseGone(refused)
-		case final[refused.Code]:
+		case slices.Contains(final, refused.Code):
 			return gateway.Refuse(refused)
 		}
 		return refused

@@ -125,7 +125,7 @@ func branchBoundary(ctx context.Context, q querier, target string, through int64
 		return 0, 0, fault.Refuse(fault.ReasonInvalidParams, "through_message_id", "message is not an active message in this conversation")
 	case err != nil:
 		return 0, 0, err
-	case role != roles[sessionsv1.Role_ROLE_ASSISTANT]:
+	case role != roles()[sessionsv1.Role_ROLE_ASSISTANT]:
 		return through, place, nil
 	}
 	rows, err := q.QueryContext(ctx, `SELECT id, role, COALESCE(display_slot, id) FROM messages WHERE session_id = ? AND active = 1 AND id > ?
@@ -140,7 +140,7 @@ func branchBoundary(ctx context.Context, q querier, target string, through int64
 		if err := rows.Scan(&id, &next, &at); err != nil {
 			return 0, 0, err
 		}
-		if next != roles[sessionsv1.Role_ROLE_TOOL] {
+		if next != roles()[sessionsv1.Role_ROLE_TOOL] {
 			break
 		}
 		through, place = id, max(place, at)

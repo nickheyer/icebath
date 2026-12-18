@@ -211,3 +211,8 @@
 "VISUAL LINE": "GÖRSEL SATIR"
 "recording @%s": "kaydediliyor @%s"
 "No match for %s.": "%s için eşleşme yok."
+"%s is not a regular file.": "%s normal bir dosya değil."
+"Some shortcuts were not applied. %s": "Bazı kısayollar uygulanamadı. %s"
+"%s does not exist.": "%s mevcut değil."
+"You do not have permission to open %s.": "%s öğesini açma izniniz yok."
+"%s could not be opened.": "%s açılamadı."

@@ -72,12 +72,14 @@ type Link struct {
 	mu   sync.Mutex
 	conn Connection
 	// failed wakes connect if an adapter reports loss before the connection is published.
-	failed  chan struct{}
-	state   string
-	problem string
-	since   time.Time
-	tries   int
-	next    time.Time
+	failed chan struct{}
+	// admitted closes once the link is connected (Admitted).
+	admitted chan struct{}
+	state    string
+	problem  string
+	since    time.Time
+	tries    int
+	next     time.Time
 	// Connection timestamp when stranded handoffs were last reclaimed (handoff.go).
 	reclaimed time.Time
 	// First observation time per handoff session waiting for contention to clear (handoff.go).
@@ -189,7 +191,7 @@ func Env(cfg *config.Config) httpx.Env {
 
 // Log returns a logger tagged with app and profile that masks config secrets before writing.
 func (l *Link) Log() *zerolog.Logger {
-	logger := log.Output(logx.Rewritten(logx.Out, l.said)).With().Str("app", l.Platform.Name).Str("profile", l.Profile()).Logger()
+	logger := log.Output(logx.Rewritten(logx.Out(), l.said)).With().Str("app", l.Platform.Name).Str("profile", l.Profile()).Logger()
 	return &logger
 }
 
@@ -213,6 +215,13 @@ func (l *Link) Receive(message Message) {
 			l.seen = l.seen[len(l.seen)-seenKept:]
 		}
 	}
+	// The messages an earlier link of this connection left waiting arrived first, so until they are back in their lanes a message that
+	// arrives here waits behind them and is handled with them, in the order they all arrived (recovery.go adopt).
+	if l.host != nil && len(l.held) > 0 {
+		l.held = append(l.held, message)
+		l.mu.Unlock()
+		return
+	}
 	l.mu.Unlock()
 	if l.host == nil {
 		// A detached link hands the message over whole, which is as far as it can go, so a transport waiting on Taken learns it was taken.
@@ -229,14 +238,25 @@ func (l *Link) Receive(message Message) {
 
 // queue appends message to its chat's lane and starts working through the lane unless it is already being worked through.
 func (l *Link) queue(message Message) {
-	lane := message.Chat.ID + "\x00" + message.Chat.Thread
 	l.mu.Lock()
+	lane, idle := l.laned(message)
+	l.mu.Unlock()
+	if idle {
+		l.work(lane)
+	}
+}
+
+// laned appends message to its chat's lane, and reports the lane and whether nothing is working through it yet, in which case the
+// caller starts that with work once it has released l.mu. Caller must hold l.mu.
+func (l *Link) laned(message Message) (lane string, idle bool) {
+	lane = message.Chat.ID + "\x00" + message.Chat.Thread
 	waiting, running := l.lanes[lane]
 	l.lanes[lane] = append(waiting, message)
-	l.mu.Unlock()
-	if running {
-		return
-	}
+	return lane, !running
+}
+
+// work takes the messages of lane through handle one after another until the lane is empty or the link closes.
+func (l *Link) work(lane string) {
 	l.host.background(func() {
 		for {
 			l.mu.Lock()
@@ -338,6 +358,40 @@ func (l *Link) Offers(remedy Remedy) {
 	l.mu.Unlock()
 }
 
+// Admitted returns a channel that closes once the link is connected: the gateway took the account for this profile and attached the
+// connection Connect returned, so what the link receives can be answered through it. A connection that kept inbound messages from an
+// earlier one hands them to Receive only after that. A detached link has no gateway to admit it and is connected from the start, and
+// a link that never connects never closes the channel.
+func (l *Link) Admitted() <-chan struct{} {
+	if l.parent != nil {
+		return l.parent.Admitted()
+	}
+	return l.admitted
+}
+
+// admit closes the channel Admitted returns, once. Caller must hold l.mu.
+func (l *Link) admit() {
+	if l.admitted == nil {
+		return
+	}
+	select {
+	case <-l.admitted:
+	default:
+		close(l.admitted)
+	}
+}
+
+// Online reports whether the link is connected: admitted, and not lost since. A connection that closes with the link no longer
+// online keeps the inbound messages it still buffers for the connection after it, which hands them over once that one is admitted.
+func (l *Link) Online() bool {
+	if l.parent != nil {
+		return l.parent.Online()
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.state == Connected
+}
+
 // Lost closes a dropped connection and schedules a retry after backoff (or after Later.Until).
 func (l *Link) Lost(err error) {
 	if l.host == nil {
@@ -345,20 +399,20 @@ func (l *Link) Lost(err error) {
 		return
 	}
 	l.mu.Lock()
-	wasConnected := l.state == Connected
-	if (!wasConnected && l.state != Connecting) || (l.ctx != nil && l.ctx.Err() != nil) {
+	was := l.state == Connected
+	if (!was && l.state != Connecting) || (l.ctx != nil && l.ctx.Err() != nil) {
 		l.mu.Unlock()
 		return
 	}
 	conn := l.conn
 	l.conn = nil
 	l.fail(err)
-	if !wasConnected && l.failed != nil {
+	if !was && l.failed != nil {
 		close(l.failed)
 	}
 	problem, next := l.problem, l.next
 	l.mu.Unlock()
-	if wasConnected {
+	if was {
 		l.host.counted(linkKey{l.Profile(), l.Platform.Name}, false)
 		// Notify platform event hooks about the disconnect and retry schedule.
 		l.host.event(l.ctx, l, "disconnected", map[string]any{"profile": l.Profile(), "error": problem, "retry_at": next.UTC().Format(time.RFC3339)})
@@ -467,7 +521,8 @@ func (l *Link) Serve(address, written string, handler http.Handler) (string, err
 // Detached creates a standalone Link without a Gateway for tests or direct adapter usage.
 func Detached(ctx context.Context, cfg *config.Config, platform Platform, arrive func(Message), fell func(error), told func(string)) *Link {
 	link := &Link{Config: cfg, Settings: cfg.View(gatewayconfig.Platform(platform.Name)), Platform: platform, arrive: arrive, fell: fell,
-		told: told, state: Connected, since: time.Now()}
+		told: told, state: Connected, since: time.Now(), admitted: make(chan struct{})}
+	link.admit()
 	link.ctx, link.cancel = context.WithCancel(ctx)
 	context.AfterFunc(link.ctx, func() {
 		link.mu.Lock()
@@ -636,6 +691,9 @@ func (g *Gateway) Start(ctx context.Context, _ *runner.Runner) error {
 	g.mu.Lock()
 	g.up = true
 	g.mu.Unlock()
+	g.lifecycle.mu.Lock()
+	g.lifecycle.served = true
+	g.lifecycle.mu.Unlock()
 	defer func() {
 		// At shutdown, end the chat sessions running here while their links can still deliver what session-end hooks say.
 		if errors.Is(context.Cause(ctx), runner.ErrShutdown) {
@@ -724,11 +782,16 @@ const (
 // process stop, before it stops any run and while the links are still connected. Each chat and thread hears it once, from the bot of
 // the session's own profile, replying to the message the task answers and marked as interim so it is not taken for the reply. Chat
 // apps that suppress warning notices or have restart notices off stay quiet, except towards the chat that asked for the restart
-// (restart.go hushed). The home chats are told after that, and what the next start owes them is settled (homes.go).
+// (restart.go hushed). The home chats are told after that, and what the next start owes them is settled (homes.go). A process that
+// hosts no chat apps, such as a command or a window on another process's server, has no chat to tell, and its stop is no stop of the
+// host the notice loop chain counts, so it reads no settings, lists no profiles and leaves the chain alone (homes.go hosting).
 func (g *Gateway) Halting(ctx context.Context, live []runner.Record) {
 	g.lifecycle.mu.Lock()
 	g.lifecycle.winding = true
 	g.lifecycle.mu.Unlock()
+	if !g.hosting() {
+		return
+	}
 	notice := shuttingDown
 	if g.runner != nil && g.runner.Restarts() {
 		notice = restarting
@@ -996,7 +1059,7 @@ func (g *Gateway) ensure(key linkKey, cfg *config.Config, platform Platform) {
 // link constructs an unstarted Link for cfg and platform.
 func (g *Gateway) link(cfg *config.Config, platform Platform, made string) *Link {
 	link := &Link{Config: cfg, Settings: cfg.View(gatewayconfig.Platform(platform.Name)), Platform: platform, host: g, made: made,
-		state: Connecting, since: time.Now(), lanes: map[string][]Message{}, failed: make(chan struct{})}
+		state: Connecting, since: time.Now(), lanes: map[string][]Message{}, failed: make(chan struct{}), admitted: make(chan struct{})}
 	link.ctx, link.cancel = context.WithCancel(g.ctx)
 	return link
 }
@@ -1057,25 +1120,35 @@ func (g *Gateway) connect(link *Link) {
 		result.err = fmt.Errorf("%s timed out connecting after %s.", link.Platform.Title, strs.Span(limit))
 		// Close late connections that finish after timeout.
 		go g.closeLate(link, done)
+		if link.parked() {
+			link.cancel()
+		}
 	case <-link.ctx.Done():
 		go g.closeLate(link, done)
 		return
 	case <-link.failed:
 		go g.closeLate(link, done)
+		if link.parked() {
+			link.cancel()
+		}
 		return
 	}
-	// The dialing goroutine may start adapter workers before returning, so keep the connection
-	// private until admission to prevent an early Lost call from closing it or overwriting its error.
+	// The dialing goroutine may start adapter workers before returning, so keep the connection private until admission to prevent an early
+	// Lost call from closing it or overwriting its error.
 	if pending, ok := result.conn.(Pending); result.err == nil && ok {
 		if ready := pending.Ready(); ready != nil {
-			link.mu.Lock()
-			served := link.served()
-			link.mu.Unlock()
-			g.platformsMoved(served...)
 			select {
 			case <-ready:
-			case <-link.failed:
-			case <-link.ctx.Done():
+			default:
+				link.mu.Lock()
+				served := link.served()
+				link.mu.Unlock()
+				g.platformsMoved(served...)
+				select {
+				case <-ready:
+				case <-link.failed:
+				case <-link.ctx.Done():
+				}
 			}
 		}
 	}
@@ -1089,8 +1162,12 @@ func (g *Gateway) connect(link *Link) {
 		if link.ctx.Err() == nil && link.state == Connecting {
 			link.fail(result.err)
 		}
-		release := link.ctx.Err() != nil || link.outage.parked
+		parked := link.outage.parked
+		release := link.ctx.Err() != nil || parked
 		link.mu.Unlock()
+		if parked {
+			link.cancel()
+		}
 		if result.conn != nil {
 			result.conn.Close()
 		}
@@ -1105,6 +1182,8 @@ func (g *Gateway) connect(link *Link) {
 	// The outage is over; a profile told that the chat app needed attention hears that it is back (recovery.go).
 	link.recovered(time.Now())
 	served := link.served()
+	// The connection is attached, so one that waited to hand over the messages an earlier one kept does so now (Admitted).
+	link.admit()
 	link.mu.Unlock()
 	g.platformsMoved(served...)
 	g.counted(linkKey{link.Profile(), link.Platform.Name}, true)

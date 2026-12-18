@@ -3,13 +3,14 @@ package clock
 
 import (
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 	"unicode"
 )
 
-// start records package load time for fallback monotonic calculations.
-var start = time.Now()
+// start records the time of the first Deadline call as the epoch of fallback monotonic calculations.
+var start = sync.OnceValue(time.Now)
 
 var (
 	// ahead tracks the last observed offset between the suspend-aware clock and time.Since(start).
@@ -21,7 +22,7 @@ var (
 // Deadline returns elapsed duration since an unspecified epoch, including system sleep time where supported
 // (CLOCK_BOOTTIME on Linux, CLOCK_MONOTONIC on macOS, GetTickCount64 on Windows). Falls back monotonically on error.
 func Deadline() time.Duration {
-	elapsed := time.Since(start)
+	elapsed := time.Since(start())
 	if !refused.Load() {
 		if now, ok := counted(); ok {
 			ahead.Store(int64(now - elapsed))
@@ -77,7 +78,7 @@ func ISO(text string, naive *time.Location) (time.Time, bool) {
 	return time.Time{}, false
 }
 
-// validZoneTail rejects out-of-range numeric timezone offsets (such as +05:60) that stdlib time.Parse accepts.
+// validZoneTail rejects numeric timezone offsets of 24 hours or more that stdlib time.Parse accepts.
 func validZoneTail(text string) bool {
 	if strings.HasSuffix(text, "Z") {
 		return true
@@ -91,7 +92,7 @@ func validZoneTail(text string) bool {
 		return false
 	}
 	o, ok := hms(rest)
-	if !ok || o[0] > 23 || o[1] > 59 || o[2] > 59 {
+	if !ok {
 		return false
 	}
 	return time.Duration(o[0])*time.Hour+time.Duration(o[1])*time.Minute+time.Duration(o[2])*time.Second+time.Duration(o[3]) < 24*time.Hour
@@ -284,11 +285,8 @@ func moment(text string) ([4]int, time.Duration, bool, bool) {
 		return none, 0, false, false
 	}
 	o, ok := hms(rest)
-	if !ok || o[0] > 23 || o[1] > 59 || o[2] > 59 {
-		return none, 0, false, false
-	}
 	offset := time.Duration(o[0])*time.Hour + time.Duration(o[1])*time.Minute + time.Duration(o[2])*time.Second + time.Duration(o[3])
-	if offset >= 24*time.Hour {
+	if !ok || offset >= 24*time.Hour {
 		return none, 0, false, false
 	}
 	if text[cut] == '-' {

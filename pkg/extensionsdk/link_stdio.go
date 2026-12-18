@@ -26,6 +26,11 @@ func (l stdioLink) call(ctx context.Context, request *protocolv1.Frame, result p
 
 func (l stdioLink) notify(notice *protocolv1.Frame) { l.conn.Notify(notice) }
 
+// builtinLink returns nil because a process extension links to icebath over stdio only once Main runs.
+func builtinLink() link {
+	return nil
+}
+
 // Main connects to icebath over stdin/stdout and serves requests until disconnected or signaled.
 // Stdout is redirected to stderr so extension output is captured in logs.
 func Main() {

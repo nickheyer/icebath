@@ -9,7 +9,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"math"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -141,13 +140,13 @@ func imagesReplaced(stored, held *sessionsv1.Message) bool {
 }
 
 // stampPrefix matches leading gateway timestamp prefixes such as [Mon 2026-09-28 10:00:00 UTC] or [2026-09-28T10:00:00Z].
-var stampPrefix = regexp.MustCompile(`^\[(?:[A-Z][a-z]{2} \p{Nd}{4}-\p{Nd}{2}-\p{Nd}{2} \p{Nd}{2}:\p{Nd}{2}:\p{Nd}{2}(?: [A-Za-z0-9_+\-/:]+)?|` +
+var stampPrefix = lazyRegexp(`^\[(?:[A-Z][a-z]{2} \p{Nd}{4}-\p{Nd}{2}-\p{Nd}{2} \p{Nd}{2}:\p{Nd}{2}:\p{Nd}{2}(?: [A-Za-z0-9_+\-/:]+)?|` +
 	`\p{Nd}{4}-\p{Nd}{2}-\p{Nd}{2}T[^\]]+)\]`)
 
 // stripStamps removes leading gateway timestamp prefixes and following whitespace from text.
 func stripStamps(text string) string {
 	for {
-		found := stampPrefix.FindStringIndex(text)
+		found := stampPrefix().FindStringIndex(text)
 		if found == nil {
 			return text
 		}
@@ -520,7 +519,7 @@ func activeMatches(ctx context.Context, q querier, session string, m *sessionsv1
 		return nil, nil
 	}
 	rows, err := q.QueryContext(ctx, `SELECT id, payload FROM messages WHERE session_id = ? AND active = 1 AND role = ? AND content = ? ORDER BY id`,
-		session, roles[m.GetRole()], storedText(m.GetText()))
+		session, roles()[m.GetRole()], storedText(m.GetText()))
 	if err != nil {
 		return nil, err
 	}
@@ -546,7 +545,7 @@ func activeMatches(ctx context.Context, q querier, session string, m *sessionsv1
 // retiredMatches returns active row IDs at or below watermark matching a retired record's role, text or sent text, and tool call IDs.
 func retiredMatches(ctx context.Context, q querier, session string, r *sessionsv1.Retired, watermark int64) ([]int64, error) {
 	rows, err := q.QueryContext(ctx, `SELECT id, COALESCE(content, ''), COALESCE(api_content, ''), COALESCE(tool_call_id, ''), COALESCE(tool_calls, '')
-		FROM messages WHERE session_id = ? AND active = 1 AND role = ? AND id <= ? ORDER BY id`, session, roles[r.GetRole()], watermark)
+		FROM messages WHERE session_id = ? AND active = 1 AND role = ? AND id <= ? ORDER BY id`, session, roles()[r.GetRole()], watermark)
 	if err != nil {
 		return nil, err
 	}
@@ -627,7 +626,7 @@ func mergedRun(ctx context.Context, q querier, session string, m *sessionsv1.Mes
 		if dropped[p.id] {
 			continue
 		}
-		if p.user = roleText == roles[sessionsv1.Role_ROLE_USER]; p.user {
+		if p.user = roleText == roles()[sessionsv1.Role_ROLE_USER]; p.user {
 			media, err := payloadMedia(payload)
 			if err != nil {
 				rows.Close()

@@ -5,6 +5,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -118,7 +119,7 @@ func (p *page) partOptions(k kind) (shown, behind []*configv1.Setting) {
 }
 
 // headings defines the display order of service groups.
-var headings = map[string]int{"On this computer": 0, "Online": 1, "Your commands": 2}
+var headings = sync.OnceValue(func() map[string]int { return map[string]int{"On this computer": 0, "Online": 1, "Your commands": 2} })
 
 // heading returns the group heading for a service.
 func heading(s *speechv1.Service) string {

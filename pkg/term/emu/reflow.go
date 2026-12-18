@@ -108,7 +108,7 @@ func wrapCells(out []Line, cells []uv.Cell, guard []bool, w int, marks uint8, ex
 			emit(true)
 		}
 		if c.Width > w {
-			c.Width = w
+			c = uv.Cell{Content: " ", Width: 1, Style: c.Style, Link: c.Link}
 		}
 		if !placed && k >= curOff {
 			curAt, curX, placed = len(out), x, true

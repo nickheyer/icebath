@@ -51,9 +51,10 @@ func (w *Writer) Flush() {
 	}
 }
 
-// Next reads a line without its trailing newline. Lines longer than limit bytes (excluding trailing \r\n or \n) are drained to the newline and
-// returned as ("", true, err).
-func Next(r *bufio.Reader, limit int) (line string, long bool, err error) {
+// NextBytes reads a raw line without its trailing newline and without altering invalid UTF-8 bytes.
+// Lines longer than limit bytes (excluding trailing \r\n or \n) are drained to the newline and returned as (nil, true, err).
+// A line terminated by '\n' returns err == nil, while a partial line cut off by EOF or a read error returns a non-nil err.
+func NextBytes(r *bufio.Reader, limit int) (line []byte, long bool, err error) {
 	if limit < 0 {
 		long = true
 	}
@@ -66,11 +67,11 @@ func Next(r *bufio.Reader, limit int) (line string, long bool, err error) {
 				read = bytes.TrimSuffix(read, []byte("\n"))
 				read = bytes.TrimSuffix(read, []byte("\r"))
 				if len(read) > limit {
-					return "", true, failed
+					return nil, true, failed
 				}
-				return text(read), false, failed
+				return read, false, failed
 			}
-			return "", true, failed
+			return nil, true, failed
 		}
 		if !long {
 			read = append(read, chunk...)
@@ -80,6 +81,16 @@ func Next(r *bufio.Reader, limit int) (line string, long bool, err error) {
 			}
 		}
 	}
+}
+
+// Next reads a line without its trailing newline. Lines longer than limit bytes (excluding trailing \r\n or \n) are drained to the newline and
+// returned as ("", true, err).
+func Next(r *bufio.Reader, limit int) (line string, long bool, err error) {
+	raw, long, err := NextBytes(r, limit)
+	if long {
+		return "", true, err
+	}
+	return text(raw), false, err
 }
 
 // text converts line bytes to valid UTF-8 and strips any trailing carriage return.

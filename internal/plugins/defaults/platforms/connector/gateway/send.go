@@ -5,9 +5,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/nickheyer/icebath/v2/internal/gateway"
 	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
@@ -17,10 +17,10 @@ import (
 
 // linked matches a raw URL, a Slack mrkdwn link or a Markdown link. It is permissive on purpose: a false positive costs one fresh
 // final message, a false negative silently loses a link preview.
-var linked = regexp.MustCompile(`https?://|<https?:|\]\(https?:`)
+var linked = lazyRegexp(`https?://|<https?:|\]\(https?:`)
 
-// telegramMarks maps completion reactions Telegram refuses to ones in its curated set with the same sense.
-var telegramMarks = map[string]string{"✅": "👍", "❌": "👎"}
+// telegramMarks returns the map from completion reactions Telegram refuses to ones in its curated set with the same sense.
+var telegramMarks = sync.OnceValue(func() map[string]string { return map[string]string{"✅": "👍", "❌": "👎"} })
 
 // threadNameLimit caps thread names, the strictest limit among the chat apps that name threads.
 const threadNameLimit = 100
@@ -69,7 +69,7 @@ func (c *conn) Rich(ctx context.Context, chat gateway.Chat, into, markdown strin
 		sent, err := c.post(ctx, t, markdown, out.Reply)
 		return sent, true, err
 	}
-	if t.platform == "slack" && c.previewed() && linked.MatchString(markdown) {
+	if t.platform == "slack" && c.previewed() && linked().MatchString(markdown) {
 		sent, err := c.post(ctx, t, markdown, out.Reply)
 		if err == nil && t.descriptor.Supports(wire.OpDelete) {
 			if gone := c.Delete(ctx, chat, into); gone != nil {
@@ -385,7 +385,7 @@ func (c *conn) react(ctx context.Context, chat gateway.Chat, id, emoji string, r
 	if !t.descriptor.Supports(wire.OpReact) || id == "" {
 		return errors.New("This chat app takes no reactions through the connector.")
 	}
-	if swapped, ok := telegramMarks[emoji]; ok && t.platform == "telegram" {
+	if swapped, ok := telegramMarks()[emoji]; ok && t.platform == "telegram" {
 		emoji = swapped
 	}
 	return fault("reaction", c.request(ctx, t, wire.Action{Op: wire.OpReact, MessageID: id, Emoji: emoji, Remove: remove, Metadata: c.metadata(t)}))

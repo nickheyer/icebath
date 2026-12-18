@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 
@@ -46,11 +46,14 @@ const (
 )
 
 var (
-	codeBlock   = regexp.MustCompile("(?s)```.*?```")
-	lintName    = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
-	incident    = regexp2.MustCompile(`(?<![`+wordClass+`/])#\p{Nd}{3,6}(?![`+wordClass+`])|(?<![`+wordClass+`])(?:PR|issue)[`+spaceClass+`]*#?\p{Nd}{3,6}(?![`+wordClass+`])`, regexp2.None)
-	supportLink = regexp.MustCompile(`(references|templates|assets)/[` + wordClass + `./-]+`)
-	whenToUse   = regexp.MustCompile(`(?m)^#+[` + spaceClass + `]+When to [Uu]se`)
+	codeBlock = lazyRegexp("(?s)```.*?```")
+	lintName  = lazyRegexp(`^[a-z0-9][a-z0-9_-]*$`)
+	incident  = sync.OnceValue(func() *regexp2.Regexp {
+		return regexp2.MustCompile(`(?<![`+wordClass+`/])#\p{Nd}{3,6}(?![`+wordClass+`])|(?<![`+wordClass+`])(?:PR|issue)[`+spaceClass+
+			`]*#?\p{Nd}{3,6}(?![`+wordClass+`])`, regexp2.None)
+	})
+	supportLink = lazyRegexp(`(references|templates|assets)/[` + wordClass + `./-]+`)
+	whenToUse   = lazyRegexp(`(?m)^#+[` + spaceClass + `]+When to [Uu]se`)
 )
 
 func wordRune(r rune) bool { return r == '_' || unicode.IsLetter(r) || unicode.IsNumber(r) }
@@ -88,7 +91,7 @@ func quoted(values []string) string {
 func lintFrontmatter(fm Frontmatter, dir string, width int) []Lint {
 	var out []Lint
 	name := strings.TrimSpace(fm.Name(""))
-	if name != "" && !lintName.MatchString(name) {
+	if name != "" && !lintName().MatchString(name) {
 		out = append(out, Lint{"error", "name-format", fmt.Sprintf("The name %s can only contain lowercase letters, digits, hyphens and underscores.", name)})
 	}
 	if dir != "" && name != "" && name != filepath.Base(dir) {
@@ -159,17 +162,17 @@ func lintBody(body, dir string) []Lint {
 	if n := utf8.RuneCountInString(body); n > bodyBudget {
 		out = append(out, Lint{"warning", "oversized-body", fmt.Sprintf("The SKILL.md body is %s (about %s), which stays in context for the entire session. Keep always-loaded rules around 200 lines and move per-topic detail into linked files under references/.", strs.Count(n, "character"), strs.Count(n/4, "token"))})
 	}
-	prose := codeBlock.ReplaceAllString(body, "")
+	prose := codeBlock().ReplaceAllString(body, "")
 	for _, pair := range shellTools {
 		if strings.Contains(prose, "`"+pair[0]+"`") {
 			out = append(out, Lint{"warning", "shell-utility-reference", fmt.Sprintf("Text mentions %s; reference the %s tool instead.", pair[0], pair[1])})
 		}
 	}
-	if !whenToUse.MatchString(body) {
+	if !whenToUse().MatchString(body) {
 		out = append(out, Lint{"warning", "missing-section", "Missing ## When to Use section near the top of the skill."})
 	}
-	refs := 0
-	for m, _ := incident.FindStringMatch(prose); m != nil; m, _ = incident.FindNextMatch(m) {
+	refs, cited := 0, incident()
+	for m, _ := cited.FindStringMatch(prose); m != nil; m, _ = cited.FindNextMatch(m) {
 		refs++
 	}
 	if length := max(1, utf8.RuneCountInString(prose)); refs >= incidentMin && float64(refs)/float64(length)*1000 >= incidentPerKChar {
@@ -179,7 +182,7 @@ func lintBody(body, dir string) []Lint {
 		return out
 	}
 	seen := map[string]bool{}
-	for _, rel := range supportLink.FindAllString(body, -1) {
+	for _, rel := range supportLink().FindAllString(body, -1) {
 		if seen[rel] || strings.Contains(rel, "*") || strings.HasSuffix(rel, "/") {
 			continue
 		}

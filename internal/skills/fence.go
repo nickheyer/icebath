@@ -1,15 +1,30 @@
 package skills
 
 import (
+	"context"
 	"fmt"
 	"maps"
 	"slices"
+	"sync"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	skillsconfig "github.com/nickheyer/icebath/v2/internal/skills/config"
 	"github.com/nickheyer/icebath/v2/pkg/fence"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
+
+// fencing is what a registry knows about holding locked skills in the operating system.
+type fencing struct {
+	mu sync.Mutex
+	// True once the fence asked for the locked paths it holds, after which each profile is held the moment it is met
+	asked bool
+	// Profiles met before then, by profile skills folder
+	met map[string]*Scope
+	// Settings naming the active profile the fence holds first when it asks, nil until Fence
+	config *config.Config
+	// Ends the hold Fence handed over, nil until Fence and once Close ran
+	end context.CancelFunc
+}
 
 // fenced returns all protected paths for the profile: locked skill folders, the lock record, and skills metadata files.
 // It returns nil when no skills are locked or Lock protection is Off. When the lock record is unreadable, all skill folders
@@ -33,15 +48,75 @@ func (s *Scope) fencedWith(roots map[string]string) []string {
 }
 
 // Fence registers the profile's currently locked paths with OS-level protection so child commands are denied writes immediately.
-// Called on every lock record change.
+// Called on every lock record change. Until the fence first asks for the paths it holds, the profile is only noted, and its paths are
+// read when the fence asks.
 func (s *Scope) Fence() {
+	if !s.registry.holding(s) {
+		return
+	}
 	s.registry.shared().fenced.Store(s.Dir(), skillsconfig.Hold(s.Config))
 	fence.Keep(s.Dir(), s.fenced())
 }
 
-// Fence holds the locked skills of cfg's profile in the operating system before anything is started for it.
+// holding reports whether the fence asked for the locked paths it holds yet, and notes s for when it asks if not.
+func (r *Registry) holding(s *Scope) bool {
+	f := &r.shared().fencing
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.asked {
+		return true
+	}
+	if f.met == nil {
+		f.met = map[string]*Scope{}
+	}
+	f.met[s.Dir()] = s
+	return false
+}
+
+// Fence hands the operating system hold on locked skills the settings naming the active profile it holds first. Nothing is read or held
+// here. The first command this process starts, the first tool run that may write, or the first sudo check reads the locked skills in
+// the active profile and in every profile met before, and the operating system holds them before that command, run, or check goes
+// ahead. Two things read them without starting the hold: the first skill write where the operating system holds skills against this
+// process too, so the write can lift the hold, and the first LockHold, so the state it describes counts them. A profile met after that
+// first read has its locked skills read the moment it is met, and held at once when the hold has started. The hold and its background
+// work last until Close.
 func (r *Registry) Fence(cfg *config.Config) {
-	r.Scope(cfg, "")
+	ctx, end := context.WithCancel(context.Background())
+	f := &r.shared().fencing
+	f.mu.Lock()
+	f.config, f.end = cfg, end
+	f.mu.Unlock()
+	fence.Arming(ctx, r.keepAll)
+}
+
+// keepAll keeps the locked paths in every profile met so far and in the active profile, when the fence first asks for them.
+func (r *Registry) keepAll() {
+	f := &r.shared().fencing
+	f.mu.Lock()
+	f.asked = true
+	met, cfg := f.met, f.config
+	f.met = nil
+	f.mu.Unlock()
+	for _, dir := range slices.Sorted(maps.Keys(met)) {
+		met[dir].Fence()
+	}
+	if cfg != nil && cfg.Profile() != "" {
+		r.Scope(cfg, "")
+	}
+}
+
+// Close ends the operating system hold Fence handed over and waits for the background work it ran.
+func (s *Skills) Close() error {
+	f := &s.shared().fencing
+	f.mu.Lock()
+	end := f.end
+	f.end = nil
+	f.mu.Unlock()
+	if end != nil {
+		end()
+		fence.Close()
+	}
+	return nil
 }
 
 // fenceSeal registers the paths tracked by seal (including project-level locked folders discovered in active working directories).

@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode"
 
 	"charm.land/bubbles/v2/key"
@@ -503,7 +504,7 @@ func (v *vi) normalKey(t []rune, at int, k viKey) ([]rune, int, viDid, bool) {
 	case viNewline:
 		return v.done(t, at)
 	}
-	return v.motion(t, at, viMotions[k], 0)
+	return v.motion(t, at, viMotions()[k], 0)
 }
 
 // visualKey executes a visual-mode key (extending selection on motions, running operators, and returning to normal mode).
@@ -560,7 +561,7 @@ func (v *vi) visualKey(t []rune, at int, k viKey) ([]rune, int, viDid, bool) {
 	case viNewline, viRedo:
 		return v.done(t, at)
 	default:
-		return v.motion(t, at, viMotions[k], 0)
+		return v.motion(t, at, viMotions()[k], 0)
 	}
 	return v.operate(t, at, sel, false)
 }
@@ -581,7 +582,7 @@ func (v *vi) operand(t []rune, at int, k viKey) ([]rune, int, viDid, bool) {
 	case c.op == "c" && (k == 'w' || k == 'W'):
 		return v.changeWord(t, at, k == 'W', n)
 	}
-	return v.motion(t, at, viMotions[k], 0)
+	return v.motion(t, at, viMotions()[k], 0)
 }
 
 // waited consumes the argument key for a multi-key command.
@@ -686,15 +687,23 @@ func (v *vi) asked(t []rune, at int, k viKey) ([]rune, int, viDid, bool) {
 	return v.more(t, at)
 }
 
-// viMotions maps motion keys to motion identifiers.
-var viMotions = map[viKey]string{
-	'h': "h", 'l': "l", 'j': "j", 'k': "k", 'w': "w", 'W': "W", 'b': "b", 'B': "B", 'e': "e", 'E': "E", '0': "0", '^': "^", '$': "$",
-	'|': "|", 'G': "G", '%': "%", '{': "{", '}': "}", 'n': "n", 'N': "N", '*': "*", '#': "#", ';': ";", ',': ",", ' ': " ", '+': "+",
-	'-': "-", '_': "_", viBack: "bs", viLeft: "h", viRight: "l", viUp: "k", viDown: "j", viHome: "0", viEnd: "$",
-}
+// viMotions maps motion keys to motion identifiers, built on first use.
+var viMotions = sync.OnceValue(func() map[viKey]string {
+	return map[viKey]string{
+		'h': "h", 'l': "l", 'j': "j", 'k': "k", 'w': "w", 'W': "W", 'b': "b", 'B': "B", 'e': "e", 'E': "E", '0': "0", '^': "^", '$': "$",
+		'|': "|", 'G': "G", '%': "%", '{': "{", '}': "}", 'n': "n", 'N': "N", '*': "*", '#': "#", ';': ";", ',': ",", ' ': " ", '+': "+",
+		'-': "-", '_': "_", viBack: "bs", viLeft: "h", viRight: "l", viUp: "k", viDown: "j", viHome: "0", viEnd: "$",
+	}
+})
 
-// viOne marks motions whose deletions always go to numbered register '1', matching vim.
-var viOne = map[string]bool{"%": true, "{": true, "}": true, "n": true, "N": true, "*": true, "#": true, "g*": true, "g#": true}
+// viOne reports whether deletions by the motion always go to numbered register '1', matching vim.
+func viOne(name string) bool {
+	switch name {
+	case "%", "{", "}", "n", "N", "*", "#", "g*", "g#":
+		return true
+	}
+	return false
+}
 
 // motion applies a motion for an active operator, visual selection update, or normal-mode cursor move.
 func (v *vi) motion(t []rune, at int, name string, arg rune) ([]rune, int, viDid, bool) {
@@ -709,7 +718,7 @@ func (v *vi) motion(t []rune, at int, name string, arg rune) ([]rune, int, viDid
 		if kind == viExclusive {
 			r = viAdjust(t, r)
 		}
-		return v.operate(t, at, r, viOne[name])
+		return v.operate(t, at, r, viOne(name))
 	}
 	v.cmd = viCmd{}
 	if v.visual() {
@@ -2499,12 +2508,14 @@ func viUnclosed(t []rune, at int, open, close rune, forward bool) (int, bool) {
 	return at, false
 }
 
-// viActions maps keymap action IDs to their corresponding viKey values.
-var viActions = map[string]viKey{
-	"vi.escape": viEsc, "vi.redo": viRedo, "composer.send": viEnter, "text.delete.back": viBack, "text.delete.forward": viDelete,
-	"text.newline": viNewline, "text.left": viLeft, "text.right": viRight, "composer.up": viUp, "composer.down": viDown,
-	"text.line.start": viHome, "text.line.end": viEnd,
-}
+// viActions maps keymap action IDs to their corresponding viKey values, built on first use.
+var viActions = sync.OnceValue(func() map[string]viKey {
+	return map[string]viKey{
+		"vi.escape": viEsc, "vi.redo": viRedo, "composer.send": viEnter, "text.delete.back": viBack, "text.delete.forward": viDelete,
+		"text.newline": viNewline, "text.left": viLeft, "text.right": viRight, "composer.up": viUp, "composer.down": viDown,
+		"text.line.start": viHome, "text.line.end": viEnd,
+	}
+})
 
 // viKey dispatches a typed rune as a vi command when vi mode is active outside insert mode.
 func (c *Composer) viKey(msg tea.KeyPressMsg) tea.Cmd {
@@ -2522,7 +2533,7 @@ func (c *Composer) viAction(id string) (tea.Cmd, bool) {
 	if !v.on || c.stash.Opened() || c.Completing() {
 		return nil, false
 	}
-	k, named := viActions[id]
+	k, named := viActions()[id]
 	moves := k >= viUp && k <= viEnd && k != viDelete
 	if v.mode == viInsert {
 		switch {

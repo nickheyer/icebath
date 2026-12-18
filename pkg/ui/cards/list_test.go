@@ -2,12 +2,15 @@ package cards
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
+	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
@@ -92,5 +95,50 @@ func TestAPickListsAcceptActionRunsTheButtonThatNamesIt(t *testing.T) {
 	l.Capture("Press a key.", func(string) tea.Cmd { return nil })
 	if got := l.Hints(); len(got) != 1 || got[0].Action != "capture.cancel" || got[0].By != "" {
 		t.Errorf("capture hints = %v, want [capture.cancel]", got)
+	}
+}
+
+func TestHubFailRendersInlineErrorAndClearsOnInput(t *testing.T) {
+	km := keys.Default()
+	RegisterHubKeys(km)
+	env := &Env{Theme: theme.Plain(), Keys: km}
+	l := NewList(env, ListSpec{
+		Title:   "Sessions",
+		Context: HubContext,
+		Primary: "hub.use",
+		Pick:    true,
+		Columns: []render.Column{{}},
+		Rows:    func() [][]string { return [][]string{{"row"}} },
+	})
+	l.Refresh()
+	hub := NewHub(env, "sessions", l, func() (int, int) { return 80, 20 })
+
+	// Hub.Fail displays the error inline in the footer without starting a busy spinner.
+	if cmd := hub.Fail("Could not delete session."); cmd == nil {
+		t.Fatal("Hub.Fail returned nil command, want notification command")
+	}
+	if hub.Waiting() {
+		t.Fatal("Hub.Waiting() = true after Fail, want false")
+	}
+	if view := ansi.Strip(hub.View(80, 12)); !strings.Contains(view, "Could not delete session.") {
+		t.Fatalf("Hub.View after Fail missing inline error:\n%s", view)
+	}
+
+	// User interaction clears the displayed inline error.
+	hub.Update(wm.ActionMsg{ID: "list.down"})
+	if view := ansi.Strip(hub.View(80, 12)); strings.Contains(view, "Could not delete session.") {
+		t.Fatalf("Hub.View still shows inline error after user action:\n%s", view)
+	}
+
+	// Transitioning from Fail to Busy to Quiet updates the cached footer lines cleanly.
+	hub.Fail("First error.")
+	_ = hub.View(80, 12)
+	hub.Busy("Working...")
+	if view := ansi.Strip(hub.View(80, 12)); !strings.Contains(view, "Working...") || strings.Contains(view, "First error.") {
+		t.Fatalf("Hub.View after Busy = \n%s", view)
+	}
+	hub.Quiet()
+	if view := ansi.Strip(hub.View(80, 12)); strings.Contains(view, "Working...") || strings.Contains(view, "First error.") {
+		t.Fatalf("Hub.View after Quiet still contains footer note:\n%s", view)
 	}
 }

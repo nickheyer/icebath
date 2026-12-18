@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -47,11 +48,13 @@ func identity(_ string, info fs.FileInfo) (uint64, uint64) {
 // clockTicksKey is AT_CLKTCK in the Linux auxiliary vector, giving /proc stat clock ticks per second.
 const clockTicksKey = 17
 
-// tcpStates maps /proc hex TCP state codes to psutil state names.
-var tcpStates = map[string]string{
-	"01": "ESTABLISHED", "02": "SYN_SENT", "03": "SYN_RECV", "04": "FIN_WAIT1", "05": "FIN_WAIT2", "06": "TIME_WAIT", "07": "CLOSE",
-	"08": "CLOSE_WAIT", "09": "LAST_ACK", "0A": "LISTEN", "0B": "CLOSING",
-}
+// tcpStates returns the map from /proc hex TCP state codes to psutil state names.
+var tcpStates = sync.OnceValue(func() map[string]string {
+	return map[string]string{
+		"01": "ESTABLISHED", "02": "SYN_SENT", "03": "SYN_RECV", "04": "FIN_WAIT1", "05": "FIN_WAIT2", "06": "TIME_WAIT", "07": "CLOSE",
+		"08": "CLOSE_WAIT", "09": "LAST_ACK", "0A": "LISTEN", "0B": "CLOSING",
+	}
+})
 
 // reapOrphans terminates idle orphan icebath server processes holding path so index rebuilds can proceed, returning signaled PIDs.
 // Checks Linux /proc/<pid> stat, live records, and sockets, verifying start time before signaling. No-op outside Linux.
@@ -178,7 +181,9 @@ func statOf(pid int) ([]string, bool) {
 	return fields, true
 }
 
-// sinceBoot returns system uptime in seconds from /proc/uptime, or false if unreadable.
+// sinceBoot returns system uptime from /proc/uptime, or false if unreadable. The seconds and their fraction are read as whole
+// numbers: a float holds a value such as 68563.90 a nanosecond short, and a process started within the current clock tick then
+// looked younger than zero.
 func sinceBoot() (time.Duration, bool) {
 	data, err := os.ReadFile("/proc/uptime")
 	if err != nil {
@@ -188,11 +193,24 @@ func sinceBoot() (time.Duration, bool) {
 	if len(fields) == 0 {
 		return 0, false
 	}
-	seconds, err := strconv.ParseFloat(fields[0], 64)
+	whole, fraction, _ := strings.Cut(fields[0], ".")
+	seconds, err := strconv.ParseInt(whole, 10, 64)
 	if err != nil || seconds < 0 {
 		return 0, false
 	}
-	return time.Duration(seconds * float64(time.Second)), true
+	var nanos int64
+	if fraction != "" {
+		fraction = fraction[:min(len(fraction), 9)]
+		part, err := strconv.ParseUint(fraction, 10, 32)
+		if err != nil {
+			return 0, false
+		}
+		nanos = int64(part)
+		for range 9 - len(fraction) {
+			nanos *= 10
+		}
+	}
+	return time.Duration(seconds)*time.Second + time.Duration(nanos), true
 }
 
 // clockTicks returns kernel clock ticks per second from the process auxiliary vector, or false if unavailable.
@@ -249,7 +267,7 @@ func socketStates(pid int) ([]string, bool) {
 				states = append(states, "NONE")
 				continue
 			}
-			state, ok := tcpStates[fields[3]]
+			state, ok := tcpStates()[fields[3]]
 			if !ok {
 				return nil, false
 			}

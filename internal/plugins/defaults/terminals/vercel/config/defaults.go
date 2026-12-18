@@ -5,13 +5,23 @@ import (
 	terminalconfig "github.com/nickheyer/icebath/v2/internal/terminal/config"
 )
 
-// runtimeTitles maps runtime IDs to display labels.
-var runtimeTitles = map[string]string{"node24": "Node.js 24", "node22": "Node.js 22", "python3.13": "Python 3.13"}
+// runtimeTitles returns the display label of a runtime ID, or an empty string for an unknown runtime.
+func runtimeTitles(runtime string) string {
+	switch runtime {
+	case "node24":
+		return "Node.js 24"
+	case "node22":
+		return "Node.js 22"
+	case "python3.13":
+		return "Python 3.13"
+	}
+	return ""
+}
 
 func Register(cfg *config.Config) {
 	var runtimes []config.Option
 	for _, runtime := range Runtimes {
-		title := runtimeTitles[runtime]
+		title := runtimeTitles(runtime)
 		if title == "" {
 			title = runtime
 		}

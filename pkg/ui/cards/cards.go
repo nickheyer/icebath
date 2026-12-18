@@ -4,6 +4,7 @@ package cards
 import (
 	"context"
 	"image/color"
+	"math"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -20,6 +21,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/space"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wheel"
+	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
 // wheelStep converts a vertical MouseWheelMsg into a signed row delta through w.
@@ -229,10 +231,10 @@ func textWidth(w int) int { return max(w-space.Lead-litEdge-space.Rail, 1) }
 // lineWidth returns the highlight width in a w-column pane, stopping short of the scrollbar rail.
 func lineWidth(w int) int { return max(w-space.Rail, 1) }
 
-// leadPad and edgePad are prebuilt blank padding strings for left and right text margins.
-var (
-	leadPad = strings.Repeat(" ", space.Lead)
-	edgePad = strings.Repeat(" ", litEdge)
+// leadPad and edgePad are blank padding strings for left and right text margins, space.Lead and litEdge columns wide.
+const (
+	leadPad = "  "
+	edgePad = " "
 )
 
 // lined formats a single row of text padded to fit a w-column pane.
@@ -302,6 +304,17 @@ func footOf(said []string, h, keep int) []string {
 		foot = append(foot, "")
 	}
 	return foot
+}
+
+// allText is the run of a row that is text from edge to edge. The window manager cuts it to the width of the view.
+var allText = wm.Span{From: 0, To: math.MaxInt}
+
+// sweepsOf appends the runs of text in row y of c's last view: those it tells, or the whole row for a card that is all text.
+func sweepsOf(c wm.Card, y int, spans []wm.Span) []wm.Span {
+	if s, ok := c.(wm.Sweepable); ok {
+		return s.Sweeps(y, spans)
+	}
+	return append(spans, allText)
 }
 
 // footSight returns the number of body rows remaining visible above a footer of height foot.

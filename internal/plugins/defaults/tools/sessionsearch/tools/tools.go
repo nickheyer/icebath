@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -49,7 +50,7 @@ var (
 	// Session sources excluded from search and browse results
 	hiddenSources = []string{"kanban", "subagent", "tool"}
 	// Session sources ranked below interactive user sessions
-	demotedSources = map[string]bool{"cron": true}
+	demotedSources = []string{"cron"}
 	roles          = []sessionsv1.Role{sessionsv1.Role_ROLE_USER, sessionsv1.Role_ROLE_ASSISTANT}
 )
 
@@ -515,8 +516,8 @@ const scrollTool, scrollText = 1500, 8000
 // Placeholder for an inline base64 data URL, which is opaque to redaction and never useful in recall output.
 const dataPlaceholder = "[inline data omitted]"
 
-// Matches a stored value that is an inline base64 data URL.
-var dataURL = regexp.MustCompile(`^data:[^\s,]*;base64,`)
+// Matches a stored value that is an inline base64 data URL, compiled on first use.
+var dataURL = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^data:[^\s,]*;base64,`) })
 
 // shaping selects how a stored row is shaped: derived rows (surfaced by a discovery query rather than an explicit read) resurface
 // across sessions, so their text and tool-call arguments are strictly redacted; whole keeps the anchor's arguments uncut (scroll).
@@ -527,7 +528,7 @@ type shaping struct {
 // derive strictly redacts text derived from stored conversation data, whatever the profile's redaction setting, and replaces an
 // inline data URL outright.
 func (s search) derive(text string) string {
-	if dataURL.MatchString(text) {
+	if dataURL().MatchString(text) {
 		return dataPlaceholder
 	}
 	return redact.Text(s.profile, text, redact.Mode{Force: true, URLs: true})
@@ -587,8 +588,8 @@ func (s search) shapeAll(messages []*sessionsv1.Message, anchor int64, limit int
 // Snippet window around the first highlighted term: characters kept before and after it.
 const snippetBefore, snippetAfter = 100, 200
 
-// Matches an FTS highlight in a snippet.
-var snippetMark = regexp.MustCompile(`(?s)>>>(.*?)<<<`)
+// Matches an FTS highlight in a snippet, compiled on first use.
+var snippetMark = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?s)>>>(.*?)<<<`) })
 
 // snippet rebuilds a hit snippet from the strictly redacted anchor message. FTS snippet text cannot be redacted after the fact, since
 // a highlight inside a token or the crop breaks the secret patterns, so the FTS row only contributes its highlighted terms and the text
@@ -598,7 +599,7 @@ func (s search) snippet(fts string, anchor *sessionsv1.Message) string {
 		return ""
 	}
 	var terms []string
-	for _, match := range snippetMark.FindAllStringSubmatch(fts, -1) {
+	for _, match := range snippetMark().FindAllStringSubmatch(fts, -1) {
 		if term := match[1]; strings.TrimSpace(term) != "" && !slices.Contains(terms, term) {
 			terms = append(terms, term)
 		}
@@ -1030,7 +1031,7 @@ func (s search) discover(ctx context.Context, query string, roleFilter []string,
 		return failure("The search failed: "+err.Error(), "")
 	}
 	slices.SortStableFunc(hits, func(a, b *sessionsv1.Hit) int {
-		da, db := demotedSources[a.GetSource()], demotedSources[b.GetSource()]
+		da, db := slices.Contains(demotedSources, a.GetSource()), slices.Contains(demotedSources, b.GetSource())
 		switch {
 		case !da && db:
 			return -1

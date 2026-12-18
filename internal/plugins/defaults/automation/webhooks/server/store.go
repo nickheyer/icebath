@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
@@ -20,7 +21,12 @@ import (
 )
 
 // namePattern restricts webhook names to lowercase alphanumeric characters, hyphens, and underscores.
-var namePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
+var namePattern = lazyRegexp(`^[a-z0-9][a-z0-9_-]*$`)
+
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 // Coalesce configures burst grouping for related events.
 type Coalesce struct {

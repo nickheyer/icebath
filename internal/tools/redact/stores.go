@@ -2,6 +2,7 @@ package redact
 
 import (
 	"strings"
+	"sync"
 
 	"github.com/dlclark/regexp2/v2"
 
@@ -22,38 +23,38 @@ const (
 )
 
 // Netrc keywords taking a following value token ("default" only opens an entry).
-var netrcKeywords = map[string]bool{"machine": true, "login": true, "password": true, "account": true, "port": true}
+var netrcKeywords = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{"machine": true, "login": true, "password": true, "account": true, "port": true}
+})
 
 var (
 	// INI [section] header line (disallows leading whitespace inside brackets so shell tests like [ -f x ] do not match).
-	iniSection = regexp2.MustCompile(`^[ \t]*`+gutter+`\[[^\[\]`+strs.SpaceClass+`][^\[\]\r\n]*\](?>[ \t]*)$`, regexp2.Multiline)
+	iniSection = compiled2(`^[ \t]*`+gutter+`\[[^\[\]`+strs.SpaceClass+`][^\[\]\r\n]*\](?>[ \t]*)$`, regexp2.Multiline)
 	// AWS credential_process key prefix preserved so helper command arguments remain readable.
-	awsProcessKey = regexp2.MustCompile(`^[ \t]*`+gutter+`credential_process(?>[ \t]*)=(?>[ \t]*)`, regexp2.Multiline)
+	awsProcessKey = compiled2(`^[ \t]*`+gutter+`credential_process(?>[ \t]*)=(?>[ \t]*)`, regexp2.Multiline)
 	// Netrc line starting at a line opener keyword (may contain multiple machine entries).
-	netrcLine = regexp2.MustCompile(`^(?<lead>[ \t]*`+gutter+`)(?<line>(?:machine|default|login|account|port|password)(?![`+pyWord+
+	netrcLine = compiled2(`^(?<lead>[ \t]*`+gutter+`)(?<line>(?:machine|default|login|account|port|password)(?![`+pyWord+
 		`])[^\r\n]*)`, regexp2.Multiline)
 	// Netrc token supporting double-quoted strings with escapes and unquoted tokens with escaped spaces.
-	netrcToken = regexp2.MustCompile(`"(?:\\.|[^"\\\r\n])*"?|(?:\\.|`+notBlank+`)+`, regexp2.None)
-	// .pgpass line (host:port:db:user:password); db and user allow '=' and '#', while host and port do not.
-	pgpassLine = regexp2.MustCompile(`^(?<key>[ \t]*`+gutter+`(?:[^:=#`+strs.SpaceClass+`]*:){2}(?:[^:`+strs.SpaceClass+`]*:){2})`+
+	netrcToken = compiled2(`"(?:\\.|[^"\\\r\n])*"?|(?:\\.|`+notBlank+`)+`, regexp2.None)
+	// .pgpass line (host:port:db:user:password), where db and user allow '=' and '#' while host and port do not.
+	pgpassLine = compiled2(`^(?<key>[ \t]*`+gutter+`(?:[^:=#`+strs.SpaceClass+`]*:){2}(?:[^:`+strs.SpaceClass+`]*:){2})`+
 		`(?<value>`+notBlank+`[^\r\n]*)`, regexp2.Multiline)
 	// .npmrc credential line, preserving standalone ${NAME} and ${NAME?} variable references.
-	npmrcAuth = regexp2.MustCompile(`(?<key>:_(?:authToken|auth|password)[ \t]*=[ \t]*)(?!"?\$\{[`+pyWord+`]+\??\}"?[ \t\r]*$)`+
+	npmrcAuth = compiled2(`(?<key>:_(?:authToken|auth|password)[ \t]*=[ \t]*)(?!"?\$\{[`+pyWord+`]+\??\}"?[ \t\r]*$)`+
 		`(?<value>`+notBlank+`(?:[^\r\n]*`+notBlank+`)?)`, regexp2.Multiline)
-	// Store patterns applied after the netrc pass.
-	storeShapes = []*regexp2.Regexp{pgpassLine, npmrcAuth}
 	// Store INI assignment using '=' only.
-	iniSpaced = iniAssign(`=`)
+	iniSpaced = sync.OnceValue(func() *regexp2.Regexp { return iniAssign(`=`) })
 	// Store INI assignment under a [section] header, allowing both '=' and ':'.
-	iniColon = iniAssign(`[=:]`)
+	iniColon = sync.OnceValue(func() *regexp2.Regexp { return iniAssign(`[=:]`) })
 )
 
 // iniAssign compiles an INI key/value pattern using atomic key runs for linear matching.
 // Allows "api key" with one space and matches unspaced "password=a b" only when it has non-comment interior whitespace.
 func iniAssign(separator string) *regexp2.Regexp {
-	return regexp2.MustCompile(pyCase(`(?<key>^[ \t]*`+gutter+`(?<name>(?>[A-Za-z0-9_.\-]*)(?>(?:(?<=api) (?=key)(?>[A-Za-z0-9_.\-]*))?))`+
+	return compile2(`(?<key>^[ \t]*`+gutter+`(?<name>(?>[A-Za-z0-9_.\-]*)(?>(?:(?<=api) (?=key)(?>[A-Za-z0-9_.\-]*))?))`+
 		`(?:(?>[ \t]+)`+separator+`(?>[ \t]*)|`+separator+`(?>[ \t]+)|`+separator+`(?=`+notBlank+`+[ \t]+[^#`+strs.SpaceClass+`])))`+
-		`(?<value>`+notBlank+`(?:[^\r\n]*`+notBlank+`)?)`), regexp2.IgnoreCase|regexp2.Multiline)
+		`(?<value>`+notBlank+`(?:[^\r\n]*`+notBlank+`)?)`, regexp2.IgnoreCase|regexp2.Multiline)
 }
 
 // awsProcessKeys returns byte spans of "credential_process =" keys following the first INI [section] header.
@@ -62,13 +63,14 @@ func awsProcessKeys(text string) [][2]int {
 	if !strings.Contains(text, "credential_process") {
 		return nil
 	}
-	header, _ := iniSection.FindStringMatch(text)
+	header, _ := iniSection().FindStringMatch(text)
 	if header == nil {
 		return nil
 	}
 	start, length := header.ByteRange()
 	var spans [][2]int
-	for m, _ := awsProcessKey.FindStringMatchStartingAt(text, start+length); m != nil; m, _ = awsProcessKey.FindNextMatch(m) {
+	processKey := awsProcessKey()
+	for m, _ := processKey.FindStringMatchStartingAt(text, start+length); m != nil; m, _ = processKey.FindNextMatch(m) {
 		at, n := m.ByteRange()
 		spans = append(spans, [2]int{at, at + n})
 	}
@@ -102,26 +104,27 @@ func between(part string, afterSpan bool, fn func(string) string) string {
 // storeLines masks INI store, .netrc, .pgpass, and .npmrc credentials using with, preserving AWS credential_process = keys.
 func storeLines(text string, with func(string) string) string {
 	ini := iniSpaced
-	if found, _ := iniSection.MatchString(text); found {
+	if found, _ := iniSection().MatchString(text); found {
 		ini = iniColon
 	}
 	text = outside(text, awsProcessKeys(text), func(part string) string {
-		return sub(ini, part, func(m *regexp2.Match) string {
+		return sub(ini(), part, func(m *regexp2.Match) string {
 			key, _, _ := group(m, "key")
 			name, _, _ := group(m, "name")
 			value, _, _ := group(m, "value")
-			if !cfgSecretWord.MatchString(name) || !secretAssignment(key, value, true) {
+			if !cfgSecretWord().MatchString(name) || !secretAssignment(key, value, true) {
 				return m.String()
 			}
 			return key + with(value)
 		})
 	})
-	text = sub(netrcLine, text, func(m *regexp2.Match) string {
+	text = sub(netrcLine(), text, func(m *regexp2.Match) string {
 		lead, _, _ := group(m, "lead")
 		line, _, _ := group(m, "line")
 		return lead + netrcValues(line, with)
 	})
-	for _, shape := range storeShapes {
+	// Store patterns applied after the netrc pass.
+	for _, shape := range []*regexp2.Regexp{pgpassLine(), npmrcAuth()} {
 		text = sub(shape, text, func(m *regexp2.Match) string {
 			value, _, _ := group(m, "value")
 			if value == "***" || strings.HasPrefix(value, "«redacted") {
@@ -139,10 +142,10 @@ func netrcValues(line string, with func(string) string) string {
 	var b strings.Builder
 	pos := 0
 	keyword, prev := "", ""
-	each(netrcToken, line, func(m *regexp2.Match) bool {
+	each(netrcToken(), line, func(m *regexp2.Match) bool {
 		start, length := m.ByteRange()
 		value := line[start : start+length]
-		secret := keyword == "password" || prev == "password" && !netrcKeywords[value]
+		secret := keyword == "password" || prev == "password" && !netrcKeywords()[value]
 		if bare := strings.TrimLeft(value, "=:"); secret && bare != "" && bare != "***" && !strings.HasPrefix(bare, "«redacted") {
 			b.WriteString(line[pos:start])
 			b.WriteString(with(value))
@@ -151,7 +154,7 @@ func netrcValues(line string, with func(string) string) string {
 		switch {
 		case keyword != "":
 			keyword = ""
-		case netrcKeywords[value]:
+		case netrcKeywords()[value]:
 			keyword = value
 		}
 		prev = value

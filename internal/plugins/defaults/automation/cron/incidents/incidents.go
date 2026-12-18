@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -35,41 +36,55 @@ const (
 	kept = 200
 )
 
-// Ordered failure classification rules matched against normalized error text.
+// Ordered failure classification rules matched against normalized error text. A rule matches when a status code in codes appears as a
+// whole word or a phrase in words appears anywhere.
 var kinds = []struct {
-	kind  string
-	words []*regexp.Regexp
+	kind         string
+	codes, words []string
 }{
-	{"rate_limit", words(`\b429\b`, "rate limit", "usage limit", "quota")},
-	{"timeout", words("timeout", "timed out")},
-	{"auth", words(`\b401\b`, "unauthorized", "authentication", "auth")},
-	{"delivery", words("delivery", "deliver", "delivering")},
-	{"config", words("config", "configuration", "validation")},
-	{"script", words("script", "no_agent")},
-	{"agent", words("agent", "model", "provider", "inference")},
+	{"rate_limit", []string{"429"}, []string{"rate limit", "usage limit", "quota"}},
+	{"timeout", nil, []string{"timeout", "timed out"}},
+	{"auth", []string{"401"}, []string{"unauthorized", "authentication", "auth"}},
+	{"delivery", nil, []string{"delivery", "deliver", "delivering"}},
+	{"config", nil, []string{"config", "configuration", "validation"}},
+	{"script", nil, []string{"script", "no_agent"}},
+	{"agent", nil, []string{"agent", "model", "provider", "inference"}},
 }
 
-// words compiles word-boundary regexes or literal substring regexes for failure classification.
-func words(patterns ...string) []*regexp.Regexp {
-	out := make([]*regexp.Regexp, len(patterns))
-	for i, pattern := range patterns {
-		if !strings.HasPrefix(pattern, `\b`) {
-			pattern = regexp.QuoteMeta(pattern)
+// wordByte reports whether b is an ASCII letter, digit, or underscore, the bytes a regexp \b boundary counts as word characters.
+func wordByte(b byte) bool {
+	return 'a' <= b && b <= 'z' || 'A' <= b && b <= 'Z' || '0' <= b && b <= '9' || b == '_'
+}
+
+// whole reports whether word appears in text with no word character directly before or after it, the way \bword\b matches.
+func whole(text, word string) bool {
+	for at := 0; ; {
+		i := strings.Index(text[at:], word)
+		if i < 0 {
+			return false
 		}
-		out[i] = regexp.MustCompile(pattern)
+		start, end := at+i, at+i+len(word)
+		if (start == 0 || !wordByte(text[start-1])) && (end == len(text) || !wordByte(text[end])) {
+			return true
+		}
+		at = start + 1
 	}
-	return out
 }
 
 var (
 	// Matches elapsed durations masked during signature hashing.
-	duration = regexp.MustCompile(`\b\d+(?:\.\d+)?\s*(?:ms|s|secs?|seconds?|m|mins?|minutes?|h|hrs?|hours?)\b`)
-	spaces   = regexp.MustCompile(`[\s\v\x{85}\p{Z}]+`)
+	duration = lazyRegexp(`\b\d+(?:\.\d+)?\s*(?:ms|s|secs?|seconds?|m|mins?|minutes?|h|hrs?|hours?)\b`)
+	spaces   = lazyRegexp(`[\s\v\x{85}\p{Z}]+`)
 )
+
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 // normal collapses whitespace and lowercases error text for classification and hashing.
 func normal(text string) string {
-	return strings.ToLower(strings.TrimSpace(spaces.ReplaceAllLiteralString(text, " ")))
+	return strings.ToLower(strings.TrimSpace(spaces().ReplaceAllLiteralString(text, " ")))
 }
 
 // head returns at most the first n runes of text.
@@ -91,8 +106,13 @@ func Classify(text string) string {
 		return "unknown"
 	}
 	for _, entry := range kinds {
+		for _, code := range entry.codes {
+			if whole(text, code) {
+				return entry.kind
+			}
+		}
 		for _, word := range entry.words {
-			if word.MatchString(text) {
+			if strings.Contains(text, word) {
 				return entry.kind
 			}
 		}
@@ -102,7 +122,7 @@ func Classify(text string) string {
 
 // Signature computes a 12-hex-digit hash from job ID and the first 200 normalized, duration-masked error runes.
 func Signature(job, text string) string {
-	masked := duration.ReplaceAllLiteralString(normal(text), "#s")
+	masked := duration().ReplaceAllLiteralString(normal(text), "#s")
 	sum := sha256.Sum256([]byte(job + head(masked, maxSignature)))
 	return hex.EncodeToString(sum[:])[:12]
 }

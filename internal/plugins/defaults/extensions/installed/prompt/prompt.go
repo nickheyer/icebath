@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"context"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -17,14 +18,16 @@ import (
 )
 
 // kind identifies the Section extension spec.
-var kind = extensions.KindOf(&protocolv1.Section{})
+var kind = sync.OnceValue(func() string { return extensions.KindOf(&protocolv1.Section{}) })
 
 // buildLimit caps how long an extension may take to build a prompt section.
 const buildLimit = 10 * time.Second
 
-// tiers maps proto section tiers to prompt tiers, defaulting to prompt.Turn.
-var tiers = map[protocolv1.Tier]prompt.Tier{protocolv1.Tier_TIER_STABLE: prompt.Stable, protocolv1.Tier_TIER_PROJECT: prompt.Project,
-	protocolv1.Tier_TIER_KEPT: prompt.Kept, protocolv1.Tier_TIER_TURN: prompt.Turn}
+// tiers maps proto section tiers to prompt tiers, defaulting to prompt.Turn, built on first use.
+var tiers = sync.OnceValue(func() map[protocolv1.Tier]prompt.Tier {
+	return map[protocolv1.Tier]prompt.Tier{protocolv1.Tier_TIER_STABLE: prompt.Stable, protocolv1.Tier_TIER_PROJECT: prompt.Project,
+		protocolv1.Tier_TIER_KEPT: prompt.Kept, protocolv1.Tier_TIER_TURN: prompt.Turn}
+})
 
 type sections struct {
 	host *extensions.Extensions
@@ -48,14 +51,14 @@ func (s sections) Sections(ctx context.Context, env *prompt.Env) ([]prompt.Secti
 		name := guest.Extension().Name
 		for _, item := range extensions.Specs[protocolv1.Section](guest) {
 			spec, id := item.Spec, cmp.Or(item.Spec.GetId(), item.Key)
-			tier, ok := tiers[spec.GetTier()]
+			tier, ok := tiers()[spec.GetTier()]
 			if !ok {
 				tier = prompt.Turn
 			}
 			text := spec.GetText()
 			if text == "" {
 				var built protocolv1.Text
-				err := guest.Call(extensions.ForSession(ctx, env.SessionID), kind, item.Key, &protocolv1.SectionBuild{Session: env.SessionID, Cwd: env.Cwd, Provider: env.Provider,
+				err := guest.Call(extensions.ForSession(ctx, env.SessionID), kind(), item.Key, &protocolv1.SectionBuild{Session: env.SessionID, Cwd: env.Cwd, Provider: env.Provider,
 					Model: env.Model, Platform: env.Platform}, &built, buildLimit)
 				if err != nil {
 					log.Debug().Str("extension", name).Str("section", id).Err(err).Msg("Failed to build extension prompt section")

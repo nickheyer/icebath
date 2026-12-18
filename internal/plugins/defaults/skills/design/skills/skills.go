@@ -24,6 +24,14 @@ func Register(registry *skills.Registry, p *packs.Packs) {
 	registry.Register(&sources{packs: p})
 }
 
+// Ships reports that design packs are only ever namespaced, so a lookup of seeded or offered skills, such as the sync on every start,
+// never writes the pack tree to disk.
+func (*sources) Ships(kind skills.Kind) bool {
+	return kind == skills.Namespaced
+}
+
+// Sources returns the enabled packs as namespaced sources. Every caller of namespaced sources reads skills from them right away, so the
+// pack tree is written to disk here, at the first read in the process.
 func (s *sources) Sources(cfg *config.Config) []skills.Source {
 	var on []string
 	for _, name := range packs.Names {

@@ -21,10 +21,14 @@ func aspectProperty() map[string]any {
 		"description": "The generated image's aspect ratio. 'landscape' is 16:9 wide, 'portrait' is 16:9 tall, 'square' is 1:1."}
 }
 
+func modelProperty() map[string]any {
+	return tools.Property("string", "Model ID for this call only, from the service's model list. Omit to use the configured model.")
+}
+
 // imageSchema returns the fallback schema for image_generate before a service is active.
 func imageSchema() map[string]any {
 	return tools.Schema("Generate or edit images with the configured model. Edit/reference capabilities are rendered at serving time.", []string{"prompt"},
-		map[string]any{"prompt": promptProperty(), "aspect_ratio": aspectProperty()})
+		map[string]any{"prompt": promptProperty(), "aspect_ratio": aspectProperty(), "model": modelProperty()})
 }
 
 // control returns the schema property for creative control name, or a generic description if unspecified.
@@ -55,7 +59,7 @@ func limit(most int) string {
 
 // imageSchemaFor builds the image_generate schema tailored to takes.
 func imageSchemaFor(takes generation.ImageTakes) map[string]any {
-	properties := map[string]any{"prompt": promptProperty(), "aspect_ratio": aspectProperty()}
+	properties := map[string]any{"prompt": promptProperty(), "aspect_ratio": aspectProperty(), "model": modelProperty()}
 	lead, edit := "Generate images from text with the configured model (it cannot edit images).", ""
 	if takes.Edits {
 		refs := ""
@@ -116,16 +120,17 @@ func upscaleSchema(factors []int) map[string]any {
 		})
 }
 
-// Base description for video_generate across all backends.
+// Base description for video_generate across all services.
 const videoDescription = "Generate video from text, a still image or reference images (configured model). Pass `image_url` to animate an image or " +
 	"`reference_image_urls` for reference-to-video. Video edit/extend workflows are not part of this unified surface, so use a dedicated provider-specific " +
-	"tool when one is available. The user configures the backend and model family in /videos, and the agent does not pick them. Long-running generations " +
+	"tool when one is available. The user configures the service and default model in /videos, and `model` overrides the model for one call. Long-running generations " +
 	"may take 30 seconds to several minutes, and the call blocks until the video is ready. Returns the result in the `video` field, either an HTTP URL or an " +
 	"absolute file path. Reference it in your response using the current platform's file-delivery convention."
 
 func videoProperties() map[string]map[string]any {
 	return map[string]map[string]any{
 		"prompt":       tools.Property("string", "Text instruction describing the desired video, motion, subject, style, camera movement, etc."),
+		"model":        modelProperty(),
 		"duration":     tools.Property("integer", "Desired video duration in seconds. Providers clamp to their supported range. Omit for the provider default."),
 		"aspect_ratio": {"type": "string", "enum": generation.VideoAspects, "description": "Output aspect ratio.", "default": generation.DefaultVideoAspect},
 		"resolution":   {"type": "string", "enum": generation.VideoResolutions, "description": "Output resolution.", "default": generation.DefaultVideoResolution},
@@ -165,7 +170,7 @@ func videoSchemaFor(takes generation.VideoTakes, model *generation.Model) map[st
 	for _, note := range takes.Notes {
 		parts = append(parts, "- "+note)
 	}
-	properties := map[string]any{"prompt": static["prompt"]}
+	properties := map[string]any{"prompt": static["prompt"], "model": static["model"]}
 	if stills {
 		properties["image_url"] = tools.Property("string", "Public HTTPS URL for a still image to animate (image-to-video). Omit for text-to-video.")
 	}

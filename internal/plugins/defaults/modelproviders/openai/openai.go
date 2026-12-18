@@ -12,7 +12,7 @@ import (
 type signins struct{}
 
 func (signins) SignIns() []credentials.SignIn {
-	return []credentials.SignIn{openaicredentials.SignIn, openaicredentials.Borrowed}
+	return []credentials.SignIn{openaicredentials.SignIn(), openaicredentials.Borrowed}
 }
 
 // Register registers the OpenAI provider, credentials, model listings, and CLI sign-ins.

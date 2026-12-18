@@ -2,10 +2,8 @@
 
 package hevc
 
-var (
-	hasAVX2   = cpuidAVX2()
-	hasAVX512 = cpuidAVX512ICL()
-)
+// hasAVX2 and hasAVX512 report the CPU features the kernels need, which dspInit detects when the kernels are resolved.
+var hasAVX2, hasAVX512 bool
 
 func cpuidAVX2() bool
 
@@ -81,9 +79,12 @@ func turnIn8AVX2(dst *uint8, src *uint8, stride int)
 func turnOut8AVX2(dst *uint8, stride int, src *uint8)
 
 func dspInit(d *dspContext) {
+	hasAVX2, hasAVX512 = cpuidAVX2(), cpuidAVX512ICL()
 	if !hasAVX2 {
 		return
 	}
+
+	matrix := transMatrix32()
 
 	d.addResidual8 = func(dst []uint8, stride int, coef []int32, n, shift int) {
 		addResidual8AVX2(&dst[0], stride, &coef[0], n, shift)
@@ -94,7 +95,7 @@ func dspInit(d *dspContext) {
 	}
 
 	idctColsAsm = func(dst, src []int32, n int, rnd int32, shift int, lo, hi int32) {
-		idctCols8AVX2(&dst[0], &src[0], &transMatrix32[0][0], n, 32*(32/n), shift,
+		idctCols8AVX2(&dst[0], &src[0], &matrix[0][0], n, 32*(32/n), shift,
 			rnd, lo, hi)
 	}
 

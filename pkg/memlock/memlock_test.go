@@ -34,12 +34,16 @@ func moded(t *testing.T, m Mode) {
 // listed overrides the allowlist for the duration of t.
 func listed(t *testing.T, sections ...string) {
 	t.Helper()
-	was := allowed
-	allowed = map[string]bool{}
+	set := allowed()
+	was := maps.Clone(set)
+	clear(set)
 	for _, s := range sections {
-		allowed[s] = true
+		set[s] = true
 	}
-	t.Cleanup(func() { allowed = was })
+	t.Cleanup(func() {
+		clear(set)
+		maps.Copy(set, was)
+	})
 }
 
 // logged captures warning logs and resets warned sections for t.
@@ -467,5 +471,96 @@ func TestUnlockIfHeldReleasesOnlyTheCallersOwnHold(t *testing.T) {
 	<-done
 	if other.Locked() {
 		t.Fatal("the other goroutine's own unlock did not free the lock")
+	}
+}
+
+// TestSelfDeadlockPanics verifies self-deadlock panics for Lock, LockContext, RW.Lock, and RW.RLock.
+func TestSelfDeadlockPanics(t *testing.T) {
+	panicked := func(fn func()) bool {
+		done := make(chan bool, 1)
+		go func() {
+			done <- panics(fn)
+		}()
+		return <-done
+	}
+	l := New("stream")
+	if !panicked(func() {
+		l.Lock()
+		defer l.Unlock()
+		l.Lock()
+	}) {
+		t.Error("expected panic on Lock self-deadlock")
+	}
+	if !panicked(func() {
+		l.Lock()
+		defer l.Unlock()
+		_ = l.LockContext(context.Background())
+	}) {
+		t.Error("expected panic on LockContext(context.Background()) self-deadlock")
+	}
+	rw := NewRW("routes")
+	if !panicked(func() {
+		rw.Lock()
+		defer rw.Unlock()
+		rw.Lock()
+	}) {
+		t.Error("expected panic on RW.Lock write self-deadlock")
+	}
+	if !panicked(func() {
+		rw.RLock()
+		defer rw.RUnlock()
+		rw.Lock()
+	}) {
+		t.Error("expected panic on RW.Lock while owning RW.RLock")
+	}
+	if !panicked(func() {
+		rw.Lock()
+		defer rw.Unlock()
+		rw.RLock()
+	}) {
+		t.Error("expected panic on RW.RLock while owning RW.Lock")
+	}
+	if !panicked(func() {
+		rw.Lock()
+		defer rw.Unlock()
+		rw.RLocker().Lock()
+	}) {
+		t.Error("expected panic on RW.RLocker().Lock while owning RW.Lock")
+	}
+	if l.Locked() || rw.Locked() {
+		t.Fatal("locks remained locked after recovered self-deadlock")
+	}
+}
+
+// TestSplitGenericAndNamed verifies split ignores slashes inside generic type brackets and Named updates zero-value locks.
+func TestSplitGenericAndNamed(t *testing.T) {
+	for _, tc := range []struct {
+		full, pkg, fn string
+	}{
+		{
+			full: "github.com/nickheyer/icebath/v2/pkg/registry.(*List[github.com/nickheyer/icebath/v2/pkg/memlock.Lock]).All",
+			pkg:  "github.com/nickheyer/icebath/v2/pkg/registry",
+			fn:   "(*List[github.com/nickheyer/icebath/v2/pkg/memlock.Lock]).All",
+		},
+		{
+			full: "example.com/a/b.Fn[map[example.com/x/y.K]example.com/z/w.V]",
+			pkg:  "example.com/a/b",
+			fn:   "Fn[map[example.com/x/y.K]example.com/z/w.V]",
+		},
+	} {
+		pkg, fn := split(tc.full)
+		if pkg != tc.pkg || fn != tc.fn {
+			t.Errorf("split(%q) = (%q, %q), want (%q, %q)", tc.full, pkg, fn, tc.pkg, tc.fn)
+		}
+	}
+	var zero Lock
+	zero.Named("zero")
+	if got := zero.String(); got != `memlock "zero" unlocked` {
+		t.Errorf("zero.String() = %q", got)
+	}
+	var zeroRW RW
+	zeroRW.Named("zerorw")
+	if got := zeroRW.String(); got != `memlock "zerorw" unlocked` {
+		t.Errorf("zeroRW.String() = %q", got)
 	}
 }

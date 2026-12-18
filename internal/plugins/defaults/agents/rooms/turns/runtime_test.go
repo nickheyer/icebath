@@ -1343,3 +1343,165 @@ func TestARoomWithNoOwnerIsNotWorkedOn(t *testing.T) {
 	}
 	h.log(t, "astray", "with reply never started", "created", "user: Is anyone here?")
 }
+
+// TestShiftedPreservesBusyBackoffAndUnheldWakesOnlyPaused verifies unrelated Shifted wakes keep room.ErrBusy backoff intact while Unheld
+// clears only rooms held for a paused profile that resumed.
+func TestShiftedPreservesBusyBackoffAndUnheldWakesOnlyPaused(t *testing.T) {
+	h := build(t)
+	ctx := t.Context()
+	var mu sync.Mutex
+	pausedProfile := "default"
+	h.host.Pausing(func(p string) string {
+		mu.Lock()
+		defer mu.Unlock()
+		if p == pausedProfile {
+			return "paused for test"
+		}
+		return ""
+	})
+
+	r := New(h.config, h.store, h.host, h.shells, h.gate, h.points, nil, Helpers{})
+	r.idle = time.Hour
+	r.backOff("busy-room")
+	r.backOff("paused-room")
+	r.mu.Lock()
+	r.later["busy-room"] = time.Now().Add(time.Hour)
+	r.later["paused-room"] = time.Now().Add(time.Hour)
+	r.mu.Unlock()
+	r.holdPaused("paused-room", "default")
+
+	stopCtx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		r.Start(stopCtx, h.host)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		r.Close()
+		<-done
+	})
+
+	// Wait until loop has entered its wait select at least once.
+	h.wait(t, "runtime loop running", func() (string, bool) {
+		return "looking", r.Looking()
+	})
+
+	// An unrelated Shifted close while default is still paused must clear neither room's backoff or retry delay.
+	shifted := h.host.Shifted()
+	h.host.Unheld()
+	<-shifted
+	time.Sleep(50 * time.Millisecond)
+
+	r.mu.Lock()
+	_, busyBackoff := r.backoff["busy-room"]
+	_, busyLater := r.later["busy-room"]
+	_, pausedBackoff := r.backoff["paused-room"]
+	_, pausedLater := r.later["paused-room"]
+	r.mu.Unlock()
+	if !busyBackoff || !busyLater {
+		t.Fatalf("unrelated Shifted cleared busy-room backoff=%v later=%v", busyBackoff, busyLater)
+	}
+	if !pausedBackoff || !pausedLater {
+		t.Fatalf("Shifted while still paused cleared paused-room backoff=%v later=%v", pausedBackoff, pausedLater)
+	}
+
+	// Resuming default and calling Unheld clears only paused-room, keeping busy-room's backoff untouched.
+	mu.Lock()
+	pausedProfile = ""
+	mu.Unlock()
+	h.host.Unheld()
+
+	h.wait(t, "paused-room cleared after Unheld", func() (string, bool) {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		_, pb := r.backoff["paused-room"]
+		_, pl := r.later["paused-room"]
+		_, pp := r.paused["paused-room"]
+		return fmt.Sprintf("pb=%v pl=%v pp=%v", pb, pl, pp), !pb && !pl && !pp
+	})
+	r.mu.Lock()
+	_, busyBackoff = r.backoff["busy-room"]
+	_, busyLater = r.later["busy-room"]
+	r.mu.Unlock()
+	if !busyBackoff || !busyLater {
+		t.Fatalf("Unheld cleared busy-room backoff=%v later=%v, want preserved", busyBackoff, busyLater)
+	}
+}
+
+// TestPausedHeadSkipsWriteAndStartsFirstOnUnheld verifies next returns false without calling Start when the head task's local member is
+// paused, and starts the head task first once the profile resumes.
+func TestPausedHeadSkipsWriteAndStartsFirstOnUnheld(t *testing.T) {
+	h := build(t)
+	ctx := t.Context()
+	var mu sync.Mutex
+	pausedProfile := "default"
+	h.host.Pausing(func(p string) string {
+		mu.Lock()
+		defer mu.Unlock()
+		if p == pausedProfile {
+			return "paused for test"
+		}
+		return ""
+	})
+
+	found := h.room(t, "ordered",
+		room.Member{ID: "ann", Profile: "default", Handle: "ann", Name: "Ann"},
+		room.Member{ID: "bob", Profile: "work", Handle: "bob"})
+	draft, err := policy.Say(found, "m1", person, "", "Hello", nil)
+	fine(t, "drafting message", err)
+	said, _, err := h.store.Append(ctx, draft)
+	fine(t, "appending message", err)
+	for i, memberID := range []string{"ann", "bob"} {
+		id := room.Identity{Room: found.ID, Task: fmt.Sprintf("task-%d", i+1), Thread: policy.Thread, Turn: fmt.Sprintf("turn-%d", i+1)}
+		_, err := h.store.Admit(ctx, id, room.Work{Member: memberID, Discussion: said.ID, Source: said.Seq, Index: i, Prompt: "Hello",
+			Input: room.Input{Seqs: []int64{said.Seq}}, Seen: said.Seq}, said.Seq)
+		fine(t, "queueing "+memberID, err)
+	}
+	before, err := h.store.Tasks(ctx, found.ID, room.Queued)
+	fine(t, "reading queued tasks before next", err)
+	if len(before) != 2 || before[0].Work.Member != "ann" || before[1].Work.Member != "bob" {
+		t.Fatalf("unexpected initial queue: %+v", before)
+	}
+
+	r := New(h.config, h.store, h.host, h.shells, h.gate, h.points, nil, Helpers{})
+	lease, err := h.store.Acquire(ctx, found.Binding(), r.process(), room.LeaseTTL)
+	fine(t, "acquiring lease", err)
+	w := &worker{runtime: r, binding: found.Binding(), lease: lease}
+	if w.next(ctx, found) {
+		t.Fatal("next() returned true while head member is paused, want false")
+	}
+	fine(t, "releasing lease", h.store.Release(ctx, lease))
+
+	after, err := h.store.Tasks(ctx, found.ID, room.Queued)
+	fine(t, "reading queued tasks after next", err)
+	if len(after) != 2 || after[0].Generation != 0 || after[1].Generation != 0 || !after[0].Updated.Equal(before[0].Updated) ||
+		!after[1].Updated.Equal(before[1].Updated) {
+		t.Fatalf("next() mutated store while head was paused: before=%+v after=%+v", before, after)
+	}
+	r.mu.Lock()
+	gotPaused := r.paused[found.ID]
+	r.mu.Unlock()
+	equal(t, "paused profile recorded for room", gotPaused, "default")
+
+	h.agent.will("ordered", "ann", act{text: "First."})
+	h.agent.will("ordered", "bob", act{text: "Second."})
+	hosted := h.hosted()
+	h.wait(t, "hosted runtime records paused room", func() (string, bool) {
+		hosted.mu.Lock()
+		defer hosted.mu.Unlock()
+		return hosted.paused[found.ID], hosted.paused[found.ID] == "default"
+	})
+	mu.Lock()
+	pausedProfile = ""
+	mu.Unlock()
+	h.host.Unheld()
+
+	h.wait(t, "ordered room finishes both replies", func() (string, bool) {
+		runs := h.agent.runs("ordered")
+		return fmt.Sprintf("runs=%d", len(runs)), len(runs) >= 2
+	})
+	runs := h.agent.runs("ordered")
+	equal(t, "first reply after Unheld", runs[0].Profile, "default")
+	equal(t, "second reply after Unheld", runs[1].Profile, "work")
+}

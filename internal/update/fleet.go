@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/rs/zerolog/log"
@@ -43,17 +44,19 @@ type Member struct {
 
 // serves reports whether running carries the build target: the same commit, or for a source checkout a later commit that contains
 // target's commit, such as a hotfix carried on top of it. An unknown answer is false, because it is no evidence that running serves the
-// update. Without commits on both sides the versions must match.
-func serves(running, target install.Build, checkout string) bool {
+// update. Without commits on both sides the versions must match. checkout returns the installation's source checkout, and serves calls
+// it only when the commits differ. A probe that ctx ends answers false, so a caller that acts on false checks ctx first.
+func serves(ctx context.Context, running, target install.Build, checkout func() string) bool {
 	switch {
 	case running.Commit != "" && target.Commit != "":
 		if sameCommit(running.Commit, target.Commit) {
 			return running.Version == target.Version || !running.Modified && !target.Modified
 		}
-		if checkout == "" {
+		root := checkout()
+		if root == "" {
 			return false
 		}
-		return contained(checkout, target.Commit, running.Commit)
+		return contained(ctx, root, target.Commit, running.Commit)
 	case running.Commit == "" && target.Commit == "":
 		return running.Version != "" && running.Version == target.Version
 	}
@@ -71,8 +74,8 @@ func sameCommit(a, b string) bool {
 // contained reports whether commit is an ancestor of (or equal to) head in the checkout. The probe never asks a partial clone's
 // promisor remote for a missing commit: a commit the checkout lacks is not contained, and fetching it on demand would download its whole
 // history.
-func contained(checkout, commit, head string) bool {
-	ctx, cancel := context.WithTimeout(context.Background(), containsWait)
+func contained(ctx context.Context, checkout, commit, head string) bool {
+	ctx, cancel := context.WithTimeout(ctx, containsWait)
 	defer cancel()
 	env := gitEnv()
 	env["GIT_NO_LAZY_FETCH"] = "1"
@@ -80,33 +83,40 @@ func contained(checkout, commit, head string) bool {
 	return err == nil && result.Code == 0
 }
 
-// installed returns the build installed on disk for this installation, or false when it cannot be read.
-func installed(in install.Install) (install.Build, bool) {
-	if in.Program == "" {
+// installed reads the build from the installed binary at program, and reports false when it cannot read it.
+func installed(program string) (install.Build, bool) {
+	if program == "" {
 		return install.Build{}, false
 	}
-	b, err := install.Read(in.Program)
+	b, err := install.Read(program)
 	return b, err == nil
 }
 
 // Fleet returns every live icebath process and whether it runs the build installed on disk, with that build when it can be read.
 func (u *Updater) Fleet() ([]Member, install.Build, bool) {
-	in, id := install.Current(), install.ID()
-	disk, known := installed(in)
+	disk, known := installed(install.Program())
+	return u.members(context.Background(), disk, known), disk, known
+}
+
+// members returns every live icebath process and whether it runs disk, the build installed on disk when known. This installation's
+// source checkout is looked up once, and only for a process on another commit.
+func (u *Updater) members(ctx context.Context, disk install.Build, known bool) []Member {
+	id := install.ID()
+	checkout := sync.OnceValue(func() string { return install.Source(ctx) })
 	var out []Member
 	for _, p := range install.Processes() {
 		m := Member{Process: p, Self: p.PID == os.Getpid()}
 		switch {
 		case p.Install != id:
 			m.State = External
-		case !known || serves(p.Build, disk, in.Checkout):
+		case !known || serves(ctx, p.Build, disk, checkout):
 			m.State = Fresh
 		default:
 			m.State = Behind
 		}
 		out = append(out, m)
 	}
-	return out, disk, known
+	return out
 }
 
 // staleSaid describes the processes of this installation that still run an older build than the one installed on disk.
@@ -142,7 +152,7 @@ func (u *Updater) Restart(ctx context.Context, tell func(string)) ([]string, err
 // back on the installed build.
 func (u *Updater) RestartAsked(ctx context.Context, tell func(string), ask Asker) ([]string, error) {
 	id, in := install.ID(), install.Current()
-	disk, known := installed(in)
+	disk, known := installed(in.Program)
 	if !known {
 		return nil, fmt.Errorf("The installed binary at %s cannot be read, so icebath cannot tell which servers run an older build.",
 			cmp.Or(in.Program, "its install location"))
@@ -230,31 +240,51 @@ func (u *Updater) RestartAsked(ctx context.Context, tell func(string), ask Asker
 	if len(lines) == told {
 		say("Every icebath server of this installation runs " + disk.Shown() + ".")
 	}
-	u.settleFleet(disk)
+	u.settleFleet(ctx, func() (install.Build, bool) { return disk, true })
 	return lines, nil
 }
 
-// settleFleet discharges the restart obligation of the latest update once no server of this installation runs an older build: its
-// restart follow-ups and actions go, and a partial outcome becomes a success when nothing else is left.
-func (u *Updater) settleFleet(disk install.Build) {
-	members, _, _ := u.Fleet()
-	for _, m := range members {
+// settleFleet discharges the restart obligation that the newest update receipt records, once no server in this installation runs an
+// older build than the installed one, which disk reads from the binary. When that receipt does not owe a restart, settleFleet returns
+// before it reads the binary or compares any process.
+func (u *Updater) settleFleet(ctx context.Context, disk func() (install.Build, bool)) {
+	receipts := readReceipts(u.receipts(), install.ID())
+	if len(receipts) == 0 || receipts[0].To == nil || !owesRestart(receipts[0]) {
+		return
+	}
+	built, known := disk()
+	if !known {
+		return
+	}
+	for _, m := range u.members(ctx, built, true) {
 		if m.State == Behind && m.Purpose == install.Server && !m.Self {
 			return
 		}
 	}
-	receipts := readReceipts(u.receipts(), install.ID())
-	if len(receipts) == 0 || receipts[0].To == nil || !serves(disk, *receipts[0].To, install.Current().Checkout) {
+	if !serves(ctx, built, *receipts[0].To, func() string { return install.Source(ctx) }) || ctx.Err() != nil {
 		return
 	}
-	u.amend(receipts[0].ID, func(r *Receipt) {
-		restarts := func(f Followup) bool { return f.Step == StepRestart }
-		r.Followups = slices.DeleteFunc(r.Followups, restarts)
-		r.Actions = slices.DeleteFunc(r.Actions, restarts)
-		if r.Outcome == Partial && len(r.Followups) == 0 && len(r.Actions) == 0 {
-			r.Outcome = Success
-		}
-	})
+	u.amend(receipts[0].ID, dischargeRestart)
+}
+
+// restartStep reports whether f is a restart follow-up or action.
+func restartStep(f Followup) bool {
+	return f.Step == StepRestart
+}
+
+// owesRestart reports whether dischargeRestart would change r.
+func owesRestart(r Receipt) bool {
+	return slices.ContainsFunc(r.Followups, restartStep) || slices.ContainsFunc(r.Actions, restartStep) ||
+		r.Outcome == Partial && len(r.Followups) == 0 && len(r.Actions) == 0
+}
+
+// dischargeRestart drops the restart follow-ups and actions of r, and turns a partial outcome into a success when nothing else is left.
+func dischargeRestart(r *Receipt) {
+	r.Followups = slices.DeleteFunc(r.Followups, restartStep)
+	r.Actions = slices.DeleteFunc(r.Actions, restartStep)
+	if r.Outcome == Partial && len(r.Followups) == 0 && len(r.Actions) == 0 {
+		r.Outcome = Success
+	}
 }
 
 // restartSelf restarts this server under its supervisor sup once the work in progress finishes, as an update restart, or at once when now
@@ -392,16 +422,15 @@ func (u *Updater) refreshFolder(ctx context.Context, program string) (string, er
 // server started by hand, or under a definition icebath did not write, leaves the definition alone.
 func (u *Updater) ownDefinition(ctx context.Context) {
 	here := u.presence()
-	if here == nil || here.Self().Purpose != install.Server {
+	if ctx.Err() != nil || here == nil || here.Self().Purpose != install.Server {
 		return
 	}
-	if disk, ok := installed(install.Current()); ok {
-		u.settleFleet(disk)
-	}
-	if here.Self().Supervisor.Kind == "" {
+	program := install.Program()
+	u.settleFleet(ctx, func() (install.Build, bool) { return installed(program) })
+	if ctx.Err() != nil || here.Self().Supervisor.Kind == "" {
 		return
 	}
-	line, err := u.refreshFolder(ctx, install.Current().Program)
+	line, err := u.refreshFolder(ctx, program)
 	switch {
 	case err != nil:
 		log.Warn().Err(err).Msg("The service definition of this server could not be rewritten for this build")

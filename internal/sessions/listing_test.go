@@ -102,3 +102,20 @@ func TestRecentTimeout(t *testing.T) {
 		t.Errorf("negative timeout Error() = %q, want %q", (&RecentTimeout{Timeout: -time.Second}).Error(), want)
 	}
 }
+
+// TestMomentSpelledUnits verifies spelled-out, day, and week durations count back from the given time and unknown units are refused.
+func TestMomentSpelledUnits(t *testing.T) {
+	now := time.Date(2026, time.July, 5, 12, 0, 0, 0, time.UTC)
+	for raw, want := range map[string]time.Time{
+		"2 weeks": now.Add(-14 * 24 * time.Hour),
+		"1.5d":    now.Add(-36 * time.Hour),
+		"3 Hours": now.Add(-3 * time.Hour),
+	} {
+		if got, ok := Moment(raw, now, time.UTC); !ok || !got.Equal(want) {
+			t.Errorf("Moment(%q) = %v, %t, want %v, true", raw, got, ok, want)
+		}
+	}
+	if got, ok := Moment("3 fortnights", now, time.UTC); ok {
+		t.Errorf("Moment(3 fortnights) = %v, true, want false", got)
+	}
+}

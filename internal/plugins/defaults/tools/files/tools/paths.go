@@ -5,7 +5,6 @@ import (
 	"os/user"
 	"path"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"strings"
 
@@ -173,16 +172,18 @@ func ntRefusal(p, verb string) string {
 		"absolute path instead."
 }
 
-var msysDrive = regexp.MustCompile(`^/(?:(?:cygdrive|mnt)/)?([a-zA-Z])(/.*)?$`)
+// msysDrive matches a Git Bash drive path such as /c/Users, /cygdrive/c or /mnt/c, compiled on first use.
+var msysDrive = lazyRegexp(`^/(?:(?:cygdrive|mnt)/)?([a-zA-Z])(/.*)?$`)
 
-var nativeDrive = regexp.MustCompile(`^([A-Za-z]):[\\/]?(.*)$`)
+// nativeDrive matches a native Windows drive path such as C:\Users, compiled on first use.
+var nativeDrive = lazyRegexp(`^([A-Za-z]):[\\/]?(.*)$`)
 
 // msysToWindowsFor returns a Git Bash drive path in native Windows form when win is true, and other paths unchanged.
 func msysToWindowsFor(p string, win bool) string {
 	if !win || p == "" {
 		return p
 	}
-	m := msysDrive.FindStringSubmatch(p)
+	m := msysDrive().FindStringSubmatch(p)
 	if m == nil {
 		return p
 	}
@@ -203,7 +204,7 @@ func bashPathFor(p string, win bool) string {
 	if !win || p == "" {
 		return p
 	}
-	if m := nativeDrive.FindStringSubmatch(p); m != nil {
+	if m := nativeDrive().FindStringSubmatch(p); m != nil {
 		p = "/" + strings.ToLower(m[1]) + "/" + strings.TrimLeft(strings.ReplaceAll(m[2], `\`, "/"), "/")
 	}
 	return strings.ReplaceAll(p, `\`, "/")
@@ -229,10 +230,7 @@ func (o *ops) hostTilde(p string) string {
 		}
 		return p
 	}
-	var home string
-	if o.r != nil && o.r.terminal != nil {
-		home = o.r.terminal.ChildEnv(o.cfg, nil)["HOME"]
-	}
+	home := o.r.terminal.ChildEnv(o.cfg, nil)["HOME"]
 	if home == "" {
 		home, _ = os.UserHomeDir()
 	}
@@ -347,7 +345,7 @@ func (o *ops) sandboxPath(p string) string {
 		}
 		return p
 	}
-	if !userName.MatchString(name) {
+	if !userName().MatchString(name) {
 		return p
 	}
 	result := o.exec("echo ~"+name, "", 0)
@@ -357,7 +355,8 @@ func (o *ops) sandboxPath(p string) string {
 	return p
 }
 
-var userName = regexp.MustCompile(`^[a-zA-Z0-9._-]+$`)
+// userName matches a user name that ~name expansion may pass to the shell, compiled on first use.
+var userName = lazyRegexp(`^[a-zA-Z0-9._-]+$`)
 
 // sandboxHome returns the sandbox user's home directory, querying $HOME once if not declared by the backend.
 func (o *ops) sandboxHome() string {

@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/codexappserver/appserver"
 	codexapptransport "github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/codexappserver/transport"
@@ -52,14 +53,14 @@ func commandLine(call toolsapp.Call) string {
 	return line
 }
 
-// exitLine matches a trailing exit code line appended to command output.
-var exitLine = regexp.MustCompile(`\n?\[exit code (-?\d+)\]\s*$`)
+// exitLine matches a trailing exit code line appended to command output, compiled on first use.
+var exitLine = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`\n?\[exit code (-?\d+)\]\s*$`) })
 
 // commandResult formats command output and exit status, folding long output under the final line.
 func commandResult(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	text := call.Result
 	code := 0
-	if found := exitLine.FindStringSubmatch(text); found != nil {
+	if found := exitLine().FindStringSubmatch(text); found != nil {
 		code, _ = strconv.Atoi(found[1])
 		text = text[:len(text)-len(found[0])]
 	}

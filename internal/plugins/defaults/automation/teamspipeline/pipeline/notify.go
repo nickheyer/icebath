@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	graph "github.com/nickheyer/icebath/v2/pkg/msgraph"
@@ -12,14 +13,25 @@ import (
 
 // Microsoft Graph resource path patterns for organizer, meeting, transcript, and recording IDs.
 var (
-	usersMeeting = regexp.MustCompile(`(?i)(?:^|/)users(?:\('([^']+)'\)|/([^/'()]+))/onlineMeetings(?:\('([^']+)'\)|/([^/'?]+))`)
-	commMeeting  = regexp.MustCompile(`(?i)(?:^|/)communications/onlineMeetings(?:\('([^']+)'\)|/([^/'?]+))`)
-	transcriptOf = regexp.MustCompile(`(?i)/transcripts(?:\('([^']+)'\)|/([^/'?]+))`)
-	recordingOf  = regexp.MustCompile(`(?i)/recordings(?:\('([^']+)'\)|/([^/'?]+))`)
+	usersMeeting = lazyRegexp(`(?i)(?:^|/)users(?:\('([^']+)'\)|/([^/'()]+))/onlineMeetings(?:\('([^']+)'\)|/([^/'?]+))`)
+	commMeeting  = lazyRegexp(`(?i)(?:^|/)communications/onlineMeetings(?:\('([^']+)'\)|/([^/'?]+))`)
+	transcriptOf = lazyRegexp(`(?i)/transcripts(?:\('([^']+)'\)|/([^/'?]+))`)
+	recordingOf  = lazyRegexp(`(?i)/recordings(?:\('([^']+)'\)|/([^/'?]+))`)
 )
 
-// Collection endpoint names that must not be treated as meeting IDs.
-var collections = map[string]bool{"getalltranscripts": true, "getallrecordings": true, "transcripts": true, "recordings": true}
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
+
+// collectionName reports whether a lowercase path segment is a collection endpoint, which must not be treated as a meeting ID.
+func collectionName(segment string) bool {
+	switch segment {
+	case "getalltranscripts", "getallrecordings", "transcripts", "recordings":
+		return true
+	}
+	return false
+}
 
 // matched returns the first non-empty path-unescaped capture group from m.
 func matched(m []string, groups ...int) string {
@@ -40,15 +52,16 @@ func matched(m []string, groups ...int) string {
 
 // parseResource extracts organizer, meeting, transcript, and recording IDs from a Graph resource string.
 func parseResource(text string) (organizer, meeting, transcript, recording string) {
-	users := usersMeeting.FindStringSubmatch(text)
+	users := usersMeeting().FindStringSubmatch(text)
 	meeting = matched(users, 3, 4)
 	if meeting == "" {
-		meeting = matched(commMeeting.FindStringSubmatch(text), 1, 2)
+		meeting = matched(commMeeting().FindStringSubmatch(text), 1, 2)
 	}
-	if collections[strings.ToLower(meeting)] {
+	if collectionName(strings.ToLower(meeting)) {
 		meeting = ""
 	}
-	return matched(users, 1, 2), meeting, matched(transcriptOf.FindStringSubmatch(text), 1, 2), matched(recordingOf.FindStringSubmatch(text), 1, 2)
+	return matched(users, 1, 2), meeting, matched(transcriptOf().FindStringSubmatch(text), 1, 2),
+		matched(recordingOf().FindStringSubmatch(text), 1, 2)
 }
 
 // transcriptID reports whether value or kind identifies a transcript rather than a meeting.

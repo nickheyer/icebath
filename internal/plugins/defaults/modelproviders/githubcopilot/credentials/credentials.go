@@ -56,8 +56,8 @@ var variables = []string{githubcopilotconfig.CopilotTokenEnv, githubcopilotconfi
 // Error substrings indicating the exchanged Copilot token is stale or degraded for the requested model.
 var staleMarkers = []string{"model_not_available_for_integrator", "not available for integrator", "model_not_supported", "the requested model is not supported"}
 
-// Matches the proxy-ep field in an exchanged token to extract the account API host.
-var proxyEndpoint = regexp.MustCompile(`(?:^|;)\s*proxy-ep=([^;\s]+)`)
+// Matches the proxy-ep field in an exchanged token to extract the account API host, compiled on first use.
+var proxyEndpoint = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?:^|;)\s*proxy-ep=([^;\s]+)`) })
 
 // Exchanged Copilot API token, its expiration timestamp, and the account API base URL.
 type exchanged struct {
@@ -107,31 +107,59 @@ func (s *source) id(account credentials.Account, githubToken string) string {
 // tokenCache is the profile file, relative to the profile folder, caching exchanged Copilot tokens.
 const tokenCache = "cache/copilot_jwt.json"
 
-// file returns the per-profile cache file path for exchanged Copilot tokens.
+// file returns the per-profile cache file path for exchanged Copilot tokens, or "" when unbound.
 func (s *source) file(profile string) string {
+	if s.config == nil || profile == "" {
+		return ""
+	}
 	return filepath.Join(s.config.ProfileDir(profile), filepath.FromSlash(tokenCache))
 }
 
-// acp resolves GitHub token credentials from environment variables for the copilot-acp CLI provider.
+// acp locates the local Copilot CLI binary for Copilot CLI program accounts.
 type acp struct{}
 
 func (acp) Credential(account credentials.Account) (credentials.Credential, bool) {
-	if account.Spec() != githubcopilotconfig.ACPName {
+	if account.Spec() != githubcopilotconfig.CopilotName || account.Program() != githubcopilotconfig.Program {
 		return credentials.Credential{}, false
 	}
-	vars := variables
-	if !chosen(account) {
-		vars = []string{githubcopilotconfig.CopilotTokenEnv}
+	if account.Ignores(githubcopilotconfig.Program) {
+		return credentials.Credential{}, false
 	}
-	for _, variable := range vars {
-		if found, ok := account.Lookup("", variable); ok {
-			if supported, _ := Supported(found.APIKey); supported {
-				found.Auth = provider.AuthOAuth
-				return found, true
-			}
-		}
+	command, _, err := account.Provider.Launch(account.Provider.Settings.LookupEnv)
+	if err != nil || command == "" {
+		return credentials.Credential{}, false
 	}
-	return credentials.Credential{}, false
+	found, ok := provider.Locate(command, account.Provider.Settings.LookupEnv)
+	if !ok {
+		return credentials.Credential{}, false
+	}
+	return credentials.Credential{
+		BaseURL: githubcopilotconfig.ACPBaseURL,
+		Auth:    provider.AuthOAuth,
+		Origin:  credentials.External,
+		Source:  found,
+		Program: true,
+	}, true
+}
+
+func (acp) Why(account credentials.Account) (string, bool) {
+	if account.Spec() != githubcopilotconfig.CopilotName || account.Program() != githubcopilotconfig.Program {
+		return "", false
+	}
+	if account.Ignores(githubcopilotconfig.Program) {
+		return "Copilot CLI is turned off for this account.", true
+	}
+	command, _, err := account.Provider.Launch(account.Provider.Settings.LookupEnv)
+	switch {
+	case err != nil:
+		return err.Error(), true
+	case command == "":
+		return "No Copilot CLI command is configured. Set CLI command in /providers.", true
+	}
+	if _, ok := provider.Locate(command, account.Provider.Settings.LookupEnv); ok {
+		return "", false
+	}
+	return "Executable " + command + " was not found. Install it with npm install -g @github/copilot, or set COPILOT_CLI_PATH to its path.", true
 }
 
 // Supported reports whether the Copilot API accepts token, returning a reason if not.
@@ -152,11 +180,11 @@ func Supported(token string) (bool, string) {
 	return false, "Unsupported GitHub token prefix. Use a token starting with " + strings.Join(prefixes, ", ") + "."
 }
 
-// Tracks unsupported env-var tokens already logged so each (variable, token) pair warns only once.
-var told = struct {
+// Tracks unsupported env-var tokens already logged so each (variable, token) pair warns only once. The map is made on the first warning.
+var told struct {
 	sync.Mutex
 	by map[string]bool
-}{by: map[string]bool{}}
+}
 
 // Maximum tracked unsupported tokens before resetting the warning cache.
 const toldLimit = 64
@@ -167,6 +195,9 @@ func tell(variable, token, why string) {
 	told.Lock()
 	seen := told.by[key]
 	if !seen {
+		if told.by == nil {
+			told.by = map[string]bool{}
+		}
 		if len(told.by) >= toldLimit {
 			clear(told.by)
 		}
@@ -178,14 +209,14 @@ func tell(variable, token, why string) {
 	}
 }
 
-// raw returns the account API key or the first supported GitHub token from environment variables.
-func raw(account credentials.Account) (credentials.Credential, bool) {
+// raw returns the account API key or the first supported GitHub token from environment variables, along with the variable name if from env.
+func raw(account credentials.Account) (credentials.Credential, string, bool) {
 	if found, ok := account.Lookup(providerconfig.APIKeyField); ok {
 		if supported, _ := Supported(found.APIKey); supported {
-			return found, true
+			return found, "", true
 		}
 	}
-	configured := chosen(account)
+	configured := account.Name != "" || account.Provider.Settings.Prefix() != ""
 	vars := variables
 	if !configured {
 		vars = []string{githubcopilotconfig.CopilotTokenEnv}
@@ -196,17 +227,23 @@ func raw(account credentials.Account) (credentials.Credential, bool) {
 			continue
 		}
 		if supported, why := Supported(found.APIKey); supported {
-			return found, true
+			return found, variable, true
 		} else if configured {
 			tell(variable, found.APIKey, why)
 		}
 	}
-	return credentials.Credential{}, false
+	return credentials.Credential{}, "", false
+}
+
+// fromCopilotVariable reports whether account resolves its token from the Copilot-specific environment variable.
+func fromCopilotVariable(account credentials.Account) bool {
+	_, variable, ok := raw(account)
+	return ok && variable == githubcopilotconfig.CopilotTokenEnv
 }
 
 // chosen reports whether the profile explicitly configured Copilot, allowing token exchange.
 func chosen(account credentials.Account) bool {
-	return account.Name != "" || account.Provider.Settings.Prefix() != ""
+	return account.Name != "" || account.Provider.Settings.Prefix() != "" || fromCopilotVariable(account)
 }
 
 func fingerprint(token string) string {
@@ -231,10 +268,10 @@ func authKind(token string) provider.AuthKind {
 
 // Credential returns the exchanged Copilot API token when valid, never falling back to raw ghu_/gho_ OAuth tokens after an exchange failure.
 func (s *source) Credential(account credentials.Account) (credentials.Credential, bool) {
-	if account.Spec() != githubcopilotconfig.CopilotName {
+	if account.Spec() != githubcopilotconfig.CopilotName || account.Program() != "" {
 		return credentials.Credential{}, false
 	}
-	found, ok := raw(account)
+	found, _, ok := raw(account)
 	if !ok {
 		return credentials.Credential{}, false
 	}
@@ -243,16 +280,6 @@ func (s *source) Credential(account credentials.Account) (credentials.Credential
 	// Environment-variable tokens have no sign-in user identity, so fall back to the token fingerprint.
 	if found.Identity == "" && account.Name == "" {
 		found.Identity = credentials.Fingerprint(rawToken)
-	}
-	if !chosen(account) {
-		if found.Auth == provider.AuthOAuth {
-			found.APIKey = ""
-			found.Expires = time.Unix(1, 0)
-			found.Token = func(context.Context) (string, error) {
-				return "", errors.New("Add GitHub Copilot in /providers before exchanging OAuth tokens.")
-			}
-		}
-		return found, true
 	}
 	key := s.id(account, rawToken)
 	if token, ok := s.cached(key); ok {
@@ -315,10 +342,10 @@ func (s *source) failed(id string) (string, bool) {
 }
 
 func (s *source) Why(account credentials.Account) (string, bool) {
-	if account.Spec() != githubcopilotconfig.CopilotName || !chosen(account) {
+	if account.Spec() != githubcopilotconfig.CopilotName || account.Program() != "" || !chosen(account) {
 		return "", false
 	}
-	found, ok := raw(account)
+	found, _, ok := raw(account)
 	if !ok {
 		return "", false
 	}
@@ -337,7 +364,11 @@ func (s *source) cached(id string) (exchanged, bool) {
 		return token, true
 	}
 	profile, hash, _ := strings.Cut(id, "/")
-	expiries := s.expiries.Read(s.file(profile), func() map[string]float64 {
+	file := s.file(profile)
+	if file == "" {
+		return exchanged{}, false
+	}
+	expiries := s.expiries.Read(file, func() map[string]float64 {
 		out := map[string]float64{}
 		for kept, token := range s.load(profile) {
 			if token.Token != "" {
@@ -361,7 +392,11 @@ func (s *source) cached(id string) (exchanged, bool) {
 // load reads cached exchanged tokens for profile, keyed by GitHub token hash.
 func (s *source) load(profile string) map[string]exchanged {
 	stored := map[string]exchanged{}
-	raw, err := os.ReadFile(s.file(profile))
+	file := s.file(profile)
+	if file == "" {
+		return stored
+	}
+	raw, err := os.ReadFile(file)
 	if err != nil || len(raw) > 1<<20 {
 		return stored
 	}
@@ -373,6 +408,9 @@ func (s *source) load(profile string) map[string]exchanged {
 func (s *source) save(id string, token exchanged) {
 	profile, hash, _ := strings.Cut(id, "/")
 	file := s.file(profile)
+	if file == "" {
+		return
+	}
 	release, err := fsx.Lock(context.Background(), file+".lock", 5*time.Second)
 	if err != nil {
 		log.Debug().Err(err).Msg("Failed to save exchanged Copilot token")
@@ -402,10 +440,10 @@ func (s *source) save(id string, token exchanged) {
 
 // Due reports whether the account needs a token exchange and is not in a failure cooldown.
 func (s *source) Due(account credentials.Account) bool {
-	if account.Spec() != githubcopilotconfig.CopilotName || !chosen(account) {
+	if account.Spec() != githubcopilotconfig.CopilotName || account.Program() != "" || !chosen(account) {
 		return false
 	}
-	found, ok := raw(account)
+	found, _, ok := raw(account)
 	if !ok {
 		return false
 	}
@@ -423,10 +461,10 @@ func (s *source) Due(account credentials.Account) bool {
 // exchange fails. A fresh token is only renewed because the provider turned it down, so it is dropped before the exchange and the
 // renewal never answers with it again.
 func (s *source) Renew(ctx context.Context, account credentials.Account) (bool, error) {
-	if account.Spec() != githubcopilotconfig.CopilotName || !chosen(account) {
+	if account.Spec() != githubcopilotconfig.CopilotName || account.Program() != "" || !chosen(account) {
 		return false, nil
 	}
-	found, ok := raw(account)
+	found, _, ok := raw(account)
 	if !ok {
 		return false, nil
 	}
@@ -507,7 +545,7 @@ func (s *source) Renew(ctx context.Context, account credentials.Account) (bool, 
 
 // Stale reports whether a 400 API error indicates the exchanged token is stale for the requested model.
 func (s *source) Stale(account credentials.Account, failure *provider.APIError) bool {
-	if account.Spec() != githubcopilotconfig.CopilotName {
+	if account.Spec() != githubcopilotconfig.CopilotName || account.Program() != "" {
 		return false
 	}
 	text := strings.ToLower(failure.Message)
@@ -600,7 +638,7 @@ func once(ctx context.Context, env httpx.Env, githubToken string) (exchanged, in
 
 // account extracts the Copilot API base URL from the token's proxy-ep field, replacing a proxy. prefix with api.
 func account(token string) string {
-	match := proxyEndpoint.FindStringSubmatch(token)
+	match := proxyEndpoint().FindStringSubmatch(token)
 	if match == nil {
 		return ""
 	}
@@ -612,7 +650,24 @@ func account(token string) string {
 }
 
 // SignIn runs the GitHub device-code OAuth flow for Copilot and validates the resulting token.
-var SignIn = credentials.SignIn{Spec: githubcopilotconfig.CopilotName, Title: "GitHub device code sign-in", Type: credentials.OAuth, Run: signIn}
+var SignIn = credentials.SignIn{
+	Spec:  githubcopilotconfig.CopilotName,
+	Title: "GitHub sign-in",
+	About: "Sign in with your GitHub account in the browser",
+	Type:  credentials.OAuth,
+	Run:   signIn,
+}
+
+// Program connects the local Copilot CLI over the Agent Client Protocol.
+var Program = credentials.SignIn{
+	Spec:  githubcopilotconfig.CopilotName,
+	Title: githubcopilotconfig.Program,
+	About: "Run the local Copilot CLI over ACP",
+	Type:  githubcopilotconfig.ProgramType,
+	Run: func(*credentials.Prompter) (credentials.Signed, error) {
+		return credentials.Signed{Fields: map[string]any{providerconfig.Program: githubcopilotconfig.Program}}, nil
+	},
+}
 
 func signIn(p *credentials.Prompter) (credentials.Signed, error) {
 	client := credentials.Client(p.Env, 15*time.Second)

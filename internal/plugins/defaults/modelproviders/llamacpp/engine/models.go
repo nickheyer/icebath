@@ -92,12 +92,13 @@ func (e *Engine) Models() []Model {
 		}
 	}
 	var out []Model
+	parts := gguf.SplitPart()
 	for _, entry := range entries {
 		name := entry.Name()
 		if entry.IsDir() || !strings.EqualFold(filepath.Ext(name), ".gguf") {
 			continue
 		}
-		if m := gguf.SplitPart.FindStringSubmatch(name); m != nil && m[1] != "00001" {
+		if m := parts.FindStringSubmatch(name); m != nil && m[1] != "00001" {
 			continue
 		}
 		path := filepath.Join(dir, name)
@@ -260,7 +261,7 @@ func (e *Engine) Delete(ctx context.Context, cfg *config.Config, id string) erro
 		return fmt.Errorf("Local model %s not found.", id)
 	}
 	if r, running := e.Running(); running {
-		if listed, err := e.Listed(ctx, r); err == nil && (resident[status(listed, id)] || status(listed, id) == "loading") {
+		if listed, err := e.Listed(ctx, r); err == nil && (resident(status(listed, id)) || status(listed, id) == "loading") {
 			if err := e.Unload(ctx, r, id); err != nil {
 				return err
 			}

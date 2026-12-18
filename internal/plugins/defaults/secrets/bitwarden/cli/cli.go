@@ -37,10 +37,15 @@ var regions = [][3]string{
 	{"EU cloud", "https://vault.bitwarden.eu", "https://vault.bitwarden.eu"},
 }
 
-// Troubleshooting hints printed below failed project list responses, keyed by failure cause.
-var hints = map[string]string{
-	"region": "  This usually means the token is for another Bitwarden region. Run icebath secrets bitwarden setup and pick your region.",
-	"token":  "  This usually means the access token is wrong or was revoked. Check it in the Bitwarden web app.",
+// hints returns the troubleshooting hint printed below a failed project list response for a failure cause, or an empty string for none.
+func hints(cause string) string {
+	switch cause {
+	case "region":
+		return "  This usually means the token is for another Bitwarden region. Run icebath secrets bitwarden setup and pick your region."
+	case "token":
+		return "  This usually means the access token is wrong or was revoked. Check it in the Bitwarden web app."
+	}
+	return ""
 }
 
 // installed prints the installed bws binary path and optional version.
@@ -261,7 +266,7 @@ func (b bitwarden) region(c *cli.Console, given, existing string) (string, bool)
 // refused prints a project listing failure and its associated troubleshooting hint.
 func refused(c *cli.Console, failure *bitwardenv1.Failure) {
 	c.Failure(strs.Sentence(failure.GetText()))
-	if hint := hints[failure.GetCause()]; hint != "" {
+	if hint := hints(failure.GetCause()); hint != "" {
 		c.Say(hint, cli.Yellow)
 	}
 }

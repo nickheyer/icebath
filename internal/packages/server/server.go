@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 
 	"connectrpc.com/connect/v2"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -31,14 +32,16 @@ func (s *service) Mount(services *connect.Server) {
 }
 
 // tones maps internal package tones to protobuf line tones.
-var tones = map[packages.Tone]packagesv1.Tone{
-	packages.TonePlain: packagesv1.Tone_TONE_UNSPECIFIED,
-	packages.ToneStep:  packagesv1.Tone_TONE_STEP,
-	packages.ToneGood:  packagesv1.Tone_TONE_GOOD,
-	packages.ToneWarn:  packagesv1.Tone_TONE_WARN,
-	packages.ToneBad:   packagesv1.Tone_TONE_BAD,
-	packages.ToneDim:   packagesv1.Tone_TONE_DIM,
-}
+var tones = sync.OnceValue(func() map[packages.Tone]packagesv1.Tone {
+	return map[packages.Tone]packagesv1.Tone{
+		packages.TonePlain: packagesv1.Tone_TONE_UNSPECIFIED,
+		packages.ToneStep:  packagesv1.Tone_TONE_STEP,
+		packages.ToneGood:  packagesv1.Tone_TONE_GOOD,
+		packages.ToneWarn:  packagesv1.Tone_TONE_WARN,
+		packages.ToneBad:   packagesv1.Tone_TONE_BAD,
+		packages.ToneDim:   packagesv1.Tone_TONE_DIM,
+	}
+})
 
 // stream forwards job lines and status updates over an RPC stream, keeping the first send error.
 type stream struct {
@@ -51,7 +54,7 @@ type stream struct {
 
 func (r *stream) Line(text string, tone packages.Tone) {
 	if r.err == nil {
-		r.err = r.send(&packagesv1.Event{Kind: &packagesv1.Event_Line{Line: &packagesv1.Line{Text: text, Tone: tones[tone]}}})
+		r.err = r.send(&packagesv1.Event{Kind: &packagesv1.Event_Line{Line: &packagesv1.Line{Text: text, Tone: tones()[tone]}}})
 	}
 }
 
@@ -94,13 +97,15 @@ func (s *service) run(ctx context.Context, profile string, terminal *packagesv1.
 }
 
 // states maps internal program states to protobuf enum values.
-var states = map[packages.Standing]packagesv1.State{
-	packages.Absent:      packagesv1.State_STATE_ABSENT,
-	packages.Current:     packagesv1.State_STATE_CURRENT,
-	packages.Outdated:    packagesv1.State_STATE_OUTDATED,
-	packages.Broken:      packagesv1.State_STATE_BROKEN,
-	packages.Unsupported: packagesv1.State_STATE_UNSUPPORTED,
-}
+var states = sync.OnceValue(func() map[packages.Standing]packagesv1.State {
+	return map[packages.Standing]packagesv1.State{
+		packages.Absent:      packagesv1.State_STATE_ABSENT,
+		packages.Current:     packagesv1.State_STATE_CURRENT,
+		packages.Outdated:    packagesv1.State_STATE_OUTDATED,
+		packages.Broken:      packagesv1.State_STATE_BROKEN,
+		packages.Unsupported: packagesv1.State_STATE_UNSUPPORTED,
+	}
+})
 
 func (s *service) List(ctx context.Context, request *packagesv1.ListRequest) (*packagesv1.ListResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
@@ -112,8 +117,9 @@ func (s *service) List(ctx context.Context, request *packagesv1.ListRequest) (*p
 		return nil, s.refusal(err)
 	}
 	out := &packagesv1.ListResponse{}
+	standings := states()
 	for _, p := range programs {
-		out.Programs = append(out.Programs, &packagesv1.Program{Name: p.Name, Title: p.Title, About: p.About, Feature: p.Feature, State: states[p.Standing],
+		out.Programs = append(out.Programs, &packagesv1.Program{Name: p.Name, Title: p.Title, About: p.About, Feature: p.Feature, State: standings[p.Standing],
 			Unsupported: p.Unsupported, Python: p.Python, Version: p.Version, Pinned: p.Pinned, Build: p.Build, Optional: p.Optional, Default: p.Default,
 			Removed: p.Removed, NeededBy: p.NeededBy, Used: p.Used, Shared: p.Shared, Updated: p.Updated, Provided: p.Provided})
 	}
@@ -194,14 +200,16 @@ func (s *service) Env(_ context.Context, request *packagesv1.EnvRequest) (*packa
 }
 
 // kinds maps internal run kinds to protobuf enum values.
-var kinds = map[packages.Kind]packagesv1.Kind{
-	packages.KindInstall: packagesv1.Kind_KIND_INSTALL,
-	packages.KindRemove:  packagesv1.Kind_KIND_REMOVE,
-	packages.KindCheck:   packagesv1.Kind_KIND_CHECK,
-	packages.KindUpdate:  packagesv1.Kind_KIND_UPDATE,
-	packages.KindPin:     packagesv1.Kind_KIND_PIN,
-	packages.KindClean:   packagesv1.Kind_KIND_CLEAN,
-}
+var kinds = sync.OnceValue(func() map[packages.Kind]packagesv1.Kind {
+	return map[packages.Kind]packagesv1.Kind{
+		packages.KindInstall: packagesv1.Kind_KIND_INSTALL,
+		packages.KindRemove:  packagesv1.Kind_KIND_REMOVE,
+		packages.KindCheck:   packagesv1.Kind_KIND_CHECK,
+		packages.KindUpdate:  packagesv1.Kind_KIND_UPDATE,
+		packages.KindPin:     packagesv1.Kind_KIND_PIN,
+		packages.KindClean:   packagesv1.Kind_KIND_CLEAN,
+	}
+})
 
 func (s *service) Log(ctx context.Context, request *packagesv1.LogRequest) (*packagesv1.LogResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
@@ -221,8 +229,9 @@ func (s *service) History(ctx context.Context, request *packagesv1.HistoryReques
 		return nil, err
 	}
 	out := &packagesv1.HistoryResponse{}
+	named := kinds()
 	for _, receipt := range s.packages.History(cfg) {
-		run := &packagesv1.Run{Kind: kinds[receipt.Kind], Started: timestamppb.New(receipt.Started), Ok: receipt.OK, Names: receipt.Names,
+		run := &packagesv1.Run{Kind: named[receipt.Kind], Started: timestamppb.New(receipt.Started), Ok: receipt.OK, Names: receipt.Names,
 			Warnings: receipt.Warnings, Refusal: receipt.Refusal}
 		if !receipt.Finished.IsZero() {
 			run.Finished = timestamppb.New(receipt.Finished)
@@ -236,17 +245,19 @@ func (s *service) History(ctx context.Context, request *packagesv1.HistoryReques
 }
 
 // verdicts maps internal verification verdicts to protobuf enum values.
-var verdicts = map[packages.Verdict]packagesv1.Verdict{
-	packages.VerifiedOK:          packagesv1.Verdict_VERDICT_OK,
-	packages.VerifiedAbsent:      packagesv1.Verdict_VERDICT_ABSENT,
-	packages.VerifiedOutdated:    packagesv1.Verdict_VERDICT_OUTDATED,
-	packages.VerifiedBroken:      packagesv1.Verdict_VERDICT_BROKEN,
-	packages.VerifiedTampered:    packagesv1.Verdict_VERDICT_TAMPERED,
-	packages.VerifiedUnreadable:  packagesv1.Verdict_VERDICT_UNREADABLE,
-	packages.VerifiedUnsupported: packagesv1.Verdict_VERDICT_UNSUPPORTED,
-	packages.VerifiedProvided:    packagesv1.Verdict_VERDICT_PROVIDED,
-	packages.VerifiedStaged:      packagesv1.Verdict_VERDICT_STAGED,
-}
+var verdicts = sync.OnceValue(func() map[packages.Verdict]packagesv1.Verdict {
+	return map[packages.Verdict]packagesv1.Verdict{
+		packages.VerifiedOK:          packagesv1.Verdict_VERDICT_OK,
+		packages.VerifiedAbsent:      packagesv1.Verdict_VERDICT_ABSENT,
+		packages.VerifiedOutdated:    packagesv1.Verdict_VERDICT_OUTDATED,
+		packages.VerifiedBroken:      packagesv1.Verdict_VERDICT_BROKEN,
+		packages.VerifiedTampered:    packagesv1.Verdict_VERDICT_TAMPERED,
+		packages.VerifiedUnreadable:  packagesv1.Verdict_VERDICT_UNREADABLE,
+		packages.VerifiedUnsupported: packagesv1.Verdict_VERDICT_UNSUPPORTED,
+		packages.VerifiedProvided:    packagesv1.Verdict_VERDICT_PROVIDED,
+		packages.VerifiedStaged:      packagesv1.Verdict_VERDICT_STAGED,
+	}
+})
 
 // Verify checks installed programs against the lockfile and their recorded digests, and checks or repairs the shared uv cache.
 func (s *service) Verify(ctx context.Context, request *packagesv1.VerifyRequest) (*packagesv1.VerifyResponse, error) {
@@ -259,8 +270,9 @@ func (s *service) Verify(ctx context.Context, request *packagesv1.VerifyRequest)
 		return nil, s.refusal(err)
 	}
 	out := &packagesv1.VerifyResponse{Cache: found.Cache, Corrupt: found.Corrupt, Repaired: found.Repaired, CacheError: found.CacheError, Ok: found.OK}
+	named := verdicts()
 	for _, p := range found.Programs {
-		out.Programs = append(out.Programs, &packagesv1.Verified{Name: p.Name, Verdict: verdicts[p.Verdict], Version: p.Version, Detail: p.Detail,
+		out.Programs = append(out.Programs, &packagesv1.Verified{Name: p.Name, Verdict: named[p.Verdict], Version: p.Version, Detail: p.Detail,
 			Optional: p.Optional})
 	}
 	return out, nil
@@ -288,13 +300,15 @@ func (s *service) Environment(ctx context.Context, request *packagesv1.Environme
 }
 
 // founds maps internal resolution outcomes to protobuf enum values.
-var founds = map[packages.Found]packagesv1.Found{
-	packages.FoundMissing:  packagesv1.Found_FOUND_MISSING,
-	packages.FoundExplicit: packagesv1.Found_FOUND_EXPLICIT,
-	packages.FoundPath:     packagesv1.Found_FOUND_PATH,
-	packages.FoundStore:    packagesv1.Found_FOUND_STORE,
-	packages.FoundKnownDir: packagesv1.Found_FOUND_KNOWN_DIR,
-}
+var founds = sync.OnceValue(func() map[packages.Found]packagesv1.Found {
+	return map[packages.Found]packagesv1.Found{
+		packages.FoundMissing:  packagesv1.Found_FOUND_MISSING,
+		packages.FoundExplicit: packagesv1.Found_FOUND_EXPLICIT,
+		packages.FoundPath:     packagesv1.Found_FOUND_PATH,
+		packages.FoundStore:    packagesv1.Found_FOUND_STORE,
+		packages.FoundKnownDir: packagesv1.Found_FOUND_KNOWN_DIR,
+	}
+})
 
 // Resolve reports where a command resolves for the profile and every place checked.
 func (s *service) Resolve(ctx context.Context, request *packagesv1.ResolveRequest) (*packagesv1.ResolveResponse, error) {
@@ -309,7 +323,7 @@ func (s *service) Resolve(ctx context.Context, request *packagesv1.ResolveReques
 	if err != nil {
 		return nil, s.refusal(err)
 	}
-	out := &packagesv1.ResolveResponse{Found: founds[found.Found], Path: found.Path()}
+	out := &packagesv1.ResolveResponse{Found: founds()[found.Found], Path: found.Path()}
 	for _, c := range found.Candidates {
 		out.Candidates = append(out.Candidates, &packagesv1.Candidate{Value: c.Value, Source: c.Source, Present: c.Present, Excluded: c.Excluded})
 	}

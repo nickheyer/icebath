@@ -4,7 +4,6 @@ package monitoring
 import (
 	"context"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -194,8 +193,8 @@ func (r *Registry) all() []Registrant {
 	return out
 }
 
-// word validates unenumerated non-opaque label values.
-var word = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
+// plainWord validates unenumerated non-opaque label values.
+var plainWord = lazyRegexp(`^[a-z0-9][a-z0-9._-]{0,63}$`)
 
 // Other replaces disallowed or invalid label values.
 const Other = "other"
@@ -328,7 +327,7 @@ func (m *Monitoring) bound(l Label, value string) string {
 			return value
 		}
 		return Other
-	case word.MatchString(value) && m.clean(value):
+	case plainWord().MatchString(value) && m.clean(value):
 		return value
 	}
 	return Other

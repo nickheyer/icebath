@@ -37,12 +37,21 @@ var bootRetries = []time.Duration{10 * time.Second, 20 * time.Second}
 const maxPrepare = 3
 
 // profileName matches valid remote profile identifiers.
-var profileName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
+var profileName = lazyRegexp(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 
-// valueRefusals lists HTTP status/error code pairs treated as value validation errors.
-var valueRefusals = map[string]bool{
-	"400 config_secret_literal": true, "400 config_value_invalid": true, "400 config_path_invalid": true, "400 config_path_reserved": true,
-	"413 config_level_too_large": true, "413 config_body_too_large": true,
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
+
+// valueRefusal reports whether an HTTP status and error code pair is treated as a value validation error.
+func valueRefusal(pair string) bool {
+	switch pair {
+	case "400 config_secret_literal", "400 config_value_invalid", "400 config_path_invalid", "400 config_path_reserved",
+		"413 config_level_too_large", "413 config_body_too_large":
+		return true
+	}
+	return false
 }
 
 // UnavailableError reports that Remote Config could not load a profile's settings at startup.
@@ -185,7 +194,7 @@ func (b *Backend) Profile(ctx context.Context, name string, env Env) (*Profile, 
 }
 
 func (b *Backend) boot(ctx context.Context, name string, env Env, lock *sync.Mutex) (*Profile, error) {
-	if !profileName.MatchString(name) {
+	if !profileName().MatchString(name) {
 		return nil, &UnavailableError{Message: fmt.Sprintf("%q is not a valid remote profile name. Use lowercase letters, digits, "+
 			"dashes, and underscores.", name)}
 	}
@@ -741,7 +750,7 @@ func writeError(resp response) error {
 		return &LockedError{WriteError: &WriteError{Message: "Remote settings rejected the change: " + resp.message(), Code: "config_key_locked"}, Path: path,
 			Level: level}
 	}
-	if valueRefusals[strconv.Itoa(resp.status)+" "+resp.code()] {
+	if valueRefusal(strconv.Itoa(resp.status) + " " + resp.code()) {
 		detail := resp.message()
 		var extras []string
 		for _, name := range []string{"path", "reason"} {

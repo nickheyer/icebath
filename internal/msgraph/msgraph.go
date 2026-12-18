@@ -115,7 +115,8 @@ type Counts struct {
 	Last time.Time
 }
 
-type profileLifecycle struct {
+// inflight tracks active background lifecycle handlers for a profile so Stop and Watch can cancel and await them.
+type inflight struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
@@ -138,13 +139,19 @@ type Graph struct {
 	owns       func(profile string) bool
 	shifted    func() <-chan struct{}
 	follows    map[string]func()
-	lifecycles map[string]*profileLifecycle
+	lifecycles map[string]*inflight
+	// Profiles stopped for move or deletion, active Serve calls per profile, and Watch teardown state.
+	stopped map[string]bool
+	serving map[string]int
+	drained *sync.Cond
+	closed  bool
 }
 
 func New(cfg *config.Config, chats *gateway.Gateway) *Graph {
 	msgraphconfig.Register(cfg)
 	g := &Graph{config: cfg, chats: chats, tokens: newTokens(), counts: map[string]*Counts{}, wake: make(chan struct{}, 1),
-		follows: map[string]func(){}, lifecycles: map[string]*profileLifecycle{}}
+		follows: map[string]func(){}, lifecycles: map[string]*inflight{}, stopped: map[string]bool{}, serving: map[string]int{}}
+	g.drained = sync.NewCond(&g.mu)
 	g.Registry.host = g
 	return g
 }

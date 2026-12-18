@@ -110,8 +110,8 @@ func TestTickRemakesSetAsideSearchIndexes(t *testing.T) {
 		}
 		return
 	}
-	if n := indexTriggerCount(t, st); st.stale.Load() || n != len(indexTriggers) {
-		t.Errorf("indexes remained stale=%v with %d/%d triggers", st.stale.Load(), n, len(indexTriggers))
+	if n := indexTriggerCount(t, st); st.stale.Load() || n != len(indexTriggers()) {
+		t.Errorf("indexes remained stale=%v with %d/%d triggers", st.stale.Load(), n, len(indexTriggers()))
 	}
 }
 

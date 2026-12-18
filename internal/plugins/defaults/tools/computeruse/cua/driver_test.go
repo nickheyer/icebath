@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -239,5 +240,133 @@ func TestRemoteDeviceWindowsAndSessionRecovery(t *testing.T) {
 	stopScript := shell.scripts[len(shell.scripts)-1]
 	if strings.Contains(stopScript, "rm -f") && strings.Contains(stopScript, `rm -f `+`'`) && strings.HasSuffix(stopScript, b.session.remote.socket+"'") {
 		t.Fatalf("windows stop script must not rm named pipe: %s", stopScript)
+	}
+}
+
+// TestDeviceListIsTheEncodedHandshake verifies that the handshake piped to cua-driver mcp on the user's computer is the initialize request,
+// the initialized notification and tools/list, one per line, each written the way encoding/json writes the message as a map.
+func TestDeviceListIsTheEncodedHandshake(t *testing.T) {
+	var want strings.Builder
+	for _, m := range []map[string]any{
+		{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": map[string]any{"protocolVersion": "2025-06-18", "capabilities": map[string]any{},
+			"clientInfo": map[string]any{"name": "icebath", "version": "1"}}},
+		{"jsonrpc": "2.0", "method": "notifications/initialized"},
+		{"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
+	} {
+		line, err := json.Marshal(m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want.Write(line)
+		want.WriteByte('\n')
+	}
+	if deviceList != want.String() {
+		t.Errorf("deviceList = %q, want %q", deviceList, want.String())
+	}
+}
+
+// TestDevicePathsFollowTheDrive verifies that Windows drive paths become Git Bash paths for the remote shell, that Git Bash, Cygwin and
+// WSL drive paths become Windows paths for native programs, and that paths on other computers stay as written.
+func TestDevicePathsFollowTheDrive(t *testing.T) {
+	for _, c := range []struct{ path, shell, native string }{
+		{`C:\Users\alice`, "/c/Users/alice", `C:\Users\alice`},
+		{"D:", "/d/", `D:\`},
+		{"/c/Users/bob", "/c/Users/bob", `C:\Users\bob`},
+		{"/mnt/d", "/mnt/d", `D:\`},
+		{"/cygdrive/e/data", "/cygdrive/e/data", `E:\data`},
+	} {
+		if got := deviceShellPath(c.path, true); got != c.shell {
+			t.Errorf("deviceShellPath(%q) = %q, want %q", c.path, got, c.shell)
+		}
+		if got := deviceNativePath(c.path, true); got != c.native {
+			t.Errorf("deviceNativePath(%q) = %q, want %q", c.path, got, c.native)
+		}
+	}
+	if shell, native := deviceShellPath(`C:\Users`, false), deviceNativePath("/c/Users", false); shell != `C:\Users` || native != "/c/Users" {
+		t.Errorf("paths on a computer without Windows = %q, %q, want them unchanged", shell, native)
+	}
+}
+
+// TestManifestReasonHoldsTheContract verifies that a driver manifest passes only with version 0.20.0 or newer, its MCP invocation and
+// every flag that the mcp, serve and stop subcommands require.
+func TestManifestReasonHoldsTheContract(t *testing.T) {
+	flags := func(names ...string) []any {
+		var out []any
+		for _, name := range names {
+			out = append(out, map[string]any{"name": name})
+		}
+		return out
+	}
+	manifest := map[string]any{"binary_version": "0.20.3-beta+x", "mcp_invocation": map[string]any{"args": []any{"mcp"}}, "subcommands": []any{
+		map[string]any{"name": "mcp", "args": flags("--socket", "--grant")},
+		map[string]any{"name": "serve", "args": flags("--socket", "--permission-mode", "--capability-manifest", "--approve-capability-manifest",
+			"--embedded")},
+	}}
+	if got := manifestReason(manifest); got != "missing required CLI options: stop --socket" {
+		t.Errorf("manifestReason without stop = %q, want the missing stop --socket", got)
+	}
+	manifest["subcommands"] = append(manifest["subcommands"].([]any), map[string]any{"name": "stop", "args": flags("--socket")})
+	if got := manifestReason(manifest); got != "" {
+		t.Errorf("manifestReason(full manifest) = %q, want an empty reason", got)
+	}
+	for version, want := range map[string]string{"0.19.9": "requires cua-driver 0.20.0 or newer", "unknown": "missing binary_version in manifest",
+		"v1.0.0": "missing mcp_invocation args in manifest"} {
+		if got := manifestReason(map[string]any{"binary_version": version}); got != want {
+			t.Errorf("manifestReason with version %q = %q, want %q", version, got, want)
+		}
+	}
+	if got := manifestReason(nil); got != "missing manifest output" {
+		t.Errorf("manifestReason(nil) = %q, want missing manifest output", got)
+	}
+}
+
+// TestDoctorReportSaysVerdictsAndChecks verifies that the health report summary says the overall verdict in its tone, prints each check
+// in its status tone, and adds the tccutil reset hint to a failed macOS permission check.
+func TestDoctorReportSaysVerdictsAndChecks(t *testing.T) {
+	type line struct {
+		text string
+		tone Tone
+	}
+	r := map[string]any{"platform": "linux", "driver_version": "0.21.0", "overall": "degraded", "checks": []any{
+		map[string]any{"name": "socket", "status": "pass", "message": "listening"},
+		map[string]any{"name": "tcc_accessibility", "status": "fail", "message": "not granted"},
+		map[string]any{"name": "wayland", "status": "skip", "message": "not on Wayland"},
+		map[string]any{"name": "probe", "status": "odd", "message": "unclear"},
+	}}
+	staleGrantGuard(r)
+	var said []line
+	sayReport(func(text string, tone Tone) { said = append(said, line{text, tone}) }, r, map[string]any{}, nil)
+	want := []line{
+		{"cua-driver 0.21.0 on Linux is partially working.", Warn},
+		{"  socket: listening", Good},
+		{"  tcc_accessibility: not granted", Bad},
+		{"    " + strings.TrimSpace(staleGrantHint("accessibility")), Dim},
+		{"  Skipped wayland: not on Wayland", Dim},
+		{"  probe: unclear", Plain},
+	}
+	if !slices.Equal(said, want) {
+		t.Errorf("sayReport said %+v, want %+v", said, want)
+	}
+	for text, want := range map[string]string{"cua-driver 0.21.4 (build 7)": "0.21.4", "v2.1-beta": "2.1-beta", "Dev Build": "dev build", "": ""} {
+		if got := tokenOf(text); got != want {
+			t.Errorf("tokenOf(%q) = %q, want %q", text, got, want)
+		}
+	}
+	if m := versionRe().FindStringSubmatch("cua-driver 0.21.4-rc.1 (abc)"); m == nil || m[1] != "0.21.4-rc.1" {
+		t.Errorf("version match = %q, want 0.21.4-rc.1", m)
+	}
+}
+
+// TestUnknownOutcomeNamesTheCall verifies that a call that cannot be replayed reports the message for its code with the tool named in it.
+func TestUnknownOutcomeNamesTheCall(t *testing.T) {
+	res := unknownOutcome("click", errors.New("broken pipe"), "transport_outcome_unknown")
+	want := "cua-driver transport failed during click. The action outcome is unknown, so icebath did not replay it. Take fresh state before " +
+		"deciding whether to act again."
+	if !res.IsError || res.Data != want || res.Structured["code"] != "transport_outcome_unknown" || res.Structured["detail"] != "broken pipe" {
+		t.Errorf("transport outcome = %+v, want message %q", res, want)
+	}
+	res = unknownOutcome("type", errors.New("deadline"), "timeout_outcome_unknown")
+	if text, _ := res.Data.(string); !strings.HasPrefix(text, "cua-driver MCP call type timed out. The action outcome is unknown") {
+		t.Errorf("timeout outcome message = %q, want the type call named", text)
 	}
 }

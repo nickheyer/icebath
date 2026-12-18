@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/rs/zerolog/log"
@@ -27,6 +28,11 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
+
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 // Polling cadence for guidance/silence, sibling tool-call batching window, and lifecycle timeouts.
 const (
@@ -45,14 +51,22 @@ var (
 	higher  = []string{"max", "ultra", "persistent"}
 )
 
-// Service tier mappings accepted by Codex.
-var tiers = map[string]string{"priority": "fast", "flex": "flex"}
+// tiers returns the Codex service tier a requested tier maps to, or an empty string for a tier Codex does not accept.
+func tiers(asked string) string {
+	switch asked {
+	case "priority":
+		return "fast"
+	case "flex":
+		return "flex"
+	}
+	return ""
+}
 
 // Phase name marking intermediate commentary messages.
 const phaseCommentary = "commentary"
 
-// Pattern matching characters disallowed in Codex tool names.
-var toolName = regexp.MustCompile(`[^a-zA-Z0-9_-]`)
+// Pattern matching characters disallowed in Codex tool names, compiled on first use.
+var toolName = lazyRegexp(`[^a-zA-Z0-9_-]`)
 
 // serving marks the thread active and returns a cleanup callback that records completion time and wakes the idle reaper.
 func (t *thread) serving() func() {
@@ -132,6 +146,7 @@ func (c *Codex) offer(cfg *config.Config, definitions []map[string]any, withheld
 	}
 	off := cfg.GetString(codexappconfig.Servers) == codexappconfig.ServersOff
 	var offered []appserver.DynamicTool
+	unsafe := toolName()
 	for _, definition := range definitions {
 		function, _ := definition["function"].(map[string]any)
 		name, _ := function["name"].(string)
@@ -144,9 +159,9 @@ func (c *Codex) offer(cfg *config.Config, definitions []map[string]any, withheld
 			schema = map[string]any{"type": "object", "properties": map[string]any{}}
 		}
 		// Enforce the 64-character tool name limit and disambiguate collisions with numeric suffixes.
-		safe := strs.Head(toolName.ReplaceAllString(name, "_"), 64)
+		safe := strs.Head(unsafe.ReplaceAllString(name, "_"), 64)
 		for taken := 2; names[safe] != ""; taken++ {
-			safe = strs.Head(toolName.ReplaceAllString(name, "_"), 60) + fmt.Sprintf("_%d", taken)
+			safe = strs.Head(unsafe.ReplaceAllString(name, "_"), 60) + fmt.Sprintf("_%d", taken)
 		}
 		names[safe] = name
 		offered = append(offered, appserver.DynamicTool{Name: safe, Description: cmp.Or(description, name), InputSchema: schema})
@@ -659,7 +674,7 @@ func (p *pass) begin(ctx context.Context, texts []string, media []*sessionsv1.Me
 	}
 	params := appserver.TurnStartParams{ThreadID: t.id, Input: inputs, Model: p.model, Summary: p.cfg.GetString(codexappconfig.Summary)}
 	asked, _ := p.request.Extra["service_tier"].(string)
-	tier := tiers[strings.ToLower(strings.TrimSpace(asked))]
+	tier := tiers(strings.ToLower(strings.TrimSpace(asked)))
 	t.mu.Lock()
 	changed := !t.tiers || t.tier != tier
 	t.turn, t.opened = "starting", time.Now()

@@ -53,17 +53,19 @@ type Error struct {
 
 func (e *Error) Error() string {
 	message := strs.Sentence(e.Message)
-	if where := sourceWords[e.Source]; where != "" && !strings.Contains(message, where) {
+	if where := sourceWords()[e.Source]; where != "" && !strings.Contains(message, where) {
 		return message + " The AWS credentials came " + where + "."
 	}
 	return message
 }
 
 // sourceWords maps AWS chain source keys to human-readable descriptions appended to error messages.
-var sourceWords = map[string]string{"env": "from environment variables", "custom-process": "from credential_process", "sso": "from AWS SSO",
-	"container-role": "from the container role", "iam-role": "from the instance role", "assume-role": "from an assumed role",
-	"assume-role-with-web-identity": "from a web identity role", "shared-credentials-file": "from the AWS credentials file",
-	"config-file": "from the AWS config file"}
+var sourceWords = sync.OnceValue(func() map[string]string {
+	return map[string]string{"env": "from environment variables", "custom-process": "from credential_process", "sso": "from AWS SSO",
+		"container-role": "from the container role", "iam-role": "from the instance role", "assume-role": "from an assumed role",
+		"assume-role-with-web-identity": "from a web identity role", "shared-credentials-file": "from the AWS credentials file",
+		"config-file": "from the AWS config file"}
+})
 
 func (e *Error) Unwrap() error { return e.Err }
 
@@ -257,13 +259,15 @@ func (c *Chain) Planned() (string, bool) {
 
 // Title returns a human-readable label for a credential chain source name.
 func Title(link string) string {
-	return cmp.Or(titles[link], link)
+	return cmp.Or(titles()[link], link)
 }
 
-var titles = map[string]string{"env": "AWS_ACCESS_KEY_ID", "custom-process": "credential_process", "sso": "AWS SSO",
-	"container-role": "the container AWS role", "iam-role": "the instance AWS role", "assume-role": "an AWS role",
-	"assume-role-with-web-identity": "an AWS web identity", "shared-credentials-file": "the AWS credentials file",
-	"config-file": "the AWS config file"}
+var titles = sync.OnceValue(func() map[string]string {
+	return map[string]string{"env": "AWS_ACCESS_KEY_ID", "custom-process": "credential_process", "sso": "AWS SSO",
+		"container-role": "the container AWS role", "iam-role": "the instance AWS role", "assume-role": "an AWS role",
+		"assume-role-with-web-identity": "an AWS web identity", "shared-credentials-file": "the AWS credentials file",
+		"config-file": "the AWS config file"}
+})
 
 // session caches parsed AWS config/credentials files and file change stamps for one Chain.
 type session struct {
@@ -563,7 +567,12 @@ func Sections(text string) (map[string]map[string]string, error) {
 	return doc.flat, nil
 }
 
-var option = regexp.MustCompile(`^(.*?)\s*([=:])\s*(.*)$`)
+var option = lazyRegexp(`^(.*?)\s*([=:])\s*(.*)$`)
+
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 // parseINI parses INI text using Python configparser rules (no duplicates, DEFAULT inheritance, indented continuations).
 func parseINI(text string) (*ini, error) {
@@ -574,6 +583,7 @@ func parseINI(text string) (*ini, error) {
 	var current *section
 	key, indent := "", 0
 	var bad []string
+	assignment := option()
 	for n, line := range strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
 		stripped := strings.TrimSpace(line)
 		if strings.HasPrefix(stripped, "#") || strings.HasPrefix(stripped, ";") {
@@ -611,7 +621,7 @@ func parseINI(text string) (*ini, error) {
 		if current == nil {
 			return nil, fmt.Errorf("Line %d of your AWS config file comes before any section: %q. Put it under a section such as [default].", n+1, line)
 		}
-		m := option.FindStringSubmatch(stripped)
+		m := assignment.FindStringSubmatch(stripped)
 		if m == nil || strings.TrimSpace(m[1]) == "" {
 			bad = append(bad, fmt.Sprintf("[line %2d]: %q", n+1, line))
 			key = ""
@@ -923,9 +933,11 @@ type stsKeys struct {
 }
 
 // legacyGlobal lists regions served by the global STS endpoint when sts_regional_endpoints is legacy.
-var legacyGlobal = map[string]bool{"ap-northeast-1": true, "ap-south-1": true, "ap-southeast-1": true, "ap-southeast-2": true, "aws-global": true,
-	"ca-central-1": true, "eu-central-1": true, "eu-north-1": true, "eu-west-1": true, "eu-west-2": true, "eu-west-3": true, "sa-east-1": true,
-	"us-east-1": true, "us-east-2": true, "us-west-1": true, "us-west-2": true}
+var legacyGlobal = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{"ap-northeast-1": true, "ap-south-1": true, "ap-southeast-1": true, "ap-southeast-2": true, "aws-global": true,
+		"ca-central-1": true, "eu-central-1": true, "eu-north-1": true, "eu-west-1": true, "eu-west-2": true, "eu-west-3": true, "sa-east-1": true,
+		"us-east-1": true, "us-east-2": true, "us-west-1": true, "us-west-2": true}
+})
 
 // sts resolves the STS endpoint and signing region for the session.
 func (s *session) sts() (Endpoint, error) {
@@ -938,14 +950,14 @@ func (s *session) sts() (Endpoint, error) {
 	if err != nil {
 		return Endpoint{}, err
 	}
-	if configured, from := s.endpoint(STS.ID); configured != "" {
-		return Resolve(STS, signing, choice, configured, from)
+	if configured, from := s.endpoint(STS().ID); configured != "" {
+		return Resolve(STS(), signing, choice, configured, from)
 	}
 	mode := strings.ToLower(strings.TrimSpace(s.setting("AWS_STS_REGIONAL_ENDPOINTS", "sts_regional_endpoints")))
-	if !choice.FIPS && !choice.DualStack && (region == "" || region == "aws-global" || mode == "legacy" && legacyGlobal[region]) {
-		return Endpoint{Service: STS, Region: signing, URL: "https://sts.amazonaws.com"}, nil
+	if !choice.FIPS && !choice.DualStack && (region == "" || region == "aws-global" || mode == "legacy" && legacyGlobal()[region]) {
+		return Endpoint{Service: STS(), Region: signing, URL: "https://sts.amazonaws.com"}, nil
 	}
-	return Resolve(STS, signing, choice, "", "")
+	return Resolve(STS(), signing, choice, "", "")
 }
 
 // STS returns the resolved AWS STS endpoint and signing region for the chain.
@@ -1608,7 +1620,9 @@ func (s *session) roleKeys(ctx context.Context, profile, region, account, role, 
 
 // ---- container and instance roles ----
 
-var containerHosts = map[string]bool{"169.254.170.2": true, "169.254.170.23": true, "fd00:ec2::23": true, "localhost": true}
+var containerHosts = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{"169.254.170.2": true, "169.254.170.23": true, "fd00:ec2::23": true, "localhost": true}
+})
 
 // container loads credentials from the ECS or EKS container credential endpoint.
 func container(ctx context.Context, s *session) (Provider, error) {
@@ -1625,7 +1639,7 @@ func container(ctx context.Context, s *session) (Provider, error) {
 			return nil, &Error{Source: "container-role", Message: err.Error(), Err: err}
 		}
 		h := u.Hostname()
-		if ip := net.ParseIP(h); !(ip != nil && ip.IsLoopback()) && !containerHosts[h] {
+		if ip := net.ParseIP(h); !(ip != nil && ip.IsLoopback()) && !containerHosts()[h] {
 			return nil, &Error{Source: "container-role", Message: fmt.Sprintf("AWS container credentials must come from loopback or "+
 				"169.254.170.2, 169.254.170.23, fd00:ec2::23, or localhost, not %s.", h)}
 		}

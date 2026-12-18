@@ -93,3 +93,42 @@ func TestMCPDrawsServerTextSafely(t *testing.T) {
 		return append(lines, mark, line)
 	})
 }
+
+// TestConnectionWordsFollowTheirStates verifies that connection rows, tool lines and headers say states, actions and how an operation
+// settled in words, with the raw value otherwise, that only connected, skipped and not connected targets stop waiting, and that value
+// names must be variable names.
+func TestConnectionWordsFollowTheirStates(t *testing.T) {
+	look := theme.Plain()
+	for state, want := range map[string]string{"pending": "srv · Waiting for you", "initiated": "srv · Connecting", "queued": "srv · queued"} {
+		if _, line := targetLine("srv", state, "", 0, look); line != want {
+			t.Errorf("targetLine(%s) = %q, want %q", state, line, want)
+		}
+	}
+	for action, want := range map[string]string{"authorize": "Sign in to github, linear", "pause": "pause github, linear"} {
+		call := toolsapp.Call{Arguments: `{"action":"` + action + `","connectors":["github",{"name":"linear"}]}`}
+		if got := manageLine(call); got != want {
+			t.Errorf("manageLine(%s) = %q, want %q", action, got, want)
+		}
+	}
+	shown := manageResult(toolsapp.Call{Result: `{"settled_by":"deadline","targets":[{"name":"a","state":"connected"}]}`}, 80, look)
+	if shown == nil || shown.Head != "1 of 1 connected, then time ran out" {
+		t.Errorf("manageResult head = %+v, want 1 of 1 connected, then time ran out", shown)
+	}
+	waiting := &mcpv1.Operation{Targets: []*mcpv1.Target{{Name: "a", State: "connected"}, {Name: "b", State: "skipped"}, {Name: "c", State: "pending"}}}
+	if got := active(waiting); got.GetName() != "c" {
+		t.Errorf("active target = %v, want the pending c", got)
+	}
+	settled := &mcpv1.Operation{Targets: []*mcpv1.Target{{Name: "a", State: "connected"}, {Name: "b", State: "not_connected"}}}
+	if got := active(settled); got != nil {
+		t.Errorf("active(settled operation) = %v, want nil", got)
+	}
+	broken := &mcpv1.Operation{Targets: []*mcpv1.Target{{Name: "a", State: "connected", DiscoveryError: "no tools"}}}
+	if got := active(broken); got.GetName() != "a" {
+		t.Errorf("active target = %v, want a with its discovery error", got)
+	}
+	for name, want := range map[string]bool{"API_KEY_2": true, "_token": true, "2KEY": false, "has-dash": false} {
+		if got := valueName().MatchString(name); got != want {
+			t.Errorf("value name %q accepted = %v, want %v", name, got, want)
+		}
+	}
+}

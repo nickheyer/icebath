@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -34,32 +35,97 @@ var (
 	// Inclusive [min, max] bounds and cardinality for each field.
 	bounds = [7][2]int{{0, 59}, {0, 23}, {1, 31}, {1, 12}, {0, 6}, {0, 59}, {1970, 2099}}
 	sizes  = [7]int{60, 24, 31, 12, 7, 60, 130}
-	// Predefined cron macro aliases.
-	aliases = map[string]string{"@midnight": "0 0 * * *", "@hourly": "0 * * * *", "@daily": "0 0 * * *", "@weekly": "0 0 * * 0",
-		"@monthly": "0 0 1 * *", "@yearly": "0 0 1 1 *", "@annually": "0 0 1 1 *"}
-	// Month and weekday name lookup tables (3-letter and full names).
-	months = map[string]int{"jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6, "jul": 7, "aug": 8, "sep": 9, "oct": 10, "nov": 11,
-		"dec": 12, "january": 1, "february": 2, "march": 3, "april": 4, "june": 6, "july": 7, "august": 8, "september": 9, "october": 10,
-		"november": 11, "december": 12}
-	days = map[string]int{"sun": 0, "mon": 1, "tue": 2, "wed": 3, "thu": 4, "fri": 5, "sat": 6, "sunday": 0, "monday": 1, "tuesday": 2,
-		"tues": 2, "wednesday": 3, "weds": 3, "thursday": 4, "thur": 4, "thurs": 4, "friday": 5, "saturday": 6}
 	// Human-readable field names for error messages.
 	fieldNames = [7]string{"minute", "hour", "day of the month", "month", "day of the week", "second", "year"}
 
-	bandRe    = regexp.MustCompile(`^([^-]+)-([^-/]+)(/(\d+))?$`)
-	onlyInt   = regexp.MustCompile(`^\d+$`)
-	starInt   = regexp.MustCompile(`^(\d+|\*)$`)
-	nearestRe = regexp.MustCompile(`^(?:(\d+)w|w(\d+))$`)
-	hashRe    = regexp.MustCompile(`^(h|r)(\((\d+)-(\d+)\))?(/(\d+))?$`)
-	starStep  = regexp.MustCompile(`^\*(/.+)$`)
-	slashRe   = regexp.MustCompile(`^(.+)/(.+)$`)
+	bandRe    = lazyRegexp(`^([^-]+)-([^-/]+)(/(\d+))?$`)
+	onlyInt   = lazyRegexp(`^\d+$`)
+	starInt   = lazyRegexp(`^(\d+|\*)$`)
+	nearestRe = lazyRegexp(`^(?:(\d+)w|w(\d+))$`)
+	hashRe    = lazyRegexp(`^(h|r)(\((\d+)-(\d+)\))?(/(\d+))?$`)
+	starStep  = lazyRegexp(`^\*(/.+)$`)
+	slashRe   = lazyRegexp(`^(.+)/(.+)$`)
 	// Nth-weekday (fri#2, mon-wed#1) and last-weekday (l5, 5l) patterns.
-	nthRe     = regexp.MustCompile(`^(\w+(?:-\w+)?)#(\d+)$`)
-	lastRe    = regexp.MustCompile(`^l(\d+)$`)
-	lastAfter = regexp.MustCompile(`^(\w+?)l$`)
-	allowedRe = regexp.MustCompile(`^[a-z\d*?#\-,/()@]+$`)
+	nthRe     = lazyRegexp(`^(\w+(?:-\w+)?)#(\d+)$`)
+	lastRe    = lazyRegexp(`^l(\d+)$`)
+	lastAfter = lazyRegexp(`^(\w+?)l$`)
+	allowedRe = lazyRegexp(`^[a-z\d*?#\-,/()@]+$`)
 	errNever  = errors.New("No valid run occurs within the next 50 years.")
 )
+
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
+
+// macro returns the five-field expression a predefined cron alias such as @daily stands for.
+func macro(name string) (string, bool) {
+	switch name {
+	case "@midnight", "@daily":
+		return "0 0 * * *", true
+	case "@hourly":
+		return "0 * * * *", true
+	case "@weekly":
+		return "0 0 * * 0", true
+	case "@monthly":
+		return "0 0 1 * *", true
+	case "@yearly", "@annually":
+		return "0 0 1 1 *", true
+	}
+	return "", false
+}
+
+// monthNamed returns the month number for a three-letter or full lowercase month name.
+func monthNamed(word string) (int, bool) {
+	switch word {
+	case "jan", "january":
+		return 1, true
+	case "feb", "february":
+		return 2, true
+	case "mar", "march":
+		return 3, true
+	case "apr", "april":
+		return 4, true
+	case "may":
+		return 5, true
+	case "jun", "june":
+		return 6, true
+	case "jul", "july":
+		return 7, true
+	case "aug", "august":
+		return 8, true
+	case "sep", "september":
+		return 9, true
+	case "oct", "october":
+		return 10, true
+	case "nov", "november":
+		return 11, true
+	case "dec", "december":
+		return 12, true
+	}
+	return 0, false
+}
+
+// dayNamed returns the cron weekday number, 0 for Sunday, for a short or full lowercase weekday name.
+func dayNamed(word string) (int, bool) {
+	switch word {
+	case "sun", "sunday":
+		return 0, true
+	case "mon", "monday":
+		return 1, true
+	case "tue", "tues", "tuesday":
+		return 2, true
+	case "wed", "weds", "wednesday":
+		return 3, true
+	case "thu", "thur", "thurs", "thursday":
+		return 4, true
+	case "fri", "friday":
+		return 5, true
+	case "sat", "saturday":
+		return 6, true
+	}
+	return 0, false
+}
 
 // value represents a single field entry: numeric value ('n'), wildcard ('*'), or last day ('l').
 type value struct {
@@ -120,7 +186,7 @@ func bad(i int, token, why string) error {
 // Parse parses a cron expression, deriving H values deterministically from hash and drawing R values randomly.
 func Parse(text, hash string) (*Expr, error) {
 	lower := strings.ToLower(strings.TrimSpace(text))
-	if alias, ok := aliases[lower]; ok {
+	if alias, ok := macro(lower); ok {
 		lower = alias
 	}
 	tokens := strings.Fields(lower)
@@ -128,8 +194,9 @@ func Parse(text, hash string) (*Expr, error) {
 		return nil, fmt.Errorf("Cron expression requires 5 fields (minute hour day month weekday), 6 with seconds, or 7 with year; got %d.", len(tokens))
 	}
 	e := &Expr{text: strings.TrimSpace(text), nth: map[int][]int{}, random: map[int]bool{}, hashed: map[int]bool{}}
+	allowed := allowedRe()
 	for i, token := range tokens {
-		if !allowedRe.MatchString(token) {
+		if !allowed.MatchString(token) {
 			return nil, bad(i, token, "contains an invalid character.")
 		}
 		expanded, err := e.hash(i, token, hash)
@@ -172,7 +239,7 @@ func Parse(text, hash string) (*Expr, error) {
 
 // hash expands H or R tokens using CRC-32 of id (for H) or random bits (for R), shifted by field index.
 func (e *Expr) hash(i int, token, id string) (string, error) {
-	m := hashRe.FindStringSubmatch(token)
+	m := hashRe().FindStringSubmatch(token)
 	if m == nil {
 		return token, nil
 	}
@@ -221,7 +288,7 @@ func (e *Expr) hash(i int, token, id string) (string, error) {
 // Hashed expands H tokens from hash while leaving R tokens untouched, returning text unchanged on error.
 func Hashed(text, hash string) string {
 	lower := strings.ToLower(strings.TrimSpace(text))
-	if alias, ok := aliases[lower]; ok {
+	if alias, ok := macro(lower); ok {
 		return alias
 	}
 	tokens := strings.Fields(lower)
@@ -259,11 +326,11 @@ func named(i int, word string) (string, bool) {
 			return "l", true
 		}
 	case monthField:
-		if n, ok := months[word]; ok {
+		if n, ok := monthNamed(word); ok {
 			return strconv.Itoa(n), true
 		}
 	case dowField:
-		if n, ok := days[word]; ok {
+		if n, ok := dayNamed(word); ok {
 			return strconv.Itoa(n), true
 		}
 	}
@@ -296,27 +363,29 @@ func (e *Expr) expand(i int, token, text string, count int) (field, error) {
 	pending := strings.Split(text, ",")
 	seen := map[string]bool{}
 	var out []value
+	nth, last, lastDay, nearest, integer := nthRe(), lastRe(), lastAfter(), nearestRe(), onlyInt()
+	stepped, banded, slashed, single := starStep(), bandRe(), slashRe(), starInt()
 	for len(pending) > 0 {
 		part := pending[len(pending)-1]
 		pending = pending[:len(pending)-1]
 		which := -1
 		if i == dowField {
-			if m := nthRe.FindStringSubmatch(part); m != nil {
+			if m := nth.FindStringSubmatch(part); m != nil {
 				n := digits(m[2])
 				if n < 1 || n > 5 {
 					return nil, bad(i, token, "weekday occurrence after # must be 1 to 5 (for example, fri#2 for the second Friday).")
 				}
 				part, which = m[1], n
-			} else if m := lastRe.FindStringSubmatch(part); m != nil {
+			} else if m := last.FindStringSubmatch(part); m != nil {
 				part, which = m[1], 0
-			} else if m := lastAfter.FindStringSubmatch(part); m != nil {
-				if _, isDay := days[m[1]]; isDay || onlyInt.MatchString(m[1]) {
+			} else if m := lastDay.FindStringSubmatch(part); m != nil {
+				if _, isDay := dayNamed(m[1]); isDay || integer.MatchString(m[1]) {
 					part, which = m[1], 0
 				}
 			}
 		}
 		if i == dayField {
-			if m := nearestRe.FindStringSubmatch(part); m != nil {
+			if m := nearest.FindStringSubmatch(part); m != nil {
 				day := digits(m[1] + m[2])
 				if day < 1 || day > 31 {
 					return nil, bad(i, token, "day for W must be 1 to 31 (for example, 15W for the weekday nearest the 15th).")
@@ -330,16 +399,16 @@ func (e *Expr) expand(i int, token, text string, count int) (field, error) {
 			}
 		}
 		band := part
-		if m := starStep.FindStringSubmatch(part); m != nil {
+		if m := stepped.FindStringSubmatch(part); m != nil {
 			band = fmt.Sprintf("%d-%d%s", low, high, m[1])
 		}
-		m := bandRe.FindStringSubmatch(band)
+		m := banded.FindStringSubmatch(band)
 		if m == nil {
 			band = part
-			if s := slashRe.FindStringSubmatch(part); s != nil {
+			if s := slashed.FindStringSubmatch(part); s != nil {
 				band = fmt.Sprintf("%s-%d/%s", s[1], high, s[2])
 			}
-			m = bandRe.FindStringSubmatch(band)
+			m = banded.FindStringSubmatch(band)
 		}
 		if m != nil {
 			values, err := span(i, token, count, m[1], m[2], m[4])
@@ -363,7 +432,7 @@ func (e *Expr) expand(i int, token, text string, count int) (field, error) {
 		if strings.HasPrefix(part, "-") {
 			return nil, bad(i, token, "negative values are not allowed.")
 		}
-		if !starInt.MatchString(part) {
+		if !single.MatchString(part) {
 			number, ok := named(i, part)
 			if !ok {
 				return nil, bad(i, token, fmt.Sprintf("%q is not a valid %s.", part, noun(i)))
@@ -410,14 +479,15 @@ func span(i int, token string, count int, low, high, stepText string) ([]int, er
 	if i == dayField && high == "l" {
 		high = "31"
 	}
-	if !onlyInt.MatchString(low) {
+	integer := onlyInt()
+	if !integer.MatchString(low) {
 		n, ok := named(i, low)
 		if !ok {
 			return nil, bad(i, token, fmt.Sprintf("%q is not a valid %s.", low, noun(i)))
 		}
 		low = n
 	}
-	if !onlyInt.MatchString(high) {
+	if !integer.MatchString(high) {
 		n, ok := named(i, high)
 		if !ok {
 			return nil, bad(i, token, fmt.Sprintf("%q is not a valid %s.", high, noun(i)))
@@ -430,7 +500,7 @@ func span(i int, token string, count int, low, high, stepText string) ([]int, er
 			return nil, bad(i, token, "step must be greater than zero.")
 		}
 	}
-	if !onlyInt.MatchString(low) || !onlyInt.MatchString(high) {
+	if !integer.MatchString(low) || !integer.MatchString(high) {
 		return nil, bad(i, token, fmt.Sprintf("range %s-%s must contain numbers.", low, high))
 	}
 	l, h := alias(digits(low), i, count), alias(digits(high), i, count)

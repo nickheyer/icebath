@@ -18,7 +18,7 @@ import (
 // Section heading and end marker for the runtime environment block
 const (
 	heading = "# Icebath runtime environment"
-	end     = "<!-- End Icebath runtime environment -->"
+	end     = "<!-- Icebath runtime environment ends -->"
 )
 
 const wslHint = "You are running inside WSL (Windows Subsystem for Linux). The Windows host filesystem is mounted under /mnt/, where /mnt/c/ is the C: " +

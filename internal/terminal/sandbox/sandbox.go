@@ -1,4 +1,5 @@
-// Package sandbox manages the default container image built from the embedded Dockerfile.
+// Package sandbox manages the default container image built from the embedded Dockerfile and the internal network that keeps
+// proxy-only sandboxes behind the key proxy.
 package sandbox
 
 import (
@@ -193,7 +194,12 @@ func apptainerRef(ref string) string {
 }
 
 // Matches step header lines from BuildKit, Podman, and classic Docker builders.
-var buildStep = regexp.MustCompile(`^(#\d+ \[[^\]]*\d+/\d+\] .*|STEP \d+/\d+: .*|Step \d+/\d+ : .*)$`)
+var buildStep = lazyRegexp(`^(#\d+ \[[^\]]*\d+/\d+\] .*|STEP \d+/\d+: .*|Step \d+/\d+ : .*)$`)
+
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 var building sync.Mutex
 
@@ -248,7 +254,7 @@ func Ensure(ctx context.Context, docker string, env map[string]string, image str
 	}
 	build["DOCKER_BUILDKIT"] = "1"
 	cmd.Env = proc.Environ(build)
-	tail, err := stream(cmd, func(line string) { progress(line, buildStep.MatchString(line)) })
+	tail, err := stream(cmd, func(line string) { progress(line, buildStep().MatchString(line)) })
 	if err != nil {
 		switch {
 		case ctx.Err() != nil:

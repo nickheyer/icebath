@@ -66,6 +66,9 @@ func (listing) Kinds() []string {
 // List fetches the Copilot account's model catalog from its /models endpoint. CLI routes list their own models.
 func (listing) List(ctx context.Context, env *models.Env) ([]provider.Facts, bool) {
 	route := env.Route
+	if route.Mode == provider.ModeACP {
+		return nil, false
+	}
 	base := strings.TrimRight(strings.TrimSpace(route.BaseURL), "/")
 	if base == "" {
 		base = githubcopilotconfig.CopilotBaseURL

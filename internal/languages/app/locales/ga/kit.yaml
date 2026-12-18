@@ -265,3 +265,8 @@
 "VISUAL LINE": "AMHARC LÍNE"
 "recording @%s": "ag taifeadadh @%s"
 "No match for %s.": "Gan mheaitseáil le %s."
+"%s is not a regular file.": "Ní gnáthchomhad é %s."
+"Some shortcuts were not applied. %s": "Níor cuireadh roinnt aicearraí i bhfeidhm. %s"
+"%s does not exist.": "Níl %s ann."
+"You do not have permission to open %s.": "Níl cead agat %s a oscailt."
+"%s could not be opened.": "Níorbh fhéidir %s a oscailt."

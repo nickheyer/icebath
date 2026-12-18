@@ -1,9 +1,11 @@
 package diagnostics
 
 import (
+	"context"
 	"math"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -40,9 +42,9 @@ func (d *Diagnostics) Needed() time.Duration {
 	return max(stopFloor, finish+drain+stopHeadroom, d.Backstop())
 }
 
-// aligned checks the systemd stop timeout in the background at start and warns when it is shorter than a stop needs.
+// aligned checks the systemd stop timeout in the background and warns when it is shorter than a stop needs.
 func (d *Diagnostics) aligned() {
-	d.done.Go(func() {
+	d.spawn(func(context.Context) {
 		if a, ok := d.Alignment(); ok && a.Short {
 			log.Warn().Str("unit", a.Unit).Str("timeout_stop", strs.Rounded(a.Timeout)).Str("needed", strs.Rounded(a.Needed)).
 				Msg("The systemd stop timeout is shorter than an icebath stop needs, so systemd may kill icebath mid-shutdown before " +
@@ -52,9 +54,11 @@ func (d *Diagnostics) aligned() {
 }
 
 // systemdUnits maps systemd time units to their length, using systemd's fixed month and year constants.
-var systemdUnits = map[string]time.Duration{"us": time.Microsecond, "usec": time.Microsecond, "ms": time.Millisecond,
-	"msec": time.Millisecond, "s": time.Second, "sec": time.Second, "min": time.Minute, "m": time.Minute, "h": time.Hour,
-	"hr": time.Hour, "d": 24 * time.Hour, "w": 7 * 24 * time.Hour, "month": 2629800 * time.Second, "y": 31557600 * time.Second}
+var systemdUnits = sync.OnceValue(func() map[string]time.Duration {
+	return map[string]time.Duration{"us": time.Microsecond, "usec": time.Microsecond, "ms": time.Millisecond,
+		"msec": time.Millisecond, "s": time.Second, "sec": time.Second, "min": time.Minute, "m": time.Minute, "h": time.Hour,
+		"hr": time.Hour, "d": 24 * time.Hour, "w": 7 * 24 * time.Hour, "month": 2629800 * time.Second, "y": 31557600 * time.Second}
+})
 
 // SystemdDuration parses a systemd time span such as "1min 30s" or "90s"; a bare number is seconds. It returns false for anything else
 // and for a span that is not positive.
@@ -67,7 +71,7 @@ func SystemdDuration(raw string) (time.Duration, bool) {
 		}
 		size := time.Second
 		if word != "" {
-			found, ok := systemdUnits[strings.ToLower(word)]
+			found, ok := systemdUnits()[strings.ToLower(word)]
 			if !ok {
 				return false
 			}

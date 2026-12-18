@@ -14,7 +14,7 @@ func Register(cfg *config.Config) {
 		Order:  80,
 		Settings: []config.Setting{
 			{Key: Region, Title: "Region", About: "Country and language for search results.",
-				Help: "Leave blank to use your system's country and language.", Default: "", Empty: true, Follows: Locale,
+				Help: "Leave blank to use your system's country and language.", Default: "", Empty: true, Follows: Locale(),
 				Options: config.Options(regions...)},
 			{Key: SafeSearch, Title: "SafeSearch", About: "Adult-content filter level.", Default: "moderate", Options: config.Options(
 				config.Option{Value: "on", Title: "Strict", About: "Filter all adult results"},

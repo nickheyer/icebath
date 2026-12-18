@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
 	"unicode/utf8"
 )
 
@@ -926,9 +927,11 @@ func (p *parser) annotatedRHS() *Node {
 	return p.starExpressions()
 }
 
-// augOps maps augmented assignment tokens to their AST operator kinds.
-var augOps = map[string]Kind{"+=": Add, "-=": Sub, "*=": Mult, "@=": MatMult, "/=": Div, "%=": Mod, "&=": BitAnd, "|=": BitOr,
-	"^=": BitXor, "<<=": LShift, ">>=": RShift, "**=": Pow, "//=": FloorDiv}
+// augOps maps augmented assignment tokens to their AST operator kinds, built on first use.
+var augOps = sync.OnceValue(func() map[string]Kind {
+	return map[string]Kind{"+=": Add, "-=": Sub, "*=": Mult, "@=": MatMult, "/=": Div, "%=": Mod, "&=": BitAnd, "|=": BitOr,
+		"^=": BitXor, "<<=": LShift, ">>=": RShift, "**=": Pow, "//=": FloorDiv}
+})
 
 // augassign: '+=' | '-=' | ... | '//=', as the op field of AugAssign
 func (p *parser) augassign() []*Node {
@@ -937,7 +940,7 @@ func (p *parser) augassign() []*Node {
 	}
 	defer p.leave(1)
 	t := p.tok()
-	if k, ok := augOps[t.Text]; ok && t.Kind == Op {
+	if k, ok := augOps()[t.Text]; ok && t.Kind == Op {
 		p.pos++
 		return opNode(k, t, t)
 	}

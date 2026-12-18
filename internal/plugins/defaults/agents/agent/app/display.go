@@ -106,16 +106,16 @@ func (c *chat) refolded() {
 func (d *drawer) reasoned(id string, lines []string) {
 	c := d.c
 	if c.desk.display.full || len(lines) <= preview {
-		d.lay(lines)
+		d.layIndented(lines)
 		return
 	}
 	more := id + ":more"
 	if c.open(more, false) {
-		d.lay(lines)
+		d.layIndented(lines)
 		d.foldText("Show less", more, true)
 		return
 	}
-	d.lay(lines[:preview])
+	d.layIndented(lines[:preview])
 	d.foldText(strconv.Itoa(len(lines)-preview)+" more lines", more, false)
 }
 
@@ -181,7 +181,7 @@ func (d *drawer) stamp(i int) {
 			stamped := make([]row, 0, len(d.rows)+len(at))
 			stamped = append(stamped, d.rows[:k]...)
 			for _, text := range at {
-				stamped = append(stamped, row{text: text})
+				stamped = append(stamped, row{text: text, lead: led(d.span())})
 			}
 			d.rows = append(stamped, d.rows[k:]...)
 			return

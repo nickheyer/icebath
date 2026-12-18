@@ -94,9 +94,9 @@ func TestMovedReceiptsFindTheTargetsALaneTook(t *testing.T) {
 		Source: "telegram"}) {
 		t.Fatalf("all moved receipts count = %d, other-7 = %v", len(got), got["other-7"])
 	}
-	ledgerPlan(t, db, "idx_receipts_target", movedOf, `["head"]`)
+	ledgerPlan(t, db, "idx_receipts_target", movedOf(), `["head"]`)
 	ledgerRun(t, db, `ANALYZE`)
-	ledgerPlan(t, db, "idx_receipts_target", movedOf, `["head"]`)
+	ledgerPlan(t, db, "idx_receipts_target", movedOf(), `["head"]`)
 	if got := moved([]string{"head"}); !maps.Equal(got, map[string]authority.HandedOff{"owner": want["owner"]}) {
 		t.Fatalf("moved receipts for head after ANALYZE = %v", got)
 	}

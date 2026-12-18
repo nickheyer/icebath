@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"sync"
 
 	"github.com/nickheyer/icebath/v2/internal/mcp"
 	"github.com/nickheyer/icebath/v2/internal/web"
@@ -56,12 +57,14 @@ func (c cause) origin() any {
 	return nil
 }
 
-// crawl matches trailing CRAWL_HTTP_<status> or CRAWL_NOT_FOUND failure tags.
-var crawl = regexp.MustCompile(`(?:^|[^\p{L}\p{N}_])CRAWL_(?:HTTP_(\p{Nd}{3})|NOT_FOUND)[\s\v\p{Z}\x{1c}-\x{1f}\x{85}]*$`)
+// crawl matches trailing CRAWL_HTTP_<status> or CRAWL_NOT_FOUND failure tags, compiled on first use.
+var crawl = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?:^|[^\p{L}\p{N}_])CRAWL_(?:HTTP_(\p{Nd}{3})|NOT_FOUND)[\s\v\p{Z}\x{1c}-\x{1f}\x{85}]*$`)
+})
 
 // crawlStatus extracts an HTTP status code from a crawl failure tag, returning 404 for CRAWL_NOT_FOUND.
 func crawlStatus(text string) (int, bool) {
-	match := crawl.FindStringSubmatch(text)
+	match := crawl().FindStringSubmatch(text)
 	switch {
 	case match == nil:
 		return 0, false

@@ -4,9 +4,9 @@ package install
 
 import (
 	"bytes"
+	"maps"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -32,18 +32,30 @@ type unitFile struct {
 // readUnit parses the unit file and applies its drop-ins in order. It returns false when the unit file is not a readable regular
 // file or its quoting cannot be parsed.
 func readUnit(file string, dropIns []string) (unitFile, bool) {
-	var unit unitFile
+	return newUnitTree(nil).readUnit(file, dropIns)
+}
+
+// readUnit is the package's readUnit, reading each drop-in once for the whole tree.
+func (t *unitTree) readUnit(file string, dropIns []string) (unitFile, bool) {
 	data, ok := readDefinition(file)
 	if !ok {
-		return unit, false
+		return unitFile{}, false
 	}
-	first, _, _ := strings.Cut(string(data), "\n")
+	return t.parseUnit(data, dropIns)
+}
+
+// parseUnit parses the text of a unit file and applies its drop-ins in order, reading each drop-in once for the whole tree. It returns
+// false when the quoting of a value cannot be parsed.
+func (t *unitTree) parseUnit(data []byte, dropIns []string) (unitFile, bool) {
+	var unit unitFile
+	text := string(data)
+	first, _, _ := strings.Cut(text, "\n")
 	unit.owned = strings.HasPrefix(strings.TrimSpace(first), "# "+ownedMark)
-	if !unit.apply(string(data)) {
+	if !unit.apply(text) {
 		return unit, false
 	}
 	for _, dropIn := range dropIns {
-		if data, ok := readDefinition(dropIn); ok && !unit.apply(string(data)) {
+		if data, ok := t.definition(dropIn); ok && !unit.apply(string(data)) {
 			return unit, false
 		}
 	}
@@ -108,7 +120,7 @@ func (u *unitFile) apply(text string) bool {
 		case "User":
 			u.user = value
 		case "TimeoutStopSec":
-			// icebath writes whole seconds; a value in another form leaves the stop budget unknown.
+			// icebath writes whole seconds, and a value in another form leaves the stop budget unknown.
 			u.stop = 0
 			if n, err := strconv.Atoi(strings.TrimSuffix(value, "s")); err == nil && n > 0 {
 				u.stop = time.Duration(n) * time.Second
@@ -287,24 +299,20 @@ func containerEnvironment() map[string]string {
 var accountSwitch = []string{"chpst", "s6-setuidgid", "setuidgid", "su-exec", "gosu"}
 
 // assignment matches a shell variable assignment of a literal value.
-var assignment = regexp.MustCompile(`^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=("[^"$` + "`" + `]*"|'[^']*'|[^\s"'$` + "`" + `]*)$`)
+var assignment = lazyRegexp(`^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=("[^"$` + "`" + `]*"|'[^']*'|[^\s"'$` + "`" + `]*)$`)
 
 // readRun parses a run script: the icebath server command it runs, the variables it sets to literal values on lines of their own
-// and in the service's env folder, and the account it switches to. It returns false when the script does not run icebath server.
+// and in the service's env folder, and the account it switches to. It returns false when the script does not run icebath server, and
+// reads the env folder only for a script that does.
 func readRun(file string) (runScript, bool) {
 	script := runScript{env: map[string]string{}}
 	data, ok := readDefinition(file)
 	if !ok {
 		return script, false
 	}
-	if entries, err := os.ReadDir(filepath.Join(filepath.Dir(file), "env")); err == nil {
-		for _, entry := range entries {
-			if value, ok := readDefinition(filepath.Join(filepath.Dir(file), "env", entry.Name())); ok {
-				first, _, _ := strings.Cut(string(value), "\n")
-				script.env[entry.Name()] = strings.TrimRight(first, " \t\r")
-			}
-		}
-	}
+	// The script's own assignments win over the values of the env folder.
+	assigned := map[string]string{}
+	assigns := assignment()
 	for line := range strings.Lines(string(data)) {
 		line = strings.TrimSpace(line)
 		switch {
@@ -315,8 +323,8 @@ func readRun(file string) (runScript, bool) {
 		case strings.Contains(line, "with-contenv"):
 			script.contained = true
 		}
-		if found := assignment.FindStringSubmatch(line); found != nil {
-			script.env[found[1]] = strings.Trim(found[2], `"'`)
+		if found := assigns.FindStringSubmatch(line); found != nil {
+			assigned[found[1]] = strings.Trim(found[2], `"'`)
 			continue
 		}
 		words, ok := unitWords(line)
@@ -343,5 +351,17 @@ func readRun(file string) (runScript, bool) {
 			}
 		}
 	}
-	return script, script.exec != nil
+	if script.exec == nil {
+		return script, false
+	}
+	if entries, err := os.ReadDir(filepath.Join(filepath.Dir(file), "env")); err == nil {
+		for _, entry := range entries {
+			if value, ok := readDefinition(filepath.Join(filepath.Dir(file), "env", entry.Name())); ok {
+				first, _, _ := strings.Cut(string(value), "\n")
+				script.env[entry.Name()] = strings.TrimRight(first, " \t\r")
+			}
+		}
+	}
+	maps.Copy(script.env, assigned)
+	return script, true
 }

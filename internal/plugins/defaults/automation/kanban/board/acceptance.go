@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/rs/zerolog/log"
@@ -20,14 +21,19 @@ import (
 
 var (
 	// Repository slug pattern: OWNER/REPO.
-	contractRepo = regexp.MustCompile(`^(?:[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)$`)
+	contractRepo = lazyRegexp(`^(?:[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)$`)
 	// Canonical GitHub pull request URL pattern.
-	contractPR = regexp.MustCompile(`^(?:https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/([1-9][0-9]*))$`)
+	contractPR = lazyRegexp(`^(?:https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/([1-9][0-9]*))$`)
 	// 40-character hex SHA pattern for a pull request head commit.
-	headCommit = regexp.MustCompile(`^(?:[0-9a-f]{40})$`)
+	headCommit = lazyRegexp(`^(?:[0-9a-f]{40})$`)
 	// HTTP 401/403/404 status pattern from gh CLI output.
-	refusedHTTP = regexp.MustCompile(`HTTP (40[134])`)
+	refusedHTTP = lazyRegexp(`HTTP (40[134])`)
 )
+
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 // localOnly marks tasks that complete without verifying a pull request.
 const localOnly = "local-only"
@@ -50,7 +56,7 @@ func Contract(text string) (string, error) {
 	switch text = strings.TrimSpace(text); {
 	case text == "" || text == localOnly:
 		return localOnly, nil
-	case contractRepo.MatchString(text) || contractPR.MatchString(text):
+	case contractRepo().MatchString(text) || contractPR().MatchString(text):
 		return text, nil
 	}
 	return "", errors.New("Completion contract must be local-only, OWNER/REPO, or an exact GitHub pull request URL such as " +
@@ -96,7 +102,7 @@ func (s *Store) acceptance(ctx context.Context, task Task, metadata map[string]a
 	published, _ := metadata["published_pr"].(string)
 	published = strings.TrimSpace(published)
 	// Upgrade a repository contract to the published PR URL if it matches case-insensitively.
-	if match := contractPR.FindStringSubmatch(published); match != nil && strings.EqualFold(match[1], contract) {
+	if match := contractPR().FindStringSubmatch(published); match != nil && strings.EqualFold(match[1], contract) {
 		contract = published
 	}
 	r := &receipt{Contract: contract, Classification: "missing", PR: published, Payload: map[string]any{"checks": []any{}}}
@@ -117,12 +123,12 @@ func (s *Store) acceptance(ctx context.Context, task Task, metadata map[string]a
 			return r, nil
 		}
 	}
-	declared := contractPR.MatchString(contract)
+	declared := contractPR().MatchString(contract)
 	ref := published
 	if declared {
 		ref = contract
 	}
-	match := contractPR.FindStringSubmatch(ref)
+	match := contractPR().FindStringSubmatch(ref)
 	if match == nil || !declared && !strings.EqualFold(match[1], contract) || declared && published != "" &&
 		!strings.EqualFold(published, contract) {
 		r.Detail = "Supply metadata.published_pr matching the persisted completion contract."
@@ -189,7 +195,7 @@ func (s *Store) collect(ctx context.Context, cfg *config.Config, r *receipt, rep
 		return &githubFailure{words: "pull request " + number + " in " + repo + " was not found"}
 	}
 	r.Head = pr.Head
-	if !headCommit.MatchString(pr.Head) || pr.State != "OPEN" && pr.State != "MERGED" {
+	if !headCommit().MatchString(pr.Head) || pr.State != "OPEN" && pr.State != "MERGED" {
 		return &githubFailure{words: "PR is closed or current head is unavailable"}
 	}
 	var required []requiredCheck
@@ -420,7 +426,7 @@ func (s *Store) github(ctx context.Context, cfg *config.Config, into any, endpoi
 	ran, err := host.Exec(ctx, cfg, runner.Process{Argv: argv, Name: "gh", Env: env, Limit: githubLimit, Purpose: "kanban"})
 	if err != nil {
 		short, _, _ := strings.Cut(endpoint, "?")
-		switch match := refusedHTTP.FindStringSubmatch(ran.Err); {
+		switch match := refusedHTTP().FindStringSubmatch(ran.Err); {
 		case match != nil:
 			return &githubFailure{refused: true, words: "HTTP " + match[1] + " on " + short}
 		case ran.Code == 4:

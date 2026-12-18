@@ -10,10 +10,10 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -27,8 +27,8 @@ import (
 
 // Patterns for stripping Telegram HTML tags and unwrapping anchor hrefs on plain-text fallback.
 var (
-	tag    = regexp.MustCompile(`</?(?:b|i|s|u|a|code|pre|blockquote|tg-spoiler)(?:\s[^>]*)?>`)
-	anchor = regexp.MustCompile(`<a\s+href="([^"]*)"[^>]*>(.*?)</a>`)
+	tag    = lazyRegexp(`</?(?:b|i|s|u|a|code|pre|blockquote|tg-spoiler)(?:\s[^>]*)?>`)
+	anchor = lazyRegexp(`<a\s+href="([^"]*)"[^>]*>(.*?)</a>`)
 )
 
 // Telegram callback_data byte limit and max stored long-payload entries.
@@ -37,8 +37,10 @@ const (
 	carriedMax = 1024
 )
 
-// nearest maps unsupported reaction emoji to the closest emoji in Telegram's built-in set.
-var nearest = map[string]string{"✅": "👍", "✔️": "👍", "❌": "👎", "🚫": "👎", "⚠️": "🤔", "⏳": "👀", "🤖": "👾"}
+// nearest returns the map from unsupported reaction emoji to the closest emoji in Telegram's built-in set.
+var nearest = sync.OnceValue(func() map[string]string {
+	return map[string]string{"✅": "👍", "✔️": "👍", "❌": "👎", "🚫": "👎", "⚠️": "🤔", "⏳": "👀", "🤖": "👾"}
+})
 
 // markable lists Telegram's supported standard bot reaction emoji.
 var markable = []string{"👍", "👎", "❤", "🔥", "🥰", "👏", "😁", "🤔", "🤯", "😱", "🤬", "😢", "🎉", "🤩", "🤮", "💩", "🙏", "👌", "🕊", "🤡", "🥱",
@@ -156,9 +158,10 @@ func unreadable(err error) bool {
 
 // bare strips HTML tags from text while preserving link URLs in parentheses (except tg://user mention links).
 func bare(text string) string {
-	text = anchor.ReplaceAllStringFunc(text, func(found string) string {
-		parts := anchor.FindStringSubmatch(found)
-		words := tag.ReplaceAllString(parts[2], "")
+	links, tags := anchor(), tag()
+	text = links.ReplaceAllStringFunc(text, func(found string) string {
+		parts := links.FindStringSubmatch(found)
+		words := tags.ReplaceAllString(parts[2], "")
 		switch {
 		case strings.HasPrefix(parts[1], "tg://user"):
 			return words
@@ -167,7 +170,7 @@ func bare(text string) string {
 		}
 		return parts[1]
 	})
-	return html.UnescapeString(tag.ReplaceAllString(text, ""))
+	return html.UnescapeString(tags.ReplaceAllString(text, ""))
 }
 
 // mentionable reports whether called needs a tg://user link to trigger a Telegram notification
@@ -740,7 +743,7 @@ func (b *bot) React(ctx context.Context, place gateway.Chat, id, emoji string) e
 	if _, ok := business(place.Thread); ok {
 		return gateway.Refuse(errors.New("Telegram bots cannot react to messages in business-account chats."))
 	}
-	if near, ok := nearest[emoji]; ok {
+	if near, ok := nearest()[emoji]; ok {
 		emoji = near
 	}
 	err := b.reaction(ctx, place, id, []map[string]any{{"type": "emoji", "emoji": emoji}})

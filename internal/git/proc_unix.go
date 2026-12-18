@@ -5,20 +5,14 @@ package git
 import (
 	"os/exec"
 	"syscall"
+
+	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
 // group starts cmd in its own process group so cancellation kills the entire process tree.
 func group(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error {
-		if cmd.Process == nil {
-			return nil
-		}
-		if err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL); err != nil {
-			return cmd.Process.Kill()
-		}
-		return nil
-	}
+	cmd.Cancel = func() error { return proc.KillTree(cmd) }
 }
 
 // nicely wraps git with nice -n 19 to yield CPU to interactive processes.

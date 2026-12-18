@@ -12,20 +12,41 @@ import (
 // Network applies global connection settings from config to httpx.
 type Network struct {
 	config *config.Config
-	// Unsubscribes the config change watcher.
-	unfollow func()
 	// Serializes reading and applying ForceIPv4 so concurrent updates apply in order.
 	applying sync.Mutex
+	// Guards unfollow and closed.
+	mu sync.Mutex
+	// Unsubscribes the config change watcher, nil until Follow.
+	unfollow func()
+	// Set by Close, so a Follow that comes after it follows nothing.
+	closed bool
 }
 
-// New registers network settings, installs a write guard, watches config changes, and applies initial IPv4 preference.
+// New registers network settings and the write guard that applies a written IPv4 preference at once. Start applies the preference from
+// config, and Follow keeps it current as config changes.
 func New(cfg *config.Config) *Network {
 	networkconfig.Register(cfg)
 	n := &Network{config: cfg}
 	cfg.Guard(networkconfig.ForceIPv4, config.Guard{Write: n.write})
-	n.unfollow = cfg.Follow(func() { n.apply(cfg) })
-	n.apply(cfg)
 	return n
+}
+
+// Start applies the IPv4 preference from config once, and Follow keeps it current as config changes.
+func (n *Network) Start() {
+	n.apply(n.config)
+}
+
+// Follow keeps the IPv4 preference current as config changes until Close, and applies it again once the watcher runs, so a change made
+// since Start is not missed. Repeated calls do nothing, and so does a call after Close.
+func (n *Network) Follow() {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.unfollow != nil || n.closed {
+		return
+	}
+	// The watcher starts before the preference is read, so a change that lands while it is read is applied again.
+	n.unfollow = n.config.Follow(func() { n.apply(n.config) })
+	n.apply(n.config)
 }
 
 // apply updates httpx's global IPv4 preference from cfg.
@@ -58,8 +79,14 @@ func (n *Network) PreferIPv4() (string, error) {
 	return "Enabled Prefer IPv4: new connections will try IPv4 addresses first.", nil
 }
 
-// Close stops watching config changes.
+// Close stops watching config changes, when Follow started watching them.
 func (n *Network) Close() error {
-	n.unfollow()
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.closed = true
+	if n.unfollow != nil {
+		n.unfollow()
+		n.unfollow = nil
+	}
 	return nil
 }

@@ -5,6 +5,7 @@ import (
 	"math"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/hooks"
@@ -166,7 +167,9 @@ func (a *API) childFacts(ctx context.Context, cfg *config.Config, child string, 
 }
 
 // Tool argument keys whose targets name something other than a file the subagent read or wrote.
-var notFiles = map[string]bool{"url": true, "urls": true, "endpoint": true, "cwd": true, "directory": true}
+var notFiles = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{"url": true, "urls": true, "endpoint": true, "cwd": true, "directory": true}
+})
 
 // touched lists the files a subagent's successful file tool calls read and wrote, from the targets its tool history kept.
 func (a *API) touched(cfg *config.Config, steps []hooks.Step) (read, written []string) {
@@ -175,6 +178,7 @@ func (a *API) touched(cfg *config.Config, steps []hooks.Step) (read, written []s
 	if registry == nil {
 		return read, written
 	}
+	skipped := notFiles()
 	for _, step := range steps {
 		def, ok := registry.Def(step.Tool)
 		if !ok || def.Paths == nil || step.Status != "ok" || def.Effect == tools.MayChange {
@@ -182,7 +186,7 @@ func (a *API) touched(cfg *config.Config, steps []hooks.Step) (read, written []s
 		}
 		targets, _ := step.Input["targets"].(map[string]any)
 		for key, value := range targets {
-			if notFiles[key] {
+			if skipped[key] {
 				continue
 			}
 			for _, path := range pathsOf(value) {

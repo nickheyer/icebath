@@ -18,39 +18,45 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/tools"
 )
 
-var processSchema = tools.Schema(
-	"Poll, wait on, send input to, or kill terminal(background=true) processes. Completed results remain retrievable by session_id when "+
-		"resuming their owning conversation (up to 7 days, newest 64 results per profile, rolling output tail). poll: status + new output. "+
-		"log: full output, paged. wait: block until exit or timeout (partial output on timeout). write vs submit: submit appends Enter, so use "+
-		"it to answer prompts, while write sends raw bytes and no newline. close: EOF stdin. kill: terminate. list: every process in this conversation. "+
-		"handoff (subagents only): transfer a running process you started to your parent agent, which then receives its completion; `data` = "+
-		"one sentence on its purpose. Subagent-owned processes are otherwise killed when the subagent finishes and their notifications never "+
-		"reach the parent.",
-	[]string{"action"},
-	map[string]any{
-		"action": map[string]any{"type": "string", "enum": []string{"list", "poll", "log", "wait", "kill", "write", "submit", "close", "handoff"}},
-		"session_id": tools.Property("string", "From terminal background output. Any unique prefix works ('4dae' for proc_4dae56ca81f6). Required "+
-			"except for 'list'."),
-		"data":    tools.Property("string", "Stdin text for write/submit, or the purpose sentence for handoff."),
-		"timeout": map[string]any{"type": "integer", "minimum": 1, "description": "Max seconds for 'wait'."},
-		"offset":  tools.Property("integer", "Log line offset (default: last 200)."),
-		"acknowledge": tools.Property("boolean", "'poll' on an exited process: you handled its result, so skip its notify_on_complete "+
-			"turn."),
-		"limit": map[string]any{"type": "integer", "minimum": 1, "description": "Max log lines."},
-	},
-)
+// processSchema builds the process_manage tool schema.
+func processSchema() map[string]any {
+	return tools.Schema(
+		"Poll, wait on, send input to, or kill terminal(background=true) processes. Completed results remain retrievable by session_id when "+
+			"resuming their owning conversation (up to 7 days, newest 64 results per profile, rolling output tail). poll: status + new output. "+
+			"log: full output, paged. wait: block until exit or timeout (partial output on timeout). write vs submit: submit appends Enter, so use "+
+			"it to answer prompts, while write sends raw bytes and no newline. close: EOF stdin. kill: terminate. list: every process in this conversation. "+
+			"handoff (subagents only): transfer a running process you started to your parent agent, which then receives its completion; `data` = "+
+			"one sentence on its purpose. Subagent-owned processes are otherwise killed when the subagent finishes and their notifications never "+
+			"reach the parent.",
+		[]string{"action"},
+		map[string]any{
+			"action": map[string]any{"type": "string", "enum": []string{"list", "poll", "log", "wait", "kill", "write", "submit", "close", "handoff"}},
+			"session_id": tools.Property("string", "From terminal background output. Any unique prefix works ('4dae' for proc_4dae56ca81f6). Required "+
+				"except for 'list'."),
+			"data":    tools.Property("string", "Stdin text for write/submit, or the purpose sentence for handoff."),
+			"timeout": map[string]any{"type": "integer", "minimum": 1, "description": "Max seconds for 'wait'."},
+			"offset":  tools.Property("integer", "Log line offset (default: last 200)."),
+			"acknowledge": tools.Property("boolean", "'poll' on an exited process: you handled its result, so skip its notify_on_complete "+
+				"turn."),
+			"limit": map[string]any{"type": "integer", "minimum": 1, "description": "Max log lines."},
+		},
+	)
+}
 
-var closeViewSchema = tools.Schema(
-	"Hide a background process's live output view in the clients showing it; the process keeps running. Views mirror "+
-		"terminal(background=true) runs. This does NOT kill the process: it only drops the view, the output keeps buffering, and the user "+
-		"can open the view again. Use it to tidy up when a background process's live output is no longer worth showing. To actually stop "+
-		"the process, use process_manage(action='kill') instead.",
-	[]string{"process_id"},
-	map[string]any{
-		"process_id": tools.Property("string", "The background process's session_id (from terminal(background=true) output or "+
-			"process_manage(action='list')) whose view should be closed."),
-	},
-)
+// closeViewSchema builds the close_terminal tool schema.
+func closeViewSchema() map[string]any {
+	return tools.Schema(
+		"Hide a background process's live output view in the clients showing it. The process keeps running. Views mirror "+
+			"terminal(background=true) runs. This does NOT kill the process: it only drops the view, the output keeps buffering, and the user "+
+			"can open the view again. Use it to tidy up when a background process's live output is no longer worth showing. To actually stop "+
+			"the process, use process_manage(action='kill') instead.",
+		[]string{"process_id"},
+		map[string]any{
+			"process_id": tools.Property("string", "The background process's session_id (from terminal(background=true) output or "+
+				"process_manage(action='list')) whose view should be closed."),
+		},
+	)
+}
 
 // closeView asks every client following a background process to stop showing it, without stopping the process.
 func (r *registrant) closeView(_ context.Context, call *tools.Call) string {

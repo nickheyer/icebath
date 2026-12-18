@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -240,5 +241,30 @@ func TestTheKeysAreKeptInAFolderOfAnyName(t *testing.T) {
 	}
 	if _, err := os.Lstat(filepath.Join(parent, "a")); err == nil {
 		t.Fatal("SQLite truncated the URI path at # and created a stray file")
+	}
+}
+
+// TestMatrixMentionsMathAndPresence verifies mention linking outside code, LaTeX math placeholders, presence words and picker keys.
+func TestMatrixMentionsMathAndPresence(t *testing.T) {
+	users, everyone, linked := calls("hi @ada:example.org.", nil)
+	if len(users) != 1 || users[0] != "@ada:example.org" || everyone || linked != "hi [@ada:example.org](https://matrix.to/#/@ada:example.org)." {
+		t.Errorf("calls(mention) = %v, %t, %q", users, everyone, linked)
+	}
+	if users, _, linked := calls("`@bob:example.org` stays", nil); len(users) != 0 || linked != "`@bob:example.org` stays" {
+		t.Errorf("calls(code) = %v, %q", users, linked)
+	}
+	text, set := maths("area $x^2$ and $$E=mc^2$$")
+	if text != "area \uE0001\uE001 and \uE0000\uE001" || len(set) != 2 || set[0] != `<div data-mx-maths="E=mc^2"><code>E=mc^2</code></div>` ||
+		set[1] != `<span data-mx-maths="x^2"><code>x^2</code></span>` {
+		t.Errorf("maths = %q, %q", text, set)
+	}
+	if text, set := maths("costs $5 and $6"); text != "costs $5 and $6" || len(set) != 0 {
+		t.Errorf("maths(prices) = %q, %q", text, set)
+	}
+	if states := presences(); len(states) != 5 || states["online"] != "online" || states["away"] != "unavailable" || states["idle"] != "unavailable" {
+		t.Errorf("presences() = %v", states)
+	}
+	if len(choiceKey) != 12 || !slices.Equal(choiceKey[:10], pickKeys) || choiceKey[10] != "\U0001f170\ufe0f" || choiceKey[11] != "\U0001f171\ufe0f" {
+		t.Errorf("choiceKey = %q, want the row keys then the two letter squares", choiceKey)
 	}
 }

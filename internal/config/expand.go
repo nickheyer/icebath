@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"maps"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 
@@ -14,22 +13,22 @@ import (
 )
 
 // reference matches ${NAME} and ${env:NAME} variable references in config.yaml values.
-var reference = regexp.MustCompile(`\$\{([^}]+)\}`)
+var reference = lazyRegexp(`\$\{([^}]+)\}`)
 
 // sourced matches secret-store prefixes like ${bitwarden:item} that config.yaml cannot resolve directly.
-var sourced = regexp.MustCompile(`^[a-z][a-z0-9_-]*:`)
+var sourced = lazyRegexp(`^[a-z][a-z0-9_-]*:`)
 
 // whole matches a value containing only a single variable reference.
-var whole = regexp.MustCompile(`^\$\{[A-Za-z_][A-Za-z0-9_]*\}$`)
+var whole = lazyRegexp(`^\$\{[A-Za-z_][A-Za-z0-9_]*\}$`)
 
 // Reference reports whether text is a single ${NAME} variable reference.
 func Reference(text string) bool {
-	return whole.MatchString(text)
+	return whole().MatchString(text)
 }
 
 // Referencing reports whether text contains any ${...} variable or secret-store reference.
 func Referencing(text string) bool {
-	return strings.Contains(text, "${") && reference.MatchString(text)
+	return strings.Contains(text, "${") && reference().MatchString(text)
 }
 
 // referencing reports whether value contains any ${...} reference in strings, lists, or tables.
@@ -81,6 +80,7 @@ type Supply struct {
 func (c *Config) Unresolved(setting Setting, value any) []Unresolved {
 	var out []Unresolved
 	seen := map[string]bool{}
+	references := reference()
 	var walk func(value any)
 	walk = func(value any) {
 		switch v := value.(type) {
@@ -88,7 +88,7 @@ func (c *Config) Unresolved(setting Setting, value any) []Unresolved {
 			if !strings.Contains(v, "${") {
 				return
 			}
-			for _, raw := range reference.FindAllString(v, -1) {
+			for _, raw := range references.FindAllString(v, -1) {
 				if seen[raw] {
 					continue
 				}
@@ -192,7 +192,7 @@ func referenced(body string) string {
 	if name, ok := strings.CutPrefix(body, "env:"); ok {
 		return strings.TrimSpace(name)
 	}
-	if strings.Contains(body, ":") && sourced.MatchString(body) {
+	if strings.Contains(body, ":") && sourced().MatchString(body) {
 		return ""
 	}
 	return body
@@ -205,7 +205,7 @@ func (c *core) expand(value any, lookup func(name string) (string, bool), where 
 		if !strings.Contains(v, "${") {
 			return v
 		}
-		return reference.ReplaceAllStringFunc(v, func(raw string) string {
+		return reference().ReplaceAllStringFunc(v, func(raw string) string {
 			inner := strings.TrimSpace(raw[2 : len(raw)-1])
 			if nameless(inner) {
 				return raw

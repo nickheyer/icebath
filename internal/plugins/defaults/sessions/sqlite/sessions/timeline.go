@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -36,7 +35,7 @@ const (
 
 // noticePrompt matches synthetic user-role notices (background process updates, watch overflows, delegation results) so they are excluded
 // from human prompt timelines. Non-word boundary checks preserve user prompts that merely start with similar text.
-var noticePrompt = regexp.MustCompile(`(?i)^\s*(?:\[IMPORTANT: Background process |\[IMPORTANT: \d+ background processes completed\.|` +
+var noticePrompt = lazyRegexp(`(?i)^\s*(?:\[IMPORTANT: Background process |\[IMPORTANT: \d+ background processes completed\.|` +
 	`\[IMPORTANT: Watch patterns disabled for process |\[IMPORTANT: Watch-pattern (?:notifications resumed|overflow)(?:[^\pL\pN_]|$)|` +
 	`\[Background process \S+ heartbeat #\d+:|\[ASYNC (?:DELEGATION )?(?:BATCH )?COMPLETE(?:[^\pL\pN_]|$)|` +
 	`\[ASYNC DELEGATION TASK FAILED(?:[^\pL\pN_]|$)|` +
@@ -65,7 +64,7 @@ func promptPreview(m *sessionsv1.Message) string {
 		text = described
 	}
 	text = strings.Join(strings.FieldsFunc(text, previewSpace), " ")
-	if text == "" || noticePrompt.MatchString(text) {
+	if text == "" || noticePrompt().MatchString(text) {
 		return ""
 	}
 	return strs.Fit(text, sessions.PromptPreview, previewEllipsis)

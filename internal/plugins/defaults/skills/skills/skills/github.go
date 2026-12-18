@@ -38,16 +38,18 @@ import (
 )
 
 // tapProviders maps lowercase owner/repo names to display provider labels.
-var tapProviders = map[string]string{
-	"openai/skills": "OpenAI", "anthropics/skills": "Anthropic", "huggingface/skills": "HuggingFace", "nvidia/skills": "NVIDIA",
-	"voltagent/awesome-agent-skills": "VoltAgent", "garrytan/gstack": "gstack", "minimax-ai/cli": "MiniMax", "wandb/skills": "Weights & Biases",
-	"qdrant/skills": "Qdrant", "pinecone-io/skills": "Pinecone", "makenotion/skills": "Notion", "airtable/skills": "Airtable",
-	"shopify/shopify-ai-toolkit": "Shopify",
-}
+var tapProviders = sync.OnceValue(func() map[string]string {
+	return map[string]string{
+		"openai/skills": "OpenAI", "anthropics/skills": "Anthropic", "huggingface/skills": "HuggingFace", "nvidia/skills": "NVIDIA",
+		"voltagent/awesome-agent-skills": "VoltAgent", "garrytan/gstack": "gstack", "minimax-ai/cli": "MiniMax",
+		"wandb/skills": "Weights & Biases", "qdrant/skills": "Qdrant", "pinecone-io/skills": "Pinecone", "makenotion/skills": "Notion",
+		"airtable/skills": "Airtable", "shopify/shopify-ai-toolkit": "Shopify",
+	}
+})
 
 // providerFor returns the display provider name for repo, or empty if unknown.
 func providerFor(repo string) string {
-	return tapProviders[strings.ToLower(strings.TrimSpace(repo))]
+	return tapProviders()[strings.ToLower(strings.TrimSpace(repo))]
 }
 
 // tap describes a GitHub repository and subdirectory searched for skills.
@@ -58,7 +60,7 @@ type tap struct {
 }
 
 // defaultTaps lists built-in GitHub skill repositories searched before user taps.
-var defaultTaps = func() []tap {
+var defaultTaps = sync.OnceValue(func() []tap {
 	taps := []tap{
 		{"openai/skills", "skills/.curated/", ""}, {"openai/skills", "skills/.system/", ""}, {"anthropics/skills", "skills/", ""},
 		{"huggingface/skills", "skills/", ""}, {"NVIDIA/skills", "skills/", ""}, {"wandb/skills", "skills/", ""}, {"qdrant/skills", "skills/", ""},
@@ -70,7 +72,7 @@ var defaultTaps = func() []tap {
 		taps = append(taps, tap{"synthetic-sciences/openscience", "backend/cli/skills/" + category + "/", "science"})
 	}
 	return taps
-}()
+})
 
 const (
 	githubAPI  = "https://api.github.com/repos"
@@ -79,7 +81,7 @@ const (
 
 // githubTrust returns "trusted" for curated repositories and "community" otherwise.
 func githubTrust(identifier string) string {
-	if parts := strings.SplitN(identifier, "/", 3); len(parts) >= 2 && trustedRepos[parts[0]+"/"+parts[1]] {
+	if parts := strings.SplitN(identifier, "/", 3); len(parts) >= 2 && trustedRepos()[parts[0]+"/"+parts[1]] {
 		return "trusted"
 	}
 	return "community"

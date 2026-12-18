@@ -51,14 +51,27 @@ func (t targets) Targets(*config.Config) []runner.Target {
 	}
 }
 
+// tipOf resolves id to its active continuation tip, returning id unchanged when no continuation exists or id is missing.
+func tipOf(ctx context.Context, store sessions.Store, id string) (string, error) {
+	tip, err := store.Tip(ctx, id)
+	if err != nil {
+		if errors.Is(err, sessions.ErrNotFound) {
+			return id, nil
+		}
+		return "", err
+	}
+	return cmp.Or(tip, id), nil
+}
+
 // owned verifies that session id (or its continuation tip) exists and belongs to cfg's profile, returning the resolved tip ID.
 func (t targets) owned(ctx context.Context, cfg *config.Config, id string) (string, error) {
 	store, err := t.host().Store(cfg)
 	if err != nil {
 		return "", err
 	}
-	if tip, tipErr := store.Tip(ctx, id); tipErr == nil && tip != "" {
-		id = tip
+	id, err = tipOf(ctx, store, id)
+	if err != nil {
+		return "", err
 	}
 	session, err := store.Get(ctx, id)
 	switch {
@@ -80,25 +93,35 @@ func (t targets) session(cfg *config.Config, rest string) error {
 
 // note delivers a message to the target session's active continuation tip (or the run's own session when rest is empty).
 func (t targets) note(ctx context.Context, cfg *config.Config, rest string, delivery runner.Delivery) error {
-	id := cmp.Or(strings.TrimSpace(rest), delivery.Session)
+	target := strings.TrimSpace(rest)
+	id := cmp.Or(target, delivery.Session)
 	if id == "" {
 		return runner.Permanent(errors.New("No target session specified for delivery."))
+	}
+	if !delivery.Failure && (target == "" || target == delivery.Session) {
+		// Skip non-failure deliveries back to the run's own session, which already has the reply.
+		return nil
+	}
+	if !delivery.Failure && delivery.Session != "" {
+		store, err := t.host().Store(cfg)
+		if err != nil {
+			return err
+		}
+		own, err := tipOf(ctx, store, delivery.Session)
+		if err != nil {
+			return err
+		}
+		resolvedTarget, err := tipOf(ctx, store, id)
+		if err != nil {
+			return err
+		}
+		if resolvedTarget == own {
+			return nil
+		}
 	}
 	resolved, err := t.owned(ctx, cfg, id)
 	if err != nil {
 		return err
-	}
-	own := delivery.Session
-	if own != "" {
-		if store, storeErr := t.host().Store(cfg); storeErr == nil {
-			if tip, tipErr := store.Tip(ctx, own); tipErr == nil && tip != "" {
-				own = tip
-			}
-		}
-	}
-	if resolved == own && !delivery.Failure {
-		// Skip non-failure deliveries back to the run's own session, which already has the reply.
-		return nil
 	}
 	err = t.host().Note(ctx, resolved, headed(delivery, "**%s**\n\n%s"))
 	if errors.Is(err, sessions.ErrNotFound) {

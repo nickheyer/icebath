@@ -60,24 +60,26 @@ type traits struct {
 	kittyQuery, cells, shm, itermSure, itermMaybe, sixelQuery, sizeOnly bool
 }
 
-// known maps terminal names to capability traits.
-var known = map[string]traits{
-	"kitty":     {kittyQuery: true, cells: true, shm: true},
-	"ghostty":   {kittyQuery: true, cells: true, shm: true},
-	"wezterm":   {kittyQuery: true, itermMaybe: true, sixelQuery: true},
-	"konsole":   {kittyQuery: true, sixelQuery: true},
-	"rio":       {kittyQuery: true},
-	"vscode":    {itermMaybe: true, sixelQuery: true},
-	"iterm":     {itermSure: true, itermMaybe: true},
-	"mintty":    {itermMaybe: true},
-	"hyper":     {itermMaybe: true},
-	"foot":      {sixelQuery: true},
-	"xterm":     {sixelQuery: true},
-	"mlterm":    {sixelQuery: true},
-	"alacritty": {sizeOnly: true},
-	"linux":     {sizeOnly: true},
-	"dumb":      {sizeOnly: true},
-}
+// known maps terminal names to capability traits, built on first use.
+var known = sync.OnceValue(func() map[string]traits {
+	return map[string]traits{
+		"kitty":     {kittyQuery: true, cells: true, shm: true},
+		"ghostty":   {kittyQuery: true, cells: true, shm: true},
+		"wezterm":   {kittyQuery: true, itermMaybe: true, sixelQuery: true},
+		"konsole":   {kittyQuery: true, sixelQuery: true},
+		"rio":       {kittyQuery: true},
+		"vscode":    {itermMaybe: true, sixelQuery: true},
+		"iterm":     {itermSure: true, itermMaybe: true},
+		"mintty":    {itermMaybe: true},
+		"hyper":     {itermMaybe: true},
+		"foot":      {sixelQuery: true},
+		"xterm":     {sixelQuery: true},
+		"mlterm":    {sixelQuery: true},
+		"alacritty": {sizeOnly: true},
+		"linux":     {sizeOnly: true},
+		"dumb":      {sizeOnly: true},
+	}
+})
 
 // Terminal tracks terminal identity, graphics probe responses, and active image surfaces.
 type Terminal struct {
@@ -116,7 +118,7 @@ func New() *Terminal { return NewWith(os.Getenv) }
 func NewWith(getenv func(string) string) *Terminal {
 	id := tty.Identify(getenv)
 	t := &Terminal{id: id, program: id.Name, nextID: firstID, surfaces: map[uint32]*Surface{}, reels: map[uint32]*Reel{}, clock: time.Now}
-	t.traits = known[t.program]
+	t.traits = known()[t.program]
 	t.tmux, t.screen = id.Tmux, id.Screen
 	t.shm = t.traits.shm && !t.tmux && !t.screen && !id.Remote && shmWorks()
 	if t.shm {

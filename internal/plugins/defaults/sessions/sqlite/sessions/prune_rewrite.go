@@ -230,7 +230,7 @@ func pruneTarget(ctx context.Context, tx *sql.Tx, session string, change session
 		ids = []int64{original.GetId()}
 	case uid != "" && version != "":
 		ids, err = pruneIDs(ctx, tx, `SELECT id FROM messages WHERE session_id = ? AND active = 1 AND role = ? AND message_uid = ? ORDER BY id DESC
-			LIMIT 1`, session, roles[role], uid)
+			LIMIT 1`, session, roles()[role], uid)
 		// If no active row matches this UID, another writer replaced or removed it.
 		if err == nil && len(ids) == 0 {
 			return nil, fault.PruneRowStale(session)
@@ -311,7 +311,7 @@ func pruneCallRows(ctx context.Context, tx *sql.Tx, session string, calls []*ses
 // pruneTextRows returns active row IDs in session matching the normalized loadedText of text.
 func pruneTextRows(ctx context.Context, tx *sql.Tx, session string, role sessionsv1.Role, text string) ([]int64, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT id, COALESCE(content, '') FROM messages WHERE session_id = ? AND active = 1 AND role = ?`, session,
-		roles[role])
+		roles()[role])
 	if err != nil {
 		return nil, err
 	}
@@ -585,7 +585,7 @@ func rewrittenRows(ctx context.Context, q querier, id string, held []*sessionsv1
 			found, read := byUID[key]
 			if !read {
 				rows, err := query(ctx, q, `SELECT `+messageColumns+` FROM messages WHERE session_id = ? AND active = 1 AND role = ? AND message_uid = ?
-					ORDER BY id DESC LIMIT 1`, id, roles[key.role], key.uid)
+					ORDER BY id DESC LIMIT 1`, id, roles()[key.role], key.uid)
 				if err != nil {
 					return nil, err
 				}

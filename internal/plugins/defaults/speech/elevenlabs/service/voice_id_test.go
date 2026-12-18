@@ -3,7 +3,7 @@ package service
 import "testing"
 
 func TestValidVoiceIDRejectsPathTraversalAndReservedCharacters(t *testing.T) {
-	for _, okID := range []string{"21m00Tcm4TlvDq8ikWAM", "voice_a-1", "JBFqnCBsd6RMkjVDRZzb"} {
+	for _, okID := range []string{"voice-a1B2c3", "voice_a-1", "sampleVoice0123456789"} {
 		if err := validVoiceID(okID); err != nil {
 			t.Errorf("validVoiceID(%q) unexpectedly failed: %v", okID, err)
 		}

@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -28,16 +29,18 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-var roleNames = map[sessionsv1.Role]string{
-	sessionsv1.Role_ROLE_USER:      "user",
-	sessionsv1.Role_ROLE_ASSISTANT: "assistant",
-	sessionsv1.Role_ROLE_TOOL:      "tool",
-	sessionsv1.Role_ROLE_SYSTEM:    "system",
-}
+var roleNames = sync.OnceValue(func() map[sessionsv1.Role]string {
+	return map[sessionsv1.Role]string{
+		sessionsv1.Role_ROLE_USER:      "user",
+		sessionsv1.Role_ROLE_ASSISTANT: "assistant",
+		sessionsv1.Role_ROLE_TOOL:      "tool",
+		sessionsv1.Role_ROLE_SYSTEM:    "system",
+	}
+})
 
 // Role returns the export role name for m.
 func Role(m *sessionsv1.Message) string {
-	if name, ok := roleNames[m.GetRole()]; ok {
+	if name, ok := roleNames()[m.GetRole()]; ok {
 		return name
 	}
 	return "unknown"
@@ -561,18 +564,23 @@ func PromptsMarkdown(transcripts []*sessionsv1.Transcript) []byte {
 	return []byte(strings.TrimRight(strings.Join(lines, "\n"), "\n") + "\n")
 }
 
-var slugUnsafe = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
+var slugUnsafe = lazyRegexp(`[^A-Za-z0-9._-]+`)
+
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 // FileName returns the Markdown/QMD filename for s, truncating the title slug to 60 bytes
 // so the full name stays well under typical 255-byte filesystem limits.
 func FileName(s *sessionsv1.Session, format string) string {
-	slug := strs.Head(strings.ToLower(strings.Trim(slugUnsafe.ReplaceAllString(strings.TrimSpace(s.GetTitle()), "-"), ".-_")), 60)
+	slug := strs.Head(strings.ToLower(strings.Trim(slugUnsafe().ReplaceAllString(strings.TrimSpace(s.GetTitle()), "-"), ".-_")), 60)
 	return s.GetId() + "-" + cmp.Or(slug, "session") + "." + format
 }
 
 const digestPlaceholder = "__SHA256_PLACEHOLDER__"
 
-var digestLine = regexp.MustCompile("- SHA256 of exported body: `([0-9a-f]{64})`")
+var digestLine = lazyRegexp("- SHA256 of exported body: `([0-9a-f]{64})`")
 
 func frontValue(value any) string {
 	switch v := value.(type) {
@@ -671,7 +679,7 @@ func Verify(data []byte, id string, count int) error {
 		return errors.New("file is not valid UTF-8")
 	}
 	text := strings.TrimPrefix(string(data), "\ufeff")
-	match := digestLine.FindStringSubmatch(text)
+	match := digestLine().FindStringSubmatch(text)
 	if match == nil {
 		return errors.New("missing SHA-256 verification line")
 	}

@@ -29,28 +29,54 @@ import (
 // masked is the placeholder displayed for configured secrets.
 const masked = config.Hidden
 
-var kinds = map[config.Kind]configv1.Kind{
-	config.Text:   configv1.Kind_KIND_TEXT,
-	config.Number: configv1.Kind_KIND_NUMBER,
-	config.Toggle: configv1.Kind_KIND_TOGGLE,
-	config.Choice: configv1.Kind_KIND_CHOICE,
-	config.List:   configv1.Kind_KIND_LIST,
-	config.Table:  configv1.Kind_KIND_TABLE,
-	// Duration represents a time span stored with its unit.
-	config.Duration: configv1.Kind_KIND_DURATION,
+// kindOf returns the wire kind of a setting kind, or the unspecified kind for a kind without a wire form.
+func kindOf(kind config.Kind) configv1.Kind {
+	switch kind {
+	case config.Text:
+		return configv1.Kind_KIND_TEXT
+	case config.Number:
+		return configv1.Kind_KIND_NUMBER
+	case config.Toggle:
+		return configv1.Kind_KIND_TOGGLE
+	case config.Choice:
+		return configv1.Kind_KIND_CHOICE
+	case config.List:
+		return configv1.Kind_KIND_LIST
+	case config.Table:
+		return configv1.Kind_KIND_TABLE
+	case config.Duration:
+		// Duration represents a time span stored with its unit.
+		return configv1.Kind_KIND_DURATION
+	}
+	return configv1.Kind_KIND_UNSPECIFIED
 }
 
-var applies = map[config.Apply]configv1.Apply{
-	config.NextMessage: configv1.Apply_APPLY_NEXT_MESSAGE,
-	config.NewSessions: configv1.Apply_APPLY_NEW_SESSIONS,
-	config.Restart:     configv1.Apply_APPLY_RESTART,
+// applyOf returns the wire form of when a setting change applies, or the unspecified value for a value without a wire form.
+func applyOf(apply config.Apply) configv1.Apply {
+	switch apply {
+	case config.NextMessage:
+		return configv1.Apply_APPLY_NEXT_MESSAGE
+	case config.NewSessions:
+		return configv1.Apply_APPLY_NEW_SESSIONS
+	case config.Restart:
+		return configv1.Apply_APPLY_RESTART
+	}
+	return configv1.Apply_APPLY_UNSPECIFIED
 }
 
-var sources = map[config.Source]configv1.Source{
-	config.FromDefault:     configv1.Source_SOURCE_DEFAULT,
-	config.FromFile:        configv1.Source_SOURCE_FILE,
-	config.FromEnvironment: configv1.Source_SOURCE_ENVIRONMENT,
-	config.FromManaged:     configv1.Source_SOURCE_MANAGED,
+// sourceOf returns the wire form of where a setting value comes from, or the unspecified value for a source without a wire form.
+func sourceOf(source config.Source) configv1.Source {
+	switch source {
+	case config.FromDefault:
+		return configv1.Source_SOURCE_DEFAULT
+	case config.FromFile:
+		return configv1.Source_SOURCE_FILE
+	case config.FromEnvironment:
+		return configv1.Source_SOURCE_ENVIRONMENT
+	case config.FromManaged:
+		return configv1.Source_SOURCE_MANAGED
+	}
+	return configv1.Source_SOURCE_UNSPECIFIED
 }
 
 type service struct {
@@ -432,7 +458,7 @@ func (s *service) describe(values *config.Config, section config.Section, settin
 // valued populates source, lock, missing-variable hints, display text, and masked YAML value on message.
 func valued(values *config.Config, section config.Section, setting config.Setting, shaped *form, message *configv1.Setting) (any, error) {
 	source, variable := values.Source(setting)
-	message.Section, message.Source, message.Variable = section.Key, sources[source], variable
+	message.Section, message.Source, message.Variable = section.Key, sourceOf(source), variable
 	if locked := values.Lock(setting.Key); locked != nil {
 		message.Locked = locked.Reason()
 	}
@@ -525,7 +551,7 @@ func (m *shapes) shape(setting config.Setting, place string, options bool) (*for
 		Consent:      setting.Consent,
 		Internal:     setting.Internal,
 		Advanced:     setting.Advanced,
-		Apply:        applies[setting.Apply],
+		Apply:        applyOf(setting.Apply),
 		Slash:        setting.Slash,
 		Env:          setting.Env,
 		Empty:        setting.Empty,
@@ -796,7 +822,7 @@ func (m *shapes) made(setting config.Setting, place string) (*kept, error) {
 
 // newKept computes YAML defaults, bounds, and display metadata for setting.
 func newKept(setting config.Setting, t traits) (*kept, error) {
-	k := &kept{traits: t, kind: kinds[setting.Kind()], bounds: setting.Takes()}
+	k := &kept{traits: t, kind: kindOf(setting.Kind()), bounds: setting.Takes()}
 	var err error
 	switch setting.Kind() {
 	case config.Duration:

@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"sync"
 
 	"connectrpc.com/connect/v2"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -109,11 +110,15 @@ func (s *service) Plan(ctx context.Context, request *migratev1.PlanRequest) (*mi
 	return Planned(plan), nil
 }
 
-var states = map[migrate.State]migratev1.State{migrate.Fresh: migratev1.State_STATE_NEW, migrate.Same: migratev1.State_STATE_SAME,
-	migrate.Differs: migratev1.State_STATE_DIFFERS, migrate.Refused: migratev1.State_STATE_REFUSED}
+var states = sync.OnceValue(func() map[migrate.State]migratev1.State {
+	return map[migrate.State]migratev1.State{migrate.Fresh: migratev1.State_STATE_NEW, migrate.Same: migratev1.State_STATE_SAME,
+		migrate.Differs: migratev1.State_STATE_DIFFERS, migrate.Refused: migratev1.State_STATE_REFUSED}
+})
 
-var agains = map[migrate.Again]migratev1.Again{migrate.First: migratev1.Again_AGAIN_UNSPECIFIED, migrate.Unchanged: migratev1.Again_AGAIN_UNCHANGED,
-	migrate.Changed: migratev1.Again_AGAIN_CHANGED, migrate.Edited: migratev1.Again_AGAIN_EDITED, migrate.Dropped: migratev1.Again_AGAIN_DROPPED}
+var agains = sync.OnceValue(func() map[migrate.Again]migratev1.Again {
+	return map[migrate.Again]migratev1.Again{migrate.First: migratev1.Again_AGAIN_UNSPECIFIED, migrate.Unchanged: migratev1.Again_AGAIN_UNCHANGED,
+		migrate.Changed: migratev1.Again_AGAIN_CHANGED, migrate.Edited: migratev1.Again_AGAIN_EDITED, migrate.Dropped: migratev1.Again_AGAIN_DROPPED}
+})
 
 // Planned converts a migrate.Plan to its protobuf response with secrets masked.
 func Planned(plan migrate.Plan) *migratev1.PlanResponse {
@@ -123,11 +128,13 @@ func Planned(plan migrate.Plan) *migratev1.PlanResponse {
 	for _, kind := range migrate.Kinds() {
 		response.Kinds = append(response.Kinds, &migratev1.Kind{Id: string(kind.ID), Title: kind.Title})
 	}
+	named := states()
+	again := agains()
 	for _, item := range plan.Items {
 		thing, fit := item.Thing, item.Fit
 		out := &migratev1.Item{Key: thing.Key, Kind: string(thing.Kind()), Title: thing.Title, From: thing.From, OptionId: thing.Option,
-			Part: thing.Part, Secret: thing.Secret, Shown: thing.Shown(), Note: thing.Note, State: states[fit.State], Does: fit.Does,
-			Held: fit.Held, Why: fit.Why, To: fit.To, Again: agains[item.Again], Take: item.Take, Settle: string(item.Settle),
+			Part: thing.Part, Secret: thing.Secret, Shown: thing.Shown(), Note: thing.Note, State: named[fit.State], Does: fit.Does,
+			Held: fit.Held, Why: fit.Why, To: fit.To, Again: again[item.Again], Take: item.Take, Settle: string(item.Settle),
 			Comes: item.Comes(), Ask: fit.Ask}
 		if fit.Note != "" {
 			out.Note = joined(out.Note, fit.Note)

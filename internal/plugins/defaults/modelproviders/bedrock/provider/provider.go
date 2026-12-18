@@ -38,7 +38,7 @@ func (s specs) Specs() []provider.Spec {
 		VisionToolMessages: true,
 		ModelsDevID:        "amazon-bedrock",
 		PriceSource:        priceSource,
-		TierShares:         tierShares,
+		TierShares:         tierShares(),
 		AutoTier:           transportconfig.CacheShort,
 		Route:              route,
 		Foundation:         s.inference.foundation,

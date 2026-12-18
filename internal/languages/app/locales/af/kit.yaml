@@ -211,3 +211,8 @@
 "VISUAL LINE": "VISUELE REËL"
 "recording @%s": "neem op in @%s"
 "No match for %s.": "Geen pasmaat vir %s nie."
+"%s is not a regular file.": "%s is nie 'n gewone lêer nie."
+"Some shortcuts were not applied. %s": "Sommige kortpaaie is nie toegepas nie. %s"
+"%s does not exist.": "%s bestaan nie."
+"You do not have permission to open %s.": "Jy het nie toestemming om %s oop te maak nie."
+"%s could not be opened.": "%s kon nie oopgemaak word nie."

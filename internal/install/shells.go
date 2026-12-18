@@ -3,7 +3,6 @@ package install
 import (
 	"os"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
@@ -226,7 +225,7 @@ func (s Shell) Used(home, login string) bool {
 }
 
 // plainFolder matches directory paths safe to embed in shell PATH lines without extra escaping.
-var plainFolder = regexp.MustCompile(`^[A-Za-z0-9 _./+,@%~=-]+$`)
+var plainFolder = lazyRegexp(`^[A-Za-z0-9 _./+,@%~=-]+$`)
 
 // written formats dir relative to home using $HOME or ${HOME} when supported by s.
 func written(s Shell, dir, home string) string {
@@ -249,7 +248,7 @@ func written(s Shell, dir, home string) string {
 
 // PathLine returns an idempotent shell line prepending dir to PATH, or empty if dir contains unsafe characters.
 func PathLine(s Shell, dir, home string) string {
-	if !plainFolder.MatchString(dir) || !filepath.IsAbs(dir) {
+	if !plainFolder().MatchString(dir) || !filepath.IsAbs(dir) {
 		return ""
 	}
 	at := written(s, dir, home)

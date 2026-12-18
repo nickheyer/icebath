@@ -24,8 +24,14 @@ import (
 
 const api = "https://api.vercel.com"
 
-// Retryable HTTP status codes.
-var transient = map[int]bool{408: true, 425: true, 429: true, 500: true, 502: true, 503: true, 504: true}
+// transient reports whether an HTTP status code is retryable.
+func transient(status int) bool {
+	switch status {
+	case 408, 425, 429, 500, 502, 503, 504:
+		return true
+	}
+	return false
+}
 
 // apiError represents a non-2xx response from the Vercel API.
 type apiError struct {
@@ -44,7 +50,7 @@ func (e *apiError) Error() string {
 // passing reports whether err is a transient HTTP status or network error worth retrying.
 func passing(err error) bool {
 	if apiErr, ok := errors.AsType[*apiError](err); ok {
-		return transient[apiErr.Status]
+		return transient(apiErr.Status)
 	}
 	if _, ok := errors.AsType[net.Error](err); ok {
 		return true

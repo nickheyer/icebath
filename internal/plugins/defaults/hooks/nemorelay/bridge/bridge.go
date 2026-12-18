@@ -32,11 +32,11 @@ import (
 //go:embed nemo_relay_bridge.py
 var source []byte
 
-// Digest is the SHA-256 hex digest of the embedded bridge script verified during handshake.
-var Digest = func() string {
+// Digest is the SHA-256 hex digest of the embedded bridge script verified during handshake, computed on first use.
+var Digest = sync.OnceValue(func() string {
 	sum := sha256.Sum256(source)
 	return hex.EncodeToString(sum[:])
-}()
+})
 
 // Protocol is the JSON-RPC bridge protocol version.
 const Protocol = 1
@@ -169,7 +169,7 @@ func Start(ctx context.Context, tm *terminal.Terminal, l Launch, handler acp.Han
 	case c.Hello.Protocol != Protocol:
 		c.Close()
 		return nil, fmt.Errorf("NeMo Relay bridge protocol mismatch: got %d, want %d.", c.Hello.Protocol, Protocol)
-	case c.Hello.Bridge != Digest:
+	case c.Hello.Bridge != Digest():
 		c.Close()
 		return nil, &Stale{Path: script}
 	}

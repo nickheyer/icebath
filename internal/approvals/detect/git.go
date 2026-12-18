@@ -1,7 +1,6 @@
 package detect
 
 import (
-	"regexp"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -77,11 +76,11 @@ func gitWithTail(tail int) string {
 }
 
 // Spans within which escaped characters can appear (single-quoted, double-quoted, or bare).
-var escapeSpans = regexp.MustCompile(`'[^']*'|"(?:[^"\\]|\\[\s\S])*"|\\[\s\S]`)
+var escapeSpans = native(`'[^']*'|"(?:[^"\\]|\\[\s\S])*"|\\[\s\S]`)
 
 // joinEscapedWordChars replaces escaped separators, whitespace, and quotes with underscores so words stay intact after backslash stripping.
 func joinEscapedWordChars(command string) string {
-	return escapeSpans.ReplaceAllStringFunc(command, func(span string) string {
+	return escapeSpans().ReplaceAllStringFunc(command, func(span string) string {
 		joined := ";&| \t\"'`"
 		if span[0] == '\'' {
 			joined = ";&|"

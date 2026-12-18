@@ -282,3 +282,67 @@ func TestMakeUserDirProtectsWhatItCreates(t *testing.T) {
 		t.Fatalf("MakeUserDir(..., 0755) stripped inherited access list: (%q, %v)", who, err)
 	}
 }
+
+func TestWritersReportsForeignOwner(t *testing.T) {
+	self, err := tokenUser()
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := windows.StringToSid("S-1-5-21-1-2-3-1001")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dacl, pinner, err := protectedACL(false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pinner.Unpin()
+
+	sd, err := windows.NewSecurityDescriptor()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sd.SetDACL(dacl, true, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := sd.SetOwner(other, false); err != nil {
+		t.Fatal(err)
+	}
+	want := describeSID(other)
+	if who, err := sdOtherWriter(sd, self); err != nil || who != want {
+		t.Fatalf("sdOtherWriter(foreign owner) = (%q, %v), want (%q, nil)", who, err, want)
+	}
+
+	admins, err := windows.CreateWellKnownSid(windows.WinBuiltinAdministratorsSid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	system, err := windows.CreateWellKnownSid(windows.WinLocalSystemSid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	installer, err := windows.StringToSid(trustedInstallerSIDString)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, allowed := range []*windows.SID{self, admins, system, installer} {
+		if err := sd.SetOwner(allowed, false); err != nil {
+			t.Fatal(err)
+		}
+		if who, err := sdOtherWriter(sd, self); err != nil || who != "" {
+			t.Fatalf("sdOtherWriter(allowed owner %s) = (%q, %v), want (\"\", nil)", allowed, who, err)
+		}
+	}
+
+	// Also verify Writers against a real file if this process holds privilege to change ownership.
+	path := filepath.Join(t.TempDir(), "owned-by-other.exe")
+	if err := Write(path, []byte("binary"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := windows.SetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION, other, nil, nil, nil); err == nil {
+		defer windows.SetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION, self, nil, nil, nil)
+		if who, err := Writers(path); err != nil || who != want {
+			t.Fatalf("Writers(file owned by other) = (%q, %v), want (%q, nil)", who, err, want)
+		}
+	}
+}

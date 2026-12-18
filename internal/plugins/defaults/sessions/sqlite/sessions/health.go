@@ -29,10 +29,11 @@ import (
 const probeWait = time.Second
 
 // damage tracks database paths (by canonical path) that encountered non-index, non-schema structural corruption in this process.
-var damage = struct {
+// The map is made by the first latch.
+var damage struct {
 	sync.Mutex
 	found map[string]string
-}{found: map[string]string{}}
+}
 
 // latch records structural database corruption for path once per process and logs an error.
 func latch(path, reason string) {
@@ -43,6 +44,9 @@ func latch(path, reason string) {
 	damage.Lock()
 	_, seen := damage.found[key]
 	if !seen {
+		if damage.found == nil {
+			damage.found = map[string]string{}
+		}
 		damage.found[key] = reason
 	}
 	damage.Unlock()

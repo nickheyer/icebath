@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
@@ -25,14 +26,16 @@ type attempt struct {
 	remedy string
 }
 
-var libatomicInstallers = map[string][]string{
-	"apt-get": {"apt-get", "install", "-y", "libatomic1"},
-	"dnf":     {"dnf", "install", "-y", "libatomic"},
-	"yum":     {"yum", "install", "-y", "libatomic"},
-	"zypper":  {"zypper", "--non-interactive", "install", "libatomic1"},
-	"pacman":  {"pacman", "-S", "--needed", "--noconfirm", "gcc-libs"},
-	"apk":     {"apk", "add", "libatomic"},
-}
+var libatomicInstallers = sync.OnceValue(func() map[string][]string {
+	return map[string][]string{
+		"apt-get": {"apt-get", "install", "-y", "libatomic1"},
+		"dnf":     {"dnf", "install", "-y", "libatomic"},
+		"yum":     {"yum", "install", "-y", "libatomic"},
+		"zypper":  {"zypper", "--non-interactive", "install", "libatomic1"},
+		"pacman":  {"pacman", "-S", "--needed", "--noconfirm", "gcc-libs"},
+		"apk":     {"apk", "add", "libatomic"},
+	}
+})
 
 // Proxy environment variables forwarded to the distribution package manager.
 var libatomicVariables = []string{"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy", "NO_PROXY", "no_proxy"}
@@ -68,9 +71,10 @@ func installLibatomic(ctx context.Context, h *Packages, r Reporter) (bool, strin
 	machine := proc.Machine(libatomicVariables...)
 	path := machine[pathKey(machine)]
 	var install []string
+	installers := libatomicInstallers()
 	for _, manager := range packageManagers() {
 		if Which(manager, path) != "" {
-			install = libatomicInstallers[manager]
+			install = installers[manager]
 			break
 		}
 	}

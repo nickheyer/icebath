@@ -3,28 +3,31 @@
 package heic
 
 import (
-	"fmt"
+	"errors"
 	"image"
 	"io"
 )
 
-var (
-	dynamic    = false
-	dynamicErr = fmt.Errorf("heic: dynamic disabled")
-)
+// errDisabled reports that this build does not load libheif.
+var errDisabled = errors.New("heic: dynamic disabled")
+
+// bind reports that libheif is not available in this build.
+func bind() error {
+	return errDisabled
+}
 
 func decodeDynamic(r io.Reader, configOnly bool) (image.Image, image.Config, error) {
-	return nil, image.Config{}, dynamicErr
+	return nil, image.Config{}, errDisabled
 }
 
 func decodeDynamicAll(data []byte) (*HEIC, error) {
-	return nil, dynamicErr
+	return nil, errDisabled
 }
 
 func decodeDynamicSequence(data []byte, info *seqInfo, want int) (*HEIC, error) {
-	return nil, dynamicErr
+	return nil, errDisabled
 }
 
 func loadLibrary() (uintptr, error) {
-	return 0, dynamicErr
+	return 0, errDisabled
 }

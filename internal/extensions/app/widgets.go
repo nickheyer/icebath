@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -583,14 +584,16 @@ func (w *widgets) toggle(widget *extensionsv1.Widget, argument string) tea.Cmd {
 }
 
 // places maps widget zones to layout positions, defaulting to TopRight.
-var places = map[protocolv1.Zone]string{
-	protocolv1.Zone_ZONE_TOP_LEFT:     toolsapp.TopLeft,
-	protocolv1.Zone_ZONE_TOP_RIGHT:    toolsapp.TopRight,
-	protocolv1.Zone_ZONE_BOTTOM_LEFT:  toolsapp.BottomLeft,
-	protocolv1.Zone_ZONE_BOTTOM_RIGHT: toolsapp.BottomRight,
-	protocolv1.Zone_ZONE_DOCK_TOP:     toolsapp.DockTop,
-	protocolv1.Zone_ZONE_DOCK_BOTTOM:  toolsapp.DockBottom,
-}
+var places = sync.OnceValue(func() map[protocolv1.Zone]string {
+	return map[protocolv1.Zone]string{
+		protocolv1.Zone_ZONE_TOP_LEFT:     toolsapp.TopLeft,
+		protocolv1.Zone_ZONE_TOP_RIGHT:    toolsapp.TopRight,
+		protocolv1.Zone_ZONE_BOTTOM_LEFT:  toolsapp.BottomLeft,
+		protocolv1.Zone_ZONE_BOTTOM_RIGHT: toolsapp.BottomRight,
+		protocolv1.Zone_ZONE_DOCK_TOP:     toolsapp.DockTop,
+		protocolv1.Zone_ZONE_DOCK_BOTTOM:  toolsapp.DockBottom,
+	}
+})
 
 // Rows renders ambient widget panels for place (stacked in corners, side-by-side at dock right edge) and records hit boxes for mouse events.
 func (w *widgets) Rows(place string, width, rows int, t theme.Theme) []string {

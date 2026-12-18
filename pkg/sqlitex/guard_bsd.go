@@ -6,13 +6,23 @@ import (
 	"errors"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
 // Guarded reports whether WAL guard locking is supported on BSD via flock.
 func Guarded() bool { return true }
 
-// ownNumbers enumerates open descriptors by probing because BSD /dev/fd can omit higher descriptors without fdescfs.
-func ownNumbers() ([]int, bool) { return guardProbed() }
+// ownNumbers reads open descriptor numbers from /dev/fd when fdescfs is mounted, falling back to probing otherwise.
+func ownNumbers() ([]int, bool) {
+	switch fsx.MountKind("/dev/fd") {
+	case "fdescfs", "fdesc":
+		if numbers, ok := guardListed("/dev/fd"); ok {
+			return numbers, true
+		}
+	}
+	return guardProbed()
+}
 
 // guardTargets locks only the main database file; a whole-file flock on SHM would block SQLite WAL locks.
 func guardTargets() []guardTarget { return []guardTarget{guardDatabase} }

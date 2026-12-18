@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"unicode/utf8"
 
@@ -408,12 +409,15 @@ func (o *ops) readMissing(path string, offset, limit int) *readResult {
 	return o.similar(path)
 }
 
-var confusable = strings.NewReplacer("\u202f", " ", "\u00a0", " ", "\u2019", "'", "\u2018", "'")
+// confusable maps no-break spaces and curly single quotes to their ASCII forms, built on first use.
+var confusable = sync.OnceValue(func() *strings.Replacer {
+	return strings.NewReplacer("\u202f", " ", "\u00a0", " ", "\u2019", "'", "\u2018", "'")
+})
 
 // canonical normalizes a filename to NFC and maps confusable spaces and quotes to ASCII while preserving non-UTF-8 bytes.
 func canonical(name string) string {
 	if utf8.ValidString(name) {
-		return confusable.Replace(norm.NFC.String(name))
+		return confusable().Replace(norm.NFC.String(name))
 	}
 	var b strings.Builder
 	start := 0
@@ -429,7 +433,7 @@ func canonical(name string) string {
 		i += size
 	}
 	b.WriteString(norm.NFC.String(name[start:]))
-	return confusable.Replace(b.String())
+	return confusable().Replace(b.String())
 }
 
 // list returns non-hidden entries in dir, up to limit if positive.

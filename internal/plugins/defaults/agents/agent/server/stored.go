@@ -3,10 +3,12 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"strings"
 
 	"github.com/rs/zerolog/log"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/prompt"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
@@ -16,8 +18,8 @@ import (
 const (
 	promptKey   = "_prompt_key"
 	promptEpoch = "_prompt_epoch"
-	// Length of the static system prompt prefix shared across sessions.
-	promptStatic = "_prompt_static"
+	// Bytes each prompt tier takes in the stored prompt, in tier order. The first is the static prefix shared across sessions.
+	promptSpans = "_prompt_spans"
 	// Interface surface used when building the stored prompt, including its guidance and Platform line.
 	promptSurface = "_prompt_surface"
 )
@@ -26,7 +28,7 @@ const (
 type promptRecord struct {
 	Key     string `json:"_prompt_key"`
 	Epoch   int64  `json:"_prompt_epoch"`
-	Static  int    `json:"_prompt_static"`
+	Spans   []int  `json:"_prompt_spans"`
 	Surface string `json:"_prompt_surface"`
 }
 
@@ -64,11 +66,30 @@ func (a *Agent) storedPrompt(ctx context.Context, store sessions.Store, settings
 	if err != nil {
 		return nil, true
 	}
-	built := &system{key: key, text: text, prefill: prefill, epoch: epoch, surface: record.Surface, saved: true}
-	if record.Static > 0 && record.Static <= len(text) {
-		built.static = text[:record.Static]
+	// A prompt whose tiers cannot be told apart could not have a part left out for a provider set not to receive it.
+	static, ok := prompt.Cut(text, record.Spans, prompt.Static)
+	if !ok {
+		log.Info().Str("session", id).Msg("Stored system prompt does not record its parts; rebuilding")
+		return nil, true
 	}
-	return built, true
+	return &system{key: key, text: text, spans: record.Spans, static: static, prefill: prefill, epoch: epoch, surface: record.Surface,
+		saved: true}, true
+}
+
+// heldPrompt returns the session's stored system prompt with the spans recorded for it, for sizing a session that has no built prompt.
+func heldPrompt(ctx context.Context, store sessions.Store, id string) (string, []int) {
+	text, err := store.SystemPrompt(ctx, id)
+	if err != nil || strings.TrimSpace(text) == "" {
+		return "", nil
+	}
+	session, err := store.Get(ctx, id)
+	if err != nil {
+		return text, nil
+	}
+	if record := promptRecordOf(session); record != nil {
+		return text, record.Spans
+	}
+	return text, nil
 }
 
 // keepPrompt persists the built system prompt, offered tools, build key, refresh epoch, and surface, returning whether both writes succeeded.
@@ -80,7 +101,7 @@ func (a *Agent) keepPrompt(ctx context.Context, store sessions.Store, id string,
 		return false
 	}
 	if err := store.Update(ctx, id, sessions.Change{ModelConfig: map[string]any{promptKey: built.key, promptEpoch: built.epoch,
-		promptStatic: len(built.static), promptSurface: built.surface}}); err != nil {
+		promptSpans: built.spans, promptSurface: built.surface}}); err != nil {
 		log.Warn().Str("session", id).Err(err).Msg("Failed to save system prompt metadata; will retry next turn")
 		return false
 	}

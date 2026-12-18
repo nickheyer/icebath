@@ -122,9 +122,9 @@ func OurAlias(alias string) (string, error) {
 	return "", nil
 }
 
-// collision returns why shell command name cannot be created for a profile in folder, or "":
-// invalid command name, reserved icebath command, alias for another data folder, or an existing PATH binary.
-func collision(folder, name string) (string, error) {
+// collision returns why shell command name cannot be created for target in folder, or "":
+// invalid command name, reserved icebath command, alias for another data folder or profile, or an existing PATH binary.
+func collision(folder, name, target string) (string, error) {
 	canon, err := Normalize(name)
 	if err != nil {
 		return "", err
@@ -132,18 +132,29 @@ func collision(folder, name string) (string, error) {
 	if err := ValidAlias(canon); err != nil {
 		return err.Error(), nil
 	}
-	if reserved[canon] {
+	if reserved(canon) {
 		return fmt.Sprintf("%s is reserved by icebath.", canon), nil
 	}
-	if subcommands[canon] {
+	if subcommand(canon) {
 		return fmt.Sprintf("%s is an icebath command.", canon), nil
 	}
 	expected, err := AliasPath(canon)
 	if err != nil {
 		return "", err
 	}
-	if alias, ok := readAlias(expected); ok && !sameFolder(alias.folder, folder) {
-		return fmt.Sprintf("%s already opens a profile in %s.", canon, filepath.Clean(alias.folder)), nil
+	profile := canon
+	if target != "" {
+		if profile, err = Normalize(target); err != nil {
+			return "", err
+		}
+	}
+	if alias, ok := readAlias(expected); ok {
+		if !sameFolder(alias.folder, folder) {
+			return fmt.Sprintf("%s already opens a profile in %s.", canon, filepath.Clean(alias.folder)), nil
+		}
+		if alias.profile != profile {
+			return fmt.Sprintf("%s already opens profile %s.", canon, alias.profile), nil
+		}
 	}
 	tool := "which"
 	if runtime.GOOS == "windows" {
@@ -267,40 +278,46 @@ func followAlias(folder, old, renamed string) (done, failed string) {
 	if len(list) == 0 {
 		return "", ""
 	}
-	renamingOwn := slices.Contains(list, old)
+	ownsRenamed := slices.Contains(list, renamed)
 	var notes, errs []string
+	if ownsRenamed {
+		if _, err := makeAlias(folder, renamed, ""); err != nil {
+			errs = append(errs, strs.Sentence(err.Error()))
+		} else {
+			notes = append(notes, "Shell command "+renamed+" now opens "+renamed+".")
+		}
+	}
 	for _, alias := range list {
-		if alias != old {
-			if renamingOwn && alias == renamed {
+		switch alias {
+		case renamed:
+			continue
+		case old:
+			if _, err := removeAlias(folder, old); err != nil {
+				errs = append(errs, "Could not remove shell command "+old+": "+failure(err)+".")
 				continue
 			}
-			target := renamed
-			if alias == renamed {
-				target = ""
+			if ownsRenamed {
+				continue
 			}
-			if _, err := makeAlias(folder, alias, target); err != nil {
+			conflict, err := collision(folder, renamed, renamed)
+			switch {
+			case err != nil:
+				errs = append(errs, "Could not create shell command "+renamed+": "+failure(err)+".")
+			case conflict != "":
+				errs = append(errs, "Shell command "+renamed+" not created because "+strs.Lower(strings.TrimSuffix(conflict, "."))+".")
+			default:
+				if _, err := makeAlias(folder, renamed, ""); err != nil {
+					errs = append(errs, strs.Sentence(err.Error()))
+				} else {
+					notes = append(notes, "Shell command renamed to "+renamed+".")
+				}
+			}
+		default:
+			if _, err := makeAlias(folder, alias, renamed); err != nil {
 				errs = append(errs, strs.Sentence(err.Error()))
 				continue
 			}
 			notes = append(notes, "Shell command "+alias+" now opens "+renamed+".")
-			continue
-		}
-		if _, err := removeAlias(folder, old); err != nil {
-			errs = append(errs, "Could not remove shell command "+old+": "+failure(err)+".")
-			continue
-		}
-		conflict, err := collision(folder, renamed)
-		switch {
-		case err != nil:
-			errs = append(errs, "Could not create shell command "+renamed+": "+failure(err)+".")
-		case conflict != "":
-			errs = append(errs, "Shell command "+renamed+" not created because "+strs.Lower(strings.TrimSuffix(conflict, "."))+".")
-		default:
-			if _, err := makeAlias(folder, renamed, ""); err != nil {
-				errs = append(errs, strs.Sentence(err.Error()))
-			} else {
-				notes = append(notes, "Shell command renamed to "+renamed+".")
-			}
 		}
 	}
 	return strings.Join(notes, " "), strings.Join(errs, " ")

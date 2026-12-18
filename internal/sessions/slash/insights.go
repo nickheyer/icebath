@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/sessions/insights"
@@ -22,7 +23,12 @@ const insightsUsage = "[days] [source] [--days N] [--source name]"
 const insightsDays = 30
 
 // dashed normalizes em/en dashes that mobile keyboards substitute before option names.
-var dashed = regexp.MustCompile(`[\x{2012}\x{2013}\x{2014}\x{2015}](days|source)\b`)
+var dashed = lazyRegexp(`[\x{2012}\x{2013}\x{2014}\x{2015}](days|source)\b`)
+
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 // insightsGuide is the /insights help text.
 const insightsGuide = "/insights summarizes recent sessions, messages, tokens, costs by model, " +
@@ -36,7 +42,7 @@ func (c commands) insights(ctx context.Context, call *slash.Call) (string, error
 }
 
 func (c commands) insighted(ctx context.Context, call *slash.Call) (string, error) {
-	line := dashed.ReplaceAllString(call.Argument, "--$1")
+	line := dashed().ReplaceAllString(call.Argument, "--$1")
 	words, err := strs.Chat(line)
 	if err != nil {
 		return "", err

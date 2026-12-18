@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -133,5 +134,24 @@ func TestSMS(t *testing.T) {
 		t.Error("invalid phone number succeeded unexpectedly")
 	} else if _, ok := err.(*gateway.Refusal); !ok {
 		t.Errorf("invalid phone number returned %v, want *gateway.Refusal", err)
+	}
+}
+
+// TestRefusalCodes verifies Twilio error codes sort into unreachable recipients, other permanent refusals, and failures worth retrying.
+func TestRefusalCodes(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		io.WriteString(w, `{"code":`+strings.TrimPrefix(r.URL.Path, "/")+`,"message":"refused"}`)
+	}))
+	defer server.Close()
+	n := &number{base: server.URL, sid: "AC1", token: "TOKEN", client: server.Client()}
+	for code, want := range map[int]struct{ refused, gone bool }{21211: {true, true}, 21610: {true, true}, 21614: {true, true},
+		21612: {true, true}, 21408: {true, false}, 21606: {true, false}, 30003: {false, false}} {
+		err := n.call(context.Background(), http.MethodGet, "/"+strconv.Itoa(code), nil, nil)
+		held, ok := err.(*gateway.Refusal)
+		if err == nil || ok != want.refused || ok && held.Gone != want.gone {
+			t.Errorf("code %d = %#v, want refused %t and gone %t", code, err, want.refused, want.gone)
+		}
 	}
 }

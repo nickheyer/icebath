@@ -466,6 +466,11 @@ func (s *shellPlace) footprint(ctx context.Context, file string) ([]string, erro
 	return out, nil
 }
 
+func (s *shellPlace) isLink(ctx context.Context, file string) bool {
+	result, err := s.run(ctx, `[ -L `+quote(file)+` ]`, nil, probeTimeout)
+	return err == nil && result.Code == 0
+}
+
 func (s *shellPlace) rename(ctx context.Context, file, destination string) error {
 	_, err := s.python(ctx, map[string]any{"mode": "move", "source": file, "destination": destination})
 	return err

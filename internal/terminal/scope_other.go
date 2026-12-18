@@ -3,7 +3,6 @@
 package terminal
 
 import (
-	"context"
 	"os/exec"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
@@ -33,6 +32,7 @@ func (t *Terminal) ForegroundScope(*exec.Cmd) string { return "" }
 
 func (t *Terminal) stopForegroundScopes() {}
 
-func (t *Terminal) sweepForegroundScopes(context.Context) {}
+// sweepScopes does nothing outside Linux, where no foreground scope is issued for a later process to sweep.
+func (t *Terminal) sweepScopes() {}
 
 func stopUnitAsync(string, string) {}

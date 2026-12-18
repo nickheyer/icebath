@@ -58,12 +58,14 @@ func TestTheTerminalAppAttaches(t *testing.T) {
 	_, picker := attached.(harness.SessionPicker)
 	_, attacher := attached.(kernel.Attacher)
 	if !seated || !reacher || !sayer || !shedder || !mover || !speaker || !consenter || !markdown || !picker || !attacher {
-		t.Errorf("terminal app missing harness interface: seated %v, reacher %v, sayer %v, shedder %v, mover %v, speaker %v, consenter %v, markdown %v, picker %v, attacher %v",
+		t.Errorf("terminal app missing harness interface: seated %v, reacher %v, sayer %v, shedder %v, mover %v, "+
+			"speaker %v, consenter %v, markdown %v, picker %v, attacher %v",
 			seated, reacher, sayer, shedder, mover, speaker, consenter, markdown, picker, attacher)
 	}
 	// Build screens against the in-process server without a terminal, seeding the active profile as App.Run does.
 	screens := front.app.Screens(client.InProcess(prog.Server.Services, nil))
-	if _, err := tui.New(ctx, screens, tui.Options{Settings: map[string]string{profileconfig.Active: strconv.Quote(profile.Default)}}); err != nil {
+	opts := tui.Options{Settings: map[string]string{profileconfig.Active: strconv.Quote(profile.Default)}}
+	if _, err := tui.New(ctx, screens, opts); err != nil {
 		t.Errorf("tui.New() failed: %v", err)
 	}
 	if err := front.app.Close(); err != nil {

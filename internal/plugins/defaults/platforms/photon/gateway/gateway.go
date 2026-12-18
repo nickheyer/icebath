@@ -161,7 +161,7 @@ type bridge struct {
 	done      chan struct{}
 }
 
-// Ready returns a channel closed once device-code sign-in completes and Photon project credentials exist.
+// Ready returns a channel closed when linking ends, after Lost on failure.
 func (b *bridge) Ready() <-chan struct{} {
 	return b.ready
 }
@@ -217,9 +217,9 @@ func connect(ctx context.Context, link *gateway.Link, manager *packages.Packages
 	}
 	if (b.project == "") != (b.secret == "") {
 		if b.project == "" {
-			return nil, gateway.Stop(errors.New("Photon Project ID is missing. Set project_id in iMessage by Photon settings, or clear project_secret to sign in."))
+			return nil, gateway.Stop(errors.New("Photon Project is missing. Fill in Project in iMessage by Photon settings, or clear Project secret to sign in."))
 		}
-		return nil, gateway.Stop(errors.New("Photon Project secret is missing. Set project_secret in iMessage by Photon settings, or clear project_id to sign in."))
+		return nil, gateway.Stop(errors.New("Photon Project secret is missing. Fill in Project secret in iMessage by Photon settings, or clear Project to sign in."))
 	}
 	held := b.kept()
 	if b.project == "" && b.secret == "" && held.ID != "" && held.Secret != "" {
@@ -434,7 +434,7 @@ func (b *bridge) patch(ctx context.Context, node string, env map[string]string) 
 }
 
 // listening matches the sidecar log line reporting its bound port.
-var listening = regexp.MustCompile(`photon-sidecar: listening on \S+:(\d+)\s*$`)
+var listening = lazyRegexp(`photon-sidecar: listening on \S+:(\d+)\s*$`)
 
 // start connects to an external sidecar or launches a managed sidecar process.
 func (b *bridge) start(ctx context.Context) (*running, error) {
@@ -513,7 +513,7 @@ func (b *bridge) start(ctx context.Context) (*running, error) {
 	// Stream sidecar output to the logger and capture its listening port.
 	logger, bound := b.link.Log(), make(chan int, 1)
 	go func() {
-		written := bufio.NewReaderSize(outR, 64<<10)
+		written, listen := bufio.NewReaderSize(outR, 64<<10), listening()
 		for {
 			// Drain overlong lines so subsequent output is read without blocking the pipe.
 			line, long, err := lines.Next(written, lineLimit)
@@ -521,7 +521,7 @@ func (b *bridge) start(ctx context.Context) (*running, error) {
 			case long:
 				logger.Debug().Int("limit", lineLimit).Msg("Photon sidecar output line exceeded log limit")
 			case err == nil || line != "":
-				if found := listening.FindStringSubmatch(line); found != nil {
+				if found := listen.FindStringSubmatch(line); found != nil {
 					if taken, err := strconv.Atoi(found[1]); err == nil {
 						select {
 						case bound <- taken:
@@ -892,7 +892,7 @@ func (b *bridge) read(ctx context.Context, program *running) {
 
 // worded formats outbound text as markdown when enabled and link-free, or plain text otherwise.
 func (b *bridge) worded(markdown string) (string, string) {
-	if b.markdown && !linked.MatchString(markdown) {
+	if b.markdown && !linked().MatchString(markdown) {
 		return markdown, "markdown"
 	}
 	return markup.Render(markdown, markup.Plain), "text"

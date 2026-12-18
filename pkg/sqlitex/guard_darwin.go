@@ -4,8 +4,6 @@ package sqlitex
 
 import (
 	"errors"
-	"os"
-	"strconv"
 
 	"golang.org/x/sys/unix"
 )
@@ -19,21 +17,6 @@ func ownNumbers() ([]int, bool) {
 		return numbers, true
 	}
 	return guardProbed()
-}
-
-// guardListed parses numeric descriptor entries from dir.
-func guardListed(dir string) ([]int, bool) {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return nil, false
-	}
-	out := make([]int, 0, len(entries))
-	for _, entry := range entries {
-		if fd, err := strconv.Atoi(entry.Name()); err == nil {
-			out = append(out, fd)
-		}
-	}
-	return out, true
 }
 
 // guardTargets locks only the main database file; a whole-file flock on SHM would block SQLite WAL locks.

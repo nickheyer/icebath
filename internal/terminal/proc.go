@@ -96,6 +96,7 @@ func started(cmd *exec.Cmd, stdin *string, begin func(*exec.Cmd) error) (*HostPr
 	}
 	w.Close()
 	p := &HostProc{Cmd: cmd, out: r, done: make(chan struct{})}
+	p.recordGroup()
 	if stdinR != nil {
 		stdinR.Close()
 		p.feed(stdinW, *stdin)
@@ -116,6 +117,7 @@ func StartTo(cmd *exec.Cmd, out *os.File) (*HostProc, error) {
 		return nil, err
 	}
 	p := &HostProc{Cmd: cmd, done: make(chan struct{})}
+	p.recordGroup()
 	go func() {
 		defer close(p.done)
 		p.code = exitCode(cmd, cmd.Wait())
@@ -134,19 +136,28 @@ func WatchOwned(cmd *exec.Cmd, supervisor *Supervisor) *HostProc {
 	p := &HostProc{Cmd: cmd, done: make(chan struct{})}
 	if supervisor != nil {
 		p.Own(supervisor)
-	} else if pid := p.Pid(); pid != 0 {
-		if pgid, err := groupOf(pid); err == nil {
-			p.pgid = pgid
-		}
-		if start, ok := StartTime(pid); ok {
-			p.pgidStart = start
-		}
+	} else {
+		p.recordGroup()
 	}
 	go func() {
 		defer close(p.done)
 		p.code = exitCode(cmd, cmd.Wait())
 	}()
 	return p
+}
+
+// recordGroup captures the process group ID and leader start time before cmd.Wait can reap the PID.
+func (p *HostProc) recordGroup() {
+	pid := p.Pid()
+	if pid == 0 {
+		return
+	}
+	if pgid, err := groupOf(pid); err == nil {
+		p.pgid = pgid
+	}
+	if start, ok := StartTime(pid); ok {
+		p.pgidStart = start
+	}
 }
 
 // Follow terminates the process tree if OS skill-lock protection changes past stamp on platforms where live processes cannot be updated.
@@ -264,11 +275,8 @@ func (p *HostProc) Own(s *Supervisor) {
 	}
 	s.Own(pid)
 	p.owned, p.owner = pid, s
-	if pgid, err := groupOf(pid); err == nil {
-		p.pgid = pgid
-	}
-	if start, ok := StartTime(pid); ok {
-		p.pgidStart = start
+	if p.pgid == 0 {
+		p.recordGroup()
 	}
 }
 

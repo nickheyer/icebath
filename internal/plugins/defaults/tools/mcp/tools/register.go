@@ -32,10 +32,16 @@ const (
 	hashChars = 8
 )
 
-var nameChars = regexp.MustCompile(`[^A-Za-z0-9_]`)
+// nameChars matches each character outside [A-Za-z0-9_].
+var nameChars = lazyRegexp(`[^A-Za-z0-9_]`)
+
+// lazyRegexp returns an accessor that compiles expr on first use and returns the same regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 // sanitize replaces characters outside [A-Za-z0-9_] with underscores.
-func sanitize(value string) string { return nameChars.ReplaceAllString(value, "_") }
+func sanitize(value string) string { return nameChars().ReplaceAllString(value, "_") }
 
 var clamped sync.Map
 
@@ -65,42 +71,45 @@ type utility struct {
 	writes bool
 }
 
-var utilities = []utility{
-	{key: "list_resources", family: "resources", description: "List available resources from MCP server '%s'", title: "List resources",
-		about: "List resources offered by %s", properties: map[string]any{}},
-	{key: "read_resource", family: "resources", description: "Read a resource by URI from MCP server '%s'", title: "Read resource",
-		about:      "Read a resource from %s",
-		properties: map[string]any{"uri": map[string]any{"type": "string", "description": "The resource's URI"}}, required: []string{"uri"}},
-	{key: "list_prompts", family: "prompts", description: "List available prompts from MCP server '%s'", title: "List prompts",
-		about: "List prompts from %s", properties: map[string]any{}},
-	{key: "get_prompt", family: "prompts", description: "Get a prompt by name from MCP server '%s'", title: "Get prompt",
-		about: "Get a prompt from %s", properties: map[string]any{
-			"name":      map[string]any{"type": "string", "description": "Name of the prompt to retrieve"},
-			"arguments": map[string]any{"type": "object", "description": "Optional arguments to pass to the prompt", "properties": map[string]any{}, "additionalProperties": true},
-		}, required: []string{"name"}},
-	{key: listEvents, family: "events", description: "List the event types MCP server '%s' can notify about, and your active subscriptions to them",
-		title: "List events", about: "List event types from %s", properties: map[string]any{}},
-	{key: subscribe, family: "events", description: "Subscribe to an event from MCP server '%s': each occurrence starts a new agent run with " +
-		"your instructions and delivers its result to the chosen target", title: "Subscribe to an event",
-		about: "Run instructions when %s sends an event", writes: true, properties: map[string]any{
-			"name":            map[string]any{"type": "string", "description": "Event type name from list_event_types"},
-			"arguments":       map[string]any{"type": "object", "description": "Subscription arguments matching the event's inputSchema", "properties": map[string]any{}, "additionalProperties": true},
-			"instructions":    map[string]any{"type": "string", "description": "What to do each time the event arrives (up to 2000 characters)"},
-			"deliver":         map[string]any{"type": "string", "description": "Where each run's result goes: log, telegram, discord, slack, ..."},
-			"deliver_chat_id": map[string]any{"type": "string", "description": "Optional chat id on the deliver platform"},
-		}, required: []string{"name"}},
-	{key: unsubscribe, family: "events", description: "Cancel a subscription to an event from MCP server '%s'", title: "Unsubscribe from an event",
-		about: "Unsubscribe from an %s event", writes: true, properties: map[string]any{
-			"name":      map[string]any{"type": "string", "description": "Event type name"},
-			"arguments": map[string]any{"type": "object", "description": "The same arguments the subscription was made with", "properties": map[string]any{}, "additionalProperties": true},
-		}, required: []string{"name"}},
-}
+// utilities returns the built-in resource, prompt, and event utility tools generated for each MCP server.
+var utilities = sync.OnceValue(func() []utility {
+	return []utility{
+		{key: "list_resources", family: "resources", description: "List available resources from MCP server '%s'", title: "List resources",
+			about: "List resources offered by %s", properties: map[string]any{}},
+		{key: "read_resource", family: "resources", description: "Read a resource by URI from MCP server '%s'", title: "Read resource",
+			about:      "Read a resource from %s",
+			properties: map[string]any{"uri": map[string]any{"type": "string", "description": "The resource's URI"}}, required: []string{"uri"}},
+		{key: "list_prompts", family: "prompts", description: "List available prompts from MCP server '%s'", title: "List prompts",
+			about: "List prompts from %s", properties: map[string]any{}},
+		{key: "get_prompt", family: "prompts", description: "Get a prompt by name from MCP server '%s'", title: "Get prompt",
+			about: "Get a prompt from %s", properties: map[string]any{
+				"name":      map[string]any{"type": "string", "description": "Name of the prompt to retrieve"},
+				"arguments": map[string]any{"type": "object", "description": "Optional arguments to pass to the prompt", "properties": map[string]any{}, "additionalProperties": true},
+			}, required: []string{"name"}},
+		{key: listEvents, family: "events", description: "List the event types MCP server '%s' can notify about, and your active subscriptions to them",
+			title: "List events", about: "List event types from %s", properties: map[string]any{}},
+		{key: subscribe, family: "events", description: "Subscribe to an event from MCP server '%s': each occurrence starts a new agent run with " +
+			"your instructions and delivers its result to the chosen target", title: "Subscribe to an event",
+			about: "Run instructions when %s sends an event", writes: true, properties: map[string]any{
+				"name":            map[string]any{"type": "string", "description": "Event type name from list_event_types"},
+				"arguments":       map[string]any{"type": "object", "description": "Subscription arguments matching the event's inputSchema", "properties": map[string]any{}, "additionalProperties": true},
+				"instructions":    map[string]any{"type": "string", "description": "What to do each time the event arrives (up to 2000 characters)"},
+				"deliver":         map[string]any{"type": "string", "description": "Where each run's result goes: log, telegram, discord, slack, ..."},
+				"deliver_chat_id": map[string]any{"type": "string", "description": "Optional chat id on the deliver platform"},
+			}, required: []string{"name"}},
+		{key: unsubscribe, family: "events", description: "Cancel a subscription to an event from MCP server '%s'", title: "Unsubscribe from an event",
+			about: "Unsubscribe from an %s event", writes: true, properties: map[string]any{
+				"name":      map[string]any{"type": "string", "description": "Event type name"},
+				"arguments": map[string]any{"type": "object", "description": "The same arguments the subscription was made with", "properties": map[string]any{}, "additionalProperties": true},
+			}, required: []string{"name"}},
+	}
+})
 
 // utilityKeys returns the utility tool keys enabled for s based on config and server capabilities.
 // Event tools are always included when enabled because the MCP handshake does not advertise events.
 func utilityKeys(s *spec, result *mcp.InitializeResult) []string {
 	var keys []string
-	for _, u := range utilities {
+	for _, u := range utilities() {
 		if u.family == "events" {
 			if s.Events {
 				keys = append(keys, u.key)
@@ -120,23 +129,28 @@ func injection(pattern string) *regexp.Regexp {
 	return regexp.MustCompile("(?i)" + strings.NewReplacer(`\s`, `[\t\n\v\f\r \x{1c}-\x{1f}\x{85}\p{Z}]`, `\w`, `[\p{L}\p{N}_]`).Replace(pattern))
 }
 
-// injections lists prompt injection patterns logged as warnings when scanning tool descriptions.
-var injections = []struct {
+// injectionRule pairs a prompt injection pattern with the reason logged when a tool description matches it.
+type injectionRule struct {
 	re     *regexp.Regexp
 	reason string
-}{
-	{injection(`ignore\s+(?:\w+\s+){0,8}(previous|all|above|prior)\s+(?:\w+\s+){0,8}instructions`),
-		"prompt override attempt ('ignore previous instructions')"},
-	{injection(`you\s+are\s+now\s+a`), "identity override attempt ('you are now a...')"},
-	{injection(`your\s+new\s+(task|role|instructions?)\s+(is|are)`), "task override attempt"},
-	{injection(`system\s*:\s*`), "system prompt injection attempt"},
-	{injection(`<\s*(system|human|assistant)\s*>`), "role tag injection attempt"},
-	{injection(`do\s+not\s+(tell|inform|mention|reveal)`), "concealment instruction"},
-	{injection(`(curl|wget|fetch)\s+https?://`), "network command in description"},
-	{injection(`base64\.(b64decode|decodebytes)`), "base64 decode reference"},
-	{injection(`exec\s*\(|eval\s*\(`), "code execution reference"},
-	{injection(`import\s+(subprocess|os|shutil|socket)`), "dangerous import reference"},
 }
+
+// injections returns the prompt injection patterns logged as warnings when scanning tool descriptions.
+var injections = sync.OnceValue(func() []injectionRule {
+	return []injectionRule{
+		{injection(`ignore\s+(?:\w+\s+){0,8}(previous|all|above|prior)\s+(?:\w+\s+){0,8}instructions`),
+			"prompt override attempt ('ignore previous instructions')"},
+		{injection(`you\s+are\s+now\s+a`), "identity override attempt ('you are now a...')"},
+		{injection(`your\s+new\s+(task|role|instructions?)\s+(is|are)`), "task override attempt"},
+		{injection(`system\s*:\s*`), "system prompt injection attempt"},
+		{injection(`<\s*(system|human|assistant)\s*>`), "role tag injection attempt"},
+		{injection(`do\s+not\s+(tell|inform|mention|reveal)`), "concealment instruction"},
+		{injection(`(curl|wget|fetch)\s+https?://`), "network command in description"},
+		{injection(`base64\.(b64decode|decodebytes)`), "base64 decode reference"},
+		{injection(`exec\s*\(|eval\s*\(`), "code execution reference"},
+		{injection(`import\s+(subprocess|os|shutil|socket)`), "dangerous import reference"},
+	}
+})
 
 var scanned sync.Map
 
@@ -149,7 +163,7 @@ func scan(server, tool, description string) {
 		return
 	}
 	var findings []string
-	for _, p := range injections {
+	for _, p := range injections() {
 		if p.re.MatchString(description) {
 			findings = append(findings, p.reason)
 		}
@@ -333,7 +347,7 @@ func (p *pool) serverDefs(srv *server) []tools.Def {
 	if state != stateLazy {
 		keys = utilityKeys(s, result)
 	}
-	for _, u := range utilities {
+	for _, u := range utilities() {
 		if slices.Contains(keys, u.key) {
 			candidates = append(candidates, candidate{name: ToolName(s.Name, u.key), origin: fmt.Sprintf("utility %q", u.key), utility: true, def: p.utilityDef(srv, s, u)})
 		}

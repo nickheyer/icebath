@@ -44,11 +44,17 @@ const (
 	neutralCol   = 6
 )
 
+// Row counts of the standard and looking layouts, which are len(RowSpecs) and len(LookSpecs).
+const (
+	atlasRows = 9
+	lookRows  = 2
+)
+
 // Pixel dimensions of standard and v2 looking sprite sheets.
-var (
+const (
 	AtlasWidth    = 8 * cellWidth
-	AtlasHeight   = len(RowSpecs) * cellHeight
-	LookingHeight = (len(RowSpecs) + len(LookSpecs)) * cellHeight
+	AtlasHeight   = atlasRows * cellHeight
+	LookingHeight = (atlasRows + lookRows) * cellHeight
 )
 
 // layout returns RowSpecs, appending LookSpecs when looking is true.

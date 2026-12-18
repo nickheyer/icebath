@@ -13,9 +13,17 @@ import (
 // cardTitle is Slack's 256-character limit for a plan_update or task_update chunk. Longer titles are truncated with "...".
 const cardTitle = 256
 
-// taskStatus maps gateway task states to Slack task card statuses.
-var taskStatus = map[string]slack.TaskCardStatus{gateway.TaskRunning: slack.TaskCardStatusInProgress,
-	gateway.TaskDone: slack.TaskCardStatusComplete, gateway.TaskFailed: slack.TaskCardStatusError}
+// taskStatus returns the Slack task card status for a gateway task state: complete when done, an error when failed, and in progress
+// while running or for an unknown state.
+func taskStatus(state string) slack.TaskCardStatus {
+	switch state {
+	case gateway.TaskDone:
+		return slack.TaskCardStatusComplete
+	case gateway.TaskFailed:
+		return slack.TaskCardStatusError
+	}
+	return slack.TaskCardStatusInProgress
+}
 
 // Tasks streams a plan card in the thread showing the plan title and current task states. Cards require a thread and streaming support.
 func (a *app) Tasks(ctx context.Context, place gateway.Chat, title string, tasks []gateway.Task) error {
@@ -28,11 +36,7 @@ func (a *app) Tasks(ctx context.Context, place gateway.Chat, title string, tasks
 	chunks := []slack.StreamChunk{slack.NewPlanUpdateChunk(strs.Fit(strs.Line(title), cardTitle, "..."))}
 	for _, task := range tasks {
 		chunk := slack.NewTaskUpdateChunk(strs.Filled(task.ID, "task"), strs.Fit(strs.Filled(strs.Line(task.Title), task.ID, "task"), cardTitle, "..."))
-		status, known := taskStatus[task.Status]
-		if !known {
-			status = slack.TaskCardStatusInProgress
-		}
-		chunk.Status = status
+		chunk.Status = taskStatus(task.Status)
 		chunks = append(chunks, chunk)
 	}
 	w := a.at(place)

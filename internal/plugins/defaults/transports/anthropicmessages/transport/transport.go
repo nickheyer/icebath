@@ -265,8 +265,11 @@ func (c *client) stream(ctx context.Context, p *prepared, fn provider.StreamFunc
 	}
 	kind := strings.ToLower(response.Header.Get("Content-Type"))
 	if strings.Contains(kind, "application/json") && !strings.Contains(kind, "event-stream") && p.where != onBedrock {
-		data, err := io.ReadAll(response.Body)
+		data, err := transport.ReadReply(response.Body, response.Header)
 		if err != nil {
+			if stream, ok := errors.AsType[*transport.StreamError](err); ok {
+				return nil, false, p.refused.Stream(stream)
+			}
 			return nil, false, p.refused.Transport(ctx, sent(err))
 		}
 		var message map[string]any
@@ -423,12 +426,16 @@ func (c *client) whole(ctx context.Context, p *prepared, address string, payload
 		}
 		return nil, nil, p.refused.Transport(ctx, transport.Timed(err, transport.PhaseRead))
 	}
-	data, err := io.ReadAll(response.Body)
-	if err != nil {
-		return nil, nil, p.refused.Transport(ctx, transport.Timed(timedOut(err), transport.PhaseRead))
-	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		data, _ := io.ReadAll(io.LimitReader(response.Body, transport.ErrorBodyLimit))
 		return nil, nil, c.refusal(p, response, data)
+	}
+	data, err := transport.ReadReply(response.Body, response.Header)
+	if err != nil {
+		if stream, ok := errors.AsType[*transport.StreamError](err); ok {
+			return nil, nil, p.refused.Stream(stream)
+		}
+		return nil, nil, p.refused.Transport(ctx, transport.Timed(timedOut(err), transport.PhaseRead))
 	}
 	var message map[string]any
 	if err := json.Unmarshal(data, &message); err != nil {

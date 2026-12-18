@@ -158,7 +158,19 @@ func (c *Chart) Title() string    { return c.spec.Title }
 func (c *Chart) Key() string      { return c.spec.Key }
 func (c *Chart) Glyph() string    { return c.spec.Glyph }
 func (c *Chart) Selectable() bool { return true }
-func (c *Chart) Init() tea.Cmd    { return nil }
+
+// Sweeps returns the text of row y: a stretch row's from past its mark column to short of the scrollbar rail, a detail row's short
+// of the detail pane's rail while it scrolls, and any other row's whole.
+func (c *Chart) Sweeps(y int, spans []wm.Span) []wm.Span {
+	switch {
+	case y >= c.rowsAt && y < c.rowsAt+c.rowsIn:
+		return append(spans, wm.Span{From: len(leadPad), To: lineWidth(c.w)})
+	case c.pane.railed(y):
+		return append(spans, wm.Span{From: 0, To: lineWidth(c.w)})
+	}
+	return append(spans, allText)
+}
+func (c *Chart) Init() tea.Cmd { return nil }
 
 // Retitle updates the chart title displayed in its hub breadcrumb trail.
 func (c *Chart) Retitle(title string) { c.spec.Title = title }

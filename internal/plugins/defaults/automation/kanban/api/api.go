@@ -7,7 +7,6 @@ import (
 	"mime"
 	"net/http"
 	"os"
-	"regexp"
 	"strconv"
 	"strings"
 
@@ -28,8 +27,25 @@ type board struct {
 	verbs *server.Verbs
 }
 
-// taskID matches valid task identifier path parameters.
-var taskID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
+// taskIDLimit is the longest task ID path parameter accepted, in bytes.
+const taskIDLimit = 64
+
+// validTaskID reports whether id is shaped like a task ID path parameter: an ASCII letter or digit followed by up to 63 ASCII letters,
+// digits, underscores, or hyphens. A path separator never passes.
+func validTaskID(id string) bool {
+	if id == "" || len(id) > taskIDLimit {
+		return false
+	}
+	for i := range len(id) {
+		switch c := id[i]; {
+		case 'a' <= c && c <= 'z', 'A' <= c && c <= 'Z', '0' <= c && c <= '9':
+		case (c == '_' || c == '-') && i > 0:
+		default:
+			return false
+		}
+	}
+	return true
+}
 
 func (b board) Routes() []api.Route {
 	return []api.Route{
@@ -118,7 +134,7 @@ func (b board) tasks(w http.ResponseWriter, r *http.Request, cfg *config.Config)
 // task returns full task details, optionally filtered by run outcome.
 func (b board) task(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
 	id := r.PathValue("task_id")
-	if !taskID.MatchString(id) {
+	if !validTaskID(id) {
 		refused(w, id+" is not a valid task ID. Check the task list for valid IDs.")
 		return nil
 	}
@@ -166,7 +182,7 @@ func (b board) verb(line string) api.Handler {
 // validTask writes a 400 and reports false when the task_id path parameter is not a task ID.
 func validTask(w http.ResponseWriter, r *http.Request) (string, bool) {
 	id := r.PathValue("task_id")
-	if !taskID.MatchString(id) {
+	if !validTaskID(id) {
 		refused(w, id+" is not a valid task ID. Check the task list for valid IDs.")
 		return "", false
 	}
@@ -259,7 +275,7 @@ func (b board) bulk(w http.ResponseWriter, r *http.Request, cfg *config.Config) 
 	var ids []string
 	for _, id := range body.IDs {
 		if id = strings.TrimSpace(id); id != "" {
-			if !taskID.MatchString(id) {
+			if !validTaskID(id) {
 				refused(w, id+" is not a valid task ID.")
 				return nil
 			}
@@ -313,7 +329,7 @@ func (b board) bulk(w http.ResponseWriter, r *http.Request, cfg *config.Config) 
 func (b board) homes(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
 	words := []string{"home-channels", "--json"}
 	if id := strings.TrimSpace(r.URL.Query().Get("task_id")); id != "" {
-		if !taskID.MatchString(id) {
+		if !validTaskID(id) {
 			refused(w, id+" is not a valid task ID.")
 			return nil
 		}

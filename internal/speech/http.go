@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
@@ -213,7 +214,7 @@ func Body(response *http.Response, label string, limit int) ([]byte, error) {
 		return nil, err
 	}
 	if len(raw) > limit {
-		return nil, fmt.Errorf("%s response exceeds %d bytes", label, limit)
+		return nil, fmt.Errorf("%s response exceeds %d bytes.", label, limit)
 	}
 	return raw, nil
 }
@@ -283,15 +284,17 @@ type Part struct {
 }
 
 // mediaTypes maps audio and video file extensions to canonical MIME types across platforms.
-var mediaTypes = map[string]string{
-	".aac": "audio/aac", ".amr": "audio/amr", ".flac": "audio/flac", ".m4a": "audio/mp4", ".mp3": "audio/mpeg", ".oga": "audio/ogg",
-	".ogg": "audio/ogg", ".opus": "audio/opus", ".wav": "audio/vnd.wave", ".mp4": "video/mp4", ".mpeg": "video/mpeg", ".webm": "video/webm",
-}
+var mediaTypes = sync.OnceValue(func() map[string]string {
+	return map[string]string{
+		".aac": "audio/aac", ".amr": "audio/amr", ".flac": "audio/flac", ".m4a": "audio/mp4", ".mp3": "audio/mpeg", ".oga": "audio/ogg",
+		".ogg": "audio/ogg", ".opus": "audio/opus", ".wav": "audio/vnd.wave", ".mp4": "video/mp4", ".mpeg": "video/mpeg", ".webm": "video/webm",
+	}
+})
 
 // MediaType returns the MIME type for a file extension, falling back to the system MIME table or application/octet-stream.
 func MediaType(path string) string {
 	ext := strings.ToLower(filepath.Ext(path))
-	if kind, ok := mediaTypes[ext]; ok {
+	if kind, ok := mediaTypes()[ext]; ok {
 		return kind
 	}
 	if kind, _, err := mime.ParseMediaType(mime.TypeByExtension(ext)); err == nil && kind != "" {

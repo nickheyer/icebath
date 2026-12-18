@@ -20,12 +20,8 @@ const (
 	fineStickiness = 80
 )
 
-// speed stores the configured rows-per-step speed as atomic float64 bits.
+// speed stores the configured rows-per-step speed as atomic float64 bits, zero until SetSpeed runs, which stands for 1.
 var speed atomic.Uint64
-
-func init() {
-	speed.Store(math.Float64bits(1))
-}
 
 // SetSpeed sets the base rows per step for all wheels (defaulting to 1 if <= 0 or NaN).
 func SetSpeed(rows float64) {
@@ -37,7 +33,10 @@ func SetSpeed(rows float64) {
 
 // Speed returns the configured base rows per step.
 func Speed() float64 {
-	return math.Float64frombits(speed.Load())
+	if bits := speed.Load(); bits != 0 {
+		return math.Float64frombits(bits)
+	}
+	return 1
 }
 
 // Wheel tracks per-view mouse wheel scrolling state.

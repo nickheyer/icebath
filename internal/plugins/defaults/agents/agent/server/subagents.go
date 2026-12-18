@@ -305,21 +305,43 @@ const (
 
 // Interrupt stops a running subagent in session's spawn tree or cancels a waiting auto-resume, returning whether it was live and the outcome.
 func (a *Agent) Interrupt(ctx context.Context, session, id string) (bool, string) {
+	if r := a.serving(ctx, session); r != nil {
+		return a.interruptRun(ctx, r, id)
+	}
 	lineage := a.ancestry(ctx, session)
 	c := a.tree.find(id)
 	if c == nil {
-		switch a.dismiss(ctx, a.profileFor(ctx, session), session, lineage, id) {
-		case authority.Dismissed:
-			return false, interruptDismissed
-		case authority.DismissRecorded:
-			return false, interruptRecorded
-		}
-		return false, ""
+		return a.dismissSubagent(ctx, a.profileFor(ctx, session), session, lineage, id)
 	}
 	if !a.owns(c, session, lineage) || !c.interrupt("You stopped subagent “"+c.named()+"” in the app.") {
 		return false, ""
 	}
 	return true, interruptRequested
+}
+
+// interruptRun stops a live subagent owned by r or dismisses a waiting auto-resume for it.
+func (a *Agent) interruptRun(ctx context.Context, r *run, id string) (bool, string) {
+	session := r.sessionID()
+	lineage := a.ancestry(ctx, session)
+	c := a.tree.find(id)
+	if c == nil {
+		return a.dismissSubagent(ctx, r.profileName(), session, lineage, id)
+	}
+	if !a.owns(c, session, lineage) || !c.interrupt("You stopped subagent “"+c.named()+"” in the app.") {
+		return false, ""
+	}
+	return true, interruptRequested
+}
+
+// dismissSubagent cancels a waiting persisted auto-resume without touching live runs.
+func (a *Agent) dismissSubagent(ctx context.Context, profile, session string, lineage func() []string, id string) (bool, string) {
+	switch a.dismiss(ctx, profile, session, lineage, id) {
+	case authority.Dismissed:
+		return false, interruptDismissed
+	case authority.DismissRecorded:
+		return false, interruptRecorded
+	}
+	return false, ""
 }
 
 // Steer sends steering guidance to the active reply (or a single subagent when id is non-empty), returning any refusal reason.
@@ -331,12 +353,21 @@ func (a *Agent) Steer(ctx context.Context, session, id, text string) (bool, stri
 	if err != nil {
 		return false, rpcerr.Reason(ctx, err)
 	}
+	return a.steerRun(ctx, r, id, text)
+}
+
+// steerRun sends steering guidance to r's active reply (or a single subagent owned by r when id is non-empty), returning any refusal reason.
+func (a *Agent) steerRun(ctx context.Context, r *run, id, text string) (bool, string) {
+	if text = strings.TrimSpace(text); text == "" {
+		return false, "Type a message to send to the agent first."
+	}
 	if id == "" {
 		if !a.steerAll(ctx, r, text, false, "", "", byline{author: tools.AuthorOf(ctx)}) {
 			return false, "No reply is running, so there is nothing to steer. Send the text as a message instead."
 		}
 		return true, ""
 	}
+	session := r.sessionID()
 	c := a.tree.find(id)
 	if c == nil || !a.owns(c, session, a.ancestry(ctx, session)) {
 		return false, "That subagent is no longer running in this session."
@@ -740,44 +771,60 @@ func (s *service) Subagents(ctx context.Context, request *agentv1.SubagentsReque
 
 // Interrupt stops a live subagent or dismisses a waiting auto-resume, using the store when another process owns the session.
 func (s *service) Interrupt(ctx context.Context, request *agentv1.InterruptRequest) (*agentv1.InterruptResponse, error) {
-	id, err := s.agent.scopedTip(ctx, request.GetProfile(), request.GetSessionId())
+	session, crossed, err := s.agent.currentSession(ctx, request.GetProfile(), request.GetSessionId())
 	if err != nil {
 		return nil, err
 	}
-	if s.agent.here(id) == nil {
+	if crossed {
+		return nil, continuedElsewhere()
+	}
+	id := session.GetId()
+	r := s.agent.serving(ctx, id)
+	if r == nil {
 		// Stopping a subagent or dismissing a pending resume for an unheld session follows the same ownership checks as ending it.
 		if err := s.agent.mayEndUnheld(ctx, id, server.WindowID(ctx)); err != nil {
 			return nil, err
 		}
-	} else {
-		r, err := s.agent.gate(ctx, request.GetProfile(), id)
-		if err != nil {
-			return nil, err
-		}
-		id = r.sessionID()
+		found, outcome := s.agent.dismissSubagent(ctx, session.GetProfile(), id, s.agent.ancestry(ctx, id), request.GetSubagentId())
+		return &agentv1.InterruptResponse{Found: found, Outcome: outcome}, nil
 	}
-	found, outcome := s.agent.Interrupt(ctx, id, request.GetSubagentId())
+	if r.profileName() != session.GetProfile() {
+		return nil, continuedElsewhere()
+	}
+	r, err = s.agent.gate(ctx, request.GetProfile(), r.sessionID())
+	if err != nil {
+		return nil, err
+	}
+	found, outcome := s.agent.interruptRun(ctx, r, request.GetSubagentId())
 	return &agentv1.InterruptResponse{Found: found, Outcome: outcome}, nil
 }
 
 // Steer sends steering guidance to the active reply, rejecting the call when another process owns the session.
 func (s *service) Steer(ctx context.Context, request *agentv1.SteerRequest) (*agentv1.SteerResponse, error) {
 	request.Text = pasted.Sanitize(request.GetText())
-	id, err := s.agent.scopedTip(ctx, request.GetProfile(), request.GetSessionId())
+	session, crossed, err := s.agent.currentSession(ctx, request.GetProfile(), request.GetSessionId())
 	if err != nil {
 		return nil, err
 	}
-	if s.agent.here(id) == nil {
+	if crossed {
+		return nil, continuedElsewhere()
+	}
+	id := session.GetId()
+	r := s.agent.serving(ctx, id)
+	if r == nil {
 		if err := s.agent.elsewhere(id); err != nil {
 			return nil, err
 		}
 		return &agentv1.SteerResponse{Reason: "No reply is running, so there is nothing to steer. Send the text as a message instead."}, nil
 	}
-	r, err := s.agent.gate(ctx, request.GetProfile(), id)
+	if r.profileName() != session.GetProfile() {
+		return nil, continuedElsewhere()
+	}
+	r, err = s.agent.gate(ctx, request.GetProfile(), r.sessionID())
 	if err != nil {
 		return nil, err
 	}
-	queued, reason := s.agent.Steer(ctx, r.sessionID(), request.GetSubagentId(), request.GetText())
+	queued, reason := s.agent.steerRun(ctx, r, request.GetSubagentId(), request.GetText())
 	return &agentv1.SteerResponse{Queued: queued, Reason: reason}, nil
 }
 

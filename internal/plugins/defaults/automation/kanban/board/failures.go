@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -158,12 +157,12 @@ func retryStatus(t *tx, run Run) string {
 }
 
 // Pattern matching non-retryable authentication, quota, or billing errors.
-var refusedWords = regexp.MustCompile(`(?i)\b(quota|rate[\s_\-]?limit|429|403|auth|authenticat(?:e|es|ed|ing|ion)|` +
+var refusedWords = lazyRegexp(`(?i)\b(quota|rate[\s_\-]?limit|429|403|auth|authenticat(?:e|es|ed|ing|ion)|` +
 	`authoriz(?:e|es|ed|ing|ation)|authoris(?:e|es|ed|ing|ation)|authz|unauthorized|forbidden|billing|subscription|access[\s_]denied|` +
 	`permission[\s_]denied|invalid[\s_]api[\s_]key)\b`)
 
 // Pattern matching GitHub pull request URLs in comments.
-var pullLink = regexp.MustCompile(`(?i)https?://github\.com/[^/\s]+/[^/\s]+/pull/\d+`)
+var pullLink = lazyRegexp(`(?i)https?://github\.com/[^/\s]+/[^/\s]+/pull/\d+`)
 
 // Cooldown windows guarding against rapid re-dispatch after completion or active PR comments.
 const (
@@ -205,7 +204,7 @@ func (s *Store) Guard(ctx context.Context, id, lane string, cooldown time.Durati
 		}
 		// Ignore trailing worker output when checking for provider auth/quota errors.
 		head, _, _ := strings.Cut(failure, LastOutput)
-		if head != "" && outcome != OutcomeCrashed && refusedWords.MatchString(head) {
+		if head != "" && outcome != OutcomeCrashed && refusedWords().MatchString(head) {
 			reason = "blocker_auth"
 			return nil
 		}
@@ -235,6 +234,7 @@ func (s *Store) Guard(ctx context.Context, id, lane string, cooldown time.Durati
 		if err != nil {
 			return err
 		}
+		linked := pullLink()
 		for rows.Next() {
 			var at int64
 			var body string
@@ -242,7 +242,7 @@ func (s *Store) Guard(ctx context.Context, id, lane string, cooldown time.Durati
 				rows.Close()
 				return err
 			}
-			if pullLink.MatchString(body) && (!pulled.Valid || at > pulled.Int64) {
+			if linked.MatchString(body) && (!pulled.Valid || at > pulled.Int64) {
 				pulled = sql.NullInt64{Int64: at, Valid: true}
 			}
 		}

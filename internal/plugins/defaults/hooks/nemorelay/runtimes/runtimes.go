@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -84,13 +85,15 @@ type Runtimes struct {
 	terminal *terminal.Registry
 	mu       sync.Mutex
 	hosts    map[string]*Host
-	ended    bool
+	// Plugins file paths captured in StopProfile while profile config still exists, used by DeleteProfile.
+	files map[string]string
+	ended bool
 	// Optional monitoring event callback.
 	told func(event monitoring.Event)
 }
 
 func New(cfg *config.Config, pk *packages.Registry, tm *terminal.Registry) *Runtimes {
-	return &Runtimes{config: cfg, packages: pk, terminal: tm, hosts: map[string]*Host{}}
+	return &Runtimes{config: cfg, packages: pk, terminal: tm, hosts: map[string]*Host{}, files: map[string]string{}}
 }
 
 // Telling registers a callback for runtime monitoring events.
@@ -162,17 +165,51 @@ func (r *Runtimes) Python() (string, bool) {
 	return pm.ExtraPython(nemorelayconfig.Extra)
 }
 
-// StopProfile shuts down the runtime host for profile and removes its cached host entry.
+// StopProfile shuts down the runtime host for profile, removes its cached host entry, and records its plugins file path for cleanup.
 func (r *Runtimes) StopProfile(profile string) error {
-	if profile == "" {
-		return nil
-	}
+	file := PluginsFile(r.settings(profile))
 	r.mu.Lock()
 	h := r.hosts[profile]
 	delete(r.hosts, profile)
+	if file != "" {
+		r.files[profile] = file
+	}
 	r.mu.Unlock()
 	if h != nil {
 		h.Stop(context.Background(), "profile stopped")
+	}
+	return nil
+}
+
+// DeleteProfile removes the filtered plugins copy for profile when the configured plugins file lies outside the profile folder.
+func (r *Runtimes) DeleteProfile(profile string) error {
+	r.mu.Lock()
+	file := r.files[profile]
+	delete(r.files, profile)
+	r.mu.Unlock()
+	if file == "" {
+		file = PluginsFile(r.settings(profile))
+	}
+	if file == "" || fsx.Inside(file, r.config.ProfileDir(profile)) {
+		return nil
+	}
+	if err := os.Remove(CopyOf(file, profile)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+// MoveProfile removes the old profile's filtered plugins copy beside the renamed profile's plugins file.
+func (r *Runtimes) MoveProfile(old, renamed string) error {
+	r.mu.Lock()
+	delete(r.files, old)
+	r.mu.Unlock()
+	file := PluginsFile(r.settings(renamed))
+	if file == "" {
+		return nil
+	}
+	if err := os.Remove(CopyOf(file, old)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
 	}
 	return nil
 }

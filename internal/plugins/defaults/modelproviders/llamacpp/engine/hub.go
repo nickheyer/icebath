@@ -560,6 +560,7 @@ func (e *Engine) study(ctx context.Context, cfg *config.Config, repo string) (*S
 	}
 	splits := map[string]*remoteFile{}
 	var all []*remoteFile
+	parts := gguf.SplitPart()
 	for _, p := range slices.Sorted(func(yield func(string) bool) {
 		for p := range files {
 			if !yield(p) {
@@ -571,7 +572,7 @@ func (e *Engine) study(ctx context.Context, cfg *config.Config, repo string) (*S
 			continue
 		}
 		f := files[p]
-		if m := gguf.SplitPart.FindStringSubmatchIndex(p); m != nil {
+		if m := parts.FindStringSubmatchIndex(p); m != nil {
 			stem := p[:m[0]]
 			group, ok := splits[stem]
 			if !ok {

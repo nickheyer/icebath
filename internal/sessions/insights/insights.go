@@ -378,13 +378,18 @@ func Aggregate(in Input) Report {
 	return out
 }
 
+// Owned reports whether row's calls, tokens, and costs are already counted in its session's own totals.
+func Owned(row Row) bool {
+	return row.Task == "" || row.Task == speechconfig.VoiceChat || row.carried()
+}
+
 // owned returns session's non-carried usage rows plus any residual unattributed usage from session.Usage.
 // Session totals include primary turns, routed turns (such as voice mode), and carried costs, but not helper model rows.
 func owned(session Session, rows []Row) []Row {
 	var held Usage
 	var own []Row
 	for _, row := range rows {
-		if row.Task == "" || row.Task == speechconfig.VoiceChat || row.carried() {
+		if Owned(row) {
 			held = held.add(row.Usage)
 		}
 		if !row.carried() {
@@ -394,7 +399,7 @@ func owned(session Session, rows []Row) []Row {
 	whole := session.Usage
 	rest := Usage{Calls: max(whole.Calls-held.Calls, 0), Input: max(whole.Input-held.Input, 0), Output: max(whole.Output-held.Output, 0),
 		CacheRead: max(whole.CacheRead-held.CacheRead, 0), CacheWrite: max(whole.CacheWrite-held.CacheWrite, 0),
-		Reasoning: max(whole.Reasoning-held.Reasoning, 0), Cost: beyond(whole.Cost, held.Cost), Actual: beyond(whole.Actual, held.Actual)}
+		Reasoning: max(whole.Reasoning-held.Reasoning, 0), Cost: Beyond(whole.Cost, held.Cost), Actual: Beyond(whole.Actual, held.Actual)}
 	if rest.carried() && rest.Cost == 0 && rest.Actual == 0 {
 		return own
 	}
@@ -410,8 +415,8 @@ func owned(session Session, rows []Row) []Row {
 	return append(own, Row{Session: session.ID, Model: session.Model, Provider: session.Provider, Usage: rest})
 }
 
-// beyond returns total - rows if greater than negligible floating-point rounding noise, or 0 otherwise.
-func beyond(total, rows float64) float64 {
+// Beyond returns total - rows if greater than negligible floating-point rounding noise, or 0 otherwise.
+func Beyond(total, rows float64) float64 {
 	if rest := total - rows; rest > negligible {
 		return rest
 	}

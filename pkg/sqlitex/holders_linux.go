@@ -168,6 +168,7 @@ func WriteLocks(path string) ([]string, bool) {
 		return nil, false
 	}
 	var out []string
+	seen := map[string]bool{}
 	for line := range strings.Lines(string(data)) {
 		// Fields: index, type, mode, access, pid, major:minor:inode, start, end. Blocked waiters contain "->" and shift indices.
 		fields := strings.Fields(line)
@@ -196,7 +197,11 @@ func WriteLocks(path string) ([]string, bool) {
 		if pid, err := strconv.Atoi(fields[4]); err == nil && pid > 0 {
 			owner = Describe(pid)
 		}
-		out = append(out, fmt.Sprintf("%s has the %s lock on %s", owner, foreignLockKind(file, start, fields[7]), file))
+		entry := fmt.Sprintf("%s has the %s lock on %s", owner, foreignLockKind(file, start, fields[7]), file)
+		if !seen[entry] {
+			seen[entry] = true
+			out = append(out, entry)
+		}
 	}
 	return out, true
 }

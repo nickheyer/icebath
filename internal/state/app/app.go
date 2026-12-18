@@ -66,7 +66,8 @@ func (s screens) Screens(conn *connect.Client) []tui.Screen {
 			}
 			st := s.state()
 			if st == nil {
-				return nil
+				return (&page{kit: kit, settings: settings, profile: name, named: name,
+					unreached: "The connection state of this window is unavailable."}).open()
 			}
 			named := cmp.Or(name, st.Profile())
 			return (&page{kit: kit, state: st, settings: settings, profile: name, named: named, using: st.Running(),
@@ -124,6 +125,8 @@ func (p *page) open() tea.Cmd {
 		},
 		Group: func(i int) string {
 			switch {
+			case p.rows[i].setting != nil && p.state == nil:
+				return "Server"
 			case p.rows[i].setting != nil && p.using != "" && !p.local:
 				// Settings belong to the remote server currently in use
 				return "Server at " + backendAddress(p.using)
@@ -175,14 +178,24 @@ func (p *page) open() tea.Cmd {
 	p.hub = hub
 	p.options = configapp.NewRows(p.kit, p.hub, p.settings, p.profile)
 	p.options.Watch(p.list)
-	// Keep busy indicator visible until both server state and config options finish loading
-	note := p.hub.Busy("Reading the server for " + p.named + "...")
-	reads := 2
+	// Keep busy indicator visible until server state and config options finish loading
+	busy := "Reading the server..."
+	if p.named != "" {
+		busy = "Reading the server for " + p.named + "..."
+	}
+	note := p.hub.Busy(busy)
+	reads := 1
+	if p.state != nil {
+		reads = 2
+	}
 	read := func() tea.Cmd {
 		if reads--; reads == 0 {
 			p.hub.Over(note)
 		}
 		return nil
+	}
+	if p.state == nil {
+		return tea.Batch(cmd, p.options.Load(read))
 	}
 	return tea.Batch(cmd, p.load(read), p.options.Load(read))
 }
@@ -206,8 +219,12 @@ func (p *page) load(then func() tea.Cmd) tea.Cmd {
 func (p *page) intro() []string {
 	t := p.kit.Env.Theme
 	switch {
-	case p.unreached != "" && (p.using == "" || p.local):
-		return []string{render.Warm(p.unreached+" Using icebath's local server until restart.", t)}
+	case p.state == nil:
+		return []string{render.Warm(p.unreached, t)}
+	case p.unreached != "" && p.using == "":
+		return []string{render.Warm(p.unreached+" Using icebath's built-in server until restart.", t)}
+	case p.unreached != "" && p.local:
+		return []string{render.Warm(p.unreached+" Using this computer's icebath server until restart.", t)}
 	case p.using == "":
 		return []string{"Using icebath's built-in server."}
 	case p.local:
@@ -223,7 +240,7 @@ func (p *page) status() string {
 		current = ""
 	}
 	switch {
-	case !p.loaded || p.err != nil:
+	case p.state == nil || !p.loaded || p.err != nil:
 		return ""
 	case p.named != p.state.Profile():
 		return p.named + " terminals use " + serverWords(p.saved)
@@ -251,12 +268,15 @@ func backendAddress(backend string) string {
 }
 
 func (p *page) order() []row {
-	rows := []row{{other: true}}
-	if p.saved != "" {
-		rows = append(rows, row{own: true})
-	}
-	if p.using == "" || p.local {
-		rows = append(rows, row{copy: true})
+	var rows []row
+	if p.state != nil {
+		rows = append(rows, row{other: true})
+		if p.saved != "" {
+			rows = append(rows, row{own: true})
+		}
+		if p.using == "" || p.local {
+			rows = append(rows, row{copy: true})
+		}
 	}
 	everyday, rare := p.options.Own(serverconfig.Key)
 	for _, setting := range append(everyday, rare...) {

@@ -9,7 +9,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -132,7 +131,7 @@ func (b *Boards) DataFiles() []string {
 	entries, _ := os.ReadDir(boards)
 	var files []string
 	for _, entry := range entries {
-		if entry.IsDir() && slugPattern.MatchString(entry.Name()) && b.Made(entry.Name()) {
+		if entry.IsDir() && validSlug(entry.Name()) && b.Made(entry.Name()) {
 			db := filepath.Join(boards, entry.Name(), "kanban.db")
 			files = append(files, db, db+"-wal")
 		}
@@ -191,7 +190,7 @@ func (b *Boards) Any() bool {
 	}
 	entries, _ := os.ReadDir(filepath.Join(b.root(), "boards"))
 	for _, entry := range entries {
-		if slug := entry.Name(); entry.IsDir() && slugPattern.MatchString(slug) && b.Made(slug) && b.live(slug) {
+		if slug := entry.Name(); entry.IsDir() && validSlug(slug) && b.Made(slug) && b.live(slug) {
 			return true
 		}
 	}
@@ -203,8 +202,25 @@ var (
 	ErrNoTask  = errors.New("Task not found. Run /kanban list to view tasks.")
 )
 
-// Valid board slug: 1-64 lowercase alphanumeric characters, dashes, or underscores, starting with alphanumeric.
-var slugPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
+// slugLimit is the longest board slug, in bytes.
+const slugLimit = 64
+
+// validSlug reports whether slug is a valid board slug: 1-64 lowercase ASCII letters, digits, dashes, or underscores, starting with a
+// letter or digit.
+func validSlug(slug string) bool {
+	if slug == "" || len(slug) > slugLimit {
+		return false
+	}
+	for i := range len(slug) {
+		switch c := slug[i]; {
+		case 'a' <= c && c <= 'z', '0' <= c && c <= '9':
+		case (c == '_' || c == '-') && i > 0:
+		default:
+			return false
+		}
+	}
+	return true
+}
 
 // Slug normalizes and validates a board slug.
 func Slug(text string) (string, error) {
@@ -212,7 +228,7 @@ func Slug(text string) (string, error) {
 	switch {
 	case slug == "":
 		return "", errors.New("Board slug is required. Run /kanban boards to list boards.")
-	case !slugPattern.MatchString(slug):
+	case !validSlug(slug):
 		return "", fmt.Errorf("%s is not a valid board slug. Use 1-64 lowercase letters, digits, dashes, or underscores, "+
 			"starting with a letter or digit.", strconv.Quote(strings.TrimSpace(text)))
 	}
@@ -415,7 +431,7 @@ func (b *Boards) List(archived bool) ([]Board, error) {
 	var rest []Board
 	for _, entry := range entries {
 		slug := entry.Name()
-		if !entry.IsDir() || slug == Default || !slugPattern.MatchString(slug) {
+		if !entry.IsDir() || slug == Default || !validSlug(slug) {
 			continue
 		}
 		board, ok := b.meta(slug)

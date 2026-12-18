@@ -2,7 +2,6 @@ package client
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -13,6 +12,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/install"
 	"github.com/nickheyer/icebath/v2/internal/server"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
@@ -307,15 +307,12 @@ func refusedOwner(dir string) (*server.RefusedOwner, bool) {
 	return nil, false
 }
 
-// updating reports whether an update of this installation holds its lock: the update lock publishes its holder record beside the
-// lock while it is held, and the record names the holding process.
+// updating reports whether a live process holds the update lock for this installation (fsx.Holding). A holder this process can judge
+// by its PID and start time is judged without touching the lock, so one that ended without releasing the lock does not count, even
+// after another program starts under its PID. A holder in another PID namespace, such as a container that shares this cache folder,
+// is settled by the kernel. This process counts too, since it holds the lock only for update work that is really there, and a recovery
+// from an interrupted update may still replace the binary, so a start waits for it before it picks a server.
 func updating() bool {
-	data, err := os.ReadFile(filepath.Join(install.Cache(), "installs", install.ID(), "holder.json"))
-	if err != nil {
-		return false
-	}
-	var holder struct {
-		PID int `json:"pid"`
-	}
-	return json.Unmarshal(data, &holder) == nil && holder.PID > 0 && proc.Running(holder.PID)
+	_, held := fsx.Holding(filepath.Join(install.Cache(), "installs", install.ID(), "update.lock"))
+	return held
 }

@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
@@ -30,7 +31,12 @@ const Edits = "edits"
 const ImageBytes = "image_bytes"
 
 // codeLine matches HTTP error prefixes returned by generation.OpenAI.
-var codeLine = regexp.MustCompile(`(?s)^Error code (\d{3}): (.*)$`)
+var codeLine = lazyRegexp(`(?s)^Error code (\d{3}): (.*)$`)
+
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 // Refused parses an OpenAI-style API error into a listing.Refusal and field name, returning false for non-shaping errors.
 func Refused(err error, sent map[string]any) (listing.Refusal, string, bool) {
@@ -40,7 +46,7 @@ func Refused(err error, sent map[string]any) (listing.Refusal, string, bool) {
 	if failed, ok := errors.AsType[*generation.APIError](err); ok {
 		return Read(failed.Status, failed.Body, sent)
 	}
-	m := codeLine.FindStringSubmatch(strings.TrimSpace(err.Error()))
+	m := codeLine().FindStringSubmatch(strings.TrimSpace(err.Error()))
 	if m == nil {
 		return listing.Refusal{}, "", false
 	}

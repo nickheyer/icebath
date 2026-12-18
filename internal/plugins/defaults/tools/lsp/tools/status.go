@@ -130,7 +130,7 @@ func (s *service) handedBack() map[string][]string {
 
 // known returns custom servers followed by built-in servers.
 func (s *service) known() []*server {
-	return append(slices.Clone(s.customs), builtins...)
+	return append(slices.Clone(s.customs), builtins()...)
 }
 
 // locate finds the executable path for srv from config, PATH, or managed installs.
@@ -149,7 +149,7 @@ func (l *look) locate(s *service, srv *server) (string, error) {
 
 // automatic reports whether icebath has an automated installer recipe for srv.
 func automatic(srv *server) bool {
-	r, ok := recipes[recipeKey(srv.id)]
+	r, ok := recipes()[recipeKey(srv.id)]
 	return ok && !srv.custom && r.strategy != manualInstall
 }
 
@@ -169,18 +169,28 @@ func (s *service) advice(srv *server) string {
 	case automatic(srv) && s.installs():
 		return "icebath installs it the first time a file needs it."
 	case automatic(srv) && s.settings.auto:
-		return "icebath installs it with " + installers[recipes[recipeKey(srv.id)].strategy] + " when you ask, since Download when needed is off " +
+		return "icebath installs it with " + installer(recipes()[recipeKey(srv.id)].strategy) + " when you ask, since Download when needed is off " +
 			"in /programs."
 	case automatic(srv):
-		return "icebath installs it with " + installers[recipes[recipeKey(srv.id)].strategy] + "."
+		return "icebath installs it with " + installer(recipes()[recipeKey(srv.id)].strategy) + "."
 	case srv.install != "":
 		return srv.install
 	}
 	return "Install " + srv.names[0] + " on your PATH."
 }
 
-// Display names for installation strategies.
-var installers = map[string]string{npmInstall: "npm", goInstall: "Go", pipInstall: "pip"}
+// installer returns the display name of an installation strategy, or "" for a manual one.
+func installer(strategy string) string {
+	switch strategy {
+	case npmInstall:
+		return "npm"
+	case goInstall:
+		return "Go"
+	case pipInstall:
+		return "pip"
+	}
+	return ""
+}
 
 // Builds the ServerState summary for srv.
 func (m *Manager) stand(l *look, s *service, srv *server, clients []ClientStatus, broken, untrusted [][2]string,
@@ -190,7 +200,7 @@ func (m *Manager) stand(l *look, s *service, srv *server, clients []ClientStatus
 		return ServerState{}, err
 	}
 	st := ServerState{ID: srv.id, Description: srv.about, Extensions: slices.Clone(srv.extensions), Path: path, Added: srv.custom,
-		UntrustedSafe: untrustedSafe[srv.id], StandsInFor: srv.defersTo, Declined: slices.Clone(declined[srv.id])}
+		UntrustedSafe: slices.Contains(untrustedSafe, srv.id), StandsInFor: srv.defersTo, Declined: slices.Clone(declined[srv.id])}
 	// Display unexpanded command and extensions for custom servers.
 	if srv.custom {
 		st.Command, st.Extensions = srv.shown.command, slices.Clone(srv.shown.types)
@@ -286,7 +296,7 @@ func (m *Manager) Which(cfg *config.Config, id string) (string, error) {
 	if srv := s.byID(id); srv != nil {
 		return m.fresh(s.cfg).locate(s, srv)
 	}
-	if _, ok := recipes[id]; ok {
+	if _, ok := recipes()[id]; ok {
 		return m.existing(s.cfg, binOf(id))
 	}
 	return "", fmt.Errorf("Unknown language server “%s”. Check /lsp for available servers.", id)

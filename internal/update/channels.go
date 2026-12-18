@@ -7,7 +7,6 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -26,7 +25,7 @@ const (
 )
 
 // channelName matches lowercase alphanumeric words separated by hyphens.
-var channelName = regexp.MustCompile(`^[a-z0-9]+(?:-[a-z0-9]+)*$`)
+var channelName = lazyRegexp(`^[a-z0-9]+(?:-[a-z0-9]+)*$`)
 
 // devices lists reserved Windows device names disallowed as channel names.
 var devices = []string{"con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8", "com9", "lpt1", "lpt2",
@@ -34,7 +33,7 @@ var devices = []string{"con", "prn", "aux", "nul", "com1", "com2", "com3", "com4
 
 // validChannel checks whether name is a valid channel identifier.
 func validChannel(name string) error {
-	if !channelName.MatchString(name) || len(name) > 32 || slices.Contains(devices, name) {
+	if !channelName().MatchString(name) || len(name) > 32 || slices.Contains(devices, name) {
 		return fmt.Errorf("%q is not a valid channel name. Use lowercase letters, digits, and hyphens, up to 32 characters "+
 			"(for example stable, main, or canary).", name)
 	}

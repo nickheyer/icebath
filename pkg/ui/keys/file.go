@@ -78,6 +78,14 @@ func (m *Map) Read(file []byte) (int, error) {
 	if m.binds == nil {
 		m.binds = map[string][]string{}
 	}
+	// A listed action's Refuse predicate may ask this map for displays while m.mu is locked, and reads the ones from before the file
+	// is applied, so they are published before anything is unbound.
+	if slices.ContainsFunc(ids, func(id string) bool {
+		a, _ := m.actionLocked(id)
+		return a.Refuse != nil
+	}) {
+		m.shownLocked()
+	}
 	// Unbind listed actions first so swapped keys do not conflict.
 	before := make(map[string][]string, len(ids))
 	for _, id := range ids {
@@ -103,6 +111,7 @@ func (m *Map) Read(file []byte) (int, error) {
 		m.changedLocked()
 		return 0, errors.Join(errs...)
 	}
+	m.refused = slices.DeleteFunc(m.refused, func(r Refusal) bool { return slices.Contains(ids, r.Action) })
 	m.changedLocked()
 	return changed, nil
 }

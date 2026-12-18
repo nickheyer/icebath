@@ -73,6 +73,11 @@ type Codex struct {
 	stop     chan struct{}
 	// Signals the idle reaper when a server stops serving or settings change.
 	idled chan struct{}
+	// life ends when Close begins, which cuts short every cleanup of orphaned threads, and background counts those cleanups and the idle
+	// sweep, which Close waits for.
+	life       context.Context
+	end        context.CancelFunc
+	background sync.WaitGroup
 }
 
 // Event describes a Codex app server turn completion or unexpected exit for telemetry.
@@ -107,11 +112,12 @@ func Register(registry *transport.Registry, cfg *config.Config, providers *provi
 	pk *packages.Registry, tm *terminal.Registry, served *server.Registry, listing *models.Registry) *Codex {
 	c := &Codex{config: cfg, providers: providers, transports: registry, sessions: stores, tools: toolset, packages: pk, terminal: tm,
 		threads: map[string]*thread{}, versions: map[string]checked{}, stop: make(chan struct{}), idled: make(chan struct{}, 1), listing: listing}
+	c.life, c.end = context.WithCancel(context.Background())
 	registry.Register(c)
 	served.Register(c)
 	listing.Register(c)
 	stores.OnRelease(c.released)
-	stores.OnStart(func(ctx context.Context) { go c.tidy(context.WithoutCancel(ctx), c.config) })
+	stores.OnStart(func(ctx context.Context) { c.tidyAside(ctx, c.config) })
 	return c
 }
 
@@ -155,6 +161,7 @@ func (c *Codex) Close() error {
 	}
 	c.closed = true
 	close(c.stop)
+	c.end()
 	threads := slices.Collect(maps.Values(c.threads))
 	errands := slices.Collect(maps.Keys(c.errands))
 	c.mu.Unlock()
@@ -176,6 +183,16 @@ func (c *Codex) Close() error {
 		case <-gone:
 			return fmt.Errorf("%s did not exit within %s of shutdown", strs.Count(len(running), "Codex app server"), goneWait)
 		}
+	}
+	settled := make(chan struct{})
+	go func() {
+		c.background.Wait()
+		close(settled)
+	}()
+	select {
+	case <-settled:
+	case <-gone:
+		return fmt.Errorf("Codex background work did not stop within %s of shutdown", goneWait)
 	}
 	return nil
 }
@@ -201,7 +218,7 @@ func (c *Codex) thread(profile, session string) (*thread, error) {
 		t = &thread{c: c, profile: profile, session: session, asking: map[string]context.CancelFunc{}}
 		c.threads[key] = t
 	}
-	c.sweeping.Do(func() { go c.sweep() })
+	c.sweeping.Do(func() { c.background.Go(c.sweep) })
 	return t, nil
 }
 

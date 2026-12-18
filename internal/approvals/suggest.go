@@ -26,15 +26,15 @@ import (
 // Mine user-approved commands from session history into safe allowlist glob proposals. Smart-approved, allowlisted, remembered, and non-interactive runs are excluded, and only patterns matching proposable classes are suggested.
 
 // Only approved risky classes mapped here are eligible for suggestions, each constrained to `<program> <subcommand> *` (optionally anchored in systemBins) so chained commands or agent-writable paths cannot sneak past.
-var proposable = map[string]*regexp.Regexp{
-	"docker restart/stop/kill (container lifecycle)": regexp.MustCompile(`^` + systemBins + `docker (?:restart|stop|kill) \*$`),
+var proposable = map[string]func() *regexp.Regexp{
+	"docker restart/stop/kill (container lifecycle)": lazyRegexp(`^` + systemBins + `docker (?:restart|stop|kill) \*$`),
 }
 
 // systemBins restricts absolute executable paths in proposed globs to root-owned system directories.
 const systemBins = `(?:/usr/bin/|/bin/|/usr/sbin/|/sbin/|/snap/bin/)?`
 
 // Class descriptions excluded from suggestions even if added to proposable.
-var unsafeClass = regexp.MustCompile(`(?i)` + strings.Join([]string{
+var unsafeClass = lazyRegexp(`(?i)` + strings.Join([]string{
 	`delete`, `\brm\b`, `destro`, `wipe`, `format`, `\bdisk\b`, `block device`, `\bdd\b`, `fork bomb`, `kill (?:all )?process`, `kill all`,
 	`self-termination`, `shutdown`, `reboot`, `\bsudo\b`, `privilege`, `credential`, `\bssh\b`, `shell.rc`, `system config`, `system file`,
 	`\bsql\b`, `\bchown\b`, `\bchmod\b`, `writable`, `overwrite`, `in-place edit`, `registry`, `pipe`, `obfuscation`, `remote content`,
@@ -49,7 +49,7 @@ var unsafeRoots = strs.Set("rm", "rmdir", "unlink", "shred", "dd", "fdisk", "par
 const approvalKey = "approval"
 
 // Gate approval note recorded on prompt/channel approvals (optionally suffixed with ", then interrupted"), matched against the full field value so command output cannot spoof it.
-var userApproved = regexp.MustCompile(`(?s)^Command required approval \(.*\) and was approved (?:by the user|through .+)(?:, then interrupted)?\.$`)
+var userApproved = lazyRegexp(`(?s)^Command required approval \(.*\) and was approved (?:by the user|through .+)(?:, then interrupted)?\.$`)
 
 // Display caps for example commands attached to each proposal.
 const (
@@ -368,7 +368,7 @@ func approvedRun(text string) bool {
 		return false
 	}
 	note, ok := result[approvalKey].(string)
-	return ok && userApproved.MatchString(note)
+	return ok && userApproved().MatchString(note)
 }
 
 // judge classifies command and returns a proposing verdict only if it is proposable, non-hardline, fully scanned, and matched by its derived glob.
@@ -378,12 +378,12 @@ func judge(r *detect.Reader, command string) verdict {
 	}
 	description := r.Dangerous(command)
 	shape, known := proposable[description]
-	if !known || unsafeClass.MatchString(description) {
+	if !known || unsafeClass().MatchString(description) {
 		return verdict{}
 	}
 	folded := strs.Line(r.FoldHomes(command))
 	pattern := derive(folded)
-	if pattern == "" || !shape.MatchString(pattern) || !globAllows(pattern, command) {
+	if pattern == "" || !shape().MatchString(pattern) || !globAllows(pattern, command) {
 		return verdict{}
 	}
 	return verdict{proposes: true, description: description, pattern: pattern, folded: folded}

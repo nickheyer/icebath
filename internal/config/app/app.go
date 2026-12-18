@@ -53,25 +53,15 @@ const filesArea = ":files"
 // toggleAllArea is the area ID for the toggle row at the bottom of the Settings sidebar, which expands or collapses non-core areas.
 const toggleAllArea = ":all"
 
-// coreSettingsAreas are the essential daily-driver areas shown in the Settings sidebar by default.
+// coreArea reports whether key is one of the essential daily-driver areas shown in the Settings sidebar by default.
 // Other areas remain accessible via Search, direct commands, "More settings", or automatic promotion when changed.
-var coreSettingsAreas = map[string]bool{
-	"providers":     true,
-	"agent":         true,
-	"approvals":     true,
-	"pause":         true,
-	"tools":         true,
-	"tools.mcp":     true,
-	"skills":        true,
-	"terminal":      true,
-	"memory":        true,
-	"delegation":    true,
-	"sessions":      true,
-	"general":       true,
-	"theme":         true,
-	"agent_display": true,
-	"agent_working": true,
-	"profiles":      true,
+func coreArea(key string) bool {
+	switch key {
+	case "providers", "agent", "approvals", "pause", "tools", "tools.mcp", "skills", "terminal", "memory", "delegation", "sessions", "general",
+		"theme", "agent_display", "agent_working", "profiles":
+		return true
+	}
+	return false
 }
 
 var (
@@ -149,12 +139,14 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 }
 
 // listings maps each app and profile to a shared setting listing so saved edits appear across all views.
+// Both maps are made on their first write under listingsMu.
 var (
 	listingsMu  sync.Mutex
-	listings    = map[listingKey]*listing{}
-	watchedEnvs = map[*cards.Env]bool{}
+	listings    map[listingKey]*listing
+	watchedEnvs map[*cards.Env]chan struct{}
 )
 
+// listingKey identifies one profile listing within one app run.
 type listingKey struct {
 	env     *cards.Env
 	profile string
@@ -169,20 +161,28 @@ func listingOf(kit *tui.Kit, profile string) *listing {
 	if held, ok := listings[key]; ok {
 		return held
 	}
-	if env != nil && env.Ctx != nil && !watchedEnvs[env] {
-		watchedEnvs[env] = true
-		context.AfterFunc(env.Ctx, func() {
+	if env != nil && env.Ctx != nil && watchedEnvs[env] == nil {
+		evicted := make(chan struct{})
+		if watchedEnvs == nil {
+			watchedEnvs = map[*cards.Env]chan struct{}{}
+		}
+		watchedEnvs[env] = evicted
+		_ = context.AfterFunc(env.Ctx, func() {
 			listingsMu.Lock()
-			defer listingsMu.Unlock()
 			delete(watchedEnvs, env)
 			for k := range listings {
 				if k.env == env {
 					delete(listings, k)
 				}
 			}
+			listingsMu.Unlock()
+			close(evicted)
 		})
 	}
 	made := &listing{}
+	if listings == nil {
+		listings = map[listingKey]*listing{}
+	}
 	listings[key] = made
 	return made
 }
@@ -1179,10 +1179,11 @@ func (s *settings) listed() []row {
 			continue
 		}
 		key := r.section.GetKey()
-		if !coreSettingsAreas[key] {
+		core := coreArea(key)
+		if !core {
 			nonCore++
 		}
-		if s.showAll || coreSettingsAreas[key] || s.changed(key) > 0 || key == s.pinned {
+		if s.showAll || core || s.changed(key) > 0 || key == s.pinned {
 			rows = append(rows, r)
 		} else {
 			hidden++

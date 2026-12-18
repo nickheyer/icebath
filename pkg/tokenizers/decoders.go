@@ -58,10 +58,11 @@ func lossyUTF8(b []byte) string {
 
 func byteLevelDecoder(tokens []string) ([]string, error) {
 	var raw []byte
+	table := runeBytes()
 	for _, token := range tokens {
 		start := len(raw)
 		for _, r := range token {
-			b, ok := runeBytes[r]
+			b, ok := table[r]
 			if !ok {
 				raw = append(raw[:start], token...)
 				break

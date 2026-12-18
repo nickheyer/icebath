@@ -51,14 +51,25 @@ const (
 	mostFiles   = 10
 )
 
-// layoutHints describes Slack formatting behavior to the agent based on the configured layout mode.
-var layoutHints = map[string]string{
-	slackconfig.LayoutText: "You are on Slack. Standard Markdown is converted to Slack mrkdwn: bold, italic, strikethrough, inline code, code " +
-		"blocks, links, blockquotes, and lists are supported; headings render as bold lines and tables render as code blocks, so prefer lists.",
-	slackconfig.LayoutMarkdown: "You are on Slack, which renders standard Markdown in your replies: headings, bold, italic, strikethrough, " +
-		"inline code, code blocks, links, blockquotes, and lists are supported.",
-	slackconfig.LayoutBlocks: "You are on Slack, where replies use Slack blocks: headings, bold, italic, strikethrough, inline code, " +
-		"code blocks, links, blockquotes, lists, and native tables are all supported, so use tables when they improve clarity.",
+// The Slack formatting behavior described to the agent for each layout mode.
+const (
+	textHint = "You are on Slack. Standard Markdown is converted to Slack mrkdwn: bold, italic, strikethrough, inline code, code " +
+		"blocks, links, blockquotes, and lists are supported. Headings render as bold lines and tables render as code blocks, so prefer lists."
+	markdownHint = "You are on Slack, which renders standard Markdown in your replies: headings, bold, italic, strikethrough, " +
+		"inline code, code blocks, links, blockquotes, and lists are supported."
+	blocksHint = "You are on Slack, where replies use Slack blocks: headings, bold, italic, strikethrough, inline code, " +
+		"code blocks, links, blockquotes, lists, and native tables are all supported, so use tables when they improve clarity."
+)
+
+// layoutHint returns the formatting hint for a configured layout mode, and the text layout's hint for an unknown mode.
+func layoutHint(layout string) string {
+	switch layout {
+	case slackconfig.LayoutMarkdown:
+		return markdownHint
+	case slackconfig.LayoutBlocks:
+		return blocksHint
+	}
+	return textHint
 }
 
 // fileHint instructs the agent on reply tone and local file attachments on Slack.
@@ -77,7 +88,7 @@ func Register(registry *gateway.Registry, offered *tools.Registry) {
 		LongestLabel:    optionLimit,
 		Lists:           true,
 		MostFiles:       mostFiles,
-		Hint:            layoutHints[slackconfig.LayoutText] + fileHint + apilessNote,
+		Hint:            textHint + fileHint + apilessNote,
 		HintOf:          func(cfg *config.Config) string { return hinted(cfg, offered) },
 		Address:         targeted,
 		Access:          slackconfig.Shape,

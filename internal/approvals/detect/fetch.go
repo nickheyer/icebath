@@ -4,6 +4,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/dlclark/regexp2/v2"
 
@@ -29,28 +30,28 @@ const (
 
 var (
 	// Download commands.
-	fetchWriter = regexp2.MustCompile(dialect(`\b(?:curl|wget)\b`), regexp2.IgnoreCase)
+	fetchWriter = python(`\b(?:curl|wget)\b`, regexp2.IgnoreCase)
 	// Command writing a heredoc body to a file.
-	catWriter = regexp2.MustCompile(dialect(`\bcat\b`), regexp2.None)
+	catWriter = python(`\bcat\b`, regexp2.None)
 	// Downloaded output path via -o, -O, --output, --output-document, or redirection (group 1).
-	fetchTarget = regexp2.MustCompile(dialect(`(?:\s-[a-z]*o\s*+|\s--output(?:-document)?(?:=|\s++)|>[>|]?\s*+)['"]?(`+fetchFile+`)`), regexp2.IgnoreCase)
+	fetchTarget = python(`(?:\s-[a-z]*o\s*+|\s--output(?:-document)?(?:=|\s++)|>[>|]?\s*+)['"]?(`+fetchFile+`)`, regexp2.IgnoreCase)
 	// curl -O / --remote-name flags saving under the URL filename.
-	curlRemoteName = regexp2.MustCompile(dialect(`\s(?:-([A-Za-z]++)|--remote-name(?:-all)?)(?=\s|$)`), regexp2.None)
+	curlRemoteName = python(`\s(?:-([A-Za-z]++)|--remote-name(?:-all)?)(?=\s|$)`, regexp2.None)
 	// URL operand in a download command.
-	fetchURL = regexp2.MustCompile(dialect(`(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*+://[^\s;&|<>'"`+"`"+`()]++`), regexp2.IgnoreCase)
+	fetchURL = python(`(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*+://[^\s;&|<>'"`+"`"+`()]++`, regexp2.IgnoreCase)
 	// Run arguments up to the segment terminator, preserving & inside redirections like 2>&1.
-	runArgs = regexp2.MustCompile(dialect(`\G(?:[^\n;&|)`+"`"+`]|(?<=[<>])&)*+`), regexp2.None)
+	runArgs = python(`\G(?:[^\n;&|)`+"`"+`]|(?<=[<>])&)*+`, regexp2.None)
 	// Redirection operator and target to strip before inspecting operands.
-	runRedirect = regexp2.MustCompile(dialect(`\d*+[<>]++&?+\s*+[^\s<>]*+`), regexp2.None)
+	runRedirect = python(`\d*+[<>]++&?+\s*+[^\s<>]*+`, regexp2.None)
 	// Stdin redirection and filename (group 1).
-	runStdin = regexp2.MustCompile(dialect(`(?<![<\S])0?<(?![<(&])\s*+([^\s<>]++)`), regexp2.None)
+	runStdin = python(`(?<![<\S])0?<(?![<(&])\s*+([^\s<>]++)`, regexp2.None)
 	// command -v / -V lookups do not execute the target.
-	lookupOnly = regexp2.MustCompile(dialect(`\bcommand(?:\s+-[a-uw-zA-UW-Z]+)*\s+-[a-zA-Z]*[vV]`), regexp2.IgnoreCase)
+	lookupOnly = python(`\bcommand(?:\s+-[a-uw-zA-UW-Z]+)*\s+-[a-zA-Z]*[vV]`, regexp2.IgnoreCase)
 	// PowerShell file-content execution via Invoke-Expression, [scriptblock]::Create, pipeline to iex, or dot-sourcing/call.
-	psReadRun = regexp2.MustCompile(dialect(`\b(?:iex|invoke-expression)\b(?:`+inlineSpace+`++-command\b)?(?:[($'"]|`+inlineSpace+`)*+`+psRead("iex")+
+	psReadRun = python(`\b(?:iex|invoke-expression)\b(?:`+inlineSpace+`++-command\b)?(?:[($'"]|`+inlineSpace+`)*+`+psRead("iex")+
 		`|\[scriptblock\]::create\((?:[($'"]|`+inlineSpace+`)*+`+psRead("block")+
 		`|`+psRead("piped")+`['"]?(?:`+inlineSpace+`++-\w++)*+`+inlineSpace+`*+\|`+inlineSpace+`*+(?:iex|invoke-expression)\b`+
-		`|(?<=["'{;(])`+inlineSpace+`*+[.&]`+inlineSpace+`++['"]?(?P<sourced>`+fetchFile+`)`), regexp2.IgnoreCase)
+		`|(?<=["'{;(])`+inlineSpace+`*+[.&]`+inlineSpace+`++['"]?(?P<sourced>`+fetchFile+`)`, regexp2.IgnoreCase)
 	// Named capture groups in psReadRun holding the file path.
 	psReadGroups = []string{"iex", "block", "piped", "sourced"}
 )
@@ -61,10 +62,10 @@ func psRead(group string) string {
 }
 
 // Syntax-check-only flags per interpreter (perl -c is excluded because it runs BEGIN/use blocks). A shell's -n is read by shell.Calls.
-var checkOnlyFlags = map[string]*regexp.Regexp{
-	"node": regexp.MustCompile(`\A(?:-c|--check)\z`),
-	"ruby": regexp.MustCompile(`\A-w?c[cw]*\z`),
-	"php":  regexp.MustCompile(`\A-l\z`),
+var checkOnlyFlags = map[string]func() *regexp.Regexp{
+	"node": native(`\A(?:-c|--check)\z`),
+	"ruby": native(`\A-w?c[cw]*\z`),
+	"php":  native(`\A-l\z`),
 }
 
 // downloadThenRun detects when a file written earlier in the same command is executed.
@@ -82,9 +83,9 @@ type downloadThenRun struct {
 
 var (
 	// Dangerous rule for executing a file downloaded earlier by curl or wget.
-	fetchThenRun = newDownloadThenRun(shells, fetchWriter)
+	fetchThenRun = sync.OnceValue(func() *downloadThenRun { return newDownloadThenRun(shells, fetchWriter()) })
 	// Detects when a file written earlier by a cat heredoc is executed so the heredoc body is included in scans.
-	catThenRun = newDownloadThenRun(shells, catWriter)
+	catThenRun = sync.OnceValue(func() *downloadThenRun { return newDownloadThenRun(shells, catWriter()) })
 )
 
 // newDownloadThenRun compiles patterns matching commands that execute files written by writer across launchers and carriers.
@@ -113,7 +114,7 @@ func newDownloadThenRun(shellNames string, writer *regexp2.Regexp) *downloadThen
 		d.shellTools[name] = true
 	}
 	for name, flag := range checkOnlyFlags {
-		d.checks[name] = flag
+		d.checks[name] = flag()
 	}
 	return d
 }
@@ -153,11 +154,11 @@ func (d *downloadThenRun) search(_ shell.Lexer, text string) bool {
 		if k := strings.IndexAny(text[rt.at[from]:], "\n;&|"); k >= 0 {
 			end = rt.index(rt.at[from] + k)
 		}
-		for m := rt.find(fetchTarget, from, end); m != nil; m, _ = fetchTarget.FindNextMatch(m) {
+		for m := rt.find(fetchTarget(), from, end); m != nil; m, _ = fetchTarget().FindNextMatch(m) {
 			add(fileBase(m.GroupByNumber(1).String()), matchEnd(&m.Capture))
 		}
 		if strings.ToLower(fetch.String()) == "curl" && remoteName(rt, from, end) {
-			for m := rt.find(fetchURL, from, end); m != nil; m, _ = fetchURL.FindNextMatch(m) {
+			for m := rt.find(fetchURL(), from, end); m != nil; m, _ = fetchURL().FindNextMatch(m) {
 				name, _, _ := strings.Cut(m.String(), "?")
 				name, _, _ = strings.Cut(name, "#")
 				if name = fileBase(name); name != "" {
@@ -185,7 +186,7 @@ func (d *downloadThenRun) search(_ shell.Lexer, text string) bool {
 		if tool, _ := captured(m, "tool"); !ran && tool != "" {
 			ran = d.operandRan(rt, m, targets)
 		}
-		if ran && !matches(lookupOnly, m.String()) {
+		if ran && !matches(lookupOnly(), m.String()) {
 			return true
 		}
 	}
@@ -198,7 +199,7 @@ func (d *downloadThenRun) search(_ shell.Lexer, text string) bool {
 			return true
 		}
 	}
-	for m := rt.find(psReadRun, first, n); m != nil; m, _ = psReadRun.FindNextMatch(m) {
+	for m := rt.find(psReadRun(), first, n); m != nil; m, _ = psReadRun().FindNextMatch(m) {
 		for _, group := range psReadGroups {
 			if name, ok := captured(m, group); ok {
 				if targets.before(fileBase(strings.ReplaceAll(name, `\`, "/")), m.RuneIndex) {
@@ -213,7 +214,7 @@ func (d *downloadThenRun) search(_ shell.Lexer, text string) bool {
 
 // remoteName reports whether curl has -O or --remote-name in the segment [from, end).
 func remoteName(rt *runeText, from, end int) bool {
-	for m := rt.find(curlRemoteName, from, end); m != nil; m, _ = curlRemoteName.FindNextMatch(m) {
+	for m := rt.find(curlRemoteName(), from, end); m != nil; m, _ = curlRemoteName().FindNextMatch(m) {
 		cluster := m.GroupByNumber(1)
 		if cluster == nil || len(cluster.Captures) == 0 || strings.Contains(cluster.String(), "O") {
 			return true
@@ -343,13 +344,13 @@ func (d *downloadThenRun) operandRan(rt *runeText, m *regexp2.Match, targets wri
 	tool, _ := captured(m, "tool")
 	tool = toolName(tool)
 	args := ""
-	if a := rt.find(runArgs, matchEnd(&m.GroupByName("prog").Capture), len(rt.r)); a != nil {
+	if a := rt.find(runArgs(), matchEnd(&m.GroupByName("prog").Capture), len(rt.r)); a != nil {
 		args = a.String()
 	}
-	cleaned, _ := runRedirect.Replace(args, " ", -1, -1)
+	cleaned, _ := runRedirect().Replace(args, " ", -1, -1)
 	words := strings.FieldsFunc(cleaned, strs.Space)
 	redirected := ""
-	if stdin, _ := runStdin.FindStringMatch(args); stdin != nil {
+	if stdin, _ := runStdin().FindStringMatch(args); stdin != nil {
 		redirected = stdin.GroupByNumber(1).String()
 	}
 	written := func(operand string) bool {
@@ -383,7 +384,7 @@ func (d *downloadThenRun) runsContent(m *regexp2.Match) bool {
 		raw, _ = captured(m, "pargs")
 	}
 	// Strip redirections such as > run.log and 2>&1 before checking operands.
-	cleaned, _ := runRedirect.Replace(raw, " ", -1, -1)
+	cleaned, _ := runRedirect().Replace(raw, " ", -1, -1)
 	words := strings.FieldsFunc(cleaned, strs.Space)
 	_, piped := captured(m, "piped")
 	// Content to inspect appears either as the positional word after flags or piped on stdin.
@@ -412,7 +413,7 @@ func heredocSources(l shell.Lexer, command string, floors bool) []string {
 	if code := shell.DropInertHeredocs(command); code != data {
 		sources = append(sources, code)
 	}
-	if (floors || data != command && catThenRun.search(l, data)) && !slices.Contains(sources, command) {
+	if (floors || data != command && catThenRun().search(l, data)) && !slices.Contains(sources, command) {
 		sources = append(sources, command)
 	}
 	return sources

@@ -1,6 +1,7 @@
 package emu
 
 import (
+	"sync"
 	"unicode"
 
 	uv "github.com/charmbracelet/ultraviolet"
@@ -10,12 +11,14 @@ import (
 // widthOf measures grapheme widths consistently with the host renderer.
 var widthOf = uv.WidthMethod(ansi.GraphemeWidth)
 
-// graphics maps DEC Special Graphics characters selected by ESC ( 0.
-var graphics = map[rune]rune{
-	'`': '◆', 'a': '▒', 'b': '␉', 'c': '␌', 'd': '␍', 'e': '␊', 'f': '°', 'g': '±', 'h': '␤', 'i': '␋',
-	'j': '┘', 'k': '┐', 'l': '┌', 'm': '└', 'n': '┼', 'o': '⎺', 'p': '⎻', 'q': '─', 'r': '⎼', 's': '⎽',
-	't': '├', 'u': '┤', 'v': '┴', 'w': '┬', 'x': '│', 'y': '≤', 'z': '≥', '{': 'π', '|': '≠', '}': '£', '~': '·',
-}
+// graphics maps DEC Special Graphics characters selected by ESC ( 0, built on first use.
+var graphics = sync.OnceValue(func() map[rune]rune {
+	return map[rune]rune{
+		'`': '◆', 'a': '▒', 'b': '␉', 'c': '␌', 'd': '␍', 'e': '␊', 'f': '°', 'g': '±', 'h': '␤', 'i': '␋',
+		'j': '┘', 'k': '┐', 'l': '┌', 'm': '└', 'n': '┼', 'o': '⎺', 'p': '⎻', 'q': '─', 'r': '⎼', 's': '⎽',
+		't': '├', 'u': '┤', 'v': '┴', 'w': '┬', 'x': '│', 'y': '≤', 'z': '≥', '{': 'π', '|': '≠', '}': '£', '~': '·',
+	}
+})
 
 // translate maps r through the active G-slot character set.
 func (e *Emulator) translate(r rune) rune {
@@ -29,7 +32,7 @@ func (e *Emulator) translate(r rune) rune {
 	}
 	switch set {
 	case charsetGraphics:
-		if m, ok := graphics[r]; ok {
+		if m, ok := graphics()[r]; ok {
 			return m
 		}
 	case charsetUK:

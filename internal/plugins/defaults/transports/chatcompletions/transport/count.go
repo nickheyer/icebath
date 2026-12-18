@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -13,6 +12,8 @@ import (
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/nickheyer/icebath/v2/internal/transport"
+	"github.com/nickheyer/icebath/v2/internal/transport/chat"
 )
 
 const countTimeout = 20 * time.Second
@@ -23,19 +24,20 @@ func (c *client) Count(ctx context.Context, request *provider.Request) (int, err
 	if !c.route.Local && !loopback(c.route.BaseURL) {
 		return 0, provider.ErrNoCount
 	}
-	p, err := c.prepare(ctx, request, nil)
+	p, err := c.r.builder.Build(ctx, c.route, request, nil)
 	if err != nil {
 		return 0, err
 	}
 	root := strings.TrimSuffix(c.base(), "/v1")
 	bounded, cancel := context.WithTimeout(ctx, countTimeout)
 	defer cancel()
-	if p.templated {
+	if p.Templated() {
 		return c.renderedCount(bounded, p, root)
 	}
-	body := map[string]any{"model": p.body["model"], "messages": p.body["messages"], "add_generation_prompt": true}
+	src := p.Body()
+	body := map[string]any{"model": src["model"], "messages": src["messages"], "add_generation_prompt": true}
 	for _, field := range []string{"tools", "chat_template_kwargs"} {
-		if value, ok := p.body[field]; ok {
+		if value, ok := src[field]; ok {
 			body[field] = value
 		}
 	}
@@ -52,9 +54,9 @@ func (c *client) Count(ctx context.Context, request *provider.Request) (int, err
 }
 
 // renderedCount applies the model chat template via /apply-template and tokenizes the rendered prompt via /tokenize.
-func (c *client) renderedCount(ctx context.Context, p *prepared, root string) (int, error) {
+func (c *client) renderedCount(ctx context.Context, p *chat.Built, root string) (int, error) {
 	body := map[string]any{}
-	for key, value := range p.body {
+	for key, value := range p.Body() {
 		switch key {
 		case "stream", "stream_options":
 		default:
@@ -81,7 +83,7 @@ func (c *client) renderedCount(ctx context.Context, p *prepared, root string) (i
 }
 
 // post sends a JSON request to the server and decodes the response, returning provider.ErrNoCount when the endpoint is unavailable.
-func (c *client) post(ctx context.Context, p *prepared, address string, body map[string]any, answer any) error {
+func (c *client) post(ctx context.Context, p *chat.Built, address string, body map[string]any, answer any) error {
 	payload, err := json.Marshal(body)
 	if err != nil {
 		return err
@@ -90,13 +92,13 @@ func (c *client) post(ctx context.Context, p *prepared, address string, body map
 	if err != nil {
 		return err
 	}
-	call.Header = p.header.Clone()
-	response, err := c.r.pool.Client(p.settings, countTimeout, true).Do(call)
+	call.Header = p.Header().Clone()
+	response, err := c.r.pool.Client(p.Settings(), countTimeout, true).Do(call)
 	if err != nil {
 		return err
 	}
 	defer response.Body.Close()
-	data, err := io.ReadAll(response.Body)
+	data, err := transport.ReadReply(response.Body, response.Header)
 	if err != nil {
 		return err
 	}
@@ -105,7 +107,7 @@ func (c *client) post(ctx context.Context, p *prepared, address string, body map
 	case http.StatusNotFound, http.StatusMethodNotAllowed, http.StatusNotImplemented:
 		return provider.ErrNoCount
 	default:
-		return p.refused.HTTP(response.StatusCode, data, response.Header)
+		return p.Refused().HTTP(response.StatusCode, data, response.Header)
 	}
 	if err := json.Unmarshal(data, answer); err != nil {
 		return errors.New("server token count response was not valid JSON")

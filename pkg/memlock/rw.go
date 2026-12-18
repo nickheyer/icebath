@@ -18,8 +18,10 @@ func NewRW(name string) *RW {
 }
 
 // Lock acquires the write lock and records the caller goroutine and site.
+// A goroutine must not call Lock while owning a write or read lock on l, even if another goroutine will release it.
 func (l *RW) Lock() {
 	pc, g := site(), goid()
+	checkSelfWriteLock(&l.state, g)
 	l.mu.Lock()
 	took(&l.state, g, pc, false)
 }
@@ -42,6 +44,7 @@ func (l *RW) Unlock() {
 }
 
 // RLock acquires a read lock and records the caller goroutine and site.
+// A goroutine must not call RLock while owning the write lock on l, even if another goroutine will release it.
 func (l *RW) RLock() {
 	l.rlock(site())
 }
@@ -49,6 +52,7 @@ func (l *RW) RLock() {
 // rlock acquires a read lock and records pc.
 func (l *RW) rlock(pc uintptr) {
 	g := goid()
+	checkSelfLock(&l.state, g)
 	l.mu.RLock()
 	took(&l.state, g, pc, true)
 }

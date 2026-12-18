@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -154,7 +153,7 @@ const (
 )
 
 // bareMarker matches standalone bracketed scaffolding tokens emitted alongside tool calls.
-var bareMarker = regexp.MustCompile(`^\[[A-Za-z_][A-Za-z0-9_.-]*\]$`)
+var bareMarker = lazyRegexp(`^\[[A-Za-z_][A-Za-z0-9_.-]*\]$`)
 
 // turn executes one complete conversation turn: persisting the user message, pinning tool definitions,
 // and running the model/tool loop until completion, iteration cap, guardrail halt, or cancellation.
@@ -613,7 +612,7 @@ func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
 			if err != nil {
 				return 0
 			}
-			return requestTokens(a.priced(settings, voice), noted(built.messages(voice, primary), history), sent(history), definitions)
+			return requestTokens(a.priced(settings, voice), noted(settings, voice, built.messages(settings, voice, primary), history), sent(history), definitions)
 		})
 		defer a.endVoice(r)
 	}
@@ -699,6 +698,7 @@ func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
 			anchor = before[len(before)-1].GetUid()
 		}
 	}
+	bare := bareMarker()
 	for step := 0; ; step++ {
 		// Handle cancellations between steps: finalize held interim answers or persist streamed partial text.
 		if ctx.Err() != nil {
@@ -793,7 +793,7 @@ func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
 			step--
 			continue
 		}
-		head := noted(built.messages(route, primary), history)
+		head := noted(settings, route, built.messages(settings, route, primary), history)
 		a.restoreAnchor(ctx, r, history)
 		stored, anchored := r.pressure(history, head, messages, definitions)
 		// Account for unpersisted request tail messages (continuation prompts and blank-retry hints).
@@ -824,7 +824,7 @@ func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
 				if err != nil {
 					return tokens
 				}
-				return r.weigh(noted(built.messages(route, primary), current), sent(current), definitions)
+				return r.weigh(noted(settings, route, built.messages(settings, route, primary), current), sent(current), definitions)
 			}
 			var next phase
 			reply := ""
@@ -857,7 +857,7 @@ func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
 				cont = continuation{}
 			}
 			// Convert images for route compatibility, append any retry hint, and patch empty messages.
-			outgoing := append(append(append(noted(built.messages(route, primary), history), messages...), guide...), cont.tail...)
+			outgoing := append(append(append(noted(settings, route, built.messages(settings, route, primary), history), messages...), guide...), cont.tail...)
 			outgoing = a.healRequest(r, settings, tailed(a.routeImages(r, route, outgoing), blank.hint))
 			request := &provider.Request{
 				Model:              route.Model,
@@ -868,7 +868,7 @@ func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
 				Reasoning:          provider.ReasoningRequest{Effort: a.reasoningOf(ctx, settings, route, cont.effort(a.effort(r)))},
 				SessionID:          r.sessionID(),
 				CacheScope:         a.cacheScope(ctx, r),
-				StaticSystemPrefix: built.static,
+				StaticSystemPrefix: built.prefix(settings, route),
 				WebSearch:          searching,
 				Extra:              a.requestFields(r, settings, route, engine),
 				Config:             settings,
@@ -876,7 +876,7 @@ func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
 				UserTurn:           personal,
 				Source:             requested,
 				// Session-level system prompt, requested prompt cache tier, and warm-keep handle.
-				SessionSystem: built.session(route, primary),
+				SessionSystem: built.session(settings, route, primary),
 				CacheTier:     a.cacheTier(r),
 				Sending:       a.sending(r, route),
 				Session:       a.hosting(r, env, store),
@@ -1037,7 +1037,7 @@ func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
 			a.transports.Rewrite(reply, dropped, split)
 			reply.ToolCalls = kept
 			// Strip standalone bracketed markers (e.g. [memory]) emitted alongside tool calls.
-			if bareMarker.MatchString(strings.TrimSpace(reply.GetText())) {
+			if bare.MatchString(strings.TrimSpace(reply.GetText())) {
 				log.Warn().Str("session", r.sessionID()).Msgf("Discarding bare tool-call marker from assistant content: %s", reply.GetText())
 				reply.Text = ""
 			}
@@ -1269,7 +1269,7 @@ func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
 			if err != nil {
 				return err
 			}
-			pressure, _ := r.pressure(current, noted(built.messages(route, primary), current), sent(current), definitions)
+			pressure, _ := r.pressure(current, noted(settings, route, built.messages(settings, route, primary), current), sent(current), definitions)
 			if reply, err := a.postTool(ctx, r, settings, cenv, engine, pressure); err != nil {
 				return err
 			} else if reply != "" {
@@ -1460,12 +1460,12 @@ func (a *Agent) summarize(ctx context.Context, r *run, store sessions.Store, set
 			if route.Mode == provider.ModeCodexResponses || route.Mode == provider.ModeAnthropicMessages {
 				offer = nil
 			}
-			outgoing := a.healRequest(r, settings, a.routeImages(r, route, append(noted(built.messages(route, primary), history), messages...)))
+			outgoing := a.healRequest(r, settings, a.routeImages(r, route, append(noted(settings, route, built.messages(settings, route, primary), history), messages...)))
 			return &provider.Request{Model: route.Model, Messages: outgoing, Tools: offer,
 				Temperature: r.actingTemperature(), MaxTokens: r.recovery.takeAfford(r.outputCap(instance.Spec.DefaultMaxTokens)),
 				Reasoning: provider.ReasoningRequest{Effort: a.reasoningOf(ctx, settings, route, a.effort(r))}, SessionID: r.sessionID(), CacheScope: a.cacheScope(ctx, r),
-				StaticSystemPrefix: built.static, WebSearch: searching, Extra: a.requestFields(r, settings, route, engine), Config: settings,
-				Deadline: deadline, Source: a.requestSource(ctx, store, session), SessionSystem: built.session(route, primary), CacheTier: a.cacheTier(r),
+				StaticSystemPrefix: built.prefix(settings, route), WebSearch: searching, Extra: a.requestFields(r, settings, route, engine), Config: settings,
+				Deadline: deadline, Source: a.requestSource(ctx, store, session), SessionSystem: built.session(settings, route, primary), CacheTier: a.cacheTier(r),
 				Sending: a.sending(r, route), Session: a.hosting(r, env, store), DataUse: contexts.DataUse(slices.Concat(history, outgoing))}
 		})
 		if err != nil {

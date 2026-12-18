@@ -19,7 +19,7 @@ func ledgerDB(t *testing.T) *sql.DB {
 	}
 	db.SetMaxOpenConns(1)
 	t.Cleanup(func() { db.Close() })
-	for i, ddl := range tableFragments {
+	for i, ddl := range tableFragments() {
 		if _, err := db.ExecContext(t.Context(), ddl); err != nil {
 			t.Fatalf("fragment %d: %v", i, err)
 		}

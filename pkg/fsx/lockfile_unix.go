@@ -169,3 +169,6 @@ func sameFile(f *os.File, path string) bool {
 // stillNames reports whether path still names the file f locked. Replacing a stale lock unlinks the old file, so a process that
 // opened it before the replacement must not count a lock on it as the lock of the path.
 func stillNames(f *os.File, path string) bool { return sameFile(f, path) }
+
+// sweepBroken is a no-op outside Windows, where discard unlinks stale lock files directly.
+func sweepBroken(string) {}

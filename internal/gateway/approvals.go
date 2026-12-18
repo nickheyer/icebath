@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/approvals"
@@ -45,9 +46,17 @@ type answerAgent interface {
 // denyReasonMost caps the reason a typed /deny relays to the agent.
 const denyReasonMost = 280
 
-// approveScopes maps the words /approve accepts to the approval scope each chooses; always wins over session.
-var approveScopes = map[string]string{"always": approvals.Always, "permanent": approvals.Always, "permanently": approvals.Always,
-	"session": approvals.Session, "ses": approvals.Session}
+// approveScope maps a word typed after /approve to the approval scope it chooses, and every other word to an empty string. Always wins
+// over session when both are given.
+func approveScope(word string) string {
+	switch word {
+	case "always", "permanent", "permanently":
+		return approvals.Always
+	case "session", "ses":
+		return approvals.Session
+	}
+	return ""
+}
 
 // settledOutcome returns the closing status text for an approval prompt resolved outside this chat.
 func settledOutcome(reason string) string {
@@ -66,40 +75,75 @@ func settledOutcome(reason string) string {
 	return "No longer waiting: answered elsewhere or timed out."
 }
 
-// spokenAnswers maps text keywords and reactions to the approval choices they represent.
-var spokenAnswers = map[string]string{"approve": approvals.Once, "approved": approvals.Once, "yes": approvals.Once, "y": approvals.Once,
-	"ok": approvals.Once, "okay": approvals.Once, "confirm": approvals.Once, "allow": approvals.Once, "👍": approvals.Once,
-	"always": approvals.Always, "session": approvals.Session, "deny": approvals.Deny, "denied": approvals.Deny, "no": approvals.Deny,
-	"n": approvals.Deny, "reject": approvals.Deny, "cancel": approvals.Deny, "👎": approvals.Deny}
-
-// answerWords maps approval choices to the text keywords shown when buttons are unavailable.
-var answerWords = map[string]string{approvals.Once: "yes", approvals.Session: "session", approvals.Always: "always", approvals.Deny: "no"}
-
-// answerStyles maps approval choices to button styles on platforms that support button colors.
-var answerStyles = map[string]string{approvals.Once: ButtonGo, approvals.Always: ButtonMain, approvals.Deny: ButtonStop}
-
-// answerEmoji lists accepted reaction emoji per approval choice, ordered with the bot's seed reaction first.
-var answerEmoji = map[string][]string{
-	approvals.Once:    {"✅", "☑" + selector, "✔" + selector, "👍"},
-	approvals.Session: {"🌀"},
-	approvals.Always:  {"♾" + selector},
-	approvals.Deny:    {"❌", "❎", "👎"},
+// spokenAnswer returns the approval choice a text keyword or reaction stands for, and whether text is such a keyword or reaction.
+func spokenAnswer(text string) (string, bool) {
+	switch text {
+	case "approve", "approved", "yes", "y", "ok", "okay", "confirm", "allow", "👍":
+		return approvals.Once, true
+	case "always":
+		return approvals.Always, true
+	case "session":
+		return approvals.Session, true
+	case "deny", "denied", "no", "n", "reject", "cancel", "👎":
+		return approvals.Deny, true
+	}
+	return "", false
 }
 
+// answerWord returns the text keyword shown for an approval choice when buttons are unavailable, and an empty string when the choice is
+// unknown.
+func answerWord(choice string) string {
+	switch choice {
+	case approvals.Once:
+		return "yes"
+	case approvals.Session:
+		return "session"
+	case approvals.Always:
+		return "always"
+	case approvals.Deny:
+		return "no"
+	}
+	return ""
+}
+
+// answerStyle returns the button style for an approval choice on platforms that support button colors, and an empty string when the
+// button stays plain.
+func answerStyle(choice string) string {
+	switch choice {
+	case approvals.Once:
+		return ButtonGo
+	case approvals.Always:
+		return ButtonMain
+	case approvals.Deny:
+		return ButtonStop
+	}
+	return ""
+}
+
+// answerEmoji lists accepted reaction emoji per approval choice, ordered with the bot's seed reaction first.
+var answerEmoji = sync.OnceValue(func() map[string][]string {
+	return map[string][]string{
+		approvals.Once:    {"✅", "☑" + selector, "✔" + selector, "👍"},
+		approvals.Session: {"🌀"},
+		approvals.Always:  {"♾" + selector},
+		approvals.Deny:    {"❌", "❎", "👎"},
+	}
+})
+
 // reactionAnswers maps stripped reaction emoji (without variation selector U+FE0F) to approval choices.
-var reactionAnswers = func() map[string]string {
+var reactionAnswers = sync.OnceValue(func() map[string]string {
 	out := map[string]string{}
-	for choice, emojis := range answerEmoji {
+	for choice, emojis := range answerEmoji() {
 		for _, emoji := range emojis {
 			out[strings.ReplaceAll(emoji, selector, "")] = choice
 		}
 	}
 	return out
-}()
+})
 
 // answerMark returns the first supported reaction emoji for choice on conn, or empty if none is supported.
 func answerMark(conn Connection, choice string) string {
-	for _, emoji := range answerEmoji[choice] {
+	for _, emoji := range answerEmoji()[choice] {
 		if takes(conn, emoji) {
 			return emoji
 		}
@@ -121,14 +165,13 @@ func takes(conn Connection, emoji string) bool {
 	return slices.ContainsFunc(marks, func(mark string) bool { return strings.ReplaceAll(mark, selector, "") == plain })
 }
 
+// keycapMark is the combining enclosing keycap (U+20E3) that follows a digit and the variation selector in a keycap emoji.
+const keycapMark = "\u20E3"
+
 // keycaps lists keycap emoji for options 1-10 and regional letters A-B for options 11-12.
-var keycaps = func() []string {
-	var out []string
-	for n := '1'; n <= '9'; n++ {
-		out = append(out, string(n)+selector+string(rune(0x20E3)))
-	}
-	return append(out, string(rune(0x1F51F)), string(rune(0x1F170))+selector, string(rune(0x1F171))+selector)
-}()
+var keycaps = []string{"1" + selector + keycapMark, "2" + selector + keycapMark, "3" + selector + keycapMark, "4" + selector + keycapMark,
+	"5" + selector + keycapMark, "6" + selector + keycapMark, "7" + selector + keycapMark, "8" + selector + keycapMark,
+	"9" + selector + keycapMark, "\U0001F51F", "\U0001F170" + selector, "\U0001F171" + selector}
 
 // keycapOf returns the zero-based option index for a keycap emoji, or false if emoji is not a keycap.
 func keycapOf(emoji string) (int, bool) {
@@ -275,7 +318,7 @@ func (g *Gateway) spoken(ctx context.Context, link *Link, r *route, agent Agent,
 	if g.typedAnswer(ctx, link, r, agent, message) {
 		return true
 	}
-	choice, ok := spokenAnswers[strings.ToLower(strings.TrimSpace(message.Text))]
+	choice, ok := spokenAnswer(strings.ToLower(strings.TrimSpace(message.Text)))
 	if !ok || len(message.Files) > 0 {
 		return false
 	}
@@ -429,7 +472,7 @@ func (g *Gateway) typedAnswer(ctx context.Context, link *Link, r *route, agent A
 	answer := approvals.Answer{Choice: approvals.Once}
 	if word == "approve" {
 		for _, field := range strings.Fields(strings.ToLower(rest)) {
-			switch scope := approveScopes[field]; {
+			switch scope := approveScope(field); {
 			case field == "all":
 				answer.All = true
 			case scope == approvals.Always || scope == approvals.Session && answer.Choice != approvals.Always:

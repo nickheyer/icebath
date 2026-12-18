@@ -3,6 +3,7 @@ package relay
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -121,12 +122,11 @@ func (r *Relay) Reply(ctx context.Context, d mail.Delivery, reply, problem, reas
 
 // Reasons a client may report for a relayed message that never reached its bot, so resending is safe: the receiving icebath's refusals
 // and the client's own when it could not hand the message over at all.
-var undelivered = map[string]bool{mail.NotSent: true, mail.Busy: true, mail.Expired: true, mail.NoBot: true, mail.Looping: true,
-	mail.Unreached: true, mail.Offline: true, mail.Rejected: true, "unknown_profile": true, "invalid_params": true,
-	"runtime_unavailable": true}
+var undelivered = []string{mail.NotSent, mail.Busy, mail.Expired, mail.NoBot, mail.Looping, mail.Unreached, mail.Offline, mail.Rejected,
+	"unknown_profile", "invalid_params", "runtime_unavailable"}
 
 // Reasons a client may report when the relayed message may have run but its outcome is unknown.
-var unsure = map[string]bool{mail.Unsure: true, mail.Lapsed: true, mail.CutOff: true}
+var unsure = []string{mail.Unsure, mail.Lapsed, mail.CutOff}
 
 // relayedEnd maps a client's report for a relayed delivery to its outcome.
 func relayedEnd(d mail.Delivery, reply, problem, reason string) mail.End {
@@ -137,11 +137,11 @@ func relayedEnd(d mail.Delivery, reply, problem, reason string) mail.End {
 	why := strs.Full(strs.Filled(problem, fmt.Sprintf("The relaying client reported %s for the message to @%s without details.",
 		strs.Filled(reason, mail.Unknown), d.To())))
 	switch {
-	case undelivered[reason]:
+	case slices.Contains(undelivered, reason):
 		return mail.End{Status: mail.Refused, Reason: reason, Error: why}
 	case reason == mail.Stopped || reason == "cancelled":
 		return mail.End{Status: mail.Cancelled, Reason: mail.Stopped, Error: why}
-	case unsure[reason]:
+	case slices.Contains(unsure, reason):
 		return mail.End{Status: mail.Ambiguous, Reason: reason, Error: why}
 	}
 	return mail.End{Status: mail.Failed, Reason: strs.Filled(reason, mail.Unknown), Error: why}

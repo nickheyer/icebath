@@ -184,8 +184,7 @@ func (s *store) Prune(ctx context.Context, request *sessionsv1.PruneRequest) (*s
 	return s.PruneGuarded(ctx, request, nil)
 }
 
-// PruneGuarded consults the window guard outside the write transaction. Adding IDs to a sweep filter would
-// turn it into a permanent user deletion and would discard never-active eligibility checks.
+// PruneGuarded prunes like Prune, dropping every candidate allow refuses before any write, keeping sweep retention and never-active checks.
 func (s *store) PruneGuarded(ctx context.Context, request *sessionsv1.PruneRequest, allow func(string) bool) (*sessionsv1.PruneResponse, error) {
 	if request.NeverActiveDays != nil {
 		return s.pruneNeverActive(ctx, request, allow)

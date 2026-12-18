@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"regexp"
 	"strconv"
 	"strings"
 
@@ -18,11 +17,11 @@ const taskPrefix = "dtask:"
 
 var (
 	// taskShape matches a room task ID.
-	taskShape = regexp.MustCompile(`^dtask:[0-9a-f]{48}$`)
+	taskShape = compiled(`^dtask:[0-9a-f]{48}$`)
 	// messageShape matches a user message event ID created by room.UserEventID.
-	messageShape = regexp.MustCompile(`^user:[0-9a-f]{64}$`)
+	messageShape = compiled(`^user:[0-9a-f]{64}$`)
 	// turnShape parses a turn ID encoding source sequence, round, index, seen sequence, and member digest.
-	turnShape = regexp.MustCompile(`^d([1-9][0-9]*)\.r(0|[1-9][0-9]*)\.p([0-5])\.s([1-9][0-9]*)\.m([0-9a-f]{24})$`)
+	turnShape = compiled(`^d([1-9][0-9]*)\.r(0|[1-9][0-9]*)\.p([0-5])\.s([1-9][0-9]*)\.m([0-9a-f]{24})$`)
 )
 
 // turn stores the parsed components of a turn ID.
@@ -34,7 +33,7 @@ type turn struct {
 
 // parseTurn parses a turn ID and returns false if it does not match turnShape.
 func parseTurn(id string) (turn, bool) {
-	match := turnShape.FindStringSubmatch(id)
+	match := turnShape().FindStringSubmatch(id)
 	if match == nil {
 		return turn{}, false
 	}

@@ -2,8 +2,15 @@ package sessions
 
 import (
 	"database/sql"
+	"regexp"
 	"strings"
+	"sync"
 )
+
+// lazyRegexp returns an accessor that compiles expr on first use and returns the same regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 func whereSQL(where []string) string {
 	if len(where) == 0 {

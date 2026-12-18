@@ -1,10 +1,10 @@
 package botdesktop
 
 import (
-	"fmt"
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/nickheyer/icebath/v2/internal/browser"
@@ -18,8 +18,10 @@ const diskCache = 256 << 20
 // System Chrome/Chromium binaries checked in priority order.
 var systemBrowsers = []string{"google-chrome", "google-chrome-stable", "chromium", "chromium-browser"}
 
-// Browser flags shared between agent launches and the dock icon.
-var SharedArgs = []string{"--test-type", "--ozone-platform=x11", "--start-maximized", fmt.Sprintf("--disk-cache-size=%d", diskCache)}
+// SharedArgs returns the browser flags shared between agent launches and the dock icon.
+func SharedArgs() []string {
+	return []string{"--test-type", "--ozone-platform=x11", "--start-maximized", "--disk-cache-size=" + strconv.Itoa(diskCache)}
+}
 
 // ProfileDir returns the desktop browser profile directory.
 func ProfileDir(cfg *config.Config) string {
@@ -75,7 +77,7 @@ func (d *Desktop) dock(cfg *config.Config) (string, string, bool) {
 // dockArgv builds the launch command for the dock Browser icon.
 func dockArgv(exe, profile string, bypass bool) []string {
 	argv := append([]string{exe, "--user-data-dir=" + profile, "--remote-debugging-port=0"}, browser.QuietArgs()...)
-	argv = append(argv, SharedArgs...)
+	argv = append(argv, SharedArgs()...)
 	if bypass {
 		argv = append(argv, browser.BypassArgs...)
 	}

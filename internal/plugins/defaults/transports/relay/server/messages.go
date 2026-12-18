@@ -105,6 +105,9 @@ func (m messages) read(raw []byte) (*provider.Request, string, bool, error) {
 	outputEffort := ""
 	if body.OutputConfig != nil {
 		outputEffort = strings.ToLower(strings.TrimSpace(body.OutputConfig.Effort))
+		if outputEffort != "" && provider.Rung(outputEffort) < 0 {
+			return nil, "", false, invalid("Unsupported effort %q; expected one of %s.", outputEffort, strings.Join(provider.Ladder, ", "))
+		}
 	}
 	if thinking := body.Thinking; thinking != nil {
 		switch {
@@ -307,6 +310,10 @@ func (s *messagesStream) delta(delta map[string]any) {
 
 func (s *messagesStream) event(event provider.StreamEvent) error {
 	switch event.Kind {
+	case provider.EventOpened:
+		if !s.started() {
+			copyLimitHeaders(s.w.Header(), event.Header)
+		}
 	case provider.EventTextDelta:
 		if event.Text == "" {
 			return nil

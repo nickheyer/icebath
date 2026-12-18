@@ -46,10 +46,7 @@ func (a *Agent) Agents(ctx context.Context, id, argument string) (string, error)
 		}
 		row := "`" + live.GetSessionId() + "` · replying"
 		a.mu.Lock()
-		var started time.Time
-		if a.life != nil {
-			started = a.life.turns[live.GetSessionId()]
-		}
+		started := a.life.turns[live.GetSessionId()]
 		a.mu.Unlock()
 		if !started.IsZero() {
 			row += " for " + strs.About(now.Sub(started))
@@ -90,10 +87,7 @@ func (a *Agent) Agents(ctx context.Context, id, argument string) (string, error)
 	}
 	lines = append(lines, "", "**Background processes running:** "+strs.Number(float64(len(processes))))
 	lines = append(lines, processes...)
-	var units []string
-	if a.async != nil {
-		units = a.async.listed(self.profileName())
-	}
+	units := a.async.listed(self.profileName())
 	if len(units) > 0 {
 		lines = append(lines, "", "**Subagents working in the background:** "+strs.Number(float64(len(units))))
 		lines = append(lines, units...)

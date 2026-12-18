@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -28,11 +29,16 @@ import (
 )
 
 var (
-	slugPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
-	idPattern   = regexp.MustCompile(`^p_[0-9a-f]{8}$`)
+	slugPattern = lazyRegexp(`^[a-z0-9][a-z0-9_-]{0,63}$`)
+	idPattern   = lazyRegexp(`^p_[0-9a-f]{8}$`)
 	// Character runs outside lowercase letters and digits, converted to dashes in slugs and branch names.
-	titleWords = regexp.MustCompile(`[^a-z0-9]+`)
+	titleWords = lazyRegexp(`[^a-z0-9]+`)
 )
+
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 // folding is true on case-insensitive filesystems (Windows and macOS).
 const folding = runtime.GOOS == "windows" || runtime.GOOS == "darwin"
@@ -44,7 +50,7 @@ func Slug(text string) (string, error) {
 	switch {
 	case slug == "":
 		return "", errors.New("Specify a project slug, such as payments.")
-	case !slugPattern.MatchString(slug):
+	case !slugPattern().MatchString(slug):
 		return "", fmt.Errorf("%s is not a valid project slug. Use up to 64 lowercase letters, digits, dashes, or underscores, starting with a "+
 			"letter or digit.", strconv.Quote(text))
 	}
@@ -59,7 +65,7 @@ func reserved(slug string) error {
 	switch {
 	case slug == "none":
 		return errors.New("none is reserved and cannot be used as a project slug. Choose another.")
-	case idPattern.MatchString(slug):
+	case idPattern().MatchString(slug):
 		return fmt.Errorf("%s cannot be a project slug because it matches the project ID format. Choose another.", slug)
 	case worktrees.Claimed(slug + "/"):
 		return fmt.Errorf("%s cannot be used as a project slug because %s/ is reserved for icebath worktree branches. "+
@@ -70,7 +76,7 @@ func reserved(slug string) error {
 
 // slugify converts a project name into a valid, non-reserved slug.
 func slugify(name string) string {
-	slug := strings.Trim(titleWords.ReplaceAllString(strings.ToLower(strings.TrimSpace(name)), "-"), "-_")
+	slug := strings.Trim(titleWords().ReplaceAllString(strings.ToLower(strings.TrimSpace(name)), "-"), "-_")
 	if slug = strings.Trim(slug[:min(len(slug), 64)], "-_"); slug == "" {
 		slug = "project"
 	}
@@ -112,7 +118,7 @@ func branches(ctx context.Context, folder string) map[string]bool {
 // Branch builds a git branch name from the project slug, task ID, and sanitized title.
 func Branch(slug, task, title string) string {
 	branch := slug + "/" + task
-	words := strings.Trim(titleWords.ReplaceAllString(strings.ToLower(title), "-"), "-")
+	words := strings.Trim(titleWords().ReplaceAllString(strings.ToLower(title), "-"), "-")
 	if words = strings.Trim(words[:min(len(words), 40)], "-"); words != "" {
 		branch += "-" + words
 	}

@@ -9,7 +9,6 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -894,9 +893,10 @@ func collectGenerations(root string, minAge time.Duration) (int, error) {
 	}
 	entries, _ := os.ReadDir(root)
 	removed := 0
+	generated := generationName()
 	for _, entry := range entries {
 		info, err := entry.Info()
-		if err != nil || !entry.IsDir() || entry.Type()&fs.ModeSymlink != 0 || !generationName.MatchString(entry.Name()) ||
+		if err != nil || !entry.IsDir() || entry.Type()&fs.ModeSymlink != 0 || !generated.MatchString(entry.Name()) ||
 			entry.Name() == record["generation"] || time.Since(info.ModTime()) < minAge {
 			continue
 		}
@@ -991,10 +991,10 @@ func (h *Packages) Updates(ctx context.Context, cfg *config.Config, names []stri
 }
 
 // requirementHead matches the package name prefix of a PEP 508 requirement.
-var requirementHead = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*`)
+var requirementHead = lazyRegexp(`^[A-Za-z0-9][A-Za-z0-9._-]*`)
 
 func requirementName(requirement string) string {
-	return requirementHead.FindString(strings.TrimSpace(requirement))
+	return requirementHead().FindString(strings.TrimSpace(requirement))
 }
 
 // nodePackages returns sorted dependency names from package.json across tracked Node directories.

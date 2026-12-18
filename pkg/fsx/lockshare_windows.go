@@ -137,8 +137,9 @@ func settleLockACL(f *os.File, path string) error {
 			return nil
 		}
 	}
-	if err := setLockACL(path, shared); err != nil {
-		if errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+	if err := setLockACL(f, path, shared); err != nil {
+		var unsafe *UnsafeFileError
+		if errors.Is(err, windows.ERROR_ACCESS_DENIED) || errors.As(err, &unsafe) {
 			return &UnsafeLockError{Path: path}
 		}
 		return err
@@ -176,11 +177,13 @@ func usesLock(dacl *windows.ACL, sid *windows.SID) bool {
 	return false
 }
 
-// setLockACL writes a protected DACL to path without following reparse points, granting access to
-// self, Administrators, SYSTEM, and any shared SIDs. Returns nil on volumes without ACL support.
-func setLockACL(path string, shared []*windows.SID) error {
-	if len(shared) == 0 {
-		return TightenFile(path)
+// setLockACL opens path without following reparse points, confirms it refers to the same file as f,
+// and writes a protected DACL on that handle granting access to self, Administrators, SYSTEM, and any
+// shared SIDs. Returns nil on volumes without ACL support.
+func setLockACL(f *os.File, path string, shared []*windows.SID) error {
+	var held windows.ByHandleFileInformation
+	if err := windows.GetFileInformationByHandle(windows.Handle(f.Fd()), &held); err != nil {
+		return err
 	}
 	h, err := openEntry(path, windows.READ_CONTROL|windows.WRITE_DAC|windows.FILE_READ_ATTRIBUTES)
 	if err != nil {
@@ -190,12 +193,18 @@ func setLockACL(path string, shared []*windows.SID) error {
 		return err
 	}
 	defer windows.CloseHandle(h)
-	var info windows.ByHandleFileInformation
-	if err := windows.GetFileInformationByHandle(h, &info); err != nil {
+	var current windows.ByHandleFileInformation
+	if err := windows.GetFileInformationByHandle(h, &current); err != nil {
 		return err
 	}
-	if info.FileAttributes&(windows.FILE_ATTRIBUTE_REPARSE_POINT|windows.FILE_ATTRIBUTE_DIRECTORY|windows.FILE_ATTRIBUTE_DEVICE) != 0 {
+	if !sameHandleInfo(held, current) {
 		return &UnsafeLockError{Path: path}
+	}
+	if len(shared) == 0 {
+		return tightenHandle(h, path)
+	}
+	if current.FileAttributes&(windows.FILE_ATTRIBUTE_REPARSE_POINT|windows.FILE_ATTRIBUTE_DIRECTORY|windows.FILE_ATTRIBUTE_DEVICE) != 0 {
+		return &UnsafeFileError{Path: path}
 	}
 	acl, pinner, err := lockACL(shared)
 	if err != nil {

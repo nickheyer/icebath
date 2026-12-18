@@ -14,6 +14,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/install"
 	"github.com/nickheyer/icebath/v2/internal/launch"
 	"github.com/nickheyer/icebath/v2/internal/update"
+	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
 // errFinished is the stop cause recorded when a server returns on its own rather than being asked to stop.
@@ -83,24 +84,44 @@ func termed(ctx context.Context) bool {
 	return ok && sig == syscall.SIGTERM
 }
 
-// stopOrdered settles, once, a stop a termination signal began under the service manager that runs this server. The runner asks for it
-// as the stop begins, before the chat apps are told about the stop, and serve asks again once the server stopped serving, which settles
-// nothing twice. A restart the service manager ordered is marked a planned restart, so chats hear icebath is restarting and back. A
-// signal it did not send while it keeps the server running, under a unit whose restart policy starts it again after the restart status,
-// ends the process with that status rather than leaving it stopped. Without a service manager that can tell, an interrupt, or a stop
-// the manager ordered, the process ends as asked with status 0. The answer is recorded as the exit reason.
-func (p *Program) stopOrdered(ctx context.Context) {
-	if ctx.Err() == nil || !termed(ctx) {
-		return
+// serviceStopped reports whether the Windows service manager requested shutdown.
+func serviceStopped() bool {
+	select {
+	case <-proc.Stopping():
+		return true
+	default:
+		return false
 	}
-	p.ordered.Do(func() { p.settleStop(ctx) })
 }
 
-// settleStop asks the service manager whether it ordered the stop of ctx, within stopAsk, and acts on the answer.
-func (p *Program) settleStop(ctx context.Context) {
-	asked, cancel := context.WithTimeout(context.WithoutCancel(ctx), stopAsk)
-	defer cancel()
-	switch update.Stopped(asked) {
+// stopOrdered settles, once, a stop that a termination signal or Windows service stop began under the service manager running this server.
+// The runner asks for it as the stop begins, before chat apps hear about the stop, and serve asks again after serving ends without settling
+// twice. A restart the manager ordered, or a live update request sparing this server when the manager did not order a plain stop, marks the
+// stop as a planned restart so chats hear icebath is restarting and back. A stray signal under a unit with a restart policy exits with the
+// restart status so the manager starts the server again. Without a service manager that can answer, an interrupt, or a plain stop the
+// manager ordered, the process ends with status 0. The answer is recorded as the exit reason.
+func (p *Program) stopOrdered(ctx context.Context, here *install.Presence) {
+	if ctx.Err() == nil {
+		return
+	}
+	switch {
+	case termed(ctx):
+		p.ordered.Do(func() {
+			asked, cancel := context.WithTimeout(context.WithoutCancel(ctx), stopAsk)
+			defer cancel()
+			p.settleStop(update.Stopped(asked), here)
+		})
+	case serviceStopped():
+		p.ordered.Do(func() {
+			here.MarkUpdateRestart()
+		})
+	}
+}
+
+// settleStop acts on how the service manager answered about a termination signal and marks a live update restart unless the manager ordered
+// a plain stop. It returns the settled stop kind.
+func (p *Program) settleStop(stop update.Stop, here *install.Presence) update.Stop {
+	switch stop {
 	case update.StopRestart:
 		log.Info().Msg("The service manager is restarting icebath")
 		p.rn.Restarting()
@@ -114,6 +135,10 @@ func (p *Program) settleStop(ctx context.Context) {
 		p.exitCode.CompareAndSwap(0, launch.RestartExit)
 		p.di.Exiting(launch.RestartExit, reasonStray)
 	}
+	if stop != update.StopOrdered {
+		here.MarkUpdateRestart()
+	}
+	return stop
 }
 
 // exitStatus ends a serving process with a status its service manager or container acts on, such as a restart policy starting it again.

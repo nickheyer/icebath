@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 
 	"connectrpc.com/connect/v2"
@@ -76,42 +75,13 @@ func (s *service) start(ctx context.Context, cfg *config.Config, setup bool) (*e
 	start := ironterminal.Start{Install: cfg.GetBool(ironconfig.AutoInstall)}
 	response := &egressv1.StartResponse{}
 	if !setup {
-		if !cfg.GetBool(ironconfig.Enabled) {
-			response.Refusal = "Hide is disabled. Enable it in /proxy first."
+		planned, refusal, hint, notes := ironterminal.PlanStart(cfg, s.secrets)
+		if refusal != "" {
+			response.Refusal, response.Hint = refusal, hint
 			return response, nil
 		}
-		fallback, source := cfg.GetBool(ironconfig.Fallback), cfg.GetString(ironconfig.Source)
-		host := s.secrets.Host()
-		_, registered := host.Source(cfg, ironterminal.Bitwarden)
-		refresh := source == ironconfig.FromBitwarden && registered && host.Enabled(cfg, ironterminal.Bitwarden)
-		if source == ironconfig.FromBitwarden && !refresh {
-			if !fallback {
-				response.Refusal = "Source is set to Bitwarden, but Bitwarden is disabled or not configured."
-				response.Hint = "Enable Bitwarden in /secrets, set Source to Environment in /proxy, or enable Fallback."
-				return response, nil
-			}
-			response.Notes = append(response.Notes, "⚠ Source is set to Bitwarden, but Bitwarden is disabled or not configured. Reading keys from the "+
-				"environment because Fallback is enabled. Changes in Bitwarden will not apply.")
-		}
-		if refresh {
-			source, _ := host.Source(cfg, ironterminal.Bitwarden)
-			// Look up the variable using its expanded name, and display the written reference in messages.
-			if tokenEnv := host.TokenEnv(cfg, source.Spec()); strings.TrimSpace(host.Existing(cfg)[tokenEnv]) == "" {
-				shown := host.WrittenTokenEnv(cfg, source.Spec())
-				response.Refusal = fmt.Sprintf("Source is set to Bitwarden, but %s is not set in the environment.", shown)
-				response.Hint = "Export the Bitwarden access token as " + shown + ", or set Source to Environment in /proxy."
-				return response, nil
-			}
-			if configured, missing := host.Configured(cfg, source); !configured {
-				if _, setting, ok := cfg.Setting(missing); ok && setting.Title != "" {
-					missing = "Bitwarden " + setting.Title
-				}
-				response.Refusal = "Source is set to Bitwarden, but " + missing + " is not set."
-				response.Hint = "Configure it in /secrets, or set Source to Environment in /proxy."
-				return response, nil
-			}
-		}
-		start.Bitwarden, start.Fallback = refresh, fallback
+		response.Notes = append(response.Notes, notes...)
+		start = planned
 	}
 	status, err := s.egress.Start(ctx, cfg, start)
 	if err != nil {

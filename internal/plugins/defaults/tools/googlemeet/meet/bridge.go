@@ -30,13 +30,13 @@ type bridge struct {
 const ModulePrefix = "icebath_meet"
 
 // Matches characters replaced when sanitizing a profile name for PulseAudio.
-var moduleName = regexp.MustCompile(`[^a-z0-9_]+`)
+var moduleName = lazyRegexp(`[^a-z0-9_]+`)
 
 // Matches an AVFoundation audio device entry from ffmpeg output.
-var deviceLine = regexp.MustCompile(`\[(\d+)\]\s+(.+)$`)
+var deviceLine = lazyRegexp(`\[(\d+)\]\s+(.+)$`)
 
 // Matches an AudioToolbox device entry from ffmpeg output.
-var toolboxLine = regexp.MustCompile(`\[(\d+)\]\s+(.*),\s*[^,]*$`)
+var toolboxLine = lazyRegexp(`\[(\d+)\]\s+(.*),\s*[^,]*$`)
 
 // Runs an audio utility command with a timeout and returns its trimmed output.
 func audioCommand(ctx context.Context, name string, args ...string) (string, error) {
@@ -95,7 +95,7 @@ func setUp(ctx context.Context, profile string) (*bridge, error) {
 	if runtime.GOOS == "darwin" {
 		return &bridge{sink: blackHole, source: blackHole}, nil
 	}
-	name := ModulePrefix + "_" + strings.Trim(moduleName.ReplaceAllString(strings.ToLower(profile), "_"), "_")
+	name := ModulePrefix + "_" + strings.Trim(moduleName().ReplaceAllString(strings.ToLower(profile), "_"), "_")
 	b := &bridge{sink: name + "_sink", source: name + "_src"}
 	out, err := audioCommand(ctx, "pactl", "load-module", "module-null-sink", "sink_name="+b.sink,
 		"sink_properties=device.description=IcebathMeetSink")
@@ -194,11 +194,11 @@ func deviceIndex(ctx context.Context, ffmpeg, name string) string {
 	// Feed brief silence so ffmpeg opens AudioToolbox and prints available devices.
 	out, _ := exec.CommandContext(ctx, ffmpeg, "-hide_banner", "-f", "lavfi", "-i", "anullsrc=r=24000:cl=mono", "-t", "0.05", "-f",
 		"audiotoolbox", "-list_devices", "true", "-").CombinedOutput()
-	if index, ok := find(out, toolboxLine); ok {
+	if index, ok := find(out, toolboxLine()); ok {
 		return index
 	}
 	out, _ = exec.CommandContext(ctx, ffmpeg, "-hide_banner", "-f", "avfoundation", "-list_devices", "true", "-i", "").CombinedOutput()
-	if index, ok := find(out, deviceLine); ok {
+	if index, ok := find(out, deviceLine()); ok {
 		return index
 	}
 	return "0"

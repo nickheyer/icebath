@@ -42,8 +42,11 @@ const (
 	maxBody      = 64 << 20
 )
 
-// errStalled is returned when a response body stalls past idleLimit.
-var errStalled = errors.New("the answer stopped arriving")
+// errStalled is returned when a response body stalls past idleLimit, and errTooLarge when it exceeds maxBody.
+var (
+	errStalled  = errors.New("the answer stopped arriving")
+	errTooLarge = fmt.Errorf("The Parallel response body exceeded the %d MB limit.", maxBody>>20)
+)
 
 // client returns a cached HTTP client configured with Parallel timeouts and redirect safety checks.
 func (b backends) client(cfg *config.Config) *http.Client {
@@ -76,6 +79,8 @@ func (b backends) post(ctx context.Context, cfg *config.Config, token, path stri
 		switch left := retry < retries; {
 		case err != nil && ctx.Err() != nil:
 			return nil, ctx.Err()
+		case errors.Is(err, errTooLarge):
+			return nil, err
 		case err != nil && left:
 			wait = delay(retry, nil)
 		case err != nil && timedOut(err):
@@ -122,7 +127,7 @@ func (b backends) send(ctx context.Context, cfg *config.Config, target string, b
 		n, err := limited.Read(chunk)
 		if n > 0 {
 			if data.Len()+n > maxBody {
-				return nil, fmt.Errorf("parallel response body exceeded %d bytes", maxBody)
+				return nil, errTooLarge
 			}
 			data.Write(chunk[:n])
 			timer.Reset(idleLimit)

@@ -49,15 +49,17 @@ func buildVerScan(size int) []scanPos {
 	return scan
 }
 
-// scanOrder is ScanOrder[log2BlockSize][scanIdx] of 6.5.
-var scanOrder [maxScanLog2 + 1][nScanOrders][]scanPos
+// scanOrders builds ScanOrder[log2BlockSize][scanIdx] of 6.5.
+func scanOrders() [maxScanLog2 + 1][nScanOrders][]scanPos {
+	var orders [maxScanLog2 + 1][nScanOrders][]scanPos
 
-func init() {
-	for k := range scanOrder {
+	for k := range orders {
 		size := 1 << k
 
-		scanOrder[k][scanDiag] = buildDiagScan(size)
-		scanOrder[k][scanHor] = buildHorScan(size)
-		scanOrder[k][scanVer] = buildVerScan(size)
+		orders[k][scanDiag] = buildDiagScan(size)
+		orders[k][scanHor] = buildHorScan(size)
+		orders[k][scanVer] = buildVerScan(size)
 	}
+
+	return orders
 }

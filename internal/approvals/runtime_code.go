@@ -147,7 +147,7 @@ func (rd *reading) interpreted(w *walk, name string, args []string, here string,
 		// A program the shell package's table reads under another name (vi and view as vim, gsed as sed) is read as that one.
 		lang, ok = interpreters[base]
 	}
-	if ok || pythons.MatchString(name) {
+	if ok || pythons().MatchString(name) {
 		if !ok {
 			lang = interpreters["python"]
 		}
@@ -226,12 +226,12 @@ func (rd *reading) foreign(w *walk, args []string, lang language, here string, p
 }
 
 // Matches single-quoted, double-quoted, and backtick-quoted string literals.
-var literal = regexp.MustCompile("'((?:[^'\\\\\\n]|\\\\.)*)'|\"((?:[^\"\\\\\\n]|\\\\.)*)\"|`([^`]*)`")
+var literal = lazyRegexp("'((?:[^'\\\\\\n]|\\\\.)*)'|\"((?:[^\"\\\\\\n]|\\\\.)*)\"|`([^`]*)`")
 
 // stringLiterals extracts unescaped contents of quoted literals from foreign code.
 func literals(code string) []string {
 	var out []string
-	for _, m := range literal.FindAllStringSubmatch(code, -1) {
+	for _, m := range literal().FindAllStringSubmatch(code, -1) {
 		text := m[1] + m[2] + m[3]
 		text = strings.NewReplacer(`\n`, "\n", `\t`, "\t", `\"`, `"`, `\'`, "'", `\\`, `\`).Replace(text)
 		if strings.TrimSpace(text) != "" {
@@ -545,7 +545,7 @@ type makeRule struct {
 }
 
 // Matches a Makefile `targets: prerequisites` rule header.
-var ruleLine = regexp.MustCompile(`^([^\t#=:][^=:]*?)\s*::?\s*([^=].*)?$`)
+var ruleLine = lazyRegexp(`^([^\t#=:][^=:]*?)\s*::?\s*([^=].*)?$`)
 
 // makeAction evaluates recipes for requested targets and prerequisites in Makefile/-f/-C targets (including pattern rules when targets are unmatched).
 func (rd *reading) makefile(w *walk, args []string, here string, piped *printed, depth int) string {
@@ -596,7 +596,7 @@ func (rd *reading) makefile(w *walk, args []string, here string, piped *printed,
 				}
 				continue
 			}
-			m := ruleLine.FindStringSubmatch(line)
+			m := ruleLine().FindStringSubmatch(line)
 			if m == nil || strings.HasPrefix(strings.TrimSpace(line), "#") {
 				if strings.TrimSpace(line) != "" && !strings.HasPrefix(strings.TrimSpace(line), "#") {
 					rule = nil
@@ -765,7 +765,7 @@ func directives(path string) ([]string, bool) {
 }
 
 // Matches a justfile recipe header line.
-var recipeLine = regexp.MustCompile(`^@?([A-Za-z_][A-Za-z0-9_-]*)[^:=]*:([^=].*)?$`)
+var recipeLine = lazyRegexp(`^@?([A-Za-z_][A-Za-z0-9_-]*)[^:=]*:([^=].*)?$`)
 
 // justAction evaluates requested (or default/first) justfile recipes and their dependencies.
 func (rd *reading) justfile(w *walk, args []string, depth int) string {
@@ -794,7 +794,7 @@ func (rd *reading) justfile(w *walk, args []string, depth int) string {
 					}
 					continue
 				}
-				if m := recipeLine.FindStringSubmatch(strings.TrimSpace(line)); m != nil {
+				if m := recipeLine().FindStringSubmatch(strings.TrimSpace(line)); m != nil {
 					name = m[1]
 					first = cmp.Or(first, name)
 					for _, need := range strings.Fields(m[2]) {
@@ -977,7 +977,7 @@ func ActsLater(cfg *config.Config, path, content string) string {
 		return ""
 	}
 	env := commandEnv(cfg)
-	later := runsLater.MatchString(filepath.ToSlash(path))
+	later := runsLater().MatchString(filepath.ToSlash(path))
 	for _, name := range []string{"BASH_ENV", "ENV"} {
 		if value := env(name); value != "" && canonical(value) == canonical(path) {
 			later = true

@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"fmt"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -21,8 +20,8 @@ func timeSlot(value string) runner.Slot {
 }
 
 var (
-	clock24 = regexp.MustCompile(`^([01]?\d|2[0-3]):([0-5]\d)$`)
-	slotRe  = regexp.MustCompile(`\{([a-z_]+)\}`)
+	clock24 = compiled(`^([01]?\d|2[0-3]):([0-5]\d)$`)
+	slotRe  = compiled(`\{([a-z_]+)\}`)
 )
 
 // blueprint returns the blueprint matching key.
@@ -48,7 +47,7 @@ func values(b runner.Blueprint, given map[string]string) (map[string]string, err
 		}
 		switch slot.Kind {
 		case runner.SlotTime:
-			if !clock24.MatchString(value) {
+			if !clock24().MatchString(value) {
 				return nil, fmt.Errorf("%s is not a valid 24-hour time (for example, 08:00).", value)
 			}
 		case runner.SlotDays:
@@ -72,7 +71,7 @@ func fill(b runner.Blueprint, given map[string]string) (string, string, error) {
 		return "", "", err
 	}
 	if t, ok := vals["time"]; ok {
-		m := clock24.FindStringSubmatch(t)
+		m := clock24().FindStringSubmatch(t)
 		hour, _ := strconv.Atoi(m[1])
 		minute, _ := strconv.Atoi(m[2])
 		vals["hour"], vals["minute"] = strconv.Itoa(hour), strconv.Itoa(minute)
@@ -83,7 +82,7 @@ func fill(b runner.Blueprint, given map[string]string) (string, string, error) {
 		vals["dow"] = days(day)
 	}
 	replace := func(template string) string {
-		return slotRe.ReplaceAllStringFunc(template, func(slot string) string {
+		return slotRe().ReplaceAllStringFunc(template, func(slot string) string {
 			if v, ok := vals[strings.Trim(slot, "{}")]; ok {
 				return v
 			}
@@ -100,10 +99,10 @@ func fill(b runner.Blueprint, given map[string]string) (string, string, error) {
 // days converts a day keyword or weekday name into a cron day-of-week field, or returns empty if unrecognized.
 func days(value string) string {
 	value = strings.ToLower(strings.TrimSpace(value))
-	if dow, ok := dayspecs[value]; ok {
+	if dow, ok := dayspecs()[value]; ok {
 		return dow
 	}
-	if day, ok := weekdays[value]; ok {
+	if day, ok := weekdays()[value]; ok {
 		return strconv.Itoa(day)
 	}
 	return ""
@@ -112,7 +111,9 @@ func days(value string) string {
 // categoryOrder ranks built-in blueprint categories before custom plugin categories and the catch-all general section.
 var categoryOrder = []string{"daily", "weekly", "email", "monitoring", "engineering", "reporting", "business", "personal"}
 
-func blueprintCategoryRank(category string) (int, string) {
+// rank returns the sort bucket and normalized category name for a blueprint, placing built-in categories first, custom categories next,
+// and general last.
+func rank(category string) (int, string) {
 	cat := strings.ToLower(cmp.Or(strings.TrimSpace(category), "general"))
 	if cat == "general" {
 		return len(categoryOrder) + 1, cat
@@ -130,8 +131,8 @@ func (s *Scheduler) Catalog(cfg *config.Config) []runner.Blueprint {
 		list[i].Category = cmp.Or(strings.TrimSpace(list[i].Category), "general")
 	}
 	slices.SortStableFunc(list, func(a, b runner.Blueprint) int {
-		ra, ca := blueprintCategoryRank(a.Category)
-		rb, cb := blueprintCategoryRank(b.Category)
+		ra, ca := rank(a.Category)
+		rb, cb := rank(b.Category)
 		if ra != rb {
 			return cmp.Compare(ra, rb)
 		}
@@ -282,7 +283,7 @@ func BlueprintSeed(b runner.Blueprint) string {
 		line := "- " + slot.Label + " (" + slot.Name + ")"
 		options := slot.Options
 		if slot.Kind == runner.SlotDays {
-			options = dayChoices
+			options = dayChoices()
 		}
 		if len(options) > 0 {
 			line += ", one of: " + strings.Join(options, ", ")

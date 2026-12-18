@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/diagnostics"
@@ -66,7 +67,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 // host builds rows for host memory pressure, swap, pressure stalls, and how the previous server life ended.
 func (r report) host() []status.Row {
 	m := r.diagnostics.Memory()
-	row := status.Row{Label: "Memory pressure", Value: strs.Capital(m.Pressure), Mark: marks[m.Pressure]}
+	row := status.Row{Label: "Memory pressure", Value: strs.Capital(m.Pressure), Mark: marks()[m.Pressure]}
 	if m.Swap > 0 {
 		row.Notes = append(row.Notes, strs.Size(float64(m.Swap))+" of swap in use.")
 	}
@@ -92,15 +93,17 @@ func (r report) host() []status.Row {
 		rows = append(rows, status.Row{Label: "Previous server", Value: prior.Reason, Mark: status.Warn, Notes: []string{said}})
 	}
 	if d := r.diagnostics.Disk(); d.Pressure != monitoring.PressureOK {
-		rows = append(rows, status.Row{Label: "Disk pressure", Value: strs.Capital(d.Pressure), Mark: marks[d.Pressure],
+		rows = append(rows, status.Row{Label: "Disk pressure", Value: strs.Capital(d.Pressure), Mark: marks()[d.Pressure],
 			Notes: []string{"Free space on the volume holding the settings folder is low. Free up space so sessions and logs can be saved."}})
 	}
 	return rows
 }
 
 // marks maps pressure levels to row marks.
-var marks = map[string]status.Mark{monitoring.PressureOK: status.Good, monitoring.PressureElevated: status.Warn,
-	monitoring.PressureCritical: status.Bad, monitoring.PressureUnknown: status.Off}
+var marks = sync.OnceValue(func() map[string]status.Mark {
+	return map[string]status.Mark{monitoring.PressureOK: status.Good, monitoring.PressureElevated: status.Warn,
+		monitoring.PressureCritical: status.Bad, monitoring.PressureUnknown: status.Off}
+})
 
 // Health fills the memory and disk readouts and why the previous server life ended.
 func (r report) Health(_ context.Context, health *status.Health) {

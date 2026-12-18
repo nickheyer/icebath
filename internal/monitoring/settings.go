@@ -223,14 +223,10 @@ func Shown(address string) string {
 	} else {
 		head, rest = "", raw
 	}
-	authority, tail, hasPath := strings.Cut(rest, "/")
-	if at := strings.LastIndex(authority, "@"); at >= 0 {
-		authority = authority[at+1:]
+	if at := strings.LastIndex(rest, "@"); at >= 0 {
+		rest = rest[at+1:]
 	}
-	if hasPath {
-		return head + authority + "/" + tail
-	}
-	return head + authority
+	return head + rest
 }
 
 // headers parses OTEL headers from the environment and settings, returning any headers with missing env vars.

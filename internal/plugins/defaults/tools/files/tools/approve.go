@@ -16,7 +16,7 @@ import (
 const editRisk = "file_edit"
 
 // guardedNames lists filenames that always require approval when file approval is enabled.
-var guardedNames = strs.Set(".env", ".env.local", ".env.production", "id_rsa", "id_ed25519")
+var guardedNames = []string{".env", ".env.local", ".env.production", "id_rsa", "id_ed25519"}
 
 // trial records planned changes from a dry run: touched paths in order, plus before/after read results (nil when missing or deleted).
 type trial struct {
@@ -157,7 +157,7 @@ func guarded(path string) bool {
 			return true
 		}
 	}
-	return guardedNames[strings.ToLower(parts[len(parts)-1])]
+	return slices.Contains(guardedNames, strings.ToLower(parts[len(parts)-1]))
 }
 
 // writableRoots returns the configured writable directories, the profile scratch directory, and the active session working directory.

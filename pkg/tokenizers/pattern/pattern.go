@@ -4,8 +4,10 @@ package pattern
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 
@@ -58,21 +60,45 @@ const (
 	hexSet  = `0-9a-fA-F`
 )
 
-var posixSets = map[string]string{
-	"alnum": `\p{L}\p{M}\p{Nd}`, "alpha": `\p{L}\p{M}`, "digit": `\p{Nd}`, "space": `\s`, "upper": `\p{Lu}`, "lower": `\p{Ll}`,
-	"punct": `\p{P}`, "xdigit": hexSet, "word": wordSet, "blank": `\p{Zs}\t`, "cntrl": `\p{Cc}`, "graph": `^\s\p{Cc}\p{Cn}\p{Cs}`,
-	"print": `^\p{Cc}\p{Cn}\p{Cs}`, "ascii": `\x00-\x7F`,
+// posixSets pairs each POSIX bracket name with its regexp2 class members. regexp2 has no category for unassigned runes, so graph and print
+// are spelled out as assigned categories. graph is every rune but whitespace, controls, surrogates and unassigned runes, and print also
+// matches separators.
+var posixSets = [...][2]string{
+	{"alnum", `\p{L}\p{M}\p{Nd}`}, {"alpha", `\p{L}\p{M}`}, {"digit", `\p{Nd}`}, {"space", `\s`}, {"upper", `\p{Lu}`}, {"lower", `\p{Ll}`},
+	{"punct", `\p{P}`}, {"xdigit", hexSet}, {"word", wordSet}, {"blank", `\p{Zs}\t`}, {"cntrl", `\p{Cc}`},
+	{"graph", `\p{L}\p{M}\p{N}\p{P}\p{S}\p{Cf}\p{Co}`}, {"print", `\p{L}\p{M}\p{N}\p{P}\p{S}\p{Z}\p{Cf}\p{Co}`}, {"ascii", `\x00-\x7F`},
 }
 
-// longNames maps long Unicode category names to regexp2 short category codes.
-var longNames = map[string]string{
-	"Letter": "L", "Lowercase_Letter": "Ll", "Uppercase_Letter": "Lu", "Titlecase_Letter": "Lt", "Modifier_Letter": "Lm",
-	"Other_Letter": "Lo", "Mark": "M", "Nonspacing_Mark": "Mn", "Spacing_Mark": "Mc", "Enclosing_Mark": "Me", "Number": "N",
-	"Decimal_Number": "Nd", "Letter_Number": "Nl", "Other_Number": "No", "Punctuation": "P", "Connector_Punctuation": "Pc",
-	"Dash_Punctuation": "Pd", "Open_Punctuation": "Ps", "Close_Punctuation": "Pe", "Initial_Punctuation": "Pi", "Final_Punctuation": "Pf",
-	"Other_Punctuation": "Po", "Symbol": "S", "Math_Symbol": "Sm", "Currency_Symbol": "Sc", "Modifier_Symbol": "Sk", "Other_Symbol": "So",
-	"Separator": "Z", "Space_Separator": "Zs", "Line_Separator": "Zl", "Paragraph_Separator": "Zp", "Other": "C", "Control": "Cc",
-	"Format": "Cf", "Private_Use": "Co", "Unassigned": "Cn", "Surrogate": "Cs",
+// posixSet returns the regexp2 class members for the POSIX bracket name, or false if the name is unknown.
+func posixSet(name string) (string, bool) {
+	for _, set := range posixSets {
+		if set[0] == name {
+			return set[1], true
+		}
+	}
+	return "", false
+}
+
+// longNames pairs each long Unicode category name with its regexp2 short category code.
+var longNames = [...][2]string{
+	{"Letter", "L"}, {"Lowercase_Letter", "Ll"}, {"Uppercase_Letter", "Lu"}, {"Titlecase_Letter", "Lt"}, {"Modifier_Letter", "Lm"},
+	{"Other_Letter", "Lo"}, {"Mark", "M"}, {"Nonspacing_Mark", "Mn"}, {"Spacing_Mark", "Mc"}, {"Enclosing_Mark", "Me"}, {"Number", "N"},
+	{"Decimal_Number", "Nd"}, {"Letter_Number", "Nl"}, {"Other_Number", "No"}, {"Punctuation", "P"}, {"Connector_Punctuation", "Pc"},
+	{"Dash_Punctuation", "Pd"}, {"Open_Punctuation", "Ps"}, {"Close_Punctuation", "Pe"}, {"Initial_Punctuation", "Pi"},
+	{"Final_Punctuation", "Pf"}, {"Other_Punctuation", "Po"}, {"Symbol", "S"}, {"Math_Symbol", "Sm"}, {"Currency_Symbol", "Sc"},
+	{"Modifier_Symbol", "Sk"}, {"Other_Symbol", "So"}, {"Separator", "Z"}, {"Space_Separator", "Zs"}, {"Line_Separator", "Zl"},
+	{"Paragraph_Separator", "Zp"}, {"Other", "C"}, {"Control", "Cc"}, {"Format", "Cf"}, {"Private_Use", "Co"}, {"Unassigned", "Cn"},
+	{"Surrogate", "Cs"},
+}
+
+// shortName returns the regexp2 short category code for a long Unicode category name, or false if the name is not a long one.
+func shortName(name string) (string, bool) {
+	for _, pair := range longNames {
+		if pair[0] == name {
+			return pair[1], true
+		}
+	}
+	return "", false
 }
 
 // atomLen returns the byte length of the regex atom (escape, character class, or single rune) at expr[i:].
@@ -140,7 +166,7 @@ func escape(part string) string {
 		if strings.HasPrefix(name, "^") {
 			name, negated = name[1:], !negated
 		}
-		if short, ok := longNames[name]; ok {
+		if short, ok := shortName(name); ok {
 			name = short
 		}
 		if negated {
@@ -211,6 +237,135 @@ func folds(r rune) []rune {
 	return out
 }
 
+// folding lists in order every rune that shares a simple case folding orbit with another rune, built on first use.
+var folding = sync.OnceValue(func() []rune {
+	var runes []rune
+	for _, table := range []*unicode.RangeTable{unicode.Lu, unicode.Ll, unicode.Lt, unicode.Other_Uppercase, unicode.Other_Lowercase} {
+		for _, r := range table.R16 {
+			for c := rune(r.Lo); c <= rune(r.Hi); c += rune(r.Stride) {
+				runes = append(runes, c)
+			}
+		}
+		for _, r := range table.R32 {
+			for c := rune(r.Lo); c <= rune(r.Hi); c += rune(r.Stride) {
+				runes = append(runes, c)
+			}
+		}
+	}
+	for _, r := range unicode.CaseRanges {
+		for c := rune(r.Lo); c <= rune(r.Hi); c++ {
+			runes = append(runes, c)
+		}
+	}
+	// Every folding orbit holds a letter or a rune with a case mapping, so following each listed rune around its orbit reaches every rune
+	// that folds.
+	for _, c := range runes {
+		for f := unicode.SimpleFold(c); f != c; f = unicode.SimpleFold(f) {
+			runes = append(runes, f)
+		}
+	}
+	runes = slices.DeleteFunc(runes, func(c rune) bool { return unicode.SimpleFold(c) == c })
+	slices.Sort(runes)
+	return slices.Compact(runes)
+})
+
+// rangeFolds returns the runes outside lo-hi that share a simple case folding orbit with a rune inside it. Only runes that fold are
+// visited, so a range across most of Unicode costs no more than the few thousand runes that have a case.
+func rangeFolds(lo, hi rune) []rune {
+	runes := folding()
+	var out []rune
+	for i, _ := slices.BinarySearch(runes, lo); i < len(runes) && runes[i] <= hi; i++ {
+		for _, f := range folds(runes[i])[1:] {
+			if f < lo || f > hi {
+				out = append(out, f)
+			}
+		}
+	}
+	return out
+}
+
+// unicodeTable returns the Unicode table regexp2 reads for a category, script or property name, or nil if the name is unknown to Go.
+func unicodeTable(name string) *unicode.RangeTable {
+	if t := unicode.Properties[name]; t != nil {
+		return t
+	}
+	if alias, ok := unicode.CategoryAliases[name]; ok {
+		return unicode.Categories[alias]
+	}
+	if t := unicode.Categories[name]; t != nil {
+		return t
+	}
+	return unicode.Scripts[name]
+}
+
+// tableFolds returns the runes outside the Unicode table regexp2 calls name that share a simple case folding orbit with a rune inside it.
+func tableFolds(name string) []rune {
+	t := unicodeTable(name)
+	if t == nil {
+		return nil
+	}
+	var out []rune
+	for _, r := range folding() {
+		if !unicode.Is(t, r) {
+			continue
+		}
+		for _, f := range folds(r)[1:] {
+			if !unicode.Is(t, f) {
+				out = append(out, f)
+			}
+		}
+	}
+	return out
+}
+
+// category returns the name in a \p{name} or \P{name} escape written by escape, and whether the escape is the negated \P form.
+func category(part string) (name string, negated, ok bool) {
+	if len(part) > 4 && part[0] == '\\' && (part[1] == 'p' || part[1] == 'P') && part[2] == '{' && part[len(part)-1] == '}' {
+		return part[3 : len(part)-1], part[1] == 'P', true
+	}
+	return "", false, false
+}
+
+// setFolds returns the runes outside the regexp2 class members in set that share a simple case folding orbit with a rune in set. The
+// members come from the POSIX and shorthand sets in this package: categories, escapes, runes and ranges.
+func setFolds(set string) []rune {
+	var out []rune
+	for i := 0; i < len(set); {
+		n := atomLen(set, i)
+		part := set[i : i+n]
+		lo := single(part)
+		if part[0] != '\\' {
+			lo, _ = utf8.DecodeRuneInString(part)
+		}
+		switch name, _, named := category(part); {
+		case named:
+			out = append(out, tableFolds(name)...)
+		case lo >= 0 && i+n+1 < len(set) && set[i+n] == '-':
+			m := atomLen(set, i+n+1)
+			end := set[i+n+1 : i+n+1+m]
+			hi := single(end)
+			if end[0] != '\\' {
+				hi, _ = utf8.DecodeRuneInString(end)
+			}
+			out = append(out, rangeFolds(lo, hi)...)
+			n += 1 + m
+		case lo >= 0:
+			out = append(out, folds(lo)[1:]...)
+		}
+		i += n
+	}
+	return out
+}
+
+// literals returns runes as class members that match only themselves.
+func literals(runes []rune) string {
+	var b strings.Builder
+	for _, r := range runes {
+		b.WriteString(literal(r))
+	}
+	return b.String()
+}
+
 // translateClass converts a character class to regexp2 syntax, expanding \w/\h, POSIX brackets, intersections, and case folds.
 func translateClass(cls string, fold bool) (string, error) {
 	body := cls[1 : len(cls)-1]
@@ -221,6 +376,8 @@ func translateClass(cls string, fold bool) (string, error) {
 	var items strings.Builder
 	complement, minus := "", ""
 	var last rune = -1
+	// ranged reports whether a hyphen at offset at joins the member before it to the member after it in a range.
+	ranged := func(at int) bool { return at+1 < len(body) && body[at] == '-' && body[at+1] != ']' }
 	for i := 0; i < len(body); {
 		switch {
 		case body[i] == '\\' && i+1 < len(body):
@@ -233,11 +390,28 @@ func translateClass(cls string, fold bool) (string, error) {
 				if complement != "" {
 					return "", fmt.Errorf("pattern: class %s cannot negate two sets", cls)
 				}
-				complement = map[byte]string{'W': wordSet, 'H': hexSet}[body[i+1]]
+				complement = wordSet
+				if body[i+1] == 'H' {
+					complement = hexSet
+				}
 			default:
 				n := atomLen(body, i)
-				items.WriteString(escape(body[i : i+n]))
+				member := escape(body[i : i+n])
 				last = single(body[i : i+n])
+				switch name, negates, named := category(member); {
+				case fold && named && negates:
+					if complement != "" {
+						return "", fmt.Errorf("pattern: class %s cannot negate two sets", cls)
+					}
+					complement = `\p{` + name + "}" + literals(tableFolds(name))
+				case fold && named:
+					items.WriteString(member + literals(tableFolds(name)))
+				default:
+					items.WriteString(member)
+					if fold && last >= 0 && !ranged(i+n) {
+						items.WriteString(literals(folds(last)[1:]))
+					}
+				}
 				i += n
 				continue
 			}
@@ -249,17 +423,21 @@ func translateClass(cls string, fold bool) (string, error) {
 				return "", fmt.Errorf("pattern: class %s has an unclosed POSIX bracket", cls)
 			}
 			name := body[i+2 : i+end]
-			set, ok := posixSets[strings.TrimPrefix(name, "^")]
+			set, ok := posixSet(strings.TrimPrefix(name, "^"))
 			if !ok {
 				return "", fmt.Errorf("pattern: class %s uses unknown POSIX class %q", cls, name)
 			}
-			if strings.HasPrefix(name, "^") || strings.HasPrefix(set, "^") {
+			members := set
+			if fold {
+				members += literals(setFolds(members))
+			}
+			if strings.HasPrefix(name, "^") {
 				if complement != "" {
 					return "", fmt.Errorf("pattern: class %s cannot negate two sets", cls)
 				}
-				complement = strings.TrimPrefix(set, "^")
+				complement = members
 			} else {
-				items.WriteString(set)
+				items.WriteString(members)
 			}
 			last = -1
 			i += end + 2
@@ -292,7 +470,7 @@ func translateClass(cls string, fold bool) (string, error) {
 			items.WriteString(`\]`)
 			last = -1
 			i++
-		case body[i] == '-' && last >= 0 && i+1 < len(body) && body[i+1] != ']':
+		case last >= 0 && ranged(i):
 			n := atomLen(body, i+1)
 			part := body[i+1 : i+1+n]
 			hi, end := single(part), escape(part)
@@ -301,22 +479,16 @@ func translateClass(cls string, fold bool) (string, error) {
 				end = literal(hi)
 			}
 			items.WriteString("-" + end)
-			if fold && hi >= last && hi-last < 128 {
-				for r := last; r <= hi; r++ {
-					for _, f := range folds(r)[1:] {
-						items.WriteString(literal(f))
-					}
-				}
+			if fold && hi >= last {
+				items.WriteString(literals(rangeFolds(last, hi)))
 			}
 			last = -1
 			i += 1 + n
 		default:
 			r, w := utf8.DecodeRuneInString(body[i:])
 			items.WriteString(literal(r))
-			if fold && (i+w >= len(body) || body[i+w] != '-') {
-				for _, f := range folds(r)[1:] {
-					items.WriteString(literal(f))
-				}
+			if fold && !ranged(i+w) {
+				items.WriteString(literals(folds(r)[1:]))
 			}
 			last = r
 			i += w
@@ -347,6 +519,28 @@ func translateClass(cls string, fold bool) (string, error) {
 	return `[\s\S-` + rest + "]", nil
 }
 
+// foldedEscape returns part, an escape already written in regexp2 syntax, as an atom matching the same runes under simple case folding.
+// r is the rune the escape stands for, or negative when it stands for a set or an assertion.
+func foldedEscape(part string, r rune) string {
+	if name, negated, named := category(part); named {
+		partners := literals(tableFolds(name))
+		switch {
+		case partners == "":
+			return part
+		case negated:
+			return `[^\p{` + name + "}" + partners + "]"
+		}
+		return "[" + part + partners + "]"
+	}
+	if r < 0 {
+		return part
+	}
+	if all := folds(r); len(all) > 1 {
+		return "[" + literals(all) + "]"
+	}
+	return part
+}
+
 // intervalLen returns the byte length of a counted repetition like {2,5} at the start of s, or 0 if invalid.
 func intervalLen(s string) int {
 	i := 1
@@ -359,10 +553,88 @@ func intervalLen(s string) int {
 	return 0
 }
 
-// group tracks the output start offset and active case-folding state for an open parenthesized group.
+// group tracks the output start offset, case-folding state and Fancy multi-line state for an open parenthesized group.
 type group struct {
 	start int
 	fold  bool
+	multi bool
+}
+
+// options is an inline option group such as (?im) or (?x-i: read from the source pattern.
+type options struct {
+	// length is how many bytes the group spans in the source pattern.
+	length int
+	// on and off are the option letters the group turns on and off, written for regexp2 without i.
+	on, off string
+	// fold is 1 when the group turns case folding on, -1 when it turns it off and 0 when it leaves it alone.
+	fold int
+	// multi is 1 when the group turns multi-line on, -1 when it turns it off and 0 when it leaves it alone.
+	multi int
+	// opens reports that the group scopes the subexpression after its colon, not everything up to the end of the enclosing group.
+	opens bool
+}
+
+// readOptions reads the inline option group at the start of s, and reports false when s does not start with one. The translator folds
+// case itself, so the i option never reaches regexp2 and regexp2 never folds a class one rune at a time. Oniguruma's m makes the dot match
+// a newline, which regexp2 calls s. Fancy's m makes ^ and $ match at line ends, which regexp2 also calls m.
+func readOptions(s string, dialect Dialect) (options, bool) {
+	if !strings.HasPrefix(s, "(?") {
+		return options{}, false
+	}
+	var o options
+	off, letters := false, 0
+	i := 2
+	for ; i < len(s); i++ {
+		c := s[i]
+		if c == '-' && !off {
+			off = true
+			continue
+		}
+		if (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') {
+			break
+		}
+		letters++
+		switch {
+		case c == 'i' && off:
+			o.fold = -1
+		case c == 'i':
+			o.fold = 1
+		case c == 'm' && dialect == Oniguruma && off:
+			o.off += "s"
+		case c == 'm' && dialect == Oniguruma:
+			o.on += "s"
+		case off:
+			if c == 'm' {
+				o.multi = -1
+			}
+			o.off += string(c)
+		default:
+			if c == 'm' {
+				o.multi = 1
+			}
+			o.on += string(c)
+		}
+	}
+	if letters == 0 || i >= len(s) || s[i] != ')' && s[i] != ':' {
+		return options{}, false
+	}
+	o.length, o.opens = i+1, s[i] == ':'
+	return o, true
+}
+
+// written returns the option group for regexp2, or an empty string when regexp2 needs nothing from it.
+func (o options) written() string {
+	letters := o.on
+	if o.off != "" {
+		letters += "-" + o.off
+	}
+	switch {
+	case o.opens:
+		return "(?" + letters + ":"
+	case letters != "":
+		return "(?" + letters + ")"
+	}
+	return ""
 }
 
 // Translate converts expr from dialect into regexp2 syntax (expanding possessive quantifiers, inline (?i) case folding, and Fancy $).
@@ -370,7 +642,7 @@ func Translate(expr string, dialect Dialect) (string, error) {
 	var out strings.Builder
 	var groups []group
 	atom := -1
-	fold := false
+	fold, multi := false, false
 	wrap := func(open, shut string) {
 		whole := out.String()
 		out.Reset()
@@ -378,27 +650,25 @@ func Translate(expr string, dialect Dialect) (string, error) {
 	}
 	for i := 0; i < len(expr); {
 		c := expr[i]
+		set, isOptions := readOptions(expr[i:], dialect)
 		switch {
-		case strings.HasPrefix(expr[i:], "(?i)"):
-			fold = true
-			i += 4
-		case strings.HasPrefix(expr[i:], "(?-i)"):
-			fold = false
-			i += 5
-		case strings.HasPrefix(expr[i:], "(?i:"):
-			groups = append(groups, group{out.Len(), fold})
-			fold = true
-			out.WriteString("(?:")
-			atom = -1
-			i += 4
-		case strings.HasPrefix(expr[i:], "(?-i:"):
-			groups = append(groups, group{out.Len(), fold})
-			fold = false
-			out.WriteString("(?:")
-			atom = -1
-			i += 5
+		case isOptions:
+			if set.opens {
+				groups = append(groups, group{out.Len(), fold, multi})
+			}
+			if set.fold != 0 {
+				fold = set.fold > 0
+			}
+			if set.multi != 0 {
+				multi = set.multi > 0
+			}
+			if written := set.written(); written != "" {
+				out.WriteString(written)
+				atom = -1
+			}
+			i += set.length
 		case c == '(':
-			groups = append(groups, group{out.Len(), fold})
+			groups = append(groups, group{out.Len(), fold, multi})
 			out.WriteByte(c)
 			atom = -1
 			i++
@@ -406,7 +676,7 @@ func Translate(expr string, dialect Dialect) (string, error) {
 			out.WriteByte(c)
 			atom = -1
 			if n := len(groups); n > 0 {
-				atom, fold = groups[n-1].start, groups[n-1].fold
+				atom, fold, multi = groups[n-1].start, groups[n-1].fold, groups[n-1].multi
 				groups = groups[:n-1]
 			}
 			i++
@@ -431,7 +701,7 @@ func Translate(expr string, dialect Dialect) (string, error) {
 			}
 			out.WriteString(expr[i : i+n])
 			i += n
-		case c == '$' && dialect == Fancy:
+		case c == '$' && dialect == Fancy && !multi:
 			out.WriteString(`\z`)
 			atom = -1
 			i++
@@ -456,6 +726,8 @@ func Translate(expr string, dialect Dialect) (string, error) {
 				if part, err = translateClass(part, fold); err != nil {
 					return "", err
 				}
+			case c == '\\' && fold:
+				part = foldedEscape(escape(part), single(part))
 			case c == '\\':
 				part = escape(part)
 			case fold:

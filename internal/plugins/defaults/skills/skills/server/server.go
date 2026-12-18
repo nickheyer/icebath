@@ -254,9 +254,9 @@ func (s *service) row(e skills.Entry, lock *skills.Lock, builtin, modified map[s
 		CategoryTitle: skills.CategoryTitle(e.Category),
 		Source:        src,
 		Trust:         trust,
-		Enabled:       skills.Essential[e.Load] || !global[e.Load] && !global[e.Name],
+		Enabled:       skills.Essential(e.Load) || !global[e.Load] && !global[e.Name],
 		Path:          e.Path,
-		Essential:     skills.Essential[e.Load],
+		Essential:     skills.Essential(e.Load),
 		Modified:      modified[e.Load],
 	}
 	for _, surface := range skills.Surfaces {
@@ -405,7 +405,7 @@ func (s *service) held(scope *skills.Scope, request *skillsv1.ToggleRequest) str
 	names := request.GetNames()
 	among := func(off map[string]bool) bool {
 		return slices.ContainsFunc(names, func(name string) bool {
-			return off[strings.TrimSpace(name)] && !skills.Essential[strings.TrimSpace(name)]
+			return off[strings.TrimSpace(name)] && !skills.Essential(strings.TrimSpace(name))
 		})
 	}
 	if request.GetSurface() != "" {

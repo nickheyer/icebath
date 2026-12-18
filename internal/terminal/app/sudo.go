@@ -91,7 +91,7 @@ func promptSudo(kit *tui.Kit, service terminalv1connect.SudoServiceClient, shown
 	}
 	// Sanitize command text to strip terminal escapes and bidirectional controls that could obscure it.
 	intro := []string{"icebath requires your sudo password to run this command as root:",
-		term.StripToolMetadata(term.SanitizeDisplay(ask.GetCommand()))}
+		term.CleanText(ask.GetCommand())}
 	// Notify via toast when re-prompting after an incorrect password.
 	var refused tea.Cmd
 	if ask.GetAgain() {

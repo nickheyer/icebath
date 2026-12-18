@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/packages"
@@ -34,14 +35,19 @@ func Register(host *packages.Packages, cfg *config.Config) {
 }
 
 var (
-	martinRiedlBuild = regexp.MustCompile(`/download/(macos|linux)/(amd64|arm64)/(\p{Nd}+)_(\p{Nd}+\.\p{Nd}+\.\p{Nd}+)/ffmpeg\.zip`)
-	btbnTag          = regexp.MustCompile(`^autobuild-(\p{Nd}{4})-(\p{Nd}{2})-\p{Nd}{2}-\p{Nd}{2}-\p{Nd}{2}$`)
-	btbnAsset        = regexp.MustCompile(`^ffmpeg-n(\p{Nd}+\.\p{Nd}+\.\p{Nd}+)-.+-(win|linux)(64|arm64)-gpl-\p{Nd}+\.\p{Nd}+\.(?:zip|tar\.xz)$`)
+	martinRiedlBuild = lazyRegexp(`/download/(macos|linux)/(amd64|arm64)/(\p{Nd}+)_(\p{Nd}+\.\p{Nd}+\.\p{Nd}+)/ffmpeg\.zip`)
+	btbnTag          = lazyRegexp(`^autobuild-(\p{Nd}{4})-(\p{Nd}{2})-\p{Nd}{2}-\p{Nd}{2}-\p{Nd}{2}$`)
+	btbnAsset        = lazyRegexp(`^ffmpeg-n(\p{Nd}+\.\p{Nd}+\.\p{Nd}+)-.+-(win|linux)(64|arm64)-gpl-\p{Nd}+\.\p{Nd}+\.(?:zip|tar\.xz)$`)
 )
+
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 func ffmpeg(pin packages.Pin, cfg *config.Config) packages.Package {
 	gaps := map[string]string{}
-	for target := range packages.Musl {
+	for target := range packages.Musl() {
 		gaps[target] = "Downloaded Linux builds of ffmpeg require glibc, which is not available on musl systems like Alpine."
 	}
 	return packages.Package{
@@ -51,7 +57,7 @@ func ffmpeg(pin packages.Pin, cfg *config.Config) packages.Package {
 		Termux: &packages.Termux{Package: "ffmpeg", Main: "bin/ffmpeg"},
 		// Resolve the exact upstream asset URL for the pinned version.
 		URLs: func(version, target string) ([]string, error) {
-			if packages.Musl[target] {
+			if packages.Musl()[target] {
 				return nil, packages.Failure(FFmpeg, gaps[target], "Install ffmpeg with your system's package manager instead.")
 			}
 			index := martinRiedl(cfg)
@@ -69,7 +75,7 @@ func ffmpeg(pin packages.Pin, cfg *config.Config) packages.Package {
 		},
 		Latest: func(cfg *config.Config, target, _ string) ([]string, error) {
 			switch {
-			case packages.Musl[target]:
+			case packages.Musl()[target]:
 				return nil, nil
 			case strings.HasPrefix(target, "win32"), strings.HasPrefix(target, "linux"):
 				builds, err := btbn(cfg)
@@ -107,7 +113,7 @@ func martinRiedl(cfg *config.Config) builds {
 		return out
 	}
 	epochs := map[string]*big.Int{}
-	for _, m := range martinRiedlBuild.FindAllStringSubmatch(string(page), -1) {
+	for _, m := range martinRiedlBuild().FindAllStringSubmatch(string(page), -1) {
 		system, arch, epoch, version := m[1], m[2], m[3], m[4]
 		target := "linux-"
 		if system == "macos" {
@@ -139,8 +145,10 @@ func btbn(cfg *config.Config) (builds, error) {
 	}
 	slices.SortStableFunc(releases, func(a, b packages.Release) int { return strings.Compare(b.Tag, a.Tag) })
 	newest, seen := "", map[string]bool{}
+	tagPattern := btbnTag()
+	assetPattern := btbnAsset()
 	for _, release := range releases {
-		dated := btbnTag.FindStringSubmatch(release.Tag)
+		dated := tagPattern.FindStringSubmatch(release.Tag)
 		if dated == nil {
 			continue
 		}
@@ -153,7 +161,7 @@ func btbn(cfg *config.Config) (builds, error) {
 		}
 		seen[month] = true
 		for _, asset := range release.Assets {
-			m := btbnAsset.FindStringSubmatch(asset)
+			m := assetPattern.FindStringSubmatch(asset)
 			if m == nil {
 				continue
 			}

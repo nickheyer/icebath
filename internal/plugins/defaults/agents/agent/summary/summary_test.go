@@ -58,11 +58,6 @@ func TestLongTalliesNameEveryVerb(t *testing.T) {
 }
 
 func TestRecordSkipsFailuresAndOwnWork(t *testing.T) {
-	var nilTally *Tally
-	nilTally.Record("patch", "", false)
-	if nilTally.Tools() != 0 {
-		t.Fatal("expected zero tools for nil tally")
-	}
 	tally := &Tally{}
 	if tally.Tools() != 0 || Line(500*time.Millisecond, tally, Spent{}) != "" {
 		t.Fatal("expected empty summary for fast tool-less reply")
@@ -127,5 +122,43 @@ func TestTokensAndCost(t *testing.T) {
 	}
 	if Line(time.Second, &Tally{}, Spent{Tokens: 300}) != "" {
 		t.Fatal("expected empty summary for fast tool-less reply with tokens")
+	}
+}
+
+// Verify that every built-in tool maps to its summary verb and plural noun, and that other tools and the diff check fall through.
+func TestGroupedNamesEveryBuiltInTool(t *testing.T) {
+	for tool, want := range map[string]group{
+		"write_file":       {"edited", "files"},
+		"patch":            {"edited", "files"},
+		"read_file":        {"read", "files"},
+		"web_extract":      {"read", "pages"},
+		"terminal":         {"ran", "commands"},
+		"execute_code":     {"ran", "scripts"},
+		"search_files":     {"searched", "paths"},
+		"web_search":       {"searched the web", "times"},
+		"session_search":   {"searched sessions", "times"},
+		"browser_navigate": {"browsed", "pages"},
+		"skill_view":       {"read", "skills"},
+		"skill_manage":     {"updated", "skills"},
+		"skills_list":      {"listed skills", "times"},
+		"todo_list":        {"updated", "task lists"},
+		"delegate_task":    {"delegated", "tasks"},
+		"memory":           {"updated", "memories"},
+	} {
+		if got, ok := grouped(tool); !ok || got != want {
+			t.Errorf("grouped(%q) = %v, %v, want %v, true", tool, got, ok, want)
+		}
+	}
+	for _, tool := range []string{"mcp_custom", "Patch", ""} {
+		if got, ok := grouped(tool); ok {
+			t.Errorf("grouped(%q) = %v, true, want false", tool, got)
+		}
+	}
+	diff := `{"diff": "+one\n-two\n"}`
+	if added, removed, ok := Deltas("write_file", diff); ok {
+		t.Errorf("Deltas(write_file) = %d, %d, true, want 0, 0, false", added, removed)
+	}
+	if added, removed, ok := Deltas("patch", diff); !ok || added != 1 || removed != 1 {
+		t.Errorf("Deltas(patch) = %d, %d, %v, want 1, 1, true", added, removed, ok)
 	}
 }

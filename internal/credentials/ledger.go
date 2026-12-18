@@ -332,5 +332,5 @@ func (c *Credentials) Follow(_ context.Context, cfg *config.Config, change provi
 			}
 		}
 	})
-	return nil, err
+	return nil, errors.Join(err, c.pool.followPending(cfg.Profile(), change))
 }

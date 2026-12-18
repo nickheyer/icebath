@@ -12,7 +12,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -257,7 +256,7 @@ func (a *Agent) Attach(ctx context.Context, r *run, request *agentv1.AttachReque
 }
 
 // dataURL matches a base64 data URL of any media type and captures its payload.
-var dataURL = regexp.MustCompile(`(?is)^data:[^;,]*(?:;[^;,=]+=[^;,]+)*;base64,(.*)$`)
+var dataURL = lazyRegexp(`(?is)^data:[^;,]*(?:;[^;,=]+=[^;,]+)*;base64,(.*)$`)
 
 // sentBytes returns the bytes a request carries inline, from its data field or its base64 data URL (bare base64 is accepted too).
 func sentBytes(request *agentv1.AttachRequest) ([]byte, bool, error) {
@@ -272,7 +271,7 @@ func sentBytes(request *agentv1.AttachRequest) ([]byte, bool, error) {
 	if raw == "" {
 		return nil, false, nil
 	}
-	if found := dataURL.FindStringSubmatch(raw); found != nil {
+	if found := dataURL().FindStringSubmatch(raw); found != nil {
 		raw = found[1]
 	}
 	raw = strings.Join(strings.Fields(raw), "")
@@ -322,9 +321,32 @@ func (a *Agent) attachClipboard(ctx context.Context, at attaching) (*agentv1.Att
 	return &agentv1.AttachResponse{Staged: []*agentv1.Staged{item}, Text: "[User attached image: " + item.GetName() + "]"}, nil
 }
 
-// imageEndings maps an image media type to the file ending its staged copy gets.
-var imageEndings = map[string]string{"image/png": ".png", "image/jpeg": ".jpg", "image/gif": ".gif", "image/webp": ".webp", "image/bmp": ".bmp",
-	"image/tiff": ".tiff", "image/heic": ".heic", "image/heif": ".heif", "image/avif": ".avif", "image/x-icon": ".ico"}
+// imageEnding returns the file ending the staged copy of an image with the media type mime gets, or "" for a type it does not list.
+func imageEnding(mime string) string {
+	switch mime {
+	case "image/png":
+		return ".png"
+	case "image/jpeg":
+		return ".jpg"
+	case "image/gif":
+		return ".gif"
+	case "image/webp":
+		return ".webp"
+	case "image/bmp":
+		return ".bmp"
+	case "image/tiff":
+		return ".tiff"
+	case "image/heic":
+		return ".heic"
+	case "image/heif":
+		return ".heif"
+	case "image/avif":
+		return ".avif"
+	case "image/x-icon":
+		return ".ico"
+	}
+	return ""
+}
 
 // attachBytes stages bytes a client sent because the server cannot read the file by path.
 func (a *Agent) attachBytes(ctx context.Context, at attaching, kind string, data []byte, name, pages string) (*agentv1.AttachResponse, error) {
@@ -352,7 +374,7 @@ func (a *Agent) attachBytes(ctx context.Context, at attaching, kind string, data
 			return nil, refusedAttachment("The attachment is not a supported image format. Send a PNG, JPEG, GIF, WebP, BMP, TIFF, HEIC, AVIF, " +
 				"or ICO image.")
 		}
-		ending := imageEndings[sniffed]
+		ending := imageEnding(sniffed)
 		if ending == "" {
 			ending = strings.ToLower(filepath.Ext(name))
 		}
@@ -418,7 +440,7 @@ func cmpName(name, fallback string) string {
 }
 
 // controlRunes matches the control characters stripped from a client's file name.
-var controlRunes = regexp.MustCompile(`[\x00-\x1f]+`)
+var controlRunes = lazyRegexp(`[\x00-\x1f]+`)
 
 // cleanName reduces a client's file name hint to a single safe path element, or "" when nothing usable is left.
 func cleanName(name string) string {
@@ -428,7 +450,7 @@ func cleanName(name string) string {
 	}
 	// A client on another system may send either separator.
 	name = filepath.Base(strings.ReplaceAll(name, `\`, "/"))
-	name = strings.Trim(strings.TrimSpace(controlRunes.ReplaceAllString(name, "_")), ".")
+	name = strings.Trim(strings.TrimSpace(controlRunes().ReplaceAllString(name, "_")), ".")
 	if name == "" || name == string(filepath.Separator) {
 		return ""
 	}
@@ -535,7 +557,7 @@ func (a *Agent) attachPath(ctx context.Context, at attaching, kind, written, pag
 		switch {
 		case ending == ".pdf":
 			kind = attachPDF
-		case filedrop.ImageExtensions[ending] && ending != ".svg":
+		case filedrop.ImageExtensions()[ending] && ending != ".svg":
 			kind = stagedImage
 		default:
 			kind = stagedFile
@@ -544,7 +566,7 @@ func (a *Agent) attachPath(ctx context.Context, at attaching, kind, written, pag
 	var out *agentv1.AttachResponse
 	switch kind {
 	case stagedImage:
-		if !filedrop.ImageExtensions[ending] || ending == ".svg" {
+		if !filedrop.ImageExtensions()[ending] || ending == ".svg" {
 			return nil, refusedAttachment("%s is not an image a model can read. Attach it as a file instead.", filepath.Base(path))
 		}
 		item, err := pictureAt(path)
@@ -643,7 +665,7 @@ func fileResponse(at attaching, path string, uploaded bool, note string) *agentv
 const referenceMarks = "`\"'"
 
 // lineSuffix matches a trailing :line or :start-end suffix, which a reference would read as a line range.
-var lineSuffix = regexp.MustCompile(`:[0-9]+(-[0-9]+)?$`)
+var lineSuffix = lazyRegexp(`:[0-9]+(-[0-9]+)?$`)
 
 // fileReference writes path as an @file reference, quoting it when it holds characters a reference ends at.
 func fileReference(path string) string {
@@ -652,7 +674,7 @@ func fileReference(path string) string {
 		return ""
 	}
 	if !strings.ContainsAny(path, " \t\r\n()[]{}<>"+referenceMarks) && !strings.ContainsAny(path[len(path)-1:], ",.;!?") &&
-		!lineSuffix.MatchString(path) {
+		!lineSuffix().MatchString(path) {
 		return prefix + path
 	}
 	for _, mark := range referenceMarks {

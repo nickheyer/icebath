@@ -157,7 +157,7 @@ func (d Driver) Drive(ctx context.Context, job *runs.Run) (runs.Reply, error) {
 	word, _, _ := slash.Split(text)
 	// The turn is attributed to the sanitized run author.
 	author, _ := tools.CleanAuthor(job.Author.ID, job.Author.Name, job.Author.Bot, job.Author.Hops, "")
-	if command, _, ok := a.slash.Command(a.settingsWith(r, asked), text); ok && named.MatchString(word) {
+	if command, _, ok := a.slash.Command(a.settingsWith(r, asked), text); ok && named().MatchString(word) {
 		// Existing sessions with per-run overrides only allow skill commands, because other commands mutate session state.
 		if asked != nil && !command.Skill {
 			return reply, fmt.Errorf("The run specifies overrides for an existing session, so it may only send skill commands (/%s is not a "+

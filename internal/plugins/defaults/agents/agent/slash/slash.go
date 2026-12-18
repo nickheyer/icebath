@@ -306,7 +306,7 @@ const (
 	QueueUsage      = "[<message> | add <message> | list | edit N <message> | rm N | move A B | steer N | send | clear]"
 	GoalUsage       = "[<text> | -- <text> | draft <text> | status | show | add <criterion> | remove <N|all> | subgoals | pause | resume | " +
 		"clear | gate [list | add [--freeze <path>] <command> | rm N | clear] | wait <pid> [reason] | unwait]"
-	SubgoalUsage   = "[<text> | remove N | clear]"
+	SubgoalUsage   = "[<text> | -- <text> | add <criterion> | remove N | clear]"
 	gateUsage      = "[list | add [--freeze <path>] <command> | rm N | clear]"
 	FallbacksUsage = "[--live]"
 )
@@ -334,9 +334,20 @@ func (c commands) busy(ctx context.Context, call *slash.Call) (string, error) {
 	return "", errors.New("Usage: /busy " + BusyUsage)
 }
 
-// Maps /fast aliases to canonical speed tier names.
-var speedWords = map[string]string{"normal": "normal", "off": "normal", "fast": "fast", "on": "fast", "ultrafast": "ultrafast",
-	"ultra": "ultrafast", "auto": "auto", "cold": "cold", "slow": "slow"}
+// speedWord maps a /fast alias to its canonical speed tier name, and reports whether word is an alias.
+func speedWord(word string) (string, bool) {
+	switch word {
+	case "normal", "off":
+		return "normal", true
+	case "fast", "on":
+		return "fast", true
+	case "ultrafast", "ultra":
+		return "ultrafast", true
+	case "auto", "cold", "slow":
+		return word, true
+	}
+	return "", false
+}
 
 // Handles /fast: sets, toggles, or displays the speed tier for the session or profile.
 func (c commands) fast(ctx context.Context, call *slash.Call) (string, error) {
@@ -348,7 +359,7 @@ func (c commands) fast(ctx context.Context, call *slash.Call) (string, error) {
 	if global {
 		set = c.agent.SetProfileSpeed
 	}
-	speed, known := speedWords[word]
+	speed, known := speedWord(word)
 	switch {
 	case len(words) > 1:
 	case word == "" && call.Picks && !global:
@@ -524,14 +535,21 @@ func (c commands) undo(ctx context.Context, call *slash.Call) (string, error) {
 	return removed + note, nil
 }
 
-// Scope keywords accepted by /approve.
-var scopes = map[string]string{"always": approvals.Always, "permanent": approvals.Always, "permanently": approvals.Always, "session": approvals.Session,
-	"ses": approvals.Session}
+// scopeOf maps an /approve scope keyword to its approval scope, or to "" when word is not a scope keyword.
+func scopeOf(word string) string {
+	switch word {
+	case "always", "permanent", "permanently":
+		return approvals.Always
+	case "session", "ses":
+		return approvals.Session
+	}
+	return ""
+}
 
 func (c commands) approve(ctx context.Context, call *slash.Call) (string, error) {
 	answer := approvals.Answer{Choice: approvals.Once}
 	for _, word := range strings.Fields(strings.ToLower(call.Argument)) {
-		switch scope := scopes[word]; {
+		switch scope := scopeOf(word); {
 		case word == "all":
 			answer.All = true
 		case scope == approvals.Always || scope == approvals.Session && answer.Choice != approvals.Always:

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -472,4 +473,20 @@ func TestARunForAChatUserNeverStartsOnceTheirChatRefusesThem(t *testing.T) {
 		t.Fatal(err)
 	}
 	refusedRun("a run started by another user for a job whose creator lost access", thirdChatJob)
+}
+
+// TestValidJobIDAgreesWithTheIDPattern verifies that validJobID accepts exactly the IDs the pattern ^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$ accepts.
+func TestValidJobIDAgreesWithTheIDPattern(t *testing.T) {
+	pattern := regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
+	ids := []string{"", "a", "Z", "0", "_", "-", "a_", "a-", "_a", "-a", "job-1_A", "a/b", "../x", "a b", "a.b", "a\n", "\na", "é", "aé",
+		"a\x00", strings.Repeat("a", 63), strings.Repeat("a", 64), strings.Repeat("a", 65), "a" + strings.Repeat("-", 63),
+		"a" + strings.Repeat("_", 64), "0123456789abcdef0123456789abcdef"}
+	for c := range 256 {
+		ids = append(ids, string(rune(c)), "a"+string([]byte{byte(c)}), string([]byte{byte(c)}))
+	}
+	for _, id := range ids {
+		if got, want := validJobID(id), pattern.MatchString(id); got != want {
+			t.Errorf("validJobID(%q) = %v, want %v", id, got, want)
+		}
+	}
 }

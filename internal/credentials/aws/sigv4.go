@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -26,9 +27,11 @@ const (
 )
 
 // unsigned lists hop-by-hop and proxy-modified headers excluded from SigV4 signing.
-var unsigned = map[string]bool{"baggage": true, "connection": true, "expect": true, "keep-alive": true, "proxy-authenticate": true,
-	"proxy-authorization": true, "te": true, "traceparent": true, "tracestate": true, "trailer": true, "transfer-encoding": true, "upgrade": true,
-	"user-agent": true, "x-amzn-trace-id": true}
+var unsigned = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{"baggage": true, "connection": true, "expect": true, "keep-alive": true, "proxy-authenticate": true,
+		"proxy-authorization": true, "te": true, "traceparent": true, "tracestate": true, "trailer": true, "transfer-encoding": true, "upgrade": true,
+		"user-agent": true, "x-amzn-trace-id": true}
+})
 
 // Keys holds AWS security credentials and optional expiration metadata.
 type Keys struct {
@@ -175,9 +178,10 @@ func Sign(req *http.Request, body []byte, keys Keys, service, region string, now
 		payload = sha256Hex(body)
 	}
 	values := map[string]string{}
+	skipped := unsigned()
 	for name, vals := range req.Header {
 		lower := strings.ToLower(name)
-		if unsigned[lower] {
+		if skipped[lower] {
 			continue
 		}
 		folded := make([]string, len(vals))

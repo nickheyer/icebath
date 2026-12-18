@@ -211,3 +211,8 @@
 "VISUAL LINE": "VISUELL ZEILE"
 "recording @%s": "Aufnahme in @%s"
 "No match for %s.": "Kein Treffer für %s."
+"%s is not a regular file.": "%s ist keine reguläre Datei."
+"Some shortcuts were not applied. %s": "Einige Tastenkürzel wurden nicht angewendet. %s"
+"%s does not exist.": "%s existiert nicht."
+"You do not have permission to open %s.": "Sie haben keine Berechtigung, %s zu öffnen."
+"%s could not be opened.": "%s konnte nicht geöffnet werden."

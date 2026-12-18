@@ -40,13 +40,23 @@ func kind(k generatev1.Kind) generation.Kind {
 	return generation.Image
 }
 
-var states = map[generation.State]generatev1.State{
-	generation.InUse:        generatev1.State_STATE_IN_USE,
-	generation.Ready:        generatev1.State_STATE_READY,
-	generation.Free:         generatev1.State_STATE_FREE,
-	generation.NeedsKey:     generatev1.State_STATE_NEEDS_KEY,
-	generation.NotConnected: generatev1.State_STATE_NOT_CONNECTED,
-	generation.NeedsSetup:   generatev1.State_STATE_NEEDS_SETUP,
+// protoState converts a generation.State to its proto State, or the zero State for a value it does not know.
+func protoState(state generation.State) generatev1.State {
+	switch state {
+	case generation.InUse:
+		return generatev1.State_STATE_IN_USE
+	case generation.Ready:
+		return generatev1.State_STATE_READY
+	case generation.Free:
+		return generatev1.State_STATE_FREE
+	case generation.NeedsKey:
+		return generatev1.State_STATE_NEEDS_KEY
+	case generation.NotConnected:
+		return generatev1.State_STATE_NOT_CONNECTED
+	case generation.NeedsSetup:
+		return generatev1.State_STATE_NEEDS_SETUP
+	}
+	return 0
 }
 
 func (s *service) List(ctx context.Context, request *generatev1.ListRequest) (*generatev1.ListResponse, error) {
@@ -69,7 +79,7 @@ func (s *service) List(ctx context.Context, request *generatev1.ListRequest) (*g
 	providers := s.accounts(cfg)
 	for i, svc := range standing.Services {
 		state := standing.State(i)
-		entry := &generatev1.Service{Name: svc.Name, Title: svc.Title, Description: svc.About(k), State: states[state], Words: state.String(),
+		entry := &generatev1.Service{Name: svc.Name, Title: svc.Title, Description: svc.About(k), State: protoState(state), Words: state.String(),
 			Chosen: svc.Name == response.Chosen, Section: svc.Section(k), ModelSetting: svc.ModelSetting(k), Key: svc.Setup.Key, Link: svc.Setup.Link}
 		if svc.Name == serving {
 			response.Serving = svc.Title

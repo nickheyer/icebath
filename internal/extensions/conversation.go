@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
-	"regexp"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
@@ -50,14 +49,14 @@ func refuse(code, format string, args ...any) *Refusal {
 }
 
 // eventName is the shape of an extension event or method segment list: dot-separated segments of letters, digits, dashes, and underscores.
-var eventName = regexp.MustCompile(`^[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*$`)
+var eventName = lazyRegexp(`^[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*$`)
 
 // mostEventName bounds the length of an extension event name.
 const mostEventName = 128
 
 // EventName returns the wire name of an extension event, extension.event, or an error a caller shows the extension.
 func EventName(extension, event string) (string, error) {
-	if len(event) > mostEventName || !eventName.MatchString(event) {
+	if len(event) > mostEventName || !eventName().MatchString(event) {
 		return "", fmt.Errorf("Event %q is not a valid name. Use dot-separated segments of letters, digits, dashes, and underscores; the extension "+
 			"name already namespaces it.", event)
 	}

@@ -1,6 +1,7 @@
 package diskcleanup
 
 import (
+	"context"
 	"errors"
 
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/diskcleanup/cleanup"
@@ -17,10 +18,10 @@ func registerProfile(registry *profile.Registry, tidy *cleanup.Cleanup) {
 	registry.Register(profileHost{cleanup: tidy})
 }
 
-// Stop cancels the profile's sweep and waits for it to record deletions before the profile folder is moved or deleted.
+// Stop cancels the profile's sweep, waits for it to record deletions, and closes open audit logs before the profile folder changes.
 // If a sweep fails to stop in time, Holds reports it to block the move.
 func (p profileHost) Stop(name string) error {
-	return errors.Join(p.cleanup.Halt(name), p.cleanup.Evict(name))
+	return errors.Join(p.cleanup.Halt(name), p.cleanup.CloseLogs(name))
 }
 
 // Holds reports a sweep still running for the profile.
@@ -40,6 +41,6 @@ func (p profileHost) Delete(name string) error {
 	return p.cleanup.Evict(name)
 }
 
-func (p profileHost) Move(old, _ string) ([]string, error) {
-	return nil, p.cleanup.Evict(old)
+func (p profileHost) Move(old, renamed string) ([]string, error) {
+	return p.cleanup.Rename(context.Background(), old, renamed)
 }

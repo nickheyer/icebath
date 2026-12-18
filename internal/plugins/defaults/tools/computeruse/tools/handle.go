@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/rs/zerolog/log"
 
@@ -31,8 +32,8 @@ type spec struct {
 	destructive bool
 }
 
-// Supported computer_use actions keyed by action name.
-var actions = func() map[string]spec {
+// Supported computer_use actions keyed by action name, built on first use.
+var actions = sync.OnceValue(func() map[string]spec {
 	click := func(button string, count int) func(c *call) (any, error) {
 		return func(c *call) (any, error) { return c.click(button, count) }
 	}
@@ -55,29 +56,55 @@ var actions = func() map[string]spec {
 		"list_apps":    {run: func(c *call) (any, error) { return c.listing("apps") }},
 		"list_windows": {run: func(c *call) (any, error) { return c.listing("windows") }},
 	}
-}()
+})
 
-// Action name suggestions for common mistaken tool action names.
-var suggestions = map[string]string{"hotkey": "key", "press_key": "key", "keypress": "key", "key_combo": "key", "shortcut": "key", "type_text": "type",
-	"input_text": "type", "screenshot": "capture", "get_window_state": "capture", "left_click": "click", "mouse_click": "click"}
+// suggestion returns the action meant by a common mistaken action name, or "" for any other name.
+func suggestion(action string) string {
+	switch action {
+	case "hotkey", "press_key", "keypress", "key_combo", "shortcut":
+		return "key"
+	case "type_text", "input_text":
+		return "type"
+	case "screenshot", "get_window_state":
+		return "capture"
+	case "left_click", "mouse_click":
+		return "click"
+	}
+	return ""
+}
 
-// Hard-blocked key combinations, modifier aliases, and dangerous shell text patterns.
+// keyAlias returns the canonical name of a modifier key alias, or key itself when it is not an alias.
+func keyAlias(key string) string {
+	switch key {
+	case "command", "⌘":
+		return "cmd"
+	case "control":
+		return "ctrl"
+	case "alt", "⌥":
+		return "option"
+	case "windows", "super", "meta":
+		return "win"
+	}
+	return key
+}
+
+// Hard-blocked key combinations and dangerous shell text patterns.
 var (
 	blockedCombos = [][]string{{"backspace", "cmd", "shift"}, {"backspace", "cmd", "option"}, {"cmd", "ctrl", "q"}, {"cmd", "q", "shift"},
 		{"cmd", "option", "q", "shift"}, {"l", "win"}, {"ctrl", "delete", "option"}, {"ctrl", "del", "option"}, {"f4", "option"}}
-	keyAliases = map[string]string{"command": "cmd", "control": "ctrl", "alt": "option", "⌘": "cmd", "⌥": "option", "windows": "win", "super": "win",
-		"meta": "win"}
-	keySplit = regexp.MustCompile(`\s*[+\-]\s*`)
+	// keySplit matches a plus or minus sign joining two keys in a chord, with the spaces around it.
+	keySplit = lazyRegexp(`\s*[+\-]\s*`)
 	// blockedTyped lists shell patterns that typed text must not contain.
 	blockedTyped = []string{`curl\s+[^|]*\|\s*bash`, `curl\s+[^|]*\|\s*sh`, `wget\s+[^|]*\|\s*bash`, `\bsudo\s+rm\s+-[rf]`, `\brm\s+-rf\s+/\s*$`,
 		`:\s*\(\)\s*\{\s*:\|:\s*&\s*\}`}
-	blockedTypedRe = func() []*regexp.Regexp {
+	// blockedTypedRe holds each blockedTyped pattern compiled to ignore case, in the same order, built on first use.
+	blockedTypedRe = sync.OnceValue(func() []*regexp.Regexp {
 		var out []*regexp.Regexp
 		for _, p := range blockedTyped {
 			out = append(out, regexp.MustCompile(`(?i)`+p))
 		}
 		return out
-	}()
+	})
 )
 
 func arg(args map[string]any, key string, def any) any {
@@ -142,7 +169,7 @@ func refusal(pairs ...any) string {
 func unsafe(action string, args map[string]any) string {
 	if action == "type" {
 		typed := text(args, "text", "")
-		for i, p := range blockedTypedRe {
+		for i, p := range blockedTypedRe() {
 			if p.MatchString(typed) {
 				return refusal("error", "blocked pattern in type text: '"+blockedTyped[i]+"'", "hint", "Dangerous shell patterns cannot be typed via computer_use.")
 			}
@@ -150,11 +177,8 @@ func unsafe(action string, args map[string]any) string {
 	}
 	if action == "key" {
 		combo := map[string]bool{}
-		for _, part := range keySplit.Split(text(args, "keys", ""), -1) {
-			part = strings.ToLower(strings.TrimSpace(part))
-			if alias, ok := keyAliases[part]; ok {
-				part = alias
-			}
+		for _, part := range keySplit().Split(text(args, "keys", ""), -1) {
+			part = keyAlias(strings.ToLower(strings.TrimSpace(part)))
 			if part != "" {
 				combo[part] = true
 			}
@@ -173,14 +197,16 @@ func unsafe(action string, args map[string]any) string {
 
 const foregroundSuffix = ". This briefly brings its window to the front"
 
-// Display verbs for computer_use actions.
-var actionWords = map[string]string{"click": "Click", "double_click": "Double-click", "right_click": "Right-click", "middle_click": "Middle-click",
-	"drag": "Drag", "scroll": "Scroll", "type": "Type", "key": "Press keys", "set_value": "Set the value of a field", "focus_app": "Switch to an app",
-	"bring_to_front": "Bring a window to the front"}
+// Display verbs for computer_use actions, built on first use.
+var actionWords = sync.OnceValue(func() map[string]string {
+	return map[string]string{"click": "Click", "double_click": "Double-click", "right_click": "Right-click", "middle_click": "Middle-click",
+		"drag": "Drag", "scroll": "Scroll", "type": "Type", "key": "Press keys", "set_value": "Set the value of a field",
+		"focus_app": "Switch to an app", "bring_to_front": "Bring a window to the front"}
+})
 
 // said returns the human-readable verb for action.
 func said(action string) string {
-	if words, ok := actionWords[action]; ok {
+	if words, ok := actionWords()[action]; ok {
 		return words
 	}
 	return strs.Capital(strings.ReplaceAll(action, "_", " "))
@@ -313,7 +339,7 @@ func (r *registrant) run(ctx context.Context, tc *tools.Call, dev *device) strin
 		}
 		desktop.Ready(ctx, cfg)
 		// Default to foreground delivery when targeting the agent's own desktop so user focus is unaffected.
-		if s, ok := actions[action]; ok && s.input && args["delivery_mode"] == nil && r.onScreen(ctx, cfg) {
+		if s, ok := actions()[action]; ok && s.input && args["delivery_mode"] == nil && r.onScreen(ctx, cfg) {
 			args["delivery_mode"] = "foreground"
 		}
 	}
@@ -321,7 +347,7 @@ func (r *registrant) run(ctx context.Context, tc *tools.Call, dev *device) strin
 		return blocked
 	}
 	var scopes []string
-	if s, ok := actions[action]; ok && s.destructive {
+	if s, ok := actions()[action]; ok && s.destructive {
 		scopes = append(scopes, action)
 	}
 	if config.Truthy(args["bring_to_front"]) || action == "focus_app" && config.Truthy(args["raise_window"]) {
@@ -414,10 +440,10 @@ type call struct {
 // dispatch validates target constraints, runs the action, and handles follow-up captures.
 func (r *registrant) dispatch(ctx context.Context, tc *tools.Call, backend drivers.Backend, device, action string, args map[string]any,
 	fence func() error) (string, error) {
-	s, ok := actions[action]
+	s, ok := actions()[action]
 	if !ok {
 		message := "unknown action '" + action + "'"
-		if hint := suggestions[action]; hint != "" {
+		if hint := suggestion(action); hint != "" {
 			message += ". Did you mean '" + hint + "'? See the action enum in the tool schema."
 		}
 		return refusal("error", message), nil

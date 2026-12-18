@@ -50,10 +50,15 @@ const epochMark = "\x00icebath state epoch 1\x00"
 var epochStart = sync.OnceValue(func() []byte { return []byte(strings.Join([]string{"\x00icebath state", "epoch "}, " ")) })
 
 // Pattern for a stable release tag.
-var stableTag = regexp.MustCompile(`^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
+var stableTag = lazyRegexp(`^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
 
 // Pattern for Go pseudo-versions.
-var pseudo = regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+-(?:[0-9A-Za-z.-]+\.)?(?:0\.)?[0-9]{14}-[0-9a-f]{12}$`)
+var pseudo = lazyRegexp(`^v[0-9]+\.[0-9]+\.[0-9]+-(?:[0-9A-Za-z.-]+\.)?(?:0\.)?[0-9]{14}-[0-9a-f]{12}$`)
+
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 // Version, commit, and commit time injected via -ldflags:
 //
@@ -173,7 +178,7 @@ func givenOf(rest []byte) (given, bool) {
 			g.version = "v" + g.version
 		}
 	}
-	if g.commit != "" && !commitID.MatchString(g.commit) {
+	if g.commit != "" && !commitID().MatchString(g.commit) {
 		return given{}, false
 	}
 	if values[2] != "" {
@@ -187,7 +192,7 @@ func givenOf(rest []byte) (given, bool) {
 }
 
 // Pattern matching lowercase hex commit hashes (7 to 64 digits).
-var commitID = regexp.MustCompile(`^[0-9a-f]{7,64}$`)
+var commitID = lazyRegexp(`^[0-9a-f]{7,64}$`)
 
 // give fills in missing Version, Commit, and Time fields from injected ldflags metadata.
 func (b *Build) give(g given) {
@@ -267,12 +272,12 @@ func scanMarks(r io.Reader) (marks, error) {
 
 // Release reports whether b is a clean build from a stable vX.Y.Z tag.
 func (b Build) Release() bool {
-	return stableTag.MatchString(b.Version) && !b.Modified
+	return stableTag().MatchString(b.Version) && !b.Modified
 }
 
 // Published reports whether b is a clean build from a published stable or prerelease tag.
 func (b Build) Published() bool {
-	return b.Version != "" && !pseudo.MatchString(b.Version) && !b.Modified && semver(b.Version).ok
+	return b.Version != "" && !pseudo().MatchString(b.Version) && !b.Modified && semver(b.Version).ok
 }
 
 // Short returns the 7-character abbreviated commit hash, or empty if unknown.
@@ -286,7 +291,7 @@ func (b Build) Shown() string {
 	switch {
 	case b.Version == "":
 		shown = strings.TrimSuffix("dev."+b.Short(), ".")
-	case pseudo.MatchString(b.Version):
+	case pseudo().MatchString(b.Version):
 		v := semver(b.Version)
 		shown = fmt.Sprintf("%d.%d.%d-dev", v.major, v.minor, v.patch)
 		if short := b.Short(); short != "" {
@@ -393,7 +398,7 @@ func comparePre(a, b string) int {
 
 // Stable reports whether tag is a stable vX.Y.Z release tag.
 func Stable(tag string) bool {
-	return stableTag.MatchString(tag)
+	return stableTag().MatchString(tag)
 }
 
 // Valid reports whether version is a valid semantic version.

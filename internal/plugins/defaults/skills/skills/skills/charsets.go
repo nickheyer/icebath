@@ -92,6 +92,7 @@ type charsetTables struct {
 	err error
 }
 
+// errCharsets reports a charsets.bin stream that does not follow the table format.
 var errCharsets = errors.New("embedded codec tables are malformed")
 
 // charsets loads charsets.bin once; on failure, missing tables cause codecs to emit replacement characters and err records the cause.

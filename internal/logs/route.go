@@ -7,7 +7,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -34,6 +33,10 @@ const endsLeast = 40
 
 // waitingMost caps queued log records per profile pending secret loading, dropping and counting excess records.
 const waitingMost = 1000
+
+// waitingDeep is the queue depth for one profile at which the router starts the background upkeep, so records that pile up before
+// anything asked for it get their secrets learned and are written before the queue reaches waitingMost.
+const waitingDeep = waitingMost / 2
 
 // spillWait caps how long Spill waits for pending profile secret loading before writing with conservative masking.
 const spillWait = 2 * time.Second
@@ -269,12 +272,12 @@ func fill(profile, text string) string {
 }
 
 // opaqueRun matches token-like runs of credential characters.
-var opaqueRun = regexp.MustCompile(`[A-Za-z0-9_+=~.\-]{8,}`)
+var opaqueRun = lazyRegexp(`[A-Za-z0-9_+=~.\-]{8,}`)
 
 // strictly applies outward redaction plus conservative masking of key-like runs while profile secrets are still loading.
 func strictly(text string, values []string) string {
 	text = redact.Shared(text, values...)
-	return opaqueRun.ReplaceAllStringFunc(text, func(run string) string {
+	return opaqueRun().ReplaceAllStringFunc(text, func(run string) string {
 		if keyLike(run) {
 			return "***"
 		}
@@ -438,8 +441,8 @@ func (r *router) WriteLevel(level zerolog.Level, record []byte) (int, error) {
 
 // take installs r as logx.Out's target, replays buffered startup records, and returns a restore callback.
 func (r *router) take() (back func()) {
-	back = logx.Out.Route(r)
-	for _, record := range logx.Out.Held() {
+	back = logx.Out().Route(r)
+	for _, record := range logx.Out().Held() {
 		r.replay(record)
 	}
 	return back
@@ -501,6 +504,9 @@ func (r *router) unlearned(profile string, level zerolog.Level, record []byte, s
 	}
 	r.waiting[profile] = append(r.waiting[profile], waitingRecord{level: level, record: slices.Clone(record), shown: shown})
 	r.queue(1)
+	if len(r.waiting[profile]) == waitingDeep {
+		r.logs.Upkeep()
+	}
 	return true
 }
 

@@ -294,11 +294,17 @@ type playbackArgs struct {
 	Before   *int64   `json:"before"`
 }
 
-// Fallback messages when Spotify returns 204 No Content on playback reads
-var emptyPlayback = map[string][2]string{
-	"get_state": {"has_active_device", "No active Spotify playback session was found. Open Spotify on a device and start playback, or " +
-		"transfer playback to an available device."},
-	"get_currently_playing": {"is_playing", "Spotify is not currently playing anything. Start playback in Spotify and try again."},
+// emptyPlayback returns the field reported false and the fallback message for a playback read that Spotify answers with 204 No Content,
+// or two empty strings for any other action.
+func emptyPlayback(action string) [2]string {
+	switch action {
+	case "get_state":
+		return [2]string{"has_active_device", "No active Spotify playback session was found. Open Spotify on a device and start playback, " +
+			"or transfer playback to an available device."}
+	case "get_currently_playing":
+		return [2]string{"is_playing", "Spotify is not currently playing anything. Start playback in Spotify and try again."}
+	}
+	return [2]string{}
 }
 
 // Valid Spotify context URI types
@@ -318,7 +324,7 @@ func (r registrant) playback(ctx context.Context, call *tools.Call, args playbac
 			return "", err
 		}
 		if len(answer.Body) == 0 {
-			empty := emptyPlayback[action]
+			empty := emptyPlayback(action)
 			return tools.JSON(map[string]any{"success": true, "action": action, empty[0]: false, "status_code": answer.Status, "message": empty[1]}), nil
 		}
 		return raw(answer), nil

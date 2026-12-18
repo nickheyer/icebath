@@ -12,6 +12,8 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/term"
+	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
@@ -104,16 +106,27 @@ func (f *Folders) Offers(card wm.Card, word, base string, kind PathKind, limit i
 		if strings.HasPrefix(name, ".") && !strings.HasPrefix(prefix, ".") {
 			continue
 		}
+		if !safePathName(name) {
+			continue
+		}
 		if entry.dir {
 			name += "/"
 		} else if kind == PathFolder {
 			continue
 		}
-		if offers = append(offers, Offer{Text: word[:len(word)-len(prefix)] + name, Display: name}); len(offers) == limit {
+		if offers = append(offers, Offer{Text: word[:len(word)-len(prefix)] + name, Display: render.CleanLine(name)}); len(offers) == limit {
 			break
 		}
 	}
 	return offers, true, read
+}
+
+// safePathName reports whether name contains no control characters, tabs, line breaks, bidi controls, or hidden Unicode TAGs.
+func safePathName(name string) bool {
+	if strings.ContainsAny(name, "\r\n\t") {
+		return false
+	}
+	return term.SanitizeDisplay(name) == name && term.StripToolMetadata(name) == name
 }
 
 // list returns cached directory entries, whether all directories are ready, and a command to scan unread or stale directories.
@@ -245,11 +258,11 @@ func programs(word string, dirs []string, listed map[string][]pathEntry, limit i
 			if !strings.HasPrefix(name, word) {
 				break
 			}
-			if entry.dir || !entry.exec || seen[name] {
+			if entry.dir || !entry.exec || seen[name] || !safePathName(name) {
 				continue
 			}
 			seen[name] = true
-			if offers = append(offers, Offer{Text: name, Display: name}); len(offers) == limit {
+			if offers = append(offers, Offer{Text: name, Display: render.CleanLine(name)}); len(offers) == limit {
 				return offers
 			}
 		}

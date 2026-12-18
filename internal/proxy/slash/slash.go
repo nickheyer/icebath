@@ -69,7 +69,7 @@ func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
 	case slash.Helping(verb):
 		return help(), nil
 	case verb == "status" && len(given.Words) <= 1:
-		return c.status(call.Config), nil
+		return c.status(call.Config, access.Local(call.Platform) && call.Commands == nil), nil
 	case verb == "start" && len(given.Words) <= 2, verb == "stop" && len(given.Words) == 1, verb == "upstream" && len(given.Words) == 2:
 		// The proxy shares the operator's sign-in with local apps, so only a local user can
 		// enable, disable, or retarget it, never a chat app or background run.
@@ -168,8 +168,17 @@ func (c commands) start(cfg *config.Config, name string) (string, error) {
 	if standing.Upstream.Name == "" {
 		return "", errors.New(strs.Full(standing.Problem))
 	}
+	authHint := "Point apps there with any key."
+	if !standing.Local {
+		if standing.Key != "" {
+			authHint = "Send access key " + standing.Key + " as Authorization: Bearer <key> or X-Api-Key: <key>."
+		} else {
+			authHint = "An access key will be generated in " + proxyconfig.KeyVariable + " when the proxy opens. Run /" +
+				proxyconfig.Name + " status to view it."
+		}
+	}
 	return "The sign-in proxy will listen at http://" + standing.Address + "/v1 within a few seconds and forward with " +
-		standing.Upstream.Title + ". Point apps there with any key." + c.unready(cfg, standing.Upstream) + "\n" + proxyconfig.Notice, nil
+		standing.Upstream.Title + ". " + authHint + c.unready(cfg, standing.Upstream) + "\n" + proxyconfig.Notice, nil
 }
 
 // unready returns a leading-space prompt to sign in when upstream is not ready, or "".
@@ -183,7 +192,7 @@ func (c commands) unready(cfg *config.Config, upstream proxy.Upstream) string {
 }
 
 // status describes the profile's proxy and every upstream it can forward to.
-func (c commands) status(cfg *config.Config) string {
+func (c commands) status(cfg *config.Config, showKey bool) string {
 	standing := c.proxy.Standing(cfg)
 	var b strings.Builder
 	switch {
@@ -191,6 +200,17 @@ func (c commands) status(cfg *config.Config) string {
 		b.WriteString("The sign-in proxy is off. Start it with /" + proxyconfig.Name + " start.\n")
 	case standing.Listening:
 		b.WriteString("The sign-in proxy listens at http://" + standing.Address + "/v1 and forwards with " + standing.Upstream.Title + ".\n")
+		if !standing.Local {
+			switch {
+			case standing.Key != "" && showKey:
+				b.WriteString("Access key (" + proxyconfig.KeyVariable + "): " + standing.Key + "\n")
+				b.WriteString("Send it as Authorization: Bearer <key> or X-Api-Key: <key>.\n")
+			case standing.Key != "":
+				b.WriteString("Protected by access key " + proxyconfig.KeyVariable + " (run /" + proxyconfig.Name + " status locally to view it).\n")
+			default:
+				b.WriteString("Non-loopback requests require an access key (" + proxyconfig.KeyVariable + "), generated when the proxy opens.\n")
+			}
+		}
 		if standing.Problem != "" {
 			b.WriteString(strs.Full(standing.Problem) + "\n")
 		}

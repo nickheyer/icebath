@@ -23,8 +23,16 @@ func detach(cmd *exec.Cmd) {
 	terminal.NewSession(cmd)
 }
 
-// interpreters maps script extensions to interpreter binaries on Windows.
-var interpreters = map[string]string{".sh": "bash", ".bash": "bash", ".py": "python"}
+// interpreters returns the interpreter binary that runs a script extension on Windows, or false for an extension that needs none.
+func interpreters(ext string) (string, bool) {
+	switch ext {
+	case ".sh", ".bash":
+		return "bash", true
+	case ".py":
+		return "python", true
+	}
+	return "", false
+}
 
 // searchPath returns the PATH value from env.
 func searchPath(env map[string]string) string {
@@ -36,7 +44,7 @@ func searchPath(env map[string]string) string {
 
 // interpreter resolves the required bash or python binary for script extensions on Windows.
 func (r *Registrant) interpreter(_ context.Context, argv []string, shown string, env map[string]string) ([]string, error) {
-	kind, ok := interpreters[strings.ToLower(filepath.Ext(argv[0]))]
+	kind, ok := interpreters(strings.ToLower(filepath.Ext(argv[0])))
 	if !ok || !fsx.IsFile(argv[0]) {
 		return nil, nil
 	}

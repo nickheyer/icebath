@@ -416,6 +416,34 @@ func TestMendPathRepairsOnlyTheNamedDatabase(t *testing.T) {
 	if secondBytes, err := os.ReadFile(second); err != nil || !bytes.Equal(secondBytes, corrupt) {
 		t.Fatal("MendPath(first) unexpectedly modified sibling second.db")
 	}
+
+	// An unregistered path must return an error rather than reporting intact.
+	missing := filepath.Join(root, "unregistered.db")
+	if _, damaged, err := b.MendPath(t.Context(), missing); err == nil || damaged {
+		t.Fatalf("MendPath(unregistered) = (damaged=%v, err=%v), want error and damaged=false", damaged, err)
+	}
+
+	// Pruning retains only the newest two damaged copies beside the database.
+	for _, stamp := range []string{"20261201-010000", "20261202-010000", "20261203-010000"} {
+		copyPath := first + damagedInfix + stamp + ".bak"
+		if err := os.WriteFile(copyPath, []byte("old"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pruneEmergency(root, filepath.Base(first)+damagedInfix)
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var kept []string
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), filepath.Base(first)+damagedInfix) {
+			kept = append(kept, entry.Name())
+		}
+	}
+	if len(kept) != emergencyKept {
+		t.Fatalf("retained damaged copies = %v, want %d", kept, emergencyKept)
+	}
 }
 
 // movable is a Keeper whose registered paths a test changes, as a feature does when its folder moves.
@@ -1547,5 +1575,43 @@ func TestPlanTakeRecordsSymlinksWithForwardSlashes(t *testing.T) {
 	lm, ok := p.take(x, []string{"shortcut"}, linkAt, linkInfo, local, nil, 0, map[string]bool{})
 	if !ok || lm.link != "sub/file.txt" {
 		t.Fatalf("plan.take(symlink) = (%+v, %v), want link sub/file.txt", lm, ok)
+	}
+}
+
+// TestRestoreHoldsScopeProfiles verifies Restore acquires the profile hold for the scope's profiles and stops when Hold refuses.
+func TestRestoreHoldsScopeProfiles(t *testing.T) {
+	b := planHost(t)
+	holds := b.profiles.(*profileHolds)
+	if err := os.MkdirAll(b.config.ProfileDir("default"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	b.Register(fixedKept{{Path: "note.txt", Kind: State, Title: "Note"}})
+	note := filepath.Join(b.config.ProfileDir("default"), "note.txt")
+	if err := os.WriteFile(note, []byte("before"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	id, err := b.Snapshot(t.Context(), "clean")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(note, []byte("after"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Restore(t.Context(), b.snapshotDir(id), Restoring{Profiles: []string{"default"}, Alone: true, Others: true}, nil); err != nil {
+		t.Fatalf("Restore failed: %v", err)
+	}
+	if holds.calls != 1 || !slices.Equal(holds.held[0], []string{"default"}) {
+		t.Fatalf("Hold calls = %d (%v), want 1 call with [default]", holds.calls, holds.held)
+	}
+
+	if err := os.WriteFile(note, []byte("modified"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	holds.refuse = errors.New("profile is busy")
+	if _, err := b.Restore(t.Context(), b.snapshotDir(id), Restoring{Profiles: []string{"default"}, Alone: true, Others: true}, nil); !errors.Is(err, holds.refuse) {
+		t.Fatalf("Restore with refusing Hold = %v, want %v", err, holds.refuse)
+	}
+	if got, err := os.ReadFile(note); err != nil || string(got) != "modified" {
+		t.Fatalf("refused Restore changed file to %q (%v), want modified", got, err)
 	}
 }

@@ -43,7 +43,7 @@ func rtRun() []*sessionsv1.Message {
 func rtLines(list []*sessionsv1.Message) []string {
 	out := make([]string, len(list))
 	for i, m := range list {
-		out[i] = roles[m.GetRole()] + ":" + m.GetText() + ":" + m.GetDisplay()
+		out[i] = roles()[m.GetRole()] + ":" + m.GetText() + ":" + m.GetDisplay()
 	}
 	return out
 }

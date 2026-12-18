@@ -273,12 +273,28 @@ func (t *Terminal) Scoped(pid int) bool {
 // user manager never stop each other's commands and a dead process's scopes can be found.
 const foregroundPrefix = "icebath-fg"
 
-// foregroundScopes tracks foreground scope use for the process: whether degraded isolation was reported and whether any scope was
-// issued, which gates the stop at exit.
+// foregroundScopes tracks foreground scope use for the process: whether degraded isolation was reported, whether any scope was
+// issued, which gates the stop at exit, and whether the scopes of exited processes were swept (sweepScopes).
 type foregroundScopes struct {
 	warned sync.Once
 	issued bool
 	mu     sync.Mutex
+	swept  sync.Once
+}
+
+// sweepScopes starts sweepForegroundScopes once per process, beside the caller and under the host's context, which Close cancels and
+// waits for. It runs at the first moment this process is about to run something through the host: it serves (Outlive), creates a
+// command environment (open), builds the environment of a child process (childEnv) or starts a child (RunChild). Only a server that
+// runs as a systemd service issues foreground scopes, and a scope a crashed one left keeps the processes in it running until a sweep
+// stops it, so every process that runs commands or serves sweeps, while a command that runs nothing, such as --help or a shell
+// completion, never asks systemd anything.
+func (t *Terminal) sweepScopes() {
+	t.fg.swept.Do(func() {
+		if t.ctx.Err() != nil {
+			return
+		}
+		t.teardown.Go(func() { t.sweepForegroundScopes(t.ctx) })
+	})
 }
 
 // ForegroundScope wraps cmd in a transient systemd user scope when icebath runs as a systemd service, so a memory-heavy foreground

@@ -11,7 +11,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
 )
 
-// Rename updates assignee, creator, run profile, and subscription references from old to renamed across active and archived boards.
+// Rename updates assignee, creator, comment author, run profile, event payload, and subscription references from old to renamed across
+// active and archived boards.
 func (b *Boards) Rename(ctx context.Context, old, renamed string) (tasks, follows int, err error) {
 	if old == "" || renamed == "" || old == renamed {
 		return 0, 0, nil
@@ -58,7 +59,8 @@ func (b *Boards) Rename(ctx context.Context, old, renamed string) (tasks, follow
 	return tasks, follows, errors.Join(errs...)
 }
 
-// renameIn replaces profile references in tasks, runs, and subscriptions, returning updated task and subscription counts.
+// renameIn replaces profile references in tasks, comments, runs, event payloads, and subscriptions, returning updated task and
+// subscription counts.
 func renameIn(ctx context.Context, q sqlitex.Querier, old, renamed string) (int, int, error) {
 	assigned, err := q.ExecContext(ctx, `UPDATE tasks SET assignee = ? WHERE assignee = ?`, renamed, old)
 	if err != nil {
@@ -71,10 +73,13 @@ func renameIn(ctx context.Context, q sqlitex.Querier, old, renamed string) (int,
 	if _, err := q.ExecContext(ctx, `UPDATE tasks SET created_by = ? WHERE created_by = ?`, renamed, old); err != nil {
 		return 0, 0, err
 	}
+	if _, err := q.ExecContext(ctx, `UPDATE task_comments SET author = ? WHERE author = ?`, renamed, old); err != nil {
+		return 0, 0, err
+	}
 	if _, err := q.ExecContext(ctx, `UPDATE task_runs SET profile = ? WHERE profile = ?`, renamed, old); err != nil {
 		return 0, 0, err
 	}
-	for _, field := range []string{"$.implementer", "$.reviewer", "$.root_assignee"} {
+	for _, field := range []string{"$.implementer", "$.reviewer", "$.root_assignee", "$.author"} {
 		if _, err := q.ExecContext(ctx, `UPDATE task_events SET payload = json_set(payload, ?, ?) `+
 			`WHERE json_valid(payload) AND json_extract(payload, ?) = ?`, field, renamed, field, old); err != nil {
 			return 0, 0, err

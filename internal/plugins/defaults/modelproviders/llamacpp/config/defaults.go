@@ -56,7 +56,7 @@ func Register(cfg *config.Config) {
 // engines returns the automatic option followed by each supported backend.
 func engines() []config.Option {
 	options := []config.Option{{Value: llamacpppackages.Auto, Title: "Automatic", About: "Best supported runtime with automatic fallback"}}
-	for _, backend := range llamacpppackages.Backends {
+	for _, backend := range llamacpppackages.Backends() {
 		options = append(options, config.Option{Value: backend.Name, Title: backend.Title, About: backend.About})
 	}
 	return options

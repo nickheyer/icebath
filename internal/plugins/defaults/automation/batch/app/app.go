@@ -236,7 +236,7 @@ func stateLabel(state string, t theme.Theme) string {
 
 // drawable strips terminal escape sequences, control characters, bidi overrides, and hidden TAG characters while keeping line breaks.
 func drawable(text string) string {
-	return term.StripToolMetadata(term.SanitizeDisplay(text))
+	return term.CleanText(text)
 }
 
 // plain normalizes text to a single line safe for terminal rendering.

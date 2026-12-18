@@ -116,6 +116,10 @@ func TestPyCaseFoldsTheTurkishI(t *testing.T) {
 		`(?i)login|(?P<n>a)(?P=n)`: `(?i)log` + turkish + `n|(?P<n>a)(?P=n)`,
 		`[[:alpha:]i]`:             `[[:alpha:]i\x{131}\x{130}]`,
 		`(?(?=x)i|y)`:              `(?(?=x)` + turkish + `|y)`,
+		`(?I)i`:                    `(?I)` + turkish,
+		`(?-I)i(?+i)i`:             `(?-I)i(?+i)` + turkish,
+		`(?-m+i:i)I`:               `(?-m+i:` + turkish + `)` + turkish,
+		`(?S-I:i)i`:                `(?S-I:i)` + turkish,
 		`ab[`:                      `ab[`,
 	} {
 		if got := pyCase(expr); got != want {
@@ -157,6 +161,16 @@ func TestPyCaseFoldsTheTurkishI(t *testing.T) {
 	kept := regexp2.MustCompile(pyCase(`\A(?-i:i)\z`), regexp2.IgnoreCase)
 	if ok, _ := kept.MatchString(dotted); ok {
 		t.Errorf("(?-i:i) matched dotted I")
+	}
+	// Option letters in either case and a + that turns options back on compile as written and fold only where folding is on.
+	again := regexp2.MustCompile(pyCase(`\A(?-I)i(?+I)i\z`), regexp2.IgnoreCase)
+	if ok, _ := again.MatchString("i" + dotted); !ok {
+		t.Errorf("(?-I)i(?+I)i rejected i followed by dotted I")
+	}
+	for _, other := range []string{dotted + "i", "Ii"} {
+		if ok, _ := again.MatchString(other); ok {
+			t.Errorf("(?-I)i(?+I)i matched %q", other)
+		}
 	}
 }
 

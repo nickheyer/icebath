@@ -34,7 +34,6 @@ import (
 	sessionscli "github.com/nickheyer/icebath/v2/internal/sessions/cli"
 	"github.com/nickheyer/icebath/v2/internal/state"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	configv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1/configv1connect"
 	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
@@ -59,32 +58,51 @@ var errServerArgs = errors.New("icebath server does not accept arguments.\nUsage
 // Start runs icebath as a server, frontend window, or CLI command based on opts and releases resources on exit.
 func (p *Program) Start(opts RunOptions, front Frontend) (err error) {
 	ctx := p.ctx
+	if opts.Serving {
+		// The gateway counts this process's stop in the notice loop chain, also when the start fails before the server registers.
+		p.gw.Serves()
+	}
 	if opts.Serving && len(opts.Args) > 1 {
 		launch.StartupOf(ctx).Disarm()
 		return errors.Join(errServerArgs, p.Stop())
 	}
 	args, dir, serving, boot, picked, by := opts.Args, opts.Dir, opts.Serving, opts.Boot, opts.Picked, opts.PickedBy
+	if serving {
+		// Ask systemd for more start time from before this server's profile loads until it serves, stops or closes.
+		p.Server.Boot(ctx)
+	}
 	p.front = front
 	if attacher, ok := front.(Attacher); ok {
+		// Attach registers frontend-owned host facets onto the composed program before startup proceeds.
 		attacher.Attach(p)
 	}
 	if drawer, ok := front.(MarkdownDrawer); ok {
 		if md := drawer.Markdown(); md != nil {
+			// Draw gives the CLI the frontend's themed markdown renderer for command output.
 			p.c.Draw(md)
 		}
 	}
 	if picker, ok := front.(SessionPicker); ok {
 		if pk := picker.Picker(); pk != nil {
+			// Picking gives sessions browse the frontend's interactive session picker.
 			p.ssc.Picking(pk)
 		}
 	}
-	// A frontend attached facets of its own since the program was composed, and the threat scanner knows the variables they declare too.
-	p.pm.Naming(prompt.DeclaredEnv(p.Config))
+	// A server, and a window that may host its settings folder, judge each process that reaches them by whether this process started it,
+	// so every process started from here on joins this process's enclosure. A command that does not open a window judges nothing, so it
+	// never needs the enclosure.
+	if serving || front != nil && p.opens(args) {
+		server.Enclose()
+	}
+	// A frontend has attached its own facets since the program was composed, so the threat scanner reads the declared variables again.
+	p.pm.Naming(func() []string { return prompt.DeclaredEnv(p.Config) })
 
 	kill := func() {
 		p.tm.KillForeground(true)
 		p.lg.Spill()
 	}
+	// Flush queued log records before the startup watchdog exits on a stalled start.
+	launch.StartupOf(ctx).Flushing(p.lg.Spill)
 	exitStatusFn := func() int {
 		if code := int(p.exitCode.Load()); code != 0 {
 			return code
@@ -156,10 +174,9 @@ func (p *Program) Start(opts RunOptions, front Frontend) (err error) {
 		if serving {
 			purpose = running.AsServer
 		}
-		exe, _ := os.Executable()
 		record, err := running.Join(dir, running.Process{
 			Key: running.NewKey(), Purpose: purpose, Install: install.ID(),
-			Program: fsx.Resolved(exe), Version: install.Running().Version,
+			Program: install.Program(), Version: install.Running().Version,
 			Start: picked, Spawner: terminal.SpawnedBy(),
 		})
 		if err != nil {
@@ -175,18 +192,22 @@ func (p *Program) Start(opts RunOptions, front Frontend) (err error) {
 		launch.StartupOf(ctx).Recording(p.di.Exiting)
 	}
 
-	if err := p.pr.Load(ctx, picked, by, os.Stderr); err != nil {
+	// The IPv4 preference applies before this process makes its first outbound connection, which loading a profile from remote settings
+	// can make. Following later changes to it starts with the first wait on a remote server or with activation.
+	p.nw.Start()
+	load := p.pr.Load
+	if completing {
+		// Shell completion needs only the profile and its language, so it reads them without writing or starting anything.
+		load = p.pr.Peek
+	}
+	if err := load(ctx, picked, by, os.Stderr); err != nil {
 		return err
 	}
 	if serving {
 		// Apply startup watchdog settings after loading config; environment variables take precedence.
 		launch.StartupOf(ctx).Configure(p.Config)
 	}
-	if err := p.self.Update(func(procRec *running.Process) { procRec.Start = p.Config.Profile() }); err != nil {
-		log.Warn().Err(err).Msg("Failed to record initial profile in process entry")
-	}
 
-	p.Server.Limit()
 	defer p.console()()
 	p.st.Waiting(func() time.Duration { return p.Config.GetDuration(appconfig.StartupWait) })
 	p.lg.Open()
@@ -200,7 +221,10 @@ func (p *Program) Start(opts RunOptions, front Frontend) (err error) {
 		purpose = install.Server
 	}
 	p.mo.As(purpose)
-	proc.Retitle(proc.Title{Server: serving, Profile: p.Config.Profile()})
+	// A server takes its title here, and a window or command takes its title when it joins its profile.
+	if serving {
+		proc.Retitle(proc.Title{Server: true, Profile: p.Config.Profile()})
+	}
 
 	if !completing {
 		var unseen error
@@ -225,12 +249,23 @@ func (p *Program) Start(opts RunOptions, front Frontend) (err error) {
 				}
 			})
 		}
-		p.up.Attend(here)
 		p.others.Presence(here)
 		// The daemon asks another server of this settings folder to stop through this process's registry entry.
 		p.daemon.Present(here)
-		p.mg.Start()
 	}
+	// Work this process needs only once it serves, opens a window or runs a command that does work waits for that moment, so help, shell
+	// completion and a refused command never do it.
+	p.activate = sync.OnceFunc(func() {
+		p.pr.Runtime()
+		p.pr.Activate(ctx)
+		p.Server.Limit()
+		p.di.Activate()
+		p.lg.Upkeep()
+		p.nw.Follow()
+		if here != nil {
+			p.up.Attend(here)
+		}
+	})
 
 	serve := func(ctx context.Context) error {
 		log.Info().Str("profile", p.Config.Profile()).Str("settings", p.Config.Dir()).Msg("Starting the icebath server")
@@ -239,16 +274,15 @@ func (p *Program) Start(opts RunOptions, front Frontend) (err error) {
 			log.Warn().Err(err).Msg("Failed to update process purpose to server")
 		}
 		p.sc.Serve(p.Server.Notices)
+		// The server tells its own notices, so the offer to import another agent's setup appears there.
+		p.mg.Start(ctx)
 		// A sessions-only server claims no schedules, so it connects no chat apps and fires no scheduled jobs; Run now still runs a job.
 		sessionsOnly := p.Config.GetBool(gatewayconfig.SessionsOnly)
 		p.gw.SessionsOnly(sessionsOnly)
-		p.rn.Dedicated(true)
 		p.rn.Schedules(!sessionsOnly)
-		// A termination signal is settled with the service manager as the stop begins, before the chat apps are told about the stop, so
-		// a restart the manager ordered is announced as one.
+		// Settle termination signals with the service manager before chat apps hear about the stop, so planned restarts announce as restarts.
 		p.rn.Deciding(func() {
-			here.MarkUpdateRestart()
-			p.stopOrdered(ctx)
+			p.stopOrdered(ctx, here)
 		})
 		// Suspend this machine, or end a server started by hand, once nothing happens for the time the lifecycle settings give. Only
 		// this long-lived server arms it: a window's built-in server lives as long as its window.
@@ -278,6 +312,8 @@ func (p *Program) Start(opts RunOptions, front Frontend) (err error) {
 		p.ap.Serve()
 		p.rn.Serve()
 		p.s.Start(ctx)
+		// The models host tells this server's windows, once, which configured models their provider no longer serves.
+		p.m.Start()
 		p.storing.Store(true)
 		p.pr.Worked()
 		err := p.Server.Serve(ctx)
@@ -290,7 +326,7 @@ func (p *Program) Start(opts RunOptions, front Frontend) (err error) {
 			return errors.Join(err, heldExit{})
 		}
 		// Settled already when the runner began to wind down; this covers a stop the runner had not reached yet.
-		p.stopOrdered(ctx)
+		p.stopOrdered(ctx, here)
 		// A planned restart through the restart policy of a systemd unit or container ends the process with its status.
 		if code := p.exitCode.Load(); code != 0 {
 			return errors.Join(err, exitStatus(code))
@@ -299,6 +335,8 @@ func (p *Program) Start(opts RunOptions, front Frontend) (err error) {
 	}
 
 	if serving {
+		// A server activates before its restart-loop backoff, so its logs are kept and its stop budget known while it waits there.
+		p.activate()
 		defer sessionscli.Told(context.WithoutCancel(ctx), client.InProcess(p.Server.Services, nil), os.Stderr)
 		p.fr.Unattended(ctx)
 		// End a server that stops answering its own liveness probe, so its service manager starts a fresh one.
@@ -589,11 +627,15 @@ func (p *Program) runWindowOrCommand(
 
 	// opens reports that the arguments open a window; completing marks a shell completion run, which never looks for a server.
 	completing, opens := cli.Completing(args), false
+	// saved is the server the last join found saved for its profile, and watching starts the look for an unreached server to answer
+	// again, which only a window needs.
+	saved, watching := "", func() {}
 	p.joinFn = func(ctx context.Context, name string, again bool) (*connect.Client, string, error) {
 		if *recheck != nil {
 			(*recheck)()
 			*recheck = nil
 		}
+		watching = func() {}
 		// The frontend that ran on the last join's connection has returned and nothing watches over it, so the connection is closed
 		// before this join opens one of its own.
 		p.unjoin()
@@ -602,6 +644,7 @@ func (p *Program) runWindowOrCommand(
 		if err != nil {
 			return nil, "", err
 		}
+		saved = backend
 		window.Use(name)
 		conn, unreached := client.InProcess(p.Server.Services, window), ""
 		dial := func() *connect.Client { return client.Remote(backend, window, cfg.In(name).Getenv) }
@@ -617,6 +660,11 @@ func (p *Program) runWindowOrCommand(
 			}
 		}
 		if backend != "" {
+			if !completing {
+				// Reaching the server can take a while, so logs are kept and network settings followed from here.
+				p.lg.Upkeep()
+				p.nw.Follow()
+			}
 			if err := p.st.Reach(ctx, name, backend); err != nil {
 				unreached = err.Error()
 			} else {
@@ -656,7 +704,9 @@ func (p *Program) runWindowOrCommand(
 		p.share.mu.Unlock()
 		p.reached(func(reach *Reach) { reach.Profile, reach.Server, reach.Local = name, on, isLocal })
 		here.SetProfile(name)
-		proc.Retitle(proc.Title{Profile: window.Profile()})
+		if !completing {
+			proc.Retitle(proc.Title{Profile: window.Profile()})
+		}
 		speak(ctx, conn)
 		if held != "" {
 			target := cmp.Or(backend, local)
@@ -668,26 +718,37 @@ func (p *Program) runWindowOrCommand(
 			p.reached(func(reach *Reach) {
 				reach.Fell, reach.Answers, reach.Move = state.Address(backend), false, move(name, backend, dial)
 			})
-			var watch context.Context
-			watch, *recheck = context.WithCancel(ctx)
-			go func() {
-				tick := time.NewTicker(serverRecheck)
-				defer tick.Stop()
-				for {
-					select {
-					case <-watch.Done():
-						return
-					case <-tick.C:
-					}
-					asked, done := context.WithTimeout(watch, serverAsk)
-					answered := p.st.Reach(asked, name, backend) == nil
-					done()
-					if answered && watch.Err() == nil {
-						p.reached(func(reach *Reach) { reach.Answers = reach.Fell != "" })
-						return
-					}
+			watching = func() {
+				watch, stop := context.WithCancel(ctx)
+				var looking sync.WaitGroup
+				*recheck = func() {
+					stop()
+					looking.Wait()
 				}
-			}()
+				looking.Go(func() {
+					tick := time.NewTicker(serverRecheck)
+					defer tick.Stop()
+					for {
+						select {
+						case <-watch.Done():
+							return
+						case <-tick.C:
+						}
+						asked, done := context.WithTimeout(watch, serverAsk)
+						answered := p.st.Reach(asked, name, backend) == nil
+						done()
+						if answered && watch.Err() == nil {
+							p.reached(func(reach *Reach) { reach.Answers = reach.Fell != "" })
+							return
+						}
+					}
+				})
+			}
+			if again {
+				// A window joins again, so it looks for the server to answer at once.
+				watching()
+				watching = func() {}
+			}
 		}
 		switch {
 		case held != "":
@@ -718,7 +779,12 @@ func (p *Program) runWindowOrCommand(
 	}
 	p.joinedMsg = said
 	// Pass resolved language and window context to launch handlers for localized errors and window profile settlement.
-	if launched, err := sessionscli.Launch(client.WithWindow(lang.With(ctx, spoken), window), conn, cfg.Dir(), args, p.launchSession); launched {
+	launchCtx := client.WithWindow(lang.With(ctx, spoken), window)
+	opening := func() {
+		p.activate()
+		watching()
+	}
+	if launched, err := sessionscli.Launch(launchCtx, conn, cfg.Dir(), args, p.launchGiven, opening, p.launchSession); launched {
 		if err != nil && p.st.Unreached() != "" {
 			msg := err.Error()
 			if failure, ok := errors.AsType[*connect.Error](err); ok {
@@ -732,19 +798,12 @@ func (p *Program) runWindowOrCommand(
 	router.SwitchToCommand()
 	backend := p.st.Running()
 	if p.st.Unreached() != "" {
-		if *recheck != nil {
-			(*recheck)()
-		}
-		if backend, err = p.st.Backend(cfg.Profile()); err != nil {
-			return err
-		}
+		// A command runs on the saved server it could not reach, so it never looks for that server to answer again.
+		backend = saved
 		conn = client.Remote(backend, window, cfg.Getenv)
 		p.attached.Store(false)
 		p.st.Connected(cfg.Profile(), backend, "", false)
 		p.reached(func(reach *Reach) { reach.Profile, reach.Server, reach.Local = cfg.Profile(), backend, false })
-	}
-	if backend == "" {
-		p.sc.Serve(p.Server.Notices)
 	}
 	p.c.Launch(p.ln.Flags(), p.launchGiven)
 	// Register server command for CLI help; it only runs if preceded by a launch flag.
@@ -754,7 +813,21 @@ func (p *Program) runWindowOrCommand(
 	if backend == "" {
 		command = cli.WithOwnServer(command)
 	}
-	hello(command, conn, false, p.clientInfo())
+	p.c.Activating(func() {
+		p.activate()
+		if backend != "" {
+			return
+		}
+		// A command on this process's own server arms the secret stores, offers to import another agent's setup where this process tells
+		// its notices, and declares itself to that server only once it runs.
+		p.sc.Serve(p.Server.Notices)
+		p.mg.Start(ctx)
+		hello(command, conn, false, p.clientInfo())
+	})
+	if backend != "" {
+		// The server this command reaches counts it among its clients while the command lasts.
+		hello(command, conn, false, p.clientInfo())
+	}
 	err = p.c.Run(command, conn, args)
 	sessionscli.Told(context.WithoutCancel(ctx), conn, os.Stderr)
 	return wrapBackendError(err, backend)
@@ -785,7 +858,11 @@ func (p *Program) launchSession(ctx context.Context, conn *connect.Client) error
 		for {
 			if p.st.Running() == "" {
 				p.sc.Serve(p.Server.Notices)
+				// This window tells its own server's notices, so the offer to import another agent's setup appears there.
+				p.mg.Start(ctx)
 				p.s.Start(ctx)
+				// Tell this window, once, which configured models their provider no longer serves.
+				p.m.Start()
 				p.storing.Store(true)
 				p.pr.Worked()
 			}

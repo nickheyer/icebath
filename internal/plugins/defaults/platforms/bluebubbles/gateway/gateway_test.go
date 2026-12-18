@@ -174,3 +174,22 @@ func TestBlueBubblesPassword(t *testing.T) {
 		t.Errorf("wrong password error = %v", err)
 	}
 }
+
+// TestBlueBubblesTapbacks verifies tapback kinds map to their emoji, removals by number or "-" prefix, and paragraph splitting.
+func TestBlueBubblesTapbacks(t *testing.T) {
+	for _, c := range []struct {
+		kind    any
+		emoji   string
+		removed bool
+	}{
+		{"love", "❤", false}, {"-like", "\U0001F44D", true}, {float64(2003), "\U0001F602", false}, {float64(3005), "❓", true},
+		{"wave", "", false},
+	} {
+		if emoji, removed := tapped(c.kind); emoji != c.emoji || removed != c.removed {
+			t.Errorf("tapped(%v) = %q, %t, want %q, %t", c.kind, emoji, removed, c.emoji, c.removed)
+		}
+	}
+	if bubbles := paragraphs().Split("one\n\n  \ntwo", -1); len(bubbles) != 2 || bubbles[0] != "one" || bubbles[1] != "two" {
+		t.Errorf("paragraphs().Split = %q, want one and two", bubbles)
+	}
+}

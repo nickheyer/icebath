@@ -43,21 +43,31 @@ const (
 	queueLength = 1000
 )
 
-// Tool arguments stripped from MCP client calls because they write outside icebath's cache.
-var droppedArgs = map[string][]string{"text_to_speech": {"output_path"}}
+// Tool arguments stripped from MCP client calls because they write outside icebath's cache, built on first use.
+var droppedArgs = sync.OnceValue(func() map[string][]string { return map[string][]string{"text_to_speech": {"output_path"}} })
 
-// Tool arguments restricted to web URLs, plus whether data: URLs are permitted.
-var urlArgs = map[string]struct {
-	arg       string
-	allowData bool
-}{"browser_navigate": {"url", false}, "web_extract": {"urls", false}, "vision_analyze": {"image_url", true}}
+// urlArg returns the argument of tool restricted to web URLs, or "" for a tool without one, and whether data: URLs are permitted in it.
+func urlArg(tool string) (string, bool) {
+	switch tool {
+	case "browser_navigate":
+		return "url", false
+	case "web_extract":
+		return "urls", false
+	case "vision_analyze":
+		return "image_url", true
+	}
+	return "", false
+}
 
-var schemeRE = regexp.MustCompile(`^[\s\v\x{85}\p{Z}]*([a-zA-Z][a-zA-Z0-9+.-]*):(?:\P{Nd}|$)`)
+// schemeRE takes the URL scheme after any leading space, when a colon follows it and no digit follows the colon.
+var schemeRE = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[\s\v\x{85}\p{Z}]*([a-zA-Z][a-zA-Z0-9+.-]*):(?:\P{Nd}|$)`)
+})
 
 // webURL reports whether value is an HTTP(S) URL, a bare hostname, or an allowed data: URL.
 func webURL(value any, allowData bool) bool {
 	text, _ := value.(string)
-	m := schemeRE.FindStringSubmatch(text)
+	m := schemeRE().FindStringSubmatch(text)
 	if m == nil {
 		rest := strings.TrimLeftFunc(text, unicode.IsSpace)
 		return strings.TrimSpace(text) != "" && !strings.HasPrefix(rest, "/") && !strings.HasPrefix(rest, "~") && !strings.HasPrefix(rest, "\\") &&
@@ -69,18 +79,18 @@ func webURL(value any, allowData bool) bool {
 
 // refusal returns an error message if args violate MCP client restrictions, or "" if allowed.
 func refusal(tool string, args map[string]any) string {
-	rule, ok := urlArgs[tool]
-	if !ok || args[rule.arg] == nil {
+	arg, allowData := urlArg(tool)
+	if arg == "" || args[arg] == nil {
 		return ""
 	}
-	values, isList := args[rule.arg].([]any)
+	values, isList := args[arg].([]any)
 	if !isList {
-		values = []any{args[rule.arg]}
+		values = []any{args[arg]}
 	}
 	for _, v := range values {
-		if !webURL(v, rule.allowData) {
+		if !webURL(v, allowData) {
 			kinds := "http(s) URLs"
-			if rule.allowData {
+			if allowData {
 				kinds = "http(s) or data: URLs"
 			}
 			quoted, _ := json.Marshal(v)
@@ -126,7 +136,7 @@ func (s *service) CallTool(ctx context.Context, request *mcpv1.CallToolRequest) 
 	if err := json.Unmarshal([]byte(cmp.Or(request.GetArguments(), "{}")), &args); err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, "Invalid JSON arguments: "+err.Error())
 	}
-	for _, arg := range droppedArgs[name] {
+	for _, arg := range droppedArgs()[name] {
 		delete(args, arg)
 	}
 	if reason := refusal(name, args); reason != "" {
@@ -169,41 +179,43 @@ func str(name string) param              { return param{name: name, kind: "strin
 func optional(name string) param         { return param{name: name, kind: "string"} }
 func integer(name string, def int) param { return param{name: name, kind: "integer", def: def} }
 
-// Ordered definitions of built-in MCP bridge tools.
-var bridgeTools = []*mcpv1.ServeTool{
-	{Name: "conversations_list", Description: "List active messaging conversations across connected platforms.\n\nReturns conversations with their session " +
-		"keys (needed for messages_read),\nplatform, chat type, display name, and last activity time.\n\nArgs:\n    platform: Filter by platform name " +
-		"(telegram, discord, slack, etc.)\n    limit: Maximum number of conversations to return (default 50)\n    search: Optional text to filter " +
-		"conversations by name\n", Schema: schema(optional("platform"), integer("limit", 50), optional("search"))},
-	{Name: "conversation_get", Description: "Get detailed info about one conversation by its session key.\n\nArgs:\n    session_key: The session key " +
-		"from conversations_list\n", Schema: schema(str("session_key"))},
-	{Name: "messages_read", Description: "Read recent messages from a conversation.\n\nReturns the message history in chronological order with role, " +
-		"content,\nand timestamp for each message.\n\nArgs:\n    session_key: The session key from conversations_list\n    limit: Maximum number of " +
-		"messages to return (default 50, most recent)\n", Schema: schema(str("session_key"), integer("limit", 50))},
-	{Name: "attachments_fetch", Description: "List non-text attachments for a message in a conversation.\n\nExtracts images, media files, and other " +
-		"non-text content blocks\nfrom the specified message.\n\nArgs:\n    session_key: The session key from conversations_list\n    message_id: The " +
-		"message ID from messages_read\n", Schema: schema(str("session_key"), str("message_id"))},
-	{Name: "events_poll", Description: "Poll for new conversation events since a cursor position.\n\nReturns events that have occurred since the given " +
-		"cursor. Use the\nreturned next_cursor value for subsequent polls.\n\nEvent types: message, approval_requested, approval_resolved\n\nArgs:\n    " +
-		"after_cursor: Return events after this cursor (0 for all)\n    session_key: Optional filter to one conversation\n    limit: Maximum events to " +
-		"return (default 20)\n", Schema: schema(integer("after_cursor", 0), optional("session_key"), integer("limit", 20))},
-	{Name: "events_wait", Description: "Wait for the next conversation event (long-poll).\n\nBlocks until a matching event arrives or the timeout " +
-		"expires.\nUse this for near-real-time event delivery without polling.\n\nArgs:\n    after_cursor: Wait for events after this cursor\n    " +
-		"session_key: Optional filter to one conversation\n    timeout_ms: Maximum wait time in milliseconds (default 30000)\n",
-		Schema: schema(integer("after_cursor", 0), optional("session_key"), integer("timeout_ms", 30000))},
-	{Name: "messages_send", Description: "Send a message to a platform conversation.\n\nThe target format is \"platform:chat_id\", the same format used by " +
-		"the\nchannels_list tool. You can also use human-friendly channel names\nthat will be resolved automatically.\n\nExamples:\n    " +
-		"target=\"telegram:6308981865\"\n    target=\"discord:#general\"\n    target=\"slack:#engineering\"\n\nArgs:\n    target: Platform target in " +
-		"\"platform:identifier\" format\n    message: The message text to send\n", Schema: schema(str("target"), str("message"))},
-	{Name: "channels_list", Description: "List available messaging channels and targets across platforms.\n\nReturns channels that can receive your " +
-		"messages. The target strings\nreturned here can be used directly with the messages_send tool.\n\nArgs:\n    platform: Filter by platform name " +
-		"(telegram, discord, slack, etc.)\n", Schema: schema(optional("platform"))},
-	{Name: "permissions_list_open", Description: "List pending approval requests observed during this bridge session.\n\nReturns exec and plugin " +
-		"approval requests that the bridge has seen\nsince it started. Approvals cover the live session only, so older approvals\nfrom before the bridge " +
-		"connected are not included.\n", Schema: schema()},
-	{Name: "permissions_respond", Description: "Respond to a pending approval request.\n\nArgs:\n    id: The approval ID from permissions_list_open\n    " +
-		"decision: One of \"allow-once\", \"allow-always\", or \"deny\"\n", Schema: schema(str("id"), str("decision"))},
-}
+// Ordered definitions of built-in MCP bridge tools, built on first use.
+var bridgeTools = sync.OnceValue(func() []*mcpv1.ServeTool {
+	return []*mcpv1.ServeTool{
+		{Name: "conversations_list", Description: "List active messaging conversations across connected platforms.\n\nReturns conversations with their session " +
+			"keys (needed for messages_read),\nplatform, chat type, display name, and last activity time.\n\nArgs:\n    platform: Filter by platform name " +
+			"(telegram, discord, slack, etc.)\n    limit: Maximum number of conversations to return (default 50)\n    search: Optional text to filter " +
+			"conversations by name\n", Schema: schema(optional("platform"), integer("limit", 50), optional("search"))},
+		{Name: "conversation_get", Description: "Get detailed info about one conversation by its session key.\n\nArgs:\n    session_key: The session key " +
+			"from conversations_list\n", Schema: schema(str("session_key"))},
+		{Name: "messages_read", Description: "Read recent messages from a conversation.\n\nReturns the message history in chronological order with role, " +
+			"content,\nand timestamp for each message.\n\nArgs:\n    session_key: The session key from conversations_list\n    limit: Maximum number of " +
+			"messages to return (default 50, most recent)\n", Schema: schema(str("session_key"), integer("limit", 50))},
+		{Name: "attachments_fetch", Description: "List non-text attachments for a message in a conversation.\n\nExtracts images, media files, and other " +
+			"non-text content blocks\nfrom the specified message.\n\nArgs:\n    session_key: The session key from conversations_list\n    message_id: The " +
+			"message ID from messages_read\n", Schema: schema(str("session_key"), str("message_id"))},
+		{Name: "events_poll", Description: "Poll for new conversation events since a cursor position.\n\nReturns events that have occurred since the given " +
+			"cursor. Use the\nreturned next_cursor value for subsequent polls.\n\nEvent types: message, approval_requested, approval_resolved\n\nArgs:\n    " +
+			"after_cursor: Return events after this cursor (0 for all)\n    session_key: Optional filter to one conversation\n    limit: Maximum events to " +
+			"return (default 20)\n", Schema: schema(integer("after_cursor", 0), optional("session_key"), integer("limit", 20))},
+		{Name: "events_wait", Description: "Wait for the next conversation event (long-poll).\n\nBlocks until a matching event arrives or the timeout " +
+			"expires.\nUse this for near-real-time event delivery without polling.\n\nArgs:\n    after_cursor: Wait for events after this cursor\n    " +
+			"session_key: Optional filter to one conversation\n    timeout_ms: Maximum wait time in milliseconds (default 30000)\n",
+			Schema: schema(integer("after_cursor", 0), optional("session_key"), integer("timeout_ms", 30000))},
+		{Name: "messages_send", Description: "Send a message to a platform conversation.\n\nThe target format is \"platform:chat_id\", the same format used by " +
+			"the\nchannels_list tool. You can also use human-friendly channel names\nthat will be resolved automatically.\n\nExamples:\n    " +
+			"target=\"telegram:6308981865\"\n    target=\"discord:#general\"\n    target=\"slack:#engineering\"\n\nArgs:\n    target: Platform target in " +
+			"\"platform:identifier\" format\n    message: The message text to send\n", Schema: schema(str("target"), str("message"))},
+		{Name: "channels_list", Description: "List available messaging channels and targets across platforms.\n\nReturns channels that can receive your " +
+			"messages. The target strings\nreturned here can be used directly with the messages_send tool.\n\nArgs:\n    platform: Filter by platform name " +
+			"(telegram, discord, slack, etc.)\n", Schema: schema(optional("platform"))},
+		{Name: "permissions_list_open", Description: "List pending approval requests observed during this bridge session.\n\nReturns exec and plugin " +
+			"approval requests that the bridge has seen\nsince it started. Approvals cover the live session only, so older approvals\nfrom before the bridge " +
+			"connected are not included.\n", Schema: schema()},
+		{Name: "permissions_respond", Description: "Respond to a pending approval request.\n\nArgs:\n    id: The approval ID from permissions_list_open\n    " +
+			"decision: One of \"allow-once\", \"allow-always\", or \"deny\"\n", Schema: schema(str("id"), str("decision"))},
+	}
+})
 
 func (s *service) ServeTools(ctx context.Context, request *mcpv1.ServeToolsRequest) (*mcpv1.ServeToolsResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
@@ -217,7 +229,7 @@ func (s *service) ServeTools(ctx context.Context, request *mcpv1.ServeToolsReque
 	}
 	response := &mcpv1.ServeToolsResponse{Instructions: bridgeInstructions}
 	reserved := map[string]bool{}
-	for _, t := range bridgeTools {
+	for _, t := range bridgeTools() {
 		response.Tools = append(response.Tools, &mcpv1.ServeTool{Name: t.GetName(), Description: t.GetDescription(), Schema: t.GetSchema()})
 		reserved[t.GetName()] = true
 	}
@@ -225,7 +237,7 @@ func (s *service) ServeTools(ctx context.Context, request *mcpv1.ServeToolsReque
 		return response, nil
 	}
 	response.Instructions += toolsInstructions
-	definitions := map[string]map[string]any{}
+	definitions, dropped := map[string]map[string]any{}, droppedArgs()
 	for _, definition := range s.tools.Definitions(serveEnv(cfg, "")) {
 		if function, ok := definition["function"].(map[string]any); ok {
 			name, _ := function["name"].(string)
@@ -244,13 +256,13 @@ func (s *service) ServeTools(ctx context.Context, request *mcpv1.ServeToolsReque
 		}
 		if properties, ok := parameters["properties"].(map[string]any); ok {
 			properties = maps.Clone(properties)
-			for _, arg := range droppedArgs[name] {
+			for _, arg := range dropped[name] {
 				delete(properties, arg)
 			}
 			parameters["properties"] = properties
 		}
 		if required := requiredOf(parameters["required"]); required != nil {
-			parameters["required"] = slices.DeleteFunc(required, func(arg string) bool { return slices.Contains(droppedArgs[name], arg) })
+			parameters["required"] = slices.DeleteFunc(required, func(arg string) bool { return slices.Contains(dropped[name], arg) })
 		}
 		description, _ := function["description"].(string)
 		data, _ := json.Marshal(parameters)
@@ -298,8 +310,18 @@ type seenApproval struct {
 	key     string
 }
 
-// decisions maps permissions_respond decision strings to approval choices.
-var decisions = map[string]string{"allow-once": approvals.Once, "allow-always": approvals.Always, "deny": approvals.Deny}
+// decisionChoice returns the approval choice of a permissions_respond decision string and whether the string is a valid decision.
+func decisionChoice(said string) (string, bool) {
+	switch said {
+	case "allow-once":
+		return approvals.Once, true
+	case "allow-always":
+		return approvals.Always, true
+	case "deny":
+		return approvals.Deny, true
+	}
+	return "", false
+}
 
 // bridge streams conversation messages and approval prompts for a single profile.
 type bridge struct {
@@ -318,6 +340,7 @@ type bridge struct {
 	approvals  *approvals.Approvals
 	pending    map[string]seenApproval
 	decisions  map[string]string
+	drainMu    sync.Mutex
 	dirtyMu    sync.Mutex
 	dirty      map[string]bool
 	dirtyOrder []string
@@ -347,8 +370,11 @@ func (s *service) bridge(cfg *config.Config) (*bridge, error) {
 		for session := range s.approvals.Waiting() {
 			b.markDirty(session)
 		}
-		b.drainApprovals(ctx)
 		go b.watchApprovals(ctx)
+		select {
+		case b.notify <- struct{}{}:
+		default:
+		}
 	}
 	b.stop = func() {
 		cancel()
@@ -495,6 +521,8 @@ func (b *bridge) watchApprovals(ctx context.Context) {
 }
 
 func (b *bridge) drainApprovals(ctx context.Context) {
+	b.drainMu.Lock()
+	defer b.drainMu.Unlock()
 	for ctx.Err() == nil {
 		id, ok := b.popDirty()
 		if !ok {
@@ -541,8 +569,9 @@ func (b *bridge) reconcileSession(ctx context.Context, id string) {
 	}
 }
 
-// open returns pending approval prompts ordered oldest first.
-func (b *bridge) open() []map[string]any {
+// open drains pending approval updates and returns open prompts ordered oldest first.
+func (b *bridge) open(ctx context.Context) []map[string]any {
+	b.drainApprovals(ctx)
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	seen := slices.Collect(maps.Values(b.pending))
@@ -557,7 +586,7 @@ func (b *bridge) open() []map[string]any {
 
 // respond resolves a pending approval prompt and queues an approval_resolved event.
 func (b *bridge) respond(id, decision string) map[string]any {
-	choice, valid := decisions[decision]
+	choice, valid := decisionChoice(decision)
 	if !valid {
 		return map[string]any{"error": fmt.Sprintf("Invalid decision: %s. Must be allow-once, allow-always, or deny", decision)}
 	}
@@ -694,7 +723,7 @@ func (s *service) Bridge(ctx context.Context, request *mcpv1.BridgeRequest) (*mc
 		if why := profile.RunsElsewhere(cfg); why != "" {
 			return &mcpv1.BridgeResponse{Result: failure("Send failed: " + strs.Full(why))}, nil
 		}
-		if !here(ctx) && gateway.LocalFiles(text(args["message"])) {
+		if !server.Local(ctx) && gateway.LocalFiles(text(args["message"])) {
 			return nil, connect.NewError(connect.CodePermissionDenied, "Files on the server's computer can be sent only from a client on "+
 				"that computer. Send a link to the file instead.")
 		}
@@ -708,12 +737,6 @@ func (s *service) Bridge(ctx context.Context, request *mcpv1.BridgeRequest) (*mc
 		return nil, err
 	}
 	return &mcpv1.BridgeResponse{Result: result}, nil
-}
-
-// here reports whether the caller is a local process owned by this user on this host (server.Local).
-// Password-authenticated clients and web front ends may connect remotely.
-func here(ctx context.Context) bool {
-	return server.Local(ctx)
 }
 
 // apps returns the active gateway host, or nil if no chat registry is configured.
@@ -796,11 +819,11 @@ func (b *bridge) run(ctx context.Context, name string, args map[string]any) (str
 		}
 		return b.send(ctx, target, message), nil
 	case "permissions_list_open":
-		open := b.open()
+		open := b.open(ctx)
 		return dump(map[string]any{"count": len(open), "approvals": open}), nil
 	case "permissions_respond":
 		decision := text(args["decision"])
-		if _, ok := decisions[decision]; !ok {
+		if _, ok := decisionChoice(decision); !ok {
 			return failure(fmt.Sprintf("Invalid decision: %s. Must be allow-once, allow-always, or deny", decision)), nil
 		}
 		return dump(b.respond(text(args["id"]), decision)), nil

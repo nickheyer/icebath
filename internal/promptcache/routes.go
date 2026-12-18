@@ -224,7 +224,7 @@ func markerPreference(data map[string]RouteEntry, route provider.Route, now time
 	}
 	implicit, hasImplicit := fresh(data, KeyOf(route, false), now)
 	if explicit.Reads != 0 && hasImplicit {
-		if _, ok := Lifetime(implicit, Tiers["30m"]); ok {
+		if _, ok := Lifetime(implicit, TierLife("30m")); ok {
 			return provider.Yes
 		}
 	}

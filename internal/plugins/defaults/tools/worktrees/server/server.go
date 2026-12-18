@@ -98,16 +98,18 @@ func (s *service) repository(ctx context.Context, dir string, read bool) (string
 	return "", connect.NewError(connect.CodeFailedPrecondition, "This folder is not inside a git repository.")
 }
 
-// here reports whether the caller is a local process owned by this user on this host (server.Local).
-// Password-authenticated clients and web front ends may connect remotely.
-func here(ctx context.Context) bool {
-	return server.Local(ctx)
+// guardRemote refuses non-local callers before inspecting profile or repository state.
+func guardRemote(ctx context.Context) error {
+	if !server.Local(ctx) {
+		return connect.NewError(connect.CodePermissionDenied, "Git worktrees on the server computer can only be used from a local client.")
+	}
+	return nil
 }
 
-// guardLocal refuses mutating host git worktree operations from remote callers or hosted profiles.
+// guardLocal refuses host git worktree operations from remote callers or hosted profiles.
 func guardLocal(ctx context.Context, cfg *config.Config) error {
-	if !here(ctx) {
-		return connect.NewError(connect.CodePermissionDenied, "Git worktrees on the server computer can only be modified from a local client.")
+	if err := guardRemote(ctx); err != nil {
+		return err
 	}
 	if tools.HostedProfile(cfg) {
 		return connect.NewError(connect.CodePermissionDenied, "Git worktrees on the server computer are not available for a hosted profile.")
@@ -115,9 +117,19 @@ func guardLocal(ctx context.Context, cfg *config.Config) error {
 	return nil
 }
 
-// profile resolves the target profile configuration for the RPC request.
-func (s *service) profile(ctx context.Context, name string) (*config.Config, error) {
-	return server.Profile(ctx, s.config, name)
+// localProfile resolves the target profile configuration after verifying the caller is local and the profile is not hosted.
+func (s *service) localProfile(ctx context.Context, name string) (*config.Config, error) {
+	if err := guardRemote(ctx); err != nil {
+		return nil, err
+	}
+	cfg, err := server.Profile(ctx, s.config, name)
+	if err != nil {
+		return nil, err
+	}
+	if err := guardLocal(ctx, cfg); err != nil {
+		return nil, err
+	}
+	return cfg, nil
 }
 
 func tree(t worktrees.Tree) *worktreesv1.Tree {
@@ -129,10 +141,16 @@ func from(t *worktreesv1.Tree) worktrees.Tree {
 }
 
 func (s *service) Status(ctx context.Context, request *worktreesv1.StatusRequest) (*worktreesv1.StatusResponse, error) {
+	if _, err := s.localProfile(ctx, ""); err != nil {
+		return nil, err
+	}
 	return &worktreesv1.StatusResponse{Repo: s.roots.of(ctx, request.GetDirectory())}, nil
 }
 
 func (s *service) List(ctx context.Context, request *worktreesv1.ListRequest) (*worktreesv1.ListResponse, error) {
+	if _, err := s.localProfile(ctx, ""); err != nil {
+		return nil, err
+	}
 	response := &worktreesv1.ListResponse{Repo: s.roots.of(ctx, request.GetDirectory())}
 	if response.Repo == "" {
 		return response, nil
@@ -173,15 +191,15 @@ func skipped(list []worktrees.Skipped) []*worktreesv1.Skipped {
 
 // Audit concurrently inspects managed worktrees, external worktrees, branches, and archives for the repository.
 func (s *service) Audit(ctx context.Context, request *worktreesv1.AuditRequest) (*worktreesv1.AuditResponse, error) {
+	cfg, err := s.localProfile(ctx, request.GetProfile())
+	if err != nil {
+		return nil, err
+	}
 	repo, err := s.repository(ctx, request.GetDirectory(), true)
 	if err != nil {
 		return nil, err
 	}
 	if err := olderThan(request.OlderThan); err != nil {
-		return nil, err
-	}
-	cfg, err := s.profile(ctx, request.GetProfile())
-	if err != nil {
 		return nil, err
 	}
 	ctx = git.Remembering(ctx)
@@ -241,11 +259,8 @@ func preserved(r worktrees.TreeRecord) bool {
 
 // Prune reclaims safe worktrees and merged branches after deepening shallow clones, running to completion once started.
 func (s *service) Prune(ctx context.Context, request *worktreesv1.PruneRequest) (*worktreesv1.PruneResponse, error) {
-	cfg, err := s.profile(ctx, request.GetProfile())
+	cfg, err := s.localProfile(ctx, request.GetProfile())
 	if err != nil {
-		return nil, err
-	}
-	if err := guardLocal(ctx, cfg); err != nil {
 		return nil, err
 	}
 	repo, err := s.repository(ctx, request.GetDirectory(), false)
@@ -343,11 +358,8 @@ func (s *service) attended(cfg *config.Config, records []worktrees.TreeRecord, p
 }
 
 func (s *service) Restore(ctx context.Context, request *worktreesv1.RestoreRequest) (*worktreesv1.RestoreResponse, error) {
-	cfg, err := s.profile(ctx, request.GetProfile())
+	cfg, err := s.localProfile(ctx, request.GetProfile())
 	if err != nil {
-		return nil, err
-	}
-	if err := guardLocal(ctx, cfg); err != nil {
 		return nil, err
 	}
 	repo, err := s.repository(ctx, request.GetDirectory(), false)
@@ -369,11 +381,8 @@ func (s *service) Restore(ctx context.Context, request *worktreesv1.RestoreReque
 }
 
 func (s *service) Create(ctx context.Context, request *worktreesv1.CreateRequest) (*worktreesv1.CreateResponse, error) {
-	cfg, err := s.profile(ctx, request.GetProfile())
+	cfg, err := s.localProfile(ctx, request.GetProfile())
 	if err != nil {
-		return nil, err
-	}
-	if err := guardLocal(ctx, cfg); err != nil {
 		return nil, err
 	}
 	response := &worktreesv1.CreateResponse{Repo: git.Root(ctx, request.GetDirectory(), nil)}
@@ -417,8 +426,8 @@ func (s *service) session(ctx context.Context, profile, id string) (*config.Conf
 }
 
 func (s *service) Enter(ctx context.Context, request *worktreesv1.EnterRequest) (*worktreesv1.EnterResponse, error) {
-	if !here(ctx) {
-		return nil, connect.NewError(connect.CodePermissionDenied, "Git worktrees on the server computer can only be modified from a local client.")
+	if err := guardRemote(ctx); err != nil {
+		return nil, err
 	}
 	made := from(request.GetTree())
 	if !fsx.IsDir(made.Path) {
@@ -426,11 +435,8 @@ func (s *service) Enter(ctx context.Context, request *worktreesv1.EnterRequest) 
 	}
 	response := &worktreesv1.EnterResponse{Lines: []string{"✓ The worktree " + made.Path + " is ready.", "Branch: " + made.Branch}}
 	if request.GetSessionId() == "" {
-		cfg, err := s.profile(ctx, request.GetProfile())
+		cfg, err := s.localProfile(ctx, request.GetProfile())
 		if err != nil {
-			return nil, err
-		}
-		if err := guardLocal(ctx, cfg); err != nil {
 			return nil, err
 		}
 		s.worktrees.Record(cfg, made)
@@ -458,18 +464,18 @@ func (s *service) Enter(ctx context.Context, request *worktreesv1.EnterRequest) 
 	return response, nil
 }
 
-func (s *service) State(_ context.Context, request *worktreesv1.StateRequest) (*worktreesv1.StateResponse, error) {
+func (s *service) State(ctx context.Context, request *worktreesv1.StateRequest) (*worktreesv1.StateResponse, error) {
+	if _, err := s.localProfile(ctx, ""); err != nil {
+		return nil, err
+	}
 	made := from(request.GetTree())
 	state := worktrees.State(made)
 	return &worktreesv1.StateResponse{State: state, InUse: state != "" && worktrees.StillInUse(made.Path, 5*time.Second, int(request.GetPid()))}, nil
 }
 
 func (s *service) Settle(ctx context.Context, request *worktreesv1.SettleRequest) (*worktreesv1.SettleResponse, error) {
-	cfg, err := s.profile(ctx, request.GetProfile())
+	cfg, err := s.localProfile(ctx, request.GetProfile())
 	if err != nil {
-		return nil, err
-	}
-	if err := guardLocal(ctx, cfg); err != nil {
 		return nil, err
 	}
 	made := from(request.GetTree())
@@ -485,6 +491,9 @@ func (s *service) Settle(ctx context.Context, request *worktreesv1.SettleRequest
 }
 
 func (s *service) Recreate(ctx context.Context, request *worktreesv1.RecreateRequest) (*worktreesv1.RecreateResponse, error) {
+	if err := guardRemote(ctx); err != nil {
+		return nil, err
+	}
 	cfg, _, dir, err := s.session(ctx, request.GetProfile(), request.GetSessionId())
 	if err != nil {
 		return nil, err

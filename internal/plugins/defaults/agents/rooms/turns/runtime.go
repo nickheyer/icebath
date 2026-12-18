@@ -3,6 +3,7 @@ package turns
 import (
 	"context"
 	"errors"
+	"maps"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -110,8 +111,8 @@ type Runtime struct {
 	peers *peers.Peers
 	// Auxiliary task registries used for automatic routing (falls back to all members if nil).
 	helpers Helpers
-	// Unique ID for this runtime instance used on room leases, runs, and router claims.
-	process string
+	// Unique ID for this runtime instance used on room leases, runs, and router claims, made the first time one is taken.
+	process func() string
 	// Startup timestamp used to distinguish prior-process stalls from current-process stalls.
 	born time.Time
 	// Wake and shutdown signals.
@@ -133,11 +134,14 @@ type Runtime struct {
 	attempts map[string]*attempt
 	// Last recovered lease generation per room ID.
 	recovered map[string]int64
-	// Earliest retry timestamps per room ID (cleared on Wake) and total wake counter.
-	later map[string]time.Time
-	wakes int64
+	// Earliest retry timestamps per room ID (cleared on Wake) and total wake counters.
+	later     map[string]time.Time
+	wakes     int64
+	roomWakes map[string]int64
 	// Per-room exponential backoff state after failed starts.
 	backoff map[string]delay
+	// Rooms waiting on a paused local profile to resume, keyed by room ID.
+	paused map[string]string
 	// Temporary hold deadlines per profile during directory moves/removals.
 	held map[string]time.Time
 	// Per-room mutexes serializing Prepare and Edit calls.
@@ -164,10 +168,10 @@ type Runtime struct {
 func New(cfg *config.Config, store *room.Store, host *runner.Runner, shells *terminal.Terminal, gate *approvals.Approvals,
 	fire *hooks.Hooks, pe *peers.Peers, helpers Helpers) *Runtime {
 	return &Runtime{config: cfg, store: store, host: host, shells: shells, gate: gate, fire: fire, peers: pe, helpers: helpers,
-		process: room.NewProcess(), born: time.Now(), wake: make(chan struct{}, 1), quit: make(chan struct{}), working: map[string]bool{},
-		attempts: map[string]*attempt{}, recovered: map[string]int64{}, later: map[string]time.Time{}, backoff: map[string]delay{},
-		held: map[string]time.Time{}, gates: map[string]*sync.Mutex{}, routing: map[string]room.Room{}, unrouted: map[string]room.Binding{},
-		idle: idlePoll, grace: lostGrace, holdFor: profileHold}
+		process: sync.OnceValue(room.NewProcess), born: time.Now(), wake: make(chan struct{}, 1), quit: make(chan struct{}), working: map[string]bool{},
+		attempts: map[string]*attempt{}, recovered: map[string]int64{}, later: map[string]time.Time{}, roomWakes: map[string]int64{},
+		backoff: map[string]delay{}, paused: map[string]string{}, held: map[string]time.Time{}, gates: map[string]*sync.Mutex{},
+		routing: map[string]room.Room{}, unrouted: map[string]room.Binding{}, idle: idlePoll, grace: lostGrace, holdFor: profileHold}
 }
 
 // Keyed configures the process key lookup function used to track which instance admitted an attempt.
@@ -253,36 +257,81 @@ func (r *Runtime) loop(ctx context.Context) {
 	for {
 		// Take the change signal before the pass so a change that lands during it wakes the next one.
 		changes := r.store.Changes()
-		var shifted <-chan struct{}
-		if r.host != nil {
-			shifted = r.host.Shifted()
-		}
 		r.faulted.Store(false)
 		r.upkeep(ctx)
 		r.pass(ctx)
 		r.revokeOwed(ctx)
 		timer := time.NewTimer(r.period())
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return
-		case <-r.quit:
-			timer.Stop()
-			return
-		case <-r.wake:
-			timer.Stop()
-		case <-shifted:
-			timer.Stop()
-			r.mu.Lock()
-			r.wakes++
-			clear(r.later)
-			clear(r.backoff)
-			r.mu.Unlock()
-		case <-changes:
-			timer.Stop()
-		case <-timer.C:
+	wait:
+		for {
+			shifted := r.host.Shifted()
+			if r.unpaused() {
+				timer.Stop()
+				break
+			}
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return
+			case <-r.quit:
+				timer.Stop()
+				return
+			case <-r.wake:
+				timer.Stop()
+				break wait
+			case <-shifted:
+				if r.unpaused() {
+					timer.Stop()
+					break wait
+				}
+			case <-changes:
+				timer.Stop()
+				break wait
+			case <-timer.C:
+				break wait
+			}
 		}
 	}
+}
+
+// holdPaused records that room id is waiting for paused profile to resume.
+func (r *Runtime) holdPaused(id, profile string) {
+	r.mu.Lock()
+	r.paused[id] = profile
+	r.mu.Unlock()
+}
+
+// unpaused clears retry delays only for rooms waiting on a paused profile that has resumed.
+func (r *Runtime) unpaused() bool {
+	r.mu.Lock()
+	if len(r.paused) == 0 {
+		r.mu.Unlock()
+		return false
+	}
+	waiting := maps.Clone(r.paused)
+	r.mu.Unlock()
+	var ready []string
+	for id, profile := range waiting {
+		if r.host.Held(profile) == "" {
+			ready = append(ready, id)
+		}
+	}
+	if len(ready) == 0 {
+		return false
+	}
+	r.mu.Lock()
+	woke := false
+	for _, id := range ready {
+		if r.paused[id] == waiting[id] {
+			delete(r.paused, id)
+			delete(r.later, id)
+			delete(r.backoff, id)
+			r.roomWakes[id]++
+			woke = true
+		}
+	}
+	r.mu.Unlock()
+	return woke
 }
 
 // sweep queues every room this icebath hosts for one preparation at startup. Due lists only rooms with unindexed events or tasks,
@@ -354,6 +403,7 @@ func (r *Runtime) pass(ctx context.Context) {
 		_, kept := slices.BinarySearch(owned, binding.Room)
 		if !kept {
 			delete(r.unrouted, binding.Room)
+			delete(r.paused, binding.Room)
 		}
 		return !kept
 	})
@@ -420,24 +470,25 @@ func (r *Runtime) claim(id string) bool {
 	return true
 }
 
-// woken returns the current wake counter used by workers to detect concurrent wakes.
-func (r *Runtime) woken() int64 {
+// woken returns the current wake counter for room id used by workers to detect concurrent wakes.
+func (r *Runtime) woken(id string) int64 {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.wakes
+	return r.wakes + r.roomWakes[id]
 }
 
 // leave releases a room from active worker tracking, scheduling a retry delay unless woken concurrently. It wakes the loop when the
 // pool was full, a wake arrived meanwhile, or a retry deadline was set, so the loop's next wait covers it.
 func (r *Runtime) leave(id string, until time.Time, seen int64) {
 	r.mu.Lock()
-	again := len(r.working) >= workers || r.wakes != seen || !until.IsZero()
+	woke := r.wakes+r.roomWakes[id] != seen
+	again := len(r.working) >= workers || woke || !until.IsZero()
 	delete(r.working, id)
 	if len(r.working) == 0 && r.drained != nil {
 		close(r.drained)
 		r.drained = nil
 	}
-	if !until.IsZero() && r.wakes == seen {
+	if !until.IsZero() && !woke {
 		r.later[id] = until
 	}
 	r.mu.Unlock()
@@ -604,7 +655,7 @@ func (r *Runtime) route(ctx context.Context, found room.Room, shot room.Snapshot
 		r.mu.Unlock()
 		r.group.Done()
 	}
-	claimed, err := r.store.ClaimRouter(ctx, found.ID, asked.Discussion, r.process, time.Now().Add(routerHold))
+	claimed, err := r.store.ClaimRouter(ctx, found.ID, asked.Discussion, r.process(), time.Now().Add(routerHold))
 	if err != nil || !claimed {
 		if err != nil {
 			r.troubled(ctx, err, "Failed to claim room router call, retrying on next poll")
@@ -629,7 +680,7 @@ func (r *Runtime) route(ctx context.Context, found room.Room, shot room.Snapshot
 		}()
 		picked, answered := r.pick(call, found, settings, source)
 		written := call.Err() != nil || r.routed(call, found.Binding(), decision.Draft, picked, answered)
-		if err := r.store.ReleaseRouter(context.WithoutCancel(call), found.ID, asked.Discussion, r.process); err != nil {
+		if err := r.store.ReleaseRouter(context.WithoutCancel(call), found.ID, asked.Discussion, r.process()); err != nil {
 			r.troubled(base, err, "Failed to release room router claim. It will expire automatically")
 		}
 		if !written {

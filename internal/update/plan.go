@@ -81,7 +81,12 @@ type Plan struct {
 
 // Plan computes an update plan without modifying disk state. Self-update blocks are returned in Plan.Refusal.
 func (u *Updater) Plan(ctx context.Context, opts Options) (*Plan, error) {
-	in := install.Current()
+	return u.plan(ctx, install.Current(), opts)
+}
+
+// plan is Plan for the installation in, which a caller that already inspected it passes on instead of asking the package managers
+// again.
+func (u *Updater) plan(ctx context.Context, in install.Install, opts Options) (*Plan, error) {
 	p := &Plan{Install: in, Build: install.Running(), Route: route(in), Checked: install.Checked(), Ahead: -1}
 	if r := refusal(in, u.config); r != nil {
 		p.Refusal = r.Words

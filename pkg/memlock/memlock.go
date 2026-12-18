@@ -47,8 +47,8 @@ func (m Mode) String() string {
 	return "mode " + strconv.Itoa(int(m))
 }
 
-// mode stores the active Mode (Raise in test binaries, Warn otherwise).
-var mode = begin()
+// mode stores the active Mode (Raise in test binaries, Warn otherwise), made on first use.
+var mode = sync.OnceValue(begin)
 
 // begin returns Raise in test binaries and Warn otherwise.
 func begin() *atomic.Int32 {
@@ -61,7 +61,7 @@ func begin() *atomic.Int32 {
 
 // SetMode updates the global Check mode and returns the previous mode.
 func SetMode(m Mode) Mode {
-	return Mode(mode.Swap(int32(m)))
+	return Mode(mode().Swap(int32(m)))
 }
 
 // UnderLock is returned by Check in Raise mode when storage I/O runs under unlisted memlocks.
@@ -136,7 +136,31 @@ func checkSelfLock(s *state, g int64) {
 	}
 }
 
+// checkSelfWriteLock panics if goroutine g already owns a write or read lock on s.
+func checkSelfWriteLock(s *state, g int64) {
+	tracks.Lock()
+	writeHeld := s.depth > 0 && s.holder == g
+	readHeld := false
+	if !writeHeld {
+		for _, e := range tracks.by[g] {
+			if e.lock == s && e.read {
+				readHeld = true
+				break
+			}
+		}
+	}
+	name := s.name
+	tracks.Unlock()
+	switch {
+	case writeHeld:
+		panic(fmt.Sprintf("memlock: non-reentrant self-deadlock on %q", name))
+	case readHeld:
+		panic(fmt.Sprintf("memlock: write lock while owning read lock on %q", name))
+	}
+}
+
 // Lock acquires the lock and records the caller goroutine and site.
+// A goroutine must not wait on a non-reentrant lock it already owns even if another goroutine will release it.
 func (l *Lock) Lock() {
 	pc, g := site(), goid()
 	if l.reentrant && again(&l.state, g, pc) {
@@ -148,6 +172,7 @@ func (l *Lock) Lock() {
 }
 
 // LockContext acquires the lock or returns ctx.Err() if ctx is canceled first.
+// When ctx cannot be canceled, a goroutine must not wait on a non-reentrant lock it already owns.
 func (l *Lock) LockContext(ctx context.Context) error {
 	pc, g := site(), goid()
 	if err := ctx.Err(); err != nil {
@@ -231,11 +256,11 @@ type entry struct {
 	read bool
 }
 
-// tracks guards state fields and maps goroutine IDs to active lock entries.
-var tracks = struct {
+// tracks guards state fields and maps goroutine IDs to active lock entries. The map is made on the first lock taken.
+var tracks struct {
 	sync.Mutex
 	by map[int64][]entry
-}{by: map[int64][]entry{}}
+}
 
 // holding counts active lock entries across all goroutines for fast-path checks.
 var holding atomic.Int64
@@ -299,6 +324,9 @@ func unheld(l *state, g int64) int {
 
 // add appends an entry to tracks for goroutine g (caller must lock tracks).
 func add(l *state, g int64, pc uintptr, read bool) {
+	if tracks.by == nil {
+		tracks.by = map[int64][]entry{}
+	}
 	tracks.by[g] = append(tracks.by[g], entry{lock: l, pc: pc, read: read})
 	holding.Add(1)
 }
@@ -356,8 +384,8 @@ func place(pc uintptr) string {
 	return text
 }
 
-// root is the repository root path prefix used to normalize file paths.
-var root = rooted()
+// root is the repository root path prefix used to normalize file paths, read on first use.
+var root = sync.OnceValue(rooted)
 
 // rooted returns the repository root prefix from this file's path.
 func rooted() string {
@@ -372,7 +400,8 @@ func rooted() string {
 // file formats a source file path relative to root or its package path.
 func file(name, pkg string) string {
 	name = filepath.ToSlash(name)
-	if rest, ok := strings.CutPrefix(name, root); ok && root != "" {
+	prefix := root()
+	if rest, ok := strings.CutPrefix(name, prefix); ok && prefix != "" {
 		return rest
 	}
 	return pkg + "/" + path.Base(name)
@@ -446,13 +475,14 @@ func Check(operation string) error {
 	if holding.Load() == 0 {
 		return nil
 	}
-	m := Mode(mode.Load())
+	m := Mode(mode().Load())
 	if m == Off {
 		return nil
 	}
 	var unknown []string
+	known := allowed()
 	for _, s := range sections(goid()) {
-		if !allowed[s] {
+		if !known[s] {
 			unknown = append(unknown, s)
 		}
 	}
@@ -469,16 +499,19 @@ func Check(operation string) error {
 	return nil
 }
 
-// warned tracks sections that already logged a warning in Warn mode.
-var warned = struct {
+// warned tracks sections that already logged a warning in Warn mode. The map is made on the first warning.
+var warned struct {
 	sync.Mutex
 	sections map[string]bool
-}{sections: map[string]bool{}}
+}
 
 // fresh records sections as warned and reports whether any were newly added.
 func fresh(sections []string) bool {
 	warned.Lock()
 	defer warned.Unlock()
+	if warned.sections == nil {
+		warned.sections = map[string]bool{}
+	}
 	added := false
 	for _, s := range sections {
 		if !warned.sections[s] {
@@ -511,8 +544,8 @@ func stack() []string {
 //go:embed allowlist.txt
 var allowlist string
 
-// allowed stores the parsed allowlist sections.
-var allowed = parse(allowlist)
+// allowed stores the parsed allowlist sections, parsed on first use.
+var allowed = sync.OnceValue(func() map[string]bool { return parse(allowlist) })
 
 // parse extracts non-empty, non-comment lines from allowlist text.
 func parse(text string) map[string]bool {

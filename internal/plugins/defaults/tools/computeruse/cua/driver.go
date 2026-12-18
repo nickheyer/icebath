@@ -12,7 +12,6 @@ import (
 	"maps"
 	"os"
 	"os/exec"
-	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
@@ -136,7 +135,7 @@ func telemetry(cfg *config.Config) map[string]string {
 	if cfg.GetBool(cuconfig.Telemetry) {
 		maps.Copy(vars, map[string]string{"CUA_DRIVER_RS_TELEMETRY_ENABLED": "true", "CUA_TELEMETRY_ENABLED": "true", "CUA_TELEMETRY": "", "DO_NOT_TRACK": ""})
 	} else {
-		maps.Copy(vars, cupackages.TelemetryOff)
+		maps.Copy(vars, cupackages.TelemetryOff())
 	}
 	return vars
 }
@@ -245,7 +244,8 @@ var (
 		{"serve", []string{"--socket", "--permission-mode", "--capability-manifest", "--approve-capability-manifest", "--embedded"}},
 		{"stop", []string{"--socket"}},
 	}
-	semver = regexp.MustCompile(`^v?([0-9]+)\.([0-9]+)\.([0-9]+)(?:[-+].*)?$`)
+	// semver takes the major, minor and patch numbers of a version with an optional leading v and any suffix.
+	semver = lazyRegexp(`^v?([0-9]+)\.([0-9]+)\.([0-9]+)(?:[-+].*)?$`)
 )
 
 // Contract reports whether a cua-driver binary satisfies icebath's version and CLI flag requirements.
@@ -283,7 +283,7 @@ func manifestReason(manifest map[string]any) string {
 		return "missing manifest output"
 	}
 	version, _ := manifest["binary_version"].(string)
-	m := semver.FindStringSubmatch(strings.TrimSpace(version))
+	m := semver().FindStringSubmatch(strings.TrimSpace(version))
 	if m == nil {
 		return "missing binary_version in manifest"
 	}
@@ -531,11 +531,12 @@ func (d *Driver) overlaid(ctx context.Context, cfg *config.Config, args []string
 	return out
 }
 
-var windowsAbsolute = regexp.MustCompile(`^[A-Za-z]:[\\/]`)
+// windowsAbsolute matches the drive letter, colon and separator that start an absolute Windows path.
+var windowsAbsolute = lazyRegexp(`^[A-Za-z]:[\\/]`)
 
 // wslPath translates a Windows drive path to a /mnt/<drive>/... path under WSL.
 func wslPath(path string) string {
-	if !windowsAbsolute.MatchString(path) || !wsl() {
+	if !windowsAbsolute().MatchString(path) || !wsl() {
 		return path
 	}
 	parts := []string{"/mnt", strings.ToLower(path[:1])}

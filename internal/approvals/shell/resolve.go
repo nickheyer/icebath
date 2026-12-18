@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"maps"
 	"math"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -233,7 +232,7 @@ type Function struct {
 }
 
 // Matches shell function headers (name () or function name) up to the opening brace or parenthesis.
-var functionDefinition = regexp.MustCompile(`(?:^|[\s;&|(){}` + "`" + `])(?:function[ \t]+([A-Za-z_][A-Za-z0-9_.:-]*)(?:[ \t]*\(\s*\))?|` +
+var functionDefinition = lazyRegexp(`(?:^|[\s;&|(){}` + "`" + `])(?:function[ \t]+([A-Za-z_][A-Za-z0-9_.:-]*)(?:[ \t]*\(\s*\))?|` +
 	`([A-Za-z_][A-Za-z0-9_.:-]*)[ \t]*\(\s*\))\s*[{(]`)
 
 // Functions returns the functions text defines, in order.
@@ -242,7 +241,7 @@ func Functions(text string) []Function {
 		return nil
 	}
 	var out []Function
-	for _, m := range functionDefinition.FindAllStringSubmatchIndex(text, -1) {
+	for _, m := range functionDefinition().FindAllStringSubmatchIndex(text, -1) {
 		name := ""
 		switch {
 		case m[2] >= 0:
@@ -324,7 +323,7 @@ func (l Lexer) assigned(text string) (variables, aliases map[string][]string) {
 }
 
 // Matches a variable reference: $NAME, ${NAME}, and the special parameters.
-var reference = regexp.MustCompile(`\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*)|\{?([0-9@*#?$!-])\}?)`)
+var reference = lazyRegexp(`\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*)|\{?([0-9@*#?$!-])\}?)`)
 
 // selfReferences locates references to variable name ($NAME or ${NAME}) inside an assigned value, representing the prior value before
 // assignment. operated is true when an operator is applied (${NAME:-x}, ${#NAME}, ${!NAME}), preventing plain value substitution.
@@ -332,7 +331,7 @@ func selfReferences(value, name string) (spans [][2]int, operated bool) {
 	if !strings.Contains(value, "$") {
 		return nil, false
 	}
-	for _, m := range reference.FindAllStringSubmatchIndex(value, -1) {
+	for _, m := range reference().FindAllStringSubmatchIndex(value, -1) {
 		if m[2] >= 0 && value[m[2]:m[3]] == name || m[4] >= 0 && value[m[4]:m[5]] == name {
 			spans = append(spans, [2]int{m[0], m[1]})
 		}
@@ -457,7 +456,7 @@ func (l Lexer) Expands(word string, variables map[string][]string) bool {
 				return true
 			}
 		case c == '$' && st.Kind == Char:
-			m := reference.FindStringSubmatchIndex(word[st.I:])
+			m := reference().FindStringSubmatchIndex(word[st.I:])
 			if m != nil && m[0] == 0 && (m[2] >= 0 || m[4] >= 0) {
 				name := word[st.I+max(m[2], m[4]) : st.I+max(m[3], m[5])]
 				if l.opaque(name) {
@@ -509,7 +508,7 @@ func (l Lexer) parameter(form string, variables map[string][]string) (values []s
 	}
 	inner := form[2 : len(form)-1]
 	switch {
-	case strings.HasPrefix(inner, "#") && len(inner) > 1 && variableName.MatchString(inner[1:]):
+	case strings.HasPrefix(inner, "#") && len(inner) > 1 && variableName().MatchString(inner[1:]):
 		name := inner[1:]
 		if l.opaque(name) {
 			return nil, false, true
@@ -532,7 +531,7 @@ func (l Lexer) parameter(form string, variables map[string][]string) (values []s
 			return nil, false, false
 		}
 		for _, target := range targets {
-			if !variableName.MatchString(target) || l.opaque(target) {
+			if !variableName().MatchString(target) || l.opaque(target) {
 				return nil, false, true
 			}
 			pointed, known := held(target)
@@ -838,7 +837,7 @@ func (l Lexer) substituteVariables(text string, variables map[string][]string) [
 		if st.Kind != Char || st.Quote == '\'' || text[st.I] != '$' || st.I < skip {
 			continue
 		}
-		m := reference.FindStringSubmatchIndex(text[st.I:])
+		m := reference().FindStringSubmatchIndex(text[st.I:])
 		if m != nil && m[0] == 0 && (m[2] >= 0 || m[4] >= 0) {
 			name := text[st.I+max(m[2], m[4]) : st.I+max(m[3], m[5])]
 			if len(variables[name]) == 0 {
@@ -1030,8 +1029,8 @@ func callBody(body string, args []string) string {
 		pairs = append(pairs, `"$`+strconv.Itoa(n)+`"`, arg, `"${`+strconv.Itoa(n)+`}"`, arg)
 	}
 	body = strings.NewReplacer(pairs...).Replace(body)
-	return reference.ReplaceAllStringFunc(body, func(ref string) string {
-		m := reference.FindStringSubmatch(ref)
+	return reference().ReplaceAllStringFunc(body, func(ref string) string {
+		m := reference().FindStringSubmatch(ref)
 		switch special := m[3]; {
 		case special == "@" || special == "*":
 			return quoted

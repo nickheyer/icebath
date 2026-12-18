@@ -2,6 +2,7 @@ package redact
 
 import (
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"github.com/dlclark/regexp2/v2"
@@ -24,26 +25,29 @@ const (
 var (
 	// Azure connection-string key/value matcher. With spaces around '=', requires a >=16-char base64 value containing a digit
 	// to avoid matching source code like "this.accountKey = x". SharedAccessSignature captures through its sig= parameter.
-	connKey = regexp2.MustCompile(pyCase(`(?<flag>(?<![^;,?&'"`+strs.SpaceClass+`])`+
+	connKey = compiled2(`(?<flag>(?<![^;,?&'"`+strs.SpaceClass+`])`+
 		`(?:AccountKey|SharedAccessKey|(?<sas>SharedAccessSignature))`+
 		`(?:=|(?>[ \t]*)=(?>[ \t]*)(?=[A-Za-z+/]*[0-9])(?=[A-Za-z0-9+/]{16,}={0,2}(?![`+pyWord+`.(]))))`+
 		`(?<value>(?(sas)(?>(?:(?!sig=)(?>[^;`+strs.SpaceClass+"'\"&),`|]+)&)*)(?:sig=)?(?>[^;"+strs.SpaceClass+"'\"&),`|]*)"+
-		`|[^;`+strs.SpaceClass+`'"&]+))`), regexp2.IgnoreCase)
+		`|[^;`+strs.SpaceClass+`'"&]+))`, regexp2.IgnoreCase)
 	// Gate regex checking whether text contains an Azure connection-string key.
-	connGate = regexp2.MustCompile(pyCase(`AccountKey|SharedAccessKey|SharedAccessSignature`), regexp2.IgnoreCase)
+	connGate = compiled2(`AccountKey|SharedAccessKey|SharedAccessSignature`, regexp2.IgnoreCase)
 
 	// Password key in a connection string, including '=' and surrounding horizontal whitespace.
-	kvPassword = regexp2.MustCompile(pyCase(kvBoundary+`(?:password|pwd)[ \t]*=[ \t]*`), regexp2.IgnoreCase)
+	kvPassword = compiled2(kvBoundary+`(?:password|pwd)[ \t]*=[ \t]*`, regexp2.IgnoreCase)
 	// Gate regex checking whether text contains a password= or pwd= assignment.
-	kvGate = regexp2.MustCompile(pyCase(`(?:password|pwd)`+blank+`*=`), regexp2.IgnoreCase)
+	kvGate = compiled2(`(?:password|pwd)`+blank+`*=`, regexp2.IgnoreCase)
 	// Companion key matcher to distinguish connection strings from prose (e.g., "the password= field") or standalone flags.
-	kvCompanion = regexp2.MustCompile(pyCase(kvBoundary+`(?:`+kvKeys+`)[ \t]*=`), regexp2.IgnoreCase)
+	kvCompanion = compiled2(kvBoundary+`(?:`+kvKeys+`)[ \t]*=`, regexp2.IgnoreCase)
 	// Semicolon followed by a recognized connection-string field, distinguishing ADO.NET/ODBC/JDBC from libpq values containing ';'.
-	kvSemicolon = regexp2.MustCompile(pyCase(`;[ \t]*(?:`+kvKeys+`|password|pwd|driver|encrypt|pooling|integrated`+blank+`+security|`+
+	kvSemicolon = compiled2(`;[ \t]*(?:`+kvKeys+`|password|pwd|driver|encrypt|pooling|integrated`+blank+`+security|`+
 		`trusted_connection|trustservercertificate|sslmode|ssl`+blank+`+mode|timeout|connect(?:ion)?`+blank+`+timeout|application`+blank+
-		`+name|search`+blank+`+path)[ \t]*=`), regexp2.IgnoreCase)
-	// Template interpolation slot ({0}, {pw}, {cfg['pw']}, {pw!r}); characters like @ $ & # or non-conversion '!' indicate ODBC literals.
-	formatSlot = wholeOf(`\{(?>`+blank+`*)(?:[A-Za-z0-9_](?>(?:[^;{}@$&#!]|![rsa](?=(?>`+blank+`*)[:}]))*))?\}`, regexp2.None)
+		`+name|search`+blank+`+path)[ \t]*=`, regexp2.IgnoreCase)
+	// Template interpolation slot ({0}, {pw}, {cfg['pw']}, {pw!r}), where characters like @ $ & # or a non-conversion '!' indicate
+	// ODBC literals.
+	formatSlot = sync.OnceValue(func() *whole {
+		return wholeOf(`\{(?>`+blank+`*)(?:[A-Za-z0-9_](?>(?:[^;{}@$&#!]|![rsa](?=(?>`+blank+`*)[:}]))*))?\}`, regexp2.None)
+	})
 )
 
 // Characters after a quote indicating it closes an outer wrapper string rather than appearing inside a password value.
@@ -125,13 +129,13 @@ func valueEnd(line string, i int, semicolon bool) int {
 // kvLine masks password values in a connection-string line when a companion key is present.
 // Skips empty values, libpq keys with whitespace only after '=', and code templates without nested password keys.
 func kvLine(line string, code bool) string {
-	if !hit(kvGate, line) || !hit(kvCompanion, line) {
+	if !hit(kvGate(), line) || !hit(kvCompanion(), line) {
 		return line
 	}
-	semicolon := hit(kvSemicolon, line)
+	semicolon := hit(kvSemicolon(), line)
 	// Byte spans [start, end, eqOffset] for each password key on the line.
 	var keys [][3]int
-	each(kvPassword, line, func(m *regexp2.Match) bool {
+	each(kvPassword(), line, func(m *regexp2.Match) bool {
 		start, length := m.ByteRange()
 		keys = append(keys, [3]int{start, start + length, start + strings.LastIndexByte(line[start:start+length], '=')})
 		return true
@@ -154,7 +158,7 @@ func kvLine(line string, code bool) string {
 		// Check whether a subsequent password key appears inside this value.
 		inside := i+1 < len(keys) && keys[i+1][2] < vend
 		if code && (strings.HasPrefix(bare, "{") || strings.HasPrefix(bare, "${")) && strings.HasSuffix(bare, "}") &&
-			(!semicolon || strings.HasPrefix(bare, "${") || full(formatSlot, bare)) && !inside {
+			(!semicolon || strings.HasPrefix(bare, "${") || full(formatSlot(), bare)) && !inside {
 			continue
 		}
 		masked := "***"

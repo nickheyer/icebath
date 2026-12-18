@@ -265,3 +265,132 @@ func TestRenewKeepsATokenInsideTheMarginWhenTheExchangeFails(t *testing.T) {
 		t.Fatalf("usableCached(key) = (%+v, %v), want token %q", got, usable, "expiring")
 	}
 }
+
+func TestUnconfiguredCopilotExchangesCopilotEnvToken(t *testing.T) {
+	calls := startExchangeProxy(t, "exchanged-copilot-token")
+	dir := t.TempDir()
+	t.Setenv(config.ManagedDirEnv, filepath.Join(dir, "managed"))
+	t.Setenv(config.ManagedSystemEnv, "")
+	t.Setenv(githubcopilotconfig.CopilotTokenEnv, "")
+	t.Setenv(githubcopilotconfig.GHTokenEnv, "gho_ignored-gh-token")
+	t.Setenv(githubcopilotconfig.GitHubTokenEnv, "")
+
+	cfg := config.New(filepath.Join(dir, "icebath"))
+	if err := cfg.Load(); err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.Use("default"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cfg.Close() })
+
+	s := &source{
+		config:   cfg,
+		tokens:   map[string]exchanged{},
+		failures: map[string]time.Time{},
+		lastErr:  map[string]string{},
+		locks:    map[string]*sync.Mutex{},
+		warned:   map[string]bool{},
+	}
+	account := credentials.Account{
+		Provider: provider.Instance{ID: githubcopilotconfig.CopilotName, Spec: provider.Spec{Name: githubcopilotconfig.CopilotName}},
+		Fields:   cfg.View("").Bare(),
+	}
+
+	// GH_TOKEN stays ignored when Copilot is not configured.
+	if _, ok := s.Credential(account); ok {
+		t.Fatal("Credential() accepted GH_TOKEN while Copilot was unconfigured")
+	}
+
+	// Setting COPILOT_GITHUB_TOKEN opts into token exchange and caches the exchanged token.
+	t.Setenv(githubcopilotconfig.CopilotTokenEnv, "gho_explicit-copilot-env")
+	cred, ok := s.Credential(account)
+	if !ok || cred.Token == nil {
+		t.Fatalf("Credential() = (%+v, %v), want usable OAuth token function", cred, ok)
+	}
+	got, err := cred.Token(t.Context())
+	if err != nil {
+		t.Fatalf("cred.Token() error = %v", err)
+	}
+	if got != "exchanged-copilot-token" {
+		t.Fatalf("cred.Token() = %q, want %q", got, "exchanged-copilot-token")
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("exchange calls = %d, want 1", calls.Load())
+	}
+	cached, ok := s.Credential(account)
+	if !ok || cached.APIKey != "exchanged-copilot-token" {
+		t.Fatalf("cached Credential() = (%+v, %v), want APIKey %q", cached, ok, "exchanged-copilot-token")
+	}
+}
+
+func TestCopilotProgramAccountUsesACPBinary(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv(config.ManagedDirEnv, filepath.Join(dir, "managed"))
+	t.Setenv(config.ManagedSystemEnv, "")
+	t.Setenv(githubcopilotconfig.CopilotTokenEnv, "gho_ignored-by-program-account")
+
+	cfg := config.New(filepath.Join(dir, "icebath"))
+	if err := cfg.Load(); err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.Use("default"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cfg.Close() })
+
+	binary, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.Set("providers.copilot."+providerconfig.Command, binary); err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.Set("providers.copilot.accounts.cli."+providerconfig.Program, githubcopilotconfig.Program); err != nil {
+		t.Fatal(err)
+	}
+
+	instance := provider.Instance{
+		ID:       githubcopilotconfig.CopilotName,
+		Spec:     provider.Spec{Name: githubcopilotconfig.CopilotName, ProcessCommand: "copilot"},
+		Settings: cfg.View("providers.copilot"),
+	}
+	account := credentials.Account{
+		Name:     "cli",
+		Provider: instance,
+		Fields:   cfg.View("providers.copilot.accounts.cli"),
+	}
+
+	s := &source{
+		config:   cfg,
+		tokens:   map[string]exchanged{},
+		failures: map[string]time.Time{},
+		lastErr:  map[string]string{},
+		locks:    map[string]*sync.Mutex{},
+		warned:   map[string]bool{},
+	}
+	if _, ok := s.Credential(account); ok {
+		t.Fatal("HTTP token source claimed a Copilot CLI program account")
+	}
+
+	cred, ok := (acp{}).Credential(account)
+	if !ok {
+		t.Fatal("acp.Credential() = false, want true when executable exists")
+	}
+	if !cred.Program || cred.BaseURL != githubcopilotconfig.ACPBaseURL || cred.Auth != provider.AuthOAuth || cred.Source != binary {
+		t.Fatalf("acp.Credential() = %+v, want Program=true BaseURL=%q Auth=%q Source=%q",
+			cred, githubcopilotconfig.ACPBaseURL, provider.AuthOAuth, binary)
+	}
+
+	missing := filepath.Join(dir, "does-not-exist")
+	if err := cfg.Set("providers.copilot."+providerconfig.Command, missing); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := (acp{}).Credential(account); ok {
+		t.Fatal("acp.Credential() = true for missing executable, want false")
+	}
+	why, explained := (acp{}).Why(account)
+	if !explained || !strings.Contains(why, missing) {
+		t.Fatalf("acp.Why() = (%q, %v), want explanation naming %q", why, explained, missing)
+	}
+}

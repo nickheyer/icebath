@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/http"
 	"net/url"
 	"os"
 	"strings"
@@ -57,5 +58,46 @@ func TestSaid(t *testing.T) {
 	}
 	if got := Said(errors.New("no answer from 10.1.2.3:8644"), "http://10.1.2.3:8644", "${BASE}").Error(); strings.Contains(got, "10.1.2.3") {
 		t.Errorf("Said(host) = %q still contains host", got)
+	}
+}
+
+// TestProxyChoicesListsEveryProxyTheSelectorCanPick verifies that ProxyChoices lists the http and https proxies whatever NO_PROXY
+// says, leaves out an HTTP_PROXY refused under CGI, and returns a selector that still honours NO_PROXY.
+func TestProxyChoicesListsEveryProxyTheSelectorCanPick(t *testing.T) {
+	values := map[string]string{"HTTP_PROXY": "http://plain.example.test:3128", "HTTPS_PROXY": "secure.example.test:3129", "NO_PROXY": "*"}
+	env := Env(func(name string) string { return values[name] })
+	pick, choices := ProxyChoices(env)
+	var hosts []string
+	for _, choice := range choices {
+		hosts = append(hosts, choice.Scheme+"://"+choice.Host)
+	}
+	if want := []string{"http://plain.example.test:3128", "http://secure.example.test:3129"}; strings.Join(hosts, " ") != strings.Join(want, " ") {
+		t.Errorf("ProxyChoices listed %v, want %v", hosts, want)
+	}
+	request := &http.Request{URL: &url.URL{Scheme: "https", Host: "site.example.test"}}
+	if via, err := pick(request); err != nil || via != nil {
+		t.Errorf("selector under NO_PROXY=* picked %v, %v, want no proxy", via, err)
+	}
+	values["NO_PROXY"] = ""
+	values["REQUEST_METHOD"] = "GET"
+	pick, choices = ProxyChoices(env)
+	if len(choices) != 1 || choices[0].Host != "secure.example.test:3129" {
+		t.Errorf("ProxyChoices under CGI listed %v, want only the HTTPS proxy", choices)
+	}
+	if via, err := pick(request); err != nil || via == nil || via.Host != "secure.example.test:3129" {
+		t.Errorf("selector under CGI picked %v, %v for an https request, want the HTTPS proxy", via, err)
+	}
+}
+
+func TestLoopback(t *testing.T) {
+	for _, host := range []string{"localhost:8080", "[::1]:80", "::1%lo", "localhost.", "::ffff:127.0.0.1"} {
+		if !Loopback(host) {
+			t.Errorf("Loopback(%q) = false, want true", host)
+		}
+	}
+	for _, host := range []string{".localhost", "example.com", "10.0.0.1"} {
+		if Loopback(host) {
+			t.Errorf("Loopback(%q) = true, want false", host)
+		}
 	}
 }

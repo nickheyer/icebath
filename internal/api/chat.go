@@ -261,7 +261,6 @@ func (a *API) chatCompletions(w http.ResponseWriter, r *http.Request, cfg *confi
 		if err := a.refusing(cfg); err != nil {
 			return err
 		}
-		defer a.attend()()
 		session, err := place()
 		if err != nil {
 			return err
@@ -270,6 +269,7 @@ func (a *API) chatCompletions(w http.ResponseWriter, r *http.Request, cfg *confi
 		if answered, err := a.botChatStream(w, r, cfg, session, given, ask, id, model, created, headers); answered || err != nil {
 			return err
 		}
+		defer a.attend()()
 		return a.chatStream(w, r, cfg, ask, id, model, created, headers)
 	}
 	ask.unattended, ask.whole = true, true
@@ -286,6 +286,7 @@ func (a *API) chatCompletions(w http.ResponseWriter, r *http.Request, cfg *confi
 		if status, answer, answered, err := a.botChatCompletion(ctx, cfg, session, given, ask, id, model, created, headers); answered || err != nil {
 			return status, headers, answer, err
 		}
+		defer a.attend()()
 		t, err := a.begin(ctx, cfg, ask)
 		if err != nil {
 			return 0, nil, nil, err

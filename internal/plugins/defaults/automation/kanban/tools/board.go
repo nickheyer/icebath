@@ -120,8 +120,8 @@ func (r registrant) create(ctx context.Context, c *call) (string, error) {
 		return "", refused(fmt.Sprintf("Unknown profile %s. Available profiles: %s.", assignee, strs.And(profiles)))
 	}
 	effort := strings.ToLower(c.text("reasoning_effort"))
-	if effort != "" && !slices.Contains(efforts, effort) {
-		return "", refused("reasoning_effort must be one of " + strings.Join(efforts, ", "))
+	if allowed := efforts(); effort != "" && !slices.Contains(allowed, effort) {
+		return "", refused("reasoning_effort must be one of " + strings.Join(allowed, ", "))
 	}
 	spec := board.Spec{Title: title, Body: c.kept("body"), Assignee: assignee, Tenant: c.text("tenant"), Key: c.text("idempotency_key"),
 		Model: model, Provider: provider, Effort: effort, Contract: c.text("completion_contract"), CreatedBy: c.actor,

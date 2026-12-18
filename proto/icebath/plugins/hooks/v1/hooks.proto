@@ -289,6 +289,8 @@ message Run {
   string stderr = 7;
   // Parsed directive JSON returned by the hook; empty if none.
   string directive = 8;
+  // True if stdout or stderr exceeded the 1 MB capture limit.
+  bool truncated = 9;
 }
 
 message TestRequest {

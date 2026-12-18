@@ -2,7 +2,6 @@ package sessions
 
 import (
 	"context"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -126,11 +125,11 @@ const searchSpecial = `+{}():"^@/#&|~[]<>,;!?$=\'`
 
 var (
 	// quotedPhrase matches balanced double-quoted phrases left-to-right.
-	quotedPhrase = regexp.MustCompile(`"[^"]*"`)
+	quotedPhrase = lazyRegexp(`"[^"]*"`)
 	// starRun matches consecutive asterisks to collapse into a single '*'.
-	starRun = regexp.MustCompile(`\*+`)
+	starRun = lazyRegexp(`\*+`)
 	// compoundTerm matches dot-, underscore-, or dash-joined identifiers to wrap in quotes as phrases.
-	compoundTerm = regexp.MustCompile(`(^|[^\p{L}\p{N}_])([\p{L}\p{N}_]+(?:[._-][\p{L}\p{N}_]+)+)`)
+	compoundTerm = lazyRegexp(`(^|[^\p{L}\p{N}_])([\p{L}\p{N}_]+(?:[._-][\p{L}\p{N}_]+)+)`)
 )
 
 // operators lists case-sensitive boolean search keywords.
@@ -146,7 +145,7 @@ var cjkRanges = [][2]rune{{0x4E00, 0x9FFF}, {0x3400, 0x4DBF}, {0x20000, 0x2A6DF}
 func Sanitize(query string) string {
 	query = strs.Head(query, MaxSearchQuery)
 	var phrases []string
-	text := quotedPhrase.ReplaceAllStringFunc(query, func(phrase string) string {
+	text := quotedPhrase().ReplaceAllStringFunc(query, func(phrase string) string {
 		phrases = append(phrases, phrase)
 		return heldPhrase(len(phrases) - 1)
 	})
@@ -154,10 +153,10 @@ func Sanitize(query string) string {
 	if strings.ContainsRune(text, '%') && !strings.ContainsFunc(text, IsCJK) {
 		text = blankRunes(text, func(r rune) bool { return r == '%' })
 	}
-	text = dropWordStars(starRun.ReplaceAllString(text, "*"))
+	text = dropWordStars(starRun().ReplaceAllString(text, "*"))
 	text = dropLeadingOperator(strings.TrimFunc(text, spaced))
 	text = dropTrailingOperator(strings.TrimFunc(text, spaced))
-	text = compoundTerm.ReplaceAllString(text, `${1}"${2}"`)
+	text = compoundTerm().ReplaceAllString(text, `${1}"${2}"`)
 	for i, phrase := range phrases {
 		text = strings.ReplaceAll(text, heldPhrase(i), phrase)
 	}

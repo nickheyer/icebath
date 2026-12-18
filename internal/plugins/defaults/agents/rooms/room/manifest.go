@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"regexp"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -36,10 +35,10 @@ const (
 )
 
 // fileID matches valid room attachment IDs (`att_` plus 32 lowercase hex digits).
-var fileID = regexp.MustCompile(`^att_[0-9a-f]{32}$`)
+var fileID = lazyRegexp(`^att_[0-9a-f]{32}$`)
 
 // fileType matches valid lowercase media types (e.g., `image/png`).
-var fileType = regexp.MustCompile(`^[a-z0-9][a-z0-9!#$&^_.+-]*/[a-z0-9][a-z0-9!#$&^_.+-]*$`)
+var fileType = lazyRegexp(`^[a-z0-9][a-z0-9!#$&^_.+-]*/[a-z0-9][a-z0-9!#$&^_.+-]*$`)
 
 // File describes a file attachment recorded on a room message or reply event.
 type File struct {
@@ -60,13 +59,13 @@ type Bound struct {
 func (f File) Check() error {
 	name := strings.TrimSpace(f.Name)
 	switch {
-	case !fileID.MatchString(f.ID):
+	case !fileID().MatchString(f.ID):
 		return refuse(causeFile, "%q is not a valid room file ID. Use the ID returned by the upload.", f.ID)
 	case f.Kind != FileImage && f.Kind != FilePDF && f.Kind != FileOther:
 		return refuse(causeFile, "File %s has unsupported kind %q (expected image, pdf, or file).", f.Name, f.Kind)
 	case f.Size <= 0 || f.Size > MaxFileBytes:
 		return refuse(causeFile, "File %s is empty or exceeds the %d-byte limit per file.", f.Name, MaxFileBytes)
-	case utf8.RuneCountInString(f.Mime) > maxFileType || !fileType.MatchString(f.Mime):
+	case utf8.RuneCountInString(f.Mime) > maxFileType || !fileType().MatchString(f.Mime):
 		return refuse(causeFile, "File %s requires a lowercase media type such as image/png.", f.Name)
 	case f.Kind == FileImage && !strings.HasPrefix(f.Mime, "image/"):
 		return refuse(causeFile, "Image file %s must use an image/* media type.", f.Name)

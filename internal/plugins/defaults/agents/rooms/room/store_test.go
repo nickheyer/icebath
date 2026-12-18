@@ -2175,7 +2175,7 @@ func TestTheFilesOfRooms(t *testing.T) {
 	t.Run("idempotent upload deduplication and validation", func(t *testing.T) {
 		kept, err := s.Put(ctx, Upload{Room: "files", ID: "up-1", Name: "dir/notes.txt", Data: notes})
 		testOK(t, "uploading file", err)
-		testTrue(t, "generated attachment ID format", fileID.MatchString(kept.ID))
+		testTrue(t, "generated attachment ID format", fileID().MatchString(kept.ID))
 		testDeep(t, "uploaded file metadata", kept, File{ID: kept.ID, Kind: FileOther, Name: "notes.txt", Size: size, Mime: "text/plain"})
 		state, event, blob, expires := testRow(t, s, kept.ID)
 		testTrue(t, "new upload state and TTL", state == "uploaded" && event == "" &&

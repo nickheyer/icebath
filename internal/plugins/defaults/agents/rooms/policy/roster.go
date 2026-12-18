@@ -36,7 +36,7 @@ func Seat(members []room.Member, seat func(profile string) error) ([]room.Member
 		case !shaped(member.Handle):
 			return nil, refused("%s is not a valid member handle. Handles must start with a letter or digit and use up to %d letters, "+
 				"digits, dots, dashes, underscores, or colons.", strconv.Quote(member.Handle), maxID)
-		case everyone[handle]:
+		case everyone()[handle]:
 			return nil, refused("@%s is reserved to address all members at once.", member.Handle)
 		case handles[handle]:
 			return nil, refused("Duplicate handle @%s. Handles must be unique (case-insensitive).", member.Handle)

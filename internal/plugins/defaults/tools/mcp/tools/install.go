@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -263,11 +262,12 @@ func (m *Manager) SetFilter(cfg *config.Config, name, mode string, values []stri
 	return m.keepFields(cfg, name, fields)
 }
 
-var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+// envName matches a profile variable name: letters, digits, and underscores, not starting with a digit.
+var envName = lazyRegexp(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 // SetValue stores or removes (when empty) a profile variable referenced as ${NAME} in server configurations.
 func (m *Manager) SetValue(cfg *config.Config, name, value string) error {
-	if !envName.MatchString(name) {
+	if !envName().MatchString(name) {
 		return fmt.Errorf("“%s” is not a valid variable name. Use letters, digits, and underscores, and do not start with a digit.", name)
 	}
 	var kept any = value
@@ -421,7 +421,8 @@ func replaceRef(v any, name, value string) any {
 	return v
 }
 
-var shaRef = regexp.MustCompile(`^[0-9a-f]{7,40}$`)
+// shaRef matches a git ref written as an abbreviated or full commit hash.
+var shaRef = lazyRegexp(`^[0-9a-f]{7,40}$`)
 
 // GitInstall clones a catalog entry's repository at its pinned ref and runs bootstrap steps, streaming output to out.
 func (m *Manager) GitInstall(ctx context.Context, cfg *config.Config, entry mcp.Entry, out *bytes.Buffer) (string, error) {
@@ -501,7 +502,7 @@ func (m *Manager) GitInstall(ctx context.Context, cfg *config.Config, entry mcp.
 		}
 		return err
 	}
-	sha := shaRef.MatchString(install.Ref)
+	sha := shaRef().MatchString(install.Ref)
 	if !sha {
 		if run("clone", "--depth", "1", "--branch", install.Ref, "--", install.URL, dest) != nil {
 			os.RemoveAll(dest)

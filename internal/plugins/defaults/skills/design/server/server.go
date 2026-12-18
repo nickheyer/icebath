@@ -43,9 +43,11 @@ func (s *service) Status(ctx context.Context, request *designv1.StatusRequest) (
 	}
 	response := &designv1.StatusResponse{Checks: packs.On(cfg, packs.Impeccable) && !packs.HooksOff(cfg), Overrides: packs.Overrides(cfg),
 		LintEverywhere: cfg.GetBool(designconfig.HallmarkLint), LintProjects: cfg.GetStringSlice(designconfig.HallmarkLintProjects)}
+	manifests := s.packs.Manifests(cfg)
 	for _, pack := range packs.List() {
+		manifest := manifests[pack.Name]
 		response.Packs = append(response.Packs, &designv1.Pack{Name: pack.Name, Title: pack.Title, About: pack.About,
-			Version: pack.Manifest.Version, License: pack.Manifest.License, Homepage: pack.Manifest.Homepage, Author: pack.Manifest.Author.Name,
+			Version: manifest.Version, License: manifest.License, Homepage: manifest.Homepage, Author: manifest.Author.Name,
 			On: cfg.GetBool(pack.Key), Skills: served[pack.Name]})
 	}
 	if tree, err := s.packs.Tree(cfg); err == nil {
@@ -57,9 +59,10 @@ func (s *service) Status(ctx context.Context, request *designv1.StatusRequest) (
 	if report, err := s.verbs.Engine(ctx, cfg, false); err == nil {
 		response.Engine = engineMessage(report)
 	}
+	titles, words := packs.CheckTitles(), packs.OutcomeWords()
 	for _, t := range s.packs.Tallies() {
 		response.Tallies = append(response.Tallies, &designv1.Tally{Check: t.Check, Outcome: t.Outcome, Count: int32(t.Count),
-			Said: packs.CheckTitles[t.Check] + ": " + strconv.Itoa(t.Count) + " " + packs.OutcomeWords[t.Outcome]})
+			Said: titles[t.Check] + ": " + strconv.Itoa(t.Count) + " " + words[t.Outcome]})
 	}
 	return response, nil
 }

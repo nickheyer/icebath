@@ -102,6 +102,19 @@ func (s *Scroller) OnRail(x, y int) bool {
 	return s.railed && s.On(x, y) && x >= s.x+s.w-space.Rail
 }
 
+// Text returns the columns [from, to) of card row y that hold the block's rows, short of its scrollbar rail, and false when y is
+// outside the laid block.
+func (s *Scroller) Text(y int) (from, to int, ok bool) {
+	if !s.laid || y < s.y || y >= s.y+s.h {
+		return 0, 0, false
+	}
+	to = s.x + s.w
+	if s.railed {
+		to -= space.Rail
+	}
+	return s.x, to, true
+}
+
 // Grabs reports whether pressing at (x, y) starts a scrollbar thumb drag.
 func (s *Scroller) Grabs(x, y int) bool {
 	return s.OnRail(x, y) && s.bar.OnTrack(y-s.y)

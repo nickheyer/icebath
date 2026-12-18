@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 
@@ -37,6 +38,10 @@ type remoteKernel struct {
 	pid   string
 	token string
 	reads reads
+	// released is set when the owning session ends while attached, and stopped closes once to wake polling cells.
+	released atomic.Bool
+	stopOnce sync.Once
+	stopped  chan struct{}
 	// Protected by remotes.mu.
 	used     time.Time
 	idle     time.Duration
@@ -81,6 +86,22 @@ func (k *remoteKernel) kill() {
 	}
 }
 
+// terminate kills the remote kernel process, deletes its directory, and clears its fields so later calls are no-ops. Caller must hold k.run.
+func (k *remoteKernel) terminate() {
+	k.kill()
+	k.env, k.dir, k.pid, k.token = nil, "", "", ""
+}
+
+// signal marks the kernel released and closes stopped once so any waiting cell returns promptly.
+func (k *remoteKernel) signal() {
+	k.released.Store(true)
+	k.stopOnce.Do(func() {
+		if k.stopped != nil {
+			close(k.stopped)
+		}
+	})
+}
+
 // remotes tracks active remote sandbox kernels.
 type remotes struct {
 	mu    sync.Mutex
@@ -90,26 +111,32 @@ type remotes struct {
 
 func (rs *remotes) shutdown(pick func(owner string) bool) {
 	rs.mu.Lock()
-	var doomed []*remoteKernel
+	var idle []*remoteKernel
 	for k, kernel := range rs.held {
 		if pick == nil || pick(k.owner) {
-			doomed = append(doomed, kernel)
 			delete(rs.held, k)
+			if kernel.attached == 0 {
+				idle = append(idle, kernel)
+			} else {
+				kernel.signal()
+			}
 		}
 	}
 	rs.mu.Unlock()
-	for _, kernel := range doomed {
-		kernel.kill()
+	for _, kernel := range idle {
+		kernel.run.Lock()
+		kernel.terminate()
+		kernel.run.Unlock()
 	}
 }
 
+// discard removes kernel from held while callers holding kernel.run call kernel.terminate() directly.
 func (rs *remotes) discard(kernel *remoteKernel) {
 	rs.mu.Lock()
 	if rs.held[kernel.key] == kernel {
 		delete(rs.held, kernel.key)
 	}
 	rs.mu.Unlock()
-	kernel.kill()
 }
 
 // sandboxTemp returns the remote sandbox temp directory, defaulting to /tmp if unset or relative.
@@ -219,7 +246,7 @@ func (r *registrant) acquireRemote(call *tools.Call, k remoteKey, reset bool) (*
 	}
 	if kernel == nil {
 		rs.order++
-		kernel = &remoteKernel{key: k, pinned: call.Env.Delegated != nil, order: rs.order}
+		kernel = &remoteKernel{key: k, pinned: call.Env.Delegated != nil, order: rs.order, stopped: make(chan struct{})}
 		rs.held[k] = kernel
 	}
 	kernel.used, kernel.idle = now, idle
@@ -242,7 +269,9 @@ func (r *registrant) acquireRemote(call *tools.Call, k remoteKey, reset bool) (*
 	}
 	rs.mu.Unlock()
 	for _, old := range doomed {
-		old.kill()
+		old.run.Lock()
+		old.terminate()
+		old.run.Unlock()
 	}
 	return kernel, reseted
 }
@@ -255,7 +284,9 @@ func (r *registrant) detachRemote(kernel *remoteKernel) {
 	orphaned := kernel.attached == 0 && rs.held[kernel.key] != kernel
 	rs.mu.Unlock()
 	if orphaned {
-		kernel.kill()
+		kernel.run.Lock()
+		kernel.terminate()
+		kernel.run.Unlock()
 	}
 }
 
@@ -267,6 +298,9 @@ type remoteReply struct {
 
 // cell writes a cell request file and polls for the result file.
 func (k *remoteKernel) cell(ctx context.Context, rs *remotes, code string, timeout time.Duration) (string, remoteReply, error) {
+	if k.released.Load() {
+		return "released", remoteReply{}, nil
+	}
 	rs.mu.Lock()
 	k.seq++
 	seq := fmt.Sprintf("%06d", k.seq)
@@ -281,6 +315,9 @@ func (k *remoteKernel) cell(ctx context.Context, rs *remotes, code string, timeo
 	cells, name := strs.Quote(k.dir+"/cells"), strs.Quote("cell_res_"+seq+".json")
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
+		if k.released.Load() {
+			return "released", remoteReply{}, nil
+		}
 		if out, err := k.sh(fmt.Sprintf("cat %s/%s 2>/dev/null", cells, name), 20*time.Second); err == nil && strings.TrimSpace(out) != "" {
 			var got remoteReply
 			status := "protocol-error"
@@ -300,10 +337,24 @@ func (k *remoteKernel) cell(ctx context.Context, rs *remotes, code string, timeo
 		select {
 		case <-ctx.Done():
 			return "interrupted", remoteReply{}, nil
+		case <-k.stopped:
+			return "released", remoteReply{}, nil
 		case <-time.After(cellPoll):
 		}
 	}
 	return "timeout", remoteReply{}, nil
+}
+
+// sessionEndedResult returns the execute_code result reported when a session closes while a remote cell is starting or running.
+func sessionEndedResult(start time.Time, reused, reseted bool) *result {
+	note := "Session ended. The remote session kernel was stopped."
+	return &result{
+		Status:   "error",
+		ExitCode: -1,
+		Error:    note,
+		Duration: rounded(time.Since(start).Seconds()),
+		Kernel:   &kernelInfo{Remote: true, Reused: reused, StateReset: reseted, Ended: true, StateLost: true, Note: note},
+	}
 }
 
 // remoteCell executes code in a persistent remote kernel, returning nil if no kernel could be started.
@@ -315,23 +366,24 @@ func (r *registrant) remoteCell(ctx context.Context, call *tools.Call, lease *te
 	defer r.detachRemote(kernel)
 	kernel.run.Lock()
 	defer kernel.run.Unlock()
+	if kernel.released.Load() {
+		return sessionEndedResult(start, false, reseted), nil
+	}
 	reused := kernel.pid != ""
 	lost := false
 	if reused && (kernel.env != lease.Env || !kernel.alive()) {
-		kernel.kill()
-		kernel.env, kernel.dir, kernel.pid, kernel.token = nil, "", "", ""
+		kernel.terminate()
 		reused, lost = false, true
 	}
 	if kernel.pid == "" {
 		idle := call.Env.Config.GetDuration(codeconfig.KernelIdleTimeout)
 		if !r.spawnRemote(ctx, call, lease.Env, kernel, set, idle) {
-			r.remotes.mu.Lock()
-			if r.remotes.held[kernel.key] == kernel {
-				delete(r.remotes.held, kernel.key)
-			}
-			r.remotes.mu.Unlock()
+			r.remotes.discard(kernel)
 			return nil, nil
 		}
+	}
+	if kernel.released.Load() {
+		return sessionEndedResult(start, reused, reseted), nil
 	}
 	rpc := strs.Quote(kernel.dir + "/rpc")
 	kernel.sh(fmt.Sprintf("rm -f %s/req_* %s/res_*", rpc, rpc), 10*time.Second)
@@ -339,9 +391,10 @@ func (r *registrant) remoteCell(ctx context.Context, call *tools.Call, lease *te
 	a := &authority{ctx: ctx, call: call, reads: &kernel.reads}
 	a.active.Store(true)
 	stop, done := make(chan struct{}), make(chan struct{})
+	rpcEnv, rpcDir, rpcToken := kernel.env, kernel.dir+"/rpc", kernel.token
 	go func() {
 		defer close(done)
-		poll(ctx, kernel.env, kernel.dir+"/rpc", kernel.token, b, stop, func(_ context.Context, name string, args json.RawMessage) string {
+		poll(ctx, rpcEnv, rpcDir, rpcToken, b, stop, func(_ context.Context, name string, args json.RawMessage) string {
 			return a.dispatch(r, name, args)
 		})
 	}()
@@ -354,6 +407,7 @@ func (r *registrant) remoteCell(ctx context.Context, call *tools.Call, lease *te
 	}
 	if err != nil {
 		r.remotes.discard(kernel)
+		kernel.terminate()
 		return nil, err
 	}
 	kernel.reads.onto(call)
@@ -367,8 +421,14 @@ func (r *registrant) remoteCell(ctx context.Context, call *tools.Call, lease *te
 	res.Output, res.stdout = r.truncate(ctx, cfg, call.Env, clean(cfg, output))
 	res.Duration = rounded(time.Since(start).Seconds())
 	switch status {
+	case "released":
+		info.Ended, info.StateLost, res.ExitCode = true, true, -1
+		info.Note = "Session ended. The remote session kernel was stopped."
+		res.Error = info.Note
+		return res, nil
 	case "timeout", "interrupted", "protocol-error", "no-result":
 		r.remotes.discard(kernel)
+		kernel.terminate()
 		info.Ended, info.StateLost, res.ExitCode = true, true, -1
 		info.Note = "Remote kernel protocol failure. Kernel killed, state lost."
 		switch status {
@@ -385,6 +445,7 @@ func (r *registrant) remoteCell(ctx context.Context, call *tools.Call, lease *te
 		return res, nil
 	case "exit":
 		r.remotes.discard(kernel)
+		kernel.terminate()
 		info.Ended = true
 	}
 	r.remotes.mu.Lock()

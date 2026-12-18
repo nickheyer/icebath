@@ -1,19 +1,10 @@
 package config
 
 import (
-	"runtime"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 )
-
-// MaxWait is the maximum timeout supported across platforms: a DWORD of milliseconds on Windows, one year elsewhere.
-var MaxWait = func() time.Duration {
-	if runtime.GOOS == "windows" {
-		return (0xFFFFFFFF - 1000) / 1000 * time.Second
-	}
-	return 365 * 24 * time.Hour
-}()
 
 func Register(cfg *config.Config, transports func(values *config.Config) []config.Option) {
 	unattended := config.Options(

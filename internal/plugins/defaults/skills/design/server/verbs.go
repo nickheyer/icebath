@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	designconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/design/config"
@@ -163,17 +164,19 @@ func (v *Verbs) Engine(ctx context.Context, cfg *config.Config, install bool) (E
 	return EngineReport{Engine: found, Pinned: resolver.Pinned(), Asset: resolver.Asset(), Cache: resolver.Cache(), Passed: passed, Err: err}, nil
 }
 
-// Descriptions of where the Impeccable engine was found.
-var sources = map[string]string{engine.Named: "configured in settings", engine.Bundled: "bundled with the skill",
-	engine.Home: "installed in your home folder", engine.Cached: "a verified cached download",
-	engine.Path: "found on PATH", engine.Downloaded: "downloaded and verified"}
+// Descriptions of where the Impeccable engine was found, built on first use.
+var sources = sync.OnceValue(func() map[string]string {
+	return map[string]string{engine.Named: "configured in settings", engine.Bundled: "bundled with the skill",
+		engine.Home: "installed in your home folder", engine.Cached: "a verified cached download",
+		engine.Path: "found on PATH", engine.Downloaded: "downloaded and verified"}
+})
 
 func engineText(report EngineReport) string {
 	if report.Err != nil {
 		return report.Err.Error() + "\n/design engine install downloads engine " + report.Pinned + " (" + report.Asset + ") and verifies " +
 			"its checksum."
 	}
-	said := "Impeccable engine: " + report.Engine.Program + " (" + sources[report.Engine.Source] + ")."
+	said := "Impeccable engine: " + report.Engine.Program + " (" + sources()[report.Engine.Source] + ")."
 	if report.Engine.Version != "" {
 		said += " Reported version: " + report.Engine.Version + " (pinned: " + report.Pinned + ")."
 	}
@@ -186,14 +189,16 @@ func engineText(report EngineReport) string {
 // status formats the current pack, engine, and Hallmark lint status.
 func (v *Verbs) status(ctx context.Context, cfg *config.Config) string {
 	var lines []string
+	manifests := v.packs.Manifests(cfg)
 	for _, pack := range packs.List() {
 		state := "off"
 		if cfg.GetBool(pack.Key) {
 			state = "on"
 		}
-		line := fmt.Sprintf("%s %s is %s. %s", pack.Title, pack.Manifest.Version, state, pack.About)
-		if pack.Manifest.License != "" {
-			line += " License: " + pack.Manifest.License + "."
+		manifest := manifests[pack.Name]
+		line := fmt.Sprintf("%s %s is %s. %s", pack.Title, manifest.Version, state, pack.About)
+		if manifest.License != "" {
+			line += " License: " + manifest.License + "."
 		}
 		lines = append(lines, line)
 	}
@@ -204,7 +209,7 @@ func (v *Verbs) status(ctx context.Context, cfg *config.Config) string {
 			lines = append(lines, "Impeccable engine "+report.Pinned+" is not installed; edit checks are skipped until installed. Run "+
 				"/design engine install to download it.")
 		} else {
-			lines = append(lines, "Impeccable engine: "+report.Engine.Program+" ("+sources[report.Engine.Source]+").")
+			lines = append(lines, "Impeccable engine: "+report.Engine.Program+" ("+sources()[report.Engine.Source]+").")
 		}
 		if packs.HooksOff(cfg) {
 			lines = append(lines, "Impeccable edit checks are disabled.")

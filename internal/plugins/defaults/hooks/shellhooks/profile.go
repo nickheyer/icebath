@@ -16,16 +16,15 @@ func registerProfile(registry *profile.Registry, cfg *config.Config, shell *hook
 }
 
 func (p profileHost) Stop(name string) error {
-	p.shell.Evict(p.config, name, true)
+	p.shell.Flush(p.config, name)
 	return nil
 }
 
 func (p profileHost) Delete(name string) error {
-	p.shell.Evict(p.config, name, false)
+	p.shell.Forget(p.config, name)
 	return nil
 }
 
-func (p profileHost) Move(old, _ string) ([]string, error) {
-	p.shell.Evict(p.config, old, false)
-	return nil, nil
+func (p profileHost) Move(old, renamed string) ([]string, error) {
+	return p.shell.Rename(p.config, old, renamed)
 }

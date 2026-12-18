@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"time"
 
@@ -14,7 +13,8 @@ import (
 // breadcrumbAge is the retention window for per-terminal last-session breadcrumbs.
 const breadcrumbAge = 30 * 24 * time.Hour
 
-var unsafeName = regexp.MustCompile(`[^A-Za-z0-9._-]`)
+// unsafeName matches each character not allowed in a terminal identifier filename.
+var unsafeName = lazyRegexp(`[^A-Za-z0-9._-]`)
 
 // paneVariables lists terminal multiplexer/emulator environment variables checked in priority order.
 var paneVariables = []string{"ZELLIJ_PANE_ID", "TMUX_PANE", "KITTY_WINDOW_ID", "WEZTERM_PANE", "TERM_SESSION_ID", "WT_SESSION"}
@@ -36,7 +36,7 @@ func TerminalID() string {
 
 // clean sanitizes a terminal identifier into a filename-safe string capped at 120 bytes.
 func clean(name string) string {
-	name = strings.Trim(unsafeName.ReplaceAllString(name, "-"), "/")
+	name = strings.Trim(unsafeName().ReplaceAllString(name, "-"), "/")
 	if len(name) > 120 {
 		name = name[:120]
 	}

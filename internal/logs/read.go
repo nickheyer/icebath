@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -68,9 +67,9 @@ func Weight(word string) (string, bool) {
 
 var (
 	// stamped matches a leading timestamp, optionally bracketed.
-	stamped = regexp.MustCompile(`^\[?(\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:[.,]\d+)?(?:Z|[+-]\d{2}:?\d{2})?)\]?\s*`)
+	stamped = lazyRegexp(`^\[?(\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:[.,]\d+)?(?:Z|[+-]\d{2}:?\d{2})?)\]?\s*`)
 	// weighed matches a log level token following the timestamp.
-	weighed = regexp.MustCompile(`^\[?(TRACE|TRC|DEBUG|DBG|INFO|INF|WARNING|WARN|WRN|ERROR|ERR|CRITICAL|FATAL|FTL|PANIC|PNC)\]?(?::?\s+|:?$)`)
+	weighed = lazyRegexp(`^\[?(TRACE|TRC|DEBUG|DBG|INFO|INF|WARNING|WARN|WRN|ERROR|ERR|CRITICAL|FATAL|FTL|PANIC|PNC)\]?(?::?\s+|:?$)`)
 )
 
 // layouts lists accepted timestamp formats. Formats without a timezone default to local time.
@@ -94,11 +93,11 @@ func Parse(line string) (Record, bool) {
 	}
 	record := Record{Message: line, Text: line}
 	rest := line
-	if m := stamped.FindStringSubmatchIndex(rest); m != nil {
+	if m := stamped().FindStringSubmatchIndex(rest); m != nil {
 		record.Time = when(rest[m[2]:m[3]])
 		rest = rest[m[1]:]
 	}
-	if m := weighed.FindStringSubmatchIndex(rest); m != nil {
+	if m := weighed().FindStringSubmatchIndex(rest); m != nil {
 		record.Level, _ = Weight(rest[m[2]:m[3]])
 		rest = rest[m[1]:]
 	}
@@ -235,13 +234,13 @@ func (f Filter) Pass(r Record) bool {
 	return true
 }
 
-// back matches relative durations such as 90s, 30m, 2h, 1d, or 1w.
-var back = regexp.MustCompile(`^(\d+)\s*([smhdw])$`)
+// ago matches relative durations such as 90s, 30m, 2h, 1d, or 1w.
+var ago = lazyRegexp(`^(\d+)\s*([smhdw])$`)
 
 // Since parses a relative duration (such as 30m or 1d), date, date-time, or time-of-day relative to now.
 func Since(words string, now time.Time) (time.Time, error) {
 	words = strings.ToLower(strings.TrimSpace(words))
-	if m := back.FindStringSubmatch(words); m != nil {
+	if m := ago().FindStringSubmatch(words); m != nil {
 		n, err := strconv.Atoi(m[1])
 		units := map[string]time.Duration{"s": time.Second, "m": time.Minute, "h": time.Hour, "d": 24 * time.Hour, "w": 7 * 24 * time.Hour}
 		if err != nil || n > int(100*365*24*time.Hour/units[m[2]]) {

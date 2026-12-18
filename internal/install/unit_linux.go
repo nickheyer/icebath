@@ -155,38 +155,51 @@ func manage(ctx context.Context, argv ...string) ([]byte, error) {
 	return out, nil
 }
 
-// systemdUnits finds the units of one scope whose definition runs icebath server for dir and asks systemd for their state.
+// systemdUnits finds the units of one scope whose definition runs icebath server for dir and asks systemd for their state. Every unit
+// file is read, since a unit of any name may run icebath server, but each folder is listed once and each drop-in folder and drop-in is
+// read once, so a unit that has no drop-in folder costs no look for one.
 func systemdUnits(ctx context.Context, dir string, own bool) ([]Unit, error) {
-	folders := unitFolders(own)
+	tree := listUnitTree(unitFolders(own))
 	seen, masked := map[string]bool{}, map[string]bool{}
 	var out []Unit
 	var inherited map[string]string
-	for _, folder := range folders {
-		files, _ := filepath.Glob(filepath.Join(folder, "*.service"))
-		for _, file := range files {
-			name := filepath.Base(file)
-			if seen[name] {
+	for i, folder := range tree.folders {
+		for _, entry := range tree.entries[i] {
+			name := entry.Name()
+			if !strings.HasSuffix(name, ".service") || seen[name] {
 				continue
 			}
+			file := filepath.Join(folder, name)
 			// A link to /dev/null or an empty file masks the unit, and the definition it hides sits in a less preferred folder.
-			if target, err := os.Readlink(file); err == nil && target == "/dev/null" {
-				masked[name] = true
-				continue
+			if entry.Type()&os.ModeSymlink != 0 {
+				if target, err := os.Readlink(file); err == nil && target == "/dev/null" {
+					masked[name] = true
+					continue
+				}
 			}
-			if info, err := os.Stat(file); err == nil && info.Mode().IsRegular() && info.Size() == 0 {
+			info, err := os.Stat(file)
+			if err == nil && info.Mode().IsRegular() && info.Size() == 0 {
 				masked[name] = true
 				continue
 			}
 			seen[name] = true
-			definition, ok := readUnit(file, unitDropIns(folders, name))
+			if err != nil {
+				continue
+			}
+			data, ok := readStated(file, info)
+			if !ok {
+				continue
+			}
+			definition, ok := tree.parseUnit(data, tree.dropIns(name))
 			if !ok || definition.opaque() || !serves(definition.exec) {
 				continue
 			}
 			// When systemd is reachable, use the effective unit file and drop-in order it reports.
-			if made, ok := unitMade(ctx, own, name); ok {
+			made, ok := unitMade(ctx, own, name)
+			if ok {
 				if made.masked {
 					masked[name] = true
-				} else if effective, ok := readUnit(made.fragment, made.dropIns); ok {
+				} else if effective, ok := tree.readUnit(made.fragment, made.dropIns); ok {
 					if effective.opaque() || !serves(effective.exec) {
 						continue
 					}
@@ -201,7 +214,14 @@ func systemdUnits(ctx context.Context, dir string, own bool) ([]Unit, error) {
 				return nil, refused(ServiceMasked, capital(unit.Said())+" runs the icebath server for this settings folder and is masked, so nothing "+
 					"may start it. Unmask it with "+strings.Join(systemctl(own, "unmask", name), " ")+".")
 			}
-			if err := unit.systemdState(ctx); err != nil {
+			// systemd printed the state of the unit along with what the unit is made of, and is asked again only when it did not answer
+			// then.
+			if made.answered {
+				err = unit.shownState(made.shown)
+			} else {
+				err = unit.systemdState(ctx)
+			}
+			if err != nil {
 				return nil, err
 			}
 			// A unit icebath wrote and nothing turns on starts only when asked.
@@ -214,24 +234,87 @@ func systemdUnits(ctx context.Context, dir string, own bool) ([]Unit, error) {
 	return out, nil
 }
 
+// unitTree is the unit search folders of one systemd manager, highest precedence first, and what has been read of them. A tree that
+// listed its folders answers which drop-in folders exist from those listings, and every tree reads each drop-in folder and each drop-in
+// once, however many units apply it.
+type unitTree struct {
+	folders []string
+	// entries holds what each folder listed, in name order. whole marks each folder whose drop-in folders the tree knows: a folder
+	// listed whole holds those its listing names, and a folder that does not exist or is another path to a folder listed earlier adds
+	// none. Every drop-in folder under a folder that is not whole is looked for by its path.
+	entries [][]os.DirEntry
+	whole   []bool
+	// holders lists, for the name of each folder entry that ends in .d, the folders whose listing holds it.
+	holders map[string][]int
+	// read holds the drop-ins of each drop-in folder read, and texts each drop-in read.
+	read  map[string][]string
+	texts map[string]definitionText
+}
+
+// definitionText is a definition file as readDefinition read it.
+type definitionText struct {
+	data []byte
+	ok   bool
+}
+
+// newUnitTree returns a tree of folders that has listed none of them, so it looks for every drop-in folder by its path.
+func newUnitTree(folders []string) *unitTree {
+	return &unitTree{folders: folders, entries: make([][]os.DirEntry, len(folders)), whole: make([]bool, len(folders)),
+		holders: map[string][]int{}, read: map[string][]string{}, texts: map[string]definitionText{}}
+}
+
+// listUnitTree returns a tree of folders that has listed each of them once.
+func listUnitTree(folders []string) *unitTree {
+	t := newUnitTree(folders)
+	// listed holds the folders listed whole so far.
+	var listed []os.FileInfo
+	for i, folder := range folders {
+		info, err := os.Stat(folder)
+		// A folder that does not exist holds nothing. A folder that is another path to one listed whole earlier, as /lib/systemd/system
+		// is to /usr/lib/systemd/system where /lib links to /usr/lib, holds the same units and drop-in folders, and the earlier path
+		// shadows every one of them.
+		if errors.Is(err, os.ErrNotExist) ||
+			err == nil && slices.ContainsFunc(listed, func(earlier os.FileInfo) bool { return os.SameFile(earlier, info) }) {
+			t.whole[i] = true
+			continue
+		}
+		entries, read := os.ReadDir(folder)
+		// A listing that failed, as for a folder this account may enter but not list, can miss entries, so the drop-in folders under
+		// that folder are looked for one by one.
+		t.entries[i], t.whole[i] = entries, read == nil || errors.Is(read, os.ErrNotExist)
+		if err == nil && read == nil {
+			listed = append(listed, info)
+		}
+		for _, entry := range entries {
+			if name := entry.Name(); strings.HasSuffix(name, ".d") {
+				t.holders[name] = append(t.holders[name], i)
+			}
+		}
+	}
+	return t
+}
+
 // unitMake is what the manager says a unit is made of: its unit file and the drop-ins it applies, in the order it applies them, or
-// that the unit is masked.
+// that the unit is masked. answered reports that systemctl answered, and shown is all it printed, the state shownState reads among it.
 type unitMake struct {
 	fragment string
 	dropIns  []string
 	masked   bool
+	answered bool
+	shown    string
 }
 
-// unitMade queries the user or system systemd manager for name's FragmentPath, DropInPaths, and
-// masked state. Returns false if systemd is unreachable or did not load the unit from disk.
+// unitMade queries the user or system systemd manager for FragmentPath, DropInPaths, and masked state for name, along with the state
+// shownState reads, in one systemctl show. It returns false if systemd is unreachable or did not load the unit from disk.
 func unitMade(ctx context.Context, own bool, name string) (unitMake, bool) {
-	out, err := manage(ctx, systemctl(own, "show", name, "-p", "LoadState", "-p", "FragmentPath", "-p", "DropInPaths")...)
+	out, err := manage(ctx, systemctl(own, "show", name, "--no-pager",
+		"--property=LoadState,FragmentPath,DropInPaths,ActiveState,UnitFileState,NeedDaemonReload")...)
 	if err != nil {
 		return unitMake{}, false
 	}
-	var made unitMake
+	made := unitMake{answered: true, shown: string(out)}
 	state := ""
-	for line := range strings.Lines(string(out)) {
+	for line := range strings.Lines(made.shown) {
 		key, value, _ := strings.Cut(strings.TrimRight(line, "\r\n"), "=")
 		switch key {
 		case "LoadState":
@@ -242,7 +325,7 @@ func unitMade(ctx context.Context, own bool, name string) (unitMake, bool) {
 			// The paths are printed in one line, quoted where they hold a space.
 			paths, ok := unitWords(value)
 			if !ok {
-				return unitMake{}, false
+				return unitMake{answered: true, shown: made.shown}, false
 			}
 			made.dropIns = paths
 		}
@@ -251,12 +334,16 @@ func unitMade(ctx context.Context, own bool, name string) (unitMake, bool) {
 	return made, made.masked || state == "loaded" && filepath.IsAbs(made.fragment)
 }
 
-// unitDropIns resolves the ordered drop-in files systemd applies to unit name across folders.
-// In each search directory it checks <name>.d and each dash-delimited prefix directory longest
-// first (for example, icebath-.service.d for icebath-HASH.service), followed by type-level
-// service.d directories across all search paths. The first file seen for each base name wins
-// (including /dev/null masks), and surviving files are applied sorted by base name.
+// unitDropIns returns the drop-ins systemd applies to name: the first file for each base name in folder order, checking <name>.d,
+// each dash-delimited prefix longest first (for example, icebath-.service.d for icebath-HASH.service), and service.d, including
+// /dev/null masks, sorted by base name.
 func unitDropIns(folders []string, name string) []string {
+	return newUnitTree(folders).dropIns(name)
+}
+
+// dropIns is unitDropIns over the folders of the tree. It reads only the drop-in folders the tree's listings hold, and each of them
+// once.
+func (t *unitTree) dropIns(name string) []string {
 	stem, kind := name, ""
 	if dot := strings.LastIndexByte(name, '.'); dot >= 0 {
 		stem, kind = name[:dot], name[dot:]
@@ -269,35 +356,71 @@ func unitDropIns(folders []string, name string) []string {
 		}
 	}
 	var dirs []string
-	for _, folder := range folders {
-		for _, level := range levels {
-			dirs = append(dirs, filepath.Join(folder, level))
+	// look adds each drop-in folder called one of names that a folder may hold, in folder order and in the order of names within a
+	// folder.
+	look := func(names ...string) {
+		held := make([][]int, len(names))
+		for j, level := range names {
+			held[j] = t.holders[level]
+		}
+		for i, folder := range t.folders {
+			for j, level := range names {
+				if !t.whole[i] || slices.Contains(held[j], i) {
+					dirs = append(dirs, filepath.Join(folder, level))
+				}
+			}
 		}
 	}
+	look(levels...)
 	if kind != "" {
-		for _, folder := range folders {
-			dirs = append(dirs, filepath.Join(folder, kind[1:]+".d"))
-		}
+		look(kind[1:] + ".d")
+	}
+	if len(dirs) == 0 {
+		return nil
 	}
 	seen := make(map[string]bool)
 	var paths []string
 	for _, dir := range dirs {
-		entries, _ := os.ReadDir(dir)
-		for _, entry := range entries {
-			base := entry.Name()
-			if seen[base] || entry.IsDir() || strings.HasPrefix(base, ".") || !strings.HasSuffix(base, ".conf") {
-				continue
+		for _, base := range t.confs(dir) {
+			if !seen[base] {
+				seen[base] = true
+				paths = append(paths, filepath.Join(dir, base))
 			}
-			seen[base] = true
-			paths = append(paths, filepath.Join(dir, base))
 		}
 	}
 	slices.SortFunc(paths, func(a, b string) int { return strings.Compare(filepath.Base(a), filepath.Base(b)) })
 	return paths
 }
 
-// unit resolves the account and settings folder of a parsed definition. inherited caches the environment the account's manager
-// hands every unit, which is asked for only when the definition does not name the settings folder itself.
+// confs returns the names of the drop-ins in the drop-in folder dir, the entries that end in .conf and are neither folders nor hidden,
+// in name order. The folder is read once for the whole tree.
+func (t *unitTree) confs(dir string) []string {
+	if names, ok := t.read[dir]; ok {
+		return names
+	}
+	entries, _ := os.ReadDir(dir)
+	var names []string
+	for _, entry := range entries {
+		if base := entry.Name(); !entry.IsDir() && !strings.HasPrefix(base, ".") && strings.HasSuffix(base, ".conf") {
+			names = append(names, base)
+		}
+	}
+	t.read[dir] = names
+	return names
+}
+
+// definition reads the drop-in at path the way readDefinition does, once for the whole tree.
+func (t *unitTree) definition(path string) ([]byte, bool) {
+	if text, ok := t.texts[path]; ok {
+		return text.data, text.ok
+	}
+	data, ok := readDefinition(path)
+	t.texts[path] = definitionText{data: data, ok: ok}
+	return data, ok
+}
+
+// unit resolves the account and settings folder for a parsed definition. inherited caches the manager environment for this scope and is
+// queried only when the definition does not set ICEBATH_HOME.
 func (d unitFile) unit(ctx context.Context, name, file string, own bool, inherited *map[string]string) (Unit, bool) {
 	unit := Unit{Supervisor: Supervisor{Kind: Systemd, Name: name, Scope: "system"}, File: file, Owned: d.owned, Lingers: true,
 		grace: d.stop}
@@ -332,25 +455,37 @@ func (d unitFile) unit(ctx context.Context, name, file string, own bool, inherit
 	for _, path := range d.envFiles {
 		optional := strings.HasPrefix(path, "-")
 		path, ok := specified(strings.TrimPrefix(path, "-"), account.HomeDir)
-		if !ok || !fileEnvironment(path, files) && !(optional && !fsx.Lexists(path)) {
+		if !ok {
 			return unit, false
+		}
+		matches, err := filepath.Glob(path)
+		if err != nil || len(matches) == 0 {
+			if optional {
+				continue
+			}
+			return unit, false
+		}
+		for _, match := range matches {
+			if !fileEnvironment(match, files) && !optional {
+				return unit, false
+			}
 		}
 	}
 	_, pinned := inline["ICEBATH_HOME"]
-	if _, named := files["ICEBATH_HOME"]; !named && !pinned && own && *inherited == nil {
+	if _, named := files["ICEBATH_HOME"]; !named && !pinned && *inherited == nil {
 		*inherited = map[string]string{}
-		if out, err := manage(ctx, systemctl(true, "show-environment")...); err == nil {
+		if out, err := manage(ctx, systemctl(own, "show-environment")...); err == nil {
 			*inherited = shellEnvironment(string(out))
 		}
 	}
 	unknown := false
 	getenv := func(key string) string {
-		// EnvironmentFile overrides Environment. Only inline values contain unit specifiers.
+		// EnvironmentFile overrides Environment, and the manager environment sits beneath both. Only inline values contain unit specifiers.
 		if value, ok := files[key]; ok {
 			return value
 		}
 		value, ok := inline[key]
-		if !ok && own {
+		if !ok {
 			return (*inherited)[key]
 		}
 		expanded, ok := specified(value, account.HomeDir)
@@ -366,17 +501,24 @@ func (d unitFile) unit(ctx context.Context, name, file string, own bool, inherit
 	return unit, true
 }
 
-// systemdState asks systemd for the unit's state. It clears the unit's kind when systemd does not know the unit, and returns a
-// Refusal when systemd does not answer, masks the unit, runs another definition than the one on disk, or reports an unknown state.
+// systemdState asks systemd for the unit's state and reads it as shownState does. It returns a Refusal when systemd does not answer.
 func (u *Unit) systemdState(ctx context.Context) error {
-	own := u.Scope == "user"
-	out, err := manage(ctx, systemctl(own, "show", u.Name, "--no-pager", "--property=LoadState,ActiveState,UnitFileState,NeedDaemonReload")...)
+	out, err := manage(ctx, systemctl(u.Scope == "user", "show", u.Name, "--no-pager",
+		"--property=LoadState,ActiveState,UnitFileState,NeedDaemonReload")...)
 	if err != nil {
 		return refused(ManagerUnavailable, "systemd did not answer about "+u.Said()+", which runs the icebath server for this settings folder. "+
 			err.Error())
 	}
+	return u.shownState(string(out))
+}
+
+// shownState reads the unit's state from what systemctl show printed about it. It clears the unit's kind when systemd does not know
+// the unit, and returns a Refusal when systemd masks the unit, runs another definition than the one on disk, or reports an unknown
+// state.
+func (u *Unit) shownState(out string) error {
+	own := u.Scope == "user"
 	shown := map[string]string{}
-	for line := range strings.Lines(string(out)) {
+	for line := range strings.Lines(out) {
 		if key, value, ok := strings.Cut(strings.TrimSpace(line), "="); ok {
 			shown[key] = value
 		}
@@ -441,8 +583,10 @@ func scannedUnits(ctx context.Context, dir string) []Unit {
 			continue
 		}
 		seen[folder] = true
-		runs, _ := filepath.Glob(filepath.Join(folder, "*", "run"))
-		for _, run := range runs {
+		// The folder is listed by its own path, so a character in it that a file name pattern reads as a wildcard is taken as it is.
+		services, _ := os.ReadDir(folder)
+		for _, entry := range services {
+			run := filepath.Join(folder, entry.Name(), "run")
 			script, ok := readRun(run)
 			if !ok {
 				continue
@@ -458,7 +602,8 @@ func scannedUnits(ctx context.Context, dir string) []Unit {
 			unit := Unit{Supervisor: Supervisor{Kind: serviceKind, Name: filepath.Base(service), Scope: folder}, File: run, Program: script.exec[0],
 				Owned: script.owned, Enabled: !fsx.Lexists(filepath.Join(service, "down")), Manual: script.owned && script.manual, Lingers: true,
 				loaded: true, search: script.env["PATH"]}
-			// A service in a system folder runs as root unless its script switches account; one in SVDIR or Termux runs as this account.
+			// A service in a system folder runs as root unless its script switches account, and one in SVDIR or Termux runs as this
+			// account.
 			account, err := user.Current()
 			if own := scan[0] == os.Getenv("SVDIR") || proc.TermuxPrefix() != "" && strings.HasPrefix(scan[0], proc.TermuxPrefix()); !own {
 				account, err = user.LookupId("0")
@@ -644,7 +789,7 @@ func runtimeFolder() string {
 }
 
 // managerSockets are the sockets, inside the runtime folder, either of which lets systemctl --user reach this account's manager.
-var managerSockets = []string{filepath.Join("systemd", "private"), "bus"}
+var managerSockets = []string{"systemd/private", "bus"}
 
 // userManager reports whether a systemd manager for this account answers in this session.
 func userManager() bool {
@@ -899,11 +1044,14 @@ func enroll(ctx context.Context, dir, exe string, s shape) (Unit, []string, erro
 		// seconds it would only find the folder held again.
 		"Restart=on-failure\nRestartSec=5\nRestartForceExitStatus=75\nRestartPreventExitStatus=" + strconv.Itoa(HeldExit) +
 		"\nSuccessExitStatus=75\nKillMode=mixed\nTimeoutStopSec=" + seconds(s.stop) + "\n" +
-		"WatchdogSec=120\nUMask=0077\nExecStopPost=" + cgroupReaper + "\n" +
+		"WatchdogSec=120\nUMask=0077\nExecStopPost=" + cgroupReaper() + "\n" +
 		"\n[Install]\nWantedBy=" + wanted + "\n"
 	// A refresh leaves a unit file that already reads as this build writes it, so systemd reloads and enables nothing.
 	if data, ok := readDefinition(unit.File); s.refresh && ok && string(data) == text {
 		return unit, nil, nil
+	}
+	if s.check {
+		return unit, differs(unit.File), nil
 	}
 	if err := os.MkdirAll(filepath.Dir(unit.File), 0o755); err != nil {
 		return unit, nil, refused(ServiceCommandFailed, "The folder "+filepath.Dir(unit.File)+" could not be created: "+err.Error()+".")
@@ -1019,6 +1167,9 @@ func enrollRunit(ctx context.Context, dir, exe, scan, kind string, s shape) (Uni
 		fsx.Lexists(filepath.Join(service, "down")) == (manual || off) {
 		unit.Enabled, unit.Manual = !manual && !off, manual
 		return unit, nil, nil
+	}
+	if s.check {
+		return unit, differs(unit.File), nil
 	}
 	// A new service folder is built under a name starting with a dot, which neither runsvdir nor s6-svscan picks up, and appears whole in
 	// one rename, so the supervisor never sees a folder without its down file and run script.

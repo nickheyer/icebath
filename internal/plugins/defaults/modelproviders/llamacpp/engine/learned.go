@@ -19,6 +19,11 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
+
 // Arch stores per-architecture load behavior learned from server logs.
 type Arch struct {
 	// Refused is the newest engine build that rejected the architecture, or 0 if none.
@@ -139,14 +144,14 @@ func withArch(p Profile, archs map[string]Arch) Profile {
 	return p
 }
 
-// Log patterns for unknown architectures, loaded architecture, KV cache allocations, and compute buffers.
+// Log patterns for unknown architectures, loaded architecture, KV cache allocations, and compute buffers, compiled on first use.
 var (
-	unknownArch   = regexp.MustCompile(`unknown model architecture: '([^']+)'`)
-	archLine      = regexp.MustCompile(`print_info: arch\s*=\s*(\S+)`)
-	cacheLine     = regexp.MustCompile(`size\s*=\s*([0-9.]+) MiB \(\s*(\d+) cells,\s*(\d+) layers`)
-	slidingCache  = regexp.MustCompile(`creating\s+SWA KV cache`)
-	fullCache     = regexp.MustCompile(`creating non-SWA KV cache`)
-	computeBuffer = regexp.MustCompile(`compute buffer size\s*=\s*([0-9.]+) MiB`)
+	unknownArch   = lazyRegexp(`unknown model architecture: '([^']+)'`)
+	archLine      = lazyRegexp(`print_info: arch\s*=\s*(\S+)`)
+	cacheLine     = lazyRegexp(`size\s*=\s*([0-9.]+) MiB \(\s*(\d+) cells,\s*(\d+) layers`)
+	slidingCache  = lazyRegexp(`creating\s+SWA KV cache`)
+	fullCache     = lazyRegexp(`creating non-SWA KV cache`)
+	computeBuffer = lazyRegexp(`compute buffer size\s*=\s*([0-9.]+) MiB`)
 )
 
 // logSize returns the current byte size of the server log file.
@@ -178,7 +183,7 @@ func (e *Engine) logSince(offset int64) string {
 func (e *Engine) learnLoad(model Model, build int, since int64, loaded bool) []string {
 	text := e.logSince(since)
 	var refused []string
-	for _, m := range unknownArch.FindAllStringSubmatch(text, -1) {
+	for _, m := range unknownArch().FindAllStringSubmatch(text, -1) {
 		if name := m[1]; !slices.Contains(refused, name) {
 			refused = append(refused, name)
 			e.learnArch(name, func(a *Arch) { a.Refused, a.RefusedAt = max(a.Refused, build), time.Now() })
@@ -187,7 +192,7 @@ func (e *Engine) learnLoad(model Model, build int, since int64, loaded bool) []s
 	if !loaded || model.Facts.Architecture == "" {
 		return refused
 	}
-	archs := archLine.FindAllStringSubmatch(text, -1)
+	archs := archLine().FindAllStringSubmatch(text, -1)
 	if len(archs) != 1 || archs[0][1] != model.Facts.Architecture {
 		return refused
 	}
@@ -227,14 +232,15 @@ func (e *Engine) learnLoad(model Model, build int, since int64, loaded bool) []s
 // loadLines extracts sliding/attending KV layer counts and compute buffer MiB from server log lines.
 func loadLines(text string, window int) (sliding, attending int, compute float64) {
 	slidingNext := false
+	swa, full, caches, buffers := slidingCache(), fullCache(), cacheLine(), computeBuffer()
 	for _, line := range splitLines(text) {
 		switch {
-		case slidingCache.MatchString(line):
+		case swa.MatchString(line):
 			slidingNext = true
-		case fullCache.MatchString(line):
+		case full.MatchString(line):
 			slidingNext = false
 		}
-		if m := cacheLine.FindStringSubmatch(line); m != nil && strings.Contains(line, "kv_cache") {
+		if m := caches.FindStringSubmatch(line); m != nil && strings.Contains(line, "kv_cache") {
 			cells, _ := strconv.Atoi(m[2])
 			layers, _ := strconv.Atoi(m[3])
 			attending += layers
@@ -243,7 +249,7 @@ func loadLines(text string, window int) (sliding, attending int, compute float64
 			}
 			slidingNext = false
 		}
-		if m := computeBuffer.FindStringSubmatch(line); m != nil {
+		if m := buffers.FindStringSubmatch(line); m != nil {
 			n, _ := strconv.ParseFloat(m[1], 64)
 			compute += n
 		}

@@ -2,7 +2,6 @@ package speech
 
 import (
 	"context"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -23,12 +22,12 @@ var hallucinations = []string{
 const repeatFiller = `^(?:thank you|thanks|bye|you|ok|okay|the end|[.,!\s])+$`
 
 // repeated matches repetitive filler, ignoring case.
-var repeated = regexp.MustCompile(`(?i)` + repeatFiller)
+var repeated = compiled(`(?i)` + repeatFiller)
 
 // Hallucinated reports whether transcript is empty or a known silence hallucination.
 func Hallucinated(transcript string) bool {
 	cleaned := strings.ToLower(strings.TrimSpace(transcript))
-	return cleaned == "" || slices.Contains(hallucinations, strings.TrimRight(cleaned, ".!")) || repeated.MatchString(cleaned)
+	return cleaned == "" || slices.Contains(hallucinations, strings.TrimRight(cleaned, ".!")) || repeated().MatchString(cleaned)
 }
 
 // Filter is the silence hallucination contract the relay path applies, shipped to clients so a direct transcription agrees with a relayed

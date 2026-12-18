@@ -3,6 +3,7 @@ package app
 import (
 	"slices"
 	"strings"
+	"sync"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -24,16 +25,20 @@ type voiceRow struct {
 }
 
 // partAbout maps each Voice subsection to its detail description.
-var partAbout = map[string]string{
-	speechconfig.STT:  "Service used for speech recognition.",
-	speechconfig.TTS:  "Voice that reads replies aloud.",
-	speechconfig.Live: "A voice model that talks and passes work to the agent, in apps that offer live voice.",
-	speechconfig.Wake: "Say a phrase to start talking, hands-free.",
-}
+var partAbout = sync.OnceValue(func() map[string]string {
+	return map[string]string{
+		speechconfig.STT:  "Service used for speech recognition.",
+		speechconfig.TTS:  "Voice that reads replies aloud.",
+		speechconfig.Live: "A voice model that talks and passes work to the agent, in apps that offer live voice.",
+		speechconfig.Wake: "Say a phrase to start talking, hands-free.",
+	}
+})
 
 // partTitle maps each Voice subsection to its display title.
-var partTitle = map[string]string{speechconfig.STT: "Speech to text", speechconfig.TTS: "Text to speech", speechconfig.Live: "Live voice",
-	speechconfig.Wake: "Wake word"}
+var partTitle = sync.OnceValue(func() map[string]string {
+	return map[string]string{speechconfig.STT: "Speech to text", speechconfig.TTS: "Text to speech", speechconfig.Live: "Live voice",
+		speechconfig.Wake: "Wake word"}
+})
 
 // open builds the root Voice page and navigates to target after settings load.
 func (p *page) open(target string) tea.Cmd {
@@ -67,7 +72,7 @@ func (p *page) open(target string) tea.Cmd {
 			case row.setting != nil:
 				return p.options.Detail(row.setting)
 			case row.part != "":
-				return []string{partAbout[row.part]}
+				return []string{partAbout()[row.part]}
 			case row.record:
 				return []string{"Key that starts and stops recording in a session."}
 			}
@@ -171,7 +176,7 @@ func (p *page) voiceCells(row voiceRow) []string {
 	case row.setting != nil:
 		return p.switchCells(row.setting)
 	case row.part != "":
-		return []string{partTitle[row.part], opens, p.partState(row.part)}
+		return []string{partTitle()[row.part], opens, p.partState(row.part)}
 	case row.record:
 		key := p.kit.Env.Keys.Reach(RecordAction)
 		if !p.kit.Env.Keys.AtDefault(RecordAction) {

@@ -325,8 +325,8 @@ func TestRestoredSecretIsOwnerOnly(t *testing.T) {
 	if got, err := os.ReadFile(secretDst); err != nil || !bytes.Equal(got, secretData) {
 		t.Fatalf("restored secret = (%q, %v), want %q", got, err, secretData)
 	}
-	if writers := fsx.Writers(secretDst); writers != "" {
-		t.Fatalf("Writers(restored secret) = %q, want empty", writers)
+	if writers, err := fsx.Writers(secretDst); err != nil || writers != "" {
+		t.Fatalf("Writers(restored secret) = (%q, %v), want (\"\", nil)", writers, err)
 	}
 	sd, err := windows.GetNamedSecurityInfo(secretDst, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
 	if err != nil {
@@ -349,7 +349,7 @@ func TestRestoredSecretIsOwnerOnly(t *testing.T) {
 	if why := b.put(t.Context(), src, wState, true, false, &putting{}); why != "" {
 		t.Fatalf("put(State) failed: %s", why)
 	}
-	if writers := fsx.Writers(stateDst); writers != "" {
-		t.Fatalf("Writers(restored non-secret) = %q, want empty", writers)
+	if writers, err := fsx.Writers(stateDst); err != nil || writers != "" {
+		t.Fatalf("Writers(restored non-secret) = (%q, %v), want (\"\", nil)", writers, err)
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/terminals/device/bridge"
@@ -25,8 +26,8 @@ type environment struct {
 	windows bool
 }
 
-// drive matches a Windows drive path such as C:\Users or C:/Users.
-var drive = regexp.MustCompile(`^([A-Za-z]):(?:[\\/]|$)`)
+// drive matches a Windows drive path such as C:\Users or C:/Users, compiled on first use.
+var drive = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^([A-Za-z]):(?:[\\/]|$)`) })
 
 // shellPath returns text in the form the computer's shell takes: on Windows, under Git Bash, a drive path becomes /c/... and backslashes
 // become slashes. Nothing is resolved on this machine.
@@ -34,7 +35,7 @@ func shellPath(text string, windows bool) string {
 	if !windows {
 		return text
 	}
-	if m := drive.FindStringSubmatch(text); m != nil {
+	if m := drive().FindStringSubmatch(text); m != nil {
 		text = "/" + strings.ToLower(m[1]) + "/" + strings.TrimLeft(text[2:], `\/`)
 	}
 	return strings.ReplaceAll(text, `\`, "/")

@@ -9,7 +9,6 @@ import (
 	"maps"
 	"math"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -73,7 +72,7 @@ func (x *executor) stopWords(ctx context.Context) string {
 	x.r.mu.Unlock()
 	if halt == "" {
 		switch cause := context.Cause(ctx); {
-		case x.a.ctx != nil && x.a.ctx.Err() != nil:
+		case x.a.ctx.Err() != nil:
 			halt = hooks.StopShutdown
 		case cause != nil && !errors.Is(cause, context.Canceled) && !errors.Is(cause, context.DeadlineExceeded):
 			halt = cause.Error()
@@ -430,6 +429,7 @@ func (x *executor) together(ctx context.Context, calls []*pending, last bool) er
 	}()
 	limit := x.batchLimit(calls)
 	timedOut, stopped := false, false
+	var settled []*ran
 	switch waits.await(finished, ctx.Done(), time.Now(), limit) {
 	case waitStopped:
 		stopped = true
@@ -441,6 +441,9 @@ func (x *executor) together(ctx context.Context, calls []*pending, last bool) er
 		}
 	case waitExpired:
 		timedOut = true
+		mu.Lock()
+		settled = slices.Clone(results)
+		mu.Unlock()
 		cancel(nil)
 	}
 	why := ""
@@ -449,8 +452,11 @@ func (x *executor) together(ctx context.Context, calls []*pending, last bool) er
 	}
 	mu.Lock()
 	defer mu.Unlock()
+	if !timedOut {
+		settled = results
+	}
 	for i, p := range calls {
-		result := results[i]
+		result := settled[i]
 		switch {
 		case result != nil:
 		case timedOut:
@@ -463,14 +469,14 @@ func (x *executor) together(ctx context.Context, calls []*pending, last bool) er
 			result = &ran{text: fmt.Sprintf("Error executing tool '%s': thread did not return a result", toolName(p)), failed: true,
 				abandoned: true}
 		}
-		results[i] = result
+		settled[i] = result
 	}
-	for _, result := range results {
+	for _, result := range settled {
 		x.moved(*result)
 	}
-	x.fit(ctx, calls, results)
+	x.fit(ctx, calls, settled)
 	for i, p := range calls {
-		if err := x.store(p, *results[i], last && i == len(calls)-1); err != nil {
+		if err := x.store(p, *settled[i], last && i == len(calls)-1); err != nil {
 			return err
 		}
 	}
@@ -822,17 +828,18 @@ func prunedArguments(def tools.Def, args map[string]any) []string {
 		return nil
 	}
 	var found []string
+	dotted := identifier()
 	var walk func(value any, path string)
 	walk = func(value any, path string) {
 		switch v := value.(type) {
 		case string:
-			if contexts.MarkerArtifact.MatchString(v) {
+			if contexts.MarkerArtifact().MatchString(v) {
 				found = append(found, path)
 			}
 		case map[string]any:
 			for _, key := range slices.Sorted(maps.Keys(v)) {
 				child := path + "[" + strconv.Quote(key) + "]"
-				if identifier.MatchString(key) {
+				if dotted.MatchString(key) {
 					child = path + "." + key
 				}
 				walk(v[key], child)
@@ -848,7 +855,7 @@ func prunedArguments(def tools.Def, args map[string]any) []string {
 }
 
 // Matches keys that can be formatted with dot notation in JSONPath.
-var identifier = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+var identifier = lazyRegexp(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 // progress returns a throttled callback that publishes tool progress events.
 func (x *executor) progress(call *sessionsv1.ToolCall) func(float64, *float64, string) {

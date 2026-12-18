@@ -92,7 +92,7 @@ type saying struct {
 
 // Verify tui.Language switches the window across all bundled languages, updating translations, plurals, dates, sizes, lists, and terminal bidi mode.
 func TestTheWindowSpeaksTheLanguageItIsGiven(t *testing.T) {
-	t.Cleanup(func() { lang.Use(base.English) })
+	t.Cleanup(func() { lang.Use(base.English()) })
 	m := &model{kit: &Kit{WM: wm.New(), shared: &shared{settings: map[string]string{}}}}
 	speak := func(l *base.Language) spoken {
 		var told spoken
@@ -132,7 +132,7 @@ func TestTheWindowSpeaksTheLanguageItIsGiven(t *testing.T) {
 			{"month and year", func() string { return lang.Window().MonthYear(may) }, "2026年5月"},
 		},
 	}
-	was := base.English
+	was := base.English()
 	for _, known := range base.Bundled() {
 		if known.ID == "en" {
 			continue
@@ -159,7 +159,7 @@ func TestTheWindowSpeaksTheLanguageItIsGiven(t *testing.T) {
 			{lang.T("Nothing matches."), "Nothing matches."},
 			{lang.N(3, "Copied %d line.", "Copied %d lines.", 3), "Copied 3 lines."},
 			{lang.T("Press %s again to quit.", "ctrl+c"), "Press ctrl+c again to quit."},
-			{lang.Window().Date(may), base.English.Date(may)},
+			{lang.Window().Date(may), base.English().Date(may)},
 		} {
 			if said.got == "" || said.got == said.english {
 				t.Errorf("language %s translated %q as %q", known.ID, said.english, said.got)
@@ -175,8 +175,8 @@ func TestTheWindowSpeaksTheLanguageItIsGiven(t *testing.T) {
 		}
 		was = l
 	}
-	told := speak(base.English)
-	if lang.Window() != base.English || lang.T("Nothing matches.") != "Nothing matches." {
+	told := speak(base.English())
+	if lang.Window() != base.English() || lang.T("Nothing matches.") != "Nothing matches." {
 		t.Fatalf("after English reset, window language = %s and text = %q", lang.Window().ID(), lang.T("Nothing matches."))
 	}
 	if len(told.settings) != 1 || told.settings[0].Value != "en" {

@@ -10,7 +10,6 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -179,11 +178,11 @@ func Decoded(contentType string, body []byte) []byte {
 	return decoded
 }
 
-var originError = regexp.MustCompile(`^HTTP \d{3} from origin(?::|$)`)
+var originError = lazyRegexp(`^HTTP \d{3} from origin(?::|$)`)
 
 // Origin reports whether message is a normalized origin HTTP status error.
 func Origin(message string) bool {
-	return originError.MatchString(message)
+	return originError().MatchString(message)
 }
 
 // Status parses a 3-digit HTTP status code from a number or numeric string.

@@ -3,7 +3,6 @@ package detect
 import (
 	"cmp"
 	"iter"
-	"regexp"
 	"slices"
 	"strings"
 
@@ -13,10 +12,10 @@ import (
 )
 
 var (
-	windowsPath  = regexp.MustCompile(`(?:[A-Za-z]:|\\\\)[\\\\]`)
-	windowsDrive = regexp.MustCompile(`[A-Za-z]:\\`)
+	windowsPath  = native(`(?:[A-Za-z]:|\\\\)[\\\\]`)
+	windowsDrive = native(`[A-Za-z]:\\`)
 	// Matches rm and its flags so hardline floors can unquote rm operands.
-	rmPrefix = regexp2.MustCompile(dialect(rmFlags), regexp2.IgnoreCase|regexp2.Singleline)
+	rmPrefix = python(rmFlags, regexp2.IgnoreCase|regexp2.Singleline)
 )
 
 // variantSeq lazily yields unique command variants across heredoc-filtered sources.
@@ -61,7 +60,7 @@ func (r *Reader) singleVariants(l shell.Lexer, command string, depth int, capped
 		}
 		pending := []payload{{normalized, depth}}
 		// Normalize Windows backslashes to / before escape stripping when drive or UNC paths appear.
-		if windowsPath.MatchString(command) || windowsDrive.MatchString(command) {
+		if windowsPath().MatchString(command) || windowsDrive().MatchString(command) {
 			if slashed := normalize(l.MaskQuotedNewlines(strings.ReplaceAll(command, `\`, "/"))); fresh(slashed) {
 				if !yield(slashed) {
 					return
@@ -221,7 +220,7 @@ func (f floors) Payloads(l shell.Lexer, command string) iter.Seq[string] {
 
 // RmOperands returns non-overlapping byte offsets immediately past each rm command and its flags.
 func (f floors) RmOperands(variant string) []int {
-	found, err := rmPrefix.FindAllStringIndex(variant, -1)
+	found, err := rmPrefix().FindAllStringIndex(variant, -1)
 	if err != nil {
 		return nil
 	}

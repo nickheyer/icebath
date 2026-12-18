@@ -3,6 +3,7 @@ package heic
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"io"
 	"runtime"
 	"testing"
@@ -526,5 +527,20 @@ func TestOversizedMetaLargesizeIsRefused(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// A panic inside the Go decoder is recovered into the one malformed-input error, which wraps ErrDecode.
+func TestPanicsInTheGoDecoderBecomeDecodeErrors(t *testing.T) {
+	read := func() (err error) {
+		defer contained(&err)
+		panic("broken stream")
+	}
+	err := read()
+	if !errors.Is(err, ErrDecode) || err != errMalformed() || err.Error() != "heic: decode failed: HEVC decoder failed on malformed input" {
+		t.Errorf("contained gave %v, want the malformed-input error wrapping ErrDecode", err)
+	}
+	if again := read(); again != err {
+		t.Errorf("a second recovered panic gave %v, want the same error %v", again, err)
 	}
 }

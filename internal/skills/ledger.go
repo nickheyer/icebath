@@ -13,7 +13,6 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -32,9 +31,6 @@ const blobGrace = time.Hour
 
 // lowWater is the target fraction of the ledger size limit when trimming oversized logs.
 const lowWater = 0.8
-
-// transient lists directories excluded from snapshots and ledger captures.
-var transient = snapshots.Transient
 
 // Item records a file path and its content-addressed blob SHA-256 digest.
 type Item struct {
@@ -59,28 +55,35 @@ type Wording struct {
 	Did, Done string
 }
 
-// wordings maps skill ledger action names to human-readable verb phrases.
-var wordings = map[string]Wording{
-	"create":       {"created", "created"},
-	"edit":         {"rewrote", "rewritten"},
-	"patch":        {"patched", "patched"},
-	"write_file":   {"wrote a file in", "written"},
-	"remove_file":  {"removed a file from", "removed"},
-	"delete":       {"archived", "archived"},
-	"archive":      {"archived", "archived"},
-	"restore":      {"restored", "restored"},
-	"purge":        {"permanently deleted", "permanently deleted"},
-	"rollback":     {"rolled back", "rolled back"},
-	"pre-rollback": {"saved before rolling back", "saved before rollback"},
-	"install":      {"installed", "installed"},
-	"uninstall":    {"uninstalled", "uninstalled"},
-	"update":       {"updated", "updated"},
-}
-
-// Worded returns the verb phrases for action and whether it is a recognized ledger action.
+// Worded returns the human-readable verb phrases for a skill ledger action and whether it is a recognized ledger action.
 func Worded(action string) (Wording, bool) {
-	if wording, ok := wordings[action]; ok {
-		return wording, true
+	switch action {
+	case "create":
+		return Wording{"created", "created"}, true
+	case "edit":
+		return Wording{"rewrote", "rewritten"}, true
+	case "patch":
+		return Wording{"patched", "patched"}, true
+	case "write_file":
+		return Wording{"wrote a file in", "written"}, true
+	case "remove_file":
+		return Wording{"removed a file from", "removed"}, true
+	case "delete", "archive":
+		return Wording{"archived", "archived"}, true
+	case "restore":
+		return Wording{"restored", "restored"}, true
+	case "purge":
+		return Wording{"permanently deleted", "permanently deleted"}, true
+	case "rollback":
+		return Wording{"rolled back", "rolled back"}, true
+	case "pre-rollback":
+		return Wording{"saved before rolling back", "saved before rollback"}, true
+	case "install":
+		return Wording{"installed", "installed"}, true
+	case "uninstall":
+		return Wording{"uninstalled", "uninstalled"}, true
+	case "update":
+		return Wording{"updated", "updated"}, true
 	}
 	spaced := strings.ReplaceAll(action, "_", " ")
 	return Wording{Did: spaced, Done: spaced}, false
@@ -130,15 +133,43 @@ func (s *Scope) logging() bool {
 	return s.Config.GetBool(skillsconfig.Ledger)
 }
 
-// store writes data to a content-addressed blob file and returns its SHA-256 hex digest.
-func (s *Scope) store(data []byte) (string, error) {
+// blobs stages content-addressed blob files as one batch. A blob reaches its name only whole, so a blob file that exists is trusted
+// without reading it, and the ledger names blobs only after commit put them on the disk.
+type blobs struct {
+	dir    string
+	batch  *fsx.Batch
+	staged map[string]bool
+}
+
+// blobs starts a batch of blobs for the ledger of s. The batch writes under the profile folder, so the blob folder made on the way is
+// on the disk with the blobs.
+func (s *Scope) blobs() *blobs {
+	return &blobs{dir: s.BlobDir(), batch: fsx.NewBatch(s.Home()), staged: map[string]bool{}}
+}
+
+// store stages data as a blob unless that blob exists or is staged already, and returns its SHA-256 hex digest.
+func (b *blobs) store(data []byte) (string, error) {
 	sum := sha256.Sum256(data)
 	digest := hex.EncodeToString(sum[:])
-	dest := filepath.Join(s.BlobDir(), digest)
-	if fsx.Exists(dest) {
+	dest := filepath.Join(b.dir, digest)
+	if b.staged[digest] || fsx.Exists(dest) {
 		return digest, nil
 	}
-	return digest, fsx.Write(dest, data, 0o644)
+	if err := b.batch.Write(dest, data, 0o644); err != nil {
+		return "", err
+	}
+	b.staged[digest] = true
+	return digest, nil
+}
+
+// commit puts every staged blob on the disk in one step. A commit that fails leaves none of the staged blobs under its name.
+func (b *blobs) commit(ctx context.Context) error {
+	return b.batch.Commit(ctx)
+}
+
+// drop removes every staged blob that never reached its name.
+func (b *blobs) drop() {
+	b.batch.Drop("")
 }
 
 // Blob returns the contents of a blob by digest, or false if invalid or missing.
@@ -153,6 +184,7 @@ func (s *Scope) Blob(digest string) ([]byte, bool) {
 // logFiles returns regular file paths under root, skipping transient subdirectories.
 func logFiles(root string) []string {
 	var out []string
+	transient := snapshots.Transient()
 	filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		switch {
 		case err != nil:
@@ -167,8 +199,8 @@ func logFiles(root string) []string {
 	return out
 }
 
-// snapshot stores all regular files under root as blobs and returns their Item descriptors.
-func (s *Scope) snapshot(root string) ([]Item, error) {
+// snapshot stages all regular files under root as blobs in b and returns their Item descriptors, which hold once b is committed.
+func (s *Scope) snapshot(b *blobs, root string) ([]Item, error) {
 	if root == "" {
 		return []Item{}, nil
 	}
@@ -187,7 +219,7 @@ func (s *Scope) snapshot(root string) ([]Item, error) {
 		if err != nil {
 			return nil, err
 		}
-		digest, err := s.store(data)
+		digest, err := b.store(data)
 		if err != nil {
 			return nil, err
 		}
@@ -217,12 +249,19 @@ func changed(before, after []Item) ([]Item, []Item) {
 	return keep(before), keep(after)
 }
 
-// capture snapshots root before a change if logging is enabled, logging a warning on failure.
+// capture snapshots root before a change if logging is enabled, logging a warning on failure. Its blobs are on the disk before it
+// returns, so the change that follows never outlives the only copy of what it replaced.
 func (s *Scope) capture(root, skill string) []Item {
 	if !s.logging() {
 		return nil
 	}
-	items, err := s.snapshot(root)
+	b := s.blobs()
+	items, err := s.snapshot(b, root)
+	if err != nil {
+		b.drop()
+	} else {
+		err = b.commit(context.Background())
+	}
 	if err != nil {
 		log.Warn().Str("skill", skill).AnErr("err", err).
 			Msg("skills: failed to capture pre-change snapshot, proceeding anyway")
@@ -244,24 +283,32 @@ func (s *Scope) log(ctx context.Context, action, skill string, c change) string 
 	return id
 }
 
+// record writes the ledger entry for a change. The entry names its blobs, so every blob it stages is on the disk before the entry is
+// written, and a crash in between leaves blobs no entry names, which blob collection removes.
 func (s *Scope) record(ctx context.Context, action, skill string, c change) (string, error) {
+	b := s.blobs()
 	before := c.before
 	var err error
 	if !c.captured {
-		before, err = s.snapshot(c.beforeRoot)
+		before, err = s.snapshot(b, c.beforeRoot)
 	}
 	if err != nil {
+		b.drop()
 		return "", err
 	}
-	if packageActions[action] {
+	if packageAction(action) {
 		root := c.beforeRoot
 		if parents := skillParents(before); root == "" && len(parents) > 0 {
 			root = parents[0]
 		}
-		before = s.fill(root, before, skill)
+		before = s.fill(b, root, before, skill)
 	}
-	after, err := s.snapshot(c.after)
+	after, err := s.snapshot(b, c.after)
 	if err != nil {
+		b.drop()
+		return "", err
+	}
+	if err := b.commit(ctx); err != nil {
 		return "", err
 	}
 	return s.write(ctx, action, skill, before, after, c.actor, c.evidence)
@@ -562,12 +609,18 @@ func (s *Scope) Rollback(ctx context.Context, id string) (Rolled, error) {
 	before := entry.Before
 	// An entry for a removal may hold only SKILL.md when support files had moved away first; complete it from the newest curator
 	// snapshot. Recorded hashes win, only absent paths are added, and the completed set is checked again.
-	if packageActions[entry.Action] {
+	if packageAction(entry.Action) {
 		root := ""
 		if parents := skillParents(before); len(parents) > 0 {
 			root = parents[0]
 		}
-		before = s.fill(root, before, entry.Skill)
+		// The blobs the snapshot adds are on the disk before the check below reads them and the restore copies from them.
+		filled := s.blobs()
+		before = s.fill(filled, root, before, entry.Skill)
+		if err := filled.commit(ctx); err != nil {
+			return Rolled{}, fmt.Errorf("Failed to read the package of %s from the newest curator snapshot (%s); no files were modified.",
+				entry.Skill, pathError(err))
+		}
 		if problem := s.contained(before, entry.After); problem != "" {
 			return Rolled{}, errors.New(problem)
 		}
@@ -591,6 +644,7 @@ func (s *Scope) Rollback(ctx context.Context, id string) (Rolled, error) {
 	}
 	defer done(touched...)
 	safety := []Item{}
+	b := s.blobs()
 	for _, p := range touched {
 		if !fsx.IsFile(p) {
 			continue
@@ -598,27 +652,40 @@ func (s *Scope) Rollback(ctx context.Context, id string) (Rolled, error) {
 		data, err := os.ReadFile(p)
 		if err == nil {
 			var digest string
-			if digest, err = s.store(data); err == nil {
+			if digest, err = b.store(data); err == nil {
 				safety = append(safety, Item{Path: p, SHA256: digest})
 				continue
 			}
 		}
+		b.drop()
+		return Rolled{}, fmt.Errorf("Failed to snapshot current state (%s); no files were modified.", pathError(err))
+	}
+	// The pre-rollback entry names the safety blobs, so they are on the disk before it is written.
+	if err := b.commit(ctx); err != nil {
 		return Rolled{}, fmt.Errorf("Failed to snapshot current state (%s); no files were modified.", pathError(err))
 	}
 	safetyID, err := s.write(ctx, "pre-rollback", entry.Skill, safety, safety, "", map[string]any{"rollback_target": id})
 	if err != nil {
 		return Rolled{}, fmt.Errorf("Failed to record pre-rollback state (%s); no files were modified.", err)
 	}
+	// The restored files reach the disk as one batch, each whole or not at all, before the files the change created are removed and the
+	// rollback entry names them.
+	restoring := fsx.NewBatch(s.Home())
 	restored := map[string]bool{}
 	for _, item := range before {
 		p := filepath.Clean(item.Path)
 		data, _ := s.Blob(item.SHA256)
-		if err := fsx.Write(p, data, 0o644); err != nil {
-			s.registry.Forget()
-			return Rolled{}, fmt.Errorf("Failed to restore %s (%s). Ledger entry %s holds the state from before this rollback.", p, pathError(err),
-				safetyID)
+		if err := restoring.Write(p, data, 0o644); err != nil {
+			restoring.Drop("")
+			return Rolled{}, fmt.Errorf("Failed to restore %s (%s); no files were modified. Ledger entry %s holds the state from before this "+
+				"rollback.", p, pathError(err), safetyID)
 		}
 		restored[item.Path] = true
+	}
+	if err := restoring.Commit(ctx); err != nil {
+		s.registry.Forget()
+		return Rolled{}, fmt.Errorf("Failed to restore the files of %s (%s). Ledger entry %s holds the state from before this rollback.",
+			entry.Skill, pathError(err), safetyID)
 	}
 	removed := 0
 	for _, item := range entry.After {
@@ -640,19 +707,23 @@ func (s *Scope) Rollback(ctx context.Context, id string) (Rolled, error) {
 	return Rolled{Action: entry.Action, Skill: entry.Skill, Safety: safetyID, Restored: len(before), Removed: removed}, nil
 }
 
-// packageActions lists ledger actions whose rollback must restore a complete skill package, since consolidation may have moved
-// support files away before the skill was removed.
-var packageActions = map[string]bool{"delete": true, "archive": true, "purge": true}
+// packageAction reports whether rolling back the ledger action must restore a complete skill package, since consolidation may have
+// moved support files away before the skill was removed.
+func packageAction(action string) bool {
+	return action == "delete" || action == "archive" || action == "purge"
+}
 
 // archiveStamp matches the timestamp suffix an archived skill folder carries after a name collision.
-var archiveStamp = regexp.MustCompile(`^(.+)-\d{14}$`)
+var archiveStamp = lazyRegexp(`^(.+)-\d{14}$`)
 
-// nonPackage lists top-level skills directory entries that never hold a skill package.
-var nonPackage = map[string]bool{".curator_backups": true, ".hub": true, ".archive": true, ".locks": true}
+// nonPackage reports whether name is a top-level skills directory entry that never holds a skill package.
+func nonPackage(name string) bool {
+	return name == ".curator_backups" || name == ".hub" || name == ".archive" || name == ".locks"
+}
 
 // unstamped strips an archive collision suffix from name.
 func unstamped(name string) string {
-	if m := archiveStamp.FindStringSubmatch(name); m != nil {
+	if m := archiveStamp().FindStringSubmatch(name); m != nil {
 		return m[1]
 	}
 	return name
@@ -669,7 +740,7 @@ func (s *Scope) packageRel(root string) string {
 		return ""
 	}
 	rel = filepath.ToSlash(rel)
-	if top, _, _ := strings.Cut(rel, "/"); nonPackage[top] {
+	if top, _, _ := strings.Cut(rel, "/"); nonPackage(top) {
 		return ""
 	}
 	return rel
@@ -707,8 +778,8 @@ func (s *Scope) packagePrefixes(root, skill string, before []Item) []string {
 // fill adds the package files missing from items using the newest curator snapshot, so rolling back a removal restores the whole
 // package. Files go under root when it is known (for a purge that is the archived copy), otherwise to their snapshot path in the
 // skills directory. Only absent paths are added, every target stays inside the skills directory and the profile, and a snapshot that
-// cannot be read leaves items unchanged.
-func (s *Scope) fill(root string, items []Item, skill string) []Item {
+// cannot be read leaves items unchanged. The blobs of added files are staged in b, which the caller commits before it uses them.
+func (s *Scope) fill(b *blobs, root string, items []Item, skill string) []Item {
 	out := slices.Clone(items)
 	if out == nil {
 		out = []Item{}
@@ -743,7 +814,7 @@ func (s *Scope) fill(root string, items []Item, skill string) []Item {
 		if !fsx.Within(dest, dir) || !fsx.Within(dest, home) || have[dest] {
 			continue
 		}
-		digest, err := s.store(found[rel])
+		digest, err := b.store(found[rel])
 		if err != nil {
 			log.Debug().Str("skill", skill).Str("path", rel).AnErr("err", err).Msg("skills: could not store a snapshot file for the ledger")
 			continue

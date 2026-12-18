@@ -117,6 +117,8 @@ type row struct {
 	text string
 	fold string
 	edge bool
+	// lead is how many cells the row opens with that are margin rather than text: its indentation and the mark column.
+	lead int
 }
 
 func (t *transcript) apply(response *agentv1.WatchResponse) (taken string) {

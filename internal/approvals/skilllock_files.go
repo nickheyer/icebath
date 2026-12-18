@@ -772,7 +772,7 @@ func (s *lockScope) modelled(verb string) bool {
 	_, posix := shell.ShellName(verb)
 	_, power := shell.PowerShellName(verb)
 	return writesEveryOperand[verb] || writesLastOperand[verb] || inplaceEditors[verb] || editors[verb] || awks[verb] || posix || power ||
-		codeInterpreters.MatchString(verb) || strs.Set("tee", "find", "git", "unzip", "pax", "cpio", "icebath")[verb]
+		codeInterpreters().MatchString(verb) || strs.Set("tee", "find", "git", "unzip", "pax", "cpio", "icebath")[verb]
 }
 
 // viewing reports whether a vi-family editor invocation is strictly read-only (`view`, `-R`, or `-M` without write/command flags).

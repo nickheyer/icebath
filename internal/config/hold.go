@@ -258,7 +258,7 @@ func refers(value any, name string) bool {
 	if !ok || !strings.Contains(text, "${") {
 		return false
 	}
-	for _, raw := range reference.FindAllString(text, -1) {
+	for _, raw := range reference().FindAllString(text, -1) {
 		if variable := referenced(raw[2 : len(raw)-1]); variable == name || runtime.GOOS == "windows" && strings.EqualFold(variable, name) {
 			return true
 		}

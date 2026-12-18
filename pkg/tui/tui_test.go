@@ -4,12 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
@@ -443,5 +446,158 @@ func TestEndTellsEveryCardExceptTheHandedOnes(t *testing.T) {
 				t.Fatalf("handed card received %d EndedMsg, want 0", handed.ended)
 			}
 		})
+	}
+}
+
+func TestConflictingSavedShortcutsWarnOnInit(t *testing.T) {
+	screens := []Screen{
+		{ID: "one", Title: "One"},
+		{ID: "two", Title: "Two"},
+	}
+	m, err := newModel(t.Context(), screens, Options{
+		Keys: map[string][]string{
+			"open.one": {"f9"},
+			"open.two": {"f9"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("newModel() failed: %v", err)
+	}
+	if len(m.kit.unapplied) != 1 {
+		t.Fatalf("unapplied = %v, want 1 conflict", m.kit.unapplied)
+	}
+	m.kit.WM.SetSize(120, 40)
+	m.kit.WM.SetDirect(false)
+	cmd := m.Init()
+	if cmd == nil {
+		t.Fatal("Init() returned nil command")
+	}
+	if len(m.kit.unapplied) != 0 {
+		t.Fatalf("unapplied after Init = %v, want cleared", m.kit.unapplied)
+	}
+	m.kit.WM.ToggleTray()
+	for range 60 {
+		m.kit.WM.Advance(1.0 / 60)
+	}
+	m.kit.WM.Redraw()
+	plain := strings.Join(strings.Fields(ansi.Strip(m.kit.WM.View().Content)), " ")
+	if !strings.Contains(plain, "Some shortcuts were not applied.") {
+		t.Fatalf("tray view missing shortcut warning; got:\n%s", plain)
+	}
+}
+
+func TestKitMoveResolvesRelativeToWorkDirAndFormatsErrors(t *testing.T) {
+	base := t.TempDir()
+	sub := filepath.Join(base, "nested")
+	if err := os.Mkdir(sub, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	m, err := newModel(t.Context(), nil, Options{})
+	if err != nil {
+		t.Fatalf("newModel() failed: %v", err)
+	}
+	if err := m.kit.Move(base); err != nil {
+		t.Fatalf("Move(base) failed: %v", err)
+	}
+	if err := m.kit.Move("nested"); err != nil {
+		t.Fatalf("Move(relative) failed: %v", err)
+	}
+	if got := m.kit.Env.WorkDir(); got != sub {
+		t.Fatalf("WorkDir() = %q, want %q", got, sub)
+	}
+	missing := filepath.Join(sub, "does-not-exist")
+	err = m.kit.Move("does-not-exist")
+	if err == nil {
+		t.Fatal("Move(missing) succeeded, want error")
+	}
+	if want := missing + " does not exist."; err.Error() != want {
+		t.Fatalf("Move(missing) error = %q, want %q", err.Error(), want)
+	}
+}
+
+func TestOptionsDirectorySetsInitialWorkDir(t *testing.T) {
+	want := t.TempDir()
+	m, err := newModel(t.Context(), nil, Options{Directory: want})
+	if err != nil {
+		t.Fatalf("newModel() failed: %v", err)
+	}
+	if got := m.kit.Env.WorkDir(); got != want {
+		t.Fatalf("WorkDir() = %q, want %q", got, want)
+	}
+	if m.kit.Env.ProjectDir != want || m.kit.Env.Root != want {
+		t.Fatalf("ProjectDir=%q Root=%q, want %q", m.kit.Env.ProjectDir, m.kit.Env.Root, want)
+	}
+}
+
+func TestMountPreservesKitIdentityForFollowersAndReporters(t *testing.T) {
+	var bound, mountedKit *Kit
+	reported := 0
+	bind := func(kit *Kit) {
+		if kit != nil && bound != kit {
+			bound = kit
+			kit.Report(func(*wm.Status) { reported++ })
+		}
+	}
+	screens := []Screen{
+		{
+			ID: "chat",
+			Start: func(kit *Kit) tea.Cmd {
+				bind(kit)
+				return nil
+			},
+			Follows: map[string]func(*Kit, string) tea.Cmd{
+				"agent.model": func(kit *Kit, _ string) tea.Cmd {
+					bind(kit)
+					return nil
+				},
+			},
+		},
+		{
+			ID:   "agent",
+			Area: "agent",
+			Open: func(kit *Kit, _ string) tea.Cmd {
+				mountedKit = kit
+				_, cmd := kit.Show("agent", cards.NewPage(kit.Env, cards.PageSpec{Title: "Agent", Key: "agent"}))
+				return cmd
+			},
+		},
+	}
+
+	m, err := newModel(t.Context(), screens, Options{Settings: map[string]string{"agent.model": `"initial"`}})
+	if err != nil {
+		t.Fatalf("newModel() failed: %v", err)
+	}
+	if len(m.kit.reports) != 1 {
+		t.Fatalf("initial report count = %d, want 1", len(m.kit.reports))
+	}
+
+	hub, cmd, ok := m.kit.Mount("agent", "")
+	if !ok || hub == nil {
+		t.Fatalf("Mount(agent) = (%v, %v, %v), want non-nil hub and ok=true", hub, cmd, ok)
+	}
+	if cmd != nil {
+		t.Fatal("Mount(agent) returned overlay command for first mounted Show, want nil")
+	}
+	if mountedKit != m.kit {
+		t.Fatalf("Mount passed distinct Kit pointer %p, want canonical %p", mountedKit, m.kit)
+	}
+
+	// Updating a setting from the mounted screen and then from the main kit must keep one status bar reporter.
+	mountedKit.Changed("agent.model", `"switched"`)
+	m.kit.Changed("agent.model", `"again"`)
+	if len(m.kit.reports) != 1 {
+		t.Fatalf("report count after mounted and main Changed = %d, want 1", len(m.kit.reports))
+	}
+	for _, report := range m.kit.reports {
+		report(&wm.Status{})
+	}
+	if reported != 1 {
+		t.Fatalf("status reporter ran %d times, want 1", reported)
+	}
+
+	// Calls to Show after Mount returns must open overlays normally rather than reusing the finished mount.
+	later, overlayCmd := mountedKit.Show("later", cards.NewPage(mountedKit.Env, cards.PageSpec{Title: "Later", Key: "later"}))
+	if later == nil || overlayCmd == nil {
+		t.Fatalf("post-Mount Show returned (%v, %v), want hub and overlay command", later, overlayCmd)
 	}
 }

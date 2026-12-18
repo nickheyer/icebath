@@ -8,6 +8,6 @@ import (
 )
 
 func Register(registries *plugins.Registries) {
-	config.Register(registries.Config, models.Names)
+	config.Register(registries.Config, models.Names(registries.Speech.Host()))
 	service.Register(registries.Speech)
 }

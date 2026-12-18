@@ -302,14 +302,14 @@ func turnAuthor(name string, author tools.Author) mail.Author {
 }
 
 // Fields a session create aimed at the Bot Session may carry: the Bot Session runs on the profile's own model and prompt.
-var botChatFields = map[string]bool{"title": true, "source": true}
+var botChatFields = []string{"title", "source"}
 
 // BotChat returns the profile's Bot Session for a session create that names the Bot Session title, creating it the way a delivery
 // would. It returns the create fields it cannot honor, sorted, instead of creating anything when there are any.
 func (v *Verbs) BotChat(ctx context.Context, from From, fields []string) (*sessionsv1.Session, []string, error) {
 	var refused []string
 	for _, field := range fields {
-		if !botChatFields[field] {
+		if !slices.Contains(botChatFields, field) {
 			refused = append(refused, field)
 		}
 	}

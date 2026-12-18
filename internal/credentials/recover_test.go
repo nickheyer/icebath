@@ -401,7 +401,7 @@ func TestAPlanWindowOfTheWholeAccountBenchesEveryModel(t *testing.T) {
 	creds, instance := limitedProvider(t)
 	t.Run("account-wide window", func(t *testing.T) {
 		resetAll(t, creds, instance)
-		route, err := creds.Route(ctx, instance, "pro", nil)
+		route, err := creds.Route(ctx, instance, "model-a", nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -415,13 +415,13 @@ func TestAPlanWindowOfTheWholeAccountBenchesEveryModel(t *testing.T) {
 		if status.State != Exhausted || !w.left(status.Resets, 3*time.Hour) {
 			t.Errorf("account-wide window left status %+v", status)
 		}
-		if other, err := creds.Route(ctx, instance, "flash", nil); err != nil || other.Account == route.Account {
+		if other, err := creds.Route(ctx, instance, "model-b", nil); err != nil || other.Account == route.Account {
 			t.Errorf("other model routed to benched account %q, err=%v", other.Account, err)
 		}
 	})
 	t.Run("single-family window", func(t *testing.T) {
 		resetAll(t, creds, instance)
-		route, err := creds.Route(ctx, instance, "pro", nil)
+		route, err := creds.Route(ctx, instance, "model-a", nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -432,13 +432,13 @@ func TestAPlanWindowOfTheWholeAccountBenchesEveryModel(t *testing.T) {
 			t.Fatal("expected plan window refusal to rotate immediately")
 		}
 		status := creds.Status(Of(instance, route.Account))
-		if status.State == Exhausted || !w.left(status.Cooled("pro"), 3*time.Hour) || !status.Cooled("flash").IsZero() {
+		if status.State == Exhausted || !w.left(status.Cooled("model-a"), 3*time.Hour) || !status.Cooled("model-b").IsZero() {
 			t.Errorf("single-family window left status %+v", status)
 		}
 	})
 	t.Run("transient model throttle", func(t *testing.T) {
 		resetAll(t, creds, instance)
-		route, err := creds.Route(ctx, instance, "pro", nil)
+		route, err := creds.Route(ctx, instance, "model-a", nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -449,7 +449,7 @@ func TestAPlanWindowOfTheWholeAccountBenchesEveryModel(t *testing.T) {
 			t.Fatal("expected second throttle to rotate")
 		}
 		status := creds.Status(Of(instance, route.Account))
-		cooldown := status.Cooldowns["pro"]
+		cooldown := status.Cooldowns["model-a"]
 		if status.State == Exhausted || cooldown.Kind != CooldownTransient || !w.left(cooldown.Until, 30*time.Second) ||
 			status.Strikes != 1 {
 			t.Errorf("model throttle left status %+v", status)
@@ -457,7 +457,7 @@ func TestAPlanWindowOfTheWholeAccountBenchesEveryModel(t *testing.T) {
 	})
 	t.Run("far-future reset capped", func(t *testing.T) {
 		resetAll(t, creds, instance)
-		route, err := creds.Route(ctx, instance, "pro", nil)
+		route, err := creds.Route(ctx, instance, "model-a", nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -467,7 +467,7 @@ func TestAPlanWindowOfTheWholeAccountBenchesEveryModel(t *testing.T) {
 		if _, moved := route.Keeper.Recover(ctx, far); !moved {
 			t.Fatal("expected far-future limit to rotate immediately")
 		}
-		if until := creds.Status(Of(instance, route.Account)).Cooled("pro"); !w.left(until, 8*24*time.Hour) {
+		if until := creds.Status(Of(instance, route.Account)).Cooled("model-a"); !w.left(until, 8*24*time.Hour) {
 			t.Errorf("far-future reset cooled model for %s", time.Until(until))
 		}
 	})
@@ -487,7 +487,7 @@ func TestTheLimitsThePoolReports(t *testing.T) {
 			creds.exhaust(instance, account, credential, credential.APIKey, limit, provider.ReasonRateLimit, false)
 			last = credential.APIKey
 		}
-		limits := creds.Limits(instance, []string{"pro"})
+		limits := creds.Limits(instance, []string{"model-a"})
 		if !w.left(limits.Account, 2*time.Hour) || len(limits.Models) > 0 {
 			t.Errorf("unexpected limits: %+v", limits)
 		}
@@ -505,23 +505,24 @@ func TestTheLimitsThePoolReports(t *testing.T) {
 			account := Of(instance, instance.Accounts[i])
 			credential, _ := creds.Credential(account)
 			limit := &provider.APIError{StatusCode: 429, Reason: provider.ReasonRateLimit, RetryAfter: wait, Message: "Rate limit exceeded."}
-			creds.cool(instance, account, credential, credential.APIKey, "pro", limit, provider.ReasonRateLimit)
-			denied := &provider.APIError{StatusCode: 403, Reason: provider.ReasonEntitlement, Message: "Your plan does not include model max"}
-			creds.cool(instance, account, credential, credential.APIKey, "max", denied, provider.ReasonEntitlement)
+			creds.cool(instance, account, credential, credential.APIKey, "model-a", limit, provider.ReasonRateLimit)
+			denied := &provider.APIError{StatusCode: 403, Reason: provider.ReasonEntitlement, Message: "Your plan does not include model model-c"}
+			creds.cool(instance, account, credential, credential.APIKey, "model-c", denied, provider.ReasonEntitlement)
 		}
-		limits := creds.Limits(instance, []string{"pro", "max", "flash"})
-		if !limits.Account.IsZero() || len(limits.Models) != 1 || !w.left(limits.Models["pro"], time.Hour) {
+		limits := creds.Limits(instance, []string{"model-a", "model-c", "model-b"})
+		if !limits.Account.IsZero() || len(limits.Models) != 1 || !w.left(limits.Models["model-a"].Until, time.Hour) ||
+			!w.left(limits.Models["model-a"].Resets, time.Hour) {
 			t.Errorf("unexpected limits: %+v", limits)
 		}
 		key, _ := creds.Credential(Of(instance, instance.Accounts[0]))
-		if until, blocked := creds.Blocked(instance, key.APIKey, "pro"); !blocked || !w.left(until, 2*time.Hour) {
-			t.Errorf("Blocked(pro) = %s, %v", time.Until(until), blocked)
+		if until, blocked := creds.Blocked(instance, key.APIKey, "model-a"); !blocked || !w.left(until, 2*time.Hour) {
+			t.Errorf("Blocked(model-a) = %s, %v", time.Until(until), blocked)
 		}
-		if _, blocked := creds.Blocked(instance, key.APIKey, "flash"); blocked {
-			t.Error("uncooled model flash should not be blocked")
+		if _, blocked := creds.Blocked(instance, key.APIKey, "model-b"); blocked {
+			t.Error("uncooled model model-b should not be blocked")
 		}
-		if _, err := creds.Route(ctx, instance, "flash", nil); err != nil {
-			t.Errorf("uncooled model flash failed to route: %v", err)
+		if _, err := creds.Route(ctx, instance, "model-b", nil); err != nil {
+			t.Errorf("uncooled model model-b failed to route: %v", err)
 		}
 	})
 }

@@ -13,11 +13,11 @@ const (
 	boardSlug = "Board slug to target. Defaults to a worker's own board, or the active board. Workers cannot target another board."
 )
 
-// Allowed block kinds and reasoning effort values exposed in tool enums.
-var (
-	blockKinds = []string{board.Dependency, board.NeedsInput, board.Capability, board.Transient}
-	efforts    = provider.Efforts
-)
+// Allowed block kinds exposed in tool enums.
+var blockKinds = []string{board.Dependency, board.NeedsInput, board.Capability, board.Transient}
+
+// efforts returns the reasoning effort values exposed in tool enums.
+func efforts() []string { return provider.Efforts }
 
 // schema builds a tool parameter schema with the shared optional board argument.
 func schema(description string, required []string, properties map[string]any) map[string]any {
@@ -241,7 +241,7 @@ func createSchema() map[string]any {
 				"this whenever the model is not from the assignee profile's configured provider. A model name alone is resolved against "+
 				"the profile's provider and will fail if it belongs to a different one. Requires 'model'."),
 			"blocked":          tools.Property("boolean", "Start the task blocked when it needs human input before work can begin."),
-			"reasoning_effort": choice("Reasoning effort for the worker, defaulting to the profile setting when omitted.", efforts),
+			"reasoning_effort": choice("Reasoning effort for the worker, defaulting to the profile setting when omitted.", efforts()),
 		})
 }
 

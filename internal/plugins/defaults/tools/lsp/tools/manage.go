@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	lspconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/lsp/config"
@@ -14,11 +15,11 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Server entry field keys shared by all servers and keys exclusive to custom servers.
-var (
-	shared = lspconfig.Keys(false)
-	own    = slices.DeleteFunc(lspconfig.Keys(true), func(key string) bool { return slices.Contains(shared, key) })
-)
+// entryKeys returns the server entry field keys shared by all servers and the keys exclusive to custom servers, built on first use.
+var entryKeys = sync.OnceValues(func() ([]string, []string) {
+	shared := lspconfig.Keys(false)
+	return shared, slices.DeleteFunc(lspconfig.Keys(true), func(key string) bool { return slices.Contains(shared, key) })
+})
 
 // sections provides dynamic config.Section definitions for custom and built-in language servers.
 type sections struct{}
@@ -43,7 +44,7 @@ func (sections) Sections(values *config.Config) []config.Section {
 			add(id, strs.Filled(about, "Custom language server"), true)
 		}
 	}
-	for _, srv := range builtins {
+	for _, srv := range builtins() {
 		add(srv.id, srv.about, false)
 	}
 	return out
@@ -223,10 +224,11 @@ func checkEntry(id string, entry, before map[string]any) error {
 	if !config.Named(id) {
 		return fmt.Errorf("“%s” is not a valid language server name. Use lower case letters, digits, - and _.", id)
 	}
+	shared, own := entryKeys()
 	for field := range entry {
 		if !slices.Contains(shared, field) && (builtin(id) || !slices.Contains(own, field)) {
 			if slices.Contains(own, field) {
-				return fmt.Errorf("%s uses built-in file detection, so its %s cannot be changed.", id, words[field])
+				return fmt.Errorf("%s uses built-in file detection, so its %s cannot be changed.", id, fieldWords(field))
 			}
 			return fmt.Errorf("Unknown language server setting %q.", field)
 		}
@@ -248,9 +250,20 @@ func checkEntry(id string, entry, before map[string]any) error {
 	return nil
 }
 
-// Human-readable names for custom-only server fields.
-var words = map[string]string{lspconfig.Extensions: "file types", lspconfig.RootMarkers: "project files", lspconfig.LanguageID: "language name",
-	lspconfig.Description: "description"}
+// fieldWords returns the human-readable name of a custom-only server field, or "" for any other field.
+func fieldWords(field string) string {
+	switch field {
+	case lspconfig.Extensions:
+		return "file types"
+	case lspconfig.RootMarkers:
+		return "project files"
+	case lspconfig.LanguageID:
+		return "language name"
+	case lspconfig.Description:
+		return "description"
+	}
+	return ""
+}
 
 // keep validates and saves a server entry, removing it if empty.
 func (m *Manager) keep(cfg *config.Config, id string, entry, before map[string]any) error {

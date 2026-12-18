@@ -60,7 +60,8 @@ import (
 // Frontend adapts the terminal app to harness.Frontend.
 type Frontend struct {
 	markdown *printed.Markdown
-	// mu protects app, the seated handles, and the last server, profile, and fallback state sent to the app so updates apply only changed fields.
+	// mu protects app, the seated handles, and the last server, profile, and fallback state sent to the app so updates apply only
+	// changed fields
 	mu               sync.Mutex
 	app              *app.App
 	state            harness.ConnectionState
@@ -159,7 +160,9 @@ func (f *Frontend) Markdown(ctx context.Context, conn *connect.Client, profile s
 }
 
 // PickSession runs the interactive full-screen session picker for CLI browse.
-func (f *Frontend) PickSession(ctx context.Context, attended bool, sessions []*sessionsv1.Session, remove func(session *sessionsv1.Session) error) (string, bool) {
+func (f *Frontend) PickSession(
+	ctx context.Context, attended bool, sessions []*sessionsv1.Session, remove func(session *sessionsv1.Session) error,
+) (string, bool) {
 	return sessionsbrowse.Picker{}.PickSession(ctx, attended, sessions, remove)
 }
 

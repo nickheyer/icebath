@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/packages"
@@ -49,66 +50,70 @@ type Backend struct {
 	MinimumGlibc map[string][2]int
 }
 
-// ubuntuGlibc is the glibc floor of llama.cpp's Ubuntu 24.04 GPU builds.
-var ubuntuGlibc = map[string][2]int{"linux-x64": {2, 38}}
+// ubuntuGlibc is the glibc floor of llama.cpp's Ubuntu 24.04 GPU builds, built on first use.
+var ubuntuGlibc = sync.OnceValue(func() map[string][2]int { return map[string][2]int{"linux-x64": {2, 38}} })
 
-// Backends lists all supported llama.cpp backends in package registration order.
-var Backends = []Backend{
-	{Name: "cpu", Package: "llamacpp-cpu", Title: "CPU", About: "Run local models on the CPU", Builds: map[string]Build{
-		"darwin-arm64": {Prefix: "macos-arm64"}, "darwin-x64": {Prefix: "macos-x64"}, "linux-arm64": {Prefix: "ubuntu-arm64"},
-		"linux-arm64-bionic": {Prefix: "android-arm64"}, "linux-x64": {Prefix: "ubuntu-x64"}, "win32-arm64": {Prefix: "win-cpu-arm64"},
-		"win32-x64": {Prefix: "win-cpu-x64"}}},
-	{Name: "cuda", Package: "llamacpp-cuda", Title: "CUDA 13", About: "Run local models on NVIDIA GPUs with a CUDA 13 driver", GPU: true,
-		Needs: "cuda", MinimumGlibc: ubuntuGlibc, Builds: map[string]Build{
-			"linux-arm64": {Prefix: "ubuntu-cuda-", Toolkit: "13.4", Suffix: "-arm64", Runtime: true},
-			"linux-x64":   {Prefix: "ubuntu-cuda-", Toolkit: "13.4", Suffix: "-x64", Runtime: true},
-			"win32-arm64": {Prefix: "win-cuda-", Toolkit: "13.4", Suffix: "-arm64", Runtime: true},
-			"win32-x64":   {Prefix: "win-cuda-", Toolkit: "13.4", Suffix: "-x64", Runtime: true}}},
-	{Name: "cuda12", Package: "llamacpp-cuda12", Title: "CUDA 12", About: "Run local models on NVIDIA GPUs with a CUDA 12 driver",
-		GPU: true, Needs: "cuda", Builds: map[string]Build{
-			"linux-x64": {Prefix: "ubuntu-cuda-", Toolkit: "12.8", Suffix: "-x64", Runtime: true},
-			"win32-x64": {Prefix: "win-cuda-", Toolkit: "12.4", Suffix: "-x64", Runtime: true}}},
-	{Name: "vulkan", Package: "llamacpp-vulkan", Title: "Vulkan", About: "Run local models on GPUs with a Vulkan driver", GPU: true,
-		Needs: "vulkan", Builds: map[string]Build{
-			"linux-arm64": {Prefix: "ubuntu-vulkan-arm64"}, "linux-x64": {Prefix: "ubuntu-vulkan-x64"},
-			"win32-arm64": {Prefix: "win-vulkan-arm64"}, "win32-x64": {Prefix: "win-vulkan-x64"}}},
-	{Name: "hip", Package: "llamacpp-hip", Title: "ROCm", About: "Run local models on AMD GPUs via ROCm", GPU: true, Needs: "rocm",
-		MinimumGlibc: ubuntuGlibc, Builds: map[string]Build{
-			"linux-x64": {Prefix: "ubuntu-rocm-", Toolkit: "10.0", Suffix: "-x64"},
-			"win32-x64": {Prefix: "win-rocm-", Toolkit: "10.0", Suffix: "-x64"}}},
-	{Name: "metal", Package: "llamacpp-metal", Title: "Metal", About: "Run local models on Apple GPUs via Metal", GPU: true, Builds: map[string]Build{
-		"darwin-arm64": {Prefix: "macos-arm64"}, "darwin-x64": {Prefix: "macos-x64"}}},
-	{Name: "sycl", Package: "llamacpp-sycl", Title: "SYCL", About: "Run local models on Intel GPUs via oneAPI", GPU: true,
-		Needs: "levelzero", Builds: map[string]Build{"linux-x64": {Prefix: "ubuntu-sycl-fp16-x64"}, "win32-x64": {Prefix: "win-sycl-x64"}}},
-	{Name: "sycl-fp32", Package: "llamacpp-sycl-fp32", Title: "SYCL FP32",
-		About: "Run local models on Intel GPUs via oneAPI in FP32", GPU: true, Needs: "levelzero",
-		Builds: map[string]Build{"linux-x64": {Prefix: "ubuntu-sycl-fp32-x64"}}},
-	{Name: "openvino", Package: "llamacpp-openvino", Title: "OpenVINO", About: "Run local models on Intel CPUs, GPUs, and NPUs",
-		Builds: map[string]Build{
-			"linux-x64": {Prefix: "ubuntu-openvino-", Toolkit: "2026.4.1", Suffix: "-x64"},
-			"win32-x64": {Prefix: "win-openvino-", Toolkit: "2026.4.1", Suffix: "-x64"}}},
-	{Name: "opencl", Package: "llamacpp-opencl", Title: "Adreno", About: "Run local models on Adreno GPUs in Snapdragon laptops",
-		GPU: true, Needs: "opencl", Builds: map[string]Build{"win32-arm64": {Prefix: "win-opencl-adreno-arm64"}}},
-	{Name: "snapdragon", Package: "llamacpp-snapdragon", Title: "Snapdragon", About: "Run local models on the Hexagon NPU in Snapdragon chips",
-		Builds: map[string]Build{"linux-arm64": {Prefix: "linux-arm64-snapdragon"}, "linux-arm64-bionic": {Prefix: "android-arm64-snapdragon"}}},
-}
+// Backends lists all supported llama.cpp backends in package registration order, built on first use.
+var Backends = sync.OnceValue(func() []Backend {
+	return []Backend{
+		{Name: "cpu", Package: "llamacpp-cpu", Title: "CPU", About: "Run local models on the CPU", Builds: map[string]Build{
+			"darwin-arm64": {Prefix: "macos-arm64"}, "darwin-x64": {Prefix: "macos-x64"}, "linux-arm64": {Prefix: "ubuntu-arm64"},
+			"linux-arm64-bionic": {Prefix: "android-arm64"}, "linux-x64": {Prefix: "ubuntu-x64"}, "win32-arm64": {Prefix: "win-cpu-arm64"},
+			"win32-x64": {Prefix: "win-cpu-x64"}}},
+		{Name: "cuda", Package: "llamacpp-cuda", Title: "CUDA 13", About: "Run local models on NVIDIA GPUs with a CUDA 13 driver", GPU: true,
+			Needs: "cuda", MinimumGlibc: ubuntuGlibc(), Builds: map[string]Build{
+				"linux-arm64": {Prefix: "ubuntu-cuda-", Toolkit: "13.4", Suffix: "-arm64", Runtime: true},
+				"linux-x64":   {Prefix: "ubuntu-cuda-", Toolkit: "13.4", Suffix: "-x64", Runtime: true},
+				"win32-arm64": {Prefix: "win-cuda-", Toolkit: "13.4", Suffix: "-arm64", Runtime: true},
+				"win32-x64":   {Prefix: "win-cuda-", Toolkit: "13.4", Suffix: "-x64", Runtime: true}}},
+		{Name: "cuda12", Package: "llamacpp-cuda12", Title: "CUDA 12", About: "Run local models on NVIDIA GPUs with a CUDA 12 driver",
+			GPU: true, Needs: "cuda", Builds: map[string]Build{
+				"linux-x64": {Prefix: "ubuntu-cuda-", Toolkit: "12.8", Suffix: "-x64", Runtime: true},
+				"win32-x64": {Prefix: "win-cuda-", Toolkit: "12.4", Suffix: "-x64", Runtime: true}}},
+		{Name: "vulkan", Package: "llamacpp-vulkan", Title: "Vulkan", About: "Run local models on GPUs with a Vulkan driver", GPU: true,
+			Needs: "vulkan", Builds: map[string]Build{
+				"linux-arm64": {Prefix: "ubuntu-vulkan-arm64"}, "linux-x64": {Prefix: "ubuntu-vulkan-x64"},
+				"win32-arm64": {Prefix: "win-vulkan-arm64"}, "win32-x64": {Prefix: "win-vulkan-x64"}}},
+		{Name: "hip", Package: "llamacpp-hip", Title: "ROCm", About: "Run local models on AMD GPUs via ROCm", GPU: true, Needs: "rocm",
+			MinimumGlibc: ubuntuGlibc(), Builds: map[string]Build{
+				"linux-x64": {Prefix: "ubuntu-rocm-", Toolkit: "10.0", Suffix: "-x64"},
+				"win32-x64": {Prefix: "win-rocm-", Toolkit: "10.0", Suffix: "-x64"}}},
+		{Name: "metal", Package: "llamacpp-metal", Title: "Metal", About: "Run local models on Apple GPUs via Metal", GPU: true, Builds: map[string]Build{
+			"darwin-arm64": {Prefix: "macos-arm64"}, "darwin-x64": {Prefix: "macos-x64"}}},
+		{Name: "sycl", Package: "llamacpp-sycl", Title: "SYCL", About: "Run local models on Intel GPUs via oneAPI", GPU: true,
+			Needs: "levelzero", Builds: map[string]Build{"linux-x64": {Prefix: "ubuntu-sycl-fp16-x64"}, "win32-x64": {Prefix: "win-sycl-x64"}}},
+		{Name: "sycl-fp32", Package: "llamacpp-sycl-fp32", Title: "SYCL FP32",
+			About: "Run local models on Intel GPUs via oneAPI in FP32", GPU: true, Needs: "levelzero",
+			Builds: map[string]Build{"linux-x64": {Prefix: "ubuntu-sycl-fp32-x64"}}},
+		{Name: "openvino", Package: "llamacpp-openvino", Title: "OpenVINO", About: "Run local models on Intel CPUs, GPUs, and NPUs",
+			Builds: map[string]Build{
+				"linux-x64": {Prefix: "ubuntu-openvino-", Toolkit: "2026.4.1", Suffix: "-x64"},
+				"win32-x64": {Prefix: "win-openvino-", Toolkit: "2026.4.1", Suffix: "-x64"}}},
+		{Name: "opencl", Package: "llamacpp-opencl", Title: "Adreno", About: "Run local models on Adreno GPUs in Snapdragon laptops",
+			GPU: true, Needs: "opencl", Builds: map[string]Build{"win32-arm64": {Prefix: "win-opencl-adreno-arm64"}}},
+		{Name: "snapdragon", Package: "llamacpp-snapdragon", Title: "Snapdragon", About: "Run local models on the Hexagon NPU in Snapdragon chips",
+			Builds: map[string]Build{"linux-arm64": {Prefix: "linux-arm64-snapdragon"}, "linux-arm64-bionic": {Prefix: "android-arm64-snapdragon"}}},
+	}
+})
 
 // Named looks up a backend by config name.
 func Named(name string) (Backend, bool) {
-	i := slices.IndexFunc(Backends, func(b Backend) bool { return b.Name == strings.ToLower(strings.TrimSpace(name)) })
+	all := Backends()
+	i := slices.IndexFunc(all, func(b Backend) bool { return b.Name == strings.ToLower(strings.TrimSpace(name)) })
 	if i < 0 {
 		return Backend{}, false
 	}
-	return Backends[i], true
+	return all[i], true
 }
 
 // packages.Of looks up a backend by package name.
 func Of(name string) (Backend, bool) {
-	i := slices.IndexFunc(Backends, func(b Backend) bool { return b.Package == name })
+	all := Backends()
+	i := slices.IndexFunc(all, func(b Backend) bool { return b.Package == name })
 	if i < 0 {
 		return Backend{}, false
 	}
-	return Backends[i], true
+	return all[i], true
 }
 
 // Machine captures host target, GPUs, and available system libraries.
@@ -206,8 +211,9 @@ func Ladder(choice string, m Machine) []Step {
 
 // names returns all backend identifiers.
 func names() []string {
-	out := make([]string, len(Backends))
-	for i, b := range Backends {
+	all := Backends()
+	out := make([]string, len(all))
+	for i, b := range all {
 		out[i] = b.Name
 	}
 	return out

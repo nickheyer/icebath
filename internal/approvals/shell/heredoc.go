@@ -38,11 +38,11 @@ const consumerPrefix = `(?i)^` + blank + `*(?:[A-Z_` + dottedI + `][A-Z0-9_` + d
 
 var (
 	// Consumers with quoted heredocs ignored by keyword checks (python and osascript bodies may invoke shells, so only keyword checks skip them).
-	inertConsumer = regexp.MustCompile(consumerPrefix + `(?:python(?:3(?:\.` + digit + `+)*)?|osascr` + letterI + `pt|cat)(?:` + blank + `|$)`)
+	inertConsumer = lazyRegexp(consumerPrefix + `(?:python(?:3(?:\.` + digit + `+)*)?|osascr` + letterI + `pt|cat)(?:` + blank + `|$)`)
 	// Consumers with pure-data quoted heredocs (cat only).
-	dataConsumer = regexp.MustCompile(consumerPrefix + `cat(?:` + blank + `|$)`)
+	dataConsumer = lazyRegexp(consumerPrefix + `cat(?:` + blank + `|$)`)
 	// Safe text-filter commands allowed in pipelines after a heredoc (bare names only, excluding commands that execute subcommands or write files).
-	pipeFilter = regexp.MustCompile(`^` + blank + `*(?:grep|egrep|fgrep|head|tail|uniq|wc|cut|tr|column|jq|cat)(?:` + blank + `|$)`)
+	pipeFilter = lazyRegexp(`^` + blank + `*(?:grep|egrep|fgrep|head|tail|uniq|wc|cut|tr|column|jq|cat)(?:` + blank + `|$)`)
 )
 
 // Line tokens that keep all heredoc bodies on the line visible (substitutions, subshells, braces).
@@ -50,22 +50,22 @@ var openerMarkers = []string{"$(", "`", "<(", ">(", "(", ")", "{", "}"}
 
 // StripInertHeredocs blanks quoted heredoc bodies and terminators for python, osascript, and cat while preserving line breaks.
 func StripInertHeredocs(command string) string {
-	return replaceRanges(command, inertRanges(command, inertConsumer), true)
+	return replaceRanges(command, inertRanges(command, inertConsumer()), true)
 }
 
 // StripDataHeredocs is like StripInertHeredocs but blanks only cat heredocs.
 func StripDataHeredocs(command string) string {
-	return replaceRanges(command, inertRanges(command, dataConsumer), true)
+	return replaceRanges(command, inertRanges(command, dataConsumer()), true)
 }
 
 // DropInertHeredocs removes quoted heredoc bodies (keeping terminators) for python, osascript, and cat.
 func DropInertHeredocs(command string) string {
-	return replaceRanges(command, bodiesOnly(command, inertRanges(command, inertConsumer)), false)
+	return replaceRanges(command, bodiesOnly(command, inertRanges(command, inertConsumer())), false)
 }
 
 // DropDataHeredocs removes only quoted cat heredoc bodies while keeping terminators.
 func DropDataHeredocs(command string) string {
-	return replaceRanges(command, bodiesOnly(command, inertRanges(command, dataConsumer)), false)
+	return replaceRanges(command, bodiesOnly(command, inertRanges(command, dataConsumer())), false)
 }
 
 // HeredocBodies returns byte spans [start, end) for all heredoc bodies (excluding terminators), or false if unparseable.
@@ -208,7 +208,7 @@ func feedsInertOwner(command string, start, end, opener int, ops []heredocOp, co
 		if i+1 < len(pipes) {
 			next = pipes[i+1].at
 		}
-		if !pipeFilter.MatchString(maskQuotes(command[pipe.at+len(pipe.op) : next])) {
+		if !pipeFilter().MatchString(maskQuotes(command[pipe.at+len(pipe.op) : next])) {
 			return false
 		}
 	}

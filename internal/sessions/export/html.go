@@ -5,9 +5,9 @@ import (
 	"cmp"
 	"html/template"
 	"net/url"
-	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	_ "embed"
@@ -19,9 +19,9 @@ import (
 //go:embed page.html
 var pageSource string
 
-var page = template.Must(template.New("page").Parse(pageSource))
+var page = sync.OnceValue(func() *template.Template { return template.Must(template.New("page").Parse(pageSource)) })
 
-var roleClass = regexp.MustCompile(`[^A-Za-z0-9_-]`)
+var roleClass = lazyRegexp(`[^A-Za-z0-9_-]`)
 
 type htmlCall struct {
 	Name, Arguments string
@@ -55,6 +55,7 @@ func HTML(transcripts []*sessionsv1.Transcript) ([]byte, error) {
 	if !data.Multi {
 		data.Title, data.Layout = transcripts[0].GetSession().GetTitle(), "layout-single"
 	}
+	classPattern := roleClass()
 	for _, t := range transcripts {
 		s := t.GetSession()
 		// Fall back to preview or ID so every sidebar link has visible text.
@@ -67,7 +68,7 @@ func HTML(transcripts []*sessionsv1.Transcript) ([]byte, error) {
 		for i, m := range shown(t.GetMessages()) {
 			role := Role(m)
 			icon := map[string]string{"user": "user", "assistant": "bot", "system": "shield"}[role]
-			entry := htmlMessage{Class: "message-" + roleClass.ReplaceAllString(strings.ToLower(role), "-"), Role: role, Icon: cmp.Or(icon, "terminal"),
+			entry := htmlMessage{Class: "message-" + classPattern.ReplaceAllString(strings.ToLower(role), "-"), Role: role, Icon: cmp.Or(icon, "terminal"),
 				Text: m.GetText(), Reasoning: m.GetReasoning(), Pre: role == "tool"}
 			if m.GetTime() != nil {
 				entry.Time = m.GetTime().AsTime().Local().Format("2006-01-02 15:04:05")
@@ -87,7 +88,7 @@ func HTML(transcripts []*sessionsv1.Transcript) ([]byte, error) {
 		data.Sessions = append(data.Sessions, view)
 	}
 	var b bytes.Buffer
-	if err := page.Execute(&b, data); err != nil {
+	if err := page().Execute(&b, data); err != nil {
 		return nil, err
 	}
 	return b.Bytes(), nil

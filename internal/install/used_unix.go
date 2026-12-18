@@ -11,7 +11,7 @@ import (
 // runsAsMe reports whether a systemd unit's last User= names the current account; a unit naming none runs as root.
 func runsAsMe(unit string) bool {
 	account := "root"
-	if found := unitUser.FindAllStringSubmatch(unit, -1); len(found) > 0 {
+	if found := unitUser().FindAllStringSubmatch(unit, -1); len(found) > 0 {
 		account = found[len(found)-1][1]
 	}
 	uid, err := strconv.Atoi(account)

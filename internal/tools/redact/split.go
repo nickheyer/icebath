@@ -106,13 +106,14 @@ func shadeOf(o *runes) shadow {
 	return sh
 }
 
-// span represents a matched rune range [start, end); plain marks contiguous matches left to the contiguous pass unless overlapped.
+// span represents the matched runes from start up to, not including, end. Plain marks contiguous matches left to the contiguous pass
+// unless overlapped.
 type span struct {
 	start, end int
 	plain      bool
 }
 
-// union sorts and merges overlapping spans; a merged span is plain only if all merged spans are plain.
+// union sorts and merges overlapping spans. A merged span is plain only if all merged spans are plain.
 func union(spans []span) []span {
 	slices.SortFunc(spans, func(a, b span) int {
 		if c := cmp.Compare(a.start, b.start); c != 0 {

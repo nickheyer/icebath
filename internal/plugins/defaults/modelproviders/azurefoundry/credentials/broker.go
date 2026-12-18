@@ -48,10 +48,10 @@ const (
 	interactionRequired  = "Interactive Microsoft Entra ID sign-in is required to acquire a token."
 )
 
-// Relative paths under the home directory where VS Code Azure Resources stores authRecord.json.
-var vscodeRecords = []string{
-	filepath.Join(".azure", "ms-azuretools.vscode-azureresourcegroups", "authRecord.json"),
-	filepath.Join(".Azure", "ms-azuretools.vscode-azureresourcegroups", "authRecord.json"),
+// Path elements, relative to the home directory, of the places where VS Code Azure Resources stores authRecord.json.
+var vscodeRecords = [...][3]string{
+	{".azure", "ms-azuretools.vscode-azureresourcegroups", "authRecord.json"},
+	{".Azure", "ms-azuretools.vscode-azureresourcegroups", "authRecord.json"},
 }
 
 // msal resolves the msalruntime shared library path on demand, or is nil when broker fallback is disabled.
@@ -146,7 +146,7 @@ func recordText(raw []byte) (string, error) {
 func vscodeRecord() (*record, error) {
 	home, _ := os.UserHomeDir()
 	for _, rel := range vscodeRecords {
-		path := filepath.Join(home, rel)
+		path := filepath.Join(home, rel[0], rel[1], rel[2])
 		info, err := os.Stat(path)
 		if err != nil {
 			continue
@@ -725,7 +725,7 @@ func (app *public) discover(ctx context.Context, authority string) error {
 	adfs := strings.EqualFold(tenant, "adfs") && !ciam
 	app.vouched = adfs || app.b2c(authority)
 	var discovery string
-	if !knownAuthorities[instance] && !app.vouched {
+	if !knownAuthorities()[instance] && !app.vouched {
 		q := url.Values{"authorization_endpoint": {"https://" + instance + u.Path + "/oauth2/v2.0/authorize"}, "api-version": {"1.0"}}
 		_, payload, err := call(ctx, app.env.client(callWait), http.MethodGet, "https://"+defaultAuthority+"/common/discovery/instance?"+q.Encode(), nil, nil)
 		if err != nil {

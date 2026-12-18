@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -1304,10 +1305,15 @@ func handoffRow(m *sessionsv1.Message, summary string, compacted int) *sessionsv
 
 var (
 	// compactedCount matches the compacted message count in the recovery footer.
-	compactedCount = regexp.MustCompile(`The ([0-9][0-9,]*) compacted messages? remains? fully preserved`)
+	compactedCount = lazyRegexp(`The ([0-9][0-9,]*) compacted messages? remains? fully preserved`)
 	// blankRuns collapses three or more consecutive newlines.
-	blankRuns = regexp.MustCompile(`\n{3,}`)
+	blankRuns = lazyRegexp(`\n{3,}`)
 )
+
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 // compactionSummary extracts the reader-facing summary text and recovery-footer compacted count from a handoff message, stripping prompt
 // markers, quoted user sections, and historical-only lines.
@@ -1335,12 +1341,12 @@ func compactionSummary(m *sessionsv1.Message) (string, int, bool) {
 		footer = text
 	}
 	count := 0
-	if found := compactedCount.FindAllStringSubmatch(footer, -1); len(found) > 0 {
+	if found := compactedCount().FindAllStringSubmatch(footer, -1); len(found) > 0 {
 		count, _ = strconv.Atoi(strings.ReplaceAll(found[len(found)-1][1], ",", ""))
 	}
 	lines := strings.Split(text, "\n")
 	lines = slices.DeleteFunc(lines, func(line string) bool { return strings.TrimSpace(line) == contexts.HistoricalOnly })
-	return strings.TrimSpace(blankRuns.ReplaceAllString(strings.Join(lines, "\n"), "\n\n")), count, true
+	return strings.TrimSpace(blankRuns().ReplaceAllString(strings.Join(lines, "\n"), "\n\n")), count, true
 }
 
 // summaryBody strips any merged message prefix, handoff opener, and trailing end marker from a summary body.

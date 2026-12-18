@@ -10,7 +10,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -27,10 +26,12 @@ import (
 )
 
 // Protected branches that are never deleted.
-var protected = map[string]bool{"main": true, "master": true, "develop": true, "dev": true, "trunk": true}
+var protected = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{"main": true, "master": true, "develop": true, "dev": true, "trunk": true}
+})
 
 // Kanban task worktrees managed and cleaned up by the kanban plugin.
-var kanbanTree = regexp.MustCompile(`^t_[0-9a-f]+$`)
+var kanbanTree = lazyRegexp(`^t_[0-9a-f]+$`)
 
 // Branches further ahead of upstream than this are treated as active work rather than merged scratch.
 const cherryAhead = 50
@@ -39,7 +40,9 @@ const cherryAhead = 50
 const FilterDiscoveryFailed = "The repository's git filters could not be determined."
 
 // Audit verdicts that trigger worktree removal.
-var reapVerdicts = map[string]bool{"reap": true, "reap-archive": true, "reap-keep-branch": true}
+var reapVerdicts = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{"reap": true, "reap-archive": true, "reap-keep-branch": true}
+})
 
 // TreeRecord stores the audit classification and metadata for a worktree under .worktrees.
 type TreeRecord struct {
@@ -187,7 +190,7 @@ func (w *Worktrees) originHeads(ctx context.Context, cfg *config.Config, repo st
 // classifyTree determines the cleanup verdict, reason, and untracked paths for a worktree.
 func (w *Worktrees) classifyTree(ctx context.Context, repo, entry string, cache *verdicts, heads func() map[string]string,
 	shallow string) (string, string, []string) {
-	if kanbanTree.MatchString(filepath.Base(entry)) {
+	if kanbanTree().MatchString(filepath.Base(entry)) {
 		return "keep", "kanban task worktree managed by kanban cleanup", nil
 	}
 	if w.lockState(ctx, repo, entry, 5*time.Second) == "live" {
@@ -359,7 +362,7 @@ func (w *Worktrees) audited(ctx context.Context, repo, path string, sizes bool, 
 		branch = strings.TrimRight(result.Stdout, "\r\n")
 	}
 	verdict, reason, others := w.classifyTree(ctx, repo, path, cache, heads, shallow)
-	if olderThanDays != nil && reapVerdicts[verdict] && age < *olderThanDays {
+	if olderThanDays != nil && reapVerdicts()[verdict] && age < *olderThanDays {
 		verdict, reason, others = "keep", fmt.Sprintf("eligible for removal, but only %s old (younger than --older-than %s)", strs.Counted(math.Round(age*10)/10, "days"),
 			strconv.FormatFloat(*olderThanDays, 'f', -1, 64)), nil
 	}
@@ -377,8 +380,10 @@ func (w *Worktrees) audited(ctx context.Context, repo, path string, sizes bool, 
 // Reclaim removes worktrees marked for removal, archiving untracked files first.
 func (w *Worktrees) Reclaim(cfg *config.Config, repo string, dryRun bool, records []TreeRecord) []string {
 	var actions []string
+	kept := protected()
+	reaping := reapVerdicts()
 	for _, record := range records {
-		if !reapVerdicts[record.Verdict] {
+		if !reaping[record.Verdict] {
 			continue
 		}
 		if dryRun {
@@ -417,7 +422,7 @@ func (w *Worktrees) Reclaim(cfg *config.Config, repo string, dryRun bool, record
 			actions = append(actions, fmt.Sprintf("Removed %s and kept its branch because its name is not valid UTF-8.", record.Name))
 			continue
 		}
-		if record.Branch != "" && !protected[record.Branch] {
+		if record.Branch != "" && !kept[record.Branch] {
 			if gone, why := deleteAt(context.Background(), repo, record.Branch, record.head, 10*time.Second); !gone {
 				log.Debug().Str("tree", record.Name).Str("branch", record.Branch).Msg("Did not delete removed worktree branch because " + why)
 				actions = append(actions, fmt.Sprintf("Removed %s without deleting its branch %s, because %s.", record.Name, record.Branch, why))
@@ -474,7 +479,7 @@ func (w *Worktrees) Branches(ctx context.Context, cfg *config.Config, repo strin
 		case !nameable(branch.name):
 			record.Reason = "could not be checked because its name is not valid UTF-8"
 			return record, nil
-		case protected[branch.name] || active[branch.name]:
+		case protected()[branch.name] || active[branch.name]:
 			record.Reason = "protected or checked out"
 			return record, nil
 		case merged[branch.name] == branch.tip:

@@ -9,7 +9,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -84,21 +83,8 @@ var headered = []provider{
 // Uncoverable lists credentials that cannot be replaced by header swapping.
 var Uncoverable = []string{"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "GOOGLE_APPLICATION_CREDENTIALS"}
 
-// DefaultDenyCIDRs lists network ranges blocked by default even when an allowed host resolves to them.
-var DefaultDenyCIDRs = ironconfig.DefaultDeny
-
 // recursion lists proxy environment variables stripped from the daemon environment.
 var recursion = []string{"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy", "NO_PROXY", "no_proxy"}
-
-// BearerNames returns sorted environment variable names for bearer providers.
-func BearerNames() []string {
-	names := make([]string, len(bearers))
-	for i, p := range bearers {
-		names[i] = p.env
-	}
-	slices.Sort(names)
-	return names
-}
 
 // ProviderKeyNames returns sorted environment variable names for all supported bearer and headered providers.
 func ProviderKeyNames() []string {
@@ -410,10 +396,15 @@ func (e *Egress) target(cfg *config.Config) (string, int) {
 	return "127.0.0.1", 9090
 }
 
-// reloadErrors maps management API error status codes to user-facing messages.
-var reloadErrors = map[int]string{
-	422: "iron-proxy rejected the new rules and kept the current rules active: {body}",
-	401: "iron-proxy rejected the management key because it started with a different key. Restart it in /proxy.",
+// reloadErrors returns the user-facing message for a management API error status code, or false for a status without one.
+func reloadErrors(status int) (string, bool) {
+	switch status {
+	case 422:
+		return "iron-proxy rejected the new rules and kept the current rules active: {body}", true
+	case 401:
+		return "iron-proxy rejected the management key because it started with a different key. Restart it in /proxy.", true
+	}
+	return "", false
 }
 
 // Reload asks the running daemon via its management API to reload proxy.yaml rules.
@@ -454,7 +445,7 @@ func reload(ctx context.Context, host string, port int, token string) error {
 	}
 	body, _ := io.ReadAll(io.LimitReader(response.Body, 500))
 	if response.StatusCode >= 400 {
-		message, ok := reloadErrors[response.StatusCode]
+		message, ok := reloadErrors(response.StatusCode)
 		if !ok {
 			message = "iron-proxy reload failed with status {code}: {body}"
 		}
@@ -463,53 +454,31 @@ func reload(ctx context.Context, host string, port int, token string) error {
 	return fmt.Errorf("iron-proxy returned unexpected status %d on reload", response.StatusCode)
 }
 
-// defaultListen returns the default daemon listen address (docker0 bridge on Linux, otherwise loopback).
-func (e *Egress) defaultListen(ctx context.Context, port int) string {
+// defaultListen returns the daemon listen address for port. On Linux it is the internal icebath-egress gateway when Required is on, and
+// otherwise the default bridge gateway of the container engine, which host.docker.internal and host.containers.internal name there. It
+// is loopback on macOS and Windows, under Docker Desktop, and when the egress gateway is not an address of this computer, as with a
+// rootless or remote engine, since sandboxes then reach the proxy through the forwarder container.
+func (e *Egress) defaultListen(ctx context.Context, port int, plan Plan) string {
+	var gateway, bridge string
+	relayed := runtime.GOOS != "linux"
 	if runtime.GOOS == "linux" {
-		if bridge := bridgeAddress(ctx); bridge != "" {
-			return fmt.Sprintf("%s:%d", bridge, port)
-		}
-		log.Warn().Msg("No docker0 bridge found, so iron-proxy is listening on loopback only. Docker sandboxes cannot reach the proxy until restarted with Docker running.")
-	}
-	return fmt.Sprintf("127.0.0.1:%d", port)
-}
-
-// sharedSpace and reserved validate candidate bridge IPv4 addresses.
-var (
-	sharedSpace = netip.MustParsePrefix("100.64.0.0/10")
-	reserved    = []netip.Prefix{netip.MustParsePrefix("0.0.0.0/8"), netip.MustParsePrefix("240.0.0.0/4")}
-)
-
-// bridgeAddress returns the docker0 IPv4 address if it is a valid private/CGNAT address.
-func bridgeAddress(ctx context.Context) string {
-	out, err := quick(ctx, 2*time.Second, "ip", "-4", "-o", "addr", "show", "docker0")
-	if err != nil || out.Code != 0 {
-		return ""
-	}
-	candidate := ""
-	for line := range strings.Lines(out.Stdout) {
-		parts := strings.Fields(line)
-		for i := 0; i+1 < len(parts); i++ {
-			if parts[i] == "inet" {
-				candidate, _, _ = strings.Cut(parts[i+1], "/")
-				break
+		docker := plan.Docker
+		if docker == "" {
+			if found, err := exec.LookPath("docker"); err == nil {
+				docker = found
+			} else if found, err := exec.LookPath("podman"); err == nil {
+				docker = found
 			}
 		}
-		if candidate != "" {
-			break
+		if docker != "" {
+			relayed, gateway, bridge = listenFacts(ctx, engineRun(docker, plan.DockerEnv), docker, plan.Enforce)
 		}
 	}
-	addr, err := netip.ParseAddr(candidate)
-	if err != nil || !addr.Is4() {
-		return ""
+	host := listenHost(runtime.GOOS, plan.Enforce, relayed, gateway, bridge)
+	if runtime.GOOS == "linux" && !relayed && host == "127.0.0.1" {
+		log.Warn().Msg("No Docker egress network or default bridge gateway found, so iron-proxy is listening on loopback only. Docker sandboxes cannot reach the proxy until restarted with Docker running.")
 	}
-	global := !sharedSpace.Contains(addr) && !addr.IsPrivate()
-	odd := slices.ContainsFunc(reserved, func(p netip.Prefix) bool { return p.Contains(addr) })
-	if addr.IsUnspecified() || addr.IsLoopback() || addr.IsMulticast() || addr.IsLinkLocalUnicast() || odd || global {
-		log.Warn().Msgf("Ignoring unexpected docker0 bridge address %s reported by ip", candidate)
-		return ""
-	}
-	return addr.String()
+	return fmt.Sprintf("%s:%d", host, port)
 }
 
 // Plan specifies inputs for generating proxy.yaml.
@@ -521,6 +490,12 @@ type Plan struct {
 	DenyCIDRs []string
 	// DenySet reports whether DenyCIDRs was explicitly configured. An empty slice allows all networks.
 	DenySet bool
+	// Docker is the Docker or Podman executable path used to inspect or create the internal egress network on Linux.
+	Docker string
+	// DockerEnv is the child environment for invoking Docker.
+	DockerEnv map[string]string
+	// Enforce reports whether proxy-only network isolation is active (Required on).
+	Enforce bool
 }
 
 // Build constructs the proxy.yaml configuration map from plan.
@@ -534,7 +509,7 @@ func (e *Egress) Build(ctx context.Context, plan Plan) map[string]any {
 		hosts = append(hosts, m.Hosts...)
 	}
 	hosts = strs.Unique(hosts)
-	deny := slices.Clone(DefaultDenyCIDRs)
+	deny := slices.Clone(ironconfig.DefaultDeny())
 	if plan.DenySet {
 		deny = append([]string{}, plan.DenyCIDRs...)
 	}
@@ -554,7 +529,7 @@ func (e *Egress) Build(ctx context.Context, plan Plan) map[string]any {
 			"rules":   on,
 		})
 	}
-	primary := e.defaultListen(ctx, port)
+	primary := e.defaultListen(ctx, port, plan)
 	bind := primary[:strings.LastIndex(primary, ":")]
 	return map[string]any{
 		"dns": map[string]any{"listen": "127.0.0.1:0", "proxy_ip": "127.0.0.1"},
@@ -914,6 +889,56 @@ type Start struct {
 	Bitwarden, Fallback bool
 }
 
+// PlanStart validates proxy and Bitwarden settings for cfg and returns the resolved Start options, or a refusal, hint, and notes.
+func PlanStart(cfg *config.Config, sources *secrets.Registry) (start Start, refusal, hint string, notes []string) {
+	start = Start{Install: cfg.GetBool(ironconfig.AutoInstall)}
+	if !cfg.GetBool(ironconfig.Enabled) {
+		return Start{}, "Hide is disabled. Enable it in /proxy first.", "", nil
+	}
+	fallback := cfg.GetBool(ironconfig.Fallback)
+	fromBitwarden := strings.EqualFold(strings.TrimSpace(cfg.GetString(ironconfig.Source)), ironconfig.FromBitwarden)
+	var host *secrets.Secrets
+	if sources != nil {
+		host = sources.Host()
+	}
+	var src secrets.Source
+	registered := false
+	if host != nil {
+		src, registered = host.Source(cfg, Bitwarden)
+	}
+	refresh := fromBitwarden && registered && host.Enabled(cfg, Bitwarden)
+	if fromBitwarden && !refresh {
+		if !fallback {
+			return Start{}, "Source is set to Bitwarden, but Bitwarden is disabled or not configured.",
+				"Enable Bitwarden in /secrets, set Source to Environment in /proxy, or enable Fallback.", nil
+		}
+		notes = append(notes, "⚠ Source is set to Bitwarden, but Bitwarden is disabled or not configured. Reading keys from the "+
+			"environment because Fallback is enabled. Changes in Bitwarden will not apply.")
+	}
+	if refresh {
+		// Look up the variable using its expanded name, and display the written reference in messages.
+		if tokenEnv := host.TokenEnv(cfg, src.Spec()); strings.TrimSpace(host.Existing(cfg)[tokenEnv]) == "" {
+			shown := host.WrittenTokenEnv(cfg, src.Spec())
+			return Start{}, fmt.Sprintf("Source is set to Bitwarden, but %s is not set in the environment.", shown),
+				"Export the Bitwarden access token as " + shown + ", or set Source to Environment in /proxy.", nil
+		}
+		if configured, missing := host.Configured(cfg, src); !configured {
+			if _, setting, ok := cfg.Setting(missing); ok && setting.Title != "" {
+				missing = "Bitwarden " + setting.Title
+			}
+			return Start{}, "Source is set to Bitwarden, but " + missing + " is not set.",
+				"Configure it in /secrets, or set Source to Environment in /proxy.", nil
+		}
+	}
+	start.Bitwarden, start.Fallback = refresh, fallback
+	return start, "", "", notes
+}
+
+// PlanStart validates proxy and Bitwarden settings for cfg using the egress service's secrets registry.
+func (e *Egress) PlanStart(cfg *config.Config) (start Start, refusal, hint string, notes []string) {
+	return PlanStart(cfg, e.secrets)
+}
+
 // Start launches iron-proxy as a background daemon if not already running and waits until it listens.
 func (e *Egress) Start(ctx context.Context, cfg *config.Config, start Start) (Status, error) {
 	if pid := e.pid(cfg); pid != 0 && e.alive(cfg, pid) {
@@ -948,6 +973,8 @@ func (e *Egress) Start(ctx context.Context, cfg *config.Config, start Start) (St
 	e.mu.Unlock()
 	env[NonceEnv] = nonce
 	logPath := filepath.Join(dir, LogFile)
+	host, port := e.target(cfg)
+	e.keepListenUp(ctx, cfg, host)
 	cmd, err := spawn(cfg, binary, path, env, logPath)
 	if err != nil {
 		return Status{}, err
@@ -970,7 +997,6 @@ func (e *Egress) Start(ctx context.Context, cfg *config.Config, start Start) (St
 		_ = os.Remove(pidfile)
 		return fmt.Errorf("%s Last log lines:\n%s", text, last)
 	}
-	host, port := e.target(cfg)
 	deadline := time.Now().Add(startupGrace)
 	for {
 		select {

@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/gateway"
@@ -34,19 +35,25 @@ const (
 // 1,024-character template body limit. Truncated values end with "...". The full queued message is sent once the user replies.
 const templateText = 512
 
-// Maximum file sizes per WhatsApp Cloud API media type (animated stickers allow 500 KB).
-var largest = map[string]int64{"image": 5 << 20, "video": 16 << 20, "audio": 16 << 20, "document": 100 << 20, "sticker": 100 << 10}
+// largest returns the map from WhatsApp Cloud API media types to their maximum file sizes (animated stickers allow 500 KB).
+var largest = sync.OnceValue(func() map[string]int64 {
+	return map[string]int64{"image": 5 << 20, "video": 16 << 20, "audio": 16 << 20, "document": 100 << 20, "sticker": 100 << 10}
+})
 
 const movingSticker = 500 << 10
 
-// MIME types accepted by each Cloud API media message type; others fall back to document.
-var shows = map[string][]string{"image": {"image/jpeg", "image/png"}, "video": {"video/mp4", "video/3gpp"},
-	"audio": {"audio/aac", "audio/amr", "audio/mpeg", "audio/mp4", "audio/ogg"}, "sticker": {"image/webp"}}
+// shows returns the map from Cloud API media message types to the MIME types each accepts. Other MIME types fall back to document.
+var shows = sync.OnceValue(func() map[string][]string {
+	return map[string][]string{"image": {"image/jpeg", "image/png"}, "video": {"video/mp4", "video/3gpp"},
+		"audio": {"audio/aac", "audio/amr", "audio/mpeg", "audio/mp4", "audio/ogg"}, "sticker": {"image/webp"}}
+})
 
-// Fallback extension-to-MIME map for WhatsApp media types.
-var types = map[string]string{".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp", ".mp4": "video/mp4",
-	".3gp": "video/3gpp", ".aac": "audio/aac", ".amr": "audio/amr", ".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".ogg": "audio/ogg",
-	".opus": "audio/ogg"}
+// types returns the fallback map from file extensions to MIME types for WhatsApp media types.
+var types = sync.OnceValue(func() map[string]string {
+	return map[string]string{".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp", ".mp4": "video/mp4",
+		".3gp": "video/3gpp", ".aac": "audio/aac", ".amr": "audio/amr", ".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".ogg": "audio/ogg",
+		".opus": "audio/ogg"}
+})
 
 // envelope constructs the base Cloud API outgoing message payload.
 func envelope(to, kind string, out gateway.Outgoing) map[string]any {
@@ -459,16 +466,17 @@ func shape(file gateway.File) (shaped, error) {
 			size = info.Size()
 		}
 	}
-	most := largest[how.kind]
+	sizes := largest()
+	most := sizes[how.kind]
 	if how.kind == "sticker" && file.Path != "" && animated(file.Path) {
 		most = movingSticker
 	}
-	if !slices.Contains(shows[how.kind], how.mime) || size > most {
+	if !slices.Contains(shows()[how.kind], how.mime) || size > most {
 		how.kind = "document"
 	}
-	if size > largest["document"] {
+	if size > sizes["document"] {
 		return shaped{}, gateway.Refuse(fmt.Errorf("%s is %s, exceeding WhatsApp's %s file size limit.", how.name,
-			strs.Size(float64(size)), strs.Size(float64(largest["document"]))))
+			strs.Size(float64(size)), strs.Size(float64(sizes["document"]))))
 	}
 	return how, nil
 }
@@ -506,7 +514,7 @@ func called(file gateway.File) string {
 // typeOf resolves the normalized MIME type without parameters for an outgoing file.
 func typeOf(file gateway.File, name string) string {
 	end := strings.ToLower(filepath.Ext(name))
-	kind, _, _ := strings.Cut(strs.Filled(file.MIME, types[end], mime.TypeByExtension(end), "application/octet-stream"), ";")
+	kind, _, _ := strings.Cut(strs.Filled(file.MIME, types()[end], mime.TypeByExtension(end), "application/octet-stream"), ";")
 	return strings.ToLower(strings.TrimSpace(kind))
 }
 

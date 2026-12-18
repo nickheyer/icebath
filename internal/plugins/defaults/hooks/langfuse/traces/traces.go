@@ -4,6 +4,8 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/binary"
+	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -264,5 +266,122 @@ func (t *Traces) nudge() {
 	select {
 	case t.wake <- struct{}{}:
 	default:
+	}
+}
+
+// Move re-keys queued observations, retry batches, counts, and open turns from old to renamed after a profile rename.
+func (t *Traces) Move(old, renamed string) {
+	if old == "" || renamed == "" || old == renamed {
+		return
+	}
+	var oldSpool, newSpool string
+	if t.config != nil {
+		oldSpool = spoolFolder(t.config.In(old))
+		newSpool = spoolFolder(t.config.In(renamed))
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if waiting := t.waiting[old]; len(waiting) > 0 {
+		for _, o := range waiting {
+			o.profile = renamed
+		}
+		t.waiting[renamed] = append(t.waiting[renamed], waiting...)
+		delete(t.waiting, old)
+	}
+	if batches := t.batches[old]; len(batches) > 0 {
+		if oldSpool != "" && newSpool != "" {
+			for _, b := range batches {
+				if b.file == "" {
+					continue
+				}
+				if rel, err := filepath.Rel(oldSpool, b.file); err == nil && rel != ".." &&
+					!strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel) {
+					b.file = filepath.Join(newSpool, rel)
+				}
+			}
+		}
+		t.batches[renamed] = append(t.batches[renamed], batches...)
+		delete(t.batches, old)
+	}
+	if c := t.counts[old]; c != nil {
+		if dst := t.counts[renamed]; dst != nil {
+			dst.Sent += c.Sent
+			dst.Refused += c.Refused
+			dst.Dropped += c.Dropped
+			dst.Failures += c.Failures
+			dst.Uploads += c.Uploads
+			dst.UploadFails += c.UploadFails
+			if c.Last.After(dst.Last) {
+				dst.Last = c.Last
+			}
+			if c.Tried.After(dst.Tried) {
+				dst.Tried, dst.Failure, dst.Keys = c.Tried, c.Failure, c.Keys
+			}
+		} else {
+			t.counts[renamed] = c
+		}
+		delete(t.counts, old)
+	}
+	for _, open := range t.turns {
+		if open.profile != old {
+			continue
+		}
+		open.profile = renamed
+		if open.root != nil {
+			open.root.profile = renamed
+		}
+		for _, o := range open.calls {
+			o.profile = renamed
+		}
+		for _, o := range open.tools {
+			o.profile = renamed
+		}
+		for _, queued := range open.queued {
+			for _, o := range queued {
+				o.profile = renamed
+			}
+		}
+	}
+	for _, sub := range t.subagents {
+		if sub.obs != nil && sub.obs.profile == old {
+			sub.obs.profile = renamed
+		}
+	}
+	for _, o := range t.helpers {
+		if o != nil && o.profile == old {
+			o.profile = renamed
+		}
+	}
+}
+
+// Delete drops queued observations, retry batches, counts, and open turns for a deleted profile and adjusts held span counts.
+func (t *Traces) Delete(name string) {
+	if name == "" {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	dropped := len(t.waiting[name])
+	for _, b := range t.batches[name] {
+		dropped += len(b.spans)
+	}
+	delete(t.waiting, name)
+	delete(t.batches, name)
+	delete(t.counts, name)
+	t.held = max(t.held-dropped, 0)
+	for key, open := range t.turns {
+		if open.profile == name {
+			delete(t.turns, key)
+		}
+	}
+	for key, sub := range t.subagents {
+		if sub.obs != nil && sub.obs.profile == name {
+			delete(t.subagents, key)
+		}
+	}
+	for key, o := range t.helpers {
+		if o != nil && o.profile == name {
+			delete(t.helpers, key)
+		}
 	}
 }

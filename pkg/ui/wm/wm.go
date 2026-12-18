@@ -1241,7 +1241,7 @@ func (m *Model) SetTheme(t theme.Theme) {
 	m.look++
 	m.rings = map[int][]color.Color{}
 	// Solid borders do not allocate per-length gradient caches or animate rotation.
-	m.flowing = !t.Plain && len(t.Ring) > 1 && slices.ContainsFunc(t.Ring[1:], func(c color.Color) bool { return !sameColor(c, t.Ring[0]) })
+	m.flowing = !t.Plain && len(t.Ring) > 1 && slices.ContainsFunc(t.Ring[1:], func(c color.Color) bool { return !theme.SameColor(c, t.Ring[0]) })
 	m.stillRing = []color.Color{t.Ice}
 	if !t.Plain && len(t.Ring) > 0 && t.Ring[0] != nil {
 		m.stillRing = []color.Color{t.Ring[0]}

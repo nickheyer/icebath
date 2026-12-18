@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/gateway"
@@ -30,10 +31,15 @@ const (
 
 // Patterns matching direct chat IDs, standalone URLs, and inline links.
 var (
-	directChat = regexp.MustCompile(`^any;-;(\+\d{6,})$`)
-	onlyLink   = regexp.MustCompile(`^https?://\S+$`)
-	linked     = regexp.MustCompile(`(?i)https?://[^\s)'"<>]+`)
+	directChat = lazyRegexp(`^any;-;(\+\d{6,})$`)
+	onlyLink   = lazyRegexp(`^https?://\S+$`)
+	linked     = lazyRegexp(`(?i)https?://[^\s)'"<>]+`)
 )
+
+// lazyRegexp returns an accessor that compiles expr on first use and returns the same regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 // event represents an inbound sidecar event (message, reaction, or read receipt).
 type event struct {
@@ -78,7 +84,7 @@ type content struct {
 
 // chatKey extracts the phone number from direct chat IDs (any;-;+...) and leaves other IDs unchanged.
 func chatKey(id string) string {
-	if found := directChat.FindStringSubmatch(id); found != nil {
+	if found := directChat().FindStringSubmatch(id); found != nil {
 		return found[1]
 	}
 	return id
@@ -87,7 +93,7 @@ func chatKey(id string) string {
 // bareLink returns the trimmed URL if text is a standalone HTTP(S) URL with a host.
 func bareLink(text string) string {
 	text = strings.TrimSpace(text)
-	if !onlyLink.MatchString(text) {
+	if !onlyLink().MatchString(text) {
 		return ""
 	}
 	if parsed, err := url.Parse(text); err != nil || parsed.Host == "" {

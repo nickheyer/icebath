@@ -163,6 +163,11 @@ func TestAck(t *testing.T) {
 	}
 	// Without configured provider agents, agent-targeted launches do not match.
 	cases = append(cases, ackCase{reply: "Launching it on acme-acp via acpx.", asked: "go", want: false})
+	// An agent name holding a rune that is not printable, here U+061C, still compiles and matches as written.
+	marked := "acme" + string(rune(0x061c))
+	cases = append(cases, ackCase{reply: "Launching it on " + marked + " via acpx.", asked: "go", agents: []string{marked}, want: true})
+	// A promise written with a curly apostrophe reads like one with a straight apostrophe.
+	cases = append(cases, ackCase{reply: "I’ll check the repo files.", asked: reproAsked, want: true})
 	for _, c := range cases {
 		if got := Ack(c.reply, c.asked, c.results, c.workspace, c.agents); got != c.want {
 			t.Errorf("Ack(%q, asked %q, %d results, workspace %v) = %v, want %v", c.reply, c.asked, c.results, c.workspace, got, c.want)
@@ -207,6 +212,7 @@ func TestTrailing(t *testing.T) {
 		"Found the config file. Let me now update it.",
 		"The tests pass. I will now push the branch.",
 		"Good. I'll now run the linter",
+		"Good. I’ll now run the linter",
 		"Done with step one. Next, I check the logs",
 		"Step one complete. Next: I run the tests",
 	} {
@@ -242,6 +248,7 @@ func TestPlanned(t *testing.T) {
 		"...Let me load the doctrine skill first, then run checks.",
 		"Initial hypothesis: the config is stale. I need to check the log.",
 		"I'm going to run the tests now",
+		"Let’s batch the terminal calls.",
 		"嗯，长度合适。Let me check the file first.",
 		strings.Repeat("Thinking about the task. ", 60) + "Let me read the file.",
 		"พร้อมแล้ว \u2014 จะให้ผมส่ง JANUS...",

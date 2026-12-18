@@ -32,8 +32,8 @@ func (s *service) changed(cfg *config.Config, names ...string) {
 }
 
 // noticed raises a pet change for each profile whose pet settings moved outside the pet service, such as an edit in /settings or a
-// write by another icebath process. The config watcher calls it after any config file changed; a profile seen for the first time
-// is only recorded.
+// write by another icebath process. The config watcher calls it after any config file changed, and follow calls it once as the watcher
+// starts. A profile seen for the first time is only recorded.
 func (s *service) noticed() {
 	names, err := profile.Names(s.config)
 	if err != nil {

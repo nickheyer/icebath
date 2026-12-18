@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -60,14 +61,14 @@ const (
 )
 
 // final lists Graph API error codes that retrying cannot resolve (invalid number, expired 24-hour window, blocked, unsupported type).
-var final = map[int]bool{131026: true, 131047: true, 131049: true, 131051: true, 131021: true, 131030: true, 130472: true}
+var final = []int{131026, 131047, 131049, 131051, 131021, 131030, 130472}
 
 // lost lists Graph API error codes proving a recipient cannot be reached at all: the number takes no WhatsApp messages from the business,
 // is not on the test number's allowed list, or is the sender itself.
-var lost = map[int]bool{131026: true, 131030: true, 131021: true}
+var lost = []int{131026, 131030, 131021}
 
 // Transient Graph API error codes for rate limits and server errors.
-var busy = map[int]bool{4: true, 80007: true, 130429: true, 131056: true, 2: true, 131016: true, 133004: true}
+var busy = []int{4, 80007, 130429, 131056, 2, 131016, 133004}
 
 // Graph API error code indicating the 24-hour customer service window has expired.
 const lapsed = 131047
@@ -391,7 +392,7 @@ func (r *refusal) Error() string {
 
 // passes reports whether the refusal is transient (rate limit or 5xx) and eligible for retry.
 func (r *refusal) passes() bool {
-	return !final[r.Code] && (busy[r.Code] || r.Status == http.StatusTooManyRequests || r.Status >= 500)
+	return !slices.Contains(final, r.Code) && (slices.Contains(busy, r.Code) || r.Status == http.StatusTooManyRequests || r.Status >= 500)
 }
 
 // untrusted reports whether Meta rejected the access token.
@@ -458,9 +459,9 @@ func refused(err error) error {
 	out := &refusal{Status: failed.Status, Code: said.Error.Code, Message: strs.Filled(said.Error.Data.Details, said.Error.Message)}
 	out.Wait, _ = failed.Wait()
 	switch {
-	case lost[out.Code]:
+	case slices.Contains(lost, out.Code):
 		return gateway.RefuseGone(out)
-	case final[out.Code]:
+	case slices.Contains(final, out.Code):
 		return gateway.Refuse(out)
 	}
 	return out

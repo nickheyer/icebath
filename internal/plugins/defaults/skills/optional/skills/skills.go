@@ -31,6 +31,11 @@ func Register(registry *skills.Registry) {
 	registry.Register(source{files: skills.Archive(archive)})
 }
 
+// Ships reports that the official optional skills are only ever offered.
+func (source) Ships(kind skills.Kind) bool {
+	return kind == skills.Offered
+}
+
 // Sources returns official optional skills from the configured folder (or nil if missing), falling back to the built-in archive.
 func (s source) Sources(cfg *config.Config) []skills.Source {
 	if dir := strings.TrimSpace(cfg.GetString(optionalconfig.Path)); dir != "" {

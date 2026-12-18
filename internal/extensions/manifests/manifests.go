@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"go.yaml.in/yaml/v3"
@@ -96,22 +97,29 @@ type Rules struct {
 }
 
 // Supported setting types mapped to canonical kind names.
-var settingTypes = map[string]string{"toggle": "toggle", "bool": "toggle", "boolean": "toggle", "number": "number", "int": "number",
-	"integer": "number", "decimal": "decimal", "float": "decimal", "list": "list", "duration": "duration", "secret": "text",
-	"password": "text", "text": "text", "": "text"}
+var settingTypes = sync.OnceValue(func() map[string]string {
+	return map[string]string{"toggle": "toggle", "bool": "toggle", "boolean": "toggle", "number": "number", "int": "number",
+		"integer": "number", "decimal": "decimal", "float": "decimal", "list": "list", "duration": "duration", "secret": "text",
+		"password": "text", "text": "text", "": "text"}
+})
 
 var (
-	commandName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
-	slotName    = regexp.MustCompile(`^[a-z_]+$`)
+	commandName = lazyRegexp(`^[a-z0-9][a-z0-9_-]*$`)
+	slotName    = lazyRegexp(`^[a-z_]+$`)
 	// Slot placeholder syntax used inside job schedules and prompts.
-	slotUse     = regexp.MustCompile(`\{([a-z_]+)\}`)
-	upperSnake  = regexp.MustCompile(`^[A-Z][A-Z0-9_]*$`)
-	versionLike = regexp.MustCompile(`^v?[0-9]+(\.[0-9]+)*([-+][0-9A-Za-z.-]+)?$`)
+	slotUse     = lazyRegexp(`\{([a-z_]+)\}`)
+	upperSnake  = lazyRegexp(`^[A-Z][A-Z0-9_]*$`)
+	versionLike = lazyRegexp(`^v?[0-9]+(\.[0-9]+)*([-+][0-9A-Za-z.-]+)?$`)
 	// Extracts line numbers from YAML parse errors.
-	errorLine = regexp.MustCompile(`line ([0-9]+)`)
+	errorLine = lazyRegexp(`line ([0-9]+)`)
 	// Hostname or wildcard host pattern such as api.example.com or *.example.com.
-	hostPattern = regexp.MustCompile(`^(\*\.)?[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*$`)
+	hostPattern = lazyRegexp(`^(\*\.)?[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*$`)
 )
+
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 // Optional UTF-8 BOM stripped before parsing.
 var byteOrderMark = []byte{0xef, 0xbb, 0xbf}
@@ -126,7 +134,7 @@ func Check(file string, data []byte, shape *Shape, rules Rules) []Finding {
 	var doc yaml.Node
 	if err := yaml.Unmarshal(bytes.TrimPrefix(data, byteOrderMark), &doc); err != nil {
 		line := 0
-		if m := errorLine.FindStringSubmatch(err.Error()); m != nil {
+		if m := errorLine().FindStringSubmatch(err.Error()); m != nil {
 			line, _ = strconv.Atoi(m[1])
 		}
 		c.found = append(c.found, Finding{File: file, Line: line, Level: Refused, Text: "Invalid YAML: " +
@@ -316,7 +324,7 @@ func (c *checker) values(root *yaml.Node) {
 	switch version := text(get(root, "version")); {
 	case version == "":
 		c.add(root, Warned, "No version specified; the details page and update list will omit a version.")
-	case !versionLike.MatchString(version):
+	case !versionLike().MatchString(version):
 		c.add(get(root, "version"), Warned, "Version %s is not comparable; use a semver form such as 1.2.0.", strs.Typed(version))
 	}
 	if text(get(root, "description")) == "" {
@@ -327,7 +335,7 @@ func (c *checker) values(root *yaml.Node) {
 		switch {
 		case strings.ContainsAny(bare, ",<>=!~^ "):
 			c.add(get(root, "icebath"), Warned, "icebath constraint expects a single version or >= version, not %s.", strs.Typed(needs))
-		case !versionLike.MatchString(bare):
+		case !versionLike().MatchString(bare):
 			c.add(get(root, "icebath"), Warned, "Invalid icebath version %s.", strs.Typed(needs))
 		case r.Version != "" && r.Version != "dev" && strs.CompareVersions(bare, r.Version) > 0:
 			c.add(get(root, "icebath"), Refused, "Requires icebath %s, which is newer than the current version %s.", bare, r.Version)
@@ -410,10 +418,11 @@ func (c *checker) folders(root *yaml.Node) {
 // commands validates slash command names, prompts, and descriptions.
 func (c *checker) commands(root *yaml.Node) {
 	seen := map[string]bool{}
+	commandPattern := commandName()
 	for _, item := range items(get(root, "commands")) {
 		name := strings.TrimPrefix(text(get(item, "name")), "/")
 		switch {
-		case !commandName.MatchString(name):
+		case !commandPattern.MatchString(name):
 			c.add(item, Refused, "Invalid command name %s; use lowercase letters, digits, hyphens, or underscores.", strs.Typed(name))
 		case text(get(item, "prompt")) == "":
 			c.add(item, Refused, "Command %s has no prompt.", name)
@@ -430,11 +439,14 @@ func (c *checker) commands(root *yaml.Node) {
 // jobs validates scheduled jobs, their parameter slots, and slot usage in schedules and prompts.
 func (c *checker) jobs(root *yaml.Node) {
 	seen := map[string]bool{}
+	commandPattern := commandName()
+	slotPattern := slotName()
+	usePattern := slotUse()
 	for _, item := range items(get(root, "jobs")) {
 		name := text(get(item, "name"))
 		skills, _ := words(get(item, "skills"))
 		switch {
-		case !commandName.MatchString(name):
+		case !commandPattern.MatchString(name):
 			c.add(item, Refused, "Invalid job name %s; use lowercase letters, digits, hyphens, or underscores.", strs.Typed(name))
 		case text(get(item, "schedule")) == "":
 			c.add(item, Refused, "Job %s has no schedule.", name)
@@ -449,7 +461,7 @@ func (c *checker) jobs(root *yaml.Node) {
 			named := text(get(node, "name"))
 			kind := strs.Filled(text(get(node, "kind")), "text")
 			switch {
-			case !slotName.MatchString(named):
+			case !slotPattern.MatchString(named):
 				c.add(node, Refused, "Job %s has invalid slot name %s; use lowercase letters and underscores.", name,
 					strs.Typed(named))
 			case !slices.Contains(c.rules.Slots, kind):
@@ -459,7 +471,7 @@ func (c *checker) jobs(root *yaml.Node) {
 			declared[named] = true
 		}
 		used := map[string]bool{}
-		for _, m := range slotUse.FindAllStringSubmatch(text(get(item, "schedule"))+" "+text(get(item, "prompt")), -1) {
+		for _, m := range usePattern.FindAllStringSubmatch(text(get(item, "schedule"))+" "+text(get(item, "prompt")), -1) {
 			used[m[1]] = true
 		}
 		for _, slot := range slices.Sorted(maps.Keys(used)) {
@@ -479,6 +491,7 @@ func (c *checker) jobs(root *yaml.Node) {
 func (c *checker) settings(root *yaml.Node, extension string) {
 	seen := map[string]bool{}
 	section := strs.Filled(text(get(root, "title")), extension)
+	kinds := settingTypes()
 	for _, item := range items(get(root, "settings")) {
 		key := text(get(item, "key"))
 		switch {
@@ -490,7 +503,7 @@ func (c *checker) settings(root *yaml.Node, extension string) {
 			c.add(item, Warned, "Setting %s is declared more than once; the last definition will be used.", key)
 		}
 		seen[key] = true
-		kind, known := settingTypes[strings.ToLower(text(get(item, "type")))]
+		kind, known := kinds[strings.ToLower(text(get(item, "type")))]
 		if !known {
 			c.add(get(item, "type"), Warned, "Setting %s has unknown type %s; falling back to text. Valid types: "+
 				"toggle, number, decimal, list, duration, secret, or text.", key, text(get(item, "type")))
@@ -613,11 +626,12 @@ func (c *checker) grants(root *yaml.Node) {
 		}
 	}
 	hosts, nodes := words(get(grants, "net"))
+	hostShape := hostPattern()
 	for i, host := range hosts {
 		switch {
 		case host == "*":
 			c.add(nodes[i], Warned, "Wildcard host grant (*) allows all web hosts; list specific hosts such as api.example.com instead.")
-		case !hostPattern.MatchString(host):
+		case !hostShape.MatchString(host):
 			c.add(nodes[i], Warned, "Invalid host pattern %s; ignored. Use a hostname like api.example.com or *.example.com without scheme or path.",
 				strs.Typed(host))
 		}
@@ -631,7 +645,7 @@ func (c *checker) variables(root *yaml.Node) {
 		case !config.EnvName(name):
 			c.add(node, Refused, "Invalid env var name %s; use letters, digits, and underscores without a leading digit.",
 				strs.Typed(name))
-		case !upperSnake.MatchString(name):
+		case !upperSnake().MatchString(name):
 			c.add(node, Warned, "Env var %s should be uppercase with underscores (for example, MY_API_KEY).", name)
 		}
 	}
@@ -714,29 +728,34 @@ func OptionCopy(title, about string) []string {
 	return append(out, banned("about for "+title, about)...)
 }
 
-// Disallowed words and patterns in setting UI text.
-var bannedWords = []struct {
+// bannedWord is a disallowed word or pattern in setting UI text and the name a finding gives it.
+type bannedWord struct {
 	pattern *regexp.Regexp
 	said    string
-}{
-	{regexp.MustCompile(`;`), "a semicolon"}, {regexp.MustCompile(`\bits\b`), "the word its"},
-	{regexp.MustCompile(`\bbackend`), "the word backend"}, {regexp.MustCompile(`\bsurface`), "the word surface"},
-	{regexp.MustCompile(`one-shot|oneshot`), "the word one-shot"}, {regexp.MustCompile(`\bIcebath\b`), "capitalized Icebath (use icebath)"},
-	{regexp.MustCompile(`\bpicture`), "the word picture"}, {regexp.MustCompile(`\bdirector(y|ies)\b`), "the word directory (use folder)"},
-	{regexp.MustCompile(`\blog ?in\b|\blogins?\b`), "the word login (use sign in)"}, {regexp.MustCompile(`summaris`), "summarise"},
-	{regexp.MustCompile(`\bturns?\b`), "the word turn"}, {regexp.MustCompile(`\bconversation`), "the word conversation"},
-	{regexp.MustCompile(`\bempty\b`), "the word empty"}, {regexp.MustCompile(`\b0 for\b|zero or less`), `"0 for" or "zero or less"`},
-	{regexp.MustCompile(`\bunset\b`), "the word unset"}, {regexp.MustCompile(`\bplatform`), "the word platform"},
-	{regexp.MustCompile(`\bendpoint`), "the word endpoint"}, {regexp.MustCompile(`\bLLM\b`), "LLM"},
-	{regexp.MustCompile(`\(.*\)`), "parentheses"}, {regexp.MustCompile(`\bassistant\b`), "the word assistant"},
-	{regexp.MustCompile(`\bTUI\b`), "TUI"}, {regexp.MustCompile(`\bgateway`), "the word gateway"},
-	{regexp.MustCompile(`[a-z_]+_[a-z_]+`), "a snake_case identifier"},
 }
+
+// Disallowed words and patterns in setting UI text.
+var bannedWords = sync.OnceValue(func() []bannedWord {
+	return []bannedWord{
+		{regexp.MustCompile(`;`), "a semicolon"}, {regexp.MustCompile(`\bits\b`), "the word its"},
+		{regexp.MustCompile(`\bbackend`), "the word backend"}, {regexp.MustCompile(`\bsurface`), "the word surface"},
+		{regexp.MustCompile(`one-shot|oneshot`), "the word one-shot"}, {regexp.MustCompile(`\bIcebath\b`), "capitalized Icebath (use icebath)"},
+		{regexp.MustCompile(`\bpicture`), "the word picture"}, {regexp.MustCompile(`\bdirector(y|ies)\b`), "the word directory (use folder)"},
+		{regexp.MustCompile(`\blog ?in\b|\blogins?\b`), "the word login (use sign in)"}, {regexp.MustCompile(`summaris`), "summarise"},
+		{regexp.MustCompile(`\bturns?\b`), "the word turn"}, {regexp.MustCompile(`\bconversation`), "the word conversation"},
+		{regexp.MustCompile(`\bempty\b`), "the word empty"}, {regexp.MustCompile(`\b0 for\b|zero or less`), `"0 for" or "zero or less"`},
+		{regexp.MustCompile(`\bunset\b`), "the word unset"}, {regexp.MustCompile(`\bplatform`), "the word platform"},
+		{regexp.MustCompile(`\bendpoint`), "the word endpoint"}, {regexp.MustCompile(`\bLLM\b`), "LLM"},
+		{regexp.MustCompile(`\(.*\)`), "parentheses"}, {regexp.MustCompile(`\bassistant\b`), "the word assistant"},
+		{regexp.MustCompile(`\bTUI\b`), "TUI"}, {regexp.MustCompile(`\bgateway`), "the word gateway"},
+		{regexp.MustCompile(`[a-z_]+_[a-z_]+`), "a snake_case identifier"},
+	}
+})
 
 // banned returns style violations for disallowed terms found in text.
 func banned(what, text string) []string {
 	var out []string
-	for _, word := range bannedWords {
+	for _, word := range bannedWords() {
 		if word.pattern.MatchString(text) {
 			out = append(out, what+" contains "+word.said+".")
 		}

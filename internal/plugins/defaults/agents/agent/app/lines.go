@@ -59,7 +59,7 @@ func (c *chat) runLine(liner *toolsapp.Liner, line string) tea.Cmd {
 	c.runs = append(c.runs, run)
 	c.painted.runsMoved = true
 	epoch, still := c.epoch, c.kit.Still()
-	request := toolsapp.Run{Session: c.id, Profile: c.on(), Folder: c.kit.Env.WorkDir(), Line: line}
+	request := toolsapp.Run{Session: c.id, Profile: c.on(), Folder: c.workDir(), Line: line}
 	return tui.Async(func() func() tea.Cmd {
 		request.Shell = still.Env.Shell().Path
 		return func() tea.Cmd {

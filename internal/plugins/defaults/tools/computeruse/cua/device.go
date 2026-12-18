@@ -7,7 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -50,27 +50,19 @@ const (
 )
 
 // Tools whose screenshot is written to a file on the user's computer and copied back, instead of riding the shell's output limit.
-var deviceShots = map[string]bool{"get_window_state": true, "get_desktop_state": true}
+var deviceShots = []string{"get_window_state", "get_desktop_state"}
 
-// deviceList is the MCP handshake followed by tools/list, piped through cua-driver mcp in one command.
-var deviceList = func() string {
-	var b strings.Builder
-	for _, m := range []map[string]any{
-		{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": map[string]any{"protocolVersion": "2025-06-18", "capabilities": map[string]any{},
-			"clientInfo": map[string]any{"name": "icebath", "version": "1"}}},
-		{"jsonrpc": "2.0", "method": "notifications/initialized"},
-		{"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
-	} {
-		line, _ := json.Marshal(m)
-		b.Write(line)
-		b.WriteByte('\n')
-	}
-	return b.String()
-}()
+// deviceList is the MCP handshake followed by tools/list, piped through cua-driver mcp in one command. Each line is one JSON-RPC
+// message with its keys in sorted order, as encoding/json writes a map.
+const deviceList = `{"id":1,"jsonrpc":"2.0","method":"initialize","params":{"capabilities":{},"clientInfo":{"name":"icebath","version":"1"},` +
+	`"protocolVersion":"2025-06-18"}}` + "\n" + `{"jsonrpc":"2.0","method":"notifications/initialized"}` + "\n" +
+	`{"id":2,"jsonrpc":"2.0","method":"tools/list"}` + "\n"
 
 var (
-	deviceMSYSDrive = regexp.MustCompile(`^/(?:(?:cygdrive|mnt)/)?([a-zA-Z])(?:/(.*))?$`)
-	deviceWinDrive  = regexp.MustCompile(`^([A-Za-z]):(?:[\\/](.*))?$`)
+	// deviceMSYSDrive takes the drive letter and the rest of a Git Bash, Cygwin or WSL drive path such as /c/Users or /mnt/c/Users.
+	deviceMSYSDrive = lazyRegexp(`^/(?:(?:cygdrive|mnt)/)?([a-zA-Z])(?:/(.*))?$`)
+	// deviceWinDrive takes the drive letter and the rest of a Windows drive path such as C:\Users or C:/Users.
+	deviceWinDrive = lazyRegexp(`^([A-Za-z]):(?:[\\/](.*))?$`)
 )
 
 // isWindowsShell reports whether shell rewrites Windows drive paths into Git Bash form.
@@ -84,7 +76,7 @@ func deviceShellPath(p string, win bool) string {
 	if !win || p == "" {
 		return p
 	}
-	if m := deviceWinDrive.FindStringSubmatch(p); m != nil {
+	if m := deviceWinDrive().FindStringSubmatch(p); m != nil {
 		tail := strings.TrimLeft(strings.ReplaceAll(m[2], `\`, "/"), "/")
 		if tail == "" {
 			return "/" + strings.ToLower(m[1]) + "/"
@@ -99,14 +91,14 @@ func deviceNativePath(p string, win bool) string {
 	if !win || p == "" {
 		return p
 	}
-	if m := deviceWinDrive.FindStringSubmatch(p); m != nil {
+	if m := deviceWinDrive().FindStringSubmatch(p); m != nil {
 		tail := strings.TrimLeft(strings.ReplaceAll(m[2], "/", `\`), `\`)
 		if tail == "" {
 			return strings.ToUpper(m[1]) + `:\`
 		}
 		return strings.ToUpper(m[1]) + `:\` + tail
 	}
-	if m := deviceMSYSDrive.FindStringSubmatch(p); m != nil {
+	if m := deviceMSYSDrive().FindStringSubmatch(p); m != nil {
 		tail := strings.TrimLeft(strings.ReplaceAll(m[2], "/", `\`), `\`)
 		if tail == "" {
 			return strings.ToUpper(m[1]) + `:\`
@@ -129,12 +121,12 @@ type device struct {
 }
 
 func newDevice(shell Shell, cfg *config.Config, temp string, win bool) *device {
-	win = win || isWindowsShell(shell) || deviceWinDrive.MatchString(temp)
+	win = win || isWindowsShell(shell) || deviceWinDrive().MatchString(temp)
 	shellTemp := cmp.Or(strings.TrimRight(deviceShellPath(temp, win), "/"), "/tmp")
 	token := strs.Random(6)
 	if win {
 		nativeTemp := ""
-		if deviceWinDrive.MatchString(temp) || deviceMSYSDrive.MatchString(shellTemp) {
+		if deviceWinDrive().MatchString(temp) || deviceMSYSDrive().MatchString(shellTemp) {
 			nativeTemp = strings.TrimRight(deviceNativePath(shellTemp, true), `\/`)
 		}
 		return &device{
@@ -261,7 +253,7 @@ func (d *device) call(ctx context.Context, s *session, name string, args map[str
 		payload[k] = v
 	}
 	remoteShot := ""
-	if deviceShots[name] && (name == "get_window_state" || s.takes(name, "screenshot_out_file")) {
+	if slices.Contains(deviceShots, name) && (name == "get_window_state" || s.takes(name, "screenshot_out_file")) {
 		given, _ := payload["screenshot_out_file"].(string)
 		remoteShot = d.shotPath(given)
 		payload["screenshot_out_file"] = remoteShot

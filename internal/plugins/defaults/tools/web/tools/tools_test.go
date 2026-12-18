@@ -126,3 +126,42 @@ func TestExtractReadsItemsAsURLs(t *testing.T) {
 		t.Errorf("len(invalid) = %d, want 2", len(asked.invalid))
 	}
 }
+
+// TestPageTextHelpersNormalizeAndStrip verifies search query normalization, cache host slugs, inline image placeholders, document
+// names for extensionless URLs, and whole numbers read from text arguments.
+func TestPageTextHelpersNormalizeAndStrip(t *testing.T) {
+	if got := normalQuery("  Go\tGenerics \n Tutorial "); got != "go generics tutorial" {
+		t.Errorf("normalized query = %q, want go generics tutorial", got)
+	}
+	for raw, want := range map[string]string{"https://Example.com:8443/path": "Example.com", "https://bücher.example/": "b-cher.example",
+		"http://[::1]:8080/": "__1", "not a url": "page"} {
+		if got := hostSlug(raw); got != want {
+			t.Errorf("hostSlug(%q) = %q, want %q", raw, got, want)
+		}
+	}
+	text := "before ![chart](data:image/png;base64,iVBORw0KGgo=) mid (data:image/gif;base64,R0lG) end data:image/jpeg;base64,/9j/4AAQ " +
+		"![](data:image/png;base64,AAAA)"
+	if got, want := images(text), "before [IMAGE: chart] mid [IMAGE] end [IMAGE] [IMAGE]"; got != want {
+		t.Errorf("images = %q, want %q", got, want)
+	}
+	for raw, want := range map[string]string{"https://example.com/files/report": "report.pdf", "https://example.com/a.pdf": "a.pdf",
+		"https://example.com/": "document.pdf"} {
+		if got := documentName(raw, "PDF document"); got != want {
+			t.Errorf("documentName(%q) = %q, want %q", raw, got, want)
+		}
+	}
+	if got := documentName("https://example.com/data", "SQLite database"); got != "data.sqlite" {
+		t.Errorf("SQLite document name = %q, want data.sqlite", got)
+	}
+	if got := documentName("https://example.com/page", "HTML page"); got != "page" {
+		t.Errorf("document name for a kind without an extension = %q, want page", got)
+	}
+	for value, want := range map[any]int{"  42 ": 42, "-7": -7, 3.0: 3, true: 1} {
+		if got, ok := whole(value); !ok || got != want {
+			t.Errorf("whole(%v) = %d, %v, want %d", value, got, ok, want)
+		}
+	}
+	if _, ok := whole("4.5"); ok {
+		t.Error("a decimal read as a whole number")
+	}
+}

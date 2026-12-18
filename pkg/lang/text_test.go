@@ -63,8 +63,8 @@ func TestAKeyReadsBackAsItWasMade(t *testing.T) {
 		{german.N(2, "Removed %d file.\nIt is in the trash.", "Removed %d files.\nThey are in the trash.", 2),
 			"2 Dateien entfernt.\nSie sind im Papierkorb."},
 		{german.As("state", "Off\nfor now"), "Aus\nvorerst"},
-		{English.N(1, "%d file", "%d files", 1), "1 file"},
-		{English.T("First line.\nSecond line."), "First line.\nSecond line."},
+		{English().N(1, "%d file", "%d files", 1), "1 file"},
+		{English().T("First line.\nSecond line."), "First line.\nSecond line."},
 	} {
 		if said.got != said.want {
 			t.Errorf("got %q, want %q", said.got, said.want)

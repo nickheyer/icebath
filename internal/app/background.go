@@ -19,14 +19,22 @@ func terminalName() string {
 	return cmp.Or(os.Getenv("TERM_PROGRAM"), os.Getenv("TERM"), "terminal")
 }
 
-// backgroundsPath returns the path to the terminal backgrounds file.
+// backgroundsPath returns the path to the terminal backgrounds file, or empty without a seated host directory.
 func (a *App) backgroundsPath() string {
-	return filepath.Join(a.hostDir(), backgroundsFile)
+	dir := a.hostDir()
+	if dir == "" {
+		return ""
+	}
+	return filepath.Join(dir, backgroundsFile)
 }
 
 // background returns the previously saved background (tui.LookLight or tui.LookDark) for the current terminal, or empty if unknown.
 func (a *App) background() string {
-	kept, _ := fsx.ReadJSON[map[string]string](a.backgroundsPath())
+	path := a.backgroundsPath()
+	if path == "" {
+		return ""
+	}
+	kept, _ := fsx.ReadJSON[map[string]string](path)
 	switch said := kept[terminalName()]; said {
 	case tui.LookLight, tui.LookDark:
 		return said
@@ -36,11 +44,15 @@ func (a *App) background() string {
 
 // rememberBackground persists the detected terminal background under a file lock.
 func (a *App) rememberBackground(dark bool) {
+	path := a.backgroundsPath()
+	if path == "" {
+		return
+	}
 	said := tui.LookLight
 	if dark {
 		said = tui.LookDark
 	}
-	err := fsx.UpdateJSON(a.backgroundsPath(), 0o600, func(kept *map[string]string) error {
+	err := fsx.UpdateJSON(path, 0o600, func(kept *map[string]string) error {
 		if *kept == nil {
 			*kept = map[string]string{}
 		}

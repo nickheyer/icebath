@@ -14,9 +14,20 @@ import (
 // Maximum number of jobs shown expanded by default in a list tool result.
 const jobsOpen = 10
 
-// acting maps cronjob tool actions to short labels for the tool call header.
-var acting = map[string]string{"create": "new", "list": "list", "update": "change", "pause": "pause", "resume": "resume", "remove": "remove",
-	"run": "run", "cancel": "stop", "note": "note", "suggest": "suggest"}
+// acting returns the short label for a cronjob tool action in the tool call header, or "" for an action the tool does not know.
+func acting(action string) string {
+	switch action {
+	case "create":
+		return "new"
+	case "update":
+		return "change"
+	case "cancel":
+		return "stop"
+	case "list", "pause", "resume", "remove", "run", "note", "suggest":
+		return action
+	}
+	return ""
+}
 
 // results renders cronjob tool call headers and summaries without exposing internal job IDs.
 type results struct{}
@@ -56,7 +67,7 @@ type jobAnswer struct {
 func jobLine(call toolsapp.Call) string {
 	var args jobArguments
 	call.Args(&args)
-	line := strs.Filled(acting[args.Action], plain(args.Action))
+	line := strs.Filled(acting(args.Action), plain(args.Action))
 	if args.Action == "list" {
 		return line
 	}

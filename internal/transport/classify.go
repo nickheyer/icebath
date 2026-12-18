@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -90,47 +91,49 @@ var (
 )
 
 // Default verdicts mapped directly from provider reasons.
-var verdicts = map[provider.Reason]verdict{
-	provider.ReasonAuth:               vAuthRotate,
-	provider.ReasonAuthPermanent:      {reason: provider.ReasonAuthPermanent, hints: cureFallback},
-	provider.ReasonBilling:            vBilling,
-	provider.ReasonRateLimit:          vRateLimit,
-	provider.ReasonUpstreamRateLimit:  {reason: provider.ReasonUpstreamRateLimit, hints: provider.Hints{Retry: true, Fallback: true}},
-	provider.ReasonUpstreamBlocked:    vUpstreamBlocked,
-	provider.ReasonRegionBlocked:      vRegionBlocked,
-	provider.ReasonOverloaded:         vOverloaded,
-	provider.ReasonServerError:        vServer,
-	provider.ReasonTimeout:            vTimeout,
-	provider.ReasonCertificate:        vCertificate,
-	provider.ReasonContextOverflow:    vOverflow,
-	provider.ReasonPayloadTooLarge:    vPayload,
-	provider.ReasonImageTooLarge:      vImageTooLarge,
-	provider.ReasonImageCorrupt:       vImageCorrupt,
-	provider.ReasonModelNotFound:      vModelNotFound,
-	provider.ReasonPolicyBlocked:      vPolicyBlocked,
-	provider.ReasonDataPolicy:         {reason: provider.ReasonDataPolicy},
-	provider.ReasonContentPolicy:      vContentBlocked,
-	provider.ReasonGuardrail:          vGuardrail,
-	provider.ReasonEntitlement:        vEntitlement,
-	provider.ReasonIncomplete:         {reason: provider.ReasonIncomplete, hints: cureFallback},
-	provider.ReasonEmpty:              {reason: provider.ReasonEmpty, hints: cureRetry},
-	provider.ReasonFormat:             vFormat,
-	provider.ReasonRoleAlternation:    vRoleAlternation,
-	provider.ReasonEncrypted:          vEncrypted,
-	provider.ReasonToolMedia:          vToolMedia,
-	provider.ReasonReasoningMandatory: vReasoningMandatory,
-	provider.ReasonReasoningConfig:    vReasoningConfig,
-	provider.ReasonThinkingSignature:  {reason: provider.ReasonThinkingSignature, hints: cureRetry},
-	provider.ReasonLongContextTier:    {reason: provider.ReasonLongContextTier, hints: cureCompress},
-	provider.ReasonLongContextBeta:    {reason: provider.ReasonLongContextBeta, hints: cureRetry},
-	provider.ReasonGrammar:            {reason: provider.ReasonGrammar, hints: cureRetry},
-	provider.ReasonCancelled:          {reason: provider.ReasonCancelled},
-	provider.ReasonUnknown:            vUnknown,
-}
+var verdicts = sync.OnceValue(func() map[provider.Reason]verdict {
+	return map[provider.Reason]verdict{
+		provider.ReasonAuth:               vAuthRotate,
+		provider.ReasonAuthPermanent:      {reason: provider.ReasonAuthPermanent, hints: cureFallback},
+		provider.ReasonBilling:            vBilling,
+		provider.ReasonRateLimit:          vRateLimit,
+		provider.ReasonUpstreamRateLimit:  {reason: provider.ReasonUpstreamRateLimit, hints: provider.Hints{Retry: true, Fallback: true}},
+		provider.ReasonUpstreamBlocked:    vUpstreamBlocked,
+		provider.ReasonRegionBlocked:      vRegionBlocked,
+		provider.ReasonOverloaded:         vOverloaded,
+		provider.ReasonServerError:        vServer,
+		provider.ReasonTimeout:            vTimeout,
+		provider.ReasonCertificate:        vCertificate,
+		provider.ReasonContextOverflow:    vOverflow,
+		provider.ReasonPayloadTooLarge:    vPayload,
+		provider.ReasonImageTooLarge:      vImageTooLarge,
+		provider.ReasonImageCorrupt:       vImageCorrupt,
+		provider.ReasonModelNotFound:      vModelNotFound,
+		provider.ReasonPolicyBlocked:      vPolicyBlocked,
+		provider.ReasonDataPolicy:         {reason: provider.ReasonDataPolicy},
+		provider.ReasonContentPolicy:      vContentBlocked,
+		provider.ReasonGuardrail:          vGuardrail,
+		provider.ReasonEntitlement:        vEntitlement,
+		provider.ReasonIncomplete:         {reason: provider.ReasonIncomplete, hints: cureFallback},
+		provider.ReasonEmpty:              {reason: provider.ReasonEmpty, hints: cureRetry},
+		provider.ReasonFormat:             vFormat,
+		provider.ReasonRoleAlternation:    vRoleAlternation,
+		provider.ReasonEncrypted:          vEncrypted,
+		provider.ReasonToolMedia:          vToolMedia,
+		provider.ReasonReasoningMandatory: vReasoningMandatory,
+		provider.ReasonReasoningConfig:    vReasoningConfig,
+		provider.ReasonThinkingSignature:  {reason: provider.ReasonThinkingSignature, hints: cureRetry},
+		provider.ReasonLongContextTier:    {reason: provider.ReasonLongContextTier, hints: cureCompress},
+		provider.ReasonLongContextBeta:    {reason: provider.ReasonLongContextBeta, hints: cureRetry},
+		provider.ReasonGrammar:            {reason: provider.ReasonGrammar, hints: cureRetry},
+		provider.ReasonCancelled:          {reason: provider.ReasonCancelled},
+		provider.ReasonUnknown:            vUnknown,
+	}
+})
 
 // verdictOf returns the default verdict for reason, defaulting to retry for unknown reasons.
 func verdictOf(reason provider.Reason) verdict {
-	if v, ok := verdicts[reason]; ok {
+	if v, ok := verdicts()[reason]; ok {
 		return v
 	}
 	return verdict{reason: reason, hints: cureRetry}
@@ -247,11 +250,11 @@ func (c *classing) shape(failure *provider.APIError) {
 	}
 	switch c.status {
 	case 0, http.StatusPaymentRequired, http.StatusForbidden, http.StatusNotFound, http.StatusTooManyRequests:
-		failure.QuotaWindow = reason != provider.ReasonUpstreamRateLimit && !reason.PolicyRefusal() && c.has(quotaWindow)
+		failure.QuotaWindow = reason != provider.ReasonUpstreamRateLimit && !reason.PolicyRefusal() && c.has(quotaWindow())
 	}
 	if c.status == 0 || c.status == http.StatusBadRequest {
 		failure.RouteRejects = (reason == provider.ReasonFormat || reason == provider.ReasonUnknown) && c.has(routeModelRejection) &&
-			!c.walled(c.message, wallWords)
+			!c.walled(c.message, wallWords())
 	}
 }
 
@@ -417,7 +420,7 @@ func (c *classing) connectRefusal() bool {
 	if c.has(connectRefusal) {
 		return true
 	}
-	found, err := upstreamConnect.MatchString(c.message)
+	found, err := upstreamConnect().MatchString(c.message)
 	return err == nil && found
 }
 
@@ -438,7 +441,7 @@ func (c *classing) transient() bool {
 			return true
 		}
 	}
-	if c.header.Get(rateLimitReset) != "" && !hasRemaining(c.header.Get("x-ratelimit-remaining")) {
+	if c.header.Get(rateLimitReset) != "" && !provider.Remaining(c.header.Get(provider.RemainingHeader)) {
 		return true
 	}
 	return false
@@ -456,7 +459,7 @@ func (c *classing) prefixed() bool {
 // Explicit rate limits take precedence over overload wording so credentials rotate and reset headers are honored.
 // A generic retry hint ("try again in a moment") does not count since outages use the same phrasing.
 func (c *classing) rateLimited() bool {
-	return c.says(provider.ReasonRateLimit, rateLimitStated) || c.coded(provider.ReasonRateLimit, rateLimitCodes)
+	return c.says(provider.ReasonRateLimit, rateLimitStated()) || c.coded(provider.ReasonRateLimit, rateLimitCodes())
 }
 
 // usageVerdict classifies a usage limit as RateLimit if transient, or Billing otherwise.
@@ -481,13 +484,13 @@ func (c *classing) byCode() (verdict, bool) {
 		return verdict{}, false
 	case code == CodeNotJSON && strings.Contains(c.message, "request validation failed:"):
 		return vFormat, true
-	case c.coded(provider.ReasonRateLimit, rateLimitCodes):
+	case c.coded(provider.ReasonRateLimit, rateLimitCodes()):
 		return vRateLimitCode, true
-	case c.coded(provider.ReasonBilling, billingCodes):
+	case c.coded(provider.ReasonBilling, billingCodes()):
 		return vBilling, true
-	case c.coded(provider.ReasonModelNotFound, modelNotFoundCodes):
+	case c.coded(provider.ReasonModelNotFound, modelNotFoundCodes()):
 		return vModelNotFound, true
-	case c.coded(provider.ReasonContextOverflow, overflowCodes), code == "max_tokens_exceeded":
+	case c.coded(provider.ReasonContextOverflow, overflowCodes()), code == "max_tokens_exceeded":
 		return vOverflow, true
 	case c.coded(provider.ReasonOverloaded, nil):
 		return vOverloaded, true
@@ -535,9 +538,9 @@ func (c *classing) byMessage() (verdict, bool) {
 		return c.usageVerdict(), true
 	case !c.rateLimited() && c.says(provider.ReasonOverloaded, overloaded):
 		return vOverloaded, true
-	case c.walled(c.message, accountWall):
+	case c.walled(c.message, accountWall()):
 		return c.billingVerdict(), true
-	case c.says(provider.ReasonRateLimit, rateLimit):
+	case c.says(provider.ReasonRateLimit, rateLimit()):
 		return vRateLimit, true
 	case c.has(emptyResponse):
 		return vServer, true
@@ -585,10 +588,10 @@ func byteCapped(msg string) bool {
 	if !containsAny(msg, "exceed", "too large", "too big") {
 		return false
 	}
-	if counted, err := tokenCount.MatchString(msg); err != nil || counted {
+	if counted, err := tokenCount().MatchString(msg); err != nil || counted {
 		return false
 	}
-	if found, err := byteSubject.MatchString(msg); err == nil && found {
+	if found, err := byteSubject().MatchString(msg); err == nil && found {
 		return true
 	}
 	if !strings.Contains(msg, "content length") && !strings.Contains(msg, "content-length") {
@@ -602,10 +605,10 @@ func byteCapped(msg string) bool {
 
 // accountGated reports whether a model is denied for the account without indicating an exhausted balance.
 func accountGated(msg string) bool {
-	for _, tail := range gatingTail.FindAllStringIndex(msg, 4) {
+	for _, tail := range gatingTail().FindAllStringIndex(msg, 4) {
 		window := msg[:tail[0]]
-		if found, err := gatedModel.FindStringMatchStartingAt(window, runesBack(window, 160)); err == nil && found != nil {
-			return !containsAny(msg, wallWords...)
+		if found, err := gatedModel().FindStringMatchStartingAt(window, runesBack(window, 160)); err == nil && found != nil {
+			return !containsAny(msg, wallWords()...)
 		}
 	}
 	return false
@@ -745,12 +748,6 @@ func (c *classing) reset(now time.Time, reason provider.Reason) time.Duration {
 // liftsNow represents an immediate rate-limit reset without colliding with the zero duration sentinel.
 const liftsNow = time.Millisecond
 
-// hasRemaining reports whether a rate-limit remaining header explicitly states positive capacity.
-func hasRemaining(value string) bool {
-	n, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
-	return err == nil && !math.IsNaN(n) && !math.IsInf(n, 0) && n > 0
-}
-
 // stated extracts an explicit future reset duration from error body fields or HTTP headers.
 func (c *classing) stated(now time.Time, serverFault bool) (time.Duration, bool) {
 	payloads := []map[string]any{errorObject(c.body), c.body}
@@ -783,7 +780,7 @@ func (c *classing) stated(now time.Time, serverFault bool) (time.Duration, bool)
 			return wait, true
 		}
 	}
-	if !serverFault && !hasRemaining(c.header.Get("x-ratelimit-remaining")) {
+	if !serverFault && !provider.Remaining(c.header.Get(provider.RemainingHeader)) {
 		if wait, ok := provider.ResetIn(c.header.Get(rateLimitReset), now); ok && wait > 0 {
 			return wait, true
 		}

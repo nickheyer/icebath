@@ -3,10 +3,20 @@ package transport
 import (
 	"bufio"
 	"io"
-	"regexp"
+	"net/http"
 	"slices"
 	"strconv"
 	"strings"
+)
+
+// Size bounds for provider SSE streams and non-streaming reply bodies.
+const (
+	// LineLimit caps a single SSE line before aborting the stream.
+	LineLimit = 16 << 20
+	// FrameLimit caps accumulated SSE data bytes per frame and accumulated tool-call arguments per call.
+	FrameLimit = 64 << 20
+	// ReplyLimit caps a single non-streaming HTTP reply body read into memory.
+	ReplyLimit = 64 << 20
 )
 
 // Frame represents a single parsed Server-Sent Events block.
@@ -38,6 +48,27 @@ func NewEvents(body io.Reader) *Events {
 	return &Events{reader: bufio.NewReaderSize(body, 64*1024)}
 }
 
+// readLine reads one SSE line up to '\n' using ReadSlice, failing if it exceeds LineLimit bytes.
+func (e *Events) readLine() (string, error) {
+	var buf []byte
+	for {
+		frag, err := e.reader.ReadSlice('\n')
+		if len(buf)+len(frag) > LineLimit {
+			e.done = true
+			const msg = "The provider sent a stream line larger than 16 MB, so the reply was stopped."
+			return "", &StreamError{Body: ErrorBody(map[string]any{"message": msg}, 0), Text: msg}
+		}
+		if err != bufio.ErrBufferFull {
+			if len(buf) == 0 {
+				return string(frag), err
+			}
+			buf = append(buf, frag...)
+			return string(buf), err
+		}
+		buf = append(buf, frag...)
+	}
+}
+
 // Next reads the next SSE frame, returning io.EOF when the stream ends.
 func (e *Events) Next() (*Frame, error) {
 	if e.done {
@@ -45,6 +76,7 @@ func (e *Events) Next() (*Frame, error) {
 	}
 	frame := &Frame{Fields: map[string]string{}}
 	var data []string
+	dataBytes := 0
 	seen := false
 	finish := func() *Frame {
 		frame.Data = strings.Join(data, "\n")
@@ -52,9 +84,12 @@ func (e *Events) Next() (*Frame, error) {
 		return frame
 	}
 	for {
-		line, err := e.reader.ReadString('\n')
+		line, err := e.readLine()
 		if err != nil && line == "" {
 			e.done = true
+			if _, limited := err.(*StreamError); limited {
+				return nil, err
+			}
 			if seen {
 				return finish(), nil
 			}
@@ -89,6 +124,16 @@ func (e *Events) Next() (*Frame, error) {
 			frame.Event = strings.TrimSpace(value)
 		case field == "data":
 			frame.HasData = true
+			added := len(value)
+			if len(data) > 0 {
+				added++
+			}
+			dataBytes += added
+			if dataBytes > FrameLimit {
+				e.done = true
+				const msg = "The provider sent a stream frame larger than 64 MB, so the reply was stopped."
+				return nil, &StreamError{Body: ErrorBody(map[string]any{"message": msg}, 0), Text: msg}
+			}
 			data = append(data, value)
 		case field == "id":
 			frame.ID = value
@@ -104,6 +149,19 @@ func (e *Events) Next() (*Frame, error) {
 	}
 }
 
+// ReadReply reads a non-streaming provider reply body up to ReplyLimit bytes, failing with a StreamError if exceeded.
+func ReadReply(reader io.Reader, header http.Header) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(reader, ReplyLimit+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > ReplyLimit {
+		const msg = "The provider sent a reply larger than 64 MB, so icebath stopped reading it."
+		return nil, &StreamError{Body: ErrorBody(map[string]any{"message": msg}, 0), Text: msg, Header: header}
+	}
+	return data, nil
+}
+
 // ParseEvents parses all SSE frames from text.
 func ParseEvents(text string) []*Frame {
 	var frames []*Frame
@@ -117,7 +175,8 @@ func ParseEvents(text string) []*Frame {
 	}
 }
 
-var statusCode = regexp.MustCompile(`(?i)(?:HTTP_STATUS/)?\b([1-5]\d\d)\b`)
+// statusCode finds an HTTP status code, optionally after an HTTP_STATUS/ prefix, in an event comment or field.
+var statusCode = compiled(`(?i)(?:HTTP_STATUS/)?\b([1-5]\d\d)\b`)
 
 // status extracts an HTTP status code from frame comments or status fields.
 func (f *Frame) status() int {
@@ -147,7 +206,7 @@ func StatusOf(value any) int {
 			return int(v)
 		}
 	case string:
-		if m := statusCode.FindStringSubmatch(v); m != nil {
+		if m := statusCode().FindStringSubmatch(v); m != nil {
 			n, _ := strconv.Atoi(m[1])
 			return n
 		}

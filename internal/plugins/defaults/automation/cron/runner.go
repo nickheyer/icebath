@@ -10,7 +10,7 @@ type cronRunner struct {
 }
 
 func (r cronRunner) Stop(profile string) error {
-	return server.Distributor{Scheduler: r.Scheduler}.Stop(profile)
+	return server.Distributor{Scheduler: r.Scheduler}.Delete(profile)
 }
 
 // registerRunner registers the scheduler with the runner host to drive scheduled jobs, webhook jobs, and blueprint templates, and the

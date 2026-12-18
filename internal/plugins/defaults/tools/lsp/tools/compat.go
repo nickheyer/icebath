@@ -22,23 +22,25 @@ import (
 
 // removed describes a compilerOptions value deprecated in TypeScript 6 and removed in TypeScript 7.
 type removed struct {
+	// Option name inside compilerOptions
+	key   string
 	any   bool
 	texts []string
 	flags []bool
 }
 
-// Compiler options removed in TypeScript 7, keyed by compilerOptions name.
-var removedInTS7 = map[string]removed{
-	"baseUrl":                      {any: true},
-	"outFile":                      {any: true},
-	"downlevelIteration":           {any: true},
-	"ignoreDeprecations":           {any: true},
-	"target":                       {texts: []string{"es3", "es5"}},
-	"moduleResolution":             {texts: []string{"node", "node10", "classic"}},
-	"module":                       {texts: []string{"amd", "umd", "system", "none"}},
-	"esModuleInterop":              {flags: []bool{false}},
-	"allowSyntheticDefaultImports": {flags: []bool{false}},
-	"alwaysStrict":                 {flags: []bool{false}},
+// Compiler options removed in TypeScript 7.
+var removedInTS7 = []removed{
+	{key: "baseUrl", any: true},
+	{key: "outFile", any: true},
+	{key: "downlevelIteration", any: true},
+	{key: "ignoreDeprecations", any: true},
+	{key: "target", texts: []string{"es3", "es5"}},
+	{key: "moduleResolution", texts: []string{"node", "node10", "classic"}},
+	{key: "module", texts: []string{"amd", "umd", "system", "none"}},
+	{key: "esModuleInterop", flags: []bool{false}},
+	{key: "allowSyntheticDefaultImports", flags: []bool{false}},
+	{key: "alwaysStrict", flags: []bool{false}},
 }
 
 // Maximum tsconfig files inspected before falling back to TypeScript 6.
@@ -315,8 +317,8 @@ func usesRemovedOption(options any) bool {
 	if !ok {
 		return false
 	}
-	for key, bad := range removedInTS7 {
-		value, present := set[key]
+	for _, bad := range removedInTS7 {
+		value, present := set[bad.key]
 		if !present {
 			continue
 		}

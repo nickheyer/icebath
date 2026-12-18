@@ -34,7 +34,9 @@ const updateWait = time.Minute
 const (
 	// emergencyInfix marks pre-update emergency database copies next to the live file.
 	emergencyInfix = ".pre-update-emergency-"
-	// emergencyKept is the number of newest emergency copies retained per database.
+	// damagedInfix marks backup copies saved from damaged databases before repair.
+	damagedInfix = ".damaged-"
+	// emergencyKept is the number of newest emergency or damaged copies retained per database.
 	emergencyKept = 2
 	// abandonedStaging is the age after which incomplete emergency .partial files are cleaned up.
 	abandonedStaging = 2 * time.Hour

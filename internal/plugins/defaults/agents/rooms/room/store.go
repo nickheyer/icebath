@@ -31,6 +31,9 @@ const lockWait = 10 * time.Second
 // ErrBusy is returned when another writer holds the database lock for the entire lockWait duration.
 var ErrBusy = errors.New("The rooms database is busy with another writer. Try again shortly.")
 
+// ErrPaused is returned when a member's profile is paused and cannot start replies yet.
+var ErrPaused = errors.New("The profile is paused. The reply starts when it is resumed.")
+
 // Store manages the shared rooms SQLite database, including rooms, members, event logs, tasks, leases, and attachments.
 type Store struct {
 	// config provides the shared data directory for the rooms database.

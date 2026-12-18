@@ -3,6 +3,7 @@ package config
 import (
 	"strconv"
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 
@@ -12,9 +13,11 @@ import (
 )
 
 // token matches a bot token, [bot]<id>:<secret>, after an identifier boundary, an escape sequence or an ANSI color code.
-var token = regexp2.MustCompile(`(?<boundary>\\[nrtbfv]|\\x[0-9a-fA-F]{2}|\\u[0-9a-fA-F]{4}|\\U[0-9a-fA-F]{8}|%[0-9a-fA-F]{2}`+
-	`|(?<csi>(?:\x1b|\\x1b|\\u001[bB]|\\033)\[[0-?]*[ -/]*[@-~])|(?<![A-Za-z_\d]))(?<bot>bot)?(?<id>\d{8,}):(?<body>[-A-Za-z0-9_]{30,})`,
-	regexp2.ExplicitCapture)
+var token = sync.OnceValue(func() *regexp2.Regexp {
+	return regexp2.MustCompile(`(?<boundary>\\[nrtbfv]|\\x[0-9a-fA-F]{2}|\\u[0-9a-fA-F]{4}|\\U[0-9a-fA-F]{8}|%[0-9a-fA-F]{2}`+
+		`|(?<csi>(?:\x1b|\\x1b|\\u001[bB]|\\033)\[[0-?]*[ -/]*[@-~])|(?<![A-Za-z_\d]))(?<bot>bot)?(?<id>\d{8,}):(?<body>[-A-Za-z0-9_]{30,})`,
+		regexp2.ExplicitCapture)
+})
 
 // maskTokens masks the secret of every bot token in text and keeps the bot's number and what stands before it. An escape that decodes
 // to a letter, a digit or an underscore is part of a longer name, so what follows it is no token. Every token has a colon, so text
@@ -23,7 +26,7 @@ func maskTokens(text string, _ func(string) string) string {
 	if !strings.Contains(text, ":") {
 		return text
 	}
-	return redact.Replace(token, text, func(m *regexp2.Match) string {
+	return redact.Replace(token(), text, func(m *regexp2.Match) string {
 		boundary := named(m, "boundary")
 		if g := m.GroupByName("csi"); len(boundary) > 2 && (g == nil || len(g.Captures) == 0) {
 			digits := boundary[2:]

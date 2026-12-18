@@ -80,11 +80,16 @@ func (c *client) kind(cfg *config.Config) provider.Spec {
 	return spec
 }
 
-// claim returns the provider spec claiming the route's BaseURL and whether one was found.
+// claim returns the provider spec claiming the route's BaseURL and whether one was found. A kind other than the route's own is resolved
+// for the route's BaseURL, so what it declares, such as the Messages platform, is what it declares for that address.
 func (c *client) claim(spec provider.Spec) (provider.Spec, bool) {
 	owner, claims := spec, strings.TrimSpace(c.route.BaseURL) == ""
 	if claimed := c.r.models.Kind(c.route.BaseURL); claimed != "" {
 		if kind, ok := c.r.providers.Spec(claimed); ok {
+			if kind.Name != spec.Name && kind.Resolve != nil {
+				kind.BaseURL = c.route.BaseURL
+				kind = kind.Resolve(kind, config.View{})
+			}
 			owner, claims = kind, true
 		}
 	}

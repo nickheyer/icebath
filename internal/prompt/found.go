@@ -42,15 +42,15 @@ type Hearer interface {
 // Report broadcasts a scan finding to all registered hearers on the root registry.
 func (r *Registry) Report(ctx context.Context, found Found) {
 	root := r
-	if r.host != nil {
-		root = &r.host.Registry
+	if host := r.host.Load(); host != nil {
+		root = &host.Registry
 	}
 	root.hear(ctx, found)
 }
 
 // hear recursively dispatches a scan finding to hearers in this registry and nested registries.
 func (r *Registry) hear(ctx context.Context, found Found) {
-	for _, registrant := range r.registrants {
+	for _, registrant := range r.registrants.All() {
 		if nested, ok := registrant.(*Registry); ok {
 			nested.hear(ctx, found)
 			continue

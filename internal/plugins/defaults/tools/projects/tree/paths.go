@@ -3,19 +3,25 @@ package tree
 import (
 	"regexp"
 	"strings"
+	"sync"
 
 	"golang.org/x/text/cases"
 	"golang.org/x/text/unicode/norm"
 )
 
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
+
 // kanbanDir matches task board worktree folders, <repo>/.worktrees/t_<hex>, capturing the .worktrees folder.
-var kanbanDir = regexp.MustCompile(`^(.*[/\\]\.worktrees)[/\\]t_[0-9a-f]+[/\\]?$`)
+var kanbanDir = lazyRegexp(`^(.*[/\\]\.worktrees)[/\\]t_[0-9a-f]+[/\\]?$`)
 
 // windowsPath matches drive-letter paths; UNC and backslash-rooted paths are checked by prefix.
-var windowsPath = regexp.MustCompile(`^[A-Za-z]:[/\\]`)
+var windowsPath = lazyRegexp(`^[A-Za-z]:[/\\]`)
 
 // suffixed matches <repo>-wt-<name> folders left by worktrees made beside their repository.
-var suffixed = regexp.MustCompile(`^(.+)-wt-(.+)$`)
+var suffixed = lazyRegexp(`^(.+)-wt-(.+)$`)
 
 // segments splits path on either separator, dropping empty segments.
 func segments(path string) []string {
@@ -25,7 +31,7 @@ func segments(path string) []string {
 // windows reports whether path is spelled as a Windows path, which compares case-insensitively on every host.
 func windows(path string) bool {
 	path = strings.TrimSpace(path)
-	return windowsPath.MatchString(path) || strings.HasPrefix(path, `\`) || strings.HasPrefix(path, "//")
+	return windowsPath().MatchString(path) || strings.HasPrefix(path, `\`) || strings.HasPrefix(path, "//")
 }
 
 // identity returns path segments for identity checks: NFC-normalized, and case-folded for Windows paths.
@@ -69,7 +75,7 @@ func base(path string) string {
 
 // kanbanOf returns the <repo>/.worktrees folder for a task board worktree path, or empty.
 func kanbanOf(path string) string {
-	if m := kanbanDir.FindStringSubmatch(path); m != nil {
+	if m := kanbanDir().FindStringSubmatch(path); m != nil {
 		return m[1]
 	}
 	return ""

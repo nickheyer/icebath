@@ -54,8 +54,14 @@ func Ended(status string) bool {
 	return status == Settled || status == Failed || status == Cancelled
 }
 
-var statuses = map[string]bool{Queued: true, Running: true, Stopping: true, Indeterminate: true, Deferred: true, Settled: true,
-	Failed: true, Cancelled: true}
+// knownStatus reports whether status is one of the task states.
+func knownStatus(status string) bool {
+	switch status {
+	case Queued, Running, Stopping, Indeterminate, Deferred, Settled, Failed, Cancelled:
+		return true
+	}
+	return false
+}
 
 // Identity uniquely identifies a room task and its corresponding thread turn.
 type Identity struct {
@@ -894,7 +900,7 @@ func (s *Store) Tasks(ctx context.Context, room string, standings ...string) ([]
 	}
 	args := []any{room}
 	for _, status := range standings {
-		if !statuses[status] {
+		if !knownStatus(status) {
 			return nil, refuse(causeInvalid, "Unknown task status %s.", status)
 		}
 		args = append(args, status)

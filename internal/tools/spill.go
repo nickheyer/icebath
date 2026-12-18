@@ -14,7 +14,6 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -62,13 +61,13 @@ const (
 const Unlimited = math.MaxInt
 
 // Characters disallowed in spillover filenames.
-var unsafeName = regexp.MustCompile(`[^A-Za-z0-9_.-]+`)
+var unsafeName = lazyRegexp(`[^A-Za-z0-9_.-]+`)
 
 // Valid spillover filename pattern permitted for deletion.
-var spillSafe = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
+var spillSafe = lazyRegexp(`^[A-Za-z0-9_.-]+$`)
 
 // Matches a spillover filename after the spillover directory marker (handling forward slashes and escaped backslashes).
-var spillName = regexp.MustCompile(SpillMarker + `(?:/|\\+)([A-Za-z0-9_.-]+)`)
+var spillName = lazyRegexp(SpillMarker + `(?:/|\\+)([A-Za-z0-9_.-]+)`)
 
 // Budget defines character thresholds for keeping tool results inline vs. spilling them to disk.
 type Budget struct {
@@ -124,7 +123,7 @@ func spillFile(id string) string {
 // resultFile builds a sanitized filename "<stem>.<ext>", appending a 12-hex SHA-256 suffix when id was modified or exceeded maxStem.
 func resultFile(id, ext string) string {
 	raw := cmp.Or(id, "tool_result")
-	stem := strings.Trim(unsafeName.ReplaceAllString(raw, "_"), "._-")
+	stem := strings.Trim(unsafeName().ReplaceAllString(raw, "_"), "._-")
 	changed := stem != raw
 	if stem == "" {
 		stem = "tool_result"
@@ -419,11 +418,11 @@ func Save(cfg *config.Config, content, name string) string {
 }
 
 // Matches spillover or pruned-archive paths that may expire over time.
-var archive = regexp.MustCompile(`(?:^|[/\\])(?:spillover|icebath-results|terminal-output|pruned)[/\\][^/\\]+$`)
+var archive = lazyRegexp(`(?:^|[/\\])(?:spillover|icebath-results|terminal-output|pruned)[/\\][^/\\]+$`)
 
 // Expired returns a recovery hint if path looks like a missing spillover or pruned archive, or "" otherwise.
 func Expired(path string) string {
-	if !archive.MatchString(path) {
+	if !archive().MatchString(path) {
 		return ""
 	}
 	return "This was a persisted tool result archive and it has expired (pruned with its session or by the cache sweep), so the full output is no " +
@@ -515,13 +514,15 @@ func SpillNames(texts ...string) []string {
 	}
 	var names []string
 	seen := map[string]bool{}
+	prunedPattern := prunedName()
+	spillPattern := spillName()
 	for _, text := range texts {
 		var found []pointer
-		for _, match := range spillName.FindAllStringSubmatchIndex(text, -1) {
+		for _, match := range spillPattern.FindAllStringSubmatchIndex(text, -1) {
 			file := text[match[2]:match[3]]
 			found = append(found, pointer{at: match[0], file: file, name: file})
 		}
-		for _, match := range prunedName.FindAllStringSubmatchIndex(text, -1) {
+		for _, match := range prunedPattern.FindAllStringSubmatchIndex(text, -1) {
 			file := text[match[2]:match[3]]
 			found = append(found, pointer{at: match[0], file: file, name: PrunedMarker + file})
 		}
@@ -632,7 +633,7 @@ func within(profiles []string, dir string) []string {
 
 // removeSpill removes safe regular files or symlinks named name from each folder, returning false if any removal failed.
 func removeSpill(folders []string, name string) bool {
-	if !spillSafe.MatchString(name) || name == "." || name == ".." {
+	if !spillSafe().MatchString(name) || name == "." || name == ".." {
 		return true
 	}
 	gone := true

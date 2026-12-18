@@ -1,6 +1,8 @@
 package tty
 
 import (
+	"bytes"
+	"io"
 	"math/rand/v2"
 	"strconv"
 	"strings"
@@ -8,6 +10,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/nickheyer/icebath/v2/pkg/term/emu"
 )
@@ -182,5 +185,34 @@ func TestRowsOfAPictureAreRepaintedInTimeThatGrowsWithThem(t *testing.T) {
 	}
 	if took := time.Since(began) / frames; took > 250*time.Millisecond {
 		t.Errorf("repainting edge of %d picture rows took %v per frame", h, took)
+	}
+}
+
+func TestReenterReappliesAltScreenAndMouseMode(t *testing.T) {
+	var out bytes.Buffer
+	em := emu.New(20, 4, emu.Options{})
+	r := NewRenderer(io.MultiWriter(&out, em), 20, 4)
+	v := tea.NewView("hello")
+	v.AltScreen = true
+	v.MouseMode = tea.MouseModeCellMotion
+	now := time.Unix(1000, 0)
+	r.Render(v)
+	r.Flush(now)
+	if err := r.Err(); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+
+	r.Reenter()
+	r.Flush(now.Add(2 * handshakeLimit))
+	if err := r.Err(); err != nil {
+		t.Fatal(err)
+	}
+	got := out.String()
+	if !strings.Contains(got, ansi.SetModeAltScreenSaveCursor) {
+		t.Errorf("output after Reenter missing alt screen sequence: %q", got)
+	}
+	if !strings.Contains(got, ansi.SetModeMouseButtonEvent+ansi.SetModeMouseExtSgr) {
+		t.Errorf("output after Reenter missing mouse mode sequence: %q", got)
 	}
 }

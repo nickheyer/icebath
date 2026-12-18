@@ -11,7 +11,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -40,7 +39,7 @@ const RiskWrite = "writes skills"
 const nameRule = "Use lowercase letters, numbers, hyphens, dots, and underscores."
 
 var (
-	validName    = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*$`)
+	validName    = lazyRegexp(`^[a-z0-9][a-z0-9._-]*$`)
 	supportFirst = []string{"assets", "references", "scripts", "templates"}
 )
 
@@ -75,7 +74,7 @@ func identifierError(value, label, invalid string) string {
 	if utf8.RuneCountInString(value) > MaxName {
 		return fmt.Sprintf("%s exceeds %d characters.", label, MaxName)
 	}
-	if !validName.MatchString(value) {
+	if !validName().MatchString(value) {
 		return invalid
 	}
 	return ""
@@ -117,7 +116,7 @@ func frontmatterError(content string) string {
 	if !strings.HasPrefix(content, "---") {
 		return "SKILL.md must start with YAML frontmatter (---). See existing skills for format."
 	}
-	end := frontmatterEnd.FindStringIndex(content[3:])
+	end := frontmatterEnd().FindStringIndex(content[3:])
 	if end == nil {
 		return "SKILL.md frontmatter is not closed. Ensure you have a closing '---' line."
 	}
@@ -177,7 +176,7 @@ func preview(content string) string {
 	if len(content) < 3 {
 		return ""
 	}
-	end := frontmatterEnd.FindStringIndex(content[3:])
+	end := frontmatterEnd().FindStringIndex(content[3:])
 	if end == nil {
 		return ""
 	}
@@ -682,7 +681,7 @@ func (s *Scope) deleteError(dir string) string {
 
 // pinnedError rejects deletions of essential or user-pinned skills.
 func (s *Scope) pinnedError(name string) string {
-	if Essential[name] {
+	if Essential(name) {
 		return fmt.Sprintf("Skill '%s' is essential to icebath (the agent's own operating manual referenced by the system prompt) and cannot be deleted. Patches and edits are still allowed.", name)
 	}
 	if record, err := s.Record(name); err == nil && record.Pinned {
@@ -957,30 +956,49 @@ func gist(op Op) string {
 	return fmt.Sprintf("%s skill '%s'", op.Action, op.Name)
 }
 
-// required lists mandatory string arguments and error messages for each action.
-var required = map[string][]struct {
+// requirement is a mandatory string argument that an action takes, with the error message shown when it is missing.
+type requirement struct {
 	arg     string
 	null    bool
 	message string
-}{
-	"create":      {{"content", false, "content is required for 'create'. Provide the full SKILL.md text (frontmatter + body)."}},
-	"edit":        {{"content", false, "content is required for a full rewrite. Provide the full updated SKILL.md text."}},
-	"write_file":  {{"file_path", false, "file_path is required for 'write_file'. Example: 'references/api-guide.md'"}, {"file_content", true, "file_content is required for 'write_file'."}},
-	"remove_file": {{"file_path", false, "file_path is required for 'remove_file'."}},
+}
+
+// requirements returns the mandatory string arguments of action.
+func requirements(action string) []requirement {
+	switch action {
+	case "create":
+		return []requirement{{"content", false, "content is required for 'create'. Provide the full SKILL.md text (frontmatter + body)."}}
+	case "edit":
+		return []requirement{{"content", false, "content is required for a full rewrite. Provide the full updated SKILL.md text."}}
+	case "write_file":
+		return []requirement{{"file_path", false, "file_path is required for 'write_file'. Example: 'references/api-guide.md'"},
+			{"file_content", true, "file_content is required for 'write_file'."}}
+	case "remove_file":
+		return []requirement{{"file_path", false, "file_path is required for 'remove_file'."}}
+	}
+	return nil
 }
 
 // slots maps content field names to the actions that use them.
 var slots = [][2]string{{"content", "create (and a full-rewrite patch)"}, {"new_string", "a targeted patch (with old_string)"}, {"file_content", "write_file"}}
 
-// reads maps each action to its accepted content slots and corrective guidance.
-var reads = map[string]struct {
+// slotted holds the content slots an action accepts and the corrective guidance naming them.
+type slotted struct {
 	slots       []string
 	destination string
-}{
-	"create":     {[]string{"content"}, "'content'"},
-	"edit":       {[]string{"content"}, "'content'"},
-	"patch":      {[]string{"content", "new_string"}, "old_string/new_string (targeted) or 'content' (full rewrite, last resort)"},
-	"write_file": {[]string{"file_content"}, "'file_content'"},
+}
+
+// readsOf returns the content slots action accepts with their corrective guidance, and reports whether action takes content.
+func readsOf(action string) (slotted, bool) {
+	switch action {
+	case "create", "edit":
+		return slotted{[]string{"content"}, "'content'"}, true
+	case "patch":
+		return slotted{[]string{"content", "new_string"}, "old_string/new_string (targeted) or 'content' (full rewrite, last resort)"}, true
+	case "write_file":
+		return slotted{[]string{"file_content"}, "'file_content'"}, true
+	}
+	return slotted{}, false
 }
 
 // arg returns the named string argument pointer from op.
@@ -1002,7 +1020,7 @@ func (op Op) arg(name string) *string {
 
 // misplaced builds a hint when text is provided in a field unused by op.Action.
 func misplaced(op Op) string {
-	read, ok := reads[op.Action]
+	read, ok := readsOf(op.Action)
 	if !ok {
 		return ""
 	}
@@ -1020,7 +1038,7 @@ func misplaced(op Op) string {
 
 // shapeError validates required and mutually exclusive arguments for op.
 func shapeError(op Op) string {
-	for _, req := range required[op.Action] {
+	for _, req := range requirements(op.Action) {
 		v := op.arg(req.arg)
 		if req.null && v == nil || !req.null && !set(v) {
 			return req.message + misplaced(op)
@@ -1213,7 +1231,8 @@ func (s *Scope) batch(ctx context.Context, ops []Op, names []string) (Result, er
 		snap := snapshot{name: name, dir: dir}
 		if found && fsx.IsDir(dir) {
 			snap.copy = filepath.Join(root, name)
-			if err := mirror(dir, snap.copy); err != nil {
+			// The snapshot only serves this batch, which removes it when done, so it is never flushed to the disk.
+			if err := mirror(dir, snap.copy, nil); err != nil {
 				os.RemoveAll(root)
 				return toolError(fmt.Sprintf("Could not snapshot '%s' for atomic batch: %s", name, pathError(err))), nil
 			}
@@ -1319,15 +1338,24 @@ func restoreSnapshot(snap snapshot, after string, written []string) error {
 		os.Remove(after)
 		return nil
 	}
+	// The restored skill is on the disk before the batch removes its snapshot, so a crash never loses both.
+	b := fsx.NewBatch(snap.dir)
 	if !present {
-		return mirror(snap.copy, snap.dir)
+		if err := mirror(snap.copy, snap.dir, b); err != nil {
+			return err
+		}
+		return b.Commit(context.Background())
 	}
 	aside := after + ".rollback-broken"
 	os.RemoveAll(aside)
 	if err := os.Rename(after, aside); err != nil {
 		return err
 	}
-	if err := mirror(snap.copy, snap.dir); err != nil {
+	err := mirror(snap.copy, snap.dir, b)
+	if err == nil {
+		err = b.Commit(context.Background())
+	}
+	if err != nil {
 		os.RemoveAll(snap.dir)
 		os.Rename(aside, snap.dir)
 		return err
@@ -1392,7 +1420,7 @@ func configKey(key string) string {
 	return skillsconfig.Values + "." + strings.ToLower(key)
 }
 
-var homeVariable = regexp.MustCompile(`\$(?:\{HOME\}|HOME)`)
+var homeVariable = lazyRegexp(`\$(?:\{HOME\}|HOME)`)
 
 // resolved resolves current values for vars from profile config or defaults, expanding ~ and $HOME.
 func (s *Scope) resolved(vars []ConfigVar) map[string]any {
@@ -1419,7 +1447,7 @@ func (s *Scope) expandHome(value string) string {
 		value = fsx.Expand(value, home)
 		var b strings.Builder
 		last := 0
-		for _, m := range homeVariable.FindAllStringIndex(value, -1) {
+		for _, m := range homeVariable().FindAllStringIndex(value, -1) {
 			if m[1] < len(value) && value[m[1]] != '/' && value[m[1]] != '\\' {
 				continue
 			}

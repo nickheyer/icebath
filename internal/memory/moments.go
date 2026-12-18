@@ -85,14 +85,19 @@ func (m *Memory) tell(call, outcome string, began time.Time) {
 }
 
 // trivial matches bare greetings, acknowledgments, and go-aheads that do not merit a memory search.
-var trivial = regexp.MustCompile(`(?i)^(yes|no|ok|okay|sure|thanks|thank you|y|n|yep|nope|yeah|nah|hi|hey|hello|yo|sup|continue|go ahead|` +
+var trivial = lazyRegexp(`(?i)^(yes|no|ok|okay|sure|thanks|thank you|y|n|yep|nope|yeah|nah|hi|hey|hello|yo|sup|continue|go ahead|` +
 	`do it|proceed|got it|cool|nice|great|done|next|lgtm|k)[\s!?.:;,"'~\x{2018}\x{2019}\x{201c}\x{201d}\x{2014}\x{2013}\x{2026}()\[\]{}<>*&^%$#@+=` +
 	"`" + `\x{a0}]*$`)
+
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 // Trivial reports whether message is blank, a slash command, or a bare greeting/acknowledgment that skips recall and rewriting.
 func Trivial(message string) bool {
 	text := strings.TrimSpace(message)
-	return text == "" || strings.HasPrefix(text, "/") || trivial.MatchString(text)
+	return text == "" || strings.HasPrefix(text, "/") || trivial().MatchString(text)
 }
 
 // masked redacts secrets before sending text to an external memory service.

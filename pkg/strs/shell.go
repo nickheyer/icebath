@@ -4,6 +4,7 @@ import (
 	"errors"
 	"regexp"
 	"strings"
+	"sync"
 )
 
 // Shell splits a command line using POSIX shell quoting and backslash rules, joining lines on trailing backslashes.
@@ -68,14 +69,15 @@ func Shell(line string) ([]string, error) {
 	return words, nil
 }
 
-// plainWord matches tokens that require no quoting in a POSIX shell.
-var plainWord = regexp.MustCompile(`^[\w@%+=:,./-]+$`)
+// plainWord matches tokens a POSIX shell reads correctly without quotes, compiled on first use.
+var plainWord = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[\w@%+=:,./-]+$`) })
 
 // Quote formats tokens so a POSIX shell parses them back identically, single-quoting empty or special-character tokens.
 func Quote(words ...string) string {
 	out := make([]string, len(words))
+	plain := plainWord()
 	for i, word := range words {
-		if plainWord.MatchString(word) {
+		if plain.MatchString(word) {
 			out[i] = word
 			continue
 		}

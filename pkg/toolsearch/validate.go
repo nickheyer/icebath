@@ -7,10 +7,10 @@ import (
 	"fmt"
 	"math/big"
 	"net/url"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
@@ -19,17 +19,23 @@ import (
 	"golang.org/x/text/message"
 )
 
-// Schema keywords containing literal data values rather than subschemas.
-var literals = map[string]bool{"const": true, "default": true, "enum": true, "example": true, "examples": true}
+// literal reports whether key is a schema keyword containing literal data values rather than subschemas.
+func literal(key string) bool {
+	switch key {
+	case "const", "default", "enum", "example", "examples":
+		return true
+	}
+	return false
+}
 
-// Matches property names formatted with dot notation instead of bracket notation.
-var identifier = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+// Matches property names formatted with dot notation instead of bracket notation, compiled on first use.
+var identifier = lazyRegexp(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 // Maximum rune length for a validation error detail before truncation.
 const mostDetail = 600
 
-// Printer used to format validation error messages in English.
-var printer = message.NewPrinter(language.English)
+// Printer used to format validation error messages in English, made on first use.
+var printer = sync.OnceValue(func() *message.Printer { return message.NewPrinter(language.English) })
 
 // Validate checks args against the tool's parameters schema and returns a JSON refusal string on failure, or "" if valid or if the schema uses external refs or fails to compile.
 func Validate(name string, parameters, args map[string]any) string {
@@ -80,7 +86,7 @@ func ValidateOwn(name string, parameters, own, args map[string]any) string {
 	}
 	path := pathOf(best.InstanceLocation, instance)
 	constraint := keyword(best)
-	detail := strings.Join(strings.Fields(best.ErrorKind.LocalizedString(printer)), " ")
+	detail := strings.Join(strings.Fields(best.ErrorKind.LocalizedString(printer())), " ")
 	if utf8.RuneCountInString(detail) > mostDetail {
 		detail = string([]rune(detail)[:mostDetail-3]) + "..."
 	}
@@ -226,7 +232,7 @@ func forLocal(node any) any {
 			switch {
 			case key == "nullable":
 			case key == "format" && text:
-			case literals[key]:
+			case literal(key):
 				normalized[key] = item
 			default:
 				normalized[key] = forLocal(item)
@@ -263,7 +269,7 @@ func outside(node any) bool {
 			return true
 		}
 		for key, item := range value {
-			if !literals[key] && outside(item) {
+			if !literal(key) && outside(item) {
 				return true
 			}
 		}
@@ -392,6 +398,7 @@ func pathOf(location []string, instance any) string {
 	var b strings.Builder
 	b.WriteString("arguments")
 	at := instance
+	plain := identifier()
 	for _, token := range location {
 		if list, ok := at.([]any); ok {
 			if i, err := strconv.Atoi(token); err == nil && i >= 0 && i < len(list) {
@@ -407,7 +414,7 @@ func pathOf(location []string, instance any) string {
 		} else {
 			at = nil
 		}
-		if identifier.MatchString(token) {
+		if plain.MatchString(token) {
 			b.WriteByte('.')
 			b.WriteString(token)
 		} else {

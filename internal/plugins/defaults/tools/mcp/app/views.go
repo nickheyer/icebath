@@ -14,8 +14,18 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
-// Suffixes appended to the header when an operation settles.
-var settledWords = map[string]string{"continue": "the agent continued", "deadline": "time ran out", "interrupt": "it was stopped"}
+// settledWord returns the suffix appended to the header for how an operation settled, or "" for an unknown way.
+func settledWord(settled string) string {
+	switch settled {
+	case "continue":
+		return "the agent continued"
+	case "deadline":
+		return "time ran out"
+	case "interrupt":
+		return "it was stopped"
+	}
+	return ""
+}
 
 // results renders MCP tool calls and manage_connections calls in the conversation view.
 type results struct{}
@@ -73,7 +83,7 @@ func manageLine(call toolsapp.Call) string {
 			names = append(names, name)
 		}
 	}
-	return strings.TrimSpace(cmp.Or(verbs[args.Action], plain(args.Action)) + " " + strings.Join(names, ", "))
+	return strings.TrimSpace(cmp.Or(actionVerb(args.Action), plain(args.Action)) + " " + strings.Join(names, ", "))
 }
 
 type manageOutcome struct {
@@ -91,7 +101,7 @@ type manageOutcome struct {
 
 // targetLine formats a connection target status row, sanitized for single-line display.
 func targetLine(name, state, detail string, tools int, look theme.Theme) (string, string) {
-	line, mark := plain(name)+" · "+cmp.Or(targetWords[state], plain(state)), look.Glyphs.Bullet
+	line, mark := plain(name)+" · "+cmp.Or(targetWord(state), plain(state)), look.Glyphs.Bullet
 	if state == "connected" && tools > 0 {
 		line += " · " + strs.Count(tools, "tool")
 	}
@@ -135,7 +145,7 @@ func manageResult(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Sho
 		shown.Rows = append(shown.Rows, render.Item(mark, lines, width)...)
 	}
 	shown.Head = fmt.Sprintf("%d of %d connected", connected, len(outcome.Targets))
-	if word := settledWords[outcome.Settled]; word != "" {
+	if word := settledWord(outcome.Settled); word != "" {
 		shown.Head += ", then " + word
 	}
 	return shown

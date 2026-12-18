@@ -102,12 +102,14 @@ func (measures) Happenings() []monitoring.Happening {
 	}
 }
 
-// Watch polls update status every 30s and emits events when an update finishes or fails.
+// Watch polls the latest update receipt every 30s and emits events when an update finishes or fails. It reads only the receipts, which
+// is all an event needs, rather than the whole update status.
 func (m measures) Watch(ctx context.Context, tell func(monitoring.Event)) {
 	seen := ""
 	first := true
 	for {
-		if last := m.updater.Standing().Last; last != nil && last.Outcome != update.Going {
+		if history := m.updater.History(); len(history) > 0 && history[0].Outcome != update.Going {
+			last := history[0]
 			key := last.ID + "\x00" + last.Outcome
 			if !first && key != seen {
 				event := monitoring.Event{Name: applied, Labels: map[string]string{"outcome": last.Outcome, "channel": last.Channel},

@@ -1,5 +1,13 @@
 package config
 
+import (
+	"net/netip"
+	"slices"
+	"sync"
+
+	"github.com/nickheyer/icebath/v2/internal/web"
+)
+
 const (
 	Key = "proxy"
 	// Enabled routes sandbox traffic through the proxy.
@@ -17,9 +25,23 @@ const (
 	DenyCIDRs = Key + ".upstream_deny_cidrs"
 )
 
-// DefaultDeny lists the local and private network ranges the proxy blocks by default.
-var DefaultDeny = []string{"0.0.0.0/8", "127.0.0.0/8", "::/128", "::1/128", "169.254.0.0/16", "fe80::/10", "10.0.0.0/8", "172.16.0.0/12",
-	"192.168.0.0/16", "fc00::/7", "::ffff:0:0/96", "64:ff9b::/96", "64:ff9b:1::/48", "100.64.0.0/10", "198.18.0.0/15", "240.0.0.0/4"}
+// DefaultDeny lists the local, private, and embedded IPv4-in-IPv6 network ranges the proxy blocks by default, built on first use.
+var DefaultDeny = sync.OnceValue(func() []string {
+	all := slices.Concat(
+		web.Unroutable(),
+		web.Embedded(netip.MustParsePrefix("::/96")),
+		web.Embedded(netip.MustParsePrefix("::ffff:0:0/96")),
+		web.Embedded(netip.MustParsePrefix("::ffff:0:0:0/96")),
+		web.Embedded(netip.MustParsePrefix("64:ff9b::/96")),
+		web.Embedded(netip.MustParsePrefix("64:ff9b:1::/96")),
+		web.Embedded(netip.MustParsePrefix("2002::/16")),
+	)
+	out := make([]string, 0, len(all))
+	for _, prefix := range all {
+		out = append(out, prefix.String())
+	}
+	return out
+})
 
 // Credential sources supported by the proxy.
 const (

@@ -70,18 +70,18 @@ func TestEachSearchIndexMakesTheObjectsItIsDroppedBy(t *testing.T) {
 	}
 	indexes := []index{wordIndex, trigramIndex, bigramIndex}
 	for n, i := range indexes {
-		if searchFragments[n] != i.body+i.triggers {
+		if searchFragments()[n] != i.body()+i.triggers() {
 			t.Errorf("search fragment %d does not match %s body+triggers", n, i.table)
 		}
 	}
-	tables, err := sqlitex.Declare(ctx, tableFragments...)
+	tables, err := sqlitex.Declare(ctx, tableFragments()...)
 	if err != nil {
 		t.Fatal(err)
 	}
 	owners := map[string]string{}
 	var triggers []string
 	for _, i := range indexes {
-		shape, err := sqlitex.Declare(ctx, append(slices.Clone(tableFragments), i.body+i.triggers)...)
+		shape, err := sqlitex.Declare(ctx, append(slices.Clone(tableFragments()), i.body()+i.triggers())...)
 		if err != nil {
 			t.Fatalf("%s failed to declare: %v", i.table, err)
 		}
@@ -106,8 +106,8 @@ func TestEachSearchIndexMakesTheObjectsItIsDroppedBy(t *testing.T) {
 		}
 		triggers = append(triggers, i.triggerNames()...)
 	}
-	if !slices.Equal(indexTriggers, triggers) {
-		t.Errorf("indexTriggers = %v, want %v", indexTriggers, triggers)
+	if !slices.Equal(indexTriggers(), triggers) {
+		t.Errorf("indexTriggers = %v, want %v", indexTriggers(), triggers)
 	}
 }
 

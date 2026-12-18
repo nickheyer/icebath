@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"maps"
-	"regexp"
 	"strings"
 	"time"
 
@@ -90,12 +89,12 @@ func (e engine) query(ctx context.Context, timeout time.Duration, fail, nonzero 
 	return captured
 }
 
-// Pattern matching characters disallowed in Docker label values.
-var labelBad = regexp.MustCompile(`[^A-Za-z0-9_.-]`)
+// Pattern matching characters disallowed in Docker label values, compiled on first use.
+var labelBad = lazyRegexp(`[^A-Za-z0-9_.-]`)
 
 // label sanitizes value to a valid 63-character Docker label.
 func label(value string) string {
-	out := labelBad.ReplaceAllString(value, "_")
+	out := labelBad().ReplaceAllString(value, "_")
 	if len(out) > 63 {
 		out = out[:63]
 	}

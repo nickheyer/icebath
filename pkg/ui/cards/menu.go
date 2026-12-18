@@ -1,6 +1,7 @@
 package cards
 
 import (
+	"math"
 	"slices"
 	"strings"
 
@@ -485,6 +486,30 @@ func (m *Menu) Glyph() string    { return m.areas.Glyph() }
 func (m *Menu) Key() string      { return m.spec.Key }
 func (m *Menu) Init() tea.Cmd    { return m.areas.Init() }
 func (m *Menu) Selectable() bool { return true }
+
+// Sweeps returns the text of row y in each pane as that pane tells it. The divider between two panes is furniture, so each pane is
+// a column of text of its own and a sweep keeps to the pane it began in.
+func (m *Menu) Sweeps(y int, spans []wm.Span) []wm.Span {
+	if m.split == 0 {
+		return m.keyed().Sweeps(y, spans)
+	}
+	at := len(spans)
+	spans = m.areas.Sweeps(y, spans)
+	spans = append(spans[:at], wm.Cut(spans[at:], m.rail, math.MaxInt)...)
+	page := m.page()
+	if page == nil {
+		return spans
+	}
+	at = len(spans)
+	spans = page.Sweeps(y, spans)
+	for i := at; i < len(spans); i++ {
+		spans[i].From += m.split
+		if spans[i].To < math.MaxInt-m.split {
+			spans[i].To += m.split
+		}
+	}
+	return spans
+}
 
 // MinSize returns the menu's opening dimensions using standard dialog sizing rules.
 func (m *Menu) MinSize() (int, int) { return dialogSize(m.screen, menuWidth, menuHeight) }

@@ -6,6 +6,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/extensions"
@@ -17,8 +18,10 @@ import (
 )
 
 // Maps manifest validation levels to protobuf finding levels.
-var levels = map[manifests.Level]extensionsv1.FindingLevel{manifests.Noted: extensionsv1.FindingLevel_FINDING_LEVEL_NOTED,
-	manifests.Warned: extensionsv1.FindingLevel_FINDING_LEVEL_WARNED, manifests.Refused: extensionsv1.FindingLevel_FINDING_LEVEL_REFUSED}
+var levels = sync.OnceValue(func() map[manifests.Level]extensionsv1.FindingLevel {
+	return map[manifests.Level]extensionsv1.FindingLevel{manifests.Noted: extensionsv1.FindingLevel_FINDING_LEVEL_NOTED,
+		manifests.Warned: extensionsv1.FindingLevel_FINDING_LEVEL_WARNED, manifests.Refused: extensionsv1.FindingLevel_FINDING_LEVEL_REFUSED}
+})
 
 func (s *service) Validate(ctx context.Context, request *extensionsv1.ValidateRequest) (*extensionsv1.ValidateResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
@@ -33,14 +36,17 @@ func (s *service) Validate(ctx context.Context, request *extensionsv1.ValidateRe
 	for _, noun := range slices.Sorted(maps.Keys(r.Registered)) {
 		out.Registered = append(out.Registered, &extensionsv1.Registered{Noun: noun, Names: r.Registered[noun]})
 	}
+	named := levels()
 	for _, f := range r.Findings {
-		out.Findings = append(out.Findings, &extensionsv1.Finding{File: f.File, Line: int32(f.Line), Level: levels[f.Level], Text: f.Text})
+		out.Findings = append(out.Findings, &extensionsv1.Finding{File: f.File, Line: int32(f.Line), Level: named[f.Level], Text: f.Text})
 	}
 	return out, nil
 }
 
 // Status icons for validation finding severity levels in text reports.
-var levelMarks = map[manifests.Level]string{manifests.Noted: "·", manifests.Warned: "⚠", manifests.Refused: "✗"}
+var levelMarks = sync.OnceValue(func() map[manifests.Level]string {
+	return map[manifests.Level]string{manifests.Noted: "·", manifests.Warned: "⚠", manifests.Refused: "✗"}
+})
 
 // validate runs manifest validation on the given directory or pack file and formats a text report.
 func (v *Verbs) validate(ctx context.Context, cfg *config.Config, given slash.Given) (string, error) {
@@ -72,12 +78,13 @@ func validated(r *extensions.Report) string {
 	}
 	findings := slices.Clone(r.Findings)
 	slices.SortStableFunc(findings, func(a, b manifests.Finding) int { return int(b.Level) - int(a.Level) })
+	marks := levelMarks()
 	for _, f := range findings {
 		where := f.File
 		if f.Line > 0 {
 			where += fmt.Sprintf(":%d", f.Line)
 		}
-		fmt.Fprintf(&out, "%s %s: %s\n", levelMarks[f.Level], where, f.Text)
+		fmt.Fprintf(&out, "%s %s: %s\n", marks[f.Level], where, f.Text)
 	}
 	if len(r.Allows) > 0 {
 		out.WriteString("\n**Permissions**\n")

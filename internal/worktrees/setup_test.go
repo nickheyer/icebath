@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	sqliteconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/sessions/sqlite/config"
+	sqlitesessions "github.com/nickheyer/icebath/v2/internal/plugins/defaults/sessions/sqlite/sessions"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
@@ -19,6 +21,8 @@ func newTestWorktrees(t *testing.T) (*Worktrees, *config.Config) {
 	cfg := config.New(dir)
 	cfg.Register(config.Sections{{Key: toolsconfig.Key, Title: "Tools"}})
 	host := sessions.New(cfg, nil)
+	sqliteconfig.Register(cfg)
+	sqlitesessions.Register(&host.Registry, cfg)
 	w := New(cfg, host, nil)
 	t.Cleanup(func() {
 		host.Close()

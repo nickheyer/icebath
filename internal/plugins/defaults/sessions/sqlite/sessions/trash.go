@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/rs/zerolog/log"
@@ -17,8 +18,8 @@ import (
 // trashPrefix prefixes renamed FTS shadow tables awaiting incremental chunked deletion and final DROP TABLE.
 const trashPrefix = "fts_trash_"
 
-// trashLike is the LIKE pattern (ESCAPE '\') matching all trash tables.
-var trashLike = escapeLike(trashPrefix) + "%"
+// trashLike returns the LIKE pattern (ESCAPE '\') matching all trash tables.
+var trashLike = sync.OnceValue(func() string { return escapeLike(trashPrefix) + "%" })
 
 // teardownMarker returns the state_meta key tracking the highest integer primary key deleted so far from table.
 func teardownMarker(table string) string {
@@ -116,7 +117,7 @@ func trashChanged(ctx context.Context, q querier, want *sqlitex.Schema) error {
 
 // trashTables returns trash table names in ascending order so oldest trash is cleared first.
 func trashTables(ctx context.Context, q querier) ([]string, error) {
-	rows, err := q.QueryContext(ctx, `SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE ? ESCAPE '\' ORDER BY name`, trashLike)
+	rows, err := q.QueryContext(ctx, `SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE ? ESCAPE '\' ORDER BY name`, trashLike())
 	if err != nil {
 		return nil, err
 	}
@@ -126,7 +127,7 @@ func trashTables(ctx context.Context, q querier) ([]string, error) {
 // trashed reports whether any trash tables remain.
 func trashed(ctx context.Context, q querier) (bool, error) {
 	var found int
-	err := q.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name LIKE ? ESCAPE '\'`, trashLike).Scan(&found)
+	err := q.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name LIKE ? ESCAPE '\'`, trashLike()).Scan(&found)
 	return found > 0, err
 }
 

@@ -211,3 +211,8 @@
 "VISUAL LINE": "VISUALE RIGA"
 "recording @%s": "registrazione @%s"
 "No match for %s.": "Nessun risultato per %s."
+"%s is not a regular file.": "%s non è un file regolare."
+"Some shortcuts were not applied. %s": "Alcune scorciatoie non sono state applicate. %s"
+"%s does not exist.": "%s non esiste."
+"You do not have permission to open %s.": "Non hai il permesso di aprire %s."
+"%s could not be opened.": "Impossibile aprire %s."

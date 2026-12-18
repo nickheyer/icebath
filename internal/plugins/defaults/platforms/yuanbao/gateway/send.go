@@ -20,6 +20,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/gateway"
@@ -41,8 +42,10 @@ const (
 // Notice sent to chat when a response takes longer than slowAfter.
 const slowNotice = "This task is a bit involved, so it takes a while. Still working on it, please hang on."
 
-// Yuanbao image format codes and fallback value.
-var formats = map[string]int64{"image/jpeg": 1, "image/jpg": 1, "image/gif": 2, "image/png": 3, "image/bmp": 4}
+// formats returns the map from image MIME types to Yuanbao image format codes. otherFormat is the fallback value.
+var formats = sync.OnceValue(func() map[string]int64 {
+	return map[string]int64{"image/jpeg": 1, "image/jpg": 1, "image/gif": 2, "image/png": 3, "image/bmp": 4}
+})
 
 const otherFormat = 255
 
@@ -50,7 +53,12 @@ const otherFormat = 255
 var storeAddress = func(bucket string) string { return "https://" + bucket + ".cos.accelerate.myqcloud.com" }
 
 // Matches @mention tokens in outgoing group text.
-var called = regexp.MustCompile(`(^|\s)@(\S+)`)
+var called = lazyRegexp(`(^|\s)@(\S+)`)
+
+// lazyRegexp returns an accessor that compiles expr on first use and returns the same regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 // settled marks Yuanbao application-level refusals as permanent via gateway.Refuse.
 func settled(err error) error {
@@ -158,7 +166,7 @@ func (b *bot) named(ctx context.Context, code, text string) []element {
 	}
 	var out []element
 	last := 0
-	for _, at := range called.FindAllStringSubmatchIndex(text, -1) {
+	for _, at := range called().FindAllStringSubmatchIndex(text, -1) {
 		who, known := names[strings.ToLower(text[at[4]:at[5]])]
 		if !known {
 			continue
@@ -253,7 +261,7 @@ func (b *bot) shown(ctx context.Context, file gateway.File) ([]element, error) {
 	if !pictured {
 		return []element{{Type: filePart, Content: content{UUID: uuid, Name: name, Size: int64(len(data)), URL: address}}}, nil
 	}
-	format, known := formats[strings.ToLower(kind)]
+	format, known := formats()[strings.ToLower(kind)]
 	if !known {
 		format = otherFormat
 	}

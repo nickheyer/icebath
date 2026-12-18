@@ -12,7 +12,7 @@ import (
 const maxWmicDepth = 3
 
 // Matches shadowcopy followed by delete in wmic arguments.
-var wmicDelete = regexp2.MustCompile(dialect(`\sshadowcopy\b.*\sdelete\b`), regexp2.IgnoreCase|regexp2.Singleline)
+var wmicDelete = python(`\sshadowcopy\b.*\sdelete\b`, regexp2.IgnoreCase|regexp2.Singleline)
 
 // wmicShadowDelete reports whether text invokes wmic shadowcopy delete directly or inside an embedded command up to maxWmicDepth levels
 // deep, covering unwrapped command words (start, call, doas, xargs), wrapper shell strings (ssh, wsl, su -c), and execFindings payloads
@@ -28,7 +28,7 @@ func wmicShadowDelete(l shell.Lexer, text string, depth int) bool {
 			name = name[i+1:]
 		}
 		name = strings.TrimSuffix(pythonLowerName(strings.Trim(l.Deobfuscate(name), `"'`)), ".exe")
-		if name == "wmic" && matches(wmicDelete, " "+l.CommandAt(text, ws.End)) {
+		if name == "wmic" && matches(wmicDelete(), " "+l.CommandAt(text, ws.End)) {
 			return true
 		}
 		if depth >= maxWmicDepth {

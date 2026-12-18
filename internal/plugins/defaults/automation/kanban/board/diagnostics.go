@@ -370,8 +370,18 @@ func (f symptoms) phantomRefs() []Diagnosis {
 	}}
 }
 
-// failureLabels maps run failure outcomes to short warning labels.
-var failureLabels = map[string]string{OutcomeSpawnFailed: "spawn", OutcomeTimedOut: "timeout", OutcomeCrashed: "crash"}
+// failureLabel returns the short warning label for a run failure outcome, or "" for an outcome that is not a run failure.
+func failureLabel(outcome string) string {
+	switch outcome {
+	case OutcomeSpawnFailed:
+		return "spawn"
+	case OutcomeTimedOut:
+		return "timeout"
+	case OutcomeCrashed:
+		return "crash"
+	}
+	return ""
+}
 
 // failures flags tasks exceeding the consecutive failure threshold or blocked by a terminal provider error.
 func (f symptoms) failures() []Diagnosis {
@@ -387,7 +397,7 @@ func (f symptoms) failures() []Diagnosis {
 	var recent string
 	var run int64
 	for i := len(f.runs) - 1; i >= 0; i-- {
-		if outcome := f.runs[i].Outcome; failureLabels[outcome] != "" {
+		if outcome := f.runs[i].Outcome; failureLabel(outcome) != "" {
 			recent, run = outcome, f.runs[i].ID
 			break
 		}
@@ -406,7 +416,7 @@ func (f symptoms) failures() []Diagnosis {
 		severity = Critical
 	}
 	snippet := strings.TrimSpace(f.task.LastFailure)
-	label := cmp.Or(failureLabels[recent], "failure")
+	label := cmp.Or(failureLabel(recent), "failure")
 	var title, detail string
 	switch {
 	case terminal:

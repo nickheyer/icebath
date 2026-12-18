@@ -26,18 +26,17 @@ import (
 	byteroverapp "github.com/nickheyer/icebath/v2/internal/plugins/defaults/memory/byterover/app"
 	notesapp "github.com/nickheyer/icebath/v2/internal/plugins/defaults/memory/notes/app"
 	retaindbapp "github.com/nickheyer/icebath/v2/internal/plugins/defaults/memory/retaindb/app"
+	alibabaapp "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/alibaba/app"
 	anthropicapp "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/anthropic/app"
-	antigravityapp "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/antigravity/app"
 	azurefoundryapp "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/azurefoundry/app"
 	bedrockapp "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/bedrock/app"
 	githubcopilotapp "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/githubcopilot/app"
+	googleapp "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/google/app"
 	llamacppapp "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/llamacpp/app"
 	llamacppprograms "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/llamacpp/app/programs"
 	minimaxapp "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/minimax/app"
 	openaiapp "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/openai/app"
 	openrouterapp "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/openrouter/app"
-	qwenoauthapp "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/qwenoauth/app"
-	vertexapp "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/vertex/app"
 	xaiapp "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/xai/app"
 	bitwardenapp "github.com/nickheyer/icebath/v2/internal/plugins/defaults/secrets/bitwarden/app"
 	bitwardenprograms "github.com/nickheyer/icebath/v2/internal/plugins/defaults/secrets/bitwarden/app/programs"
@@ -127,15 +126,14 @@ func tools(registries *pluginsapp.Registries) {
 func modelproviders(registries *pluginsapp.Registries) {
 	openaiapp.Register(registries.Connectors)
 	xaiapp.Register(registries.Connectors)
-	qwenoauthapp.Register(registries.Connectors)
 	llamacppapp.Register(registries.Connectors)
 	llamacppprograms.Register(registries.Programs)
 	githubcopilotapp.Register(registries.Connectors)
-	antigravityapp.Register(registries.Connectors)
+	googleapp.Register(registries.Connectors)
 	minimaxapp.Register(registries.Connectors)
 	anthropicapp.Register(registries.Connectors)
+	alibabaapp.Register(registries.Connectors)
 	bedrockapp.Register(registries.Connectors)
-	vertexapp.Register(registries.Connectors)
 	azurefoundryapp.Register(registries.Connectors)
 	openrouterapp.Register(registries.Connectors)
 }

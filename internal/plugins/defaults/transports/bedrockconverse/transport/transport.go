@@ -11,7 +11,6 @@ import (
 	"maps"
 	"net/http"
 	"reflect"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -36,9 +35,11 @@ const carrier = string(provider.ModeBedrockConverse)
 const deniedNotice = "⚠ AWS IAM denied streaming permissions. Falling back to non-streaming replies. Grant " +
 	"bedrock:InvokeModelWithResponseStream in IAM to restore streaming."
 
-// finishes maps Converse stop reasons to normalized finish reasons.
-var finishes = map[string]string{"end_turn": "stop", "stop_sequence": "stop", "tool_use": "tool_calls", "max_tokens": "length",
-	"model_context_window_exceeded": "length", "content_filtered": "content_filter", "guardrail_intervened": "content_filter"}
+// finishes maps Converse stop reasons to normalized finish reasons, built on first use.
+var finishes = sync.OnceValue(func() map[string]string {
+	return map[string]string{"end_turn": "stop", "stop_sequence": "stop", "tool_use": "tool_calls", "max_tokens": "length",
+		"model_context_window_exceeded": "length", "content_filtered": "content_filter", "guardrail_intervened": "content_filter"}
+})
 
 type registrant struct {
 	// Transport registry used for prompt caching policy.
@@ -221,8 +222,8 @@ func (c *client) build(ctx context.Context, request *provider.Request, known *tr
 // ownFields lists model-specific reasoning fields tracked under their own refusal paths.
 var ownFields = []string{provider.FieldThinking, "output_config", fieldReasoningConfig}
 
-// lifetimeNamed matches TTL-related validation errors.
-var lifetimeNamed = regexp.MustCompile(`(?i)\bttl\b`)
+// lifetimeNamed matches TTL-related validation errors, compiled on first use.
+var lifetimeNamed = lazyRegexp(`(?i)\bttl\b`)
 
 // asksLifetime reports whether any cachePoint in value specifies a ttl.
 func asksLifetime(value any) bool {
@@ -252,7 +253,7 @@ func asksLifetime(value any) bool {
 func readConverse(failure *provider.APIError, sent map[string]any, facts provider.Facts) []transport.Lesson {
 	text := failure.Message + " " + fmt.Sprint(failure.Err)
 	// Downgrade cachePoint TTL to 5m when the model accepts markers but rejects custom TTLs.
-	if lifetimeNamed.MatchString(text) && asksLifetime(sent) {
+	if lifetimeNamed().MatchString(text) && asksLifetime(sent) {
 		return []transport.Lesson{{Field: transport.FieldCacheTTL, Remedy: provider.UseValue(transportconfig.CacheShort)}}
 	}
 	if placement := refusedPlacement(text); placement != "" {
@@ -335,7 +336,7 @@ func (c *client) Stream(ctx context.Context, request *provider.Request, fn provi
 			}
 			continue
 		}
-		if redactedRefusal.MatchString(text) && !resent["redacted"] {
+		if redactedRefusal().MatchString(text) && !resent["redacted"] {
 			if body, changed := stripRedacted(p.body); changed {
 				resent["redacted"] = true
 				log.Warn().Str("model", p.model).Msg("Provider rejected replayed redacted reasoning, retrying without it")
@@ -555,12 +556,16 @@ func (c *client) complete(ctx context.Context, p *prepared, fn provider.StreamFu
 
 // whole reads and normalizes a non-streaming Converse response.
 func (c *client) whole(ctx context.Context, p *prepared, response *http.Response) (*provider.Response, error) {
-	data, err := io.ReadAll(response.Body)
-	if err != nil {
-		return nil, p.refused.Transport(ctx, transport.Timed(err, transport.PhaseRead))
-	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		data, _ := io.ReadAll(io.LimitReader(response.Body, transport.ErrorBodyLimit))
 		return nil, refusal(p, response, data)
+	}
+	data, err := transport.ReadReply(response.Body, response.Header)
+	if err != nil {
+		if stream, ok := errors.AsType[*transport.StreamError](err); ok {
+			return nil, p.refused.Stream(stream)
+		}
+		return nil, p.refused.Transport(ctx, transport.Timed(err, transport.PhaseRead))
 	}
 	answer, ok := decoded(data)
 	if !ok {
@@ -693,7 +698,7 @@ func (r *parts) build(p *prepared, ordered []any, usage map[string]any, stop str
 	if len(details) > 0 {
 		details = append(details, map[string]any{"type": issuerRecord, "provider": p.call.Route.Provider, "model": p.foundation})
 	}
-	finish, ok := finishes[stop]
+	finish, ok := finishes()[stop]
 	if !ok {
 		finish = "stop"
 	}
@@ -870,7 +875,12 @@ func (s *stream) frame(f *transport.Frame) (bool, bool, error) {
 		case delta["toolUse"] != nil:
 			if tb := s.tools[i]; tb != nil {
 				tu, _ := delta["toolUse"].(map[string]any)
-				tb.input.WriteString(transport.Text(tu["input"]))
+				piece := transport.Text(tu["input"])
+				if tb.input.Len()+len(piece) > transport.FrameLimit {
+					const msg = "The provider sent tool arguments larger than 64 MB, so the reply was stopped."
+					return true, true, &transport.StreamError{Body: transport.ErrorBody(map[string]any{"message": msg}, 0), Text: msg, Header: s.header}
+				}
+				tb.input.WriteString(piece)
 			}
 		case delta["reasoningContent"] != nil:
 			b := s.blocks[i]
@@ -916,7 +926,7 @@ func (s *stream) frame(f *transport.Frame) (bool, bool, error) {
 // output limit preserve every toolUse block (repairing incomplete or invalid JSON when possible, falling back to empty JSON) and
 // record truncated blocks in dropped. Any other reply with an unclosed or invalid tool block fails as a broken stream.
 func (s *stream) finalizeTools() error {
-	truncated := finishes[s.reason] == "length"
+	truncated := finishes()[s.reason] == "length"
 	open := slices.Sorted(maps.Keys(s.tools))
 	if len(open) > 0 && !truncated {
 		return transport.FrameError(s.tools[open[0]].input.String(), s.header)

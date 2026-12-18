@@ -551,7 +551,7 @@ func Picked(text string, members []room.Member) ([]string, bool) {
 // routedFormed validates a room.Routed event against the roster active when it was written.
 func routedFormed(roster []room.Member, event room.Event, said room.Routed) error {
 	switch {
-	case !messageShape.MatchString(said.Discussion) || !shaped(said.Thread) || event.ID != routedID(said.Discussion):
+	case !messageShape().MatchString(said.Discussion) || !shaped(said.Thread) || event.ID != routedID(said.Discussion):
 		return broken("The log contains a routing event with an invalid ID.")
 	case said.Everyone == (len(said.Members) > 0) || said.Fallback && !said.Everyone:
 		return broken("The log contains an inconsistent routing event for message %s.", said.Discussion)
@@ -565,7 +565,7 @@ func routedFormed(roster []room.Member, event room.Event, said room.Routed) erro
 // assignedFormed validates a room.Assignment event against the roster active when it was written.
 func assignedFormed(roster []room.Member, event room.Event, said room.Assignment) error {
 	switch {
-	case !messageShape.MatchString(said.Discussion) || !shaped(said.Thread) || !taskShape.MatchString(said.Task) ||
+	case !messageShape().MatchString(said.Discussion) || !shaped(said.Thread) || !taskShape().MatchString(said.Task) ||
 		event.ID != assignedID(said.Task):
 		return broken("The log contains a lead assignment event with an invalid ID.")
 	case len(said.Members) == 0:

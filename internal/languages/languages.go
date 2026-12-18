@@ -218,7 +218,7 @@ func Carried(id string, frontends ...*Bundle) *lang.Language {
 		}
 	}
 	if len(layers) == 0 && id == "en" {
-		return lang.English
+		return lang.English()
 	}
 	return lang.New(known, layers...)
 }
@@ -550,7 +550,7 @@ func (l *Languages) Language(cfg *config.Config, id string) *lang.Language {
 	if kept := l.made[key]; kept != nil && kept.of == layers.stamp {
 		return kept.language
 	}
-	spoken := lang.English
+	spoken := lang.English()
 	if id != "en" || len(layers.layers) > 0 {
 		spoken = lang.New(layers.known, layers.layers...)
 	}

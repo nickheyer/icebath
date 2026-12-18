@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -248,6 +249,39 @@ func TestOldFilesAreLetGo(t *testing.T) {
 	for _, path := range append(fresh, elsewhere, filepath.Join(root, "cache", "images", "kept")) {
 		if _, err := os.Stat(path); err != nil {
 			t.Errorf("preserved path %s failed stat: %v", path, err)
+		}
+	}
+}
+
+func TestCopyKeepsUnixBackslashName(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("backslash is a path separator on Windows")
+	}
+	cfg := profile(t)
+	src := filepath.Join(t.TempDir(), `a\b.txt`)
+	if err := os.WriteFile(src, []byte("report"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	kept, err := Copy(cfg, src, filepath.Base(src), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { Uncopy(cfg, kept.Path) })
+	if kept.Name != `a\b.txt` || filepath.Base(kept.Path) != `a\b.txt` {
+		t.Fatalf("Copy kept Name=%q Path=%q, want a\\b.txt", kept.Name, kept.Path)
+	}
+	if data, err := os.ReadFile(kept.Path); err != nil || string(data) != "report" {
+		t.Fatalf("copied content = %q, %v", data, err)
+	}
+	// Unsafe names still fall back to "file".
+	for _, bad := range []string{"..", ".", "bad\x00name"} {
+		fallback, err := Copy(cfg, src, bad, 0)
+		if err != nil {
+			t.Fatalf("Copy(%q) err = %v", bad, err)
+		}
+		Uncopy(cfg, fallback.Path)
+		if fallback.Name != "file" {
+			t.Errorf("Copy(%q) Name = %q, want file", bad, fallback.Name)
 		}
 	}
 }

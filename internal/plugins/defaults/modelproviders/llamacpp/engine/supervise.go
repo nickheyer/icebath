@@ -136,7 +136,7 @@ func (e *Engine) Supervise(ctx context.Context, cfg *config.Config) error {
 		if err != nil {
 			continue
 		}
-		busy := slices.ContainsFunc(listed, func(l Listed) bool { return resident[l.Status] || l.Status == "loading" })
+		busy := slices.ContainsFunc(listed, func(l Listed) bool { return resident(l.Status) || l.Status == "loading" })
 		switch {
 		case busy:
 			empty = time.Time{}
@@ -151,7 +151,7 @@ func (e *Engine) Supervise(ctx context.Context, cfg *config.Config) error {
 			swept = time.Now()
 			used := e.Used()
 			for _, m := range listed {
-				if !resident[m.Status] || since(used[m.ID]) < unload {
+				if !resident(m.Status) || since(used[m.ID]) < unload {
 					continue
 				}
 				if idle, err := e.Idle(ctx, r, m.ID); err != nil || !idle {

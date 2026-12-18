@@ -3,6 +3,7 @@ package mediacache
 import (
 	"bytes"
 	"strings"
+	"sync"
 	"unicode/utf8"
 )
 
@@ -17,17 +18,19 @@ type sniffed struct {
 }
 
 // ISO BMFF ftyp brands mapped to media formats.
-var brands = map[string]sniffed{
-	"heic": {mime: "image/heic", kind: Image, ext: ".heic"}, "heix": {mime: "image/heic", kind: Image, ext: ".heic"},
-	"heim": {mime: "image/heic", kind: Image, ext: ".heic"}, "heis": {mime: "image/heic", kind: Image, ext: ".heic"},
-	"mif1": {mime: "image/heif", kind: Image, ext: ".heif"}, "msf1": {mime: "image/heif", kind: Image, ext: ".heif"},
-	"avif": {mime: "image/avif", kind: Image, ext: ".avif"}, "avis": {mime: "image/avif", kind: Image, ext: ".avif"},
-	"m4a ": {mime: "audio/mp4", kind: Audio, ext: ".m4a"}, "m4b ": {mime: "audio/mp4", kind: Audio, ext: ".m4a"},
-	"m4p ": {mime: "audio/mp4", kind: Audio, ext: ".m4a"}, "f4a ": {mime: "audio/mp4", kind: Audio, ext: ".m4a"},
-	"qt  ": {mime: "video/quicktime", kind: Video, ext: ".mov", either: true},
-	"3gp4": {mime: "video/3gpp", kind: Video, ext: ".3gp", either: true}, "3gp5": {mime: "video/3gpp", kind: Video, ext: ".3gp", either: true},
-	"3gp6": {mime: "video/3gpp", kind: Video, ext: ".3gp", either: true}, "3g2a": {mime: "video/3gpp2", kind: Video, ext: ".3g2", either: true},
-}
+var brands = sync.OnceValue(func() map[string]sniffed {
+	return map[string]sniffed{
+		"heic": {mime: "image/heic", kind: Image, ext: ".heic"}, "heix": {mime: "image/heic", kind: Image, ext: ".heic"},
+		"heim": {mime: "image/heic", kind: Image, ext: ".heic"}, "heis": {mime: "image/heic", kind: Image, ext: ".heic"},
+		"mif1": {mime: "image/heif", kind: Image, ext: ".heif"}, "msf1": {mime: "image/heif", kind: Image, ext: ".heif"},
+		"avif": {mime: "image/avif", kind: Image, ext: ".avif"}, "avis": {mime: "image/avif", kind: Image, ext: ".avif"},
+		"m4a ": {mime: "audio/mp4", kind: Audio, ext: ".m4a"}, "m4b ": {mime: "audio/mp4", kind: Audio, ext: ".m4a"},
+		"m4p ": {mime: "audio/mp4", kind: Audio, ext: ".m4a"}, "f4a ": {mime: "audio/mp4", kind: Audio, ext: ".m4a"},
+		"qt  ": {mime: "video/quicktime", kind: Video, ext: ".mov", either: true},
+		"3gp4": {mime: "video/3gpp", kind: Video, ext: ".3gp", either: true}, "3gp5": {mime: "video/3gpp", kind: Video, ext: ".3gp", either: true},
+		"3gp6": {mime: "video/3gpp", kind: Video, ext: ".3gp", either: true}, "3g2a": {mime: "video/3gpp2", kind: Video, ext: ".3g2", either: true},
+	}
+})
 
 // Leading byte signatures checked in order.
 var magics = []struct {
@@ -79,7 +82,7 @@ func sniff(head []byte, audio bool) sniffed {
 	case len(head) >= 12 && string(head[:4]) == "FORM" && (string(head[8:12]) == "AIFF" || string(head[8:12]) == "AIFC"):
 		return sniffed{mime: "audio/aiff", kind: Audio, ext: ".aiff"}
 	case len(head) >= 12 && string(head[4:8]) == "ftyp":
-		if known, ok := brands[strings.ToLower(string(head[8:12]))]; ok {
+		if known, ok := brands()[strings.ToLower(string(head[8:12]))]; ok {
 			return known
 		}
 		return sniffed{mime: "video/mp4", kind: Video, ext: ".mp4", either: true}

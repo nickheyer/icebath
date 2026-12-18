@@ -13,6 +13,8 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/profile/home"
@@ -33,11 +35,11 @@ const launchStartup = "startup"
 
 // definitionLock is the lock file, inside the settings folder, that one install, removal or rewrite of the folder's service
 // definition holds at a time, whichever icebath process runs it.
-var definitionLock = filepath.Join("service", "definition.lock")
+const definitionLock = "service" + string(filepath.Separator) + "definition.lock"
 
 // errDefining refuses an install or removal while another one of the same settings folder is under way.
-var errDefining = refused(ServiceCommandFailed, "Another install or removal of the icebath server service of this settings folder is "+
-	"under way. Try again once it finishes.")
+var errDefining = &Refusal{Code: ServiceCommandFailed, Said: "Another install or removal of the icebath server service of this settings " +
+	"folder is under way. Try again once it finishes."}
 
 // defining takes the definition lock of the settings folder dir, waiting up to managerWait for an install or removal under way in
 // another process, and returns what releases it.
@@ -69,11 +71,11 @@ const definitionMost = 1 << 20
 
 // restartMark is the file, inside the settings folder, a server under a scheduled task leaves behind when it exits in order to be
 // started again. The task's launcher starts the server again while the file exists.
-var restartMark = filepath.Join("service", "restart")
+const restartMark = "service" + string(filepath.Separator) + "restart"
 
 // stopMark is the marker file inside the settings folder written before stopping a Task or Startup server, so a non-zero exit status
 // (including forced termination) finishes the launcher cleanly with status 0 instead of triggering a respawn.
-var stopMark = filepath.Join("service", "stop")
+const stopMark = "service" + string(filepath.Separator) + "stop"
 
 // MarkRestart leaves the restart mark in the settings folder dir, so the launcher of the Task that runs its server starts the server again
 // as soon as it exits. undo removes the mark again, for a restart that did not go ahead.
@@ -217,10 +219,78 @@ func refused(code, said string) *Refusal {
 	return &Refusal{Code: code, Said: said}
 }
 
+// unitChanges counts the changes this process starts to service definitions and to the state of services. A UnitOf caller shares only
+// an answer from a query that began after the last of them, so a caller never reads what the service looked like before its own change.
+var unitChanges atomic.Uint64
+
+// unitLook is a UnitOf query in flight. Callers that ask about the same settings folder at the same moment share its answer.
+type unitLook struct {
+	done chan struct{}
+	// since is unitChanges when the query began.
+	since uint64
+	unit  Unit
+	has   bool
+	err   error
+	// cut reports that the others cannot use the answer: the caller that ran the query saw its context end first, or the query panicked.
+	cut bool
+}
+
+// unitLooks holds the UnitOf queries in flight in this process, by settings folder. Its map is made by the first query.
+var unitLooks struct {
+	sync.Mutex
+	byDir map[string]*unitLook
+}
+
 // UnitOf finds the installed OS service that runs icebath server for the settings folder dir. It returns false when none serves the
 // folder, and a *Refusal when one does but cannot be used: the service manager does not answer, the service is masked or runs as
-// another account, or two services claim the folder.
+// another account, or two services claim the folder. Callers that ask about the same folder while a query that began after this
+// process last changed a service is still running share its answer, so one start that asks in several places at once asks the service
+// manager once. A caller stops waiting when its context ends first, and a caller that waited on a query that its runner abandoned asks
+// again.
 func UnitOf(ctx context.Context, dir string) (Unit, bool, error) {
+	key := filepath.Clean(dir)
+	for {
+		unitLooks.Lock()
+		look, shared := unitLooks.byDir[key]
+		if !shared || look.since != unitChanges.Load() {
+			look, shared = &unitLook{done: make(chan struct{}), since: unitChanges.Load(), cut: true}, false
+			if unitLooks.byDir == nil {
+				unitLooks.byDir = map[string]*unitLook{}
+			}
+			unitLooks.byDir[key] = look
+		}
+		unitLooks.Unlock()
+		if !shared {
+			return look.ask(ctx, key, dir)
+		}
+		select {
+		case <-ctx.Done():
+			return Unit{}, false, ctx.Err()
+		case <-look.done:
+		}
+		if !look.cut {
+			return look.unit, look.has, look.err
+		}
+	}
+}
+
+// ask runs the query that l stands for, for dir, which unitLooks keeps under key, and gives its answer to the callers that wait on it.
+func (l *unitLook) ask(ctx context.Context, key, dir string) (Unit, bool, error) {
+	defer func() {
+		unitLooks.Lock()
+		if unitLooks.byDir[key] == l {
+			delete(unitLooks.byDir, key)
+		}
+		unitLooks.Unlock()
+		close(l.done)
+	}()
+	l.unit, l.has, l.err = unitOf(ctx, dir)
+	l.cut = ctx.Err() != nil
+	return l.unit, l.has, l.err
+}
+
+// unitOf is UnitOf for one caller, asking the service manager itself.
+func unitOf(ctx context.Context, dir string) (Unit, bool, error) {
 	found, err := units(ctx, dir)
 	if err != nil {
 		return Unit{}, false, err
@@ -252,6 +322,7 @@ func (u Unit) Start(ctx context.Context) error {
 	if u.Kind == "" {
 		return refused(ServiceUnsupported, "No icebath server service is installed for this settings folder.")
 	}
+	unitChanges.Add(1)
 	ctx, cancel := context.WithTimeout(ctx, managerWait)
 	defer cancel()
 	return u.start(ctx)
@@ -262,6 +333,7 @@ func (u Unit) Stop(ctx context.Context) error {
 	if u.Kind == "" {
 		return refused(ServiceUnsupported, "No icebath server service is installed for this settings folder.")
 	}
+	unitChanges.Add(1)
 	ctx, cancel := context.WithTimeout(ctx, managerWait)
 	defer cancel()
 	return u.stop(ctx)
@@ -272,6 +344,7 @@ func (u Unit) Restart(ctx context.Context) error {
 	if u.Kind == "" {
 		return refused(ServiceUnsupported, "No icebath server service is installed for this settings folder.")
 	}
+	unitChanges.Add(1)
 	// A restart that loads the definition anew waits for the server to finish stopping, which the definition lets take its stop budget.
 	ctx, cancel := context.WithTimeout(ctx, managerWait+cmp.Or(u.grace, defaultStop))
 	defer cancel()
@@ -294,6 +367,7 @@ func Enroll(ctx context.Context, dir string, boot, manual bool, stop time.Durati
 	if exe == "" {
 		return Unit{}, nil, refused(ServiceUnsupported, "The path of the running icebath program is unknown, so no service can be written for it.")
 	}
+	unitChanges.Add(1)
 	// A service manager this account has but that is not running yet, such as a systemd manager after a remote sign-in, is brought up.
 	woke := awaken(ctx)
 	if kind, why := backend(); kind == "" {
@@ -345,6 +419,16 @@ type shape struct {
 	refresh, startup bool
 	// stop is how long the service manager lets the server stop before it kills it.
 	stop time.Duration
+	// check asks a refresh whether it would write anything, and writes nothing: enroll then returns one line when the definition
+	// differs from what this build writes, and none when it already reads the same. seen is the definition UnitOf found for the
+	// folder. Where the service manager keeps the definition itself, a check compares against seen rather than asking the manager again.
+	check bool
+	seen  Unit
+}
+
+// differs is the line a check returns for a definition at file that a refresh would write again.
+func differs(file string) []string {
+	return []string{file + " differs from what this build writes."}
 }
 
 // seconds writes a stop budget in whole seconds, rounded up, as service definitions take it.
@@ -438,7 +522,7 @@ func (o *OtherInstall) Is(target error) bool {
 // Refresh rewrites the service definition of the supervisor sup when icebath wrote it and it differs from what this build writes for
 // program, and has the service manager take the new definition. A release can change the definition it writes, and a service manager
 // starts a server from the definition it holds, so an update refreshes the definition before it restarts the server. The settings
-// folder is the one the live server under sup serves; RefreshFolder rewrites the definition of a folder whose server does not run. The
+// folder is the one the live server under sup serves, and RefreshFolder rewrites the definition of a folder whose server does not run. The
 // definition keeps the stop budget it gives the server, which Daemon.Refresh sets from this server's settings for its own folder. It
 // reports whether anything was rewritten, and ErrForeign for a definition icebath did not write or one that starts another
 // installation.
@@ -516,6 +600,18 @@ func rewrite(ctx context.Context, unit Unit, dir, program string, stop time.Dura
 		return false, refused(ServiceUnsupported, "The icebath program "+program+" cannot be run, so the service definition "+unit.File+
 			" was kept as it is.")
 	}
+	at := fsx.Resolved(filepath.Clean(dir))
+	s := shape{search: unit.search, boot: unit.Lingers && !unit.Manual, manual: unit.Manual, off: !unit.Enabled && !unit.Manual,
+		refresh: true, startup: unit.Scope == StartupScope, stop: cmp.Or(stop, unit.grace, defaultStop)}
+	// The definition is compared first without the lock, against what UnitOf already found, so a start that finds it written the way
+	// this build writes it does not take the lock. A refusal from the check is one that the rewrite would also return, because the
+	// rewrite begins with the same reads. A difference is evaluated again under the lock. An install or removal that another process
+	// runs keeps that lock, and the rewrite then leaves the definition to that process.
+	checked := s
+	checked.check, checked.seen = true, unit
+	if _, lines, err := enroll(ctx, at, program, checked); err != nil || len(lines) == 0 {
+		return false, err
+	}
 	release, free, err := fsx.TryLock(filepath.Join(dir, definitionLock))
 	switch {
 	case err != nil:
@@ -524,9 +620,8 @@ func rewrite(ctx context.Context, unit Unit, dir, program string, stop time.Dura
 		return false, nil
 	}
 	defer release()
-	_, lines, err := enroll(ctx, fsx.Resolved(filepath.Clean(dir)), program, shape{search: unit.search, boot: unit.Lingers && !unit.Manual,
-		manual: unit.Manual, off: !unit.Enabled && !unit.Manual, refresh: true, startup: unit.Scope == StartupScope,
-		stop: cmp.Or(stop, unit.grace, defaultStop)})
+	unitChanges.Add(1)
+	_, lines, err := enroll(ctx, at, program, s)
 	if err != nil {
 		return false, err
 	}
@@ -547,6 +642,7 @@ func (u Unit) Remove(ctx context.Context) ([]string, error) {
 		}
 		defer release()
 	}
+	unitChanges.Add(1)
 	return u.remove(ctx)
 }
 
@@ -612,7 +708,15 @@ func folderOf(getenv func(string) string, account string) (string, bool) {
 // regular file so a FIFO in its place cannot stall the caller.
 func readDefinition(path string) ([]byte, bool) {
 	info, err := os.Stat(path)
-	if err != nil || !info.Mode().IsRegular() || info.Size() > definitionMost {
+	if err != nil {
+		return nil, false
+	}
+	return readStated(path, info)
+}
+
+// readStated is readDefinition for a file whose information info was just read from path, following links.
+func readStated(path string, info os.FileInfo) ([]byte, bool) {
+	if !info.Mode().IsRegular() || info.Size() > definitionMost {
 		return nil, false
 	}
 	data, err := os.ReadFile(path)

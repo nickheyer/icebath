@@ -3,6 +3,7 @@ package config
 import (
 	"bytes"
 	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -57,42 +58,49 @@ func Backups(path, reason string) []string {
 // Backup copies path into its backups directory with 0600 permissions, retaining up to keep copies per reason.
 // Returns the new backup path, or "" if the file is empty, unchanged, or fails to copy. Errors are logged and ignored.
 func Backup(path, reason string, keep int) string {
-	return backup(path, reason, keep, false)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	made, _ := backup(path, reason, keep, data, nil)
+	return made
 }
 
-// backup copies path into its backups directory, preserving the source file permissions when kept is true.
-func backup(path, reason string, keep int, kept bool) string {
-	data, err := os.ReadFile(path)
-	if err != nil || len(data) == 0 {
-		return ""
+// backup saves data, the bytes read from path, as a new backup for reason unless the newest backup for reason already holds them, and
+// retains up to keep copies. It returns the new copy as made, or the newest copy as had when that one already holds data, and leaves
+// both empty when data is empty or the copy fails. Errors are logged and ignored. kept is asked only when a copy is written: true gives
+// the copy the permissions of path, and false or a nil kept gives it 0600.
+func backup(path, reason string, keep int, data []byte, kept func() bool) (made, had string) {
+	if len(data) == 0 {
+		return "", ""
 	}
-	perm := os.FileMode(0o600)
-	if kept {
-		if info, err := os.Stat(path); err == nil {
-			perm = info.Mode().Perm()
-		}
-	}
-	fail := func(err error) string {
+	fail := func(err error) (string, string) {
 		if errors.Is(err, fs.ErrPermission) && foreign(BackupsDir(path)) {
 			log.Debug().Msgf("Skipping backup for %s (%s); directory is owned by another account: %v", path, reason, err)
-			return ""
+			return "", ""
 		}
 		log.Warn().Msgf("Could not back up %s (%s): %v", path, reason, err)
-		return ""
+		return "", ""
 	}
 	existing := Backups(path, reason)
 	if len(existing) > 0 {
-		newest, err := os.ReadFile(existing[0])
+		same, err := alike(existing[0], data)
 		if err != nil {
 			return fail(err)
 		}
-		if bytes.Equal(newest, data) {
-			return ""
+		if same {
+			return "", existing[0]
 		}
 	}
 	dest := filepath.Join(BackupsDir(path), filepath.Base(path)+"."+reason+"."+time.Now().Format("20060102-150405"))
 	if fsx.Lexists(dest) {
-		return ""
+		return "", ""
+	}
+	perm := os.FileMode(0o600)
+	if kept != nil && kept() {
+		if info, err := os.Stat(path); err == nil {
+			perm = info.Mode().Perm()
+		}
 	}
 	if err := fsx.Write(dest, data, perm); err != nil {
 		return fail(err)
@@ -102,12 +110,44 @@ func backup(path, reason string, keep int, kept bool) string {
 			return fail(err)
 		}
 	}
-	return dest
+	return dest, ""
 }
 
-// newestGood parses and returns the latest Good backup for path, or nil if missing or unreadable.
-func newestGood(path string) (*yaml.Node, map[string]any) {
-	copies := Backups(path, Good)
+// heldCopy returns the newest backup of path for reason when it holds exactly data, or "" when none does. It writes nothing.
+func heldCopy(path, reason string, data []byte) string {
+	existing := Backups(path, reason)
+	if len(data) == 0 || len(existing) == 0 {
+		return ""
+	}
+	if same, err := alike(existing[0], data); err == nil && same {
+		return existing[0]
+	}
+	return ""
+}
+
+// alike reports whether the file at path holds exactly data. When the open file is a regular file of another size than data, the size
+// answers and nothing is read.
+func alike(path string, data []byte) (bool, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return false, err
+	}
+	defer file.Close()
+	if info, err := file.Stat(); err == nil && info.Mode().IsRegular() && info.Size() != int64(len(data)) {
+		return false, nil
+	}
+	// Reading one byte past data finds a longer file without reading the rest of it.
+	held := make([]byte, len(data)+1)
+	n, err := io.ReadFull(file, held)
+	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, io.EOF) {
+		return false, err
+	}
+	return bytes.Equal(held[:n], data), nil
+}
+
+// newestGood parses and returns the first of copies, the Good backups of one config file listed newest first, or nil if copies is
+// empty or its first file is unreadable.
+func newestGood(copies []string) (*yaml.Node, map[string]any) {
 	if len(copies) == 0 {
 		return nil, nil
 	}

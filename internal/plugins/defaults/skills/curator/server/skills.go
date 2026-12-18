@@ -72,11 +72,12 @@ func (c *Curator) Skills(ctx context.Context, cfg *config.Config) ([]Skill, erro
 		if listed[name] {
 			continue
 		}
-		record := usage[name]
-		provenance, _ := origins.Provenance(name)
+		skillName := skills.ArchivedName(scope.ArchiveDir(), name)
+		record := cmp.Or(usage[skillName], usage[name])
+		provenance, _ := origins.Provenance(skillName)
 		provenance = madeBy(provenance, record)
 		skill := Skill{Name: name, State: skills.StateArchived, Provenance: provenance, Eligible: true, Tended: record.Managed(),
-			Needed: needed[strings.ToLower(name)]}
+			Needed: needed[strings.ToLower(skillName)] || needed[strings.ToLower(name)]}
 		fill(&skill, record)
 		skill.State = skills.StateArchived
 		out = append(out, skill)
@@ -278,7 +279,16 @@ func (c *Curator) Purge(ctx context.Context, cfg *config.Config, days int, dryRu
 		return nil, "No skills were archived more than " + strs.Count(days, "day") + " ago.", nil
 	}
 	if dryRun {
-		return names, "", nil
+		usage, _ := scope.Usage()
+		marked := make([]string, len(names))
+		for i, name := range names {
+			marked[i] = name
+			skillName := skills.ArchivedName(scope.ArchiveDir(), name)
+			if usage[skillName] != nil && usage[skillName].Locked || usage[name] != nil && usage[name].Locked {
+				marked[i] = name + " (locked)"
+			}
+		}
+		return marked, "", nil
 	}
 	ctx = skills.As(ctx, skills.ActorUser)
 	var done, failed []string

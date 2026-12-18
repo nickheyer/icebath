@@ -15,9 +15,15 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 )
+
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 // sheetNames lists fallback sprite sheet filenames in lookup order.
 var sheetNames = []string{"spritesheet.webp", "spritesheet.png", "sprite.webp", "sprite.png"}
@@ -54,12 +60,12 @@ type Broken struct {
 // Folder is a root directory containing pet subdirectories.
 type Folder string
 
-// validName matches valid pet directory names (1-100 characters, starting with alphanumeric).
-var validName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$`)
+// validName matches valid pet directory names (1-100 characters, starting with alphanumeric), compiled on first use.
+var validName = lazyRegexp(`^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$`)
 
 // Valid reports whether name is a safe, valid pet directory name.
 func Valid(name string) bool {
-	return validName.MatchString(name) && !strings.Contains(name, "..")
+	return validName().MatchString(name) && !strings.Contains(name, "..")
 }
 
 // Load reads the pet named name, returning ErrNoPet if missing or an error if pet.json or the sprite sheet is invalid.

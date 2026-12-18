@@ -98,7 +98,7 @@ func sentAgo(t *testing.T, r *Relay, m mail.Mail, ago time.Duration) mail.Delive
 func taken(t *testing.T, r *Relay, id string) mail.Delivery {
 	t.Helper()
 	ctx := t.Context()
-	d, ok, err := r.store.Adopt(ctx, id, r.process)
+	d, ok, err := r.store.Adopt(ctx, id, r.process())
 	if err != nil || !ok {
 		t.Fatalf("delivery %s was not adopted: %t, %v", id, ok, err)
 	}
@@ -369,5 +369,28 @@ func TestAClaimedRelayedMessageMeasuresWaitFromPickup(t *testing.T) {
 	lapsed, err := r.store.Delivery(ctx, queued.ID)
 	if err != nil || lapsed.Status != mail.Ambiguous || lapsed.Reason != mail.Lapsed {
 		t.Fatalf("delivery after linkWait from pickup = %+v, err %v, want ambiguous (%s)", lapsed, err, mail.Lapsed)
+	}
+}
+
+// Verify that a client's report maps to refused, cancelled, ambiguous, or failed, and that only a transient provider failure is retried.
+func TestRelayedReportsAndTransientFailuresMapToOutcomes(t *testing.T) {
+	d := mail.Delivery{ID: "d1", Bot: "scout", Link: "c1"}
+	for reason, want := range map[string]mail.End{
+		mail.Busy:             {Status: mail.Refused, Reason: mail.Busy},
+		"runtime_unavailable": {Status: mail.Refused, Reason: "runtime_unavailable"},
+		"cancelled":           {Status: mail.Cancelled, Reason: mail.Stopped},
+		mail.Lapsed:           {Status: mail.Ambiguous, Reason: mail.Lapsed},
+		"disk_full":           {Status: mail.Failed, Reason: "disk_full"},
+	} {
+		if got := relayedEnd(d, "", "", reason); got.Status != want.Status || got.Reason != want.Reason {
+			t.Errorf("relayedEnd(%q) = %s (%s), want %s (%s)", reason, got.Status, got.Reason, want.Status, want.Reason)
+		}
+	}
+	for cause, again := range map[string]bool{"rate_limit": true, "context_overflow": true, "empty_response": true, "auth": false} {
+		f := newFollow(nil, mail.Delivery{ID: "d1"})
+		ruled := f.judge(runner.Reply{Failure: "The provider failed.", Cause: cause}, true)
+		if ruled.again != again || !again && (ruled.end.Status != mail.Failed || ruled.end.Reason != cause) {
+			t.Errorf("judge(%s) = again %v, end %s (%s), want again %v", cause, ruled.again, ruled.end.Status, ruled.end.Reason, again)
+		}
 	}
 }

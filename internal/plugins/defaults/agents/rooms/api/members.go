@@ -100,7 +100,7 @@ func classified(err error) *coded {
 		return &coded{status: http.StatusNotFound, code: "not_found", message: err.Error()}
 	case errors.Is(err, room.ErrGap), errors.Is(err, room.ErrReplica), errors.Is(err, room.ErrAuthority):
 		return &coded{status: http.StatusConflict, code: "replica_conflict", message: err.Error()}
-	case errors.Is(err, room.ErrClosed), errors.Is(err, room.ErrBusy):
+	case errors.Is(err, room.ErrClosed), errors.Is(err, room.ErrBusy), errors.Is(err, room.ErrPaused):
 		return &coded{status: http.StatusServiceUnavailable, code: "busy", message: err.Error()}
 	}
 	return nil

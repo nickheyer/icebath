@@ -410,7 +410,7 @@ func (c *safeCopies) copy(dir string) string {
 		if relErr != nil {
 			return nil
 		}
-		left := p != dir && (skipped(d.Name(), false) || shaped[filepath.Dir(p)] && gitDirNames[fsx.FoldAll(d.Name())])
+		left := p != dir && (skipped(d.Name(), false) || shaped[filepath.Dir(p)] && gitDirName(fsx.FoldAll(d.Name())))
 		switch {
 		case left && d.IsDir():
 			return filepath.SkipDir

@@ -104,7 +104,7 @@ func (f *Field) SetCursor(at int) { f.cursor = min(max(at, 0), len(f.value)) }
 
 // clean strips escape sequences, control characters, bidi controls, and Unicode TAGs, folding tabs to spaces and newlines to spaces unless Multiline.
 func (f *Field) clean(text string) []rune {
-	text = term.StripToolMetadata(term.SanitizeDisplay(text))
+	text = term.CleanText(text)
 	if !f.Multiline {
 		text = strings.ReplaceAll(strings.TrimRight(text, "\n"), "\n", " ")
 	}

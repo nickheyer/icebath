@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -33,14 +34,31 @@ const (
 	label        = "OpenRouter"
 )
 
-// preferences maps generic aspect shapes to ordered OpenRouter aspect ratios.
-var preferences = map[string][]string{
-	"landscape": {"16:9", "3:2", "4:3", "5:4", "21:9", "2:1", "19.5:9", "20:9", "4:1", "8:1"},
-	"portrait":  {"9:16", "2:3", "3:4", "4:5", "9:21", "1:2", "9:19.5", "9:20", "1:4", "1:8"},
-	"square":    {"1:1"},
-}
+// preferences maps generic aspect shapes to ordered OpenRouter aspect ratios, built on first use.
+var preferences = sync.OnceValue(func() map[string][]string {
+	return map[string][]string{
+		"landscape": {"16:9", "3:2", "4:3", "5:4", "21:9", "2:1", "19.5:9", "20:9", "4:1", "8:1"},
+		"portrait":  {"9:16", "2:3", "3:4", "4:5", "9:21", "1:2", "9:19.5", "9:20", "1:4", "1:8"},
+		"square":    {"1:1"},
+	}
+})
 
-var extensions = map[string]string{"image/png": "png", "image/jpeg": "jpg", "image/jpg": "jpg", "image/webp": "webp", "image/gif": "gif", "image/svg+xml": "svg"}
+// extensions returns the file extension of an image MIME type, or false for a type without one.
+func extensions(media string) (string, bool) {
+	switch media {
+	case "image/png":
+		return "png", true
+	case "image/jpeg", "image/jpg":
+		return "jpg", true
+	case "image/webp":
+		return "webp", true
+	case "image/gif":
+		return "gif", true
+	case "image/svg+xml":
+		return "svg", true
+	}
+	return "", false
+}
 
 // imageList builds a generation.Listing combining OpenRouter's Image API models and image-output chat models.
 func (s *Services) imageList(cfg *config.Config, route provider.Route) generation.Listing {
@@ -183,9 +201,10 @@ func ratio(shape string, aspects []string, forced string, notes *[]string) strin
 		}
 		*notes = append(*notes, fmt.Sprintf("requested aspect_ratio '%s' is unsupported by this model, so the '%s' mapping was used instead", forced, shape))
 	}
-	best := preferences[shape]
+	shapes := preferences()
+	best := shapes[shape]
 	if len(best) == 0 {
-		best = preferences["square"]
+		best = shapes["square"]
 	}
 	if len(aspects) == 0 {
 		return best[0]
@@ -367,7 +386,7 @@ func imageAPIMessage(status int, body []byte) string {
 // extension maps a MIME type to a file extension, returning fallback if unknown.
 func extension(kind, fallback string) string {
 	base, _, _ := strings.Cut(kind, ";")
-	if ext, ok := extensions[strings.ToLower(strings.TrimSpace(base))]; ok {
+	if ext, ok := extensions(strings.ToLower(strings.TrimSpace(base))); ok {
 		return ext
 	}
 	return fallback
@@ -402,14 +421,6 @@ func references(job *generation.Job, request generation.ImageRequest) (parts, un
 		parts = append(parts, generation.DataURL(strs.Filled(generation.TypeOf(ref), "image/png"), data))
 	}
 	return parts, unreadable, nil
-}
-
-func requestHeaders(key string) map[string]string {
-	headers := map[string]string{"Authorization": "Bearer " + key, "Content-Type": "application/json"}
-	for name, value := range provider.Attribution() {
-		headers[name] = value
-	}
-	return headers
 }
 
 // routeHeaders builds JSON request headers for route, preserving custom route headers and KeyForm formatting.
@@ -483,9 +494,15 @@ const (
 	onNext
 )
 
-// handedOn lists the Image API statuses worth retrying on another model: 400 is the request itself and 401/403 are account-level,
+// handedOn reports whether an Image API status is worth retrying on another model: 400 is the request itself and 401/403 are account-level,
 // while 502 is how the Image API reports an unbilled failure.
-var handedOn = map[int]bool{402: true, 404: true, 408: true, 409: true, 425: true, 429: true, 500: true, 502: true, 503: true, 504: true}
+func handedOn(status int) bool {
+	switch status {
+	case 402, 404, 408, 409, 425, 429, 500, 502, 503, 504:
+		return true
+	}
+	return false
+}
 
 // chainMost bounds how many listed models one automatically chosen request tries.
 const chainMost = 2
@@ -534,7 +551,7 @@ func (s *Services) viaImages(ctx context.Context, job *generation.Job, a attempt
 			continue
 		}
 		after := stop
-		if handedOn[failure.Status] {
+		if handedOn(failure.Status) {
 			after = onNext
 		}
 		if hint := accessHint(a.model, failure.Status, said); hint != "" {

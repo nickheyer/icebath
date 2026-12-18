@@ -53,7 +53,9 @@ func limited(account *providerv1.Account) bool {
 
 // signsIn reports whether the account uses an interactive or external sign-in rather than an API key.
 func signsIn(entry *providerv1.Provider, account *providerv1.Account) bool {
-	return account.GetAuth() == "oauth" || account.GetProgram() != "" || account.GetAuth() == "" && entry.GetSignsIn() && account.GetKeyEnv() == ""
+	return account.GetAuth() == string(provider.AuthOAuth) || account.GetAuth() == string(provider.AuthGCPOAuth) ||
+		account.GetAuth() == string(provider.AuthAWSSigV4) || account.GetProgram() != "" ||
+		account.GetAuth() == "" && entry.GetSignsIn() && account.GetKeyEnv() == ""
 }
 
 // acts builds the applicable action and setting rows for account.

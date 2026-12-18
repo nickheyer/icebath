@@ -144,10 +144,11 @@ func redirect(token string) func(*http.Request, []*http.Request) error {
 // Describe resolves metadata for a channel or opens a DM for a user ID across configured workspaces.
 func (a *app) Describe(ctx context.Context, id string) (gateway.Chat, error) {
 	var last error
+	handle := handleTarget()
 	for _, w := range a.reaching(id) {
 		if personal(id) {
 			user := id
-			if handleTarget.MatchString(id) {
+			if handle.MatchString(id) {
 				named, err := a.handled(ctx, w, id)
 				if err != nil {
 					last = err

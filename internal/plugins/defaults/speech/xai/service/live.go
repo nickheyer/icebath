@@ -230,17 +230,19 @@ func pump(ctx context.Context, job *speech.Job, text string, queue chan<- []byte
 	}
 }
 
-// WebSocket close code descriptions.
-var closeMeanings = map[int]string{
-	1000: "OK", 1001: "going away", 1002: "protocol error", 1003: "unsupported data", 1005: "no status received [internal]",
-	1006: "abnormal closure [internal]", 1007: "invalid frame payload data", 1008: "policy violation", 1009: "message too big",
-	1010: "mandatory extension", 1011: "internal error", 1012: "service restart", 1013: "try again later", 1014: "bad gateway",
-	1015: "TLS handshake failure [internal]",
-}
+// WebSocket close code descriptions, built on first use.
+var closeMeanings = sync.OnceValue(func() map[int]string {
+	return map[int]string{
+		1000: "OK", 1001: "going away", 1002: "protocol error", 1003: "unsupported data", 1005: "no status received [internal]",
+		1006: "abnormal closure [internal]", 1007: "invalid frame payload data", 1008: "policy violation", 1009: "message too big",
+		1010: "mandatory extension", 1011: "internal error", 1012: "service restart", 1013: "try again later", 1014: "bad gateway",
+		1015: "TLS handshake failure [internal]",
+	}
+})
 
 // closeFrame formats a WebSocket close code, its description, and reason.
 func closeFrame(code int, reason string) string {
-	meaning := closeMeanings[code]
+	meaning := closeMeanings()[code]
 	switch {
 	case code >= 3000 && code < 4000:
 		meaning = "registered"

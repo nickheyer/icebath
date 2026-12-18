@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -102,16 +101,25 @@ const (
 	verdictWait     = "wait"
 )
 
-// contractWords maps goal line prefixes to completion contract fields.
-var contractWords = map[string]string{
-	"outcome": "outcome", "goal": "outcome", "done": "outcome", "done when": "outcome",
-	"verification": "verification", "verify": "verification", "verified by": "verification", "evidence": "verification", "proof": "verification",
-	"constraints": "constraints", "constraint": "constraints", "preserve": "constraints", "must not": "constraints", "do not change": "constraints",
-	"boundaries": "boundaries", "boundary": "boundaries", "scope": "boundaries", "allowed": "boundaries", "files": "boundaries",
-	"stop when": "stop_when", "stop_when": "stop_when", "blocked": "stop_when", "stop if blocked": "stop_when", "give up when": "stop_when",
+// contractField maps a lowercased goal line prefix to its completion contract field, and reports false when the prefix is unknown.
+func contractField(prefix string) (string, bool) {
+	switch prefix {
+	case "outcome", "goal", "done", "done when":
+		return "outcome", true
+	case "verification", "verify", "verified by", "evidence", "proof":
+		return "verification", true
+	case "constraints", "constraint", "preserve", "must not", "do not change":
+		return "constraints", true
+	case "boundaries", "boundary", "scope", "allowed", "files":
+		return "boundaries", true
+	case "stop when", "stop_when", "blocked", "stop if blocked", "give up when":
+		return "stop_when", true
+	}
+	return "", false
 }
 
-var judgeObject = regexp.MustCompile(`(?s)\{.*?\}`)
+// judgeObject matches the first brace-delimited object in a judge reply, across lines.
+var judgeObject = lazyRegexp(`(?s)\{.*?\}`)
 
 // parseContract extracts the goal headline and structured contract fields from text.
 func parseContract(text string) (string, goalContract) {
@@ -123,7 +131,7 @@ func parseContract(text string) (string, goalContract) {
 			continue
 		}
 		if prefix, value, ok := strings.Cut(line, ":"); ok {
-			if key, known := contractWords[strings.ToLower(strings.TrimSpace(prefix))]; known && strings.TrimSpace(value) != "" {
+			if key, known := contractField(strings.ToLower(strings.TrimSpace(prefix))); known && strings.TrimSpace(value) != "" {
 				fields[key] = append(fields[key], strings.TrimSpace(value))
 				continue
 			}
@@ -193,7 +201,7 @@ func replyObject(raw string) map[string]any {
 	if decoder.Decode(&object) == nil && object != nil {
 		return object
 	}
-	if match := judgeObject.FindString(text); match != "" {
+	if match := judgeObject().FindString(text); match != "" {
 		decoder := json.NewDecoder(strings.NewReader(match))
 		decoder.UseNumber()
 		if decoder.Decode(&object) == nil {

@@ -225,3 +225,9 @@ func version(path string) (string, time.Time) {
 		strconv.FormatUint(uint64(info.FileIndexHigh)<<32|uint64(info.FileIndexLow), 10)
 	return stamp, time.Unix(0, max(written, info.CreationTime.Nanoseconds()))
 }
+
+// identity returns the stamp version returns for path, which has no status change time to leave out, or empty if missing.
+func identity(path string) string {
+	stamp, _ := version(path)
+	return stamp
+}

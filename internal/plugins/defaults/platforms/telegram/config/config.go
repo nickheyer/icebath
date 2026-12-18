@@ -1,6 +1,10 @@
 package config
 
-import gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
+import (
+	"sync"
+
+	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
+)
 
 // Name is the platform identifier recorded on Telegram sessions.
 const Name = "telegram"
@@ -65,8 +69,10 @@ const (
 	TopicIcon   = "icon"
 )
 
-// TopicColors maps color names to Telegram forum topic icon color codes.
-var TopicColors = map[string]int{"blue": 7322096, "yellow": 16766590, "violet": 13338331, "green": 9367192, "rose": 16749490, "red": 16478047}
+// TopicColors returns the map from color names to Telegram forum topic icon color codes.
+var TopicColors = sync.OnceValue(func() map[string]int {
+	return map[string]int{"blue": 7322096, "yellow": 16766590, "violet": 13338331, "green": 9367192, "rose": 16749490, "red": 16478047}
+})
 
 // DefaultBaseURL is the official Telegram Bot API base URL.
 const DefaultBaseURL = "https://api.telegram.org"

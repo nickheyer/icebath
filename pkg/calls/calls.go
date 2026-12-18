@@ -4,9 +4,11 @@ package calls
 import (
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1/sessionsv1connect"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -33,7 +35,7 @@ func Of(procedure string, stream bool) Class {
 	switch {
 	case stream:
 		return Stream
-	case long[procedure]:
+	case long()[procedure]:
 		return Long
 	}
 	return Prompt
@@ -106,8 +108,12 @@ var reads = []string{"List", "Get", "Show", "Status", "Read", "Search", "Overvie
 
 // opens lists the procedures that open a session, which a client sends again to the server that took its settings folder over after a
 // restart. Create and Branch carry a request id the server answers a repeated request by, and Get and Resolve only read.
-var opens = []string{"/icebath.sessions.v1.SessionService/Create", "/icebath.sessions.v1.SessionService/Branch",
-	"/icebath.sessions.v1.SessionService/Get", "/icebath.sessions.v1.SessionService/Resolve"}
+var opens = []string{
+	sessionsv1connect.SessionServiceCreateProcedure,
+	sessionsv1connect.SessionServiceBranchProcedure,
+	sessionsv1connect.SessionServiceGetProcedure,
+	sessionsv1connect.SessionServiceResolveProcedure,
+}
 
 // Restartable reports whether procedure opens a session and may be sent again once the server that refused or dropped it because it
 // restarts has come back. A request that changes something is sent again only when it carries a request id.
@@ -162,8 +168,8 @@ func (s *Silent) Error() string {
 	return Title(s.Procedure) + " was idle for " + strs.Span(s.Wait) + ". The server did not respond. Reconnecting."
 }
 
-// long lists RPC procedures that run without a client timeout.
-var long = func() map[string]bool {
+// long lists RPC procedures that run without a client timeout, built on first use.
+var long = sync.OnceValue(func() map[string]bool {
 	out := map[string]bool{}
 	for service, methods := range map[string][]string{
 		"backup.v1.BackupService":                       {"Snapshot"},
@@ -204,4 +210,4 @@ var long = func() map[string]bool {
 		}
 	}
 	return out
-}()
+})

@@ -15,14 +15,19 @@ type Title struct {
 const titleBytes = 15
 
 // Allowed pattern for profile names included in process titles.
-var titleProfile = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
+var titleProfile = lazyRegexp(`^[a-z0-9][a-z0-9_-]{0,63}$`)
+
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 // String formats the process title truncated to titleBytes.
 func (t Title) String() string {
 	switch {
 	case t.Server:
 		return "icebath server"
-	case t.Profile == "" || t.Profile == "default" || !titleProfile.MatchString(t.Profile):
+	case t.Profile == "" || t.Profile == "default" || !titleProfile().MatchString(t.Profile):
 		return "icebath"
 	}
 	name := "icebath " + t.Profile
@@ -36,9 +41,12 @@ var titled struct {
 	taken bool
 }
 
-// Retitle sets the OS process or thread name on a best-effort basis and records the result.
+// Retitle sets the OS process or thread name on a best-effort basis and records the result. A title the OS already took stays.
 func Retitle(t Title) {
 	name := t.String()
+	if current, taken := Titled(); taken && current == name {
+		return
+	}
 	taken := retitle(name)
 	titled.Lock()
 	titled.name, titled.taken = name, taken

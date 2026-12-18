@@ -30,11 +30,17 @@ import (
 // busyRetry is the delay before retrying an armed account reset when the session is busy.
 const busyRetry = 30 * time.Second
 
+// armedTimer pairs an active retry timer with the wait record it will fire.
+type armedTimer struct {
+	timer *time.Timer
+	wait  armedWait
+}
+
 // accountWaits tracks timers for pending account-reset retries per session.
 type accountWaits struct {
 	mu     sync.Mutex
 	seq    uint64
-	timers map[string]*time.Timer
+	timers map[string]*armedTimer
 	tokens map[string]uint64
 }
 
@@ -173,6 +179,7 @@ func (a *Agent) SetAccount(ctx context.Context, id, name, account, onExhausted s
 	if err != nil {
 		return nil, err
 	}
+	id = r.sessionID()
 	instance, err := a.sessionInstance(r, name)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
@@ -504,18 +511,21 @@ func (a *Agent) storeWaits(profile string, edit func(waits []armedWait) []armedW
 // cancelWait stops any timer and removes the armed wait for session id owned by this process.
 func (a *Agent) cancelWait(profile, id string) bool {
 	a.waits.mu.Lock()
-	timer := a.waits.timers[id]
+	armed := a.waits.timers[id]
 	delete(a.waits.timers, id)
 	delete(a.waits.tokens, id)
 	a.waits.mu.Unlock()
-	if timer != nil {
-		timer.Stop()
+	if armed != nil {
+		armed.timer.Stop()
+		if armed.wait.Profile != "" {
+			profile = armed.wait.Profile
+		}
 	}
 	self := a.processKey()
 	a.storeWaits(profile, func(waits []armedWait) []armedWait {
 		return slices.DeleteFunc(waits, func(w armedWait) bool { return w.Session == id && w.Owner == self })
 	})
-	return timer != nil
+	return armed != nil
 }
 
 // arm schedules a timer to fire w one second after its reset time.
@@ -524,21 +534,24 @@ func (a *Agent) arm(w armedWait) {
 	a.waits.mu.Lock()
 	defer a.waits.mu.Unlock()
 	if a.waits.timers == nil {
-		a.waits.timers = map[string]*time.Timer{}
+		a.waits.timers = map[string]*armedTimer{}
 	}
 	if a.waits.tokens == nil {
 		a.waits.tokens = map[string]uint64{}
 	}
 	if prev := a.waits.timers[w.Session]; prev != nil {
-		prev.Stop()
+		prev.timer.Stop()
 	}
 	a.waits.seq++
 	token := a.waits.seq
 	a.waits.tokens[w.Session] = token
-	a.waits.timers[w.Session] = time.AfterFunc(delay, func() {
-		defer spared("retrying a reply after its account wait")
-		a.fire(w, token)
-	})
+	a.waits.timers[w.Session] = &armedTimer{
+		timer: time.AfterFunc(delay, func() {
+			defer spared("retrying a reply after its account wait")
+			a.fire(w, token)
+		}),
+		wait: w,
+	}
 }
 
 // fire retries the session's last turn when an armed wait triggers, rescheduling if busy.
@@ -618,6 +631,7 @@ func (a *Agent) WaitAccount(ctx context.Context, id, name string, now, cancel bo
 	if err != nil {
 		return nil, err
 	}
+	id = r.sessionID()
 	out := &agentv1.WaitAccountResponse{State: "idle"}
 	profile := r.profileName()
 	if cancel {
@@ -701,30 +715,78 @@ func (a *Agent) carryWaits(profile, previous, next string) {
 		return
 	}
 	a.waits.mu.Lock()
-	timer := a.waits.timers[previous]
-	if timer != nil {
-		timer.Stop()
+	armed := a.waits.timers[previous]
+	if armed != nil {
+		armed.timer.Stop()
 		delete(a.waits.timers, previous)
 		delete(a.waits.tokens, previous)
 	}
 	a.waits.mu.Unlock()
-	if timer == nil {
+	if armed == nil {
 		return
 	}
+	wait := armed.wait
+	wait.Session = next
+	wait.Profile = cmp.Or(wait.Profile, profile)
 	self := a.processKey()
-	var moved []armedWait
-	a.storeWaits(profile, func(waits []armedWait) []armedWait {
+	a.storeWaits(wait.Profile, func(waits []armedWait) []armedWait {
 		waits = slices.DeleteFunc(waits, func(w armedWait) bool { return w.Session == next && w.Owner == self })
+		updated := false
 		for i := range waits {
 			if waits[i].Session == previous && waits[i].Owner == self {
 				waits[i].Session = next
-				moved = append(moved, waits[i])
+				updated = true
 			}
+		}
+		if !updated {
+			waits = append(waits, wait)
 		}
 		return waits
 	})
-	for _, w := range moved {
-		a.arm(w)
+	a.arm(wait)
+}
+
+// moveWaits rewrites any armed account-reset wait for session id when the session moves from one profile to another, updating both
+// the in-memory timer and the per-profile wait files.
+func (a *Agent) moveWaits(id, from, to string) {
+	if id == "" || from == "" || to == "" || from == to {
+		return
+	}
+	self := a.processKey()
+	a.waits.mu.Lock()
+	armed := a.waits.timers[id]
+	if armed != nil {
+		armed.timer.Stop()
+		delete(a.waits.timers, id)
+		delete(a.waits.tokens, id)
+	}
+	a.waits.mu.Unlock()
+	var moved []armedWait
+	a.storeWaits(from, func(waits []armedWait) []armedWait {
+		var kept []armedWait
+		for _, w := range waits {
+			if w.Session == id {
+				w.Profile = to
+				moved = append(moved, w)
+				continue
+			}
+			kept = append(kept, w)
+		}
+		return kept
+	})
+	if armed != nil {
+		wait := armed.wait
+		wait.Profile = to
+		if !slices.ContainsFunc(moved, func(w armedWait) bool { return w.Owner == self }) {
+			moved = append(moved, wait)
+		}
+		a.arm(wait)
+	}
+	if len(moved) > 0 {
+		a.storeWaits(to, func(waits []armedWait) []armedWait {
+			waits = slices.DeleteFunc(waits, func(w armedWait) bool { return w.Session == id })
+			return append(waits, moved...)
+		})
 	}
 }
 

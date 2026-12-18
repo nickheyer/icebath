@@ -23,6 +23,9 @@ const LiveRate = 16000
 // FinishTimeout is the maximum seconds to wait for a final transcript after audio ends.
 const FinishTimeout = 20.0
 
+// finishTimeout is the deadline derived from FinishTimeout.
+var finishTimeout = time.Duration(FinishTimeout * float64(time.Second))
+
 // Resampler resamples s16le mono PCM across chunk boundaries, averaging integer ratios and linearly interpolating others.
 type Resampler struct {
 	mu       sync.Mutex
@@ -321,36 +324,110 @@ func (s *Session) loop(socket *Socket) (Transcript, error) {
 	if err := s.wire.Open(socket); err != nil {
 		return Transcript{}, err
 	}
-	var endedAt, waitReadyAt time.Time
-	for {
-		if s.ctx.Err() != nil {
-			return s.failure("cancelled"), nil
+	limit := finishTimeout
+	audio := s.audio
+	ended := s.ended
+	var (
+		inputEnded bool
+		sentEnd    bool
+		timer      *time.Timer
+		timeoutCh  <-chan time.Time
+	)
+	defer func() {
+		if timer != nil {
+			timer.Stop()
 		}
-		if endedAt.IsZero() {
-			ended, final, err := s.drain(socket)
+	}()
+	armTimer := func() {
+		if timer == nil {
+			timer = time.NewTimer(limit)
+			timeoutCh = timer.C
+			return
+		}
+		if !timer.Stop() {
+			select {
+			case <-timer.C:
+			default:
+			}
+		}
+		timer.Reset(limit)
+	}
+	sendChunk := func(chunk []byte) error {
+		if !s.wire.Ready() {
+			s.backlog = append(s.backlog, chunk)
+			return nil
+		}
+		return s.wire.Send(socket, chunk)
+	}
+	flushBacklog := func() error {
+		if len(s.backlog) == 0 || !s.wire.Ready() {
+			return nil
+		}
+		for _, chunk := range s.backlog {
+			if err := s.wire.Send(socket, chunk); err != nil {
+				return err
+			}
+		}
+		s.backlog = nil
+		return nil
+	}
+	drainAudio := func() error {
+		for {
+			select {
+			case chunk := <-s.audio:
+				if err := sendChunk(chunk); err != nil {
+					return err
+				}
+			default:
+				return nil
+			}
+		}
+	}
+	tryEnd := func() (*Transcript, error) {
+		if !inputEnded || sentEnd || !s.wire.Ready() {
+			return nil, nil
+		}
+		if err := drainAudio(); err != nil {
+			return nil, err
+		}
+		if err := flushBacklog(); err != nil {
+			return nil, err
+		}
+		final, err := s.wire.End(socket)
+		if err != nil {
+			return nil, err
+		}
+		sentEnd = true
+		audio = nil
+		armTimer()
+		return final, nil
+	}
+	for {
+		select {
+		case <-s.done:
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			return s.result, nil
+		case <-s.ctx.Done():
+			return s.failure("cancelled"), nil
+		case chunk := <-audio:
+			if err := sendChunk(chunk); err != nil {
+				return Transcript{}, err
+			}
+		case <-ended:
+			ended = nil
+			inputEnded = true
+			if err := drainAudio(); err != nil {
+				return Transcript{}, err
+			}
+			armTimer()
+			final, err := tryEnd()
 			if err != nil {
 				return Transcript{}, err
 			}
 			if final != nil {
 				return *final, nil
 			}
-			if ended {
-				endedAt = time.Now()
-			} else if s.inputEnded() && !s.wire.Ready() {
-				if waitReadyAt.IsZero() {
-					waitReadyAt = time.Now()
-				} else if time.Since(waitReadyAt) > FinishTimeout*time.Second {
-					return s.failure("provider never became ready"), nil
-				}
-			}
-		} else if time.Since(endedAt) > FinishTimeout*time.Second {
-			return s.failure("provider never finalized the transcript"), nil
-		}
-		select {
-		case <-s.done:
-			s.mu.Lock()
-			defer s.mu.Unlock()
-			return s.result, nil
 		case m := <-socket.messages:
 			if m.err != nil {
 				return Transcript{}, m.err
@@ -369,46 +446,21 @@ func (s *Session) loop(socket *Socket) (Transcript, error) {
 			if result != nil {
 				return *result, nil
 			}
-			if len(s.backlog) > 0 && s.wire.Ready() {
-				for _, chunk := range s.backlog {
-					if err := s.wire.Send(socket, chunk); err != nil {
-						return Transcript{}, err
-					}
-				}
-				s.backlog = nil
+			if err := flushBacklog(); err != nil {
+				return Transcript{}, err
 			}
-		case <-time.After(20 * time.Millisecond):
-		}
-	}
-}
-
-// drain sends or queues pending audio chunks and calls End once all audio has been flushed.
-func (s *Session) drain(socket *Socket) (bool, *Transcript, error) {
-	for {
-		select {
-		case chunk := <-s.audio:
-			if !s.wire.Ready() {
-				s.backlog = append(s.backlog, chunk)
-				continue
+			final, err := tryEnd()
+			if err != nil {
+				return Transcript{}, err
 			}
-			if err := s.wire.Send(socket, chunk); err != nil {
-				return false, nil, err
+			if final != nil {
+				return *final, nil
 			}
-		default:
-			select {
-			case <-s.ended:
-				if len(s.audio) > 0 {
-					continue
-				}
-				// Keep queued audio until the service reports ready, then flush backlog and signal End.
-				if !s.wire.Ready() {
-					return false, nil, nil
-				}
-				final, err := s.wire.End(socket)
-				return true, final, err
-			default:
-				return false, nil, nil
+		case <-timeoutCh:
+			if !sentEnd {
+				return s.failure("provider never became ready"), nil
 			}
+			return s.failure("provider never finalized the transcript"), nil
 		}
 	}
 }

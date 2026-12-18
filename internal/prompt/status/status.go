@@ -17,8 +17,10 @@ var kinds = []struct{ source, noun string }{{prompt.SourceTool, "tool result"}, 
 	{prompt.SourceProject, "project label"}, {prompt.SourceMemory, "memory note"}, {prompt.SourceSchedule, "job prompt"}}
 
 // dids maps threat mitigation actions to display phrases.
-var dids = map[string]string{prompt.DidFence: "fenced as data", prompt.DidRemove: "omitted", prompt.DidRefuse: "rejected",
-	prompt.DidKeep: "loaded anyway, owned by you"}
+var dids = sync.OnceValue(func() map[string]string {
+	return map[string]string{prompt.DidFence: "fenced as data", prompt.DidRemove: "omitted", prompt.DidRefuse: "rejected",
+		prompt.DidKeep: "loaded anyway, owned by you"}
+})
 
 // named caps the number of recent findings shown in detailed status output.
 const named = 5
@@ -90,9 +92,10 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	}
 	row.Value, row.Mark = strs.Count(total, "finding")+" since icebath started: "+strings.Join(parts, ", "), status.Warn
 	if ask.Depth != status.Brief {
+		named := dids()
 		for _, seen := range slices.Backward(of.newest) {
 			row.Rows = append(row.Rows, status.Row{Label: seen.at.Format(time.DateTime), Value: strs.Capital(seen.found.From) + ", " +
-				dids[seen.found.Did] + ": " + strings.Join(seen.found.Threats, ", ")})
+				named[seen.found.Did] + ": " + strings.Join(seen.found.Threats, ", ")})
 		}
 	}
 	return []status.Section{{Name: status.Safety, Rows: []status.Row{row}}}

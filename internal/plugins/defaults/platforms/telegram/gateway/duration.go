@@ -163,11 +163,12 @@ func mp4Length(file *os.File, size int64) float64 {
 	return 0
 }
 
-// MPEG audio bitrates in kbit/s for MPEG-1 and MPEG-2/2.5 Layer III, and sample rates by version.
+// MPEG audio bitrates in kbit/s for MPEG-1 and MPEG-2/2.5 Layer III, and sample rates by version. Version 1 is reserved and has no
+// sample rates.
 var (
 	mp3Rates1 = [16]int{0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0}
 	mp3Rates2 = [16]int{0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0}
-	mp3Hertz  = map[byte][3]int{3: {44100, 48000, 32000}, 2: {22050, 24000, 16000}, 0: {11025, 12000, 8000}}
+	mp3Hertz  = [4][3]int{3: {44100, 48000, 32000}, 2: {22050, 24000, 16000}, 0: {11025, 12000, 8000}}
 )
 
 // mp3Length reads an MP3's frame count from its Xing, Info, or VBRI header, or estimates a constant bitrate file from its size.
@@ -191,7 +192,7 @@ func mp3Length(file *os.File, size int64) float64 {
 		return 0
 	}
 	version, layer := frame[at+1]>>3&0x03, frame[at+1]>>1&0x03
-	hertzRow, ok := mp3Hertz[version]
+	hertzRow, ok := mp3Hertz[version], version != 1
 	rateIndex, hertzIndex := frame[at+2]>>4, frame[at+2]>>2&0x03
 	if !ok || layer != 1 || hertzIndex == 3 {
 		return 0

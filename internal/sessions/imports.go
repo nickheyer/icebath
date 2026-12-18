@@ -9,7 +9,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -269,13 +268,13 @@ func Lines(path string) ([]map[string]any, time.Time, error) {
 }
 
 // scaffolding matches synthetic XML wrapper tags injected by external agents into user turns.
-var scaffolding = regexp.MustCompile(`(?i)^<(user_instructions|environment_context|recommended_plugins|skills_instructions|` +
+var scaffolding = lazyRegexp(`(?i)^<(user_instructions|environment_context|recommended_plugins|skills_instructions|` +
 	`permissions[_-]instructions|turn_context|command-name|command-message|local-command-stdout|system-reminder)\b`)
 
 // Said constructs a user or assistant message, filtering out blank or scaffolding-only user text.
 func Said(role, text, reasoning string) []*sessionsv1.Message {
 	if role == "user" {
-		if scaffolding.MatchString(strings.TrimLeft(text, " \t\r\n")) || strings.TrimSpace(text) == "" {
+		if scaffolding().MatchString(strings.TrimLeft(text, " \t\r\n")) || strings.TrimSpace(text) == "" {
 			return nil
 		}
 		return []*sessionsv1.Message{{Role: sessionsv1.Role_ROLE_USER, Text: text}}
@@ -328,7 +327,7 @@ func (f *Imported) Settle() {
 }
 
 // requestHeading matches the heading another agent writes between an attachment listing and the request itself.
-var requestHeading = regexp.MustCompile(`(?im)^#{1,6}\s*My request:\s*$`)
+var requestHeading = lazyRegexp(`(?im)^#{1,6}\s*My request:\s*$`)
 
 // opening returns the first line of the first user message, or "". When the message lists attachments before a "My request:" heading,
 // the line comes from the request after it, so the title names what was asked rather than the files.
@@ -338,7 +337,7 @@ func (f *Imported) opening() string {
 			continue
 		}
 		text := strings.TrimSpace(m.GetText())
-		if at := requestHeading.FindStringIndex(text); at != nil {
+		if at := requestHeading().FindStringIndex(text); at != nil {
 			if request := strings.TrimSpace(text[at[1]:]); request != "" {
 				text = request
 			}

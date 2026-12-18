@@ -6,10 +6,10 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	approvalsconfig "github.com/nickheyer/icebath/v2/internal/approvals/config"
@@ -27,10 +27,12 @@ const labelLimit = 75
 
 // optionShape is the option ID alphabet the connector's callback codec accepts. Every option's press carries
 // "hp1:<prompt>:<option>", which must fit Telegram's 64-byte callback data.
-var optionShape = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,32}$`)
+var optionShape = lazyRegexp(`^[A-Za-z0-9_.-]{1,32}$`)
 
-// styles maps button styles to the connector's style hints.
-var styles = map[string]string{gateway.ButtonGo: "success", gateway.ButtonMain: "primary", gateway.ButtonStop: "danger"}
+// styles returns the map from button styles to the connector's style hints.
+var styles = sync.OnceValue(func() map[string]string {
+	return map[string]string{gateway.ButtonGo: "success", gateway.ButtonMain: "primary", gateway.ButtonStop: "danger"}
+})
 
 // prompt is a message whose choices wait for a press.
 type prompt struct {
@@ -77,7 +79,7 @@ func (c *conn) native(ctx context.Context, t target, text, reply string, choices
 		if choice.Style == gateway.ButtonGo || choice.Style == gateway.ButtonStop {
 			kind = "approval"
 		}
-		options = append(options, wire.Option{ID: id, Label: cut(choice.Label, labelLimit), Style: styles[choice.Style]})
+		options = append(options, wire.Option{ID: id, Label: cut(choice.Label, labelLimit), Style: styles()[choice.Style]})
 	}
 	id := c.mint(t.chat, values)
 	md := c.metadata(t)
@@ -142,7 +144,7 @@ func optionID(data string, i int, used map[string]string) string {
 	if at := strings.LastIndex(data, ":"); at >= 0 {
 		id = data[at+1:]
 	}
-	if _, taken := used[id]; optionShape.MatchString(id) && !taken {
+	if _, taken := used[id]; optionShape().MatchString(id) && !taken {
 		return id
 	}
 	for n := i; ; n++ {

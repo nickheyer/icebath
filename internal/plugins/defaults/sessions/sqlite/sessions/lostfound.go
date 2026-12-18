@@ -12,10 +12,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -80,7 +80,7 @@ func (r *shellRefusal) Error() string {
 }
 
 // versionShape matches the X.Y.Z version printed by sqlite3 --version.
-var versionShape = regexp.MustCompile(`(\d+)\.(\d+)\.(\d+)`)
+var versionShape = lazyRegexp(`(\d+)\.(\d+)\.(\d+)`)
 
 // findShell locates a sqlite3 binary on PATH that supports .recover and is not
 // affected by the WAL-reset bug (via resetBug). Binaries with unreadable versions
@@ -116,7 +116,7 @@ func shellVersion(ctx context.Context, bin string) ([3]int, bool) {
 	if err := cmd.Run(); err != nil {
 		return [3]int{}, false
 	}
-	match := versionShape.FindSubmatch(printed.data)
+	match := versionShape().FindSubmatch(printed.data)
 	if match == nil {
 		return [3]int{}, false
 	}
@@ -369,69 +369,78 @@ func lostAndFound(ctx context.Context, snapshot, work string) (string, shellRun,
 var messageRoles = []string{"user", "assistant", "tool", "system"}
 
 // sourceShape matches valid session source identifiers.
-var sourceShape = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
+var sourceShape = lazyRegexp(`^[a-z][a-z0-9_-]{0,31}$`)
 
 // tokenShape matches lowercase machine token values without spaces.
-var tokenShape = regexp.MustCompile(`^[a-z][a-z0-9_.:-]*$`)
+var tokenShape = lazyRegexp(`^[a-z][a-z0-9_.:-]*$`)
 
 // hashShape matches SHA-256 hex digests for stored prompts.
-var hashShape = regexp.MustCompile(`^[0-9a-f]{64}$`)
+var hashShape = lazyRegexp(`^[0-9a-f]{64}$`)
 
-// identityColumns lists required non-substitutable identity columns for the three
+// identityColumns returns the required non-substitutable identity columns for the three
 // transcript tables; other tables use their primary key columns.
-var identityColumns = map[string][]string{
-	"sessions":            {"id", "source"},
-	"messages":            {"session_id", "role"},
-	"session_model_usage": {"session_id", "model"},
-}
+var identityColumns = sync.OnceValue(func() map[string][]string {
+	return map[string][]string{
+		"sessions":            {"id", "source"},
+		"messages":            {"session_id", "role"},
+		"session_model_usage": {"session_id", "model"},
+	}
+})
 
-// sentinels defines per-table cell validators used to reject misaligned column layouts.
-var sentinels = map[string]map[string]func(any) bool{
-	"sessions":            {"id": knownID, "source": looksLikeSource, "started_at": plausibleTime},
-	"messages":            {"session_id": nonEmptyText, "role": isRole, "timestamp": plausibleTime},
-	"session_model_usage": {"session_id": nonEmptyText, "model": nonEmptyText},
-}
+// sentinels returns the per-table cell validators used to reject misaligned column layouts.
+var sentinels = sync.OnceValue(func() map[string]map[string]func(any) bool {
+	return map[string]map[string]func(any) bool{
+		"sessions":            {"id": knownID, "source": looksLikeSource, "started_at": plausibleTime},
+		"messages":            {"session_id": nonEmptyText, "role": isRole, "timestamp": plausibleTime},
+		"session_model_usage": {"session_id": nonEmptyText, "model": nonEmptyText},
+	}
+})
 
-// textShapes defines format validators for non-empty text columns in transcript tables.
-var textShapes = map[string]map[string]func(string) bool{
-	"sessions": {
-		"profile":            blankOr(profile.Shaped),
-		"title_source":       blankOr(oneOf(sessions.TitleDerived, sessions.TitleLLM, sessions.TitleUser)),
-		"handoff_state":      blankOr(oneOf("pending", "running", "completed", "failed")),
-		"approval_mode":      blankOr(oneOf(approvalsconfig.Manual, approvalsconfig.Smart, approvalsconfig.Off)),
-		"parent_session_id":  sessions.KnownID,
-		"system_prompt_hash": blankOr(hashShape.MatchString),
-		"tools_hash":         blankOr(hashShape.MatchString),
-		"model_config":       blankOr(isJSON),
-		"origin_json":        blankOr(isJSON),
-		"cwd":                blankOr(isPath),
-		"git_repo_root":      blankOr(isPath),
-		"billing_base_url":   blankOr(isURL),
-		"billing_mode":       blankOr(tokenShape.MatchString),
-		"cost_status":        blankOr(tokenShape.MatchString),
-		"cost_source":        blankOr(tokenShape.MatchString),
-		"handoff_platform":   blankOr(tokenShape.MatchString),
-	},
-	"messages": {
-		"tool_calls":            blankOr(isJSON),
-		"api_content":           blankOr(isJSON),
-		"display_metadata":      blankOr(isJSON),
-		"absorbed_message_uids": blankOr(isJSON),
-		"tool_call_uids":        blankOr(isJSON),
-	},
-	"session_model_usage": {
-		"billing_base_url": blankOr(isURL),
-		"billing_mode":     blankOr(tokenShape.MatchString),
-		"cost_status":      blankOr(tokenShape.MatchString),
-		"cost_source":      blankOr(tokenShape.MatchString),
-	},
-}
+// textShapes returns the format validators for non-empty text columns in transcript tables.
+var textShapes = sync.OnceValue(func() map[string]map[string]func(string) bool {
+	hash, token := hashShape().MatchString, tokenShape().MatchString
+	return map[string]map[string]func(string) bool{
+		"sessions": {
+			"profile":            blankOr(profile.Shaped),
+			"title_source":       blankOr(oneOf(sessions.TitleDerived, sessions.TitleLLM, sessions.TitleUser)),
+			"handoff_state":      blankOr(oneOf("pending", "running", "completed", "failed")),
+			"approval_mode":      blankOr(oneOf(approvalsconfig.Manual, approvalsconfig.Smart, approvalsconfig.Off)),
+			"parent_session_id":  sessions.KnownID,
+			"system_prompt_hash": blankOr(hash),
+			"tools_hash":         blankOr(hash),
+			"model_config":       blankOr(isJSON),
+			"origin_json":        blankOr(isJSON),
+			"cwd":                blankOr(isPath),
+			"git_repo_root":      blankOr(isPath),
+			"billing_base_url":   blankOr(isURL),
+			"billing_mode":       blankOr(token),
+			"cost_status":        blankOr(token),
+			"cost_source":        blankOr(token),
+			"handoff_platform":   blankOr(token),
+		},
+		"messages": {
+			"tool_calls":            blankOr(isJSON),
+			"api_content":           blankOr(isJSON),
+			"display_metadata":      blankOr(isJSON),
+			"absorbed_message_uids": blankOr(isJSON),
+			"tool_call_uids":        blankOr(isJSON),
+		},
+		"session_model_usage": {
+			"billing_base_url": blankOr(isURL),
+			"billing_mode":     blankOr(token),
+			"cost_status":      blankOr(token),
+			"cost_source":      blankOr(token),
+		},
+	}
+})
 
-// freshValues generates unique replacement values for NULL cells where a constant
+// freshValues returns the generators of unique replacement values for NULL cells where a constant
 // default would violate uniqueness constraints.
-var freshValues = map[string]map[string]func() any{
-	"messages": {"message_uid": func() any { return strs.Random(16) }},
-}
+var freshValues = sync.OnceValue(func() map[string]map[string]func() any {
+	return map[string]map[string]func() any{
+		"messages": {"message_uid": func() any { return strs.Random(16) }},
+	}
+})
 
 // knownID reports whether v is a generated session ID.
 func knownID(v any) bool {
@@ -442,7 +451,7 @@ func knownID(v any) bool {
 // looksLikeSource reports whether v matches sourceShape.
 func looksLikeSource(v any) bool {
 	text, ok := v.(string)
-	return ok && sourceShape.MatchString(text)
+	return ok && sourceShape().MatchString(text)
 }
 
 // plausibleTime reports whether v is a timestamp between plausibleFloor and plausibleCeiling.
@@ -612,7 +621,7 @@ func readPlacement(ctx context.Context, q querier, table string) (*placement, er
 			owned = append(owned, c.name)
 		}
 	}
-	p.fixed = identityColumns[table]
+	p.fixed = identityColumns()[table]
 	if p.fixed == nil {
 		p.fixed = owned
 	}
@@ -653,7 +662,7 @@ func (p *placement) substituted(column string) bool {
 
 // substitute returns the fallback value for a NULL cell in column.
 func (p *placement) substitute(column string) any {
-	if fresh := freshValues[p.table][strings.ToLower(column)]; fresh != nil {
+	if fresh := freshValues()[p.table][strings.ToLower(column)]; fresh != nil {
 		return fresh()
 	}
 	return p.subs[column]
@@ -760,7 +769,7 @@ func newMapper(ctx context.Context, out *sql.DB, widest int, keep *keeper) (*map
 		layouts: map[string]map[int][]string{}, mapped: map[string]int64{"sessions": 0, "messages": 0, "session_model_usage": 0},
 		excluded: map[string]int64{}, guessedWidths: map[string][]int{}, autoNumbered: map[string]bool{}, sequences: map[string]int64{}}
 	rules := copyRules(m.at)
-	for _, table := range slices.Sorted(maps.Keys(schemaHistory)) {
+	for _, table := range slices.Sorted(maps.Keys(schemaHistory())) {
 		p, err := readPlacement(ctx, out, table)
 		if err != nil {
 			return nil, err
@@ -770,7 +779,7 @@ func newMapper(ctx context.Context, out *sql.DB, widest int, keep *keeper) (*map
 		}
 		p.rule = rules[table]
 		m.places[table] = p
-		if _, kind := identityColumns[table]; kind {
+		if _, kind := identityColumns()[table]; kind {
 			continue
 		}
 		layouts, err := reachableLayouts(table, func(layout []string, _ int) bool { return len(layout) <= widest })
@@ -830,7 +839,7 @@ func (m *mapper) fits(table, column string, value any) bool {
 		return true
 	}
 	lower := strings.ToLower(column)
-	if rule := sentinels[table][lower]; rule != nil && !rule(value) {
+	if rule := sentinels()[table][lower]; rule != nil && !rule(value) {
 		return false
 	}
 	p := m.places[table]
@@ -848,7 +857,7 @@ func (m *mapper) fits(table, column string, value any) bool {
 	if !ok {
 		return true
 	}
-	rule := textShapes[table][lower]
+	rule := textShapes()[table][lower]
 	return rule == nil || rule(text)
 }
 

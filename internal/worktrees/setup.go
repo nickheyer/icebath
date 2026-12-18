@@ -8,7 +8,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -296,7 +295,7 @@ func add(repo, path, branch, ref, label string, say func(string)) (string, strin
 	return ref, label, true
 }
 
-var unsafeName = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
+var unsafeName = lazyRegexp(`[^A-Za-z0-9._-]+`)
 
 // Request specifies parameters for creating a new worktree.
 type Request struct {
@@ -316,7 +315,7 @@ func (w *Worktrees) Create(ctx context.Context, cfg *config.Config, repo string,
 	name := ""
 	if request.Name != "" {
 		// Cap at 250 ASCII bytes so both filesystem limits (255 bytes) and git .lock suffixes fit.
-		name = strs.Head(strings.Trim(unsafeName.ReplaceAllString(request.Name, "-"), "-._"), 250)
+		name = strs.Head(strings.Trim(unsafeName().ReplaceAllString(request.Name, "-"), "-._"), 250)
 	}
 	dir := filepath.Join(repo, ".worktrees")
 	if err := os.MkdirAll(dir, 0o777); err != nil {

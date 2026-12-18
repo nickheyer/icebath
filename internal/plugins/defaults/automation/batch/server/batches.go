@@ -72,6 +72,8 @@ type Batches struct {
 	told func(Outcome)
 	// wake signals the recovery loop when a batch starts or resumes.
 	wake chan struct{}
+	// watch registers batch state files with the runner once when Start runs.
+	watch sync.Once
 }
 
 func New(cfg *config.Config, host *runner.Runner, toolset *tools.Registry, shells *terminal.Terminal, kept *trajectories.Trajectories) *Batches {
@@ -93,7 +95,7 @@ func (b *Batches) TakeUp(_ context.Context, cfg *config.Config, cut runner.Cut) 
 	taking := runner.Taking{Way: runner.TakeFail, Why: "The process running the batch exited before the row finished. It will restart " +
 		"when the batch resumes."}
 	parts := strings.Split(cut.Record.Origin, "/")
-	if cut.Stopping || len(parts) != 3 || !namePattern.MatchString(parts[0]) {
+	if cut.Stopping || len(parts) != 3 || !validName(parts[0]) {
 		return taking
 	}
 	number, err := strconv.Atoi(parts[1])
@@ -121,6 +123,7 @@ const sweep = 30 * time.Second
 
 // Start resumes eligible interrupted or halted batches and monitors for recovery until ctx is canceled.
 func (b *Batches) Start(ctx context.Context, _ *runner.Runner) error {
+	b.watch.Do(func() { b.host.Watch(b.stateFiles) })
 	b.mu.Lock()
 	b.ctx = ctx
 	b.mu.Unlock()
@@ -187,14 +190,32 @@ func (b *Batches) takeUp(ctx context.Context) {
 	}
 }
 
+// stateFiles returns each batch state file and root batch folder for profiles this process owns so external changes wake recovery.
+func (b *Batches) stateFiles() []string {
+	var files []string
+	for _, name := range b.host.Starting() {
+		root := Folder(b.host.Settings(name))
+		files = append(files, root)
+		entries, err := os.ReadDir(root)
+		if err != nil {
+			continue
+		}
+		for _, entry := range entries {
+			if entry.IsDir() {
+				files = append(files, filepath.Join(root, entry.Name(), stateFile))
+			}
+		}
+	}
+	return files
+}
+
 // pending reports whether any batch in a managed profile needs recovery or automatic resumption.
 func (b *Batches) pending() bool {
 	for _, name := range b.host.Starting() {
 		cfg := b.host.Settings(name)
 		for _, record := range records(cfg) {
 			switch {
-			case record.State == Running && b.going(name, record.Name) == nil,
-				record.State == Cut && b.takenUp(cfg, record),
+			case record.State == Cut && b.takenUp(cfg, record),
 				record.State == Stopped && record.Resume:
 				return true
 			}
@@ -404,7 +425,7 @@ func (b *Batches) checked(cfg *config.Config, given Options) (Options, error) {
 	speed, known := speedWord(o.Speed)
 	o.Speed = speed
 	switch {
-	case !namePattern.MatchString(o.Name):
+	case !validName(o.Name):
 		return o, fmt.Errorf("%q is not a valid batch name. Use up to 64 letters, digits, dots, dashes, and underscores, starting with a letter "+
 			"or digit.", o.Name)
 	case strings.TrimSpace(o.Dataset) == "":
@@ -528,11 +549,20 @@ func (b *Batches) StopProfile(profile string) error {
 		}
 	}
 	b.mu.Unlock()
+	if len(live) == 0 {
+		return nil
+	}
 	for _, r := range live {
 		r.halt("The profile stopped, pausing the batch. It will resume automatically when the profile runs again.")
 	}
+	wait := time.NewTimer(stopLimit)
+	defer wait.Stop()
 	for _, r := range live {
-		<-r.over
+		select {
+		case <-r.over:
+		case <-wait.C:
+			return errors.New("A batch did not stop in time before the profile changed. Stop it on the Batches screen and try again.")
+		}
 	}
 	return nil
 }

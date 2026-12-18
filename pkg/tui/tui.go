@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -138,6 +139,7 @@ func (k *Kit) Still() *Kit {
 		still.shared = &common
 	}
 	still.WM = nil
+	still.mount = nil
 	return &still
 }
 
@@ -282,6 +284,8 @@ type Options struct {
 	Own bool
 	// Elsewhere indicates the server runs on a remote machine without shared filesystem access (cards.Env.Elsewhere).
 	Elsewhere bool
+	// Directory is the initial working directory for the window, defaulting to os.Getwd when empty.
+	Directory string
 	// Layout restores windows from the previous run; Keep persists layout changes off the UI loop.
 	Layout *wm.Layout
 	Keep   func(layout wm.Layout)
@@ -366,6 +370,10 @@ type shared struct {
 	presence presence
 	// remembered caches searchable settings pages per Kit instance.
 	remembered *pageCache
+	// unapplied collects shortcut refusal messages until shown in a warning toast.
+	unapplied []string
+	// shownDirty marks that a Sessioned card updated its session or profile in place.
+	shownDirty bool
 }
 
 // mount records the hub receiving a mounted area page's first view until Open returns.
@@ -595,11 +603,16 @@ func (k *Kit) Mount(area, argument string) (*cards.Hub, tea.Cmd, bool) {
 		if screen.Area != area || area == "" {
 			continue
 		}
-		mounted := *k
-		mounted.mount = &mount{}
-		cmd := screen.Open(&mounted, argument)
-		mounted.mount.done = true
-		return mounted.mount.hub, cmd, true
+		// Scope the mount target on k itself rather than copying Kit, so screens and setting followers keep canonical Kit identity.
+		prev := k.mount
+		active := &mount{}
+		k.mount = active
+		defer func() {
+			active.done = true
+			k.mount = prev
+		}()
+		cmd := screen.Open(k, argument)
+		return active.hub, cmd, true
 	}
 	return nil, nil, false
 }
@@ -660,6 +673,7 @@ func (k *Kit) Add(screens ...Screen) (tea.Cmd, error) {
 			if chords, ok := k.saved[id]; ok {
 				if err := k.Env.Keys.Set(id, chords); err != nil {
 					log.Warn().Str("action", id).Err(err).Msg("Failed to apply saved shortcut")
+					k.noteUnapplied(id, err.Error())
 				}
 			}
 		}
@@ -672,6 +686,9 @@ func (k *Kit) Add(screens ...Screen) (tea.Cmd, error) {
 		if screen.Start != nil {
 			cmds = append(cmds, screen.Start(k))
 		}
+	}
+	if warn := k.warnUnapplied(); warn != nil {
+		cmds = append(cmds, warn)
 	}
 	k.changes++
 	k.suggest()
@@ -737,12 +754,39 @@ func (k *Kit) ready(screen Screen) ([]string, error) {
 	for _, action := range screen.Actions {
 		left = append(left, k.Env.Keys.Register(action)...)
 	}
-	// Log default key conflicts instead of failing registration.
+	// Log and record default key conflicts instead of failing registration.
 	for _, refused := range left {
 		log.Warn().Str("screen", screen.ID).Str("action", refused.Action).Str("key", keys.Format(refused.Chord)).Str("why", refused.Why).
 			Msg("Failed to apply default screen shortcut")
+		k.noteUnapplied(refused.Action, refused.Why)
 	}
 	return actionsOf(screen), nil
+}
+
+// noteUnapplied records an unapplied shortcut reason for display in a warning toast.
+func (k *Kit) noteUnapplied(id, why string) {
+	if k == nil || k.shared == nil {
+		return
+	}
+	why = strings.TrimPrefix(strings.TrimSpace(why), "keys: ")
+	if why == "" {
+		return
+	}
+	label := id
+	if action, ok := k.Env.Keys.Action(id); ok && action.LabelText() != "" {
+		label = action.LabelText()
+	}
+	k.unapplied = append(k.unapplied, lang.T("%s: %s", label, strings.TrimSuffix(why, ".")+"."))
+}
+
+// warnUnapplied returns a single warning toast for recorded unapplied shortcuts and clears the list.
+func (k *Kit) warnUnapplied() tea.Cmd {
+	if k == nil || k.shared == nil || len(k.unapplied) == 0 {
+		return nil
+	}
+	msg := lang.T("Some shortcuts were not applied. %s", strings.Join(k.unapplied, " "))
+	k.unapplied = nil
+	return k.WM.Toast(msg, wm.Warn, wm.DefaultToastTTL)
 }
 
 // follow initializes each followed setting from cache or reads it off the UI loop.
@@ -904,14 +948,31 @@ func (k *Kit) TerminalProgram(argv []string, done func(cards.TerminalEnd) tea.Cm
 // Move changes the working directory for terminal views and new sessions without changing the process cwd.
 func (k *Kit) Move(folder string) error {
 	folder = strings.TrimSpace(folder)
-	if folder != "" {
-		if resolved, err := filepath.Abs(folder); err == nil {
-			folder = resolved
+	if folder != "" && !filepath.IsAbs(folder) {
+		if k.Env != nil && k.Env.WorkDir != nil {
+			if base := k.Env.WorkDir(); base != "" {
+				folder = filepath.Join(base, folder)
+			}
 		}
+		if !filepath.IsAbs(folder) {
+			if resolved, err := filepath.Abs(folder); err == nil {
+				folder = resolved
+			}
+		}
+	}
+	if folder != "" {
+		folder = filepath.Clean(folder)
 	}
 	info, err := os.Stat(folder)
 	if err != nil {
-		return err
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			return lang.Errorf("%s does not exist.", folder)
+		case errors.Is(err, fs.ErrPermission):
+			return lang.Errorf("You do not have permission to open %s.", folder)
+		default:
+			return lang.Errorf("%s could not be opened.", folder)
+		}
 	}
 	if !info.IsDir() {
 		return errors.New(folder + " is not a directory.")
@@ -1067,6 +1128,14 @@ func (k *Kit) Sessions() []string {
 		out = append(out, shown.ID)
 	}
 	return out
+}
+
+// Reshown marks the open session list dirty so keepLayout syncs presence and the resume record.
+func (k *Kit) Reshown() {
+	if k == nil || k.shared == nil {
+		return
+	}
+	k.shownDirty = true
 }
 
 // Shown pairs an open session ID with its profile.
@@ -1282,8 +1351,6 @@ type model struct {
 	// present reports whether presence reports or the resume record follow the shown sessions, so window changes are watched even
 	// without layout persistence.
 	present bool
-	// shown records the open sessions from the last keepLayout check so in-place session ID assignments also sync presence and layout.
-	shown []Shown
 	// followed batches startup setting-follower commands.
 	followed tea.Cmd
 	// frames drives the optional FPS readout and frame log.
@@ -1299,9 +1366,13 @@ type model struct {
 }
 
 func newModel(ctx context.Context, screens []Screen, options Options) (*model, error) {
-	directory, err := os.Getwd()
-	if err != nil {
-		return nil, err
+	directory := options.Directory
+	if directory == "" {
+		var err error
+		directory, err = os.Getwd()
+		if err != nil {
+			return nil, err
+		}
 	}
 	bindings := keys.Default()
 	cards.RegisterHubKeys(bindings)
@@ -1355,21 +1426,23 @@ func newModel(ctx context.Context, screens []Screen, options Options) (*model, e
 	m.kit.graphics.tell = options.Graphics
 	m.kit.presence = presence{tell: options.Presence, input: time.Now(), focused: true, resumer: tty.NewResumer(options.ResumeToken),
 		resume: options.Resume, folder: directory}
+	lang.InstallKeys(bindings.Display)
 	for _, screen := range screens {
 		if _, err := m.kit.ready(screen); err != nil {
 			return nil, err
 		}
 	}
 	// Defer bindings for actions not yet registered until Add registers their screen.
-	for id, chords := range options.Keys {
+	for _, id := range slices.Sorted(maps.Keys(options.Keys)) {
+		chords := options.Keys[id]
 		if _, known := bindings.Action(id); !known {
 			continue
 		}
 		if err := bindings.Set(id, chords); err != nil {
 			log.Warn().Str("action", id).Err(err).Msg("Failed to apply saved shortcut")
+			m.kit.noteUnapplied(id, err.Error())
 		}
 	}
-	lang.InstallKeys(bindings.Display)
 	var follows []tea.Cmd
 	for _, screen := range screens {
 		follows = append(follows, m.kit.follow(screen))
@@ -1399,8 +1472,10 @@ func (m *model) Init() tea.Cmd {
 	init := m.kit.WM.Init()
 	space := m.space()
 	startup := m.startup()
-	m.shown = m.kit.Shown()
-	return tea.Batch(init, m.followed, space, startup, m.kit.askLook(), m.kit.Env.Graphics.Probe(),
+	if m.kit.shared != nil {
+		m.kit.shownDirty = false
+	}
+	return tea.Batch(init, m.followed, space, startup, m.kit.warnUnapplied(), m.kit.askLook(), m.kit.Env.Graphics.Probe(),
 		m.kit.reportPresence(true), m.kit.syncResume(false))
 }
 
@@ -1418,12 +1493,13 @@ func (m *model) keepLayout() tea.Cmd {
 	if m.keep == nil && !m.present || m.keeping || m.ended {
 		return nil
 	}
-	now := m.kit.Shown()
-	changed := !slices.Equal(now, m.shown)
-	if !m.kit.WM.Reshaped() && !changed {
+	reshown := m.kit.shared != nil && m.kit.shownDirty
+	if !m.kit.WM.Reshaped() && !reshown {
 		return nil
 	}
-	m.shown = now
+	if m.kit.shared != nil {
+		m.kit.shownDirty = false
+	}
 	m.keeping = true
 	return After(m.kit.Env.Ctx, layoutRest, func() tea.Cmd {
 		m.keeping = false
@@ -1431,7 +1507,9 @@ func (m *model) keepLayout() tea.Cmd {
 			return nil
 		}
 		m.kit.WM.Reshaped()
-		m.shown = m.kit.Shown()
+		if m.kit.shared != nil {
+			m.kit.shownDirty = false
+		}
 		shown := tea.Batch(m.kit.reshown(), m.kit.syncResume(false))
 		if m.keep == nil {
 			return shown
@@ -1597,8 +1675,6 @@ func (m *model) reopen() tea.Cmd {
 	if kept == nil {
 		return nil
 	}
-	// Restore non-card layout settings (arrangement, recent commands, silenced toasts).
-	m.kit.WM.Restore(*kept)
 	if len(kept.Workspaces) == 0 {
 		return nil
 	}

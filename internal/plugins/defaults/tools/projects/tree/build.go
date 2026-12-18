@@ -30,7 +30,7 @@ const (
 const trunkBranch = "main"
 
 // trunks are branch names pinned to the top of a repository's lanes.
-var trunks = map[string]bool{"main": true, "master": true, "trunk": true, "develop": true}
+var trunks = []string{"main", "master", "trunk", "develop"}
 
 // siblingProbes bounds the resolver calls spent finding the repository of a deleted <repo>-<suffix> worktree.
 const siblingProbes = 4
@@ -169,7 +169,7 @@ func heuristic(path string) *placement {
 	if dir := kanbanOf(path); dir != "" {
 		return board(renamed(dir, ""), dir)
 	}
-	if m := suffixed.FindStringSubmatch(name); m != nil {
+	if m := suffixed().FindStringSubmatch(name); m != nil {
 		return placed(renamed(path, m[1]), path, m[2], path, false, false, true)
 	}
 	// Without any git knowledge the lane is the folder itself, which clients must never switch branches in.
@@ -233,7 +233,7 @@ func (b *builder) repoOf(s *sessionsv1.Session) string {
 func laneOrder(a, b *projectsv1.TreeLane, recency map[*projectsv1.TreeLane]int64) int {
 	rank := func(l *projectsv1.TreeLane) (int, int) {
 		first, last := 1, 0
-		if l.GetMain() && trunks[strings.ToLower(l.GetLabel())] {
+		if l.GetMain() && slices.Contains(trunks, strings.ToLower(l.GetLabel())) {
 			first = 0
 		}
 		if l.GetKanban() {

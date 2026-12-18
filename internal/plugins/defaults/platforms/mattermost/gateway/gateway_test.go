@@ -215,3 +215,39 @@ func TestMattermost(t *testing.T) {
 		t.Errorf("unexpected PUT /posts/p9/patch body: %v", edit)
 	}
 }
+
+// TestMattermostLimitsAndTables verifies the cached post length limit, image unwrapping, reaction names, button styles and command
+// triggers.
+func TestMattermostLimitsAndTables(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{"MaxPostSize":"16383"}`)
+	}))
+	t.Cleanup(server.Close)
+	cfg := gatewaytest.Config(t, mattermostconfig.Register, map[string]any{mattermostconfig.URL: server.URL})
+	if most := limitOf(cfg); most != safeLimit {
+		t.Errorf("limitOf before the server answered = %d, want %d", most, safeLimit)
+	}
+	(&bot{base: server.URL, token: "TOKEN", client: server.Client()}).configured(context.Background())
+	if most := limitOf(cfg); most != 16383 {
+		t.Errorf("limitOf after the server answered = %d, want 16383", most)
+	}
+	if got := picture().ReplaceAllString("see ![chart](https://example.com/a.png) now", "$2"); got != "see https://example.com/a.png now" {
+		t.Errorf("unwrapped image = %q", got)
+	}
+	for name, want := range map[string]string{"thumbsup": "\U0001F44D", "+1": "\U0001F44D", "eyes": "\U0001F440", "icebath_custom": ":icebath_custom:"} {
+		if got := emojiOf(name); got != want {
+			t.Errorf("emojiOf(%q) = %q, want %q", name, got, want)
+		}
+	}
+	if styles := buttonStyles(); len(styles) != 3 || styles[gateway.ButtonGo] != "success" || styles[gateway.ButtonMain] != "primary" ||
+		styles[gateway.ButtonStop] != "danger" {
+		t.Errorf("buttonStyles() = %v, want go success, main primary, stop danger", styles)
+	}
+	for trigger, want := range map[string]bool{"ask": true, "a.b-c_9": true, strings.Repeat("a", 128): true, "Ask": false, "-ask": false,
+		strings.Repeat("a", 129): false} {
+		if got := triggerShape().MatchString(trigger); got != want {
+			t.Errorf("triggerShape().MatchString(%q) = %t, want %t", trigger, got, want)
+		}
+	}
+}

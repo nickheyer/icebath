@@ -188,8 +188,12 @@ func dropReason(err error) string {
 func (r *retried) exhausted(fn provider.StreamFunc, failure *provider.APIError, err error, attempts int) {
 	tries := strs.Count(attempts, "try")
 	if failure.Kind == provider.ErrEmptyResponse {
+		times := strs.Count(attempts, "time")
+		if attempts == 1 {
+			times = "once"
+		}
 		Say(fn, provider.EventStatus, fmt.Sprintf("⚠ The provider returned empty responses %s and may be having trouble. Please try again in a "+
-			"moment.", map[bool]string{true: "once", false: strs.Count(attempts, "time")}[attempts == 1]))
+			"moment.", times))
 		return
 	}
 	if cutoff, ok := errors.AsType[*LifetimeError](err); ok {

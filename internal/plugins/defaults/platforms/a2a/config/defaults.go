@@ -13,16 +13,18 @@ import (
 // Shape defines A2A access rules: peers are authenticated by tokens and trusted-peer lists, so no pairing code is requested.
 var Shape = access.Shape{Env: "A2A", Trusted: true}
 
-// DefaultName supplies the default agent name ("icebath-<hostname>") when AgentName is empty.
-var DefaultName = config.Fact("a2a_agent_name", func() any {
+// agentName returns the default agent name, "icebath-<hostname>", or "icebath-agent" when the host has no name.
+func agentName() any {
 	host, _ := os.Hostname()
 	if host == "" {
 		return "icebath-agent"
 	}
 	return "icebath-" + host
-})
+}
 
 func Register(cfg *config.Config) {
+	// An empty agent name follows the host fact holding the default name.
+	named := config.Fact("a2a_agent_name", agentName)
 	settings := gatewayconfig.Common(Name, "A2A", gatewayconfig.Has{Off: true})
 	settings = append(settings,
 		config.Setting{Key: BearerToken, Title: "Token", About: "Token required for incoming agent requests.",
@@ -47,7 +49,7 @@ func Register(cfg *config.Config) {
 			Help:    "Set when using a tunnel or proxy. This profile's agent path is appended.",
 			Default: "", Empty: true, Starts: []string{"http://", "https://"}, Env: []string{"A2A_PUBLIC_URL"}},
 		config.Setting{Key: AgentName, Title: "Agent name", About: "Name shown in your agent card.",
-			Default: "", Empty: true, Follows: DefaultName, Env: []string{"A2A_AGENT_NAME"}},
+			Default: "", Empty: true, Follows: named, Env: []string{"A2A_AGENT_NAME"}},
 		config.Setting{Key: Description, Title: "Agent description",
 			About: "Description of your agent's purpose on the agent card.", Default: DefaultDescription,
 			Env: []string{"A2A_AGENT_DESCRIPTION"}},

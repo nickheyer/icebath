@@ -1,9 +1,11 @@
 package detect
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
+	"unicode"
 
 	"github.com/dlclark/regexp2/v2"
 
@@ -67,7 +69,20 @@ func TestDialectRewritesPythonSyntax(t *testing.T) {
 		{`\s`, `[` + strs.SpaceClass + `]`},
 		{`\S++`, `(?>[^` + strs.SpaceClass + `]+)`},
 		{`[^\s;]`, `[^` + strs.SpaceClass + `;]`},
-		{`[^\S\n]`, `[^` + nonSpaceClass + `\n]`},
+		{`[^\S\n]`, `[` + strs.SpaceClass + `-[\n]]`},
+		{`[^\S]`, `[` + strs.SpaceClass + `]`},
+		{`[\S\n]`, `(?:[^` + strs.SpaceClass + `]|[\n])`},
+		{`[\s\S]`, `[\s\S]`},
+		{`[^\s\S]`, `(?:(?!))`},
+		{`[^\W]`, `[` + wordClass + `]`},
+		{`[^\Wa]`, `(?:(?![a])[` + wordClass + `])`},
+		{`[\Wa]`, `(?:[^` + wordClass + `]|[a])`},
+		{`[^\S\W^]`, `(?:(?=[` + wordClass + `])[` + strs.SpaceClass + `-[\^]])`},
+		{`[\u2600-\u27BF]`, `[\x{2600}-\x{27BF}]`},
+		{`[\U00020000-\U0002ffff]`, `(?-i:[\x{20000}-\x{2ffff}])`},
+		{`[^\U00020000-\U0002ffff]`, `(?-i:[^\x{20000}-\x{2ffff}])`},
+		{`[x\U00020000-\U0002ffff]`, `(?:[x]|(?-i:[\x{20000}-\x{2ffff}]))`},
+		{`[^x\U00020000-\U0002ffff]`, `(?:(?!(?-i:[\x{20000}-\x{2ffff}]))[^x])`},
 	} {
 		if got := dialect(c.python); got != c.want {
 			t.Errorf("dialect(%q) = %q, want %q", c.python, got, c.want)
@@ -91,6 +106,24 @@ func TestDialectMatchesWhatPythonMatches(t *testing.T) {
 		{`^[\s\S]+$`, "a\n\x00\U0001F600", true},
 		{`(?<![<\S])0<`, " 0<", true},
 		{`(?<![<\S])0<`, "x0<", false},
+		{`(?<=[^\S\n])x`, "\tx", true},
+		{`(?<=[^\S\n])x`, "\nx", false},
+		{`^[^\s\S]*$`, "", true},
+		{`[^\s\S]`, "a \n", false},
+		// A negated class with \W folds the case of its other members like any class.
+		{`^[^\Wa]+$`, "bcd_9", true},
+		{`^[^\Wa]+$`, "bAd", false},
+		{`^[^\Wa]+$`, "b d", false},
+		{`(?<=[^\Wa])x`, "bx", true},
+		{`(?<=[^\Wa])x`, "Ax", false},
+		{`^[\Wa]+$`, " A-", true},
+		{`^[\Wa]+$`, "b", false},
+		// A range across most of Unicode still folds case: the Kelvin sign in it is another case of k.
+		{`^[\x80-\U0010ffff]+$`, "é一\U0001F600k", true},
+		{`^[\x80-\U0010ffff]$`, "a", false},
+		{`^[^\x80-\U0010ffff]+$`, "ab", true},
+		{`^[^\x80-\U0010ffff]$`, "K", false},
+		{`^[^\x80-\U0010ffff]$`, "é", false},
 		// Possessive quantifiers do not backtrack into earlier alternatives.
 		{`^a*+a`, "aaa", false},
 		{`^(?:a|ab)++c`, "abc", false},
@@ -134,6 +167,52 @@ func TestNonSpaceClassIsTheComplementOfSpace(t *testing.T) {
 		0x202f, 0x205f, 0x3000, 0x3001, 0x10ffff} {
 		if got := pythonMatches(t, re, string(r)); got == strs.Space(r) {
 			t.Errorf("U+%04X: \\S in a class is %v, strs.Space is %v", r, got, strs.Space(r))
+		}
+	}
+}
+
+func TestWideRangesMatchLikeWholeRanges(t *testing.T) {
+	type pair struct {
+		python      string
+		apart, held *regexp2.Regexp
+	}
+	var pairs []pair
+	for _, c := range []struct{ python, whole string }{
+		{`[\x80-\U0010ffff]`, `[\x{80}-\x{10ffff}]`},
+		{`[^_\u0100-\uffff]`, `[^_\x{100}-\x{ffff}]`},
+	} {
+		split := dialect(c.python)
+		if !strings.Contains(split, `(?-i:`) {
+			t.Fatalf("dialect(%q) = %q keeps the range whole", c.python, split)
+		}
+		pairs = append(pairs, pair{c.python, regexp2.MustCompile(`\A`+split+`\z`, regexp2.IgnoreCase),
+			regexp2.MustCompile(`\A`+c.whole+`\z`, regexp2.IgnoreCase)})
+	}
+	runs := cased()
+	differ := 0
+	for r := rune(0); r <= unicode.MaxRune && differ < 20; r++ {
+		if r >= 0xd800 && r <= 0xdfff {
+			continue
+		}
+		if unicode.SimpleFold(r) != r || unicode.ToLower(r) != r || unicode.ToUpper(r) != r || unicode.ToTitle(r) != r {
+			if !slices.ContainsFunc(runs, func(s stretch) bool { return s.lo < r && r < s.hi }) {
+				differ++
+				t.Errorf("U+%04X has another case and sits outside every cased stretch", r)
+			}
+		}
+		for _, p := range pairs {
+			apart, err := p.apart.MatchRunes([]rune{r})
+			if err != nil {
+				t.Fatalf("%q on U+%04X: %v", p.python, r, err)
+			}
+			held, err := p.held.MatchRunes([]rune{r})
+			if err != nil {
+				t.Fatalf("%q on U+%04X: %v", p.python, r, err)
+			}
+			if apart != held {
+				differ++
+				t.Errorf("%q on U+%04X = %v, and %v with the range left whole", p.python, r, apart, held)
+			}
 		}
 	}
 }

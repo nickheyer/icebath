@@ -34,7 +34,7 @@ import (
 )
 
 // kind identifies the ContextEngine extension spec.
-var kind = extensions.KindOf(&protocolv1.ContextEngine{})
+var kind = sync.OnceValue(func() string { return extensions.KindOf(&protocolv1.ContextEngine{}) })
 
 // Timeouts for engine queries, prepare calls, slash commands, and compaction heartbeats.
 const (
@@ -266,7 +266,7 @@ func (g *engine) ready(ctx context.Context, guest *extensions.Guest) (string, er
 	}
 	if handle != "" {
 		var state protocolv1.EngineState
-		err := guest.Call(ctx, kind, g.key, &protocolv1.EngineBind{Handle: handle, Env: carried(env)}, &state, quick)
+		err := guest.Call(ctx, kind(), g.key, &protocolv1.EngineBind{Handle: handle, Env: carried(env)}, &state, quick)
 		if err == nil {
 			g.mu.Lock()
 			g.bound = g.handle == handle
@@ -279,7 +279,7 @@ func (g *engine) ready(ctx context.Context, guest *extensions.Guest) (string, er
 		}
 	}
 	var opened protocolv1.EngineOpened
-	if err := guest.Call(ctx, kind, g.key, &protocolv1.EngineOpen{Env: carried(env)}, &opened, quick); err != nil {
+	if err := guest.Call(ctx, kind(), g.key, &protocolv1.EngineOpen{Env: carried(env)}, &opened, quick); err != nil {
 		return "", err
 	}
 	if opened.GetHandle() == "" {
@@ -317,7 +317,7 @@ func (g *engine) asked(ctx context.Context, made func(handle string) proto.Messa
 		if err != nil {
 			return err
 		}
-		err = guest.Call(ctx, kind, g.key, made(handle), result, limit)
+		err = guest.Call(ctx, kind(), g.key, made(handle), result, limit)
 		if err == nil || !unknown(err) || tries > 0 {
 			return err
 		}
@@ -756,7 +756,7 @@ func (g *engine) End(messages []*sessionsv1.Message) {
 		return
 	}
 	began := time.Now()
-	err := guest.Ask(context.Background(), kind, g.key, &protocolv1.EngineEnd{Handle: handle, Messages: messages}, nil, quick)
+	err := guest.Ask(context.Background(), kind(), g.key, &protocolv1.EngineEnd{Handle: handle, Messages: messages}, nil, quick)
 	g.of.told(called, "end", began, err)
 }
 
@@ -884,7 +884,7 @@ func (e engines) command(listed *config.Config, o offer, command *protocolv1.Com
 			guest, err := e.host.Up(cfg, o.extension.Name)
 			var text protocolv1.Text
 			if err == nil {
-				err = guest.Call(ctx, kind, o.key, &protocolv1.EngineCommand{Command: name, Argument: call.Argument, Session: call.SessionID,
+				err = guest.Call(ctx, kind(), o.key, &protocolv1.EngineCommand{Command: name, Argument: call.Argument, Session: call.SessionID,
 					Cwd: call.Cwd}, &text, commandWait)
 			}
 			e.told(called, "command", began, err)

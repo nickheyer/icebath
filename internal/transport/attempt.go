@@ -3,7 +3,6 @@ package transport
 import (
 	"cmp"
 	"encoding/json"
-	"regexp"
 	"slices"
 	"strings"
 
@@ -184,7 +183,7 @@ func configAsked(value any) bool {
 }
 
 // idFamily extracts the leading letter prefix before '-' or '_' in a response ID.
-var idFamily = regexp.MustCompile(`^([A-Za-z]+)[-_]`)
+var idFamily = compiled(`^([A-Za-z]+)[-_]`)
 
 // Upstream identifies the backend provider from a router reply's "provider" field or response ID prefix.
 func Upstream(reply map[string]any) string {
@@ -192,7 +191,7 @@ func Upstream(reply map[string]any) string {
 		return name
 	}
 	if id, ok := reply["id"].(string); ok {
-		if m := idFamily.FindStringSubmatch(id); m != nil {
+		if m := idFamily().FindStringSubmatch(id); m != nil {
 			return m[1]
 		}
 	}

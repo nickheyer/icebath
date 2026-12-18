@@ -3,7 +3,6 @@ package tools
 import (
 	"fmt"
 	"maps"
-	"regexp"
 	"slices"
 	"strings"
 	"unicode"
@@ -20,9 +19,10 @@ import (
 // shown, and the program an interpreter runs inline is never masked, so a secret name inside code cannot hide the code. An argument is
 // quoted when it would not read back as exactly that one argument, and one holding control or invisible code points is a $'...' word.
 
+// urlPattern matches a URL with a scheme, and needsQuote matches a character that keeps an argument from reading back as one word.
 var (
-	urlPattern = regexp.MustCompile(`\b[A-Za-z][A-Za-z0-9+.-]*://\S+`)
-	needsQuote = regexp.MustCompile("[\\s'\"\\\\;|&$`<>(){}]")
+	urlPattern = lazyRegexp(`\b[A-Za-z][A-Za-z0-9+.-]*://\S+`)
+	needsQuote = lazyRegexp("[\\s'\"\\\\;|&$`<>(){}]")
 )
 
 // secretWords end a flag or query name segment when its value is a secret, after camelCase and snake_case fold to kebab case.
@@ -441,7 +441,7 @@ func maskURL(link string) string {
 }
 
 func maskURLs(text string) string {
-	return urlPattern.ReplaceAllStringFunc(text, maskURL)
+	return urlPattern().ReplaceAllStringFunc(text, maskURL)
 }
 
 // scrub shows one value as written with named secrets in URLs masked, never cut. Tabs and line breaks become escapes because the card
@@ -504,7 +504,7 @@ func word(arg string) string {
 		b.WriteString("'")
 		return b.String()
 	}
-	if shown == "" || needsQuote.MatchString(shown) {
+	if shown == "" || needsQuote().MatchString(shown) {
 		return "'" + strings.ReplaceAll(shown, "'", `'"'"'`) + "'"
 	}
 	return shown

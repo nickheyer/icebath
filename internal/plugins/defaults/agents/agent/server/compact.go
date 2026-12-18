@@ -270,16 +270,14 @@ func (a *Agent) weigher(ctx context.Context, r *run, store sessions.Store, setti
 	if built != nil {
 		head = *built
 	} else {
-		if text, err := store.SystemPrompt(ctx, r.sessionID()); err == nil {
-			head.text = text
-		}
+		head.text, head.spans = heldPrompt(ctx, store, r.sessionID())
 		head.prefill, _ = a.examples.of(r.sessionID(), r.bareSettings(), settings, r.shell())
 		head.overlay = agentprompt.Overlay(settings, r.shell())
 		if c := r.subagent(); c != nil {
 			head.overlay = c.prompt
 		}
 	}
-	start := head.messages(route, route)
+	start := head.messages(settings, route, route)
 	var definitions []map[string]any
 	if last != nil && last.request != nil {
 		definitions = last.request.Tools
@@ -288,7 +286,7 @@ func (a *Agent) weigher(ctx context.Context, r *run, store sessions.Store, setti
 		if len(messages) == 0 {
 			return 0
 		}
-		return requestTokens(p, noted(start, messages), sent(messages), definitions)
+		return requestTokens(p, noted(settings, route, start, messages), sent(messages), definitions)
 	}
 }
 

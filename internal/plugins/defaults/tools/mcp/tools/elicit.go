@@ -20,6 +20,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/dlclark/regexp2/v2"
+	"github.com/dlclark/regexp2/v2/syntax"
 	"github.com/rs/zerolog/log"
 	"golang.org/x/net/idna"
 	"golang.org/x/net/publicsuffix"
@@ -318,7 +319,7 @@ func formFields(params *mcp.ElicitParams) ([]*formField, *mcp.RPCError) {
 			return nil, invalid("property %q of requestedSchema has type %q outside string, number, integer, boolean and enum array", name, kind)
 		}
 		if pattern, ok := spec["pattern"].(string); ok && pattern != "" {
-			re, err := regexp2.Compile(pattern, regexp2.ECMAScript)
+			re, err := schemaPattern(pattern)
 			if err != nil {
 				return nil, invalid("pattern of property %q does not compile: %v", name, err)
 			}
@@ -675,3 +676,683 @@ func (e *elicitor) Done(id string) <-chan struct{} {
 }
 
 func (e *elicitor) Wait() time.Duration { return e.config.Timeout }
+
+// schemaPattern compiles a JSON Schema pattern the way regexp2 compiles it with the ECMAScript option. It compiles the narrowed
+// rewrite of the pattern, which matches the same strings without making regexp2 visit every code point of a wide character set, and
+// compiles the pattern as written when the rewrite does not compile, so an invalid pattern reports the error regexp2 gives for it.
+func schemaPattern(pattern string) (*regexp2.Regexp, error) {
+	if narrow, ok := narrowed(pattern); ok && narrow != pattern {
+		if re, err := regexp2.Compile(narrow, regexp2.ECMAScript); err == nil {
+			return re, nil
+		}
+	}
+	return regexp2.Compile(pattern, regexp2.ECMAScript)
+}
+
+// wideRunes is the code point count above which narrowed rewrites a character class. Compiling a class makes regexp2 visit each
+// code point of its ranges when it folds case, or when it tests whether a loop overlaps the set after it, which stays within
+// microseconds below this count.
+const wideRunes = 1 << 12
+
+// Negated classes that replace the ECMAScript shorthands \S, \D and \W and the dot outside the s option. Each lists the few code points
+// the shorthand leaves out instead of the many it holds. notSpace and notNewline hold the same characters with and without the i
+// option, because no space or line break has case variants and folding the shorthand adds every variant inside the ranges it already
+// holds. With the i option regexp2 adds to \W the variants k, K, s and S of U+212A and U+017F, so notWordFolded leaves those four
+// letters out of the word characters it excludes. notDigit replaces \D only without the i option, and foldedNonDigits with it.
+const (
+	notSpace      = `[^\s]`
+	notDigit      = `[^\d]`
+	notWord       = `[^\w]`
+	notWordFolded = `[^0-9A-JL-RT-Z_a-jl-rt-z]`
+	notNewline    = `[^\n\r]`
+)
+
+// foldedNonDigits returns what the ECMAScript \D matches under the i option, written as a case-sensitive class. regexp2 folds \D as
+// the two ranges around the digits, walking the upper one from U+003A. The first variant it adds, a for A, makes canonicalize turn the
+// set negated with the digits left out, so a stays held and every variant added after it is left out. Every case orbit other than
+// {A, a} lies at or above B, so all of its characters are added, and of {A, a} only A is added, when the walk reaches a. The walk
+// over the ranges then resumes past the range holding A, so a is never added. \D under the i option therefore matches every character
+// outside 0 to 9 that has no case variant, and a.
+var foldedNonDigits = sync.OnceValue(func() string {
+	var cased []rune
+	for _, r := range strs.Folding() {
+		if r != 'a' {
+			cased = append(cased, r)
+		}
+	}
+	return `(?:(?-i:[^0-9` + runeRanges(cased) + `]))`
+})
+
+// patternBlank lists the characters regexp2 skips with the x option.
+const patternBlank = "\t\n\v\f\r "
+
+// narrowFlags holds the inline options that change how narrowed reads the rest of a group: i, s, x and u.
+type narrowFlags struct{ fold, single, spaced, uni bool }
+
+// narrower rewrites a pattern token by token, tracking the inline options in force the way regexp2's parser does.
+type narrower struct {
+	src   []rune
+	at    int
+	out   strings.Builder
+	flags narrowFlags
+	// Options in force outside each open group, restored at its closing parenthesis.
+	saved []narrowFlags
+}
+
+// narrowed rewrites pattern, read with the ECMAScript option, into a pattern that matches the same strings and whose character sets
+// regexp2 compiles without visiting every code point of a wide range. It reports false when it cannot read the pattern the way
+// regexp2 does, which happens only for patterns regexp2 rejects.
+func narrowed(pattern string) (string, bool) {
+	n := &narrower{src: []rune(pattern)}
+	for n.at < len(n.src) {
+		if !n.step() {
+			return "", false
+		}
+	}
+	return n.out.String(), true
+}
+
+// step copies or rewrites the token at n.at.
+func (n *narrower) step() bool {
+	at, r := n.at, n.src[n.at]
+	switch {
+	case n.flags.spaced && strings.ContainsRune(patternBlank, r):
+		n.copyTo(at + 1)
+	case n.flags.spaced && r == '#':
+		end := slices.Index(n.src[at:], '\n')
+		if end < 0 {
+			end = len(n.src) - at
+		}
+		n.copyTo(at + end)
+	case r == '(' && n.is(at+1, '?') && n.is(at+2, '#'):
+		end := slices.Index(n.src[at:], ')')
+		if end < 0 {
+			return false
+		}
+		n.copyTo(at + end + 1)
+	case r == '\\':
+		return n.escape()
+	case r == '[':
+		return n.class()
+	case r == '(':
+		return n.open()
+	case r == ')':
+		if len(n.saved) == 0 {
+			return false
+		}
+		n.flags, n.saved = n.saved[len(n.saved)-1], n.saved[:len(n.saved)-1]
+		n.copyTo(at + 1)
+	case r == '.' && !n.flags.single:
+		n.write(notNewline, at+1)
+	default:
+		n.copyTo(at + 1)
+	}
+	return true
+}
+
+// is reports whether the pattern holds r at offset at.
+func (n *narrower) is(at int, r rune) bool {
+	return at < len(n.src) && n.src[at] == r
+}
+
+// copyTo copies the pattern from n.at up to end.
+func (n *narrower) copyTo(end int) {
+	n.out.WriteString(string(n.src[n.at:end]))
+	n.at = end
+}
+
+// write writes text in place of the pattern from n.at up to end.
+func (n *narrower) write(text string, end int) {
+	n.out.WriteString(text)
+	n.at = end
+}
+
+// escape copies the escape at n.at, rewriting the shorthands whose ECMAScript classes reach the top of the code space.
+func (n *narrower) escape() bool {
+	at := n.at
+	if at+1 >= len(n.src) {
+		return false
+	}
+	switch n.src[at+1] {
+	case 'S':
+		n.write(notSpace, at+2)
+	case 'D':
+		if n.flags.fold {
+			n.write(foldedNonDigits(), at+2)
+		} else {
+			n.write(notDigit, at+2)
+		}
+	case 'W':
+		if n.flags.fold {
+			n.write(notWordFolded, at+2)
+		} else {
+			n.write(notWord, at+2)
+		}
+	default:
+		n.copyTo(escapeEnd(n.src, at))
+	}
+	return true
+}
+
+// escapeEnd returns the offset after the escape at src[at]. An escape is two characters long, except a \c control escape, whose letter
+// regexp2 also consumes. Longer escapes such as \x41 end in characters that narrowed reads as ordinary ones.
+func escapeEnd(src []rune, at int) int {
+	if src[at+1] == 'c' && at+2 < len(src) && controlLetter(src[at+2]) {
+		return at + 3
+	}
+	return at + 2
+}
+
+// controlLetter reports whether regexp2 reads r after \c as the letter of a control character.
+func controlLetter(r rune) bool {
+	return r >= '@' && r <= '_' || r >= 'a' && r <= 'z'
+}
+
+// open copies the group opening at n.at. It saves the options in force for the group's closing parenthesis and applies the options
+// the opening sets. An opening that only sets options, such as (?i), changes them for the rest of the enclosing group.
+func (n *narrower) open() bool {
+	at := n.at
+	if !n.is(at+1, '?') || n.is(at+2, ')') {
+		n.saved = append(n.saved, n.flags)
+		n.copyTo(at + 1)
+		return true
+	}
+	if at+2 >= len(n.src) {
+		return false
+	}
+	switch kind := n.src[at+2]; kind {
+	case ':', '=', '!', '>':
+		n.saved = append(n.saved, n.flags)
+		n.copyTo(at + 3)
+	case '(':
+		// The condition of a conditional opens as a group of its own.
+		n.saved = append(n.saved, n.flags)
+		n.copyTo(at + 2)
+	case '<', '\'':
+		if kind == '<' && (n.is(at+3, '=') || n.is(at+3, '!')) {
+			n.saved = append(n.saved, n.flags)
+			n.copyTo(at + 4)
+			return true
+		}
+		closing := '>'
+		if kind == '\'' {
+			closing = '\''
+		}
+		end := slices.Index(n.src[at+3:], closing)
+		if end < 0 {
+			return false
+		}
+		n.saved = append(n.saved, n.flags)
+		n.copyTo(at + 3 + end + 1)
+	default:
+		end, flags := optionLetters(n.src, at+2, n.flags)
+		switch {
+		case n.is(end, ')'):
+			n.flags = flags
+		case n.is(end, ':'):
+			n.saved = append(n.saved, n.flags)
+			n.flags = flags
+		default:
+			return false
+		}
+		n.copyTo(end + 1)
+	}
+	return true
+}
+
+// optionLetters applies the option letters that start at src[at] to flags the way regexp2's scanOptions does, and returns the offset
+// after them with the resulting flags.
+func optionLetters(src []rune, at int, flags narrowFlags) (int, narrowFlags) {
+	on := true
+	for ; at < len(src); at++ {
+		switch src[at] {
+		case '-':
+			on = false
+		case '+':
+			on = true
+		case 'i', 'I':
+			flags.fold = on
+		case 's', 'S':
+			flags.single = on
+		case 'x', 'X':
+			flags.spaced = on
+		case 'u', 'U':
+			flags.uni = on
+		case 'm', 'M', 'n', 'N':
+		default:
+			return at, flags
+		}
+	}
+	return at, flags
+}
+
+// class copies the character class at n.at, rewritten when compiling it would visit every code point of a wide range.
+func (n *narrower) class() bool {
+	c, ok := classAt(n.src, n.at, n.flags.uni)
+	if !ok {
+		return false
+	}
+	text, ok := c.narrowed(n.src, n.flags)
+	if !ok {
+		return false
+	}
+	n.write(text, c.end)
+	return true
+}
+
+// runeSpan is a half-open range of rune offsets into a pattern.
+type runeSpan struct{ from, to int }
+
+// charClass locates a character class in a pattern and the parts narrowed rewrites.
+type charClass struct {
+	// Offsets of the opening '[' and after the closing ']'.
+	start, end int
+	negated    bool
+	// Body after the opening '[' and any '^', up to a subtraction or the closing ']'.
+	main runeSpan
+	// Subtraction class with its brackets, when subbed.
+	subbed bool
+	sub    runeSpan
+	// Category escapes inside main.
+	cats []runeSpan
+}
+
+// classAt reads the class that opens at src[at] the way regexp2's scanCharSet reads it with the ECMAScript option, and reports false
+// when the class does not close or holds a category where regexp2 rejects one. u is whether the u option is in force.
+func classAt(src []rune, at int, u bool) (charClass, bool) {
+	c := charClass{start: at}
+	j := at + 1
+	if j < len(src) && src[j] == '^' {
+		c.negated = true
+		j++
+	}
+	c.main.from = j
+	first, inRange := true, false
+	for ; j < len(src); first = false {
+		r, from := src[j], j
+		j++
+		translated := false
+		if r == ']' {
+			// A ']' closes the class, also as its first character, which ECMAScript reads as the empty class.
+			if !c.subbed {
+				c.main.to = from
+			}
+			c.end = j
+			return c, true
+		}
+		if r == '\\' && j < len(src) {
+			switch letter := src[j]; letter {
+			case 'd', 'D', 's', 'S', 'w', 'W':
+				j++
+				inRange = false
+				continue
+			case '-':
+				j++
+				continue
+			case 'p', 'P':
+				j++
+				if !u && letter == 'p' {
+					// Without the u option \p is the letter p, which can still open a range ending at the raw character after '-'.
+					if inRange {
+						inRange = false
+					} else if len(src)-j >= 2 && src[j] == '-' && src[j+1] != ']' {
+						j += 2
+					}
+					continue
+				}
+				end, ok := propertyEnd(src, j, u)
+				if !ok || inRange {
+					return charClass{}, false
+				}
+				c.cats = append(c.cats, runeSpan{from, end})
+				j = end
+				continue
+			default:
+				j = escapeEnd(src, from)
+				translated = true
+			}
+		} else if r == '[' && j < len(src) && src[j] == ':' && !inRange {
+			// regexp2 skips a [:name:] form outside a range and keeps its '[' as a character.
+			k := j + 1
+			if len(src)-k > 1 && src[k] == '^' {
+				k++
+			}
+			for k < len(src) && syntax.IsWordChar(src[k]) {
+				k++
+			}
+			if len(src)-k >= 2 && src[k] == ':' && src[k+1] == ']' {
+				j = k + 2
+			}
+		}
+		subtraction := -1
+		switch {
+		case inRange:
+			inRange = false
+			if r == '[' && !translated && !first {
+				c.main.to, subtraction = from-1, from
+			}
+		case len(src)-j >= 2 && src[j] == '-' && src[j+1] != ']':
+			inRange = true
+			j++
+		case len(src)-j >= 1 && r == '-' && !translated && src[j] == '[' && !first:
+			c.main.to, subtraction = from, j
+		}
+		if subtraction >= 0 {
+			sub, ok := classAt(src, subtraction, u)
+			if !ok {
+				return charClass{}, false
+			}
+			c.subbed, c.sub, j = true, runeSpan{subtraction, sub.end}, sub.end
+			if j < len(src) && src[j] != ']' {
+				return charClass{}, false
+			}
+		}
+	}
+	return charClass{}, false
+}
+
+// propertyEnd returns the offset after the name of a \p or \P escape whose letter ends just before src[at], following regexp2's
+// parseProperty: one letter, or a name in braces, which is the only form ECMAScript allows with the u option.
+func propertyEnd(src []rune, at int, u bool) (int, bool) {
+	if at < len(src) && src[at] != '{' && !u {
+		return at + 1, true
+	}
+	if len(src)-at < 3 || src[at] != '{' {
+		return 0, false
+	}
+	k := at + 1
+	for k < len(src) && (syntax.IsWordChar(src[k]) || src[k] == '-' || src[k] == '=') {
+		k++
+	}
+	if k >= len(src) || src[k] != '}' {
+		return 0, false
+	}
+	return k + 1, true
+}
+
+// narrowed returns the class c as written, or rewritten so that regexp2 meets its ranges only inside a subtraction, which it lowercases
+// with one table lookup per range and never walks. The class [^\uD800-[^body]] holds the characters of body, because U+D800 never
+// occurs in a decoded string. A class stays as written when regexp2 does not walk it or when the rewrite could not be shown to hold
+// exactly the characters regexp2 holds for it.
+//
+// regexp2 canonicalizes the ranges of a class after every addition. A positive set without a category or a subtraction whose ranges
+// leave out one run away from both ends, only U+0000, or only U+10FFFF turns negated there, and every later addition is then left out
+// instead of held. narrowed takes the set regexp2 holds after the scan from regexp2's own parser, so a class whose set turned negated
+// while scanning is rewritten from the ranges it then holds, and foldedClass rules out a turn while lowercasing or folding.
+func (c charClass) narrowed(src []rune, flags narrowFlags) (string, bool) {
+	text, main := string(src[c.start:c.end]), string(src[c.main.from:c.main.to])
+	if len(c.cats) > 0 {
+		// regexp2 never walks the categories of a class, and one in a class decides its case-insensitive membership from category tables.
+		return text, true
+	}
+	listing := `[` + main + `]`
+	if c.negated {
+		listing = `[^` + main + `]`
+	}
+	ranges, negated, ok := scannedRanges(listing, flags)
+	if !ok || runeCount(ranges) <= wideRunes {
+		return text, true
+	}
+	if !flags.fold {
+		// Without the i option regexp2 walks a set only to test a loop for overlap, and never a negated one or one with a subtraction.
+		if negated || c.subbed {
+			return text, true
+		}
+		return `[^\uD800-[^` + main + `]]`, true
+	}
+	body := main
+	if negated && !c.negated {
+		// The set turned negated while scanning: regexp2 lowercases and folds the ranges it holds from then on.
+		body = writtenRanges(ranges)
+	}
+	held, ok := foldedClass(body, ranges, negated || c.subbed, flags)
+	if !ok {
+		return text, true
+	}
+	lead := ""
+	if c.subbed {
+		// regexp2 lowercases a subtraction without folding it, and [\s\S-[...]] holds every character the subtraction does not remove.
+		lead = `(?=[\s\S-` + string(src[c.sub.from:c.sub.to]) + `])`
+	}
+	switch {
+	case negated:
+		return `(?:` + lead + `(?!` + held + `)[^\uD800])`, true
+	case lead != "":
+		return `(?:` + lead + held + `)`, true
+	default:
+		return held, true
+	}
+}
+
+// scannedRanges parses listing, a class read with the ECMAScript option and without the i option, and returns the ranges regexp2's
+// set holds after scanning it and whether the set is negated. The scan adds the same ranges with the i option. It reports false when
+// the set holds every character or its ranges cannot be read.
+func scannedRanges(listing string, flags narrowFlags) ([][2]rune, bool, bool) {
+	set, ok := parsedSet(listing, ecmaOptions(false, flags.uni))
+	if !ok || set.IsAnything() {
+		return nil, false, false
+	}
+	// Each member of a class adds at most eleven ranges, so the set holds fewer ranges than this bound.
+	for n := 1; n <= 16*len(listing)+16; n++ {
+		if found := set.GetIfNRanges(n); found != nil {
+			ranges := make([][2]rune, len(found))
+			for i, r := range found {
+				ranges[i] = [2]rune{r.First, r.Last}
+			}
+			return ranges, set.IsNegated(), true
+		}
+	}
+	return nil, false, false
+}
+
+// foldedClass returns a matcher for the characters regexp2 holds for a class body under the i option before any negation or
+// subtraction, and false when that cannot be shown exact. regexp2 lowercases the ranges of the body, which [^\uD800-[^body]]
+// reproduces without walking them, then walks every range and adds the case variants of its characters one at a time, which
+// foldedClass lists in a case-sensitive class.
+//
+// ranges are the ranges regexp2 holds after scanning the class, and steady reports that the set is negated or has a subtraction,
+// which keeps it from turning negated. Otherwise every set from the ranges lowercased to the folded result must keep away from the
+// shapes that turn it negated (steadyGrowth). Adding a variant whose two neighbours are held merges two ranges while regexp2 walks
+// them by position, which skips the range after the one it walks, so a body where that can happen stays as written.
+func foldedClass(body string, ranges [][2]rune, steady bool, flags narrowFlags) (string, bool) {
+	held := `[^\uD800-[^` + body + `]]`
+	lower, ok := parsedSet(held, ecmaOptions(true, flags.uni))
+	if !ok {
+		return "", false
+	}
+	var variants []rune
+	for _, r := range strs.Folding() {
+		if lower.CharIn(r) {
+			continue
+		}
+		for v := unicode.SimpleFold(r); v != r; v = unicode.SimpleFold(v) {
+			if lower.CharIn(v) {
+				variants = append(variants, r)
+				break
+			}
+		}
+	}
+	folded := func(r rune) bool {
+		if lower.CharIn(r) {
+			return true
+		}
+		_, found := slices.BinarySearch(variants, r)
+		return found
+	}
+	for _, v := range variants {
+		if folded(v-1) && folded(v+1) {
+			return "", false
+		}
+	}
+	if !steady && !steadyGrowth(lowerSingles(ranges), folded) {
+		return "", false
+	}
+	if len(variants) == 0 {
+		return held, true
+	}
+	return `(?:` + held + `|(?-i:[` + runeRanges(variants) + `]))`, true
+}
+
+// steadyGrowth reports whether no set holding every character of kept and held by folded can take a shape regexp2's canonicalize
+// turns negated: one run left out away from both ends, which holds U+0000 and U+10FFFF, only U+0000 left out, which holds U+10FFFF,
+// or only U+10FFFF left out, which holds U+10FFFE. A positive set grows from kept to folded while regexp2 lowercases and folds it, so
+// when folded holds neither U+10FFFF nor U+10FFFE no step can take a shape. Otherwise a character of kept between the first and last
+// characters folded leaves out keeps every step from leaving out a single run or a single character.
+func steadyGrowth(kept [][2]rune, folded func(rune) bool) bool {
+	if !folded(unicode.MaxRune) && !folded(unicode.MaxRune-1) {
+		return true
+	}
+	first, last, ok := excludedBounds(kept, folded)
+	return ok && slices.ContainsFunc(kept, func(k [2]rune) bool { return max(k[0], first+1) <= min(k[1], last-1) })
+}
+
+// excludedBounds returns the first and last characters that folded leaves out, which all lie outside kept, and false when folded holds
+// every character. Outside kept folded holds only case variants and lowercase images, so each scan stops after a few thousand steps.
+func excludedBounds(kept [][2]rune, folded func(rune) bool) (rune, rune, bool) {
+	gaps := gapsOf(kept)
+	first, found := rune(0), false
+	for _, gap := range gaps {
+		for r := gap[0]; r <= gap[1] && !found; r++ {
+			first, found = r, !folded(r)
+		}
+		if found {
+			break
+		}
+	}
+	if !found {
+		return 0, 0, false
+	}
+	for i := len(gaps) - 1; i >= 0; i-- {
+		for r := gaps[i][1]; r >= gaps[i][0]; r-- {
+			if !folded(r) {
+				return first, r, true
+			}
+		}
+	}
+	return first, first, true
+}
+
+// lowerSingles returns ranges, which are in order, with each single character replaced by its lowercase the way regexp2 starts
+// lowercasing a class, sorted and merged.
+func lowerSingles(ranges [][2]rune) [][2]rune {
+	out := make([][2]rune, 0, len(ranges))
+	for _, r := range ranges {
+		if r[0] == r[1] {
+			lower := unicode.ToLower(r[0])
+			r = [2]rune{lower, lower}
+		}
+		out = append(out, r)
+	}
+	slices.SortFunc(out, func(a, b [2]rune) int { return cmp.Compare(a[0], b[0]) })
+	merged := out[:0]
+	for _, r := range out {
+		if n := len(merged); n > 0 && r[0] <= merged[n-1][1]+1 {
+			merged[n-1][1] = max(merged[n-1][1], r[1])
+			continue
+		}
+		merged = append(merged, r)
+	}
+	return merged
+}
+
+// gapsOf returns the runs of characters that ranges, which are in order and apart, leave out.
+func gapsOf(ranges [][2]rune) [][2]rune {
+	var gaps [][2]rune
+	next := rune(0)
+	for _, r := range ranges {
+		if r[0] > next {
+			gaps = append(gaps, [2]rune{next, r[0] - 1})
+		}
+		next = r[1] + 1
+	}
+	if next <= unicode.MaxRune {
+		gaps = append(gaps, [2]rune{next, unicode.MaxRune})
+	}
+	return gaps
+}
+
+// runeCount returns how many characters ranges cover.
+func runeCount(ranges [][2]rune) int {
+	n := 0
+	for _, r := range ranges {
+		n += int(r[1]-r[0]) + 1
+	}
+	return n
+}
+
+// writtenRanges writes ranges as the members of a class.
+func writtenRanges(ranges [][2]rune) string {
+	var b strings.Builder
+	for _, r := range ranges {
+		b.WriteString(classRune(r[0]))
+		if r[1] > r[0] {
+			b.WriteByte('-')
+			b.WriteString(classRune(r[1]))
+		}
+	}
+	return b.String()
+}
+
+// parsedSet parses pattern with regexp2's parser and returns the first character set in its tree.
+func parsedSet(pattern string, options syntax.RegexOptions) (*syntax.CharSet, bool) {
+	tree, err := syntax.Parse(pattern, syntax.ParseOptions{RegexOptions: options})
+	if err != nil {
+		return nil, false
+	}
+	return firstSet(tree.Root)
+}
+
+// firstSet returns the first character set in a depth-first walk from node.
+func firstSet(node *syntax.RegexNode) (*syntax.CharSet, bool) {
+	if node == nil {
+		return nil, false
+	}
+	if node.Set != nil {
+		return node.Set, true
+	}
+	for _, child := range node.Children {
+		if set, ok := firstSet(child); ok {
+			return set, true
+		}
+	}
+	return nil, false
+}
+
+// ecmaOptions returns the regexp2 parser options for the ECMAScript option with the i and u options as given.
+func ecmaOptions(fold, uni bool) syntax.RegexOptions {
+	options := syntax.ECMAScript
+	if fold {
+		options |= syntax.IgnoreCase
+	}
+	if uni {
+		options |= syntax.Unicode
+	}
+	return options
+}
+
+// runeRanges writes ascending runes as character class ranges.
+func runeRanges(runes []rune) string {
+	var b strings.Builder
+	for i := 0; i < len(runes); {
+		j := i
+		for j+1 < len(runes) && runes[j+1] == runes[j]+1 {
+			j++
+		}
+		b.WriteString(classRune(runes[i]))
+		if j > i {
+			b.WriteByte('-')
+			b.WriteString(classRune(runes[j]))
+		}
+		i = j + 1
+	}
+	return b.String()
+}
+
+// classRune writes r for a character class: a \u escape inside the Basic Multilingual Plane, which the ECMAScript option reads
+// without the u option, and the character itself above it.
+func classRune(r rune) string {
+	if r <= 0xFFFF {
+		return fmt.Sprintf(`\u%04X`, r)
+	}
+	return string(r)
+}

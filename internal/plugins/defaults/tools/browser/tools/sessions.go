@@ -204,7 +204,7 @@ func (r *registrant) screenTarget(ctx context.Context, cfg *config.Config) (stri
 		return "", launchOptions{}, false
 	}
 	dir := botdesktop.ProfileDir(cfg)
-	return "profile:" + dir, launchOptions{exe: r.desktop.Executable(cfg), dir: dir, extra: slices.Clone(botdesktop.SharedArgs)}, true
+	return "profile:" + dir, launchOptions{exe: r.desktop.Executable(cfg), dir: dir, extra: botdesktop.SharedArgs()}, true
 }
 
 // launchTarget returns the launcher key, options, and sharing flag for a local Chromium launch.
@@ -544,41 +544,6 @@ func (r *registrant) cleanupTask(ctx context.Context, cfg *config.Config, task s
 		r.supervisors.stop(task)
 		r.forgetKey(task, true, false)
 		r.exec.forget(task)
-	}
-}
-
-// releaseSession tears down browser sessions owned by session across every profile holding state for it.
-func (r *registrant) releaseSession(ctx context.Context, session string) {
-	task := cmp.Or(session, "default")
-	seen := map[string]*config.Config{}
-	r.sessions.mu.Lock()
-	for _, key := range r.sessions.order {
-		if key != task && ownerOf(key) != task {
-			continue
-		}
-		owner := r.sessions.owners[key]
-		if owner == nil {
-			if s := r.sessions.byKey[key]; s != nil {
-				owner = s.cfg
-			}
-		}
-		if owner == nil {
-			trimmed := strings.TrimSuffix(key, localSuffix)
-			if i := strings.LastIndex(trimmed, "@"); i >= 0 && r.config != nil {
-				owner, _ = r.config.Of(trimmed[i+1:])
-			}
-		}
-		if owner != nil {
-			seen[owner.Profile()] = owner
-		}
-	}
-	r.sessions.mu.Unlock()
-	if len(seen) == 0 {
-		r.cleanupTask(ctx, r.config, session)
-		return
-	}
-	for _, cfg := range seen {
-		r.cleanupTask(ctx, cfg, session)
 	}
 }
 

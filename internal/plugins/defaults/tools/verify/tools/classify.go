@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"github.com/nickheyer/icebath/v2/internal/approvals/shell"
@@ -22,13 +23,14 @@ const summaryChars = 2000
 var (
 	// adHocPrefixes identifies temporary verification scripts created when a project defines no checks.
 	adHocPrefixes = []string{"icebath-verify-", "icebath-ad-hoc-"}
-	exeSuffix     = regexp.MustCompile(`(?i)\.(?:exe|bat|cmd)$`)
+	// Windows program suffixes, which interpreterOf drops.
+	exeSuffix = lazyRegexp(`(?i)\.(?:exe|bat|cmd)$`)
 	// Interpreters besides the shells, which the approvals reader names.
-	interpreter = regexp.MustCompile(`^(?:python3|python|node|ruby|perl|py)(?:[0-9]+(?:\.[0-9]+)*)?$`)
-	version     = regexp.MustCompile(`[0-9.]+$`)
+	interpreter = lazyRegexp(`^(?:python3|python|node|ruby|perl|py)(?:[0-9]+(?:\.[0-9]+)*)?$`)
+	version     = lazyRegexp(`[0-9.]+$`)
 	// Python flags after which the next argument is still the target module.
-	harmlessFlag = regexp.MustCompile(`^-(?:[IBuEsSOd]+|3(?:\.\d+)?|[WX].*)$`)
-	dotSlash     = regexp.MustCompile(`^(?:\./)+`)
+	harmlessFlag = lazyRegexp(`^-(?:[IBuEsSOd]+|3(?:\.\d+)?|[WX].*)$`)
+	dotSlash     = lazyRegexp(`^(?:\./)+`)
 	// Arguments that indicate a targeted test run rather than the full suite.
 	targetExtensions = []string{".py", ".js", ".jsx", ".ts", ".tsx", ".rs", ".go", ".java"}
 	targetPrefixes   = []string{"test_", "tests", "spec", "__tests__"}
@@ -48,6 +50,11 @@ var (
 	// Wrappers that run their command in place and hand back its exit status, by the name the approvals reader reads them under.
 	statusWrappers = []string{"env", "command", "time", "timeout", "nice", "nohup", "stdbuf"}
 )
+
+// lazyRegexp returns an accessor that compiles expr on first use and returns the same regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 // segment represents one top-level command in a shell line and its trailing control operator.
 type segment struct {
@@ -214,9 +221,10 @@ func canonicalWords(canonical string) []string {
 		return nil
 	}
 	var out []string
+	leading := dotSlash()
 	for _, w := range words {
 		if w != "" {
-			out = append(out, dotSlash.ReplaceAllString(strings.TrimSpace(w), ""))
+			out = append(out, leading.ReplaceAllString(strings.TrimSpace(w), ""))
 		}
 	}
 	return out
@@ -270,14 +278,14 @@ func base(word string) string {
 // interpreterOf returns the normalized interpreter family for word, or "" if unrecognized. Shell names are normalized via the approvals
 // reader across paths, version suffixes, and restricted-shell variants.
 func interpreterOf(word string) string {
-	name := exeSuffix.ReplaceAllString(dotSlash.ReplaceAllString(base(word), ""), "")
+	name := exeSuffix().ReplaceAllString(dotSlash().ReplaceAllString(base(word), ""), "")
 	if family, ok := shell.ShellName(name); ok {
 		return family
 	}
-	if !interpreter.MatchString(name) {
+	if !interpreter().MatchString(name) {
 		return ""
 	}
-	if family := version.ReplaceAllString(name, ""); family != "py" {
+	if family := version().ReplaceAllString(name, ""); family != "py" {
 		return family
 	}
 	return "python"
@@ -286,16 +294,17 @@ func interpreterOf(word string) string {
 // normalize canonicalizes command tokens by stripping "./", normalizing interpreter families, and dropping harmless Python flags.
 func normalize(words []string) []string {
 	out := make([]string, 0, len(words))
+	leading, harmless := dotSlash(), harmlessFlag()
 	for i := 0; i < len(words); {
 		family := interpreterOf(words[i])
 		if family != "" {
 			out = append(out, family)
 		} else {
-			out = append(out, dotSlash.ReplaceAllString(words[i], ""))
+			out = append(out, leading.ReplaceAllString(words[i], ""))
 		}
 		i++
 		if family == "python" {
-			for i < len(words) && harmlessFlag.MatchString(words[i]) {
+			for i < len(words) && harmless.MatchString(words[i]) {
 				if words[i] == "-W" || words[i] == "-X" {
 					i += 2
 				} else {

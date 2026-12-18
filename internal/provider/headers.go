@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/spf13/cast"
 
@@ -62,13 +63,17 @@ func (a Additions) Values() url.Values {
 }
 
 // controlled lists transport-managed HTTP headers that custom headers cannot override.
-var controlled = map[string]bool{"content-type": true, "content-length": true, "content-encoding": true, "transfer-encoding": true,
-	"accept-encoding": true, "host": true, "connection": true, "keep-alive": true, "upgrade": true, "te": true, "trailer": true, "expect": true,
-	"accept": true, "anthropic-version": true, "x-amz-date": true, "x-amz-security-token": true, "x-amz-content-sha256": true}
+var controlled = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{"content-type": true, "content-length": true, "content-encoding": true, "transfer-encoding": true,
+		"accept-encoding": true, "host": true, "connection": true, "keep-alive": true, "upgrade": true, "te": true, "trailer": true, "expect": true,
+		"accept": true, "anthropic-version": true, "x-amz-date": true, "x-amz-security-token": true, "x-amz-content-sha256": true}
+})
 
 // credentialHeaders lists headers used for request authentication, which custom headers can set only without a provider account key.
-var credentialHeaders = map[string]bool{"authorization": true, "x-api-key": true, "api-key": true, "x-goog-api-key": true,
-	"proxy-authorization": true}
+var credentialHeaders = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{"authorization": true, "x-api-key": true, "api-key": true, "x-goog-api-key": true,
+		"proxy-authorization": true}
+})
 
 // Betas is the Anthropic beta header name; custom values are merged with icebath-negotiated betas.
 const Betas = "anthropic-beta"
@@ -91,11 +96,13 @@ const (
 const AnthropicVersion = "2023-06-01"
 
 // keyCarriers maps each KeyHeader variant to its HTTP header name.
-var keyCarriers = map[KeyHeader]string{KeyBearer: "Authorization", KeyXAPIKey: "X-Api-Key", KeyAPIKey: "Api-Key", KeyGoogAPIKey: "X-Goog-Api-Key"}
+var keyCarriers = sync.OnceValue(func() map[KeyHeader]string {
+	return map[KeyHeader]string{KeyBearer: "Authorization", KeyXAPIKey: "X-Api-Key", KeyAPIKey: "Api-Key", KeyGoogAPIKey: "X-Goog-Api-Key"}
+})
 
 // Known reports whether h is a recognized KeyHeader.
 func (h KeyHeader) Known() bool {
-	_, ok := keyCarriers[h]
+	_, ok := keyCarriers()[h]
 	return ok
 }
 
@@ -109,9 +116,9 @@ func (h KeyHeader) Headers(key string) map[string]string {
 	switch {
 	case key == "":
 	case h == KeyXAPIKey, h == KeyAPIKey, h == KeyGoogAPIKey:
-		out[keyCarriers[h]] = key
+		out[keyCarriers()[h]] = key
 	default:
-		out[keyCarriers[KeyBearer]] = "Bearer " + key
+		out[keyCarriers()[KeyBearer]] = "Bearer " + key
 	}
 	return out
 }
@@ -121,7 +128,7 @@ func (h KeyHeader) Set(header http.Header, key string) {
 	if strings.TrimSpace(key) == "" {
 		return
 	}
-	for _, name := range keyCarriers {
+	for _, name := range keyCarriers() {
 		header.Del(name)
 	}
 	for name, value := range h.Headers(key) {
@@ -132,7 +139,7 @@ func (h KeyHeader) Set(header http.Header, key string) {
 // Controlled reports whether name is a transport-managed header or a credential header when the request already has an API key.
 func Controlled(name string, keyed bool) bool {
 	lower := strings.ToLower(strings.TrimSpace(name))
-	return controlled[lower] || keyed && credentialHeaders[lower]
+	return controlled()[lower] || keyed && credentialHeaders()[lower]
 }
 
 // refusal returns an explanation when an added header is omitted, or empty if the header is allowed.
@@ -145,9 +152,9 @@ func refusal(name, from string, keyed bool) string {
 		return name + " from " + from + " is omitted because icebath sets the response format."
 	case strings.HasPrefix(lower, "x-amz-"):
 		return name + " from " + from + " is omitted because it is part of icebath's AWS request signature."
-	case controlled[lower]:
+	case controlled()[lower]:
 		return name + " from " + from + " is omitted because icebath sets it from the request body and connection."
-	case keyed && credentialHeaders[lower]:
+	case keyed && credentialHeaders()[lower]:
 		return name + " from " + from + " is omitted because it duplicates the provider account's key, which icebath sends in the " +
 			"configured Key header. Change that setting to use another header, or remove the account's key to use only this header."
 	}

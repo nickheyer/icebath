@@ -120,8 +120,8 @@ func (a *API) isBotSession(ctx context.Context, cfg *config.Config, session stri
 
 // botAdmit hands a text-only message aimed at the profile's Bot Session to the bots plugin and waits up to wait for its outcome. It
 // reports false when no bots plugin is registered or the session is not the Bot Session, and refuses attachments aimed at the Bot Session
-// so they never bypass the bot queue, model lock, or loop guard. New requests are refused while the server shuts down or the profile is at
-// its concurrency limit.
+// so they never bypass the bot queue, model lock, or loop guard. New requests are refused while the server shuts down, Emergency Stop is
+// active, or the profile is at its concurrency limit.
 func (a *API) botAdmit(ctx context.Context, cfg *config.Config, session string, ask asking, wait time.Duration) (BotReceipt, BotChats, bool,
 	error) {
 	chats, ok := a.botChats()
@@ -198,6 +198,7 @@ func (a *API) botChatStream(w http.ResponseWriter, r *http.Request, cfg *config.
 	if err != nil || !ours {
 		return false, err
 	}
+	defer a.attend()()
 	if given == "" {
 		headers[sessionHeader] = strs.Filled(receipt.Session, session)
 	}
@@ -303,6 +304,7 @@ func (a *API) botStream(w http.ResponseWriter, r *http.Request, cfg *config.Conf
 	if err != nil || !ours {
 		return false, err
 	}
+	defer a.attend()()
 	out := events(w, map[string]string{sessionHeader: receipt.Session})
 	run := "run_" + strs.Random(12)
 	out.send("run.started", map[string]any{"run_id": run, "session_id": receipt.Session, "delivery_id": receipt.Delivery,

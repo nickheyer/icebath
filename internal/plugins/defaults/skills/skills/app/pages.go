@@ -2,6 +2,7 @@ package app
 
 import (
 	"strings"
+	"sync"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -26,7 +27,7 @@ func skillPages(kit *tui.Kit, service skillsv1connect.SkillsServiceClient, name 
 		{Title: "Skills you changed", About: "Built-in skills you edited, and skills you made yourself", Words: "edited publish export import list repair official",
 			Argument: changedArg},
 		{Title: "Waiting for approval", About: "Skill changes awaiting approval", Words: "pending approve refuse held", Argument: heldArg},
-		{Title: sectionTitles[sections[2]], About: sectionAbouts[sections[2]], Argument: sectionOf + sections[2], Keys: []string{sections[2] + "."}},
+		{Title: sectionTitles()[sections[2]], About: sectionAbouts()[sections[2]], Argument: sectionOf + sections[2], Keys: []string{sections[2] + "."}},
 	}
 	return append(pages, kit.Remembered("skills:"+name, func() []tui.Page { return readPages(kit, service, name) })...)
 }
@@ -46,7 +47,7 @@ func readPages(kit *tui.Kit, service skillsv1connect.SkillsServiceClient, name s
 	held := map[string]bool{sections[0]: response.GetSecrets() > 0, sections[1]: response.GetValues() > 0}
 	for _, key := range sections[:2] {
 		if held[key] {
-			pages = append(pages, tui.Page{Title: sectionTitles[key], About: sectionAbouts[key], Argument: sectionOf + key, Keys: []string{key + "."}})
+			pages = append(pages, tui.Page{Title: sectionTitles()[key], About: sectionAbouts()[key], Argument: sectionOf + key, Keys: []string{key + "."}})
 		}
 	}
 	return pages
@@ -73,11 +74,15 @@ func pagesOf(response *skillsv1.ListResponse, bundles []*skillsv1.Bundle) []tui.
 	return pages
 }
 
-// Fallback titles and descriptions for skill option sections before settings load.
+// Fallback titles and descriptions for skill option sections before settings load, built on first use.
 var (
-	sectionTitles = map[string]string{sections[0]: "Skill secrets", sections[1]: "Skill options", sections[2]: "Skills hub"}
-	sectionAbouts = map[string]string{sections[0]: "API keys and other secrets that your skills need", sections[1]: "Values that your installed skills read",
-		sections[2]: "GitHub authentication for the skills hub"}
+	sectionTitles = sync.OnceValue(func() map[string]string {
+		return map[string]string{sections[0]: "Skill secrets", sections[1]: "Skill options", sections[2]: "Skills hub"}
+	})
+	sectionAbouts = sync.OnceValue(func() map[string]string {
+		return map[string]string{sections[0]: "API keys and other secrets that your skills need", sections[1]: "Values that your installed skills read",
+			sections[2]: "GitHub authentication for the skills hub"}
+	})
 )
 
 // sectionPage opens an option section subpage, folding advanced settings behind a row when numerous.

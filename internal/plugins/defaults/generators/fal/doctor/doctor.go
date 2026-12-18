@@ -22,7 +22,7 @@ func (checks) Checks(*config.Config) []doctor.Check {
 	return []doctor.Check{{Name: "fal.key", Title: "FAL key", Area: doctor.AreaTools, Order: 62, Reach: doctor.Live, Run: key}}
 }
 
-// key asks FAL's model listing, which spends no generation credit, whether the configured key is accepted. No key adds no finding.
+// key checks the configured FAL key with an authenticated pricing request without spending generation credit. It returns nothing when no key is set.
 func key(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	code, configured, err := generate.CheckKey(ctx, cfg)
 	switch {

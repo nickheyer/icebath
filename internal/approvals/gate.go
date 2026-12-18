@@ -767,6 +767,11 @@ func (a *Approvals) answered(ctx context.Context, c Context, p Prompt) outcome {
 	return a.await(ctx, c, p)
 }
 
+// Governing returns the effective approval mode for the session governing c, following c.Lease when present.
+func (a *Approvals) Governing(c Context) string {
+	return a.EffectiveMode(c.Config, a.home(c))
+}
+
 // Bind wires approval callbacks into env for a turn.
 func (a *Approvals) Bind(env *tools.Env, c Context) {
 	env.Gate = func(ctx context.Context, g tools.Gate) error { return a.Gate(ctx, c, g) }
@@ -778,6 +783,7 @@ func (a *Approvals) Bind(env *tools.Env, c Context) {
 		c.Carried = shell.ReadCarried(carried)
 		return a.Command(ctx, c, command, cwd, isolated)
 	}
+	env.Mode = func() string { return a.Governing(c) }
 	env.Lifecycle = func(command, cwd string) string {
 		return a.LifecycleIn(c.Config, command, cwd, true, HostScript(cwd), nil)
 	}

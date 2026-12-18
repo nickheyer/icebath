@@ -25,6 +25,11 @@ func registerSkills(registry *skills.Registry) {
 	registry.Register(source{files: skills.Archive(archive)})
 }
 
+// Ships reports that the bundled skills are only ever seeded.
+func (source) Ships(kind skills.Kind) bool {
+	return kind == skills.Seeded
+}
+
 // Sources returns either the embedded bundled skills archive or the override directory configured for the profile,
 // returning nil if the configured path is not an existing directory.
 func (s source) Sources(cfg *config.Config) []skills.Source {

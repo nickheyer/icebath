@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"io"
 	"os"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -50,12 +49,12 @@ var urlShaped = []string{"*URL*", "*URI*", "*_DSN*", "*PROXY*", "*DATABASE*", "*
 var candidateShaped = []string{"*TOKEN*", "*KEY*", "*SECRET*", "*PASS*", "*PWD*", "*AUTH*", "*BEARER*", "*DSN*", "*CRED*", "*COOKIE*",
 	"*WEBHOOK*", "*_CLIENT_ID", "*UR[LI]*", "*PROXY*", "*DATABASE*", "*CONN*", "*_HOST*"}
 
-var globLetter = regexp.MustCompile(`\[([^]]*)\]|([A-Za-z])`)
+var globLetter = lazyRegexp(`\[([^]]*)\]|([A-Za-z])`)
 
 // anyCase returns glob with every letter as a [Xx] class, so compgen -X matches a name in any case: bash 3.2's compgen ignores
 // nocasematch, which case honours on every version.
 func anyCase(glob string) string {
-	return globLetter.ReplaceAllStringFunc(glob, func(m string) string {
+	return globLetter().ReplaceAllStringFunc(glob, func(m string) string {
 		if strings.HasPrefix(m, "[") {
 			var b strings.Builder
 			b.WriteByte('[')
@@ -310,9 +309,10 @@ func parseRecords(data []byte) ([]declaration, bool) {
 	if len(body) == 0 {
 		return out, true
 	}
+	named := envName()
 	for _, record := range bytes.Split(body, []byte{0}) {
 		name, decl, ok := strings.Cut(string(record), "=")
-		if ok && envName.MatchString(name) {
+		if ok && named.MatchString(name) {
 			out = append(out, declaration{name: name, decl: decl})
 		}
 	}

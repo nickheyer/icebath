@@ -2,7 +2,7 @@ package config
 
 import (
 	"github.com/nickheyer/icebath/v2/internal/config"
-	geminiconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/gemini/config"
+	googleconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/google/config"
 	speechconfig "github.com/nickheyer/icebath/v2/internal/speech/config"
 )
 
@@ -16,7 +16,7 @@ func Register(cfg *config.Config) {
 				Help: "Uses a helper model. A speech model that does not accept the cues gets the plain text.", Default: false},
 			{Key: PersonaFile, Title: "Persona", About: "Text file describing the voice and delivery.",
 				Help: "Use an absolute path or a path relative to the profile folder. Include {transcript} where the spoken text belongs.", Default: "", Advanced: true},
-			{Key: BaseURL, Title: "Address", About: "Gemini speech API URL.", Default: geminiconfig.BaseURL,
+			{Key: BaseURL, Title: "Address", About: "Gemini speech API URL.", Default: googleconfig.BaseURL,
 				Env: []string{BaseURLEnv}, Advanced: true},
 			{Key: MaxTextLength, Title: "Text limit", About: "Maximum characters per Gemini request, including the persona.",
 				Help: "Longer text is split into several requests. Leave empty to use the model's input limit.", Default: 0, Empty: true,

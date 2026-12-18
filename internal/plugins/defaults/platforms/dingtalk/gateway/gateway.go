@@ -66,16 +66,17 @@ func Register(registry *gateway.Registry) {
 }
 
 // numbered matches numbered list items so blank lines can be inserted for DingTalk Markdown rendering.
-var numbered = regexp.MustCompile(`^\d+\.\s`)
+var numbered = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^\d+\.\s`) })
 
 // drawn normalizes Markdown for DingTalk by separating numbered lists with blank lines and unindenting code fences.
 func drawn(markdown string) string {
 	lines := strings.Split(markdown, "\n")
 	out := make([]string, 0, len(lines))
+	item := numbered()
 	for i, line := range lines {
 		trimmed := strings.TrimSpace(line)
 		if i > 0 {
-			if before := strings.TrimSpace(lines[i-1]); before != "" && numbered.MatchString(trimmed) && !numbered.MatchString(before) {
+			if before := strings.TrimSpace(lines[i-1]); before != "" && item.MatchString(trimmed) && !item.MatchString(before) {
 				out = append(out, "")
 			}
 		}

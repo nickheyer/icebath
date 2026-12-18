@@ -23,8 +23,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// kind identifies the Driver extension registration.
-var kind = extensions.KindOf(&computerusev1.Driver{})
+// kind identifies the Driver extension registration, read from the message descriptor on first use.
+var kind = sync.OnceValue(func() string { return extensions.KindOf(&computerusev1.Driver{}) })
 
 // Grant key and user-facing trust description for computer use driver extensions.
 const (
@@ -74,7 +74,7 @@ func (c *Catalog) extension(e *extensions.Extension, key, name string, spec *com
 				return true
 			}
 			var ready computerusev1.DriverReady
-			if err := guest.Ask(ctx, kind, key, &computerusev1.DriverCheck{}, &ready, quickLimit); err != nil {
+			if err := guest.Ask(ctx, kind(), key, &computerusev1.DriverCheck{}, &ready, quickLimit); err != nil {
 				return false
 			}
 			return ready.GetOk()
@@ -156,7 +156,7 @@ func (s site) call(ctx context.Context, cfg *config.Config, request, result prot
 	if err != nil {
 		return err
 	}
-	return guest.Call(ctx, kind, s.key, request, result, limit)
+	return guest.Call(ctx, kind(), s.key, request, result, limit)
 }
 
 // remote is a Backend whose driver runs in an extension.
@@ -207,7 +207,7 @@ func (r *remote) Stop() error {
 	ctx, cancel := context.WithTimeout(context.Background(), quickLimit)
 	defer cancel()
 	var closed computerusev1.DriverClosed
-	if err := guest.Ask(ctx, kind, r.key, &computerusev1.DriverClose{Handle: handle}, &closed, quickLimit); err != nil && !stale(err) {
+	if err := guest.Ask(ctx, kind(), r.key, &computerusev1.DriverClose{Handle: handle}, &closed, quickLimit); err != nil && !stale(err) {
 		return fmt.Errorf("extension %s could not close its computer use session: %w", r.title, err)
 	}
 	return nil

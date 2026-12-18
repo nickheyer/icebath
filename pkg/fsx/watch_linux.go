@@ -23,16 +23,21 @@ const selfMask = unix.IN_DELETE_SELF | unix.IN_MOVE_SELF | unix.IN_ONLYDIR
 // nameMost is the maximum entry filename length returned by inotify.
 const nameMost = 255
 
-// localKinds lists Linux filesystem magic numbers with reliable local inotify delivery
+// localKind reports whether kind is a Linux filesystem magic number with reliable local inotify delivery
 // (ext2-4, Btrfs, XFS, tmpfs, ramfs, F2FS, ZFS, bcachefs, overlayfs, JFS, ReiserFS, NILFS, eCryptfs, FAT, exFAT, NTFS, SquashFS, EROFS).
-var localKinds = map[uint32]bool{0xEF53: true, 0x9123683E: true, 0x58465342: true, 0x01021994: true, 0x858458F6: true, 0xF2F52010: true,
-	0x2FC12FC1: true, 0xCA451A4E: true, 0x794C7630: true, 0x3153464A: true, 0x52654973: true, 0x3434: true, 0xF15F: true, 0x4D44: true,
-	0x2011BAB0: true, 0x5346544E: true, 0x7366746E: true, 0x73717368: true, 0xE0F5E1E2: true}
+func localKind(kind uint32) bool {
+	switch kind {
+	case 0xEF53, 0x9123683E, 0x58465342, 0x01021994, 0x858458F6, 0xF2F52010, 0x2FC12FC1, 0xCA451A4E, 0x794C7630, 0x3153464A, 0x52654973,
+		0x3434, 0xF15F, 0x4D44, 0x2011BAB0, 0x5346544E, 0x7366746E, 0x73717368, 0xE0F5E1E2:
+		return true
+	}
+	return false
+}
 
-// untoldFolder reports whether dir resides on a filesystem outside localKinds where remote or external edits may bypass inotify.
+// untoldFolder reports whether dir resides on a filesystem that localKind refuses, where remote or external edits may bypass inotify.
 func untoldFolder(dir string) bool {
 	var st unix.Statfs_t
-	return unix.Statfs(dir, &st) != nil || !localKinds[uint32(st.Type)]
+	return unix.Statfs(dir, &st) != nil || !localKind(uint32(st.Type))
 }
 
 // untoldFile reports whether path may receive modifications missed by its parent directory's watch

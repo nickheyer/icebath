@@ -4,8 +4,11 @@ package detect
 
 import (
 	"cmp"
-	"fmt"
+	"regexp"
+	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 
@@ -40,45 +43,22 @@ func compile(rules []rule) []compiled {
 	return out
 }
 
+// python compiles a Python re expression into a regexp2 pattern the first time it is asked for and returns that pattern on every call.
+// Nothing in this package compiles a pattern while the program starts: the first command read pays for the patterns it uses.
+func python(expr string, options regexp2.RegexOptions) func() *regexp2.Regexp {
+	return sync.OnceValue(func() *regexp2.Regexp { return regexp2.MustCompile(dialect(expr), options) })
+}
+
+// native compiles a Go regexp expression the first time it is asked for and returns that regexp on every call.
+func native(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
+
 // matches reports whether re matches anywhere in s.
 func matches(re *regexp2.Regexp, s string) bool {
 	ok, err := re.MatchString(s)
 	return err == nil && ok
 }
-
-// nonSpaceClass builds the character-class complement of strs.Space (matching Python's \S inside [...]).
-var nonSpaceClass = func() string {
-	top := rune(0x1f)
-	for _, r := range unicode.White_Space.R16 {
-		top = max(top, rune(r.Hi))
-	}
-	for _, r := range unicode.White_Space.R32 {
-		top = max(top, rune(r.Hi))
-	}
-	var b strings.Builder
-	put := func(lo, hi rune) {
-		if lo == hi {
-			fmt.Fprintf(&b, `\x{%x}`, lo)
-		} else {
-			fmt.Fprintf(&b, `\x{%x}-\x{%x}`, lo, hi)
-		}
-	}
-	from := rune(-1)
-	for r := rune(0); r <= top; r++ {
-		switch {
-		case strs.Space(r) && from >= 0:
-			put(from, r-1)
-			from = -1
-		case !strs.Space(r) && from < 0:
-			from = r
-		}
-	}
-	if from < 0 {
-		from = top + 1
-	}
-	put(from, unicode.MaxRune)
-	return b.String()
-}()
 
 // Python word characters (letters, digits, underscore) and corresponding \b / \B boundaries;
 // regexp2's built-in \w includes combining marks and zero-width joiners while omitting non-decimal letter/number categories.
@@ -87,6 +67,69 @@ const (
 	wordBoundary    = `(?:(?<=[` + wordClass + `])(?![` + wordClass + `])|(?<![` + wordClass + `])(?=[` + wordClass + `]))`
 	nonWordBoundary = `(?:(?<=[` + wordClass + `])(?=[` + wordClass + `])|(?<![` + wordClass + `])(?![` + wordClass + `]))`
 )
+
+// Classes that make up a Python class with \S or \W in it. regexp2 cannot join a negated class and other members in one class, so such
+// a class becomes an alternation between these and a class for its other members.
+const (
+	spaceSet    = `[` + strs.SpaceClass + `]`
+	nonSpaceSet = `[^` + strs.SpaceClass + `]`
+	wordSet     = `[` + wordClass + `]`
+	nonWordSet  = `[^` + wordClass + `]`
+	// Every rune, and no rune at all.
+	anySet = `[\s\S]`
+	noSet  = `(?:(?!))`
+)
+
+// plainSpan is how many runes without another case, in a row inside one class range, are matched apart from the range with case folding
+// off. regexp2 folds case in a class one rune at a time when it compiles the class, which takes tens of milliseconds for a range across
+// most of Unicode. Only a rune with another case takes part in folding. Matching the long stretches between such runes apart leaves the
+// class matching what it matched, and regexp2 folds only the few thousand runes that have a case.
+const plainSpan = 0x1000
+
+// stretch is a range of runes with both ends included.
+type stretch struct{ lo, hi rune }
+
+// cased lists in order the stretches where every rune with another case sits: a rune that differs from its upper, lower or simple folded
+// form. Each stretch starts one rune before the first such rune in it and ends one rune after the last, and stretches fewer than
+// plainSpan runes apart are joined. Every cased rune therefore sits in a stretch two runes long or longer. That matters because regexp2
+// replaces a lone class character by its lowercase form, and keeps each rune in a range.
+var cased = sync.OnceValue(func() []stretch {
+	var runes []rune
+	for _, table := range []*unicode.RangeTable{unicode.Lu, unicode.Ll, unicode.Lt, unicode.Other_Uppercase, unicode.Other_Lowercase} {
+		for _, r := range table.R16 {
+			for c := rune(r.Lo); c <= rune(r.Hi); c += rune(r.Stride) {
+				runes = append(runes, c)
+			}
+		}
+		for _, r := range table.R32 {
+			for c := rune(r.Lo); c <= rune(r.Hi); c += rune(r.Stride) {
+				runes = append(runes, c)
+			}
+		}
+	}
+	for _, r := range unicode.CaseRanges {
+		for c := rune(r.Lo); c <= rune(r.Hi); c++ {
+			runes = append(runes, c)
+		}
+	}
+	// Every fold orbit has a letter or a rune with a case mapping in it, so following each listed rune around its orbit lists every rune
+	// that folds.
+	for _, c := range runes {
+		for f := unicode.SimpleFold(c); f != c; f = unicode.SimpleFold(f) {
+			runes = append(runes, f)
+		}
+	}
+	slices.Sort(runes)
+	var out []stretch
+	for _, c := range runes {
+		if n := len(out); n > 0 && c-1-out[n-1].hi <= plainSpan {
+			out[n-1].hi = max(out[n-1].hi, c+1)
+			continue
+		}
+		out = append(out, stretch{c - 1, c + 1})
+	}
+	return out
+})
 
 // dialect translates Python re syntax into equivalent regexp2 (.NET) syntax.
 // Possessive quantifiers become atomic groups, (?P<name> and (?P=name) convert to .NET syntax, \u/\U become \x{...},
@@ -308,16 +351,16 @@ func (d *dialectReader) escape() int {
 		d.i += 2
 		return -1
 	case 's':
-		d.out = append(d.out, "["+strs.SpaceClass+"]"...)
+		d.out = append(d.out, spaceSet...)
 		d.i += 2
 	case 'S':
-		d.out = append(d.out, "[^"+strs.SpaceClass+"]"...)
+		d.out = append(d.out, nonSpaceSet...)
 		d.i += 2
 	case 'w':
-		d.out = append(d.out, "["+wordClass+"]"...)
+		d.out = append(d.out, wordSet...)
 		d.i += 2
 	case 'W':
-		d.out = append(d.out, "[^"+wordClass+"]"...)
+		d.out = append(d.out, nonWordSet...)
 		d.i += 2
 	default:
 		d.out = append(d.out, d.charEscape()...)
@@ -325,79 +368,228 @@ func (d *dialectReader) escape() int {
 	return start
 }
 
-// class translates a [...] character class, handling leading ], nested [, and Python \s/\S/\w/\W escapes.
-func (d *dialectReader) class() {
-	open := len(d.out)
-	d.out = append(d.out, '[')
-	d.i++
-	negated := d.i < len(d.src) && d.src[d.i] == '^'
-	if negated {
-		d.out = append(d.out, '^')
-		d.i++
-	}
-	body := len(d.out)
-	if d.i < len(d.src) && d.src[d.i] == ']' {
-		d.out = append(d.out, `\]`...)
-		d.i++
-	}
-	nonWord := false
-	for d.i < len(d.src) {
-		switch c := d.src[d.i]; {
-		case c == ']':
-			d.i++
-			d.closeClass(open, body, negated, nonWord)
-			return
-		case c == '[':
-			d.out = append(d.out, `\[`...)
-			d.i++
-		case c == '\\' && d.i+1 < len(d.src) && d.src[d.i+1] == 's':
-			d.out = append(d.out, strs.SpaceClass...)
-			d.i += 2
-		case c == '\\' && d.i+1 < len(d.src) && d.src[d.i+1] == 'S':
-			d.out = append(d.out, nonSpaceClass...)
-			d.i += 2
-		case c == '\\' && d.i+1 < len(d.src) && d.src[d.i+1] == 'w':
-			d.out = append(d.out, wordClass...)
-			d.i += 2
-		case c == '\\' && d.i+1 < len(d.src) && d.src[d.i+1] == 'W':
-			nonWord = true
-			d.i += 2
-		case c == '\\' && d.i+1 < len(d.src):
-			d.out = append(d.out, d.charEscape()...)
-		case c == '\\':
-			d.out = append(d.out, `\\`...)
-			d.i++
-		default:
-			_, size := utf8.DecodeRuneInString(d.src[d.i:])
-			d.out = append(d.out, d.src[d.i:d.i+size]...)
-			d.i += size
-		}
-	}
-	// Close unterminated character classes cleanly so remaining pattern tokens still compile.
-	d.closeClass(open, body, negated, nonWord)
+// charset collects the members read from a Python character class.
+type charset struct {
+	negated bool
+	// Members left for regexp2 to fold, in regexp2 class syntax.
+	items []byte
+	// Long stretches without a cased rune taken out of wide ranges, in regexp2 class syntax.
+	plain []byte
+	// The class shorthands that were among the members.
+	space, nonSpace, word, nonWord bool
 }
 
-// closeClass finalizes a character class, expanding any \W items into equivalent wordClass expressions.
-func (d *dialectReader) closeClass(open, body int, negated, nonWord bool) {
-	if !nonWord {
-		d.out = append(d.out, ']')
+// class translates a [...] character class, handling leading ], nested [, wide ranges, and Python \s/\S/\w/\W escapes.
+func (d *dialectReader) class() {
+	open := len(d.out)
+	d.i++
+	var c charset
+	if d.i < len(d.src) && d.src[d.i] == '^' {
+		c.negated = true
+		d.i++
+	}
+	if d.i < len(d.src) && d.src[d.i] == ']' {
+		c.items = append(c.items, `\]`...)
+		d.i++
+	}
+	// An unterminated class ends with the pattern, so the tokens read into it still compile.
+	for d.i < len(d.src) && d.src[d.i] != ']' {
+		if !d.shorthand(d.i) {
+			d.member(&c)
+			continue
+		}
+		switch d.src[d.i+1] {
+		case 's':
+			c.space = true
+			c.items = append(c.items, strs.SpaceClass...)
+		case 'S':
+			c.nonSpace = true
+		case 'w':
+			c.word = true
+			c.items = append(c.items, wordClass...)
+		case 'W':
+			c.nonWord = true
+		}
+		d.i += 2
+	}
+	if d.i < len(d.src) {
+		d.i++
+	}
+	d.out = append(d.out[:open], c.translated()...)
+}
+
+// shorthand reports whether a class escape that Python reads its own way (\s, \S, \w, \W) starts at i.
+func (d *dialectReader) shorthand(i int) bool {
+	return i+1 < len(d.src) && d.src[i] == '\\' && strings.IndexByte("sSwW", d.src[i+1]) >= 0
+}
+
+// member translates the class member at d.i into c: one character, or a range from it to the character after a dash.
+func (d *dialectReader) member(c *charset) {
+	first, lo, known := d.atom()
+	if d.i+1 >= len(d.src) || d.src[d.i] != '-' || d.src[d.i+1] == ']' || d.shorthand(d.i+1) {
+		c.items = append(c.items, first...)
 		return
 	}
-	items := string(d.out[body:])
-	if strings.HasPrefix(items, "^") {
-		items = `\` + items
+	d.i++
+	last, hi, ended := d.atom()
+	if !known || !ended || !c.spread(lo, hi) {
+		c.items = append(append(append(c.items, first...), '-'), last...)
 	}
-	d.out = d.out[:open]
+}
+
+// atom translates the class character at d.i, returning its regexp2 text and the rune it names when it names exactly one.
+func (d *dialectReader) atom() (string, rune, bool) {
+	switch c := d.src[d.i]; {
+	case c == '[':
+		d.i++
+		return `\[`, '[', true
+	case c == '\\' && d.i+1 < len(d.src):
+		at := d.i
+		text := d.charEscape()
+		r, known := escapedRune(d.src[at:d.i])
+		return text, r, known
+	case c == '\\':
+		d.i++
+		return `\\`, '\\', true
+	}
+	r, size := utf8.DecodeRuneInString(d.src[d.i:])
+	d.i += size
+	return d.src[d.i-size : d.i], r, r != utf8.RuneError || size > 1
+}
+
+// escapedRune returns the rune a Python escape sequence names inside a class, when it names exactly one.
+func escapedRune(sequence string) (rune, bool) {
+	switch c := sequence[1]; {
+	case c == 'x' || c == 'u' || c == 'U':
+		n, err := strconv.ParseUint(sequence[2:], 16, 32)
+		return rune(n), err == nil && n <= unicode.MaxRune
+	case c == '0':
+		n, err := strconv.ParseUint(sequence[1:], 8, 32)
+		return rune(n), err == nil
+	case c >= '1' && c <= '9':
+		return 0, false
+	}
+	if i := strings.IndexByte("abfnrtv", sequence[1]); i >= 0 {
+		return rune("\a\b\f\n\r\t\v"[i]), true
+	}
+	r, size := utf8.DecodeRuneInString(sequence[1:])
+	return r, 1+size == len(sequence) && !unicode.IsLetter(r) && !unicode.IsDigit(r) && (r != utf8.RuneError || size > 1)
+}
+
+// spread adds the range lo-hi to c in pieces and reports whether it did. A stretch of plainSpan or more runes without another case joins
+// the members matched with case folding off, and what lies between two such stretches joins the members regexp2 folds. A range without
+// such a stretch is left for the caller to write unchanged.
+func (c *charset) spread(lo, hi rune) bool {
+	var apart []stretch
+	at := lo
+	for _, run := range cased() {
+		if run.lo > hi {
+			break
+		}
+		if run.lo-at >= plainSpan {
+			apart = append(apart, stretch{at, run.lo - 1})
+		}
+		at = max(at, run.hi+1)
+	}
+	if hi-at+1 >= plainSpan {
+		apart = append(apart, stretch{at, hi})
+	}
+	if len(apart) == 0 {
+		return false
+	}
+	at = lo
+	for _, s := range apart {
+		if s.lo > at {
+			c.items = appendStretch(c.items, stretch{at, s.lo - 1})
+		}
+		c.plain = appendStretch(c.plain, s)
+		at = s.hi + 1
+	}
+	if at <= hi {
+		c.items = appendStretch(c.items, stretch{at, hi})
+	}
+	return true
+}
+
+// appendStretch appends s to class members in regexp2 syntax.
+func appendStretch(members []byte, s stretch) []byte {
+	members = strconv.AppendInt(append(members, `\x{`...), int64(s.lo), 16)
+	if s.hi > s.lo {
+		members = strconv.AppendInt(append(members, `}-\x{`...), int64(s.hi), 16)
+	}
+	return append(members, '}')
+}
+
+// translated returns the class in regexp2 syntax. A class without \S, \W or a wide range is one regexp2 class. Any other positive class
+// is an alternation between its parts. Any other negated class is one class behind a lookahead for each part that class cannot express.
+// With \S among the members that class is whitespace, and with \W it is the word characters: [^\S\n] is whitespace other than a newline.
+// Whitespace never changes case, so the other members are subtracted inside the class. Word characters do change case, and regexp2 folds
+// a class but not a subtracted class, so there a lookahead refuses the other members.
+func (c *charset) translated() string {
+	items, plain := string(c.items), ""
+	// A caret that leads the members would negate the class they open once they move.
+	moved := items
+	if strings.HasPrefix(moved, "^") {
+		moved = `\` + moved
+	}
+	if len(c.plain) > 0 {
+		plain = `(?-i:[` + string(c.plain) + `])`
+	}
+	everything := c.nonSpace && c.space || c.nonWord && c.word
 	switch {
-	case negated && items == "":
-		d.out = append(d.out, "["+wordClass+"]"...)
-	case negated:
-		d.out = append(d.out, "["+wordClass+"-["+items+"]]"...)
-	case items == "":
-		d.out = append(d.out, "[^"+wordClass+"]"...)
-	default:
-		d.out = append(d.out, "(?:[^"+wordClass+"]|["+items+"])"...)
+	case !c.nonSpace && !c.nonWord && plain == "" && c.negated:
+		return `[^` + items + `]`
+	case !c.nonSpace && !c.nonWord && plain == "":
+		return `[` + items + `]`
+	case everything && c.negated:
+		return noSet
+	case everything:
+		return anySet
+	case !c.negated:
+		var parts []string
+		if c.nonSpace {
+			parts = append(parts, nonSpaceSet)
+		}
+		if c.nonWord {
+			parts = append(parts, nonWordSet)
+		}
+		if items != "" {
+			parts = append(parts, `[`+moved+`]`)
+		}
+		if plain != "" {
+			parts = append(parts, plain)
+		}
+		if len(parts) == 1 {
+			return parts[0]
+		}
+		return `(?:` + strings.Join(parts, "|") + `)`
 	}
+	guards, eats := "", ""
+	if plain != "" {
+		guards = `(?!` + plain + `)`
+	}
+	switch {
+	case c.nonSpace && items != "":
+		eats = `[` + strs.SpaceClass + `-[` + moved + `]]`
+	case c.nonSpace:
+		eats = spaceSet
+	case c.nonWord:
+		eats = wordSet
+		if items != "" {
+			guards += `(?![` + moved + `])`
+		}
+	case items != "":
+		eats = `[^` + items + `]`
+	default:
+		return `(?-i:[^` + string(c.plain) + `])`
+	}
+	if c.nonSpace && c.nonWord {
+		guards += `(?=` + wordSet + `)`
+	}
+	if guards == "" {
+		return eats
+	}
+	return `(?:` + guards + eats + `)`
 }
 
 // charEscape translates a single-character, hex, octal, Unicode, or backreference escape and advances d.i past it.

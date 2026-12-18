@@ -18,6 +18,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	sessionsapp "github.com/nickheyer/icebath/v2/internal/sessions/app"
+	"github.com/nickheyer/icebath/v2/internal/sessions/fault"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
@@ -39,7 +40,7 @@ const sessionLimit = 200
 const sessionsSpacing = 500 * time.Millisecond
 
 var sessionsKeys = []keys.Action{
-	// Most actions omit default keys so numbered hub hints work; leave ctrl+t free for clone.
+	// Most actions omit default keys so numbered hub hints work; leave ctrl+d/delete, ctrl+t, and ctrl+o direct for pick-list use.
 	{ID: "agent.sessions.beside", Context: sessionsContext, Label: "open beside", Doc: "Open the session in a new window beside this one"},
 	{ID: "agent.sessions.space", Context: sessionsContext, Label: "new space", Doc: "Open the session in a new space"},
 	{ID: "agent.sessions.clone", Context: sessionsContext, Label: "clone", Doc: "Clone the session into a new session in this terminal", Default: []string{"ctrl+t"}},
@@ -47,6 +48,8 @@ var sessionsKeys = []keys.Action{
 	{ID: "agent.sessions.archive", Context: sessionsContext, Label: "archive", Doc: "Archive the session, or restore it"},
 	{ID: "agent.sessions.archived", Context: sessionsContext, Label: "filter", Doc: "Cycle session filter: All, Active, Archived"},
 	{ID: "agent.sessions.export", Context: sessionsContext, Label: "export", Doc: "Save the session to a file"},
+	{ID: "agent.sessions.close", Context: sessionsContext, Label: "close", Doc: "Close the running session while keeping it in your sessions"},
+	{ID: "agent.sessions.delete", Context: sessionsContext, Label: "delete", Doc: "Delete the session permanently", Default: []string{"ctrl+d", "delete"}},
 	{ID: "agent.sessions.prune", Context: sessionsContext, Label: "delete old", Doc: "Delete sessions you have not used for a while"},
 	{ID: "agent.sessions.new", Context: sessionsContext, Label: "new session", Doc: "Start a new session"},
 	{ID: "agent.sessions.more", Context: sessionsContext, Label: "more", Doc: "Show all session and list actions", Default: []string{"ctrl+o"}},
@@ -79,10 +82,11 @@ type browser struct {
 	list *cards.List
 	rows []listing
 	// Profile filter. Empty selects the terminal's current profile.
-	profile string
-	scope   sessionScope
-	loaded  bool
-	err     error
+	profile     string
+	scope       sessionScope
+	hasArchived bool
+	loaded      bool
+	err         error
 	// failing records whether the previous load failed so error toasts are shown only on transitions or explicit refreshes.
 	failing bool
 	// version increments on every reload to invalidate memoized row and detail state.
@@ -126,18 +130,28 @@ func (b *browser) titled(row listing) string {
 	return name
 }
 
-// live returns the server's live state for the session, or nil if inactive.
+// live returns the server's live state for the session, or nil if inactive or being released.
 func (b *browser) live(row listing) *agentv1.LiveSession {
-	return b.desk.registry.of(row.session.GetId())
+	live := b.desk.registry.of(row.session.GetId())
+	if live != nil && b.desk.isEnding(live) {
+		return nil
+	}
+	return live
 }
 
 // writable reports whether this terminal owns or may modify the session.
-func (b *browser) writable(row listing) bool { return row.draft != nil || b.runBy(row) == "" }
-
-// runBy returns the label of the process owning the session, or "" if writable by this terminal.
-func (b *browser) runBy(row listing) string {
+func (b *browser) writable(row listing) bool {
 	if row.draft != nil {
-		return ""
+		return true
+	}
+	said, _ := b.runBy(row)
+	return said == ""
+}
+
+// runBy returns the owner label if the session is read-only to this terminal, and reports whether it already advises cloning.
+func (b *browser) runBy(row listing) (string, bool) {
+	if row.draft != nil {
+		return "", false
 	}
 	return b.desk.sessionRunBy(row.session.GetId(), row.session.GetSource(), row.session.GetOwner())
 }
@@ -239,7 +253,18 @@ func (b *browser) open(filter string) tea.Cmd {
 			}
 			return ""
 		},
-		Empty: func() string { return tui.Waiting(b.loaded, b.err, "No sessions yet.") },
+		Empty: func() string {
+			switch b.scope {
+			case scopeActive:
+				return tui.Waiting(b.loaded, b.err, "No active sessions in this terminal.")
+			case scopeArchived:
+				return tui.Waiting(b.loaded, b.err, "No archived sessions.")
+			}
+			if b.hasArchived {
+				return tui.Waiting(b.loaded, b.err, "No active sessions. Choose Archived to view archived sessions.")
+			}
+			return tui.Waiting(b.loaded, b.err, "No sessions yet.")
+		},
 		Free: map[string]bool{"hub.refresh": true, "agent.sessions.new": true, "agent.sessions.archived": true, "agent.sessions.prune": true,
 			"agent.sessions.more": true},
 		Hints: func(_ *cards.List, i int) []wm.Hint {
@@ -253,7 +278,7 @@ func (b *browser) open(filter string) tea.Cmd {
 			"agent.sessions.new":      func(*cards.List, int) tea.Cmd { return b.fresh() },
 			"hub.rename":              func(_ *cards.List, i int) tea.Cmd { return b.writes(b.rows[i], b.rename) },
 			"hub.edit":                func(_ *cards.List, i int) tea.Cmd { return b.writes(b.rows[i], b.rename) },
-			"hub.remove":              func(_ *cards.List, i int) tea.Cmd { return b.writes(b.rows[i], b.remove) },
+			"hub.remove":              func(_ *cards.List, i int) tea.Cmd { return b.writes(b.rows[i], b.delete) },
 			"hub.refresh":             func(*cards.List, int) tea.Cmd { return b.reread() },
 			"agent.sessions.beside":   func(_ *cards.List, i int) tea.Cmd { return b.besideRow(b.rows[i]) },
 			"agent.sessions.space":    func(_ *cards.List, i int) tea.Cmd { return b.spaceRow(b.rows[i]) },
@@ -262,6 +287,8 @@ func (b *browser) open(filter string) tea.Cmd {
 			"agent.sessions.archive":  func(_ *cards.List, i int) tea.Cmd { return b.writes(b.rows[i], b.archive) },
 			"agent.sessions.archived": func(*cards.List, int) tea.Cmd { return b.showArchived() },
 			"agent.sessions.export":   func(_ *cards.List, i int) tea.Cmd { return b.export(b.rows[i]) },
+			"agent.sessions.close":    func(_ *cards.List, i int) tea.Cmd { return b.writes(b.rows[i], b.close) },
+			"agent.sessions.delete":   func(_ *cards.List, i int) tea.Cmd { return b.writes(b.rows[i], b.delete) },
 			"agent.sessions.prune":    func(*cards.List, int) tea.Cmd { return b.prune() },
 			"agent.sessions.more": func(_ *cards.List, i int) tea.Cmd {
 				if i < 0 || i >= len(b.rows) {
@@ -289,10 +316,13 @@ func (b *browser) open(filter string) tea.Cmd {
 	return tea.Batch(kit.WM.ShowOverlay(b.hub), b.load(), b.watch(ctx))
 }
 
-// archivedHint returns the hint for cycling All -> Active -> Archived -> All.
+// archivedHint returns the hint for switching between All, Active, and Archived views.
 func (b *browser) archivedHint() wm.Hint {
 	switch b.scope {
 	case scopeAll:
+		if len(b.rows) == 0 && b.hasArchived {
+			return wm.Hint{Action: "agent.sessions.archived", Label: "archived"}
+		}
 		return wm.Hint{Action: "agent.sessions.archived", Label: "active"}
 	case scopeActive:
 		return wm.Hint{Action: "agent.sessions.archived", Label: "archived"}
@@ -300,7 +330,7 @@ func (b *browser) archivedHint() wm.Hint {
 	return wm.Hint{Action: "agent.sessions.archived", Label: "all"}
 }
 
-// hints returns primary actions for a session row, ending with More.
+// hints returns primary actions for a session row, keeping delete near the front so narrow terminals keep it visible.
 func (b *browser) hints(row listing) []wm.Hint {
 	if row.draft != nil {
 		return []wm.Hint{{Action: "hub.use", Label: "focus"}, {Action: "agent.sessions.more"}}
@@ -313,17 +343,15 @@ func (b *browser) hints(row listing) []wm.Hint {
 	case !b.writable(row):
 		hints[0].Label = "view"
 		return append(hints, wm.Hint{Action: "agent.sessions.clone"}, wm.Hint{Action: "agent.sessions.more"})
-	default:
-		hints = append(hints, wm.Hint{Action: "agent.sessions.beside"})
+	}
+	if b.canEnd(row) {
+		hints = append(hints, wm.Hint{Action: "agent.sessions.delete"})
 	}
 	hints = append(hints, wm.Hint{Action: "hub.rename"})
-	switch {
-	case shown || !b.canEnd(row):
+	if shown || !b.canEnd(row) {
 		hints = append(hints, b.pinHint(row))
-	case b.running(row):
-		hints = append(hints, wm.Hint{Action: "hub.remove", Label: "close"})
-	default:
-		hints = append(hints, wm.Hint{Action: "hub.remove", Label: "delete"})
+	} else {
+		hints = append(hints, wm.Hint{Action: "agent.sessions.beside"})
 	}
 	return append(hints, wm.Hint{Action: "agent.sessions.more"})
 }
@@ -391,22 +419,23 @@ func (b *browser) more(row *listing) tea.Cmd {
 					archive.title, archive.verb = "Unarchive", "restore"
 				}
 				deeds = append(deeds, deed{"Rename", own, "hub.rename", "rename", func() tea.Cmd { return b.rename(r) }}, pin, archive)
-				switch {
-				case shown || !b.canEnd(r):
-				case b.running(r):
-					deeds = append(deeds, deed{"Close, keeping it in your sessions", own, "hub.remove", "close", func() tea.Cmd { return b.remove(r) }})
-				default:
-					deeds = append(deeds, deed{"Delete", own, "hub.remove", "delete", func() tea.Cmd { return b.remove(r) }})
+				if b.canEnd(r) {
+					if b.running(r) && !shown {
+						deeds = append(deeds, deed{"Close, keeping it in your sessions", own, "agent.sessions.close", "close", func() tea.Cmd { return b.close(r) }})
+					}
+					deeds = append(deeds, deed{"Delete", own, "agent.sessions.delete", "delete", func() tea.Cmd { return b.delete(r) }})
 				}
 			}
 		}
 	}
 	const all = "All sessions"
 	shows := deed{"Show active sessions in this terminal", all, "agent.sessions.archived", "active", b.showArchived}
-	switch b.scope {
-	case scopeActive:
+	switch {
+	case b.scope == scopeAll && len(b.rows) == 0 && b.hasArchived:
 		shows = deed{"Show archived sessions", all, "agent.sessions.archived", "archived", b.showArchived}
-	case scopeArchived:
+	case b.scope == scopeActive:
+		shows = deed{"Show archived sessions", all, "agent.sessions.archived", "archived", b.showArchived}
+	case b.scope == scopeArchived:
 		shows = deed{"Show all sessions", all, "agent.sessions.archived", "all", b.showArchived}
 	}
 	deeds = append(deeds, deed{"Start a new session", all, "agent.sessions.new", "start", b.fresh}, shows,
@@ -452,8 +481,12 @@ func (b *browser) fresh() tea.Cmd {
 	return b.leave(b.desk.kit.WM.OpenHere(b.desk.start(nil, b.profile)))
 }
 
-// showArchived cycles the scope filter between All, Active, and Archived.
+// showArchived cycles the scope filter, jumping straight to Archived when All is empty and archived sessions exist.
 func (b *browser) showArchived() tea.Cmd {
+	if b.scope == scopeAll && len(b.rows) == 0 && b.hasArchived {
+		b.scope = scopeArchived
+		return b.reread()
+	}
 	b.scope = (b.scope + 1) % 3
 	return b.reread()
 }
@@ -463,8 +496,8 @@ func (b *browser) writes(row listing, change func(row listing) tea.Cmd) tea.Cmd 
 	if row.draft != nil {
 		return nil
 	}
-	if said := b.runBy(row); said != "" {
-		if !strings.Contains(said, "Clone it") {
+	if said, advised := b.runBy(row); said != "" {
+		if !advised {
 			said += " Clone it to change it here."
 		}
 		return b.hub.Fail(said)
@@ -577,9 +610,9 @@ func (b *browser) detail(i int) []string {
 	if preview := safeLine(s.GetPreview()); preview != "" && !b.list.Shows(3) {
 		previewBlock = []string{"Started with: " + preview}
 	}
-	switch said := b.runBy(row); {
+	switch said, advised := b.runBy(row); {
 	case said != "":
-		if !strings.Contains(said, "Clone it") {
+		if !advised {
 			said += " Clone it to edit."
 		}
 		stateBlock = []string{render.Warm(said, t)}
@@ -795,6 +828,23 @@ func (b *browser) read() tea.Cmd {
 			}
 		}
 
+		hasArchived := false
+		if scope == scopeAll && len(rows) == 0 && err == nil {
+			if archived, checkErr := b.desk.sessions.List(ctx, &sessionsv1.ListRequest{Filter: &sessionsv1.Filter{
+				Limit:           1,
+				IncludeArchived: true,
+				IncludeChildren: true,
+				Profile:         listed,
+			}}); checkErr == nil {
+				for _, s := range archived.GetSessions() {
+					if s.GetArchived() {
+						hasArchived = true
+						break
+					}
+				}
+			}
+		}
+
 		// Index all loaded sessions and resolve missing parent titles in one batch.
 		byKey := map[string]int{}
 		for i := range rows {
@@ -884,7 +934,7 @@ func (b *browser) read() tea.Cmd {
 				rows[i].words = strings.Join([]string{s.GetId(), s.GetDirectory(), proj, s.GetGitBranch(), s.GetModel(),
 					s.GetOwner().GetHost(), rows[i].parentName, s.GetRelation()}, " ")
 			}
-			cmd := b.take(rows, scope, err)
+			cmd := b.take(rows, scope, hasArchived, err)
 			if !b.again {
 				b.reading = false
 				return cmd
@@ -968,7 +1018,7 @@ func orderSessionTree(rows []listing, byKey map[string]int) []listing {
 }
 
 // take applies newly loaded session rows while preserving the current cursor selection when the scope matches.
-func (b *browser) take(rows []listing, scope sessionScope, err error) tea.Cmd {
+func (b *browser) take(rows []listing, scope sessionScope, hasArchived bool, err error) tea.Cmd {
 	asked := b.noted
 	if b.noted && !b.again {
 		b.noted = false
@@ -985,7 +1035,7 @@ func (b *browser) take(rows []listing, scope sessionScope, err error) tea.Cmd {
 	} else if !b.loaded && b.from != nil {
 		selected = b.from.id
 	}
-	b.rows, b.loaded, b.version = rows, true, b.version+1
+	b.rows, b.hasArchived, b.loaded, b.version = rows, hasArchived, true, b.version+1
 	b.err = nil
 	if err != nil && len(rows) == 0 {
 		b.err = err
@@ -1105,6 +1155,7 @@ func (b *browser) beside(session *sessionsv1.Session) tea.Cmd {
 // space opens the session in a new workspace, or focuses its open window.
 func (b *browser) space(session *sessionsv1.Session) tea.Cmd {
 	if session != nil {
+		b.desk.cancelRelease(session.GetId(), session.GetConversationId())
 		delete(b.desk.ending, session.GetId())
 		delete(b.desk.ending, session.GetConversationId())
 		if b.desk.unhide(session.GetId(), session.GetConversationId()) {
@@ -1158,8 +1209,8 @@ func (b *browser) clone(row listing) tea.Cmd {
 
 // notWritable displays an error when trying to modify a session owned by another process.
 func (b *browser) notWritable(row listing) tea.Cmd {
-	said := b.runBy(row)
-	if !strings.Contains(said, "Clone it") {
+	said, advised := b.runBy(row)
+	if !advised {
 		said += " Clone it to change it here."
 	}
 	return b.hub.Fail(said)
@@ -1244,8 +1295,8 @@ func (b *browser) archive(row listing) tea.Cmd {
 	})
 }
 
-// remove shuts down an active session owned by this terminal or permanently deletes an idle stored session (unless open in a window).
-func (b *browser) remove(row listing) tea.Cmd {
+// close stops and releases an active session owned by this terminal while keeping its stored history.
+func (b *browser) close(row listing) tea.Cmd {
 	if !b.writable(row) {
 		return b.notWritable(row)
 	}
@@ -1253,36 +1304,178 @@ func (b *browser) remove(row listing) tea.Cmd {
 		return b.hub.Fail(b.name(row) + " is open in another window. Close that window first.")
 	}
 	kit := b.desk.kit
-	name, id, on := b.name(row), row.session.GetId(), row.session.GetProfile()
+	name, id, conv, on := b.name(row), row.session.GetId(), row.session.GetConversationId(), row.session.GetProfile()
 	if b.desk.showing(id) != nil {
 		return b.hub.Fail(name + " is open in a window. Close the window first.")
 	}
-	if b.running(row) {
-		b.list.Confirm(cards.Question{Text: "Close " + name + "? It stops running and stays in your sessions.", Verb: "Close"}, func() tea.Cmd {
-			b.hub.Busy("Closing " + name + "...")
-			return tui.Call(b.hub, func() (*agentv1.ShutResponse, error) {
-				return b.desk.agents.Shut(kit.Env.Ctx, &agentv1.ShutRequest{SessionId: id, Profile: on})
-			}, func(*agentv1.ShutResponse) tea.Cmd {
-				delete(b.desk.kept, id)
-				delete(b.desk.owned, id)
-				b.desk.restatus()
-				return tea.Batch(b.hub.Done("Closed "+name+"."), b.load())
+	if !b.running(row) {
+		return b.hub.Fail(name + " is not currently running.")
+	}
+	b.list.Confirm(cards.Question{Text: "Close " + name + "? It stops running and stays in your sessions.", Verb: "Close"}, func() tea.Cmd {
+		b.hub.Busy("Closing " + name + "...")
+		return tui.Call(b.hub, func() (*agentv1.ShutResponse, error) {
+			return b.desk.agents.Shut(kit.Env.Ctx, &agentv1.ShutRequest{SessionId: id, Profile: on})
+		}, func(*agentv1.ShutResponse) tea.Cmd {
+			b.desk.forget(id, conv)
+			if b.desk.registry != nil && b.desk.registry.of(id) != nil {
+				if b.desk.ending == nil {
+					b.desk.ending = map[string]bool{}
+				}
+				b.desk.ending[id] = true
+				if conv != "" {
+					b.desk.ending[conv] = true
+				}
+			}
+			b.desk.restatus()
+			return tea.Batch(b.hub.Done("Closed "+name+"."), b.load())
+		})
+	})
+	return nil
+}
+
+// refusedSessionID extracts the blocking session ID from a state-authority refusal detail, falling back to fallback.
+func refusedSessionID(detail, fallback string) string {
+	for _, prefix := range []string{"work on session ", "session "} {
+		if rest, ok := strings.CutPrefix(strings.TrimSpace(detail), prefix); ok {
+			if fields := strings.Fields(rest); len(fields) > 0 && fields[0] != "" {
+				return fields[0]
+			}
+		}
+	}
+	return fallback
+}
+
+// deleteSession permanently deletes id after clearing any interrupted turns or idle queued prompts blocking confirmed deletion.
+func (d *desk) deleteSession(ctx context.Context, current *sessionsv1.Session, id, profile string) (*sessionsv1.DeleteResponse, error) {
+	read := sessions.Reread(d.sessions, id, profile)
+	discarded := map[string]bool{}
+	cleared := map[string]bool{}
+	var queued []string
+	defer func() {
+		// Release any idle runs loaded solely to clear stale queued prompts if deletion did not complete.
+		if d.agents == nil {
+			return
+		}
+		for _, target := range queued {
+			_, _ = d.agents.Shut(ctx, &agentv1.ShutRequest{SessionId: target, Profile: profile, Idle: true})
+		}
+	}()
+	for range 8 {
+		response, err := sessions.Resend(ctx, current, read, func(ctx context.Context, latest *sessionsv1.Session) (*sessionsv1.DeleteResponse, error) {
+			revision, generation := sessions.Fences(latest)
+			return d.sessions.Delete(ctx, &sessionsv1.DeleteRequest{
+				Id:                 id,
+				Profile:            profile,
+				ExpectedRevision:   revision,
+				ExpectedGeneration: generation,
 			})
 		})
-		return nil
+		if err == nil {
+			queued = nil
+			return response, nil
+		}
+		refusal, ok := fault.Refused(err)
+		if !ok {
+			return nil, err
+		}
+		target := refusedSessionID(refusal.Detail, id)
+		switch refusal.Reason {
+		case fault.ReasonUnknownExecution:
+			if discarded[target] {
+				return nil, err
+			}
+			discarded[target] = true
+			if _, dropErr := d.sessions.Discard(ctx, &sessionsv1.DiscardRequest{Session: target, Profile: profile}); dropErr != nil {
+				if target == id || discarded[id] {
+					return nil, err
+				}
+				discarded[id] = true
+				if _, fallbackErr := d.sessions.Discard(ctx, &sessionsv1.DiscardRequest{Session: id, Profile: profile}); fallbackErr != nil {
+					return nil, err
+				}
+			}
+			// Re-read after resolving unknown turns so Delete sends the bumped revision and generation.
+			current, _ = read(ctx)
+		case fault.ReasonSessionBusy:
+			if d.agents == nil || cleared[target] {
+				return nil, err
+			}
+			cleared[target] = true
+			if _, clearErr := d.agents.ClearQueue(ctx, &agentv1.ClearQueueRequest{SessionId: target, Profile: profile}); clearErr != nil {
+				return nil, err
+			}
+			queued = append(queued, target)
+			// Re-read after clearing queued prompts so Delete sends the latest revision and generation.
+			current, _ = read(ctx)
+		default:
+			return nil, err
+		}
+	}
+	return nil, fault.Refuse(fault.ReasonSessionBusy, "session_id", "session "+id+" has work running")
+}
+
+// delete permanently deletes any session owned by this terminal, closing or replacing open windows showing it.
+func (b *browser) delete(row listing) tea.Cmd {
+	if !b.writable(row) {
+		return b.notWritable(row)
+	}
+	if !b.canEnd(row) {
+		return b.hub.Fail(b.name(row) + " is open in another window. Close that window first.")
+	}
+	name, id, conv, on := b.name(row), row.session.GetId(), row.session.GetConversationId(), row.session.GetProfile()
+	live := b.live(row)
+	shown := b.desk.showing(id)
+	if shown == nil && conv != "" {
+		shown = b.desk.showing(conv)
+	}
+	if live.GetBusy() || (shown != nil && shown.log.busy) {
+		return b.hub.Fail(name + " is still replying. Stop the reply first, then delete the session.")
 	}
 	b.list.Confirm(cards.Question{Text: "Delete " + name + "? Its messages will be permanently deleted.", Verb: "Delete", Deletes: true}, func() tea.Cmd {
+		b.desk.cancelRelease(id, conv)
+		if b.desk.ending == nil {
+			b.desk.ending = map[string]bool{}
+		}
+		b.desk.ending[id] = true
+		if conv != "" {
+			b.desk.ending[conv] = true
+		}
 		b.hub.Busy("Deleting " + name + "...")
-		return resent(b.desk, b.hub, row.session, windowClearing, func(ctx context.Context, read *sessionsv1.Session) (*sessionsv1.DeleteResponse,
-			error) {
-			revision, generation := sessions.Fences(read)
-			return b.desk.sessions.Delete(ctx, &sessionsv1.DeleteRequest{Id: id, Profile: on, ExpectedRevision: revision,
-				ExpectedGeneration: generation})
-		}, func(*sessionsv1.DeleteResponse) tea.Cmd {
-			delete(b.desk.kept, id)
-			delete(b.desk.owned, id)
-			b.desk.restatus()
-			return tea.Batch(b.hub.Done("Deleted "+name+"."), b.load())
+		ctx := b.desk.kit.Env.Ctx
+		return tui.Async(func() func() tea.Cmd {
+			response, err := b.desk.deleteSession(ctx, row.session, id, on)
+			return func() tea.Cmd {
+				if err != nil {
+					delete(b.desk.ending, id)
+					if conv != "" {
+						delete(b.desk.ending, conv)
+					}
+					b.desk.restatus()
+					return b.hub.Fail(sessions.Told(lang.Window(), err, windowClearing))
+				}
+				gone := map[string]bool{id: true}
+				ids := []string{id}
+				if conv != "" {
+					gone[conv] = true
+					ids = append(ids, conv)
+				}
+				for _, removed := range response.GetIds() {
+					if removed != "" && !gone[removed] {
+						gone[removed] = true
+						ids = append(ids, removed)
+					}
+				}
+				b.desk.forget(ids...)
+				var closed tea.Cmd
+				closed, b.from = b.desk.closeDeleted(gone, b.from)
+				if b.desk.registry == nil || b.desk.registry.of(id) == nil {
+					for removed := range gone {
+						delete(b.desk.ending, removed)
+					}
+				}
+				b.desk.restatus()
+				return tea.Batch(closed, b.hub.Done("Deleted "+name+"."), b.load())
+			}
 		})
 	})
 	return nil

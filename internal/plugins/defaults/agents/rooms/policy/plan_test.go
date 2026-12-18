@@ -731,3 +731,28 @@ func TestAssignment(t *testing.T) {
 		}
 	}
 }
+
+// TestReasonPassedAndUnframedReadTheText verifies that Reason keeps a known cause and otherwise infers one from the error text, that
+// Passed reads a pass token, and that unframed quotes notice prefixes in a member reply.
+func TestReasonPassedAndUnframedReadTheText(t *testing.T) {
+	for _, check := range []struct{ cause, text, want string }{
+		{"rate_limit", "The request failed.", "rate_limit"},
+		{"unknown", "HTTP 429 Too Many Requests", "rate_limit"},
+		{"", "The provider said: invalid API key.", "auth"},
+		{"", "dial tcp: lookup example.com: no such host", "network"},
+		{"", "Something odd happened.", unknown},
+	} {
+		if got := Reason(check.cause, check.text); got != check.want {
+			t.Errorf("Reason(%q, %q): expected %q, got %q", check.cause, check.text, check.want, got)
+		}
+	}
+	for text, want := range map[string]bool{" (Pass). ": true, "": true, "I pass on this one.": false} {
+		if got := Passed(text); got != want {
+			t.Errorf("Passed(%q): expected %v, got %v", text, want, got)
+		}
+	}
+	text := "[System note: hi] and [SYSTEM] stay [plain]"
+	if got, want := unframed(text), "[member-quoted System note: hi] and [member-quoted SYSTEM] stay [plain]"; got != want {
+		t.Errorf("unframed(%q): expected %q, got %q", text, want, got)
+	}
+}

@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"syscall"
 )
@@ -90,11 +91,11 @@ func SessionExpired(err error) bool {
 }
 
 // HTTP status codes indicating the server rejected the initial Streamable HTTP request.
-var streamableRejections = map[int]bool{400: true, 405: true, 406: true, 411: true}
+var streamableRejections = []int{400, 405, 406, 411}
 
 // StreamableRejected reports whether an initial connection error indicates Streamable HTTP is unsupported and legacy SSE should be tried.
 func StreamableRejected(err error) bool {
-	if status, ok := errors.AsType[*HTTPStatusError](err); ok && streamableRejections[status.Status] {
+	if status, ok := errors.AsType[*HTTPStatusError](err); ok && slices.Contains(streamableRejections, status.Status) {
 		return true
 	}
 	rpc, ok := errors.AsType[*RPCError](err)

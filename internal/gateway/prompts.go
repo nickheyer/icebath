@@ -83,8 +83,8 @@ func (g *Gateway) prompt(ctx context.Context, f *follow, waiting []Approval) {
 		marks = marks && err == nil && !buttons
 		for _, choice := range approval.Choices {
 			row = append(row, Button{Label: choice.Label, Data: strings.Join([]string{pressApproval, approval.ID, choice.Value}, ":"),
-				Style: answerStyles[choice.Value]})
-			word := answerWords[choice.Value]
+				Style: answerStyle(choice.Value)})
+			word := answerWord(choice.Value)
 			if word != "" {
 				words = append(words, word)
 			}

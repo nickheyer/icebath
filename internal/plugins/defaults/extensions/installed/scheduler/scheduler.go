@@ -20,7 +20,7 @@ import (
 )
 
 // kind is the extension protocol identifier for job schedulers.
-var kind = extensions.KindOf(&protocolv1.CronScheduler{})
+var kind = sync.OnceValue(func() string { return extensions.KindOf(&protocolv1.CronScheduler{}) })
 
 const (
 	// Timeout limits for starting a scheduler, polling for due jobs, and quick RPC calls.
@@ -117,7 +117,7 @@ func (c *clocks) clock(e *extensions.Extension, key string, spec *protocolv1.Cro
 				// The extension receives the current job list when it restarts.
 				return nil
 			}
-			return guest.Ask(ctx, kind, key, &protocolv1.ClockJobs{Handle: handle, Jobs: clockJobs(jobs)}, nil, quickLimit)
+			return guest.Ask(ctx, kind(), key, &protocolv1.ClockJobs{Handle: handle, Jobs: clockJobs(jobs)}, nil, quickLimit)
 		}
 	}
 	if spec.GetRegisters() {
@@ -126,7 +126,7 @@ func (c *clocks) clock(e *extensions.Extension, key string, spec *protocolv1.Cro
 			if err != nil {
 				return err
 			}
-			return guest.Call(ctx, kind, key, &protocolv1.ClockRegister{Job: clockJob(job)}, nil, quickLimit)
+			return guest.Call(ctx, kind(), key, &protocolv1.ClockRegister{Job: clockJob(job)}, nil, quickLimit)
 		}
 	}
 	if spec.GetRecovers() {
@@ -136,7 +136,7 @@ func (c *clocks) clock(e *extensions.Extension, key string, spec *protocolv1.Cro
 				return 0, err
 			}
 			var recovered protocolv1.ClockRecovered
-			err = guest.Call(ctx, kind, key, &protocolv1.ClockRecover{}, &recovered, quickLimit)
+			err = guest.Call(ctx, kind(), key, &protocolv1.ClockRecover{}, &recovered, quickLimit)
 			return int(recovered.GetCount()), err
 		}
 	}
@@ -170,7 +170,7 @@ func (c *clocks) run(ctx context.Context, cfg *config.Config, e *extensions.Exte
 	}
 	if spec.GetChecks() {
 		var ready protocolv1.Ready
-		if err := guest.Call(ctx, kind, key, &protocolv1.ClockCheck{}, &ready, quickLimit); err != nil {
+		if err := guest.Call(ctx, kind(), key, &protocolv1.ClockCheck{}, &ready, quickLimit); err != nil {
 			return err
 		}
 		if !ready.GetOk() {
@@ -182,7 +182,7 @@ func (c *clocks) run(ctx context.Context, cfg *config.Config, e *extensions.Exte
 		return err
 	}
 	var start protocolv1.ClockStarted
-	if err := guest.Call(ctx, kind, key, &protocolv1.ClockStart{Jobs: clockJobs(jobs)}, &start, startLimit); err != nil {
+	if err := guest.Call(ctx, kind(), key, &protocolv1.ClockStart{Jobs: clockJobs(jobs)}, &start, startLimit); err != nil {
 		return err
 	}
 	handle, at := start.GetHandle(), started(cfg.Profile(), e.Name, key)
@@ -196,7 +196,7 @@ func (c *clocks) run(ctx context.Context, cfg *config.Config, e *extensions.Exte
 		}
 		c.mu.Unlock()
 		if running, ok := c.host.Runs(cfg.Profile(), e.Name); ok {
-			running.Ask(context.Background(), kind, key, &protocolv1.ClockStop{Handle: handle}, nil, quickLimit)
+			running.Ask(context.Background(), kind(), key, &protocolv1.ClockStop{Handle: handle}, nil, quickLimit)
 		}
 	}()
 	var answers []*protocolv1.ClockTold
@@ -209,7 +209,7 @@ func (c *clocks) run(ctx context.Context, cfg *config.Config, e *extensions.Exte
 			return errors.New("Extension " + e.Title() + " was updated, restarting scheduler.")
 		}
 		var asked protocolv1.ClockFires
-		err := running.Ask(ctx, kind, key, &protocolv1.ClockPoll{Handle: handle, Told: answers}, &asked, pollLimit)
+		err := running.Ask(ctx, kind(), key, &protocolv1.ClockPoll{Handle: handle, Told: answers}, &asked, pollLimit)
 		if ctx.Err() != nil {
 			return nil
 		}

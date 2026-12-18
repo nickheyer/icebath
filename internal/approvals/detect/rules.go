@@ -3,6 +3,7 @@ package detect
 import (
 	"maps"
 	"slices"
+	"sync"
 
 	"github.com/dlclark/regexp2/v2"
 
@@ -135,7 +136,7 @@ var dangerousRules = []rule{
 	{pattern: `(?<![\w.-])(?:` + shells + `)\s+<\s*<?\s*\(\s*(curl|wget)\b`, description: "execute remote script via process substitution"},
 	{pattern: cmdPos + `(?:source|\.)\s+<\s*\(\s*(curl|wget)\b`, description: "execute remote script via process substitution"},
 	{pattern: `(?:\beval\b|\bsource\b|\.)\s*["']?(?:\$\(\s*|` + "`" + `\s*)(?:curl|wget)\b`, description: "execute remote content via command substitution"},
-	{description: "execute a just-downloaded file", match: func(l shell.Lexer, text string) bool { return fetchThenRun.search(l, text) }},
+	{description: "execute a just-downloaded file", match: func(l shell.Lexer, text string) bool { return fetchThenRun().search(l, text) }},
 	{description: "reverse shell via /dev/tcp or /dev/udp redirect", match: func(l shell.Lexer, text string) bool { return devSocketRedirect(l, text) }},
 	// Match -e/-c inside the netcat/socat segment, allowing quoted flags and redirections while stopping at # comments.
 	{pattern: cmdPos + `(?:\S*/)?(?:nc|ncat|netcat)(?:\.\w+)?(?=[\s<>]|&>)(?:[^\n;&|#]|(?<!\s)#|(?<=[<>])&|(?<![<>])&(?=>))*\s["']?` +
@@ -249,7 +250,7 @@ var dangerousRules = []rule{
 	// Exclude push option values like -o +foo from matching +refspec force pushes.
 	{pattern: gitPush + gitPushArgs + `(?<!\s)(?<!\s-o)(?<!\s--push-option)\s+["']?\+[^\s;&|\n]+`, description: "git force push (rewrites remote history)"},
 	// Overridden per Reader with its configured CLI launch flags.
-	{description: policySetting, match: policyMatch(basePolicy)},
+	{description: policySetting, match: func(_ shell.Lexer, text string) bool { return matches(basePolicy(), text) }},
 	{pattern: gitPrefix + `clean\s+-[^\s]*f`, description: "git clean with force (deletes untracked files)"},
 	// Match uppercase -D only (variants preserve flag case).
 	{pattern: gitPrefix + `branch\s+(?-i:-D)\b`, description: "git branch force delete"},
@@ -289,18 +290,21 @@ const (
 		`\u25ab\u25b6\u25c0\u25fb-\u25fe\u2934\u2935\u2b05-\u2b07\u2b1b\u2b1c\u2b50\u2b55\u3030\u303d\u3297\u3299` + emojiRange
 )
 
+// Rule tables compiled the first time a command is read against them.
 var (
-	hardline         = compile(hardlineRules)
-	hardlineNoWhatIf = compile(strictWhatIf(hardlineRules))
-	dangerous        = compile(dangerousRules)
+	hardline         = sync.OnceValue(func() []compiled { return compile(hardlineRules) })
+	hardlineNoWhatIf = sync.OnceValue(func() []compiled { return compile(strictWhatIf(hardlineRules)) })
+	dangerous        = sync.OnceValue(func() []compiled { return compile(dangerousRules) })
+)
+
+var (
 	// Index of the policy rule row replaced per Reader instance.
 	policyRow = slices.IndexFunc(dangerousRules, func(r rule) bool { return r.description == policySetting })
 	// Indexes of the credential rule rows replaced per Reader instance.
 	deleteRow    = slices.IndexFunc(dangerousRules, func(r rule) bool { return r.description == credentialDelete })
 	overwriteRow = slices.IndexFunc(dangerousRules, func(r rule) bool { return r.description == credentialOverwrite })
 	// Variation selectors outside valid emoji or keycap sequences.
-	hiddenSelectors = regexp2.MustCompile(dialect(`(?<![`+emojiBases+`])(?!(?<=[0-9#*])\ufe0f\u20e3)[\ufe00-\ufe0f\U000e0100-\U000e01ef]`),
-		regexp2.None)
+	hiddenSelectors = python(`(?<![`+emojiBases+`])(?!(?<=[0-9#*])\ufe0f\u20e3)[\ufe00-\ufe0f\U000e0100-\U000e01ef]`, regexp2.None)
 )
 
 // policyMatch wraps a compiled policy regexp as a rule matcher function.

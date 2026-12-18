@@ -684,7 +684,8 @@ func TestRestoreWillNotReplaceAFileThisProcessHolds(t *testing.T) {
 	}
 }
 
-// TestReclaimRemovesWhatStoppedRestoresLeft verifies reclaim deletes old foreign staging files and sidecars while keeping recent, own-PID, and unrelated files.
+// TestReclaimRemovesWhatStoppedRestoresLeft verifies reclaim deletes old foreign staging files, sidecars, and .replacing- journals
+// while keeping recent, own-PID, and unrelated files.
 func TestReclaimRemovesWhatStoppedRestoresLeft(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "state.db")
@@ -693,19 +694,69 @@ func TestReclaimRemovesWhatStoppedRestoresLeft(t *testing.T) {
 	fresh := filepath.Join(dir, ".state.db."+other+".k4.restore")
 	own := filepath.Join(dir, ".state.db."+strconv.Itoa(os.Getpid())+".k5.restore")
 	shaped := filepath.Join(dir, ".state.db.12-3.restore")
-	writeFiles(t, map[string]string{stale: "copy", stale + "-journal": "journal", fresh: "copy", own: "copy", shaped: "copy"})
+	staleAside := filepath.Join(dir, "state.db-wal.replacing-"+other+"-1000")
+	freshAside := filepath.Join(dir, "state.db-shm.replacing-"+other+"-2000")
+	ownAside := filepath.Join(dir, "state.db-journal.replacing-"+strconv.Itoa(os.Getpid())+"-3000")
+	badAside := filepath.Join(dir, "state.db-wal.replacing-notapid-4000")
+	writeFiles(t, map[string]string{
+		stale: "copy", stale + "-journal": "journal", fresh: "copy", own: "copy", shaped: "copy",
+		staleAside: "wal", freshAside: "shm", ownAside: "journal", badAside: "wal",
+	})
 	old := time.Now().Add(-3 * time.Hour)
-	for _, name := range []string{stale, stale + "-journal", own, shaped} {
+	for _, name := range []string{stale, stale + "-journal", own, shaped, staleAside, ownAside, badAside} {
 		if err := os.Chtimes(name, old, old); err != nil {
 			t.Fatal(err)
 		}
 	}
 	reclaim(path)
-	for name, kept := range map[string]bool{stale: false, stale + "-journal": false, fresh: true, own: true, shaped: true} {
+	for name, kept := range map[string]bool{
+		stale: false, stale + "-journal": false, fresh: true, own: true, shaped: true,
+		staleAside: false, freshAside: true, ownAside: true, badAside: true,
+	} {
 		_, err := os.Lstat(name)
 		if there := err == nil; there != kept {
 			t.Fatalf("%s exists = %v; expected %v", filepath.Base(name), there, kept)
 		}
+	}
+}
+
+// TestSwapTargetReportsUnrestoredJournal verifies swapTargetWith reports the aside path and wraps both rename errors
+// when the staged rename fails and rolling back one moved journal also fails.
+func TestSwapTargetReportsUnrestoredJournal(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "state.db")
+	staged := filepath.Join(dir, ".state.db.staged.restore")
+	wal := target + "-wal"
+	shm := target + "-shm"
+	writeFiles(t, map[string]string{target: "old", wal: "wal-bytes", shm: "shm-bytes", staged: "new"})
+
+	stageErr := errors.New("staged rename blocked")
+	rollbackErr := errors.New("wal restore blocked")
+	var walAside string
+	err := swapTargetWith(staged, target, func(from, to string) error {
+		if from == wal && strings.Contains(to, ".replacing-") {
+			walAside = to
+		}
+		if from == staged && to == target {
+			return stageErr
+		}
+		if from == walAside && to == wal {
+			return rollbackErr
+		}
+		return os.Rename(from, to)
+	})
+	if err == nil {
+		t.Fatal("swapTargetWith succeeded; expected combined failure")
+	}
+	if walAside == "" || !strings.Contains(err.Error(), walAside) {
+		t.Fatalf("error %q does not name unrestored aside path %q", err.Error(), walAside)
+	}
+	if !errors.Is(err, stageErr) || !errors.Is(err, rollbackErr) {
+		t.Fatalf("error %v does not wrap both stageErr and rollbackErr", err)
+	}
+	// The other moved journal (shm) must still be restored.
+	if _, statErr := os.Lstat(shm); statErr != nil {
+		t.Fatalf("expected %s to be restored after partial rollback failure: %v", shm, statErr)
 	}
 }
 

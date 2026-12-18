@@ -427,9 +427,9 @@ func (p *providers) ways(entry *providerv1.Provider) []way {
 	for _, connector := range p.connectors {
 		if connector.Spec == entry.GetSpec() {
 			for _, w := range connector.Ways {
-				about := "Sign in with your browser"
-				if !strings.HasPrefix(w.Kind, credentials.OAuth) {
-					about = ""
+				about := w.About
+				if about == "" && strings.HasPrefix(w.Kind, credentials.OAuth) {
+					about = "Sign in with your browser"
 				}
 				ways = append(ways, way{Way: w, about: about})
 			}

@@ -212,3 +212,51 @@ func TestCarriesOnlyALiveInteractiveShell(t *testing.T) {
 		t.Fatal("NewTerminalArgv with live session should not carry")
 	}
 }
+
+type lazySearchSource struct {
+	lines []string
+	reads int
+}
+
+func (s *lazySearchSource) Title() string                     { return "lazy" }
+func (s *lazySearchSource) Init() tea.Cmd                     { return nil }
+func (s *lazySearchSource) Update(tea.Msg) (wm.Card, tea.Cmd) { return s, nil }
+func (s *lazySearchSource) View(int, int) string              { return "" }
+func (s *lazySearchSource) ReadRows() int                     { return len(s.lines) }
+func (s *lazySearchSource) ReadRow(i int) string              { return s.lines[i] }
+func (s *lazySearchSource) ReadWindow() (int, int)            { return 0, len(s.lines) }
+func (s *lazySearchSource) ReadScroll(int)                    {}
+func (s *lazySearchSource) ReadPrompt(int, int) (int, bool)   { return 0, false }
+func (s *lazySearchSource) ReadBlock(row int) (int, int)      { return row, row + 1 }
+func (s *lazySearchSource) ReadAll() func() []string {
+	return func() []string {
+		s.reads++
+		return s.lines
+	}
+}
+
+func TestReaderFindDefersSnapshotUntilCommandRuns(t *testing.T) {
+	src := &lazySearchSource{lines: []string{"alpha", "needle here", "omega"}}
+	r := NewReader(src, keys.Default())
+	r.query = "needle"
+
+	cmd := r.find()
+	if cmd == nil {
+		t.Fatal("find returned nil command for Searchable source")
+	}
+	if src.reads != 0 {
+		t.Fatalf("snapshot ran %d times on UI loop, want 0", src.reads)
+	}
+
+	msg, ok := cmd().(ReaderFound)
+	if !ok {
+		t.Fatalf("command returned %T, want ReaderFound", msg)
+	}
+	if src.reads != 1 {
+		t.Fatalf("snapshot ran %d times after command execution, want 1", src.reads)
+	}
+	r.Found(msg)
+	if len(r.hits) != 1 || r.hits[0].row != 1 {
+		t.Fatalf("hits = %+v, want 1 hit on row 1", r.hits)
+	}
+}

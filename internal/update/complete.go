@@ -1,6 +1,7 @@
 package update
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
@@ -117,6 +119,9 @@ func (r *run) owe(built install.Build) {
 
 // complete runs pending post-update tasks once the new binary starts, retrying failed steps until triesMost.
 func (u *Updater) complete(ctx context.Context) {
+	if ctx.Err() != nil {
+		return
+	}
 	u.settleOwed(ctx, false)
 }
 
@@ -132,14 +137,22 @@ func (u *Updater) settleOwed(ctx context.Context, now bool) ([]string, error) {
 		return nil, nil
 	}
 	b := install.Running()
-	if !serves(b, o.To, install.Current().Checkout) {
+	checkout := sync.OnceValue(func() string { return install.Source(ctx) })
+	if !serves(ctx, b, o.To, checkout) {
+		// A probe that cancellation cut short proves nothing, so the tasks are neither dropped nor kept for a rebuild.
+		if ctx.Err() != nil {
+			return o.Steps, ctx.Err()
+		}
 		// Wait for a binary that carries the update to run, and drop tasks if the binary was replaced out-of-band.
 		if digest, err := fsx.Digest(o.Program); err == nil && o.Digest != "" && digest != o.Digest {
 			// A rebuild that still carries the update keeps the tasks for its own first startup.
-			if rebuilt, err := install.Read(o.Program); err == nil && serves(rebuilt, o.To, install.Current().Checkout) {
+			if rebuilt, err := install.Read(o.Program); err == nil && serves(ctx, rebuilt, o.To, checkout) {
 				o.Digest = digest
 				u.keepOwed(o)
 				return o.Steps, nil
+			}
+			if ctx.Err() != nil {
+				return o.Steps, ctx.Err()
 			}
 			os.Remove(u.owedPath(id))
 			u.amend(o.Update, func(r *Receipt) {
@@ -164,13 +177,23 @@ func (u *Updater) settleOwed(ctx context.Context, now bool) ([]string, error) {
 	say := func(line string) { u.note(o.Update, line) }
 	o.Failures, o.Held = map[string]string{}, map[string]string{}
 	var left, failed []string
-	for _, step := range o.Steps {
+	stopped := false
+	for i, step := range o.Steps {
+		// A stop does not start another step, and the step it cut short did not fail: both wait for the next start.
+		if ctx.Err() != nil {
+			left, stopped = append(left, o.Steps[i:]...), true
+			break
+		}
 		if why := u.held(step, now); why != "" {
 			o.Held[step] = why
 			left = append(left, step)
 			continue
 		}
 		if err := u.settleStep(ctx, &o, step, say); err != nil {
+			if ctx.Err() != nil {
+				left, stopped = append(left, o.Steps[i:]...), true
+				break
+			}
 			o.Failures[step] = err.Error()
 			left = append(left, step)
 			failed = append(failed, step)
@@ -178,6 +201,11 @@ func (u *Updater) settleOwed(ctx context.Context, now bool) ([]string, error) {
 		}
 	}
 	o.Steps = left
+	// The steps that finished before the stop stay done, and the stop does not count as a try.
+	if stopped {
+		u.keepOwed(o)
+		return left, ctx.Err()
+	}
 	// Power-held steps did not attempt execution, so skip incrementing Tries.
 	if len(failed) > 0 || len(o.Held) == 0 {
 		o.Tries, o.Last = o.Tries+1, time.Now()
@@ -324,13 +352,17 @@ func (r reporter) Line(text string, _ packages.Tone) { r.say(text) }
 func (r reporter) Status(string)                     {}
 func (r reporter) Terminal() (bool, int)             { return false, 0 }
 
-// amend updates a saved update receipt in place.
+// amend updates a saved update receipt in place, and writes nothing when change leaves the receipt unchanged.
 func (u *Updater) amend(update string, change func(r *Receipt)) {
 	r, ok := readReceipt(u.receipts(), update)
 	if !ok || r.ID != update {
 		return
 	}
+	before, err := json.Marshal(r)
 	change(&r)
+	if after, again := json.Marshal(r); err == nil && again == nil && bytes.Equal(before, after) {
+		return
+	}
 	u.keep(&r)
 }
 

@@ -41,7 +41,7 @@ func NewChunker(least int) *Chunker { return &Chunker{Least: max(1, least)} }
 func (c *Chunker) Feed(delta string) []string {
 	c.raw += delta
 	end := strings.LastIndexAny(c.raw, " \t\n") + 1
-	if end <= c.cleaned || !matches(boundary, c.raw[c.from:end]) {
+	if end <= c.cleaned || !matches(boundary(), c.raw[c.from:end]) {
 		return nil
 	}
 	c.cleaned = end
@@ -95,8 +95,9 @@ func (c *Chunker) sentences(rest string) []string {
 	var out []string
 	runes := []rune(rest)
 	last := 0
-	m, _ := sentenceEnd.FindRunesMatch(runes)
-	for ; m != nil; m, _ = sentenceEnd.FindNextMatch(m) {
+	ends := sentenceEnd()
+	m, _ := ends.FindRunesMatch(runes)
+	for ; m != nil; m, _ = ends.FindNextMatch(m) {
 		end := m.RuneIndex + m.RuneLength
 		piece := strings.TrimSpace(string(runes[last:end]))
 		if utf8.RuneCountInString(piece) < c.Least {

@@ -1,8 +1,8 @@
 package hevc
 
 import (
-	"math"
 	"math/bits"
+	"sync"
 )
 
 const nContexts = 179
@@ -12,39 +12,29 @@ const (
 	cabacMask = 1<<cabacBits - 1
 )
 
-// rateShift is the fraction of a bit the rate estimates count in.
-const rateShift = 15
-
-var (
-	lpsRange   [4][128]uint8
+// tables are the lookup tables slice data decoding reads, derived from the specification's tables.
+type tables struct {
+	// lpsRange is rangeTabLPS by the two range bits and then by the state, which is pStateIdx times two plus valMps.
+	lpsRange [4][128]uint8
+	// transState is the state after a bin, at 128 plus the state for the most probable symbol and at 127 minus it for the least
+	// probable one.
 	transState [256]uint8
+	// scanOrder is ScanOrder[log2BlockSize][scanIdx] of 6.5.
+	scanOrder [maxScanLog2 + 1][nScanOrders][]scanPos
+	// sigCtxByCsbf is the position part of 9.3.4.2.5 by the two neighbouring sub-block flags.
+	sigCtxByCsbf [4][numSbCoeff]uint8
+}
 
-	// entropyBits is what one bin costs, indexed by the state with its low bit
-	// set when the bin is not the most probable symbol. Derived from
-	// rangeTabLPS, mid-range in each of its four buckets.
-	entropyBits [128]uint32
-)
+// decodingTables builds the tables on first use and returns the same tables on every call. Each arithmetic decoder holds them from
+// init, so the reads per bin and per coefficient are plain loads.
+var decodingTables = sync.OnceValue(func() *tables {
+	t := &tables{scanOrder: scanOrders(), sigCtxByCsbf: sigCtxByCsbf()}
 
-func init() {
-	for g := range lpsRange {
+	for g := range t.lpsRange {
 		for st := range 64 {
-			lpsRange[g][2*st] = rangeTabLPS[st][g]
-			lpsRange[g][2*st+1] = rangeTabLPS[st][g]
+			t.lpsRange[g][2*st] = rangeTabLPS[st][g]
+			t.lpsRange[g][2*st+1] = rangeTabLPS[st][g]
 		}
-	}
-
-	for st := range 64 {
-		var mps, lps float64
-
-		for g := range 4 {
-			r := float64(256+64*g) + 31.5
-			l := float64(rangeTabLPS[st][g])
-			mps -= math.Log2((r - l) / r)
-			lps -= math.Log2(l / r)
-		}
-
-		entropyBits[2*st] = uint32(math.Round(mps / 4 * (1 << rateShift)))
-		entropyBits[2*st+1] = uint32(math.Round(lps / 4 * (1 << rateShift)))
 	}
 
 	for st := range 64 {
@@ -58,17 +48,19 @@ func init() {
 		for v := range 2 {
 			s := 2*st + v
 
-			transState[128+s] = uint8(2*mps + v)
+			t.transState[128+s] = uint8(2*mps + v)
 
 			flipped := v
 			if st == 0 {
 				flipped = 1 - v
 			}
 
-			transState[127-s] = uint8(2*lps + flipped)
+			t.transState[127-s] = uint8(2*lps + flipped)
 		}
 	}
-}
+
+	return t
+})
 
 func normShift(r uint32) uint {
 	return uint(9 - bits.Len32(r))
@@ -80,6 +72,7 @@ type cabac struct {
 	data  []byte
 	pos   int
 	state [nContexts]uint8
+	tab   *tables
 }
 
 func (c *cabac) init(data []byte, off int) error {
@@ -87,6 +80,7 @@ func (c *cabac) init(data []byte, off int) error {
 		return ErrInvalid
 	}
 
+	c.tab = decodingTables()
 	c.data = data
 	c.low = uint32(data[off])<<18 + uint32(data[off+1])<<10 + 1<<9
 	c.rng = 0x1fe
@@ -154,7 +148,7 @@ func (c *cabac) refillShifted() {
 
 func (c *cabac) decodeBin(ctx int) uint32 {
 	s := c.state[ctx]
-	lps := uint32(lpsRange[c.rng>>6&3][s])
+	lps := uint32(c.tab.lpsRange[c.rng>>6&3][s])
 
 	c.rng -= lps
 
@@ -164,7 +158,7 @@ func (c *cabac) decodeBin(ctx int) uint32 {
 	c.rng += (lps - c.rng) & mask
 
 	signed := int32(s) ^ int32(mask)
-	c.state[ctx] = transState[128+signed]
+	c.state[ctx] = c.tab.transState[128+signed]
 
 	shift := normShift(c.rng)
 	c.rng <<= shift

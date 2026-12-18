@@ -5,21 +5,25 @@ import (
 	"errors"
 	"regexp"
 	"strings"
+	"sync"
 
 	"github.com/nickheyer/icebath/v2/internal/slash"
 )
 
 // freezeFlag matches one leading --freeze flag of /goal gate add: a double- or single-quoted path kept whole, or a bare
-// comma-separated list of paths.
-var freezeFlag = regexp.MustCompile(`^--freeze(?:=|\s+)(?:"([^"]*)"|'([^']*)'|(\S+))\s*`)
+// comma-separated list of paths. It is compiled on first use.
+var freezeFlag = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^--freeze(?:=|\s+)(?:"([^"]*)"|'([^']*)'|(\S+))\s*`)
+})
 
 // FrozenPaths splits the leading --freeze flags (repeatable) off the argument of /goal gate add and returns the command after them
 // with every path they name. A flag without a path is refused rather than dropped, since dropping it would add the gate with less
 // protection than was asked for.
 func FrozenPaths(argument string) (string, []string, error) {
 	var paths []string
+	flag := freezeFlag()
 	for {
-		match := freezeFlag.FindStringSubmatchIndex(argument)
+		match := flag.FindStringSubmatchIndex(argument)
 		if match == nil {
 			break
 		}

@@ -27,7 +27,7 @@ func (system) Checks(*config.Config) []Check {
 		{Name: "system.certificates", Title: "Certificates", Area: AreaSystem, Order: 30, Run: certificates},
 		{Name: "system.filesystem", Title: "File system", Area: AreaSystem, Order: 40, Run: filesystem},
 		{Name: "system.service", Title: "Background service", Area: AreaSystem, Order: 45, Run: service},
-		{Name: "system.platform", Title: platformTitle, Area: AreaSystem, Order: 50, Run: platform},
+		{Name: "system.platform", Title: platformTitle(), Area: AreaSystem, Order: 50, Run: platform},
 	}
 }
 

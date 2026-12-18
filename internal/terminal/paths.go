@@ -6,7 +6,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"regexp"
 	"strings"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
@@ -21,14 +20,14 @@ func SandboxDir(cfg *config.Config) (string, error) {
 }
 
 // Characters disallowed in sandbox folder or container names.
-var unsafeName = regexp.MustCompile(`[^A-Za-z0-9._-]`)
+var unsafeName = lazyRegexp(`[^A-Za-z0-9._-]`)
 
 // SafeName converts key into a valid sandbox name, appending a short digest when sanitized or truncated.
 func SafeName(key string) string {
 	if key == "" {
 		return "default"
 	}
-	cleaned := unsafeName.ReplaceAllString(key, "_")
+	cleaned := unsafeName().ReplaceAllString(key, "_")
 	if cleaned == key && len(key) <= 128 && key != "." && key != ".." && !strings.HasSuffix(key, ".") {
 		return key
 	}
@@ -41,11 +40,11 @@ func SafeName(key string) string {
 }
 
 // Matches Windows drive letter prefixes.
-var windowsDrive = regexp.MustCompile(`^[A-Za-z]:[\\/]`)
+var windowsDrive = lazyRegexp(`^[A-Za-z]:[\\/]`)
 
 // hostPath reports whether p looks like a host home or Windows drive path.
 func hostPath(p string) bool {
-	return strings.HasPrefix(p, "/Users/") || strings.HasPrefix(p, "/home/") || windowsDrive.MatchString(p)
+	return strings.HasPrefix(p, "/Users/") || strings.HasPrefix(p, "/home/") || windowsDrive().MatchString(p)
 }
 
 // HostKey normalizes a host path for comparison, unifying slashes and drive letter case.

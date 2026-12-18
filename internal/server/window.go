@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -27,7 +26,7 @@ type (
 )
 
 // windowID validates hex window IDs safe for use in file names.
-var windowID = regexp.MustCompile(`^[0-9a-f]{16,64}$`)
+var windowID = lazyRegexp(`^[0-9a-f]{16,64}$`)
 
 // windowed populates the request context with window metadata and fills an empty request profile field.
 func windowed(next connect.ServerFunc) connect.ServerFunc {
@@ -36,10 +35,8 @@ func windowed(next connect.ServerFunc) connect.ServerFunc {
 		if !ok {
 			return next(ctx, spec, stream)
 		}
-		if info.PeerAddr == "" {
-			ctx = context.WithValue(ctx, ownKey{}, true)
-		}
-		if id := strings.TrimSpace(info.RequestHeader().Get(WindowHeader)); windowID.MatchString(id) {
+		ctx = context.WithValue(ctx, ownKey{}, info.PeerAddr == "")
+		if id := strings.TrimSpace(info.RequestHeader().Get(WindowHeader)); windowID().MatchString(id) {
 			ctx = context.WithValue(ctx, windowIDKey{}, id)
 		}
 		if info.RequestHeader().Get(YoloHeader) == "1" {
@@ -64,10 +61,8 @@ func Own(ctx context.Context) bool {
 	if own, ok := ctx.Value(ownKey{}).(bool); ok {
 		return own
 	}
-	if info, ok := connect.CallInfoForServerContext(ctx); ok {
-		return info.PeerAddr == ""
-	}
-	return false
+	info, ok := connect.CallInfoForServerContext(ctx)
+	return ok && info.PeerAddr == ""
 }
 
 // Yolo reports whether the calling window disables confirmation prompts. The yolo header is
@@ -174,7 +169,7 @@ func (w *Windows) Attached() (int, time.Time) {
 	return attached, w.seen
 }
 
-// Attaching reports whether a client is attaching right now: a ticket was minted for it and not yet redeemed.
+// Attaching reports whether a ticket was minted and not yet redeemed, or redeemed within TicketLife while its client finishes attaching.
 func (s *Server) Attaching() bool {
 	tickets := s.tickets.Load()
 	return tickets != nil && tickets.Outstanding()

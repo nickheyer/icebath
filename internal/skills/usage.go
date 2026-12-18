@@ -21,6 +21,7 @@ import (
 	skillsconfig "github.com/nickheyer/icebath/v2/internal/skills/config"
 	"github.com/nickheyer/icebath/v2/pkg/fence"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Skill lifecycle state constants.
@@ -43,6 +44,8 @@ const (
 	ledgerRecord     = ".curator_ledger.jsonl"
 	suppressedRecord = ".curator_suppressed"
 	manifestRecord   = ".bundled_manifest"
+	syncedRecord     = ".bundled_synced"
+	copyingRecord    = ".bundled_copying"
 	hubFolder        = ".hub"
 	locksFolder      = ".locks"
 	archiveFolder    = ".archive"
@@ -50,11 +53,12 @@ const (
 )
 
 // Records returns the names of the bookkeeping files and folders kept at the top of the profile skills folder: usage counts and user
-// locks with their file lock, the curator ledger and suppression list, the bundled manifest, hub state, lock files, archived skills and
-// restore backups. None of them is a skill, and the agent never writes them directly.
+// locks with their file lock, the curator ledger and suppression list, the bundled manifest, the record of the last sync that changed
+// nothing and the record of copies under way, hub state, lock files, archived skills and restore backups. None of them is a skill, and
+// the agent never writes them directly.
 func Records() []string {
-	return []string{usageRecord, usageRecord + ".lock", ledgerRecord, suppressedRecord, manifestRecord, hubFolder, locksFolder, archiveFolder,
-		restoreFolder}
+	return []string{usageRecord, usageRecord + ".lock", ledgerRecord, suppressedRecord, manifestRecord, syncedRecord, copyingRecord,
+		hubFolder, locksFolder, archiveFolder, restoreFolder}
 }
 
 // Record tracks usage counts, lifecycle state, pins, and locks for a single skill.
@@ -1124,7 +1128,8 @@ func (s *Scope) moveHolds(ctx context.Context, from, to string) error {
 	})
 }
 
-// move renames src to dest, falling back across filesystems to a copy that keeps links as links, then deleting src.
+// move renames src to dest, falling back across filesystems to a copy that keeps links as links, then deleting src. The copy is on the
+// disk before src is deleted, so a crash never loses both.
 func move(src, dest string) error {
 	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
 		return err
@@ -1132,13 +1137,23 @@ func move(src, dest string) error {
 	if err := os.Rename(src, dest); err == nil {
 		return nil
 	}
-	if err := mirror(src, dest); err != nil {
+	b := fsx.NewBatch(dest)
+	if err := mirror(src, dest, b); err != nil {
+		return err
+	}
+	if err := b.Commit(context.Background()); err != nil {
 		return err
 	}
 	return fsx.RemoveTree(src)
 }
 
+// ArchivedName returns the skill name declared in an archived folder's SKILL.md, falling back to the unstamped folder name.
+func ArchivedName(archiveDir, name string) string {
+	return readName(filepath.Join(archiveDir, name, "SKILL.md"), unstamped(name))
+}
+
 // Purge permanently deletes an archived skill directory and records the removal in the ledger.
+// Curator and agent callers are refused when the archived skill is locked or the lock record cannot be read.
 func (s *Scope) Purge(ctx context.Context, name string) error {
 	dir := filepath.Join(s.ArchiveDir(), name)
 	if name == "" || name == "." || name == ".." || filepath.Base(name) != name || !fsx.IsDir(dir) {
@@ -1148,8 +1163,33 @@ func (s *Scope) Purge(ctx context.Context, name string) error {
 	if err != nil {
 		return err
 	}
-	defer done(dir)
+	touched := false
+	defer func() {
+		if touched {
+			done(dir)
+		} else {
+			done()
+		}
+	}()
+	if who := actor(ctx); who == ActorCurator || who == ActorAgent {
+		usage, err := s.Usage()
+		if err != nil {
+			return errors.New(UnreadableRefusal(err.Error()))
+		}
+		for _, candidate := range strs.Unique([]string{ArchivedName(s.ArchiveDir(), name), unstamped(name), name}) {
+			if r := usage[candidate]; r != nil && r.Locked {
+				return errors.New(LockRefusal(candidate))
+			}
+		}
+		real := fsx.Resolved(dir)
+		for lockedName, r := range usage {
+			if r != nil && r.Locked && slices.ContainsFunc(s.held(r), func(held string) bool { return fsx.Resolved(held) == real }) {
+				return errors.New(LockRefusal(lockedName))
+			}
+		}
+	}
 	before := s.capture(dir, name)
+	touched = true
 	if err := fsx.RemoveTree(dir); err != nil {
 		return fmt.Errorf("Failed to delete archived skill: %s.", pathError(err))
 	}

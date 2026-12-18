@@ -88,7 +88,7 @@ func Parts(key string) (english, one, context string, plural bool) {
 func (t Text) Empty() bool { return t.english == "" && t.one == "" }
 
 // String renders t in English.
-func (t Text) String() string { return English.Say(t) }
+func (t Text) String() string { return English().Say(t) }
 
 // in renders t in l, falling back to English if no catalog entry exists.
 func (t Text) in(l *Language) string {
@@ -101,7 +101,7 @@ func (t Text) in(l *Language) string {
 	}
 	if !found {
 		format = t.english
-		if t.plural && English.form(t.count, true) == plural.One {
+		if t.plural && English().form(t.count, true) == plural.One {
 			format = t.one
 		}
 	}

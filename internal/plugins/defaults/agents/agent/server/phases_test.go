@@ -63,7 +63,7 @@ func prunedTurn() (history, pruned []*sessionsv1.Message) {
 func TestStorePrunedRewritesInPlaceAndFallsBack(t *testing.T) {
 	ctx := t.Context()
 	env := &contexts.Env{Session: "s1"}
-	a := &Agent{}
+	a := newTestAgent(t, nil, nil)
 
 	history, pruned := prunedTurn()
 	inPlace := &pruneStore{}
@@ -120,7 +120,7 @@ func TestStorePrunedRewritesInPlaceAndFallsBack(t *testing.T) {
 func TestStorePrunedTakesTheFullRewriteForAnotherShape(t *testing.T) {
 	ctx := t.Context()
 	env := &contexts.Env{Session: "s1"}
-	a := &Agent{}
+	a := newTestAgent(t, nil, nil)
 	history, pruned := prunedTurn()
 	if changes, ok := prunedChanges(history, pruned); !ok || len(changes) != 1 || !proto.Equal(changes[0].Replacement, pruned[2]) {
 		t.Fatalf("prunedChanges = (%v, %v), want 1 change", changes, ok)

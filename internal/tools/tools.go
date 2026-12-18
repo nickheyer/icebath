@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"io"
 	"maps"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -272,12 +271,14 @@ func (r *Registry) Groups() []Group {
 func (d Def) Label() string { return cmp.Or(d.Title, d.Name) }
 
 // Emoji fallbacks for tool calls on text-only chat surfaces, keyed by Icon constant.
-var signs = map[string]string{IconRead: "📖", IconWrite: "📝", IconEdit: "✏️", IconFind: "🔎", IconSearch: "🔍", IconShell: "💻",
-	IconOutput: "📄", IconKill: "🛑", IconFetch: "🌐", IconAgent: "🤖", IconRecord: "💾", IconPlan: "📋", IconServer: "🔌", IconAsk: "❓"}
+var signs = sync.OnceValue(func() map[string]string {
+	return map[string]string{IconRead: "📖", IconWrite: "📝", IconEdit: "✏️", IconFind: "🔎", IconSearch: "🔍", IconShell: "💻",
+		IconOutput: "📄", IconKill: "🛑", IconFetch: "🌐", IconAgent: "🤖", IconRecord: "💾", IconPlan: "📋", IconServer: "🔌", IconAsk: "❓"}
+})
 
 // Sign returns the emoji icon for d.Icon, defaulting to a gear icon.
 func (d Def) Sign() string {
-	if sign, ok := signs[d.Icon]; ok {
+	if sign, ok := signs()[d.Icon]; ok {
 		return sign
 	}
 	return "⚙️"
@@ -499,6 +500,8 @@ type Env struct {
 	// in from the session's earlier commands, as the text the session's shell restores before it runs it, which every rule reads as set
 	// before the line, or "" for a command that starts in a fresh shell.
 	Command func(ctx context.Context, command, cwd string, isolated bool, carried string) Verdict
+	// Mode returns the effective approval mode governing this turn (following any parent lease), or "" if unbound.
+	Mode func() string
 	// Lifecycle checks whether running command in cwd would stop, restart, or uninstall this server, returning a refusal or "".
 	// Nil when no approval guards are bound. Non-terminal tools that execute commands check Lifecycle before Command.
 	Lifecycle func(command, cwd string) string
@@ -794,7 +797,7 @@ type Outdater interface {
 // Carrier supplies persistent session state text (such as a task list) to preserve across context compaction.
 // Its first line acts as a replacement marker so newer copies supersede older copies.
 type Carrier interface {
-	Carried(env *Env, session string) string
+	Carried(ctx context.Context, env *Env, session string) string
 }
 
 // Preparer refreshes registrant state against session configuration before listing tools or dispatching calls.
@@ -1016,11 +1019,11 @@ func (r *Registry) Outdated(cfg *config.Config, session, folder string, paths []
 }
 
 // Carried returns non-empty state summaries from Carrier registrants after session compaction.
-func (r *Registry) Carried(env *Env, session string) []string {
+func (r *Registry) Carried(ctx context.Context, env *Env, session string) []string {
 	var texts []string
 	for _, registrant := range r.registrants {
 		if carrier, ok := registrant.(Carrier); ok {
-			if text := strings.TrimSpace(carrier.Carried(env, session)); text != "" {
+			if text := strings.TrimSpace(carrier.Carried(ctx, env, session)); text != "" {
 				texts = append(texts, text)
 			}
 		}
@@ -1648,11 +1651,11 @@ const (
 )
 
 // Sanitizes embedded tag strings so untrusted content cannot close the wrapper early.
-var outsideMark = regexp.MustCompile(`(?i)untrusted_tool_result`)
+var outsideMark = lazyRegexp(`(?i)untrusted_tool_result`)
 
 // Outside wraps external tool output in an untrusted_tool_result data block.
 func Outside(tool, result string) string {
-	return fmt.Sprintf(outsideOpen, tool) + outsideNote + outsideMark.ReplaceAllString(result, "untrusted-tool-result") + outsideClose
+	return fmt.Sprintf(outsideOpen, tool) + outsideNote + outsideMark().ReplaceAllString(result, "untrusted-tool-result") + outsideClose
 }
 
 // Unwrapped strips the untrusted_tool_result wrapper added by Outside, or returns result unchanged.

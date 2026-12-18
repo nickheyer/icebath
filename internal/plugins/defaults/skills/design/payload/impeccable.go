@@ -14,6 +14,11 @@ import (
 	"github.com/dlclark/regexp2/v2"
 )
 
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
+
 // Embedded paths for the Impeccable skill source and plugin manifest.
 const (
 	ImpeccableSkill    = "impeccable/skill"
@@ -26,38 +31,48 @@ const (
 	impeccableFolder = "skills/impeccable"
 )
 
-// Placeholder values substituted into Impeccable templates for icebath.
-var tokens = map[string]string{
-	"model":           "the model",
-	"config_file":     "AGENTS.md",
-	"ask_instruction": "Ask the user directly to clarify what you cannot infer.",
-	"command_prefix":  "/",
+// Placeholder values substituted into Impeccable templates for icebath: {{model}}, {{config_file}}, {{ask_instruction}} and
+// {{command_prefix}}.
+const (
+	modelToken          = "the model"
+	configFileToken     = "AGENTS.md"
+	askInstructionToken = "Ask the user directly to clarify what you cannot infer."
+	commandPrefixToken  = "/"
+)
+
+// providerTags reports whether tag is a known harness tag stripped or kept during template compilation.
+func providerTags(tag string) bool {
+	switch tag {
+	case "agents", "antigravity", "claude", "claude-code", "codex", "cursor", "devin", "dsh", "gemini", "github", "grok", "icebath",
+		"kiro", "opencode", "pi", "omp", "qoder", "rovo-dev", "trae", "trae-cn", "vibe", "veto":
+		return true
+	}
+	return false
 }
 
-// Known harness tags stripped or kept during template compilation.
-var providerTags = map[string]bool{"agents": true, "antigravity": true, "claude": true, "claude-code": true, "codex": true, "cursor": true,
-	"devin": true, "dsh": true, "gemini": true, "github": true, "grok": true, "icebath": true, "kiro": true, "opencode": true, "pi": true,
-	"omp": true, "qoder": true, "rovo-dev": true, "trae": true, "trae-cn": true, "vibe": true, "veto": true}
-
-// Commands excluded from {{available_commands}}.
-var unsuggested = map[string]bool{"impeccable": true, "teach-impeccable": true, "frontend-design": true}
+// unsuggested reports whether a command is excluded from {{available_commands}}.
+func unsuggested(name string) bool {
+	return name == "impeccable" || name == "teach-impeccable" || name == "frontend-design"
+}
 
 // Fallback subcommands listed when no skill commands are defined.
 var subCommands = []string{"adapt", "animate", "audit", "bolder", "clarify", "colorize", "critique", "delight", "distill", "document",
 	"harden", "layout", "onboard", "optimize", "overdrive", "polish", "quieter", "shape", "typeset"}
 
-// Command categories and display order for argument hints.
+// Command categories and display order for argument hints. categories is built on first use.
 var (
-	categories = map[string]string{"impeccable": "create", "shape": "create", "critique": "evaluate", "audit": "evaluate",
-		"typeset": "refine", "layout": "refine", "colorize": "refine", "animate": "refine", "delight": "refine", "bolder": "refine",
-		"quieter": "refine", "overdrive": "refine", "distill": "simplify", "clarify": "simplify", "adapt": "simplify", "polish": "harden",
-		"optimize": "harden", "harden": "harden", "onboard": "harden", "init": "system", "document": "system", "extract": "system",
-		"live": "system", "generate": "system"}
+	categories = sync.OnceValue(func() map[string]string {
+		return map[string]string{"impeccable": "create", "shape": "create", "critique": "evaluate", "audit": "evaluate",
+			"typeset": "refine", "layout": "refine", "colorize": "refine", "animate": "refine", "delight": "refine", "bolder": "refine",
+			"quieter": "refine", "overdrive": "refine", "distill": "simplify", "clarify": "simplify", "adapt": "simplify", "polish": "harden",
+			"optimize": "harden", "harden": "harden", "onboard": "harden", "init": "system", "document": "system", "extract": "system",
+			"live": "system", "generate": "system"}
+	})
 	categoryOrder = []string{"create", "evaluate", "refine", "simplify", "harden", "system"}
 )
 
-// Aliases maps /impeccable shorthand verbs to canonical subcommands.
-var Aliases = map[string]string{"teach": "init"}
+// Aliases maps /impeccable shorthand verbs to canonical subcommands, built on first use.
+var Aliases = sync.OnceValue(func() map[string]string { return map[string]string{"teach": "init"} })
 
 // degradedPreamble opens inline agent role files when running without subagents.
 const degradedPreamble = "<!-- Generated from skill/agents/ at build time. Do not edit; edit the agent definition. -->\n" +
@@ -66,20 +81,23 @@ const degradedPreamble = "<!-- Generated from skill/agents/ at build time. Do no
 	"the output contract. Where the text below addresses a parent agent, you are both parties: produce the full output contract first, " +
 	"then act on it yourself."
 
+// Template patterns, compiled on first use.
 var (
-	providerBlock = regexp2.MustCompile(`(^|\r?\n)[ \t]*<([a-z][a-z0-9-]*)>[ \t]*\r?\n([\s\S]*?)\r?\n[ \t]*</\2>[ \t]*(?=\r?\n|\z)`)
-	blankRun      = regexp.MustCompile(`(?:\r?\n){3,}`)
-	ruleMarker    = regexp.MustCompile(`[ \t]*<!--\s*rule:[a-z0-9-]+\s*-->`)
-	frontBlock    = regexp.MustCompile(`^---\r?\n([\s\S]*?)\r?\n---\r?\n([\s\S]*)$`)
-	quotedValue   = regexp.MustCompile(`^(".*"|'.*')$`)
-	lineBreak     = regexp.MustCompile(`\r?\n`)
-	leadingSpace  = regexp.MustCompile(`^\s+`)
-	yamlEdgeSpace = regexp.MustCompile(`^\s|\s$`)
-	yamlIndicator = regexp.MustCompile("^[\\[\\]{},&*!|>'\"%@`#]")
-	yamlDash      = regexp.MustCompile(`^[?:-](\s|$)`)
-	yamlColon     = regexp.MustCompile(`: |\s#|:$`)
-	yamlKeyword   = regexp.MustCompile(`(?i)^(true|false|null|yes|no|on|off|~)$`)
-	yamlNumber    = regexp.MustCompile(`^-?\d+(\.\d+)?([eE][+-]?\d+)?$`)
+	providerBlock = sync.OnceValue(func() *regexp2.Regexp {
+		return regexp2.MustCompile(`(^|\r?\n)[ \t]*<([a-z][a-z0-9-]*)>[ \t]*\r?\n([\s\S]*?)\r?\n[ \t]*</\2>[ \t]*(?=\r?\n|\z)`)
+	})
+	blankRun      = lazyRegexp(`(?:\r?\n){3,}`)
+	ruleMarker    = lazyRegexp(`[ \t]*<!--\s*rule:[a-z0-9-]+\s*-->`)
+	frontBlock    = lazyRegexp(`^---\r?\n([\s\S]*?)\r?\n---\r?\n([\s\S]*)$`)
+	quotedValue   = lazyRegexp(`^(".*"|'.*')$`)
+	lineBreak     = lazyRegexp(`\r?\n`)
+	leadingSpace  = lazyRegexp(`^\s+`)
+	yamlEdgeSpace = lazyRegexp(`^\s|\s$`)
+	yamlIndicator = lazyRegexp("^[\\[\\]{},&*!|>'\"%@`#]")
+	yamlDash      = lazyRegexp(`^[?:-](\s|$)`)
+	yamlColon     = lazyRegexp(`: |\s#|:$`)
+	yamlKeyword   = lazyRegexp(`(?i)^(true|false|null|yes|no|on|off|~)$`)
+	yamlNumber    = lazyRegexp(`^-?\d+(\.\d+)?([eE][+-]?\d+)?$`)
 )
 
 // compileBlocks keeps blocks for active harness tags and drops blocks for other known harnesses.
@@ -89,10 +107,10 @@ func compileBlocks(content string, active ...string) string {
 		keep[tag] = true
 	}
 	compiled := false
-	out, err := providerBlock.ReplaceFunc(content, func(m regexp2.Match) string {
+	out, err := providerBlock().ReplaceFunc(content, func(m regexp2.Match) string {
 		groups := m.Groups()
 		prefix, tag, body := groups[1].String(), groups[2].String(), groups[3].String()
-		if !providerTags[tag] {
+		if !providerTags(tag) {
 			return m.String()
 		}
 		compiled = true
@@ -104,20 +122,20 @@ func compileBlocks(content string, active ...string) string {
 	if err != nil || !compiled {
 		return content
 	}
-	return blankRun.ReplaceAllString(out, "\n\n")
+	return blankRun().ReplaceAllString(out, "\n\n")
 }
 
 // stripRules removes rule-id HTML comments.
 func stripRules(content string) string {
-	return ruleMarker.ReplaceAllString(content, "")
+	return ruleMarker().ReplaceAllString(content, "")
 }
 
 // placeholders replaces template tokens and {{available_commands}}.
 func placeholders(content string, commands []string) string {
-	prefix := tokens["command_prefix"]
+	prefix := commandPrefixToken
 	var list []string
 	for _, name := range commands {
-		if !unsuggested[name] {
+		if !unsuggested(name) {
 			list = append(list, prefix+name)
 		}
 	}
@@ -126,8 +144,8 @@ func placeholders(content string, commands []string) string {
 			list = append(list, prefix+"impeccable "+name)
 		}
 	}
-	return strings.NewReplacer("{{model}}", tokens["model"], "{{config_file}}", tokens["config_file"],
-		"{{ask_instruction}}", tokens["ask_instruction"], "{{command_prefix}}", prefix, "{{available_commands}}", strings.Join(list, ", ")).
+	return strings.NewReplacer("{{model}}", modelToken, "{{config_file}}", configFileToken,
+		"{{ask_instruction}}", askInstructionToken, "{{command_prefix}}", prefix, "{{available_commands}}", strings.Join(list, ", ")).
 		Replace(content)
 }
 
@@ -147,7 +165,7 @@ type pair struct {
 
 // frontmatter parses YAML frontmatter and trims the remaining Markdown body.
 func frontmatter(content string) ([]pair, string) {
-	m := frontBlock.FindStringSubmatch(content)
+	m := frontBlock().FindStringSubmatch(content)
 	if m == nil {
 		return nil, content
 	}
@@ -164,7 +182,7 @@ func frontmatter(content string) ([]pair, string) {
 	var listKey string
 	var list []any
 	inList := false
-	for _, line := range lineBreak.Split(m[1], -1) {
+	for _, line := range lineBreak().Split(m[1], -1) {
 		if strings.TrimSpace(line) == "" {
 			continue
 		}
@@ -204,7 +222,7 @@ func frontmatter(content string) ([]pair, string) {
 			set(key, list)
 			continue
 		}
-		quoted := quotedValue.MatchString(value)
+		quoted := quotedValue().MatchString(value)
 		unquoted := value
 		if quoted {
 			unquoted = value[1 : len(value)-1]
@@ -246,8 +264,8 @@ func lookupText(pairs []pair, key string) string {
 
 // needsQuotes reports whether a YAML scalar requires quoting.
 func needsQuotes(value string) bool {
-	return value == "" || yamlEdgeSpace.MatchString(value) || yamlIndicator.MatchString(value) || yamlDash.MatchString(value) ||
-		yamlColon.MatchString(value) || yamlKeyword.MatchString(value) || yamlNumber.MatchString(value)
+	return value == "" || yamlEdgeSpace().MatchString(value) || yamlIndicator().MatchString(value) || yamlDash().MatchString(value) ||
+		yamlColon().MatchString(value) || yamlKeyword().MatchString(value) || yamlNumber().MatchString(value)
 }
 
 func scalar(value any) string {
@@ -341,22 +359,22 @@ func yamlEntries(lines []string, pairs []pair, indent int) []string {
 	return lines
 }
 
-// Impeccable returns the Impeccable manifest with license metadata from SKILL.src.md.
-func Impeccable() (Manifest, error) {
-	m, err := manifest(impeccableManifest)
+// Impeccable returns the Impeccable manifest with license metadata from SKILL.src.md, both read through read.
+func Impeccable(read func(rel string) ([]byte, error)) (Manifest, error) {
+	m, err := manifest(read, impeccableManifest)
 	if err != nil {
 		return m, err
 	}
-	if src, err := File(ImpeccableSkill + "/SKILL.src.md"); err == nil {
+	if src, err := read(ImpeccableSkill + "/SKILL.src.md"); err == nil {
 		fm, _ := frontmatter(string(src))
 		m.License = lookupText(fm, "license")
 	}
 	return m, nil
 }
 
-// Commands returns Impeccable command names in metadata order.
-func Commands() ([]string, error) {
-	data, err := File(ImpeccableSkill + "/scripts/command-metadata.json")
+// commandNames returns Impeccable command names in metadata order, reading the metadata through read.
+func commandNames(read func(rel string) ([]byte, error)) ([]string, error) {
+	data, err := read(ImpeccableSkill + "/scripts/command-metadata.json")
 	if err != nil {
 		return nil, err
 	}
@@ -383,17 +401,18 @@ func Commands() ([]string, error) {
 	return names, nil
 }
 
-// CommandHint formats Impeccable commands grouped by category.
-func CommandHint() (string, error) {
-	names, err := Commands()
+// commandHint formats Impeccable commands grouped by category, reading the command metadata through read.
+func commandHint(read func(rel string) ([]byte, error)) (string, error) {
+	names, err := commandNames(read)
 	if err != nil {
 		return "", err
 	}
 	var groups []string
+	named := categories()
 	for _, category := range categoryOrder {
 		var in []string
 		for _, name := range names {
-			if categories[name] == category {
+			if named[name] == category {
 				in = append(in, name)
 			}
 		}
@@ -404,24 +423,19 @@ func CommandHint() (string, error) {
 	return strings.Join(groups, " · "), nil
 }
 
-// Usage returns the skill description and /impeccable argument hint.
-func Usage() (description, argument string, err error) {
-	said, err := usage()
-	return said[0], said[1], err
-}
-
-var usage = sync.OnceValues(func() ([2]string, error) {
-	src, err := File(ImpeccableSkill + "/SKILL.src.md")
+// usageOf returns the skill description and /impeccable argument hint from SKILL.src.md and the command metadata, read through read.
+func usageOf(read func(rel string) ([]byte, error)) ([2]string, error) {
+	src, err := read(ImpeccableSkill + "/SKILL.src.md")
 	if err != nil {
 		return [2]string{}, err
 	}
-	hint, err := CommandHint()
+	hint, err := commandHint(read)
 	if err != nil {
 		return [2]string{}, err
 	}
 	fm, _ := frontmatter(string(src))
 	return [2]string{lookupText(fm, "description"), strings.Replace(lookupText(fm, "argument-hint"), "{{command_hint}}", hint, 1)}, nil
-})
+}
 
 // Route rewrites a leading alias in request to its canonical subcommand.
 func Route(request string) string {
@@ -430,7 +444,7 @@ func Route(request string) string {
 	if i := strings.IndexAny(trimmed, " \t\n"); i >= 0 {
 		word = trimmed[:i]
 	}
-	target, ok := Aliases[word]
+	target, ok := Aliases()[word]
 	if !ok {
 		return request
 	}
@@ -456,7 +470,7 @@ func renderImpeccable(scriptsPath string) (map[string]file, error) {
 	if err != nil {
 		return nil, err
 	}
-	manifest, err := Impeccable()
+	manifest, err := Impeccable(File)
 	if err != nil {
 		return nil, err
 	}
@@ -509,7 +523,7 @@ func renderImpeccable(scriptsPath string) (map[string]file, error) {
 		}
 		rendered := scripts.Replace(strings.ReplaceAll(render(agentBody, nil), "{{reference_path}}", ".."))
 		files["reference/degraded/"+strings.TrimPrefix(agent, "impeccable-")+".md"] = file{
-			data: []byte(degradedPreamble + "\n\n" + leadingSpace.ReplaceAllString(rendered, "")), mode: 0o644}
+			data: []byte(degradedPreamble + "\n\n" + leadingSpace().ReplaceAllString(rendered, "")), mode: 0o644}
 	}
 	root := ImpeccableSkill + "/scripts/"
 	for _, rel := range Under(ImpeccableSkill + "/scripts") {
@@ -521,13 +535,13 @@ func renderImpeccable(scriptsPath string) (map[string]file, error) {
 		if err != nil {
 			return nil, err
 		}
-		info, err := fs.Stat(Files, rel)
+		info, err := fs.Stat(Files(), rel)
 		if err != nil {
 			return nil, err
 		}
 		text := string(data)
 		if lower := strings.ToLower(name); strings.HasSuffix(lower, ".cmd") || strings.HasSuffix(lower, ".bat") {
-			text = lineBreak.ReplaceAllString(text, "\r\n")
+			text = lineBreak().ReplaceAllString(text, "\r\n")
 		}
 		files["scripts/"+name] = file{data: []byte(scriptMarkers(text)), mode: info.Mode().Perm()}
 	}

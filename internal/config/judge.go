@@ -42,7 +42,7 @@ func (s Setting) plain(value any) any {
 		}
 	case Toggle:
 		if isText {
-			if on, ok := toggleWords[strings.ToLower(trimmed)]; ok {
+			if on, ok := toggleWord(strings.ToLower(trimmed)); ok {
 				return on
 			}
 			return value

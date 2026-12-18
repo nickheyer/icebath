@@ -20,19 +20,26 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 )
+
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 // magic is the four-byte GGUF file header prefix.
 var magic = []byte("GGUF")
 
+// File name and tensor name patterns, compiled on first use.
 var (
 	// SplitPart matches split GGUF part suffixes such as -00001-of-00003.gguf.
-	SplitPart  = regexp.MustCompile(`(?i)-([0-9]{5})-of-([0-9]{5})\.gguf$`)
-	partSuffix = regexp.MustCompile(`(?i)-[0-9]{5}-of-[0-9]{5}$`)
-	ffnWeight  = regexp.MustCompile(`^blk\.([0-9]+)\.ffn_.*\.weight`)
-	expertsOf  = regexp.MustCompile(`^blk\.[0-9]+\.ffn_.*_exps\.weight`)
-	ssmConv    = regexp.MustCompile(`^blk\.([0-9]+)\.ssm_conv1d\.weight`)
-	quantName  = regexp.MustCompile(`(?i)(?:^|[-_.])((?:UD-)?(?:I?Q[0-9]+_[0-9A-Z_]+|Q[0-9]+_[0-9]|BF16|F16|F32|MXFP4(?:_MOE)?|TQ[0-9]_[0-9]))(?:$|[-.])`)
+	SplitPart  = lazyRegexp(`(?i)-([0-9]{5})-of-([0-9]{5})\.gguf$`)
+	partSuffix = lazyRegexp(`(?i)-[0-9]{5}-of-[0-9]{5}$`)
+	ffnWeight  = lazyRegexp(`^blk\.([0-9]+)\.ffn_.*\.weight`)
+	expertsOf  = lazyRegexp(`^blk\.[0-9]+\.ffn_.*_exps\.weight`)
+	ssmConv    = lazyRegexp(`^blk\.([0-9]+)\.ssm_conv1d\.weight`)
+	quantName  = lazyRegexp(`(?i)(?:^|[-_.])((?:UD-)?(?:I?Q[0-9]+_[0-9A-Z_]+|Q[0-9]+_[0-9]|BF16|F16|F32|MXFP4(?:_MOE)?|TQ[0-9]_[0-9]))(?:$|[-.])`)
 )
 
 // LazyTensor is the per-layer token embedding tensor that llama.cpp can stream on demand.
@@ -41,24 +48,28 @@ const LazyTensor = "per_layer_token_embd.weight"
 // lazyFloor is the minimum tensor size where on-demand loading provides a meaningful benefit.
 const lazyFloor = int64(4) << 30
 
-// typeSizes maps each ggml tensor type ID to its block byte size and element count.
-var typeSizes = map[uint32][2]int64{
-	0: {4, 1}, 1: {2, 1}, 2: {18, 32}, 3: {20, 32}, 6: {22, 32}, 7: {24, 32},
-	8: {34, 32}, 9: {36, 32}, 10: {84, 256}, 11: {110, 256}, 12: {144, 256},
-	13: {176, 256}, 14: {210, 256}, 15: {292, 256}, 16: {66, 256},
-	17: {74, 256}, 18: {98, 256}, 19: {50, 256}, 20: {18, 32},
-	21: {110, 256}, 22: {82, 256}, 23: {136, 256}, 24: {1, 1}, 25: {2, 1},
-	26: {4, 1}, 27: {8, 1}, 28: {8, 1}, 29: {56, 256}, 30: {2, 1},
-	39: {17, 32}, 40: {36, 64}, 41: {18, 128}, 42: {18, 64},
-}
+// typeSizes maps each ggml tensor type ID to its block byte size and element count, built on first use.
+var typeSizes = sync.OnceValue(func() map[uint32][2]int64 {
+	return map[uint32][2]int64{
+		0: {4, 1}, 1: {2, 1}, 2: {18, 32}, 3: {20, 32}, 6: {22, 32}, 7: {24, 32},
+		8: {34, 32}, 9: {36, 32}, 10: {84, 256}, 11: {110, 256}, 12: {144, 256},
+		13: {176, 256}, 14: {210, 256}, 15: {292, 256}, 16: {66, 256},
+		17: {74, 256}, 18: {98, 256}, 19: {50, 256}, 20: {18, 32},
+		21: {110, 256}, 22: {82, 256}, 23: {136, 256}, 24: {1, 1}, 25: {2, 1},
+		26: {4, 1}, 27: {8, 1}, 28: {8, 1}, 29: {56, 256}, 30: {2, 1},
+		39: {17, 32}, 40: {36, 64}, 41: {18, 128}, 42: {18, 64},
+	}
+})
 
-// fileTypes maps GGUF general.file_type enum values to quantization labels.
-var fileTypes = map[int64]string{
-	0: "F32", 1: "F16", 2: "Q4_0", 3: "Q4_1", 7: "Q8_0", 8: "Q5_0", 9: "Q5_1", 10: "Q2_K", 11: "Q3_K_S", 12: "Q3_K_M", 13: "Q3_K_L",
-	14: "Q4_K_S", 15: "Q4_K_M", 16: "Q5_K_S", 17: "Q5_K_M", 18: "Q6_K", 19: "IQ2_XXS", 20: "IQ2_XS", 21: "Q2_K_S", 22: "IQ3_XS",
-	23: "IQ3_XXS", 24: "IQ1_S", 25: "IQ4_NL", 26: "IQ3_S", 27: "IQ3_M", 28: "IQ2_S", 29: "IQ2_M", 30: "IQ4_XS", 31: "IQ1_M", 32: "BF16",
-	36: "TQ1_0", 37: "TQ2_0", 38: "MXFP4_MOE",
-}
+// fileTypes maps GGUF general.file_type enum values to quantization labels, built on first use.
+var fileTypes = sync.OnceValue(func() map[int64]string {
+	return map[int64]string{
+		0: "F32", 1: "F16", 2: "Q4_0", 3: "Q4_1", 7: "Q8_0", 8: "Q5_0", 9: "Q5_1", 10: "Q2_K", 11: "Q3_K_S", 12: "Q3_K_M", 13: "Q3_K_L",
+		14: "Q4_K_S", 15: "Q4_K_M", 16: "Q5_K_S", 17: "Q5_K_M", 18: "Q6_K", 19: "IQ2_XXS", 20: "IQ2_XS", 21: "Q2_K_S", 22: "IQ3_XS",
+		23: "IQ3_XXS", 24: "IQ1_S", 25: "IQ4_NL", 26: "IQ3_S", 27: "IQ3_M", 28: "IQ2_S", 29: "IQ2_M", 30: "IQ4_XS", 31: "IQ1_M", 32: "BF16",
+		36: "TQ1_0", 37: "TQ2_0", 38: "MXFP4_MOE",
+	}
+})
 
 // GGUF metadata value type tags.
 const (
@@ -77,7 +88,7 @@ const vocabKey = "tokenizer.ggml.tokens"
 
 // ModelID strips any split-part suffix from a GGUF file stem.
 func ModelID(stem string) string {
-	return partSuffix.ReplaceAllString(stem, "")
+	return partSuffix().ReplaceAllString(stem, "")
 }
 
 // ModelOf extracts the model ID from a GGUF file path.
@@ -156,7 +167,7 @@ func Join(parts []*Header) *Header {
 // Parts returns all existing split part files for file, or nil if it is not part of a multi-file split.
 func Parts(file string) []string {
 	name := filepath.Base(file)
-	m := SplitPart.FindStringSubmatchIndex(name)
+	m := SplitPart().FindStringSubmatchIndex(name)
 	if m == nil {
 		return nil
 	}
@@ -182,7 +193,7 @@ func Parts(file string) []string {
 // Wanted returns all expected split part paths for file, or just file for single-file models.
 func Wanted(file string) []string {
 	name := filepath.Base(file)
-	m := SplitPart.FindStringSubmatchIndex(name)
+	m := SplitPart().FindStringSubmatchIndex(name)
 	if m == nil {
 		return []string{file}
 	}
@@ -249,8 +260,20 @@ func (g *reader) text() (string, error) {
 	return strings.ToValidUTF8(string(b), "�"), nil
 }
 
-// scalarSizes maps GGUF scalar type IDs to byte widths.
-var scalarSizes = map[uint32]int64{0: 1, 1: 1, 2: 2, 3: 2, 4: 4, 5: 4, 6: 4, 7: 1, 10: 8, 11: 8, 12: 8}
+// scalarSizes returns the byte width of a GGUF scalar type ID, or false for a type ID that is not a scalar.
+func scalarSizes(kind uint32) (int64, bool) {
+	switch kind {
+	case 0, 1, 7:
+		return 1, true
+	case 2, 3:
+		return 2, true
+	case 4, 5, 6:
+		return 4, true
+	case 10, 11, 12:
+		return 8, true
+	}
+	return 0, false
+}
 
 // value decodes a GGUF metadata value by type tag.
 func (g *reader) value(kind uint32) (any, error) {
@@ -284,7 +307,7 @@ func (g *reader) value(kind uint32) (any, error) {
 		}
 		return out, nil
 	}
-	size, ok := scalarSizes[kind]
+	size, ok := scalarSizes(kind)
 	if !ok {
 		return nil, fmt.Errorf("%s: %w: unknown value type %d", filepath.Base(g.path), ErrNotModel, kind)
 	}
@@ -353,7 +376,7 @@ func (g *reader) skip(kind uint32) error {
 		}
 		return nil
 	}
-	size, ok := scalarSizes[kind]
+	size, ok := scalarSizes(kind)
 	if !ok {
 		return fmt.Errorf("%s: %w: unknown value type %d", filepath.Base(g.path), ErrNotModel, kind)
 	}
@@ -436,6 +459,7 @@ func decode(src io.Reader, name string, peek bool) (*Header, error) {
 		h.Partial = true
 		return h, nil
 	}
+	sizes, ffn, experts, ssm := typeSizes(), ffnWeight(), expertsOf(), ssmConv()
 	for i := uint64(0); i < tensors; i++ {
 		name, err := g.text()
 		if err != nil {
@@ -456,7 +480,7 @@ func decode(src io.Reader, name string, peek bool) (*Header, error) {
 		if _, err := g.exact(8); err != nil {
 			return nil, err
 		}
-		size, ok := typeSizes[kind]
+		size, ok := sizes[kind]
 		if !ok {
 			return nil, fmt.Errorf("%s: %w: unknown tensor type %d", path.Base(filepath.ToSlash(h.Path)), ErrNotModel, kind)
 		}
@@ -469,16 +493,16 @@ func decode(src io.Reader, name string, peek bool) (*Header, error) {
 		switch {
 		case name == "token_embd.weight":
 			h.EmbeddingBytes = n
-		case ffnWeight.MatchString(name):
-			block := blockOf(ffnWeight.FindStringSubmatch(name)[1])
+		case ffn.MatchString(name):
+			block := blockOf(ffn.FindStringSubmatch(name)[1])
 			h.FFN[block] = satAdd(h.FFN[block], n)
-			if expertsOf.MatchString(name) {
+			if experts.MatchString(name) {
 				h.ExpertBytes = satAdd(h.ExpertBytes, n)
 			}
 		case name == LazyTensor:
 			h.LazyTensorBytes = n
-		case ssmConv.MatchString(name):
-			h.Recurrent[blockOf(ssmConv.FindStringSubmatch(name)[1])] = true
+		case ssm.MatchString(name):
+			h.Recurrent[blockOf(ssm.FindStringSubmatch(name)[1])] = true
 		}
 	}
 	return h, nil
@@ -694,12 +718,12 @@ func (h *Header) FileType() string {
 	if !ok {
 		return ""
 	}
-	return fileTypes[whole(value)]
+	return fileTypes()[whole(value)]
 }
 
 // QuantOfName extracts a quantization label (such as Q4_K_M) from a filename.
 func QuantOfName(name string) string {
-	if m := quantName.FindStringSubmatch(name); m != nil {
+	if m := quantName().FindStringSubmatch(name); m != nil {
 		return strings.ToUpper(m[1])
 	}
 	return ""
@@ -734,9 +758,11 @@ func HubRepo(address string) string {
 	return parts[0] + "/" + parts[1]
 }
 
-// samplingKeys maps GGUF and generation_config parameter names to llama-server preset keys.
-var samplingKeys = map[string]string{"temp": "temp", "temperature": "temp", "top_p": "top-p", "top_k": "top-k", "min_p": "min-p",
-	"repeat_penalty": "repeat-penalty", "presence_penalty": "presence-penalty"}
+// samplingKeys maps GGUF and generation_config parameter names to llama-server preset keys, built on first use.
+var samplingKeys = sync.OnceValue(func() map[string]string {
+	return map[string]string{"temp": "temp", "temperature": "temp", "top_p": "top-p", "top_k": "top-k", "min_p": "min-p",
+		"repeat_penalty": "repeat-penalty", "presence_penalty": "presence-penalty"}
+})
 
 // Setting represents a single llama-server preset key-value pair.
 type Setting struct {
@@ -760,7 +786,7 @@ func (h *Header) Sampling() []Setting {
 
 // SamplingSetting converts a sampling parameter name and numeric value into a preset Setting.
 func SamplingSetting(name string, value any) (Setting, bool) {
-	key, known := samplingKeys[name]
+	key, known := samplingKeys()[name]
 	if !known {
 		return Setting{}, false
 	}

@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/text/encoding/htmlindex"
@@ -115,18 +116,23 @@ func parse(raw []byte) (*letter, error) {
 
 // Regexes for converting HTML email bodies to plain text.
 var (
-	hidden   = regexp.MustCompile(`(?is)<(script|style|head)\b.*?</(script|style|head)>`)
-	breaking = regexp.MustCompile(`(?i)<(br|/p|/div|/tr|/li|/h[1-6])\b[^>]*>`)
-	tags     = regexp.MustCompile(`(?s)<[^>]*>`)
-	blanks   = regexp.MustCompile(`\n[ \t]*\n[ \t\n]*`)
+	hidden   = lazyRegexp(`(?is)<(script|style|head)\b.*?</(script|style|head)>`)
+	breaking = lazyRegexp(`(?i)<(br|/p|/div|/tr|/li|/h[1-6])\b[^>]*>`)
+	tags     = lazyRegexp(`(?s)<[^>]*>`)
+	blanks   = lazyRegexp(`\n[ \t]*\n[ \t\n]*`)
 )
+
+// lazyRegexp returns an accessor that compiles expr on first use and returns the same regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 // unmarked strips HTML tags and script/style/head blocks into plain text.
 func unmarked(markup string) string {
-	text := hidden.ReplaceAllString(markup, "")
-	text = breaking.ReplaceAllString(text, "\n")
-	text = html.UnescapeString(tags.ReplaceAllString(text, ""))
-	return strings.TrimSpace(blanks.ReplaceAllString(text, "\n\n"))
+	text := hidden().ReplaceAllString(markup, "")
+	text = breaking().ReplaceAllString(text, "\n")
+	text = html.UnescapeString(tags().ReplaceAllString(text, ""))
+	return strings.TrimSpace(blanks().ReplaceAllString(text, "\n\n"))
 }
 
 // walk recursively traverses MIME parts, collecting text/plain, text/html, and attachments.
@@ -219,12 +225,12 @@ func headerWord(text string) string {
 	return mime.QEncoding.Encode("utf-8", text)
 }
 
-// mailed configures HTML Markdown rendering with <small> tags for subtext.
-var mailed = func() markup.Dialect {
+// mailed returns the HTML Markdown dialect with <small> tags for subtext.
+var mailed = sync.OnceValue(func() markup.Dialect {
 	d := markup.HTML
 	d.Small = func(text string) string { return "<small>" + text + "</small>" }
 	return d
-}()
+})
 
 // compose builds an RFC 5322 multipart email with plain text, HTML, optional attachments, and threading headers.
 func compose(from mail.Address, to, subject, markdown, id, answers, references string, files []attached, at time.Time) []byte {
@@ -244,7 +250,7 @@ func compose(from mail.Address, to, subject, markdown, id, answers, references s
 	header("Auto-Submitted", "auto-replied")
 	header("MIME-Version", "1.0")
 	text := markup.Render(markdown, markup.Plain)
-	page := `<div style="white-space: pre-wrap; font-family: sans-serif">` + markup.Render(markdown, mailed) + `</div>`
+	page := `<div style="white-space: pre-wrap; font-family: sans-serif">` + markup.Render(markdown, mailed()) + `</div>`
 	alternatives := func(w *multipart.Writer) {
 		for _, part := range []struct{ kind, body string }{{"text/plain", text}, {"text/html", page}} {
 			head := textproto.MIMEHeader{"Content-Type": {part.kind + "; charset=utf-8"}, "Content-Transfer-Encoding": {"quoted-printable"}}
@@ -289,8 +295,8 @@ func compose(from mail.Address, to, subject, markdown, id, answers, references s
 
 // Regexes for parsing Authentication-Results mechanisms and domain-bearing properties.
 var (
-	method   = regexp.MustCompile(`(?i)^\s*(dmarc|dkim|spf)\s*=\s*([a-z]+)`)
-	property = regexp.MustCompile(`(?i)(header\.from|header\.d|smtp\.mailfrom|smtp\.from|envelope-from)\s*=\s*((?:"(?:[^"\\]|\\.)*"|[^\s";])+)` +
+	method   = lazyRegexp(`(?i)^\s*(dmarc|dkim|spf)\s*=\s*([a-z]+)`)
+	property = lazyRegexp(`(?i)(header\.from|header\.d|smtp\.mailfrom|smtp\.from|envelope-from)\s*=\s*((?:"(?:[^"\\]|\\.)*"|[^\s";])+)` +
 		`|(?:"(?:[^"\\]|\\.)*"|[^\s"])+`)
 )
 
@@ -320,8 +326,9 @@ func confirmed(results []string, sender, server string) (bool, string) {
 		return false, "top Authentication-Results header is from an untrusted server"
 	}
 	found := map[string][]finding{}
+	mechanism := method()
 	for _, part := range parts[1:] {
-		if m := method.FindStringSubmatch(part); m != nil {
+		if m := mechanism.FindStringSubmatch(part); m != nil {
 			kind := strings.ToLower(m[1])
 			found[kind] = append(found[kind], finding{verdict: strings.ToLower(m[2]), props: props(part)})
 		}
@@ -414,7 +421,7 @@ func clauses(text string) ([]string, bool) {
 // props extracts lowercase key/value property pairs from an Authentication-Results clause.
 func props(part string) [][2]string {
 	var out [][2]string
-	for _, m := range property.FindAllStringSubmatch(part, -1) {
+	for _, m := range property().FindAllStringSubmatch(part, -1) {
 		if m[1] != "" {
 			out = append(out, [2]string{strings.ToLower(m[1]), strings.Trim(m[2], `"`)})
 		}

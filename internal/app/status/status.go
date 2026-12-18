@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/app"
@@ -78,8 +79,10 @@ func (report) Sections(_ context.Context, ask status.Ask) []status.Section {
 }
 
 // imageLabels maps image rendering config modes to display labels.
-var imageLabels = map[string]string{pictures.Auto: "Automatic", pictures.Kitty: "Kitty graphics", pictures.Sixel: "Sixel",
-	pictures.ITerm: "iTerm2 images", pictures.Blocks: "Text blocks", pictures.Off: "Off"}
+var imageLabels = sync.OnceValue(func() map[string]string {
+	return map[string]string{pictures.Auto: "Automatic", pictures.Kitty: "Kitty graphics", pictures.Sixel: "Sixel",
+		pictures.ITerm: "iTerm2 images", pictures.Blocks: "Text blocks", pictures.Off: "Off"}
+})
 
 // drawnWithin bounds how recent a terminal graphics report must be to display.
 const drawnWithin = 30 * 24 * time.Hour
@@ -87,7 +90,7 @@ const drawnWithin = 30 * 24 * time.Hour
 // images reports the Images setting and recent per-terminal rendering capabilities.
 func images(cfg *config.Config) status.Row {
 	mode := gfx.Mode(cfg.GetString(toolsconfig.InlineImages))
-	row := status.Row{Label: "Images", Value: imageLabels[mode]}
+	row := status.Row{Label: "Images", Value: imageLabels()[mode]}
 	if mode == pictures.Off {
 		row.Mark = status.Off
 		return row
@@ -112,13 +115,15 @@ func images(cfg *config.Config) status.Row {
 }
 
 // notifyLabels maps notification settings to display labels.
-var notifyLabels = map[string]string{display.NotifyAll: "Replies and input", display.NotifyWaiting: "Input only",
-	display.NotifyOff: "Off"}
+var notifyLabels = sync.OnceValue(func() map[string]string {
+	return map[string]string{display.NotifyAll: "Replies and input", display.NotifyWaiting: "Input only",
+		display.NotifyOff: "Off"}
+})
 
 // notifications reports the notification setting and detected terminal support.
 func notifications(cfg *config.Config) status.Row {
 	mode := cmp.Or(cfg.GetString(appconfig.Notify), display.NotifyAll)
-	row := status.Row{Label: "Notifications", Value: cmp.Or(notifyLabels[mode], mode)}
+	row := status.Row{Label: "Notifications", Value: cmp.Or(notifyLabels()[mode], mode)}
 	switch {
 	case mode == display.NotifyOff:
 		row.Mark = status.Off

@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	sqliteconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/sessions/sqlite/config"
@@ -104,4 +105,42 @@ func TestTreesAreKeptForTheInputsOfTheirSessions(t *testing.T) {
 		t.Fatal(err)
 	}
 	kept("session with messages", true, false)
+}
+
+// TestUnreadableStoreKeepsWorktree verifies that an unavailable session store causes retention and lock checks to fail closed.
+func TestUnreadableStoreKeepsWorktree(t *testing.T) {
+	dir := t.TempDir()
+	cfg := config.New(dir)
+	host := sessions.New(cfg, nil)
+	cfg.Register(config.Sections{{Key: toolsconfig.Key, Title: "Tools"}})
+	w := New(cfg, host, nil)
+	t.Cleanup(func() {
+		host.Close()
+		cfg.Close()
+	})
+	if err := cfg.Use("default"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(cfg.ProfileDir("default"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	s := newScratch(t)
+	base := s.commit("base", "", 48*time.Hour)
+	s.point("refs/heads/main", base)
+	tree := filepath.Join(s.dir, ".worktrees", "unreadable")
+	s.git("worktree", "add", "--quiet", "-b", "icebath/unreadable", tree, base)
+
+	ctx := t.Context()
+	if !w.retained(ctx, tree, false) {
+		t.Error("retained(false) = false with unavailable store, want true")
+	}
+	if !w.retained(ctx, tree, true) {
+		t.Error("retained(true) = false with unavailable store, want true")
+	}
+	if got := w.pinned(ctx, tree); got != "unreadable" {
+		t.Errorf("pinned() = %q with unavailable store, want unreadable", got)
+	}
+	if got := w.lockState(ctx, s.dir, tree, 5*time.Second); got != "live" {
+		t.Errorf("lockState() = %q with unavailable store, want live", got)
+	}
 }

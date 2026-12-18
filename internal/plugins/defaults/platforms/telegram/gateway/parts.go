@@ -8,10 +8,10 @@ import (
 	"hash/fnv"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -37,10 +37,10 @@ const (
 
 // Patterns for <details> blocks and table rows inside a rich reply.
 var (
-	detailsOpen  = regexp.MustCompile(`(?i)<details\b`)
-	detailsClose = regexp.MustCompile(`(?i)</details\s*>`)
-	summaryEnd   = regexp.MustCompile(`(?i)</summary\s*>`)
-	tableRow     = regexp.MustCompile(`^\s*\|`)
+	detailsOpen  = lazyRegexp(`(?i)<details\b`)
+	detailsClose = lazyRegexp(`(?i)</details\s*>`)
+	summaryEnd   = lazyRegexp(`(?i)</summary\s*>`)
+	tableRow     = lazyRegexp(`^\s*\|`)
 )
 
 // Block kinds of a rich reply split.
@@ -62,7 +62,7 @@ func runes(s string) int { return utf8.RuneCountInString(s) }
 
 // startsTable reports whether lines[at] opens a table: a pipe row, or a header row whose next line is the separator.
 func startsTable(lines []string, at int) bool {
-	return tableRow.MatchString(lines[at]) || strings.Contains(lines[at], "|") && at+1 < len(lines) && tableRule.MatchString(lines[at+1])
+	return tableRow().MatchString(lines[at]) || strings.Contains(lines[at], "|") && at+1 < len(lines) && tableRule().MatchString(lines[at+1])
 }
 
 // startsDetails reports whether line opens a <details> element.
@@ -73,6 +73,7 @@ func startsDetails(line string) bool {
 // splitBlocks returns lines as fences, <details> elements (nested ones kept whole), tables, and paragraphs.
 func splitBlocks(lines []string) []block {
 	var blocks []block
+	opens, closes, row := detailsOpen(), detailsClose(), tableRow()
 	for at := 0; at < len(lines); {
 		line := lines[at]
 		if strings.TrimSpace(line) == "" {
@@ -97,7 +98,7 @@ func splitBlocks(lines []string) []block {
 			depth := 0
 			for at < len(lines) {
 				kept = append(kept, lines[at])
-				depth += len(detailsOpen.FindAllStringIndex(lines[at], -1)) - len(detailsClose.FindAllStringIndex(lines[at], -1))
+				depth += len(opens.FindAllStringIndex(lines[at], -1)) - len(closes.FindAllStringIndex(lines[at], -1))
 				at++
 				if depth <= 0 {
 					break
@@ -107,9 +108,9 @@ func splitBlocks(lines []string) []block {
 			continue
 		}
 		if startsTable(lines, at) {
-			piped := tableRow.MatchString(line)
+			piped := row.MatchString(line)
 			var kept []string
-			for at < len(lines) && strings.TrimSpace(lines[at]) != "" && (tableRow.MatchString(lines[at]) || !piped && strings.Contains(lines[at], "|")) {
+			for at < len(lines) && strings.TrimSpace(lines[at]) != "" && (row.MatchString(lines[at]) || !piped && strings.Contains(lines[at], "|")) {
 				kept = append(kept, lines[at])
 				at++
 			}
@@ -211,14 +212,14 @@ func fitTable(lines []string, limit int, logged func(int)) []string {
 // recursively. It returns false when the element has no recognizable head or closing tag, or the head leaves no room.
 func fitDetails(lines []string, limit int, logged func(int)) ([]string, bool) {
 	text := strings.Join(lines, "\n")
-	headEnd := summaryEnd.FindStringIndex(text)
+	headEnd := summaryEnd().FindStringIndex(text)
 	tail := strings.TrimRight(text, " \t\r\n")
 	if headEnd == nil || !strings.HasSuffix(strings.ToLower(tail), "</details>") {
 		return nil, false
 	}
 	head := text[:headEnd[1]]
 	body := strings.Trim(text[headEnd[1]:len(tail)-len("</details>")], "\n")
-	if detailsOpen.MatchString(head[1:]) {
+	if detailsOpen().MatchString(head[1:]) {
 		return nil, false
 	}
 	budget := limit - runes(head) - runes("\n\n\n\n</details>")
@@ -288,7 +289,7 @@ func splitParts(content string, limit int, logged func(int)) []string {
 
 // detailsBalanced reports whether text opens as many <details> elements as it closes.
 func detailsBalanced(text string) bool {
-	return len(detailsOpen.FindAllStringIndex(text, -1)) == len(detailsClose.FindAllStringIndex(text, -1))
+	return len(detailsOpen().FindAllStringIndex(text, -1)) == len(detailsClose().FindAllStringIndex(text, -1))
 }
 
 // fits reports whether the markdown sent for content fits one rich message.
@@ -372,16 +373,16 @@ func (b *bot) resumeAt(key string, ids []string, done int) {
 	b.resumes[key] = &resumed{ids: append([]string{}, ids...), done: done, at: time.Now()}
 }
 
-// telegramHTML is the HTML dialect with pipe tables as row groups, since Telegram shows no tables.
-var telegramHTML = func() markup.Dialect {
+// telegramHTML returns the HTML dialect with pipe tables as row groups, since Telegram cannot show tables.
+var telegramHTML = sync.OnceValue(func() markup.Dialect {
 	d := markup.HTML
 	d.TableRows = true
 	return d
-}()
+})
 
 // render converts Markdown to the HTML Telegram messages carry, mapping LaTeX macros in prose to Unicode first.
 func render(markdown string) string {
-	return markup.Render(latexPlain(markdown), telegramHTML)
+	return markup.Render(latexPlain(markdown), telegramHTML())
 }
 
 // chunks splits markdown into rendered message texts within the message limit, numbering them when there is more than one.

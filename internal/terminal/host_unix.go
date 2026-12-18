@@ -4,7 +4,6 @@ package terminal
 
 import (
 	"os"
-	"regexp"
 	"runtime"
 
 	"golang.org/x/sys/unix"
@@ -12,7 +11,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
-var productVersion = regexp.MustCompile(`<key>ProductVersion</key>\s*<string>([^<]*)</string>`)
+var productVersion = lazyRegexp(`<key>ProductVersion</key>\s*<string>([^<]*)</string>`)
 
 // Host returns the operating system and version (WSL, macOS version, or kernel release).
 func Host() string {
@@ -23,7 +22,7 @@ func Host() string {
 	case runtime.GOOS == "darwin":
 		version := release
 		if data, err := os.ReadFile("/System/Library/CoreServices/SystemVersion.plist"); err == nil {
-			if m := productVersion.FindSubmatch(data); m != nil {
+			if m := productVersion().FindSubmatch(data); m != nil {
 				version = string(m[1])
 			}
 		}

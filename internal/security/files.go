@@ -10,7 +10,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -243,9 +242,9 @@ func pieces(text string) []string {
 
 var (
 	// devtoolsKind matches the kind in a /devtools/<kind>/ path, such as browser or page
-	devtoolsKind = regexp.MustCompile(`^[a-z_]+$`)
+	devtoolsKind = lazyRegexp(`^[a-z_]+$`)
 	// devtoolsTarget matches a DevTools target id: a UUID or 32 hex digits
-	devtoolsTarget = regexp.MustCompile(`^(?:[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}|[0-9A-Fa-f]{32})$`)
+	devtoolsTarget = lazyRegexp(`^(?:[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}|[0-9A-Fa-f]{32})$`)
 )
 
 // tokenless masks path segments of 32+ characters with ***, preserving ${NAME} references and DevTools target IDs.
@@ -268,9 +267,11 @@ func tokenless(path string) string {
 	for i, segment := range segments {
 		wholes[i] = strings.Join(segment, "")
 	}
+	kindPattern := devtoolsKind()
+	targetPattern := devtoolsTarget()
 	for i := 1; i < len(segments); i++ {
-		kind := i >= 2 && (devtoolsKind.MatchString(wholes[i-1]) || config.Reference(wholes[i-1]))
-		if kind && wholes[i-2] == "devtools" && devtoolsTarget.MatchString(wholes[i]) {
+		kind := i >= 2 && (kindPattern.MatchString(wholes[i-1]) || config.Reference(wholes[i-1]))
+		if kind && wholes[i-2] == "devtools" && targetPattern.MatchString(wholes[i]) {
 			continue
 		}
 		for j := 0; j < len(segments[i]); j += 2 {

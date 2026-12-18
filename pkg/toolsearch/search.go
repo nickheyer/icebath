@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 )
 
 // Bridge tool names reserved for deferred tool discovery and invocation.
@@ -38,9 +39,15 @@ const (
 // Stripped before indexing so MCP tools do not all match the token "mcp".
 const mcpPrefix = "mcp__"
 
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
+
+// Token and tool name splitting patterns, compiled on first use.
 var (
-	tokenRun  = regexp.MustCompile(`[A-Za-z0-9]+`)
-	nameSplit = regexp.MustCompile(`[_.:-]`)
+	tokenRun  = lazyRegexp(`[A-Za-z0-9]+`)
+	nameSplit = lazyRegexp(`[_.:-]`)
 )
 
 // Tokens splits text into lowercase alphanumeric tokens and returns their Porter2 stems.
@@ -48,7 +55,7 @@ func Tokens(text string) []string {
 	if text == "" {
 		return nil
 	}
-	raw := tokenRun.FindAllString(text, -1)
+	raw := tokenRun().FindAllString(text, -1)
 	out := make([]string, 0, len(raw))
 	for _, token := range raw {
 		out = append(out, Stem(strings.ToLower(token)))
@@ -58,7 +65,7 @@ func Tokens(text string) []string {
 
 // Text builds the searchable string for a tool from its name, label (if absent from the name), description, and parameter names.
 func Text(name, label, description string, parameters []string) string {
-	words := nameSplit.ReplaceAllString(strings.TrimPrefix(name, mcpPrefix), " ")
+	words := nameSplit().ReplaceAllString(strings.TrimPrefix(name, mcpPrefix), " ")
 	extra := ""
 	if label != "" && !slices.Contains(strings.Fields(words), label) {
 		extra = label

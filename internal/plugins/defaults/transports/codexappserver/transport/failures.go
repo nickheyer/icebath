@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
@@ -28,32 +29,34 @@ var signInWords = []string{
 	"please log in", "please login", "no auth profile", "401 unauthorized",
 }
 
-// failureKinds maps codexErrorInfo error types to provider ErrorKind values.
-var failureKinds = map[string]provider.ErrorKind{
-	"contextWindowExceeded":          provider.ErrContextOverflow,
-	"usageLimitExceeded":             provider.ErrRateLimit,
-	"rateLimitExceeded":              provider.ErrRateLimit,
-	"sessionBudgetExceeded":          provider.ErrQuota,
-	"apiKeySpendLimitExceeded":       provider.ErrQuota,
-	"projectSpendLimitExceeded":      provider.ErrQuota,
-	"organizationSpendLimitExceeded": provider.ErrQuota,
-	"serverOverloaded":               provider.ErrServer,
-	"internalServerError":            provider.ErrServer,
-	"flexUnavailable":                provider.ErrServer,
-	"policyCapacityUnavailable":      provider.ErrServer,
-	"modelNotFound":                  provider.ErrModelNotFound,
-	"unauthorized":                   provider.ErrAuth,
-	"badRequest":                     provider.ErrInvalidRequest,
-	"threadRollbackFailed":           provider.ErrInvalidRequest,
-	"cyberPolicy":                    provider.ErrContentFilter,
-	"bioPolicy":                      provider.ErrContentFilter,
-	"misalignmentPolicyViolation":    provider.ErrContentFilter,
-	"inferenceHookDenied":            provider.ErrContentFilter,
-	"httpConnectionFailed":           provider.ErrNetwork,
-	"responseStreamConnectionFailed": provider.ErrNetwork,
-	"responseStreamDisconnected":     provider.ErrNetwork,
-	"responseTooManyFailedAttempts":  provider.ErrNetwork,
-}
+// failureKinds maps codexErrorInfo error types to provider ErrorKind values, built on first use.
+var failureKinds = sync.OnceValue(func() map[string]provider.ErrorKind {
+	return map[string]provider.ErrorKind{
+		"contextWindowExceeded":          provider.ErrContextOverflow,
+		"usageLimitExceeded":             provider.ErrRateLimit,
+		"rateLimitExceeded":              provider.ErrRateLimit,
+		"sessionBudgetExceeded":          provider.ErrQuota,
+		"apiKeySpendLimitExceeded":       provider.ErrQuota,
+		"projectSpendLimitExceeded":      provider.ErrQuota,
+		"organizationSpendLimitExceeded": provider.ErrQuota,
+		"serverOverloaded":               provider.ErrServer,
+		"internalServerError":            provider.ErrServer,
+		"flexUnavailable":                provider.ErrServer,
+		"policyCapacityUnavailable":      provider.ErrServer,
+		"modelNotFound":                  provider.ErrModelNotFound,
+		"unauthorized":                   provider.ErrAuth,
+		"badRequest":                     provider.ErrInvalidRequest,
+		"threadRollbackFailed":           provider.ErrInvalidRequest,
+		"cyberPolicy":                    provider.ErrContentFilter,
+		"bioPolicy":                      provider.ErrContentFilter,
+		"misalignmentPolicyViolation":    provider.ErrContentFilter,
+		"inferenceHookDenied":            provider.ErrContentFilter,
+		"httpConnectionFailed":           provider.ErrNetwork,
+		"responseStreamConnectionFailed": provider.ErrNetwork,
+		"responseStreamDisconnected":     provider.ErrNetwork,
+		"responseTooManyFailedAttempts":  provider.ErrNetwork,
+	}
+})
 
 // failed translates a Codex TurnError into a provider.APIError with retry timing and auth detection.
 func (p *pass) failed(e *appserver.TurnError) error {
@@ -62,7 +65,7 @@ func (p *pass) failed(e *appserver.TurnError) error {
 	if details := strings.TrimSpace(e.Details); details != "" && !strings.Contains(message, details) {
 		message = strings.TrimSpace(message + "\n" + details)
 	}
-	failure := &provider.APIError{Provider: p.route.Provider, Model: p.request.Model, StatusCode: status, Kind: cmp.Or(failureKinds[kind],
+	failure := &provider.APIError{Provider: p.route.Provider, Model: p.request.Model, StatusCode: status, Kind: cmp.Or(failureKinds()[kind],
 		provider.ErrUnknown), Message: cmp.Or(message, "Codex failed without an error message."), Type: kind}
 	switch kind {
 	case "serverOverloaded", "flexUnavailable", "policyCapacityUnavailable":

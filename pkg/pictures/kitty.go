@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/charmbracelet/x/ansi/kitty"
 )
@@ -13,18 +14,18 @@ import (
 // kittyChunk is the max raw byte payload that encodes into 4096 base64 bytes.
 const kittyChunk = 4096 / 4 * 3
 
-// diacritics is the number of unique row/column diacritics supported by kitty.Diacritic.
-var diacritics = func() int {
+// diacritics is the number of unique row/column diacritics supported by kitty.Diacritic, counted on first use.
+var diacritics = sync.OnceValue(func() int {
 	n := 1
 	for kitty.Diacritic(n) != kitty.Diacritic(0) {
 		n++
 	}
 	return n
-}()
+})
 
 // Diacritics returns the number of unique row and column diacritics kitty placeholders encode, which caps the rows and columns of a
 // cell-placed kitty image.
-func Diacritics() int { return diacritics }
+func Diacritics() int { return diacritics() }
 
 // KittyCells generates U+10EEEE placeholder rows encoding id in the RGB foreground and optional MSB diacritic.
 func KittyCells(id uint32, cols, rows int) []string {

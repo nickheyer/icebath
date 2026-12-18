@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"fmt"
 	"maps"
-	"regexp"
 	"slices"
 	"strings"
 
@@ -24,7 +23,7 @@ import (
 )
 
 // entryName matches allowed lowercase table entry names.
-var entryName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
+var entryName = lazyRegexp(`^[a-z0-9][a-z0-9_-]*$`)
 
 // nameRefused returns a validation error message if typed cannot be used as a new entry name.
 func nameRefused(typed, noun string, held map[string]any) string {
@@ -32,7 +31,7 @@ func nameRefused(typed, noun string, held map[string]any) string {
 	switch {
 	case name == "":
 		return ""
-	case !entryName.MatchString(name):
+	case !entryName().MatchString(name):
 		return "Use lower case letters, digits, - and _, starting with a letter or digit."
 	}
 	if _, taken := held[name]; taken {

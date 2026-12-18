@@ -58,8 +58,8 @@ var rejectedBackoff = []time.Duration{2 * time.Minute, 4 * time.Minute, 8 * time
 type Reporter struct {
 	config *config.Config
 	status *status.Status
-	// Random identity of this process in its reports
-	boot string
+	// Random identity of this process in its reports, made the first time a report or a health read asks for it
+	boot func() string
 	// Wakes the loop when Awake, Goodbye, or Stop moved the next beat
 	wake chan struct{}
 	// Serializes sender lock confirmations so answers cannot land out of order; guards the lock files
@@ -105,10 +105,15 @@ type Reporter struct {
 
 // New returns a reporter reading the report address from cfg and the status from su.
 func New(cfg *config.Config, su *status.Status) *Reporter {
+	return &Reporter{config: cfg, status: su, boot: sync.OnceValue(bootID), wake: make(chan struct{}, 1), interval: every,
+		failures: map[string]bool{}}
+}
+
+// bootID returns a random identity for this process's reports.
+func bootID() string {
 	var id [16]byte
 	rand.Read(id[:])
-	return &Reporter{config: cfg, status: su, boot: hex.EncodeToString(id[:]), wake: make(chan struct{}, 1), interval: every,
-		failures: map[string]bool{}}
+	return hex.EncodeToString(id[:])
 }
 
 // wall returns the current wall-clock time without its monotonic reading, so comparisons follow host time across a suspend.
@@ -402,7 +407,7 @@ func (r *Reporter) next(ctx context.Context, kind string, seq int64) ([]byte, er
 		seq = r.seq
 	}
 	r.mu.Unlock()
-	return Build(kind, seq, r.boot, r.status.Health(ctx), true)
+	return Build(kind, seq, r.boot(), r.status.Health(ctx), true)
 }
 
 // Goodbye starts the last report before this machine suspends and returns at once: the caller never waits for the receiver. It is
@@ -534,7 +539,7 @@ func (r *Reporter) part(parting chan struct{}, seq int64, target Target, sender 
 		return
 	}
 	health := r.status.Health(stop)
-	body, err := Build(Beat, seq, r.boot, health, false)
+	body, err := Build(Beat, seq, r.boot(), health, false)
 	if err != nil || stop.Err() != nil {
 		log.Debug().Msg("status report: stopping not sent (status not read in time)")
 		return
@@ -649,7 +654,7 @@ func (r *Reporter) Delivery() *status.Delivery {
 	defer r.mu.Unlock()
 	raw, enabled, _ := r.currentTarget()
 	d := &status.Delivery{Enabled: enabled, Sender: r.isSender, Outcome: r.last.Kind, Code: r.last.Code, Last: r.lastAt,
-		Interval: r.interval, Boot: r.boot, Seq: r.seq}
+		Interval: r.interval, Boot: r.boot(), Seq: r.seq}
 	if enabled && r.life != nil && !r.stopping {
 		d.Next = r.due
 	}

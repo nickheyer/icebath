@@ -1,7 +1,6 @@
 package memory
 
 import (
-	"regexp"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -24,11 +23,11 @@ const space = `[\s\v\x{1c}-\x{1f}\x{85}\p{Z}]`
 
 var (
 	// fencedSpan matches a complete fenced block with case-insensitive tags and optional inner whitespace.
-	fencedSpan = regexp.MustCompile(`(?i)<` + space + `*memory-context` + space + `*>[\s\S]*?</` + space + `*memory-context` + space + `*>`)
+	fencedSpan = lazyRegexp(`(?i)<` + space + `*memory-context` + space + `*>[\s\S]*?</` + space + `*memory-context` + space + `*>`)
 	// fencedNote matches the system note inside a fence along with trailing whitespace.
-	fencedNote = regexp.MustCompile(`(?i)\[System note:` + space + `*The following is recalled memory[^\]]*\]` + space + `*`)
+	fencedNote = lazyRegexp(`(?i)\[System note:` + space + `*The following is recalled memory[^\]]*\]` + space + `*`)
 	// fenceTag matches any standalone opening or closing fence tag.
-	fenceTag = regexp.MustCompile(`(?i)</?` + space + `*memory-context` + space + `*>`)
+	fenceTag = lazyRegexp(`(?i)</?` + space + `*memory-context` + space + `*>`)
 )
 
 // blank reports whether r is treated as whitespace when parsing recalled memory.
@@ -60,9 +59,9 @@ func Fence(recalled string) string {
 
 // Sanitize removes fenced memory blocks, fence notes, and standalone fence tags from text.
 func Sanitize(text string) string {
-	text = fencedSpan.ReplaceAllString(text, "")
-	text = fencedNote.ReplaceAllString(text, "")
-	return fenceTag.ReplaceAllString(text, "")
+	text = fencedSpan().ReplaceAllString(text, "")
+	text = fencedNote().ReplaceAllString(text, "")
+	return fenceTag().ReplaceAllString(text, "")
 }
 
 // DropRepeated removes duplicate top-level bullets within each section.

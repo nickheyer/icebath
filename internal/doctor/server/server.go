@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"sync"
 
 	"connectrpc.com/connect/v2"
 
@@ -60,14 +61,18 @@ func planned(l *lang.Language, plan []doctor.Check) *doctorv1.ChecksResponse {
 
 func checked(l *lang.Language, check doctor.Check) *doctorv1.Check {
 	return &doctorv1.Check{Name: check.Name, Title: l.Copy("check:"+check.Name+":title", check.Title), Area: string(check.Area),
-		Reach: reaches[check.Reach], Window: check.Window, Order: int32(check.Order)}
+		Reach: reaches()[check.Reach], Window: check.Window, Order: int32(check.Order)}
 }
 
-var reaches = map[doctor.Reach]doctorv1.Reach{doctor.Local: doctorv1.Reach_REACH_LOCAL, doctor.Online: doctorv1.Reach_REACH_ONLINE,
-	doctor.Live: doctorv1.Reach_REACH_LIVE}
+var reaches = sync.OnceValue(func() map[doctor.Reach]doctorv1.Reach {
+	return map[doctor.Reach]doctorv1.Reach{doctor.Local: doctorv1.Reach_REACH_LOCAL, doctor.Online: doctorv1.Reach_REACH_ONLINE,
+		doctor.Live: doctorv1.Reach_REACH_LIVE}
+})
 
-var statuses = map[doctor.Status]doctorv1.Status{doctor.Good: doctorv1.Status_STATUS_GOOD, doctor.Note: doctorv1.Status_STATUS_NOTE,
-	doctor.Warn: doctorv1.Status_STATUS_WARN, doctor.Fail: doctorv1.Status_STATUS_FAIL}
+var statuses = sync.OnceValue(func() map[doctor.Status]doctorv1.Status {
+	return map[doctor.Status]doctorv1.Status{doctor.Good: doctorv1.Status_STATUS_GOOD, doctor.Note: doctorv1.Status_STATUS_NOTE,
+		doctor.Warn: doctorv1.Status_STATUS_WARN, doctor.Fail: doctorv1.Status_STATUS_FAIL}
+})
 
 // Run streams the check plan, incremental check results, and final summary, stopping checks if the client disconnects.
 func (s *service) Run(ctx context.Context, request *doctorv1.RunRequest, stream doctorv1connect.DoctorServiceRunServerStream) error {
@@ -110,8 +115,9 @@ func (s *service) Run(ctx context.Context, request *doctorv1.RunRequest, stream 
 // resulted converts a doctor.Result to protobuf.
 func resulted(l *lang.Language, result doctor.Result) *doctorv1.Result {
 	out := &doctorv1.Result{Check: checked(l, result.Check), Took: result.Took.Milliseconds()}
+	named := statuses()
 	for _, finding := range result.Findings {
-		out.Findings = append(out.Findings, &doctorv1.Finding{Status: statuses[finding.Status], Text: finding.Text, Detail: finding.Detail,
+		out.Findings = append(out.Findings, &doctorv1.Finding{Status: named[finding.Status], Text: finding.Text, Detail: finding.Detail,
 			Fix: finding.Fix, Repairable: finding.Repair != nil && finding.Status != doctor.Good, Ref: result.Check.Ref(finding),
 			Dismissed: result.Dismissed(finding)})
 	}

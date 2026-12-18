@@ -8,7 +8,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -88,7 +87,7 @@ func (b *Backup) Verify(ctx context.Context, path string, progress Progress) (Ve
 }
 
 // scratchName matches verification scratch directories created by scratch, capturing the creating PID.
-var scratchName = regexp.MustCompile(`^\.icebath-check-([0-9]+)-[0-9]+$`)
+var scratchName = lazyRegexp(`^\.icebath-check-([0-9]+)-[0-9]+$`)
 
 // scratchDisk checks free disk space for verification scratch folders (overridden in tests).
 var scratchDisk = fsx.Disk
@@ -102,7 +101,7 @@ func (b *Backup) scratch(entries []Entry) (string, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
 	}
-	sweepLeft(dir, scratchName)
+	sweepLeft(dir, scratchName())
 	var largest int64
 	for _, e := range entries {
 		if e.Database {

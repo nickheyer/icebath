@@ -75,11 +75,13 @@ func (s *sampler) admit() bool {
 	return true
 }
 
-// stopReasons maps helper model finish reasons to MCP stopReason values (unmatched reasons default to endTurn).
-var stopReasons = map[string]string{"stop": "endTurn", "length": "maxTokens"}
+// stopReasons returns the map from helper model finish reasons to MCP stopReason values (unmatched reasons default to endTurn).
+var stopReasons = sync.OnceValue(func() map[string]string { return map[string]string{"stop": "endTurn", "length": "maxTokens"} })
 
-// toolChoices maps MCP toolChoice modes to auxiliary request tool_choice values, omitting the provider default "auto".
-var toolChoices = map[string]string{"auto": "", "required": "required", "none": "none"}
+// toolChoices returns the map from MCP toolChoice modes to auxiliary request tool_choice values, omitting the provider default "auto".
+var toolChoices = sync.OnceValue(func() map[string]string {
+	return map[string]string{"auto": "", "required": "required", "none": "none"}
+})
 
 // CreateMessage fulfills a server sampling request, returning either a text message or tool_use blocks.
 func (s *sampler) CreateMessage(ctx context.Context, params *mcp.CreateMessageParams) (any, *mcp.RPCError) {
@@ -131,7 +133,7 @@ func (s *sampler) CreateMessage(ctx context.Context, params *mcp.CreateMessagePa
 	client := s.server.helpers(base)
 	request := auxiliary.Request{Task: mcpconfig.Task, Messages: messages, Model: model, MaxTokens: maxTokens, Temperature: params.Temperature,
 		Tools: offered, Timeout: s.config.Timeout}
-	if choice := toolChoices[mode]; calling && choice != "" {
+	if choice := toolChoices()[mode]; calling && choice != "" {
 		request.Extra = map[string]any{"tool_choice": choice}
 	}
 	// Route explicitly configured model+provider pairs directly rather than using the default task route.
@@ -161,7 +163,7 @@ func (s *sampler) CreateMessage(ctx context.Context, params *mcp.CreateMessagePa
 	log.WithLevel(s.config.LogLevel).Str("server", name).Str("model", term.StripTags(answered)).Int("tokens", used).
 		Msg("MCP server sampling response")
 	return map[string]any{"role": "assistant", "model": answered, "content": map[string]any{"type": "text", "text": mcp.Redact(answer.Text)},
-		"stopReason": cmp.Or(stopReasons[answer.Finish], "endTurn")}, nil
+		"stopReason": cmp.Or(stopReasons()[answer.Finish], "endTurn")}, nil
 }
 
 // toolUse formats tool call responses while enforcing max_tool_rounds limits.
@@ -217,7 +219,7 @@ func toolMode(choice map[string]any) (string, error) {
 		return "", nil
 	}
 	if mode, ok := raw.(string); ok {
-		if _, known := toolChoices[mode]; known {
+		if _, known := toolChoices()[mode]; known {
 			return mode, nil
 		}
 	}

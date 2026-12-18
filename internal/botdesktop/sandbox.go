@@ -250,12 +250,14 @@ func (d *Desktop) SeedSandboxProfile(env terminal.Environment, dir string) error
 	})
 }
 
-// Shell snippet printing missing desktop binaries.
-var missingScript = "for b in " + strings.Join(sandboxRequired, " ") + `; do command -v "$b" >/dev/null 2>&1 || echo "$b"; done`
+// missingScript returns the shell snippet printing missing desktop binaries.
+func missingScript() string {
+	return "for b in " + strings.Join(sandboxRequired, " ") + `; do command -v "$b" >/dev/null 2>&1 || echo "$b"; done`
+}
 
 // sandboxMissing returns desktop binaries missing from PATH inside the sandbox.
 func (d *Desktop) sandboxMissing(env terminal.Environment) ([]string, error) {
-	out, err := d.runIn(env, []string{"bash", "-c", missingScript}, nil, 20*time.Second, nil)
+	out, err := d.runIn(env, []string{"bash", "-c", missingScript()}, nil, 20*time.Second, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -267,7 +269,7 @@ const surveyMark = "--- icebath bot desktop published ---"
 
 // sandboxSurvey checks missing binaries and published env vars in one command, falling back to separate calls if needed.
 func (d *Desktop) sandboxSurvey(cfg *config.Config, env terminal.Environment, dir string) ([]string, map[string]string, error) {
-	script := missingScript + "\nprintf '%s\\n' " + strs.Quote(surveyMark) + "\n" + publishedScript(dir)
+	script := missingScript() + "\nprintf '%s\\n' " + strs.Quote(surveyMark) + "\n" + publishedScript(dir)
 	out, err := d.runIn(env, []string{"bash", "-c", script}, nil, 35*time.Second, nil)
 	if err != nil {
 		return nil, nil, err

@@ -86,7 +86,7 @@ func (f *Flow) at() int {
 // Single-field forms fold intro into the field's Help text; revisiting a step restores previous field values.
 func (f *Flow) Ask(intro string, fields []cards.Field, verb string, next func(values map[string]string) tea.Cmd) tea.Cmd {
 	at := f.at()
-	intro = term.StripToolMetadata(term.SanitizeDisplay(intro))
+	intro = term.CleanText(intro)
 	fields = slices.Clone(fields)
 	if len(fields) == 1 {
 		if help := fields[0].Help; intro != "" && intro != help {

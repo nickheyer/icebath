@@ -80,7 +80,14 @@ func tighten(f *os.File, path string) error {
 	if info.NumberOfLinks > 1 {
 		return &UnsafeLockError{Path: path, Linked: true}
 	}
-	return settleLockACL(f, path)
+	if err := settleLockACL(f, path); err != nil {
+		var unsafe *UnsafeFileError
+		if errors.As(err, &unsafe) {
+			return &UnsafeLockError{Path: path}
+		}
+		return err
+	}
+	return nil
 }
 
 // planted reports whether err already signals an unsafe planted lock entry.
@@ -135,6 +142,13 @@ func replaceStale(path string, cause error) (bool, error) {
 	return true, nil
 }
 
+// sameHandleInfo reports whether two file information records identify the same file on the same volume.
+func sameHandleInfo(a, b windows.ByHandleFileInformation) bool {
+	return a.VolumeSerialNumber == b.VolumeSerialNumber &&
+		a.FileIndexHigh == b.FileIndexHigh &&
+		a.FileIndexLow == b.FileIndexLow
+}
+
 // sameFile reports whether path (without traversing reparse points) still resolves to the same underlying file as f.
 func sameFile(f *os.File, path string) bool {
 	var held, current windows.ByHandleFileInformation
@@ -157,9 +171,7 @@ func sameFile(f *os.File, path string) bool {
 	if current.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
 		return false
 	}
-	return held.VolumeSerialNumber == current.VolumeSerialNumber &&
-		held.FileIndexHigh == current.FileIndexHigh &&
-		held.FileIndexLow == current.FileIndexLow
+	return sameHandleInfo(held, current)
 }
 
 // stillNames reports whether path still names the file f locked after any stale-lock rename via discard.

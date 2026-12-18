@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync"
 
 	"connectrpc.com/connect/v2"
 	"github.com/spf13/cobra"
@@ -98,8 +99,9 @@ func (c commands) Commands(conn *connect.Client) []*cobra.Command {
 					return err
 				}
 				var rows [][]string
+				named := formats()
 				for _, spec := range response.GetSpecs() {
-					rows = append(rows, []string{spec.GetName(), spec.GetDisplayName(), spec.GetDescription(), formats[spec.GetApiMode()],
+					rows = append(rows, []string{spec.GetName(), spec.GetDisplayName(), spec.GetDescription(), named[spec.GetApiMode()],
 						credential(spec.GetDetectedOrigin(), spec.GetDetectedSource(), spec.GetLocal()), strings.Join(spec.GetProviders(), ", ")})
 				}
 				cli.NewConsole(cmd).Table([]string{"Kind", "Title", "Description", "Request format", "API key", "Your providers"}, rows)
@@ -229,9 +231,11 @@ func price(text string) string {
 }
 
 // formats maps API modes to human-readable request format names.
-var formats = map[string]string{string(provider.ModeChatCompletions): "Chat completions", string(provider.ModeAnthropicMessages): "Anthropic messages",
-	string(provider.ModeCodexResponses): "OpenAI responses", string(provider.ModeGeminiNative): "Google generateContent",
-	string(provider.ModeBedrockConverse): "Bedrock Converse", string(provider.ModeACP): "Agent Client Protocol"}
+var formats = sync.OnceValue(func() map[string]string {
+	return map[string]string{string(provider.ModeChatCompletions): "Chat completions", string(provider.ModeAnthropicMessages): "Anthropic messages",
+		string(provider.ModeCodexResponses): "OpenAI responses", string(provider.ModeGeminiNative): "Google generateContent",
+		string(provider.ModeBedrockConverse): "Bedrock Converse", string(provider.ModeACP): "Agent Client Protocol"}
+})
 
 // usageDocument formats account usage as a JSON-serializable map. Keys are append-only for compatibility.
 func usageDocument(reading *providerv1.AccountUsage) map[string]any {

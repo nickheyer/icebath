@@ -28,6 +28,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/transport"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // How often listeners are reconciled with the profiles this process runs, and how long a closing listener waits for open requests.
@@ -94,7 +95,8 @@ type Proxy struct {
 	credentials *credentials.Registry
 	host        *runner.Runner
 
-	mu sync.Mutex
+	mu    sync.Mutex
+	keyMu sync.Mutex
 	// Open listeners and the reason each profile's proxy cannot serve, by profile.
 	listening map[string]*listener
 	problems  map[string]string
@@ -106,6 +108,7 @@ type listener struct {
 	client   *http.Client
 	address  string
 	bound    string
+	key      string
 	upstream string
 	release  func()
 }
@@ -316,11 +319,29 @@ func (p *Proxy) open(cfg *config.Config, upstream Upstream) string {
 			profile, written, strings.TrimSuffix(httpx.Unaddressed(err).Error(), "."))
 	}
 	bound := taken.Addr().String()
+	g := guarding(address)
+	g.local = Loopback(bound)
+	if host, _, err := net.SplitHostPort(bound); err == nil {
+		boundHost := canonical(strings.Trim(host, "[]"))
+		if boundHost != "" && !slices.Contains(g.allowed, boundHost) {
+			g.allowed = append(g.allowed, boundHost)
+		}
+	}
+	var key string
+	if !g.local {
+		var keyErr error
+		if key, keyErr = p.ensureKey(cfg); keyErr != nil {
+			taken.Close()
+			release()
+			return fmt.Sprintf("The sign-in proxy for %s could not save its access key: %s.", profile,
+				strings.TrimSuffix(keyErr.Error(), "."))
+		}
+	}
 	client := upstreamClient(cfg)
-	handler := &gate{title: upstream.Title, paths: upstream.Paths, guard: guarding(address), client: client, kinds: p.providers,
+	handler := &gate{title: upstream.Title, paths: upstream.Paths, guard: g, accessKey: key, client: client, kinds: p.providers,
 		route: p.router(cfg, upstream), ready: func() bool { return p.ready(cfg, upstream) }}
 	server := &http.Server{Handler: handler, ReadHeaderTimeout: headerWait}
-	opened := &listener{server: server, client: client, address: address, bound: bound, upstream: upstream.Name, release: release}
+	opened := &listener{server: server, client: client, address: address, bound: bound, key: key, upstream: upstream.Name, release: release}
 	p.mu.Lock()
 	p.listening[profile] = opened
 	p.mu.Unlock()
@@ -344,6 +365,23 @@ func (p *Proxy) open(cfg *config.Config, upstream Upstream) string {
 		}
 	}()
 	return ""
+}
+
+// ensureKey returns the profile's non-loopback proxy access key, generating and saving 32 random bytes as hex if missing.
+func (p *Proxy) ensureKey(cfg *config.Config) (string, error) {
+	if key := strings.TrimSpace(cfg.Getenv(proxyconfig.KeyVariable)); key != "" {
+		return key, nil
+	}
+	p.keyMu.Lock()
+	defer p.keyMu.Unlock()
+	if key := strings.TrimSpace(cfg.Getenv(proxyconfig.KeyVariable)); key != "" {
+		return key, nil
+	}
+	key := strs.Random(32)
+	if err := cfg.SaveEnv(proxyconfig.KeyVariable, key); err != nil {
+		return "", err
+	}
+	return key, nil
 }
 
 // router returns how the profile's listener resolves the upstream route: the provider's account pool picks a ready sign-in, renewing it
@@ -403,10 +441,11 @@ func (p *Proxy) closeAll() {
 }
 
 // Standing describes a profile's proxy: whether it is on, whether some icebath process listens for it, whether its resolved listen
-// address stays on this computer, where it listens, for which upstream, and why it cannot serve.
+// address stays on this computer, where it listens, any non-loopback access key in force, for which upstream, and why it cannot serve.
 type Standing struct {
 	On, Listening, Here, Local bool
 	Address                    string
+	Key                        string
 	Upstream                   Upstream
 	Problem                    string
 }
@@ -424,9 +463,13 @@ func (p *Proxy) Standing(cfg *config.Config) Standing {
 	if here && held.bound != "" {
 		standing.Address = held.bound
 		standing.Local = Loopback(held.bound)
+		standing.Key = held.key
 	}
 	standing.Problem = cmp.Or(p.problems[cfg.Profile()], problem)
 	p.mu.Unlock()
+	if !standing.Local && standing.Key == "" {
+		standing.Key = strings.TrimSpace(cfg.Getenv(proxyconfig.KeyVariable))
+	}
 	standing.Listening = standing.Here
 	if !standing.Here && standing.On {
 		if release, free, err := fsx.TryLock(lockPath(cfg)); err == nil {

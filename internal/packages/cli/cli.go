@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"sync"
 
 	"connectrpc.com/connect/v2"
 	"github.com/charmbracelet/x/term"
@@ -113,12 +114,14 @@ func (s *screen) clear() {
 }
 
 // marks maps line tones to terminal prefixes.
-var marks = map[packagesv1.Tone]string{packagesv1.Tone_TONE_GOOD: "✓ ", packagesv1.Tone_TONE_WARN: "⚠ ", packagesv1.Tone_TONE_BAD: "✗ ",
-	packagesv1.Tone_TONE_DIM: "  "}
+var marks = sync.OnceValue(func() map[packagesv1.Tone]string {
+	return map[packagesv1.Tone]string{packagesv1.Tone_TONE_GOOD: "✓ ", packagesv1.Tone_TONE_WARN: "⚠ ", packagesv1.Tone_TONE_BAD: "✗ ",
+		packagesv1.Tone_TONE_DIM: "  "}
+})
 
 func (s *screen) line(tone packagesv1.Tone, text string) {
 	s.clear()
-	fmt.Fprintln(s.out, marks[tone]+text)
+	fmt.Fprintln(s.out, marks()[tone]+text)
 }
 
 func (s *screen) status(text string) {
@@ -227,8 +230,10 @@ func Install(c *cli.Console, service packagesv1connect.PackageServiceClient, pro
 }
 
 // states maps program states to display strings.
-var states = map[packagesv1.State]string{packagesv1.State_STATE_ABSENT: "not installed", packagesv1.State_STATE_OUTDATED: "outdated",
-	packagesv1.State_STATE_BROKEN: "broken", packagesv1.State_STATE_UNSUPPORTED: "unavailable"}
+var states = sync.OnceValue(func() map[packagesv1.State]string {
+	return map[packagesv1.State]string{packagesv1.State_STATE_ABSENT: "not installed", packagesv1.State_STATE_OUTDATED: "outdated",
+		packagesv1.State_STATE_BROKEN: "broken", packagesv1.State_STATE_UNSUPPORTED: "unavailable"}
+})
 
 func list(service packagesv1connect.PackageServiceClient) *cobra.Command {
 	return &cobra.Command{
@@ -243,12 +248,13 @@ func list(service packagesv1connect.PackageServiceClient) *cobra.Command {
 			}
 			out := cmd.OutOrStdout()
 			feature := ""
+			named := states()
 			for _, p := range listed.GetPrograms() {
 				if p.GetFeature() != feature {
 					feature = p.GetFeature()
 					fmt.Fprintln(out, feature)
 				}
-				state := states[p.GetState()]
+				state := named[p.GetState()]
 				if state == "" {
 					state = cmp.Or(p.GetVersion(), "installed")
 				}

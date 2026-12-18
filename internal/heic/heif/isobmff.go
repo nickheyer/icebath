@@ -5,6 +5,7 @@ import (
 	"io"
 	"math"
 	"slices"
+	"sync"
 	"sync/atomic"
 
 	"github.com/nickheyer/icebath/v2/internal/heic/hevc"
@@ -88,7 +89,7 @@ func (r *reader) u64() uint64 { return r.uint(8) }
 // boxNames interns the four-character codes the parser compares against, so
 // reading a header allocates nothing. An unknown box is skipped on its size
 // alone, and its name never leaves this function.
-var boxNames = func() map[[4]byte]string {
+var boxNames = sync.OnceValue(func() map[[4]byte]string {
 	m := make(map[[4]byte]string)
 
 	for _, s := range []string{
@@ -103,7 +104,7 @@ var boxNames = func() map[[4]byte]string {
 	}
 
 	return m
-}()
+})
 
 func (r *reader) str4() string {
 	b := r.bytes(4)
@@ -111,7 +112,7 @@ func (r *reader) str4() string {
 		return ""
 	}
 
-	if s, ok := boxNames[[4]byte(b)]; ok {
+	if s, ok := boxNames()[[4]byte(b)]; ok {
 		return s
 	}
 
@@ -536,18 +537,21 @@ func (m *metaBox) resolveAlphas() {
 
 // knownProps are the property types this reader implements. An item with an
 // essential association to anything else must not be processed.
-var knownProps = map[string]bool{
-	"ispe": true, "hvcC": true, "pixi": true, "auxC": true,
-	"irot": true, "imir": true, "clap": true, "colr": true,
-}
+var knownProps = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{
+		"ispe": true, "hvcC": true, "pixi": true, "auxC": true,
+		"irot": true, "imir": true, "clap": true, "colr": true,
+	}
+})
 
 func (m *metaBox) markUnsupported() {
+	known := knownProps()
 	for _, it := range m.items {
 		for _, ip := range it.props {
 			if !ip.essential {
 				continue
 			}
-			if p := m.propAt(ip); p == nil || !knownProps[p.typ] {
+			if p := m.propAt(ip); p == nil || !known[p.typ] {
 				it.unsupported = true
 
 				break

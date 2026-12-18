@@ -7,12 +7,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/rs/zerolog/log"
@@ -166,7 +166,8 @@ type supervisor struct {
 	tended  []*tended
 	wake    chan struct{}
 	halting bool
-	id      string
+	// self is this instance's id, minted the first time it takes its lock, claims work or records anything under its name.
+	self    atomic.Pointer[string]
 	since   time.Time
 	held    func()
 	dirty   bool
@@ -174,6 +175,24 @@ type supervisor struct {
 	watched chan struct{}
 	wound   sync.Once
 	late    error
+}
+
+// own returns this instance's id, minting it on first use.
+func (s *supervisor) own() string {
+	if id := s.self.Load(); id != nil {
+		return *id
+	}
+	minted := strs.Random(12)
+	s.self.CompareAndSwap(nil, &minted)
+	return *s.self.Load()
+}
+
+// known returns this instance's id, or empty while nothing has minted it, which means no lock, claim or record names this instance.
+func (s *supervisor) known() string {
+	if id := s.self.Load(); id != nil {
+		return *id
+	}
+	return ""
 }
 
 // tended tracks the runtime state of a single supervised Starter.
@@ -196,7 +215,7 @@ type tended struct {
 }
 
 // serviceName matches valid lowercase service identifiers.
-var serviceName = regexp.MustCompile(`^[a-z][a-z0-9.-]*$`)
+var serviceName = lazyRegexp(`^[a-z][a-z0-9.-]*$`)
 
 // supervise initializes and starts all registered Starters (unless stopped by a user marker) and launches the service watch loop.
 func (r *Runner) supervise() {
@@ -209,10 +228,10 @@ func (r *Runner) supervise() {
 	}
 	now := time.Now()
 	s.since = now
-	taken := map[string]bool{}
+	taken, named := map[string]bool{}, serviceName()
 	for i, starter := range starters {
 		name := starter.Service().Name
-		if !serviceName.MatchString(name) || taken[name] {
+		if !named.MatchString(name) || taken[name] {
 			log.Error().Str("service", name).Int("place", i+1).Msg("Service has an invalid or duplicate name, registering by position")
 			name = "service-" + strconv.Itoa(i+1)
 		}
@@ -241,8 +260,17 @@ func (r *Runner) supervise() {
 func (r *Runner) watchServices(ctx context.Context, done chan struct{}) {
 	defer close(done)
 	r.mu.Lock()
-	notices, dbNotices := r.notices, r.dbNotices
+	watch, dbWatch := r.notices, r.dbNotices
 	r.mu.Unlock()
+	var notices, dbNotices *fsx.Watch
+	if watch != nil {
+		notices = watch()
+		defer notices.Close()
+	}
+	if dbWatch != nil {
+		dbNotices = dbWatch()
+		defer dbNotices.Close()
+	}
 	seen, trusted := "", true
 	profiles, steady := "", true
 	processes, live := "", true
@@ -861,8 +889,8 @@ func Visible(standings []Standing, reaches func(profile string) bool) []Standing
 	return out
 }
 
-// Exited is returned when waiting for another icebath process's services to become up or ready and
-// that process exits before the target state is reached.
+// Exited is returned when waiting for another icebath process's services to become up or ready and that process exits before the target
+// state is reached.
 type Exited struct {
 	PID   int
 	Until string
@@ -878,9 +906,8 @@ func (r *Runner) Await(ctx context.Context, names []string, until string, any bo
 	return r.AwaitVisible(ctx, names, until, any, pid, nil)
 }
 
-// AwaitVisible behaves like Await while filtering each snapshot through visible.
-// Hidden claim-scoped services count as down rather than unknown (both when named explicitly and
-// when waiting on all services while none are visible). Waiting defers until local services finish
+// AwaitVisible behaves like Await while filtering each snapshot through visible. Hidden claim-scoped services count as down rather than
+// unknown (both when named explicitly and when waiting on all services while none are visible). Waiting defers until local services finish
 // registering, and services in another process count as down if that process exits.
 func (r *Runner) AwaitVisible(ctx context.Context, names []string, until string, any bool, pid int,
 	visible func([]Standing) []Standing) ([]Standing, bool, error) {

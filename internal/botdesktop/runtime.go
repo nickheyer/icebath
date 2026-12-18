@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/rs/zerolog/log"
@@ -50,14 +51,16 @@ const (
 var Required = []string{"Xvnc", "xfwm4", "xfce4-panel", "xfdesktop", "xfsettingsd", "dbus-run-session", "xauth", "xdpyinfo", "setxkbmap", "xprop"}
 
 // Packages maps supported package managers to desktop dependencies.
-var Packages = map[string][]string{
-	"apt": {"tigervnc-standalone-server", "xfce4-panel", "xfwm4", "xfdesktop4", "xfce4-settings", "xfce4-terminal", "dbus-x11", "x11-xserver-utils",
-		"x11-utils", "x11-xkb-utils", "xauth", "fonts-dejavu-core"},
-	"dnf": {"tigervnc-x11-server", "xfce4-panel", "xfwm4", "xfdesktop", "xfce4-settings", "xfce4-terminal", "dbus-daemon", "xsetroot", "xset",
-		"xdpyinfo", "xprop", "xorg-x11-xauth", "setxkbmap", "dejavu-sans-fonts"},
-	"pacman": {"tigervnc", "xfce4-panel", "xfwm4", "xfdesktop", "xfce4-settings", "xfce4-terminal", "dbus", "xorg-xsetroot", "xorg-xset",
-		"xorg-xdpyinfo", "xorg-xprop", "xorg-xauth", "xorg-setxkbmap", "ttf-dejavu"},
-}
+var Packages = sync.OnceValue(func() map[string][]string {
+	return map[string][]string{
+		"apt": {"tigervnc-standalone-server", "xfce4-panel", "xfwm4", "xfdesktop4", "xfce4-settings", "xfce4-terminal", "dbus-x11", "x11-xserver-utils",
+			"x11-utils", "x11-xkb-utils", "xauth", "fonts-dejavu-core"},
+		"dnf": {"tigervnc-x11-server", "xfce4-panel", "xfwm4", "xfdesktop", "xfce4-settings", "xfce4-terminal", "dbus-daemon", "xsetroot", "xset",
+			"xdpyinfo", "xprop", "xorg-x11-xauth", "setxkbmap", "dejavu-sans-fonts"},
+		"pacman": {"tigervnc", "xfce4-panel", "xfwm4", "xfdesktop", "xfce4-settings", "xfce4-terminal", "dbus", "xorg-xsetroot", "xorg-xset",
+			"xorg-xdpyinfo", "xorg-xprop", "xorg-xauth", "xorg-setxkbmap", "ttf-dejavu"},
+	}
+})
 
 // StateDir returns the profile's desktop state directory.
 func StateDir(cfg *config.Config) string {
@@ -105,7 +108,7 @@ func InstallCommand() string {
 	if m == "" {
 		return ""
 	}
-	pkgs := strings.Join(Packages[m], " ")
+	pkgs := strings.Join(Packages()[m], " ")
 	body := map[string]string{
 		"apt":    "apt-get install -y --no-install-recommends " + pkgs,
 		"dnf":    "dnf install -y " + pkgs,
@@ -773,9 +776,8 @@ func (d *Desktop) spawn(ctx context.Context, cfg *config.Config, dir string, wai
 	if err != nil {
 		return Status{}, err
 	}
-	exited := make(chan struct{})
-	go func() { cmd.Wait(); close(exited) }()
 	pid := cmd.Process.Pid
+	child := d.reap(cmd.Process)
 	born, _ := terminal.StartTime(pid)
 	if err := fsx.Write(filepath.Join(dir, "launcher.pid"), fmt.Appendf(nil, "%d %d", pid, born), 0o600); err != nil {
 		return Status{}, err
@@ -785,9 +787,9 @@ func (d *Desktop) spawn(ctx context.Context, cfg *config.Config, dir string, wai
 			release()
 		}
 		select {
-		case <-exited:
+		case <-child.exited:
 			data, _ := os.ReadFile(logPath)
-			return Status{}, &launchError{fmt.Sprintf("The agent desktop exited during startup with code %d:\n%s", cmd.ProcessState.ExitCode(), strings.TrimSpace(text(data)))}
+			return Status{}, &launchError{fmt.Sprintf("The agent desktop exited during startup with code %d:\n%s", child.code, strings.TrimSpace(text(data)))}
 		default:
 		}
 		_, envErr := os.Stat(envFile)
@@ -799,7 +801,11 @@ func (d *Desktop) spawn(ctx context.Context, cfg *config.Config, dir string, wai
 		}
 	}
 	stopGroup(pid, pid, 2*time.Second)
-	<-exited
+	// A closing desktop reaps nothing more, so the stopped launcher is left to the system.
+	select {
+	case <-child.exited:
+	case <-d.life.Done():
+	}
 	for _, name := range []string{"launcher.pid", "env", "rfb.sock"} {
 		os.Remove(filepath.Join(dir, name))
 	}

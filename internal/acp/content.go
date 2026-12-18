@@ -11,7 +11,9 @@ import (
 	"path"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -29,12 +31,15 @@ const (
 	remoteWait = 20 * time.Second
 )
 
-// textKinds lists non-"text/*" MIME types treated as plain text; pictureKinds maps image extensions to MIME types.
 var (
-	textKinds = strs.Set("application/json", "application/javascript", "application/typescript", "application/xml", "application/x-yaml",
-		"application/yaml", "application/toml", "application/sql")
-	pictureKinds = map[string]string{".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif",
-		".webp": "image/webp", ".bmp": "image/bmp", ".svg": "image/svg+xml"}
+	// textKinds lists non-"text/*" MIME types treated as plain text.
+	textKinds = []string{"application/json", "application/javascript", "application/typescript", "application/xml", "application/x-yaml",
+		"application/yaml", "application/toml", "application/sql"}
+	// pictureKinds maps image extensions to MIME types.
+	pictureKinds = sync.OnceValue(func() map[string]string {
+		return map[string]string{".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif",
+			".webp": "image/webp", ".bmp": "image/bmp", ".svg": "image/svg+xml"}
+	})
 )
 
 // kindOf returns the lowercase base MIME type without parameters.
@@ -45,7 +50,7 @@ func kindOf(mime string) string {
 
 func textual(mime string) bool {
 	kind := kindOf(mime)
-	return strings.HasPrefix(kind, "text/") || textKinds[kind]
+	return strings.HasPrefix(kind, "text/") || slices.Contains(textKinds, kind)
 }
 
 func pictured(mime string) bool { return strings.HasPrefix(kindOf(mime), "image/") }
@@ -173,6 +178,7 @@ func (a *ACP) prompted(ctx context.Context, cfg *config.Config, blocks []acp.Con
 		parts = append(parts, head)
 		media = append(media, &sessionsv1.Media{MimeType: mime, Data: data})
 	}
+	pictures := pictureKinds()
 	for _, block := range blocks {
 		switch {
 		case block.Text != nil:
@@ -218,7 +224,7 @@ func (a *ACP) prompted(ctx context.Context, cfg *config.Config, blocks []acp.Con
 				parts = append(parts, attached(address, "[Could not read attached file: "+why+"]", name, title, ""))
 				continue
 			}
-			as := pictureKinds[strings.ToLower(filepath.Ext(file))]
+			as := pictures[strings.ToLower(filepath.Ext(file))]
 			if pictured(mime) {
 				as = kindOf(mime)
 			}

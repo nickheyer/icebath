@@ -53,6 +53,14 @@ func TestKeptScrubRefusesUnparsedConfig(t *testing.T) {
 	}
 }
 
+type cfgProfiles struct{ cfg *config.Config }
+
+func (p cfgProfiles) Names() ([]string, error) { return p.cfg.Profiles(), nil }
+func (p cfgProfiles) Exists(name string) bool  { return p.cfg.Exists(name) }
+func (p cfgProfiles) Hold(_ []string, _ string, _ bool, work func() error) (int, error) {
+	return 0, work()
+}
+
 func TestABareBackupLeavesOutSettingsItCannotStrip(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("HOME", dir)
@@ -61,7 +69,7 @@ func TestABareBackupLeavesOutSettingsItCannotStrip(t *testing.T) {
 	t.Setenv(config.ManagedSystemEnv, "")
 
 	cfg := config.New(dir)
-	b := backup.New(cfg, nil, nil)
+	b := backup.New(cfg, cfgProfiles{cfg: cfg}, nil)
 	Register(b)
 	if err := cfg.Load(); err != nil {
 		t.Fatal(err)

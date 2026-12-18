@@ -2,6 +2,7 @@ package detect
 
 import (
 	"slices"
+	"sync"
 
 	"github.com/nickheyer/icebath/v2/internal/approvals/shell"
 )
@@ -53,18 +54,20 @@ const (
 var remoteGh = cmdPos + `gh\b(?:\s++(?:-R|--repo)(?:\s++|=)[^\s;&|]++)*+\s++`
 
 // Remote-write rules in evaluation order, matched against flag-case-preserving lowered text.
-var remoteWrites = compile([]rule{
-	{pattern: remoteGh + `pr` + remoteGhOpts + `merge\b`, description: GhPrMerge},
-	{pattern: remoteGh + `release` + remoteGhOpts + `(?:create|delete)\b`, description: GhRelease},
-	// Separate key from GhRelease so approving create/delete does not auto-approve publishing drafts or moving tags.
-	{pattern: remoteGh + `release` + remoteGhOpts + `edit\b`, description: GhReleaseEdit},
-	{pattern: remoteGh + `api\b` + remoteSegment + `\s["']?(?:-X|--method)(?:\s++|=)?["']?(?:post|put|patch|delete)\b`, description: GhApiWrite},
-	{pattern: remoteGh + `api\b[^;&|\n]*?\bgraphql\b[^\n]*?\bmutation\b`, description: GhApiWrite},
-	// Fields imply POST on gh api unless a read method is specified. graphql handles mutations via the rule above.
-	{pattern: remoteGh + `api(?!` + remoteGhOpts + `["']?graphql["']?` + remoteWordEnd + `)(?!` + remoteArgs + `\s` + apiReadMethod + `)` +
-		remoteSegment + `\s(?:-[fF]|--field|--raw-field|--input)`, description: GhApiWrite},
-	{pattern: cmdPos + gitAnchored + pushDryRun + pushToRepo + `(?:` + pushArg + `)*?` + defaultBranchRefspec, description: GitPushDefault},
-	{pattern: cmdPos + gitAnchored + pushDryRun + gitPushArgs + `\s["']?--(?:all|mirror|branches)\b`, description: GitPushAll},
+var remoteWrites = sync.OnceValue(func() []compiled {
+	return compile([]rule{
+		{pattern: remoteGh + `pr` + remoteGhOpts + `merge\b`, description: GhPrMerge},
+		{pattern: remoteGh + `release` + remoteGhOpts + `(?:create|delete)\b`, description: GhRelease},
+		// Separate key from GhRelease so approving create/delete does not auto-approve publishing drafts or moving tags.
+		{pattern: remoteGh + `release` + remoteGhOpts + `edit\b`, description: GhReleaseEdit},
+		{pattern: remoteGh + `api\b` + remoteSegment + `\s["']?(?:-X|--method)(?:\s++|=)?["']?(?:post|put|patch|delete)\b`, description: GhApiWrite},
+		{pattern: remoteGh + `api\b[^;&|\n]*?\bgraphql\b[^\n]*?\bmutation\b`, description: GhApiWrite},
+		// Fields imply POST on gh api unless a read method is specified. graphql handles mutations via the rule above.
+		{pattern: remoteGh + `api(?!` + remoteGhOpts + `["']?graphql["']?` + remoteWordEnd + `)(?!` + remoteArgs + `\s` + apiReadMethod + `)` +
+			remoteSegment + `\s(?:-[fF]|--field|--raw-field|--input)`, description: GhApiWrite},
+		{pattern: cmdPos + gitAnchored + pushDryRun + pushToRepo + `(?:` + pushArg + `)*?` + defaultBranchRefspec, description: GitPushDefault},
+		{pattern: cmdPos + gitAnchored + pushDryRun + gitPushArgs + `\s["']?--(?:all|mirror|branches)\b`, description: GitPushAll},
+	})
 })
 
 // RemoteWrites returns unique remote repository write rule descriptions matched by command in rule order.
@@ -75,7 +78,7 @@ func (r *Reader) RemoteWrites(command string) []string {
 	if l.Run(func() {
 		for variant := range l.HardlineVariants(command, &floors{r: r}, nil) {
 			lowered := lowerKeepingFlags(variant)
-			for _, write := range remoteWrites {
+			for _, write := range remoteWrites() {
 				if !slices.Contains(found, write.description) && matches(write.re, lowered) {
 					found = append(found, write.description)
 				}

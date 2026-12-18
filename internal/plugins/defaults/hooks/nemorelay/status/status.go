@@ -3,6 +3,7 @@ package status
 import (
 	"context"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
@@ -61,8 +62,9 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	installed, _ := r.runtimes.Installed()
 	row.Rows = append(row.Rows, status.Row{Label: "Runtime", Value: shown(installed, standing)},
 		status.Row{Label: "Plugins file", Value: runtimes.PluginsFile(ask.Config)})
+	labels, signs := held(), marks()
 	for _, plugin := range standing.Plugins.Plugins {
-		value, mark := held[plugin.State], marks[plugin.State]
+		value, mark := labels[plugin.State], signs[plugin.State]
 		if plugin.Failure != "" {
 			value += ": " + plugin.Failure
 		}
@@ -84,12 +86,16 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	return []status.Section{{Name: status.Extensions, Rows: []status.Row{row}}}
 }
 
-// held and marks map bridge plugin states to status labels and marks.
+// held and marks map bridge plugin states to status labels and marks, built on first use.
 var (
-	held = map[string]string{bridge.HeldLoaded: "Loaded", bridge.HeldKeptOff: "Disabled", bridge.HeldRefused: "Loaded while disabled",
-		bridge.HeldOff: "Disabled in file", bridge.HeldUnselected: "Not selected", bridge.HeldFailed: "Failed"}
-	marks = map[string]status.Mark{bridge.HeldLoaded: status.Good, bridge.HeldKeptOff: status.Off, bridge.HeldRefused: status.Bad,
-		bridge.HeldOff: status.Off, bridge.HeldUnselected: status.Off, bridge.HeldFailed: status.Bad}
+	held = sync.OnceValue(func() map[string]string {
+		return map[string]string{bridge.HeldLoaded: "Loaded", bridge.HeldKeptOff: "Disabled", bridge.HeldRefused: "Loaded while disabled",
+			bridge.HeldOff: "Disabled in file", bridge.HeldUnselected: "Not selected", bridge.HeldFailed: "Failed"}
+	})
+	marks = sync.OnceValue(func() map[string]status.Mark {
+		return map[string]status.Mark{bridge.HeldLoaded: status.Good, bridge.HeldKeptOff: status.Off, bridge.HeldRefused: status.Bad,
+			bridge.HeldOff: status.Off, bridge.HeldUnselected: status.Off, bridge.HeldFailed: status.Bad}
+	})
 )
 
 // shown formats the runtime installation and process status.

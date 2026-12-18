@@ -49,7 +49,7 @@ func guardOwner(t *testing.T, h *house, id, owner string) {
 func guardWorker(t *testing.T, h *house, r *Runtime, id string) *worker {
 	t.Helper()
 	binding := h.found(t, id).Binding()
-	lease, err := h.store.Acquire(t.Context(), binding, r.process, room.LeaseTTL)
+	lease, err := h.store.Acquire(t.Context(), binding, r.process(), room.LeaseTTL)
 	fine(t, "acquire lease for room "+id, err)
 	return &worker{runtime: r, binding: binding, lease: lease}
 }

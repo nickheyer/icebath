@@ -28,6 +28,8 @@ const (
 	killSettle = 5 * time.Second
 	// forceAnswers is how long a forced update waits for the processes it stops to say what they were doing.
 	forceAnswers = 3 * time.Second
+	// noticeGrace is how long an update waits for live target processes to acknowledge Go or Off before removing the request.
+	noticeGrace = 3 * time.Second
 )
 
 // handover coordinates restarting supervised servers and stopping incompatible processes during an update.
@@ -299,7 +301,7 @@ func (r *run) handOver(ctx context.Context, h *handover, built install.Build, si
 		r.say("Failed to notify other processes of update completion: " + err.Error())
 	}
 	defer h.asked.Close()
-	h.asked.WaitNoticed(ctx, 3*time.Second)
+	h.asked.WaitNoticed(ctx, noticeGrace)
 	ending := h.ending()
 	grace := endGrace
 	if h.force {

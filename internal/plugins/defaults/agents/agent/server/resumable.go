@@ -49,32 +49,28 @@ const (
 	resumeHandoff = "HANDOFF"
 )
 
-// resumeModes maps failure reasons to default resume modes and retry delays.
-var resumeModes = map[string]struct {
-	mode  string
-	delay time.Duration
-}{
-	string(provider.ReasonRateLimit):         {resumeAt, 15 * time.Minute},
-	string(provider.ReasonUpstreamRateLimit): {resumeAt, 15 * time.Minute},
-	string(provider.ReasonTimeout):           {resumeAt, 5 * time.Minute},
-	string(provider.ReasonOverloaded):        {resumeAt, 5 * time.Minute},
-	string(provider.ReasonServerError):       {resumeAt, 5 * time.Minute},
-	fault.ReasonSessionBusy:                  {resumeAt, 30 * time.Second},
-	string(provider.ReasonContentPolicy):     {resumeHandoff, 0},
-	string(provider.ReasonContextOverflow):   {resumeRepair, 0},
-	string(provider.ReasonPayloadTooLarge):   {resumeRepair, 0},
-	string(provider.ReasonImageTooLarge):     {resumeRepair, 0},
-	string(provider.ReasonImageCorrupt):      {resumeRepair, 0},
-	string(provider.ReasonThinkingSignature): {resumeRepair, 0},
-	string(provider.ReasonEncrypted):         {resumeRepair, 0},
-	string(provider.ErrServer):               {resumeAt, 5 * time.Minute},
-	string(provider.ErrNetwork):              {resumeAt, 5 * time.Minute},
-	string(provider.ErrContentFilter):        {resumeHandoff, 0},
+// resumeMode returns the default resume mode and retry delay for a failure reason, and reports false when the reason is unlisted.
+func resumeMode(reason string) (string, time.Duration, bool) {
+	switch reason {
+	case string(provider.ReasonRateLimit), string(provider.ReasonUpstreamRateLimit):
+		return resumeAt, 15 * time.Minute, true
+	case string(provider.ReasonTimeout), string(provider.ReasonOverloaded), string(provider.ReasonServerError), string(provider.ErrServer),
+		string(provider.ErrNetwork):
+		return resumeAt, 5 * time.Minute, true
+	case fault.ReasonSessionBusy:
+		return resumeAt, 30 * time.Second, true
+	case string(provider.ReasonContentPolicy), string(provider.ErrContentFilter):
+		return resumeHandoff, 0, true
+	case string(provider.ReasonContextOverflow), string(provider.ReasonPayloadTooLarge), string(provider.ReasonImageTooLarge),
+		string(provider.ReasonImageCorrupt), string(provider.ReasonThinkingSignature), string(provider.ReasonEncrypted):
+		return resumeRepair, 0, true
+	}
+	return "", 0, false
 }
 
 // resumeAtResets lists failure reasons that retry at the provider's reset timestamp when available.
-var resumeAtResets = map[string]bool{string(provider.ReasonBilling): true, string(provider.ReasonRateLimit): true,
-	string(provider.ReasonUpstreamRateLimit): true, string(provider.ErrQuota): true}
+var resumeAtResets = []string{string(provider.ReasonBilling), string(provider.ReasonRateLimit), string(provider.ReasonUpstreamRateLimit),
+	string(provider.ErrQuota)}
 
 // Subagent record document keys beyond those defined in authority and worktrees.
 const (
@@ -173,6 +169,8 @@ func (b *batch) runChild(ctx context.Context, c *child) *entry {
 // recordStart persists the subagent's start record, failing closed if an auto-resumed start cannot commit.
 func (c *child) recordStart(ctx context.Context, b *batch) {
 	a := c.a
+	// The mark comes before any write, so Close also marks a start record that commits after a call that failed or was cut short.
+	a.spawned.Store(true)
 	store, err := a.store()
 	if err != nil {
 		return
@@ -560,18 +558,18 @@ func classify(e *entry, cause string) (authority.SubagentState, string, time.Tim
 	}
 	reason := e.FailureReason
 	// Retry at the provider's reset time when available.
-	if e.FailureResetsAt != nil && resumeAtResets[reason] {
+	if e.FailureResetsAt != nil && slices.Contains(resumeAtResets, reason) {
 		return authority.SubagentResumable, resumeAt, time.UnixMilli(int64(*e.FailureResetsAt * 1000))
 	}
-	how, ok := resumeModes[reason]
+	mode, delay, ok := resumeMode(reason)
 	if !ok {
 		return authority.SubagentResumable, resumeOnFix, time.Time{}
 	}
 	var next time.Time
-	if how.delay > 0 {
-		next = time.Now().Add(how.delay)
+	if delay > 0 {
+		next = time.Now().Add(delay)
 	}
-	return authority.SubagentResumable, how.mode, next
+	return authority.SubagentResumable, mode, next
 }
 
 // stoppedWrite constructs the SubagentWrite for a stopped record and computes its pinned worktrees.
@@ -621,8 +619,14 @@ func stoppedWrite(ctx context.Context, record *jsonx.Object, e *entry, cause, cw
 		Document: record, Expires: now.Add(limits.TTL)}
 }
 
-// markShutdown flags all locally owned inflight subagent records as stopped by shutdown.
+// markShutdown flags all locally owned inflight subagent records as stopped by shutdown. A running record carries the key of the
+// process that wrote it, which is unique to that process, and recordStart alone writes running records, so this runs only after a
+// subagent of this process recorded its start and otherwise leaves the store unopened. The next process that reads the records of a
+// process that exited recovers them (recoveredSubagents, reclaimRecord).
 func (a *Agent) markShutdown(ctx context.Context) {
+	if !a.spawned.Load() {
+		return
+	}
 	store, err := a.store()
 	if err != nil {
 		return

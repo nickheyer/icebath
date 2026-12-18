@@ -23,8 +23,8 @@ const (
 // exitTimed reads launchd's live exit timeout for this process's job once, in the background. launchd kills a job at its live timeout,
 // which the per-user domain clamps to 60 seconds whatever the property list says, so a stop a signal began has to fit inside it. A
 // timeout that cannot be read leaves the configured budgets as they are.
-func (d *Diagnostics) exitTimed(ctx context.Context) {
-	d.done.Go(func() {
+func (d *Diagnostics) exitTimed() {
+	d.spawn(func(ctx context.Context) {
 		timeout, ok := exitTimeout(ctx)
 		if !ok {
 			return
@@ -37,7 +37,8 @@ func (d *Diagnostics) exitTimed(ctx context.Context) {
 }
 
 // launchdTimed returns launchd's live exit timeout when the stop in progress began with a signal, which is how launchd stops a job and
-// what it times, or zero for any other stop, before a stop began, and when launchd does not run this process.
+// what it times. It returns zero when another cause began the stop, before a stop began, until Activate read the timeout, and when
+// launchd does not run this process.
 func (d *Diagnostics) launchdTimed() time.Duration {
 	d.mu.Lock()
 	defer d.mu.Unlock()

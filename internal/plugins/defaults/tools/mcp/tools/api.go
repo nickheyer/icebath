@@ -95,7 +95,7 @@ func (p *pool) status(values func() map[string]any) []Status {
 		status := Status{Name: name, Transport: s.transportName(), State: "configured", Raw: s.Raw, Enabled: s.Enabled, Extension: s.Extension,
 			OAuth: s.Auth == "oauth", SignedIn: s.Auth == "oauth" && p.storeOf(name, s.Extension).HasTokens()}
 		for path := range s.Missed {
-			for _, m := range reference.FindAllStringSubmatch(fmt.Sprint(lookupPath(s.Raw, path)), -1) {
+			for _, m := range reference().FindAllStringSubmatch(fmt.Sprint(lookupPath(s.Raw, path)), -1) {
 				if !slices.Contains(status.Missing, m[1]) {
 					status.Missing = append(status.Missing, m[1])
 				}
@@ -355,25 +355,8 @@ func (m *Manager) probeWith(ctx context.Context, cfg *config.Config, name, exten
 		return Probe{}, &ProbeError{Err: errors.New(strings.Join(issues, " ")), Class: "config_rejected"}
 	}
 	p := m.pool(cfg)
-	s := parseSpecWith(p.cfg, name, raw, p.workspaceDir(), values)
-	s.Extension = extension
-	// A bundled server whose desktop application is missing or not running fails the probe with the sentence that says so.
-	if entry, ok := m.bundled(cfg, name); ok && extension != "" && entry.Extension == extension {
-		s.Unavailable = entry.Unavailable
-	}
-	if connectTimeout > 0 {
-		s.ConnectTimeout = connectTimeout
-	} else if raw["connect_timeout"] == nil {
-		s.ConnectTimeout = 30 * time.Second
-	}
-	if loginTimeout > 0 {
-		s.ConnectTimeout = min(cmp.Or(s.ConnectTimeout, 30*time.Second), 30*time.Second)
-		s.LoginTimeout = loginTimeout
-	}
-	srv := newServer(p, s)
-	srv.probe = true
-	srv.retries = 0
-	waitTimeout := max(s.ConnectTimeout, s.LoginTimeout)
+	srv := m.probeServer(p, cfg, name, extension, raw, connectTimeout, loginTimeout, values)
+	waitTimeout := max(srv.spec.ConnectTimeout, srv.spec.LoginTimeout)
 	connectCtx, cancel := context.WithTimeout(ctx, waitTimeout)
 	defer cancel()
 	err := srv.start(connectCtx)
@@ -387,7 +370,7 @@ func (m *Manager) probeWith(ctx context.Context, cfg *config.Config, name, exten
 			err = &slowConnect{fmt.Sprintf("Connecting to MCP server %s exceeded its %s connection timeout and was stopped. Any sign-in "+
 				"also counts toward the OAuth timeout.", name, strs.Span(waitTimeout))}
 		}
-		return result, &ProbeError{Err: errors.New(s.unrendered(mcp.Redact(describe(err)))), Class: failureClass(err), cause: err}
+		return result, &ProbeError{Err: errors.New(srv.spec.unrendered(mcp.Redact(describe(err)))), Class: failureClass(err), cause: err}
 	}
 	_, session, _ := srv.snapshot()
 	listed := summarize(srv)
@@ -395,19 +378,41 @@ func (m *Manager) probeWith(ctx context.Context, cfg *config.Config, name, exten
 	srv.mu.Lock()
 	caps := srv.result.Capabilities
 	srv.mu.Unlock()
-	if s.Prompts && (caps == nil || caps.Prompts != nil) {
+	if srv.spec.Prompts && (caps == nil || caps.Prompts != nil) {
 		if prompts, err := session.ListPrompts(connectCtx); err == nil {
 			n := len(prompts)
 			result.Prompts = &n
 		}
 	}
-	if s.Resources && (caps == nil || caps.Resources != nil) {
+	if srv.spec.Resources && (caps == nil || caps.Resources != nil) {
 		if resources, err := session.ListResources(connectCtx); err == nil {
 			n := len(resources)
 			result.Resources = &n
 		}
 	}
 	return result, nil
+}
+
+func (m *Manager) probeServer(p *pool, cfg *config.Config, name, extension string, raw map[string]any,
+	connectTimeout, loginTimeout time.Duration, values map[string]string) *server {
+	s := parseSpecWith(p.cfg, name, raw, p.workspaceDir(), values)
+	s.Extension = extension
+	// A bundled server fails the probe with a clear message when its desktop application is missing or stopped.
+	if entry, ok := m.bundled(cfg, name); ok && extension != "" && entry.Extension == extension {
+		s.Unavailable = entry.Unavailable
+	}
+	if connectTimeout > 0 {
+		s.ConnectTimeout = connectTimeout
+	} else if raw["connect_timeout"] == nil {
+		s.ConnectTimeout = 30 * time.Second
+	}
+	if loginTimeout > 0 {
+		s.ConnectTimeout = cmp.Or(s.ConnectTimeout, 30*time.Second)
+		s.LoginTimeout = loginTimeout
+	}
+	srv := newServer(p, s)
+	srv.probe = true
+	return srv
 }
 
 // summarize lists every tool a connected server offers, with its behavior hints and the characters its schema and description add.
@@ -562,6 +567,54 @@ func (s *Signin) Reason() string {
 		return ""
 	}
 	return s.spec.unrendered(mcp.Redact(s.Err.Error()))
+}
+
+// Prepared waits up to prepareWait for the sign-in to produce a browser link or device code, finish on its own, or fail.
+// When the sign-in finishes without needing a link, Prepared returns empty strings and nil on success or the failure error.
+func (s *Signin) Prepared(ctx context.Context) (link, code string, err error) {
+	linkCtx, cancelLink := context.WithTimeout(ctx, prepareWait)
+	stopLink := make(chan struct{})
+	go func() {
+		select {
+		case <-s.Done:
+			cancelLink()
+		case <-linkCtx.Done():
+		case <-stopLink:
+		}
+	}()
+	link, code, err = s.Login.Link(linkCtx)
+	close(stopLink)
+	timedOut := errors.Is(linkCtx.Err(), context.DeadlineExceeded)
+	cancelLink()
+	if err == nil {
+		return link, code, nil
+	}
+	select {
+	case <-s.Done:
+		if s.Err != nil {
+			return "", "", errors.New(s.Reason())
+		}
+		return "", "", nil
+	default:
+	}
+	if ctx.Err() != nil {
+		s.Cancel(errors.New("Sign-in canceled."))
+		return "", "", ctx.Err()
+	}
+	if !timedOut {
+		select {
+		case <-s.Done:
+			if s.Err != nil {
+				return "", "", errors.New(s.Reason())
+			}
+			return "", "", nil
+		case <-ctx.Done():
+			return "", "", ctx.Err()
+		}
+	}
+	late := fmt.Errorf("The sign-in link did not appear within %s.", strs.Span(prepareWait))
+	s.Cancel(late)
+	return "", "", late
 }
 
 // Login starts a new sign-in flow for a configured server and reconnects it on completion. Redirect, when set, is a loopback URL the

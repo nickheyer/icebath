@@ -11,15 +11,19 @@ import (
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	promptconfig "github.com/nickheyer/icebath/v2/internal/prompt/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/nickheyer/icebath/v2/pkg/registry"
 )
 
 // Tier orders prompt sections from least to most volatile to maximize provider prompt cache prefix reuse.
 type Tier int
 
 const (
-	// Stable never changes across turns (agent identity and core rules).
-	Stable Tier = iota
+	// Identity says who the agent is and never changes across turns. It sorts ahead of Stable, which stays the zero value.
+	Identity Tier = iota - 1
+	// Stable never changes across turns (icebath's own core rules).
+	Stable
 	// Project covers workspace context and project instructions.
 	Project
 	// Kept stores persistent state such as memory and skills.
@@ -29,18 +33,21 @@ const (
 )
 
 // Tiers lists prompt tiers in assembly order.
-var Tiers = []Tier{Stable, Project, Kept, Turn}
+var Tiers = []Tier{Identity, Stable, Project, Kept, Turn}
 
+// String returns the tier's name, which is also the name its part of the prompt goes by in settings.
 func (t Tier) String() string {
 	switch t {
+	case Identity:
+		return promptconfig.Identity
 	case Stable:
-		return "stable"
+		return promptconfig.Stable
 	case Project:
-		return "project"
+		return promptconfig.Project
 	case Kept:
-		return "kept"
+		return promptconfig.Kept
 	}
-	return "turn"
+	return promptconfig.Turn
 }
 
 // TierNamed parses a tier name, returning false if unrecognized.
@@ -56,7 +63,7 @@ func TierNamed(name string) (Tier, bool) {
 // Changes returns a human-readable update frequency label for the tier.
 func (t Tier) Changes() string {
 	switch t {
-	case Stable:
+	case Identity, Stable:
 		return "Never"
 	case Project:
 		return "Per project"
@@ -68,15 +75,7 @@ func (t Tier) Changes() string {
 
 // Holds returns a brief description of the tier's contents.
 func (t Tier) Holds() string {
-	switch t {
-	case Stable:
-		return "identity and advice"
-	case Project:
-		return "project files and folder"
-	case Kept:
-		return "memory and skills"
-	}
-	return "profile, time and setup"
+	return promptconfig.Holds(t.String())
 }
 
 // Surface identifies a client UI or delivery channel that affects prompt formatting.
@@ -99,7 +98,7 @@ func SurfaceTitle(name string) string {
 
 type Section struct {
 	Tier Tier
-	// Name identifies the section in prompt-size output; unnamed sections count only toward their tier.
+	// Name identifies the section in prompt-size output. Unnamed sections count only toward their tier.
 	Name string
 	Text string
 }
@@ -124,6 +123,9 @@ type Env struct {
 	ContextLength int
 	// Facts stores merged model metadata for the active route, or zero if unknown.
 	Facts provider.Facts
+	// Unsent lists the tiers the session's provider does not receive. Every tier is still built: the session keeps its whole prompt,
+	// and the unsent tiers are left out as it is sent and as it is sized.
+	Unsent []Tier
 	// Conduct tracks the model's tool-use behavior in this session.
 	Conduct Conduct
 	// Definitions lists tool schemas sent to the model.
@@ -140,7 +142,7 @@ type Env struct {
 	OneShot bool
 	// Note receives user-facing notices while building the prompt, if non-nil.
 	Note func(text string)
-	// Flagged reports prompt-injection scan matches; falls back to Note if nil.
+	// Flagged reports prompt-injection scan matches. Flag falls back to Note when it is nil.
 	Flagged func(found Found)
 	// Keep memoizes generated section text by name across prompt rebuilds.
 	Keep func(name string, make func() string) string
@@ -226,8 +228,8 @@ type Instructions interface {
 	InstructionFiles() []string
 }
 
-// Keyed is implemented by registrants whose sections depend on session state that the rest of Env does not carry, such as the user's
-// own computer a session can act on. Their keys join the key a built prompt is stored under, so a change rebuilds the prompt and a
+// Keyed is implemented by registrants with sections that depend on session state outside the rest of Env, such as the user's own
+// computer a session can act on. Their keys join the key a built prompt is stored under, so a change rebuilds the prompt and a
 // stored prompt built for another key is never reused.
 type Keyed interface {
 	Key(env *Env) string
@@ -239,7 +241,7 @@ func (r *Registry) Key(env *Env) string {
 		return ""
 	}
 	var keys []string
-	for _, registrant := range r.registrants {
+	for _, registrant := range r.registrants.All() {
 		if nested, ok := registrant.(*Registry); ok {
 			if key := nested.Key(env); key != "" {
 				keys = append(keys, key)
@@ -266,25 +268,41 @@ type Keeper interface {
 var ErrNoKeeper = errors.New("No prompt builder is registered.")
 
 type Registry struct {
-	registrants []Registrant
-	// host is the owning Prompt registry, or nil on the root registry.
-	host *Prompt
+	registrants registry.List[Registrant]
+	// host is the Prompt owning the registry, set on the Prompt's own registry and every registry nested in it, or nil when unattached
+	host atomic.Pointer[Prompt]
 }
 
+// Register appends registrant. A nested registry joins this registry's Prompt along with every registry nested in it. When registrant
+// is a registry or can declare instruction files, the Prompt's threat scanner reads its inputs again on its next scan.
 func (r *Registry) Register(registrant Registrant) {
-	if nested, ok := registrant.(*Registry); ok && r.host != nil {
-		nested.host = r.host
+	host := r.host.Load()
+	nested, ok := registrant.(*Registry)
+	if ok && host != nil {
+		nested.join(host)
 	}
-	r.registrants = append(r.registrants, registrant)
-	if r.host != nil {
-		r.host.refreshScanner()
+	r.registrants.Register(registrant)
+	if _, declares := registrant.(Instructions); host != nil && (ok || declares) {
+		host.changes.Add(1)
+	}
+}
+
+// join attaches r and every registry nested in it to host.
+func (r *Registry) join(host *Prompt) {
+	r.host.Store(host)
+	for _, registrant := range r.registrants.All() {
+		if nested, ok := registrant.(*Registry); ok {
+			nested.join(host)
+		}
 	}
 }
 
 // Scanner returns the owning Prompt's threat scanner, or the base scanner when unattached.
 func (r *Registry) Scanner() *Scanner {
-	if r != nil && r.host != nil {
-		return r.host.Scanner()
+	if r != nil {
+		if host := r.host.Load(); host != nil {
+			return host.Scanner()
+		}
 	}
 	return baseScanner
 }
@@ -304,7 +322,7 @@ func (r *Registry) stamp(env *Env) {
 func (r *Registry) Sections(ctx context.Context, env *Env) ([]Section, error) {
 	r.stamp(env)
 	var sections []Section
-	for _, registrant := range r.registrants {
+	for _, registrant := range r.registrants.All() {
 		more, err := registrant.Sections(ctx, env)
 		if err != nil {
 			return nil, err
@@ -334,12 +352,15 @@ func Join(sections []Section) string {
 			parts = append(parts, text)
 		}
 	}
-	return strings.Join(parts, "\n\n")
+	return strings.Join(parts, separator)
 }
 
-// Prefix returns the concatenated Stable tier sections.
+// Static lists the tiers that never change across turns, in assembly order. Their text is a prompt's static prefix.
+var Static = []Tier{Identity, Stable}
+
+// Prefix returns the concatenated sections of the static tiers.
 func Prefix(sections []Section) string {
-	return Join(slices.DeleteFunc(slices.Clone(sections), func(section Section) bool { return section.Tier != Stable }))
+	return Join(slices.DeleteFunc(slices.Clone(sections), func(section Section) bool { return !slices.Contains(Static, section.Tier) }))
 }
 
 func (r *Registry) Refresh(ctx context.Context, cfg *config.Config, session string) error {
@@ -360,7 +381,7 @@ func (r *Registry) Preview(ctx context.Context, cfg *config.Config, directory, p
 
 // keeper returns the first registered Keeper, searching nested registries.
 func (r *Registry) keeper() (Keeper, bool) {
-	for _, registrant := range r.registrants {
+	for _, registrant := range r.registrants.All() {
 		if nested, ok := registrant.(*Registry); ok {
 			if keeper, ok := nested.keeper(); ok {
 				return keeper, true
@@ -376,18 +397,22 @@ func (r *Registry) keeper() (Keeper, bool) {
 
 type Prompt struct {
 	Registry
-	// inventories caches session inventories and joins concurrent builds of the same one.
+	// inventories caches session inventories and joins concurrent builds of the same one
 	inventories inventories
-	// mu guards names and named while Naming or late Register calls rebuild scanner.
-	mu      sync.Mutex
-	names   []string
-	named   bool
-	scanner atomic.Pointer[Scanner]
+	// scanner screens for the names passed to Naming and the instruction files declared by registrants
+	scanner Scanner
+	// mu guards names
+	mu sync.Mutex
+	// names reads the declared variable names, nil before Naming
+	names func() []string
+	// changes counts each Naming call and each registration that can change the scanner's names or instruction files
+	changes atomic.Uint64
 }
 
 func New() *Prompt {
 	p := &Prompt{}
-	p.Registry.host = p
+	p.Registry.host.Store(p)
+	p.scanner.host = p
 	return p
 }
 
@@ -396,45 +421,36 @@ func (p *Prompt) Register(registrant Registrant) {
 	p.Registry.Register(registrant)
 }
 
-// Naming compiles the threat scanner over the declared credential and setting environment variable names.
-func (p *Prompt) Naming(names []string) {
+// Naming records how to read the declared credential and setting environment variable names, so the threat scanner flags commands that
+// unset them. The scanner reads the names and compiles for them on its next scan, never here.
+func (p *Prompt) Naming(names func() []string) {
 	p.mu.Lock()
-	p.names = slices.Clone(names)
-	p.named = true
-	files := p.instructionFiles()
+	p.names = names
 	p.mu.Unlock()
-	p.scanner.Store(newScanner(names, files))
+	p.changes.Add(1)
 }
 
-// refreshScanner rebuilds the threat scanner when a registrant providing instruction filenames arrives after Naming.
-func (p *Prompt) refreshScanner() {
+// inputs returns the names passed to Naming and the project instruction filenames declared across all registrants.
+func (p *Prompt) inputs() (names, files []string) {
 	p.mu.Lock()
-	named := p.named
-	names := slices.Clone(p.names)
-	files := p.instructionFiles()
+	declared := p.names
 	p.mu.Unlock()
-	if named || len(files) > 0 {
-		p.scanner.Store(newScanner(names, files))
+	if declared != nil {
+		names = declared()
 	}
-}
-
-// instructionFiles collects project instruction filenames declared across all registrants.
-func (p *Prompt) instructionFiles() []string {
-	var files []string
 	for _, registrant := range p.all() {
-		if provider, ok := registrant.(Instructions); ok {
-			files = append(files, provider.InstructionFiles()...)
+		if declares, ok := registrant.(Instructions); ok {
+			files = append(files, declares.InstructionFiles()...)
 		}
 	}
-	return files
+	return names, files
 }
 
-// Scanner returns the configured threat scanner, or the base scanner before Naming is called.
+// Scanner returns the Prompt's threat scanner, which follows the names passed to Naming and the instruction files declared by
+// registrants, or the base scanner on a nil Prompt.
 func (p *Prompt) Scanner() *Scanner {
-	if p != nil {
-		if s := p.scanner.Load(); s != nil {
-			return s
-		}
+	if p == nil {
+		return baseScanner
 	}
-	return baseScanner
+	return &p.scanner
 }

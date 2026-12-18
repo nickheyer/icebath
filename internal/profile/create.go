@@ -25,9 +25,15 @@ var layout = []string{"memories", "skills", "styles", "logs", "home"}
 // Files copied when cloning a profile's settings.
 var cloneFiles = []string{"config.yaml", ".env", "SOUL.md", "memories/MEMORY.md", "memories/USER.md"}
 
-// Top-level runtime history directories omitted from full clones.
-var history = map[string]bool{"state.db": true, "state.db-wal": true, "state.db-shm": true, "shell-output": true, "backups": true,
-	"state-snapshots": true, "checkpoints": true, "cron": true, "webhooks": true, "loops": true, "runs": true, "webapp": true}
+// historical reports whether name is a top-level runtime history entry, which a full clone omits.
+func historical(name string) bool {
+	switch name {
+	case "state.db", "state.db-wal", "state.db-shm", "shell-output", "backups", "state-snapshots", "checkpoints", "cron", "webhooks", "loops",
+		"runs", "webapp":
+		return true
+	}
+	return false
+}
 
 // Runtime files and sockets removed from full clones so the copy does not attach to the source's live processes.
 var runtimeFiles = []string{"gateway.pid", "gateway_state.json", "jobs", "bot-desktop/launcher.pid", "bot-desktop/env", "bot-desktop/rfb.sock",
@@ -210,7 +216,9 @@ func (p *Profiles) create(canon string, r Request) (Made, error) {
 	published = true
 	p.secureProfile(canon)
 	made := Made{Name: canon, Path: dir, Source: label, Launch: r.Launch}
-	seeded, err := p.Seed(making)
+	// Create is not given a request context, so seeding runs under the process context the User hooks use.
+	life, _ := p.hooked()
+	seeded, err := p.Seed(life, making)
 	made.Seeded = seeded
 	made.Warnings = append(made.Warnings, warnings(err)...)
 	// A launch profile a plugin runs elsewhere lends no keys: this host reads nothing from its .env.
@@ -341,7 +349,7 @@ func warnings(err error) []string {
 // cloneAll copies all profile files from source to dest except runtime history and (if bare) credential stores.
 func cloneAll(kept stores, source, dest string, bare bool, dirMode fs.FileMode) error {
 	if err := copyTree(source, dest, func(rel string, entry fs.DirEntry) bool {
-		return !strings.Contains(rel, "/") && history[rel] || unexportable(entry) || bare && kept.store(rel)
+		return !strings.Contains(rel, "/") && historical(rel) || unexportable(entry) || bare && kept.store(rel)
 	}); err != nil {
 		return err
 	}

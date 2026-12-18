@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/spf13/cast"
 
@@ -46,21 +47,29 @@ func attach(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 
 // Chromium flags grouped by severity.
 var (
-	serious = regexp.MustCompile(`(?i)^--(?:disable-web-security|ignore-certificate-errors|allow-running-insecure-content|` +
+	serious = lazyRegexp(`(?i)^--(?:disable-web-security|ignore-certificate-errors|allow-running-insecure-content|` +
 		`remote-allow-origins=\*)$`)
-	debugging = regexp.MustCompile(`(?i)^--remote-debugging-address=(.+)$`)
-	sandboxed = regexp.MustCompile(`(?i)^--(?:no-sandbox|disable-setuid-sandbox)$`)
+	debugging = lazyRegexp(`(?i)^--remote-debugging-address=(.+)$`)
+	sandboxed = lazyRegexp(`(?i)^--(?:no-sandbox|disable-setuid-sandbox)$`)
 )
+
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 // flags checks browser.chromium_args for flags that disable security or sandbox protections.
 func flags(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	listed := cfg.GetStringSlice(browserconfig.ChromiumArgs)
 	var high, medium []string
+	seriousPattern := serious()
+	debugPattern := debugging()
+	sandboxPattern := sandboxed()
 	for _, flag := range listed {
 		flag = strings.TrimSpace(flag)
-		if m := debugging.FindStringSubmatch(flag); m != nil && security.Listening(m[1]) || serious.MatchString(flag) {
+		if m := debugPattern.FindStringSubmatch(flag); m != nil && security.Listening(m[1]) || seriousPattern.MatchString(flag) {
 			high = append(high, flag)
-		} else if sandboxed.MatchString(flag) {
+		} else if sandboxPattern.MatchString(flag) {
 			medium = append(medium, flag)
 		}
 	}

@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 )
@@ -11,11 +12,12 @@ import (
 // trigramExcluded lists automated session sources omitted from the trigram search index.
 var trigramExcluded = []string{"cron", "subagent"}
 
-// ftsSchema defines the FTS5 word index view, virtual table (with truncated tool output), and sync triggers.
-var ftsSchema = ftsBody + ftsTriggers
+// ftsSchema returns the FTS5 word index view, virtual table (with truncated tool output), and sync triggers.
+var ftsSchema = sync.OnceValue(func() string { return ftsBody() + ftsTriggers() })
 
-// ftsBody defines the backing view and FTS5 table for word search.
-var ftsBody = `
+// ftsBody returns the backing view and FTS5 table for word search.
+var ftsBody = sync.OnceValue(func() string {
+	return `
 CREATE VIEW IF NOT EXISTS messages_fts_src AS
 	SELECT id,
 		CASE WHEN role = 'tool' THEN substr(COALESCE(content, ''), 1, ` + strconv.Itoa(sessions.ToolContentPrefix) + `) ELSE content END AS content,
@@ -30,6 +32,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
 	content_rowid='id'
 );
 `
+})
 
 // untouched returns a SQL predicate matching message IDs handled by index triggers
 // (above any active backfill high-water mark or already at or below its progress).
@@ -38,8 +41,9 @@ func untouched(prefix, id string) string {
 		" <= COALESCE((SELECT CAST(value AS INTEGER) FROM state_meta WHERE key = '" + prefix + "_progress'), -1))"
 }
 
-// ftsTriggers defines triggers synchronizing messages with messages_fts.
-var ftsTriggers = `
+// ftsTriggers returns the triggers synchronizing messages with messages_fts.
+var ftsTriggers = sync.OnceValue(func() string {
+	return `
 CREATE TRIGGER IF NOT EXISTS messages_fts_insert AFTER INSERT ON messages WHEN ` + untouched(wordBackfill, "new.id") + ` BEGIN
 	INSERT INTO messages_fts(rowid, content, tool_name, tool_calls) VALUES (new.id,
 		CASE WHEN new.role = 'tool' THEN substr(COALESCE(new.content, ''), 1, ` + strconv.Itoa(sessions.ToolContentPrefix) + `) ELSE new.content END, new.tool_name, new.tool_calls);
@@ -60,17 +64,19 @@ BEGIN
 		CASE WHEN new.role = 'tool' THEN substr(COALESCE(new.content, ''), 1, ` + strconv.Itoa(sessions.ToolContentPrefix) + `) ELSE new.content END, new.tool_name, new.tool_calls);
 END;
 `
+})
 
 // trigramSessions returns a SQL predicate matching sessions included in the trigram index.
 func trigramSessions(alias string) string {
 	return alias + ".source NOT IN ('" + strings.Join(trigramExcluded, "', '") + "')"
 }
 
-// trigramSchema defines the FTS5 trigram index for CJK and substring matching.
-var trigramSchema = trigramBody + trigramTriggers
+// trigramSchema returns the FTS5 trigram index for CJK and substring matching.
+var trigramSchema = sync.OnceValue(func() string { return trigramBody() + trigramTriggers() })
 
-// trigramBody defines the backing view and FTS5 table for trigram search.
-var trigramBody = `
+// trigramBody returns the backing view and FTS5 table for trigram search.
+var trigramBody = sync.OnceValue(func() string {
+	return `
 CREATE VIEW IF NOT EXISTS messages_fts_trigram_src AS
 	SELECT m.id, m.content, m.tool_name
 	FROM messages AS m JOIN sessions AS s ON s.id = m.session_id
@@ -84,9 +90,11 @@ CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts_trigram USING fts5(
 	tokenize='trigram'
 );
 `
+})
 
-// trigramTriggers defines triggers synchronizing messages and session source changes with messages_fts_trigram.
-var trigramTriggers = `
+// trigramTriggers returns the triggers synchronizing messages and session source changes with messages_fts_trigram.
+var trigramTriggers = sync.OnceValue(func() string {
+	return `
 CREATE TRIGGER IF NOT EXISTS messages_fts_trigram_insert AFTER INSERT ON messages
 WHEN new.role <> 'tool' AND EXISTS (SELECT 1 FROM sessions s WHERE s.id = new.session_id AND ` + trigramSessions("s") + `)
 	AND ` + untouched(trigramBackfill, "new.id") + `
@@ -112,8 +120,8 @@ BEGIN
 		WHERE new.role <> 'tool' AND EXISTS (SELECT 1 FROM sessions s WHERE s.id = new.session_id AND ` + trigramSessions("s") + `);
 END;
 ` +
-	// Sync trigram index entries when a session's source crosses the trigramExcluded boundary (skipping rows pending backfill).
-	`
+		// Sync trigram index entries when a session's source crosses the trigramExcluded boundary (skipping rows pending backfill).
+		`
 CREATE TRIGGER IF NOT EXISTS ` + trigramSourceTrigger + ` AFTER UPDATE OF source ON sessions
 WHEN (` + trigramSessions("old") + `) IS NOT (` + trigramSessions("new") + `)
 BEGIN
@@ -125,15 +133,16 @@ BEGIN
 		WHERE m.session_id = new.id AND m.role <> 'tool' AND ` + trigramSessions("new") + ` AND ` + untouched(trigramBackfill, "m.id") + `;
 END;
 `
+})
 
 // trigramSourceTrigger updates messages_fts_trigram when a session's source enters or leaves trigramExcluded.
 const trigramSourceTrigger = "messages_fts_trigram_source"
 
-// bigramSchema defines the FTS5 bigram index over overlapping CJK character pairs for non-tool messages.
-var bigramSchema = bigramBody + bigramTriggers
+// bigramSchema returns the FTS5 bigram index over overlapping CJK character pairs for non-tool messages.
+var bigramSchema = sync.OnceValue(func() string { return bigramBody + bigramTriggers() })
 
 // bigramBody defines the backing view and FTS5 table for bigram search.
-var bigramBody = `
+const bigramBody = `
 CREATE VIEW IF NOT EXISTS messages_fts_cjk_src AS
 	SELECT id, ` + bigramFunction + `(content) AS content, tool_name, ` + bigramFunction + `(tool_calls) AS tool_calls
 	FROM messages
@@ -148,8 +157,9 @@ CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts_cjk USING fts5(
 );
 `
 
-// bigramTriggers defines triggers synchronizing non-tool messages with messages_fts_cjk.
-var bigramTriggers = `
+// bigramTriggers returns the triggers synchronizing non-tool messages with messages_fts_cjk.
+var bigramTriggers = sync.OnceValue(func() string {
+	return `
 CREATE TRIGGER IF NOT EXISTS messages_fts_cjk_insert AFTER INSERT ON messages
 WHEN new.role <> 'tool' AND ` + untouched(bigramBackfill, "new.id") + `
 BEGIN
@@ -176,6 +186,9 @@ BEGIN
 		WHERE new.role <> 'tool';
 END;
 `
+})
 
-// indexTriggers lists all search-index triggers, dropped on index corruption so writes continue while search falls back to scans.
-var indexTriggers = slices.Concat(wordIndex.triggerNames(), trigramIndex.triggerNames(), bigramIndex.triggerNames())
+// indexTriggers returns all search-index triggers, dropped on index corruption so writes continue while search falls back to scans.
+var indexTriggers = sync.OnceValue(func() []string {
+	return slices.Concat(wordIndex.triggerNames(), trigramIndex.triggerNames(), bigramIndex.triggerNames())
+})

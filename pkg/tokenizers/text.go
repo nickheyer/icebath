@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 
@@ -359,8 +360,10 @@ func isWord(r rune) bool {
 		unicode.Is(unicode.Other_Uppercase, r) || r == 0x200C || r == 0x200D
 }
 
-// byteRunes maps each byte to its GPT-2 byte-level Unicode rune (printable bytes unchanged, others mapped from U+0100).
-var byteRunes = func() (table [256]rune) {
+// byteRunes maps each byte to its GPT-2 byte-level Unicode rune (printable bytes unchanged, others mapped from U+0100), built on first
+// use.
+var byteRunes = sync.OnceValue(func() *[256]rune {
+	var table [256]rune
 	n := rune(0)
 	for b := 0; b < 256; b++ {
 		if b >= '!' && b <= '~' || b >= 0xA1 && b <= 0xAC || b >= 0xAE {
@@ -370,23 +373,25 @@ var byteRunes = func() (table [256]rune) {
 			n++
 		}
 	}
-	return table
-}()
+	return &table
+})
 
-var runeBytes = func() map[rune]byte {
+// runeBytes maps each GPT-2 byte-level Unicode rune back to its byte, built on first use.
+var runeBytes = sync.OnceValue(func() map[rune]byte {
 	m := make(map[rune]byte, 256)
-	for b, r := range byteRunes {
+	for b, r := range byteRunes() {
 		m[r] = byte(b)
 	}
 	return m
-}()
+})
 
 // byteLevel maps each byte of t to its byte-level Unicode rune while keeping original byte alignments.
 func (t text) byteLevel() text {
 	var w builder
 	w.out.Grow(len(t.s) * 2)
+	runes := byteRunes()
 	for i := 0; i < len(t.s); i++ {
-		w.add(string(byteRunes[t.s[i]]), t.align[i])
+		w.add(string(runes[t.s[i]]), t.align[i])
 	}
 	return w.done()
 }

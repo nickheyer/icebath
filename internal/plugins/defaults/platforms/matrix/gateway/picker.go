@@ -32,7 +32,8 @@ type Hosts struct {
 // Picker reactions: keycaps 1 to 10 pick a row, the letter squares pick choices 11 and 12, and the arrows page and go back.
 var (
 	pickKeys  = []string{"1\ufe0f\u20e3", "2\ufe0f\u20e3", "3\ufe0f\u20e3", "4\ufe0f\u20e3", "5\ufe0f\u20e3", "6\ufe0f\u20e3", "7\ufe0f\u20e3", "8\ufe0f\u20e3", "9\ufe0f\u20e3", "\U0001f51f"}
-	choiceKey = append(slices.Clone(pickKeys), "\U0001f170\ufe0f", "\U0001f171\ufe0f")
+	choiceKey = []string{"1\ufe0f\u20e3", "2\ufe0f\u20e3", "3\ufe0f\u20e3", "4\ufe0f\u20e3", "5\ufe0f\u20e3", "6\ufe0f\u20e3", "7\ufe0f\u20e3", "8\ufe0f\u20e3", "9\ufe0f\u20e3", "\U0001f51f",
+		"\U0001f170\ufe0f", "\U0001f171\ufe0f"}
 )
 
 // Picker navigation reactions and limits: how long a picker stays open, and the commands whose bare form gets a choice picker.

@@ -52,10 +52,11 @@ func TagRules(extra string) string {
 // unfenced strips an enclosing markdown code fence from text.
 func unfenced(text string) string {
 	text = strings.TrimSpace(text)
-	if m, _ := fence.FindStringMatch(text); m != nil {
+	if m, _ := fence().FindStringMatch(text); m != nil {
 		return strings.TrimSpace(group(*m, 1))
 	}
 	return text
 }
 
+// fence matches text wrapped in a single markdown code fence and captures what is inside it.
 var fence = pattern("(?s)^```(?:[A-Za-z0-9_-]+)?\\s*(.*?)\\s*```$")

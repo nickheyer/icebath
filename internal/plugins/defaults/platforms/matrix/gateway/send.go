@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -42,13 +43,18 @@ var duplicate = mautrix.RespError{ErrCode: "M_DUPLICATE_ANNOTATION"}
 
 var (
 	// Matrix user ID pattern (@user:server) for mention linking.
-	userID = regexp.MustCompile(`@[0-9A-Za-z._=/+-]+:[0-9A-Za-z.-]+(?::\d+)?`)
+	userID = lazyRegexp(`@[0-9A-Za-z._=/+-]+:[0-9A-Za-z.-]+(?::\d+)?`)
 	// Fenced code blocks, inline code spans, and Markdown links skipped by mention/math parsing.
-	spared = regexp.MustCompile("(?s)```.*?```|`[^`\n]+`|\\[[^\\]]+\\]\\([^)]+\\)")
+	spared = lazyRegexp("(?s)```.*?```|`[^`\n]+`|\\[[^\\]]+\\]\\([^)]+\\)")
 	// Block ($$...$$) and inline ($...$) LaTeX math patterns.
-	blockMath  = regexp.MustCompile(`\$\$([^\n$]+?)\$\$`)
-	inlineMath = regexp.MustCompile(`\$([^\n$]+?)\$`)
+	blockMath  = lazyRegexp(`\$\$([^\n$]+?)\$\$`)
+	inlineMath = lazyRegexp(`\$([^\n$]+?)\$`)
 )
+
+// lazyRegexp returns an accessor that compiles expr on first use and returns the same regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 // Send posts formatted text and encrypted/unencrypted file attachments to a Matrix room.
 func (a *account) Send(ctx context.Context, place gateway.Chat, out gateway.Outgoing) (gateway.Sent, error) {
@@ -105,7 +111,7 @@ func (a *account) text(ctx context.Context, place gateway.Chat, out gateway.Outg
 		called = a.mentions(ctx, place, users, everyone, out.Reply)
 	}
 	prepared, set := maths(linked)
-	formatted := strings.ReplaceAll(markup.Render(prepared, htmlDialect), "\n", "<br>")
+	formatted := strings.ReplaceAll(markup.Render(prepared, htmlDialect()), "\n", "<br>")
 	for i, shown := range set {
 		formatted = strings.ReplaceAll(formatted, "\U0000E000"+strconv.Itoa(i)+"\U0000E001", shown)
 	}
@@ -159,6 +165,7 @@ func calls(markdown string, named []gateway.Mention) ([]id.UserID, bool, string)
 		start, end int
 		user       id.UserID
 	}
+	ids := userID()
 	link := func(text string) {
 		for _, at := range spots(text, "@room") {
 			after, _ := utf8.DecodeRuneInString(text[at[1]:])
@@ -167,7 +174,7 @@ func calls(markdown string, named []gateway.Mention) ([]id.UserID, bool, string)
 			}
 		}
 		var found []call
-		for _, at := range userID.FindAllStringIndex(text, -1) {
+		for _, at := range ids.FindAllStringIndex(text, -1) {
 			start, end := at[0], at[1]
 			// Trim trailing sentence punctuation from matched Matrix IDs.
 			for end > start && strings.ContainsRune(".-", rune(text[end-1])) {
@@ -205,7 +212,7 @@ func calls(markdown string, named []gateway.Mention) ([]id.UserID, bool, string)
 		out.WriteString(text[last:])
 	}
 	last := 0
-	for _, at := range spared.FindAllStringIndex(markdown, -1) {
+	for _, at := range spared().FindAllStringIndex(markdown, -1) {
 		link(markdown[last:at[0]])
 		out.WriteString(markdown[at[0]:at[1]])
 		last = at[1]
@@ -224,6 +231,7 @@ func maths(markdown string) (string, []string) {
 	}
 	lines := strings.Split(markdown, "\n")
 	fence := ""
+	block, inline := blockMath(), inlineMath()
 	for i, line := range lines {
 		// Skip fenced code blocks.
 		if trimmed := strings.TrimLeft(line, " "); strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~") {
@@ -242,12 +250,12 @@ func maths(markdown string) (string, []string) {
 		// Skip inline code spans between backticks.
 		parts := strings.Split(line, "`")
 		for j := 0; j < len(parts); j += 2 {
-			parts[j] = blockMath.ReplaceAllStringFunc(parts[j], func(found string) string {
+			parts[j] = block.ReplaceAllStringFunc(parts[j], func(found string) string {
 				return aside("div", found[2:len(found)-2])
 			})
 			var kept strings.Builder
 			last := 0
-			for _, at := range inlineMath.FindAllStringSubmatchIndex(parts[j], -1) {
+			for _, at := range inline.FindAllStringSubmatchIndex(parts[j], -1) {
 				text, tex := parts[j], parts[j][at[2]:at[3]]
 				before, _ := utf8.DecodeLastRuneInString(text[:at[0]])
 				after, _ := utf8.DecodeRuneInString(text[at[1]:])
@@ -279,8 +287,8 @@ func (a *account) related(content *event.MessageEventContent, place gateway.Chat
 	}
 }
 
-// Matrix HTML dialect preserving newlines inside <pre> blocks.
-var htmlDialect = func() markup.Dialect {
+// Returns the Matrix HTML dialect, which preserves newlines inside <pre> blocks.
+var htmlDialect = sync.OnceValue(func() markup.Dialect {
 	d := markup.HTML
 	d.Heading = func(level int, text string) string {
 		return fmt.Sprintf("<h%d>%s</h%d>", min(level, 6), text, min(level, 6))
@@ -298,7 +306,7 @@ var htmlDialect = func() markup.Dialect {
 		return "<pre><code>" + code + "</code></pre>"
 	}
 	return d
-}()
+})
 
 // upload encrypts (in encrypted rooms) and uploads an attachment to the Matrix media repository.
 func (a *account) upload(ctx context.Context, room id.RoomID, file gateway.File) (*event.MessageEventContent, error) {

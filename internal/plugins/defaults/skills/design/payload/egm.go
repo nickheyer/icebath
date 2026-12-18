@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"path"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 
@@ -72,8 +71,8 @@ const (
 // Placeholder replaced with the plugin root path.
 var pluginRoot = []byte("${CLAUDE_PLUGIN_ROOT}")
 
-// Regex matching Markdown links.
-var link = regexp.MustCompile(`\[([^\]]+)\]\(([^\)]+)\)`)
+// Regex matching Markdown links, compiled on first use.
+var link = lazyRegexp(`\[([^\]]+)\]\(([^\)]+)\)`)
 
 // Harness guide reference and subagent delegation list replaced for icebath.
 const (
@@ -142,8 +141,9 @@ const changed = "<!-- Modified by icebath: fixed broken relative links in copied
 
 // relink rewrites relative links that do not resolve in the copied location to point to the original source file.
 func relink(files map[string]file, name, rel string, data []byte) []byte {
-	return link.ReplaceAllFunc(data, func(m []byte) []byte {
-		sub := link.FindSubmatch(m)
+	links := link()
+	return links.ReplaceAllFunc(data, func(m []byte) []byte {
+		sub := links.FindSubmatch(m)
 		target, fragment, hasFragment := strings.Cut(strings.TrimSpace(string(sub[2])), "#")
 		if target == "" || strings.Contains(target, ":") || path.IsAbs(target) || strings.ContainsAny(target, "{<") ||
 			has(files, path.Join(path.Dir(name), target)) {

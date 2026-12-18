@@ -295,3 +295,17 @@ func TestApproveAndDenyReplicaRoom(t *testing.T) {
 		t.Errorf("second outbox op = %s %+v, want once for maple req-1", ops[1].Op, second)
 	}
 }
+
+// TestScheduledPostsKeepOnlyAuthorIDCharacters verifies that a scheduled job posts under an author ID that keeps the characters an author
+// ID allows and writes a dash for each other character, and that a job with no name posts as job.
+func TestScheduledPostsKeepOnlyAuthorIDCharacters(t *testing.T) {
+	v := ownerVerbs(t)
+	ownerMade(t, v, "team", "Release")
+	for job, want := range map[string]string{"nightly report!": "nightly-report-", "a/b:c.d_e": "a-b:c.d_e", "café": "caf-", "": "job"} {
+		event, _, err := v.Post(t.Context(), "default", "team", job, "", "key "+job, "Done.", false)
+		testFine(t, "posting for job "+job, err)
+		if event.Actor.ID != policy.PostPrefix+want {
+			t.Errorf("a post for job %q has the author ID %q, want %q", job, event.Actor.ID, policy.PostPrefix+want)
+		}
+	}
+}

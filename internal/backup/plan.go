@@ -175,7 +175,7 @@ func (p *part) add(rel string, kept Kept) {
 }
 
 // passing reports whether name is an ephemeral lock, PID, socket, partial, temp, restore,
-// pre-update emergency backup, or compiled Python file that should never be backed up or overwritten.
+// pre-update emergency backup, damaged database copy, or compiled Python file that should never be backed up or overwritten.
 // Small .lock files (up to 64 bytes) are treated as ephemeral locks. Larger .lock files are only treated
 // as locks if lockRecord confirms a lock stamp, preserving dependency lockfiles such as uv.lock or Cargo.lock.
 func passing(name string, size int64) bool {
@@ -186,7 +186,7 @@ func passing(name string, size int64) bool {
 		strings.HasSuffix(name, ".tmp"), strings.HasSuffix(name, ".restore"), strings.HasSuffix(name, ".pyc"),
 		strings.HasSuffix(name, ".pyo"):
 		return true
-	case strings.Contains(name, emergencyInfix):
+	case strings.Contains(name, emergencyInfix), strings.Contains(name, damagedInfix):
 		return true
 	}
 	return false
@@ -199,8 +199,8 @@ func lockRecord(path string) bool {
 }
 
 // fetched lists reproducible dependency and cache directory names excluded from backups.
-var fetched = strs.Set("node_modules", "__pycache__", ".venv", "venv", "site-packages", ".tox", ".nox", ".pytest_cache", ".mypy_cache",
-	".ruff_cache")
+var fetched = []string{"node_modules", "__pycache__", ".venv", "venv", "site-packages", ".tox", ".nox", ".pytest_cache", ".mypy_cache",
+	".ruff_cache"}
 
 // databaseName reports whether name has a standard SQLite database extension.
 func databaseName(name string) bool {
@@ -322,7 +322,7 @@ func (b *Backup) buildParts(profiles []string, shared bool) []*part {
 		applySharedAndOutside(cfg, own, fsx.Resolved(own.dir))
 		out = append(out, own)
 	}
-	if shared && len(profiles) == 0 && b.config != nil {
+	if shared && len(profiles) == 0 {
 		applySharedAndOutside(b.config, nil, "")
 	}
 	if !shared {
@@ -449,7 +449,7 @@ func (b *Backup) plan(parts []*part, why purpose) plan {
 			}
 			names := strings.Split(filepath.ToSlash(rel), "/")
 			if entry.IsDir() {
-				if fetched[entry.Name()] || x.barren(names) || x.retired(names) {
+				if slices.Contains(fetched, entry.Name()) || x.barren(names) || x.retired(names) {
 					return filepath.SkipDir
 				}
 				return nil

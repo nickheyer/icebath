@@ -223,7 +223,7 @@ func fallbackProblem(route provider.Route, plan bool, err error, said string) st
 	failure, ok := errors.AsType[*provider.APIError](err)
 	switch {
 	case !ok:
-	case failure.StatusCode == 402 || failure.Kind == provider.ErrQuota || billingWords.MatchString(failure.Message):
+	case failure.StatusCode == 402 || failure.Kind == provider.ErrQuota || billingWords().MatchString(failure.Message):
 		// OAuth subscription plans can return quota errors for content filters, so attribute the claim to the route.
 		if route.Auth == provider.AuthOAuth && failure.StatusCode != 402 && plan {
 			return "reported being out of credit or over its usage limit"

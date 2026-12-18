@@ -2,6 +2,7 @@ package app
 
 import (
 	"strings"
+	"sync"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -15,52 +16,62 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
+// fieldWord is a field's display label and help text.
+type fieldWord struct{ title, help string }
+
 // fieldWords maps field keys to their display labels and help text.
-var fieldWords = map[string]struct{ title, help string }{
-	"label":               {"Name", "Display name for this item."},
-	"origin":              {"Site", "Site URL where this item can be filled."},
-	"identifier_type":     {"Signs in with", "Identifier type used to sign in."},
-	"email":               {"Email address", ""},
-	"phone":               {"Phone number", ""},
-	"username":            {"Username", ""},
-	"password":            {"Password", "Stored encrypted and never shown again."},
-	"otp_secret":          {"Authenticator key", "Base32 setup key or otpauth://totp URI. Never shown again."},
-	"card_number":         {"Card number", "Stored encrypted and never shown again."},
-	"cardholder_name":     {"Name on the card", ""},
-	"exp_month":           {"Expiry month", ""},
-	"exp_year":            {"Expiry year", ""},
-	"cvc":                 {"Security code", "Enter the three- or four-digit code on your card. Never shown again."},
-	"billing_postal_code": {"Billing postal code", ""},
-	"address_line1":       {"Address line 1", "The street and number."},
-	"address_line2":       {"Address line 2", "The flat, floor or building."},
-	"city":                {"City", ""},
-	"state":               {"State or region", ""},
-	"postal_code":         {"Postal code", ""},
-	"country":             {"Country", ""},
+var fieldWords = sync.OnceValue(func() map[string]fieldWord {
+	return map[string]fieldWord{
+		"label":               {"Name", "Display name for this item."},
+		"origin":              {"Site", "Site URL where this item can be filled."},
+		"identifier_type":     {"Signs in with", "Identifier type used to sign in."},
+		"email":               {"Email address", ""},
+		"phone":               {"Phone number", ""},
+		"username":            {"Username", ""},
+		"password":            {"Password", "Stored encrypted and never shown again."},
+		"otp_secret":          {"Authenticator key", "Base32 setup key or otpauth://totp URI. Never shown again."},
+		"card_number":         {"Card number", "Stored encrypted and never shown again."},
+		"cardholder_name":     {"Name on the card", ""},
+		"exp_month":           {"Expiry month", ""},
+		"exp_year":            {"Expiry year", ""},
+		"cvc":                 {"Security code", "Enter the three- or four-digit code on your card. Never shown again."},
+		"billing_postal_code": {"Billing postal code", ""},
+		"address_line1":       {"Address line 1", "The street and number."},
+		"address_line2":       {"Address line 2", "The flat, floor or building."},
+		"city":                {"City", ""},
+		"state":               {"State or region", ""},
+		"postal_code":         {"Postal code", ""},
+		"country":             {"Country", ""},
+	}
+})
+
+// formStep is one add-item wizard page: its intro line and the field keys it asks for.
+type formStep struct {
+	intro string
+	keys  []string
 }
 
 // steps defines grouped form pages (up to 3 fields each) for the add-item wizard.
-var steps = map[string][]struct {
-	intro string
-	keys  []string
-}{
-	"login": {{"Enter your sign-in details.", []string{"identifier", "password", "otp_secret"}}},
-	"payment": {
-		{"Enter your card and billing details.", []string{"card_number", "cardholder_name", "billing_postal_code"}},
-		{"Enter the expiration date and security code.", []string{"exp_month", "exp_year", "cvc"}},
-	},
-	"address": {
-		{"The street and the town.", []string{"address_line1", "address_line2", "city"}},
-		{"The region, the postal code and the country.", []string{"state", "postal_code", "country"}},
-	},
-}
+var steps = sync.OnceValue(func() map[string][]formStep {
+	return map[string][]formStep{
+		"login": {{"Enter your sign-in details.", []string{"identifier", "password", "otp_secret"}}},
+		"payment": {
+			{"Enter your card and billing details.", []string{"card_number", "cardholder_name", "billing_postal_code"}},
+			{"Enter the expiration date and security code.", []string{"exp_month", "exp_year", "cvc"}},
+		},
+		"address": {
+			{"The street and the town.", []string{"address_line1", "address_line2", "city"}},
+			{"The region, the postal code and the country.", []string{"state", "postal_code", "country"}},
+		},
+	}
+})
 
 // fieldTitle returns the display label for key, using identifier for the identifier field.
 func fieldTitle(key, identifier string) string {
 	if key == "identifier" {
 		key = identifier
 	}
-	if words, ok := fieldWords[key]; ok {
+	if words, ok := fieldWords()[key]; ok {
 		return words.title
 	}
 	return key
@@ -69,9 +80,9 @@ func fieldTitle(key, identifier string) string {
 // formField returns a form field for one item field. A secret field always starts empty and never shows the stored value.
 func formField(f *vaultv1.Field, identifier, value string) cards.Field {
 	key := f.GetKey()
-	words := fieldWords[key]
+	words := fieldWords()[key]
 	if key == "identifier" {
-		words = fieldWords[identifier]
+		words = fieldWords()[identifier]
 	}
 	field := cards.Field{ID: key, Label: words.title, Value: value, Required: f.GetRequired(), Help: words.help}
 	if f.GetSecret() {
@@ -134,7 +145,7 @@ func (p *page) itemPage(listed *vaultv1.Item) tea.Cmd {
 			if item == nil {
 				return nil
 			}
-			return []string{withArticle(kinds[item.GetItem().GetKind()]) + " the agent may fill in on " + item.GetItem().GetOrigin() + "."}
+			return []string{withArticle(kinds()[item.GetItem().GetKind()]) + " the agent may fill in on " + item.GetItem().GetOrigin() + "."}
 		},
 		Columns: configapp.Columns,
 		Rows: func() [][]string {
@@ -168,12 +179,12 @@ func (p *page) itemPage(listed *vaultv1.Item) tea.Cmd {
 			switch {
 			case r.remove:
 				return []string{"Permanently remove " + item.GetItem().GetLabel() + " from this vault."}
-			case r.key == "identifier" && fieldWords[identifier()].help != "":
-				return []string{fieldWords[identifier()].help}
-			case r.key == "identifier" || fieldWords[r.key].help == "":
+			case r.key == "identifier" && fieldWords()[identifier()].help != "":
+				return []string{fieldWords()[identifier()].help}
+			case r.key == "identifier" || fieldWords()[r.key].help == "":
 				return nil
 			}
-			return []string{fieldWords[r.key].help}
+			return []string{fieldWords()[r.key].help}
 		},
 		Empty: func() string { return tui.Waiting(loaded, err, "") },
 		Hints: func(_ *cards.List, i int) []wm.Hint {
@@ -212,7 +223,7 @@ func (p *page) itemPage(listed *vaultv1.Item) tea.Cmd {
 					})
 					return nil
 				case r.key == "label", r.key == "origin":
-					field := cards.Field{Label: fieldWords[r.key].title, Help: fieldWords[r.key].help, Select: true, Value: item.GetItem().GetLabel()}
+					field := cards.Field{Label: fieldWords()[r.key].title, Help: fieldWords()[r.key].help, Select: true, Value: item.GetItem().GetLabel()}
 					if r.key == "origin" {
 						field.Value = item.GetItem().GetOrigin()
 					}
@@ -248,7 +259,7 @@ func valueWords(value *vaultv1.Value) string {
 	case value.GetField().GetSecret():
 		return "••••••••"
 	case value.GetField().GetKey() == "identifier_type":
-		return fieldWords[value.GetValue()].title
+		return fieldWords()[value.GetValue()].title
 	}
 	return value.GetValue()
 }
@@ -256,8 +267,9 @@ func valueWords(value *vaultv1.Value) string {
 // identifierChoices builds picker options for login identifier types.
 func identifierChoices() []tui.Choice {
 	choices := make([]tui.Choice, len(vault.IdentifierTypes))
+	words := fieldWords()
 	for i, id := range vault.IdentifierTypes {
-		choices[i] = tui.Choice{ID: id, Title: fieldWords[id].title}
+		choices[i] = tui.Choice{ID: id, Title: words[id].title}
 	}
 	return choices
 }
@@ -283,8 +295,10 @@ func (p *page) add() tea.Cmd {
 	}
 	f := p.kit.Flow(p.hub, "Add an item")
 	var choices []tui.Choice
+	about := purposes()
+	kindTitles := titles()
 	for _, kind := range p.state.GetKinds() {
-		choices = append(choices, tui.Choice{ID: kind.GetKind(), Title: titles[kind.GetKind()], Detail: purposes[kind.GetKind()]})
+		choices = append(choices, tui.Choice{ID: kind.GetKind(), Title: kindTitles[kind.GetKind()], Detail: about[kind.GetKind()]})
 	}
 	return f.Pick("What to save.", choices, "", func(choice tui.Choice) tea.Cmd {
 		var kind *vaultv1.Kind
@@ -294,8 +308,8 @@ func (p *page) add() tea.Cmd {
 			}
 		}
 		named := []cards.Field{
-			{ID: "label", Label: "Name", Required: true, Help: fieldWords["label"].help},
-			{ID: "origin", Label: "Site", Required: true, Help: fieldWords["origin"].help, Check: func(value string) string {
+			{ID: "label", Label: "Name", Required: true, Help: fieldWords()["label"].help},
+			{ID: "origin", Label: "Site", Required: true, Help: fieldWords()["origin"].help, Check: func(value string) string {
 				if value = strings.TrimSpace(value); !strings.HasPrefix(value, "https://") && !strings.HasPrefix(value, "http://") {
 					return "An address starts with https://."
 				}
@@ -330,7 +344,7 @@ func batches(kind *vaultv1.Kind) []batch {
 	}
 	asked := map[string]bool{"identifier_type": true}
 	var out []batch
-	for _, step := range steps[kind.GetKind()] {
+	for _, step := range steps()[kind.GetKind()] {
 		b := batch{intro: step.intro}
 		for _, key := range step.keys {
 			if field, ok := byKey[key]; ok {

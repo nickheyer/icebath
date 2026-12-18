@@ -206,13 +206,12 @@ func (d *Debug) Notice(full bool) string {
 		first = services[0].Title + ", where anyone with the link can read it."
 	}
 	if !full {
-		return "Nothing has been uploaded yet. Choosing Share uploads the debug summary below to " + first + " Review the preview " +
-			"below before sharing. It is built from an allowlist: icebath, Go and system versions, install kind, built-in chat app " +
-			"and toolset names in use, configured setting names without values, and warning or error counts by component, failure " +
-			"kind, and HTTP status. Log lines, message text, user names or ids, file paths, and setting values are excluded." + tail
+		return "This uploads the debug summary to " + first + " It is built from an allowlist: icebath, Go and system versions, " +
+			"install kind, built-in chat app and toolset names in use, configured setting names without values, and warning or error " +
+			"counts by component, failure kind, and HTTP status. Log lines, message text, user names or ids, file paths, and setting " +
+			"values are excluded." + tail
 	}
-	return "Nothing has been uploaded yet. Choosing Share uploads the full report below to " + first + " Review the preview below " +
-		"before sharing. Keys, tokens, and passwords are masked first, while recent session text, chat app names and ids, model " +
-		"names, error messages, and file paths from this computer may remain visible in the logs. Use /debug without full to share " +
-		"only the allowlisted summary." + tail
+	return "This uploads the full report to " + first + " Keys, tokens, and passwords are masked first, while recent session text, " +
+		"chat app names and ids, model names, error messages, and file paths from this computer may remain visible in the logs. " +
+		"Use /debug without full to share only the allowlisted summary." + tail
 }

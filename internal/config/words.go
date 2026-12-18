@@ -171,41 +171,63 @@ type fact struct {
 	value any
 }
 
-// facts stores registered host facts keyed by Follows key.
+// facts stores registered host facts and the built-in host facts read so far, keyed by Follows key.
 var facts sync.Map
 
 // Fact registers a host-level value and returns its Follows key.
 // The function runs at most once per process without launching external processes, and duplicate names retain the first registration.
+// The built-in host facts hold their names, so a registration under one of those names keeps the built-in value.
 func Fact(name string, of func() any) string {
 	key := "@" + name
-	facts.LoadOrStore(key, &fact{of: of})
+	if hostFact(key) == nil {
+		facts.LoadOrStore(key, &fact{of: of})
+	}
 	return key
 }
 
-// computerFact looks up a registered host fact by key.
+// computerFact looks up a built-in or registered host fact by key.
 func computerFact(key string) (any, bool) {
 	held, ok := facts.Load(key)
 	if !ok {
-		return nil, false
+		of := hostFact(key)
+		if of == nil {
+			return nil, false
+		}
+		held, _ = facts.LoadOrStore(key, &fact{of: of})
 	}
 	f := held.(*fact)
 	f.once.Do(func() { f.value = f.of() })
 	return f.value, true
 }
 
-// Built-in setting metadata registered at startup.
-var (
-	FollowsCores = Fact("cores", func() any { return runtime.NumCPU() })
-	FollowsHost  = Fact("host", func() any {
-		host, _ := os.Hostname()
-		return host
-	})
-	FollowsHome = Fact("home", func() any {
-		home, _ := os.UserHomeDir()
-		return home
-	})
-	FollowsTemp = Fact("temp", func() any { return os.TempDir() })
+// Follows keys that name built-in host facts.
+const (
+	FollowsCores = "@cores"
+	FollowsHost  = "@host"
+	FollowsHome  = "@home"
+	FollowsTemp  = "@temp"
 )
+
+// hostFact returns the function computing the built-in host fact under key, or nil when key is not a built-in fact key.
+func hostFact(key string) func() any {
+	switch key {
+	case FollowsCores:
+		return func() any { return runtime.NumCPU() }
+	case FollowsHost:
+		return func() any {
+			host, _ := os.Hostname()
+			return host
+		}
+	case FollowsHome:
+		return func() any {
+			home, _ := os.UserHomeDir()
+			return home
+		}
+	case FollowsTemp:
+		return func() any { return os.TempDir() }
+	}
+	return nil
+}
 
 // named returns the option or item title matching value, or the raw value if none matches.
 func (s Setting) named(value string) string {
@@ -395,7 +417,7 @@ func (s Setting) Input(value any) (any, error) {
 	}
 	// Accept toggle strings matching file/env parsing.
 	if isText && s.Kind() == Toggle {
-		if on, ok := toggleWords[strings.ToLower(strings.TrimFunc(text, strs.Space))]; ok {
+		if on, ok := toggleWord(strings.ToLower(strings.TrimFunc(text, strs.Space))); ok {
 			return on, nil
 		}
 	}

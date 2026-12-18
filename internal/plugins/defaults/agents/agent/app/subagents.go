@@ -980,8 +980,9 @@ func (c *chat) spawnDrawn(agents []*agentv1.Subagent, w int, open, roomy bool) [
 			meta = append(meta, render.Clock(took))
 		}
 		line := cmp.Or(strs.Opening(safe(a.GetGoal())), "Subagent") + dim(apart+strings.Join(meta, " · "))
-		for _, text := range hanging(nest+markCell(statusGlyph(a.GetStatus(), t)), line, w, nil) {
-			rows = append(rows, row{text: text})
+		head := nest + markCell(statusGlyph(a.GetStatus(), t))
+		for _, text := range hanging(head, line, w, nil) {
+			rows = append(rows, row{text: text, lead: headed(head, w)})
 		}
 		// Show the latest step for active subagents, or the retry schedule for waiting subagents.
 		detail := ""
@@ -993,7 +994,7 @@ func (c *chat) spawnDrawn(agents []*agentv1.Subagent, w int, open, roomy bool) [
 		}
 		if detail != "" {
 			for _, text := range hanging(nest+indent, "↳ "+detail, w, dim) {
-				rows = append(rows, row{text: text})
+				rows = append(rows, row{text: text, lead: headed(nest+indent, w)})
 			}
 		}
 	}

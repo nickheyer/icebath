@@ -3,6 +3,7 @@ package wm
 
 import (
 	"encoding/json"
+	"slices"
 
 	tea "charm.land/bubbletea/v2"
 	uv "github.com/charmbracelet/ultraviolet"
@@ -89,14 +90,61 @@ type Selectable interface {
 	Selectable() bool
 }
 
+// Span is a run of cells [From, To) in one row of a card's content.
+type Span struct{ From, To int }
+
+// Cut returns spans, the runs of one row in order from the left, without the cells [from, to). It works in place.
+func Cut(spans []Span, from, to int) []Span {
+	if from >= to {
+		return spans
+	}
+	for i, s := range spans {
+		if s.From < from && s.To > to {
+			// A cut inside one run leaves a piece of it on each side, and touches no other run.
+			spans = slices.Insert(spans, i+1, Span{to, s.To})
+			spans[i].To = from
+			return spans
+		}
+	}
+	out := spans[:0]
+	for _, s := range spans {
+		switch {
+		case s.To <= from || s.From >= to:
+			out = append(out, s)
+		case s.From < from:
+			out = append(out, Span{s.From, from})
+		case s.To > to:
+			out = append(out, Span{to, s.To})
+		}
+	}
+	return out
+}
+
+// Sweepable is a Selectable card whose content holds more than text. Sweeps appends to spans the runs of cells in row y of the
+// card's last view that hold text, left to right, and returns the result. The cells outside them are furniture, such as a scrollbar,
+// a margin, a marker or a header: a sweep neither highlights nor copies them. Runs apart from one another in a row are separate
+// columns of text, and a sweep keeps to the column it began in. A run may reach past the last column of the view, which cuts it
+// short. A card that is not Sweepable is all text.
+type Sweepable interface {
+	Sweeps(y int, spans []Span) []Span
+}
+
+// Swept is one row of a SweepScroller's text: what it says, and the run of its cells that hold text. A row of furniture has an empty
+// run.
+type Swept struct {
+	Text string
+	Span
+}
+
 // SweepScroller supports auto-scrolling text while dragging a mouse selection past the viewport edge.
 type SweepScroller interface {
 	// SweepArea returns the top and exclusive bottom viewport rows for scrollable text.
 	SweepArea() (top, bottom int)
 	// SweepScroll scrolls the text by rows (negative upward) and returns the actual delta.
 	SweepScroll(rows int) int
-	// SweepRows returns plain text for rows [from, to] relative to the viewport, including off-screen rows.
-	SweepRows(from, to int) []string
+	// SweepRows returns rows [from, to] of the scrollable text. Rows count like content rows, so a row of SweepArea is the row
+	// shown there, and they run on above and below it to the rows scrolled out of view. A row past either end of the text is empty.
+	SweepRows(from, to int) []Swept
 }
 
 // Grabber handles pointer capture for interactive controls such as scrollbar thumbs instead of starting text selection.

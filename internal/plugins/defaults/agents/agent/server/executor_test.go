@@ -4,10 +4,16 @@ import (
 	"context"
 	"encoding/json"
 	"maps"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/contexts"
+	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
+	"github.com/nickheyer/icebath/v2/internal/prompt"
+	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
@@ -126,4 +132,67 @@ func TestResultsSayWhatBecameOfTheirSideEffect(t *testing.T) {
 			t.Fatalf("got dispositions %v, want %v", got, want)
 		}
 	})
+}
+
+// Verify that the guardrail tables read as written: loops on unattended surfaces stop, read-only actions are not tracked as replays,
+// identifier keys are found, verdict codes carry their messages, and throttled or cut-short results are spotted.
+func TestGuardrailTablesAndPatterns(t *testing.T) {
+	cfg := config.New(t.TempDir())
+	t.Cleanup(func() { cfg.Close() })
+	none := func(*config.Config) func() []config.Option { return func() []config.Option { return nil } }
+	agentconfig.Register(cfg, none, none, func(*config.Config) []provider.Kept { return nil }, none)
+	if err := cfg.Use("default"); err != nil {
+		t.Fatal(err)
+	}
+	for platform, want := range map[string]bool{"telegram": true, " CLI ": false, "api_server": false, "": false} {
+		if got := guardLimits(cfg.In("default"), platform).hardStop; got != want {
+			t.Errorf("guardLimits(%q).hardStop = %v, want %v", platform, got, want)
+		}
+	}
+	g := newGuardrails(limits{}, map[string]tools.Def{writeTool.Name: writeTool})
+	for action, want := range map[string]bool{" Status ": false, "describe": false, "create": true, "": true} {
+		if got := g.tracksReplay(writeTool.Name, map[string]any{"action": action}); got != want {
+			t.Errorf("tracksReplay with the action %q = %v, want %v", action, got, want)
+		}
+	}
+	for key, want := range map[string]bool{"ID": true, "updated": true, "user_id": true, "createdAt": true, "name": false} {
+		if got := identifierKey(key); got != want {
+			t.Errorf("identifierKey(%q) = %v, want %v", key, got, want)
+		}
+	}
+	capped := g.decide("steer", "loop_web_search_cap", "web_search", 51, signature{}, map[string]string{"cap": "50"})
+	if want := "Blocked web_search: this turn has already made 50 web searches, the per-turn limit. This looks like a runaway search " +
+		"loop. Work with the results you already have and give the user your answer."; capped.message != want {
+		t.Errorf("web search cap message = %q, want %q", capped.message, want)
+	}
+	if unknown := g.decide("warn", "no_such_code", "web_search", 1, signature{}, nil); unknown.message != "" {
+		t.Errorf("verdict message for an unknown code = %q, want %q", unknown.message, "")
+	}
+	for result, want := range map[string]bool{"HTTP 429 from upstream": true, "Too Many Requests": true, `{"status": 429}`: true,
+		`{"error": {"message": "Rate-limit reached for this key"}}`: true, "file not found": false, `{"error": "no such file"}`: false} {
+		if got := rateLimited(result); got != want {
+			t.Errorf("rateLimited(%q) = %v, want %v", result, got, want)
+		}
+	}
+	scans := prompt.NewScanner(nil)
+	rows := strings.Repeat("row of data\n", 100)
+	if out, _ := untrusted(scans, writeTool, rows+`"has_more": true`); !strings.Contains(out, elisionNotice) {
+		t.Errorf("a result marked has_more lacks the elision notice:\n%s", out)
+	}
+	if out, _ := untrusted(scans, writeTool, rows); strings.Contains(out, elisionNotice) {
+		t.Errorf("a whole result carries the elision notice:\n%s", out)
+	}
+}
+
+// Verify that prunedArguments finds compression markers in a mutating call's arguments, writing plain keys in dot notation and other
+// keys in brackets, and skips a read-only call.
+func TestPrunedArgumentsWritePlainKeysWithDots(t *testing.T) {
+	marker := contexts.MarkerPrefix + " 1,204 chars"
+	args := map[string]any{"file_path": marker, "odd key": marker, "list": []any{"kept", marker}, "clean": "nothing here"}
+	if got, want := prunedArguments(writeTool, args), []string{"$.file_path", "$.list[1]", `$["odd key"]`}; !slices.Equal(got, want) {
+		t.Errorf("prunedArguments = %q, want %q", got, want)
+	}
+	if got := prunedArguments(quickTool, args); got != nil {
+		t.Errorf("prunedArguments for a read-only call = %q, want nil", got)
+	}
 }

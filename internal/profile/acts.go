@@ -91,7 +91,8 @@ type following struct {
 	// Sequence numbers originated by this process and not yet applied past.
 	own []int64
 	// Release callback for the profile write freeze held while following another process's operation.
-	thaw   func()
+	thaw func()
+	// Profiles held by the current freeze
 	frozen []string
 }
 
@@ -106,15 +107,17 @@ func (p *Profiles) journalPath() string {
 	return filepath.Join(p.config.Dir(), actsJournal)
 }
 
-// position returns the latest journal sequence number applied by this process.
-func (f *following) position() int64 {
+// acknowledged returns the latest journal sequence number this process acknowledged, which its running record publishes as Acked.
+func (f *following) acknowledged() int64 {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.applied
+	return f.acked
 }
 
-// begin initializes journal tracking on startup and retries any unsettled completed operations.
-func (f *following) begin(p *Profiles) {
+// begin initializes journal tracking on startup: it halts and freezes profiles with a requested operation and publishes this process's
+// acknowledgment and start profile. It returns the sequence numbers of finished operations with cleanup still unsettled, for Activate
+// to retry (repair).
+func (f *following) begin(p *Profiles) []int64 {
 	// Capture version before reading so concurrent writes trigger a subsequent catch-up.
 	seen, trusted := fsx.Settled(p.journalPath())
 	j, err := fsx.ReadJSON[journal](p.journalPath())
@@ -139,10 +142,34 @@ func (f *following) begin(p *Profiles) {
 	f.applied, f.acked = applied, max(j.Next-1, 0)
 	f.seen, f.trusted = seen, trusted
 	f.mu.Unlock()
-	// Report our initial acknowledgment position to peer processes.
-	p.acked(max(j.Next-1, 0))
+	// Report our initial acknowledgment position to peer processes. Loading chose the profile this process opens on, so the same record
+	// write records it as the start profile.
+	start := p.config.Profile()
+	p.acked(max(j.Next-1, 0), func(record *running.Process) { record.Start = start })
+	var repairs []int64
 	for _, a := range j.Acts {
-		if a.State != actDone || a.Settled {
+		if a.State == actDone && !a.Settled {
+			repairs = append(repairs, a.Seq)
+		}
+	}
+	return repairs
+}
+
+// repair retries cleanup for the finished operations in seqs that the journal still shows unsettled, marking each settled once its
+// cleanup succeeds. It holds p.acting, so the journal watch never applies one of them at the same time.
+func (p *Profiles) repair(seqs []int64) {
+	if len(seqs) == 0 {
+		return
+	}
+	p.acting.Lock()
+	defer p.acting.Unlock()
+	j, err := fsx.ReadJSON[journal](p.journalPath())
+	if err != nil {
+		log.Warn().Err(err).Msg("Failed to read profile operations journal")
+		return
+	}
+	for _, a := range j.Acts {
+		if !slices.Contains(seqs, a.Seq) || a.State != actDone || a.Settled {
 			continue
 		}
 		var err error
@@ -175,10 +202,16 @@ func (p *Profiles) settled(seq int64) {
 	}
 }
 
-// acked records the latest operation sequence number acknowledged by this process.
-func (p *Profiles) acked(seq int64) {
+// acked records the latest operation sequence number acknowledged by this process, applying each of more in the same record write.
+func (p *Profiles) acked(seq int64, more ...func(record *running.Process)) {
 	if self := p.Self(); self != nil {
-		if err := self.Update(func(record *running.Process) { record.Acked = seq }); err != nil {
+		err := self.Update(func(record *running.Process) {
+			record.Acked = seq
+			for _, change := range more {
+				change(record)
+			}
+		})
+		if err != nil {
 			log.Warn().Err(err).Msg("Failed to update process acknowledgment for profile operation")
 		}
 	}
@@ -388,13 +421,18 @@ func (p *Profiles) unhold() {
 	}
 }
 
-// resume restarts services stopped for a canceled profile operation.
+// resume restarts services stopped for a canceled profile operation. While the User hooks wait for Activate it leaves them to it, since
+// Activate runs them for every profile in use.
 func (p *Profiles) resume(a act) {
 	p.Registry.unhalt(a.Profile)
 	if a.Kind == actCreate || !p.Using(a.Profile) {
 		return
 	}
-	if err := p.Registry.Use(a.Profile); err != nil {
+	ctx, ready := p.hooked()
+	if !ready {
+		return
+	}
+	if err := p.Registry.Use(ctx, a.Profile); err != nil {
 		log.Warn().Str("profile", a.Profile).Err(err).Msg("Failed to resume profile services")
 	}
 }

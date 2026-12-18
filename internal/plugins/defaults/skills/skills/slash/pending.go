@@ -37,7 +37,7 @@ func (c *commands) answer(ctx context.Context, call *slash.Call) (string, error)
 	if len(words) > 0 {
 		verb, words = strings.ToLower(words[0].Text), words[1:]
 	}
-	given, err := slash.Parse("skills", verb, skillsUsage, skillsOptions[verb], call.Argument, words)
+	given, err := slash.Parse("skills", verb, skillsUsage, skillsOptions()[verb], call.Argument, words)
 	if err != nil {
 		return "", err
 	}

@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
@@ -33,8 +34,8 @@ const (
 	lead = 200
 )
 
-// braced finds the braced block in an answer that a reasoning model wrapped in prose.
-var braced = regexp.MustCompile(`\{[\s\S]*\}`)
+// braced finds the braced block in an answer that a reasoning model wrapped in prose, compiled on first use.
+var braced = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`\{[\s\S]*\}`) })
 
 type backends struct {
 	providers *provider.Registry
@@ -257,7 +258,7 @@ func results(answer reply, limit int) []web.Hit {
 // parsed extracts search hits from JSON text or a braced JSON block embedded in prose.
 func parsed(text string, limit int) []web.Hit {
 	candidates := []string{text}
-	if block := braced.FindString(text); block != "" && block != text {
+	if block := braced().FindString(text); block != "" && block != text {
 		candidates = append(candidates, block)
 	}
 	for _, candidate := range candidates {

@@ -46,6 +46,8 @@ func (t Target) Label() string {
 type Way struct {
 	// Title is the menu label shown when multiple methods are available.
 	Title string
+	// About is an optional short description shown beside Title.
+	About string
 	// Kind identifies the authentication mechanism (e.g. "oauth").
 	Kind string
 	Open func(kit *tui.Kit, target Target) tea.Cmd

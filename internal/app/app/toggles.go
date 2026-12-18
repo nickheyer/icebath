@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"strconv"
 	"strings"
+	"sync"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -29,7 +30,9 @@ type switches struct {
 }
 
 // mouseLabels maps mouse tracking modes to user-facing labels.
-var mouseLabels = map[string]string{display.MouseAll: "all events", display.MouseClicks: "clicks and wheel", display.MouseOff: "off"}
+var mouseLabels = sync.OnceValue(func() map[string]string {
+	return map[string]string{display.MouseAll: "all events", display.MouseClicks: "clicks and wheel", display.MouseOff: "off"}
+})
 
 func (s *switches) screens() []tui.Screen {
 	return []tui.Screen{
@@ -97,7 +100,7 @@ func (s *switches) turnMouse(kit *tui.Kit, argument string) tea.Cmd {
 		return kit.WM.Toast("Invalid mouse mode "+strings.TrimSpace(argument)+". Use "+strs.Or(toggle.MouseWords)+".", wm.Warn,
 			wm.DefaultToastTTL)
 	}
-	msg := "Mouse tracking set to " + mouseLabels[next] + "."
+	msg := "Mouse tracking set to " + mouseLabels()[next] + "."
 	if s.termux && proc.Termux() && next != display.MouseOff {
 		msg += " Termux layout still passes taps to Termux so they open the keyboard."
 	}

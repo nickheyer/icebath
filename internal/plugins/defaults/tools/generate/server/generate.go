@@ -52,10 +52,12 @@ func (s *service) Generate(ctx context.Context, request *generatev1.GenerateRequ
 	if !available {
 		_, err := s.services.Active(cfg, generation.Image)
 		text := "Image generation is unavailable: the selected image service is not set up. Finish its setup with /images."
+		errorType := "no_provider_configured"
 		if err != nil {
 			text = err.Error()
+			errorType = generation.ActiveErrorType(err)
 		}
-		return &generatev1.GenerateResponse{Error: text, ErrorType: "no_provider_configured"}, nil
+		return &generatev1.GenerateResponse{Error: text, ErrorType: errorType}, nil
 	}
 	prompt := strings.TrimSpace(request.GetPrompt())
 	if prompt == "" {
@@ -71,7 +73,7 @@ func (s *service) Generate(ctx context.Context, request *generatev1.GenerateRequ
 	}
 	job := &generation.Job{Config: cfg}
 	started := time.Now()
-	drawn := s.services.Draw(ctx, job, generation.ImageRequest{Prompt: prompt, Aspect: aspect}, nil)
+	drawn := s.services.Draw(ctx, job, generation.ImageRequest{Prompt: prompt, Aspect: aspect, Model: strings.TrimSpace(request.GetModel())}, nil)
 	result := drawn.Result
 	s.journal.Record(cfg, generationconfig.ImageDebug, drawTool, map[string]any{"provider": result.Provider, "model": result.Model, "success": result.OK,
 		"error": strs.Nullable(result.Error), "generation_time": time.Since(started).Seconds(), "client": true,

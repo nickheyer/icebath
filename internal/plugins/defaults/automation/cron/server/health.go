@@ -101,7 +101,7 @@ func copyDegraded(d *Degraded) Degraded {
 }
 
 // dispatchSites are writes whose failure throttles the next dispatch attempt.
-var dispatchSites = map[string]bool{"advance": true}
+var dispatchSites = sync.OnceValue(func() map[string]bool { return map[string]bool{"advance": true} })
 
 // runKeys returns the distinct job and instant keys of jobs.
 func runKeys(jobs []*Job) []string {
@@ -138,7 +138,7 @@ func (s *Scheduler) failedWrite(cfg *config.Config, err error, consequence, site
 	}
 	added := !record.sites[site]
 	record.sites[site] = true
-	if dispatchSites[site] || !record.probed.IsZero() {
+	if dispatchSites()[site] || !record.probed.IsZero() {
 		record.probed = time.Now()
 	}
 	record.Error = strs.Full(err.Error())

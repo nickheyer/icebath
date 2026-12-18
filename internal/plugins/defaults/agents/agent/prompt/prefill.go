@@ -18,11 +18,19 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-var roles = map[string]sessionsv1.Role{
-	"system":    sessionsv1.Role_ROLE_SYSTEM,
-	"user":      sessionsv1.Role_ROLE_USER,
-	"assistant": sessionsv1.Role_ROLE_ASSISTANT,
-	"tool":      sessionsv1.Role_ROLE_TOOL,
+// roleOf maps the role name written in an example message to its message role, and reports whether the name is known.
+func roleOf(name string) (sessionsv1.Role, bool) {
+	switch name {
+	case "system":
+		return sessionsv1.Role_ROLE_SYSTEM, true
+	case "user":
+		return sessionsv1.Role_ROLE_USER, true
+	case "assistant":
+		return sessionsv1.Role_ROLE_ASSISTANT, true
+	case "tool":
+		return sessionsv1.Role_ROLE_TOOL, true
+	}
+	return sessionsv1.Role_ROLE_UNSPECIFIED, false
 }
 
 // Prefill loads example messages from ICEBATH_PREFILL_MESSAGES_FILE or PrefillMessagesFile, resolving relative paths from the profile directory.
@@ -59,7 +67,7 @@ func Prefill(settings *config.Config, client *tools.Client) ([]*sessionsv1.Messa
 	}
 	messages := make([]*sessionsv1.Message, 0, len(rows))
 	for i, row := range rows {
-		role, ok := roles[row.Role]
+		role, ok := roleOf(row.Role)
 		if !ok {
 			return nil, fmt.Errorf("⚠ Message %d in example messages file %s has invalid role %q (expected system, user, assistant, or tool).", i+1,
 				path, row.Role)

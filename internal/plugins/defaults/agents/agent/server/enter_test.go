@@ -290,7 +290,7 @@ func TestAFailedSettlementLeavesTheTurnCutShort(t *testing.T) {
 	if row == nil || row.Status != authority.AdmissionUnknown || row.Attempts != 1 {
 		t.Fatalf("turn with failed settlement left %s", described(rows))
 	}
-	cutWords := errCutOff.Error()
+	cutWords := errCutOff().Error()
 	if err := rig.a.wrote(ctx, rig.id, writing{text: "meanwhile", surface: "tui"}); err != nil {
 		t.Fatal(err)
 	}
@@ -299,7 +299,7 @@ func TestAFailedSettlementLeavesTheTurnCutShort(t *testing.T) {
 		refusal *fault.Refusal
 		words   string
 	}{
-		{fault.Refuse(fault.ReasonSessionBusy, "session_id", "another conversation turn is running"), errSessionBusy.Error()},
+		{fault.Refuse(fault.ReasonSessionBusy, "session_id", "another conversation turn is running"), errSessionBusy().Error()},
 		{fault.Refuse(fault.ReasonUnknownExecution, "session_id", "another session turn is cut short"), cutWords},
 	} {
 		rig.faults.failing(nil, refused.refusal)
@@ -421,7 +421,7 @@ func TestAClaimRefusalNoLostTurnExplainsIsNotWaitedOn(t *testing.T) {
 	if err := rig.a.wrote(ctx, rig.id, writing{text: "never claimed", surface: "tui"}); err != nil {
 		t.Fatal(err)
 	}
-	heard(t, events, refusedMark+errCutOff.Error())
+	heard(t, events, refusedMark+errCutOff().Error())
 	if err := r.ledger.settled(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -452,7 +452,7 @@ func TestARunsMessageWaitsUnderItsRow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	heard(t, events, refusedMark+errCutOff.Error())
+	heard(t, events, refusedMark+errCutOff().Error())
 	r.mu.Lock()
 	waiting := slices.Clone(r.queue)
 	r.mu.Unlock()

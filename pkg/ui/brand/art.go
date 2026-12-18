@@ -4,6 +4,7 @@ import (
 	"image/color"
 	"regexp"
 	"strings"
+	"sync"
 
 	"github.com/charmbracelet/x/ansi"
 
@@ -11,13 +12,14 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
-// artTag matches banner markup tags; [/] resets colors and other tags set foreground/background colors.
-var artTag = regexp.MustCompile(`\[(/?)([^\[\]\n]*)\]`)
+// artTag matches banner markup tags; [/] resets colors and other tags set foreground/background colors. It is compiled on first use.
+var artTag = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`\[(/?)([^\[\]\n]*)\]`) })
 
 // Text parses banner art markup into a uniform-width grid of mosaic cells, dropping blank top/bottom rows and returning nil if empty.
 func Text(markup string, t theme.Theme) [][]mosaic.Cell {
 	var rows [][]mosaic.Cell
 	width := 0
+	tags := artTag()
 	for line := range strings.SplitSeq(strings.Trim(markup, "\n"), "\n") {
 		var row []mosaic.Cell
 		fg, bg := opaqueOr(t.Text), color.RGBA{}
@@ -38,7 +40,7 @@ func Text(markup string, t theme.Theme) [][]mosaic.Cell {
 			}
 		}
 		last := 0
-		for _, m := range artTag.FindAllStringSubmatchIndex(line, -1) {
+		for _, m := range tags.FindAllStringSubmatchIndex(line, -1) {
 			put(line[last:m[0]])
 			last = m[1]
 			if line[m[2]:m[3]] == "/" {

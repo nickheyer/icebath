@@ -70,6 +70,11 @@ func top(doc *yaml.Node) *yaml.Node {
 	return mapping
 }
 
+// Merging reports whether name is a YAML merge key (<<).
+func Merging(name *yaml.Node) bool {
+	return name != nil && merging(name)
+}
+
 // merging reports whether key is a YAML merge key (<<).
 func merging(name *yaml.Node) bool {
 	return name.Kind == yaml.ScalarNode && name.ShortTag() == "!!merge"

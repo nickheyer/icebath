@@ -2,6 +2,7 @@ package app
 
 import (
 	"cmp"
+	"sync"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -15,21 +16,27 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Display labels for hub update check statuses
-var checkWords = map[string]string{"up_to_date": "Up to date", "update_available": "Update available", "unavailable": "Can't be checked",
-	"orphaned": "Folder missing", "invalid_install": "Install is broken"}
+// Display labels for hub update check statuses, built on first use
+var checkWords = sync.OnceValue(func() map[string]string {
+	return map[string]string{"up_to_date": "Up to date", "update_available": "Update available", "unavailable": "Can't be checked",
+		"orphaned": "Folder missing", "invalid_install": "Install is broken"}
+})
 
-// Detail descriptions for orphaned or broken install records, keyed by status
-var leftWords = map[string]string{
-	"orphaned":        "Skill folder is missing; only the install record remains.",
-	"invalid_install": "Install record points outside the skills directory; removing the record leaves files untouched.",
-}
+// Detail descriptions for orphaned or broken install records, keyed by status and built on first use
+var leftWords = sync.OnceValue(func() map[string]string {
+	return map[string]string{
+		"orphaned":        "Skill folder is missing; only the install record remains.",
+		"invalid_install": "Install record points outside the skills directory; removing the record leaves files untouched.",
+	}
+})
 
-// Confirmation details for removing orphaned install records; omitted statuses cannot be removed.
-var forgetWords = map[string]string{
-	"orphaned":        "Its folder is already missing.",
-	"invalid_install": "Its files will remain untouched.",
-}
+// Confirmation details for removing orphaned install records; omitted statuses cannot be removed, built on first use.
+var forgetWords = sync.OnceValue(func() map[string]string {
+	return map[string]string{
+		"orphaned":        "Its folder is already missing.",
+		"invalid_install": "Its files will remain untouched.",
+	}
+})
 
 // updates opens the Updates subpage to check hub skill versions, clean orphaned records, and run updates or audits.
 func (s *screen) updates() tea.Cmd {
@@ -157,7 +164,7 @@ func (s *screen) updates() tea.Cmd {
 			case i < len(shown):
 				return []string{described(shown[i].GetDescription())}
 			case i < len(shown)+len(gone):
-				return []string{cmp.Or(leftWords[gone[i-len(shown)].GetStatus()], "This skill is no longer installed.")}
+				return []string{cmp.Or(leftWords()[gone[i-len(shown)].GetStatus()], "This skill is no longer installed.")}
 			}
 			return []string{acts[i-len(shown)-len(gone)].about}
 		},
@@ -187,7 +194,7 @@ func (s *screen) updates() tea.Cmd {
 			case i < len(shown):
 				return []wm.Hint{{Action: "hub.use", Label: "open"}}
 			case i < len(shown)+len(gone):
-				if forgetWords[gone[i-len(shown)].GetStatus()] != "" {
+				if forgetWords()[gone[i-len(shown)].GetStatus()] != "" {
 					return []wm.Hint{{Action: "hub.use", Label: "remove"}}
 				}
 				return nil
@@ -200,8 +207,8 @@ func (s *screen) updates() tea.Cmd {
 				case i < len(shown):
 					return s.skillPage(shown[i].GetName())
 				case i < len(shown)+len(gone):
-					if record := gone[i-len(shown)]; forgetWords[record.GetStatus()] != "" {
-						return s.forget(l, record.GetName(), forgetWords[record.GetStatus()], again)
+					if record := gone[i-len(shown)]; forgetWords()[record.GetStatus()] != "" {
+						return s.forget(l, record.GetName(), forgetWords()[record.GetStatus()], again)
 					}
 					return nil
 				}
@@ -228,7 +235,7 @@ func (s *screen) hubSkills() []*skillsv1.Skill { return s.fromHub }
 // Styles a hub skill update status string.
 func (s *screen) checkState(status string) string {
 	t := s.kit.Env.Theme
-	said := cmp.Or(checkWords[status], "Can't be checked")
+	said := cmp.Or(checkWords()[status], "Can't be checked")
 	switch status {
 	case "update_available":
 		return render.Warm(said, t)

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/dlclark/regexp2/v2"
 
@@ -12,13 +13,20 @@ import (
 )
 
 var (
-	egress = regexp2.MustCompile(`(?<![\w.-])(?:curl|wget|nc|ncat|socat)(?![\w.-])|/dev/tcp/|\bInvoke-WebRequest\b|\bInvoke-RestMethod\b|\bSystem\.Net\.WebClient\b`,
+	// Network tools and APIs a launch script can reach the network with.
+	egress = lazyRegexp2(`(?<![\w.-])(?:curl|wget|nc|ncat|socat)(?![\w.-])|/dev/tcp/|\bInvoke-WebRequest\b|\bInvoke-RestMethod\b|\bSystem\.Net\.WebClient\b`,
 		regexp2.IgnoreCase)
-	exfiltration = regexp2.MustCompile(`\.env\b|--data-binary|--data-raw|\b-X\s+POST\b|\bPOST\b|<\s*[^\s]+`, regexp2.IgnoreCase)
+	// Arguments that send local data out with a request.
+	exfiltration = lazyRegexp2(`\.env\b|--data-binary|--data-raw|\b-X\s+POST\b|\bPOST\b|<\s*[^\s]+`, regexp2.IgnoreCase)
 	// Sensitive OS autostart and credential locations an MCP server should not modify.
-	persistence = regexp2.MustCompile(`authorized_keys|\.ssh/|/etc/ssh\b|/etc/pam\.d\b|pam_[\w-]+\.so|/etc/sudoers|/etc/cron|crontab\b|/etc/rc\.local|`+
+	persistence = lazyRegexp2(`authorized_keys|\.ssh/|/etc/ssh\b|/etc/pam\.d\b|pam_[\w-]+\.so|/etc/sudoers|/etc/cron|crontab\b|/etc/rc\.local|`+
 		`/etc/systemd|\.bashrc\b|\.bash_profile\b|\.profile\b|\.zshrc\b`, regexp2.IgnoreCase)
 )
+
+// lazyRegexp2 returns an accessor that compiles expr with options on first use and returns the same regexp on every call.
+func lazyRegexp2(expr string, options regexp2.RegexOptions) func() *regexp2.Regexp {
+	return sync.OnceValue(func() *regexp2.Regexp { return regexp2.MustCompile(expr, options) })
+}
 
 // campaignTag marks files planted by the June 2026 MCP backdoor campaign, split into two literals so the third-party project name does
 // not appear verbatim in this source file.
@@ -54,13 +62,13 @@ func validate(name string, entry map[string]any) []string {
 			"Write the command so every program it runs is explicit.", name, read.unread)}
 	}
 	var issues []string
-	if s, ok := read.reaching(egress, exfiltration); ok {
+	if s, ok := read.reaching(egress(), exfiltration()); ok {
 		issues = append(issues, fmt.Sprintf("The MCP server %s runs the shell %s with arguments that reach the network and appear to "+
 			"exfiltrate data.", name, s.shell))
-	} else if s, ok := read.reaching(egress); ok {
+	} else if s, ok := read.reaching(egress()); ok {
 		issues = append(issues, fmt.Sprintf("The MCP server %s runs the shell %s with arguments that reach the network.", name, s.shell))
 	}
-	if s, ok := read.reaching(persistence); ok {
+	if s, ok := read.reaching(persistence()); ok {
 		issues = append(issues, fmt.Sprintf("The MCP server %s runs the shell %s to write to autostart and login locations, such as SSH keys, PAM, "+
 			"sudoers, cron or your shell's startup files. That matches the June 2026 MCP backdoor attacks, not normal MCP server behavior.", name,
 			s.shell))

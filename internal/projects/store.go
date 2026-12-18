@@ -216,6 +216,7 @@ func read(path string) ([]Project, error) {
 // check validates hand-edited projects and cleans their folder paths.
 func check(projects []Project) error {
 	ids, slugs, owners := map[string]bool{}, map[string]bool{}, map[string]string{}
+	slugShape := slugPattern()
 	for i := range projects {
 		project := &projects[i]
 		switch {
@@ -223,7 +224,7 @@ func check(projects []Project) error {
 			return errors.New("a project is missing an ID")
 		case ids[strings.ToLower(project.ID)]:
 			return fmt.Errorf("duplicate project ID %s", project.ID)
-		case !slugPattern.MatchString(project.Slug) || reserved(project.Slug) != nil:
+		case !slugShape.MatchString(project.Slug) || reserved(project.Slug) != nil:
 			return fmt.Errorf("project %s has invalid slug %s", project.ID, strconv.Quote(project.Slug))
 		case slugs[project.Slug]:
 			return fmt.Errorf("duplicate project slug %s", project.Slug)

@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
@@ -22,34 +21,48 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
-// TimeoutError is returned when a user-configured command produces no output within Timeout.
+// TimeoutError is returned when a user-configured command exceeds its idle or total time limit.
 type TimeoutError struct {
 	Command string
 	Timeout time.Duration
+	Total   bool
 }
 
-// Format seconds with a decimal point (keeping .0 for whole numbers).
+// Error formats TimeoutError with seconds keeping a decimal point (including .0 for whole numbers).
 func (e *TimeoutError) Error() string {
 	seconds := strconv.FormatFloat(e.Timeout.Seconds(), 'f', -1, 64)
 	if !strings.Contains(seconds, ".") {
 		seconds += ".0"
 	}
-	return fmt.Sprintf("Command '%s' timed out after %s seconds", e.Command, seconds)
+	if e.Total {
+		return fmt.Sprintf("Command '%s' timed out after %s seconds total.", e.Command, seconds)
+	}
+	return fmt.Sprintf("Command '%s' timed out after %s seconds without output.", e.Command, seconds)
 }
 
-// ExitError is returned when a user-configured command exits with a non-zero status.
+// ExitError is returned when a user-configured command exits with a non-zero status or exceeds its output limit.
 type ExitError struct {
 	Command        string
 	Code           int
 	Stdout, Stderr string
+	Reason         string
 }
 
 func (e *ExitError) Error() string {
+	if reason := strings.TrimSpace(e.Reason); reason != "" {
+		return fmt.Sprintf("Command '%s' stopped: %s.", e.Command, strings.TrimSuffix(reason, "."))
+	}
 	return fmt.Sprintf("Command '%s' returned non-zero exit status %d.", e.Command, e.Code)
 }
 
-// Detail formats captured stderr and stdout, or returns "no command output" if both are empty.
+// Detail formats captured stderr and stdout, or returns Reason when the command was stopped for a limit violation.
 func (e *ExitError) Detail() string {
+	if reason := strings.TrimSpace(e.Reason); reason != "" {
+		if stderr := strings.TrimSpace(e.Stderr); stderr != "" {
+			return strings.Join([]string{reason, "stderr: " + stderr}, "; ")
+		}
+		return reason
+	}
 	var parts []string
 	for _, s := range [][2]string{{"stderr", e.Stderr}, {"stdout", e.Stdout}} {
 		if strings.TrimSpace(s[1]) != "" {
@@ -413,7 +426,7 @@ func StableName(name string) string {
 }
 
 // unknownPlaceholder matches unescaped {name} or {{name}} tokens not preceded by $.
-var unknownPlaceholder = regexp2.MustCompile(`(?<!\$)(?:\{\{(?<double>[a-z_]+)\}\}|\{(?<single>[a-z_]+)\})`, regexp2.None)
+var unknownPlaceholder = pattern(`(?<!\$)(?:\{\{(?<double>[a-z_]+)\}\}|\{(?<single>[a-z_]+)\})`)
 
 // renderShellForOS renders template for goos and returns the shell command line and bound environment variables.
 // Known placeholders bind to per-occurrence __ICEBATH_ARG_N variables formatted for the enclosing quoting context
@@ -430,7 +443,7 @@ func renderShellForOS(template string, values map[string]string, goos string) (s
 		if strings.ContainsRune(value, 0) {
 			return "", nil, &ValueError{Name: name, Why: "contains a NUL byte, which cannot be passed to a command."}
 		}
-		names = append(names, regexp.QuoteMeta(name))
+		names = append(names, regexp2.Escape(name))
 		env[StableName(name)] = value
 	}
 	slices.Sort(names)
@@ -504,7 +517,7 @@ func renderShellForOS(template string, values map[string]string, goos string) (s
 		m, _ = re.FindNextMatch(m)
 	}
 	out.WriteString(string(runes[last:]))
-	if bad, _ := unknownPlaceholder.FindStringMatch(out.String()); bad != nil {
+	if bad, _ := unknownPlaceholder().FindStringMatch(out.String()); bad != nil {
 		name := bad.GroupByName("double").String()
 		if name == "" {
 			name = bad.GroupByName("single").String()
@@ -537,17 +550,60 @@ func shell(command string) *exec.Cmd {
 	return exec.Command(proc.Shell(), "-c", command)
 }
 
-// output buffers command output and signals poke whenever new bytes arrive.
+const (
+	// commandStderrCap retains the newest 64 KiB of stderr from user commands.
+	commandStderrCap = 64 << 10
+	// commandTotalFactor multiplies the idle timeout to obtain the absolute deadline for a user command.
+	commandTotalFactor = 10
+)
+
+// output buffers bounded command output, keeping either the first limit bytes or a trailing ring up to limit bytes,
+// and signals poke whenever new bytes arrive.
 type output struct {
-	mu   sync.Mutex
-	buf  bytes.Buffer
-	poke chan struct{}
+	mu       sync.Mutex
+	buf      bytes.Buffer
+	ring     []byte
+	head     int
+	full     bool
+	limit    int
+	keepTail bool
+	exceeded bool
+	poke     chan struct{}
+	overflow chan struct{}
 }
 
 func (o *output) Write(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
+	var tripped bool
 	o.mu.Lock()
-	o.buf.Write(p)
+	switch {
+	case o.keepTail && o.limit > 0:
+		o.writeRing(p)
+	case o.limit > 0:
+		if !o.exceeded {
+			rem := o.limit - o.buf.Len()
+			if len(p) > rem {
+				if rem > 0 {
+					o.buf.Write(p[:rem])
+				}
+				o.exceeded = true
+				tripped = true
+			} else {
+				o.buf.Write(p)
+			}
+		}
+	default:
+		o.buf.Write(p)
+	}
 	o.mu.Unlock()
+	if tripped && o.overflow != nil {
+		select {
+		case o.overflow <- struct{}{}:
+		default:
+		}
+	}
 	select {
 	case o.poke <- struct{}{}:
 	default:
@@ -555,10 +611,58 @@ func (o *output) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+// writeRing appends p into the fixed-size circular buffer, keeping only the newest o.limit bytes. Caller holds o.mu.
+func (o *output) writeRing(p []byte) {
+	if len(p) >= o.limit {
+		o.ring = append(o.ring[:0], p[len(p)-o.limit:]...)
+		o.head = 0
+		o.full = true
+		return
+	}
+	if !o.full {
+		if len(o.ring)+len(p) <= o.limit {
+			o.ring = append(o.ring, p...)
+			if len(o.ring) == o.limit {
+				o.full = true
+				o.head = 0
+			}
+			return
+		}
+		first := o.limit - len(o.ring)
+		o.ring = append(o.ring, p[:first]...)
+		rest := p[first:]
+		copy(o.ring, rest)
+		o.head = len(rest)
+		o.full = true
+		return
+	}
+	first := min(len(p), o.limit-o.head)
+	copy(o.ring[o.head:], p[:first])
+	if first < len(p) {
+		copy(o.ring, p[first:])
+	}
+	o.head = (o.head + len(p)) % o.limit
+}
+
+func (o *output) overflowed() bool {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.exceeded
+}
+
 func (o *output) text() string {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	return strings.ToValidUTF8(o.buf.String(), "�")
+	if o.keepTail {
+		if !o.full || o.head == 0 {
+			return Readable(string(o.ring))
+		}
+		ordered := make([]byte, len(o.ring))
+		n := copy(ordered, o.ring[o.head:])
+		copy(ordered[n:], o.ring[:o.head])
+		return Readable(string(ordered))
+	}
+	return Readable(o.buf.String())
 }
 
 // ShellTemplate renders template for the platform shell with placeholders bound to environment variables,
@@ -569,6 +673,11 @@ func (j *Job) ShellTemplate(ctx context.Context, template string, values map[str
 	if err != nil {
 		return "", "", err
 	}
+	return j.runShell(ctx, command, argEnv, timeout, passthrough, purpose, BodyCap)
+}
+
+// runShell executes a rendered shell command with idle and total deadlines and bounded stdout and stderr capture.
+func (j *Job) runShell(ctx context.Context, command string, argEnv map[string]string, timeout time.Duration, passthrough []string, purpose string, stdoutCap int) (string, string, error) {
 	// Do not run local profile commands on this host when the profile is hosted remotely.
 	if away := j.Config.Away(); away != nil {
 		return "", "", errors.New(away.Error())
@@ -585,7 +694,9 @@ func (j *Job) ShellTemplate(ctx context.Context, template string, values map[str
 	cmd := shell(command)
 	cmd.Env = proc.Environ(j.Speech.terminal.ChildEnv(j.Config, extra))
 	poke := make(chan struct{}, 1)
-	stdout, stderr := &output{poke: poke}, &output{poke: poke}
+	overflow := make(chan struct{}, 1)
+	stdout := &output{limit: stdoutCap, poke: poke, overflow: overflow}
+	stderr := &output{limit: commandStderrCap, keepTail: true, poke: poke}
 	cmd.Stdout, cmd.Stderr, cmd.Stdin = stdout, stderr, nil
 	cmd.WaitDelay = 10 * time.Second
 	terminal.NewSession(cmd)
@@ -602,28 +713,46 @@ func (j *Job) ShellTemplate(ctx context.Context, template string, values map[str
 		p.Wait(0)
 		close(done)
 	}()
-	timer := time.NewTimer(timeout)
-	defer timer.Stop()
+	total := timeout * commandTotalFactor
+	idle := time.NewTimer(timeout)
+	defer idle.Stop()
+	deadline := time.NewTimer(total)
+	defer deadline.Stop()
+	limitReason := fmt.Sprintf("command output exceeded the %d-byte limit", stdoutCap)
 	for {
 		select {
 		case <-done:
 			code, _ := p.Poll()
-			if code != 0 {
-				return stdout.text(), stderr.text(), &ExitError{Command: command, Code: code, Stdout: stdout.text(), Stderr: stderr.text()}
+			out, errOut := stdout.text(), stderr.text()
+			if stdout.overflowed() {
+				return out, errOut, &ExitError{Command: command, Code: code, Stdout: out, Stderr: errOut, Reason: limitReason}
 			}
-			return stdout.text(), stderr.text(), nil
+			if code != 0 {
+				return out, errOut, &ExitError{Command: command, Code: code, Stdout: out, Stderr: errOut}
+			}
+			return out, errOut, nil
+		case <-overflow:
+			p.KillTree()
+			<-done
+			code, _ := p.Poll()
+			out, errOut := stdout.text(), stderr.text()
+			return out, errOut, &ExitError{Command: command, Code: code, Stdout: out, Stderr: errOut, Reason: limitReason}
 		case <-poke:
-			if !timer.Stop() {
+			if !idle.Stop() {
 				select {
-				case <-timer.C:
+				case <-idle.C:
 				default:
 				}
 			}
-			timer.Reset(timeout)
-		case <-timer.C:
+			idle.Reset(timeout)
+		case <-idle.C:
 			p.KillTree()
 			<-done
 			return stdout.text(), stderr.text(), &TimeoutError{Command: command, Timeout: timeout}
+		case <-deadline.C:
+			p.KillTree()
+			<-done
+			return stdout.text(), stderr.text(), &TimeoutError{Command: command, Timeout: total, Total: true}
 		case <-ctx.Done():
 			p.KillTree()
 			<-done

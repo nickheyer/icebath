@@ -14,7 +14,6 @@ import (
 	"path"
 	"path/filepath"
 	"reflect"
-	"regexp"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -114,14 +113,18 @@ func (r *rendering) shown(result *mcp.CallToolResult) string {
 	return tools.JSON(shown)
 }
 
-var nonBase64 = regexp.MustCompile(`[^A-Za-z0-9+/=]`)
+// nonBase64 matches each character outside the base64 alphabet, which decode drops before decoding.
+var nonBase64 = lazyRegexp(`[^A-Za-z0-9+/=]`)
+
+// nameUnsafe matches control characters and path separators, which resourceName drops from a filename.
+var nameUnsafe = lazyRegexp(`[\x00-\x1f\x7f/\\]`)
 
 // decode validates and base64-decodes a payload, returning a size notice if it exceeds payloadCap.
 func (r *rendering) decode(data, label string) ([]byte, string) {
 	if len(data) > payloadCap*4/3+4 {
 		return nil, fmt.Sprintf("[MCP %s too large to cache: ~%d bytes]", label, len(data)*3/4)
 	}
-	raw, err := base64.StdEncoding.DecodeString(nonBase64.ReplaceAllString(data, ""))
+	raw, err := base64.StdEncoding.DecodeString(nonBase64().ReplaceAllString(data, ""))
 	if err != nil {
 		log.Warn().Str("server", r.server).Str("what", label).Err(err).Msg("MCP content decode failed")
 		return nil, ""
@@ -197,7 +200,7 @@ func resourceName(uri, mimeType string) string {
 			name = path.Base(strings.TrimRight(p, "/"))
 		}
 	}
-	name = strings.TrimSpace(regexp.MustCompile(`[\x00-\x1f\x7f/\\]`).ReplaceAllString(name, ""))
+	name = strings.TrimSpace(nameUnsafe().ReplaceAllString(name, ""))
 	// Keep filenames within 150 characters (well below standard 255-byte filesystem limits).
 	if utf8.RuneCountInString(name) > 150 {
 		ext := filepath.Ext(name)

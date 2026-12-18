@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
@@ -30,19 +31,21 @@ type triageVerb struct {
 	state  bool
 }
 
-// triageVerbs maps gmail triage button verbs to their scripts.
-var triageVerbs = map[string]triageVerb{
-	"send":         {"send-draft.sh", nil, "✓ sent draft", false},
-	"archive":      {"archive.sh", nil, "✓ archived", false},
-	"draft":        {"draft-blank.sh", nil, "✓ drafted reply", false},
-	"spam":         {"spam.sh", nil, "✓ marked spam", false},
-	"mute":         {"mute-add.sh", []string{"email"}, "✓ muted", true},
-	"mute-domain":  {"mute-add.sh", []string{"domain"}, "✓ muted domain", true},
-	"trust":        {"trusted-ops-add.sh", []string{"email"}, "✓ trusted", true},
-	"trust-domain": {"trusted-ops-add.sh", []string{"domain"}, "✓ trusted domain", true},
-	"vip":          {"vip-add.sh", []string{"email"}, "✓ marked VIP", true},
-	"vip-domain":   {"vip-add.sh", []string{"domain"}, "✓ marked VIP domain", true},
-}
+// triageVerbs returns the map from gmail triage button verbs to their scripts.
+var triageVerbs = sync.OnceValue(func() map[string]triageVerb {
+	return map[string]triageVerb{
+		"send":         {"send-draft.sh", nil, "✓ sent draft", false},
+		"archive":      {"archive.sh", nil, "✓ archived", false},
+		"draft":        {"draft-blank.sh", nil, "✓ drafted reply", false},
+		"spam":         {"spam.sh", nil, "✓ marked spam", false},
+		"mute":         {"mute-add.sh", []string{"email"}, "✓ muted", true},
+		"mute-domain":  {"mute-add.sh", []string{"domain"}, "✓ muted domain", true},
+		"trust":        {"trusted-ops-add.sh", []string{"email"}, "✓ trusted", true},
+		"trust-domain": {"trusted-ops-add.sh", []string{"domain"}, "✓ trusted domain", true},
+		"vip":          {"vip-add.sh", []string{"email"}, "✓ marked VIP", true},
+		"vip-domain":   {"vip-add.sh", []string{"domain"}, "✓ marked VIP domain", true},
+	}
+})
 
 // triage runs gmail triage buttons (gt:<verb>:<arg>) posted on Telegram cards by the user's own triage scripts.
 type triage struct{}
@@ -65,7 +68,7 @@ func (triage) Act(ctx context.Context, action gateway.Action) (string, error) {
 		return "Invalid gmail triage data.", nil
 	}
 	verb, arg := parts[1], parts[2]
-	entry, known := triageVerbs[verb]
+	entry, known := triageVerbs()[verb]
 	if !known {
 		return "Unknown verb: " + verb, nil
 	}

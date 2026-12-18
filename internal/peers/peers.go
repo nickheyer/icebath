@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/spf13/cast"
 
@@ -25,7 +26,12 @@ const (
 )
 
 // shape validates peer names: lowercase letters, digits, dashes, and underscores, starting with a letter or digit.
-var shape = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
+var shape = lazyRegexp(`^[a-z0-9][a-z0-9_-]{0,63}$`)
+
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 // ErrNoPeer is returned when a named peer does not exist in the profile registry.
 var ErrNoPeer = errors.New("Unknown peer. Run /peers to list configured peers.")
@@ -152,7 +158,7 @@ func KeyVariable(name string) string {
 // named validates and normalizes a peer name.
 func named(text string) (string, error) {
 	name := strings.ToLower(strings.TrimSpace(text))
-	if !shape.MatchString(name) {
+	if !shape().MatchString(name) {
 		return "", fmt.Errorf("Invalid peer name %s. Use up to %d lowercase letters, digits, dashes, or underscores, starting with a letter or digit.",
 			strs.Typed(text), maxName)
 	}

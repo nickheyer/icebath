@@ -8,7 +8,6 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -24,7 +23,7 @@ import (
 const unbound = "\xe2\x80\x8b"
 
 // unknown matches buzz CLI errors caused by an @mention that does not match any channel member.
-var unknown = regexp.MustCompile(`mention '@([^']+)' does not match a current channel member`)
+var unknown = lazyRegexp(`mention '@([^']+)' does not match a current channel member`)
 
 // published represents the JSON output from buzz publish commands.
 type published struct {
@@ -191,7 +190,7 @@ func (a *account) post(ctx context.Context, chat gateway.Chat, args []string, co
 		}
 	}
 	// Escape @tokens that the buzz CLI rejects as unknown channel members.
-	if found := unknown.FindStringSubmatch(result.err); result.code != 0 && found != nil {
+	if found := unknown().FindStringSubmatch(result.err); result.code != 0 && found != nil {
 		if escaped := unbind(content, found[1]); escaped != content {
 			if result, err = a.run(ctx, args, &escaped); err != nil {
 				return "", err

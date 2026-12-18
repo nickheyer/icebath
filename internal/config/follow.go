@@ -29,6 +29,8 @@ type follower struct {
 	config  *Config
 	changed func()
 	stamp   string
+	// Watch all profile directories and their config and env files rather than one view
+	every bool
 }
 
 // follows coordinates config file watchers and change callbacks for a config directory.
@@ -130,13 +132,20 @@ type seenFile struct {
 	sum     string
 }
 
-// programEnv caches the path to the .env alongside the icebath binary.
-var programEnv = sync.OnceValue(ProjectEnvPath)
-
 // Follow invokes changed whenever any config file, .env file, managed file, secret marker, Remote Config state, or registered schema changes.
-// A single shared watcher serves all followers; changed runs on the watcher goroutine and must not block.
+// A single shared watcher serves all followers, and changed runs on the watcher goroutine so it must not block.
 func (c *Config) Follow(changed func()) (stop func()) {
-	f := &follower{config: c, changed: changed, stamp: c.stamp(map[string]string{})}
+	return c.follow(changed, false)
+}
+
+// FollowProfiles invokes changed whenever any shared file, managed file, profile directory list, or profile config or .env file changes.
+// A single shared watcher serves all followers, and changed runs on the watcher goroutine so it must not block.
+func (c *Config) FollowProfiles(changed func()) (stop func()) {
+	return c.follow(changed, true)
+}
+
+func (c *Config) follow(changed func(), every bool) (stop func()) {
+	f := &follower{config: c, changed: changed, stamp: c.stamp(map[string]string{}, every), every: every}
 	h := &c.follows
 	// Subscribe to Remote Config push updates as a config change source.
 	h.remote.Do(func() {
@@ -224,8 +233,10 @@ func (c *core) lookOnce() []string {
 	h.mu.Unlock()
 	looked := map[string]string{}
 	stamps := make([]string, len(followers))
+	every := false
 	for i, f := range followers {
-		stamps[i] = f.config.stamp(looked)
+		stamps[i] = f.config.stamp(looked, f.every)
+		every = every || f.every
 	}
 	var changed []func()
 	h.mu.Lock()
@@ -245,7 +256,11 @@ func (c *core) lookOnce() []string {
 	for _, call := range changed {
 		call()
 	}
-	return slices.Collect(maps.Keys(looked))
+	paths := slices.Collect(maps.Keys(looked))
+	if every {
+		paths = append(paths, filepath.Join(c.dir, profiles))
+	}
+	return paths
 }
 
 // look returns a combined version and SHA-256 stamp for path, reading the file only when its version changes or is unsettled.
@@ -279,26 +294,44 @@ func heldSum(path, version string) string {
 	return hex.EncodeToString(held[:])
 }
 
-// stamp builds a composite change-detection stamp for all inputs affecting this Config.
-func (c *Config) stamp(looked map[string]string) string {
+// stamp builds a composite change-detection stamp for all inputs affecting this Config (and all profiles when every is true).
+func (c *Config) stamp(looked map[string]string, every bool) string {
 	shared, own := c.Files()
 	env := c.EnvPath()
 	op := ""
 	if env != "" {
 		op = filepath.Join(filepath.Dir(env), opFile)
 	}
-	paths := []string{shared, own, env, op, programEnv()}
+	paths := []string{shared, own, env, op, ProjectEnvPath()}
 	if dir := ManagedDir(); dir != "" {
 		paths = append(paths, filepath.Join(dir, "config.yaml"), filepath.Join(dir, ".env"), filepath.Join(dir, declaredFile))
 	}
 	if marked, ok := c.layer().(Marked); ok {
 		paths = append(paths, marked.Marks(c)...)
 	}
+	var listed []string
+	if every {
+		listed = c.Profiles()
+		for _, name := range listed {
+			view := c.In(name)
+			_, profileOwn := view.Files()
+			profileEnv := view.EnvPath()
+			paths = append(paths, profileOwn, profileEnv)
+			if profileEnv != "" {
+				paths = append(paths, filepath.Join(filepath.Dir(profileEnv), opFile))
+			}
+			if marked, ok := view.layer().(Marked); ok {
+				paths = append(paths, marked.Marks(view)...)
+			}
+		}
+	}
 	var b strings.Builder
+	added := map[string]bool{}
 	for _, path := range paths {
-		if path == "" {
+		if path == "" || added[path] {
 			continue
 		}
+		added[path] = true
 		seen, ok := looked[path]
 		if !ok {
 			seen = c.follows.look(path)
@@ -309,9 +342,22 @@ func (c *Config) stamp(looked map[string]string) string {
 		b.WriteString(seen)
 		b.WriteString("|")
 	}
+	if every {
+		b.WriteString("profiles=")
+		b.WriteString(strings.Join(listed, ","))
+		b.WriteString("|")
+	}
 	name := c.Profile()
 	c.mu.RLock()
 	registered, held := c.registered, c.profiles[name]
+	var remotes []string
+	if every {
+		for _, prof := range listed {
+			if remote, ok := c.profiles[prof].(*remoteLayer); ok {
+				remotes = append(remotes, prof+"="+strconv.Itoa(remote.profile.Installed()))
+			}
+		}
+	}
 	c.mu.RUnlock()
 	b.WriteString(name)
 	b.WriteString("|")
@@ -321,6 +367,10 @@ func (c *Config) stamp(looked map[string]string) string {
 	if remote, ok := held.(*remoteLayer); ok {
 		b.WriteString("|")
 		b.WriteString(strconv.Itoa(remote.profile.Installed()))
+	}
+	if len(remotes) > 0 {
+		b.WriteString("|")
+		b.WriteString(strings.Join(remotes, ","))
 	}
 	return b.String()
 }

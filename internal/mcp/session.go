@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -59,8 +60,12 @@ type Session struct {
 	pending         map[string]chan *Message
 	inflight        map[string]context.CancelFunc
 	progress        map[string]func(ProgressParams)
-	progressQueue   []func()
+	progressQueue   map[string][]ProgressParams
+	progressOrder   []string
+	progressQueued  int
+	progressBusy    string
 	progressRunning bool
+	progressDone    *sync.Cond
 	toolsPending    bool
 	toolsRunning    bool
 	result          *InitializeResult
@@ -72,7 +77,8 @@ type Session struct {
 func NewSession(t Transport, opts SessionOptions) *Session {
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &Session{t: t, opts: opts, ctx: ctx, cancel: cancel, done: make(chan struct{}), pending: map[string]chan *Message{},
-		inflight: map[string]context.CancelFunc{}, progress: map[string]func(ProgressParams){}}
+		inflight: map[string]context.CancelFunc{}, progress: map[string]func(ProgressParams){}, progressQueue: map[string][]ProgressParams{}}
+	s.progressDone = sync.NewCond(&s.mu)
 	go s.read()
 	return s
 }
@@ -243,12 +249,7 @@ func (s *Session) notified(msg *Message) {
 		if json.Unmarshal(msg.Params, &p) != nil {
 			return
 		}
-		s.mu.Lock()
-		sink := s.progress[IDKey(p.ProgressToken)]
-		s.mu.Unlock()
-		if sink != nil {
-			s.dispatchProgress(sink, p)
-		}
+		s.dispatchProgress(IDKey(p.ProgressToken), p)
 	case MethodCancelled:
 		var p struct {
 			ID json.RawMessage `json:"requestId"`
@@ -279,7 +280,7 @@ func (s *Session) dispatchToolsChanged() {
 	go func() {
 		for {
 			s.mu.Lock()
-			if !s.toolsPending || s.ctx != nil && s.ctx.Err() != nil {
+			if !s.toolsPending || s.ctx.Err() != nil {
 				s.toolsPending = false
 				s.toolsRunning = false
 				s.mu.Unlock()
@@ -292,34 +293,103 @@ func (s *Session) dispatchToolsChanged() {
 	}()
 }
 
-// dispatchProgress runs progress callbacks asynchronously in arrival order without blocking Session.read.
-func (s *Session) dispatchProgress(sink func(ProgressParams), p ProgressParams) {
-	s.mu.Lock()
-	if len(s.progressQueue) >= 256 {
-		s.progressQueue = s.progressQueue[1:]
+// Maximum queued progress notifications across active tool calls.
+const progressCap = 256
+
+func finalProgress(p ProgressParams) bool {
+	return p.Total != nil && p.Progress >= *p.Total
+}
+
+// dropProgress discards the oldest non-final queued item for the busiest progress token. Caller must hold s.mu.
+func (s *Session) dropProgress() bool {
+	busiest, bestLen, dropIdx := "", 0, -1
+	for _, key := range s.progressOrder {
+		items := s.progressQueue[key]
+		if len(items) <= bestLen {
+			continue
+		}
+		if idx := slices.IndexFunc(items, func(p ProgressParams) bool { return !finalProgress(p) }); idx >= 0 {
+			busiest, bestLen, dropIdx = key, len(items), idx
+		}
 	}
-	s.progressQueue = append(s.progressQueue, func() { sink(p) })
+	if busiest == "" {
+		return false
+	}
+	items := s.progressQueue[busiest]
+	items = append(items[:dropIdx], items[dropIdx+1:]...)
+	s.progressQueued--
+	if len(items) == 0 {
+		delete(s.progressQueue, busiest)
+		s.progressOrder = slices.DeleteFunc(s.progressOrder, func(k string) bool { return k == busiest })
+	} else {
+		s.progressQueue[busiest] = items
+	}
+	return true
+}
+
+// dispatchProgress queues a progress update by token and runs callbacks on a background worker off Session.read.
+func (s *Session) dispatchProgress(key string, p ProgressParams) {
+	s.mu.Lock()
+	if s.progress[key] == nil {
+		s.mu.Unlock()
+		return
+	}
+	if s.progressQueued >= progressCap {
+		if !s.dropProgress() && !finalProgress(p) {
+			s.mu.Unlock()
+			return
+		}
+	}
+	if len(s.progressQueue[key]) == 0 {
+		s.progressOrder = append(s.progressOrder, key)
+	}
+	s.progressQueue[key] = append(s.progressQueue[key], p)
+	s.progressQueued++
 	if s.progressRunning {
 		s.mu.Unlock()
 		return
 	}
 	s.progressRunning = true
 	s.mu.Unlock()
-	go func() {
-		for {
-			s.mu.Lock()
-			if len(s.progressQueue) == 0 || s.ctx != nil && s.ctx.Err() != nil {
-				s.progressQueue = nil
-				s.progressRunning = false
-				s.mu.Unlock()
-				return
-			}
-			next := s.progressQueue[0]
-			s.progressQueue = s.progressQueue[1:]
+	go s.runProgress()
+}
+
+func (s *Session) runProgress() {
+	for {
+		s.mu.Lock()
+		if len(s.progressOrder) == 0 || s.ctx.Err() != nil {
+			clear(s.progressQueue)
+			s.progressOrder = nil
+			s.progressQueued = 0
+			s.progressRunning = false
 			s.mu.Unlock()
-			next()
+			return
 		}
-	}()
+		key := s.progressOrder[0]
+		items := s.progressQueue[key]
+		p := items[0]
+		items = items[1:]
+		s.progressQueued--
+		if len(items) == 0 {
+			delete(s.progressQueue, key)
+			s.progressOrder = s.progressOrder[1:]
+		} else {
+			s.progressQueue[key] = items
+			s.progressOrder = append(s.progressOrder[1:], key)
+		}
+		sink := s.progress[key]
+		if sink == nil {
+			s.mu.Unlock()
+			continue
+		}
+		s.progressBusy = key
+		s.mu.Unlock()
+		sink(p)
+		s.mu.Lock()
+		s.progressBusy = ""
+		s.progressDone.Broadcast()
+		s.mu.Unlock()
+	}
 }
 
 // logged forwards a server log notification to zerolog with redacted logger and data.

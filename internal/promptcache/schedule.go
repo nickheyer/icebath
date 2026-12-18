@@ -41,7 +41,7 @@ func (q *queue) Pop() any {
 	return t
 }
 
-// at schedules fn to run at when under h.ctx, returning nil if the host is closed.
+// at schedules fn to run at when under h.ctx, returning nil if the host is closed. The first scheduled action starts the scheduler.
 func (h *Host) at(when time.Time, fn func(ctx context.Context, t *ticket)) *ticket {
 	h.timers.Lock()
 	defer h.timers.Unlock()
@@ -50,7 +50,13 @@ func (h *Host) at(when time.Time, fn func(ctx context.Context, t *ticket)) *tick
 	}
 	t := &ticket{when: when, fn: fn}
 	heap.Push(&h.queue, t)
-	if t.index == 0 {
+	switch {
+	case !h.started:
+		// The scheduler reads the queue before it first waits, so it needs no wake for this ticket.
+		h.started = true
+		h.wg.Add(1)
+		go h.loop()
+	case t.index == 0:
 		select {
 		case h.wake <- struct{}{}:
 		default:

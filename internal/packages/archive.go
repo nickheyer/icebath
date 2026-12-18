@@ -18,6 +18,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/klauspost/compress/zstd"
@@ -29,10 +30,14 @@ import (
 )
 
 // Desktop metadata files ignored when flattening or hashing package directories.
-var junk = map[string]bool{".DS_Store": true, "Thumbs.db": true, "desktop.ini": true, ".localized": true}
+var junk = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{".DS_Store": true, "Thumbs.db": true, "desktop.ini": true, ".localized": true}
+})
 
 // Top-level directory names preserved during flattening because they represent the package layout.
-var layoutDirs = map[string]bool{"bin": true, "cmd": true, "lib": true, "libexec": true, "share": true, "etc": true, "usr": true}
+var layoutDirs = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{"bin": true, "cmd": true, "lib": true, "libexec": true, "share": true, "etc": true, "usr": true}
+})
 
 // Extract replaces dest and unpacks a tar, zip, wheel, or Debian archive into it, confining all extracted paths to dest.
 func Extract(archive, dest string) error {
@@ -437,7 +442,7 @@ func debData(archive string) ([]byte, string, error) {
 // metadata reports whether path is a non-executable desktop metadata or AppleDouble file.
 func metadata(path string) bool {
 	name := filepath.Base(path)
-	if !junk[name] && !strings.HasPrefix(name, "._") {
+	if !junk()[name] && !strings.HasPrefix(name, "._") {
 		return false
 	}
 	st, err := os.Lstat(path)
@@ -456,7 +461,7 @@ func Flatten(dest string) error {
 			entries = append(entries, path)
 		}
 	}
-	if len(entries) != 1 || layoutDirs[filepath.Base(entries[0])] || !fsx.IsDir(entries[0]) {
+	if len(entries) != 1 || layoutDirs()[filepath.Base(entries[0])] || !fsx.IsDir(entries[0]) {
 		return nil
 	}
 	inner := entries[0]

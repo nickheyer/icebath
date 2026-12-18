@@ -22,6 +22,9 @@ import (
 // finishScript is the PowerShell cleanup body appended after $log, $wait, $paths, and $prune assignments. It waits for stdin EOF
 // (icebath exit) and up to one hour for $wait, retries locked paths for 30s, prunes empty directories, and writes the log.
 const finishScript = `
+function Exists-Item([string]$p) {
+	$null -ne (Get-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue)
+}
 function Remove-TreeSafe([string]$target) {
 	$item = Get-Item -LiteralPath $target -Force -ErrorAction Stop
 	if ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
@@ -47,7 +50,7 @@ function Remove-TreeSafe([string]$target) {
 if ($wait -gt 0) { Wait-Process -Id $wait -Timeout 3600 -ErrorAction SilentlyContinue }
 $lines = @("Uninstall cleanup on $(Get-Date)")
 foreach ($path in $paths) {
-	if (-not (Test-Path -LiteralPath $path)) {
+	if (-not (Exists-Item $path)) {
 		$lines += "$path was already removed"
 		continue
 	}
@@ -58,12 +61,13 @@ foreach ($path in $paths) {
 		} catch {
 			Start-Sleep -Seconds 1
 		}
-		$removed = -not (Test-Path -LiteralPath $path)
+		$removed = -not (Exists-Item $path)
 	}
 	if ($removed) { $lines += "Removed $path" } else { $lines += "$path could not be removed" }
 }
 foreach ($dir in $prune) {
-	if ((Test-Path -LiteralPath $dir) -and -not (Get-ChildItem -LiteralPath $dir -Force)) {
+	$dirItem = Get-Item -LiteralPath $dir -Force -ErrorAction SilentlyContinue
+	if ($null -ne $dirItem -and $dirItem.PSIsContainer -and -not ($dirItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -and -not (Get-ChildItem -LiteralPath $dir -Force)) {
 		try {
 			[System.IO.Directory]::Delete($dir, $false)
 			$lines += "Removed empty folder $dir"
@@ -73,7 +77,7 @@ foreach ($dir in $prune) {
 }
 if ($log) {
 	$safeLog = $true
-	if (Test-Path -LiteralPath $log) {
+	if (Exists-Item $log) {
 		$logItem = Get-Item -LiteralPath $log -Force -ErrorAction SilentlyContinue
 		if ($null -ne $logItem -and ($logItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) {
 			$safeLog = $false

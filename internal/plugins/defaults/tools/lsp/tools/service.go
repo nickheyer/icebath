@@ -104,7 +104,7 @@ func (s *service) pinned(srv *server) bool { return len(s.settings.commands[srv.
 
 // candidates returns enabled servers for path ordered by preference (custom, pinned built-in, then other built-in).
 func (s *service) candidates(path string) []*server {
-	builtin := matching(path, builtins)
+	builtin := matching(path, builtins())
 	slices.SortStableFunc(builtin, func(a, b *server) int {
 		switch pa, pb := s.pinned(a), s.pinned(b); {
 		case pa && !pb:
@@ -273,7 +273,7 @@ func (s *service) liveKey(srv *server, root string, trusted bool) key {
 
 // untrustedDenied blocks untrusted-unsafe servers in untrusted roots and logs once.
 func (s *service) untrustedDenied(srv *server, root, path string, trusted bool) bool {
-	if trusted || untrustedSafe[srv.id] {
+	if trusted || slices.Contains(untrustedSafe, srv.id) {
 		return false
 	}
 	s.mu.Lock()

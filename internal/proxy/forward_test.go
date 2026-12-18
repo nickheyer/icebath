@@ -313,3 +313,61 @@ func TestAnUnreachableUpstreamAnswersBadGateway(t *testing.T) {
 		t.Fatalf("unreachable upstream answered %d %q", response.StatusCode, body)
 	}
 }
+
+// A non-loopback gate refuses keyless or wrong-key requests with 401 proxy_key_required and accepts requests carrying the access key
+// via Authorization: Bearer or X-Api-Key, stripping the client key before forwarding.
+func TestNonLoopbackGateRequiresAccessKey(t *testing.T) {
+	var heard seen
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+		heard.keep(request)
+		io.WriteString(w, `{"id":"reply-k"}`)
+	}))
+	defer upstream.Close()
+	const accessKey = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	route := provider.Route{BaseURL: upstream.URL + "/v1", APIKey: "upstream-key", Auth: provider.AuthOAuth}
+	served := httptest.NewUnstartedServer(nil)
+	served.Config.Handler = &gate{
+		title:     "Upstream A",
+		paths:     []string{"/models"},
+		guard:     guarding("0.0.0.0:8653"),
+		accessKey: accessKey,
+		client:    upstream.Client(),
+		route:     func(context.Context) (provider.Route, error) { return route, nil },
+		ready:     func() bool { return true },
+	}
+	served.Start()
+	t.Cleanup(served.Close)
+
+	for name, header := range map[string]map[string]string{
+		"keyless":    nil,
+		"wrong_key":  {"Authorization": "Bearer wrong-key"},
+		"wrong_xapi": {"X-Api-Key": "wrong-key"},
+	} {
+		response, body := call(t, http.MethodGet, served.URL+"/v1/models", "", header)
+		if response.StatusCode != http.StatusUnauthorized || code(t, body) != keyRequired {
+			t.Fatalf("%s answered %d %q, want 401 %s", name, response.StatusCode, body, keyRequired)
+		}
+	}
+	if requests, _ := heard.all(); len(requests) != 0 {
+		t.Fatalf("upstream heard %d unauthorized requests, want 0", len(requests))
+	}
+
+	for name, header := range map[string]map[string]string{
+		"bearer":   {"Authorization": "Bearer " + accessKey},
+		"x_apikey": {"X-Api-Key": accessKey},
+	} {
+		response, body := call(t, http.MethodGet, served.URL+"/v1/models", "", header)
+		if response.StatusCode != http.StatusOK || body != `{"id":"reply-k"}` {
+			t.Fatalf("%s answered %d %q, want 200", name, response.StatusCode, body)
+		}
+	}
+	requests, _ := heard.all()
+	if len(requests) != 2 {
+		t.Fatalf("upstream heard %d authorized requests, want 2", len(requests))
+	}
+	for i, req := range requests {
+		if req.Header.Get("Authorization") != "Bearer upstream-key" || req.Header.Get("X-Api-Key") != "" {
+			t.Fatalf("forwarded request %d leaked client key: Authorization=%q X-Api-Key=%q", i, req.Header.Get("Authorization"), req.Header.Get("X-Api-Key"))
+		}
+	}
+}

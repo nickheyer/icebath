@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"unicode"
 	"unicode/utf8"
@@ -74,17 +75,19 @@ const (
 )
 
 // syntheticTexts lists exact system-injected user-role prompts.
-var syntheticTexts = map[string]bool{
-	Continuation: true,
-	"You've reached the maximum number of tool-calling iterations allowed. Please provide a final response summarizing what you've found and accomplished so far, without calling any more tools.":                                                                                                                                                       true,
-	"[System: Your previous response contained only internal reasoning and never produced a visible answer or tool call. Do not keep thinking. Produce your final answer as plain text now (or make the tool call you were planning).]":                                                                                                                  true,
-	"[System: Continue now. Execute the required tool calls and only send your final answer after completing the task.]":                                                                                                                                                                                                                                 true,
-	"[System: Your previous message ended the turn with a fragment that is not a usable answer. If the task is unfinished, continue it and then give the complete answer. If that fragment WAS your complete answer, send it again exactly as before.]":                                                                                                  true,
-	"Your previous turn indicated a tool call but none was included. Do not narrate a plan or restate intent. Issue the actual tool call now to continue the task.":                                                                                                                                                                                      true,
-	"You just executed tool calls but returned an empty response. Please process the tool results above and continue with the task.":                                                                                                                                                                                                                     true,
-	"[System: The previous response was cut off by a network error mid-stream. This was a transport interruption, NOT a change in your capabilities. Your tools are still fully available. Call them as normal and ignore any earlier claim that you lack tool access. Continue the task from where you left off. Do not restart or repeat prior text.]": true,
-	"[System: Your previous response was truncated by the output length limit. Continue exactly where you left off. Do not restart or repeat prior text. Finish the answer directly.]":                                                                                                                                                                   true,
-}
+var syntheticTexts = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{
+		Continuation: true,
+		"You've reached the maximum number of tool-calling iterations allowed. Please provide a final response summarizing what you've found and accomplished so far, without calling any more tools.":                                                                                                                                                       true,
+		"[System: Your previous response contained only internal reasoning and never produced a visible answer or tool call. Do not keep thinking. Produce your final answer as plain text now (or make the tool call you were planning).]":                                                                                                                  true,
+		"[System: Continue now. Execute the required tool calls and only send your final answer after completing the task.]":                                                                                                                                                                                                                                 true,
+		"[System: Your previous message ended the turn with a fragment that is not a usable answer. If the task is unfinished, continue it and then give the complete answer. If that fragment WAS your complete answer, send it again exactly as before.]":                                                                                                  true,
+		"Your previous turn indicated a tool call but none was included. Do not narrate a plan or restate intent. Issue the actual tool call now to continue the task.":                                                                                                                                                                                      true,
+		"You just executed tool calls but returned an empty response. Please process the tool results above and continue with the task.":                                                                                                                                                                                                                     true,
+		"[System: The previous response was cut off by a network error mid-stream. This was a transport interruption, NOT a change in your capabilities. Your tools are still fully available. Call them as normal and ignore any earlier claim that you lack tool access. Continue the task from where you left off. Do not restart or repeat prior text.]": true,
+		"[System: Your previous response was truncated by the output length limit. Continue exactly where you left off. Do not restart or repeat prior text. Finish the answer directly.]":                                                                                                                                                                   true,
+	}
+})
 
 // syntheticPrefixes lists prefixes of system-injected user-role messages.
 var syntheticPrefixes = []string{"[IMPORTANT: Background process ", "[System: Your previous tool call ", "[System: Your previous response was truncated",
@@ -99,11 +102,11 @@ func Text(m *sessionsv1.Message) string {
 }
 
 // bareMarker matches standalone bracketed tool markers emitted by some local tool-call templates.
-var bareMarker = regexp.MustCompile(`^\[[A-Za-z_][A-Za-z0-9_.-]*\]$`)
+var bareMarker = lazyRegexp(`^\[[A-Za-z_][A-Za-z0-9_.-]*\]$`)
 
 // BareMarker reports whether trimmed text consists solely of a bracketed tool name.
 func BareMarker(text string) bool {
-	return bareMarker.MatchString(strings.TrimSpace(text))
+	return bareMarker().MatchString(strings.TrimSpace(text))
 }
 
 // Marked reports whether m is a tool-calling assistant reply containing only a bare tool marker.
@@ -209,7 +212,7 @@ func Synthetic(m *sessionsv1.Message) bool {
 		return true
 	}
 	text := strings.TrimSpace(Text(m))
-	if syntheticTexts[text] {
+	if syntheticTexts()[text] {
 		return true
 	}
 	for _, prefix := range syntheticPrefixes {
@@ -323,7 +326,7 @@ func SizedOf(value any) Sized {
 }
 
 // dense matches CJK and Hangul characters counted as one token per code point.
-var dense = regexp.MustCompile("[ᄀ-ᇿ⺀-鿿ꥠ-꥿가-힯豈-﫿＀-￯]")
+var dense = lazyRegexp("[ᄀ-ᇿ⺀-鿿ꥠ-꥿가-힯豈-﫿＀-￯]")
 
 // EstimateText estimates token count as 1 token per dense CJK/Hangul rune plus 1 token per 4 remaining bytes (rounded up).
 func EstimateText(text string) int {
@@ -331,7 +334,7 @@ func EstimateText(text string) int {
 		return 0
 	}
 	count := 0
-	rest := dense.ReplaceAllStringFunc(text, func(string) string {
+	rest := dense().ReplaceAllStringFunc(text, func(string) string {
 		count++
 		return ""
 	})
@@ -356,12 +359,14 @@ type wireCall struct {
 	} `json:"function"`
 }
 
-var roleNames = map[sessionsv1.Role]string{sessionsv1.Role_ROLE_USER: "user", sessionsv1.Role_ROLE_ASSISTANT: "assistant",
-	sessionsv1.Role_ROLE_TOOL: "tool", sessionsv1.Role_ROLE_SYSTEM: "system"}
+var roleNames = sync.OnceValue(func() map[sessionsv1.Role]string {
+	return map[sessionsv1.Role]string{sessionsv1.Role_ROLE_USER: "user", sessionsv1.Role_ROLE_ASSISTANT: "assistant",
+		sessionsv1.Role_ROLE_TOOL: "tool", sessionsv1.Role_ROLE_SYSTEM: "system"}
+})
 
 // Role returns the wire role string for m.
 func Role(m *sessionsv1.Message) string {
-	return roleNames[m.GetRole()]
+	return roleNames()[m.GetRole()]
 }
 
 // Cost estimates tokens for m including JSON-serialized role/text/tool calls, media attachments, and replayed reasoning tokens.
@@ -466,7 +471,9 @@ const SkillMarkerStart = "[SKILL_PRUNED:"
 // SkillReloadHeader is the first line of the notice listing skills pruned during compaction.
 const SkillReloadHeader = "[Skills pruned during compression: reload before acting on these tasks]"
 
-var skillMarker = regexp.MustCompile(regexp.QuoteMeta(SkillMarkerStart) + `[^\]]*?reload with skill_view\(name='([^']+)'\)`)
+var skillMarker = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(regexp.QuoteMeta(SkillMarkerStart) + `[^\]]*?reload with skill_view\(name='([^']+)'\)`)
+})
 
 // SkillPrunedMarker returns the placeholder instructing the model how to reload pruned skill name.
 func SkillPrunedMarker(name string) string {
@@ -476,7 +483,7 @@ func SkillPrunedMarker(name string) string {
 // PrunedSkills extracts unique skill names referenced by skill-pruned markers in text, in first-seen order.
 func PrunedSkills(text string) []string {
 	var out []string
-	for _, m := range skillMarker.FindAllStringSubmatch(text, -1) {
+	for _, m := range skillMarker().FindAllStringSubmatch(text, -1) {
 		if !slices.Contains(out, m[1]) {
 			out = append(out, m[1])
 		}
@@ -508,7 +515,7 @@ func SkillReloadNotice(messages []*sessionsv1.Message) string {
 const MarkerPrefix = "⟪ICEBATH-CONTEXT-COMPRESSION:"
 
 // MarkerArtifact matches compression marker prefixes echoed inside tool-call arguments.
-var MarkerArtifact = regexp.MustCompile(regexp.QuoteMeta(MarkerPrefix) + `\s+\d[\d,]*`)
+var MarkerArtifact = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(regexp.QuoteMeta(MarkerPrefix) + `\s+\d[\d,]*`) })
 
 // Marker formats an omission marker reporting how many of total characters were removed.
 func Marker(omitted, total int) string {
@@ -519,7 +526,7 @@ func Marker(omitted, total int) string {
 const markerMost = min(1e12-1, math.MaxInt)
 
 // MarkerWidth is the maximum rune width of Marker for counts under 1e12.
-var MarkerWidth = utf8.RuneCountInString(Marker(markerMost, markerMost))
+var MarkerWidth = sync.OnceValue(func() int { return utf8.RuneCountInString(Marker(markerMost, markerMost)) })
 
 // Elide truncates text to at most limit code points, appending Marker (or returning only Marker if limit is too small).
 func Elide(text string, limit int) string {

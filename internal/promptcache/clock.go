@@ -79,8 +79,20 @@ const (
 	automaticFloor  = "30m"
 )
 
-// Tiers maps prompt cache tier names to their durations.
-var Tiers = map[string]time.Duration{"5m": 5 * time.Minute, "30m": 30 * time.Minute, "1h": time.Hour, "12h": 12 * time.Hour}
+// TierLife returns how long the named prompt cache tier lasts, or 0 when name is not a tier.
+func TierLife(name string) time.Duration {
+	switch name {
+	case "5m":
+		return 5 * time.Minute
+	case "30m":
+		return 30 * time.Minute
+	case "1h":
+		return time.Hour
+	case "12h":
+		return 12 * time.Hour
+	}
+	return 0
+}
 
 // RouteKey identifies a cache namespace by provider, normalized endpoint URL, and model.
 type RouteKey [3]string
@@ -350,7 +362,7 @@ func WarmUntil(w *Window, inFlight time.Time) (time.Time, State) {
 	}
 	end := w.Estimated
 	if !inFlight.IsZero() {
-		end = later(end, inFlight.Add(Tiers[w.Tier]))
+		end = later(end, inFlight.Add(TierLife(w.Tier)))
 	}
 	return end, Live
 }
@@ -519,7 +531,7 @@ func fallbackEvent(stored *sessions.CacheClock, fallback Fallback, session strin
 	judged, _ := verdictOf(class, requested, provider.Writes{}, fallback.Ceiling)
 	var longest time.Duration
 	for _, tier := range judged.tiers {
-		longest = max(longest, Tiers[tier])
+		longest = max(longest, TierLife(tier))
 	}
 	event := &Event{Route: fallback.Route, Destination: fallback.Route, Class: class, Requested: requested, Sent: stored.LastAssistant,
 		Confidence: Unsure, Reason: restoredReason + judged.reason, Coverage: map[string]time.Time{}, Session: session,
@@ -571,11 +583,11 @@ func verdictOf(class, requested string, writes provider.Writes, ceiling string) 
 		if len(proven) == 0 {
 			judged = verdict{tiers: []string{cmp.Or(requested, "5m")}, confidence: Declared, reason: "requested"}
 		}
-		limit, capped := Tiers[ceiling]
-		if !capped {
+		limit := TierLife(ceiling)
+		if limit == 0 {
 			return judged, true
 		}
-		if !slices.ContainsFunc(judged.tiers, func(tier string) bool { return Tiers[tier] > limit }) {
+		if !slices.ContainsFunc(judged.tiers, func(tier string) bool { return TierLife(tier) > limit }) {
 			if len(proven) == 0 {
 				judged.reason = ceilingReason + ceiling
 			}
@@ -583,14 +595,14 @@ func verdictOf(class, requested string, writes provider.Writes, ceiling string) 
 		}
 		var clamped []string
 		for _, tier := range judged.tiers {
-			if Tiers[tier] > limit {
+			if TierLife(tier) > limit {
 				tier = ceiling
 			}
 			if !slices.Contains(clamped, tier) {
 				clamped = append(clamped, tier)
 			}
 		}
-		slices.SortStableFunc(clamped, func(a, b string) int { return cmp.Compare(Tiers[a], Tiers[b]) })
+		slices.SortStableFunc(clamped, func(a, b string) int { return cmp.Compare(TierLife(a), TierLife(b)) })
 		return verdict{tiers: clamped, confidence: Declared, reason: ceilingReason + ceiling}, true
 	}
 	return verdict{}, false
@@ -601,16 +613,16 @@ func foldCoverage(previous *Event, judged verdict, class string, at time.Time, r
 	var refresh func(deadline time.Time, tier string) time.Time
 	switch class {
 	case classMarked:
-		refresh = func(_ time.Time, tier string) time.Time { return at.Add(Tiers[tier]) }
+		refresh = func(_ time.Time, tier string) time.Time { return at.Add(TierLife(tier)) }
 	case classAutomatic:
-		refresh = func(deadline time.Time, _ string) time.Time { return later(deadline, at.Add(Tiers[automaticFloor])) }
+		refresh = func(deadline time.Time, _ string) time.Time { return later(deadline, at.Add(TierLife(automaticFloor))) }
 	default:
 		return map[string]time.Time{}, false
 	}
 	coverage := map[string]time.Time{}
 	if read > 0 && previous != nil {
 		for tier, deadline := range previous.Coverage {
-			if _, known := Tiers[tier]; known && deadline.After(at) {
+			if TierLife(tier) > 0 && deadline.After(at) {
 				coverage[tier] = refresh(deadline, tier)
 			}
 		}
@@ -618,8 +630,8 @@ func foldCoverage(previous *Event, judged verdict, class string, at time.Time, r
 	carried := len(coverage) > 0
 	if write > 0 || !carried {
 		for _, tier := range judged.tiers {
-			life, known := Tiers[tier]
-			if !known {
+			life := TierLife(tier)
+			if life == 0 {
 				continue
 			}
 			deadline := at.Add(life)
@@ -649,7 +661,7 @@ func earliest(coverage map[string]time.Time) string {
 	var found string
 	for tier, deadline := range coverage {
 		if found == "" || deadline.Before(coverage[found]) ||
-			deadline.Equal(coverage[found]) && (Tiers[tier] < Tiers[found] || Tiers[tier] == Tiers[found] && tier < found) {
+			deadline.Equal(coverage[found]) && (TierLife(tier) < TierLife(found) || TierLife(tier) == TierLife(found) && tier < found) {
 			found = tier
 		}
 	}
@@ -699,7 +711,7 @@ func learn(routes *Routes, previous *Event, f Fold, explicit bool, read, write i
 	observation := Observation{Route: f.Route, Explicit: explicit, Read: read, Write: write, Replay: f.Replay, Session: witness.Session,
 		Profile: witness.Profile, Now: now}
 	if previous != nil {
-		observation.Gap, observation.Known, observation.Tier = at.Sub(previous.Sent), true, Tiers[previous.Tier]
+		observation.Gap, observation.Known, observation.Tier = at.Sub(previous.Sent), true, TierLife(previous.Tier)
 	}
 	if routes == nil {
 		return &observation

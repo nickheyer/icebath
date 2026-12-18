@@ -144,16 +144,6 @@ func (s *service) held(ctx context.Context, store sessions.Store, kept map[[2]st
 	return id, found, nil
 }
 
-// localHostClient reports whether ctx originates in-process or from a local control-channel ticket with host-wide interactive reach.
-func localHostClient(ctx context.Context) bool {
-	if !server.Remote(ctx) {
-		return true
-	}
-	grant, ticketed := server.Granted(ctx)
-	return ticketed && grant.Purpose == server.PurposeInteractive && grant.Scope == server.ScopeHost &&
-		!strings.HasPrefix(grant.Subject, server.LoginSubjectPrefix)
-}
-
 // Save streams session export progress, stdout chunks, or dry-run matches for the requested profile.
 func (s *service) Save(ctx context.Context, request *sessionsv1.SaveRequest, stream sessionsv1connect.SessionServiceSaveServerStream) error {
 	cfg, err := s.profileConfig(ctx, request.GetProfile())
@@ -165,7 +155,7 @@ func (s *service) Save(ctx context.Context, request *sessionsv1.SaveRequest, str
 			return err
 		}
 	}
-	if !localHostClient(ctx) && !request.GetUpload() && !request.GetDryRun() {
+	if !server.Here(ctx) && !request.GetUpload() && !request.GetDryRun() {
 		out := strings.TrimSpace(request.GetOutput())
 		if strings.TrimSpace(request.GetBase()) != "" || (out != "" && out != "-") {
 			return connect.NewError(connect.CodePermissionDenied,
@@ -317,7 +307,7 @@ func (s *service) foreign(ctx context.Context, cfg *config.Config, handle, writt
 	}
 	path := filepath.Clean(fsx.ExpandHome(strings.TrimSpace(written)))
 	// The remote check runs before the file is looked at, so a remote client cannot learn whether a file outside the folders exists.
-	if !localHostClient(ctx) && !slices.ContainsFunc(s.sessions.Importers(), func(importer sessions.Importer) bool {
+	if !server.Here(ctx) && !slices.ContainsFunc(s.sessions.Importers(), func(importer sessions.Importer) bool {
 		return importer.Listing(path, importer.Root(cfg.Getenv))
 	}) {
 		return sessions.Importer{}, nil, nil, connect.NewError(connect.CodePermissionDenied, "A remote client can only read session files "+
@@ -431,9 +421,9 @@ func (s *service) Preview(ctx context.Context, request *sessionsv1.PreviewReques
 // Restore validates a JSONL backup in a first streaming pass, then imports missing sessions in dependency-ordered
 // batches during a second pass while streaming progress to the client.
 func (s *service) Restore(ctx context.Context, request *sessionsv1.RestoreRequest, stream sessionsv1connect.SessionServiceRestoreServerStream) error {
-	if _, ticketed := server.Granted(ctx); ticketed && !localHostClient(ctx) {
+	if _, ticketed := server.Granted(ctx); ticketed && !server.Here(ctx) {
 		return connect.NewError(connect.CodePermissionDenied,
-			"Restoring from a server path is not permitted for scoped tickets. Use SessionService.Import instead.")
+			"Restoring a backup from a file on the server is allowed only from this computer. Import the backup from the Sessions page instead.")
 	}
 	cfg, err := s.profileConfig(ctx, request.GetProfile())
 	if err != nil {
@@ -445,12 +435,12 @@ func (s *service) Restore(ctx context.Context, request *sessionsv1.RestoreReques
 		return connect.NewError(connect.CodeInvalidArgument, "Provide the JSONL backup file path to restore.")
 	}
 	path := filepath.Clean(fsx.ExpandHome(target))
-	if !localHostClient(ctx) {
+	if !server.Here(ctx) {
 		allowed := fsx.Resolved(export.Exports(cfg.ProfileDir(profile)))
 		resolved := fsx.Resolved(path)
 		if allowed == "" || !fsx.Within(resolved, allowed) {
 			return connect.NewError(connect.CodePermissionDenied,
-				"Remote clients can only restore backups inside the profile exports folder. Use SessionService.Import to upload local files.")
+				"Restoring from another computer works only for backups in this profile's exports folder. Import the file from the Sessions page instead.")
 		}
 		path = resolved
 	}

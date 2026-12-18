@@ -10,10 +10,6 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/security"
 )
 
-// severities lists valid severity label values.
-var severities = []string{security.Unknown.String(), security.Low.String(), security.Medium.String(), security.High.String(),
-	security.Critical.String()}
-
 type measures struct {
 	config   *config.Config
 	security *security.Security
@@ -44,6 +40,7 @@ func (m measures) reports(ctx context.Context) []security.Report {
 
 func (m measures) Metrics() []monitoring.Metric {
 	profiled := monitoring.Label{Name: "profile", Opaque: true}
+	severities := security.Severities()
 	return []monitoring.Metric{
 		{Name: "icebath.security.findings", About: "Open findings from each profile's last audit, by severity",
 			Unit: "{finding}", Kind: monitoring.Gauge, Labels: []monitoring.Label{profiled, {Name: "severity", Values: severities}},

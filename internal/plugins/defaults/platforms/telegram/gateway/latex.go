@@ -1,44 +1,46 @@
 package gateway
 
 import (
-	"regexp"
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 )
 
-// macros maps LaTeX macro names to the Unicode symbols they name.
-var macros = map[string]string{
-	// Arrows.
-	"to": "→", "rightarrow": "→", "leftarrow": "←", "gets": "←", "leftrightarrow": "↔", "Rightarrow": "⇒", "Leftarrow": "⇐",
-	"Leftrightarrow": "⇔", "longrightarrow": "⟶", "longleftarrow": "⟵", "Longrightarrow": "⟹", "Longleftarrow": "⟸", "implies": "⟹",
-	"iff": "⟺", "mapsto": "↦", "uparrow": "↑", "downarrow": "↓", "nearrow": "↗", "searrow": "↘",
-	// Relations.
-	"leq": "≤", "le": "≤", "geq": "≥", "ge": "≥", "neq": "≠", "ne": "≠", "approx": "≈", "equiv": "≡", "sim": "∼", "simeq": "≃",
-	"cong": "≅", "propto": "∝", "ll": "≪", "gg": "≫", "perp": "⊥", "parallel": "∥",
-	// Operators.
-	"times": "×", "div": "÷", "pm": "±", "mp": "∓", "cdot": "·", "circ": "∘", "bullet": "•", "star": "⋆", "oplus": "⊕", "otimes": "⊗",
-	// Sets and logic.
-	"in": "∈", "notin": "∉", "ni": "∋", "subset": "⊂", "supset": "⊃", "subseteq": "⊆", "supseteq": "⊇", "cup": "∪", "cap": "∩",
-	"forall": "∀", "exists": "∃", "nexists": "∄", "emptyset": "∅", "varnothing": "∅", "setminus": "∖", "land": "∧", "wedge": "∧",
-	"lor": "∨", "vee": "∨", "neg": "¬", "lnot": "¬", "top": "⊤", "bot": "⊥",
-	// Calculus.
-	"infty": "∞", "partial": "∂", "nabla": "∇", "sum": "∑", "prod": "∏", "int": "∫", "oint": "∮", "sqrt": "√",
-	// Greek letters.
-	"alpha": "α", "beta": "β", "gamma": "γ", "delta": "δ", "epsilon": "ε", "varepsilon": "ε", "zeta": "ζ", "eta": "η", "theta": "θ",
-	"vartheta": "ϑ", "iota": "ι", "kappa": "κ", "lambda": "λ", "mu": "μ", "nu": "ν", "xi": "ξ", "pi": "π", "rho": "ρ", "sigma": "σ",
-	"tau": "τ", "upsilon": "υ", "phi": "φ", "varphi": "φ", "chi": "χ", "psi": "ψ", "omega": "ω", "Gamma": "Γ", "Delta": "Δ",
-	"Theta": "Θ", "Lambda": "Λ", "Xi": "Ξ", "Pi": "Π", "Sigma": "Σ", "Upsilon": "Υ", "Phi": "Φ", "Psi": "Ψ", "Omega": "Ω",
-	// Other symbols.
-	"ldots": "…", "cdots": "⋯", "dots": "…", "langle": "⟨", "rangle": "⟩", "lceil": "⌈", "rceil": "⌉", "lfloor": "⌊", "rfloor": "⌋",
-	"angle": "∠", "hbar": "ℏ", "ell": "ℓ", "aleph": "ℵ", "dagger": "†", "checkmark": "✓", "degree": "°",
-}
+// macros returns the map from LaTeX macro names to the Unicode symbols they name.
+var macros = sync.OnceValue(func() map[string]string {
+	return map[string]string{
+		// Arrows.
+		"to": "→", "rightarrow": "→", "leftarrow": "←", "gets": "←", "leftrightarrow": "↔", "Rightarrow": "⇒", "Leftarrow": "⇐",
+		"Leftrightarrow": "⇔", "longrightarrow": "⟶", "longleftarrow": "⟵", "Longrightarrow": "⟹", "Longleftarrow": "⟸", "implies": "⟹",
+		"iff": "⟺", "mapsto": "↦", "uparrow": "↑", "downarrow": "↓", "nearrow": "↗", "searrow": "↘",
+		// Relations.
+		"leq": "≤", "le": "≤", "geq": "≥", "ge": "≥", "neq": "≠", "ne": "≠", "approx": "≈", "equiv": "≡", "sim": "∼", "simeq": "≃",
+		"cong": "≅", "propto": "∝", "ll": "≪", "gg": "≫", "perp": "⊥", "parallel": "∥",
+		// Operators.
+		"times": "×", "div": "÷", "pm": "±", "mp": "∓", "cdot": "·", "circ": "∘", "bullet": "•", "star": "⋆", "oplus": "⊕", "otimes": "⊗",
+		// Sets and logic.
+		"in": "∈", "notin": "∉", "ni": "∋", "subset": "⊂", "supset": "⊃", "subseteq": "⊆", "supseteq": "⊇", "cup": "∪", "cap": "∩",
+		"forall": "∀", "exists": "∃", "nexists": "∄", "emptyset": "∅", "varnothing": "∅", "setminus": "∖", "land": "∧", "wedge": "∧",
+		"lor": "∨", "vee": "∨", "neg": "¬", "lnot": "¬", "top": "⊤", "bot": "⊥",
+		// Calculus.
+		"infty": "∞", "partial": "∂", "nabla": "∇", "sum": "∑", "prod": "∏", "int": "∫", "oint": "∮", "sqrt": "√",
+		// Greek letters.
+		"alpha": "α", "beta": "β", "gamma": "γ", "delta": "δ", "epsilon": "ε", "varepsilon": "ε", "zeta": "ζ", "eta": "η", "theta": "θ",
+		"vartheta": "ϑ", "iota": "ι", "kappa": "κ", "lambda": "λ", "mu": "μ", "nu": "ν", "xi": "ξ", "pi": "π", "rho": "ρ", "sigma": "σ",
+		"tau": "τ", "upsilon": "υ", "phi": "φ", "varphi": "φ", "chi": "χ", "psi": "ψ", "omega": "ω", "Gamma": "Γ", "Delta": "Δ",
+		"Theta": "Θ", "Lambda": "Λ", "Xi": "Ξ", "Pi": "Π", "Sigma": "Σ", "Upsilon": "Υ", "Phi": "Φ", "Psi": "Ψ", "Omega": "Ω",
+		// Other symbols.
+		"ldots": "\u2026", "cdots": "⋯", "dots": "\u2026", "langle": "⟨", "rangle": "⟩", "lceil": "⌈", "rceil": "⌉", "lfloor": "⌊", "rfloor": "⌋",
+		"angle": "∠", "hbar": "ℏ", "ell": "ℓ", "aleph": "ℵ", "dagger": "†", "checkmark": "✓", "degree": "°",
+	}
+})
 
 // mathBodyMost caps the length of an inline $...$ span the macro pass reads as math.
 const mathBodyMost = 120
 
 // addressed matches link targets and bare URLs, which are addresses and never prose: "?q=\to" must reach the server verbatim.
-var addressed = regexp.MustCompile(`(?i)\]\([^()\n]*(?:\([^()\n]*\)[^()\n]*)*\)|\]\([^)\n]*\)|(?:https?|ftp)://[^\s<>]+|www\.[^\s<>]+`)
+var addressed = lazyRegexp(`(?i)\]\([^()\n]*(?:\([^()\n]*\)[^()\n]*)*\)|\]\([^)\n]*\)|(?:https?|ftp)://[^\s<>]+|www\.[^\s<>]+`)
 
 // macroAt returns the end of the known macro whose backslash is at byte i of s, or i when none starts there. A macro is a backslash word
 // that no further letter extends.
@@ -47,7 +49,7 @@ func macroAt(s string, i int) int {
 		return i
 	}
 	end := letterRun(s, i+1)
-	if _, ok := macros[s[i+1:end]]; !ok || end == i+1 {
+	if _, ok := macros()[s[i+1:end]]; !ok || end == i+1 {
 		return i
 	}
 	return end
@@ -56,9 +58,10 @@ func macroAt(s string, i int) int {
 // macroSymbols replaces every macro in a run of known macros with its symbol.
 func macroSymbols(run string) string {
 	var out strings.Builder
+	symbols := macros()
 	for i := 0; i < len(run); {
 		end := macroAt(run, i)
-		out.WriteString(macros[run[i+1:end]])
+		out.WriteString(symbols[run[i+1:end]])
 		i = end
 	}
 	return out.String()
@@ -115,7 +118,7 @@ func macroEnds(s string, end int) bool {
 func outsideAddresses(text string, transform func(string) string) string {
 	var out strings.Builder
 	pos := 0
-	for _, found := range addressed.FindAllStringIndex(text, -1) {
+	for _, found := range addressed().FindAllStringIndex(text, -1) {
 		out.WriteString(transform(text[pos:found[0]]))
 		out.WriteString(text[found[0]:found[1]])
 		pos = found[1]
@@ -128,13 +131,14 @@ func outsideAddresses(text string, transform func(string) string) string {
 func mathMacros(body string) (string, bool) {
 	var out strings.Builder
 	found, last := false, 0
+	symbols := macros()
 	for i := 0; i < len(body); i++ {
 		if body[i] != '\\' || i > 0 && body[i-1] == '\\' {
 			continue
 		}
 		if end := macroAt(body, i); end > i {
 			out.WriteString(body[last:i])
-			out.WriteString(macros[body[i+1:end]])
+			out.WriteString(symbols[body[i+1:end]])
 			found, last = true, end
 			i = end - 1
 		}

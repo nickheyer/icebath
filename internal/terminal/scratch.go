@@ -6,7 +6,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"time"
 
@@ -204,7 +203,7 @@ func inside(dirs []string, path string) bool {
 }
 
 // Matches background job tracking files (.log, .pid, .exit) grouped by job ID.
-var jobFiles = regexp.MustCompile(`^(icebath_bg_[A-Za-z0-9_-]+)\.(log|pid|exit)$`)
+var jobFiles = lazyRegexp(`^(icebath_bg_[A-Za-z0-9_-]+)\.(log|pid|exit)$`)
 
 // PruneTemp removes idle entries in root, evaluating each background job's .log, .pid, and .exit files together by their newest timestamp.
 func PruneTemp(root string, idle time.Duration) int {
@@ -214,8 +213,9 @@ func PruneTemp(root string, idle time.Duration) int {
 	}
 	cutoff := time.Now().Add(-idle)
 	newest := map[string]time.Time{}
+	files := jobFiles()
 	for _, entry := range entries {
-		if m := jobFiles.FindStringSubmatch(entry.Name()); m != nil {
+		if m := files.FindStringSubmatch(entry.Name()); m != nil {
 			if st, err := os.Lstat(filepath.Join(root, entry.Name())); err == nil && st.ModTime().After(newest[m[1]]) {
 				newest[m[1]] = st.ModTime()
 			}
@@ -224,7 +224,7 @@ func PruneTemp(root string, idle time.Duration) int {
 	removed := 0
 	for _, entry := range entries {
 		path := filepath.Join(root, entry.Name())
-		if m := jobFiles.FindStringSubmatch(entry.Name()); m != nil {
+		if m := files.FindStringSubmatch(entry.Name()); m != nil {
 			if !newest[m[1]].Before(cutoff) {
 				continue
 			}

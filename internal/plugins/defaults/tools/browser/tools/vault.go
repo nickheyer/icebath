@@ -7,9 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -192,7 +192,9 @@ func (v *vaultCall) supervisor() *supervisor {
 	if s == nil || s.cdp == "" {
 		return nil
 	}
-	sup, err := v.r.supervisors.ensure(v.cfg, v.task, resolveCDP(v.ctx, v.cfg.Getenv, s.cdp, v.r.sayer(v.cfg)), v.r.sayer(v.cfg))
+	local := s.features["local"]
+	sup, err := v.r.supervisors.ensure(v.cfg, v.task, resolveCDP(v.ctx, v.cfg.Getenv, s.cdp, v.r.sayer(v.cfg)), v.r.sayer(v.cfg),
+		v.r.navChecker(v.cfg, local), local)
 	if err != nil {
 		return nil
 	}
@@ -335,17 +337,20 @@ func deepProbe(selector string, rendered bool) string {
 		shown + ")"
 }
 
-// Escape 'p' in placeholder via CSS \70 to avoid matching raw attribute checks.
-var tabProbes = map[string]string{
-	"login":   deepProbe("input[type=password]", true),
-	"payment": deepProbe(`input[autocomplete^=cc-], [name*=card i], [\70 laceholder*=card i], [name*=cvc i], [name*=cvv i]`, true),
-	"address": deepProbe("input[autocomplete^=address-], [autocomplete=postal-code], [name*=address i], [name*=zip i], [name*=postal i]", true),
-	"otp": deepProbe("input[autocomplete=one-time-code], input[name*=otp i], input[name*=code i], input[id*=otp i], input[id*=code i], "+
-		"input[name*=totp i], input[aria-label*=code i]", true),
-}
+// tabProbes are the page scripts that detect a rendered form of each vault kind, built on first use. Escape 'p' in placeholder via CSS
+// \70 to avoid matching raw attribute checks.
+var tabProbes = sync.OnceValue(func() map[string]string {
+	return map[string]string{
+		"login":   deepProbe("input[type=password]", true),
+		"payment": deepProbe(`input[autocomplete^=cc-], [name*=card i], [\70 laceholder*=card i], [name*=cvc i], [name*=cvv i]`, true),
+		"address": deepProbe("input[autocomplete^=address-], [autocomplete=postal-code], [name*=address i], [name*=zip i], [name*=postal i]", true),
+		"otp": deepProbe("input[autocomplete=one-time-code], input[name*=otp i], input[name*=code i], input[id*=otp i], input[id*=code i], "+
+			"input[name*=totp i], input[aria-label*=code i]", true),
+	}
+})
 
-// frameProbe detects any frame element on the page so trusted keystrokes fall back to stamped script writes.
-var frameProbe = deepProbe("iframe, frame, object, embed", false)
+// frameProbe detects any frame element on the page so trusted keystrokes fall back to stamped script writes, built on first use.
+var frameProbe = sync.OnceValue(func() string { return deepProbe("iframe, frame, object, embed", false) })
 
 // focus switches the supervisor to the open tab on one of origins that holds a kind form; the tab browser_exec drives wins over every
 // other on any of them. A page holder's current page is the tab the agent drove, so there is nothing to focus.
@@ -357,7 +362,7 @@ func (v *vaultCall) focus(origins []string, kind string) *checked {
 	if s == nil {
 		return nil
 	}
-	focused := s.focus(origins, tabProbes[kind], 10*time.Second)
+	focused := s.focus(origins, tabProbes()[kind], 10*time.Second)
 	if focused["ok"] != true {
 		return nil
 	}
@@ -597,7 +602,7 @@ func (v *vaultCall) saveLogin(label string) string {
 }
 
 // phoneShape matches phone-number digit and separator characters.
-var phoneShape = regexp.MustCompile(`^(?:\(\s*)?\+?[\p{Nd}\s().-]+$`)
+var phoneShape = lazyRegexp(`^(?:\(\s*)?\+?[\p{Nd}\s().-]+$`)
 
 // looksLikePhone reports whether identifier resembles a phone number with at least seven digits.
 func looksLikePhone(identifier string) bool {
@@ -607,7 +612,7 @@ func looksLikePhone(identifier string) bool {
 			digits++
 		}
 	}
-	return digits >= 7 && phoneShape.MatchString(identifier)
+	return digits >= 7 && phoneShape().MatchString(identifier)
 }
 
 // controls parses inspected control objects from raw script output.

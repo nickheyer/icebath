@@ -48,12 +48,18 @@ func DialTunnel(ctx context.Context, dialer *net.Dialer, proxy *url.URL, address
 	}
 	if err := request.Write(conn); err != nil {
 		conn.Close()
+		if ctx.Err() != nil {
+			return nil, fmt.Errorf("proxy %s CONNECT for %s canceled: %w", proxy.Host, address, ctx.Err())
+		}
 		return nil, fmt.Errorf("proxy %s failed to send CONNECT for %s: %w", proxy.Host, address, err)
 	}
 	reader := bufio.NewReader(conn)
 	response, err := http.ReadResponse(reader, request)
 	if err != nil {
 		conn.Close()
+		if ctx.Err() != nil {
+			return nil, fmt.Errorf("proxy %s CONNECT for %s canceled: %w", proxy.Host, address, ctx.Err())
+		}
 		return nil, fmt.Errorf("proxy %s failed to respond to CONNECT for %s: %w", proxy.Host, address, err)
 	}
 	response.Body.Close()

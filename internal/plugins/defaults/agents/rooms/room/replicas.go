@@ -373,7 +373,7 @@ func copyable(room string, pushed Pushed, event Event, before copyTail, size int
 	grown := int64(len(event.ID) + len(kind) + len(who) + len(what))
 	if kind != KindDisbanding {
 		events, bytes := int64(MaxEvents), int64(maxRoomBytes)
-		if authors[kind] == ActorHost || kind == KindClaim {
+		if authorKind(kind) == ActorHost || kind == KindClaim {
 			events, bytes = events+reserveEvents, bytes+reserveBytes
 		}
 		if event.Seq > events || size+grown > bytes {
@@ -386,7 +386,7 @@ func copyable(room string, pushed Pushed, event Event, before copyTail, size int
 // copiedAuthor validates the event actor against the event kind and room host.
 func copiedAuthor(room string, pushed Pushed, event Event, payload Payload) error {
 	actor, kind := event.Actor, payload.Kind()
-	writer := authors[kind]
+	writer := authorKind(kind)
 	if actor.Kind != writer {
 		return refuse(causeInvalid, "A %s event requires actor kind %s; event %d sent for room %s is invalid.", kind, writer,
 			event.Seq, room)

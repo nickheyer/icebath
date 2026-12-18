@@ -329,3 +329,19 @@ func TestQQSecretRefused(t *testing.T) {
 		t.Errorf("expected invalid credentials error, got %v", err)
 	}
 }
+
+// TestCloseCodesAndMentions verifies which WebSocket close codes end the bot connection, and how mention prefixes are stripped.
+func TestCloseCodesAndMentions(t *testing.T) {
+	for code, want := range map[int]string{4001: "the bot sent an unrecognized frame type", 4002: "the bot sent an invalid frame that QQ could not parse",
+		4010: "the bot specified an unknown shard", 4011: "the bot is in too many guilds for one connection",
+		4012: "the bot uses a QQ API version that QQ no longer supports", 4013: "the bot requested events without the required intent permissions",
+		4014: "the bot requested events without the required intent permissions", 4914: "the bot is not published and may only be used in the sandbox",
+		4915: "the bot is banned", 4006: "", 4009: "", 4900: "", 1000: ""} {
+		if why, fatal := fatalClose(code); why != want || fatal != (want != "") {
+			t.Errorf("fatalClose(%d) = %q, %t, want %q", code, why, fatal, want)
+		}
+	}
+	if got := leading().ReplaceAllString(named().ReplaceAllString("@机器人 <@!123> hi <@u_9>there", ""), ""); got != "hi there" {
+		t.Errorf("stripped group text = %q, want %q", got, "hi there")
+	}
+}

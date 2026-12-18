@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -438,5 +439,30 @@ func TestTheSummaryCooldown(t *testing.T) {
 	kept.recordCooldown(failureCooldown, "no summary model")
 	if wait, _ := kept.cooldown(context.Background(), true); !kept.persistFailed || !near(wait, 10*time.Minute) {
 		t.Errorf("unpersisted cooldown=%s persistFailed=%v", wait, kept.persistFailed)
+	}
+}
+
+// Verify that loadedSkills reads auto-loaded, bundled, and invoked skill messages, and that demoted spots a demotion marker.
+func TestLoadedSkillsAndDemotionMarkers(t *testing.T) {
+	for _, c := range []struct {
+		text string
+		want []string
+	}{
+		{`[IMPORTANT: The "alpha" skill is auto-loaded for this task.]` + "\n" + `[IMPORTANT: The "beta" skill is auto-loaded too.]`, []string{"alpha", "beta"}},
+		{"[The user loaded a skill bundle, shown below.]\nSkills loaded: one, two ,\n\nbody", []string{"one", "two"}},
+		{`[IMPORTANT: The user has invoked the "gamma" skill. The full skill content is loaded below.]` + "\n\nbody", []string{"gamma"}},
+		{`[IMPORTANT: The user has invoked the "gamma" skill.]` + "\n\nbody", nil},
+		{"plain message", nil},
+	} {
+		if got := loadedSkills(c.text); !slices.Equal(got, c.want) {
+			t.Errorf("loadedSkills(%q) = %q, want %q", c.text, got, c.want)
+		}
+	}
+	if !demoted("[terminal output demoted at compaction: 12,345 chars preserved in session history.]") {
+		t.Error("demoted missed a demotion marker")
+	}
+	if demoted("terminal output demoted at compaction") || demoted("[terminal output demoted at compaction: 12,345 chars preserved in session history."+
+		strings.Repeat(" more", 200)+"]") {
+		t.Error("demoted accepted text that is not a short demotion marker")
 	}
 }

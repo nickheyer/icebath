@@ -42,9 +42,20 @@ const (
 	OutcomeStopped = "stopped"
 )
 
-// failureNames maps ladder failures to Outlasted failure labels.
-var failureNames = map[ladder.Failure]string{ladder.Overloaded: FailureOverloaded, ladder.Outage: FailureOutage, ladder.Limited: FailureLimited,
-	ladder.Unreached: FailureUnreached}
+// failureName returns the label that Outlasted reports for a ladder failure, and "" for any other failure.
+func failureName(failure ladder.Failure) string {
+	switch failure {
+	case ladder.Overloaded:
+		return FailureOverloaded
+	case ladder.Outage:
+		return FailureOutage
+	case ladder.Limited:
+		return FailureLimited
+	case ladder.Unreached:
+		return FailureUnreached
+	}
+	return ""
+}
 
 // Outage describes a session currently waiting for a failing provider to recover.
 type Outage struct {
@@ -333,7 +344,7 @@ func (a *Agent) waitOut(ctx context.Context, r *run, c *climb, failure ladder.Fa
 	}
 	a.tell(r, fmt.Sprintf("⏳ %s. Retrying in %s (at %s), wait %d of %d.%s", what, strs.Span(wait.Round(time.Second)),
 		next.Local().Format("15:04:05"), n, most, stopHint(surface, c.unwatched)))
-	log.Warn().Str("session", r.sessionID()).Str("failure", failureNames[failure]).Int("wait", n).Int("waits", most).
+	log.Warn().Str("session", r.sessionID()).Str("failure", failureName(failure)).Int("wait", n).Int("waits", most).
 		Msgf("All retries and fallbacks failed, waiting %s before retrying", strs.Span(wait.Round(time.Second)))
 	a.outages.set(Outage{Session: r.sessionID(), Profile: r.profileName(), Failure: what, Wait: n, Waits: most, Since: c.began, Next: next})
 	defer func() {
@@ -458,7 +469,7 @@ func (a *Agent) outlasted(r *run, c *climb, outcome string) {
 	tell := a.hearing.outlasted
 	a.hearing.mu.Unlock()
 	if tell != nil {
-		tell(Outlasted{Profile: r.profileName(), Failure: failureNames[c.failure], Outcome: outcome, Waits: c.steps.Tries(),
+		tell(Outlasted{Profile: r.profileName(), Failure: failureName(c.failure), Outcome: outcome, Waits: c.steps.Tries(),
 			Waited: c.steps.Waited()})
 	}
 }

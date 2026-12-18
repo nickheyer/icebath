@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -31,8 +32,10 @@ const (
 )
 
 // secretChecks lists check names indicating potentially exposed credentials.
-var secretChecks = map[string]bool{"database_credentials": true, "hardcoded_secrets": true, "jwt_tokens": true, "webhook_urls": true,
-	"aws_identifiers": true, "github_tokens": true, "private_keys": true}
+var secretChecks = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{"database_credentials": true, "hardcoded_secrets": true, "jwt_tokens": true, "webhook_urls": true,
+		"aws_identifiers": true, "github_tokens": true, "private_keys": true}
+})
 
 // tier1Finding stores a single SkillEvaluator diagnostic displayed during install.
 type tier1Finding struct {
@@ -40,7 +43,7 @@ type tier1Finding struct {
 	line                                      int64
 }
 
-func (f tier1Finding) secret() bool { return secretChecks[f.check] }
+func (f tier1Finding) secret() bool { return secretChecks()[f.check] }
 
 // location formats the finding as file:line, file alone, or "?" when unavailable.
 func (f tier1Finding) location() string {

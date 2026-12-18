@@ -296,13 +296,23 @@ func (t *Trajectories) Hold(ctx context.Context) error {
 		if first {
 			first = false
 			t.mu.Lock()
-			t.up = ctx.Err() == nil
+			if t.upped == nil {
+				t.upped = make(chan struct{})
+			}
+			if ctx.Err() == nil && !t.up {
+				t.up = true
+				close(t.upped)
+			}
 			t.mu.Unlock()
 		}
 		select {
 		case <-ctx.Done():
 			t.mu.Lock()
+			wasUp := t.up
 			t.ctx, t.up = nil, false
+			if wasUp {
+				t.upped = make(chan struct{})
+			}
 			live := make([]*job, 0, len(t.live))
 			for _, j := range t.live {
 				live = append(live, j)
@@ -736,24 +746,25 @@ func (t *Trajectories) Begin(ctx context.Context, cfg *config.Config, o Options)
 
 // awaitUp waits up to one minute for the trajectories service to start and resume interrupted jobs.
 func (t *Trajectories) awaitUp(ctx context.Context) error {
+	t.mu.Lock()
+	if t.up {
+		t.mu.Unlock()
+		return nil
+	}
+	if t.upped == nil {
+		t.upped = make(chan struct{})
+	}
+	ready := t.upped
+	t.mu.Unlock()
 	deadline := time.NewTimer(time.Minute)
 	defer deadline.Stop()
-	tick := time.NewTicker(100 * time.Millisecond)
-	defer tick.Stop()
-	for {
-		t.mu.Lock()
-		up := t.up
-		t.mu.Unlock()
-		if up {
-			return nil
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-deadline.C:
-			return ErrDown
-		case <-tick.C:
-		}
+	select {
+	case <-ready:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-deadline.C:
+		return ErrDown
 	}
 }
 

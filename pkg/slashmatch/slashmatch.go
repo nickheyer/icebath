@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"unicode"
 )
 
@@ -51,8 +52,8 @@ type Hit struct {
 	Alias string
 }
 
-// split separates alphanumeric tokens.
-var split = regexp.MustCompile(`[^a-z0-9]+`)
+// split separates alphanumeric tokens, compiled on first use.
+var split = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`[^a-z0-9]+`) })
 
 // Normalize trims whitespace, strips leading slashes, and lowercases query.
 func Normalize(query string) string {
@@ -63,7 +64,7 @@ func Normalize(query string) string {
 func Tokens(value string) []string {
 	lowered := strings.ToLower(value)
 	out := []string{lowered}
-	for _, token := range split.Split(lowered, -1) {
+	for _, token := range split().Split(lowered, -1) {
 		if token != "" {
 			out = append(out, token)
 		}
@@ -183,22 +184,29 @@ type Slot struct {
 	Hole string
 }
 
-// holeWords lists bracketed tokens treated as value placeholders rather than literal keywords.
-var holeWords = map[string]bool{"n": true, "name": true, "title": true, "id": true, "text": true, "words": true, "reason": true,
-	"description": true, "goal": true, "style": true, "concept": true, "target": true, "channel": true, "store": true, "port": true,
-	"tag": true, "branch": true, "dir": true,
-	"file": true, "filename": true, "folder": true, "path": true, "prompt": true, "message": true, "question": true, "task": true,
-	"notes": true, "instruction": true, "instructions": true, "profile": true, "program": true, "place": true, "page": true, "lines": true,
-	"days": true, "section": true, "interval": true, "focus": true, "topic": true, "label": true, "address": true, "source": true,
-	"code": true, "number": true, "count": true, "limit": true, "minutes": true, "seconds": true, "time": true, "when": true, "url": true,
-	"value": true, "key": true, "query": true, "model": true, "provider": true, "language": true, "skill": true, "server": true,
-	"extension": true, "log": true, "tool": true, "group": true, "service": true, "app": true, "command": true, "area": true,
-	"check": true, "terminal": true, "step": true, "filter": true, "level": true, "chars": true, "characters": true, "member": true,
-	"room": true, "symbol": true, "category": true, "device": true, "bot": true, "project": true, "pages": true, "verb": true, "what": true}
+// holeWords lists bracketed tokens treated as value placeholders rather than literal keywords, built on first use.
+var holeWords = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{"n": true, "name": true, "title": true, "id": true, "text": true, "words": true, "reason": true,
+		"description": true, "goal": true, "style": true, "concept": true, "target": true, "channel": true, "store": true, "port": true,
+		"tag": true, "branch": true, "dir": true,
+		"file": true, "filename": true, "folder": true, "path": true, "prompt": true, "message": true, "question": true, "task": true,
+		"notes": true, "instruction": true, "instructions": true, "profile": true, "program": true, "place": true, "page": true, "lines": true,
+		"days": true, "section": true, "interval": true, "focus": true, "topic": true, "label": true, "address": true, "source": true,
+		"code": true, "number": true, "count": true, "limit": true, "minutes": true, "seconds": true, "time": true, "when": true, "url": true,
+		"value": true, "key": true, "query": true, "model": true, "provider": true, "language": true, "skill": true, "server": true,
+		"extension": true, "log": true, "tool": true, "group": true, "service": true, "app": true, "command": true, "area": true,
+		"check": true, "terminal": true, "step": true, "filter": true, "level": true, "chars": true, "characters": true, "member": true,
+		"room": true, "symbol": true, "category": true, "device": true, "bot": true, "project": true, "pages": true, "verb": true, "what": true}
+})
 
-// joining lists connector words indicating that an unbracketed sequence forms a single descriptive placeholder.
-var joining = map[string]bool{"to": true, "or": true, "for": true, "of": true, "and": true, "with": true, "your": true, "the": true,
-	"a": true, "on": true, "in": true}
+// joining reports whether word is a connector word indicating that an unbracketed sequence forms a single descriptive placeholder.
+func joining(word string) bool {
+	switch word {
+	case "to", "or", "for", "of", "and", "with", "your", "the", "a", "on", "in":
+		return true
+	}
+	return false
+}
 
 // node represents a parsed usage grammar element.
 type node struct {
@@ -275,8 +283,9 @@ func choice(tokens []string, at *int, closing string) *node {
 		return alts[0]
 	}
 	// Promote known placeholder names inside spaced alternatives such as [n | fork n].
+	holes := holeWords()
 	for i, alt := range alts {
-		if alt.word != "" && holeWords[strings.ToLower(alt.word)] {
+		if alt.word != "" && holes[strings.ToLower(alt.word)] {
 			alts[i] = &node{hole: alt.word, many: alt.many}
 		}
 	}
@@ -286,6 +295,7 @@ func choice(tokens []string, at *int, closing string) *node {
 // sequence parses consecutive usage elements until a bar or closing token.
 func sequence(tokens []string, at *int, closing string) *node {
 	n := &node{}
+	holes := holeWords()
 	for *at < len(tokens) && tokens[*at] != "|" && tokens[*at] != closing {
 		token := tokens[*at]
 		*at++
@@ -295,7 +305,7 @@ func sequence(tokens []string, at *int, closing string) *node {
 			inner := choice(tokens, at, "]")
 			piece = &node{optional: inner}
 			// Treat a single known placeholder word inside brackets as a hole.
-			if inner.word != "" && holeWords[strings.ToLower(inner.word)] {
+			if inner.word != "" && holes[strings.ToLower(inner.word)] {
 				piece = &node{optional: &node{hole: inner.word}}
 			}
 		case token == "]":
@@ -321,7 +331,7 @@ func sequence(tokens []string, at *int, closing string) *node {
 			// Promote known placeholder names inside compact alternatives such as [model|reset].
 			var alts []*node
 			for _, word := range strings.Split(token, "|") {
-				if holeWords[strings.ToLower(word)] {
+				if holes[strings.ToLower(word)] {
 					alts = append(alts, &node{hole: word})
 				} else {
 					alts = append(alts, &node{word: word})
@@ -333,8 +343,8 @@ func sequence(tokens []string, at *int, closing string) *node {
 		case len(token) == 1 && unicode.IsUpper([]rune(token)[0]):
 			piece = &node{hole: token}
 		// Treat placeholder words following a flag (--provider name) or subcommand (fork n) as holes.
-		case len(n.seq) > 0 && strings.HasPrefix(n.seq[len(n.seq)-1].word, "--") && holeWords[strings.ToLower(token)],
-			len(n.seq) == 1 && n.seq[0].word != "" && holeWords[strings.ToLower(token)]:
+		case len(n.seq) > 0 && strings.HasPrefix(n.seq[len(n.seq)-1].word, "--") && holes[strings.ToLower(token)],
+			len(n.seq) == 1 && n.seq[0].word != "" && holes[strings.ToLower(token)]:
 			piece = &node{hole: token}
 		default:
 			piece = &node{word: token}
@@ -362,7 +372,7 @@ func phrased(seq []*node) (string, bool, bool) {
 			return "", false, false
 		}
 		words[i] = piece.word
-		joined = joined || joining[strings.ToLower(piece.word)]
+		joined = joined || joining(strings.ToLower(piece.word))
 	}
 	return strings.Join(words, " "), seq[len(seq)-1].many, joined
 }

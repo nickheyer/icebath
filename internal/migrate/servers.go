@@ -1,18 +1,17 @@
 package migrate
 
 import (
-	"regexp"
 	"slices"
 	"strings"
 )
 
 // Matches env-var references like ${NAME}, ${env:NAME}, or $NAME.
-var reference = regexp.MustCompile(`^\$(\{(env:)?[A-Za-z_][A-Za-z0-9_]*\}|[A-Za-z_][A-Za-z0-9_]*)$`)
+var reference = lazyRegexp(`^\$(\{(env:)?[A-Za-z_][A-Za-z0-9_]*\}|[A-Za-z_][A-Za-z0-9_]*)$`)
 
 // Reports whether an env var or header value is a literal secret rather than a variable reference.
 func secretValue(name, value string) bool {
 	value = strings.TrimSpace(value)
-	if value == "" || reference.MatchString(value) {
+	if value == "" || reference().MatchString(value) {
 		return false
 	}
 	if strings.EqualFold(name, "authorization") || strings.EqualFold(name, "proxy-authorization") || strings.EqualFold(name, "cookie") {

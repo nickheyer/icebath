@@ -22,6 +22,7 @@ type Rotating interface {
 
 // RenewsOnce reports whether account uses a single-use refresh token.
 func (r *Registry) RenewsOnce(account Account) bool {
+	account = r.withPending(account)
 	for _, registrant := range r.root().registrants {
 		if rotating, ok := registrant.(Rotating); ok && rotating.Rotates(account) {
 			return true

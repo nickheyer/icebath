@@ -329,3 +329,104 @@ func TestUnknownInstallerIsToldAsWritten(t *testing.T) {
 		t.Fatalf("unexpected blocker message: %q", told.say)
 	}
 }
+
+// TestEntriesOfBuiltInServersKeepTheirFileDetection verifies that a built-in server entry refuses the fields only custom servers have,
+// named in words, refuses unknown fields and accepts the fields every server has.
+func TestEntriesOfBuiltInServersKeepTheirFileDetection(t *testing.T) {
+	for field, want := range map[string]string{
+		lspconfig.Extensions:  "gopls uses built-in file detection, so its file types cannot be changed.",
+		lspconfig.RootMarkers: "gopls uses built-in file detection, so its project files cannot be changed.",
+		"surprise":            `Unknown language server setting "surprise".`,
+	} {
+		if err := checkEntry("gopls", map[string]any{field: []any{}}, nil); err == nil || err.Error() != want {
+			t.Errorf("checkEntry(gopls, %s) = %v, want %q", field, err, want)
+		}
+	}
+	if err := checkEntry("gopls", map[string]any{lspconfig.Env: map[string]any{"GOPROXY": "direct"}}, nil); err != nil {
+		t.Errorf("checkEntry(gopls, env) = %v, want it accepted", err)
+	}
+}
+
+// TestRecipesNameTheirInstallers verifies that server IDs map to their recipe keys and binaries, that installers are named for display,
+// that pip recipes are found by binary, and that Node package managers get their install arguments.
+func TestRecipesNameTheirInstallers(t *testing.T) {
+	for id, want := range map[string]string{"typescript": "typescript-language-server", "vue-language-server": "@vue/language-server",
+		"gopls": "gopls"} {
+		if got := recipeKey(id); got != want {
+			t.Errorf("recipeKey(%q) = %q, want %q", id, got, want)
+		}
+	}
+	for key, want := range map[string]string{"@vue/language-server": "vue-language-server", "dockerfile-language-server-nodejs": "docker-langserver",
+		"mystery": "mystery"} {
+		if got := binOf(key); got != want {
+			t.Errorf("binOf(%q) = %q, want %q", key, got, want)
+		}
+	}
+	for strategy, want := range map[string]string{npmInstall: "npm", goInstall: "Go", pipInstall: "pip", manualInstall: ""} {
+		if got := installer(strategy); got != want {
+			t.Errorf("installer(%q) = %q, want %q", strategy, got, want)
+		}
+	}
+	if !pipBinary("ty") || pipBinary("gopls") {
+		t.Error("pipBinary should find ty and not gopls")
+	}
+	if got := nodeArgs()["pnpm"]("/srv/lsp"); !slices.Equal(got, []string{"add", "--dir", "/srv/lsp"}) {
+		t.Errorf("pnpm install arguments = %v, want add --dir /srv/lsp", got)
+	}
+}
+
+// TestDiagnosticsReadTheirSeverity verifies that LSP severities are named with unknown ones read as errors, that tsserver categories
+// map to LSP severities, and that missing-attribute diagnostics are recognized for each Python type checker.
+func TestDiagnosticsReadTheirSeverity(t *testing.T) {
+	for severity, want := range map[int]string{0: "ERROR", 2: "WARN", 4: "HINT", 9: "ERROR"} {
+		if got := (diagnostic{Severity: severity, Message: "unused"}).format(); got != want+" [1:1] unused" {
+			t.Errorf("format with severity %d = %q, want %s [1:1] unused", severity, got, want)
+		}
+	}
+	for category, want := range map[string]int{"error": 1, "warning": 2, "suggestion": 4} {
+		if got, ok := tsSeverity(category); !ok || got != want {
+			t.Errorf("tsSeverity(%q) = %d, %v, want %d", category, got, ok, want)
+		}
+	}
+	if _, ok := tsSeverity("odd"); ok {
+		t.Error("tsSeverity knows the category odd")
+	}
+	for code, message := range map[string]string{"attr-defined": `"Foo" has no attribute "bar"`,
+		"missing-attribute":          "Foo has no attribute bar",
+		"reportAttributeAccessIssue": `Cannot access attribute "bar" for class "Foo": Attribute "bar" is unknown`} {
+		if !isMissingAttribute(diagnostic{Code: text(code), Message: text(message)}) {
+			t.Errorf("diagnostic %s %q is not a missing attribute", code, message)
+		}
+	}
+	if isMissingAttribute(diagnostic{Code: "attr-defined", Message: "is unknown"}) {
+		t.Error("attr-defined diagnostic without its marker is a missing attribute")
+	}
+}
+
+// TestServersKnowTheirLanguages verifies that files get their extension's language ID, compound extensions first and plain text
+// otherwise, that built-in servers are found by ID and extension, that compiler options removed in TypeScript 7 are found, and that the
+// client declares UTF-16 positions.
+func TestServersKnowTheirLanguages(t *testing.T) {
+	var none *server
+	for path, want := range map[string]string{"web/app.tsx": "typescriptreact", "views/home.blade.php": "blade", "main.go": "go",
+		"Makefile": "plaintext"} {
+		if got := none.languageFor(path); got != want {
+			t.Errorf("languageFor(%q) = %q, want %q", path, got, want)
+		}
+	}
+	if !builtin("gopls") || builtin("nope") || !builtinHandles(".rs") || builtinHandles(".nope") {
+		t.Error("built-in servers should include gopls and handle .rs, and nothing named nope or handling .nope")
+	}
+	for _, options := range []map[string]any{{"baseUrl": "."}, {"target": "ES5"}, {"esModuleInterop": false}} {
+		if !usesRemovedOption(options) {
+			t.Errorf("usesRemovedOption(%v) = false, want true", options)
+		}
+	}
+	if usesRemovedOption(map[string]any{"esModuleInterop": true, "target": "es2022", "strict": true}) || usesRemovedOption("not options") {
+		t.Error("usesRemovedOption found a removed option in supported options")
+	}
+	general, _ := capabilities()["general"].(map[string]any)
+	if encodings, _ := general["positionEncodings"].([]string); !slices.Equal(encodings, []string{"utf-16"}) {
+		t.Errorf("position encodings = %v, want utf-16", encodings)
+	}
+}

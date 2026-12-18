@@ -4,6 +4,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -72,7 +73,12 @@ func benchKind(code int, failure *provider.APIError, reason provider.Reason, res
 }
 
 // affordable matches credit-limit errors that state the remaining affordable output token count.
-var affordable = regexp.MustCompile(`(?i)can only afford\s+([0-9][0-9,]*)`)
+var affordable = lazyRegexp(`(?i)can only afford\s+([0-9][0-9,]*)`)
+
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 // Token safety margin and minimum useful output cap when lowering max_tokens.
 const (
@@ -82,7 +88,7 @@ const (
 
 // Affordable parses a credit-limit message and returns a lowered output token cap with margin, or false if below the minimum.
 func Affordable(message string) (int, bool) {
-	found := affordable.FindStringSubmatch(message)
+	found := affordable().FindStringSubmatch(message)
 	if found == nil {
 		return 0, false
 	}
@@ -207,7 +213,7 @@ func kept(account Account) []string {
 }
 
 // codeField extracts an error code or type field from JSON-formatted error text.
-var codeField = regexp.MustCompile(`"(?:code|type|error)"\s*:\s*"([a-z_]+)"`)
+var codeField = lazyRegexp(`"(?:code|type|error)"\s*:\s*"([a-z_]+)"`)
 
 // reasonOf extracts a normalized error code from failure's code, JSON body, or message text.
 func reasonOf(failure *provider.APIError) string {
@@ -223,7 +229,7 @@ func reasonOf(failure *provider.APIError) string {
 			return strings.ToLower(strings.TrimSpace(text))
 		}
 	}
-	if m := codeField.FindStringSubmatch(failure.Message); m != nil {
+	if m := codeField().FindStringSubmatch(failure.Message); m != nil {
 		return m[1]
 	}
 	return ""
@@ -242,19 +248,24 @@ func resets(failure *provider.APIError, fallback time.Time) time.Time {
 
 // Reset time patterns ordered from most specific (explicit delay fields) to general (duration phrases and timestamps).
 var (
-	quotaDelay    = regexp2.MustCompile(`quotaResetDelay[:\s"]+(\d+(?:\.\d+)?)(ms|s)`, regexp2.IgnoreCase)
-	retryAfter    = regexp2.MustCompile(`retry\s+(?:after\s+)?(\d+(?:\.\d+)?)\s*(?:sec|secs|seconds|s\b)`, regexp2.IgnoreCase)
-	resetsSeconds = regexp2.MustCompile(`resets_in_seconds\W{1,4}(\d+(?:\.\d+)?)`, regexp2.IgnoreCase)
-	resetsIn      = regexp2.MustCompile(`(?:resets?|try\s+again|retry|available(?:\s+again)?)\s+(?:in|after)\s+`+
+	quotaDelay    = lazyRegexp2(`quotaResetDelay[:\s"]+(\d+(?:\.\d+)?)(ms|s)`, regexp2.IgnoreCase)
+	retryAfter    = lazyRegexp2(`retry\s+(?:after\s+)?(\d+(?:\.\d+)?)\s*(?:sec|secs|seconds|s\b)`, regexp2.IgnoreCase)
+	resetsSeconds = lazyRegexp2(`resets_in_seconds\W{1,4}(\d+(?:\.\d+)?)`, regexp2.IgnoreCase)
+	resetsIn      = lazyRegexp2(`(?:resets?|try\s+again|retry|available(?:\s+again)?)\s+(?:in|after)\s+`+
 		`(?:(\d+(?:\.\d+)?)\s*(?:d|day|days)(?![a-z])\s*,?\s*)?`+
 		`(?:(\d+(?:\.\d+)?)\s*(?:h|hr|hrs|hour|hours)(?![a-z])\s*,?\s*)?`+
 		`(?:(\d+(?:\.\d+)?)\s*(?:m|min|mins|minute|minutes)(?![a-z])\s*,?\s*)?`+
 		`(?:(\d+(?:\.\d+)?)\s*(?:s|sec|secs|second|seconds)(?![a-z]))?`+
 		`(?:(\d+(?:\.\d+)?)\s*(?:ms|msec|milliseconds)(?![a-z]))?`, regexp2.IgnoreCase)
-	resetsAt = regexp2.MustCompile(`(?:resets?|try\s+again|retry|available(?:\s+again)?)\s+(?:at|on)\s+`+
+	resetsAt = lazyRegexp2(`(?:resets?|try\s+again|retry|available(?:\s+again)?)\s+(?:at|on)\s+`+
 		`(?:(\d{4}-\d{2}-\d{2}[t ]\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:z|[+-]\d{2}:?\d{2})?)`+
 		`|(\d{1,2})(?::(\d{2}))?\s*(am|pm|a\.m\.|p\.m\.)?(?:\s*\(?(utc|gmt|z)\)?)?)(?![\d:])`, regexp2.IgnoreCase)
 )
+
+// lazyRegexp2 returns an accessor that compiles expr with options on first use and returns the same regexp on every call.
+func lazyRegexp2(expr string, options regexp2.RegexOptions) func() *regexp2.Regexp {
+	return sync.OnceValue(func() *regexp2.Regexp { return regexp2.MustCompile(expr, options) })
+}
 
 // Delay parses a rate-limit wait duration from message, returning false if none is found.
 func Delay(message string) (time.Duration, bool) {
@@ -265,17 +276,17 @@ func Delay(message string) (time.Duration, bool) {
 		re   *regexp2.Regexp
 		wait func(m *regexp2.Match) (float64, bool)
 	}{
-		{quotaDelay, func(m *regexp2.Match) (float64, bool) {
+		{quotaDelay(), func(m *regexp2.Match) (float64, bool) {
 			value := number(group(m, 1))
 			if strings.EqualFold(group(m, 2), "ms") {
 				value /= 1000
 			}
 			return value, true
 		}},
-		{retryAfter, func(m *regexp2.Match) (float64, bool) { return number(group(m, 1)), true }},
-		{resetsSeconds, func(m *regexp2.Match) (float64, bool) { return number(group(m, 1)), true }},
-		{resetsIn, spanOf},
-		{resetsAt, instantOf},
+		{retryAfter(), func(m *regexp2.Match) (float64, bool) { return number(group(m, 1)), true }},
+		{resetsSeconds(), func(m *regexp2.Match) (float64, bool) { return number(group(m, 1)), true }},
+		{resetsIn(), spanOf},
+		{resetsAt(), instantOf},
 	}
 	for _, way := range ways {
 		for m, _ := way.re.FindStringMatch(message); m != nil; m, _ = way.re.FindNextMatch(m) {

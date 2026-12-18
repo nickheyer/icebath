@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -43,7 +44,9 @@ const (
 var opensslBuilds = []string{"cryptography"}
 
 // Visual Studio components providing the C/C++ compiler for each Windows architecture.
-var vcComponent = map[string]string{"x64": "Microsoft.VisualStudio.Component.VC.Tools.x86.x64", "arm64": "Microsoft.VisualStudio.Component.VC.Tools.ARM64"}
+var vcComponent = sync.OnceValue(func() map[string]string {
+	return map[string]string{"x64": "Microsoft.VisualStudio.Component.VC.Tools.x86.x64", "arm64": "Microsoft.VisualStudio.Component.VC.Tools.ARM64"}
+})
 
 // nativeEnvironment prepares the native build tools set e needs to compile from source on target and returns the build environment.
 // On Windows that means a Visual Studio C/C++ toolset, installed when missing; on ARM64 it also means the toolset's developer
@@ -203,7 +206,7 @@ func (b *builder) visualStudio(arch string, clang bool) (string, error) {
 		return "", b.failure(err.Error(), "")
 	}
 	args := []string{"--passive", "--wait", "--norestart", "--nocache", "--add", "Microsoft.VisualStudio.Workload.VCTools", "--includeRecommended",
-		"--add", vcComponent[arch]}
+		"--add", vcComponent()[arch]}
 	if clang {
 		args = append(args, "--add", "Microsoft.VisualStudio.Component.VC.Llvm.Clang")
 	}
@@ -235,7 +238,7 @@ func findVisualStudio(ctx context.Context, arch string) string {
 	if locator == "" {
 		return ""
 	}
-	out, err := proc.Helper(ctx, nil, locator, "-latest", "-products", "*", "-requires", vcComponent[arch], "-property", "installationPath").Output()
+	out, err := proc.Helper(ctx, nil, locator, "-latest", "-products", "*", "-requires", vcComponent()[arch], "-property", "installationPath").Output()
 	if err != nil {
 		return ""
 	}

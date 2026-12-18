@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/dlclark/regexp2/v2"
 
@@ -135,15 +136,17 @@ func Preview(result string) string {
 	return strings.Join(strings.Fields(text), " ")
 }
 
-// barePath matches unquoted filesystem paths with extensions that chat clients might auto-attach.
-var barePath = regexp2.MustCompile(`(?<![/:\p{L}\p{N}_.` + "`" + `])(?:~/|/|[A-Za-z]:[/\\])(?:[\p{L}\p{N}_.\-]+[/\\])*[\p{L}\p{N}_.\-]+\.[\p{L}\p{N}_]+`)
+// barePath matches unquoted filesystem paths with extensions that chat clients might auto-attach, compiled on first use.
+var barePath = sync.OnceValue(func() *regexp2.Regexp {
+	return regexp2.MustCompile(`(?<![/:\p{L}\p{N}_.` + "`" + `])(?:~/|/|[A-Za-z]:[/\\])(?:[\p{L}\p{N}_.\-]+[/\\])*[\p{L}\p{N}_.\-]+\.[\p{L}\p{N}_]+`)
+})
 
 // Neutral wraps bare file paths in backticks so chat apps do not auto-attach them.
 func Neutral(text string) string {
 	if text == "" {
 		return text
 	}
-	out, err := barePath.ReplaceFunc(text, func(m regexp2.Match) string { return "`" + m.String() + "`" }, -1, -1)
+	out, err := barePath().ReplaceFunc(text, func(m regexp2.Match) string { return "`" + m.String() + "`" }, -1, -1)
 	if err != nil {
 		return text
 	}

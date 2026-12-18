@@ -673,20 +673,23 @@ func (s *scope) resync(ss *session) bool {
 }
 
 // ensureTab returns the task session, opening a new tab at the given URL if needed.
-func (s *scope) ensureTab(task, at string) (*session, error) {
+// ensureTab creates a tab for task if none is open and returns the session and creation payload.
+func (s *scope) ensureTab(task, at string) (*session, any, error) {
 	ss := s.session(task)
+	var data any
 	if !ss.hasTab() {
-		data, err := s.post("/tabs", map[string]any{"userId": ss.userID, "listItemId": ss.sessionKey, "url": at}, commandTimeout)
+		var err error
+		data, err = s.post("/tabs", map[string]any{"userId": ss.userID, "listItemId": ss.sessionKey, "url": at}, commandTimeout)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		id, err := field(data, "tabId", nil)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		ss.setTab(id)
 	}
-	return ss, nil
+	return ss, data, nil
 }
 
 // drop removes and returns the cached session for task.

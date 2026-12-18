@@ -4,10 +4,10 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/dlclark/regexp2/v2"
 	"golang.org/x/text/unicode/norm"
@@ -53,7 +53,7 @@ type Reader struct {
 	policy  *regexp2.Regexp
 	// Patterns of this reader's credential rules.
 	credentials []string
-	// Compiled dangerous rules configured with this reader's policy and credential rules.
+	// Compiled dangerous rules configured with this reader's policy and credential rules, nil until the reader first walks them
 	rules []compiled
 	// Cache mapping commands to whether their hardline scan completed within budget.
 	scans map[string]bool
@@ -64,21 +64,32 @@ type Reader struct {
 }
 
 // Default policy rule matching -p and --profile without plugin-specific launch flags.
-var basePolicy = PolicyRule(nil)
+var basePolicy = sync.OnceValue(func() *regexp2.Regexp { return PolicyRule(nil) })
 
-// New returns a Reader configured with o.
+// New returns a Reader configured with o. Rules compile when the reader first reads a command, never here.
 func New(o Options) *Reader {
-	r := &Reader{profile: o.Profile, icebath: icebathFolds(o.Homes), user: userFolds(), policy: o.Policy, rules: slices.Clone(dangerous),
+	return &Reader{profile: o.Profile, icebath: icebathFolds(o.Homes), user: userFolds(), policy: o.Policy,
 		credentials: []string{credentialDeleting(o.Secrets), credentialOverwriting(o.Secrets)}, scans: map[string]bool{}, denials: map[string]string{},
 		carried: o.Carried}
-	if r.policy == nil {
-		r.policy = basePolicy
-	} else {
-		r.rules[policyRow].match = policyMatch(r.policy)
+}
+
+// table returns the dangerous rules with the reader's policy and credential rules in their rows.
+func (r *Reader) table() []compiled {
+	if r.rules == nil {
+		r.rules = slices.Clone(dangerous())
+		r.rules[policyRow].match = policyMatch(r.policyRule())
+		r.rules[deleteRow].match = credentialMatch(r.credentials[0])
+		r.rules[overwriteRow].match = credentialMatch(r.credentials[1])
 	}
-	r.rules[deleteRow].match = credentialMatch(r.credentials[0])
-	r.rules[overwriteRow].match = credentialMatch(r.credentials[1])
-	return r
+	return r.rules
+}
+
+// policyRule returns the policy rule the reader was given, or the default one.
+func (r *Reader) policyRule() *regexp2.Regexp {
+	if r.policy == nil {
+		return basePolicy()
+	}
+	return r.policy
 }
 
 // Kinds returns every unique dangerous rule description eligible for the allowlist.
@@ -99,7 +110,7 @@ func RemoteKinds() []string {
 
 // Key returns a cache key capturing the reader's profile, policy pattern, and home-directory folds.
 func (r *Reader) Key() string {
-	parts := append([]string{r.profile, r.policy.String()}, r.credentials...)
+	parts := append([]string{r.profile, r.policyRule().String()}, r.credentials...)
 	for _, f := range slices.Concat(r.icebath, r.user) {
 		parts = append(parts, f.replacement, f.re.String(), strconv.FormatBool(f.bare), strconv.FormatBool(f.spelled))
 	}
@@ -118,10 +129,10 @@ func (r *Reader) FoldHomes(command string) string {
 
 // Fallback command-start patterns used when the full lexer budget is exhausted (unquoted mode preserves ${ so ${HOME} stays intact).
 var (
-	fallbackStarts   = regexp2.MustCompile(dialect(`\$\(|[;&|(){}`+"`"+`'"\n]|(?<![\w./-])(?:if|then|else|elif|do|while|until|!)(?=\s)`), regexp2.None)
-	fallbackUnquoted = regexp2.MustCompile(dialect(`\$\(|[;&|()`+"`"+`\n]|(?<!\$)\{|\}|(?<![\w./-])(?:if|then|else|elif|do|while|until|!)(?=\s)`), regexp2.None)
+	fallbackStarts   = python(`\$\(|[;&|(){}`+"`"+`'"\n]|(?<![\w./-])(?:if|then|else|elif|do|while|until|!)(?=\s)`, regexp2.None)
+	fallbackUnquoted = python(`\$\(|[;&|()`+"`"+`\n]|(?<!\$)\{|\}|(?<![\w./-])(?:if|then|else|elif|do|while|until|!)(?=\s)`, regexp2.None)
 	unquote          = strings.NewReplacer("'", "", `"`, "")
-	scratchName      = regexp.MustCompile(`\Aicebath-(?:verify|ad-hoc)-[A-Za-z0-9_.-]+\z`)
+	scratchName      = native(`\Aicebath-(?:verify|ad-hoc)-[A-Za-z0-9_.-]+\z`)
 )
 
 // Hardline returns the first matched hardline rule description, or empty if none matches.
@@ -225,9 +236,9 @@ func (r *Reader) hardline(l shell.Lexer, command string) string {
 		}
 	}
 	// Only allow -WhatIf exemptions when every guarded cmdlet previews independently on the raw command.
-	table := hardline
+	table := hardline()
 	if strings.Contains(pythonLowerName(command), "whatif") && !whatIfPreviewIsReal(command) {
-		table = hardlineNoWhatIf
+		table = hardlineNoWhatIf()
 	}
 	var capped []string
 	for variant := range l.HardlineVariants(command, floors{r: r}, &capped) {
@@ -262,8 +273,8 @@ func (r *Reader) fallback(command string) string {
 	for _, text := range []string{command, shell.ExpandANSIC(command), r.normalize(shell.Lexer{}, command)} {
 		lowered := pythonLowerName(text)
 		unquoted := unquote.Replace(lowered)
-		for _, variant := range []string{lowered, breakStarts(fallbackStarts, lowered), unquoted, breakStarts(fallbackUnquoted, unquoted)} {
-			for _, c := range hardline {
+		for _, variant := range []string{lowered, breakStarts(fallbackStarts(), lowered), unquoted, breakStarts(fallbackUnquoted(), unquoted)} {
+			for _, c := range hardline() {
 				if fires(shell.Lexer{}, c, variant) {
 					return c.description
 				}
@@ -302,9 +313,9 @@ func (r *Reader) walkDangerous(l shell.Lexer, command string, only map[string]bo
 			}
 		}
 	}
-	rules := r.rules
+	rules := r.table()
 	if only != nil {
-		rules = slices.DeleteFunc(slices.Clone(r.rules), func(c compiled) bool { return !only[c.description] })
+		rules = slices.DeleteFunc(slices.Clone(rules), func(c compiled) bool { return !only[c.description] })
 	}
 	var capped []string
 	for variant := range r.variantSeq(l, command, 0, &capped, false) {
@@ -334,7 +345,7 @@ func (r *Reader) walkDangerous(l shell.Lexer, command string, only map[string]bo
 	}
 	if only != nil {
 		// Check variation selectors on raw input before NFKC folds base symbols.
-		if only[InvisibleUnicode] && matches(hiddenSelectors, command) {
+		if only[InvisibleUnicode] && matches(hiddenSelectors(), command) {
 			each(InvisibleUnicode)
 		}
 		return
@@ -348,7 +359,7 @@ func (r *Reader) walkDangerous(l shell.Lexer, command string, only map[string]bo
 	if ContainsLifecycle(command, r.profile) && !each(lifecycleSplice) {
 		return
 	}
-	if matches(hiddenSelectors, command) {
+	if matches(hiddenSelectors(), command) {
 		each(InvisibleUnicode)
 	}
 }
@@ -371,5 +382,5 @@ func scratchCleanup(command string) bool {
 	}
 	operand, temp := argv[2], fsx.Resolved(os.TempDir())
 	name := filepath.Base(operand)
-	return operand == filepath.Join(temp, name) && filepath.Dir(fsx.Resolved(operand)) == temp && scratchName.MatchString(name)
+	return operand == filepath.Join(temp, name) && filepath.Dir(fsx.Resolved(operand)) == temp && scratchName().MatchString(name)
 }

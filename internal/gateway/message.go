@@ -155,7 +155,7 @@ type Message struct {
 	Context []Message
 	// Taken, when set, is called once: with nil when the message reached its session or was dropped for good, or with the error that
 	// kept it from its session. A transport that redelivers unacknowledged messages acknowledges only the ones taken.
-	Taken func(error)
+	Taken func(error) `json:"-"`
 	// Redelivers is true when the transport answers its chat app only after Taken reports, so a delivery refused as retryable
 	// (ErrUnavailable) is delivered again by the chat app instead of being refused in the chat (parked.go).
 	Redelivers bool
@@ -509,6 +509,8 @@ type Holder interface {
 // Pending is implemented by connections that complete interactive sign-in or provisioning (such as scanning a QR code or
 // entering a device code) asynchronously before becoming Connected.
 type Pending interface {
+	// Ready returns a channel closed when provisioning ends. On failure the connection calls Link.Lost before closing it, so a closed
+	// channel with the link still connecting means success.
 	Ready() <-chan struct{}
 }
 

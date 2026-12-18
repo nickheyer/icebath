@@ -7,6 +7,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"mime"
 	"mime/multipart"
@@ -20,6 +22,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/gateway"
 	"github.com/nickheyer/icebath/v2/internal/gateway/gatewaytest"
+	"github.com/nickheyer/icebath/v2/internal/gateway/wire"
 	cloudconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/whatsappcloud/config"
 )
 
@@ -259,5 +262,52 @@ func TestTokenRefused(t *testing.T) {
 	link, _ := gatewaytest.Link(t, cfg, platform)
 	if _, err := platform.Connect(context.Background(), link); err == nil || !strings.Contains(err.Error(), "access token") {
 		t.Errorf("invalid token err = %v", err)
+	}
+}
+
+// TestRefusalCodes verifies Graph API error codes sort into unreachable recipients, other permanent refusals, and retried rate limits.
+func TestRefusalCodes(t *testing.T) {
+	for code, want := range map[int]struct{ refused, gone bool }{
+		131026: {true, true}, 131030: {true, true}, 131021: {true, true}, 131047: {true, false}, 131049: {true, false},
+		131051: {true, false}, 130472: {true, false}, 4: {false, false}, 131056: {false, false}, 1: {false, false},
+	} {
+		err := refused(&wire.Error{Status: http.StatusBadRequest, Body: fmt.Sprintf(`{"error":{"message":"m","code":%d}}`, code)})
+		held, ok := errors.AsType[*gateway.Refusal](err)
+		if ok != want.refused || ok && held.Gone != want.gone {
+			t.Errorf("refused(code %d) = %#v, want refused %t and gone %t", code, err, want.refused, want.gone)
+		}
+	}
+	for code, want := range map[int]bool{4: true, 80007: true, 130429: true, 131056: true, 2: true, 131016: true, 133004: true, 1: false,
+		131047: false} {
+		if got := (&refusal{Status: http.StatusBadRequest, Code: code}).passes(); got != want {
+			t.Errorf("code %d passes = %t, want %t", code, got, want)
+		}
+	}
+	if !(&refusal{Status: http.StatusTooManyRequests, Code: 1}).passes() || (&refusal{Status: http.StatusBadGateway, Code: 131026}).passes() {
+		t.Error("an HTTP 429 must be retried, and a permanent code must never be retried at any status")
+	}
+}
+
+// TestShapeMediaTypes verifies outgoing files keep their Cloud API media type only for accepted MIME types and sizes.
+func TestShapeMediaTypes(t *testing.T) {
+	for _, c := range []struct {
+		file gateway.File
+		kind string
+		mime string
+	}{
+		{gateway.File{Kind: gateway.Image, Name: "a.png", Size: 1 << 20}, "image", "image/png"},
+		{gateway.File{Kind: gateway.Image, Name: "a.gif", Size: 1 << 20}, "document", "image/gif"},
+		{gateway.File{Kind: gateway.Image, Name: "a.jpg", Size: 6 << 20}, "document", "image/jpeg"},
+		{gateway.File{Kind: gateway.Voice, Name: "a.opus", Size: 1 << 10}, "audio", "audio/ogg"},
+		{gateway.File{Kind: gateway.Video, Name: "a.3gp", Size: 1 << 20}, "video", "video/3gpp"},
+		{gateway.File{Kind: gateway.Sticker, Name: "a.webp", Size: 200 << 10}, "document", "image/webp"},
+	} {
+		how, err := shape(c.file)
+		if err != nil || how.kind != c.kind || how.mime != c.mime {
+			t.Errorf("shape(%s) = %+v, %v, want kind %s and MIME %s", c.file.Name, how, err, c.kind, c.mime)
+		}
+	}
+	if _, err := shape(gateway.File{Kind: gateway.Document, Name: "a.bin", Size: 101 << 20}); err == nil {
+		t.Error("a file over the 100 MB document limit was accepted")
 	}
 }

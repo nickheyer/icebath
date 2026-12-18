@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"go.yaml.in/yaml/v3"
@@ -68,20 +69,22 @@ const (
 	onAccountExhausted = "on_account_exhausted"
 )
 
-// heard maps hook folder events to internal hook points.
-var heard = map[string]string{
-	GatewayStartup:   onGatewayStartup,
-	SessionStart:     onSessionStart,
-	SessionEnd:       onSessionEnd,
-	SessionReset:     onSessionReset,
-	AgentStart:       preLLMCall,
-	AgentStep:        preAPIRequest,
-	AgentEnd:         postLLMCall,
-	ReactionAdded:    platformEvent,
-	ReactionRemoved:  platformEvent,
-	SessionCompress:  postCompaction,
-	AccountExhausted: onAccountExhausted,
-}
+// heard maps hook folder events to internal hook points, built on first use.
+var heard = sync.OnceValue(func() map[string]string {
+	return map[string]string{
+		GatewayStartup:   onGatewayStartup,
+		SessionStart:     onSessionStart,
+		SessionEnd:       onSessionEnd,
+		SessionReset:     onSessionReset,
+		AgentStart:       preLLMCall,
+		AgentStep:        preAPIRequest,
+		AgentEnd:         postLLMCall,
+		ReactionAdded:    platformEvent,
+		ReactionRemoved:  platformEvent,
+		SessionCompress:  postCompaction,
+		AccountExhausted: onAccountExhausted,
+	}
+})
 
 // Events returns supported hook folder event names in display order.
 func Events() []string {
@@ -267,7 +270,7 @@ func eventNames(value any, base string) ([]string, error) {
 
 // eventOf resolves a manifest event name or wildcard to icebath hook points.
 func eventOf(name string, known func(point string) bool) (Event, bool) {
-	if point, ok := heard[name]; ok {
+	if point, ok := heard()[name]; ok {
 		return Event{Name: name, Points: []string{point}, Folder: true}, true
 	}
 	if command, ok := strings.CutPrefix(name, CommandOf); ok && command != "*" {
@@ -292,9 +295,10 @@ func partPoints(part string) []string {
 	if part == strings.TrimSuffix(CommandOf, ":") {
 		return []string{preCommand}
 	}
+	points := heard()
 	for _, event := range Events() {
 		if before, _, _ := strings.Cut(event, ":"); before == part {
-			if point := heard[event]; !slices.Contains(out, point) {
+			if point := points[event]; !slices.Contains(out, point) {
 				out = append(out, point)
 			}
 		}
@@ -341,7 +345,7 @@ func seconds(value any, base string) (int, string) {
 	return int(n), ""
 }
 
-// sealed hashes HOOK.yaml and any existing script files referenced by argv.
+// sealed hashes HOOK.yaml and existing script files referenced by argv, using relative paths inside dir so moving keeps the digest.
 func sealed(manifest string, data []byte, dir string, argv []string) ([]string, string) {
 	sum := sha256.New()
 	sum.Write([]byte(Manifest + "\x00"))
@@ -359,8 +363,12 @@ func sealed(manifest string, data []byte, dir string, argv []string) ([]string, 
 		if err != nil {
 			continue
 		}
+		name := path
+		if rel, err := filepath.Rel(dir, path); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel) {
+			name = filepath.ToSlash(rel)
+		}
 		files = append(files, path)
-		sum.Write([]byte("\x00" + path + "\x00"))
+		sum.Write([]byte("\x00" + name + "\x00"))
 		sum.Write(held)
 	}
 	return files, hex.EncodeToString(sum.Sum(nil))
@@ -447,7 +455,7 @@ func Fired(point string, fields map[string]any) (string, bool) {
 		}
 		return ReactionAdded, true
 	}
-	for event, heardOn := range heard {
+	for event, heardOn := range heard() {
 		if heardOn == point && !strings.HasPrefix(event, "reaction:") {
 			return event, true
 		}

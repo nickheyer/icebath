@@ -42,7 +42,7 @@ func Decode(r io.Reader) (image.Image, error) {
 
 	// Fall back to the pure-Go decoder when libheif fails (for example, unrecognized brands or missing HEVC support).
 	var img image.Image
-	if dynamic && !ForceGoMode {
+	if !ForceGoMode && bind() == nil {
 		img, err = decodeDynamicFirst(data)
 		if err != nil {
 			img, err = decodePure(data)
@@ -94,7 +94,7 @@ func DecodeAll(r io.Reader) (*HEIC, error) {
 		return nil, fmt.Errorf("heic: read: %w", err)
 	}
 
-	if dynamic && !ForceGoMode {
+	if !ForceGoMode && bind() == nil {
 		if h, err := decodeDynamicAll(data); err == nil {
 			return h, nil
 		}
@@ -117,7 +117,7 @@ func DecodeConfig(r io.Reader) (image.Config, error) {
 // config returns the image dimensions and color model from header bytes, using libheif when loaded
 // and falling back to sequence metadata or the pure-Go decoder.
 func config(data []byte) (image.Config, error) {
-	if !dynamic || ForceGoMode {
+	if ForceGoMode || bind() != nil {
 		return pureConfig(data)
 	}
 
@@ -136,9 +136,9 @@ func config(data []byte) (image.Config, error) {
 // It is not safe to modify concurrently with decoding.
 var ForceGoMode bool
 
-// Dynamic returns the error, if any, from opening the libheif shared library.
+// Dynamic returns the error, if any, from opening the libheif shared library, which the first call to it or to a decode function opens.
 func Dynamic() error {
-	return dynamicErr
+	return bind()
 }
 
 const (

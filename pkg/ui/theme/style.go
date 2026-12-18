@@ -7,23 +7,35 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/nickheyer/icebath/v2/pkg/stylefile"
 )
 
-// painted maps style-file color keys to Theme field indices.
-var painted = fields(reflect.TypeFor[Theme](), stylefile.Parts())
+// painted maps style-file color keys to Theme field indices, built on first use.
+var painted = sync.OnceValue(func() map[string]int { return fields(reflect.TypeFor[Theme](), stylefile.Parts()) })
 
-// drawn maps style-file glyph keys to Glyphs field indices.
-var drawn = fields(reflect.TypeFor[Glyphs](), slices.Collect(maps.Keys(stylefile.Glyphs())))
+// drawn maps style-file glyph keys to Glyphs field indices, built on first use.
+var drawn = sync.OnceValue(func() map[string]int {
+	return fields(reflect.TypeFor[Glyphs](), slices.Collect(maps.Keys(stylefile.Glyphs())))
+})
 
-// fields maps folded key names to struct field indices on t, ignoring unknown keys.
+// fields maps each key name to the index of the t field whose folded name equals the folded key, skipping unknown keys and keys that
+// fold to more than one field.
 func fields(t reflect.Type, names []string) map[string]int {
+	at := make(map[string]int, t.NumField())
+	for i := range t.NumField() {
+		folded := stylefile.Fold(t.Field(i).Name)
+		if _, twice := at[folded]; twice {
+			at[folded] = -1
+			continue
+		}
+		at[folded] = i
+	}
 	out := make(map[string]int, len(names))
 	for _, name := range names {
-		field, ok := t.FieldByNameFunc(func(field string) bool { return stylefile.Fold(field) == stylefile.Fold(name) })
-		if ok && len(field.Index) == 1 {
-			out[name] = field.Index[0]
+		if i, ok := at[stylefile.Fold(name)]; ok && i >= 0 {
+			out[name] = i
 		}
 	}
 	return out
@@ -41,7 +53,7 @@ func Parse(fallback string, data []byte) (Theme, error) {
 	look.About = cmp.Or(file.About, "Custom style")
 	colors := reflect.ValueOf(&look).Elem()
 	for part, c := range file.Colors {
-		if i, ok := painted[part]; ok {
+		if i, ok := painted()[part]; ok {
 			colors.Field(i).Set(reflect.ValueOf(paint(c)))
 		}
 	}
@@ -53,7 +65,7 @@ func Parse(fallback string, data []byte) (Theme, error) {
 	}
 	glyphs := reflect.ValueOf(&look.Glyphs).Elem()
 	for name, glyph := range file.Glyphs {
-		i, ok := drawn[name]
+		i, ok := drawn()[name]
 		if !ok {
 			continue
 		}
@@ -72,7 +84,7 @@ func Parse(fallback string, data []byte) (Theme, error) {
 
 // Part returns the Theme color for a style-file color key (such as "accent" or "text_dim"), or false if unset.
 func (t Theme) Part(name string) (color.Color, bool) {
-	i, ok := painted[strings.ToLower(strings.TrimSpace(name))]
+	i, ok := painted()[strings.ToLower(strings.TrimSpace(name))]
 	if !ok {
 		return nil, false
 	}

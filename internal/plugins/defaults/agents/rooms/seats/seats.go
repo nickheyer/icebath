@@ -285,7 +285,7 @@ func (s *Seats) Offer(ctx context.Context, cfg *config.Config, token string, fil
 		return room.GuestFile{}, err
 	}
 	if s.host != nil && s.host.Held(claims.Profile) != "" {
-		return room.GuestFile{}, room.ErrBusy
+		return room.GuestFile{}, room.ErrPaused
 	}
 	return s.store.BeginGuest(ctx, claims.Scope(), room.GuestFile{Name: file.Name, Kind: file.Kind, Mime: file.Mime, Size: file.Size,
 		SHA256: file.SHA256})
@@ -298,7 +298,7 @@ func (s *Seats) Chunk(ctx context.Context, cfg *config.Config, token, id string,
 		return room.GuestFile{}, err
 	}
 	if s.host != nil && s.host.Held(claims.Profile) != "" {
-		return room.GuestFile{}, room.ErrBusy
+		return room.GuestFile{}, room.ErrPaused
 	}
 	return s.store.ChunkGuest(ctx, claims.Scope(), id, offset, data)
 }
@@ -341,7 +341,7 @@ func (s *Seats) Dispatch(ctx context.Context, cfg *config.Config, token, key str
 		return kept, true, nil
 	}
 	if s.host != nil && s.host.Held(claims.Profile) != "" {
-		return room.GuestRun{}, false, room.ErrBusy
+		return room.GuestRun{}, false, room.ErrPaused
 	}
 	catalog, err := s.Catalog(ctx, cfg)
 	if err != nil {

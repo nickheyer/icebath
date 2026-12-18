@@ -193,3 +193,8 @@
 "VISUAL LINE": "ビジュアル 行"
 "recording @%s": "記録中 @%s"
 "No match for %s.": "%s に一致するものはありません。"
+"%s is not a regular file.": "%s は通常のファイルではありません。"
+"Some shortcuts were not applied. %s": "一部のショートカットが適用されませんでした。%s"
+"%s does not exist.": "%s は存在しません。"
+"You do not have permission to open %s.": "%s を開く権限がありません。"
+"%s could not be opened.": "%s を開けませんでした。"

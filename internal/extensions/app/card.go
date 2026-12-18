@@ -7,6 +7,7 @@ import (
 	"image/color"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -146,7 +147,7 @@ func (c *widgetCard) turned() bool {
 func (c *widgetCard) spinner(t theme.Theme) string { return cards.Spinning(cards.Loading, c.opened, t) }
 
 // place returns the ambient widget zone around the transcript.
-func (c *widgetCard) place() string { return cmp.Or(places[c.spec.GetZone()], toolsapp.TopRight) }
+func (c *widgetCard) place() string { return cmp.Or(places()[c.spec.GetZone()], toolsapp.TopRight) }
 
 // every returns the widget refresh interval, or zero if auto-refresh is disabled.
 func (c *widgetCard) every() time.Duration { return c.spec.GetRefresh().AsDuration() }
@@ -523,7 +524,7 @@ func keyOf(press tea.KeyPressMsg) *protocolv1.Key {
 // View renders the modal widget padded with space.Lead and space.Rail, adding a scrollbar when wide enough.
 func (c *widgetCard) View(width, height int) string {
 	t := c.shelf.kit.Env.Theme
-	cols, at := width-space.Lead-space.Rail, lead
+	cols, at := width-space.Lead-space.Rail, lead()
 	railed := width >= render.ScrollbarWidth && cols >= 1
 	if !railed {
 		cols, at = max(width, 1), ""
@@ -548,10 +549,10 @@ func (c *widgetCard) View(width, height int) string {
 }
 
 // lead is the leading blank indent matching space.Lead.
-var lead = strings.Repeat(" ", space.Lead)
+var lead = sync.OnceValue(func() string { return strings.Repeat(" ", space.Lead) })
 
 // flat normalizes newlines and tabs in span text to single spaces so spans stay single-line.
-var flat = strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ", "\t", " ")
+var flat = sync.OnceValue(func() *strings.Replacer { return strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ", "\t", " ") })
 
 // linesAt renders and caches styled widget lines and graphics for the given dimensions and theme.
 func (c *widgetCard) linesAt(cols, rows int, t theme.Theme) []string {
@@ -560,6 +561,7 @@ func (c *widgetCard) linesAt(cols, rows int, t theme.Theme) []string {
 		return c.lines.lines
 	}
 	var out []string
+	flatten := flat()
 	for _, line := range c.view.GetLines() {
 		if picture := line.GetPicture(); len(picture) > 0 {
 			if g != nil && !t.Plain {
@@ -570,7 +572,7 @@ func (c *widgetCard) linesAt(cols, rows int, t theme.Theme) []string {
 		}
 		var b strings.Builder
 		for _, span := range line.GetSpans() {
-			b.WriteString(c.shelf.spanStyles.of(span, t).Render(flat.Replace(ansi.Strip(span.GetText()))))
+			b.WriteString(c.shelf.spanStyles.of(span, t).Render(flatten.Replace(ansi.Strip(span.GetText()))))
 		}
 		out = append(out, strings.Split(render.Wrap(b.String(), cols), "\n")...)
 	}

@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"time"
 
 	"github.com/rs/zerolog/log"
@@ -53,6 +54,20 @@ func Settled(cfg *config.Config) home.Home {
 	return h
 }
 
+// Kept returns the Kept that Settled reports for cfg: who keeps file and directory modes, or "" when icebath sets them itself. It reads
+// only what decides that answer, so it never checks the owner of the data folder or the container image, and it asks for the working
+// directory, the package manager and the container only when the answer depends on them.
+func Kept(cfg *config.Config) string {
+	user, _ := os.UserHomeDir()
+	configured, _ := os.UserConfigDir()
+	cwd := func() string {
+		dir, _ := os.Getwd()
+		return dir
+	}
+	return home.Kept(home.Facts{Getenv: os.Getenv, User: user, Config: configured, Windows: runtime.GOOS == "windows"}, cwd,
+		cfg.ManagedSystem, proc.Contained)
+}
+
 // folders lists the icebath root, profiles directory, profile directories, and their immediate subdirectories, excluding symlinks below root.
 func folders(root string) []string {
 	if operatorLinked(root, root) {
@@ -64,9 +79,10 @@ func folders(root string) []string {
 	if !operatorLinked(root, profilesDir) {
 		if entries, err := os.ReadDir(profilesDir); err == nil {
 			out = append(out, profilesDir)
+			shaped := id()
 			for _, entry := range entries {
 				dir := filepath.Join(profilesDir, entry.Name())
-				if entry.IsDir() && id.MatchString(entry.Name()) && !operatorLinked(root, dir) {
+				if entry.IsDir() && shaped.MatchString(entry.Name()) && !operatorLinked(root, dir) {
 					profiles = append(profiles, dir)
 				}
 			}
@@ -136,12 +152,34 @@ func Unsettled(cfg *config.Config, most int) []string {
 	return out
 }
 
-// Settle applies the resolved directory permissions and ownership across the home tree, returning the count changed and any errors.
-func Settle(cfg *config.Config, lease *launch.Startup) (int, []string) {
-	h := Settled(cfg)
+// opened lists the icebath folder root and its profiles folder the way folders lists them, without listing either folder.
+func opened(root string) []string {
+	if operatorLinked(root, root) {
+		return nil
+	}
+	out := []string{root}
+	if profilesDir := filepath.Join(root, "profiles"); !operatorLinked(root, profilesDir) && readable(profilesDir) {
+		out = append(out, profilesDir)
+	}
+	return out
+}
+
+// readable reports whether dir opens for reading, as listing it needs.
+func readable(dir string) bool {
+	f, err := os.Open(dir)
+	if err != nil {
+		return false
+	}
+	f.Close()
+	return true
+}
+
+// secureAll applies h's mode and ownership to every folder in dirs, returning the count changed and a sentence for each it could not
+// update.
+func secureAll(h home.Home, dirs []string) (int, []string) {
 	changed := 0
 	var problems []string
-	for _, dir := range folders(cfg.Dir()) {
+	for _, dir := range dirs {
 		did, err := secure(h, dir)
 		if err != nil {
 			problems = append(problems, "Failed to update permissions or ownership on "+dir+": "+err.Error()+".")
@@ -151,6 +189,13 @@ func Settle(cfg *config.Config, lease *launch.Startup) (int, []string) {
 			changed++
 		}
 	}
+	return changed, problems
+}
+
+// Settle applies the resolved directory permissions and ownership across the home tree, returning the count changed and any errors.
+func Settle(cfg *config.Config, lease *launch.Startup) (int, []string) {
+	h := Settled(cfg)
+	changed, problems := secureAll(h, folders(cfg.Dir()))
 	if h.Owned() && os.Geteuid() == 0 {
 		given, left, err := give(cfg.Dir(), h.UID, h.GID, lease)
 		switch {
@@ -172,13 +217,68 @@ func Settle(cfg *config.Config, lease *launch.Startup) (int, []string) {
 	return changed, problems
 }
 
-// settle resolves and applies directory permissions and ownership on load, logging any warnings or changes.
-func (p *Profiles) settle(ctx context.Context) {
+// privileged reports whether this process runs as root, or elevated on Windows, so the folders it settles are ones an unprivileged
+// process could not repair afterwards.
+func privileged() bool {
+	return os.Geteuid() == 0 || fsx.Elevated()
+}
+
+// settle resolves and applies directory permissions and ownership on load, logging any warnings or changes, and returns the resolved
+// home. A privileged process settles every folder here. Any other settles the icebath folder and its profiles folder, leaving the opened
+// profile's folder to settleOpened and every other folder to Activate (settleRest).
+func (p *Profiles) settle(ctx context.Context) home.Home {
 	h := Settled(p.config)
 	for _, refused := range h.Refused {
 		log.Warn().Msg(refused)
 	}
-	changed, problems := Settle(p.config, launch.StartupOf(ctx))
+	if privileged() {
+		p.start.mu.Lock()
+		p.start.whole = true
+		p.start.mu.Unlock()
+		changed, problems := Settle(p.config, launch.StartupOf(ctx))
+		applied(h, changed, problems)
+		return h
+	}
+	dirs := opened(p.config.Dir())
+	p.start.mu.Lock()
+	p.start.settled = dirs
+	p.start.mu.Unlock()
+	changed, problems := secureAll(h, dirs)
+	applied(h, changed, problems)
+	return h
+}
+
+// settleOpened settles the folder of profile name, the profile this start opens on, the way Settle does, unless settle already settled
+// every folder.
+func (p *Profiles) settleOpened(h home.Home, name string) {
+	root, dir := p.config.Dir(), p.config.ProfileDir(name)
+	p.start.mu.Lock()
+	listed := slices.Contains(p.start.settled, filepath.Dir(dir))
+	if p.start.whole || !listed || !id().MatchString(name) || operatorLinked(root, dir) || slices.Contains(p.start.settled, dir) {
+		p.start.mu.Unlock()
+		return
+	}
+	p.start.settled = append(p.start.settled, dir)
+	p.start.mu.Unlock()
+	changed, problems := secureAll(h, []string{dir})
+	applied(h, changed, problems)
+}
+
+// settleRest settles every folder Settle would that settle and settleOpened left alone.
+func (p *Profiles) settleRest(settled []string) {
+	h := Settled(p.config)
+	var rest []string
+	for _, dir := range folders(p.config.Dir()) {
+		if !slices.Contains(settled, dir) {
+			rest = append(rest, dir)
+		}
+	}
+	changed, problems := secureAll(h, rest)
+	applied(h, changed, problems)
+}
+
+// applied logs the problems and the count of folders changed by settling them with h.
+func applied(h home.Home, changed int, problems []string) {
 	for _, problem := range problems {
 		log.Warn().Msg(problem)
 	}

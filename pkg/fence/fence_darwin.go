@@ -15,6 +15,9 @@ import (
 // sandboxExec launches a command under a macOS Seatbelt profile that all descendants inherit.
 const sandboxExec = "/usr/bin/sandbox-exec"
 
+// holdsAll is false because a Seatbelt profile confines only the commands started through Start, never this process.
+const holdsAll = false
+
 // host caches whether sandbox-exec works on this machine, verified once on a scratch directory.
 var host struct {
 	sync.Mutex
@@ -120,8 +123,8 @@ func wrapped(cmd *exec.Cmd, paths []string) error {
 }
 
 // apply probes sandbox availability and reports false when Sandbox is active because running children
-// keep their initial sandbox profile.
-func apply(paths []string) bool {
+// keep their initial sandbox profile, or run outside any profile when they started while nothing is kept.
+func apply(paths []string, _ bool) bool {
 	host.Lock()
 	defer host.Unlock()
 	if len(paths) > 0 {
@@ -146,6 +149,9 @@ func start(cmd *exec.Cmd, paths []string) error {
 func lift(_, _ []string) func() { return func() {} }
 
 func renew([]string) {}
+
+// halt has no background work to end on macOS.
+func halt() {}
 
 // state probes and returns the current macOS sandbox state.
 func state() State {

@@ -10,7 +10,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -72,21 +71,22 @@ func (l *liveOverrides) generation(profile string) int {
 	return l.generations[profile]
 }
 
-var hostPortOnly = regexp.MustCompile(`^wss?://[^/]+:\d+/?$`)
+// hostPortOnly matches a WebSocket address that names only a host and port.
+var hostPortOnly = lazyRegexp(`^wss?://[^/]+:\d+/?$`)
 
 // The character classes below mirror Python whitespace rules so spaces like NBSP or vertical tab delimit URLs.
 var (
 	// queried matches URLs with a query string and optional fragment.
-	queried = regexp.MustCompile(`(https?|wss?|ftp)://([^` + strs.SpaceClass + `/?#]+)([^` + strs.SpaceClass + `?#]*)\?([^` +
+	queried = lazyRegexp(`(https?|wss?|ftp)://([^` + strs.SpaceClass + `/?#]+)([^` + strs.SpaceClass + `?#]*)\?([^` +
 		strs.SpaceClass + `#]+)(#[^` + strs.SpaceClass + `]*)?`)
 	// passworded matches URL userinfo containing a username and password.
-	passworded = regexp.MustCompile(`(https?|wss?|ftp)://([^/` + strs.SpaceClass + `:@]+):([^/` + strs.SpaceClass + `@]+)@`)
+	passworded = lazyRegexp(`(https?|wss?|ftp)://([^/` + strs.SpaceClass + `:@]+):([^/` + strs.SpaceClass + `@]+)@`)
 	// longSegment matches a path segment of 32 or more characters with its leading slash.
-	longSegment = regexp.MustCompile(`/[^/` + strs.SpaceClass + `?#'"<>]{32,}`)
+	longSegment = lazyRegexp(`/[^/` + strs.SpaceClass + `?#'"<>]{32,}`)
 	// targetID matches a DevTools target ID (UUID or 32 hex characters).
-	targetID = regexp.MustCompile(`^(?:[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}|[0-9A-Fa-f]{32})$`)
+	targetID = lazyRegexp(`^(?:[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}|[0-9A-Fa-f]{32})$`)
 	// targetKind matches the /devtools/<kind> prefix preceding a DevTools target ID.
-	targetKind = regexp.MustCompile(`/devtools/[a-z_]+$`)
+	targetKind = lazyRegexp(`/devtools/[a-z_]+$`)
 )
 
 // redactEndpoint strips stored secrets, credential patterns, query token values, long path segments (excluding target IDs and hosts), and
@@ -96,20 +96,22 @@ func redactEndpoint(cfg *config.Config, text string) string {
 	if text == "" {
 		return text
 	}
-	text = queried.ReplaceAllStringFunc(text, func(address string) string {
-		parts := queried.FindStringSubmatch(address)
+	query := queried()
+	text = query.ReplaceAllStringFunc(text, func(address string) string {
+		parts := query.FindStringSubmatch(address)
 		return parts[1] + "://" + parts[2] + parts[3] + "?" + redact.Query(parts[4]) + parts[5]
 	})
-	return passworded.ReplaceAllString(pathTokens(text), "${1}://${2}:***@")
+	return passworded().ReplaceAllString(pathTokens(text), "${1}://${2}:***@")
 }
 
 // pathTokens replaces path segments of 32+ characters with ***, preserving hosts and DevTools target IDs.
 func pathTokens(text string) string {
 	var out strings.Builder
 	last := 0
-	for _, at := range longSegment.FindAllStringIndex(text, -1) {
+	id, kind := targetID(), targetKind()
+	for _, at := range longSegment().FindAllStringIndex(text, -1) {
 		host := strings.HasSuffix(text[:at[0]+1], "://")
-		target := targetID.MatchString(text[at[0]+1:at[1]]) && targetKind.MatchString(text[:at[0]])
+		target := id.MatchString(text[at[0]+1:at[1]]) && kind.MatchString(text[:at[0]])
 		if host || target {
 			continue
 		}
@@ -167,7 +169,7 @@ func resolveCDP(ctx context.Context, env httpx.Env, endpoint string, said func(s
 	}
 	found := raw
 	if strings.HasPrefix(lowered, "ws://") || strings.HasPrefix(lowered, "wss://") {
-		if !hostPortOnly.MatchString(raw) {
+		if !hostPortOnly().MatchString(raw) {
 			return raw
 		}
 		scheme := "http://"

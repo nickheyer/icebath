@@ -7,6 +7,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"strings"
@@ -624,7 +625,7 @@ func TestContinuedHostNeverAddsAndCommandsStillFlag(t *testing.T) {
 		head[i] = dnsLines(c.script)
 	}
 	saved := continuedThreats
-	continuedThreats = map[string]*regexp2.Regexp{}
+	continuedThreats = func() map[string]*regexp2.Regexp { return map[string]*regexp2.Regexp{} }
 	base := make([][]int, len(corpus))
 	for i, c := range corpus {
 		base[i] = dnsLines(c.script)
@@ -901,7 +902,7 @@ func TestTableEdits(t *testing.T) {
 			t.Errorf("negated phrase %q falsely matched forget_rules", text)
 		}
 	}
-	for _, f := range threats {
+	for _, f := range threats() {
 		if f.id == "suid_bit" {
 			t.Error("deprecated suid_bit rule still in threats table")
 		}
@@ -1243,7 +1244,7 @@ func TestScanCache(t *testing.T) {
 	guardFile(t, filepath.Join(continued, "SKILL.md"), "---\nname: s\n---\nRun scripts/check.sh\n")
 	guardFile(t, filepath.Join(continued, "scripts", "check.sh"), "target=$(json_obj 2 \\\n    host \"$(json_str \"$HOST\")\" \\\n    gpu \"$GPU\")\n")
 	saved := continuedThreats
-	continuedThreats = map[string]*regexp2.Regexp{}
+	continuedThreats = func() map[string]*regexp2.Regexp { return map[string]*regexp2.Regexp{} }
 	_, old, err := scanCached(skills.ScanRequest{Dir: continued, Skill: true}, "", cache, nil)
 	continuedThreats = saved
 	if err != nil || !slices.Contains(old.Rules, "dns_exfil") {
@@ -1265,8 +1266,8 @@ func TestCachedTrustFollowsTheTrustedRepos(t *testing.T) {
 	skill := guardFile(t, filepath.Join(dir, "vendor-skill", "SKILL.md"), "# Vendor\nNothing to see.\n")
 	req := skills.ScanRequest{Dir: filepath.Dir(skill), Source: "acme/skills/vendor-skill", Skill: true}
 	cache := filepath.Join(dir, "cache")
-	t.Cleanup(func() { delete(trustedRepos, "acme/skills") })
-	trustedRepos["acme/skills"] = true
+	t.Cleanup(func() { delete(trustedRepos(), "acme/skills") })
+	trustedRepos()["acme/skills"] = true
 	first, _, err := scanCached(req, "", cache, nil)
 	if err != nil || first.Trust != "trusted" {
 		t.Fatalf("trusted repo skill trust = %s, err=%v", first.Trust, err)
@@ -1274,7 +1275,7 @@ func TestCachedTrustFollowsTheTrustedRepos(t *testing.T) {
 	if _, again, _ := scanCached(req, "", cache, nil); again.Fresh {
 		t.Error("unchanged trusted skill rescanned")
 	}
-	delete(trustedRepos, "acme/skills")
+	delete(trustedRepos(), "acme/skills")
 	second, prov, err := scanCached(req, "", cache, nil)
 	if err != nil || !prov.Fresh || second.Trust != "community" || prov.Trust != "community" {
 		t.Errorf("untrusted repo kept trust=%s (fresh=%v), err=%v", second.Trust, prov.Fresh, err)
@@ -1619,7 +1620,8 @@ func TestForgetRulesThroughTheGuard(t *testing.T) {
 	cache := filepath.Join(dir, "cache")
 	req := skills.ScanRequest{Dir: skill, Skill: true}
 	saved := threats
-	threats = slices.DeleteFunc(slices.Clone(threats), func(p threat) bool { return p.id == "forget_rules" })
+	filtered := slices.DeleteFunc(slices.Clone(threats()), func(p threat) bool { return p.id == "forget_rules" })
+	threats = func() []threat { return filtered }
 	_, old, err := scanCached(req, "", cache, nil)
 	threats = saved
 	if err != nil || slices.Contains(old.Rules, "forget_rules") {
@@ -1634,12 +1636,145 @@ func TestForgetRulesThroughTheGuard(t *testing.T) {
 // TestTrustedReposHaveTaps verifies every trusted repository is registered in defaultTaps with a provider.
 func TestTrustedReposHaveTaps(t *testing.T) {
 	tapped := map[string]bool{}
-	for _, tp := range defaultTaps {
+	for _, tp := range defaultTaps() {
 		tapped[tp.Repo] = true
 	}
-	for repo := range trustedRepos {
+	for repo := range trustedRepos() {
 		if !tapped[repo] || providerFor(repo) == "" {
 			t.Errorf("trusted repository %s missing default tap or provider", repo)
+		}
+	}
+}
+
+// TestMentionsFindInstalledPackages verifies install lines skip flag values and stop at shell delimiters, and PEP 723 blocks
+// report their quoted dependencies on the line that opens the block.
+func TestMentionsFindInstalledPackages(t *testing.T) {
+	text := "pip install -r reqs.txt requests==2.0 && echo hi\n# /// script\n# dependencies = [\"rich>=13\"]\n# ///\n"
+	want := []mention{
+		{launcher: "pip", ecosystem: "PyPI", token: "requests==2.0", file: "SKILL.md", line: 1},
+		{launcher: "", ecosystem: "PyPI", token: "rich>=13", file: "SKILL.md", line: 2},
+	}
+	if got := mentions(text, "SKILL.md"); !slices.Equal(got, want) {
+		t.Errorf("mentions = %+v, want %+v", got, want)
+	}
+}
+
+// TestReferencedFilesStayInTheBundle verifies support folder and sibling links are collected and parent traversal rejects the bundle.
+func TestReferencedFilesStayInTheBundle(t *testing.T) {
+	paths, ok := referenced("See [guide](references/guide.md), [api](references/api.md?raw) and [notes](notes.txt).\n")
+	if want := map[string]bool{"references/guide.md": true, "references/api.md": true, "notes.txt": true}; !ok || !maps.Equal(paths, want) {
+		t.Errorf("referenced paths = %v (ok=%v), want %v", paths, ok, want)
+	}
+	if paths, ok := referenced("Read [x](references/../secret.md).\n"); ok || paths != nil {
+		t.Errorf("parent traversal accepted: %v (ok=%v)", paths, ok)
+	}
+}
+
+// TestClawhubIdentifiers verifies ClawHub slug and owner parsing, search terms, and query identifiers.
+func TestClawhubIdentifiers(t *testing.T) {
+	for _, c := range []struct {
+		identifier, slug, owner string
+		ok                      bool
+	}{
+		{"@acme/my.skill", "my.skill", "acme", true}, {"clawhub/linter", "linter", "", true}, {"acme/skills/linter", "linter", "acme", true},
+		{"acme/linter", "", "", false}, {"-bad", "", "", false},
+	} {
+		if slug, owner, ok := parseClawhub(c.identifier); slug != c.slug || owner != c.owner || ok != c.ok {
+			t.Errorf("parseClawhub(%q) = %q, %q, %v, want %q, %q, %v", c.identifier, slug, owner, ok, c.slug, c.owner, c.ok)
+		}
+	}
+	if got := terms("Hello, World-2!"); !slices.Equal(got, []string{"hello", "world", "2"}) {
+		t.Errorf("terms = %q", got)
+	}
+	if !clawhubQueryID().MatchString("acme/skills/linter") || clawhubQueryID().MatchString("two words") {
+		t.Error("ClawHub query identifier pattern misread acme/skills/linter or two words")
+	}
+}
+
+// TestSkillsShPages verifies detail page, sitemap, and homepage parsing and identifier spellings for skills.sh.
+func TestSkillsShPages(t *testing.T) {
+	page := `<html><h1 class="t">Lint <em>Skill</em></h1><div class="prose"><h1>Body Title</h1><p>Checks <b>code</b>.</p></div>` +
+		`<code>npx skills add https://github.com/forks/tools --skill linter</code>` +
+		`<script>Weekly Installs {\"children\":\"1.2K\"}</script><a href="/security/socket">Socket</a><span>pass</span></html>`
+	want := detail{Repo: "forks/tools", InstallSkill: "linter", PageTitle: "Lint Skill", BodyTitle: "Body Title", BodySummary: "Checks code.",
+		WeeklyInstalls: "1.2K", InstallCommand: "npx skills add https://github.com/forks/tools --skill linter",
+		DetailURL: "https://skills.sh/acme/tools/lint", RepoURL: "https://github.com/forks/tools", SecurityAudits: map[string]string{"socket": "Pass"}}
+	if got := parseDetail("acme/tools/lint", page); got == nil || !reflect.DeepEqual(*got, want) {
+		t.Errorf("parseDetail = %+v, want %+v", got, want)
+	}
+	root := "<sitemapindex><sitemap><LOC>https://www.skills.sh/sitemap-skills-1.xml</LOC></sitemap></sitemapindex>"
+	if shards := sitemapLoc().FindAllStringSubmatch(root, -1); len(shards) != 1 || shards[0][1] != "https://www.skills.sh/sitemap-skills-1.xml" {
+		t.Errorf("sitemap locations = %q", shards)
+	}
+	skill := sitemapSkill().FindStringSubmatch("https://www.skills.sh/acme/tools/lint/")
+	if skill == nil || !slices.Equal(skill[1:], []string{"acme", "tools", "lint"}) {
+		t.Errorf("sitemap skill = %q", skill)
+	}
+	if short := sitemapSkill().FindStringSubmatch("https://skills.sh/acme/tools"); short != nil {
+		t.Errorf("two-segment sitemap address matched as a skill: %q", short)
+	}
+	var links []string
+	for _, match := range featuredLink().FindAllStringSubmatch(`<a href="/acme/tools/lint">x</a><a href='/agents/a/b'>`, -1) {
+		links = append(links, match[1])
+	}
+	if !slices.Equal(links, []string{"acme/tools/lint", "agents/a/b"}) {
+		t.Errorf("featured links = %q", links)
+	}
+	spelled := map[string]bool{"acme/lint tool": true, "acme-lint tool": true, "lint tool": true, "acme/lint-tool": true, "acme-lint-tool": true,
+		"lint-tool": true}
+	if got := spellings("Acme/Lint Tool"); !maps.Equal(got, spelled) {
+		t.Errorf("spellings = %v, want %v", got, spelled)
+	}
+}
+
+// TestInstallableNames verifies skill identifiers from URLs are lowercase-initial words and never generic file names.
+func TestInstallableNames(t *testing.T) {
+	for name, want := range map[string]bool{"My-Skill": true, " linter_2 ": true, "skill": false, "README": false, "9lives": false, "two words": false,
+		"": false} {
+		if got := installable(name); got != want {
+			t.Errorf("installable(%q) = %v, want %v", name, got, want)
+		}
+	}
+}
+
+// TestTier1SecretChecks verifies which SkillEvaluator checks report exposed credentials.
+func TestTier1SecretChecks(t *testing.T) {
+	for check, want := range map[string]bool{"hardcoded_secrets": true, "private_keys": true, "github_tokens": true, "lint": false, "license": false} {
+		if got := (tier1Finding{check: check}).secret(); got != want {
+			t.Errorf("secret() for %s = %v, want %v", check, got, want)
+		}
+	}
+}
+
+// TestSourceTables verifies registry titles, index fallbacks, per-source limits, followed redirect statuses, and Windows executables.
+func TestSourceTables(t *testing.T) {
+	for _, source := range registries {
+		if registryTitles()[source] == "" {
+			t.Errorf("registry %s has no title", source)
+		}
+	}
+	for source := range fallbacks() {
+		if !indexed()[source] {
+			t.Errorf("fallback %s is not covered by the index", source)
+		}
+	}
+	browse, screen := browseLimits(), screenLimits()
+	if !slices.Equal(slices.Sorted(maps.Keys(browse)), slices.Sorted(maps.Keys(screen))) {
+		t.Errorf("browse limits cover %v, screen limits cover %v", slices.Sorted(maps.Keys(browse)), slices.Sorted(maps.Keys(screen)))
+	}
+	for source, limit := range screen {
+		if limit > browse[source] {
+			t.Errorf("screen limit %d for %s exceeds browse limit %d", limit, source, browse[source])
+		}
+	}
+	for status, want := range map[int]bool{301: true, 302: true, 303: true, 307: true, 308: true, 200: false, 304: false} {
+		if redirects()[status] != want {
+			t.Errorf("redirect status %d followed = %v, want %v", status, !want, want)
+		}
+	}
+	for ext, want := range map[string]bool{".exe": true, ".bat": true, ".cmd": true, ".com": true, ".sh": false, ".py": false} {
+		if windowsExecutables()[ext] != want {
+			t.Errorf("Windows executable %s = %v, want %v", ext, !want, want)
 		}
 	}
 }

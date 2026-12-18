@@ -2,7 +2,6 @@ package redact
 
 import (
 	"bytes"
-	"regexp"
 	"strings"
 
 	"github.com/dlclark/regexp2/v2"
@@ -13,21 +12,31 @@ import (
 // Marker replacing whole or partial private key blocks.
 const keyMark = "[REDACTED PRIVATE KEY]"
 
+const (
+	// Expression of privateKey, which the built-in pattern list shows without compiling it.
+	privateKeyExpr = `-----BEGIN[A-Z ]*PRIVATE KEY-----[\s\S]*?-----END[A-Z ]*PRIVATE KEY-----`
+	// Expression of pgpKey, which the built-in pattern list shows without compiling it.
+	pgpKeyExpr = `-----BEGIN PGP PRIVATE KEY BLOCK-----[\s\S]*?-----END PGP PRIVATE KEY BLOCK-----`
+	// Expression of puttyKey, which the built-in pattern list shows without compiling it.
+	puttyKeyExpr = `(?<![` + pyWord + `-])(?<head>Private-Lines:(?>[ \t]*)(?>[0-9]+)(?>[ \t]*)(?<eol>\r?\n|\\r\\n|\\n))` +
+		`(?>(?:(?>[ \t]*)(?:(?>[0-9]+)(?:[|:]|\t)(?>[ \t]*))?(?>[A-Za-z0-9+/=]{16,})(?>[ \t]*)(?:\r?\n|\\r\\n|\\n)?)+)`
+	// Expression of ageKey, which the built-in pattern list shows without compiling it.
+	ageKeyExpr = `AGE-SECRET-KEY-1[0-9A-Z]{20,}`
+)
+
 var (
 	// Complete PEM private key block.
-	privateKey = regexp.MustCompile(`-----BEGIN[A-Z ]*PRIVATE KEY-----[\s\S]*?-----END[A-Z ]*PRIVATE KEY-----`)
-	// Base64-encoded PEM block (e.g., kubeconfig client-key-data); decoded prefix confirms private key content.
-	base64Key = regexp.MustCompile(`LS0tLS1CRUdJTi[A-Za-z0-9+/=]{60,}`)
+	privateKey = compiled(privateKeyExpr)
+	// Base64-encoded PEM block (e.g., kubeconfig client-key-data), whose decoded prefix confirms private key content.
+	base64Key = compiled(`LS0tLS1CRUdJTi[A-Za-z0-9+/=]{60,}`)
 	// PGP private key block (ends with BLOCK so PEM regex does not match it).
-	pgpKey = regexp.MustCompile(`-----BEGIN PGP PRIVATE KEY BLOCK-----[\s\S]*?-----END PGP PRIVATE KEY BLOCK-----`)
+	pgpKey = compiled(pgpKeyExpr)
 	// PuTTY .ppk private key body under its Private-Lines: header (supports CRLF, LF, JSON-escaped newlines, and line gutters).
-	puttyKey = regexp2.MustCompile(`(?<![`+pyWord+`-])(?<head>Private-Lines:(?>[ \t]*)(?>[0-9]+)(?>[ \t]*)(?<eol>\r?\n|\\r\\n|\\n))`+
-		`(?>(?:(?>[ \t]*)(?:(?>[0-9]+)(?:[|:]|\t)(?>[ \t]*))?(?>[A-Za-z0-9+/=]{16,})(?>[ \t]*)(?:\r?\n|\\r\\n|\\n)?)+)`,
-		regexp2.ExplicitCapture)
+	puttyKey = compiled2(puttyKeyExpr, regexp2.ExplicitCapture)
 	// age secret key in bech32 format.
-	ageKey = regexp.MustCompile(`AGE-SECRET-KEY-1[0-9A-Z]{20,}`)
+	ageKey = compiled(ageKeyExpr)
 	// Single BEGIN/END armor line of a PEM private key.
-	keyArmor = regexp.MustCompile(`-----(BEGIN|END)[A-Z ]*PRIVATE KEY-----`)
+	keyArmor = compiled(`-----(BEGIN|END)[A-Z ]*PRIVATE KEY-----`)
 )
 
 // keyBlocks masks PEM (full and partial), base64 PEM, PGP, PuTTY, and age private keys.
@@ -35,13 +44,13 @@ var (
 func keyBlocks(text string) string {
 	// Skip lazy scan unless both BEGIN and END delimiters are present.
 	if strings.Contains(text, "-----BEGIN") && strings.Contains(text, "-----END") {
-		text = privateKey.ReplaceAllLiteralString(text, keyMark)
+		text = privateKey().ReplaceAllLiteralString(text, keyMark)
 	}
 	if strings.Contains(text, "PRIVATE KEY-----") {
 		text = partialKeys(text)
 	}
 	if strings.Contains(text, "LS0tLS1CRUdJTi") {
-		text = base64Key.ReplaceAllStringFunc(text, func(blob string) string {
+		text = base64Key().ReplaceAllStringFunc(text, func(blob string) string {
 			if pemBlob(blob) {
 				return keyMark
 			}
@@ -49,17 +58,17 @@ func keyBlocks(text string) string {
 		})
 	}
 	if strings.Contains(text, "END PGP PRIVATE KEY BLOCK") {
-		text = pgpKey.ReplaceAllLiteralString(text, keyMark)
+		text = pgpKey().ReplaceAllLiteralString(text, keyMark)
 	}
 	if strings.Contains(text, "Private-Lines:") {
-		text = sub(puttyKey, text, func(m *regexp2.Match) string {
+		text = sub(puttyKey(), text, func(m *regexp2.Match) string {
 			head, _, _ := group(m, "head")
 			eol, _, _ := group(m, "eol")
 			return head + keyMark + eol
 		})
 	}
 	if strings.Contains(text, "AGE-SECRET-KEY-1") {
-		text = ageKey.ReplaceAllLiteralString(text, keyMark)
+		text = ageKey().ReplaceAllLiteralString(text, keyMark)
 	}
 	return text
 }
@@ -70,7 +79,7 @@ func partialKeys(text string) string {
 	lines := strings.Split(text, "\n")
 	drop := map[int]bool{}
 	for i, line := range lines {
-		armor := keyArmor.FindStringSubmatch(line)
+		armor := keyArmor().FindStringSubmatch(line)
 		if armor == nil {
 			continue
 		}

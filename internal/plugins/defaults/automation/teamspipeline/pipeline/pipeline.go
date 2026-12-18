@@ -77,6 +77,7 @@ type Counts struct {
 	Notified, Completed, Failed, Retrying, Delivered, Undelivered int64
 }
 
+// runningJob tracks an active job execution so Halt and Stop can cancel it and wait for it to finish.
 type runningJob struct {
 	profile string
 	cancel  context.CancelFunc
@@ -98,6 +99,8 @@ type Pipeline struct {
 	told atomic.Pointer[func(Happened)]
 	// Wakes the service when a notification creates a job.
 	wake chan struct{}
+	// Registers state.json watches on the runner once.
+	watched sync.Once
 }
 
 func New(cfg *config.Config, host *runner.Runner, voices *speech.Speech, graphs *msgraph.Registry, helpers Helpers) *Pipeline {
@@ -247,23 +250,23 @@ func passing(err error) bool {
 }
 
 // Holds reports why profile has active meeting summarization work in progress, or empty when idle.
-func (p *Pipeline) Holds(profileName string) string {
+func (p *Pipeline) Holds(profile string) string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	for _, active := range p.busy {
-		if active.profile == profileName {
+		if active.profile == profile {
 			return "The profile is summarizing a Teams meeting. Wait for it to finish."
 		}
 	}
 	return ""
 }
 
-// Halt cancels active meeting jobs for profileName (or all profiles when empty) and returns the number interrupted.
-func (p *Pipeline) Halt(profileName string) int {
+// Halt cancels active meeting jobs for profile (or all profiles when empty) and returns the number interrupted.
+func (p *Pipeline) Halt(profile string) int {
 	p.mu.Lock()
 	var list []*runningJob
 	for _, active := range p.busy {
-		if profileName == "" || active.profile == profileName {
+		if profile == "" || active.profile == profile {
 			list = append(list, active)
 		}
 	}
@@ -274,12 +277,12 @@ func (p *Pipeline) Halt(profileName string) int {
 	return len(list)
 }
 
-// Stop cancels all active meeting jobs for profileName and waits for them to finish before profile directory changes.
-func (p *Pipeline) Stop(profileName string) error {
+// Stop cancels all active meeting jobs for profile and waits for them to finish before profile directory changes.
+func (p *Pipeline) Stop(profile string) error {
 	p.mu.Lock()
 	var list []*runningJob
 	for _, active := range p.busy {
-		if active.profile == profileName {
+		if active.profile == profile {
 			list = append(list, active)
 		}
 	}
@@ -312,8 +315,8 @@ func (p *Pipeline) admit(ctx context.Context, profile, id string) (context.Conte
 		p.mu.Unlock()
 		close(active.done)
 	}
-	// Re-check pause state after registration to close the admission race. Once admitted,
-	// only the pause dispatcher decides whether to interrupt active jobs through Halt.
+	// Re-check pause state after registration to close the admission race. Once admitted, only the pause dispatcher decides whether to
+	// interrupt active jobs through Halt.
 	if p.host != nil {
 		if why := p.host.Held(profile); why != "" {
 			finish()
@@ -347,8 +350,12 @@ func (p *Pipeline) Run(ctx context.Context, cfg *config.Config, id string, force
 	}
 	switch {
 	case errors.Is(runCtx.Err(), context.Canceled):
-		// Re-queue on cancellation so the job resumes on the next startup or unpause.
-		p.save(context.Background(), cfg, &job, func(j *Job) { j.Status = Received })
+		// Re-queue on cancellation, preserving Delivering once a summary exists so resume skips refetching and summarizing.
+		status := Received
+		if job.Summary != nil {
+			status = Delivering
+		}
+		p.save(context.Background(), cfg, &job, func(j *Job) { j.Status = status })
 		return job, runCtx.Err()
 	case runCtx.Err() != nil:
 		ranErr = &Later{Text: "The meeting job exceeded the run time limit and will be retried later."}
@@ -377,79 +384,85 @@ func (p *Pipeline) Run(ctx context.Context, cfg *config.Config, id string, force
 
 // run executes one pipeline pass for job.
 func (p *Pipeline) run(ctx context.Context, cfg *config.Config, job *Job, state *State, force bool) error {
-	client, err := p.Client(cfg)
-	if err != nil {
-		return &Final{Text: err.Error()}
-	}
-	scratch, err := os.MkdirTemp("", "icebath-teams-")
-	if err != nil {
-		return err
-	}
-	defer os.RemoveAll(scratch)
-	if err := p.save(ctx, cfg, job, func(j *Job) { j.Status, j.Error = Resolving, "" }); err != nil {
-		return err
-	}
-	meeting, err := Resolve(ctx, client, job.Meeting)
-	if err != nil {
-		return err
-	}
-	if err := p.save(ctx, cfg, job, func(j *Job) { j.Meeting, j.Status = meeting, Fetching }); err != nil {
-		return err
-	}
-	var found []Artifact
-	artifact, text, err := Transcript(ctx, client, meeting, scratch)
-	if err != nil {
-		return err
-	}
-	strategy := "transcript_first"
-	if artifact != nil && utf8.RuneCountInString(strings.TrimSpace(text)) >= cfg.GetInt(pipelineconfig.TranscriptMinChars) {
-		found = append(found, *artifact)
-	} else {
-		text = ""
-		if cfg.GetBool(pipelineconfig.TranscriptRequired) || !cfg.GetBool(pipelineconfig.RecordingFallback) {
-			return &Later{Text: "Teams does not have a transcript for meeting " + meeting.ID + " yet."}
+	var client *msgraph.Client
+	meeting := job.Meeting
+	if force || job.Summary == nil || job.Status != Delivering {
+		var err error
+		if client, err = p.Client(cfg); err != nil {
+			return &Final{Text: err.Error()}
 		}
-		strategy = "recording_stt_fallback"
-		if text, found, err = p.fromRecording(ctx, cfg, client, job, meeting, scratch); err != nil {
+		scratch, err := os.MkdirTemp("", "icebath-teams-")
+		if err != nil {
+			return err
+		}
+		defer os.RemoveAll(scratch)
+		if err := p.save(ctx, cfg, job, func(j *Job) { j.Status, j.Error = Resolving, "" }); err != nil {
+			return err
+		}
+		if meeting, err = Resolve(ctx, client, job.Meeting); err != nil {
+			return err
+		}
+		if err := p.save(ctx, cfg, job, func(j *Job) { j.Meeting, j.Status = meeting, Fetching }); err != nil {
+			return err
+		}
+		var found []Artifact
+		artifact, text, err := Transcript(ctx, client, meeting, scratch)
+		if err != nil {
+			return err
+		}
+		strategy := "transcript_first"
+		if artifact != nil && utf8.RuneCountInString(strings.TrimSpace(text)) >= cfg.GetInt(pipelineconfig.TranscriptMinChars) {
+			found = append(found, *artifact)
+		} else {
+			text = ""
+			if cfg.GetBool(pipelineconfig.TranscriptRequired) || !cfg.GetBool(pipelineconfig.RecordingFallback) {
+				return &Later{Text: "Teams does not have a transcript for meeting " + meeting.ID + " yet."}
+			}
+			strategy = "recording_stt_fallback"
+			if text, found, err = p.fromRecording(ctx, cfg, client, job, meeting, scratch); err != nil {
+				return err
+			}
+		}
+		if err := os.MkdirAll(meetingsDir(cfg), 0o700); err != nil {
+			return err
+		}
+		if err := os.WriteFile(TranscriptPath(cfg, job.ID), []byte(text+"\n"), 0o600); err != nil {
+			return err
+		}
+		if record, err := CallRecord(ctx, client, meeting.CallRecord); err != nil {
+			return err
+		} else if record != nil {
+			found = append(found, *record)
+		}
+		if err := p.save(ctx, cfg, job, func(j *Job) { j.Strategy, j.Status = strategy, Summarizing }); err != nil {
+			return err
+		}
+		aux := &auxiliary.Client{Tasks: p.helpers.Tasks, Config: cfg, Providers: p.helpers.Providers, Transports: p.helpers.Transports,
+			Credentials: p.helpers.Credentials}
+		summary, err := summarize(ctx, aux, meeting, text, found)
+		if err != nil {
+			return err
+		}
+		summary.Title = strs.Filled(meeting.Subject, "Meeting "+meeting.ID)
+		summary.Start, summary.End, summary.Participants, summary.Artifacts = meeting.Start, meeting.End, meeting.Participants, found
+		summary.Metrics = map[string]any{"artifact_count": len(found)}
+		for _, a := range found {
+			for key, value := range a.Metrics {
+				summary.Metrics[key] = value
+			}
+		}
+		if err := os.WriteFile(SummaryPath(cfg, job.ID), []byte(summary.Markdown(meeting.ID)+"\n"), 0o600); err != nil {
+			return err
+		}
+		if err := p.save(ctx, cfg, job, func(j *Job) { j.Summary, j.Status = &summary, Delivering }); err != nil {
 			return err
 		}
 	}
-	if err := os.MkdirAll(meetingsDir(cfg), 0o700); err != nil {
-		return err
-	}
-	if err := os.WriteFile(TranscriptPath(cfg, job.ID), []byte(text+"\n"), 0o600); err != nil {
-		return err
-	}
-	if record, err := CallRecord(ctx, client, meeting.CallRecord); err != nil {
-		return err
-	} else if record != nil {
-		found = append(found, *record)
-	}
-	if err := p.save(ctx, cfg, job, func(j *Job) { j.Strategy, j.Status = strategy, Summarizing }); err != nil {
-		return err
-	}
-	aux := &auxiliary.Client{Tasks: p.helpers.Tasks, Config: cfg, Providers: p.helpers.Providers, Transports: p.helpers.Transports,
-		Credentials: p.helpers.Credentials}
-	summary, err := summarize(ctx, aux, meeting, text, found)
-	if err != nil {
-		return err
-	}
-	summary.Title = strs.Filled(meeting.Subject, "Meeting "+meeting.ID)
-	summary.Start, summary.End, summary.Participants, summary.Artifacts = meeting.Start, meeting.End, meeting.Participants, found
-	summary.Metrics = map[string]any{"artifact_count": len(found)}
-	for _, a := range found {
-		for key, value := range a.Metrics {
-			summary.Metrics[key] = value
-		}
-	}
-	if err := os.WriteFile(SummaryPath(cfg, job.ID), []byte(summary.Markdown(meeting.ID)+"\n"), 0o600); err != nil {
-		return err
-	}
-	if err := p.save(ctx, cfg, job, func(j *Job) { j.Summary, j.Status = &summary, Delivering }); err != nil {
-		return err
-	}
 	var problems []string
 	for _, s := range p.sinks(cfg, client, job) {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		if !s.on {
 			continue
 		}
@@ -460,17 +473,23 @@ func (p *Pipeline) run(ctx context.Context, cfg *config.Config, job *Job, state 
 		}
 		record, err := s.write(ctx, existing.Record)
 		if err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
 			problems = append(problems, s.name+": "+strs.Full(err.Error()))
 			continue
 		}
 		// Record sink state so retries update the existing target rather than posting duplicates.
-		if err := Update(ctx, cfg, func(state *State) error {
+		if err := Update(context.Background(), cfg, func(state *State) error {
 			state.Sinks[key] = Sink{Record: record, At: time.Now().UTC()}
 			return nil
 		}); err != nil {
 			problems = append(problems, s.name+" accepted the summary, but saving its sink record failed (a retry may repost it): "+
 				strs.Full(err.Error()))
 		}
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
 	}
 	p.deliver(ctx, cfg, job, force)
 	if err := p.save(ctx, cfg, job, func(j *Job) {

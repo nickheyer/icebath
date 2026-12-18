@@ -296,7 +296,7 @@ func (f *following) stop() {
 	if !ok {
 		return
 	}
-	if err := guest.Ask(ctx, kind, f.key, &protocolv1.DelegationStop{Turn: f.turn}, nil, stopLimit); err != nil && !errors.Is(err, context.Canceled) {
+	if err := guest.Ask(ctx, kind(), f.key, &protocolv1.DelegationStop{Turn: f.turn}, nil, stopLimit); err != nil && !errors.Is(err, context.Canceled) {
 		warn(f.cfg.Profile(), f.route.Address.As, err)
 	}
 }

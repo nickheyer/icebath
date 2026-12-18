@@ -13,6 +13,7 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"github.com/rs/zerolog/log"
@@ -23,10 +24,14 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// endpoints has each region's speech address, and official has each region's MiniMax hosts.
+// endpoints has each region's speech address, and official has each region's MiniMax hosts. They are built on first use.
 var (
-	endpoints = map[string]string{"global": config.GlobalBase, "cn": config.ChinaBase}
-	official  = map[string]map[string]bool{"global": strs.Set("api.minimax.io", "api.minimax.chat"), "cn": strs.Set("api.minimaxi.com")}
+	endpoints = sync.OnceValue(func() map[string]string {
+		return map[string]string{"global": config.GlobalBase, "cn": config.ChinaBase}
+	})
+	official = sync.OnceValue(func() map[string]map[string]bool {
+		return map[string]map[string]bool{"global": strs.Set("api.minimax.io", "api.minimax.chat"), "cn": strs.Set("api.minimaxi.com")}
+	})
 )
 
 // label is the service name used in unexpected-response logs.
@@ -74,12 +79,12 @@ func route(job *speech.Job) (runtime, error) {
 	if key == "" {
 		return runtime{}, speech.Misconfigured(fmt.Sprintf("%s not set for MiniMax TTS region %s", source, region))
 	}
-	endpoint := job.Text(config.BaseURL, endpoints[region])
+	endpoint := job.Text(config.BaseURL, endpoints()[region])
 	other := "global"
 	if region == "global" {
 		other = "cn"
 	}
-	if parsed, err := url.Parse(endpoint); err == nil && official[other][strings.ToLower(parsed.Hostname())] {
+	if parsed, err := url.Parse(endpoint); err == nil && official()[other][strings.ToLower(parsed.Hostname())] {
 		return runtime{}, speech.Misconfigured(fmt.Sprintf("tts.minimax.base_url points to the %s MiniMax endpoint but region is %s", other, region))
 	}
 	return runtime{region: region, endpoint: endpoint, key: key}, nil

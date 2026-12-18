@@ -265,7 +265,7 @@ func (h *Hatchery) service(cfg *config.Config) (generation.Service, error) {
 		return service, draws(cfg, service)
 	}
 	service, err := h.services.Active(cfg, generation.Image)
-	if err != nil || !service.Set(cfg) {
+	if err != nil {
 		return generation.Service{}, errors.New("Hatching requires an image service. Configure OpenAI, OpenRouter, or another provider in /images.")
 	}
 	return service, draws(cfg, service)

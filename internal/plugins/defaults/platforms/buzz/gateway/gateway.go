@@ -37,8 +37,8 @@ const (
 // messageKinds lists Nostr event kinds treated as messages (chat, forum posts, and comments).
 var messageKinds = []int{chatKind, 45001, 45003}
 
-// heardKinds lists all Nostr event kinds subscribed to per channel.
-var heardKinds = append(slices.Clone(messageKinds), reactionKind, deletionKind)
+// heardKinds lists all Nostr event kinds subscribed to per channel: the message kinds, reactions and deletions.
+var heardKinds = []int{chatKind, 45001, 45003, reactionKind, deletionKind}
 
 // Batch size for message fetches, CLI execution timeout, and channel discovery cadence.
 const (

@@ -22,6 +22,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/tools/redact"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/logx"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // File and directory names for the disk cleanup tracking store, backup, lock, and audit log.
@@ -105,10 +106,14 @@ type Cleanup struct {
 	// Held for reading by every write below a profile's cleanup folder, and for writing while profile folders are moved or deleted
 	// (Freeze), so no write lands in a folder that is on its way out and none recreates one that is gone.
 	writes sync.RWMutex
+	frozen atomic.Bool
 	// Reports that a profile's folder is being moved or deleted, so no sweep starts for it. Nil when nothing asks.
 	moving atomic.Pointer[func(profile string) bool]
 	// Open audit log files keyed by log path.
 	logs map[string]*logx.File
+	// Set once Close has closed the audit logs: nothing is written below a cleanup folder after that, so a line or a record that
+	// comes late neither opens a log again nor makes a folder again.
+	shut bool
 	// Profiles with a corrupt tracking file restored or reset since startup.
 	mended map[string]Mend
 }
@@ -166,6 +171,22 @@ func (c *Cleanup) Halt(profile string) error {
 	}
 }
 
+// Cancel stops active sweeps for profile (or all profiles when empty) without waiting for them to finish, returning how many were signaled.
+func (c *Cleanup) Cancel(profile string) int {
+	c.mu.Lock()
+	var list []*sweeping
+	for name, active := range c.running {
+		if profile == "" || name == profile {
+			list = append(list, active)
+		}
+	}
+	c.mu.Unlock()
+	for _, active := range list {
+		active.cancel()
+	}
+	return len(list)
+}
+
 // Busy reports whether a sweep is running for profile.
 func (c *Cleanup) Busy(profile string) bool {
 	c.mu.Lock()
@@ -177,7 +198,11 @@ func (c *Cleanup) Busy(profile string) bool {
 // Profile moves and deletions run under Freeze.
 func (c *Cleanup) Freeze() (release func()) {
 	c.writes.Lock()
-	return sync.OnceFunc(c.writes.Unlock)
+	c.frozen.Store(true)
+	return sync.OnceFunc(func() {
+		c.frozen.Store(false)
+		c.writes.Unlock()
+	})
 }
 
 // ErrGone is returned when writing for a profile with a missing directory so late writes never recreate deleted or renamed folders.
@@ -198,30 +223,65 @@ func LogPath(cfg *config.Config) string {
 	return filepath.Join(Dir(cfg), LogFile)
 }
 
-// Log appends a timestamped, redacted entry to the profile's cleanup audit log.
+// Log appends a timestamped, redacted entry to the profile's cleanup audit log. Like every write below a profile's cleanup folder it
+// waits out a move or deletion of profile folders (Freeze), and it writes nothing for a profile whose folder is gone or once the
+// cleanup has closed, so a line that comes late never makes a folder again.
 func (c *Cleanup) Log(cfg *config.Config, message string) {
+	c.writes.RLock()
+	defer c.writes.RUnlock()
+	c.logHeld(cfg, message)
+}
+
+// logHeld is Log for a caller that already holds c.writes, or that runs under Freeze.
+func (c *Cleanup) logHeld(cfg *config.Config, message string) {
+	profile := cfg.Profile()
+	if !fsx.IsDir(cfg.ProfileDir(profile)) {
+		return
+	}
+	// A profile on its way to being moved or deleted has had its logs closed (CloseLogs), and no handle is left open on its folder
+	// again: the line is written and the file closed.
+	moving := c.moving.Load()
+	leaving := moving != nil && (*moving)(profile)
 	path := LogPath(cfg)
+	// The line is written under the lock Close and CloseLogs close the files under, so none lands in a file after it was closed.
 	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.shut {
+		return
+	}
 	file := c.logs[path]
 	if file == nil {
 		file = logs.File(cfg, path)
-		c.logs[path] = file
+		if !leaving {
+			c.logs[path] = file
+		}
 	}
-	c.mu.Unlock()
 	file.Write([]byte("[" + time.Now().UTC().Format(time.DateTime) + "] " + redact.Logged(message) + "\n"))
+	if leaving {
+		file.Close()
+		delete(c.logs, path)
+	}
 }
 
-// Evict closes and removes any cached audit log file and mend record for profile on profile stop, move, or delete.
-func (c *Cleanup) Evict(profile string) error {
-	if profile == "" {
-		return nil
-	}
+// closed reports whether Close has closed the audit logs.
+func (c *Cleanup) closed() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.shut
+}
+
+// CloseLogs closes any open audit log handles under profile without discarding its mend record.
+func (c *Cleanup) CloseLogs(profile string) error {
 	cfg := c.config.In(profile)
 	logPath := LogPath(cfg)
 	dirPrefix := Dir(cfg) + string(filepath.Separator)
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	delete(c.mended, profile)
+	return c.closeLogsLocked(logPath, dirPrefix)
+}
+
+// closeLogsLocked closes and removes audit log handles matching logPath or under dirPrefix. Caller holds c.mu.
+func (c *Cleanup) closeLogsLocked(logPath, dirPrefix string) error {
 	var errs []error
 	for path, file := range c.logs {
 		if path == logPath || strings.HasPrefix(path, dirPrefix) {
@@ -232,7 +292,65 @@ func (c *Cleanup) Evict(profile string) error {
 	return errors.Join(errs...)
 }
 
-// Close stops every sweep, waits for each to save what it did, and closes all open audit log files.
+// Evict closes and removes any cached audit log file and mend record for profile on profile move or delete.
+func (c *Cleanup) Evict(profile string) error {
+	cfg := c.config.In(profile)
+	logPath := LogPath(cfg)
+	dirPrefix := Dir(cfg) + string(filepath.Separator)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.mended, profile)
+	return c.closeLogsLocked(logPath, dirPrefix)
+}
+
+// Rename re-roots profile-scoped tracked entries and transfers mend metadata when a profile is renamed from old to renamed.
+func (c *Cleanup) Rename(ctx context.Context, old, renamed string) ([]string, error) {
+	if old == "" || renamed == "" || old == renamed {
+		return nil, nil
+	}
+	newCfg := c.config.In(renamed)
+	was := filepath.Join(fsx.Resolved(filepath.Dir(c.config.ProfileDir(renamed))), old)
+	now := profileDir(newCfg)
+	kept := 0
+	var err error
+	if fsx.Exists(Path(newCfg)) {
+		rewrite := func(record *Record) error {
+			for i := range record.Entries {
+				if record.Entries[i].Root != was {
+					continue
+				}
+				rel, relErr := filepath.Rel(was, record.Entries[i].Path)
+				if relErr != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+					continue
+				}
+				record.Entries[i].Root = now
+				record.Entries[i].Path = filepath.Join(now, rel)
+				kept++
+			}
+			return nil
+		}
+		if c.frozen.Load() {
+			err = c.changeLocked(ctx, newCfg, rewrite)
+		} else {
+			err = c.change(ctx, newCfg, rewrite)
+		}
+	}
+	c.mu.Lock()
+	if mend, ok := c.mended[old]; ok {
+		c.mended[renamed] = mend
+		delete(c.mended, old)
+	}
+	c.mu.Unlock()
+	evictErr := c.Evict(old)
+	var lines []string
+	if kept > 0 {
+		lines = append(lines, "Kept "+strs.Count(kept, "tracked cleanup path")+".")
+	}
+	return lines, errors.Join(err, evictErr)
+}
+
+// Close stops every sweep, waits for each to save what it did, and closes all open audit log files. Nothing is written below a
+// cleanup folder once it returns: a write in flight ends first, within the same limit, and one that comes later writes nothing.
 func (c *Cleanup) Close() error {
 	c.stop()
 	c.mu.Lock()
@@ -241,6 +359,7 @@ func (c *Cleanup) Close() error {
 		active = append(active, one)
 	}
 	c.mu.Unlock()
+	limit := time.Now().Add(haltWait)
 	deadline := time.NewTimer(haltWait)
 	defer deadline.Stop()
 wait:
@@ -251,8 +370,18 @@ wait:
 			break wait
 		}
 	}
+	// Every write below a cleanup folder holds c.writes for reading, so holding it for writing waits for the ones in flight.
+	waited := c.writes.TryLock()
+	for !waited && time.Now().Before(limit) {
+		time.Sleep(time.Millisecond)
+		waited = c.writes.TryLock()
+	}
+	if waited {
+		defer c.writes.Unlock()
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.shut = true
 	var errs []error
 	for path, file := range c.logs {
 		errs = append(errs, file.Close())
@@ -274,6 +403,16 @@ func parse(data []byte) (Record, bool) {
 
 // Load reads the profile's tracking record, falling back to the backup file or an empty record on corruption.
 func (c *Cleanup) Load(cfg *config.Config) (Record, error) {
+	return c.load(cfg, false)
+}
+
+// load is Load for a caller that says whether it already holds c.writes or runs under Freeze, as a record read to be changed is,
+// so that the audit line about a corrupt file is written without taking the lock a second time.
+func (c *Cleanup) load(cfg *config.Config, held bool) (Record, error) {
+	warn := c.Log
+	if held {
+		warn = c.logHeld
+	}
 	path := Path(cfg)
 	data, err := os.ReadFile(path)
 	switch {
@@ -287,12 +426,12 @@ func (c *Cleanup) Load(cfg *config.Config) (Record, error) {
 	}
 	if kept, err := os.ReadFile(filepath.Join(Dir(cfg), copied)); err == nil {
 		if record, ok := parse(kept); ok {
-			c.Log(cfg, "WARN: tracked.json corrupted, restored from .bak")
+			warn(cfg, "WARN: tracked.json corrupted, restored from .bak")
 			c.mend(cfg, true)
 			return record, nil
 		}
 	}
-	c.Log(cfg, "WARN: tracked.json corrupted with no backup, starting fresh")
+	warn(cfg, "WARN: tracked.json corrupted with no backup, starting fresh")
 	c.mend(cfg, false)
 	return Record{}, nil
 }
@@ -335,6 +474,14 @@ func (c *Cleanup) change(ctx context.Context, cfg *config.Config, change func(re
 	// Profile moves and deletions acquire the exclusive Freeze lock, so the directory cannot disappear mid-write.
 	c.writes.RLock()
 	defer c.writes.RUnlock()
+	return c.changeLocked(ctx, cfg, change)
+}
+
+// changeLocked performs change without acquiring c.writes, for profile operations already running under Freeze.
+func (c *Cleanup) changeLocked(ctx context.Context, cfg *config.Config, change func(record *Record) error) error {
+	if c.closed() {
+		return ErrClosed
+	}
 	if !fsx.IsDir(cfg.ProfileDir(cfg.Profile())) {
 		return ErrGone
 	}
@@ -343,7 +490,7 @@ func (c *Cleanup) change(ctx context.Context, cfg *config.Config, change func(re
 		return err
 	}
 	defer release()
-	record, err := c.Load(cfg)
+	record, err := c.load(cfg, true)
 	if err != nil {
 		return err
 	}

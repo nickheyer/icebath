@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 	"unicode"
@@ -51,15 +52,22 @@ const membership = "icebath-buzz-membership"
 // closers lists characters allowed immediately after an @name mention.
 const closers = " \t\n\r,;.!?:)]}"
 
+// media matches an inline relay media URL.
+const media = `https?://[^\s<>\[\]()]+/media/[0-9a-f]{64}(?:\.[a-z0-9]{1,10})?(?:\?[^\s<>\[\]()]*)?`
+
 // Regexes for inline relay media URLs and whitespace cleanup.
 var (
-	media         = `https?://[^\s<>\[\]()]+/media/[0-9a-f]{64}(?:\.[a-z0-9]{1,10})?(?:\?[^\s<>\[\]()]*)?`
-	markdownMedia = regexp.MustCompile(`(?i)!\[([^\]]*)\]\(\s*(` + media + `)(?:\s+["'][^"']*["'])?\s*\)`)
-	bareMedia     = regexp.MustCompile(`(?i)` + media)
-	mediaPath     = regexp.MustCompile(`(?i)^/media/([0-9a-f]{64})(\.[a-z0-9]{1,10})?/?$`)
-	spareSpace    = regexp.MustCompile(`[ \t]+\n`)
-	spareLines    = regexp.MustCompile(`\n{3,}`)
+	markdownMedia = lazyRegexp(`(?i)!\[([^\]]*)\]\(\s*(` + media + `)(?:\s+["'][^"']*["'])?\s*\)`)
+	bareMedia     = lazyRegexp(`(?i)` + media)
+	mediaPath     = lazyRegexp(`(?i)^/media/([0-9a-f]{64})(\.[a-z0-9]{1,10})?/?$`)
+	spareSpace    = lazyRegexp(`[ \t]+\n`)
+	spareLines    = lazyRegexp(`\n{3,}`)
 )
+
+// lazyRegexp returns an accessor that compiles expr on first use and returns the same regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 // references extracts all "e" event reference tags and their optional markers from event.
 func references(event map[string]any) [][2]string {
@@ -366,39 +374,40 @@ func (a *account) kept(address string) bool {
 	port := func(u *url.URL) string {
 		return strs.Filled(u.Port(), map[string]string{"https": "443", "wss": "443", "http": "80", "ws": "80"}[u.Scheme])
 	}
-	return port(candidate) == port(relay) && mediaPath.MatchString(candidate.Path)
+	return port(candidate) == port(relay) && mediaPath().MatchString(candidate.Path)
 }
 
 // inline extracts relay media URLs from Markdown images and bare URLs in content, preserving image alt text.
 func (a *account) inline(content string) (string, []gateway.File) {
 	var files []gateway.File
+	paths, images := mediaPath(), markdownMedia()
 	add := func(address string) {
 		if slices.ContainsFunc(files, func(file gateway.File) bool { return file.ID == address }) {
 			return
 		}
 		parsed, _ := url.Parse(address)
-		found := mediaPath.FindStringSubmatch(parsed.Path)
+		found := paths.FindStringSubmatch(parsed.Path)
 		name := found[1][:12] + strs.Filled(strings.ToLower(found[2]), ".bin")
 		a.expect(address, strings.ToLower(found[1]))
 		files = append(files, gateway.File{Kind: gateway.KindOf(name), Name: name, ID: address})
 	}
-	content = markdownMedia.ReplaceAllStringFunc(content, func(whole string) string {
-		parts := markdownMedia.FindStringSubmatch(whole)
+	content = images.ReplaceAllStringFunc(content, func(whole string) string {
+		parts := images.FindStringSubmatch(whole)
 		if !a.kept(parts[2]) {
 			return whole
 		}
 		add(parts[2])
 		return strings.TrimSpace(parts[1])
 	})
-	content = bareMedia.ReplaceAllStringFunc(content, func(address string) string {
+	content = bareMedia().ReplaceAllStringFunc(content, func(address string) string {
 		if !a.kept(address) {
 			return address
 		}
 		add(address)
 		return ""
 	})
-	content = spareSpace.ReplaceAllString(content, "\n")
-	return strings.TrimSpace(spareLines.ReplaceAllString(content, "\n\n")), files
+	content = spareSpace().ReplaceAllString(content, "\n")
+	return strings.TrimSpace(spareLines().ReplaceAllString(content, "\n\n")), files
 }
 
 // tally formats an attachment count, capping display at "999+".

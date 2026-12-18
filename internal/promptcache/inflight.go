@@ -25,8 +25,8 @@ func inFlightWindow(w *Window, sent *provider.Sent, ceiling string, now time.Tim
 	if tier == "" && w != nil {
 		tier = w.Tier
 	}
-	life, ok := Tiers[tier]
-	if !ok || life <= 0 {
+	life := TierLife(tier)
+	if life <= 0 {
 		return span{}, false
 	}
 	at := sent.At

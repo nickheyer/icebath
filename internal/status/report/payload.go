@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"regexp"
 	"slices"
+	"sync"
 
 	"github.com/nickheyer/icebath/v2/internal/status"
 )
@@ -21,11 +22,16 @@ const (
 
 // Values a report's status keeps. A value of any other shape is dropped, never passed on.
 var (
-	platformKey = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}(?::[a-z0-9][a-z0-9_-]{0,63})?$`)
-	version     = regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z.+_-]{0,63}$`)
-	lifeID      = regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z.:+_-]{0,63}$`)
+	platformKey = lazyRegexp(`^[a-z0-9][a-z0-9_-]{0,63}(?::[a-z0-9][a-z0-9_-]{0,63})?$`)
+	version     = lazyRegexp(`^[0-9A-Za-z][0-9A-Za-z.+_-]{0,63}$`)
+	lifeID      = lazyRegexp(`^[0-9A-Za-z][0-9A-Za-z.:+_-]{0,63}$`)
 	pressures   = []string{"ok", "elevated", "critical", "unknown"}
 )
+
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 // body is one report on the wire.
 type body struct {
@@ -71,25 +77,26 @@ type Disk struct {
 // not copied, and a value of the wrong shape is dropped.
 func Allowlisted(health status.Health) Status {
 	state := ""
-	if status.Code.MatchString(health.State) {
+	if status.Code().MatchString(health.State) {
 		state = health.State
 	}
 	out := Status{Running: health.Running, State: status.Nullable(state),
 		ExitReason: status.Nullable(status.PublicExitReason(health.ExitReason, state)), Platforms: map[string]Platform{}}
+	keyPattern := platformKey()
 	for key, platform := range health.Platforms {
-		if !platformKey.MatchString(key) {
+		if !keyPattern.MatchString(key) {
 			continue
 		}
 		cut := platform.Public()
 		out.Platforms[key] = Platform{State: cut.State, Code: cut.Code}
 	}
-	if version.MatchString(health.Version) {
+	if version().MatchString(health.Version) {
 		out.Version = health.Version
 	}
 	if m := health.Memory; m != nil && slices.Contains(pressures, m.Pressure) {
 		out.Memory = &Memory{Pressure: m.Pressure, Total: status.Megabytes(m.Total), Available: status.Megabytes(m.Available),
 			SuspectedOOM: m.SuspectedOOM}
-		if lifeID.MatchString(m.Boot) {
+		if lifeID().MatchString(m.Boot) {
 			out.Memory.Boot = &m.Boot
 		}
 	}

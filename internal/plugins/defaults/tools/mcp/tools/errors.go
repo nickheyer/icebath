@@ -7,9 +7,9 @@ import (
 	"io/fs"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"strings"
+	"sync"
 	"syscall"
 
 	"github.com/nickheyer/icebath/v2/internal/mcp"
@@ -56,7 +56,8 @@ func missing(err error) string {
 	return ""
 }
 
-var nodeBins = map[string]bool{"npx": true, "npm": true, "node": true}
+// nodeBins returns the Node.js programs whose missing-program error suggests installing Node.js.
+var nodeBins = sync.OnceValue(func() map[string]bool { return map[string]bool{"npx": true, "npm": true, "node": true} })
 
 // notFound is the suffix checked by NextStep to detect missing-executable errors.
 const notFound = "was not found on this computer"
@@ -68,7 +69,7 @@ func describe(err error) string {
 	}
 	if name := missing(err); name != "" {
 		message := fmt.Sprintf("The program “%s” %s.", name, notFound)
-		if nodeBins[filepath.Base(name)] {
+		if nodeBins()[filepath.Base(name)] {
 			message += " Install Node.js and put its folder on your PATH, or set the server's command to the program's full path and add its " +
 				"folder to PATH in the server's variables."
 		}
@@ -86,9 +87,10 @@ type abiError struct{ msg string }
 
 func (e *abiError) Error() string { return e.msg }
 
+// abiModule and abiVersions extract the failing add-on path and the built and required module versions from a Node.js load error.
 var (
-	abiModule   = regexp.MustCompile(`'([^'\n]+?\.node)'|(\S+?\.node):`)
-	abiVersions = regexp.MustCompile(`(?s)using\s+NODE_MODULE_VERSION (\d+)\..*?requires\s+NODE_MODULE_VERSION (\d+)`)
+	abiModule   = lazyRegexp(`'([^'\n]+?\.node)'|(\S+?\.node):`)
+	abiVersions = lazyRegexp(`(?s)using\s+NODE_MODULE_VERSION (\d+)\..*?requires\s+NODE_MODULE_VERSION (\d+)`)
 )
 
 // abiOr inspects child stderr for Node ABI errors and returns an actionable rebuild error if matched.
@@ -97,7 +99,7 @@ func (p *pool) abiOr(server, stderr string, err error) error {
 		return err
 	}
 	module := ""
-	if m := abiModule.FindStringSubmatch(stderr); m != nil {
+	if m := abiModule().FindStringSubmatch(stderr); m != nil {
 		module = cmp.Or(m[1], m[2])
 	}
 	pm := p.m.helpers.Packages
@@ -110,7 +112,7 @@ func (p *pool) abiOr(server, stderr string, err error) error {
 			ours = "icebath's Node.js " + node.Version
 		}
 		head := add + "does not load under " + ours + ", which runs the MCP servers."
-		if v := abiVersions.FindStringSubmatch(stderr); v != nil {
+		if v := abiVersions().FindStringSubmatch(stderr); v != nil {
 			head = fmt.Sprintf("%swas built for Node.js module version %s, but %s, which runs the MCP servers, needs %s.", add, v[1], ours, v[2])
 		}
 		if node == nil || node.Binary == "" || npm == nil || npm.Binary == "" {
@@ -120,7 +122,7 @@ func (p *pool) abiOr(server, stderr string, err error) error {
 		return &abiError{msg: head + " To rebuild it under that Node.js, " + rebuild(root, pkg, node.Binary, npm.Binary) + "."}
 	}
 	head := add + "does not load under the Node.js on your PATH."
-	if v := abiVersions.FindStringSubmatch(stderr); v != nil {
+	if v := abiVersions().FindStringSubmatch(stderr); v != nil {
 		head = fmt.Sprintf("%swas built for Node.js module version %s, but the Node.js on your PATH needs %s.", add, v[1], v[2])
 	}
 	// Inspect Node.js and npm on the profile's child PATH.

@@ -10,9 +10,9 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
 )
 
-// leaderKeys defines leader-prefixed shortcuts handled by the shortcuts screen.
-var leaderKeys = []keys.Action{
-	keys.Leading("", "open.keys", "help", "List all shortcuts, including leader sequences", "?"),
+// leaderKeys returns the leader-prefixed shortcuts handled by the shortcuts screen.
+func leaderKeys() []keys.Action {
+	return []keys.Action{keys.Leading("", "open.keys", "help", "List all shortcuts, including leader sequences", "?")}
 }
 
 // spelled formats a shortcut chord, prepending the leader key for leader-context actions.

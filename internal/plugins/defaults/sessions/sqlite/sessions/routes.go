@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"strconv"
+	"sync"
 	"unicode/utf8"
 
 	"github.com/nickheyer/icebath/v2/internal/sessions"
@@ -223,9 +224,10 @@ func delegateChild(alias string) string {
 		AND NOT ` + resetMarked(alias) + ` AND NOT ` + chatAdopted(alias) + `)`
 }
 
-// compressionAncestry builds the recursive CTE compression_lineage from a session
+// compressionAncestry returns the recursive CTE compression_lineage from a session
 // up through compression-ended continuation ancestors (capped at sessions.ChainLimit).
-var compressionAncestry = `WITH RECURSIVE compression_lineage(id) AS (
+var compressionAncestry = sync.OnceValue(func() string {
+	return `WITH RECURSIVE compression_lineage(id) AS (
 	SELECT ?
 	UNION
 	SELECT parent.id FROM compression_lineage lineage JOIN sessions child ON child.id = lineage.id
@@ -233,6 +235,7 @@ var compressionAncestry = `WITH RECURSIVE compression_lineage(id) AS (
 		WHERE parent.end_reason = '` + sessions.EndCompression + `' AND child.relation = '` + sessions.RelationContinuation + `'
 	LIMIT ` + strconv.Itoa(sessions.ChainLimit) + `
 )`
+})
 
 // peerHead selects session columns followed by hasMessages for peer lookup queries.
 const peerHead = `SELECT ` + columns + `, ` + hasMessages + ` FROM sessions s WHERE `
@@ -245,13 +248,18 @@ const (
 		AND b.end_reason IN (` + resetEnds + `) AND b.ended_at > COALESCE(s.last_activity_at, s.started_at))`
 )
 
-// peerByKey selects the latest resumable session for (profile, session_key, surface), preferring sessions with messages.
-var peerByKey = peerHead + `s.profile = ?1 AND s.session_key = ?2 AND ` + surfaceOf("s") + ` = ?3 AND NOT ` + delegateChild("s") + `
+// peerByKey returns the query selecting the latest resumable session for (profile, session_key, surface), preferring sessions with
+// messages.
+var peerByKey = sync.OnceValue(func() string {
+	return peerHead + `s.profile = ?1 AND s.session_key = ?2 AND ` + surfaceOf("s") + ` = ?3 AND NOT ` + delegateChild("s") + `
 	AND ` + peerOpen + ` AND ` + peerFence + `
 	ORDER BY ` + hasMessages + ` DESC, COALESCE(s.last_activity_at, s.started_at) DESC, s.started_at DESC, s.id DESC LIMIT 1`
+})
 
-// peerByTuple selects the latest resumable session with messages matching (profile, surface, user_id, chat_id, chat_type, thread_id).
-var peerByTuple = peerHead + `s.profile = ?1 AND ` + surfaceOf("s") + ` = ?2 AND COALESCE(s.user_id, '') = ?3
+// peerByTuple returns the query selecting the latest resumable session with messages matching (profile, surface, user_id, chat_id,
+// chat_type, thread_id).
+var peerByTuple = sync.OnceValue(func() string {
+	return peerHead + `s.profile = ?1 AND ` + surfaceOf("s") + ` = ?2 AND COALESCE(s.user_id, '') = ?3
 	AND COALESCE(s.chat_id, '') = ?4 AND COALESCE(s.chat_type, '') = ?5 AND COALESCE(s.thread_id, '') = ?6 AND NOT ` + delegateChild("s") + `
 	AND ` + peerOpen + ` AND ` + hasMessages + `
 	AND NOT EXISTS (SELECT 1 FROM sessions b WHERE b.profile = s.profile AND ` + surfaceOf("b") + ` = ` + surfaceOf("s") + `
@@ -259,17 +267,21 @@ var peerByTuple = peerHead + `s.profile = ?1 AND ` + surfaceOf("s") + ` = ?2 AND
 		AND COALESCE(b.chat_type, '') = COALESCE(s.chat_type, '') AND COALESCE(b.thread_id, '') = COALESCE(s.thread_id, '')
 		AND b.ended_at IS NOT NULL AND b.end_reason IN (` + resetEnds + `) AND b.ended_at > COALESCE(s.last_activity_at, s.started_at))
 	ORDER BY COALESCE(s.last_activity_at, s.started_at) DESC, s.started_at DESC, s.id DESC LIMIT 1`
+})
 
-// orphansSQL selects unkeyed sessions with messages (excluding subagents, branches, forks, and spawned tasks unless reset-owned), ordered oldest first.
-var orphansSQL = `SELECT o.id, ` + surfaceOf("o") + `, COALESCE(o.user_id, ''), o.started_at, COALESCE(o.parent_session_id, ''), o.profile,
+// orphansSQL returns the query selecting unkeyed sessions with messages (excluding subagents, branches, forks, and spawned tasks
+// unless reset-owned), ordered oldest first.
+var orphansSQL = sync.OnceValue(func() string {
+	return `SELECT o.id, ` + surfaceOf("o") + `, COALESCE(o.user_id, ''), o.started_at, COALESCE(o.parent_session_id, ''), o.profile,
 	` + lastActive("o") + `, (SELECT COUNT(*) FROM messages m WHERE m.session_id = o.id)
 	FROM sessions o WHERE (?1 = '' OR o.profile = ?1) AND COALESCE(o.session_key, '') = ''
 	AND EXISTS (SELECT 1 FROM messages m WHERE m.session_id = o.id)
 	AND o.relation NOT IN ('` + sessions.RelationBranch + `', '` + sessions.RelationSubagent + `', '` + sessions.RelationFork + `', '` +
-	sessions.RelationSpawned + `') AND (o.source <> '` + sessions.SourceSubagent + `' OR ` + resetMarked("o") + `)
+		sessions.RelationSpawned + `') AND (o.source <> '` + sessions.SourceSubagent + `' OR ` + resetMarked("o") + `)
 	AND NOT EXISTS (SELECT 1 FROM sessions r WHERE r.id = o.conversation_id AND r.relation IN ('` + sessions.RelationSubagent + `', '` +
-	sessions.RelationFork + `', '` + sessions.RelationSpawned + `'))
+		sessions.RelationFork + `', '` + sessions.RelationSpawned + `'))
 	ORDER BY o.started_at, o.id`
+})
 
 // donorColumns selects the session metadata fields copied during orphan adoption.
 const donorColumns = `d.id, d.session_key, COALESCE(d.chat_id, ''), COALESCE(d.chat_type, ''), COALESCE(d.thread_id, ''),
@@ -279,9 +291,12 @@ const donorColumns = `d.id, d.session_key, COALESCE(d.chat_id, ''), COALESCE(d.c
 const lineageDonor = `SELECT ` + donorColumns + ` FROM sessions d WHERE d.id = ?1 AND COALESCE(d.session_key, '') <> ''
 	AND COALESCE(NULLIF(d.surface, ''), d.source) = ?2 AND d.profile = ?3`
 
-// contiguityDonors selects up to two recent keyed sessions matching surface, profile, and compatible user_id before the orphan's activity window.
-var contiguityDonors = `SELECT ` + donorColumns + `, ` + lastActive("d") + ` AS active FROM sessions d
+// contiguityDonors returns the query selecting up to two recent keyed sessions matching surface, profile, and compatible user_id
+// before the orphan's activity window.
+var contiguityDonors = sync.OnceValue(func() string {
+	return `SELECT ` + donorColumns + `, ` + lastActive("d") + ` AS active FROM sessions d
 	WHERE COALESCE(d.session_key, '') <> '' AND d.id <> ?1 AND ` + surfaceOf("d") + ` = ?2
 	AND (COALESCE(d.user_id, '') = '' OR ?3 = '' OR d.user_id = ?3)
 	AND ` + lastActive("d") + ` BETWEEN ?4 AND ?5 AND ` + lastActive("d") + ` < ?6 AND d.profile = ?7
 	ORDER BY active DESC, d.id DESC LIMIT 2`
+})

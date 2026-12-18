@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -39,7 +38,7 @@ const (
 )
 
 // idleName is the shape of an idle task name.
-var idleName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
+var idleName = lazyRegexp(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 
 // IdleState is the recorded state of one idle task.
 type IdleState struct {
@@ -103,8 +102,9 @@ type idleSpec struct {
 // idleSpecs returns the idle tasks guest registered, with intervals floored and idle delays defaulted.
 func idleSpecs(guest *Guest) []idleSpec {
 	var out []idleSpec
+	namePattern := idleName()
 	for _, item := range Specs[protocolv1.IdleTask](guest) {
-		if !idleName.MatchString(item.Key) {
+		if !namePattern.MatchString(item.Key) {
 			continue
 		}
 		spec := idleSpec{guest: guest, name: item.Key, about: item.Spec.GetAbout(), every: max(item.Spec.GetEvery().AsDuration(), IdleLeast),
@@ -127,6 +127,7 @@ func (h *Extensions) IdleTasks(cfg *config.Config, extension string) []IdleState
 		}
 	}
 	var out []IdleState
+	namePattern := idleName()
 	for _, e := range h.Installed(cfg) {
 		if extension != "" && e.Name != extension {
 			continue
@@ -137,7 +138,7 @@ func (h *Extensions) IdleTasks(cfg *config.Config, extension string) []IdleState
 		for _, path := range paths {
 			task := strings.TrimSuffix(filepath.Base(path), ".json")
 			record, err := fsx.ReadJSON[idleRecord](path)
-			if err != nil || !idleName.MatchString(task) {
+			if err != nil || !namePattern.MatchString(task) {
 				continue
 			}
 			record.Extension, record.Task = e.Name, task
@@ -164,7 +165,7 @@ func (h *Extensions) PauseIdleTask(cfg *config.Config, extension, task string, p
 		return IdleState{}, fmt.Errorf("Extension %s is not installed in this profile.", extension)
 	}
 	known := slices.ContainsFunc(h.IdleTasks(cfg, e.Name), func(state IdleState) bool { return state.Task == task })
-	if !known || !idleName.MatchString(task) {
+	if !known || !idleName().MatchString(task) {
 		return IdleState{}, fmt.Errorf("%s has no idle task named %s. Run /extensions idle %s to list its tasks.", e.Title(), task, e.Name)
 	}
 	var kept idleRecord

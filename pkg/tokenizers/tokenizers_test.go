@@ -5,13 +5,20 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
+	"unicode"
+
+	"github.com/dlclark/regexp2/v2"
+
+	"github.com/nickheyer/icebath/v2/pkg/tokenizers/pattern"
 )
 
 // cut stores a pre-tokenizer output substring and its input byte span.
@@ -250,8 +257,9 @@ func byteLevelBPE(t *testing.T, extra map[string]int, merges [][2]string, more s
 	t.Helper()
 	project := func(s string) string { return newText(s).byteLevel().s }
 	vocab := map[string]int{}
+	runes := byteRunes()
 	for b := 0; b < 256; b++ {
-		vocab[string(byteRunes[b])] = b
+		vocab[string(runes[b])] = b
 	}
 	for s, id := range extra {
 		vocab[project(s)] = id
@@ -371,6 +379,31 @@ func TestAddedTokensAreFoundWhereTheyStart(t *testing.T) {
 	}
 	if token, start, end := a.cooked.next(text, 0); token == nil || token.ID != 200001 || start != 4 || end != 9 {
 		t.Errorf("normalized: %v %d %d", token, start, end)
+	}
+}
+
+// Verifies single_word rejection discards the leftmost-longest span and resumes at its end, matching Hugging Face tokenizers.
+func TestAddedSingleWordMatchesHuggingFace(t *testing.T) {
+	raw := `{"added_tokens":[` +
+		`{"id":10,"content":"ab","single_word":true,"lstrip":false,"rstrip":false,"normalized":false,"special":false},` +
+		`{"id":11,"content":"a","single_word":false,"lstrip":false,"rstrip":false,"normalized":false,"special":false}],` +
+		`"model":{"type":"BPE","vocab":{"a":0,"b":1,"c":2,"x":3," ":4},"merges":[]}}`
+	tok, err := FromJSON([]byte(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for input, want := range map[string][]int{
+		"xab":   {3, 0, 1},
+		"ab":    {10},
+		"ab c":  {10, 4, 2},
+		"cab":   {2, 0, 1},
+		"ca":    {2, 11},
+		"xab a": {3, 0, 1, 4, 11},
+	} {
+		e, err := tok.Encode(input, Options{})
+		if err != nil || !slices.Equal(e.IDs, want) {
+			t.Errorf("Encode(%q) = %v (err=%v), want %v", input, e.IDs, err, want)
+		}
 	}
 }
 
@@ -568,10 +601,10 @@ func (f *ggufFile) read(t *testing.T) *GGUF {
 	return g
 }
 
-// byteLevelGGUF builds a minimal gpt2 GGUF fixture with an optional add_bos_token flag.
+// byteLevelGGUF builds a minimal byte-level BPE GGUF fixture with an optional add_bos_token flag.
 func byteLevelGGUF(pre string, addBOS *bool) *ggufFile {
 	f := &ggufFile{}
-	f.text("tokenizer.ggml.model", "gpt2")
+	f.text("tokenizer.ggml.model", ggufByteBPE)
 	if pre != "" {
 		f.text("tokenizer.ggml.pre", pre)
 	}
@@ -585,7 +618,7 @@ func byteLevelGGUF(pre string, addBOS *bool) *ggufFile {
 	return f
 }
 
-// Verifies GGUF byte-level BPE uses the stated pre-tokenizer (or default) and respects add_bos_token.
+// Verifies GGUF byte-level BPE uses the generic default split (or rejects custom pre-tokenizers unless fallback is requested) and respects add_bos_token.
 func TestGGUFByteLevelVocabularyReadsWhatTheFileStates(t *testing.T) {
 	yes := true
 	for _, tc := range []struct {
@@ -608,27 +641,219 @@ func TestGGUFByteLevelVocabularyReadsWhatTheFileStates(t *testing.T) {
 			t.Errorf("pre %q: AddBOS %t", tc.pre, snapshot.AddBOS)
 		}
 	}
-	if _, err := byteLevelGGUF("pre-a", nil).read(t).Tokenizer(); err == nil || !strings.Contains(err.Error(), `"pre-a"`) {
-		t.Errorf("expected error for unknown pre-tokenizer, got %v", err)
+	custom := byteLevelGGUF("pre-a", nil).read(t)
+	if _, err := custom.Tokenizer(); err == nil || !strings.Contains(err.Error(), `"pre-a"`) {
+		t.Errorf("expected error for custom pre-tokenizer, got %v", err)
+	}
+	fallback, err := custom.DefaultTokenizer()
+	if err != nil {
+		t.Fatalf("DefaultTokenizer() error = %v", err)
+	}
+	if e, err := fallback.Tokenizer.Encode("ab ab", Options{}); err != nil || !slices.Equal(e.IDs, []int{3, 4}) {
+		t.Errorf("DefaultTokenizer() encoded %v (err=%v), want [3 4]", e.IDs, err)
 	}
 }
 
-// Verifies every split regex in ggufPre compiles successfully.
+// Verifies every split regex in ggufDefaultPre compiles successfully.
 func TestEveryGGUFPreTokenizerCompiles(t *testing.T) {
-	for stated, pre := range ggufPre {
-		splits := make([]part, 0, len(pre.splits))
-		for _, expr := range pre.splits {
-			splits = append(splits, part{"type": "Split", "pattern": part{"Regex": expr}, "behavior": "Isolated", "invert": false})
-		}
-		doc := part{"version": "2.0", "pre_tokenizer": part{"type": "Sequence", "pretokenizers": splits},
-			"model": part{"type": "WordLevel", "vocab": part{"a": 0}, "unk_token": "a"}}
-		data, err := json.Marshal(doc)
+	splits := make([]part, 0, len(ggufDefaultPre))
+	for _, expr := range ggufDefaultPre {
+		splits = append(splits, part{"type": "Split", "pattern": part{"Regex": expr}, "behavior": "Isolated", "invert": false})
+	}
+	doc := part{"version": "2.0", "pre_tokenizer": part{"type": "Sequence", "pretokenizers": splits},
+		"model": part{"type": "WordLevel", "vocab": part{"a": 0}, "unk_token": "a"}}
+	data, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := FromJSON(data); err != nil {
+		t.Errorf("ggufDefaultPre: %v", err)
+	}
+}
+
+// digitGGUF builds a byte-level BPE GGUF stating pre whose vocabulary holds 1, 2, 3, 12 and 123, with the merges that join them when
+// withMerges is true.
+func digitGGUF(t *testing.T, pre string, withMerges bool) *GGUF {
+	t.Helper()
+	f := &ggufFile{}
+	f.text("tokenizer.ggml.model", ggufByteBPE)
+	f.text("tokenizer.ggml.pre", pre)
+	f.texts("tokenizer.ggml.tokens", "1", "2", "3", "12", "123")
+	f.numbers("tokenizer.ggml.token_type", 1, 1, 1, 1, 1)
+	if withMerges {
+		f.texts("tokenizer.ggml.merges", "1 2", "12 3")
+	}
+	return f.read(t)
+}
+
+// splitJSON returns a byte-level BPE tokenizer.json whose pre-tokenizer splits with expr before its ByteLevel step and whose model sets
+// ignore_merges, with a vocabulary of its own that a GGUF file's replaces.
+func splitJSON(t *testing.T, expr string, ignoreMerges bool) []byte {
+	t.Helper()
+	data, err := json.Marshal(part{
+		"version":    "1.0",
+		"normalizer": nil,
+		"pre_tokenizer": part{"type": "Sequence", "pretokenizers": []part{
+			{"type": "Split", "pattern": part{"Regex": expr}, "behavior": "Isolated", "invert": false},
+			{"type": "ByteLevel", "add_prefix_space": false, "trim_offsets": true, "use_regex": false},
+		}},
+		"model":   part{"type": "BPE", "vocab": part{"x": 0, "y": 1, "xy": 2}, "merges": []string{"x y"}, "ignore_merges": ignoreMerges},
+		"decoder": part{"type": "ByteLevel", "add_prefix_space": true, "trim_offsets": true, "use_regex": true},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+// Verifies a pre-tokenizer read from a tokenizer.json tokenizes a GGUF file's own vocabulary as that tokenizer.json's pre-tokenizer and
+// model settings say: single digits split apart, up to three digits group and merge by the file's merges, and ignore_merges takes a
+// whole word from the vocabulary even without merges.
+func TestGGUFTokenizesWithAPreReadFromTokenizerJSON(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		expr         string
+		ignoreMerges bool
+		withMerges   bool
+		want         []int
+	}{
+		{"single digits", `\p{N}`, false, true, []int{0, 1, 2}},
+		{"three digits without merges", `\p{N}{1,3}`, false, false, []int{0, 1, 2}},
+		{"three digits merged", `\p{N}{1,3}`, false, true, []int{4}},
+		{"three digits ignoring merges", `\p{N}{1,3}`, true, false, []int{4}},
+	} {
+		pre, err := PreOf("pre-a", splitJSON(t, tc.expr, tc.ignoreMerges))
 		if err != nil {
-			t.Fatal(err)
+			t.Fatalf("%s: PreOf() error = %v", tc.name, err)
 		}
-		if _, err := FromJSON(data); err != nil {
-			t.Errorf("%s: %v", stated, err)
+		g := digitGGUF(t, "pre-a", tc.withMerges)
+		if _, err := g.Tokenizer(); err == nil {
+			t.Fatalf("%s: Tokenizer() built a stated pre-tokenizer it does not hold", tc.name)
 		}
+		snapshot, err := g.TokenizerWith(pre)
+		if err != nil {
+			t.Fatalf("%s: TokenizerWith() error = %v", tc.name, err)
+		}
+		if e, err := snapshot.Tokenizer.Encode("123", Options{}); err != nil || !slices.Equal(e.IDs, tc.want) {
+			t.Errorf("%s: Encode(123) = %v (%v), want %v", tc.name, e, err, tc.want)
+		}
+		if text, err := snapshot.Tokenizer.Decode(tc.want, false); err != nil || text != "123" {
+			t.Errorf("%s: Decode(%v) = %q (%v), want 123", tc.name, tc.want, text, err)
+		}
+	}
+}
+
+// Verifies TokenizerWith refuses a pre-tokenizer read for another identifier or a file stating none, and PreOf refuses a tokenizer.json
+// that is not byte-level BPE.
+func TestGGUFPreMustMatchWhatTheFileStates(t *testing.T) {
+	pre, err := PreOf("pre-a", splitJSON(t, `\p{N}`, false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, stated := range []string{"pre-b", "default", ""} {
+		g := byteLevelGGUF(stated, nil).read(t)
+		if _, err := g.TokenizerWith(pre); err == nil {
+			t.Errorf("TokenizerWith() accepted a pre-tokenizer read for pre-a on a file stating %q", stated)
+		}
+		if got := g.StatedPre(); got != strings.TrimPrefix(stated, "default") {
+			t.Errorf("StatedPre() = %q for a file stating %q", got, stated)
+		}
+	}
+	for name, doc := range map[string]string{
+		"word level": `{"model":{"type":"WordLevel","vocab":{"a":0},"unk_token":"a"}}`,
+		"metaspace":  `{"pre_tokenizer":{"type":"Metaspace","replacement":"\u2581"},"model":{"type":"BPE","vocab":{"a":0},"merges":[]}}`,
+	} {
+		if _, err := PreOf("pre-a", []byte(doc)); err == nil {
+			t.Errorf("PreOf() accepted a %s tokenizer.json", name)
+		}
+	}
+	if _, err := PreOf("", splitJSON(t, `\p{N}`, false)); err == nil {
+		t.Error("PreOf() accepted an empty identifier")
+	}
+}
+
+// Verifies Repos reads the source repository as a URL or as a bare ID, then the model's own repository, then its base models, and skips
+// site sections, other hosts, extra path parts, and repeats.
+func TestGGUFReposComeInTheOrderTheyMatch(t *testing.T) {
+	f := &ggufFile{}
+	f.text("general.source.repo_url", "https://huggingface.co/datasets/vendor-a/data-a")
+	f.text("general.source.url", "https://example.com/vendor-a/model-c")
+	f.text("general.source.huggingface.repository", "vendor-a/model-a")
+	f.text("general.repo_url", "https://huggingface.co/vendor-a/model-a-tuned")
+	f.number("general.base_model.count", 2)
+	f.text("general.base_model.0.repo_url", "https://huggingface.co/vendor-a/model-a")
+	f.text("general.base_model.1.repo_url", "https://huggingface.co/vendor-b/model-b/tree/main")
+	if got, want := f.read(t).Repos(), []string{"vendor-a/model-a", "vendor-a/model-a-tuned", "vendor-b/model-b"}; !slices.Equal(got, want) {
+		t.Errorf("Repos() = %v, want %v", got, want)
+	}
+}
+
+type zeroReader struct{}
+
+func (zeroReader) Read(p []byte) (int, error) {
+	clear(p)
+	return len(p), nil
+}
+
+// Verifies ReadGGUF enforces the 512 MiB decoded metadata budget, skips unneeded keys, and stores typed slices.
+func TestGGUFBudgetAndTypedSlices(t *testing.T) {
+	var header bytes.Buffer
+	header.WriteString("GGUF")
+	put := func(v any) { _ = binary.Write(&header, binary.LittleEndian, v) }
+	put(uint32(3))
+	put(uint64(0))
+	put(uint64(1))
+	key := "tokenizer.ggml.token_type"
+	put(uint64(len(key)))
+	header.WriteString(key)
+	put(uint32(ggufArray))
+	put(uint32(ggufUint32))
+	put(uint64(ggufMaxArray))
+	_, err := ReadGGUF(io.MultiReader(&header, zeroReader{}))
+	if err == nil || !strings.Contains(err.Error(), "GGUF metadata exceeds the 512 MiB limit") {
+		t.Fatalf("ReadGGUF(oversized array) error = %v, want 512 MiB budget error", err)
+	}
+
+	// Verify skipped non-tokenizer keys are discarded while real tokenizer metadata parses into typed slices.
+	f := byteLevelGGUF("default", nil)
+	f.text("general.architecture", "arch-a")
+	f.number("arch-a.context_length", 65536)
+	f.number("arch-a.block_count", 32)
+	f.numbers("arch-a.rope_freqs", 1, 2, 3, 4)
+	f.text("arch-a.unused_note", "skip me")
+	f.key("tokenizer.ggml.scores", ggufArray)
+	f.put(uint32(ggufFloat32))
+	f.put(uint64(2))
+	f.put(float32(-1.5))
+	f.put(float32(-0.5))
+	g := f.read(t)
+	if _, kept := g.Meta["arch-a.block_count"]; kept {
+		t.Fatal("unneeded scalar key arch-a.block_count was kept in Meta")
+	}
+	if _, kept := g.Meta["arch-a.rope_freqs"]; kept {
+		t.Fatal("unneeded array key arch-a.rope_freqs was kept in Meta")
+	}
+	if _, kept := g.Meta["arch-a.unused_note"]; kept {
+		t.Fatal("unneeded string key arch-a.unused_note was kept in Meta")
+	}
+	if g.ContextLength() != 65536 {
+		t.Fatalf("ContextLength() = %d, want 65536", g.ContextLength())
+	}
+	if _, ok := g.Meta["tokenizer.ggml.tokens"].([]string); !ok {
+		t.Fatalf("tokens type = %T, want []string", g.Meta["tokenizer.ggml.tokens"])
+	}
+	if _, ok := g.Meta["tokenizer.ggml.token_type"].([]int64); !ok {
+		t.Fatalf("token_type type = %T, want []int64", g.Meta["tokenizer.ggml.token_type"])
+	}
+	if _, ok := g.Meta["tokenizer.ggml.scores"].([]float64); !ok {
+		t.Fatalf("scores type = %T, want []float64", g.Meta["tokenizer.ggml.scores"])
+	}
+	snapshot, err := g.Tokenizer()
+	if err != nil {
+		t.Fatalf("Tokenizer() error = %v", err)
+	}
+	if e, err := snapshot.Tokenizer.Encode("ab ab", Options{}); err != nil || !slices.Equal(e.IDs, []int{3, 4}) {
+		t.Fatalf("Encode() = %v (err=%v), want [3 4]", e.IDs, err)
 	}
 }
 
@@ -727,5 +952,124 @@ func TestWantedFiles(t *testing.T) {
 	}
 	if !Readable([]string{"vocab.json", "merges.txt"}) || Readable([]string{"vocab.json", "tokenizer_config.json"}) {
 		t.Error("Readable does not match Load's supported files")
+	}
+}
+
+// foldSample returns every rune below U+0400 and runes from wider cased and uncased blocks, each as a one-rune string.
+func foldSample() []string {
+	var sample []string
+	for r := rune(0); r < 0x400; r++ {
+		sample = append(sample, string(r))
+	}
+	for _, r := range []rune{0x1E00, 0x1E9E, 0x1EFF, 0x1FBE, 0x2126, 0x212A, 0x212B, 0x2C00, 0x2C30, 0x4E00, 0x9FFF, 0xAC00, 0xFF21, 0xFF41,
+		0x10400, 0x10428, 0x1044F, 0x1F600, 0x10FFFF} {
+		sample = append(sample, string(r))
+	}
+	return sample
+}
+
+// Verifies the pattern translator folds case itself exactly as regexp2 folds the same pattern, so regexp2 never receives the i option and
+// never folds a class one rune at a time. The cases cover wide and narrow ranges, a negated class, an astral range, literals and option
+// groups that combine i with other options, and each is compared with regexp2 compiling the source with i on. regexp2 also adds the plain
+// lowercase form to a folded class for every rune in it, which puts i and I in any class with U+0130, so no compared class has U+0130.
+func TestPatternsFoldCaseAsRegexp2Does(t *testing.T) {
+	optionI := regexp.MustCompile(`\(\?[A-Za-z-]*i[A-Za-z-]*[:)]`)
+	sample := foldSample()
+	for _, c := range []struct{ source, engine string }{
+		{`(?im)[\x{80}-\x{12F}\x{131}-\x{2FF}]`, "(?im)[\u0080-\u012F\u0131-\u02FF]"},
+		{`(?i)[a-z\x{4E00}-\x{9FFF}]`, "(?i)[a-z\u4E00-\u9FFF]"},
+		{`(?i)[^\x{80}-\x{12F}]`, "(?i)[^\u0080-\u012F]"},
+		{`(?xi:[\x{1E00}-\x{1EFF}])`, "(?xi:[\u1E00-\u1EFF])"},
+		{`(?i)[\x{2100}-\x{214F}]`, "(?i)[\u2100-\u214F]"},
+		{`(?i)[\x{10400}-\x{1044F}]`, "(?i)[\U00010400-\U0001044F]"},
+		{`(?si:k|s|\x{B5}|\x{3C3})`, "(?si:k|s|\u00B5|\u03C3)"},
+		{`(?i)[\x{0}-\x{12F}]`, "(?i)[\\x00-\u012F]"},
+	} {
+		translated, err := pattern.Translate(c.source, pattern.Fancy)
+		if err != nil {
+			t.Fatalf("Translate(%q) error = %v", c.source, err)
+		}
+		if optionI.MatchString(translated) {
+			t.Errorf("Translate(%q) = %q passes the i option to regexp2", c.source, translated)
+		}
+		got := regexp2.MustCompile(`\A(?:`+translated+`)\z`, regexp2.None)
+		want := regexp2.MustCompile(`\A(?:`+c.engine+`)\z`, regexp2.None)
+		for _, s := range sample {
+			matched, err := got.MatchString(s)
+			if err != nil {
+				t.Fatal(err)
+			}
+			folded, err := want.MatchString(s)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if matched != folded {
+				t.Errorf("%s matches %U: %t, regexp2 with i on: %t", c.source, []rune(s)[0], matched, folded)
+			}
+		}
+	}
+}
+
+// Verifies a category folded by the translator matches each rune that shares a simple case folding orbit with a rune in the category, an
+// inline option group keeps its meaning in each dialect (Oniguruma's m lets the dot match a newline and Fancy's m lets $ match at a line
+// end), POSIX brackets fold, and the POSIX graph sets compile.
+func TestPatternOptionGroupsKeepTheirDialectMeaning(t *testing.T) {
+	meets := func(s string, table *unicode.RangeTable) bool {
+		r := []rune(s)[0]
+		for f := unicode.SimpleFold(r); ; f = unicode.SimpleFold(f) {
+			if unicode.Is(table, f) {
+				return true
+			}
+			if f == r {
+				return false
+			}
+		}
+	}
+	upper, err := pattern.Compile(`\A(?i)\p{Lu}\z`, pattern.Fancy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	notUpper, err := pattern.Compile(`\A(?i)\P{Lu}\z`, pattern.Fancy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range foldSample() {
+		want := meets(s, unicode.Lu)
+		if got, _ := upper.MatchString(s); got != want {
+			t.Errorf(`(?i)\p{Lu} matches %U: %t, want %t`, []rune(s)[0], got, want)
+		}
+		if got, _ := notUpper.MatchString(s); got == want {
+			t.Errorf(`(?i)\P{Lu} matches %U: %t, want %t`, []rune(s)[0], got, !want)
+		}
+	}
+	for _, c := range []struct {
+		expr    string
+		dialect pattern.Dialect
+		text    string
+		want    bool
+	}{
+		{"(?m)a.b", pattern.Oniguruma, "a\nb", true},
+		{"a.b", pattern.Oniguruma, "a\nb", false},
+		{"(?m)a$", pattern.Fancy, "a\nb", true},
+		{"a$", pattern.Fancy, "a\nb", false},
+		{"(?im:A$)", pattern.Fancy, "a\nb", true},
+		{`\A[[:^graph:]]\z`, pattern.Oniguruma, " ", true},
+		{`\A[[:^graph:]]\z`, pattern.Oniguruma, "a", false},
+		{`\A[[:graph:]]\z`, pattern.Oniguruma, "\u00A0", false},
+		{`\A[[:print:]]\z`, pattern.Oniguruma, "\u00A0", true},
+		{`\A[[:print:]]\z`, pattern.Oniguruma, "\u0378", false},
+		{`\A(?i)[[:ascii:]]\z`, pattern.Oniguruma, "\u212A", true},
+		{`\A(?i)[[:ascii:]]\z`, pattern.Oniguruma, "\u017F", true},
+		{`\A(?i)[[:ascii:]]\z`, pattern.Oniguruma, "\u0100", false},
+		{`\A(?i)\x{41}\z`, pattern.Fancy, "a", true},
+		{`\A(?i)[a-]\z`, pattern.Fancy, "A", true},
+	} {
+		re, err := pattern.Compile(c.expr, c.dialect)
+		if err != nil {
+			t.Fatalf("Compile(%q) error = %v", c.expr, err)
+		}
+		if got, _ := re.MatchString(c.text); got != c.want {
+			t.Errorf("%q matches %q: %t, want %t", c.expr, c.text, got, c.want)
+		}
 	}
 }

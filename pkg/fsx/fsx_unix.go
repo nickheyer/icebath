@@ -83,3 +83,17 @@ func version(path string) (string, time.Time) {
 		":" + strconv.FormatUint(uint64(st.Ino), 10) + ":" + strconv.FormatInt(st.Ctim.Nano(), 10)
 	return stamp, time.Unix(0, max(st.Mtim.Nano(), st.Ctim.Nano()))
 }
+
+// identity returns the stamp version returns for path without the status change time, or empty if missing.
+func identity(path string) string {
+	var st unix.Stat_t
+	err := unix.Stat(path, &st)
+	for err == unix.EINTR {
+		err = unix.Stat(path, &st)
+	}
+	if err != nil {
+		return ""
+	}
+	return strconv.FormatInt(st.Mtim.Nano(), 10) + ":" + strconv.FormatInt(int64(st.Size), 10) + ":" + strconv.FormatUint(uint64(st.Dev), 10) +
+		":" + strconv.FormatUint(uint64(st.Ino), 10)
+}

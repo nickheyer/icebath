@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/rs/zerolog/log"
@@ -258,25 +259,27 @@ type voiceNote struct {
 }
 
 // voiceNotes maps voice-message extensions to Ogg Opus, MPEG-4 AAC, and narrowband AMR definitions.
-var voiceNotes = map[string]voiceNote{
-	"ogg": {mime: "audio/ogg", args: append(slices.Clone(opusArgs), "-f", "ogg"), holds: func(head []byte) bool {
-		return bytes.HasPrefix(head, []byte("OggS")) && bytes.Contains(head, []byte("OpusHead"))
-	}},
-	"m4a": {mime: "audio/mp4", args: []string{"-vn", "-ac", "1", "-c:a", "aac", "-b:a", "64k", "-movflags", "+faststart", "-f", "ipod"},
-		holds: func(head []byte) bool { return len(head) >= 8 && string(head[4:8]) == "ftyp" }},
-	"amr": {mime: "audio/amr", args: []string{"-vn", "-ac", "1", "-ar", "8000", "-c:a", "libopencore_amrnb", "-b:a", "12.2k", "-f", "amr"},
-		holds: func(head []byte) bool { return bytes.HasPrefix(head, []byte("#!AMR\n")) }},
-}
+var voiceNotes = sync.OnceValue(func() map[string]voiceNote {
+	return map[string]voiceNote{
+		"ogg": {mime: "audio/ogg", args: append(slices.Clone(opusArgs), "-f", "ogg"), holds: func(head []byte) bool {
+			return bytes.HasPrefix(head, []byte("OggS")) && bytes.Contains(head, []byte("OpusHead"))
+		}},
+		"m4a": {mime: "audio/mp4", args: []string{"-vn", "-ac", "1", "-c:a", "aac", "-b:a", "64k", "-movflags", "+faststart", "-f", "ipod"},
+			holds: func(head []byte) bool { return len(head) >= 8 && string(head[4:8]) == "ftyp" }},
+		"amr": {mime: "audio/amr", args: []string{"-vn", "-ac", "1", "-ar", "8000", "-c:a", "libopencore_amrnb", "-b:a", "12.2k", "-f", "amr"},
+			holds: func(head []byte) bool { return bytes.HasPrefix(head, []byte("#!AMR\n")) }},
+	}
+})
 
 // VoiceNoteType returns the MIME type for a voice-message extension, or empty if unsupported.
 func VoiceNoteType(format string) string {
-	return voiceNotes[Normal(strings.TrimPrefix(format, "."))].mime
+	return voiceNotes()[Normal(strings.TrimPrefix(format, "."))].mime
 }
 
 // VoiceNote returns source directly if it already matches format, or converts it into a temporary scratch file for the caller to delete.
 func (j *Job) VoiceNote(ctx context.Context, source, format string) (string, bool) {
 	format = Normal(strings.TrimPrefix(format, "."))
-	note, known := voiceNotes[format]
+	note, known := voiceNotes()[format]
 	if !known {
 		return "", false
 	}

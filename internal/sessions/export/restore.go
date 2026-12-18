@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -31,8 +32,10 @@ const lineCap = sessions.ImportMaxTotalBytes
 var byteOrderMark = []byte{0xEF, 0xBB, 0xBF}
 
 // roleOf maps export role strings to proto Role enums.
-var roleOf = map[string]sessionsv1.Role{"user": sessionsv1.Role_ROLE_USER, "assistant": sessionsv1.Role_ROLE_ASSISTANT, "tool": sessionsv1.Role_ROLE_TOOL,
-	"system": sessionsv1.Role_ROLE_SYSTEM}
+var roleOf = sync.OnceValue(func() map[string]sessionsv1.Role {
+	return map[string]sessionsv1.Role{"user": sessionsv1.Role_ROLE_USER, "assistant": sessionsv1.Role_ROLE_ASSISTANT, "tool": sessionsv1.Role_ROLE_TOOL,
+		"system": sessionsv1.Role_ROLE_SYSTEM}
+})
 
 // Backup indexes a JSONL backup in two streaming passes so the file is never loaded into memory at once.
 type Backup struct {
@@ -319,7 +322,7 @@ func usageOf(o *jsonx.Object) *sessionsv1.Usage {
 // messageOf parses a single message object from a normalized import entry.
 func messageOf(o *jsonx.Object, session string, index int) *sessionsv1.Message {
 	role, _ := o.Value("role").(string)
-	m := &sessionsv1.Message{Id: whole(o, "id"), Role: roleOf[role], ToolCallId: textOf(o, "tool_call_id"), ToolName: textOf(o, "tool_name"),
+	m := &sessionsv1.Message{Id: whole(o, "id"), Role: roleOf()[role], ToolCallId: textOf(o, "tool_call_id"), ToolName: textOf(o, "tool_name"),
 		Time: instant(o, "timestamp", session, "session.messages["+strconv.Itoa(index)+"].timestamp"), Tokens: whole(o, "token_count"),
 		FinishReason: textOf(o, "finish_reason"), Reasoning: cmp.Or(textOf(o, "reasoning"), textOf(o, "reasoning_content")),
 		PlatformId: textOf(o, "platform_message_id"), Sent: textOf(o, "api_content"), Display: textOf(o, "display_kind"),

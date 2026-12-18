@@ -283,11 +283,16 @@ func contextSize(p pricing, built *system, last *sentRequest, history []*session
 	}
 	switch {
 	case built != nil:
+		// Size the prompt as the provider of the last request received it.
 		var route provider.Route
+		var settings *config.Config
 		if last != nil {
 			route = last.route
+			if last.request != nil {
+				settings = last.request.Config
+			}
 		}
-		head = noted(built.messages(route, route), history)
+		head = noted(settings, route, built.messages(settings, route, route), history)
 	// Fall back to system messages from the last sent request while r.system is cleared.
 	case last != nil && last.request != nil:
 		for _, m := range last.request.Messages {
@@ -296,7 +301,7 @@ func contextSize(p pricing, built *system, last *sentRequest, history []*session
 			}
 			head = append(head, m)
 		}
-		head = noted(head, history)
+		head = noted(last.request.Config, last.route, head, history)
 	}
 	tokens, exact := p.request(head, sent(history), definitions)
 	return tokens, !exact

@@ -47,7 +47,7 @@ var Causes = []string{string(AuthFailed), string(RateLimited), string(Timeout), 
 	string(Shutdown), string(EmptyResponse), string(Unknown)}
 
 // refusedKey matches authentication failures using word boundaries to avoid false positives like "author" or "authority".
-var refusedKey = regexp.MustCompile(`\b(?:authentication|authenticated|authenticate|authorization|authorized|authorize|unauthorized|` +
+var refusedKey = lazyRegexp(`\b(?:authentication|authenticated|authenticate|authorization|authorized|authorize|unauthorized|` +
 	`unauthenticated|forbidden|bearer|401|403)\b|\b(?:access|api|bot|refresh|app) (?:token|key)s?\b|\b(?:token|key|password|credentials?)` +
 	` (?:is |was |were )?(?:wrong|invalid|expired|revoked|refused|rejected|not accepted)\b|\binvalid (?:token|key|password|credentials?)\b|` +
 	`\bsigned out\b|\bnot signed in\b|\blog ?in (?:again|required)\b`)
@@ -56,7 +56,7 @@ var refusedKey = regexp.MustCompile(`\b(?:authentication|authenticated|authentic
 var rules = []struct {
 	cause Cause
 	words []string
-	match *regexp.Regexp
+	match func() *regexp.Regexp
 }{
 	{cause: Panic, words: []string{"panic", "crashed", "nil pointer", "runtime error", "index out of range"}},
 	{cause: Shutdown, words: []string{"icebath stopped", "icebath stops", "shutdown", "shutting down", "sigterm", "sigint", "stop signal",
@@ -89,7 +89,7 @@ func Classify(text string) Cause {
 		return ""
 	}
 	for _, rule := range rules {
-		if rule.match != nil && rule.match.MatchString(text) {
+		if rule.match != nil && rule.match().MatchString(text) {
 			return rule.cause
 		}
 		for _, word := range rule.words {

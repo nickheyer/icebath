@@ -1586,7 +1586,9 @@ type Run struct {
 	Stdout string               `protobuf:"bytes,6,opt,name=stdout,proto3" json:"stdout,omitempty"`
 	Stderr string               `protobuf:"bytes,7,opt,name=stderr,proto3" json:"stderr,omitempty"`
 	// Parsed directive JSON returned by the hook; empty if none.
-	Directive     string `protobuf:"bytes,8,opt,name=directive,proto3" json:"directive,omitempty"`
+	Directive string `protobuf:"bytes,8,opt,name=directive,proto3" json:"directive,omitempty"`
+	// True if stdout or stderr exceeded the 1 MB capture limit.
+	Truncated     bool `protobuf:"varint,9,opt,name=truncated,proto3" json:"truncated,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1675,6 +1677,13 @@ func (x *Run) GetDirective() string {
 		return x.Directive
 	}
 	return ""
+}
+
+func (x *Run) GetTruncated() bool {
+	if x != nil {
+		return x.Truncated
+	}
+	return false
 }
 
 type TestRequest struct {
@@ -2647,7 +2656,7 @@ const file_icebath_plugins_hooks_v1_hooks_proto_rawDesc = "" +
 	"\x05hooks\x18\x01 \x01(\v2&.icebath.plugins.hooks.v1.ListResponseR\x05hooks\x12\x18\n" +
 	"\aremoved\x18\x02 \x01(\x05R\aremoved\x12\x12\n" +
 	"\x04said\x18\x03 \x01(\tR\x04said\x12\x10\n" +
-	"\x03key\x18\x04 \x01(\tR\x03key\"\xea\x01\n" +
+	"\x03key\x18\x04 \x01(\tR\x03key\"\x88\x02\n" +
 	"\x03Run\x12\x14\n" +
 	"\x05error\x18\x01 \x01(\tR\x05error\x12\x1b\n" +
 	"\ttimed_out\x18\x02 \x01(\bR\btimedOut\x12\x16\n" +
@@ -2656,7 +2665,8 @@ const file_icebath_plugins_hooks_v1_hooks_proto_rawDesc = "" +
 	"\x04took\x18\x05 \x01(\v2\x19.google.protobuf.DurationR\x04took\x12\x16\n" +
 	"\x06stdout\x18\x06 \x01(\tR\x06stdout\x12\x16\n" +
 	"\x06stderr\x18\a \x01(\tR\x06stderr\x12\x1c\n" +
-	"\tdirective\x18\b \x01(\tR\tdirective\"\x85\x01\n" +
+	"\tdirective\x18\b \x01(\tR\tdirective\x12\x1c\n" +
+	"\ttruncated\x18\t \x01(\bR\ttruncated\"\x85\x01\n" +
 	"\vTestRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x14\n" +
 	"\x05event\x18\x02 \x01(\tR\x05event\x12\x18\n" +

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 
 	"connectrpc.com/connect/v2"
 	"github.com/spf13/cobra"
@@ -15,7 +16,9 @@ import (
 )
 
 // Display headings for allowlist entry kinds in listing order.
-var headings = map[string]string{"kind": "Action kinds", "pattern": "Patterns", "command": "Exact commands"}
+var headings = sync.OnceValue(func() map[string]string {
+	return map[string]string{"kind": "Action kinds", "pattern": "Patterns", "command": "Exact commands"}
+})
 
 func list(service approvalsv1connect.ApprovalsServiceClient) *cobra.Command {
 	return &cobra.Command{Use: "list", Short: "List commands allowed without approval", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
@@ -32,13 +35,14 @@ func list(service approvalsv1connect.ApprovalsServiceClient) *cobra.Command {
 			return nil
 		}
 		kind := ""
+		titled := headings()
 		for _, entry := range response.GetEntries() {
 			if entry.GetKind() != kind {
 				if kind != "" {
 					fmt.Fprintln(out)
 				}
 				kind = entry.GetKind()
-				fmt.Fprintln(out, headings[kind])
+				fmt.Fprintln(out, titled[kind])
 			}
 			fmt.Fprintf(out, "  %s  %s\n", entry.GetTitle(), entry.GetThrough())
 			// Entries referencing variables display any unset variables.

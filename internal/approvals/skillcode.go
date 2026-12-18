@@ -1,13 +1,12 @@
 package approvals
 
 import (
-	"regexp"
 	"strings"
 )
 
 // Patterns matching code or script text that may modify files across supported interpreters (python, node, deno, bun, ruby, perl, php),
 // PowerShell, cmd, and inline shell snippets. Child process launches also match because their side effects cannot be seen statically.
-var codeWrites = regexp.MustCompile(`(?i)` + strings.Join([]string{
+var codeWrites = lazyRegexp(`(?i)` + strings.Join([]string{
 	// File-open calls using write modes: open(p, "w"), tarfile.open(p, "w:gz"), File.new(p, "a+"), fopen($p, 'c'), ZipFile(p, "w"),
 	// parenthesized or bare calls, keyword mode arguments, perl write/pipe open forms, and low-level write flags. Quoted strings that are
 	// not valid mode flags (such as paths starting with a mode letter) are excluded.
@@ -72,5 +71,5 @@ var codeWrites = regexp.MustCompile(`(?i)` + strings.Join([]string{
 
 // writesFiles reports whether script or inline code text may modify files.
 func writesFiles(code string) bool {
-	return codeWrites.MatchString(code)
+	return codeWrites().MatchString(code)
 }

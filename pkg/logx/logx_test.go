@@ -16,7 +16,7 @@ func TestTheTerminalShowsFromTheLevelSaid(t *testing.T) {
 	record := func(level, message, more string) []byte {
 		return []byte(`{"level":"` + level + `","message":"` + message + `"` + more + "}\n")
 	}
-	if least := zerolog.Level(Out.shown.Load()); least != zerolog.Disabled {
+	if least := zerolog.Level(Out().shown.Load()); least != zerolog.Disabled {
 		t.Fatalf("initial console level = %s, want disabled", least)
 	}
 	terminal.WriteLevel(zerolog.ErrorLevel, record("error", "before Show", ""))

@@ -71,7 +71,7 @@ func Register(registry *tools.Registry, stores *sessionstore.Registry, profiles 
 	registry.Register(r)
 	profiles.Register(r)
 	host.Register(capturer{r: r})
-	stores.OnRelease(func(ctx context.Context, session string) { r.releaseSession(ctx, session) })
+	stores.OnRelease(func(ctx context.Context, session string) { r.cleanupTask(ctx, r.config, session) })
 	b := &Browser{r: r}
 	cfg.Guard(browserconfig.CDPURL, b.guard())
 	return b

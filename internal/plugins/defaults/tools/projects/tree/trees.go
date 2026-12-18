@@ -91,7 +91,7 @@ type call struct {
 // Build runs one tree build, sharing it with identical requests that arrive before it starts reading. A request arriving while a
 // build reads never gets that build, since it may predate a write the caller saw; it queues one follow-up build shared by every
 // request arriving until that follow-up starts.
-func (t *Trees) Build(ctx context.Context, src Source, ask Ask) (Built, error) {
+func (t *Trees) Build(ctx context.Context, src Source, ask Ask) (built Built, err error) {
 	key := fmt.Sprintf("%s\x00%+v", src.profileKey(), ask)
 	t.mu.Lock()
 	s := t.builds[key]
@@ -114,16 +114,38 @@ func (t *Trees) Build(ctx context.Context, src Source, ask Ask) (Built, error) {
 			return Built{}, ctx.Err()
 		}
 	}
-	if ahead != nil {
-		<-ahead.done
+	cancel := func() (Built, error) {
+		c.err = ctx.Err()
+		t.mu.Lock()
+		if s.queued == c {
+			s.queued = nil
+		}
+		if s.queued == nil && s.running == nil && t.builds[key] == s {
+			delete(t.builds, key)
+		}
+		t.mu.Unlock()
+		close(c.done)
+		return Built{}, c.err
 	}
-	t.slots <- struct{}{}
+	if ahead != nil {
+		select {
+		case <-ahead.done:
+		case <-ctx.Done():
+			return cancel()
+		}
+	}
+	select {
+	case t.slots <- struct{}{}:
+	case <-ctx.Done():
+		return cancel()
+	}
 	t.mu.Lock()
 	s.queued, s.running = nil, c
 	t.mu.Unlock()
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			c.err = fmt.Errorf("project tree build panic: %v", recovered)
+			built, err = c.built, c.err
 		}
 		t.mu.Lock()
 		if s.running == c {

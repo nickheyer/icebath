@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"maps"
 	"math"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -145,11 +144,11 @@ func (in Input) Requires(name string) bool { return slices.Contains(in.required,
 
 // Patterns matching standard request field roles across media generation schemas.
 var (
-	sourceName    = regexp.MustCompile(`^(start_|input_|init_|source_|first_)?image(_url)?s?$`)
-	referenceName = regexp.MustCompile(`(?i)(refer|style|character|subject).*image|image.*(refer|style)`)
-	videoName     = regexp.MustCompile(`^(start_|input_|source_)?video(_url)?$`)
-	factorName    = regexp.MustCompile(`(?i)scal\w*_factor|^scale$|^upscale(_by)?$|scale_by`)
-	mediaWord     = regexp.MustCompile(`(?i)video|audio|mask|element`)
+	sourceName    = lazyRegexp(`^(start_|input_|init_|source_|first_)?image(_url)?s?$`)
+	referenceName = lazyRegexp(`(?i)(refer|style|character|subject).*image|image.*(refer|style)`)
+	videoName     = lazyRegexp(`^(start_|input_|source_)?video(_url)?$`)
+	factorName    = lazyRegexp(`(?i)scal\w*_factor|^scale$|^upscale(_by)?$|scale_by`)
+	mediaWord     = lazyRegexp(`(?i)video|audio|mask|element`)
 )
 
 // first returns the first property in the schema's order that fits.
@@ -170,20 +169,20 @@ func (in Input) Prompt() string {
 // Source returns the property name for source images (string or array), or "".
 func (in Input) Source() string {
 	return in.first(func(name string, p map[string]any) bool {
-		return sourceName.MatchString(name) && (takes(p, "string") || takes(p, "array"))
+		return sourceName().MatchString(name) && (takes(p, "string") || takes(p, "array"))
 	})
 }
 
 // References returns the array property name for reference images, or "".
 func (in Input) References() string {
 	return in.first(func(name string, p map[string]any) bool {
-		return referenceName.MatchString(name) && !mediaWord.MatchString(name) && name != in.Source() && takes(p, "array")
+		return referenceName().MatchString(name) && !mediaWord().MatchString(name) && name != in.Source() && takes(p, "array")
 	})
 }
 
 // Video returns the property name for a video input URL, or "".
 func (in Input) Video() string {
-	return in.first(func(name string, p map[string]any) bool { return videoName.MatchString(name) && takes(p, "string") })
+	return in.first(func(name string, p map[string]any) bool { return videoName().MatchString(name) && takes(p, "string") })
 }
 
 // Aspect returns the property name for aspect ratio.
@@ -234,7 +233,7 @@ func (in Input) Size() string {
 
 // Factor returns the numeric property name for upscale factor.
 func (in Input) Factor() string {
-	return in.first(func(name string, p map[string]any) bool { return factorName.MatchString(name) && takes(p, "number") })
+	return in.first(func(name string, p map[string]any) bool { return factorName().MatchString(name) && takes(p, "number") })
 }
 
 // Upscales reports whether the schema supports upscaling for kind.
@@ -588,7 +587,7 @@ func Number(value any) (float64, bool) {
 	case int64:
 		return float64(v), true
 	case string:
-		digits := numberStart.FindString(strings.TrimSpace(v))
+		digits := numberStart().FindString(strings.TrimSpace(v))
 		if digits == "" {
 			return 0, false
 		}
@@ -598,7 +597,7 @@ func Number(value any) (float64, bool) {
 	return 0, false
 }
 
-var numberStart = regexp.MustCompile(`^[0-9]+(\.[0-9]+)?`)
+var numberStart = lazyRegexp(`^[0-9]+(\.[0-9]+)?`)
 
 // Text formats scalar values as trimmed strings, returning "" for nil, objects, or arrays.
 func Text(value any) string {

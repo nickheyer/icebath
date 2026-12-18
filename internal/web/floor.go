@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/rs/zerolog/log"
@@ -60,7 +61,12 @@ func AlwaysBlocked(raw string) bool {
 	return false
 }
 
-var numericHost = regexp.MustCompile(`^[0-9a-fx.]+$`)
+var numericHost = lazyRegexp(`^[0-9a-fx.]+$`)
+
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 // MetadataLiteral reports whether a scheme-less URL (such as //169.254.169.254/ in a script) targets a cloud metadata host or address without DNS.
 func MetadataLiteral(literalURL string) bool {

@@ -6,6 +6,7 @@ import (
 	"html"
 	"regexp"
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 )
@@ -45,13 +46,18 @@ type Dialect struct {
 func Same(markdown string) string { return markdown }
 
 var (
-	fenceLine   = regexp.MustCompile("^\\s{0,3}(```+|~~~+)\\s*([^`\\s]*)[^`]*$")
-	headingLine = regexp.MustCompile(`^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$`)
-	bulletLine  = regexp.MustCompile(`^(\s*)[-*+]\s+(.*)$`)
-	ruleLine    = regexp.MustCompile(`^\s{0,3}([-*_])(\s*[-*_]){2,}\s*$`)
-	tableRule   = regexp.MustCompile(`^\s*\|?\s*:?-{1,}:?\s*(\|\s*:?-{1,}:?\s*)*\|?\s*$`)
-	smallLine   = regexp.MustCompile(`^-#(?:\s+(.*))?$`)
+	fenceLine   = lazyRegexp("^\\s{0,3}(```+|~~~+)\\s*([^`\\s]*)[^`]*$")
+	headingLine = lazyRegexp(`^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$`)
+	bulletLine  = lazyRegexp(`^(\s*)[-*+]\s+(.*)$`)
+	ruleLine    = lazyRegexp(`^\s{0,3}([-*_])(\s*[-*_]){2,}\s*$`)
+	tableRule   = lazyRegexp(`^\s*\|?\s*:?-{1,}:?\s*(\|\s*:?-{1,}:?\s*)*\|?\s*$`)
+	smallLine   = lazyRegexp(`^-#(?:\s+(.*))?$`)
 )
+
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 // Render converts markdown according to d, handling block elements (code fences, tables, quotes, headings, rules, lists)
 // and inline spans (code, links, bold, italic, strikethrough, spoilers).
@@ -61,13 +67,19 @@ func Render(markdown string, d Dialect) string {
 	}
 	lines := strings.Split(strings.ReplaceAll(markdown, "\r\n", "\n"), "\n")
 	var out []string
+	fencePattern := fenceLine()
+	headingPattern := headingLine()
+	bulletPattern := bulletLine()
+	rulePattern := ruleLine()
+	tablePattern := tableRule()
+	smallPattern := smallLine()
 	for i := 0; i < len(lines); i++ {
 		line := lines[i]
-		if open := fenceLine.FindStringSubmatch(line); open != nil {
+		if open := fencePattern.FindStringSubmatch(line); open != nil {
 			// Unclosed fenced code blocks run to the end of the message, matching CommonMark behavior.
 			var code []string
 			for i++; i < len(lines); i++ {
-				if end := fenceLine.FindStringSubmatch(lines[i]); end != nil && strings.HasPrefix(end[1], open[1][:1]) && len(end[1]) >= len(open[1]) &&
+				if end := fencePattern.FindStringSubmatch(lines[i]); end != nil && strings.HasPrefix(end[1], open[1][:1]) && len(end[1]) >= len(open[1]) &&
 					end[2] == "" {
 					break
 				}
@@ -76,7 +88,7 @@ func Render(markdown string, d Dialect) string {
 			out = append(out, d.pre(open[2], strings.Join(code, "\n")))
 			continue
 		}
-		if i+1 < len(lines) && strings.Contains(line, "|") && tableRule.MatchString(lines[i+1]) && strings.Contains(lines[i+1], "-") {
+		if i+1 < len(lines) && strings.Contains(line, "|") && tablePattern.MatchString(lines[i+1]) && strings.Contains(lines[i+1], "-") {
 			rows := [][]string{cells(line)}
 			end := i + 2
 			for ; end < len(lines) && strings.Contains(lines[end], "|") && strings.TrimSpace(lines[end]) != ""; end++ {
@@ -110,8 +122,8 @@ func Render(markdown string, d Dialect) string {
 			out = append(out, text)
 			continue
 		}
-		switch heading, bullet, small := headingLine.FindStringSubmatch(line), bulletLine.FindStringSubmatch(line),
-			smallLine.FindStringSubmatch(line); {
+		switch heading, bullet, small := headingPattern.FindStringSubmatch(line), bulletPattern.FindStringSubmatch(line),
+			smallPattern.FindStringSubmatch(line); {
 		case small != nil:
 			text := d.inline(small[1])
 			if d.Small != nil {
@@ -126,7 +138,7 @@ func Render(markdown string, d Dialect) string {
 				text = heading[1] + " " + text
 			}
 			out = append(out, text)
-		case ruleLine.MatchString(line):
+		case rulePattern.MatchString(line):
 			out = append(out, orElse(d.Rule, "---"))
 		case bullet != nil:
 			out = append(out, bullet[1]+orElse(d.Bullet, "- ")+d.inline(bullet[2]))
@@ -148,13 +160,19 @@ func orElse(text, other string) string {
 func (d Dialect) markdown(markdown string) string {
 	lines := strings.Split(strings.ReplaceAll(markdown, "\r\n", "\n"), "\n")
 	var out []string
+	fencePattern := fenceLine()
+	headingPattern := headingLine()
+	bulletPattern := bulletLine()
+	rulePattern := ruleLine()
+	tablePattern := tableRule()
+	smallPattern := smallLine()
 	for i := 0; i < len(lines); i++ {
 		line := lines[i]
-		if open := fenceLine.FindStringSubmatch(line); open != nil {
+		if open := fencePattern.FindStringSubmatch(line); open != nil {
 			start := i
 			var code []string
 			for i++; i < len(lines); i++ {
-				end := fenceLine.FindStringSubmatch(lines[i])
+				end := fencePattern.FindStringSubmatch(lines[i])
 				if end != nil && strings.HasPrefix(end[1], open[1][:1]) && len(end[1]) >= len(open[1]) && end[2] == "" {
 					break
 				}
@@ -167,7 +185,7 @@ func (d Dialect) markdown(markdown string) string {
 			}
 			continue
 		}
-		if i+1 < len(lines) && strings.Contains(line, "|") && tableRule.MatchString(lines[i+1]) && strings.Contains(lines[i+1], "-") {
+		if i+1 < len(lines) && strings.Contains(line, "|") && tablePattern.MatchString(lines[i+1]) && strings.Contains(lines[i+1], "-") {
 			end := i + 2
 			for ; end < len(lines) && strings.Contains(lines[end], "|") && strings.TrimSpace(lines[end]) != ""; end++ {
 			}
@@ -195,15 +213,15 @@ func (d Dialect) markdown(markdown string) string {
 			out = append(out, d.Quote(strings.Join(quoted, "\n")))
 			continue
 		}
-		switch small, heading, bullet := smallLine.FindStringSubmatch(line), headingLine.FindStringSubmatch(line),
-			bulletLine.FindStringSubmatch(line); {
+		switch small, heading, bullet := smallPattern.FindStringSubmatch(line), headingPattern.FindStringSubmatch(line),
+			bulletPattern.FindStringSubmatch(line); {
 		case small != nil && d.Small != nil:
 			out = append(out, d.Small(small[1]))
 		case small != nil:
 			out = append(out, small[1])
 		case heading != nil && d.Heading != nil:
 			out = append(out, d.Heading(len(heading[1]), heading[2]))
-		case ruleLine.MatchString(line):
+		case rulePattern.MatchString(line):
 			// Check horizontal rules before bullet lines so "---" is not treated as a list item.
 			out = append(out, orElse(d.Rule, line))
 		case bullet != nil && d.Bullet != "":
@@ -609,21 +627,22 @@ var HTML = Dialect{
 	Rule:    "———",
 }
 
-var slackEscape = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
+var slackEscape = sync.OnceValue(func() *strings.Replacer { return strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;") })
 
 // slackEntity matches Slack mrkdwn tokens (<@user>, <#channel>, <!here>, <url|label>) to keep unescaped.
-var slackEntity = regexp.MustCompile(`<(?:[@#!][^<>\s]+|(?:https?|mailto):[^<>\s]+)>`)
+var slackEntity = lazyRegexp(`<(?:[@#!][^<>\s]+|(?:https?|mailto):[^<>\s]+)>`)
 
 // slackSafe escapes text for Slack mrkdwn while preserving Slack entity tags.
 func slackSafe(text string) string {
 	var b strings.Builder
 	last := 0
-	for _, at := range slackEntity.FindAllStringIndex(text, -1) {
-		b.WriteString(slackEscape.Replace(text[last:at[0]]))
+	escaper := slackEscape()
+	for _, at := range slackEntity().FindAllStringIndex(text, -1) {
+		b.WriteString(escaper.Replace(text[last:at[0]]))
 		b.WriteString(text[at[0]:at[1]])
 		last = at[1]
 	}
-	b.WriteString(slackEscape.Replace(text[last:]))
+	b.WriteString(escaper.Replace(text[last:]))
 	return b.String()
 }
 
@@ -633,8 +652,8 @@ var Slack = Dialect{
 	Bold:    func(inner string) string { return "*" + inner + "*" },
 	Italic:  func(inner string) string { return "_" + inner + "_" },
 	Strike:  func(inner string) string { return "~" + inner + "~" },
-	Code:    func(code string) string { return "`" + slackEscape.Replace(code) + "`" },
-	Pre:     func(_, code string) string { return "```\n" + slackEscape.Replace(code) + "\n```" },
+	Code:    func(code string) string { return "`" + slackEscape().Replace(code) + "`" },
+	Pre:     func(_, code string) string { return "```\n" + slackEscape().Replace(code) + "\n```" },
 	Link:    func(text, address string) string { return "<" + address + "|" + text + ">" },
 	Heading: func(_ int, text string) string { return "*" + text + "*" },
 	Quote:   func(text string) string { return "> " + strings.ReplaceAll(text, "\n", "\n> ") },

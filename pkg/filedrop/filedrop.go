@@ -10,15 +10,18 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// ImageExtensions lists lowercase file extensions recognized as images.
-var ImageExtensions = map[string]bool{
-	".png": true, ".jpg": true, ".jpeg": true, ".gif": true, ".webp": true,
-	".bmp": true, ".tiff": true, ".tif": true, ".svg": true, ".ico": true, ".avif": true, ".heic": true, ".heif": true,
-}
+// ImageExtensions lists lowercase file extensions recognized as images, built on first use.
+var ImageExtensions = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{
+		".png": true, ".jpg": true, ".jpeg": true, ".gif": true, ".webp": true,
+		".bmp": true, ".tiff": true, ".tif": true, ".svg": true, ".ico": true, ".avif": true, ".heic": true, ".heif": true,
+	}
+})
 
 // Sentinel errors explaining why a dropped path cannot be attached.
 var (
@@ -262,7 +265,7 @@ func Detect(input, base string) *Drop {
 		if err == nil {
 			size = info.Size()
 		}
-		drop.Files = append(drop.Files, File{Path: path, Image: ImageExtensions[strings.ToLower(filepath.Ext(path))], Size: size})
+		drop.Files = append(drop.Files, File{Path: path, Image: ImageExtensions()[strings.ToLower(filepath.Ext(path))], Size: size})
 	}
 	if !strings.ContainsAny(text, "\r\n") && text[0] != '\'' && text[0] != '"' && !strings.HasPrefix(text, "& ") {
 		if path, err := Resolve(text, base); err == nil {

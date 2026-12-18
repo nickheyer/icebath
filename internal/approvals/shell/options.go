@@ -1,7 +1,6 @@
 package shell
 
 import (
-	"regexp"
 	"slices"
 	"strings"
 
@@ -175,7 +174,7 @@ func rsyncRuns(_ Lexer, args []string, _ reading) []Run {
 
 // Git configuration keys that execute external commands (hooks, pagers, editors, transports, helpers, and drivers).
 // Aliases execute shell commands only when prefixed with '!'.
-var gitCommandKeys = regexp.MustCompile(`^(core\.(sshcommand|editor|pager|fsmonitor|askpass|gitproxy)|sequence\.editor|diff\.external|` +
+var gitCommandKeys = lazyRegexp(`^(core\.(sshcommand|editor|pager|fsmonitor|askpass|gitproxy)|sequence\.editor|diff\.external|` +
 	`diff\..+\.(command|textconv)|difftool\..+\.cmd|mergetool\..+\.cmd|merge\..+\.driver|filter\..+\.(clean|smudge|process)|` +
 	`credential(\..+)?\.helper|alias\..+|gpg(\..+)?\.program|pager\..+|uploadpack\.packobjectshook|remote\..+\.(uploadpack|receivepack|vcs)|` +
 	`interactive\.difffilter|sendemail\.(smtpserver|tocmd|cccmd)|web\.browser|browser\..+\.(cmd|path)|man\..+\.(cmd|path)|ssh\.variant)$`)
@@ -185,7 +184,7 @@ var gitCommandKeys = regexp.MustCompile(`^(core\.(sshcommand|editor|pager|fsmoni
 // invoke git-credential helpers, and boolean core.fsmonitor values execute nothing.
 func GitCommand(key, value string) (string, bool) {
 	key = strings.ToLower(key)
-	if !gitCommandKeys.MatchString(key) {
+	if !gitCommandKeys().MatchString(key) {
 		return "", false
 	}
 	switch {
@@ -336,12 +335,12 @@ func bindkeyRuns(_ Lexer, args []string, _ reading) []Run {
 }
 
 // Matches the readline and zsh macro escapes that end a line.
-var readlineBreak = regexp.MustCompile(`\\(C-[mjMJ]|[nr])`)
+var readlineBreak = lazyRegexp(`\\(C-[mjMJ]|[nr])`)
 
 // ReadlineText decodes readline or zsh key-binding escapes: \n, \r, \C-m, and \C-j terminate lines, while escaped quotes and backslashes
 // decode to themselves.
 func ReadlineText(text string) string {
-	return readlineBreak.ReplaceAllString(strings.NewReplacer(`\"`, `"`, `\'`, "'", `\\`, `\`).Replace(text), "\n")
+	return readlineBreak().ReplaceAllString(strings.NewReplacer(`\"`, `"`, `\'`, "'", `\\`, `\`).Replace(text), "\n")
 }
 
 // makeRuns reads make: a makefile read from standard input (-f -) runs its recipes, and so does every --eval text's recipe lines.
@@ -1034,7 +1033,7 @@ func vimRuns(kind int) func(Lexer, []string, reading) []Run {
 }
 
 // Matches a Vim system() or systemlist() call and its argument text up to the closing parenthesis.
-var vimSystem = regexp.MustCompile(`\bsystem(?:list)?\s*\(\s*([^)]*)\)`)
+var vimSystem = lazyRegexp(`\bsystem(?:list)?\s*\(\s*([^)]*)\)`)
 
 // vimLiteral returns the text of a lone Vim string literal ('...' or "...").
 func vimLiteral(text string) (string, bool) {
@@ -1067,7 +1066,7 @@ func exBang(ex string) string {
 }
 
 // Process-execution calls inspected per inline interpreter language family: Python, Perl, Ruby, PHP, Node.js, Bun, Deno, and Lua.
-var codeRunners = regexp.MustCompile(`(?:\b(?:os\.(?:system|popen|execute|exec[lv]p?e?|spawn[lv]p?e?|posix_spawnp?)|` +
+var codeRunners = lazyRegexp(`(?:\b(?:os\.(?:system|popen|execute|exec[lv]p?e?|spawn[lv]p?e?|posix_spawnp?)|` +
 	`subprocess\.(?:run|call|check_call|check_output|Popen|getoutput|getstatusoutput)|commands\.getoutput|pty\.spawn|` +
 	`(?:child_process|cp)\.(?:execFileSync|execFile|execSync|exec|spawnSync|spawn|fork)|Deno\.(?:run|Command)|Bun\.spawn(?:Sync)?|` +
 	`Kernel\.(?:system|exec|spawn)|(?:IO|io)\.popen|` +
@@ -1078,13 +1077,13 @@ var codeRunners = regexp.MustCompile(`(?:\b(?:os\.(?:system|popen|execute|exec[l
 var backtickFamilies = strs.Set("perl", "ruby", "php")
 
 // Matches backtick, qx and %x commands in Perl, Ruby and PHP code.
-var backtickCommand = regexp.MustCompile("`([^`]*)`|\\bqx\\s*(?:\\{([^}]*)\\}|\\(([^)]*)\\)|/([^/]*)/)|%x(?:\\{([^}]*)\\}|\\(([^)]*)\\))")
+var backtickCommand = lazyRegexp("`([^`]*)`|\\bqx\\s*(?:\\{([^}]*)\\}|\\(([^)]*)\\)|/([^/]*)/)|%x(?:\\{([^}]*)\\}|\\(([^)]*)\\))")
 
 // CodeCommands returns the commands inline interpreter code of family (python, perl, ruby, php, node, bun, deno, lua) runs through the
 // language's process calls (os.system, subprocess, child_process, system, exec, backticks and the rest), each a shell command line, and
 // the reason it runs one built at run time, which no reader can see, or "".
 func CodeCommands(family, code string) (commands []string, unknown string) {
-	for _, at := range codeRunners.FindAllStringIndex(code, -1) {
+	for _, at := range codeRunners().FindAllStringIndex(code, -1) {
 		found, literal, call := codeArguments(family, code[at[1]:])
 		if !call {
 			continue
@@ -1095,7 +1094,7 @@ func CodeCommands(family, code string) (commands []string, unknown string) {
 		}
 	}
 	if backtickFamilies[family] {
-		for _, m := range backtickCommand.FindAllStringSubmatch(code, -1) {
+		for _, m := range backtickCommand().FindAllStringSubmatch(code, -1) {
 			for _, text := range m[1:] {
 				if text == "" {
 					continue

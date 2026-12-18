@@ -8,7 +8,6 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
@@ -31,7 +30,7 @@ import (
 )
 
 // icebathLock matches git worktree lock reasons created by icebath (pid or session, optional process key and db/at config directory).
-var icebathLock = regexp.MustCompile(`(?s)^icebath (?:pid=(\d+)(?: process=(\S+))?|session=\S+)(?: (db|at)=(.+))?$`)
+var icebathLock = lazyRegexp(`(?s)^icebath (?:pid=(\d+)(?: process=(\S+))?|session=\S+)(?: (db|at)=(.+))?$`)
 
 // pidLock formats the git worktree lock reason for pid, recording db= on launch worktrees to retain across process exits.
 func (w *Worktrees) pidLock(pid int, launch bool) string {
@@ -145,7 +144,7 @@ func (w *Worktrees) lockState(ctx context.Context, repo, tree string, timeout ti
 	case !strings.HasPrefix(*reason, "icebath "):
 		return "dead"
 	}
-	m := icebathLock.FindStringSubmatch(*reason)
+	m := icebathLock().FindStringSubmatch(*reason)
 	if m == nil {
 		return "live"
 	}
@@ -177,6 +176,7 @@ func (w *Worktrees) lockState(ctx context.Context, repo, tree string, timeout ti
 const treeReadWait = 2 * time.Second
 
 // stores returns deduplicated session stores across all configured profiles.
+// Returns the first error if any profile's session store cannot be opened.
 func (w *Worktrees) stores() ([]sessions.Store, error) {
 	if w.config == nil {
 		store, err := w.sessions.Current()
@@ -187,24 +187,17 @@ func (w *Worktrees) stores() ([]sessions.Store, error) {
 	}
 	var out []sessions.Store
 	names := append([]string{w.config.Profile()}, w.config.Profiles()...)
-	var firstErr error
 	for _, name := range names {
 		if name == "" {
 			continue
 		}
 		store, err := w.sessions.Of(w.config.In(name))
 		if err != nil {
-			if firstErr == nil {
-				firstErr = err
-			}
-			continue
+			return nil, err
 		}
 		if !slices.Contains(out, store) {
 			out = append(out, store)
 		}
-	}
-	if len(out) == 0 && firstErr != nil {
-		return nil, firstErr
 	}
 	return out, nil
 }
@@ -475,13 +468,17 @@ const (
 	PinPathsKey = "pin_paths"
 )
 
-// pinned returns the reason a subagent record pins tree (or a subdirectory), or empty if none.
+// pinned returns the reason a subagent record pins tree (or a subdirectory), "unreadable" when any profile's pins could not be read, or empty if none.
 func (w *Worktrees) pinned(ctx context.Context, tree string) string {
 	root := fsx.Resolved(tree)
-	for _, p := range w.pins(ctx) {
+	found, complete := w.pins(ctx)
+	for _, p := range found {
 		if fsx.Within(p.path, root) {
 			return p.reason
 		}
+	}
+	if !complete {
+		return "unreadable"
 	}
 	return ""
 }
@@ -492,9 +489,11 @@ type treePin struct {
 }
 
 // pins collects all pinned worktrees across configured profiles from their session stores.
-func (w *Worktrees) pins(ctx context.Context) []treePin {
+// complete is false if any profile's session store or subagent pin list could not be read.
+func (w *Worktrees) pins(ctx context.Context) ([]treePin, bool) {
 	var out []treePin
 	seen := map[string]bool{}
+	complete := true
 	ctx, cancel := context.WithTimeout(ctx, treeReadWait)
 	defer cancel()
 	now := time.Now()
@@ -502,11 +501,14 @@ func (w *Worktrees) pins(ctx context.Context) []treePin {
 		cfg := w.config.In(profile)
 		store, err := w.sessions.Of(cfg)
 		if err != nil {
+			log.Debug().Str("profile", profile).Err(err).Msg("Failed to open session store for subagent pins")
+			complete = false
 			continue
 		}
 		records, err := store.Subagents().PinnedSubagents(ctx, profile, cfg.GetInt(delegationconfig.MaxResumable), now)
 		if err != nil {
 			log.Debug().Str("profile", profile).Err(err).Msg("Failed to read resumable subagent pins")
+			complete = false
 			continue
 		}
 		for _, record := range records {
@@ -526,7 +528,7 @@ func (w *Worktrees) pins(ctx context.Context) []treePin {
 			}
 		}
 	}
-	return out
+	return out, complete
 }
 
 // LivePins returns worktrees pinned by a running or claimed subagent record, optionally caching git discovery for pinMemo.

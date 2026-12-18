@@ -80,6 +80,12 @@ type Desktop struct {
 	lastIdle time.Time
 	// File watcher for active desktop state files, initialized on first watch.
 	files *fsx.Watch
+	// Context for the state file watcher and the launcher reapers: Close ends it, then waits for them in group
+	life  context.Context
+	end   context.CancelFunc
+	group sync.WaitGroup
+	// Set by Close, after which no watcher or reaper starts
+	closed bool
 	// Last idle-stop rule sent to each watched profile's launcher.
 	told map[string]telling
 	// Active event subscribers keyed by ID.
@@ -92,6 +98,7 @@ func New(cfg *config.Config, host *terminal.Terminal, b *browser.Browser) *Deskt
 	d := &Desktop{config: cfg, terminal: host, browser: b, installing: map[string]func(){}, alive: map[string]aliveEntry{},
 		watched: map[string]*config.Config{}, seen: map[string]mark{}, told: map[string]telling{},
 		listeners: map[int]func(*config.Config, Event){}}
+	d.life, d.end = context.WithCancel(context.Background())
 	d.Registry.host = d
 	// GUI programs that commands on this computer start open on the running desktop instead of the user's own display.
 	host.Register(routing{desktop: d})
@@ -165,10 +172,13 @@ const (
 	watchedFor = 3 * idleEvery
 )
 
-// watch starts watching cfg's state files and periodically checks running launchers.
+// watch starts watching cfg's state files and periodically checks running launchers, until Close. After Close it watches nothing.
 func (d *Desktop) watch(cfg *config.Config) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if d.closed {
+		return
+	}
 	d.watched[cfg.Profile()] = cfg
 	if d.watching {
 		d.files.Set(d.watchedFiles()...)
@@ -176,10 +186,11 @@ func (d *Desktop) watch(cfg *config.Config) {
 	}
 	d.watching = true
 	d.files = fsx.NewWatch(d.watchedFiles()...)
-	files := d.files
-	go func() {
+	files, ctx := d.files, d.life
+	d.group.Go(func() {
+		defer files.Close()
 		for {
-			d.pass()
+			d.pass(ctx)
 			var timer *time.Timer
 			var tick <-chan time.Time
 			if d.running() || !files.Works() {
@@ -187,14 +198,38 @@ func (d *Desktop) watch(cfg *config.Config) {
 				tick = timer.C
 			}
 			select {
+			case <-ctx.Done():
 			case <-files.Changed():
 			case <-tick:
 			}
 			if timer != nil {
 				timer.Stop()
 			}
+			if ctx.Err() != nil {
+				return
+			}
 		}
-	}()
+	})
+}
+
+// Close ends the watcher of desktop state files and the reapers of launchers this process started, and waits for them: a pass in
+// progress stops waiting on anything once Close begins. No watcher or reaper starts after it, and it is safe when none started. The
+// desktops keep running, since each outlives the process that started it and stops on its own once idle.
+func (d *Desktop) Close() error {
+	d.mu.Lock()
+	d.closed = true
+	d.mu.Unlock()
+	d.end()
+	d.group.Wait()
+	return nil
+}
+
+// reaper reports the end of a desktop launcher this process started.
+type reaper struct {
+	// Closed once the launcher ended and was reaped
+	exited chan struct{}
+	// Exit code the launcher ended with, -1 when a signal ended it or when unknown, set before exited closes
+	code int
 }
 
 // watchedFiles returns the state file paths to watch for all monitored profiles (requires d.mu).
@@ -219,8 +254,8 @@ func (d *Desktop) running() bool {
 	return false
 }
 
-// pass checks all watched profiles for idle timeouts, state changes, and launcher idle rules.
-func (d *Desktop) pass() {
+// pass checks all watched profiles for idle timeouts, state changes, and launcher idle rules, under the watcher's context ctx.
+func (d *Desktop) pass(ctx context.Context) {
 	d.mu.Lock()
 	profiles := make([]*config.Config, 0, len(d.watched))
 	for _, cfg := range d.watched {
@@ -231,8 +266,10 @@ func (d *Desktop) pass() {
 		d.lastIdle = time.Now()
 	}
 	d.mu.Unlock()
-	ctx := context.Background()
 	for _, cfg := range profiles {
+		if ctx.Err() != nil {
+			return
+		}
 		if idleDue {
 			if _, err := d.StopIfIdle(ctx, cfg); err != nil {
 				log.Debug().Str("profile", cfg.Profile()).Err(err).Msg("Agent desktop idle stop failed")
@@ -344,8 +381,8 @@ func (d *Desktop) Delete(profile string) error {
 	return nil
 }
 
-// Use watches the active profile's desktop if its state directory exists.
-func (d *Desktop) Use(profile string) error {
+// Use watches the active profile's desktop if its state directory exists. After Close it does not start a watcher.
+func (d *Desktop) Use(_ context.Context, profile string) error {
 	if cfg := d.config.In(profile); fsx.IsDir(StateDir(cfg)) {
 		d.watch(cfg)
 	}
@@ -359,4 +396,4 @@ func (p Profiles) Delete(profile string) error { return p.Desktop.Delete(profile
 
 func (p Profiles) Stop(profile string) error { return p.Desktop.Delete(profile) }
 
-func (p Profiles) Use(profile string) error { return p.Desktop.Use(profile) }
+func (p Profiles) Use(ctx context.Context, profile string) error { return p.Desktop.Use(ctx, profile) }

@@ -34,7 +34,12 @@ func imageModels(ctx context.Context, cfg *config.Config) []generation.Model {
 
 // imageDefault returns the first text-to-image endpoint listed by FAL.
 func imageDefault(ctx context.Context, cfg *config.Config) string {
-	return generation.Default(ctx, cfg, modelList(cfg, generation.Image), fromText(generation.Image))
+	return imageDefaultAt(ctx, cfg, falconfig.Platform)
+}
+
+// imageDefaultAt returns the first text-to-image endpoint listed by FAL at platform.
+func imageDefaultAt(ctx context.Context, cfg *config.Config, platform string) string {
+	return generation.Default(ctx, cfg, modelListAt(cfg, generation.Image, platform), fromText(generation.Image))
 }
 
 // imageTakes returns supported capabilities, arguments, and upscale factors for the active image model.

@@ -555,8 +555,13 @@ var liveConfig = sync.OnceValue(func() string {
 	return filepath.Join(account.HomeDir, ".config")
 })
 
-// startHome captures the ICEBATH_HOME path recorded at process startup, with ~ expanded, or empty if unset or relative.
+// startHome captures the ICEBATH_HOME path recorded at process startup, with ~ expanded, or empty if unset, relative, or outside a test
+// binary. It is read during package initialization so a test that changes ICEBATH_HOME is still checked against the startup folder.
+// Outside test binaries isolated returns before reading it, so the environment is not read there.
 var startHome = func() string {
+	if !testing.Testing() {
+		return ""
+	}
 	dir := fsx.ExpandHome(strings.TrimSpace(os.Getenv(profilehome.Variable)))
 	if !filepath.IsAbs(dir) {
 		return ""
@@ -865,7 +870,7 @@ func additive(ctx context.Context, tx querier, want *sqlitex.Schema, keys []stri
 		storedMove).Scan(&counting); err != nil {
 		return plan, err
 	}
-	for _, ddl := range tableFragments {
+	for _, ddl := range tableFragments() {
 		if _, err := tx.ExecContext(ctx, ddl); err != nil {
 			return plan, err
 		}
@@ -1018,7 +1023,7 @@ func searchable(ctx context.Context, tx *sql.Tx, plan sqlitex.Plan, cjk, stale b
 				return err
 			}
 		}
-		if _, err := tx.ExecContext(ctx, i.body); err != nil {
+		if _, err := tx.ExecContext(ctx, i.body()); err != nil {
 			return err
 		}
 		if stale {
@@ -1030,7 +1035,7 @@ func searchable(ctx context.Context, tx *sql.Tx, plan sqlitex.Plan, cjk, stale b
 			}
 			continue
 		}
-		if _, err := tx.ExecContext(ctx, i.triggers); err != nil {
+		if _, err := tx.ExecContext(ctx, i.triggers()); err != nil {
 			return err
 		}
 	}

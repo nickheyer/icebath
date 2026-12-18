@@ -65,8 +65,11 @@ var notCopied = []string{
 }
 
 // hardenedCopies lists the copies modified from upstream: bounds checks on parameter sets, slice headers, and scaling lists,
-// IRAP intra checks, missing-reference DPB limits, single-pass entry point conversion, worker panic recovery, and removed encoder DSP hooks.
+// IRAP intra checks, missing-reference DPB limits, single-pass entry point conversion, worker panic recovery, removed encoder DSP hooks
+// and encoder tables, and decoding tables and kernels built on first use instead of when the package is imported.
 var hardenedCopies = map[string]bool{
+	"cabac.go":       true,
+	"ctu.go":         true,
 	"deblock.go":     true,
 	"decoder.go":     true,
 	"dsp.go":         true,
@@ -75,7 +78,11 @@ var hardenedCopies = map[string]bool{
 	"dsp_riscv64.go": true,
 	"frames.go":      true,
 	"headers.go":     true,
+	"interpred.go":   true,
+	"itransform.go":  true,
+	"residual.go":    true,
 	"scaling.go":     true,
+	"scan.go":        true,
 	"slice.go":       true,
 	"video.go":       true,
 	"wavefront.go":   true,
@@ -992,5 +999,61 @@ func TestBandPanicsReachTheCaller(t *testing.T) {
 	}()
 	if got != ErrInvalid || ran.Load() != 4 {
 		t.Errorf("overRows ran %d bands and raised %v, want 4 and ErrInvalid", ran.Load(), got)
+	}
+}
+
+// TestTheKernelTablesMatchTheirSources holds the filter tables laid out at the kernels' width to the tables of 8.5.3.3.3, and the basis
+// matrix dspInit builds for the kernels to transMatrix.
+func TestTheKernelTablesMatchTheirSources(t *testing.T) {
+	for i, row := range lumaFilter {
+		for j, v := range row {
+			if lumaFilter16[i][j] != int16(v) {
+				t.Errorf("lumaFilter16[%d][%d] = %d, want %d", i, j, lumaFilter16[i][j], v)
+			}
+		}
+	}
+	for i, row := range chromaFilter {
+		for j, v := range row {
+			if chromaFilter16[i][j] != int16(v) {
+				t.Errorf("chromaFilter16[%d][%d] = %d, want %d", i, j, chromaFilter16[i][j], v)
+			}
+		}
+	}
+	m := transMatrix32()
+	for j, row := range transMatrix {
+		for i, v := range row {
+			if m[j][i] != int32(v) {
+				t.Errorf("transMatrix32()[%d][%d] = %d, want %d", j, i, m[j][i], v)
+			}
+		}
+	}
+}
+
+// TestSigCtxSetMatchesDerivation holds sigCtxSet, which resolves 9.3.4.2.5 once per sub-block from the lazily built tables, to the
+// transcription in sigCoeffCtx for every block size, component, scan, neighbour flag pair and position.
+func TestSigCtxSetMatchesDerivation(t *testing.T) {
+	tab := decodingTables()
+	for _, log2Size := range []int{2, 3, 4, 5} {
+		n := 1 << log2Size
+		for cIdx := range 3 {
+			for _, scanIdx := range []int{scanDiag, scanHor, scanVer} {
+				for prevCsbf := range 4 {
+					for yS := 0; yS < n/4; yS++ {
+						for xS := 0; xS < n/4; xS++ {
+							set := newSigCtxSet(xS, yS, log2Size, cIdx, scanIdx, prevCsbf, false, tab)
+							for y := range 4 {
+								for x := range 4 {
+									want := sigCoeffCtx(xS<<2+x, yS<<2+y, log2Size, cIdx, scanIdx, prevCsbf)
+									if got := set.at(x, y); got != want {
+										t.Fatalf("log2=%d cIdx=%d scan=%d csbf=%d sb=(%d,%d) at=(%d,%d): %d, want %d",
+											log2Size, cIdx, scanIdx, prevCsbf, xS, yS, x, y, got, want)
+									}
+								}
+							}
+						}
+					}
+				}
+			}
+		}
 	}
 }

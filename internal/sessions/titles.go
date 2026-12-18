@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -50,29 +49,33 @@ const (
 
 var (
 	// titleControl matches C0/C1 control characters and DEL (preserving tabs and newlines for strs.Line).
-	titleControl = regexp.MustCompile(`[\x00-\x08\x0b\x0c\x0e-\x1f\x{7f}-\x{84}\x{86}-\x{9f}]`)
+	titleControl = lazyRegexp(`[\x00-\x08\x0b\x0c\x0e-\x1f\x{7f}-\x{84}\x{86}-\x{9f}]`)
 	// titleInvisible matches formatting, bidi, zero-width, line/paragraph separator, tag, and variation selector characters.
-	titleInvisible = regexp.MustCompile(`[\p{Cf}\x{034f}\x{115f}\x{1160}\x{17b4}\x{17b5}\x{180b}-\x{180f}\x{2028}\x{2029}\x{2800}\x{3164}` +
+	titleInvisible = lazyRegexp(`[\p{Cf}\x{034f}\x{115f}\x{1160}\x{17b4}\x{17b5}\x{180b}-\x{180f}\x{2028}\x{2029}\x{2800}\x{3164}` +
 		`\x{fe00}-\x{fe0f}\x{ffa0}\x{fffc}\x{e0000}-\x{e007f}\x{e0100}-\x{e01ef}]`)
-	numberedTitle = regexp.MustCompile(`^(.*?) #(\d+)$`)
+	// numberedTitle matches a title ending in a " #N" sequence suffix, capturing the base title and the number.
+	numberedTitle = lazyRegexp(`^(.*?) #(\d+)$`)
 	// attachmentRef matches @file: or @folder: path references up to any Unicode whitespace.
-	attachmentRef = regexp.MustCompile(`@(?:file|folder):[^\s\v\x{1c}-\x{1f}\x{85}\p{Z}]+`)
-	contextFooter = regexp.MustCompile(`(?s)\n+--- (?:Context Warnings|Attached Context) ---\n.*`)
+	attachmentRef = lazyRegexp(`@(?:file|folder):[^\s\v\x{1c}-\x{1f}\x{85}\p{Z}]+`)
+	// contextFooter matches an attached context footer block and everything after it.
+	contextFooter = lazyRegexp(`(?s)\n+--- (?:Context Warnings|Attached Context) ---\n.*`)
 	// contextReference matches @file: and @folder: references (quoted or bare, with optional line ranges) at token boundaries.
-	contextReference = regexp.MustCompile("(^|[^\\p{L}\\p{N}_/])@(?:file|folder):(?:(?:`[^`\\n]+`|\"[^\"\\n]+\"|'[^'\\n]+')(?::\\d+(?:-\\d+)?)?|" +
+	contextReference = lazyRegexp("(^|[^\\p{L}\\p{N}_/])@(?:file|folder):(?:(?:`[^`\\n]+`|\"[^\"\\n]+\"|'[^'\\n]+')(?::\\d+(?:-\\d+)?)?|" +
 		"[^\\s\\v\\x{1c}-\\x{1f}\\x{85}\\p{Z}]+)")
-	fencedTitle = regexp.MustCompile("(?s)^```(?:json)?\\s*(.*?)\\s*```$")
-	looseTitle  = regexp.MustCompile(`"title"\s*:\s*"((?:[^"\\]|\\.)*)"`)
+	// fencedTitle matches a title reply wrapped in a Markdown code fence, capturing the fenced body.
+	fencedTitle = lazyRegexp("(?s)^```(?:json)?\\s*(.*?)\\s*```$")
+	// looseTitle matches a "title" JSON member in malformed JSON, capturing the escaped string value.
+	looseTitle = lazyRegexp(`"title"\s*:\s*"((?:[^"\\]|\\.)*)"`)
 	// titleEdge matches leading and trailing non-alphanumeric characters for normalized comparison.
-	titleEdge = regexp.MustCompile(`^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$`)
+	titleEdge = lazyRegexp(`^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$`)
 	// sentenceMark matches sentence-ending punctuation after fullwidth folding (keeping dot-connected tokens like Node.js).
-	sentenceMark = regexp.MustCompile(`[\x{3002}!?,]|\.(?:[\s\v\x{1c}-\x{1f}\x{85}\p{Z}]|$)`)
+	sentenceMark = lazyRegexp(`[\x{3002}!?,]|\.(?:[\s\v\x{1c}-\x{1f}\x{85}\p{Z}]|$)`)
 	// titleLink matches Markdown links and images, extracting their label text.
-	titleLink = regexp.MustCompile(`!?\[([^\[\]\n]*)\]\([^()\s]*(?:\s+"[^"\n]*")?\)`)
+	titleLink = lazyRegexp(`!?\[([^\[\]\n]*)\]\([^()\s]*(?:\s+"[^"\n]*")?\)`)
 	// chatToken matches chat platform angle-bracket mentions, channel tags, and labeled URLs (<https://example.com|label>).
-	chatToken = regexp.MustCompile(`<(?:[@#!][^<>|\s]*|[A-Za-z][A-Za-z0-9+.-]*:[^<>|\s]*)(?:\|([^<>]*))?>`)
+	chatToken = lazyRegexp(`<(?:[@#!][^<>|\s]*|[A-Za-z][A-Za-z0-9+.-]*:[^<>|\s]*)(?:\|([^<>]*))?>`)
 	// leadingMarks strips leading symbols, arrows, and emoji prefixes that could mimic system notices.
-	leadingMarks = regexp.MustCompile(`^[\p{So}\x{2190}-\x{21ff}\x{22ef}\x{200d}\x{20e3}\x{fe00}-\x{fe0f}\x{1f3fb}-\x{1f3ff}\s]+`)
+	leadingMarks = lazyRegexp(`^[\p{So}\x{2190}-\x{21ff}\x{22ef}\x{200d}\x{20e3}\x{fe00}-\x{fe0f}\x{1f3fb}-\x{1f3ff}\s]+`)
 )
 
 // titleCJKBlocks covers Han, kana, Hangul syllables, and CJK fullwidth/halfwidth punctuation ranges.
@@ -127,15 +130,15 @@ func SanitizeTitle(title string) (string, error) {
 // titleText replaces invalid UTF-8, strips control/invisible characters before secret redaction, and collapses whitespace.
 func titleText(text string) string {
 	text = strings.ToValidUTF8(text, "�")
-	text = titleInvisible.ReplaceAllString(titleControl.ReplaceAllString(text, ""), "")
+	text = titleInvisible().ReplaceAllString(titleControl().ReplaceAllString(text, ""), "")
 	return strs.Line(redact.Text("", text, redact.Mode{Force: true, URLs: true, Phones: true}))
 }
 
 // plainTitle strips control/invisible characters, unwraps Markdown/chat links to their labels, and removes leading symbol prefixes.
 func plainTitle(title string) string {
-	title = titleInvisible.ReplaceAllString(titleControl.ReplaceAllString(title, ""), "")
-	title = chatToken.ReplaceAllString(titleLink.ReplaceAllString(title, "$1"), "$1")
-	return strs.Line(leadingMarks.ReplaceAllString(strs.Line(title), ""))
+	title = titleInvisible().ReplaceAllString(titleControl().ReplaceAllString(title, ""), "")
+	title = chatToken().ReplaceAllString(titleLink().ReplaceAllString(title, "$1"), "$1")
+	return strs.Line(leadingMarks().ReplaceAllString(strs.Line(title), ""))
 }
 
 // ShownTitle formats user text for external display (e.g., chat thread names) with secrets redacted and chat/notice markup stripped.
@@ -150,7 +153,7 @@ func TitleRank(source string) int {
 
 // NumberedTitle splits a numbered title ("base #N") into its base string, number, and match flag.
 func NumberedTitle(title string) (string, int, bool) {
-	match := numberedTitle.FindStringSubmatch(title)
+	match := numberedTitle().FindStringSubmatch(title)
 	if match == nil {
 		return "", 0, false
 	}
@@ -210,7 +213,7 @@ func unwrap(text string) string {
 
 // attachmentOnly reports whether message contains only @file/@folder references and attached context footers.
 func attachmentOnly(message string) bool {
-	return strings.TrimSpace(contextReference.ReplaceAllString(contextFooter.ReplaceAllString(message, ""), "$1")) == ""
+	return strings.TrimSpace(contextReference().ReplaceAllString(contextFooter().ReplaceAllString(message, ""), "$1")) == ""
 }
 
 // titleSource builds the truncated input sent to the title model from typed message text and optional pasted preview.
@@ -219,8 +222,8 @@ func titleSource(message, preview string) string {
 	if preview = strings.TrimSpace(preview); preview == "" {
 		return strs.Fit(message, titleInput, "...")
 	}
-	message = strings.TrimSpace(contextFooter.ReplaceAllString(message, ""))
-	if strings.TrimSpace(attachmentRef.ReplaceAllString(message, "")) == "" {
+	message = strings.TrimSpace(contextFooter().ReplaceAllString(message, ""))
+	if strings.TrimSpace(attachmentRef().ReplaceAllString(message, "")) == "" {
 		return strs.Fit(preview, titleInput, "...")
 	}
 	budget := min(utf8.RuneCountInString(message), titleInput/2)
@@ -240,8 +243,8 @@ func DeriveTitle(message, preview string) string {
 	lines := strings.Split(typed(message), "\n")
 	if strings.TrimSpace(preview) != "" {
 		lines = nil
-		stripped := strings.TrimSpace(contextFooter.ReplaceAllString(typed(message), ""))
-		if strings.TrimSpace(attachmentRef.ReplaceAllString(stripped, "")) != "" {
+		stripped := strings.TrimSpace(contextFooter().ReplaceAllString(typed(message), ""))
+		if strings.TrimSpace(attachmentRef().ReplaceAllString(stripped, "")) != "" {
 			lines = strings.Split(stripped, "\n")
 		}
 		lines = append(lines, strings.Split(preview, "\n")...)
@@ -269,15 +272,15 @@ func Named(session *sessionsv1.Session) string {
 }
 
 // inlineFooter matches attached context footers after single-line collapsing.
-var inlineFooter = regexp.MustCompile(`(?s)\s*--- (?:Context Warnings|Attached Context) ---.*`)
+var inlineFooter = lazyRegexp(`(?s)\s*--- (?:Context Warnings|Attached Context) ---.*`)
 
 // openingWords returns leading whole words from a user-authored message up to MaxTitle runes (keeping the first word intact if longer).
 func openingWords(message string) string {
 	if !Titleable(message) {
 		return ""
 	}
-	text := inlineFooter.ReplaceAllString(contextFooter.ReplaceAllString(typed(message), ""), "")
-	text = plainTitle(contextReference.ReplaceAllString(text, "$1"))
+	text := inlineFooter().ReplaceAllString(contextFooter().ReplaceAllString(typed(message), ""), "")
+	text = plainTitle(contextReference().ReplaceAllString(text, "$1"))
 	var b strings.Builder
 	length := 0
 	for _, word := range strings.Fields(text) {
@@ -337,7 +340,7 @@ func jsonTitle(raw string) (string, bool) {
 			return strings.TrimSpace(title), true
 		}
 	}
-	match := looseTitle.FindStringSubmatch(raw)
+	match := looseTitle().FindStringSubmatch(raw)
 	if match == nil {
 		return "", false
 	}
@@ -351,7 +354,7 @@ func jsonTitle(raw string) (string, bool) {
 // replyTitle extracts a title from a model response (JSON object or first non-empty prose line, skipping truncated JSON/code fences).
 func replyTitle(text string) string {
 	raw := strings.TrimSpace(text)
-	if match := fencedTitle.FindStringSubmatch(raw); match != nil {
+	if match := fencedTitle().FindStringSubmatch(raw); match != nil {
 		raw = strings.TrimSpace(match[1])
 	}
 	if raw != "" {
@@ -412,7 +415,7 @@ func cleanTitle(text, source string) (string, bool) {
 }
 
 func titleEdges(title string) string {
-	return strings.ToLower(titleEdge.ReplaceAllString(strings.TrimSpace(title), ""))
+	return strings.ToLower(titleEdge().ReplaceAllString(strings.TrimSpace(title), ""))
 }
 
 // Provisional reports whether title is a placeholder greeting title eligible for replacement on subsequent messages.
@@ -450,7 +453,7 @@ func answerShaped(title string) bool {
 		return true
 	}
 	n := cjkCount(title)
-	return n > titleCJKRun || n > titleCJK && sentenceMark.MatchString(text)
+	return n > titleCJKRun || n > titleCJK && sentenceMark().MatchString(text)
 }
 
 // splitsWords reports whether r is Unicode whitespace or an ASCII separator (0x1c-0x1f).

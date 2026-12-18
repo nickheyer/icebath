@@ -196,3 +196,50 @@ func tabKeys(g *Tabs) []string {
 	}
 	return out
 }
+
+func TestJoinTabFlattensTabGroupIntoNeighbor(t *testing.T) {
+	m := New()
+	m.SetSize(120, 40)
+	ws, _ := m.AddWorkspace("1")
+
+	a := &recordingCard{key: "a"}
+	b := &recordingCard{key: "b"}
+	c := &recordingCard{key: "c"}
+	m.Open(ws, a)
+	m.Focus(a)
+	m.OpenTab(b)
+	m.Open(ws, c)
+	// Focus the two-tab group [a, b] with tab "a" active, then join it into neighbor "c".
+	m.Focus(a)
+	m.JoinTab()
+
+	if len(ws.tiles) != 1 {
+		t.Fatalf("tiles after JoinTab = %d, want 1", len(ws.tiles))
+	}
+	g, ok := ws.tiles[0].card.(*Tabs)
+	if !ok {
+		t.Fatalf("remaining tile = %T, want *Tabs", ws.tiles[0].card)
+	}
+	if len(g.cards) != 3 {
+		t.Fatalf("tab count = %d (%v), want 3", len(g.cards), tabKeys(g))
+	}
+	for i, tab := range g.cards {
+		if _, nested := tab.(*Tabs); nested {
+			t.Fatalf("tab %d is a nested *Tabs", i)
+		}
+	}
+	if active, _ := g.Active(); active != a {
+		t.Fatalf("active tab = %v, want a", active)
+	}
+	if !slices.Equal(tabKeys(g), []string{"c", "a", "b"}) {
+		t.Fatalf("tab keys = %v, want [c a b]", tabKeys(g))
+	}
+	saved := m.Layout()
+	if len(saved.Workspaces) != 1 {
+		t.Fatalf("saved workspaces = %d, want 1", len(saved.Workspaces))
+	}
+	got := saved.Workspaces[0].Groups[g.Key()]
+	if !slices.Equal(got, []string{"c", "a", "b"}) {
+		t.Fatalf("saved Groups[%q] = %v, want [c a b]", g.Key(), got)
+	}
+}

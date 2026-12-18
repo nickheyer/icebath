@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	securityguidanceconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/securityguidance/config"
@@ -45,10 +46,12 @@ const guide = "/security-guidance: flag dangerous code when the agent writes it\
 	"\n" +
 	"Matches can be false positives. The agent must fix the code or explain why it is safe."
 
-// modes maps response mode constants to status descriptions.
-var modes = map[string]string{guidance.Warn: "warns the agent and allows the write",
-	guidance.First: "blocks the first matching write per file in a session, then allows retries",
-	guidance.Block: "blocks every write that introduces a dangerous pattern"}
+// modes maps response mode constants to status descriptions, built on first use.
+var modes = sync.OnceValue(func() map[string]string {
+	return map[string]string{guidance.Warn: "warns the agent and allows the write",
+		guidance.First: "blocks the first matching write per file in a session, then allows retries",
+		guidance.Block: "blocks every write that introduces a dangerous pattern"}
+})
 
 // Run parses and executes a /security-guidance command line.
 func (v *Verbs) Run(ctx context.Context, from From, line string) (string, error) {
@@ -90,14 +93,14 @@ func (v *Verbs) Run(ctx context.Context, from From, line string) (string, error)
 		}
 		return "Security guidance is " + verb + " for this profile." + v.overridden(cfg), nil
 	case verb == "mode":
-		if len(rest) != 1 || modes[strings.ToLower(rest[0])] == "" {
+		if len(rest) != 1 || modes()[strings.ToLower(rest[0])] == "" {
 			return "", usage("mode <warn|first|block>")
 		}
 		mode := strings.ToLower(rest[0])
 		if err := cfg.Set(securityguidanceconfig.Mode, mode); err != nil {
 			return "", err
 		}
-		return "On dangerous writes, security guidance " + modes[mode] + "." + v.overridden(cfg), nil
+		return "On dangerous writes, security guidance " + modes()[mode] + "." + v.overridden(cfg), nil
 	case verb == "rules":
 		return v.rules(cfg), nil
 	case verb == "rule":
@@ -128,8 +131,10 @@ func (v *Verbs) Run(ctx context.Context, from From, line string) (string, error)
 	return "", fmt.Errorf("Unknown subcommand: %s. Use /security-guidance help to list commands.", strs.Typed(words[0].Text))
 }
 
-// strength ranks the response modes by how much of a dangerous write they stop: a lower rank stops less.
-var strength = map[string]int{guidance.Warn: 0, guidance.First: 1, guidance.Block: 2}
+// strength ranks the response modes by how much of a dangerous write they stop: a lower rank stops less, built on first use.
+var strength = sync.OnceValue(func() map[string]int {
+	return map[string]int{guidance.Warn: 0, guidance.First: 1, guidance.Block: 2}
+})
 
 // lowers reports whether verb with the words after it turns guidance off, turns a pattern off, or answers dangerous writes with a mode
 // that stops less than the profile's current one.
@@ -144,7 +149,7 @@ func lowers(cfg *config.Config, verb string, rest []string) bool {
 		if len(rest) == 1 {
 			mode = strings.ToLower(rest[0])
 		}
-		return modes[mode] != "" && strength[mode] < strength[guidance.Mode(cfg)]
+		return modes()[mode] != "" && strength()[mode] < strength()[guidance.Mode(cfg)]
 	}
 	return false
 }
@@ -169,7 +174,7 @@ func (v *Verbs) status(cfg *config.Config) string {
 		once = " Each matching write triggers a warning."
 	}
 	off := cfg.GetStringSlice(securityguidanceconfig.RulesOff)
-	said := fmt.Sprintf("Security guidance is on: it %s.%s Enabled: %d of %s.", modes[mode], once,
+	said := fmt.Sprintf("Security guidance is on: it %s.%s Enabled: %d of %s.", modes()[mode], once,
 		len(guidance.Rules)-len(off)-len(v.guidance.Broken()), strs.Count(len(guidance.Rules), "pattern"))
 	if len(off) > 0 {
 		said += " Disabled: " + strings.Join(off, ", ") + "."

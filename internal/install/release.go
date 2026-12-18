@@ -11,7 +11,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 )
@@ -26,7 +25,7 @@ const Checksums = "checksums.txt"
 const programLimit = 1 << 30
 
 // Pattern matching a SHA-256 checksum line.
-var checksumLine = regexp.MustCompile(`^([0-9a-fA-F]{64})\s+\*?(\S.*)$`)
+var checksumLine = lazyRegexp(`^([0-9a-fA-F]{64})\s+\*?(\S.*)$`)
 
 // Archive returns the release archive filename for version, goos, and goarch.
 func Archive(version, goos, goarch string) string {
@@ -46,18 +45,19 @@ func ProgramName(goos string) string {
 }
 
 // Pattern extracting the version from a release archive filename.
-var archiveName = regexp.MustCompile(`^icebath_([0-9][^_]*)_[a-z0-9]+_[a-z0-9]+\.(?:tar\.gz|zip)$`)
+var archiveName = lazyRegexp(`^icebath_([0-9][^_]*)_[a-z0-9]+_[a-z0-9]+\.(?:tar\.gz|zip)$`)
 
 // Versions extracts unique release versions listed in checksums file body in order of appearance.
 func Versions(body []byte) []string {
 	var out []string
+	sums, named := checksumLine(), archiveName()
 	scanner := bufio.NewScanner(strings.NewReader(string(body)))
 	for scanner.Scan() {
-		m := checksumLine.FindStringSubmatch(strings.TrimSpace(scanner.Text()))
+		m := sums.FindStringSubmatch(strings.TrimSpace(scanner.Text()))
 		if m == nil {
 			continue
 		}
-		if v := archiveName.FindStringSubmatch(strings.TrimSpace(m[2])); v != nil && !slices.Contains(out, v[1]) {
+		if v := named.FindStringSubmatch(strings.TrimSpace(m[2])); v != nil && !slices.Contains(out, v[1]) {
 			out = append(out, v[1])
 		}
 	}
@@ -66,9 +66,10 @@ func Versions(body []byte) []string {
 
 // ChecksumOf returns the lowercase SHA-256 digest for name from checksums file body, or empty if absent.
 func ChecksumOf(body []byte, name string) string {
+	sums := checksumLine()
 	scanner := bufio.NewScanner(strings.NewReader(string(body)))
 	for scanner.Scan() {
-		if m := checksumLine.FindStringSubmatch(strings.TrimSpace(scanner.Text())); m != nil && strings.TrimSpace(m[2]) == name {
+		if m := sums.FindStringSubmatch(strings.TrimSpace(scanner.Text())); m != nil && strings.TrimSpace(m[2]) == name {
 			return strings.ToLower(m[1])
 		}
 	}

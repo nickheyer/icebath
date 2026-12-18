@@ -20,8 +20,26 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
+// MaxReply caps HTTP JSON replies read from generation APIs, and MaxVideo caps downloaded video payloads.
+const (
+	MaxReply = 64 << 20
+	MaxVideo = 200 << 20
+)
+
+// TooLarge reports that an HTTP response exceeded its allowed byte limit.
+type TooLarge struct {
+	Most int64
+}
+
+func (e *TooLarge) Error() string {
+	if e.Most >= 1<<20 {
+		return fmt.Sprintf("The response exceeded the %d MB limit.", e.Most>>20)
+	}
+	return fmt.Sprintf("The response exceeded the %d-byte limit.", e.Most)
+}
+
 // Agent is the HTTP User-Agent sent to generation services.
-var Agent = provider.UserAgent("Icebath-Agent")
+var Agent = sync.OnceValue(func() string { return provider.UserAgent("Icebath-Agent") })
 
 // Failure describes a failed generation JSON request.
 type Failure struct {
@@ -75,7 +93,7 @@ func Post(ctx context.Context, env httpx.Env, address string, headers map[string
 		return nil, &Failure{Kind: "request", Error: fmt.Sprintf("%s request failed: %v", label, err), Type: "api_error"}
 	}
 	request.Header.Set("Content-Type", "application/json")
-	request.Header.Set("User-Agent", Agent)
+	request.Header.Set("User-Agent", Agent())
 	for name, value := range headers {
 		request.Header.Set(name, value)
 	}
@@ -92,10 +110,13 @@ func Post(ctx context.Context, env httpx.Env, address string, headers map[string
 		return nil, transportFailure(err, label, read)
 	}
 	defer response.Body.Close()
-	raw, err := Idle(response.Body, read, cancel)
+	raw, err := Idle(response.Body, read, MaxReply, cancel)
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) {
 			return nil, transportFailure(err, label, read)
+		}
+		if large, ok := errors.AsType[*TooLarge](err); ok {
+			return nil, &Failure{Kind: "connection", Error: fmt.Sprintf("%s: %s", label, large.Error()), Type: "invalid_response", Message: large.Error()}
 		}
 		return nil, &Failure{Kind: "connection", Error: fmt.Sprintf("%s connection error: %v", label, err), Type: "connection_error"}
 	}
@@ -142,10 +163,20 @@ func transportFailure(err error, label string, read time.Duration) *Failure {
 	return &Failure{Kind: "connection", Error: fmt.Sprintf("%s connection error: %v", label, err), Type: "connection_error"}
 }
 
-// Idle reads r to EOF, resetting the cancel timer after each read up to limit.
-func Idle(r io.Reader, limit time.Duration, cancel context.CancelFunc) ([]byte, error) {
+// Idle reads r to EOF, resetting the cancel timer after each read up to limit and refusing bodies larger than most bytes when most > 0.
+func Idle(r io.Reader, limit time.Duration, most int64, cancel context.CancelFunc) ([]byte, error) {
 	if limit <= 0 {
-		return io.ReadAll(r)
+		if most <= 0 {
+			return io.ReadAll(r)
+		}
+		raw, err := io.ReadAll(io.LimitReader(r, most+1))
+		if err != nil {
+			return nil, err
+		}
+		if int64(len(raw)) > most {
+			return nil, &TooLarge{Most: most}
+		}
+		return raw, nil
 	}
 	var timedOut atomic.Bool
 	timer := time.AfterFunc(limit, func() {
@@ -159,8 +190,16 @@ func Idle(r io.Reader, limit time.Duration, cancel context.CancelFunc) ([]byte, 
 	chunk := make([]byte, 32<<10)
 	for {
 		n, err := r.Read(chunk)
-		out.Write(chunk[:n])
-		timer.Reset(limit)
+		if n > 0 {
+			if most > 0 && int64(out.Len())+int64(n) > most {
+				if cancel != nil {
+					cancel()
+				}
+				return nil, &TooLarge{Most: most}
+			}
+			out.Write(chunk[:n])
+			timer.Reset(limit)
+		}
 		if err == io.EOF {
 			return out.Bytes(), nil
 		}
@@ -181,7 +220,7 @@ func Get(ctx context.Context, env httpx.Env, address string, headers map[string]
 	if err != nil {
 		return nil, err
 	}
-	request.Header.Set("User-Agent", Agent)
+	request.Header.Set("User-Agent", Agent())
 	for name, value := range headers {
 		request.Header.Set(name, value)
 	}

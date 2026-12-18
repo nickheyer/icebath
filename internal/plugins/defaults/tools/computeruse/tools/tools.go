@@ -25,15 +25,15 @@ const Name = "computer_use"
 //go:embed schema.json
 var schemaJSON []byte
 
-// Decoded JSON schema exposed to function-calling models.
-var schema = func() map[string]any {
+// Decoded JSON schema exposed to function-calling models, decoded on first use.
+var schema = sync.OnceValue(func() map[string]any {
 	var s map[string]any
 	if err := json.Unmarshal(schemaJSON, &s); err != nil {
 		panic("computer_use schema: " + err.Error())
 	}
 	delete(s, "name")
 	return s
-}()
+})
 
 type registrant struct {
 	driver    *cua.Driver
@@ -88,7 +88,7 @@ func Register(registry *tools.Registry, stores *sessions.Registry, driver *cua.D
 func risks() []string {
 	var out []string
 	for _, action := range append(slices.Sorted(func(yield func(string) bool) {
-		for name, spec := range actions {
+		for name, spec := range actions() {
 			if spec.destructive && !yield(name) {
 				return
 			}
@@ -109,7 +109,7 @@ func (r *registrant) Tools() []tools.Def {
 		Subject: "action",
 		Shown:   shownTyped,
 		Risks:   risks(),
-		Schema:  schema,
+		Schema:  schema(),
 		Handler: r.handle,
 		Check:   r.available,
 		// A driver that starts answering mid-session, here or on the user's computer, brings the tool with it.
@@ -133,7 +133,7 @@ func (r *registrant) Tools() []tools.Def {
 // Capturing the screen, waiting and listing change nothing.
 func acting(call *tools.Call) (string, string, bool) {
 	action := strings.ToLower(strings.TrimSpace(text(call.Args, "action", "")))
-	if s, ok := actions[action]; ok && (s.input || s.destructive) {
+	if s, ok := actions()[action]; ok && (s.input || s.destructive) {
 		return action, "", true
 	}
 	return "", "", false

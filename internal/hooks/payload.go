@@ -22,7 +22,7 @@ type caps struct{ depth, text, items int }
 var tried = []caps{{depth: 8, text: 8000, items: 200}, {depth: 8, text: 1000, items: 50}}
 
 // sensitive lists header and field keys always redacted before passing to hooks.
-var sensitive = strs.Set("api_key", "authorization", "proxy_authorization", "cookie", "set_cookie")
+var sensitive = []string{"api_key", "authorization", "proxy_authorization", "cookie", "set_cookie"}
 
 // Sanitize converts value into a JSON-compatible structure with secrets masked and bounded by hooks.payload_max_chars.
 // Secrets are redacted before truncation so tokens are never split; oversized payloads fall back to a truncated preview.
@@ -121,7 +121,7 @@ func bounded(value any, depth int, c caps) any {
 // secret reports whether key is a sensitive credential field.
 func secret(key string) bool {
 	lowered := strings.ReplaceAll(strings.ToLower(key), "-", "_")
-	return sensitive[lowered] || strings.HasSuffix(lowered, "_api_key")
+	return slices.Contains(sensitive, lowered) || strings.HasSuffix(lowered, "_api_key")
 }
 
 // kindOf returns the Python-style type label used in truncated payload previews.

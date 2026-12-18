@@ -18,14 +18,13 @@ import (
 )
 
 // Headers withheld from Exchanger middleware because they carry credentials or are managed by the HTTP client.
-var withheld = map[string]bool{"authorization": true, "proxy-authorization": true, "cookie": true, "x-api-key": true, "api-key": true,
-	"x-goog-api-key": true, "x-amz-security-token": true, "x-amz-date": true, "x-amz-content-sha256": true, "content-length": true,
-	"host": true, "transfer-encoding": true, "connection": true, "content-encoding": true, "accept-encoding": true}
+var withheld = setOf("authorization", "proxy-authorization", "cookie", "x-api-key", "api-key", "x-goog-api-key", "x-amz-security-token",
+	"x-amz-date", "x-amz-content-sha256", "content-length", "host", "transfer-encoding", "connection", "content-encoding", "accept-encoding")
 
 // Withheld reports whether header name contains credentials, secret-like names, or HTTP framing managed by the client.
 func Withheld(name string) bool {
 	lower := strings.ToLower(name)
-	return withheld[lower] || redact.SecretName(strings.ReplaceAll(lower, "-", "_"))
+	return withheld()[lower] || redact.SecretName(strings.ReplaceAll(lower, "-", "_"))
 }
 
 // Visible returns a flat map of request headers excluding withheld credentials and transport-managed headers.
@@ -59,7 +58,8 @@ func Decoded(call *http.Request, body []byte) (json.RawMessage, string, bool) {
 		if err != nil {
 			return nil, "", false
 		}
-		if plain, err = io.ReadAll(reader); err != nil {
+		defer reader.Close()
+		if plain, err = ReadReply(reader, nil); err != nil {
 			return nil, "", false
 		}
 	default:
@@ -96,7 +96,7 @@ func Encoded(plain []byte, encoding string) ([]byte, error) {
 	return plain, nil
 }
 
-// ReadBody reads response.Body completely, gunzipping if Content-Encoding is gzip.
+// ReadBody reads response.Body up to ReplyLimit, gunzipping if Content-Encoding is gzip.
 func ReadBody(response *http.Response) ([]byte, error) {
 	reader := io.Reader(response.Body)
 	if strings.EqualFold(response.Header.Get("Content-Encoding"), "gzip") {
@@ -107,7 +107,7 @@ func ReadBody(response *http.Response) ([]byte, error) {
 		defer inflated.Close()
 		reader = inflated
 	}
-	return io.ReadAll(reader)
+	return ReadReply(reader, response.Header)
 }
 
 // Replaced returns a shallow copy of response with body replacing its Body and Content-Length updated.

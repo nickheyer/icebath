@@ -40,7 +40,12 @@ import (
 const recordingCap = 200 << 20
 
 // formats matches valid audio file extensions.
-var formats = regexp.MustCompile(`^[a-z0-9]{1,8}$`)
+var formats = lazyRegexp(`^[a-z0-9]{1,8}$`)
+
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 type service struct {
 	config   *config.Config
@@ -271,7 +276,7 @@ func (s *service) Transcribe(ctx context.Context, request *speechv1.TranscribeRe
 		return nil, err
 	}
 	format := strings.ToLower(strings.TrimPrefix(request.GetFormat(), "."))
-	if !formats.MatchString(format) {
+	if !formats().MatchString(format) {
 		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Sprintf("%q is not a valid audio file extension.", request.GetFormat()))
 	}
 	if len(request.GetAudio()) == 0 {
@@ -620,12 +625,13 @@ func (s *service) detail(job *speech.Job, row *speechv1.Service, given speech.Se
 	}
 	// Read raw field values so env var references remain unexpanded.
 	entry := cast.ToStringMap(cfg.Stored(key))
+	named := kinds()
 	for _, field := range table.Entry.Fields {
 		held := entry[field.Key]
 		if held == nil {
 			held = field.DefaultValue()
 		}
-		described := &configv1.Setting{Key: field.Key, Title: field.Title, Description: field.About, Help: field.Help, Kind: kinds[field.Kind()],
+		described := &configv1.Setting{Key: field.Key, Title: field.Title, Description: field.About, Help: field.Help, Kind: named[field.Kind()],
 			Empty: field.Empty, Counts: field.Counts, Bounds: field.Takes(), Need: field.Need, Shown: field.Say(held)}
 		if field.Options != nil {
 			for _, option := range field.Options() {
@@ -652,8 +658,10 @@ func (s *service) detail(job *speech.Job, row *speechv1.Service, given speech.Se
 }
 
 // kinds maps internal config kinds to protobuf setting kinds.
-var kinds = map[config.Kind]configv1.Kind{config.Toggle: configv1.Kind_KIND_TOGGLE, config.Number: configv1.Kind_KIND_NUMBER, config.List: configv1.Kind_KIND_LIST,
-	config.Table: configv1.Kind_KIND_TABLE, config.Duration: configv1.Kind_KIND_DURATION, config.Choice: configv1.Kind_KIND_CHOICE, config.Text: configv1.Kind_KIND_TEXT}
+var kinds = sync.OnceValue(func() map[config.Kind]configv1.Kind {
+	return map[config.Kind]configv1.Kind{config.Toggle: configv1.Kind_KIND_TOGGLE, config.Number: configv1.Kind_KIND_NUMBER, config.List: configv1.Kind_KIND_LIST,
+		config.Table: configv1.Kind_KIND_TABLE, config.Duration: configv1.Kind_KIND_DURATION, config.Choice: configv1.Kind_KIND_CHOICE, config.Text: configv1.Kind_KIND_TEXT}
+})
 
 // programs returns custom programs for the given config section.
 func (s *service) programs(section string) speech.Programs {

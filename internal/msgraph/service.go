@@ -16,12 +16,16 @@ const keepEvery = 5 * time.Minute
 
 // Watch reconciles all profiles' subscriptions on schedule or on config/wake changes until ctx is canceled.
 func (g *Graph) Watch(ctx context.Context) error {
+	g.mu.Lock()
+	g.closed = false
+	g.mu.Unlock()
 	defer func() {
 		g.mu.Lock()
+		g.closed = true
 		follows := g.follows
 		g.follows = map[string]func(){}
 		lifecycles := g.lifecycles
-		g.lifecycles = map[string]*profileLifecycle{}
+		g.lifecycles = map[string]*inflight{}
 		g.mu.Unlock()
 		for _, stop := range follows {
 			stop()
@@ -45,7 +49,7 @@ func (g *Graph) Watch(ctx context.Context) error {
 				}
 			}
 			for _, name := range names {
-				if g.follows[name] == nil {
+				if g.follows[name] == nil && !g.stopped[name] {
 					g.follows[name] = g.config.In(name).Follow(g.Wake)
 				}
 			}
@@ -55,11 +59,11 @@ func (g *Graph) Watch(ctx context.Context) error {
 			}
 		}
 		g.mu.Lock()
-		shiftedFn := g.shifted
+		shift := g.shifted
 		g.mu.Unlock()
 		var shifted <-chan struct{}
-		if shiftedFn != nil {
-			shifted = shiftedFn()
+		if shift != nil {
+			shifted = shift()
 		}
 		var timer *time.Timer
 		var due <-chan time.Time
@@ -82,22 +86,35 @@ func (g *Graph) Watch(ctx context.Context) error {
 	}
 }
 
-// Stop cancels and awaits in-flight lifecycle notifications and detaches config watchers for profile before its folder moves or is deleted.
-func (g *Graph) Stop(profileName string) error {
+// Stop blocks new notifications for named, waits for in-flight requests and lifecycle handlers to finish, and detaches its config watcher.
+func (g *Graph) Stop(named string) error {
 	g.mu.Lock()
-	stopFollow := g.follows[profileName]
-	delete(g.follows, profileName)
-	pl := g.lifecycles[profileName]
-	delete(g.lifecycles, profileName)
-	delete(g.counts, profileName)
+	g.stopped[named] = true
+	for g.serving[named] > 0 {
+		g.drained.Wait()
+	}
+	unfollow := g.follows[named]
+	delete(g.follows, named)
+	pl := g.lifecycles[named]
+	delete(g.lifecycles, named)
+	delete(g.counts, named)
 	g.mu.Unlock()
-	if stopFollow != nil {
-		stopFollow()
+	if unfollow != nil {
+		unfollow()
 	}
 	if pl != nil {
 		pl.cancel()
 		pl.wg.Wait()
 	}
+	return nil
+}
+
+// Use clears the stopped mark for named so incoming notifications and subscription upkeep resume.
+func (g *Graph) Use(named string) error {
+	g.mu.Lock()
+	delete(g.stopped, named)
+	g.mu.Unlock()
+	g.Wake()
 	return nil
 }
 
@@ -120,7 +137,10 @@ func (g *Graph) pass(ctx context.Context) time.Time {
 		if ctx.Err() != nil {
 			return next
 		}
-		if owns != nil && !owns(name) {
+		g.mu.Lock()
+		stopped := g.stopped[name]
+		g.mu.Unlock()
+		if stopped || owns != nil && !owns(name) {
 			continue
 		}
 		cfg := g.config.In(name)

@@ -102,7 +102,7 @@ type Deliverer interface {
 }
 
 // Starter manages a long-running background service supervised by Runner. Returning prematurely or panicking triggers an exponential
-// backoff restart; returning a Down error keeps the service stopped until started manually.
+// backoff restart, and returning a Down error keeps the service stopped until started manually.
 type Starter interface {
 	// Service returns static metadata describing this service. Must not block.
 	Service() Service
@@ -153,6 +153,11 @@ type Stopper interface {
 	Stop(profile string) error
 }
 
+// User is notified when a profile becomes active again after a canceled move or replacement.
+type User interface {
+	Use(profile string) error
+}
+
 // Scheduler lists and triggers scheduled jobs for other features such as webhooks.
 type Scheduler interface {
 	// Jobs returns all configured jobs for cfg.
@@ -178,7 +183,7 @@ type Job struct {
 	Kind, Expr string
 	// Zone is the IANA timezone for the schedule, defaulting to the profile timezone when empty.
 	Zone string
-	// Next is the next scheduled run time (zero if none); On reports whether the job is enabled.
+	// Next is the next scheduled run time (zero if none), and On reports whether the job is enabled.
 	Next time.Time
 	On   bool
 }
@@ -379,6 +384,17 @@ func (r *Registry) stopProfile(profile string) error {
 	return errors.Join(errs...)
 }
 
+// useProfile notifies all User registrants when a profile becomes active again.
+func (r *Registry) useProfile(profile string) error {
+	var errs []error
+	for _, registrant := range r.all() {
+		if user, ok := registrant.(User); ok {
+			errs = append(errs, user.Use(profile))
+		}
+	}
+	return errors.Join(errs...)
+}
+
 // Close closes all io.Closer registrants in reverse registration order.
 func (r *Registry) Close() error {
 	var errs []error
@@ -441,18 +457,15 @@ type Runner struct {
 	reserved map[string]struct{}
 	// scopes tracks cancelable background tasks per profile.
 	scopes map[string]*scope
-	// quiet closes once the background work tracked at shutdown has ended; nil until the shutdown drain begins.
+	// quiet closes once the background work tracked at shutdown has ended, and stays nil until the shutdown drain begins.
 	quiet chan struct{}
-	// claims, wants, and waived manage cross-process schedule ownership locks per profile.
+	// claims and waived manage cross-process schedule ownership locks per profile.
 	claims map[string]func()
-	wants  map[string]func()
 	waived map[string]time.Time
 	// blocked holds, per profile, why its schedule lock file cannot be used here (Blocked), logged once per reason.
 	blocked map[string]string
-	// serving marks the long-lived server process, which claims schedules for any profile without an active terminal.
+	// serving marks the long-lived server process, which claims schedules for every profile with a free lock.
 	serving bool
-	// dedicated marks a standalone server process that requests schedule handoffs from a serving host while starting.
-	dedicated bool
 	// using overrides active profile detection when set via Using.
 	using func(profile string) bool
 	// unscheduled disables schedule claiming when connected to a remote server.
@@ -462,7 +475,7 @@ type Runner struct {
 	once        sync.Once
 	// services manages supervised background Starters.
 	services supervisor
-	// group tracks background goroutines drained during Close; closing marks shutdown onset.
+	// group tracks background goroutines drained during Close, and closing marks shutdown onset.
 	group   sync.WaitGroup
 	closing bool
 	// readings caches parsed run records keyed by file metadata.
@@ -477,9 +490,10 @@ type Runner struct {
 	// watching and dbWatching collect file-list callbacks registered via Watch and WatchDatabases.
 	watching   []func() []string
 	dbWatching []func() []string
-	// notices and dbNotices are file watchers passed by the process via Notices.
-	notices   *fsx.Watch
-	dbNotices *fsx.Watch
+	// notices and dbNotices make the file and database watchers of the service watch loop (Notices), which the loop opens when it starts
+	// and closes when it ends, or nil for a loop that polls.
+	notices   func(paths ...string) *fsx.Watch
+	dbNotices func(paths ...string) *fsx.Watch
 	// restart marks the coming process stop as a planned restart (Restarting).
 	restart atomic.Bool
 	// budget clamps the run drain of the stop in progress, such as to launchd's live exit timeout (Budgeting), or nil.
@@ -488,10 +502,14 @@ type Runner struct {
 	leashLeft func() (time.Duration, bool)
 	// decide settles what the process stop is for before Halter registrants are told about it (Deciding), or nil.
 	decide func()
+	// ending marks that the runner began to wind down for the process stop, from which point it takes no schedule claim it does not hold
+	// already.
+	ending bool
 }
 
-// Notices configures the file and database watchers used by the service watch loop.
-func (r *Runner) Notices(files, databases *fsx.Watch) {
+// Notices hands over how the service watch loop opens its file and database watchers. The loop opens them when the runner starts its
+// services and closes them when it ends, so a process whose runner never starts opens none.
+func (r *Runner) Notices(files, databases func(paths ...string) *fsx.Watch) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.notices, r.dbNotices = files, databases
@@ -499,8 +517,8 @@ func (r *Runner) Notices(files, databases *fsx.Watch) {
 
 func New(cfg *config.Config, toolset *tools.Registry, stores *sessions.Registry, shells *terminal.Terminal) *Runner {
 	r := &Runner{config: cfg, tools: toolset, sessions: stores, terminal: shells, live: map[string]*Run{}, freed: make(chan struct{}),
-		busy: map[string]int{}, retrying: map[string]int{}, scopes: map[string]*scope{}, claims: map[string]func(){}, wants: map[string]func(){},
-		waived: map[string]time.Time{}, blocked: map[string]string{}, services: supervisor{id: strs.Random(12), wake: make(chan struct{})},
+		busy: map[string]int{}, retrying: map[string]int{}, scopes: map[string]*scope{}, claims: map[string]func(){},
+		waived: map[string]time.Time{}, blocked: map[string]string{}, services: supervisor{wake: make(chan struct{})},
 		batches: map[string]*batch{}, woken: make(chan struct{}, 1), pruned: map[string]time.Time{}, reserved: map[string]struct{}{}}
 	r.ctx, r.stop = context.WithCancel(context.Background())
 	r.Registry.host = r
@@ -535,11 +553,6 @@ func (r *Runner) Close() error {
 	r.wind()
 	err := errors.Join(r.services.late, r.Registry.Close(), r.closeLedgers())
 	r.mu.Lock()
-	for profile := range r.wants {
-		delete(r.blocked, profile)
-		r.wants[profile]()
-		delete(r.wants, profile)
-	}
 	quiet := r.quiet
 	r.mu.Unlock()
 	release := func() {
@@ -570,6 +583,7 @@ func (r *Runner) Close() error {
 func (r *Runner) wind() {
 	r.services.wound.Do(func() {
 		r.mu.Lock()
+		r.ending = true
 		decide := r.decide
 		r.mu.Unlock()
 		if decide != nil {
@@ -617,7 +631,7 @@ func (r *Runner) notifyHalting() {
 
 // drain stops active runs and waits for background work up to the run drain. A running run of a source that finishes, such as a
 // scheduled job or an API run, first keeps going on its own for up to the finish floor (finish.go), because stopping it loses work no
-// later start gets back; every other run stops at once.
+// later start gets back, and every other run stops at once.
 func (r *Runner) drain() {
 	finishes := r.finishing()
 	r.mu.Lock()

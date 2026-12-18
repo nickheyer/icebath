@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/monitoring"
@@ -17,7 +18,12 @@ const PublicPath = "/api/status"
 var publicStates = []string{"connected", "connecting", "disabled", "disconnected", "fatal", "paused", "retrying", "running", "ok"}
 
 // Code matches a bounded snake_case code. Anything else (spaces, addresses, quotes) is prose and never passes.
-var Code = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
+var Code = lazyRegexp(`^[a-z][a-z0-9_]{0,63}$`)
+
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 // Public returns the allow-listed, value-checked view of p an unauthenticated caller may read: the lifecycle state, a bounded failure
 // code, the attention flag, and timestamps. Failure text is adapter output (addresses, response bodies, credential names) and is dropped.
@@ -29,7 +35,7 @@ func (p Platform) Public() Platform {
 			cut.State = p.State
 		}
 	}
-	if Code.MatchString(p.Code) {
+	if Code().MatchString(p.Code) {
 		cut.Code = p.Code
 	}
 	return cut
@@ -37,7 +43,7 @@ func (p Platform) Public() Platform {
 
 // PublicExitReason returns reason when it is empty or already a bounded code, otherwise the code its free text classifies as.
 func PublicExitReason(reason, state string) string {
-	if reason == "" || Code.MatchString(reason) {
+	if reason == "" || Code().MatchString(reason) {
 		return reason
 	}
 	classified := string(monitoring.Classify(reason))

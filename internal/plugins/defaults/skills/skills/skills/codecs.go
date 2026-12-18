@@ -280,7 +280,7 @@ var codecModules = sync.OnceValue(func() map[string]codec {
 	for _, module := range strings.Fields(singleByteModules) {
 		modules[module] = codec{kind: decodedCodec, decode: singleByte(module)}
 	}
-	for module, config := range isoConfigs {
+	for module, config := range isoConfigs() {
 		modules[module] = multibyteCodec(isoInit, config.decoder())
 	}
 	return modules
@@ -632,9 +632,11 @@ func decodeEscapes(src []byte, raw bool) (string, bool) {
 
 // Hangul syllable component names for \N{HANGUL SYLLABLE ...} lookups.
 var (
-	hangulLead  = strings.Split("G GG N D DD R M B BB S SS  J JJ C K T P H", " ")
-	hangulVowel = strings.Split("A AE YA YAE EO E YEO YE O WA WAE OE YO U WEO WE WI YU EU YI I", " ")
-	hangulTrail = strings.Split(" G GG GS N NJ NH D L LG LM LB LS LT LP LH M B BS S SS NG J C K T P H", " ")
+	hangulLead  = []string{"G", "GG", "N", "D", "DD", "R", "M", "B", "BB", "S", "SS", "", "J", "JJ", "C", "K", "T", "P", "H"}
+	hangulVowel = []string{"A", "AE", "YA", "YAE", "EO", "E", "YEO", "YE", "O", "WA", "WAE", "OE", "YO", "U", "WEO", "WE", "WI", "YU", "EU",
+		"YI", "I"}
+	hangulTrail = []string{"", "G", "GG", "GS", "N", "NJ", "NH", "D", "L", "LG", "LM", "LB", "LS", "LT", "LP", "LH", "M", "B", "BS", "S", "SS",
+		"NG", "J", "C", "K", "T", "P", "H"}
 )
 
 // charNamed resolves a \N{...} character name following CPython's unicodedata _getcode rules.
@@ -727,7 +729,7 @@ func punyAdapt(delta *big.Int, first bool, chars int) int {
 }
 
 // maxSsize is the maximum signed 64-bit Py_ssize_t value.
-var maxSsize = big.NewInt(1<<63 - 1)
+const maxSsize = 1<<63 - 1
 
 // decodePunycode decodes punycode following CPython's Lib/encodings/punycode.py;
 // outer offsets the error position for caller prefixes (e.g., xn--).
@@ -741,7 +743,7 @@ func decodePunycode(text []byte, outer int64) decoded {
 	var base []rune
 	extended := text
 	// Maximum error offset before exceeding Py_ssize_t.
-	limit := new(big.Int).Sub(maxSsize, big.NewInt(outer))
+	limit := new(big.Int).Sub(big.NewInt(maxSsize), big.NewInt(outer))
 	if at := bytes.LastIndexByte(text, '-'); at >= 0 {
 		limit.Sub(limit, big.NewInt(int64(at+1)))
 		for _, b := range text[:at] {

@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"compress/bzip2"
 	"compress/gzip"
+	"context"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -14,7 +15,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -32,31 +32,31 @@ import (
 
 var (
 	// Valid suffix delimiter immediately after a package name.
-	specRest = regexp.MustCompile(`^(?:\s*(?:===?|[<>!~]=|[<>=@\[;,:^#/+*?])|[-_.]v?[0-9]|-$|-(?:bin|git)(?:$|[^a-z0-9])|\.(?:` +
+	specRest = lazyRegexp(`^(?:\s*(?:===?|[<>!~]=|[<>=@\[;,:^#/+*?])|[-_.]v?[0-9]|-$|-(?:bin|git)(?:$|[^a-z0-9])|\.(?:` +
 		`deb|udeb|ipk|rpm|apk|whl|egg|tar|tgz|tbz2?|txz|tzst|zip|gem|crate|nupkg|msi|msix|appx|appxbundle|pkg|dmg|snap|flatpak|flatpakref|` +
 		`xbps|git|json|ya?ml|toml|rb|x86_64|i[3-6]86|noarch|aarch64|armv7hl|armhfp|ppc64le|s390x|src|amd64|arm64)(?:$|[^a-z0-9]))`)
 	// GitHub owner/repository shorthand supported by npm, pnpm, yarn, and bun.
-	repoShorthand = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:#.*)?$`)
+	repoShorthand = lazyRegexp(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:#.*)?$`)
 	// Package archive filename extensions.
-	packageFile = regexp.MustCompile(`\.(?:deb|udeb|ipk|opk|rpm|apk|whl|egg|tar(?:\.[a-z0-9]+)?|tgz|tbz2?|txz|tzst|zip|gem|crate|nupkg|msi|msix|` +
+	packageFile = lazyRegexp(`\.(?:deb|udeb|ipk|opk|rpm|apk|whl|egg|tar(?:\.[a-z0-9]+)?|tgz|tbz2?|txz|tzst|zip|gem|crate|nupkg|msi|msix|` +
 		`appx|appxbundle|pkg|snap|flatpak|xbps)$`)
 	// Gem metadata name field.
-	gemName = regexp.MustCompile(`(?m)^name:\s*(\S+)`)
+	gemName = lazyRegexp(`(?m)^name:\s*(\S+)`)
 	// MSIX or AppX Identity Name attribute.
-	appxName = regexp.MustCompile(`<Identity[^>]*\sName="([^"]+)"`)
+	appxName = lazyRegexp(`<Identity[^>]*\sName="([^"]+)"`)
 	// URL/VCS scheme prefixes fetched by package managers.
 	remotePrefixes = []string{"git+", "git@", "git:", "github:", "gitlab:", "bitbucket:", "gist:", "hg+", "svn+", "bzr+", "http:", "https:",
 		"ftp:", "ssh:", "s3:", "gs:"}
 	// Name assignments in setup.py or gemspec files.
-	assignedName = regexp.MustCompile(`(?m)\bname\s*=\s*["']([^"']+)["']`)
+	assignedName = lazyRegexp(`(?m)\bname\s*=\s*["']([^"']+)["']`)
 	// Metadata Name/Package/pkgname fields in wheel, sdist, deb, Alpine, and Arch manifests.
-	metadataName = regexp.MustCompile(`(?mi)^(?:name|package|pkgname)\s*[:=]\s*(\S+)`)
+	metadataName = lazyRegexp(`(?mi)^(?:name|package|pkgname)\s*[:=]\s*(\S+)`)
 	// Package ID element in NuGet or Chocolatey nuspec XML.
-	nuspecID = regexp.MustCompile(`(?i)<id>\s*([^<\s]+)\s*</id>`)
+	nuspecID = lazyRegexp(`(?i)<id>\s*([^<\s]+)\s*</id>`)
 )
 
 // Interpreters capable of running a package manager module (such as `python -m pip`).
-var pythons = regexp.MustCompile(`^(?:python[0-9.]*|py|pypy[0-9.]*)$`)
+var pythons = lazyRegexp(`^(?:python[0-9.]*|py|pypy[0-9.]*)$`)
 
 // Cached package names and origin flags derived from the current program path.
 var published struct {
@@ -84,12 +84,15 @@ func packageNames() ([]string, installer.Method) {
 		add(strings.TrimSuffix(filepath.Base(program), ".exe"))
 		add(installer.PyPIName)
 		add(installer.WinGetID)
-		in := installer.Of(program)
+		in := installer.Of(context.Background(), program)
 		add(in.Package)
 		add(in.Stamp.Package)
-		// Include system package database owner in addition to any local installer stamp.
-		if _, pkg := installer.Owner(program); pkg != "" {
-			add(pkg)
+		// Include system package database owner in addition to any local installer stamp. A binary without a stamp, or with the install
+		// script's stamp, already had its owner looked up and adopted as in.Package, so the package managers are asked once.
+		if in.Stamp.Method != installer.Loose && in.Stamp.Method != installer.Script {
+			if _, pkg := installer.Owner(program); pkg != "" {
+				add(pkg)
+			}
 		}
 		method = in.Method
 	}
@@ -161,7 +164,7 @@ func specParts(spec string) []string {
 	if len(pieces) == 0 {
 		return parts
 	}
-	if !remoteSpec(spec) && !repoShorthand.MatchString(spec) {
+	if !remoteSpec(spec) && !repoShorthand().MatchString(spec) {
 		pieces = pieces[len(pieces)-1:]
 	}
 	for _, piece := range pieces {
@@ -187,7 +190,7 @@ func specNames(spec string) bool {
 	names, _ := packageNames()
 	for _, part := range specParts(spec) {
 		for _, name := range names {
-			if rest, ok := cutPackage(part, name); ok && (rest == "" || specRest.MatchString(strings.ToLower(rest))) {
+			if rest, ok := cutPackage(part, name); ok && (rest == "" || specRest().MatchString(strings.ToLower(rest))) {
 				return true
 			}
 			if strings.ContainsAny(part, "*?[") {
@@ -216,7 +219,7 @@ func mentionsPackage(text string) bool {
 			if !ok {
 				continue
 			}
-			if rest == "" || !nameByte(rest[0]) || rest[0] == '.' && (len(rest) == 1 || !nameByte(rest[1])) || specRest.MatchString(strings.ToLower(rest)) {
+			if rest == "" || !nameByte(rest[0]) || rest[0] == '.' && (len(rest) == 1 || !nameByte(rest[1])) || specRest().MatchString(strings.ToLower(rest)) {
 				return true
 			}
 		}
@@ -347,7 +350,7 @@ func (rd *reading) uninstalls(w *walk, name string, args []string, depth int) bo
 	if program == "" {
 		return false
 	}
-	if pythons.MatchString(name) {
+	if pythons().MatchString(name) {
 		return rd.module(w, args, depth)
 	}
 	m, ok := managers[name]
@@ -570,7 +573,7 @@ func (rd *reading) source(w *walk, manager, text string, files bool) (named bool
 	}
 	isNode := manager == "npm" || manager == "pnpm" || manager == "yarn" || manager == "bun"
 	local := files || strings.HasPrefix(text, ".") || strings.HasPrefix(text, "~") || !relative(native(text)) || strings.ContainsAny(text, `/\`) ||
-		packageFile.MatchString(strings.ToLower(text))
+		packageFile().MatchString(strings.ToLower(text))
 	if !local {
 		return false, readable
 	}
@@ -610,7 +613,7 @@ func (rd *reading) source(w *walk, manager, text string, files bool) (named bool
 		return false, cut
 	}
 	// GitHub owner/repository shorthand fetches a remote repository with uninspectable package contents.
-	if isNode && !strings.HasPrefix(text, ".") && !strings.HasPrefix(text, "@") && repoShorthand.MatchString(text) {
+	if isNode && !strings.HasPrefix(text, ".") && !strings.HasPrefix(text, "@") && repoShorthand().MatchString(text) {
 		return false, unreadableThere
 	}
 	return false, readable
@@ -776,7 +779,7 @@ func projectNames(dir string) ([]string, bool) {
 	}
 	if text, ok := read("setup.cfg"); ok {
 		found = true
-		for _, m := range metadataName.FindAllStringSubmatch(text, -1) {
+		for _, m := range metadataName().FindAllStringSubmatch(text, -1) {
 			names = append(names, m[1])
 		}
 	}
@@ -820,7 +823,7 @@ func projectNames(dir string) ([]string, bool) {
 // Matches package name assignments in setup.py or gemspec.
 func assignedNames(text string) []string {
 	var out []string
-	for _, m := range assignedName.FindAllStringSubmatch(text, -1) {
+	for _, m := range assignedName().FindAllStringSubmatch(text, -1) {
 		out = append(out, m[1])
 	}
 	return out
@@ -1026,7 +1029,7 @@ func tarStream(src io.ReaderAt, size int64, level int) ([]string, bool) {
 			if !whole {
 				return nil, false
 			}
-			if m := gemName.FindSubmatch(data); m != nil {
+			if m := gemName().FindSubmatch(data); m != nil {
 				names, found = append(names, string(m[1])), true
 			}
 			continue
@@ -1083,7 +1086,7 @@ func metadataNames(base string, data []byte) []string {
 		}
 	}
 	var out []string
-	for _, m := range metadataName.FindAllSubmatch(data, -1) {
+	for _, m := range metadataName().FindAllSubmatch(data, -1) {
 		out = append(out, string(m[1]))
 	}
 	return out
@@ -1128,14 +1131,14 @@ func zipNames(file string) ([]string, bool) {
 			take = func(data []byte) []string { return metadataNames(base, data) }
 		case strings.HasSuffix(base, ".nuspec"):
 			take = func(data []byte) []string {
-				if m := nuspecID.FindSubmatch(data); m != nil {
+				if m := nuspecID().FindSubmatch(data); m != nil {
 					return []string{string(m[1])}
 				}
 				return nil
 			}
 		case base == "AppxManifest.xml":
 			take = func(data []byte) []string {
-				if m := appxName.FindSubmatch(data); m != nil {
+				if m := appxName().FindSubmatch(data); m != nil {
 					return []string{string(m[1])}
 				}
 				return nil

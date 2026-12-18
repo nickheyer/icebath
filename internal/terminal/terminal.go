@@ -438,8 +438,6 @@ func New(cfg *config.Config, hk *hooks.Hooks) *Terminal {
 	t.live.cond = sync.NewCond(&t.live.mu)
 	t.live.procs = map[Proc]Runner{}
 	t.Jobs = newJobs(t)
-	// Stop foreground scopes a crashed icebath process left running.
-	go t.sweepForegroundScopes(t.ctx)
 	terminalconfig.Register(cfg, t.Options)
 	// Validate and apply backend changes whenever terminal.backend is written.
 	cfg.Guard(terminalconfig.Backend, config.Guard{Write: func(cfg *config.Config, _ string, value any) (bool, error) {
@@ -744,6 +742,7 @@ func (t *Terminal) Bound(ctx context.Context, cfg *config.Config, name, key stri
 // and returns a lease on it for session. Caller holds the key's creation lock.
 func (t *Terminal) open(ctx context.Context, cfg *config.Config, backend Backend, spec *Spec, session string, shared bool) (*Lease, error) {
 	key, cwd := spec.Key, spec.Cwd
+	t.sweepScopes()
 	log.Info().Msgf("Creating new %s environment for %s...", backend.Name, key)
 	env, err := backend.Create(ctx, spec)
 	if err != nil {

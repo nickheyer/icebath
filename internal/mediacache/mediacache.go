@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -38,9 +39,22 @@ const (
 // Cache directories pruned by Sweep.
 var swept = []string{Images, Sounds, Videos, Documents, Screenshots}
 
-// Cache directory and filename prefix per media kind.
-var folders = map[string]struct{ cache, prefix string }{
-	Image: {Images, "img"}, Audio: {Sounds, "audio"}, Video: {Videos, "video"}, Document: {Documents, "doc"},
+// folder is a media kind's cache directory and filename prefix.
+type folder struct{ cache, prefix string }
+
+// folderOf returns the cache directory and filename prefix for media kind, or the zero folder for an unknown kind.
+func folderOf(kind string) folder {
+	switch kind {
+	case Image:
+		return folder{Images, "img"}
+	case Audio:
+		return folder{Sounds, "audio"}
+	case Video:
+		return folder{Videos, "video"}
+	case Document:
+		return folder{Documents, "doc"}
+	}
+	return folder{}
 }
 
 // Maximum sanitized filename length and maximum readable text file size.
@@ -50,10 +64,12 @@ const (
 )
 
 // File extensions eligible for inline text extraction.
-var texts = strs.Set(strings.Fields(".txt .md .markdown .csv .tsv .log .json .jsonl .ndjson .xml .yaml .yml .toml .ini .cfg .conf .env " +
-	".properties .html .htm .css .scss .sass .less .py .pyi .js .mjs .cjs .ts .tsx .jsx .sh .bash .zsh .fish .ps1 .bat .c .h .cpp .cc " +
-	".hpp .cs .java .kt .go .rs .rb .php .pl .lua .r .jl .swift .m .scala .clj .ex .exs .erl .sql .graphql .proto .tf .hcl .dockerfile " +
-	".makefile .cmake .gradle .rst .tex .srt .vtt .diff .patch")...)
+var texts = sync.OnceValue(func() map[string]bool {
+	return strs.Set(strings.Fields(".txt .md .markdown .csv .tsv .log .json .jsonl .ndjson .xml .yaml .yml .toml .ini .cfg .conf .env " +
+		".properties .html .htm .css .scss .sass .less .py .pyi .js .mjs .cjs .ts .tsx .jsx .sh .bash .zsh .fish .ps1 .bat .c .h .cpp .cc " +
+		".hpp .cs .java .kt .go .rs .rb .php .pl .lua .r .jl .swift .m .scala .clj .ex .exs .erl .sql .graphql .proto .tf .hcl .dockerfile " +
+		".makefile .cmake .gradle .rst .tex .srt .vtt .diff .patch")...)
+})
 
 // TooLargeError indicates a file exceeded the configured byte limit.
 type TooLargeError struct {
@@ -142,7 +158,7 @@ func Clean(name string) string {
 
 // Called extracts the original sanitized filename from a cached document name, or returns name as-is.
 func Called(name string) string {
-	rest, ok := strings.CutPrefix(name, folders[Document].prefix+"_")
+	rest, ok := strings.CutPrefix(name, folderOf(Document).prefix+"_")
 	if !ok || len(rest) < 18 || rest[16] != '_' || strings.Trim(rest[:16], "0123456789abcdef") != "" {
 		return name
 	}
@@ -152,7 +168,7 @@ func Called(name string) string {
 // Text reads and returns UTF-8 text content for small text documents.
 func Text(kept Kept) (string, bool) {
 	base, _, _ := mime.ParseMediaType(kept.MIME)
-	if kept.Kind != Document || kept.Size > textLimit || !texts[strings.ToLower(filepath.Ext(kept.Path))] && !strings.HasPrefix(base, "text/") {
+	if kept.Kind != Document || kept.Size > textLimit || !texts()[strings.ToLower(filepath.Ext(kept.Path))] && !strings.HasPrefix(base, "text/") {
 		return "", false
 	}
 	data, err := os.ReadFile(kept.Path)

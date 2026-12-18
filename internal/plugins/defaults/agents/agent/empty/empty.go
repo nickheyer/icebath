@@ -18,8 +18,11 @@ const (
 	jitter  = 0.5
 )
 
-// Threshold is the default per-attempt USD cost at or above which retries drop to Costly.
-var Threshold = big.NewRat(1, 4)
+// Threshold returns the default per-attempt USD cost at or above which retries drop to Costly. Each call returns a fresh value, so a
+// caller that changes the result never changes the default.
+func Threshold() *big.Rat {
+	return big.NewRat(1, 4)
+}
 
 // Attempt records one empty reply in a retry streak.
 type Attempt struct {
@@ -107,7 +110,7 @@ func Budget(on bool, cost, threshold *big.Rat) int {
 func Limit(usd float64) *big.Rat {
 	limit := new(big.Rat)
 	if limit.SetFloat64(usd) == nil || limit.Sign() <= 0 {
-		return Threshold
+		return Threshold()
 	}
 	return limit
 }

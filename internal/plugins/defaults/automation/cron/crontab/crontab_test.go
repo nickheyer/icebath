@@ -109,6 +109,12 @@ func TestNextFires(t *testing.T) {
 		// Full weekday names and @weekly alias.
 		{"0 9 * * monday", wall(2026, 8, 5, 0, 0, 0), wall(2026, 8, 10, 9, 0, 0)},
 		{"@weekly", wall(2026, 8, 5, 0, 0, 0), wall(2026, 8, 9, 0, 0, 0)},
+		// OR combinations with nearest weekday (W), nth weekday (#), and one branch that never matches.
+		{"0 9 15W * 1", wall(2026, 8, 11, 0, 0, 0), wall(2026, 8, 14, 9, 0, 0)},
+		{"0 9 15W * 1", wall(2026, 8, 14, 9, 0, 0), wall(2026, 8, 17, 9, 0, 0)},
+		{"0 9 1 * fri#2", wall(2026, 8, 2, 0, 0, 0), wall(2026, 8, 14, 9, 0, 0)},
+		{"0 9 1 * fri#2", wall(2026, 8, 15, 0, 0, 0), wall(2026, 9, 1, 9, 0, 0)},
+		{"0 9 31 2 1", wall(2026, 2, 1, 0, 0, 0), wall(2026, 2, 2, 9, 0, 0)},
 	}
 	for _, c := range cases {
 		e, err := Parse(c.text, "job")
@@ -249,6 +255,40 @@ func TestDescribe(t *testing.T) {
 		}
 		if got := e.Describe(); got != want {
 			t.Errorf("Describe(%q) = %q, want %q", text, got, want)
+		}
+	}
+}
+
+// TestNamesAndMacros verifies every cron alias, month name, and weekday name, and that other words are not taken as names.
+func TestNamesAndMacros(t *testing.T) {
+	for name, want := range map[string]string{"@midnight": "0 0 * * *", "@hourly": "0 * * * *", "@daily": "0 0 * * *", "@weekly": "0 0 * * 0",
+		"@monthly": "0 0 1 * *", "@yearly": "0 0 1 1 *", "@annually": "0 0 1 1 *"} {
+		if got, ok := macro(name); !ok || got != want {
+			t.Errorf("macro(%q) = %q, %v, want %q", name, got, ok, want)
+		}
+	}
+	for word, want := range map[string]int{"jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6, "jul": 7, "aug": 8, "sep": 9, "oct": 10,
+		"nov": 11, "dec": 12, "january": 1, "february": 2, "march": 3, "april": 4, "june": 6, "july": 7, "august": 8, "september": 9,
+		"october": 10, "november": 11, "december": 12} {
+		if got, ok := monthNamed(word); !ok || got != want {
+			t.Errorf("monthNamed(%q) = %d, %v, want %d", word, got, ok, want)
+		}
+	}
+	for word, want := range map[string]int{"sun": 0, "mon": 1, "tue": 2, "wed": 3, "thu": 4, "fri": 5, "sat": 6, "sunday": 0, "monday": 1,
+		"tuesday": 2, "tues": 2, "wednesday": 3, "weds": 3, "thursday": 4, "thur": 4, "thurs": 4, "friday": 5, "saturday": 6} {
+		if got, ok := dayNamed(word); !ok || got != want {
+			t.Errorf("dayNamed(%q) = %d, %v, want %d", word, got, ok, want)
+		}
+	}
+	for _, word := range []string{"", "@reboot", "@every", "Jan", "mayday", "sept", "su", "satur", "l", "7"} {
+		if got, ok := macro(word); ok {
+			t.Errorf("macro(%q) = %q, want a refusal", word, got)
+		}
+		if got, ok := monthNamed(word); ok {
+			t.Errorf("monthNamed(%q) = %d, want a refusal", word, got)
+		}
+		if got, ok := dayNamed(word); ok {
+			t.Errorf("dayNamed(%q) = %d, want a refusal", word, got)
 		}
 	}
 }

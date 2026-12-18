@@ -3,6 +3,7 @@ package install
 import (
 	"fmt"
 	"slices"
+	"sync"
 	"time"
 )
 
@@ -14,19 +15,21 @@ type Key struct {
 	PEM string
 }
 
-// Trusted release-signing public keys. When rotating keys, add the new key and set Retired on the old one.
+// Trusted release-signing public keys, built on first use. When rotating keys, add the new key and set Retired on the old one.
 // Keep in sync with TRUSTED_KEYS in scripts/install.sh and $TrustedKeys in scripts/install.ps1 (prefer ECDSA P-256 for OpenSSL compatibility).
-var trusted = []Key{
-	{Added: time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC), PEM: `-----BEGIN PUBLIC KEY-----
+var trusted = sync.OnceValue(func() []Key {
+	return []Key{
+		{Added: time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC), PEM: `-----BEGIN PUBLIC KEY-----
 MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEB0FbRI6v8AkU97VfEzjV9ZL0GzHO
 Gu2U0jbZgXOTyoh08BHB7gOExFpQGHlt6LBF2fvVFASqJD/ROTqzFoXWAw==
 -----END PUBLIC KEY-----
 `},
-}
+	}
+})
 
 // Trusted returns the release-signing keys sorted oldest first, returning an error if any embedded key is invalid.
 func Trusted() ([]Key, error) {
-	keys := slices.Clone(trusted)
+	keys := slices.Clone(trusted())
 	for _, key := range keys {
 		if _, err := parseKey(key.PEM); err != nil {
 			return nil, fmt.Errorf("Invalid release signing key added %s: %v.", key.Added.Format(time.DateOnly),

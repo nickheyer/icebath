@@ -39,8 +39,18 @@ var nameServers = sync.OnceValue(func() []string {
 	return out
 })
 
-// Configure net.DefaultResolver to use Termux's DNS servers instead of falling back to localhost.
-func init() {
+// resolving makes ConfigureResolver change net.DefaultResolver once.
+var resolving sync.Once
+
+// ConfigureResolver points net.DefaultResolver at Termux's DNS servers instead of localhost, where a Go resolver without cgo asks on
+// Android. The program's entry calls it before anything connects.
+func ConfigureResolver() {
+	resolving.Do(configureResolver)
+}
+
+// configureResolver sends every lookup of net.DefaultResolver to the first Termux DNS server, or to the second for a lookup addressed to
+// the IPv6 loopback.
+func configureResolver() {
 	net.DefaultResolver.PreferGo = true
 	net.DefaultResolver.Dial = func(ctx context.Context, network, address string) (net.Conn, error) {
 		servers := nameServers()

@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"go.mau.fi/whatsmeow"
@@ -28,10 +29,12 @@ import (
 // Prefix added to owner phone messages forwarded to the agent in bot mode.
 const ownerMark = "[Sent by account owner] "
 
-// Descriptions for quoted media attachments that have no text or filename.
-var sentKinds = map[string]string{gateway.Image: "sent an image", gateway.Video: "sent a video", gateway.Animation: "sent a GIF",
-	gateway.Audio: "sent an audio file", gateway.Voice: "sent a voice message", gateway.Document: "sent a document",
-	gateway.Sticker: "sent a sticker"}
+// sentKinds returns the map from media kinds to descriptions for quoted media attachments that have no text or filename.
+var sentKinds = sync.OnceValue(func() map[string]string {
+	return map[string]string{gateway.Image: "sent an image", gateway.Video: "sent a video", gateway.Animation: "sent a GIF",
+		gateway.Audio: "sent an audio file", gateway.Voice: "sent a voice message", gateway.Document: "sent a document",
+		gateway.Sticker: "sent a sticker"}
+})
 
 // arrived processes an incoming WhatsApp message event, skipping echoes, broadcasts, and disallowed modes.
 func (d *device) arrived(e *events.Message) {
@@ -554,7 +557,7 @@ func quotedText(m *waE2E.Message) string {
 		return "sent the document " + name
 	}
 	_, kind := media(m)
-	return sentKinds[kind]
+	return sentKinds()[kind]
 }
 
 // located formats a shared location with coordinates and a Google Maps link.

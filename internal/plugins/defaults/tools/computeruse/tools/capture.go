@@ -19,6 +19,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"github.com/rs/zerolog/log"
@@ -53,11 +54,16 @@ const (
 	unchangedNote = "screen unchanged since the previous capture"
 )
 
+// lazyRegexp returns an accessor that compiles expr on first use and returns the same regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
+
 // Patterns matching capture summary lines for ReadSummary.
 var (
-	summaryHead    = regexp.MustCompile(`^` + captureLead + `(\S*) (\d+)x(\d+)(?: app=(.*?))?(?: window='(.*)')?$`)
-	summaryCount   = regexp.MustCompile(`^([\d,]+) interactable elements?:$`)
-	summaryElement = regexp.MustCompile(`^  #(\d+) (.*?) '(.*)' @ `)
+	summaryHead    = lazyRegexp(`^` + captureLead + `(\S*) (\d+)x(\d+)(?: app=(.*?))?(?: window='(.*)')?$`)
+	summaryCount   = lazyRegexp(`^([\d,]+) interactable elements?:$`)
+	summaryElement = lazyRegexp(`^  #(\d+) (.*?) '(.*)' @ `)
 )
 
 // Screen summarizes a captured window, its dimensions, element list, and unchanged status.
@@ -83,9 +89,10 @@ type Control struct {
 func ReadSummary(text string) (Screen, bool) {
 	var s Screen
 	found := false
+	head, count, element := summaryHead(), summaryCount(), summaryElement()
 	for line := range strings.SplitSeq(text, "\n") {
 		if !found {
-			if m := summaryHead.FindStringSubmatch(line); m != nil {
+			if m := head.FindStringSubmatch(line); m != nil {
 				found = true
 				s.Mode, s.App, s.Title = m[1], m[4], m[5]
 				s.Width, _ = strconv.Atoi(m[2])
@@ -93,9 +100,9 @@ func ReadSummary(text string) (Screen, bool) {
 			}
 			continue
 		}
-		if m := summaryCount.FindStringSubmatch(line); m != nil {
+		if m := count.FindStringSubmatch(line); m != nil {
 			s.Total, _ = strconv.Atoi(strings.ReplaceAll(m[1], ",", ""))
-		} else if m := summaryElement.FindStringSubmatch(line); m != nil {
+		} else if m := element.FindStringSubmatch(line); m != nil {
 			index, _ := strconv.Atoi(m[1])
 			s.Elements = append(s.Elements, Control{Index: index, Role: m[2], Label: m[3]})
 		} else if strings.HasPrefix(line, "  ("+unchangedNote) {

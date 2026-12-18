@@ -7,12 +7,15 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
 // Refusal codes sent in the error body of a request the proxy turns away.
 const (
 	hostRefused   = "host_not_allowed"
 	originRefused = "origin_not_allowed"
+	keyRequired   = "proxy_key_required"
 )
 
 // loopbackNames are the host names every proxy accepts for itself.
@@ -26,6 +29,7 @@ var loopbackNames = []string{"localhost", "127.0.0.1", "::1"}
 // origin of its own to match, and a rebinding page is same-origin with its host name, so every request a page makes is refused there.
 type guard struct {
 	wildcard bool
+	local    bool
 	allowed  []string
 }
 
@@ -36,7 +40,7 @@ func guarding(address string) guard {
 		host = address
 	}
 	bound := canonical(strings.Trim(host, "[]"))
-	return guard{wildcard: wildcard(bound), allowed: append(append([]string{}, loopbackNames...), bound)}
+	return guard{wildcard: wildcard(bound), local: httpx.Loopback(bound), allowed: append(append([]string{}, loopbackNames...), bound)}
 }
 
 // refusal returns the code that refuses a request with the given Host header, Origin and Sec-Fetch-Site headers, or "" to let it

@@ -5,6 +5,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -104,6 +105,8 @@ type Facts struct {
 	Compacts Tri `json:"compacts,omitempty"`
 	// Markers reports whether the model accepts cache markers.
 	Markers Tri `json:"markers,omitempty"`
+	// StreamToolArgs reports whether the model accepts progressive function-call argument streaming.
+	StreamToolArgs Tri `json:"stream_tool_args,omitempty"`
 
 	Reasoning Reasoning `json:"reasoning,omitzero"`
 	// APIs lists supported API modes in preference order.
@@ -186,6 +189,7 @@ func (f *Facts) Fill(other Facts) {
 	tri(&f.CacheKey, other.CacheKey)
 	tri(&f.Compacts, other.Compacts)
 	tri(&f.Markers, other.Markers)
+	tri(&f.StreamToolArgs, other.StreamToolArgs)
 	f.Reasoning.fill(other.Reasoning)
 	for name, mode := range other.Modes {
 		if _, stated := f.Modes[name]; !stated {
@@ -322,16 +326,18 @@ func APIOfEndpoint(path string) APIMode {
 }
 
 // sdkPackages maps AI SDK package names to their APIMode.
-var sdkPackages = map[string]APIMode{
-	"@ai-sdk/anthropic":         ModeAnthropicMessages,
-	"@ai-sdk/openai":            ModeCodexResponses,
-	"@ai-sdk/openai-compatible": ModeChatCompletions,
-	"@ai-sdk/google":            ModeGeminiNative,
-}
+var sdkPackages = sync.OnceValue(func() map[string]APIMode {
+	return map[string]APIMode{
+		"@ai-sdk/anthropic":         ModeAnthropicMessages,
+		"@ai-sdk/openai":            ModeCodexResponses,
+		"@ai-sdk/openai-compatible": ModeChatCompletions,
+		"@ai-sdk/google":            ModeGeminiNative,
+	}
+})
 
 // APIOfPackage returns the APIMode for an AI SDK package name, or empty if unsupported.
 func APIOfPackage(name string) APIMode {
-	return sdkPackages[strings.ToLower(strings.TrimSpace(name))]
+	return sdkPackages()[strings.ToLower(strings.TrimSpace(name))]
 }
 
 // Clone returns a copy of f that shares no map or slice with it.

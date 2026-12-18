@@ -100,3 +100,78 @@ func TestLiveSessionPreservesBacklogWhenAudioEndsBeforeReady(t *testing.T) {
 		t.Fatalf("server received %d PCM bytes, want 1280", receivedBytes.Load())
 	}
 }
+
+// TestLiveSessionTimesOutWhenProviderNeverBecomesReady verifies that the session ends at FinishTimeout
+// with "provider never became ready" when the server never emits a ready event.
+func TestLiveSessionTimesOutWhenProviderNeverBecomesReady(t *testing.T) {
+	prev := finishTimeout
+	finishTimeout = 100 * time.Millisecond
+	t.Cleanup(func() { finishTimeout = prev })
+
+	wire := &delayedReadyWire{sawEnded: make(chan struct{})}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		for {
+			if _, _, err := conn.ReadMessage(); err != nil {
+				return
+			}
+		}
+	}))
+	defer srv.Close()
+
+	wsURL := "ws://" + strings.TrimPrefix(srv.URL, "http://")
+	sess := Socketed(context.Background(), nil, "sample", wsURL, nil, LiveRate, wire, nil)
+	wire.sess.Store(sess)
+
+	sess.Push(make([]byte, 640))
+	start := time.Now()
+	got := sess.Finish(5.0)
+	if got.Success || got.Error != "provider never became ready" {
+		t.Fatalf("Finish() = %+v, want failure 'provider never became ready'", got)
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("Finish() took %v, want finishTimeout (~100ms)", elapsed)
+	}
+}
+
+// TranscriptOf strips the language tag and asr_text wrapper some recognizers emit, and keeps plain text as it is.
+func TestTranscriptsLoseTheirLanguageWrapper(t *testing.T) {
+	for reply, want := range map[string]string{"language English<asr_text>Hello there": "Hello there", " plain words ": "plain words"} {
+		if got, err := TranscriptOf(reply); err != nil || got != want {
+			t.Errorf("TranscriptOf(%q) = %q, %v, want %q", reply, got, err, want)
+		}
+	}
+}
+
+// Empty transcripts and repeated filler heard on silence are hallucinations, and real speech is not.
+func TestSilenceHallucinationsAreRecognized(t *testing.T) {
+	for transcript, want := range map[string]bool{"": true, "Thank you. Thank you. Thank you.": true, "Book a table for two": false} {
+		if got := Hallucinated(transcript); got != want {
+			t.Errorf("Hallucinated(%q) = %v, want %v", transcript, got, want)
+		}
+	}
+}
+
+// A language hint becomes the code local engines take: a region dropped, a script name read as its language, three-letter codes kept
+// only when known, and nothing for a hint the engine does not list.
+func TestLanguageHintsBecomeEngineCodes(t *testing.T) {
+	for _, c := range []struct {
+		hint      string
+		supported []string
+		want      string
+	}{
+		{"en-US", nil, "en"},
+		{"繁體中文", nil, "zh"},
+		{"HAW", []string{"haw"}, "haw"},
+		{"english", nil, ""},
+		{"fr", []string{"en"}, ""},
+	} {
+		if got := LanguageCode(c.hint, c.supported); got != c.want {
+			t.Errorf("LanguageCode(%q, %q) = %q, want %q", c.hint, c.supported, got, c.want)
+		}
+	}
+}

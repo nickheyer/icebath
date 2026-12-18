@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"regexp"
 	"slices"
 	"strings"
 	"unicode"
@@ -51,24 +50,24 @@ const (
 )
 
 var (
-	demotedLine  = regexp.MustCompile(`^\[[^\s\]]* output demoted at compaction: [\d,]+ chars preserved in session history\.`)
-	invokedSkill = regexp.MustCompile(`^\[IMPORTANT: The user has invoked the "([^"]*)"`)
-	bundleSkills = regexp.MustCompile(`(?m)^Skills loaded: (.+)$`)
-	autoSkill    = regexp.MustCompile(`\[IMPORTANT: The "([^"]*)" skill is auto-loaded`)
+	demotedLine  = lazyRegexp(`^\[[^\s\]]* output demoted at compaction: [\d,]+ chars preserved in session history\.`)
+	invokedSkill = lazyRegexp(`^\[IMPORTANT: The user has invoked the "([^"]*)"`)
+	bundleSkills = lazyRegexp(`(?m)^Skills loaded: (.+)$`)
+	autoSkill    = lazyRegexp(`\[IMPORTANT: The "([^"]*)" skill is auto-loaded`)
 )
 
 // loadedSkills extracts skill names loaded by a user message (invoked, bundle, or auto-loaded).
 func loadedSkills(text string) []string {
 	if strings.HasPrefix(text, `[IMPORTANT: The "`) {
 		var out []string
-		for _, m := range autoSkill.FindAllStringSubmatch(text, -1) {
+		for _, m := range autoSkill().FindAllStringSubmatch(text, -1) {
 			out = append(out, m[1])
 		}
 		return out
 	}
 	header, _, _ := strings.Cut(text, "\n")
 	if strings.Contains(header, " skill bundle,") {
-		m := bundleSkills.FindStringSubmatch(text)
+		m := bundleSkills().FindStringSubmatch(text)
 		if m == nil {
 			return nil
 		}
@@ -80,7 +79,7 @@ func loadedSkills(text string) []string {
 		}
 		return out
 	}
-	if m := invokedSkill.FindStringSubmatch(text); m != nil && m[1] != "" && strings.HasSuffix(header, "The full skill content is loaded below.]") {
+	if m := invokedSkill().FindStringSubmatch(text); m != nil && m[1] != "" && strings.HasSuffix(header, "The full skill content is loaded below.]") {
 		return []string{m[1]}
 	}
 	return nil
@@ -97,7 +96,7 @@ func typed(text string) string {
 
 // demoted reports whether text is a lean-tail demotion marker.
 func demoted(text string) bool {
-	return utf8.RuneCountInString(text) < 1_000 && demotedLine.MatchString(text)
+	return utf8.RuneCountInString(text) < 1_000 && demotedLine().MatchString(text)
 }
 
 // summaryLine reports whether text is already a short one-line tool summary or demotion marker.

@@ -3,7 +3,6 @@ package shell
 import (
 	"cmp"
 	"iter"
-	"regexp"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -18,7 +17,7 @@ import (
 var literalReaders = strs.Set("cat", "tee")
 
 // Matches a heredoc opener with a single- or double-quoted delimiter and trailing header text.
-var quotedHeredoc = regexp.MustCompile(`<<-?[ \t]*(?:'([A-Za-z0-9_.-]+)'|"([A-Za-z0-9_.-]+)")([^\n]*)\n`)
+var quotedHeredoc = lazyRegexp(`<<-?[ \t]*(?:'([A-Za-z0-9_.-]+)'|"([A-Za-z0-9_.-]+)")([^\n]*)\n`)
 
 // Redirection operators ordered longest-first.
 var redirectOperators = []string{">>", ">&", ">|", "<>", "<&", "<<<", ">", "<"}
@@ -525,7 +524,7 @@ func continuedLine(line string) bool {
 func LiteralHeredocs(text string) [][2]int {
 	var spans [][2]int
 	cursor := 0
-	for _, m := range quotedHeredoc.FindAllStringSubmatchIndex(text, -1) {
+	for _, m := range quotedHeredoc().FindAllStringSubmatchIndex(text, -1) {
 		if m[0] < cursor {
 			continue
 		}

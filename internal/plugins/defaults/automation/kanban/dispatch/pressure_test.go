@@ -2,11 +2,14 @@ package dispatch
 
 import (
 	"bytes"
+	"regexp"
 	"strings"
 	"testing"
 
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
+
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Verify memory-pressure warnings log only on state transitions per board, and the derived task cap logs only when resized.
@@ -57,5 +60,18 @@ func TestLowMemoryIsLoggedAsItChangesNotAtEveryPass(t *testing.T) {
 	d.sized(4)
 	if n := logged("at most 4 tasks at once, not 8"); n != 1 {
 		t.Errorf("resized memory cap logged %d times, want 1", n)
+	}
+}
+
+// Verify that a crash fingerprint turns each digit run into one '#' exactly as replacing \d+ does, after lowercasing and cutting the
+// text to printLength.
+func TestFingerprintFoldsDigitRuns(t *testing.T) {
+	runs := regexp.MustCompile(`\d+`)
+	for _, text := range []string{"", "7", "Exit 137 after 2.5s", "pid 12 34 5678x9", "  Worker 0042 crashed  ", "٣ arabic digit stays",
+		"bad \xff byte 12", strings.Repeat("a1", 60), "1" + strings.Repeat(" ", 80) + "2"} {
+		want := strings.TrimSpace(runs.ReplaceAllString(strings.ToLower(strs.Head(text, printLength)), "#"))
+		if got := fingerprint(text); got != want {
+			t.Errorf("fingerprint(%q) = %q, want %q", text, got, want)
+		}
 	}
 }

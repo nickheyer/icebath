@@ -64,7 +64,7 @@ func (f *follow) carry(ctx context.Context) {
 			f.settleAs(ctx, receipt)
 			return
 		}
-		launched, err := r.store.Launch(context.WithoutCancel(ctx), d.ID, r.process, receipt.Session, strs.Filled(receipt.Run, "peer"))
+		launched, err := r.store.Launch(context.WithoutCancel(ctx), d.ID, r.process(), receipt.Session, strs.Filled(receipt.Run, "peer"))
 		if err != nil {
 			log.Warn().Str("delivery", d.ID).Err(err).Msg("Could not record peer bot message delivery")
 			return
@@ -132,7 +132,7 @@ func (f *follow) attend(ctx context.Context, target peers.Target) {
 			return
 		default:
 		}
-		found, held, err := r.store.Renew(context.WithoutCancel(ctx), d.ID, r.process)
+		found, held, err := r.store.Renew(context.WithoutCancel(ctx), d.ID, r.process())
 		switch {
 		case err != nil:
 			log.Warn().Str("delivery", d.ID).Err(err).Msg("Could not renew claim on peer bot message")
@@ -196,7 +196,7 @@ func (f *follow) begin(ctx context.Context) {
 	if began {
 		return
 	}
-	if _, err := f.relay.store.Begin(context.WithoutCancel(ctx), f.delivery.ID, f.relay.process); err != nil {
+	if _, err := f.relay.store.Begin(context.WithoutCancel(ctx), f.delivery.ID, f.relay.process()); err != nil {
 		log.Warn().Str("delivery", f.delivery.ID).Err(err).Msg("Could not record reply start for bot message")
 	}
 }

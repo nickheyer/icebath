@@ -476,6 +476,14 @@ func (l *lister) Key() string      { return l.id }
 func (l *lister) Init() tea.Cmd    { l.refresh(); return nil }
 func (l *lister) Selectable() bool { return true }
 
+// Sweeps returns the text of row y: short of the scrollbar rail on the rows the list or its detail pane scrolls, and whole elsewhere.
+func (l *lister) Sweeps(y int, spans []wm.Span) []wm.Span {
+	if l.railShown && y >= l.railTop && y < l.railTop+l.railRows || l.pane.railed(y) {
+		return append(spans, wm.Span{From: 0, To: lineWidth(l.w)})
+	}
+	return append(spans, allText)
+}
+
 // Raw reports whether key capture mode requires all raw keystrokes.
 func (l *lister) Raw() bool { return l.capture != nil }
 

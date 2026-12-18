@@ -3,7 +3,6 @@ package skills
 import (
 	"fmt"
 	"os"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -23,11 +22,11 @@ type Frontmatter map[string]any
 var metadataKeys = []string{"icebath", "hermes"}
 
 var (
-	frontmatterEnd = regexp.MustCompile(`\n---[ \t]*\n`)
-	yamlTrue       = regexp.MustCompile(`^(?i:y|yes|true|on)$`)
-	yamlFalse      = regexp.MustCompile(`^(?i:n|no|false|off)$`)
-	yamlInt        = regexp.MustCompile(`^[-+]?(?:0|[1-9][0-9_]*)$`)
-	yamlFloat      = regexp.MustCompile(`^[-+]?(?:[0-9][0-9_]*)?\.[0-9_]*(?:[eE][-+]?[0-9]+)?$`)
+	frontmatterEnd = lazyRegexp(`\n---[ \t]*\n`)
+	yamlTrue       = lazyRegexp(`^(?i:y|yes|true|on)$`)
+	yamlFalse      = lazyRegexp(`^(?i:n|no|false|off)$`)
+	yamlInt        = lazyRegexp(`^[-+]?(?:0|[1-9][0-9_]*)$`)
+	yamlFloat      = lazyRegexp(`^[-+]?(?:[0-9][0-9_]*)?\.[0-9_]*(?:[eE][-+]?[0-9]+)?$`)
 )
 
 // decodeYAML parses YAML using YAML 1.1 scalar rules so unquoted yes/on values decode as booleans.
@@ -93,17 +92,17 @@ func yamlScalar(n *yaml.Node) any {
 	switch {
 	case v == "" || v == "~" || strings.EqualFold(v, "null"):
 		return nil
-	case yamlTrue.MatchString(v):
+	case yamlTrue().MatchString(v):
 		return true
-	case yamlFalse.MatchString(v):
+	case yamlFalse().MatchString(v):
 		return false
 	case n.Tag == "!!str":
 		return v
-	case yamlInt.MatchString(v):
+	case yamlInt().MatchString(v):
 		if i, err := strconv.ParseInt(strings.ReplaceAll(v, "_", ""), 10, 64); err == nil {
 			return i
 		}
-	case yamlFloat.MatchString(v):
+	case yamlFloat().MatchString(v):
 		if f, err := strconv.ParseFloat(strings.ReplaceAll(v, "_", ""), 64); err == nil {
 			return f
 		}
@@ -117,7 +116,7 @@ func Parse(content string) (Frontmatter, string) {
 	if !strings.HasPrefix(content, "---") {
 		return Frontmatter{}, content
 	}
-	end := frontmatterEnd.FindStringIndex(content[3:])
+	end := frontmatterEnd().FindStringIndex(content[3:])
 	if end == nil {
 		return Frontmatter{}, content
 	}
@@ -314,8 +313,8 @@ func IndexWidth(cfg *config.Config) int {
 const spaceClass = `\t\n\v\f\r \x1c-\x1f\x85\p{Z}`
 
 var (
-	lastSpace = regexp.MustCompile(`[` + spaceClass + `][^` + spaceClass + `]*\n?\z`)
-	clipTrail = regexp.MustCompile(`[` + spaceClass + `.,;:\-–—(/]+\n?\z`)
+	lastSpace = lazyRegexp(`[` + spaceClass + `][^` + spaceClass + `]*\n?\z`)
+	clipTrail = lazyRegexp(`[` + spaceClass + `.,;:\-–—(/]+\n?\z`)
 )
 
 // clip returns a description within the width, cut at a word and ended with "..." when longer.
@@ -324,8 +323,8 @@ func clip(description string, width int) string {
 		return description
 	}
 	head := strs.Head(description, width-2)
-	if at := lastSpace.FindStringIndex(head); at != nil && at[0] > 0 {
-		return clipTrail.ReplaceAllString(head[:at[0]], "") + "..."
+	if at := lastSpace().FindStringIndex(head); at != nil && at[0] > 0 {
+		return clipTrail().ReplaceAllString(head[:at[0]], "") + "..."
 	}
 	return strs.Fit(description, width, "...")
 }

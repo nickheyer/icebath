@@ -5,9 +5,15 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
+
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 // firstThere returns the first existing file from files along with its contents, or the last path if none exist.
 func firstThere(sys System, files ...string) (string, []byte, error) {
@@ -29,22 +35,23 @@ func appended(before []byte, block []string) []byte {
 	return []byte(text + strings.Join(block, "\n") + "\n")
 }
 
-// Regexes for inline and array-style Alacritty Return keybindings.
+// Regexes for inline and array-style Alacritty Return keybindings, compiled on first use.
 var (
-	alacrittyReturn = regexp.MustCompile(`(?i)key\s*=\s*"(?:Return|Enter)"[^\n]*?mods\s*=\s*"([^"]*)"|mods\s*=\s*"([^"]*)"[^\n]*?key\s*=\s*"(?:Return|Enter)"`)
-	alacrittyList   = regexp.MustCompile(`(?m)^\s*(?:keyboard\.)?bindings\s*=\s*\[`)
-	tomlReturn      = regexp.MustCompile(`(?im)^\s*key\s*=\s*"(?:Return|Enter)"`)
-	tomlMods        = regexp.MustCompile(`(?im)^\s*mods\s*=\s*"([^"]*)"`)
+	alacrittyReturn = lazyRegexp(`(?i)key\s*=\s*"(?:Return|Enter)"[^\n]*?mods\s*=\s*"([^"]*)"|mods\s*=\s*"([^"]*)"[^\n]*?key\s*=\s*"(?:Return|Enter)"`)
+	alacrittyList   = lazyRegexp(`(?m)^\s*(?:keyboard\.)?bindings\s*=\s*\[`)
+	tomlReturn      = lazyRegexp(`(?im)^\s*key\s*=\s*"(?:Return|Enter)"`)
+	tomlMods        = lazyRegexp(`(?im)^\s*mods\s*=\s*"([^"]*)"`)
 )
 
 // alacrittyTables returns the modifiers from each [[keyboard.bindings]] Return/Enter table.
 func alacrittyTables(content string) []string {
 	var mods []string
+	modsLine, returnLine := tomlMods(), tomlReturn()
 	for _, table := range strings.Split(content, "[[keyboard.bindings]]")[1:] {
 		if end := strings.Index(table, "\n["); end >= 0 {
 			table = table[:end]
 		}
-		if found := tomlMods.FindStringSubmatch(table); found != nil && tomlReturn.MatchString(table) {
+		if found := modsLine.FindStringSubmatch(table); found != nil && returnLine.MatchString(table) {
 			mods = append(mods, found[1])
 		}
 	}
@@ -79,7 +86,7 @@ func alacrittyPlan(t Terminal, sys System) Plan {
 	}
 	var clash []string
 	mods := alacrittyTables(string(before))
-	for _, match := range alacrittyReturn.FindAllStringSubmatch(string(before), -1) {
+	for _, match := range alacrittyReturn().FindAllStringSubmatch(string(before), -1) {
 		mods = append(mods, match[1]+match[2])
 	}
 	for _, held := range mods {
@@ -95,7 +102,7 @@ func alacrittyPlan(t Terminal, sys System) Plan {
 			"Remove them, then run /terminal-setup again."
 		return plan
 	}
-	if alacrittyList.Match(before) {
+	if alacrittyList().Match(before) {
 		plan.Refused = "The bindings in " + file + " use an inline list instead of tables, so icebath made no changes. Add to that list: " +
 			`{ key = "Return", mods = "Shift", chars = "\u001B[13;2u" } and { key = "Return", mods = "Control", chars = "\u001B[13;5u" }.`
 		return plan
@@ -117,11 +124,11 @@ func weztermFiles(sys System) []string {
 	return append(files, underHome(sys, ".wezterm.lua"), filepath.Join(configHome(sys), "wezterm", "wezterm.lua"))
 }
 
-// Regexes for WezTerm return statements and enable_kitty_keyboard.
+// Regexes for WezTerm return statements and enable_kitty_keyboard, compiled on first use.
 var (
-	luaReturnName  = regexp.MustCompile(`(?m)^[ \t]*return[ \t]+([A-Za-z_][A-Za-z0-9_]*)[ \t]*$`)
-	luaReturnTable = regexp.MustCompile(`(?m)^[ \t]*return[ \t]*\{[ \t]*$`)
-	luaKitty       = regexp.MustCompile(`\benable_kitty_keyboard\s*=\s*(true|false)\b`)
+	luaReturnName  = lazyRegexp(`(?m)^[ \t]*return[ \t]+([A-Za-z_][A-Za-z0-9_]*)[ \t]*$`)
+	luaReturnTable = lazyRegexp(`(?m)^[ \t]*return[ \t]*\{[ \t]*$`)
+	luaKitty       = lazyRegexp(`\benable_kitty_keyboard\s*=\s*(true|false)\b`)
 )
 
 // luaLongOpen checks whether s begins with a Lua long bracket "[=*[" and returns the closing delimiter "]=*]" and opener length.
@@ -236,7 +243,7 @@ func weztermPlan(t Terminal, sys System) Plan {
 	}
 	content := string(before)
 	stripped := stripLuaComments(content)
-	if found := luaKitty.FindStringSubmatch(stripped); found != nil {
+	if found := luaKitty().FindStringSubmatch(stripped); found != nil {
 		if found[1] == "true" {
 			plan.Notes = append(plan.Notes, "WezTerm already sends all required keys.")
 			return plan
@@ -253,11 +260,11 @@ func weztermPlan(t Terminal, sys System) Plan {
 	if before == nil {
 		after = strings.Join(append(append([]string{"local wezterm = require 'wezterm'", "local config = wezterm.config_builder()", ""},
 			marked("--", "config.enable_kitty_keyboard = true")...), "", "return config"), "\n") + "\n"
-	} else if at := luaReturnName.FindAllStringSubmatchIndex(stripped, -1); len(at) > 0 {
+	} else if at := luaReturnName().FindAllStringSubmatchIndex(stripped, -1); len(at) > 0 {
 		last := at[len(at)-1]
 		name := content[last[2]:last[3]]
 		after = content[:last[0]] + strings.Join(marked("--", name+".enable_kitty_keyboard = true"), "\n") + "\n" + content[last[0]:]
-	} else if at := luaReturnTable.FindAllStringIndex(stripped, -1); len(at) > 0 {
+	} else if at := luaReturnTable().FindAllStringIndex(stripped, -1); len(at) > 0 {
 		last := at[len(at)-1]
 		after = content[:last[1]] + "\n" + strings.Join(marked("  --", "  enable_kitty_keyboard = true,"), "\n") + content[last[1]:]
 	} else {
@@ -275,8 +282,8 @@ func tmuxFiles(sys System) []string {
 	return []string{filepath.Join(configHome(sys), "tmux", "tmux.conf"), underHome(sys, ".tmux.conf")}
 }
 
-// tmuxOff matches user-disabled tmux options that /terminal-setup needs enabled.
-var tmuxOff = regexp.MustCompile(`(?m)^\s*set(?:-option)?\s+(?:-[a-zA-Z]+\s+)*(extended-keys|allow-passthrough|focus-events|set-clipboard)\s+off\b`)
+// tmuxOff matches user-disabled tmux options that /terminal-setup needs enabled, compiled on first use.
+var tmuxOff = lazyRegexp(`(?m)^\s*set(?:-option)?\s+(?:-[a-zA-Z]+\s+)*(extended-keys|allow-passthrough|focus-events|set-clipboard)\s+off\b`)
 
 // tmuxPlan plans enabling extended keys, passthrough, focus events, and clipboard support in tmux,
 // and reloads the config if running inside tmux.
@@ -291,7 +298,7 @@ func tmuxPlan(t Terminal, sys System) Plan {
 		plan.Notes = append(plan.Notes, "tmux already forwards all required keys, clipboard data, and focus changes.")
 		return plan
 	}
-	if off := tmuxOff.FindAllStringSubmatch(string(before), -1); len(off) > 0 {
+	if off := tmuxOff().FindAllStringSubmatch(string(before), -1); len(off) > 0 {
 		var names []string
 		for _, found := range off {
 			names = append(names, found[1])
@@ -478,7 +485,7 @@ func windowsTerminalUndo(t Terminal, sys System) Plan {
 // undoFor returns the undo plan for file-based terminal configurations.
 func undoFor(t Terminal, sys System) (Plan, bool) {
 	switch {
-	case editors[t.ID] != "":
+	case editors()[t.ID] != "":
 		return editorUndo(t, sys), true
 	case t.ID == "alacritty":
 		dir := filepath.Join(configHome(sys), "alacritty")

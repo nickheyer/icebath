@@ -65,7 +65,7 @@ func (r *Runner) enqueue(cfg *config.Config, call *batch) error {
 			if err != nil {
 				return err
 			}
-			owner, pid := r.services.id, os.Getpid()
+			owner, pid := r.services.own(), os.Getpid()
 			if p.sending.Held != "" {
 				owner, pid = "", 0
 			}
@@ -105,7 +105,7 @@ func (r *Runner) claimOwn(cfg *config.Config, p *parcel) bool {
 	var state, why string
 	err := r.write(cfg.Profile(), func(tx *sql.Tx) error {
 		result, err := tx.Exec("UPDATE deliveries SET state = ?, updated_at = ? WHERE id = ? AND state = ? AND owner = ?", DeliverySending,
-			stamp(now), p.id, DeliveryWaiting, r.services.id)
+			stamp(now), p.id, DeliveryWaiting, r.services.own())
 		if err != nil {
 			return err
 		}
@@ -151,7 +151,7 @@ func (r *Runner) pendingOwner(id, owner string, gone map[string]bool) bool {
 	switch {
 	case owner == "":
 		return false
-	case owner == r.services.id:
+	case owner == r.services.known():
 		r.mu.Lock()
 		_, mine := r.reserved[id]
 		r.mu.Unlock()
@@ -170,7 +170,7 @@ func (r *Runner) trying(tx *sql.Tx, p *parcel, now time.Time) (string, error) {
 	id := strs.Random(16)
 	_, err := tx.Exec(`INSERT INTO attempts (id, kind, run, source, origin, title, attempt, owner, pid, status, claimed_at, started_at, address,
 		delivery) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, id, KindDelivery, p.run, p.source, p.origin, p.title, p.tries+1,
-		r.services.id, os.Getpid(), AttemptClaimed, stamp(now), stamp(now), p.address, p.id)
+		r.services.own(), os.Getpid(), AttemptClaimed, stamp(now), stamp(now), p.address, p.id)
 	return id, err
 }
 
@@ -331,7 +331,7 @@ func (r *Runner) claimDue(cfg *config.Config) ([]*parcel, error) {
 				continue
 			}
 			result, err := tx.Exec("UPDATE deliveries SET state = ?, owner = ?, pid = ?, updated_at = ? WHERE id = ? AND state = ?", DeliverySending,
-				r.services.id, os.Getpid(), stamp(now), p.id, DeliveryWaiting)
+				r.services.own(), os.Getpid(), stamp(now), p.id, DeliveryWaiting)
 			if err != nil {
 				return err
 			}
@@ -414,7 +414,7 @@ func (r *Runner) orphaned(cfg *config.Config) {
 		return
 	}
 	rows, err := db.Query("SELECT id, owner, run, source, title, address, keyed, failure FROM deliveries WHERE state = ? AND owner != ?",
-		DeliverySending, r.services.id)
+		DeliverySending, r.services.own())
 	if err != nil {
 		return
 	}
@@ -471,7 +471,7 @@ func (r *Runner) stranded(cfg *config.Config) {
 		return
 	}
 	rows, err := db.Query("SELECT id, owner, run FROM attempts WHERE kind = ? AND status IN (?, ?) AND owner != ?", KindRun, AttemptClaimed,
-		AttemptRunning, r.services.id)
+		AttemptRunning, r.services.own())
 	if err != nil {
 		return
 	}

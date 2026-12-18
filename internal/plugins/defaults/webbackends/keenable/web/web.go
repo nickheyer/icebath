@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
@@ -212,7 +213,8 @@ func freeRefused(response *web.Response) error {
 	return web.FreeErrorf("HTTP %d: %s", response.Status, mcp.BodyHead(text))
 }
 
-var originMessage = regexp.MustCompile(`(?i)^the (?:target server|page does not exist)\b`)
+// originMessage matches a Keenable error message that reports a failure of the target server, compiled on first use.
+var originMessage = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?i)^the (?:target server|page does not exist)\b`) })
 
 // originError extracts an origin HTTP status error when Keenable's error message reports a target server failure.
 func originError(status int, body string) string {
@@ -223,7 +225,7 @@ func originError(status int, body string) string {
 		return ""
 	}
 	message := strings.TrimSpace(failure.Message.String())
-	if !originMessage.MatchString(message) {
+	if !originMessage().MatchString(message) {
 		return ""
 	}
 	return web.OriginError(status, mcp.BodyHead(message))

@@ -31,7 +31,10 @@ var exports = []string{"_initialize", "icebath_alloc", "icebath_call", "icebath_
 // maxPages is the maximum 32-bit WebAssembly memory limit (64 KiB pages).
 const maxPages = 1 << 16
 
-var errStopped = errors.New("stopped")
+var (
+	errStopped      = errors.New("stopped")
+	errInitHostCall = errors.New("Host calls are not available while the module initializes. Call the host from Load instead.")
+)
 
 func Register(registry *extensions.Registry) {
 	registry.Register(extensions.Parts{Run: []extensions.Runtime{module{}}})
@@ -84,6 +87,14 @@ func (module) Start(_ context.Context, spec extensions.Spec) (extensions.Process
 	fail := func(err error) (extensions.Process, error) {
 		g.cancel(err)
 		g.runtime.Close(context.Background())
+		if g.toHost != nil {
+			g.toHost.Close()
+			g.fromGuest.Close()
+		}
+		if g.toGuest != nil {
+			g.toGuest.Close()
+			g.fromHost.Close()
+		}
 		return nil, err
 	}
 	if _, err := wasi_snapshot_preview1.Instantiate(g.ctx, g.runtime); err != nil {
@@ -106,20 +117,25 @@ func (module) Start(_ context.Context, spec extensions.Spec) (extensions.Process
 				"go build -buildmode=c-shared", spec.Entry[0], name))
 		}
 	}
+	g.fromGuest, g.toHost = io.Pipe()
+	g.fromHost, g.toGuest = io.Pipe()
+	g.initializing = true
 	initBudget := g.newBudget()
 	initBudget.begin()
 	g.module, err = g.runtime.InstantiateModule(g.ctx, compiled, wazero.NewModuleConfig().WithName(spec.Name).
 		WithStartFunctions("_initialize").WithStdout(logs).WithStderr(logs).
 		WithSysWalltime().WithSysNanotime().WithSysNanosleep().WithRandSource(rand.Reader))
 	initBudget.pause()
+	g.initializing = false
+	g.mu.Lock()
+	clear(g.held)
+	g.mu.Unlock()
 	if err != nil {
 		if cause := context.Cause(g.ctx); cause != nil {
 			err = cause
 		}
 		return fail(fmt.Errorf("wasm module %s failed to start: %w", spec.Entry[0], err))
 	}
-	g.fromGuest, g.toHost = io.Pipe()
-	g.fromHost, g.toGuest = io.Pipe()
 	go g.route()
 	go g.loop()
 	return g, nil
@@ -127,27 +143,31 @@ func (module) Start(_ context.Context, spec extensions.Spec) (extensions.Process
 
 // guest manages a running WebAssembly module instance and its single-threaded execution loop.
 type guest struct {
-	runtime   wazero.Runtime
-	module    api.Module
-	levels    []calls
-	depth     int
-	ctx       context.Context
-	cancel    context.CancelCauseFunc
+	runtime wazero.Runtime
+	module  api.Module
+	levels  []calls
+	depth   int
+	ctx     context.Context
+	cancel  context.CancelCauseFunc
+	// Maximum duration allowed for a single guest call before cancellation.
 	callLimit time.Duration
-	budget    *budget
-	frameHeld *[]uint32
-	writeMu   sync.Mutex
-	mu        sync.Mutex
-	queue     []*protocolv1.Frame
-	ready     chan struct{}
-	replies   map[int64]chan *protocolv1.Frame
-	active    map[int64]bool
-	gone      map[int64]bool
-	held      map[uint32][]byte
-	tokens    uint32
-	done      chan struct{}
-	err       error
-	stopping  bool
+	// Active call deadline tracker for the in-flight guest invocation.
+	budget *budget
+	// Tokens allocated by the currently executing frame so they are freed on return.
+	frameHeld    *[]uint32
+	writeMu      sync.Mutex
+	mu           sync.Mutex
+	queue        []*protocolv1.Frame
+	ready        chan struct{}
+	replies      map[int64]chan *protocolv1.Frame
+	active       map[int64]bool
+	gone         map[int64]bool
+	held         map[uint32][]byte
+	tokens       uint32
+	done         chan struct{}
+	err          error
+	stopping     bool
+	initializing bool
 	// Bidirectional pipes for protocol frames between host and guest.
 	fromGuest *io.PipeReader
 	toHost    *io.PipeWriter
@@ -155,6 +175,7 @@ type guest struct {
 	toGuest   *io.PipeWriter
 }
 
+// newBudget creates a call deadline tracker that cancels the guest when callLimit expires.
 func (g *guest) newBudget() *budget {
 	return &budget{limit: g.callLimit, expired: func() {
 		g.cancel(fmt.Errorf("exceeded call limit of %s", g.callLimit))
@@ -378,6 +399,12 @@ func (g *guest) hostCall(_ context.Context, mod api.Module, ptr, size uint32) ui
 		return 0
 	}
 	id := frame.GetId()
+	if g.initializing {
+		if id == 0 {
+			return 0
+		}
+		return g.hold(wire.Reply(id, nil, errInitHostCall))
+	}
 	if id == 0 {
 		g.send(frame)
 		return 0

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -257,7 +258,7 @@ func (b *bot) grow(ctx context.Context, id, text string, last bool) error {
 	}
 	_, err := b.request(ctx, respond, one.request, map[string]any{"msgtype": "stream", "stream": map[string]any{"id": one.id, "finish": last,
 		"content": text}})
-	if failed, ok := errors.AsType[*refusal](err); ok && (expired[failed.code] || last) {
+	if failed, ok := errors.AsType[*refusal](err); ok && (slices.Contains(expired, failed.code) || last) {
 		// Drop streams closed by WeCom or already being finalized.
 		b.forget(id)
 		if last {

@@ -29,7 +29,6 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/sessions/insights"
 	"github.com/nickheyer/icebath/v2/internal/skills"
 	skillsconfig "github.com/nickheyer/icebath/v2/internal/skills/config"
-	speechconfig "github.com/nickheyer/icebath/v2/internal/speech/config"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
@@ -406,10 +405,8 @@ func (c *Curator) Begin(cfg *config.Config, preview bool, emit func(Event), ende
 	}
 	host := c.runner.Host()
 	name := cfg.Profile()
-	if host != nil {
-		if why := host.Held(name); why != "" {
-			return errors.New(why)
-		}
+	if why := host.Held(name); why != "" {
+		return errors.New(why)
 	}
 	release, err := c.hold(cfg)
 	if err != nil {
@@ -438,25 +435,7 @@ func (c *Curator) Begin(cfg *config.Config, preview bool, emit func(Event), ende
 		return errors.New(why)
 	}
 	host.Go(name, func(context.Context) {
-		watchDone := make(chan struct{})
-		go func() {
-			for {
-				shifted := host.Shifted()
-				if why := host.Held(name); why != "" {
-					stop(errors.New(why))
-					return
-				}
-				select {
-				case <-watchDone:
-					return
-				case <-ctx.Done():
-					return
-				case <-shifted:
-				}
-			}
-		}()
 		run, err := c.run(ctx, cfg, preview, emit)
-		close(watchDone)
 		// Skip notifications for runs stopped by icebath, the user, or a profile move.
 		interrupted := ctx.Err() != nil
 		c.mu.Lock()
@@ -556,12 +535,10 @@ func (c *Curator) run(ctx context.Context, cfg *config.Config, preview bool, emi
 	c.settleSpend(context.WithoutCancel(ctx), cfg)
 	scope := c.scope(cfg)
 	run := Run{ID: strs.Random(6), Started: time.Now().UTC(), Preview: preview}
-	if host := c.runner.Host(); host != nil {
-		if why := host.Held(cfg.Profile()); why != "" {
-			run.Failure = why
-			run.Ended = time.Now().UTC()
-			return run, nil
-		}
+	if why := c.runner.Host().Held(cfg.Profile()); why != "" {
+		run.Failure = why
+		run.Ended = time.Now().UTC()
+		return run, nil
 	}
 	if c.before(cfg, scope, &run, emit) {
 		emit(Event{Status: "Checking skill usage..."})
@@ -571,13 +548,6 @@ func (c *Curator) run(ctx context.Context, cfg *config.Config, preview bool, emi
 			run.Failure = stopped(ctx)
 		case err != nil:
 			run.Failure = "Failed to read skills. " + strs.Sentence(err.Error())
-		}
-		if run.Failure == "" {
-			if host := c.runner.Host(); host != nil {
-				if why := host.Held(cfg.Profile()); why != "" {
-					run.Failure = why
-				}
-			}
 		}
 		if run.Failure == "" && cfg.GetBool(curatorconfig.Consolidate) {
 			if candidates := c.candidates(scope, needed); len(candidates) > 1 {
@@ -617,7 +587,7 @@ func (c *Curator) needs(ctx context.Context, cfg *config.Config, scope *skills.S
 			}
 		}
 	}
-	for name := range skills.Essential {
+	for _, name := range skills.Essentials {
 		add(name)
 	}
 	add(cfg.GetStringSlice(skillsconfig.AutoLoad)...)
@@ -689,11 +659,6 @@ func (c *Curator) transitions(ctx context.Context, cfg *config.Config, scope *sk
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if host := c.runner.Host(); host != nil {
-			if why := host.Held(cfg.Profile()); why != "" {
-				return errors.New(why)
-			}
-		}
 		name, record := entry.Name, usage[entry.Name]
 		if needed.of(entry) {
 			continue
@@ -764,14 +729,21 @@ func (c *Curator) transitions(ctx context.Context, cfg *config.Config, scope *sk
 	if err != nil {
 		return err
 	}
+	if len(names) == 0 {
+		return nil
+	}
+	// Re-read usage right before purging and fail closed if the lock record cannot be read.
+	usage, err = scope.Usage()
+	if err != nil {
+		warn("Skipped archive cleanup because skill usage could not be read.", err)
+		return nil
+	}
 	for _, name := range names {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if host := c.runner.Host(); host != nil {
-			if why := host.Held(cfg.Profile()); why != "" {
-				return errors.New(why)
-			}
+		if archivedProtected(usage, skills.ArchivedName(scope.ArchiveDir(), name), name) {
+			continue
 		}
 		if !run.Preview {
 			if err := scope.Purge(ctx, name); err != nil {
@@ -783,6 +755,16 @@ func (c *Curator) transitions(ctx context.Context, cfg *config.Config, scope *sk
 		emit(Event{Line: would("Deleted ", "Would delete ") + name + " from the archive."})
 	}
 	return nil
+}
+
+// archivedProtected reports whether an archived folder's skill record is locked or pinned.
+func archivedProtected(usage map[string]*skills.Record, skillName, folder string) bool {
+	for _, key := range []string{skillName, folder} {
+		if r := usage[key]; r != nil && (r.Locked || r.Pinned) {
+			return true
+		}
+	}
+	return false
 }
 
 // since returns the last activity timestamp for a skill, falling back to first-seen or creation time.
@@ -869,7 +851,11 @@ func (c *Curator) merge(ctx context.Context, cfg *config.Config, scope *skills.S
 	emit(Event{Status: "Merging overlapping skills..."})
 	_, err := host.Dispatch(ctx, request, func(finished *runner.Run) { ended <- finished })
 	if err != nil {
-		run.Failure = "Failed to start merge pass. " + strs.Sentence(err.Error())
+		if ctx.Err() != nil {
+			run.Failure = stopped(ctx)
+		} else {
+			run.Failure = "Failed to start merge pass. " + strs.Sentence(err.Error())
+		}
 		emit(Event{Line: run.Failure, Tone: curatorv1.Tone_TONE_BAD})
 		return
 	}
@@ -954,107 +940,26 @@ func (c *Curator) settleSpend(ctx context.Context, cfg *config.Config) {
 // mergeSpend records model and auxiliary usage from fork and its lineage (starting at index from) onto the curator's daily
 // ledger (sessions.Ledger), returning recorded and total entry counts (both zero if the session is gone).
 func mergeSpend(ctx context.Context, store sessions.Store, profileName, fork string, from int, now time.Time) (done, total int, err error) {
-	chain, err := store.Lineage(ctx, fork)
-	if err != nil || len(chain) == 0 {
-		chain = []string{fork}
+	carried, err := insights.CarryLineage(ctx, store, fork)
+	if err != nil {
+		return from, 0, err
 	}
-	var entries []sessions.Spend
-	for _, seg := range chain {
-		segSession, err := store.Get(ctx, seg)
-		if err != nil {
-			if errors.Is(err, sessions.ErrNotFound) {
-				continue
-			}
-			return from, 0, err
+	entries := make([]sessions.Spend, len(carried))
+	for i, item := range carried {
+		task := curatorconfig.Task
+		if sub := strings.ToLower(strings.TrimSpace(item.Task)); sub != "" && sub != curatorconfig.Task {
+			task = "curator_" + strings.TrimPrefix(sub, "curator_")
 		}
-		rows, err := store.Usages(ctx, []string{seg})
-		if err != nil {
-			return from, 0, err
-		}
-		var counted insights.Usage
-		for _, row := range rows {
-			if curatorOwnRow(row) {
-				counted = curatorSumUsage(counted, row.Usage)
-			}
-			task := curatorconfig.Task
-			if sub := strings.ToLower(strings.TrimSpace(row.Task)); sub != "" && sub != curatorconfig.Task {
-				task = "curator_" + strings.TrimPrefix(sub, "curator_")
-			}
-			for _, call := range curatorCarryRow(row, profileName) {
-				entries = append(entries, sessions.Spend{Task: task, Call: call})
-			}
-		}
-		usage := segSession.GetUsage()
-		rest := sessions.AuxiliaryCall{Model: segSession.GetModel(), Provider: segSession.GetProvider(), BaseURL: segSession.GetBaseUrl(),
-			Tokens: sessions.TokenCounts{Input: max(usage.GetInput()-counted.Input, 0), Output: max(usage.GetOutput()-counted.Output, 0),
-				CacheRead: max(usage.GetCacheRead()-counted.CacheRead, 0), CacheWrite: max(usage.GetCacheWrite()-counted.CacheWrite, 0),
-				Reasoning: max(usage.GetReasoning()-counted.Reasoning, 0)},
-			Calls: max(usage.GetApiCalls()-counted.Calls, 0), Estimated: curatorBeyond(usage.GetEstimatedCost(), counted.Cost),
-			Actual: curatorBeyond(usage.GetActualCost(), counted.Actual), CostStatus: usage.GetCostStatus(), CostSource: usage.GetCostSource(),
-			Profile: profileName}
-		if rest.Calls > 0 || rest.Tokens.Any() || rest.Estimated != 0 || rest.Actual != 0 {
-			entries = append(entries, sessions.Spend{Task: curatorconfig.Task, Call: rest})
-		}
+		entries[i] = sessions.Spend{Task: task, Call: sessions.AuxiliaryCall{Model: item.Model, Provider: item.Provider, BaseURL: item.BaseURL,
+			Tokens: sessions.TokenCounts{Input: item.Input, Output: item.Output, CacheRead: item.CacheRead, CacheWrite: item.CacheWrite,
+				Reasoning: item.Reasoning},
+			Calls: item.Calls, Estimated: item.Estimated, Actual: item.Actual, CostStatus: item.CostStatus, CostSource: item.CostSource,
+			Profile: profileName}}
 	}
 	done, err = sessions.Attribute(ctx, store, entries, from, func(bool) (string, error) {
 		return sessions.Ledger(ctx, store, profileName, Source, "Skill curator", sessions.LedgerCurator, now)
 	})
 	return done, len(entries), err
-}
-
-func curatorOwnRow(row insights.Row) bool {
-	return row.Task == "" || row.Task == speechconfig.VoiceChat || row.Calls == 0 && row.Tokens() == 0 && row.Reasoning == 0
-}
-
-func curatorCarryRow(row insights.Row, profileName string) []sessions.AuxiliaryCall {
-	route := sessions.AuxiliaryCall{Model: row.Model, Provider: row.Provider, BaseURL: row.BaseURL, Profile: profileName}
-	unpriced := min(row.Unpriced, row.Calls)
-	included := min(row.Included, row.Calls-unpriced)
-	var out []sessions.AuxiliaryCall
-	for _, part := range []struct {
-		calls  int64
-		status string
-	}{{unpriced, insights.Unpriced}, {included, insights.Included}} {
-		if part.calls > 0 {
-			split := route
-			split.Calls, split.CostStatus = part.calls, part.status
-			out = append(out, split)
-		}
-	}
-	whole := route
-	whole.Tokens = sessions.TokenCounts{Input: row.Input, Output: row.Output, CacheRead: row.CacheRead, CacheWrite: row.CacheWrite,
-		Reasoning: row.Reasoning}
-	whole.Calls, whole.Estimated, whole.Actual, whole.CostSource = row.Calls-unpriced-included, row.Cost, row.Actual, row.CostSource
-	switch {
-	case whole.Calls > 0 && row.CostStatus != "" && row.CostStatus != insights.Unpriced && row.CostStatus != insights.Included:
-		whole.CostStatus = row.CostStatus
-	case whole.Calls > 0:
-		whole.CostStatus = insights.Estimated
-	case row.Calls > 0:
-	case row.Unpriced > 0:
-		whole.CostStatus = insights.Unpriced
-	case row.Included > 0:
-		whole.CostStatus = insights.Included
-	case row.CostStatus != "":
-		whole.CostStatus = row.CostStatus
-	}
-	if whole.Calls > 0 || whole.Tokens.Any() || whole.Estimated != 0 || whole.Actual != 0 {
-		out = append(out, whole)
-	}
-	return out
-}
-
-func curatorSumUsage(a, b insights.Usage) insights.Usage {
-	return insights.Usage{Calls: a.Calls + b.Calls, Input: a.Input + b.Input, Output: a.Output + b.Output,
-		CacheRead: a.CacheRead + b.CacheRead, CacheWrite: a.CacheWrite + b.CacheWrite, Reasoning: a.Reasoning + b.Reasoning,
-		Cost: a.Cost + b.Cost, Actual: a.Actual + b.Actual, Unpriced: a.Unpriced + b.Unpriced, Included: a.Included + b.Included}
-}
-
-func curatorBeyond(total, rows float64) float64 {
-	if rest := total - rows; rest > 1e-12 {
-		return rest
-	}
-	return 0
 }
 
 // collect scans the skill change log for curator actions since began and emits events for new entries.

@@ -111,6 +111,9 @@ func (p *Program) fallen() bool {
 	return p.reach.Fell != ""
 }
 
+// errUnhosted reports that the window stopped hosting its settings folder or switched to another server.
+var errUnhosted = errors.New("this window no longer hosts its settings folder")
+
 // host settles the window's place among the terminals of its settings folder at the start of each run. A window that serves its
 // sessions in process publishes that server, so the next terminal attaches to it instead of serving the folder a second time. When
 // another process published first, a server or a window that opened at the same moment, the window attaches to it instead, unless its
@@ -130,6 +133,13 @@ func (p *Program) host(ctx context.Context, conn *connect.Client) (*connect.Clie
 		switch {
 		case hosting:
 			p.settled(true)
+			return conn, nil
+		case ctx.Err() != nil:
+			return conn, nil
+		case errors.Is(err, errUnhosted) && p.st.Running() != "":
+			continue
+		case errors.Is(err, errUnhosted):
+			p.settled(false)
 			return conn, nil
 		case !errors.Is(err, server.ErrControlConflict):
 			log.Warn().Err(err).Msg("Failed to share sessions with other local terminals")
@@ -173,9 +183,9 @@ func (p *Program) host(ctx context.Context, conn *connect.Client) (*connect.Clie
 }
 
 // publish makes this window the host of its settings folder unless it already is. It reports whether the window hosts the folder, and
-// fails with server.ErrControlConflict while another process holds it. A publication the window handed over to a server keeps serving
-// the terminals attached to it until the window publishes again, which moves them to the new one. ctx is the window's run, which the
-// notice of a later hand-over to a server lives as long as.
+// fails with server.ErrControlConflict while another process holds it. A publication yielded to a server keeps serving the terminals
+// already attached to it until the window publishes again, which moves them to the new publication. runCtx is the window's run context
+// for the hand-over watcher, and gateCtx bounds this claim attempt so canceling it refuses the publish.
 func (p *Program) publish(runCtx, gateCtx context.Context) (bool, error) {
 	p.share.mu.Lock()
 	defer p.share.mu.Unlock()
@@ -183,7 +193,7 @@ func (p *Program) publish(runCtx, gateCtx context.Context) (bool, error) {
 		return false, gateCtx.Err()
 	}
 	if p.share.unhosted || p.st.Running() != "" {
-		return false, context.Canceled
+		return false, errUnhosted
 	}
 	earlier := p.share.hosted
 	if earlier != nil && earlier.Publishing() {
@@ -247,7 +257,8 @@ func (p *Program) claim(ctx context.Context, holder int) {
 					log.Info().Msg("The process that held this settings folder is gone, so this window hosts it")
 					p.say("The process that held this settings folder is gone, so this window shares its sessions with the other " +
 						"terminals of this computer now.")
-				case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded), watch.Err() != nil:
+				case errors.Is(err, errUnhosted), errors.Is(err, context.Canceled),
+					errors.Is(err, context.DeadlineExceeded), watch.Err() != nil:
 				case !errors.Is(err, server.ErrControlConflict):
 					log.Warn().Err(err).Msg("Failed to share sessions with other local terminals")
 				case !p.fallen():
@@ -435,7 +446,8 @@ func (p *Program) outlive(ctx context.Context, hosted *server.Hosted) {
 			case hosting:
 				log.Info().Int("server", hosted.Successor()).Msg("Successor server exited, resuming window hosting for this settings folder")
 				p.say("The icebath server that took over this settings folder stopped, so this window is hosting its sessions again.")
-			case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded), watch.Err() != nil:
+			case errors.Is(err, errUnhosted), errors.Is(err, context.Canceled),
+				errors.Is(err, context.DeadlineExceeded), watch.Err() != nil:
 			case errors.Is(err, server.ErrControlConflict):
 				// Another terminal or server claimed the folder concurrently, so wait on that holder next.
 				if next := p.holderNow(watch); next > 0 {
@@ -481,7 +493,19 @@ func (p *Program) registered(pid int) bool {
 
 // localSchedules serializes the initial decision with a concurrent yield or delayed claim.
 func (p *Program) localSchedules(ctx context.Context) {
-	alone := !p.hosts() && !p.otherLocalHost(ctx)
+	p.share.mu.Lock()
+	if p.share.unhosted || p.st.Running() != "" || p.st.Unreached() != "" {
+		p.share.mu.Unlock()
+		return
+	}
+	if hosted := p.share.hosted; hosted != nil {
+		p.rn.Schedules(hosted.Publishing() || hosted.SuccessorOffers(gateway.SessionsOnlyFeature))
+		p.share.mu.Unlock()
+		return
+	}
+	p.share.mu.Unlock()
+
+	alone := !p.otherLocalHost(ctx)
 	p.share.mu.Lock()
 	defer p.share.mu.Unlock()
 	if p.share.unhosted || p.st.Running() != "" || p.st.Unreached() != "" {

@@ -50,8 +50,10 @@ const (
 )
 
 // terminal lists error codes indicating permanent credential revocation or invalidity.
-var terminal = map[string]bool{"token_invalidated": true, "token_revoked": true, "invalid_token": true, "invalid_grant": true,
-	"unauthorized_client": true, "refresh_token_reused": true, "invalid_api_key": true, "account_deactivated": true}
+var terminal = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{"token_invalidated": true, "token_revoked": true, "invalid_token": true, "invalid_grant": true,
+		"unauthorized_client": true, "refresh_token_reused": true, "invalid_api_key": true, "account_deactivated": true}
+})
 
 // errRenewalsExhausted is returned when maxRenewals attempts fail to resolve an auth error.
 var errRenewalsExhausted = errors.New("account renewals exhausted")
@@ -136,6 +138,7 @@ type pool struct {
 	picking map[string]chan struct{}
 	count   Sessions
 	ledgers ledgers
+	pending pendingCache
 	told    *hooks.Hooks
 	// Model metadata provider used for default models and API mode selection.
 	known provider.Knower
@@ -257,7 +260,11 @@ func (r *Registry) State(account Account) (string, time.Time) {
 			return AtLimit, until
 		}
 	}
-	if until := status.Cooled(""); !until.IsZero() {
+	if cooldown, ok := status.limited(); ok {
+		until := cooldown.Until
+		if !cooldown.Resets.IsZero() {
+			until = cooldown.Resets
+		}
 		return AtLimit, until
 	}
 	return Ready, time.Time{}
@@ -440,6 +447,8 @@ type blocked struct {
 	account string
 	status  Status
 	until   time.Time
+	// Provider-reported reset time for a model cooldown, or zero if unspecified.
+	resets time.Time
 	// HTTP status code of the refusal or model cooldown.
 	code int
 	// True when only the requested model is in cooldown rather than the whole account.
@@ -798,6 +807,12 @@ func (r *Registry) View(instance provider.Instance, model, held string, wires ma
 	}
 	viewed, err := r.routed(context.WithValue(context.Background(), viewing{}, true), instance, route, account, credential, nil, &episode{renewals: map[string]int{}})
 	viewed.Keeper = nil
+	if err == nil && wires != nil {
+		if _, wired := wires[viewed.Mode]; !wired {
+			return Viewed{Route: viewed, Account: account, Credential: credential}, fmt.Errorf("%s requires the %s request format, which icebath does not support yet.", instance.Label(),
+				format(viewed.Mode))
+		}
+	}
 	return Viewed{Route: viewed, Account: account, Credential: credential}, err
 }
 
@@ -875,12 +890,12 @@ func (r *Registry) vet(ctx context.Context, instance provider.Instance, account 
 	}
 	if model != "" {
 		if cooldown, cooling := status.cooling(model); cooling {
-			return false, &blocked{account: account.Name, status: status, until: cooldown.Until, code: cooldown.Code, cooled: true,
-				kind: cooldown.Kind, message: cooldown.Message, words: words}
+			return false, &blocked{account: account.Name, status: status, until: cooldown.Until, resets: cooldown.Resets,
+				code: cooldown.Code, cooled: true, kind: cooldown.Kind, message: cooldown.Message, words: words}
 		}
 	} else if cooldown, limited := status.limited(); limited {
-		return false, &blocked{account: account.Name, status: status, until: cooldown.Until, code: cooldown.Code, cooled: true,
-			kind: cooldown.Kind, message: cooldown.Message, words: words}
+		return false, &blocked{account: account.Name, status: status, until: cooldown.Until, resets: cooldown.Resets,
+			code: cooldown.Code, cooled: true, kind: cooldown.Kind, message: cooldown.Message, words: words}
 	}
 	if status.State != Exhausted {
 		return true, nil
@@ -966,7 +981,11 @@ func refusal(instance provider.Instance, model string, stopped []blocked, reason
 	}
 	why := func(b blocked) string {
 		if b.cooled {
-			return strings.TrimSuffix(cmp.Or(strings.TrimSpace(b.message), statusText(b.code)), ".")
+			text := strings.TrimSuffix(cmp.Or(strings.TrimSpace(b.message), statusText(b.code)), ".")
+			if !b.resets.IsZero() {
+				text += ". The provider says the limit resets at " + Resets(b.resets)
+			}
+			return text
 		}
 		return strings.TrimSuffix(cmp.Or(strings.TrimSpace(b.status.Message), statusText(b.status.Code)), ".")
 	}
@@ -1037,11 +1056,14 @@ func refusal(instance provider.Instance, model string, stopped []blocked, reason
 			"there. Add an API-key account for that address in /providers, or restore the default address.", label, address, what),
 			Short: "Sign-in is restricted from " + address + ". Add an API key for that address.", Stop: StopUnset}
 	}
-	var next time.Time
+	var next, reported time.Time
 	throttled, models := true, true
 	for _, b := range live {
 		if next.IsZero() || b.until.Before(next) {
 			next = b.until
+		}
+		if b.cooled && !b.resets.IsZero() && (reported.IsZero() || b.resets.Before(reported)) {
+			reported = b.resets
 		}
 		throttled = throttled && b.throttled()
 		models = models && b.cooled
@@ -1058,8 +1080,12 @@ func refusal(instance provider.Instance, model string, stopped []blocked, reason
 			Instead: "Move on switches to the next account automatically.", Of: providerconfig.OnExhausted, Frees: next, Stop: StopWaiting,
 			throttled: throttled}
 	}
-	return &Unready{Text: fmt.Sprintf("Every %s account is at its limit%s; the first resets at %s. Add another account, or clear "+
-		"an account's limit.", label, scope, until), Short: "Every account reached its limit until " + until + ". Add another account.",
+	note := ""
+	if models && !reported.IsZero() {
+		note = " The provider says the limit resets at " + Resets(reported) + "."
+	}
+	return &Unready{Text: fmt.Sprintf("Every %s account is at its limit%s; the first resets at %s.%s Add another account, or clear "+
+		"an account's limit.", label, scope, until, note), Short: "Every account reached its limit until " + until + ". Add another account.",
 		Frees: next, Stop: StopWaiting, throttled: throttled}
 }
 
@@ -1162,6 +1188,7 @@ func (r *Registry) Due(account Account) bool {
 	if commandLine(account) != "" {
 		return false
 	}
+	account = r.withPending(account)
 	for _, registrant := range r.root().registrants {
 		if renewer, ok := registrant.(Renewer); ok && renewer.Due(account) {
 			return true
@@ -1175,9 +1202,16 @@ func (r *Registry) Renew(ctx context.Context, account Account) (bool, error) {
 	if minter, ok := r.minter(account); ok {
 		return minter.renew(ctx)
 	}
+	bound := r.withPending(account)
+	bound.pool = r.root().pool
+	bound.rotates = r.RenewsOnce(bound)
+	if bound.base == nil {
+		base := account.targetFields()
+		bound.base = &base
+	}
 	for _, registrant := range r.root().registrants {
 		if renewer, ok := registrant.(Renewer); ok {
-			if renewed, err := renewer.Renew(ctx, account); renewed || err != nil {
+			if renewed, err := renewer.Renew(ctx, bound); renewed || err != nil {
 				return renewed, err
 			}
 		}
@@ -1233,6 +1267,7 @@ func (r *Registry) refresh(ctx context.Context, account Account, force bool, use
 			return err
 		}
 	}
+	r.flushPending(account)
 	after, _ := r.Credential(account)
 	plain := func(key string) string {
 		key, _ = ASCIIKey(strings.TrimSpace(key))
@@ -1611,14 +1646,18 @@ type viewing struct{}
 // Mode returns the API mode used by a request for the route's model, applying the same rules when a caller changes the model on an existing route.
 func (r *Registry) Mode(ctx context.Context, instance provider.Instance, route provider.Route) provider.APIMode {
 	route.Mode = instance.Spec.Mode
+	if instance.Spec.Route != nil {
+		route = instance.Spec.Route(route, instance.Settings)
+	}
 	return r.mode(ctx, instance, route)
 }
 
-// mode returns the API that a request for the route's model uses. A provider that is a program uses the Agent Client Protocol regardless
-// of its settings. In other cases the API in the provider's settings applies while the model's facts list it or list zero APIs, then the
-// first API in the model's listing, then the kind's API. A route read for a view fetches nothing, so it does not read the model's APIs.
+// mode returns the API that a request for the route's model uses. A provider that is a program, or a routed account backed by a process
+// program, uses the Agent Client Protocol regardless of settings. In other cases the API in the provider's settings applies while the
+// model's facts list it or list zero APIs, then the first API in the model's listing, then the kind's API. A route read for a view fetches
+// nothing, so it does not read the model's APIs.
 func (r *Registry) mode(ctx context.Context, instance provider.Instance, route provider.Route) provider.APIMode {
-	if instance.Spec.Mode == provider.ModeACP {
+	if instance.Spec.Mode == provider.ModeACP || r.programACP(instance, route) {
 		return provider.ModeACP
 	}
 	var configured provider.APIMode
@@ -1630,6 +1669,22 @@ func (r *Registry) mode(ctx context.Context, instance provider.Instance, route p
 		facts = known.Facts(ctx, cfg, route)
 	}
 	return facts.API(configured, route.Mode)
+}
+
+// programACP reports whether the routed account runs a local ACP process rather than borrowing an HTTP sign-in from another program.
+func (r *Registry) programACP(instance provider.Instance, route provider.Route) bool {
+	account := r.Carried(instance, route)
+	if account.Program() == "" {
+		return false
+	}
+	if instance.Spec.ProcessCommand != "" || len(instance.Spec.ProcessCommandEnvVars) > 0 ||
+		strings.TrimSpace(instance.Settings.GetString(providerconfig.Command)) != "" || route.Command != "" {
+		return true
+	}
+	if cred, ok := r.Credential(account); ok && cred.Program {
+		return true
+	}
+	return false
 }
 
 // recover attempts to resolve a failed request by renewing credentials, cooling a model, or rotating accounts.
@@ -1754,7 +1809,7 @@ func (r *Registry) next(ctx context.Context, instance provider.Instance, model s
 // exhaust places account and any sibling accounts sharing used key into cooldown or permanent Dead state.
 func (r *Registry) exhaust(instance provider.Instance, account Account, credential Credential, used string, failure *provider.APIError,
 	reason provider.Reason, forceDead bool) []string {
-	dead := forceDead || (Status{Code: failure.StatusCode, Verdict: reason}).signInRefused() && terminal[reasonOf(failure)]
+	dead := forceDead || (Status{Code: failure.StatusCode, Verdict: reason}).signInRefused() && terminal()[reasonOf(failure)]
 	return r.benchKey(instance, account, credential, used, failure, reason, dead)
 }
 
@@ -1836,7 +1891,49 @@ func (r *Registry) benched(instance provider.Instance, account Account, status S
 			event.Ready = append(event.Ready, hooks.Account{ID: name, Name: owner.AccountTitle(name)})
 		}
 	}
-	// Dispatch hooks asynchronously while the registry is active; Close waits for completion.
+	r.dispatchBenched(cfg, event)
+}
+
+// benchedModel asynchronously fires AccountExhausted hooks when a single model enters cooldown on account.
+func (r *Registry) benchedModel(instance provider.Instance, account Account, model string, cooldown Cooldown, reason provider.Reason) {
+	p := r.pool
+	if p == nil || p.told == nil || p.config == nil || account.Fields.Profile() == "" {
+		return
+	}
+	cfg := p.config.In(account.Fields.Profile())
+	if !p.told.Has(cfg, hooks.AccountExhausted) {
+		return
+	}
+	owner := instance
+	if account.Name != "" && account.Provider.ID != "" {
+		owner = account.Provider
+	}
+	why := cmp.Or(string(reason), cooldown.Kind)
+	event := hooks.Benched{Provider: owner.ID, Account: hooks.Account{ID: account.Name, Name: owner.AccountTitle(account.Name)},
+		Model: model, Reason: why, Ready: []hooks.Account{}}
+	at := cooldown.Resets
+	if at.IsZero() {
+		at = cooldown.Until
+	}
+	if !at.IsZero() {
+		unix := at.Unix()
+		event.Resets = &unix
+	}
+	sole := r.soleOnce(owner)
+	for _, name := range owner.Accounts {
+		other := Of(owner, name)
+		kept := r.Status(other)
+		if name != account.Name && !r.dead(other, kept) && (kept.State != Exhausted || time.Now().After(kept.Until(sole()))) &&
+			kept.Cooled(model).IsZero() {
+			event.Ready = append(event.Ready, hooks.Account{ID: name, Name: owner.AccountTitle(name)})
+		}
+	}
+	r.dispatchBenched(cfg, event)
+}
+
+// dispatchBenched fires event asynchronously while the registry is active. Close waits for completion.
+func (r *Registry) dispatchBenched(cfg *config.Config, event hooks.Benched) {
+	p := r.pool
 	p.mu.Lock()
 	live := p.life.Err() == nil
 	if live {

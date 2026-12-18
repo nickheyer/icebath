@@ -7,6 +7,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -56,19 +57,24 @@ func Splice(text string, edits []Edit) string {
 	return b.String()
 }
 
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
+
 var (
-	paramReplacement = regexp.MustCompile(`\$\{[^}/` + strs.SpaceClass + `]+/[^}/]*/(?P<replacement>[^}]*)\}`)
-	paramDefault     = regexp.MustCompile(`\$\{[^}:}` + strs.SpaceClass + `]+:-(?P<default>[^}]*)\}`)
-	shellLiteral     = regexp.MustCompile(`\A[A-Za-z0-9_./:@%+=,-]+\z`)
-	assignment       = regexp.MustCompile(`\A[A-Za-z_][A-Za-z0-9_]*=[^\n]*\z`)
-	echoFlags        = regexp.MustCompile(`\A-[nEe]+\z`)
+	paramReplacement = lazyRegexp(`\$\{[^}/` + strs.SpaceClass + `]+/[^}/]*/(?P<replacement>[^}]*)\}`)
+	paramDefault     = lazyRegexp(`\$\{[^}:}` + strs.SpaceClass + `]+:-(?P<default>[^}]*)\}`)
+	shellLiteral     = lazyRegexp(`\A[A-Za-z0-9_./:@%+=,-]+\z`)
+	assignment       = lazyRegexp(`\A[A-Za-z_][A-Za-z0-9_]*=[^\n]*\z`)
+	echoFlags        = lazyRegexp(`\A-[nEe]+\z`)
 	// Brace expansion in command position splits comma-separated literals into words (e.g., {rm,-rf,/} -> rm -rf /).
-	braceAlternation = regexp.MustCompile(`\A\{([A-Za-z0-9_./:%@+=^-]+(?:,[A-Za-z0-9_./:%@+=^-]+)+)\}\z`)
+	braceAlternation = lazyRegexp(`\A\{([A-Za-z0-9_./:%@+=^-]+(?:,[A-Za-z0-9_./:%@+=^-]+)+)\}\z`)
 )
 
 // Assignment reports whether word is a complete NAME=value assignment without newlines.
 func Assignment(word string) bool {
-	return assignment.MatchString(word)
+	return assignment().MatchString(word)
 }
 
 // Assigns reports whether word begins with a valid NAME= prefix.
@@ -164,17 +170,17 @@ func (l Lexer) literalOutput(script string) (string, bool) {
 	command, args := lowerName(tokens[0]), tokens[1:]
 	switch command {
 	case "echo":
-		for len(args) > 0 && echoFlags.MatchString(args[0]) {
+		for len(args) > 0 && echoFlags().MatchString(args[0]) {
 			args = args[1:]
 		}
 	case "printf":
 	default:
 		return "", false
 	}
-	if len(args) == 1 && shellLiteral.MatchString(args[0]) {
+	if len(args) == 1 && shellLiteral().MatchString(args[0]) {
 		return args[0], true
 	}
-	if command == "printf" && len(args) == 2 && args[0] == "%s" && shellLiteral.MatchString(args[1]) {
+	if command == "printf" && len(args) == 2 && args[0] == "%s" && shellLiteral().MatchString(args[1]) {
 		return args[1], true
 	}
 	return "", false
@@ -239,14 +245,14 @@ func (l Lexer) Deobfuscate(word string) string {
 }
 
 func (l Lexer) deobfuscate(word string) string {
-	if m := braceAlternation.FindStringSubmatch(word); m != nil {
+	if m := braceAlternation().FindStringSubmatch(word); m != nil {
 		return strings.ReplaceAll(m[1], ",", " ")
 	}
 	for range 2 {
 		before := word
 		word = l.replaceSubstitutions(word)
-		word = paramReplacement.ReplaceAllString(word, "${replacement}")
-		word = l.StripSyntax(paramDefault.ReplaceAllString(word, "${default}"))
+		word = paramReplacement().ReplaceAllString(word, "${replacement}")
+		word = l.StripSyntax(paramDefault().ReplaceAllString(word, "${default}"))
 		if word == before {
 			break
 		}

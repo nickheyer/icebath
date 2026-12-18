@@ -5,7 +5,6 @@ import (
 	"cmp"
 	"encoding/json"
 	"fmt"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -39,8 +38,10 @@ type task struct {
 }
 
 var (
-	filler       = regexp.MustCompile(`(?i)^(todo|task\s*\d+)$`)
-	templateMark = regexp.MustCompile(`<[A-Za-z][A-Za-z0-9]*(?:[ _-][A-Za-z0-9]+)+>|\{[A-Za-z][A-Za-z0-9]*(?:[ _-][A-Za-z0-9]+)+\}`)
+	// filler matches a placeholder goal: todo, or task followed by a number.
+	filler = lazyRegexp(`(?i)^(todo|task\s*\d+)$`)
+	// templateMark matches an unexpanded template marker of two or more words in angle brackets or braces.
+	templateMark = lazyRegexp(`<[A-Za-z][A-Za-z0-9]*(?:[ _-][A-Za-z0-9]+)+>|\{[A-Za-z][A-Za-z0-9]*(?:[ _-][A-Za-z0-9]+)+\}`)
 )
 
 const (
@@ -232,13 +233,14 @@ func taskToolsets(value any, index int) ([]string, string) {
 
 // checkBatch validates that batch task goals are non-empty, non-placeholder, and have no unexpanded template markers.
 func checkBatch(tasks []*task) string {
+	placeholder, marked := filler(), templateMark()
 	for i, t := range tasks {
 		goal := strings.TrimSpace(t.goal)
-		if filler.MatchString(strs.Line(strings.ToLower(goal))) {
+		if placeholder.MatchString(strs.Line(strings.ToLower(goal))) {
 			return fmt.Sprintf("Task %d has a placeholder goal (%q). Replace it with a specific, self-contained description of what the subagent should "+
 				"accomplish.", i, goal)
 		}
-		if marker := templateMark.FindString(goal); marker != "" {
+		if marker := marked.FindString(goal); marker != "" {
 			return fmt.Sprintf("Task %d goal contains an unexpanded template marker (%q). Substitute the real value before calling delegate_task, because "+
 				"subagents cannot resolve placeholders.", i, marker)
 		}

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -385,11 +384,12 @@ func (d *Daemon) Install(ctx context.Context, start, boot, manual bool) (Unit, [
 		unit.State = UnitRunning
 		afterBytes, hasFile := readDefinition(unit.File)
 		changed := had && (before.File != unit.File || hadFile && hasFile && !bytes.Equal(beforeBytes, afterBytes))
-		toldOutdated := slices.ContainsFunc(lines, func(line string) bool {
-			return strings.Contains(line, "still holds the earlier definition")
-		})
-		if (had && before.Stale() || changed || unit.Outdated()) && !toldOutdated {
-			lines = append(lines, "The running service still uses the old definition. Restart the service to run the new one.")
+		if had && before.Stale() || changed || unit.Outdated() {
+			said := capital(unit.Said())
+			if said == "" {
+				said = "The running service"
+			}
+			lines = append(lines, said+" still uses the old definition. Restart the service to use the new definition.")
 		}
 	case live:
 		lines = append(lines, "An icebath server started outside the service serves this settings folder now (process "+
@@ -407,6 +407,13 @@ func (d *Daemon) Install(ctx context.Context, start, boot, manual bool) (Unit, [
 		}
 		unit, lines = started, append(lines, said...)
 	default:
+		if unit.Outdated() {
+			said := capital(unit.Said())
+			if said == "" {
+				said = "The service"
+			}
+			lines = append(lines, said+" still has the old definition loaded and applies the new definition on the next start or restart.")
+		}
 		lines = append(lines, "The service is installed and not started.")
 	}
 	return unit, lines, nil

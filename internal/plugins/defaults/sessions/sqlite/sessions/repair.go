@@ -12,7 +12,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
@@ -64,12 +63,12 @@ var searchTables = []string{"messages_fts", "messages_fts_trigram", "messages_ft
 var volatileHeader = [][2]int{{24, 28}, {92, 96}}
 
 // ftsObject matches exact search index table or shadow table names while excluding unrelated tables with similar prefixes.
-var ftsObject = regexp.MustCompile(`^messages_fts(_trigram|_cjk)?(_data|_idx|_content|_docsize|_config|_segdir|_segments)?$`)
+var ftsObject = lazyRegexp(`^messages_fts(_trigram|_cjk)?(_data|_idx|_content|_docsize|_config|_segdir|_segments)?$`)
 
 // integrityTree and integrityMissing extract corrupted B-tree root pages and missing index names from PRAGMA integrity_check output.
 var (
-	integrityTree    = regexp.MustCompile(`\bTree (\d+)\b`)
-	integrityMissing = regexp.MustCompile(`missing from index (\S+)`)
+	integrityTree    = lazyRegexp(`\bTree (\d+)\b`)
+	integrityMissing = lazyRegexp(`missing from index (\S+)`)
 )
 
 // operationalCodes lists SQLite primary error codes caused by locks, permissions, I/O, or missing objects rather than file corruption.
@@ -97,11 +96,11 @@ func how(strategy string) string {
 }
 
 // repairClaims tracks resolved database paths already auto-repaired once on open in this process
-// to prevent repair loops and concurrent open-time repair races.
-var repairClaims = struct {
+// to prevent repair loops and concurrent open-time repair races. The map is made by the first claim.
+var repairClaims struct {
 	sync.Mutex
 	paths map[string]bool
-}{paths: map[string]bool{}}
+}
 
 // claimRepair claims the single automatic open-time repair allowed for path in this process.
 func claimRepair(path string) bool {
@@ -111,21 +110,28 @@ func claimRepair(path string) bool {
 	if repairClaims.paths[key] {
 		return false
 	}
+	if repairClaims.paths == nil {
+		repairClaims.paths = map[string]bool{}
+	}
 	repairClaims.paths[key] = true
 	return true
 }
 
 // repairOpen tracks active repair/probe connection counts by resolved database path.
 // rawSafe refuses raw file reads while any connection is open because closing an FD drops POSIX fcntl locks.
-var repairOpen = struct {
+// The map is made by the first tracked connection.
+var repairOpen struct {
 	sync.Mutex
 	paths map[string]int
-}{paths: map[string]int{}}
+}
 
 // trackRepair increments the active repair/probe connection count for path and returns an idempotent decrement function.
 func trackRepair(path string) func() {
 	key := fsx.Resolved(path)
 	repairOpen.Lock()
+	if repairOpen.paths == nil {
+		repairOpen.paths = map[string]int{}
+	}
 	repairOpen.paths[key]++
 	repairOpen.Unlock()
 	var once sync.Once
@@ -387,13 +393,13 @@ func damageStructural(lines []string, roots map[int64]string) bool {
 		if strings.HasPrefix(line, "Freelist") {
 			return true
 		}
-		if tree := integrityTree.FindStringSubmatch(line); tree != nil {
+		if tree := integrityTree().FindStringSubmatch(line); tree != nil {
 			root, err := strconv.ParseInt(tree[1], 10, 64)
-			if name := roots[root]; err == nil && name != "" && !ftsObject.MatchString(name) {
+			if name := roots[root]; err == nil && name != "" && !ftsObject().MatchString(name) {
 				return true
 			}
 		}
-		if missing := integrityMissing.FindStringSubmatch(line); missing != nil && !ftsObject.MatchString(missing[1]) {
+		if missing := integrityMissing().FindStringSubmatch(line); missing != nil && !ftsObject().MatchString(missing[1]) {
 			return true
 		}
 	}

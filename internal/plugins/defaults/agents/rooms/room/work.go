@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -71,7 +70,7 @@ var (
 )
 
 // sha256Hex validates lowercase hexadecimal SHA-256 digests in evidence payloads.
-var sha256Hex = regexp.MustCompile(`^[0-9a-f]{64}$`)
+var sha256Hex = lazyRegexp(`^[0-9a-f]{64}$`)
 
 // Evidence captures a point-in-time snapshot of unfinished work, active remote guest runs, and the latest stop signal for a hosted room epoch so a successor host has handoff visibility.
 type Evidence struct {
@@ -705,8 +704,9 @@ func (e Evidence) check(room string) error {
 	if err := exact(e.Authority, "host icebath"); err != nil {
 		return err
 	}
+	digested := sha256Hex()
 	for _, sum := range []string{e.Roster, e.Anchor, e.Lineage, e.Digest} {
-		if !sha256Hex.MatchString(sum) {
+		if !digested.MatchString(sum) {
 			return refuse(causeInvalid, "Work record contains a digest that is not valid lowercase SHA-256 hex.")
 		}
 	}
@@ -753,6 +753,7 @@ func (e Evidence) check(room string) error {
 // checkTasks validates task identifiers, counters, status, digest format, and uniqueness across Tasks.
 func (e Evidence) checkTasks() error {
 	seen := map[string]bool{}
+	digested := sha256Hex()
 	for _, task := range e.Tasks {
 		for _, field := range [][2]string{{task.Task, "task id"}, {task.Thread, "task thread"}, {task.Turn, "turn id"},
 			{task.Member, "member id"}} {
@@ -769,7 +770,7 @@ func (e Evidence) checkTasks() error {
 			}
 		}
 		if strings.TrimSpace(task.Answers) == "" || task.Generation < 0 || task.Cancels < 0 || task.Source < 1 || task.Source > e.Through ||
-			!statuses[task.Status] || !sha256Hex.MatchString(task.Digest) || seen[task.Task] {
+			!knownStatus(task.Status) || !digested.MatchString(task.Digest) || seen[task.Task] {
 			return refuse(causeInvalid, "Task %s in the work record has invalid fields or is duplicated.", task.Task)
 		}
 		seen[task.Task] = true

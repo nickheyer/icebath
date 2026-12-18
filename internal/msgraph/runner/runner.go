@@ -36,3 +36,7 @@ func (k keeper) Start(ctx context.Context, _ *runner.Runner) error {
 func (k keeper) Stop(profile string) error {
 	return k.graph.Stop(profile)
 }
+
+func (k keeper) Use(profile string) error {
+	return k.graph.Use(profile)
+}

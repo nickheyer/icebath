@@ -106,7 +106,7 @@ func Setup(t Terminal, sys System) Plan {
 		return refused
 	}
 	switch {
-	case editors[t.ID] != "":
+	case editors()[t.ID] != "":
 		return editorPlan(t, sys)
 	case t.ID == "alacritty":
 		return alacrittyPlan(t, sys)
@@ -138,7 +138,7 @@ func Undo(t Terminal, sys System) Plan {
 	case "iterm2":
 		return itermUndo(t, sys)
 	case "apple":
-		return appleUndo(t, sys)
+		return Plan{Terminal: t, Notes: []string{"/terminal-setup never changes Terminal, so there is nothing to undo."}}
 	case "kitty", "ghostty":
 		return Plan{Terminal: t, Notes: []string{"/terminal-setup does not modify any " + t.Name + " settings."}}
 	}

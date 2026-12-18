@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"time"
 
 	"connectrpc.com/connect/v2"
@@ -39,11 +40,15 @@ const windowCheck = "window.checks"
 // the window arrive before the server gives up.
 const windowGrace = 5 * time.Second
 
-var statusOf = map[doctorv1.Status]doctor.Status{doctorv1.Status_STATUS_GOOD: doctor.Good, doctorv1.Status_STATUS_NOTE: doctor.Note,
-	doctorv1.Status_STATUS_WARN: doctor.Warn, doctorv1.Status_STATUS_FAIL: doctor.Fail}
+var statusOf = sync.OnceValue(func() map[doctorv1.Status]doctor.Status {
+	return map[doctorv1.Status]doctor.Status{doctorv1.Status_STATUS_GOOD: doctor.Good, doctorv1.Status_STATUS_NOTE: doctor.Note,
+		doctorv1.Status_STATUS_WARN: doctor.Warn, doctorv1.Status_STATUS_FAIL: doctor.Fail}
+})
 
-var reachOf = map[doctorv1.Reach]doctor.Reach{doctorv1.Reach_REACH_LOCAL: doctor.Local, doctorv1.Reach_REACH_ONLINE: doctor.Online,
-	doctorv1.Reach_REACH_LIVE: doctor.Live}
+var reachOf = sync.OnceValue(func() map[doctorv1.Reach]doctor.Reach {
+	return map[doctorv1.Reach]doctor.Reach{doctorv1.Reach_REACH_LOCAL: doctor.Local, doctorv1.Reach_REACH_ONLINE: doctor.Online,
+		doctorv1.Reach_REACH_LIVE: doctor.Live}
+})
 
 // Asks streams doctor requests to the calling window until it closes the stream. Headers are sent
 // after registration so subsequent calls from the window include its checks.
@@ -123,9 +128,10 @@ func (w *windows) join(ctx context.Context, cfg *config.Config, ask doctor.Ask) 
 		taken[check.Name] = taken[check.Name] || !check.Window
 	}
 	var refused []string
+	reached := reachOf()
 	for _, sent := range answer.GetPlan().GetChecks() {
 		check := doctor.Check{Name: sent.GetName(), Title: sent.GetTitle(), Area: doctor.Area(sent.GetArea()), Order: int(sent.GetOrder()),
-			Reach: reachOf[sent.GetReach()], Window: true, Grace: windowGrace}
+			Reach: reached[sent.GetReach()], Window: true, Grace: windowGrace}
 		check.Limit = cfg.GetDuration(doctorconfig.Timeout) + windowGrace
 		if check.Reach == doctor.Live {
 			check.Limit = cfg.GetDuration(doctorconfig.LiveTimeout) + windowGrace
@@ -164,6 +170,7 @@ func (w *windows) run(window, name string) func(ctx context.Context, cfg *config
 		case answer.GetError() != "":
 			return []doctor.Finding{{Status: doctor.Fail, Text: strings.TrimRight(answer.GetError(), "."), Key: "refused"}}, nil
 		}
+		named := statusOf()
 		for _, result := range answer.GetResults() {
 			if result.GetCheck().GetName() != name {
 				continue
@@ -171,7 +178,7 @@ func (w *windows) run(window, name string) func(ctx context.Context, cfg *config
 			findings := make([]doctor.Finding, 0, len(result.GetFindings()))
 			for _, sent := range result.GetFindings() {
 				ref := sent.GetRef()
-				finding := doctor.Finding{Status: statusOf[sent.GetStatus()], Text: sent.GetText(), Detail: sent.GetDetail(), Fix: sent.GetFix(),
+				finding := doctor.Finding{Status: named[sent.GetStatus()], Text: sent.GetText(), Detail: sent.GetDetail(), Fix: sent.GetFix(),
 					Key: strings.TrimPrefix(ref, name+"/")}
 				if sent.GetRepairable() {
 					finding.Repair = w.repair(window, profile, ref)

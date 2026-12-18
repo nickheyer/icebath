@@ -7,9 +7,9 @@ import (
 	"math"
 	"net"
 	"net/http"
-	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 
 	monitoringconfig "github.com/nickheyer/icebath/v2/internal/monitoring/config"
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
@@ -26,11 +26,11 @@ const scrapeContent = "text/plain; version=0.0.4; charset=utf-8"
 const tokenLength = 16
 
 // unnamed matches characters disallowed in Prometheus metric and label names.
-var unnamed = regexp.MustCompile(`[^a-zA-Z0-9_:]`)
+var unnamed = lazyRegexp(`[^a-zA-Z0-9_:]`)
 
 // scrapeName converts a Metric name, unit, and kind to a valid Prometheus metric name.
 func scrapeName(metric Metric) string {
-	name := unnamed.ReplaceAllString(metric.Name, "_")
+	name := unnamed().ReplaceAllString(metric.Name, "_")
 	switch metric.Unit {
 	case "s":
 		if !strings.HasSuffix(name, "_seconds") {
@@ -62,18 +62,20 @@ func scrapeNumber(n float64) string {
 
 // Escapers for Prometheus HELP text and quoted label values.
 var (
-	helpEscape  = strings.NewReplacer(`\`, `\\`, "\n", `\n`)
-	valueEscape = strings.NewReplacer(`\`, `\\`, "\n", `\n`, `"`, `\"`)
+	helpEscape  = sync.OnceValue(func() *strings.Replacer { return strings.NewReplacer(`\`, `\\`, "\n", `\n`) })
+	valueEscape = sync.OnceValue(func() *strings.Replacer { return strings.NewReplacer(`\`, `\\`, "\n", `\n`, `"`, `\"`) })
 )
 
 // scrapeLabels formats label pairs and extra key-value pairs in Prometheus syntax.
 func (m *Monitoring) scrapeLabels(labels []Pair, more ...string) string {
 	var parts []string
+	namePattern := unnamed()
+	escaper := valueEscape()
 	for _, label := range labels {
-		parts = append(parts, unnamed.ReplaceAllString(label.Name, "_")+`="`+valueEscape.Replace(m.Leaving(label))+`"`)
+		parts = append(parts, namePattern.ReplaceAllString(label.Name, "_")+`="`+escaper.Replace(m.Leaving(label))+`"`)
 	}
 	for i := 0; i+1 < len(more); i += 2 {
-		parts = append(parts, more[i]+`="`+valueEscape.Replace(more[i+1])+`"`)
+		parts = append(parts, more[i]+`="`+escaper.Replace(more[i+1])+`"`)
 	}
 	if len(parts) == 0 {
 		return ""
@@ -86,17 +88,19 @@ func (m *Monitoring) Scrape(ctx context.Context) []byte {
 	var out bytes.Buffer
 	attributes, _ := m.Resource()
 	info := make([]string, 0, 2*len(attributes))
+	namePattern := unnamed()
 	for _, attribute := range attributes {
-		info = append(info, unnamed.ReplaceAllString(attribute.Key, "_"), attribute.Value)
+		info = append(info, namePattern.ReplaceAllString(attribute.Key, "_"), attribute.Value)
 	}
 	out.WriteString("# HELP target_info Target metadata\n# TYPE target_info gauge\n")
 	out.WriteString("target_info" + m.scrapeLabels(nil, info...) + " 1\n")
+	helpEscaper := helpEscape()
 	for _, measure := range m.Measure(ctx) {
 		if len(measure.Points) == 0 {
 			continue
 		}
 		name := scrapeName(measure.Metric)
-		out.WriteString("# HELP " + name + " " + helpEscape.Replace(measure.About) + "\n# TYPE " + name + " " + measure.Kind.String() + "\n")
+		out.WriteString("# HELP " + name + " " + helpEscaper.Replace(measure.About) + "\n# TYPE " + name + " " + measure.Kind.String() + "\n")
 		for _, sample := range measure.Points {
 			if measure.Kind != Histogram {
 				out.WriteString(name + m.scrapeLabels(sample.Labels) + " " + scrapeNumber(sample.Value) + "\n")

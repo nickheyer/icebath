@@ -6,6 +6,7 @@ import (
 	"maps"
 	"net/http"
 	"slices"
+	"sync"
 	"time"
 
 	"connectrpc.com/connect/v2"
@@ -45,19 +46,23 @@ func (s *service) Mount(services *connect.Server) {
 }
 
 // depths maps protobuf report depths to internal status depths.
-var depths = map[statusv1.Depth]status.Depth{
-	statusv1.Depth_DEPTH_UNSPECIFIED: status.Brief,
-	statusv1.Depth_DEPTH_FULL:        status.Full,
-	statusv1.Depth_DEPTH_DEEP:        status.Deep,
-}
+var depths = sync.OnceValue(func() map[statusv1.Depth]status.Depth {
+	return map[statusv1.Depth]status.Depth{
+		statusv1.Depth_DEPTH_UNSPECIFIED: status.Brief,
+		statusv1.Depth_DEPTH_FULL:        status.Full,
+		statusv1.Depth_DEPTH_DEEP:        status.Deep,
+	}
+})
 
-var marks = map[status.Mark]statusv1.Mark{
-	status.Plain: statusv1.Mark_MARK_UNSPECIFIED,
-	status.Good:  statusv1.Mark_MARK_GOOD,
-	status.Off:   statusv1.Mark_MARK_OFF,
-	status.Warn:  statusv1.Mark_MARK_WARN,
-	status.Bad:   statusv1.Mark_MARK_BAD,
-}
+var marks = sync.OnceValue(func() map[status.Mark]statusv1.Mark {
+	return map[status.Mark]statusv1.Mark{
+		status.Plain: statusv1.Mark_MARK_UNSPECIFIED,
+		status.Good:  statusv1.Mark_MARK_GOOD,
+		status.Off:   statusv1.Mark_MARK_OFF,
+		status.Warn:  statusv1.Mark_MARK_WARN,
+		status.Bad:   statusv1.Mark_MARK_BAD,
+	}
+})
 
 func (s *service) Report(ctx context.Context, request *statusv1.ReportRequest) (*statusv1.ReportResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
@@ -68,7 +73,7 @@ func (s *service) Report(ctx context.Context, request *statusv1.ReportRequest) (
 	if request.GetHidden() {
 		form = status.Set
 	}
-	report := s.status.Report(ctx, cfg, depths[request.GetDepth()], form, request.GetSection())
+	report := s.status.Report(ctx, cfg, depths()[request.GetDepth()], form, request.GetSection())
 	response := &statusv1.ReportResponse{Late: int32(report.Late), Broken: int32(report.Broken), Left: report.Left(),
 		Read: timestamppb.New(report.Read)}
 	response.Sections = sectioned(lang.Of(ctx), report.Sections)
@@ -88,8 +93,9 @@ func sectioned(said *lang.Language, sections []status.Section) []*statusv1.Secti
 // rows converts status rows into protobuf rows with secrets already redacted.
 func rows(in []status.Row) []*statusv1.Row {
 	out := make([]*statusv1.Row, len(in))
+	named := marks()
 	for i, row := range in {
-		out[i] = &statusv1.Row{Label: row.Label, Value: row.Value, Mark: marks[row.Mark], Notes: row.Notes, Rows: rows(row.Rows)}
+		out[i] = &statusv1.Row{Label: row.Label, Value: row.Value, Mark: named[row.Mark], Notes: row.Notes, Rows: rows(row.Rows)}
 	}
 	return out
 }

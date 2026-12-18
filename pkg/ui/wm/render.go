@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -790,6 +791,7 @@ func (m *Model) content(e *entry, w, h int, dim float64, top int) *uv.Buffer {
 			p.Paint(e.raw.Buffer)
 			e.view, e.dim, e.drawn = "", -1, e.drawn[:0]
 			e.dirty = false
+			e.sweeps(w, h)
 			break
 		}
 		view := m.viewOf(e, w, h)
@@ -803,6 +805,7 @@ func (m *Model) content(e *entry, w, h int, dim float64, top int) *uv.Buffer {
 			e.view = view
 		}
 		e.dirty = false
+		e.sweeps(w, h)
 	}
 	if e.dim != dim {
 		if e.tinted.Buffer == nil {
@@ -823,6 +826,47 @@ func (m *Model) content(e *entry, w, h int, dim float64, top int) *uv.Buffer {
 	}
 	e.redrawn = e.redrawn[:0]
 	return e.tinted.Buffer
+}
+
+// sweeps records the runs of text in each of the h content rows of e as just drawn, w cells wide, for a sweep to keep to: what the
+// card tells is text, short of the manager's own rail. A card that is all text with no such rail beside it records nothing.
+func (e *entry) sweeps(w, h int) {
+	card, told := e.card.(Sweepable)
+	o := &e.over
+	text := w
+	if o.on && o.total > o.h {
+		text = w - space.Rail
+	}
+	if !told && text == w {
+		e.runs = e.runs[:0]
+		return
+	}
+	for len(e.runs) < h {
+		e.runs = append(e.runs, nil)
+	}
+	e.runs = e.runs[:h]
+	for y := range e.runs {
+		row := e.runs[y][:0]
+		if told {
+			row = card.Sweeps(y+o.shift(), row)
+		} else {
+			row = append(row, Span{0, text})
+		}
+		e.runs[y] = Cut(Cut(row, text, math.MaxInt), math.MinInt, 0)
+	}
+}
+
+// textIn returns the runs of text in content row y of e: those recorded as it was last drawn for a row on screen, and one run across
+// the row while every cell is text.
+func (e *entry) textIn(y int, whole *[1]Span) []Span {
+	if y >= 0 && y < len(e.runs) {
+		return e.runs[y]
+	}
+	if len(e.runs) > 0 || e.raw.Buffer == nil {
+		return nil
+	}
+	whole[0] = Span{0, e.raw.Width()}
+	return whole[:]
 }
 
 // overflow manages manager-level vertical scrolling and scrollbar state when a card view exceeds its content box.
@@ -1206,7 +1250,7 @@ func (e *entry) writtenLinkAt(x, y int) string {
 	}
 	token, at := string(run), x-lo
 	start, end := -1, len(token)
-	for _, m := range linkScheme.FindAllStringIndex(token, -1) {
+	for _, m := range linkScheme().FindAllStringIndex(token, -1) {
 		if m[0] > at {
 			end = m[0]
 			break
@@ -1223,7 +1267,7 @@ func (e *entry) writtenLinkAt(x, y int) string {
 			url = url[:len(url)-1]
 			continue
 		}
-		opener, closes := linkOpeners[last]
+		opener, closes := linkOpener(last)
 		if !closes || strings.Count(url, string(last)) <= strings.Count(url, string(opener)) {
 			break
 		}
@@ -1235,11 +1279,21 @@ func (e *entry) writtenLinkAt(x, y int) string {
 	return url
 }
 
-// linkScheme matches http://, https://, and file:// URL prefixes.
-var linkScheme = regexp.MustCompile(`(?:https?|file)://`)
+// linkScheme matches http://, https://, and file:// URL prefixes, compiled on first use.
+var linkScheme = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?:https?|file)://`) })
 
-// linkOpeners pairs closing brackets with their openers for balanced URL punctuation stripping.
-var linkOpeners = map[byte]byte{')': '(', ']': '[', '}': '{'}
+// linkOpener returns the opener paired with a closing bracket for balanced URL punctuation stripping, or false if c closes nothing.
+func linkOpener(c byte) (byte, bool) {
+	switch c {
+	case ')':
+		return '(', true
+	case ']':
+		return '[', true
+	case '}':
+		return '{', true
+	}
+	return 0, false
+}
 
 // holding reports whether e should clip its previous render instead of resizing mid-animation or resize.
 func (m *Model) holding(e *entry) bool {
@@ -1419,7 +1473,7 @@ func (m *Model) paintStatus(face screen, e *entry, end, limit int, lit float64) 
 	return st.width
 }
 
-// paintSelection highlights selected content cells while masking areas covered by sheets, overlays, toasts, and tray.
+// paintSelection highlights the text of selected content cells while masking areas covered by sheets, overlays, toasts, and tray.
 func (m *Model) paintSelection(buf screen) {
 	s := m.sel
 	if s == nil || !s.moved {
@@ -1467,21 +1521,29 @@ func (m *Model) paintSelection(buf screen) {
 			m.over = append(m.over, b)
 		}
 	}
+	// Text that scrolls under the sweep is highlighted only where it shows, never over what sits above and below it in the card.
+	top, bottom := 0, r.H
+	if sc := s.scroller; sc != nil {
+		top, bottom = sc.SweepArea()
+	}
 	t := m.theme
-	for y := 0; y < r.H; y++ {
-		for x := 0; x < r.W; x++ {
-			if !s.covers(x, y) || covered && sheet.frame.contains(r.X+x, r.Y+y) || within(m.over, r.X+x, r.Y+y) {
-				continue
+	for y := max(top, 0); y < min(bottom, r.H); y++ {
+		s.kept = s.runs(y, s.kept[:0])
+		for _, run := range s.kept {
+			for x := max(run.From, 0); x < min(run.To, r.W); x++ {
+				if !s.covers(x, y) || covered && sheet.frame.contains(r.X+x, r.Y+y) || within(m.over, r.X+x, r.Y+y) {
+					continue
+				}
+				c := buf.CellAt(r.X+x, r.Y+y+barHeight)
+				if c == nil {
+					continue
+				}
+				if gfx.Pictured(c) {
+					*c = uv.Cell{Content: " ", Width: 1}
+				}
+				c.Style.Bg = t.Ice
+				c.Style.Fg = t.Bg
 			}
-			c := buf.CellAt(r.X+x, r.Y+y+barHeight)
-			if c == nil {
-				continue
-			}
-			if gfx.Pictured(c) {
-				*c = uv.Cell{Content: " ", Width: 1}
-			}
-			c.Style.Bg = t.Ice
-			c.Style.Fg = t.Bg
 		}
 	}
 }
@@ -2131,8 +2193,11 @@ func (m *Model) buttonKeys(e *entry, hints []Hint) []buttonKey {
 		if !pressable(i) || out[i].chord != "" {
 			continue
 		}
-		if !prompt {
-			if key := m.keys.Display(hints[i].Action); fires(key, hints[i].Action) && take(i, key, false) {
+		if key := m.keys.Display(hints[i].Action); key != "" {
+			if !prompt && fires(key, hints[i].Action) && take(i, key, false) {
+				continue
+			}
+			if prompt && typing && bound(key) == hints[i].Action && take(i, key, false) {
 				continue
 			}
 		}

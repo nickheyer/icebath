@@ -115,12 +115,12 @@ func TestKvStringsKeepTemplatesInCode(t *testing.T) {
 		}
 	}
 	for _, slot := range []string{"{0}", "{cfg['pw']}", "{pw!r}", "{ get_pw() }", "{ a }", "{_x!s :>10}"} {
-		if !full(formatSlot, slot) {
+		if !full(formatSlot(), slot) {
 			t.Errorf("%q should match as a format slot", slot)
 		}
 	}
 	for _, literal := range []string{"{Zq7x;LmP2}", "{P@ssw0rd!}", "{Tr0ub4dor&3}", "{a#b}", "{pw!x}", "{}x", "{{0}}"} {
-		if full(formatSlot, literal) {
+		if full(formatSlot(), literal) {
 			t.Errorf("%q matched as a format slot unexpectedly", literal)
 		}
 	}
@@ -156,7 +156,7 @@ func TestConnectionKeys(t *testing.T) {
 		"a,SharedAccessSignature=sv=2020&sig=Zq8xR2vT9pL4mN7k,col2":               "sv=2020&sig=Zq8xR2vT9pL4mN7k",
 		"https://a/c?SharedAccessSignature=sv=2020&sig=Zq8xR2vT9pL4mN7k&foo=bar":  "sv=2020&sig=Zq8xR2vT9pL4mN7k",
 	} {
-		m, _ := connKey.FindStringMatch(text)
+		m, _ := connKey().FindStringMatch(text)
 		if m == nil {
 			t.Errorf("connKey found nothing in %q", text)
 			continue
@@ -164,7 +164,7 @@ func TestConnectionKeys(t *testing.T) {
 		if got, _, _ := group(m, "value"); got != value {
 			t.Errorf("connKey extracted %q from %q, want %q", got, text, value)
 		}
-		if !hit(connGate, text) {
+		if !hit(connGate(), text) {
 			t.Errorf("connGate missed %q", text)
 		}
 	}
@@ -172,7 +172,7 @@ func TestConnectionKeys(t *testing.T) {
 		"this.accountKey = x", "dt.PrimaryKey = new Key()", "var creds = new Creds { AccountKey = settings.StorageAccountKey };",
 		"StorageAccountKeyFromVault", "AccountKey = config.Key", "MyAccountKey=abc",
 	} {
-		if m, _ := connKey.FindStringMatch(text); m != nil {
+		if m, _ := connKey().FindStringMatch(text); m != nil {
 			t.Errorf("connKey matched %q in %q", m.String(), text)
 		}
 	}
@@ -265,7 +265,7 @@ func TestConnectionStringsReadIAsPythonIgnorecase(t *testing.T) {
 		"SHAREDACCESSS" + dotted + "GNATURE=sv=2020&S" + dotted + "G=Zq8xR2vT9pL4mN7k,col2":        "sv=2020&S" + dotted + "G=Zq8xR2vT9pL4mN7k",
 		"AccountKey = Zq8x" + dotted + "R2vT9pL4mN7k":                                              "Zq8x" + dotted + "R2vT9pL4mN7k",
 	} {
-		m, _ := connKey.FindStringMatch(text)
+		m, _ := connKey().FindStringMatch(text)
 		if m == nil {
 			t.Errorf("connKey found nothing in %q", text)
 			continue
@@ -273,7 +273,7 @@ func TestConnectionStringsReadIAsPythonIgnorecase(t *testing.T) {
 		if got, _, _ := group(m, "value"); got != value {
 			t.Errorf("connKey extracted %q from %q, want %q", got, text, value)
 		}
-		if !hit(connGate, text) {
+		if !hit(connGate(), text) {
 			t.Errorf("connGate missed %q", text)
 		}
 		if got := Shapes(text, Mode{Force: true}); strings.Contains(got, "Zq8xR2vT9pL4mN7k") || strings.Contains(got, "R2vT9pL4mN7k") {

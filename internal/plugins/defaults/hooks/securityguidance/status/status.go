@@ -3,6 +3,7 @@ package status
 import (
 	"context"
 	"strings"
+	"sync"
 
 	securityguidanceconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/securityguidance/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/securityguidance/guidance"
@@ -18,13 +19,15 @@ func Register(registry *status.Registry, g *guidance.Guidance) {
 	registry.Register(report{guidance: g})
 }
 
-// modes maps response mode constants to short status labels.
-var modes = map[string]string{guidance.Warn: "Warns", guidance.First: "Blocks first write", guidance.Block: "Blocks"}
+// modes maps response mode constants to short status labels, built on first use.
+var modes = sync.OnceValue(func() map[string]string {
+	return map[string]string{guidance.Warn: "Warns", guidance.First: "Blocks first write", guidance.Block: "Blocks"}
+})
 
 // Sections builds the Security guidance status section at brief or full depth.
 func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	cfg := ask.Config
-	row := status.Row{Label: "Security guidance", Value: modes[guidance.Mode(cfg)] + " on dangerous agent writes", Mark: status.Good}
+	row := status.Row{Label: "Security guidance", Value: modes()[guidance.Mode(cfg)] + " on dangerous agent writes", Mark: status.Good}
 	if !guidance.On(cfg) {
 		row.Value, row.Mark = "Off, dangerous agent writes are not flagged", status.Off
 	}

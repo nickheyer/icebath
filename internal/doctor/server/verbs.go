@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
@@ -40,7 +41,9 @@ const guide = "**/doctor** - diagnose and repair your icebath installation.\n" +
 	"Areas: %s."
 
 // marks maps finding statuses to display glyphs.
-var marks = map[doctor.Status]string{doctor.Good: "✓", doctor.Note: "·", doctor.Warn: "⚠", doctor.Fail: "✗"}
+var marks = sync.OnceValue(func() map[doctor.Status]string {
+	return map[doctor.Status]string{doctor.Good: "✓", doctor.Note: "·", doctor.Warn: "⚠", doctor.Fail: "✗"}
+})
 
 // Run executes a /doctor command string against cfg.
 func (v *Verbs) Run(ctx context.Context, cfg *config.Config, line string) (string, error) {
@@ -166,6 +169,7 @@ func report(profile string, ask doctor.Ask, results []doctor.Result, summary doc
 		}
 		fine = 0
 	}
+	signs := marks()
 	for _, result := range results {
 		if result.Check.Area != area {
 			flush()
@@ -186,7 +190,7 @@ func report(profile string, ask doctor.Ask, results []doctor.Result, summary doc
 				continue
 			}
 			shown = true
-			line := "  " + marks[finding.Status] + " " + result.Check.Title + ": " + finding.Text
+			line := "  " + signs[finding.Status] + " " + result.Check.Title + ": " + finding.Text
 			if finding.Detail != "" {
 				line += " (" + finding.Detail + ")"
 			}

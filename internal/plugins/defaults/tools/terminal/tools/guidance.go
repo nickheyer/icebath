@@ -3,8 +3,10 @@ package tools
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode"
 
 	"github.com/nickheyer/icebath/v2/internal/approvals"
@@ -26,33 +28,44 @@ func validateWorkdir(workdir string) string {
 	return ""
 }
 
+// lazyRegexp returns an accessor that compiles expr on first use and returns the same regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
+
 var (
-	inlineAmp        = regexp.MustCompile(`\s&\s`)
-	trailingAmpNoted = regexp.MustCompile(`\s&\s*(?:#.*)?$`)
-	trailingAmpEnd   = regexp.MustCompile(`\s&\s*$`)
-	singleQuoted     = regexp.MustCompile(`'[^']*'`)
-	doubleQuoted     = regexp.MustCompile(`"(?:[^"\\]|\\.)*"`)
-	backticked       = regexp.MustCompile("`[^`]*`")
-	otherAmps        = regexp.MustCompile(`&&|\d*[<>]&(?:\d+|-)?|&>>?|\|&`)
-	substitutions    = []string{"$(", "`", "<(", ">("}
-	longLived        = []*regexp.Regexp{
-		regexp.MustCompile(`(?i)\b(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?(?:dev|start|serve|watch)\b`),
-		regexp.MustCompile(`(?i)\bdocker\s+compose\s+up\b`),
-		regexp.MustCompile(`(?i)\bnext\s+dev\b`),
-		regexp.MustCompile(`(?i)\bvite(?:\s|$)`),
-		regexp.MustCompile(`(?i)\bnodemon\b`),
-		regexp.MustCompile(`(?i)\buvicorn\b`),
-		regexp.MustCompile(`(?i)\bgunicorn\b`),
-		regexp.MustCompile(`(?i)\bpython(?:3)?\s+-m\s+http\.server\b`),
-	}
+	// A backgrounding '&' inside a command, at its end before an optional comment, and at its very end.
+	inlineAmp        = lazyRegexp(`\s&\s`)
+	trailingAmpNoted = lazyRegexp(`\s&\s*(?:#.*)?$`)
+	trailingAmpEnd   = lazyRegexp(`\s&\s*$`)
+	// Single-quoted and double-quoted strings and backticked substitutions, which unquoted blanks.
+	singleQuoted = lazyRegexp(`'[^']*'`)
+	doubleQuoted = lazyRegexp(`"(?:[^"\\]|\\.)*"`)
+	backticked   = lazyRegexp("`[^`]*`")
+	// Operators holding an '&' that backgrounds nothing: `&&`, descriptor redirects and `|&`.
+	otherAmps     = lazyRegexp(`&&|\d*[<>]&(?:\d+|-)?|&>>?|\|&`)
+	substitutions = []string{"$(", "`", "<(", ">("}
+	// Commands that start a long-lived server or watcher, compiled together on first use.
+	longLived = sync.OnceValue(func() []*regexp.Regexp {
+		return []*regexp.Regexp{
+			regexp.MustCompile(`(?i)\b(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?(?:dev|start|serve|watch)\b`),
+			regexp.MustCompile(`(?i)\bdocker\s+compose\s+up\b`),
+			regexp.MustCompile(`(?i)\bnext\s+dev\b`),
+			regexp.MustCompile(`(?i)\bvite(?:\s|$)`),
+			regexp.MustCompile(`(?i)\bnodemon\b`),
+			regexp.MustCompile(`(?i)\buvicorn\b`),
+			regexp.MustCompile(`(?i)\bgunicorn\b`),
+			regexp.MustCompile(`(?i)\bpython(?:3)?\s+-m\s+http\.server\b`),
+		}
+	})
 )
 
 // unquoted strips quoted strings, backticks, and inert heredocs so keyword checks do not match inside literals.
 func unquoted(command string) string {
 	command = lex.StripInertHeredocs(command)
-	command = singleQuoted.ReplaceAllString(command, "''")
-	command = doubleQuoted.ReplaceAllString(command, `""`)
-	return backticked.ReplaceAllString(command, "``")
+	command = singleQuoted().ReplaceAllString(command, "''")
+	command = doubleQuoted().ReplaceAllString(command, `""`)
+	return backticked().ReplaceAllString(command, "``")
 }
 
 // guidance maps foreground command anti-patterns to corrective hints.
@@ -67,7 +80,7 @@ var guidance = []struct {
 			"separate commands.",
 	},
 	{
-		func(s string) bool { return inlineAmp.MatchString(s) || trailingAmpNoted.MatchString(s) },
+		func(s string) bool { return inlineAmp().MatchString(s) || trailingAmpNoted().MatchString(s) },
 		"Foreground command uses '&' backgrounding. Re-send WITHOUT the '&' as terminal(command=\"<cmd>\", background=true), adding notify=true " +
 			"for bounded jobs, then run health checks and tests in follow-up terminal calls.",
 	},
@@ -109,12 +122,12 @@ func trailingAmp(cfg *config.Config, command string) string {
 		}
 	}
 	plain := unquoted(command)
-	if !trailingAmpEnd.MatchString(plain) || !strings.HasSuffix(strings.TrimRightFunc(command, unicode.IsSpace), "&") {
+	if !trailingAmpEnd().MatchString(plain) || !strings.HasSuffix(strings.TrimRightFunc(command, unicode.IsSpace), "&") {
 		return ""
 	}
 	body := strings.TrimRightFunc(plain, unicode.IsSpace)
 	body = body[:len(body)-1]
-	if strings.ContainsAny(body, "\n\r;#") || detaches(body) || strings.Contains(otherAmps.ReplaceAllString(body, ""), "&") {
+	if strings.ContainsAny(body, "\n\r;#") || detaches(body) || strings.Contains(otherAmps().ReplaceAllString(body, ""), "&") {
 		return ""
 	}
 	trimmed := strings.TrimRightFunc(command, unicode.IsSpace)
@@ -147,7 +160,7 @@ func ciPoller(command string) bool {
 }
 
 // openFlags lists macOS open flags that do not raise a new foreground window.
-var openFlags = map[string]bool{"-R": true, "-e": true, "-t": true, "-f": true, "-W": true, "-n": true, "-g": true, "-h": true, "-b": true, "-D": true}
+var openFlags = []string{"-R", "-e", "-t", "-f", "-W", "-n", "-g", "-h", "-b", "-D"}
 
 // macosOpen wraps bare macOS `open` commands with foreground window activation checks.
 func macosOpen(command string) string {
@@ -157,7 +170,7 @@ func macosOpen(command string) string {
 	}
 	app, file, named := "", words[1], false
 	if strings.HasPrefix(file, "-") {
-		if openFlags[file] || file != "-a" || len(words) != 4 || strings.HasPrefix(words[3], "-") {
+		if slices.Contains(openFlags, file) || file != "-a" || len(words) != 4 || strings.HasPrefix(words[3], "-") {
 			return command
 		}
 		app, file, named = words[2], words[3], true

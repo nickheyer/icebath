@@ -20,6 +20,7 @@ func Register(registries *plugins.Registries) {
 	traced := traces.New(registries.Config, registries.Runner.Host())
 	hooks.Register(registries.Hooks, traced)
 	registerRunner(registries.Runner, traced)
+	registerProfile(registries.Profile, traced)
 	server.Register(registries.Server, registries.Config, traced)
 	slash.Register(registries.Slash, registries.Config, traced)
 	doctor.Register(registries.Doctor, traced, registries.Runner.Host())

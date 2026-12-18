@@ -59,6 +59,15 @@ func (s *service) Prune(ctx context.Context, request *sessionsv1.PruneRequest) (
 		return nil, failure(err)
 	}
 	response.Counts = counts
+	if err == nil && s.sessions.Guarded() && request.GetDryRun() {
+		response.Sessions = slices.DeleteFunc(response.GetSessions(), func(session *sessionsv1.Session) bool {
+			if s.guardDelete(ctx, store, session.GetId()) != nil {
+				blocked = append(blocked, session.GetId())
+				return true
+			}
+			return false
+		})
+	}
 	if len(blocked) > 0 {
 		slices.Sort(blocked)
 		blocked = slices.Compact(blocked)
@@ -93,20 +102,27 @@ func (s *service) Archive(ctx context.Context, request *sessionsv1.ArchiveReques
 	if request.GetRequestId() != "" && !request.GetDryRun() {
 		return s.archiveReceipted(ctx, store, filter, request)
 	}
-	// Exclude sessions guarded by active windows on this server before mutating.
+	// Exclude sessions guarded by active windows on this server before previewing or mutating.
 	var blocked int32
-	if (s.sessions.Guarded() || filter.GetIncludeOwned()) && !request.GetDryRun() {
+	if s.sessions.Guarded() || filter.GetIncludeOwned() {
 		planned, err := store.Archive(ctx, filter, true)
 		if err != nil {
 			return nil, failure(err)
 		}
+		var kept []*sessionsv1.Session
 		var ids []string
 		for _, session := range planned.GetSessions() {
 			if s.guardConversation(ctx, store, session.GetId()) == nil {
+				kept = append(kept, session)
 				ids = append(ids, session.GetId())
 			} else {
 				blocked++
 			}
+		}
+		if request.GetDryRun() {
+			planned.Sessions = kept
+			planned.Owned += blocked
+			return planned, nil
 		}
 		if len(ids) == 0 {
 			planned.Sessions = nil
@@ -147,10 +163,20 @@ func (s *service) archiveReceipted(ctx context.Context, store sessions.Store, fi
 		if err != nil {
 			return nil, failure(err)
 		}
+		seen := map[string]bool{}
 		for _, session := range named {
-			listed := slices.ContainsFunc(targets, func(t *sessionsv1.Session) bool { return t.GetId() == session.GetId() })
-			if !listed && session.GetArchived() && session.GetProfile() == filter.GetProfile() && s.guardConversation(ctx, store, session.GetId()) == nil {
-				targets = append(targets, session)
+			id := session.GetId()
+			if seen[id] {
+				continue
+			}
+			seen[id] = true
+			listed := slices.ContainsFunc(targets, func(t *sessionsv1.Session) bool { return t.GetId() == id })
+			if !listed && session.GetArchived() && session.GetProfile() == filter.GetProfile() {
+				if s.guardConversation(ctx, store, id) == nil {
+					targets = append(targets, session)
+				} else {
+					planned.Owned++
+				}
 			}
 		}
 	}

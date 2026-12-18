@@ -17,11 +17,13 @@ import (
 // CuaDriver is the package name for cua-driver.
 const CuaDriver = "cua-driver"
 
-// Environment variables disabling cua-driver telemetry and self-update checks.
-var (
-	TelemetryOff = map[string]string{"CUA_DRIVER_RS_TELEMETRY_ENABLED": "false", "CUA_TELEMETRY_ENABLED": "false", "CUA_TELEMETRY": "0", "DO_NOT_TRACK": "1"}
-	UpdateCheck  = "CUA_DRIVER_RS_UPDATE_CHECK"
-)
+// UpdateCheck is the environment variable that turns cua-driver self-update checks on or off.
+const UpdateCheck = "CUA_DRIVER_RS_UPDATE_CHECK"
+
+// TelemetryOff returns the environment variables that disable cua-driver telemetry, in a map the caller owns.
+func TelemetryOff() map[string]string {
+	return map[string]string{"CUA_DRIVER_RS_TELEMETRY_ENABLED": "false", "CUA_TELEMETRY_ENABLED": "false", "CUA_TELEMETRY": "0", "DO_NOT_TRACK": "1"}
+}
 
 //go:embed lock.json
 var lock []byte
@@ -35,7 +37,7 @@ func Register(registry *packages.Registry, settle packages.Settle) {
 // cuaDriver defines the package metadata for upstream trycua/cua releases.
 func cuaDriver(pin packages.Pin) packages.Package {
 	gaps := map[string]string{packages.Android: "cua-driver does not provide an Android build"}
-	for target := range packages.Musl {
+	for target := range packages.Musl() {
 		gaps[target] = "cua-driver does not provide builds for musl-based Linux (such as Alpine)"
 	}
 	return packages.Package{
@@ -75,7 +77,7 @@ func cuaDriver(pin packages.Pin) packages.Package {
 		// Run smoke probes with the base machine environment and telemetry disabled.
 		ProbeEnv: func() map[string]string {
 			env := proc.Machine()
-			maps.Copy(env, TelemetryOff)
+			maps.Copy(env, TelemetryOff())
 			env[UpdateCheck] = "false"
 			return env
 		},

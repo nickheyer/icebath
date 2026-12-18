@@ -83,14 +83,14 @@ func (e *Engine) Overview(ctx context.Context, cfg *config.Config) Overview {
 	decisions, loading, used := e.Decisions(), e.Loading(), e.Used()
 	b := e.Budget(true)
 	for _, m := range listed {
-		if !resident[m.Status] && m.Status != "loading" {
+		if !resident(m.Status) && m.Status != "loading" {
 			continue
 		}
 		l := Held{ID: m.ID, Status: m.Status, Progress: loading[m.ID], Used: used[m.ID]}
 		if d, ok := decisions[m.ID]; ok {
 			l.Window, l.Reason, l.Spilled, l.Layers, l.Of = d.Window, d.Reason, d.Spilled, d.Layers, d.Of
 		}
-		if resident[m.Status] {
+		if resident(m.Status) {
 			l.Granted = e.Granted(ctx, o.Server, m.ID)
 			e.noteSpeed(m.ID, e.metric(ctx, o.Server, m.ID, "llamacpp:predicted_tokens_seconds"))
 		}

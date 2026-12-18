@@ -193,3 +193,8 @@
 "VISUAL LINE": "行選取"
 "recording @%s": "錄製中 @%s"
 "No match for %s.": "沒有符合 %s 的項目。"
+"%s is not a regular file.": "%s 不是一般檔案。"
+"Some shortcuts were not applied. %s": "部分快捷鍵未套用。%s"
+"%s does not exist.": "%s 不存在。"
+"You do not have permission to open %s.": "您沒有權限開啟 %s。"
+"%s could not be opened.": "無法開啟 %s。"

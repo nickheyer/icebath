@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/rs/zerolog/log"
 	"github.com/spf13/cast"
@@ -116,10 +117,17 @@ func (b Backend) Settings(cfg *config.Config) map[string]any {
 }
 
 // Reserved lists delegate_task fields that backends cannot declare as custom parameters.
-var Reserved = map[string]bool{"goal": true, "context": true, "index": true, "output_schema": true, "images": true, "group": true, "role": true,
-	"toolsets": true, "provider": true, "model": true}
+var Reserved = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{"goal": true, "context": true, "index": true, "output_schema": true, "images": true, "group": true, "role": true,
+		"toolsets": true, "provider": true, "model": true}
+})
 
-var parameterName = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
+var parameterName = lazyRegexp(`^[a-z][a-z0-9_]{0,63}$`)
+
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 // Declared returns valid, non-reserved task parameters declared by b, logging warnings for invalid names.
 func (b Backend) Declared(cfg *config.Config) []Parameter {
@@ -127,8 +135,10 @@ func (b Backend) Declared(cfg *config.Config) []Parameter {
 		return nil
 	}
 	var out []Parameter
+	pattern := parameterName()
+	reserved := Reserved()
 	for _, p := range b.Parameters(cfg) {
-		if !parameterName.MatchString(p.Name) || Reserved[p.Name] {
+		if !pattern.MatchString(p.Name) || reserved[p.Name] {
 			log.Warn().Str("method", b.Name).Str("parameter", p.Name).Msg("Subagent method declares a reserved or invalid task parameter; ignoring it")
 			continue
 		}

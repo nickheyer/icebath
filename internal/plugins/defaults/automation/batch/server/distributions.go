@@ -26,43 +26,42 @@ type Chance struct {
 	Percent int
 }
 
-// distribution builds a Distribution from alternating entry and percentage arguments.
-func distribution(name, about string, pairs ...any) Distribution {
-	d := Distribution{Name: name, About: about}
-	for i := 0; i+1 < len(pairs); i += 2 {
-		d.Chances = append(d.Chances, Chance{Entry: pairs[i].(string), Percent: pairs[i+1].(int)})
-	}
-	return d
-}
-
 // Built-in toolset sampling distributions. Specifying web_search grants search without page fetching.
 var builtin = []Distribution{
-	distribution("default", "All available tools, all the time", "web", 100, "vision", 100, "image_gen", 100, "terminal", 100, "file", 100,
-		"browser", 100),
-	distribution("image_gen", "Heavy focus on image generation with vision and web support", "image_gen", 90, "vision", 90, "web", 55,
-		"terminal", 45),
-	distribution("research", "Web research with vision analysis and reasoning", "web", 90, "browser", 70, "vision", 50, "terminal", 10),
-	distribution("science", "Scientific research with web, terminal, file, and browser capabilities", "web", 94, "terminal", 94, "file", 94,
-		"vision", 65, "browser", 50, "image_gen", 15),
-	distribution("development", "Terminal, file tools, and reasoning with occasional web lookup", "terminal", 80, "file", 80, "web", 30,
-		"vision", 10),
-	distribution("safe", "All tools except terminal for safety", "web", 80, "browser", 70, "vision", 60, "image_gen", 60),
-	distribution("balanced", "Equal probability of all toolsets", "web", 50, "vision", 50, "image_gen", 50, "terminal", 50, "file", 50,
-		"browser", 50),
-	distribution("minimal", "Only web tools for basic research", "web", 100),
-	distribution("terminal_only", "Terminal and file tools for code execution tasks", "terminal", 100, "file", 100),
-	distribution("terminal_web", "Terminal and file tools with web search for documentation lookup", "terminal", 100, "file", 100, "web", 100),
-	distribution("creative", "Image generation and vision analysis focus", "image_gen", 90, "vision", 90, "web", 30),
-	distribution("reasoning", "Heavy research and reasoning with minimal other tools", "web", 90, "file", 60, "terminal", 20),
-	distribution("browser_use", "Full browser interaction with search, vision, and page control", "browser", 100, "web", 80,
-		"vision", 70),
-	distribution("browser_only", "Only browser automation tools for pure web interaction tasks", "browser", 100),
-	distribution("browser_tasks", "Browser tasks with web search to find pages, which Google blocks",
-		"browser+web_search", 97, "vision", 12, "terminal", 15),
-	distribution("terminal_tasks", "Terminal and file tools nearly always, occasional other tools", "terminal", 97,
-		"file", 97, "web", 97, "browser", 75, "vision", 50, "image_gen", 10),
-	distribution("mixed_tasks", "Browser, terminal and file tools nearly always, for complex tasks", "browser", 92, "terminal", 92,
-		"file", 92, "web", 35, "vision", 15, "image_gen", 15),
+	{Name: "default", About: "All available tools, all the time",
+		Chances: []Chance{{"web", 100}, {"vision", 100}, {"image_gen", 100}, {"terminal", 100}, {"file", 100}, {"browser", 100}}},
+	{Name: "image_gen", About: "Heavy focus on image generation with vision and web support",
+		Chances: []Chance{{"image_gen", 90}, {"vision", 90}, {"web", 55}, {"terminal", 45}}},
+	{Name: "research", About: "Web research with vision analysis and reasoning",
+		Chances: []Chance{{"web", 90}, {"browser", 70}, {"vision", 50}, {"terminal", 10}}},
+	{Name: "science", About: "Scientific research with web, terminal, file, and browser capabilities",
+		Chances: []Chance{{"web", 94}, {"terminal", 94}, {"file", 94}, {"vision", 65}, {"browser", 50}, {"image_gen", 15}}},
+	{Name: "development", About: "Terminal, file tools, and reasoning with occasional web lookup",
+		Chances: []Chance{{"terminal", 80}, {"file", 80}, {"web", 30}, {"vision", 10}}},
+	{Name: "safe", About: "All tools except terminal for safety",
+		Chances: []Chance{{"web", 80}, {"browser", 70}, {"vision", 60}, {"image_gen", 60}}},
+	{Name: "balanced", About: "Equal probability of all toolsets",
+		Chances: []Chance{{"web", 50}, {"vision", 50}, {"image_gen", 50}, {"terminal", 50}, {"file", 50}, {"browser", 50}}},
+	{Name: "minimal", About: "Only web tools for basic research",
+		Chances: []Chance{{"web", 100}}},
+	{Name: "terminal_only", About: "Terminal and file tools for code execution tasks",
+		Chances: []Chance{{"terminal", 100}, {"file", 100}}},
+	{Name: "terminal_web", About: "Terminal and file tools with web search for documentation lookup",
+		Chances: []Chance{{"terminal", 100}, {"file", 100}, {"web", 100}}},
+	{Name: "creative", About: "Image generation and vision analysis focus",
+		Chances: []Chance{{"image_gen", 90}, {"vision", 90}, {"web", 30}}},
+	{Name: "reasoning", About: "Heavy research and reasoning with minimal other tools",
+		Chances: []Chance{{"web", 90}, {"file", 60}, {"terminal", 20}}},
+	{Name: "browser_use", About: "Full browser interaction with search, vision, and page control",
+		Chances: []Chance{{"browser", 100}, {"web", 80}, {"vision", 70}}},
+	{Name: "browser_only", About: "Only browser automation tools for pure web interaction tasks",
+		Chances: []Chance{{"browser", 100}}},
+	{Name: "browser_tasks", About: "Browser tasks with web search to find pages, which Google blocks",
+		Chances: []Chance{{"browser+web_search", 97}, {"vision", 12}, {"terminal", 15}}},
+	{Name: "terminal_tasks", About: "Terminal and file tools nearly always, occasional other tools",
+		Chances: []Chance{{"terminal", 97}, {"file", 97}, {"web", 97}, {"browser", 75}, {"vision", 50}, {"image_gen", 10}}},
+	{Name: "mixed_tasks", About: "Browser, terminal and file tools nearly always, for complex tasks",
+		Chances: []Chance{{"browser", 92}, {"terminal", 92}, {"file", 92}, {"web", 35}, {"vision", 15}, {"image_gen", 15}}},
 }
 
 // Distributions returns built-in and custom distributions for the profile, with custom entries overriding built-ins of the same name.

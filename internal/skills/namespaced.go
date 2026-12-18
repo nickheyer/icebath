@@ -1,11 +1,11 @@
 package skills
 
 import (
+	"context"
 	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -14,7 +14,7 @@ import (
 )
 
 // namespaceName matches valid plugin namespace and skill folder names.
-var namespaceName = regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
+var namespaceName = lazyRegexp(`^[a-zA-Z0-9_-]+$`)
 
 // Plugin represents a skill contributed by a namespaced plugin source.
 type Plugin struct {
@@ -33,15 +33,19 @@ func (p Plugin) Qualified() string {
 	return p.Namespace + ":" + p.Name
 }
 
-// served returns the on-disk directory for a namespaced source, materializing embedded FS sources under config.
+// served returns the on-disk directory for a namespaced source, materializing embedded FS sources under config. An embedded archive is
+// told apart by its content mark, which costs no read of its files, and any other tree by a digest of everything in it.
 func (s *Scope) served(source Source) (string, error) {
 	if source.Dir != "" {
 		return source.Dir, nil
 	}
 	dir := filepath.Join(s.Config.Dir(), "plugin-skills", source.Name)
-	digest, err := fsx.TreeDigest(source.Files, nil)
-	if err != nil {
-		return "", err
+	digest, marked := ArchiveMark(source.Files)
+	if !marked {
+		var err error
+		if digest, err = fsx.TreeDigest(source.Files, nil); err != nil {
+			return "", err
+		}
 	}
 	st := s.registry.shared()
 	st.mu.Lock()
@@ -55,7 +59,14 @@ func (s *Scope) served(source Source) (string, error) {
 		if err := os.RemoveAll(dir); err != nil {
 			return "", err
 		}
-		if err := copyTree(source.Files, ".", dir, false, false); err != nil {
+		// The stamp vouches for the copy, so it is written only once every copied file is on the disk. A crash before that leaves no
+		// stamp, and the next call copies the tree again.
+		b := fsx.NewBatch(dir)
+		if _, err := copyTree(source.Files, ".", dir, false, false, b); err != nil {
+			b.Drop("")
+			return "", err
+		}
+		if err := b.Commit(context.Background()); err != nil {
 			return "", err
 		}
 		if err := fsx.Write(stamp, []byte(digest), 0o644); err != nil {
@@ -74,8 +85,9 @@ func (s *Scope) served(source Source) (string, error) {
 // Plugins returns all valid namespaced plugin skills sorted by qualified name, keeping the first source on collisions.
 func (s *Scope) Plugins() []Plugin {
 	var out []Plugin
+	named := namespaceName()
 	for _, source := range s.registry.kind(s.Config, Namespaced) {
-		if !namespaceName.MatchString(source.Name) {
+		if !named.MatchString(source.Name) {
 			continue
 		}
 		dir, err := s.served(source)
@@ -84,7 +96,7 @@ func (s *Scope) Plugins() []Plugin {
 		}
 		for _, skillMD := range skillFiles(dir) {
 			bare := filepath.Base(filepath.Dir(skillMD))
-			if filepath.Dir(skillMD) == dir || !namespaceName.MatchString(bare) {
+			if filepath.Dir(skillMD) == dir || !named.MatchString(bare) {
 				continue
 			}
 			file, ok := readSkill(skillMD)
@@ -123,21 +135,26 @@ func (s *Scope) namespace(name string) []string {
 	return out
 }
 
-// copyTree copies a source directory tree to dest, preserving executable permissions and skipping runtime caches.
-func copyTree(files fs.FS, dir, dest string, existing, keep bool) error {
+// copyTree copies a source directory tree to dest, preserving executable permissions and skipping runtime caches. Every file is staged
+// in b, which the caller commits before it writes anything that vouches for the copy, and every folder made is added to b. It reports
+// whether it made dest, which a caller removes again when the copy fails: a dest made by copyTree holds nothing of anyone else's.
+func copyTree(files fs.FS, dir, dest string, existing, keep bool, b *fsx.Batch) (bool, error) {
+	made := false
 	if existing {
 		if err := os.MkdirAll(dest, 0o755); err != nil {
-			return err
+			return false, err
 		}
 	} else {
 		if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
-			return err
+			return false, err
 		}
 		if err := os.Mkdir(dest, 0o755); err != nil {
-			return err
+			return false, err
 		}
+		made = true
 	}
-	return fs.WalkDir(files, dir, func(p string, d fs.DirEntry, err error) error {
+	b.Add(dest)
+	return made, fs.WalkDir(files, dir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -156,17 +173,21 @@ func copyTree(files fs.FS, dir, dest string, existing, keep bool) error {
 		}
 		target := filepath.Join(dest, filepath.FromSlash(rel))
 		if d.IsDir() {
-			return os.MkdirAll(target, 0o755)
+			if err := os.MkdirAll(target, 0o755); err != nil {
+				return err
+			}
+			b.Add(target)
+			return nil
 		}
 		if keep && fsx.Lexists(target) {
 			return nil
 		}
-		return copyFile(files, p, target)
+		return copyFile(files, p, target, b)
 	})
 }
 
-// copyFile writes a single file from files to target, preserving executable permissions.
-func copyFile(files fs.FS, p, target string) error {
+// copyFile stages a single file from files for target in b, preserving executable permissions.
+func copyFile(files fs.FS, p, target string, b *fsx.Batch) error {
 	data, err := fs.ReadFile(files, p)
 	if err != nil {
 		return err
@@ -175,14 +196,16 @@ func copyFile(files fs.FS, p, target string) error {
 	if info, err := fs.Stat(files, p); err == nil && info.Mode().Perm()&0o111 != 0 {
 		mode = 0o755
 	}
-	return fsx.Write(target, data, mode)
+	return b.Write(target, data, mode)
 }
 
 // mirror copies the real folder src to dest, which must not exist yet, keeping each symbolic link or junction a link to the same
 // target. No link is followed, so a link to a file outside the skill never brings that file's content into the copy, and a skill that
 // is itself a link is copied as the link. Regular files keep their permission bits and modification time; sockets, devices and pipes
-// are left out. A copy that fails removes what it wrote.
-func mirror(src, dest string) error {
+// are left out. A copy that fails removes what it wrote. With a batch, every file is staged in it and every folder and link added to
+// it, so the copy reaches the disk when the caller commits the batch, and without one the copy is written for this process to read and
+// left for the system to write out.
+func mirror(src, dest string, b *fsx.Batch) error {
 	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
 		return err
 	}
@@ -204,21 +227,31 @@ func mirror(src, dest string) error {
 			}
 		case d.IsDir():
 			err = os.Mkdir(target, 0o755)
+		case d.Type().IsRegular() && b != nil:
+			err = b.Copy(p, target)
 		case d.Type().IsRegular():
 			err = fsx.Copy(p, target)
+		}
+		if err == nil && b != nil && !d.Type().IsRegular() {
+			b.Add(target)
 		}
 		// The walk writes dest itself first, and a dest that already existed fails there, so only a dest this call made is removed.
 		made = made || err == nil && rel == "."
 		return err
 	})
 	if err != nil && made {
+		if b != nil {
+			b.Drop(dest)
+		}
 		os.RemoveAll(dest)
 	}
 	return err
 }
 
-// runtimeDirs lists Python/tooling cache directories excluded when copying or hashing skills.
-var runtimeDirs = map[string]bool{"__pycache__": true, ".pytest_cache": true, ".mypy_cache": true, ".ruff_cache": true}
+// runtimeDir reports whether name is a Python or tooling cache directory excluded when copying or hashing skills.
+func runtimeDir(name string) bool {
+	return name == "__pycache__" || name == ".pytest_cache" || name == ".mypy_cache" || name == ".ruff_cache"
+}
 
 // runtimeCache reports whether p is a runtime cache directory or compiled Python bytecode file.
 func runtimeCache(files fs.FS, p, skillDir string) bool {
@@ -228,12 +261,12 @@ func runtimeCache(files fs.FS, p, skillDir string) bool {
 	}
 	parts := strings.Split(rel, "/")
 	for _, part := range parts[:len(parts)-1] {
-		if runtimeDirs[part] {
+		if runtimeDir(part) {
 			return true
 		}
 	}
 	name := path.Base(p)
-	if runtimeDirs[name] {
+	if runtimeDir(name) {
 		if info, err := fs.Stat(files, p); err == nil && info.IsDir() {
 			return true
 		}

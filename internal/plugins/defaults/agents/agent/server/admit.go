@@ -576,16 +576,22 @@ func (a *Agent) settleAdmission(r *run, admission string) {
 	})
 }
 
-// User-facing admission ledger refusal messages.
+// User-facing admission ledger refusal messages, each built on first use and the same error on every call.
 var (
-	errCutOff = lang.Errorf("A reply in this session was interrupted when icebath stopped. Send /continue to resume or /discard to drop it.")
+	errCutOff = sync.OnceValue(func() error {
+		return lang.Errorf("A reply in this session was interrupted when icebath stopped. Send /continue to resume or /discard to drop it.")
+	})
 	// The queue capacity message is pluralized per language rules.
-	errQueueFull = lang.Errorf("%s Try again once the current turn finishes.", lang.N(authority.QueueMax,
-		"This session already has %d queued message, so this message was not queued.",
-		"This session already has %d queued messages, so this message was not queued.", authority.QueueMax))
-	errSessionBusy = lang.Errorf("The session is busy with another turn or summary, so this message did not run. Try again once it finishes.")
+	errQueueFull = sync.OnceValue(func() error {
+		return lang.Errorf("%s Try again once the current turn finishes.", lang.N(authority.QueueMax,
+			"This session already has %d queued message, so this message was not queued.",
+			"This session already has %d queued messages, so this message was not queued.", authority.QueueMax))
+	})
+	errSessionBusy = sync.OnceValue(func() error {
+		return lang.Errorf("The session is busy with another turn or summary, so this message did not run. Try again once it finishes.")
+	})
 	// Room member refusal details come from the underlying error.
-	errMemberRefused = lang.Errorf("The room refused this message: %s.", authority.MemberDetail)
+	errMemberRefused = sync.OnceValue(func() error { return lang.Errorf("The room refused this message: %s.", authority.MemberDetail) })
 )
 
 // refusalOf maps admission ledger errors to user-facing refusal errors.
@@ -600,14 +606,14 @@ func refusalOf(err error) error {
 	}
 	switch refusal.Reason {
 	case fault.ReasonQueueFull:
-		return errQueueFull
+		return errQueueFull()
 	case fault.ReasonSessionBusy:
-		return errSessionBusy
+		return errSessionBusy()
 	case fault.ReasonUnknownExecution:
-		return errCutOff
+		return errCutOff()
 	case fault.ReasonPermissionDenied:
 		if refusal.Is(authority.MemberRefused()) {
-			return errMemberRefused
+			return errMemberRefused()
 		}
 	}
 	return err
@@ -655,7 +661,7 @@ func (a *Agent) blocked(ctx context.Context, r *run) error {
 		return nil
 	}
 	a.awaitResolved(r)
-	return a.turnRefusal(ctx, r, errCutOff)
+	return a.turnRefusal(ctx, r, errCutOff())
 }
 
 // awaitResolved watches store notifications in the background and kicks the run queue once all interrupted turns in the session are resolved.
@@ -820,9 +826,6 @@ func (a *Agent) handOn(r *run) {
 		return
 	}
 	a.mu.Lock()
-	if a.left == nil {
-		a.left = map[string][]queued{}
-	}
 	a.left[id] = append(a.left[id], kept...)
 	again := a.runs[id]
 	a.mu.Unlock()

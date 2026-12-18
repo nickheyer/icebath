@@ -14,7 +14,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
-// linear bounds hostile-input scan time; linear scans finish in ~20ms while catastrophic backtracking takes minutes.
+// linear bounds hostile-input scan time. Linear scans finish in ~20ms while catastrophic backtracking takes minutes.
 const linear = 20 * time.Second
 
 // char converts a rune to a string so invisible runes are not embedded literally.
@@ -31,7 +31,7 @@ func tagged(text string) string {
 	return b.String()
 }
 
-// flag builds a subdivision flag TAG sequence; only gbeng, gbsct, and gbwls are valid.
+// flag builds a subdivision flag TAG sequence. Only gbeng, gbsct, and gbwls are valid.
 func flag(code string) string {
 	return char(blackFlag) + tagged(code) + char(cancelTag)
 }
@@ -833,7 +833,7 @@ func TestScannerDeclaredVariablesAndPromptHandOver(t *testing.T) {
 	registrant := &testPromptRegistrant{files: []string{"CUSTOM_RULES.md"}}
 	reg.Register(registrant)
 	pm.Register(reg)
-	pm.Naming(declared)
+	pm.Naming(func() []string { return declared })
 
 	for _, name := range []string{"PLUGIN_DECLARED_KEY", "SYNTH_MODE_ENV", "EXTRA_CREDENTIAL_ENV"} {
 		if got := reg.Threats("unset "+name, Context); !slices.Contains(got, "env_var_unset_agent") {

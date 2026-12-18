@@ -79,6 +79,7 @@ func locals() []command {
 		{name: "stash", usage: stashUsage, help: "Restore or list saved drafts", run: (*chat).stash},
 		{name: "help", aliases: []string{"commands"}, usage: "[skills|words]", help: "List commands, optionally filtered by keyword", run: (*chat).help},
 		{name: "quit", aliases: []string{"exit"}, usage: "[--delete]", help: "Quit icebath, optionally deleting this session with --delete", run: (*chat).quit},
+		{name: "delete", help: "Delete this session permanently and start a new one", run: (*chat).deleteSession},
 		{name: "agents", aliases: []string{"subagents"}, usage: "[pause|resume|status]", help: "Show subagents or pause new launches",
 			run: (*chat).agents},
 		{name: "replay", usage: replayUsage, help: "Show the subagents from a finished reply", run: (*chat).replayTree},
@@ -508,25 +509,94 @@ func (c *chat) help(filter string) (tea.Cmd, bool) {
 	return nil, true
 }
 
-// quit exits via keys.QuitID to restore terminal state, optionally deleting the session with --delete.
-func (c *chat) quit(argument string) (tea.Cmd, bool) {
-	id := c.id
-	if argument != "--delete" || id == "" {
-		return c.kit.WM.Run(keys.QuitID), true
+// deleteSession permanently deletes the current session and replaces its window with a fresh draft.
+func (c *chat) deleteSession(string) (tea.Cmd, bool) {
+	id, conv, on, name := c.id, c.conversation, c.on(), c.Title()
+	switch {
+	case id == "":
+		c.say("/delete", "No session to delete.")
+		return nil, true
+	case c.readOnly():
+		c.say("/delete", c.runBy())
+		return nil, true
+	case c.log.busy:
+		c.say("/delete", "A reply is still running. Stop it first, then delete the session.")
+		return nil, true
 	}
-	on, service := c.on(), c.desk.sessions
-	return c.confirm("quit --delete", "Permanently delete this session and its messages, then quit icebath.", func() tea.Cmd {
+	return c.confirm("delete", "Permanently delete this session and its messages.", func() tea.Cmd {
+		c.desk.cancelRelease(id, conv)
+		if c.desk.ending == nil {
+			c.desk.ending = map[string]bool{}
+		}
+		c.desk.ending[id] = true
+		if conv != "" {
+			c.desk.ending[conv] = true
+		}
 		deleting := c.await("Deleting the session...")
 		return tui.Async(func() func() tea.Cmd {
-			// Fetch the current revision and generation fences before deleting.
-			_, err := sessions.Resend(c.kit.Env.Ctx, nil, sessions.Reread(service, id, on),
-				func(ctx context.Context, read *sessionsv1.Session) (*sessionsv1.DeleteResponse, error) {
-					revision, generation := sessions.Fences(read)
-					return service.Delete(ctx, &sessionsv1.DeleteRequest{Id: id, Profile: on, ExpectedRevision: revision, ExpectedGeneration: generation})
-				})
+			response, err := c.desk.deleteSession(c.kit.Env.Ctx, nil, id, on)
 			return func() tea.Cmd {
 				deleting()
 				if err != nil {
+					delete(c.desk.ending, id)
+					if conv != "" {
+						delete(c.desk.ending, conv)
+					}
+					c.desk.restatus()
+					c.say("/delete", "Could not delete session. "+sessions.Told(lang.Window(), err, windowClearing))
+					return nil
+				}
+				gone := map[string]bool{id: true}
+				ids := append([]string{id, conv}, c.lineage...)
+				if conv != "" {
+					gone[conv] = true
+				}
+				for _, removed := range response.GetIds() {
+					if removed != "" && !gone[removed] {
+						gone[removed] = true
+						ids = append(ids, removed)
+					}
+				}
+				c.desk.forget(ids...)
+				closed, _ := c.desk.closeDeleted(gone, nil)
+				if c.desk.registry == nil || c.desk.registry.of(id) == nil {
+					for removed := range gone {
+						delete(c.desk.ending, removed)
+					}
+				}
+				c.desk.restatus()
+				return tea.Batch(closed, c.kit.WM.Toast("Deleted "+name+".", wm.Success, wm.DefaultToastTTL))
+			}
+		})
+	}), true
+}
+
+// quit exits via keys.QuitID to restore terminal state, optionally deleting the session with --delete.
+func (c *chat) quit(argument string) (tea.Cmd, bool) {
+	id, conv := c.id, c.conversation
+	if argument != "--delete" || id == "" {
+		return c.kit.WM.Run(keys.QuitID), true
+	}
+	on := c.on()
+	return c.confirm("quit --delete", "Permanently delete this session and its messages, then quit icebath.", func() tea.Cmd {
+		c.desk.cancelRelease(id, conv)
+		if c.desk.ending == nil {
+			c.desk.ending = map[string]bool{}
+		}
+		c.desk.ending[id] = true
+		if conv != "" {
+			c.desk.ending[conv] = true
+		}
+		deleting := c.await("Deleting the session...")
+		return tui.Async(func() func() tea.Cmd {
+			_, err := c.desk.deleteSession(c.kit.Env.Ctx, nil, id, on)
+			return func() tea.Cmd {
+				deleting()
+				if err != nil {
+					delete(c.desk.ending, id)
+					if conv != "" {
+						delete(c.desk.ending, conv)
+					}
 					c.say("/quit --delete", "Could not delete session, so icebath stays open. "+sessions.Told(lang.Window(), err, windowClearing))
 					return nil
 				}

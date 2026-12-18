@@ -45,6 +45,13 @@ type Registrant interface {
 	Sources(cfg *config.Config) []Source
 }
 
+// Shipper is a registrant that names the kinds of sources it can return, so a lookup for other kinds passes it by without asking for its
+// sources, which may take work to build (such as writing a tree to disk).
+type Shipper interface {
+	// Ships reports whether Sources can return sources of kind.
+	Ships(kind Kind) bool
+}
+
 // Runner submits user messages into an active session.
 type Runner interface {
 	// Submit queues text as the next user message in session, using display in session titles and transcripts.
@@ -79,10 +86,14 @@ type Registry struct {
 // state holds shared caches and callbacks across Registry instances.
 type state struct {
 	mu sync.Mutex
-	// Cached skill catalogs keyed by searched roots and settings.
+	// Cached skill catalogs before the disabled and hidden filters, keyed by searched roots and settings
 	catalogs map[string]catalogCache
-	// In-flight catalog scans keyed by the same signature key.
+	// In-flight catalog scans keyed by the same key
 	scans map[string]*scanning
+	// Catalog each filter variant last returned, keyed by catalog key and filters
+	shown map[string]shownCatalog
+	// Catalog scans run in this process, numbering each scan's listing
+	serial uint64
 	// LRU cache of rendered system prompt skill indexes.
 	indexes indexMemo
 	// Incremented on Forget to prevent caching stale scans.
@@ -111,6 +122,8 @@ type state struct {
 	changes atomic.Pointer[hooks.Changes]
 	// Most recent Lock protection setting applied to OS protection for each profile, keyed by profile skills folder
 	fenced sync.Map
+	// When the operating system hold on locked skills reads the paths it holds, and what it holds first
+	fencing fencing
 }
 
 func (r *Registry) shared() *state {
@@ -171,7 +184,28 @@ func (r *Registry) Sources(cfg *config.Config) []Source {
 
 // kind returns registered sources matching kind in registration order.
 func (r *Registry) kind(cfg *config.Config, kind Kind) []Source {
-	return slices.DeleteFunc(r.Sources(cfg), func(source Source) bool { return source.Kind != kind })
+	return r.sourcesOf(cfg, kind)
+}
+
+// sourcesOf returns the registered sources matching any kind in kinds, in registration order, searching nested registries. A Shipper that
+// ships none of kinds is passed by without being asked for its sources.
+func (r *Registry) sourcesOf(cfg *config.Config, kinds ...Kind) []Source {
+	var out []Source
+	for _, registrant := range r.registrants {
+		if nested, ok := registrant.(*Registry); ok {
+			out = append(out, nested.sourcesOf(cfg, kinds...)...)
+			continue
+		}
+		if shipper, ok := registrant.(Shipper); ok && !slices.ContainsFunc(kinds, shipper.Ships) {
+			continue
+		}
+		for _, source := range registrant.Sources(cfg) {
+			if slices.Contains(kinds, source.Kind) {
+				out = append(out, source)
+			}
+		}
+	}
+	return out
 }
 
 // capability returns the first registrant implementing T, searching nested registries.

@@ -6,6 +6,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/pause"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/curator/server"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 type held struct {
@@ -25,5 +26,9 @@ func (h held) Halt(_ context.Context, stop pause.Stop) int {
 	if h.curator == nil {
 		return 0
 	}
-	return h.curator.HaltPaused(stop.Profile, stop.Notice())
+	why := strs.Capital(stop.Scope()) + " was paused"
+	if since := stop.Since(); since != "" {
+		why += " " + since
+	}
+	return h.curator.HaltPaused(stop.Profile, why+", so the curator stopped. Changes made so far are saved in Runs.")
 }

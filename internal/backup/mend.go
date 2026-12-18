@@ -178,7 +178,7 @@ func (b *Backup) MendPath(ctx context.Context, path string) (Damage, bool, error
 		}
 	}
 	if !matched {
-		return Damage{Path: path}, false, nil
+		return Damage{Path: path}, false, fmt.Errorf("%s is no longer a registered database, so it was not repaired.", filepath.Clean(path))
 	}
 	problem := b.health(ctx, db)
 	if problem == "" {
@@ -233,9 +233,12 @@ func (b *Backup) mendOne(ctx context.Context, db member, snapshots []Snapshot, d
 	return b.exclusive(ctx, time.Minute, func() error {
 		_, err := b.hold(held, "", true, func() error {
 			// Save any still-readable data from the damaged file beside it before overwriting.
-			aside := db.path + ".damaged-" + time.Now().UTC().Format(stamp) + ".bak"
+			at := time.Now().UTC()
+			aside := fmt.Sprintf("%s%s%s-%06dZ.bak", db.path, damagedInfix, at.Format(stamp), at.Nanosecond()/1000)
 			if err := sqlitex.Copy(ctx, db.path, aside, copyWait); err != nil {
 				log.Warn().Str("database", db.path).Err(err).Msg("Failed to save backup copy of damaged database before restoring")
+			} else {
+				pruneEmergency(filepath.Dir(db.path), filepath.Base(db.path)+damagedInfix)
 			}
 			if err := b.release(scope); err != nil {
 				log.Warn().Err(err).Msg("Feature failed to release files before database repair")

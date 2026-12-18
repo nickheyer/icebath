@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"maps"
 	"math"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -23,7 +22,7 @@ const Unverified = "[redaction-unverified]"
 // Replacement string for fully masked scalar values.
 const structuredMask = "***"
 
-// Python's default sys.set_int_max_str_digits limit; longer integers are masked directly.
+// Python's default sys.set_int_max_str_digits limit. Longer integers are masked directly.
 const numberDigits = 4300
 
 // Structured redacts secrets in a JSON-compatible payload while preserving its structure, failing closed.
@@ -34,7 +33,7 @@ func Structured(profile string, payload any) any {
 		func(text string) string { return Text(profile, text, Mode{Off: true}) })
 }
 
-// structured runs Structured with explicit field-redaction and stored-secret callbacks; panics propagate (fail closed).
+// structured runs Structured with explicit field-redaction and stored-secret callbacks. Panics propagate (fail closed).
 func structured(payload any, redact, held func(text string) string) any {
 	walked := walkValue(payload, nil, nil, false, 0, redact, held)
 	if walkSettled(walked, redact) {
@@ -141,14 +140,14 @@ func unshapedText(value any) string {
 }
 
 // Valid JSON number pattern.
-var jsonNumber = regexp.MustCompile(`^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?$`)
+var jsonNumber = compiled(`^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?$`)
 
 // numberLiteral formats numeric types to match Python json.dumps / repr (e.g., 8080.0, 1e+16, Infinity, NaN).
 func numberLiteral(value any) (string, bool) {
 	switch v := value.(type) {
 	case json.Number:
 		literal := string(v)
-		if !jsonNumber.MatchString(literal) {
+		if !jsonNumber().MatchString(literal) {
 			return "", false
 		}
 		if !strings.ContainsAny(literal, ".eE") {

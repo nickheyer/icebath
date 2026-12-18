@@ -419,7 +419,7 @@ func TestCheckAcceptsEveryAlgorithm(t *testing.T) {
 			}
 		})
 	}
-	for _, alg := range slices.Sorted(maps.Keys(algorithms)) {
+	for _, alg := range slices.Sorted(slices.Values(algorithms)) {
 		if !covered[alg] {
 			t.Errorf("the package accepts %s, but no end-to-end case signs a card with it", alg)
 		}

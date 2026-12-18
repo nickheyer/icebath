@@ -9,6 +9,7 @@ import (
 	"image/color"
 	"io"
 	"runtime"
+	"sync"
 	"unsafe"
 
 	"github.com/ebitengine/purego"
@@ -206,22 +207,17 @@ func decodeDynamic(r io.Reader, configOnly bool) (image.Image, image.Config, err
 	return img, cfg, nil
 }
 
-func init() {
-	var err error
+// bind opens libheif and binds its functions the first time a decode, DecodeConfig, or Dynamic needs it, and returns the error from
+// opening it, or nil when it is loaded, on every call. A panic while binding, which a library missing a function causes, is that error.
+var bind = sync.OnceValue(func() (err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			dynamic = false
-			dynamicErr = fmt.Errorf("%v", r)
+			err = fmt.Errorf("%v", r)
 		}
 	}()
 
-	libheif, err = loadLibrary()
-	if err == nil {
-		dynamic = true
-	} else {
-		dynamicErr = err
-
-		return
+	if libheif, err = loadLibrary(); err != nil {
+		return err
 	}
 
 	purego.RegisterLibFunc(&_heifGetVersionNumberMajor, libheif, "heif_get_version_number_major")
@@ -252,7 +248,9 @@ func init() {
 	if versionMajor == 1 && versionMinor >= 19 {
 		registerSequence()
 	}
-}
+
+	return nil
+})
 
 func registerSequence() {
 	defer func() {
@@ -278,8 +276,6 @@ func registerSequence() {
 var (
 	libheif uintptr
 
-	dynamic     bool
-	dynamicErr  error
 	hasSequence bool
 
 	versionMajor int

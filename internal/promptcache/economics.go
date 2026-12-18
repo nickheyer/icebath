@@ -2,7 +2,7 @@ package promptcache
 
 import (
 	"math"
-	mathbig "math/big"
+	"math/big"
 	"strconv"
 	"strings"
 	"time"
@@ -73,11 +73,12 @@ func perToken(rate string) float64 {
 	return decimal(rate) / 1_000_000
 }
 
+// decimal parses a decimal rate string, including fractions such as "3/1000000", returning 0 for invalid or non-finite values.
 func decimal(text string) float64 {
 	trimmed := strings.TrimSpace(text)
 	value, err := strconv.ParseFloat(trimmed, 64)
 	if err != nil {
-		r, ok := new(mathbig.Rat).SetString(trimmed)
+		r, ok := new(big.Rat).SetString(trimmed)
 		if !ok {
 			return 0
 		}

@@ -49,7 +49,7 @@ var (
 )
 
 // throwawayName matches ephemeral profile directory names: digest, owner PID, optional start time, and namespace tag.
-var throwawayName = regexp.MustCompile(`^[0-9a-f]{16}-(\d+)(?:-(\d+))?(-n[0-9a-f]{12})?$`)
+var throwawayName = lazyRegexp(`^[0-9a-f]{16}-(\d+)(?:-(\d+))?(-n[0-9a-f]{12})?$`)
 
 // launched represents a Chromium process started or leased by this process.
 type launched struct {
@@ -328,13 +328,15 @@ func recordNames(records, dir string, pid int) []string {
 	return names
 }
 
-// devtoolsProbe queries the local DevTools endpoint directly without proxies or redirects.
-var devtoolsProbe = &http.Client{Timeout: 2 * time.Second, Transport: browser.LocalDevTools,
-	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+// devtoolsProbe queries the local DevTools endpoint directly without proxies or redirects, made on first use.
+var devtoolsProbe = sync.OnceValue(func() *http.Client {
+	return &http.Client{Timeout: 2 * time.Second, Transport: browser.LocalDevTools,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+})
 
 // devtoolsLive reports whether port responds on /json/version with a 2xx status and matching browser path, without following redirects.
 func devtoolsLive(port int, path string) bool {
-	resp, err := devtoolsProbe.Get(fmt.Sprintf("http://127.0.0.1:%d/json/version", port))
+	resp, err := devtoolsProbe().Get(fmt.Sprintf("http://127.0.0.1:%d/json/version", port))
 	if err != nil {
 		return false
 	}
@@ -1166,8 +1168,9 @@ func reclaimThrowaway(profile string) {
 	if err != nil {
 		return
 	}
+	name := throwawayName()
 	for _, e := range entries {
-		m := throwawayName.FindStringSubmatch(e.Name())
+		m := name.FindStringSubmatch(e.Name())
 		if m == nil || m[3] != nsTag() {
 			continue
 		}

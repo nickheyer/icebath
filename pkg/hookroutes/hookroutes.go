@@ -9,7 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
+	"sync"
 
 	"github.com/nickheyer/icebath/v2/pkg/hooksig"
 )
@@ -17,8 +17,8 @@ import (
 // NoAuth disables signature verification on loopback-only webhook routes.
 const NoAuth = "INSECURE_NO_AUTH"
 
-// namePattern matches valid webhook route names.
-var namePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
+// namePattern matches valid webhook route names, compiled on first use.
+var namePattern = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`) })
 
 // Route represents a parsed and validated static webhook route from settings.
 type Route struct {
@@ -51,7 +51,7 @@ func Parse(key string, table map[string]any, shared string, posted func(kind str
 		r := Route{Name: strings.ReplaceAll(strings.ToLower(strings.TrimSpace(raw)), " ", "-"), Key: at, Enabled: true}
 		fields, ok := table[raw].(map[string]any)
 		switch {
-		case !namePattern.MatchString(r.Name):
+		case !namePattern().MatchString(r.Name):
 			r.Problems = append(r.Problems, fmt.Sprintf("%s: %q is not a valid webhook name. Use lowercase letters, digits, hyphens, and "+
 				"underscores, starting with a letter or digit.", at, raw))
 		case seen[r.Name] != "":
@@ -280,13 +280,13 @@ func (r reader) number(field string) float64 {
 	return 0
 }
 
-// maxDurationSeconds caps duration fields so converting seconds to time.Duration never overflows int64.
-const maxDurationSeconds = float64(math.MaxInt64) / float64(time.Second)
+// maxDurationSeconds caps duration fields below int32 seconds so API conversion and time.Duration scaling never overflow.
+const maxDurationSeconds = float64(math.MaxInt32)
 
-// least validates that a duration in seconds is finite, non-negative, and within time.Duration bounds.
+// least validates that a duration in seconds is finite, non-negative, and below maxDurationSeconds.
 func (r reader) least(field string, n float64) float64 {
-	if math.IsNaN(n) || math.IsInf(n, 0) || n > maxDurationSeconds {
-		r.route.Problems = append(r.route.Problems, fmt.Sprintf("%s.%s: duration must be a finite number of seconds.", r.at, field))
+	if math.IsNaN(n) || math.IsInf(n, 0) || n >= maxDurationSeconds {
+		r.route.Problems = append(r.route.Problems, fmt.Sprintf("%s.%s: duration must be a finite number of seconds below 68 years.", r.at, field))
 		return 0
 	}
 	if n < 0 {

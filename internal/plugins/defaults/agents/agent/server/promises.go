@@ -49,7 +49,7 @@ func (a *Agent) sendBack(ctx context.Context, store sessions.Store, r *run, sett
 		logged = log.Warn()
 	}
 	logged.Str("session", r.sessionID()).Str("model", route.Model).Str("kind", kind).Int("results", resultsSince(history)).
-		Msgf("Reply ended on %s without a tool call; nudging model (%d/%d)", endedOn[kind], *sent, promiseRetries)
+		Msgf("Reply ended on %s without a tool call, so the model is nudged (%d/%d)", endedOn(kind), *sent, promiseRetries)
 	reply.FinishReason = sentBack
 	words := heldInterim(r, settings, th, reply)
 	if err := a.append(store, r, reply); err != nil {
@@ -63,12 +63,19 @@ func (a *Agent) sendBack(ctx context.Context, store sessions.Store, r *run, sett
 	return true, nil
 }
 
-// endedOn maps nudge kinds to log descriptions.
-var endedOn = map[string]string{
-	NudgePromise:  "a promise of work",
-	NudgeTrailing: "a step it announced",
-	NudgePlan:     "a plan that was only in its reasoning",
-	NudgeFragment: "a fragment",
+// endedOn returns the log description of a nudge kind, or "" for a kind it does not describe.
+func endedOn(kind string) string {
+	switch kind {
+	case NudgePromise:
+		return "a promise of work"
+	case NudgeTrailing:
+		return "a step it announced"
+	case NudgePlan:
+		return "a plan that was only in its reasoning"
+	case NudgeFragment:
+		return "a fragment"
+	}
+	return ""
 }
 
 // unkept classifies a toolless reply into a nudge kind and message, or returns empty if acceptable.
@@ -133,13 +140,13 @@ func (a *Agent) agentNames(settings *config.Config) []string {
 	}
 	// Collect ACP provider spec identifiers and process names.
 	for _, spec := range a.providers.Specs() {
-		if spec.Mode == provider.ModeACP {
+		if spec.Mode == provider.ModeACP || spec.ProcessCommand != "" {
 			add(spec.Name, spec.DisplayName, program(spec.ProcessCommand))
 			add(spec.Aliases...)
 		}
 	}
 	for _, instance := range a.providers.Instances(settings) {
-		if instance.Spec.Mode == provider.ModeACP {
+		if instance.Spec.Mode == provider.ModeACP || instance.Spec.ProcessCommand != "" {
 			add(instance.ID, instance.Label(), program(instance.Settings.GetString(providerconfig.Command)))
 		}
 	}

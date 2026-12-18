@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
 
@@ -19,24 +18,35 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
-// platformTitle is the heading for Linux or Android platform checks.
-var platformTitle = func() string {
+// platformTitle returns the heading for Linux or Android platform checks.
+func platformTitle() string {
 	if proc.Android() {
 		return "Android"
 	}
 	return "Linux"
-}()
+}
 
-// sharedKinds maps Linux statfs magic numbers for filesystems without reliable SQLite locking.
-var sharedKinds = map[uint32]string{
-	0x6969:     "network (NFS)",
-	0x517b:     "network (SMB)",
-	0xff534d42: "network (CIFS)",
-	0xfe534d42: "network (SMB2)",
-	0x00c36400: "network (Ceph)",
-	0x5346414f: "network (AFS)",
-	0x01021997: "shared (9p, such as Windows drives under WSL and VM shared folders)",
-	0x65735546: "FUSE (such as sshfs or a folder shared into a VM)",
+// sharedKind describes the filesystem with Linux statfs magic number magic when it lacks reliable SQLite locking, or returns "".
+func sharedKind(magic uint32) string {
+	switch magic {
+	case 0x6969:
+		return "network (NFS)"
+	case 0x517b:
+		return "network (SMB)"
+	case 0xff534d42:
+		return "network (CIFS)"
+	case 0xfe534d42:
+		return "network (SMB2)"
+	case 0x00c36400:
+		return "network (Ceph)"
+	case 0x5346414f:
+		return "network (AFS)"
+	case 0x01021997:
+		return "shared (9p, such as Windows drives under WSL and VM shared folders)"
+	case 0x65735546:
+		return "FUSE (such as sshfs or a folder shared into a VM)"
+	}
+	return ""
 }
 
 // volumeID returns a stable identifier for the mounted filesystem hosting path.
@@ -59,7 +69,7 @@ func Shared(path string) string {
 	if unix.Statfs(path, &stat) != nil {
 		return ""
 	}
-	return sharedKinds[uint32(stat.Type)]
+	return sharedKind(uint32(stat.Type))
 }
 
 // overlay is the Linux overlayfs statfs magic number.
@@ -72,7 +82,7 @@ func layered(path string) bool {
 }
 
 // containerGroups matches cgroup entries inside container runtimes.
-var containerGroups = regexp.MustCompile(`docker|kubepods|containerd|libpod`)
+var containerGroups = lazyRegexp(`docker|kubepods|containerd|libpod`)
 
 // container reports whether this process is running inside a container.
 func container() bool {
@@ -80,7 +90,7 @@ func container() bool {
 		return true
 	}
 	data, err := os.ReadFile("/proc/1/cgroup")
-	return err == nil && containerGroups.Match(data)
+	return err == nil && containerGroups().Match(data)
 }
 
 // wsl reports whether Linux is running under Windows Subsystem for Linux.

@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"net/url"
+	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -104,7 +106,7 @@ func withVersion(v string) func(method string) json.RawMessage {
 // TestLoggedKeepsServerTextSafe verifies that server log notifications redact logger names and payloads, map log levels, redact before truncating, and serialize non-string JSON payloads.
 func TestLoggedKeepsServerTextSafe(t *testing.T) {
 	out := capture(t)
-	s := &Session{opts: SessionOptions{Name: "srv"}}
+	s := (&scripted{}).session(t)
 	material := strings.Repeat("MIIEvQIBADANBgkqhkiG9w0BAQEFAASCMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\n", 40)
 	for _, c := range []struct {
 		name   string
@@ -279,5 +281,69 @@ func TestAnswerArrivingWithTheDeadlineIsKept(t *testing.T) {
 	defer transport.mu.Unlock()
 	if len(transport.sent) != 0 {
 		t.Errorf("the client sent %v for answered requests, want nothing", transport.sent)
+	}
+}
+
+// TestProgressNeverRunsAfterCallToolReturns verifies that queued progress is dropped and any active callback finishes before CallTool returns.
+func TestProgressNeverRunsAfterCallToolReturns(t *testing.T) {
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var finishedFirst, returned, ranAfter atomic.Bool
+	var seen atomic.Int32
+	var tr *scripted
+	tr = &scripted{fail: func(msg *Message) error {
+		if msg.Method != MethodToolsCall {
+			return nil
+		}
+		go func() {
+			for i := 1; i <= 5; i++ {
+				note, _ := NewNotification(MethodProgress, map[string]any{"progressToken": msg.ID, "progress": i, "total": 5})
+				tr.recv <- note
+			}
+			<-entered
+			reply, _ := NewResponse(msg.ID, CallToolResult{Content: []*ContentBlock{{Type: "text", Text: "done"}}})
+			tr.recv <- reply
+		}()
+		return nil
+	}}
+	s := tr.session(t)
+	done := make(chan error, 1)
+	go func() {
+		_, err := s.CallTool(context.Background(), "work", nil, func(progress float64, _ *float64, _ string) {
+			if returned.Load() {
+				ranAfter.Store(true)
+			}
+			if seen.Add(1) == 1 {
+				close(entered)
+				<-release
+				finishedFirst.Store(true)
+			}
+		})
+		returned.Store(true)
+		done <- err
+	}()
+	<-entered
+	for {
+		s.mu.Lock()
+		cleared := len(s.progress) == 0
+		s.mu.Unlock()
+		if cleared {
+			break
+		}
+		runtime.Gosched()
+	}
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatalf("CallTool failed: %v", err)
+	}
+	if !finishedFirst.Load() {
+		t.Fatal("CallTool returned while its first progress callback was still running")
+	}
+	s.Close()
+	if ranAfter.Load() {
+		t.Fatal("progress callback ran after CallTool returned")
+	}
+	if got := seen.Load(); got != 1 {
+		t.Fatalf("progress callback ran %d times, want 1", got)
 	}
 }

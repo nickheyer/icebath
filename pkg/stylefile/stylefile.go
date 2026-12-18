@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"go.yaml.in/yaml/v3"
@@ -68,16 +69,16 @@ func (e *Error) Error() string {
 	return e.Text
 }
 
-// Recognized YAML keys at the top level and inside colors, brand, and banner sections.
+// Recognized YAML keys at the top level and inside colors, brand, and banner sections. colorKeys is built on first use.
 var (
 	topKeys    = []string{"name", "about", "base", "colors", "glyphs", "brand", "banner"}
-	colorKeys  = append(slices.Clone(parts), "ring")
+	colorKeys  = sync.OnceValue(func() []string { return append(slices.Clone(parts), "ring") })
 	brandKeys  = []string{"welcome", "goodbye"}
 	bannerKeys = []string{"logo", "hero"}
 )
 
-// errorLine extracts the line number from a YAML parser error.
-var errorLine = regexp.MustCompile(`line ([0-9]+)`)
+// errorLine extracts the line number from a YAML parser error, compiled on first use.
+var errorLine = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`line ([0-9]+)`) })
 
 // Parse reads and validates a style file against the format, falling back to fallback when name is omitted.
 // Any error returned is an *Error.
@@ -86,7 +87,7 @@ func Parse(fallback string, data []byte) (File, error) {
 	var doc yaml.Node
 	if err := yaml.Unmarshal(data, &doc); err != nil {
 		line := 0
-		if m := errorLine.FindStringSubmatch(err.Error()); m != nil {
+		if m := errorLine().FindStringSubmatch(err.Error()); m != nil {
 			line, _ = strconv.Atoi(m[1])
 		}
 		return File{}, &Error{Line: line, Text: fmt.Sprintf("%s is not valid YAML: %s", strs.Capital(r.named),
@@ -174,7 +175,7 @@ func (r *reader) base(e entry) error {
 
 // colors parses color overrides and the ring palette under colors.
 func (r *reader) colors(e entry) error {
-	keys, err := r.keys(e.value, "colors", colorKeys)
+	keys, err := r.keys(e.value, "colors", colorKeys())
 	if err != nil {
 		return err
 	}
@@ -243,19 +244,20 @@ func (r *reader) glyphs(e entry) error {
 		return err
 	}
 	written := map[string]string{}
+	names, kinds := folded(), shapes()
 	for _, set := range list {
 		as := set.key.Value
-		name, known := folded[Fold(as)]
+		name, known := names[Fold(as)]
 		switch {
 		case !known:
 			return r.refuse(set.key, "%s defines unknown glyph %s.", strs.Capital(r.named), as)
-		case shapes[name] == Fixed:
+		case kinds[name] == Fixed:
 			return r.refuse(set.key, "%s sets glyph %s, which is fixed across all styles.", strs.Capital(r.named), as)
 		case written[name] != "":
 			return r.refuse(set.key, "%s defines glyph %s twice (as %s and %s).", strs.Capital(r.named), name, written[name], as)
 		}
 		written[name] = as
-		glyph, err := r.glyph(set.value, as, shapes[name])
+		glyph, err := r.glyph(set.value, as, kinds[name])
 		if err != nil {
 			return err
 		}

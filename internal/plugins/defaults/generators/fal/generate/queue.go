@@ -20,6 +20,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/generation"
 	falconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/generators/fal/config"
 	"github.com/nickheyer/icebath/v2/internal/tools/redact"
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
@@ -74,6 +75,41 @@ type statusError struct {
 }
 
 func (e *statusError) Error() string { return e.Message }
+
+// permanent wraps an error that send must not retry.
+type permanent struct{ err error }
+
+func (e permanent) Error() string { return e.err.Error() }
+func (e permanent) Unwrap() error { return e.err }
+
+// retryable reports whether a transport or read error from attempt warrants a retry.
+func retryable(err error) bool {
+	if err == nil {
+		return false
+	}
+	if _, ok := errors.AsType[permanent](err); ok {
+		return false
+	}
+	if _, ok := errors.AsType[*json.SyntaxError](err); ok {
+		return false
+	}
+	if _, ok := errors.AsType[*json.UnmarshalTypeError](err); ok {
+		return false
+	}
+	if _, ok := errors.AsType[url.EscapeError](err); ok {
+		return false
+	}
+	if _, ok := errors.AsType[url.InvalidHostError](err); ok {
+		return false
+	}
+	if uerr, ok := errors.AsType[*url.Error](err); ok {
+		if uerr.Op == "parse" || uerr.Err == nil || strings.Contains(uerr.Err.Error(), "unsupported protocol scheme") {
+			return false
+		}
+		return retryable(uerr.Err)
+	}
+	return true
+}
 
 // errInterrupted is returned when a queued call is canceled mid-flight.
 var errInterrupted = errors.New("interrupted")
@@ -162,14 +198,21 @@ const (
 	maxWait = 30 * time.Minute
 	// pollTimeout bounds each individual status or result HTTP poll.
 	pollTimeout = 30 * time.Second
-	// maxReplyBytes bounds HTTP response bodies read from FAL endpoints.
-	maxReplyBytes = 64 << 20
 )
 
 // wait polls the queue until the job completes and returns its result.
 func (h *handle) wait(ctx context.Context) (map[string]any, error) {
-	waitCtx, cancel := context.WithTimeout(ctx, maxWait)
+	return h.waitWithin(ctx, maxWait)
+}
+
+// waitWithin polls the queue for up to limit, canceling the remote job if limit expires before completion.
+func (h *handle) waitWithin(ctx context.Context, limit time.Duration) (map[string]any, error) {
+	waitCtx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
+	timedOut := func() error {
+		h.abandon(ctx)
+		return fmt.Errorf("FAL did not finish the job within %s, so it was canceled: %w", limit, context.DeadlineExceeded)
+	}
 	for {
 		raw, err := send(waitCtx, h.env, h.key, http.MethodGet, polled(h.status), nil, pollTimeout, nil)
 		if err != nil {
@@ -177,7 +220,7 @@ func (h *handle) wait(ctx context.Context) (map[string]any, error) {
 				return nil, h.stopped(ctx, ctx.Err())
 			}
 			if waitCtx.Err() != nil {
-				return nil, fmt.Errorf("FAL job timed out after %s", maxWait)
+				return nil, timedOut()
 			}
 			return nil, err
 		}
@@ -193,6 +236,9 @@ func (h *handle) wait(ctx context.Context) (map[string]any, error) {
 			if err != nil {
 				if ctx.Err() != nil {
 					return nil, h.stopped(ctx, ctx.Err())
+				}
+				if waitCtx.Err() != nil {
+					return nil, timedOut()
 				}
 				return nil, err
 			}
@@ -212,7 +258,10 @@ func (h *handle) wait(ctx context.Context) (map[string]any, error) {
 		case <-ctx.Done():
 			return nil, h.stopped(ctx, ctx.Err())
 		case <-waitCtx.Done():
-			return nil, fmt.Errorf("FAL job timed out after %s", maxWait)
+			if ctx.Err() != nil {
+				return nil, h.stopped(ctx, ctx.Err())
+			}
+			return nil, timedOut()
 		case <-time.After(pollEvery):
 		}
 	}
@@ -230,14 +279,19 @@ func polled(status string) string {
 	return u.String()
 }
 
+// abandon sends a best-effort cancel request for the remote FAL job under a short uncanceled timeout.
+func (h *handle) abandon(ctx context.Context) {
+	cancel, done := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer done()
+	send(cancel, h.env, h.key, http.MethodPut, h.cancelling, nil, 0, nil)
+}
+
 // stopped cancels the remote FAL job on context cancellation and returns errInterrupted.
 func (h *handle) stopped(ctx context.Context, err error) error {
 	if ctx.Err() == nil {
 		return err
 	}
-	cancel, done := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-	defer done()
-	send(cancel, h.env, h.key, http.MethodPut, h.cancelling, nil, 0, nil)
+	h.abandon(ctx)
 	return errInterrupted
 }
 
@@ -255,13 +309,16 @@ type reply struct {
 func send(ctx context.Context, env httpx.Env, key, method, address string, body []byte, timeout time.Duration, headers map[string]string) ([]byte, error) {
 	for retry := 0; ; retry++ {
 		got, err := attempt(ctx, env, key, method, address, body, timeout, headers)
-		again := err != nil && ctx.Err() == nil || err == nil && (got.status == 408 || got.status == 409 || got.status == 429 ||
+		again := err != nil && ctx.Err() == nil && retryable(err) || err == nil && (got.status == 408 || got.status == 409 || got.status == 429 ||
 			(got.status == 502 || got.status == 503 || got.status == 504) && !strings.Contains(got.kind, "application/json"))
 		if again && err == nil && got.after > time.Duration(maxDelay*float64(time.Second)) {
 			again = false
 		}
 		if !again || retry >= maxRetries {
 			if err != nil {
+				if perm, ok := errors.AsType[permanent](err); ok {
+					return nil, perm.err
+				}
 				return nil, err
 			}
 			if got.status < 200 || got.status > 299 {
@@ -310,7 +367,7 @@ func attempt(ctx context.Context, env httpx.Env, key, method, address string, bo
 	}
 	request, err := http.NewRequestWithContext(ctx, method, address, reader)
 	if err != nil {
-		return reply{}, err
+		return reply{}, permanent{err}
 	}
 	request.Header.Set("Authorization", "Key "+key)
 	request.Header.Set("User-Agent", userAgent)
@@ -326,12 +383,12 @@ func attempt(ctx context.Context, env httpx.Env, key, method, address string, bo
 		return reply{}, err
 	}
 	defer response.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(response.Body, maxReplyBytes+1))
+	raw, err := io.ReadAll(io.LimitReader(response.Body, generation.MaxReply+1))
 	if err != nil {
 		return reply{}, err
 	}
-	if len(raw) > maxReplyBytes {
-		return reply{}, fmt.Errorf("FAL response exceeded %d MiB limit", maxReplyBytes>>20)
+	if len(raw) > generation.MaxReply {
+		return reply{}, permanent{&generation.TooLarge{Most: generation.MaxReply}}
 	}
 	got := reply{status: response.StatusCode, kind: strings.ToLower(response.Header.Get("Content-Type")), after: retryAfter(response.Header.Get("Retry-After")),
 		raw: raw}

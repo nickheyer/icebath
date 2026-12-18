@@ -11,6 +11,9 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
+
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
 func TestBatchRejectsShortAnswer(t *testing.T) {
@@ -232,5 +235,56 @@ func TestAuditFixesWithdrawnAndCacheVersion(t *testing.T) {
 	}
 	if strings.Contains(string(raw), `"fixed"`) {
 		t.Fatalf("cache JSON unexpectedly contains legacy \"fixed\" field: %s", raw)
+	}
+}
+
+func TestBatchStopsAfterMaxPagesAndWritersSkipLockedCache(t *testing.T) {
+	var pages atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/querybatch" {
+			http.NotFound(w, r)
+			return
+		}
+		pages.Add(1)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"results": []map[string]any{{"next_page_token": "more"}},
+		})
+	}))
+	defer srv.Close()
+
+	cfg := testOSVConfig(t, srv.URL+"/query")
+	_, err := Audit(context.Background(), cfg, []Package{{Ecosystem: "npm", Name: "endless", Version: "1.0.0"}})
+	if err == nil || !strings.Contains(err.Error(), "100 pages") {
+		t.Fatalf("Audit on endless pagination = %v, want 100 pages cap error", err)
+	}
+	if pages.Load() != maxPages {
+		t.Fatalf("pagination requests = %d, want %d", pages.Load(), maxPages)
+	}
+
+	origWait := cacheLockWait
+	cacheLockWait = 20 * time.Millisecond
+	t.Cleanup(func() { cacheLockWait = origWait })
+
+	dir := t.TempDir()
+	shelfFile := filepath.Join(dir, "osv_advisories.json")
+	release, err := fsx.Lock(context.Background(), shelfFile+".lock", time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keepRecords(shelfFile, map[string]Advisory{"GHSA-1": {ID: "GHSA-1"}}, 10, 100)
+	release()
+	if _, err := os.Stat(shelfFile); !os.IsNotExist(err) {
+		t.Fatalf("keepRecords wrote cache while lock was held: stat err = %v", err)
+	}
+
+	checkFile := filepath.Join(dir, "osv_check.json")
+	release, err = fsx.Lock(context.Background(), checkFile+".lock", time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	storeAll(checkFile, map[string]answer{"npm|pkg|1.0.0": {Expiry: 100}}, 10)
+	release()
+	if _, err := os.Stat(checkFile); !os.IsNotExist(err) {
+		t.Fatalf("storeAll wrote cache while lock was held: stat err = %v", err)
 	}
 }

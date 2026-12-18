@@ -1,6 +1,9 @@
 package sessions
 
-import "strings"
+import (
+	"strings"
+	"sync"
+)
 
 // listFields lists session columns shown in session listings; changes to these columns advance sessions_list_revision.
 var listFields = []string{"id", "profile", "source", "surface", "session_key", "display_name", "model", "parent_session_id", "relation",
@@ -17,8 +20,8 @@ const (
 // listTriggers lists all triggers required for sessions_list_revision to stay accurate.
 var listTriggers = []string{listInsert, listDelete, listUpdate}
 
-// housekeepingSchema creates triggers that increment sessions_list_revision in state_meta when session list entries change.
-var housekeepingSchema = listRevisionSchema()
+// housekeepingSchema returns the triggers that increment sessions_list_revision in state_meta when session list entries change.
+var housekeepingSchema = sync.OnceValue(listRevisionSchema)
 
 // listRevisionSchema returns DDL for the three sessions_list_revision triggers over listFields.
 func listRevisionSchema() string {

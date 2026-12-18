@@ -3,6 +3,7 @@ package sessions
 import (
 	"context"
 	"slices"
+	"sync"
 
 	"github.com/rs/zerolog/log"
 
@@ -331,18 +332,20 @@ const (
 // recountStored recomputes stored_messages for every session.
 const recountStored = `UPDATE sessions SET stored_messages = (SELECT COUNT(*) FROM messages m WHERE m.session_id = sessions.id)`
 
-// tableFragments lists schema DDL fragments for tables, indexes, and triggers in creation order.
-var tableFragments = []string{schema, authoritySchema, coordinationSchema, workersSchema, gatewaySchema, displaySchema, housekeepingSchema}
+// tableFragments returns the schema DDL fragments for tables, indexes, and triggers in creation order.
+var tableFragments = sync.OnceValue(func() []string {
+	return []string{schema, authoritySchema, coordinationSchema, workersSchema, gatewaySchema, displaySchema, housekeepingSchema()}
+})
 
-// searchFragments lists schema DDL fragments for the FTS5 word, trigram, and bigram indexes.
-var searchFragments = []string{ftsSchema, trigramSchema, bigramSchema}
+// searchFragments returns the schema DDL fragments for the FTS5 word, trigram, and bigram indexes.
+var searchFragments = sync.OnceValue(func() []string { return []string{ftsSchema(), trigramSchema(), bigramSchema()} })
 
 // declare parses the full database schema including keyIndexes and searchFragments after registering custom SQL functions.
 func declare(ctx context.Context, keys ...string) (*sqlitex.Schema, error) {
 	if err := registerFunctions(); err != nil {
 		return nil, err
 	}
-	return sqlitex.Declare(ctx, slices.Concat(tableFragments, keyIndexes(keys...), searchFragments)...)
+	return sqlitex.Declare(ctx, slices.Concat(tableFragments(), keyIndexes(keys...), searchFragments())...)
 }
 
 // shadowSuffixes lists FTS5 shadow table suffixes.

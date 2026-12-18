@@ -31,11 +31,16 @@ const (
 )
 
 // Matches Markdown images so Mattermost renders them as bare previewed URLs.
-var picture = regexp.MustCompile(`!\[([^\]]*)\]\(([^)]+)\)`)
+var picture = lazyRegexp(`!\[([^\]]*)\]\(([^)]+)\)`)
+
+// lazyRegexp returns an accessor that compiles expr on first use and returns the same regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 // render converts Markdown to Mattermost formatting with bare image URLs.
 func render(markdown string) string {
-	return markup.Render(picture.ReplaceAllString(markdown, "$2"), markup.Native)
+	return markup.Render(picture().ReplaceAllString(markdown, "$2"), markup.Native)
 }
 
 // API request timeout and cached user lookup TTL.
@@ -57,11 +62,11 @@ const hint = "You are on Mattermost. Full Markdown is supported (bold, italic, s
 	"tables, inline code, and syntax-highlighted code blocks). To send a file, put MEDIA:/absolute/path on its own line to attach it " +
 	"to the post."
 
-// Cached server MaxPostSize values keyed by server base URL.
-var limits = struct {
+// Cached server MaxPostSize values keyed by server base URL. The map is made on the first write, under the lock.
+var limits struct {
 	sync.Mutex
 	of map[string]int
-}{of: map[string]int{}}
+}
 
 func Register(registry *gateway.Registry) {
 	registry.Register(gateway.Platform{
@@ -233,6 +238,9 @@ func (b *bot) configured(ctx context.Context) {
 	}
 	if most, err := strconv.Atoi(strings.TrimSpace(told["MaxPostSize"])); err == nil && most > 0 {
 		limits.Lock()
+		if limits.of == nil {
+			limits.of = map[string]int{}
+		}
 		limits.of[b.base] = most
 		limits.Unlock()
 	}
@@ -355,7 +363,7 @@ func (b *bot) threadOf(ctx context.Context, id string) string {
 }
 
 // Pattern matching @username mentions in post text.
-var called = regexp.MustCompile(`(^|\s)@([a-zA-Z0-9._-]+)`)
+var called = lazyRegexp(`(^|\s)@([a-zA-Z0-9._-]+)`)
 
 // arrived converts an incoming Mattermost post into a gateway.Message, filtering self and system posts.
 func (b *bot) arrived(p post, kind, title string, mentions []string, edited bool) {
@@ -383,10 +391,11 @@ func (b *bot) arrived(p post, kind, title string, mentions []string, edited bool
 		}
 	}
 	// Strip bot @mentions and leading punctuation from the message text.
-	out.Text = strings.TrimLeft(called.ReplaceAllStringFunc(p.Message, func(mention string) string {
-		if name := called.FindStringSubmatch(mention)[2]; strings.EqualFold(strings.TrimRight(name, "."), b.username) {
+	pattern := called()
+	out.Text = strings.TrimLeft(pattern.ReplaceAllStringFunc(p.Message, func(mention string) string {
+		if name := pattern.FindStringSubmatch(mention)[2]; strings.EqualFold(strings.TrimRight(name, "."), b.username) {
 			out.Mentioned = true
-			return called.FindStringSubmatch(mention)[1]
+			return pattern.FindStringSubmatch(mention)[1]
 		}
 		return mention
 	}), " ,:\n")

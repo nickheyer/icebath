@@ -343,7 +343,7 @@ func (l *lobby) detail(found *roomsv1.Room) []string {
 	}
 	t := l.d.kit.Env.Theme
 	field := func(name, value string) string { return render.Dim(name+": ", t) + value }
-	lines := []string{render.Heading(plain(found.GetName()), t) + apart + render.Dim(plain(found.GetId()), t)}
+	lines := []string{render.Heading(plain(found.GetName()), t) + apart() + render.Dim(plain(found.GetId()), t)}
 	for _, member := range found.GetMembers() {
 		answers := " · profile " + plain(member.GetProfile())
 		if peer := member.GetPeer(); peer != "" || member.GetInstallation() != "" {

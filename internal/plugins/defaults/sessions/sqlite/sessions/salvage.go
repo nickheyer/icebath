@@ -516,7 +516,7 @@ func (s *store) copyCanonical(ctx context.Context, source, output string, chunk 
 		return nil, carriedLedger{}, err
 	}
 	defer out.Close()
-	for _, ddl := range slices.Concat(tableFragments, keyIndexes(s.indexedKeys()...), searchFragments) {
+	for _, ddl := range slices.Concat(tableFragments(), keyIndexes(s.indexedKeys()...), searchFragments()) {
 		if _, err := out.ExecContext(ctx, ddl); err != nil {
 			return nil, carriedLedger{}, err
 		}

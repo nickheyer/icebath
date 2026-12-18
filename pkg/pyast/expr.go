@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 
@@ -422,14 +423,16 @@ func (p *parser) compareOpPair() (*Node, *Node) {
 	return opNode(k, t, last)[0], b
 }
 
-// Binary operator token mappings by precedence rule.
+// Binary operator token mappings by precedence rule, built on first use.
 var (
-	orOps    = map[string]Kind{"|": BitOr}
-	xorOps   = map[string]Kind{"^": BitXor}
-	andOps   = map[string]Kind{"&": BitAnd}
-	shiftOps = map[string]Kind{"<<": LShift, ">>": RShift}
-	sumOps   = map[string]Kind{"+": Add, "-": Sub}
-	termOps  = map[string]Kind{"*": Mult, "/": Div, "//": FloorDiv, "%": Mod, "@": MatMult}
+	orOps    = sync.OnceValue(func() map[string]Kind { return map[string]Kind{"|": BitOr} })
+	xorOps   = sync.OnceValue(func() map[string]Kind { return map[string]Kind{"^": BitXor} })
+	andOps   = sync.OnceValue(func() map[string]Kind { return map[string]Kind{"&": BitAnd} })
+	shiftOps = sync.OnceValue(func() map[string]Kind { return map[string]Kind{"<<": LShift, ">>": RShift} })
+	sumOps   = sync.OnceValue(func() map[string]Kind { return map[string]Kind{"+": Add, "-": Sub} })
+	termOps  = sync.OnceValue(func() map[string]Kind {
+		return map[string]Kind{"*": Mult, "/": Div, "//": FloorDiv, "%": Mod, "@": MatMult}
+	})
 )
 
 // binary parses a left-associative chain of BinOp nodes for operators in ops.
@@ -459,7 +462,7 @@ func (p *parser) bitwiseOr() *Node {
 	defer p.leave(2)
 	start := p.pos
 	if a := p.bitwiseXor(); a != nil {
-		return p.binary(start, a, orOps, p.bitwiseXor)
+		return p.binary(start, a, orOps(), p.bitwiseXor)
 	}
 	return nil
 }
@@ -472,7 +475,7 @@ func (p *parser) bitwiseXor() *Node {
 	defer p.leave(2)
 	start := p.pos
 	if a := p.bitwiseAnd(); a != nil {
-		return p.binary(start, a, xorOps, p.bitwiseAnd)
+		return p.binary(start, a, xorOps(), p.bitwiseAnd)
 	}
 	return nil
 }
@@ -485,7 +488,7 @@ func (p *parser) bitwiseAnd() *Node {
 	defer p.leave(2)
 	start := p.pos
 	if a := p.shiftExpr(); a != nil {
-		return p.binary(start, a, andOps, p.shiftExpr)
+		return p.binary(start, a, andOps(), p.shiftExpr)
 	}
 	return nil
 }
@@ -501,8 +504,8 @@ func (p *parser) shiftExpr() *Node {
 		// invalid_arithmetic: sum ('+'|'-'|'*'|'/'|'%'|'//'|'@') 'not' inversion
 		if p.sum() != nil {
 			t := p.tok()
-			_, add := sumOps[t.Text]
-			_, mult := termOps[t.Text]
+			_, add := sumOps()[t.Text]
+			_, mult := termOps()[t.Text]
 			if t.Kind == Op && (add || mult) {
 				p.pos++
 				if a := p.word("not"); a != nil {
@@ -518,7 +521,7 @@ func (p *parser) shiftExpr() *Node {
 		}
 	}
 	if a := p.sum(); a != nil {
-		return p.binary(start, a, shiftOps, p.sum)
+		return p.binary(start, a, shiftOps(), p.sum)
 	}
 	return nil
 }
@@ -531,7 +534,7 @@ func (p *parser) sum() *Node {
 	defer p.leave(2)
 	start := p.pos
 	if a := p.term(); a != nil {
-		return p.binary(start, a, sumOps, p.term)
+		return p.binary(start, a, sumOps(), p.term)
 	}
 	return nil
 }
@@ -559,7 +562,7 @@ func (p *parser) term() *Node {
 		}
 	}
 	if a := p.factor(); a != nil {
-		return p.binary(start, a, termOps, p.factor)
+		return p.binary(start, a, termOps(), p.factor)
 	}
 	return nil
 }

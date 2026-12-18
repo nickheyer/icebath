@@ -19,6 +19,9 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/logs"
 	"github.com/nickheyer/icebath/v2/internal/profile"
 	profilecli "github.com/nickheyer/icebath/v2/internal/profile/cli"
+	"github.com/nickheyer/icebath/v2/internal/skills"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/httpx"
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 	"github.com/nickheyer/icebath/v2/pkg/term"
 )
@@ -29,8 +32,13 @@ var errServiceStop = errors.New("the Windows service manager asked icebath to st
 // errProgramStop is the stop cause when icebath terminates its own run context internally.
 var errProgramStop = errors.New("icebath stopped itself")
 
-// Main runs the complete icebath process lifecycle with signal handling, error formatting, and exit codes using front (or headless when nil).
+// Main runs the complete icebath process lifecycle with signal handling, error formatting, and exit codes using front
+// (or headless when nil).
 func Main(front Frontend) {
+	// The program file is identified first, before a Windows service starts, while it is still the file this process runs.
+	skills.Pin()
+	// Name lookups go to the DNS servers the platform lists before anything connects.
+	httpx.ConfigureResolver()
 	proc.Main(func() {
 		signals := []os.Signal{os.Interrupt, syscall.SIGTERM}
 		if !signal.Ignored(syscall.SIGHUP) {
@@ -86,6 +94,10 @@ func handleSecondSignal(signals []os.Signal) {
 
 // Run parses icebath startup arguments, composes the headless kernel, and runs front (or headless CLI/server mode when front is nil).
 func Run(ctx context.Context, args []string, front Frontend) error {
+	// A caller that enters here identifies the program file first too.
+	skills.Pin()
+	// The file watch self-test works in a folder in the temporary folder, which it removes before this process ends.
+	defer fsx.EndWatchProof()
 	claimed := term.ClaimResumeToken()
 	flag, args, err := profilecli.Pick(args, os.Stderr)
 	if err != nil {
@@ -123,7 +135,8 @@ func Run(ctx context.Context, args []string, front Frontend) error {
 		}
 	}
 	startup.Logs(filepath.Join(dir, "logs"))
-	if len(args) > 0 && (args[0] == "-z" || args[0] == "--oneshot" || strings.HasPrefix(args[0], "--oneshot=") || strings.HasPrefix(args[0], "-z=")) {
+	if len(args) > 0 && (args[0] == "-z" || args[0] == "--oneshot" ||
+		strings.HasPrefix(args[0], "--oneshot=") || strings.HasPrefix(args[0], "-z=")) {
 		args = append([]string{"chat"}, args...)
 	}
 

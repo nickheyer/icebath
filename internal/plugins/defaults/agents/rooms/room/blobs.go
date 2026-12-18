@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/rs/zerolog/log"
@@ -20,8 +21,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
+
 // blobShape matches valid blob IDs (`blob_` plus 32 lowercase hex digits), also used as the blob filename.
-var blobShape = regexp.MustCompile(`^blob_[0-9a-f]{32}$`)
+var blobShape = lazyRegexp(`^blob_[0-9a-f]{32}$`)
 
 // Temporary filename prefixes inside the blob directory for uploads in flight and blobs pending deletion.
 const (
@@ -114,7 +120,7 @@ func (s *Store) lay(blob string, size int64, digest, staged string, data []byte)
 
 // scan verifies blob size and SHA-256 digest without following symlinks and returns length bytes from offset.
 func (s *Store) scan(blob string, size int64, digest string, offset, length int64) ([]byte, error) {
-	if !blobShape.MatchString(blob) {
+	if !blobShape().MatchString(blob) {
 		return nil, fmt.Errorf("%q is not a valid blob ID", blob)
 	}
 	file, err := openBlob(s.blobPath(blob))
@@ -165,8 +171,9 @@ func (s *Store) scan(blob string, size int64, digest string, offset, length int6
 
 // unlink deletes unreferenced blob files after their database deletion commits.
 func (s *Store) unlink(blobs []string) {
+	blobID := blobShape()
 	for _, blob := range blobs {
-		if !blobShape.MatchString(blob) {
+		if !blobID.MatchString(blob) {
 			continue
 		}
 		path := s.blobPath(blob)
@@ -189,10 +196,11 @@ func (s *Store) strays(ctx context.Context) (int, error) {
 	}
 	cutoff := time.Now().Add(-UploadTTL)
 	var named, left []string
+	blobID := blobShape()
 	for _, entry := range entries {
 		name := entry.Name()
 		switch {
-		case blobShape.MatchString(name):
+		case blobID.MatchString(name):
 			named = append(named, name)
 		case strings.HasPrefix(name, asidePrefix):
 			left = append(left, name)

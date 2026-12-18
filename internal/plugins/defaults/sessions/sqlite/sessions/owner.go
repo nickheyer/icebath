@@ -23,12 +23,12 @@ const ownerLogEvery = 30 * time.Second
 const heldHereText = "The session database is busy because another write in this icebath process has owned the lock for more than %s. The database " +
 	"is intact, so try again in a moment."
 
-// ladder lists internal store write-path and writer-fallback functions to skip when identifying caller callsites.
-var ladder = func() map[string]bool {
+// ladder returns the internal store write-path and writer-fallback functions to skip when identifying caller callsites.
+var ladder = sync.OnceValue(func() map[string]bool {
 	pkg := reflect.TypeFor[store]().PkgPath()
 	return map[string]bool{pkg + ".(*store).write": true, pkg + ".(*store).writeWithin": true, pkg + ".(*store).once": true,
 		pkg + ".(*store).read": true}
-}()
+})
 
 // site records caller program counters for a write request, resolving symbols only when logged without storing SQL or values.
 type site struct {
@@ -55,7 +55,7 @@ func (at site) String() string {
 	frames := runtime.CallersFrames(at.callers[:at.depth])
 	for {
 		frame, more := frames.Next()
-		if frame.Function != "" && !ladder[frame.Function] {
+		if frame.Function != "" && !ladder()[frame.Function] {
 			caller = unpackaged(frame.Function)
 			break
 		}
@@ -111,11 +111,11 @@ func occupantOf(db *sql.DB) (*owner, bool) {
 	return value.(*owner), true
 }
 
-// ownerLog tracks the last lock-holder warning timestamp per database path.
-var ownerLog = struct {
+// ownerLog tracks the last lock-holder warning timestamp per database path. The map is made by the first warning.
+var ownerLog struct {
 	sync.Mutex
 	at map[string]time.Time
-}{at: map[string]time.Time{}}
+}
 
 // hold marks site as owning the write lock on path and returns a release function.
 func hold(path string, at site) (release func()) {
@@ -139,6 +139,9 @@ func ownerDue(path string, now time.Time) bool {
 	defer ownerLog.Unlock()
 	if last, ok := ownerLog.at[path]; ok && now.Sub(last) < ownerLogEvery {
 		return false
+	}
+	if ownerLog.at == nil {
+		ownerLog.at = map[string]time.Time{}
 	}
 	ownerLog.at[path] = now
 	return true

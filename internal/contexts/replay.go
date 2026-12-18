@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"encoding/json"
 	"io"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -35,16 +34,16 @@ var confirmationPhrases = []string{"confirm forced restart", "confirm forced reb
 	"yes, delete everything", "confirm wipe", "confirm factory reset", "確認強制重開機", "確認強制重開", "確認重啟"}
 
 // interruptMarker matches trailing command/execution interruption markers.
-var interruptMarker = regexp.MustCompile(`(?i)^\[(?:command|execution) interrupted([^\n]*)\]$`)
+var interruptMarker = lazyRegexp(`(?i)^\[(?:command|execution) interrupted([^\n]*)\]$`)
 
 // interruptWord quickly pre-filters JSON envelopes that might contain an interruption marker.
-var interruptWord = regexp.MustCompile(`(?i)interrupted|\\u`)
+var interruptWord = lazyRegexp(`(?i)interrupted|\\u`)
 
 // Interrupted reports whether a tool result ends with an interruption marker (plain text or JSON envelope with non-zero exit_code).
 func Interrupted(content string) bool {
 	output := content
 	if strings.HasPrefix(strings.TrimLeftFunc(content, strs.Space), "{") {
-		if !interruptWord.MatchString(content) {
+		if !interruptWord().MatchString(content) {
 			return false
 		}
 		decoder := json.NewDecoder(strings.NewReader(content))
@@ -61,7 +60,7 @@ func Interrupted(content string) bool {
 	}
 	output = strings.TrimRightFunc(output, strs.Space)
 	output = output[strings.LastIndexByte(output, '\n')+1:]
-	match := interruptMarker.FindStringSubmatch(output)
+	match := interruptMarker().FindStringSubmatch(output)
 	if match == nil {
 		return false
 	}

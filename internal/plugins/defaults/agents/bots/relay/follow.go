@@ -21,8 +21,9 @@ import (
 
 // Cancellation reasons when icebath stops a delivery run internally
 const (
-	lostWhy = "Another icebath process claimed the message, so this run stopped."
-	heldWhy = "The profile folder is being moved, so the message is waiting until the move finishes."
+	lostWhy   = "Another icebath process claimed the message, so this run stopped."
+	heldWhy   = "The profile folder is being moved, so the message is waiting until the move finishes."
+	pausedWhy = "The profile is paused, so the message waits until it is resumed."
 )
 
 // Tracks a single claimed delivery from start to completion.
@@ -37,10 +38,10 @@ type follow struct {
 	mu                    sync.Mutex
 	run                   *runner.Run
 	began                 bool
-	// Stop reason, whether the stop was triggered by queue wait or user request, whether the claim was lost, and whether the run was halted
-	why          string
-	busy, asked  bool
-	lost, halted bool
+	// Stop reason, whether the stop was triggered by queue wait, user request, or a pause or folder move, whether the claim was lost, and whether the run was halted
+	why               string
+	busy, asked, held bool
+	lost, halted      bool
 }
 
 func newFollow(r *Relay, d mail.Delivery) *follow {
@@ -96,10 +97,10 @@ func (f *follow) leave() {
 }
 
 // Cancels the delivery run with the given reason; if the run has not started yet, stores the reason to cancel at dispatch.
-func (f *follow) stop(why string, busy, asked bool) {
+func (f *follow) stop(why string, busy, asked, held bool) {
 	f.mu.Lock()
 	if f.why == "" {
-		f.why, f.busy, f.asked = why, busy, asked
+		f.why, f.busy, f.asked, f.held = why, busy, asked, held
 	}
 	why = f.why
 	run := f.run
@@ -171,16 +172,16 @@ func (f *follow) answer(ctx context.Context) {
 	why := f.why
 	f.mu.Unlock()
 	if why != "" {
-		f.stop(why, false, false)
+		f.stop(why, false, false, false)
 	}
-	launched, err := r.store.Launch(context.WithoutCancel(ctx), d.ID, r.process, session, run.ID)
+	launched, err := r.store.Launch(context.WithoutCancel(ctx), d.ID, r.process(), session, run.ID)
 	if err != nil {
 		// Another process claimed the delivery or the store write failed; stop this run so the claim holder resolves it
 		log.Warn().Str("delivery", d.ID).Err(err).Msg("Could not record bot message run; stopping run")
 		f.mu.Lock()
 		f.lost = true
 		f.mu.Unlock()
-		f.stop(lostWhy, false, false)
+		f.stop(lostWhy, false, false, false)
 		if f.awaited(ctx) {
 			f.returned(ctx, run.Reply.Turn, guard)
 		}
@@ -327,18 +328,15 @@ func (f *follow) follow(ctx context.Context) bool {
 	}
 	begun := f.begun
 	for {
-		var shifted <-chan struct{}
-		if r.host != nil {
-			shifted = r.host.Shifted()
-		}
-		if begun != nil && r.host != nil && r.host.Held(d.Target) != "" {
-			f.stop(heldWhy, false, false)
+		shifted := r.host.Shifted()
+		if begun != nil && r.host.Held(d.Target) != "" {
+			f.stop(pausedWhy, false, false, true)
 		}
 		select {
 		case <-f.ended:
 			return true
 		case <-f.leaving:
-			f.stop(heldWhy, false, false)
+			f.stop(heldWhy, false, false, true)
 			select {
 			case <-f.ended:
 				return true
@@ -353,7 +351,7 @@ func (f *follow) follow(ctx context.Context) bool {
 		case <-begun:
 			// Queue wait timeout no longer applies once the reply starts
 			begun, due = nil, nil
-			if _, err := r.store.Begin(context.WithoutCancel(ctx), d.ID, r.process); err != nil {
+			if _, err := r.store.Begin(context.WithoutCancel(ctx), d.ID, r.process()); err != nil {
 				log.Warn().Str("delivery", d.ID).Err(err).Msg("Could not record reply start for bot message")
 			}
 		case <-due:
@@ -362,10 +360,13 @@ func (f *follow) follow(ctx context.Context) bool {
 			began := f.began
 			f.mu.Unlock()
 			if !began {
-				if r.paused(d.Target) {
-					f.stop(heldWhy, false, false)
-				} else {
-					f.stop(f.busyWhy(), true, false)
+				switch {
+				case r.host.Held(d.Target) != "":
+					f.stop(pausedWhy, false, false, true)
+				case r.paused(d.Target):
+					f.stop(heldWhy, false, false, true)
+				default:
+					f.stop(f.busyWhy(), true, false, false)
 				}
 			}
 		case <-renew.C:
@@ -379,7 +380,7 @@ func (f *follow) follow(ctx context.Context) bool {
 func (f *follow) renew(ctx context.Context) time.Duration {
 	r := f.relay
 	d := f.delivery
-	found, held, err := r.store.Renew(context.WithoutCancel(ctx), d.ID, r.process)
+	found, held, err := r.store.Renew(context.WithoutCancel(ctx), d.ID, r.process())
 	switch {
 	case err != nil:
 		log.Warn().Str("delivery", d.ID).Err(err).Msg("Could not renew claim on bot message")
@@ -388,9 +389,9 @@ func (f *follow) renew(ctx context.Context) time.Duration {
 		f.mu.Lock()
 		f.lost = true
 		f.mu.Unlock()
-		f.stop(lostWhy, false, false)
+		f.stop(lostWhy, false, false, false)
 	case found.Stop != "":
-		f.stop(found.Stop, false, true)
+		f.stop(found.Stop, false, true, false)
 	}
 	return renewEvery
 }
@@ -415,7 +416,10 @@ func (f *follow) conclude(ctx context.Context, reply runner.Reply) {
 // still the open tail of the session (the retry would merge into it), and a silent end after the bot wrote its answer elsewhere relays
 // those last words.
 func (f *follow) reconsider(ctx context.Context, ruled verdict, reply runner.Reply) verdict {
-	if ruled.again && !ruled.cut && reply.Halt != runner.HaltPaused && !(reply.Halt == runner.HaltAsked && reply.Failure == heldWhy) &&
+	f.mu.Lock()
+	held := f.held
+	f.mu.Unlock()
+	if ruled.again && !ruled.cut && reply.Halt != runner.HaltPaused && !(reply.Halt == runner.HaltAsked && held) &&
 		f.openTail(ctx, reply) {
 		return verdict{end: mail.End{Status: mail.Failed, Reason: reason(reply), Error: strs.Full(reply.Failure)}}
 	}
@@ -429,7 +433,7 @@ func (f *follow) reconsider(ctx context.Context, ruled verdict, reply runner.Rep
 
 // Releases the delivery back to the queue; cut indicates the process stopped before the reply began.
 func (f *follow) requeue(ctx context.Context, cut bool) {
-	if _, err := f.relay.store.Requeue(context.WithoutCancel(ctx), f.delivery.ID, f.relay.process, cut); err != nil {
+	if _, err := f.relay.store.Requeue(context.WithoutCancel(ctx), f.delivery.ID, f.relay.process(), cut); err != nil {
 		log.Warn().Str("delivery", f.delivery.ID).Err(err).Msg("Could not requeue bot message")
 	}
 }
@@ -438,7 +442,7 @@ func (f *follow) requeue(ctx context.Context, cut bool) {
 func (f *follow) end(ctx context.Context, end mail.End) {
 	d := f.delivery
 	end.Answer = f.answerOf(end)
-	done, err := f.relay.store.Finish(context.WithoutCancel(ctx), d.ID, f.relay.process, end)
+	done, err := f.relay.store.Finish(context.WithoutCancel(ctx), d.ID, f.relay.process(), end)
 	if err != nil {
 		log.Warn().Str("delivery", d.ID).Err(err).
 			Msg("Could not write bot message outcome; next process will resolve it")

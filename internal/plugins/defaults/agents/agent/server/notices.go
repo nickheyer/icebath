@@ -3,7 +3,6 @@ package server
 import (
 	"cmp"
 	"fmt"
-	"regexp"
 	"slices"
 	"strings"
 
@@ -27,7 +26,7 @@ const foldHead = "[IMPORTANT: %d background process results arrived while this s
 	"consolidated response; preserve failures and actionable results.]"
 
 // foldMark matches the head of a notice folded earlier, so folding again keeps one head.
-var foldMark = regexp.MustCompile(`^\[IMPORTANT: \d+ background process results arrived while this session was busy\.[^\]]*\]\n\n`)
+var foldMark = lazyRegexp(`^\[IMPORTANT: \d+ background process results arrived while this session was busy\.[^\]]*\]\n\n`)
 
 // noticeDisplay returns the transcript display mode of a notice row: a process or delegation result shows as its card when its
 // producer gave the card a line, any other notice as a plain machinery notice, and a process heartbeat not at all.
@@ -108,9 +107,10 @@ func completed(key string) []string {
 // waiting one's place.
 func (q queued) folded(waiting queued) queued {
 	ids := slices.Compact(slices.Sorted(slices.Values(append(completed(waiting.key), completed(q.key)...))))
+	head := foldMark()
 	body := func(text string) string {
 		text = strings.TrimSpace(text)
-		if mark := foldMark.FindStringIndex(text); mark != nil {
+		if mark := head.FindStringIndex(text); mark != nil {
 			return text[mark[1]:]
 		}
 		return text

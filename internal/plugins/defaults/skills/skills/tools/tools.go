@@ -193,14 +193,16 @@ func viewFailed(content string) bool {
 // Heading prefix appended to pruned tool summaries for skill safety guidance.
 const safetyRuleLead = "\n\n## Skill Safety Rule\n"
 
-// Matches older tool outputs demoted during history compaction.
-var demotedLine = regexp.MustCompile(`^\[[^\s\]]* output demoted at compaction: [\d,]+ chars preserved in session history\.`)
+// Matches older tool outputs demoted during history compaction, compiled on first use.
+var demotedLine = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^\[[^\s\]]* output demoted at compaction: [\d,]+ chars preserved in session history\.`)
+})
 
 // summarized reports whether content is already a compacted summary line (ignoring safety rules).
 func summarized(content string) bool {
 	s, _, _ := strings.Cut(content, safetyRuleLead)
 	return strings.HasPrefix(s, "[") && (strings.Contains(s, " chars)") || strings.Contains(s, " chars result)")) && utf8.RuneCountInString(s) < 400 ||
-		utf8.RuneCountInString(s) < 1_000 && demotedLine.MatchString(s)
+		utf8.RuneCountInString(s) < 1_000 && demotedLine().MatchString(s)
 }
 
 // scope constructs a skills.Scope bound to the tool call's config, surface, session, and secret prompt.

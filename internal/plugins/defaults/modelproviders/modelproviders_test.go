@@ -8,13 +8,14 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/models"
 	"github.com/nickheyer/icebath/v2/internal/plugins"
 	actualprovider "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/actual/provider"
+	alibabaprovider "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/alibaba/provider"
 	anthropicprovider "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/anthropic/provider"
-	geminiprovider "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/gemini/provider"
+	githubcopilotprovider "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/githubcopilot/provider"
+	googleprovider "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/google/provider"
 	kimicodingprovider "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/kimicoding/provider"
 	metaaiprovider "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/metaai/provider"
 	openaiprovider "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/openai/provider"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/router"
-	vertexprovider "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/vertex/provider"
 	xaiprovider "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/xai/provider"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
@@ -67,7 +68,7 @@ func TestDeclaredFormats(t *testing.T) {
 	}
 	for address, want := range map[string]string{"https://api.openai.com/v1": "openai", "https://api.x.ai/anthropic": "xai",
 		"https://gateway.example.test/anthropic": "anthropic", "https://api.kimi.com/coding/v1": "kimi-coding",
-		"https://generativelanguage.googleapis.com/v1beta": "gemini", "https://aiplatform.googleapis.com/v1beta1": "vertex"} {
+		"https://generativelanguage.googleapis.com/v1beta": "google", "https://aiplatform.googleapis.com/v1beta1": "google"} {
 		for _, folded := range []*provider.Registry{registry, reversed} {
 			if kind := folded.Claim(address).Kind.Name; kind != want {
 				t.Errorf("Claim(%q) names kind %q, want %q", address, kind, want)
@@ -109,11 +110,10 @@ func declaring(reverse bool) *provider.Registry {
 	steps := []func(){
 		func() { openaiprovider.Register(registry) },
 		func() { xaiprovider.Register(registry) },
-		func() { geminiprovider.Register(registry) },
+		func() { googleprovider.Register(registry) },
 		func() { kimicodingprovider.Register(registry) },
 		func() { actualprovider.Register(registry) },
 		func() { anthropicprovider.Register(registry) },
-		func() { vertexprovider.Register(registry) },
 		func() {
 			router.Register(&plugins.Registries{Provider: registry, Credentials: &credentials.Registry{}, Models: &models.Registry{}})
 		},
@@ -126,4 +126,31 @@ func declaring(reverse bool) *provider.Registry {
 		step()
 	}
 	return registry
+}
+
+// TestOneProviderPerMergedVendor verifies Alibaba, Copilot, and Google each register exactly one provider type.
+func TestOneProviderPerMergedVendor(t *testing.T) {
+	registry := &provider.Registry{}
+	alibabaprovider.Register(registry)
+	githubcopilotprovider.Register(registry)
+	googleprovider.Register(registry)
+
+	specs := registry.Specs()
+	got := make([]string, 0, len(specs))
+	for _, spec := range specs {
+		got = append(got, spec.Name)
+	}
+	slices.Sort(got)
+	want := []string{"alibaba", "copilot", "google"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("merged provider specs = %v, want %v", got, want)
+	}
+	for _, retired := range []string{
+		"alibaba-cn", "alibaba-coding-plan", "alibaba-coding-plan-cn", "alibaba-token-plan", "alibaba-token-plan-cn",
+		"qwen-oauth", "copilot-acp", "gemini", "codeassist", "antigravity", "vertex",
+	} {
+		if _, ok := registry.Spec(retired); ok {
+			t.Errorf("retired provider type %q is still registered", retired)
+		}
+	}
 }

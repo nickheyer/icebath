@@ -211,3 +211,8 @@
 "VISUAL LINE": "VISUAL LÍNEA"
 "recording @%s": "grabando @%s"
 "No match for %s.": "Sin coincidencias para %s."
+"%s is not a regular file.": "%s no es un archivo regular."
+"Some shortcuts were not applied. %s": "No se aplicaron algunos atajos. %s"
+"%s does not exist.": "%s no existe."
+"You do not have permission to open %s.": "No tienes permiso para abrir %s."
+"%s could not be opened.": "No se pudo abrir %s."

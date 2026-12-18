@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -43,18 +44,20 @@ type store struct {
 }
 
 // stores configures cache behavior per media kind.
-var stores = map[Kind]store{
-	Image: {folder: "images", types: map[string]string{"image/png": "png", "image/jpeg": "jpg", "image/jpg": "jpg", "image/webp": "webp", "image/gif": "gif"},
-		extensions: []string{"png", "jpg", "jpeg", "webp", "gif"}, fallback: "png", label: "Image", empty: "Image at {url} returned 0 bytes, so it was not cached.",
-		timeout: 60 * time.Second, max: 25 << 20},
-	Video: {folder: "videos", types: map[string]string{"video/mp4": "mp4", "video/webm": "webm", "video/quicktime": "mov", "video/x-matroska": "mkv"},
-		extensions: []string{"mp4", "webm", "mov", "mkv"}, fallback: "mp4", label: "Video", empty: "Video at {url} was empty (0 bytes).",
-		timeout: 180 * time.Second, max: 200 << 20},
-}
+var stores = sync.OnceValue(func() map[Kind]store {
+	return map[Kind]store{
+		Image: {folder: "images", types: map[string]string{"image/png": "png", "image/jpeg": "jpg", "image/jpg": "jpg", "image/webp": "webp", "image/gif": "gif"},
+			extensions: []string{"png", "jpg", "jpeg", "webp", "gif"}, fallback: "png", label: "Image", empty: "Image at {url} returned 0 bytes, so it was not cached.",
+			timeout: 60 * time.Second, max: 25 << 20},
+		Video: {folder: "videos", types: map[string]string{"video/mp4": "mp4", "video/webm": "webm", "video/quicktime": "mov", "video/x-matroska": "mkv"},
+			extensions: []string{"mp4", "webm", "mov", "mkv"}, fallback: "mp4", label: "Video", empty: "Video at {url} was empty (0 bytes).",
+			timeout: 180 * time.Second, max: MaxVideo},
+	}
+})
 
 // Dir returns the profile directory for kind's generated files, creating it if missing.
 func Dir(cfg *config.Config, kind Kind) (string, error) {
-	dir := filepath.Join(cfg.ProfileDir(cfg.Profile()), filepath.FromSlash(Generated), stores[kind].folder)
+	dir := filepath.Join(cfg.ProfileDir(cfg.Profile()), filepath.FromSlash(Generated), stores()[kind].folder)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
 	}
@@ -84,8 +87,12 @@ func safe(prefix string) string {
 	return prefix
 }
 
-// Save writes data to a new cache file for kind and returns its path.
+// Save writes data to a new cache file for kind and returns its path, refusing payloads larger than the kind's byte cap.
 func (j *Job) Save(kind Kind, data []byte, prefix, extension string) (string, error) {
+	s := stores()[kind]
+	if s.max > 0 && int64(len(data)) > s.max {
+		return "", fmt.Errorf("%s exceeds the %dMB cap, so it was not cached.", s.label, s.max>>20)
+	}
 	path, err := j.path(kind, prefix, extension)
 	if err != nil {
 		return "", err
@@ -165,7 +172,7 @@ type Fetch struct {
 // Download decodes a data URL or fetches raw over HTTP(S) into a new cache file for kind, cleaning up partial files on error.
 // It manually follows up to 5 redirects, checking SSRF rules per hop and stripping credentials and custom headers on cross-origin hops.
 func (j *Job) Download(ctx context.Context, kind Kind, raw string, f Fetch) (string, error) {
-	s := stores[kind]
+	s := stores()[kind]
 	if f.Prefix == "" {
 		f.Prefix = string(kind)
 	}
@@ -198,8 +205,7 @@ func (j *Job) Download(ctx context.Context, kind Kind, raw string, f Fetch) (str
 			if web.AlwaysBlocked(current) {
 				return "", fmt.Errorf("%s URL targets an always-blocked address: %s", s.label, current)
 			}
-			client = &http.Client{Transport: httpx.Transport(j.Config.Getenv), Timeout: f.Timeout,
-				CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+			client = web.Guarded(j.Config, f.Timeout, false, web.Policy{Private: true})
 		} else {
 			if !web.SafeURL(j.Config, current) {
 				return "", fmt.Errorf("%s URL failed the SSRF safety check: %s", s.label, current)

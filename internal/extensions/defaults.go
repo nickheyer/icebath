@@ -131,13 +131,13 @@ func writeGiven(cfg *config.Config, names []string) error {
 }
 
 // Seed provisions default extensions asynchronously after a new profile is created.
-func (h *Extensions) Seed(making profile.Making) ([]string, error) {
+func (h *Extensions) Seed(_ context.Context, making profile.Making) ([]string, error) {
 	h.attend(making.Profile)
 	return nil, nil
 }
 
-// Use starts managing a profile when a window or session switches to it.
-func (h *Extensions) Use(name string) error {
+// Use starts managing a profile when a window or session switches to it. The work runs in the background under the host's context.
+func (h *Extensions) Use(_ context.Context, name string) error {
 	h.attend(name)
 	return nil
 }

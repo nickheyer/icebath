@@ -606,9 +606,6 @@ const forgetKept = 256 * 1024
 // leading NUL ('2').
 const Dropped = "\x00"
 
-// Write rejected because the pending line exceeds typedKept.
-var errLong = fmt.Errorf("Input rejected: line exceeds the %d-byte limit; send Enter before exceeding that length.", typedKept)
-
 // Earlier parses a job's stdin history into the intact tail, deduplicated earlier lines, and trim/truncation flags.
 func Earlier(sent string) (kept string, earlier []string, dropped, forgot bool) {
 	rest, ok := strings.CutPrefix(sent, Dropped)
@@ -647,8 +644,10 @@ func (r *Jobs) write(j *Job, id, data string, allow Allow) *Report {
 	j.typing.Lock()
 	defer j.typing.Unlock()
 	return r.stdin(j, id, func(p *ptyProc) error {
+		// The pending line would exceed typedKept, so none of the data is written.
 		if len(lineInProgress(j.typed, data)) > typedKept {
-			return errLong
+			return fmt.Errorf("The input was not sent because the line exceeds the %d-byte limit. Send Enter before the line reaches "+
+				"that length.", typedKept)
 		}
 		if allow != nil && !allow(j.typed, data, j.Cwd) {
 			return errRefused

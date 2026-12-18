@@ -70,27 +70,32 @@ const (
 	Logs = "logs"
 )
 
-// Display title and sort order for standard report sections.
-var headings = map[string]struct {
+// sectionHeading is a standard report section's display title and sort order.
+type sectionHeading struct {
 	title string
 	order int
-}{
-	Icebath:    {"icebath", 10},
-	Computer:   {"This computer", 20},
-	Profiles:   {"Profiles", 30},
-	Server:     {"Server", 40},
-	Models:     {"Models", 50},
-	Sessions:   {"Sessions", 60},
-	Chats:      {"Chat apps", 70},
-	Automation: {"Automation", 80},
-	Tools:      {"Tools", 90},
-	Extensions: {"Extensions", 100},
-	Voice:      {"Voice", 110},
-	Media:      {"Images and video", 120},
-	Safety:     {"Safety", 130},
-	Settings:   {"Settings changed", 140},
-	Logs:       {"Logs", 150},
 }
+
+// Display title and sort order for standard report sections.
+var headings = sync.OnceValue(func() map[string]sectionHeading {
+	return map[string]sectionHeading{
+		Icebath:    {"icebath", 10},
+		Computer:   {"This computer", 20},
+		Profiles:   {"Profiles", 30},
+		Server:     {"Server", 40},
+		Models:     {"Models", 50},
+		Sessions:   {"Sessions", 60},
+		Chats:      {"Chat apps", 70},
+		Automation: {"Automation", 80},
+		Tools:      {"Tools", 90},
+		Extensions: {"Extensions", 100},
+		Voice:      {"Voice", 110},
+		Media:      {"Images and video", 120},
+		Safety:     {"Safety", 130},
+		Settings:   {"Settings changed", 140},
+		Logs:       {"Logs", 150},
+	}
+})
 
 // Section groups related status rows under a single heading.
 type Section struct {
@@ -253,7 +258,7 @@ type Windows interface {
 
 // Standard reports whether name is one of the report's standard sections, which every process's features share.
 func Standard(name string) bool {
-	_, ok := headings[name]
+	_, ok := headings()[name]
 	return ok
 }
 
@@ -437,12 +442,13 @@ func asked(ctx context.Context, registrant Registrant, ask Ask) (sections []Sect
 func merged(answers [][]Section, only string, form Form, secrets []string) []Section {
 	var out []Section
 	at := map[string]int{}
+	named := headings()
 	for _, sections := range answers {
 		for _, section := range sections {
 			if only != "" && section.Name != only {
 				continue
 			}
-			if heading, ok := headings[section.Name]; ok {
+			if heading, ok := named[section.Name]; ok {
 				section.Title, section.Order = heading.title, heading.order
 			}
 			section.Title = cmp.Or(section.Title, section.Name)
@@ -476,7 +482,7 @@ func Chosen(cfg *config.Config, key string) string {
 // Named returns standard report sections in display order.
 func Named() []Section {
 	var out []Section
-	for name, heading := range headings {
+	for name, heading := range headings() {
 		out = append(out, Section{Name: name, Title: heading.title, Order: heading.order})
 	}
 	slices.SortFunc(out, func(a, b Section) int { return cmp.Compare(a.Order, b.Order) })

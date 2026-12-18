@@ -66,22 +66,22 @@ func (s *service) Greet(ctx context.Context, hello server.Hello) (proto.Message,
 	part := &agentv1.HelloPart{}
 	asked := map[string]bool{}
 	for _, id := range slices.Sorted(maps.Keys(hello.Watermarks)) {
-		replay := s.replay(ctx, hello, id)
+		replay, resolved := s.replay(ctx, hello, id)
 		part.Sessions = append(part.Sessions, replay)
 		if replay.GetError() != "" {
 			continue
 		}
 		// The prompts are read after the events, so a prompt raised meanwhile is listed even when its event was not replayed.
-		open := s.agent.Events(id, replayCursor{sequence: replay.GetLatest(), epoch: replay.GetEpoch()})
+		open := s.agent.Events(resolved, replayCursor{sequence: replay.GetLatest(), epoch: replay.GetEpoch()})
 		for _, approval := range open.GetApprovals().GetPending() {
 			if key := "approval:" + approval.GetId(); !asked[key] {
 				asked[key] = true
-				part.OpenRequests = append(part.OpenRequests, &agentv1.OpenRequest{SessionId: id, Kind: "approval", Approval: approval})
+				part.OpenRequests = append(part.OpenRequests, &agentv1.OpenRequest{SessionId: resolved, Kind: "approval", Approval: approval})
 			}
 		}
 		if questions := open.GetQuestions(); questions.GetId() != "" && !asked["questions:"+questions.GetId()] {
 			asked["questions:"+questions.GetId()] = true
-			part.OpenRequests = append(part.OpenRequests, &agentv1.OpenRequest{SessionId: id, Kind: "questions", Questions: questions})
+			part.OpenRequests = append(part.OpenRequests, &agentv1.OpenRequest{SessionId: resolved, Kind: "questions", Questions: questions})
 		}
 	}
 	// Oldest first: approvals carry the time they stop waiting, and a question batch waits without one, so it sorts last.
@@ -94,50 +94,61 @@ func (s *service) Greet(ctx context.Context, hello server.Hello) (proto.Message,
 	return part, nil
 }
 
-// replay returns what one session named in a hello missed after the client's cursor.
-func (s *service) replay(ctx context.Context, hello server.Hello, id string) *agentv1.SessionReplay {
+// replay returns what one session named in a hello missed after the client's cursor, along with the resolved session ID after
+// following any in-profile compaction continuation.
+func (s *service) replay(ctx context.Context, hello server.Hello, id string) (*agentv1.SessionReplay, string) {
 	replay := &agentv1.SessionReplay{SessionId: id}
 	after := hello.Watermarks[id]
 	if id == "" || after < 0 {
 		replay.Error = replayInvalid
-		return replay
+		return replay, id
 	}
 	profile := cmp.Or(hello.Profiles[id], hello.Profile)
 	settings, err := server.Profile(ctx, s.agent.config, profile)
 	if err != nil {
 		replay.Error = replayDenied
-		return replay
+		return replay, id
 	}
 	// The hello's own map names the profile, so a connection whose ticket is for one profile is held to it here, as its requests are:
 	// a sibling profile the ticket does not reach is a mismatch for that session only.
 	if !server.Reaches(ctx, settings.Profile()) {
 		replay.Error = replayMismatch
-		return replay
+		return replay, id
 	}
 	store, err := s.agent.store()
 	if err != nil {
 		replay.Error = replayDenied
-		return replay
+		return replay, id
 	}
 	session, err := store.Get(ctx, id)
 	switch {
 	case errors.Is(err, sessions.ErrNotFound):
 		replay.Error = replayNotFound
-		return replay
+		return replay, id
 	case err != nil:
 		replay.Error = replayDenied
-		return replay
+		return replay, id
 	case session.GetProfile() != settings.Profile():
 		replay.Error = replayMismatch
-		return replay
+		return replay, id
 	}
-	page := s.agent.Events(id, replayCursor{sequence: uint64(after), epoch: hello.Epochs[id]})
+	resolved := id
+	if r := s.agent.serving(ctx, id); r != nil {
+		if r.profileName() == settings.Profile() {
+			resolved = r.sessionID()
+		}
+	} else if session.GetEndReason() == sessions.EndCompression {
+		if next, crossed, err := sessionTipInProfile(ctx, store, session); err == nil && !crossed {
+			resolved = next.GetId()
+		}
+	}
+	page := s.agent.Events(resolved, replayCursor{sequence: uint64(after), epoch: hello.Epochs[id]})
 	replay.Events, replay.Latest, replay.Epoch, replay.Truncated, replay.Busy = page.GetEvents(), page.GetLatest(), page.GetEpoch(),
 		page.GetTruncated(), page.GetBusy()
 	if replay.Truncated {
 		replay.Events = nil
 	}
-	return replay
+	return replay, resolved
 }
 
 // answering is implemented by a window tracker that knows which windows answer prompts.
@@ -150,10 +161,7 @@ type answering interface {
 // attached, such as a code editor, answers through its own protocol. Requires r.mu.
 func (a *Agent) answerable(r *run) bool {
 	a.mu.Lock()
-	var windows Windows
-	if a.life != nil {
-		windows = a.life.windows
-	}
+	windows := a.life.windows
 	a.mu.Unlock()
 	declared, ok := windows.(answering)
 	for client := range r.life.clients {

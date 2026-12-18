@@ -138,6 +138,8 @@ func carriedValues(was, now map[string]any) map[string]any {
 // followWaits updates or drops armed account-reset retry timers for the changed provider or account.
 func (a *Agent) followWaits(profile string, change provider.Change) int {
 	var dropped []string
+	var renamed []armedWait
+	self := a.processKey()
 	a.storeWaits(profile, func(waits []armedWait) []armedWait {
 		var kept []armedWait
 		for _, w := range waits {
@@ -149,9 +151,15 @@ func (a *Agent) followWaits(profile string, change provider.Change) int {
 				dropped = append(dropped, w.Session)
 			case change.Account == "":
 				w.Provider = change.To
+				if w.Owner == self {
+					renamed = append(renamed, w)
+				}
 				kept = append(kept, w)
 			default:
 				w.Account = change.To
+				if w.Owner == self {
+					renamed = append(renamed, w)
+				}
 				kept = append(kept, w)
 			}
 		}
@@ -159,11 +167,17 @@ func (a *Agent) followWaits(profile string, change provider.Change) int {
 	})
 	for _, id := range dropped {
 		a.waits.mu.Lock()
-		timer := a.waits.timers[id]
+		armed := a.waits.timers[id]
 		delete(a.waits.timers, id)
+		delete(a.waits.tokens, id)
 		a.waits.mu.Unlock()
-		if timer != nil {
-			timer.Stop()
+		if armed != nil {
+			armed.timer.Stop()
+		}
+	}
+	for _, w := range renamed {
+		if a.waits.armed(w.Session) {
+			a.arm(w)
 		}
 	}
 	return len(dropped)

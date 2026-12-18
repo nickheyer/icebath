@@ -3,12 +3,19 @@ package term
 import (
 	"regexp"
 	"strings"
+	"sync"
 	"unicode/utf8"
 )
 
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
+
 // escapes matches ECMA-48 escape sequences and 7-bit/8-bit C1 control sequences (including mixed 7-bit/8-bit string terminators).
 // Unterminated OSC/DCS/APC/PM/SOS sequences strip only their introducer prefix, and ESC followed by bytes outside 0x20-0x7E is preserved.
-var escapes = regexp.MustCompile(
+// It is compiled on first use.
+var escapes = lazyRegexp(
 	`(?:\x1b\]|\x{9d})[\s\S]*?(?:\x07|\x1b\\|\x{9c})|` +
 		`(?:\x1b[PX^_]|[\x{90}\x{98}\x{9e}\x{9f}])[\s\S]*?(?:\x1b\\|\x{9c})|` +
 		`(?:\x1b\[|\x{9b})[\x30-\x3f]*[\x20-\x2f]*[\x40-\x7e]|` +
@@ -16,15 +23,16 @@ var escapes = regexp.MustCompile(
 		`[\x{80}-\x{9f}]`,
 )
 
-// scrubbed matches CSI sequences and OSC sequences (terminated or truncated at BEL, ESC, or EOF, e.g. from killed secret tools).
-var scrubbed = regexp.MustCompile(`\x1b(?:\[[0-9;?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)?)`)
+// scrubbed matches CSI sequences and OSC sequences (terminated or truncated at BEL, ESC, or EOF, e.g. from killed secret tools). It is
+// compiled on first use.
+var scrubbed = lazyRegexp(`\x1b(?:\[[0-9;?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)?)`)
 
 // StripANSI removes ANSI escape sequences and C1 controls from text, returning clean strings unchanged.
 func StripANSI(text string) string {
 	if !strings.ContainsFunc(text, escaping) {
 		return text
 	}
-	return escapes.ReplaceAllLiteralString(text, "")
+	return escapes().ReplaceAllLiteralString(text, "")
 }
 
 // escaping reports whether r is ESC or a C1 control.
@@ -37,7 +45,7 @@ func ScrubANSI(text string) string {
 	if !strings.ContainsRune(text, 0x1b) {
 		return text
 	}
-	return scrubbed.ReplaceAllLiteralString(text, "")
+	return scrubbed().ReplaceAllLiteralString(text, "")
 }
 
 // SanitizeDisplay returns text safe for terminal display by stripping ANSI sequences, normalizing CR/CRLF to LF,

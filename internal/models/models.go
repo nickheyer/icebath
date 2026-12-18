@@ -206,6 +206,8 @@ type Models struct {
 	kinds map[string]kindOf
 	// tally tracks guard warning and response counts in this process.
 	tally tally
+	// told is the startup check that tells which configured models their provider no longer serves (retired.go).
+	told telling
 }
 
 // New creates a Models host and registers its configuration and built-in guards.

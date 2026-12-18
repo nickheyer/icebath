@@ -5,7 +5,6 @@ import (
 	"encoding/hex"
 	"fmt"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -79,28 +78,36 @@ func documentKind(content string) string {
 	return ""
 }
 
-// Default file extensions for document kinds when the URL omits an extension.
-var extensions = map[string]string{
-	"PDF document":    ".pdf",
-	"RTF document":    ".rtf",
-	"SQLite database": ".sqlite",
+// kindExtension returns the default file extension for a document kind when the URL omits an extension, or "" for other kinds.
+func kindExtension(kind string) string {
+	switch kind {
+	case "PDF document":
+		return ".pdf"
+	case "RTF document":
+		return ".rtf"
+	case "SQLite database":
+		return ".sqlite"
+	}
+	return ""
 }
 
+// Inline base64 data-URL images as a markdown image, in parentheses, and bare, each compiled on first use.
 var (
-	markdownImage = regexp.MustCompile(`!\[([^\]]*)\]\(\s*data:image/[^;]+;base64,[A-Za-z0-9+/=\s]+\)`)
-	bracedImage   = regexp.MustCompile(`\(\s*data:image/[^;]+;base64,[A-Za-z0-9+/=\s]+\)`)
-	bareImage     = regexp.MustCompile(`data:image/[^;]+;base64,[A-Za-z0-9+/=]+`)
+	markdownImage = lazyRegexp(`!\[([^\]]*)\]\(\s*data:image/[^;]+;base64,[A-Za-z0-9+/=\s]+\)`)
+	bracedImage   = lazyRegexp(`\(\s*data:image/[^;]+;base64,[A-Za-z0-9+/=\s]+\)`)
+	bareImage     = lazyRegexp(`data:image/[^;]+;base64,[A-Za-z0-9+/=]+`)
 )
 
 // images replaces inline base64 data-URL images with [IMAGE] placeholders.
 func images(text string) string {
-	text = markdownImage.ReplaceAllStringFunc(text, func(match string) string {
-		if alt := strings.TrimSpace(markdownImage.FindStringSubmatch(match)[1]); alt != "" {
+	markdown := markdownImage()
+	text = markdown.ReplaceAllStringFunc(text, func(match string) string {
+		if alt := strings.TrimSpace(markdown.FindStringSubmatch(match)[1]); alt != "" {
 			return "[IMAGE: " + alt + "]"
 		}
 		return "[IMAGE]"
 	})
-	return bareImage.ReplaceAllString(bracedImage.ReplaceAllString(text, "[IMAGE]"), "[IMAGE]")
+	return bareImage().ReplaceAllString(bracedImage().ReplaceAllString(text, "[IMAGE]"), "[IMAGE]")
 }
 
 // truncate enforces character limits on extracted pages and updates truncation metrics.

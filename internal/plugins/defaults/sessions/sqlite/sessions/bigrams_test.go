@@ -52,7 +52,7 @@ func TestTheBigramIndexFindsWordsInsideRuns(t *testing.T) {
 	defer db.Close()
 	db.SetMaxOpenConns(1)
 	if _, err := db.ExecContext(ctx, `CREATE TABLE messages (id INTEGER PRIMARY KEY, session_id TEXT, role TEXT, content TEXT, tool_name TEXT,
-		tool_calls TEXT); CREATE TABLE state_meta (key TEXT PRIMARY KEY, value TEXT);`+bigramSchema); err != nil {
+		tool_calls TEXT); CREATE TABLE state_meta (key TEXT PRIMARY KEY, value TEXT);`+bigramSchema()); err != nil {
 		t.Fatal(err)
 	}
 	for _, row := range []struct {

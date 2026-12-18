@@ -313,9 +313,9 @@ func idctColsGo(dst, src []int32, n int, rnd int32, shift int, lo, hi int32) {
 	}
 }
 
-// transMatrix32 is the basis matrix at the width the kernels broadcast from.
-var transMatrix32 = func() [32][32]int32 {
-	var m [32][32]int32
+// transMatrix32 builds the basis matrix at the width the kernels broadcast from. dspInit builds it once, for the kernels that read it.
+func transMatrix32() *[32][32]int32 {
+	m := new([32][32]int32)
 
 	for j, row := range transMatrix {
 		for i, v := range row {
@@ -324,7 +324,7 @@ var transMatrix32 = func() [32][32]int32 {
 	}
 
 	return m
-}()
+}
 
 // transposeBlock writes the transpose of an n by n block.
 func transposeBlock(dst, src []int32, n int) {

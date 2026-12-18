@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 
 	tea "charm.land/bubbletea/v2"
@@ -66,7 +67,7 @@ func (s screens) Screens(conn *connect.Client) []tui.Screen {
 			Slash:   []string{"keys"},
 			Aliases: []string{"keybindings"},
 			Usage:   "[words to search | edit | export [file] | import <file> | reload | reset | option on|off | vi on|off]",
-			Actions: leaderKeys,
+			Actions: leaderKeys(),
 			Open:    func(kit *tui.Kit, argument string) tea.Cmd { return keysCommand(kit, settings, argument) },
 			Follows: map[string]func(*tui.Kit, string) tea.Cmd{
 				appconfig.Option: func(_ *tui.Kit, value string) tea.Cmd {
@@ -144,11 +145,13 @@ func themed() map[string]func(*tui.Kit, string) tea.Cmd {
 }
 
 // backdropSizes maps config size names to brand sizes.
-var backdropSizes = map[string]brand.Size{appconfig.SizeLarge: brand.Large, appconfig.SizeMedium: brand.Medium, appconfig.SizeSmall: brand.Small}
+var backdropSizes = sync.OnceValue(func() map[string]brand.Size {
+	return map[string]brand.Size{appconfig.SizeLarge: brand.Large, appconfig.SizeMedium: brand.Medium, appconfig.SizeSmall: brand.Small}
+})
 
 // slotOf maps a backdrop config entry to its brand slot.
 func slotOf(picture appconfig.Backdrop) brand.Slot {
-	return brand.Slot{Logo: picture.Logo, Size: backdropSizes[picture.Size]}
+	return brand.Slot{Logo: picture.Logo, Size: backdropSizes()[picture.Size]}
 }
 
 // scalar unmarshals a trimmed YAML string scalar.

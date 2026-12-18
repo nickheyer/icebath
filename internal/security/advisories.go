@@ -8,6 +8,7 @@ import (
 	"runtime/debug"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/osv"
@@ -43,12 +44,17 @@ func builtin() []Component {
 }
 
 // release matches Go toolchain release tags in OSV format (for example, go1.27rc1).
-var release = regexp.MustCompile(`^go(\d+)\.(\d+)(?:\.(\d+))?(?:(rc|beta)(\d+))?$`)
+var release = lazyRegexp(`^go(\d+)\.(\d+)(?:\.(\d+))?(?:(rc|beta)(\d+))?$`)
+
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 // toolchain converts a Go toolchain version string to OSV semver format, or "" for dev builds.
 func toolchain(version string) string {
 	version, _, _ = strings.Cut(version, " ")
-	m := release.FindStringSubmatch(version)
+	m := release().FindStringSubmatch(version)
 	if m == nil {
 		return ""
 	}

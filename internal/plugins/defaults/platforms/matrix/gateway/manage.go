@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"maunium.net/go/mautrix"
@@ -48,9 +49,11 @@ type Diagnostics struct {
 	CryptoStore      string
 }
 
-// presences maps accepted presence words to Matrix presence states.
-var presences = map[string]event.Presence{"online": event.PresenceOnline, "offline": event.PresenceOffline,
-	"unavailable": event.PresenceUnavailable, "away": event.PresenceUnavailable, "idle": event.PresenceUnavailable}
+// presences returns the map from accepted presence words to Matrix presence states.
+var presences = sync.OnceValue(func() map[string]event.Presence {
+	return map[string]event.Presence{"online": event.PresenceOnline, "offline": event.PresenceOffline,
+		"unavailable": event.PresenceUnavailable, "away": event.PresenceUnavailable, "idle": event.PresenceUnavailable}
+})
 
 // CreateRoom creates a room with the bot as creator.
 func (a *account) CreateRoom(ctx context.Context, spec RoomSpec) (string, error) {
@@ -94,7 +97,7 @@ func (a *account) Invite(ctx context.Context, room, user string) error {
 
 // Presence sets the account's presence and status message.
 func (a *account) Presence(ctx context.Context, state, status string) error {
-	presence, ok := presences[strings.ToLower(strings.TrimSpace(state))]
+	presence, ok := presences()[strings.ToLower(strings.TrimSpace(state))]
 	if !ok {
 		return errors.New("Presence must be online, offline, or unavailable.")
 	}

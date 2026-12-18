@@ -3,6 +3,7 @@ package redact
 import (
 	"slices"
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 
@@ -11,21 +12,32 @@ import (
 
 var (
 	// Commands that print environment variables.
-	envDumps = map[string]bool{"env": true, "printenv": true, "set": true, "export": true, "declare": true}
+	envDumps = sync.OnceValue(func() map[string]bool {
+		return map[string]bool{"env": true, "printenv": true, "set": true, "export": true, "declare": true}
+	})
 	// File-reading commands (including PowerShell Get-Content / gc), plus commands taking a pattern or script as their first non-flag argument.
-	fileReaders = map[string]bool{"cat": true, "head": true, "tail": true, "type": true, "bat": true, "less": true, "more": true, "nl": true,
-		"zcat": true, "tac": true, "view": true, "batcat": true, "grep": true, "awk": true, "sed": true, "get-content": true, "gc": true}
-	patternFirst = map[string]bool{"grep": true, "awk": true, "sed": true}
+	fileReaders = sync.OnceValue(func() map[string]bool {
+		return map[string]bool{"cat": true, "head": true, "tail": true, "type": true, "bat": true, "less": true, "more": true, "nl": true,
+			"zcat": true, "tac": true, "view": true, "batcat": true, "grep": true, "awk": true, "sed": true, "get-content": true,
+			"gc": true}
+	})
+	patternFirst = sync.OnceValue(func() map[string]bool { return map[string]bool{"grep": true, "awk": true, "sed": true} })
 	// Shell startup files that commonly export secrets.
-	shellRC = map[string]bool{".bashrc": true, ".bash_profile": true, ".bash_login": true, ".profile": true, ".zshrc": true, ".zprofile": true,
-		".zlogin": true, ".zshenv": true}
+	shellRC = sync.OnceValue(func() map[string]bool {
+		return map[string]bool{".bashrc": true, ".bash_profile": true, ".bash_login": true, ".profile": true, ".zshrc": true,
+			".zprofile": true, ".zlogin": true, ".zshenv": true}
+	})
 	// Single-file home-directory credential stores (netrc, pgpass, npmrc, pypirc, git-credentials).
-	homeCredentials = map[string]bool{".netrc": true, "_netrc": true, ".pgpass": true, ".npmrc": true, ".pypirc": true, ".git-credentials": true}
+	homeCredentials = sync.OnceValue(func() map[string]bool {
+		return map[string]bool{".netrc": true, "_netrc": true, ".pgpass": true, ".npmrc": true, ".pypirc": true, ".git-credentials": true}
+	})
 )
 
 // envTemplates are the suffix words of environment files that document the variables a project needs, or hold its defaults, without
 // holding secret values.
-var envTemplates = map[string]bool{"example": true, "sample": true, "template": true, "dist": true, "defaults": true, "schema": true}
+var envTemplates = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{"example": true, "sample": true, "template": true, "dist": true, "defaults": true, "schema": true}
+})
 
 // EnvFile reports whether name, a file's base name, is an environment file that holds secrets: .env, the direnv .envrc, or .env for an
 // environment (.env.local, .env.production), but not a template (.env.example, .env.sample, .env.template, .env.dist, .env.local.example).
@@ -39,7 +51,7 @@ func EnvFile(name string) bool {
 	if !ok || rest == "" {
 		return false
 	}
-	return !slices.ContainsFunc(strings.Split(rest, "."), func(word string) bool { return envTemplates[word] })
+	return !slices.ContainsFunc(strings.Split(rest, "."), func(word string) bool { return envTemplates()[word] })
 }
 
 // Command redacts shell command output for profile.
@@ -153,7 +165,7 @@ func segments(command string) []string {
 // EnvDump reports whether any segment of command invokes an environment-printing command.
 func EnvDump(command string) bool {
 	for _, segment := range segments(command) {
-		if envDumps[firstWord(segment)] {
+		if envDumps()[firstWord(segment)] {
 			return true
 		}
 	}
@@ -196,7 +208,7 @@ func firstWord(segment string) string {
 				state = 'a'
 			}
 		case '\\':
-			// Inside double quotes, only backslash and double quote are escaped; other backslashes are literal.
+			// Inside double quotes, only backslash and double quote are escaped, and other backslashes are literal.
 			if escapedIn == '"' && c != '\\' && c != '"' {
 				word.WriteByte('\\')
 			}
@@ -235,18 +247,19 @@ func readsSecret(command string, secretFile func(path string) bool) bool {
 			continue
 		}
 		reader := pyLower(words[0][strings.LastIndex(words[0], "/")+1:])
-		if !fileReaders[reader] {
+		if !fileReaders()[reader] {
 			continue
 		}
+		pattern := patternFirst()[reader]
 		var paths []string
 		for _, word := range words[1:] {
 			if !strings.HasPrefix(word, "-") {
 				paths = append(paths, word)
-			} else if value, ok := colonBound(word); ok && !patternFirst[reader] {
+			} else if value, ok := colonBound(word); ok && !pattern {
 				paths = append(paths, value)
 			}
 		}
-		if patternFirst[reader] && len(paths) > 0 {
+		if pattern && len(paths) > 0 {
 			paths = paths[1:]
 		}
 		if slices.ContainsFunc(paths, secretFile) {
@@ -301,7 +314,7 @@ func SecretFile(path string, icebath []string, under func(path, root string) boo
 		return false
 	}
 	last := parts[len(parts)-1]
-	if EnvFile(last) || shellRC[last] || homeCredentials[last] {
+	if EnvFile(last) || shellRC()[last] || homeCredentials()[last] {
 		return true
 	}
 	if len(parts) >= 2 && parts[len(parts)-2] == ".aws" && (last == "credentials" || last == "config") {

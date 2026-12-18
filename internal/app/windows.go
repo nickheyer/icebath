@@ -2,6 +2,7 @@ package app
 
 import (
 	"path/filepath"
+	"slices"
 
 	"github.com/rs/zerolog/log"
 
@@ -10,15 +11,19 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// File storing saved window layouts keyed by start profile and server address.
+// File storing saved window layouts keyed by start profile, server address, and launch folder.
 const layoutsFile = "layouts.json"
 
-// layoutsPath returns the path to the layouts file.
+// layoutsPath returns the path to the layouts file, or empty without a seated host directory.
 func (a *App) layoutsPath() string {
-	return filepath.Join(a.hostDir(), layoutsFile)
+	dir := a.hostDir()
+	if dir == "" {
+		return ""
+	}
+	return filepath.Join(dir, layoutsFile)
 }
 
-// layoutKey returns the layout storage key for the initial profile and server address.
+// layoutKey returns the global preference layout key for the initial profile and server address.
 func (a *App) layoutKey() string {
 	if a.started == "" {
 		return a.home
@@ -26,27 +31,76 @@ func (a *App) layoutKey() string {
 	return state.Address(a.started) + " " + a.home
 }
 
-// windows returns the saved layout for the current layoutKey, or nil if absent or unreadable.
+// spaceLayoutKey returns the workspace layout key scoped to the launch folder for local runs.
+func (a *App) spaceLayoutKey() string {
+	key := a.layoutKey()
+	if a.away || a.folder == "" {
+		return key
+	}
+	return key + " @ " + filepath.Clean(a.folder)
+}
+
+// windows returns the saved layout for the current profile and launch folder, or nil if absent, unseated, or unreadable.
+// When no layout exists for the launch folder yet, only global preferences (without another folder's workspaces) are returned.
 func (a *App) windows() *wm.Layout {
-	kept, err := fsx.ReadJSON[map[string]wm.Layout](a.layoutsPath())
+	return loadWindows(a.layoutsPath(), a.layoutKey(), a.spaceLayoutKey())
+}
+
+// loadWindows reads the layout for prefKey/spaceKey from path, falling back to global preferences when spaceKey has no saved workspaces.
+func loadWindows(path, prefKey, spaceKey string) *wm.Layout {
+	if path == "" {
+		return nil
+	}
+	kept, err := fsx.ReadJSON[map[string]wm.Layout](path)
 	if err != nil {
 		log.Warn().Err(err).Msg("Failed to load saved window layout")
 		return nil
 	}
-	layout, ok := kept[a.layoutKey()]
-	if !ok {
+	if spaceKey == prefKey {
+		layout, ok := kept[prefKey]
+		if !ok {
+			return nil
+		}
+		return &layout
+	}
+	prefs, hasPrefs := kept[prefKey]
+	if space, hasSpace := kept[spaceKey]; hasSpace {
+		if hasPrefs {
+			space.Ratio = prefs.Ratio
+			space.Mode = prefs.Mode
+			space.Main = prefs.Main
+			space.Recent = slices.Clone(prefs.Recent)
+			space.Silenced = prefs.Silenced
+		}
+		return &space
+	}
+	if !hasPrefs {
 		return nil
 	}
-	return &layout
+	only := prefs.Preferences()
+	return &only
 }
 
-// keepWindows persists the layout under layoutKey while preserving other keys.
+// keepWindows persists global preferences under layoutKey and folder-scoped workspaces under spaceLayoutKey.
 func (a *App) keepWindows(layout wm.Layout) {
-	err := fsx.UpdateJSON(a.layoutsPath(), 0o600, func(kept *map[string]wm.Layout) error {
+	saveWindows(a.layoutsPath(), a.layoutKey(), a.spaceLayoutKey(), layout)
+}
+
+// saveWindows writes global preferences under prefKey and full workspaces under spaceKey (or just prefKey when identical).
+func saveWindows(path, prefKey, spaceKey string, layout wm.Layout) {
+	if path == "" {
+		return
+	}
+	err := fsx.UpdateJSON(path, 0o600, func(kept *map[string]wm.Layout) error {
 		if *kept == nil {
 			*kept = map[string]wm.Layout{}
 		}
-		(*kept)[a.layoutKey()] = layout
+		if spaceKey == prefKey {
+			(*kept)[prefKey] = layout
+			return nil
+		}
+		(*kept)[prefKey] = layout.Preferences()
+		(*kept)[spaceKey] = layout
 		return nil
 	})
 	if err != nil {

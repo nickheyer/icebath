@@ -422,20 +422,20 @@ func TestClosedLogsShowNoHiddenTags(t *testing.T) {
 	close(done)
 	w.logs.router, w.logs.stop, w.logs.done, w.logs.started = w.router, func() {}, done, time.Now()
 	// Restore logx.Out on cleanup.
-	t.Cleanup(logx.Out.Route(io.Discard))
+	t.Cleanup(logx.Out().Route(io.Discard))
 	if err := w.logs.Close(); err != nil {
 		t.Fatal(err)
 	}
 	w.terminal()
-	logx.Out.WriteLevel(zerolog.WarnLevel, worded(smuggled, escaped))
-	logx.Out.WriteLevel(zerolog.ErrorLevel, signing())
+	logx.Out().WriteLevel(zerolog.WarnLevel, worded(smuggled, escaped))
+	logx.Out().WriteLevel(zerolog.ErrorLevel, signing())
 	w.drewSafely(w.terminal())
 }
 
 // TestUnopenedLogsShowNoHiddenTags verifies unopened log shutdown masks profile secrets, strips TAGs, and sanitizes later writes.
 func TestUnopenedLogsShowNoHiddenTags(t *testing.T) {
 	w := watching(t)
-	t.Cleanup(logx.Out.Route(io.Discard))
+	t.Cleanup(logx.Out().Route(io.Discard))
 	const value = "a-value-the-profile-keeps"
 	keeping := func(said string) []byte {
 		var built bytes.Buffer
@@ -450,9 +450,9 @@ func TestUnopenedLogsShowNoHiddenTags(t *testing.T) {
 	if strings.Contains(said, value) || !strings.Contains(said, "Held since startup") {
 		t.Errorf("unopened replay leaked profile secret: %q", said)
 	}
-	logx.Out.WriteLevel(zerolog.WarnLevel, worded(smuggled, escaped))
-	logx.Out.WriteLevel(zerolog.ErrorLevel, signing())
-	logx.Out.WriteLevel(zerolog.WarnLevel, keeping("Written after close"))
+	logx.Out().WriteLevel(zerolog.WarnLevel, worded(smuggled, escaped))
+	logx.Out().WriteLevel(zerolog.ErrorLevel, signing())
+	logx.Out().WriteLevel(zerolog.WarnLevel, keeping("Written after close"))
 	said = w.terminal()
 	w.drewSafely(said)
 	if strings.Contains(said, value) || !strings.Contains(said, "Written after close") {

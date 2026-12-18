@@ -192,8 +192,8 @@ func TestIDPattern(t *testing.T) {
 		"x20260102_030405_be5bed":  false,
 		"2026-01-02_030405_be5bed": false,
 	} {
-		if got := IDPattern.MatchString(value); got != want {
-			t.Errorf("IDPattern.MatchString(%q) = %v, want %v", value, got, want)
+		if got := IDPattern().MatchString(value); got != want {
+			t.Errorf("IDPattern().MatchString(%q) = %v, want %v", value, got, want)
 		}
 	}
 }

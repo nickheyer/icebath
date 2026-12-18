@@ -13,8 +13,19 @@ const quotes = "`\"'"
 // Sentence punctuation trimmed from the end of unquoted reference values.
 const trailing = ",.;!?"
 
-// Closing delimiters stripped from unquoted values when unmatched, e.g. (see @file:main.go).
-var openers = map[byte]byte{')': '(', ']': '[', '}': '{'}
+// opener returns the opening delimiter of closer and reports whether closer is a closing delimiter stripped from unquoted values when
+// unmatched, e.g. (see @file:main.go).
+func opener(closer byte) (byte, bool) {
+	switch closer {
+	case ')':
+		return '(', true
+	case ']':
+		return '[', true
+	case '}':
+		return '{', true
+	}
+	return 0, false
+}
 
 // Parse extracts @ references matching known prefixes from text in order of appearance.
 // Bare prefixes take the form @name; parameterized prefixes take @name:value (quoted on one line
@@ -146,8 +157,8 @@ func bare(text string, at, start int, prefix Prefix) (Reference, bool) {
 	kept := strings.TrimRight(written, trailing)
 	for len(kept) > 0 {
 		last := kept[len(kept)-1]
-		opener, closer := openers[last]
-		if !closer || strings.Count(kept, string(last)) <= strings.Count(kept, string(opener)) {
+		open, closing := opener(last)
+		if !closing || strings.Count(kept, string(last)) <= strings.Count(kept, string(open)) {
 			break
 		}
 		kept = strings.TrimRight(kept[:len(kept)-1], trailing)

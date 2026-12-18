@@ -9,7 +9,6 @@ import (
 	"maps"
 	"net/http"
 	"os"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -33,23 +32,24 @@ const richHint = "Telegram renders rich Markdown in replies, so use it for clari
 
 // Patterns identifying Markdown features that require Telegram rich messages rather than HTML.
 var (
-	tableRule = regexp.MustCompile(`^[ \t]*\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)+\|?[ \t]*$`)
-	taskItem  = regexp.MustCompile(`(?m)^\s*[-*]\s+\[[ xX]\]\s+`)
-	foldTag   = regexp.MustCompile(`(?m)^<details\b|^</details>|^<summary\b|^</summary>`)
-	folded    = regexp.MustCompile(`(?is)<details\b[^>]*>.*?</details>`)
-	formula   = regexp.MustCompile(`(?is)\$\$.*?\$\$|\\\[.*?\\\]|\\\(.*?\\\)|` +
+	tableRule = lazyRegexp(`^[ \t]*\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)+\|?[ \t]*$`)
+	taskItem  = lazyRegexp(`(?m)^\s*[-*]\s+\[[ xX]\]\s+`)
+	foldTag   = lazyRegexp(`(?m)^<details\b|^</details>|^<summary\b|^</summary>`)
+	folded    = lazyRegexp(`(?is)<details\b[^>]*>.*?</details>`)
+	formula   = lazyRegexp(`(?is)\$\$.*?\$\$|\\\[.*?\\\]|\\\(.*?\\\)|` +
 		`\\(?:sum|frac|alpha|beta|gamma|delta|theta|lambda|mu|pi|sigma|int|prod|sqrt|lim|infty|begin\{(?:equation|align|matrix|cases)\})`)
-	cjk = regexp.MustCompile(`[\x{3040}-\x{30ff}\x{3400}-\x{4dbf}\x{4e00}-\x{9fff}\x{ac00}-\x{d7af}\x{f900}-\x{faff}\x{20000}-\x{323af}]`)
+	cjk = lazyRegexp(`[\x{3040}-\x{30ff}\x{3400}-\x{4dbf}\x{4e00}-\x{9fff}\x{ac00}-\x{d7af}\x{f900}-\x{faff}\x{20000}-\x{323af}]`)
 )
 
 // needsRich reports whether markdown contains elements that standard Telegram HTML cannot render.
 func needsRich(markdown string) bool {
+	rule := tableRule()
 	for line := range strings.SplitSeq(markdown, "\n") {
-		if tableRule.MatchString(line) {
+		if rule.MatchString(line) {
 			return true
 		}
 	}
-	return taskItem.MatchString(markdown) || foldTag.MatchString(markdown) || strings.Contains(markdown, "$$")
+	return taskItem().MatchString(markdown) || foldTag().MatchString(markdown) || strings.Contains(markdown, "$$")
 }
 
 // richShape reports whether content passes the shape checks every rich message and rich part shares: it is not blank, holds no formula
@@ -58,12 +58,13 @@ func (b *bot) richShape(content string) bool {
 	if strings.TrimSpace(content) == "" {
 		return false
 	}
-	for _, block := range folded.FindAllString(content, -1) {
-		if formula.MatchString(block) {
+	formulas := formula()
+	for _, block := range folded().FindAllString(content, -1) {
+		if formulas.MatchString(block) {
 			return false
 		}
 	}
-	return b.link.Config.GetBool(telegramconfig.RichCJK) || !cjk.MatchString(content)
+	return b.link.Config.GetBool(telegramconfig.RichCJK) || !cjk().MatchString(content)
 }
 
 // rich reports whether markdown should go out through rich messages: they are on and available, the reply holds constructs HTML cannot

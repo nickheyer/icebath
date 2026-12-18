@@ -1,6 +1,7 @@
 package migrate
 
 import (
+	"context"
 	"time"
 
 	"github.com/rs/zerolog/log"
@@ -25,12 +26,20 @@ type Spot struct {
 
 // Found returns sources detected in cfg's environment or present in the profile's import history.
 func (m *Migrate) Found(cfg *config.Config) []Found {
+	return m.found(context.Background(), cfg)
+}
+
+// found returns what Found does, looking at no further source once ctx ends.
+func (m *Migrate) found(ctx context.Context, cfg *config.Config) []Found {
 	record, err := Read(cfg)
 	if err != nil {
 		log.Warn().Err(err).Msg("Failed to read import record")
 	}
 	var out []Found
 	for _, source := range m.Sources() {
+		if ctx.Err() != nil {
+			return out
+		}
 		found := Found{Source: source}
 		for _, at := range source.Find(cfg) {
 			last, _ := record.Last(source.Name, at.Path)
@@ -55,13 +64,39 @@ func (m *Migrate) Found(cfg *config.Config) []Found {
 	return out
 }
 
-// Start checks asynchronously for other agent setups and notifies the user once if enabled.
-func (m *Migrate) Start() {
-	go m.offer(m.config)
+// Start looks in the background, once, for other agents' setups and tells the user about them once if the offer is enabled. The look
+// ends with ctx or Close, whichever comes first. Repeated calls do nothing, and so does a call after Close.
+func (m *Migrate) Start(ctx context.Context) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.offered || m.closed {
+		return
+	}
+	m.offered = true
+	ctx, stop := context.WithCancel(ctx)
+	m.stop = stop
+	m.offering.Go(func() {
+		defer stop()
+		m.offer(ctx, m.config)
+	})
 }
 
-// Sends a one-time notification listing detected agent setups if enabled and not yet offered.
-func (m *Migrate) offer(cfg *config.Config) {
+// Close ends the look for other agents' setups and waits for it.
+func (m *Migrate) Close() error {
+	m.mu.Lock()
+	m.closed = true
+	stop := m.stop
+	m.mu.Unlock()
+	if stop != nil {
+		stop()
+	}
+	m.offering.Wait()
+	return nil
+}
+
+// Sends a one-time notification listing detected agent setups if enabled and not yet offered. When ctx ends before the record is written,
+// the offer stays unwritten and untold, and a later start makes it.
+func (m *Migrate) offer(ctx context.Context, cfg *config.Config) {
 	defer func() {
 		if r := recover(); r != nil {
 			log.Error().Any("panic", r).Msg("Agent setup discovery failed")
@@ -78,12 +113,12 @@ func (m *Migrate) offer(cfg *config.Config) {
 		return
 	}
 	var named []string
-	for _, found := range m.Found(cfg) {
+	for _, found := range m.found(ctx, cfg) {
 		if len(found.Places) > 0 {
 			named = append(named, found.Source.Title+" ("+Where(found.Places[0].Place)+")")
 		}
 	}
-	if len(named) == 0 {
+	if len(named) == 0 || ctx.Err() != nil {
 		return
 	}
 	release, err := m.hold(cfg)
@@ -91,9 +126,10 @@ func (m *Migrate) offer(cfg *config.Config) {
 		return
 	}
 	defer release()
-	if record, err = Read(cfg); err != nil || !record.Offered.IsZero() {
+	if record, err = Read(cfg); err != nil || !record.Offered.IsZero() || ctx.Err() != nil {
 		return
 	}
+	// Past the last look at ctx the offer is written and then told, which only adds a notice, so a stop never leaves it written but untold.
 	record.Offered = time.Now().UTC()
 	if err := write(cfg, record); err != nil {
 		log.Warn().Err(err).Msg("Failed to write import record")

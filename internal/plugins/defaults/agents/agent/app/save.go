@@ -158,10 +158,7 @@ func (c *chat) saveTo(argument string) (tea.Cmd, bool) {
 		return nil, true
 	}
 	file := strings.Join(words[1:], " ")
-	var workDir string
-	if c.kit.Env.WorkDir != nil {
-		workDir = c.kit.Env.WorkDir()
-	}
+	workDir := c.workDir()
 	on := c.on()
 	saving := c.await("Saving the session...")
 	return tui.Async(func() func() tea.Cmd {

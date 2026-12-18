@@ -2,7 +2,6 @@ package detect
 
 import (
 	"iter"
-	"regexp"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -19,11 +18,11 @@ var sudoWords = strs.Set("sudo", "sudoedit")
 
 var (
 	// ${NAME} expansion that env -S expands from the runtime environment.
-	envExpansion = regexp.MustCompile(`\$\{[A-Za-z_][A-Za-z0-9_]*\}`)
+	envExpansion = native(`\$\{[A-Za-z_][A-Za-z0-9_]*\}`)
 	// Hint matching short option clusters containing S or --st... flags.
-	stdinFlagHint = regexp.MustCompile(`-[A-Za-z]*S|--st`)
+	stdinFlagHint = native(`-[A-Za-z]*S|--st`)
 	// Linear fallback pattern matching a sudo segment containing an S-bundle or --st flag.
-	sudoFallbackRest = regexp.MustCompile(`\A[^;&|\n]*?[` + strs.SpaceClass + `]['"]*-(?:[A-Za-z]*S|-st)`)
+	sudoFallbackRest = native(`\A[^;&|\n]*?[` + strs.SpaceClass + `]['"]*-(?:[A-Za-z]*S|-st)`)
 	// Replacer stripping backslashes and quotes for cheap pre-filtering.
 	sudoQuoting = strings.NewReplacer(`\`, "", "'", "", `"`, "")
 )
@@ -54,7 +53,7 @@ func (r *Reader) mayRequestSudoStdin(command string) bool {
 		return true
 	}
 	text := sudoQuoting.Replace(r.normalize(shell.Lexer{}, command))
-	return strings.Contains(strings.ToLower(text), "sudo") && stdinFlagHint.MatchString(text)
+	return strings.Contains(strings.ToLower(text), "sudo") && stdinFlagHint().MatchString(text)
 }
 
 // sudoScan checks command and its hardline variants (including case-body splits) for stdin-reading sudo invocations.
@@ -189,7 +188,7 @@ func unprojectedEnvSplitRunsSudo(l shell.Lexer, variant string, start int, word 
 	if operand == "" || !strings.Contains(operand, "$") {
 		return false
 	}
-	fields, _ := shell.SplitEnv(envExpansion.ReplaceAllString(operand, ""))
+	fields, _ := shell.SplitEnv(envExpansion().ReplaceAllString(operand, ""))
 	for _, field := range fields {
 		if !shell.Assignment(field) {
 			return sudoWords[programWord(l, field)]
@@ -232,7 +231,7 @@ func sudoFallback(command string) bool {
 			continue
 		}
 		checked = lastSep
-		if sudoFallbackRest.MatchString(command[end:]) {
+		if sudoFallbackRest().MatchString(command[end:]) {
 			return true
 		}
 	}

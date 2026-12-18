@@ -26,7 +26,6 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/sessions/insights"
 	"github.com/nickheyer/icebath/v2/internal/skills"
 	skillsconfig "github.com/nickheyer/icebath/v2/internal/skills/config"
-	speechconfig "github.com/nickheyer/icebath/v2/internal/speech/config"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
@@ -59,9 +58,6 @@ const (
 	budgetCap   = 600_000
 	budgetUnset = 120_000
 )
-
-// Cost delta threshold below which differences are treated as floating-point rounding.
-const negligible = 1e-9
 
 // Read-only tools always allowed during a review.
 var reading = []string{"read_file", "search_files"}
@@ -127,14 +123,6 @@ func (h *review) over() bool {
 // dispatching on a local server that no other turn preempted yet. Caller must hold r.mu.
 func (h *review) preemptible(profile string) bool {
 	return (h.run != nil || h.dispatching) && h.local && !h.Attended && h.preempted == "" && h.profile == profile && !h.over()
-}
-
-// waits returns the sessions that must go idle before this review starts.
-func (h *review) waits() []string {
-	if h.after == "" || h.after == h.Session {
-		return []string{h.Session}
-	}
-	return []string{h.after, h.Session}
 }
 
 // scoped marks ctx as an agent-triggered skill review, and attended when user-initiated.
@@ -229,11 +217,26 @@ func (r *Reviews) key(session string) string {
 	return session
 }
 
-// Continued transfers review counters and active review tracking from a compacted session to its replacement.
-func (r *Reviews) Continued(from, to string) {
+// target returns the current reviewed session (following compactions) and optional preempting session for h.
+func (r *Reviews) target(h *review) (session, after string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	session = r.key(h.Session)
+	if h.after != "" {
+		after = r.key(h.after)
+	}
+	return session, after
+}
+
+// Continued transfers review counters and active review tracking from a compacted session to its replacement.
+// If the replacement already has a review, the displaced review is canceled instead of orphaned.
+func (r *Reviews) Continued(from, to string) {
+	var cancel context.CancelFunc
+	var profile, origin string
+	var hasRun bool
+	r.mu.Lock()
 	if _, already := r.continued[from]; already || from == to || r.key(to) == from {
+		r.mu.Unlock()
 		return
 	}
 	old, counted := r.counts[from]
@@ -254,7 +257,20 @@ func (r *Reviews) Continued(from, to string) {
 		held.Session = tip
 		if _, busy := r.running[tip]; !busy {
 			r.running[tip] = held
+		} else {
+			held.preempted = ""
+			cancel = held.cancel
+			profile = held.profile
+			origin = cmp.Or(held.origin, from)
+			hasRun = held.run != nil
 		}
+	}
+	r.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	if hasRun {
+		r.registry.Host().CancelOf(profile, Source, origin, "The session compacted and already has an active review.")
 	}
 }
 
@@ -459,7 +475,8 @@ func (r *Reviews) launch(ctx context.Context, cfg *config.Config, held *review) 
 				return
 			}
 			if !cfg.GetBool(taskKey(memoryconfig.ReviewEnabled)) {
-				log.Info().Str("session", held.Session).Msg("Dropped deferred review because reviews were disabled while waiting")
+				session, _ := r.target(held)
+				log.Info().Str("session", session).Msg("Dropped deferred review because reviews were disabled while waiting")
 				r.forget(held)
 				return
 			}
@@ -469,9 +486,10 @@ func (r *Reviews) launch(ctx context.Context, cfg *config.Config, held *review) 
 			if errors.Is(err, context.Canceled) {
 				return
 			}
-			log.Warn().Str("session", held.Session).Err(err).Msg("failed to start session review")
+			session, _ := r.target(held)
+			log.Warn().Str("session", session).Err(err).Msg("failed to start session review")
 			if held.Attended {
-				r.note(cfg, held.Session, "Failed to start the session review: "+strs.Sentence(err.Error()))
+				r.note(cfg, session, "Failed to start the session review: "+strs.Sentence(err.Error()))
 			}
 		}
 	})
@@ -613,7 +631,8 @@ func (r *Reviews) spare(ctx context.Context, session string, spared []*review, e
 // requeue reschedules a preempted review up to requeues times.
 func (r *Reviews) requeue(cfg *config.Config, held *review, after string) {
 	if held.attempts >= requeues {
-		log.Info().Str("session", held.Session).Msgf("Preempted background review dropped after %d requeues", requeues)
+		session, _ := r.target(held)
+		log.Info().Str("session", session).Msgf("Preempted background review dropped after %d requeues", requeues)
 		return
 	}
 	host := r.registry.Host()
@@ -624,11 +643,12 @@ func (r *Reviews) requeue(cfg *config.Config, held *review, after string) {
 		return
 	}
 	ctx, cancel := context.WithCancel(host.Context())
+	attempts := held.attempts + 1
 	again := &review{Review: Review{Session: session, Attended: held.Attended}, profile: held.profile, scope: held.scope,
-		focus: held.focus, attempts: held.attempts + 1, after: after, cancel: cancel, done: make(chan struct{})}
+		focus: held.focus, attempts: attempts, after: after, cancel: cancel, done: make(chan struct{})}
 	r.running[session] = again
 	r.mu.Unlock()
-	log.Info().Str("session", again.Session).Int("attempt", again.attempts).Msg("Requeueing preempted background review")
+	log.Info().Str("session", session).Int("attempt", attempts).Msg("Requeueing preempted background review")
 	r.launch(ctx, cfg, again)
 }
 
@@ -693,16 +713,28 @@ func (r *Reviews) quiet(ctx context.Context, cfg *config.Config, held *review) b
 	host := r.registry.Host()
 	deadline := time.NewTimer(cfg.GetDuration(taskKey(memoryconfig.ReviewDeferAge)))
 	defer deadline.Stop()
-	for _, session := range held.waits() {
+	// Target sessions are re-read after each wake so a review moved by compaction waits for the tip to go idle too.
+	seen := map[string]bool{}
+	for {
+		session, after := r.target(held)
+		next := ""
+		switch {
+		case after != "" && after != session && !seen[after]:
+			next = after
+		case session != "" && !seen[session]:
+			next = session
+		default:
+			return true
+		}
 		select {
 		case <-ctx.Done():
 			return false
 		case <-deadline.C:
 			return true
-		case <-host.Quiet(session):
+		case <-host.Quiet(next):
+			seen[next] = true
 		}
 	}
-	return true
 }
 
 func (r *Reviews) store(cfg *config.Config) (sessions.Store, error) {
@@ -711,9 +743,7 @@ func (r *Reviews) store(cfg *config.Config) (sessions.Store, error) {
 
 // dispatch starts the forked review run with restricted tools and budget tracking.
 func (r *Reviews) dispatch(ctx context.Context, cfg *config.Config, held *review) error {
-	r.mu.Lock()
-	target := r.key(held.Session)
-	r.mu.Unlock()
+	target, _ := r.target(held)
 	record, err := r.record(ctx, cfg, target)
 	if err != nil {
 		return err
@@ -863,11 +893,9 @@ func (r *Reviews) ended(cfg *config.Config, held *review, run *runner.Run) {
 		r.pend(cfg, pendingReview{Fork: session, Reviewed: target})
 		r.settle(ctx, cfg)
 	}
-	if preempted != "" && (run.Reply.Halt == "" || run.Reply.Halt == runner.HaltAsked && strings.HasPrefix(run.Why(), preemptReason)) {
-		if run.Reply.Halt != "" {
-			r.requeue(cfg, held, preempted)
-			return
-		}
+	if preempted != "" && run.Reply.Halt == runner.HaltAsked && strings.HasPrefix(run.Why(), preemptReason) {
+		r.requeue(cfg, held, preempted)
+		return
 	}
 	mode := cfg.GetString(memoryconfig.Notices)
 	note := ""
@@ -1008,27 +1036,17 @@ func (r *Reviews) settle(ctx context.Context, cfg *config.Config) {
 // (both zero if fork no longer exists).
 func reviewSpend(ctx context.Context, store sessions.Store, profile, fork, reviewed string, from int, now time.Time) (done, total int,
 	err error) {
-	chain, err := store.Lineage(ctx, fork)
-	if err != nil || len(chain) == 0 {
-		chain = []string{fork}
+	carried, err := insights.CarryLineage(ctx, store, fork)
+	if err != nil {
+		return from, 0, err
 	}
-	var entries []sessions.Spend
-	for _, seg := range chain {
-		// Get blocks until queued usage writes are flushed, ensuring complete counters and rows.
-		session, err := store.Get(ctx, seg)
-		if err != nil {
-			if errors.Is(err, sessions.ErrNotFound) {
-				continue
-			}
-			return from, 0, err
-		}
-		rows, err := store.Usages(ctx, []string{seg})
-		if err != nil {
-			return from, 0, err
-		}
-		for _, call := range carried(session, rows, profile) {
-			entries = append(entries, sessions.Spend{Task: memoryconfig.ReviewTask, Call: call})
-		}
+	entries := make([]sessions.Spend, len(carried))
+	for i, item := range carried {
+		entries[i] = sessions.Spend{Task: memoryconfig.ReviewTask, Call: sessions.AuxiliaryCall{Model: item.Model, Provider: item.Provider,
+			BaseURL: item.BaseURL, Tokens: sessions.TokenCounts{Input: item.Input, Output: item.Output, CacheRead: item.CacheRead,
+				CacheWrite: item.CacheWrite, Reasoning: item.Reasoning},
+			Calls: item.Calls, Estimated: item.Estimated, Actual: item.Actual, CostStatus: item.CostStatus, CostSource: item.CostSource,
+			Profile: profile}}
 	}
 	done, err = sessions.Attribute(ctx, store, entries, from, func(retired bool) (string, error) {
 		if !retired && reviewed != "" {
@@ -1040,89 +1058,4 @@ func reviewSpend(ctx context.Context, store sessions.Store, profile, fork, revie
 		return sessions.Ledger(ctx, store, profile, Source, "Memory review", sessions.LedgerReview, now)
 	})
 	return done, len(entries), err
-}
-
-// carried converts a review session's usage rows and counter remainders into AuxiliaryCall entries.
-func carried(session *sessionsv1.Session, rows []insights.Row, profile string) []sessions.AuxiliaryCall {
-	var out []sessions.AuxiliaryCall
-	// Usage already accounted for by the review session's own counters.
-	var counted insights.Usage
-	for _, row := range rows {
-		if ownRow(row) {
-			counted = sum(counted, row.Usage)
-		}
-		out = append(out, carry(row, profile)...)
-	}
-	usage := session.GetUsage()
-	rest := sessions.AuxiliaryCall{Model: session.GetModel(), Provider: session.GetProvider(), BaseURL: session.GetBaseUrl(),
-		Tokens: sessions.TokenCounts{Input: max(usage.GetInput()-counted.Input, 0), Output: max(usage.GetOutput()-counted.Output, 0),
-			CacheRead: max(usage.GetCacheRead()-counted.CacheRead, 0), CacheWrite: max(usage.GetCacheWrite()-counted.CacheWrite, 0),
-			Reasoning: max(usage.GetReasoning()-counted.Reasoning, 0)},
-		Calls: max(usage.GetApiCalls()-counted.Calls, 0), Estimated: beyond(usage.GetEstimatedCost(), counted.Cost),
-		Actual: beyond(usage.GetActualCost(), counted.Actual), CostStatus: usage.GetCostStatus(), CostSource: usage.GetCostSource(),
-		Profile: profile}
-	if rest.Calls > 0 || rest.Tokens.Any() || rest.Estimated != 0 || rest.Actual != 0 {
-		out = append(out, rest)
-	}
-	return out
-}
-
-// ownRow reports whether a usage row is included in the session's own counters.
-func ownRow(row insights.Row) bool {
-	return row.Task == "" || row.Task == speechconfig.VoiceChat || row.Calls == 0 && row.Tokens() == 0 && row.Reasoning == 0
-}
-
-// carry splits a single usage row into AuxiliaryCall entries, preserving unpriced and included call counts.
-func carry(row insights.Row, profile string) []sessions.AuxiliaryCall {
-	route := sessions.AuxiliaryCall{Model: row.Model, Provider: row.Provider, BaseURL: row.BaseURL, Profile: profile}
-	unpriced := min(row.Unpriced, row.Calls)
-	included := min(row.Included, row.Calls-unpriced)
-	var out []sessions.AuxiliaryCall
-	for _, part := range []struct {
-		calls  int64
-		status string
-	}{{unpriced, insights.Unpriced}, {included, insights.Included}} {
-		if part.calls > 0 {
-			split := route
-			split.Calls, split.CostStatus = part.calls, part.status
-			out = append(out, split)
-		}
-	}
-	whole := route
-	whole.Tokens = sessions.TokenCounts{Input: row.Input, Output: row.Output, CacheRead: row.CacheRead, CacheWrite: row.CacheWrite,
-		Reasoning: row.Reasoning}
-	whole.Calls, whole.Estimated, whole.Actual, whole.CostSource = row.Calls-unpriced-included, row.Cost, row.Actual, row.CostSource
-	switch {
-	case whole.Calls > 0 && row.CostStatus != "" && row.CostStatus != insights.Unpriced && row.CostStatus != insights.Included:
-		whole.CostStatus = row.CostStatus
-	case whole.Calls > 0:
-		whole.CostStatus = insights.Estimated
-	case row.Calls > 0:
-		// All calls were already split above, so emit remaining tokens without a call count.
-	case row.Unpriced > 0:
-		whole.CostStatus = insights.Unpriced
-	case row.Included > 0:
-		whole.CostStatus = insights.Included
-	case row.CostStatus != "":
-		whole.CostStatus = row.CostStatus
-	}
-	if whole.Calls > 0 || whole.Tokens.Any() || whole.Estimated != 0 || whole.Actual != 0 {
-		out = append(out, whole)
-	}
-	return out
-}
-
-// sum adds two insights.Usage structs field by field.
-func sum(a, b insights.Usage) insights.Usage {
-	return insights.Usage{Calls: a.Calls + b.Calls, Input: a.Input + b.Input, Output: a.Output + b.Output, CacheRead: a.CacheRead + b.CacheRead,
-		CacheWrite: a.CacheWrite + b.CacheWrite, Reasoning: a.Reasoning + b.Reasoning, Cost: a.Cost + b.Cost, Actual: a.Actual + b.Actual,
-		Unpriced: a.Unpriced + b.Unpriced, Included: a.Included + b.Included}
-}
-
-// beyond returns total - rows when the difference exceeds floating-point rounding.
-func beyond(total, rows float64) float64 {
-	if rest := total - rows; rest > negligible {
-		return rest
-	}
-	return 0
 }

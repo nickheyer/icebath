@@ -728,7 +728,7 @@ func (r *Renderer) padded(trow []want, x int, c Cell, e enc, t, m int) {
 // wider handles a cluster with measured width exceeding its frame width via DEC, absorption, or fallbacks.
 func (r *Renderer) wider(frow []Cell, trow []want, x int, c Cell, t int, ask func(probeKey), now time.Time) (int, bool) {
 	m := int(c.Width)
-	if _, ok := decGraphics[c.Text]; ok {
+	if _, ok := decGraphics()[c.Text]; ok {
 		n, ok, late := r.widthOf(probeKey{c.Text, encDEC}, ask, now)
 		if !ok && !late {
 			return m, false
@@ -783,11 +783,12 @@ func (r *Renderer) sendProbes(need []probeKey, now time.Time) {
 	s := r.scr
 	x, y := r.scratchCol(), r.scratchRow()
 	reach := 0
+	graphics := decGraphics()
 	for _, k := range need {
 		s.moveTo(x, y)
 		if k.enc == encDEC {
 			s.charset(true)
-			s.out = append(s.out, decGraphics[k.text])
+			s.out = append(s.out, graphics[k.text])
 			s.charset(false)
 		} else {
 			s.charset(false)

@@ -4,7 +4,6 @@ import (
 	"context"
 	"os"
 	"os/exec"
-	"regexp"
 	"runtime"
 	"strings"
 	"time"
@@ -39,15 +38,16 @@ var layouts = []struct {
 }
 
 // Pattern stripping version and release suffixes from Alpine package names.
-var apkVersion = regexp.MustCompile(`^(.+)-[0-9][^-]*-r[0-9]+$`)
+var apkVersion = lazyRegexp(`^(.+)-[0-9][^-]*-r[0-9]+$`)
 
 // Owner detects any external package manager or container image owning exe, ignoring local stamp files.
 func Owner(exe string) (Method, string) {
-	return owner(exe)
+	return owner(context.Background(), exe)
 }
 
-// owner inspects image provenance, package layouts, and OS package databases to determine ownership of exe.
-func owner(exe string) (Method, string) {
+// owner inspects image provenance, package layouts, and OS package databases to determine ownership of exe. A canceled ctx ends the
+// package database queries.
+func owner(ctx context.Context, exe string) (Method, string) {
 	if marker, there, _ := Marker(); there && marker.Describes(exe) {
 		return Image, marker.Image
 	}
@@ -77,7 +77,7 @@ func owner(exe string) (Method, string) {
 	if home, err := os.UserHomeDir(); err == nil && fsx.Within(exe, home) {
 		return Loose, ""
 	}
-	if method, pkg := packaged(exe); method != Loose {
+	if method, pkg := packaged(ctx, exe); method != Loose {
 		return method, pkg
 	}
 	if Contained() {
@@ -86,8 +86,9 @@ func owner(exe string) (Method, string) {
 	return Loose, ""
 }
 
-// packaged queries dpkg, rpm, pacman, and apk to see if an OS package owns exe.
-func packaged(exe string) (Method, string) {
+// packaged queries dpkg, rpm, pacman, and apk to see if an OS package owns exe. A query that ctx ends counts as no answer, and no query
+// starts once ctx has ended.
+func packaged(ctx context.Context, exe string) (Method, string) {
 	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
 		return Loose, ""
 	}
@@ -107,17 +108,20 @@ func packaged(exe string) (Method, string) {
 			if !ok {
 				return ""
 			}
-			if m := apkVersion.FindStringSubmatch(strings.TrimSpace(name)); m != nil {
+			if m := apkVersion().FindStringSubmatch(strings.TrimSpace(name)); m != nil {
 				return m[1]
 			}
 			return strings.TrimSpace(name)
 		}},
 	} {
+		if ctx.Err() != nil {
+			return Loose, ""
+		}
 		if _, err := exec.LookPath(query.argv[0]); err != nil {
 			continue
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), ownerWait)
-		out, err := proc.Helper(ctx, nil, query.argv...).Output()
+		asked, cancel := context.WithTimeout(ctx, ownerWait)
+		out, err := proc.Helper(asked, nil, query.argv...).Output()
 		cancel()
 		if err != nil {
 			continue

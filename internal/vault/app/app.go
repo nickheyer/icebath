@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"slices"
 	"strings"
+	"sync"
 
 	tea "charm.land/bubbletea/v2"
 	"connectrpc.com/connect/v2"
@@ -37,11 +38,19 @@ const (
 
 // Display labels, headings, and descriptions keyed by item kind.
 var (
-	kinds    = map[string]string{"login": "account", "payment": "card", "address": "address"}
-	titles   = map[string]string{"login": "Account", "payment": "Card", "address": "Address"}
-	headings = map[string]string{"login": "Accounts", "payment": "Cards", "address": "Addresses"}
-	purposes = map[string]string{"login": "Sign in to a site with a saved username and password", "payment": "Fill in card details at checkout",
-		"address": "Fill in an address on a web form"}
+	kinds = sync.OnceValue(func() map[string]string {
+		return map[string]string{"login": "account", "payment": "card", "address": "address"}
+	})
+	titles = sync.OnceValue(func() map[string]string {
+		return map[string]string{"login": "Account", "payment": "Card", "address": "Address"}
+	})
+	headings = sync.OnceValue(func() map[string]string {
+		return map[string]string{"login": "Accounts", "payment": "Cards", "address": "Addresses"}
+	})
+	purposes = sync.OnceValue(func() map[string]string {
+		return map[string]string{"login": "Sign in to a site with a saved username and password", "payment": "Fill in card details at checkout",
+			"address": "Fill in an address on a web form"}
+	})
 )
 
 const managersHeading = "Password managers"
@@ -135,9 +144,9 @@ func (p *page) open(target string) tea.Cmd {
 		Group: func(i int) string {
 			switch r := shown[i]; {
 			case r.item != nil:
-				return headings[r.item.GetKind()]
+				return headings()[r.item.GetKind()]
 			case r.add && i > 0 && shown[i-1].item != nil:
-				return headings[shown[i-1].item.GetKind()]
+				return headings()[shown[i-1].item.GetKind()]
 			case r.add:
 				return ""
 			case r.source != nil, r.lock:
@@ -147,7 +156,7 @@ func (p *page) open(target string) tea.Cmd {
 		},
 		Words: func(i int) string {
 			if item := shown[i].item; item != nil {
-				return kinds[item.GetKind()] + " " + item.GetSource() + " " + item.GetOrigin() + " " + item.GetIdentifier()
+				return kinds()[item.GetKind()] + " " + item.GetSource() + " " + item.GetOrigin() + " " + item.GetIdentifier()
 			}
 			return ""
 		},
@@ -291,7 +300,7 @@ func (p *page) detail(r row) []string {
 	case r.item != nil:
 		item := r.item
 		var blocks [][]string
-		blocks = append(blocks, []string{withArticle(kinds[item.GetKind()]) + " for " + item.GetOrigin() + "."})
+		blocks = append(blocks, []string{withArticle(kinds()[item.GetKind()]) + " for " + item.GetOrigin() + "."})
 		if item.GetOtp() {
 			blocks = append(blocks, []string{"Includes authenticator code autofill."})
 		}

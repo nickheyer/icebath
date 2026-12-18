@@ -150,12 +150,12 @@ func (l *Ledger) Enabled(cfg *config.Config, platform string) bool {
 }
 
 // Built-in non-chat surfaces that remain tracked even when their plugins are disabled.
-var own = strs.Set("acp", "api_server", "cron", "gateway", "kanban", "msgraph_webhook", "recovered", "tool", "webhook")
+var own = []string{"acp", "api_server", "cron", "gateway", "kanban", "msgraph_webhook", "recovered", "tool", "webhook"}
 
 // chat reports whether surface represents an external chat platform rather than an internal or local surface.
 func (l *Ledger) chat(surface string) bool {
 	surface = strings.ToLower(strings.TrimSpace(surface))
-	if tools.Local(surface) || own[surface] {
+	if tools.Local(surface) || slices.Contains(own, surface) {
 		return false
 	}
 	if l.runs != nil && slices.ContainsFunc(l.runs.Sources(), func(source runner.Source) bool { return source.Name == surface }) {

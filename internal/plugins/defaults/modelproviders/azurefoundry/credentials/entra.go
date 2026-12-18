@@ -42,6 +42,11 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
+
 const (
 	// cliClient is the Azure CLI client ID shared by browser sign-in and the shared token cache.
 	cliClient        = "04b07795-8ddb-461a-bbee-02f9e1bf7b46"
@@ -59,7 +64,8 @@ const (
 	probeHint       = "Azure sign-in is slow when the token service is unreachable or az login is stale. Run `az login`, or set AZURE_CLIENT_ID, AZURE_TENANT_ID, and AZURE_CLIENT_SECRET."
 )
 
-var tenantName = regexp.MustCompile(`^[0-9A-Za-z.-]+$`)
+// tenantName matches a valid Entra tenant name or ID, compiled on first use.
+var tenantName = lazyRegexp(`^[0-9A-Za-z.-]+$`)
 
 // token stores an Entra access token and its expiration and refresh timestamps in Unix seconds.
 type token struct {
@@ -153,7 +159,7 @@ func (e environment) authority() string {
 }
 
 func validTenant(tenant string) error {
-	if !tenantName.MatchString(tenant) {
+	if !tenantName().MatchString(tenant) {
 		return errors.New(invalidTenant)
 	}
 	return nil
@@ -816,11 +822,11 @@ func safeDir() string {
 	return "/bin"
 }
 
-// tokenFields matches access tokens in CLI tool output for redaction.
-var tokenFields = regexp.MustCompile(`(?i)"\w*token"\s*:\s*"[^"]*"?|azsdk%\S*`)
+// tokenFields matches access tokens in CLI tool output for redaction, compiled on first use.
+var tokenFields = lazyRegexp(`(?i)"\w*token"\s*:\s*"[^"]*"?|azsdk%\S*`)
 
 // sanitize masks tokens matched by tokenFields with ****.
-func sanitize(out string) string { return tokenFields.ReplaceAllString(out, "****") }
+func sanitize(out string) string { return tokenFields().ReplaceAllString(out, "****") }
 
 // run executes an external tool in safeDir within timeout.
 func run(ctx context.Context, timeout time.Duration, vars func() map[string]string, name string, args ...string) (string, string, int, error) {

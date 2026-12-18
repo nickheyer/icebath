@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -29,15 +28,16 @@ import (
 var metadataHosts = []string{"metadata.google.internal", "metadata.goog"}
 
 // metadataAddresses lists cloud metadata IPs (IPv4, IPv4-mapped IPv6, and IPv6) blocked regardless of private-address settings.
-var metadataAddresses = func() []netip.Addr {
+var metadataAddresses = sync.OnceValue(func() []netip.Addr {
 	var addresses []netip.Addr
 	for _, ip := range []string{"169.254.169.254", "169.254.170.2", "169.254.169.253", "100.100.100.200"} {
 		addresses = append(addresses, netip.MustParseAddr(ip), netip.MustParseAddr("::ffff:"+ip))
 	}
 	return append(addresses, netip.MustParseAddr("fd00:ec2::254"))
-}()
+})
 
-var linkLocal = []netip.Prefix{netip.MustParsePrefix("169.254.0.0/16"), netip.MustParsePrefix("::ffff:169.254.0.0/112")}
+// IPv4 link-local space, plain and IPv4-mapped.
+var linkLocal = prefixes("169.254.0.0/16", "::ffff:169.254.0.0/112")
 
 // HTTPS hosts allowed to resolve to private or benchmark IP space.
 var trustedPrivate = []string{"multimedia.nt.qq.com.cn"}
@@ -46,40 +46,128 @@ var trustedPrivate = []string{"multimedia.nt.qq.com.cn"}
 const maxConnectIPs = 8
 
 var (
-	translated = netip.MustParsePrefix("::ffff:0:0:0/96")
-	nat64      = netip.MustParsePrefix("64:ff9b::/96")
+	translated      = lazyPrefix("::ffff:0:0:0/96")
+	nat64           = lazyPrefix("64:ff9b::/96")
+	localNat64      = lazyPrefix("64:ff9b:1::/96")
+	localNat64Space = lazyPrefix("64:ff9b:1::/48")
 	// IPv6 protocol-assignment block, rejected together with its globally reachable sub-blocks.
-	protocolAssignments = netip.MustParsePrefix("2001::/23")
+	protocolAssignments = lazyPrefix("2001::/23")
 )
 
 // Address classes that a fake-IP range cannot cover.
 var undeclarable = prefixes("0.0.0.0/32", "127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "100.64.0.0/10",
-	"::/128", "::1/128", "fc00::/7", "fe80::/10")
+	"::/128", "::1/128", "fc00::/7", "fe80::/10", "fec0::/10")
+
+// Non-globally-reachable IPv4 blocks corresponding to private, shared, multicast, and reserved space. The IETF protocol assignment
+// block 192.0.0.0/24 is listed without its globally reachable anycast addresses 192.0.0.9 and 192.0.0.10.
+var unroutable4 = prefixes("0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12",
+	"192.0.0.0/29", "192.0.0.8/32", "192.0.0.11/32", "192.0.0.12/30", "192.0.0.16/28", "192.0.0.32/27", "192.0.0.64/26", "192.0.0.128/25",
+	"192.0.2.0/24", "192.88.99.2/32", "192.168.0.0/16",
+	"198.18.0.0/15", "198.51.100.0/24", "203.0.113.0/24", "224.0.0.0/4", "240.0.0.0/4")
 
 // IANA special-purpose IPv6 blocks and their globally reachable sub-blocks.
 var (
 	special6 = prefixes("::/128", "::1/128", "64:ff9b:1::/48", "100::/64", "100:0:0:1::/64", "2001::/23", "2001:db8::/32", "2002::/16",
-		"3fff::/20", "5f00::/16", "fc00::/7", "fe80::/10")
+		"3fff::/20", "5f00::/16", "fc00::/7", "fe80::/10", "fec0::/10")
 	reachable6 = prefixes("2001:1::1/128", "2001:1::2/128", "2001:3::/32", "2001:4:112::/48", "2001:20::/28", "2001:30::/28")
 )
 
-func prefixes(cidrs ...string) []netip.Prefix {
-	out := make([]netip.Prefix, len(cidrs))
-	for i, cidr := range cidrs {
-		out[i] = netip.MustParsePrefix(cidr)
+// Unroutable returns the non-globally-reachable IPv4 and IPv6 prefixes refused by the address guard. In place of 64:ff9b:1::/48 it
+// lists the prefixes covering that block outside 64:ff9b:1::/96, since the guard judges an address in 64:ff9b:1::/96 by the IPv4
+// address it embeds: callers map unroutable IPv4 blocks into 64:ff9b:1::/96 through Embedded, so public IPv4 addresses stay reachable
+// through local NAT64 while the rest of the block stays refused, as the guard refuses it.
+func Unroutable() []netip.Prefix {
+	v4, v6, local := unroutable4(), special6(), localNat64Space()
+	outside := exclude(local, localNat64())
+	out := make([]netip.Prefix, 0, len(v4)+len(v6)+len(outside))
+	out = append(out, v4...)
+	for _, block := range v6 {
+		if block == local {
+			out = append(out, outside...)
+			continue
+		}
+		out = append(out, block)
+	}
+	return append(out, netip.MustParsePrefix("ff00::/8"))
+}
+
+// exclude returns the fewest disjoint prefixes covering the addresses of outer that inner does not contain, largest first. It returns
+// outer alone when inner does not overlap it, and nothing when inner contains all of outer.
+func exclude(outer, inner netip.Prefix) []netip.Prefix {
+	outer, inner = outer.Masked(), inner.Masked()
+	switch {
+	case !outer.IsValid():
+		return nil
+	case !inner.IsValid() || !outer.Overlaps(inner):
+		return []netip.Prefix{outer}
+	case inner.Bits() <= outer.Bits():
+		return nil
+	}
+	raw := inner.Addr().AsSlice()
+	out := make([]netip.Prefix, 0, inner.Bits()-outer.Bits())
+	for bit := outer.Bits(); bit < inner.Bits(); bit++ {
+		sibling := slices.Clone(raw)
+		sibling[bit/8] ^= 0x80 >> (bit % 8)
+		addr, _ := netip.AddrFromSlice(sibling)
+		out = append(out, netip.PrefixFrom(addr, bit+1).Masked())
 	}
 	return out
+}
+
+// Embedded maps each unroutable IPv4 block into an IPv6 embedding prefix such as NAT64 (64:ff9b::/96, 64:ff9b:1::/96) or 6to4 (2002::/16).
+func Embedded(prefix netip.Prefix) []netip.Prefix {
+	if !prefix.IsValid() || !prefix.Addr().Is6() || prefix.Bits() > 96 {
+		return nil
+	}
+	prefix = prefix.Masked()
+	base := prefix.Addr().As16()
+	offset := prefix.Bits()
+	blocks := unroutable4()
+	out := make([]netip.Prefix, 0, len(blocks))
+	for _, block := range blocks {
+		block = block.Masked()
+		v4 := block.Addr().As4()
+		addr := base
+		for i := range 32 {
+			if v4[i/8]&(0x80>>uint(i%8)) != 0 {
+				pos := offset + i
+				addr[pos/8] |= 0x80 >> uint(pos%8)
+			}
+		}
+		out = append(out, netip.PrefixFrom(netip.AddrFrom16(addr), offset+block.Bits()).Masked())
+	}
+	return out
+}
+
+// prefixes returns an accessor that parses cidrs on first use and returns the same prefixes, in order, on every call.
+func prefixes(cidrs ...string) func() []netip.Prefix {
+	return sync.OnceValue(func() []netip.Prefix {
+		out := make([]netip.Prefix, len(cidrs))
+		for i, cidr := range cidrs {
+			out[i] = netip.MustParsePrefix(cidr)
+		}
+		return out
+	})
+}
+
+// lazyPrefix returns an accessor that parses cidr on first use and returns the same prefix on every call.
+func lazyPrefix(cidr string) func() netip.Prefix {
+	return sync.OnceValue(func() netip.Prefix { return netip.MustParsePrefix(cidr) })
 }
 
 func within(ip netip.Addr, blocks []netip.Prefix) bool {
 	return slices.ContainsFunc(blocks, func(block netip.Prefix) bool { return block.Contains(ip) })
 }
 
-// reached extracts the underlying IPv4 address from IPv4-mapped, IPv4-translated, or NAT64 IPv6 wrappers.
+// reached extracts the underlying IPv4 address from IPv4-mapped, IPv4-compatible, IPv4-translated, or NAT64 IPv6 wrappers.
 func reached(ip netip.Addr) netip.Addr {
 	ip = ip.Unmap().WithZone("")
-	if ip.Is6() && (translated.Contains(ip) || nat64.Contains(ip)) {
-		a := ip.As16()
+	if !ip.Is6() {
+		return ip
+	}
+	a := ip.As16()
+	compatible := [12]byte(a[:12]) == [12]byte{} && !ip.IsUnspecified() && !ip.IsLoopback()
+	if translated().Contains(ip) || nat64().Contains(ip) || localNat64().Contains(ip) || compatible {
 		return netip.AddrFrom4([4]byte(a[12:16]))
 	}
 	return ip
@@ -109,7 +197,7 @@ func private(ip netip.Addr) bool {
 		}
 		return a[0] >= 240
 	}
-	return within(ip, special6) && !within(ip, reachable6)
+	return within(ip, special6()) && !within(ip, reachable6())
 }
 
 // reserved reports whether ip is in reserved address space (IPv4 240.0.0.0/4 or non-routable IPv6).
@@ -135,13 +223,13 @@ func shared(ip netip.Addr) bool {
 // metadata reports whether ip is a cloud metadata or link-local address.
 func metadata(ip netip.Addr) bool {
 	ip = reached(ip)
-	return slices.Contains(metadataAddresses, ip) || within(ip, linkLocal)
+	return slices.Contains(metadataAddresses(), ip) || within(ip, linkLocal())
 }
 
 // blockedIP reports whether ip is non-globally-reachable.
 func blockedIP(ip netip.Addr) bool {
 	ip = reached(ip)
-	return private(ip) || reserved(ip) || shared(ip) || ip.IsMulticast() || protocolAssignments.Contains(ip)
+	return private(ip) || reserved(ip) || shared(ip) || ip.IsMulticast() || protocolAssignments().Contains(ip)
 }
 
 // fakeRanges parses configured fake-IP proxy ranges, ignoring entries that overlap reserved or private blocks.
@@ -158,7 +246,7 @@ func fakeRanges(cfg *config.Config) []netip.Prefix {
 			prefix = netip.PrefixFrom(addr, addr.BitLen())
 		}
 		prefix = prefix.Masked()
-		if !slices.ContainsFunc(undeclarable, func(block netip.Prefix) bool {
+		if !slices.ContainsFunc(undeclarable(), func(block netip.Prefix) bool {
 			return block.Addr().Is4() == prefix.Addr().Is4() && prefix.Overlaps(block)
 		}) {
 			ranges = append(ranges, prefix)
@@ -346,7 +434,7 @@ func (p parts) badPort() bool {
 const edges = " \t\n\r\x0b\x0c"
 
 // Replacer for Unicode dot variants that IDNA maps to ASCII periods.
-var dots = strings.NewReplacer("。", ".", "．", ".", "｡", ".")
+var dots = sync.OnceValue(func() *strings.Replacer { return strings.NewReplacer("。", ".", "．", ".", "｡", ".") })
 
 // hostOf returns the lowercase ASCII hostname for raw without trailing dots.
 func hostOf(raw string) (string, error) {
@@ -360,7 +448,7 @@ func hostOf(raw string) (string, error) {
 	} else if ascii, err := idna.Punycode.ToASCII(host); err == nil && ascii != "" {
 		host = ascii
 	} else {
-		host = dots.Replace(host)
+		host = dots().Replace(host)
 	}
 	return bare(host), nil
 }
@@ -406,64 +494,88 @@ func literal(hostname string) (netip.Addr, bool) {
 	if err == nil {
 		return ip.WithZone(""), true
 	}
-	if numericHost.MatchString(hostname) {
+	if numericHost().MatchString(hostname) {
 		return lenientIPv4(hostname)
 	}
 	return netip.Addr{}, false
 }
 
-// SafeURL reports whether raw is an unambiguous public HTTP(S) URL permitted by config.
-func SafeURL(cfg *config.Config, raw string) bool {
-	return SafeFor(cfg, raw, cfg.GetBool(webconfig.PrivateURLs))
+// Policy controls which URLs and resolved addresses pass Judge and guarded HTTP clients.
+type Policy struct {
+	// Private allows private and internal addresses while keeping cloud metadata addresses and hostnames blocked.
+	Private bool
+	// Remote marks a target resolved by another process, so a hostname that does not resolve locally still passes.
+	Remote bool
 }
 
-// SafeFor checks raw like SafeURL using the caller's private flag. A name that does not resolve passes only when a proxy is configured,
-// since the proxy may resolve names this host cannot.
-func SafeFor(cfg *config.Config, raw string, private bool) bool {
-	return permitted(cfg, raw, private, httpx.Proxied(cfg.Getenv))
+// WebPolicy returns the profile's default web URL policy.
+func WebPolicy(cfg *config.Config) Policy {
+	return Policy{Private: cfg.GetBool(webconfig.PrivateURLs)}
 }
 
-// SafeDirect reports whether raw is an unambiguous HTTP(S) URL permitted by config for a client from Direct. A name that does not
-// resolve passes, because Direct resolves it again when it connects and refuses it there, so a name cannot answer public for this
-// check and private for the socket.
-func SafeDirect(cfg *config.Config, raw string) bool {
-	return permitted(cfg, raw, cfg.GetBool(webconfig.PrivateURLs), true)
+// Refusal explains why Judge or Navigation rejected a URL.
+type Refusal struct {
+	Reason  string
+	Message string
+	// Block is set when the website blocklist rejected the URL.
+	Block *Block
 }
 
-// SafeRemote checks raw like SafeFor for a separate browser or proxy process that resolves hostnames on its own side, rejecting private
-// literals and names that resolve locally to private or internal addresses while letting locally unresolved names pass.
-func SafeRemote(cfg *config.Config, raw string, private bool) bool {
-	return permitted(cfg, raw, private, true)
-}
-
-// permitted reports whether raw is an unambiguous public HTTP(S) URL, allowing private addresses when private is set, and reports
-// unresolved for a name that does not resolve.
-func permitted(cfg *config.Config, raw string, private, unresolved bool) bool {
-	p, err := split(raw)
-	if err != nil || !httpScheme(p.scheme) {
-		return false
+// Judge evaluates raw against p, returning a Refusal if raw is blocked or nil if allowed.
+func Judge(cfg *config.Config, raw string, p Policy) *Refusal {
+	parsed, err := split(raw)
+	if err != nil {
+		return &Refusal{Reason: "invalid_url", Message: "Blocked URL: " + err.Error() + "."}
 	}
-	if reason, err := ambiguity(raw, false); err != nil || reason != "" {
-		return false
+	if !httpScheme(parsed.scheme) {
+		return &Refusal{Reason: "scheme", Message: "Only HTTP and HTTPS URLs are allowed."}
+	}
+	if reason, err := ambiguity(raw, false); err != nil {
+		return &Refusal{Reason: "invalid_url", Message: "Blocked URL: " + err.Error() + "."}
+	} else if reason != "" {
+		return &Refusal{Reason: reason, Message: "Blocked URL: " + reason + "."}
 	}
 	hostname, err := hostOf(raw)
-	if err != nil || hostname == "" || slices.Contains(metadataHosts, hostname) {
-		return false
+	if err != nil {
+		return &Refusal{Reason: "invalid_host", Message: "Blocked URL: " + err.Error() + "."}
 	}
-	allow := private || trusted(hostname, p.scheme)
-	addresses := []netip.Addr{}
+	if hostname == "" {
+		return &Refusal{Reason: "empty_host", Message: "Blocked URL with empty hostname."}
+	}
+	if slices.Contains(metadataHosts, hostname) {
+		return &Refusal{Reason: "metadata_host", Message: "Blocked request to cloud metadata hostname: " + hostname + "."}
+	}
+	allow := p.Private || trusted(hostname, parsed.scheme)
+	unresolved := p.Remote || httpx.Proxied(cfg.Getenv)
+	var addresses []netip.Addr
 	if ip, ok := literal(hostname); ok {
-		addresses = append(addresses, ip)
+		addresses = []netip.Addr{ip}
 	} else {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		resolved, err := lookup(ctx, hostname)
 		if err != nil {
-			return unresolved
+			if unresolved {
+				return nil
+			}
+			return &Refusal{Reason: "dns_failed", Message: "Blocked URL because DNS resolution failed for " + hostname + "."}
+		}
+		if len(resolved) == 0 && !unresolved {
+			return &Refusal{Reason: "dns_failed", Message: "Blocked URL because DNS did not return any addresses for " + hostname + "."}
 		}
 		addresses = resolved
 	}
-	return !slices.ContainsFunc(addresses, func(ip netip.Addr) bool { return refusal(cfg, ip, allow) != "" })
+	for _, ip := range addresses {
+		if reason := refusal(cfg, ip, allow); reason != "" {
+			return &Refusal{Reason: reason, Message: fmt.Sprintf("Blocked request to %s: %s (%s).", reason, hostname, ip)}
+		}
+	}
+	return nil
+}
+
+// SafeURL reports whether raw is an unambiguous public HTTP(S) URL permitted by config.
+func SafeURL(cfg *config.Config, raw string) bool {
+	return Judge(cfg, raw, WebPolicy(cfg)) == nil
 }
 
 // BlockedPrivate is the refusal message for private or internal URLs.
@@ -477,14 +589,14 @@ type BlockedError struct {
 func (e *BlockedError) Error() string { return e.Message }
 
 // connectIPs resolves and validates target IPs at connect time to prevent DNS rebinding.
-func connectIPs(ctx context.Context, cfg *config.Config, host, scheme string) ([]string, error) {
-	return vetted(ctx, cfg, host, scheme, false)
+func connectIPs(ctx context.Context, cfg *config.Config, host, scheme string, allowPrivate bool) ([]string, error) {
+	return vetted(ctx, cfg, host, scheme, false, allowPrivate)
 }
 
 // vetted resolves host and returns its addresses after judging each one, refusing metadata names and addresses always and private ones
-// unless private URLs are allowed. For a target a proxy carries, a name that does not resolve here passes with no addresses, since the
+// unless allowPrivate is true. For a target a proxy carries, a name that does not resolve here passes with no addresses, since the
 // proxy resolves it.
-func vetted(ctx context.Context, cfg *config.Config, host, scheme string, proxied bool) ([]string, error) {
+func vetted(ctx context.Context, cfg *config.Config, host, scheme string, proxied, allowPrivate bool) ([]string, error) {
 	hostname := bare(host)
 	switch {
 	case hostname == "":
@@ -492,7 +604,7 @@ func vetted(ctx context.Context, cfg *config.Config, host, scheme string, proxie
 	case slices.Contains(metadataHosts, hostname):
 		return nil, &BlockedError{"Blocked request to internal hostname: " + hostname}
 	}
-	allow := cfg.GetBool(webconfig.PrivateURLs) || trusted(hostname, scheme)
+	allow := allowPrivate || trusted(hostname, scheme)
 	var addresses []netip.Addr
 	if ip, ok := literal(hostname); ok {
 		addresses = []netip.Addr{ip}
@@ -544,44 +656,88 @@ func checkRequestURL(target *url.URL) (string, string, error) {
 
 // proxiedTarget judges the target of a request a proxy carries. The proxy resolves and dials that target, so the connect-time check
 // never sees it.
-func proxiedTarget(ctx context.Context, cfg *config.Config, target *url.URL) error {
+func proxiedTarget(ctx context.Context, cfg *config.Config, target *url.URL, allowPrivate bool) error {
 	hostname, scheme, err := checkRequestURL(target)
 	if err != nil {
 		return err
 	}
-	_, err = vetted(ctx, cfg, hostname, scheme, true)
+	_, err = vetted(ctx, cfg, hostname, scheme, true, allowPrivate)
 	return err
 }
 
 // directTarget judges a request sent without a proxy (such as a NO_PROXY match) before transport.DialContext runs, so an address
 // exempted for proxy traffic cannot be reached directly.
-func directTarget(ctx context.Context, cfg *config.Config, target *url.URL) error {
+func directTarget(ctx context.Context, cfg *config.Config, target *url.URL, allowPrivate bool) error {
 	hostname, scheme, err := checkRequestURL(target)
 	if err != nil {
 		return err
 	}
-	_, err = vetted(ctx, cfg, hostname, scheme, false)
+	_, err = vetted(ctx, cfg, hostname, scheme, false, allowPrivate)
 	return err
 }
 
-// Client returns an HTTP client enforcing SafeURL checks at connect time and across redirects. A configured proxy carries a request only
+// Guarded returns an HTTP client enforcing p at connect time and across redirects. A configured proxy carries a request only
+// after its target passes the same policy, and the proxy address itself is exempt from private-address checks.
+func Guarded(cfg *config.Config, timeout time.Duration, follow bool, p Policy) *http.Client {
+	pick, choices := httpx.ProxyChoices(cfg.Getenv)
+	return shielded(cfg, timeout, follow, pick, choices, func() Policy { return p })
+}
+
+// GuardedDirect returns an HTTP client enforcing p at connect time and across redirects without using any proxy.
+func GuardedDirect(cfg *config.Config, timeout time.Duration, follow bool, p Policy) *http.Client {
+	return shielded(cfg, timeout, follow, nil, nil, func() Policy { return p })
+}
+
+// Client returns an HTTP client enforcing WebPolicy checks at connect time and across redirects. A configured proxy carries a request only
 // after its target passes the same checks, and the proxy address itself is exempt from them.
 func Client(cfg *config.Config, timeout time.Duration, follow bool) *http.Client {
-	return shielded(cfg, timeout, follow, httpx.Proxy(cfg.Getenv))
+	pick, choices := httpx.ProxyChoices(cfg.Getenv)
+	return shielded(cfg, timeout, follow, pick, choices, func() Policy { return WebPolicy(cfg) })
 }
 
 // Direct returns an HTTP client like Client that never uses a proxy, so every target is resolved and judged here when it connects.
 // Callers keep the client for reuse, since each call builds a new transport.
 func Direct(cfg *config.Config, timeout time.Duration, follow bool) *http.Client {
-	return shielded(cfg, timeout, follow, nil)
+	return shielded(cfg, timeout, follow, nil, nil, func() Policy { return WebPolicy(cfg) })
 }
 
-// shielded builds a client enforcing SafeURL checks at connect time and across redirects, sending requests through proxy when it is
-// set and picks a proxy for the request.
-func shielded(cfg *config.Config, timeout time.Duration, follow bool, proxy func(*http.Request) (*url.URL, error)) *http.Client {
+// proxyRoute records the kinds of proxy served at one dial address.
+type proxyRoute struct {
+	// plain is set for an http proxy and secure for an https proxy; other is set for any other kind, such as SOCKS.
+	plain, secure, other bool
+}
+
+// proxyRoutes maps the dial address of each proxy in choices to the kinds of proxy served there.
+func proxyRoutes(choices []*url.URL) map[string]proxyRoute {
+	routes := map[string]proxyRoute{}
+	for _, choice := range choices {
+		if choice == nil {
+			continue
+		}
+		address := proxyAddress(choice)
+		route := routes[address]
+		switch strings.ToLower(choice.Scheme) {
+		case "http":
+			route.plain = true
+		case "https":
+			route.secure = true
+		default:
+			route.other = true
+		}
+		routes[address] = route
+	}
+	return routes
+}
+
+// shielded builds a client enforcing policy at connect time and across redirects, sending requests through proxy when it is set and
+// picks a proxy for the request. choices lists every proxy URL proxy can pick. Their dial addresses are fixed when the client is built,
+// so a dial to one of them skips the address checks only because every request headed there was judged first: a proxied request by its
+// target, and a direct request (such as a NO_PROXY match) aimed at a proxy address by the full direct-connection checks. A proxy that
+// proxy picks outside choices is dialed only after passing the same address checks as any direct target.
+func shielded(cfg *config.Config, timeout time.Duration, follow bool, proxy func(*http.Request) (*url.URL, error), choices []*url.URL,
+	policy func() Policy) *http.Client {
 	dial := httpx.Dialing(&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second})
-	var mu sync.Mutex
-	proxies := map[string]string{}
+	routes := map[string]proxyRoute{}
 	transport := &http.Transport{
 		TLSHandshakeTimeout: 15 * time.Second,
 		ForceAttemptHTTP2:   true,
@@ -590,37 +746,37 @@ func shielded(cfg *config.Config, timeout time.Duration, follow bool, proxy func
 		HTTP2:               httpx.Lively(),
 	}
 	if proxy != nil {
+		routes = proxyRoutes(choices)
 		transport.Proxy = func(req *http.Request) (*url.URL, error) {
 			via, err := proxy(req)
 			if err != nil {
 				return nil, err
 			}
 			if via == nil {
-				if err := directTarget(req.Context(), cfg, req.URL); err != nil {
-					return nil, err
+				if req.URL != nil {
+					if _, exempt := routes[proxyAddress(req.URL)]; exempt {
+						if err := directTarget(req.Context(), cfg, req.URL, policy().Private); err != nil {
+							return nil, err
+						}
+					}
 				}
 				return nil, nil
 			}
-			if err := proxiedTarget(req.Context(), cfg, req.URL); err != nil {
+			if err := proxiedTarget(req.Context(), cfg, req.URL, policy().Private); err != nil {
 				return nil, err
 			}
-			mu.Lock()
-			proxies[proxyAddress(via)] = strings.ToLower(via.Scheme)
-			mu.Unlock()
 			return via, nil
 		}
 	}
 	transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
-		mu.Lock()
-		proxyScheme := proxies[strings.ToLower(address)]
-		mu.Unlock()
-		if proxyScheme != "" {
+		p := policy()
+		if route, exempt := routes[strings.ToLower(address)]; exempt {
 			conn, err := dial(ctx, network, address)
 			if err != nil {
 				return nil, err
 			}
-			if proxyScheme == "http" && !cfg.GetBool(webconfig.PrivateURLs) {
-				return &proxyOnlyConn{Conn: conn}, nil
+			if route.plain && !route.other && !p.Private {
+				return &proxyOnlyConn{Conn: conn, secure: route.secure}, nil
 			}
 			return conn, nil
 		}
@@ -632,7 +788,7 @@ func shielded(cfg *config.Config, timeout time.Duration, follow bool, proxy func
 		if port == "443" {
 			scheme = "https"
 		}
-		ips, err := connectIPs(ctx, cfg, host, scheme)
+		ips, err := connectIPs(ctx, cfg, host, scheme, p.Private)
 		if err != nil {
 			return nil, err
 		}
@@ -662,7 +818,7 @@ func shielded(cfg *config.Config, timeout time.Duration, follow bool, proxy func
 		if err := Redirected(req, via); err != nil {
 			return err
 		}
-		if !SafeURL(cfg, target) {
+		if Judge(cfg, target, policy()) != nil {
 			return &BlockedError{"Blocked redirect to private/internal address: " + shownURL(req.URL)}
 		}
 		return nil
@@ -673,7 +829,7 @@ func shielded(cfg *config.Config, timeout time.Duration, follow bool, proxy func
 func proxyAddress(via *url.URL) string {
 	host, port := via.Hostname(), via.Port()
 	if port == "" {
-		switch via.Scheme {
+		switch strings.ToLower(via.Scheme) {
 		case "http":
 			port = "80"
 		case "https":
@@ -693,10 +849,15 @@ func proxyAddress(via *url.URL) string {
 // proxyOnlyConn ensures an HTTP-proxy socket exempted from connectIPs carries only proxy requests (CONNECT or absolute HTTP(S) URI).
 type proxyOnlyConn struct {
 	net.Conn
+	// secure also lets a TLS handshake through, for an address that serves as an HTTPS proxy as well.
+	secure  bool
 	mu      sync.Mutex
 	checked bool
 	buf     []byte
 }
+
+// tlsHandshake is the TLS record type that opens every TLS connection.
+const tlsHandshake = 0x16
 
 func (c *proxyOnlyConn) Write(p []byte) (int, error) {
 	c.mu.Lock()
@@ -706,6 +867,9 @@ func (c *proxyOnlyConn) Write(p []byte) (int, error) {
 	}
 	c.buf = append(c.buf, p...)
 	verdict := proxyWireVerdict(c.buf)
+	if c.secure && len(c.buf) > 0 && c.buf[0] == tlsHandshake {
+		verdict = 1
+	}
 	if verdict == 0 {
 		c.mu.Unlock()
 		return len(p), nil
@@ -797,7 +961,7 @@ func shownURL(u *url.URL) string {
 
 // NormalizeURL returns raw with an IDNA-ASCII host and percent-encoded non-ASCII path, query, and fragment.
 func NormalizeURL(raw string) string {
-	raw = schemeSpace.ReplaceAllString(strings.TrimSpace(raw), "$1")
+	raw = schemeSpace().ReplaceAllString(strings.TrimSpace(raw), "$1")
 	if raw == "" {
 		return raw
 	}
@@ -825,14 +989,14 @@ func NormalizeURL(raw string) string {
 	return out
 }
 
-var schemeSpace = regexp.MustCompile(`^([A-Za-z][A-Za-z0-9+.\-]*://)\s+`)
+var schemeSpace = lazyRegexp(`^([A-Za-z][A-Za-z0-9+.\-]*://)\s+`)
 
-var schemeChars = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.\-]*$`)
+var schemeChars = lazyRegexp(`^[A-Za-z][A-Za-z0-9+.\-]*$`)
 
 // cut splits raw into scheme, authority, path, query, and fragment while preserving scheme case.
 func cut(raw string) (scheme, netloc, path, query, fragment string) {
 	rest := raw
-	if i := strings.Index(rest, ":"); i > 0 && schemeChars.MatchString(rest[:i]) {
+	if i := strings.Index(rest, ":"); i > 0 && schemeChars().MatchString(rest[:i]) {
 		scheme, rest = rest[:i], rest[i+1:]
 	}
 	if after, ok := strings.CutPrefix(rest, "//"); ok {

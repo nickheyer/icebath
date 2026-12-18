@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
 	approvalsconfig "github.com/nickheyer/icebath/v2/internal/approvals/config"
 	"github.com/nickheyer/icebath/v2/internal/config"
@@ -19,20 +20,25 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
+
 // Seat ID and lowercase hex SHA-256 digest patterns.
 var (
-	idShape     = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
-	digestShape = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	idShape     = lazyRegexp(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
+	digestShape = lazyRegexp(`^[0-9a-f]{64}$`)
 )
 
 // identifier reports whether text is a valid seat ID.
 func identifier(text string) bool {
-	return idShape.MatchString(text)
+	return idShape().MatchString(text)
 }
 
 // digest reports whether text is a valid lowercase hex SHA-256 digest.
 func digest(text string) bool {
-	return digestShape.MatchString(text)
+	return digestShape().MatchString(text)
 }
 
 // digestOf returns the lowercase hex SHA-256 digest of value serialized as JSON.

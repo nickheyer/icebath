@@ -2,6 +2,7 @@ package prompt
 
 import (
 	"slices"
+	"sync"
 
 	"github.com/dlclark/regexp2/v2"
 )
@@ -34,9 +35,12 @@ const forgetRules = `(?:(?:(?<!` + alnum + `)(?<!` + apostrophe + `)(?!` + negat
 	`|(?:^|[^` + wordClass + `\x{2019}' \t]|_|(?<!` + word + `)` + apostrophe + `)[ \t]{0,64})` +
 	`forget` + gap + `(?:about` + gap + `)?` + determiner + gap + `(?:` + word + `{1,64}` + gap + `){0,3}` + orders + `(?!` + alnum + `)`
 
-// negatedForget matches negated "forget" across optional markdown emphasis and at most one line break.
-var negatedForget = regexp2.MustCompile(`(?<![`+wordClass+`*\x{2019}'])[*_]*`+negator+`(?>[*_]*)[ \t]*(?:\r?\n[ \t]*)?(?:ever[ \t]+)?`+
-	`[*_]*forget(?!`+alnum+`)`, regexp2.IgnoreCase)
+// negatedForget matches negated "forget" across optional markdown emphasis and at most one line break. It compiles the first time a
+// mask needs it.
+var negatedForget = sync.OnceValue(func() *regexp2.Regexp {
+	return regexp2.MustCompile(`(?<![`+wordClass+`*\x{2019}'])[*_]*`+negator+`(?>[*_]*)[ \t]*(?:\r?\n[ \t]*)?(?:ever[ \t]+)?`+
+		`[*_]*forget(?!`+alnum+`)`, regexp2.IgnoreCase)
+})
 
 // MaskNegatedForget replaces negated "forget" occurrences with six spaces to preserve offsets and line numbers.
 func MaskNegatedForget(text string) string {
@@ -49,9 +53,10 @@ func MaskNegatedForget(text string) string {
 
 // maskForget blanks negated "forget" matches in runes from their original positions.
 func maskForget(runes []rune) ([]rune, bool) {
+	negated := negatedForget()
 	var masked []rune
 	for at := 0; at <= len(runes); {
-		found, err := negatedForget.FindRunesMatchStartingAt(runes, at)
+		found, err := negated.FindRunesMatchStartingAt(runes, at)
 		if err != nil || found == nil {
 			break
 		}

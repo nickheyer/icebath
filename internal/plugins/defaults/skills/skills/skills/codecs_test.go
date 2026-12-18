@@ -324,7 +324,7 @@ func punyNumber(q *big.Int) string {
 
 // Verify punycode OverflowError triggers when insertion position plus caller prefix offsets exceed Py_ssize_t.
 func TestPunycodeOverflowFollowsTheCallers(t *testing.T) {
-	near := func(back int64) string { return punyNumber(new(big.Int).Sub(maxSsize, big.NewInt(back))) }
+	near := func(back int64) string { return punyNumber(new(big.Int).Sub(big.NewInt(maxSsize), big.NewInt(back))) }
 	punycode, _ := lookupCodec("punycode")
 	idna, _ := lookupCodec("idna")
 	for _, c := range []struct {

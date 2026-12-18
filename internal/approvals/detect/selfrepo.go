@@ -9,7 +9,6 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"slices"
 	"sort"
@@ -39,7 +38,7 @@ var (
 		"fetch", "format-patch", "grep", "help", "init", "log", "ls-files", "ls-remote", "ls-tree", "maintenance", "merge-base", "mv", "notes", "push",
 		"range-diff", "reflog", "remote", "repack", "replace", "reset", "restore", "rev-list", "rev-parse", "rm", "shortlog", "show", "show-ref",
 		"stash", "status", "submodule", "tag", "worktree")
-	resetHard = regexp.MustCompile(`^--h(?:a(?:r(?:d)?)?)?$`)
+	resetHard = native(`^--h(?:a(?:r(?:d)?)?)?$`)
 	noOptions = map[string]bool{}
 	// Global git options that take the following word as their value.
 	gitTakesValue = strs.Set(gitValueOptions...)
@@ -797,7 +796,7 @@ func hasFlag(args []string, long, letter string, shortOnly bool) bool {
 func rewritesTree(subcommand string, args []string) bool {
 	switch subcommand {
 	case "reset":
-		return slices.ContainsFunc(args, func(arg string) bool { return resetModes[arg] || resetHard.MatchString(arg) })
+		return slices.ContainsFunc(args, func(arg string) bool { return resetModes[arg] || resetHard().MatchString(arg) })
 	case "stash":
 		action := "push"
 		if i := slices.IndexFunc(args, func(arg string) bool { return !strings.HasPrefix(arg, "-") }); i >= 0 {

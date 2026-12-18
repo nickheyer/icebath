@@ -109,8 +109,9 @@ func routeTask(cfg *config.Config, backends []delegation.Backend, backend delega
 		known[p.Name] = p.Schema
 	}
 	var undeclared []string
+	reserved := delegation.Reserved()
 	for name, value := range t.raw {
-		if _, ok := known[name]; value != nil && !ok && !delegation.Reserved[name] {
+		if _, ok := known[name]; value != nil && !ok && !reserved[name] {
 			undeclared = append(undeclared, name)
 		}
 	}

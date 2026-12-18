@@ -259,9 +259,18 @@ func walk(value any, visit func(map[string]any) bool) bool {
 	return true
 }
 
-// priceUnits maps pricing unit strings to their token denominators.
-var priceUnits = map[string]int64{"per_token": 1, "per_1k_tokens": 1_000, "per_thousand_tokens": 1_000, "per_1m_tokens": 1_000_000,
-	"per_million_tokens": 1_000_000}
+// priceUnit returns how many tokens one price in a pricing unit string covers and reports whether unit is known.
+func priceUnit(unit string) (int64, bool) {
+	switch unit {
+	case "per_token":
+		return 1, true
+	case "per_1k_tokens", "per_thousand_tokens":
+		return 1_000, true
+	case "per_1m_tokens", "per_million_tokens":
+		return 1_000_000, true
+	}
+	return 0, false
+}
 
 // priceNames maps canonical price fields to known JSON key aliases.
 var priceNames = []struct {
@@ -353,7 +362,7 @@ func listedPrices(model map[string]any) (map[string]string, *big.Rat) {
 			return true
 		}
 		rates = found
-		if tokens, known := priceUnits[strings.ToLower(strings.TrimSpace(text(lower["unit"])))]; known {
+		if tokens, known := priceUnit(strings.ToLower(strings.TrimSpace(text(lower["unit"])))); known {
 			scale = big.NewRat(1_000_000, tokens)
 			return false
 		}

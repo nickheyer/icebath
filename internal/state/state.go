@@ -69,11 +69,10 @@ func (s *State) path(profile string) (string, error) {
 }
 
 // Connected records the active profile, connected server URL, startup reachability error, and whether the server is local to this machine.
-func (s *State) Connected(profile, running, unreached string, local ...bool) {
+func (s *State) Connected(profile, running, unreached string, local bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	isLocal := len(local) > 0 && local[0]
-	s.profile, s.running, s.unreached, s.local = profile, running, unreached, isLocal
+	s.profile, s.running, s.unreached, s.local = profile, running, unreached, local
 }
 
 // Profile returns the active profile name, falling back to the initial config profile.

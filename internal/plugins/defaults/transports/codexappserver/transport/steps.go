@@ -12,7 +12,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -76,7 +75,7 @@ func called(item appserver.Item) (*sessionsv1.ToolCall, bool) {
 	case appserver.ItemMCPToolCall:
 		// Truncate tool names to 64 characters to satisfy model API limits.
 		name = ownPrefix + "mcp__" + cmp.Or(item.Server, "mcp") + "__" + cmp.Or(item.Tool, "tool")
-		name, arguments = strs.Head(toolName.ReplaceAllString(name, "_"), 64), object(item.Arguments)
+		name, arguments = strs.Head(toolName().ReplaceAllString(name, "_"), 64), object(item.Arguments)
 	case appserver.ItemWebSearch:
 		name, arguments = ToolSearch, map[string]any{"query": item.Query}
 	case appserver.ItemImageView:
@@ -84,7 +83,7 @@ func called(item appserver.Item) (*sessionsv1.ToolCall, bool) {
 	case appserver.ItemImageMade:
 		name, arguments = ToolDraw, map[string]any{"prompt": item.RevisedPrompt}
 	case appserver.ItemCollabAgent:
-		name = strs.Head(toolName.ReplaceAllString(ownPrefix+snake(cmp.Or(item.Tool, "agent")), "_"), 64)
+		name = strs.Head(toolName().ReplaceAllString(ownPrefix+snake(cmp.Or(item.Tool, "agent")), "_"), 64)
 		arguments = map[string]any{"prompt": item.Prompt, "model": item.Model}
 	default:
 		return nil, false
@@ -108,11 +107,12 @@ func object(raw json.RawMessage) any {
 	return map[string]any{"arguments": raw}
 }
 
-var upper = regexp.MustCompile(`[A-Z]`)
+// upper matches an uppercase ASCII letter, compiled on first use.
+var upper = lazyRegexp(`[A-Z]`)
 
 // snake converts camelCase identifiers to snake_case.
 func snake(name string) string {
-	return upper.ReplaceAllStringFunc(name, func(letter string) string { return "_" + strings.ToLower(letter) })
+	return upper().ReplaceAllStringFunc(name, func(letter string) string { return "_" + strings.ToLower(letter) })
 }
 
 // answered converts a completed Codex tool item into a stored tool result message.

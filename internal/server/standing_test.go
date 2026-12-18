@@ -200,7 +200,7 @@ func TestGuardedInterceptorStandingRules(t *testing.T) {
 	}
 
 	agentGrant := Grant{Profile: "default", Scope: ScopeHost, Purpose: PurposeInteractive, Capabilities: []string{CanRead}, Agent: true}
-	fullCaps := slices.Sorted(slices.Values(purposeCapabilities[PurposeInteractive]))
+	fullCaps := slices.Sorted(slices.Values(purposeCapabilities()[PurposeInteractive]))
 	seatedGrant := Grant{Profile: "default", Scope: ScopeHost, Purpose: PurposeInteractive, Capabilities: fullCaps, Seated: true}
 	unseatedGrant := Grant{Profile: "default", Scope: ScopeHost, Purpose: PurposeInteractive, Capabilities: fullCaps, Seated: false}
 
@@ -241,7 +241,7 @@ func TestConfirmFlowWithAttachedWindow(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	fullCaps := slices.Sorted(slices.Values(purposeCapabilities[PurposeInteractive]))
+	fullCaps := slices.Sorted(slices.Values(purposeCapabilities()[PurposeInteractive]))
 	unseatedGrant := Grant{Profile: "default", Scope: ScopeHost, Purpose: PurposeInteractive, Capabilities: fullCaps, PID: os.Getpid()}
 
 	startBlocked := func() (done chan error, ran *bool) {

@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"unicode"
 
 	tea "charm.land/bubbletea/v2"
@@ -21,8 +22,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// imageLabel matches an inline prompt label for an attached image file path.
-var imageLabel = regexp.MustCompile(`\[\[ Image: ([^\n]+?) \]\]`)
+// imageLabel matches an inline prompt label for an attached image file path, compiled on first use.
+var imageLabel = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`\[\[ Image: ([^\n]+?) \]\]`) })
 
 // labelOf formats the inline prompt label for path.
 func labelOf(path string) string {
@@ -37,12 +38,24 @@ const (
 	imageQuestion = "What do you see in this image?"
 )
 
-// imageReads maps the image formats a model reads as they are to MIME types. imageMade lists the formats converted to PNG before
-// sending, so the terminal app attaches every format the server's attach path takes.
-var (
-	imageReads = map[string]string{"png": "image/png", "jpeg": "image/jpeg", "gif": "image/gif", "webp": "image/webp"}
-	imageMade  = map[string]bool{"bmp": true, "tiff": true, "ico": true, "avif": true, "heic": true}
-)
+// imageReads returns the MIME type of an image format a model reads as it is, or an empty string for any other format.
+func imageReads(format string) string {
+	switch format {
+	case "png", "jpeg", "gif", "webp":
+		return "image/" + format
+	}
+	return ""
+}
+
+// imageMade reports whether format is converted to PNG before sending, so the terminal app attaches every format the server's attach
+// path takes.
+func imageMade(format string) bool {
+	switch format {
+	case "bmp", "tiff", "ico", "avif", "heic":
+		return true
+	}
+	return false
+}
 
 // inspect validates an image file and returns its format and pixel dimensions.
 func inspect(path string) (string, int, int, error) {
@@ -50,42 +63,70 @@ func inspect(path string) (string, int, int, error) {
 	return format, width, height, err
 }
 
+// openRegular validates and opens path as a regular file, rejecting devices, pipes, and folders before opening
+// and re-checking the opened descriptor against the stat metadata.
+func openRegular(path string) (*os.File, os.FileInfo, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, nil, readFailure(err)
+	}
+	if !info.Mode().IsRegular() {
+		return nil, nil, lang.Errorf("%s is not a regular file.", filepath.Base(path))
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, nil, readFailure(err)
+	}
+	opened, err := file.Stat()
+	if err != nil {
+		file.Close()
+		return nil, nil, readFailure(err)
+	}
+	if !opened.Mode().IsRegular() {
+		file.Close()
+		return nil, nil, lang.Errorf("%s is not a regular file.", filepath.Base(path))
+	}
+	if !os.SameFile(info, opened) {
+		file.Close()
+		return nil, nil, lang.Errorf("Could not read the file.")
+	}
+	return file, opened, nil
+}
+
+// readRegular reads at most maxImage bytes from a single regular-file descriptor.
+func readRegular(path string, tooLarge func(int64) error) ([]byte, error) {
+	file, info, err := openRegular(path)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	if info.Size() > maxImage {
+		return nil, tooLarge(info.Size())
+	}
+	data, err := io.ReadAll(io.LimitReader(file, maxImage+1))
+	if err != nil {
+		return nil, readFailure(err)
+	}
+	if len(data) > maxImage {
+		return nil, tooLarge(int64(len(data)))
+	}
+	return data, nil
+}
+
 // examined reads an image file within maxImage and validates its format and pixel count from its header through the guarded pictures
-// reader, returning its bytes, format and pixel dimensions. Anything other than a regular file is refused before it is opened, since a
-// named pipe would wait for a writer and a device could be read without end, and no read goes past maxImage.
+// reader, returning its bytes, format and pixel dimensions.
 func examined(path string) ([]byte, string, int, int, error) {
 	tooLarge := func(size int64) error {
 		said := lang.Window()
 		return lang.Errorf("Image size: %s. Maximum: %s.", said.Size(float64(size)), said.Size(maxImage))
 	}
-	info, err := os.Stat(path)
+	data, err := readRegular(path, tooLarge)
 	if err != nil {
-		return nil, "", 0, 0, readFailure(err)
-	}
-	if !info.Mode().IsRegular() {
-		return nil, "", 0, 0, lang.Errorf("Could not read the file.")
-	}
-	if info.Size() > maxImage {
-		return nil, "", 0, 0, tooLarge(info.Size())
-	}
-	file, err := os.Open(path)
-	if err != nil {
-		return nil, "", 0, 0, readFailure(err)
-	}
-	defer file.Close()
-	if opened, err := file.Stat(); err != nil || !opened.Mode().IsRegular() || !os.SameFile(info, opened) {
-		return nil, "", 0, 0, lang.Errorf("Could not read the file.")
-	}
-	data, err := io.ReadAll(io.LimitReader(file, maxImage+1))
-	if err != nil {
-		return nil, "", 0, 0, readFailure(err)
-	}
-	if len(data) > maxImage {
-		return nil, "", 0, 0, tooLarge(int64(len(data)))
+		return nil, "", 0, 0, err
 	}
 	format, width, height, err := pictures.Probe(data)
 	switch {
-	case errors.Is(err, pictures.ErrFormat), err == nil && imageReads[format] == "" && !imageMade[format]:
+	case errors.Is(err, pictures.ErrFormat), err == nil && imageReads(format) == "" && !imageMade(format):
 		return nil, "", 0, 0, lang.Errorf("Unsupported image format. Use PNG, JPEG, GIF, WebP, BMP, TIFF, ICO, AVIF or HEIC.")
 	case err != nil:
 		return nil, "", 0, 0, lang.Errorf("Could not read the image.")
@@ -102,7 +143,7 @@ func readImage(path string) (Attachment, error) {
 	if err != nil {
 		return Attachment{}, err
 	}
-	if media := imageReads[format]; media != "" {
+	if media := imageReads(format); media != "" {
 		return Attachment{Path: path, MediaType: media, Data: data}, nil
 	}
 	decoded, _, err := pictures.Read(data, maxPixels)
@@ -119,7 +160,7 @@ func readImage(path string) (Attachment, error) {
 // readAttachment loads and validates an attachment file, routing images through readImage and capping non-image size at maxImage.
 func readAttachment(path, media string) (Attachment, error) {
 	ext := strings.ToLower(filepath.Ext(filepath.Clean(path)))
-	if strings.HasPrefix(media, "image/") || filedrop.ImageExtensions[ext] {
+	if strings.HasPrefix(media, "image/") || filedrop.ImageExtensions()[ext] {
 		return readImage(path)
 	}
 	tooLarge := func(size int64) error {
@@ -127,30 +168,9 @@ func readAttachment(path, media string) (Attachment, error) {
 		return lang.Errorf("File size: %s. Maximum: %s.", said.Size(float64(size)), said.Size(maxImage))
 	}
 	// Only a regular file is read, as for images, and never past maxImage.
-	info, err := os.Stat(path)
+	data, err := readRegular(path, tooLarge)
 	if err != nil {
-		return Attachment{}, readFailure(err)
-	}
-	if !info.Mode().IsRegular() {
-		return Attachment{}, lang.Errorf("Could not read the file.")
-	}
-	if info.Size() > maxImage {
-		return Attachment{}, tooLarge(info.Size())
-	}
-	file, err := os.Open(path)
-	if err != nil {
-		return Attachment{}, readFailure(err)
-	}
-	defer file.Close()
-	if opened, err := file.Stat(); err != nil || !opened.Mode().IsRegular() || !os.SameFile(info, opened) {
-		return Attachment{}, lang.Errorf("Could not read the file.")
-	}
-	data, err := io.ReadAll(io.LimitReader(file, maxImage+1))
-	if err != nil {
-		return Attachment{}, readFailure(err)
-	}
-	if len(data) > maxImage {
-		return Attachment{}, tooLarge(int64(len(data)))
+		return Attachment{}, err
 	}
 	return Attachment{Path: path, MediaType: media, Data: data}, nil
 }
@@ -308,11 +328,11 @@ func (c *Composer) carriesImages(text string) bool {
 	if !c.Drops {
 		return false
 	}
-	if imageLabel.MatchString(text) {
+	if imageLabel().MatchString(text) {
 		return true
 	}
 	token, _ := filedrop.Split(text)
-	return filedrop.Looks(text) && filedrop.ImageExtensions[strings.ToLower(filepath.Ext(token))]
+	return filedrop.Looks(text) && filedrop.ImageExtensions()[strings.ToLower(filepath.Ext(token))]
 }
 
 // sendImages resolves inline image labels and leading image paths asynchronously, expands paste chips, and submits the message.
@@ -320,8 +340,8 @@ func (c *Composer) sendImages(session, text string, files []Attachment, chips []
 	base := c.base()
 	return func() tea.Msg {
 		taken, notes := loaded(files)
-		if token, rest := filedrop.Split(text); filedrop.Looks(text) && !imageLabel.MatchString(token) &&
-			filedrop.ImageExtensions[strings.ToLower(filepath.Ext(token))] {
+		if token, rest := filedrop.Split(text); filedrop.Looks(text) && !imageLabel().MatchString(token) &&
+			filedrop.ImageExtensions()[strings.ToLower(filepath.Ext(token))] {
 			if path, err := filedrop.Resolve(token, base); err == nil {
 				text = strings.TrimSpace(labelOf(path) + " " + rest)
 				if rest == "" {
@@ -330,7 +350,7 @@ func (c *Composer) sendImages(session, text string, files []Attachment, chips []
 			}
 		}
 		var seen []string
-		for _, found := range imageLabel.FindAllStringSubmatch(text, -1) {
+		for _, found := range imageLabel().FindAllStringSubmatch(text, -1) {
 			path := found[1]
 			if slices.Contains(seen, path) {
 				continue
@@ -353,7 +373,7 @@ func (c *Composer) sendImages(session, text string, files []Attachment, chips []
 // labelled returns unique base filenames referenced by inline image labels in the prompt.
 func (c *Composer) labelled() []string {
 	var names []string
-	for _, found := range imageLabel.FindAllStringSubmatch(c.ta.Value(), -1) {
+	for _, found := range imageLabel().FindAllStringSubmatch(c.ta.Value(), -1) {
 		if name := filepath.Base(found[1]); !slices.Contains(names, name) {
 			names = append(names, name)
 		}

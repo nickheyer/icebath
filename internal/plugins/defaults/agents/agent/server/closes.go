@@ -217,9 +217,7 @@ func (a *Agent) leftBy(ctx context.Context, id, reason string) (ended, pending b
 	if !a.closable(session) {
 		return false, false, nil
 	}
-	if a.async != nil {
-		a.async.stop(id)
-	}
+	a.async.stop(id)
 	close := newViewerClose(reason, time.Time{}, a.keptBesides(ctx, session))
 	close.run = a.here(id)
 	if !a.pend(id, close) {
@@ -481,17 +479,16 @@ func (a *Agent) carryCloses(previous, next string) {
 	if previous == "" || next == "" || previous == next {
 		return
 	}
-	var movedClose, movedOrphanClose *viewerClose
+	var movedClose, movedOrphanClose, droppedClose, droppedOrphan *viewerClose
 	var rearm *orphanTimer
 	a.closes.mu.Lock()
 	if close := a.closes.pending[previous]; close != nil {
-		if a.closes.pending == nil {
-			a.closes.pending = map[string]*viewerClose{}
-		}
 		delete(a.closes.pending, previous)
 		if a.closes.pending[next] == nil {
 			a.closes.pending[next] = close
 			movedClose = close
+		} else {
+			droppedClose = close
 		}
 	}
 	for i := range a.closes.queued {
@@ -505,13 +502,15 @@ func (a *Agent) carryCloses(previous, next string) {
 		if a.closes.orphans[next] == nil {
 			rearm = kept
 			movedOrphanClose = kept.close
+		} else {
+			droppedOrphan = kept.close
 		}
 	}
 	a.closes.mu.Unlock()
 	if rearm != nil {
 		a.orphanAfter(next, time.Until(rearm.at), rearm.close)
 	}
-	if movedClose != nil || movedOrphanClose != nil {
+	if movedClose != nil || movedOrphanClose != nil || droppedClose != nil || droppedOrphan != nil {
 		work := func() {
 			ctx, cancel := context.WithTimeout(context.WithoutCancel(a.ctx), leftWait)
 			defer cancel()
@@ -519,9 +518,15 @@ func (a *Agent) carryCloses(previous, next string) {
 				a.forgetClose(ctx, previous, movedClose)
 				a.keepClose(ctx, next, movedClose)
 			}
+			if droppedClose != nil {
+				a.forgetClose(ctx, previous, droppedClose)
+			}
 			if movedOrphanClose != nil && movedOrphanClose != movedClose {
 				a.forgetClose(ctx, previous, movedOrphanClose)
 				a.keepClose(ctx, next, movedOrphanClose)
+			}
+			if droppedOrphan != nil && droppedOrphan != movedClose && droppedOrphan != droppedClose {
+				a.forgetClose(ctx, previous, droppedOrphan)
 			}
 		}
 		if !a.aside(work) {

@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -53,18 +54,22 @@ const (
 )
 
 // optionKeys maps built-in page options to their provider setting keys.
-var optionKeys = map[string]string{optionName: providerconfig.Title, optionDefault: providerconfig.DefaultModel, optionModels: providerconfig.Models,
-	optionEnabled: providerconfig.Enabled, optionAddress: providerconfig.BaseURL, optionUsed: providerconfig.Account,
-	optionExhausted: providerconfig.OnExhausted}
+var optionKeys = sync.OnceValue(func() map[string]string {
+	return map[string]string{optionName: providerconfig.Title, optionDefault: providerconfig.DefaultModel, optionModels: providerconfig.Models,
+		optionEnabled: providerconfig.Enabled, optionAddress: providerconfig.BaseURL, optionUsed: providerconfig.Account,
+		optionExhausted: providerconfig.OnExhausted}
+})
 
 // optionTitles provides fallback row titles while settings are loading.
-var optionTitles = map[string]string{
-	optionName:      "Name",
-	optionDefault:   "Default model",
-	optionAddress:   "Address",
-	optionUsed:      "Account",
-	optionExhausted: "Account limit",
-}
+var optionTitles = sync.OnceValue(func() map[string]string {
+	return map[string]string{
+		optionName:      "Name",
+		optionDefault:   "Default model",
+		optionAddress:   "Address",
+		optionUsed:      "Account",
+		optionExhausted: "Account limit",
+	}
+})
 
 // keyedOptions defines the fixed order of setting-backed options for row cache comparison.
 var keyedOptions = [...]string{optionName, optionDefault, optionModels, optionEnabled, optionAddress, optionUsed, optionExhausted}
@@ -100,7 +105,7 @@ func (p *providers) pages(spec string) []Page {
 
 // settingOf returns the config setting backing option for entry, or nil if none.
 func (p *providers) settingOf(entry *providerv1.Provider, option string) *configv1.Setting {
-	if name := optionKeys[option]; name != "" {
+	if name := optionKeys()[option]; name != "" {
 		return p.optionsOf(entry, option).Setting(entry.GetSection() + "." + name)
 	}
 	return nil
@@ -543,7 +548,7 @@ func (p *providers) cells(entry *providerv1.Provider, row pageRow) []string {
 		if entry.GetDefaultModel() != "" {
 			shown = render.Dim(entry.GetDefaultModel(), t)
 		}
-		return []string{optionTitles[optionDefault], "", shown}
+		return []string{optionTitles()[optionDefault], "", shown}
 	case optionModels:
 		return []string{"Models", opens, render.Dim(offeredWords(entry), t)}
 	case optionUsage:
@@ -556,7 +561,7 @@ func (p *providers) cells(entry *providerv1.Provider, row pageRow) []string {
 	if setting := p.settingOf(entry, row.option); setting != nil {
 		return p.optionsOf(entry, row.option).Cells(setting)
 	}
-	return []string{cmp.Or(optionTitles[row.option], row.option), "", ""}
+	return []string{cmp.Or(optionTitles()[row.option], row.option), "", ""}
 }
 
 // offeredWords formats the selected model or model count for display, or empty if unset.
@@ -618,7 +623,7 @@ func (p *providers) entryDetail(entry *providerv1.Provider, row pageRow) []strin
 		lines = append(lines, "Shared setting from profile "+from+". "+entry.GetDisplayName()+" uses accounts from that profile.")
 	}
 	// Insert any provider-specific alternative fix below the option description.
-	if instead := entry.GetInstead(); instead != "" && optionKeys[row.option] == entry.GetInsteadOf() && len(lines) > 0 {
+	if instead := entry.GetInstead(); instead != "" && optionKeys()[row.option] == entry.GetInsteadOf() && len(lines) > 0 {
 		lines = slices.Insert(lines, 1, render.Warm(instead, p.kit.Env.Theme))
 	}
 	return lines

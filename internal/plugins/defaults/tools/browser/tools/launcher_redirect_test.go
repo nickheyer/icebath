@@ -42,7 +42,7 @@ func TestDevtoolsProbeNeverFollowsARedirect(t *testing.T) {
 		http.Redirect(w, r, other.URL+r.URL.Path, http.StatusFound)
 	}))
 	t.Cleanup(home.Close)
-	resp, err := devtoolsProbe.Get(home.URL + "/json/version")
+	resp, err := devtoolsProbe().Get(home.URL + "/json/version")
 	if err != nil {
 		t.Fatal(err)
 	}

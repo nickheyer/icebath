@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"golang.org/x/text/feature/plural"
 
@@ -218,7 +219,12 @@ func countOf(l *lang.Language, form plural.Form) (any, bool) {
 }
 
 // starred matches explicit argument-indexed width/precision verbs such as %*[1]d.
-var starred = regexp.MustCompile(`\*\[([0-9]+)\]`)
+var starred = lazyRegexp(`\*\[([0-9]+)\]`)
+
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 // standIns builds dummy format arguments matching the types expected by format's verbs.
 func standIns(format string) []any {
@@ -226,9 +232,10 @@ func standIns(format string) []any {
 	for i := range args {
 		args[i] = "x"
 	}
+	stars := starred()
 	for _, verb := range lang.Verbs(format) {
 		// Argument-indexed width and precision flags require an integer.
-		for _, star := range starred.FindAllStringSubmatch(verb.Verb, -1) {
+		for _, star := range stars.FindAllStringSubmatch(verb.Verb, -1) {
 			if n, err := strconv.Atoi(star[1]); err == nil && n >= 1 && n <= len(args) {
 				args[n-1] = 7
 			}

@@ -286,6 +286,16 @@ func (r *Renderer) Clear() {
 	r.poke()
 }
 
+// Reenter clears entered and mode tracking so the next flush re-enters alt screen, reapplies modes, and repaints.
+func (r *Renderer) Reenter() {
+	r.mu.Lock()
+	r.entered = false
+	r.shown = nil
+	r.repaint = true
+	r.mu.Unlock()
+	r.poke()
+}
+
 // Reply consumes terminal responses matching renderer probes and reports whether msg was handled.
 func (r *Renderer) Reply(msg tea.Msg) bool {
 	r.mu.Lock()

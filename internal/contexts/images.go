@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/rs/zerolog/log"
 	"golang.org/x/image/draw"
@@ -29,9 +30,14 @@ const (
 )
 
 var (
-	patchLimit = regexp.MustCompile(`exceeding the limit of\s*([0-9]{2,7})`)
-	sideLimit  = regexp.MustCompile(`max allowed size(?:\s+for [^:]+)?:\s*([0-9]{3,5})\s*pixels?`)
+	patchLimit = lazyRegexp(`exceeding the limit of\s*([0-9]{2,7})`)
+	sideLimit  = lazyRegexp(`max allowed size(?:\s+for [^:]+)?:\s*([0-9]{3,5})\s*pixels?`)
 )
+
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 // imagesRemoved replaces stripped image content in tool results or tool-calling messages that would otherwise become empty.
 const imagesRemoved = "[image content removed: the server does not support images]"
@@ -82,7 +88,7 @@ func ImageLimit(message string) int {
 		return n
 	}
 	if strings.Contains(text, "patches after processing") {
-		if m := patchLimit.FindStringSubmatch(text); m != nil {
+		if m := patchLimit().FindStringSubmatch(text); m != nil {
 			if limit, err := strconv.Atoi(m[1]); err == nil {
 				return within(int(math.Sqrt(float64(limit))) * 32)
 			}
@@ -90,7 +96,7 @@ func ImageLimit(message string) int {
 		return shrinkDimension
 	}
 	if strings.Contains(text, "image") && strings.Contains(text, "dimension") && strings.Contains(text, "max allowed size") {
-		if m := sideLimit.FindStringSubmatch(text); m != nil {
+		if m := sideLimit().FindStringSubmatch(text); m != nil {
 			if n, err := strconv.Atoi(m[1]); err == nil {
 				return within(n)
 			}

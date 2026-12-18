@@ -10,8 +10,20 @@ import (
 	"github.com/rs/zerolog"
 )
 
-// Maps tsserver diagnostic categories to LSP severity numbers.
-var tsSeverity = map[string]int{"error": 1, "warning": 2, "message": 3, "suggestion": 4}
+// tsSeverity returns the LSP severity number of a tsserver diagnostic category and whether it knows the category.
+func tsSeverity(category string) (int, bool) {
+	switch category {
+	case "error":
+		return 1, true
+	case "warning":
+		return 2, true
+	case "message":
+		return 3, true
+	case "suggestion":
+		return 4, true
+	}
+	return 0, false
+}
 
 // Synchronous tsserver diagnostic commands.
 var tsCommands = []string{"syntacticDiagnosticsSync", "semanticDiagnosticsSync"}
@@ -86,7 +98,7 @@ func (c *client) syncDiagnostics(ctx context.Context, abs string, timeout time.D
 			if json.Unmarshal(raw, &item) != nil || item.Start == nil || item.End == nil {
 				continue
 			}
-			severity, ok := tsSeverity[item.Category]
+			severity, ok := tsSeverity(item.Category)
 			if !ok {
 				severity = 1
 			}

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"google.golang.org/protobuf/types/known/durationpb"
@@ -25,7 +26,7 @@ import (
 )
 
 // videoKind identifies the VideoService extension spec.
-var videoKind = extensions.KindOf(&protocolv1.VideoService{})
+var videoKind = sync.OnceValue(func() string { return extensions.KindOf(&protocolv1.VideoService{}) })
 
 const (
 	// Timeouts for starting, polling, and completing extension video jobs.
@@ -42,8 +43,10 @@ const (
 	pictureLimit = 20 << 20
 )
 
-// videoEndings maps video MIME types to file extensions.
-var videoEndings = map[string]string{"video/mp4": "mp4", "video/webm": "webm", "video/quicktime": "mov", "video/x-matroska": "mkv"}
+// videoEndings maps video MIME types to file extensions, built on first use.
+var videoEndings = sync.OnceValue(func() map[string]string {
+	return map[string]string{"video/mp4": "mp4", "video/webm": "webm", "video/quicktime": "mov", "video/x-matroska": "mkv"}
+})
 
 // video describes a video service registered by an extension.
 type video struct {
@@ -258,7 +261,7 @@ func report(job *generation.Job, percent *float64, status, doing string) {
 // cancel requests cancellation of an active video job if the extension is running.
 func (v video) cancel(host *extensions.Extensions, cfg *config.Config, handle string) {
 	if guest, ok := host.Runs(cfg.Profile(), v.extension.Name); ok && handle != "" {
-		guest.Ask(context.Background(), videoKind, v.key, &protocolv1.VideoCancel{Handle: handle}, nil, cancelLimit)
+		guest.Ask(context.Background(), videoKind(), v.key, &protocolv1.VideoCancel{Handle: handle}, nil, cancelLimit)
 	}
 }
 
@@ -281,7 +284,7 @@ func (v video) generate(ctx context.Context, host *extensions.Extensions, job *g
 	defer cancel()
 	progress := &protocolv1.VideoProgress{}
 	job.Report(-1, "Extension "+title+" is starting video generation")
-	if err := started.Call(bounded, videoKind, v.key, start, progress, startLimit); err != nil {
+	if err := started.Call(bounded, videoKind(), v.key, start, progress, startLimit); err != nil {
 		return call.Fail("Extension "+title+" failed to start video generation: "+strs.Lower(strs.Full(err.Error())), "provider_error")
 	}
 	handle := progress.GetHandle()
@@ -311,7 +314,7 @@ func (v video) generate(ctx context.Context, host *extensions.Extensions, job *g
 				"provider_error")
 		}
 		next := &protocolv1.VideoProgress{}
-		err := guest.Ask(bounded, videoKind, v.key, &protocolv1.VideoPoll{Handle: handle}, next, pollLimit)
+		err := guest.Ask(bounded, videoKind(), v.key, &protocolv1.VideoPoll{Handle: handle}, next, pollLimit)
 		if answered, coded := errors.AsType[*wire.Error](err); coded && answered.Code == protocolv1.Code_CODE_UNKNOWN {
 			return call.Fail("Extension "+title+" lost video job state after restart. Please retry.",
 				"provider_error")
@@ -359,7 +362,7 @@ func (v video) keep(ctx context.Context, job *generation.Job, made *protocolv1.V
 	case made.GetUrl() != "":
 		return job.Download(ctx, generation.Video, made.GetUrl(), generation.Fetch{Prefix: v.name, Strict: true})
 	case len(made.GetData()) > 0:
-		return job.Save(generation.Video, made.GetData(), v.name, cmp.Or(videoEndings[strings.ToLower(made.GetMime())], "mp4"))
+		return job.Save(generation.Video, made.GetData(), v.name, cmp.Or(videoEndings()[strings.ToLower(made.GetMime())], "mp4"))
 	case made.GetPath() != "":
 		path := fsx.ExpandHome(made.GetPath())
 		if refusal := job.Unreadable(path); refusal != "" {
@@ -374,7 +377,7 @@ func (v video) keep(ctx context.Context, job *generation.Job, made *protocolv1.V
 		}
 		ending := strings.TrimPrefix(strings.ToLower(filepath.Ext(path)), ".")
 		if !slices.Contains([]string{"mp4", "webm", "mov", "mkv"}, ending) {
-			ending = cmp.Or(videoEndings[strings.ToLower(made.GetMime())], "mp4")
+			ending = cmp.Or(videoEndings()[strings.ToLower(made.GetMime())], "mp4")
 		}
 		return job.Save(generation.Video, data, v.name, ending)
 	}

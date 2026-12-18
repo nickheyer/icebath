@@ -64,7 +64,7 @@ func (r *Jobs) logFor(cfg *config.Config, id string, persist bool) string {
 // adoptable returns a checkpointed log path when it names a job log in cfg's own output folder, else "".
 func adoptable(cfg *config.Config, path string) string {
 	if path == "" || filepath.Dir(path) != outputDir(cfg) || filepath.Ext(path) != ".log" ||
-		!receiptName.MatchString(strings.TrimSuffix(filepath.Base(path), ".log")) {
+		!receiptName().MatchString(strings.TrimSuffix(filepath.Base(path), ".log")) {
 		return ""
 	}
 	return path

@@ -143,9 +143,10 @@ type Runtime struct {
 	fn   functions
 }
 
+// loaded holds the runtimes by library path under loadMu and is made on the first load. The callbacks are registered once.
 var (
 	loadMu sync.Mutex
-	loaded = map[string]*Runtime{}
+	loaded map[string]*Runtime
 	cbOnce sync.Once
 	cbAuth uintptr
 	cbRead uintptr
@@ -162,6 +163,9 @@ func Load(path string) (*Runtime, error) {
 	r, err := load(path)
 	if err != nil {
 		return nil, err
+	}
+	if loaded == nil {
+		loaded = map[string]*Runtime{}
 	}
 	loaded[path] = r
 	return r, nil
@@ -220,10 +224,10 @@ func logEntry(message uintptr, level int32, _ uintptr) {
 	logger.Debug().Msg(text)
 }
 
-// Pending async operations awaiting completion callbacks, keyed by callbackData ID.
+// Pending async operations awaiting completion callbacks, keyed by callbackData ID. The map is made on the first registration.
 var (
 	pendingMu sync.Mutex
-	pending   = map[uintptr]chan uintptr{}
+	pending   map[uintptr]chan uintptr
 	nextID    uintptr
 )
 
@@ -243,6 +247,9 @@ func register() (uintptr, chan uintptr) {
 	defer pendingMu.Unlock()
 	nextID++
 	ch := make(chan uintptr, 1)
+	if pending == nil {
+		pending = map[uintptr]chan uintptr{}
+	}
 	pending[nextID] = ch
 	return nextID, ch
 }

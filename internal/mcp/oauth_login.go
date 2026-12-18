@@ -20,10 +20,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
-// Callback ports reserved between provider initialization and listener startup.
+// Callback ports reserved between provider initialization and listener startup. The map is made on the first reservation.
 var (
 	reservedMu sync.Mutex
-	reserved   = map[int]net.Listener{}
+	reserved   map[int]net.Listener
 	// Reserved ports from oldest to newest, for evicting the oldest ephemeral reservation past reserveLimit.
 	reservedOrder []int
 	// CIMD ports claimed by this process for its lifetime.
@@ -45,6 +45,9 @@ func Reserve(port int) (int, error) {
 	defer reservedMu.Unlock()
 	if old := reserved[port]; old != nil {
 		old.Close()
+	}
+	if reserved == nil {
+		reserved = map[int]net.Listener{}
 	}
 	reserved[port] = listener
 	reservedOrder = append(slices.DeleteFunc(reservedOrder, func(held int) bool { return held == port }), port)
@@ -100,7 +103,9 @@ func cimdPort() (int, bool) {
 }
 
 // Inputs treated as canceling interactive sign-in.
-var skipWords = map[string]bool{"skip": true, "cancel": true, "s": true, "n": true, "no": true, "q": true, "quit": true}
+var skipWords = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{"skip": true, "cancel": true, "s": true, "n": true, "no": true, "q": true, "quit": true}
+})
 
 // ErrSkipped indicates the user canceled sign-in.
 var ErrSkipped = errors.New("sign-in skipped")
@@ -269,7 +274,7 @@ func (l *Login) matches(values url.Values) bool {
 // sign-in keeps waiting.
 func (l *Login) Deliver(pasted string) error {
 	pasted = strings.TrimSpace(pasted)
-	if skipWords[strings.ToLower(pasted)] {
+	if skipWords()[strings.ToLower(pasted)] {
 		l.Fail(ErrSkipped)
 		return nil
 	}

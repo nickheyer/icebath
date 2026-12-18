@@ -19,11 +19,12 @@ type guardFile struct{ dev, ino uint64 }
 // guardSpan specifies the byte range locked by a guard in a file.
 type guardSpan struct{ start, length int64 }
 
-// guarding tracks per-file reference counts across active Guard handles and serializes lock/unlock calls.
-var guarding = struct {
+// guarding tracks per-file reference counts across active Guard handles and serializes lock/unlock calls. The map is made when Hold first
+// runs.
+var guarding struct {
 	sync.Mutex
 	handles map[guardFile]int
-}{handles: map[guardFile]int{}}
+}
 
 // Descriptor represents an open file descriptor in this process along with its device and inode numbers.
 type Descriptor struct {
@@ -52,6 +53,9 @@ func Hold(path string, g *Guard) (*Guard, error) {
 		g.held = map[guardFile]guardSpan{}
 	}
 	locked, err := guardLock(path)
+	if guarding.handles == nil {
+		guarding.handles = map[guardFile]int{}
+	}
 	for file, span := range locked {
 		if _, counted := g.held[file]; counted {
 			continue

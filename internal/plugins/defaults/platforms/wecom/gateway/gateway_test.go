@@ -427,3 +427,119 @@ func TestWeComApp(t *testing.T) {
 		t.Errorf("Connect with wrong corp secret = %v", err)
 	}
 }
+
+func TestWeComHeldAcrossReconnect(t *testing.T) {
+	api := &socket{frames: make(chan map[string]any, 8), refuse: map[string]int{}}
+	server := httptest.NewServer(api)
+	defer server.Close()
+	address := "ws" + strings.TrimPrefix(server.URL, "http")
+	cfg := gatewaytest.Config(t, wecomconfig.Register, map[string]any{
+		wecomconfig.BotID:     "BOT",
+		wecomconfig.Secret:    "SECRET",
+		wecomconfig.SocketURL: address,
+		wecomconfig.TextWait:  time.Second,
+	})
+	platform := named(t, wecomconfig.Name)
+
+	heard1 := make(chan gateway.Message, 8)
+	ctx1, cancel1 := context.WithCancel(context.Background())
+	link1 := gateway.Detached(ctx1, cfg, platform, func(m gateway.Message) { heard1 <- m }, func(error) {}, func(string) {})
+	conn1, err := platform.Connect(context.Background(), link1)
+	if err != nil {
+		cancel1()
+		t.Fatal(err)
+	}
+	b1 := conn1.(*bot)
+	api.frames <- map[string]any{"cmd": callback, "headers": map[string]string{"req_id": "REQ-HELD"}, "body": map[string]any{
+		"msgid": "m-held", "chattype": "single", "from": map[string]string{"userid": "ada"},
+		"msgtype": "text", "text": map[string]string{"content": "buffered fragment"},
+	}}
+	for deadline := time.Now().Add(5 * time.Second); !b1.Holding(); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			cancel1()
+			conn1.Close()
+			t.Fatal("WeCom adapter did not buffer fragment")
+		}
+	}
+	cancel1()
+	if err := conn1.Close(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case m := <-heard1:
+		t.Fatalf("closed link unexpectedly received %+v", m)
+	default:
+	}
+
+	link2, heard2 := gatewaytest.Link(t, cfg, platform)
+	conn2, err := platform.Connect(context.Background(), link2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn2.Close()
+	got := heard2.Next(t)
+	if got.ID != "m-held" || got.Text != "buffered fragment" || got.Chat.ID != "ada" {
+		t.Fatalf("redispatched message = %+v", got)
+	}
+	select {
+	case dup := <-heard2.Messages:
+		t.Fatalf("fragment received more than once: %+v", dup)
+	case <-time.After(300 * time.Millisecond):
+	}
+}
+
+// TestWeComCloseWithLiveContextPersistsHeldMessages verifies that a connection closed while its link lives on, as after a lost
+// socket, keeps the fragments it still buffers for the connection after it instead of handing them to a link that cannot answer.
+func TestWeComCloseWithLiveContextPersistsHeldMessages(t *testing.T) {
+	api := &socket{frames: make(chan map[string]any, 8), refuse: map[string]int{}}
+	server := httptest.NewServer(api)
+	defer server.Close()
+	address := "ws" + strings.TrimPrefix(server.URL, "http")
+	cfg := gatewaytest.Config(t, wecomconfig.Register, map[string]any{
+		wecomconfig.BotID:     "BOT",
+		wecomconfig.Secret:    "SECRET",
+		wecomconfig.SocketURL: address,
+		wecomconfig.TextWait:  time.Second,
+	})
+	platform := named(t, wecomconfig.Name)
+
+	// The link's context stays live, as it does when the gateway closes a connection it lost.
+	heard1 := make(chan gateway.Message, 8)
+	ctx1, cancel1 := context.WithCancel(context.Background())
+	defer cancel1()
+	link1 := gateway.Detached(ctx1, cfg, platform, func(m gateway.Message) { heard1 <- m }, func(error) {}, func(string) {})
+	conn1, err := platform.Connect(context.Background(), link1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b1 := conn1.(*bot)
+	api.frames <- map[string]any{"cmd": callback, "headers": map[string]string{"req_id": "REQ-LOST"}, "body": map[string]any{
+		"msgid": "m-lost", "chattype": "single", "from": map[string]string{"userid": "ada"},
+		"msgtype": "text", "text": map[string]string{"content": "saved on disconnect"},
+	}}
+	for deadline := time.Now().Add(5 * time.Second); !b1.Holding(); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			conn1.Close()
+			t.Fatal("WeCom adapter did not buffer fragment")
+		}
+	}
+	if err := conn1.Close(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case m := <-heard1:
+		t.Fatalf("closing link unexpectedly delivered %+v instead of holding", m)
+	default:
+	}
+
+	link2, heard2 := gatewaytest.Link(t, cfg, platform)
+	conn2, err := platform.Connect(context.Background(), link2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn2.Close()
+	got := heard2.Next(t)
+	if got.ID != "m-lost" || got.Text != "saved on disconnect" {
+		t.Fatalf("redispatched message after live-context Close = %+v", got)
+	}
+}

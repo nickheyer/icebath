@@ -109,14 +109,14 @@ func (k *kitten) acquire(ctx context.Context, job *speech.Job) (*speech.Worker, 
 	if err != nil {
 		return nil, "", false, nil, err
 	}
-	w, cached, release, err := k.models.Acquire(name, func() (*speech.Worker, error) {
+	w, cached, release, err := k.models.Acquire(ctx, name, func(loadCtx context.Context) (*speech.Worker, error) {
 		log.Info().Msg("[KittenTTS] Loading model: " + name)
 		w, err := job.Worker(config.Extra, "import os\n"+speech.ShortEspeak+script, nil)
 		if err != nil {
 			return nil, err
 		}
 		var verdict answer
-		if err := w.Ask(map[string]any{"model_name": name}, &verdict); err != nil {
+		if err := w.Ask(loadCtx, map[string]any{"model_name": name}, &verdict); err != nil {
 			w.Close()
 			return nil, err
 		}
@@ -147,7 +147,7 @@ func (k *kitten) synthesize(ctx context.Context, job *speech.Job, request speech
 	speed, _ := job.Speed(request, config.Speed)
 	wav := speech.WAVPath(request.Path)
 	var reply answer
-	if err := w.Ask(map[string]any{"text": request.Text, "wav_path": wav, "voice": spoken, "speed": speed,
+	if err := w.Ask(ctx, map[string]any{"text": request.Text, "wav_path": wav, "voice": spoken, "speed": speed,
 		"clean_text": job.Config.GetBool(config.CleanText)}, &reply); err != nil {
 		k.models.Evict(name, w)
 		return "", err

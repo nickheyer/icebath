@@ -27,7 +27,7 @@ import (
 )
 
 // kind identifies the BrowserService extension spec.
-var kind = extensions.KindOf(&protocolv1.BrowserService{})
+var kind = sync.OnceValue(func() string { return extensions.KindOf(&protocolv1.BrowserService{}) })
 
 // Grant key and user-facing trust description for browser extensions.
 const (
@@ -167,7 +167,7 @@ func (s *services) call(ctx context.Context, cfg *config.Config, at site, reques
 	if err != nil {
 		return err
 	}
-	return guest.Call(ctx, kind, at.key, request, result, limit)
+	return guest.Call(ctx, kind(), at.key, request, result, limit)
 }
 
 // create opens a browser session for task and tracks it as open.
@@ -227,7 +227,7 @@ func (s *services) has(cfg *config.Config, at site, task string) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), quick)
 	defer cancel()
 	var held protocolv1.Ready
-	return guest.Ask(ctx, kind, at.key, &protocolv1.BrowserHas{Task: task}, &held, quick) == nil && held.GetOk()
+	return guest.Ask(ctx, kind(), at.key, &protocolv1.BrowserHas{Task: task}, &held, quick) == nil && held.GetOk()
 }
 
 // evaluate runs script on the task's browser page. Scripts containing secrets require an official or verified extension.
@@ -312,7 +312,7 @@ func (l left) Leftovers(ctx context.Context, cfg *config.Config) []uninstall.Lef
 				}
 				at := site{extension: e.Name, key: item.Key, from: e.Title(), vetted: e.Vetted()}
 				var found protocolv1.BrowserLeftovers
-				if err := guest.Call(listing, kind, item.Key, &protocolv1.BrowserLeft{}, &found, listWait); err != nil {
+				if err := guest.Call(listing, kind(), item.Key, &protocolv1.BrowserLeft{}, &found, listWait); err != nil {
 					warn(name, at.from, err, "Failed to list open extension browsers for uninstall")
 					out = append(out, uninstall.Leftover{Title: "Extension browsers", Where: at.from, Part: uninstall.Program, Profile: name,
 						Kept: "Extension did not respond, so leftovers were not checked."})

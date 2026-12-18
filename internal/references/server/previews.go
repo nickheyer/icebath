@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"sync"
 
 	"connectrpc.com/connect/v2"
 
@@ -12,18 +13,20 @@ import (
 )
 
 // codes maps a preview failure to the status a client branches on.
-var codes = map[preview.Kind]connect.Code{
-	preview.Invalid:  connect.CodeInvalidArgument,
-	preview.Missing:  connect.CodeNotFound,
-	preview.Unlinked: connect.CodeFailedPrecondition,
-	preview.Limited:  connect.CodeResourceExhausted,
-	preview.Down:     connect.CodeUnavailable,
-}
+var codes = sync.OnceValue(func() map[preview.Kind]connect.Code {
+	return map[preview.Kind]connect.Code{
+		preview.Invalid:  connect.CodeInvalidArgument,
+		preview.Missing:  connect.CodeNotFound,
+		preview.Unlinked: connect.CodeFailedPrecondition,
+		preview.Limited:  connect.CodeResourceExhausted,
+		preview.Down:     connect.CodeUnavailable,
+	}
+})
 
 // failed converts a preview error into a Connect error.
 func failed(err error) error {
 	if fail, ok := errors.AsType[*preview.Failure](err); ok {
-		return connect.NewError(codes[fail.Kind], fail.Detail)
+		return connect.NewError(codes()[fail.Kind], fail.Detail)
 	}
 	if errors.Is(err, context.DeadlineExceeded) {
 		return connect.NewError(connect.CodeDeadlineExceeded, "The preview took too long. Try again.")

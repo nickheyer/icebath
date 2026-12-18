@@ -23,5 +23,8 @@ const Name = "signin-proxy"
 // Folder is the profile folder that holds the proxy's listener lock.
 const Folder = "signin-proxy"
 
+// KeyVariable is the profile credential variable holding the access key required on non-loopback proxy binds.
+const KeyVariable = "ICEBATH_SIGNIN_PROXY_KEY"
+
 // Notice says who is answerable for the traffic the proxy forwards.
 const Notice = "Your providers' terms govern whether a subscription may be used by other apps. You are responsible for all proxy traffic."

@@ -109,6 +109,8 @@ type Program struct {
 	computer *computer
 	// router routes warnings to server notices, the frontend, or stderr.
 	router *WarningRouter
+	// activate runs, once, the work this process needs only when it serves, opens a window or runs a command that does work.
+	activate func()
 	// window tracks client requests for a terminal or CLI run.
 	window *client.Window
 	// reachMu protects the current frontend connection state.

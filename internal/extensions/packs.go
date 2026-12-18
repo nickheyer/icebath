@@ -846,7 +846,7 @@ func seedValue(value any) any {
 // exported converts an installed extension record into a pack Entry, or returns a reason why it cannot be exported.
 func exported(e *Extension) (packs.Entry, string) {
 	record := e.Record
-	if !commitSha.MatchString(record.Commit) {
+	if !commitSha().MatchString(record.Commit) {
 		switch record.Source {
 		case FromFolder:
 			return packs.Entry{}, "copied from a local folder, which a pack cannot reference"

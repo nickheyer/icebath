@@ -2,7 +2,6 @@ package shape
 
 import (
 	"math"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -14,9 +13,9 @@ import (
 
 var (
 	// Matches error messages indicating a field is rejected by the model.
-	unwanted = regexp.MustCompile(`(?i)not permitted|extra (input|field)|unexpected|unknown|unrecognized|not supported|unsupported|not allowed|additional propert`)
+	unwanted = lazyRegexp(`(?i)not permitted|extra (input|field)|unexpected|unknown|unrecognized|not supported|unsupported|not allowed|additional propert`)
 	// Matches error messages indicating a required field is missing.
-	missing = regexp.MustCompile(`(?i)field required|is required|missing`)
+	missing = lazyRegexp(`(?i)field required|is required|missing`)
 )
 
 // Learn updates model metadata from a provider refusal (allowed enums, limits, renamed or unsupported fields) and reports whether retrying may succeed.
@@ -41,11 +40,11 @@ func Learn(cfg *config.Config, service, model string, in Input, sent map[string]
 			learned = accepted(m, in, field, sent[field], refusal.Accepted, refuse)
 		case refusal.Ceiling > 0 && wasSent:
 			learned = ceiling(m, in, field, sent, refusal, refuse)
-		case !wasSent && missing.MatchString(refusal.Message):
-			if key := pictureKey(in, sent); key != "" && sourceName.MatchString(field) {
+		case !wasSent && missing().MatchString(refusal.Message):
+			if key := pictureKey(in, sent); key != "" && sourceName().MatchString(field) {
 				refuse(key, Renamed(field))
 			}
-		case wasSent && unwanted.MatchString(refusal.Message) && !in.Requires(field):
+		case wasSent && unwanted().MatchString(refusal.Message) && !in.Requires(field):
 			refuse(field, "")
 		}
 	})

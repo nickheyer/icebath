@@ -10,9 +10,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
-
-	"github.com/dlclark/regexp2/v2"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/hooks"
@@ -221,16 +220,17 @@ func edited(event, command, to string, fields map[string]any) string {
 // ToolWords formats a pipe-delimited tool matcher into a readable list when it contains only plain tool names.
 func ToolWords(pattern string) string {
 	parts := strings.Split(pattern, "|")
+	plain := plainName()
 	for _, part := range parts {
-		if !plainName.MatchString(part) {
+		if !plain.MatchString(part) {
 			return pattern
 		}
 	}
 	return strs.And(parts)
 }
 
-// plainName matches literal tool identifiers with no regex metacharacters.
-var plainName = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+// plainName matches literal tool identifiers with no regex metacharacters, compiled on first use.
+var plainName = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[A-Za-z0-9_-]+$`) })
 
 // Remove deletes hooks matching command from event along with their allowlist approvals, returning the count removed.
 func (r *Registrant) Remove(cfg *config.Config, event, command string) (int, error) {
@@ -311,7 +311,7 @@ func checkMatcher(written, value any, tools bool, elsewhere string) error {
 	case !tools:
 		return &Refusal{Message: elsewhere}
 	}
-	if _, err := regexp2.Compile(`\A(?:`+strings.TrimSpace(text)+`)\z`, regexp2.None); err != nil {
+	if _, err := shellconfig.Pattern(strings.TrimSpace(text)); err != nil {
 		shown, _ := written.(string)
 		return &Refusal{Message: fmt.Sprintf("%q is not a valid tool pattern. Join names with |, such as terminal|write_file.", shown)}
 	}
@@ -425,7 +425,7 @@ func webhookEntry(cfg *config.Config, key string) map[string]any {
 func webhookKey(cfg *config.Config, address string) string {
 	base := "webhook"
 	if parsed, err := url.Parse(address); err == nil && parsed.Hostname() != "" {
-		base = strings.Trim(nonName.ReplaceAllString(strings.ToLower(parsed.Hostname()), "-"), "-")
+		base = strings.Trim(nonName().ReplaceAllString(strings.ToLower(parsed.Hostname()), "-"), "-")
 	}
 	if base == "" {
 		base = "webhook"
@@ -438,8 +438,8 @@ func webhookKey(cfg *config.Config, address string) string {
 	return key
 }
 
-// nonName matches characters disallowed in generated webhook keys.
-var nonName = regexp.MustCompile(`[^a-z0-9_-]+`)
+// nonName matches characters disallowed in generated webhook keys, compiled on first use.
+var nonName = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`[^a-z0-9_-]+`) })
 
 // items normalizes []any or []string config values into []any.
 func items(value any) []any {

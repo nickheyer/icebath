@@ -1037,7 +1037,7 @@ func (s *FileSync) landed(l landing) {
 	}
 }
 
-// repositoryParts returns remote paths to skip because they are git metadata (gitDirNames) inside staged directories that, combined with
+// repositoryParts returns remote paths to skip because they are git metadata (gitDirName) inside staged directories that, combined with
 // existing host entries, would form a git repository (repositoryShaped). Skipping them prevents git from executing repo-configured hooks
 // or monitors while allowing non-git files in those directories to sync normally.
 //
@@ -1073,7 +1073,7 @@ func repositoryParts(tree string, mapping []SyncFile, uploadOnly map[string]bool
 		remote := path.Clean("/" + filepath.ToSlash(rel))
 		var parts []string
 		for _, entry := range entries {
-			if gitDirNames[fsx.FoldAll(entry.Name())] {
+			if gitDirName(fsx.FoldAll(entry.Name())) {
 				parts = append(parts, path.Join(remote, entry.Name()))
 			}
 		}

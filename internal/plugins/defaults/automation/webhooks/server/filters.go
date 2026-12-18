@@ -23,7 +23,7 @@ import (
 )
 
 // templateField matches {dotted.field} placeholders in templates.
-var templateField = regexp.MustCompile(`\{([a-zA-Z0-9_.]+)\}`)
+var templateField = lazyRegexp(`\{([a-zA-Z0-9_.]+)\}`)
 
 // eventBudget and fieldBudget are the character limits for serialized event JSON and nested fields in webhook prompts.
 const (
@@ -54,7 +54,7 @@ func prompt(template string, payload any, event, hook string) string {
 
 // fill substitutes {__raw__}, {event_type}, and {dotted.field} placeholders from payload, leaving unknown fields intact.
 func fill(text string, payload any, event, none string) string {
-	return templateField.ReplaceAllStringFunc(text, func(match string) string {
+	return templateField().ReplaceAllStringFunc(text, func(match string) string {
 		key := match[1 : len(match)-1]
 		switch key {
 		case "__raw__":
@@ -84,7 +84,7 @@ func fill(text string, payload any, event, none string) string {
 
 // unfilled reports whether text still contains unresolved template placeholders.
 func unfilled(text string) bool {
-	return templateField.MatchString(text)
+	return templateField().MatchString(text)
 }
 
 // missing marks a field absent from the event.

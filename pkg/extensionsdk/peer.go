@@ -53,6 +53,9 @@ func (p *peer) connection() (link, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.link == nil {
+		p.link = builtinLink()
+	}
+	if p.link == nil {
 		return nil, errors.New("icebath is not connected yet. Call Main from main and access the host after loading")
 	}
 	return p.link, nil

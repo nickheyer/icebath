@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/rs/zerolog/log"
@@ -108,13 +109,17 @@ func cdpSchema() map[string]any {
 var pageSafe = []string{"Browser.getVersion", "Target.getTargets", "Target.attachToTarget", "Target.detachFromTarget", "Target.createTarget",
 	"Target.activateTarget", "Target.closeTarget", "Page.navigate", "Page.reload", "Page.stopLoading"}
 
-// Result paths that always contain opaque base64, and paths that do when paired with base64Encoded.
+// Result paths that always contain opaque base64, and paths that do when paired with base64Encoded, by method, built on first use.
 var (
-	alwaysBinary = map[string][][]string{"Page.captureScreenshot": {{"data"}}, "Page.printToPDF": {{"data"}},
-		"Network.streamResourceContent": {{"bufferedData"}}, "HeadlessExperimental.beginFrame": {{"screenshotData"}},
-		"CacheStorage.requestCachedResponse": {{"response", "body"}}}
-	flaggedBinary = map[string][][]string{"Network.getResponseBody": {{"body"}}, "Fetch.getResponseBody": {{"body"}}, "IO.read": {{"data"}},
-		"Network.getRequestPostData": {{"postData"}}}
+	alwaysBinary = sync.OnceValue(func() map[string][][]string {
+		return map[string][][]string{"Page.captureScreenshot": {{"data"}}, "Page.printToPDF": {{"data"}},
+			"Network.streamResourceContent": {{"bufferedData"}}, "HeadlessExperimental.beginFrame": {{"screenshotData"}},
+			"CacheStorage.requestCachedResponse": {{"response", "body"}}}
+	})
+	flaggedBinary = sync.OnceValue(func() map[string][][]string {
+		return map[string][][]string{"Network.getResponseBody": {{"body"}}, "Fetch.getResponseBody": {{"body"}}, "IO.read": {{"data"}},
+			"Network.getRequestPostData": {{"postData"}}}
+	})
 )
 
 func leaf(paths [][]string, key string) bool {
@@ -163,7 +168,7 @@ func redactResult(profile string, value any, always, flagged [][]string, depth i
 
 // Opaque replaces base64 payloads at declared result paths using the keep callback.
 func Opaque(method string, result any, keep func(data string) any) any {
-	return opaque(result, alwaysBinary[method], flaggedBinary[method], keep, 0)
+	return opaque(result, alwaysBinary()[method], flaggedBinary()[method], keep, 0)
 }
 
 func opaque(value any, always, flagged [][]string, keep func(string) any, depth int) any {
@@ -188,7 +193,7 @@ func thumbnail(method string, result any) string {
 	for _, declared := range []struct {
 		paths   [][]string
 		flagged bool
-	}{{alwaysBinary[method], false}, {flaggedBinary[method], true}} {
+	}{{alwaysBinary()[method], false}, {flaggedBinary()[method], true}} {
 		for _, path := range declared.paths {
 			parent, _ := result.(map[string]any)
 			for _, key := range path[:len(path)-1] {
@@ -246,18 +251,22 @@ func navigateTarget(params map[string]any, blocked func(string) bool) string {
 	return ""
 }
 
-var paramGuards = map[string]paramGuard{
-	"Page.navigate": {navigateTarget, "Blocked: CDP Page.navigate target is a private or internal address (%s)."},
-	"Target.createTarget": {func(params map[string]any, blocked func(string) bool) string {
-		if strings.ToLower(strings.TrimSpace(paramStr(params, "url"))) == "about:blank" {
-			return ""
-		}
-		return navigateTarget(params, blocked)
-	}, "Blocked: CDP Target.createTarget url is a private or internal address (%s)."},
-	"Runtime.evaluate": {func(params map[string]any, blocked func(string) bool) string {
-		return scriptTargets(paramStr(params, "expression"), blocked)
-	}, "Blocked: CDP Runtime.evaluate expression targets a private or internal address (%s)."},
-}
+// paramGuards maps each CDP method with an address in its parameters to the probe that finds it and the refusal to give, built on
+// first use.
+var paramGuards = sync.OnceValue(func() map[string]paramGuard {
+	return map[string]paramGuard{
+		"Page.navigate": {navigateTarget, "Blocked: CDP Page.navigate target is a private or internal address (%s)."},
+		"Target.createTarget": {func(params map[string]any, blocked func(string) bool) string {
+			if strings.ToLower(strings.TrimSpace(paramStr(params, "url"))) == "about:blank" {
+				return ""
+			}
+			return navigateTarget(params, blocked)
+		}, "Blocked: CDP Target.createTarget url is a private or internal address (%s)."},
+		"Runtime.evaluate": {func(params map[string]any, blocked func(string) bool) string {
+			return scriptTargets(paramStr(params, "expression"), blocked)
+		}, "Blocked: CDP Runtime.evaluate expression targets a private or internal address (%s)."},
+	}
+})
 
 const unverified = "<unverified>"
 
@@ -350,18 +359,26 @@ func fetched(method string, params map[string]any) []string {
 
 // cdpGuard returns a blocked error JSON if a raw call targets cloud metadata, a private address, or a private page.
 func (r *registrant) cdpGuard(ctx context.Context, cfg *config.Config, method string, params map[string]any, endpoint, target string) string {
-	active := r.guardActive(cfg)
-	guard, guarded := paramGuards[method]
+	if msg := r.cdpGuardReason(ctx, cfg, method, params, endpoint, target, false); msg != "" {
+		return cdpBlocked(msg, method)
+	}
+	return ""
+}
+
+// cdpGuardReason returns the refusal message if a raw CDP call targets cloud metadata, a private address, or a private page, or "".
+func (r *registrant) cdpGuardReason(ctx context.Context, cfg *config.Config, method string, params map[string]any, endpoint, target string, local bool) string {
+	active := !local && r.guardActive(cfg)
+	guard, guarded := paramGuards()[method]
 	refused := func(u string) bool { return blocked(cfg, u) }
 	if active && guarded {
 		if literal := guard.probe(params, refused); literal != "" {
-			return cdpBlocked(fmt.Sprintf(guard.template, literal), method)
+			return fmt.Sprintf(guard.template, literal)
 		}
 	}
 	literals := fetched(method, params)
 	for _, u := range literals {
 		if metadataLiteral(u) {
-			return cdpBlocked(fmt.Sprintf("Blocked: CDP %s targets a cloud metadata endpoint (%s).", method, u), method)
+			return fmt.Sprintf("Blocked: CDP %s targets a cloud metadata endpoint (%s).", method, u)
 		}
 	}
 	if !active {
@@ -371,7 +388,7 @@ func (r *registrant) cdpGuard(ctx context.Context, cfg *config.Config, method st
 		for _, u := range literals {
 			low := strings.ToLower(u)
 			if (strings.HasPrefix(low, "http://") || strings.HasPrefix(low, "https://")) && blocked(cfg, u) {
-				return cdpBlocked(fmt.Sprintf("Blocked: CDP %s params target a private or internal address (%s).", method, u), method)
+				return fmt.Sprintf("Blocked: CDP %s params target a private or internal address (%s).", method, u)
 			}
 		}
 	}
@@ -379,11 +396,11 @@ func (r *registrant) cdpGuard(ctx context.Context, cfg *config.Config, method st
 		switch page := r.privatePage(ctx, cfg, endpoint, target); page {
 		case "":
 		case unverified:
-			return cdpBlocked(fmt.Sprintf("Blocked: could not read browser targets to verify that raw CDP method %s cannot reach a private "+
-				"or internal page.", strconv.Quote(method)), method)
+			return fmt.Sprintf("Blocked: could not read browser targets to verify that raw CDP method %s cannot reach a private "+
+				"or internal page.", strconv.Quote(method))
 		default:
-			return cdpBlocked(fmt.Sprintf("Blocked: page URL targets a private or internal address (%s). Raw CDP method %s could expose private "+
-				"page content or state.", page, strconv.Quote(method)), method)
+			return fmt.Sprintf("Blocked: page URL targets a private or internal address (%s). Raw CDP method %s could expose private "+
+				"page content or state.", page, strconv.Quote(method))
 		}
 	}
 	return ""
@@ -502,7 +519,7 @@ func (r *registrant) viaSupervisor(call *tools.Call, task, frame, method string,
 	}
 	call.Display = thumbnail(method, result)
 	return orderedJSON(map[string]any{"success": true, "method": method, "frame_id": frame, "session_id": session,
-		"result": redactResult(call.Env.Config.Profile(), result, alwaysBinary[method], flaggedBinary[method], 0)}, "success", "method", "frame_id",
+		"result": redactResult(call.Env.Config.Profile(), result, alwaysBinary()[method], flaggedBinary()[method], 0)}, "success", "method", "frame_id",
 		"session_id", "result")
 }
 
@@ -592,8 +609,8 @@ func (r *registrant) cdp(ctx context.Context, call *tools.Call) string {
 		return toolErr(fmt.Sprintf("Unexpected error: browser response for %s is not a JSON object", method), "method", method)
 	}
 	call.Display = thumbnail(method, result)
-	payload := map[string]any{"success": true, "method": method, "result": redactResult(cfg.Profile(), result, alwaysBinary[method],
-		flaggedBinary[method], 0)}
+	payload := map[string]any{"success": true, "method": method, "result": redactResult(cfg.Profile(), result, alwaysBinary()[method],
+		flaggedBinary()[method], 0)}
 	if target != "" {
 		payload["target_id"] = target
 	}

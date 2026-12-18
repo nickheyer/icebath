@@ -1,27 +1,27 @@
 package policy
 
 import (
-	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"unicode"
 
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/room"
 )
 
 // mention matches an @handle reference.
-var mention = regexp.MustCompile(`(?i)@([A-Za-z0-9][A-Za-z0-9._:-]*)`)
+var mention = compiled(`(?i)@([A-Za-z0-9][A-Za-z0-9._:-]*)`)
 
 // everyone lists reserved handles that address all room members.
-var everyone = map[string]bool{"all": true, "everyone": true}
+var everyone = sync.OnceValue(func() map[string]bool { return map[string]bool{"all": true, "everyone": true} })
 
 // pass matches a "(pass)" reply with optional parentheses, trailing period, and surrounding whitespace.
-var pass = regexp.MustCompile(`(?i)^\(?[\s\x{0b}\x{1c}-\x{1f}\x{85}\pZ]*pass[\s\x{0b}\x{1c}-\x{1f}\x{85}\pZ]*\)?\.?$`)
+var pass = compiled(`(?i)^\(?[\s\x{0b}\x{1c}-\x{1f}\x{85}\pZ]*pass[\s\x{0b}\x{1c}-\x{1f}\x{85}\pZ]*\)?\.?$`)
 
 // Passed reports whether text is empty or a pass token.
 func Passed(text string) bool {
 	text = strings.TrimFunc(text, blank)
-	return text == "" || pass.MatchString(text)
+	return text == "" || pass().MatchString(text)
 }
 
 // blank reports whether r is Unicode whitespace or an ASCII separator (0x1c-0x1f).
@@ -38,13 +38,13 @@ func addressed(texts []string, roster []room.Member, all bool) []room.Member {
 	}
 	named, every := map[string]bool{}, false
 	for _, text := range texts {
-		for _, match := range mention.FindAllStringSubmatch(text, -1) {
+		for _, match := range mention().FindAllStringSubmatch(text, -1) {
 			handle := strings.ToLower(match[1])
-			if !everyone[handle] && !seated[handle] {
+			if !everyone()[handle] && !seated[handle] {
 				handle = strings.TrimRight(handle, "._:-")
 			}
 			switch {
-			case everyone[handle]:
+			case everyone()[handle]:
 				every = true
 			case seated[handle]:
 				named[handle] = true

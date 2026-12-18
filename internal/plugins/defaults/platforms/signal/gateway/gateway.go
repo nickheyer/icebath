@@ -68,12 +68,12 @@ const (
 const rateLimited = -5
 
 // retryAfter matches retry-after durations in signal-cli error text.
-var retryAfter = regexp.MustCompile(`(?i)retry after (\d+(?:\.\d+)?)\s*second`)
+var retryAfter = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?i)retry after (\d+(?:\.\d+)?)\s*second`) })
 
-// Per-account attachment rate-limit buckets shared across reconnects.
+// Per-account attachment rate-limit buckets shared across reconnects. The map is made on the first write, under the lock.
 var (
 	budgeting sync.Mutex
-	budgets   = map[string]*budget{}
+	budgets   map[string]*budget
 )
 
 // budget tracks a per-account token bucket for Signal file uploads.
@@ -92,6 +92,9 @@ func (a *account) budget() *budget {
 	known := budgets[a.number]
 	if known == nil {
 		known = &budget{tokens: budgetSize, pace: 1 / budgetEvery.Seconds(), at: time.Now()}
+		if budgets == nil {
+			budgets = map[string]*budget{}
+		}
 		budgets[a.number] = known
 	}
 	return known
@@ -172,7 +175,7 @@ func throttling(code int, message string, data json.RawMessage) (time.Duration, 
 			after = max(after, time.Duration(result.After*float64(time.Second)))
 		}
 	}
-	if found := retryAfter.FindStringSubmatch(message); after == 0 && found != nil {
+	if found := retryAfter().FindStringSubmatch(message); after == 0 && found != nil {
 		if seconds, err := strconv.ParseFloat(found[1], 64); err == nil {
 			after = time.Duration(seconds * float64(time.Second))
 		}
@@ -205,8 +208,22 @@ const (
 	styleClose = '\U0000E001'
 )
 
-// styles maps single-rune style codes to Signal textStyle names.
-var styles = map[rune]string{'B': "BOLD", 'I': "ITALIC", 'S': "STRIKETHROUGH", 'M': "MONOSPACE", 'P': "SPOILER"}
+// styleOf returns the Signal textStyle name for a single-rune style code, or "" for any other rune.
+func styleOf(letter rune) string {
+	switch letter {
+	case 'B':
+		return "BOLD"
+	case 'I':
+		return "ITALIC"
+	case 'S':
+		return "STRIKETHROUGH"
+	case 'M':
+		return "MONOSPACE"
+	case 'P':
+		return "SPOILER"
+	}
+	return ""
+}
 
 // styled wraps inner with open/close delimiters for letter.
 func styled(letter rune) func(string) string {
@@ -215,18 +232,20 @@ func styled(letter rune) func(string) string {
 	}
 }
 
-// dialect renders Markdown using Signal style delimiters.
-var dialect = markup.Dialect{
-	Bold:    styled('B'),
-	Italic:  styled('I'),
-	Strike:  styled('S'),
-	Spoiler: styled('P'),
-	Code:    styled('M'),
-	Pre:     func(_, code string) string { return styled('M')(code) },
-	Link:    markup.Plain.Link,
-	Heading: func(_ int, text string) string { return styled('B')(text) },
-	Bullet:  "• ",
-}
+// dialect returns the dialect that renders Markdown using Signal style delimiters.
+var dialect = sync.OnceValue(func() markup.Dialect {
+	return markup.Dialect{
+		Bold:    styled('B'),
+		Italic:  styled('I'),
+		Strike:  styled('S'),
+		Spoiler: styled('P'),
+		Code:    styled('M'),
+		Pre:     func(_, code string) string { return styled('M')(code) },
+		Link:    markup.Plain.Link,
+		Heading: func(_ int, text string) string { return styled('B')(text) },
+		Bullet:  "• ",
+	}
+})
 
 // ranges strips style delimiters and returns UTF-16 start:length:STYLE entries.
 func ranges(text string) (string, []string) {
@@ -236,7 +255,7 @@ func ranges(text string) (string, []string) {
 	runes := []rune(text)
 	for i := 0; i < len(runes); i++ {
 		r := runes[i]
-		if (r == styleOpen || r == styleClose) && i+1 < len(runes) && styles[runes[i+1]] != "" {
+		if (r == styleOpen || r == styleClose) && i+1 < len(runes) && styleOf(runes[i+1]) != "" {
 			letter := runes[i+1]
 			at := len(utf16.Encode(plain))
 			if r == styleOpen {
@@ -245,7 +264,7 @@ func ranges(text string) (string, []string) {
 				start := starts[len(starts)-1]
 				open[letter] = starts[:len(starts)-1]
 				if at > start {
-					out = append(out, fmt.Sprintf("%d:%d:%s", start, at-start, styles[letter]))
+					out = append(out, fmt.Sprintf("%d:%d:%s", start, at-start, styleOf(letter)))
 				}
 			}
 			i++
@@ -299,7 +318,7 @@ func Register(registry *gateway.Registry, sounds *speech.Speech) {
 		Limit:     messageLimit,
 		MostFiles: batchFiles,
 		Measure:   measure,
-		Render:    func(markdown string) string { return markup.Render(markdown, dialect) },
+		Render:    func(markdown string) string { return markup.Render(markdown, dialect()) },
 		Hint:      hint,
 		Access:    signalconfig.Shape,
 		Ready:     func(cfg *config.Config) bool { return strings.TrimSpace(cfg.GetString(signalconfig.Account)) != "" },

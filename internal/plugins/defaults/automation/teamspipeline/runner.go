@@ -10,12 +10,9 @@ type profileHost struct {
 	teams *pipeline.Pipeline
 }
 
-func (p profileHost) Delete(name string) error {
-	return p.teams.Stop(name)
-}
-
-func (p profileHost) Stop(name string) error {
-	return p.teams.Stop(name)
+// Pipeline state lives in the profile folder that the delete removes.
+func (profileHost) Delete(string) error {
+	return nil
 }
 
 func (p profileHost) Holds(name string) string {
@@ -27,7 +24,7 @@ func registerRunner(registry *runner.Registry, teams *pipeline.Pipeline) {
 	registry.Register(teams)
 }
 
-// registerProfile registers the Teams pipeline as a profile holder and stopper so active syncs block idle sleep and stop cleanly on profile move or delete.
+// registerProfile registers the Teams pipeline as a profile holder so active syncs block idle sleep and profile changes.
 func registerProfile(registry *profile.Registry, teams *pipeline.Pipeline) {
 	registry.Register(profileHost{teams: teams})
 }

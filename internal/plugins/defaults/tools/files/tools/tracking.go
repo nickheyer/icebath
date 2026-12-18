@@ -281,6 +281,7 @@ type memory struct {
 	mu       sync.Mutex
 	sessions map[trackKey]*track
 	writers  map[writerKey][]writer
+	oldest   time.Time
 	seq      uint64
 	lockMu   sync.Mutex
 	locks    map[string]*pathLock
@@ -355,15 +356,25 @@ func (m *memory) drop(profile string) {
 			delete(m.writers, key)
 		}
 	}
+	if len(m.writers) == 0 {
+		m.oldest = time.Time{}
+	}
 }
 
 // pruneWritersLocked drops writer records older than writerTTL. Caller must hold m.mu.
 func (m *memory) pruneWritersLocked(now time.Time) {
+	if m.oldest.IsZero() || now.Sub(m.oldest) <= writerTTL {
+		return
+	}
+	var next time.Time
 	for key, list := range m.writers {
 		kept := list[:0]
 		for _, w := range list {
 			if now.Sub(w.at) <= writerTTL {
 				kept = append(kept, w)
+				if next.IsZero() || w.at.Before(next) {
+					next = w.at
+				}
 			}
 		}
 		if len(kept) == 0 {
@@ -372,6 +383,7 @@ func (m *memory) pruneWritersLocked(now time.Time) {
 			m.writers[key] = kept
 		}
 	}
+	m.oldest = next
 }
 
 // lock acquires a per-path mutex and returns an unlock function.
@@ -731,6 +743,9 @@ func (m *memory) noteWrite(t *track, path string) {
 		list = slices.Clone(list[len(list)-writersPerPath:])
 	}
 	m.writers[key] = list
+	if m.oldest.IsZero() || now.Before(m.oldest) {
+		m.oldest = now
+	}
 	for len(m.writers) > writersCap {
 		var oldest writerKey
 		seq := ^uint64(0)

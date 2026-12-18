@@ -258,8 +258,11 @@ func TestCellsMadeAnyWayReachTheFrameTheWayTheyRead(t *testing.T) {
 		{"letter with isolate", "a\U00002066", "a", "", "", 1},
 		{"TAG character after letter", "a\U000E0041", "a", "", "", 1},
 		{"C1 control", "\U0000009B", " ", "", "", 1},
-		{"leading riding note", "\x1b^note\x1b\\x", "x", "\x1b^note\x1b\\", "", 1},
-		{"trailing riding note", "x\x1b^note\x1b\\", "x", "", "\x1b^note\x1b\\", 1},
+		{"leading kitty placement", "\x1b_Ga=p,i=2883584,C=1\x1b\\x", "x", "\x1b_Ga=p,i=2883584,C=1\x1b\\", "", 1},
+		{"trailing sixel", "x\x1bP0;1;q#0~\x1b\\", "x", "", "\x1bP0;1;q#0~\x1b\\", 1},
+		{"privacy message", "\x1b^note\x1b\\x", "x", "", "", 1},
+		{"sync output DCS", "\x1bP=1s\x1b\\x", "x", "", "", 1},
+		{"kitty delete", "\x1b_Ga=d\x1b\\x", "x", "", "", 1},
 		{"DCS sequence", "\x1bP1$r\x1b\\x", "x", "", "", 1},
 		{"combining mark", "e\U00000301", "e\U00000301", "", "", 1},
 		{"flag sequence", scotland, scotland, "", "", 2},
@@ -359,6 +362,41 @@ func TestUnhideRemovesWhatTermRemoves(t *testing.T) {
 	} {
 		if got := unhide(text); misleads(got) || !utf8.ValidString(got) {
 			t.Errorf("unhide(%q) = %q (invalid or misleading)", text, got)
+		}
+	}
+}
+
+func TestOnlyRendererGraphicsRideOnCells(t *testing.T) {
+	for _, read := range reads {
+		for _, tc := range []struct {
+			name, seq string
+			want      bool
+		}{
+			{"sync output DCS", "\x1bP=1s\x1b\\", false},
+			{"termcap query DCS", "\x1bP+q74657374\x1b\\", false},
+			{"kitty delete", "\x1b_Ga=d\x1b\\", false},
+			{"kitty low image id", "\x1b_Ga=p,i=1\x1b\\", false},
+			{"kitty file transfer", "\x1b_Ga=t,t=f,i=2883584;L2V0Yy9wYXNzd2Q=\x1b\\", false},
+			{"privacy message", "\x1b^note\x1b\\", false},
+			{"kitty placement", "\x1b_Ga=p,i=2883584,C=1\x1b\\", true},
+			{"sixel DCS", "\x1bP0;1;q#0~\x1b\\", true},
+		} {
+			t.Run(read.name+"/"+tc.name, func(t *testing.T) {
+				ps := newParser(newLinkTable())
+				var f Frame
+				ps.parse(&f, read.lead+tc.seq+"x", 10, 1)
+				c := f.Row(0)[0]
+				if c.Text != "x" {
+					t.Fatalf("cell text = %q, want %q", c.Text, "x")
+				}
+				wantRider := ""
+				if tc.want {
+					wantRider = tc.seq
+				}
+				if c.Rider != wantRider || c.After != "" {
+					t.Errorf("rider=%q after=%q, want rider=%q after=\"\"", c.Rider, c.After, wantRider)
+				}
+			})
 		}
 	}
 }

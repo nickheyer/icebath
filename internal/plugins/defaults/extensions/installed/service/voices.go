@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -58,8 +57,8 @@ const (
 	pickedLanguage = "language"
 )
 
-// formatWord matches valid lowercase alphanumeric audio file extensions.
-var formatWord = regexp.MustCompile(`^[a-z0-9]{1,8}$`)
+// formatWord matches valid lowercase alphanumeric audio file extensions, compiled on first use.
+var formatWord = lazyRegexp(`^[a-z0-9]{1,8}$`)
 
 // voice adapts an extension Voice registration for the speech host.
 type voice struct {
@@ -158,8 +157,9 @@ func modelPicks(models []*protocolv1.SpeechModel) []speech.Pick {
 // writes determines the Ogg Opus compatibility and fixed output format from the voice's supported formats.
 func writes(formats []string) (speech.Opus, string) {
 	var known []string
+	words := formatWord()
 	for _, format := range formats {
-		if format = strings.ToLower(strings.TrimPrefix(strings.TrimSpace(format), ".")); formatWord.MatchString(format) && !slices.Contains(known, format) {
+		if format = strings.ToLower(strings.TrimPrefix(strings.TrimSpace(format), ".")); words.MatchString(format) && !slices.Contains(known, format) {
 			known = append(known, format)
 		}
 	}
@@ -185,7 +185,7 @@ func (v voice) synthesize(ctx context.Context, job *speech.Job, request speech.R
 		asked.Speed = speed
 	}
 	var audio protocolv1.Audio
-	if err := v.guest.Call(ctx, voiceKind, v.key, asked, &audio, 0); err != nil {
+	if err := v.guest.Call(ctx, voiceKind(), v.key, asked, &audio, 0); err != nil {
 		return "", err
 	}
 	if len(audio.GetAudio()) == 0 {
@@ -195,7 +195,7 @@ func (v voice) synthesize(ctx context.Context, job *speech.Job, request speech.R
 	format := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(audio.GetFormat()), "."))
 	switch {
 	case format == "" || "."+format == ending:
-	case !formatWord.MatchString(format):
+	case !formatWord().MatchString(format):
 		return "", fmt.Errorf("voice %s from extension %s returned invalid audio format %q",
 			v.title, v.guest.Extension().Title(), audio.GetFormat())
 	default:
@@ -217,7 +217,7 @@ func (v voice) open(ctx context.Context, job *speech.Job, text string) (*speech.
 	}
 	began := time.Now()
 	var opened protocolv1.SpeechOpened
-	if err := v.guest.Call(ctx, voiceKind, v.key, start, &opened, speechStart); err != nil {
+	if err := v.guest.Call(ctx, voiceKind(), v.key, start, &opened, speechStart); err != nil {
 		return nil, err
 	}
 	title, handle := v.guest.Extension().Title(), opened.GetHandle()
@@ -249,7 +249,7 @@ func (v voice) pump(ctx context.Context, handle string, pieces *speech.Pieces, b
 	after, failed := int64(0), false
 	for polling.Err() == nil {
 		var got protocolv1.SpeechPieces
-		err := v.guest.Ask(polling, voiceKind, v.key, &protocolv1.SpeechPoll{Handle: handle, After: after}, &got, speechPoll)
+		err := v.guest.Ask(polling, voiceKind(), v.key, &protocolv1.SpeechPoll{Handle: handle, After: after}, &got, speechPoll)
 		if polling.Err() != nil {
 			break
 		}
@@ -322,7 +322,7 @@ func (v voice) lost(err error) error {
 
 // cancel aborts an active stream at the extension.
 func (v voice) cancel(handle string) {
-	v.guest.Ask(context.Background(), voiceKind, v.key, &protocolv1.SpeechCancel{Handle: handle}, nil, speechCancel)
+	v.guest.Ask(context.Background(), voiceKind(), v.key, &protocolv1.SpeechCancel{Handle: handle}, nil, speechCancel)
 }
 
 // find returns a cached or freshly fetched voice listing page, invalidating entries written before the profile's extensions changed.
@@ -365,7 +365,7 @@ func (v voice) ask(ctx context.Context, search speech.Search) (speech.Page, erro
 	asked := &protocolv1.VoiceFind{Query: search.Query, Language: search.Language, Gender: search.Gender, Cursor: search.Cursor,
 		Size: int32(min(max(search.Size, 0), 1000))}
 	var found protocolv1.VoiceFound
-	if err := v.guest.Call(ctx, voiceKind, v.key, asked, &found, voiceFind); err != nil {
+	if err := v.guest.Call(ctx, voiceKind(), v.key, asked, &found, voiceFind); err != nil {
 		return speech.Page{}, err
 	}
 	page := speech.Page{Next: found.GetNext(), Total: int(found.GetTotal())}
@@ -378,7 +378,7 @@ func (v voice) ask(ctx context.Context, search speech.Search) (speech.Page, erro
 
 // warm preloads the voice model when speech is enabled, starting the extension if needed.
 func (v voice) warm(ctx context.Context, _ *speech.Job) (speech.Warmth, error) {
-	if err := v.guest.Call(ctx, voiceKind, v.key, &protocolv1.VoiceWarm{}, nil, voiceWarm); err != nil {
+	if err := v.guest.Call(ctx, voiceKind(), v.key, &protocolv1.VoiceWarm{}, nil, voiceWarm); err != nil {
 		return speech.WarmFailed, err
 	}
 	return speech.WarmLoaded, nil
@@ -389,7 +389,7 @@ func (v voice) release(ctx context.Context, _ *speech.Job) error {
 	if !v.guest.Running() {
 		return nil
 	}
-	return v.guest.Ask(ctx, voiceKind, v.key, &protocolv1.VoiceRelease{}, nil, voiceWarm)
+	return v.guest.Ask(ctx, voiceKind(), v.key, &protocolv1.VoiceRelease{}, nil, voiceWarm)
 }
 
 // listings tracks when each profile's extensions last changed to invalidate stale cached voice pages.
@@ -422,8 +422,9 @@ func voiceFaults(spec proto.Message) []string {
 	if v.GetStreams() && v.GetRate() <= 0 {
 		out = append(out, "Streaming is enabled without a default sample rate, so each stream must provide its own rate to play.")
 	}
+	words := formatWord()
 	for _, format := range v.GetFormats() {
-		if !formatWord.MatchString(strings.ToLower(strings.TrimPrefix(strings.TrimSpace(format), "."))) {
+		if !words.MatchString(strings.ToLower(strings.TrimPrefix(strings.TrimSpace(format), "."))) {
 			out = append(out, fmt.Sprintf("Invalid audio format %q, ignoring entry.", format))
 		}
 	}

@@ -2,7 +2,6 @@ package shell
 
 import (
 	"maps"
-	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -39,14 +38,14 @@ const (
 )
 
 // Matches a shell function header at the start of text (name () or function name up to the opening brace or parenthesis).
-var definitionAt = regexp.MustCompile(`\A(?:function[ \t]+([A-Za-z_][A-Za-z0-9_.:-]*)(?:[ \t]*\(\s*\))?|` +
+var definitionAt = lazyRegexp(`\A(?:function[ \t]+([A-Za-z_][A-Za-z0-9_.:-]*)(?:[ \t]*\(\s*\))?|` +
 	`([A-Za-z_][A-Za-z0-9_.:-]*)[ \t]*\(\s*\))\s*[{(]`)
 
 // Matches a variable name.
-var variableName = regexp.MustCompile(`\A[A-Za-z_][A-Za-z0-9_]*\z`)
+var variableName = lazyRegexp(`\A[A-Za-z_][A-Za-z0-9_]*\z`)
 
 // Matches a decimal integer, the value export -p prints for a variable with the integer attribute.
-var integerValue = regexp.MustCompile(`\A[+-]?[0-9]+\z`)
+var integerValue = lazyRegexp(`\A[+-]?[0-9]+\z`)
 
 // ReadCarried parses saved session shell state sourced before each command (export -p output, function and alias definitions, and restore
 // options), returning nil when text is empty. Non-definition statements, arithmetic assignments, redirections, and ambiguous function bodies
@@ -109,7 +108,7 @@ func (c *Carried) read(l Lexer, text string) {
 // definition reads the function defined at start, returning the end of its definition, its body, whether the shell ends the body
 // where the reader does (exact), and whether a definition starts there.
 func (c *Carried) definition(l Lexer, text string, start int, starts []int) (end int, body string, exact, ok bool) {
-	m := definitionAt.FindStringSubmatchIndex(text[start:])
+	m := definitionAt().FindStringSubmatchIndex(text[start:])
 	if m == nil {
 		return 0, "", false, false
 	}
@@ -220,7 +219,7 @@ func (c *Carried) statement(l Lexer, text string, start, limit int, refs map[str
 func (c *Carried) assign(l Lexer, text string, w Word, flags string, refs map[string]string, until *int) bool {
 	name, value, _ := strings.Cut(w.Value, "=")
 	_, raw, _ := strings.Cut(w.Raw, "=")
-	if !variableName.MatchString(name) {
+	if !variableName().MatchString(name) {
 		// NAME[subscript]=VALUE evaluates the subscript.
 		return false
 	}
@@ -247,7 +246,7 @@ func (c *Carried) assign(l Lexer, text string, w Word, flags string, refs map[st
 		return true
 	}
 	switch {
-	case strings.ContainsRune(flags, 'i') && !integerValue.MatchString(value):
+	case strings.ContainsRune(flags, 'i') && !integerValue().MatchString(value):
 		// The shell evaluates the value as arithmetic, which can run a command through an array subscript.
 		return false
 	case l.expandsAt(raw):

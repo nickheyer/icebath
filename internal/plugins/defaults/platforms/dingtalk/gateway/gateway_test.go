@@ -347,3 +347,10 @@ func TestDingTalkSecretRefused(t *testing.T) {
 		t.Errorf("wrong secret error = %v", err)
 	}
 }
+
+// TestDingTalkDrawn verifies numbered lists get a blank line before them and code fences lose their indentation.
+func TestDingTalkDrawn(t *testing.T) {
+	if got := drawn("Steps:\n1. one\n2. two\n  ```go\nx\n  ```"); got != "Steps:\n\n1. one\n2. two\n```go\nx\n```" {
+		t.Errorf("drawn = %q", got)
+	}
+}

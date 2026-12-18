@@ -26,7 +26,7 @@ type Labels interface {
 
 // FitTitle sanitizes and truncates title so appending a disambiguation number stays within MaxTitle runes.
 func FitTitle(title string) string {
-	title = titleInvisible.ReplaceAllString(titleControl.ReplaceAllString(strings.ToValidUTF8(title, "\ufffd"), ""), "")
+	title = titleInvisible().ReplaceAllString(titleControl().ReplaceAllString(strings.ToValidUTF8(title, "\ufffd"), ""), "")
 	return strs.Fit(strs.Line(title), MaxTitle-titleNumber, "...")
 }
 

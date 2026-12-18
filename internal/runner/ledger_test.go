@@ -604,7 +604,7 @@ func TestLedgerKeepsEveryAttempt(t *testing.T) {
 			for _, attempt := range all {
 				owners[attempt.Owner]++
 			}
-			if len(all) != 100 || owners[x.services.id] != 50 || owners[y.services.id] != 50 {
+			if len(all) != 100 || owners[x.services.known()] != 50 || owners[y.services.known()] != 50 {
 				t.Fatalf("concurrent ledger writes = %d, owners %v", len(all), owners)
 			}
 			for _, rn := range []*Runner{x, y} {

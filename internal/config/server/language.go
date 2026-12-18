@@ -10,7 +10,7 @@ import (
 
 // spoken translates groups, sections, settings, options, and entry fields in response into language l.
 func spoken(l *lang.Language, response *configv1.ListResponse) {
-	if l == lang.English {
+	if l == lang.English() {
 		return
 	}
 	for _, group := range response.Groups {
@@ -27,7 +27,7 @@ func spoken(l *lang.Language, response *configv1.ListResponse) {
 
 // settingSaid translates a setting message using setting:<key> or setting:<table>/<field> for entry fields.
 func settingSaid(l *lang.Language, setting *configv1.Setting, table string) {
-	if l == lang.English || setting == nil {
+	if l == lang.English() || setting == nil {
 		return
 	}
 	id := setting.Key

@@ -62,7 +62,11 @@ func launch(cmd *exec.Cmd) error { return begin(cmd, fence.Start) }
 
 // carry starts cmd like launch, but outside OS skill-lock protection. Used for transport clients targeting remote hosts or containers
 // (which do not write locally on the command's behalf) and commands permitted to elevate to root (which unprivileged OS locks cannot bind).
-func carry(cmd *exec.Cmd) error { return begin(cmd, (*exec.Cmd).Start) }
+// Where the hold is a file flag every process meets (the BSDs), it is in place before the command starts.
+func carry(cmd *exec.Cmd) error {
+	fence.Hold()
+	return begin(cmd, (*exec.Cmd).Start)
+}
 
 // begin starts cmd through start and keeps the session it leads.
 func begin(cmd *exec.Cmd, start func(*exec.Cmd) error) error {
@@ -78,12 +82,12 @@ const ledMost = 1 << 16
 
 // led tracks process sessions launched by this process, keyed by session leader PID and start time, oldest first.
 // Child processes remain in their session even after their parent exits, distinguishing detached commands from user programs
-// unless a command creates a new session.
-var led = struct {
+// unless a command creates a new session. The born map is made by the first session kept.
+var led struct {
 	sync.Mutex
 	born  map[int]int64
 	order []int
-}{born: map[int]int64{}}
+}
 
 // lead keeps the session a started command leads.
 func lead(cmd *exec.Cmd) {
@@ -94,6 +98,9 @@ func lead(cmd *exec.Cmd) {
 	born, _ := proc.Born(pid)
 	led.Lock()
 	defer led.Unlock()
+	if led.born == nil {
+		led.born = map[int]int64{}
+	}
 	if _, kept := led.born[pid]; !kept {
 		led.order = append(led.order, pid)
 	}

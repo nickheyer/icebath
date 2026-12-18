@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
@@ -142,11 +143,16 @@ func (r *Registry) Bundled(cfg *config.Config) []Entry {
 	return slices.DeleteFunc(r.Installable(cfg), func(e Entry) bool { return e.Extension == "" })
 }
 
-var keyChars = regexp.MustCompile(`[^A-Za-z0-9_]`)
+var keyChars = lazyRegexp(`[^A-Za-z0-9_]`)
+
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 // KeyEnv returns the MCP_<NAME>_API_KEY environment variable name for server.
 func KeyEnv(server string) string {
-	return "MCP_" + strings.Trim(keyChars.ReplaceAllString(strings.ToUpper(server), "_"), "_") + "_API_KEY"
+	return "MCP_" + strings.Trim(keyChars().ReplaceAllString(strings.ToUpper(server), "_"), "_") + "_API_KEY"
 }
 
 // ExtensionKeyEnv returns the variable that holds the API key of the server named server that extension brings, or KeyEnv(server) for a

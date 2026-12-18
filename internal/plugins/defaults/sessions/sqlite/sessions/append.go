@@ -279,7 +279,7 @@ func insert(ctx context.Context, q querier, id string, m *sessionsv1.Message) er
 
 // storable rejects messages with an unknown role or invalid merge counts or absorbed IDs (upstream NewMessage.__post_init__).
 func storable(m *sessionsv1.Message) error {
-	if roles[m.GetRole()] == "" {
+	if roles()[m.GetRole()] == "" {
 		return fault.Refuse(fault.ReasonInvalidParams, "role", "Message requires a role, so nothing was stored.")
 	}
 	if m.GetMerged() < 0 || m.GetUnnamed() < 0 || slices.ContainsFunc(m.GetAbsorbedIds(), func(id int64) bool { return id < 1 }) {
@@ -378,7 +378,7 @@ func insertKept(ctx context.Context, q querier, id string, m *sessionsv1.Message
 		VALUES (?, ?, ?, NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), ?, NULLIF(?, 0), NULLIF(?, ''), NULLIF(?, ''), ?, ?, ?, ?, ?,
 		NULLIF(?, ''), NULLIF(?, ''), (SELECT MIN(prior.id) FROM messages prior WHERE prior.session_id = ? AND prior.message_uid = ?), ?, ?, ?,
 		NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), ?, NULLIF(?, ''), NULLIF(?, ''))`,
-		id, roles[m.GetRole()], o.content, o.calls, m.GetToolCallId(), m.GetToolName(), m.GetEffectDisposition(), at, m.GetTokens(),
+		id, roles()[m.GetRole()], o.content, o.calls, m.GetToolCallId(), m.GetToolName(), m.GetEffectDisposition(), at, m.GetTokens(),
 		m.GetFinishReason(), m.GetReasoning(), boolInt(m.GetFailed()), o.payload, boolInt(!m.GetCompacted() && !m.GetRemoved()),
 		boolInt(m.GetCompacted()), boolInt(m.GetSummary()), m.GetSent(), m.GetDisplay(), id, m.GetUid(), metadata, boolInt(m.GetModelOnly()), m.GetUid(), o.absorbed, o.uids, m.GetToolCallUid(), m.GetPlatformId(),
 		boolInt(m.GetObserved()), m.GetAdmission(), m.GetOnce())

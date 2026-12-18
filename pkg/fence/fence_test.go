@@ -1,6 +1,7 @@
 package fence
 
 import (
+	"context"
 	"errors"
 	"os/exec"
 	"path/filepath"
@@ -206,4 +207,48 @@ func TestOutputAndCombinedOutput(t *testing.T) {
 	if _, err := CombinedOutput(presetErr); err == nil {
 		t.Fatal("CombinedOutput accepted a command with Stderr already set")
 	}
+}
+
+// Verify Arming reads and enforces nothing on any platform, Read gathers the handed-over paths once without enforcing them,
+// and Hold enforces them without gathering again.
+func TestArmingReadAndHoldPolicy(t *testing.T) {
+	p1 := filepath.Join(t.TempDir(), "armed-path")
+	t.Cleanup(func() {
+		Close()
+		Keep("arming-test", nil)
+	})
+
+	withUnarmed(t, func() {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		gathered := 0
+		Arming(ctx, func() {
+			gathered++
+			Keep("arming-test", []string{p1})
+		})
+		if gathered != 0 || armed() {
+			t.Fatalf("Arming ran keep %d times and armed = %v, want nothing read and nothing enforced", gathered, armed())
+		}
+		if got := Read().Paths; got != 1 {
+			t.Fatalf("Read().Paths after Arming = %d, want 1", got)
+		}
+		if got := Read().Paths; got != 1 || gathered != 1 {
+			t.Fatalf("second Read().Paths = %d after keep ran %d times, want 1 path gathered once", got, gathered)
+		}
+		if armed() {
+			t.Fatal("Read enforced protection, want it only gathered")
+		}
+		Hold()
+		if !armed() || gathered != 1 {
+			t.Fatalf("Hold left armed = %v after keep ran %d times, want protection enforced on the paths gathered once", armed(), gathered)
+		}
+		if got := Kept(); !slices.Equal(got, []string{p1}) {
+			t.Fatalf("Kept() after Hold = %v, want %v", got, []string{p1})
+		}
+		Close()
+		if armed() {
+			t.Fatal("Close left protection enforced")
+		}
+		Keep("arming-test", nil)
+	})
 }

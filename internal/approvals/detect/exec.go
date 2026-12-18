@@ -14,17 +14,17 @@ import (
 // Interpreter names by family
 var interpreters = []struct {
 	family string
-	re     *regexp.Regexp
+	re     func() *regexp.Regexp
 }{
-	{"python", regexp.MustCompile(`\A(?:py(?:\.exe)?|python[23]?(?:\.\p{Nd}+)*(?:\.exe)?)\z`)},
-	{"node", regexp.MustCompile(`\A(?:node(?:js)?(?:\.exe)?)\z`)},
-	{"perl", regexp.MustCompile(`\A(?:perl[0-9]*(?:\.\p{Nd}+)*(?:\.exe)?)\z`)},
-	{"ruby", regexp.MustCompile(`\A(?:ruby[0-9.]*(?:\.exe)?)\z`)},
-	{"php", regexp.MustCompile(`\A(?:php(?:\.exe)?)\z`)},
-	{"powershell", regexp.MustCompile(`\A(?:powershell(?:\.exe)?|pwsh(?:\.exe)?)\z`)},
-	{"bun", regexp.MustCompile(`\A(?:bun(?:\.exe)?)\z`)},
-	{"deno", regexp.MustCompile(`\A(?:deno(?:\.exe)?)\z`)},
-	{"lua", regexp.MustCompile(`\A(?:lua(?:jit)?[0-9.-]*(?:\.exe)?)\z`)},
+	{"python", native(`\A(?:py(?:\.exe)?|python[23]?(?:\.\p{Nd}+)*(?:\.exe)?)\z`)},
+	{"node", native(`\A(?:node(?:js)?(?:\.exe)?)\z`)},
+	{"perl", native(`\A(?:perl[0-9]*(?:\.\p{Nd}+)*(?:\.exe)?)\z`)},
+	{"ruby", native(`\A(?:ruby[0-9.]*(?:\.exe)?)\z`)},
+	{"php", native(`\A(?:php(?:\.exe)?)\z`)},
+	{"powershell", native(`\A(?:powershell(?:\.exe)?|pwsh(?:\.exe)?)\z`)},
+	{"bun", native(`\A(?:bun(?:\.exe)?)\z`)},
+	{"deno", native(`\A(?:deno(?:\.exe)?)\z`)},
+	{"lua", native(`\A(?:lua(?:jit)?[0-9.-]*(?:\.exe)?)\z`)},
 }
 
 // Flags of read-only tools that execute another program.
@@ -60,7 +60,7 @@ const maxEvalNesting = 8
 func interpreterFamily(word string) string {
 	name := pythonLowerName(shell.Base(word))
 	for _, entry := range interpreters {
-		if entry.re.MatchString(name) {
+		if entry.re().MatchString(name) {
 			return entry.family
 		}
 	}
@@ -294,7 +294,7 @@ func assignedPrograms(l shell.Lexer, command string, region [2]int, yield func(f
 
 // readCommand yields indirect findings and payloads executed by the command starting at ws (see execFindings).
 func readCommand(l shell.Lexer, command string, ws shell.Span, variables map[string][]string, yield func(finding) bool) bool {
-	if casePattern.MatchString(command[ws.End:max(ws.Limit, ws.End)]) && caseWord.MatchString(command[:ws.Start]) {
+	if casePattern().MatchString(command[ws.End:max(ws.Limit, ws.End)]) && caseWord().MatchString(command[:ws.Start]) {
 		// A standalone case pattern (*.go) or a|b)) is not a command.
 		return true
 	}
@@ -432,8 +432,8 @@ func readCommand(l shell.Lexer, command string, ws shell.Span, variables map[str
 
 // Matches the rest of a case pattern after its first word (alternatives after | and closing parenthesis) and the opening case keyword.
 var (
-	casePattern = regexp.MustCompile(`\A[ \t]*(?:\|[ \t]*[^\s|;&()<>]+[ \t]*)*\)`)
-	caseWord    = regexp.MustCompile(`(?:^|[\s;&|(])case\s`)
+	casePattern = native(`\A[ \t]*(?:\|[ \t]*[^\s|;&()<>]+[ \t]*)*\)`)
+	caseWord    = native(`(?:^|[\s;&|(])case\s`)
 )
 
 // runtimeWord reports whether a command word relies on runtime expansion (environment variables or non-literal command substitutions),

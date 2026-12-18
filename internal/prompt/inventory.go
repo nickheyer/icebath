@@ -50,7 +50,7 @@ type Inventory struct {
 	SystemPrompt  string
 	Platform      string
 	Directory     string
-	// Cached reports that the stable part came from the cache; volatile parts are always rebuilt.
+	// Cached reports that the stable part came from the cache. Volatile parts are always rebuilt.
 	Cached bool
 }
 
@@ -116,7 +116,7 @@ type inventoryEntry struct {
 	value Inventory
 }
 
-// inventoryFlight is one running build; done closes when value and err are set.
+// inventoryFlight is one running build. Its done channel closes when value and err are set.
 type inventoryFlight struct {
 	done  chan struct{}
 	value Inventory
@@ -238,7 +238,8 @@ func (p *Prompt) buildInventory(ctx context.Context, ask InventoryAsk) (Inventor
 	if sections, err := p.Sections(ctx, env); err != nil {
 		log.Debug().Err(err).Msg("Session inventory left out the system prompt because it could not be built")
 	} else {
-		out.SystemPrompt = Join(sections)
+		// The inventory shows the prompt as the session's provider receives it.
+		out.SystemPrompt = Join(Sent(sections, env.Unsent))
 	}
 	for _, registrant := range p.all() {
 		if part, ok := registrant.(Inventoried); ok {
@@ -270,7 +271,7 @@ func (p *Prompt) volatile(ctx context.Context, env *Env, into *Inventory, ask In
 // all returns every registrant, descending into nested registries.
 func (r *Registry) all() []Registrant {
 	var out []Registrant
-	for _, registrant := range r.registrants {
+	for _, registrant := range r.registrants.All() {
 		if nested, ok := registrant.(*Registry); ok {
 			out = append(out, nested.all()...)
 			continue

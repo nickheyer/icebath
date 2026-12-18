@@ -136,8 +136,9 @@ func (a *Agent) Quicks(cfg *config.Config) []slash.Command {
 	// Read help text from raw unexpanded settings so variable placeholders stay literal.
 	written, _ := cfg.Written(agentconfig.QuickCommands).(map[string]any)
 	var out []slash.Command
+	shape := named()
 	for _, name := range slices.Sorted(maps.Keys(raw)) {
-		if !named.MatchString("/" + name) {
+		if !shape.MatchString("/" + name) {
 			continue
 		}
 		kind, command, ok := quickEntry(raw, name)

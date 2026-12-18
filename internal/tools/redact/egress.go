@@ -2,9 +2,9 @@ package redact
 
 import (
 	"encoding/base64"
-	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 
@@ -54,34 +54,37 @@ func Shared(text string, known ...string) string {
 	return failClosed(func() string {
 		out := bearerSweep(Text("", text, Mode{Force: true, URLs: true, Read: true, Secret: true}))
 		if strings.Contains(out, "--") {
-			out = sharedFlagItem.ReplaceAllString(out, `$1$2$3$4$5***$7`)
-			out = sharedFlag.ReplaceAllString(out, `$1$2$3***`)
+			out = sharedFlagItem().ReplaceAllString(out, `$1$2$3$4$5***$7`)
+			out = sharedFlag().ReplaceAllString(out, `$1$2$3***`)
 		}
 		// Omit 'i' from the gate so cookies spelled with Turkish dotted/dotless 'i' still match.
 		if strings.Contains(strings.ToLower(out), "cook") {
-			out = sharedCookie.ReplaceAllString(out, `$1***`)
+			out = sharedCookie().ReplaceAllString(out, `$1***`)
 		}
 		if strings.Contains(out, "=") {
-			out = sharedParam.ReplaceAllStringFunc(out, func(m string) string {
-				loc := sharedParam.FindStringSubmatchIndex(m)
+			param := sharedParam()
+			out = param.ReplaceAllStringFunc(out, func(m string) string {
+				loc := param.FindStringSubmatchIndex(m)
 				name, value := m[loc[4]:loc[5]], m[loc[6]:loc[7]]
-				if value == "" || value == "***" || !sharedParams[compactName(percentDecoded(name))] {
+				if value == "" || value == "***" || !sharedParams()[compactName(percentDecoded(name))] {
 					return m
 				}
 				return m[loc[2]:loc[3]] + name + "=***"
 			})
 		}
 		if strings.Contains(out, "%") {
-			out = sharedEncodedParam.ReplaceAllStringFunc(out, func(m string) string {
-				loc := sharedEncodedParam.FindStringSubmatchIndex(m)
-				if !sharedParams[compactName(m[loc[4]:loc[5]])] || loc[8] == loc[9] {
+			encoded := sharedEncodedParam()
+			out = encoded.ReplaceAllStringFunc(out, func(m string) string {
+				loc := encoded.FindStringSubmatchIndex(m)
+				if !sharedParams()[compactName(m[loc[4]:loc[5]])] || loc[8] == loc[9] {
 					return m
 				}
 				return m[loc[2]:loc[7]] + "***"
 			})
 		}
-		out = sharedBare.ReplaceAllStringFunc(out, func(m string) string {
-			loc := sharedBare.FindStringSubmatchIndex(m)
+		bare := sharedBare()
+		out = bare.ReplaceAllStringFunc(out, func(m string) string {
+			loc := bare.FindStringSubmatchIndex(m)
 			if credential := m[loc[6]:loc[7]]; !bareCredentialWord(m[loc[2]:loc[3]], credential) || credential == "***" {
 				return m
 			}
@@ -200,34 +203,44 @@ func bearerFolds(r rune) bool {
 	return r == 0x130 || r == 0x131 || r == 0x17f || r == 0x212a
 }
 
-// Additional CLI flags treated as secret in Shared mode.
-const sharedFlagNames = `--(?:api[-_]?key|access[-_]?token|refresh[-_]?token|id[-_]?token|auth[-_]?token|client[-_]?secret|private[-_]?key|` +
-	`secret[-_]?key|password|passwd|credential|token|secret)`
+const (
+	// Additional CLI flags treated as secret in Shared mode.
+	sharedFlagNames = `--(?:api[-_]?key|access[-_]?token|refresh[-_]?token|id[-_]?token|auth[-_]?token|client[-_]?secret|private[-_]?key|` +
+		`secret[-_]?key|password|passwd|credential|token|secret)`
+	// Expression of sharedFlag, which the built-in pattern list shows without compiling it.
+	sharedFlagExpr = `(?i)(` + sharedFlagNames + `)(\s*=\s*|\s+)(['"]?)([^\s'",}\]]+)`
+	// Expression of sharedCookie, which the built-in pattern list shows without compiling it.
+	sharedCookieExpr = `(?i)\b((?:set-)?cookie\s*[:=]\s*)([^\r\n]+)`
+	// Expression of sharedEncodedParam, which the built-in pattern list shows without compiling it.
+	sharedEncodedParamExpr = `(?i)(%(?:25)?(?:3f|26|23|3b))([A-Za-z0-9_.~+\-]{1,64})(%(?:25)?3d)([^%\s"'<>&]*)`
+	// Expression of sharedBare, which the built-in pattern list shows without compiling it.
+	sharedBareExpr = `\b(Bearer|Basic|bearer|basic|BEARER|BASIC)(\s+)([A-Za-z0-9._~+/=\-]{8,})`
+)
 
 var (
 	// Secret CLI flag and value (--api-key VALUE, --token=VALUE), with Python case-folding for Turkish I variants.
-	sharedFlag = regexp.MustCompile(pyCase(`(?i)(` + sharedFlagNames + `)(\s*=\s*|\s+)(['"]?)([^\s'",}\]]+)`))
+	sharedFlag = compiled(sharedFlagExpr)
 	// Secret CLI flag and value as JSON/list items (e.g., "--api-key", "VALUE").
-	sharedFlagItem = regexp.MustCompile(pyCase(`(?i)(["'])(` + sharedFlagNames + `)(["'])(\s*,\s*)(["'])([^"']*)(["'])`))
+	sharedFlagItem = compiled(`(?i)(["'])(` + sharedFlagNames + `)(["'])(\s*,\s*)(["'])([^"']*)(["'])`)
 	// Cookie and Set-Cookie headers containing session credentials.
-	sharedCookie = regexp.MustCompile(pyCase(`(?i)\b((?:set-)?cookie\s*[:=]\s*)([^\r\n]+)`))
+	sharedCookie = compiled(sharedCookieExpr)
 	// Unencoded URL query/matrix parameter key and value.
-	sharedParam = regexp.MustCompile(`([?&#;])([A-Za-z0-9_.~+%\-]{1,64})=([^&#;\s"'<>]*)`)
+	sharedParam = compiled(`([?&#;])([A-Za-z0-9_.~+%\-]{1,64})=([^&#;\s"'<>]*)`)
 	// Percent-encoded URL parameter key and value (e.g., inside a nested URL).
-	sharedEncodedParam = regexp.MustCompile(pyCase(`(?i)(%(?:25)?(?:3f|26|23|3b))([A-Za-z0-9_.~+\-]{1,64})(%(?:25)?3d)([^%\s"'<>&]*)`))
+	sharedEncodedParam = compiled(sharedEncodedParamExpr)
 	// Standalone Bearer or Basic credential outside an Authorization header.
-	sharedBare = regexp.MustCompile(`\b(Bearer|Basic|bearer|basic|BEARER|BASIC)(\s+)([A-Za-z0-9._~+/=\-]{8,})`)
+	sharedBare = compiled(sharedBareExpr)
 )
 
 // Normalized lowercase alphanumeric URL parameter names treated as secrets in Shared mode.
-var sharedParams = func() map[string]bool {
+var sharedParams = sync.OnceValue(func() map[string]bool {
 	names := map[string]bool{"authtoken": true, "privatekey": true, "secretkey": true, "xamzsecuritytoken": true, "securitytoken": true,
 		"xamzcredential": true, "password": true, "passwd": true, "credential": true}
-	for name := range sensitiveParams {
+	for name := range sensitiveParams() {
 		names[compactName(name)] = true
 	}
 	return names
-}()
+})
 
 // compactName lowercases name and strips non-alphanumeric runes, mapping dotless 'ı' to 'i' to match Python case-folding.
 func compactName(name string) string {
@@ -351,13 +364,15 @@ func bearerUpper(c byte) bool {
 }
 
 // Variable name tokens indicating a secret value (e.g., KEY in ACME_API_KEY).
-var secretWords = map[string]bool{"KEY": true, "APIKEY": true, "TOKEN": true, "SECRET": true, "PASSWORD": true, "PASSWD": true, "PASS": true,
-	"PW": true, "CREDENTIAL": true, "CREDENTIALS": true, "AUTH": true, "PAT": true, "JWT": true, "HEADERS": true, "AUTHORIZATION": true}
+var secretWords = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{"KEY": true, "APIKEY": true, "TOKEN": true, "SECRET": true, "PASSWORD": true, "PASSWD": true, "PASS": true,
+		"PW": true, "CREDENTIAL": true, "CREDENTIALS": true, "AUTH": true, "PAT": true, "JWT": true, "HEADERS": true, "AUTHORIZATION": true}
+})
 
 // SecretName reports whether any underscore-delimited component of name matches secretWords (excluding PWD).
 func SecretName(name string) bool {
 	for word := range strings.SplitSeq(strings.ToUpper(name), "_") {
-		if secretWords[word] {
+		if secretWords()[word] {
 			return true
 		}
 	}

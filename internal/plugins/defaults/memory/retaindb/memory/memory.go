@@ -46,6 +46,10 @@ const (
 	closeWait = 5 * time.Second
 	// Maximum length for a plain-text error response to be included directly.
 	refusalChars = 300
+	// Maximum JSON response body size accepted from RetainDB.
+	maxReply = 8 << 20
+	// Maximum local file size accepted for upload to RetainDB.
+	maxUpload = 100 << 20
 )
 
 // RetainDB tool names.
@@ -218,7 +222,7 @@ func (s *service) do(ctx context.Context, method, path string, query url.Values,
 		}
 		reader, contentType = bytes.NewReader(data), "application/json"
 	}
-	data, err := s.send(ctx, method, path, query, reader, contentType, timeout)
+	data, err := s.send(ctx, method, path, query, reader, contentType, timeout, maxReply)
 	if err != nil {
 		return nil, err
 	}
@@ -233,7 +237,7 @@ func (s *service) do(ctx context.Context, method, path string, query url.Values,
 }
 
 func (s *service) send(ctx context.Context, method, path string, query url.Values, body io.Reader, contentType string,
-	timeout time.Duration) ([]byte, error) {
+	timeout time.Duration, limit int64) ([]byte, error) {
 	target := s.base() + path
 	if len(query) > 0 {
 		target += "?" + query.Encode()
@@ -256,14 +260,30 @@ func (s *service) send(ctx context.Context, method, path string, query url.Value
 		return nil, unreached(err)
 	}
 	defer response.Body.Close()
-	data, err := io.ReadAll(response.Body)
+	data, err := io.ReadAll(io.LimitReader(response.Body, limit+1))
 	if err != nil {
 		return nil, unreached(err)
+	}
+	oversized := int64(len(data)) > limit
+	if oversized {
+		data = data[:limit]
 	}
 	if response.StatusCode >= 400 {
 		return nil, &refusal{status: response.StatusCode, said: reason(response.StatusCode, data)}
 	}
+	if oversized {
+		return data, &tooLarge{limit: limit}
+	}
 	return data, nil
+}
+
+// tooLarge reports that RetainDB sent a response body exceeding the read cap.
+type tooLarge struct {
+	limit int64
+}
+
+func (e *tooLarge) Error() string {
+	return "RetainDB sent a reply larger than " + strs.Bytes(e.limit) + "."
 }
 
 // refusal represents an HTTP 4xx/5xx error response from RetainDB.
@@ -664,17 +684,22 @@ func text(value any) string {
 	return strings.TrimSpace(s)
 }
 
-// Required string fields per tool.
-var required = map[string]struct{ field, said string }{
-	Search: {"query", "search query"}, Context: {"query", "task or question"}, Remember: {"content", "content to remember"},
-	Forget: {"memory_id", "memory ID"}, Upload: {"local_path", "local file path"}, Read: {"file_id", "file ID"},
-	Ingest: {"file_id", "file ID"}, Delete: {"file_id", "file ID"},
-}
+// requirement is the string field a tool requires and how a refusal names it.
+type requirement struct{ field, said string }
+
+// Required string fields per tool, built on first use.
+var required = sync.OnceValue(func() map[string]requirement {
+	return map[string]requirement{
+		Search: {"query", "search query"}, Context: {"query", "task or question"}, Remember: {"content", "content to remember"},
+		Forget: {"memory_id", "memory ID"}, Upload: {"local_path", "local file path"}, Read: {"file_id", "file ID"},
+		Ingest: {"file_id", "file ID"}, Delete: {"file_id", "file ID"},
+	}
+})
 
 // Handle executes a RetainDB tool call.
 func (s *service) Handle(ctx context.Context, call *tools.Call) string {
 	args := call.Args
-	if needed, ok := required[call.Name]; ok && text(args[needed.field]) == "" {
+	if needed, ok := required()[call.Name]; ok && text(args[needed.field]) == "" {
 		return tools.JSON(map[string]any{"error": "Missing required parameter: " + needed.said + ".", "hint": needed.field + " is required."})
 	}
 	var out any
@@ -726,46 +751,91 @@ func (s *service) ingest(ctx context.Context, id string) (any, error) {
 		"user_id": s.user(), "agent_id": s.agent()}, 60*time.Second)
 }
 
-// upload reads a local file (checked against tool read guards) and uploads it to RetainDB.
+// upload streams a local file (checked against tool read guards and the upload size cap) to RetainDB.
 func (s *service) upload(ctx context.Context, call *tools.Call) (any, error) {
 	local := fsx.ExpandHome(text(call.Args["local_path"]))
 	if !filepath.IsAbs(local) {
 		local = filepath.Join(call.Env.Cwd, local)
 	}
 	local = filepath.Clean(local)
-	if refusal := s.guard.Unreadable(call.Env.Config, local); refusal != "" {
-		return map[string]any{"error": refusal}, nil
+	if s.guard != nil {
+		if refusal := s.guard.Unreadable(call.Env.Config, local); refusal != "" {
+			return map[string]any{"error": refusal}, nil
+		}
 	}
-	data, err := os.ReadFile(local)
+	info, err := os.Stat(local)
 	if errors.Is(err, os.ErrNotExist) {
 		return map[string]any{"error": "File not found: " + local + "."}, nil
 	}
 	if err != nil {
 		return nil, err
 	}
+	if info.IsDir() {
+		return map[string]any{"error": "Cannot upload a folder: " + local + "."}, nil
+	}
+	if info.Size() > maxUpload {
+		return map[string]any{"error": "File exceeds the " + strs.Bytes(maxUpload) + " upload limit: " + local + "."}, nil
+	}
+	f, err := os.Open(local)
+	if errors.Is(err, os.ErrNotExist) {
+		return map[string]any{"error": "File not found: " + local + "."}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if openInfo, err := f.Stat(); err != nil {
+		_ = f.Close()
+		return nil, err
+	} else if openInfo.IsDir() {
+		_ = f.Close()
+		return map[string]any{"error": "Cannot upload a folder: " + local + "."}, nil
+	} else if openInfo.Size() > maxUpload {
+		_ = f.Close()
+		return map[string]any{"error": "File exceeds the " + strs.Bytes(maxUpload) + " upload limit: " + local + "."}, nil
+	}
 	base := filepath.Base(local)
 	remote := cmp.Or(text(call.Args["remote_path"]), "/"+base)
+	scope := strings.ToUpper(cmp.Or(text(call.Args["scope"]), "PROJECT"))
 	kind := "application/octet-stream"
 	if found := mime.TypeByExtension(filepath.Ext(base)); found != "" {
 		kind, _, _ = strings.Cut(found, ";")
 	}
-	var body bytes.Buffer
-	form := multipart.NewWriter(&body)
-	_ = form.WriteField("path", remote)
-	_ = form.WriteField("scope", strings.ToUpper(cmp.Or(text(call.Args["scope"]), "PROJECT")))
-	part, err := form.CreatePart(map[string][]string{
-		"Content-Disposition": {fmt.Sprintf(`form-data; name="file"; filename="%s"`, strings.ReplaceAll(base, `"`, `%22`))},
-		"Content-Type":        {kind}})
-	if err != nil {
-		return nil, err
-	}
-	if _, err := part.Write(data); err != nil {
-		return nil, err
-	}
-	if err := form.Close(); err != nil {
-		return nil, err
-	}
-	answer, err := s.send(ctx, http.MethodPost, "/v1/files", nil, &body, form.FormDataContentType(), 30*time.Second)
+	pr, pw := io.Pipe()
+	form := multipart.NewWriter(pw)
+	contentType := form.FormDataContentType()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer f.Close()
+		write := func() error {
+			if err := form.WriteField("path", remote); err != nil {
+				return err
+			}
+			if err := form.WriteField("scope", scope); err != nil {
+				return err
+			}
+			part, err := form.CreatePart(map[string][]string{
+				"Content-Disposition": {fmt.Sprintf(`form-data; name="file"; filename="%s"`, strings.ReplaceAll(base, `"`, `%22`))},
+				"Content-Type":        {kind}})
+			if err != nil {
+				return err
+			}
+			n, err := io.Copy(part, io.LimitReader(f, maxUpload+1))
+			if err != nil {
+				return err
+			}
+			if n > maxUpload {
+				return fmt.Errorf("File exceeds the %s upload limit.", strs.Bytes(maxUpload))
+			}
+			return form.Close()
+		}
+		_ = pw.CloseWithError(write())
+	}()
+	defer func() {
+		_ = pr.Close()
+		<-done
+	}()
+	answer, err := s.send(ctx, http.MethodPost, "/v1/files", nil, pr, contentType, 30*time.Second, maxReply)
 	if err != nil {
 		return nil, err
 	}
@@ -801,14 +871,32 @@ func (s *service) readFile(ctx context.Context, id string) (any, error) {
 		out["note"] = fmt.Sprintf("Binary file (%s) cannot be displayed as text.", cmp.Or(kind, "unknown type"))
 		return out, nil
 	}
-	data, err := s.send(ctx, http.MethodGet, "/v1/files/"+url.PathEscape(id)+"/content", nil, nil, "", 30*time.Second)
+	data, err := s.send(ctx, http.MethodGet, "/v1/files/"+url.PathEscape(id)+"/content", nil, nil, "", 30*time.Second, readChars*4+1)
+	truncated := false
+	if _, big := errors.AsType[*tooLarge](err); big {
+		truncated, err = true, nil
+		// Trailing incomplete UTF-8 bytes are trimmed if the byte limit split a multi-byte rune.
+		if r, size := utf8.DecodeLastRune(data); r == utf8.RuneError && size == 1 {
+			for i := 1; i < utf8.UTFMax && i <= len(data); i++ {
+				if utf8.RuneStart(data[len(data)-i]) {
+					if !utf8.FullRune(data[len(data)-i:]) {
+						data = data[:len(data)-i]
+					}
+					break
+				}
+			}
+		}
+	}
 	if err != nil {
 		return nil, err
 	}
-	if content := string(data); utf8.RuneCountInString(content) > readChars {
-		out["content"], out["truncated"] = strs.Head(content, readChars), true
-	} else {
-		out["content"] = content
+	content := string(data)
+	if utf8.RuneCountInString(content) > readChars {
+		content, truncated = strs.Head(content, readChars), true
+	}
+	out["content"] = content
+	if truncated {
+		out["truncated"] = true
 	}
 	return out, nil
 }

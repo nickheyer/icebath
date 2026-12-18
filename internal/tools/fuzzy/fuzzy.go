@@ -7,6 +7,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 
@@ -148,19 +149,22 @@ func find(content, old, new string, all bool) ([]edit, Result, error) {
 }
 
 // typographic maps Unicode quotes, dashes, ellipses, and spaces to ASCII equivalents.
-var typographic = map[rune]string{
-	'“': `"`, '”': `"`, '‘': "'", '’': "'", '—': "--", '–': "-", '\u2026': "...", ' ': " ", '−': "-",
-	' ': " ", ' ': " ", ' ': " ", ' ': " ", ' ': " ", ' ': " ", ' ': " ", ' ': " ", ' ': " ",
-	' ': " ", ' ': " ", ' ': " ", ' ': " ", '　': " ",
-}
+var typographic = sync.OnceValue(func() map[rune]string {
+	return map[rune]string{
+		'“': `"`, '”': `"`, '‘': "'", '’': "'", '—': "--", '–': "-", '\u2026': "...", ' ': " ", '−': "-",
+		' ': " ", ' ': " ", ' ': " ", ' ': " ", ' ': " ", ' ': " ", ' ': " ", ' ': " ", ' ': " ",
+		' ': " ", ' ': " ", ' ': " ", ' ': " ", '　': " ",
+	}
+})
 
 // ascii normalizes typographic punctuation and spaces in text to ASCII.
 func ascii(text string) string {
 	var b strings.Builder
 	b.Grow(len(text))
+	typographs := typographic()
 	for i := 0; i < len(text); {
 		r, size := utf8.DecodeRuneInString(text[i:])
-		if repl, ok := typographic[r]; ok {
+		if repl, ok := typographs[r]; ok {
 			b.WriteString(repl)
 		} else {
 			b.WriteString(text[i : i+size])
@@ -347,11 +351,12 @@ type asciiMap struct {
 func mapASCII(text string, inRunes bool) asciiMap {
 	var m asciiMap
 	pos := 0
+	typographs := typographic()
 	for i := 0; i < len(text); {
 		r, size := utf8.DecodeRuneInString(text[i:])
 		m.from = append(m.from, i)
 		m.to = append(m.to, pos)
-		switch repl, ok := typographic[r]; {
+		switch repl, ok := typographs[r]; {
 		case ok:
 			pos += len(repl)
 		case inRunes:

@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"sync"
 
 	"github.com/spf13/cast"
 
@@ -24,9 +25,13 @@ const (
 	secretPrefix = "sk-lf-"
 )
 
-// Placeholder patterns used to detect unconfigured template keys.
+// templateRest reports whether rest, what a key holds past its prefix, is a placeholder of an unconfigured template key.
+func templateRest(rest string) bool {
+	return rest == "" || rest == "..." || rest == "***"
+}
+
+// Placeholder words used to detect unconfigured template keys.
 var (
-	templateRests = map[string]bool{"": true, "...": true, "***": true}
 	templateWords = []string{"placeholder", "your-", "your_", "changeme", "change-me", "test-key", "example", "unset", "dummy", "xxx"}
 )
 
@@ -34,8 +39,8 @@ var (
 var releaseVariables = []string{"RENDER_GIT_COMMIT", "CI_COMMIT_SHA", "CIRCLE_SHA1", "SOURCE_VERSION", "TRAVIS_COMMIT", "GIT_COMMIT", "GITHUB_SHA",
 	"BITBUCKET_COMMIT", "BUILD_SOURCEVERSION", "DRONE_COMMIT_SHA"}
 
-// environmentPattern validates Langfuse environment names.
-var environmentPattern = regexp.MustCompile(`^[a-z0-9_-]{1,40}$`)
+// environmentPattern validates Langfuse environment names, compiled on first use.
+var environmentPattern = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[a-z0-9_-]{1,40}$`) })
 
 // Target stores resolved Langfuse export settings and validation state for a profile.
 type Target struct {
@@ -95,7 +100,7 @@ func Of(cfg *config.Config) Target {
 		t.Problems = append(t.Problems, "Public key and secret key are identical. Copy each key from your Langfuse project settings.")
 	}
 	if environment := strings.TrimSpace(cfg.GetString(langfuseconfig.Environment)); environment != "" {
-		if environmentPattern.MatchString(environment) && !strings.HasPrefix(environment, "langfuse") {
+		if environmentPattern().MatchString(environment) && !strings.HasPrefix(environment, "langfuse") {
 			t.Environment = environment
 		} else {
 			t.Warnings = append(t.Warnings, "Invalid Langfuse environment \""+environment+"\", so it is omitted. Use up to 40 lowercase "+
@@ -143,7 +148,7 @@ func (t *Target) check(what, key, prefix string) {
 		return
 	}
 	rest := strings.ToLower(strings.TrimPrefix(key, prefix))
-	template := templateRests[rest]
+	template := templateRest(rest)
 	for _, word := range templateWords {
 		template = template || strings.Contains(rest, word)
 	}

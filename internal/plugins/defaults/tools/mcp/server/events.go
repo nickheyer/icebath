@@ -66,7 +66,7 @@ func (s *service) events(cfg *config.Config) *mcpv1.EventsResponse {
 
 // instant converts at to a protobuf timestamp, returning nil for zero or permanent timestamps.
 func instant(at time.Time) *timestamppb.Timestamp {
-	if at.IsZero() || at.Equal(events.Never) {
+	if at.IsZero() || at.Equal(events.Never()) {
 		return nil
 	}
 	return timestamppb.New(at)

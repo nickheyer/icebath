@@ -47,6 +47,7 @@ const childDrain = 10 * time.Second
 
 // RunChild runs a child process in an owned process group recorded in the ledger, killing its process tree on timeout or context cancellation.
 func (t *Terminal) RunChild(ctx context.Context, cfg *config.Config, run ChildRun) (ChildResult, error) {
+	t.sweepScopes()
 	reqR, reqW, err := os.Pipe()
 	if err != nil {
 		return ChildResult{}, err

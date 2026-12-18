@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -37,18 +36,19 @@ const requiresKey = "icebath_requires"
 // Default files owned by a distribution when distribution_owned is omitted; config.yaml is preserved on update unless forced.
 var distOwned = []string{"SOUL.md", "config.yaml", "mcp.json", "skills", "cron", ManifestFile}
 
-// Top-level profile entries reserved for user data and local runtime state, never overwritten by a distribution.
-var userOwned = func() map[string]bool {
-	out := map[string]bool{}
-	for _, name := range []string{"memories", "shell-output", "plans", "workspace", "home", "backups", "cache", "local", "installs", "tools",
-		"icebath-agent", ".worktrees", "profiles", "bin", "node_modules", ".icebath-runtime", "node", "state.db", "state.db-shm", "state.db-wal",
+// userOwned reports whether name is a top-level profile entry kept for user data and local runtime state, which a distribution never
+// overwrites.
+func userOwned(name string) bool {
+	switch name {
+	case "memories", "shell-output", "plans", "workspace", "home", "backups", "cache", "local", "installs", "tools", "icebath-agent",
+		".worktrees", "profiles", "bin", "node_modules", ".icebath-runtime", "node", "state.db", "state.db-shm", "state.db-wal",
 		"icebath_state.db", "response_store.db", "response_store.db-shm", "response_store.db-wal", "gateway.pid", "gateway_state.json", "jobs",
 		"auth.json", ".env", "auth.lock", ".config.yaml.lock", ".env.lock", "active_profile", ".update_check", "source-checks", "errors.log",
-		".icebath_history", "image_cache", "audio_cache", "document_cache", "browser_screenshots", "checkpoints", "sandboxes", "logs"} {
-		out[name] = true
+		".icebath_history", "image_cache", "audio_cache", "document_cache", "browser_screenshots", "checkpoints", "sandboxes", "logs":
+		return true
 	}
-	return out
-}()
+	return false
+}
 
 // Relative path to the distribution's cron jobs file.
 var cronStore = []string{"cron", "jobs.json"}
@@ -241,7 +241,8 @@ func writeManifest(dir string, m *Manifest) error {
 	return fsx.Replace(filepath.Join(dir, ManifestFile), data, 0o644)
 }
 
-var versionOp = regexp.MustCompile(`^\s*(>=|<=|==|!=|>|<)\s*(.+?)\s*$`)
+// versionOp splits a version requirement into its comparison operator and the version it compares with.
+var versionOp = lazyRegexp(`^\s*(>=|<=|==|!=|>|<)\s*(.+?)\s*$`)
 
 // versioned reports whether v contains a digit.
 func versioned(v string) bool {
@@ -254,7 +255,7 @@ func checkRequires(spec, current string) error {
 		return nil
 	}
 	op, target := ">=", strings.TrimSpace(spec)
-	if m := versionOp.FindStringSubmatch(spec); m != nil {
+	if m := versionOp().FindStringSubmatch(spec); m != nil {
 		op, target = m[1], m[2]
 	}
 	if !versioned(current) {
@@ -291,7 +292,8 @@ func templateOf(m *Manifest) string {
 	return strings.TrimRightFunc(strings.Join(lines, "\n"), unicode.IsSpace) + "\n"
 }
 
-var githubShorthand = regexp.MustCompile(`^github\.com/[\p{L}\p{N}_.-]+/[\p{L}\p{N}_.-]+/?$`)
+// githubShorthand matches a GitHub repository written as github.com/owner/name, without a scheme.
+var githubShorthand = lazyRegexp(`^github\.com/[\p{L}\p{N}_.-]+/[\p{L}\p{N}_.-]+/?$`)
 
 // gitURL reports whether source looks like a git remote URL or GitHub shorthand.
 func gitURL(source string) bool {
@@ -301,7 +303,7 @@ func gitURL(source string) bool {
 			return true
 		}
 	}
-	return strings.HasSuffix(source, ".git") || githubShorthand.MatchString(source)
+	return strings.HasSuffix(source, ".git") || githubShorthand().MatchString(source)
 }
 
 // Plan describes the staged source and target actions for installing or updating a distribution.
@@ -329,7 +331,7 @@ func (p *Profiles) stage(ctx context.Context, source, workdir string) (string, s
 	case gitURL(src):
 		staged, provenance = filepath.Join(workdir, "clone"), src
 		address := src
-		if githubShorthand.MatchString(src) {
+		if githubShorthand().MatchString(src) {
 			address = "https://" + strings.TrimRight(src, "/")
 		}
 		// Run git with the requesting profile's proxy and credential environment.
@@ -465,7 +467,7 @@ func ownedEntries(kept stores, staged string, m *Manifest) ([]owned, error) {
 			return nil, err
 		}
 		for _, entry := range entries {
-			if !userOwned[entry.Name()] && !installerOwned(kept, []string{entry.Name()}) {
+			if !userOwned(entry.Name()) && !installerOwned(kept, []string{entry.Name()}) {
 				out = append(out, owned{filepath.Join(staged, entry.Name()), []string{entry.Name()}})
 			}
 		}
@@ -477,7 +479,7 @@ func ownedEntries(kept stores, staged string, m *Manifest) ([]owned, error) {
 			continue
 		}
 		parts := strings.Split(cleaned, "/")
-		if userOwned[parts[0]] || installerOwned(kept, parts) {
+		if userOwned(parts[0]) || installerOwned(kept, parts) {
 			continue
 		}
 		src := filepath.Join(append([]string{staged}, parts...)...)
@@ -948,7 +950,7 @@ func (p *Profiles) Install(ctx context.Context, source, name string, force bool,
 		return nil, err
 	}
 	p.secureProfile(target)
-	if _, err := p.Seed(Making{Profile: target, Launch: p.Start()}); err != nil {
+	if _, err := p.Seed(ctx, Making{Profile: target, Launch: p.Start()}); err != nil {
 		log.Warn().Str("profile", target).Err(err).Msg("Failed to seed installed distribution profile")
 	}
 	return plan, nil

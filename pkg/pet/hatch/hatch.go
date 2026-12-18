@@ -57,14 +57,16 @@ func FramesOf(state string) int {
 	return 0
 }
 
-// stateWords maps internal row state names to user-facing labels.
-var stateWords = map[string]string{"idle": "resting", "running-right": "walking right", "running-left": "walking left", "waving": "waving",
-	"jumping": "jumping", "failed": "sad", "waiting": "waiting", "running": "working", "review": "reviewing", "looking": "looking around",
-	"look-1-8": "looking around", "look-9-16": "looking around"}
+// stateWords maps internal row state names to user-facing labels, built on first use.
+var stateWords = sync.OnceValue(func() map[string]string {
+	return map[string]string{"idle": "resting", "running-right": "walking right", "running-left": "walking left", "waving": "waving",
+		"jumping": "jumping", "failed": "sad", "waiting": "waiting", "running": "working", "review": "reviewing",
+		"looking": "looking around", "look-1-8": "looking around", "look-9-16": "looking around"}
+})
 
 // Words returns the user-facing label for state.
 func Words(state string) string {
-	if words, ok := stateWords[state]; ok {
+	if words, ok := stateWords()[state]; ok {
 		return words
 	}
 	return state

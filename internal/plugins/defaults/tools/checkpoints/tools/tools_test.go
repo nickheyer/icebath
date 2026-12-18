@@ -528,3 +528,23 @@ func TestKeepingABackgroundCommandHoldsUpNoOtherSession(t *testing.T) {
 		t.Fatalf("Files = %q, Edits = %q, want late.txt restored", restored.Files, restored.Edits)
 	}
 }
+
+// TestChangesReadsWritingCommandsAndRedirects verifies that a command counts as changing files when it runs a writing program, after any
+// separator, or redirects output into a file, and not when it only reads, duplicates a descriptor or writes an arrow.
+func TestChangesReadsWritingCommandsAndRedirects(t *testing.T) {
+	for command, want := range map[string]bool{
+		"echo hi > out.txt":    true,
+		"cat a >> b":           true,
+		"git reset --hard":     true,
+		"make && rm -rf build": true,
+		"sed -i s/a/b/ f":      true,
+		"ls 2>&1":              false,
+		"git status":           false,
+		"echo a=>b":            false,
+		"":                     false,
+	} {
+		if got := changes(command); got != want {
+			t.Errorf("changes(%q) = %v, want %v", command, got, want)
+		}
+	}
+}

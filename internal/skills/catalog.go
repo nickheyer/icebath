@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"fmt"
 	"io/fs"
-	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -23,9 +22,6 @@ const catalogTTL = 30 * time.Second
 
 // catalogBurst avoids re-statting directories across rapid consecutive lookups in a single operation.
 const catalogBurst = 2 * time.Second
-
-// signatureDepth limits directory traversal depth when computing a skill root signature.
-const signatureDepth = 6
 
 // Skill name resolution statuses.
 const (
@@ -64,15 +60,27 @@ func (e Entry) Dir() string {
 	return filepath.Dir(e.Path)
 }
 
+// catalogCache is a scanned catalog before the disabled and hidden filters, shared by every filter variant.
 type catalogCache struct {
 	signature string
 	at        time.Time
 	entries   []Entry
+	// Scan that produced entries, counted per process
+	serial uint64
 }
 
 // scanning tracks an in-flight catalog scan so concurrent callers share its result.
 type scanning struct {
 	done    chan struct{}
+	listing catalogCache
+	// State generation the scan started under
+	generation uint64
+}
+
+// shownCatalog is the catalog one filter variant last returned, with the mark it is filtered under and the scan it comes from.
+type shownCatalog struct {
+	mark    string
+	serial  uint64
 	entries []Entry
 }
 
@@ -95,54 +103,8 @@ func (r *Registry) forgetCatalogs() {
 	st := r.shared()
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	st.catalogs, st.scans = nil, nil
+	st.catalogs, st.scans, st.shown = nil, nil, nil
 	st.generation++
-}
-
-// signature appends directory and file version lines (via fsx.Settled) for root and its subdirectories.
-// When whole is true, every file in a skill directory is included for quarantine scans. Unsettled entries
-// append the current timestamp so subsequent scans do not hit a stale cache.
-func signature(root string, out *[]string, depth int, whole bool) {
-	version, settled := fsx.Settled(root)
-	if version == "" {
-		return
-	}
-	entries, err := os.ReadDir(root)
-	if err != nil {
-		return
-	}
-	var dirs []string
-	skill := false
-	for _, entry := range entries {
-		// Symlinks are resolved to check if they point to directories.
-		if entry.IsDir() || entry.Type()&os.ModeSymlink != 0 && fsx.IsDir(filepath.Join(root, entry.Name())) {
-			dirs = append(dirs, entry.Name())
-		} else if entry.Name() == "SKILL.md" {
-			skill = true
-		}
-	}
-	slices.Sort(dirs)
-	line := root + "\x00" + version + "\x00" + strings.Join(dirs, "\x01")
-	switch {
-	case skill && whole:
-		files, filesSettled := fileVersions(root)
-		line, settled = line+"\x00"+files, settled && filesSettled
-	case skill:
-		skillVersion, skillSettled := fsx.Settled(filepath.Join(root, "SKILL.md"))
-		line, settled = line+"\x00"+skillVersion, settled && skillSettled
-	}
-	if !settled {
-		line += fmt.Sprintf("\x00%d", time.Now().UnixNano())
-	}
-	*out = append(*out, line)
-	if depth <= 0 {
-		return
-	}
-	for _, name := range dirs {
-		if !excluded[name] && !(skill && slices.Contains(supportDirs, name)) {
-			signature(filepath.Join(root, name), out, depth-1, whole)
-		}
-	}
 }
 
 // fileVersions hashes path and version metadata for every file under dir, reporting whether all were settled.
@@ -166,11 +128,32 @@ func fileVersions(dir string) (string, bool) {
 	return b.String(), settled
 }
 
-// signature computes a cache key from root signatures, disabled skill names, the locks that decide which folders load under a locked
-// name, and the current OS.
-func (s *Scope) signature(roots []root, disabled map[string]bool) string {
-	return strings.Join(lookAt(roots), "\x02") + "\x03" + strings.Join(sorted(disabled), "\x01") + "\x03" + s.lockMark() + "\x03" +
-		runtime.GOOS
+// signature computes a cache key from the SKILL.md files the root walks found with their versions (every file of a trusted project
+// skill, which its security scan reads), the locks that decide which folders load under a locked name, and the current OS. Each walk
+// holds against the disk before it is passed in, so the files listed are the files a scan would find. An unsettled walk or file adds
+// the current time so the next lookup scans again.
+func (s *Scope) signature(roots []root, walks []folderWalk) string {
+	var b strings.Builder
+	settled := true
+	for i, r := range roots {
+		fmt.Fprintf(&b, "%s\x01%d\x02", r.dir, r.tier)
+		settled = settled && walks[i].settled
+		for _, skillMD := range walks[i].files {
+			if r.tier == TierProject {
+				versions, still := fileVersions(filepath.Dir(skillMD))
+				b.WriteString(versions)
+				settled = settled && still
+				continue
+			}
+			version, still := fsx.Settled(skillMD)
+			b.WriteString(skillMD + "\x00" + version + "\x01")
+			settled = settled && still
+		}
+	}
+	if !settled {
+		fmt.Fprintf(&b, "\x02%d", time.Now().UnixNano())
+	}
+	return b.String() + "\x03" + s.lockMark() + "\x03" + runtime.GOOS
 }
 
 // lockMark describes the locks that decide which folders load under a locked name, each with its folders and whether they exist, or the
@@ -421,48 +404,72 @@ func (s *Scope) resolveEntries(entries []Entry) []Entry {
 	return out
 }
 
-// catalog returns resolved entries for all searched roots, optionally including disabled or incompatible skills.
+// catalog returns resolved entries for all searched roots, optionally including disabled or incompatible skills. Every filter variant
+// filters the same shared scan.
 func (s *Scope) catalog(withDisabled, withHidden bool) []Entry {
 	disabled := map[string]bool{}
 	if !withDisabled {
 		disabled = s.Disabled()
 	}
+	all, key, generation := s.listed()
+	var entries []Entry
+	for _, e := range all.entries {
+		if (e.Visible || withHidden) && !disabled[e.Name] && (e.Load == "" || !disabled[e.Load]) {
+			entries = append(entries, e)
+		}
+	}
+	mark := all.signature + "\x03" + strings.Join(sorted(disabled), "\x01")
+	s.noticed(fmt.Sprint(key, withDisabled, withHidden), mark, all.serial, generation, entries)
+	return entries
+}
+
+// listed returns the resolved entries under the searched roots before the disabled and hidden filters, with the cache key and the
+// state generation they belong to. A cached listing is reused within catalogBurst, and within catalogTTL while the root walks still
+// hold and every skill file keeps its version. Otherwise the roots are scanned once for every caller waiting on the same key, reusing
+// the walks the check already made.
+func (s *Scope) listed() (catalogCache, string, uint64) {
 	roots := s.searched()
 	var dirs []string
 	for _, r := range roots {
 		dirs = append(dirs, r.dir)
 	}
-	key := fmt.Sprint(withDisabled, withHidden, s.Toolsets["kanban"], s.Platform, dirs)
+	key := fmt.Sprint(s.Toolsets["kanban"], s.Platform, dirs)
 	now := time.Now()
 	st := s.registry.shared()
 	st.mu.Lock()
 	cached, ok := st.catalogs[key]
 	going := st.scans[key]
+	generation := st.generation
 	st.mu.Unlock()
 	if ok && now.Sub(cached.at) < catalogBurst {
-		return slices.Clone(cached.entries)
+		return cached, key, generation
 	}
 	// Wait for an in-flight scan of the same catalog to share its result.
 	if going != nil {
 		<-going.done
-		return slices.Clone(going.entries)
+		return going.listing, key, going.generation
 	}
-	sig := s.signature(roots, disabled)
+	walks := make([]folderWalk, len(roots))
+	for i, r := range roots {
+		walks[i] = skillWalk(r.dir)
+	}
+	sig := s.signature(roots, walks)
 	if ok && cached.signature == sig && now.Sub(cached.at) < catalogTTL {
-		return slices.Clone(cached.entries)
+		return cached, key, generation
 	}
 	st.mu.Lock()
 	if going := st.scans[key]; going != nil {
 		st.mu.Unlock()
 		<-going.done
-		return slices.Clone(going.entries)
+		return going.listing, key, going.generation
 	}
-	mine := &scanning{done: make(chan struct{})}
+	st.serial++
+	listing := catalogCache{signature: sig, at: now, serial: st.serial}
+	mine := &scanning{done: make(chan struct{}), listing: listing, generation: st.generation}
 	if st.scans == nil {
 		st.scans = map[string]*scanning{}
 	}
 	st.scans[key] = mine
-	generation := st.generation
 	st.mu.Unlock()
 	defer func() {
 		st.mu.Lock()
@@ -472,27 +479,42 @@ func (s *Scope) catalog(withDisabled, withHidden bool) []Entry {
 		st.mu.Unlock()
 		close(mine.done)
 	}()
-	entries := s.scanned(roots, disabled, withHidden)
+	mine.listing.entries = s.scanned(roots, walks)
 	st.mu.Lock()
-	mine.entries = entries
 	// Skip caching if Forget was called while the scan was running.
-	current := st.generation == generation
-	if current {
+	if st.generation == mine.generation {
 		if st.catalogs == nil {
 			st.catalogs = map[string]catalogCache{}
 		}
-		st.catalogs[key] = catalogCache{signature: sig, at: now, entries: entries}
+		st.catalogs[key] = mine.listing
 	}
 	st.mu.Unlock()
-	// A rescan that finds other skills than the cached catalog noticed a change made outside icebath, such as a skill dropped in by hand.
-	if current && ok && cached.signature != sig && !sameEntries(cached.entries, entries) {
+	return mine.listing, key, mine.generation
+}
+
+// noticed remembers the catalog a filter variant returned under mark from scan serial. A variant whose last read had another mark and
+// listed other skills has met a change made outside icebath, such as a skill dropped in by hand or a disabled skill edited into the
+// settings file, so a skills change is raised. A catalog read before the last Forget is neither remembered nor compared.
+func (s *Scope) noticed(variant, mark string, serial, generation uint64, entries []Entry) {
+	st := s.registry.shared()
+	st.mu.Lock()
+	last, had := st.shown[variant]
+	if st.generation != generation || had && last.mark == mark && last.serial == serial {
+		st.mu.Unlock()
+		return
+	}
+	if st.shown == nil {
+		st.shown = map[string]shownCatalog{}
+	}
+	st.shown[variant] = shownCatalog{mark: mark, serial: serial, entries: slices.Clone(entries)}
+	st.mu.Unlock()
+	if had && last.mark != mark && !sameEntries(last.entries, entries) {
 		profile := ""
 		if s.Config != nil {
 			profile = s.Config.Profile()
 		}
 		s.registry.changed(profile)
 	}
-	return slices.Clone(entries)
 }
 
 // sameEntries reports whether two catalogs list the same skills under the same load names, files, descriptions and standing.
@@ -503,12 +525,12 @@ func sameEntries(a, b []Entry) bool {
 	})
 }
 
-// scanned scans roots and filters resolved entries by visibility and disabled state.
-func (s *Scope) scanned(roots []root, disabled map[string]bool, withHidden bool) []Entry {
+// scanned parses the SKILL.md files each root's walk found, leaving quarantined project skills out, and resolves their load names.
+func (s *Scope) scanned(roots []root, walks []folderWalk) []Entry {
 	categoryDirs := s.categoryDirs()
 	var scanned []Entry
-	for _, rt := range roots {
-		files := skillFiles(rt.dir)
+	for i, rt := range roots {
+		files := walks[i].files
 		if rt.tier == TierProject {
 			files = s.unquarantined(files)
 		}
@@ -518,13 +540,7 @@ func (s *Scope) scanned(roots []root, disabled map[string]bool, withHidden bool)
 			}
 		}
 	}
-	var entries []Entry
-	for _, e := range s.resolveEntries(scanned) {
-		if (e.Visible || withHidden) && !disabled[e.Name] && (e.Load == "" || !disabled[e.Load]) {
-			entries = append(entries, e)
-		}
-	}
-	return entries
+	return s.resolveEntries(scanned)
 }
 
 // Loadable returns loadable skills sorted by category and load name.

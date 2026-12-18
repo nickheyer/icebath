@@ -3,6 +3,7 @@ package tools
 import (
 	"strings"
 	"testing"
+	"unicode"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
@@ -244,5 +245,25 @@ func TestToolCallShowsEachToolItRunsAsThatToolShowsIt(t *testing.T) {
 	}
 	if runs.GetShown() != `{"code":"type_text('***')"}` {
 		t.Errorf("unwrapped Shown = %q", runs.GetShown())
+	}
+}
+
+// TestBlankGlyphMatchesFillerSet checks blankGlyph, for every rune, against an explicit set of the zero-width fillers, variation
+// selectors and supplementary variation selectors.
+func TestBlankGlyphMatchesFillerSet(t *testing.T) {
+	want := map[rune]bool{}
+	for _, r := range "͏ᅟᅠ឴឵᠋᠌᠍᠏⠀ㅤﾠ" {
+		want[r] = true
+	}
+	for r := rune(0xfe00); r < 0xfe10; r++ {
+		want[r] = true
+	}
+	for r := rune(0xe0100); r < 0xe01f0; r++ {
+		want[r] = true
+	}
+	for r := rune(0); r <= unicode.MaxRune; r++ {
+		if got := blankGlyph(r); got != want[r] {
+			t.Fatalf("blankGlyph(%U) = %v, want %v", r, got, want[r])
+		}
 	}
 }

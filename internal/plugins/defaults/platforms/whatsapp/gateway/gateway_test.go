@@ -411,3 +411,80 @@ func TestTheNewestBuildFoundIsKept(t *testing.T) {
 		t.Errorf("learn(%v) = %v", newer, got)
 	}
 }
+
+func TestWhatsAppReadyWaitsForConnectedAfterPairSuccess(t *testing.T) {
+	d, heard := linked(t, map[string]any{})
+	d.client.Store.ID = nil
+	d.up.Store(true)
+
+	// Connected before PairSuccess does not mark an unlinked device ready.
+	d.event(&events.Connected{})
+	select {
+	case <-d.Ready():
+		t.Fatal("Ready closed before PairSuccess")
+	default:
+	}
+
+	d.event(&events.PairSuccess{ID: types.NewJID("15550001111", types.DefaultUserServer)})
+	select {
+	case <-d.Ready():
+		t.Fatal("Ready closed on PairSuccess before Connected")
+	default:
+	}
+	if told := <-heard.Told; told != "" {
+		t.Errorf("Tell after PairSuccess = %q, want empty", told)
+	}
+
+	d.event(&events.Connected{})
+	select {
+	case <-d.Ready():
+	default:
+		t.Fatal("Ready did not close on Connected after PairSuccess")
+	}
+
+	// Failure events report Link.Lost before closing Ready.
+	failing, failHeard := linked(t, map[string]any{})
+	failing.client.Store.ID = nil
+	failing.up.Store(true)
+	failing.event(&events.PairError{Error: errors.New("disk full")})
+	select {
+	case <-failing.Ready():
+	case <-time.After(5 * time.Second):
+		t.Fatal("Ready did not close after PairError")
+	}
+	select {
+	case err := <-failHeard.Lost:
+		if err == nil || !strings.Contains(err.Error(), "disk full") {
+			t.Errorf("PairError Lost = %v", err)
+		}
+	default:
+		t.Fatal("Ready closed before Link.Lost ran on PairError")
+	}
+}
+
+// TestNumbersBansAndQuotes verifies written @phone mentions, temporary ban reasons, and quoted media descriptions.
+func TestNumbersBansAndQuotes(t *testing.T) {
+	d, _ := linked(t, map[string]any{})
+	text := "ping @15552223333, mail a@15550000000.com or @12345"
+	if got, called := d.written(text, nil); got != text || len(called) != 1 || called[0] != "15552223333@s.whatsapp.net" {
+		t.Errorf("written(%q) = %q, %q, want the text unchanged and one mention of 15552223333", text, got, called)
+	}
+	if err := banned(&events.TemporaryBan{Code: events.TempBanBlockedByUsers}); err == nil ||
+		err.Error() != "WhatsApp temporarily banned the account because too many users blocked it." {
+		t.Errorf("banned(blocked by users) = %v", err)
+	}
+	if err := banned(&events.TemporaryBan{Code: events.TempBanReason(999)}); err == nil || !strings.Contains(err.Error(), "temporary ban code 999") {
+		t.Errorf("banned(999) = %v", err)
+	}
+	for want, m := range map[string]*waE2E.Message{
+		"sent an image":         {ImageMessage: &waE2E.ImageMessage{}},
+		"sent a sticker":        {StickerMessage: &waE2E.StickerMessage{}},
+		"sent a voice message":  {AudioMessage: &waE2E.AudioMessage{PTT: proto.Bool(true)}},
+		"sent a GIF":            {VideoMessage: &waE2E.VideoMessage{GifPlayback: proto.Bool(true)}},
+		"sent the document a.b": {DocumentMessage: &waE2E.DocumentMessage{FileName: proto.String("a.b")}},
+	} {
+		if got := quotedText(m); got != want {
+			t.Errorf("quotedText = %q, want %q", got, want)
+		}
+	}
+}

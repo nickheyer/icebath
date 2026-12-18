@@ -1,12 +1,16 @@
 package provider
 
 import (
+	"sync"
+
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// keyHeaders specifies x-api-key authentication for OpenCode's Anthropic Messages endpoint.
-var keyHeaders = map[provider.APIMode]provider.KeyHeader{provider.ModeAnthropicMessages: provider.KeyXAPIKey}
+// keyHeaders specifies x-api-key authentication for OpenCode's Anthropic Messages endpoint, built on first use.
+var keyHeaders = sync.OnceValue(func() map[provider.APIMode]provider.KeyHeader {
+	return map[provider.APIMode]provider.KeyHeader{provider.ModeAnthropicMessages: provider.KeyXAPIKey}
+})
 
 // shape builds reasoning parameters for a chat request using ThinkingToggle if supported, otherwise ChatReasoning.
 func shape(call *provider.Call) (map[string]any, map[string]any) {

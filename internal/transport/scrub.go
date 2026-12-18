@@ -4,39 +4,47 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"unicode"
 )
 
 // ThinkTags lists XML-style tag names used by models to wrap inline reasoning text.
 var ThinkTags = []string{"think", "thinking", "reasoning", "thought", "REASONING_SCRATCHPAD", "思考", "反思", "推理", "推敲", "mm:think"}
 
-var (
-	openTags, closeTags, allTags [][]rune
-	longestTag                   int
-	orphanClose                  *regexp.Regexp
-	inlineTags                   []*regexp.Regexp
-)
+// tagSet holds ThinkTags as lowercase opening and closing rune tags and the patterns matching them.
+type tagSet struct {
+	open, close, all [][]rune
+	// Rune length of the longest tag in all.
+	longest int
+	// Closing tags with their trailing whitespace, matched case-insensitively.
+	orphanClose *regexp.Regexp
+	// Closed blocks of each tag, capturing the text inside.
+	inline []*regexp.Regexp
+}
 
-func init() {
+// reasoningTags builds the tagSet from ThinkTags on first use and returns the same set on every call.
+var reasoningTags = sync.OnceValue(func() *tagSet {
+	t := &tagSet{}
 	var closers []string
 	for _, name := range ThinkTags {
 		lower := strings.ToLower(name)
-		openTags = append(openTags, []rune("<"+lower+">"))
-		closeTags = append(closeTags, []rune("</"+lower+">"))
+		t.open = append(t.open, []rune("<"+lower+">"))
+		t.close = append(t.close, []rune("</"+lower+">"))
 		closers = append(closers, regexp.QuoteMeta("</"+lower+">"))
-		inlineTags = append(inlineTags, regexp.MustCompile(`(?is)<`+regexp.QuoteMeta(name)+`>(.*?)</`+regexp.QuoteMeta(name)+`>`))
+		t.inline = append(t.inline, regexp.MustCompile(`(?is)<`+regexp.QuoteMeta(name)+`>(.*?)</`+regexp.QuoteMeta(name)+`>`))
 	}
-	allTags = append(slices.Clone(openTags), closeTags...)
-	for _, tag := range allTags {
-		longestTag = max(longestTag, len(tag))
+	t.all = append(slices.Clone(t.open), t.close...)
+	for _, tag := range t.all {
+		t.longest = max(t.longest, len(tag))
 	}
-	orphanClose = regexp.MustCompile("(?i)(?:" + strings.Join(closers, "|") + ")[ \t\n\r]*")
-}
+	t.orphanClose = regexp.MustCompile("(?i)(?:" + strings.Join(closers, "|") + ")[ \t\n\r]*")
+	return t
+})
 
 // InlineReasoning extracts unique trimmed reasoning blocks from text, joined by blank lines.
 func InlineReasoning(text string) string {
 	var parts []string
-	for _, pattern := range inlineTags {
+	for _, pattern := range reasoningTags().inline {
 		for _, m := range pattern.FindAllStringSubmatch(text, -1) {
 			if part := strings.TrimSpace(m[1]); part != "" && !slices.Contains(parts, part) {
 				parts = append(parts, part)
@@ -70,14 +78,15 @@ func (s *Scrubber) Feed(text string) string {
 	if text == "" {
 		return ""
 	}
+	tags := reasoningTags()
 	buf := append(s.held, []rune(text)...)
 	s.held = nil
 	var out, hidden []string
 	for len(buf) > 0 {
 		if s.inBlock {
-			at, size := firstTag(buf, closeTags)
+			at, size := firstTag(buf, tags.close)
 			if at < 0 {
-				hidden = append(hidden, string(s.hold(buf, closeTags)))
+				hidden = append(hidden, string(s.hold(buf, tags.close)))
 				break
 			}
 			hidden = append(hidden, string(buf[:at]))
@@ -101,7 +110,7 @@ func (s *Scrubber) Feed(text string) string {
 			buf = buf[open+size:]
 			continue
 		}
-		s.emit(&out, s.hold(buf, allTags))
+		s.emit(&out, s.hold(buf, tags.all))
 		break
 	}
 	s.hidden = strings.Join(hidden, "")
@@ -139,7 +148,7 @@ func (s *Scrubber) hold(buf []rune, tags [][]rune) []rune {
 func (s *Scrubber) openAtBoundary(buf []rune, emitted []string) (int, int) {
 	lower := lowered(buf)
 	best, size := -1, 0
-	for _, tag := range openTags {
+	for _, tag := range reasoningTags().open {
 		at := index(lower, tag, 0)
 		for at >= 0 && !s.boundary(buf, at, emitted) {
 			at = index(lower, tag, at+1)
@@ -168,7 +177,7 @@ func stripOrphans(text string) string {
 	if !strings.Contains(text, "</") {
 		return text
 	}
-	return orphanClose.ReplaceAllString(text, "")
+	return reasoningTags().orphanClose.ReplaceAllString(text, "")
 }
 
 func lowered(r []rune) []rune {
@@ -211,18 +220,19 @@ func firstTag(buf []rune, tags [][]rune) (int, int) {
 
 // closedPair returns the start and end rune indices of the earliest complete reasoning tag pair in buf.
 func closedPair(buf []rune) (int, int, bool) {
+	tags := reasoningTags()
 	lower := lowered(buf)
 	start, end, found := 0, 0, false
-	for i := range openTags {
-		open := index(lower, openTags[i], 0)
+	for i := range tags.open {
+		open := index(lower, tags.open[i], 0)
 		if open < 0 {
 			continue
 		}
-		closing := index(lower, closeTags[i], open+len(openTags[i]))
+		closing := index(lower, tags.close[i], open+len(tags.open[i]))
 		if closing < 0 {
 			continue
 		}
-		if e := closing + len(closeTags[i]); !found || open < start || open == start && e < end {
+		if e := closing + len(tags.close[i]); !found || open < start || open == start && e < end {
 			start, end, found = open, e, true
 		}
 	}
@@ -232,7 +242,7 @@ func closedPair(buf []rune) (int, int, bool) {
 // partialSuffix returns the longest trailing suffix length in buf that is a strict prefix of any tag in tags.
 func partialSuffix(buf []rune, tags [][]rune) int {
 	lower := lowered(buf)
-	for n := min(longestTag-1, len(lower)); n > 0; n-- {
+	for n := min(reasoningTags().longest-1, len(lower)); n > 0; n-- {
 		suffix := lower[len(lower)-n:]
 		for _, tag := range tags {
 			if len(tag) > n && slices.Equal(tag[:n], suffix) {

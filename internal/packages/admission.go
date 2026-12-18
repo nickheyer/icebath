@@ -153,7 +153,12 @@ func readMetadata(path string) (distribution, bool) {
 }
 
 // pythonVersion matches the output of python --version.
-var pythonVersion = regexp.MustCompile(`Python (\d+)\.(\d+)\.(\d+)`)
+var pythonVersion = lazyRegexp(`Python (\d+)\.(\d+)\.(\d+)`)
+
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 // version reports the closure interpreter's short and full Python version, probed once.
 func (c *nixClosure) version() (string, string, error) {
@@ -163,7 +168,7 @@ func (c *nixClosure) version() (string, string, error) {
 			c.probed = err
 			return
 		}
-		m := pythonVersion.FindStringSubmatch(out.stdout + out.stderr)
+		m := pythonVersion().FindStringSubmatch(out.stdout + out.stderr)
 		if m == nil {
 			c.probed = fmt.Errorf("%s did not report its version", c.python)
 			return

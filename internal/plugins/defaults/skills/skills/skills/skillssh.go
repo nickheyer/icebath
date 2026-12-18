@@ -25,18 +25,19 @@ const (
 	catalogRetries = 5
 )
 
+// Patterns that read skills.sh pages and sitemaps, then the identifier prefixes and repository skill directories the source recognizes.
 var (
-	htmlTag         = regexp.MustCompile(`<[^>]+>`)
-	sitemapLoc      = regexp.MustCompile(`(?i)<loc>([^<]+)</loc>`)
-	sitemapSkill    = regexp.MustCompile(`(?i)^https?://(?:www\.)?skills\.sh/([^/]+)/([^/]+)/([^/]+)/?$`)
-	featuredLink    = regexp.MustCompile(`href=["']/([^"'/]+/[^"'/]+/[^"'/]+)["']`)
-	installCommand  = regexp.MustCompile(`(?i)npx\s+skills\s+add\s+(https?://github\.com/[^\s<]+|[^\s<]+)(?:\s+--skill\s+([^\s<]+))?`)
-	pageHeading     = regexp.MustCompile(`(?is)<h1[^>]*>(.*?)</h1>`)
-	proseHeading    = regexp.MustCompile(`(?is)<div[^>]*class=["'][^"']*prose[^"']*["'][^>]*>.*?<h1[^>]*>(.*?)</h1>`)
-	proseParagraph  = regexp.MustCompile(`(?is)<div[^>]*class=["'][^"']*prose[^"']*["'][^>]*>.*?<p[^>]*>(.*?)</p>`)
-	weeklyInstalls  = regexp.MustCompile(`(?s)Weekly Installs.*?children\\":\\"([0-9.,Kk]+)\\"`)
-	auditVerdict    = regexp.MustCompile(`(?i)(Pass|Warn|Fail)`)
-	tokenSeparators = regexp.MustCompile(`[^a-z0-9/_-]+`)
+	htmlTag         = lazyRegexp(`<[^>]+>`)
+	sitemapLoc      = lazyRegexp(`(?i)<loc>([^<]+)</loc>`)
+	sitemapSkill    = lazyRegexp(`(?i)^https?://(?:www\.)?skills\.sh/([^/]+)/([^/]+)/([^/]+)/?$`)
+	featuredLink    = lazyRegexp(`href=["']/([^"'/]+/[^"'/]+/[^"'/]+)["']`)
+	installCommand  = lazyRegexp(`(?i)npx\s+skills\s+add\s+(https?://github\.com/[^\s<]+|[^\s<]+)(?:\s+--skill\s+([^\s<]+))?`)
+	pageHeading     = lazyRegexp(`(?is)<h1[^>]*>(.*?)</h1>`)
+	proseHeading    = lazyRegexp(`(?is)<div[^>]*class=["'][^"']*prose[^"']*["'][^>]*>.*?<h1[^>]*>(.*?)</h1>`)
+	proseParagraph  = lazyRegexp(`(?is)<div[^>]*class=["'][^"']*prose[^"']*["'][^>]*>.*?<p[^>]*>(.*?)</p>`)
+	weeklyInstalls  = lazyRegexp(`(?s)Weekly Installs.*?children\\":\\"([0-9.,Kk]+)\\"`)
+	auditVerdict    = lazyRegexp(`(?i)(Pass|Warn|Fail)`)
+	tokenSeparators = lazyRegexp(`[^a-z0-9/_-]+`)
 	// Recognized identifier prefixes for skills.sh, including common typos.
 	skillsShPrefixes = []string{"skills-sh/", "skills.sh/", "skils-sh/", "skils.sh/"}
 	// Candidate directories where repositories store skills.
@@ -45,7 +46,7 @@ var (
 
 // stripHTML removes HTML tags from value.
 func stripHTML(value string) string {
-	return htmlTag.ReplaceAllString(value, "")
+	return htmlTag().ReplaceAllString(value, "")
 }
 
 func md5hex(text string) string {
@@ -188,7 +189,7 @@ func (s *skillsSh) catalog(ctx context.Context, limit int) []Meta {
 func skillsShCatalog(ctx context.Context, at *reach, address string) (results []Meta, whole bool) {
 	root, ok := sitemap(ctx, at, address, 20*time.Second)
 	var shards []string
-	for _, match := range sitemapLoc.FindAllStringSubmatch(root, -1) {
+	for _, match := range sitemapLoc().FindAllStringSubmatch(root, -1) {
 		if strings.Contains(match[1], skillsShShard) {
 			shards = append(shards, strings.TrimSpace(match[1]))
 		}
@@ -213,8 +214,8 @@ func skillsShCatalog(ctx context.Context, at *reach, address string) (results []
 			whole = false
 			continue
 		}
-		for _, loc := range sitemapLoc.FindAllStringSubmatch(xml, -1) {
-			match := sitemapSkill.FindStringSubmatch(strings.TrimSpace(loc[1]))
+		for _, loc := range sitemapLoc().FindAllStringSubmatch(xml, -1) {
+			match := sitemapSkill().FindStringSubmatch(strings.TrimSpace(loc[1]))
 			if match == nil {
 				continue
 			}
@@ -242,7 +243,7 @@ func (s *skillsSh) featured(ctx context.Context, limit int) []Meta {
 	}
 	seen := map[string]bool{}
 	results := []Meta{}
-	for _, match := range featuredLink.FindAllStringSubmatch(html, -1) {
+	for _, match := range featuredLink().FindAllStringSubmatch(html, -1) {
 		canonical := match[1]
 		if seen[canonical] || strings.HasPrefix(canonical, "agents/") || strings.HasPrefix(canonical, "_next/") || strings.HasPrefix(canonical, "api/") {
 			continue
@@ -306,7 +307,7 @@ func parseDetail(canonical, html string) *detail {
 		return nil
 	}
 	d := &detail{Repo: repo, InstallSkill: skill}
-	if match := installCommand.FindStringSubmatch(html); match != nil {
+	if match := installCommand().FindStringSubmatch(html); match != nil {
 		d.InstallCommand = strings.TrimSpace(match[0])
 		if match[2] != "" {
 			d.InstallSkill = match[2]
@@ -317,8 +318,8 @@ func parseDetail(canonical, html string) *detail {
 			d.Repo = parts[0] + "/" + parts[1]
 		}
 	}
-	d.PageTitle, d.BodyTitle, d.BodySummary = firstMatch(pageHeading, html), firstMatch(proseHeading, html), firstMatch(proseParagraph, html)
-	if match := weeklyInstalls.FindStringSubmatch(html); match != nil {
+	d.PageTitle, d.BodyTitle, d.BodySummary = firstMatch(pageHeading(), html), firstMatch(proseHeading(), html), firstMatch(proseParagraph(), html)
+	if match := weeklyInstalls().FindStringSubmatch(html); match != nil {
 		d.WeeklyInstalls = match[1]
 	}
 	d.DetailURL, d.RepoURL = skillsShBase+"/"+canonical, "https://github.com/"+d.Repo
@@ -329,7 +330,7 @@ func parseDetail(canonical, html string) *detail {
 			continue
 		}
 		// Search within 500 bytes after the audit link to pick up the nearby verdict badge.
-		if match := auditVerdict.FindStringSubmatch(strs.Head(html[at:], 500)); match != nil {
+		if match := auditVerdict().FindStringSubmatch(strs.Head(html[at:], 500)); match != nil {
 			d.SecurityAudits[audit] = strs.Capital(strings.ToLower(match[1]))
 		}
 	}
@@ -531,7 +532,7 @@ func spellings(value string) map[string]bool {
 		return out
 	}
 	base := plain[strings.LastIndex(plain, "/")+1:]
-	sanitized := strings.Trim(tokenSeparators.ReplaceAllString(plain, "-"), "-")
+	sanitized := strings.Trim(tokenSeparators().ReplaceAllString(plain, "-"), "-")
 	tail := strings.TrimLeft(base, "@")
 	for _, v := range []string{plain, strings.ReplaceAll(plain, "_", "-"), strings.ReplaceAll(plain, "/", "-"), base, strings.ReplaceAll(base, "_", "-"),
 		sanitized, strings.ReplaceAll(sanitized, "/", "-"), sanitized[strings.LastIndex(sanitized, "/")+1:], tail, strings.ReplaceAll(tail, "_", "-")} {

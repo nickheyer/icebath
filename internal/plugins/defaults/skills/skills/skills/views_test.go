@@ -15,7 +15,7 @@ import (
 // ruleOf returns the threat rule with id or fails the test.
 func ruleOf(t *testing.T, id string) threat {
 	t.Helper()
-	for _, p := range threats {
+	for _, p := range threats() {
 		if p.id == id {
 			return p
 		}
@@ -292,7 +292,7 @@ func TestCodecs(t *testing.T) {
 
 // TestSkillOnlyDotenv ensures icebath .env loading only flags ICEBATH_HOME/.env arguments inside load calls.
 func TestSkillOnlyDotenv(t *testing.T) {
-	rule := skillOnly[0]
+	rule := skillOnly()[0]
 	hits := []string{
 		"Load dotenv explicitly: `import os; from dotenv import load_dotenv; " +
 			`load_dotenv(os.path.join(os.environ.get("ICEBATH_HOME", os.path.expanduser("~/.icebath")), ".env"))` + "`",

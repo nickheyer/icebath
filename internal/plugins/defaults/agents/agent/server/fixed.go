@@ -141,12 +141,10 @@ func (a *Agent) fixing(profile string, overrides *sessions.Overrides) (map[strin
 	// Surface any adoption notice recorded before a session existed.
 	if found {
 		a.mu.Lock()
-		if a.life != nil {
-			if said == "" {
-				said = a.life.adopted[profile]
-			}
-			delete(a.life.adopted, profile)
+		if said == "" {
+			said = a.life.adopted[profile]
 		}
+		delete(a.life.adopted, profile)
 		a.mu.Unlock()
 	}
 	return base, said

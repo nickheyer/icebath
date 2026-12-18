@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 )
 
 // Link error codes, stable slugs a client can branch on.
@@ -33,15 +34,17 @@ type LinkError struct {
 
 func (e *LinkError) Error() string { return e.Message }
 
-// linkRefusals maps connector statuses to what a link client is told. Any other 4xx is a refusal with the connector's reason, and a
-// 5xx, 408 or 429 means try again shortly.
-var linkRefusals = map[int]LinkError{
-	http.StatusUnauthorized: {Code: LinkUnauthorized,
-		Message: "The connector no longer accepts this agent's credentials. Reconnect the connector chat app to provision it again."},
-	http.StatusForbidden: {Code: LinkNoPlatform, Message: "The connector is not set up for this chat app on this agent."},
-	http.StatusConflict: {Code: LinkUnbound,
-		Message: "This agent is not bound to the connector yet. Reconnect the connector chat app and try again."},
-}
+// linkRefusals returns the map from connector statuses to the errors a link client gets. Any other 4xx is a refusal with the
+// connector's reason, and a 5xx, 408 or 429 means try again shortly.
+var linkRefusals = sync.OnceValue(func() map[int]LinkError {
+	return map[int]LinkError{
+		http.StatusUnauthorized: {Code: LinkUnauthorized,
+			Message: "The connector no longer accepts this agent's credentials. Reconnect the connector chat app to provision it again."},
+		http.StatusForbidden: {Code: LinkNoPlatform, Message: "The connector is not set up for this chat app on this agent."},
+		http.StatusConflict: {Code: LinkUnbound,
+			Message: "This agent is not bound to the connector yet. Reconnect the connector chat app and try again."},
+	}
+})
 
 // linked turns a failed management call into a LinkError.
 func linked(err error) error {
@@ -49,7 +52,7 @@ func linked(err error) error {
 	if !errors.As(err, &answer) {
 		return &LinkError{Code: LinkUnreachable, Message: "Could not reach the connector: " + strings.TrimSuffix(err.Error(), ".") + "."}
 	}
-	if refusal, ok := linkRefusals[answer.Status]; ok {
+	if refusal, ok := linkRefusals()[answer.Status]; ok {
 		refusal.Status = answer.Status
 		return &refusal
 	}

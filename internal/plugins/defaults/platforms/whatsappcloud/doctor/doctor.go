@@ -10,7 +10,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"regexp"
 	"strings"
 	"time"
 
@@ -94,8 +93,12 @@ func tokenProblem(token string) string {
 	return ""
 }
 
-// hexOnly matches a lowercase or uppercase hexadecimal string.
-var hexOnly = regexp.MustCompile(`^[0-9a-fA-F]+$`)
+// hexOnly reports whether s is a non-empty string of hexadecimal digits in lowercase or uppercase.
+func hexOnly(s string) bool {
+	return s != "" && strings.IndexFunc(s, func(r rune) bool {
+		return (r < '0' || r > '9') && (r < 'a' || r > 'f') && (r < 'A' || r > 'F')
+	}) < 0
+}
 
 // secretProblem explains what is wrong with an app secret, or returns "" when it looks right.
 func secretProblem(secret string) string {
@@ -103,7 +106,7 @@ func secretProblem(secret string) string {
 	case secret == "":
 		return "App secret is not set, so incoming webhooks are refused because their signatures cannot be verified. Copy App " +
 			"secret from App settings > Basic on your Meta app."
-	case !hexOnly.MatchString(secret):
+	case !hexOnly(secret):
 		return "App secret should contain only the digits 0 to 9 and the letters a to f. Copy App secret from App settings > Basic, " +
 			"not another token."
 	case len(secret) != 32:
@@ -138,17 +141,12 @@ func appProblem(id string) string {
 	return ""
 }
 
-// allowKey and everyoneKey are the WhatsApp Business allowlist and allow-everyone settings.
-var (
-	allowKey    = accessconfig.Of(cloudconfig.Key, accessconfig.AllowFrom)
-	everyoneKey = accessconfig.Of(cloudconfig.Key, accessconfig.AllowEveryone)
-)
-
 // normalized strips spaces, dashes and plus signs from allowlist phone numbers, keeping other entries as written.
 func normalized(entries []string) ([]string, bool) {
 	out, changed := make([]string, 0, len(entries)), false
+	strip := strings.NewReplacer(" ", "", "-", "", "+", "", "\t", "")
 	for _, entry := range entries {
-		clean := strings.NewReplacer(" ", "", "-", "", "+", "", "\t", "").Replace(strings.TrimSpace(entry))
+		clean := strip.Replace(strings.TrimSpace(entry))
 		if clean == "" {
 			changed = true
 			continue
@@ -190,6 +188,8 @@ func setup(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 				return "Generated a verification token. Paste it as Verify token in your Meta app's WhatsApp Configuration: " + token, nil
 			}})
 	}
+	allowKey := accessconfig.Of(cloudconfig.Key, accessconfig.AllowFrom)
+	everyoneKey := accessconfig.Of(cloudconfig.Key, accessconfig.AllowEveryone)
 	allowed := cfg.GetStringSlice(allowKey)
 	switch clean, changed := normalized(allowed); {
 	case len(allowed) == 0 && !cfg.GetBool(everyoneKey) && !cfg.GetBool(accessconfig.AllowAll):

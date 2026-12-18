@@ -52,7 +52,7 @@ func (k *kept) Stream(ctx context.Context, request *provider.Request, fn provide
 		if !ok {
 			return response, err
 		}
-		client, made := k.registry.make(next)
+		client, made := k.registry.wrapped(next)
 		if made != nil {
 			return response, err
 		}

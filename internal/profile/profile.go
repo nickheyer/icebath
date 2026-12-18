@@ -29,9 +29,10 @@ type Registrant interface {
 	Delete(profile string) error
 }
 
-// User initializes feature state when a profile becomes active in this process.
+// User initializes feature state when a profile becomes active in this process. ctx is the process context Activate received, so work
+// a hook waits on ends when the process stops.
 type User interface {
-	Use(profile string) error
+	Use(ctx context.Context, profile string) error
 }
 
 // Stopper halts active per-profile work before a profile directory is moved, deleted, or overwritten.
@@ -79,9 +80,10 @@ type Mover interface {
 	Move(old, renamed string) ([]string, error)
 }
 
-// Seeder populates initial feature resources in a newly created profile before handoff and returns summary lines.
+// Seeder populates initial feature resources in a newly created profile before handoff and returns summary lines. ctx ends with the
+// request that installs the profile, or with the process when nothing else bounds the work.
 type Seeder interface {
-	Seed(making Making) ([]string, error)
+	Seed(ctx context.Context, making Making) ([]string, error)
 }
 
 // Maker carries over feature state from the originating profile into a new profile and returns summary lines.
@@ -263,11 +265,11 @@ func (r *Registry) Delete(profile string) error {
 	return errors.Join(errs...)
 }
 
-func (r *Registry) Use(profile string) error {
+func (r *Registry) Use(ctx context.Context, profile string) error {
 	var errs []error
 	for _, registrant := range r.registrants {
 		if user, ok := registrant.(User); ok {
-			errs = append(errs, user.Use(profile))
+			errs = append(errs, user.Use(ctx, profile))
 		}
 	}
 	return errors.Join(errs...)
@@ -392,12 +394,12 @@ func (r *Registry) Move(old, renamed string) ([]string, error) {
 	return lines, errors.Join(errs...)
 }
 
-func (r *Registry) Seed(making Making) ([]string, error) {
+func (r *Registry) Seed(ctx context.Context, making Making) ([]string, error) {
 	var lines []string
 	var errs []error
 	for _, registrant := range r.registrants {
 		if seeder, ok := registrant.(Seeder); ok {
-			said, err := seeder.Seed(making)
+			said, err := seeder.Seed(ctx, making)
 			lines = append(lines, said...)
 			errs = append(errs, err)
 		}
@@ -493,6 +495,12 @@ type Profiles struct {
 	spawning func(cfg *config.Config, extra map[string]string) map[string]string
 	// Container startup state captured by Hand.
 	boot Boot
+	// Set by Hand when it leaves preparing the image account's runtime folder to Runtime (boot_linux.go)
+	runtimeDue bool
+	// Held while Runtime prepares the runtime folder, so a concurrent call returns once the folder is ready
+	runtimeMu sync.Mutex
+	// The start work Load leaves for Activate (activate.go)
+	start starting
 	// Process registration in the shared running-process directory (set via Running).
 	self *running.Self
 	// Callback returning profiles with active sessions in this process (set via Working).
@@ -522,13 +530,14 @@ func (p *Profiles) Served(name string) bool {
 	return serving != nil && serving(name)
 }
 
-// Running binds this process's running record and publishes initial windows and journal acknowledgment state.
+// Running binds this process's running record and publishes its windows and journal acknowledgment in one write, which writes nothing
+// while both still match the record.
 func (p *Profiles) Running(self *running.Self) {
 	p.mu.Lock()
 	p.self = self
 	p.mu.Unlock()
-	p.writeWindows()
-	p.acked(p.journal.position())
+	acked := p.journal.acknowledged()
+	p.writeWindows(func(record *running.Process) { record.Acked = acked })
 }
 
 // Self returns this process's running record, or nil before Running is called.
@@ -585,7 +594,7 @@ func (p *Profiles) spawned(cfg *config.Config) map[string]string {
 }
 
 func New(cfg *config.Config) *Profiles {
-	p := &Profiles{config: cfg, windows: windows{using: map[string]bool{}, worked: make(chan struct{}, 1)}}
+	p := &Profiles{config: cfg, windows: windows{using: map[string]bool{}, worked: make(chan struct{}, 1), hooks: context.Background()}}
 	profileconfig.Register(cfg, p.options)
 	cfg.Guard(profileconfig.Start, config.Guard{Check: p.checkOpening})
 	// Junctions inside a renamed profile are set first, so every feature that moves its data afterwards reads through them.
@@ -658,9 +667,11 @@ func SudoHome(root, name string) string {
 }
 
 // Opening reads the configured default startup profile from dir before full initialization, returning empty when the default profile is used.
+// It writes nothing: Load saves the settings backups for a run that loads, and a run that never loads, such as one printing help, saves none.
 func Opening(dir string) string {
 	cfg := config.New(dir)
 	defer cfg.Close()
+	cfg.Peeking()
 	profileconfig.Register(cfg, nil)
 	if err := cfg.Load(); err != nil {
 		return ""
@@ -685,22 +696,46 @@ func Chosen(flag, home string) (name, by string) {
 	return "", ""
 }
 
-// Load initializes configuration, creates the default profile if missing, activates the chosen or opening profile,
-// and starts watching peer profile operations until Close.
+// Load initializes configuration, creates the default profile if missing, selects the chosen or opening profile, and starts watching
+// peer profile operations until Close. Start work that a run needs only once it runs something waits for Activate: User hooks for the
+// profiles in use, retried cleanup for finished renames and deletes, and permissions on every folder the start does not read itself.
 func (p *Profiles) Load(ctx context.Context, picked, by string, warn io.Writer) error {
-	if err := p.load(ctx, picked, by, warn); err != nil {
+	// From here the User hooks wait for Activate, even when a peer operation the watch follows would run them.
+	p.windows.mu.Lock()
+	p.windows.waiting = true
+	p.windows.mu.Unlock()
+	if err := p.load(ctx, picked, by, warn, false); err != nil {
 		return err
 	}
-	// Skip prior completed operations in the journal, retrying any unsettled operations.
-	p.journal.begin(p)
-	p.refresh()
+	// Skip prior completed operations in the journal, leaving unsettled cleanup to Activate.
+	repairs := p.journal.begin(p)
+	p.start.mu.Lock()
+	p.start.loaded, p.start.repairs = true, repairs
+	p.start.mu.Unlock()
 	p.watch()
 	// Saves the container startup record for peer processes.
 	p.record()
 	return nil
 }
 
-func (p *Profiles) load(ctx context.Context, picked, by string, warn io.Writer) error {
+// Peek selects the start profile and loads settings the way Load does, refusing with the same words, for a run that answers shell
+// completion. It writes nothing: it does not make a folder, save a settings backup or change permissions, so a missing settings folder or
+// profile reads as empty, and it does not start the journal watch, the process record or a User hook. Activate does nothing after it,
+// and Close writes nothing after it either.
+func (p *Profiles) Peek(ctx context.Context, picked, by string, warn io.Writer) error {
+	p.config.Peeking()
+	p.start.mu.Lock()
+	p.start.peeked = true
+	p.start.mu.Unlock()
+	p.windows.mu.Lock()
+	p.windows.waiting = true
+	p.windows.mu.Unlock()
+	return p.load(ctx, picked, by, warn, true)
+}
+
+// load reads settings and selects the start profile. Unless peek is set, it makes the default profile folder, settles folder permissions
+// and sets junctions. A peek makes nothing and refuses what making the folder would refuse for the parts of its path that exist.
+func (p *Profiles) load(ctx context.Context, picked, by string, warn io.Writer, peek bool) error {
 	if err := p.config.Load(); err != nil {
 		return err
 	}
@@ -709,13 +744,26 @@ func (p *Profiles) load(ctx context.Context, picked, by string, warn io.Writer) 
 		return err
 	}
 	// Ensures the default profile directory exists without creating symlink targets or missing managed roots.
-	if err := p.ensure(p.config.ProfileDir(Default), Settled(p.config)); err != nil {
+	place := p.ensure
+	if peek {
+		place = p.probe
+	}
+	if err := place(p.config.ProfileDir(Default), Settled(p.config)); err != nil {
 		return refuseError(warn, err)
 	}
-	// Apply configured home permissions and ownership.
-	p.settle(ctx)
-	// Junctions lead to their folders again when the icebath folder was moved since the last start, before any feature reads through one.
-	p.rejoin(ctx)
+	use := p.config.Use
+	if !peek {
+		// Apply configured home permissions and ownership to the folders the start reads, and to the opened profile's folder before
+		// reading its settings.
+		h := p.settle(ctx)
+		use = func(name string) error {
+			p.settleOpened(h, name)
+			return p.config.Use(name)
+		}
+		// Junctions lead to their folders again when the icebath folder was moved since the last start, before any feature reads through
+		// one.
+		p.rejoin(ctx)
+	}
 	if picked != "" {
 		name, err := Canon(picked)
 		switch {
@@ -724,19 +772,19 @@ func (p *Profiles) load(ctx context.Context, picked, by string, warn io.Writer) 
 		case !p.Exists(name):
 			return refuse(warn, unpicked(by, "Profile "+name+" does not exist."))
 		}
-		return p.config.Use(name)
+		return use(name)
 	}
 	opening := p.Opening()
 	name, err := Canon(opening)
 	if err != nil || !p.Exists(name) {
 		name = Default
-		if err := p.config.Use(name); err != nil {
+		if err := use(name); err != nil {
 			return err
 		}
 		p.tell(warn, name, opening+" does not exist anymore, so this terminal opened on the default profile. Pick another in /profiles.")
 		return nil
 	}
-	return p.config.Use(name)
+	return use(name)
 }
 
 // unpicked formats the startup refusal message when an explicitly selected profile does not exist.

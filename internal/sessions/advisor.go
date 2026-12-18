@@ -125,14 +125,18 @@ func Advice(ctx context.Context, store Store, cfg *config.Config, prefix string)
 		return nil, false
 	}
 	section, setting, _ := cfg.Setting(sessionsconfig.AutoPrune)
-	_, every, _ := cfg.Setting(sessionsconfig.MinIntervalHours)
 	retention := cfg.GetDuration(sessionsconfig.RetentionDays)
+	interval := cfg.GetDuration(sessionsconfig.MinIntervalHours)
 	keep := strs.Span(retention)
+	when := "at startup"
+	if interval > 0 {
+		when = fmt.Sprintf("at startup and once per %s while running", strs.Span(interval))
+	}
 	lines := []string{
 		fmt.Sprintf("The disk is low on space, with %s free of %s. Your saved sessions in %s use %s.", strs.Size(float64(free)),
 			strs.Size(float64(total)), filepath.Base(stats.GetPath()), strs.Size(float64(stats.GetBytes()))),
-		fmt.Sprintf("%s, under %s, is off. When enabled, the server deletes sessions unused for more than %s at startup and once per %s "+
-			"while running, keeping pinned and active sessions.", setting.Title, section.Title, keep, every.Title),
+		fmt.Sprintf("%s, under %s, is off. When enabled, the server deletes sessions unused for more than %s %s, keeping pinned and active sessions.",
+			setting.Title, section.Title, keep, when),
 	}
 	reclaim, err := Reclaimable(ctx, store, time.Now().Add(-retention), stats.GetBytes())
 	switch {

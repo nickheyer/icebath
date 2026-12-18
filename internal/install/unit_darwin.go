@@ -50,10 +50,10 @@ const reloadRetry = 2 * time.Second
 
 // unsupportedMark is the file, inside the settings folder, that remembers launchd refused to run the job in the domain of a sign-in,
 // so a later report explains why the service is not running.
-var unsupportedMark = filepath.Join("service", "launchd-unsupported")
+const unsupportedMark = "service/launchd-unsupported"
 
 // reloadLog is the file, inside the settings folder, the reload of a job's definition writes what happened to.
-var reloadLog = filepath.Join("service", "launchd-reload.log")
+const reloadLog = "service/launchd-reload.log"
 
 // job is what a launchd property list says about the process it starts.
 type job struct {
@@ -316,8 +316,14 @@ func units(ctx context.Context, dir string) ([]Unit, error) {
 		{"/Library/LaunchDaemons", []string{"system"}, false},
 		{filepath.Join(dir, manualFolder), own, true},
 	} {
-		files, _ := filepath.Glob(filepath.Join(place.folder, "*.plist"))
-		for _, file := range files {
+		// The folder is listed by its own path, so a character in the settings folder or home folder that a file name pattern reads as a
+		// wildcard is taken as it is.
+		entries, _ := os.ReadDir(place.folder)
+		for _, entry := range entries {
+			if !strings.HasSuffix(entry.Name(), ".plist") {
+				continue
+			}
+			file := filepath.Join(place.folder, entry.Name())
 			parsed, ok := readJob(file)
 			if !ok || !serves(parsed.args) {
 				continue
@@ -698,7 +704,12 @@ func enroll(ctx context.Context, dir, exe string, s shape) (Unit, []string, erro
 		Program: exe, Folder: dir, Owned: true, State: UnitStopped, Enabled: true, Lingers: true, grace: s.stop}
 	logs := "/Library/Logs"
 	if !system {
-		unit.Scope, unit.File, unit.Lingers = agentDomain(ctx, label), filepath.Join(account.HomeDir, "Library", "LaunchAgents", label+".plist"), false
+		// The domain only says where launchd loads the job, which a check neither compares nor touches, so a check asks launchctl nothing.
+		domain := s.seen.Scope
+		if !s.check {
+			domain = agentDomain(ctx, label)
+		}
+		unit.Scope, unit.File, unit.Lingers = domain, filepath.Join(account.HomeDir, "Library", "LaunchAgents", label+".plist"), false
 		logs = filepath.Join(account.HomeDir, "Library", "Logs")
 	}
 	// A job that runs only when started keeps its property list where launchd does not load it by itself. The property list of the
@@ -723,6 +734,9 @@ func enroll(ctx context.Context, dir, exe string, s shape) (Unit, []string, erro
 		if err := another(other, existing.env["ICEBATH_HOME"], dir); err != nil {
 			return unit, nil, err
 		}
+		if s.check {
+			return unit, differs(other), nil
+		}
 		if err := os.Remove(other); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return unit, nil, refused(ServiceCommandFailed, "The file "+other+" an earlier install wrote could not be removed: "+err.Error()+".")
 		}
@@ -739,8 +753,15 @@ func enroll(ctx context.Context, dir, exe string, s shape) (Unit, []string, erro
 	}
 	out, errs := filepath.Join(logs, label+".log"), filepath.Join(logs, label+".err.log")
 	unit.printed = errs
-	if err := os.MkdirAll(logs, 0o755); err != nil {
-		return unit, nil, refused(ServiceCommandFailed, "The folder "+logs+" could not be created: "+err.Error()+".")
+	switch {
+	case s.check && !fsx.IsDir(logs):
+		// A refresh creates the missing folder the job writes its logs to, so a check counts it as a difference.
+		return unit, differs(logs), nil
+	case s.check:
+	default:
+		if err := os.MkdirAll(logs, 0o755); err != nil {
+			return unit, nil, refused(ServiceCommandFailed, "The folder "+logs+" could not be created: "+err.Error()+".")
+		}
 	}
 	// An agent starts the server through osascript for local network access, while a system daemon uses wrappedDaemon to forward stop
 	// signals and map HeldExit to 0. launchd caps an agent's stop timeout at agentExitMost.
@@ -774,6 +795,9 @@ func enroll(ctx context.Context, dir, exe string, s shape) (Unit, []string, erro
 	if data, ok := readDefinition(unit.File); s.refresh && ok && string(data) == plist {
 		return unit, lines, nil
 	}
+	if s.check {
+		return unit, differs(unit.File), nil
+	}
 	if err := os.MkdirAll(filepath.Dir(unit.File), 0o755); err != nil {
 		return unit, nil, refused(ServiceCommandFailed, "The folder "+filepath.Dir(unit.File)+" could not be created: "+err.Error()+".")
 	}
@@ -796,9 +820,6 @@ func enroll(ctx context.Context, dir, exe string, s shape) (Unit, []string, erro
 		return unit, append(lines, "Left the launchd job "+label+" turned off, as it was."), nil
 	}
 	launchctl(ctx, "enable", unit.Scope+"/"+label)
-	if unit.outdated {
-		lines = append(lines, "launchd still holds the earlier definition of "+label+" and takes this one when the service restarts.")
-	}
 	switch {
 	case s.manual:
 		lines = append(lines, "launchd runs the service only when it is started, never at sign-in or boot.")

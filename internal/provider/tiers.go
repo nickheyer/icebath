@@ -8,31 +8,29 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
-// Speed tier aliases and categories; normal tiers map to empty string.
-var (
-	normalTiers = map[string]bool{"": true, "normal": true, "default": true, "standard": true, "off": true, "none": true}
-	tierWords   = map[string]string{"fast": "priority", "priority": "priority", "on": "priority", "ultrafast": "ultrafast", "ultra": "ultrafast",
+// Speed tier aliases, each naming the canonical tier it selects.
+var tierWords = sync.OnceValue(func() map[string]string {
+	return map[string]string{"fast": "priority", "priority": "priority", "on": "priority", "ultrafast": "ultrafast", "ultra": "ultrafast",
 		"auto": "auto", "cold": "cold", "slow": "flex", "flex": "flex"}
-	// staticTiers lists per-request service tiers without time windows.
-	staticTiers = map[string]bool{"priority": true, "ultrafast": true, "flex": true}
-	// boundedTiers lists window-scoped fast tiers.
-	boundedTiers = map[string]bool{"auto": true, "cold": true}
-	// requestTiers defines canonical ordering for per-request tiers.
-	requestTiers = []string{"priority", "ultrafast", "flex"}
-)
+})
+
+// Per-request service tiers without time windows, in canonical order.
+var requestTiers = []string{"priority", "ultrafast", "flex"}
 
 // Tier parses a speed tier name, returning empty for normal or an error if unrecognized.
 func Tier(word string) (string, error) {
 	word = strings.ToLower(strings.TrimSpace(word))
-	if normalTiers[word] {
+	switch word {
+	case "", "normal", "default", "standard", "off", "none":
 		return "", nil
 	}
-	tier, ok := tierWords[word]
+	tier, ok := tierWords()[word]
 	if !ok {
 		return "", &unknownTier{word}
 	}
@@ -44,10 +42,10 @@ type unknownTier struct{ word string }
 func (e *unknownTier) Error() string { return "Unknown service tier " + e.word + "." }
 
 // StaticTier reports whether tier is a per-request tier (priority, ultrafast, or flex).
-func StaticTier(tier string) bool { return staticTiers[tier] }
+func StaticTier(tier string) bool { return slices.Contains(requestTiers, tier) }
 
 // BoundedTier reports whether tier is a window-scoped fast tier (auto or cold).
-func BoundedTier(tier string) bool { return boundedTiers[tier] }
+func BoundedTier(tier string) bool { return tier == "auto" || tier == "cold" }
 
 // TierWord returns the display name for tier.
 func TierWord(tier string) string {
@@ -64,7 +62,7 @@ func TierWord(tier string) string {
 
 // TierOfMode maps a Facts.Modes key to its canonical per-request tier, or empty if unsupported.
 func TierOfMode(name string) string {
-	if tier := tierWords[strings.ToLower(strings.TrimSpace(name))]; staticTiers[tier] {
+	if tier := tierWords()[strings.ToLower(strings.TrimSpace(name))]; StaticTier(tier) {
 		return tier
 	}
 	return ""
@@ -117,7 +115,7 @@ func (f Facts) Tiers() []string {
 
 // TierFields returns request body fields (and extra_headers) to request tier on mode, or nil if unsupported or refused.
 func TierFields(facts Facts, mode APIMode, tier string) map[string]any {
-	if !staticTiers[tier] || facts.TierRefused(mode, tier) {
+	if !StaticTier(tier) || facts.TierRefused(mode, tier) {
 		return nil
 	}
 	return tierBody(facts, mode, tier)

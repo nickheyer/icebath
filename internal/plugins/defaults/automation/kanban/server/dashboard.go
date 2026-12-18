@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -53,8 +52,15 @@ func clip(s string, n int) string {
 	return strs.Fit(strings.TrimSpace(s), n, "...")
 }
 
-// jsonBlob finds the JSON object in a model answer that may wrap it in prose or a code fence.
-var jsonBlob = regexp.MustCompile(`(?s)\{.*\}`)
+// braced returns the span of text from its first '{' through its last '}', which holds the JSON object when a model answer wraps it in
+// prose or a code fence. It returns "" when no '}' follows the first '{'.
+func braced(text string) string {
+	first, last := strings.IndexByte(text, '{'), strings.LastIndexByte(text, '}')
+	if first < 0 || last < first {
+		return ""
+	}
+	return text[first : last+1]
+}
 
 // estimate asks the helper model for a rough token count and size of a task, by ID or from --title and --body before it exists. A
 // failure is reported as a result with ok false and a reason, so screens can show it inline.
@@ -108,7 +114,7 @@ func (v *Verbs) estimate(c *call) (string, error) {
 	}
 	text := strings.TrimSpace(reply)
 	if !strings.HasPrefix(text, "{") {
-		text = jsonBlob.FindString(text)
+		text = braced(text)
 	}
 	var parsed struct {
 		Tokens     any    `json:"est_tokens"`

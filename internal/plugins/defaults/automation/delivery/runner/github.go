@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
@@ -16,8 +17,8 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/terminal"
 )
 
-// repository matches GitHub owner/repo identifiers.
-var repository = regexp.MustCompile(`^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$`)
+// repository matches GitHub owner/repo identifiers, compiled on first use.
+var repository = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$`) })
 
 // githubTokens lists environment variables forwarded to gh for authentication.
 var githubTokens = []string{"GH_TOKEN", "GITHUB_TOKEN"}
@@ -32,7 +33,7 @@ func pullRequest(rest string) (string, int, error) {
 	switch {
 	case !ok || err != nil || n <= 0:
 		return "", 0, runner.Permanent(fmt.Errorf("github target requires a pull request reference, such as github:owner/repo#12, not %s.", rest))
-	case !repository.MatchString(strings.TrimSpace(repo)):
+	case !repository().MatchString(strings.TrimSpace(repo)):
 		return "", 0, runner.Permanent(fmt.Errorf("%s is not a valid GitHub repository. Use owner/repo format.", repo))
 	}
 	return strings.TrimSpace(repo), n, nil

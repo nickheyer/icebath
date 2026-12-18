@@ -23,7 +23,7 @@ func (left) Leftovers(context.Context, *config.Config) []uninstall.Leftover {
 		out = append(out, uninstall.Leftover{Title: "Update data folder", Where: shared, Part: uninstall.Program, Paths: []string{shared},
 			Again: true})
 	}
-	program := install.Current().Program
+	program := install.Program()
 	if program == "" {
 		return out
 	}
@@ -31,8 +31,14 @@ func (left) Leftovers(context.Context, *config.Config) []uninstall.Leftover {
 	if staged := install.Staged(program); fsx.Lexists(staged) {
 		paths = append(paths, staged)
 	}
+	// A copy is deleted first while the backups lock is held, so it never meets a starting icebath that looks at the same backup. A copy
+	// that a running process still executes stays, and deleting Paths then leaves it for the cleanup after exit.
 	for _, path := range paths {
-		out = append(out, uninstall.Leftover{Title: "Update program copy", Where: path, Part: uninstall.Program, Paths: []string{path}})
+		out = append(out, uninstall.Leftover{Title: "Update program copy", Where: path, Part: uninstall.Program, Paths: []string{path},
+			Remove: func(context.Context) error {
+				install.Discard(path)
+				return nil
+			}})
 	}
 	return out
 }

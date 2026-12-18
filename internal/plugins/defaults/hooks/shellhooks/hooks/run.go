@@ -36,11 +36,19 @@ const (
 	defaultBlock = "A shell hook blocked this call."
 	// stderrLimit caps the hook stderr characters kept in logs.
 	stderrLimit = 400
+	// outputLimit caps captured stdout and stderr per hook run at 1 MiB.
+	outputLimit = 1 << 20
 	notDirect   = "can't run on its own on Windows. Start it with its interpreter, such as bash"
 )
 
-// topLevel lists event fields placed at the root of a hook's input rather than under extra.
-var topLevel = strs.Set("tool_name", "args", "session_id", "parent_session_id")
+// topLevel reports whether an event field is placed at the root of a hook's input rather than under extra.
+func topLevel(key string) bool {
+	switch key {
+	case "tool_name", "args", "session_id", "parent_session_id":
+		return true
+	}
+	return false
+}
 
 // dialects lists the two pre_tool_call response schemas: verb key, primary message key, fallback message key, and modified-args key.
 var dialects = [][4]string{{"action", "message", "reason", "args"}, {"decision", "reason", "message", "tool_input"}}
@@ -51,12 +59,41 @@ type Run struct {
 	Code           *int
 	Stdout, Stderr string
 	TimedOut       bool
+	// Truncated is true when stdout or stderr exceeded outputLimit and was cut.
+	Truncated bool
+	stdoutCut bool
+	stderrCut bool
 	// Execution duration, rounded to the millisecond.
 	Took time.Duration
 	// Startup or execution error, or empty if the command ran.
 	Error string
 	// Parsed directive returned by the hook, or nil if none.
 	Directive map[string]any
+}
+
+// cutStdout reports whether stdout was cut at outputLimit.
+func (r *Run) cutStdout() bool {
+	return r.stdoutCut || (r.Truncated && !r.stderrCut)
+}
+
+// cappedWriter retains up to limit bytes and drains any remaining writes without error.
+type cappedWriter struct {
+	limit     int
+	buf       bytes.Buffer
+	truncated bool
+}
+
+func (w *cappedWriter) Write(p []byte) (int, error) {
+	if left := w.limit - w.buf.Len(); left > 0 {
+		take := min(len(p), left)
+		w.buf.Write(p[:take])
+		if take < len(p) {
+			w.truncated = true
+		}
+	} else if len(p) > 0 {
+		w.truncated = true
+	}
+	return len(p), nil
 }
 
 // input builds the ordered JSON payload passed on standard input, with top-level event metadata and remaining fields under extra.
@@ -68,7 +105,7 @@ func input(ctx context.Context, cfg *config.Config, event string, fields map[str
 func common(ctx context.Context, cfg *config.Config, fields map[string]any) ordered {
 	extra := ordered{}
 	for _, key := range slices.Sorted(maps.Keys(fields)) {
-		if !topLevel[key] {
+		if !topLevel(key) {
 			extra = append(extra, field{key, fields[key]})
 		}
 	}
@@ -192,7 +229,7 @@ func (r *Registrant) exec(ctx context.Context, cfg *config.Config, argv []string
 		return run, nil
 	}
 	child := terminal.Watch(cmd)
-	var stdout, stderr bytes.Buffer
+	stdout, stderr := cappedWriter{limit: outputLimit}, cappedWriter{limit: outputLimit}
 	var copies sync.WaitGroup
 	copies.Add(2)
 	go func() { defer copies.Done(); io.Copy(&stdout, outR) }()
@@ -219,7 +256,9 @@ func (r *Registrant) exec(ctx context.Context, cfg *config.Config, argv []string
 	select {
 	case <-done:
 		run.Code = &code
-		run.Stdout, run.Stderr = text(stdout.Bytes()), text(stderr.Bytes())
+		run.Stdout, run.Stderr = text(stdout.buf.Bytes()), text(stderr.buf.Bytes())
+		run.stdoutCut, run.stderrCut = stdout.truncated, stderr.truncated
+		run.Truncated = stdout.truncated || stderr.truncated
 	case <-timer.C:
 		reap()
 		run.TimedOut = true
@@ -296,8 +335,10 @@ func evaluate(spec Spec, run *Run) map[string]any {
 		code = *run.Code
 	}
 	if code == BlockExit && point.Blocking {
-		if parsed := parse(spec.Event, run.Stdout); parsed != nil && parsed["action"] == hooks.Block {
-			return parsed
+		if !run.cutStdout() {
+			if parsed := parse(spec.Event, run.Stdout); parsed != nil && parsed["action"] == hooks.Block {
+				return parsed
+			}
 		}
 		// Return full stderr as the block reason for the agent and user.
 		message := stderr
@@ -312,11 +353,17 @@ func evaluate(spec Spec, run *Run) map[string]any {
 		log.Warn().Msgf("shell hook exited %d (event=%s command=%s); stderr=%s", code, spec.Event, spec.Written, limited)
 	}
 	stdout := strings.TrimSpace(run.Stdout)
-	parsed := parse(spec.Event, stdout)
+	var parsed map[string]any
+	if !run.cutStdout() {
+		parsed = parse(spec.Event, stdout)
+	}
 	if parsed == nil && closed && code != 0 {
 		return failedClosed(spec, fmt.Sprintf("Exited with code %d without returning a directive.", code))
 	}
-	if parsed == nil && closed && stdout != "" && !object(stdout) {
+	if parsed == nil && closed && (run.cutStdout() || (stdout != "" && !object(stdout))) {
+		if run.cutStdout() {
+			return failedClosed(spec, "Output exceeded the 1 MB limit.")
+		}
 		return failedClosed(spec, "Output is not a JSON object.")
 	}
 	return parsed

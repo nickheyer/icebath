@@ -70,15 +70,15 @@ func hostedRow(t *testing.T, rig *ledgerRig) *authority.Admission {
 // TestMemberRefusalsAreSaidWithTheirDetail verifies that member-check refusals and check errors preserve detail and fail the turn.
 func TestMemberRefusalsAreSaidWithTheirDetail(t *testing.T) {
 	for _, refused := range []error{authority.MemberRefused(), fmt.Errorf("admitting: %w", authority.MemberRefused())} {
-		if got := refusalOf(refused); got != errMemberRefused {
+		if got := refusalOf(refused); got != errMemberRefused() {
 			t.Errorf("refusalOf(%v) = %q, want errMemberRefused", refused, got)
 		}
 		if !refusedFor(refused) {
 			t.Errorf("refusedFor(%v) = false, want true", refused)
 		}
 	}
-	if !strings.Contains(errMemberRefused.Error(), authority.MemberDetail) {
-		t.Errorf("errMemberRefused = %q, missing detail %q", errMemberRefused, authority.MemberDetail)
+	if !strings.Contains(errMemberRefused().Error(), authority.MemberDetail) {
+		t.Errorf("errMemberRefused = %q, missing detail %q", errMemberRefused(), authority.MemberDetail)
 	}
 	broken := errors.New("The rooms file can't be opened.")
 	failed := &unchecked{broken}

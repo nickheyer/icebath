@@ -301,7 +301,7 @@ func (m *Manager) checkValue(_ *config.Config, key string, value any) error {
 }
 
 func checkName(name string) error {
-	if !envName.MatchString(name) {
+	if !envName().MatchString(name) {
 		return fmt.Errorf("“%s” is not a valid variable name. Use letters, digits, and underscores, and do not start with a digit.", name)
 	}
 	return nil
@@ -443,9 +443,9 @@ func reads(raw any) []string {
 	walk = func(v any) {
 		switch x := v.(type) {
 		case string:
-			for _, m := range reference.FindAllStringSubmatch(x, -1) {
+			for _, m := range reference().FindAllStringSubmatch(x, -1) {
 				name := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(m[1]), "env:"))
-				if !slices.Contains(mcpconfig.Context, name) && !slices.Contains(out, name) && envName.MatchString(name) {
+				if !slices.Contains(mcpconfig.Context, name) && !slices.Contains(out, name) && envName().MatchString(name) {
 					out = append(out, name)
 				}
 			}

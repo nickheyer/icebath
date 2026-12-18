@@ -2,21 +2,22 @@ package term
 
 import (
 	"reflect"
-	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/nickheyer/icebath/v2/pkg/jsonx"
 )
 
-// tags matches valid emoji tag sequences in group 1 or standalone Unicode TAG characters.
-var tags = regexp.MustCompile(`(\x{1F3F4}[\x{E0020}-\x{E007E}]{2,6}\x{E007F})|[\x{E0000}-\x{E007F}]`)
+// tags matches valid emoji tag sequences in group 1 or standalone Unicode TAG characters, compiled on first use.
+var tags = lazyRegexp(`(\x{1F3F4}[\x{E0020}-\x{E007E}]{2,6}\x{E007F})|[\x{E0000}-\x{E007F}]`)
 
 // bidis matches bidirectional embedding, override (U+202A-U+202E), and isolate (U+2066-U+2069) controls while preserving ZWJ and ZWNJ.
-var bidis = regexp.MustCompile(`[\x{202A}-\x{202E}\x{2066}-\x{2069}]`)
+// It is compiled on first use.
+var bidis = lazyRegexp(`[\x{202A}-\x{202E}\x{2066}-\x{2069}]`)
 
-// objectType is *jsonx.Object, the single pointer type traversed by StripTagsDeep.
-var objectType = reflect.TypeFor[*jsonx.Object]()
+// objectType is *jsonx.Object, the single pointer type traversed by StripTagsDeep, read on first use.
+var objectType = sync.OnceValue(reflect.TypeFor[*jsonx.Object])
 
 // StripTags removes hidden Unicode TAG characters (U+E0000-U+E007F) while preserving valid emoji flag tag sequences.
 // Clean input is returned without allocation.
@@ -24,7 +25,7 @@ func StripTags(text string) string {
 	if !strings.ContainsFunc(text, tag) {
 		return text
 	}
-	return tags.ReplaceAllString(text, "${1}")
+	return tags().ReplaceAllString(text, "${1}")
 }
 
 // tag reports whether r is in the Unicode TAG block.
@@ -35,10 +36,10 @@ func tag(r rune) bool {
 // StripToolMetadata removes TAG characters and bidirectional embedding/override/isolate controls from MCP metadata.
 func StripToolMetadata(text string) string {
 	text = StripTags(text)
-	if !bidis.MatchString(text) {
+	if !bidis().MatchString(text) {
 		return text
 	}
-	return bidis.ReplaceAllLiteralString(text, "")
+	return bidis().ReplaceAllLiteralString(text, "")
 }
 
 // StripTagsDeep returns a deep copy of v with StripTags applied to all strings and map keys across strings, maps, slices, arrays, and *jsonx.Object.
@@ -79,7 +80,7 @@ func (w *walk) value(v reflect.Value) reflect.Value {
 		}
 		return w.value(v.Elem())
 	case reflect.Pointer:
-		if v.IsNil() || v.Type() != objectType {
+		if v.IsNil() || v.Type() != objectType() {
 			return v
 		}
 		return w.object(v)

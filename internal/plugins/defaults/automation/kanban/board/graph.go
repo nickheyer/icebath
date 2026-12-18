@@ -19,7 +19,7 @@ type Linked struct {
 	Demoted bool
 }
 
-// Link adds a dependency from parent to child, demoting a ready child to todo if parent is incomplete.
+// Link adds a dependency from parent to child, demoting a ready or review child to todo if parent is incomplete.
 func (s *Store) Link(ctx context.Context, parent, child string, run int64, actor string) (Linked, error) {
 	parent, child = strings.TrimSpace(parent), strings.TrimSpace(child)
 	if parent == child {

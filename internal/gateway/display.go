@@ -35,12 +35,19 @@ var stillPhrases = []string{"still on it", "still working through it", "this is 
 	"still chewing through it", "one sec, long bit is still running", "still waiting on the result", "working through the slow step",
 	"this is taking longer than usual", "still checking, no panic", "still in progress", "letting the slow thing finish"}
 
-// ackWords maps busy-message outcomes to their prefix and suffix text.
-var ackWords = map[string][2]string{
-	TakenQueued:     {"⏳ Queued for after this reply", ". Your message will be answered after the current reply."},
-	TakenSteered:    {"⏩ Steered into the current reply", ". The agent will read your message at its next step."},
-	TakenRedirected: {"↪ Redirected the current reply", ". The agent will apply your correction now."},
-	TakenStopping:   {"⚡ Stopping the current reply", ". Your message will be answered next."},
+// ackWords returns the prefix and suffix text of the busy message for outcome taken, and whether taken is an outcome with a busy message.
+func ackWords(taken string) ([2]string, bool) {
+	switch taken {
+	case TakenQueued:
+		return [2]string{"⏳ Queued for after this reply", ". Your message will be answered after the current reply."}, true
+	case TakenSteered:
+		return [2]string{"⏩ Steered into the current reply", ". The agent will read your message at its next step."}, true
+	case TakenRedirected:
+		return [2]string{"↪ Redirected the current reply", ". The agent will apply your correction now."}, true
+	case TakenStopping:
+		return [2]string{"⚡ Stopping the current reply", ". Your message will be answered next."}, true
+	}
+	return [2]string{}, false
 }
 
 // work tracks timing, active tool calls, step counts, and long-running status notices for an in-flight reply.
@@ -319,7 +326,7 @@ func (g *Gateway) busied(f *follow, activity string) {
 // acked posts a rate-limited acknowledgment for a message received while a reply is in flight.
 func (g *Gateway) acked(ctx context.Context, f *follow, taken, tip string) {
 	link, w := f.link, f.work
-	words, known := ackWords[taken]
+	words, known := ackWords(taken)
 	if w == nil || !known || !f.replying {
 		return
 	}

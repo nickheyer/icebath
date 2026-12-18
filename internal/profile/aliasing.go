@@ -55,7 +55,7 @@ func (p *Profiles) SetAlias(name, alias string) (Aliased, error) {
 		return Aliased{}, &ValueError{strs.Sentence(err.Error())}
 	}
 	dataDir := filepath.Clean(p.config.Dir())
-	conflict, err := collision(dataDir, command)
+	conflict, err := collision(dataDir, command, canon)
 	switch {
 	case err != nil:
 		return Aliased{}, Worded("Could not check the shell command " + command + ": " + failure(err) + ".")

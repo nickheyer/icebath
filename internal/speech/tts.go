@@ -10,7 +10,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -31,20 +30,25 @@ const speedKey = speechconfig.Speed
 const fallbackLimit = 4000
 
 // Chat platforms that display Ogg Opus audio as voice bubbles.
-var bubblePlatforms = strs.Set("telegram", "matrix", "feishu", "whatsapp", "signal")
+var bubblePlatforms = setOf("telegram", "matrix", "feishu", "whatsapp", "signal")
 
 // Built-in upload limits per chat platform, with "default" as fallback.
-var platformLimits = map[string]Delivery{
-	"discord":  {Platform: "discord", MaxFileBytes: 10 << 20, SafetyRatio: speechconfig.DefaultFill},
-	"telegram": {Platform: "telegram", MaxFileBytes: 50 << 20, SafetyRatio: speechconfig.DefaultFill},
-	"default":  {Platform: "default", MaxFileBytes: 10 << 20, SafetyRatio: speechconfig.DefaultFill},
-}
+var platformLimits = sync.OnceValue(func() map[string]Delivery {
+	return map[string]Delivery{
+		"discord":  {Platform: "discord", MaxFileBytes: 10 << 20, SafetyRatio: speechconfig.DefaultFill},
+		"telegram": {Platform: "telegram", MaxFileBytes: 50 << 20, SafetyRatio: speechconfig.DefaultFill},
+		"default":  {Platform: "default", MaxFileBytes: 10 << 20, SafetyRatio: speechconfig.DefaultFill},
+	}
+})
 
 // Display titles for built-in chat platforms.
-var appTitles = map[string]string{"telegram": "Telegram", "discord": "Discord", "matrix": "Matrix", "feishu": "Feishu", "whatsapp": "WhatsApp",
-	"signal": "Signal"}
+var appTitles = sync.OnceValue(func() map[string]string {
+	return map[string]string{"telegram": "Telegram", "discord": "Discord", "matrix": "Matrix", "feishu": "Feishu", "whatsapp": "WhatsApp",
+		"signal": "Signal"}
+})
 
-var mediaDirective = regexp.MustCompile("(?i)media:\\s*[`'\"*_]*(?:[`'\"]|[a-z]:[/\\\\]|~?/)")
+// mediaDirective matches a MEDIA: directive followed by a quoted, drive-letter, or home-relative or absolute path.
+var mediaDirective = compiled("(?i)media:\\s*[`'\"*_]*(?:[`'\"]|[a-z]:[/\\\\]|~?/)")
 
 // Delivery stores resolved upload limits for the target chat platform.
 type Delivery struct {
@@ -222,9 +226,10 @@ func (j *Job) Limit(voice Voice) int {
 // delivery resolves upload limits for j.Platform, merging tts.delivery_profiles overrides over built-in defaults.
 func (j *Job) delivery() Delivery {
 	key := cmp.Or(Normal(j.Platform), "default")
-	base, ok := platformLimits[key]
+	limits := platformLimits()
+	base, ok := limits[key]
 	if !ok {
-		base = platformLimits["default"]
+		base = limits["default"]
 	}
 	base.Platform = key
 	// Match platform names case-insensitively with surrounding whitespace trimmed.
@@ -348,7 +353,7 @@ func (j *Job) TextToSpeech(ctx context.Context, call Call) Outcome {
 		log.Info().Msgf("TTS audio saved: %s (%s bytes, provider: %s)", p, strs.Thousands(info.Size()), voice.Name)
 	}
 	// Tag convertible formats as voice notes so the platform adapter converts them on send.
-	_, converts := voiceNotes[note]
+	_, converts := voiceNotes()[note]
 	return Outcome{Success: true, FilePath: paths[0], FilePaths: paths, MediaTag: mediaTag(paths, compatible || converts && !bubbles),
 		Provider:        cmp.Or(results[0].Provider, name),
 		VoiceCompatible: compatible, ChunkCount: len(chunks), DeliveryFiles: len(paths), CombinedChunks: combined, DeliveryProfile: &profile}
@@ -417,7 +422,7 @@ func (j *Job) outputPath(given string, voice Voice, bubbles bool) (string, strin
 		switch {
 		case unsafePath(given):
 			return "", "output_path contains control characters or line separators. Use a plain filesystem path."
-		case mediaDirective.MatchString(given):
+		case mediaDirective().MatchString(given):
 			return "", "output_path must not contain a media directive (MEDIA:<path>). Use a plain filesystem path."
 		case traversal(given):
 			return "", fmt.Sprintf("output_path contains a '..' traversal component: %s. Use an absolute path, or one relative to the session's "+

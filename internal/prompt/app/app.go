@@ -87,7 +87,7 @@ func (p *page) open() tea.Cmd {
 		Columns: []render.Column{{Flex: 1}, {Right: true}, {Right: true}},
 		Rows:    p.table,
 		Group:   func(i int) string { return p.rows[i].group },
-		// Show spinner while loading; rows are empty only until the initial fetch completes.
+		// Show a spinner while loading. Rows are empty only until the initial fetch completes.
 		Empty: func() string { return tui.Waiting(p.size != nil || p.failure != nil, p.failure, "") },
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			if i >= 0 && i < len(p.rows) && p.rows[i].surface {

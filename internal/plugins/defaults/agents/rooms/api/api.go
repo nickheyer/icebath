@@ -62,6 +62,7 @@ var statuses = []struct {
 	status int
 }{
 	{room.ErrBusy, http.StatusServiceUnavailable},
+	{room.ErrPaused, http.StatusServiceUnavailable},
 	{room.ErrClosed, http.StatusServiceUnavailable},
 	{room.ErrProbe, http.StatusServiceUnavailable},
 	{room.ErrOwner, http.StatusForbidden},

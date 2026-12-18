@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -12,6 +14,7 @@ import (
 	"testing"
 
 	"connectrpc.com/connect/v2"
+	"connectrpc.com/connect/v2/connecthttp"
 	"connectrpc.com/connect/v2/connectinprocess"
 
 	"github.com/nickheyer/icebath/v2/internal/approvals"
@@ -347,4 +350,19 @@ func TestRunYoloNoSessionAllowsFlaggedAndRefusesHardline(t *testing.T) {
 			t.Fatalf("expected nil report on hardline refusal, got %+v", report)
 		}
 	})
+}
+
+// TestRunRefusesRemoteCallerWithoutGrant verifies that a remote HTTP client with a non-empty peer address and no grant receives PermissionDenied.
+func TestRunRefusesRemoteCallerWithoutGrant(t *testing.T) {
+	h := newVerifyHarness(t)
+	mux := http.NewServeMux()
+	connecthttp.Mount(mux, h.srv.Services())
+	web := httptest.NewServer(mux)
+	defer web.Close()
+
+	remote := verifyv1connect.NewVerifyServiceClient(connect.NewClient(connecthttp.NewTransport(web.Client(), web.URL)))
+	_, err := runRPC(t, remote, &verifyv1.RunRequest{Folder: t.TempDir(), SkipStart: true})
+	if err == nil || connect.CodeOf(err) != connect.CodePermissionDenied {
+		t.Fatalf("remote Run() err = %v, want PermissionDenied", err)
+	}
 }

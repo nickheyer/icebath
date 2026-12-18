@@ -77,7 +77,7 @@ func (s *Sheet) cell(row, col int) *image.NRGBA {
 }
 
 // looking reports whether the sheet is large enough to contain the v2 directional look rows.
-func (s *Sheet) looking() bool { return s.rows >= len(lookingRows) && s.cols >= Directions/2 }
+func (s *Sheet) looking() bool { return s.rows >= len(lookingRows()) && s.cols >= Directions/2 }
 
 // row extracts non-blank frames from row up to the first blank cell (stopping before neutralCol on row 0 in v2 sheets).
 func (s *Sheet) row(row int) []*image.NRGBA {

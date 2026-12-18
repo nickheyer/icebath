@@ -43,7 +43,7 @@ func (l left) Leftovers(ctx context.Context, cfg *config.Config) []uninstall.Lef
 				at := site{extension: e.Name, key: item.Key, from: e.Title(), program: program(e)}
 				title := cmp.Or(strings.TrimSpace(item.Spec.GetTitle()), item.Key)
 				var found protocolv1.TerminalLeftovers
-				if err := guest.Call(listing, kind, item.Key, &protocolv1.TerminalLeft{}, &found, listWait); err != nil {
+				if err := guest.Call(listing, kind(), item.Key, &protocolv1.TerminalLeft{}, &found, listWait); err != nil {
 					log.Warn().Err(err).Str("profile", name).Str("extension", at.from).
 						Msg("Failed to list extension sandboxes for uninstall")
 					out = append(out, uninstall.Leftover{Title: title + " sandboxes", Where: at.from, Part: uninstall.Data, Profile: name,

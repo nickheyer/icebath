@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
@@ -146,8 +145,9 @@ func copyIncludes(repo, tree string) {
 	}
 }
 
-// copyTree recursively copies src into dst, preserving symlinks.
+// copyTree recursively copies src into dst, preserving symlinks when possible and falling back to copying regular targets inside src.
 func copyTree(src, dst string) error {
+	srcReal := fsx.Resolved(src)
 	return filepath.WalkDir(src, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -163,7 +163,19 @@ func copyTree(src, dst string) error {
 			if err != nil {
 				return err
 			}
-			return os.Symlink(link, target)
+			if err := os.Symlink(link, target); err != nil {
+				resolved, rerr := fsx.Real(path)
+				if rerr == nil && fsx.Within(resolved, srcReal) {
+					if info, serr := os.Stat(resolved); serr == nil && info.Mode().IsRegular() {
+						if cerr := fsx.Copy(resolved, target); cerr != nil {
+							log.Debug().Str("path", path).Str("target", resolved).Err(cerr).Msg("Skipping symlink target that could not be copied during worktree copy")
+						}
+						return nil
+					}
+				}
+				log.Debug().Str("path", path).Str("link", link).Err(err).Msg("Skipping symlink that could not be recreated during worktree copy")
+			}
+			return nil
 		case d.IsDir():
 			return os.MkdirAll(target, 0o777)
 		}
@@ -582,7 +594,7 @@ func prMerged(tree string, env map[string]string, timeout time.Duration, cache *
 }
 
 // Full SHA-1 or SHA-256 object name.
-var objectName = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
+var objectName = lazyRegexp(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
 
 // carried reports whether head matches or precedes any commit in tips within tree's repository.
 func carried(ctx context.Context, tree, head string, tips []string, timeout time.Duration) bool {
@@ -590,8 +602,9 @@ func carried(ctx context.Context, tree, head string, tips []string, timeout time
 		return true
 	}
 	env := plain()
+	objectPattern := objectName()
 	for _, tip := range tips {
-		if !objectName.MatchString(tip) {
+		if !objectPattern.MatchString(tip) {
 			continue
 		}
 		result, err := run(ctx, tree, env, timeout, "merge-base", "--is-ancestor", "--", head, tip)
@@ -605,14 +618,14 @@ func carried(ctx context.Context, tree, head string, tips []string, timeout time
 // headOf returns the commit tree's HEAD is on, or "" when HEAD is unborn or git could not read it.
 func headOf(ctx context.Context, tree string, timeout time.Duration) string {
 	head, ok, err := output(ctx, tree, timeout, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
-	if err != nil || !ok || !objectName.MatchString(head) {
+	if err != nil || !ok || !objectName().MatchString(head) {
 		return ""
 	}
 	return head
 }
 
 // End of the line git prints after it deletes a branch: the abbreviated commit the branch pointed at.
-var deletedFrom = regexp.MustCompile(`\(was ([0-9a-f]{4,64})\)\.\s*$`)
+var deletedFrom = lazyRegexp(`\(was ([0-9a-f]{4,64})\)\.\s*$`)
 
 // deleteAt deletes branch from repo if it still points at tip after the caller proved tip is reachable without it.
 // It returns whether the branch was deleted and, if not, a reason phrased to follow "because". Protected branches, names that cannot
@@ -621,11 +634,11 @@ var deletedFrom = regexp.MustCompile(`\(was ([0-9a-f]{4,64})\)\.\s*$`)
 // branches, deleteAt compares the deleted commit printed by git against tip and restores the branch if it moved in between.
 func deleteAt(ctx context.Context, repo, branch, tip string, timeout time.Duration) (bool, string) {
 	switch {
-	case protected[branch]:
+	case protected()[branch]:
 		return false, "it is a protected branch"
 	case !nameable(branch):
 		return false, "its name is not valid UTF-8"
-	case branch == "" || !objectName.MatchString(tip):
+	case branch == "" || !objectName().MatchString(tip):
 		return false, "its expected commit is unknown"
 	}
 	env := plain()
@@ -648,7 +661,7 @@ func deleteAt(ctx context.Context, repo, branch, tip string, timeout time.Durati
 	case deleted.Code != 0:
 		return false, "git refused to delete it (" + strings.TrimRight(tail(deleted.Stderr), ".") + ")"
 	}
-	was := deletedFrom.FindStringSubmatch(deleted.Stdout)
+	was := deletedFrom().FindStringSubmatch(deleted.Stdout)
 	if was == nil || strings.HasPrefix(tip, was[1]) {
 		return true, ""
 	}

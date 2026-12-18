@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -126,11 +125,11 @@ func throttled(message string) bool {
 	return slices.ContainsFunc(throttleMarkers, func(marker string) bool { return strings.Contains(lower, marker) })
 }
 
-var refused = regexp.MustCompile(`(?i)^\s*(?:keyless\s+\w+\s+search\s+failed:\s*)?(?:http(?:\s+status)?|status(?:\s+code)?|client\s+error|error\s+code)\s*[:=']*\s*(?:40[123]|5\d\d)\b`)
+var refused = lazyRegexp(`(?i)^\s*(?:keyless\s+\w+\s+search\s+failed:\s*)?(?:http(?:\s+status)?|status(?:\s+code)?|client\s+error|error\s+code)\s*[:=']*\s*(?:40[123]|5\d\d)\b`)
 
 // failover reports whether another free backend should retry after message.
 func failover(message string) bool {
-	return throttled(message) || refused.MatchString(message)
+	return throttled(message) || refused().MatchString(message)
 }
 
 // order returns the free-ring backends to try starting from name, excluding paid-tier backends.

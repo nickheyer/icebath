@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/tools/redact"
@@ -67,12 +68,17 @@ func (m *Migrate) undoFile(_ context.Context, _ *config.Config, landed Landed, _
 }
 
 // Matches identifier words split by underscores, dashes, dots, or camelCase boundaries.
-var nameWords = regexp.MustCompile(`[A-Z]?[a-z0-9]+|[A-Z]+(?:[^a-z]|$)`)
+var nameWords = lazyRegexp(`[A-Z]?[a-z0-9]+|[A-Z]+(?:[^a-z]|$)`)
+
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 // SecretKey reports whether a field or variable name indicates a secret (for example OPENAI_API_KEY, apiKey, or bot-token).
 func SecretKey(name string) bool {
 	var words []string
-	for _, word := range nameWords.FindAllString(strings.NewReplacer("-", "_", ".", "_").Replace(name), -1) {
+	for _, word := range nameWords().FindAllString(strings.NewReplacer("-", "_", ".", "_").Replace(name), -1) {
 		words = append(words, strings.Trim(word, "_"))
 	}
 	joined := strings.ToUpper(strings.Join(words, "_"))

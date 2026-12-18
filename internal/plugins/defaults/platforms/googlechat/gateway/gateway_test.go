@@ -382,3 +382,17 @@ func mustJSON(value any) string {
 	data, _ := json.Marshal(value)
 	return string(data)
 }
+
+// TestGoogleChatDialect verifies links render as <url|text> while the other marks keep the star dialect.
+func TestGoogleChatDialect(t *testing.T) {
+	d := dialect()
+	if got := d.Link("docs", "https://example.com"); got != "<https://example.com|docs>" {
+		t.Errorf("Link(docs) = %q", got)
+	}
+	if got := d.Link("https://example.com", "https://example.com"); got != "https://example.com" {
+		t.Errorf("Link(bare) = %q", got)
+	}
+	if got := d.Bold("x") + d.Italic("y") + d.Strike("z"); got != "*x*_y_~z~" {
+		t.Errorf("Bold, Italic and Strike = %q", got)
+	}
+}

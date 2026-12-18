@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/pkg/proc"
@@ -66,11 +67,12 @@ func (v Version) Zero() bool {
 	return v == Version{}
 }
 
-var versioned = regexp.MustCompile(`(\d+)\.(\d+)\.(\d+)`)
+// versioned matches a semantic version triple, compiled on first use.
+var versioned = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(\d+)\.(\d+)\.(\d+)`) })
 
 // ParseVersion extracts a semantic version triple from text, returning false if none is found.
 func ParseVersion(text string) (Version, bool) {
-	found := versioned.FindStringSubmatch(text)
+	found := versioned().FindStringSubmatch(text)
 	if found == nil {
 		return Version{}, false
 	}

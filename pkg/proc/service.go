@@ -28,8 +28,8 @@ const (
 	halting
 )
 
-// Closed when the service manager requests shutdown.
-var stopping = make(chan struct{})
+// stopping returns the channel closed when the service manager requests shutdown, made on its first use.
+var stopping = sync.OnceValue(func() chan struct{} { return make(chan struct{}) })
 
 // Serializes closing a stop channel.
 var shutting sync.Mutex
@@ -39,12 +39,12 @@ var leaving atomic.Pointer[func()]
 
 // Stopping returns a channel that closes when the Windows service manager requests shutdown.
 func Stopping() <-chan struct{} {
-	return stopping
+	return stopping()
 }
 
 // Exit sends a final Stopped notification to the Windows service manager on requested shutdown, preventing recovery restarts.
 func Exit(code int) {
-	depart(stopping)
+	depart(stopping())
 	os.Exit(code)
 }
 

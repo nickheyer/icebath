@@ -14,7 +14,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -596,8 +595,9 @@ func vetCopy(ctx context.Context, path string) error {
 	if err != nil {
 		return err
 	}
+	named := taskName()
 	for _, id := range ids {
-		if !taskName.MatchString(id) {
+		if !named.MatchString(id) {
 			return fmt.Errorf("Imported board contains invalid task ID %s.", strconv.Quote(id))
 		}
 	}
@@ -612,7 +612,7 @@ func vetCopy(ctx context.Context, path string) error {
 }
 
 // Pattern matching valid task IDs safe for use as filenames.
-var taskName = regexp.MustCompile(`^t_[0-9a-f]+$`)
+var taskName = lazyRegexp(`^t_[0-9a-f]+$`)
 
 // holds reports whether table exists in the database.
 func holds(ctx context.Context, q sqlitex.Querier, table string) bool {

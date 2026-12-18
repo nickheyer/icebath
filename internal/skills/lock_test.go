@@ -925,3 +925,37 @@ func TestSkillListsAllowUninstalledAndProjectSkillsWithoutWarning(t *testing.T) 
 		t.Fatal("expected disabling Essential skill icebath-agent to fail")
 	}
 }
+
+func TestPurgeRefusesLockedSkillsForCuratorAndAgent(t *testing.T) {
+	s := testScope(t)
+	ctx := context.Background()
+	testSkill(t, s.Dir(), "ops/locked-skill", "locked-skill")
+	if err := s.SetLocked(As(ctx, ActorUser), "locked-skill", true); err != nil {
+		t.Fatal(err)
+	}
+	// A pre-existing collision folder causes Archive to give the locked skill a timestamped directory name.
+	testSkill(t, s.ArchiveDir(), "locked-skill", "unrelated-old")
+	dest, err := s.Archive(As(ctx, ActorUser), "locked-skill")
+	if err != nil {
+		t.Fatal(err)
+	}
+	folder := filepath.Base(dest)
+	if got := ArchivedName(s.ArchiveDir(), folder); got != "locked-skill" {
+		t.Fatalf("ArchivedName(%q) = %q, want locked-skill", folder, got)
+	}
+	for _, actorCtx := range []context.Context{As(ctx, ActorCurator), As(ctx, ActorAgent)} {
+		err := s.Purge(actorCtx, folder)
+		if err == nil || !strings.Contains(err.Error(), LockRefusal("locked-skill")) {
+			t.Fatalf("Purge(%q) error = %v, want LockRefusal", folder, err)
+		}
+		if !fsx.IsDir(dest) {
+			t.Fatalf("locked archive folder %s was deleted", dest)
+		}
+	}
+	if err := s.Purge(As(ctx, ActorUser), folder); err != nil {
+		t.Fatalf("user Purge(%q) error = %v", folder, err)
+	}
+	if fsx.IsDir(dest) {
+		t.Fatalf("user Purge(%q) left directory behind", dest)
+	}
+}

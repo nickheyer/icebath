@@ -3,6 +3,7 @@ package termux
 
 import (
 	"strings"
+	"sync"
 
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
@@ -25,8 +26,10 @@ const (
 	Component = "main"
 )
 
-// Arches maps Go GOARCH values to Termux architecture names.
-var Arches = map[string]string{"arm64": "aarch64", "arm": "arm", "amd64": "x86_64", "386": "i686"}
+// Arches maps Go GOARCH values to Termux architecture names, built on first use.
+var Arches = sync.OnceValue(func() map[string]string {
+	return map[string]string{"arm64": "aarch64", "arm": "arm", "amd64": "x86_64", "386": "i686"}
+})
 
 // InRelease returns the signed InRelease URL for mirror.
 func InRelease(mirror string) string {

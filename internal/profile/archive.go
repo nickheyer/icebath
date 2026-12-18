@@ -12,7 +12,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -48,15 +47,20 @@ func storesOf(cfg *config.Config) stores {
 }
 
 // Backup copies of credential stores at the profile root.
-var storeCopy = regexp.MustCompile(`^(?:auth\.json\..+|\.env\.bak.*|config\.yaml\.(?:bak-\d{8}t\d{6}z(?:\.\d+)?|bak\.\d+|corrupt\..*|bak-pre-migrate-.*))$`)
+var storeCopy = lazyRegexp(`^(?:auth\.json\..+|\.env\.bak.*|config\.yaml\.(?:bak-\d{8}t\d{6}z(?:\.\d+)?|bak\.\d+|corrupt\..*|bak-pre-migrate-.*))$`)
 
 // Host-local runtime directories excluded from profile exports and copies.
-var runtimeTrees = map[string]bool{"installs": true, "tools": true, "cache": true}
+var runtimeTrees = []string{"installs", "tools", "cache"}
 
-// File extensions scanned for secret redaction during export.
-var textSuffixes = map[string]bool{".md": true, ".txt": true, ".yaml": true, ".yml": true, ".json": true, ".jsonl": true, ".toml": true, ".ini": true,
-	".cfg": true, ".conf": true, ".py": true, ".sh": true, ".bash": true, ".zsh": true, ".js": true, ".ts": true, ".tsx": true, ".jsx": true,
-	".css": true, ".html": true, ".xml": true, ".csv": true}
+// textSuffix reports whether ext, a lowercase file extension, marks a file scanned for secret redaction during export.
+func textSuffix(ext string) bool {
+	switch ext {
+	case ".md", ".txt", ".yaml", ".yml", ".json", ".jsonl", ".toml", ".ini", ".cfg", ".conf", ".py", ".sh", ".bash", ".zsh", ".js", ".ts",
+		".tsx", ".jsx", ".css", ".html", ".xml", ".csv":
+		return true
+	}
+	return false
+}
 
 func folded(parts []string) []string {
 	out := make([]string, len(parts))
@@ -69,7 +73,7 @@ func folded(parts []string) []string {
 // private reports whether parts points to or inside a credential store or a root credential backup.
 func (s stores) private(parts []string) bool {
 	parts = folded(parts)
-	if len(parts) == 1 && storeCopy.MatchString(parts[0]) {
+	if len(parts) == 1 && storeCopy().MatchString(parts[0]) {
 		return true
 	}
 	for _, store := range s.paths {
@@ -209,10 +213,11 @@ func parts(rel string) []string {
 // textFile reports whether name is a text file eligible for secret redaction during export.
 func textFile(name string) bool {
 	lower := strings.ToLower(name)
-	return name == ".cursorrules" || strings.HasSuffix(lower, ".env.example") || strings.HasPrefix(lower, "config.yaml.") || textSuffixes[path.Ext(lower)]
+	return name == ".cursorrules" || strings.HasSuffix(lower, ".env.example") || strings.HasPrefix(lower, "config.yaml.") || textSuffix(path.Ext(lower))
 }
 
-var secretBlocking = regexp.MustCompile(`^\$\{(?:env:)?[A-Za-z_][A-Za-z0-9_]*\}$`)
+// secretBlocking matches a whole ${NAME} or ${env:NAME} reference, which is kept in exports.
+var secretBlocking = lazyRegexp(`^\$\{(?:env:)?[A-Za-z_][A-Za-z0-9_]*\}$`)
 
 // derefNode resolves YAML alias nodes to their target node.
 func derefNode(node *yaml.Node) *yaml.Node {
@@ -222,8 +227,7 @@ func derefNode(node *yaml.Node) *yaml.Node {
 	return node
 }
 
-// YAML can represent an alias back to an enclosing collection. Reject those edges before
-// walking credentials, retaining the remaining settings and ordinary shared anchors.
+// omitRecursiveAliases replaces each alias that points back into an enclosing anchor with null, leaving shared anchors elsewhere intact.
 func omitRecursiveAliases(root *yaml.Node) {
 	active := make(map[*yaml.Node]bool)
 	var walk func(*yaml.Node)
@@ -249,7 +253,7 @@ func scalarCredential(secret func([]string) bool, path []string, value *yaml.Nod
 	if value == nil || value.Kind != yaml.ScalarNode {
 		return false
 	}
-	if value.Value == "" || value.Tag == "!!null" || secretBlocking.MatchString(value.Value) {
+	if value.Value == "" || value.Tag == "!!null" || secretBlocking().MatchString(value.Value) {
 		return false
 	}
 	return secret(path) || redact.File(value.Value, true) != value.Value
@@ -268,10 +272,12 @@ func takeVisit(budget *int) bool {
 // It returns false when alias fan-out exhausts budget.
 func stripSecrets(cfg *config.Config, node *yaml.Node, path []string, budget *int) bool {
 	omitRecursiveAliases(node)
-	return stripNode(cfg.SecretAt(), cfg.DeclaredSecretAt(), node, path, budget)
+	return stripNode(cfg.SecretAt(), cfg.DeclaredSecretAt(), node, path, budget, map[*yaml.Node]bool{})
 }
 
-func stripNode(secret, declaredSecret func([]string) bool, node *yaml.Node, path []string, budget *int) bool {
+// stripNode removes credential scalars and emptied declared-secret groups under node at path.
+func stripNode(secret, declaredSecret func([]string) bool, node *yaml.Node, path []string, budget *int,
+	emptied map[*yaml.Node]bool) bool {
 	if !takeVisit(budget) {
 		return false
 	}
@@ -286,6 +292,18 @@ func stripNode(secret, declaredSecret func([]string) bool, node *yaml.Node, path
 				return false
 			}
 			keyNode, value := node.Content[i], node.Content[i+1]
+			if config.Merging(keyNode) {
+				dropped, ok := stripMerge(secret, declaredSecret, value, path, budget, emptied)
+				if !ok {
+					return false
+				}
+				if dropped && declaredSecret(path) {
+					node.Content = slices.Delete(node.Content, i, i+2)
+					continue
+				}
+				i += 2
+				continue
+			}
 			at := append(slices.Clip(path), keyNode.Value)
 			target := derefNode(value)
 			if scalarCredential(secret, at, target) {
@@ -293,13 +311,16 @@ func stripNode(secret, declaredSecret func([]string) bool, node *yaml.Node, path
 				continue
 			}
 			if target != nil && (target.Kind == yaml.MappingNode || target.Kind == yaml.SequenceNode) {
-				had := len(target.Content) > 0
-				if !stripNode(secret, declaredSecret, target, at, budget) {
+				had := len(target.Content) > 0 || emptied[target]
+				if !stripNode(secret, declaredSecret, target, at, budget, emptied) {
 					return false
 				}
-				if had && len(target.Content) == 0 && declaredSecret(at) {
-					node.Content = slices.Delete(node.Content, i, i+2)
-					continue
+				if had && len(target.Content) == 0 {
+					emptied[target] = true
+					if declaredSecret(at) {
+						node.Content = slices.Delete(node.Content, i, i+2)
+						continue
+					}
 				}
 			}
 			i += 2
@@ -316,12 +337,15 @@ func stripNode(secret, declaredSecret func([]string) bool, node *yaml.Node, path
 				continue
 			}
 			if target != nil && (target.Kind == yaml.MappingNode || target.Kind == yaml.SequenceNode) {
-				had := len(target.Content) > 0
-				if !stripNode(secret, declaredSecret, target, at, budget) {
+				had := len(target.Content) > 0 || emptied[target]
+				if !stripNode(secret, declaredSecret, target, at, budget, emptied) {
 					return false
 				}
-				if had && len(target.Content) == 0 && declaredSecret(at) {
-					continue
+				if had && len(target.Content) == 0 {
+					emptied[target] = true
+					if declaredSecret(at) {
+						continue
+					}
 				}
 			}
 			kept = append(kept, item)
@@ -329,6 +353,49 @@ func stripNode(secret, declaredSecret func([]string) bool, node *yaml.Node, path
 		node.Content = kept
 	}
 	return true
+}
+
+// stripMerge strips credentials from the mapping or sequence of mappings targeted by a << merge key at path,
+// reporting whether every merged target became empty and whether the visit budget held.
+func stripMerge(secret, declaredSecret func([]string) bool, value *yaml.Node, path []string, budget *int,
+	emptied map[*yaml.Node]bool) (bool, bool) {
+	if !takeVisit(budget) {
+		return false, false
+	}
+	target := derefNode(value)
+	if target == nil {
+		return false, true
+	}
+	switch target.Kind {
+	case yaml.MappingNode:
+		had := len(target.Content) > 0 || emptied[target]
+		if !stripNode(secret, declaredSecret, target, path, budget, emptied) {
+			return false, false
+		}
+		if had && len(target.Content) == 0 {
+			emptied[target] = true
+			return true, true
+		}
+	case yaml.SequenceNode:
+		had := len(target.Content) > 0 || emptied[target]
+		var kept []*yaml.Node
+		for _, item := range target.Content {
+			dropped, ok := stripMerge(secret, declaredSecret, item, path, budget, emptied)
+			if !ok {
+				return false, false
+			}
+			if dropped && declaredSecret(path) {
+				continue
+			}
+			kept = append(kept, item)
+		}
+		target.Content = kept
+		if had && len(target.Content) == 0 {
+			emptied[target] = true
+			return true, true
+		}
+	}
+	return false, true
 }
 
 // scrub removes secrets from config.yaml and masks secret patterns in exported text files.
@@ -378,7 +445,7 @@ func (p *Profiles) Export(name string) ([]byte, string, error) {
 			return err
 		}
 		rel = filepath.ToSlash(rel)
-		if unexportable(entry) || kept.store(rel) || !strings.Contains(rel, "/") && runtimeTrees[rel] {
+		if unexportable(entry) || kept.store(rel) || !strings.Contains(rel, "/") && slices.Contains(runtimeTrees, rel) {
 			if entry.IsDir() {
 				return filepath.SkipDir
 			}
@@ -707,7 +774,7 @@ func (p *Profiles) Import(ctx context.Context, data []byte, name string, allow f
 	if !fsx.IsDir(extracted) {
 		return "", &ValueError{"Top-level archive directory " + root + " is missing or not a directory."}
 	}
-	for tree := range runtimeTrees {
+	for _, tree := range runtimeTrees {
 		if err := os.RemoveAll(filepath.Join(extracted, tree)); err != nil {
 			return "", err
 		}

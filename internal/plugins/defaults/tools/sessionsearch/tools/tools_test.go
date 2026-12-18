@@ -106,3 +106,17 @@ func TestSessionSearchResultsAreLongInPreviews(t *testing.T) {
 		t.Errorf("%s preview = %+v, want Long=true", Name, p)
 	}
 }
+
+// TestSnippetHighlightsTermsInTheRedactedAnchor verifies that a snippet takes the highlighted terms from the FTS snippet and marks them
+// again in the anchor text, and that an inline data URL is replaced outright.
+func TestSnippetHighlightsTermsInTheRedactedAnchor(t *testing.T) {
+	s := search{}
+	anchor := &sessionsv1.Message{Text: "We deploy the release tonight after the checks pass."}
+	want := "We >>>deploy<<< the >>>release<<< tonight after the checks pass."
+	if got := s.snippet("We >>>deploy<<< the >>>release<<< tonight", anchor); got != want {
+		t.Errorf("snippet = %q, want %q", got, want)
+	}
+	if got := s.derive("data:image/png;base64,AAAA"); got != dataPlaceholder {
+		t.Errorf("derive(data URL) = %q, want %q", got, dataPlaceholder)
+	}
+}

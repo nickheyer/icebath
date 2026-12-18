@@ -53,9 +53,10 @@ func served(handler http.Handler) *http.Server {
 var inboxClient = &http.Client{Transport: &http.Transport{DialContext: httpx.Dial},
 	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
-// listenerStatus records the current listener address and any startup error in the shared config directory.
+// listenerStatus records the current listener address, bound socket address, and any startup error in the shared config directory.
 type listenerStatus struct {
 	Address string    `json:"address"`
+	Bound   string    `json:"bound,omitempty"`
 	Written string    `json:"written,omitempty"`
 	Problem string    `json:"problem,omitempty"`
 	At      time.Time `json:"at"`
@@ -90,8 +91,8 @@ func (s *Service) written() string {
 	return strings.TrimSpace(cast.ToString(s.config.Written(webhooksconfig.Address)))
 }
 
-// isLoopbackAddr reports whether address has a loopback host.
-func isLoopbackAddr(address string) bool {
+// loopbackAt reports whether address has a loopback host.
+func loopbackAt(address string) bool {
 	host, _, err := net.SplitHostPort(address)
 	if err != nil {
 		return false
@@ -107,19 +108,23 @@ func isLoopbackAddr(address string) bool {
 // loopback reports whether the active listener (and configured listener address) is strictly loopback.
 func (s *Service) loopback() bool {
 	s.mu.Lock()
-	bound := s.publicAddr
+	bound := s.bound
 	s.mu.Unlock()
 	if bound != "" {
-		return isLoopbackAddr(bound)
+		return loopbackAt(bound)
 	}
-	var status listenerStatus
-	if data, err := os.ReadFile(s.statusPath()); err == nil {
-		json.Unmarshal(data, &status)
+	data, err := os.ReadFile(s.statusPath())
+	if err == nil {
+		var status listenerStatus
+		if json.Unmarshal(data, &status) != nil || status.Bound == "" {
+			return false
+		}
+		return loopbackAt(status.Bound) && loopbackAt(s.wanted())
 	}
-	if status.Address != "" && !isLoopbackAddr(status.Address) {
+	if !errors.Is(err, os.ErrNotExist) {
 		return false
 	}
-	return isLoopbackAddr(s.wanted())
+	return loopbackAt(s.wanted())
 }
 
 // base returns the unexpanded base URL shown for webhook addresses, using Public if set.
@@ -159,6 +164,7 @@ func (s *Service) Start(ctx context.Context, _ *runner.Runner) error {
 		if err := s.release(); err != nil {
 			log.Warn().Err(err).Msg("Failed to close webhook listener cleanly")
 		}
+		s.replays.Wait()
 	}()
 	// While webhooks are disabled, only settings changes trigger keep.
 	changed := make(chan struct{}, 1)
@@ -213,7 +219,7 @@ const shutdownWait = 5 * time.Second
 func (s *Service) release() error {
 	s.mu.Lock()
 	public, inboxServer, release := s.public, s.inbox, s.lease
-	s.public, s.publicAddr, s.boundWanted, s.inbox, s.lease, s.inboxAddress = nil, "", "", nil, nil, ""
+	s.public, s.bound, s.boundFor, s.inbox, s.lease, s.inboxAddress = nil, "", "", nil, nil, ""
 	boxes := s.boxes
 	s.boxes = map[string]func(){}
 	s.mu.Unlock()
@@ -272,7 +278,8 @@ func (s *Service) keep(ctx context.Context) {
 			return
 		}
 		if !s.paused(profile) {
-			s.runHeldOf(ctx, s.config.In(profile))
+			cfg := s.config.In(profile)
+			s.replays.Go(func() { s.runHeldOf(ctx, cfg) })
 		}
 	}
 }
@@ -348,12 +355,12 @@ func (s *Service) listen() {
 	var oldServer *http.Server
 	var oldLease func()
 	if s.public != nil {
-		if s.boundWanted == wanted {
+		if s.boundFor == wanted {
 			s.mu.Unlock()
 			return
 		}
 		oldServer, oldLease = s.public, s.lease
-		s.public, s.publicAddr, s.boundWanted, s.lease = nil, "", "", nil
+		s.public, s.bound, s.boundFor, s.lease = nil, "", "", nil
 	}
 	s.mu.Unlock()
 	if oldServer != nil {
@@ -385,9 +392,9 @@ func (s *Service) listen() {
 	bound := listener.Addr().String()
 	server := served(s.mux(true))
 	s.mu.Lock()
-	s.public, s.publicAddr, s.boundWanted, s.lease = server, bound, address, release
+	s.public, s.bound, s.boundFor, s.lease = server, bound, address, release
 	s.mu.Unlock()
-	s.say(listenerStatus{Address: address, Written: written})
+	s.say(listenerStatus{Address: address, Bound: bound, Written: written})
 	go func() {
 		err := server.Serve(listener)
 		if errors.Is(err, http.ErrServerClosed) {
@@ -395,7 +402,7 @@ func (s *Service) listen() {
 		}
 		s.mu.Lock()
 		if s.public == server {
-			s.public, s.publicAddr, s.boundWanted, s.lease = nil, "", "", nil
+			s.public, s.bound, s.boundFor, s.lease = nil, "", "", nil
 			release()
 		}
 		s.mu.Unlock()
@@ -524,12 +531,14 @@ func (s *Service) shared(w http.ResponseWriter, request *http.Request, public bo
 	proxy.ServeHTTP(w, request)
 }
 
+// answer writes a JSON response with status.
 func answer(w http.ResponseWriter, status int, body map[string]any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	json.NewEncoder(w).Encode(body)
 }
 
+// handle validates the profile and body size, then routes an incoming webhook request.
 func (s *Service) handle(w http.ResponseWriter, request *http.Request, public bool) {
 	profile, name := request.PathValue("profile"), request.PathValue("name")
 	cfg, err := s.config.Of(profile)

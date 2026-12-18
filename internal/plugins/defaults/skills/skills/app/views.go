@@ -4,6 +4,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/nickheyer/icebath/v2/internal/skills"
 	toolsapp "github.com/nickheyer/icebath/v2/internal/tools/app"
@@ -32,10 +33,14 @@ const (
 // byteOrder is the UTF-8 byte order mark that may prefix a file.
 var byteOrder = string(rune(0xfeff))
 
-// doing maps skill_manage actions to present-tense call labels; did maps them to past-tense result labels.
+// doing maps skill_manage actions to present-tense call labels; did maps them to past-tense result labels. Both are built on first use.
 var (
-	doing = map[string]string{"create": "new", "patch": "edit", "write_file": "write", "remove_file": "remove", "delete": "delete"}
-	did   = map[string]string{"create": "created", "patch": "edited", "write_file": "wrote", "remove_file": "removed"}
+	doing = sync.OnceValue(func() map[string]string {
+		return map[string]string{"create": "new", "patch": "edit", "write_file": "write", "remove_file": "remove", "delete": "delete"}
+	})
+	did = sync.OnceValue(func() map[string]string {
+		return map[string]string{"create": "created", "patch": "edited", "write_file": "wrote", "remove_file": "removed"}
+	})
 )
 
 // results provides tool-call renderers for skill_list, skill_view, and skill_manage.
@@ -215,7 +220,7 @@ func changeLine(call toolsapp.Call) string {
 		return ""
 	case 1:
 		op := ops[0]
-		line := strings.TrimSpace(strs.Filled(doing[op.Action], plain(op.Action)) + " " + plain(op.Name))
+		line := strings.TrimSpace(strs.Filled(doing()[op.Action], plain(op.Action)) + " " + plain(op.Name))
 		if op.File != "" && op.Action != "create" && op.Action != "delete" {
 			line += " · " + plain(op.File)
 		}
@@ -276,7 +281,7 @@ func skillsChanged(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown 
 	}
 	shown := &toolsapp.Shown{Head: head + render.Dim(" · "+strs.Count(len(r.Results), "change"), look), Open: len(r.Results) <= changesOpen}
 	for _, op := range r.Results {
-		what := strs.Filled(did[op.Action], plain(op.Action))
+		what := strs.Filled(did()[op.Action], plain(op.Action))
 		if op.File != "" && op.Action != "create" {
 			what += " " + plain(op.File)
 		}

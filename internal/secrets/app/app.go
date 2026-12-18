@@ -448,9 +448,23 @@ func (p *page) own(name string) Store {
 
 // change runs a store mutation with a busy indicator, displays its note, and reloads store state before running then.
 func (p *page) change(call func() (*secretsv1.ChangeResponse, error), then func() tea.Cmd) tea.Cmd {
+	return p.changeWith(call, then, nil)
+}
+
+// changeWith runs a store mutation with a busy indicator and invokes failed on the UI loop if the call returns an error.
+func (p *page) changeWith(call func() (*secretsv1.ChangeResponse, error), then, failed func() tea.Cmd) tea.Cmd {
 	p.hub.Busy("Saving...")
-	return tui.Call(p.hub, call, func(response *secretsv1.ChangeResponse) tea.Cmd {
-		return tea.Batch(p.hub.Done(response.GetNote()), p.load(then))
+	return tui.Async(func() func() tea.Cmd {
+		response, err := call()
+		return func() tea.Cmd {
+			if err != nil {
+				if failed != nil {
+					return tea.Batch(p.hub.Fail(lang.Reason(err)), failed())
+				}
+				return p.hub.Fail(lang.Reason(err))
+			}
+			return tea.Batch(p.hub.Done(response.GetNote()), p.load(then))
+		}
 	})
 }
 

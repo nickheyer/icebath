@@ -6,17 +6,20 @@ import (
 	"sync"
 )
 
-// defaultEmoji maps common Unicode emoji to their canonical Slack shortcodes.
-var emojiNames = map[string]string{"👀": "eyes", "✅": "white_check_mark", "❌": "x", "⏳": "hourglass_flowing_sand", "👍": "thumbsup",
-	"👎": "thumbsdown", "🎉": "tada", "🤔": "thinking_face", "🔥": "fire", "❤": "heart", "⚠": "warning"}
+// emojiNames returns the map from common Unicode emoji to their canonical Slack shortcodes.
+var emojiNames = sync.OnceValue(func() map[string]string {
+	return map[string]string{"👀": "eyes", "✅": "white_check_mark", "❌": "x", "⏳": "hourglass_flowing_sand", "👍": "thumbsup",
+		"👎": "thumbsdown", "🎉": "tada", "🤔": "thinking_face", "🔥": "fire", "❤": "heart", "⚠": "warning"}
+})
 
-// skinToneSuffixes maps Fitzpatrick skin-tone modifiers to Slack shortcode suffixes.
+// lightestTone and darkestTone bound the Fitzpatrick skin-tone modifiers, which Slack writes as the suffixes ::skin-tone-2 to
+// ::skin-tone-6.
 const (
 	lightestTone = 0x1f3fb
 	darkestTone  = 0x1f3ff
 )
 
-// emojiMaps builds the bidirectional emoji/shortcode lookup tables once from emojiTable and defaultEmoji.
+// emojiTables builds the emoji to shortcode and shortcode to emoji lookup tables once from emojiTable and emojiNames.
 var emojiTables = sync.OnceValues(func() (map[string]string, map[string]string) {
 	byEmoji := make(map[string]string, strings.Count(emojiTable, "\n"))
 	byName := make(map[string]string, len(byEmoji))
@@ -25,13 +28,13 @@ var emojiTables = sync.OnceValues(func() (map[string]string, map[string]string) 
 			byEmoji[emoji], byName[name] = name, emoji
 		}
 	}
-	for emoji, name := range emojiNames {
+	for emoji, name := range emojiNames() {
 		byName[name] = emoji
 	}
 	return byEmoji, byName
 })
 
-// stripEmojiModifiers strips variation selectors and, when plain is true, skin-tone modifiers, returning the skin tone suffix separately.
+// bare strips variation selectors and, when plain is true, skin-tone modifiers, returning the skin tone separately.
 func bare(emoji string, plain bool) (string, rune) {
 	var tone rune
 	out := strings.Map(func(r rune) rune {
@@ -47,18 +50,19 @@ func bare(emoji string, plain bool) (string, rune) {
 	return out, tone
 }
 
-// toSlackName returns the Slack shortcode for an emoji, including any skin-tone suffix, or false if unknown.
+// nameOf returns the Slack shortcode for an emoji, including any skin-tone suffix, or false if unknown.
 func nameOf(emoji string) (string, bool) {
 	byEmoji, _ := emojiTables()
+	names := emojiNames()
 	whole, _ := bare(emoji, false)
-	if name, ok := emojiNames[whole]; ok {
+	if name, ok := names[whole]; ok {
 		return name, true
 	}
 	if name, ok := byEmoji[whole]; ok {
 		return name, true
 	}
 	plain, tone := bare(emoji, true)
-	name, ok := emojiNames[plain]
+	name, ok := names[plain]
 	if !ok {
 		name, ok = byEmoji[plain]
 	}
@@ -68,7 +72,7 @@ func nameOf(emoji string) (string, bool) {
 	return name + "::skin-tone-" + strconv.Itoa(int(tone-lightestTone)+2), true
 }
 
-// fromSlackName resolves a Slack shortcode (including skin-tone suffixes) to Unicode emoji, falling back to :name:.
+// emojiOf resolves a Slack shortcode (including skin-tone suffixes) to Unicode emoji, falling back to :name:.
 func emojiOf(name string) string {
 	_, byName := emojiTables()
 	base, tone, _ := strings.Cut(name, "::skin-tone-")

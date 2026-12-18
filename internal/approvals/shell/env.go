@@ -146,7 +146,9 @@ func (l Lexer) SplitEnvUnresolved(payload string) ([]string, bool) {
 			if end < 0 {
 				return nil, false
 			}
-			out.WriteString("\x00" + strconv.Itoa(len(names)) + "\x00")
+			out.WriteString("\x00")
+			out.WriteString(strconv.Itoa(len(names)))
+			out.WriteString("\x00")
 			names = append(names, payload[i:end])
 			i = end
 			continue

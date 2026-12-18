@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -33,7 +32,7 @@ const contextBudget = 8000
 const answerHeading = "\n## Answer\n"
 
 // answerLength parses the answer length line in saved run outputs so answers can be extracted reliably from the end of the file.
-var answerLength = regexp.MustCompile(` (?:Its answer is (\d+) characters? long|It gave no answer)\.$`)
+var answerLength = compiled(` (?:Its answer is (\d+) characters? long|It gave no answer)\.$`)
 
 // runTime states the wall-clock time of a run in the job's zone, so a morning run can tell itself from an evening retry: the system prompt
 // carries only the date.
@@ -135,7 +134,7 @@ func (s *Store) answer(output string) string {
 		return ""
 	}
 	ran := head[strings.LastIndex(head, "\n")+1:]
-	length := answerLength.FindStringSubmatch(ran)
+	length := answerLength().FindStringSubmatch(ran)
 	if length == nil || strings.HasSuffix(strings.TrimSuffix(ran, length[0]), ", and "+statusWords(statusSilent)+".") {
 		return ""
 	}

@@ -103,6 +103,11 @@ type Ensuring struct {
 	// control channel does not answer, is then not waited for: the caller serves the folder itself at once and takes the folder over
 	// once that host is gone. A window that is closing is still waited for, which takes moments.
 	Leaving bool
+	// Waiting is called once, as soon as Ensure waits, so the caller can start work it needs only while it waits: before Ensure first
+	// pauses to look at the server again, has a server an older icebath left running stopped, or asks the service manager to start the
+	// folder's service, and when one look at the server takes longer than a pause between looks. A slow look calls it on another
+	// goroutine, and Ensure goes on only once it returned. Nil calls nothing.
+	Waiting func()
 }
 
 // Verdict is how Ensure ended.
@@ -127,9 +132,23 @@ func Ensure(ctx context.Context, dir string, opts Ensuring) Verdict {
 	}
 	track := newRunway(time.Now(), opts.Wait)
 	started, retired, leaving := false, false, false
+	// waited is set once Waiting was called, and from the start when there is none
+	waited := opts.Waiting == nil
+	// waiting tells the caller, once, that Ensure is about to wait.
+	waiting := func() {
+		if !waited {
+			waited = true
+			opts.Waiting()
+		}
+	}
 	for {
 		looked, cancel := context.WithDeadline(ctx, track.deadline)
-		observed := Observe(looked, dir)
+		var observed Observation
+		if waited {
+			observed = Observe(looked, dir)
+		} else {
+			observed, waited = observe(looked, dir, opts.Waiting)
+		}
 		if ctx.Err() != nil {
 			cancel()
 			return Verdict{Observation: observed}
@@ -143,6 +162,7 @@ func Ensure(ctx context.Context, dir string, opts Ensuring) Verdict {
 			}
 			retired = true
 			cancel()
+			waiting()
 			retiring, stop := context.WithTimeout(ctx, retireBudget)
 			err := opts.Retire(retiring, observed.Identity.PID)
 			stop()
@@ -174,6 +194,7 @@ func Ensure(ctx context.Context, dir string, opts Ensuring) Verdict {
 			return Verdict{Observation: observed, Action: ActServeHere}
 		case action == ActStartService && !started:
 			started = true
+			waiting()
 			asked, cancel := context.WithDeadline(ctx, track.deadline)
 			err := observed.Service.Start(asked)
 			cancel()
@@ -207,6 +228,7 @@ func Ensure(ctx context.Context, dir string, opts Ensuring) Verdict {
 			observed.Reason = ReasonDeadline
 			return Verdict{Observation: observed, Action: ActServeHere, Said: "The icebath server on this computer did not become ready in time."}
 		}
+		waiting()
 		wait := time.NewTimer(min(ensurePoll, track.deadline.Sub(now)))
 		select {
 		case <-ctx.Done():
@@ -215,6 +237,22 @@ func Ensure(ctx context.Context, dir string, opts Ensuring) Verdict {
 		case <-wait.C:
 		}
 	}
+}
+
+// observe looks at the server of dir like Observe. A look that takes longer than a pause between looks is a wait as well, so then it
+// calls waiting and reports that it did. It returns only once waiting returned.
+func observe(ctx context.Context, dir string, waiting func()) (Observation, bool) {
+	called := make(chan struct{})
+	slow := time.AfterFunc(ensurePoll, func() {
+		defer close(called)
+		waiting()
+	})
+	observed := Observe(ctx, dir)
+	if slow.Stop() {
+		return observed, false
+	}
+	<-called
+	return observed, true
 }
 
 // starting returns the process of the server that is starting for dir: the one that answered, else the one the process registry

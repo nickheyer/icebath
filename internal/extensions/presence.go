@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"os/exec"
 	"path"
-	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -37,10 +36,20 @@ const (
 )
 
 // presenceRank orders presence states from worst to best, so the worst server of an extension speaks for it.
-var presenceRank = map[string]int{PresenceMissing: 0, PresenceNotRunning: 1, PresencePresent: 2, PresenceUnknown: 3}
+func presenceRank(state string) int {
+	switch state {
+	case PresenceNotRunning:
+		return 1
+	case PresencePresent:
+		return 2
+	case PresenceUnknown:
+		return 3
+	}
+	return 0
+}
 
 // githubRepo matches a GitHub repository URL whose pinned files can be read raw.
-var githubRepo = regexp.MustCompile(`^https://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?/?$`)
+var githubRepo = lazyRegexp(`^https://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?/?$`)
 
 // pinnedFiles are the manifest files read at a catalog entry's pinned commit.
 var pinnedFiles = []string{ManifestFile, portableFile, ".claude-plugin/" + portableFile, "mcp.json", ".mcp.json"}
@@ -73,7 +82,7 @@ func (h *Extensions) pinManifest(ctx context.Context, cfg *config.Config, entry 
 	if seen {
 		return m, true
 	}
-	match := githubRepo.FindStringSubmatch(strings.TrimSpace(entry.Repo))
+	match := githubRepo().FindStringSubmatch(strings.TrimSpace(entry.Repo))
 	if match == nil {
 		return nil, false
 	}
@@ -123,7 +132,7 @@ func (h *Extensions) presenceOf(ctx context.Context, cfg *config.Config, entry E
 	title := cmp.Or(entry.Title, m.Title, entry.Name)
 	state, sentence := PresenceUnknown, ""
 	worse := func(next, said string) {
-		if presenceRank[next] < presenceRank[state] {
+		if presenceRank(next) < presenceRank(state) {
 			state, sentence = next, said
 		}
 	}

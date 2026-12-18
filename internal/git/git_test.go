@@ -504,3 +504,38 @@ func TestRepoEnvSubmodulesLimitsAndBareRepos(t *testing.T) {
 		}
 	})
 }
+
+func TestRepoEnvPreservesSafeDirectoryFromEnv(t *testing.T) {
+	requireGit(t)
+	ctx := Remembering(t.Context())
+	tmp := t.TempDir()
+	globalCfg := filepath.Join(tmp, "gitconfig")
+	if err := os.WriteFile(globalCfg, []byte("[safe]\n\tdirectory = /x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	repo := filepath.Join(tmp, "repo")
+	if err := os.MkdirAll(repo, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mustGit(t, repo, testGitEnv(ctx), nil, "init", "--quiet", "--initial-branch=main")
+
+	base := maps.Clone(environ(nil))
+	base["GIT_CONFIG_GLOBAL"] = globalCfg
+	renv := RepoEnv(ctx, Env(ctx, base), repo)
+	if renv == nil {
+		t.Fatal("RepoEnv returned nil")
+	}
+	pairs := configPairs(renv)
+	if !hasConfigPair(pairs, "safe.directory", "/x") {
+		t.Fatalf("RepoEnv(Env(base)) missing safe.directory=/x in %v", pairs)
+	}
+	var count int
+	for _, pair := range pairs {
+		if pair[0] == "safe.directory" && pair[1] == "/x" {
+			count++
+		}
+	}
+	if count != 1 {
+		t.Fatalf("RepoEnv(Env(base)) duplicated safe.directory=/x (%d occurrences)", count)
+	}
+}

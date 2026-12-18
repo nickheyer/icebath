@@ -103,7 +103,7 @@ func verifyAndSign(p *credentials.Prompter, chain *aws.Chain, lookup func(string
 		return credentials.Signed{}, fmt.Errorf("AWS credentials do not have Bedrock access in %s: %w", region, verifyErr)
 	}
 	identity := chosenProfile
-	if at, err := chain.Endpoint(aws.STS, region); err == nil {
+	if at, err := chain.Endpoint(aws.STS(), region); err == nil {
 		if arn, err := aws.Identity(p.Ctx, env, keys, at); err == nil && arn != "" {
 			identity = arn
 		}

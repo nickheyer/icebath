@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -19,28 +20,33 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
+
 // Matches supported Google Meet URLs (meeting code, lookup link, or /new).
-var meetURL = regexp.MustCompile(`^https://meet\.google\.com/([a-z0-9]{3,}-[a-z0-9]{3,}-[a-z0-9]{3,}|lookup/[^/?#]+|new)(?:[/?#](?s:.*))?$`)
+var meetURL = lazyRegexp(`^https://meet\.google\.com/([a-z0-9]{3,}-[a-z0-9]{3,}-[a-z0-9]{3,}|lookup/[^/?#]+|new)(?:[/?#](?s:.*))?$`)
 
 // Extracts the xxx-yyyy-zzz meeting code from a Google Meet URL.
-var meetingCode = regexp.MustCompile(`meet\.google\.com/([a-z0-9]{3,}-[a-z0-9]{3,}-[a-z0-9]{3,})`)
+var meetingCode = lazyRegexp(`meet\.google\.com/([a-z0-9]{3,}-[a-z0-9]{3,}-[a-z0-9]{3,})`)
 
 // Matches call IDs formatted as <code_or_timestamp>-YYYYMMDDTHHMMSS.
-var callID = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}-[0-9]{8}T[0-9]{6}$`)
+var callID = lazyRegexp(`^[a-z0-9][a-z0-9-]{0,63}-[0-9]{8}T[0-9]{6}$`)
 
 // ValidID reports whether id is a safe, well-formed call directory name.
 func ValidID(id string) bool {
-	return callID.MatchString(id)
+	return callID().MatchString(id)
 }
 
 // Allowed reports whether address is a permitted Google Meet URL.
 func Allowed(address string) bool {
-	return meetURL.MatchString(strings.TrimSpace(address))
+	return meetURL().MatchString(strings.TrimSpace(address))
 }
 
 // Returns the meeting code from address, or a timestamped fallback identifier.
 func codeOf(address string) string {
-	if m := meetingCode.FindStringSubmatch(address); m != nil {
+	if m := meetingCode().FindStringSubmatch(address); m != nil {
 		return m[1]
 	}
 	return "meet-" + strconv.FormatInt(time.Now().Unix(), 10)

@@ -43,7 +43,7 @@ func (e *ear) taken() []heard {
 	return append([]heard(nil), e.heard...)
 }
 
-// TestSendRefusesRedirects verifies that send rejects all 3xx redirects without forwarding xAI credentials to another host.
+// TestSendRefusesRedirects verifies that sendWithHeaders rejects all 3xx redirects without forwarding xAI credentials to another host.
 func TestSendRefusesRedirects(t *testing.T) {
 	const prompt = `{"prompt":"a lake at dawn"}`
 	var other ear
@@ -65,7 +65,7 @@ func TestSendRefusesRedirects(t *testing.T) {
 			method, path string
 			body         []byte
 		}{{http.MethodPost, "/videos/generations", []byte(prompt)}, {http.MethodGet, "/videos/job-a", nil}} {
-			got, raw, err := send(context.Background(), none, c.method, xai.URL+c.path, "key-a", c.body, 10*time.Second)
+			got, raw, err := sendWithHeaders(context.Background(), none, c.method, xai.URL+c.path, headers("key-a"), c.body, 10*time.Second)
 			said := fmt.Sprintf("returned a redirect (HTTP %d)", status)
 			if err == nil || got != status || raw != nil || !strings.Contains(err.Error(), said) {
 				t.Errorf("%d %s: send returned status=%d body=%q err=%v", status, c.method, got, raw, err)

@@ -13,8 +13,12 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// responses implements the stateless OpenAI Responses API dialect.
-type responses struct{}
+// responses implements the stateless OpenAI Responses API dialect. A value serves one request: read records the custom tools the request
+// declares, and the reply returns calls to them as custom_tool_call items.
+type responses struct {
+	// Names of the tools the request declares with type custom
+	custom map[string]bool
+}
 
 // item represents an input item in a Responses API request.
 type item struct {
@@ -24,14 +28,116 @@ type item struct {
 	CallID  string          `json:"call_id"`
 	Name    string          `json:"name"`
 	Args    string          `json:"arguments"`
+	Input   json.RawMessage `json:"input"`
 	Output  json.RawMessage `json:"output"`
 	Summary []struct {
 		Text string `json:"text"`
 	} `json:"summary"`
 }
 
+// customFormat is the input format of a custom tool: plain text, or a grammar in Lark or regex syntax given flat or under grammar.
+type customFormat struct {
+	Type       string `json:"type"`
+	Syntax     string `json:"syntax"`
+	Definition string `json:"definition"`
+	Grammar    *struct {
+		Syntax     string `json:"syntax"`
+		Definition string `json:"definition"`
+	} `json:"grammar"`
+}
+
+// customParam names the one parameter of the function standing in for a custom tool upstream, which carries the freeform input.
+const customParam = "input"
+
+// declare records a tool name a request declares, refusing a nameless tool and a name declared twice, since calls are told apart by name.
+func declare(declared map[string]bool, name string) error {
+	if strings.TrimSpace(name) == "" {
+		return invalid("Every function and custom tool needs a name.")
+	}
+	if declared[name] {
+		return invalid("Tool %q is declared more than once. Give each tool its own name.", name)
+	}
+	declared[name] = true
+	return nil
+}
+
+// customFunction returns the function standing in for a custom tool: one required string parameter holding the freeform input, with a regex
+// grammar as its pattern or a Lark grammar in its description.
+func customFunction(name, description string, format *customFormat) (map[string]any, error) {
+	input := map[string]any{"type": "string"}
+	if format != nil {
+		syntax, definition := format.Syntax, format.Definition
+		if format.Grammar != nil {
+			syntax, definition = cmp.Or(syntax, format.Grammar.Syntax), cmp.Or(definition, format.Grammar.Definition)
+		}
+		switch format.Type {
+		case "", "text":
+		case "grammar":
+			if strings.TrimSpace(definition) == "" {
+				return nil, invalid("Custom tool %q has a grammar format without a definition.", name)
+			}
+			switch strings.ToLower(strings.TrimSpace(syntax)) {
+			case "regex":
+				input["pattern"] = definition
+			case "lark":
+				input["description"] = "Text that matches this Lark grammar:\n" + definition
+			default:
+				return nil, invalid("Custom tool %q uses grammar syntax %q. Use lark or regex.", name, syntax)
+			}
+		default:
+			return nil, invalid("Custom tool %q uses format %q. Use text or grammar.", name, format.Type)
+		}
+	}
+	parameters := map[string]any{"type": "object", "properties": map[string]any{customParam: input}, "required": []string{customParam},
+		"additionalProperties": false}
+	return map[string]any{"name": name, "description": description, "parameters": parameters}, nil
+}
+
+// wrapped returns the arguments of the function standing in for a custom tool, holding input under customParam without HTML escaping.
+func wrapped(input string) string {
+	var out strings.Builder
+	encoder := json.NewEncoder(&out)
+	encoder.SetEscapeHTML(false)
+	encoder.Encode(map[string]string{customParam: input})
+	return strings.TrimSuffix(out.String(), "\n")
+}
+
+// customInput recovers the freeform input of a custom tool call from the arguments of the function standing in for it: the input string
+// (or the only member, when the model named it otherwise), the JSON text of a non-string input, nothing for empty arguments, and the
+// arguments themselves when they are not a JSON object or hold several members without an input.
+func customInput(arguments string) string {
+	trimmed := strings.TrimSpace(arguments)
+	if trimmed == "" {
+		return ""
+	}
+	var object map[string]json.RawMessage
+	if json.Unmarshal([]byte(trimmed), &object) != nil {
+		return arguments
+	}
+	raw, ok := object[customParam]
+	if !ok && len(object) == 1 {
+		for _, only := range object {
+			raw, ok = only, true
+		}
+	}
+	switch {
+	case !ok && len(object) == 0:
+		return ""
+	case !ok:
+		return arguments
+	}
+	var text string
+	if json.Unmarshal(raw, &text) == nil {
+		return text
+	}
+	if string(raw) == "null" {
+		return ""
+	}
+	return string(raw)
+}
+
 // content extracts text and media from a Responses item content field.
-func (responses) content(raw json.RawMessage) (string, []*sessionsv1.Media, error) {
+func (*responses) content(raw json.RawMessage) (string, []*sessionsv1.Media, error) {
 	if len(raw) == 0 || string(raw) == "null" {
 		return "", nil, nil
 	}
@@ -66,7 +172,8 @@ func (responses) content(raw json.RawMessage) (string, []*sessionsv1.Media, erro
 	return strings.Join(texts, "\n"), media, nil
 }
 
-func (rs responses) read(raw []byte) (*provider.Request, string, bool, error) {
+func (rs *responses) read(raw []byte) (*provider.Request, string, bool, error) {
+	rs.custom = map[string]bool{}
 	var body struct {
 		Model        string          `json:"model"`
 		Instructions string          `json:"instructions"`
@@ -77,6 +184,7 @@ func (rs responses) read(raw []byte) (*provider.Request, string, bool, error) {
 			Description string         `json:"description"`
 			Parameters  map[string]any `json:"parameters"`
 			Strict      *bool          `json:"strict"`
+			Format      *customFormat  `json:"format"`
 		} `json:"tools"`
 		Stream      any      `json:"stream"`
 		MaxOutput   int      `json:"max_output_tokens"`
@@ -108,17 +216,31 @@ func (rs responses) read(raw []byte) (*provider.Request, string, bool, error) {
 		format := body.Text.Format
 		request.Format = &provider.Format{Name: format.Name, Schema: format.Schema, Strict: format.Strict}
 	}
+	declared := map[string]bool{}
 	for _, tool := range body.Tools {
-		if tool.Type != "function" {
+		if tool.Type != "function" && tool.Type != "custom" {
 			continue
 		}
-		parameters := tool.Parameters
-		if parameters == nil {
-			parameters = map[string]any{"type": "object", "properties": map[string]any{}}
+		if err := declare(declared, tool.Name); err != nil {
+			return nil, "", false, err
 		}
-		function := map[string]any{"name": tool.Name, "description": tool.Description, "parameters": parameters}
-		if tool.Strict != nil {
-			function["strict"] = *tool.Strict
+		var function map[string]any
+		if tool.Type == "custom" {
+			made, err := customFunction(tool.Name, tool.Description, tool.Format)
+			if err != nil {
+				return nil, "", false, err
+			}
+			function = made
+			rs.custom[tool.Name] = true
+		} else {
+			parameters := tool.Parameters
+			if parameters == nil {
+				parameters = map[string]any{"type": "object", "properties": map[string]any{}}
+			}
+			function = map[string]any{"name": tool.Name, "description": tool.Description, "parameters": parameters}
+			if tool.Strict != nil {
+				function["strict"] = *tool.Strict
+			}
 		}
 		request.Tools = append(request.Tools, map[string]any{"type": "function", "function": function})
 	}
@@ -136,13 +258,23 @@ func (rs responses) read(raw []byte) (*provider.Request, string, bool, error) {
 	}
 	names := map[string]string{}
 	var thought string
-	// Group consecutive assistant text and function_call items into one assistant message.
+	// Group consecutive assistant text, function_call and custom_tool_call items into one assistant message, which takes the reasoning
+	// summarized before them.
 	last := func() *sessionsv1.Message {
-		if n := len(request.Messages); n > 0 && request.Messages[n-1].GetRole() == sessionsv1.Role_ROLE_ASSISTANT {
-			return request.Messages[n-1]
-		}
 		message := &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT}
-		request.Messages = append(request.Messages, message)
+		if n := len(request.Messages); n > 0 && request.Messages[n-1].GetRole() == sessionsv1.Role_ROLE_ASSISTANT {
+			message = request.Messages[n-1]
+		} else {
+			request.Messages = append(request.Messages, message)
+		}
+		if thought != "" {
+			if prev := message.GetReasoning(); prev != "" {
+				message.Reasoning = prev + "\n" + thought
+			} else {
+				message.Reasoning = thought
+			}
+			thought = ""
+		}
 		return message
 	}
 	for _, it := range items {
@@ -160,14 +292,6 @@ func (rs responses) read(raw []byte) (*provider.Request, string, bool, error) {
 			case "assistant":
 				message := last()
 				message.Text = strings.TrimSpace(message.GetText() + "\n" + said)
-				if thought != "" {
-					if prev := message.GetReasoning(); prev != "" {
-						message.Reasoning = prev + "\n" + thought
-					} else {
-						message.Reasoning = thought
-					}
-					thought = ""
-				}
 			default:
 				return nil, "", false, invalid("Unsupported message role %q; expected system, developer, user, or assistant.", it.Role)
 			}
@@ -178,16 +302,16 @@ func (rs responses) read(raw []byte) (*provider.Request, string, bool, error) {
 		case "function_call":
 			names[it.CallID] = it.Name
 			message := last()
-			if thought != "" {
-				if prev := message.GetReasoning(); prev != "" {
-					message.Reasoning = prev + "\n" + thought
-				} else {
-					message.Reasoning = thought
-				}
-				thought = ""
-			}
 			message.ToolCalls = append(message.ToolCalls, &sessionsv1.ToolCall{Id: it.CallID, Name: it.Name, Arguments: cmp.Or(it.Args, "{}")})
-		case "function_call_output":
+		case "custom_tool_call":
+			var input string
+			if len(it.Input) > 0 && string(it.Input) != "null" && json.Unmarshal(it.Input, &input) != nil {
+				return nil, "", false, invalid("Custom tool call %q needs its input as a string.", it.CallID)
+			}
+			names[it.CallID] = it.Name
+			message := last()
+			message.ToolCalls = append(message.ToolCalls, &sessionsv1.ToolCall{Id: it.CallID, Name: it.Name, Arguments: wrapped(input)})
+		case "function_call_output", "custom_tool_call_output":
 			output, media, err := rs.content(it.Output)
 			if err != nil {
 				return nil, "", false, err
@@ -195,7 +319,7 @@ func (rs responses) read(raw []byte) (*provider.Request, string, bool, error) {
 			request.Messages = append(request.Messages, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_TOOL, ToolCallId: it.CallID,
 				ToolName: names[it.CallID], Text: output, Media: media})
 		default:
-			return nil, "", false, invalid("Unsupported input item type %q; expected message, reasoning, function_call, or function_call_output.", it.Type)
+			return nil, "", false, invalid("Unsupported input item type %q; expected message, reasoning, function_call, custom_tool_call, function_call_output, or custom_tool_call_output.", it.Type)
 		}
 	}
 	return request, body.Model, flag(body.Stream), nil
@@ -211,8 +335,9 @@ func responsesUsage(used *provider.Usage) map[string]any {
 		"output_tokens": used.Output, "output_tokens_details": map[string]any{"reasoning_tokens": used.Reasoning}, "total_tokens": in + used.Output}
 }
 
-// outputs converts a provider.Response into Responses API output items.
-func outputs(response *provider.Response) []any {
+// outputs converts a provider.Response into Responses API output items, returning calls to the custom tools in custom as custom_tool_call
+// items.
+func outputs(response *provider.Response, custom map[string]bool) []any {
 	var out []any
 	if reasoning := response.Message.GetReasoning(); reasoning != "" {
 		out = append(out, map[string]any{"type": "reasoning", "id": "rs_" + strs.Random(12),
@@ -223,6 +348,11 @@ func outputs(response *provider.Response) []any {
 			"content": []any{map[string]any{"type": "output_text", "text": text, "annotations": []any{}}}})
 	}
 	for _, call := range response.Message.GetToolCalls() {
+		if custom[call.GetName()] {
+			out = append(out, map[string]any{"type": "custom_tool_call", "id": "ctc_" + strs.Random(12), "call_id": call.GetId(), "name": call.GetName(),
+				"input": customInput(call.GetArguments()), "status": "completed"})
+			continue
+		}
 		out = append(out, map[string]any{"type": "function_call", "id": "fc_" + strs.Random(12), "call_id": call.GetId(), "name": call.GetName(),
 			"arguments": cmp.Or(call.GetArguments(), "{}"), "status": "completed"})
 	}
@@ -242,9 +372,9 @@ func finished(response *provider.Response, body map[string]any) {
 	}
 }
 
-func (responses) answer(w http.ResponseWriter, model string, response *provider.Response) {
+func (rs *responses) answer(w http.ResponseWriter, model string, response *provider.Response) {
 	body := envelope("resp_"+strs.Random(12), model, time.Now().Unix(), "completed")
-	body["output"] = outputs(response)
+	body["output"] = outputs(response, rs.custom)
 	finished(response, body)
 	if used := responsesUsage(response.Usage); used != nil {
 		body["usage"] = used
@@ -252,7 +382,7 @@ func (responses) answer(w http.ResponseWriter, model string, response *provider.
 	write(w, http.StatusOK, body)
 }
 
-func (responses) fail(w http.ResponseWriter, f *failure) {
+func (*responses) fail(w http.ResponseWriter, f *failure) {
 	headed(w, f)
 	write(w, f.Status, openAIError(f))
 }
@@ -264,14 +394,16 @@ type responsesStream struct {
 	model   string
 	created int64
 	seq     int
+	// Names of the custom tools whose calls stream as custom_tool_call items
+	custom map[string]bool
 	// Track active text and reasoning items and their output indices (-1 when not started).
 	text, reasoning         string
 	textAt, reasoningAt, at int
 	textID, reasoningID     string
 }
 
-func (responses) stream(w http.ResponseWriter, model string) streaming {
-	return &responsesStream{w: w, id: "resp_" + strs.Random(12), model: model, created: time.Now().Unix(), textAt: -1,
+func (rs *responses) stream(w http.ResponseWriter, model string) streaming {
+	return &responsesStream{w: w, id: "resp_" + strs.Random(12), model: model, created: time.Now().Unix(), custom: rs.custom, textAt: -1,
 		reasoningAt: -1}
 }
 
@@ -297,6 +429,10 @@ func (s *responsesStream) send(kind string, data map[string]any) {
 
 func (s *responsesStream) event(event provider.StreamEvent) error {
 	switch event.Kind {
+	case provider.EventOpened:
+		if !s.started() {
+			copyLimitHeaders(s.w.Header(), event.Header)
+		}
 	case provider.EventReasoningDelta:
 		if event.Text == "" {
 			return nil
@@ -353,8 +489,24 @@ func (s *responsesStream) end(response *provider.Response) {
 		output = append(output, done)
 	}
 	for _, call := range response.Message.GetToolCalls() {
-		at, id, arguments := s.at, "fc_"+strs.Random(12), cmp.Or(call.GetArguments(), "{}")
+		at := s.at
 		s.at++
+		if s.custom[call.GetName()] {
+			id, input := "ctc_"+strs.Random(12), customInput(call.GetArguments())
+			started := map[string]any{"type": "custom_tool_call", "id": id, "call_id": call.GetId(), "name": call.GetName(), "input": "",
+				"status": "in_progress"}
+			s.send("response.output_item.added", map[string]any{"output_index": at, "item": started})
+			if input != "" {
+				s.send("response.custom_tool_call_input.delta", map[string]any{"item_id": id, "output_index": at, "delta": input})
+			}
+			s.send("response.custom_tool_call_input.done", map[string]any{"item_id": id, "output_index": at, "input": input})
+			done := map[string]any{"type": "custom_tool_call", "id": id, "call_id": call.GetId(), "name": call.GetName(), "input": input,
+				"status": "completed"}
+			s.send("response.output_item.done", map[string]any{"output_index": at, "item": done})
+			output = append(output, done)
+			continue
+		}
+		id, arguments := "fc_"+strs.Random(12), cmp.Or(call.GetArguments(), "{}")
 		started := map[string]any{"type": "function_call", "id": id, "call_id": call.GetId(), "name": call.GetName(), "arguments": "",
 			"status": "in_progress"}
 		s.send("response.output_item.added", map[string]any{"output_index": at, "item": started})

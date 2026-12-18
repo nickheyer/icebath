@@ -242,7 +242,7 @@ func TestSpacedReadsIAsPythonIgnorecase(t *testing.T) {
 			t.Errorf("spaced(%q) = %q, not %q", text, got, want)
 		}
 	}
-	if m, _ := spacedAnchored.FindStringMatch("AP" + dotted + " KEY = 9f8e7d6c5b4a39281706f5e4d3c2b1a0\n"); m == nil {
+	if m, _ := spacedAnchored().FindStringMatch("AP" + dotted + " KEY = 9f8e7d6c5b4a39281706f5e4d3c2b1a0\n"); m == nil {
 		t.Errorf("spacedAnchored missed API KEY with dotted I")
 	} else if name, _, _ := group(m, "name"); name != "AP"+dotted+" KEY" {
 		t.Errorf("spacedAnchored extracted %q for API KEY with dotted I", name)

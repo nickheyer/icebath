@@ -17,6 +17,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/tools/schema"
 	"github.com/nickheyer/icebath/v2/internal/transport"
+	"github.com/nickheyer/icebath/v2/internal/transport/chat"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -29,10 +30,11 @@ const (
 
 // Refusal field keys tracked in Facts.Refused for generateContent requests.
 const (
-	fieldCallIDs       = "contents.parts.functionCall.id"
-	fieldResponseIDs   = "contents.parts.functionResponse.id"
-	fieldResponseParts = "contents.parts.functionResponse.parts"
-	fieldJSONWithTools = "generationConfig.responseMimeType+tools"
+	fieldCallIDs        = "contents.parts.functionCall.id"
+	fieldResponseIDs    = "contents.parts.functionResponse.id"
+	fieldResponseParts  = "contents.parts.functionResponse.parts"
+	fieldJSONWithTools  = "generationConfig.responseMimeType+tools"
+	fieldStreamToolArgs = "toolConfig.functionCallingConfig.streamFunctionCallArguments"
 )
 
 // shape controls optional generateContent fields and whether thought parts with signatures are replayed.
@@ -47,10 +49,31 @@ func shapeOf(facts provider.Facts) shape {
 		jsonWithTools: facts.Sends(fieldJSONWithTools)}
 }
 
-var toolChoiceModes = map[string]string{"auto": "AUTO", "required": "ANY", "none": "NONE"}
+// toolChoiceModes returns the Gemini function calling mode of an OpenAI tool_choice string, or false for one Gemini has no mode for.
+func toolChoiceModes(choice string) (string, bool) {
+	switch choice {
+	case "auto":
+		return "AUTO", true
+	case "required":
+		return "ANY", true
+	case "none":
+		return "NONE", true
+	}
+	return "", false
+}
 
-var finishReasons = map[string]string{"STOP": "stop", "MAX_TOKENS": "length", "SAFETY": "content_filter", "RECITATION": "content_filter",
-	"OTHER": "stop", "CONTINUATION": "length"}
+// finishReasons returns the normalized finish reason of a Gemini finish reason, or false for one without a mapping.
+func finishReasons(reason string) (string, bool) {
+	switch reason {
+	case "STOP", "OTHER":
+		return "stop", true
+	case "MAX_TOKENS", "CONTINUATION":
+		return "length", true
+	case "SAFETY", "RECITATION":
+		return "content_filter", true
+	}
+	return "", false
+}
 
 // contentText extracts plain text from an OpenAI message content value.
 func contentText(content any) string {
@@ -357,7 +380,7 @@ func declarations(tools any, clean func(map[string]any) (string, map[string]any)
 func toolConfig(choice any) map[string]any {
 	switch c := choice.(type) {
 	case string:
-		if mode, ok := toolChoiceModes[c]; ok {
+		if mode, ok := toolChoiceModes(c); ok {
 			return map[string]any{"functionCallingConfig": map[string]any{"mode": mode}}
 		}
 	case map[string]any:
@@ -487,6 +510,19 @@ func generateBody(body map[string]any, facts provider.Facts, jsonSchema, thought
 	turns, system := contents(messages, shaped)
 	tools := declarations(body["tools"], cleaner(jsonSchema, schemas))
 	config := toolConfig(body["tool_choice"])
+	if len(tools) > 0 && facts.StreamToolArgs == provider.Yes && facts.Sends(fieldStreamToolArgs) {
+		calling, _ := config["functionCallingConfig"].(map[string]any)
+		if calling == nil || calling["mode"] != "NONE" {
+			if config == nil {
+				config = map[string]any{}
+			}
+			if calling == nil {
+				calling = map[string]any{}
+				config["functionCallingConfig"] = calling
+			}
+			calling["streamFunctionCallArguments"] = true
+		}
+	}
 	out := map[string]any{"contents": turns}
 	// Keep service_tier at the top level for Gemini flex and priority tiers.
 	if tier, _ := body["service_tier"].(string); tier != "" {
@@ -571,17 +607,21 @@ func newCallID(fc map[string]any) string {
 	return "call_" + strs.Random(6)
 }
 
-// callArguments marshals a function call's args map to JSON, defaulting to "{}".
-func callArguments(fc map[string]any) string {
-	args := fc["args"]
+// marshalArgs marshals a function call argument object to JSON, defaulting to "{}".
+func marshalArgs(args any) string {
 	if args == nil {
-		args = map[string]any{}
+		return "{}"
 	}
 	raw, err := json.Marshal(args)
 	if err != nil {
 		return "{}"
 	}
 	return string(raw)
+}
+
+// callArguments marshals a function call's args map to JSON, defaulting to "{}".
+func callArguments(fc map[string]any) string {
+	return marshalArgs(fc["args"])
 }
 
 func count(meta map[string]any, key string) int {
@@ -608,18 +648,6 @@ func envelope(model, object string, choice map[string]any, usage map[string]any)
 	return out
 }
 
-func toolCall(name, arguments string, index int, id string, extra map[string]any, replace bool) map[string]any {
-	fn := map[string]any{"name": name, "arguments": arguments}
-	if replace {
-		fn["replace"] = true
-	}
-	call := map[string]any{"id": id, "type": "function", "index": float64(index), "function": fn}
-	if extra != nil {
-		call["extra_content"] = extra
-	}
-	return call
-}
-
 func candidate(payload map[string]any) map[string]any {
 	list, _ := payload["candidates"].([]any)
 	if len(list) == 0 {
@@ -632,13 +660,203 @@ func candidate(payload map[string]any) map[string]any {
 	return first
 }
 
+// maxJSONPathIndex caps array growth from a single partialArgs jsonPath index.
+const maxJSONPathIndex = 100000
+
+// pathStep is one object key or array index segment parsed from a Gemini partialArgs jsonPath.
+type pathStep struct {
+	key     string
+	index   int
+	isIndex bool
+}
+
+// parseJSONPath parses a Gemini partialArgs jsonPath such as "$.a.b[0]" or "$['a.b']".
+func parseJSONPath(path string) ([]pathStep, bool) {
+	path = strings.TrimSpace(path)
+	if !strings.HasPrefix(path, "$") {
+		return nil, false
+	}
+	var steps []pathStep
+	for i := 1; i < len(path); {
+		switch path[i] {
+		case '.':
+			i++
+			start := i
+			for i < len(path) && path[i] != '.' && path[i] != '[' {
+				i++
+			}
+			if i == start {
+				return nil, false
+			}
+			steps = append(steps, pathStep{key: path[start:i]})
+		case '[':
+			i++
+			if i >= len(path) {
+				return nil, false
+			}
+			if path[i] == '\'' || path[i] == '"' {
+				quote := path[i]
+				i++
+				var key strings.Builder
+				closed := false
+				for i < len(path) {
+					ch := path[i]
+					if ch == '\\' && i+1 < len(path) {
+						i++
+						key.WriteByte(path[i])
+						i++
+						continue
+					}
+					if ch == quote {
+						i++
+						closed = true
+						break
+					}
+					key.WriteByte(ch)
+					i++
+				}
+				if !closed || i >= len(path) || path[i] != ']' {
+					return nil, false
+				}
+				i++
+				steps = append(steps, pathStep{key: key.String()})
+				continue
+			}
+			start := i
+			for i < len(path) && path[i] != ']' {
+				i++
+			}
+			if i >= len(path) {
+				return nil, false
+			}
+			idx, err := strconv.Atoi(strings.TrimSpace(path[start:i]))
+			if err != nil || idx < 0 || idx > maxJSONPathIndex {
+				return nil, false
+			}
+			i++
+			steps = append(steps, pathStep{index: idx, isIndex: true})
+		default:
+			return nil, false
+		}
+	}
+	return steps, len(steps) > 0
+}
+
+// setPath navigates steps inside node, creating intermediate objects or slices as needed, and updates the leaf.
+func setPath(node any, steps []pathStep, update func(existing any, exists bool) any) any {
+	step, rest := steps[0], steps[1:]
+	if step.isIndex {
+		list, _ := node.([]any)
+		if len(list) <= step.index {
+			grown := make([]any, step.index+1)
+			copy(grown, list)
+			list = grown
+		}
+		if len(rest) == 0 {
+			list[step.index] = update(list[step.index], list[step.index] != nil)
+		} else {
+			list[step.index] = setPath(list[step.index], rest, update)
+		}
+		return list
+	}
+	obj, _ := node.(map[string]any)
+	if obj == nil {
+		obj = map[string]any{}
+	}
+	if len(rest) == 0 {
+		existing, exists := obj[step.key]
+		obj[step.key] = update(existing, exists)
+	} else {
+		obj[step.key] = setPath(obj[step.key], rest, update)
+	}
+	return obj
+}
+
+func hasKey(m map[string]any, key string) bool {
+	_, ok := m[key]
+	return ok
+}
+
 // slot tracks incremental state for one streamed function call.
 type slot struct {
-	index      int
-	id         string
-	name       string
-	last       string
-	continuing bool
+	index       int
+	id          string
+	name        string
+	last        string
+	continuing  bool
+	parsed      map[string]any
+	openStrings map[string]bool
+}
+
+// applyPartial merges one Gemini partialArgs entry into sl.parsed.
+func (sl *slot) applyPartial(raw any) error {
+	entry, ok := raw.(map[string]any)
+	if !ok {
+		return nil
+	}
+	path := strings.TrimSpace(transport.Text(entry["jsonPath"]))
+	steps, ok := parseJSONPath(path)
+	if !ok {
+		return nil
+	}
+	willContinue, _ := entry["willContinue"].(bool)
+	if sl.parsed == nil {
+		sl.parsed = map[string]any{}
+	}
+	if sl.openStrings == nil {
+		sl.openStrings = map[string]bool{}
+	}
+	switch {
+	case hasKey(entry, "stringValue"):
+		piece, _ := entry["stringValue"].(string)
+		var limitErr error
+		updated := setPath(sl.parsed, steps, func(existing any, _ bool) any {
+			if sl.openStrings[path] {
+				if prev, ok := existing.(string); ok {
+					if len(prev)+len(piece) > transport.FrameLimit {
+						const msg = "The provider sent tool arguments larger than 64 MB, so the reply was stopped."
+						limitErr = &transport.StreamError{Body: transport.ErrorBody(map[string]any{"message": msg}, 0), Text: msg}
+						return prev
+					}
+					return prev + piece
+				}
+			}
+			return piece
+		})
+		if limitErr != nil {
+			return limitErr
+		}
+		if m, ok := updated.(map[string]any); ok {
+			sl.parsed = m
+		}
+		if willContinue {
+			sl.openStrings[path] = true
+		} else {
+			delete(sl.openStrings, path)
+		}
+	case hasKey(entry, "numberValue"):
+		val := entry["numberValue"]
+		if m, ok := setPath(sl.parsed, steps, func(any, bool) any { return val }).(map[string]any); ok {
+			sl.parsed = m
+		}
+		delete(sl.openStrings, path)
+	case hasKey(entry, "boolValue"):
+		val, _ := entry["boolValue"].(bool)
+		if m, ok := setPath(sl.parsed, steps, func(any, bool) any { return val }).(map[string]any); ok {
+			sl.parsed = m
+		}
+		delete(sl.openStrings, path)
+	case hasKey(entry, "nullValue"):
+		if m, ok := setPath(sl.parsed, steps, func(any, bool) any { return nil }).(map[string]any); ok {
+			sl.parsed = m
+		}
+		delete(sl.openStrings, path)
+	default:
+		if !willContinue {
+			delete(sl.openStrings, path)
+		}
+	}
+	return nil
 }
 
 // slots tracks streamed tool calls across a turn and stores stripped schema placeholders.
@@ -720,8 +938,8 @@ func inStreamError(event map[string]any) error {
 	return &transport.StreamError{Status: status, Body: transport.ErrorBody(inner, status), Text: string(raw)}
 }
 
-// translate converts a single Gemini stream event into Chat Completion chunk payloads, or returns a StreamError.
-func translate(event map[string]any, model string, s *slots) ([]map[string]any, error) {
+// translate converts a single Gemini stream event into chat chunks and typed tool-call deltas, or returns a StreamError.
+func translate(event map[string]any, model string, s *slots) ([]chat.Chunk, error) {
 	if err := inStreamError(event); err != nil {
 		return nil, err
 	}
@@ -732,7 +950,7 @@ func translate(event map[string]any, model string, s *slots) ([]map[string]any, 
 	cand := candidate(event)
 	content, _ := cand["content"].(map[string]any)
 	partList, _ := content["parts"].([]any)
-	var out []map[string]any
+	var out []chat.Chunk
 	for _, p := range partList {
 		part, ok := p.(map[string]any)
 		if !ok {
@@ -740,17 +958,17 @@ func translate(event map[string]any, model string, s *slots) ([]map[string]any, 
 		}
 		text, isText := part["text"].(string)
 		if thought, _ := part["thought"].(bool); isText && thought {
-			out = append(out, chunk(model, map[string]any{"reasoning": text, "reasoning_content": text}, ""))
+			out = append(out, chat.Chunk{Body: chunk(model, map[string]any{"reasoning": text, "reasoning_content": text}, "")})
 			if sig := transport.Text(part["thoughtSignature"]); sig != "" && s.thoughts {
-				out = append(out, chunk(model, map[string]any{"extra_content": extraOf(part)}, ""))
+				out = append(out, chat.Chunk{Body: chunk(model, map[string]any{"extra_content": extraOf(part)}, "")})
 			}
 			continue
 		}
 		if text != "" {
-			out = append(out, chunk(model, map[string]any{"content": text}, ""))
+			out = append(out, chat.Chunk{Body: chunk(model, map[string]any{"content": text}, "")})
 		}
 		if sig := transport.Text(part["thoughtSignature"]); sig != "" && part["functionCall"] == nil {
-			out = append(out, chunk(model, map[string]any{"extra_content": extraOf(part)}, ""))
+			out = append(out, chat.Chunk{Body: chunk(model, map[string]any{"extra_content": extraOf(part)}, "")})
 		}
 		fc, _ := part["functionCall"].(map[string]any)
 		if fc == nil || transport.Text(fc["name"]) == "" && !s.hasContinuing() {
@@ -764,44 +982,88 @@ func translate(event map[string]any, model string, s *slots) ([]map[string]any, 
 		if name == "" {
 			continue
 		}
-		if declared, ok := s.placed[name]; ok {
-			if given, isObject := fc["args"].(map[string]any); isObject {
-				fc = maps.Clone(fc)
-				fc["args"] = schema.Unplaced(declared, given)
-			}
+		existed := sl != nil
+		if sl == nil {
+			sl = &slot{index: len(s.keys), id: newCallID(fc), name: name, parsed: map[string]any{}, openStrings: map[string]bool{}}
+			s.set(key, sl)
+		} else if name != "" {
+			sl.name = name
 		}
 		_, hasArgs := fc["args"]
-		_, hasPartial := fc["partialArgs"]
+		partialList, hasPartial := fc["partialArgs"].([]any)
 		willContinue, _ := fc["willContinue"].(bool)
-		args := callArguments(fc)
-		if !hasArgs && sl != nil && sl.last != "" {
-			args = sl.last
-		}
-		replace := sl != nil
-		if sl == nil {
-			sl = &slot{index: len(s.keys), id: newCallID(fc), name: name, last: args, continuing: willContinue || hasPartial && !hasArgs}
-			s.set(key, sl)
-		} else {
-			if name != "" {
-				sl.name = name
+		var args string
+		switch {
+		case hasArgs:
+			clear(sl.openStrings)
+			if given, isObject := fc["args"].(map[string]any); isObject {
+				if declared, ok := s.placed[sl.name]; ok {
+					given = schema.Unplaced(declared, given)
+				}
+				sl.parsed = maps.Clone(given)
+				args = marshalArgs(given)
+			} else {
+				args = callArguments(fc)
 			}
-			sl.last = args
+			sl.continuing = willContinue
+		case hasPartial:
+			for _, entry := range partialList {
+				if err := sl.applyPartial(entry); err != nil {
+					return nil, err
+				}
+			}
+			merged := sl.parsed
+			if declared, ok := s.placed[sl.name]; ok {
+				merged = schema.Unplaced(declared, merged)
+			}
+			args = marshalArgs(merged)
+			sl.continuing = willContinue || len(sl.openStrings) > 0
+		default:
+			if !willContinue {
+				clear(sl.openStrings)
+			}
+			if len(sl.parsed) > 0 {
+				merged := sl.parsed
+				if declared, ok := s.placed[sl.name]; ok {
+					merged = schema.Unplaced(declared, merged)
+				}
+				args = marshalArgs(merged)
+			} else {
+				args = cmp.Or(sl.last, "{}")
+			}
 			sl.continuing = willContinue
 		}
-		out = append(out, chunk(model, map[string]any{"tool_calls": []any{toolCall(sl.name, args, sl.index, sl.id, extraOf(part), replace)}}, ""))
+		sl.last = args
+		out = append(out, chat.Chunk{
+			Body: chunk(model, nil, ""),
+			ToolCalls: []chat.ToolDelta{{
+				Index:     sl.index,
+				ID:        sl.id,
+				Name:      sl.name,
+				Arguments: args,
+				Replace:   existed,
+				Extra:     extraOf(part),
+			}},
+		})
 	}
 	if raw := transport.Text(cand["finishReason"]); raw != "" {
+		upper := strings.ToUpper(raw)
 		finish := "stop"
-		if len(s.keys) > 0 {
+		switch {
+		case upper == "MAX_TOKENS" || s.hasContinuing():
+			finish = "length"
+		case len(s.keys) > 0:
 			finish = "tool_calls"
-		} else if mapped, ok := finishReasons[strings.ToUpper(raw)]; ok {
-			finish = mapped
+		default:
+			if mapped, ok := finishReasons(upper); ok {
+				finish = mapped
+			}
 		}
 		last := chunk(model, nil, finish)
 		if meta, ok := event["usageMetadata"].(map[string]any); ok && len(meta) > 0 {
 			last["usage"] = usage(meta)
 		}
-		out = append(out, last)
+		out = append(out, chat.Chunk{Body: last})
 	}
 	return out, nil
 }

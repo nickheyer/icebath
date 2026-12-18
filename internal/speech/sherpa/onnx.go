@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"sync"
 
 	"google.golang.org/protobuf/encoding/protowire"
 )
@@ -55,7 +56,9 @@ const (
 )
 
 // weightData lists tensor data field numbers for float, int32, int64, raw, double, and uint64.
-var weightData = map[protowire.Number]bool{4: true, 5: true, 7: true, 9: true, 10: true, 11: true}
+var weightData = sync.OnceValue(func() map[protowire.Number]bool {
+	return map[protowire.Number]bool{4: true, 5: true, 7: true, 9: true, 10: true, 11: true}
+})
 
 // ReadModel parses metadata and input shapes from an ONNX file without loading weight data.
 func ReadModel(path string) (Model, error) {
@@ -236,6 +239,7 @@ func (s span) graph(model *Model) error {
 
 // weight reads a stored tensor's name, type, and data size without loading the weights.
 func (s span) weight() (name string, kind uint64, size int64, err error) {
+	weights := weightData()
 	for s.at < s.end {
 		f, err := s.next()
 		if err != nil {
@@ -249,7 +253,7 @@ func (s span) weight() (name string, kind uint64, size int64, err error) {
 				return "", 0, 0, err
 			}
 		default:
-			if weightData[f.num] {
+			if weights[f.num] {
 				size += f.inner.end - f.inner.at
 			}
 		}

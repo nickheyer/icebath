@@ -4,7 +4,6 @@
 package redact
 
 import (
-	"regexp"
 	"strings"
 	"unicode/utf8"
 
@@ -27,7 +26,7 @@ type Mode struct {
 	URLs bool
 	// Preserves phone numbers without masking.
 	Phones bool
-	// Disables shape redaction for the profile unless Force is set; profile-held values are still scrubbed.
+	// Disables shape redaction for the profile unless Force is set. Profile-held values are still scrubbed.
 	Off bool
 }
 
@@ -95,11 +94,11 @@ func Shapes(text string, m Mode) string {
 	if m.Force && strings.Contains(text, "//") {
 		text = networkPaths(text)
 	}
-	if hit(kvGate, text) {
+	if hit(kvGate(), text) {
 		text = kvStrings(text, code)
 	}
 	if strings.Contains(text, "eyJ") {
-		text = jwt.ReplaceAllStringFunc(text, Ends)
+		text = jwt().ReplaceAllStringFunc(text, Ends)
 	}
 	if strings.Contains(text, "icebath-session=") || strings.Contains(text, "/webapp/launch#") {
 		text = webappLinks(text)
@@ -121,23 +120,30 @@ func Holds(text string) bool {
 	return Shapes(text, Mode{Force: true, Phones: true}) != text
 }
 
-// File redacts file content for the model using nonreusable markers; set secret for .env and credential store files.
+// File redacts file content for the model using nonreusable markers. Set secret for .env and credential store files.
 func File(text string, secret bool) string {
 	return Shapes(text, Mode{Read: true, Secret: secret})
 }
 
+const (
+	// Expression of jwt, which the built-in pattern list shows without compiling it.
+	jwtExpr = `eyJ[A-Za-z0-9_-]{10,}(?:\.[A-Za-z0-9_=-]{4,}){0,2}`
+	// Expression of phone, which the built-in pattern list shows without compiling it.
+	phoneExpr = `(?<![0-9A-Za-z_.])(\+[1-9]\d{6,14})(?![A-Za-z0-9])`
+)
+
 var (
 	// JSON web token with 1 to 3 dot-separated segments.
-	jwt = regexp.MustCompile(`eyJ[A-Za-z0-9_-]{10,}(?:\.[A-Za-z0-9_=-]{4,}){0,2}`)
-	// E.164 phone number; excludes version suffixes like python-3.14.7+20260901 and identifier suffixes.
-	phone = regexp2.MustCompile(`(?<![0-9A-Za-z_.])(\+[1-9]\d{6,14})(?![A-Za-z0-9])`, regexp2.None)
+	jwt = compiled(jwtExpr)
+	// E.164 phone number, excluding version suffixes like python-3.14.7+20260901 and identifier suffixes.
+	phone = compiled2(phoneExpr, regexp2.None)
 	// Control, zero-width, and directional characters stripped from display masks.
-	displayControls = regexp.MustCompile(`[\x00-\x1f\x7f\x{80}-\x{9f}\x{200b}-\x{200f}\x{202a}-\x{202e}\x{2060}-\x{2064}]`)
+	displayControls = compiled(`[\x00-\x1f\x7f\x{80}-\x{9f}\x{200b}-\x{200f}\x{202a}-\x{202e}\x{2060}-\x{2064}]`)
 )
 
 // phones masks E.164 phone numbers, preserving the leading 2 or 4 and trailing 2 or 4 characters.
 func phones(text string) string {
-	return sub(phone, text, func(m *regexp2.Match) string {
+	return sub(phone(), text, func(m *regexp2.Match) string {
 		number := []rune(nth(m, 1))
 		keep := 4
 		if len(number) <= 8 {
@@ -163,7 +169,7 @@ func Short(value string) string {
 // Display strips control/invisible characters from value and returns head/tail excerpts, short if below floor, or empty.
 func Display(value string, head, tail, floor int, short, empty string) string {
 	if value != "" {
-		value = displayControls.ReplaceAllString(value, "")
+		value = displayControls().ReplaceAllString(value, "")
 	}
 	if value == "" {
 		return empty

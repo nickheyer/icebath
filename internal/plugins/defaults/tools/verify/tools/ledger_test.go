@@ -49,3 +49,14 @@ func TestTheLedgerOpensInAFolderOfAnyName(t *testing.T) {
 		t.Fatal("SQLite created a truncated file before '#'")
 	}
 }
+
+// TestChatSurfacesAreTheOnesNoBuiltInSurfaceClaims verifies that local frontends and the built-in surfaces tracked without their plugins
+// never count as chat platforms, in any letter case or padding, and that another surface does.
+func TestChatSurfacesAreTheOnesNoBuiltInSurfaceClaims(t *testing.T) {
+	l := &Ledger{}
+	for surface, chat := range map[string]bool{"tui": false, "cron": false, " Kanban ": false, "msgraph_webhook": false, "platform-a": true} {
+		if got := l.chat(surface); got != chat {
+			t.Errorf("chat(%q) = %v, want %v", surface, got, chat)
+		}
+	}
+}

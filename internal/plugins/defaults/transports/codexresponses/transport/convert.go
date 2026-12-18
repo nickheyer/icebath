@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"unicode"
 	"unicode/utf8"
@@ -28,12 +29,19 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// carried stores reply metadata persisted for replay: encrypted reasoning and compaction items, message items, phase, and call output indices.
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
+
+// carried stores reply metadata persisted for replay: encrypted reasoning and compaction items, message items, phase, call output indices, and custom tool call metadata.
 type carried struct {
-	Reasoning []map[string]any `json:"reasoning,omitempty"`
-	Messages  []map[string]any `json:"messages,omitempty"`
-	Phase     string           `json:"phase,omitempty"`
-	Calls     map[string]int   `json:"calls,omitempty"`
+	Reasoning  []map[string]any  `json:"reasoning,omitempty"`
+	Messages   []map[string]any  `json:"messages,omitempty"`
+	Phase      string            `json:"phase,omitempty"`
+	Calls      map[string]int    `json:"calls,omitempty"`
+	CallKinds  map[string]string `json:"call_kinds,omitempty"`
+	CallParams map[string]string `json:"call_params,omitempty"`
 }
 
 // outputIndex records an item's output position internally and is stripped before sending.
@@ -93,6 +101,18 @@ func placeOf(item map[string]any, fallback int) int {
 	return fallback
 }
 
+// callEntry resolves the key in a call-keyed carrier map for id, handling _dN deduplication suffixes.
+func callEntry[V any](m map[string]V, id string) (string, bool) {
+	if _, ok := m[id]; ok {
+		return id, true
+	}
+	if i := strings.LastIndex(id, "_d"); i > 0 && i+2 < len(id) && strings.Trim(id[i+2:], "0123456789") == "" {
+		_, ok := m[id[:i]]
+		return id[:i], ok
+	}
+	return "", false
+}
+
 // callAt returns the output index for call ID, checking deduplicated suffixes if needed.
 func (k carried) callAt(id string) (int, bool) {
 	key, ok := k.callKey(id)
@@ -101,14 +121,45 @@ func (k carried) callAt(id string) (int, bool) {
 
 // callKey resolves the carrier Calls map key for id, handling _dN deduplication suffixes.
 func (k carried) callKey(id string) (string, bool) {
-	if _, ok := k.Calls[id]; ok {
-		return id, true
+	return callEntry(k.Calls, id)
+}
+
+// callKind returns the recorded wire item type for call ID, or empty when it is a regular function_call.
+func (k carried) callKind(id string) string {
+	key, ok := callEntry(k.CallKinds, id)
+	if !ok {
+		return ""
 	}
-	if i := strings.LastIndex(id, "_d"); i > 0 && i+2 < len(id) && strings.Trim(id[i+2:], "0123456789") == "" {
-		_, ok := k.Calls[id[:i]]
-		return id[:i], ok
+	return k.CallKinds[key]
+}
+
+// callParam returns the recorded single-parameter name wrapped for a custom tool call, or empty if unknown.
+func (k carried) callParam(id string) string {
+	key, ok := callEntry(k.CallParams, id)
+	if !ok {
+		return ""
 	}
-	return "", false
+	return k.CallParams[key]
+}
+
+// unwrapCustomInput extracts the freeform input string from a wrapped JSON tool argument object.
+func unwrapCustomInput(arguments, param string) string {
+	var obj map[string]any
+	if json.Unmarshal([]byte(arguments), &obj) == nil && len(obj) > 0 {
+		if param != "" {
+			if text, ok := obj[param].(string); ok {
+				return text
+			}
+		}
+		if len(obj) == 1 {
+			for _, value := range obj {
+				if text, ok := value.(string); ok {
+					return text
+				}
+			}
+		}
+	}
+	return arguments
 }
 
 // readable reports whether an encrypted blob created by made can be read by current.
@@ -116,8 +167,8 @@ func readable(made, current string) bool {
 	return current == "" || made == "" || made == current
 }
 
-// harmonyToken matches reserved OpenAI Harmony tokens that must be escaped for the Codex backend.
-var harmonyToken = regexp.MustCompile(`<\|(start|end|channel|message|constrain|return|call)\|>`)
+// harmonyToken matches reserved OpenAI Harmony tokens that must be escaped for the Codex backend, compiled on first use.
+var harmonyToken = lazyRegexp(`<\|(start|end|channel|message|constrain|return|call)\|>`)
 
 const fullwidthBar = "｜"
 
@@ -128,8 +179,9 @@ func neutralize(text string) string {
 	}
 	replace := func(name string) string { return "<" + fullwidthBar + name + fullwidthBar + ">" }
 	format := strings.ContainsFunc(text, func(r rune) bool { return r > 0x7f && unicode.Is(unicode.Cf, r) })
+	tokens := harmonyToken()
 	if !format {
-		return harmonyToken.ReplaceAllStringFunc(text, func(m string) string { return replace(harmonyToken.FindStringSubmatch(m)[1]) })
+		return tokens.ReplaceAllStringFunc(text, func(m string) string { return replace(tokens.FindStringSubmatch(m)[1]) })
 	}
 	runes := []rune(text)
 	var positions []int
@@ -143,7 +195,7 @@ func neutralize(text string) string {
 	shown := string(visible)
 	var out strings.Builder
 	cursor := 0
-	for _, loc := range harmonyToken.FindAllStringSubmatchIndex(shown, -1) {
+	for _, loc := range tokens.FindAllStringSubmatchIndex(shown, -1) {
 		startRune, endRune := len([]rune(shown[:loc[0]])), len([]rune(shown[:loc[1]]))
 		start, end := positions[startRune], positions[endRune-1]+1
 		out.WriteString(string(runes[cursor:start]))
@@ -293,18 +345,19 @@ func splitToolID(raw string) (string, string) {
 	return value, ""
 }
 
+// Tool name shape, disallowed tool name characters and underscore runs, compiled on first use.
 var (
-	toolNameShape = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
-	toolNameChars = regexp.MustCompile(`[^A-Za-z0-9_-]`)
-	underscores   = regexp.MustCompile(`_+`)
+	toolNameShape = lazyRegexp(`^[A-Za-z0-9_-]{1,64}$`)
+	toolNameChars = lazyRegexp(`[^A-Za-z0-9_-]`)
+	underscores   = lazyRegexp(`_+`)
 )
 
 // toolName sanitizes a tool name to match the API pattern, returning fallback if empty.
 func toolName(name, fallback string) string {
-	if toolNameShape.MatchString(name) {
+	if toolNameShape().MatchString(name) {
 		return name
 	}
-	coerced := strings.Trim(underscores.ReplaceAllString(toolNameChars.ReplaceAllString(strings.TrimSpace(name), "_"), "_"), "_")
+	coerced := strings.Trim(underscores().ReplaceAllString(toolNameChars().ReplaceAllString(strings.TrimSpace(name), "_"), "_"), "_")
 	// Function names are capped at 64 characters by the API.
 	coerced = strs.Head(coerced, 64)
 	if coerced == "" {
@@ -348,7 +401,9 @@ type replayRules struct {
 	account string
 	// Flags controlling encrypted reasoning replay, item ID preservation, compaction items, and typed content parts.
 	encrypted, ids, compaction, typed bool
-	sanitize                          func(string) string
+	// Replays custom_tool_call items as standard function_call items when the endpoint rejects custom tools.
+	noCustom bool
+	sanitize func(string) string
 	// Keep encrypted reasoning only on the newest assistant turn (required by Azure).
 	newestOnly bool
 	// Encrypted blob digests replayed in this request.
@@ -392,6 +447,7 @@ func input(ctx context.Context, messages []*sessionsv1.Message, rules replayRule
 	}
 	seen := map[string]bool{}
 	wire := &wireIDs{seen: map[string]int{}, queue: map[string][]string{}}
+	customCalls := map[string]bool{}
 	// Finds the latest assistant message with non-compaction reasoning items.
 	newest := -1
 	if rules.newestOnly {
@@ -433,7 +489,12 @@ func input(ctx context.Context, messages []*sessionsv1.Message, rules replayRule
 				}
 				output = parts
 			}
-			add(m, map[string]any{"type": "function_call_output", "call_id": wire.output(call), "output": output})
+			wireID := wire.output(call)
+			itemType := "function_call_output"
+			if customCalls[wireID] {
+				itemType = "custom_tool_call_output"
+			}
+			add(m, map[string]any{"type": itemType, "call_id": wireID, "output": output})
 		case sessionsv1.Role_ROLE_USER:
 			var content any = text("user", rules.sanitize(m.GetText()))
 			if len(m.GetMedia()) > 0 {
@@ -503,8 +564,17 @@ func input(ctx context.Context, messages []*sessionsv1.Message, rules replayRule
 				if !ok {
 					at = math.MaxInt
 				}
-				item := map[string]any{"type": "function_call", "call_id": wire.call(id), "name": toolName(call.GetName(), "fn"),
-					"arguments": rules.sanitize(arguments)}
+				wireID := wire.call(id)
+				var item map[string]any
+				if !rules.noCustom && kept.callKind(id) == "custom_tool_call" {
+					customCalls[wireID] = true
+					rawInput := unwrapCustomInput(arguments, kept.callParam(id))
+					item = map[string]any{"type": "custom_tool_call", "call_id": wireID, "name": toolName(call.GetName(), "fn"),
+						"input": rules.sanitize(rawInput)}
+				} else {
+					item = map[string]any{"type": "function_call", "call_id": wireID, "name": toolName(call.GetName(), "fn"),
+						"arguments": rules.sanitize(arguments)}
+				}
 				turn = append(turn, placed{at, item})
 				calls++
 			}
@@ -518,7 +588,10 @@ func input(ctx context.Context, messages []*sessionsv1.Message, rules replayRule
 				if phase := strings.ToLower(kept.Phase); phase == "commentary" || phase == "final_answer" {
 					item["phase"] = phase
 				}
-				first := slices.IndexFunc(wired, func(entry any) bool { return entry.(map[string]any)["type"] == "function_call" })
+				first := slices.IndexFunc(wired, func(entry any) bool {
+					kind, _ := entry.(map[string]any)["type"].(string)
+					return kind == "function_call" || kind == "custom_tool_call"
+				})
 				if first < 0 {
 					first = len(wired)
 				}
@@ -721,21 +794,21 @@ func afterTools(messages []*sessionsv1.Message) bool {
 	return false
 }
 
-// Regexes detecting leaked raw tool-call syntax in assistant text.
+// Regexes detecting leaked raw tool-call syntax in assistant text, compiled on first use.
 var (
-	toolCallLeak = regexp.MustCompile(`(?i)(?:^|[\s>|])to=functions\.[A-Za-z_][\pL\pN_.]*`)
-	shellLeak    = regexp.MustCompile(`(?:^|\n)\s*\{\s*"cmd"\s*:\s*"(?:\\.|[^"\\])*"(?:\s*,\s*"[A-Za-z_][\w-]*"\s*:\s*(?:"(?:\\.|[^"\\])*"|true|false|null|-?\d+(?:\.\d+)?))*\s*\}\s*$`)
-	shellLeadIn  = regexp.MustCompile(`(?i)^(?:(?:next|first|then|okay|ok|alright)\b[\s,—–-]*)?(?:sure,\s*)?(?:now\s+)?(?:let\s+me\s+|i(?:'|')?ll\s+|` +
+	toolCallLeak = lazyRegexp(`(?i)(?:^|[\s>|])to=functions\.[A-Za-z_][\pL\pN_.]*`)
+	shellLeak    = lazyRegexp(`(?:^|\n)\s*\{\s*"cmd"\s*:\s*"(?:\\.|[^"\\])*"(?:\s*,\s*"[A-Za-z_][\w-]*"\s*:\s*(?:"(?:\\.|[^"\\])*"|true|false|null|-?\d+(?:\.\d+)?))*\s*\}\s*$`)
+	shellLeadIn  = lazyRegexp(`(?i)^(?:(?:next|first|then|okay|ok|alright)\b[\s,—–-]*)?(?:sure,\s*)?(?:now\s+)?(?:let\s+me\s+|i(?:'|')?ll\s+|` +
 		`i\s+will\s+|i(?:'|')?m\s+|i\s+am\s+)?(?:creat(?:e|ing)|writ(?:e|ing)|runn?(?:ing)?|execut(?:e|ing)|check(?:ing)?|verif(?:y|ying)|updat(?:e|ing)|` +
 		`install(?:ing)?|edit(?:ing)?|mak(?:e|ing))\b`)
 )
 
 // leaked reports whether assistant text contains unparsed tool-call syntax.
 func leaked(text string) bool {
-	if toolCallLeak.MatchString(text) {
+	if toolCallLeak().MatchString(text) {
 		return true
 	}
-	loc := shellLeak.FindStringIndex(text)
+	loc := shellLeak().FindStringIndex(text)
 	if loc == nil {
 		return false
 	}
@@ -743,15 +816,27 @@ func leaked(text string) bool {
 		return r == '\n' || r == '\r' || r == '\v' || r == '\f' ||
 			r == '\x1c' || r == '\x1d' || r == '\x1e' || r == '\u0085' || r == '\u2028' || r == '\u2029'
 	})
-	return len(lines) > 0 && shellLeadIn.MatchString(strings.TrimSpace(lines[len(lines)-1]))
+	return len(lines) > 0 && shellLeadIn().MatchString(strings.TrimSpace(lines[len(lines)-1]))
 }
 
-// unfinished lists response and item statuses that are not yet terminal.
-var unfinished = map[string]bool{"queued": true, "in_progress": true, "incomplete": true}
+// unfinished reports whether a response or item status is not yet terminal.
+func unfinished(status string) bool {
+	switch status {
+	case "queued", "in_progress", "incomplete":
+		return true
+	}
+	return false
+}
 
-// serverCalls lists server-executed tool call item types with a status that does not indicate an incomplete turn.
-var serverCalls = map[string]bool{"web_search_call": true, "file_search_call": true, "code_interpreter_call": true, "image_generation_call": true,
-	"computer_call": true, "local_shell_call": true, "mcp_call": true}
+// serverCalls reports whether an item type is a server-executed tool call, whose status does not indicate an incomplete turn.
+func serverCalls(kind string) bool {
+	switch kind {
+	case "web_search_call", "file_search_call", "code_interpreter_call", "image_generation_call", "computer_call", "local_shell_call",
+		"mcp_call":
+		return true
+	}
+	return false
+}
 
 func lower(v any) string {
 	s, _ := v.(string)
@@ -947,11 +1032,13 @@ func normalize(p *prepared, response map[string]any, issuer, model string, recov
 	}
 	var texts, thoughts, said []string
 	var messages, encrypted []map[string]any
-	incomplete := unfinished[state]
+	incomplete := unfinished(state)
 	streaming := state == "queued" || state == "in_progress"
 	commentary, final, reasoned := false, false, false
 	out := &reply{exhausted: state == "incomplete" && (reason == "max_output_tokens" || reason == "length")}
 	calls := map[string]int{}
+	callKinds := map[string]string{}
+	callParams := map[string]string{}
 	for index, raw := range output {
 		item, _ := raw.(map[string]any)
 		if item == nil {
@@ -959,7 +1046,7 @@ func normalize(p *prepared, response map[string]any, issuer, model string, recov
 		}
 		kind, _ := item["type"].(string)
 		itemState := lower(item["status"])
-		if unfinished[itemState] && !serverCalls[kind] {
+		if unfinished(itemState) && !serverCalls(kind) {
 			incomplete, streaming = true, true
 		}
 		switch {
@@ -1007,10 +1094,14 @@ func normalize(p *prepared, response map[string]any, issuer, model string, recov
 						Msgf("Native Responses compaction item captured (%d chars encrypted).", len(captured["encrypted_content"].(string)))
 				}
 			}
-		case kind == "custom_tool_call" || kind == "function_call" && !unfinished[itemState]:
+		case (kind == "custom_tool_call" || kind == "function_call") && !unfinished(itemState):
 			call := p.toolCall(item, kind, len(out.calls))
 			if _, seen := calls[call.GetId()]; !seen {
 				calls[call.GetId()] = index
+			}
+			if kind == "custom_tool_call" {
+				callKinds[call.GetId()] = kind
+				callParams[call.GetId()] = cmp.Or(p.customParams[call.GetName()], "input")
 			}
 			out.calls = append(out.calls, call)
 		}
@@ -1052,15 +1143,19 @@ func normalize(p *prepared, response map[string]any, issuer, model string, recov
 	if len(calls) > 0 {
 		out.kept.Calls = calls
 	}
+	if len(callKinds) > 0 {
+		out.kept.CallKinds = callKinds
+		out.kept.CallParams = callParams
+	}
 	only := (len(encrypted) > 0 || len(thoughts) > 0 || reasoned) && text == ""
 	trusted := state == "completed" && issuer != "codex_backend" && issuer != "xai_responses" && !p.hosted.ResponsesDistrustCompletedStatus
 	switch {
+	case out.exhausted:
+		out.finish = "length"
 	case len(out.calls) > 0:
 		out.finish = "tool_calls"
 	case filtered:
 		out.finish = "content_filter"
-	case out.exhausted:
-		out.finish = "length"
 	case leak || streaming || (incomplete || commentary) && !final || only && !trusted:
 		out.finish = "incomplete"
 	default:
@@ -1111,19 +1206,34 @@ func capture(item map[string]any, kind, issuer, model, account string) map[strin
 }
 
 // toolCall converts a Responses output item into a sessionsv1.ToolCall with its original tool name.
+// For custom_tool_call items, freeform text input is wrapped as {"<param>": input} for the harness tool.
 func (p *prepared) toolCall(item map[string]any, kind string, index int) *sessionsv1.ToolCall {
 	name, _ := item["name"].(string)
-	key := "input"
-	if kind == "function_call" {
-		key = "arguments"
+	if original, ok := p.aliases[name]; ok {
+		name = original
 	}
-	arguments, ok := item[key].(string)
-	if !ok {
-		if value, has := item[key]; has {
-			raw, _ := json.Marshal(value)
-			arguments = string(raw)
-		} else {
-			arguments = "{}"
+	var arguments string
+	if kind == "custom_tool_call" {
+		rawInput, ok := item["input"].(string)
+		if !ok {
+			if value, has := item["input"]; has && value != nil {
+				raw, _ := json.Marshal(value)
+				rawInput = string(raw)
+			}
+		}
+		param := cmp.Or(p.customParams[name], "input")
+		encoded, _ := json.Marshal(map[string]any{param: rawInput})
+		arguments = string(encoded)
+	} else {
+		var ok bool
+		arguments, ok = item["arguments"].(string)
+		if !ok {
+			if value, has := item["arguments"]; has {
+				raw, _ := json.Marshal(value)
+				arguments = string(raw)
+			} else {
+				arguments = "{}"
+			}
 		}
 	}
 	call, _ := item["call_id"].(string)
@@ -1133,9 +1243,6 @@ func (p *prepared) toolCall(item map[string]any, kind string, index int) *sessio
 	id = cmp.Or(id, embedded)
 	if id == "" {
 		id = transport.CallID(name, arguments, index)
-	}
-	if original, ok := p.aliases[name]; ok {
-		name = original
 	}
 	return &sessionsv1.ToolCall{Id: id, Name: name, Arguments: arguments}
 }

@@ -92,26 +92,50 @@ const claudeCodePrefix = "You are Claude Code, Anthropic's official CLI for Clau
 // mcpPrefix is applied to tool names on the subscription wire.
 const mcpPrefix = "mcp__"
 
-// Bidirectional tool name aliases for the subscription wire.
-var (
-	wireAliases = map[string]string{"session_search": "chat_history_lookup", "memory": "context_notes"}
-	wireNames   = map[string]string{"chat_history_lookup": "session_search", "context_notes": "memory"}
-)
+// wireAliases returns the subscription wire alias of a tool name, or false if the tool has none.
+func wireAliases(name string) (string, bool) {
+	switch name {
+	case "session_search":
+		return "chat_history_lookup", true
+	case "memory":
+		return "context_notes", true
+	}
+	return "", false
+}
 
-// proseAliases rewrites aliased tool names in system prompts and tool descriptions.
-var proseAliases = []struct {
+// wireNames returns the tool name a subscription wire alias stands for, or false if alias is not one.
+func wireNames(alias string) (string, bool) {
+	switch alias {
+	case "chat_history_lookup":
+		return "session_search", true
+	case "context_notes":
+		return "memory", true
+	}
+	return "", false
+}
+
+// proseAlias rewrites one aliased tool name in prose.
+type proseAlias struct {
 	pattern *regexp.Regexp
 	alias   string
-}{{regexp.MustCompile(`\bsession_search\b`), wireAliases["session_search"]}}
+}
+
+// proseAliases rewrites aliased tool names in system prompts and tool descriptions, compiled on first use.
+var proseAliases = sync.OnceValue(func() []proseAlias {
+	alias, _ := wireAliases("session_search")
+	return []proseAlias{{regexp.MustCompile(`\bsession_search\b`), alias}}
+})
 
 // identitySwaps replaces product and author names in subscription system prompts.
 var identitySwaps = [][2]string{{"Icebath Agent", "Claude Code"}, {"Icebath agent", "Claude Code"}, {provider.IdentityAuthor, "Anthropic"}}
 
-// slug matches standalone icebath-agent mentions in prose.
-var slug = regexp2.MustCompile(`(?<![\w./:@'"` + "`" + `-])icebath-agent(?![\w/@-]|\.\w)`)
+// slug matches standalone icebath-agent mentions in prose, compiled on first use.
+var slug = sync.OnceValue(func() *regexp2.Regexp {
+	return regexp2.MustCompile(`(?<![\w./:@'"` + "`" + `-])icebath-agent(?![\w/@-]|\.\w)`)
+})
 
 func aliasProse(text string) string {
-	for _, p := range proseAliases {
+	for _, p := range proseAliases() {
 		text = p.pattern.ReplaceAllString(text, p.alias)
 	}
 	return text
@@ -122,13 +146,13 @@ func wireNamer(tools []map[string]any) func(string) string {
 	claimed := map[string]bool{}
 	for _, tool := range tools {
 		if name, ok := tool["name"].(string); ok {
-			if _, aliased := wireAliases[name]; !aliased {
+			if _, aliased := wireAliases(name); !aliased {
 				claimed[toMCP(name)] = true
 			}
 		}
 	}
 	return func(name string) string {
-		if alias, ok := wireAliases[name]; ok && !claimed[mcpPrefix+alias] {
+		if alias, ok := wireAliases(name); ok && !claimed[mcpPrefix+alias] {
 			name = alias
 		}
 		return toMCP(name)
@@ -162,7 +186,7 @@ func claudeCodeIdentity(system any, tools []map[string]any, messages []map[strin
 		for _, swap := range identitySwaps {
 			text = strings.ReplaceAll(text, swap[0], swap[1])
 		}
-		if replaced, err := slug.Replace(text, "claude-code", -1, -1); err == nil {
+		if replaced, err := slug().Replace(text, "claude-code", -1, -1); err == nil {
 			text = replaced
 		}
 		block["text"] = aliasProse(text)
@@ -199,7 +223,7 @@ func fromWire(name string, known map[string]bool) string {
 			return candidate
 		}
 	}
-	if original, ok := wireNames[bare]; ok {
+	if original, ok := wireNames(bare); ok {
 		return original
 	}
 	return name

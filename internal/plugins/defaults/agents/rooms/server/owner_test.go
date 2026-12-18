@@ -21,6 +21,8 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/policy"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/room"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/turns"
+	"github.com/nickheyer/icebath/v2/internal/runner"
+	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/sessions/authority"
 	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
 )
@@ -44,13 +46,14 @@ func ownerVerbs(t *testing.T) *Verbs {
 	cfg := config.New(dir)
 	t.Cleanup(func() { cfg.Close() })
 	roomsconfig.Register(cfg)
+	host := runner.New(cfg, nil, &sessions.Registry{}, nil)
 	testFine(t, "loading test settings", cfg.Load())
 	for _, name := range []string{"default", "helper", "reviewer"} {
 		testFine(t, "creating profile "+name, os.MkdirAll(cfg.ProfileDir(name), 0o700))
 	}
 	store := room.New(cfg, nil)
 	t.Cleanup(func() { store.Close() })
-	v := &Verbs{config: cfg, store: store, runtime: turns.New(cfg, store, nil, nil, nil, nil, nil, turns.Helpers{})}
+	v := &Verbs{config: cfg, store: store, runtime: turns.New(cfg, store, host, nil, nil, nil, nil, turns.Helpers{})}
 	v.pump = &Pump{verbs: v, wake: make(chan struct{}, 1)}
 	return v
 }

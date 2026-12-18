@@ -17,6 +17,9 @@ type runner struct {
 	*Agent
 }
 
+// Ships reports that the runner returns no sources of any kind, since it only submits messages for skills.
+func (runner) Ships(skills.Kind) bool { return false }
+
 func (runner) Sources(*config.Config) []skills.Source { return nil }
 
 // Submit queues text with display as the next user message in session id.

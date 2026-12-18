@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"sync"
 
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/types/known/structpb"
@@ -16,7 +17,7 @@ import (
 )
 
 // kind identifies the Hook extension spec.
-var kind = extensions.KindOf(&protocolv1.Hook{})
+var kind = sync.OnceValue(func() string { return extensions.KindOf(&protocolv1.Hook{}) })
 
 type callbacks struct {
 	host *extensions.Extensions
@@ -49,7 +50,7 @@ func (c callbacks) Hooks(cfg *config.Config) []hooks.Hook {
 					}
 					session, _ := fields["session_id"].(string)
 					var result protocolv1.HookResult
-					if err := guest.Call(extensions.ForSession(ctx, session), kind, item.Key, &protocolv1.HookRun{Point: event.Point(), Session: session, Event: payload}, &result,
+					if err := guest.Call(extensions.ForSession(ctx, session), kind(), item.Key, &protocolv1.HookRun{Point: event.Point(), Session: session, Event: payload}, &result,
 						0); err != nil {
 						return nil, err
 					}

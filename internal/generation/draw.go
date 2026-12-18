@@ -2,9 +2,7 @@ package generation
 
 import (
 	"context"
-	"errors"
 	"slices"
-	"strings"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 )
@@ -23,19 +21,14 @@ func (r *Registry) Draw(ctx context.Context, job *Job, request ImageRequest, giv
 	cfg := job.Config
 	service, err := r.Active(cfg, Image)
 	if err != nil {
-		kind := "no_provider_configured"
-		var unregistered *Unregistered
-		if errors.As(err, &unregistered) {
-			kind = "provider_not_registered"
-		}
-		return Drawn{Result: Call{Provider: Chosen(cfg, Image), Prompt: request.Prompt, Aspect: request.Aspect}.Fail(err.Error(), kind), Request: request}
+		return Drawn{Result: Call{Provider: Chosen(cfg, Image), Prompt: request.Prompt, Aspect: request.Aspect}.Fail(err.Error(), ActiveErrorType(err)), Request: request}
 	}
-	if m, ok := given["model"].(string); strings.TrimSpace(request.Model) == "" && ok {
-		request.Model = strings.TrimSpace(m)
+	model, err := service.ResolveModel(ctx, cfg, Image, request.Model, given)
+	if err != nil {
+		return Drawn{Result: Call{Provider: service.Name, Model: service.Model(cfg, Image), Prompt: request.Prompt, Aspect: request.Aspect}.Fail(err.Error(),
+			"invalid_request"), Request: request}
 	}
-	if strings.TrimSpace(request.Model) == "" {
-		request.Model = service.Model(cfg, Image)
-	}
+	request.Model = model
 	takes := service.Images.Takes(cfg)
 	request.Controls = nil
 	for _, name := range Controls {
@@ -60,11 +53,14 @@ func (r *Registry) Draw(ctx context.Context, job *Job, request ImageRequest, giv
 	if result.Provider == "" {
 		result.Provider = service.Name
 	}
+	if result.Model == "" {
+		result.Model = request.Model
+	}
 	return Drawn{Result: result, Request: request}
 }
 
 // Ready reports whether the active service for kind is configured and usable.
 func (r *Registry) Ready(cfg *config.Config, kind Kind) bool {
-	service, err := r.Active(cfg, kind)
-	return err == nil && service.Set(cfg)
+	_, err := r.Active(cfg, kind)
+	return err == nil
 }

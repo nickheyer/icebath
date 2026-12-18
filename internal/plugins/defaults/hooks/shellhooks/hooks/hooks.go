@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -18,7 +19,10 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/hooks"
 	"github.com/nickheyer/icebath/v2/internal/packages"
 	shellconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/shellhooks/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/shellhooks/folders"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Registrant manages shell hooks, hook folders, and outbound webhooks across profiles.
@@ -378,24 +382,88 @@ func (r *Registrant) Find(cfg *config.Config, event, command string) (Spec, bool
 	return Spec{}, false
 }
 
-// Evict drops cached hook state, closes idle outbound webhook connections, and evicts buffered run records for profile name.
-func (r *Registrant) Evict(cfg *config.Config, name string, flush bool) {
-	if name == "" {
-		return
-	}
+// Flush stops the debounced run-record timer for profile name and saves pending records while keeping in-memory approvals and guards.
+func (r *Registrant) Flush(cfg *config.Config, name string) {
+	r.book.evict(runsFile(cfg.In(name)), true)
+}
+
+// Forget drops cached hook state, closes idle outbound webhook connections, and discards buffered run records for profile name.
+func (r *Registrant) Forget(cfg *config.Config, name string) {
 	r.mu.Lock()
 	delete(r.profiles, name)
 	r.mu.Unlock()
 	r.outbound.evict(name)
-	if cfg != nil {
-		r.book.evict(runsFile(cfg.In(name)), flush)
-	}
+	r.book.evict(runsFile(cfg.In(name)), false)
 }
 
-// Close flushes pending outbound webhook deliveries, closes idle HTTP connections, and saves unsaved hook run records.
+// Rename migrates hook folder approvals, in-memory consent, and buffered and saved run records when a profile is renamed from old to
+// renamed.
+func (r *Registrant) Rename(cfg *config.Config, old, renamed string) ([]string, error) {
+	if old == "" || renamed == "" || old == renamed {
+		return nil, nil
+	}
+	oldCfg, newCfg := cfg.In(old), cfg.In(renamed)
+	oldRoot := filepath.Join(oldCfg.ProfileDir(old), folders.Root)
+	newRoot := filepath.Join(newCfg.ProfileDir(renamed), folders.Root)
+	seen := map[string]bool{}
+	var err error
+	if fsx.Exists(Allowlist(newCfg)) {
+		err = r.update(newCfg, func(doc map[string]any) {
+			list, _ := doc["approvals"].([]any)
+			for _, item := range list {
+				entry, ok := item.(map[string]any)
+				if !ok {
+					continue
+				}
+				dir, ok := entry["folder"].(string)
+				if !ok {
+					continue
+				}
+				if moved, inside := reroot(dir, oldRoot, newRoot); inside {
+					entry["folder"] = moved
+					seen[moved] = true
+				}
+			}
+		})
+	}
+	r.mu.Lock()
+	if p := r.profiles[old]; p != nil {
+		delete(r.profiles, old)
+		held := make(map[string]string, len(p.held))
+		for dir, sum := range p.held {
+			if moved, inside := reroot(dir, oldRoot, newRoot); inside {
+				dir = moved
+				seen[moved] = true
+			}
+			held[dir] = sum
+		}
+		taken := make(map[string]string, len(p.taken))
+		for dir, sum := range p.taken {
+			if moved, inside := reroot(dir, oldRoot, newRoot); inside {
+				dir = moved
+				seen[moved] = true
+			}
+			taken[dir] = sum
+		}
+		p.held, p.taken = held, taken
+		p.list, p.found = nil, nil
+		r.profiles[renamed] = p
+	} else if existing := r.profiles[renamed]; existing != nil {
+		existing.list, existing.found = nil, nil
+	}
+	r.mu.Unlock()
+	r.outbound.evict(old)
+	r.book.move(runsFile(oldCfg), runsFile(newCfg), oldRoot, newRoot)
+	var lines []string
+	if n := len(seen); n > 0 {
+		lines = append(lines, "Kept approvals for "+strs.Count(n, "hook folder")+".")
+	}
+	return lines, err
+}
+
+// Close flushes pending outbound webhook deliveries, stops the delivery worker, closes idle HTTP connections, and saves unsaved run records.
 func (r *Registrant) Close() error {
-	r.outbound.flush(flushWait)
-	r.outbound.closeClients()
+	r.outbound.close(flushWait)
 	return r.book.close()
 }
 

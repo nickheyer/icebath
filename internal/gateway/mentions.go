@@ -2,7 +2,6 @@ package gateway
 
 import (
 	"context"
-	"regexp"
 	"slices"
 	"strings"
 	"unicode"
@@ -13,7 +12,7 @@ import (
 const peopleKept = 200
 
 // uncalled matches Markdown code blocks, inline code spans, and links excluded from @mention scanning.
-var uncalled = regexp.MustCompile("(?s)```.*?```|`[^`\n]+`|\\[[^\\]\n]+\\]\\([^)\n]+\\)")
+var uncalled = lazyRegexp("(?s)```.*?```|`[^`\n]+`|\\[[^\\]\n]+\\]\\([^)\n]+\\)")
 
 // met records person as the most recent participant in chat for @mention resolution.
 func (g *Gateway) met(ctx context.Context, link *Link, chat Chat, person Person) {
@@ -105,7 +104,7 @@ func (g *Gateway) calls(ctx context.Context, link *Link, chat Chat, markdown str
 	if len(people) == 0 {
 		return nil
 	}
-	text := uncalled.ReplaceAllStringFunc(markdown, func(span string) string { return strings.Repeat(" ", len(span)) })
+	text := uncalled().ReplaceAllStringFunc(markdown, func(span string) string { return strings.Repeat(" ", len(span)) })
 	var out []Mention
 	for i := 0; i < len(text); i++ {
 		if text[i] != '@' {

@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -186,7 +185,7 @@ func autoTier(request *provider.Request) string {
 		return tier
 	}
 	source := strings.ToLower(strings.TrimSpace(request.Source))
-	if source == "" && cronRun.MatchString(cmp.Or(request.CacheScope, request.SessionID)) {
+	if source == "" && cronRun().MatchString(cmp.Or(request.CacheScope, request.SessionID)) {
 		source = "cron"
 	}
 	if slices.Contains(machinePaced, source) {
@@ -625,12 +624,13 @@ func Forked(scope, tag string) string {
 	return scope + forkScope + tag
 }
 
-var cronRun = regexp.MustCompile(`^(cron_.+)_\d{8}_\d{6}$`)
+// cronRun matches a cron run scope and captures it without its trailing date and time stamp.
+var cronRun = compiled(`^(cron_.+)_\d{8}_\d{6}$`)
 
 // Scope returns the provider cache scope for request (CacheScope or SessionID), stripping cron run timestamps.
 func Scope(request *provider.Request) string {
 	scope := cmp.Or(request.CacheScope, request.SessionID)
-	if m := cronRun.FindStringSubmatch(scope); m != nil {
+	if m := cronRun().FindStringSubmatch(scope); m != nil {
 		return m[1]
 	}
 	return scope

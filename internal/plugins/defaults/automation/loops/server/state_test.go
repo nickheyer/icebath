@@ -1,6 +1,11 @@
 package server
 
-import "testing"
+import (
+	"testing"
+	"time"
+
+	"github.com/nickheyer/icebath/v2/internal/runner"
+)
 
 // Verify that loops and heartbeats migrate to the continuation session unless the continuation already has a loop or heartbeat.
 func TestFollowHandsLoopsOnToTheContinuation(t *testing.T) {
@@ -54,4 +59,40 @@ func TestAdoptTakesTheLoopsOfEarlierSessions(t *testing.T) {
 		t.Fatalf("active wakeup was migrated: before=%+v tip=%+v", before, sets["tip"])
 	}
 	adopt(sets, "tip", nil)
+}
+
+// Verify that ending a claimed loop or heartbeat wakeup with HaltProfile leaves it active and rewinds Fired, Count, and Last.
+func TestProfileHaltRewindsClaimedWakeups(t *testing.T) {
+	loops, cfg, session := loopsAt(t)
+	ctx := t.Context()
+	if _, err := loops.SetLoop(ctx, cfg, session, LoopSpec{Interval: time.Hour, Prompt: "check status"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loops.SetHeartbeat(ctx, cfg, session, time.Hour, "check in", nil); err != nil {
+		t.Fatal(err)
+	}
+	prior := time.Now().Add(-2 * time.Hour).UTC().Truncate(time.Second)
+	now := time.Now().UTC().Truncate(time.Second)
+	if err := loops.storeOf(cfg).Change(ctx, func(sets map[string]*Set) error {
+		loop := sets[session].Loop
+		loop.Fired, loop.Prior, loop.Last = 3, prior, now
+		loop.Awaiting, loop.Claim, loop.Started = true, "loop-move", true
+		beat := sets[session].Heartbeat
+		beat.Count, beat.Prior, beat.Last = 2, prior, now
+		beat.Awaiting, beat.Claim, beat.Started = true, "beat-move", true
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	loops.ended(cfg, wake{session: session, kind: KindLoop, claim: "loop-move"},
+		&runner.Run{State: runner.Stopped, Reply: runner.Reply{Halt: runner.HaltProfile}})
+	loops.ended(cfg, wake{session: session, kind: KindHeartbeat, claim: "beat-move"},
+		&runner.Run{State: runner.Stopped, Reply: runner.Reply{Halt: runner.HaltProfile}})
+	got := stored(t, loops, cfg, session)
+	if got.Loop == nil || got.Loop.Status != active || got.Loop.Fired != 2 || got.Loop.Awaiting || !got.Loop.Last.Equal(prior) {
+		t.Fatalf("loop after profile halt = %+v, want active with Fired=2, Awaiting=false, Last=%v", got.Loop, prior)
+	}
+	if got.Heartbeat == nil || got.Heartbeat.Count != 1 || got.Heartbeat.Awaiting || !got.Heartbeat.Last.Equal(prior) {
+		t.Fatalf("heartbeat after profile halt = %+v, want Count=1, Awaiting=false, Last=%v", got.Heartbeat, prior)
+	}
 }

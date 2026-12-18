@@ -8,9 +8,9 @@ import (
 	"io"
 	"net/http"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/slack-go/slack"
@@ -34,22 +34,26 @@ const (
 	uploadWait  = 1500 * time.Millisecond
 )
 
-// final lists Slack error codes that represent permanent refusals rather than transient failures.
-var final = map[string]bool{"channel_not_found": true, "not_in_channel": true, "is_archived": true, "user_not_found": true,
-	"cannot_dm_bot": true, "restricted_action": true, "message_not_found": true, "thread_not_found": true, "account_inactive": true,
-	"invalid_blocks": true, "msg_too_long": true, "no_text": true, "missing_scope": true, "invalid_auth": true, "token_revoked": true,
-	"not_authed": true, "restricted_action_read_only_channel": true, "restricted_action_thread_only_channel": true,
-	"restricted_action_non_threadable_channel": true, "invalid_name": true, "cant_update_message": true, "cant_delete_message": true,
-	"edit_window_closed": true, "is_inactive": true, "file_not_found": true, "file_deleted": true}
+// final returns the set of Slack error codes that represent permanent refusals rather than transient failures.
+var final = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{"channel_not_found": true, "not_in_channel": true, "is_archived": true, "user_not_found": true,
+		"cannot_dm_bot": true, "restricted_action": true, "message_not_found": true, "thread_not_found": true, "account_inactive": true,
+		"invalid_blocks": true, "msg_too_long": true, "no_text": true, "missing_scope": true, "invalid_auth": true, "token_revoked": true,
+		"not_authed": true, "restricted_action_read_only_channel": true, "restricted_action_thread_only_channel": true,
+		"restricted_action_non_threadable_channel": true, "invalid_name": true, "cant_update_message": true, "cant_delete_message": true,
+		"edit_window_closed": true, "is_inactive": true, "file_not_found": true, "file_deleted": true}
+})
 
-// lost lists Slack error codes proving the app lost a whole conversation for good: it no longer exists or was archived, the app is
-// not in it, the person is gone or takes no direct messages from apps, or the workspace forbids the app to post there.
-var lost = map[string]bool{"channel_not_found": true, "not_in_channel": true, "is_archived": true, "user_not_found": true,
-	"cannot_dm_bot": true, "restricted_action": true, "account_inactive": true, "is_inactive": true}
+// lost returns the set of Slack error codes proving the app lost a whole conversation for good: it no longer exists or was archived,
+// the app is not in it, the user is gone or does not accept direct messages from apps, or the workspace forbids the app to post there.
+var lost = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{"channel_not_found": true, "not_in_channel": true, "is_archived": true, "user_not_found": true,
+		"cannot_dm_bot": true, "restricted_action": true, "account_inactive": true, "is_inactive": true}
+})
 
 // settled wraps permanent Slack API errors as gateway.Refusal so the gateway stops retrying.
 func settled(err error) error {
-	if refused, ok := errors.AsType[slack.SlackErrorResponse](err); ok && final[refused.Err] {
+	if refused, ok := errors.AsType[slack.SlackErrorResponse](err); ok && final()[refused.Err] {
 		return gateway.Refuse(fmt.Errorf("Slack refused request: %s", refused.Err))
 	}
 	return err
@@ -58,14 +62,14 @@ func settled(err error) error {
 // settledSend is settled for a message send: a refusal proving the app lost the conversation is marked gone, so scheduled deliveries
 // stop trying it until it is reached again.
 func settledSend(err error) error {
-	if refused, ok := errors.AsType[slack.SlackErrorResponse](err); ok && lost[refused.Err] {
+	if refused, ok := errors.AsType[slack.SlackErrorResponse](err); ok && lost()[refused.Err] {
 		return gateway.RefuseGone(fmt.Errorf("Slack refused request: %s", refused.Err))
 	}
 	return settled(err)
 }
 
-// escaped escapes &, <, and > for Slack mrkdwn.
-var escaped = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
+// escaped returns the replacer that escapes &, <, and > for Slack mrkdwn.
+var escaped = sync.OnceValue(func() *strings.Replacer { return strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;") })
 
 // called replaces plain display mentions with Slack <@ID> user mentions, longest match first.
 func called(text string, mentions []gateway.Mention) string {
@@ -294,9 +298,16 @@ func (a *app) stage(ctx context.Context, w workspace, file gateway.File, name st
 	return target.FileID, nil
 }
 
-// styles maps gateway button styles to Slack button styles.
-var styles = map[string]slack.Style{gateway.ButtonGo: slack.StylePrimary, gateway.ButtonMain: slack.StylePrimary,
-	gateway.ButtonStop: slack.StyleDanger}
+// buttonStyle returns the Slack button style for a gateway button style, and Slack's default style for any other.
+func buttonStyle(style string) slack.Style {
+	switch style {
+	case gateway.ButtonGo, gateway.ButtonMain:
+		return slack.StylePrimary
+	case gateway.ButtonStop:
+		return slack.StyleDanger
+	}
+	return slack.StyleDefault
+}
 
 // blocks lays out text sections, button rows, and static select menus within Slack's 50-block and 75-character label limits, returning nil when no interactive controls are present.
 func blocks(text string, rows [][]gateway.Button, list []gateway.Button) []slack.Block {
@@ -309,7 +320,7 @@ func blocks(text string, rows [][]gateway.Button, list []gateway.Button) []slack
 		for j, button := range row {
 			key := slack.NewButtonBlockElement(fmt.Sprintf("b%d_%d", i, j), button.Data,
 				slack.NewTextBlockObject(slack.PlainTextType, strs.Fit(button.Label, optionLimit, "..."), true, false))
-			key.URL, key.Style = button.URL, styles[button.Style]
+			key.URL, key.Style = button.URL, buttonStyle(button.Style)
 			keys = append(keys, key)
 		}
 		for start := 0; start < len(keys); start += mostButtons {
@@ -483,14 +494,14 @@ func (a *app) status(ctx context.Context, place gateway.Chat, status string) err
 }
 
 // emojiWritten matches a Slack emoji shortcode with optional colons and skin-tone suffix.
-var emojiWritten = regexp.MustCompile(`^:?([a-z0-9_+'-]+)(?:::(skin-tone-[2-6]))?:?$`)
+var emojiWritten = lazyRegexp(`^:?([a-z0-9_+'-]+)(?:::(skin-tone-[2-6]))?:?$`)
 
 // named resolves Unicode emoji or shortcodes into Slack's reaction name format.
 func named(emoji string) (string, bool) {
 	if name, ok := nameOf(emoji); ok {
 		return name, true
 	}
-	written := emojiWritten.FindStringSubmatch(strings.ToLower(strings.TrimSpace(emoji)))
+	written := emojiWritten().FindStringSubmatch(strings.ToLower(strings.TrimSpace(emoji)))
 	if written == nil {
 		return "", false
 	}
@@ -569,7 +580,7 @@ func (a *app) Thread(ctx context.Context, place gateway.Chat, under, name string
 		title := strs.Filled(strs.Line(name), "A new thread")
 		err := a.through(place, func(w workspace) error {
 			_, ts, err := w.api.PostMessageContext(ctx, place.ID, append(a.posting(gateway.Chat{ID: place.ID}, false),
-				slack.MsgOptionText("*"+escaped.Replace(title)+"*", false))...)
+				slack.MsgOptionText("*"+escaped().Replace(title)+"*", false))...)
 			under = ts
 			return err
 		})
@@ -610,7 +621,7 @@ func (a *app) Rename(ctx context.Context, place gateway.Chat, _, to string) erro
 	if seeded == to {
 		return nil
 	}
-	if _, _, _, err := a.at(place).api.UpdateMessageContext(ctx, place.ID, place.Thread, slack.MsgOptionText("*"+escaped.Replace(to)+"*",
+	if _, _, _, err := a.at(place).api.UpdateMessageContext(ctx, place.ID, place.Thread, slack.MsgOptionText("*"+escaped().Replace(to)+"*",
 		false)); err != nil {
 		return settled(err)
 	}

@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode"
 
 	"github.com/rs/zerolog/log"
@@ -165,8 +167,8 @@ const promotedPollOnly = "Requested foreground timeout {requested}s exceeds the 
 	"process instead of being refused. Do NOT re-run it. This session cannot receive completion notifications, so poll it with " +
 	"process_manage(action=\"poll\", session_id=...) until it exits."
 
-// signalNotes describes fatal termination signals by POSIX signal number.
-var signalNotes = map[int]string{
+// signalNotes describes fatal termination signals by POSIX signal number, "" for a signal without a note.
+var signalNotes = [...]string{
 	3:  "SIGQUIT (quit from keyboard)",
 	4:  "SIGILL (illegal instruction: corrupt binary or wrong architecture)",
 	6:  "SIGABRT (abort: assertion failure, fatal runtime error, or glibc abort)",
@@ -178,6 +180,14 @@ var signalNotes = map[int]string{
 	15: "SIGTERM (terminated: kill/timeout or shutdown requested it to stop)",
 	24: "SIGXCPU (CPU time limit exceeded)",
 	25: "SIGXFSZ (file size limit exceeded)",
+}
+
+// signalNote returns the note for fatal termination signal signum, or "" for a signal without a note.
+func signalNote(signum int) string {
+	if signum < 0 || signum >= len(signalNotes) {
+		return ""
+	}
+	return signalNotes[signum]
 }
 
 // signalNames maps Linux POSIX signal numbers to names.
@@ -192,7 +202,7 @@ func signalExit(code int) string {
 		if signum == 2 {
 			return ""
 		}
-		if note, ok := signalNotes[signum]; ok {
+		if note := signalNote(signum); note != "" {
 			return fmt.Sprintf("Command terminated by signal %d: %s", signum, note)
 		}
 		name := fmt.Sprintf("signal %d", signum)
@@ -201,14 +211,14 @@ func signalExit(code int) string {
 		}
 		return fmt.Sprintf("Command terminated by %s (signal %d)", name, signum)
 	}
-	if note, ok := signalNotes[code-128]; code > 128 && ok {
+	if note := signalNote(code - 128); code > 128 && note != "" {
 		return fmt.Sprintf("Exit code %d usually means the command was terminated by signal %d: %s", code, code-128, note)
 	}
 	return ""
 }
 
-// exitSemantics maps common commands to non-error or informational exit codes.
-var exitSemantics = func() map[string]map[int]string {
+// exitSemantics maps common commands to non-error or informational exit codes, built on first use.
+var exitSemantics = sync.OnceValue(func() map[string]map[int]string {
 	m := map[string]map[int]string{}
 	for _, name := range []string{"grep", "egrep", "fgrep", "rg", "ag", "ack"} {
 		m[name] = map[int]string{1: "No matches found (not an error)"}
@@ -223,9 +233,10 @@ var exitSemantics = func() map[string]map[int]string {
 	m["curl"] = map[int]string{6: "Could not resolve host", 7: "Failed to connect to host", 22: "HTTP response code indicated error (e.g. 404, 500)", 28: "Operation timed out"}
 	m["git"] = map[int]string{1: "Non-zero exit (often normal, e.g. 'git diff' returns 1 when files differ)"}
 	return m
-}()
+})
 
-var segments = regexp.MustCompile(`\s*(?:\|\||&&|[|;])\s*`)
+// segments matches each list or pipe operator between two commands, with the spaces around it.
+var segments = lazyRegexp(`\s*(?:\|\||&&|[|;])\s*`)
 
 // exitMeaning explains signal or non-error exit codes for command, returning "" otherwise.
 func exitMeaning(command string, code int) string {
@@ -235,7 +246,7 @@ func exitMeaning(command string, code int) string {
 	if note := signalExit(code); note != "" {
 		return note
 	}
-	parts := segments.Split(command, -1)
+	parts := segments().Split(command, -1)
 	last := parts[len(parts)-1]
 	base := ""
 	for _, word := range strings.Fields(strings.TrimSpace(last)) {
@@ -244,21 +255,20 @@ func exitMeaning(command string, code int) string {
 			break
 		}
 	}
-	return exitSemantics[base][code]
+	return exitSemantics()[base][code]
 }
 
 // hintScan caps the output prefix scanned for failure recovery hints.
 const hintScan = 4000
 
-// missingHints provides suggestions when python or pip is invoked without a version suffix.
-var missingHints = map[string]string{
-	"python": "This system has no bare `python`. Use `python3`, or the project venv's interpreter (e.g. .venv/bin/python).",
-	"pip":    "This system has no bare `pip`. Use `pip3`, `python3 -m pip`, or the project venv's pip (e.g. .venv/bin/pip).",
-}
-
+// missingHint suggests what to run instead of a command that was not found, with a dedicated suggestion for python or pip invoked without
+// a version suffix.
 func missingHint(name string) string {
-	if hint, ok := missingHints[name]; ok {
-		return hint
+	switch name {
+	case "python":
+		return "This system has no bare `python`. Use `python3`, or the project venv's interpreter (e.g. .venv/bin/python)."
+	case "pip":
+		return "This system has no bare `pip`. Use `pip3`, `python3 -m pip`, or the project venv's pip (e.g. .venv/bin/pip)."
 	}
 	return "`" + name + "` is not installed or not on PATH. Verify with `which " + name + "`, then install it or use an absolute path instead of retrying the same command."
 }
@@ -279,16 +289,18 @@ func quoted(pattern, message string) outputHint {
 	}}
 }
 
-// outputHints lists output error patterns in priority order.
-var outputHints = []outputHint{
-	quoted(`Unknown JSON field: "?(\w+)`, "The installed gh does not support the JSON field '{0}'. The valid field list is printed in the output above, so retry using only fields from that list."),
-	quoted(`(?m)^CONFLICT |Automatic merge failed|needs merge`, "Git merge conflict. Do not retry this command. Resolve the conflicted files listed above (edit, then `git add`), then continue (`git rebase --continue` / commit the merge), or abort with `--abort`."),
-	{regexp.MustCompile(`(?:bash: line \d+: |bash: |sh: \d*:? ?)?([\w.+-]+): command not found`), func(groups []string) string { return missingHint(groups[1]) }},
-	quoted(`(?:ModuleNotFoundError|ImportError): No module named '?([\w.]+)`, "Python cannot import '{0}'. Most often the wrong interpreter is running: activate the project venv (e.g. `source .venv/bin/activate`) or invoke its python directly. Only pip install if the package is genuinely absent from that venv."),
-	quoted(`(?:fatal|error):.*?'([^']+)' already exists`, "'{0}' already exists, so retrying unchanged will keep failing. Reuse it, choose another name, or delete it first if it is genuinely stale."),
-	quoted(`API rate limit|was submitted too quickly`, "GitHub API rate limit hit, so immediate retries will keep failing. Continue with other work and retry this operation later."),
-	quoted(`Permission denied|EACCES`, "Permission denied. Check the target path's ownership/mode (`ls -la`) and prefer a user-writable location. Only escalate to sudo if the task genuinely requires it."),
-}
+// outputHints lists output error patterns in priority order, compiled on first use.
+var outputHints = sync.OnceValue(func() []outputHint {
+	return []outputHint{
+		quoted(`Unknown JSON field: "?(\w+)`, "The installed gh does not support the JSON field '{0}'. The valid field list is printed in the output above, so retry using only fields from that list."),
+		quoted(`(?m)^CONFLICT |Automatic merge failed|needs merge`, "Git merge conflict. Do not retry this command. Resolve the conflicted files listed above (edit, then `git add`), then continue (`git rebase --continue` / commit the merge), or abort with `--abort`."),
+		{regexp.MustCompile(`(?:bash: line \d+: |bash: |sh: \d*:? ?)?([\w.+-]+): command not found`), func(groups []string) string { return missingHint(groups[1]) }},
+		quoted(`(?:ModuleNotFoundError|ImportError): No module named '?([\w.]+)`, "Python cannot import '{0}'. Most often the wrong interpreter is running: activate the project venv (e.g. `source .venv/bin/activate`) or invoke its python directly. Only pip install if the package is genuinely absent from that venv."),
+		quoted(`(?:fatal|error):.*?'([^']+)' already exists`, "'{0}' already exists, so retrying unchanged will keep failing. Reuse it, choose another name, or delete it first if it is genuinely stale."),
+		quoted(`API rate limit|was submitted too quickly`, "GitHub API rate limit hit, so immediate retries will keep failing. Continue with other work and retry this operation later."),
+		quoted(`Permission denied|EACCES`, "Permission denied. Check the target path's ownership/mode (`ls -la`) and prefer a user-writable location. Only escalate to sudo if the task genuinely requires it."),
+	}
+})
 
 // exitHint returns recovery guidance for special shell exit codes (126, 137, 124).
 func exitHint(code, ceiling int) string {
@@ -305,14 +317,14 @@ func exitHint(code, ceiling int) string {
 
 // wrapperCd matches bash's error for the wrapper's own `builtin cd -- <cwd> || exit 126`, run before a command that may not fall back
 // (an explicit workdir). The shell path may start with a drive letter, and bash localizes "line N: " ("Zeile 2: ", "ligne 2 : ").
-var wrapperCd = regexp.MustCompile(`^(?:[A-Za-z]:)?[^:\n]*: (?:[^:\n]+ \d+ ?: )?cd: (.+): ([^:\n]+)$`)
+var wrapperCd = lazyRegexp(`^(?:[A-Za-z]:)?[^:\n]*: (?:[^:\n]+ \d+ ?: )?cd: (.+): ([^:\n]+)$`)
 
 // wrapperCdHint explains an exit 126 whose last output line is the wrapper's failed cd: the command never ran, and the working directory
 // is the problem, so the chmod hint for 126 would send the model after the wrong file.
 func wrapperCdHint(output string) string {
 	last := strings.TrimRightFunc(strs.Tail(output, hintScan), unicode.IsSpace)
 	last = last[strings.LastIndexByte(last, '\n')+1:]
-	m := wrapperCd.FindStringSubmatch(last)
+	m := wrapperCd().FindStringSubmatch(last)
 	if m == nil {
 		return ""
 	}
@@ -329,7 +341,7 @@ func failureHint(code int, output string, ceiling int) string {
 	}
 	window := strs.Head(output, hintScan)
 	if window != "" {
-		for _, hint := range outputHints {
+		for _, hint := range outputHints() {
 			if groups := hint.pattern.FindStringSubmatch(window); groups != nil {
 				if text := hint.message(groups); text != "" {
 					return text
@@ -346,16 +358,17 @@ var maskingNotes = [2]string{
 	"exit_code 0 here is the `||` fallback's status (echo/true), NOT the status from the command before it, and the output contains failure indicators. Treat this run as FAILED until proven otherwise: re-run the command bare to get its real exit code.",
 }
 
+// Patterns that tell when a success exit code may hide a failure, compiled on first use.
 var (
-	orFallback   = regexp.MustCompile(`\|\|\s*(?:echo\b|printf\b|true\b|:\s|:$)`)
-	pipeConsumer = regexp.MustCompile(`\|\s*(?:tail|head|cat|tee|less|more|wc|sort|uniq)\b[^|]*$`)
+	orFallback   = lazyRegexp(`\|\|\s*(?:echo\b|printf\b|true\b|:\s|:$)`)
+	pipeConsumer = lazyRegexp(`\|\s*(?:tail|head|cat|tee|less|more|wc|sort|uniq)\b[^|]*$`)
 	// Strong failure indicators from common build and test tools.
-	failureShapes = regexp.MustCompile(`(?:error\[E\d+\]|error: could not compile|error: aborting due to|Traceback \(most recent call last\)|(?m:^(?:=+ )?\d+ failed)|(?m:^FAILED (?:\S+::|\S+\.py))|compilation terminated\.|npm ERR!|BUILD FAILED|Build FAILED|FAILED: |(?m:^make(?:\[\d+\])?: \*\*\*))`)
+	failureShapes = lazyRegexp(`(?:error\[E\d+\]|error: could not compile|error: aborting due to|Traceback \(most recent call last\)|(?m:^(?:=+ )?\d+ failed)|(?m:^FAILED (?:\S+::|\S+\.py))|compilation terminated\.|npm ERR!|BUILD FAILED|Build FAILED|FAILED: |(?m:^make(?:\[\d+\])?: \*\*\*))`)
 )
 
 // readonly lists commands that may print error-like text during normal non-failing runs.
-var readonly = map[string]bool{"grep": true, "rg": true, "ag": true, "find": true, "ls": true, "cat": true, "head": true, "tail": true, "jq": true,
-	"awk": true, "sed": true, "strings": true, "zcat": true, "journalctl": true, "dmesg": true, "echo": true, "printf": true}
+var readonly = []string{"grep", "rg", "ag", "find", "ls", "cat", "head", "tail", "jq", "awk", "sed", "strings", "zcat", "journalctl", "dmesg",
+	"echo", "printf"}
 
 // head extracts the primary command name after any leading environment assignments.
 func head(command string) string {
@@ -369,20 +382,20 @@ func head(command string) string {
 
 // pipedToConsumer reports whether command ends in a trailing output-consumer pipe.
 func pipedToConsumer(command string) bool {
-	loc := pipeConsumer.FindStringIndex(command)
+	loc := pipeConsumer().FindStringIndex(command)
 	return loc != nil && !(loc[0] > 0 && command[loc[0]-1] == '|') && !(loc[0]+1 < len(command) && command[loc[0]+1] == '|')
 }
 
 // maskedSuccess warns if an exit code 0 likely masks an upstream failure in a pipeline or fallback.
 func maskedSuccess(command, output string) string {
 	window := strs.Head(output, hintScan)
-	if command == "" || window == "" || readonly[head(command)] || !failureShapes.MatchString(window) {
+	if command == "" || window == "" || slices.Contains(readonly, head(command)) || !failureShapes().MatchString(window) {
 		return ""
 	}
 	switch {
 	case pipedToConsumer(command):
 		return maskingNotes[0]
-	case orFallback.MatchString(command):
+	case orFallback().MatchString(command):
 		return maskingNotes[1]
 	}
 	return ""

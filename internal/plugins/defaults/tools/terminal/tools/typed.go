@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 
@@ -635,8 +636,8 @@ func typed(sent, data string, around surroundings) *typing {
 		}
 	}
 	// Simulate canonical terminal line discipline with and without line limits, plus any stty overrides.
-	e.out.plain, e.out.plainFrom = plainLines(runes, start, standard)
-	unlimited := standard
+	e.out.plain, e.out.plainFrom = plainLines(runes, start, standard())
+	unlimited := standard()
 	unlimited.limit = 0
 	disciplines := []discipline{unlimited}
 	if e.tty != nil {
@@ -2360,36 +2361,38 @@ func (e *editing) action(s *edit, b binding, keys []key) []step {
 	return e.function(s.clone(), b.function, keys)
 }
 
-// functionKeys maps readline function and zle widget names to equivalent emacs key sequences.
-var functionKeys = map[string]string{
-	"beginning-of-line": "\x01", "end-of-line": "\x05", "forward-char": "\x06", "backward-char": "\x02", "forward-word": "\x1bf",
-	"backward-word": "\x1bb", "shell-forward-word": "\x1bf", "shell-backward-word": "\x1bb", "emacs-forward-word": "\x1bf",
-	"emacs-backward-word": "\x1bb", "clear-screen": "\x0c", "accept-line": "\r", "previous-history": "\x10", "next-history": "\x0e",
-	"up-history": "\x10", "down-history": "\x0e", "up-line-or-history": "\x10", "down-line-or-history": "\x0e",
-	"up-line-or-search": "\x10", "down-line-or-search": "\x0e", "up-line-or-beginning-search": "\x10", "down-line-or-beginning-search": "\x0e",
-	"history-search-backward": "\x10", "history-search-forward": "\x0e", "history-substring-search-backward": "\x10",
-	"history-substring-search-forward": "\x0e", "history-beginning-search-backward": "\x10", "history-beginning-search-forward": "\x0e",
-	"beginning-of-history": "\x1b<", "end-of-history": "\x1b>", "beginning-of-buffer-or-history": "\x1b<", "end-of-buffer-or-history": "\x1b>",
-	"reverse-search-history": "\x12", "history-incremental-search-backward": "\x12", "history-incremental-pattern-search-backward": "\x12",
-	"non-incremental-reverse-search-history": "\x1bp", "non-incremental-forward-search-history": "\x1bn", "yank-nth-arg": "\x1b\x19",
-	"yank-last-arg": "\x1b.", "insert-last-argument": "\x1b.", "insert-last-word": "\x1b.", "operate-and-get-next": "\x0f",
-	"accept-line-and-down-history": "\x0f", "history-expand-line": "\x1b^", "expand-history": "\x1b^", "shell-expand-line": "\x1b\x05",
-	"delete-char": "\x04", "backward-delete-char": "\x7f", "vi-backward-delete-char": "\x7f", "transpose-chars": "\x14",
-	"transpose-words": "\x1bt", "upcase-word": "\x1bu", "up-case-word": "\x1bu", "downcase-word": "\x1bl", "down-case-word": "\x1bl",
-	"capitalize-word": "\x1bc", "kill-line": "\x0b", "backward-kill-line": "\x18\x7f", "kill-word": "\x1bd", "backward-kill-word": "\x1b\x7f",
-	"shell-kill-word": "\x1bd", "shell-backward-kill-word": "\x1b\x7f", "delete-horizontal-space": "\x1b\\", "yank": "\x19", "yank-pop": "\x1by",
-	"complete": "\t", "menu-complete": "\t", "menu-complete-backward": "\t", "complete-filename": "\t", "complete-username": "\t",
-	"complete-variable": "\t", "complete-hostname": "\t", "complete-command": "\t", "glob-complete-word": "\t", "glob-expand-word": "\t",
-	"expand-or-complete": "\t", "complete-word": "\t", "expand-or-complete-prefix": "\t", "menu-expand-or-complete": "\t",
-	"insert-completions": "\x1b*", "delete-char-or-list": "\x04", "start-kbd-macro": "\x18(", "end-kbd-macro": "\x18)", "call-last-kbd-macro": "\x18e", "abort": "\x07", "send-break": "\x07",
-	"undo": "\x1f", "revert-line": "\x1br", "set-mark": "\x00", "set-mark-command": "\x00", "exchange-point-and-mark": "\x18\x18",
-	"character-search": "\x1d", "character-search-backward": "\x1b\x1d", "insert-comment": "\x1b#", "pound-insert": "\x1b#",
-	"self-insert-unmeta": "", "redraw-current-line": "", "possible-completions": "", "list-choices": "", "possible-filename-completions": "",
-	"possible-username-completions": "", "possible-variable-completions": "", "possible-hostname-completions": "",
-	"possible-command-completions": "", "glob-list-expansions": "", "print-last-kbd-macro": "", "display-shell-version": "",
-	"dump-functions": "", "dump-variables": "", "dump-macros": "", "skip-csi-sequence": "", "redisplay": "", "tilde-expand": "",
-	"beep": "", "undefined-key": "", "clear-display": "",
-}
+// functionKeys maps readline function and zle widget names to equivalent emacs key sequences, built on first use.
+var functionKeys = sync.OnceValue(func() map[string]string {
+	return map[string]string{
+		"beginning-of-line": "\x01", "end-of-line": "\x05", "forward-char": "\x06", "backward-char": "\x02", "forward-word": "\x1bf",
+		"backward-word": "\x1bb", "shell-forward-word": "\x1bf", "shell-backward-word": "\x1bb", "emacs-forward-word": "\x1bf",
+		"emacs-backward-word": "\x1bb", "clear-screen": "\x0c", "accept-line": "\r", "previous-history": "\x10", "next-history": "\x0e",
+		"up-history": "\x10", "down-history": "\x0e", "up-line-or-history": "\x10", "down-line-or-history": "\x0e",
+		"up-line-or-search": "\x10", "down-line-or-search": "\x0e", "up-line-or-beginning-search": "\x10", "down-line-or-beginning-search": "\x0e",
+		"history-search-backward": "\x10", "history-search-forward": "\x0e", "history-substring-search-backward": "\x10",
+		"history-substring-search-forward": "\x0e", "history-beginning-search-backward": "\x10", "history-beginning-search-forward": "\x0e",
+		"beginning-of-history": "\x1b<", "end-of-history": "\x1b>", "beginning-of-buffer-or-history": "\x1b<", "end-of-buffer-or-history": "\x1b>",
+		"reverse-search-history": "\x12", "history-incremental-search-backward": "\x12", "history-incremental-pattern-search-backward": "\x12",
+		"non-incremental-reverse-search-history": "\x1bp", "non-incremental-forward-search-history": "\x1bn", "yank-nth-arg": "\x1b\x19",
+		"yank-last-arg": "\x1b.", "insert-last-argument": "\x1b.", "insert-last-word": "\x1b.", "operate-and-get-next": "\x0f",
+		"accept-line-and-down-history": "\x0f", "history-expand-line": "\x1b^", "expand-history": "\x1b^", "shell-expand-line": "\x1b\x05",
+		"delete-char": "\x04", "backward-delete-char": "\x7f", "vi-backward-delete-char": "\x7f", "transpose-chars": "\x14",
+		"transpose-words": "\x1bt", "upcase-word": "\x1bu", "up-case-word": "\x1bu", "downcase-word": "\x1bl", "down-case-word": "\x1bl",
+		"capitalize-word": "\x1bc", "kill-line": "\x0b", "backward-kill-line": "\x18\x7f", "kill-word": "\x1bd", "backward-kill-word": "\x1b\x7f",
+		"shell-kill-word": "\x1bd", "shell-backward-kill-word": "\x1b\x7f", "delete-horizontal-space": "\x1b\\", "yank": "\x19", "yank-pop": "\x1by",
+		"complete": "\t", "menu-complete": "\t", "menu-complete-backward": "\t", "complete-filename": "\t", "complete-username": "\t",
+		"complete-variable": "\t", "complete-hostname": "\t", "complete-command": "\t", "glob-complete-word": "\t", "glob-expand-word": "\t",
+		"expand-or-complete": "\t", "complete-word": "\t", "expand-or-complete-prefix": "\t", "menu-expand-or-complete": "\t",
+		"insert-completions": "\x1b*", "delete-char-or-list": "\x04", "start-kbd-macro": "\x18(", "end-kbd-macro": "\x18)", "call-last-kbd-macro": "\x18e", "abort": "\x07", "send-break": "\x07",
+		"undo": "\x1f", "revert-line": "\x1br", "set-mark": "\x00", "set-mark-command": "\x00", "exchange-point-and-mark": "\x18\x18",
+		"character-search": "\x1d", "character-search-backward": "\x1b\x1d", "insert-comment": "\x1b#", "pound-insert": "\x1b#",
+		"self-insert-unmeta": "", "redraw-current-line": "", "possible-completions": "", "list-choices": "", "possible-filename-completions": "",
+		"possible-username-completions": "", "possible-variable-completions": "", "possible-hostname-completions": "",
+		"possible-command-completions": "", "glob-list-expansions": "", "print-last-kbd-macro": "", "display-shell-version": "",
+		"dump-functions": "", "dump-variables": "", "dump-macros": "", "skip-csi-sequence": "", "redisplay": "", "tilde-expand": "",
+		"beep": "", "undefined-key": "", "clear-display": "",
+	}
+})
 
 // function executes a named readline function or zle widget on state s.
 func (e *editing) function(s *edit, name string, keys []key) []step {
@@ -2481,7 +2484,7 @@ func (e *editing) function(s *edit, name string, keys []key) []step {
 		}
 		return out
 	}
-	text, ok := functionKeys[name]
+	text, ok := functionKeys()[name]
 	if !ok {
 		// Unrecognized function or custom zle widget; mark simulation lost.
 		e.out.lost = true
@@ -2985,20 +2988,20 @@ type discipline struct {
 	limit                                                        int
 }
 
-// standard is the default terminal line discipline (N_TTY 4095-byte limit on Linux/Android, MAX_CANON 1023 elsewhere).
-var standard = func() discipline {
+// standard returns the default terminal line discipline (N_TTY 4095-byte limit on Linux/Android, MAX_CANON 1023 elsewhere).
+func standard() discipline {
 	limit := 4095
 	if runtime.GOOS != "linux" && runtime.GOOS != "android" {
 		limit = 1023
 	}
 	return discipline{erase: 0x7f, kill: 0x15, werase: 0x17, lnext: 0x16, intr: 0x03, quit: 0x1c, susp: 0x1a, eof: 0x04, eol: -1, eol2: -1,
 		limit: limit}
-}()
+}
 
 // stty updates the simulated line discipline and readline bindings from stty arguments,
 // returning false for unsupported mode changes (such as raw or -icanon).
 func (e *editing) stty(args []string) bool {
-	tty := standard
+	tty := standard()
 	if e.tty != nil {
 		tty = *e.tty
 	}
@@ -3012,7 +3015,7 @@ func (e *editing) stty(args []string) bool {
 			"-iutf8":
 			continue
 		case "sane", "cooked":
-			tty = standard
+			tty = standard()
 			continue
 		case "rows", "cols", "columns", "line", "min", "time":
 			i++

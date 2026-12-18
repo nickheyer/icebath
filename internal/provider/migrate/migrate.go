@@ -73,22 +73,39 @@ func (l landers) kind(v migrate.Provider) (provider.Spec, string) {
 	return provider.Spec{}, "This build has no provider kind supporting a custom address."
 }
 
-// held finds an existing profile provider matching spec and address, including disabled providers.
+// moved returns the address a provider of spec keeps to serve address: address itself for a kind that takes any address, and for a
+// fixed-address kind an address it owns on a host other than its default address's, such as a regional host or another of the vendor's
+// services, which the default address does not reach. It is empty when the kind's default address serves address.
+func moved(spec provider.Spec, address string) string {
+	address = strings.TrimRight(strings.TrimSpace(address), "/")
+	switch {
+	case spec.Own():
+		return address
+	case address == "" || !spec.Owns(address) || httpx.BaseHost(address) == httpx.BaseHost(spec.BaseURL):
+		return ""
+	case !strings.Contains(address, "://"):
+		return "https://" + address
+	}
+	return address
+}
+
+// held finds an existing profile provider of spec serving v's address, including disabled providers. A provider of a kind that takes any
+// address serves the same address, and a provider of a fixed-address kind serves v when both keep the same address or both use the kind's
+// default address. An import without an address is served by any provider of its kind.
 func (l landers) held(cfg *config.Config, spec provider.Spec, v migrate.Provider) (provider.Instance, bool) {
+	at := moved(spec, v.Address)
 	for _, instance := range l.providers.Every(cfg) {
-		if instance.Spec.Name != spec.Name {
-			continue
-		}
-		if !spec.Own() || v.Address == "" || strings.TrimRight(instance.Spec.BaseURL, "/") == strings.TrimRight(v.Address, "/") {
+		if instance.Spec.Name == spec.Name && (strings.TrimSpace(v.Address) == "" || moved(spec, instance.Spec.BaseURL) == at) {
 			return instance, true
 		}
 	}
 	return provider.Instance{}, false
 }
 
-// keyVariable picks the env var name for an imported provider key.
+// keyVariable picks the env var name for an imported provider key: the kind's own variable for a provider at the kind's default address,
+// otherwise the source's variable or one named after the provider.
 func keyVariable(spec provider.Spec, v migrate.Provider, id string) string {
-	if names := spec.KeyEnvNames(); len(names) > 0 && !spec.Own() {
+	if names := spec.KeyEnvNames(); len(names) > 0 && moved(spec, v.Address) == "" && !spec.Own() {
 		return names[0]
 	}
 	if v.Variable != "" && config.EnvName(v.Variable) {
@@ -208,9 +225,19 @@ func (l landers) land(ctx context.Context, cfg *config.Config, thing migrate.Thi
 	instance, held := l.held(cfg, spec, v)
 	landed := migrate.Landed{Did: migrate.Merged}
 	if !held {
-		id, title, address := "", "", ""
-		if spec.Own() {
+		id, title, address := "", "", moved(spec, v.Address)
+		switch {
+		case spec.Own():
 			id, title, address = migrate.Slug(v.Name, ""), v.Title, v.Address
+		case address != "":
+			// A provider kept at another of the kind's addresses takes the imported provider's name, which tells it apart from the kind's
+			// provider at its default address.
+			title = strs.Filled(v.Title, v.Name)
+		}
+		taken := func(key string) bool { return cfg.View(providerconfig.Key).View(key).Exists() }
+		if id != "" && taken(id) {
+			// Another provider already holds the imported provider's name, so the import takes the next free one after it.
+			id = providerconfig.KeyOf(id, spec.Name, taken)
 		}
 		added, err := l.providers.Add(cfg, spec.Name, id, title, address)
 		if err != nil {

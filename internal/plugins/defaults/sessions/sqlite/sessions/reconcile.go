@@ -139,12 +139,12 @@ func signatureOf(path string) signature {
 }
 
 // browseScans tracks per-file scan locks and file signatures after timed-out integrity checks,
-// keyed by resolved database path.
-var browseScans = struct {
+// keyed by resolved database path. Each map is made by its first entry.
+var browseScans struct {
 	sync.Mutex
 	locks map[string]*sync.Mutex
 	slow  map[string]signature
-}{locks: map[string]*sync.Mutex{}, slow: map[string]signature{}}
+}
 
 // scanLock returns the per-file mutex used during browse integrity checks and schema reconciliation.
 func scanLock(path string) *sync.Mutex {
@@ -154,9 +154,20 @@ func scanLock(path string) *sync.Mutex {
 	lock, ok := browseScans.locks[key]
 	if !ok {
 		lock = &sync.Mutex{}
+		if browseScans.locks == nil {
+			browseScans.locks = map[string]*sync.Mutex{}
+		}
 		browseScans.locks[key] = lock
 	}
 	return lock
+}
+
+// noteSlow records mark as the signature of the database at key whose integrity check ran over budget. Caller must hold browseScans.
+func noteSlow(key string, mark signature) {
+	if browseScans.slow == nil {
+		browseScans.slow = map[string]signature{}
+	}
+	browseScans.slow[key] = mark
 }
 
 // SchemaDrift describes missing schema tables or columns using a read-only connection without creating the file.
@@ -711,7 +722,7 @@ func verifyClean(ctx context.Context, path string, tooSlow func() error) (signat
 	problem, err := integrityProblem(ctx, path, newBrowseBudget(sessions.BrowseReconcileBudget))
 	if errors.Is(err, errOverBudget) {
 		browseScans.Lock()
-		browseScans.slow[key] = mark
+		noteSlow(key, mark)
 		browseScans.Unlock()
 		return signature{}, tooSlow()
 	}

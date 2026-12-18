@@ -1,9 +1,9 @@
 package redact
 
 import (
-	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 
@@ -17,7 +17,7 @@ import (
 // open PEM/PGP/PuTTY key blocks, or control-split fragments), so buffering it ensures streamed frames stay prefix-stable.
 //
 // Settled text is re-redacted incrementally over a bounded lookback window so streaming cost stays linear.
-// Lengths below count runes; functions accept and return byte offsets.
+// Lengths below count runes. Functions accept and return byte offsets.
 
 const (
 	// Max runes before text end or an open value start to search for an open label.
@@ -78,19 +78,19 @@ func holdLabels(prefix, end string) string {
 
 var (
 	// Open label with a value running to text end.
-	openTail = regexp2.MustCompile(pyCase(holdLabels("", `\z`)), regexp2.IgnoreCase)
+	openTail = sync.OnceValue(func() *regexp2.Regexp { return compile2(holdLabels("", `\z`), regexp2.IgnoreCase) })
 	// Same open label pattern anchored at search start.
-	openTailAt = regexp2.MustCompile(pyCase(holdLabels(`\G`, `\z`)), regexp2.IgnoreCase)
+	openTailAt = sync.OnceValue(func() *regexp2.Regexp { return compile2(holdLabels(`\G`, `\z`), regexp2.IgnoreCase) })
 	// Open label prefixes without end anchor (to locate candidate starts).
-	openHead = regexp2.MustCompile(pyCase(holdLabels("", "")), regexp2.IgnoreCase)
+	openHead = sync.OnceValue(func() *regexp2.Regexp { return compile2(holdLabels("", ""), regexp2.IgnoreCase) })
 	// Multiline-value openers (Cookie: or password=) allowing spaces in values.
-	lineOpener = regexp2.MustCompile(pyCase(`(?<![`+pyWord+`])(?:(?:set-)?cookie:|(?:password|pwd)[ \t]*=)`), regexp2.IgnoreCase)
+	lineOpener = compiled2(`(?<![`+pyWord+`])(?:(?:set-)?cookie:|(?:password|pwd)[ \t]*=)`, regexp2.IgnoreCase)
 	// Partial or full private-key BEGIN header (excludes certificates and public keys).
-	pemHold = regexp.MustCompile(`-----BEGIN(?:[A-Z0-9 ]*-{0,4}\z|[A-Z0-9 ]*PRIVATE KEY[A-Z ]*-----)`)
+	pemHold = compiled(`-----BEGIN(?:[A-Z0-9 ]*-{0,4}\z|[A-Z0-9 ]*PRIVATE KEY[A-Z ]*-----)`)
 	// Key block END line.
-	pemEnd = regexp.MustCompile(`-----END[A-Z0-9 ]*-----`)
+	pemEnd = compiled(`-----END[A-Z0-9 ]*-----`)
 	// Open PuTTY Private-Lines header and body lines running to text end.
-	ppkOpen = regexp.MustCompile(`\APrivate-Lines:[ \t]*\p{Nd}*[ \t]*` +
+	ppkOpen = compiled(`\APrivate-Lines:[ \t]*\p{Nd}*[ \t]*` +
 		`(?:(?:\r?\n|\\r\\n|\\n)[ \t]*(?:\p{Nd}+[|:\t][ \t]*)?[A-Za-z0-9+/=]*[ \t]*)*\z`)
 )
 
@@ -125,7 +125,7 @@ func Settled(text, scrubbed string, done bool, scrub func(string) string) (strin
 	}
 	start := lookbackStart(text, upto)
 	if done {
-		// Values longer than lookback may span upto; reach back to line start at completion.
+		// Values longer than lookback may span upto, so reach back to line start at completion.
 		start = min(start, strings.LastIndexByte(text[:upto], '\n')+1)
 	}
 	if settled <= start {
@@ -159,7 +159,7 @@ func settledEnd(text string, scrub func(string) string) int {
 		end = min(end, tail)
 	}
 	blockLo := runesBack(text, n, settleBlock)
-	if ppk := strings.LastIndex(text[blockLo:], "Private-Lines:"); ppk >= 0 && ppkOpen.MatchString(text[blockLo+ppk:]) {
+	if ppk := strings.LastIndex(text[blockLo:], "Private-Lines:"); ppk >= 0 && ppkOpen().MatchString(text[blockLo+ppk:]) {
 		end = min(end, blockLo+ppk)
 	}
 	if run := controlRun(text, runesBack(text, n, settleTail)); run >= 0 && run < end {
@@ -266,7 +266,7 @@ func endsInLiteral(view string, literals []string) bool {
 // or of a trailing partial "-----BEGIN" header, or -1 if none.
 func openKeyBlock(text string, lo, end int) int {
 	for from := lo; from < len(text); {
-		found := pemHold.FindStringIndex(text[from:])
+		found := pemHold().FindStringIndex(text[from:])
 		if found == nil {
 			break
 		}
@@ -274,7 +274,7 @@ func openKeyBlock(text string, lo, end int) int {
 		if start >= end {
 			break
 		}
-		if closing := pemEnd.FindStringIndex(text[stop:]); closing == nil || stop+closing[1] > end {
+		if closing := pemEnd().FindStringIndex(text[stop:]); closing == nil || stop+closing[1] > end {
 			return start
 		}
 		from = stop
@@ -318,15 +318,15 @@ func longTokenHead(text string, tokenStart int, scrub func(string) string) bool 
 // Searches within settleTail runes of end and before each anchor in openAnchors so long values stay O(1) per tick.
 func openTailStart(text string, end int) int {
 	tailLo := runesBack(text, end, settleTail)
-	best := searchIn(openTail, text, tailLo, end)
+	best := searchIn(openTail(), text, tailLo, end)
 	for _, anchor := range openAnchors(text, end) {
 		lo, hi := runesBack(text, anchor, settleTail), min(runesAhead(text, anchor, 1), tailLo)
 		for lo < hi {
-			head := searchIn(openHead, text, lo, min(end, runesAhead(text, hi, settleLabel)))
+			head := searchIn(openHead(), text, lo, min(end, runesAhead(text, hi, settleLabel)))
 			if head < 0 || head >= hi {
 				break
 			}
-			if searchIn(openTailAt, text, head, end) >= 0 {
+			if searchIn(openTailAt(), text, head, end) >= 0 {
 				if best < 0 || head < best {
 					best = head
 				}
@@ -373,8 +373,9 @@ func lastLineOpener(text string, lo, end int) int {
 	}
 	base := runesBack(text, lo, 1)
 	last := -1
-	m, _ := lineOpener.FindStringMatchStartingAt(text[base:end], lo-base)
-	for ; m != nil; m, _ = lineOpener.FindNextMatch(m) {
+	opener := lineOpener()
+	m, _ := opener.FindStringMatchStartingAt(text[base:end], lo-base)
+	for ; m != nil; m, _ = opener.FindNextMatch(m) {
 		start, _ := m.ByteRange()
 		last = base + start
 	}

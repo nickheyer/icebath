@@ -15,11 +15,16 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
+
 var (
-	// applicationProfile matches the resource type of an application inference profile ARN.
-	applicationProfile = regexp.MustCompile(`:application-inference-profile/`)
-	// arnRegion matches the region of a Bedrock ARN.
-	arnRegion = regexp.MustCompile(`(?i)^arn:[^:]+:bedrock:([a-z0-9-]+):`)
+	// applicationProfile matches the resource type of an application inference profile ARN, compiled on first use.
+	applicationProfile = lazyRegexp(`:application-inference-profile/`)
+	// arnRegion matches the region of a Bedrock ARN, compiled on first use.
+	arnRegion = lazyRegexp(`(?i)^arn:[^:]+:bedrock:([a-z0-9-]+):`)
 )
 
 // inference caches the foundation models application inference profiles stand for.
@@ -31,7 +36,7 @@ type inference struct {
 // foundation returns the foundation model the application inference profile model stands for, asking the control plane of the route's
 // region once and caching the answer. It returns model itself when model is not such a profile or the control plane cannot be asked.
 func (p *inference) foundation(ctx context.Context, client *http.Client, route provider.Route, model string) string {
-	if !applicationProfile.MatchString(model) {
+	if !applicationProfile().MatchString(model) {
 		return model
 	}
 	p.mu.Lock()
@@ -44,7 +49,7 @@ func (p *inference) foundation(ctx context.Context, client *http.Client, route p
 	}
 	p.mu.Unlock()
 	region := cmp.Or(route.Region, bedrockconfig.RegionOf(route.BaseURL), bedrockconfig.DefaultRegion)
-	if m := arnRegion.FindStringSubmatch(model); m != nil {
+	if m := arnRegion().FindStringSubmatch(model); m != nil {
 		region = m[1]
 	}
 	base := bedrockconfig.ControlURL(region)

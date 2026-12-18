@@ -1,10 +1,10 @@
 package web
 
 import (
-	"regexp"
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"golang.org/x/text/cases"
@@ -14,17 +14,17 @@ import (
 )
 
 // urlHead matches the scheme, authority (group 1), and path of a URL.
-var urlHead = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.\-]*://([^/?#]*)[^?#]*`)
+var urlHead = lazyRegexp(`^[A-Za-z][A-Za-z0-9+.\-]*://([^/?#]*)[^?#]*`)
 
 var (
 	// wordChunk matches a lowercase word (2-20 letters) or short number (2-4 digits) in a slug.
-	wordChunk = regexp.MustCompile(`^(?:[a-z]{2,20}|[0-9]{2,4})$`)
+	wordChunk = lazyRegexp(`^(?:[a-z]{2,20}|[0-9]{2,4})$`)
 	// extension matches a trailing file extension on a word slug.
-	extension = regexp.MustCompile(`^[a-z0-9]{1,5}$`)
+	extension = lazyRegexp(`^[a-z0-9]{1,5}$`)
 )
 
 // separators strips slug and secret delimiters before substring comparison.
-var separators = strings.NewReplacer("-", "", "_", "", ".", "")
+var separators = sync.OnceValue(func() *strings.Replacer { return strings.NewReplacer("-", "", "_", "", ".", "") })
 
 const (
 	// heldLeast is the minimum folded length for matching a stored secret.
@@ -51,7 +51,7 @@ func carries(form string, h *held) bool {
 	if len(matches) == 0 {
 		return false
 	}
-	head := urlHead.FindStringSubmatchIndex(form)
+	head := urlHead().FindStringSubmatchIndex(form)
 	if head == nil {
 		return true
 	}
@@ -93,7 +93,7 @@ func slug(token, after string) bool {
 	}
 	base := token[:dot]
 	return !strings.Contains(base, ".") && (after == "" || after == "/" || after == "?" || after == "#") &&
-		extension.MatchString(token[dot+1:]) && wordy(base)
+		extension().MatchString(token[dot+1:]) && wordy(base)
 }
 
 // wordy reports whether the body after "sk-" consists of at least two lowercase-word or short-number segments.
@@ -107,8 +107,9 @@ func wordy(token string) bool {
 		return false
 	}
 	word := false
+	chunkPattern := wordChunk()
 	for _, chunk := range chunks {
-		if !wordChunk.MatchString(chunk) {
+		if !chunkPattern.MatchString(chunk) {
 			return false
 		}
 		word = word || len(chunk) >= 3 && 'a' <= chunk[0] && chunk[0] <= 'z'
@@ -118,7 +119,7 @@ func wordy(token string) bool {
 
 // fold removes delimiters and applies Unicode case folding for secret comparison.
 func fold(text string) string {
-	return cases.Fold().String(separators.Replace(text))
+	return cases.Fold().String(separators().Replace(text))
 }
 
 // held indexes folded profile secrets (vault fills, secret sources, and env vars) on first use.

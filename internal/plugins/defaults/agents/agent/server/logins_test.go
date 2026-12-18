@@ -655,3 +655,60 @@ func TestAccountWaitsArmedLifecycle(t *testing.T) {
 		t.Fatal("armed = true after fire")
 	}
 }
+
+// TestCarryWaitsSurvivesUnwritableFileAndProfileMove verifies that carryWaits re-arms the timer when saving the waits file fails,
+// and that Agent.Profile moves an armed wait to the target profile so later compaction preserves it.
+func TestCarryWaitsSurvivesUnwritableFileAndProfileMove(t *testing.T) {
+	t.Run("unwritable waits file still re-arms under next", func(t *testing.T) {
+		g := ledgered(t, false)
+		_ = g.run(t)
+		w := armedWait{Session: g.id, Profile: "default", Provider: "acme", At: time.Now().Add(time.Hour), Owner: g.a.processKey()}
+		g.a.arm(w)
+
+		// A directory at the waits path forces fsx.UpdateJSON to fail on every platform.
+		_ = os.Remove(g.a.waitsPath("default"))
+		if err := os.MkdirAll(g.a.waitsPath("default"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		next := g.id + "-next"
+		g.a.carryWaits("default", g.id, next)
+		if g.a.waits.armed(g.id) {
+			t.Fatal("previous session wait is still armed after carryWaits")
+		}
+		if !g.a.waits.armed(next) {
+			t.Fatal("next session wait was dropped when waits file update failed")
+		}
+	})
+
+	t.Run("profile switch moves wait file and carryWaits preserves it", func(t *testing.T) {
+		g := ledgered(t, false)
+		_ = g.run(t)
+		if err := os.MkdirAll(g.cfg.ProfileDir("work"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		w := armedWait{Session: g.id, Profile: "default", Provider: "acme", At: time.Now().Add(time.Hour), Owner: g.a.processKey()}
+		persistWait(g.a, w)
+		g.a.arm(w)
+
+		if _, err := g.a.Profile(t.Context(), g.id, "work"); err != nil {
+			t.Fatalf("Profile switch to work failed: %v", err)
+		}
+		if len(readWaits(t, g.a, "default")) != 0 {
+			t.Fatalf("default profile still has wait after move: %v", readWaits(t, g.a, "default"))
+		}
+		workWaits := readWaits(t, g.a, "work")
+		if len(workWaits) != 1 || workWaits[0].Session != g.id || workWaits[0].Profile != "work" {
+			t.Fatalf("work profile waits after move = %+v, want session %q in profile work", workWaits, g.id)
+		}
+
+		next := g.id + "-next"
+		g.a.carryWaits("work", g.id, next)
+		if !g.a.waits.armed(next) {
+			t.Fatal("next session wait is not armed after carryWaits following profile switch")
+		}
+		workWaits = readWaits(t, g.a, "work")
+		if len(workWaits) != 1 || workWaits[0].Session != next {
+			t.Fatalf("work profile waits after carryWaits = %+v, want session %q", workWaits, next)
+		}
+	})
+}

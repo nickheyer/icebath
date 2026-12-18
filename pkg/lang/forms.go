@@ -68,7 +68,7 @@ func Ordinal(n int) Arg { return Arg{kind: "ordinal", n: float64(n)} }
 func Copy(name, english string) Arg { return Arg{kind: "copy", name: name, english: english} }
 
 // String formats the argument in English.
-func (a Arg) String() string { return a.in(English) }
+func (a Arg) String() string { return a.in(English()) }
 
 // in formats the argument for l.
 func (a Arg) in(l *Language) string {

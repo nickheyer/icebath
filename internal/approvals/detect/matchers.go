@@ -110,36 +110,36 @@ var (
 
 var (
 	// Matches a pipe or process substitution feeding a shell or stdin interpreter through groupings and launchers.
-	pipeSink = regexp2.MustCompile(dialect(`\G(?:\|&?\s*|>\(\s*)(?:[({]\s*+)*+`+pipeWrappers+`(?:`+pipeShellToken+`|`+pipeInterpreterToken+`)`),
+	pipeSink = python(`\G(?:\|&?\s*|>\(\s*)(?:[({]\s*+)*+`+pipeWrappers+`(?:`+pipeShellToken+`|`+pipeInterpreterToken+`)`,
 		regexp2.IgnoreCase)
 	// Matches a bare or path-qualified shell immediately after a pipe on raw text (so carrier payloads remain detected).
-	pipeBareSink = regexp2.MustCompile(dialect(`\G\|\s*(?:[/\w]*/)?(?:`+shells+`)(?:\s|$|-c)`), regexp2.IgnoreCase)
+	pipeBareSink = python(`\G\|\s*(?:[/\w]*/)?(?:`+shells+`)(?:\s|$|-c)`, regexp2.IgnoreCase)
 	// Matches non-executing lookup flags mentioning a shell (command -v, sudo -l/--list, excluding -p values like sudo -pl).
 	// sudo flag letters come from the shell wrapper table, so -ul (user "l") is not treated as a listing flag.
-	pipeLookupOnly = regexp2.MustCompile(dialect(`\G`+pipePathPrefix+`(?:command\s+-[a-zA-Z]*[vV]|sudo\s+(?:-(?-i:[`+
-		regexp.QuoteMeta(shell.FlagLetters("sudo"))+`])*l|--list))\b`), regexp2.IgnoreCase)
+	pipeLookupOnly = python(`\G`+pipePathPrefix+`(?:command\s+-[a-zA-Z]*[vV]|sudo\s+(?:-(?-i:[`+
+		regexp.QuoteMeta(shell.FlagLetters("sudo"))+`])*l|--list))\b`, regexp2.IgnoreCase)
 	// Pipe, |&, or >( operator with trailing whitespace.
-	pipeOperator = regexp2.MustCompile(dialect(`\|&?\s*|>\(\s*`), regexp2.None)
+	pipeOperator = python(`\|&?\s*|>\(\s*`, regexp2.None)
 	// Pipe operator excluding || logical OR.
-	pipeOnlyOperator = regexp2.MustCompile(dialect(`(?<!\|)\|(?!\|)&?\s*|>\(\s*`), regexp2.None)
+	pipeOnlyOperator = python(`(?<!\|)\|(?!\|)&?\s*|>\(\s*`, regexp2.None)
 )
 
 // pipeRemoteToShell reports whether text pipes curl or wget output into a shell or stdin interpreter.
 func pipeRemoteToShell(l shell.Lexer, text string) bool {
 	rt := runesOf(text)
-	fetch := rt.find(fetchWriter, 0, len(rt.r))
+	fetch := rt.find(fetchWriter(), 0, len(rt.r))
 	if fetch == nil {
 		return false
 	}
 	from := matchEnd(&fetch.Capture)
-	if scanPipe(rt, from, pipeBareSink, pipeOperator, false) {
+	if scanPipe(rt, from, pipeBareSink(), pipeOperator(), false) {
 		return true
 	}
 	widened := rt
 	if !hasCarrier(l, text) {
 		widened = runesOf(blankProse(l, text))
 	}
-	return scanPipe(widened, widened.index(rt.at[from]), pipeSink, pipeOnlyOperator, true)
+	return scanPipe(widened, widened.index(rt.at[from]), pipeSink(), pipeOnlyOperator(), true)
 }
 
 // scanPipe checks whether sink matches at any operator starting from rune offset pos, skipping lookup-only sinks when lookup is true.
@@ -147,7 +147,7 @@ func scanPipe(rt *runeText, pos int, sink, operator *regexp2.Regexp, lookup bool
 	n := len(rt.r)
 	for op := rt.find(operator, pos, n); op != nil; op = rt.find(operator, pos, n) {
 		pos = matchEnd(&op.Capture)
-		if rt.find(sink, op.RuneIndex, n) != nil && !(lookup && rt.find(pipeLookupOnly, pos, n) != nil) {
+		if rt.find(sink, op.RuneIndex, n) != nil && !(lookup && rt.find(pipeLookupOnly(), pos, n) != nil) {
 			return true
 		}
 	}
@@ -432,7 +432,7 @@ func globSet(set []rune) string {
 }
 
 // Matches cmd /c or cmd /k invocations.
-var cmdScript = regexp2.MustCompile(dialect(`\Acmd(?:\.exe)?\s+/[ck]\b`), regexp2.IgnoreCase|regexp2.Singleline)
+var cmdScript = python(`\Acmd(?:\.exe)?\s+/[ck]\b`, regexp2.IgnoreCase|regexp2.Singleline)
 
 // quotedLauncher reports whether command name at start of variant executes quoted text as code: PowerShell/Windows launchers, eval/source
 // carriers, shells, or wrappers that pass a string to a shell under any option interpretation.
@@ -455,7 +455,7 @@ func quotedTextExecuted(l shell.Lexer, variant string, re *regexp2.Regexp) bool 
 			continue
 		}
 		segment := lowerKeepingFlags(l.CommandAt(variant, ws.Start))
-		if name == "cmd" && !matches(cmdScript, segment) {
+		if name == "cmd" && !matches(cmdScript(), segment) {
 			continue
 		}
 		if matches(re, segment) {

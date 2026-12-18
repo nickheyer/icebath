@@ -1,9 +1,12 @@
 package termsetup
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -343,7 +346,7 @@ func TestOtherTerminals(t *testing.T) {
 				"Add :GlobalKeyMap:0xd-0x40000-0x24 dict", "-c", "Add :GlobalKeyMap:0xd-0x40000-0x24:Action integer 10", "-c",
 				"Add :GlobalKeyMap:0xd-0x40000-0x24:Text string [13;5u", copied}) ||
 			!slices.Equal(plan.Changes[3].Run, []string{"defaults", "import", itermApp, copied}) || plan.Changes[3].Backup != backup ||
-			plan.Changes[4].Path != copied {
+			plan.Changes[4].Path != copied || !plan.Changes[4].Cleanup {
 			t.Fatalf("plan %+v", plan)
 		}
 		if elsewhere := Setup(find("iterm2"), system("linux", nil, nil, nil)); elsewhere.Refused == "" {
@@ -402,4 +405,31 @@ func TestOtherTerminals(t *testing.T) {
 			}
 		}
 	})
+}
+
+// TestApplyRunsCleanupOnFailure verifies that trailing Cleanup removals still run when an earlier change fails.
+func TestApplyRunsCleanupOnFailure(t *testing.T) {
+	dir := t.TempDir()
+	temp := filepath.Join(dir, "temp.plist")
+	if err := os.WriteFile(temp, []byte("temp"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	kept := filepath.Join(dir, "kept.plist")
+	if err := os.WriteFile(kept, []byte("kept"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	plan := Plan{Changes: []Change{
+		{Run: []string{filepath.Join(dir, "missing-command")}},
+		{Path: kept},
+		{Path: temp, Cleanup: true},
+	}}
+	if err := Apply(context.Background(), plan); err == nil {
+		t.Fatal("expected Apply to fail on missing command")
+	}
+	if _, err := os.Stat(temp); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("expected Cleanup file to be removed, stat err = %v", err)
+	}
+	if _, err := os.Stat(kept); err != nil {
+		t.Fatalf("expected non-cleanup file to remain untouched, stat err = %v", err)
+	}
 }

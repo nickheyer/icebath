@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 )
@@ -36,8 +37,10 @@ const (
 )
 
 // Fixed byte sizes for scalar event stream header types.
-var headerSizes = map[byte]int{headerTrue: 0, headerFalse: 0, headerByte: 1, headerShort: 2, headerInteger: 4, headerLong: 8, headerTimestamp: 8,
-	headerUUID: 16}
+var headerSizes = sync.OnceValue(func() map[byte]int {
+	return map[byte]int{headerTrue: 0, headerFalse: 0, headerByte: 1, headerShort: 2, headerInteger: 4, headerLong: 8, headerTimestamp: 8,
+		headerUUID: 16}
+})
 
 // EventMessage represents one decoded frame in an AWS event stream.
 type EventMessage struct {
@@ -73,11 +76,13 @@ func (e *FrameReadError) Error() string {
 }
 
 // exceptionStatus maps the exception types of AWS event streams to HTTP status codes.
-var exceptionStatus = map[string]int{
-	"accessdeniedexception": 403, "conflictexception": 400, "internalserverexception": 500, "modelerrorexception": 424,
-	"modelnotreadyexception": 429, "modelstreamerrorexception": 424, "modeltimeoutexception": 408, "resourcenotfoundexception": 404,
-	"servicequotaexceededexception": 400, "serviceunavailableexception": 503, "throttlingexception": 429, "validationexception": 400,
-}
+var exceptionStatus = sync.OnceValue(func() map[string]int {
+	return map[string]int{
+		"accessdeniedexception": 403, "conflictexception": 400, "internalserverexception": 500, "modelerrorexception": 424,
+		"modelnotreadyexception": 429, "modelstreamerrorexception": 424, "modeltimeoutexception": 408, "resourcenotfoundexception": 404,
+		"servicequotaexceededexception": 400, "serviceunavailableexception": 503, "throttlingexception": 429, "validationexception": 400,
+	}
+})
 
 // Exception converts an exception or error frame into a StreamError, or returns nil for event frames.
 func (m *EventMessage) Exception(header http.Header) *StreamError {
@@ -95,7 +100,7 @@ func (m *EventMessage) Exception(header http.Header) *StreamError {
 	default:
 		return nil
 	}
-	status, ok := exceptionStatus[strings.ToLower(kind)]
+	status, ok := exceptionStatus()[strings.ToLower(kind)]
 	if !ok {
 		status = 400
 	}
@@ -157,6 +162,7 @@ func (s *EventStream) Next() (*EventMessage, error) {
 
 // eventHeaders decodes a frame's typed header block.
 func eventHeaders(data []byte) ([]EventHeader, error) {
+	sizes := headerSizes()
 	var out []EventHeader
 	short := func(what string) error {
 		return &FrameReadError{Kind: "InvalidHeaders", Detail: "headers block ends inside " + what}
@@ -171,7 +177,7 @@ func eventHeaders(data []byte) ([]EventHeader, error) {
 		i += size
 		kind := data[i]
 		i++
-		n, fixed := headerSizes[kind]
+		n, fixed := sizes[kind]
 		if !fixed {
 			if kind != headerBytes && kind != headerString {
 				return nil, &FrameReadError{Kind: "InvalidHeaders", Detail: fmt.Sprintf("header %q has unknown value type %d", name, kind)}

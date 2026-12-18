@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
 	tea "charm.land/bubbletea/v2"
 	"connectrpc.com/connect/v2"
@@ -22,6 +23,11 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
+
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 // Skills per skill hub page
 const hubPage = 50
@@ -265,7 +271,7 @@ func (s *screen) hubCells(r hubRow, pages int32) []string {
 	}
 	// Combine registry label with trust level when distinct.
 	said := registry(r.skill.GetLabel())
-	if trust := trustWords[r.skill.GetTrust()]; trust != "" && !strings.EqualFold(trust, said) {
+	if trust := trustWords()[r.skill.GetTrust()]; trust != "" && !strings.EqualFold(trust, said) {
 		said += " · " + trust
 	}
 	if r.skill.GetInstalled() {
@@ -325,7 +331,7 @@ func (s *screen) installByName(reload func() tea.Cmd) tea.Cmd {
 	fields := []cards.Field{
 		{ID: "skill", Label: "Skill", Required: true, Help: "Skill name, identifier, or SKILL.md URL."},
 		{ID: "folder", Label: "Folder", Check: func(typed string) string {
-			if typed = strings.TrimSpace(typed); typed != "" && !categoryName.MatchString(typed) {
+			if typed = strings.TrimSpace(typed); typed != "" && !categoryName().MatchString(typed) {
 				return "lower case letters, digits, -, _ and /"
 			}
 			return ""
@@ -388,7 +394,7 @@ func (s *screen) inspected(out tui.Output, identifier string, final *skillsv1.In
 		return tui.Outcome{Err: errors.New("Skill " + plain(identifier) + " was not found in any registry.")}
 	}
 	from := "From " + cmp.Or(registry(skill.GetLabel()), plain(skill.GetSource())) + "."
-	if trust := trustWords[skill.GetTrust()]; trust != "" {
+	if trust := trustWords()[skill.GetTrust()]; trust != "" {
 		from += " " + trust + "."
 	}
 	out.Line(plain(skill.GetName()), tui.ToneStep)
@@ -472,13 +478,13 @@ func (s *screen) stage(w wanted, after func() tea.Cmd) tea.Cmd {
 	})
 }
 
-// Valid skill slug pattern for URL-installed skills
-var skillName = regexp.MustCompile(`^[a-z][a-z0-9_-]*$`)
+// Valid skill slug pattern for URL-installed skills, compiled on first use
+var skillName = lazyRegexp(`^[a-z][a-z0-9_-]*$`)
 
 // Prompts for a skill name when a SKILL.md URL has no name, then restarts staging.
 func (s *screen) askName(w wanted, pending *skillsv1.Pending, after func() tea.Cmd) tea.Cmd {
 	field := cards.Field{Label: "Name", Check: func(typed string) string {
-		if !skillName.MatchString(strings.TrimSpace(typed)) {
+		if !skillName().MatchString(strings.TrimSpace(typed)) {
 			return "Use lowercase letters, digits, -, and _, starting with a letter."
 		}
 		return ""
@@ -589,7 +595,7 @@ func (s *screen) pickCategory(pending *skillsv1.Pending, done func(category stri
 			return done(choice.ID)
 		}
 		field := cards.Field{Label: "Folder", Check: func(typed string) string {
-			if !categoryName.MatchString(strings.TrimSpace(typed)) {
+			if !categoryName().MatchString(strings.TrimSpace(typed)) {
 				return "lower case letters, digits, -, _ and /"
 			}
 			return ""
@@ -610,8 +616,8 @@ func categoryChoices(pending *skillsv1.Pending) []tui.Choice {
 	return append(choices, tui.Choice{ID: fresh, Title: "New folder"})
 }
 
-// Valid skill category path pattern
-var categoryName = regexp.MustCompile(`^[a-z][a-z0-9_/-]*$`)
+// Valid skill category path pattern, compiled on first use
+var categoryName = lazyRegexp(`^[a-z][a-z0-9_/-]*$`)
 
 // Discards any pending staged installs when the screen closes.
 func (s *screen) discardWaiting() tea.Cmd {

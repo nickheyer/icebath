@@ -20,22 +20,34 @@ import (
 // bootStep is how often a server still starting asks systemd for more start time, and the margin each request adds.
 const bootStep = 30 * time.Second
 
-// booting extends systemd's start deadline while a Type=notify start is still progressing, until the server reports ready or closes.
-// It extends only while icebath's own startup watchdog is on, because that watchdog ends a start that stops progressing; without it
-// systemd's own start timeout stays the bound.
+// booting extends systemd's start deadline while a Type=notify start is still progressing, until the server reports ready, the context
+// the start runs under ends or the server closes. It extends only while icebath's own startup watchdog is on, because that watchdog ends
+// a start that stops progressing. Without it systemd's own start timeout stays the bound.
 type booting struct {
-	stop chan struct{}
-	once sync.Once
+	mu sync.Mutex
+	// Ends the requests, nil until Boot starts them
+	stop context.CancelFunc
+	// Set once the server reported ready or closed, so Boot starts nothing after it
+	over bool
+	work sync.WaitGroup
 }
 
-// startBoot begins extending the start deadline when systemd waits for this process to report ready.
-func (s *Server) startBoot() *booting {
-	b := &booting{stop: make(chan struct{})}
+// Boot begins asking systemd for more start time when systemd waits for this server to report ready. A server calls it as its start
+// begins, before its profile loads: loading, the container hand-over and the restart-loop backoff can outlast systemd's default start
+// timeout while the startup watchdog still lets the start go on. The requests end when the server reports ready, when ctx ends or at
+// Close, which waits for them. A process that never serves never calls it.
+func (s *Server) Boot(ctx context.Context) {
 	if strings.TrimSpace(os.Getenv("NOTIFY_SOCKET")) == "" {
-		b.once.Do(func() { close(b.stop) })
-		return b
+		return
 	}
-	go func() {
+	b := &s.boot
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.over || b.stop != nil {
+		return
+	}
+	ctx, b.stop = context.WithCancel(ctx)
+	b.work.Go(func() {
 		tick := time.NewTicker(bootStep)
 		defer tick.Stop()
 		for {
@@ -43,20 +55,24 @@ func (s *Server) startBoot() *booting {
 				proc.ExtendStart(2 * bootStep)
 			}
 			select {
-			case <-b.stop:
+			case <-ctx.Done():
 				return
 			case <-tick.C:
 			}
 		}
-	}()
-	return b
+	})
 }
 
-// end stops extending the start deadline.
+// end stops the start time requests for good and waits for the one under way to finish.
 func (b *booting) end() {
-	if b != nil {
-		b.once.Do(func() { close(b.stop) })
+	b.mu.Lock()
+	b.over = true
+	stop := b.stop
+	b.mu.Unlock()
+	if stop != nil {
+		stop()
 	}
+	b.work.Wait()
 }
 
 // startupWatched reports whether icebath's startup watchdog guards this start.
@@ -68,8 +84,10 @@ func (s *Server) startupWatched() bool {
 	return told || s.config.GetBool(launchconfig.StartupWatchdog)
 }
 
-// notifyReady tells systemd the server is serving and feeds its watchdog until ctx ends, then reports stopping once.
-func (s *Server) notifyReady(ctx context.Context, address net.Addr) {
+// notifyReady tells systemd the server is serving, feeds its watchdog until ctx ends and reports stopping once ctx ends. The returned
+// function, which Serve runs as it returns, ends the feed, reports stopping when ctx has not ended yet and waits for both, so neither
+// outlives Serve.
+func (s *Server) notifyReady(ctx context.Context, address net.Addr) (stop func()) {
 	s.boot.end()
 	interval, watched := proc.WatchdogInterval()
 	ready := "READY=1\nSTATUS=icebath serving at " + address.String()
@@ -79,12 +97,23 @@ func (s *Server) notifyReady(ctx context.Context, address net.Addr) {
 		watched = false
 	}
 	if !proc.Notify(ready) {
-		return
+		return func() {}
 	}
+	unfed := func() {}
 	if watched {
-		go s.feed(ctx, interval, probeAddress(address))
+		fed, unfeed := context.WithCancel(ctx)
+		var feeding sync.WaitGroup
+		feeding.Go(func() { s.feed(fed, interval, probeAddress(address)) })
+		unfed = func() {
+			unfeed()
+			feeding.Wait()
+		}
 	}
-	context.AfterFunc(ctx, func() { proc.Notify("STOPPING=1") })
+	stopping := whenDone(ctx, func() { proc.Notify("STOPPING=1") })
+	return func() {
+		unfed()
+		stopping()
+	}
 }
 
 // feed sends WATCHDOG=1 at half the interval while each tick wakes on time and the server answers its own liveness probe. A late tick

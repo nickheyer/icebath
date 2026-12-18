@@ -5,8 +5,10 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -139,6 +141,11 @@ func (s *Service) receive(ctx context.Context, cfg *config.Config, name string, 
 		if err == nil {
 			journal.update(keeping, entry, func(r *Received) { r.Status, r.Reason, r.Code = statusHeld, heldReason, http.StatusAccepted })
 			return http.StatusAccepted, answered{status: statusHeld, reason: heldReason}.body(id)
+		}
+		if errors.Is(err, errHeldFull) {
+			result := answered{code: http.StatusServiceUnavailable, status: statusRefused, reason: errHeldFull.Error()}
+			journal.update(keeping, entry, func(r *Received) { r.Status, r.Reason, r.Code = result.status, result.reason, result.code })
+			return result.code, result.body(id)
 		}
 		log.Warn().Str("webhook", hook.Name).Err(err).Msg("Failed to queue webhook event while paused")
 		result := answered{code: http.StatusServiceUnavailable, status: statusFailed, reason: "Failed to queue the paused event. Retry the request."}
@@ -380,20 +387,40 @@ func (s *Service) dispatch(event *arrival, text string) (*runner.Run, error) {
 	return s.host.Dispatch(s.host.Context(), s.request(event, text), nil)
 }
 
-// settled evaluates the newest event in a coalesced group against the current route definition (or queues it if paused) and
-// updates every journal entry in the group. Re-evaluating from the stored request ensures route changes made while coalescing apply.
+// retryGroup re-queues a coalesced group with exponential backoff up to coalesce_max_wait.
+func (s *Service) retryGroup(group *pending) bool {
+	if s.groups == nil {
+		return false
+	}
+	after, ok := retryWait(group, time.Now())
+	if !ok {
+		return false
+	}
+	return s.groups.retry(group, after)
+}
+
+// settled evaluates a coalesced group directly without retry tracking.
 func (s *Service) settled(event *arrival, count int, superseded []string) {
+	s.settle(&pending{event: event, count: count, superseded: superseded})
+}
+
+// settle evaluates the newest event in a coalesced group against the current route definition (or queues it if paused) and
+// updates every journal entry in the group. Re-evaluating from the stored request ensures route changes made while coalescing apply.
+func (s *Service) settle(group *pending) {
+	event, count, superseded := group.event, group.count, group.superseded
 	// The journal keeps the outcome even when icebath is shutting down.
 	keeping := context.Background()
 	journal := journalOf(event.cfg)
 	fail := func(code int, status, why string) {
-		for _, entry := range append(superseded, event.entry) {
+		for _, entry := range append(slices.Clip(superseded), event.entry) {
 			journal.update(keeping, entry, func(r *Received) { r.Code, r.Status, r.Reason = code, status, why })
 		}
 	}
 	hooks, err := s.routes(keeping, event.cfg)
 	if err != nil {
-		fail(http.StatusServiceUnavailable, statusFailed, "Failed to load webhooks before coalesced events ran.")
+		if !s.retryGroup(group) {
+			fail(http.StatusServiceUnavailable, statusFailed, "Failed to load webhooks before coalesced events ran.")
+		}
 		return
 	}
 	current := hooks[normalName(event.hook.Name)]
@@ -419,8 +446,16 @@ func (s *Service) settled(event *arrival, count int, superseded []string) {
 	const outdated = "Superseded by a newer event in the same group."
 	if s.paused(event.profile) {
 		if err := s.holdCount(event.cfg, current, event.header, event.body, event.id, event.entry, count); err != nil {
+			if errors.Is(err, errHeldFull) {
+				if !s.retryGroup(group) {
+					fail(http.StatusServiceUnavailable, statusRefused, errHeldFull.Error())
+				}
+				return
+			}
 			log.Warn().Str("webhook", current.Name).Err(err).Msg("Failed to queue coalesced webhook events while paused")
-			fail(http.StatusServiceUnavailable, statusFailed, "Failed to queue coalesced events while paused.")
+			if !s.retryGroup(group) {
+				fail(http.StatusServiceUnavailable, statusFailed, "Failed to queue coalesced events while paused.")
+			}
 			return
 		}
 		older(statusIgnored, outdated)

@@ -6,9 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
-	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
 	"github.com/santhosh-tekuri/jsonschema/v6/kind"
@@ -17,10 +17,10 @@ import (
 )
 
 // English localizer for jsonschema fallback error messages.
-var printer = message.NewPrinter(language.English)
+var printer = sync.OnceValue(func() *message.Printer { return message.NewPrinter(language.English) })
 
 // Matches bare identifier property names formatted with dot notation.
-var bare = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+var bare = lazyRegexp(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 // Misfit validates value against schema and returns a human-readable error message, or "" if valid.
 func Misfit(schema map[string]any, value any) string {
@@ -85,15 +85,16 @@ func where(location []string) string {
 		return "it"
 	}
 	var b strings.Builder
+	barePattern := bare()
 	for i, token := range location {
 		switch {
 		case isIndex(token):
 			b.WriteByte('[')
 			b.WriteString(token)
 			b.WriteByte(']')
-		case bare.MatchString(token) && i == 0:
+		case barePattern.MatchString(token) && i == 0:
 			b.WriteString(token)
-		case bare.MatchString(token):
+		case barePattern.MatchString(token):
 			b.WriteByte('.')
 			b.WriteString(token)
 		default:
@@ -195,5 +196,5 @@ func said(e *jsonschema.ValidationError) string {
 	case *kind.FalseSchema:
 		return fmt.Sprintf("%s is not allowed", at)
 	}
-	return at + ": " + e.ErrorKind.LocalizedString(printer)
+	return at + ": " + e.ErrorKind.LocalizedString(printer())
 }

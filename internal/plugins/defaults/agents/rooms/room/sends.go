@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strconv"
 
 	"github.com/rs/zerolog/log"
@@ -30,9 +31,8 @@ const (
 
 // sendStatuses enumerates valid delivery status values; sendBlocked marks permanent rejections on a route until evidence changes.
 var (
-	sendStatuses = map[string]bool{SendPending: true, SendAcked: true, SendRejected: true, SendReauthorize: true, SendInvalidAck: true,
-		SendLineage: true, SendInvalid: true}
-	sendBlocked = map[string]bool{SendRejected: true, SendReauthorize: true, SendInvalidAck: true, SendLineage: true, SendInvalid: true}
+	sendStatuses = []string{SendPending, SendAcked, SendRejected, SendReauthorize, SendInvalidAck, SendLineage, SendInvalid}
+	sendBlocked  = []string{SendRejected, SendReauthorize, SendInvalidAck, SendLineage, SendInvalid}
 )
 
 // Stage prepares work evidence for delivery to installation over route once the replica's acked sequence covers the evidence anchor. Staged evidence stays frozen until acknowledged, blocked on route with a newer local revision, invalidated by a roster change, or superseded by host transfer.
@@ -97,7 +97,7 @@ func (t *tx) stage(ctx context.Context, found Room, installation, route string) 
 		if err != nil {
 			return Evidence{}, false, err
 		}
-		if !(sendBlocked[entry.status] && entry.route == route) && frozen.Roster == hexSum(roster) {
+		if !(slices.Contains(sendBlocked, entry.status) && entry.route == route) && frozen.Roster == hexSum(roster) {
 			if entry.route != route || entry.status != SendPending {
 				if err := t.restage(ctx, found, installation, route); err != nil {
 					return Evidence{}, false, err
@@ -170,7 +170,7 @@ func (t *tx) stageRecord(ctx context.Context, record Evidence, installation, rou
 
 // SendStatus updates the delivery status of staged evidence if the current row still matches evidence, route, authority, and epoch. Corrupted staged rows are quarantined and return false.
 func (s *Store) SendStatus(ctx context.Context, room, installation, route string, evidence Evidence, status string) (bool, error) {
-	if !sendStatuses[status] {
+	if !slices.Contains(sendStatuses, status) {
 		return false, refuse(causeInvalid, "Invalid evidence delivery status %s.", strconv.Quote(status))
 	}
 	for _, field := range [][2]string{{room, "room id"}, {installation, "copy icebath"}, {route, "copy route"}} {

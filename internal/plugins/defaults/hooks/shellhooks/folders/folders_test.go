@@ -283,3 +283,25 @@ func TestCommandAnswers(t *testing.T) {
 		}
 	}
 }
+
+// TestFolderDigestSurvivesMovingParent verifies that copying a hook folder to a different parent directory keeps its digest unchanged.
+func TestFolderDigestSurvivesMovingParent(t *testing.T) {
+	files := map[string]string{
+		Manifest:    "name: Notifier\nevents: [agent:start]\ncommand: ./notify.sh\n",
+		"notify.sh": "#!/bin/sh\ncat >/dev/null\n",
+	}
+	firstDir := folder(t, filepath.Join(t.TempDir(), "profile-a", Root), "notify", files)
+	secondDir := folder(t, filepath.Join(t.TempDir(), "profile-b", Root), "notify", files)
+
+	first, err := Read(firstDir, known)
+	if err != nil {
+		t.Fatalf("Read(first) = %v", err)
+	}
+	second, err := Read(secondDir, known)
+	if err != nil {
+		t.Fatalf("Read(second) = %v", err)
+	}
+	if first.Digest == "" || first.Digest != second.Digest {
+		t.Fatalf("digest changed across parent directories: %q vs %q", first.Digest, second.Digest)
+	}
+}

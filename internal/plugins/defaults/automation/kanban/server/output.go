@@ -16,9 +16,30 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Status glyph markers used in task list rows.
-var marks = map[string]string{board.Triage: "◇", board.Todo: "◻", board.Scheduled: "⏱", board.Ready: "▶", board.Running: "●",
-	board.Blocked: "⊘", board.Review: "◎", board.Done: "✓", board.Archived: "—"}
+// statusMark returns the glyph marking a task status in task list rows, or "?" for a status the board does not define.
+func statusMark(status string) string {
+	switch status {
+	case board.Triage:
+		return "◇"
+	case board.Todo:
+		return "◻"
+	case board.Scheduled:
+		return "⏱"
+	case board.Ready:
+		return "▶"
+	case board.Running:
+		return "●"
+	case board.Blocked:
+		return "⊘"
+	case board.Review:
+		return "◎"
+	case board.Done:
+		return "✓"
+	case board.Archived:
+		return "—"
+	}
+	return "?"
+}
 
 // Diagnostic severity levels in ascending urgency order.
 var severities = []string{board.Warning, board.Error, board.Critical}
@@ -28,8 +49,18 @@ var endings = []string{"running", board.OutcomeCompleted, board.OutcomeBlocked, 
 	board.OutcomeChanges, board.OutcomeScheduled, board.OutcomeCrashed, board.OutcomeTimedOut, board.OutcomeStale, board.OutcomeSpawnFailed,
 	board.OutcomeRateLimited, board.OutcomeGaveUp, board.OutcomeReclaimed, board.OutcomeInterrupted}
 
-// Text markers for diagnostic severity levels.
-var alarms = map[string]string{board.Warning: "⚠", board.Error: "!!", board.Critical: "!!!"}
+// severityMark returns the text marker for a diagnostic severity level, or "?" for a level the board does not define.
+func severityMark(severity string) string {
+	switch severity {
+	case board.Warning:
+		return "⚠"
+	case board.Error:
+		return "!!"
+	case board.Critical:
+		return "!!!"
+	}
+	return "?"
+}
 
 // when formats a timestamp in local time, or returns empty when at is zero.
 func when(at time.Time) string {
@@ -41,10 +72,7 @@ func when(at time.Time) string {
 
 // entry formats one summary line for a task list.
 func entry(task board.Task) string {
-	mark, ok := marks[task.Status]
-	if !ok {
-		mark = "?"
-	}
+	mark := statusMark(task.Status)
 	tenant := ""
 	if task.Tenant != "" {
 		tenant = " [" + task.Tenant + "]"
@@ -320,10 +348,7 @@ func warned(diagnoses []board.Diagnosis, indent string, kinds bool) []string {
 		if kinds {
 			head = diagnosis.Kind + ": " + diagnosis.Title
 		}
-		mark, ok := alarms[diagnosis.Severity]
-		if !ok {
-			mark = "?"
-		}
+		mark := severityMark(diagnosis.Severity)
 		lines = append(lines, fmt.Sprintf("%s%s [%s] %s", indent, mark, diagnosis.Severity, head))
 		if len(diagnosis.Data) > 0 {
 			bits := make([]string, 0, len(diagnosis.Data))

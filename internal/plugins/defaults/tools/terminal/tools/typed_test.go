@@ -33,3 +33,13 @@ func TestTypedSessionsAreSeenBehindWrappers(t *testing.T) {
 		}
 	}
 }
+
+// TestKeysBoundToEditorFunctionsAreFollowed verifies that a key bound in inputrc to a readline function the simulation knows is followed,
+// whether the function moves the cursor or changes nothing, and that a key bound to a function it does not know marks the simulation lost.
+func TestKeysBoundToEditorFunctionsAreFollowed(t *testing.T) {
+	for function, lost := range map[string]bool{"beginning-of-line": false, "redisplay": false, "no-such-widget": true} {
+		if got := typed("", "ls\x14\r", surroundings{inputrc: `"\C-t": ` + function}).lost; got != lost {
+			t.Errorf("typed with C-t bound to %s gave lost=%v, want %v", function, got, lost)
+		}
+	}
+}

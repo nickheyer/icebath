@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -19,11 +20,15 @@ import (
 var checkoutLocks = []string{"shallow.lock", "index.lock", "HEAD.lock", "MERGE_HEAD.lock"}
 
 // neverLocks are git helpers that run for a long time without ever holding a checkout's locks.
-var neverLocks = map[string]bool{"credential-cache--daemon": true, "fsmonitor--daemon": true}
+var neverLocks = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{"credential-cache--daemon": true, "fsmonitor--daemon": true}
+})
 
 // valueOptions are git's global options that take a separate value before the subcommand.
-var valueOptions = map[string]bool{"-C": true, "-c": true, "--git-dir": true, "--work-tree": true, "--namespace": true,
-	"--config-env": true, "--super-prefix": true}
+var valueOptions = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{"-C": true, "-c": true, "--git-dir": true, "--work-tree": true, "--namespace": true,
+		"--config-env": true, "--super-prefix": true}
+})
 
 // locationEnv are the variables that point a git process at a repository other than its working folder.
 var locationEnv = []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR"}
@@ -170,9 +175,10 @@ func subcommand(args []string) string {
 	if sub, ok := strings.CutPrefix(name, "git-"); ok {
 		return sub
 	}
+	valued := valueOptions()
 	for i := 1; i < len(args); i++ {
 		switch arg := args[i]; {
-		case valueOptions[arg]:
+		case valued[arg]:
 			i++
 		case !strings.HasPrefix(arg, "-"):
 			return arg

@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/rs/zerolog/log"
@@ -32,7 +33,7 @@ import (
 )
 
 // kind is the extension protocol identifier for model providers.
-var kind = extensions.KindOf(&protocolv1.ModelProvider{})
+var kind = sync.OnceValue(func() string { return extensions.KindOf(&protocolv1.ModelProvider{}) })
 
 // wire is the API mode used when an extension handles requests directly.
 const wire provider.APIMode = "extension"
@@ -338,7 +339,7 @@ func (p *providers) call(ctx context.Context, cfg *config.Config, o offer, reque
 	if err != nil {
 		return err
 	}
-	return guest.Call(ctx, kind, o.key, request, result, limit)
+	return guest.Call(ctx, kind(), o.key, request, result, limit)
 }
 
 // failed wraps an extension error as a provider.APIError so retries and fallbacks handle it like a backend error.
@@ -392,9 +393,11 @@ func (c *client) carried(request *provider.Request) *protocolv1.ProviderRequest 
 	return out
 }
 
-// events maps extension stream event names to provider.EventKind.
-var events = map[string]provider.EventKind{"text": provider.EventTextDelta, "reasoning": provider.EventReasoningDelta,
-	"status": provider.EventStatus, "wait": provider.EventWait, "activity": provider.EventActivity, "tool_start": provider.EventToolStart}
+// events maps extension stream event names to provider.EventKind, built on first use.
+var events = sync.OnceValue(func() map[string]provider.EventKind {
+	return map[string]provider.EventKind{"text": provider.EventTextDelta, "reasoning": provider.EventReasoningDelta,
+		"status": provider.EventStatus, "wait": provider.EventWait, "activity": provider.EventActivity, "tool_start": provider.EventToolStart}
+})
 
 func (c *client) Stream(ctx context.Context, request *provider.Request, fn provider.StreamFunc) (*provider.Response, error) {
 	began := time.Now()
@@ -414,7 +417,7 @@ func (c *client) stream(ctx context.Context, request *provider.Request, fn provi
 		return nil, c.of.failed(c.route, request.Model, err)
 	}
 	var streaming protocolv1.ProviderStreaming
-	if err := guest.Call(ctx, kind, o.key, &protocolv1.ProviderStream{Request: c.carried(request)}, &streaming, startLimit); err != nil {
+	if err := guest.Call(ctx, kind(), o.key, &protocolv1.ProviderStream{Request: c.carried(request)}, &streaming, startLimit); err != nil {
 		return nil, c.of.failed(c.route, request.Model, err)
 	}
 	handle := streaming.GetHandle()
@@ -422,11 +425,11 @@ func (c *client) stream(ctx context.Context, request *provider.Request, fn provi
 	stop := func() {
 		halt, cancel := context.WithTimeout(context.Background(), quick)
 		defer cancel()
-		guest.Ask(halt, kind, o.key, &protocolv1.ProviderStop{Handle: handle}, nil, quick)
+		guest.Ask(halt, kind(), o.key, &protocolv1.ProviderStop{Handle: handle}, nil, quick)
 	}
 	for {
 		var got protocolv1.ProviderEvents
-		if err := guest.Call(ctx, kind, o.key, &protocolv1.ProviderNext{Handle: handle}, &got, nextLimit); err != nil {
+		if err := guest.Call(ctx, kind(), o.key, &protocolv1.ProviderNext{Handle: handle}, &got, nextLimit); err != nil {
 			if ctx.Err() != nil {
 				stop()
 				return nil, ctx.Err()
@@ -434,7 +437,7 @@ func (c *client) stream(ctx context.Context, request *provider.Request, fn provi
 			return nil, c.of.failed(c.route, request.Model, err)
 		}
 		for _, event := range got.GetEvents() {
-			said, ok := events[event.GetKind()]
+			said, ok := events()[event.GetKind()]
 			if !ok || fn == nil {
 				continue
 			}
@@ -589,8 +592,10 @@ func (p *providers) Credential(account credentials.Account) (credentials.Credent
 	return account.Lookup(providerconfig.APIKeyField, o.spec.GetKeyEnv()...)
 }
 
-// framings maps chat framing names to tokenizers.Chat values.
-var framings = map[string]tokenizers.Chat{"template": tokenizers.Template, "openai": tokenizers.OpenAI, "plain": tokenizers.Plain}
+// framings maps chat framing names to tokenizers.Chat values, built on first use.
+var framings = sync.OnceValue(func() map[string]tokenizers.Chat {
+	return map[string]tokenizers.Chat{"template": tokenizers.Template, "openai": tokenizers.OpenAI, "plain": tokenizers.Plain}
+})
 
 func (p *providers) Tokenizers(_ context.Context, cfg *config.Config, route provider.Route) []tokenizers.Source {
 	o, ok := p.of(cfg, route)
@@ -605,7 +610,7 @@ func (p *providers) Tokenizers(_ context.Context, cfg *config.Config, route prov
 			continue
 		}
 		source := tokenizers.Source{Encoding: tokenizer.GetEncoding(), Repo: tokenizer.GetRepo(), Revision: tokenizer.GetRevision(),
-			Chat: framings[strings.ToLower(strings.TrimSpace(tokenizer.GetChat()))]}
+			Chat: framings()[strings.ToLower(strings.TrimSpace(tokenizer.GetChat()))]}
 		switch {
 		case source.Encoding == "" && source.Repo == "":
 		case model != "":

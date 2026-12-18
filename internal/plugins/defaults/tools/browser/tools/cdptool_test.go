@@ -173,7 +173,7 @@ func TestCDPProtocolErrorsShowNoKey(t *testing.T) {
 	if said := resultError(t, r.cdp(context.Background(), call)); !strings.HasPrefix(said, "CDP error -32000: Cannot reach wss://") {
 		t.Errorf("fresh call error = %q", said)
 	}
-	s, err := newSupervisor(none, cfg.Profile(), "task-a", endpoint, browserconfig.MustRespond, time.Second, r.sayer(cfg))
+	s, err := newSupervisor(none, cfg.Profile(), "task-a", endpoint, browserconfig.MustRespond, time.Second, r.sayer(cfg), nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -228,7 +228,7 @@ func TestPageTextIsMaskedForTheProfile(t *testing.T) {
 	const vendor = "ghp_a1b2c3d4e5f6g7h8i9j0k1l2m3n4o5p6q7r8"
 	page := "typed vault-pass-c3 beside source-pass-d4 and " + vendor
 	result, _ := redactResult(cfg.Profile(), map[string]any{"text": page, "data": page, "nested": []any{map[string]any{page: page}}},
-		alwaysBinary["Page.captureScreenshot"], nil, 0).(map[string]any)
+		alwaysBinary()["Page.captureScreenshot"], nil, 0).(map[string]any)
 	if result["data"] != page {
 		t.Errorf("declared binary path was modified to %q", result["data"])
 	}

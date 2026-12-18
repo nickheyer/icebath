@@ -96,6 +96,22 @@ func (c *Codex) Orphans(ctx context.Context, cfg *config.Config) (map[string]Bou
 	return gone, nil
 }
 
+// tidyAside removes cfg's orphaned Codex threads in the background with ctx's values, until Close begins, and Close waits for it. After Close
+// began it does nothing.
+func (c *Codex) tidyAside(ctx context.Context, cfg *config.Config) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return
+	}
+	c.background.Go(func() {
+		tidied, cancel := context.WithCancel(context.WithoutCancel(ctx))
+		defer cancel()
+		defer context.AfterFunc(c.life, cancel)()
+		c.tidy(tidied, cfg)
+	})
+}
+
 // tidy deletes orphaned Codex threads from the Codex directory when any are found.
 func (c *Codex) tidy(ctx context.Context, cfg *config.Config) {
 	defer transport.Recovered("removing orphaned Codex threads")
@@ -120,7 +136,7 @@ func (c *Codex) released(ctx context.Context, session string) {
 		t.retire("")
 		c.drop(t)
 		if cfg != nil {
-			go c.tidy(context.WithoutCancel(ctx), cfg)
+			c.tidyAside(ctx, cfg)
 		}
 	}
 }

@@ -2,9 +2,13 @@ package traces
 
 import (
 	"encoding/base64"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	tracepb "go.opentelemetry.io/proto/otlp/trace/v1"
+
+	"github.com/nickheyer/icebath/v2/internal/config"
 	langfuseconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/langfuse/config"
 )
 
@@ -72,5 +76,62 @@ func TestMetadataSendsNoContent(t *testing.T) {
 	}
 	if len(c.uploads) != 0 || !strings.Contains(sent, `"omitted":true`) || !strings.Contains(sent, `"call-1"`) {
 		t.Errorf("metadata output missing expected fields or queued %d uploads: %s", len(c.uploads), sent)
+	}
+}
+
+// TestProfileMoveAndDeleteUpdateQueuedTraces verifies Move re-keys queued observations, batches, counts, and open turns to the renamed
+// profile, and Delete clears them and subtracts their spans from held.
+func TestProfileMoveAndDeleteUpdateQueuedTraces(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv(config.ManagedDirEnv, filepath.Join(dir, "managed"))
+	t.Setenv(config.ManagedSystemEnv, "")
+	cfg := config.New(filepath.Join(dir, "icebath"))
+	langfuseconfig.Register(cfg)
+	if err := cfg.Load(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cfg.Close() })
+
+	tr := New(cfg, nil)
+	obs := &observation{profile: "a", trace: &trace{sampled: true}, name: "span-1"}
+	spoolPath := filepath.Join(spoolFolder(cfg.In("a")), "123-abcd"+spanExt)
+	b := &batch{spans: []*tracepb.Span{{Name: "batched-1"}, {Name: "batched-2"}}, file: spoolPath}
+	openRoot := &observation{profile: "a", trace: &trace{sampled: true}, name: "turn"}
+	openTurn := &turn{profile: "a", root: openRoot, calls: map[string]*observation{}, tools: map[string]*observation{},
+		queued: map[string][]*observation{}}
+
+	tr.mu.Lock()
+	tr.waiting["a"] = []*observation{obs}
+	tr.batches["a"] = []*batch{b}
+	tr.counts["a"] = &Counts{Sent: 3}
+	tr.turns["t1"] = openTurn
+	tr.held = 3
+	tr.mu.Unlock()
+
+	tr.Move("a", "b")
+
+	tr.mu.Lock()
+	if len(tr.waiting["a"]) != 0 || len(tr.waiting["b"]) != 1 || tr.waiting["b"][0] != obs || obs.profile != "b" {
+		t.Fatalf("waiting after Move = (a:%d, b:%v, profile:%q)", len(tr.waiting["a"]), tr.waiting["b"], obs.profile)
+	}
+	wantSpool := filepath.Join(spoolFolder(cfg.In("b")), "123-abcd"+spanExt)
+	if len(tr.batches["a"]) != 0 || len(tr.batches["b"]) != 1 || tr.batches["b"][0].file != wantSpool {
+		t.Fatalf("batches after Move = (a:%d, b:%+v), want file %q", len(tr.batches["a"]), tr.batches["b"], wantSpool)
+	}
+	if tr.counts["a"] != nil || tr.counts["b"] == nil || tr.counts["b"].Sent != 3 {
+		t.Fatalf("counts after Move = (a:%v, b:%v), want Sent=3 on b", tr.counts["a"], tr.counts["b"])
+	}
+	if openTurn.profile != "b" || openRoot.profile != "b" {
+		t.Fatalf("open turn profile after Move = (%q, root=%q), want b", openTurn.profile, openRoot.profile)
+	}
+	tr.mu.Unlock()
+
+	tr.Delete("b")
+
+	tr.mu.Lock()
+	defer tr.mu.Unlock()
+	if len(tr.waiting["b"]) != 0 || len(tr.batches["b"]) != 0 || tr.counts["b"] != nil || len(tr.turns) != 0 || tr.held != 0 {
+		t.Fatalf("state after Delete = (waiting:%d, batches:%d, counts:%v, turns:%d, held:%d), want all empty/zero",
+			len(tr.waiting["b"]), len(tr.batches["b"]), tr.counts["b"], len(tr.turns), tr.held)
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"sync"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	openrouterconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/openrouter/config"
@@ -21,8 +22,8 @@ const modelsPage = "https://openrouter.ai/models"
 // toolUse is the error substring returned when no upstream provider supports tool calling.
 const toolUse = "support tool use"
 
-// guardPatterns extracts matched guardrail pattern arrays from error payloads.
-var guardPatterns = regexp.MustCompile(`['"]patterns['"]\s*:\s*\[([^\]]*)\]`)
+// guardPatterns extracts matched guardrail pattern arrays from error payloads, compiled on first use.
+var guardPatterns = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`['"]patterns['"]\s*:\s*\[([^\]]*)\]`) })
 
 // guardrailSteps provides user guidance when OpenRouter's prompt injection guardrail blocks a request.
 var guardrailSteps = []string{
@@ -110,8 +111,9 @@ func matched(failure *provider.APIError) string {
 	if failure.Err != nil {
 		texts = append(texts, failure.Err.Error())
 	}
+	patterns := guardPatterns()
 	for _, text := range texts {
-		found := guardPatterns.FindStringSubmatch(text)
+		found := patterns.FindStringSubmatch(text)
 		if found == nil {
 			continue
 		}

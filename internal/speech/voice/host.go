@@ -200,8 +200,9 @@ func (h *Host) Arm(ctx context.Context, in Arm) (Armed, error) {
 		log.Info().Msgf("wake.start(%s): %s (enabled=%t, surface=%q)", surface, reason, enabled, w.GetSurface())
 		return Armed{Reason: reason}, nil
 	}
-	e, _ := Listener(h.speech, Here(h.speech, in.Settings.GetProfile()), w)
-	currentSpec := makeWakeSpec(in.Settings, e.Name, surface, capture)
+	here := Here(h.speech, in.Settings.GetProfile())
+	e, _ := Listener(h.speech, here, w)
+	currentSpec := makeWakeSpec(in.Settings, e, here, surface, capture)
 	h.mu.Lock()
 	if held := h.held; held != nil {
 		if in.Holder == "" || held.id != in.Holder {

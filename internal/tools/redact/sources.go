@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"encoding/json"
 	"maps"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -15,11 +14,11 @@ import (
 
 // Secret-source registration: tracks exact secret values from password managers or commands per profile,
 // scrubbing them from all profile outputs regardless of redaction toggle.
-// Each publisher owns its own origin key; republishing replaces it and an empty map removes it.
+// Each publisher owns its own origin key. Republishing replaces it and an empty map removes it.
 const (
 	// Marker replacing secret-source values.
 	SourceMark = "«redacted:secret-source»"
-	// Default origin key for profile secret sources; other publishers (e.g., sudo passwords) use separate keys.
+	// Default origin key for profile secret sources. Other publishers (e.g., sudo passwords) use separate keys.
 	SourcesOrigin = "secret-sources"
 	// Minimum length for published values to avoid masking common short words or numbers.
 	Least = 8
@@ -32,25 +31,26 @@ type Value struct{ Text, Mark string }
 
 // Exact forms of published values keyed by [profile, origin], sorted longest first.
 // Sequence numbers ensure only the latest publish lands and preserve registration order across publishers.
-var published = struct {
+// Publish makes the three maps together on its first write.
+var published struct {
 	mu     sync.Mutex
 	values map[[2]string][]string
 	newest map[[2]string]uint64
 	placed map[[2]string]uint64
 	count  uint64
-}{values: map[[2]string][]string{}, newest: map[[2]string]uint64{}, placed: map[[2]string]uint64{}}
+}
 
 var (
 	// Plain word or lowercase hostname, treated as non-secret config under secret-named keys (e.g., AUTH_MODE=password).
-	plainWord = regexp.MustCompile(`^(?:[A-Za-z][a-z]*|[a-z0-9-]+(?:\.[a-z0-9-]+)+)$`)
+	plainWord = compiled(`^(?:[A-Za-z][a-z]*|[a-z0-9-]+(?:\.[a-z0-9-]+)+)$`)
 	// PEM key body line (>=16 base64 characters).
-	secretLine = regexp.MustCompile(`^[A-Za-z0-9+/=]{16,}$`)
+	secretLine = compiled(`^[A-Za-z0-9+/=]{16,}$`)
 )
 
 // PEM header prefix triggering line-by-line key body extraction.
 const pemArmor = "-----BEGIN "
 
-// Publish replaces the secret set registered by origin for profile; an empty map removes it.
+// Publish replaces the secret set registered by origin for profile. An empty map removes it.
 // Values meeting Worth(..., max(KnownLeast, least)) are expanded into printed variants (JSON, joined lines, PEM body lines).
 func Publish(profile, origin string, values map[string]string, least int) {
 	key := [2]string{profile, origin}
@@ -63,6 +63,9 @@ func Publish(profile, origin string, values map[string]string, least int) {
 		delete(published.placed, key)
 		published.mu.Unlock()
 		return
+	}
+	if published.values == nil {
+		published.values, published.newest, published.placed = map[[2]string][]string{}, map[[2]string]uint64{}, map[[2]string]uint64{}
 	}
 	published.newest[key] = mine
 	published.mu.Unlock()
@@ -155,7 +158,7 @@ func Worth(name, value string, least int) bool {
 	if passwordKey(name) || gluedEnv(name) {
 		return true
 	}
-	return SecretKey(name) && !plainWord.MatchString(stripped)
+	return SecretKey(name) && !plainWord().MatchString(stripped)
 }
 
 // exactForms expands worthy values into exact, trimmed, JSON-escaped/unescaped, joined-line, and PEM body-line variants.
@@ -196,7 +199,7 @@ func fragments(value string) []string {
 	}
 	for _, text := range pemTexts(value) {
 		for _, line := range strings.FieldsFunc(text, lineBreak) {
-			if line = strings.TrimFunc(line, strs.Space); secretLine.MatchString(line) {
+			if line = strings.TrimFunc(line, strs.Space); secretLine().MatchString(line) {
 				out = append(out, line)
 			}
 		}

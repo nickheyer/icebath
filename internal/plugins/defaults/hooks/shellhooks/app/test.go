@@ -44,6 +44,9 @@ func (p *page) runLines(run *hooksv1.Run) []string {
 	if ended := p.ended(run); ended != "" {
 		blocks = append(blocks, []string{ended})
 	}
+	if run.GetTruncated() {
+		blocks = append(blocks, []string{render.Warm("Output was cut at 1 MB.", t)})
+	}
 	for _, stream := range []struct{ heading, text string }{{"Output", run.GetStdout()}, {"Errors", run.GetStderr()}} {
 		if text := strings.TrimRight(render.Clean(stream.text), "\n"); strings.TrimSpace(text) != "" {
 			blocks = append(blocks, render.Section(stream.heading, strings.Split(text, "\n"), t))

@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/rs/zerolog/log"
@@ -24,6 +25,11 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
+
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 const (
 	pidsLimit = "2048"
@@ -122,7 +128,8 @@ func (r *registrant) resourceArgs(ctx context.Context, docker engine, o *options
 				"Container will run without disk quota.")
 		}
 	}
-	if !o.network {
+	switch o.networkKind() {
+	case networkNone:
 		switch mode, set := networkMode(o.extra); {
 		case !set:
 			args = append(args, "--network=none")
@@ -132,6 +139,14 @@ func (r *registrant) resourceArgs(ctx context.Context, docker engine, o *options
 			return nil, fmt.Errorf("Network is disabled on the Docker page of /sandbox, but Flags specifies --network=%s. Remove "+
 				"that flag or enable Network.", strconv.Quote(told))
 		}
+	case networkProxyOnly:
+		if _, set := networkMode(o.extra); set {
+			told, _ := networkMode(o.said.All(o.extra))
+			return nil, fmt.Errorf("The key proxy requires the %s network, but Flags specifies --network=%s. Remove that flag or disable "+
+				"Required in /proxy.", egressNetwork, strconv.Quote(told))
+		}
+		args = append(args, "--network", egressNetwork)
+	case networkOn:
 	}
 	return args, nil
 }
@@ -209,8 +224,10 @@ func (r *registrant) storageOpt(ctx context.Context, docker engine) bool {
 	return r.storage[daemon].ok
 }
 
-// Entrypoints used by s6-overlay init systems.
-var s6Init = map[string]bool{"/init": true, "/package/admin/s6-overlay/command/init": true}
+// s6Init reports whether an entrypoint is one used by s6-overlay init systems.
+func s6Init(entrypoint string) bool {
+	return entrypoint == "/init" || entrypoint == "/package/admin/s6-overlay/command/init"
+}
 
 // initEntrypoint reports whether the image entrypoint uses s6-overlay init.
 func initEntrypoint(ctx context.Context, docker engine, image string) bool {
@@ -229,21 +246,21 @@ func initEntrypoint(ctx context.Context, docker engine, image string) bool {
 	}
 	switch v := entrypoint.(type) {
 	case string:
-		return s6Init[strings.TrimSpace(v)]
+		return s6Init(strings.TrimSpace(v))
 	case []any:
 		if len(v) > 0 {
 			first, _ := v[0].(string)
-			return s6Init[strings.TrimSpace(first)]
+			return s6Init(strings.TrimSpace(first))
 		}
 	}
 	return false
 }
 
-// Matches a host:container[:opts] volume specification.
-var volumeSpec = regexp.MustCompile(`^(.+):(/[^:]+)(?::[^:]*)?$`)
+// Matches a host:container[:opts] volume specification, compiled on first use.
+var volumeSpec = lazyRegexp(`^(.+):(/[^:]+)(?::[^:]*)?$`)
 
 func splitVolume(spec string) (string, string, bool) {
-	m := volumeSpec.FindStringSubmatch(strings.TrimSpace(spec))
+	m := volumeSpec().FindStringSubmatch(strings.TrimSpace(spec))
 	if m == nil {
 		return "", "", false
 	}
@@ -329,13 +346,13 @@ func bindTarget(args []string, host string) (target string, existing bool) {
 	return fmt.Sprintf("/host-cwd-%d", hostCwdMounts), false
 }
 
-// Matches a Windows drive-letter path.
-var windowsDrive = regexp.MustCompile(`^[A-Za-z]:[\\/]`)
+// Matches a Windows drive-letter path, compiled on first use.
+var windowsDrive = lazyRegexp(`^[A-Za-z]:[\\/]`)
 
 // absHost resolves an absolute host path, leaving Windows paths intact on non-Windows hosts.
 func absHost(dir string) string {
 	expanded := fsx.ExpandHome(dir)
-	if windowsDrive.MatchString(expanded) && runtime.GOOS != "windows" {
+	if windowsDrive().MatchString(expanded) && runtime.GOOS != "windows" {
 		return expanded
 	}
 	if abs, err := filepath.Abs(expanded); err == nil {
@@ -350,7 +367,7 @@ func mount(cfg *config.Config, dir string) (string, string) {
 		return "", ""
 	}
 	host := absHost(dir)
-	if !cfg.GetBool(dockerconfig.MountCwd) && !windowsDrive.MatchString(dir) && !windowsDrive.MatchString(host) {
+	if !cfg.GetBool(dockerconfig.MountCwd) && !windowsDrive().MatchString(dir) && !windowsDrive().MatchString(host) {
 		return "", ""
 	}
 	if !fsx.IsDir(host) {
@@ -393,12 +410,13 @@ func (e *environment) HostMounts() []terminal.Mount {
 		return out
 	}
 	volumes, _ := list(e.box.spec.Config, dockerconfig.Volumes, nil)
+	specs := volumeSpec()
 	for _, raw := range volumes {
 		if !hostVolume(raw) {
 			continue
 		}
 		trimmed := strings.TrimSpace(raw)
-		m := volumeSpec.FindStringSubmatch(trimmed)
+		m := specs.FindStringSubmatch(trimmed)
 		if m == nil {
 			continue
 		}
@@ -440,7 +458,7 @@ func followsMount(cwd, mount string) bool {
 
 // unusable reports whether cwd is a host path (home, Windows drive, or relative) invalid inside the container.
 func unusable(cwd string) bool {
-	return strings.HasPrefix(cwd, "/Users/") || strings.HasPrefix(cwd, "/home/") || windowsDrive.MatchString(cwd) || !strings.HasPrefix(cwd, "/")
+	return strings.HasPrefix(cwd, "/Users/") || strings.HasPrefix(cwd, "/home/") || windowsDrive().MatchString(cwd) || !strings.HasPrefix(cwd, "/")
 }
 
 // volatile reports whether a mount source lives under the host temp directory.
@@ -452,7 +470,7 @@ func volatile(spec string) bool {
 	if !ok {
 		source, _, _ = strings.Cut(spec, ":")
 	}
-	if windowsDrive.MatchString(source) {
+	if windowsDrive().MatchString(source) {
 		return false
 	}
 	return fsx.Inside(fsx.ExpandHome(source), os.TempDir())

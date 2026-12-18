@@ -4,7 +4,6 @@ import (
 	"context"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"strconv"
 	"sync"
@@ -33,8 +32,8 @@ type Device struct {
 	Memory, Free      int64
 }
 
-// deviceLine parses one line of llama-server --list-devices output (name, description, total MiB, free MiB).
-var deviceLine = regexp.MustCompile(`^\s*([A-Za-z0-9_]+):\s*(.*?)\s*\((\d+)\s*MiB,\s*(\d+)\s*MiB free\)\s*$`)
+// deviceLine parses one line of llama-server --list-devices output (name, description, total MiB, free MiB), compiled on first use.
+var deviceLine = lazyRegexp(`^\s*([A-Za-z0-9_]+):\s*(.*?)\s*\((\d+)\s*MiB,\s*(\d+)\s*MiB free\)\s*$`)
 
 var listed struct {
 	mu   sync.Mutex
@@ -66,8 +65,9 @@ func Devices(binary string) ([]Device, error) {
 	proc.HideWindow(cmd)
 	out, err := cmd.CombinedOutput()
 	var devices []Device
+	lines := deviceLine()
 	for _, line := range splitLines(string(out)) {
-		m := deviceLine.FindStringSubmatch(line)
+		m := lines.FindStringSubmatch(line)
 		if m == nil {
 			continue
 		}

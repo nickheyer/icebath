@@ -15,12 +15,12 @@ import (
 // Clean sanitizes external multi-line text for terminal cards by stripping ANSI/C1 escapes, control characters, bidi overrides, and
 // Unicode TAGs while expanding tabs to TabWidth cell stops.
 func Clean(text string) string {
-	return Untab(term.StripToolMetadata(term.SanitizeDisplay(text)))
+	return Untab(term.CleanText(text))
 }
 
 // CleanLine sanitizes external text into a single display line for list cells, facts, and titles.
 func CleanLine(text string) string {
-	return strs.Line(term.StripToolMetadata(term.SanitizeDisplay(text)))
+	return strs.Line(term.CleanText(text))
 }
 
 // Fact is a labeled value laid out by Facts, such as a profile path.

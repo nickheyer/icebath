@@ -5,7 +5,6 @@ package heic
 import (
 	"debug/elf"
 	"fmt"
-	"os"
 	"runtime"
 
 	"github.com/ebitengine/purego"
@@ -28,13 +27,10 @@ func loadLibrary() (uintptr, error) {
 	return handle, nil
 }
 
+// isDynamicBinary reports whether the running executable is dynamically linked. libheif is opened on first use rather than at start, so
+// it reads /proc/self/exe, which is the running executable's file even after the path it started from was replaced or removed.
 func isDynamicBinary() bool {
-	fileName, err := os.Executable()
-	if err != nil {
-		return false
-	}
-
-	fl, err := elf.Open(fileName)
+	fl, err := elf.Open("/proc/self/exe")
 	if err != nil {
 		return false
 	}

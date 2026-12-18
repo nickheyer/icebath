@@ -2,7 +2,6 @@ package shell
 
 import (
 	"errors"
-	"regexp"
 	"strings"
 	"unicode/utf8"
 
@@ -375,13 +374,13 @@ func SplitPunct(s, punct string, comments bool) ([]string, error) {
 }
 
 // Characters allowed unquoted by Join.
-var joinPlain = regexp.MustCompile(`\A[A-Za-z0-9_@%+=:,./-]+\z`)
+var joinPlain = lazyRegexp(`\A[A-Za-z0-9_@%+=:,./-]+\z`)
 
 // Join formats words as a shell-escaped command line matching Python's shlex.join.
 func Join(words ...string) string {
 	out := make([]string, len(words))
 	for i, word := range words {
-		if joinPlain.MatchString(word) {
+		if joinPlain().MatchString(word) {
 			out[i] = word
 			continue
 		}

@@ -16,8 +16,12 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// chat implements the OpenAI Chat Completions API dialect.
-type chat struct{}
+// chat implements the OpenAI Chat Completions API dialect. A value serves one request: read records the custom tools the request declares,
+// and the reply returns calls to them as custom tool calls.
+type chat struct {
+	// Names of the tools the request declares with type custom
+	custom map[string]bool
+}
 
 type chatCall struct {
 	ID       string `json:"id"`
@@ -26,6 +30,10 @@ type chatCall struct {
 		Name      string `json:"name"`
 		Arguments string `json:"arguments"`
 	} `json:"function"`
+	Custom struct {
+		Name  string          `json:"name"`
+		Input json.RawMessage `json:"input"`
+	} `json:"custom"`
 }
 
 type chatBody struct {
@@ -86,7 +94,7 @@ func picture(address string) (*sessionsv1.Media, error) {
 }
 
 // content extracts text and media from a Chat Completions message content field.
-func (chat) content(raw json.RawMessage) (string, []*sessionsv1.Media, error) {
+func (*chat) content(raw json.RawMessage) (string, []*sessionsv1.Media, error) {
 	if len(raw) == 0 || string(raw) == "null" {
 		return "", nil, nil
 	}
@@ -123,7 +131,8 @@ func (chat) content(raw json.RawMessage) (string, []*sessionsv1.Media, error) {
 	return strings.Join(texts, "\n"), media, nil
 }
 
-func (c chat) read(raw []byte) (*provider.Request, string, bool, error) {
+func (c *chat) read(raw []byte) (*provider.Request, string, bool, error) {
+	c.custom = map[string]bool{}
 	var body chatBody
 	if err := json.Unmarshal(raw, &body); err != nil {
 		return nil, "", false, invalid("Invalid Chat Completions JSON request body.")
@@ -133,9 +142,35 @@ func (c chat) read(raw []byte) (*provider.Request, string, bool, error) {
 	}
 	request := &provider.Request{MaxTokens: cmp.Or(body.MaxCompletion, body.MaxTokens), Temperature: body.Temperature,
 		Reasoning: provider.ReasoningRequest{Effort: strings.ToLower(strings.TrimSpace(body.Effort))}}
+	declared := map[string]bool{}
 	for _, tool := range body.Tools {
-		if kind, _ := tool["type"].(string); kind == "function" {
+		switch kind, _ := tool["type"].(string); kind {
+		case "function":
+			function, _ := tool["function"].(map[string]any)
+			name, _ := function["name"].(string)
+			if err := declare(declared, name); err != nil {
+				return nil, "", false, err
+			}
 			request.Tools = append(request.Tools, tool)
+		case "custom":
+			var custom struct {
+				Name        string        `json:"name"`
+				Description string        `json:"description"`
+				Format      *customFormat `json:"format"`
+			}
+			encoded, _ := json.Marshal(tool["custom"])
+			if json.Unmarshal(encoded, &custom) != nil {
+				return nil, "", false, invalid("A custom tool needs a custom object with its name, description and format.")
+			}
+			if err := declare(declared, custom.Name); err != nil {
+				return nil, "", false, err
+			}
+			function, err := customFunction(custom.Name, custom.Description, custom.Format)
+			if err != nil {
+				return nil, "", false, err
+			}
+			c.custom[custom.Name] = true
+			request.Tools = append(request.Tools, map[string]any{"type": "function", "function": function})
 		}
 	}
 	if format := body.ResponseFormat; format != nil && format.Type == "json_schema" && format.Schema != nil {
@@ -156,6 +191,15 @@ func (c chat) read(raw []byte) (*provider.Request, string, bool, error) {
 		case "assistant":
 			message.Role, message.Reasoning = sessionsv1.Role_ROLE_ASSISTANT, m.Reasoning
 			for _, call := range m.ToolCalls {
+				if call.Type == "custom" {
+					var input string
+					if len(call.Custom.Input) > 0 && string(call.Custom.Input) != "null" && json.Unmarshal(call.Custom.Input, &input) != nil {
+						return nil, "", false, invalid("Custom tool call %q needs its input as a string.", call.ID)
+					}
+					names[call.ID] = call.Custom.Name
+					message.ToolCalls = append(message.ToolCalls, &sessionsv1.ToolCall{Id: call.ID, Name: call.Custom.Name, Arguments: wrapped(input)})
+					continue
+				}
 				names[call.ID] = call.Function.Name
 				message.ToolCalls = append(message.ToolCalls, &sessionsv1.ToolCall{Id: call.ID, Name: call.Function.Name,
 					Arguments: cmp.Or(call.Function.Arguments, "{}")})
@@ -193,12 +237,17 @@ func chatUsage(used *provider.Usage) map[string]any {
 		"prompt_tokens_details": map[string]any{"cached_tokens": used.CacheRead}, "completion_tokens_details": map[string]any{"reasoning_tokens": used.Reasoning}}
 }
 
-// chatCalls formats tool calls for Chat Completions responses or stream deltas.
-func chatCalls(calls []*sessionsv1.ToolCall, indexed bool) []any {
+// chatCalls formats tool calls for Chat Completions responses or stream deltas, writing calls to the custom tools in custom as custom tool
+// calls with their freeform input.
+func chatCalls(calls []*sessionsv1.ToolCall, indexed bool, custom map[string]bool) []any {
 	out := make([]any, len(calls))
 	for i, call := range calls {
 		written := map[string]any{"id": call.GetId(), "type": "function",
 			"function": map[string]any{"name": call.GetName(), "arguments": cmp.Or(call.GetArguments(), "{}")}}
+		if custom[call.GetName()] {
+			written = map[string]any{"id": call.GetId(), "type": "custom",
+				"custom": map[string]any{"name": call.GetName(), "input": customInput(call.GetArguments())}}
+		}
 		if indexed {
 			written["index"] = i
 		}
@@ -207,7 +256,7 @@ func chatCalls(calls []*sessionsv1.ToolCall, indexed bool) []any {
 	return out
 }
 
-func (chat) answer(w http.ResponseWriter, model string, response *provider.Response) {
+func (c *chat) answer(w http.ResponseWriter, model string, response *provider.Response) {
 	message := map[string]any{"role": "assistant", "content": nil}
 	if text := response.Message.GetText(); text != "" {
 		message["content"] = text
@@ -216,7 +265,7 @@ func (chat) answer(w http.ResponseWriter, model string, response *provider.Respo
 		message["reasoning_content"] = reasoning
 	}
 	if calls := response.Message.GetToolCalls(); len(calls) > 0 {
-		message["tool_calls"] = chatCalls(calls, false)
+		message["tool_calls"] = chatCalls(calls, false, c.custom)
 	}
 	body := map[string]any{"id": "chatcmpl-" + strs.Random(24), "object": "chat.completion", "created": time.Now().Unix(), "model": model,
 		"choices": []any{map[string]any{"index": 0, "message": message, "finish_reason": chatFinish(response)}}}
@@ -233,7 +282,7 @@ func openAIError(f *failure) map[string]any {
 	return map[string]any{"error": map[string]any{"message": f.Message, "type": cmp.Or(kinds[f.Kind], "api_error"), "param": nil, "code": f.Kind}}
 }
 
-func (chat) fail(w http.ResponseWriter, f *failure) {
+func (*chat) fail(w http.ResponseWriter, f *failure) {
 	headed(w, f)
 	write(w, f.Status, openAIError(f))
 }
@@ -244,10 +293,12 @@ type chatStream struct {
 	id, model string
 	created   int64
 	wrote     bool
+	// Names of the custom tools whose calls stream as custom tool calls
+	custom map[string]bool
 }
 
-func (chat) stream(w http.ResponseWriter, model string) streaming {
-	return &chatStream{w: w, id: "chatcmpl-" + strs.Random(24), model: model, created: time.Now().Unix()}
+func (c *chat) stream(w http.ResponseWriter, model string) streaming {
+	return &chatStream{w: w, id: "chatcmpl-" + strs.Random(24), model: model, created: time.Now().Unix(), custom: c.custom}
 }
 
 func (s *chatStream) started() bool {
@@ -272,6 +323,10 @@ func (s *chatStream) chunk(delta map[string]any, finish any) map[string]any {
 
 func (s *chatStream) event(event provider.StreamEvent) error {
 	switch event.Kind {
+	case provider.EventOpened:
+		if !s.started() {
+			copyLimitHeaders(s.w.Header(), event.Header)
+		}
 	case provider.EventTextDelta:
 		if event.Text == "" {
 			return nil
@@ -293,7 +348,7 @@ func (s *chatStream) end(response *provider.Response) {
 		s.chunk(map[string]any{"content": text}, nil)
 	}
 	if calls := response.Message.GetToolCalls(); len(calls) > 0 {
-		s.chunk(map[string]any{"tool_calls": chatCalls(calls, true)}, nil)
+		s.chunk(map[string]any{"tool_calls": chatCalls(calls, true, s.custom)}, nil)
 	}
 	last := map[string]any{"id": s.id, "object": "chat.completion.chunk", "created": s.created, "model": s.model,
 		"choices": []any{map[string]any{"index": 0, "delta": map[string]any{}, "finish_reason": chatFinish(response)}}}

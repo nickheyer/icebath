@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -130,7 +129,7 @@ func (r *registrant) spawnSandbox(cfg *config.Config, env terminal.Environment, 
 	if err := r.desktop.SeedSandboxProfile(env, dir); err != nil {
 		return errors.New("could not write browser anti-telemetry preferences in the sandbox: " + err.Error())
 	}
-	argv := chromiumArgv(cfg, exe, dir, false, true, false, append(slices.Clone(botdesktop.SharedArgs), browser.BypassArgs...))
+	argv := chromiumArgv(cfg, exe, dir, false, true, false, append(botdesktop.SharedArgs(), browser.BypassArgs...))
 	var quoted []string
 	for _, a := range strs.Unique(argv) {
 		quoted = append(quoted, strs.Quote(a))

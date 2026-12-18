@@ -300,8 +300,8 @@ func run(r *shellhooks.Run) *hooksv1.Run {
 	if r == nil {
 		return nil
 	}
-	out := &hooksv1.Run{Error: r.Error, TimedOut: r.TimedOut, Took: durationpb.New(r.Took), Stdout: r.Stdout, Stderr: r.Stderr,
-		Directive: shellhooks.Wire(r.Directive)}
+	out := &hooksv1.Run{Error: r.Error, TimedOut: r.TimedOut, Truncated: r.Truncated, Took: durationpb.New(r.Took), Stdout: r.Stdout,
+		Stderr: r.Stderr, Directive: shellhooks.Wire(r.Directive)}
 	if r.Code != nil {
 		out.Exited, out.ExitCode = true, int32(*r.Code)
 	}

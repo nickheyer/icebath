@@ -77,14 +77,14 @@ func settleSwap(id string) (string, error) {
 		}
 		said = "Update " + j.Update + " left no binary in place and completed installing the new binary."
 	default:
-		aside := install.Aside(j.Program)
-		if len(aside) == 0 {
-			return "", fmt.Errorf("Update %s left no binary at %s and no backup to restore. Reinstall icebath using the install "+
-				"script: %s", j.Update, j.Program, install.Installer())
-		}
-		if err := os.Rename(aside[len(aside)-1], j.Program); err != nil {
+		restored, err := install.Restore(j.Program)
+		switch {
+		case err != nil:
 			return "", fmt.Errorf("Update %s left no binary at %s and failed to restore the previous binary: %w", j.Update, j.Program,
 				err)
+		case !restored:
+			return "", fmt.Errorf("Update %s left no binary at %s and no backup to restore. Reinstall icebath using the install "+
+				"script: %s", j.Update, j.Program, install.Installer())
 		}
 		said = "Update " + j.Update + " left no binary in place and restored the previous binary."
 	}

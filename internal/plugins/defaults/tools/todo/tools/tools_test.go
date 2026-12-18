@@ -24,7 +24,10 @@ type latest struct {
 
 func (l *latest) Stores() map[string]sessions.Store { return map[string]sessions.Store{"sqlite": l} }
 
-func (l *latest) LatestResult(_ context.Context, id, tool string, longest int, valid func(text string) bool) (string, bool, error) {
+func (l *latest) LatestResult(ctx context.Context, id, tool string, longest int, valid func(text string) bool) (string, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return "", false, err
+	}
 	l.asked = append(l.asked, fmt.Sprintf("%s %s %d", id, tool, longest))
 	if l.text == "" || !valid(l.text) {
 		return "", false, nil
@@ -102,13 +105,19 @@ func TestTheListIsTheNewestResultTheStoreKeeps(t *testing.T) {
 		t.Fatalf("write over revision 3 returned %+v", got)
 	}
 	// Carried reinjects pending/in_progress items after context compaction.
-	if carried := r.Carried(nil, "s1"); !strings.HasPrefix(carried, carriedHeader) ||
+	if carried := r.Carried(t.Context(), nil, "s1"); !strings.HasPrefix(carried, carriedHeader) ||
 		!strings.Contains(carried, "- [>] 1. Write the plan (in_progress)") {
 		t.Fatalf("Carried returned %q", carried)
 	}
 	store.text = `{"todos": [{"id": "1", "content": "Write the plan", "status": "completed"}], "revision": 4}`
-	if carried := r.Carried(nil, "s1"); carried != "" {
+	if carried := r.Carried(t.Context(), nil, "s1"); carried != "" {
 		t.Fatalf("Carried returned %q when all tasks are completed", carried)
+	}
+	// A cancelled context passed to handle cancels the store lookup instead of using context.Background.
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	if out := r.handle(canceled, &tools.Call{SessionID: "s1", RawArgs: "{}"}); !strings.Contains(out, `"error"`) {
+		t.Fatalf("handle(cancelled ctx) = %q, want error result", out)
 	}
 }
 
@@ -120,5 +129,14 @@ func TestTodoResultsStayWholeInPreviews(t *testing.T) {
 	}
 	if p := defs[0].Preview; !p.Whole || p.Long || len(p.Bodies) > 0 || len(p.Scalars) > 0 {
 		t.Errorf("%s preview = %+v, want Preview{Whole: true}", Name, p)
+	}
+}
+
+// TestEveryStatusHasItsCheckbox verifies the plain-text checkbox each item status shows after compaction, and [?] for any other status.
+func TestEveryStatusHasItsCheckbox(t *testing.T) {
+	for status, want := range map[string]string{"completed": "[x]", "in_progress": "[>]", "pending": "[ ]", "cancelled": "[~]", "blocked": "[?]"} {
+		if got := checkbox(status); got != want {
+			t.Errorf("checkbox(%q) = %q, want %q", status, got, want)
+		}
 	}
 }

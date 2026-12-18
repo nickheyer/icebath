@@ -4,6 +4,7 @@ package app
 import (
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -64,9 +65,11 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 	}}
 }
 
-// Group headings for tracked paths keyed by their scheduled action.
-var groups = map[string]string{cleanup.Auto: "Due for next cleanup", cleanup.Ask: "Requires confirmation", cleanup.Keep: "Retained until due",
-	cleanup.Drop: "Excluded (dropped on next run)", cleanup.Gone: "Missing on disk"}
+// Group headings for tracked paths keyed by their scheduled action, built on first use.
+var groups = sync.OnceValue(func() map[string]string {
+	return map[string]string{cleanup.Auto: "Due for next cleanup", cleanup.Ask: "Requires confirmation", cleanup.Keep: "Retained until due",
+		cleanup.Drop: "Excluded (dropped on next run)", cleanup.Gone: "Missing on disk"}
+})
 
 // order defines the display order of tracked path groups.
 var order = []string{cleanup.Auto, cleanup.Ask, cleanup.Keep, cleanup.Drop, cleanup.Gone}
@@ -121,7 +124,7 @@ func (p *page) open(words string) tea.Cmd {
 			case r.run:
 				return ""
 			case r.item != nil:
-				return groups[r.item.GetDue()]
+				return groups()[r.item.GetDue()]
 			}
 			return "Settings"
 		},

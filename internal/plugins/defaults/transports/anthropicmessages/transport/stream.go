@@ -20,8 +20,18 @@ func (e *orderError) Error() string {
 	return fmt.Sprintf("Stream error: %s arrived before message_start. Resend your message.", e.event)
 }
 
-// appended maps delta types to target content block fields.
-var appended = map[string]string{"text_delta": "text", "thinking_delta": "thinking", "signature_delta": "signature"}
+// appended returns the content block field a delta type appends to, or false for a delta type that appends to none.
+func appended(kind string) (string, bool) {
+	switch kind {
+	case "text_delta":
+		return "text", true
+	case "thinking_delta":
+		return "thinking", true
+	case "signature_delta":
+		return "signature", true
+	}
+	return "", false
+}
 
 // accumulator assembles a complete message from Anthropic SSE events.
 type accumulator struct {
@@ -45,7 +55,7 @@ func index(payload map[string]any) (int, bool) {
 }
 
 // observe applies a single SSE event to the accumulated message.
-func (a *accumulator) observe(event string, payload map[string]any) {
+func (a *accumulator) observe(event string, payload map[string]any) error {
 	switch event {
 	case "message_start":
 		a.started = true
@@ -71,7 +81,7 @@ func (a *accumulator) observe(event string, payload map[string]any) {
 		i, ok := index(payload)
 		delta, isMap := payload["delta"].(map[string]any)
 		if !ok || !isMap {
-			return
+			return nil
 		}
 		block := a.blocks[i]
 		if block == nil {
@@ -79,13 +89,18 @@ func (a *accumulator) observe(event string, payload map[string]any) {
 			a.blocks[i] = block
 		}
 		kind, _ := delta["type"].(string)
-		if field, ok := appended[kind]; ok {
+		if field, ok := appended(kind); ok {
 			block[field] = transport.Text(block[field]) + transport.Text(delta[field])
 		} else if kind == "input_json_delta" {
 			if a.partial[i] == nil {
 				a.partial[i] = &strings.Builder{}
 			}
-			a.partial[i].WriteString(transport.Text(delta["partial_json"]))
+			piece := transport.Text(delta["partial_json"])
+			if a.partial[i].Len()+len(piece) > transport.FrameLimit {
+				const msg = "The provider sent tool arguments larger than 64 MB, so the reply was stopped."
+				return &transport.StreamError{Body: transport.ErrorBody(map[string]any{"message": msg}, 0), Text: msg}
+			}
+			a.partial[i].WriteString(piece)
 		} else if kind == "citations_delta" {
 			if citation, ok := delta["citation"]; ok {
 				list, _ := block["citations"].([]any)
@@ -108,7 +123,7 @@ func (a *accumulator) observe(event string, payload map[string]any) {
 		incoming, inOK := usage.(map[string]any)
 		if !curOK || !inOK {
 			a.message["usage"] = usage
-			return
+			return nil
 		}
 		merged := maps.Clone(current)
 		for k, v := range incoming {
@@ -118,6 +133,7 @@ func (a *accumulator) observe(event string, payload map[string]any) {
 		}
 		a.message["usage"] = merged
 	}
+	return nil
 }
 
 // inputError reports malformed JSON in a streamed tool_use input.
@@ -270,7 +286,12 @@ func (s *stream) event(event string, payload map[string]any, raw string) (bool, 
 		s.sawStop = true
 		return true, nil
 	case "content_block_start":
-		s.acc.observe(event, payload)
+		if err := s.acc.observe(event, payload); err != nil {
+			if streamErr, ok := err.(*transport.StreamError); ok && streamErr.Header == nil {
+				streamErr.Header = s.header
+			}
+			return true, err
+		}
 		if block, _ := payload["content_block"].(map[string]any); block["type"] == "tool_use" {
 			s.tools = true
 			if i, ok := index(payload); ok {
@@ -284,7 +305,12 @@ func (s *stream) event(event string, payload map[string]any, raw string) (bool, 
 		}
 		return false, nil
 	case "content_block_delta":
-		s.acc.observe(event, payload)
+		if err := s.acc.observe(event, payload); err != nil {
+			if streamErr, ok := err.(*transport.StreamError); ok && streamErr.Header == nil {
+				streamErr.Header = s.header
+			}
+			return true, err
+		}
 		delta, _ := payload["delta"].(map[string]any)
 		switch delta["type"] {
 		case "text_delta":
@@ -310,7 +336,12 @@ func (s *stream) event(event string, payload map[string]any, raw string) (bool, 
 			s.whole++
 		}
 	}
-	s.acc.observe(event, payload)
+	if err := s.acc.observe(event, payload); err != nil {
+		if streamErr, ok := err.(*transport.StreamError); ok && streamErr.Header == nil {
+			streamErr.Header = s.header
+		}
+		return true, err
+	}
 	return false, nil
 }
 
@@ -323,7 +354,7 @@ func (s *stream) finish() (*provider.Response, error) {
 		return nil, s.p.refused.Closed()
 	}
 	// A reply that ended at the output limit keeps the tool call it was writing, so the caller sees a cut call and not a cut text.
-	message, err := s.acc.finalize(finishes[transport.Text(s.acc.message["stop_reason"])] != "length")
+	message, err := s.acc.finalize(finishes()[transport.Text(s.acc.message["stop_reason"])] != "length")
 	if err != nil {
 		s.c.r.buffer.Store(s.c.key(), true)
 		return nil, s.p.refused.Empty(err.Error(), err)

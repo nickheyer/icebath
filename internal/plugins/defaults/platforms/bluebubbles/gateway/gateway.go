@@ -45,10 +45,12 @@ const maxPost = 1 << 20
 // events lists the BlueBubbles webhook event types subscribed to.
 var events = []string{"new-message", "updated-message"}
 
-// tapbacks maps emoji and tapback names to BlueBubbles reaction names.
-var tapbacks = map[string]string{"❤": "love", "👍": "like", "✅": "like", "👎": "dislike", "😂": "laugh", "‼": "emphasize", "❗": "emphasize",
-	"👀": "emphasize", "❓": "question", "love": "love", "like": "like", "dislike": "dislike", "laugh": "laugh", "emphasize": "emphasize",
-	"question": "question"}
+// tapbacks returns the map from emoji and tapback names to BlueBubbles reaction names.
+var tapbacks = sync.OnceValue(func() map[string]string {
+	return map[string]string{"❤": "love", "👍": "like", "✅": "like", "👎": "dislike", "😂": "laugh", "‼": "emphasize", "❗": "emphasize",
+		"👀": "emphasize", "❓": "question", "love": "love", "like": "like", "dislike": "dislike", "laugh": "laugh", "emphasize": "emphasize",
+		"question": "question"}
+})
 
 // groupMark appears in BlueBubbles group chat GUIDs (individual chats use ";-;").
 const groupMark = ";+;"
@@ -343,9 +345,11 @@ type incoming struct {
 	Reply      string `json:"threadOriginatorGuid"`
 }
 
-// marks maps tapback names and numeric IDs (2000-2005) to their emoji; 3000-3005 or "-" prefixes indicate removal.
-var marks = map[string]string{"love": "❤", "like": "👍", "dislike": "👎", "laugh": "😂", "emphasize": "‼", "question": "❓",
-	"2000": "❤", "2001": "👍", "2002": "👎", "2003": "😂", "2004": "‼", "2005": "❓"}
+// marks returns the map from tapback names and numeric IDs (2000-2005) to their emoji; 3000-3005 or "-" prefixes indicate removal.
+var marks = sync.OnceValue(func() map[string]string {
+	return map[string]string{"love": "❤", "like": "👍", "dislike": "👎", "laugh": "😂", "emphasize": "‼", "question": "❓",
+		"2000": "❤", "2001": "👍", "2002": "👎", "2003": "😂", "2004": "‼", "2005": "❓"}
+})
 
 // tapped parses a tapback kind into its emoji and whether it was removed.
 func tapped(kind any) (string, bool) {
@@ -361,7 +365,7 @@ func tapped(kind any) (string, bool) {
 	if number, err := strconv.Atoi(name); err == nil && number >= 3000 && number <= 3005 {
 		name, removed = strconv.Itoa(number-1000), true
 	}
-	return marks[name], removed
+	return marks()[name], removed
 }
 
 // first returns the first non-empty trimmed string in values.
@@ -661,7 +665,7 @@ func (s *server) remember(target, guid string) {
 }
 
 // paragraphs splits replies on blank lines into separate message bubbles.
-var paragraphs = regexp.MustCompile(`\n[ \t]*\n\s*`)
+var paragraphs = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`\n[ \t]*\n\s*`) })
 
 // Send delivers text paragraphs as separate message bubbles followed by attachments, creating new chats when Private API is enabled.
 func (s *server) Send(ctx context.Context, place gateway.Chat, out gateway.Outgoing) (gateway.Sent, error) {
@@ -683,7 +687,7 @@ func (s *server) Send(ctx context.Context, place gateway.Chat, out gateway.Outgo
 			sent.IDs = append(sent.IDs, m.GUID)
 		}
 	}
-	for _, bubble := range paragraphs.Split(strings.TrimSpace(out.Text), -1) {
+	for _, bubble := range paragraphs().Split(strings.TrimSpace(out.Text), -1) {
 		if bubble = strings.TrimSpace(bubble); bubble == "" {
 			continue
 		}
@@ -791,7 +795,7 @@ func (s *server) Marks() []string {
 
 // tapback adds or removes an iMessage tapback reaction via the BlueBubbles Private API.
 func (s *server) tapback(ctx context.Context, place gateway.Chat, id, emoji, removal string) error {
-	kind, ok := tapbacks[strings.ToLower(strings.ReplaceAll(strings.TrimSpace(emoji), string(rune(0xfe0f)), ""))]
+	kind, ok := tapbacks()[strings.ToLower(strings.ReplaceAll(strings.TrimSpace(emoji), string(rune(0xfe0f)), ""))]
 	switch {
 	case !s.private:
 		return gateway.Refuse(errors.New("iMessage reactions require the BlueBubbles Private API to be enabled."))

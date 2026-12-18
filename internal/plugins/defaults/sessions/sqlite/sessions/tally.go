@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"sync"
 
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/sessions/authority"
@@ -58,8 +59,11 @@ func usageCounts(absolute bool) string {
 		model = COALESCE(model, ?14), ` + set("api_call_count", "?15") + ` WHERE id = ?16`
 }
 
-// usageAdds and usageSets are prebuilt UPDATE statements for relative and absolute usage updates.
-var usageAdds, usageSets = usageCounts(false), usageCounts(true)
+// usageAdds and usageSets return the UPDATE statements for relative and absolute usage updates, built once on first use.
+var (
+	usageAdds = sync.OnceValue(func() string { return usageCounts(false) })
+	usageSets = sync.OnceValue(func() string { return usageCounts(true) })
+)
 
 // applyUsage updates session counters, costs, prompt cache clock, and session_model_usage attribution inside tx. For the first accounted
 // main-loop call (calls==0, no task, non-empty model and provider), it replaces the session's model and route if different; otherwise it
@@ -99,9 +103,9 @@ func applyUsage(ctx context.Context, tx *sql.Tx, id string, delta sessions.Usage
 	if delta.Actual != nil {
 		billed = *delta.Actual
 	}
-	statement, t := usageAdds, delta.Tokens
+	statement, t := usageAdds(), delta.Tokens
 	if absolute {
-		statement = usageSets
+		statement = usageSets()
 	}
 	if _, err := tx.ExecContext(ctx, statement, t.Input, t.Output, t.CacheRead, t.CacheWrite, t.Reasoning, delta.Estimated, billed,
 		delta.CostStatus, delta.CostSource, delta.PricingVersion, fillProvider, fillBase, fillMode, fillModel, delta.Calls, id); err != nil {

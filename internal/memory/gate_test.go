@@ -613,7 +613,7 @@ func TestScreeningDeclaredVariables(t *testing.T) {
 	ctx := context.Background()
 	m, cfg := profiled(t, "", approval(false))
 	pm := prompt.New()
-	pm.Naming([]string{"SYNTH_CREDENTIAL_TOKEN"})
+	pm.Naming(func() []string { return []string{"SYNTH_CREDENTIAL_TOKEN"} })
 	m.Screening(pm)
 
 	store := m.Registry.StoreOf(cfg)

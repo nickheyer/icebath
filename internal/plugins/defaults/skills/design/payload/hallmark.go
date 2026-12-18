@@ -37,10 +37,10 @@ func HallmarkThemes() []string {
 	return out
 }
 
-// manifest loads and decodes a plugin manifest file.
-func manifest(rel string) (Manifest, error) {
+// manifest loads and decodes the plugin manifest file rel through read.
+func manifest(read func(rel string) ([]byte, error), rel string) (Manifest, error) {
 	var m Manifest
-	data, err := File(rel)
+	data, err := read(rel)
 	if err != nil {
 		return m, err
 	}
@@ -50,12 +50,12 @@ func manifest(rel string) (Manifest, error) {
 	return m, nil
 }
 
-// Hallmark returns the Hallmark plugin manifest.
-func Hallmark() (Manifest, error) {
-	return manifest(hallmarkManifest)
+// Hallmark returns the Hallmark plugin manifest, read through read.
+func Hallmark(read func(rel string) ([]byte, error)) (Manifest, error) {
+	return manifest(read, hallmarkManifest)
 }
 
-// Goldfish returns the EGM plugin manifest.
-func Goldfish() (Manifest, error) {
-	return manifest(egmManifest)
+// Goldfish returns the EGM plugin manifest, read through read.
+func Goldfish(read func(rel string) ([]byte, error)) (Manifest, error) {
+	return manifest(read, egmManifest)
 }

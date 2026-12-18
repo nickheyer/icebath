@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"strings"
+	"sync"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -370,8 +371,10 @@ func (p *page) status() string {
 }
 
 // signs maps status marks to Unicode glyphs for plain-text exports.
-var signs = map[statusv1.Mark]string{statusv1.Mark_MARK_GOOD: "✓", statusv1.Mark_MARK_OFF: "○", statusv1.Mark_MARK_WARN: "⚠",
-	statusv1.Mark_MARK_BAD: "✗"}
+var signs = sync.OnceValue(func() map[statusv1.Mark]string {
+	return map[statusv1.Mark]string{statusv1.Mark_MARK_GOOD: "✓", statusv1.Mark_MARK_OFF: "○", statusv1.Mark_MARK_WARN: "⚠",
+		statusv1.Mark_MARK_BAD: "✗"}
+})
 
 // mark renders a row's mark with the appropriate theme glyph and color.
 func mark(m statusv1.Mark, t theme.Theme) string {
@@ -394,9 +397,10 @@ func text(report *statusv1.ReportResponse) string {
 	var write func(rows []*statusv1.Row, depth int)
 	write = func(rows []*statusv1.Row, depth int) {
 		indent := strings.Repeat("  ", depth+1)
+		marks := signs()
 		for _, r := range rows {
 			line := indent + r.GetLabel()
-			if sign := signs[r.GetMark()]; sign != "" {
+			if sign := marks[r.GetMark()]; sign != "" {
 				line = indent + sign + " " + r.GetLabel()
 			}
 			if r.GetValue() != "" {

@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"unicode"
 
 	"github.com/rs/zerolog/log"
@@ -39,18 +40,18 @@ const (
 const maxStacked = 5
 
 var (
-	slugInvalid   = regexp.MustCompile(`[^\p{L}\p{N}_-]`)
-	slugHyphens   = regexp.MustCompile(`-{2,}`)
-	invokedName   = regexp.MustCompile(`^` + regexp.QuoteMeta(invokedPrefix) + `"([^"]*)"`)
-	autoLoadName  = regexp.MustCompile(`^` + regexp.QuoteMeta(autoLoadPrefix) + `([^"]*)"`)
+	slugInvalid   = lazyRegexp(`[^\p{L}\p{N}_-]`)
+	slugHyphens   = lazyRegexp(`-{2,}`)
+	invokedName   = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^` + regexp.QuoteMeta(invokedPrefix) + `"([^"]*)"`) })
+	autoLoadName  = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^` + regexp.QuoteMeta(autoLoadPrefix) + `([^"]*)"`) })
 	trailingBlock = [][2]string{{"[Skill config (", "\n]"}, {"[Skill setup note: ", "]\n\n"}, {"[This skill has supporting files", supportingEnd}}
 )
 
 // Slug converts a skill name to a lowercase hyphenated slash command key.
 func Slug(name string) string {
 	slug := strings.ReplaceAll(strings.ReplaceAll(strings.ToLower(name), " ", "-"), "_", "-")
-	slug = slugInvalid.ReplaceAllString(slug, "")
-	return strings.Trim(slugHyphens.ReplaceAllString(slug, "-"), "-")
+	slug = slugInvalid().ReplaceAllString(slug, "")
+	return strings.Trim(slugHyphens().ReplaceAllString(slug, "-"), "-")
 }
 
 // Command represents a slash command that loads a skill or bundle.
@@ -508,7 +509,7 @@ func Describe(content, separator string) (string, bool) {
 		return "", false
 	}
 	name := ""
-	if m := invokedName.FindStringSubmatch(content); m != nil {
+	if m := invokedName().FindStringSubmatch(content); m != nil {
 		name = strings.TrimSpace(m[1])
 	}
 	label := name
@@ -560,7 +561,7 @@ func between(content, marker, stop string, last bool) (string, bool) {
 // describeAutoLoaded extracts the user message following the last auto-loaded skill block.
 func describeAutoLoaded(content string) (string, bool) {
 	name := ""
-	if m := autoLoadName.FindStringSubmatch(content); m != nil {
+	if m := autoLoadName().FindStringSubmatch(content); m != nil {
 		name = m[1]
 	}
 	bare := func() (string, bool) {

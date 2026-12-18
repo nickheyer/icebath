@@ -72,10 +72,10 @@ func TestLaunchdAgentScriptAndNixHeldExitMatch(t *testing.T) {
 
 func TestCgroupReaperAndNixSystemdUnitsMatch(t *testing.T) {
 	wantReaper := `-/bin/sh -c 'c=; while IFS= read -r l; do case $$l in 0::*) c=$${l#0::};; esac; done < /proc/self/cgroup; case $$c in */*.service) while read -r p; do [ "$$p" = "$$$$" ] || kill -9 "$$p" 2>/dev/null; done < "/sys/fs/cgroup$$c/cgroup.procs";; esac; exit 0'`
-	if cgroupReaper != wantReaper {
-		t.Fatalf("cgroupReaper =\n%s\nwant:\n%s", cgroupReaper, wantReaper)
+	if cgroupReaper() != wantReaper {
+		t.Fatalf("cgroupReaper =\n%s\nwant:\n%s", cgroupReaper(), wantReaper)
 	}
-	body := strings.TrimSuffix(strings.TrimPrefix(cgroupReaper, "-/bin/sh -c '"), "'")
+	body := strings.TrimSuffix(strings.TrimPrefix(cgroupReaper(), "-/bin/sh -c '"), "'")
 	for _, bad := range []string{"%", "\n", "'"} {
 		if strings.Contains(body, bad) {
 			t.Errorf("cgroupReaper script body contains forbidden %q: %s", bad, body)

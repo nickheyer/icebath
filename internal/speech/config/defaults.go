@@ -7,16 +7,19 @@ import (
 )
 
 // Audio file formats supported by speech programs.
-var audioFormats = config.Options(
-	config.Option{Value: "mp3", Title: "MP3"},
-	config.Option{Value: "wav", Title: "WAV"},
-	config.Option{Value: "ogg", Title: "Ogg"},
-	config.Option{Value: "flac", Title: "FLAC"},
-	config.Option{Value: "m4a", Title: "M4A"},
-	config.Option{Value: "aac", Title: "AAC"},
-	config.Option{Value: "amr", Title: "AMR"},
-	config.Option{Value: "opus", Title: "Opus"},
-)
+var audioFormatList = []config.Option{
+	{Value: "mp3", Title: "MP3"},
+	{Value: "wav", Title: "WAV"},
+	{Value: "ogg", Title: "Ogg"},
+	{Value: "flac", Title: "FLAC"},
+	{Value: "m4a", Title: "M4A"},
+	{Value: "aac", Title: "AAC"},
+	{Value: "amr", Title: "AMR"},
+	{Value: "opus", Title: "Opus"},
+}
+
+// audioFormats returns the audio file formats supported by speech programs.
+func audioFormats() []config.Option { return audioFormatList }
 
 // RegisterLive defines the Live voice subsection, listing live voice services through talkers.
 func RegisterLive(cfg *config.Config, talkers func(values *config.Config) []config.Option) {
@@ -120,7 +123,8 @@ func Register(cfg *config.Config, voices, streamers, recognizers, engines func(v
 					{Key: "language", Title: "Language", About: "Language code passed to the command.", Default: "", Empty: true,
 						Follows: Language},
 					{Key: "model", Title: "Model", About: "Model name passed to the command.", Default: "", Empty: true},
-					{Key: "timeout", Title: "Timeout", About: "Command timeout.", Default: HearWait,
+					{Key: "timeout", Title: "Timeout", About: "Time the command may run without output.",
+						Help: "A command that keeps printing still stops after ten times this limit.", Default: HearWait,
 						Min: config.Bound(time.Second)},
 					{Key: "normalize", Title: "Convert", About: "Convert recordings to 16 kHz mono before running the command.", Default: false},
 					{Key: "env_passthrough", Title: "Variables", About: "Environment variables available to the command.", Default: []string{},
@@ -148,7 +152,8 @@ func Register(cfg *config.Config, voices, streamers, recognizers, engines func(v
 					{Key: "model", Title: "Model", About: "Model name passed to the command.", Default: "", Empty: true, Follows: PluginModel},
 					{Key: "speed", Title: "Speed", About: "Speech speed passed to the command.", Help: "1 is normal speed.", Default: 0.0, Empty: true,
 						Follows: Speed, Least: config.Num(0.1)},
-					{Key: "timeout", Title: "Timeout", About: "Command timeout.", Default: SpeakWait,
+					{Key: "timeout", Title: "Timeout", About: "Time the command may run without output.",
+						Help: "A command that keeps printing still stops after ten times this limit.", Default: SpeakWait,
 						Min: config.Bound(time.Second)},
 					{Key: "voice_compatible", Title: "Bubbles", About: "Send the audio as a voice message in chat apps that show them.", Default: false},
 					{Key: "max_text_length", Title: "Limit", About: "Maximum characters per speech command.",

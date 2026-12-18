@@ -29,7 +29,7 @@ func (t *Triage) Specify(ctx context.Context, store *board.Store, id, author str
 		return Outcome{Task: task.ID, Reason: reason}
 	}
 	var title, body string
-	if parsed := object(reply, specifyFence); parsed == nil {
+	if parsed := object(reply, specifyFence()); parsed == nil {
 		if reply == "" {
 			return Outcome{Task: task.ID, Reason: "LLM returned an empty response"}
 		}

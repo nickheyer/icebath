@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -207,14 +206,9 @@ func call(ctx context.Context, job *speech.Job, address, apiKey, kind string, bo
 	if err != nil {
 		return nil, "ConnectError", err
 	}
-	defer response.Body.Close()
-	const maxMistralReplyBytes = 64 << 20
-	raw, err := io.ReadAll(io.LimitReader(response.Body, maxMistralReplyBytes+1))
+	raw, err := speech.Body(response, "Mistral", 64<<20)
 	if err != nil {
 		return nil, "ReadError", err
-	}
-	if len(raw) > maxMistralReplyBytes {
-		return nil, "ReadError", errors.New("Mistral response exceeds maximum size")
 	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		class := "SDKError"

@@ -14,7 +14,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -45,8 +44,8 @@ const (
 )
 
 var (
-	fullSHA256   = regexp.MustCompile(`^[a-f0-9]{64}$`)
-	contentRange = regexp.MustCompile(`^bytes (\d+)-(\d+)/(\d+)$`)
+	fullSHA256   = lazyRegexp(`^[a-f0-9]{64}$`)
+	contentRange = lazyRegexp(`^bytes (\d+)-(\d+)/(\d+)$`)
 )
 
 // DownloadKind classifies download failure modes.
@@ -146,7 +145,7 @@ const plainLimit = 256 << 20
 
 // plain reports whether u may be fetched over plain HTTP: it lies under one of the source's plain mirrors and the source is pinned.
 func (s Source) plain(u string) bool {
-	if !strings.HasPrefix(u, "http://") || !fullSHA256.MatchString(s.SHA256) {
+	if !strings.HasPrefix(u, "http://") || !fullSHA256().MatchString(s.SHA256) {
 		return false
 	}
 	return slices.ContainsFunc(s.Plain, func(prefix string) bool { return strings.HasPrefix(u, prefix) })
@@ -217,8 +216,9 @@ func (d *Download) Run(ctx context.Context, progress Progress) ([]string, error)
 	if err := makeHomeDir(d.home, d.Partials); err != nil {
 		return nil, err
 	}
+	digestPattern := fullSHA256()
 	for _, s := range d.Sources {
-		if len(s.Fallbacks) > 0 && !fullSHA256.MatchString(s.SHA256) {
+		if len(s.Fallbacks) > 0 && !digestPattern.MatchString(s.SHA256) {
 			return nil, errors.New("Downloads with fallback mirrors require a full lowercase SHA-256 digest.")
 		}
 		for _, u := range append([]string{s.URL}, s.Fallbacks...) {
@@ -455,7 +455,7 @@ func strongETag(value string) string {
 
 // validRange validates Content-Range, Content-Length, and Content-Encoding on a 206 response and returns the total size.
 func validRange(resp *http.Response, start, end, total int64, haveTotal bool) (int64, error) {
-	m := contentRange.FindStringSubmatch(resp.Header.Get("Content-Range"))
+	m := contentRange().FindStringSubmatch(resp.Header.Get("Content-Range"))
 	if resp.StatusCode != 206 || m == nil {
 		return 0, downloadError(RangeChanged, "Server returned a different byte range than requested.")
 	}

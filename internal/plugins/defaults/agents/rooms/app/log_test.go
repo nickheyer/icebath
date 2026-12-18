@@ -12,6 +12,7 @@ import (
 	roomsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/rooms/v1"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
+	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
@@ -174,4 +175,40 @@ func TestRoomsDrawStoredTextSafely(t *testing.T) {
 		chosen := []pick{{profile: text}, {peer: text}, {peer: text, there: text}}
 		return []string{chosen[0].String(), chosen[1].String(), chosen[2].String(), picked(chosen)}
 	})
+}
+
+// TestReasonsHandlesAndActionsRead verifies the reason and queued operation words, handle checks, @all mentions, the column gap, and
+// that the Rooms screen actions include the leader chords and stay the same list.
+func TestReasonsHandlesAndActionsRead(t *testing.T) {
+	for reason, want := range map[string]string{"max_rounds": "reached round limit", " prepare_failed ": "room preparation failed",
+		"disk_full": "disk full", "Disk is full.": "Disk is full."} {
+		if got := plainly(reason); got != want {
+			t.Errorf("plainly(%q) = %q, want %q", reason, got, want)
+		}
+	}
+	if why, known := reasons("outcome_unknown"); !known || why != "outcome is unknown" {
+		t.Errorf("reasons(outcome_unknown) = %q, %v", why, known)
+	}
+	if got, unknown := queuedOp("members"), queuedOp("rebuild"); got != "a member change" || unknown != "" {
+		t.Errorf("queuedOp(members) = %q and queuedOp(rebuild) = %q, want a member change and nothing", got, unknown)
+	}
+	if handled("helper.one") != "" || handled("-lead") == "" || handled(strings.Repeat("h", handleChars+1)) == "" {
+		t.Error("handled accepted a bad handle or refused a good one")
+	}
+	if names, every := (&room{}).addressed("Hi @Everyone."); !every || names != nil {
+		t.Errorf("addressed(@Everyone) = %v, %v, want everyone", names, every)
+	}
+	if apart() != strings.Repeat(" ", render.ColumnGap) {
+		t.Errorf("apart = %q", apart())
+	}
+	actions := roomsKeys()
+	leaders := 0
+	for _, action := range actions {
+		if strings.HasPrefix(action.ID, keys.LeaderID+".") {
+			leaders++
+		}
+	}
+	if leaders != 6 || &roomsKeys()[0] != &actions[0] {
+		t.Errorf("Rooms actions list %d leader chords, want 6 in one shared list", leaders)
+	}
 }

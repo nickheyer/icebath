@@ -10,7 +10,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -34,10 +33,11 @@ const (
 	clawhubFileMax = 500_000
 )
 
+// ClawHub slug, search term separator, and query identifier patterns.
 var (
-	clawhubSlug    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
-	clawhubTerms   = regexp.MustCompile(`[^a-z0-9]+`)
-	clawhubQueryID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]*$`)
+	clawhubSlug    = lazyRegexp(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+	clawhubTerms   = lazyRegexp(`[^a-z0-9]+`)
+	clawhubQueryID = lazyRegexp(`^[A-Za-z0-9][A-Za-z0-9._/-]*$`)
 )
 
 // parseClawhub extracts slug and optional owner from a ClawHub identifier.
@@ -66,7 +66,7 @@ func parseClawhub(identifier string) (string, string, bool) {
 	default:
 		return "", "", false
 	}
-	if !clawhubSlug.MatchString(slug) || owner != "" && !clawhubSlug.MatchString(owner) {
+	if !clawhubSlug().MatchString(slug) || owner != "" && !clawhubSlug().MatchString(owner) {
 		return "", "", false
 	}
 	return slug, owner, true
@@ -83,7 +83,7 @@ func clawhubCard(identifier string) (string, bool) {
 
 // terms splits text into lowercase alphanumeric tokens.
 func terms(text string) []string {
-	return slices.DeleteFunc(clawhubTerms.Split(strings.ToLower(text), -1), func(t string) bool { return t == "" })
+	return slices.DeleteFunc(clawhubTerms().Split(strings.ToLower(text), -1), func(t string) bool { return t == "" })
 }
 
 // dedupeClawhub removes duplicate results by lowercase identifier (or name), keeping the first.
@@ -269,7 +269,7 @@ func (c *clawhub) exact(ctx context.Context, query string) *Meta {
 	var candidates []string
 	if slug, _, ok := parseClawhub(query); ok {
 		candidates = []string{slug}
-	} else if !strings.Contains(query, "/") && clawhubSlug.MatchString(query) {
+	} else if !strings.Contains(query, "/") && clawhubSlug().MatchString(query) {
 		candidates = []string{query}
 	}
 	if len(words) > 0 {
@@ -328,7 +328,7 @@ func (c *clawhub) rank(ctx context.Context, query string, results []Meta, limit 
 		}
 		filtered = dedupeClawhub(kept)
 	}
-	if len(filtered) > 0 || clawhubQueryID.MatchString(q) {
+	if len(filtered) > 0 || clawhubQueryID().MatchString(q) {
 		return head(filtered, limit)
 	}
 	return head(dedupeClawhub(results), limit)

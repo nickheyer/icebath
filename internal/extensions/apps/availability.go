@@ -5,7 +5,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
@@ -107,7 +106,7 @@ func (d Declaration) Availability() Availability {
 
 // numbers returns the dot-separated numbers of version, or false when it is not such a version.
 func numbers(version string) ([]int, bool) {
-	if !versionShape.MatchString(version) {
+	if !versionShape().MatchString(version) {
 		return nil, false
 	}
 	var out []int
@@ -122,7 +121,7 @@ func numbers(version string) ([]int, bool) {
 }
 
 // versionShape matches a version of up to nine-digit numbers separated by dots.
-var versionShape = regexp.MustCompile(`^[0-9]{1,9}(?:\.[0-9]{1,9})*$`)
+var versionShape = lazyRegexp(`^[0-9]{1,9}(?:\.[0-9]{1,9})*$`)
 
 // compareParts compares two versions number by number, a missing number counting as 0.
 func compareParts(a, b []int) int {
@@ -255,12 +254,12 @@ type orderPart struct {
 }
 
 // digitRuns splits text into runs of digits and runs of anything else.
-var digitRuns = regexp.MustCompile(`\d+|\D+`)
+var digitRuns = lazyRegexp(`\d+|\D+`)
 
 // order splits path into the runs compareOrder sorts by.
 func order(path string) []orderPart {
 	var out []orderPart
-	for _, run := range digitRuns.FindAllString(path, -1) {
+	for _, run := range digitRuns().FindAllString(path, -1) {
 		if n, err := strconv.Atoi(run); err == nil {
 			out = append(out, orderPart{number: true, n: n})
 		} else {

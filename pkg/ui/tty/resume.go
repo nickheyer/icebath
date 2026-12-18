@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/pkg/term"
@@ -22,8 +23,8 @@ const (
 	resumeMaxArgs  = 64
 )
 
-// winDrive matches a drive letter followed by a separator at the start of a Windows path.
-var winDrive = regexp.MustCompile(`^[A-Za-z]:[\\/]`)
+// winDrive matches a drive letter followed by a separator at the start of a Windows path, compiled on first use.
+var winDrive = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[A-Za-z]:[\\/]`) })
 
 // ResumeSequence encodes an authenticated OSC 7577 report asking the terminal to run argv in cwd (omitted when empty) to bring
 // the program with process id pid back after the pane or the terminal restarts.
@@ -95,7 +96,7 @@ func controlled(text string) bool {
 // resumePath reports whether path is absolute on any system the terminal may run on: a POSIX root, a drive letter followed by a
 // separator, or a UNC share, without control characters.
 func resumePath(path string) bool {
-	return path != "" && !controlled(path) && (strings.HasPrefix(path, "/") || strings.HasPrefix(path, `\\`) || winDrive.MatchString(path))
+	return path != "" && !controlled(path) && (strings.HasPrefix(path, "/") || strings.HasPrefix(path, `\\`) || winDrive().MatchString(path))
 }
 
 // resumeCommand reports whether arg can start a resume command: an absolute path, or a bare command name without separators that

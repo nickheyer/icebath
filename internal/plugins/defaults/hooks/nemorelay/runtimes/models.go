@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/nickheyer/icebath/v2/internal/hooks"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/nemorelay/bridge"
@@ -22,18 +23,20 @@ type wire struct {
 	name, operation string
 }
 
-// wires maps HTTP transport modes to Relay wire names; Converse bodies pass through without a dedicated codec.
-var wires = map[provider.APIMode]wire{
-	provider.ModeChatCompletions:   {"openai_chat", "openai.chat_completions"},
-	provider.ModeCodexResponses:    {"openai_responses", "openai.responses"},
-	provider.ModeAnthropicMessages: {"anthropic_messages", "anthropic.messages"},
-	provider.ModeGeminiNative:      {"gemini", "google.generate_content"},
-	provider.ModeBedrockConverse:   {"converse", "aws.converse"},
-}
+// wires maps HTTP transport modes to Relay wire names; Converse bodies pass through without a dedicated codec, built on first use.
+var wires = sync.OnceValue(func() map[provider.APIMode]wire {
+	return map[provider.APIMode]wire{
+		provider.ModeChatCompletions:   {"openai_chat", "openai.chat_completions"},
+		provider.ModeCodexResponses:    {"openai_responses", "openai.responses"},
+		provider.ModeAnthropicMessages: {"anthropic_messages", "anthropic.messages"},
+		provider.ModeGeminiNative:      {"gemini", "google.generate_content"},
+		provider.ModeBedrockConverse:   {"converse", "aws.converse"},
+	}
+})
 
 // operation returns the Relay operation name for mode, falling back to providerName or mode.
 func operation(mode, providerName string) string {
-	if w, ok := wires[provider.APIMode(mode)]; ok {
+	if w, ok := wires()[provider.APIMode(mode)]; ok {
 		return w.operation
 	}
 	if providerName != "" {
@@ -71,7 +74,7 @@ func (r *Runtimes) Exchange(ctx context.Context, ex *transport.Exchange, send fu
 	if id == "" && ex.Request != nil {
 		id = ex.Request.SessionID
 	}
-	w, known := wires[ex.Route.Mode]
+	w, known := wires()[ex.Route.Mode]
 	if h == nil || id == "" || !known {
 		return direct()
 	}

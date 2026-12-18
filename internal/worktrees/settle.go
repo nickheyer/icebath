@@ -69,7 +69,7 @@ func (w *Worktrees) discard(tree Tree, say func(string)) {
 	say("✓ Removed worktree " + tree.Path + " and discarded its changes.")
 	switch {
 	case tree.Branch == "":
-	case on == tree.Branch && !protected[on]:
+	case on == tree.Branch && !protected()[on]:
 		quiet(tree.Repo, plain(), 10*time.Second, "Failed to delete branch "+tree.Branch, "branch", "-D", "--", tree.Branch)
 	default:
 		if why := DropBranch(ctx, tree.Repo, tree.Branch); why != "" {

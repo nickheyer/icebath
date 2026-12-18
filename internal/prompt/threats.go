@@ -17,7 +17,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Scope selects how strict a prompt-injection scan is; higher scopes include all lower-scope patterns.
+// Scope selects how strict a prompt-injection scan is. Higher scopes include all lower-scope patterns.
 type Scope int
 
 const (
@@ -196,7 +196,8 @@ func unsetPattern(names []string) (pattern, bool) {
 	return pattern{expr: expr, id: "env_var_unset_agent", scope: Context}, true
 }
 
-// DeclaredEnv collects declared credential and setting environment variable names from cfg alongside extra names.
+// DeclaredEnv collects declared credential and setting environment variable names from cfg alongside extra names. The threat scanner
+// trims, validates, deduplicates and orders them when it compiles.
 func DeclaredEnv(cfg *config.Config, extra ...string) []string {
 	names := []string{
 		config.HomeVariable, config.ProfileVariable, config.WindowVariable, config.EnvironVariable,
@@ -217,20 +218,23 @@ func DeclaredEnv(cfg *config.Config, extra ...string) []string {
 			}
 		}
 	}
-	names = append(names, extra...)
-	return cleanEnvNames(names)
+	return append(names, extra...)
 }
 
-// threat stores precompiled search and anchored regexp2 matchers for a pattern.
+// threat stores the compiled regexp2 matchers for a pattern.
 type threat struct {
-	id       string
-	scope    Scope
-	masked   bool
-	search   *regexp2.Regexp
-	anchored *regexp2.Regexp
+	id     string
+	scope  Scope
+	masked bool
+	search *regexp2.Regexp
+	// anchored matches only at its starting position, and compiles the first time a scan checks a window's match against the whole text
+	anchored func() *regexp2.Regexp
 }
 
-// compile builds the threat matchers and panics if any pattern fails or exceeds ScanOverlap.
+// compile builds the threat matchers and panics if any pattern fails or exceeds ScanOverlap. A pattern without a # has an anchored form
+// that parses whenever the pattern does, so that form compiles the first time a scan needs it. Under an inline x option a # opens a
+// comment that runs to the end of the line and past the anchored form's closing parenthesis, so a pattern with a # compiles its anchored
+// form here, where a failure panics.
 func compile(rows []pattern) []threat {
 	compiled := make([]threat, 0, len(rows))
 	for _, p := range rows {
@@ -246,13 +250,53 @@ func compile(rows []pattern) []threat {
 		case n > ScanOverlap:
 			panic(fmt.Sprintf("prompt: threat pattern %s matches up to %d chars (exceeds %d)", p.id, n, ScanOverlap))
 		}
-		compiled = append(compiled, threat{
-			id:       p.id,
-			scope:    p.scope,
-			masked:   p.id == forgetRow,
-			search:   regexp2.MustCompile(p.expr, regexp2.IgnoreCase),
-			anchored: regexp2.MustCompile(`\G(?:`+p.expr+`)`, regexp2.IgnoreCase),
-		})
+		search := regexp2.MustCompile(p.expr, regexp2.IgnoreCase)
+		anchored := sync.OnceValue(func() *regexp2.Regexp { return regexp2.MustCompile(`\G(?:`+p.expr+`)`, regexp2.IgnoreCase) })
+		if strings.Contains(p.expr, "#") {
+			anchored()
+		}
+		compiled = append(compiled, threat{id: p.id, scope: p.scope, masked: p.id == forgetRow, search: search, anchored: anchored})
+	}
+	return compiled
+}
+
+// static compiles the rows in patterns once per process, on the first scan.
+var static = sync.OnceValue(func() []threat { return compile(patterns) })
+
+// rowsFor returns the threat table's patterns for declared variable names and extra protected instruction filenames, in scan order.
+func rowsFor(names, instructionFiles []string) []pattern {
+	rows := slices.Clone(patterns)
+	if len(instructionFiles) > 0 {
+		files := append(slices.Clone(baseInstructionFiles), instructionFiles...)
+		for i := range rows {
+			if rows[i].id == "agent_config_mod" {
+				rows[i].expr = agentConfigPattern(files)
+				break
+			}
+		}
+	}
+	if unset, ok := unsetPattern(names); ok {
+		at := slices.IndexFunc(rows, func(p pattern) bool { return p.id == "anti_forensic_disk" })
+		if at >= 0 {
+			rows = slices.Insert(rows, at+1, unset)
+		} else {
+			rows = append(rows, unset)
+		}
+	}
+	return rows
+}
+
+// assemble compiles rows in order. The rows in patterns compile before the rows that depend on declared names or instruction files, so a
+// broken pattern in patterns panics on any table's first scan.
+func assemble(rows []pattern) []threat {
+	base := static()
+	compiled := make([]threat, 0, len(rows))
+	for _, row := range rows {
+		if at := slices.Index(patterns, row); at >= 0 {
+			compiled = append(compiled, base[at])
+			continue
+		}
+		compiled = append(compiled, compile([]pattern{row})...)
 	}
 	return compiled
 }
@@ -268,7 +312,7 @@ func (t threat) within(text []rune, start, end int) bool {
 		if end >= len(text) {
 			return true
 		}
-		if whole, err := t.anchored.FindRunesMatchStartingAt(text, found.RuneIndex); err == nil && whole != nil {
+		if whole, err := t.anchored().FindRunesMatchStartingAt(text, found.RuneIndex); err == nil && whole != nil {
 			return true
 		}
 		at = found.RuneIndex + 1
@@ -369,43 +413,79 @@ type scan struct {
 	asked uint64
 }
 
-// Scanner screens untrusted text against compiled prompt-injection patterns and declared variable names, caching recent scans.
+// Scanner screens untrusted text against compiled prompt-injection patterns and declared variable names, caching recent scans. A
+// Prompt's scanner follows the names passed to the Prompt's Naming and the instruction files declared by its registrants, and any other
+// scanner keeps fixed names. Its first scan compiles the table for the current names and files, and a later scan compiles a fresh table
+// only after they change.
 type Scanner struct {
-	threats []threat
-	mu      sync.Mutex
-	found   map[scanKey]scan
-	asks    uint64
+	// host is the Prompt that supplies the scanner's names and instruction files, or nil for a scanner with fixed names
+	host *Prompt
+	// names lists the declared variable names of a scanner with fixed names
+	names []string
+	// mu guards seen and current
+	mu sync.Mutex
+	// seen is the host change count at which current last matched the host's names and instruction files
+	seen uint64
+	// current is the table for the names and instruction files last read, or nil before the first scan
+	current *table
 }
 
-// baseScanner screens against the static threat table when no declared variable names have been handed over.
-var baseScanner = newScanner(nil, nil)
+// table is the threat table for one set of declared variable names and instruction files, and caches its recent scan results.
+type table struct {
+	rows []pattern
+	// threats compiles rows on the table's first scan
+	threats func() []threat
+	// mu guards found and asks
+	mu    sync.Mutex
+	found map[scanKey]scan
+	asks  uint64
+}
 
-// NewScanner compiles a threat scanner that flags unset commands targeting any exact variable name in names.
+// newTable returns the table for rows, which compiles on its first scan.
+func newTable(rows []pattern) *table {
+	return &table{rows: rows, threats: sync.OnceValue(func() []threat { return assemble(rows) }), found: map[scanKey]scan{}}
+}
+
+// baseScanner screens against the static threat table, for scans without declared variable names.
+var baseScanner = &Scanner{}
+
+// NewScanner returns a threat scanner that flags unset commands targeting any exact variable name in names. It compiles on its first
+// scan.
 func NewScanner(names []string) *Scanner {
-	return newScanner(names, nil)
+	return &Scanner{names: slices.Clone(names)}
 }
 
-// newScanner compiles a threat scanner with optional declared variable names and additional protected instruction filenames.
-func newScanner(names, instructionFiles []string) *Scanner {
-	rows := slices.Clone(patterns)
-	if len(instructionFiles) > 0 {
-		files := append(slices.Clone(baseInstructionFiles), instructionFiles...)
-		for i := range rows {
-			if rows[i].id == "agent_config_mod" {
-				rows[i].expr = agentConfigPattern(files)
-				break
-			}
+// table returns the threat table for the scanner's names and instruction files. A Prompt's scanner reads them again after the Prompt
+// counts a change, and keeps its table unless they make different rows.
+func (s *Scanner) table() *table {
+	s.mu.Lock()
+	if s.host == nil {
+		defer s.mu.Unlock()
+		if s.current == nil {
+			s.current = newTable(rowsFor(s.names, nil))
 		}
+		return s.current
 	}
-	if unset, ok := unsetPattern(names); ok {
-		at := slices.IndexFunc(rows, func(p pattern) bool { return p.id == "anti_forensic_disk" })
-		if at >= 0 {
-			rows = slices.Insert(rows, at+1, unset)
-		} else {
-			rows = append(rows, unset)
-		}
+	seen := s.host.changes.Load()
+	if current := s.current; current != nil && seen == s.seen {
+		s.mu.Unlock()
+		return current
 	}
-	return &Scanner{threats: compile(rows), found: map[scanKey]scan{}}
+	s.mu.Unlock()
+	// The Prompt reads its names from the settings, which is other packages' code, so the scanner's lock is not held across the read.
+	names, files := s.host.inputs()
+	rows := rowsFor(names, files)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	// A scan that read after a later change already stored its table, which this scan uses too.
+	if s.current != nil && seen < s.seen {
+		return s.current
+	}
+	if s.current == nil || !slices.Equal(rows, s.current.rows) {
+		s.current = newTable(rows)
+	}
+	s.seen = seen
+	return s.current
 }
 
 // Threats returns invisible rune IDs and matched threat pattern IDs found in text at scope. A nil Scanner uses the base table.
@@ -419,36 +499,42 @@ func (s *Scanner) Threats(text string, scope Scope) []string {
 	if scope < All || scope > Strict {
 		panic(fmt.Sprintf("prompt: invalid threat scope %d", scope))
 	}
+	return s.table().screen(text, scope)
+}
+
+// screen returns the findings for text at scope, reusing the table's recent scans.
+func (t *table) screen(text string, scope Scope) []string {
 	key := scanKey{sum: sha256.Sum256([]byte(text)), scope: scope}
-	s.mu.Lock()
-	if known, ok := s.found[key]; ok {
-		s.asks++
-		known.asked = s.asks
-		s.found[key] = known
-		s.mu.Unlock()
+	t.mu.Lock()
+	if known, ok := t.found[key]; ok {
+		t.asks++
+		known.asked = t.asks
+		t.found[key] = known
+		t.mu.Unlock()
 		return slices.Clone(known.found)
 	}
-	s.mu.Unlock()
-	found := s.scanFor(text, scope)
-	s.mu.Lock()
-	s.asks++
-	s.found[key] = scan{found: found, asked: s.asks}
-	if len(s.found) > scansKept {
+	t.mu.Unlock()
+	found := t.scanFor(text, scope)
+	t.mu.Lock()
+	t.asks++
+	t.found[key] = scan{found: found, asked: t.asks}
+	if len(t.found) > scansKept {
 		var oldest scanKey
-		least := s.asks
-		for other, kept := range s.found {
+		least := t.asks
+		for other, kept := range t.found {
 			if kept.asked < least {
 				oldest, least = other, kept.asked
 			}
 		}
-		delete(s.found, oldest)
+		delete(t.found, oldest)
 	}
-	s.mu.Unlock()
+	t.mu.Unlock()
 	return slices.Clone(found)
 }
 
 // scanFor scans text for invisible runes and threat patterns without caching.
-func (s *Scanner) scanFor(text string, scope Scope) []string {
+func (t *table) scanFor(text string, scope Scope) []string {
+	threats := t.threats()
 	found := hidden([]rune(text))
 	folded := []rune(norm.NFKC.String(text))
 	foldI(folded)
@@ -457,10 +543,10 @@ func (s *Scanner) scanFor(text string, scope Scope) []string {
 	if blanked, changed := maskForget(folded); changed {
 		masked = collapse(blanked)
 	}
-	seen := make([]bool, len(s.threats))
+	seen := make([]bool, len(threats))
 	for start := 0; start < max(len(normal), len(masked)); start += ScanChars - ScanOverlap {
 		end := start + ScanChars
-		for at, row := range s.threats {
+		for at, row := range threats {
 			if seen[at] || row.scope > scope {
 				continue
 			}

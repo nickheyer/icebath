@@ -144,7 +144,7 @@ func (u *Updater) Apply(ctx context.Context, opts Options, tell func(Progress)) 
 		u.current = nil
 		u.mu.Unlock()
 	}()
-	u.settle(r.id, in)
+	u.settle(r.id, in.Program)
 	err = r.apply(ctx)
 	snap := r.snapshot()
 	return &snap, err
@@ -344,7 +344,7 @@ func (r *run) callOff(h *handover, built install.Build) {
 		return
 	}
 	h.asked.Off("The update to " + built.Shown() + " was canceled, so no changes were made.")
-	h.asked.WaitNoticed(context.Background(), 3*time.Second)
+	h.asked.WaitNoticed(context.Background(), noticeGrace)
 	h.asked.Close()
 }
 
@@ -421,27 +421,13 @@ func (r *run) close(h *handover, built install.Build) {
 		words := "icebath updated to " + built.Shown() + ", which uses an incompatible data format, so this " +
 			purposeSaid(h.self.Purpose) + " exited. Restart icebath or icebath server to run the new version."
 		r.say("This " + purposeSaid(h.self.Purpose) + " will exit shortly because " + built.Shown() + " uses an incompatible data format.")
-		u.group.Add(1)
-		go func() {
-			defer u.group.Done()
-			time.Sleep(5 * time.Second)
-			if here := u.presence(); here != nil {
-				here.End(words)
-			}
-		}()
+		u.endAfter(5*time.Second, words)
 	case h.stopsSelf() && h.force:
 		words := "icebath updated to " + built.Shown() + ". This server was started by hand, so it stopped instead of running the old " +
 			"version. Start it again with icebath server to run " + built.Shown() + "."
 		r.say("Updated icebath to " + built.Shown() + ". This server stops shortly because the update was forced. Start it again with " +
 			"icebath server to run the new version.")
-		u.group.Add(1)
-		go func() {
-			defer u.group.Done()
-			time.Sleep(5 * time.Second)
-			if here := u.presence(); here != nil {
-				here.End(words)
-			}
-		}()
+		u.endAfter(5*time.Second, words)
 	case h.stopsSelf():
 		// No service manager would start this server again on the new binary, so it stops at its first idle moment instead of serving
 		// the old version, as the other servers started by hand do.
@@ -458,4 +444,22 @@ func (r *run) close(h *handover, built install.Build) {
 		r.say("Updated icebath to " + built.Shown() + ". Restart icebath to run the new version.")
 	}
 	u.emit(Event{Kind: Done, Text: "Updated icebath to " + built.Shown() + ".", Version: built.Shown(), Update: r.receipt.ID})
+}
+
+// endAfter ends this process after delay unless the updater closes first.
+func (u *Updater) endAfter(delay time.Duration, words string) {
+	u.group.Add(1)
+	go func() {
+		defer u.group.Done()
+		timer := time.NewTimer(delay)
+		defer timer.Stop()
+		select {
+		case <-u.ctx.Done():
+			return
+		case <-timer.C:
+		}
+		if here := u.presence(); here != nil {
+			here.End(words)
+		}
+	}()
 }

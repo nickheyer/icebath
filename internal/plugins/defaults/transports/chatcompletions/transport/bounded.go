@@ -11,6 +11,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/transport"
+	"github.com/nickheyer/icebath/v2/internal/transport/chat"
 )
 
 // framing lists transport-managed HTTP headers that replay never restores from route headers.
@@ -39,26 +40,31 @@ func (c *client) Replay(ctx context.Context, sent *provider.Sent, cap int) (*pro
 	if sent.Attempt.Effort && known.Facts.Reasoning.Budget {
 		return nil, transport.ErrUnbounded
 	}
-	p := c.shape(ctx, &provider.Request{Model: model, Config: cfg, Fresh: true, DataUse: sent.DataUse}, known)
-	transport.BoundedChat(body, cap, cmp.Or(p.spec.CapField, p.hosted.CapField))
+	p := c.r.builder.Shape(ctx, c.route, &provider.Request{Model: model, Config: cfg, Fresh: true, DataUse: sent.DataUse}, known)
+	spec, hosted := p.Kinds()
+	transport.BoundedChat(body, cap, cmp.Or(spec.CapField, hosted.CapField))
 	if !capHeld(body, known.Facts) {
 		return nil, transport.ErrUnbounded
 	}
-	p.body, p.tokens = body, known.Tokens(body)
-	if p.url, err = transport.Endpoint(c.route.BaseURL, "/chat/completions"); err != nil {
+	p.SetBody(body, known.Tokens(body))
+	address, err := transport.Endpoint(c.route.BaseURL, "/chat/completions")
+	if err != nil {
 		return nil, err
 	}
-	if p.header, err = c.replayHeader(p, sent); err != nil {
+	p.SetURL(address)
+	header, err := c.replayHeader(p, sent)
+	if err != nil {
 		return nil, err
 	}
-	p.limits = transport.Limits{Config: cfg, Settings: p.settings, Model: model, Local: p.local, Tokens: p.tokens}
-	p.refused = transport.Refused{Route: c.route, Model: model, Spec: p.spec, Kinds: c.r.providers, Sent: body, Known: known}
+	p.SetHeader(header)
+	p.SetLimits(transport.Limits{Config: cfg, Settings: p.Settings(), Model: model, Local: p.Local(), Tokens: p.Tokens()})
+	p.SetRefused(transport.Refused{Route: c.route, Model: model, Spec: spec, Kinds: c.r.providers, Sent: body, Known: known})
 	payload, err := json.Marshal(body)
 	if err != nil {
 		return nil, fmt.Errorf("failed to build provider request: %w", err)
 	}
 	payload = transport.Resent(sent.Body, payload)
-	timeouts := p.limits.Stream(ctx)
+	timeouts := p.Limits().Stream(ctx)
 	if known.Facts.AskedTier(body) == "flex" {
 		timeouts = timeouts.Flex()
 	}
@@ -67,12 +73,12 @@ func (c *client) Replay(ctx context.Context, sent *provider.Sent, cap int) (*pro
 		known.Taught(err, body)
 		return nil, err
 	}
-	reply, err := c.replied(p, completion, response.Header, response.StatusCode)
+	reply, err := p.Replied(completion, response.Header, response.StatusCode)
 	if err != nil {
 		return nil, err
 	}
 	known.Answered(reply.Usage)
-	shortened(known, body, reply.Usage)
+	chat.Shortened(known, body, reply.Usage)
 	return reply, nil
 }
 
@@ -105,19 +111,20 @@ func capHeld(body map[string]any, facts provider.Facts) bool {
 }
 
 // replayHeader builds the headers for a replay by restoring redacted credential headers from the current route and applying cache-bypass headers.
-func (c *client) replayHeader(p *prepared, sent *provider.Sent) (http.Header, error) {
+func (c *client) replayHeader(p *chat.Built, sent *provider.Sent) (http.Header, error) {
+	spec, _ := p.Kinds()
 	given := http.Header{}
 	for name, value := range c.route.Headers {
 		given.Set(name, value)
 	}
-	if err := transport.Extra(given, p.call.Config, p.spec, c.route, p.settings, "", true); err != nil {
+	if err := transport.Extra(given, p.Call().Config, spec, c.route, p.Settings(), "", true); err != nil {
 		return nil, err
 	}
 	if c.route.Sign == nil {
 		c.route.KeyForm().Set(given, c.route.APIKey)
 	}
 	h := restored(sent.Header, given)
-	uncached(h, p)
+	p.Uncached(h)
 	return h, nil
 }
 

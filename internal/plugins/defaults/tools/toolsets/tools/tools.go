@@ -2,6 +2,7 @@ package tools
 
 import (
 	"slices"
+	"sync"
 
 	"github.com/nickheyer/icebath/v2/internal/tools"
 )
@@ -15,8 +16,10 @@ func coreWithout(left ...string) []string {
 	return slices.DeleteFunc(slices.Clone(core), func(name string) bool { return slices.Contains(left, name) })
 }
 
-// coding is the core toolset minus board, media generation, cron, webhook, and desktop tools.
-var coding = coreWithout("kanban", "image_gen", "tts", "cronjob", "webhooks", "computer_use")
+// coding is the core toolset minus board, media generation, cron, webhook, and desktop tools, built on first use.
+var coding = sync.OnceValue(func() []string {
+	return coreWithout("kanban", "image_gen", "tts", "cronjob", "webhooks", "computer_use")
+})
 
 // safeInput lists the restricted toolsets permitted for untrusted webhook and event payloads.
 var safeInput = []string{"web", "vision", "clarify"}
@@ -98,9 +101,9 @@ func (registrant) Toolsets() []tools.Toolset {
 		{Name: "safe", Title: "Safe", About: "Read-only web, vision, and image generation without shell commands",
 			Members: []string{"web", "vision", "image_gen"}},
 		{Name: "coding", Title: "Coding", About: "Files, commands, web, skills, plans, subagents, images, and browser",
-			Members: coding},
+			Members: coding()},
 		{Name: "icebath-acp", Title: "Code editors", About: "Coding tools for editors without interactive prompts",
-			Members: slices.DeleteFunc(slices.Clone(coding), func(name string) bool { return name == "clarify" })},
+			Members: slices.DeleteFunc(slices.Clone(coding()), func(name string) bool { return name == "clarify" })},
 		{Name: "icebath-api-server", Title: "API", About: "Non-interactive tools for HTTP API callers",
 			Members: coreWithout("kanban", "tts", "clarify", "computer_use")},
 		bundle("icebath-cli", "Terminal", "All core tools plus scheduled jobs"),

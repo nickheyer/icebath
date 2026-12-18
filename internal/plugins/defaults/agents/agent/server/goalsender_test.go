@@ -89,7 +89,7 @@ func TestGoalsRunAsTheLastChatSenderWhoWroteIntoThem(t *testing.T) {
 // Verify that a goal's hidden continuation turn is queued as the chat sender the goal is by, rather than as the local user.
 func TestGoalContinuationsRunAsTheGoalsSender(t *testing.T) {
 	sender := tools.Author{ID: "user-a", Name: "User A"}
-	a := &Agent{}
+	a := newTestAgent(t, nil, nil)
 	r := runFor("s1")
 	r.busy = true
 	a.continueGoal(r, sender, "Continue working toward the goal.")

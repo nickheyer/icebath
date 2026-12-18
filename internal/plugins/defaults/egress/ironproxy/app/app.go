@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 
 	tea "charm.land/bubbletea/v2"
@@ -435,9 +436,11 @@ func (p *page) changed(done *egressv1.TurnDone) tea.Cmd {
 	return p.kit.Changed(ironconfig.Enabled, strconv.FormatBool(done.GetOn()))
 }
 
-// tones maps turn line tones to job view tones.
-var tones = map[egressv1.Tone]tui.Tone{egressv1.Tone_TONE_STEP: tui.ToneStep, egressv1.Tone_TONE_GOOD: tui.ToneGood,
-	egressv1.Tone_TONE_WARN: tui.ToneWarn, egressv1.Tone_TONE_BAD: tui.ToneBad, egressv1.Tone_TONE_DIM: tui.ToneDim}
+// tones maps turn line tones to job view tones, built on first use.
+var tones = sync.OnceValue(func() map[egressv1.Tone]tui.Tone {
+	return map[egressv1.Tone]tui.Tone{egressv1.Tone_TONE_STEP: tui.ToneStep, egressv1.Tone_TONE_GOOD: tui.ToneGood,
+		egressv1.Tone_TONE_WARN: tui.ToneWarn, egressv1.Tone_TONE_BAD: tui.ToneBad, egressv1.Tone_TONE_DIM: tui.ToneDim}
+})
 
 // receive streams a turn operation to completion, writing events to out when non-nil.
 func (p *page) receive(request *egressv1.TurnRequest, out tui.Output) (*egressv1.TurnDone, tui.Outcome) {
@@ -455,7 +458,7 @@ func (p *page) receive(request *egressv1.TurnRequest, out tui.Output) (*egressv1
 			outcome.Problems, outcome.Note = !done.GetOk(), done.GetNote()
 		case *egressv1.TurnEvent_Line:
 			if out != nil {
-				out.Line(kind.Line.GetText(), tones[kind.Line.GetTone()])
+				out.Line(kind.Line.GetText(), tones()[kind.Line.GetTone()])
 			}
 		case *egressv1.TurnEvent_Minted:
 			if out != nil {
@@ -491,26 +494,25 @@ func minted(out tui.Output, minted *egressv1.Minted) {
 
 // tokens opens a list of stand-in tokens and their target hosts.
 func (p *page) tokens() tea.Cmd {
-	t := p.kit.Env.Theme
 	mappings := p.status.GetMappings()
 	full := false
 	list := cards.NewList(p.kit.Env, cards.ListSpec{
 		Title:   "Tokens",
-		Glyph:   t.Glyphs.Keys,
+		Glyph:   p.kit.Env.Theme.Glyphs.Keys,
 		Key:     "proxy:tokens",
 		Context: tokensContext,
 		Shared:  []string{cards.HubContext},
 		Primary: "hub.use",
 		Columns: []render.Column{{Title: "Variable"}, {Title: "Sites", Flex: 1}, {Title: "Token"}},
 		Rows: func() [][]string {
-			now := p.kit.Env.Theme
+			theme := p.kit.Env.Theme
 			rows := make([][]string, len(mappings))
 			for i, m := range mappings {
 				token := m.GetToken()
 				if !full {
 					token = redact.Ends(token)
 				}
-				rows[i] = []string{m.GetEnv(), render.Dim(strings.Join(m.GetHosts(), ", "), now), token}
+				rows[i] = []string{m.GetEnv(), render.Dim(strings.Join(m.GetHosts(), ", "), theme), token}
 			}
 			return rows
 		},

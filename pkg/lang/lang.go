@@ -29,8 +29,8 @@ type Language struct {
 	copyMu   sync.Mutex
 }
 
-// English is the default source language with no translation catalog.
-var English = New(Known{ID: "en", Endonym: "English", English: "English"})
+// English is the default source language with no translation catalog, made on first use.
+var English = sync.OnceValue(func() *Language { return New(Known{ID: "en", Endonym: "English", English: "English"}) })
 
 // New creates a Language from known and catalog layers ordered from highest to lowest priority, falling back to English.
 func New(known Known, layers ...Catalog) *Language {
@@ -320,7 +320,7 @@ func Of(ctx context.Context) *Language {
 	if l, ok := Spoken(ctx); ok {
 		return l
 	}
-	return English
+	return English()
 }
 
 // Spoken returns the Language attached to ctx, or false if none is set.

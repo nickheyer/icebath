@@ -35,6 +35,9 @@ const (
 	landlockTruncates = 3
 )
 
+// holdsAll is false because Linux isolation confines only the commands started through Start, never this process.
+const holdsAll = false
+
 // bindScript runs inside the mount namespace as namespace root to reconcile mounts:
 // "ro" bind-mounts a path read-only, "rw" bind-mounts an ancestor folder so it cannot be renamed or removed,
 // and "off"/"offall" lazily detach those mounts so open file descriptors or child working directories do not stall updates on EBUSY.
@@ -101,7 +104,7 @@ type pinnedChild struct {
 
 // lane runs a single OS thread confined by a Landlock ruleset so children inherit the restriction.
 // The thread stays alive while active or while any Pdeathsig child it started is still running,
-// then exits cleanly once retired and all pinned children terminate.
+// then exits cleanly once retired and all pinned children terminate, or once the protection ends.
 type lane struct {
 	work chan func()
 	// Closed right before the locked OS thread goroutine returns.
@@ -112,6 +115,18 @@ type lane struct {
 	// Process descriptors and fallback PIDs for Pdeathsig children, accessed only on the lane goroutine.
 	pidfds []int
 	pids   []pinnedChild
+	// Closed when the protection ends, so the lane stops waiting for its pinned children
+	halted chan struct{}
+	// Read end of a pipe polled beside the pinned children's descriptors, which reports a hang-up once the protection ends
+	wake int
+	// Write end of that pipe, closed when the protection ends, or -1 once closed
+	ring int
+}
+
+// lanes tracks every lane with a goroutine still running, so the end of the protection reaches the lanes already retired too.
+var lanes struct {
+	sync.Mutex
+	live map[*lane]struct{}
 }
 
 // mark detects directory entry changes on an ancestor directory.
@@ -545,10 +560,24 @@ func landlockVersion() int {
 
 // openLane starts a locked OS thread under a Landlock ruleset protecting paths and returns once confined.
 func openLane(paths []string, version int) (*lane, error) {
-	l := &lane{work: make(chan func()), done: make(chan struct{}), paths: slices.Clone(paths), marks: map[string]mark{}}
+	var ends [2]int
+	if err := unix.Pipe2(ends[:], unix.O_CLOEXEC); err != nil {
+		return nil, err
+	}
+	l := &lane{work: make(chan func()), done: make(chan struct{}), halted: make(chan struct{}), wake: ends[0], ring: ends[1],
+		paths: slices.Clone(paths), marks: map[string]mark{}}
+	lanes.Lock()
+	if lanes.live == nil {
+		lanes.live = map[*lane]struct{}{}
+	}
+	lanes.live[l] = struct{}{}
+	lanes.Unlock()
 	ready := make(chan error, 1)
+	life.work.Add(1)
 	go func() {
+		defer life.work.Done()
 		defer close(l.done)
+		defer l.leave()
 		// Never unlocked: Landlock cannot be removed from a thread, so the Go runtime destroys the OS thread when this goroutine exits.
 		runtime.LockOSThread()
 		err := l.confine(version)
@@ -724,40 +753,73 @@ func (l *lane) prunePinned() {
 }
 
 // waitPinned blocks the lane's OS thread until every Pdeathsig child it started has exited,
-// preventing premature Pdeathsig delivery while avoiding permanent thread leaks.
+// preventing premature Pdeathsig delivery while avoiding permanent thread leaks. Once the protection
+// ends it stops waiting, and the children still running get their Pdeathsig signal when the thread
+// exits, the same signal this process exiting sends them.
 func (l *lane) waitPinned() {
 	for len(l.pidfds) > 0 {
-		fds := make([]unix.PollFd, len(l.pidfds))
+		fds := make([]unix.PollFd, len(l.pidfds), len(l.pidfds)+1)
 		for i, fd := range l.pidfds {
 			fds[i] = unix.PollFd{Fd: int32(fd), Events: unix.POLLIN}
 		}
+		fds = append(fds, unix.PollFd{Fd: int32(l.wake), Events: unix.POLLIN})
 		_, err := unix.Poll(fds, -1)
 		if errors.Is(err, unix.EINTR) {
 			continue
 		}
-		if err != nil {
+		if err != nil || fds[len(fds)-1].Revents != 0 {
 			for _, fd := range l.pidfds {
 				unix.Close(fd)
 			}
 			l.pidfds = nil
+			if err == nil {
+				l.pids = nil
+			}
 			break
 		}
 		kept := l.pidfds[:0]
-		for i, p := range fds {
-			if p.Revents != 0 {
-				unix.Close(l.pidfds[i])
+		for i, fd := range l.pidfds {
+			if fds[i].Revents != 0 {
+				unix.Close(fd)
 			} else {
-				kept = append(kept, l.pidfds[i])
+				kept = append(kept, fd)
 			}
 		}
 		l.pidfds = kept
 	}
 	for len(l.pids) > 0 {
 		l.pids = slices.DeleteFunc(l.pids, func(c pinnedChild) bool { return !childAlive(c) })
-		if len(l.pids) > 0 {
-			time.Sleep(250 * time.Millisecond)
+		if len(l.pids) == 0 {
+			break
+		}
+		select {
+		case <-l.halted:
+			l.pids = nil
+		case <-time.After(250 * time.Millisecond):
 		}
 	}
+}
+
+// leave unregisters the lane and closes its pipe as its goroutine returns.
+func (l *lane) leave() {
+	lanes.Lock()
+	defer lanes.Unlock()
+	delete(lanes.live, l)
+	unix.Close(l.wake)
+	if l.ring >= 0 {
+		unix.Close(l.ring)
+		l.ring = -1
+	}
+}
+
+// stop makes the lane stop waiting for its pinned children once retired. Caller must hold lanes.Mutex.
+func (l *lane) stop() {
+	if l.ring < 0 {
+		return
+	}
+	unix.Close(l.ring)
+	l.ring = -1
+	close(l.halted)
 }
 
 // childAlive reports whether the fallback-tracked Pdeathsig child is still running and non-zombie.
@@ -792,8 +854,9 @@ func (l *lane) retire() {
 	close(l.work)
 }
 
-// apply updates the active Linux mechanism for paths and reports whether running processes follow live.
-func apply(paths []string) bool {
+// apply updates the active Linux mechanism for paths and reports whether running processes follow live. loose reports whether a
+// command started outside every mechanism runs, which a namespace never reaches.
+func apply(paths []string, loose bool) bool {
 	host.Lock()
 	defer host.Unlock()
 	if len(paths) > 0 {
@@ -802,6 +865,7 @@ func apply(paths []string) bool {
 	switch host.mode {
 	case Namespace:
 		host.space.settle(paths)
+		return !loose || len(paths) == 0
 	case Landlock:
 		if host.lane != nil {
 			host.lane.retire()
@@ -824,6 +888,10 @@ func start(cmd *exec.Cmd, paths []string) error {
 		return sp.start(cmd)
 	case Landlock:
 		defer host.Unlock()
+		// After the protection ended, a lane opened here would never retire, so the command starts without one.
+		if life.over.Load() {
+			return cmd.Start()
+		}
 		if host.lane != nil && !host.lane.fresh(paths) {
 			host.lane.retire()
 			host.lane = nil
@@ -857,6 +925,22 @@ func renew(paths []string) {
 	defer host.Unlock()
 	if host.mode == Namespace {
 		host.space.settle(paths)
+	}
+}
+
+// halt ends the protection's background work: the active Landlock lane retires, and every lane stops waiting for the Pdeathsig
+// children it started, so each lane's OS thread exits and signals those children the same way this process exiting does.
+func halt() {
+	host.Lock()
+	if host.lane != nil {
+		host.lane.retire()
+		host.lane = nil
+	}
+	host.Unlock()
+	lanes.Lock()
+	defer lanes.Unlock()
+	for l := range lanes.live {
+		l.stop()
 	}
 }
 

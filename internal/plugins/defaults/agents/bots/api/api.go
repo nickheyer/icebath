@@ -41,17 +41,29 @@ func (s served) Routes() []api.Route {
 	}
 }
 
-// HTTP status codes mapped from relay refusal codes.
-var statuses = map[string]int{relay.CodeNoBot: http.StatusNotFound, relay.CodeNotFound: http.StatusNotFound,
-	relay.CodeTaken: http.StatusConflict, relay.CodeInvalid: http.StatusBadRequest, relay.CodeRefused: http.StatusConflict,
-	relay.CodeClosed: http.StatusServiceUnavailable, relay.CodeBusy: http.StatusServiceUnavailable, relay.CodeDenied: http.StatusForbidden}
+// refusalStatus returns the HTTP status code for a relay refusal code, and 500 for a code it does not know.
+func refusalStatus(code string) int {
+	switch code {
+	case relay.CodeNoBot, relay.CodeNotFound:
+		return http.StatusNotFound
+	case relay.CodeTaken, relay.CodeRefused:
+		return http.StatusConflict
+	case relay.CodeInvalid:
+		return http.StatusBadRequest
+	case relay.CodeClosed, relay.CodeBusy:
+		return http.StatusServiceUnavailable
+	case relay.CodeDenied:
+		return http.StatusForbidden
+	}
+	return http.StatusInternalServerError
+}
 
 // answer wraps a handler with profile scoping and JSON formatting for relay refusals.
 func (s served) answer(handle func(w http.ResponseWriter, r *http.Request, from server.From) error) api.Handler {
 	return func(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
 		err := handle(w, r, server.From{Profile: cfg.Profile(), Scoped: true})
 		if code := server.Code(err); code != "" {
-			api.Write(w, statuses[code], map[string]any{"error": map[string]any{"message": err.Error(), "code": code}})
+			api.Write(w, refusalStatus(code), map[string]any{"error": map[string]any{"message": err.Error(), "code": code}})
 			return nil
 		}
 		return err

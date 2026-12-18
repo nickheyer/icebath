@@ -62,7 +62,19 @@ func update(path string, wait time.Duration, change func(old []byte) ([]byte, er
 
 // UpdateJSON loads JSON from path (or a zero T if missing/empty), passes it to change under lock, and writes indented JSON back.
 func UpdateJSON[T any](path string, perm os.FileMode, change func(value *T) error) error {
-	return Update(path, perm, func(old []byte) ([]byte, error) {
+	return Update(path, perm, changeJSON(path, change))
+}
+
+// PublishJSON behaves like UpdateJSON but writes the result with Publish, without waiting for the disk, for files only running processes
+// read.
+func PublishJSON[T any](path string, perm os.FileMode, change func(value *T) error) error {
+	return update(path, updateWait, changeJSON(path, change), func(next []byte) error { return Publish(path, next, perm) })
+}
+
+// changeJSON adapts change to the bytes of the JSON file at path: it decodes the old bytes into a T (zero when missing or empty), passes
+// it to change, and encodes the result as indented JSON.
+func changeJSON[T any](path string, change func(value *T) error) func(old []byte) ([]byte, error) {
+	return func(old []byte) ([]byte, error) {
 		var value T
 		if len(bytes.TrimSpace(old)) > 0 {
 			if err := json.Unmarshal(old, &value); err != nil {
@@ -77,7 +89,7 @@ func UpdateJSON[T any](path string, perm os.FileMode, change func(value *T) erro
 			return nil, err
 		}
 		return append(data, '\n'), nil
-	})
+	}
 }
 
 // UpdateYAML loads YAML from path (or a zero T if missing/empty), passes it to change under lock, and writes YAML back.
@@ -121,6 +133,13 @@ func ReadJSON[T any](path string) (T, error) {
 func Version(path string) string {
 	stamp, _ := version(path)
 	return stamp
+}
+
+// Identity returns a stamp for the file at path that only its contents and its place on disk decide, or empty if missing. It leaves out
+// the status change time that Version counts, since a rename, a new link or a permission change moves that time while the file stays
+// the same.
+func Identity(path string) string {
+	return identity(path)
 }
 
 // Settled returns Version(path) and whether its modification time is outside the unsettled timestamp window (missing files count as settled).

@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"strconv"
+	"sync"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/monitoring"
@@ -11,9 +12,11 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/profile"
 )
 
-// happenings maps Langfuse event kinds to metric event names.
-var happenings = map[string]string{traces.HappenedRefused: "icebath.langfuse.refused", traces.HappenedFailed: "icebath.langfuse.failed",
-	traces.HappenedDropped: "icebath.langfuse.dropped"}
+// happenings maps Langfuse event kinds to metric event names, built on first use.
+var happenings = sync.OnceValue(func() map[string]string {
+	return map[string]string{traces.HappenedRefused: "icebath.langfuse.refused", traces.HappenedFailed: "icebath.langfuse.failed",
+		traces.HappenedDropped: "icebath.langfuse.dropped"}
+})
 
 type measures struct {
 	config *config.Config
@@ -25,7 +28,7 @@ func Register(registry *monitoring.Registry, cfg *config.Config, traced *traces.
 	registry.Register(measures{config: cfg, traces: traced})
 	traced.Telling(func(happened traces.Happened) {
 		host := registry.Host()
-		name, ok := happenings[happened.Kind]
+		name, ok := happenings()[happened.Kind]
 		if host == nil || !ok {
 			return
 		}

@@ -7,7 +7,6 @@ import (
 	"maps"
 	"path/filepath"
 	"reflect"
-	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -147,18 +146,18 @@ func (r *registrant) Tools() []tools.Def {
 		{Name: ReadFile, Toolset: toolset, Title: "Read", About: "Read a file, including PDFs and office documents", Group: group, Icon: tools.IconRead, Subject: "path", Line: "offset", Schema: r.readSchema(nil), Dynamic: r.readSchema,
 			Handler: r.read, Check: r.available, Lacks: r.lacks, MaxResultChars: -1, Effect: tools.ReadOnly, Paths: paths(false), Search: tools.Listed,
 			Preview: readPreview, Summary: readSummary, Sandboxed: true, Device: &tools.DeviceUse{Describe: describeRead}},
-		{Name: WriteFile, Toolset: toolset, Title: "Write", About: "Create or overwrite a file", Group: group, Icon: tools.IconWrite, Subject: "path", Risks: []string{sshConfigRisk, shellStartupRisk}, Schema: writeSchema,
+		{Name: WriteFile, Toolset: toolset, Title: "Write", About: "Create or overwrite a file", Group: group, Icon: tools.IconWrite, Subject: "path", Risks: []string{sshConfigRisk, shellStartupRisk, autoRunRisk}, Schema: writeSchema(),
 			Handler: r.write, Check: r.available, Lacks: r.lacks, MaxResultChars: 100_000, Effect: tools.Mutates, Paths: paths(true), Search: tools.Listed,
 			Preview: changePreview, Worked: r.worked, Summary: writeSummary,
 			// The handler explains a dropped path or content itself, and cross_profile is the guard bypass it reads.
 			Accepts: []string{"cross_profile"}, Guides: []string{"path", "content"}, Sandboxed: true, Lands: wroteBytes,
 			Device: &tools.DeviceUse{Describe: describeWrite}, Starts: true},
-		{Name: Patch, Toolset: toolset, Title: "Edit", About: "Edit parts of one or more files", Group: group, Icon: tools.IconEdit, Subject: "path", Risks: []string{sshConfigRisk, shellStartupRisk}, Schema: patchSchema(""),
+		{Name: Patch, Toolset: toolset, Title: "Edit", About: "Edit parts of one or more files", Group: group, Icon: tools.IconEdit, Subject: "path", Risks: []string{sshConfigRisk, shellStartupRisk, autoRunRisk}, Schema: patchSchema(""),
 			Dynamic: r.patchSchema, Handler: r.patch, Check: r.available, Lacks: r.lacks, MaxResultChars: 100_000, Effect: tools.Mutates, Paths: paths(true),
 			Search: tools.Listed, Preview: changePreview, Worked: r.worked, Summary: patchSummary, Accepts: []string{"cross_profile"}, Sandboxed: true,
 			// A call without mode edits in replace mode, and the handler names whatever that mode or patch mode still lacks.
 			Guides: []string{"mode"}, Lands: patchLanded, Device: &tools.DeviceUse{Describe: describePatch}, Starts: true},
-		{Name: SearchFiles, Toolset: toolset, Title: "Search", About: "Search file contents or find files by name", Group: group, Icon: tools.IconSearch, Subject: "pattern", Schema: searchSchema, Handler: r.search,
+		{Name: SearchFiles, Toolset: toolset, Title: "Search", About: "Search file contents or find files by name", Group: group, Icon: tools.IconSearch, Subject: "pattern", Schema: searchSchema(), Handler: r.search,
 			Check: r.available, Lacks: r.lacks, MaxResultChars: 100_000, Effect: tools.ReadOnly, Paths: paths(false), Search: tools.Listed, Preview: searchPreview,
 			// A files listing takes no pattern, and the handler refuses a content search without one.
 			Summary: searchSummary, Guides: []string{"pattern"}, Sandboxed: true, Device: &tools.DeviceUse{Describe: describeSearch}},
@@ -220,13 +219,13 @@ func writeSummary(args map[string]any, content string, _, _ int) string {
 	return "[write_file] wrote to " + path + " (" + written + " lines)"
 }
 
-// totalCount extracts total_count from serialized search output.
-var totalCount = regexp.MustCompile(`"total_count"\s*:\s*(\d+)`)
+// totalCount extracts total_count from serialized search output, compiled on first use.
+var totalCount = lazyRegexp(`"total_count"\s*:\s*(\d+)`)
 
 // searchSummary formats a one-line summary for pruned search_files results.
 func searchSummary(args map[string]any, content string, _, _ int) string {
 	count := "?"
-	if m := totalCount.FindStringSubmatch(content); m != nil {
+	if m := totalCount().FindStringSubmatch(content); m != nil {
 		count = m[1]
 	}
 	return "[search_files] " + tools.SummaryText(args, "target", "content") + " search for '" + tools.SummaryText(args, "pattern", "?") + "' in " +
@@ -284,14 +283,17 @@ func (r *registrant) readSchema(env *tools.Env) map[string]any {
 	})
 }
 
-var writeSchema = tools.Schema("Write content to a file, completely replacing existing content. Use this instead of echo/cat heredoc in terminal. "+
-	"Creates parent directories automatically. OVERWRITES the entire file, so use 'patch' for targeted edits. For an EXISTING file, call read_file "+
-	"first: write_file refuses (file untouched) when this task has not fully read or written the current file, or the file changed on disk since. On "+
-	"refusal, read_file, merge, then retry. Auto-runs syntax checks on .py/.json/.yaml/.toml and other linted languages, and only NEW errors introduced "+
-	"by this write are surfaced (pre-existing errors are filtered out). The result's verified:true means the on-disk content hash was confirmed, so do "+
-	"NOT re-read the file to check the write landed.", []string{"path", "content"}, map[string]any{
-	"path":    tools.Property("string", "Path to the file to write (will be created if it doesn't exist, overwritten if it does)"),
-	"content": tools.Property("string", "Complete content to write to the file"),
+// writeSchema is write_file's JSON schema, built on first use.
+var writeSchema = sync.OnceValue(func() map[string]any {
+	return tools.Schema("Write content to a file, completely replacing existing content. Use this instead of echo/cat heredoc in terminal. "+
+		"Creates parent directories automatically. OVERWRITES the entire file, so use 'patch' for targeted edits. For an EXISTING file, call "+
+		"read_file first: write_file refuses (file untouched) when this task has not fully read or written the current file, or the file changed on "+
+		"disk since. On refusal, read_file, merge, then retry. Auto-runs syntax checks on .py/.json/.yaml/.toml and other linted languages, and only "+
+		"NEW errors introduced by this write are surfaced (pre-existing errors are filtered out). The result's verified:true means the on-disk "+
+		"content hash was confirmed, so do NOT re-read the file to check the write landed.", []string{"path", "content"}, map[string]any{
+		"path":    tools.Property("string", "Path to the file to write (will be created if it doesn't exist, overwritten if it does)"),
+		"content": tools.Property("string", "Complete content to write to the file"),
+	})
 })
 
 // patchSchema builds the patch tool schema with model-specific mode guidance.
@@ -397,25 +399,28 @@ func macNote() string {
 		"Movies, Music, Pictures). Target one directly when access is intentional."
 }
 
-var searchSchema = tools.Schema("Search file contents or find files by name. Use this instead of grep/rg/find/ls in terminal. Ripgrep-backed, "+
-	"faster than shell equivalents."+macNote()+"\n\nContent search (target='content'): Regex search inside files. Output modes: full matches with "+
-	"line numbers, file paths only, or match counts.\n\nFile search (target='files'): Find files by glob pattern (e.g., '*.py', '*config*'). Also "+
-	"use this instead of ls. Discovery order is the fast bounded default, and exact global newest-first order is an explicit opt-in that may scan the "+
-	"full tree.", []string{"pattern"}, map[string]any{
-	"pattern": tools.Property("string", "Regex pattern for content search, or glob pattern (e.g., '*.py') for file search"),
-	"target": map[string]any{"type": "string", "enum": []string{"content", "files"}, "default": "content",
-		"description": "'content' searches inside file contents, 'files' searches for files by name"},
-	"path":      map[string]any{"type": "string", "default": ".", "description": "Directory or file to search in (default: current working directory)"},
-	"file_glob": tools.Property("string", "Filter files by pattern in grep mode (e.g., '*.py' to only search Python files)"),
-	"limit":     map[string]any{"type": "integer", "default": searchLimit, "description": "Maximum number of results to return (default: 50)"},
-	"offset":    map[string]any{"type": "integer", "default": 0, "description": "Skip first N results for pagination (default: 0)"},
-	"order": map[string]any{"type": "string", "enum": []string{"discovery", "modified"}, "default": "discovery",
-		"description": "File-search order: 'discovery' is fast bounded traversal order, and 'modified' is exact global newest-first and may scan the " +
-			"full tree. Ignored for content"},
-	"output_mode": map[string]any{"type": "string", "enum": []string{"content", "files_only", "count"}, "default": "content",
-		"description": "Output format for grep mode: 'content' shows matching lines with line numbers, 'files_only' lists file paths, 'count' shows " +
-			"match counts per file"},
-	"context": map[string]any{"type": "integer", "default": 0, "description": "Number of context lines before and after each match (grep mode only)"},
+// searchSchema is search_files's JSON schema, built on first use.
+var searchSchema = sync.OnceValue(func() map[string]any {
+	return tools.Schema("Search file contents or find files by name. Use this instead of grep/rg/find/ls in terminal. Ripgrep-backed, "+
+		"faster than shell equivalents."+macNote()+"\n\nContent search (target='content'): Regex search inside files. Output modes: full matches "+
+		"with line numbers, file paths only, or match counts.\n\nFile search (target='files'): Find files by glob pattern (e.g., '*.py', "+
+		"'*config*'). Also use this instead of ls. Discovery order is the fast bounded default, and exact global newest-first order is an explicit "+
+		"opt-in that may scan the full tree.", []string{"pattern"}, map[string]any{
+		"pattern": tools.Property("string", "Regex pattern for content search, or glob pattern (e.g., '*.py') for file search"),
+		"target": map[string]any{"type": "string", "enum": []string{"content", "files"}, "default": "content",
+			"description": "'content' searches inside file contents, 'files' searches for files by name"},
+		"path":      map[string]any{"type": "string", "default": ".", "description": "Directory or file to search in (default: current working directory)"},
+		"file_glob": tools.Property("string", "Filter files by pattern in grep mode (e.g., '*.py' to only search Python files)"),
+		"limit":     map[string]any{"type": "integer", "default": searchLimit, "description": "Maximum number of results to return (default: 50)"},
+		"offset":    map[string]any{"type": "integer", "default": 0, "description": "Skip first N results for pagination (default: 0)"},
+		"order": map[string]any{"type": "string", "enum": []string{"discovery", "modified"}, "default": "discovery",
+			"description": "File-search order: 'discovery' is fast bounded traversal order, and 'modified' is exact global newest-first and may " +
+				"scan the full tree. Ignored for content"},
+		"output_mode": map[string]any{"type": "string", "enum": []string{"content", "files_only", "count"}, "default": "content",
+			"description": "Output format for grep mode: 'content' shows matching lines with line numbers, 'files_only' lists file paths, " +
+				"'count' shows match counts per file"},
+		"context": map[string]any{"type": "integer", "default": 0, "description": "Number of context lines before and after each match (grep mode only)"},
+	})
 })
 
 // cacheFor returns the cached command state for lease, resetting if the underlying environment changed.

@@ -37,7 +37,7 @@ type Notifier struct {
 }
 
 // warpBroken lists the last Warp client versions per channel that advertised agent protocol support without rendering it.
-var warpBroken = map[string]string{"stable": "v0.2026.03.25.08.24.stable_05", "preview": "v0.2026.03.25.08.24.preview_05"}
+var warpBroken = [...]struct{ channel, last string }{{"stable", "v0.2026.03.25.08.24.stable_05"}, {"preview", "v0.2026.03.25.08.24.preview_05"}}
 
 // warpProtocol is the supported Warp agent notification protocol version.
 const warpProtocol = 1
@@ -59,7 +59,7 @@ func NotifierOf(getenv func(string) string) Notifier {
 		n.Form = NoteNone
 	default:
 		n.Form = NoteOSC9
-		if _, known := titles[id.Name]; !known {
+		if _, known := titles()[id.Name]; !known {
 			n.Name = firstSaid(getenv("TERM_PROGRAM"), strings.ToLower(getenv("TERM")))
 		}
 	}
@@ -82,8 +82,8 @@ func warpVersion(getenv func(string) string) int {
 	if client == "" || advertised == "" {
 		return 0
 	}
-	for channel, last := range warpBroken {
-		if strings.Contains(client, channel) && client <= last {
+	for _, broken := range warpBroken {
+		if strings.Contains(client, broken.channel) && client <= broken.last {
 			return 0
 		}
 	}

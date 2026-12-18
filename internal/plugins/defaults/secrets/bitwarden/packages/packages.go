@@ -29,7 +29,7 @@ func bws(pin packages.Pin) packages.Package {
 		Gaps:   map[string]string{packages.Android: "Bitwarden does not publish a bws build for Android."},
 		Binary: map[string]string{"posix": "bws", "win32": "bws.exe"},
 		URLs: func(version, target string) ([]string, error) {
-			triple, ok := packages.RustTriple[target]
+			triple, ok := packages.RustTriple()[target]
 			if !ok {
 				return nil, fmt.Errorf("no bws download is available for %s", target)
 			}

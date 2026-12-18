@@ -956,6 +956,7 @@ func (c Compacted) call() string { return c.Session }
 type Benched struct {
 	Provider string    `json:"provider"`
 	Account  Account   `json:"account"`
+	Model    string    `json:"model,omitempty"`
 	Resets   *int64    `json:"resets_at"`
 	Reason   string    `json:"reason"`
 	Ready    []Account `json:"ready"`

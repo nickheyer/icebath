@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -352,8 +353,10 @@ func (s *screen) offIn(skill *skillsv1.Skill) string {
 	return strs.And(titles)
 }
 
-// Display labels for hub trust levels.
-var trustWords = map[string]string{"builtin": "Official", "trusted": "Trusted", "community": "Community"}
+// Display labels for hub trust levels, built on first use.
+var trustWords = sync.OnceValue(func() map[string]string {
+	return map[string]string{"builtin": "Official", "trusted": "Trusted", "community": "Community"}
+})
 
 // Formats a sentence describing a skill's origin.
 func origin(skill *skillsv1.Skill) string {
@@ -364,7 +367,7 @@ func origin(skill *skillsv1.Skill) string {
 		}
 		return "Built-in skill."
 	case "hub":
-		if trust := trustWords[skill.GetTrust()]; trust != "" {
+		if trust := trustWords()[skill.GetTrust()]; trust != "" {
 			return "Installed from the skill hub. " + trust + "."
 		}
 		return "Installed from the skill hub."

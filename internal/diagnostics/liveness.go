@@ -32,12 +32,21 @@ type liveness struct {
 	stood bool
 }
 
-// Guarding hands the liveness watchdog its probe and the function that ends child commands and flushes logs before a forced exit. Until
-// it is called the watchdog checks nothing.
+// Guarding gives the liveness watchdog its probe and the function that ends child commands and flushes logs before a forced exit, and
+// starts the watchdog once, unless the process began to stop. Until it is called, the watchdog does not run. Close ends the watchdog and
+// waits for it.
 func (d *Diagnostics) Guarding(answers Answers, kill func()) {
 	d.live.mu.Lock()
-	defer d.live.mu.Unlock()
 	d.live.answers, d.live.kill = answers, kill
+	stood := d.live.stood
+	d.live.mu.Unlock()
+	d.mu.Lock()
+	again := d.guarded
+	d.guarded = true
+	d.mu.Unlock()
+	if !again && !stood {
+		d.spawn(d.guard)
+	}
 }
 
 // standDown stops the liveness watchdog for good once the process begins to stop. A watchdog already past its decision goes on to end

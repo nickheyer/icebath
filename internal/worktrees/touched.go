@@ -7,7 +7,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -151,9 +150,9 @@ func Main(root string) string {
 
 var (
 	// Git flags before the subcommand that consume the next word as a value
-	gitValued = strs.Set("-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--super-prefix", "--attr-source")
+	gitValued = []string{"-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--super-prefix", "--attr-source"}
 	// Git flags before the subcommand that terminate repository execution
-	gitEnds = strs.Set("--exec-path", "--html-path", "--man-path", "--info-path", "--list-cmds")
+	gitEnds = []string{"--exec-path", "--html-path", "--man-path", "--info-path", "--list-cmds"}
 )
 
 // GitDirs returns existing directories passed via git -C flags in command, resolving relative paths and any carried
@@ -246,7 +245,7 @@ func gitOperands(args, roots []string) []string {
 	at, lost := "", false
 	for i := 0; i < len(args) && strings.HasPrefix(args[i], "-"); i++ {
 		switch option := args[i]; {
-		case gitEnds[option]:
+		case slices.Contains(gitEnds, option):
 			return dirs
 		case option == "-C" && i+1 < len(args):
 			i++
@@ -258,7 +257,7 @@ func gitOperands(args, roots []string) []string {
 			} else {
 				at, lost = "", true
 			}
-		case gitValued[option]:
+		case slices.Contains(gitValued, option):
 			i++
 		}
 	}
@@ -300,14 +299,14 @@ func operandDir(operand, at string, lost bool, bases []string) string {
 }
 
 // Matches Git Bash drive paths on Windows (/c/x, /mnt/c/x, /cygdrive/c/x).
-var bashDrive = regexp.MustCompile(`^/(?:(?:cygdrive|mnt)/)?([a-zA-Z])(/.*)?$`)
+var bashDrive = lazyRegexp(`^/(?:(?:cygdrive|mnt)/)?([a-zA-Z])(/.*)?$`)
 
 // native converts Git Bash drive paths to native Windows paths.
 func native(path string) string {
 	if runtime.GOOS != "windows" {
 		return path
 	}
-	m := bashDrive.FindStringSubmatch(path)
+	m := bashDrive().FindStringSubmatch(path)
 	if m == nil {
 		return path
 	}

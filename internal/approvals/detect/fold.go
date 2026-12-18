@@ -2,10 +2,11 @@ package detect
 
 import (
 	"os"
-	"regexp"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/dlclark/regexp2/v2"
@@ -21,9 +22,9 @@ const pathStop = strs.SpaceClass + `'"` + "`" + `;|&<>()`
 const pathTail = `(?<tail>(?:[/\\][^/\\` + pathStop + `]*)+)`
 
 var (
-	pathSeparators = regexp.MustCompile(`[/\\]+`)
-	driveOnly      = regexp.MustCompile(`\A[A-Za-z]:\z`)
-	driveSpelled   = regexp.MustCompile(`\A([A-Za-z]):[/\\](.+)\z`)
+	pathSeparators = native(`[/\\]+`)
+	driveOnly      = native(`\A[A-Za-z]:\z`)
+	driveSpelled   = native(`\A([A-Za-z]):[/\\](.+)\z`)
 )
 
 // Environment variables that can reference a home directory.
@@ -42,7 +43,7 @@ type fold struct {
 // components splits path on forward and backward slashes, discarding empty segments.
 func components(path string) []string {
 	var out []string
-	for _, part := range pathSeparators.Split(path, -1) {
+	for _, part := range pathSeparators().Split(path, -1) {
 		if part != "" {
 			out = append(out, part)
 		}
@@ -50,16 +51,36 @@ func components(path string) []string {
 	return out
 }
 
-// spellComponent escapes a path component while allowing optional backslash-escaped spaces (e.g., Git Bash).
+// spellComponent escapes a path component while allowing optional backslash-escaped spaces (e.g., Git Bash). A rune that is not
+// printable is written as \x{hex}, which regexp2 reads back for every code point. regexp2.Escape writes such a rune from U+0100 up as
+// \u followed by as many hex digits as the code point needs, and \u reads exactly four, so a home folder named with a rune such as
+// U+200B or U+E0041 would fail to compile or match a different rune.
 func spellComponent(component string) string {
-	return strings.ReplaceAll(regexp2.Escape(component), `\ `, `\\? `)
+	var b strings.Builder
+	for _, r := range component {
+		switch {
+		case r == ' ':
+			b.WriteString(`\\? `)
+		case !unicode.IsPrint(r):
+			b.WriteString(`\x{` + strconv.FormatInt(int64(r), 16) + `}`)
+		case strings.ContainsRune(patternSyntax, r):
+			b.WriteByte('\\')
+			b.WriteRune(r)
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
 }
+
+// patternSyntax lists the runes regexp2 reads as syntax outside a character class, the same set regexp2.Escape escapes.
+const patternSyntax = `\.+*?()|[]{}^$# `
 
 // prefixPattern matches path as a directory prefix with a trailing subpath captured in tail.
 // Empty paths and bare drive roots return nil so / or C: do not rewrite unrelated paths.
 func prefixPattern(path string) *regexp2.Regexp {
 	parts := components(path)
-	if len(parts) == 0 || len(parts) == 1 && driveOnly.MatchString(parts[0]) {
+	if len(parts) == 0 || len(parts) == 1 && driveOnly().MatchString(parts[0]) {
 		return nil
 	}
 	sep, tail := `[/\\]`, pathTail
@@ -92,7 +113,7 @@ func barePattern(path string) *regexp2.Regexp {
 
 // msysSpellings returns Git Bash drive variants (/c/... and /C/...) for a Windows drive path.
 func msysSpellings(path string) []string {
-	m := driveSpelled.FindStringSubmatch(path)
+	m := driveSpelled().FindStringSubmatch(path)
 	if m == nil {
 		return nil
 	}

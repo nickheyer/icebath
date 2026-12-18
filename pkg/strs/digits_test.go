@@ -1,6 +1,23 @@
 package strs
 
-import "testing"
+import (
+	"slices"
+	"testing"
+	"unicode"
+)
+
+func TestFoldingListsEveryRuneWithACaseOrbit(t *testing.T) {
+	listed := Folding()
+	if !slices.IsSorted(listed) || len(slices.Compact(slices.Clone(listed))) != len(listed) {
+		t.Fatalf("Folding() is not in order without repeats")
+	}
+	for r := rune(0); r <= unicode.MaxRune; r++ {
+		_, found := slices.BinarySearch(listed, r)
+		if folds := unicode.SimpleFold(r) != r; folds != found {
+			t.Errorf("U+%04X: SimpleFold maps it elsewhere = %v, Folding() lists it = %v", r, folds, found)
+		}
+	}
+}
 
 // cpythonDigits lists the inclusive [first, last] code point ranges where CPython 3.14's chr(cp).isdigit() returns true.
 var cpythonDigits = [][2]rune{

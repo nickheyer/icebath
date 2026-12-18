@@ -3,7 +3,6 @@ package authority
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"regexp"
 	"strconv"
 	"strings"
 
@@ -49,11 +48,11 @@ func CronRunOf(request, job string) (string, bool) {
 }
 
 // cronSession matches legacy scheduled-run session IDs: cron_<job>_<YYYYMMDD>_<HHMMSS>, optionally ending in one newline (Python $).
-var cronSession = regexp.MustCompile(`^cron_(.+)_\p{Nd}{8}_\p{Nd}{6}\n?\z`)
+var cronSession = lazyRegexp(`^cron_(.+)_\p{Nd}{8}_\p{Nd}{6}\n?\z`)
 
 // CronSessionJob extracts the job ID from a legacy scheduled-run session ID formatted as cron_<job>_<date>_<time>.
 func CronSessionJob(session string) (string, bool) {
-	match := cronSession.FindStringSubmatch(session)
+	match := cronSession().FindStringSubmatch(session)
 	if match == nil {
 		return "", false
 	}

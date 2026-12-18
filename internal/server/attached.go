@@ -48,25 +48,6 @@ func Attached(ctx context.Context, session string) bool {
 	return s != nil && s.Windows.Shows(WindowID(ctx), session)
 }
 
-// Viewing records that the window making the request in ctx shows session of profile until the returned function runs.
-func Viewing(ctx context.Context, profile, session string) func() {
-	s, _ := ctx.Value(sharingKey{}).(*Server)
-	window := WindowID(ctx)
-	if s == nil || s.Windows == nil || window == "" || !presenceID(session) || !Reaches(ctx, profile) {
-		return func() {}
-	}
-	return s.Windows.Viewing(window, profile, session)
-}
-
-// MoveViews carries every active window view on from in profile to to when a live session compacts onto a continuation ID.
-func MoveViews(ctx context.Context, profile, from, to string) {
-	s, _ := ctx.Value(sharingKey{}).(*Server)
-	if s == nil || s.Windows == nil {
-		return
-	}
-	s.Windows.MoveViews(profile, from, to)
-}
-
 // shares reports whether the terminals attached to this window still share its sessions: it neither said it stops hosting nor closed.
 // A window a server took the folder over from keeps sharing with the terminals already attached to it.
 func (h *Hosted) shares() bool {

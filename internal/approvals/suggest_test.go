@@ -471,7 +471,7 @@ func TestProposalsShowTheirCommandsMasked(t *testing.T) {
 func TestRiskyKindsAreNeverProposed(t *testing.T) {
 	a, cfg, _ := approving(t, "")
 	r := a.reader(cfg)
-	if !unsafeClass.MatchString(detect.ScanIncomplete) {
+	if !unsafeClass().MatchString(detect.ScanIncomplete) {
 		t.Errorf("unsafeClass missed incomplete scan class %q", detect.ScanIncomplete)
 	}
 	for _, command := range []string{`reg add HKCU\Environment /v ICEBATH_TEST /t REG_SZ /d x /f`, `regedit /s settings.reg`,

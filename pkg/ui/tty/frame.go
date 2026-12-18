@@ -2,6 +2,7 @@ package tty
 
 import (
 	"slices"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -28,13 +29,18 @@ var blankCell = Cell{Text: " ", Width: 1}
 // coveredCell marks a column covered by a preceding wide cluster.
 var coveredCell = Cell{}
 
-// asciiText interns single-byte ASCII strings to avoid allocations.
-var asciiText = func() (t [128]string) {
-	for i := range t {
-		t[i] = string(rune(i))
-	}
-	return t
-}()
+// asciiBytes holds every ASCII byte in order, so a one-byte string for any of them is a slice of it with no allocation.
+const asciiBytes = "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f" +
+	"\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f" +
+	"\x20\x21\x22\x23\x24\x25\x26\x27\x28\x29\x2a\x2b\x2c\x2d\x2e\x2f" +
+	"\x30\x31\x32\x33\x34\x35\x36\x37\x38\x39\x3a\x3b\x3c\x3d\x3e\x3f" +
+	"\x40\x41\x42\x43\x44\x45\x46\x47\x48\x49\x4a\x4b\x4c\x4d\x4e\x4f" +
+	"\x50\x51\x52\x53\x54\x55\x56\x57\x58\x59\x5a\x5b\x5c\x5d\x5e\x5f" +
+	"\x60\x61\x62\x63\x64\x65\x66\x67\x68\x69\x6a\x6b\x6c\x6d\x6e\x6f" +
+	"\x70\x71\x72\x73\x74\x75\x76\x77\x78\x79\x7a\x7b\x7c\x7d\x7e\x7f"
+
+// asciiText returns the one-byte string for the ASCII byte b without allocating.
+func asciiText(b byte) string { return asciiBytes[b : b+1] }
 
 // covered reports whether the cell is a trailing column of a wide cluster.
 func (c *Cell) covered() bool { return c.Width == 0 }
@@ -209,7 +215,7 @@ func (ps *parser) line(row []Cell, str string, y, w, lastX, lastY int, pen Style
 			if x+width <= w {
 				text := seq
 				if len(seq) == 1 && seq[0] < 0x80 {
-					text = asciiText[seq[0]]
+					text = asciiText(seq[0])
 				}
 				putCell(row, x, Cell{Text: text, Width: uint8(width), Style: ps.style(text, pen), Link: link, Rider: rider})
 				lastX, lastY = x, y
@@ -293,7 +299,7 @@ func (ps *parser) cellText(content string) (text, rider, after string) {
 	case content == "":
 		return " ", "", ""
 	case len(content) == 1 && content[0] >= 0x20 && content[0] < 0x7f:
-		return asciiText[content[0]], "", ""
+		return asciiText(content[0]), "", ""
 	case len(content) == 1:
 		return " ", "", ""
 	}
@@ -398,7 +404,7 @@ func (ps *parser) whole(f *Frame, content string, w, h int) {
 			if x+width <= w {
 				text := seq
 				if len(seq) == 1 && seq[0] < 0x80 {
-					text = asciiText[seq[0]]
+					text = asciiText(seq[0])
 				}
 				putCell(row, x, Cell{Text: text, Width: uint8(width), Style: ps.style(text, pen), Link: link, Rider: rider})
 				lastX, lastY = x, y
@@ -440,17 +446,72 @@ func (ps *parser) readLink(data []byte) uint32 {
 	return ps.links.id(parts[2], parts[1])
 }
 
-// rideable reports whether seq is a complete string sequence without edit or sticky side effects.
+// minKittyImageID is the lowest kitty image ID allocated by icebath's graphics renderers.
+const minKittyImageID = 0x8000
+
+// rideable reports whether seq is a complete graphics sequence allowed to ride on a cell:
+// a sixel DCS or a direct kitty graphics transmission or placement carrying an icebath image ID.
 func rideable(seq string) bool {
-	if !ansi.HasApcPrefix(seq) && !ansi.HasDcsPrefix(seq) && !ansi.HasSosPrefix(seq) && !ansi.HasPmPrefix(seq) {
-		return false
-	}
 	n := len(seq)
-	if n < 2 || seq[n-1] != '\\' || seq[n-2] != ansi.ESC {
+	if n < 4 || seq[n-2] != ansi.ESC || seq[n-1] != '\\' {
 		return false
 	}
-	e := effectOf([]byte(seq))
-	return !e.edits && !e.sticky
+	switch {
+	case strings.HasPrefix(seq, "\x1bP"):
+		return sixelDCS(seq[2 : n-2])
+	case strings.HasPrefix(seq, "\x1b_G"):
+		return kittyGraphic(seq[3 : n-2])
+	default:
+		return false
+	}
+}
+
+// sixelDCS reports whether a DCS body has optional numeric parameters followed by 'q'.
+func sixelDCS(body string) bool {
+	i := 0
+	for i < len(body) && (body[i] >= '0' && body[i] <= '9' || body[i] == ';') {
+		i++
+	}
+	return i < len(body) && body[i] == 'q'
+}
+
+// kittyGraphic reports whether an APC G body is a direct transmission or placement for an icebath image ID.
+func kittyGraphic(body string) bool {
+	keys := body
+	if i := strings.IndexByte(keys, ';'); i >= 0 {
+		keys = keys[:i]
+	}
+	if keys == "" {
+		return false
+	}
+	action, trans := byte('t'), byte('d')
+	var id uint64
+	hasID := false
+	for _, kv := range strings.Split(keys, ",") {
+		k, v, ok := strings.Cut(kv, "=")
+		if !ok || len(k) != 1 || v == "" {
+			return false
+		}
+		switch k[0] {
+		case 'a':
+			if len(v) != 1 {
+				return false
+			}
+			action = v[0]
+		case 't':
+			if len(v) != 1 {
+				return false
+			}
+			trans = v[0]
+		case 'i':
+			parsed, err := strconv.ParseUint(v, 10, 32)
+			if err != nil {
+				return false
+			}
+			id, hasID = parsed, true
+		}
+	}
+	return hasID && id >= minKittyImageID && trans == 'd' && (action == 't' || action == 'T' || action == 'p')
 }
 
 // unhide strips standalone carriage returns, C1 controls, bidirectional overrides, and non-flag TAG characters

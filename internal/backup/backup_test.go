@@ -26,16 +26,16 @@ func TestWhatACutBackupLeftIsSwept(t *testing.T) {
 		// Expected removed (goes) and preserved (stays) entries.
 		goes, stays []string
 	}{
-		{"custom archive directory", []*regexp.Regexp{archiveName, stageName},
+		{"custom archive directory", []*regexp.Regexp{archiveName(), stageName()},
 			[]string{".icebath-backup-" + gone + "-icebath-20261201-101500.zip.partial", ".icebath-backup-" + gone + "-stage-4821",
 				".icebath-backup-" + mine + "-mine.zip.partial", ".icebath-backup-" + mine + "-stage-77"},
 			[]string{".icebath-backup-" + runs + "-theirs.zip.partial", ".icebath-backup-" + runs + "-stage-9", "icebath-20261201-101500.zip",
 				".notes." + gone + ".partial", ".backup-stage-" + gone + "-12", ".icebath-backup-" + gone + "-stage-", ".icebath-backup-x-a.partial",
 				".download." + gone + "-55.restore"}},
-		{"snapshots directory", []*regexp.Regexp{partialName},
+		{"snapshots directory", []*regexp.Regexp{partialName()},
 			[]string{".20261201-101500." + gone + ".partial", ".20261201-101500-before-update." + mine + ".partial"},
 			[]string{".20261201-101500." + runs + ".partial", "20261201-101500", ".20261201-101500.partial", ".icebath-backup-" + gone + "-stage-3"}},
-		{"restore target directory", []*regexp.Regexp{stagedName},
+		{"restore target directory", []*regexp.Regexp{stagedName()},
 			[]string{".sessions.db." + gone + "-1234.restore", ".sessions.db." + gone + "-1234.restore-wal", ".sessions.db." + gone + "-1234.restore-shm",
 				".sessions.db." + gone + "-1234.restore-journal", ".config.yaml." + mine + "-9.restore"},
 			[]string{".sessions.db." + runs + "-1234.restore", "sessions.db", "sessions.db-wal", ".sessions.db." + gone + ".restore",

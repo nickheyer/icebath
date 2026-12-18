@@ -56,6 +56,9 @@ func docx(data []byte) (string, error) {
 		})
 		lines = append(lines, strings.Split(b.String(), "\n")...)
 	}
+	if pkg.capped {
+		lines = append(lines, officeTruncated)
+	}
 	return joined(lines, "DOCX has no extractable text")
 }
 
@@ -89,6 +92,9 @@ func xlsx(data []byte) (string, error) {
 	}
 	var lines []string
 	for _, sheet := range workbook.all(nsS, "sheet") {
+		if pkg.capped {
+			break
+		}
 		target := strings.TrimLeft(targets[sheet.attr(nsRel, "id", "")], "/")
 		if !strings.HasPrefix(target, "xl/") {
 			target = "xl/" + target
@@ -109,6 +115,9 @@ func xlsx(data []byte) (string, error) {
 			}
 			continue
 		}
+		if len(rows) == 0 && pkg.capped {
+			break
+		}
 		lines = append(lines, "# ── Sheet: "+sheet.attr("", "name", "Sheet")+" ──")
 		if len(rows) == 0 {
 			lines = append(lines, "(empty)")
@@ -118,6 +127,9 @@ func xlsx(data []byte) (string, error) {
 		}
 		lines = append(lines, "")
 	}
+	if pkg.capped {
+		lines = append(lines, officeTruncated)
+	}
 	return joined(lines, "XLSX has no visible sheets with content")
 }
 
@@ -125,9 +137,14 @@ func xlsx(data []byte) (string, error) {
 func sheetRows(decoder *xml.Decoder, shared []string) ([][]string, error) {
 	var rows [][]string
 	var tree treeBuilder
+	var capped error
 	for len(rows) < maxSheetRows {
 		token, err := decoder.Token()
 		if err == io.EOF {
+			break
+		}
+		if errors.Is(err, errCapped) {
+			capped = err
 			break
 		}
 		if err != nil {
@@ -149,7 +166,7 @@ func sheetRows(decoder *xml.Decoder, shared []string) ([][]string, error) {
 	for len(rows) > 0 && strings.TrimSpace(strings.Join(rows[len(rows)-1], "")) == "" {
 		rows = rows[:len(rows)-1]
 	}
-	return rows, nil
+	return rows, capped
 }
 
 // rowValues extracts cell values from a row element indexed by column.
@@ -235,6 +252,11 @@ func richText(item *element) string {
 // Maximum cumulative decompressed XML bytes read across an Office zip archive.
 const officeMaxBytes = 64 << 20
 
+const officeTruncated = "(Text truncated: this document's XML expands past 64 MiB, so the rest was not read.)"
+
+// errCapped signals that cumulative decompressed XML reached officeMaxBytes.
+var errCapped = errors.New("decompressed XML limit reached")
+
 // officePackage indexes zip entries by name for a DOCX or XLSX archive.
 type officePackage struct {
 	files map[string]*zip.File
@@ -242,6 +264,8 @@ type officePackage struct {
 	kind string
 	// Cumulative decompressed XML bytes read so far across archive parts.
 	read int64
+	// True once cumulative decompressed XML exceeds officeMaxBytes.
+	capped bool
 }
 
 func openPackage(data []byte, kind string) (*officePackage, error) {
@@ -269,6 +293,9 @@ func packageFailure(kind string, err error) error {
 
 // decode opens archive entry name and runs read with an encoding-aware XML decoder.
 func (p *officePackage) decode(name string, read func(*xml.Decoder) error) error {
+	if p.capped {
+		return nil
+	}
 	rc, err := p.files[name].Open()
 	if err != nil {
 		return packageFailure(p.kind, err)
@@ -280,11 +307,11 @@ func (p *officePackage) decode(name string, read func(*xml.Decoder) error) error
 	}
 	entry := &entryReader{reader: io.LimitReader(rc, remaining+1), pkg: p}
 	err = read(xmlDecoder(entry))
-	if p.read > officeMaxBytes {
-		return fail("Not a valid %s: Decompressed XML exceeds %d MiB limit", p.kind, officeMaxBytes>>20)
-	}
 	if entry.err != nil {
 		return packageFailure(p.kind, entry.err)
+	}
+	if errors.Is(err, errCapped) {
+		return nil
 	}
 	return err
 }
@@ -297,12 +324,21 @@ type entryReader struct {
 }
 
 func (r *entryReader) Read(p []byte) (int, error) {
+	if r.pkg != nil && r.pkg.capped {
+		return 0, errCapped
+	}
 	n, err := r.reader.Read(p)
 	if n > 0 && r.pkg != nil {
-		r.pkg.read += int64(n)
-		if r.pkg.read > officeMaxBytes {
-			return n, io.EOF
+		left := officeMaxBytes - r.pkg.read
+		if int64(n) > left {
+			r.pkg.read = officeMaxBytes
+			r.pkg.capped = true
+			if left < 0 {
+				left = 0
+			}
+			return int(left), errCapped
 		}
+		r.pkg.read += int64(n)
 	}
 	if err != nil && err != io.EOF {
 		r.err = err
@@ -395,7 +431,15 @@ func (b *treeBuilder) take(token xml.Token) *element {
 	return nil
 }
 
-// parseXML parses a complete XML document from decoder.
+// partial returns the root element built so far when parsing stopped early, or nil if no element opened.
+func (b *treeBuilder) partial() *element {
+	if len(b.open) > 0 {
+		return b.open[0]
+	}
+	return nil
+}
+
+// parseXML parses an XML document from decoder, returning the partial tree built so far if reading hits errCapped.
 func parseXML(decoder *xml.Decoder) (*element, error) {
 	var tree treeBuilder
 	var root *element
@@ -403,6 +447,12 @@ func parseXML(decoder *xml.Decoder) (*element, error) {
 		token, err := decoder.Token()
 		if err == io.EOF {
 			break
+		}
+		if errors.Is(err, errCapped) {
+			if root == nil {
+				root = tree.partial()
+			}
+			return root, err
 		}
 		if err != nil {
 			return nil, err

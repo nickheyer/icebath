@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -21,7 +22,7 @@ import (
 )
 
 // attended lists interactive surfaces where loop warnings suffice unless LoopHardStop is enabled.
-var attended = map[string]bool{"cli": true, "tui": true, "desktop": true, "acp": true, "subagent": true, "api_server": true}
+var attended = []string{"cli", "tui", "desktop", "acp", "subagent", "api_server"}
 
 const (
 	// identicalThreshold is the number of consecutive identical calls that triggers a loop notice.
@@ -35,13 +36,11 @@ const (
 )
 
 // readOnlyActions lists action parameter values that only read state and do not replay side effects.
-var readOnlyActions = map[string]bool{"list": true, "status": true, "get": true, "show": true, "read": true, "view": true, "search": true,
-	"poll": true, "wait": true, "log": true, "logs": true, "info": true, "describe": true}
+var readOnlyActions = []string{"list", "status", "get", "show", "read", "view", "search", "poll", "wait", "log", "logs", "info", "describe"}
 
 // Dynamic result keys and suffixes excluded when comparing successful calls for replay detection.
 var (
-	identifierKeys = map[string]bool{"id": true, "ids": true, "uuid": true, "guid": true, "url": true, "uri": true, "href": true, "link": true,
-		"etag": true, "timestamp": true, "created": true, "updated": true}
+	identifierKeys     = []string{"id", "ids", "uuid", "guid", "url", "uri", "href", "link", "etag", "timestamp", "created", "updated"}
 	identifierSuffixes = []string{"_id", "_ids", "_url", "_uri", "_at", "_ts", "Id", "Ids", "Url", "At"}
 )
 
@@ -66,24 +65,42 @@ func (v verdict) halts() bool { return v.action == "block" || v.action == "halt"
 const changeCourse = "Repeating it will not change the outcome. Change your approach (different arguments or a different tool) or answer the " +
 	"user using what you already have."
 
-var verdictMessages = map[string]string{
-	"repeated_exact_failure_steer": "Not run again: this is attempt {count} of the exact same {tool_name} call with identical arguments, and every " +
-		"run failed the same way. " + changeCourse,
-	"idempotent_no_progress_steer": "Not run again: this is attempt {count} of the exact same {tool_name} call with identical arguments, and every " +
-		"run returned the same result (already above). " + changeCourse,
-	"repeated_successful_call_steer": "Not run again: this is attempt {count} of the exact same {tool_name} call with identical arguments. It " +
-		"already succeeded, so the action is done and running it again would only duplicate its effect. Take the next step or answer the user.",
-	"same_tool_failure_halt":         "Stopped {tool_name}: it failed {count} times this turn. Stop retrying the same failing tool path and choose a different approach.",
-	"repeated_exact_failure_warning": "{tool_name} has failed {count} times with identical arguments. This looks like a loop. Inspect the error and change strategy instead of retrying it unchanged.",
-	"idempotent_no_progress_warning": "{tool_name} returned the same result {count} times. Use the result already provided or change the query instead of repeating it unchanged.",
-	"identical_call_streak_steer": "This is the {ordinal} consecutive identical call to {tool_name}: you have now made it {count} times in a row with " +
-		"identical arguments and it returned the same result each time. " + changeCourse,
-	"identical_cycle_steer": "You have now repeated the same cycle of {period} tool calls (ending with {tool_name}) {count} times with identical " +
-		"arguments and identical results. " + changeCourse,
-	"loop_web_search_cap": "Blocked {tool_name}: this turn has already made {cap} web searches, the per-turn limit. This looks like a runaway " +
-		"search loop. Work with the results you already have and give the user your answer.",
-	"loop_subagent_cap": "Blocked {tool_name}: this turn has already spawned {count} subagents (limit {cap}). This looks like a runaway delegation " +
-		"loop. Finish the work with the results you have and answer the user.",
+// verdictMessage returns the message template for a verdict code, with {key} placeholders that fill substitutes.
+func verdictMessage(code string) string {
+	switch code {
+	case "repeated_exact_failure_steer":
+		return "Not run again: this is attempt {count} of the exact same {tool_name} call with identical arguments, and every " +
+			"run failed the same way. " + changeCourse
+	case "idempotent_no_progress_steer":
+		return "Not run again: this is attempt {count} of the exact same {tool_name} call with identical arguments, and every " +
+			"run returned the same result (already above). " + changeCourse
+	case "repeated_successful_call_steer":
+		return "Not run again: this is attempt {count} of the exact same {tool_name} call with identical arguments. It " +
+			"already succeeded, so the action is done and running it again would only duplicate its effect. Take the next step or " +
+			"answer the user."
+	case "same_tool_failure_halt":
+		return "Stopped {tool_name}: it failed {count} times this turn. Stop retrying the same failing tool path and choose a " +
+			"different approach."
+	case "repeated_exact_failure_warning":
+		return "{tool_name} has failed {count} times with identical arguments. This looks like a loop. Inspect the error and change " +
+			"strategy instead of retrying it unchanged."
+	case "idempotent_no_progress_warning":
+		return "{tool_name} returned the same result {count} times. Use the result already provided or change the query instead of " +
+			"repeating it unchanged."
+	case "identical_call_streak_steer":
+		return "This is the {ordinal} consecutive identical call to {tool_name}: you have now made it {count} times in a row with " +
+			"identical arguments and it returned the same result each time. " + changeCourse
+	case "identical_cycle_steer":
+		return "You have now repeated the same cycle of {period} tool calls (ending with {tool_name}) {count} times with identical " +
+			"arguments and identical results. " + changeCourse
+	case "loop_web_search_cap":
+		return "Blocked {tool_name}: this turn has already made {cap} web searches, the per-turn limit. This looks like a runaway " +
+			"search loop. Work with the results you already have and give the user your answer."
+	case "loop_subagent_cap":
+		return "Blocked {tool_name}: this turn has already spawned {count} subagents (limit {cap}). This looks like a runaway delegation " +
+			"loop. Finish the work with the results you have and answer the user."
+	}
+	return ""
 }
 
 const identicalCallNotice = "[icebath note: this is the {ordinal} consecutive identical call to {tool_name} with identical arguments returning the " +
@@ -144,7 +161,8 @@ func guardLimits(settings *config.Config, platform string) limits {
 		stalls:          settings.GetBool(agentconfig.StallGuards),
 	}
 	// Enable hard stops on unattended surfaces (chat apps, cron) unless disabled in settings.
-	if p := strings.ToLower(strings.TrimSpace(platform)); p != "" && !attended[p] && settings.GetBool(agentconfig.LoopUnattendedHardStop) {
+	p := strings.ToLower(strings.TrimSpace(platform))
+	if p != "" && !slices.Contains(attended, p) && settings.GetBool(agentconfig.LoopUnattendedHardStop) {
 		l.hardStop = true
 	}
 	return l
@@ -189,7 +207,7 @@ func (g *guardrails) decide(action, code, tool string, count int, sig signature,
 	for key, value := range extra {
 		fields[key] = value
 	}
-	v := verdict{action: action, code: code, message: fill(verdictMessages[code], fields), tool: tool, count: count, hash: sig.args}
+	v := verdict{action: action, code: code, message: fill(verdictMessage(code), fields), tool: tool, count: count, hash: sig.args}
 	if v.halts() && g.halt == nil {
 		g.halt = &v
 	}
@@ -207,7 +225,7 @@ func (g *guardrails) tracksReplay(tool string, args map[string]any) bool {
 		return false
 	}
 	action, _ := args["action"].(string)
-	return !readOnlyActions[strings.ToLower(strings.TrimSpace(action))]
+	return !slices.Contains(readOnlyActions, strings.ToLower(strings.TrimSpace(action)))
 }
 
 // replayed reports whether sig has exceeded the consecutive identical success threshold; g.mu must be held.
@@ -634,7 +652,7 @@ func withoutIdentifiers(value any) any {
 
 // identifierKey reports whether key matches a dynamic identifier name or suffix.
 func identifierKey(key string) bool {
-	if identifierKeys[strings.ToLower(key)] {
+	if slices.Contains(identifierKeys, strings.ToLower(key)) {
 		return true
 	}
 	for _, suffix := range identifierSuffixes {
@@ -650,13 +668,19 @@ func digest(text string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-var rateLimit = regexp.MustCompile(`(?i)rate[\s_-]?limit|too many requests|\b429\b`)
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
+
+// rateLimit matches the words a throttled tool result uses: rate limit, too many requests, or the status 429.
+var rateLimit = lazyRegexp(`(?i)rate[\s_-]?limit|too many requests|\b429\b`)
 
 // rateLimited reports whether a failed tool result indicates upstream throttling.
 func rateLimited(result string) bool {
 	object := tools.Object(result)
 	if object == nil {
-		return rateLimit.MatchString(result[:min(len(result), 500)])
+		return rateLimit().MatchString(result[:min(len(result), 500)])
 	}
 	for _, key := range []string{"retry_after", "retryAfter", "retry_after_seconds", "retry_after_ms"} {
 		if config.Truthy(object[key]) {
@@ -678,7 +702,7 @@ func rateLimited(result string) bool {
 	case string:
 		text = e
 	}
-	return text != "" && rateLimit.MatchString(text)
+	return text != "" && rateLimit().MatchString(text)
 }
 
 // Minimum length before untrusted tool output is wrapped in data delimiters.
@@ -690,12 +714,15 @@ const (
 	elisionMax = 65536
 )
 
-var elisions = []*regexp.Regexp{
-	regexp.MustCompile(`(?i)\.\.\.\s*\d+\s+more\s+items?`),
-	regexp.MustCompile(`(?i)"has_more"\s*:\s*true`),
-	regexp.MustCompile(`(?i)saved to sandbox`),
-	regexp.MustCompile(`(?i)data_preview`),
-}
+// elisions match the markers a provider leaves in a result it cut short.
+var elisions = sync.OnceValue(func() []*regexp.Regexp {
+	return []*regexp.Regexp{
+		regexp.MustCompile(`(?i)\.\.\.\s*\d+\s+more\s+items?`),
+		regexp.MustCompile(`(?i)"has_more"\s*:\s*true`),
+		regexp.MustCompile(`(?i)saved to sandbox`),
+		regexp.MustCompile(`(?i)data_preview`),
+	}
+})
 
 const elisionNotice = "\n[icebath note: this result contains provider-side elision markers (e.g. \"...N more items\" / has_more:true). The data " +
 	"shown is INCOMPLETE, so page/fetch the remainder before treating any enumeration as complete.]"
@@ -705,7 +732,7 @@ const elisionNotice = "\n[icebath note: this result contains provider-side elisi
 func untrusted(scans *prompt.Scanner, def tools.Def, result string) (string, []string) {
 	if len(result) >= elisionMin {
 		window := result[:min(len(result), elisionMax)]
-		for _, marker := range elisions {
+		for _, marker := range elisions() {
 			if marker.MatchString(window) {
 				result += elisionNotice
 				break

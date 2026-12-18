@@ -9,18 +9,15 @@ type profileHost struct {
 	runtimes *runtimes.Runtimes
 }
 
+// registerProfile registers cleanup for per-profile filtered plugins copies on profile delete and rename.
 func registerProfile(registry *profile.Registry, rt *runtimes.Runtimes) {
 	registry.Register(profileHost{runtimes: rt})
 }
 
-func (p profileHost) Stop(name string) error {
-	return p.runtimes.StopProfile(name)
-}
-
 func (p profileHost) Delete(name string) error {
-	return p.runtimes.StopProfile(name)
+	return p.runtimes.DeleteProfile(name)
 }
 
-func (p profileHost) Move(old, _ string) ([]string, error) {
-	return nil, p.runtimes.StopProfile(old)
+func (p profileHost) Move(old, renamed string) ([]string, error) {
+	return nil, p.runtimes.MoveProfile(old, renamed)
 }

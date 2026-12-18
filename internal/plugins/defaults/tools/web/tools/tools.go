@@ -210,21 +210,7 @@ func (r *registrant) extract(ctx context.Context, call *tools.Call) string {
 	charLimit := r.charLimit(cfg, call.Args["char_limit"])
 	record := map[string]any{"parameters": map[string]any{"urls": asked.urls, "format": "markdown", "char_limit": call.Args["char_limit"]}, "error": nil,
 		"pages_extracted": 0, "pages_truncated": 0, "original_response_size": 0, "final_response_size": 0, "truncation_metrics": []any{}, "processing_applied": []any{}}
-	fixed := asked.invalid
-	var safe []string
-	var positions []int
-	for i, url := range asked.urls {
-		if block := web.Blocked(cfg, url); block != nil {
-			fixed[asked.positions[i]] = &web.Page{URL: url, Error: block.Message, Blocked: block}
-			continue
-		}
-		if web.SafeURL(cfg, url) {
-			safe = append(safe, url)
-			positions = append(positions, asked.positions[i])
-		} else {
-			fixed[asked.positions[i]] = web.Unread(url, web.BlockedPrivate)
-		}
-	}
+	fixed, safe, positions := r.screened(cfg, asked)
 	var pages []*web.Page
 	if len(safe) > 0 {
 		backend, err := r.backends.Serving(cfg, web.Reading)
@@ -337,7 +323,13 @@ func (r *registrant) charLimit(cfg *config.Config, value any) int {
 	return cfg.GetInt(webconfig.ExtractCharLimit)
 }
 
-var wholeText = regexp.MustCompile(`^[+-]?\d+$`)
+// lazyRegexp returns an accessor that compiles expr on first use and returns the same regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
+
+// wholeText matches a signed base-10 integer, compiled on first use.
+var wholeText = lazyRegexp(`^[+-]?\d+$`)
 
 // whole parses an integer from a float64, bool, or numeric string.
 func whole(value any) (int, bool) {
@@ -353,7 +345,7 @@ func whole(value any) (int, bool) {
 		}
 		return 0, true
 	case string:
-		if text := strings.TrimSpace(v); wholeText.MatchString(text) {
+		if text := strings.TrimSpace(v); wholeText().MatchString(text) {
 			n, err := strconv.Atoi(text)
 			return n, err == nil
 		}

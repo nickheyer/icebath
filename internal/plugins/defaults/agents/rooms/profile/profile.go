@@ -29,17 +29,10 @@ func Register(registry *profile.Registry, cfg *config.Config, store *room.Store,
 
 // Holds reports active room replies, peer traces, or router calls associated with name so idle sleep and profile moves wait.
 func (r registrant) Holds(name string) string {
-	if r.runtime != nil {
-		if why := r.runtime.Holds(name); why != "" {
-			return why
-		}
+	if why := r.runtime.Holds(name); why != "" {
+		return why
 	}
-	if r.seats != nil {
-		if why := r.seats.Holds(name); why != "" {
-			return why
-		}
-	}
-	return ""
+	return r.seats.Holds(name)
 }
 
 // Needs returns a blocking reason if name is seated in any room, shared with peers, or if rooms cannot be read.

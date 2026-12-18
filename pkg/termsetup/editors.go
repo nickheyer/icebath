@@ -4,15 +4,17 @@ import (
 	"bytes"
 	"encoding/json"
 	"path/filepath"
-	"regexp"
 	"strings"
+	"sync"
 
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// editors maps VS Code family terminal IDs to their settings directory names.
-var editors = map[string]string{"vscode": "Code", "insiders": "Code - Insiders", "vscodium": "VSCodium", "cursor": "Cursor",
-	"windsurf": "Windsurf"}
+// editors maps VS Code family terminal IDs to their settings directory names, built on first use.
+var editors = sync.OnceValue(func() map[string]string {
+	return map[string]string{"vscode": "Code", "insiders": "Code - Insiders", "vscodium": "VSCodium", "cursor": "Cursor",
+		"windsurf": "Windsurf"}
+})
 
 // sendSequence is the editor command that sends an escape sequence to the terminal.
 const sendSequence = "workbench.action.terminal.sendSequence"
@@ -114,7 +116,8 @@ func sameBinding(existing, target binding) bool {
 		sameText(existing.text, target.text)
 }
 
-var whenToken = regexp.MustCompile(`!?[A-Za-z_][\w.]*`)
+// whenToken matches one context key, negated or not, in a keybinding when clause, compiled on first use.
+var whenToken = lazyRegexp(`!?[A-Za-z_][\w.]*`)
 
 // whensOverlap reports whether two when clauses can both be satisfied. Empty clauses match everything,
 // contradictory contexts exclude overlap, and shared positive contexts count as overlapping.
@@ -124,7 +127,7 @@ func whensOverlap(a, b string) bool {
 	}
 	parse := func(when string) (needed, barred map[string]bool) {
 		needed, barred = map[string]bool{}, map[string]bool{}
-		for _, token := range whenToken.FindAllString(when, -1) {
+		for _, token := range whenToken().FindAllString(when, -1) {
 			if name, negated := strings.CutPrefix(token, "!"); negated {
 				barred[name] = true
 			} else {
@@ -352,7 +355,7 @@ func stripLegacyCmdC(content string) (string, int) {
 // It refuses if the file is not a JSON array or already binds those keys in the terminal.
 func editorPlan(t Terminal, sys System) Plan {
 	plan := Plan{Terminal: t}
-	dir := editorDir(editors[t.ID], sys)
+	dir := editorDir(editors()[t.ID], sys)
 	if dir == "" {
 		plan.Refused = "icebath cannot locate " + t.Name + " settings because APPDATA is not set."
 		return plan
@@ -432,7 +435,7 @@ func editorPlan(t Terminal, sys System) Plan {
 
 // editorUndo plans removing /terminal-setup keybindings and any cmd+c override from keybindings.json.
 func editorUndo(t Terminal, sys System) Plan {
-	dir := editorDir(editors[t.ID], sys)
+	dir := editorDir(editors()[t.ID], sys)
 	if dir == "" {
 		return Plan{Terminal: t, Refused: "icebath cannot locate " + t.Name + " settings because APPDATA is not set."}
 	}

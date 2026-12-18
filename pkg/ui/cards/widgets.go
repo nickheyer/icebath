@@ -178,6 +178,9 @@ func (d *detailPane) wheel(y, n int) bool {
 }
 
 // covers reports whether row y falls within the detail pane.
+// railed reports whether card row y is a row of the pane with its scrollbar rail beside it.
+func (d *detailPane) railed(y int) bool { return d.covers(y) && d.overflows() }
+
 func (d *detailPane) covers(y int) bool {
 	return d.rows > 0 && y >= d.top && y < d.top+d.rows
 }

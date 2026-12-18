@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"slices"
@@ -196,13 +195,9 @@ func find(ctx context.Context, job *speech.Job, query map[string]any) (map[strin
 	if err != nil {
 		return nil, fmt.Errorf("ElevenLabs voice search failed: %v", err)
 	}
-	defer response.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(response.Body, speech.BodyCap+1))
+	raw, err := speech.Body(response, "ElevenLabs voice search", 0)
 	if err != nil {
-		return nil, fmt.Errorf("ElevenLabs voice search failed: %v", err)
-	}
-	if len(raw) > speech.BodyCap {
-		return nil, fmt.Errorf("ElevenLabs voice search response exceeds %d bytes", speech.BodyCap)
+		return nil, err
 	}
 	if response.StatusCode != http.StatusOK {
 		log.Warn().Msgf("ElevenLabs %s returned HTTP %d", path, response.StatusCode)

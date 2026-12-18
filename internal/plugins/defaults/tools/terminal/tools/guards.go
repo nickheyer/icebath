@@ -356,6 +356,12 @@ func (r *registrant) prepared(ctx context.Context, call *tools.Call, key, comman
 		return tools.Verdict{}, false
 	}
 	v, cfg := p.Verdict, call.Env.Config
+	mode := ""
+	if call.Env != nil && call.Env.Mode != nil {
+		mode = call.Env.Mode()
+	} else {
+		mode = r.approvals.EffectiveMode(cfg, call.SessionID)
+	}
 	switch {
 	case v.Refusal != nil:
 		if slices.Contains(floorOutcomes, v.Refusal.Outcome) {
@@ -365,7 +371,7 @@ func (r *registrant) prepared(ctx context.Context, call *tools.Call, key, comman
 	case !isolated && !r.approvals.Covered(cfg, command, carried):
 		return tools.Verdict{}, false
 	case v.User:
-	case v.Smart && r.approvals.EffectiveMode(cfg, call.SessionID) == approvalsconfig.Smart:
+	case v.Smart && mode == approvalsconfig.Smart:
 	default:
 		return tools.Verdict{}, false
 	}

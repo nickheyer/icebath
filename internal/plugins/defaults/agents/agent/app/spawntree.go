@@ -47,9 +47,6 @@ var (
 	// Cycle options for spawn tree sorting and filtering.
 	spawnSorts   = []string{"start order", "status", "duration, slowest first", "tool calls, most first"}
 	spawnFilters = []string{"all subagents", "running subagents", "failed subagents", "leaf subagents"}
-	// Status sort priority, placing active and failed subagents first.
-	spawnRank = map[string]int{"running": 0, "queued": 1, "failed": 2, "error": 2, subagentWaiting: 2, "timeout": 3, "interrupted": 3,
-		"completed": 4}
 )
 
 // spawnScreen renders the overlay for the live or historical subagent spawn tree.
@@ -164,9 +161,19 @@ func (s *spawnScreen) active(id string) bool {
 	return slices.ContainsFunc(s.chat.subagents(), func(a *agentv1.Subagent) bool { return a.GetId() == id && inFlight(a.GetStatus()) })
 }
 
+// rankOf returns a subagent's sort priority by status, placing active and failed subagents first and unknown statuses last.
 func rankOf(status string) int {
-	if rank, ok := spawnRank[status]; ok {
-		return rank
+	switch status {
+	case "running":
+		return 0
+	case "queued":
+		return 1
+	case "failed", "error", subagentWaiting:
+		return 2
+	case "timeout", "interrupted":
+		return 3
+	case "completed":
+		return 4
 	}
 	return 5
 }

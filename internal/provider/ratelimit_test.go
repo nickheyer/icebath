@@ -60,8 +60,8 @@ func TestResetsOfEveryVendor(t *testing.T) {
 	if wait, ok := provider.Wait(spendCap, now); ok {
 		t.Errorf("informational window headers unexpectedly triggered Wait = %v", wait)
 	}
-	if wait := provider.RetryWait(spendCap, now); wait != time.Minute {
-		t.Errorf("spent window RetryWait = %v", wait)
+	if wait, ok := provider.Refill(spendCap, now); wait != time.Minute || !ok {
+		t.Errorf("spent window Refill = %v, %v", wait, ok)
 	}
 
 	// Exhausted windows take priority; unexhausted windows with remaining > 0 are skipped; omitted remaining counts fall back to earliest reset.

@@ -12,6 +12,9 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// holdsAll is true because the user-immutable flag holds kept paths against every process, this one included.
+const holdsAll = true
+
 // flagged manages the BSD user-immutable flag (UF_IMMUTABLE) on every kept file, kept folder, and
 // entry inside a kept folder. While UF_IMMUTABLE is set, writes, creations, removals, and renames
 // on those entries fail with EPERM for every process (including this process), and the flag persists
@@ -88,8 +91,9 @@ func mark(paths []string) {
 	flagged.roots = slices.Clone(paths)
 }
 
-// apply clears UF_IMMUTABLE from removed paths and sets it on newly kept paths across all processes immediately.
-func apply(paths []string) bool {
+// apply clears UF_IMMUTABLE from removed paths and sets it on newly kept paths across all processes immediately, including commands
+// started while nothing is kept.
+func apply(paths []string, _ bool) bool {
 	flagged.Lock()
 	defer flagged.Unlock()
 	for _, root := range flagged.roots {
@@ -187,6 +191,9 @@ func renew(paths []string) {
 		mark(paths)
 	}
 }
+
+// halt has no background work to end on BSD, and the flags stay on disk as they do when this process exits.
+func halt() {}
 
 func state() State {
 	flagged.Lock()

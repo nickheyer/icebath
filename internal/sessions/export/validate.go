@@ -74,8 +74,9 @@ func Check(transcripts []*sessionsv1.Transcript) error {
 
 // unstorable checks for valid import values that the store schema cannot represent, such as unknown message roles.
 func unstorable(item sessions.ImportItem) string {
+	roles := roleOf()
 	for i, message := range item.Messages {
-		if role, _ := message.Value("role").(string); roleOf[role] == sessionsv1.Role_ROLE_UNSPECIFIED {
+		if role, _ := message.Value("role").(string); roles[role] == sessionsv1.Role_ROLE_UNSPECIFIED {
 			return "session.messages[" + strconv.Itoa(i) + "].role must be user, assistant, tool, or system."
 		}
 	}

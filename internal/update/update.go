@@ -173,6 +173,9 @@ func Shared() string {
 
 // looking runs periodic update checks and post-update tasks until ctx is canceled.
 func (u *Updater) looking(ctx context.Context) {
+	if ctx.Err() != nil {
+		return
+	}
 	changed := make(chan struct{}, 1)
 	stop := u.config.Follow(func() {
 		select {
@@ -185,7 +188,7 @@ func (u *Updater) looking(ctx context.Context) {
 		u.lookIfDue(ctx)
 		var timer *time.Timer
 		var due <-chan time.Time
-		if next := u.due(); !next.IsZero() {
+		if next := u.due(ctx); !next.IsZero() {
 			timer = time.NewTimer(time.Until(next))
 			due = timer.C
 		}
@@ -205,7 +208,7 @@ func (u *Updater) looking(ctx context.Context) {
 }
 
 // due returns when the next check or post-update retry is scheduled.
-func (u *Updater) due() time.Time {
+func (u *Updater) due(ctx context.Context) time.Time {
 	now := time.Now()
 	var next time.Time
 	soon := func(at time.Time) {
@@ -229,7 +232,7 @@ func (u *Updater) due() time.Time {
 	}
 	// Only the updated binary runs its pending post-update tasks.
 	if o, ok := u.owing(install.ID()); ok && o.Tries < triesMost {
-		if serves(install.Running(), o.To, install.Current().Checkout) {
+		if serves(ctx, install.Running(), o.To, func() string { return install.Source(ctx) }) {
 			at := now
 			if o.Tries >= triesAtOnce {
 				at = o.Last.Add(retryWait)

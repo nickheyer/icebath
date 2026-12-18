@@ -3,7 +3,6 @@ package terminal
 import (
 	"context"
 	"fmt"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -155,7 +154,7 @@ func (r *Jobs) pollEnv(j *Job, logfile, pid, exit string) {
 
 // logHeader matches the first line of a logDelta reply: log size, read offset, and "run" or "exit:<code>". ASCII digits only, bounded so
 // a mangled reply cannot overflow.
-var logHeader = regexp.MustCompile(`^([0-9]{1,18}) ([0-9]{1,18}) (?:(run)|exit:([0-9]{0,9}))$`)
+var logHeader = lazyRegexp(`^([0-9]{1,18}) ([0-9]{1,18}) (?:(run)|exit:([0-9]{0,9}))$`)
 
 // logReply is one parsed logDelta reply. code is nil while the job runs; once it exited it is the recorded code, or -1 when the wrapper
 // recorded none.
@@ -170,7 +169,7 @@ type logReply struct {
 // so the caller drops it rather than act on a half-read value.
 func parseLogDelta(raw string) (logReply, bool) {
 	header, delta, _ := strings.Cut(raw, "\n")
-	m := logHeader.FindStringSubmatch(strings.TrimSpace(header))
+	m := logHeader().FindStringSubmatch(strings.TrimSpace(header))
 	if m == nil {
 		return logReply{}, false
 	}

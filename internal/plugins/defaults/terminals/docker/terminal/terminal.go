@@ -39,6 +39,10 @@ type registrant struct {
 	remaps map[string]bool
 	// Sandbox directories that already logged a privilege-strip failure.
 	warned map[string]bool
+	// Serializes internal egress network and forwarder setup.
+	egressMu sync.Mutex
+	// Cached Docker Desktop VM detection by daemon ID.
+	desktop map[string]probe
 	// Cached docker version and container listing probes.
 	versions *terminal.Probes[asked]
 	listings *terminal.Probes[*terminal.Captured]
@@ -47,8 +51,8 @@ type registrant struct {
 func Register(registry *terminal.Registry, skillset *skills.Registry) {
 	host := registry.Host()
 	registry.Register(&registrant{host: host, skills: skillset, cgroups: map[string]probe{}, storage: map[string]probe{},
-		reaped: map[string]bool{}, remaps: map[string]bool{}, warned: map[string]bool{}, versions: terminal.NewProbes[asked](host),
-		listings: terminal.NewProbes[*terminal.Captured](host)})
+		reaped: map[string]bool{}, remaps: map[string]bool{}, warned: map[string]bool{}, desktop: map[string]probe{},
+		versions: terminal.NewProbes[asked](host), listings: terminal.NewProbes[*terminal.Captured](host)})
 }
 
 // Timeouts for readiness checks and doctor diagnostics.

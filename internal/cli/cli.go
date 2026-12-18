@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"connectrpc.com/connect/v2"
@@ -30,6 +31,9 @@ const (
 	GroupApp       = "app"
 	GroupMore      = "more"
 )
+
+// Inert is the annotation for a command that only shows its help or refuses, so running it activates nothing.
+const Inert = "inert"
 
 // newGroups allocates fresh command group headings in root help order so localization does not mutate shared state.
 func newGroups() []*cobra.Group {
@@ -94,10 +98,8 @@ More help topics:{{range .Commands}}{{if .IsAdditionalHelpTopicCommand}}
 Run {{.CommandPath}} [command] --help for details.{{end}}
 `
 
-func init() {
-	cobra.AddTemplateFunc("columns", columns)
-	cobra.AddTemplateFunc("wrapped", func(text string) string { return wrap(text, columns()) })
-}
+// templateFuncs registers the functions helpTemplate and usageTemplate call with cobra, once per process.
+var templateFuncs sync.Once
 
 type Registrant interface {
 	Commands(conn *connect.Client) []*cobra.Command
@@ -126,8 +128,10 @@ type CLI struct {
 	given  launch.Given
 	// Runs this process's services until ctx is canceled, for icebath server.
 	serve func(ctx context.Context) error
-	// Optional markdown renderer for commands; nil uses plain text.
+	// Optional markdown renderer for commands, or nil for plain text.
 	markdown Markdown
+	// Runs, before any command that does work runs, the work this process needs only when it runs a command.
+	activate func()
 }
 
 func New() *CLI {
@@ -142,6 +146,12 @@ func (c *CLI) Launch(flags []launch.Flag, given launch.Given) {
 // Serve registers the server handler for icebath server.
 func (c *CLI) Serve(serve func(ctx context.Context) error) {
 	c.serve = serve
+}
+
+// Activating registers what runs before a command that does work runs. Help, shell completion, a refused command and a command marked
+// Inert never run it.
+func (c *CLI) Activating(activate func()) {
+	c.activate = activate
 }
 
 type ownServerKey struct{}
@@ -206,6 +216,10 @@ func (c *CLI) Run(ctx context.Context, conn *connect.Client, args []string) erro
 		SilenceErrors: true,
 		SilenceUsage:  true,
 	}
+	templateFuncs.Do(func() {
+		cobra.AddTemplateFunc("columns", columns)
+		cobra.AddTemplateFunc("wrapped", func(text string) string { return wrap(text, columns()) })
+	})
 	root.SetHelpTemplate(helpTemplate)
 	root.SetUsageTemplate(usageTemplate)
 	root.AddGroup(newGroups()...)
@@ -235,6 +249,11 @@ func (c *CLI) Run(ctx context.Context, conn *connect.Client, args []string) erro
 		if !root.ContainsGroup(command.GroupID) {
 			command.GroupID = GroupMore
 		}
+	}
+	if c.activate != nil {
+		// Cobra runs a command only after its flags and arguments are accepted and no help was asked for, and the built-in help and
+		// completion commands join the tree after this.
+		activating(root, c.activate)
 	}
 	builtins(root)
 	help(root)
@@ -378,6 +397,27 @@ func flagRefusal(command *cobra.Command, err error) error {
 	return err
 }
 
+// activating makes every runnable command below parent run activate before it runs, except a command marked Inert.
+func activating(parent *cobra.Command, activate func()) {
+	for _, command := range parent.Commands() {
+		activating(command, activate)
+		if command.Annotations[Inert] != "" {
+			continue
+		}
+		if run := command.RunE; run != nil {
+			command.RunE = func(cmd *cobra.Command, args []string) error {
+				activate()
+				return run(cmd, args)
+			}
+		} else if run := command.Run; run != nil {
+			command.Run = func(cmd *cobra.Command, args []string) {
+				activate()
+				run(cmd, args)
+			}
+		}
+	}
+}
+
 // server builds the icebath server command.
 func (c *CLI) server() *cobra.Command {
 	return &cobra.Command{
@@ -388,7 +428,9 @@ func (c *CLI) server() *cobra.Command {
 		Example: "  icebath server\n  icebath connect http://icebath:PASSWORD@127.0.0.1:7433",
 		GroupID: GroupApp,
 		Args:    cobra.NoArgs,
-		RunE:    func(cmd *cobra.Command, _ []string) error { return c.serve(cmd.Context()) },
+		// A handler that serves starts what serving needs itself, and the handler a command run registers only refuses.
+		Annotations: map[string]string{Inert: "true"},
+		RunE:        func(cmd *cobra.Command, _ []string) error { return c.serve(cmd.Context()) },
 	}
 }
 

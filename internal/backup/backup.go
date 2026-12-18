@@ -316,34 +316,19 @@ func (b *Backup) lockPath() string {
 	return filepath.Join(b.own(), ".backup.lock")
 }
 
-// profileNames lists all profile names known to the profile store or config.
+// profileNames lists all profile names known to the profile store.
 func (b *Backup) profileNames() ([]string, error) {
-	if b.profiles != nil {
-		return b.profiles.Names()
-	}
-	if b.config != nil {
-		return b.config.Profiles(), nil
-	}
-	return nil, nil
+	return b.profiles.Names()
 }
 
-// profileExists reports whether name exists in the profile store or config.
+// profileExists reports whether name exists in the profile store.
 func (b *Backup) profileExists(name string) bool {
-	if b.profiles != nil {
-		return b.profiles.Exists(name)
-	}
-	if b.config != nil {
-		return b.config.Exists(name)
-	}
-	return false
+	return b.profiles.Exists(name)
 }
 
 // hold runs work under the profile hold for names. The hold's own checks run marked as this process's own, so the backup lock this
 // process holds does not refuse them; work itself runs unmarked, so anything else asking meanwhile hears that a restore runs.
 func (b *Backup) hold(names []string, window string, others bool, work func() error) (int, error) {
-	if b.profiles == nil {
-		return 0, work()
-	}
 	b.within.Add(1)
 	marked := true
 	defer func() {
@@ -388,11 +373,16 @@ func (p Profiles) Holds(string) string { return p.Backup.busy() }
 
 // Temporary staging filename patterns stamped with the owning process PID.
 var (
-	archiveName = regexp.MustCompile(`^\.icebath-backup-([0-9]+)-.+\.partial$`)
-	stageName   = regexp.MustCompile(`^\.icebath-backup-([0-9]+)-stage-[0-9]+$`)
-	partialName = regexp.MustCompile(`^\..+\.([0-9]+)\.partial$`)
-	stagedName  = regexp.MustCompile(`^\..*\.([0-9]+)-[0-9]+\.restore(?:-wal|-shm|-journal)?$`)
+	archiveName = lazyRegexp(`^\.icebath-backup-([0-9]+)-.+\.partial$`)
+	stageName   = lazyRegexp(`^\.icebath-backup-([0-9]+)-stage-[0-9]+$`)
+	partialName = lazyRegexp(`^\..+\.([0-9]+)\.partial$`)
+	stagedName  = lazyRegexp(`^\..*\.([0-9]+)-[0-9]+\.restore(?:-wal|-shm|-journal)?$`)
 )
+
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 // sweepLeft removes abandoned temporary files in dir belonging to the current process or exited PIDs.
 func sweepLeft(dir string, names ...*regexp.Regexp) {

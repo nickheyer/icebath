@@ -19,6 +19,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"connectrpc.com/connect/v2"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/spf13/cast"
 	"go.yaml.in/yaml/v3"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -120,6 +121,7 @@ type chat struct {
 	scanned int
 	// Session working directory from the latest state, or empty before the first state arrives.
 	folder  string
+	located bool
 	keptCwd bool
 	// Previous session ID replaced by /clear, sent with the first message for reset hooks.
 	left string
@@ -157,9 +159,10 @@ type chat struct {
 	// Request counters for async UI reads to discard stale responses.
 	asked struct{ hint, profile, ready, splash int }
 	// Queued SendRequests buffered while the initial session is being created.
-	waiting []*agentv1.SendRequest
-	epoch   int
-	stop    context.CancelFunc
+	waiting   []*agentv1.SendRequest
+	epoch     int
+	stop      context.CancelFunc
+	watchDone chan struct{}
 	// Selected rewind target for editing an earlier message, and timestamp of the last Esc press.
 	editing *rewinding
 	// Queued message ID currently being edited in the composer.
@@ -201,6 +204,8 @@ type chat struct {
 	barDrawn barDrawing
 	barX     int
 	grip     render.Grip
+	// Window width as last laid out, and the first row below its transcript and docks, where the gap above the prompt begins.
+	cols, below int
 	// Content width excluding beside-transcript panels, bottom band Y offset, and active mouse-drag region.
 	wide       int
 	bandAt     int
@@ -445,10 +450,8 @@ func (b *inbox) answered() {
 func newChat(desk *desk, key string, session *sessionsv1.Session, profile string) *chat {
 	kit := desk.kit
 	c := &chat{
-		desk: desk,
-		kit:  kit,
-		// Resolve relative paths in the window's active working directory.
-		composer: cards.NewComposer(kit.Env.Theme, kit.Env.Keys, "", func() string { return kit.Env.WorkDir() }),
+		desk:     desk,
+		kit:      kit,
 		markdown: render.NewMarkdown(),
 		wheel:    wheel.New(),
 		key:      key,
@@ -458,11 +461,14 @@ func newChat(desk *desk, key string, session *sessionsv1.Session, profile string
 		profile:      cmp.Or(session.GetProfile(), profile),
 		title:        session.GetTitle(),
 		first:        safeLine(session.GetPreview()),
+		folder:       session.GetDirectory(),
 		folds:        map[string]bool{},
 		follow:       true,
 		poke:         make(chan struct{}, 1),
 		tookUp:       time.Now(),
 	}
+	// Resolve relative paths in this session's working directory, falling back to the window's launch folder.
+	c.composer = cards.NewComposer(kit.Env.Theme, kit.Env.Keys, "", c.workDir)
 	if session.GetId() != "" {
 		owner := session.GetOwner()
 		live := desk.registry.of(session.GetId())
@@ -624,15 +630,23 @@ func (c *chat) Glyph() string       { return c.kit.Env.Theme.Glyphs.Session }
 func (c *chat) Selectable() bool    { return true }
 func (c *chat) MinSize() (int, int) { return 40, 10 }
 
+// workDir returns this session's working directory, falling back to the window's launch directory.
+func (c *chat) workDir() string {
+	if dir := cmp.Or(c.log.state.GetDirectory(), c.folder); dir != "" {
+		return dir
+	}
+	if c.kit != nil && c.kit.Env != nil && c.kit.Env.WorkDir != nil {
+		return c.kit.Env.WorkDir()
+	}
+	return ""
+}
+
 // SpaceLabel returns a sanitized project or folder name for the top-bar workspace chip.
 func (c *chat) SpaceLabel() string {
 	if proj := safeLine(c.log.state.GetProject()); proj != "" {
 		return proj
 	}
-	dir := cmp.Or(c.log.state.GetDirectory(), c.folder)
-	if dir == "" && c.kit != nil {
-		dir = c.kit.Env.WorkDir()
-	}
+	dir := c.workDir()
 	base := filepath.Base(strings.TrimSpace(dir))
 	if base == "" || base == "." || base == string(filepath.Separator) {
 		return ""
@@ -661,6 +675,7 @@ type chatState struct {
 	Session      string `json:"session,omitempty"`
 	Profile      string `json:"profile,omitempty"`
 	Conversation string `json:"conversation,omitempty"`
+	Directory    string `json:"directory,omitempty"`
 	Title        string `json:"title,omitempty"`
 	Preview      string `json:"preview,omitempty"`
 	Source       string `json:"source,omitempty"`
@@ -709,6 +724,7 @@ func (c *chat) State() any {
 		Session:      c.id,
 		Profile:      c.on(),
 		Conversation: c.conversation,
+		Directory:    cmp.Or(c.log.state.GetDirectory(), c.folder),
 		Title:        c.title,
 		Preview:      c.opening(),
 		Source:       source,
@@ -727,6 +743,8 @@ func (c *chat) SetState(raw json.RawMessage) error {
 	}
 	if st.Session != "" {
 		c.id, c.profile, c.conversation = st.Session, cmp.Or(st.Profile, c.profile), cmp.Or(st.Conversation, st.Session)
+		c.folder = cmp.Or(st.Directory, c.folder)
+		c.kit.Reshown()
 		c.title = cmp.Or(st.Title, c.title)
 		c.first = cmp.Or(safeLine(st.Preview), c.first)
 		if st.Source == sessions.SourceKanban {
@@ -741,7 +759,7 @@ func (c *chat) rekeyed() {
 	c.composer.SessionID = c.Key()
 	c.kit.WM.LayoutChanged()
 	c.desk.windows++
-	if c.kit != nil && c.kit.Env != nil && c.kit.Env.Send != nil && c.desk.registry != nil {
+	if c.kit.Env != nil && c.kit.Env.Send != nil {
 		c.kit.ApplyBehind(c.desk.registry.notify)
 	}
 }
@@ -754,6 +772,73 @@ func (c *chat) SweepScroll(rows int) int {
 	before := c.top
 	c.scroll(rows)
 	return c.top - before
+}
+
+// SweepRows returns transcript rows [from, to], counted like window rows, so the rows of SweepArea are the lines shown there and the
+// rows beyond it are the lines scrolled out of view.
+func (c *chat) SweepRows(from, to int) []wm.Swept {
+	rows := make([]wm.Swept, 0, max(to-from+1, 0))
+	for y := from; y <= to; y++ {
+		i := c.top + y - c.above
+		swept := wm.Swept{Span: c.lineRun(i)}
+		if i >= 0 && i < len(c.lines) {
+			swept.Text = ansi.Strip(c.lines[i].text)
+		}
+		rows = append(rows, swept)
+	}
+	return rows
+}
+
+// lineRun returns the run of cells that hold text in transcript line i as last laid out: from past its margin to the scrollbar
+// rail. A fold header, a picture and a line past either end of the transcript hold none.
+func (c *chat) lineRun(i int) wm.Span {
+	if i < 0 || i >= len(c.lines) || c.lines[i].fold != "" || c.lines[i].edge {
+		return wm.Span{}
+	}
+	right := c.wide
+	if c.barX > 0 {
+		right = c.barX
+	}
+	return wm.Span{From: min(c.lines[i].lead, right), To: right}
+}
+
+// Sweeps returns the runs of text in row y of the window as last laid out. The transcript is one column of text, without its
+// margins, fold headers, pictures, scrollbar and the widgets over its corners. A panel beside it is a column of its own, and the
+// bands and docks above and below are text across the window, short of a dock's scrollbar. The popup and the prompt hold none: the
+// prompt selects its own text.
+func (c *chat) Sweeps(y int, spans []wm.Span) []wm.Span {
+	if y < 0 || y >= c.below || c.onPopup(y) {
+		return spans
+	}
+	if y < c.above || y >= c.above+c.rows {
+		from, to := 0, c.cols
+		for _, p := range c.laid {
+			if left, right, ok := p.scroll.Text(y); ok {
+				from, to = left, right
+			}
+		}
+		return append(spans, wm.Span{From: from, To: to})
+	}
+	if row := y - c.above; row < c.shown {
+		if run := c.lineRun(c.top + row); run.From < run.To {
+			var held [4]wm.Span
+			text := append(held[:0], run)
+			if c.desk.front == c {
+				c.desk.around.Covered(toolsapp.RegionCorners, row, func(from, to int) { text = wm.Cut(text, from, to) })
+			}
+			spans = append(spans, text...)
+		}
+	}
+	switch f := &c.flanked; {
+	case len(f.rows) == 0:
+	case f.gutter > 0:
+		if left, right, ok := f.scroll.Text(y); ok {
+			spans = append(spans, wm.Span{From: left + toolsapp.FlankPad, To: right})
+		}
+	case y >= f.top && y < f.bottom:
+		spans = append(spans, wm.Span{From: f.at[0], To: c.wide})
+	}
+	return spans
 }
 
 // compactKeys defines session keymap actions for summarizing and external editing.
@@ -808,7 +893,8 @@ func (c *chat) Grabs(x, y int) bool {
 	case y < 0 || y >= c.shown || x >= c.wide:
 		return false
 	case c.onBar(x):
-		return c.bar.OnTrack(y)
+		// The whole rail is the scrollbar's, end caps included, so a press on a cap pages without also starting a sweep.
+		return true
 	}
 	return c.top+y < len(c.lines) && c.lines[c.top+y].fold != ""
 }
@@ -893,14 +979,16 @@ func (c *chat) moved() tea.Cmd {
 	return c.reload()
 }
 
-// relocated follows local session directory changes in the front window.
+// relocated follows local session directory changes without letting unrelated sessions hijack the window's launch folder.
 func (c *chat) relocated() tea.Cmd {
-	folder, was := c.log.state.GetDirectory(), c.folder
-	switch {
-	case folder == "":
+	folder := c.log.state.GetDirectory()
+	if folder == "" {
 		return nil
-	case was == "":
-		if !c.keptCwd && c.id != "" && sessions.KeepCwd(c.kit.Env.Ctx) && c.id == sessions.Resumed(c.kit.Env.Ctx) {
+	}
+	if !c.located {
+		c.located = true
+		resumed := c.id != "" && c.id == sessions.Resumed(c.kit.Env.Ctx)
+		if !c.keptCwd && resumed && sessions.KeepCwd(c.kit.Env.Ctx) {
 			c.keptCwd = true
 			here := c.kit.Env.WorkDir()
 			if here != "" && filepath.Clean(folder) != filepath.Clean(here) && !c.readOnly() {
@@ -927,24 +1015,29 @@ func (c *chat) relocated() tea.Cmd {
 			}
 		}
 		c.folder = folder
-		// Reload commands and sync the front terminal working directory when the initial session directory differs.
 		if filepath.Clean(folder) != filepath.Clean(c.kit.Env.WorkDir()) {
-			if c.desk.front == nil || c.desk.front == c {
+			// Only move the terminal working directory when this session was explicitly resumed via CLI (-r or -c).
+			if resumed && (c.desk.front == nil || c.desk.front == c) {
 				return tea.Batch(c.reload(), c.moveTo(folder))
 			}
 			return c.reload()
 		}
 		return nil
-	case c.desk.front != nil && c.desk.front != c:
+	}
+	was := c.folder
+	c.folder = folder
+	if c.desk.front != nil && c.desk.front != c {
 		return nil
 	}
-	c.folder = folder
 	// Use the in-flight target directory as the current location.
 	here := cmp.Or(c.toward, c.kit.Env.WorkDir())
-	if filepath.Clean(folder) == filepath.Clean(was) || filepath.Clean(here) != filepath.Clean(was) {
+	if filepath.Clean(folder) == filepath.Clean(was) {
 		return nil
 	}
-	return c.moveTo(folder)
+	if filepath.Clean(here) != filepath.Clean(was) {
+		return c.reload()
+	}
+	return tea.Batch(c.reload(), c.moveTo(folder))
 }
 
 func (c *chat) moveTo(folder string) tea.Cmd {
@@ -1048,11 +1141,17 @@ func sameLooks(before, after map[string]*toolsv1.Tool) bool {
 	return true
 }
 
-// whileBusy maps Enter behavior modes to status line labels.
-var whileBusy = map[string]string{
-	agentconfig.BusyQueue:     "enter sends it after this reply",
-	agentconfig.BusySteer:     "enter adds it to this reply",
-	agentconfig.BusyInterrupt: "enter interrupts the reply with it",
+// whileBusy returns the status line label for an Enter behavior mode, or "" for an unknown mode.
+func whileBusy(mode string) string {
+	switch mode {
+	case agentconfig.BusyQueue:
+		return "enter sends it after this reply"
+	case agentconfig.BusySteer:
+		return "enter adds it to this reply"
+	case agentconfig.BusyInterrupt:
+		return "enter interrupts the reply with it"
+	}
+	return ""
 }
 
 // effortTitle returns the display label for a reasoning effort level.
@@ -1072,8 +1171,8 @@ func (c *chat) status() string {
 		return safeLine(c.log.activity)
 	case c.log.busy && c.outcome != "":
 		return "working · " + c.outcome
-	case c.log.busy && !c.composer.Empty() && whileBusy[c.log.state.GetBusyInputMode()] != "":
-		return "working · " + whileBusy[c.log.state.GetBusyInputMode()]
+	case c.log.busy && !c.composer.Empty() && whileBusy(c.log.state.GetBusyInputMode()) != "":
+		return "working · " + whileBusy(c.log.state.GetBusyInputMode())
 	case c.log.busy:
 		return "working"
 	}
@@ -1604,7 +1703,7 @@ func needsArgument(usage string) bool {
 func (c *chat) paths() tea.Cmd {
 	value := c.composer.Value()
 	start := strings.LastIndexAny(value, " \t\n") + 1
-	offers, ready, read := c.folders.Offers(c, value[start:], c.kit.Env.WorkDir(), cards.PathFile, completions)
+	offers, ready, read := c.folders.Offers(c, value[start:], c.workDir(), cards.PathFile, completions)
 	if c.pathsFrom = ""; !ready {
 		c.pathsFrom = value
 		// Show a loading placeholder while directory entries load.
@@ -1702,7 +1801,8 @@ func (c *chat) View(w, h int) string {
 	}
 	c.rows = max(h-prompt-gap-len(dock)-len(top), 1)
 	c.above = len(top)
-	c.prompt = c.above + c.rows + len(dock) + gap
+	c.cols, c.below = w, c.above+c.rows+len(dock)
+	c.prompt = c.below + gap
 	c.placeDocks(c.above + c.rows + space.Gap + docksEnd - len(docks))
 	c.inside.at, c.inside.shown = -1, 0
 	if factsAt >= 0 {
@@ -1952,6 +2052,7 @@ func (c *chat) post(request *agentv1.SendRequest) tea.Cmd {
 			var cmds []tea.Cmd
 			if c.starting && id != "" {
 				c.id, c.conversation, c.profile = id, conversation, profile
+				c.kit.Reshown()
 				if c.named != "" {
 					c.title, c.named = c.named, ""
 				}
@@ -2183,13 +2284,16 @@ func (c *chat) showFailure(event *agentv1.Failure) tea.Cmd {
 	// Offer scheduled retry first when a future reset time is known.
 	if future && limited && at != "" && event.GetRetryable() {
 		when := clockAt(reset, now)
-		id, on := c.id, c.on()
+		id, on, epoch := c.id, c.on(), c.epoch
 		q.acts = append(q.acts, loginAction{"Send it again at " + when, "Retry your last message once " + who + " takes requests again", "wait",
 			func() tea.Cmd {
 				due := !time.Now().Before(reset)
 				return tui.Async(func() func() tea.Cmd {
 					response, err := c.desk.agents.WaitAccount(kit.Env.Ctx, &agentv1.WaitAccountRequest{SessionId: id, Provider: at, Now: due, Profile: on})
 					return func() tea.Cmd {
+						if epoch != c.epoch || id != c.id {
+							return nil
+						}
 						switch {
 						case err != nil:
 							q.running, q.note = false, lang.Reason(err)
@@ -2397,7 +2501,9 @@ func (c *chat) watch(reading string) tea.Cmd {
 		c.stop()
 	}
 	ctx, stop := context.WithCancel(c.kit.Env.Ctx)
+	done := make(chan struct{})
 	c.stop = stop
+	c.watchDone = done
 	c.dialing++
 	id, epoch, on := c.id, c.epoch, c.on()
 	afterSeq, hasSeq, streamEpoch := c.lastSeq, c.hasSeq, c.streamEpoch
@@ -2409,6 +2515,7 @@ func (c *chat) watch(reading string) tea.Cmd {
 	// Refresh only this chat window for incoming stream events.
 	send := func() { c.kit.ApplyTo(c, func() tea.Cmd { return c.intake(epoch, box) }) }
 	return tea.Batch(c.desk.remember(c), func() tea.Msg {
+		defer close(done)
 		req := &agentv1.WatchRequest{SessionId: id, Profile: on}
 		if hasSeq && streamEpoch != "" {
 			req.AfterSequence = afterSeq
@@ -2554,8 +2661,9 @@ func (c *chat) received(epoch int, response *agentv1.WatchResponse, replay, open
 	var cmds []tea.Cmd
 	if state := response.GetState(); state != nil {
 		// Track session profile and conversation ID updates.
-		if on := state.GetProfile(); on != "" {
+		if on := state.GetProfile(); on != "" && on != c.profile {
 			c.profile = on
+			c.kit.Reshown()
 		}
 		if conversation := state.GetConversationId(); conversation != "" && conversation != c.conversation {
 			c.conversation = conversation
@@ -2588,6 +2696,7 @@ func (c *chat) received(epoch int, response *agentv1.WatchResponse, replay, open
 	// Follow context compression continuations to the new session ID.
 	if next := response.GetContinued(); next != "" && next != c.id {
 		c.id = next
+		c.kit.Reshown()
 		c.streamEpoch, c.lastSeq, c.hasSeq = "", 0, false
 		c.followed(next)
 		c.rekeyed()
@@ -2694,6 +2803,9 @@ func (c *chat) received(epoch int, response *agentv1.WatchResponse, replay, open
 // dropped handles Watch stream termination and schedules reconnection with exponential backoff.
 func (c *chat) dropped(epoch int, err error) tea.Cmd {
 	if epoch != c.epoch {
+		return nil
+	}
+	if c.desk != nil && (c.desk.ending[c.id] || (c.conversation != "" && c.desk.ending[c.conversation])) {
 		return nil
 	}
 	// Replace missing sessions with a fresh draft window and show an explanatory notice.

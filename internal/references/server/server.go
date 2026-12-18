@@ -11,6 +11,7 @@ import (
 	referencesconfig "github.com/nickheyer/icebath/v2/internal/references/config"
 	"github.com/nickheyer/icebath/v2/internal/server"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
+	"github.com/nickheyer/icebath/v2/internal/sessions/authority"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	referencesv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/references/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/references/v1/referencesv1connect"
@@ -34,30 +35,30 @@ func (s *service) Mount(services *connect.Server) {
 	referencesv1connect.RegisterReferencesServiceHandler(services, s)
 }
 
-// here reports whether the caller is a local process running under this user account (server.Local).
-// Password-authenticated clients and web frontends may connect from remote machines.
-func here(ctx context.Context) bool {
-	return server.Local(ctx)
-}
-
 // Complete returns @ reference completions for the session's working directory.
 func (s *service) Complete(ctx context.Context, request *referencesv1.CompleteRequest) (*referencesv1.CompleteResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}
-	local := here(ctx) && !tools.HostedProfile(cfg)
-	ask := references.Ask{Config: cfg, Session: request.GetSessionId(), Chat: !local}
-	if local {
+	hosted := tools.HostedProfile(cfg)
+	ask := references.Ask{Config: cfg, Session: request.GetSessionId()}
+	if !hosted {
 		ask.Folder = request.GetDirectory()
 	}
 	if id := request.GetSessionId(); id != "" {
 		if store, err := s.sessions.Of(cfg); err == nil {
 			if session, err := store.Get(ctx, id); err == nil && session.GetProfile() == cfg.Profile() {
-				if !tools.HostedProfile(cfg) {
-					ask.Folder = cmp.Or(session.GetDirectory(), ask.Folder)
+				surface := sessions.Surface(session)
+				ask.Surface = surface
+				ask.Chat = surface != "" && !authority.LocalSource(surface)
+				if !hosted {
+					if ask.Chat {
+						ask.Folder = session.GetDirectory()
+					} else {
+						ask.Folder = cmp.Or(session.GetDirectory(), ask.Folder)
+					}
 				}
-				ask.Surface = sessions.Surface(session)
 			}
 		}
 	}

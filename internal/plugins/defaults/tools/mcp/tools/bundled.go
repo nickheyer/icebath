@@ -193,7 +193,7 @@ func foreignKey(entry mcp.Entry) string {
 	walk = func(value any) {
 		switch x := value.(type) {
 		case string:
-			for _, match := range reference.FindAllStringSubmatch(x, -1) {
+			for _, match := range reference().FindAllStringSubmatch(x, -1) {
 				name := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(match[1]), "env:"))
 				if found == "" && mcp.KeyName(name) && !strings.EqualFold(name, own) {
 					found = name

@@ -11,6 +11,13 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/images/imagestest"
 )
 
+// Verifies the sheet heights count the rows RowSpecs and LookSpecs lay out.
+func TestSheetHeightsCountTheLaidOutRows(t *testing.T) {
+	if len(RowSpecs) != atlasRows || len(LookSpecs) != lookRows {
+		t.Errorf("RowSpecs has %d rows and LookSpecs %d, want %d and %d", len(RowSpecs), len(LookSpecs), atlasRows, lookRows)
+	}
+}
+
 // TestDecodeRefusesImagesItCannotRead feeds decode AVIF files with boxes that make the AVIF reader panic and a PNG header declaring
 // 65535x65535 pixels, and expects an error from each, while a valid PNG and a valid AVIF, as a generated image may be, decode at
 // their own size.

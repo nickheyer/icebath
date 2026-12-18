@@ -3,6 +3,7 @@ package sessions
 import (
 	"regexp"
 	"strings"
+	"sync"
 	"unicode"
 
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -26,8 +27,14 @@ const (
 )
 
 var (
-	skillName         = regexp.MustCompile(`^` + regexp.QuoteMeta(SkillPrefix) + `"([^"]*)"`)
-	autoSkillName     = regexp.MustCompile(`^` + regexp.QuoteMeta(AutoSkillPrefix) + `([^"]*)"`)
+	// skillName matches SkillPrefix and captures the quoted skill name after it.
+	skillName = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^` + regexp.QuoteMeta(SkillPrefix) + `"([^"]*)"`)
+	})
+	// autoSkillName matches AutoSkillPrefix and captures the skill name up to the closing quote.
+	autoSkillName = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^` + regexp.QuoteMeta(AutoSkillPrefix) + `([^"]*)"`)
+	})
 	trailingBlockEnds = [][2]string{{"[Skill config (", "\n]"}, {"[Skill setup note: ", "]\n\n"}, {"[This skill has supporting files", supportingFilesEnd}}
 )
 
@@ -73,7 +80,7 @@ func DescribeSkill(content, separator string) (string, bool) {
 		return "", false
 	}
 	name := ""
-	if match := skillName.FindStringSubmatch(content); match != nil {
+	if match := skillName().FindStringSubmatch(content); match != nil {
 		name = strings.TrimSpace(match[1])
 	}
 	label := name
@@ -98,7 +105,7 @@ func DescribeSkill(content, separator string) (string, bool) {
 // describeAutoSkill extracts the user prompt after auto-loaded skill metadata, or falls back to the skill slash command.
 func describeAutoSkill(content string) (string, bool) {
 	name := ""
-	if match := autoSkillName.FindStringSubmatch(content); match != nil {
+	if match := autoSkillName().FindStringSubmatch(content); match != nil {
 		name = match[1]
 	}
 	bare := func() (string, bool) {

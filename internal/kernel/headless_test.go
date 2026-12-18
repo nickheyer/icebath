@@ -148,8 +148,16 @@ func TestClientLabelFitsWhatTheServerTakes(t *testing.T) {
 		wantVersion string
 	}{
 		{
-			name:        "empty window defaults",
+			name:        "empty window leaves kind empty",
 			info:        ClientInfo{},
+			window:      true,
+			wantName:    "icebath",
+			wantKind:    "",
+			wantVersion: defaultVersion,
+		},
+		{
+			name:        "window keeps frontend kind",
+			info:        ClientInfo{Name: "icebath", Kind: "tui"},
 			window:      true,
 			wantName:    "icebath",
 			wantKind:    "tui",
@@ -160,7 +168,7 @@ func TestClientLabelFitsWhatTheServerTakes(t *testing.T) {
 			info:        ClientInfo{Name: "MyIDE", Version: "1.2.3"},
 			window:      true,
 			wantName:    "myide",
-			wantKind:    "tui",
+			wantKind:    "",
 			wantVersion: "1.2.3",
 		},
 		{
@@ -168,7 +176,7 @@ func TestClientLabelFitsWhatTheServerTakes(t *testing.T) {
 			info:        ClientInfo{Name: "my app"},
 			window:      true,
 			wantName:    "my-app",
-			wantKind:    "tui",
+			wantKind:    "",
 			wantVersion: defaultVersion,
 		},
 		{
@@ -176,7 +184,7 @@ func TestClientLabelFitsWhatTheServerTakes(t *testing.T) {
 			info:        ClientInfo{Name: "--"},
 			window:      true,
 			wantName:    "client",
-			wantKind:    "tui",
+			wantKind:    "",
 			wantVersion: defaultVersion,
 		},
 		{
@@ -188,11 +196,11 @@ func TestClientLabelFitsWhatTheServerTakes(t *testing.T) {
 			wantVersion: defaultVersion,
 		},
 		{
-			name:        "non-window keeps declared kind",
-			info:        ClientInfo{Kind: "desktop"},
+			name:        "non-window always declares cli",
+			info:        ClientInfo{Kind: "tui"},
 			window:      false,
 			wantName:    "icebath",
-			wantKind:    "desktop",
+			wantKind:    "cli",
 			wantVersion: defaultVersion,
 		},
 		{
@@ -200,7 +208,7 @@ func TestClientLabelFitsWhatTheServerTakes(t *testing.T) {
 			info:        ClientInfo{Version: "1 2"},
 			window:      true,
 			wantName:    "icebath",
-			wantKind:    "tui",
+			wantKind:    "",
 			wantVersion: "12",
 		},
 	}
@@ -267,5 +275,38 @@ func TestHelloDeclaresWithoutALabelWhenTheServerRefusesIt(t *testing.T) {
 	}
 	if !handler.calls[1].GetServerRequests() {
 		t.Fatal("second Hello call did not set server_requests=true")
+	}
+}
+
+func TestHelloDeclaresCLIKindAndFrontendWindowKind(t *testing.T) {
+	dir := isolateKernelEnv(t)
+	ctx, end := context.WithCancel(t.Context())
+	defer end()
+	cfg := config.New(dir)
+	prog := ComposeHeadless(ctx, end, cfg)
+	t.Cleanup(func() { _ = prog.Stop() })
+	if err := cfg.Load(); err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.Use(profile.Default); err != nil {
+		t.Fatal(err)
+	}
+
+	cliWin := client.NewWindow(profile.Default)
+	hello(client.WithWindow(ctx, cliWin), client.InProcess(prog.Server.Services, cliWin), false, ClientInfo{Name: "icebath", Kind: "tui"})
+	if label, ok := prog.Server.Windows.Label(cliWin.ID()); !ok || label.Kind != "cli" {
+		t.Fatalf("CLI declaration label = (%+v, %v), want Kind \"cli\"", label, ok)
+	}
+
+	tuiWin := client.NewWindow(profile.Default)
+	hello(client.WithWindow(ctx, tuiWin), client.InProcess(prog.Server.Services, tuiWin), true, ClientInfo{Name: "icebath", Kind: "tui"})
+	if label, ok := prog.Server.Windows.Label(tuiWin.ID()); !ok || label.Kind != "tui" {
+		t.Fatalf("TUI window declaration label = (%+v, %v), want Kind \"tui\"", label, ok)
+	}
+
+	plainWin := client.NewWindow(profile.Default)
+	hello(client.WithWindow(ctx, plainWin), client.InProcess(prog.Server.Services, plainWin), true, ClientInfo{Name: "custom-ui"})
+	if label, ok := prog.Server.Windows.Label(plainWin.ID()); !ok || label.Kind != "" {
+		t.Fatalf("untyped window declaration label = (%+v, %v), want empty Kind", label, ok)
 	}
 }

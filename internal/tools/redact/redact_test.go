@@ -3,9 +3,11 @@ package redact
 import (
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // hide encodes text into invisible Unicode TAG characters (U+E0000 block).
@@ -768,5 +770,224 @@ func TestRegistryListsCarriedPatterns(t *testing.T) {
 	}
 	if carriedCount < len(prefixPatterns) || carriedCount != len(listed)-1 || listed[len(listed)-1].Expr != nvapiPattern {
 		t.Errorf("host lists %d built-in patterns out of %d", carriedCount, len(listed))
+	}
+}
+
+// Each built-in pattern after the prefixed token shapes is listed by the text it compiles, which is the String of the compiled
+// pattern, so the list and the masking patterns cannot drift apart.
+func TestCarriedListsCompiledText(t *testing.T) {
+	compiledText := map[string]string{
+		"Private key":                                       privateKey().String(),
+		"PGP private key block":                             pgpKey().String(),
+		"PuTTY private key":                                 puttyKey().String(),
+		"age secret key":                                    ageKey().String(),
+		"JSON web token":                                    jwt().String(),
+		"Secret environment variable assignment":            envAssign().String(),
+		"Secret JSON field":                                 jsonField().String(),
+		"Secret config key assignment":                      yamlAssign().String(),
+		"Secret Python mapping field":                       reprField().String(),
+		"Numeric credential field":                          numericField().String(),
+		"Secret command-line flag value":                    cliFlag().String(),
+		"Container registry login password":                 cliLogin().String(),
+		"Database URL password":                             dbConnection().String(),
+		"Database URL query password":                       dsnQuery().String(),
+		"URL userinfo token":                                urlBareToken().String(),
+		"Network path password (strict mode)":               networkPath().String(),
+		"NAME=user:pass credential pair (strict mode)":      basicPair().String(),
+		"icebath web app session ticket":                    webappLink().String(),
+		"URL credential query parameter (strict mode)":      strictParam().String(),
+		"Phone number":                                      phone().String(),
+		"Secret command-line flag value (egress)":           sharedFlag().String(),
+		"HTTP cookies (egress)":                             sharedCookie().String(),
+		"Percent-encoded URL credential parameter (egress)": sharedEncodedParam().String(),
+		"Bearer or Basic credential (egress)":               sharedBare().String(),
+	}
+	listed := carried{}.Patterns()
+	if len(listed) != len(prefixPatterns)+len(compiledText) {
+		t.Fatalf("carried lists %d patterns, not %d prefixed and %d compiled ones", len(listed), len(prefixPatterns), len(compiledText))
+	}
+	for _, pattern := range listed[len(prefixPatterns):] {
+		want, ok := compiledText[pattern.Title]
+		if !ok {
+			t.Errorf("carried lists %q, which pairs with no compiled pattern", pattern.Title)
+			continue
+		}
+		if pattern.Expr != want {
+			t.Errorf("carried lists %q as %q, which compiles as %q", pattern.Title, pattern.Expr, want)
+		}
+		delete(compiledText, pattern.Title)
+	}
+	for title := range compiledText {
+		t.Errorf("carried does not list %q", title)
+	}
+}
+
+// readPatterns implements Registrant with a function called on every read.
+type readPatterns func() []Pattern
+
+func (read readPatterns) Patterns() []Pattern { return read() }
+
+// restoreMasker puts the matcher in force and the host waiting for its first use back as they were once the test ends.
+func restoreMasker(t *testing.T) {
+	t.Helper()
+	was, wasWaiting := inForceMatcher.Load(), waiting.Load()
+	t.Cleanup(func() {
+		inForceMatcher.Store(was)
+		waiting.Store(wasWaiting)
+	})
+}
+
+const (
+	declaredPattern = `zzdecl_[A-Za-z0-9]{10,}`
+	lazyPattern     = `zzlazy_[A-Za-z0-9]{10,}`
+)
+
+// A lazy host puts the built-in and declared shapes in force at its first use and reads the added patterns on that use alone: a text
+// masked meanwhile, by the read itself or on another goroutine, is masked by the shapes in force without waiting for the read.
+func TestLazyFirstUseNeverWaitsOnTheAddedPatterns(t *testing.T) {
+	restoreMasker(t)
+	declared, added := "zzdecl_"+strings.Repeat("D", 14), "zzlazy_"+strings.Repeat("A", 14)
+	entered, release := make(chan struct{}), make(chan struct{})
+	inside := make(chan string, 1)
+	host := New()
+	host.Declaring(func() []Shape { return []Shape{{Expr: declaredPattern}} })
+	host.Register(readPatterns(func() []Pattern {
+		inside <- Text("", "connect failed: "+declared, Mode{Force: true})
+		close(entered)
+		<-release
+		return []Pattern{{Expr: lazyPattern, Title: "Lazy test", Source: "ext"}}
+	}))
+	host.Lazily()
+
+	first := make(chan string, 1)
+	go func() { first <- Text("", "connect failed: "+added, Mode{Force: true}) }()
+	select {
+	case <-entered:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the first use never read the added patterns")
+	}
+	if got := <-inside; strings.Contains(got, declared) {
+		t.Errorf("a text masked by the read itself kept a declared token: %q", got)
+	}
+
+	during := make(chan string, 1)
+	go func() { during <- Text("", "connect failed: "+declared, Mode{Force: true}) }()
+	listed := make(chan []Listed, 1)
+	go func() { listed <- host.Listed() }()
+	select {
+	case got := <-during:
+		if strings.Contains(got, declared) {
+			t.Errorf("a text masked on another goroutine during the read kept a declared token: %q", got)
+		}
+	case <-time.After(30 * time.Second):
+		close(release)
+		t.Fatal("a text masked on another goroutine waited for the added patterns to be read")
+	}
+	select {
+	case got := <-listed:
+		if !slices.ContainsFunc(got, func(l Listed) bool { return l.Declared && l.Expr == declaredPattern && l.Refused == "" }) {
+			t.Errorf("Listed during the read does not list the declared shape in force: %+v", got)
+		}
+	case <-time.After(30 * time.Second):
+		close(release)
+		t.Fatal("Listed on another goroutine waited for the added patterns to be read")
+	}
+
+	close(release)
+	if got := <-first; strings.Contains(got, added) {
+		t.Errorf("the first use returned before its own refresh put the added pattern in force: %q", got)
+	}
+	if got := Text("", "connect failed: "+added, Mode{Force: true}); strings.Contains(got, added) {
+		t.Errorf("an added token was left unmasked after the first refresh: %q", got)
+	}
+	if !slices.ContainsFunc(host.Listed(), func(l Listed) bool { return l.Source == "ext" && l.Refused == "" }) {
+		t.Errorf("Listed after the first refresh does not list the added pattern: %+v", host.Listed())
+	}
+}
+
+// A Refresh completes the first refresh of its own lazy host with the declared shapes in force while the patterns are read, reads them
+// once, and takes the place of another host still waiting for its first use.
+func TestRefreshCompletesAndReplacesAWaitingHost(t *testing.T) {
+	restoreMasker(t)
+	declared := "zzdecl_" + strings.Repeat("D", 14)
+	reads, inside := 0, ""
+	own := New()
+	own.Declaring(func() []Shape { return []Shape{{Expr: declaredPattern}} })
+	own.Register(readPatterns(func() []Pattern {
+		reads++
+		inside = Text("", "connect failed: "+declared, Mode{Force: true})
+		return []Pattern{{Expr: lazyPattern, Title: "Lazy test", Source: "ext"}}
+	}))
+	own.Lazily()
+	own.Refresh()
+	if strings.Contains(inside, declared) {
+		t.Errorf("a text masked while Refresh read the added patterns kept a declared token: %q", inside)
+	}
+	added := "zzlazy_" + strings.Repeat("A", 14)
+	if got := Text("", "connect failed: "+added, Mode{Force: true}); strings.Contains(got, added) {
+		t.Errorf("an added token was left unmasked after Refresh: %q", got)
+	}
+	own.Settle()
+	if got := own.Listed(); reads != 1 || waiting.Load() != nil || len(got) == 0 {
+		t.Errorf("after Refresh and a first use the patterns were read %d times with a host still waiting = %v, want one read and none",
+			reads, waiting.Load() != nil)
+	}
+
+	older := New()
+	older.Register(fixedPatterns{{Expr: `zzold_[A-Za-z0-9]{10,}`, Title: "Old", Source: "old"}})
+	older.Lazily()
+	newer := New()
+	newer.Register(fixedPatterns{{Expr: `zznew_[A-Za-z0-9]{10,}`, Title: "New", Source: "new"}})
+	newer.Refresh()
+	old, fresh := "zzold_"+strings.Repeat("B", 12), "zznew_"+strings.Repeat("C", 12)
+	if got := Text("", old+" "+fresh, Mode{Force: true}); !strings.Contains(got, old) || strings.Contains(got, fresh) {
+		t.Errorf("a host that was waiting took the place of a later Refresh: %q", got)
+	}
+}
+
+// Declared addresses are matched side by side with their inline options apart, and an address that names its groups or does not stay
+// closed beside the others is refused alone.
+func TestDeclaredAddressesStayApart(t *testing.T) {
+	restoreMasker(t)
+	const (
+		exact  = `(?-i)(https://one\.example/hook/)([A-Za-z0-9]{12,})`
+		folded = `(https://two\.example/hook/)([A-Za-z0-9]{12,})`
+		named  = `(?<kept>https://three\.example/hook/)(?<secret>[A-Za-z0-9]{12,})`
+		open   = `(?x)(https://four\.example/hook/)([A-Za-z0-9]{12,}) # ends here`
+	)
+	host := New()
+	host.Declaring(func() []Shape { return []Shape{{Address: exact}, {Address: named}, {Address: open}, {Address: folded}} })
+	host.Refresh()
+	secret := strings.Repeat("Z", 7) + strings.Repeat("q", 7)
+	for address, masked := range map[string]bool{
+		"https://one.example/hook/":   true,
+		"https://ONE.EXAMPLE/hook/":   false,
+		"https://two.example/hook/":   true,
+		"https://TWO.EXAMPLE/hook/":   true,
+		"https://three.example/hook/": false,
+		"https://four.example/hook/":  false,
+	} {
+		got := Text("", "posting to "+address+secret, Mode{Force: true})
+		if masked && (strings.Contains(got, secret) || !strings.Contains(got, address)) {
+			t.Errorf("%s was masked as %q, want the address kept and its secret masked", address, got)
+		}
+		if !masked && !strings.Contains(got, address+secret) {
+			t.Errorf("%s was masked as %q, want it left as written", address, got)
+		}
+	}
+	refused := map[string]string{}
+	for _, listed := range host.Listed() {
+		if listed.Declared {
+			refused[listed.Expr] = listed.Refused
+		}
+	}
+	if refused[exact] != "" || refused[folded] != "" {
+		t.Errorf("addresses in force are listed as refused: %q, %q", refused[exact], refused[folded])
+	}
+	if !strings.Contains(refused[named], "Names a group") {
+		t.Errorf("an address with named groups was refused with %q", refused[named])
+	}
+	if !strings.Contains(refused[open], "unclosed") {
+		t.Errorf("an address left open by its own comment was refused with %q", refused[open])
 	}
 }

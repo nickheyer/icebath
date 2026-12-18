@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -160,19 +161,23 @@ func extract(ctx context.Context, cfg *config.Config, urls []string, _ string) (
 	return pages, nil
 }
 
-// reference splits a URI reference into authority and path per RFC 3986 Appendix B.
-var reference = regexp.MustCompile(`^(?:[A-Za-z][A-Za-z0-9+.\-]*:)?(?://([^/?#]*))?([^?#]*)`)
+// reference splits a URI reference into authority and path per RFC 3986 Appendix B, compiled on first use.
+var reference = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^(?:[A-Za-z][A-Za-z0-9+.\-]*:)?(?://([^/?#]*))?([^?#]*)`)
+})
 
-var separators = strings.NewReplacer("-", " ", "_", " ", "/", " ")
+// separators turns the dashes, underscores and slashes of a path into spaces, built on first use.
+var separators = sync.OnceValue(func() *strings.Replacer { return strings.NewReplacer("-", " ", "_", " ", "/", " ") })
 
 // relevance builds a snippet query from lowercase path words (or hosts for root URLs), falling back to raw URLs.
 func relevance(urls []string) string {
 	var words []string
 	seen := map[string]bool{}
+	splitter, spaced := reference(), separators()
 	for _, raw := range urls {
-		parts := reference.FindStringSubmatch(raw)
+		parts := splitter.FindStringSubmatch(raw)
 		authority, path := parts[1], unparameterized(parts[2])
-		for _, token := range strings.Fields(separators.Replace(path)) {
+		for _, token := range strings.Fields(spaced.Replace(path)) {
 			if lower := strings.ToLower(token); !seen[lower] && !number(token) {
 				seen[lower] = true
 				words = append(words, lower)

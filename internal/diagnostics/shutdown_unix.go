@@ -15,9 +15,24 @@ import (
 // stopSignals lists the signals a stop context can carry.
 var stopSignals = []os.Signal{syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP, syscall.SIGQUIT, syscall.SIGUSR1, syscall.SIGUSR2}
 
-// signalNames maps stop signals to their conventional names.
-var signalNames = map[os.Signal]string{syscall.SIGTERM: "SIGTERM", syscall.SIGINT: "SIGINT", syscall.SIGHUP: "SIGHUP",
-	syscall.SIGQUIT: "SIGQUIT", syscall.SIGUSR1: "SIGUSR1", syscall.SIGUSR2: "SIGUSR2"}
+// knownSignal returns the conventional name of the stop signal sig and reports whether sig is one.
+func knownSignal(sig os.Signal) (string, bool) {
+	switch sig {
+	case syscall.SIGTERM:
+		return "SIGTERM", true
+	case syscall.SIGINT:
+		return "SIGINT", true
+	case syscall.SIGHUP:
+		return "SIGHUP", true
+	case syscall.SIGQUIT:
+		return "SIGQUIT", true
+	case syscall.SIGUSR1:
+		return "SIGUSR1", true
+	case syscall.SIGUSR2:
+		return "SIGUSR2", true
+	}
+	return "", false
+}
 
 // listCommand returns a POSIX shell listing of processes (identity and resource columns, never command lines), this process's tree, the
 // load average, and recent kernel kill messages. sort is used rather than GNU ps sorting so BSD ps produces a listing too.

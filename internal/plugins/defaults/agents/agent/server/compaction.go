@@ -16,6 +16,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/contexts"
 	contextsconfig "github.com/nickheyer/icebath/v2/internal/contexts/config"
+	"github.com/nickheyer/icebath/v2/internal/prompt"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	sessionsconfig "github.com/nickheyer/icebath/v2/internal/sessions/config"
@@ -554,8 +555,11 @@ func (a *Agent) measured(ctx context.Context, r *run, settings *config.Config, r
 	return count.Tokens, true
 }
 
-// noted appends contexts.CompressionNote to the first system message when history contains a summary.
-func noted(system, history []*sessionsv1.Message) []*sessionsv1.Message {
+// noted appends contexts.CompressionNote to the first system message when history contains a summary
+func noted(settings *config.Config, route provider.Route, system, history []*sessionsv1.Message) []*sessionsv1.Message {
+	if !slices.Contains(prompt.Received(settings, route), prompt.Stable) {
+		return system
+	}
 	summarised := false
 	for _, m := range history {
 		if contexts.IsSummary(m) {

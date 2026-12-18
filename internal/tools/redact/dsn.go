@@ -1,8 +1,8 @@
 package redact
 
 import (
-	"regexp"
 	"strings"
+	"sync"
 
 	"github.com/dlclark/regexp2/v2"
 	"golang.org/x/text/cases"
@@ -10,26 +10,33 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Documentation placeholder in a password slot (<password>, ${REDIS_PASSWORD}, %PW%); rejects real passwords like $ecretPassw0rd.
-var dsnPlaceholder = wholeOf(`<(?:[a-z][a-z_ -]*|[A-Z][A-Z_ -]*)>|\$\{?[A-Z_][A-Z0-9_]*\}?|%[A-Z_][A-Z0-9_]*%`, regexp2.None)
+// Documentation placeholder in a password slot (<password>, ${REDIS_PASSWORD}, %PW%), which rejects real passwords like
+// $ecretPassw0rd.
+var dsnPlaceholder = sync.OnceValue(func() *whole {
+	return wholeOf(`<(?:[a-z][a-z_ -]*|[A-Z][A-Z_ -]*)>|\$\{?[A-Z_][A-Z0-9_]*\}?|%[A-Z_][A-Z0-9_]*%`, regexp2.None)
+})
 
 // Placeholder words commonly used in documentation password slots.
-var sampleWords = map[string]bool{"password": true, "passwd": true, "pass": true, "pw": true, "pwd": true, "secret": true,
-	"token": true}
+var sampleWords = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{"password": true, "passwd": true, "pass": true, "pw": true, "pwd": true, "secret": true, "token": true}
+})
+
+// Expression of dsnQuery, which the built-in pattern list shows without compiling it.
+const dsnQueryExpr = `(?:postgres(?:ql)?|mysql|mariadb|mongodb|rediss?|amqps?)(?:\+(?>[a-z0-9]+))?://` +
+	`(?>(?:[^` + strs.SpaceClass + `?#:]|:(?!//))*)\?[^` + strs.SpaceClass + `#"<>]+`
 
 var (
 	// Database URL with query parameters (including jdbc: and SQLAlchemy +driver forms),
 	// stopping before any subsequent "://" so scans stay linear.
-	dsnQuery = regexp2.MustCompile(pyCase(`(?:postgres(?:ql)?|mysql|mariadb|mongodb|rediss?|amqps?)(?:\+(?>[a-z0-9]+))?://`+
-		`(?>(?:[^`+strs.SpaceClass+`?#:]|:(?!//))*)\?[^`+strs.SpaceClass+`#"<>]+`), regexp2.IgnoreCase)
+	dsnQuery = compiled2(dsnQueryExpr, regexp2.IgnoreCase)
 	// Password query parameter key in a database URL.
-	dsnPassword = regexp.MustCompile(`(?i)[?&;](?:(?:ssl)?password|passwd|pwd)=`)
+	dsnPassword = compiled(`(?i)[?&;](?:(?:ssl)?password|passwd|pwd)=`)
 )
 
 // sample reports whether password is a template ({pw}), documentation placeholder, or field-name literal.
 func sample(password string) bool {
-	return strings.HasPrefix(password, "{") && strings.HasSuffix(password, "}") || full(dsnPlaceholder, password) ||
-		sampleWords[cases.Fold().String(password)]
+	return strings.HasPrefix(password, "{") && strings.HasSuffix(password, "}") || full(dsnPlaceholder(), password) ||
+		sampleWords()[cases.Fold().String(password)]
 }
 
 // template reports whether a query parameter value is a template or documentation placeholder.
@@ -39,7 +46,7 @@ func template(value string) bool {
 
 // dsnQueries masks password=, pwd=, passwd=, and sslpassword= query parameters in database URLs.
 func dsnQueries(text string) string {
-	return sub(dsnQuery, text, func(m *regexp2.Match) string {
+	return sub(dsnQuery(), text, func(m *regexp2.Match) string {
 		start, length := m.ByteRange()
 		return dsnParams(text[start : start+length])
 	})
@@ -51,7 +58,7 @@ func dsnParams(query string) string {
 	var b strings.Builder
 	pos := 0
 	for {
-		loc := dsnPassword.FindStringIndex(query[pos:])
+		loc := dsnPassword().FindStringIndex(query[pos:])
 		if loc == nil {
 			break
 		}

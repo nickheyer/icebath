@@ -41,10 +41,7 @@ func slackTools(cfg *config.Config, offered *tools.Registry) bool {
 // hinted returns the Slack hint for cfg: the formatting of its layout, how to send files, and what the agent may promise about
 // Slack's own API.
 func hinted(cfg *config.Config, offered *tools.Registry) string {
-	hint, ok := layoutHints[cfg.GetString(slackconfig.Layout)]
-	if !ok {
-		hint = layoutHints[slackconfig.LayoutText]
-	}
+	hint := layoutHint(cfg.GetString(slackconfig.Layout))
 	if slackTools(cfg, offered) {
 		return hint + fileHint + toolsNote
 	}

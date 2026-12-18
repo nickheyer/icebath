@@ -63,7 +63,10 @@ func correctDoubling(old, new, content string) (string, string, error) {
 	return halved, new, nil
 }
 
-var unescapeQuotes = strings.NewReplacer(`\'`, `'`, `\"`, `"`)
+// unescapeQuotes removes the backslash from every escaped single or double quote in text.
+func unescapeQuotes(text string) string {
+	return strings.ReplaceAll(strings.ReplaceAll(text, `\'`, `'`), `\"`, `"`)
+}
 
 // spuriousQuotes reports whether every escaped quote in texts has a single leading backslash.
 func spuriousQuotes(texts ...string) bool {
@@ -96,7 +99,7 @@ func correctQuotes(old, new, content string) (string, string, error) {
 	if !suspect || strings.Contains(content, old) || !spuriousQuotes(old, new) {
 		return old, new, nil
 	}
-	stripped := unescapeQuotes.Replace(old)
+	stripped := unescapeQuotes(old)
 	if !strings.Contains(content, stripped) {
 		return old, new, nil
 	}
@@ -111,7 +114,7 @@ func correctQuotes(old, new, content string) (string, string, error) {
 			"contains " + strings.Join(unproven, " and ") + ", and old_string has no evidence for that. Re-read the file and resend " +
 			"old_string/new_string with their intended escaping.")
 	}
-	return stripped, unescapeQuotes.Replace(new), nil
+	return stripped, unescapeQuotes(new), nil
 }
 
 // correctDrift fixes verified JSON double-escaping artifacts in old/new and returns a summary note.

@@ -8,25 +8,29 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/rs/zerolog/log"
 
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
-// libraryFiles maps backend dependency names to shared library glob patterns.
-var libraryFiles = map[string][]string{
-	"cuda":      {"libcuda.so.1", "libcuda.so"},
-	"vulkan":    {"libvulkan.so.1", "libvulkan.so"},
-	"rocm":      {"libamdhip64.so*"},
-	"levelzero": {"libze_loader.so.1", "libze_loader.so"},
-	"opencl":    {"libOpenCL.so.1", "libOpenCL.so"},
-}
+// libraryFiles maps backend dependency names to shared library glob patterns, built on first use.
+var libraryFiles = sync.OnceValue(func() map[string][]string {
+	return map[string][]string{
+		"cuda":      {"libcuda.so.1", "libcuda.so"},
+		"vulkan":    {"libvulkan.so.1", "libvulkan.so"},
+		"rocm":      {"libamdhip64.so*"},
+		"levelzero": {"libze_loader.so.1", "libze_loader.so"},
+		"opencl":    {"libOpenCL.so.1", "libOpenCL.so"},
+	}
+})
 
 // Library reports whether the named system library exists in standard search paths.
 func Library(name string) bool {
+	files := libraryFiles()[name]
 	for _, dir := range libraryDirs() {
-		for _, file := range libraryFiles[name] {
+		for _, file := range files {
 			if matches, _ := filepath.Glob(filepath.Join(dir, file)); len(matches) > 0 {
 				return true
 			}

@@ -12,7 +12,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -118,7 +117,7 @@ type Hosts struct {
 }
 
 // tokenShape is the form of a Telegram bot token: the bot's numeric ID, a colon, and a secret of at least 30 characters.
-var tokenShape = regexp.MustCompile(`^\d+:[A-Za-z0-9_-]{30,}$`)
+var tokenShape = lazyRegexp(`^\d+:[A-Za-z0-9_-]{30,}$`)
 
 // Register adds the Telegram platform and its button actions to the gateway registry.
 func Register(registry *gateway.Registry, hosts *Hosts) {
@@ -149,7 +148,7 @@ func Register(registry *gateway.Registry, hosts *Hosts) {
 		Access: telegramconfig.Shape,
 		// A malformed token counts as missing, so setup shows the app as incomplete instead of a connection that keeps failing.
 		Ready: func(cfg *config.Config) bool {
-			return tokenShape.MatchString(strings.TrimSpace(cfg.GetString(telegramconfig.Token)))
+			return tokenShape().MatchString(strings.TrimSpace(cfg.GetString(telegramconfig.Token)))
 		},
 		Connect: func(ctx context.Context, link *gateway.Link) (gateway.Connection, error) {
 			return connect(ctx, link, hosts)

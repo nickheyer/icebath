@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
@@ -25,9 +26,11 @@ const (
 )
 
 // drawn maps tool icon types to ACP tool call kinds.
-var drawn = map[string]string{tools.IconRead: acp.KindRead, tools.IconWrite: acp.KindEdit, tools.IconEdit: acp.KindEdit,
-	tools.IconFind: acp.KindSearch, tools.IconSearch: acp.KindSearch, tools.IconShell: acp.KindExecute, tools.IconOutput: acp.KindExecute,
-	tools.IconKill: acp.KindExecute, tools.IconFetch: acp.KindFetch, tools.IconPlan: acp.KindThink, tools.IconAgent: acp.KindExecute}
+var drawn = sync.OnceValue(func() map[string]string {
+	return map[string]string{tools.IconRead: acp.KindRead, tools.IconWrite: acp.KindEdit, tools.IconEdit: acp.KindEdit,
+		tools.IconFind: acp.KindSearch, tools.IconSearch: acp.KindSearch, tools.IconShell: acp.KindExecute, tools.IconOutput: acp.KindExecute,
+		tools.IconKill: acp.KindExecute, tools.IconFetch: acp.KindFetch, tools.IconPlan: acp.KindThink, tools.IconAgent: acp.KindExecute}
+})
 
 // kind returns the ACP tool call kind for a tool name.
 func (a *ACP) kind(name string) string {
@@ -35,7 +38,7 @@ func (a *ACP) kind(name string) string {
 	if !ok {
 		return acp.KindOther
 	}
-	if kind, known := drawn[def.Icon]; known {
+	if kind, known := drawn()[def.Icon]; known {
 		return kind
 	}
 	if def.Effect == tools.ReadOnly {

@@ -156,9 +156,30 @@ func lastRow(rows []string) string {
 	return ""
 }
 
-// Display labels for background process actions
-var actions = map[string]string{"list": "list", "poll": "check", "log": "read output", "wait": "wait", "kill": "stop", "write": "type",
-	"submit": "answer", "close": "end input", "handoff": "hand over"}
+// Display label for a background process action, or "" for an unknown action
+func actionLabel(action string) string {
+	switch action {
+	case "list":
+		return "list"
+	case "poll":
+		return "check"
+	case "log":
+		return "read output"
+	case "wait":
+		return "wait"
+	case "kill":
+		return "stop"
+	case "write":
+		return "type"
+	case "submit":
+		return "answer"
+	case "close":
+		return "end input"
+	case "handoff":
+		return "hand over"
+	}
+	return ""
+}
 
 // Formats the summary line with the action label and target command or session ID
 func processLine(call toolsapp.Call) string {
@@ -169,7 +190,7 @@ func processLine(call toolsapp.Call) string {
 	if !call.Args(&args) {
 		return ""
 	}
-	line := cmp.Or(actions[args.Action], plain(args.Action))
+	line := cmp.Or(actionLabel(args.Action), plain(args.Action))
 	if args.Action == "list" {
 		return line
 	}

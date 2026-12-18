@@ -17,6 +17,7 @@ func workingIn(places []string) (bool, bool) {
 		return false, false
 	}
 	self := os.Getpid()
+	never := neverLocks()
 	for _, entry := range entries {
 		pid, err := strconv.Atoi(entry.Name())
 		if err != nil || pid == self {
@@ -32,7 +33,7 @@ func workingIn(places []string) (bool, bool) {
 		if len(args) == 0 || args[0] == "" {
 			args = []string{strings.TrimSpace(string(comm))}
 		}
-		if neverLocks[subcommand(args)] {
+		if never[subcommand(args)] {
 			continue
 		}
 		cwd, err := os.Readlink(filepath.Join(dir, "cwd"))

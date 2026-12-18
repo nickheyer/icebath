@@ -2,7 +2,6 @@ package skills
 
 import (
 	"bytes"
-	"regexp"
 	"strings"
 	"unicode/utf8"
 
@@ -115,8 +114,8 @@ func decodeUTF8(b []byte) (string, int) {
 
 // PEP 263 coding cookie and blank/comment line patterns.
 var (
-	codingCookie = regexp.MustCompile(`^[ \t\f]*#.*?coding[:=][ \t]*([-\w.]+)`)
-	blankLine    = regexp.MustCompile(`^[ \t\f]*(?:[#\r\n]|$)`)
+	codingCookie = lazyRegexp(`^[ \t\f]*#.*?coding[:=][ \t]*([-\w.]+)`)
+	blankLine    = lazyRegexp(`^[ \t\f]*(?:[#\r\n]|$)`)
 )
 
 // normalName normalizes utf-8 and latin-1 prefixes in the first 12 characters to match CPython.
@@ -151,7 +150,7 @@ func declaredCodec(raw []byte) (string, codec, bool) {
 	if found {
 		return name, c, c.checks(first)
 	}
-	if !blankLine.Match(first) {
+	if !blankLine().Match(first) {
 		return "", codec{}, false
 	}
 	second, _ := readLine(rest)
@@ -175,7 +174,7 @@ func readLine(b []byte) ([]byte, []byte) {
 
 // findCookie parses a PEP 263 coding cookie; refused is true if CPython rejects the declaration.
 func findCookie(line []byte, bom bool) (name string, c codec, found, refused bool) {
-	m := codingCookie.FindSubmatch(line)
+	m := codingCookie().FindSubmatch(line)
 	if m == nil {
 		return "", codec{}, false, false
 	}

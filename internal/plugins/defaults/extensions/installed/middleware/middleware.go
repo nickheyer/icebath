@@ -34,7 +34,7 @@ import (
 )
 
 // kind identifies the Middleware extension spec.
-var kind = extensions.KindOf(&protocolv1.Middleware{})
+var kind = sync.OnceValue(func() string { return extensions.KindOf(&protocolv1.Middleware{}) })
 
 const (
 	// Default and maximum middleware call timeouts.
@@ -155,7 +155,7 @@ func taking(chained []link, take func(*protocolv1.Middleware) bool, wire string,
 
 // ask invokes the middleware with its configured timeout.
 func (c *chain) ask(ctx context.Context, l link, request, result proto.Message) error {
-	return l.guest.Call(ctx, kind, l.key, request, result, l.limit())
+	return l.guest.Call(ctx, kind(), l.key, request, result, l.limit())
 }
 
 // ended records monitoring metrics and recent failures, returning a refusal if the middleware fails closed.

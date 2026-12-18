@@ -6,6 +6,7 @@ import (
 	"math"
 	"reflect"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -63,14 +64,16 @@ var (
 )
 
 // Maps source attempt record integer fields to canonical v1 record keys.
-var attemptCounts = map[string]string{"tokens_before": "tokens_before", "tokens_after": "tokens_after",
-	"tokens_reclaimed": "tokens_reclaimed", "messages_before": "messages_before", "messages_after": "messages_after",
-	"items_dropped": "items_dropped", "main_context_limit": "context_limit", "effective_threshold": "threshold_tokens",
-	"protected_head_tokens": "protected_head_tokens", "middle_window_tokens": "middle_window_tokens",
-	"protected_tail_tokens": "protected_tail_tokens", "total_duration_ms": "duration_ms", "summary_generation_ms": "summary_generation_ms",
-	"aux_call_duration_ms": "aux_call_duration_ms", "queue_wait_ms": "queue_wait_ms", "commit_ms": "commit_ms",
-	"tool_results_pruned": "tool_results_pruned", "reasoning_items_pruned": "reasoning_items_pruned",
-	"summary_input_omitted_chars": "summary_input_omitted_chars"}
+var attemptCounts = sync.OnceValue(func() map[string]string {
+	return map[string]string{"tokens_before": "tokens_before", "tokens_after": "tokens_after",
+		"tokens_reclaimed": "tokens_reclaimed", "messages_before": "messages_before", "messages_after": "messages_after",
+		"items_dropped": "items_dropped", "main_context_limit": "context_limit", "effective_threshold": "threshold_tokens",
+		"protected_head_tokens": "protected_head_tokens", "middle_window_tokens": "middle_window_tokens",
+		"protected_tail_tokens": "protected_tail_tokens", "total_duration_ms": "duration_ms", "summary_generation_ms": "summary_generation_ms",
+		"aux_call_duration_ms": "aux_call_duration_ms", "queue_wait_ms": "queue_wait_ms", "commit_ms": "commit_ms",
+		"tool_results_pruned": "tool_results_pruned", "reasoning_items_pruned": "reasoning_items_pruned",
+		"summary_input_omitted_chars": "summary_input_omitted_chars"}
+})
 
 // Closed enum sets for v1 categorical fields; unrecognized values map to "other".
 var (
@@ -104,19 +107,26 @@ var (
 )
 
 // Maps micro-compaction outcomes to canonical record outcomes; unrecognized values map to "failed".
-var microOutcomes = map[string]string{"absorbed": "committed", "defrag": "committed", "stale_generation": "skipped",
-	"watermark_unavailable": "skipped"}
+var microOutcomes = sync.OnceValue(func() map[string]string {
+	return map[string]string{"absorbed": "committed", "defrag": "committed", "stale_generation": "skipped",
+		"watermark_unavailable": "skipped"}
+})
 
 // Default trigger_class for each trigger when not explicitly set.
-var triggerClassOf = map[string]string{"manual": "manual", "overflow": "overflow", "provider": "provider", "unknown": "unknown",
-	"other": "unknown"}
+var triggerClassOf = sync.OnceValue(func() map[string]string {
+	return map[string]string{"manual": "manual", "overflow": "overflow", "provider": "provider", "unknown": "unknown",
+		"other": "unknown"}
+})
 
-func oneOf(values ...string) map[string]bool {
-	out := make(map[string]bool, len(values))
-	for _, value := range values {
-		out[value] = true
-	}
-	return out
+// oneOf returns an accessor that builds the set of values on first use and returns the same set on every call.
+func oneOf(values ...string) func() map[string]bool {
+	return sync.OnceValue(func() map[string]bool {
+		out := make(map[string]bool, len(values))
+		for _, value := range values {
+			out[value] = true
+		}
+		return out
+	})
 }
 
 // CompactionRecord normalizes values into the canonical v1 compaction record shape.
@@ -135,18 +145,18 @@ func CompactionRecord(values map[string]any) map[string]any {
 		record[field] = named(values[field])
 	}
 	record["harness"] = "icebath"
-	record["kind"] = named(closed(values["kind"], compactionKinds, "other"))
-	record["scope"] = named(closed(values["scope"], compactionScopes, "other"))
-	record["method"] = cmp.Or(closed(values["method"], compactionMethods, "other"), "none")
-	trigger := cmp.Or(closed(values["trigger"], compactionTriggers, "other"), "unknown")
+	record["kind"] = named(closed(values["kind"], compactionKinds(), "other"))
+	record["scope"] = named(closed(values["scope"], compactionScopes(), "other"))
+	record["method"] = cmp.Or(closed(values["method"], compactionMethods(), "other"), "none")
+	trigger := cmp.Or(closed(values["trigger"], compactionTriggers(), "other"), "unknown")
 	record["trigger"] = trigger
-	record["trigger_class"] = cmp.Or(closed(values["trigger_class"], triggerClasses, ""), triggerClassOf[trigger], "auto")
-	record["overflow_reason"] = named(closed(values["overflow_reason"], overflowReasons, "other"))
-	outcome := cmp.Or(closed(values["outcome"], outcomes, "other"), "other")
+	record["trigger_class"] = cmp.Or(closed(values["trigger_class"], triggerClasses(), ""), triggerClassOf()[trigger], "auto")
+	record["overflow_reason"] = named(closed(values["overflow_reason"], overflowReasons(), "other"))
+	outcome := cmp.Or(closed(values["outcome"], outcomes(), "other"), "other")
 	record["outcome"] = outcome
 	record["failure_class"] = FailureClass(text(values["failure_class"]))
-	record["token_count_method"] = named(closed(values["token_count_method"], countMethods, "other"))
-	record["split_status"] = named(closed(values["split_status"], splitStatuses, "other"))
+	record["token_count_method"] = named(closed(values["token_count_method"], countMethods(), "other"))
+	record["split_status"] = named(closed(values["split_status"], splitStatuses(), "other"))
 	record["attempt_id"] = text(values["attempt_id"])
 	if record["attempt_id"] == "" {
 		record["attempt_id"] = strs.Random(16)
@@ -162,9 +172,9 @@ func CompactionRecord(values map[string]any) map[string]any {
 func AttemptRecord(attempt map[string]any, count int) map[string]any {
 	held := text(attempt["route"]) == RouteHeld
 	failure := FailureClass(text(attempt["failure_class"]))
-	split := closed(attempt["split_status"], splitStatuses, "other")
+	split := closed(attempt["split_status"], splitStatuses(), "other")
 	values := make(map[string]any, len(compactionFields))
-	for from, to := range attemptCounts {
+	for from, to := range attemptCounts() {
 		values[to] = attempt[from]
 	}
 	values["kind"], values["scope"], values["official"] = "summarize", "history", true
@@ -193,7 +203,7 @@ func AttemptRecord(attempt map[string]any, count int) map[string]any {
 		values["compression_count"] = count
 	}
 	values["split_status"] = split
-	if commitModes[split] {
+	if commitModes()[split] {
 		values["in_place"], values["session_rotated"] = split == "in_place_committed", split == "rotated_committed"
 	}
 	values["has_focus_topic"] = attempt["has_focus_topic"]
@@ -205,13 +215,13 @@ func attemptOutcome(status, failure string, rewritten bool) string {
 	switch {
 	case rewritten:
 		return "committed"
-	case status != "aborted" && outcomes[status]:
+	case status != "aborted" && outcomes()[status]:
 		return status
 	case status != "aborted":
 		return "other"
-	case skipClasses[failure]:
+	case skipClasses()[failure]:
 		return "skipped"
-	case abortedClasses[failure]:
+	case abortedClasses()[failure]:
 		return "aborted"
 	}
 	return "failed"
@@ -220,7 +230,7 @@ func attemptOutcome(status, failure string, rewritten bool) string {
 // MicroRecord builds a v1 compaction record from a between-turn micro-compaction telemetry entry.
 func MicroRecord(record map[string]any) map[string]any {
 	ended := text(record["outcome"])
-	outcome := cmp.Or(microOutcomes[ended], "failed")
+	outcome := cmp.Or(microOutcomes()[ended], "failed")
 	values := map[string]any{"kind": "micro_summarize", "scope": "history", "official": false, "trigger": "between_turns",
 		"outcome": outcome, "method": "none", "failure_class": FailureClass(ended), "session_id": record["session_id"],
 		"token_count_method": "estimate_rough", "messages_before": record["messages_before"], "messages_after": record["messages_after"],
@@ -271,7 +281,7 @@ func FailureClass(v string) string {
 	if prefix, _, ok := strings.Cut(v, ":"); ok && (prefix == "exception" || prefix == "rollback") {
 		v = prefix
 	}
-	if failureClasses[v] {
+	if failureClasses()[v] {
 		return v
 	}
 	return "other"

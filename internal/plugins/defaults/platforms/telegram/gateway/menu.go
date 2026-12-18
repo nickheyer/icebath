@@ -4,10 +4,10 @@ import (
 	"cmp"
 	"context"
 	"errors"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode"
 
 	"github.com/nickheyer/icebath/v2/internal/gateway"
@@ -27,12 +27,14 @@ const (
 
 // Patterns for sanitizing Telegram slash command names (lowercase ASCII letters, digits, single underscores).
 var (
-	unnamed = regexp.MustCompile(`[^a-z0-9_]`)
-	doubled = regexp.MustCompile(`_{2,}`)
+	unnamed = lazyRegexp(`[^a-z0-9_]`)
+	doubled = lazyRegexp(`_{2,}`)
 )
 
-// dashes normalizes Unicode dashes that Telegram rejects in command descriptions to ASCII hyphens.
-var dashes = strings.NewReplacer("‒", "-", "–", "-", "—", "-", "―", "-", "−", "-")
+// dashes returns the replacer that turns the Unicode dashes Telegram rejects in command descriptions into ASCII hyphens.
+var dashes = sync.OnceValue(func() *strings.Replacer {
+	return strings.NewReplacer("‒", "-", "–", "-", "—", "-", "―", "-", "−", "-")
+})
 
 // menuScopes lists the chat scopes where the bot command menu is registered.
 var menuScopes = []string{"default", "all_private_chats", "all_group_chats"}
@@ -47,12 +49,13 @@ type listing struct {
 // longer than commandName is fitted by clamped.
 func menuName(raw string) string {
 	name := strings.ReplaceAll(strings.ToLower(strings.TrimSpace(raw)), "-", "_")
-	for _, found := range unnamed.FindAllString(name, -1) {
+	unfit := unnamed()
+	for _, found := range unfit.FindAllString(name, -1) {
 		if strings.IndexFunc(found, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }) >= 0 {
 			return ""
 		}
 	}
-	return strings.Trim(doubled.ReplaceAllString(unnamed.ReplaceAllString(name, ""), "_"), "_")
+	return strings.Trim(doubled().ReplaceAllString(unfit.ReplaceAllString(name, ""), "_"), "_")
 }
 
 // clamped fits name to Telegram's commandName characters: a longer name is cut, and when the cut collides with a name already in used
@@ -90,6 +93,7 @@ func (b *bot) listed(commands []gateway.Command) ([]listing, map[string]string, 
 		}
 		return len(first)
 	}
+	plain := dashes()
 	for _, command := range commands {
 		name := menuName(command.Name)
 		if name == "" {
@@ -105,7 +109,7 @@ func (b *bot) listed(commands []gateway.Command) ([]listing, map[string]string, 
 		if command.Skill {
 			limit = skillAbout
 		}
-		about := strs.Fit(strs.Line(dashes.Replace(strs.Filled(command.Help, command.Usage, "/"+command.Name))), limit, "...")
+		about := strs.Fit(strs.Line(plain.Replace(strs.Filled(command.Help, command.Usage, "/"+command.Name))), limit, "...")
 		out = append(out, listing{Command: name, Description: about})
 	}
 	slices.SortStableFunc(out, func(x, y listing) int { return cmp.Compare(rank(x.Command), rank(y.Command)) })

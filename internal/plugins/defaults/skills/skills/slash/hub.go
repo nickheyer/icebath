@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/nickheyer/icebath/v2/internal/gateway/access"
 	hub "github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/skills/skills"
@@ -48,24 +49,26 @@ const skillsGuide = "**/skills** browses the skills hub, manages installed skill
 	"Changes to installed skills reach new sessions. Add --now to rebuild this session's system prompt right away, which drops its " +
 	"prompt cache."
 
-// skillsOptions lists the options each /skills subcommand accepts.
-var skillsOptions = map[string]slash.Options{
-	"browse":          {Values: "source page size"},
-	"search":          {Flags: "json", Values: "source limit"},
-	"install":         {Flags: "force now", Values: "name category"},
-	"list":            {Flags: "enabled-only enabled", Values: "source"},
-	"update":          {Flags: "force"},
-	"audit":           {Flags: "deep"},
-	"uninstall":       {Flags: "now"},
-	"reset":           {Flags: "restore now"},
-	"modified":        {Flags: "json"},
-	"list-modified":   {Flags: "json"},
-	"publish":         {Values: "to repo"},
-	"snapshot":        {Flags: "force now"},
-	"opt-out":         {Flags: "remove dry"},
-	"opt-in":          {Flags: "sync"},
-	"repair-official": {Flags: "restore"},
-}
+// skillsOptions lists the options each /skills subcommand accepts, built on first use.
+var skillsOptions = sync.OnceValue(func() map[string]slash.Options {
+	return map[string]slash.Options{
+		"browse":          {Values: "source page size"},
+		"search":          {Flags: "json", Values: "source limit"},
+		"install":         {Flags: "force now", Values: "name category"},
+		"list":            {Flags: "enabled-only enabled", Values: "source"},
+		"update":          {Flags: "force"},
+		"audit":           {Flags: "deep"},
+		"uninstall":       {Flags: "now"},
+		"reset":           {Flags: "restore now"},
+		"modified":        {Flags: "json"},
+		"list-modified":   {Flags: "json"},
+		"publish":         {Values: "to repo"},
+		"snapshot":        {Flags: "force now"},
+		"opt-out":         {Flags: "remove dry"},
+		"opt-in":          {Flags: "sync"},
+		"repair-official": {Flags: "restore"},
+	}
+})
 
 // transcript gathers hub output lines as Markdown for a slash reply.
 type transcript struct {
@@ -352,7 +355,7 @@ func (c *commands) listed(_ context.Context, _ *slash.Call, scope *skills.Scope,
 	t.add("%s", title)
 	for _, e := range entries {
 		group, label, trust := installedSource(e, lock, builtin)
-		enabled := skills.Essential[e.Load] || !disabled[e.Load] && !disabled[e.Name]
+		enabled := skills.Essential(e.Load) || !disabled[e.Load] && !disabled[e.Name]
 		if filter != "all" && filter != group || enabledOnly && !enabled {
 			continue
 		}

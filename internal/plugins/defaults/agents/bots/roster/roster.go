@@ -31,12 +31,17 @@ const peerFresh = 30 * time.Second
 const peerWait = 10 * time.Second
 
 // Aliases reserved for broadcast or user references rather than specific bots
-var reserved = strs.Set("all", "everyone", "user", "default", mail.DefaultHandle)
+var reserved = []string{"all", "everyone", "user", "default", mail.DefaultHandle}
+
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 var (
-	unslugged = regexp.MustCompile(`[^a-z0-9_-]+`)
-	aliased   = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
-	handled   = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
+	unslugged = lazyRegexp(`[^a-z0-9_-]+`)
+	aliased   = lazyRegexp(`^[a-z0-9][a-z0-9_-]*$`)
+	handled   = lazyRegexp(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 )
 
 // Bot describes a local or peer bot on the roster.
@@ -71,7 +76,7 @@ type Unreached struct {
 
 // Handled reports whether handle is a valid local bot handle.
 func Handled(handle string) bool {
-	return handled.MatchString(handle)
+	return handled().MatchString(handle)
 }
 
 // Roster tracks local bot profiles and cached peer bot listings.
@@ -288,8 +293,9 @@ func (r *Roster) Kinsman(ctx context.Context, cfg *config.Config, icebath string
 func Aliases(value string) []string {
 	name := strings.ToLower(strings.TrimSpace(value))
 	var out []string
-	for _, form := range []string{strings.Trim(unslugged.ReplaceAllString(name, "-"), "-"), unslugged.ReplaceAllString(name, "")} {
-		if form != "" && aliased.MatchString(form) && !reserved[form] && !slices.Contains(out, form) {
+	slug, alias := unslugged(), aliased()
+	for _, form := range []string{strings.Trim(slug.ReplaceAllString(name, "-"), "-"), slug.ReplaceAllString(name, "")} {
+		if form != "" && alias.MatchString(form) && !slices.Contains(reserved, form) && !slices.Contains(out, form) {
 			out = append(out, form)
 		}
 	}

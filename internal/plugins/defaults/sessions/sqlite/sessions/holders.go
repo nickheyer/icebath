@@ -220,16 +220,20 @@ func heldConfig(getenv func(string) string) string {
 }
 
 // heldStores tracks open in-process stores by weak pointer so process-holder checks can locate config directories and detect concurrent handles.
-var heldStores = struct {
+// The map is made by the first registration.
+var heldStores struct {
 	sync.Mutex
 	all map[weak.Pointer[store]]string
-}{all: map[weak.Pointer[store]]string{}}
+}
 
 // holding registers this store as using resolved path. Caller must own mu.
 func (s *store) holding(path string) {
 	resolved := fsx.Resolved(path)
 	heldStores.Lock()
 	defer heldStores.Unlock()
+	if heldStores.all == nil {
+		heldStores.all = map[weak.Pointer[store]]string{}
+	}
 	heldStores.all[weak.Make(s)] = resolved
 }
 

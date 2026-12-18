@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -26,41 +27,50 @@ import (
 )
 
 // Package runner commands mapped to the OSV ecosystem their packages come from.
-var launchers = map[string]string{
-	"npx":  "npm",
-	"npm":  "npm",
-	"pnpx": "npm",
-	"pnpm": "npm",
-	"yarn": "npm",
-	"bunx": "npm",
-	"bun":  "npm",
-	"uvx":  "PyPI",
-	"uv":   "PyPI",
-	"pipx": "PyPI",
-}
+var launchers = sync.OnceValue(func() map[string]string {
+	return map[string]string{
+		"npx":  "npm",
+		"npm":  "npm",
+		"pnpx": "npm",
+		"pnpm": "npm",
+		"yarn": "npm",
+		"bunx": "npm",
+		"bun":  "npm",
+		"uvx":  "PyPI",
+		"uv":   "PyPI",
+		"pipx": "PyPI",
+	}
+})
 
 // Node package manager subcommands that fetch and execute packages like npx.
-var nodeVerbs = map[string][]string{
-	"npm":  {"exec", "x"},
-	"pnpm": {"dlx"},
-	"yarn": {"dlx"},
-	"bun":  {"x"},
-}
+var nodeVerbs = sync.OnceValue(func() map[string][]string {
+	return map[string][]string{
+		"npm":  {"exec", "x"},
+		"pnpm": {"dlx"},
+		"yarn": {"dlx"},
+		"bun":  {"x"},
+	}
+})
 
 var (
-	npmScoped   = regexp.MustCompile(`^(@[^/]+/[^@]+)(?:@(.+))?$`)
-	pypiPackage = regexp.MustCompile(`^([a-zA-Z0-9](?:[a-zA-Z0-9._-]*[a-zA-Z0-9])?)(?:\[[^\]]*\])?(?:==(.+))?$`)
-	pypiName    = regexp.MustCompile(`^[a-zA-Z0-9](?:[a-zA-Z0-9._-]*[a-zA-Z0-9])?`)
+	npmScoped   = lazyRegexp(`^(@[^/]+/[^@]+)(?:@(.+))?$`)
+	pypiPackage = lazyRegexp(`^([a-zA-Z0-9](?:[a-zA-Z0-9._-]*[a-zA-Z0-9])?)(?:\[[^\]]*\])?(?:==(.+))?$`)
+	pypiName    = lazyRegexp(`^[a-zA-Z0-9](?:[a-zA-Z0-9._-]*[a-zA-Z0-9])?`)
 	// Matches the name@version form accepted by uv, uvx, and poetry alongside name==version.
 	// The version must start with a digit (after an optional v), so tags like @latest and ranges like @^2.1 are unpinned.
-	pypiTagged = regexp.MustCompile(`^([a-zA-Z0-9](?:[a-zA-Z0-9._-]*[a-zA-Z0-9])?)(?:\[[^\]]*\])?@([vV]?\d[0-9A-Za-z.+_-]*)$`)
+	pypiTagged = lazyRegexp(`^([a-zA-Z0-9](?:[a-zA-Z0-9._-]*[a-zA-Z0-9])?)(?:\[[^\]]*\])?@([vV]?\d[0-9A-Za-z.+_-]*)$`)
 	// Matches an exact npm version rather than a range or tag.
-	exact = regexp.MustCompile(`^v?\d+(?:\.\d+)*(?:[-+][0-9A-Za-z.-]+)?$`)
+	exact = lazyRegexp(`^v?\d+(?:\.\d+)*(?:[-+][0-9A-Za-z.-]+)?$`)
 )
+
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 // tagging lists Python runners that accept name@version syntax alongside name==version.
 // For other tools (such as pip and pipx), @ introduces a direct URL or path rather than a version pin.
-var tagging = map[string]bool{"uv": true, "uvx": true, "poetry": true}
+var tagging = sync.OnceValue(func() map[string]bool { return map[string]bool{"uv": true, "uvx": true, "poetry": true} })
 
 // Maximum cached malware check entries.
 const kept = 256
@@ -78,7 +88,7 @@ func runner(command string) string {
 
 // Ecosystem returns the OSV ecosystem for a launcher command, or "" if unrecognized.
 func Ecosystem(command string) string {
-	return launchers[runner(command)]
+	return launchers()[runner(command)]
 }
 
 // Long value-taking flags per launcher family (excluding package-specifying flags handled explicitly).
@@ -112,7 +122,7 @@ func Packages(command string, args []string) []string {
 	case "pnpx", "bunx":
 		raw = nodePackages(args, false, false)
 	case "npm", "pnpm", "yarn", "bun":
-		raw = verbPackages(args, launcher == "npm", nodeVerbs[launcher])
+		raw = verbPackages(args, launcher == "npm", nodeVerbs()[launcher])
 	case "uvx":
 		raw = uvPackages(args, true, false, true)
 	case "uv":
@@ -590,7 +600,7 @@ func Parse(launcher, ecosystem, token string) (string, string) {
 	name, version := token, ""
 	switch {
 	case ecosystem == "npm" && strings.HasPrefix(token, "@"):
-		if found := npmScoped.FindStringSubmatch(token); found != nil {
+		if found := npmScoped().FindStringSubmatch(token); found != nil {
 			name, version = found[1], found[2]
 		}
 	case ecosystem == "npm":
@@ -598,19 +608,19 @@ func Parse(launcher, ecosystem, token string) (string, string) {
 			name, version = token[:at], token[at+1:]
 		}
 	default:
-		if found := pypiPackage.FindStringSubmatch(token); found != nil {
+		if found := pypiPackage().FindStringSubmatch(token); found != nil {
 			name, version = found[1], found[2]
-		} else if found := pypiTagged.FindStringSubmatch(token); found != nil && tagging[runner(launcher)] {
+		} else if found := pypiTagged().FindStringSubmatch(token); found != nil && tagging()[runner(launcher)] {
 			name, version = found[1], found[2]
 		} else {
-			name = pypiName.FindString(token)
+			name = pypiName().FindString(token)
 		}
 		if strings.ContainsAny(version, "*,<>!~= ") {
 			version = ""
 		}
 		return name, unprefixed(version)
 	}
-	if !exact.MatchString(version) {
+	if !exact().MatchString(version) {
 		version = ""
 	}
 	return name, unprefixed(version)
@@ -641,9 +651,9 @@ func cachePath(cfg *config.Config) string {
 }
 
 // cacheLockWait bounds waiting for the OSV cache file lock.
-const cacheLockWait = 5 * time.Second
+var cacheLockWait = 5 * time.Second
 
-// cacheMu serializes in-process reads and updates of osv_check.json.
+// cacheMu serializes in-process writes to osv_check.json.
 var cacheMu sync.Mutex
 
 // loadLocked reads the malware check cache from disk, returning an empty map if missing or invalid.
@@ -659,10 +669,8 @@ func loadLocked(path string) map[string]answer {
 	return disk.Entries
 }
 
-// load reads the malware check cache from disk under cacheMu.
+// load reads the malware check cache from disk without waiting on the writer mutex.
 func load(path string) map[string]answer {
-	cacheMu.Lock()
-	defer cacheMu.Unlock()
 	return loadLocked(path)
 }
 
@@ -672,14 +680,20 @@ func store(path, key string, value answer, now float64) {
 }
 
 // storeAll writes malware check results to the disk cache atomically with owner-only permissions, pruning expired and oldest entries.
+// It skips writing if the file lock cannot be acquired.
 func storeAll(path string, fresh map[string]answer, now float64) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		log.Debug().Str("path", path).Err(err).Msg("Skipped saving OSV check cache because its directory could not be created")
+		return
+	}
+	release, err := fsx.Lock(context.Background(), path+".lock", cacheLockWait)
+	if err != nil {
+		log.Debug().Str("path", path).Err(err).Msg("Skipped saving OSV check cache because the file lock could not be acquired")
+		return
+	}
+	defer release()
 	cacheMu.Lock()
 	defer cacheMu.Unlock()
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err == nil {
-		if release, err := fsx.Lock(context.Background(), path+".lock", cacheLockWait); err == nil {
-			defer release()
-		}
-	}
 	entries := loadLocked(path)
 	maps.Copy(entries, fresh)
 	maps.DeleteFunc(entries, func(_ string, a answer) bool { return a.Expiry <= now })
@@ -724,7 +738,7 @@ func Check(ctx context.Context, cfg *config.Config, launcher, ecosystem, token s
 	advisories, err := query(ctx, cfg.Getenv, cfg.GetString(osvconfig.Endpoint), name, ecosystem, version)
 	if err != nil {
 		log.Debug().Str("ecosystem", ecosystem).Str("package", name).Err(httpx.Unaddressed(err)).
-			Msg("OSV malware check failed; allowing package")
+			Msg("OSV malware check failed, allowing package")
 		return ""
 	}
 	var result *string
@@ -763,7 +777,10 @@ func query(ctx context.Context, env httpx.Env, endpoint, name, ecosystem, versio
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	var found []advisory
-	for {
+	for round := 0; ; round++ {
+		if round >= maxPages {
+			return nil, errors.New("OSV kept paging past 100 pages, so the check stopped.")
+		}
 		vulns, next, err := queryPage(ctx, env, endpoint, payload)
 		if err != nil {
 			return nil, err

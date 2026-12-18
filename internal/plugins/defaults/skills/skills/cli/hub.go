@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"text/tabwriter"
 	"unicode/utf8"
 
@@ -36,13 +37,25 @@ func checkSource(source string) error {
 	return nil
 }
 
-// ANSI styles for each hub output tone
-var tones = map[skillsv1.Tone][]string{skillsv1.Tone_TONE_DIM: {cli.Dim}, skillsv1.Tone_TONE_GOOD: {cli.Bold, cli.Green},
-	skillsv1.Tone_TONE_WARN: {cli.Yellow}, skillsv1.Tone_TONE_BAD: {cli.Bold, cli.Red}, skillsv1.Tone_TONE_HEADING: {cli.Bold},
-	skillsv1.Tone_TONE_ACCENT: {cli.Bold, cli.Cyan}}
+// ANSI styles for each hub output tone, built on first use
+var tones = sync.OnceValue(func() map[skillsv1.Tone][]string {
+	return map[skillsv1.Tone][]string{skillsv1.Tone_TONE_DIM: {cli.Dim}, skillsv1.Tone_TONE_GOOD: {cli.Bold, cli.Green},
+		skillsv1.Tone_TONE_WARN: {cli.Yellow}, skillsv1.Tone_TONE_BAD: {cli.Bold, cli.Red}, skillsv1.Tone_TONE_HEADING: {cli.Bold},
+		skillsv1.Tone_TONE_ACCENT: {cli.Bold, cli.Cyan}}
+})
 
-// Status prefixes prepended after indentation for success, warning, and error lines
-var marks = map[skillsv1.Tone]string{skillsv1.Tone_TONE_GOOD: "✓ ", skillsv1.Tone_TONE_WARN: "⚠ ", skillsv1.Tone_TONE_BAD: "✗ "}
+// marks returns the status prefix prepended after indentation for a success, warning, or error line, or an empty string for any other tone.
+func marks(tone skillsv1.Tone) string {
+	switch tone {
+	case skillsv1.Tone_TONE_GOOD:
+		return "✓ "
+	case skillsv1.Tone_TONE_WARN:
+		return "⚠ "
+	case skillsv1.Tone_TONE_BAD:
+		return "✗ "
+	}
+	return ""
+}
 
 // Prints formatted lines styled and prefixed according to tone.
 func say(c *cli.Console, tone skillsv1.Tone, format string, args ...any) {
@@ -51,9 +64,9 @@ func say(c *cli.Console, tone skillsv1.Tone, format string, args ...any) {
 	}
 	for _, line := range strings.Split(strings.TrimRight(format, "\n"), "\n") {
 		if body := strings.TrimLeft(line, " "); body != "" {
-			line = line[:len(line)-len(body)] + marks[tone] + body
+			line = line[:len(line)-len(body)] + marks(tone) + body
 		}
-		c.Say(line, tones[tone]...)
+		c.Say(line, tones()[tone]...)
 	}
 }
 
@@ -287,7 +300,8 @@ type installOptions struct {
 	force, yes, reinstall bool
 }
 
-var categoryName = regexp.MustCompile(`^[a-z][a-z0-9_/-]*$`)
+// categoryName matches a valid skill category path, compiled on first use.
+var categoryName = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[a-z][a-z0-9_/-]*$`) })
 
 // Stages, scans, and prompts to install a skill, returning the final outcome.
 func installSkill(c *cli.Console, service skillsv1connect.SkillsServiceClient, identifier string, o installOptions) (skillsv1.Outcome, error) {
@@ -367,7 +381,7 @@ func commit(c *cli.Console, service skillsv1connect.SkillsServiceClient, pending
 			say(c, skillsv1.Tone_TONE_HEADING, "Enter a category for the skill, or press Enter to place it directly in %s/<name>/.", pending.GetSkillsDir())
 		}
 		answer, _ := c.Answer("Category: ")
-		if answer != "" && !categoryName.MatchString(answer) {
+		if answer != "" && !categoryName().MatchString(answer) {
 			say(c, skillsv1.Tone_TONE_DIM, "“%s” is not a valid category; leaving the skill uncategorized.", answer)
 			answer = ""
 		}

@@ -17,6 +17,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/pelletier/go-toml/v2"
@@ -28,9 +29,9 @@ import (
 )
 
 var (
-	simpleName     = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]*$`)
-	generationName = regexp.MustCompile(`^gen-[0-9a-f]{32}$`)
-	separators     = regexp.MustCompile(`[-_.]+`)
+	simpleName     = lazyRegexp(`^[a-zA-Z0-9][a-zA-Z0-9_.-]*$`)
+	generationName = lazyRegexp(`^gen-[0-9a-f]{32}$`)
+	separators     = lazyRegexp(`[-_.]+`)
 )
 
 const (
@@ -54,7 +55,7 @@ const (
 
 // extraKey normalizes an extra name to lowercase hyphen-separated form.
 func extraKey(name string) string {
-	return strings.ToLower(separators.ReplaceAllString(name, "-"))
+	return strings.ToLower(separators().ReplaceAllString(name, "-"))
 }
 
 // toolchain returns paths to uv and python, optionally installing them when realize is true.
@@ -180,13 +181,15 @@ func uvBase(base map[string]string, python string) (map[string]string, error) {
 }
 
 // uv environment variables forwarded to uv subprocesses.
-var uvForwarded = map[string]bool{
-	"UV_INDEX_URL": true, "UV_EXTRA_INDEX_URL": true, "UV_DEFAULT_INDEX": true, "UV_INDEX": true, "UV_NO_INDEX": true, "UV_FIND_LINKS": true,
-	"UV_INDEX_STRATEGY": true, "UV_KEYRING_PROVIDER": true, "UV_NATIVE_TLS": true, "UV_INSECURE_HOST": true, "UV_HTTP_TIMEOUT": true,
-	"UV_CONCURRENT_DOWNLOADS": true, "UV_HTTP_RETRIES": true,
-}
+var uvForwarded = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{
+		"UV_INDEX_URL": true, "UV_EXTRA_INDEX_URL": true, "UV_DEFAULT_INDEX": true, "UV_INDEX": true, "UV_NO_INDEX": true, "UV_FIND_LINKS": true,
+		"UV_INDEX_STRATEGY": true, "UV_KEYRING_PROVIDER": true, "UV_NATIVE_TLS": true, "UV_INSECURE_HOST": true, "UV_HTTP_TIMEOUT": true,
+		"UV_CONCURRENT_DOWNLOADS": true, "UV_HTTP_RETRIES": true,
+	}
+})
 
-func forwarded(key string) bool { return uvForwarded[key] || strings.HasPrefix(key, "UV_INDEX_") }
+func forwarded(key string) bool { return uvForwarded()[key] || strings.HasPrefix(key, "UV_INDEX_") }
 
 // redirect reports whether key redirects package index resolution away from PyPI.
 func redirect(key string) bool {
@@ -308,7 +311,7 @@ func pipConfIndex(env map[string]string, prefix string) (string, error) {
 	return index, nil
 }
 
-var gccFamily = map[string]string{"clang": "gcc", "clang++": "g++"}
+var gccFamily = sync.OnceValue(func() map[string]string { return map[string]string{"clang": "gcc", "clang++": "g++"} })
 
 // buildDefaults supplies fallback compiler and archiver variables when sysconfig references missing tools.
 func buildDefaults(python string, env map[string]string) map[string]string {
@@ -327,11 +330,12 @@ func buildDefaults(python string, env map[string]string) map[string]string {
 	}
 	path := env[pathKey(env)]
 	defaults := map[string]string{}
+	family := gccFamily()
 	for _, pair := range [][2]string{{"CC", "LDSHARED"}, {"CXX", "LDCXXSHARED"}} {
 		compiler, linker := pair[0], pair[1]
 		recordedCommand := recorded[compiler]
 		program, _, _ := strings.Cut(recordedCommand, " ")
-		substitute, known := gccFamily[program]
+		substitute, known := family[program]
 		if _, set := env[compiler]; set || !known || Which(program, path) != "" || Which(substitute, path) == "" {
 			continue
 		}
@@ -356,16 +360,20 @@ type uvResult struct {
 }
 
 // In-progress status labels for uv subcommands.
-var uvLabels = map[string]string{"sync": "Installing Python dependencies", "lock": "Working out Python dependencies", "pip install": "Installing Python packages",
-	"venv": "Making the Python environment", "cache": "Clearing damaged Python downloads"}
+var uvLabels = sync.OnceValue(func() map[string]string {
+	return map[string]string{"sync": "Installing Python dependencies", "lock": "Working out Python dependencies", "pip install": "Installing Python packages",
+		"venv": "Making the Python environment", "cache": "Clearing damaged Python downloads"}
+})
 
 // Completion labels for uv subcommands.
-var uvDone = map[string]string{"sync": "Installed Python dependencies", "lock": "Worked out Python dependencies", "pip install": "Installed Python packages",
-	"venv": "Made the Python environment", "cache": "Cleared the damaged Python downloads"}
+var uvDone = sync.OnceValue(func() map[string]string {
+	return map[string]string{"sync": "Installed Python dependencies", "lock": "Worked out Python dependencies", "pip install": "Installed Python packages",
+		"venv": "Made the Python environment", "cache": "Cleared the damaged Python downloads"}
+})
 
 // uvStep returns the display label for a uv subcommand stage.
 func uvStep(stage string) string {
-	if label, ok := uvLabels[stage]; ok {
+	if label, ok := uvLabels()[stage]; ok {
 		return label
 	}
 	return "Running uv " + stage
@@ -397,12 +405,12 @@ func (e *pyenv) run(ctx context.Context, args []string, dir string, timeout time
 		}
 	}
 	stage := args[0]
-	if len(args) > 1 && uvLabels[args[0]+" "+args[1]] != "" {
+	if len(args) > 1 && uvLabels()[args[0]+" "+args[1]] != "" {
 		stage = args[0] + " " + args[1]
 	}
 	var step *liveStep
 	if e.report != nil {
-		step = newLiveStep(e.report, uvLabels[stage], uvDone[stage])
+		step = newLiveStep(e.report, uvLabels()[stage], uvDone()[stage])
 	}
 	r, err := run(ctx, command{argv: argv, dir: dir, env: env, timeout: timeout})
 	output := r.stderr + r.stdout
@@ -529,12 +537,14 @@ var (
 	resolverMarkers = []string{"no solution found", "conflicting requirements", "conflicting urls", "because only the following versions",
 		"and your pyproject depends on"}
 	networkMarkers   = []string{"failed to fetch", "error sending request"}
-	missingCompilers = []*regexp.Regexp{
-		regexp.MustCompile(`No such file or directory: '([^']+)'`),
-		regexp.MustCompile(`command '([^']+)' failed: No such file or directory`),
-		regexp.MustCompile(`No CMAKE_(?:C|CXX)_COMPILER could be found`),
-	}
-	compilerName = regexp.MustCompile(`^(?:clang(?:\+\+)?|g?cc|g\+\+|c\+\+)(?:-[0-9.]+)?$`)
+	missingCompilers = sync.OnceValue(func() []*regexp.Regexp {
+		return []*regexp.Regexp{
+			regexp.MustCompile(`No such file or directory: '([^']+)'`),
+			regexp.MustCompile(`command '([^']+)' failed: No such file or directory`),
+			regexp.MustCompile(`No CMAKE_(?:C|CXX)_COMPILER could be found`),
+		}
+	})
+	compilerName = lazyRegexp(`^(?:clang(?:\+\+)?|g?cc|g\+\+|c\+\+)(?:-[0-9.]+)?$`)
 )
 
 // ConflictError indicates an unresolvable Python dependency conflict.
@@ -570,12 +580,13 @@ func classify(stage string, r uvResult) error {
 
 // compilerHint returns a compiler installation remedy if output indicates a missing C/C++ compiler.
 func compilerHint(output string) string {
-	for _, pattern := range missingCompilers {
+	compilers := compilerName()
+	for _, pattern := range missingCompilers() {
 		for _, m := range pattern.FindAllStringSubmatch(output, -1) {
 			if len(m) == 1 {
 				return fmt.Sprintf(compilerRemedy, "This package compiles native code, and no compiler was found")
 			}
-			if compilerName.MatchString(filepath.Base(m[1])) {
+			if compilers.MatchString(filepath.Base(m[1])) {
 				return fmt.Sprintf(compilerRemedy, "The build requires `"+m[1]+"`, which is not on PATH")
 			}
 		}
@@ -680,7 +691,7 @@ func selected(root string) (selection, error) {
 	if json.Unmarshal(bytes.TrimPrefix(data, []byte("\xef\xbb\xbf")), &record) != nil {
 		return nil, unreadable
 	}
-	if generation, ok := record["generation"].(string); !ok || !generationName.MatchString(generation) {
+	if generation, ok := record["generation"].(string); !ok || !generationName().MatchString(generation) {
 		return nil, Failure(pythonEnvironment, "Invalid active environment record in "+root+".", "")
 	}
 	return record, nil
@@ -720,7 +731,7 @@ func (h *Packages) PythonTool(cfg *config.Config, name, executable string) (stri
 
 // tool locates an executable beside the environment's Python interpreter.
 func tool(python, name string) (string, bool, error) {
-	if !simpleName.MatchString(name) {
+	if !simpleName().MatchString(name) {
 		return "", false, invalid("tool executable must be a filename, not a path")
 	}
 	suffixes := []string{""}
@@ -924,7 +935,7 @@ func environmentsDir(cfg *config.Config) string {
 
 // environmentRoot returns the directory path for a named side environment.
 func environmentRoot(cfg *config.Config, name string) (string, error) {
-	if !simpleName.MatchString(name) {
+	if !simpleName().MatchString(name) {
 		return "", invalid("environment name must be a simple package name")
 	}
 	return filepath.Join(environmentsDir(cfg), name), nil

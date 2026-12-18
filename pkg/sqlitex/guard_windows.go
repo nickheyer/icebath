@@ -32,8 +32,8 @@ var (
 	guardMemory   = guardTarget{suffix: "-shm", span: guardSpan{start: shmDeadMan, length: 1}}
 )
 
-// guardHandles stores the dedicated guard handles per file, protected by guarding.Mutex.
-var guardHandles = map[guardFile]windows.Handle{}
+// guardHandles stores the dedicated guard handles per file, protected by guarding.Mutex. The map is made on the first guard kept.
+var guardHandles map[guardFile]windows.Handle
 
 // Guarded reports whether WAL guard locking is supported on Windows via LockFileEx.
 func Guarded() bool { return true }
@@ -157,6 +157,9 @@ func guardKeep(h windows.Handle, file guardFile, span guardSpan) (bool, error) {
 			return false, nil
 		}
 		return false, err
+	}
+	if guardHandles == nil {
+		guardHandles = map[guardFile]windows.Handle{}
 	}
 	guardHandles[file] = h
 	return true, nil

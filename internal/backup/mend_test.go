@@ -163,7 +163,7 @@ func TestRestoreCopyRaisesTheCopyWhileTheDatabaseIsHeld(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, entry := range left {
-		if stagedName.MatchString(entry.Name()) {
+		if stagedName().MatchString(entry.Name()) {
 			t.Errorf("leftover staged file %s in live directory", entry.Name())
 		}
 	}

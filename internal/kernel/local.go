@@ -5,7 +5,6 @@ import (
 	"context"
 	"net"
 	"strconv"
-	"strings"
 	"time"
 
 	"connectrpc.com/connect/v2"
@@ -42,12 +41,16 @@ func (p *Program) localServer(ctx context.Context, window *client.Window, start 
 	if p.hosts() {
 		return nil, "", ""
 	}
+	// The settings folder's server is found through this user's runtime folder.
+	p.pr.Runtime()
 	conn, verdict, release := client.Attach(ctx, p.Config.Dir(), window, client.Ensuring{
 		Wait:      max(p.Config.GetDuration(appconfig.RequestWait), localFloor),
 		Start:     start && !p.following(),
 		Elsewhere: profile.RunsElsewhere(p.Config.In(window.Profile())),
 		Retire:    p.daemon.Retire,
 		Leaving:   p.following(),
+		// Logs are kept from the moment this process waits on the server, which can take minutes.
+		Waiting: p.lg.Upkeep,
 	})
 	switch {
 	case conn != nil:
@@ -61,27 +64,22 @@ func (p *Program) localServer(ctx context.Context, window *client.Window, start 
 		Msg("This terminal uses its built-in server instead of the host of this settings folder")
 	if verdict.Identity.Window && verdict.Reason == client.ReasonTicket && verdict.Why != nil {
 		return nil, "", "The icebath window process " + strconv.Itoa(verdict.Identity.PID) + " that hosts this settings folder could not " +
-			"be reached: " + verdict.Why.Error() + " This terminal serves its own sessions, and the sessions running there are read-only here."
+			"be reached: " + verdict.Why.Error() + " This terminal serves its own sessions, and the sessions running there are " +
+			"read-only here."
 	}
 	return nil, "", verdict.Said + " This terminal uses its built-in server."
 }
 
-// opensWindow reports whether args, with launch flags already taken, open a window rather than run a command: no words at all, or only
-// the choice of a session to resume or continue.
+// opensWindow reports whether args, with launch flags already taken into Given, open a window rather than run a CLI command.
 func opensWindow(args []string) bool {
-	for i := 0; i < len(args); i++ {
-		name, _, inline := strings.Cut(args[i], "=")
-		switch name {
-		case "-r", "--resume", "-c", "--continue":
-			if !inline && i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
-				i++
-			}
-		case "--no-restore-cwd":
-		default:
-			return false
-		}
-	}
-	return true
+	return len(args) == 0
+}
+
+// opens reports, before any of them runs, whether args open a window, directly or through a command that opens a window on a session
+// it picks.
+func (p *Program) opens(args []string) bool {
+	rest, _ := p.ln.Take(args)
+	return opensWindow(rest) || p.ssc.Opens(rest)
 }
 
 // localAddress returns the URL a terminal on this machine reaches the local server at, using loopback for an unspecified listening host.
@@ -119,7 +117,8 @@ func hello(ctx context.Context, conn *connect.Client, window bool, info ClientIn
 	if connect.CodeOf(err) == connect.CodeInvalidArgument {
 		// Retry without the display label if the server rejected it so the window still receives
 		// server requests like approval prompts.
-		log.Warn().Err(err).Str("name", declare.GetClient().GetName()).Msg("Server rejected client label, retrying declaration without label")
+		log.Warn().Err(err).Str("name", declare.GetClient().GetName()).
+			Msg("Server rejected client label, retrying declaration without label")
 		declare.Client = nil
 		answered, err = say()
 	}
@@ -134,13 +133,19 @@ func hello(ctx context.Context, conn *connect.Client, window bool, info ClientIn
 	return answered.GetDeclared().GetFeatures()
 }
 
-// clientLabel builds the server declaration label from info (defaulting Name to "icebath", Kind to
-// "tui" for windows, and Version to this build's version). Invalid labels are sanitized via Fit
-// and logged so the server does not reject the declaration.
+// clientLabel builds the server declaration label from info (defaulting Name to "icebath" and
+// Version to this build's version). Non-window commands declare kind "cli", while windows keep
+// the frontend's kind (empty when undeclared). Invalid labels are sanitized via Fit and logged so
+// the server does not reject the declaration.
 func clientLabel(info ClientInfo, window bool) *serverv1.Client {
-	label := server.Client{Name: cmp.Or(info.Name, "icebath"), Kind: info.Kind, Version: cmp.Or(info.Version, install.Running().Version, "unknown")}
+	kind := "cli"
 	if window {
-		label.Kind = cmp.Or(info.Kind, "tui")
+		kind = info.Kind
+	}
+	label := server.Client{
+		Name:    cmp.Or(info.Name, "icebath"),
+		Kind:    kind,
+		Version: cmp.Or(info.Version, install.Running().Version, "unknown"),
 	}
 	if problem := server.ClientProblem(label); problem != "" {
 		fitted := label.Fit()

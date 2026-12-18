@@ -13,7 +13,6 @@ import (
 	"io"
 	"net/http"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -66,8 +65,8 @@ const (
 )
 
 var (
-	catalogName = regexp.MustCompile(`^[a-z0-9_-]{1,64}$`)
-	commitSha   = regexp.MustCompile(`^[0-9a-f]{40}$`)
+	catalogName = lazyRegexp(`^[a-z0-9_-]{1,64}$`)
+	commitSha   = lazyRegexp(`^[0-9a-f]{40}$`)
 )
 
 // Entry describes a catalog extension available for installation.
@@ -113,7 +112,7 @@ type ReviewedFinding struct {
 
 // Disclosure returns the sentence after "Disclosure:" (or "Disclosure —") in the entry's description, or empty when it has none.
 func (e Entry) Disclosure() string {
-	match := disclosure.FindStringSubmatch(strings.Join(strings.Fields(e.Description), " "))
+	match := disclosure().FindStringSubmatch(strings.Join(strings.Fields(e.Description), " "))
 	if match == nil {
 		return ""
 	}
@@ -121,7 +120,7 @@ func (e Entry) Disclosure() string {
 }
 
 // disclosure finds the disclosure marker in a catalog description.
-var disclosure = regexp.MustCompile(`\bDisclosure\s*[:\x{2014}]\s*(.+)`)
+var disclosure = lazyRegexp(`\bDisclosure\s*[:\x{2014}]\s*(.+)`)
 
 // firstSentence returns text up to and including its first ". ", or all of it.
 func firstSentence(text string) string {
@@ -176,7 +175,7 @@ type documentEntry struct {
 // entry validates and converts a raw catalog entry.
 func (d documentEntry) entry() (Entry, bool) {
 	subdir := strings.Trim(d.Subdir, "/")
-	if !catalogName.MatchString(d.Name) || !strings.HasPrefix(d.Repo, "https://") || !commitSha.MatchString(d.Commit) ||
+	if !catalogName().MatchString(d.Name) || !strings.HasPrefix(d.Repo, "https://") || !commitSha().MatchString(d.Commit) ||
 		subdir != "" && !filepath.IsLocal(filepath.FromSlash(subdir)) {
 		return Entry{}, false
 	}
@@ -354,8 +353,9 @@ func CheckCatalog(raw []byte) error {
 		}
 		named[entry.Name] = true
 	}
+	namePattern := catalogName()
 	for _, r := range *doc.Removed {
-		if _, err := time.Parse(time.DateOnly, r.Date); !catalogName.MatchString(r.Name) || strings.TrimSpace(r.Reason) == "" || err != nil {
+		if _, err := time.Parse(time.DateOnly, r.Date); !namePattern.MatchString(r.Name) || strings.TrimSpace(r.Reason) == "" || err != nil {
 			return fmt.Errorf("invalid removed entry %q: requires a name, reason, and YYYY-MM-DD date", r.Name)
 		}
 		if named[r.Name] {

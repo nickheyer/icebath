@@ -1,7 +1,6 @@
 package tools
 
 import (
-	"errors"
 	"maps"
 	"os"
 	"slices"
@@ -35,8 +34,15 @@ const (
 )
 
 // ErrClient reports that a client environment exceeded the session variable or character limit.
-var ErrClient = errors.New("Shell environment exceeds the session limit of " + strs.Count(clientMaxNames, "variable") + " and " +
-	strs.Counted(clientMaxChars, "characters") + " total; all variables were ignored.")
+var ErrClient error = clientLimit{}
+
+// clientLimit is the type of ErrClient. Its message names both limits.
+type clientLimit struct{}
+
+func (clientLimit) Error() string {
+	return "Shell environment exceeds the session limit of " + strs.Count(clientMaxNames, "variable") + " and " +
+		strs.Counted(clientMaxChars, "characters") + " total; all variables were ignored."
+}
 
 // SecretEnvName reports whether a variable name matches a credential pattern using full Unicode uppercase folding (e.g., ß -> SS).
 func SecretEnvName(name string) bool {

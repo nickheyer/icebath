@@ -5,11 +5,12 @@ import secretsconfig "github.com/nickheyer/icebath/v2/internal/secrets/config"
 // Name identifies the command secret store and its configuration section.
 const Name = "command"
 
-var (
-	Key      = secretsconfig.Section(Name)
-	Enabled  = secretsconfig.Of(Name, secretsconfig.Enabled)
-	Override = secretsconfig.Of(Name, secretsconfig.Override)
-	Timeout  = secretsconfig.Of(Name, secretsconfig.Timeout)
+// Config keys of the store settings: secrets.<Name> and the settings under it.
+const (
+	Key      = secretsconfig.Key + "." + Name
+	Enabled  = Key + "." + secretsconfig.Enabled
+	Override = Key + "." + secretsconfig.Override
+	Timeout  = Key + "." + secretsconfig.Timeout
 	Command  = Key + ".command"
 	Helper   = Key + ".helper_timeout_seconds"
 )

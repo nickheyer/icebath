@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"strings"
+	"sync"
 
 	petconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/companions/pet/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/companions/pet/hatchery"
@@ -22,13 +23,17 @@ func Register(registry *status.Registry, pets *store.Store, hatches *hatchery.Ha
 	registry.Register(report{pets: pets, hatches: hatches})
 }
 
-// ways maps client rendering protocols to display labels.
-var ways = map[string]string{pictures.ProtocolKittyCells: "kitty graphics", pictures.ProtocolKittyPlaced: "kitty graphics placed by position",
-	pictures.ProtocolITerm: "iTerm2 images", pictures.ProtocolSixel: "sixel", pictures.WayBlocks: "text blocks", pictures.WayOff: "nothing"}
+// ways maps client rendering protocols to display labels, built on first use.
+var ways = sync.OnceValue(func() map[string]string {
+	return map[string]string{pictures.ProtocolKittyCells: "kitty graphics", pictures.ProtocolKittyPlaced: "kitty graphics placed by position",
+		pictures.ProtocolITerm: "iTerm2 images", pictures.ProtocolSixel: "sixel", pictures.WayBlocks: "text blocks", pictures.WayOff: "nothing"}
+})
 
-// states maps hatchery states to display labels.
-var states = map[string]string{hatchery.Drawing: "drawing looks", hatchery.Picking: "waiting for a pick", hatchery.Hatching: "drawing moves",
-	hatchery.Ready: "waiting to be kept", hatchery.Stopped: "stopped"}
+// states maps hatchery states to display labels, built on first use.
+var states = sync.OnceValue(func() map[string]string {
+	return map[string]string{hatchery.Drawing: "drawing looks", hatchery.Picking: "waiting for a pick", hatchery.Hatching: "drawing moves",
+		hatchery.Ready: "waiting to be kept", hatchery.Stopped: "stopped"}
+})
 
 // Sections reports active pet status and, in full mode, installed pets, directory paths, and active hatches.
 func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
@@ -41,7 +46,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	case cfg.GetBool(petconfig.Enabled):
 		row.Value, row.Mark = chosen.Title, status.Good
 		if drawing, ok := r.pets.Drawn(cfg.Profile()); ok && drawing.Name == chosen.Name {
-			row.Value += ", drawn with " + cmp.Or(ways[drawing.Drawn], drawing.Drawn)
+			row.Value += ", drawn with " + cmp.Or(ways()[drawing.Drawn], drawing.Drawn)
 			if drawing.Terminal != "" {
 				row.Value += " in " + drawing.Terminal
 			}
@@ -81,11 +86,12 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		}
 		rows = append(rows, status.Row{Label: "Folder", Value: r.pets.Dir()}, status.Row{Label: "Index", Value: store.IndexOf(cfg)})
 		hatchRow := status.Row{Label: "Hatches"}
+		labels := states()
 		for _, it := range r.hatches.List(cfg.Profile()) {
 			if it.Ended() {
 				continue
 			}
-			row := status.Row{Label: it.Title, Value: cmp.Or(states[it.State], it.State) + ", " + strs.Count(it.Images, "image") + " drawn"}
+			row := status.Row{Label: it.Title, Value: cmp.Or(labels[it.State], it.State) + ", " + strs.Count(it.Images, "image") + " drawn"}
 			switch it.State {
 			case hatchery.Stopped:
 				row.Mark = status.Warn

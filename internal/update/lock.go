@@ -36,6 +36,9 @@ func lockPath(id string) string {
 	return filepath.Join(shared(id), "update.lock")
 }
 
+// holderPath returns the file that describes the holder of the update lock to the processes that find the lock held. It means something
+// only while a live process holds the lock, and every holder publishes its own when it takes the lock, so it is written without waiting
+// for the disk.
 func holderPath(id string) string {
 	return filepath.Join(shared(id), "holder.json")
 }
@@ -52,7 +55,7 @@ func lockUpdate(id string, h holder) (func(), *holder, error) {
 	}
 	data, err := json.Marshal(h)
 	if err == nil {
-		err = fsx.Write(holderPath(id), data, 0o600)
+		err = fsx.Publish(holderPath(id), data, 0o600)
 	}
 	if err != nil {
 		release()
@@ -74,14 +77,12 @@ func readHolder(id string) (holder, bool) {
 	return h, true
 }
 
-// running reports whether another process currently holds the update lock.
+// running reports whether a process holds the update lock, this one included (fsx.Holding). A holder it can judge by process ID and
+// start time is judged without touching the lock, so a look at the status cannot keep an update from getting it, and a holder that
+// ended without releasing the lock counts as gone, even after another program starts under its process ID. A holder in another PID
+// namespace is settled by the kernel.
 func running(id string) (holder, bool) {
-	release, free, err := fsx.TryLock(lockPath(id))
-	if err != nil {
-		return holder{}, false
-	}
-	if free {
-		release()
+	if _, held := fsx.Holding(lockPath(id)); !held {
 		return holder{}, false
 	}
 	h, _ := readHolder(id)
@@ -92,6 +93,6 @@ func running(id string) (holder, bool) {
 func (h *holder) doing(id, what string) {
 	h.Doing = what
 	if data, err := json.Marshal(h); err == nil {
-		fsx.Write(holderPath(id), data, 0o600)
+		fsx.Publish(holderPath(id), data, 0o600)
 	}
 }

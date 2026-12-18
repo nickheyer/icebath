@@ -37,51 +37,8 @@ const (
 const unplanned = "model is not supported when using codex with a chatgpt account"
 
 type source struct {
-	mu          sync.Mutex
-	probes      map[string]probe
-	uncommitted map[string]Tokens
-}
-
-func (s *source) lookupUncommitted(refresh string) (Tokens, bool) {
-	refresh = strings.TrimSpace(refresh)
-	if refresh == "" {
-		return Tokens{}, false
-	}
-	s.mu.Lock()
-	pending, ok := s.uncommitted[refresh]
-	s.mu.Unlock()
-	return pending, ok
-}
-
-func (s *source) saveUncommitted(spent string, next Tokens) {
-	spent = strings.TrimSpace(spent)
-	if spent == "" || strings.TrimSpace(next.Access) == "" {
-		return
-	}
-	s.mu.Lock()
-	if s.uncommitted == nil {
-		s.uncommitted = map[string]Tokens{}
-	}
-	s.uncommitted[spent] = next
-	s.mu.Unlock()
-}
-
-func (s *source) clearUncommitted(keys ...string) {
-	s.mu.Lock()
-	for _, key := range keys {
-		if trimmed := strings.TrimSpace(key); trimmed != "" {
-			delete(s.uncommitted, trimmed)
-		}
-	}
-	s.mu.Unlock()
-}
-
-func (s *source) effectiveTokens(account credentials.Account) (access, refresh string) {
-	configRefresh := strings.TrimSpace(account.Fields.GetString(openaiconfig.RefreshToken))
-	if pending, ok := s.lookupUncommitted(configRefresh); ok && strings.TrimSpace(pending.Access) != "" {
-		return strings.TrimSpace(pending.Access), strings.TrimSpace(pending.Refresh)
-	}
-	return strings.TrimSpace(account.Fields.GetString(openaiconfig.AccessToken)), configRefresh
+	mu     sync.Mutex
+	probes map[string]probe
 }
 
 // Excludes reports whether OpenAI rejected a model because the account's ChatGPT plan does not include it.
@@ -96,7 +53,7 @@ type probe struct {
 
 // Register registers ChatGPT OAuth, Codex CLI borrowed sign-in, and API key credentials for openai.
 func Register(registry *credentials.Registry) {
-	registry.Register(&source{probes: map[string]probe{}, uncommitted: map[string]Tokens{}})
+	registry.Register(&source{probes: map[string]probe{}})
 	registry.Register(&borrowed{})
 	registry.Register(credentials.Keyed{Provider: openaiconfig.Name, Variables: []string{openaiconfig.APIKeyEnv}})
 }
@@ -111,7 +68,7 @@ func (s *source) Credential(account credentials.Account) (credentials.Credential
 	if account.Spec() != openaiconfig.Name || account.Name == "" {
 		return credentials.Credential{}, false
 	}
-	token, _ := s.effectiveTokens(account)
+	token := strings.TrimSpace(account.Fields.GetString(openaiconfig.AccessToken))
 	if token == "" {
 		return credentials.Credential{}, false
 	}
@@ -139,14 +96,10 @@ func Identity(token string) string {
 }
 
 func (s *source) Due(account credentials.Account) bool {
-	if account.Spec() != openaiconfig.Name || account.Name == "" {
+	if account.Spec() != openaiconfig.Name || account.Name == "" || strings.TrimSpace(account.Fields.GetString(openaiconfig.RefreshToken)) == "" {
 		return false
 	}
-	access, refresh := s.effectiveTokens(account)
-	if refresh == "" {
-		return false
-	}
-	expires := credentials.JWTExpiry(access)
+	expires := credentials.JWTExpiry(strings.TrimSpace(account.Fields.GetString(openaiconfig.AccessToken)))
 	return !expires.IsZero() && time.Now().Add(skew).After(expires)
 }
 
@@ -158,40 +111,16 @@ func (s *source) Renew(ctx context.Context, account credentials.Account) (bool, 
 	if account.Spec() != openaiconfig.Name || account.Name == "" {
 		return false, nil
 	}
-	configRefresh := strings.TrimSpace(account.Fields.GetString(openaiconfig.RefreshToken))
-	if configRefresh == "" {
+	refresh := strings.TrimSpace(account.Fields.GetString(openaiconfig.RefreshToken))
+	if refresh == "" {
 		return false, nil
-	}
-	refresh := configRefresh
-	if pending, ok := s.lookupUncommitted(configRefresh); ok {
-		expires := credentials.JWTExpiry(pending.Access)
-		if expires.IsZero() || !time.Now().Add(skew).After(expires) {
-			err := account.Rewrite(map[string]any{openaiconfig.AccessToken: pending.Access, openaiconfig.RefreshToken: pending.Refresh,
-				openaiconfig.LastRefresh: pending.Refreshed})
-			if err == nil {
-				s.clearUncommitted(configRefresh)
-			}
-			return true, err
-		}
-		refresh = strings.TrimSpace(pending.Refresh)
-		if refresh == "" {
-			return false, nil
-		}
 	}
 	tokens, err := Refresh(ctx, account.Fields.Getenv, refresh, account.Provider.Label(), timeout(account))
 	if err != nil {
 		return true, err
 	}
-	if err := account.Rewrite(map[string]any{openaiconfig.AccessToken: tokens.Access, openaiconfig.RefreshToken: tokens.Refresh,
-		openaiconfig.LastRefresh: tokens.Refreshed}); err != nil {
-		s.saveUncommitted(configRefresh, tokens)
-		if refresh != configRefresh {
-			s.saveUncommitted(refresh, tokens)
-		}
-		return true, err
-	}
-	s.clearUncommitted(configRefresh, refresh)
-	return true, nil
+	return true, account.Rewrite(map[string]any{openaiconfig.AccessToken: tokens.Access, openaiconfig.RefreshToken: tokens.Refresh,
+		openaiconfig.LastRefresh: tokens.Refreshed})
 }
 
 func (s *source) Restored(ctx context.Context, account credentials.Account, status credentials.Status) bool {
@@ -205,7 +134,7 @@ func (s *source) Restored(ctx context.Context, account credentials.Account, stat
 		!strings.Contains(text, "quota") && !strings.Contains(text, "rate limit") && !strings.Contains(text, "usage limit") {
 		return false
 	}
-	token, _ := s.effectiveTokens(account)
+	token := strings.TrimSpace(account.Fields.GetString(openaiconfig.AccessToken))
 	if token == "" || len(credentials.Claims(token)) == 0 {
 		return false
 	}

@@ -116,3 +116,58 @@ func TestRichDraftsAndWhatARichMessageSaid(t *testing.T) {
 		t.Fatal("HintOf did not follow Rich setting")
 	}
 }
+
+// TestTextPatterns verifies menu names, dash swaps, LaTeX macros outside addresses, leading handles, HTML stripping, reaction swaps,
+// triage verbs, and the table and details checks.
+func TestTextPatterns(t *testing.T) {
+	for raw, want := range map[string]string{"Deploy--Now": "deploy_now", "_x_": "x", "café": "", "status": "status"} {
+		if got := menuName(raw); got != want {
+			t.Errorf("menuName(%q) = %q, want %q", raw, got, want)
+		}
+	}
+	if got := dashes().Replace("a \u2013 b \u2014 c \u2212 d \u2012 e \u2015 f"); got != "a - b - c - d - e - f" {
+		t.Errorf("dashes().Replace = %q, want a - b - c - d - e - f", got)
+	}
+	for markdown, want := range map[string]string{
+		`x \to y see https://example.com/?q=\to`: `x → y see https://example.com/?q=\to`,
+		`$x \leq y$`:                             "x ≤ y",
+		`C:\in stays`:                            `C:\in stays`,
+	} {
+		if got := latexPlain(markdown); got != want {
+			t.Errorf("latexPlain(%q) = %q, want %q", markdown, got, want)
+		}
+	}
+	if got := strings.Join(leadingHandles("@OtherBot, @icebot hi @third", nil, nil), " "); got != "otherbot icebot" {
+		t.Errorf("leadingHandles = %q, want otherbot icebot", got)
+	}
+	for handle, want := range map[string]bool{"otherbot": true, "helper_bot": true, "bot": false, "robotics": false} {
+		if got := botLike().MatchString(handle); got != want {
+			t.Errorf("botLike().MatchString(%q) = %t, want %t", handle, got, want)
+		}
+	}
+	if got := bare(`<b>Hi</b> <a href="https://example.com">docs</a> &amp; <a href="tg://user?id=1">Ann</a>`); got !=
+		"Hi docs (https://example.com) & Ann" {
+		t.Errorf("bare = %q", got)
+	}
+	if swapped := nearest(); len(swapped) != 7 || swapped["✅"] != "👍" || swapped["❌"] != "👎" || swapped["🤖"] != "👾" {
+		t.Errorf("nearest() = %v", swapped)
+	}
+	verbs := triageVerbs()
+	if mute, ok := verbs["mute-domain"]; len(verbs) != 10 || !ok || mute.script != "mute-add.sh" || len(mute.extra) != 1 ||
+		mute.extra[0] != "domain" || !mute.state {
+		t.Errorf("triageVerbs() = %v", verbs)
+	}
+	if !telegramHTML().TableRows || telegramHTML().Bold("x") != "<b>x</b>" {
+		t.Error("telegramHTML() lost its row tables or its HTML bold")
+	}
+	if !startsTable([]string{"| a | b |", "|---|---|"}, 0) || !startsTable([]string{"a | b", "---|---"}, 0) ||
+		startsTable([]string{"plain"}, 0) {
+		t.Error("startsTable misread a pipe row, a header with its rule, or plain text")
+	}
+	if !detailsBalanced("<details><summary>a</summary>b</details>") || detailsBalanced("<DETAILS>open") {
+		t.Error("detailsBalanced misread a closed or an open <details> element")
+	}
+	if !needsRich("- [ ] task") || !needsRich("a | b\n---|---") || needsRich("plain **words**") {
+		t.Error("needsRich misread a task list, a table, or plain Markdown")
+	}
+}

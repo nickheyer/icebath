@@ -3,10 +3,13 @@
 package proc
 
 import (
+	"context"
 	"errors"
 	"os"
 	"os/exec"
+	"strconv"
 	"syscall"
+	"time"
 
 	"golang.org/x/sys/windows"
 )
@@ -41,4 +44,17 @@ func Gone(pid int) bool {
 		return false
 	}
 	return code != stillActive
+}
+
+// KillTree terminates cmd and its descendant processes with a bounded taskkill call, falling back to killing cmd directly.
+func KillTree(cmd *exec.Cmd) error {
+	if cmd == nil || cmd.Process == nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := Helper(ctx, nil, "taskkill", "/PID", strconv.Itoa(cmd.Process.Pid), "/T", "/F").Run(); err != nil {
+		return cmd.Process.Kill()
+	}
+	return nil
 }

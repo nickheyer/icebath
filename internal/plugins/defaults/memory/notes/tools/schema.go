@@ -2,6 +2,7 @@ package tools
 
 import (
 	"strings"
+	"sync"
 
 	"github.com/nickheyer/icebath/v2/internal/memory"
 )
@@ -24,13 +25,15 @@ const description = "Save lasting facts to memory, included at the start of ever
 const targets = "Targets: 'user' is who the user is (name, role, preferences, style). 'memory' is your notes (environment, conventions, " +
 	"tool quirks, lessons)."
 
-// Target description and help text when only one store is enabled.
-var single = map[string][2]string{
-	memory.Notes: {"Target store: 'memory' (your notes).",
-		"Target: only 'memory' is enabled (your notes: environment, conventions, tool quirks, lessons)."},
-	memory.User: {"Target store: 'user' (user profile).",
-		"Target: only 'user' is enabled (user profile: name, role, preferences, style)."},
-}
+// Target description and help text when only one store is enabled, built on first use.
+var single = sync.OnceValue(func() map[string][2]string {
+	return map[string][2]string{
+		memory.Notes: {"Target store: 'memory' (your notes).",
+			"Target: only 'memory' is enabled (your notes: environment, conventions, tool quirks, lessons)."},
+		memory.User: {"Target store: 'user' (user profile).",
+			"Target: only 'user' is enabled (user profile: name, role, preferences, style)."},
+	}
+})
 
 // schema builds the memory tool JSON schema for the enabled targets.
 func schema(on []string) map[string]any {
@@ -41,8 +44,9 @@ func schema(on []string) map[string]any {
 	target := map[string]any{"type": "string", "enum": enum, "description": "Which store: 'memory' for your notes, 'user' for who the user is."}
 	text := description
 	if len(on) == 1 {
-		target["description"] = single[on[0]][0]
-		text = strings.ReplaceAll(text, targets, single[on[0]][1])
+		only := single()[on[0]]
+		target["description"] = only[0]
+		text = strings.ReplaceAll(text, targets, only[1])
 	}
 	return map[string]any{"name": Name, "description": text, "parameters": map[string]any{
 		"type": "object",

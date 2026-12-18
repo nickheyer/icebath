@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 
 	approvalsconfig "github.com/nickheyer/icebath/v2/internal/approvals/config"
 	"github.com/nickheyer/icebath/v2/internal/config"
@@ -76,14 +77,14 @@ func (r *reading) env() map[string]string {
 	return migrate.Strings(r.settings["env"])
 }
 
-// provider selects the provider implied by Claude Code settings (Bedrock, Vertex, custom endpoint, or Anthropic).
+// provider selects the provider implied by Claude Code settings (Bedrock, Google Vertex AI, custom endpoint, or Anthropic).
 func (r *reading) provider() string {
 	env := r.env()
 	switch {
 	case migrate.Truth(env["CLAUDE_CODE_USE_BEDROCK"]):
 		return "bedrock"
 	case migrate.Truth(env["CLAUDE_CODE_USE_VERTEX"]):
-		return "vertex"
+		return "google"
 	case strings.TrimSpace(env["ANTHROPIC_BASE_URL"]) != "":
 		return endpoint
 	}
@@ -347,15 +348,19 @@ func (r *reading) approvals() {
 		Option: optApprovals, Value: migrate.Setting{Key: approvalsconfig.Mode, Value: mapped}})
 }
 
-// Mapping from Claude Code hook events to icebath hook points.
-var events = map[string]string{"PreToolUse": hooks.PreToolCall, "PostToolUse": hooks.PostToolCall, "UserPromptSubmit": hooks.PreLLMCall,
-	"Stop": hooks.SessionEnd, "SubagentStop": hooks.SubagentStop, "SubagentStart": hooks.SubagentStart, "SessionStart": hooks.SessionStart,
-	"SessionEnd": hooks.SessionFinalize, "Notification": hooks.HumanInputRequest, "PermissionRequest": hooks.PreApprovalRequest}
+// Mapping from Claude Code hook events to icebath hook points, built on first use.
+var events = sync.OnceValue(func() map[string]string {
+	return map[string]string{"PreToolUse": hooks.PreToolCall, "PostToolUse": hooks.PostToolCall, "UserPromptSubmit": hooks.PreLLMCall,
+		"Stop": hooks.SessionEnd, "SubagentStop": hooks.SubagentStop, "SubagentStart": hooks.SubagentStart, "SessionStart": hooks.SessionStart,
+		"SessionEnd": hooks.SessionFinalize, "Notification": hooks.HumanInputRequest, "PermissionRequest": hooks.PreApprovalRequest}
+})
 
-// Mapping from Claude Code tool names to icebath tool names.
-var tools = map[string]string{"Bash": "terminal", "Read": "read_file", "Write": "write_file", "Edit": "patch", "MultiEdit": "patch",
-	"NotebookEdit": "patch", "Glob": "search_files", "Grep": "search_files", "WebFetch": "web_extract", "WebSearch": "web_search",
-	"Task": "delegate_task", "Agent": "delegate_task", "TodoWrite": "todo"}
+// Mapping from Claude Code tool names to icebath tool names, built on first use.
+var tools = sync.OnceValue(func() map[string]string {
+	return map[string]string{"Bash": "terminal", "Read": "read_file", "Write": "write_file", "Edit": "patch", "MultiEdit": "patch",
+		"NotebookEdit": "patch", "Glob": "search_files", "Grep": "search_files", "WebFetch": "web_extract", "WebSearch": "web_search",
+		"Task": "delegate_task", "Agent": "delegate_task", "TodoWrite": "todo"}
+})
 
 // matcher translates a Claude Code tool matcher pattern to icebath tool names.
 func matcher(text string) string {
@@ -364,9 +369,10 @@ func matcher(text string) string {
 		return ""
 	}
 	var out []string
+	names := tools()
 	for _, part := range strings.Split(text, "|") {
 		part = strings.TrimSpace(part)
-		if mapped, ok := tools[part]; ok {
+		if mapped, ok := names[part]; ok {
 			part = mapped
 		}
 		if part != "" && !slices.Contains(out, part) {
@@ -419,8 +425,9 @@ func (r *reading) hooks(holder map[string]any, from, option string, plugin *inst
 		r.note("Hooks are disabled in Claude Code settings; skipping.")
 		return
 	}
+	points := events()
 	for _, event := range slices.Sorted(maps.Keys(table)) {
-		point, known := events[event]
+		point, known := points[event]
 		groups, _ := table[event].([]any)
 		for _, raw := range groups {
 			group, _ := raw.(map[string]any)

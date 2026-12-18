@@ -6,6 +6,7 @@ import (
 	"context"
 	"regexp"
 	"strings"
+	"sync"
 	"sync/atomic"
 
 	commandconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/secrets/command/config"
@@ -15,8 +16,8 @@ import (
 // maxOutput caps helper stdout at 1 MiB.
 const maxOutput = 1 << 20
 
-// line matches a single anchored NAME=value assignment.
-var line = regexp.MustCompile(`^([A-Za-z_][A-Za-z0-9_]*)=(.*)$`)
+// line matches a single anchored NAME=value assignment, compiled on first use.
+var line = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^([A-Za-z_][A-Za-z0-9_]*)=(.*)$`) })
 
 // limitedBuffer caps buffered subprocess output at limit bytes and cancels the command context immediately when exceeded.
 type limitedBuffer struct {
@@ -78,12 +79,13 @@ func unquote(raw string) string {
 // parse extracts KEY=VALUE pairs from helper output, ignoring blank lines, comments, and non-matching lines.
 func parse(out string) map[string]string {
 	found := map[string]string{}
+	assignment := line()
 	for raw := range strings.Lines(strings.ReplaceAll(out, "\r\n", "\n")) {
 		text := strings.TrimSpace(raw)
 		if text == "" || strings.HasPrefix(text, "#") {
 			continue
 		}
-		if m := line.FindStringSubmatch(text); m != nil {
+		if m := assignment.FindStringSubmatch(text); m != nil {
 			found[m[1]] = unquote(m[2])
 		}
 	}

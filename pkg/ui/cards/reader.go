@@ -38,10 +38,10 @@ type Readable interface {
 	ReadBlock(row int) (int, int)
 }
 
-// Searchable supports asynchronous background search over large content via a goroutine-safe row reader.
+// Searchable supports asynchronous background search over large content via a lazy snapshot reader.
 type Searchable interface {
 	wm.Card
-	ReadAll() (rows int, row func(i int) string)
+	ReadAll() func() []string
 }
 
 // ReaderFound delivers background search matches back to a Searchable card on the UI loop.
@@ -238,10 +238,16 @@ func (r *Reader) find() tea.Cmd {
 		return nil
 	}
 	if s, ok := r.src.(Searchable); ok {
-		rows, row := s.ReadAll()
+		snap := s.ReadAll()
+		if snap == nil {
+			return nil
+		}
 		search := r.search
 		r.finding = true
-		return func() tea.Msg { return ReaderFound{reader: r, card: s, search: search, hits: matches(q, rows, row)} }
+		return func() tea.Msg {
+			lines := snap()
+			return ReaderFound{reader: r, card: s, search: search, hits: matches(q, len(lines), func(i int) string { return lines[i] })}
+		}
 	}
 	r.hits = matches(q, r.src.ReadRows(), r.src.ReadRow)
 	r.step(1)

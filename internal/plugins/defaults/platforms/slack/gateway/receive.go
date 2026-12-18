@@ -6,10 +6,10 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -172,7 +172,7 @@ type envelope struct {
 }
 
 // marked matches Slack inline angle-bracket mentions, channels, special tags, and links.
-var marked = regexp.MustCompile(`<([@#!]?)([^>|]+)(?:\|([^>]*))?>`)
+var marked = lazyRegexp(`<([@#!]?)([^>|]+)(?:\|([^>]*))?>`)
 
 // event decodes and dispatches one Events API payload.
 func (a *app) event(payload json.RawMessage) {
@@ -584,8 +584,9 @@ func (a *app) writer(w workspace, m posted) gateway.Person {
 func (a *app) written(w workspace, text string, out *gateway.Message) string {
 	opened := strings.TrimSpace(text)
 	first := true
-	done := strings.TrimSpace(marked.ReplaceAllStringFunc(text, func(mark string) string {
-		parts := marked.FindStringSubmatch(mark)
+	marks := marked()
+	done := strings.TrimSpace(marks.ReplaceAllStringFunc(text, func(mark string) string {
+		parts := marks.FindStringSubmatch(mark)
 		leading := first && strings.HasPrefix(opened, mark)
 		first = false
 		switch parts[1] {
@@ -619,11 +620,11 @@ func (a *app) written(w workspace, text string, out *gateway.Message) string {
 		}
 		return parts[2]
 	}))
-	return unescape.Replace(done)
+	return unescape().Replace(done)
 }
 
-// unescape decodes Slack HTML entity escapes.
-var unescape = strings.NewReplacer("&lt;", "<", "&gt;", ">", "&amp;", "&")
+// unescape returns the replacer that decodes Slack HTML entity escapes.
+var unescape = sync.OnceValue(func() *strings.Replacer { return strings.NewReplacer("&lt;", "<", "&gt;", ">", "&amp;", "&") })
 
 // stamp parses a Slack ts string into a time.Time.
 func stamp(ts string) time.Time {
@@ -800,8 +801,16 @@ func (a *app) person(w workspace, id string) gateway.Person {
 	return person
 }
 
-// feedback maps Slack feedback button values to emoji reactions.
-var feedback = map[string]string{"positive": "👍", "negative": "👎"}
+// feedback returns the emoji reaction for a Slack feedback button value, and whether the value is a known feedback button.
+func feedback(value string) (string, bool) {
+	switch value {
+	case "positive":
+		return "👍", true
+	case "negative":
+		return "👎", true
+	}
+	return "", false
+}
 
 // pressed handles interactive block, attachment, and shortcut callbacks, storing response URLs for acknowledgements and ephemeral edits.
 func (a *app) pressed(payload json.RawMessage) {
@@ -824,7 +833,7 @@ func (a *app) pressed(payload json.RawMessage) {
 			return
 		}
 		if action.Type == "feedback_buttons" {
-			if emoji, ok := feedback[action.Value]; ok && message != "" && place.ID != "" {
+			if emoji, ok := feedback(action.Value); ok && message != "" && place.ID != "" {
 				a.link.Receive(gateway.Message{Chat: a.pressedIn(w, press, message), From: a.person(w, press.User.ID),
 					Reaction: &gateway.Reaction{Message: message, Emoji: emoji}})
 			}

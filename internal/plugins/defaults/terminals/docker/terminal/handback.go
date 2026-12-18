@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
@@ -170,8 +169,8 @@ func sandboxBinds(cfg *config.Config, i *inspected) []bind {
 	return binds
 }
 
-// Pattern matching special characters in find -path expressions.
-var findSpecial = regexp.MustCompile(`([\[\]*?\\])`)
+// Pattern matching special characters in find -path expressions, compiled on first use.
+var findSpecial = lazyRegexp(`([\[\]*?\\])`)
 
 // walkArgv builds a find command over bound sandbox directories, pruning nested mount points.
 func walkArgv(binds []bind, mountPoints []string, tail []string) []string {
@@ -187,6 +186,7 @@ func walkArgv(binds []bind, mountPoints []string, tail []string) []string {
 	}
 	slices.Sort(points)
 	var prune []string
+	special := findSpecial()
 	for _, point := range points {
 		if !slices.ContainsFunc(targets, func(t string) bool { return strings.HasPrefix(point, strings.TrimRight(t, "/")+"/") }) {
 			continue
@@ -194,7 +194,7 @@ func walkArgv(binds []bind, mountPoints []string, tail []string) []string {
 		if len(prune) > 0 {
 			prune = append(prune, "-o")
 		}
-		prune = append(prune, "-path", findSpecial.ReplaceAllString(point, `\$1`))
+		prune = append(prune, "-path", special.ReplaceAllString(point, `\$1`))
 	}
 	argv := append([]string{"/usr/bin/find", "-P"}, targets...)
 	argv = append(argv, "-xdev")

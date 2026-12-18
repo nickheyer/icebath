@@ -894,20 +894,30 @@ func (l *lexer) cut(m *mode, at int) error {
 	return l.fail(m.start, "unterminated %c-string literal (detected at line %d)", m.letter(), row)
 }
 
-// Multi-character Python operators (including <> for Barry-as-FLUFL mode).
-var (
-	twoChars = map[string]bool{"!=": true, "%=": true, "&=": true, "**": true, "*=": true, "+=": true, "-=": true, "->": true,
-		"//": true, "/=": true, ":=": true, "<<": true, "<=": true, "<>": true, "==": true, ">=": true, ">>": true, "@=": true, "^=": true,
-		"|=": true}
-	threeChars = map[string]bool{"**=": true, "//=": true, "<<=": true, ">>=": true}
-)
+// twoChars reports whether op is a two-character Python operator (including <> for Barry-as-FLUFL mode).
+func twoChars(op string) bool {
+	switch op {
+	case "!=", "%=", "&=", "**", "*=", "+=", "-=", "->", "//", "/=", ":=", "<<", "<=", "<>", "==", ">=", ">>", "@=", "^=", "|=":
+		return true
+	}
+	return false
+}
+
+// threeChars reports whether op is a three-character Python operator.
+func threeChars(op string) bool {
+	switch op {
+	case "**=", "//=", "<<=", ">>=":
+		return true
+	}
+	return false
+}
 
 // opWidth returns the byte length (1, 2, or 3) of the operator at the start of s.
 func opWidth(s string) int {
-	if len(s) < 2 || !twoChars[s[:2]] {
+	if len(s) < 2 || !twoChars(s[:2]) {
 		return 1
 	}
-	if len(s) >= 3 && threeChars[s[:3]] {
+	if len(s) >= 3 && threeChars(s[:3]) {
 		return 3
 	}
 	return 2

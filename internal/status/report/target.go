@@ -5,7 +5,6 @@ package report
 
 import (
 	"net/url"
-	"regexp"
 	"strconv"
 	"strings"
 )
@@ -14,7 +13,7 @@ import (
 const credentialParam = "t"
 
 // bearer matches what may follow "Bearer " (RFC 6750). Anything else (a space, CR, LF) would end the header early or start another.
-var bearer = regexp.MustCompile(`^[A-Za-z0-9._~+/-]+=*$`)
+var bearer = lazyRegexp(`^[A-Za-z0-9._~+/-]+=*$`)
 
 // Target is the address a report is posted to, without its credential, and the credential sent in the Authorization header.
 type Target struct {
@@ -65,7 +64,7 @@ func Parse(stamped string) (Target, bool) {
 		return Target{}, false
 	}
 	credential, err := url.PathUnescape(credentials[0])
-	if err != nil || !bearer.MatchString(credential) {
+	if err != nil || !bearer().MatchString(credential) {
 		return Target{}, false
 	}
 	address.RawQuery, address.Fragment, address.RawFragment = strings.Join(rest, "&"), "", ""

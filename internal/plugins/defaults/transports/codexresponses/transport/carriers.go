@@ -78,9 +78,9 @@ func (r *registrant) Drop(mode provider.APIMode, digests []string) (string, func
 	}
 }
 
-// empty reports whether the carrier has no reasoning items, message items, or phase to replay.
+// empty reports whether the carrier has no reasoning items, message items, phase, or custom call kinds to replay.
 func (k carried) empty() bool {
-	return len(k.Reasoning) == 0 && len(k.Messages) == 0 && k.Phase == ""
+	return len(k.Reasoning) == 0 && len(k.Messages) == 0 && k.Phase == "" && len(k.CallKinds) == 0
 }
 
 // mergeCarried merges a prior carrier with a continuation carrier, rebasing output indices.
@@ -116,6 +116,22 @@ func mergeCarried(prior, next carried) carried {
 	}
 	if len(next.Calls) > 0 {
 		merged.Calls = next.Calls
+	}
+	if len(next.CallKinds) > 0 {
+		kinds := maps.Clone(merged.CallKinds)
+		if kinds == nil {
+			kinds = map[string]string{}
+		}
+		maps.Copy(kinds, next.CallKinds)
+		merged.CallKinds = kinds
+	}
+	if len(next.CallParams) > 0 {
+		params := maps.Clone(merged.CallParams)
+		if params == nil {
+			params = map[string]string{}
+		}
+		maps.Copy(params, next.CallParams)
+		merged.CallParams = params
 	}
 	return merged
 }

@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode"
 
 	"connectrpc.com/connect/v2"
@@ -34,7 +35,7 @@ import (
 )
 
 // envShape matches uppercase environment variable names accepted by config set.
-var envShape = regexp.MustCompile(`^[A-Z][A-Z0-9_]*$`)
+var envShape = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[A-Z][A-Z0-9_]*$`) })
 
 // namesShown caps how many setting names are listed before summarizing the remainder.
 const namesShown = 8
@@ -81,7 +82,7 @@ func (s *service) envKey(cfg *config.Config, key string) bool {
 		return false
 	}
 	upper := strings.ToUpper(key)
-	if envShape.MatchString(key) || credential.EnvKey(key, cfg.CredentialNames()...) {
+	if envShape().MatchString(key) || credential.EnvKey(key, cfg.CredentialNames()...) {
 		return true
 	}
 	if _, declared := s.providers.Declared(upper); declared {
@@ -520,8 +521,18 @@ func integer(text string) (any, bool) {
 	return int(n.Int64()), true
 }
 
-// scalars maps YAML scalar keywords to Go bool/nil values.
-var scalars = map[string]any{"true": true, "yes": true, "on": true, "false": false, "no": false, "off": false, "null": nil, "none": nil, "~": nil}
+// scalarWord returns the Go bool or nil value of a lower-case YAML scalar keyword and reports whether word is one.
+func scalarWord(word string) (any, bool) {
+	switch word {
+	case "true", "yes", "on":
+		return true, true
+	case "false", "no", "off":
+		return false, true
+	case "null", "none", "~":
+		return nil, true
+	}
+	return nil, false
+}
 
 // structured reports whether text starts with an inline JSON/YAML list or map delimiter.
 func structured(text string) bool {
@@ -535,7 +546,7 @@ func typed(setting config.Setting, known bool, text string) (any, error) {
 		return text, nil
 	}
 	stripped := strings.TrimSpace(text)
-	if value, ok := scalars[strings.ToLower(stripped)]; ok {
+	if value, ok := scalarWord(strings.ToLower(stripped)); ok {
 		return value, nil
 	}
 	if known && setting.Kind() == config.List && !structured(text) {

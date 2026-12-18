@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -22,27 +21,26 @@ const assistLegs = 32
 // assistRateWait separates short rate limits from exhausted quotas.
 const assistRateWait = 5 * time.Minute
 
-// assistQuota lists Google ErrorInfo reasons that indicate an exhausted quota.
-var assistQuota = map[string]bool{"QUOTA_EXHAUSTED": true, "QUOTA_ENDPOINT_EXHAUSTED": true, "QUOTA_PRODUCT_EXHAUSTED": true,
-	"QUOTA_RECIPE_EXHAUSTED": true, "INSUFFICIENT_G1_CREDITS_BALANCE": true}
+// assistQuota reports whether a Google ErrorInfo reason indicates an exhausted quota.
+func assistQuota(reason string) bool {
+	switch reason {
+	case "QUOTA_EXHAUSTED", "QUOTA_ENDPOINT_EXHAUSTED", "QUOTA_PRODUCT_EXHAUSTED", "QUOTA_RECIPE_EXHAUSTED",
+		"INSUFFICIENT_G1_CREDITS_BALANCE":
+		return true
+	}
+	return false
+}
 
-// assistCapacity lists Google ErrorInfo reasons for temporary server capacity exhaustion.
-var assistCapacity = map[string]bool{
-	"MODEL_CAPACITY_EXHAUSTED":         true,
-	"MODEL_CAPACITY_EXCEEDED":          true,
-	"PREFILL_QUEUE_OVERLOADED":         true,
-	"TPU_EXECUTE_ERROR":                true,
-	"THROTTLED_TASK_LIMIT":             true,
-	"SERVICE_UNAVAILABLE":              true,
-	"RESOURCE_TEMPORARILY_UNAVAILABLE": true,
-	"INSUFFICIENT_CAPACITY":            true,
-	"NO_CAPACITY_AVAILABLE":            true,
-	"MODEL_SATURATED":                  true,
-	"SERVER_OVERLOADED":                true,
-	"OVERLOADED":                       true,
-	"REQUEST_SHED":                     true,
-	"QUEUE_TIMEOUT":                    true,
-	"UNAVAILABLE":                      true,
+// assistCapacity reports whether a Google ErrorInfo reason indicates temporary server capacity exhaustion.
+func assistCapacity(reason string) bool {
+	switch reason {
+	case "MODEL_CAPACITY_EXHAUSTED", "MODEL_CAPACITY_EXCEEDED", "PREFILL_QUEUE_OVERLOADED", "TPU_EXECUTE_ERROR",
+		"THROTTLED_TASK_LIMIT", "SERVICE_UNAVAILABLE", "RESOURCE_TEMPORARILY_UNAVAILABLE", "INSUFFICIENT_CAPACITY",
+		"NO_CAPACITY_AVAILABLE", "MODEL_SATURATED", "SERVER_OVERLOADED", "OVERLOADED", "REQUEST_SHED", "QUEUE_TIMEOUT",
+		"UNAVAILABLE":
+		return true
+	}
+	return false
 }
 
 // assistSaturationPhrases lists lowercase substrings that say the service itself is short of room: saturation, queue shedding, no
@@ -64,8 +62,8 @@ func assistSaturated(lower string) bool {
 	return false
 }
 
-// assistMessageWait matches retry durations embedded in Code Assist error messages.
-var assistMessageWait = regexp.MustCompile(`(?i)\b(?:after|retry\s+in)\s+((?:\d+(?:\.\d+)?(?:h|ms|m|s))+)`)
+// assistMessageWait matches retry durations embedded in Code Assist error messages, compiled on first use.
+var assistMessageWait = lazyRegexp(`(?i)\b(?:after|retry\s+in)\s+((?:\d+(?:\.\d+)?(?:h|ms|m|s))+)`)
 
 // wrap packages a generateContent request into a Code Assist envelope with model and project.
 func (c *client) wrap(call *provider.Call, model string, request map[string]any) map[string]any {
@@ -180,7 +178,7 @@ func (d assistDetails) retryWait(message string) time.Duration {
 	if strings.Contains(lower, "quota will reset") || strings.Contains(lower, "quota resets") {
 		return 0
 	}
-	if m := assistMessageWait.FindStringSubmatch(message); m != nil {
+	if m := assistMessageWait().FindStringSubmatch(message); m != nil {
 		if wait, ok := googleDuration(m[1]); ok {
 			return wait
 		}
@@ -200,7 +198,7 @@ func (d assistDetails) quotaWait(message string, now time.Time) time.Duration {
 			return at.Sub(now)
 		}
 	}
-	if m := assistMessageWait.FindStringSubmatch(message); m != nil {
+	if m := assistMessageWait().FindStringSubmatch(message); m != nil {
 		if wait, ok := googleDuration(m[1]); ok {
 			return wait
 		}
@@ -218,8 +216,9 @@ func daily(ids []string) bool {
 	return false
 }
 
-// assistRefusal classifies a Code Assist error response and attaches actionable guidance.
-func assistRefusal(failure *provider.APIError, status int, data []byte) *provider.APIError {
+// assistRefusal classifies a Code Assist error response and attaches actionable guidance. picky says the service is known to turn
+// down a request over text in its system prompt.
+func assistRefusal(failure *provider.APIError, status int, data []byte, picky bool) *provider.APIError {
 	var payload map[string]any
 	_ = json.Unmarshal(data, &payload)
 	object, _ := payload["error"].(map[string]any)
@@ -239,12 +238,12 @@ func assistRefusal(failure *provider.APIError, status int, data []byte) *provide
 	no, yes := false, true
 	lower := strings.ToLower(message)
 	quotaWindowWait := quotaWait
-	if retryWait > quotaWindowWait && (assistQuota[info.reason] || retryWait > assistRateWait) {
+	if retryWait > quotaWindowWait && (assistQuota(info.reason) || retryWait > assistRateWait) {
 		quotaWindowWait = retryWait
 	}
 	// Treat overload text as capacity saturation only when no account-specific limit is reported (5xx, status 0, or bare 429).
 	// A 429 RATE_LIMIT_EXCEEDED rotates accounts with its requested backoff, and 400 errors keep their original reason.
-	limitNamed := info.reason == "RATE_LIMIT_EXCEEDED" || assistQuota[info.reason] || len(info.quotas) > 0 || quotaWait > 0 ||
+	limitNamed := info.reason == "RATE_LIMIT_EXCEEDED" || assistQuota(info.reason) || len(info.quotas) > 0 || quotaWait > 0 ||
 		strings.Contains(lower, "quota") || strings.Contains(lower, "exhausted your capacity") || strings.Contains(lower, "rate limit")
 	saturated := assistSaturated(lower) && !limitNamed && (status >= 500 || status == 0 || status == http.StatusTooManyRequests)
 	switch {
@@ -264,7 +263,7 @@ func assistRefusal(failure *provider.APIError, status int, data []byte) *provide
 			text += " Open " + link + ", complete verification, then retry."
 		}
 	case status == http.StatusServiceUnavailable || status == 529 || strings.EqualFold(state, "UNAVAILABLE") ||
-		assistCapacity[info.reason] || saturated:
+		assistCapacity(info.reason) || saturated:
 		failure.Reason, failure.Hints = provider.ReasonOverloaded, provider.Hints{Retry: true}
 		failure.Kind, failure.Rotate = failure.Reason.Kind(), &no
 		if retryWait > 0 && retryWait <= time.Minute {
@@ -275,7 +274,7 @@ func assistRefusal(failure *provider.APIError, status int, data []byte) *provide
 		text += "\n\nGoogle currently has insufficient capacity for this model across all accounts. Try again shortly or switch models with /model."
 	case (status == http.StatusTooManyRequests || status == http.StatusPaymentRequired || status == http.StatusForbidden || status == 0) &&
 		info.reason != "RATE_LIMIT_EXCEEDED" &&
-		(assistQuota[info.reason] || daily(info.quotas) || (retryWait == 0 || retryWait > assistRateWait) && quotaWindowWait > assistRateWait):
+		(assistQuota(info.reason) || daily(info.quotas) || (retryWait == 0 || retryWait > assistRateWait) && quotaWindowWait > assistRateWait):
 		failure.Reason, failure.Hints = provider.ReasonBilling, provider.Hints{Rotate: true, Fallback: true}
 		failure.Kind = failure.Reason.Kind()
 		if quotaWindowWait > 0 {
@@ -289,10 +288,25 @@ func assistRefusal(failure *provider.APIError, status int, data []byte) *provide
 		if w := cmp.Or(retryWait, quotaWait); w > 0 {
 			failure.RetryAfter = w
 		}
+	case picky && status == http.StatusTooManyRequests && info.reason == "" && len(info.quotas) == 0 &&
+		!strings.Contains(lower, "exhausted your capacity"):
+		// A limit names its reason, its quota or when to come back, and the cases above have read all three. A 429 bare of them is
+		// how the service turns down a request over text in its system prompt. It answers every account the same way, so none is
+		// rotated out or counted as spent, and sending the same request again changes nothing.
+		failure.Reason, failure.Hints = provider.ReasonPolicyBlocked, provider.Hints{Fallback: true}
+		failure.Kind, failure.Rotate, failure.Retry = failure.Reason.Kind(), &no, &no
+		text += "\n\nThis is not a quota. Google answers with this error, naming no limit and no time to retry, when it turns a request " +
+			"down over text in its system prompt, such as wording that names another AI agent, whatever quota the account has left. " +
+			"Choose the parts of icebath's prompt this provider is sent under System prompt in /providers, and look through custom " +
+			"instructions, memory and project instruction files for such wording."
 	case status == http.StatusTooManyRequests && (strings.Contains(lower, "exhausted your capacity") || strings.Contains(lower, "quota")):
 		failure.Reason, failure.Hints = provider.ReasonBilling, provider.Hints{Rotate: true, Fallback: true}
 		failure.Kind = failure.Reason.Kind()
 		text += "\n\nThis account's quota for this model is exhausted. Other models have separate quotas; switch with /model."
+		if info.reason == "" && len(info.quotas) == 0 && !strings.Contains(lower, "exhausted your capacity") {
+			text += "\n\nIf the account still has quota left, Google is refusing the request over text in icebath's system prompt instead. " +
+				"Choose the parts it is sent under System prompt in /providers."
+		}
 	case status == http.StatusNotFound:
 		failure.Reason, failure.Hints = provider.ReasonModelNotFound, provider.Hints{Fallback: true}
 		failure.Kind = failure.Reason.Kind()

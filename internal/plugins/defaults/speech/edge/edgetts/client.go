@@ -65,11 +65,14 @@ type Client struct {
 	skew time.Duration
 }
 
+// ratePat matches a speaking rate such as +10% or -5%, and xmlEscaper escapes SSML text. They are built on first use.
 var (
-	ratePat    = regexp.MustCompile(`^[+-]\d+%$`)
-	xmlEscaper = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
-	// attributeEscaper escapes a value written inside a quoted SSML attribute.
-	attributeEscaper = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", "'", "&apos;", "\"", "&quot;")
+	ratePat    = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[+-]\d+%$`) })
+	xmlEscaper = sync.OnceValue(func() *strings.Replacer { return strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;") })
+	// attributeEscaper escapes a value written inside a quoted SSML attribute, built on first use.
+	attributeEscaper = sync.OnceValue(func() *strings.Replacer {
+		return strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", "'", "&apos;", "\"", "&quot;")
+	})
 )
 
 // cleanText replaces control characters rejected by the service with spaces.
@@ -286,15 +289,15 @@ func (c *Client) Synthesize(ctx context.Context, env httpx.Env, text string, opt
 	if voice == "" {
 		return errors.New("Edge voice is required")
 	}
-	voice = attributeEscaper.Replace(voice)
+	voice = attributeEscaper().Replace(voice)
 	rate := opts.Rate
 	if rate == "" {
 		rate = "+0%"
 	}
-	if !ratePat.MatchString(rate) {
+	if !ratePat().MatchString(rate) {
 		return fmt.Errorf("invalid Edge speaking rate %q, expected a signed percentage like +25%%", rate)
 	}
-	pieces := splitText([]byte(xmlEscaper.Replace(cleanText(text))), chunkBytes)
+	pieces := splitText([]byte(xmlEscaper().Replace(cleanText(text))), chunkBytes)
 	if len(pieces) == 0 {
 		return errors.New("no text to synthesize")
 	}

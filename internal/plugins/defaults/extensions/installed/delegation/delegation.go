@@ -25,7 +25,7 @@ import (
 )
 
 // kind identifies the DelegationProvider extension spec.
-var kind = extensions.KindOf(&protocolv1.DelegationProvider{})
+var kind = sync.OnceValue(func() string { return extensions.KindOf(&protocolv1.DelegationProvider{}) })
 
 // Grant key and user-facing trust description for subagent delegation extensions.
 const (
@@ -147,7 +147,7 @@ func (s *subagents) call(ctx context.Context, cfg *config.Config, at site, reque
 	if err != nil {
 		return err
 	}
-	return guest.Call(ctx, kind, at.key, request, result, limit)
+	return guest.Call(ctx, kind(), at.key, request, result, limit)
 }
 
 // route resolves where task runs, enforcing profile isolation and blocking custom endpoints or commands.

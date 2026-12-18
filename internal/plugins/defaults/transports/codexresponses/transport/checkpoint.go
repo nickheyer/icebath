@@ -45,7 +45,7 @@ func pruneCheckpointed(input []any, sources []*sessionsv1.Message, image int) []
 	}
 	answered := map[string]bool{}
 	for _, entry := range input[last+1:] {
-		if item, ok := entry.(map[string]any); ok && item["type"] == "function_call_output" {
+		if item, ok := entry.(map[string]any); ok && (item["type"] == "function_call_output" || item["type"] == "custom_tool_call_output") {
 			if id, _ := item["call_id"].(string); id != "" {
 				answered[id] = true
 			}
@@ -69,7 +69,7 @@ func pruneCheckpointed(input []any, sources []*sessionsv1.Message, image int) []
 		if !ok {
 			continue
 		}
-		if id, _ := entry["call_id"].(string); entry["type"] == "function_call" && answered[id] {
+		if id, _ := entry["call_id"].(string); (entry["type"] == "function_call" || entry["type"] == "custom_tool_call") && answered[id] {
 			kept = append(kept, entry)
 		}
 		if sources != nil && contexts.IsSummary(sources[i]) {

@@ -8,11 +8,12 @@ import (
 // Name identifies the 1Password secret store, config section, and subcommand.
 const Name = "onepassword"
 
-var (
-	Key        = secretsconfig.Section(Name)
-	Enabled    = secretsconfig.Of(Name, secretsconfig.Enabled)
-	Override   = secretsconfig.Of(Name, secretsconfig.Override)
-	Timeout    = secretsconfig.Of(Name, secretsconfig.Timeout)
+// Config keys of the store settings: secrets.<Name> and the settings under it.
+const (
+	Key        = secretsconfig.Key + "." + Name
+	Enabled    = Key + "." + secretsconfig.Enabled
+	Override   = Key + "." + secretsconfig.Override
+	Timeout    = Key + "." + secretsconfig.Timeout
 	TokenEnv   = Key + "." + TokenSetting
 	References = Key + ".env"
 	Account    = Key + ".account"

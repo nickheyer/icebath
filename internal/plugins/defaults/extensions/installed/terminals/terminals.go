@@ -31,7 +31,7 @@ import (
 )
 
 // kind is the extension protocol identifier for terminal backends.
-var kind = extensions.KindOf(&protocolv1.TerminalBackend{})
+var kind = sync.OnceValue(func() string { return extensions.KindOf(&protocolv1.TerminalBackend{}) })
 
 // Capability grant and trust description for extension terminal backends.
 const (
@@ -217,7 +217,7 @@ func (p *places) call(ctx context.Context, cfg *config.Config, at site, request,
 	if err != nil {
 		return err
 	}
-	return guest.Call(ctx, kind, at.key, request, result, limit)
+	return guest.Call(ctx, kind(), at.key, request, result, limit)
 }
 
 // unknown reports whether err indicates an unknown environment or process (e.g., after an extension restart).
@@ -324,7 +324,7 @@ func (p *places) Sweep() {
 					continue
 				}
 				ctx, cancel := context.WithTimeout(context.Background(), quick)
-				if err := guest.Ask(ctx, kind, item.Key, &protocolv1.TerminalSweep{}, nil, quick); err != nil && !unknown(err) {
+				if err := guest.Ask(ctx, kind(), item.Key, &protocolv1.TerminalSweep{}, nil, quick); err != nil && !unknown(err) {
 					p.log(profile, guest.Extension().Title(), err, "Extension failed to clean up terminal state on shutdown")
 				}
 				cancel()

@@ -4,7 +4,6 @@ import (
 	"context"
 	"slices"
 	"testing"
-	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	configv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1"
@@ -123,21 +122,27 @@ func TestListingOfEvictsOnEnvContextCancel(t *testing.T) {
 		t.Fatal("listingOf returned a different listing before context cancel")
 	}
 	_ = listingOf(kit, "personal")
+	listingsMu.Lock()
+	evicted := watchedEnvs[env]
+	listingsMu.Unlock()
+	if evicted == nil {
+		t.Fatal("watchedEnvs did not record env")
+	}
 	cancel()
 
-	deadline := time.Now().Add(time.Second)
-	for time.Now().Before(deadline) {
-		listingsMu.Lock()
-		_, hasWork := listings[listingKey{env, "work"}]
-		_, hasPersonal := listings[listingKey{env, "personal"}]
-		watched := watchedEnvs[env]
-		listingsMu.Unlock()
-		if !hasWork && !hasPersonal && !watched {
-			return
-		}
-		time.Sleep(5 * time.Millisecond)
+	select {
+	case <-evicted:
+	case <-t.Context().Done():
+		t.Fatal("listings and watchedEnvs were not evicted after env.Ctx canceled")
 	}
-	t.Fatal("listings and watchedEnvs were not evicted after env.Ctx canceled")
+	listingsMu.Lock()
+	_, hasWork := listings[listingKey{env, "work"}]
+	_, hasPersonal := listings[listingKey{env, "personal"}]
+	_, watched := watchedEnvs[env]
+	listingsMu.Unlock()
+	if hasWork || hasPersonal || watched {
+		t.Fatalf("eviction left state: hasWork=%v hasPersonal=%v watched=%v", hasWork, hasPersonal, watched)
+	}
 }
 
 func TestDottedTableEntryFieldsAndCleared(t *testing.T) {

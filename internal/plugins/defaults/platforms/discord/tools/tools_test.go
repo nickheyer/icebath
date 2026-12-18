@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -383,5 +384,23 @@ func TestDiscordTools(t *testing.T) {
 	set(discordconfig.Token, "WRONG")
 	if got := call("discord", map[string]any{"action": "fetch_messages", "channel_id": "12"}); !strings.HasPrefix(got["error"].(string), "Discord API error 401: ") {
 		t.Errorf("401 error = %v", got)
+	}
+}
+
+// TestActionsAndChannelKinds verifies the action table and the Allowed actions setting list the same actions, and that channel type
+// numbers without a name read as unknown.
+func TestActionsAndChannelKinds(t *testing.T) {
+	var names []string
+	for _, each := range actions() {
+		names = append(names, each.name)
+	}
+	if got, want := slices.Sorted(slices.Values(names)), slices.Sorted(slices.Values(discordconfig.ServerActionNames)); !slices.Equal(got, want) {
+		t.Errorf("actions name %v, ServerActionNames lists %v", got, want)
+	}
+	for value, want := range map[any]string{float64(0): "text", float64(5): "announcement", float64(16): "media", float64(1): "unknown(1)",
+		float64(-1): "unknown(-1)", float64(17): "unknown(17)", "0": "unknown(0)", nil: "unknown(<nil>)"} {
+		if got := channelKind(value); got != want {
+			t.Errorf("channelKind(%#v) = %q, want %q", value, got, want)
+		}
 	}
 }

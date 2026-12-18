@@ -108,16 +108,10 @@ func cmdline(pid int) []string {
 	return argv
 }
 
-// ChildRunning reports whether c is still running with its recorded start time and boot ID.
+// ChildRunning reports whether c is still running with its recorded start time and boot ID, the same check running.Orphaned and the
+// orphan adoption make.
 func ChildRunning(c running.Child) bool {
-	if c.PID <= 0 || c.Start == 0 || !alive(c.PID) {
-		return false
-	}
-	if c.Boot != "" && c.Boot != bootID() {
-		return false
-	}
-	current, ok := StartTime(c.PID)
-	return ok && current == c.Start
+	return c.Runs()
 }
 
 // Children returns all live child processes recorded under cfg's config directory, including orphans.
@@ -136,7 +130,8 @@ func Children(cfg *config.Config) []running.Child {
 	return append(out, running.Orphans(cfg.Dir())...)
 }
 
-// Outliving reports whether any child process started by icebath is still running under cfg's config directory.
+// Outliving reports whether any child process started by icebath is still running under cfg's config directory. It writes nothing, so
+// the logs upkeep can ask on every wake: running.Orphaned skips orphans that ended and leaves pruning them to adoption and Children.
 func Outliving(cfg *config.Config) bool {
 	if s := self.Load(); s != nil {
 		for _, child := range s.Process().Children {

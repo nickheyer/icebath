@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"time"
 	"unicode"
@@ -37,7 +36,7 @@ const (
 )
 
 // E.164 phone number pattern.
-var phone = regexp.MustCompile(`^\+[1-9]\d{6,14}$`)
+var phone = lazyRegexp(`^\+[1-9]\d{6,14}$`)
 
 // project stores persisted Photon project and line configuration.
 type project struct {
@@ -411,7 +410,7 @@ func (b *bridge) admit() {
 	cfg := b.link.Config
 	number := strings.TrimSpace(cfg.GetString(photonconfig.Phone))
 	held := b.enrolled()
-	if !phone.MatchString(number) || held.Admitted == number {
+	if !phone().MatchString(number) || held.Admitted == number {
 		return
 	}
 	allowed := accessconfig.Of(photonconfig.Key, accessconfig.AllowFrom)
@@ -473,7 +472,7 @@ func (b *bridge) enrol(ctx context.Context) {
 	if number == "" {
 		return
 	}
-	if !phone.MatchString(number) {
+	if !phone().MatchString(number) {
 		b.link.Log().Warn().Msg("Configured phone number must be E.164 with country code (e.g. +15551234567), skipping Photon registration")
 		return
 	}

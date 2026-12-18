@@ -1,7 +1,6 @@
 package shell
 
 import (
-	"regexp"
 	"strings"
 
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -694,7 +693,7 @@ func watchexecRuns(_ Lexer, args []string, r reading) []Run {
 }
 
 // scriptShorthand matches concurrently operands referencing a project script (such as npm:build).
-var scriptShorthand = regexp.MustCompile(`^(npm|pnpm|yarn|bun|node|deno):(\S+)$`)
+var scriptShorthand = lazyRegexp(`^(npm|pnpm|yarn|bun|node|deno):(\S+)$`)
 
 // stringRuns parses runners treating each positional operand as a shell command (hyperfine, concurrently), guessing when a word might be
 // an option value and expanding concurrently shorthands (npm:NAME -> npm run NAME, node:NAME -> node --run NAME, deno:NAME -> deno task NAME).
@@ -704,7 +703,7 @@ func stringRuns(_ Lexer, args []string, _ reading) []Run {
 		if word == "" || strings.HasPrefix(word, "-") {
 			continue
 		}
-		if m := scriptShorthand.FindStringSubmatch(word); m != nil {
+		if m := scriptShorthand().FindStringSubmatch(word); m != nil {
 			switch m[1] {
 			case "node":
 				word = "node --run " + Join(m[2])

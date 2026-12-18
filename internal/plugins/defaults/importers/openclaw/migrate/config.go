@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	approvalsconfig "github.com/nickheyer/icebath/v2/internal/approvals/config"
@@ -142,9 +143,11 @@ func (r *reading) hooks() {
 	}
 }
 
-// Maps OpenClaw verboseDefault settings to gateway progress modes.
-var progress = map[string]string{"off": gatewayconfig.ProgressOff, "false": gatewayconfig.ProgressOff, "on": gatewayconfig.ProgressAll,
-	"true": gatewayconfig.ProgressAll, "full": gatewayconfig.ProgressVerbose}
+// Maps OpenClaw verboseDefault settings to gateway progress modes, built on first use.
+var progress = sync.OnceValue(func() map[string]string {
+	return map[string]string{"off": gatewayconfig.ProgressOff, "false": gatewayconfig.ProgressOff, "on": gatewayconfig.ProgressAll,
+		"true": gatewayconfig.ProgressAll, "full": gatewayconfig.ProgressVerbose}
+})
 
 // Helper model task identifier for long session summarization.
 const compression = "compression"
@@ -192,7 +195,7 @@ func (r *reading) agent() {
 			Value: migrate.Setting{Key: contextsconfig.Enabled, Value: migrate.Text(compaction["mode"]) != "off"}})
 		r.compactor(migrate.Text(compaction["model"]))
 	}
-	if verbose, ok := progress[strings.ToLower(migrate.Text(defaults["verboseDefault"]))]; ok {
+	if verbose, ok := progress()[strings.ToLower(migrate.Text(defaults["verboseDefault"]))]; ok {
 		var apps []string
 		for app := range table(r.settings, "channels") {
 			apps = append(apps, app)

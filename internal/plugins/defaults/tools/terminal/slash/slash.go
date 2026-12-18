@@ -73,13 +73,13 @@ func (c commands) processes(ctx context.Context, call *slash.Call) (string, erro
 }
 
 // here lists interactive local surfaces where users have profile-wide process visibility.
-var here = map[string]bool{"": true, "tui": true, "cli": true, "oneshot": true, "local": true, "desktop": true, "acp": true}
+var here = []string{"", "tui", "cli", "oneshot", "local", "desktop", "acp"}
 
 // own reports whether the command has profile-wide process visibility: its session belongs to the active profile and the caller is a
 // local interactive user. Checks the invocation platform and author rather than the session's last-used surface so chat-scheduled runs
 // stay scoped to their own session even when a local UI is viewing it.
 func (c commands) own(ctx context.Context, call *slash.Call) bool {
-	if tools.AuthorOf(ctx) != (tools.Author{}) || !here[strings.ToLower(strings.TrimSpace(call.Platform))] {
+	if tools.AuthorOf(ctx) != (tools.Author{}) || !slices.Contains(here, strings.ToLower(strings.TrimSpace(call.Platform))) {
 		return false
 	}
 	store, err := c.stores.Of(call.Config)

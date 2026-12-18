@@ -569,31 +569,53 @@ func replace(ctx context.Context, src, dst string, wait time.Duration, before fu
 // swapTarget moves existing journal sidecars aside before renaming staged over target, restoring the sidecars if the rename fails and
 // deleting them only after the replacement succeeds.
 func swapTarget(staged, target string) error {
+	return swapTargetWith(staged, target, func(from, to string) error {
+		return fsx.Retry(func() error { return os.Rename(from, to) })
+	})
+}
+
+// swapTargetWith implements swapTarget using rename for journal moves, staged replacement, and rollback.
+func swapTargetWith(staged, target string, rename func(from, to string) error) error {
 	type movedJournal struct{ original, aside string }
 	var moved []movedJournal
-	restore := func() {
+	restore := func(cause error) error {
+		var failed []string
+		var errs []error
 		for i := len(moved) - 1; i >= 0; i-- {
-			_ = os.Rename(moved[i].aside, moved[i].original)
+			if err := rename(moved[i].aside, moved[i].original); err != nil {
+				failed = append(failed, moved[i].aside)
+				errs = append(errs, err)
+			}
 		}
+		if len(errs) == 0 {
+			return cause
+		}
+		joined := errors.Join(errs...)
+		if len(failed) == 1 {
+			return fmt.Errorf("Could not replace %s (%w), and could not restore moved journal %s (%w). Rename the journal back before opening the database.",
+				target, cause, failed[0], joined)
+		}
+		return fmt.Errorf("Could not replace %s (%w), and could not restore moved journals %s (%w). Rename each journal back before opening the database.",
+			target, cause, strings.Join(failed, ", "), joined)
 	}
 	stamp := fmt.Sprintf("%d-%d", os.Getpid(), time.Now().UnixNano())
 	for _, journal := range Journals(target) {
 		aside := fmt.Sprintf("%s.replacing-%s", journal, stamp)
-		if err := fsx.Retry(func() error { return os.Rename(journal, aside) }); err != nil {
+		if err := rename(journal, aside); err != nil {
 			if errors.Is(err, fs.ErrNotExist) {
 				continue
 			}
-			restore()
-			return err
+			return restore(err)
 		}
 		moved = append(moved, movedJournal{original: journal, aside: aside})
 	}
-	if err := fsx.Retry(func() error { return os.Rename(staged, target) }); err != nil {
-		restore()
-		return err
+	if err := rename(staged, target); err != nil {
+		return restore(err)
 	}
 	for _, m := range moved {
-		_ = os.Remove(m.aside)
+		if err := os.Remove(m.aside); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			log.Warn().Err(err).Str("path", m.aside).Msg("Failed to remove replaced journal file")
+		}
 	}
 	return nil
 }
@@ -675,30 +697,58 @@ func staging(path string) string {
 		".restore")
 }
 
-// reclaim removes stale restore staging files (and their sidecars) created by other PIDs and unmodified for abandonedStaging.
+// reclaim removes stale restore staging files, their sidecars, and leftover .replacing- journals
+// created by other PIDs and unmodified for abandonedStaging.
 func reclaim(path string) {
-	dir, prefix := filepath.Dir(path), "."+filepath.Base(path)+"."
+	dir, base := filepath.Dir(path), filepath.Base(path)
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return
 	}
 	horizon := time.Now().Add(-abandonedStaging)
 	for _, entry := range entries {
-		rest, ok := strings.CutPrefix(entry.Name(), prefix)
-		if !ok {
-			continue
-		}
-		for _, sidecar := range sidecars {
-			rest = strings.TrimSuffix(rest, sidecar)
-		}
-		pid, _, _ := strings.Cut(rest, ".")
-		if number, err := strconv.Atoi(pid); err != nil || number == os.Getpid() || !strings.HasSuffix(rest, ".restore") {
+		pid, ok := reclaimablePID(entry.Name(), base)
+		if !ok || pid == os.Getpid() {
 			continue
 		}
 		if info, err := entry.Info(); err == nil && info.Mode().IsRegular() && info.ModTime().Before(horizon) {
 			os.Remove(filepath.Join(dir, entry.Name()))
 		}
 	}
+}
+
+// reclaimablePID extracts the owning PID from a restore staging filename (.<base>.<pid>.<stamp>.restore[sidecar])
+// or a moved journal aside filename (<base><sidecar>.replacing-<pid>-<nanos>).
+func reclaimablePID(name, base string) (int, bool) {
+	if rest, ok := strings.CutPrefix(name, "."+base+"."); ok {
+		for _, sidecar := range sidecars {
+			rest = strings.TrimSuffix(rest, sidecar)
+		}
+		pid, _, _ := strings.Cut(rest, ".")
+		if number, err := strconv.Atoi(pid); err == nil && strings.HasSuffix(rest, ".restore") {
+			return number, true
+		}
+		return 0, false
+	}
+	for _, sidecar := range sidecars {
+		rest, ok := strings.CutPrefix(name, base+sidecar+".replacing-")
+		if !ok {
+			continue
+		}
+		pid, nanos, ok := strings.Cut(rest, "-")
+		if !ok {
+			return 0, false
+		}
+		number, err := strconv.Atoi(pid)
+		if err != nil || number <= 0 {
+			return 0, false
+		}
+		if _, err := strconv.ParseInt(nanos, 10, 64); err != nil {
+			return 0, false
+		}
+		return number, true
+	}
+	return 0, false
 }
 
 // Settle fsyncs the parent directory of path after replacing a database and logs a warning on failure.

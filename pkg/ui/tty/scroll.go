@@ -4,6 +4,7 @@ import (
 	"hash/maphash"
 	"slices"
 	"sort"
+	"sync"
 )
 
 // region represents rows [top, bot] shifted by k (positive k scrolls content up).
@@ -12,13 +13,13 @@ type region struct{ top, bot, k int }
 // maxShifts is the maximum number of distinct scroll offsets evaluated per frame.
 const maxShifts = 6
 
-// rowSeed is the maphash seed shared across all row hashes.
-var rowSeed = maphash.MakeSeed()
+// rowSeed is the maphash seed shared across all row hashes, made on first use.
+var rowSeed = sync.OnceValue(maphash.MakeSeed)
 
 // rowHash hashes cells, returning 0 if any cell is unknown.
 func rowHash(cells []Cell, known []bool) uint64 {
 	var h maphash.Hash
-	h.SetSeed(rowSeed)
+	h.SetSeed(rowSeed())
 	for x := range cells {
 		if known != nil && !known[x] {
 			return 0

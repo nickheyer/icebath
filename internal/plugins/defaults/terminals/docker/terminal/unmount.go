@@ -16,7 +16,7 @@ import (
 // mountsCwd reports whether a container for a session working in dir mounts dir as its workspace: the rule mount applies before it
 // checks that dir exists.
 func mountsCwd(cfg *config.Config, dir string) bool {
-	return dir != "" && (cfg.GetBool(dockerconfig.MountCwd) || windowsDrive.MatchString(dir) || windowsDrive.MatchString(absHost(dir)))
+	return dir != "" && (cfg.GetBool(dockerconfig.MountCwd) || windowsDrive().MatchString(dir) || windowsDrive().MatchString(absHost(dir)))
 }
 
 // workspaced is the subset of docker inspect output that ties a container to folders on this computer.

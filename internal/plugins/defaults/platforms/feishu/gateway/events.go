@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/gateway"
@@ -17,24 +18,26 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Feishu reaction type names keyed by emoji.
-var emojiTypes = map[string]string{
-	"👍": "THUMBSUP", "👎": "ThumbsDown", "👌": "OK", "🙏": "THANKS", "💪": "MUSCLE", "👏": "APPLAUSE", "👊": "FISTBUMP", "🤝": "SHAKE",
-	"👋": "WAVE", "✌": "YEAH", "🫡": "SALUTE", "✅": "CheckMark", "❌": "CrossMark", "😄": "SMILE", "😊": "BLUSH", "😆": "LAUGH", "😂": "LOL",
-	"😉": "WINK", "😍": "LOVE", "😘": "KISS", "🤔": "THINKING", "😢": "CRY", "😭": "SOB", "😠": "ANGRY", "😲": "SHOCKED", "😮": "WOW",
-	"😓": "SWEAT", "😴": "SLEEP", "🤮": "PUKE", "💀": "SKULL", "💩": "POOP", "❤": "HEART", "💔": "HEARTBROKEN", "🌹": "ROSE", "🎉": "PARTY",
-	"🍺": "BEER", "🎂": "CAKE", "🎁": "GIFT", "☕": "Coffee", "🔥": "Fire", "🏆": "Trophy", "💯": "Hundred", "📌": "Pin", "⏰": "Alarm",
-	"💣": "BOMB", "🎵": "Music", "🎄": "XmasTree", "⛄": "Snowman", "🎆": "FIREWORKS", "🧧": "REDPACKET", "👀": "GLANCE", "⌨": "Typing",
-}
+// emojiTypes returns the map from emoji to Feishu reaction type names.
+var emojiTypes = sync.OnceValue(func() map[string]string {
+	return map[string]string{
+		"👍": "THUMBSUP", "👎": "ThumbsDown", "👌": "OK", "🙏": "THANKS", "💪": "MUSCLE", "👏": "APPLAUSE", "👊": "FISTBUMP", "🤝": "SHAKE",
+		"👋": "WAVE", "✌": "YEAH", "🫡": "SALUTE", "✅": "CheckMark", "❌": "CrossMark", "😄": "SMILE", "😊": "BLUSH", "😆": "LAUGH", "😂": "LOL",
+		"😉": "WINK", "😍": "LOVE", "😘": "KISS", "🤔": "THINKING", "😢": "CRY", "😭": "SOB", "😠": "ANGRY", "😲": "SHOCKED", "😮": "WOW",
+		"😓": "SWEAT", "😴": "SLEEP", "🤮": "PUKE", "💀": "SKULL", "💩": "POOP", "❤": "HEART", "💔": "HEARTBROKEN", "🌹": "ROSE", "🎉": "PARTY",
+		"🍺": "BEER", "🎂": "CAKE", "🎁": "GIFT", "☕": "Coffee", "🔥": "Fire", "🏆": "Trophy", "💯": "Hundred", "📌": "Pin", "⏰": "Alarm",
+		"💣": "BOMB", "🎵": "Music", "🎄": "XmasTree", "⛄": "Snowman", "🎆": "FIREWORKS", "🧧": "REDPACKET", "👀": "GLANCE", "⌨": "Typing",
+	}
+})
 
-// Reverse lookup from Feishu reaction type names to emoji.
-var emojiOf = func() map[string]string {
+// emojiOf returns the reverse lookup from Feishu reaction type names to emoji.
+var emojiOf = sync.OnceValue(func() map[string]string {
 	out := map[string]string{}
-	for emoji, name := range emojiTypes {
+	for emoji, name := range emojiTypes() {
 		out[name] = emoji
 	}
 	return out
-}()
+})
 
 // envelope represents a Feishu v2 event payload.
 type envelope struct {
@@ -223,6 +226,7 @@ func read(kind, raw string, names map[string]string) (string, []gateway.File) {
 	case "post":
 		var files []gateway.File
 		var lines []string
+		emoji := emojiOf()
 		if c.Title != "" {
 			lines = append(lines, "**"+c.Title+"**")
 		}
@@ -256,7 +260,7 @@ func read(kind, raw string, names map[string]string) (string, []gateway.File) {
 				case "media":
 					files = append(files, gateway.File{Kind: gateway.Video, Name: "video.mp4", ID: "file|" + piece.File})
 				case "emotion":
-					line.WriteString(strs.Filled(emojiOf[piece.Emoji], ":"+piece.Emoji+":"))
+					line.WriteString(strs.Filled(emoji[piece.Emoji], ":"+piece.Emoji+":"))
 				case "code_block":
 					line.WriteString("\n```" + strings.ToLower(piece.Language) + "\n" + strings.TrimRight(piece.Text, "\n") + "\n```\n")
 				case "hr":
@@ -403,7 +407,7 @@ func (b *bot) reacted(e envelope, removed bool) {
 	}
 	from := gateway.Person{ID: reaction.User.OpenID, Name: b.called(ctx, reaction.User.OpenID)}
 	b.link.Receive(gateway.Message{Chat: chat, From: from, Reaction: &gateway.Reaction{Message: reaction.Message,
-		Emoji: strs.Filled(emojiOf[reaction.Reaction.Emoji], reaction.Reaction.Emoji), Removed: removed}})
+		Emoji: strs.Filled(emojiOf()[reaction.Reaction.Emoji], reaction.Reaction.Emoji), Removed: removed}})
 }
 
 // attendee identifies a Feishu meeting participant.

@@ -10,17 +10,18 @@ import (
 	"github.com/rs/zerolog/log"
 	"golang.org/x/sys/windows"
 
+	"github.com/nickheyer/icebath/v2/pkg/fence"
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
 // Windows tracks process trees (root PIDs from NewSession) keyed by root PID. Each is held by a job object, with an open handle on its
 // root process that keeps the id from being reused. A tree is lasting, so what it runs stays when icebath goes, until the supervisor
-// owns it: an owned tree ends when the last handle on its job closes.
-var trees = struct {
+// owns it: an owned tree ends when the last handle on its job closes. The held map is made by the first tree kept (holdLocked).
+var trees struct {
 	sync.Mutex
 	held map[int]*proc.Tree
-}{held: map[int]*proc.Tree{}}
+}
 
 // groupRoot reports whether cmd starts as a new process group root.
 func groupRoot(cmd *exec.Cmd) bool {
@@ -32,6 +33,8 @@ func carry(cmd *exec.Cmd) error { return launch(cmd) }
 
 // launch starts a process group root suspended, puts it in a job object that holds everything it starts, and lets it run.
 func launch(cmd *exec.Cmd) error {
+	// The operating system holds the locked skills before the command starts, since Windows holds them on the files for every process.
+	fence.Hold()
 	if !groupRoot(cmd) {
 		return cmd.Start()
 	}
@@ -71,6 +74,14 @@ func keepTree(pid int, t *proc.Tree) {
 	trees.Lock()
 	defer trees.Unlock()
 	pruneTreesLocked()
+	holdLocked(pid, t)
+}
+
+// holdLocked records t under its root PID, making the held map on first use. Caller must hold trees.Lock().
+func holdLocked(pid int, t *proc.Tree) {
+	if trees.held == nil {
+		trees.held = map[int]*proc.Tree{}
+	}
 	trees.held[pid] = t
 }
 
@@ -83,7 +94,7 @@ func adoptLocked(pid int) (*proc.Tree, error) {
 	if err := t.Adopt(pid, term.Descendants); err != nil {
 		return nil, err
 	}
-	trees.held[pid] = t
+	holdLocked(pid, t)
 	return t, nil
 }
 

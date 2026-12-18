@@ -4,9 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/rs/zerolog/log"
@@ -70,7 +70,7 @@ type Retired struct {
 }
 
 // quotedID matches a model ID quoted in a provider message with backticks or straight or curly quotes.
-var quotedID = regexp.MustCompile("[`'\"‘“]([^`'\"’”\\s]{2,})[`'\"’”]")
+var quotedID = lazyRegexp("[`'\"‘“]([^`'\"’”\\s]{2,})[`'\"’”]")
 
 // Retired returns every configured model whose provider no longer serves it or marks it as deprecated. The provider's own model list is
 // the authority: a model counts as gone only when a list that the provider answered leaves it out, or when the provider refused a request
@@ -139,23 +139,75 @@ func (m *Models) Retired(ctx context.Context, cfg *config.Config, refresh bool) 
 	return out
 }
 
-// Telling queues one startup notice through tell for each model of cfg's profile that its provider no longer serves or marks as
-// deprecated. It runs once in the background and judges from cached model lists and recorded refusals only, so startup never waits on a
-// provider and the notice still appears when the configured model can no longer answer.
+// telling is the startup check for configured models their provider no longer serves: what Telling hands over and the run Start begins.
+type telling struct {
+	mu   sync.Mutex
+	ctx  context.Context
+	cfg  *config.Config
+	tell func(profile, text string)
+	// cancel ends the running check, or is nil before Start began one
+	cancel context.CancelFunc
+	// done is set once Start began the check or Close ran, so the check runs at most once and never after Close
+	done bool
+	wg   sync.WaitGroup
+}
+
+// Telling hands over where the startup check tells: through tell, for cfg's profile, under ctx. It starts nothing, Start does.
 func (m *Models) Telling(ctx context.Context, cfg *config.Config, tell func(profile, text string)) {
-	go func() {
-		defer func() {
-			if p := recover(); p != nil {
-				log.Warn().Msgf("Checking configured models for retirement failed: %v", p)
-			}
-		}()
-		for _, retired := range m.Retired(Offline(ctx), cfg, false) {
-			if ctx.Err() != nil {
-				return
-			}
-			tell(cfg.Profile(), "⚠ "+retired.Text+" Run /doctor for details.")
+	m.told.mu.Lock()
+	defer m.told.mu.Unlock()
+	m.told.ctx, m.told.cfg, m.told.tell = ctx, cfg, tell
+}
+
+// Start queues one startup notice through the tell Telling handed over for each model of the profile that its provider no longer
+// serves or marks as deprecated. The check runs once in the background and judges from cached model lists and recorded refusals only, so
+// startup never waits on a provider and the notice still appears when the configured model can no longer answer. Later calls, calls
+// after Close and calls before Telling start nothing. Close ends the check and waits for it.
+func (m *Models) Start() {
+	t := &m.told
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.done || t.tell == nil {
+		return
+	}
+	t.done = true
+	ctx, cancel := context.WithCancel(t.ctx)
+	t.cancel = cancel
+	cfg, tell := t.cfg, t.tell
+	t.wg.Go(func() {
+		defer cancel()
+		m.tellRetired(ctx, cfg, tell)
+	})
+}
+
+// Close ends the startup check and waits for it to return.
+func (m *Models) Close() error {
+	t := &m.told
+	t.mu.Lock()
+	t.done = true
+	cancel := t.cancel
+	t.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	t.wg.Wait()
+	return nil
+}
+
+// tellRetired tells, through tell, each configured model of cfg's profile that Retired judges from cached lists, until ctx ends. A
+// profile with no model a provider list can judge reads no model cache.
+func (m *Models) tellRetired(ctx context.Context, cfg *config.Config, tell func(profile, text string)) {
+	defer func() {
+		if p := recover(); p != nil {
+			log.Warn().Msgf("Checking configured models for retirement failed: %v", p)
 		}
 	}()
+	for _, retired := range m.Retired(Offline(ctx), cfg, false) {
+		if ctx.Err() != nil {
+			return
+		}
+		tell(cfg.Profile(), "⚠ "+retired.Text+" Run /doctor for details.")
+	}
 }
 
 // MoveTo changes the setting at key that holds model to the model to on the same provider, once the provider's model list accepts it,
@@ -203,7 +255,7 @@ func closest(model string, ids []string) []string {
 // named returns the listed IDs a provider message quotes, other than model itself, in the order it names them.
 func named(said, model string, ids []string) []string {
 	var out []string
-	for _, match := range quotedID.FindAllStringSubmatch(said, -1) {
+	for _, match := range quotedID().FindAllStringSubmatch(said, -1) {
 		candidate := strings.Trim(match[1], ".,;:")
 		at := slices.IndexFunc(ids, func(id string) bool { return strings.EqualFold(id, candidate) })
 		if at < 0 || strings.EqualFold(ids[at], model) || slices.Contains(out, ids[at]) {

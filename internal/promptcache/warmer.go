@@ -904,8 +904,8 @@ func (c *Chat) guaranteed(live Witness, now time.Time) (span, bool) {
 	if !Warm(w, now) {
 		return span{}, false
 	}
-	life, ok := Tiers[w.Tier]
-	if !ok {
+	life := TierLife(w.Tier)
+	if life == 0 {
 		return span{}, false
 	}
 	return span{until: w.Guaranteed, life: life, tier: w.Tier}, true
@@ -988,7 +988,7 @@ func (h *Host) decide(cfg *config.Config, route provider.Route, tier string, mar
 	if !ok {
 		price = provider.Price{}
 	}
-	if Tiers[tier] >= time.Hour {
+	if TierLife(tier) >= time.Hour {
 		price = longWrites(price)
 	}
 	decision := Evaluate(price, cached, uncached, paid, observed, int64(output))

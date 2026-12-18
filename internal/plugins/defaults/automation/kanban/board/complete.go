@@ -37,7 +37,7 @@ type Completion struct {
 const completedNote = "Review approved without additional evidence."
 
 // Pattern matching task IDs referenced in completion text.
-var taskRef = regexp.MustCompile(`\bt_[a-f0-9]{8,}\b`)
+var taskRef = lazyRegexp(`\bt_[a-f0-9]{8,}\b`)
 
 // Complete marks a task done after verifying dependencies, card creation, evidence, gate metadata, artifacts, and PR acceptance.
 func (s *Store) Complete(ctx context.Context, id string, done Completion) (Landed, []Attachment, error) {
@@ -292,7 +292,7 @@ func (t *tx) verify(task Task, cards []string) ([]string, []string, error) {
 // phantoms returns task IDs referenced in text that do not exist on the board.
 func (t *tx) phantoms(text string, verified []string) ([]string, error) {
 	var found []string
-	for _, ref := range strs.Unique(taskRef.FindAllString(text, -1)) {
+	for _, ref := range strs.Unique(taskRef().FindAllString(text, -1)) {
 		if slices.Contains(verified, ref) {
 			continue
 		}

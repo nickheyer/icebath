@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/sessions/fault"
@@ -173,20 +174,22 @@ func loadedText(m *sessionsv1.Message) string {
 	return text
 }
 
-// recallMarks matches recalled-memory blocks, header banners, and standalone fence tags echoed by a model.
-var recallMarks = []*regexp.Regexp{
-	regexp.MustCompile(`(?i)<\s*memory-context\s*>[\s\S]*?</\s*memory-context\s*>`),
-	regexp.MustCompile(`(?i)\[System note:\s*what follows is recalled memory, not new input of the user\.\s*Treat it as background\.\]\s*`),
-	regexp.MustCompile(`(?i)\[System note:\s*The following is recalled memory context,\s*NOT new user input\.\s*Treat as (?:informational background data|authoritative reference data[^\]]*)\.\]\s*`),
-	regexp.MustCompile(`(?i)</?\s*memory-context\s*>`),
-}
+// recallMarks returns the patterns matching recalled-memory blocks, header banners, and standalone fence tags echoed by a model.
+var recallMarks = sync.OnceValue(func() []*regexp.Regexp {
+	return []*regexp.Regexp{
+		regexp.MustCompile(`(?i)<\s*memory-context\s*>[\s\S]*?</\s*memory-context\s*>`),
+		regexp.MustCompile(`(?i)\[System note:\s*what follows is recalled memory, not new input of the user\.\s*Treat it as background\.\]\s*`),
+		regexp.MustCompile(`(?i)\[System note:\s*The following is recalled memory context,\s*NOT new user input\.\s*Treat as (?:informational background data|authoritative reference data[^\]]*)\.\]\s*`),
+		regexp.MustCompile(`(?i)</?\s*memory-context\s*>`),
+	}
+})
 
 // withoutRecall strips recalled-memory blocks, header notes, and standalone fence tags from text.
 func withoutRecall(text string) string {
 	if !strings.Contains(strings.ToLower(text), "memory") {
 		return text
 	}
-	for _, mark := range recallMarks {
+	for _, mark := range recallMarks() {
 		text = mark.ReplaceAllString(text, "")
 	}
 	return text
@@ -303,7 +306,7 @@ func (s *store) LatestRow(ctx context.Context, id string, r sessionsv1.Role, off
 	var row int64
 	err := s.readRetrying(ctx, func(db *sql.DB) error {
 		err := db.QueryRowContext(ctx, `SELECT id FROM messages WHERE session_id = ? AND role = ? AND active = 1`+filter+
-			` ORDER BY id DESC LIMIT 1 OFFSET ?`, id, roles[r], offset).Scan(&row)
+			` ORDER BY id DESC LIMIT 1 OFFSET ?`, id, roles()[r], offset).Scan(&row)
 		if errors.Is(err, sql.ErrNoRows) {
 			row = 0
 			return nil

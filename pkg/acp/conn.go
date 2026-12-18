@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"regexp"
 	"runtime/debug"
 	"strconv"
@@ -192,15 +193,16 @@ func panicked(doing string, p any) *Panic {
 	return &Panic{Value: p}
 }
 
-// Regexes to extract the id and method from oversized request lines.
+// Regexes to extract the id and method from oversized request lines, compiled on first use.
 var (
-	longID     = regexp.MustCompile(`"id"\s*:\s*("(?:[^"\\]|\\.)*"|-?[0-9]+)`)
-	longMethod = regexp.MustCompile(`"method"\s*:\s*"`)
+	longID     = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`"id"\s*:\s*("(?:[^"\\]|\\.)*"|-?[0-9]+)`) })
+	longMethod = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`"method"\s*:\s*"`) })
 )
 
 // read consumes newline-delimited frames from the reader until EOF or error.
 func (c *Conn) read() error {
 	lines := bufio.NewReaderSize(c.reader, 64<<10)
+	ids, methods := longID(), longMethod()
 	for {
 		var line []byte
 		over := false
@@ -232,7 +234,7 @@ func (c *Conn) read() error {
 			break
 		}
 		if over {
-			if id := longID.FindSubmatch(line); id != nil && longMethod.Match(line) {
+			if id := ids.FindSubmatch(line); id != nil && methods.Match(line) {
 				c.write(frame{ID: id[1], Error: &Error{Code: CodeInvalidRequest, Message: "Invalid request",
 					Data: map[string]any{"details": (&TooLong{Limit: c.limit}).Error()}}})
 			}
@@ -300,6 +302,18 @@ func requestKey(raw json.RawMessage) string {
 			return "s:" + s
 		}
 	}
+	var num json.Number
+	if json.Unmarshal(trimmed, &num) == nil && num != "" {
+		if n, err := num.Int64(); err == nil {
+			return "n:" + strconv.FormatInt(n, 10)
+		}
+		if f, err := num.Float64(); err == nil && !math.IsNaN(f) && !math.IsInf(f, 0) {
+			if math.Trunc(f) == f && f >= -0x1p63 && f < 0x1p63 {
+				return "n:" + strconv.FormatInt(int64(f), 10)
+			}
+			return "n:" + strconv.FormatFloat(f, 'g', -1, 64)
+		}
+	}
 	return "n:" + string(trimmed)
 }
 
@@ -317,7 +331,7 @@ func (c *Conn) answer(got frame) {
 		c.mu.Unlock()
 		cancel()
 		c.write(frame{ID: got.ID, Error: &Error{Code: CodeInvalidRequest, Message: "Invalid request",
-			Data: map[string]any{"details": "duplicate in-flight request id"}}})
+			Data: map[string]any{"details": "The request id is already in use by a request that has not finished."}}})
 		return
 	}
 	c.serving[key] = cancel
@@ -325,31 +339,36 @@ func (c *Conn) answer(got frame) {
 	c.mu.Unlock()
 	c.work.Go(func() {
 		defer c.answering.Done()
-		defer func() {
-			c.mu.Lock()
-			delete(c.serving, key)
-			c.mu.Unlock()
-			cancel()
-		}()
-		c.respond(ctx, got)
+		defer cancel()
+		c.respond(ctx, key, got)
 	})
 }
 
 // respond answers one inbound request. A panic while encoding the result or in its After step is written to the error log and, when no
 // reply went out yet, answered as an internal error, so the peer is never left waiting and the process keeps running.
-func (c *Conn) respond(ctx context.Context, got frame) {
+func (c *Conn) respond(ctx context.Context, key string, got frame) {
 	replied := false
-	reply := func(message frame) {
+	release := func() {
+		if replied {
+			return
+		}
 		replied = true
+		c.mu.Lock()
+		delete(c.serving, key)
+		c.mu.Unlock()
+	}
+	reply := func(message frame) {
+		release()
 		c.write(message)
 	}
 	defer func() {
 		if p := recover(); p != nil {
 			panicked("answering "+*got.Method, p)
 			if !replied {
-				c.write(frame{ID: got.ID, Error: InternalError(fmt.Sprintf("handler panicked on %s: %v", *got.Method, p))})
+				reply(frame{ID: got.ID, Error: InternalError(fmt.Sprintf("handler panicked on %s: %v", *got.Method, p))})
 			}
 		}
+		release()
 	}()
 	result, err := c.requested(ctx, *got.Method, got.Params)
 	if err != nil {

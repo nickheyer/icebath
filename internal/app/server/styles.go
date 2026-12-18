@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
 	"connectrpc.com/connect/v2"
 	"go.yaml.in/yaml/v3"
@@ -30,7 +31,12 @@ const forkSuffix = "-custom"
 const styleMode = 0o644
 
 // hexColor matches the only color form Paint accepts.
-var hexColor = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
+var hexColor = lazyRegexp(`^#[0-9a-fA-F]{6}$`)
+
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 // worn is one style a profile can wear, with the file contents a fork copies.
 type worn struct {
@@ -86,7 +92,7 @@ func (s *service) Paint(ctx context.Context, request *appv1.PaintRequest) (*appv
 			cmp.Or(part, `""`), strs.Or(stylefile.Parts())))
 	}
 	value := strings.TrimSpace(request.GetColor())
-	if !hexColor.MatchString(value) {
+	if !hexColor().MatchString(value) {
 		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Sprintf("%q is not a #rrggbb hex color, for example #ff8800.", value))
 	}
 	s.mu.Lock()

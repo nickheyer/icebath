@@ -3,9 +3,11 @@ package server
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"testing"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/board"
 	kanbanconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/config"
 )
 
@@ -51,5 +53,28 @@ func TestTheBoardSettingsAreSaidAsWritten(t *testing.T) {
 	}
 	if got := v.said(kanbanconfig.Interval); got == "" || got == "${ICEBATH_TEST_EVERY}" {
 		t.Errorf("said(Interval) after literal update = %q", got)
+	}
+}
+
+// Verify that statusMark and severityMark give the glyph for every board status and severity and "?" otherwise, and that braced cuts
+// the same span from a model answer as the pattern (?s)\{.*\} finds.
+func TestMarksAndBracedAnswers(t *testing.T) {
+	for status, want := range map[string]string{board.Triage: "◇", board.Todo: "◻", board.Scheduled: "⏱", board.Ready: "▶", board.Running: "●",
+		board.Blocked: "⊘", board.Review: "◎", board.Done: "✓", board.Archived: "—", "lost": "?", "": "?"} {
+		if got := statusMark(status); got != want {
+			t.Errorf("statusMark(%q) = %q, want %q", status, got, want)
+		}
+	}
+	for severity, want := range map[string]string{board.Warning: "⚠", board.Error: "!!", board.Critical: "!!!", "info": "?"} {
+		if got := severityMark(severity); got != want {
+			t.Errorf("severityMark(%q) = %q, want %q", severity, got, want)
+		}
+	}
+	blob := regexp.MustCompile(`(?s)\{.*\}`)
+	for _, text := range []string{"", "{", "}", "}{", "x}{y", "{}", "Here:\n```json\n{\"est_tokens\": 5}\n```", "{a} and {b}", "{a\n}\n}",
+		"no braces", "} {\xff}", "{ only open"} {
+		if got, want := braced(text), blob.FindString(text); got != want {
+			t.Errorf("braced(%q) = %q, want %q", text, got, want)
+		}
 	}
 }

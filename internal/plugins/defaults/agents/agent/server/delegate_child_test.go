@@ -263,7 +263,7 @@ func TestTreeLimitsComeFromTheTopOfTheTree(t *testing.T) {
 	if err := os.MkdirAll(cfg.ProfileDir("default"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	a := &Agent{ctx: t.Context(), config: cfg, tree: newSpawnTree()}
+	a := newTestAgent(t, cfg, nil)
 	top := &run{profile: "default", overrides: &sessions.Overrides{Values: map[string]any{delegationconfig.MaxSpawnDepth: 3,
 		delegationconfig.MaxConcurrent: 4}}}
 	below := &run{profile: "default", overrides: &sessions.Overrides{Values: map[string]any{delegationconfig.MaxSpawnDepth: 9,

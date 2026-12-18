@@ -81,6 +81,8 @@ type SignIn struct {
 	Spec string
 	// Display label for the connector option (e.g., "Subscription account").
 	Title string
+	// Optional short description shown next to Title in the /providers connection menu.
+	About string
 	// Flow type selector for auth add --type (e.g., oauth or api-key).
 	Type string
 	Run  func(p *Prompter) (Signed, error)

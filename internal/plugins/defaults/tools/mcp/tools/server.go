@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -1078,7 +1077,8 @@ func (s *server) preflight(ctx context.Context, opts mcp.HTTPOptions) error {
 // stamp returns the local time for a log line
 func stamp() string { return time.Now().Format("2006-01-02 15:04:05,000") }
 
-var stamped = regexp.MustCompile(`^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2},\d{3}(?:\s|$)`)
+// stamped matches a log line that already starts with a stamp timestamp.
+var stamped = lazyRegexp(`^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2},\d{3}(?:\s|$)`)
 
 // tee mirrors child stderr lines to the rotating log with timestamps and redaction while retaining a tail buffer for error reporting.
 type tee struct {
@@ -1106,7 +1106,7 @@ func (t *tee) Write(p []byte) (int, error) {
 		var b strings.Builder
 		for _, line := range strings.Split(strings.ToValidUTF8(string(t.partial[:i]), "�"), "\n") {
 			line = redact.Logged(strings.TrimRight(line, "\r"))
-			if !stamped.MatchString(line) {
+			if !stamped().MatchString(line) {
 				line = stamp() + " " + line
 			}
 			b.WriteString(line)

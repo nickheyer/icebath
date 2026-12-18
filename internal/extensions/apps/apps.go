@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 )
 
 // Presence kinds: an executable file, or a macOS application bundle.
@@ -26,7 +27,9 @@ const (
 )
 
 // families maps the operating system names an app block uses to Go's names for them.
-var families = map[string]string{"linux": "linux", "darwin": "darwin", "macos": "darwin", "windows": "windows", "win32": "windows"}
+var families = sync.OnceValue(func() map[string]string {
+	return map[string]string{"linux": "linux", "darwin": "darwin", "macos": "darwin", "windows": "windows", "win32": "windows"}
+})
 
 // Location is one place an application is looked for: a path (Kind "path", Value the path, where a * segment stands for a versioned
 // folder), or a named kind of place, with Value the name that kind finds and File the path inside an uninstall entry's folder.
@@ -42,16 +45,20 @@ type place struct {
 }
 
 // places are the named location kinds.
-var places = map[string]place{
-	"command":            {key: "name", yields: Executable},
-	"uninstall_registry": {os: "windows", key: "display_name_prefix", yields: Executable, file: true},
-	"app_bundle":         {os: "darwin", key: "name", yields: Bundle},
-	"flatpak":            {os: "linux", key: "app_id", yields: Executable},
-	"snap":               {os: "linux", key: "name", yields: Executable},
-}
+var places = sync.OnceValue(func() map[string]place {
+	return map[string]place{
+		"command":            {key: "name", yields: Executable},
+		"uninstall_registry": {os: "windows", key: "display_name_prefix", yields: Executable, file: true},
+		"app_bundle":         {os: "darwin", key: "name", yields: Bundle},
+		"flatpak":            {os: "linux", key: "app_id", yields: Executable},
+		"snap":               {os: "linux", key: "name", yields: Executable},
+	}
+})
 
 // versions maps each version source to the one operating system it reads on ("" for any).
-var versions = map[string]string{"pe_resource": "windows", "uninstall_registry": "windows", "plist": "darwin", "none": ""}
+var versions = sync.OnceValue(func() map[string]string {
+	return map[string]string{"pe_resource": "windows", "uninstall_registry": "windows", "plist": "darwin", "none": ""}
+})
 
 // Def is one application on one operating system: what kind of thing it is, where it is looked for in order, where its version is read,
 // and the runtime file it writes while it runs.
@@ -97,11 +104,11 @@ func (d Declaration) Declared() bool {
 
 // gpuLabels names how a sentence names each requires.gpu value. Only NVIDIA: the host's GPU class names the highest-priority vendor
 // present, which answers whether an NVIDIA GPU is here exactly and would not answer it for another vendor beside one.
-var gpuLabels = map[string]string{"nvidia": "an NVIDIA GPU"}
+var gpuLabels = sync.OnceValue(func() map[string]string { return map[string]string{"nvidia": "an NVIDIA GPU"} })
 
 // GPULabel returns how a sentence names a requires.gpu value.
 func GPULabel(gpu string) string {
-	if label, ok := gpuLabels[gpu]; ok {
+	if label, ok := gpuLabels()[gpu]; ok {
 		return label
 	}
 	return "a supported GPU"
@@ -109,15 +116,20 @@ func GPULabel(gpu string) string {
 
 var (
 	// dotted matches a version of dot-separated numbers.
-	dotted = regexp.MustCompile(`^\d+(?:\.\d+)*$`)
+	dotted = lazyRegexp(`^\d+(?:\.\d+)*$`)
 	// endpointPath matches a plain URL path: it is joined onto a loopback address, so it holds no user information, query, fragment,
 	// scheme or space that could move the address elsewhere.
-	endpointPath = regexp.MustCompile(`^/[A-Za-z0-9._~/-]*$`)
+	endpointPath = lazyRegexp(`^/[A-Za-z0-9._~/-]*$`)
 	// keyName matches a field name of a runtime file.
-	keyName = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
+	keyName = lazyRegexp(`^[A-Za-z0-9_.-]+$`)
 	// drive matches a Windows path that starts with a drive letter.
-	drive = regexp.MustCompile(`^[A-Za-z]:[\\/]`)
+	drive = lazyRegexp(`^[A-Za-z]:[\\/]`)
 )
+
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 // Parse reads the app, requires and liveness blocks server name declares, each the decoded YAML or JSON value or nil when absent.
 func Parse(name string, app, requires, liveness any) (Declaration, error) {
@@ -192,8 +204,9 @@ func parseApps(where string, raw any) (map[string]Def, error) {
 		return nil, fmt.Errorf("%s app needs at least one operating system block", where)
 	}
 	out := map[string]Def{}
+	named := families()
 	for _, key := range slices.Sorted(maps.Keys(block)) {
-		family, ok := families[key]
+		family, ok := named[key]
 		if !ok {
 			return nil, fmt.Errorf("%s app names the unknown operating system %q; use linux, darwin or windows", where, key)
 		}
@@ -249,7 +262,7 @@ func parseDef(where, label, family string, raw any) (Def, error) {
 		if kind, _ := text(version["kind"]); kind != "" {
 			def.Version = kind
 		}
-		only, known := versions[def.Version]
+		only, known := versions()[def.Version]
 		switch {
 		case !known:
 			return Def{}, fmt.Errorf("%s %s.version.kind must be none, plist, pe_resource or uninstall_registry", where, label)
@@ -282,18 +295,19 @@ func parseDef(where, label, family string, raw any) (Def, error) {
 			return Def{}, fmt.Errorf("%s %s.liveness.kind must be server_json or none", where, label)
 		}
 		if path, ok := text(live["endpoint_path"]); ok && path != "" {
-			if !endpointPath.MatchString(path) || slices.Contains(strings.Split(path, "/"), "..") {
+			if !endpointPath().MatchString(path) || slices.Contains(strings.Split(path, "/"), "..") {
 				return Def{}, fmt.Errorf("%s %s.liveness.endpoint_path must be a plain path starting with /, without user information, "+
 					"query, scheme or space", where, label)
 			}
 			def.Live.EndpointPath = path
 		}
+		keyPattern := keyName()
 		for key, field := range map[string]*string{"pid_key": &def.Live.PIDKey, "url_key": &def.Live.URLKey, "token_key": &def.Live.TokenKey} {
 			value, _ := text(live[key])
 			if value == "" {
 				continue
 			}
-			if !keyName.MatchString(value) {
+			if !keyPattern.MatchString(value) {
 				return Def{}, fmt.Errorf("%s %s.liveness.%s must be a simple key name", where, label, key)
 			}
 			*field = value
@@ -320,10 +334,10 @@ func parseLocation(where, label, family, presence string, raw any) (Location, er
 		return Location{}, fmt.Errorf("%s %s must be a path or a mapping with a kind", where, label)
 	}
 	kind, _ := text(block["kind"])
-	spec, ok := places[kind]
+	spec, ok := places()[kind]
 	switch {
 	case !ok:
-		return Location{}, fmt.Errorf("%s %s.kind must be one of %s", where, label, strings.Join(slices.Sorted(maps.Keys(places)), ", "))
+		return Location{}, fmt.Errorf("%s %s.kind must be one of %s", where, label, strings.Join(slices.Sorted(maps.Keys(places())), ", "))
 	case spec.os != "" && spec.os != family:
 		return Location{}, fmt.Errorf("%s %s.kind %s is valid only under app.%s", where, label, kind, spec.os)
 	case spec.yields != presence:
@@ -348,7 +362,7 @@ func rooted(location, family string) bool {
 		return true
 	}
 	if family == "windows" {
-		return drive.MatchString(location)
+		return drive().MatchString(location)
 	}
 	return strings.HasPrefix(location, "/")
 }
@@ -379,8 +393,8 @@ func parseRequires(where string, raw any, apps map[string]Def) (Requires, error)
 	var out Requires
 	if block["gpu"] != nil {
 		gpu, ok := block["gpu"].(string)
-		if _, known := gpuLabels[gpu]; !ok || !known {
-			return Requires{}, fmt.Errorf("%s requires.gpu must be one of %s", where, strings.Join(slices.Sorted(maps.Keys(gpuLabels)), ", "))
+		if _, known := gpuLabels()[gpu]; !ok || !known {
+			return Requires{}, fmt.Errorf("%s requires.gpu must be one of %s", where, strings.Join(slices.Sorted(maps.Keys(gpuLabels())), ", "))
 		}
 		out.GPU = gpu
 	}
@@ -396,7 +410,7 @@ func parseRequires(where string, raw any, apps map[string]Def) (Requires, error)
 	}
 	if block["min_version"] != nil {
 		version, ok := block["min_version"].(string)
-		if !ok || !dotted.MatchString(version) {
+		if !ok || !dotted().MatchString(version) {
 			return Requires{}, fmt.Errorf("%s requires.min_version must be a quoted version of dot-separated numbers", where)
 		}
 		if !out.App {
@@ -449,12 +463,13 @@ func parseLive(where string, raw any) (Live, error) {
 		if extra := unknown(fields, "url", "token", "pid"); len(extra) > 0 {
 			return Live{}, fmt.Errorf("%s liveness.fields may name only url, token and pid", where)
 		}
+		keyPattern := keyName()
 		for key, field := range map[string]*string{"url": &out.URLKey, "token": &out.TokenKey, "pid": &out.PIDKey} {
 			if fields[key] == nil {
 				continue
 			}
 			value, ok := text(fields[key])
-			if !ok || !keyName.MatchString(value) {
+			if !ok || !keyPattern.MatchString(value) {
 				return Live{}, fmt.Errorf("%s liveness.fields.%s must be a simple key name", where, key)
 			}
 			*field = value

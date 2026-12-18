@@ -199,6 +199,7 @@ func (a *Agent) Shut(id string) error {
 		return connect.NewError(connect.CodeFailedPrecondition, "That session is open in a window. Close the window to close the session.")
 	}
 	r.halts(hooks.StopClosed)
+	r.holder, r.life.gone = "", ""
 	r.mu.Unlock()
 	a.close(r, "")
 	return nil
@@ -216,6 +217,9 @@ func (a *Agent) ShutIdle(id string) error {
 	watched := len(r.life.clients) > 0
 	working := r.busy || a.heldByWork(r)
 	dropped := !watched && !working && a.ctx.Err() == nil && a.drop(r)
+	if dropped {
+		r.holder, r.life.gone = "", ""
+	}
 	a.mu.Unlock()
 	r.mu.Unlock()
 	switch {

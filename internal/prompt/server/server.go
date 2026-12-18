@@ -46,6 +46,8 @@ func (s *service) Size(ctx context.Context, request *promptv1.SizeRequest) (*pro
 	if err != nil {
 		return nil, err
 	}
+
+	sections = prompt.Sent(sections, env.Unsent)
 	whole := prompt.Join(sections)
 	response := &promptv1.SizeResponse{
 		Platform: env.Platform,

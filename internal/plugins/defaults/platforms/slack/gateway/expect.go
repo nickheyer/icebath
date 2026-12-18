@@ -1,7 +1,6 @@
 package gateway
 
 import (
-	"regexp"
 	"strings"
 
 	"github.com/nickheyer/icebath/v2/internal/gateway"
@@ -9,7 +8,7 @@ import (
 )
 
 // leadingUser matches a user mention (<@U123> or <@U123|name>) that opens a Slack message; <!here> and <#C123> address the room.
-var leadingUser = regexp.MustCompile(`^\s*<@([^>|\s]+)(?:\|[^>]*)?>`)
+var leadingUser = lazyRegexp(`^\s*<@([^>|\s]+)(?:\|[^>]*)?>`)
 
 // expect records whether message, delivered from the Slack text raw, needs a reply. It does when it is a one-to-one direct message, a
 // command, or mentions the app. It does not when it opens by mentioning someone else, when it is a reply in a channel thread that does
@@ -42,7 +41,7 @@ func (a *app) expect(w workspace, message gateway.Message, raw string, command b
 
 // addressedOther reports whether raw opens by mentioning a person other than the app.
 func (a *app) addressedOther(w workspace, raw string) bool {
-	found := leadingUser.FindStringSubmatch(raw)
+	found := leadingUser().FindStringSubmatch(raw)
 	return found != nil && found[1] != w.user && found[1] != a.user
 }
 

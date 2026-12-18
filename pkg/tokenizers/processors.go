@@ -259,7 +259,8 @@ func parsePostProcessor(raw json.RawMessage) (*postProcessor, error) {
 
 // trimOffsets adjusts token offsets to exclude leading and trailing spaces, preserving a single synthetic prefix space.
 func trimOffsets(e *Encoding, tokenOf func(int) string, prefixSpace bool) {
-	space := func(r rune) bool { return r == byteRunes[' '] || unicode.IsSpace(r) }
+	gap := byteRunes()[' ']
+	space := func(r rune) bool { return r == gap || unicode.IsSpace(r) }
 	for i, id := range e.IDs {
 		if e.Special[i] {
 			continue

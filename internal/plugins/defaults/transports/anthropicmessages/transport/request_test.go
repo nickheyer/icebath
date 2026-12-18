@@ -221,3 +221,40 @@ func TestToolHistoryAsTextReadsEveryPart(t *testing.T) {
 		t.Errorf("unexpected output for messages without tool history: %v", out)
 	}
 }
+
+// cloudBase is the default address of the claimant kind.
+const cloudBase = "https://api.cloud-a.test/v1"
+
+// claimant is a mock registrant whose kind claims the hosts under cloud-a.test and, resolved for any address but its default one,
+// declares Vertex AI's variant of the Messages format.
+type claimant struct{}
+
+func (claimant) Specs() []provider.Spec {
+	return []provider.Spec{{Name: "cloud-a", BaseURL: cloudBase, Hostnames: []string{"cloud-a.test"},
+		Resolve: func(spec provider.Spec, _ config.View) provider.Spec {
+			if spec.BaseURL != cloudBase {
+				spec.MessagesPlatform = provider.PlatformVertex
+			}
+			return spec
+		}}}
+}
+
+// TestAClaimingKindIsResolvedForTheRoutesAddress verifies that the kind claiming the address of another kind's route is resolved for
+// that address, so a Messages platform it declares only there applies to the route, and that it declares none at its default address.
+func TestAClaimingKindIsResolvedForTheRoutesAddress(t *testing.T) {
+	c := messagesClient(t, provider.Spec{Name: "custom-b", Mode: provider.ModeAnthropicMessages})
+	c.r.providers.Register(claimant{})
+	for address, want := range map[string]string{
+		"https://region-a.cloud-a.test/v1/projects/p/locations/region-a": onVertex,
+		cloudBase: direct,
+	} {
+		c.route.BaseURL = address
+		spec, hosted := c.kinds(c.r.config)
+		if hosted.Name != "cloud-a" || hosted.BaseURL != address {
+			t.Fatalf("the kind claiming %s is %q at %q, want cloud-a resolved there", address, hosted.Name, hosted.BaseURL)
+		}
+		if got := platform(c.route, spec, hosted); got != want {
+			t.Errorf("a route to %s goes to platform %q, want %q", address, got, want)
+		}
+	}
+}

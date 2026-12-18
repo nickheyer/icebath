@@ -106,7 +106,7 @@ func (p *pool) refresh(ctx context.Context, srv *server, session *mcp.Session, f
 	if err != nil {
 		return time.Now().Add(events.MaxWait)
 	}
-	next := events.Never
+	next := events.Never()
 	for _, sub := range p.m.Subscriptions(p.cfg).Of(srv.name) {
 		if ctx.Err() != nil {
 			return next
@@ -138,7 +138,7 @@ func (p *pool) renew(ctx context.Context, srv *server, session *mcp.Session, rou
 	defer srv.unlock()
 	sub := p.m.Subscriptions(p.cfg).Subscriptions[route]
 	if sub == nil || sub.Paused != "" {
-		return events.Never
+		return events.Never()
 	}
 	kept := keptRoute(router, p.cfg, route)
 	switch {
@@ -147,9 +147,9 @@ func (p *pool) renew(ctx context.Context, srv *server, session *mcp.Session, rou
 		if err := p.m.forget(ctx, p.cfg, route); err != nil {
 			p.warnEvents(srv.name, "failed to remove subscription "+route+" after webhook removal", err)
 		}
-		return events.Never
+		return events.Never()
 	case kept.Disabled:
-		return events.Never
+		return events.Never()
 	}
 	now := time.Now()
 	address, unreachable := router.Address(p.cfg, route)
@@ -167,7 +167,7 @@ func (p *pool) renew(ctx context.Context, srv *server, session *mcp.Session, rou
 			if err := p.m.forget(ctx, p.cfg, route); err != nil {
 				p.warnEvents(srv.name, "failed to remove rejected subscription "+route, err)
 			}
-			return events.Never
+			return events.Never()
 		}
 		if ctx.Err() != nil {
 			return now.Add(events.MinWait)
@@ -187,7 +187,7 @@ func (p *pool) renew(ctx context.Context, srv *server, session *mcp.Session, rou
 	}
 	if !stored {
 		p.releaseAt(ctx, srv, session, sub, address)
-		return events.Never
+		return events.Never()
 	}
 	return due
 }

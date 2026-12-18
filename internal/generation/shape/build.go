@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/nickheyer/icebath/v2/internal/generation"
 )
@@ -35,7 +36,9 @@ const renamed = "field:"
 func Renamed(field string) string { return renamed + field }
 
 // Default aspect ratios mapped from image shape presets.
-var ratios = map[string]string{"landscape": "16:9", "square": "1:1", "portrait": "9:16"}
+var ratios = sync.OnceValue(func() map[string]string {
+	return map[string]string{"landscape": "16:9", "square": "1:1", "portrait": "9:16"}
+})
 
 // Build constructs a provider request payload from ask, adapting to the input schema and learned refusal remedies in facts.
 func (in Input) Build(ask Ask, facts generation.Model) map[string]any {
@@ -143,7 +146,7 @@ func plain(ask Ask, facts generation.Model) map[string]any {
 		out["video_url"] = ask.Video
 	}
 	if ask.Shape != "" {
-		out["aspect_ratio"] = ratios[ask.Shape]
+		out["aspect_ratio"] = ratios()[ask.Shape]
 	}
 	if ask.Ratio != "" {
 		out["aspect_ratio"] = ask.Ratio
@@ -263,9 +266,9 @@ func listOf(addresses []string, item map[string]any) []any {
 
 // size maps shape to the schema's aspect ratio, size preset, or width/height fields.
 func (in Input) size(out map[string]any, shape string, facts generation.Model) {
-	text, ok := ratios[shape]
+	text, ok := ratios()[shape]
 	if !ok {
-		text = ratios["landscape"]
+		text = ratios()["landscape"]
 	}
 	target, _ := ratio(text)
 	if name := in.Aspect(); name != "" {
@@ -466,9 +469,14 @@ func ratio(text string) (float64, bool) {
 }
 
 var (
-	presetRatio = regexp.MustCompile(`(\d+(?:\.\d+)?)[_:x](\d+(?:\.\d+)?)`)
-	pixelsText  = regexp.MustCompile(`(?i)^(\d+(?:\.\d+)?)\s*([pk])$`)
+	presetRatio = lazyRegexp(`(\d+(?:\.\d+)?)[_:x](\d+(?:\.\d+)?)`)
+	pixelsText  = lazyRegexp(`(?i)^(\d+(?:\.\d+)?)\s*([pk])$`)
 )
+
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 // widthHeight reads a WxH size.
 func widthHeight(text string) (int, int, bool) {
@@ -481,10 +489,11 @@ func widthHeight(text string) (int, int, bool) {
 // nearestPreset selects the named size preset with an implied aspect ratio closest to target, or "" if none match.
 func nearestPreset(values []string, target float64) string {
 	best, gap := "", math.Inf(1)
+	ratioPattern := presetRatio()
 	for _, value := range values {
 		lower := strings.ToLower(value)
 		r := 0.0
-		if m := presetRatio.FindStringSubmatch(lower); m != nil {
+		if m := ratioPattern.FindStringSubmatch(lower); m != nil {
 			a, _ := strconv.ParseFloat(m[1], 64)
 			b, _ := strconv.ParseFloat(m[2], 64)
 			if a > 0 && b > 0 {
@@ -530,7 +539,7 @@ func nearestResolution(asked string, values []string) string {
 
 // pixels parses a resolution label such as 720p or 4k into numeric pixel height.
 func pixels(text string) (float64, bool) {
-	m := pixelsText.FindStringSubmatch(strings.TrimSpace(text))
+	m := pixelsText().FindStringSubmatch(strings.TrimSpace(text))
 	if m == nil {
 		return 0, false
 	}

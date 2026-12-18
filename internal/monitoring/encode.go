@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"strings"
+	"sync"
 	"time"
 
 	colllogs "go.opentelemetry.io/proto/otlp/collector/logs/v1"
@@ -219,7 +220,7 @@ func encoded(request proto.Message, asJSON bool) ([]byte, error) {
 }
 
 // idFields lists OTLP JSON fields encoded as hex rather than protobuf base64.
-var idFields = map[string]bool{"traceId": true, "spanId": true, "parentSpanId": true}
+var idFields = sync.OnceValue(func() map[string]bool { return map[string]bool{"traceId": true, "spanId": true, "parentSpanId": true} })
 
 // hexIDs converts base64 trace/span ID fields in OTLP JSON to lowercase hex.
 func hexIDs(body []byte) ([]byte, error) {
@@ -236,8 +237,9 @@ func hexIDs(body []byte) ([]byte, error) {
 	walk = func(node any) {
 		switch node := node.(type) {
 		case map[string]any:
+			ids := idFields()
 			for key, value := range node {
-				if text, ok := value.(string); ok && idFields[key] {
+				if text, ok := value.(string); ok && ids[key] {
 					if raw, err := base64.StdEncoding.DecodeString(text); err == nil {
 						node[key] = strings.ToLower(hex.EncodeToString(raw))
 					}

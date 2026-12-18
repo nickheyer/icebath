@@ -2,7 +2,6 @@ package room
 
 import (
 	"math"
-	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -21,7 +20,7 @@ const (
 )
 
 // hashed matches the hash suffix of a shortened tool name.
-var hashed = regexp.MustCompile(`_[0-9a-f]{8}$`)
+var hashed = lazyRegexp(`_[0-9a-f]{8}$`)
 
 // SharedTool returns name as the shared room log records it. A namespaced name (family__server__tool) drops the server, which comes
 // from the member's own configuration, and a shortened name with a hash suffix keeps only its family. Other names pass unchanged.
@@ -30,7 +29,7 @@ func SharedTool(name string) string {
 	switch {
 	case !ok || family == "":
 		return name
-	case len(name) == shortened && hashed.MatchString(name):
+	case len(name) == shortened && hashed().MatchString(name):
 		return family + namespace + "tool"
 	}
 	if at := strings.LastIndex(rest, namespace); at >= 0 {

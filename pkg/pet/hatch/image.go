@@ -25,8 +25,11 @@ func decode(data []byte) (*image.NRGBA, error) {
 	if err != nil {
 		return nil, err
 	}
-	if width <= 0 || height <= 0 || int64(width)*int64(height) > pet.MaxPixels {
-		return nil, fmt.Errorf("image dimensions %dx%d exceed %d-pixel limit", width, height, pet.MaxPixels)
+	if width <= 0 || height <= 0 {
+		return nil, fmt.Errorf("image: invalid size %dx%d", width, height)
+	}
+	if int64(width)*int64(height) > pet.MaxPixels {
+		return nil, fmt.Errorf("image: %dx%d is larger than the %d-pixel limit", width, height, pet.MaxPixels)
 	}
 	img, _, err := pictures.Read(data, pet.MaxPixels)
 	if err != nil {

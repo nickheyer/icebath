@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/credentials"
@@ -122,8 +123,8 @@ func Refused(failure *provider.APIError, label, model, auth, suggestion string) 
 		}
 	default:
 		body = label + " refused the request, and retrying won't help. Pick another model with /model, or see the details in /logs."
-		if words, ok := refusals[reason]; ok {
-			body = words(label, model)
+		if words, ok := refusal(reason, label, model); ok {
+			body = words
 		}
 		if reason == provider.ReasonModelNotFound && strings.TrimSpace(suggestion) != "" {
 			body += " If you typed the name yourself, it may be missing its vendor prefix: did you mean " + strings.TrimSpace(suggestion) + "?"
@@ -159,67 +160,57 @@ func limitReset(reason provider.Reason, failure *provider.APIError, now time.Tim
 	return Resets(now.Add(wait), now)
 }
 
-// Refusal messages keyed by non-retryable provider.Reason.
-var refusals = map[provider.Reason]func(label, model string) string{
-	provider.ReasonReasoningConfig: func(label, model string) string {
+// refusal returns the refusal message for a non-retryable provider.Reason, and reports whether the reason has its own message.
+func refusal(reason provider.Reason, label, model string) (string, bool) {
+	switch reason {
+	case provider.ReasonReasoningConfig:
 		return label + " refused the reasoning effort set for " + model + ". Pick a supported effort with /reasoning, or change the effort " +
-			"for that task in /settings."
-	},
-	provider.ReasonModelNotFound: func(label, model string) string {
-		return label + " does not have the model " + model + ". Pick another model with /model."
-	},
-	provider.ReasonFormat: func(label, model string) string {
+			"for that task in /settings.", true
+	case provider.ReasonModelNotFound:
+		return label + " does not have the model " + model + ". Pick another model with /model.", true
+	case provider.ReasonFormat:
 		return label + " refused this request as malformed, so the model did not answer. Start a new session with /new, or pick another " +
-			"model with /model. If it keeps happening, run /doctor."
-	},
-	provider.ReasonRoleAlternation: func(label, model string) string {
+			"model with /model. If it keeps happening, run /doctor.", true
+	case provider.ReasonRoleAlternation:
 		return label + " needs your messages and the model's to take strict turns, and it refused the shape of this session. Start a new " +
-			"session with /new, or pick another model with /model."
-	},
-	provider.ReasonCertificate: func(label, model string) string {
+			"session with /new, or pick another model with /model.", true
+	case provider.ReasonCertificate:
 		return "icebath could not verify the security certificate of " + label + ", so the connection was refused. A company proxy or an " +
-			"outdated certificate store on this computer is the usual cause. See the details in /logs, or pick another provider with /model."
-	},
-	provider.ReasonPolicyBlocked: func(label, model string) string {
+			"outdated certificate store on this computer is the usual cause. See the details in /logs, or pick another provider with " +
+			"/model.", true
+	case provider.ReasonPolicyBlocked:
 		return label + " refused this request because of a policy on your account, such as its data or privacy settings or a block the " +
 			"model's upstream provider placed on the account, so the model did not answer and retrying won't help. Check the account with " +
-			"the provider, or pick another model with /model."
-	},
-	provider.ReasonDataPolicy: func(label, model string) string {
+			"the provider, or pick another model with /model.", true
+	case provider.ReasonDataPolicy:
 		return "This session contains content restricted by data-use limits, and " + model + " on " + label +
 			" is not permitted, so nothing was sent. Pick another model with /model, or start a new session with /new. Sending it again " +
-			"here is refused the same way."
-	},
-	provider.ReasonUpstreamBlocked: func(label, model string) string {
+			"here is refused the same way.", true
+	case provider.ReasonUpstreamBlocked:
 		return "A firewall or proxy in front of " + label + " blocked the request before it reached the model, so your key is probably " +
 			"fine. Set a custom User-Agent with /settings extra headers, check the proxy or firewall rules, or pick another provider with " +
-			"/model."
-	},
-	provider.ReasonRegionBlocked: func(label, model string) string {
+			"/model.", true
+	case provider.ReasonRegionBlocked:
 		return label + " does not serve requests from the region this one came from, so " + model + " can't be reached from here. Your " +
-			"key is fine. Pick a provider that serves your region with /model."
-	},
-	provider.ReasonGuardrail: func(label, model string) string {
+			"key is fine. Pick a provider that serves your region with /model.", true
+	case provider.ReasonGuardrail:
 		return label + "'s prompt injection guard refused this request before it reached any model, so the key is fine. The guard reads " +
 			"the entire request, tool output included, and retrying won't help. Change the guard or allow the phrase it matched in the " +
-			"provider account's settings. The matched patterns are in the provider message below."
-	},
-	provider.ReasonBilling: func(label, model string) string {
+			"provider account's settings. The matched patterns are in the provider message below.", true
+	case provider.ReasonBilling:
 		return label + " reports the account is out of credit or usage for " + model + ", so retrying won't help until it has room again. " +
-			"Add credit with the provider, or pick another model with /model."
-	},
-	provider.ReasonEntitlement: func(label, model string) string {
+			"Add credit with the provider, or pick another model with /model.", true
+	case provider.ReasonEntitlement:
 		return label + " does not let this account use " + model + ". Pick another model with /model, or use an account that may in " +
-			"/providers."
-	},
-	provider.ReasonImageTooLarge: func(label, model string) string {
+			"/providers.", true
+	case provider.ReasonImageTooLarge:
 		return "The request was still over the size limit of " + label + " after its images were shrunk. Send smaller images, or pick " +
-			"another model with /model."
-	},
-	provider.ReasonImageCorrupt: func(label, model string) string {
+			"another model with /model.", true
+	case provider.ReasonImageCorrupt:
 		return label + " could not read an image in the request. Send the image again in another format, or pick another model with " +
-			"/model."
-	},
+			"/model.", true
+	}
+	return "", false
 }
 
 // Filtered formats a content-policy refusal message with recovery advice and the provider's text.
@@ -242,89 +233,81 @@ type Fields struct {
 
 // Site formats an agent-loop failure message for code, or returns "" if code has no template.
 func Site(code Code, fields Fields) string {
-	words, ok := sites[code]
+	fields.Model, fields.Label = cmp.Or(strings.TrimSpace(fields.Model), "the model"), cmp.Or(strings.TrimSpace(fields.Label), "The provider")
+	text, ok := site(code, fields)
 	if !ok {
 		return ""
 	}
-	fields.Model, fields.Label = cmp.Or(strings.TrimSpace(fields.Model), "the model"), cmp.Or(strings.TrimSpace(fields.Label), "The provider")
-	text := words(fields)
-	if detail := strings.TrimSpace(fields.Detail); detail != "" && detailed[code] {
+	if detail := strings.TrimSpace(fields.Detail); detail != "" && detailed(code) {
 		text += "\n\nDetails: " + detail
 	}
 	return text
 }
 
-// Codes that append Fields.Detail to the end of the formatted message.
-var detailed = map[Code]bool{Invalid: true, Loop: true, LocalError: true, Host: true}
+// detailed reports whether code appends Fields.Detail to the end of the formatted message.
+func detailed(code Code) bool {
+	switch code {
+	case Invalid, Loop, LocalError, Host:
+		return true
+	}
+	return false
+}
 
-// Message templates for internal agent-loop failures.
-var sites = map[Code]func(f Fields) string{
-	Overflow: func(f Fields) string {
+// site fills the message template for an internal agent-loop failure code with f, and reports whether the code has a template.
+func site(code Code, f Fields) (string, bool) {
+	switch code {
+	case Overflow:
 		return "This session has grown too long for " + f.Model + ", and icebath couldn't summarize enough of it. Start a new session with " +
-			"/new, which keeps this one, or try /compress again.\nA model with a bigger context window also works."
-	},
-	TooLarge: func(f Fields) string {
+			"/new, which keeps this one, or try /compress again.\nA model with a bigger context window also works.", true
+	case TooLarge:
 		return "This session, including its attachments, is too large to send to " + f.Model + ", and icebath couldn't shrink it enough. " +
-			"Start a new session with /new, which keeps this one, or try /compress again."
-	},
-	CompressionOff: func(f Fields) string {
+			"Start a new session with /new, which keeps this one, or try /compress again.", true
+	case CompressionOff:
 		return "This session is too long for " + f.Model + ", and Shorten long sessions is disabled (enable it in /settings shorten long " +
-			"sessions). Type /compress to summarize it now, /new to start a new session, or pick a model with a bigger context window."
-	},
-	ServerRejected: func(f Fields) string {
+			"sessions). Type /compress to summarize it now, /new to start a new session, or pick a model with a bigger context window.", true
+	case ServerRejected:
 		return "The model server refused this request as too large, though the session only uses about " + strs.Thousands(f.Tokens) +
 			" out of the " + strs.Thousands(f.Window) + " tokens that icebath expects " + f.Model + " to read, so summarizing would not " +
 			"help. Another request on the same server may have been using its room, or the server runs " + f.Model + " with a smaller " +
-			"context window.\nWait a moment and send /retry. If it keeps happening, check the context size set on the server."
-	},
-	Truncated: func(f Fields) string {
+			"context window.\nWait a moment and send /retry. If it keeps happening, check the context size set on the server.", true
+	case Truncated:
 		return "The model's reply was cut off at its output limit before it finished, so icebath did not run the unfinished action. " +
-			"Nothing changed. Send “continue”, ask for the work in smaller steps, or raise the model's output limit."
-	},
-	Unreported: func(f Fields) string {
+			"Nothing changed. Send “continue”, ask for the work in smaller steps, or raise the model's output limit.", true
+	case Unreported:
 		return "The model's action arrived cut off partway through, so icebath did not run it and nothing changed. The model did not " +
 			"report reaching its output limit, so a dropped connection or a provider or proxy cutting the reply short is the likely cause. " +
-			"Send /retry, and if it keeps happening, ask for the work in smaller steps."
-	},
-	DroppedCall: func(f Fields) string {
+			"Send /retry, and if it keeps happening, ask for the work in smaller steps.", true
+	case DroppedCall:
 		return "The connection to " + f.Label + " kept dropping while the model wrote a large action, so nothing ran. Check your network " +
-			"and send /retry. Asking for the file in smaller parts also helps."
-	},
-	ClosedCall: func(f Fields) string {
+			"and send /retry. Asking for the file in smaller parts also helps.", true
+	case ClosedCall:
 		return f.Label + " kept closing the stream before the model finished writing its action, without reporting an error, so nothing " +
 			"ran. The provider or a proxy in front of it is likely cutting long replies short. Send /retry, or ask for the work in smaller " +
-			"steps."
-	},
-	Invalid: func(f Fields) string {
+			"steps.", true
+	case Invalid:
 		times := strs.Count(max(f.Tries, 1), "time")
-		return f.Label + " sent back an empty or broken reply " + times + ", so it is probably overloaded or limiting requests. " + nextRetry
-	},
-	Loop: func(f Fields) string {
-		return "icebath hit repeated errors and stopped this reply so it would not keep retrying. " + nextLoop
-	},
-	LocalError: func(f Fields) string {
-		return "icebath hit an internal error while handling the model's reply and stopped this reply. " + nextLoop
-	},
-	Shutdown: func(f Fields) string {
-		return "icebath was shutting down and stopped this reply. Your session is saved: reopen it and send your message again."
-	},
-	NoSummary: func(f Fields) string {
+		return f.Label + " sent back an empty or broken reply " + times + ", so it is probably overloaded or limiting requests. " +
+			nextRetry, true
+	case Loop:
+		return "icebath hit repeated errors and stopped this reply so it would not keep retrying. " + nextLoop, true
+	case LocalError:
+		return "icebath hit an internal error while handling the model's reply and stopped this reply. " + nextLoop, true
+	case Shutdown:
+		return "icebath was shutting down and stopped this reply. Your session is saved: reopen it and send your message again.", true
+	case NoSummary:
 		return "I ran out of steps for this reply after " + strs.Count(max(f.Limit, 1), "model call") + " before finishing, and couldn't " +
-			"write a summary. Send “continue” to keep going, or raise Max steps under Agent in /settings."
-	},
-	Busy: func(f Fields) string {
-		return "This session is busy with another reply, so this message did not start. Send it again once that reply ends."
-	},
-	Backend: func(f Fields) string {
-		return "The connection to icebath dropped while this reply ran. Your session is saved: reconnect and send your message again."
-	},
-	Host: func(f Fields) string {
-		return "icebath failed while running this reply. Send your message again, and if it keeps failing, run /doctor."
-	},
-	Persistence: func(f Fields) string {
+			"write a summary. Send “continue” to keep going, or raise Max steps under Agent in /settings.", true
+	case Busy:
+		return "This session is busy with another reply, so this message did not start. Send it again once that reply ends.", true
+	case Backend:
+		return "The connection to icebath dropped while this reply ran. Your session is saved: reconnect and send your message again.", true
+	case Host:
+		return "icebath failed while running this reply. Send your message again, and if it keeps failing, run /doctor.", true
+	case Persistence:
 		return "icebath couldn't save this session, so it stopped rather than lose your messages. Send your message again, and if it keeps " +
-			"failing, run /doctor to check storage."
-	},
+			"failing, run /doctor to check storage.", true
+	}
+	return "", false
 }
 
 // Resets formats the rate-limit reset time and rounded-up remaining wait, or returns "" if at has passed.
@@ -363,22 +346,26 @@ func wait(left time.Duration) string {
 	return fmt.Sprintf("%dm", minutes)
 }
 
-// Label returns the short status line for a refusal reason, or false if none is defined.
+// Label returns the short status line for a non-retryable refusal reason, or false if none is defined.
 func Label(reason provider.Reason) (string, bool) {
-	label, ok := labels[reason]
-	return label, ok
-}
-
-// Short status lines for non-retryable refusal reasons.
-var labels = map[provider.Reason]string{
-	provider.ReasonReasoningConfig: "The provider refused the reasoning effort. Pick an effort it offers.",
-	provider.ReasonContentPolicy:   "The provider's safety filter refused this request.",
-	provider.ReasonUpstreamBlocked: "A firewall or proxy in front of the provider blocked this request.",
-	provider.ReasonRegionBlocked: "The provider does not serve requests from your region for this model. The key was accepted: pick a " +
-		"provider that serves your region with /model.",
-	provider.ReasonGuardrail:     "The provider's prompt injection guard refused this request.",
-	provider.ReasonCertificate:   "The provider's security certificate could not be verified.",
-	provider.ReasonImageTooLarge: "The request was still over the provider's size limit after its images were shrunk.",
+	switch reason {
+	case provider.ReasonReasoningConfig:
+		return "The provider refused the reasoning effort. Pick an effort it offers.", true
+	case provider.ReasonContentPolicy:
+		return "The provider's safety filter refused this request.", true
+	case provider.ReasonUpstreamBlocked:
+		return "A firewall or proxy in front of the provider blocked this request.", true
+	case provider.ReasonRegionBlocked:
+		return "The provider does not serve requests from your region for this model. The key was accepted: pick a provider that serves " +
+			"your region with /model.", true
+	case provider.ReasonGuardrail:
+		return "The provider's prompt injection guard refused this request.", true
+	case provider.ReasonCertificate:
+		return "The provider's security certificate could not be verified.", true
+	case provider.ReasonImageTooLarge:
+		return "The request was still over the provider's size limit after its images were shrunk.", true
+	}
+	return "", false
 }
 
 // told extracts and masks the provider error message, stripping any leading HTTP status prefix.
@@ -398,13 +385,32 @@ func bare(failure *provider.APIError) string {
 	return text
 }
 
-// Fallback reason mapping by ErrorKind when no specific Reason is set.
-var kindReasons = map[provider.ErrorKind]provider.Reason{
-	provider.ErrAuth: provider.ReasonAuth, provider.ErrRateLimit: provider.ReasonRateLimit, provider.ErrQuota: provider.ReasonBilling,
-	provider.ErrContextOverflow: provider.ReasonContextOverflow, provider.ErrModelNotFound: provider.ReasonModelNotFound,
-	provider.ErrServer: provider.ReasonServerError, provider.ErrNetwork: provider.ReasonTimeout,
-	provider.ErrContentFilter: provider.ReasonContentPolicy, provider.ErrEmptyResponse: provider.ReasonEmpty,
-	provider.ErrInvalidRequest: provider.ReasonFormat,
+// kindReason returns the fallback Reason for an ErrorKind, used when no specific Reason is set, and reports whether the kind has a
+// fallback.
+func kindReason(kind provider.ErrorKind) (provider.Reason, bool) {
+	switch kind {
+	case provider.ErrAuth:
+		return provider.ReasonAuth, true
+	case provider.ErrRateLimit:
+		return provider.ReasonRateLimit, true
+	case provider.ErrQuota:
+		return provider.ReasonBilling, true
+	case provider.ErrContextOverflow:
+		return provider.ReasonContextOverflow, true
+	case provider.ErrModelNotFound:
+		return provider.ReasonModelNotFound, true
+	case provider.ErrServer:
+		return provider.ReasonServerError, true
+	case provider.ErrNetwork:
+		return provider.ReasonTimeout, true
+	case provider.ErrContentFilter:
+		return provider.ReasonContentPolicy, true
+	case provider.ErrEmptyResponse:
+		return provider.ReasonEmpty, true
+	case provider.ErrInvalidRequest:
+		return provider.ReasonFormat, true
+	}
+	return "", false
 }
 
 // ReasonOf returns the explicit failure Reason, falling back to its ErrorKind mapping or ReasonUnknown.
@@ -415,14 +421,19 @@ func ReasonOf(failure *provider.APIError) provider.Reason {
 	if failure.Reason != "" {
 		return failure.Reason
 	}
-	if reason, ok := kindReasons[failure.Kind]; ok {
+	if reason, ok := kindReason(failure.Kind); ok {
 		return reason
 	}
 	return provider.ReasonUnknown
 }
 
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
+
 // droppingWords matches error strings indicating a proxy, CDN, or network mid-stream disconnect.
-var droppingWords = regexp.MustCompile(`(?i)connection lost|connection reset|connection closed|network connection|network error|terminated`)
+var droppingWords = lazyRegexp(`(?i)connection lost|connection reset|connection closed|network connection|network error|terminated`)
 
 // dropping reports whether a zero-status APIError looks like a mid-stream connection drop.
 func dropping(failure *provider.APIError) bool {
@@ -433,5 +444,5 @@ func dropping(failure *provider.APIError) bool {
 	if failure.Err != nil {
 		text += " " + failure.Err.Error()
 	}
-	return droppingWords.MatchString(text)
+	return droppingWords().MatchString(text)
 }

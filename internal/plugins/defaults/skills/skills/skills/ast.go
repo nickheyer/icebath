@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/pyast"
@@ -23,24 +24,33 @@ type deepFinding struct {
 }
 
 // deepSkipped lists Python directories excluded from the deep scan.
-var deepSkipped = map[string]bool{"__pycache__": true, ".venv": true, "venv": true, "node_modules": true}
+var deepSkipped = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{"__pycache__": true, ".venv": true, "venv": true, "node_modules": true}
+})
 
 // pyKeywords lists Python keywords, which cannot precede a call or subscript.
-var pyKeywords = map[string]bool{
-	"False": true, "None": true, "True": true, "and": true, "as": true, "assert": true, "async": true, "await": true, "break": true, "class": true,
-	"continue": true, "def": true, "del": true, "elif": true, "else": true, "except": true, "finally": true, "for": true, "from": true,
-	"global": true, "if": true, "import": true, "in": true, "is": true, "lambda": true, "nonlocal": true, "not": true, "or": true, "pass": true,
-	"raise": true, "return": true, "try": true, "while": true, "with": true, "yield": true,
+var pyKeywords = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{
+		"False": true, "None": true, "True": true, "and": true, "as": true, "assert": true, "async": true, "await": true, "break": true,
+		"class": true, "continue": true, "def": true, "del": true, "elif": true, "else": true, "except": true, "finally": true, "for": true,
+		"from": true, "global": true, "if": true, "import": true, "in": true, "is": true, "lambda": true, "nonlocal": true, "not": true,
+		"or": true, "pass": true, "raise": true, "return": true, "try": true, "while": true, "with": true, "yield": true,
+	}
+})
+
+// dynamicCall names the positional argument a builtin takes a module or attribute name from and the finding raised for a computed one.
+type dynamicCall struct {
+	arg             int
+	id, description string
 }
 
 // dynamicCalls maps builtin functions that load code or read attributes by name to their checked positional argument index.
-var dynamicCalls = map[string]struct {
-	arg             int
-	id, description string
-}{
-	"__import__": {0, "dynamic_import_computed", "__import__ with non-literal module name"},
-	"getattr":    {1, "dynamic_getattr", "getattr with non-literal attribute name"},
-}
+var dynamicCalls = sync.OnceValue(func() map[string]dynamicCall {
+	return map[string]dynamicCall{
+		"__import__": {0, "dynamic_import_computed", "__import__ with non-literal module name"},
+		"getattr":    {1, "dynamic_getattr", "getattr with non-literal attribute name"},
+	}
+})
 
 func importlib(name string) bool {
 	return name == "importlib" || strings.HasPrefix(name, "importlib.")
@@ -161,7 +171,7 @@ func (c deepCode) primaryEnd(i int) bool {
 	}
 	switch t := c.tokens[i]; t.Kind {
 	case pyast.Name:
-		return !pyKeywords[t.Text] || t.Text == "None" || t.Text == "True" || t.Text == "False"
+		return !pyKeywords()[t.Text] || t.Text == "None" || t.Text == "True" || t.Text == "False"
 	case pyast.String, pyast.Number, pyast.FStringEnd, pyast.TStringEnd:
 		return true
 	case pyast.Op:
@@ -234,7 +244,7 @@ func (c deepCode) single(from, to int) bool {
 		t := c.tokens[i]
 		switch {
 		case t.Kind == pyast.Name:
-			if pyKeywords[t.Text] && t.Text != "None" && t.Text != "True" && t.Text != "False" {
+			if pyKeywords()[t.Text] && t.Text != "None" && t.Text != "True" && t.Text != "False" {
 				return false
 			}
 		case t.Kind == pyast.String, t.Kind == pyast.Number, c.op(i, "."), c.op(i, "..."):
@@ -256,7 +266,7 @@ func (c deepCode) target(k int) (attr, name string) {
 	j := k - 1
 	for {
 		switch t := c.tokens[j]; {
-		case t.Kind == pyast.Name && !pyKeywords[t.Text]:
+		case t.Kind == pyast.Name && !pyKeywords()[t.Text]:
 			if c.op(j-1, ".") {
 				return t.Text, ""
 			}
@@ -327,7 +337,7 @@ func (c deepCode) positional(open, close int) [][2]int {
 // dotted parses a dotted import name starting at i and returns the name and the next token index.
 func (c deepCode) dotted(i int) (string, int) {
 	var parts []string
-	for i < len(c.tokens) && c.tokens[i].Kind == pyast.Name && !pyKeywords[c.tokens[i].Text] {
+	for i < len(c.tokens) && c.tokens[i].Kind == pyast.Name && !pyKeywords()[c.tokens[i].Text] {
 		parts = append(parts, c.tokens[i].Text)
 		if !c.op(i+1, ".") {
 			i++
@@ -396,7 +406,7 @@ func deepTokens(tokens []pyast.Token, rel string) []deepFinding {
 			attr, name := c.target(i)
 			if attr == "import_module" {
 				add(c.primaryStart(i-1), "dynamic_import", "importlib.import_module(), which loads arbitrary modules at runtime")
-			} else if call, known := dynamicCalls[name]; known {
+			} else if call, known := dynamicCalls()[name]; known {
 				if args := c.positional(i, close); len(args) > call.arg && !c.constant(args[call.arg][0], args[call.arg][1]) {
 					add(c.primaryStart(i-1), call.id, call.description)
 				}
@@ -443,7 +453,7 @@ func deepScan(path string) []deepFinding {
 	var files []string
 	for _, rel := range walkFiles(path) {
 		parts := strings.Split(rel, "/")
-		if strings.HasSuffix(rel, ".py") && !slices.ContainsFunc(parts[:len(parts)-1], func(p string) bool { return deepSkipped[p] }) {
+		if strings.HasSuffix(rel, ".py") && !slices.ContainsFunc(parts[:len(parts)-1], func(p string) bool { return deepSkipped()[p] }) {
 			files = append(files, rel)
 		}
 	}

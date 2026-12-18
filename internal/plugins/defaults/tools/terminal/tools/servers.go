@@ -4,6 +4,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
 	lex "github.com/nickheyer/icebath/v2/internal/approvals/shell"
 )
@@ -14,35 +15,39 @@ import (
 // wrapper (`runner-a uvicorn`) is still refused, so the closed set is the excuse list, never a launcher list. An excuse can only turn
 // a refusal into a run; nothing here refuses a command the patterns do not match.
 
+// The patterns below are compiled on first use.
 var (
 	// Separators between the segments of one command.
-	segmentSplit = regexp.MustCompile(`[;&|\n]+`)
+	segmentSplit = lazyRegexp(`[;&|\n]+`)
 	// File descriptor redirects (`2>&1`, `&>log`), which are no separators.
-	fdRedirect = regexp.MustCompile(`\d*[<>]&(?:\d+|-)?|&>>?`)
+	fdRedirect = lazyRegexp(`\d*[<>]&(?:\d+|-)?|&>>?`)
 	// A redirect to /dev/null, which writes no file the next segment could run.
-	nullRedirect = regexp.MustCompile(`\d*>>?\s*/dev/null`)
+	nullRedirect = lazyRegexp(`\d*>>?\s*/dev/null`)
 	// The end of a flag glued to a redirect or a closer (`-f>out.txt`, `--follow)`).
-	flagEnd = regexp.MustCompile(`[>)}]`)
+	flagEnd = lazyRegexp(`[>)}]`)
 	// An environment assignment before a command.
-	envAssignment = regexp.MustCompile(`^[A-Za-z_]\w*=`)
+	envAssignment = lazyRegexp(`^[A-Za-z_]\w*=`)
 	// A duration argument, as sleep and timeout take one.
-	durationWord = regexp.MustCompile(`^\d+(?:\.\d+)?[smhd]?$`)
+	durationWord = lazyRegexp(`^\d+(?:\.\d+)?[smhd]?$`)
 	// A Python interpreter's name.
-	pythonName = regexp.MustCompile(`^(?:python[\d.]*|py)$`)
+	pythonName = lazyRegexp(`^(?:python[\d.]*|py)$`)
 )
 
 // maxExcusable is the segment count past which nothing is excused, which bounds the cost of a pathological command.
 const maxExcusable = 2000
 
-// wordSet builds a lookup set from space-separated words.
-func wordSet(words string) map[string]bool {
-	set := map[string]bool{}
-	for _, word := range strings.Fields(words) {
-		set[word] = true
-	}
-	return set
+// wordSet returns an accessor that builds a lookup set from space-separated words on first use and returns the same set on every call.
+func wordSet(words string) func() map[string]bool {
+	return sync.OnceValue(func() map[string]bool {
+		set := map[string]bool{}
+		for _, word := range strings.Fields(words) {
+			set[word] = true
+		}
+		return set
+	})
 }
 
+// Word sets the excuse checks read, each built on first use, and the folders of system programs.
 var (
 	logFollowers           = wordSet("tail docker docker-compose podman nerdctl kubectl oc journalctl")
 	packagePlainOptions    = wordSet("-q --quiet -y --yes -g --global -v --verbose --no-cache --no-cache-dir --no-input --disable-pip-version-check")
@@ -82,12 +87,13 @@ func hasFlag(args []string, short string, long ...string) bool {
 // gitRunsCommand reports git forms that execute a command named in their arguments. Options before the subcommand are git's own
 // (`-c alias.x=!cmd`); after it they belong to the subcommand (`switch -c name`).
 func gitRunsCommand(args []string) bool {
+	plain := gitPlainGlobals()
 	i := 0
 	for i < len(args) && strings.HasPrefix(args[i], "-") {
 		switch {
 		case args[i] == "-C":
 			i += 2
-		case gitPlainGlobals[args[i]]:
+		case plain[args[i]]:
 			i++
 		default:
 			// `-c alias.x=!cmd`, or an option this walk cannot place.
@@ -113,23 +119,28 @@ func gitRunsCommand(args []string) bool {
 	return false
 }
 
-// dataExceptions lists data commands that stop being data when an argument makes them run a command or never exit.
-var dataExceptions = map[string]func(args []string) bool{
-	"find": func(args []string) bool {
+// dataException reports whether args make data command word stop being data: an argument makes it run a command or never exit.
+func dataException(word string, args []string) bool {
+	switch word {
+	case "find":
 		return slices.ContainsFunc(args, func(a string) bool { return a == "-exec" || a == "-execdir" || a == "-ok" || a == "-okdir" })
-	},
-	// `--f...` can only abbreviate `--follow` among tail's long options.
-	"tail": func(args []string) bool {
+	case "tail":
+		// `--f...` can only abbreviate `--follow` among tail's long options.
 		return hasFlag(args, "fF") || slices.ContainsFunc(args, func(a string) bool { return strings.HasPrefix(a, "--f") })
-	},
-	"git":  gitRunsCommand,
-	"fd":   func(args []string) bool { return hasFlag(args, "xX", "--exec", "--exec-batch") },
-	"rg":   func(args []string) bool { return hasFlag(args, "", "--pre", "--hostname-bin") },
-	"ag":   func(args []string) bool { return hasFlag(args, "", "--pager") },
-	"sort": func(args []string) bool { return hasFlag(args, "", "--compress-program") },
-	"tar": func(args []string) bool {
+	case "git":
+		return gitRunsCommand(args)
+	case "fd":
+		return hasFlag(args, "xX", "--exec", "--exec-batch")
+	case "rg":
+		return hasFlag(args, "", "--pre", "--hostname-bin")
+	case "ag":
+		return hasFlag(args, "", "--pager")
+	case "sort":
+		return hasFlag(args, "", "--compress-program")
+	case "tar":
 		return slices.Contains(args, "-I") || hasFlag(args, "", "--to-command", "--checkpoint-action", "--use-compress-program")
-	},
+	}
+	return false
 }
 
 // baseName returns the part of a path after its last slash.
@@ -156,21 +167,27 @@ type segmentRead struct {
 }
 
 // detachers detach a command from the terminal (nohup, setsid) or disown a running shell job, keyed by approvals-reader wrapper name.
-var detachers = wordSet("nohup setsid disown")
+var detachers = []string{"nohup", "setsid", "disown"}
 
 // detacher reports whether word resolves to a detacher under any path or spelling recognized by the approvals reader.
 func detacher(word string) bool {
 	name, _ := lex.WrapperName(word)
-	return detachers[name]
+	return slices.Contains(detachers, name)
 }
 
-// Command and process substitution openers that execute embedded commands.
-var substitutionStarts = strings.NewReplacer("$(", ";", "<(", ";", ">(", ";")
+// openSubstitutions turns each command and process substitution opener into a segment separator, so the command it embeds starts a
+// segment. No opener overlaps another or forms again from a replacement, so replacing them one after another matches a single pass.
+func openSubstitutions(command string) string {
+	for _, opener := range []string{"$(", "<(", ">("} {
+		command = strings.ReplaceAll(command, opener, ";")
+	}
+	return command
+}
 
 // detaches reports whether an unquoted command invokes a detacher directly, inside a substitution, or behind wrappers and shell strings.
 // Falls back to scanning raw tokens if the approvals reader exceeds its limits.
 func detaches(unquoted string) bool {
-	s := splitSegments(substitutionStarts.Replace(unquoted))
+	s := splitSegments(openSubstitutions(unquoted))
 	l := lex.New(unquoted)
 	for _, text := range s.texts {
 		read := segmentRead{l: l, seen: map[string]bool{}}
@@ -190,13 +207,14 @@ func detaches(unquoted string) bool {
 // tokens reads the command a token list runs, past group openers, keywords and environment assignments (see word), and reports whether
 // the list holds a command.
 func (s *segmentRead) tokens(tokens []string) bool {
+	keyword, assignment := keywords(), envAssignment()
 	for i, token := range tokens {
 		word := strings.ToLower(strings.TrimLeft(token, "({"))
 		if slices.ContainsFunc(systemBins, func(dir string) bool { return strings.HasPrefix(word, dir) }) && !strings.Contains(word, "..") {
 			word = baseName(word)
 		}
 		// An empty word is a spaced group opener: `( grep vite x )`.
-		if word == "" || keywords[word] || envAssignment.MatchString(token) {
+		if word == "" || keyword[word] || assignment.MatchString(token) {
 			continue
 		}
 		s.word(word, tokens[i+1:])
@@ -270,12 +288,13 @@ func (s *segmentRead) handsOn(word string, args []string) bool {
 // viteOneShot reports `vite build` or `vite optimize` with vite itself as the command (`nodemon --exec vite build` is not) and no watch
 // flag, since a watched build never exits.
 func viteOneShot(words []string) bool {
+	launchers, assignment := viteLaunchers(), envAssignment()
 	for i := 0; i+1 < len(words); i++ {
 		if words[i][strings.LastIndexAny(words[i], `/\`)+1:] != "vite" || words[i+1] != "build" && words[i+1] != "optimize" {
 			continue
 		}
 		for _, w := range words[:i] {
-			if !viteLaunchers[w] && !strings.HasPrefix(w, "-") && !envAssignment.MatchString(w) {
+			if !launchers[w] && !strings.HasPrefix(w, "-") && !assignment.MatchString(w) {
 				return false
 			}
 		}
@@ -298,9 +317,10 @@ func boundedServer(word string, args, tokens []string) bool {
 
 // skipOptions returns the index of the first argument past leading options, a value flag of compose taking its value too.
 func skipOptions(args []string) int {
+	valued := composeValueFlags()
 	i := 0
 	for i < len(args) && strings.HasPrefix(args[i], "-") {
-		if composeValueFlags[args[i]] {
+		if valued[args[i]] {
 			i += 2
 		} else {
 			i++
@@ -332,39 +352,40 @@ func dataCommand(word string, args []string) bool {
 	case word == "command":
 		return len(args) > 0 && (args[0] == "-v" || args[0] == "-V")
 	case word == "uv" && len(args) > 0 && args[0] == "pip",
-		pythonName.MatchString(baseName(word)) && len(args) > 1 && args[0] == "-m" && args[1] == "pip":
+		pythonName().MatchString(baseName(word)) && len(args) > 1 && args[0] == "-m" && args[1] == "pip":
 		args = args[slices.Index(args, "pip")+1:]
-	case !packageTools[word]:
-		runs := dataExceptions[word]
-		return dataCommands[word] && (runs == nil || !runs(args))
+	case !packageTools()[word]:
+		return dataCommands()[word] && !dataException(word, args)
 	}
 	// Only options known to take no value may precede the subcommand: after any other, a "subcommand" may be that option's value
 	// (`npm --prefix install run dev`).
+	plain := packagePlainOptions()
 	i := 0
-	for i < len(args) && packagePlainOptions[args[i]] {
+	for i < len(args) && plain[args[i]] {
 		i++
 	}
-	return i < len(args) && packageDataSubcommands[args[i]]
+	return i < len(args) && packageDataSubcommands()[args[i]]
 }
 
 // followsLogs reports a log follower anywhere in a segment, behind any wrapper (`command tail -f app.log`, `docker compose logs -f`). It
 // names no server, so it is found by its own shape.
 func followsLogs(tokens []string) bool {
+	followers, end := logFollowers(), flagEnd()
 	seen := map[string]bool{}
 	for i, token := range tokens {
 		name := strings.ToLower(baseName(strings.TrimLeft(token, "({")))
-		if !logFollowers[name] || seen[name] {
+		if !followers[name] || seen[name] {
 			continue
 		}
 		// A name's first occurrence has every later one's arguments after it.
 		seen[name] = true
 		rest := make([]string, 0, len(tokens)-i-1)
 		for _, arg := range tokens[i+1:] {
-			rest = append(rest, flagEnd.Split(arg, 2)[0])
+			rest = append(rest, end.Split(arg, 2)[0])
 		}
 		switch {
 		case name == "tail":
-			if dataExceptions["tail"](rest) {
+			if dataException("tail", rest) {
 				return true
 			}
 		case name == "journalctl":
@@ -385,14 +406,15 @@ func followsLogs(tokens []string) bool {
 func returnsPromptly(word string, args []string) bool {
 	switch word {
 	case "sleep":
-		return len(args) > 0 && !slices.ContainsFunc(args, func(a string) bool { return !durationWord.MatchString(a) })
+		duration := durationWord()
+		return len(args) > 0 && !slices.ContainsFunc(args, func(a string) bool { return !duration.MatchString(a) })
 	case "docker":
 		own := args
 		if len(args) > 0 && args[0] == "compose" {
 			own = args[1:]
 		}
 		i := skipOptions(own)
-		return i < len(own) && dockerReports[own[i]]
+		return i < len(own) && dockerReports()[own[i]]
 	}
 	return false
 }
@@ -427,7 +449,7 @@ func parseSegment(l lex.Lexer, segment string) *parsedSegment {
 
 // namesServer reports whether text names a long-lived server or watcher anywhere.
 func namesServer(text string) bool {
-	return slices.ContainsFunc(longLived, func(pattern *regexp.Regexp) bool { return pattern.MatchString(text) })
+	return slices.ContainsFunc(longLived(), func(pattern *regexp.Regexp) bool { return pattern.MatchString(text) })
 }
 
 // serverSegments holds the segments of one command and what surrounds each, each table built in one pass so a long command costs linear
@@ -457,7 +479,7 @@ func blankRedirect(text string) string {
 func withoutNullRedirects(text string) string {
 	var b strings.Builder
 	last := 0
-	for _, loc := range nullRedirect.FindAllStringIndex(text, -1) {
+	for _, loc := range nullRedirect().FindAllStringIndex(text, -1) {
 		if end := loc[1]; end < len(text) && !strings.ContainsRune(" \t\n\r\v\f)}", rune(text[end])) {
 			continue
 		}
@@ -471,10 +493,10 @@ func withoutNullRedirects(text string) string {
 
 // splitSegments splits an unquoted command into its segments and the separators between them.
 func splitSegments(unquoted string) *serverSegments {
-	command := fdRedirect.ReplaceAllStringFunc(unquoted, blankRedirect)
+	command := fdRedirect().ReplaceAllStringFunc(unquoted, blankRedirect)
 	s := &serverSegments{}
 	last := 0
-	for _, loc := range segmentSplit.FindAllStringIndex(command, -1) {
+	for _, loc := range segmentSplit().FindAllStringIndex(command, -1) {
 		s.texts = append(s.texts, command[last:loc[0]])
 		s.separators = append(s.separators, command[loc[0]:loc[1]])
 		last = loc[1]

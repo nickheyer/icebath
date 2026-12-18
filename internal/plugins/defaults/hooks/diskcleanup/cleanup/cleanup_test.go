@@ -5,6 +5,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -334,5 +336,216 @@ func TestCloseCancelsRunningSweepAndWaitsForRecord(t *testing.T) {
 	}
 	if rec.Deleted != 1 || len(rec.Entries) != 1 || rec.Entries[0].Path != paths[1] {
 		t.Fatalf("record after Close = %+v, want 1 deleted and only %s remaining", rec, paths[1])
+	}
+}
+
+func TestRenameMigratesTrackedProfileEntriesAndMend(t *testing.T) {
+	cfg, c := cleanupFixture(t)
+	dirA := cfg.ProfileDir("a")
+	scratch := filepath.Join(dirA, "scratch")
+	if err := os.MkdirAll(scratch, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(scratch, "tmp.txt")
+	if err := os.WriteFile(target, []byte("temp"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, tracked, err := c.Track(t.Context(), cfg.In("a"), target, Temp, "test", "s1", ""); err != nil || !tracked {
+		t.Fatalf("Track(a) = (tracked=%v, err=%v), want true, nil", tracked, err)
+	}
+	c.mend(cfg.In("a"), true)
+
+	if err := os.Rename(dirA, cfg.ProfileDir("b")); err != nil {
+		t.Fatal(err)
+	}
+	lines, err := c.Rename(t.Context(), "a", "b")
+	if err != nil {
+		t.Fatalf("Rename(a, b) error = %v", err)
+	}
+	if want := []string{"Kept 1 tracked cleanup path."}; !slices.Equal(lines, want) {
+		t.Fatalf("Rename(a, b) lines = %v, want %v", lines, want)
+	}
+
+	plan, err := c.Plan(t.Context(), cfg.In("b"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.Items) != 1 || (plan.Items[0].Due != Keep && plan.Items[0].Due != Auto) {
+		t.Fatalf("Plan(b) = %+v, want 1 item with Keep or Auto (not Drop)", plan.Items)
+	}
+	wantPath := filepath.Join(profileDir(cfg.In("b")), "scratch", "tmp.txt")
+	if plan.Items[0].Path != wantPath || plan.Items[0].Root != profileDir(cfg.In("b")) {
+		t.Fatalf("migrated item = (%q, root=%q), want (%q, root=%q)", plan.Items[0].Path, plan.Items[0].Root, wantPath, profileDir(cfg.In("b")))
+	}
+	if _, ok := c.Mended("a"); ok {
+		t.Fatal("Mended(a) remained set after Rename")
+	}
+	if mend, ok := c.Mended("b"); !ok || !mend.Copy {
+		t.Fatalf("Mended(b) = (%+v, %v), want Copy=true", mend, ok)
+	}
+}
+
+// TestAnAuditLineKeepsTheGuardsOfEveryOtherWrite verifies that the audit log is written under the same guards as the tracking
+// record: a line waits out a freeze and is dropped for a profile whose folder went meanwhile, a line for a profile on its way to
+// being moved leaves no file open, and a line that comes after Close neither opens the log again nor makes its folder again.
+func TestAnAuditLineKeepsTheGuardsOfEveryOtherWrite(t *testing.T) {
+	cfg, c := cleanupFixture(t)
+	logged := func(view *config.Config) string {
+		t.Helper()
+		data, err := os.ReadFile(LogPath(view))
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	held := func() int {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		return len(c.logs)
+	}
+	c.Log(cfg, "FIRST: line")
+	if got := logged(cfg); !strings.Contains(got, "FIRST: line") || held() != 1 {
+		t.Fatalf("audit log = %q with %d files open, want the line and its file kept open", got, held())
+	}
+
+	// A line for another profile waits while profile folders are frozen, and writes nothing once that profile's folder is gone.
+	work := cfg.In("work")
+	if err := os.MkdirAll(cfg.ProfileDir("work"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	unfreeze := c.Freeze()
+	done := make(chan struct{})
+	go func() {
+		c.Log(work, "FROZEN: line")
+		close(done)
+	}()
+	select {
+	case <-done:
+		t.Fatal("an audit line was written while profile folders were frozen")
+	case <-time.After(30 * time.Millisecond):
+	}
+	if fsx.Lexists(Dir(work)) {
+		t.Fatalf("an audit line made %s while profile folders were frozen", Dir(work))
+	}
+	if err := os.RemoveAll(cfg.ProfileDir("work")); err != nil {
+		t.Fatal(err)
+	}
+	unfreeze()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the audit line did not return after the freeze was released")
+	}
+	if fsx.Lexists(cfg.ProfileDir("work")) {
+		t.Fatalf("an audit line made the folder of a deleted profile again: %s", cfg.ProfileDir("work"))
+	}
+
+	// A profile about to be moved has its logs closed. A line that still comes is written, and leaves no file open behind it.
+	if err := c.CloseLogs("default"); err != nil {
+		t.Fatal(err)
+	}
+	c.Moving(func(profile string) bool { return profile == "default" })
+	c.Log(cfg, "LEAVING: line")
+	if got := logged(cfg); !strings.Contains(got, "LEAVING: line") || held() != 0 {
+		t.Fatalf("audit log = %q with %d files open, want the line written and no file left open", got, held())
+	}
+	c.Moving(func(string) bool { return false })
+
+	// After Close nothing is written: not a line, which would open the log again and make its folder again, and not a record.
+	c.Log(cfg, "BEFORE: close")
+	if err := c.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(Dir(cfg)); err != nil {
+		t.Fatal(err)
+	}
+	c.Log(cfg, "AFTER: close")
+	if fsx.Lexists(Dir(cfg)) || held() != 0 {
+		t.Fatalf("an audit line after Close made %s again or left %d files open", Dir(cfg), held())
+	}
+	err := c.change(t.Context(), cfg, func(*Record) error { return nil })
+	if !errors.Is(err, ErrClosed) || fsx.Lexists(Dir(cfg)) {
+		t.Fatalf("a record change after Close = %v, want ErrClosed and no folder made again", err)
+	}
+}
+
+// TestClosingWaitsForAWriteInFlight verifies that Close does not return while a record is being written, so nothing lands below a
+// cleanup folder after it, and that it gives up waiting at its limit rather than hanging on a write that never ends.
+func TestClosingWaitsForAWriteInFlight(t *testing.T) {
+	cfg, c := cleanupFixture(t)
+	entered, leave := make(chan struct{}), make(chan struct{})
+	changed := make(chan error, 1)
+	go func() {
+		changed <- c.change(t.Context(), cfg, func(*Record) error {
+			close(entered)
+			<-leave
+			return nil
+		})
+	}()
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the record change never began")
+	}
+	closing := make(chan error, 1)
+	go func() { closing <- c.Close() }()
+	select {
+	case err := <-closing:
+		t.Fatalf("Close returned %v while a record was being written", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(leave)
+	if err := <-changed; err != nil {
+		t.Fatalf("the record change in flight = %v, want it to finish", err)
+	}
+	select {
+	case err := <-closing:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Close did not return once the write in flight ended")
+	}
+
+	// A write that never ends does not hold a second cleanup's Close past its limit.
+	was := haltWait
+	haltWait = 50 * time.Millisecond
+	t.Cleanup(func() { haltWait = was })
+	stuck := New(cfg, nil)
+	stuck.writes.RLock()
+	t.Cleanup(stuck.writes.RUnlock)
+	closed := make(chan error, 1)
+	go func() { closed <- stuck.Close() }()
+	select {
+	case err := <-closed:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Close waited past its limit for a write that never ends")
+	}
+}
+
+// TestAPassAtATurnsEndWritesItsLineBeforeItEnds verifies that the line a turn-end pass leaves in the audit log is written by the
+// pass itself, so it is there the moment the pass is no longer running, and that a pass started any other way writes no such line.
+func TestAPassAtATurnsEndWritesItsLineBeforeItEnds(t *testing.T) {
+	cfg, c := cleanupFixture(t)
+	seedExpiredFiles(t, cfg, c, "one.tmp")
+	if _, err := c.Run(t.Context(), cfg, BySessionEnd); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(LogPath(cfg))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "AUTO_QUICK (session_end): deleted=1 "; c.Busy(cfg.Profile()) || !strings.Contains(string(data), want) {
+		t.Fatalf("audit log after a turn-end pass = %q, want %q in it once the pass is over", data, want)
+	}
+	seedExpiredFiles(t, cfg, c, "two.tmp")
+	if _, err := c.Run(t.Context(), cfg, ByPerson); err != nil {
+		t.Fatal(err)
+	}
+	if data, _ = os.ReadFile(LogPath(cfg)); strings.Count(string(data), "AUTO_QUICK") != 1 {
+		t.Fatalf("audit log after a pass a person asked for = %q, want no second turn-end line", data)
 	}
 }

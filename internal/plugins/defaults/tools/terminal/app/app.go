@@ -21,9 +21,11 @@ import (
 )
 
 // Leader-key actions for opening terminal windows and tabs
-var leaderKeys = []keys.Action{
-	keys.Leading("session", "open.terminal", "terminal", "Open a terminal in this space", "t"),
-	keys.Leading("session", "open.terminal.tab", "terminal tab", "Open a terminal in a new tab", "T"),
+func leaderKeys() []keys.Action {
+	return []keys.Action{
+		keys.Leading("session", "open.terminal", "terminal", "Open a terminal in this space", "t"),
+		keys.Leading("session", "open.terminal.tab", "terminal tab", "Open a terminal in a new tab", "T"),
+	}
 }
 
 type screens struct{}
@@ -48,7 +50,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 			Short: "Open a shell in a new window",
 			Slash: []string{"terminal"},
 			// Register leader actions for both terminal window and tab screens here
-			Actions: leaderKeys,
+			Actions: leaderKeys(),
 			Pickers: map[string]tui.Picker{
 				terminalconfig.PickShell: {Open: pickShell},
 			},

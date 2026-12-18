@@ -16,6 +16,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/hooks"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/diskcleanup/cleanup"
 	diskcleanupconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/diskcleanup/config"
+	"github.com/nickheyer/icebath/v2/internal/runner"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -30,8 +31,8 @@ const (
 // Maximum duration for cleanup triggered when a turn ends.
 const runLimit = 10 * time.Minute
 
-// drivePath matches a Windows path that starts with a drive letter
-var drivePath = regexp.MustCompile(`^[A-Za-z]:[\\/]`)
+// drivePath matches a Windows path that starts with a drive letter, compiled on first use
+var drivePath = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[A-Za-z]:[\\/]`) })
 
 // call identifies an in-flight tool call across pre- and post-call hooks.
 type call struct{ owner, id string }
@@ -57,6 +58,7 @@ const (
 type points struct {
 	cleanup *cleanup.Cleanup
 	tools   *tools.Registry
+	runs    *runner.Registry
 	mu      sync.Mutex
 	calls   map[call]before
 	// Sessions that created a tracked test file during the current turn.
@@ -65,8 +67,8 @@ type points struct {
 	kinds map[string]kind
 }
 
-func Register(registry *hooks.Registry, c *cleanup.Cleanup, catalog *tools.Registry) {
-	registry.Register(&points{cleanup: c, tools: catalog, calls: map[call]before{}, tested: map[string]bool{}, kinds: map[string]kind{}})
+func Register(registry *hooks.Registry, c *cleanup.Cleanup, catalog *tools.Registry, runs *runner.Registry) {
+	registry.Register(&points{cleanup: c, tools: catalog, runs: runs, calls: map[call]before{}, tested: map[string]bool{}, kinds: map[string]kind{}})
 }
 
 func (p *points) Hooks(cfg *config.Config) []hooks.Hook {
@@ -154,7 +156,7 @@ func (p *points) named(cfg *config.Config, c hooks.Call, cwd string) []string {
 		}
 		for _, word := range words {
 			word = strings.Trim(word, `"'`)
-			if strings.HasPrefix(word, "/") || strings.HasPrefix(word, "~") || drivePath.MatchString(word) {
+			if strings.HasPrefix(word, "/") || strings.HasPrefix(word, "~") || drivePath().MatchString(word) {
 				raw = append(raw, word)
 			}
 		}
@@ -256,18 +258,16 @@ func (p *points) ended(cfg *config.Config, e hooks.TurnEnded) {
 	if !tested || !cfg.GetBool(diskcleanupconfig.SessionEnd) {
 		return
 	}
+	if p.runs != nil && p.runs.Host() != nil && p.runs.Host().Held(cfg.Profile()) != "" {
+		return
+	}
 	go func() {
-		// Derive from the cleanup root context so shutdown cancels it, while profile stops cancel via sweep registration.
+		// Derive from the cleanup root context so shutdown cancels it, while profile stops cancel via sweep registration. The pass
+		// writes its own lines in the audit log before it ends, so nothing is written here once whoever waits for it has moved on.
 		ctx, cancel := context.WithTimeout(p.cleanup.Context(), runLimit)
 		defer cancel()
-		run, err := p.cleanup.Run(ctx, cfg, cleanup.BySessionEnd)
-		if err != nil {
+		if _, err := p.cleanup.Run(ctx, cfg, cleanup.BySessionEnd); err != nil {
 			log.Debug().Err(err).Msg("Disk cleanup failed after turn end")
-			return
-		}
-		if run.Deleted > 0 || run.Folders > 0 {
-			p.cleanup.Log(cfg, "AUTO_QUICK (session_end): deleted="+strs.Number(float64(run.Deleted))+" dirs="+strs.Number(float64(run.Folders))+
-				" freed="+cleanup.Size(run.Freed))
 		}
 	}()
 }

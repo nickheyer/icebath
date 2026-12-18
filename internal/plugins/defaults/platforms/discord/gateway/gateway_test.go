@@ -2,6 +2,9 @@ package gateway
 
 import (
 	"encoding/json"
+	"errors"
+	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/bwmarrin/discordgo"
@@ -135,5 +138,102 @@ func TestComponents(t *testing.T) {
 	}
 	if got := target(gateway.Chat{ID: "c", Thread: "t"}); got != "t" {
 		t.Errorf("target for thread = %q, want t", got)
+	}
+}
+
+// TestCommandShapedMatchesDiscordNames verifies commandShaped accepts exactly the names ^[-_\p{L}\p{N}]{1,32}$ accepts.
+func TestCommandShapedMatchesDiscordNames(t *testing.T) {
+	shape := regexp.MustCompile(`^[-_\p{L}\p{N}]{1,32}$`)
+	for name, want := range map[string]bool{
+		"ask":                   true,
+		"Ask":                   true,
+		"x1_-":                  true,
+		"café":                  true,
+		"日本":                    true,
+		"٣":                     true,
+		"ǅ":                     true,
+		strings.Repeat("a", 32): true,
+		strings.Repeat("é", 32): true,
+		"":                      false,
+		"bad name":              false,
+		"a.b":                   false,
+		"e\u0301":               false,
+		"🙂":                     false,
+		"a\n":                   false,
+		"\xff":                  false,
+		strings.Repeat("a", 33): false,
+		strings.Repeat("é", 33): false,
+	} {
+		if got := commandShaped(name); got != want || got != shape.MatchString(name) {
+			t.Errorf("commandShaped(%q) = %t, want %t (pattern %t)", name, got, want, shape.MatchString(name))
+		}
+	}
+}
+
+// TestLinksMarksAndRefusals verifies channel links, channel marks, refusal codes, upload limits by boost tier, and offline notices.
+func TestLinksMarksAndRefusals(t *testing.T) {
+	b, _ := offline(t, nil)
+	platform := gatewaytest.Platform(t, func(registry *gateway.Registry) { Register(registry, nil, nil, nil, nil) })
+	for address, want := range map[string]gateway.Chat{
+		"https://discord.com/channels/123/456":             {ID: "456", Scope: "123"},
+		"https://ptb.discordapp.com/channels/@me/456/789/": {ID: "456"},
+		"456:789": {ID: "456", Thread: "789"},
+	} {
+		if got := platform.Address(address); got != want {
+			t.Errorf("Address(%q) = %+v, want %+v", address, got, want)
+		}
+	}
+
+	if err := session(b).State.ChannelAdd(&discordgo.Channel{ID: "42", GuildID: "g", Name: "news", Type: discordgo.ChannelTypeGuildText}); err != nil {
+		t.Fatal(err)
+	}
+	if got := b.written(&discordgo.Message{GuildID: "g", Content: "see <#42> and <#43>"}); got != "see #news and <#43>" {
+		t.Errorf("written channel marks = %q, want %q", got, "see #news and <#43>")
+	}
+
+	refusal := func(code int) error {
+		return &discordgo.RESTError{Message: &discordgo.APIErrorMessage{Code: code, Message: "refused"}}
+	}
+	for _, c := range []struct {
+		place       gateway.Chat
+		files       bool
+		code        int
+		refused     bool
+		gone        bool
+		description string
+	}{
+		{gateway.Chat{ID: "c"}, false, 10003, true, true, "unknown channel"},
+		{gateway.Chat{ID: "c"}, false, 50013, true, true, "missing permissions without files"},
+		{gateway.Chat{ID: "c"}, true, 50013, true, false, "missing permissions with files"},
+		{gateway.Chat{ID: "c", Thread: "t"}, false, 10003, true, false, "unknown channel inside a thread"},
+		{gateway.Chat{ID: "c"}, false, 50035, true, false, "invalid form body"},
+		{gateway.Chat{ID: "c"}, false, 30001, false, false, "too many guilds"},
+	} {
+		refused, ok := errors.AsType[*gateway.Refusal](settledIn(c.place, c.files, refusal(c.code)))
+		if ok != c.refused || ok && refused.Gone != c.gone {
+			t.Errorf("settledIn for %s = refused %t, gone %t, want refused %t, gone %t", c.description, ok, ok && refused.Gone, c.refused, c.gone)
+		}
+	}
+
+	guild, err := session(b).State.Guild("g")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for tier, want := range map[discordgo.PremiumTier]int64{discordgo.PremiumTierNone: 10 << 20, discordgo.PremiumTier1: 10 << 20,
+		discordgo.PremiumTier2: 50 << 20, discordgo.PremiumTier3: 100 << 20, 7: 10 << 20} {
+		guild.PremiumTier = tier
+		if got := b.uploadLimit(gateway.Chat{ID: "c", Scope: "g"}); got != want {
+			t.Errorf("uploadLimit at tier %d = %d, want %d", tier, got, want)
+		}
+	}
+	if got := b.uploadLimit(gateway.Chat{ID: "d"}); got != 10<<20 {
+		t.Errorf("uploadLimit outside a server = %d, want %d", got, 10<<20)
+	}
+
+	for text, want := range map[string]bool{"icebath is down": true, "the gateway appears to be offline": true,
+		"agent is currently not running": true, "the agent is ready": false, "breakdown is down": false} {
+		if got := downNotice().MatchString(text); got != want {
+			t.Errorf("downNotice().MatchString(%q) = %t, want %t", text, got, want)
+		}
 	}
 }

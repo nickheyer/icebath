@@ -23,8 +23,14 @@ import (
 	"github.com/rs/zerolog/log"
 )
 
-// Out is the global log Sink, buffering records until routed to log files and console.
-var Out = start()
+// installed is the global log Sink. It is made at import, since it is installed as the zerolog and slog default, and that has to be
+// done before anything in the process logs, in a package's tests as in the program, and before a test puts its own logger in place.
+var installed = start()
+
+// Out returns the global log Sink, buffering records until routed to log files and console.
+func Out() *Sink {
+	return installed
+}
 
 // heldMost is the maximum number of early log records buffered before routing.
 const heldMost = 2000
@@ -52,7 +58,7 @@ type place struct {
 	writer zerolog.LevelWriter
 }
 
-// start initializes Out, configures zerolog formats, and installs the default slog bridge.
+// start makes the Sink Out returns, configures zerolog formats, and installs the default slog bridge.
 func start() *Sink {
 	zerolog.DurationFieldFormat = zerolog.DurationFormatString
 	// Millisecond precision preserves ordering across merged log files.
@@ -162,14 +168,16 @@ func (k keeper) WriteLevel(level zerolog.Level, record []byte) (int, error) {
 
 // SetLevel sets the minimum log level for file output.
 func SetLevel(level zerolog.Level) {
-	Out.files.Store(int32(level))
-	Out.global()
+	out := Out()
+	out.files.Store(int32(level))
+	out.global()
 }
 
 // Show sets the minimum log level for stderr console output (zerolog.Disabled disables it).
 func Show(level zerolog.Level) {
-	Out.shown.Store(int32(level))
-	Out.global()
+	out := Out()
+	out.shown.Store(int32(level))
+	out.global()
 }
 
 // Console returns a LevelWriter that formats log records for stderr according to Show.
@@ -189,7 +197,7 @@ func (w shown) Write(record []byte) (int, error) {
 }
 
 func (w shown) WriteLevel(level zerolog.Level, record []byte) (int, error) {
-	if least := zerolog.Level(Out.shown.Load()); least == zerolog.Disabled || level < least || bytes.Contains(record, told) {
+	if least := zerolog.Level(Out().shown.Load()); least == zerolog.Disabled || level < least || bytes.Contains(record, told) {
 		return len(record), nil
 	}
 	return w.console.Write(record)
@@ -212,17 +220,18 @@ func (origin) Run(e *zerolog.Event, _ zerolog.Level, _ string) {
 	}
 }
 
-// module is the Go module import path prefix stripped from caller paths.
-var module = strings.TrimSuffix(reflect.TypeFor[Sink]().PkgPath(), "/pkg/logx")
+// module is the Go module import path prefix stripped from caller paths, read on first use.
+var module = sync.OnceValue(func() string { return strings.TrimSuffix(reflect.TypeFor[Sink]().PkgPath(), "/pkg/logx") })
 
 // caller returns the relative file and line for the first stack frame outside logging packages.
 func caller() string {
 	var pcs [32]uintptr
 	frames := runtime.CallersFrames(pcs[:runtime.Callers(2, pcs[:])])
+	root := module()
 	for {
 		frame, more := frames.Next()
 		if pkg := packageOf(frame.Function); pkg != "" && !logging(pkg) {
-			return strings.TrimPrefix(pkg, module+"/") + "/" + path.Base(frame.File) + ":" + strconv.Itoa(frame.Line)
+			return strings.TrimPrefix(pkg, root+"/") + "/" + path.Base(frame.File) + ":" + strconv.Itoa(frame.Line)
 		}
 		if !more {
 			return ""
@@ -260,7 +269,7 @@ func logging(pkg string) bool {
 	case pkg == "github.com/rs/zerolog", strings.HasPrefix(pkg, "github.com/rs/zerolog/"):
 		return true
 	}
-	return pkg == module+"/pkg/logx"
+	return pkg == module()+"/pkg/logx"
 }
 
 // Rewritten wraps next to pass all string values in JSON log records through rewrite, passing non-JSON records through rewrite verbatim.

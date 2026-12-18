@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -30,7 +31,7 @@ import (
 )
 
 // atNumber matches @phone_number mentions not preceded by word or email characters.
-var atNumber = regexp.MustCompile(`(^|[^\p{L}\p{N}_@])@(\d{6,15})\b`)
+var atNumber = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(^|[^\p{L}\p{N}_@])@(\d{6,15})\b`) })
 
 // MIME types that WhatsApp renders inline as audio messages; others go as documents.
 var playedSound = []string{"audio/aac", "audio/mp4", "audio/mpeg", "audio/amr", "audio/ogg", "audio/opus"}
@@ -167,7 +168,7 @@ func (d *device) written(text string, mentions []gateway.Mention) (string, []str
 			called = append(called, jid.String())
 		}
 	}
-	for _, found := range atNumber.FindAllStringSubmatch(text, -1) {
+	for _, found := range atNumber().FindAllStringSubmatch(text, -1) {
 		if !slices.ContainsFunc(called, func(id string) bool { return strings.HasPrefix(id, found[2]+"@") }) {
 			called = append(called, types.NewJID(found[2], types.DefaultUserServer).String())
 		}

@@ -1,18 +1,14 @@
 package hevc
 
 // Table 8-11.
-// lumaFilter16 is the same table at the width the kernels multiply in.
-var lumaFilter16 = func() [4][8]int16 {
-	var f [4][8]int16
-
-	for i, row := range lumaFilter {
-		for j, v := range row {
-			f[i][j] = int16(v)
-		}
-	}
-
-	return f
-}()
+// lumaFilter16 is the same table at the width the kernels multiply in, laid out as data so importing the package computes nothing.
+// TestTheKernelFiltersMatchTheirTables holds it to lumaFilter.
+var lumaFilter16 = [4][8]int16{
+	{0, 0, 0, 64, 0, 0, 0, 0},
+	{-1, 4, -10, 58, 17, -5, 1, 0},
+	{-1, 4, -11, 40, 40, -11, 4, -1},
+	{0, 1, -5, 17, 58, -10, 4, -1},
+}
 
 var lumaFilter = [4][8]int32{
 	{0, 0, 0, 64, 0, 0, 0, 0},
@@ -22,18 +18,18 @@ var lumaFilter = [4][8]int32{
 }
 
 // Table 8-12.
-// chromaFilter16 is the same table at the width the kernels multiply in.
-var chromaFilter16 = func() [8][4]int16 {
-	var f [8][4]int16
-
-	for i, row := range chromaFilter {
-		for j, v := range row {
-			f[i][j] = int16(v)
-		}
-	}
-
-	return f
-}()
+// chromaFilter16 is the same table at the width the kernels multiply in, laid out as data so importing the package computes
+// nothing. TestTheKernelFiltersMatchTheirTables holds it to chromaFilter.
+var chromaFilter16 = [8][4]int16{
+	{0, 64, 0, 0},
+	{-2, 58, 10, -2},
+	{-4, 54, 16, -2},
+	{-6, 46, 28, -4},
+	{-4, 36, 36, -4},
+	{-4, 28, 46, -6},
+	{-2, 16, 54, -4},
+	{-2, 10, 58, -2},
+}
 
 var chromaFilter = [8][4]int32{
 	{0, 64, 0, 0},

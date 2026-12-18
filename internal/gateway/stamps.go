@@ -1,7 +1,6 @@
 package gateway
 
 import (
-	"regexp"
 	"strings"
 	"time"
 
@@ -10,7 +9,7 @@ import (
 
 // datePrefix matches a timestamp that opens a message: the form dateLine writes, "[Tue 2026-04-28 13:40:53 CEST]", or the ISO form
 // "[2026-04-13T17:02:06+0200]", with the space after it.
-var datePrefix = regexp.MustCompile(`^\[(?:[A-Z][a-z]{2} (\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})(?: [A-Za-z0-9_+\-/:]+)?|(\d{4}-\d{2}-\d{2}T[^\]]+))\]\s*`)
+var datePrefix = lazyRegexp(`^\[(?:[A-Z][a-z]{2} (\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})(?: [A-Za-z0-9_+\-/:]+)?|(\d{4}-\d{2}-\d{2}T[^\]]+))\]\s*`)
 
 // isoForms are the ISO 8601 layouts a timestamp prefix may use: with a numeric or colon offset, with a Z, or without a zone.
 var isoForms = []string{time.RFC3339Nano, "2006-01-02T15:04:05Z0700", "2006-01-02T15:04:05.999999999Z0700", "2006-01-02T15:04:05",
@@ -50,8 +49,9 @@ func prefixTime(text string, match []int, zone *time.Location) (time.Time, bool)
 // never piles prefixes up.
 func undated(text string, zone *time.Location) (string, time.Time) {
 	var at time.Time
+	prefix := datePrefix()
 	for {
-		match := datePrefix.FindStringSubmatchIndex(text)
+		match := prefix.FindStringSubmatchIndex(text)
 		if match == nil {
 			return text, at
 		}

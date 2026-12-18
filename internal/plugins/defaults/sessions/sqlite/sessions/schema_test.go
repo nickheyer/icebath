@@ -37,7 +37,7 @@ func openDB(t *testing.T, name string) *sql.DB {
 func declaredDB(t *testing.T, name string) *sql.DB {
 	t.Helper()
 	db := openDB(t, name)
-	for i, ddl := range slices.Concat(tableFragments, keyIndexes(), searchFragments) {
+	for i, ddl := range slices.Concat(tableFragments(), keyIndexes(), searchFragments()) {
 		if _, err := db.ExecContext(t.Context(), ddl); err != nil {
 			t.Fatalf("fragment %d: %v", i, err)
 		}
@@ -89,11 +89,11 @@ func TestEveryFragmentDeclares(t *testing.T) {
 	if err := registerFunctions(); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(tableFragments, []string{schema, authoritySchema, coordinationSchema, workersSchema, gatewaySchema, displaySchema,
-		housekeepingSchema}) || !slices.Equal(searchFragments, []string{ftsSchema, trigramSchema, bigramSchema}) {
+	if !slices.Equal(tableFragments(), []string{schema, authoritySchema, coordinationSchema, workersSchema, gatewaySchema, displaySchema,
+		housekeepingSchema()}) || !slices.Equal(searchFragments(), []string{ftsSchema(), trigramSchema(), bigramSchema()}) {
 		t.Fatal("schema fragments out of expected order")
 	}
-	fragments := slices.Concat(tableFragments, searchFragments)
+	fragments := slices.Concat(tableFragments(), searchFragments())
 	before := 0
 	for i := range fragments {
 		shape, err := sqlitex.Declare(ctx, fragments[:i+1]...)
@@ -490,7 +490,7 @@ func TestOrphanSearchTablesAreDroppedForTheirIndexOnly(t *testing.T) {
 	if left := shadows(db); !slices.Contains(left, "messages_fts_data") || !slices.Contains(left, "messages_fts_config") {
 		t.Fatalf("leftover shadow tables = %v", left)
 	}
-	if _, err := db.ExecContext(ctx, ftsBody); err == nil {
+	if _, err := db.ExecContext(ctx, ftsBody()); err == nil {
 		t.Fatal("creating virtual table over leftover shadow tables unexpectedly succeeded")
 	}
 	tx, err := db.BeginTx(ctx, nil)
@@ -508,7 +508,7 @@ func TestOrphanSearchTablesAreDroppedForTheirIndexOnly(t *testing.T) {
 	if left := shadows(tx); len(left) != 0 {
 		t.Errorf("remaining shadow tables = %v", left)
 	}
-	for _, statement := range []string{ftsBody, `INSERT INTO messages_fts(messages_fts) VALUES ('rebuild')`} {
+	for _, statement := range []string{ftsBody(), `INSERT INTO messages_fts(messages_fts) VALUES ('rebuild')`} {
 		if _, err := tx.ExecContext(ctx, statement); err != nil {
 			t.Fatal(err)
 		}
@@ -569,8 +569,8 @@ func readCount(t *testing.T, st *store, query string, args ...any) int {
 // indexTriggerCount returns the number of installed search-index triggers.
 func indexTriggerCount(t *testing.T, st *store) int {
 	t.Helper()
-	names := make([]any, len(indexTriggers))
-	for i, name := range indexTriggers {
+	names := make([]any, len(indexTriggers()))
+	for i, name := range indexTriggers() {
 		names[i] = name
 	}
 	return readCount(t, st, `SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger' AND name IN (`+marks(len(names))+`)`, names...)
@@ -714,8 +714,8 @@ func TestOpenRebuildsDetachedIndexes(t *testing.T) {
 	if st.stale.Load() {
 		t.Error("store still reports stale=true")
 	}
-	if n := indexTriggerCount(t, st); n != len(indexTriggers) {
-		t.Errorf("rebuilt trigger count = %d, want %d", n, len(indexTriggers))
+	if n := indexTriggerCount(t, st); n != len(indexTriggers()) {
+		t.Errorf("rebuilt trigger count = %d, want %d", n, len(indexTriggers()))
 	}
 	if err := st.fill(ctx, false, nil); err != nil {
 		t.Fatal(err)
@@ -752,8 +752,8 @@ func TestRetryBackoffResetsWhenTheHoldersChange(t *testing.T) {
 		if !attached || r.interval != 0 || st.stale.Load() {
 			t.Errorf("retry after holder change = %v, interval=%s", attached, r.interval)
 		}
-		if n := indexTriggerCount(t, st); n != len(indexTriggers) {
-			t.Errorf("retry trigger count = %d, want %d", n, len(indexTriggers))
+		if n := indexTriggerCount(t, st); n != len(indexTriggers()) {
+			t.Errorf("retry trigger count = %d, want %d", n, len(indexTriggers()))
 		}
 	}
 	st.mu.Lock()

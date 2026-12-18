@@ -155,7 +155,11 @@ func agentGrant(instance string, pid int) Grant {
 		Agent: true, PID: max(pid, 0)}
 }
 
-// Enclose prepares process-tree tracking before starting agent commands (creating a Windows Job Object).
+// Enclose places this process in a Windows job object that every process it starts afterwards joins and cannot leave, so the control
+// channel and the loopback listener tell those processes from the user's own programs even after the parents between them exit. A
+// process that will serve or may open a window calls it before it starts any process, and a command that opens no window never needs
+// it, because only a server and a window judge the processes that reach them. Elsewhere it does nothing and parent processes tell the
+// process tree.
 func Enclose() {
 	if how, err := proc.Enclose(); err != nil {
 		log.Warn().Err(err).Msg("Failed to enclose process in a Windows Job Object, falling back to parent PID tracking for agent children")

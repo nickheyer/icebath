@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -22,11 +23,19 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// attemptTriggers maps internal compaction trigger names to telemetry names.
-var attemptTriggers = map[string]string{"preflight": "turn_start_threshold", cleanupTrigger: "gateway_hygiene"}
+// attemptTrigger returns the telemetry name of an internal compaction trigger name, or "" for a name that keeps its own.
+func attemptTrigger(name string) string {
+	switch name {
+	case "preflight":
+		return "turn_start_threshold"
+	case cleanupTrigger:
+		return "gateway_hygiene"
+	}
+	return ""
+}
 
 // genericAborts lists fallback failure classes overridden by more specific engine classifications.
-var genericAborts = map[string]bool{"no_progress": true, "summary_generation_aborted": true}
+var genericAborts = []string{"no_progress", "summary_generation_aborted"}
 
 // candidateEffect lists telemetry payload fields omitted when no history rewrite occurred.
 var candidateEffect = []string{"messages_after", "tokens_after", "tokens_reclaimed", "items_dropped"}
@@ -78,7 +87,7 @@ func (a *Agent) beginAttempt(env *contexts.Env, engine contexts.Engine, ask comp
 }
 
 func newAttempt(env *contexts.Env, engine contexts.Engine, ask compressing, route string) *attemptLog {
-	trigger := cmp.Or(attemptTriggers[ask.trigger], ask.trigger)
+	trigger := cmp.Or(attemptTrigger(ask.trigger), ask.trigger)
 	if trigger == "" {
 		trigger = "auto"
 		if ask.force {
@@ -159,7 +168,7 @@ func (att *attemptLog) record(end attemptEnd, threshold int) map[string]any {
 		payload["prepared_summary"] = rec.Prepared
 	}
 	switch {
-	case end.failure != "" && !(genericAborts[end.failure] && own != ""):
+	case end.failure != "" && !(slices.Contains(genericAborts, end.failure) && own != ""):
 		payload["failure_class"] = end.failure
 	case own != "":
 		payload["failure_class"] = own

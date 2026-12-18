@@ -82,20 +82,43 @@ const (
 // commandShown is the maximum command-line rune count logged for processes blocking a rebuild.
 const commandShown = 120
 
-// index describes an FTS table, its source view, backfill prefix, and maintenance SQL.
+// index describes an FTS table, its source view, and its backfill prefix. Its maintenance SQL comes from body and triggers.
 type index struct {
 	prefix, table, source, columns string
-	body, triggers                 string
 }
 
 var (
-	wordIndex    = index{wordBackfill, "messages_fts", "messages_fts_src", "content, tool_name, tool_calls", ftsBody, ftsTriggers}
-	trigramIndex = index{trigramBackfill, "messages_fts_trigram", "messages_fts_trigram_src", "content, tool_name", trigramBody, trigramTriggers}
-	bigramIndex  = index{bigramBackfill, "messages_fts_cjk", "messages_fts_cjk_src", "content, tool_name, tool_calls", bigramBody, bigramTriggers}
+	wordIndex    = index{wordBackfill, "messages_fts", "messages_fts_src", "content, tool_name, tool_calls"}
+	trigramIndex = index{trigramBackfill, "messages_fts_trigram", "messages_fts_trigram_src", "content, tool_name"}
+	bigramIndex  = index{bigramBackfill, "messages_fts_cjk", "messages_fts_cjk_src", "content, tool_name, tool_calls"}
 )
 
 // FTS indexes for East Asian text.
 var eastAsian = []index{trigramIndex, bigramIndex}
+
+// body returns the SQL creating i's source view and FTS table.
+func (i index) body() string {
+	switch i.prefix {
+	case trigramBackfill:
+		return trigramBody()
+	case bigramBackfill:
+		return bigramBody
+	default:
+		return ftsBody()
+	}
+}
+
+// triggers returns the SQL creating the triggers that keep i in sync with messages.
+func (i index) triggers() string {
+	switch i.prefix {
+	case trigramBackfill:
+		return trigramTriggers()
+	case bigramBackfill:
+		return bigramTriggers()
+	default:
+		return ftsTriggers()
+	}
+}
 
 // triggerNames returns all triggers maintaining i, including trigramSourceTrigger for the trigram view.
 func (i index) triggerNames() []string {
@@ -221,7 +244,7 @@ func remake(ctx context.Context, q querier, cjk bool) error {
 	if err := seed(ctx, q, wordBackfill); err != nil {
 		return err
 	}
-	if _, err := q.ExecContext(ctx, ftsSchema); err != nil {
+	if _, err := q.ExecContext(ctx, ftsSchema()); err != nil {
 		return err
 	}
 	for _, i := range eastAsian {
@@ -234,7 +257,7 @@ func remake(ctx context.Context, q querier, cjk bool) error {
 		if err := seed(ctx, q, i.prefix); err != nil {
 			return err
 		}
-		if _, err := q.ExecContext(ctx, i.body+i.triggers); err != nil {
+		if _, err := q.ExecContext(ctx, i.body()+i.triggers()); err != nil {
 			return err
 		}
 	}
@@ -764,7 +787,7 @@ func (s *store) detach(ctx context.Context, cause error) error {
 			return err
 		}
 		err := s.once(ctx, db, func(tx *sql.Tx) error {
-			for _, trigger := range indexTriggers {
+			for _, trigger := range indexTriggers() {
 				if _, err := tx.ExecContext(ctx, "DROP TRIGGER IF EXISTS "+trigger); err != nil {
 					return err
 				}

@@ -75,12 +75,28 @@ const (
 	rateWait    = time.Minute
 )
 
-// fatalCloses maps non-retryable WebSocket close codes to reasons.
-var fatalCloses = map[int]string{4001: "the bot sent an unrecognized frame type", 4002: "the bot sent an invalid frame that QQ could not parse",
-	4010: "the bot specified an unknown shard", 4011: "the bot is in too many guilds for one connection",
-	4012: "the bot uses a QQ API version that QQ no longer supports", 4013: "the bot requested events without the required intent permissions",
-	4014: "the bot requested events without the required intent permissions", 4914: "the bot is not published and may only be used in the sandbox",
-	4915: "the bot is banned"}
+// fatalClose returns why a WebSocket close code is non-retryable, with true. Any other code gets false.
+func fatalClose(code int) (string, bool) {
+	switch code {
+	case 4001:
+		return "the bot sent an unrecognized frame type", true
+	case 4002:
+		return "the bot sent an invalid frame that QQ could not parse", true
+	case 4010:
+		return "the bot specified an unknown shard", true
+	case 4011:
+		return "the bot is in too many guilds for one connection", true
+	case 4012:
+		return "the bot uses a QQ API version that QQ no longer supports", true
+	case 4013, 4014:
+		return "the bot requested events without the required intent permissions", true
+	case 4914:
+		return "the bot is not published and may only be used in the sandbox", true
+	case 4915:
+		return "the bot is banned", true
+	}
+	return "", false
+}
 
 // forgotten reports whether close code requires a fresh Identify instead of Resume.
 func forgotten(code int) bool {
@@ -142,7 +158,7 @@ type bot struct {
 	done    chan struct{}
 }
 
-// Ready returns a channel closed once QR provisioning completes and the QQ WebSocket connects.
+// Ready returns a channel closed when linking ends, after Lost on failure.
 func (b *bot) Ready() <-chan struct{} {
 	return b.ready
 }
@@ -161,9 +177,9 @@ func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error
 	b.App, b.Secret = strings.TrimSpace(cfg.GetString(qqbotconfig.AppID)), strings.TrimSpace(cfg.GetString(qqbotconfig.ClientSecret))
 	if (b.App == "") != (b.Secret == "") {
 		if b.App == "" {
-			return nil, gateway.Stop(errors.New("QQ App ID is missing. Set app_id in QQ settings, or clear client_secret to create a bot by QR scan."))
+			return nil, gateway.Stop(errors.New("QQ App ID is missing. Fill in App ID in QQ settings, or clear Client secret to create a bot by QR scan."))
 		}
-		return nil, gateway.Stop(errors.New("QQ Client secret is missing. Set client_secret in QQ settings, or clear app_id to create a bot by QR scan."))
+		return nil, gateway.Stop(errors.New("QQ Client secret is missing. Fill in Client secret in QQ settings, or clear App ID to create a bot by QR scan."))
 	}
 	if b.App == "" && b.Secret == "" {
 		if data, err := os.ReadFile(b.kept()); err == nil {
@@ -460,7 +476,7 @@ func (b *bot) listen(ctx context.Context, conn *websocket.Conn) {
 		}
 		var first time.Duration
 		if closed, ok := errors.AsType[*websocket.CloseError](err); ok {
-			if why, fatal := fatalCloses[closed.Code]; fatal {
+			if why, fatal := fatalClose(closed.Code); fatal {
 				b.link.Lost(fmt.Errorf("QQ closed the bot connection: %s.", why))
 				return
 			}
@@ -652,9 +668,14 @@ const quoting = 103
 
 // Mention prefixes stripped from inbound channel and group messages.
 var (
-	named   = regexp.MustCompile(`<@!?\w+>\s*`)
-	leading = regexp.MustCompile(`^@\S+\s*`)
+	named   = lazyRegexp(`<@!?\w+>\s*`)
+	leading = lazyRegexp(`^@\S+\s*`)
 )
+
+// lazyRegexp returns an accessor that compiles expr on first use and returns the same regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 // voiceEnds lists audio file extensions treated as voice notes.
 var voiceEnds = []string{".silk", ".amr", ".mp3", ".wav", ".ogg", ".m4a", ".aac", ".speex", ".flac"}
@@ -713,9 +734,9 @@ func (b *bot) dispatched(f frame) {
 	// Strip bot mention prefixes from group and channel text.
 	switch chat.Kind {
 	case gateway.Group:
-		out.Text = strings.TrimSpace(leading.ReplaceAllString(named.ReplaceAllString(out.Text, ""), ""))
+		out.Text = strings.TrimSpace(leading().ReplaceAllString(named().ReplaceAllString(out.Text, ""), ""))
 	case gateway.Channel:
-		out.Text = strings.TrimSpace(named.ReplaceAllString(out.Text, ""))
+		out.Text = strings.TrimSpace(named().ReplaceAllString(out.Text, ""))
 	}
 	if m.Reference.ID != "" {
 		out.Reply = &gateway.Quote{ID: m.Reference.ID}

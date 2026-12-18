@@ -90,9 +90,9 @@ func (c *classing) bad() verdict {
 		return vPayload
 	case (c.says(provider.ReasonAuth, nil) || c.keyInvalid()) && !c.wrapped():
 		return vAuthRotate
-	case c.has(validation400), validationCodes[code]:
+	case c.has(validation400), validationCodes()[code]:
 		return vFormat
-	case c.coded(provider.ReasonContextOverflow, overflowCodes):
+	case c.coded(provider.ReasonContextOverflow, overflowCodes()):
 		return vOverflow
 	case c.has(invalidBody), code == "invalid_request_body":
 		log.Warn().Str("provider", c.route.Provider).Str("error", strs.Head(msg, 200)).
@@ -110,7 +110,7 @@ func (c *classing) bad() verdict {
 	switch {
 	case c.says(provider.ReasonModelNotFound, modelNotFound):
 		return vModelNotFound
-	case c.says(provider.ReasonRateLimit, rateLimit):
+	case c.says(provider.ReasonRateLimit, rateLimit()):
 		return vRateLimit
 	case c.walled(c.message, billing):
 		return c.billingVerdict()
@@ -140,7 +140,7 @@ func (c *classing) forbidden() verdict {
 		return vPolicyBlocked
 	}
 	switch {
-	case c.walled(c.message, wall403404):
+	case c.walled(c.message, wall403404()):
 		return vBilling
 	case c.region():
 		return vRegionBlocked
@@ -155,7 +155,7 @@ func (c *classing) forbidden() verdict {
 		return v
 	}
 	switch {
-	case transient403Codes[c.code]:
+	case transient403Codes()[c.code]:
 		return vOverloaded
 	case explicitCode(c.body) == "server_error" && c.has(serverErrorWrapper):
 		return vOverloaded
@@ -166,10 +166,10 @@ func (c *classing) forbidden() verdict {
 // permissionRefusal reports whether a 403 error type indicates access denial without billing exhaustion.
 func (c *classing) permissionRefusal() bool {
 	inner := errorPayload(c.body)
-	if !permissionTypes[strings.ToLower(strings.TrimSpace(Text(inner["type"])))] {
+	if !permissionTypes()[strings.ToLower(strings.TrimSpace(Text(inner["type"])))] {
 		return false
 	}
-	return !c.walled(strings.ToLower(Text(inner["message"])), wall403404)
+	return !c.walled(strings.ToLower(Text(inner["message"])), wall403404())
 }
 
 // region reports whether the error indicates a geographic or country restriction.
@@ -201,7 +201,7 @@ func explicitCode(body map[string]any) string {
 // missing classifies HTTP 404 responses across billing walls, policy blocks, and unknown models.
 func (c *classing) missing() verdict {
 	switch {
-	case c.coded(provider.ReasonBilling, billingCodes), c.walled(c.message, wall403404):
+	case c.coded(provider.ReasonBilling, billingCodes()), c.walled(c.message, wall403404()):
 		return vBilling
 	case c.says(provider.ReasonModelNotFound, modelNotFound), c.prefixed():
 		return vModelNotFound
@@ -226,7 +226,7 @@ func (c *classing) unprocessable() verdict {
 // limited classifies HTTP 429 responses across billing limits, server overloads, upstream rate limits, and quota exhaustion.
 func (c *classing) limited() verdict {
 	switch {
-	case c.coded(provider.ReasonBilling, billingCodes):
+	case c.coded(provider.ReasonBilling, billingCodes()):
 		return vBilling
 	case !c.rateLimited() && c.says(provider.ReasonOverloaded, overloaded):
 		return vOverloaded
@@ -240,8 +240,8 @@ func (c *classing) limited() verdict {
 		return vBilling
 	}
 	wall := c.code == "usage_limit_reached" || strings.Contains(c.message, "usage_limit_reached") || c.has(usageLimit) ||
-		c.walled(c.message, accountWall)
-	if wall && !c.says(provider.ReasonRateLimit, rateLimit) && !transient {
+		c.walled(c.message, accountWall())
+	if wall && !c.says(provider.ReasonRateLimit, rateLimit()) && !transient {
 		return vBilling
 	}
 	return vRateLimit
@@ -249,7 +249,7 @@ func (c *classing) limited() verdict {
 
 // server classifies HTTP 500/502 responses for misreported validation errors, overflows, or generic server errors.
 func (c *classing) server() verdict {
-	if (c.has(requestValidation) || validation5xxCodes[c.code]) && !c.injected() {
+	if (c.has(requestValidation) || validation5xxCodes()[c.code]) && !c.injected() {
 		return vFormat
 	}
 	if v, ok := c.overflowing(); ok {

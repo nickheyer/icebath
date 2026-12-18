@@ -52,6 +52,8 @@ func hostCode(err error) error {
 		return failure(codeDenied, "")
 	case errors.Is(err, fs.ErrExist):
 		return failure(codeTaken, "")
+	case errors.Is(err, fs.ErrInvalid):
+		return failure(codeInvalid, "")
 	}
 	return failure(codeBroken, "")
 }
@@ -202,6 +204,11 @@ func (h *hostPlace) footprint(_ context.Context, path string) ([]string, error) 
 	return out, nil
 }
 
+func (h *hostPlace) isLink(_ context.Context, path string) bool {
+	info, err := os.Lstat(path)
+	return err == nil && info.Mode()&fs.ModeSymlink != 0
+}
+
 func (h *hostPlace) rename(_ context.Context, path, destination string) error {
 	source, err := os.Lstat(path)
 	if err != nil {
@@ -217,7 +224,7 @@ func (h *hostPlace) rename(_ context.Context, path, destination string) error {
 		}
 		return hostCode(os.Rename(path, destination))
 	}
-	return renameFresh(path, destination)
+	return hostCode(fsx.RenameFresh(path, destination))
 }
 
 func (h *hostPlace) gitRoot(_ context.Context, path string) string {
@@ -265,7 +272,11 @@ func (h *hostPlace) resolve(_ context.Context, path string) string {
 						return ""
 					}
 					if !filepath.IsAbs(link) {
-						link = filepath.Join(filepath.Dir(probe), link)
+						base, berr := fsx.Real(filepath.Dir(probe))
+						if berr != nil {
+							return ""
+						}
+						link = filepath.Join(base, link)
 					}
 					parts := append([]string{link}, suffix...)
 					cur = filepath.Join(parts...)

@@ -34,11 +34,12 @@ type From struct {
 	Session string
 }
 
-// Confined reports whether the request's connection was authenticated by a ticket confined to one profile or delegated for an external
-// signed-in user. Updating, restarting servers and changing the channel act on the whole installation, so such a caller may only read.
+// Confined reports whether the request's connection was authenticated by a ticket without local host-wide interactive reach
+// (such as a profile-scoped, agent, or web-delegated ticket). Updating, restarting servers, and changing the channel act on the
+// whole installation, so such a caller may only read.
 func Confined(ctx context.Context) bool {
-	grant, ticketed := server.Granted(ctx)
-	return ticketed && (grant.Scope != server.ScopeHost || strings.HasPrefix(grant.Subject, server.LoginSubjectPrefix))
+	_, ticketed := server.Granted(ctx)
+	return ticketed && !server.Here(ctx)
 }
 
 // usage lists the /update syntax.

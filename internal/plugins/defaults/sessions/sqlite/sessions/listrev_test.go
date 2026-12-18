@@ -99,7 +99,7 @@ func TestListRevisionCountsListChangesOnly(t *testing.T) {
 			if revision, cookie, kept := listStamp(t, st); kept || revision != 0 || cookie != 0 {
 				t.Errorf("without update trigger: rev=%d cookie=%d kept=%v, want 0, 0, false", revision, cookie, kept)
 			}
-			write(housekeepingSchema)
+			write(housekeepingSchema())
 			if back, _, kept := listStamp(t, st); !kept || back != titled {
 				t.Errorf("after restoring triggers: rev=%d kept=%v, want %d, true", back, kept, titled)
 			}

@@ -16,7 +16,49 @@ import (
 // Write atomically writes data to path via a sibling temporary file, fsynced and renamed into place with perm.
 // Missing parent directories are created with traverse bits derived from perm.
 func Write(path string, data []byte, perm os.FileMode) error {
-	return write(path, data, perm, perm)
+	return write(path, data, perm, perm, true)
+}
+
+// Publish atomically replaces path with data like Write but returns without waiting for the disk. Readers on this computer see the old
+// content or the new content and never a partial file. A system crash before the system writes the file out on its own schedule can
+// leave the old content, the new content or an empty file, so Publish suits files that only running processes read. A Draft with the
+// same content makes a published file durable later, away from the writer.
+func Publish(path string, data []byte, perm os.FileMode) error {
+	return write(path, data, perm, perm, false)
+}
+
+// Draft is content for a file, written to a temporary file beside it and flushed to the disk, waiting for Commit to put it in place.
+// It splits Write in two for a caller that publishes the file without waiting for the disk and makes it durable later: the slow flush
+// runs outside the caller's lock, and Commit runs under it once the caller has checked that the file should still get this content.
+// The file itself is never held open, which on Windows would refuse the caller's next Publish over it.
+type Draft struct {
+	temp, path string
+}
+
+// NewDraft writes data for path to a temporary file beside it with perm, flushed to the disk, creating missing parent directories with
+// traverse bits derived from perm.
+func NewDraft(path string, data []byte, perm os.FileMode) (*Draft, error) {
+	temp, err := stage(path, data, perm, perm, true)
+	if err != nil {
+		return nil, err
+	}
+	return &Draft{temp: temp, path: path}, nil
+}
+
+// Commit renames the draft over its file in a single attempt, so a caller holding its own lock never waits out another process that has
+// the file open. On failure the draft stays for another Commit or for Drop.
+func (d *Draft) Commit() error {
+	return os.Rename(d.temp, d.path)
+}
+
+// Sync makes a committed draft's rename durable.
+func (d *Draft) Sync() {
+	syncDir(filepath.Dir(d.path))
+}
+
+// Drop removes an uncommitted draft.
+func (d *Draft) Drop() {
+	os.Remove(d.temp)
 }
 
 // Replace atomically writes data to path, preserving an existing file's permissions and setgid bit (using perm for new files).
@@ -34,47 +76,68 @@ func Keep(path string, data []byte, perm os.FileMode, others bool) error {
 			mode &^= 0o007
 		}
 	}
-	return write(path, data, mode, perm)
+	return write(path, data, mode, perm, true)
 }
 
-func write(path string, data []byte, perm, folder os.FileMode) error {
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, folder.Perm()|folder.Perm()&0o444>>2); err != nil {
-		return err
-	}
-	f, err := os.CreateTemp(dir, "."+filepath.Base(path)+".*.tmp")
+// write replaces path with data through a sibling temporary file renamed into place with perm, creating missing folders from folder.
+// When durable is true the data reaches the disk before the rename and the rename reaches it before write returns.
+func write(path string, data []byte, perm, folder os.FileMode, durable bool) error {
+	temp, err := stage(path, data, perm, folder, durable)
 	if err != nil {
 		return err
 	}
-	defer os.Remove(f.Name())
+	defer os.Remove(temp)
+	if err := Retry(func() error { return os.Rename(temp, path) }); err != nil {
+		return err
+	}
+	if durable {
+		syncDir(filepath.Dir(path))
+	}
+	return nil
+}
+
+// stage writes data to a new temporary file beside path with perm and returns its name for the caller to rename or remove, creating
+// missing folders from folder. When durable is true the data reaches the disk before stage returns. No temporary file is left on error.
+func stage(path string, data []byte, perm, folder os.FileMode, durable bool) (string, error) {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, folder.Perm()|folder.Perm()&0o444>>2); err != nil {
+		return "", err
+	}
+	f, err := os.CreateTemp(dir, "."+filepath.Base(path)+".*.tmp")
+	if err != nil {
+		return "", err
+	}
 	// Restrict access before writing any bytes so unauthorized accounts cannot read or write the
 	// file. On Windows, the replaced file's mode does not reflect its ACL, so the caller's mode governs.
-	if err := Restrict(f, folder); err != nil {
-		f.Close()
-		return err
+	err = Restrict(f, folder)
+	if err == nil {
+		_, err = f.Write(data)
 	}
-	if _, err := f.Write(data); err != nil {
-		f.Close()
-		return err
+	if err == nil && durable {
+		err = f.Sync()
 	}
-	if err := f.Sync(); err != nil {
-		f.Close()
-		return err
+	if closed := f.Close(); err == nil {
+		err = closed
 	}
-	if err := f.Close(); err != nil {
-		return err
+	if err == nil {
+		err = chmod(f.Name(), perm)
 	}
-	if err := os.Chmod(f.Name(), perm); err != nil && runtime.GOOS != "windows" {
-		// BSD systems reject setgid on files owned by a group the writer does not belong to; Linux silently clears it.
-		if perm&fs.ModeSetgid == 0 || os.Chmod(f.Name(), perm&^fs.ModeSetgid) != nil {
-			return err
-		}
+	if err != nil {
+		os.Remove(f.Name())
+		return "", err
 	}
-	if err := Retry(func() error { return os.Rename(f.Name(), path) }); err != nil {
-		return err
+	return f.Name(), nil
+}
+
+// chmod sets perm on the file at name. A refusal on Windows is ignored, since the mode there only sets the read-only attribute and
+// Restrict already set the access. A refused setgid bit is dropped: BSD systems reject setgid on files owned by a group the writer does
+// not belong to, and Linux silently clears it.
+func chmod(name string, perm os.FileMode) error {
+	err := os.Chmod(name, perm)
+	if err == nil || runtime.GOOS == "windows" || perm&fs.ModeSetgid != 0 && os.Chmod(name, perm&^fs.ModeSetgid) == nil {
+		return nil
 	}
-	syncDir(dir)
-	return nil
+	return err
 }
 
 // Retry retries operation with exponential backoff (~3s total) when Held reports transient file locks (such as Windows antivirus).

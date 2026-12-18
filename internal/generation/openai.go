@@ -49,7 +49,7 @@ func (c OpenAI) Images(ctx context.Context, body map[string]any) (map[string]any
 	if err != nil {
 		return nil, err
 	}
-	raw, err := c.send(ctx, http.MethodPost, "images/generations", nil, func() (io.Reader, string) {
+	raw, err := c.send(ctx, http.MethodPost, "images/generations", nil, MaxReply, func() (io.Reader, string) {
 		return bytes.NewReader(encoded), "application/json"
 	})
 	if err != nil {
@@ -85,7 +85,7 @@ func (c OpenAI) Edit(ctx context.Context, fields map[string]any, images []Upload
 		return nil, err
 	}
 	payload, kind := form.Bytes(), w.FormDataContentType()
-	raw, err := c.send(ctx, http.MethodPost, "images/edits", nil, func() (io.Reader, string) { return bytes.NewReader(payload), kind })
+	raw, err := c.send(ctx, http.MethodPost, "images/edits", nil, MaxReply, func() (io.Reader, string) { return bytes.NewReader(payload), kind })
 	if err != nil {
 		return nil, err
 	}
@@ -121,7 +121,7 @@ func (c OpenAI) CreateVideo(ctx context.Context, body map[string]any) (map[strin
 	if err != nil {
 		return nil, err
 	}
-	raw, err := c.send(ctx, http.MethodPost, "videos", nil, func() (io.Reader, string) { return bytes.NewReader(encoded), "application/json" })
+	raw, err := c.send(ctx, http.MethodPost, "videos", nil, MaxReply, func() (io.Reader, string) { return bytes.NewReader(encoded), "application/json" })
 	if err != nil {
 		return nil, err
 	}
@@ -133,7 +133,7 @@ func (c OpenAI) Video(ctx context.Context, id string) (map[string]any, error) {
 	if id == "" {
 		return nil, fmt.Errorf("Expected a non-empty value for `video_id` but received ''")
 	}
-	raw, err := c.send(ctx, http.MethodGet, "videos/"+url.PathEscape(id), nil, nil)
+	raw, err := c.send(ctx, http.MethodGet, "videos/"+url.PathEscape(id), nil, MaxReply, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -145,7 +145,7 @@ func (c OpenAI) Content(ctx context.Context, id string) ([]byte, error) {
 	if id == "" {
 		return nil, fmt.Errorf("Expected a non-empty value for `video_id` but received ''")
 	}
-	return c.send(ctx, http.MethodGet, "videos/"+url.PathEscape(id)+"/content", http.Header{"Accept": {"application/binary"}}, nil)
+	return c.send(ctx, http.MethodGet, "videos/"+url.PathEscape(id)+"/content", http.Header{"Accept": {"application/binary"}}, MaxVideo, nil)
 }
 
 // reply unmarshals raw JSON into a map, returning an empty map on invalid JSON.
@@ -158,9 +158,9 @@ func reply(raw []byte) map[string]any {
 }
 
 // send executes a request with retries honoring x-should-retry and Retry-After.
-func (c OpenAI) send(ctx context.Context, method, path string, header http.Header, body func() (io.Reader, string)) ([]byte, error) {
+func (c OpenAI) send(ctx context.Context, method, path string, header http.Header, most int64, body func() (io.Reader, string)) ([]byte, error) {
 	for attempt := 0; ; attempt++ {
-		status, h, raw, away, retry, err := c.attempt(ctx, method, path, header, attempt, body)
+		status, h, raw, away, retry, err := c.attempt(ctx, method, path, header, attempt, most, body)
 		left := openAIRetries - attempt
 		if err == nil && status >= 200 && status < 300 {
 			return raw, nil
@@ -183,7 +183,7 @@ func (c OpenAI) send(ctx context.Context, method, path string, header http.Heade
 }
 
 // attempt executes a single HTTP request and returns status, headers, body, any cross-origin redirect message, and whether transport failures can retry.
-func (c OpenAI) attempt(parent context.Context, method, path string, header http.Header, attempt int, body func() (io.Reader, string)) (int, http.Header, []byte,
+func (c OpenAI) attempt(parent context.Context, method, path string, header http.Header, attempt int, most int64, body func() (io.Reader, string)) (int, http.Header, []byte,
 	string, bool, error) {
 	var reader io.Reader
 	var kind string
@@ -201,7 +201,7 @@ func (c OpenAI) attempt(parent context.Context, method, path string, header http
 		return 0, nil, nil, "", false, fmt.Errorf("Invalid request URL: %w", err)
 	}
 	request.Header.Set("Accept", "application/json")
-	request.Header.Set("User-Agent", Agent)
+	request.Header.Set("User-Agent", Agent())
 	request.Header.Set("X-Stainless-Retry-Count", strconv.Itoa(attempt))
 	if c.Key != "" {
 		request.Header.Set("Authorization", "Bearer "+c.Key)
@@ -240,8 +240,11 @@ func (c OpenAI) attempt(parent context.Context, method, path string, header http
 		return 0, nil, nil, "", true, fmt.Errorf("Connection error: %w", err)
 	}
 	defer response.Body.Close()
-	raw, err := Idle(response.Body, openAITimeout, cancel)
+	raw, err := Idle(response.Body, openAITimeout, most, cancel)
 	if err != nil {
+		if _, large := errors.AsType[*TooLarge](err); large {
+			return 0, nil, nil, "", false, err
+		}
 		retry := (method == http.MethodGet || method == http.MethodHead) && parent.Err() == nil
 		if errors.Is(parent.Err(), context.Canceled) {
 			return 0, nil, nil, "", false, fmt.Errorf("Request canceled: %w", err)

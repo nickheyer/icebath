@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
@@ -272,7 +271,7 @@ func n1x(id uint32) bool {
 }
 
 // Matches the CUDA version header line in nvidia-smi output.
-var cudaLine = regexp.MustCompile(`CUDA Version:\s*([0-9]+(?:\.[0-9]+)*)`)
+var cudaLine = lazyRegexp(`CUDA Version:\s*([0-9]+(?:\.[0-9]+)*)`)
 
 var cudaRead struct {
 	mu      sync.Mutex
@@ -293,7 +292,7 @@ func nvidiaCUDA(smi string) string {
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 		defer cancel()
 		out, err := Helper(ctx, nil, smi).Output()
-		if m := cudaLine.FindSubmatch(out); err == nil && m != nil {
+		if m := cudaLine().FindSubmatch(out); err == nil && m != nil {
 			cudaRead.version = string(m[1])
 		}
 	}
@@ -304,10 +303,11 @@ func nvidiaCUDA(smi string) string {
 }
 
 // Matches dotted NVIDIA driver version numbers such as 580.65.06.
-var driverVersion = regexp.MustCompile(`^[0-9]+(?:\.[0-9]+)+$`)
+var driverVersion = lazyRegexp(`^[0-9]+(?:\.[0-9]+)+$`)
 
 // nvidiaModuleVersion extracts the driver version from /proc/driver/nvidia/version output.
 func nvidiaModuleVersion(text string) string {
+	version := driverVersion()
 	for line := range strings.Lines(text) {
 		_, after, ok := strings.Cut(line, "NVRM version:")
 		if !ok {
@@ -317,7 +317,7 @@ func nvidiaModuleVersion(text string) string {
 			after = module
 		}
 		for _, word := range strings.Fields(after) {
-			if driverVersion.MatchString(word) {
+			if version.MatchString(word) {
 				return word
 			}
 		}

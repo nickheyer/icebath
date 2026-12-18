@@ -147,3 +147,59 @@ func TestGatewayService(t *testing.T) {
 		t.Errorf("missing profile err = %v", err)
 	}
 }
+
+func TestTurnRefusesUnreadyPlatform(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv(config.ManagedDirEnv, filepath.Join(dir, "managed"))
+	t.Setenv(config.ManagedSystemEnv, "")
+	cfg := config.New(dir)
+	cfg.Register(config.Sections{{Key: gatewayconfig.Key, Title: "Chat apps"}})
+	cfg.Register(config.Sections{{Key: gatewayconfig.Platform("kite"), Parent: gatewayconfig.Key, Title: "Kite",
+		Settings: gatewayconfig.Common("kite", "Kite", gatewayconfig.Has{})}})
+	if err := cfg.Load(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(cfg.ProfileDir("default"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.Use("default"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cfg.Close() })
+	if err := cfg.Set(gatewayconfig.Enabled("kite"), false); err != nil {
+		t.Fatal(err)
+	}
+
+	platform := gateway.Platform{Name: "kite", Title: "Kite", Ready: func(*config.Config) bool { return false }}
+	host := &fake{statuses: []gateway.Status{{Platform: platform}}}
+	s := &service{config: cfg, gateway: host}
+	ctx := context.Background()
+
+	_, err := s.Turn(ctx, &gatewayv1.TurnRequest{App: "kite", On: true})
+	if connect.CodeOf(err) != connect.CodeFailedPrecondition {
+		t.Fatalf("Turn(on) err = %v, want CodeFailedPrecondition", err)
+	}
+	if !strings.Contains(err.Error(), "missing required settings") {
+		t.Errorf("Turn(on) err = %q, want missing required settings message", err.Error())
+	}
+	if cfg.GetBool(gatewayconfig.Enabled("kite")) {
+		t.Error("Turn(on) changed Enabled despite Ready returning false")
+	}
+	if host.kept != 0 {
+		t.Errorf("Keep() calls after refused Turn(on) = %d, want 0", host.kept)
+	}
+
+	// Turning an unready platform off still succeeds.
+	if err := cfg.Set(gatewayconfig.Enabled("kite"), true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Turn(ctx, &gatewayv1.TurnRequest{App: "kite", On: false}); err != nil {
+		t.Fatalf("Turn(off) err = %v, want nil", err)
+	}
+	if cfg.GetBool(gatewayconfig.Enabled("kite")) {
+		t.Error("Turn(off) did not disable platform")
+	}
+	if host.kept != 1 {
+		t.Errorf("Keep() calls after Turn(off) = %d, want 1", host.kept)
+	}
+}

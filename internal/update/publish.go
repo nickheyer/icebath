@@ -10,7 +10,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -28,11 +27,11 @@ type Published struct {
 }
 
 // channelTag matches vX.Y.Z-<channel>.<sequence> release tags.
-var channelTag = regexp.MustCompile(`^v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)-([a-z0-9]+(?:-[a-z0-9]+)*)\.([1-9][0-9]*)$`)
+var channelTag = lazyRegexp(`^v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)-([a-z0-9]+(?:-[a-z0-9]+)*)\.([1-9][0-9]*)$`)
 
 // PublishedTo parses channel and sequence from a channel release tag, excluding stable and main tags.
 func PublishedTo(tag string) (string, int64, bool) {
-	m := channelTag.FindStringSubmatch(tag)
+	m := channelTag().FindStringSubmatch(tag)
 	if m == nil || m[1] == Main || m[1] == Stable || validChannel(m[1]) != nil {
 		return "", 0, false
 	}
@@ -48,7 +47,7 @@ func Publish(dir string, p Published) ([]string, error) {
 	if channel, sequence, ok := PublishedTo(p.Tag); !ok || channel != p.Channel || sequence != p.Sequence {
 		return nil, fmt.Errorf("Tag %s does not match build %d on channel %s.", p.Tag, p.Sequence, p.Channel)
 	}
-	if !commitShape.MatchString(p.Commit) {
+	if !commitShape().MatchString(p.Commit) {
 		return nil, fmt.Errorf("%q is not a 40-character hex commit.", p.Commit)
 	}
 	sum := sha256.Sum256([]byte(p.Channel + "/" + strconv.FormatInt(p.Sequence, 10) + "/" + p.Commit))

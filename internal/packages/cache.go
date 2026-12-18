@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -19,34 +20,41 @@ import (
 )
 
 var (
-	failedInstall  = regexp.MustCompile(`(?i)failed to install: `)
-	missingArchive = regexp.MustCompile(`(?i)archive-v0[\\/][^\s` + "`" + `'"]+.*\(os error [23]\)`)
-	projectName    = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$`)
-	distInfo       = regexp.MustCompile(`^(.+?)-[^-]+\.dist-info$`)
-	pep503         = regexp.MustCompile(`[-_.]+`)
-	wheelVersion   = regexp.MustCompile(`(?m)^[wW][hH][eE][eE][lL]-[vV][eE][rR][sS][iI][oO][nN][ \t]*:`)
+	failedInstall  = lazyRegexp(`(?i)failed to install: `)
+	missingArchive = lazyRegexp(`(?i)archive-v0[\\/][^\s` + "`" + `'"]+.*\(os error [23]\)`)
+	projectName    = lazyRegexp(`^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$`)
+	distInfo       = lazyRegexp(`^(.+?)-[^-]+\.dist-info$`)
+	pep503         = lazyRegexp(`[-_.]+`)
+	wheelVersion   = lazyRegexp(`(?m)^[wW][hH][eE][eE][lL]-[vV][eE][rR][sS][iI][oO][nN][ \t]*:`)
 )
 
-// dist-info files checked for torn writes, along with any required header pattern.
-var cacheFiles = []struct {
+// cacheFile is a dist-info file checked for torn writes, along with any required header pattern.
+type cacheFile struct {
 	name   string
 	header *regexp.Regexp
-}{{"WHEEL", wheelVersion}, {"METADATA", nil}, {"RECORD", nil}}
+}
+
+// cacheFiles lists the dist-info files checked for torn writes.
+var cacheFiles = sync.OnceValue(func() []cacheFile {
+	return []cacheFile{{"WHEEL", wheelVersion()}, {"METADATA", nil}, {"RECORD", nil}}
+})
 
 // normalName converts a Python package name to PEP 503 normalized form for uv's cache.
 func normalName(name string) string {
-	return strings.ToLower(pep503.ReplaceAllString(name, "-"))
+	return strings.ToLower(pep503().ReplaceAllString(name, "-"))
 }
 
 // failedCached parses uv output for package names with corrupt cached wheel or RECORD files.
 func failedCached(output string) map[string]bool {
 	names := map[string]bool{}
 	lowered := strings.ToLower(output)
-	if !missingArchive.MatchString(output) && !strings.Contains(lowered, "the wheel is invalid") && !strings.Contains(lowered, "`record` file is invalid") {
+	if !missingArchive().MatchString(output) && !strings.Contains(lowered, "the wheel is invalid") && !strings.Contains(lowered, "`record` file is invalid") {
 		return names
 	}
+	failed := failedInstall()
+	projectPattern := projectName()
 	for pos := 0; pos < len(output); {
-		loc := failedInstall.FindStringIndex(output[pos:])
+		loc := failed.FindStringIndex(output[pos:])
 		if loc == nil {
 			break
 		}
@@ -57,7 +65,7 @@ func failedCached(output string) map[string]bool {
 			continue
 		}
 		head, _, _ := strings.Cut(output[start:end], "-")
-		if projectName.MatchString(head) {
+		if projectPattern.MatchString(head) {
 			names[normalName(head)] = true
 		}
 		pos = end
@@ -100,6 +108,9 @@ func corruptEntries(cache string) map[string][]string {
 		return found
 	}
 	buckets, _ := os.ReadDir(archive)
+	projectPattern := projectName()
+	distPattern := distInfo()
+	files := cacheFiles()
 	for _, bucket := range buckets {
 		dir := filepath.Join(archive, bucket.Name())
 		if !bucket.IsDir() || bucket.Type()&fs.ModeSymlink != 0 || junction(dir) {
@@ -107,11 +118,11 @@ func corruptEntries(cache string) map[string][]string {
 		}
 		entries, _ := os.ReadDir(dir)
 		for _, entry := range entries {
-			m := distInfo.FindStringSubmatch(entry.Name())
-			if m == nil || !entry.IsDir() || entry.Type()&fs.ModeSymlink != 0 || !projectName.MatchString(m[1]) {
+			m := distPattern.FindStringSubmatch(entry.Name())
+			if m == nil || !entry.IsDir() || entry.Type()&fs.ModeSymlink != 0 || !projectPattern.MatchString(m[1]) {
 				continue
 			}
-			for _, file := range cacheFiles {
+			for _, file := range files {
 				if torn(filepath.Join(dir, entry.Name(), file.name), file.header) {
 					name := normalName(m[1])
 					found[name] = append(found[name], bucket.Name())

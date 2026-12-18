@@ -19,40 +19,55 @@ import (
 // Maximum age for generated media synced to remote sandboxes.
 const generatedRecent = 24 * time.Hour
 
-// Case-folded directory and file names excluded when syncing skill directories into sandboxes.
-var uncopied = map[string]bool{
-	".git": true, ".github": true, ".hub": true, ".archive": true, ".curator_backups": true, ".locks": true, ".icebath-dist": true,
-	".venv": true, "venv": true, "node_modules": true, "site-packages": true, "__pycache__": true, ".tox": true, ".nox": true,
-	".pytest_cache": true, ".mypy_cache": true, ".ruff_cache": true, ".restore-backups": true,
+// uncopied reports whether the case-folded directory or file name is excluded when syncing skill directories into sandboxes.
+func uncopied(name string) bool {
+	switch name {
+	case ".git", ".github", ".hub", ".archive", ".curator_backups", ".locks", ".icebath-dist", ".venv", "venv", "node_modules",
+		"site-packages", "__pycache__", ".tox", ".nox", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".restore-backups":
+		return true
 	// The versions of this computer that a sync-back kept when a file had changed on both sides, which stay here.
-	conflictsFolder: true,
+	case conflictsFolder:
+		return true
+	}
+	return false
 }
 
-// Case-folded directory and file names automatically read by version control tools, editors, or shell hooks on directory entry.
-// Because these files can trigger arbitrary command execution, they are never synced between host and sandbox.
-var activated = map[string]bool{
+// activated reports whether the case-folded directory or file name is one that version control tools, editors, or shell hooks read
+// automatically on directory entry. Because these files can trigger arbitrary command execution, they are never synced between host
+// and sandbox.
+func activated(name string) bool {
+	switch name {
 	// Version control metadata with settings and hooks that can execute commands or be read by git shell prompts
-	".git": true, ".hg": true, ".sl": true, ".jj": true, ".bzr": true, ".pijul": true, "_darcs": true, ".husky": true,
+	case ".git", ".hg", ".sl", ".jj", ".bzr", ".pijul", "_darcs", ".husky":
+		return true
 	// Editor workspace settings, tasks and run configurations, which name interpreters, tools and commands run when the folder is opened
-	".vscode": true, ".idea": true, ".devcontainer": true, ".zed": true, ".fleet": true, ".exrc": true, ".nvimrc": true, ".nvim.lua": true,
-	".lazy.lua": true,
+	case ".vscode", ".idea", ".devcontainer", ".zed", ".fleet", ".exrc", ".nvimrc", ".nvim.lua", ".lazy.lua":
+		return true
 	// Shell hooks and tool managers that load settings, environments and hooks on cd
-	".envrc": true, ".direnv": true, "mise.toml": true, ".mise.toml": true, "mise.local.toml": true, ".mise.local.toml": true, ".mise": true,
-	".rtx.toml": true, ".tool-versions": true, ".config": true,
+	case ".envrc", ".direnv", "mise.toml", ".mise.toml", "mise.local.toml", ".mise.local.toml", ".mise", ".rtx.toml", ".tool-versions",
+		".config":
+		return true
+	}
+	return false
 }
 
 // skipped reports whether name is excluded from upload and sync-back: activated names everywhere, and excluded skill subdirectories
 // outside cache directories (which sync in full).
 func skipped(name string, cached bool) bool {
 	name = fsx.FoldAll(name)
-	return activated[name] || !cached && uncopied[name]
+	return activated(name) || !cached && uncopied(name)
 }
 
-// Names git reads inside a repository folder, case folded: those that make a folder one (HEAD with objects and refs, or a commondir or
-// gitdir file that points at them) and those that hold its settings, hooks and state.
-var gitDirNames = map[string]bool{"head": true, "objects": true, "refs": true, "commondir": true, "gitdir": true, "config": true,
-	"config.worktree": true, "packed-refs": true, "hooks": true, "info": true, "logs": true, "index": true, "description": true,
-	"worktrees": true, "modules": true, "reftable": true, "shallow": true, "branches": true, "fetch_head": true, "orig_head": true}
+// gitDirName reports whether the case-folded name is one git reads inside a repository folder: those that make a folder one (HEAD with
+// objects and refs, or a commondir or gitdir file that points at them) and those that hold its settings, hooks and state.
+func gitDirName(name string) bool {
+	switch name {
+	case "head", "objects", "refs", "commondir", "gitdir", "config", "config.worktree", "packed-refs", "hooks", "info", "logs", "index",
+		"description", "worktrees", "modules", "reftable", "shallow", "branches", "fetch_head", "orig_head":
+		return true
+	}
+	return false
+}
 
 // repositoryShaped reports whether a folder holding the case-folded names is a git repository as git's discovery judges one. Git then
 // takes the folder's config, which can name commands such as core.fsmonitor, whenever it runs there or in a folder below.
@@ -159,7 +174,7 @@ func SyncFiles(cfg *config.Config, base string, needs Skills) []SyncFile {
 			}
 			// Also skip files matching excluded folder names (a .git file can redirect git to sandbox-written config) and git metadata
 			// inside repository-shaped folders.
-			if p != root && (skipped(d.Name(), cached) || shaped[filepath.Dir(p)] && gitDirNames[fsx.FoldAll(d.Name())]) {
+			if p != root && (skipped(d.Name(), cached) || shaped[filepath.Dir(p)] && gitDirName(fsx.FoldAll(d.Name()))) {
 				if d.IsDir() {
 					return filepath.SkipDir
 				}

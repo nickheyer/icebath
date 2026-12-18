@@ -6,10 +6,10 @@ import (
 	"fmt"
 	"mime"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/bwmarrin/discordgo"
@@ -30,11 +30,22 @@ const (
 	answersFor   = 15 * time.Minute
 )
 
-// Valid Discord command names: letters, digits, hyphens, and underscores, 1 to 32 characters.
-var commandShape = regexp.MustCompile(`^[-_\p{L}\p{N}]{1,32}$`)
+// commandShaped reports whether name is a valid Discord command name: 1 to 32 characters, each a letter (L), a number (N), '-' or '_'.
+// It is the regular expression ^[-_\p{L}\p{N}]{1,32}$ written as a loop, because compiling that expression copies the large letter and
+// number class once for each of its 32 repetitions.
+func commandShaped(name string) bool {
+	n := 0
+	for _, r := range name {
+		if r != '-' && r != '_' && !unicode.In(r, unicode.L, unicode.N) {
+			return false
+		}
+		n++
+	}
+	return n >= 1 && n <= commandName
+}
 
 // Discord error codes indicating an interaction or webhook token is expired or unknown.
-var expired = map[int]bool{10015: true, 10062: true, 50027: true}
+var expired = []int{10015, 10062, 50027}
 
 // Menu syncs slash commands with Discord according to the configured policy (off, bulk overwrite, or incremental diff).
 // When slash commands are disabled, it clears registered commands. When HideCommands is set, it restricts them to admins.
@@ -132,7 +143,7 @@ func (b *bot) menu(commands []gateway.Command) []*discordgo.ApplicationCommand {
 			continue
 		}
 		name := clampedName(whole, taken)
-		if len(out) >= most || !commandShape.MatchString(name) || taken(name) {
+		if len(out) >= most || !commandShaped(name) || taken(name) {
 			continue
 		}
 		if name != whole {
@@ -335,7 +346,7 @@ func (b *bot) privately(ctx context.Context, out gateway.Outgoing) (gateway.Sent
 			mime.TypeByExtension(strings.ToLower(filepath.Ext(name)))), Reader: body})
 	}
 	posted, err := b.session.FollowupMessageCreate(command, true, params, discordgo.WithContext(ctx))
-	if expired[rejection(err)] {
+	if slices.Contains(expired, rejection(err)) {
 		b.mu.Lock()
 		delete(b.commands, out.Reply)
 		b.mu.Unlock()
@@ -376,7 +387,7 @@ func (b *bot) editPrivate(ctx context.Context, command *discordgo.Interaction, i
 	}
 	_, err := b.session.FollowupMessageEdit(command, id, &discordgo.WebhookEdit{Content: &out.Text, Components: &rows,
 		AllowedMentions: b.mentions()}, discordgo.WithContext(ctx))
-	if expired[rejection(err)] {
+	if slices.Contains(expired, rejection(err)) {
 		return gateway.Refuse(fmt.Errorf("Discord no longer accepts edits to this command response: %w", err))
 	}
 	return settled(err)

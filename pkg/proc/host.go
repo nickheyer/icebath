@@ -66,17 +66,15 @@ func ReadHost() Host {
 	return h
 }
 
-// archNames maps OS and Go architecture spellings to canonical names.
-var archNames = map[string]string{
-	"amd64": "amd64", "x86_64": "amd64", "x64": "amd64",
-	"arm64": "arm64", "aarch64": "arm64",
-	"x86": "x86", "i386": "x86", "i686": "x86", "386": "x86",
-}
-
-// NormalizeArch returns the canonical architecture name for raw, or unknown.
+// NormalizeArch returns the canonical architecture name for an OS or Go architecture spelling raw, or unknown.
 func NormalizeArch(raw string) string {
-	if name, ok := archNames[strings.ToLower(strings.TrimSpace(raw))]; ok {
-		return name
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "amd64", "x86_64", "x64":
+		return "amd64"
+	case "arm64", "aarch64":
+		return "arm64"
+	case "x86", "i386", "i686", "386":
+		return "x86"
 	}
 	return "unknown"
 }
@@ -86,13 +84,16 @@ func processArch() string {
 	return NormalizeArch(runtime.GOARCH)
 }
 
-// imageMachines maps Windows IMAGE_FILE_MACHINE values to architecture names.
-var imageMachines = map[uint16]string{0x8664: "amd64", 0xAA64: "arm64", 0x014C: "x86"}
-
-// windowsNativeArch returns the IsWow64Process2 native machine when known, else the canonical form of machine.
+// windowsNativeArch returns the architecture that the IsWow64Process2 native IMAGE_FILE_MACHINE value names, or the canonical name
+// for machine when native is unknown.
 func windowsNativeArch(native uint16, machine string) string {
-	if name, ok := imageMachines[native]; ok {
-		return name
+	switch native {
+	case 0x8664:
+		return "amd64"
+	case 0xAA64:
+		return "arm64"
+	case 0x014C:
+		return "x86"
 	}
 	return NormalizeArch(machine)
 }
@@ -110,10 +111,34 @@ func parseCPUInfo(text, deviceTree string) string {
 	return strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(deviceTree, "\x00", ""), "_", " "))
 }
 
-// armImplementers maps ARM MIDR implementer codes, as arm64 Linux prints them in CPU implementer, to company names.
-var armImplementers = map[uint64]string{
-	0x41: "ARM", 0x42: "Broadcom", 0x43: "Cavium", 0x46: "Fujitsu", 0x48: "HiSilicon", 0x4E: "NVIDIA",
-	0x50: "Ampere", 0x51: "Qualcomm", 0x61: "Apple", 0x69: "Intel", 0x6D: "Microsoft", 0xC0: "Ampere",
+// armImplementer returns the company name of an ARM MIDR implementer code, as arm64 Linux prints it in CPU implementer, or "" for
+// an unknown code.
+func armImplementer(code uint64) string {
+	switch code {
+	case 0x41:
+		return "ARM"
+	case 0x42:
+		return "Broadcom"
+	case 0x43:
+		return "Cavium"
+	case 0x46:
+		return "Fujitsu"
+	case 0x48:
+		return "HiSilicon"
+	case 0x4E:
+		return "NVIDIA"
+	case 0x50, 0xC0:
+		return "Ampere"
+	case 0x51:
+		return "Qualcomm"
+	case 0x61:
+		return "Apple"
+	case 0x69:
+		return "Intel"
+	case 0x6D:
+		return "Microsoft"
+	}
+	return ""
 }
 
 // parseCPUInfoVendor returns vendor_id on x86 or the named CPU implementer on arm64 from /proc/cpuinfo text.
@@ -131,7 +156,7 @@ func parseCPUInfoVendor(text string) string {
 	if err != nil {
 		return ""
 	}
-	return armImplementers[code]
+	return armImplementer(code)
 }
 
 // parseMeminfoTotal returns MemTotal from /proc/meminfo text in bytes.

@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -252,5 +253,97 @@ func TestWeixinKeys(t *testing.T) {
 	sealed := seal(raw, []byte("sixteen byte msg"))
 	if len(sealed) != 32 {
 		t.Errorf("sealed length = %d, want 32 (full-block PKCS#7 padding)", len(sealed))
+	}
+}
+
+func TestWeixinHeldAcrossReconnect(t *testing.T) {
+	api := &fake{}
+	server := httptest.NewServer(api)
+	defer server.Close()
+	api.url = server.URL
+	cfg := gatewaytest.Config(t, weixinconfig.Register, map[string]any{
+		weixinconfig.AccountID: "bot@im.bot",
+		weixinconfig.Token:     "TOKEN",
+		weixinconfig.BaseURL:   server.URL,
+		weixinconfig.CDNURL:    server.URL + "/cdn",
+	})
+	platform := gatewaytest.Platform(t, Register)
+
+	heard1 := make(chan gateway.Message, 8)
+	ctx1, cancel1 := context.WithCancel(context.Background())
+	link1 := gateway.Detached(ctx1, cfg, platform, func(m gateway.Message) { heard1 <- m }, func(error) {}, func(string) {})
+	conn1, err := platform.Connect(context.Background(), link1)
+	if err != nil {
+		cancel1()
+		t.Fatal(err)
+	}
+	a1 := conn1.(*account)
+	api.mu.Lock()
+	api.queued = []map[string]any{
+		{"message_id": 91, "from_user_id": "ada@im.wechat", "to_user_id": "bot@im.bot", "item_list": []map[string]any{
+			{"type": 1, "text_item": map[string]string{"text": "buffered fragment"}}}},
+	}
+	api.mu.Unlock()
+	for deadline := time.Now().Add(5 * time.Second); !a1.Holding(); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			cancel1()
+			conn1.Close()
+			t.Fatal("WeChat adapter did not buffer fragment")
+		}
+	}
+	cancel1()
+	if err := conn1.Close(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case m := <-heard1:
+		t.Fatalf("closed link unexpectedly received %+v", m)
+	default:
+	}
+
+	link2, heard2 := gatewaytest.Link(t, cfg, platform)
+	conn2, err := platform.Connect(context.Background(), link2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn2.Close()
+	got := heard2.Next(t)
+	if got.ID != "91" || got.Text != "buffered fragment" || got.Chat.ID != "ada@im.wechat" {
+		t.Fatalf("redispatched message = %+v", got)
+	}
+	select {
+	case dup := <-heard2.Messages:
+		t.Fatalf("fragment received more than once: %+v", dup)
+	case <-time.After(gatherFor + 100*time.Millisecond):
+	}
+}
+
+// TestFormatPatterns verifies the Markdown line patterns behind rendering and splitting replies, and the WeChat file host check.
+func TestFormatPatterns(t *testing.T) {
+	if got := render("-# subtext\n\n\n\nnext"); got != "subtext\n\nnext" {
+		t.Errorf("render with subtext and blank lines = %q", got)
+	}
+	if rule := strings.Repeat("--- | ", 30) + "---"; render(rule) != rule {
+		t.Errorf("render wrapped a long table rule: %q", render(rule))
+	}
+	for _, c := range []struct {
+		text  string
+		apart bool
+		want  []string
+	}{
+		{"hi there\nhow are you", false, []string{"hi there", "how are you"}},
+		{"1. first\n2. second", false, []string{"1. first\n2. second"}},
+		{"**Bold**\nnext", false, []string{"**Bold**\nnext"}},
+		{"# Title\nline", false, []string{"# Title\nline"}},
+		{"ok\n:---|:---", false, []string{"ok\n:---|:---"}},
+		{"```go\ncode\n```\nafter", true, []string{"```go\ncode\n```", "after"}},
+	} {
+		if got := units(c.text, c.apart); !slices.Equal(got, c.want) {
+			t.Errorf("units(%q, %t) = %q, want %q", c.text, c.apart, got, c.want)
+		}
+	}
+	if _, err := (&account{}).Fetch(context.Background(), gateway.File{ID: `["","k","https://example.com/f"]`}); err == nil ||
+		err.Error() != "File is stored on a non-WeChat host." {
+		t.Errorf("Fetch from a non-WeChat host = %v", err)
 	}
 }

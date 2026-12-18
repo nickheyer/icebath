@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -33,8 +32,8 @@ const (
 // wholeLimit is the maximum audio file size in bytes (protocol frame limit).
 const wholeLimit = 64 << 20
 
-// languageCode matches BCP 47 language codes such as en, pt-BR, or zh-Hant.
-var languageCode = regexp.MustCompile(`^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$`)
+// languageCode matches BCP 47 language codes such as en, pt-BR, or zh-Hant, compiled on first use.
+var languageCode = lazyRegexp(`^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$`)
 
 // recognizer adapts an extension Recognizer registration for the speech host.
 type recognizer struct {
@@ -125,8 +124,9 @@ func (r recognizer) models(context.Context, *speech.Job) ([]speech.Pick, error) 
 // languages returns deduplicated valid BCP 47 language codes supported by the recognizer.
 func (r recognizer) languages() []string {
 	var out []string
+	codes := languageCode()
 	for _, language := range r.spec.GetLanguages() {
-		if language = strings.TrimSpace(language); languageCode.MatchString(language) && !slices.Contains(out, language) {
+		if language = strings.TrimSpace(language); codes.MatchString(language) && !slices.Contains(out, language) {
 			out = append(out, language)
 		}
 	}
@@ -158,7 +158,7 @@ func (r recognizer) transcribe(ctx context.Context, job *speech.Job, path string
 		return named.Failure(err.Error())
 	}
 	var transcript protocolv1.Transcript
-	err = r.guest.Call(ctx, recognizerKind, r.key, &protocolv1.Transcribe{Audio: audio, Format: strings.TrimPrefix(filepath.Ext(path), "."),
+	err = r.guest.Call(ctx, recognizerKind(), r.key, &protocolv1.Transcribe{Audio: audio, Format: strings.TrimPrefix(filepath.Ext(path), "."),
 		Model: hints.Model, Language: hints.Language, Prompt: hints.Prompt}, &transcript, 0)
 	if err != nil {
 		return named.Failure(err.Error())
@@ -172,7 +172,7 @@ func (r recognizer) transcribe(ctx context.Context, job *speech.Job, path string
 func (r recognizer) listen(ctx context.Context, _ *speech.Job, hints speech.Hints, partial func(string)) (speech.Live, error) {
 	title := r.guest.Extension().Title()
 	var opened protocolv1.ListenOpened
-	err := r.guest.Call(ctx, recognizerKind, r.key, &protocolv1.ListenStart{Language: hints.Language, Prompt: hints.Prompt, Model: hints.Model,
+	err := r.guest.Call(ctx, recognizerKind(), r.key, &protocolv1.ListenStart{Language: hints.Language, Prompt: hints.Prompt, Model: hints.Model,
 		Rate: speech.LiveRate}, &opened, listenStart)
 	if err != nil {
 		return nil, err
@@ -184,7 +184,7 @@ func (r recognizer) listen(ctx context.Context, _ *speech.Job, hints speech.Hint
 	number := int64(0)
 	feed := func(ctx context.Context, pcm []byte, end bool) (speech.Hearing, error) {
 		var heard protocolv1.ListenHeard
-		err := r.guest.Ask(ctx, recognizerKind, r.key, &protocolv1.ListenFeed{Handle: handle, Number: number, Pcm: pcm, End: end}, &heard, listenFeed)
+		err := r.guest.Ask(ctx, recognizerKind(), r.key, &protocolv1.ListenFeed{Handle: handle, Number: number, Pcm: pcm, End: end}, &heard, listenFeed)
 		if err != nil {
 			return speech.Hearing{}, r.lost(err)
 		}
@@ -200,7 +200,7 @@ func (r recognizer) listen(ctx context.Context, _ *speech.Job, hints speech.Hint
 		return out, nil
 	}
 	abandon := func() {
-		r.guest.Ask(context.Background(), recognizerKind, r.key, &protocolv1.ListenCancel{Handle: handle}, nil, listenCancel)
+		r.guest.Ask(context.Background(), recognizerKind(), r.key, &protocolv1.ListenCancel{Handle: handle}, nil, listenCancel)
 	}
 	fed := speech.Feeding(ctx, r.name, partial, feed, abandon)
 	go func() {
@@ -241,7 +241,7 @@ func recognizerFaults(spec proto.Message) []string {
 			r.GetMaxBytes()>>20, wholeLimit>>20, wholeLimit>>20))
 	}
 	for _, language := range r.GetLanguages() {
-		if !languageCode.MatchString(strings.TrimSpace(language)) {
+		if !languageCode().MatchString(strings.TrimSpace(language)) {
 			out = append(out, fmt.Sprintf("Invalid language code %q (expected BCP 47 like en or pt-BR), ignoring entry.",
 				language))
 		}

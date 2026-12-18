@@ -1,6 +1,7 @@
 package app
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -9,6 +10,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	terminalv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/terminal/v1"
+	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
@@ -103,5 +105,22 @@ func TestSeenWithPrunesEndedProcessesByTTL(t *testing.T) {
 	got = kept.with(sessions, []*terminalv1.Process{run}, t2)
 	if len(got) != 1 || got[0].GetId() != "run" {
 		t.Fatalf("after 6m got = %v, want only running process", got)
+	}
+}
+
+// TestTerminalLeaderKeysOpenAWindowOrATab verifies the leader chords that open a terminal in this space and in a new tab, and that a
+// title and its details sit one table column gap apart.
+func TestTerminalLeaderKeysOpenAWindowOrATab(t *testing.T) {
+	leading := leaderKeys()
+	if len(leading) != 2 {
+		t.Fatalf("got %d leader actions, want 2", len(leading))
+	}
+	for i, want := range []struct{ id, chord string }{{keys.LeaderID + ".open.terminal", "t"}, {keys.LeaderID + ".open.terminal.tab", "T"}} {
+		if a := leading[i]; a.ID != want.id || a.Context != keys.Leader || a.Group != "session" || !slices.Equal(a.Default, []string{want.chord}) {
+			t.Errorf("leader action %d = %+v, want %s on %q", i, a, want.id, want.chord)
+		}
+	}
+	if gap := apart(); gap != strings.Repeat(" ", render.ColumnGap) {
+		t.Errorf("apart() = %q, want %d spaces", gap, render.ColumnGap)
 	}
 }

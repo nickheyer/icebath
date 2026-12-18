@@ -82,22 +82,22 @@ type View struct {
 // Screen captures the current terminal screen.
 func (c *Controller) Screen() *Screen {
 	s := &Screen{c: c}
-	emu := c.Seat.Emulator()
-	if emu == nil {
+	em := c.Seat.Emulator()
+	if em == nil {
 		return s
 	}
 	for {
-		before := emu.Generation()
-		s.W, s.H = emu.Size()
-		s.Alt, s.Cells = emu.AltScreen(), s.Cells[:0]
+		before := em.Generation()
+		s.W, s.H = em.Size()
+		s.Alt, s.Cells = em.AltScreen(), s.Cells[:0]
 		for y := range s.H {
-			row, _ := emu.Row(emu.Base() + uint64(y))
+			row, _ := em.Row(em.Base() + uint64(y))
 			for len(row.Cells) < s.W {
 				row.Cells = append(row.Cells, uv.EmptyCell)
 			}
 			s.Cells = append(s.Cells, row.Cells)
 		}
-		if emu.Generation() == before {
+		if em.Generation() == before {
 			return s
 		}
 	}
@@ -109,8 +109,8 @@ func (c *Controller) Settle(limit time.Duration) { c.settle(100*time.Millisecond
 // settle waits until output has been idle for quiet, or limit elapses.
 func (c *Controller) settle(quiet, limit time.Duration) {
 	wait(limit, func() bool {
-		emu := c.Seat.Emulator()
-		return emu == nil || !c.Seat.Running() || c.Seat.Quiet(quiet, 200*time.Millisecond) && !emu.Synchronized()
+		em := c.Seat.Emulator()
+		return em == nil || !c.Seat.Running() || c.Seat.Quiet(quiet, 200*time.Millisecond) && !em.Synchronized()
 	})
 }
 

@@ -73,18 +73,29 @@ const (
 	NoteFailed
 )
 
-// noteToasts maps outcome note levels to toast notification levels.
-var noteToasts = map[NoteLevel]wm.Level{NoteInfo: wm.Info, NoteDone: wm.Success, NoteFailed: wm.Error}
+// noteToast returns the toast notification level for an outcome note level.
+func noteToast(level NoteLevel) wm.Level {
+	switch level {
+	case NoteInfo:
+		return wm.Info
+	case NoteDone:
+		return wm.Success
+	case NoteFailed:
+		return wm.Error
+	}
+	return 0
+}
 
 // Hub manages a stack of cards over a root view with shared navigation and an animated footer.
 type Hub struct {
 	env   *Env
 	key   string
 	stack []wm.Card
-	// note and busy track the active footer spinner text; gen prevents stale Over calls from clearing newer notes.
-	note string
-	busy bool
-	gen  int
+	// note, busy, and failed track the active footer spinner or inline error text; gen prevents stale Over calls from clearing newer notes.
+	note   string
+	busy   bool
+	failed bool
+	gen    int
 	// busySince records when the current note began; spun tracks the last spinner frame.
 	busySince time.Time
 	spun      int
@@ -136,6 +147,7 @@ type bodyShot struct {
 type hubNoteShot struct {
 	ok           bool
 	note         string
+	failed       bool
 	w, h         int
 	look         look
 	lead         string
@@ -262,6 +274,7 @@ func (h *Hub) emptied() tea.Cmd {
 
 // Push adds c onto the stack, blurring the previous top view and focusing c.
 func (h *Hub) Push(c wm.Card) tea.Cmd {
+	h.clearFailed()
 	h.opened()
 	// Clear hover highlights on the view being backgrounded.
 	hoverOf(h.Top(), -1, -1)
@@ -358,6 +371,7 @@ func (h *Hub) Pop() tea.Cmd {
 	if len(h.stack) == 1 {
 		return nil
 	}
+	h.clearFailed()
 	top := h.Top()
 	h.stack = h.stack[:len(h.stack)-1]
 	return tea.Batch(h.send(top, wm.FocusMsg{}), closed(top), h.send(h.Top(), wm.FocusMsg{Focused: true}))
@@ -378,6 +392,7 @@ func (h *Hub) PopTo(c wm.Card) tea.Cmd {
 
 // Swap replaces the top view with c while preserving the rest of the stack.
 func (h *Hub) Swap(c wm.Card) tea.Cmd {
+	h.clearFailed()
 	h.opened()
 	top := h.Top()
 	h.stack[len(h.stack)-1] = c
@@ -397,14 +412,17 @@ func (h *Hub) Close(c wm.Card) tea.Cmd {
 	return tea.Batch(h.send(c, wm.FocusMsg{}), closed(c))
 }
 
-// Say updates the footer spinner for NoteBusy or clears it and emits a toast for other levels.
+// Say updates the footer spinner for NoteBusy, shows inline errors for NoteFailed, and emits a toast for non-busy levels.
 func (h *Hub) Say(text string, level NoteLevel) tea.Cmd {
 	if level == NoteBusy {
 		h.Busy(text)
 		return nil
 	}
 	h.Quiet()
-	return wm.Notify(text, noteToasts[level])
+	if level == NoteFailed && strings.TrimSpace(text) != "" {
+		h.note, h.failed = text, true
+	}
+	return wm.Notify(text, noteToast(level))
 }
 
 // Busy starts a footer spinner with text and returns a generation token for Over.
@@ -413,7 +431,7 @@ func (h *Hub) Busy(text string) int {
 		h.busySince, h.spun = time.Now(), 0
 	}
 	h.gen++
-	h.note, h.busy = text, true
+	h.note, h.busy, h.failed = text, true, false
 	return h.gen
 }
 
@@ -424,16 +442,23 @@ func (h *Hub) Over(note int) {
 	}
 }
 
-// Fail clears the footer spinner and emits an error toast.
+// Fail clears the footer spinner, shows text inline in the footer, and emits an error toast.
 func (h *Hub) Fail(text string) tea.Cmd { return h.Say(text, NoteFailed) }
 
 // Done clears the footer spinner and emits a success toast.
 func (h *Hub) Done(text string) tea.Cmd { return h.Say(text, NoteDone) }
 
-// Quiet clears the footer spinner.
+// Quiet clears the footer spinner and any inline error note.
 func (h *Hub) Quiet() {
 	h.gen++
-	h.note, h.busy = "", false
+	h.note, h.busy, h.failed = "", false, false
+}
+
+// clearFailed dismisses a displayed inline error without disturbing an active spinner.
+func (h *Hub) clearFailed() {
+	if h.failed {
+		h.note, h.failed = "", false
+	}
 }
 
 // Waiting reports whether a footer spinner is active.
@@ -504,6 +529,14 @@ func (h *Hub) Key() string { return h.key }
 func (h *Hub) Init() tea.Cmd { return h.Root().Init() }
 
 func (h *Hub) Selectable() bool { return true }
+
+// Sweeps returns the text of row y as the view on top tells it in the visible body, and the whole row below that.
+func (h *Hub) Sweeps(y int, spans []wm.Span) []wm.Span {
+	if h != nil && y < h.sight {
+		return sweepsOf(h.Top(), y, spans)
+	}
+	return append(spans, allText)
+}
 
 // hubWidth and hubHeight are default dialog dimensions on large screens.
 const hubWidth, hubHeight = 104, 30
@@ -777,6 +810,12 @@ func (h *Hub) away() tea.Cmd {
 }
 
 func (h *Hub) Update(msg tea.Msg) (wm.Card, tea.Cmd) {
+	if h.failed {
+		switch msg.(type) {
+		case tea.KeyPressMsg, wm.ActionMsg, tea.MouseClickMsg:
+			h.clearFailed()
+		}
+	}
 	switch msg := msg.(type) {
 	case stackMsg:
 		if h.holder(msg.from) != nil {
@@ -926,12 +965,34 @@ func (h *Hub) View(w, ht int) string {
 	return b.text + "\n" + strings.Join(foot, "\n")
 }
 
-// noteLines formats the active busy note with its spinner in the mark column, caching wrapped lines.
+// noteLines formats the active busy note or inline error note in the mark column, caching wrapped lines.
 func (h *Hub) noteLines(w int) []string {
-	if !h.busy {
+	if !h.busy && (!h.failed || h.note == "") {
 		return nil
 	}
 	t := h.env.Theme
+	if h.failed {
+		bad := func(s string) string { return render.Bad(s, t) }
+		lead := leadPad
+		if mark := t.Glyphs.Fail; mark != "" {
+			lead = markLead(mark, bad)
+		}
+		look := lookOf(t)
+		n := &h.noted
+		if !n.ok || !n.failed || n.note != h.note || n.w != w || n.h != h.h || n.look != look {
+			parts := wrapWords(h.note, max(textWidth(w), 1))
+			lines := make([]string, len(parts))
+			for i, part := range parts {
+				start := leadPad
+				if i == 0 {
+					start = lead
+				}
+				lines[i] = render.Fit(start+bad(part), lineWidth(w))
+			}
+			*n = hubNoteShot{ok: true, note: h.note, failed: true, w: w, h: h.h, look: look, lead: lead, parts: parts, lines: lines}
+		}
+		return n.lines
+	}
 	cool := func(s string) string { return render.Cool(s, t) }
 	lead, indent := leadPad, ""
 	// Omit wide spinners when text column width would fall below textLeast.
@@ -949,7 +1010,7 @@ func (h *Hub) noteLines(w int) []string {
 	}
 	look := lookOf(t)
 	n := &h.noted
-	if !n.ok || n.note != h.note || n.w != w || n.h != h.h || n.look != look {
+	if !n.ok || n.failed || n.note != h.note || n.w != w || n.h != h.h || n.look != look {
 		parts := wrapWords(h.note, max(textWidth(w)-len(indent), 1))
 		lines := make([]string, len(parts))
 		for i, part := range parts {

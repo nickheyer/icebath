@@ -20,12 +20,7 @@ func group(cmd *exec.Cmd) {
 
 // killGroup kills cmd's process group.
 func killGroup(cmd *exec.Cmd) {
-	if cmd.Process == nil {
-		return
-	}
-	if syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) != nil {
-		cmd.Process.Kill()
-	}
+	_ = proc.KillTree(cmd)
 }
 
 // osVersion names this computer's system as a person does: the macOS version, the Linux distribution, or the system and its release.

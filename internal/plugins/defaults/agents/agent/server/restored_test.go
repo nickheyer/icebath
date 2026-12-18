@@ -29,7 +29,8 @@ func restoredNoteOf(t *testing.T, project string, records ...checkpoints.Restore
 	}
 	cfg := config.New(settings)
 	t.Cleanup(func() { cfg.Close() })
-	a := &Agent{tools: new(tools.Registry)}
+	a := newTestAgent(t, nil, nil)
+	a.tools = new(tools.Registry)
 	return a.restoredNote(&run{}, cfg, &sessionsv1.Session{Directory: project})
 }
 

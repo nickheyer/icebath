@@ -75,7 +75,7 @@ type Attacher interface {
 type ClientInfo struct {
 	// Name is the frontend's own name, icebath when empty
 	Name string
-	// Kind is desktop, webapp, tui or mobile, tui for a window when empty
+	// Kind is desktop, webapp, tui, mobile, or cli, or empty when undeclared
 	Kind string
 	// Version is the frontend's own version, this build's when empty
 	Version      string
@@ -287,12 +287,12 @@ func (p *Program) say(text string) {
 	log.Warn().Msg(text)
 }
 
-// reached updates the connection state under reachMu and notifies Reacher frontends in order.
-// remote reports whether the terminal uses a server on another machine, whose profile settings this process cannot read.
+// remote reports whether the terminal uses a server on another machine, where this process cannot read profile settings.
 func (p *Program) remote() bool {
 	return p.st.Running() != "" && !p.attached.Load()
 }
 
+// reached updates the connection state under reachMu and notifies Reacher frontends in order.
 func (p *Program) reached(change func(reach *Reach)) {
 	p.reachMu.Lock()
 	defer p.reachMu.Unlock()

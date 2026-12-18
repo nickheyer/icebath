@@ -6,6 +6,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/doctor"
@@ -17,12 +18,14 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// asks maps each forced Rendering option to its protocol identifiers in the terminal capability report.
-var asks = map[string][]string{
-	pictures.Kitty: {pictures.ProtocolKittyCells, pictures.ProtocolKittyPlaced},
-	pictures.ITerm: {pictures.ProtocolITerm},
-	pictures.Sixel: {pictures.ProtocolSixel},
-}
+// asks maps each forced Rendering option to its protocol identifiers in the terminal capability report, built on first use.
+var asks = sync.OnceValue(func() map[string][]string {
+	return map[string][]string{
+		pictures.Kitty: {pictures.ProtocolKittyCells, pictures.ProtocolKittyPlaced},
+		pictures.ITerm: {pictures.ProtocolITerm},
+		pictures.Sixel: {pictures.ProtocolSixel},
+	}
+})
 
 type checks struct {
 	pets    *store.Store
@@ -143,7 +146,7 @@ func (c checks) drawing(_ context.Context, cfg *config.Config) ([]doctor.Finding
 		return nil, nil
 	}
 	asked := strings.ToLower(strings.TrimSpace(cfg.GetString(petconfig.Drawing)))
-	ways, forced := asks[asked]
+	ways, forced := asks()[asked]
 	drawing, seen := c.pets.Drawn(cfg.Profile())
 	if !forced || !seen {
 		return nil, nil

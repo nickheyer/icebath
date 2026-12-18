@@ -1,9 +1,6 @@
 package tiktoken
 
-import (
-	"fmt"
-	"strings"
-)
+import "fmt"
 
 // File describes a published tiktoken rank file with its source URL, SHA-256 digest, and byte size.
 type File struct {
@@ -42,15 +39,14 @@ const (
 	cl100kPattern = `'(?i:[sdmt]|ll|ve|re)|[^\r\n\p{L}\p{N}]?+\p{L}++|\p{N}{1,3}+| ?[^\s\p{L}\p{N}]++[\r\n]*+|\s++$|\s*[\r\n]|\s+(?!\S)|\s`
 )
 
-var o200kPattern = strings.Join([]string{
-	`[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]*[\p{Ll}\p{Lm}\p{Lo}\p{M}]+(?i:'s|'t|'re|'ve|'m|'ll|'d)?`,
-	`[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]+[\p{Ll}\p{Lm}\p{Lo}\p{M}]*(?i:'s|'t|'re|'ve|'m|'ll|'d)?`,
-	`\p{N}{1,3}`,
-	` ?[^\s\p{L}\p{N}]+[\r\n/]*`,
-	`\s*[\r\n]+`,
-	`\s+(?!\S)`,
-	`\s+`,
-}, "|")
+// o200kPattern is the o200k split pattern with one alternative per line.
+const o200kPattern = `[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]*[\p{Ll}\p{Lm}\p{Lo}\p{M}]+(?i:'s|'t|'re|'ve|'m|'ll|'d)?` + "|" +
+	`[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]+[\p{Ll}\p{Lm}\p{Lo}\p{M}]*(?i:'s|'t|'re|'ve|'m|'ll|'d)?` + "|" +
+	`\p{N}{1,3}` + "|" +
+	` ?[^\s\p{L}\p{N}]+[\r\n/]*` + "|" +
+	`\s*[\r\n]+` + "|" +
+	`\s+(?!\S)` + "|" +
+	`\s+`
 
 // Published rank files with their SHA-256 checksums and byte sizes.
 var (

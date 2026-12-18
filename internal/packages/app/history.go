@@ -2,6 +2,7 @@ package app
 
 import (
 	"strings"
+	"sync"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -18,8 +19,10 @@ import (
 )
 
 // kinds maps run kinds to display labels.
-var kinds = map[packagesv1.Kind]string{packagesv1.Kind_KIND_INSTALL: "Install", packagesv1.Kind_KIND_REMOVE: "Remove",
-	packagesv1.Kind_KIND_CHECK: "Check", packagesv1.Kind_KIND_UPDATE: "Update", packagesv1.Kind_KIND_PIN: "Pin", packagesv1.Kind_KIND_CLEAN: "Clean"}
+var kinds = sync.OnceValue(func() map[packagesv1.Kind]string {
+	return map[packagesv1.Kind]string{packagesv1.Kind_KIND_INSTALL: "Install", packagesv1.Kind_KIND_REMOVE: "Remove",
+		packagesv1.Kind_KIND_CHECK: "Check", packagesv1.Kind_KIND_UPDATE: "Update", packagesv1.Kind_KIND_PIN: "Pin", packagesv1.Kind_KIND_CLEAN: "Clean"}
+})
 
 // ended formats a run's completion status.
 func ended(run *packagesv1.Run, t theme.Theme) string {
@@ -61,8 +64,9 @@ func (p *page) history() tea.Cmd {
 				return made
 			}
 			made, look, day = make([][]string, len(runs)), t.ID(), today
+			named := kinds()
 			for i, run := range runs {
-				made[i] = []string{kinds[run.GetKind()], strs.When(run.GetStarted().AsTime()), ended(run, t), render.Dim(about(run), t)}
+				made[i] = []string{named[run.GetKind()], strs.When(run.GetStarted().AsTime()), ended(run, t), render.Dim(about(run), t)}
 			}
 			return made
 		},
@@ -99,7 +103,7 @@ func (p *page) history() tea.Cmd {
 func (p *page) run(run *packagesv1.Run) tea.Cmd {
 	steps := run.GetSteps()
 	view := cards.NewList(p.kit.Env, cards.ListSpec{
-		Title:   kinds[run.GetKind()],
+		Title:   kinds()[run.GetKind()],
 		Key:     Screen + ":run:" + run.GetStarted().AsTime().String(),
 		Context: cards.HubContext,
 		Primary: "hub.use",
@@ -130,7 +134,7 @@ func (p *page) run(run *packagesv1.Run) tea.Cmd {
 			}
 			return cells
 		},
-		Detail: func(i int) []string { return []string{strs.Full(render.CleanLine(steps[i].GetDetail()))} },
+		Detail: func(i int) []string { return strings.Split(strs.Full(render.Clean(steps[i].GetDetail())), "\n") },
 		Facts: func(i int) []render.Fact {
 			return []render.Fact{{Label: "Time", Value: strs.When(steps[i].GetAt().AsTime())}, {Label: "Log", Value: render.CleanLine(steps[i].GetLog())}}
 		},

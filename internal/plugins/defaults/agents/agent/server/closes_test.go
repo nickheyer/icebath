@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -43,6 +44,20 @@ func (r closeRuntime) StoreViewerClose(_ context.Context, _ authority.Epoch, ses
 	return nil
 }
 
+func (r closeRuntime) ForgetViewerClose(_ context.Context, _ authority.Epoch, session, record string) (bool, error) {
+	r.store.mu.Lock()
+	defer r.store.mu.Unlock()
+	kept := r.store.stored[session]
+	before := len(kept)
+	kept = slices.DeleteFunc(kept, func(s string) bool { return s == record })
+	if len(kept) == 0 {
+		delete(r.store.stored, session)
+	} else {
+		r.store.stored[session] = kept
+	}
+	return len(kept) != before, nil
+}
+
 func (s *closeStore) Stores() map[string]sessions.Store {
 	return map[string]sessions.Store{"sqlite": s}
 }
@@ -82,7 +97,7 @@ func closeTestAgent(t *testing.T, live ...string) (*Agent, *closeStore) {
 		st.live[id] = true
 	}
 	host.Register(st)
-	a := &Agent{ctx: t.Context(), config: cfg, sessions: &host.Registry}
+	a := newTestAgent(t, cfg, &host.Registry)
 	t.Cleanup(a.working.Wait)
 	return a, st
 }
@@ -183,5 +198,45 @@ func TestKeepOrphansSkipsPending(t *testing.T) {
 	}
 	if len(st.stored) != 0 {
 		t.Errorf("expected pending closes to be skipped, got %v", st.stored)
+	}
+}
+
+// TestCarryClosesForgetsPreviousWhenNextAlreadyHasOne verifies that carryCloses removes stored closes for previous when next already has a close.
+func TestCarryClosesForgetsPreviousWhenNextAlreadyHasOne(t *testing.T) {
+	a, st := closeTestAgent(t, "prev", "next")
+	prevClose := newViewerClose(EndClientClose, time.Time{}, false)
+	nextClose := newViewerClose(EndClientClose, time.Time{}, false)
+	prevOrphan := newViewerClose(endRestarted, time.Now().Add(time.Hour), false)
+	nextOrphan := newViewerClose(endRestarted, time.Now().Add(time.Hour), false)
+
+	a.keepClose(t.Context(), "prev", prevClose)
+	a.keepClose(t.Context(), "next", nextClose)
+	a.keepClose(t.Context(), "prev", prevOrphan)
+	a.keepClose(t.Context(), "next", nextOrphan)
+
+	prevTimer := time.NewTimer(time.Hour)
+	nextTimer := time.NewTimer(time.Hour)
+	t.Cleanup(func() {
+		prevTimer.Stop()
+		nextTimer.Stop()
+	})
+	a.closes.pending = map[string]*viewerClose{"prev": prevClose, "next": nextClose}
+	a.closes.orphans = map[string]*orphanTimer{
+		"prev": {timer: prevTimer, at: prevOrphan.at, close: prevOrphan},
+		"next": {timer: nextTimer, at: nextOrphan.at, close: nextOrphan},
+	}
+
+	a.carryCloses("prev", "next")
+	a.working.Wait()
+
+	st.mu.Lock()
+	prevStored := slices.Clone(st.stored["prev"])
+	nextStored := slices.Clone(st.stored["next"])
+	st.mu.Unlock()
+	if len(prevStored) != 0 {
+		t.Fatalf("stored closes left behind for prev: %v", prevStored)
+	}
+	if len(nextStored) != 2 {
+		t.Fatalf("stored closes for next = %v, want both kept", nextStored)
 	}
 }

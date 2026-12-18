@@ -6,7 +6,6 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -40,7 +39,7 @@ const (
 const nativeField = "context_management"
 
 // quotedCount matches four or more consecutive digits in size error messages.
-var quotedCount = regexp.MustCompile(`\p{Nd}{4,}`)
+var quotedCount = lazyRegexp(`\p{Nd}{4,}`)
 
 // recovery indicates the action taken after a provider size refusal.
 type recovery int
@@ -420,7 +419,7 @@ func (a *Agent) recoverLength(ctx context.Context, r *run, settings *config.Conf
 	}
 	// Include reserved output tokens in the total server request size check.
 	asked := tokens + max(0, r.outputCap(env.Reserve))
-	if models.Local(env.Route.BaseURL) && !quotedCount.MatchString(message) && env.Window > 0 && float64(asked) < float64(env.Window)*unexplainedShare {
+	if models.Local(env.Route.BaseURL) && !quotedCount().MatchString(message) && env.Window > 0 && float64(asked) < float64(env.Window)*unexplainedShare {
 		a.tell(r, fmt.Sprintf("⚠ The model server refused the request as too large, though it only uses about %s out of %s tokens, so the session is "+
 			"not summarized.", strs.Thousands(asked), strs.Thousands(env.Window)))
 		log.Error().Msgf("Provider context rejection not explained by request size (~%s of %s tokens), skipping compression: %s",

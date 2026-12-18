@@ -3,7 +3,6 @@ package tools
 import (
 	"encoding/json"
 	"fmt"
-	"regexp"
 	"strings"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
@@ -13,8 +12,8 @@ import (
 const GuardrailRefusal = "guardrail_refusal"
 
 var (
-	failureMarker = regexp.MustCompile(`(?i)"(?:error|failed)"`)
-	emptyValue    = regexp.MustCompile(`^\s*:\s*(?:null|false|0|""|\[\]|\{\})\s*(?:[,}\]]|$)`)
+	failureMarker = lazyRegexp(`(?i)"(?:error|failed)"`)
+	emptyValue    = lazyRegexp(`^\s*:\s*(?:null|false|0|""|\[\]|\{\})\s*(?:[,}\]]|$)`)
 )
 
 // Object parses result as a JSON object, returning nil if invalid.
@@ -71,8 +70,9 @@ func failure(exits bool, result string) (bool, string) {
 		return config.Truthy(value) && (typed && !success || named) || shapeFailure(object), "error"
 	}
 	head := result[:min(len(result), 600)]
-	for _, at := range failureMarker.FindAllStringIndex(head, -1) {
-		if at[0] < 500 && !emptyValue.MatchString(head[at[1]:]) {
+	emptyPattern := emptyValue()
+	for _, at := range failureMarker().FindAllStringIndex(head, -1) {
+		if at[0] < 500 && !emptyPattern.MatchString(head[at[1]:]) {
 			return true, "error"
 		}
 	}

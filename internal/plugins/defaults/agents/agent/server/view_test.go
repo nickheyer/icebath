@@ -50,6 +50,33 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
+// newTestAgent builds an Agent with the same base maps, locks, and lifecycle state that Register initializes, without requiring full registries.
+func newTestAgent(t *testing.T, cfg *config.Config, stores *sessions.Registry) *Agent {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+	a := &Agent{
+		ctx:      ctx,
+		cancel:   cancel,
+		config:   cfg,
+		sessions: stores,
+		slots:    make(chan struct{}, compressionSlots),
+		life:     newAgentLife(),
+		runs:     map[string]*run{},
+		tree:     newSpawnTree(),
+		ended:    map[string]bool{},
+		commands: map[string]*observing{},
+		left:     map[string][]queued{},
+		renewals: map[string]string{},
+		rechecks: make(chan struct{}, 1),
+	}
+	a.mu.Named("agent")
+	a.ongoing.mu.Named("ongoing")
+	a.listings.mu.Named("listings")
+	a.async = newDelegations(a)
+	return a
+}
+
 // viewStore creates an Agent backed by a temporary SQLite store and an owned "default" session.
 func viewStore(t *testing.T) (*Agent, sessions.Store, *config.Config, string) {
 	t.Helper()
@@ -85,7 +112,7 @@ func viewStore(t *testing.T) (*Agent, sessions.Store, *config.Config, string) {
 	if err := store.Own(t.Context(), session.GetId()); err != nil {
 		t.Fatal(err)
 	}
-	return &Agent{ctx: t.Context(), config: cfg, sessions: &host.Registry}, store, cfg, session.GetId()
+	return newTestAgent(t, cfg, &host.Registry), store, cfg, session.GetId()
 }
 
 // viewMessages generates count alternating user/assistant test messages prefixed with prefix-from..prefix-(from+count-1).

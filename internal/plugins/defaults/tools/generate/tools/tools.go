@@ -273,7 +273,7 @@ func (r *registrant) image(ctx context.Context, call *tools.Call) string {
 // upscaleOffered reports whether the active image service is ready and supports upscaling.
 func (r *registrant) upscaleOffered(env *tools.Env) bool {
 	service, err := r.services.Active(env.Config, generation.Image)
-	return err == nil && service.Set(env.Config) && service.Images.Upscale != nil && len(service.Images.Takes(env.Config).Factors) > 0
+	return err == nil && service.Images.Upscale != nil && len(service.Images.Takes(env.Config).Factors) > 0
 }
 
 func (r *registrant) upscaleSchema(env *tools.Env) map[string]any {
@@ -301,12 +301,7 @@ func (r *registrant) upscale(ctx context.Context, call *tools.Call) string {
 	}
 	service, err := r.services.Active(cfg, generation.Image)
 	if err != nil {
-		kind := "no_provider_configured"
-		var unregistered *generation.Unregistered
-		if errors.As(err, &unregistered) {
-			kind = "provider_not_registered"
-		}
-		return failure(generation.Image, err.Error(), kind, generation.Chosen(cfg, generation.Image))
+		return failure(generation.Image, err.Error(), generation.ActiveErrorType(err), generation.Chosen(cfg, generation.Image))
 	}
 	if service.Images.Upscale == nil {
 		return failure(generation.Image, service.Title+" does not support image upscaling. Configure an upscaling service with /images.", "modality_unsupported",
@@ -366,7 +361,7 @@ func (r *registrant) made(call *tools.Call, media string) {
 // video executes video_generate for text-, image-, or reference-to-video generation.
 func (r *registrant) video(ctx context.Context, call *tools.Call) string {
 	cfg, args := call.Env.Config, call.Args
-	for _, name := range []string{"prompt", "image_url", "aspect_ratio", "resolution", "negative_prompt"} {
+	for _, name := range []string{"prompt", "image_url", "aspect_ratio", "resolution", "negative_prompt", "model"} {
 		if value, ok := args[name]; ok && value != nil && value != "" {
 			if _, isText := value.(string); !isText {
 				return tools.ErrorResult(fmt.Errorf("Tool execution failed: %s must be text, got %T", name, value))
@@ -412,16 +407,25 @@ func (r *registrant) video(ctx context.Context, call *tools.Call) string {
 	}
 	service, err := r.services.Active(cfg, generation.Video)
 	if err != nil {
-		var unregistered *generation.Unregistered
-		if errors.As(err, &unregistered) {
-			return failure(generation.Video, err.Error(), "provider_not_registered", unregistered.Name)
+		providerName := ""
+		if unregistered, ok := errors.AsType[*generation.Unregistered](err); ok {
+			providerName = unregistered.Name
+		} else if unconfigured, ok := errors.AsType[*generation.Unconfigured](err); ok {
+			providerName = unconfigured.Service.Name
 		}
-		return failure(generation.Video, err.Error(), "no_provider_configured", "")
+		return failure(generation.Video, err.Error(), generation.ActiveErrorType(err), providerName)
 	}
-	request.Model = service.Model(cfg, generation.Video)
+	model, err := service.ResolveModel(ctx, cfg, generation.Video, "", args)
+	if err != nil {
+		return failure(generation.Video, err.Error(), "invalid_request", service.Name)
+	}
+	request.Model = model
 	result := service.Videos.Generate(ctx, r.job(call), request)
 	if result.Provider == "" {
 		result.Provider = service.Name
+	}
+	if result.Model == "" {
+		result.Model = request.Model
 	}
 	envelope := result.Envelope(generation.Video)
 	if result.OK {

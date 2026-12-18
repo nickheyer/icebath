@@ -9,6 +9,7 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 
+	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
 	toolsapp "github.com/nickheyer/icebath/v2/internal/tools/app"
 	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
@@ -16,6 +17,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
+	"github.com/nickheyer/icebath/v2/pkg/ui/space"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
@@ -221,5 +223,81 @@ func TestStoredTextDrawsSafely(t *testing.T) {
 		for _, word := range each.words {
 			drawnSafely(t, "the delegate view", view, word)
 		}
+	}
+}
+
+// TestPaddingFollowsTheLayout verifies indent and apart hold as many spaces as the layout constants they stand for.
+func TestPaddingFollowsTheLayout(t *testing.T) {
+	if want := strings.Repeat(" ", space.Lead); indent != want {
+		t.Errorf("indent = %q, want space.Lead spaces %q", indent, want)
+	}
+	if want := strings.Repeat(" ", render.ColumnGap); apart != want {
+		t.Errorf("apart = %q, want render.ColumnGap spaces %q", apart, want)
+	}
+}
+
+// TestSubagentsRankActiveAndFailedFirst verifies the status sort order, with unknown statuses last.
+func TestSubagentsRankActiveAndFailedFirst(t *testing.T) {
+	want := map[string]int{"running": 0, "queued": 1, "failed": 2, "error": 2, subagentWaiting: 2, "timeout": 3, "interrupted": 3,
+		"completed": 4}
+	for _, status := range subagentStatuses {
+		if got := rankOf(status); got != want[status] {
+			t.Errorf("rankOf(%q) = %d, want %d", status, got, want[status])
+		}
+	}
+	for _, status := range []string{"", "paused", "Running"} {
+		if got := rankOf(status); got != 5 {
+			t.Errorf("rankOf(%q) = %d, want 5", status, got)
+		}
+	}
+}
+
+// TestBusyLabelsNameEachEnterMode verifies each Enter behavior mode has its status label and an unknown mode gets an empty label.
+func TestBusyLabelsNameEachEnterMode(t *testing.T) {
+	for mode, want := range map[string]string{agentconfig.BusyQueue: "enter sends it after this reply",
+		agentconfig.BusySteer: "enter adds it to this reply", agentconfig.BusyInterrupt: "enter interrupts the reply with it", "": "",
+		"wait": ""} {
+		if got := whileBusy(mode); got != want {
+			t.Errorf("whileBusy(%q) = %q, want %q", mode, got, want)
+		}
+	}
+}
+
+// TestLeaderActionsAreUnique verifies each leader-key action in the session window has its own ID.
+func TestLeaderActionsAreUnique(t *testing.T) {
+	seen := map[string]bool{}
+	for _, action := range leading() {
+		if seen[action.ID] {
+			t.Errorf("leader action %q is listed twice", action.ID)
+		}
+		seen[action.ID] = true
+	}
+	if !seen[agentsAction] || !seen[queueDropAction] || len(seen) != 13 {
+		t.Errorf("leader actions = %v, want 13 including %q and %q", seen, agentsAction, queueDropAction)
+	}
+}
+
+// TestReferencesQuoteWhatWouldReadAsSyntax verifies line suffixes, spaces, and trailing punctuation get quoted, open quotes are
+// recognized, and entry names stay lowercase words.
+func TestReferencesQuoteWhatWouldReadAsSyntax(t *testing.T) {
+	for path, want := range map[string]string{"src/a.go": "@file:src/a.go", "src/a.go:12": "@file:`src/a.go:12`",
+		"src/a.go:3-9": "@file:`src/a.go:3-9`", "my notes.md": "@file:`my notes.md`", "end.": "@file:`end.`", "a:b": "@file:a:b"} {
+		if got := referenceTo(path, false); got != want {
+			t.Errorf("referenceTo(%q) = %q, want %q", path, got, want)
+		}
+	}
+	for word, want := range map[string]bool{"@file:`my no": true, `@folder:"a b`: true, "@file:'x": true, "@file:my no": false,
+		"@file:`done` x": false} {
+		if got := openQuote().MatchString(word); got != want {
+			t.Errorf("openQuote matches %q = %v, want %v", word, got, want)
+		}
+	}
+	for typed, refused := range map[string]bool{"work": false, " Work_2 ": false, "-x": true, "a b": true, "": false} {
+		if got := nameRefused(typed, "entry", nil) != ""; got != refused {
+			t.Errorf("nameRefused(%q) refused = %v, want %v", typed, got, refused)
+		}
+	}
+	if got := nameRefused("work", "entry", map[string]any{"work": true}); got != "There is already an entry named work." {
+		t.Errorf("nameRefused for a taken name = %q", got)
 	}
 }

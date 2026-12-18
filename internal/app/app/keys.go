@@ -212,8 +212,12 @@ func (b *bindings) table() [][]string {
 	}
 	all := arrange(bound.Actions())
 	if !searching {
+		hasRefused := map[string]bool{}
+		for _, refused := range bound.Refused() {
+			hasRefused[refused.Action] = true
+		}
 		all = slices.DeleteFunc(all, func(a keys.Action) bool {
-			return strings.HasPrefix(a.ID, "open.") && len(bound.Keys(a.ID)) == 0 && len(a.Default) == 0 && a.ID != b.target
+			return strings.HasPrefix(a.ID, "open.") && len(bound.Keys(a.ID)) == 0 && len(a.Default) == 0 && !hasRefused[a.ID] && a.ID != b.target
 		})
 	}
 	b.rows = all
@@ -272,6 +276,23 @@ func (b *bindings) facts(i int) []render.Fact {
 			shown[i] = spelled(bound, action, chord)
 		}
 		facts = append(facts, render.Fact{Label: "Default", Value: cmp.Or(strings.Join(shown, ", "), "No shortcut")})
+	}
+	for _, refused := range bound.Refused() {
+		if refused.Action != action.ID {
+			continue
+		}
+		chord := spelled(bound, action, refused.Chord)
+		why := strings.TrimSuffix(strings.TrimSpace(refused.Why), ".")
+		var value string
+		switch {
+		case chord != "" && !strings.HasPrefix(why, chord):
+			value = chord + ": " + why + "."
+		case why != "":
+			value = strs.Capital(why) + "."
+		default:
+			value = chord
+		}
+		facts = append(facts, render.Fact{Label: "Not applied", Value: value})
 	}
 	return facts
 }

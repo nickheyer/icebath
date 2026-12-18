@@ -139,6 +139,18 @@ func (r *Registry) Shedder(key string, carrier []byte) Shedder {
 }
 
 func (r *Registry) Client(route provider.Route) (provider.Client, error) {
+	client, err := r.wrapped(route)
+	if err != nil {
+		return nil, err
+	}
+	if route.Keeper == nil {
+		return client, nil
+	}
+	return &kept{registry: r, client: client}, nil
+}
+
+// wrapped builds a transport client for route and applies spec.Prepare when declared.
+func (r *Registry) wrapped(route provider.Route) (provider.Client, error) {
 	client, err := r.make(route)
 	if err != nil {
 		return nil, err
@@ -148,10 +160,7 @@ func (r *Registry) Client(route provider.Route) (provider.Client, error) {
 			client = &prepared{registry: r, client: client, prepare: spec.Prepare}
 		}
 	}
-	if route.Keeper == nil {
-		return client, nil
-	}
-	return &kept{registry: r, client: client}, nil
+	return client, nil
 }
 
 // prepared wraps a client to run spec.Prepare (e.g. starting a local server or loading a model) before streaming.

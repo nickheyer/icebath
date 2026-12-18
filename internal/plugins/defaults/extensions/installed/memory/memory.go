@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"google.golang.org/protobuf/encoding/protojson"
@@ -25,7 +26,7 @@ import (
 )
 
 // kind identifies the MemoryProvider extension spec.
-var kind = extensions.KindOf(&protocolv1.MemoryProvider{})
+var kind = sync.OnceValue(func() string { return extensions.KindOf(&protocolv1.MemoryProvider{}) })
 
 // Call timeouts for opening, recalling, syncing, prompt building, and tool checks.
 const (
@@ -165,7 +166,7 @@ func (s services) kind(e *extensions.Extension, profile string, item extensions.
 				}
 				guest, ok := s.host.Runs(env.Config.Profile(), e.Name)
 				var ready protocolv1.Ready
-				return ok && guest.Ask(context.Background(), kind, item.Key, &protocolv1.MemoryToolCheck{Tool: def.Name}, &ready, checkLimit) == nil &&
+				return ok && guest.Ask(context.Background(), kind(), item.Key, &protocolv1.MemoryToolCheck{Tool: def.Name}, &ready, checkLimit) == nil &&
 					ready.GetOk()
 			}
 		}
@@ -181,7 +182,7 @@ func (s services) kind(e *extensions.Extension, profile string, item extensions.
 			return spec.GetPrompt()
 		}
 		var built protocolv1.Text
-		if err := guest.Ask(context.Background(), kind, item.Key, &protocolv1.MemoryPrompt{}, &built, promptLimit); err != nil {
+		if err := guest.Ask(context.Background(), kind(), item.Key, &protocolv1.MemoryPrompt{}, &built, promptLimit); err != nil {
 			s.told("prompt", time.Now(), err)
 			return spec.GetPrompt()
 		}
@@ -224,7 +225,7 @@ func (s *service) call(ctx context.Context, what string, request, result proto.M
 	began := time.Now()
 	guest, err := s.of.host.Up(s.config, s.extension)
 	if err == nil {
-		err = guest.Call(ctx, kind, s.key, request, result, limit)
+		err = guest.Call(ctx, kind(), s.key, request, result, limit)
 	}
 	s.of.told(what, began, err)
 	return err
@@ -320,7 +321,7 @@ func (s *service) Close() error {
 	began := time.Now()
 	ctx, cancel := context.WithTimeout(context.Background(), keepLimit)
 	defer cancel()
-	err := guest.Ask(ctx, kind, s.key, &protocolv1.MemoryClose{}, nil, keepLimit)
+	err := guest.Ask(ctx, kind(), s.key, &protocolv1.MemoryClose{}, nil, keepLimit)
 	s.of.told("close", began, err)
 	return err
 }

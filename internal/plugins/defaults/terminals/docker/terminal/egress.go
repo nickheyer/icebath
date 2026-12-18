@@ -31,29 +31,40 @@ var proxyControl = []string{"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_pr
 // Mutually exclusive NODE_OPTIONS CA store flags.
 var caModes = []string{"--use-openssl-ca", "--use-bundled-ca"}
 
-// egress stores container mounts, host entries, and environment overrides for the egress proxy.
+// egressTarget describes where a Docker container reaches the key proxy: the proxy host, the proxy-only network the container joins when
+// it reaches the proxy there, and the --add-host flags that define the host otherwise. The zero target is host.docker.internal mapped to
+// the host gateway.
+type egressTarget struct {
+	network string
+	host    string
+	hosts   []string
+}
+
+// egress stores container mounts, host entries, network selection, and environment overrides for the egress proxy.
 type egress struct {
-	// CA mount, proxy environment overrides, and host gateway flags.
+	// CA mount, proxy environment overrides, host gateway flags, and optional proxy-only network name.
 	volumes   []string
 	overrides map[string]string
 	hosts     []string
+	network   string
 	// Provider environment variable names replaced by proxy tokens.
 	keys []string
 	// Fail container startup and disallow conflicting settings if the proxy is unavailable.
 	enforce bool
 }
 
-// egressOf builds container proxy settings from the terminal proxy state.
-func egressOf(proxy terminal.Proxy) (egress, error) {
+// proxyReady validates whether an enabled proxy is ready for container use. It returns false without error when the proxy
+// is disabled or degraded with Required off.
+func proxyReady(proxy terminal.Proxy) (bool, error) {
 	if !proxy.Enabled {
-		return egress{enforce: true}, nil
+		return false, nil
 	}
-	degraded := func(text string) (egress, error) {
+	degraded := func(text string) (bool, error) {
 		if proxy.Enforce {
-			return egress{}, errors.New(text)
+			return false, errors.New(text)
 		}
 		log.Warn().Msg(text + " The sandbox starts without the proxy (enforce_on_docker=false).")
-		return egress{}, nil
+		return false, nil
 	}
 	switch {
 	case !proxy.Configured:
@@ -65,7 +76,28 @@ func egressOf(proxy terminal.Proxy) (egress, error) {
 	case len(proxy.Tokens) == 0:
 		return degraded("The key proxy is configured, but mappings.json is empty or invalid. Reconfigure it in /proxy before starting a sandbox.")
 	}
-	secure, plain := fmt.Sprintf("http://host.docker.internal:%d", proxy.Port), fmt.Sprintf("http://host.docker.internal:%d", proxy.Port+1)
+	return true, nil
+}
+
+// egressOf builds container proxy settings from the terminal proxy state and the target where the container reaches the proxy.
+func egressOf(proxy terminal.Proxy, target egressTarget) (egress, error) {
+	if !proxy.Enabled {
+		return egress{enforce: true}, nil
+	}
+	ready, err := proxyReady(proxy)
+	if err != nil || !ready {
+		return egress{}, err
+	}
+	host := "host.docker.internal"
+	hosts := []string{"--add-host", "host.docker.internal:host-gateway"}
+	network := ""
+	switch {
+	case target.network != "" && target.host != "":
+		host, hosts, network = target.host, nil, target.network
+	case target.host != "":
+		host, hosts = target.host, target.hosts
+	}
+	secure, plain := fmt.Sprintf("http://%s:%d", host, proxy.Port), fmt.Sprintf("http://%s:%d", host, proxy.Port+1)
 	overrides := map[string]string{
 		"HTTPS_PROXY": secure, "https_proxy": secure, "HTTP_PROXY": plain, "http_proxy": plain,
 		"NO_PROXY": "127.0.0.1,localhost,::1", "no_proxy": "127.0.0.1,localhost,::1",
@@ -81,16 +113,20 @@ func egressOf(proxy terminal.Proxy) (egress, error) {
 		}
 		keys = append(keys, token.Name)
 	}
-	return egress{volumes: []string{"-v", proxy.CA + ":" + containerCA + ":ro"}, overrides: overrides, hosts: []string{"--add-host", "host.docker.internal:host-gateway"},
+	return egress{volumes: []string{"-v", proxy.CA + ":" + containerCA + ":ro"}, overrides: overrides, hosts: hosts, network: network,
 		keys: keys, enforce: proxy.Enforce}, nil
 }
 
 // label returns a fingerprint of the egress proxy configuration for container matching.
 func (e egress) label() string {
-	if len(e.volumes) == 0 && len(e.overrides) == 0 && len(e.hosts) == 0 {
+	if len(e.volumes) == 0 && len(e.overrides) == 0 && len(e.hosts) == 0 && e.network == "" {
 		return "off"
 	}
-	payload, _ := json.Marshal(map[string]any{"env_overrides": e.overrides, "host_args": e.hosts, "volume_args": e.volumes})
+	fields := map[string]any{"env_overrides": e.overrides, "host_args": e.hosts, "volume_args": e.volumes}
+	if e.network != "" {
+		fields["network"] = e.network
+	}
+	payload, _ := json.Marshal(fields)
 	sum := sha256.Sum256(payload)
 	return hex.EncodeToString(sum[:])[:24]
 }

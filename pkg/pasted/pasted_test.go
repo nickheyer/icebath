@@ -1,6 +1,7 @@
 package pasted
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -51,12 +52,12 @@ func TestLabel(t *testing.T) {
 		if got := Label(text, 0); got != want {
 			t.Errorf("Label(%q, 0) = %q, want %q", text[:min(len(text), 20)], got, want)
 		}
-		if !labelPattern.MatchString(Label(text, 0)) {
+		if !labelPattern().MatchString(Label(text, 0)) {
 			t.Errorf("Label(%q, 0) did not match labelPattern", text[:min(len(text), 20)])
 		}
 	}
 	// Indices above 1 append #n; 0 and 1 omit the suffix.
-	if got, want := Label(fivePasted, 2), "[[ [5 lines · 105 characters #2] ]]"; got != want || !labelPattern.MatchString(got) {
+	if got, want := Label(fivePasted, 2), "[[ [5 lines · 105 characters #2] ]]"; got != want || !labelPattern().MatchString(got) {
 		t.Errorf("Label(..., 2) = %q, want %q", got, want)
 	}
 	if got := Label(fivePasted, 1); got != fiveLabel {
@@ -112,5 +113,28 @@ func TestUnfolded(t *testing.T) {
 	}
 	if _, ok := Unfolded("no label here", "no label here"); ok {
 		t.Error("expected false when message contains no chip label")
+	}
+}
+
+func TestUnfoldedBoundsBacktrackingAndLabels(t *testing.T) {
+	unit := Label("a", 0)
+	// 40 inline labels separated by single spaces with 8-space runs in sent and a non-matching last paste.
+	const count = 40
+	shownParts := slices.Repeat([]string{unit}, count)
+	sentParts := slices.Repeat([]string{"a"}, count)
+	sentParts[count-1] = "mismatch"
+	if _, ok := Unfolded(strings.Join(shownParts, " "), strings.Join(sentParts, strings.Repeat(" ", 8))); ok {
+		t.Fatal("Unfolded() unexpectedly matched when the final paste does not match")
+	}
+	// Up to maxLabels chip labels are accepted, and more than maxLabels are refused.
+	fitShown := strings.Join(slices.Repeat([]string{unit}, maxLabels), " ")
+	fitSent := strings.Join(slices.Repeat([]string{"a"}, maxLabels), " ")
+	if pastes, ok := Unfolded(fitShown, fitSent); !ok || len(pastes) != maxLabels {
+		t.Fatalf("Unfolded(%d labels) = %d, %v, want %d, true", maxLabels, len(pastes), ok, maxLabels)
+	}
+	overShown := fitShown + " " + unit
+	overSent := fitSent + " a"
+	if _, ok := Unfolded(overShown, overSent); ok {
+		t.Fatalf("Unfolded(%d labels) unexpectedly succeeded past limit %d", maxLabels+1, maxLabels)
 	}
 }

@@ -14,9 +14,9 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
@@ -43,17 +43,21 @@ var releaseEnvironments = []releaseEnvironment{
 }
 
 var (
-	failedSplit  = regexp.MustCompile(`for split \(markers: ([^)]*)\)`)
-	missingWheel = regexp.MustCompile("([A-Za-z0-9][A-Za-z0-9_.-]*)(?:\\{[^}]*\\})?((?:[<>=!~][^ ]*)?) has no (?:`[^`]*`-compatible wheels|wheels with a matching [a-zA-Z ]+tag)")
+	failedSplit  = lazyRegexp(`for split \(markers: ([^)]*)\)`)
+	missingWheel = lazyRegexp("([A-Za-z0-9][A-Za-z0-9_.-]*)(?:\\{[^}]*\\})?((?:[<>=!~][^ ]*)?) has no (?:`[^`]*`-compatible wheels|wheels with a matching [a-zA-Z ]+tag)")
 )
 
 // Build tools fetched from PyPI when missing locally, hidden from build-dependency introspection.
-var indexBuildTools = map[string]bool{"cmake": true, "cmake3": true, "ninja": true, "ninja-build": true, "patchelf": true}
+var indexBuildTools = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{"cmake": true, "cmake3": true, "ninja": true, "ninja-build": true, "patchelf": true}
+})
 
 // File extensions and manifests indicating native code compilation in an sdist.
 var (
 	nativeSuffixes = []string{".c", ".cc", ".cpp", ".cxx", ".pyx", ".rs", ".cu", ".f", ".f90"}
-	nativeFiles    = map[string]bool{"Cargo.toml": true, "CMakeLists.txt": true, "meson.build": true}
+	nativeFiles    = sync.OnceValue(func() map[string]bool {
+		return map[string]bool{"Cargo.toml": true, "CMakeLists.txt": true, "meson.build": true}
+	})
 )
 
 // relocking stores shared state while re-resolving Python extras across all platforms.
@@ -242,6 +246,7 @@ func (r *relocking) resolve(name string, e *Extra) ([]Locked, map[string]string,
 	defer os.RemoveAll(scratch)
 	environments := slices.Clone(releaseEnvironments)
 	unsupported := map[string]string{}
+	splitPattern, wheelPattern := failedSplit(), missingWheel()
 	for {
 		if err := os.WriteFile(filepath.Join(scratch, "pyproject.toml"), []byte(extraProject(name, r.short, e, environments)), 0o666); err != nil {
 			return nil, nil, err
@@ -254,7 +259,7 @@ func (r *relocking) resolve(name string, e *Extra) ([]Locked, map[string]string,
 			break
 		}
 		stderr := strs.Line(out.stderr)
-		m := failedSplit.FindStringSubmatch(stderr)
+		m := splitPattern.FindStringSubmatch(stderr)
 		if m == nil {
 			return nil, nil, r.failed("Resolving Python packages", out.stderr+out.stdout)
 		}
@@ -267,7 +272,7 @@ func (r *relocking) resolve(name string, e *Extra) ([]Locked, map[string]string,
 			}
 			dropped = true
 			reason := "no version of its requirements installs on this platform"
-			if all := missingWheel.FindAllStringSubmatch(stderr, -1); len(all) > 0 {
+			if all := wheelPattern.FindAllStringSubmatch(stderr, -1); len(all) > 0 {
 				last := all[len(all)-1]
 				reason = last[1] + last[2] + " has no wheel for this platform under Python " + r.short
 			}
@@ -538,6 +543,7 @@ func (r *relocking) shadowPath() (string, error) {
 	if err := os.MkdirAll(dir, 0o777); err != nil {
 		return "", err
 	}
+	buildTools := indexBuildTools()
 	for _, bin := range filepath.SplitList(r.env[pathKey(r.env)]) {
 		entries, err := os.ReadDir(bin)
 		if err != nil {
@@ -545,7 +551,7 @@ func (r *relocking) shadowPath() (string, error) {
 		}
 		for _, e := range entries {
 			link := filepath.Join(dir, e.Name())
-			if indexBuildTools[strings.TrimSuffix(strings.ToLower(e.Name()), ".exe")] || e.IsDir() || fsx.Lexists(link) {
+			if buildTools[strings.TrimSuffix(strings.ToLower(e.Name()), ".exe")] || e.IsDir() || fsx.Lexists(link) {
 				continue
 			}
 			if err := os.Symlink(filepath.Join(bin, e.Name()), link); err != nil {
@@ -574,7 +580,7 @@ func (r *relocking) fetchSdist(f LockedFile) (string, error) {
 func sdistCompiles(path string) (bool, error) {
 	native := func(name string) bool {
 		base := filepath.Base(name)
-		return nativeFiles[base] || slices.ContainsFunc(nativeSuffixes, func(s string) bool { return strings.HasSuffix(strings.ToLower(base), s) })
+		return nativeFiles()[base] || slices.ContainsFunc(nativeSuffixes, func(s string) bool { return strings.HasSuffix(strings.ToLower(base), s) })
 	}
 	if strings.HasSuffix(path, ".zip") {
 		zr, err := zip.OpenReader(path)

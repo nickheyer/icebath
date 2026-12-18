@@ -25,8 +25,8 @@ import (
 const indexTimeout = 60 * time.Second
 
 var (
-	nodeRelease = regexp.MustCompile(`^\p{Nd}+\.\p{Nd}+\.\p{Nd}+$`)
-	pbsTag      = regexp.MustCompile(`^[0-9]{8}$`)
+	nodeRelease = lazyRegexp(`^\p{Nd}+\.\p{Nd}+\.\p{Nd}+$`)
+	pbsTag      = lazyRegexp(`^[0-9]{8}$`)
 )
 
 // reading caches HTTP responses within a single remembering operation.
@@ -106,7 +106,7 @@ func origin(rawURL string) string {
 }
 
 // bucketBuild matches a top-level b<number>/ folder in a Hugging Face bucket tree.
-var bucketBuild = regexp.MustCompile(`^b([0-9]+)/`)
+var bucketBuild = lazyRegexp(`^b([0-9]+)/`)
 
 // HuggingFaceBucketTags returns the build numbers a Hugging Face bucket's tree lists as top-level b<number>/ folders, newest first.
 // The bucket tree API ignores its offset, so it only ever lists the oldest thousand paths: the result supplements a release index or
@@ -120,8 +120,9 @@ func HuggingFaceBucketTags(cfg *config.Config, bucket string) ([]string, error) 
 	}
 	seen := map[int]bool{}
 	var numbers []int
+	buildPattern := bucketBuild()
 	for _, entry := range tree {
-		m := bucketBuild.FindStringSubmatch(entry.Path)
+		m := buildPattern.FindStringSubmatch(entry.Path)
 		if m == nil {
 			continue
 		}
@@ -216,8 +217,9 @@ func nodeVersions(cfg *config.Config) ([]string, error) {
 		return nil, err
 	}
 	var out []string
+	releasePattern := nodeRelease()
 	for _, entry := range index {
-		if v := strings.TrimPrefix(entry.Version, "v"); nodeRelease.MatchString(v) {
+		if v := strings.TrimPrefix(entry.Version, "v"); releasePattern.MatchString(v) {
 			out = append(out, v)
 		}
 	}
@@ -228,7 +230,7 @@ func nodeVersions(cfg *config.Config) ([]string, error) {
 func standaloneVersions(cfg *config.Config, minor, triple string) ([]string, error) {
 	var found []string
 	err := releasePages(cfg, "astral-sh/python-build-standalone", 2, func(r release) bool {
-		if r.Draft || r.Prerelease || !pbsTag.MatchString(r.Tag) {
+		if r.Draft || r.Prerelease || !pbsTag().MatchString(r.Tag) {
 			return false
 		}
 		pattern := regexp.MustCompile(`^cpython-(` + regexp.QuoteMeta(minor) + `\.[0-9]+\+` + r.Tag + `)-` + regexp.QuoteMeta(triple) + `-install_only\.tar\.gz$`)

@@ -77,8 +77,11 @@ var windows = []struct{ name, limit, remaining, reset string }{
 		"anthropic-priority-output-tokens-reset"},
 	{"Fast input tokens", "anthropic-fast-input-tokens-limit", "anthropic-fast-input-tokens-remaining", "anthropic-fast-input-tokens-reset"},
 	{"Fast output tokens", "anthropic-fast-output-tokens-limit", "anthropic-fast-output-tokens-remaining", "anthropic-fast-output-tokens-reset"},
-	{"Requests", "x-ratelimit-limit", "x-ratelimit-remaining", "x-ratelimit-reset"},
+	{"Requests", "x-ratelimit-limit", RemainingHeader, "x-ratelimit-reset"},
 }
+
+// RemainingHeader is the generic remaining-count rate-limit HTTP header.
+const RemainingHeader = "x-ratelimit-remaining"
 
 // Retry wait headers: retry-after-ms (milliseconds) and Retry-After (seconds or HTTP date).
 const (
@@ -124,14 +127,14 @@ func Wait(header http.Header, now time.Time) (time.Duration, bool) {
 	if wait, ok := httpx.RetryAfter(header.Get(retryAfter)); ok {
 		return wait, true
 	}
-	if positiveRemaining(header.Get("x-ratelimit-remaining")) {
+	if Remaining(header.Get(RemainingHeader)) {
 		return 0, false
 	}
 	return ResetIn(header.Get("x-ratelimit-reset"), now)
 }
 
-// positiveRemaining reports whether value parses as a finite positive remaining count.
-func positiveRemaining(value string) bool {
+// Remaining reports whether value parses as a finite positive remaining count.
+func Remaining(value string) bool {
 	n, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
 	return err == nil && !math.IsNaN(n) && !math.IsInf(n, 0) && n > 0
 }
@@ -162,15 +165,6 @@ func Refill(header http.Header, now time.Time) (time.Duration, bool) {
 		return spent, true
 	}
 	return earliest, anyReset
-}
-
-// RetryWait returns the retry delay from Wait, falling back to Refill or 0.
-func RetryWait(header http.Header, now time.Time) time.Duration {
-	if wait, ok := Wait(header, now); ok {
-		return wait
-	}
-	wait, _ := Refill(header, now)
-	return wait
 }
 
 // Unified rate-limit header names of the Anthropic Messages format.
@@ -258,7 +252,7 @@ func MetadataReset(body map[string]any, now time.Time) (time.Duration, bool) {
 	metadata, _ := payload["metadata"].(map[string]any)
 	headers, _ := metadata["headers"].(map[string]any)
 	for name, raw := range headers {
-		if strings.EqualFold(name, "x-ratelimit-remaining") && positiveRemaining(fmt.Sprint(raw)) {
+		if strings.EqualFold(name, RemainingHeader) && Remaining(fmt.Sprint(raw)) {
 			return 0, false
 		}
 	}

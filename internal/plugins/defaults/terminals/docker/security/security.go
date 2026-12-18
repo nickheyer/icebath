@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
@@ -20,6 +21,11 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
+
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 type checks struct{}
 
@@ -150,8 +156,8 @@ func mounts(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	return out, nil
 }
 
-// Dangerous docker run flags that weaken or bypass container isolation.
-var escaping = regexp.MustCompile(`(?i)^(?:--privileged(?:=true)?|--(?:pid|net|network|ipc|uts|userns|cgroupns)=host|` +
+// Dangerous docker run flags that weaken or bypass container isolation, compiled on first use.
+var escaping = lazyRegexp(`(?i)^(?:--privileged(?:=true)?|--(?:pid|net|network|ipc|uts|userns|cgroupns)=host|` +
 	`--cap-add=(?:all|sys_admin|sys_module|sys_ptrace|sys_rawio|dac_read_search|net_admin)|--device=.*|` +
 	`--security-opt=(?:seccomp[=:]unconfined|apparmor[=:]unconfined|label[=:]disable|no-new-privileges[=:]false))$`)
 
@@ -166,10 +172,11 @@ func flags(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	listed := cfg.GetStringSlice(dockerconfig.ExtraArgs)
 	var gone []string
 	kept := []string{}
+	dangerous := escaping()
 	for i := 0; i < len(listed); i++ {
 		flag := strings.TrimSpace(listed[i])
 		if slices.Contains(valued, strings.ToLower(flag)) && i+1 < len(listed) {
-			if escaping.MatchString(flag + "=" + strings.TrimSpace(listed[i+1])) {
+			if dangerous.MatchString(flag + "=" + strings.TrimSpace(listed[i+1])) {
 				gone = append(gone, listed[i], listed[i+1])
 			} else {
 				kept = append(kept, listed[i], listed[i+1])
@@ -177,7 +184,7 @@ func flags(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 			i++
 			continue
 		}
-		if escaping.MatchString(flag) {
+		if dangerous.MatchString(flag) {
 			gone = append(gone, listed[i])
 			continue
 		}
@@ -198,8 +205,8 @@ func flags(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 		}}}, nil
 }
 
-// Pattern matching environment variable names likely to contain secrets.
-var secretName = regexp.MustCompile(`(?i)(?:^|_)(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|PASS|PWD|CREDENTIALS?|AUTH|SESSION|COOKIE)(?:_|$)`)
+// Pattern matching environment variable names likely to contain secrets, compiled on first use.
+var secretName = lazyRegexp(`(?i)(?:^|_)(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|PASS|PWD|CREDENTIALS?|AUTH|SESSION|COOKIE)(?:_|$)`)
 
 // forward detects secret-like environment variables passed into the sandbox via ForwardEnv.
 func forward(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
@@ -208,8 +215,9 @@ func forward(_ context.Context, cfg *config.Config) ([]security.Finding, error) 
 	}
 	listed := cfg.GetStringSlice(dockerconfig.ForwardEnv)
 	var keys []string
+	secrets := secretName()
 	for _, name := range listed {
-		if name = strings.TrimSpace(name); config.Credential(name) || secretName.MatchString(name) {
+		if name = strings.TrimSpace(name); config.Credential(name) || secrets.MatchString(name) {
 			keys = append(keys, name)
 		}
 	}

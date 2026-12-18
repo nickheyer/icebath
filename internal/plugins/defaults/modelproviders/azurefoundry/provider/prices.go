@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -124,7 +125,7 @@ func Wanted(setting, sku string) Want {
 
 // regionRows returns cached Foundry token meters for region, refreshing them if older than the model cache TTL.
 func regionRows(ctx context.Context, cfg *config.Config, region string) []MeterRow {
-	if !regionName.MatchString(region) {
+	if !regionName().MatchString(region) {
 		log.Warn().Str("region", region).Msg("Invalid Azure region setting; skipping retail price lookup")
 		return nil
 	}
@@ -157,8 +158,8 @@ func regionRows(ctx context.Context, cfg *config.Config, region string) []MeterR
 	})
 }
 
-// regionName validates Azure region identifiers used in the Retail Prices API filter.
-var regionName = regexp.MustCompile(`^[a-z0-9]+$`)
+// regionName validates Azure region identifiers used in the Retail Prices API filter, compiled on first use.
+var regionName = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[a-z0-9]+$`) })
 
 // fetchRetail fetches all pages of Foundry token meters for region.
 func fetchRetail(ctx context.Context, cfg *config.Config, region string) ([]MeterRow, bool) {
@@ -223,19 +224,46 @@ func perTokens(unit string) float64 {
 	return count * scale
 }
 
-// Token classification tables for parsing meter names; unrecognized tokens form the model name.
-var (
-	deploymentWords = map[string]string{"gl": "global", "glbl": "global", "glb": "global", "global": "global", "dz": "zone", "dzone": "zone",
-		"datazone": "zone", "rgnl": "regional", "regnl": "regional", "regional": "regional"}
-	tierWords    = map[string]string{"pp": "priority", "priority": "priority", "fl": "flex", "flex": "flex", "std": "", "standard": "", "batch": "batch"}
-	contextWords = map[string]string{"shortco": "short", "shco": "short", "longco": "long", "loco": "long"}
-	inputWords   = map[string]bool{"inp": true, "inpt": true, "input": true}
-	outputWords  = map[string]bool{"opt": true, "out": true, "outp": true, "outpt": true, "output": true}
-	cachedWords  = map[string]bool{"cd": true, "cchd": true, "ccchd": true, "cached": true, "cache": true}
-	writeWords   = map[string]bool{"wr": true, "write": true, "cdwr": true}
-	longWrite    = map[string]bool{"12hr": true, "12h": true, "cdwr12h": true}
-	noiseWords   = map[string]bool{"tokens": true, "token": true, "1m": true, "1k": true}
-)
+// The meter name words below classify a meter, and unrecognized words form the model name.
+
+// deploymentWord returns the deployment a meter name word names, or false if it names none.
+func deploymentWord(word string) (string, bool) {
+	switch word {
+	case "gl", "glbl", "glb", "global":
+		return "global", true
+	case "dz", "dzone", "datazone":
+		return "zone", true
+	case "rgnl", "regnl", "regional":
+		return "regional", true
+	}
+	return "", false
+}
+
+// tierWord returns the pricing tier a meter name word names, empty for the standard tier, or false if it names none.
+func tierWord(word string) (string, bool) {
+	switch word {
+	case "pp", "priority":
+		return "priority", true
+	case "fl", "flex":
+		return "flex", true
+	case "std", "standard":
+		return "", true
+	case "batch":
+		return "batch", true
+	}
+	return "", false
+}
+
+// contextWord returns the context length a meter name word names, or false if it names none.
+func contextWord(word string) (string, bool) {
+	switch word {
+	case "shortco", "shco":
+		return "short", true
+	case "longco", "loco":
+		return "long", true
+	}
+	return "", false
+}
 
 // meter represents the parsed fields of a retail price meter name.
 type meter struct {
@@ -251,30 +279,30 @@ func read(row MeterRow) (meter, bool) {
 	var model []string
 	var input, output, cached, write bool
 	for _, word := range words {
-		if deployment, ok := deploymentWords[word]; ok {
+		if deployment, ok := deploymentWord(word); ok {
 			m.deployment = deployment
 			continue
 		}
-		if tier, ok := tierWords[word]; ok {
+		if tier, ok := tierWord(word); ok {
 			m.tier = tier
 			continue
 		}
-		if length, ok := contextWords[word]; ok {
+		if length, ok := contextWord(word); ok {
 			m.context = length
 			continue
 		}
-		switch {
-		case inputWords[word]:
+		switch word {
+		case "inp", "inpt", "input":
 			input = true
-		case outputWords[word]:
+		case "opt", "out", "outp", "outpt", "output":
 			output = true
-		case cachedWords[word]:
+		case "cd", "cchd", "ccchd", "cached", "cache":
 			cached = true
-		case writeWords[word]:
+		case "wr", "write", "cdwr":
 			write = true
-		case longWrite[word]:
+		case "12hr", "12h", "cdwr12h":
 			write, m.longWrite = true, true
-		case noiseWords[word]:
+		case "tokens", "token", "1m", "1k":
 		default:
 			model = append(model, word)
 		}

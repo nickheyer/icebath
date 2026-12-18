@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -26,10 +27,15 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Supported audio and transcript output extensions for custom command providers.
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
+
+// Supported audio and transcript output extensions for custom command providers, built on first use.
 var (
-	audioFormats = strs.Set("mp3", "wav", "ogg", "flac", "m4a", "aac", "amr", "opus")
-	textFormats  = strs.Set("txt", "json", "srt", "vtt")
+	audioFormats = sync.OnceValue(func() map[string]bool { return strs.Set("mp3", "wav", "ogg", "flac", "m4a", "aac", "amr", "opus") })
+	textFormats  = sync.OnceValue(func() map[string]bool { return strs.Set("txt", "json", "srt", "vtt") })
 )
 
 // Reserved built-in provider names that custom commands cannot shadow.
@@ -153,13 +159,13 @@ func filled(raw any, every map[string]any) map[string]any {
 func (programs) Voices(cfg *config.Config) []speech.Voice {
 	format := strings.ToLower(strings.TrimSpace(cfg.GetString(speechconfig.OutputFormat)))
 	// Fall back to the default setting if the configured format is unsupported by command providers.
-	if _, setting, _ := cfg.Setting(speechconfig.OutputFormat); !audioFormats[format] {
+	if _, setting, _ := cfg.Setting(speechconfig.OutputFormat); !audioFormats()[format] {
 		format = cast.ToString(setting.DefaultValue())
 	}
 	every := map[string]any{"output_format": format, "voice": strings.TrimSpace(cfg.GetString(speechconfig.PluginVoice)),
 		"model": strings.TrimSpace(cfg.GetString(speechconfig.PluginModel)), "speed": max(0, cast.ToFloat64(cfg.Get(speechconfig.Speed)))}
 	var out []speech.Voice
-	for _, p := range declared(cfg, speechconfig.TTS, speechconfig.TTSCommands, format, audioFormats, speechconfig.SpeakWait, every,
+	for _, p := range declared(cfg, speechconfig.TTS, speechconfig.TTSCommands, format, audioFormats(), speechconfig.SpeakWait, every,
 		builtinVoices...) {
 		v := speech.Voice{Name: p.name, Title: p.name, About: "Custom local TTS command", Label: "command TTS provider '" + p.name + "'",
 			Local: true, Program: true, Limit: func(*speech.Job) int { return p.limit }, Format: p.format,
@@ -190,7 +196,7 @@ func (programs) Voices(cfg *config.Config) []speech.Voice {
 func (programs) Recognizers(cfg *config.Config) []speech.Recognizer {
 	var out []speech.Recognizer
 	every := map[string]any{"language": strings.TrimSpace(cfg.GetString(speechconfig.Language))}
-	for _, p := range declared(cfg, speechconfig.STT, speechconfig.STTCommands, "txt", textFormats, speechconfig.HearWait, every,
+	for _, p := range declared(cfg, speechconfig.STT, speechconfig.STTCommands, "txt", textFormats(), speechconfig.HearWait, every,
 		builtinRecognizers...) {
 		out = append(out, speech.Recognizer{Name: p.name, Title: p.name, About: "Custom local STT command", Label: "command: " + p.name,
 			Program:  true,
@@ -228,7 +234,7 @@ func (p program) speedText(request speech.Request) string {
 
 // formatFor returns the audio format matching path's extension if supported, otherwise the provider default.
 func (p program) formatFor(path string) string {
-	if suffix := strings.TrimLeft(strings.ToLower(filepath.Ext(path)), "."); audioFormats[suffix] {
+	if suffix := strings.TrimLeft(strings.ToLower(filepath.Ext(path)), "."); audioFormats()[suffix] {
 		return suffix
 	}
 	return p.format
@@ -236,20 +242,22 @@ func (p program) formatFor(path string) string {
 
 // plainValue matches shell-safe values (letters, digits, and punctuation used in model names, language tags, and versions).
 // Untrusted request fields such as transcription model or language must match before being passed to a command.
-var plainValue = regexp.MustCompile(`^[A-Za-z0-9._:/@+-]*$`)
+// It is compiled on first use.
+var plainValue = lazyRegexp(`^[A-Za-z0-9._:/@+-]*$`)
 
 // settingValue matches profile-configured placeholder values (Unicode letters/digits, spaces, and punctuation used in voice names
 // like "Eddy (English (US))"). It rejects shell metacharacters (quotes, $, backtick, ;, &, |, <, >, backslash, newlines) to guard
 // against accidental injection when a command forwards arguments to another interpreter.
-var settingValue = regexp.MustCompile(`^[\p{L}\p{N} ._:/@+,=()-]*$`)
+// It is compiled on first use.
+var settingValue = lazyRegexp(`^[\p{L}\p{N} ._:/@+,=()-]*$`)
 
-// extension matches a file extension that is safe as part of a file name icebath makes.
-var extension = regexp.MustCompile(`^\.[A-Za-z0-9]{1,10}$`)
+// extension matches a file extension that is safe as part of a file name icebath makes, compiled on first use.
+var extension = lazyRegexp(`^\.[A-Za-z0-9]{1,10}$`)
 
 // refused checks whether any named placeholder value violates pattern, returning a description of the first mismatch or "".
 func refused(values map[string]string, pattern *regexp.Regexp, names ...string) string {
 	allowed := "letters, digits and . _ : / @ + -"
-	if pattern == settingValue {
+	if pattern == settingValue() {
 		allowed = "letters, digits, spaces and . _ : / @ + , = ( ) -"
 	}
 	for _, name := range names {
@@ -297,12 +305,16 @@ func (p program) synthesize(ctx context.Context, job *speech.Job, request speech
 	written := filepath.Join(work, "output."+format)
 	values := map[string]string{"input_path": text, "text_path": text, "output_path": written, "format": format,
 		"voice": p.voice, "model": p.model, "speed": p.speedText(request)}
-	if why := refused(values, settingValue, "voice", "model", "format", "speed"); why != "" {
+	if why := refused(values, settingValue(), "voice", "model", "format", "speed"); why != "" {
 		return "", fmt.Errorf("TTS provider '%s' was not run: %s.", p.name, why)
 	}
 	if _, _, err := job.ShellTemplate(ctx, p.command, values, p.timeout, p.passthrough, "tts-command"); err != nil {
-		if _, ok := errors.AsType[*speech.TimeoutError](err); ok {
-			return "", fmt.Errorf("TTS provider '%s' timed out after %ss", p.name, strconv.FormatFloat(p.timeout.Seconds(), 'g', 6, 64))
+		if timed, ok := errors.AsType[*speech.TimeoutError](err); ok {
+			secs := strconv.FormatFloat(timed.Timeout.Seconds(), 'g', 6, 64)
+			if timed.Total {
+				return "", fmt.Errorf("TTS provider '%s' timed out after %ss total.", p.name, secs)
+			}
+			return "", fmt.Errorf("TTS provider '%s' timed out after %ss without output.", p.name, secs)
 		}
 		if exited, ok := errors.AsType[*speech.ExitError](err); ok {
 			return "", fmt.Errorf("TTS provider '%s' exited with code %d: %s", p.name, exited.Code, exited.Detail())
@@ -337,7 +349,7 @@ func placed(from, to string) error {
 func (p program) signal(ctx context.Context, job *speech.Job, hook, template string, request speech.Request) {
 	trimmed := strings.TrimSpace(template)
 	values := map[string]string{"voice": p.voice, "model": p.model, "speed": p.speedText(request)}
-	if why := refused(values, settingValue, "voice", "model", "speed"); why != "" {
+	if why := refused(values, settingValue(), "voice", "model", "speed"); why != "" {
 		log.Warn().Msgf("[TTS] %s_command for %s was not run: %s.", hook, p.name, why)
 		return
 	}
@@ -368,7 +380,7 @@ func (p program) transcribe(ctx context.Context, job *speech.Job, path string, h
 	// Stages the recording in a scratch directory under a safe filename because caller-provided filenames may contain shell
 	// metacharacters, preserving safe extensions so commands can infer the audio format.
 	suffix := filepath.Ext(audio)
-	if !extension.MatchString(suffix) {
+	if !extension().MatchString(suffix) {
 		suffix = ""
 	}
 	input := filepath.Join(work, "input"+suffix)
@@ -388,17 +400,21 @@ func (p program) transcribe(ctx context.Context, job *speech.Job, path string, h
 	values := map[string]string{"input_path": input, "output_path": output, "output_dir": work, "format": format,
 		"language": language, "model": hints.Model}
 	// The language and the model come with the request.
-	if why := refused(values, plainValue, "language", "model"); why != "" {
+	if why := refused(values, plainValue(), "language", "model"); why != "" {
 		return r.Failure(fmt.Sprintf("STT command provider '%s' was not run: %s.", p.name, why))
 	}
-	if why := refused(values, settingValue, "format"); why != "" {
+	if why := refused(values, settingValue(), "format"); why != "" {
 		return r.Failure(fmt.Sprintf("STT command provider '%s' was not run: %s.", p.name, why))
 	}
 	log.Info().Msgf("Transcribing %s via command STT provider '%s'...", filepath.Base(audio), p.name)
 	stdout, _, err := job.ShellTemplate(ctx, p.command, values, p.timeout, p.passthrough, "stt-command")
 	if err != nil {
-		if _, ok := errors.AsType[*speech.TimeoutError](err); ok {
-			return r.Failure(fmt.Sprintf("STT command provider '%s' timed out after %ss", p.name, strconv.FormatFloat(p.timeout.Seconds(), 'g', 6, 64)))
+		if timed, ok := errors.AsType[*speech.TimeoutError](err); ok {
+			secs := strconv.FormatFloat(timed.Timeout.Seconds(), 'g', 6, 64)
+			if timed.Total {
+				return r.Failure(fmt.Sprintf("STT command provider '%s' timed out after %ss total.", p.name, secs))
+			}
+			return r.Failure(fmt.Sprintf("STT command provider '%s' timed out after %ss without output.", p.name, secs))
 		}
 		if exited, ok := errors.AsType[*speech.ExitError](err); ok {
 			return r.Failure(fmt.Sprintf("STT command provider '%s' exited with code %d: %s", p.name, exited.Code, exited.Detail()))

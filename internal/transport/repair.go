@@ -6,10 +6,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/rs/zerolog/log"
 	"google.golang.org/protobuf/proto"
@@ -18,7 +18,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-var trailingComma = regexp.MustCompile(`,\s*([}\]])`)
+// trailingComma matches a comma left before a closing brace or bracket.
+var trailingComma = compiled(`,\s*([}\]])`)
 
 // RepairArguments repairs truncated, trailing-comma, or control-character-laced tool call JSON arguments,
 // falling back to "{}" if unrepairable, and logs each repair.
@@ -52,7 +53,7 @@ func repair(raw, tool string, warn bool) string {
 			return compact.String()
 		}
 	}
-	fixed := trailingComma.ReplaceAllString(stripped, "$1")
+	fixed := trailingComma().ReplaceAllString(stripped, "$1")
 	if balanced, ok := rebalance(fixed); ok && balanced != "" {
 		fixed = balanced
 	}
@@ -175,10 +176,12 @@ func escapeControls(raw string) string {
 	return out.String()
 }
 
-var closers = map[byte]byte{'{': '}', '[': ']'}
+// closers maps each JSON opening bracket to its closing bracket.
+var closers = sync.OnceValue(func() map[byte]byte { return map[byte]byte{'{': '}', '[': ']'} })
 
 // rebalance closes unclosed JSON objects and arrays, returning false if raw ends inside a string literal.
 func rebalance(raw string) (string, bool) {
+	closing := closers()
 	var out strings.Builder
 	var stack []byte
 	inString := false
@@ -203,11 +206,11 @@ func rebalance(raw string) (string, bool) {
 		case ch == '}' || ch == ']':
 			open := false
 			for _, o := range stack {
-				open = open || closers[o] == ch
+				open = open || closing[o] == ch
 			}
 			if open {
-				for closers[stack[len(stack)-1]] != ch {
-					out.WriteByte(closers[stack[len(stack)-1]])
+				for closing[stack[len(stack)-1]] != ch {
+					out.WriteByte(closing[stack[len(stack)-1]])
 					stack = stack[:len(stack)-1]
 				}
 				stack = stack[:len(stack)-1]
@@ -219,7 +222,7 @@ func rebalance(raw string) (string, bool) {
 		return "", false
 	}
 	for i := len(stack) - 1; i >= 0; i-- {
-		out.WriteByte(closers[stack[i]])
+		out.WriteByte(closing[stack[i]])
 	}
 	return out.String(), true
 }

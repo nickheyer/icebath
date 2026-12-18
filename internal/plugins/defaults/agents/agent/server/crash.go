@@ -195,26 +195,12 @@ func (a *Agent) unwound(r *run) {
 	}
 	// Every run shares one lock name and so does every agent lock, so a name tells nothing about who holds a lock: each lock gives up
 	// only what this goroutine took, and a lock a step running elsewhere holds is left with that step.
-	var locks []*memlock.Lock
-	if r != nil {
-		locks = append(locks, &r.mu)
-	}
-	locks = append(locks, &a.mu, &a.ongoing.mu, &a.listings.mu)
-	if a.tree != nil {
-		locks = append(locks, &a.tree.mu)
-	}
-	if a.async != nil {
-		locks = append(locks, &a.async.auto.mu)
-	}
+	locks := []*memlock.Lock{&r.mu, &a.mu, &a.ongoing.mu, &a.listings.mu, &a.tree.mu, &a.async.auto.mu}
 	for _, lock := range locks {
 		lock.UnlockIfHeld()
 	}
 	if held := memlock.Held(); len(held) > 0 {
-		session := ""
-		if r != nil {
-			session = r.sessionID()
-		}
-		log.Error().Str("session", session).Strs("held", held).
+		log.Error().Str("session", r.sessionID()).Strs("held", held).
 			Msg("A recovered panic left locks held that icebath could not release, so the session may stop responding")
 	}
 }

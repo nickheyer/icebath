@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"unicode/utf8"
 
@@ -42,15 +41,15 @@ func userNpmrc(env httpx.Env, home string) string {
 
 var (
 	// npmrcLines splits an npmrc into lines.
-	npmrcLines = regexp.MustCompile(`[\r\n]+`)
+	npmrcLines = lazyRegexp(`[\r\n]+`)
 	// npmrcSection matches a section header.
-	npmrcSection = regexp.MustCompile(`^\[[^\]]*\]\s*$`)
+	npmrcSection = lazyRegexp(`^\[[^\]]*\]\s*$`)
 	// npmrcLine matches a key with an optional value.
-	npmrcLine = regexp.MustCompile(`^([^=]+)(=(.*))?$`)
+	npmrcLine = lazyRegexp(`^([^=]+)(=(.*))?$`)
 	// npmrcComment matches a comment line.
-	npmrcComment = regexp.MustCompile(`^\s*[;#]`)
+	npmrcComment = lazyRegexp(`^\s*[;#]`)
 	// npmrcReference matches ${VAR} and ${VAR?} with any backslashes before them.
-	npmrcReference = regexp.MustCompile(`(\\*)\$\{([^${}?]+)(\?)?\}`)
+	npmrcReference = lazyRegexp(`(\\*)\$\{([^${}?]+)(\?)?\}`)
 )
 
 // iniUnsafe decodes one ini key or value the way npm's ini parser does: quoted text is unquoted (with JSON escapes for double quotes),
@@ -95,8 +94,8 @@ func iniUnsafe(raw string) string {
 // would keep the literal reference, which nothing can use.
 func npmrcExpand(text string, env httpx.Env) (string, bool) {
 	unset := false
-	out := npmrcReference.ReplaceAllStringFunc(text, func(ref string) string {
-		m := npmrcReference.FindStringSubmatch(ref)
+	out := npmrcReference().ReplaceAllStringFunc(text, func(ref string) string {
+		m := npmrcReference().FindStringSubmatch(ref)
 		escapes, name, optional := m[1], m[2], m[3]
 		if len(escapes)%2 == 1 {
 			return ref[(len(escapes)+1)/2:]
@@ -125,15 +124,18 @@ func readNpmrc(path string, env httpx.Env) map[string]string {
 	}
 	text := strings.TrimPrefix(strings.ToValidUTF8(string(data), string(utf8.RuneError)), "\ufeff")
 	settings := map[string]string{}
-	for _, line := range npmrcLines.Split(text, -1) {
-		if strings.TrimSpace(line) == "" || npmrcComment.MatchString(line) {
+	sectionPattern := npmrcSection()
+	linePattern := npmrcLine()
+	commentPattern := npmrcComment()
+	for _, line := range npmrcLines().Split(text, -1) {
+		if strings.TrimSpace(line) == "" || commentPattern.MatchString(line) {
 			continue
 		}
-		if npmrcSection.MatchString(line) {
+		if sectionPattern.MatchString(line) {
 			// Every later line belongs to a section, which npm never reads as a setting.
 			break
 		}
-		m := npmrcLine.FindStringSubmatch(line)
+		m := linePattern.FindStringSubmatch(line)
 		if m == nil {
 			continue
 		}

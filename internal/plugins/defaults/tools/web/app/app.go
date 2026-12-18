@@ -29,8 +29,16 @@ import (
 // Screen is the Web search screen ID and settings area identifier.
 const Screen = "web"
 
-// Display titles for built-in non-service web backend modes.
-var mainTitles = map[string]string{webconfig.Free: "Free", webconfig.Auto: "Automatic"}
+// mainTitle returns the display title for a built-in web backend mode that is not a service, or "" for any other name.
+func mainTitle(mode string) string {
+	switch mode {
+	case webconfig.Free:
+		return "Free"
+	case webconfig.Auto:
+		return "Automatic"
+	}
+	return ""
+}
 
 type screens struct{}
 
@@ -287,7 +295,7 @@ func (p *page) cells(r row, advanced []string) []string {
 		if value != "" {
 			value = render.Good(value, t)
 		}
-		return []string{mainTitles[r.main], p.kit.Mark(true, p.state.GetBackend() == r.main), value}
+		return []string{mainTitle(r.main), p.kit.Mark(true, p.state.GetBackend() == r.main), value}
 	case r.service != nil:
 		return []string{r.service.GetTitle(), p.kit.Mark(true, p.chosen(r.service)), stateWords(r.service, t)}
 	case r.setting != nil:

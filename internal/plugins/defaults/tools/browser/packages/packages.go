@@ -20,10 +20,28 @@ var lock []byte
 // Base CDN URL for Chrome for Testing and Playwright Chromium builds.
 const cdn = "https://cdn.playwright.dev"
 
-var (
-	testing = map[string]string{"linux-x64": "linux64", "darwin-x64": "mac-x64", "darwin-arm64": "mac-arm64", "win32-x64": "win64", "win32-arm64": "win64"}
-	mirror  = map[string]string{"linux-arm64": "linux-arm64"}
-)
+// testingPlatform returns the Chrome for Testing platform name of target, or "" when Chrome for Testing has no build for it.
+func testingPlatform(target string) string {
+	switch target {
+	case "linux-x64":
+		return "linux64"
+	case "darwin-x64":
+		return "mac-x64"
+	case "darwin-arm64":
+		return "mac-arm64"
+	case "win32-x64", "win32-arm64":
+		return "win64"
+	}
+	return ""
+}
+
+// mirrorPlatform returns the Playwright mirror platform name of target, or "" when the mirror has no build for it.
+func mirrorPlatform(target string) string {
+	if target == "linux-arm64" {
+		return "linux-arm64"
+	}
+	return ""
+}
 
 // Marker file expected by Playwright after browser installation.
 const complete = "INSTALLATION_COMPLETE"
@@ -35,7 +53,7 @@ func Register(registry *packages.Registry) {
 // chromium returns the package definition for a pinned "revision+chromeVersion" string.
 func chromium(pin packages.Pin) packages.Package {
 	gaps := map[string]string{packages.Android: "Chromium is not available for Android"}
-	for target := range packages.Musl {
+	for target := range packages.Musl() {
 		gaps[target] = "Chromium is not available for musl Linux systems such as Alpine"
 	}
 	return packages.Package{
@@ -52,10 +70,10 @@ func chromium(pin packages.Pin) packages.Package {
 		},
 		URLs: func(version, target string) ([]string, error) {
 			revision, chrome, _ := strings.Cut(version, "+")
-			if platform := testing[target]; platform != "" && chrome != "" {
+			if platform := testingPlatform(target); platform != "" && chrome != "" {
 				return []string{fmt.Sprintf("%s/builds/cft/%s/%s/chrome-%s.zip", cdn, chrome, platform, platform)}, nil
 			}
-			if platform, ok := mirror[target]; ok {
+			if platform := mirrorPlatform(target); platform != "" {
 				return []string{fmt.Sprintf("%s/dbazure/download/playwright/builds/chromium/%s/chromium-%s.zip", cdn, revision, platform)}, nil
 			}
 			return nil, fmt.Errorf("No Chromium download available for %s", target)

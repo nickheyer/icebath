@@ -47,15 +47,17 @@ const (
 )
 
 // purposeCapabilities lists the capabilities each purpose grants.
-var purposeCapabilities = map[string][]string{
-	PurposeInteractive: {"session:create", CanRead, "session:submit", "session:control", CanApprove, "session:respond", CanLower,
-		CanLock},
-	PurposeNativeHTTP:      {"http:owner"},
-	PurposeProfileCreate:   {"profiles:create"},
-	PurposeProfileRegistry: {"profiles:registry"},
-	PurposeExposure:        {"transport:delegate"},
-	PurposeWorkerAdoption:  {"worker:adopt"},
-}
+var purposeCapabilities = sync.OnceValue(func() map[string][]string {
+	return map[string][]string{
+		PurposeInteractive: {"session:create", CanRead, "session:submit", "session:control", CanApprove, "session:respond", CanLower,
+			CanLock},
+		PurposeNativeHTTP:      {"http:owner"},
+		PurposeProfileCreate:   {"profiles:create"},
+		PurposeProfileRegistry: {"profiles:registry"},
+		PurposeExposure:        {"transport:delegate"},
+		PurposeWorkerAdoption:  {"worker:adopt"},
+	}
+})
 
 // TicketLife is how long a minted ticket stays redeemable.
 const TicketLife = 30 * time.Second
@@ -150,7 +152,7 @@ func (t *Tickets) Mint(profile, subject, purpose, scope string, refuseDrain bool
 	if scope == "" {
 		scope = ScopeProfile
 	}
-	capabilities, known := purposeCapabilities[purpose]
+	capabilities, known := purposeCapabilities()[purpose]
 	if !known || subject == "" || len(subject) > ticketLongest || !t.hosted(profile) || scope != ScopeProfile && scope != ScopeHost ||
 		scope == ScopeHost && purpose != PurposeInteractive || peer.Agent && purpose != PurposeInteractive {
 		return "", ErrTicketBinding
@@ -209,7 +211,8 @@ func (t *Tickets) Spend(text, profile string) (Grant, error) {
 	return kept.grant, nil
 }
 
-// Outstanding reports whether an unexpired ticket was minted and not yet redeemed or redeemed within TicketLife while a client finishes attaching.
+// Outstanding reports whether an unexpired ticket was minted and not yet redeemed, or redeemed within TicketLife while its client
+// finishes attaching.
 func (t *Tickets) Outstanding() bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()

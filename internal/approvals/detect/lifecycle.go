@@ -8,7 +8,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 
@@ -26,16 +25,16 @@ import (
 // Lifecycle guard rejecting commands and referenced scripts that stop, restart, or kill the host gateway process.
 
 // Matches direct commands targeting the gateway lifecycle.
-var lifecyclePattern = regexp2.MustCompile(dialect(
+var lifecyclePattern = python(
 	`(?i)(?:(?<![/\w.\-])icebath(?:\.(?:exe|cmd|bat|com|ps1))?\s+gateway\s+(?:restart|stop|uninstall)\b)`+
 		`|(?:launchctl\s+(?:kickstart|unload|load|stop|restart|submit|bootstrap|bootout|remove|disable)\b[^\n]*\bicebath[.\-]?gateway)`+
 		`|(?:systemctl\s+(?:-\S+\s+)*(?:restart|stop|start)\b[^\n]*\bicebath[.\-]?gateway)`+
 		`|(?:\b(?:p?kill|taskkill|stop-process)\b[^\n]*\bicebath\b[^\n]*\bgateway)`+
-		`|(?:\b(?:p?kill|taskkill|stop-process)\b[^\n]*\bgateway\b[^\n]*\bicebath)`), regexp2.None)
+		`|(?:\b(?:p?kill|taskkill|stop-process)\b[^\n]*\bgateway\b[^\n]*\bicebath)`, regexp2.None)
 
 // Matches gateway restart/stop with an explicit profile flag, flagged only when targeting the active profile.
-var profileLifecycle = regexp2.MustCompile(dialect(
-	`(?i)icebath\s+(?:-\S++(?:\s++(?!-\S)\S++)?\s++)*(?:--profile=([^\s]+)|(?:-p|--profile)\s+([^\s]+))(?:\s++-\S++(?:\s++(?!-\S)\S++)?)*\s+gateway\s+(?:restart|stop)`),
+var profileLifecycle = python(
+	`(?i)icebath\s+(?:-\S++(?:\s++(?!-\S)\S++)?\s++)*(?:--profile=([^\s]+)|(?:-p|--profile)\s+([^\s]+))(?:\s++-\S++(?:\s++(?!-\S)\S++)?)*\s+gateway\s+(?:restart|stop)`,
 	regexp2.None)
 
 // Lowercased executable basename of the current host process.
@@ -48,18 +47,18 @@ var hostImage = func() string {
 }()
 
 var (
-	interpreterImage = regexp.MustCompile(`^pythonw?(?:\p{Nd}+(?:\.\p{Nd}+)*)?(?:\.exe)?\n?$`)
-	ereTail          = regexp.MustCompile(`[.*+?\\\[\](){}|].*\n?$`)
-	wildcardsOnly    = regexp.MustCompile(`^[.*+?$` + strs.SpaceClass + `]*$`)
-	killVerb         = regexp2.MustCompile(dialect(`(?i)\b(?:kill|taskkill|stop-process)\b`), regexp2.None)
-	gatewayCmdline   = regexp2.MustCompile(dialect(`(?i)icebath_cli|\bicebath\b[^\n]*\bgateway\b|\bgateway\b[^\n]*\bicebath\b`), regexp2.None)
-	taskkillFilter   = regexp2.MustCompile(dialect(`(?i)^\s*['"]?imagename\s+eq\s+(\S+)`), regexp2.None)
-	continuation     = regexp.MustCompile(`\\\r?\n[ \t]*`)
-	listPunctuation  = regexp.MustCompile(`[\[\],]+`)
-	launchctlVerb    = regexp2.MustCompile(dialect(`(?i)\blaunchctl\s+(?:kickstart|unload|load|stop|restart|bootout|kill|disable|remove)\b`), regexp2.None)
-	gatewayLabel     = regexp2.MustCompile(dialect(`(?i)\bicebath[.\-]?gateway\b`), regexp2.None)
-	dotArgument      = regexp.MustCompile(`^\.[A-Za-z]`)
-	pipeToShell      = regexp2.MustCompile(dialect(`\|\s*&?\s*(?:sudo\s+)?(?:`+shell.ShellPattern+`|xargs|eval|source)\b`), regexp2.None)
+	interpreterImage = native(`^pythonw?(?:\p{Nd}+(?:\.\p{Nd}+)*)?(?:\.exe)?\n?$`)
+	ereTail          = native(`[.*+?\\\[\](){}|].*\n?$`)
+	wildcardsOnly    = native(`^[.*+?$` + strs.SpaceClass + `]*$`)
+	killVerb         = python(`(?i)\b(?:kill|taskkill|stop-process)\b`, regexp2.None)
+	gatewayCmdline   = python(`(?i)icebath_cli|\bicebath\b[^\n]*\bgateway\b|\bgateway\b[^\n]*\bicebath\b`, regexp2.None)
+	taskkillFilter   = python(`(?i)^\s*['"]?imagename\s+eq\s+(\S+)`, regexp2.None)
+	continuation     = native(`\\\r?\n[ \t]*`)
+	listPunctuation  = native(`[\[\],]+`)
+	launchctlVerb    = python(`(?i)\blaunchctl\s+(?:kickstart|unload|load|stop|restart|bootout|kill|disable|remove)\b`, regexp2.None)
+	gatewayLabel     = python(`(?i)\bicebath[.\-]?gateway\b`, regexp2.None)
+	dotArgument      = native(`^\.[A-Za-z]`)
+	pipeToShell      = python(`\|\s*&?\s*(?:sudo\s+)?(?:`+shell.ShellPattern+`|xargs|eval|source)\b`, regexp2.None)
 )
 
 var pkillArgOptions = strs.Set("-g", "--pgroup", "-G", "--group", "-P", "--parent", "-s", "--session", "-t", "--terminal", "-u", "--euid", "-U",
@@ -93,7 +92,7 @@ func hostName(value string, substring bool) bool {
 		prefix := strings.TrimRight(name, "*")
 		return strings.HasPrefix("python", prefix) || strings.HasPrefix(hostImage, prefix)
 	}
-	if interpreterImage.MatchString(name) || name == strings.TrimSuffix(hostImage, ".exe") {
+	if interpreterImage().MatchString(name) || name == strings.TrimSuffix(hostImage, ".exe") {
 		return true
 	}
 	return substring && len(name) >= 2 && strings.HasPrefix("python", name)
@@ -108,15 +107,15 @@ func reachesHost(pattern string, fullCmdline, exact bool) bool {
 		head, rest, _ = strings.Cut(core, " ")
 	}
 	if !hostName(head, !exact) {
-		if loc := ereTail.FindStringIndex(head); loc != nil {
+		if loc := ereTail().FindStringIndex(head); loc != nil {
 			rest = head[loc[0]:] + " " + rest
 			head = head[:loc[0]]
 		}
 	}
 	if !hostName(head, !exact) {
-		return fullCmdline && matches(gatewayCmdline, core)
+		return fullCmdline && matches(gatewayCmdline(), core)
 	}
-	return strings.TrimFunc(rest, strs.Space) == "" || wildcardsOnly.MatchString(rest) || strings.Contains(pythonLowerName(rest), "icebath")
+	return strings.TrimFunc(rest, strs.Space) == "" || wildcardsOnly().MatchString(rest) || strings.Contains(pythonLowerName(rest), "icebath")
 }
 
 // killerReachesHost reports whether a process killer or enumerator targets the host process.
@@ -151,7 +150,7 @@ func killerReachesHost(name string, args []string) bool {
 			if option == "im" && hostName(value, false) {
 				return true
 			}
-			if m, _ := taskkillFilter.FindStringMatch(value); option == "fi" && m != nil && hostName(m.GroupByNumber(1).String(), false) {
+			if m, _ := taskkillFilter().FindStringMatch(value); option == "fi" && m != nil && hostName(m.GroupByNumber(1).String(), false) {
 				return true
 			}
 		}
@@ -210,12 +209,12 @@ func segmentKillsHost(tokens []string, killers map[string]bool) bool {
 
 // ContainsHostKill reports whether text contains a process-killing command targeting the host process.
 func ContainsHostKill(text string) bool {
-	normalized := continuation.ReplaceAllString(text, " ")
-	verb := matches(killVerb, normalized)
+	normalized := continuation().ReplaceAllString(text, " ")
+	verb := matches(killVerb(), normalized)
 	for _, segment := range lifecycleSegments(normalized) {
 		joined := strings.Join(segment, " ")
 		candidates := [][]string{segment}
-		if stripped := listPunctuation.ReplaceAllString(joined, " "); stripped != joined {
+		if stripped := listPunctuation().ReplaceAllString(joined, " "); stripped != joined {
 			candidates = append(candidates, strings.Fields(stripped))
 		}
 		for _, tokens := range candidates {
@@ -233,11 +232,11 @@ func ContainsLifecycle(text, profile string) bool {
 	if text == "" {
 		return false
 	}
-	normalized := continuation.ReplaceAllString(shell.StripDataHeredocs(text), " ")
-	if matches(lifecyclePattern, normalized) {
+	normalized := continuation().ReplaceAllString(shell.StripDataHeredocs(text), " ")
+	if matches(lifecyclePattern(), normalized) {
 		return true
 	}
-	if m, err := profileLifecycle.FindStringMatch(normalized); err == nil && m != nil {
+	if m, err := profileLifecycle().FindStringMatch(normalized); err == nil && m != nil {
 		named := m.GroupByNumber(1).String()
 		if named == "" {
 			named = m.GroupByNumber(2).String()
@@ -248,27 +247,27 @@ func ContainsLifecycle(text, profile string) bool {
 	}
 	for _, segment := range lifecycleSegments(normalized) {
 		joined := strings.Join(segment, " ")
-		if joined != "" && matches(lifecyclePattern, joined) {
+		if joined != "" && matches(lifecyclePattern(), joined) {
 			return true
 		}
-		if stripped := listPunctuation.ReplaceAllString(joined, " "); stripped != joined && matches(lifecyclePattern, stripped) {
+		if stripped := listPunctuation().ReplaceAllString(joined, " "); stripped != joined && matches(lifecyclePattern(), stripped) {
 			return true
 		}
 	}
-	return matches(launchctlVerb, normalized) && matches(gatewayLabel, normalized) || ContainsHostKill(normalized)
+	return matches(launchctlVerb(), normalized) && matches(gatewayLabel(), normalized) || ContainsHostKill(normalized)
 }
 
 // FirstLifecycle returns the command-shaped span ContainsLifecycle keys on, for refusal text, from the raw text or a shell-tokenized
 // segment. It returns "" when only the profile-flag, split-label launchctl or host-kill pass fired.
 func FirstLifecycle(text string) string {
-	normalized := continuation.ReplaceAllString(shell.StripDataHeredocs(text), " ")
-	if m, err := lifecyclePattern.FindStringMatch(normalized); err == nil && m != nil {
+	normalized := continuation().ReplaceAllString(shell.StripDataHeredocs(text), " ")
+	if m, err := lifecyclePattern().FindStringMatch(normalized); err == nil && m != nil {
 		return m.String()
 	}
 	for _, segment := range lifecycleSegments(normalized) {
 		joined := strings.Join(segment, " ")
-		for _, candidate := range []string{joined, listPunctuation.ReplaceAllString(joined, " ")} {
-			if m, err := lifecyclePattern.FindStringMatch(candidate); err == nil && m != nil {
+		for _, candidate := range []string{joined, listPunctuation().ReplaceAllString(joined, " ")} {
+			if m, err := lifecyclePattern().FindStringMatch(candidate); err == nil && m != nil {
 				return m.String()
 			}
 		}
@@ -424,7 +423,7 @@ func maskDataArguments(text string) string {
 	var out []string
 	changed := false
 	for _, line := range lines {
-		if matches(pipeToShell, line) {
+		if matches(pipeToShell(), line) {
 			out = append(out, line)
 			continue
 		}
@@ -439,7 +438,7 @@ func maskDataArguments(text string) string {
 			if ok && shell.DataSinks[filepath.Base(segment[index])] {
 				args := segment[index+1:]
 				unsafe := slices.ContainsFunc(args, func(arg string) bool {
-					return dotArgument.MatchString(arg) || slices.ContainsFunc(unsafeDataMarkers, func(m string) bool { return strings.Contains(arg, m) })
+					return dotArgument().MatchString(arg) || slices.ContainsFunc(unsafeDataMarkers, func(m string) bool { return strings.Contains(arg, m) })
 				})
 				if !unsafe {
 					changed = true
@@ -462,7 +461,7 @@ func maskDataArguments(text string) string {
 
 // lifecycleOutsideData checks lifecycle commands while ignoring matches inside passive data-sink arguments.
 func lifecycleOutsideData(text, profile string) bool {
-	return ContainsLifecycle(text, profile) && ContainsLifecycle(maskDataArguments(continuation.ReplaceAllString(text, " ")), profile)
+	return ContainsLifecycle(text, profile) && ContainsLifecycle(maskDataArguments(continuation().ReplaceAllString(text, " ")), profile)
 }
 
 // directLifecycle checks text directly for lifecycle commands and launchctl submit/bootstrap.

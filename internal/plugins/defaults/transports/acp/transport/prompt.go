@@ -6,11 +6,17 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/transport"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
+
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 // preamble introduces the ACP tool-calling protocol at the start of each prompt.
 var preamble = []string{
@@ -31,9 +37,20 @@ const proceed = "Continue the conversation from the latest user request."
 // shaped instructs the agent to reply with JSON matching the requested schema.
 const shaped = "Answer with one JSON value and nothing else around it, matching this JSON schema:"
 
-// speakers maps message roles to transcript section labels.
-var speakers = map[sessionsv1.Role]string{sessionsv1.Role_ROLE_SYSTEM: "System", sessionsv1.Role_ROLE_USER: "User",
-	sessionsv1.Role_ROLE_ASSISTANT: "Assistant", sessionsv1.Role_ROLE_TOOL: "Tool"}
+// speakers returns the transcript section label of a message role, or false for a role without one.
+func speakers(role sessionsv1.Role) (string, bool) {
+	switch role {
+	case sessionsv1.Role_ROLE_SYSTEM:
+		return "System", true
+	case sessionsv1.Role_ROLE_USER:
+		return "User", true
+	case sessionsv1.Role_ROLE_ASSISTANT:
+		return "Assistant", true
+	case sessionsv1.Role_ROLE_TOOL:
+		return "Tool", true
+	}
+	return "", false
+}
 
 // prompt builds a self-contained prompt with instructions, available tools, full transcript, and optional output schema.
 func prompt(messages []*sessionsv1.Message, tools []map[string]any, format *provider.Format) (string, error) {
@@ -74,7 +91,7 @@ func prompt(messages []*sessionsv1.Message, tools []map[string]any, format *prov
 		if text == "" {
 			continue
 		}
-		speaker, ok := speakers[message.GetRole()]
+		speaker, ok := speakers(message.GetRole())
 		if !ok {
 			speaker = "Context"
 		}
@@ -96,10 +113,10 @@ func prompt(messages []*sessionsv1.Message, tools []map[string]any, format *prov
 	return strings.Join(append(sections, proceed), "\n\n"), nil
 }
 
-// Patterns matching tagged <tool_call> blocks and fallback bare OpenAI-shaped JSON call starts.
+// Patterns matching tagged <tool_call> blocks and fallback bare OpenAI-shaped JSON call starts, compiled on first use.
 var (
-	tagged    = regexp.MustCompile(`(?s)<tool_call>\s*(\{.*?\})\s*</tool_call>`)
-	bareStart = regexp.MustCompile(`\{\s*"id"\s*:\s*"[^"]+"`)
+	tagged    = lazyRegexp(`(?s)<tool_call>\s*(\{.*?\})\s*</tool_call>`)
+	bareStart = lazyRegexp(`\{\s*"id"\s*:\s*"[^"]+"`)
 )
 
 // opening marks the start of a tagged tool call so streaming can buffer it.
@@ -149,7 +166,7 @@ func extract(reply string) ([]*sessionsv1.ToolCall, string) {
 	}
 	var calls []*sessionsv1.ToolCall
 	var cut [][2]int
-	for _, match := range tagged.FindAllStringSubmatchIndex(reply, -1) {
+	for _, match := range tagged().FindAllStringSubmatchIndex(reply, -1) {
 		if call, ok := called(reply[match[2]:match[3]], len(calls)+1); ok {
 			calls = append(calls, call)
 		}
@@ -157,7 +174,7 @@ func extract(reply string) ([]*sessionsv1.ToolCall, string) {
 	}
 	if len(calls) == 0 {
 		lastEnd := 0
-		for _, loc := range bareStart.FindAllStringIndex(reply, -1) {
+		for _, loc := range bareStart().FindAllStringIndex(reply, -1) {
 			start := loc[0]
 			if start < lastEnd {
 				continue

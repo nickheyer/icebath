@@ -1,7 +1,6 @@
 package config
 
 import (
-	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -18,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/rs/zerolog/log"
@@ -60,11 +60,16 @@ const BackendEnv = "ICEBATH_CONFIG_BACKEND"
 
 // Key segment format for named entries (profiles, providers, accounts): lowercase letters, digits, dashes, and underscores (no dots).
 // Because no two valid names differ only by case, matching is effectively case-insensitive (see keys.go).
-var named = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
+var named = lazyRegexp(`^[a-z0-9][a-z0-9_-]*$`)
+
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 // Named reports whether name is a valid key segment for a profile, provider, or account.
 func Named(name string) bool {
-	return named.MatchString(name)
+	return named().MatchString(name)
 }
 
 type Option struct {
@@ -405,7 +410,7 @@ func (c *Config) danglingIn(lookup func(name string) (string, bool), setting Set
 	if !Referencing(text) {
 		return false
 	}
-	for _, raw := range reference.FindAllString(text, -1) {
+	for _, raw := range reference().FindAllString(text, -1) {
 		name := referenced(strings.TrimSpace(raw[2 : len(raw)-1]))
 		switch {
 		case name == "":
@@ -535,7 +540,7 @@ func (s Setting) checked(value any, written bool) (any, error) {
 		case bool:
 			return on, nil
 		case string:
-			if word, ok := toggleWords[strings.ToLower(strings.TrimFunc(on, strs.Space))]; ok {
+			if word, ok := toggleWord(strings.ToLower(strings.TrimFunc(on, strs.Space))); ok {
 				return word, nil
 			}
 		default:
@@ -784,6 +789,8 @@ type core struct {
 	modes func() string
 	// Optional startup watchdog progress lease callback (see Leasing).
 	leasing func(expected time.Duration, phase string)
+	// Set by Peeking, after which reading a settings file never saves a backup copy
+	peeking atomic.Bool
 }
 
 // once records parts and returns true only on the first call for that key.
@@ -811,6 +818,8 @@ type Config struct {
 	making bool
 	// Cached finder and read state for Reading() snapshots.
 	look *finder
+	// held caches the reads of one call that reads many settings or variables while no Reading() snapshot is active (calling).
+	held *keeps
 	// Shared dynamic-section finder passed to dynamic registrants during construction.
 	handed *handed
 	// Active cross-file write batch (see batch.go).
@@ -835,6 +844,10 @@ func (c *Config) Reading() *Config {
 	default:
 		look = c.indexedSnapshot().finder(c)
 		look.of, look.stood = &keeps{}, &keeps{}
+		// A Reading() taken during a call that holds a cache (calling) reads through that cache, as a nested Reading() does.
+		if c.look == nil && c.held != nil && c.unwritten() {
+			look.stood = c.held
+		}
 		if c.making {
 			look.later = &handed{}
 		} else {
@@ -904,12 +917,26 @@ func keep[T any](k *keeps, key any, fill func() T) T {
 	return answer
 }
 
-// standing returns the active snapshot cache for c, or nil if not inside a Reading().
+// standing returns the active snapshot cache for c: the one of its Reading(), else the one of the call in progress (calling), or nil.
 func (c *Config) standing() *keeps {
 	if c.look == nil {
-		return nil
+		return c.held
 	}
 	return c.look.stood
+}
+
+// calling returns c with one cache shared by every read it makes, so a call that reads many settings or variables checks each layer
+// file, pin file and away marker once, as a Reading() does, without building the sections a Reading() builds. A call already inside a
+// Reading() or another call keeps that cache. The profile is fixed for the call, and a write through the returned view drops the cache
+// (readAgain), as it drops a Reading()'s. The view lives as long as the call: what the call returns holds no reference to it.
+func (c *Config) calling() *Config {
+	if c.standing() != nil {
+		return c
+	}
+	held := *c
+	held.profile = c.Profile()
+	held.held = &keeps{}
+	return &held
 }
 
 // readAgain invalidates the active Reading() cache so subsequent reads observe updated state.
@@ -1014,18 +1041,27 @@ func isNull(value any) bool {
 }
 
 // KeepModes registers a callback returning the external file-mode manager name (or "" if icebath manages 0600 permissions itself).
+// Registering asks nothing: the callback runs only when a write or a new backup needs the answer, never while a file is only read.
 func (c *Config) KeepModes(kept func() string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.modes = kept
 }
 
-// othersKept reports whether an external manager controls config and .env file permissions.
+// othersKept reports whether an external manager controls config and .env file permissions. Writers ask it at the moment they write,
+// and backups pass it uncalled so it runs only when a copy is written.
 func (c *core) othersKept() bool {
 	c.mu.RLock()
 	kept := c.modes
 	c.mu.RUnlock()
 	return kept != nil && kept() != ""
+}
+
+// Peeking makes every later settings file read save nothing: neither a good copy of a file that parses nor a copy of a broken one. A
+// process that only looks at settings, such as one answering shell completion, sets it before its first load. Every other process
+// keeps saving good copies, since the newest good copy decides what a later broken edit falls back to.
+func (c *Config) Peeking() {
+	c.peeking.Store(true)
 }
 
 // Leasing registers a startup watchdog lease callback used during long remote/image-default operations.
@@ -1074,7 +1110,7 @@ func (c *Config) SharedEnv(name string) (string, bool) {
 
 // besideProgram loads variables from the .env file beside the icebath executable, caching by file stamp.
 func (c *Config) besideProgram() map[string]string {
-	path := programEnv()
+	path := ProjectEnvPath()
 	if path == "" {
 		return nil
 	}
@@ -1167,13 +1203,14 @@ func (c *Config) Parseable() error {
 				continue
 			}
 		}
-		return unparseable(path, data, err, c.othersKept())
+		return c.unparseable(path, data, err)
 	}
 	return nil
 }
 
-// unparseable builds a fatal startup error for an unreadable or corrupt config.yaml and saves a corrupt backup when possible.
-func unparseable(path string, data []byte, err error, kept bool) error {
+// unparseable builds a fatal startup error for an unreadable or corrupt config.yaml and saves data, the bytes that failed to parse, as a
+// corrupt backup when possible (brokenCopy).
+func (c *core) unparseable(path string, data []byte, err error) error {
 	instead := "or start once with " + IgnoreEnv + "=1 to use the default settings."
 	if osError(err) {
 		return fmt.Errorf("icebath stopped because settings file %s could not be read. Fix the file permissions, %s Error: %s.",
@@ -1191,23 +1228,21 @@ func unparseable(path string, data []byte, err error, kept bool) error {
 		message = fmt.Sprintf("icebath stopped because settings file %s has a formatting error%s. Fix it under Settings files in /settings, %s",
 			path, at, instead)
 	}
-	if copied := brokenCopy(path, data, kept); copied != "" {
+	if copied := c.brokenCopy(path, data); copied != "" {
 		message += " A backup of the broken file is at " + copied + "."
 	}
 	return errors.New(message + " Error: " + details(err) + ".")
 }
 
-// brokenCopy saves a corrupt backup of path or returns an existing backup matching data.
-func brokenCopy(path string, data []byte, kept bool) string {
-	if copied := backup(path, Corrupt, BackupKeep, kept); copied != "" {
-		return copied
+// brokenCopy saves data, the broken bytes of path, to a new corrupt backup and returns that backup, or returns the existing corrupt
+// backup that already holds data (heldCopy). While peeking it saves nothing and only returns that existing backup. The file-mode manager
+// (othersKept) is asked only when a copy is written.
+func (c *core) brokenCopy(path string, data []byte) string {
+	if c.peeking.Load() {
+		return heldCopy(path, Corrupt, data)
 	}
-	if kept := Backups(path, Corrupt); len(kept) > 0 {
-		if held, err := os.ReadFile(kept[0]); err == nil && bytes.Equal(held, data) {
-			return kept[0]
-		}
-	}
-	return ""
+	made, had := backup(path, Corrupt, BackupKeep, data, c.othersKept)
+	return cmp.Or(made, had)
 }
 
 // SecretAt returns a predicate reporting whether a path of unescaped key segments and list indices points to a declared Secret or
@@ -1605,7 +1640,7 @@ func (c *Config) CheckFollows() error {
 		seen := map[string]bool{owner: true}
 		for key := follows; key != ""; {
 			if strings.HasPrefix(key, "@") {
-				if _, known := facts.Load(key); !known {
+				if _, known := facts.Load(key); !known && hostFact(key) == nil {
 					errs = append(errs, fmt.Errorf("config: %s references unknown fact %s", owner, key))
 				}
 				return
@@ -1789,7 +1824,9 @@ type owned struct {
 }
 
 // Source returns the winning source (managed pin, env var, file, or default) for setting and the matching env var name if applicable.
+// The variables it tries are read through one cache for the call (calling).
 func (c *Config) Source(setting Setting) (Source, string) {
+	c = c.calling()
 	path := registered(setting.Key)
 	if _, pinned := c.pinnedAt(path); pinned {
 		return FromManaged, ""
@@ -1819,6 +1856,7 @@ func (c *Config) Source(setting Setting) (Source, string) {
 // Configured reports whether the key's value comes from an administrator pin, an environment variable, or the settings file rather than
 // its default.
 func (c *Config) Configured(key string) bool {
+	c = c.calling()
 	if setting, known := c.lookup().settingOnly(key); known {
 		source, _ := c.Source(setting)
 		if source == FromFile {
@@ -1928,12 +1966,16 @@ func (r *reading) overlay(value, pin any) any {
 // Expanded expands ${NAME} and ${env:NAME} variable references throughout value using the profile environment,
 // matching Get behavior without modifying stored unexpanded references.
 func (c *Config) Expanded(value any) any {
+	c = c.calling()
 	return c.expand(value, c.LookupEnv, func() string { return filepath.Clean(c.EnvPath()) })
 }
 
-// Get returns the key's effective value with Follows resolved. All typed getters delegate here.
+// Get returns the key's effective value with Follows resolved. All typed getters delegate here. The variables, layer files and
+// followed settings it reads are read once for the call (calling).
 func (c *Config) Get(key string) any {
-	value, setting, known, look := c.getWith(key, c.standing(), true)
+	kept := c.standing()
+	c = c.calling()
+	value, setting, known, look := c.getWith(key, kept, true)
 	return c.inForceWith(key, value, setting, known, look)
 }
 
@@ -1945,7 +1987,8 @@ func (c *Config) Present(key string) bool {
 // Raw returns the key's own effective value without resolving Follows.
 // Precedence: managed pin, env var, file/session layer, then default. Durations are returned in Unit counts, and table sub-keys merge pins.
 func (c *Config) Raw(key string) any {
-	value, _, _, _ := c.getWith(key, c.standing(), true)
+	kept := c.standing()
+	value, _, _, _ := c.calling().getWith(key, kept, true)
 	return value
 }
 
@@ -2062,7 +2105,8 @@ func (c *Config) sourceOf(setting Setting) Source {
 // Written returns the stored value as authored without expanding ${NAME} or ${env:NAME} variable references.
 // Used for UI display and write-planning comparisons. Callers consuming effective values should use Get.
 func (c *Config) Written(key string) any {
-	value, _, _, _ := c.getWith(key, c.standing(), false)
+	kept := c.standing()
+	value, _, _, _ := c.calling().getWith(key, kept, false)
 	return value
 }
 
@@ -2176,9 +2220,16 @@ func (c *Config) table(kept *keeps, key string, expand bool) any {
 	})
 }
 
-// toggleWords maps case-insensitive boolean strings accepted from environment variables.
-var toggleWords = map[string]bool{"1": true, "on": true, "true": true, "yes": true, "y": true, "enable": true, "enabled": true,
-	"0": false, "off": false, "false": false, "no": false, "n": false, "disable": false, "disabled": false}
+// toggleWord reads a lower-case boolean word accepted from environment variables and reports whether word is one.
+func toggleWord(word string) (on, ok bool) {
+	switch word {
+	case "1", "on", "true", "yes", "y", "enable", "enabled":
+		return true, true
+	case "0", "off", "false", "no", "n", "disable", "disabled":
+		return false, true
+	}
+	return false, false
+}
 
 // fromEnv parses an environment variable string for setting according to judge rules without expanding nested references.
 // Invalid values are logged once and fall back to the setting's default.
@@ -2271,7 +2322,9 @@ func (c *Config) GetStringSlice(key string) []string {
 
 // GetDuration returns the key's duration value (counting Unit or seconds if Unit is 0), or 0 if unset/invalid.
 func (c *Config) GetDuration(key string) time.Duration {
-	value, setting, known, look := c.getWith(key, c.standing(), true)
+	kept := c.standing()
+	c = c.calling()
+	value, setting, known, look := c.getWith(key, kept, true)
 	value = c.inForceWith(key, value, setting, known, look)
 	length, _ := Length(value, setting.unit())
 	return length
@@ -2279,7 +2332,9 @@ func (c *Config) GetDuration(key string) time.Duration {
 
 // GetPath returns the key's value as an absolute path, or "" for empty text.
 func (c *Config) GetPath(key string) string {
-	value, setting, known, look := c.getWith(key, c.standing(), true)
+	kept := c.standing()
+	c = c.calling()
+	value, setting, known, look := c.getWith(key, kept, true)
 	value = c.inForceWith(key, value, setting, known, look)
 	return c.PathOf(setting, cast.ToString(value))
 }

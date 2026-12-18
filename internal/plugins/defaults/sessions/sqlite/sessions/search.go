@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -31,9 +32,11 @@ var scanSkipped = []string{"AND", "OR", "NOT", "NEAR"}
 // rankOrder sorts FTS5 hits by relevance rank; queries in this order run rankDamage probes on corruption errors.
 const rankOrder = "ORDER BY rank"
 
-// likeSnippet extracts a SnippetChars window starting SnippetLead characters before the first match.
-var likeSnippet = "substr(m.content, max(1, instr(m.content, ?) - " + strconv.Itoa(sessions.SnippetLead) + "), " +
-	strconv.Itoa(sessions.SnippetChars) + ")"
+// likeSnippet returns the expression extracting a SnippetChars window starting SnippetLead characters before the first match.
+var likeSnippet = sync.OnceValue(func() string {
+	return "substr(m.content, max(1, instr(m.content, ?) - " + strconv.Itoa(sessions.SnippetLead) + "), " +
+		strconv.Itoa(sessions.SnippetChars) + ")"
+})
 
 // contextBatch limits how many hits are hydrated with neighbor context per query.
 const contextBatch = 500
@@ -181,8 +184,10 @@ func searchWhere(where []string, args []any, r *sessionsv1.SearchRequest) ([]str
 	return where, args
 }
 
-// searchTail lists result columns appended after the snippet in every search query.
-var searchTail = "m.timestamp, COALESCE(m.tool_name, ''), s.source, COALESCE(s.model, ''), s.started_at, COALESCE(s.title, ''), " + superseded("m")
+// searchTail returns the result columns appended after the snippet in every search query.
+var searchTail = sync.OnceValue(func() string {
+	return "m.timestamp, COALESCE(m.tool_name, ''), s.source, COALESCE(s.model, ''), s.started_at, COALESCE(s.title, ''), " + superseded("m")
+})
 
 // searchOrder returns the SQL ORDER BY clause for the requested sort mode.
 func searchOrder(r *sessionsv1.SearchRequest) string {
@@ -468,7 +473,7 @@ func (s *store) pairs(ctx context.Context, db querier, query, order string, p pa
 	if len(words) == 0 {
 		return nil, false, nil
 	}
-	return s.matchSaying(ctx, db, bigramIndex.table, likeSnippet, []any{words[0]}, bigramQuery(query), order, p, r)
+	return s.matchSaying(ctx, db, bigramIndex.table, likeSnippet(), []any{words[0]}, bigramQuery(query), order, p, r)
 }
 
 // matchSaying executes an FTS query with a custom snippet expression, handling index corruption by detaching indexes.
@@ -476,7 +481,7 @@ func (s *store) matchSaying(ctx context.Context, db querier, table, saying strin
 	r *sessionsv1.SearchRequest) ([]*sessionsv1.Hit, bool, error) {
 	where, args := searchWhere([]string{table + " MATCH ?"}, []any{query}, r)
 	hits, err := hitsOf(ctx, db, fmt.Sprintf(`SELECT m.id, m.session_id, m.role, %s, %s
-		FROM %s JOIN messages m ON m.id = %s.rowid JOIN sessions s ON s.id = m.session_id%s %s LIMIT ? OFFSET ?`, saying, searchTail, table, table,
+		FROM %s JOIN messages m ON m.id = %s.rowid JOIN sessions s ON s.id = m.session_id%s %s LIMIT ? OFFSET ?`, saying, searchTail(), table, table,
 		whereSQL(where), order), append(append(slices.Clone(lead), args...), p.limit, p.offset)...)
 	if err == nil {
 		return hits, true, nil
@@ -662,7 +667,7 @@ func (s *store) like(ctx context.Context, db querier, anchor string, where []str
 	where, args = searchWhere(where, args, r)
 	values := append(append([]any{anchor}, args...), p.limit, p.offset)
 	query := func(from string, where []string) string {
-		return `SELECT m.id, m.session_id, m.role, ` + likeSnippet + `, ` + searchTail + from + whereSQL(where) + ` ` + order + ` LIMIT ? OFFSET ?`
+		return `SELECT m.id, m.session_id, m.role, ` + likeSnippet() + `, ` + searchTail() + from + whereSQL(where) + ` ` + order + ` LIMIT ? OFFSET ?`
 	}
 	if walk && walksByTime(ctx, db, r.GetProfile()) {
 		// Fall back to an unindexed join if another process temporarily dropped timeIndex during rebuild.
@@ -708,8 +713,9 @@ func scanHits(rows *sql.Rows) ([]*sessionsv1.Hit, error) {
 	return hits, rows.Err()
 }
 
-// neighboursSQL fetches the previous visible slot, the hit itself, and the next visible slot for each hit ID in %s.
-var neighboursSQL = `WITH target AS (SELECT id, session_id, COALESCE(display_slot, id) AS slot FROM messages WHERE id IN (%s))
+// neighboursSQL returns the query fetching the previous visible slot, the hit itself, and the next visible slot for each hit ID in %s.
+var neighboursSQL = sync.OnceValue(func() string {
+	return `WITH target AS (SELECT id, session_id, COALESCE(display_slot, id) AS slot FROM messages WHERE id IN (%s))
 	SELECT t.id, m.role, COALESCE(m.content, ''), CASE WHEN COALESCE(m.content, '') = '' THEN m.payload END,
 		CASE WHEN m.id = t.id THEN 0 WHEN COALESCE(m.display_slot, m.id) < t.slot THEN -1 ELSE 1 END AS side
 	FROM target t JOIN messages m ON m.id IN (t.id,
@@ -718,6 +724,7 @@ var neighboursSQL = `WITH target AS (SELECT id, session_id, COALESCE(display_slo
 		(SELECT n.id FROM messages n WHERE n.session_id = t.session_id AND COALESCE(n.display_slot, n.id) > t.slot AND ` + shownRow("n") + `
 			ORDER BY COALESCE(n.display_slot, n.id), n.id LIMIT 1))
 	ORDER BY t.id, side`
+})
 
 // withContext populates Context on each hit in contextBatch chunks, ignoring non-fatal context load errors.
 func withContext(ctx context.Context, db querier, hits []*sessionsv1.Hit) error {
@@ -744,7 +751,7 @@ func withContext(ctx context.Context, db querier, hits []*sessionsv1.Hit) error 
 
 // neighbours queries neighboring visible messages keyed by hit ID.
 func neighbours(ctx context.Context, db querier, ids []any) (map[int64][]*sessionsv1.Neighbour, error) {
-	rows, err := db.QueryContext(ctx, fmt.Sprintf(neighboursSQL, marks(len(ids))), ids...)
+	rows, err := db.QueryContext(ctx, fmt.Sprintf(neighboursSQL(), marks(len(ids))), ids...)
 	if err != nil {
 		return nil, err
 	}

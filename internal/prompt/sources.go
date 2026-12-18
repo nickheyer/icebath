@@ -85,7 +85,7 @@ type Lister interface {
 func (r *Registry) Sources(ctx context.Context, env *Env) ([]Source, error) {
 	r.stamp(env)
 	var sources []Source
-	for _, registrant := range r.registrants {
+	for _, registrant := range r.registrants.All() {
 		if nested, ok := registrant.(*Registry); ok {
 			more, err := nested.Sources(ctx, env)
 			if err != nil {

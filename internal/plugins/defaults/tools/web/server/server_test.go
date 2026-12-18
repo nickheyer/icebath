@@ -7,6 +7,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/web"
 	webconfig "github.com/nickheyer/icebath/v2/internal/web/config"
+	webv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/web/v1"
 )
 
 // acme is a test backend supporting both search and extract.
@@ -46,5 +47,16 @@ func TestAChoiceKeepsItsReference(t *testing.T) {
 	t.Setenv("ICEBATH_TEST_WEB", "nobody")
 	if done, err := choose(cfg, backends, webconfig.Backend, web.Both, "${ICEBATH_TEST_WEB}"); !done || err == nil {
 		t.Fatal("choose() succeeded for unknown backend, want error")
+	}
+}
+
+// TestProtoUsesChooseTheirCapabilities verifies the capability each proto Use value chooses, with an unspecified Use keeping the
+// current one.
+func TestProtoUsesChooseTheirCapabilities(t *testing.T) {
+	for use, want := range map[webv1.Use]web.Use{webv1.Use_USE_BOTH: web.Both, webv1.Use_USE_SEARCH: web.Searches,
+		webv1.Use_USE_PAGES: web.Pages, webv1.Use_USE_UNSPECIFIED: web.Unchanged} {
+		if got := uses(use); got != want {
+			t.Errorf("uses(%v) = %v, want %v", use, got, want)
+		}
 	}
 }

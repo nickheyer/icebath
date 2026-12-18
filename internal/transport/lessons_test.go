@@ -50,6 +50,8 @@ func TestEachRefusalReaderTeachesItsOwnLesson(t *testing.T) {
 			map[string]any{"messages": []any{}, "max_tokens": 256}, provider.Facts{}, []Lesson{{MinOutput: 1024}}},
 		{"exclusive lower bound increments minimum", 400, map[string]any{"error": map[string]any{"message": "max_output_tokens must be greater than 1023"}},
 			"", map[string]any{"input": []any{}, "max_output_tokens": 16}, provider.Facts{}, []Lesson{{MinOutput: 1024}}},
+		{"unnamed lower bound raises cap", 400, map[string]any{"error": map[string]any{"message": "Expected a value >= 1024"}}, "",
+			map[string]any{"messages": []any{}, "max_tokens": 256}, provider.Facts{}, []Lesson{{MinOutput: 1024}}},
 		{"tool-result cache markers drop only tool part markers", 400, map[string]any{"type": "error", "error": map[string]any{
 			"type": "invalid_request_error", "message": "messages.2.content.0.tool_result.cache_control: Extra inputs are not permitted"}}, "",
 			map[string]any{"messages": []any{user("find it"), calling, answer}}, provider.Facts{},

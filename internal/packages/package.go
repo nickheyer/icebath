@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -287,13 +288,15 @@ func (e *InstallError) Error() string {
 }
 
 // Names kept lowercase even at the start of a sentence.
-var lowerNames = map[string]bool{"icebath": true, "uv": true, "uvx": true, "npm": true, "npx": true, "node": true, "git": true, "pip": true}
+var lowerNames = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{"icebath": true, "uv": true, "uvx": true, "npm": true, "npx": true, "node": true, "git": true, "pip": true}
+})
 
 // sentenceAbout formats text as a sentence while preserving leading program names and trailing colons or newlines.
 func sentenceAbout(text, name string) string {
 	text = strings.TrimSpace(text)
 	word, _, _ := strings.Cut(text, " ")
-	if word != name && !lowerNames[strings.TrimRight(word, ",:;'s")] && strings.IndexFunc(word, func(r rune) bool {
+	if word != name && !lowerNames()[strings.TrimRight(word, ",:;'s")] && strings.IndexFunc(word, func(r rune) bool {
 		return !unicode.IsLetter(r) && r != '\'' && r != ',' && r != ':'
 	}) < 0 {
 		text = strs.Capital(text)

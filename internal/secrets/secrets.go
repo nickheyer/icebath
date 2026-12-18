@@ -55,14 +55,16 @@ const (
 )
 
 // Default remediation hints per failure kind when a store provides none ({name} expands to the store name).
-var remedies = map[Failure]string{
-	NotConfigured: "Finish setting it up in /secrets.",
-	BinaryMissing: "Set it up again in /secrets to install the required program.",
-	AuthFailed:    "Set it up again in /secrets to sign in.",
-	AuthExpired:   "Sign-in expired. Set it up again in /secrets to sign in.",
-	Network:       "Check your network connection, then fetch again in /secrets.",
-	Timeout:       "If the store is slow, increase its Timeout in /secrets.",
-}
+var remedies = sync.OnceValue(func() map[Failure]string {
+	return map[Failure]string{
+		NotConfigured: "Finish setting it up in /secrets.",
+		BinaryMissing: "Set it up again in /secrets to install the required program.",
+		AuthFailed:    "Set it up again in /secrets to sign in.",
+		AuthExpired:   "Sign-in expired. Set it up again in /secrets to sign in.",
+		Network:       "Check your network connection, then fetch again in /secrets.",
+		Timeout:       "If the store is slow, increase its Timeout in /secrets.",
+	}
+})
 
 // Spec describes a secret store's metadata and configuration.
 type Spec struct {
@@ -215,16 +217,22 @@ func (h *Secrets) Register(registrant Registrant) {
 	h.Registry.Register(registrant)
 }
 
-var sourceName = regexp.MustCompile(`^[a-z0-9_]*[a-z0-9][a-z0-9_]*$`)
+var sourceName = lazyRegexp(`^[a-z0-9_]*[a-z0-9][a-z0-9_]*$`)
+
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 // all validates and caches statically registered stores, then appends active live stores for the profile.
 func (h *Secrets) all(cfg *config.Config) []Source {
 	h.once.Do(func() {
 		names, schemes := map[string]bool{}, map[string]string{}
+		named := sourceName()
 		for _, source := range h.Registry.Sources() {
 			spec := source.Spec()
 			switch {
-			case !sourceName.MatchString(spec.Name):
+			case !named.MatchString(spec.Name):
 				panic(fmt.Sprintf("secrets: store name %q is not lower case letters, digits and underscores", spec.Name))
 			case spec.Shape != Mapped && spec.Shape != Bulk:
 				panic(fmt.Sprintf("secrets: store %s has shape %q, not mapped or bulk", spec.Name, spec.Shape))
@@ -257,9 +265,10 @@ func (h *Secrets) withLive(profile string, fixed []Source) []Source {
 			schemes[scheme] = true
 		}
 	}
+	named := sourceName()
 	for _, source := range live {
 		spec := source.Spec()
-		if !sourceName.MatchString(spec.Name) || spec.Shape != Mapped && spec.Shape != Bulk || names[spec.Name] ||
+		if !named.MatchString(spec.Name) || spec.Shape != Mapped && spec.Shape != Bulk || names[spec.Name] ||
 			spec.Scheme != "" && schemes[spec.Scheme] {
 			h.mu.Lock()
 			told := h.left[profile+"/"+spec.Name]
@@ -432,7 +441,7 @@ func (h *Secrets) Remedy(cfg *config.Config, spec Spec, kind Failure) string {
 	if kind == "" {
 		return ""
 	}
-	hint := cmp.Or(spec.Hints[kind], remedies[kind])
+	hint := cmp.Or(spec.Hints[kind], remedies()[kind])
 	return strings.TrimSpace(strings.NewReplacer("{name}", spec.Name, "{token_env}", h.WrittenTokenEnv(cfg, spec)).Replace(hint))
 }
 

@@ -28,8 +28,14 @@ import (
 
 const codexNoAuth = "No Codex/ChatGPT OAuth credentials available. Sign in with your ChatGPT account under OpenAI in /providers."
 
-// codexTypes lists image MIME types accepted by the Codex edits endpoint.
-var codexTypes = strs.Set("image/png", "image/jpeg", "image/gif", "image/webp")
+// codexTypes reports whether media is an image MIME type the Codex edits endpoint accepts.
+func codexTypes(media string) bool {
+	switch media {
+	case "image/png", "image/jpeg", "image/gif", "image/webp":
+		return true
+	}
+	return false
+}
 
 // codex resolves the ChatGPT OAuth route for Codex image requests.
 func (s *Services) codex(ctx context.Context, cfg *config.Config) (provider.Route, bool) {
@@ -215,7 +221,7 @@ func codexInput(ctx context.Context, job *generation.Job, source string) ([]byte
 	if len(data) == 0 {
 		return nil, errors.New("Image input is empty: " + source)
 	}
-	if !codexTypes[generation.Sniff(data)] {
+	if !codexTypes(generation.Sniff(data)) {
 		return nil, errors.New("image input must be PNG, JPEG, GIF, or WebP: " + source)
 	}
 	return data, nil
@@ -272,14 +278,12 @@ func postCodex(ctx context.Context, env httpx.Env, route provider.Route, body ma
 		return nil, "", response.StatusCode, fmt.Errorf("Codex images API returned a redirect (HTTP %d). Redirects are blocked to protect "+
 			"ChatGPT credentials.", response.StatusCode)
 	}
-	const maxCodexReplyBytes = 64 << 20
-
-	raw, err := io.ReadAll(io.LimitReader(response.Body, maxCodexReplyBytes+1))
+	raw, err := io.ReadAll(io.LimitReader(response.Body, generation.MaxReply+1))
 	if err != nil {
 		return nil, "", 0, err
 	}
-	if len(raw) > maxCodexReplyBytes {
-		return nil, "", 0, fmt.Errorf("Codex images API response exceeded %d MiB limit", maxCodexReplyBytes>>20)
+	if len(raw) > generation.MaxReply {
+		return nil, "", 0, &generation.TooLarge{Most: generation.MaxReply}
 	}
 	if response.StatusCode >= 400 {
 		return nil, "", response.StatusCode, &codexFailure{status: response.StatusCode, body: string(raw)}

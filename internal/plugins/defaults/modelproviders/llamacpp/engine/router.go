@@ -31,8 +31,8 @@ var local = &http.Client{Transport: &http.Transport{Proxy: nil, MaxIdleConnsPerH
 // textShare is the fraction of load progress assigned to the text model stage.
 const textShare = 0.85
 
-// resident lists statuses indicating a model is loaded in memory.
-var resident = map[string]bool{"loaded": true}
+// resident reports whether a model status indicates the model is loaded in memory.
+func resident(status string) bool { return status == "loaded" }
 
 // call sends an authenticated JSON request to the managed server and decodes any 2xx response into into.
 func (e *Engine) call(ctx context.Context, r Record, method, path string, body, into any, timeout time.Duration) error {
@@ -175,7 +175,7 @@ func (e *Engine) Load(ctx context.Context, r Record, model string, tell func(Pro
 		return fmt.Errorf("Local model server did not respond: %w", err)
 	}
 	switch got := status(listed, model); {
-	case resident[got]:
+	case resident(got):
 		return nil
 	case got == "":
 		if err := e.reload(ctx, r); err != nil {
@@ -208,7 +208,7 @@ func (e *Engine) Load(ctx context.Context, r Record, model string, tell func(Pro
 	if err := e.call(ctx, r, http.MethodPost, "/models/load", map[string]string{"model": model}, nil, time.Minute); err != nil {
 		// The server returns HTTP 400 if another process already triggered loading this model.
 		listed, again := e.Listed(ctx, r)
-		if got := status(listed, model); again != nil || !resident[got] && got != "loading" {
+		if got := status(listed, model); again != nil || !resident(got) && got != "loading" {
 			return fmt.Errorf("Failed to load %s: %w", model, err)
 		}
 	}
@@ -222,7 +222,7 @@ func (e *Engine) Load(ctx context.Context, r Record, model string, tell func(Pro
 		}
 		// Status reverts to unloaded if the load failed or was canceled after starting.
 		switch got := status(listed, model); {
-		case resident[got]:
+		case resident(got):
 			alone := !slices.ContainsFunc(listed, func(l Listed) bool { return l.ID != model && l.Status == "loading" })
 			e.learnLoad(found, build, since, alone)
 			return nil

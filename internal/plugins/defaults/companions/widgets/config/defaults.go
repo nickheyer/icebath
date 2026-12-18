@@ -28,9 +28,18 @@ func sourceNames() []string {
 	return out
 }
 
-// keyVariables maps source names to environment variable fallbacks for API keys.
-var keyVariables = map[string]string{feeds.SourceTwelveData: "TWELVE_DATA_API_KEY", feeds.SourceFinnhub: "FINNHUB_API_KEY",
-	feeds.SourceAlphaVantage: "ALPHA_VANTAGE_API_KEY"}
+// keyVariable returns the environment variable an API key for the named source falls back to, and "" for a source without one.
+func keyVariable(source string) string {
+	switch source {
+	case feeds.SourceTwelveData:
+		return "TWELVE_DATA_API_KEY"
+	case feeds.SourceFinnhub:
+		return "FINNHUB_API_KEY"
+	case feeds.SourceAlphaVantage:
+		return "ALPHA_VANTAGE_API_KEY"
+	}
+	return ""
+}
 
 // perSource builds per-source API key settings and opt-in toggles for restricted sources.
 func perSource() []config.Setting {
@@ -41,7 +50,7 @@ func perSource() []config.Setting {
 			out = append(out, config.Setting{Key: SourceKey(source.Name), Title: source.Title + " key", Secret: true, Default: "",
 				About: "Your API key for " + source.Title + ", used for stock prices.", Empty: true,
 				Help: "Free at " + source.KeyAt + `. Terms: "` + source.Terms.Quoted + `".`,
-				Env:  []string{keyVariables[source.Name]}})
+				Env:  []string{keyVariable(source.Name)}})
 		case !source.Terms.Allowed:
 			out = append(out, config.Setting{Key: SourceOn(source.Name), Title: source.Title, Default: false, Advanced: true,
 				About: "Query " + source.Title + " despite terms prohibiting automated collection.",

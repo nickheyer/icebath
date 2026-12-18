@@ -226,5 +226,5 @@ func documentName(raw, kind string) string {
 	if document.Is(nil, name) {
 		return name
 	}
-	return name + extensions[kind]
+	return name + kindExtension(kind)
 }

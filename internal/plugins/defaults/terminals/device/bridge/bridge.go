@@ -285,7 +285,7 @@ func (b *Bridge) Leave(ctx context.Context, profile string, sessions ...string) 
 	b.Release(profile, sessions...)
 }
 
-// Moved carries a session's device and open client views to the session its history continues in after compaction.
+// Moved carries a session's device and parent links to the session its history continues in after compaction.
 func (b *Bridge) Moved(profile, from, to string) {
 	if from == "" || to == "" || from == to {
 		return
@@ -293,12 +293,6 @@ func (b *Bridge) Moved(profile, from, to string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	old, next := sessionKey{profile: profile, session: from}, sessionKey{profile: profile, session: to}
-	for _, c := range b.clients {
-		if n := c.views[old]; n > 0 {
-			c.views[next] += n
-			delete(c.views, old)
-		}
-	}
 	if parent, ok := b.parents[old]; ok {
 		b.parents[next] = parent
 		delete(b.parents, old)
@@ -313,6 +307,14 @@ func (b *Bridge) Moved(profile, from, to string) {
 		return
 	}
 	delete(b.routes, old)
+	if existing := b.routes[next]; existing != nil && existing != route {
+		existing.withdrawLocked()
+		for env, bound := range b.envs {
+			if bound == existing {
+				b.envs[env] = route
+			}
+		}
+	}
 	route.key = next
 	b.routes[next] = route
 }

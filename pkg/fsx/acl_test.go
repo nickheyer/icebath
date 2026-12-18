@@ -1,7 +1,11 @@
 package fsx
 
 import (
+	"errors"
+	"io/fs"
+	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -56,5 +60,43 @@ func TestTheRepairPlansGrantsOfTheTreeAlone(t *testing.T) {
 	}
 	if Remedy(root) == "" || !strings.Contains(Remedy(root), root) {
 		t.Fatalf("Remedy(%q) = %q, missing path", root, Remedy(root))
+	}
+}
+
+// TestTightenFileRefusesDirectoryAndSymlink verifies TightenFile restricts regular files and rejects directories and symlinks with UnsafeFileError.
+func TestTightenFileRefusesDirectoryAndSymlink(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "secret.txt")
+	if err := os.WriteFile(file, []byte("ok"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := TightenFile(file); err != nil {
+		t.Fatalf("TightenFile(file) = %v, want nil", err)
+	}
+	if runtime.GOOS != "windows" {
+		info, err := os.Stat(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode().Perm() != 0o600 {
+			t.Fatalf("mode after TightenFile = %o, want 0600", info.Mode().Perm())
+		}
+	}
+
+	sub := filepath.Join(dir, "sub")
+	if err := os.Mkdir(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var unsafe *UnsafeFileError
+	if err := TightenFile(sub); !errors.As(err, &unsafe) || !errors.Is(err, fs.ErrPermission) {
+		t.Fatalf("TightenFile(dir) = %v, want *UnsafeFileError wrapping fs.ErrPermission", err)
+	}
+
+	link := filepath.Join(dir, "link")
+	if err := os.Symlink(file, link); err == nil {
+		unsafe = nil
+		if err := TightenFile(link); !errors.As(err, &unsafe) || !errors.Is(err, fs.ErrPermission) {
+			t.Fatalf("TightenFile(symlink) = %v, want *UnsafeFileError wrapping fs.ErrPermission", err)
+		}
 	}
 }

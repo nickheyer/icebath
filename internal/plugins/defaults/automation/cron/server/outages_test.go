@@ -1,11 +1,14 @@
 package server
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"unicode/utf8"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/nickheyer/icebath/v2/internal/runner"
 	"github.com/nickheyer/icebath/v2/internal/tools/redact"
 )
 
@@ -56,5 +59,41 @@ func TestScrubbedMasksForTheProfile(t *testing.T) {
 	}
 	if !strings.HasPrefix(got, "auth failed for ") {
 		t.Errorf("scrubbed error missing expected prefix: %s", got)
+	}
+}
+
+// TestFailureNoticeSaysTheCauseAndWhatToDo verifies that a provider failure notice names the cause, tells a pinned job whose failure may
+// pass that it runs again, and gives the fix for a failure that lasts.
+func TestFailureNoticeSaysTheCauseAndWhatToDo(t *testing.T) {
+	cfg := config.New(t.TempDir())
+	s := New(cfg, nil, nil, nil)
+	job := &Job{ID: "job-a", Name: "Digest", Provider: "vendor"}
+	for reason, want := range map[provider.Reason]string{
+		provider.ReasonTimeout: `Job "Digest" failed: the connection to the provider failed or timed out. It runs again at its next ` +
+			"scheduled time; /cron run job-a tries now. Run history: /cron runs job-a.",
+		provider.ReasonBilling: `Job "Digest" failed: the provider account is out of credit or over its quota. Top up the account or ` +
+			"wait for the limit to reset, or pin another provider with /cron edit job-a provider=<name>. Run history: /cron runs job-a.",
+	} {
+		ran := &runner.Run{Reply: runner.Reply{Reason: string(reason)}}
+		if got := s.failureNotice(cfg, job, outcome{}, ran); got != want {
+			t.Errorf("failureNotice for %s = %q, want %q", reason, got, want)
+		}
+	}
+}
+
+// TestOnlyADispatchWriteProbesTheStore verifies that a failed write outside dispatch leaves the store outage unprobed, and a failed
+// dispatch write marks it probed.
+func TestOnlyADispatchWriteProbesTheStore(t *testing.T) {
+	cfg := config.New(t.TempDir())
+	s := New(cfg, nil, nil, nil)
+	failure := errors.New("The disk is full.")
+	dir := storeKey(storeOf(cfg).dir)
+	s.failedWrite(cfg, failure, "a finished run was not booked on its job", "finish", nil)
+	if record := s.health.down[dir]; record == nil || !record.probed.IsZero() {
+		t.Fatalf("outage after a failed finish write = %+v, want one not probed", record)
+	}
+	s.failedWrite(cfg, failure, "due runs were not started", "advance", nil)
+	if record := s.health.down[dir]; record == nil || record.probed.IsZero() {
+		t.Fatalf("outage after a failed advance write = %+v, want one probed", record)
 	}
 }

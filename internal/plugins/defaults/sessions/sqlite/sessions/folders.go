@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"sync"
 	"unicode/utf8"
 
 	"github.com/nickheyer/icebath/v2/internal/sessions"
@@ -14,8 +15,11 @@ import (
 
 // Queries for distinct working directories and skill-scaffolded session titles.
 
-// endStamp evaluates to a session's trusted ended_at, falling back to started_at, or -1 if neither is in the trust window.
-var endStamp = `CASE WHEN ` + trusted("ended_at") + ` THEN ended_at WHEN ` + trusted("started_at") + ` THEN started_at ELSE -1 END`
+// endStamp returns the expression evaluating to a session's trusted ended_at, falling back to started_at, or -1 if neither is in the
+// trust window.
+var endStamp = sync.OnceValue(func() string {
+	return `CASE WHEN ` + trusted("ended_at") + ` THEN ended_at WHEN ` + trusted("started_at") + ` THEN started_at ELSE -1 END`
+})
 
 func (s *store) Folders(ctx context.Context, profile string, archived bool) ([]sessions.Folder, error) {
 	// Count every session (including subagents, branches, continuations, and hidden rows); ignore whitespace-only cwd values while preserving tabs.
@@ -29,7 +33,7 @@ func (s *store) Folders(ctx context.Context, profile string, archived bool) ([]s
 	var out []sessions.Folder
 	err := s.readRetrying(ctx, func(db *sql.DB) error {
 		out = nil
-		rows, err := db.QueryContext(ctx, `SELECT cwd, COUNT(*), MAX(`+endStamp+`) FROM sessions`+whereSQL(where)+` GROUP BY cwd ORDER BY cwd`,
+		rows, err := db.QueryContext(ctx, `SELECT cwd, COUNT(*), MAX(`+endStamp()+`) FROM sessions`+whereSQL(where)+` GROUP BY cwd ORDER BY cwd`,
 			args...)
 		if err != nil {
 			return err

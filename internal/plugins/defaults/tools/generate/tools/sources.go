@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 
 	"github.com/nickheyer/icebath/v2/internal/generation"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
@@ -20,8 +21,8 @@ import (
 // Maximum byte size for source images read from host or sandbox.
 const maxSource = 50 << 20
 
-// Matches URL schemes (e.g. https://, file://) while ignoring Windows drive paths.
-var scheme = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.\-]*://`)
+// Matches URL schemes (e.g. https://, file://) while ignoring Windows drive paths, compiled on first use.
+var scheme = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.\-]*://`) })
 
 // refusal represents a source image validation error with a structured error type.
 type refusal struct {
@@ -39,6 +40,7 @@ func (r *registrant) confine(ctx context.Context, call *tools.Call, sources []st
 	}
 	local := !r.terminal.Sandboxed(cfg)
 	out := make([]string, len(sources))
+	schemed := scheme()
 	for i, source := range sources {
 		trimmed := strings.TrimSpace(source)
 		lower := strings.ToLower(trimmed)
@@ -46,7 +48,7 @@ func (r *registrant) confine(ctx context.Context, call *tools.Call, sources []st
 			out[i] = source
 			continue
 		}
-		if scheme.MatchString(trimmed) && !strings.HasPrefix(lower, "file://") {
+		if schemed.MatchString(trimmed) && !strings.HasPrefix(lower, "file://") {
 			return nil, &refusal{"UnsupportedScheme", "Unrecognized image source scheme. Use an http(s) URL, a local file path, a file:// URI, or a data: URL."}
 		}
 		p := trimmed

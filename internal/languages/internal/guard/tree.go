@@ -437,7 +437,7 @@ func (t *Tree) unbuilt(fset *token.FileSet, f *file) {
 		default:
 			return true
 		}
-		if messageNames[name] {
+		if messageNames()[name] {
 			t.Untyped = append(t.Untyped, Finding{File: f.name, Line: fset.Position(call.Lparen).Line,
 				Why: types.ExprString(call.Fun) + " may be a localization call, but no build configuration compiles this file"})
 		}
@@ -458,8 +458,8 @@ func (t *Tree) dotted(f *file) bool {
 
 // Recognized localization function and method names.
 var (
-	messageNames = map[string]bool{"T": true, "N": true, "As": true, "Errorf": true}
-	methodNames  = map[string]bool{"T": true, "N": true, "As": true}
+	messageNames = sync.OnceValue(func() map[string]bool { return map[string]bool{"T": true, "N": true, "As": true, "Errorf": true} })
+	methodNames  = sync.OnceValue(func() map[string]bool { return map[string]bool{"T": true, "N": true, "As": true} })
 )
 
 // verdict classifies whether a call expression targets a localization function or method.
@@ -550,7 +550,7 @@ func (r *reading) callee(fun ast.Expr) (verdict, string, int) {
 		if obj := r.info.Uses[e]; obj != nil {
 			return r.object(obj)
 		}
-		if messageNames[e.Name] && (r.dotted || r.forwards) {
+		if messageNames()[e.Name] && (r.dotted || r.forwards) {
 			return mayBeMessage, e.Name, 0
 		}
 	case *ast.SelectorExpr:
@@ -562,13 +562,13 @@ func (r *reading) callee(fun ast.Expr) (verdict, string, int) {
 		}
 		if x, ok := ast.Unparen(e.X).(*ast.Ident); ok {
 			if name, ok := r.info.Uses[x].(*types.PkgName); ok {
-				if r.t.library(name.Imported().Path()) && messageNames[e.Sel.Name] {
+				if r.t.library(name.Imported().Path()) && messageNames()[e.Sel.Name] {
 					return mayBeMessage, e.Sel.Name, 0
 				}
 				return noMessage, "", 0
 			}
 		}
-		if !methodNames[e.Sel.Name] {
+		if !methodNames()[e.Sel.Name] {
 			return noMessage, "", 0
 		}
 		// A validly typed receiver without a selection cannot be *lang.Language.
@@ -589,7 +589,7 @@ func invalid(t types.Type) bool {
 // object classifies a resolved *types.Func symbol.
 func (r *reading) object(obj types.Object) (verdict, string, int) {
 	fn, ok := obj.(*types.Func)
-	if !ok || !messageNames[fn.Name()] {
+	if !ok || !messageNames()[fn.Name()] {
 		return noMessage, "", 0
 	}
 	signature, ok := fn.Type().(*types.Signature)
@@ -597,7 +597,7 @@ func (r *reading) object(obj types.Object) (verdict, string, int) {
 		return noMessage, "", 0
 	}
 	if recv := signature.Recv(); recv != nil {
-		if methodNames[fn.Name()] && isLanguage(recv.Type()) {
+		if methodNames()[fn.Name()] && isLanguage(recv.Type()) {
 			return aMessage, fn.Name(), 0
 		}
 		return noMessage, "", 0
@@ -611,7 +611,7 @@ func (r *reading) object(obj types.Object) (verdict, string, int) {
 // selected classifies a method selection on a *lang.Language, interface, or constrained type parameter.
 func (r *reading) selected(sel *types.Selection) (verdict, string, int) {
 	fn, ok := sel.Obj().(*types.Func)
-	if !ok || !methodNames[fn.Name()] {
+	if !ok || !methodNames()[fn.Name()] {
 		return noMessage, "", 0
 	}
 	skip := 0

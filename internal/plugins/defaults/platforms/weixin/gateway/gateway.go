@@ -17,6 +17,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -80,8 +81,8 @@ const (
 )
 
 // Allowed WeChat CDN hostnames for direct media URLs.
-var fileHosts = map[string]bool{"novac2c.cdn.weixin.qq.com": true, "ilinkai.weixin.qq.com": true, "wx.qlogo.cn": true,
-	"thirdwx.qlogo.cn": true, "res.wx.qq.com": true, "mmbiz.qpic.cn": true, "mmbiz.qlogo.cn": true}
+var fileHosts = []string{"novac2c.cdn.weixin.qq.com", "ilinkai.weixin.qq.com", "wx.qlogo.cn", "thirdwx.qlogo.cn", "res.wx.qq.com",
+	"mmbiz.qpic.cn", "mmbiz.qlogo.cn"}
 
 const hint = "You are on WeChat. Markdown is rendered, so use it where helpful, but keep replies compact and conversational for mobile " +
 	"reading. To send a file, put MEDIA:/absolute/path on its own line: images and videos display inline, and other files are sent " +
@@ -119,6 +120,7 @@ type ticket struct {
 // gathered buffers split text fragments from one sender until a flush timer fires.
 type gathered struct {
 	message gateway.Message
+	arrival int64
 	timer   *time.Timer
 }
 
@@ -136,6 +138,8 @@ type account struct {
 	// Serialize sends and track the last send time per chat.
 	sending sync.Mutex
 	posted  map[string]time.Time
+	// Serialize reading and rewriting held.json across timers and Close.
+	keeping sync.Mutex
 
 	mu sync.Mutex
 	credentials
@@ -145,8 +149,9 @@ type account struct {
 	tickets map[string]ticket
 	// Recent incoming text hashes per user for deduplication.
 	said map[string]time.Time
-	// Buffered message fragments keyed by chat and sender.
+	// Buffered message fragments keyed by chat and sender, numbered in arrival order.
 	gathering map[string]*gathered
+	arrivals  int64
 	// Recent rate-limit timestamps and global pause deadline.
 	limited  []time.Time
 	paused   time.Time
@@ -158,7 +163,7 @@ type account struct {
 	done     chan struct{}
 }
 
-// Ready returns a channel closed once QR linking completes and WeChat polling starts.
+// Ready returns a channel closed when linking ends, after Lost on failure.
 func (a *account) Ready() <-chan struct{} {
 	return a.ready
 }
@@ -180,9 +185,9 @@ func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error
 	a.Account, a.Token = strings.TrimSpace(cfg.GetString(weixinconfig.AccountID)), strings.TrimSpace(cfg.GetString(weixinconfig.Token))
 	if (a.Account == "") != (a.Token == "") {
 		if a.Account == "" {
-			return nil, gateway.Stop(errors.New("Weixin Account ID is missing. Set account_id in Weixin settings, or clear token to link by QR code."))
+			return nil, gateway.Stop(errors.New("WeChat Account ID is missing. Fill in Account ID in Weixin settings, or clear Token to link by QR code."))
 		}
-		return nil, gateway.Stop(errors.New("Weixin Token is missing. Set token in Weixin settings, or clear account_id to link by QR code."))
+		return nil, gateway.Stop(errors.New("WeChat Token is missing. Fill in Token in Weixin settings, or clear Account ID to link by QR code."))
 	}
 	if a.Account == "" && a.Token == "" {
 		if data, err := os.ReadFile(a.path("account.json")); err == nil {
@@ -212,7 +217,7 @@ func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error
 				return
 			}
 			close(a.ready)
-			a.poll(running)
+			a.admitted(running)
 		}()
 		return a, nil
 	}
@@ -222,7 +227,7 @@ func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error
 	close(a.ready)
 	go func() {
 		defer close(a.done)
-		a.poll(running)
+		a.admitted(running)
 	}()
 	return a, nil
 }
@@ -415,6 +420,19 @@ type message struct {
 	Items   []item      `json:"item_list"`
 }
 
+// admitted hands the gateway the messages an earlier connection held once it has admitted this one, and then polls. Held messages
+// arrived before anything this connection reads, so polling starts only behind them, and a connection the gateway closes without
+// admitting it hands over nothing and leaves them held.
+func (a *account) admitted(ctx context.Context) {
+	select {
+	case <-a.link.Admitted():
+		a.redispatch()
+	case <-ctx.Done():
+		return
+	}
+	a.poll(ctx)
+}
+
 // poll long-polls iLink for updates and persists the sync cursor to disk.
 func (a *account) poll(ctx context.Context) {
 	cursor := ""
@@ -518,12 +536,12 @@ func (a *account) arrived(m message) {
 	}
 	// Prefetch a typing ticket before generating a reply.
 	a.mu.Lock()
-	canTicket := !a.closed
-	if canTicket {
+	ticketed := !a.closed
+	if ticketed {
 		a.inflight.Add(1)
 	}
 	a.mu.Unlock()
-	if canTicket {
+	if ticketed {
 		go func(from string) {
 			defer a.inflight.Done()
 			a.ticket(a.running, from)
@@ -559,28 +577,34 @@ func (a *account) again(key string) bool {
 func (a *account) gather(message gateway.Message) {
 	key := message.Chat.ID + "\n" + message.From.ID
 	a.mu.Lock()
-	if a.closed || a.link.Context().Err() != nil {
+	if a.closed {
 		a.mu.Unlock()
+		return
+	}
+	if a.link.Context().Err() != nil {
+		a.arrivals++
+		waiting := &gathered{message: message, arrival: a.arrivals}
+		a.mu.Unlock()
+		a.deliver(waiting)
 		return
 	}
 	held := a.gathering[key]
 	if len(message.Files) > 0 {
+		var pending []*gathered
 		if held != nil {
 			held.timer.Stop()
 			delete(a.gathering, key)
+			pending = append(pending, held)
 		}
+		a.arrivals++
+		pending = append(pending, &gathered{message: message, arrival: a.arrivals})
 		a.mu.Unlock()
-		if a.link.Context().Err() != nil {
-			return
-		}
-		if held != nil {
-			a.link.Receive(held.message)
-		}
-		a.link.Receive(message)
+		a.deliverAll(pending)
 		return
 	}
 	if held == nil {
-		held = &gathered{message: message}
+		a.arrivals++
+		held = &gathered{message: message, arrival: a.arrivals}
 		a.gathering[key] = held
 	} else {
 		held.timer.Stop()
@@ -597,11 +621,10 @@ func (a *account) gather(message gateway.Message) {
 			return
 		}
 		delete(a.gathering, key)
+		a.inflight.Add(1)
 		a.mu.Unlock()
-		if a.link.Context().Err() != nil {
-			return
-		}
-		a.link.Receive(held.message)
+		defer a.inflight.Done()
+		a.deliver(held)
 	})
 	a.mu.Unlock()
 }
@@ -707,7 +730,7 @@ func (a *account) Fetch(ctx context.Context, file gateway.File) (io.ReadCloser, 
 	if parts[0] != "" {
 		address = a.cdn + "/download?encrypted_query_param=" + url.QueryEscape(parts[0])
 	} else if parsed, err := url.Parse(address); err != nil || parsed.Scheme != "https" && parsed.Scheme != "http" ||
-		!fileHosts[strings.ToLower(parsed.Hostname())] {
+		!slices.Contains(fileHosts, strings.ToLower(parsed.Hostname())) {
 		return nil, errors.New("File is stored on a non-WeChat host.")
 	}
 	body, _, err := a.link.Open(ctx, gateway.File{URL: address})
@@ -740,18 +763,12 @@ func (a *account) Identity() gateway.Person {
 }
 
 func (a *account) Close() error {
-	a.mu.Lock()
-	a.closed = true
-	for _, held := range a.gathering {
-		held.timer.Stop()
-	}
-	clear(a.gathering)
-	a.mu.Unlock()
 	a.stop()
 	select {
 	case <-a.done:
 	case <-time.After(5 * time.Second):
 	}
+	a.flush()
 	a.inflight.Wait()
 	return nil
 }

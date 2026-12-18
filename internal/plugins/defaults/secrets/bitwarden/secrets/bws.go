@@ -16,6 +16,7 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
@@ -171,13 +172,14 @@ func (b *Bws) Pull(ctx context.Context, cfg *config.Config, p Pull) (map[string]
 	return got, warnings, nil
 }
 
-// Matches numbered cause lines in bws error output.
-var causeNumber = regexp.MustCompile(`^\d+:\s*`)
+// Matches numbered cause lines in bws error output, compiled on first use.
+var causeNumber = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^\d+:\s*`) })
 
 // summarize extracts numbered error causes from bws stderr, falling back to trimmed output.
 func summarize(raw string) string {
 	text := strings.TrimSpace(strings.ReplaceAll(raw, "\x1b", ""))
 	var causes []string
+	numbered := causeNumber()
 	for line := range strings.Lines(text) {
 		stripped := strings.TrimSpace(line)
 		if strings.HasPrefix(stripped, "Location:") || strings.HasPrefix(stripped, "Backtrace omitted") || strings.HasPrefix(stripped, "Run with ") {
@@ -186,7 +188,7 @@ func summarize(raw string) string {
 		if stripped == "" || stripped == "Error:" {
 			continue
 		}
-		if cause := causeNumber.ReplaceAllString(stripped, ""); cause != "" {
+		if cause := numbered.ReplaceAllString(stripped, ""); cause != "" {
 			causes = append(causes, cause)
 		}
 	}

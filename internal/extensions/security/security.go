@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/extensions"
@@ -168,7 +169,12 @@ func (c checks) Components(_ context.Context, cfg *config.Config) ([]security.Co
 }
 
 // Matches a Go module requirement line, standalone or inside a require block.
-var required = regexp.MustCompile(`^\s*(?:require\s+)?([A-Za-z0-9][^\s]*)\s+(v[0-9][^\s]*)`)
+var required = lazyRegexp(`^\s*(?:require\s+)?([A-Za-z0-9][^\s]*)\s+(v[0-9][^\s]*)`)
+
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 // modules parses Go module versions from go.mod for OSV auditing, ignoring local replace directives.
 func modules(path string) [][2]string {
@@ -178,6 +184,7 @@ func modules(path string) [][2]string {
 	}
 	var out [][2]string
 	block := false
+	requirePattern := required()
 	for _, line := range strings.Split(string(data), "\n") {
 		trimmed := strings.TrimSpace(line)
 		switch {
@@ -190,7 +197,7 @@ func modules(path string) [][2]string {
 		case !block && !strings.HasPrefix(trimmed, "require "):
 			continue
 		}
-		if m := required.FindStringSubmatch(trimmed); m != nil {
+		if m := requirePattern.FindStringSubmatch(trimmed); m != nil {
 			out = append(out, [2]string{m[1], strings.TrimPrefix(m[2], "v")})
 		}
 	}
@@ -198,7 +205,7 @@ func modules(path string) [][2]string {
 }
 
 // Matches an exact Python package pin (ignoring extras and environment markers).
-var pinned = regexp.MustCompile(`^\s*"?([A-Za-z0-9][A-Za-z0-9._-]*)(?:\[[^\]]+\])?\s*==\s*([A-Za-z0-9._+!-]+)\s*(?:;[^"]*)?"?,?\s*$`)
+var pinned = lazyRegexp(`^\s*"?([A-Za-z0-9][A-Za-z0-9._-]*)(?:\[[^\]]+\])?\s*==\s*([A-Za-z0-9._+!-]+)\s*(?:;[^"]*)?"?,?\s*$`)
 
 // pins extracts exact package==version pins from a requirements file or pyproject.toml, skipping comments and options.
 func pins(path string) [][2]string {
@@ -207,12 +214,13 @@ func pins(path string) [][2]string {
 		return nil
 	}
 	var out [][2]string
+	pinPattern := pinned()
 	for _, line := range strings.Split(string(bytes.TrimPrefix(data, []byte("\xEF\xBB\xBF"))), "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, "-") {
 			continue
 		}
-		if m := pinned.FindStringSubmatch(line); m != nil {
+		if m := pinPattern.FindStringSubmatch(line); m != nil {
 			out = append(out, [2]string{m[1], m[2]})
 		}
 	}

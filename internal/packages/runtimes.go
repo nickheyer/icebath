@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/rs/zerolog/log"
@@ -26,16 +27,18 @@ import (
 var runtimesLock []byte
 
 // Node.js distribution platform names keyed by icebath target.
-var nodePlatform = map[string]string{
-	"win32-x64":        "win-x64",
-	"win32-arm64":      "win-arm64",
-	"linux-x64":        "linux-x64",
-	"linux-arm64":      "linux-arm64",
-	"linux-x64-musl":   "linux-x64-musl",
-	"linux-arm64-musl": "linux-arm64-musl",
-	"darwin-x64":       "darwin-x64",
-	"darwin-arm64":     "darwin-arm64",
-}
+var nodePlatform = sync.OnceValue(func() map[string]string {
+	return map[string]string{
+		"win32-x64":        "win-x64",
+		"win32-arm64":      "win-arm64",
+		"linux-x64":        "linux-x64",
+		"linux-arm64":      "linux-arm64",
+		"linux-x64-musl":   "linux-x64-musl",
+		"linux-arm64-musl": "linux-arm64-musl",
+		"darwin-x64":       "darwin-x64",
+		"darwin-arm64":     "darwin-arm64",
+	}
+})
 
 // runtimes registers the core shared runtimes: Python, uv, Node, npm, Git for Windows, and gh.
 func runtimes() Registrant {
@@ -106,7 +109,7 @@ func just(pin Pin) Package {
 			if target == Bionic {
 				target = "linux-arm64"
 			}
-			triple, ok := RustTriple[target]
+			triple, ok := RustTriple()[target]
 			if !ok {
 				return nil, fmt.Errorf("no download available for %s", target)
 			}
@@ -142,7 +145,7 @@ func python(pin Pin) Package {
 			if tag == "" {
 				return nil, Failure(Python, fmt.Sprintf("Version %s requires a +RELEASE tag (for example, 3.14.0+20251010).", version), "")
 			}
-			triple, ok := RustTriple[target]
+			triple, ok := RustTriple()[target]
 			if !ok {
 				return nil, fmt.Errorf("no download available for %s", target)
 			}
@@ -158,7 +161,7 @@ func python(pin Pin) Package {
 			if !ok {
 				return nil, nil
 			}
-			triple, ok := RustTriple[target]
+			triple, ok := RustTriple()[target]
 			if !ok {
 				return nil, fmt.Errorf("no download available for %s", target)
 			}
@@ -235,7 +238,7 @@ func uv(pin Pin) Package {
 		Binary: map[string]string{"win32": "uv.exe", "posix": "uv"},
 		Termux: &Termux{Package: "uv", Main: "bin/uv"},
 		URLs: func(version, target string) ([]string, error) {
-			triple, ok := RustTriple[target]
+			triple, ok := RustTriple()[target]
 			if !ok {
 				return nil, fmt.Errorf("no download available for %s", target)
 			}
@@ -258,7 +261,7 @@ func node(pin Pin) Package {
 		Binary: map[string]string{"win32": "node.exe", "posix": "bin/node"},
 		Termux: &Termux{Package: "nodejs", Main: "bin/node"},
 		URLs: func(version, target string) ([]string, error) {
-			platform, ok := nodePlatform[target]
+			platform, ok := nodePlatform()[target]
 			if !ok {
 				return nil, fmt.Errorf("no download available for %s", target)
 			}
@@ -266,7 +269,7 @@ func node(pin Pin) Package {
 			if strings.HasPrefix(target, "win32") {
 				ext = "zip"
 			}
-			if Musl[target] {
+			if Musl()[target] {
 				base = "https://unofficial-builds.nodejs.org/download/release"
 			}
 			return []string{fmt.Sprintf("%s/v%s/node-v%s-%s.%s", base, version, version, platform, ext)}, nil

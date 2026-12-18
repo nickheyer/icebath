@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/rs/zerolog/log"
@@ -18,9 +19,11 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// flagKeys maps launch CLI flags to llama-server presets.ini keys.
-var flagKeys = map[string]string{"-c": "ctx-size", "-b": "batch-size", "-ub": "ubatch-size", "-ctk": "cache-type-k", "-ctv": "cache-type-v",
-	"-fa": "flash-attn", "-ot": "override-tensor", "--spec-type": "spec-type", "--spec-draft-n-max": "spec-draft-n-max"}
+// flagKeys maps launch CLI flags to llama-server presets.ini keys, built on first use.
+var flagKeys = sync.OnceValue(func() map[string]string {
+	return map[string]string{"-c": "ctx-size", "-b": "batch-size", "-ub": "ubatch-size", "-ctk": "cache-type-k", "-ctv": "cache-type-v",
+		"-fa": "flash-attn", "-ot": "override-tensor", "--spec-type": "spec-type", "--spec-draft-n-max": "spec-draft-n-max"}
+})
 
 // decisionMarker prefixes the JSON comment storing each model's sizing decision in presets.ini.
 const decisionMarker = "# icebath-decision: "
@@ -75,8 +78,9 @@ func (p *Preset) Value(key string) string {
 
 // flags imports recognized launch flags from args.
 func (p *Preset) flags(args []string) {
+	keys := flagKeys()
 	for i := 0; i < len(args); i++ {
-		key, ok := flagKeys[args[i]]
+		key, ok := keys[args[i]]
 		if !ok || i+1 >= len(args) {
 			continue
 		}
@@ -464,7 +468,7 @@ func (e *Engine) refit(ctx context.Context, r Record) bool {
 		return false
 	}
 	for _, m := range listed {
-		if resident[m.Status] || m.Status == "loading" {
+		if resident(m.Status) || m.Status == "loading" {
 			return false
 		}
 	}

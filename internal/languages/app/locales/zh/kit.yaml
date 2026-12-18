@@ -193,3 +193,8 @@
 "VISUAL LINE": "可视行"
 "recording @%s": "录制中 @%s"
 "No match for %s.": "没有与 %s 匹配的内容。"
+"%s is not a regular file.": "%s 不是普通文件。"
+"Some shortcuts were not applied. %s": "部分快捷键未应用。%s"
+"%s does not exist.": "%s 不存在。"
+"You do not have permission to open %s.": "您没有权限打开 %s。"
+"%s could not be opened.": "无法打开 %s。"

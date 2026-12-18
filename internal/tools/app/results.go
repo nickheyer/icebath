@@ -40,7 +40,7 @@ func Text(text string) []string {
 		if at := strings.LastIndex(line, "\r"); at >= 0 {
 			line = line[at+1:]
 		}
-		lines[i] = strings.TrimRight(render.Untab(term.StripToolMetadata(term.SanitizeDisplay(line))), " ")
+		lines[i] = strings.TrimRight(render.Untab(term.CleanText(line)), " ")
 	}
 	start := slices.IndexFunc(lines, func(line string) bool { return line != "" })
 	if start < 0 {

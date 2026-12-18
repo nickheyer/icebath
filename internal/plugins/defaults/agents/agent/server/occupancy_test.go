@@ -118,7 +118,7 @@ func (o *occupancyRig) framed(t *testing.T, prompt string, definitions []map[str
 	t.Helper()
 	built := &system{text: prompt}
 	request := &provider.Request{Model: o.route.Model, Config: o.settings, Tools: definitions,
-		Messages: append(built.messages(o.route, o.route), sent(o.history(t))...)}
+		Messages: append(built.messages(o.settings, o.route, o.route), sent(o.history(t))...)}
 	o.r.mu.Lock()
 	o.r.system = built
 	o.r.mu.Unlock()
@@ -140,12 +140,12 @@ func (o *occupancyRig) read(t *testing.T) occupancy {
 	o.r.mu.Unlock()
 	var head []*sessionsv1.Message
 	if built != nil {
-		head = built.messages(o.route, o.route)
+		head = built.messages(o.settings, o.route, o.route)
 	} else {
 		head = leadingSystem(last.request.Messages)
 	}
 	var out occupancy
-	out.pressure, _ = o.r.pressure(history, noted(head, history), sent(history), last.request.Tools)
+	out.pressure, _ = o.r.pressure(history, noted(o.settings, o.route, head, history), sent(history), last.request.Tools)
 	out.dial, _, _, _ = o.a.dial(o.r)
 	out.usage, _ = o.a.occupancy(ctx, o.r, history)
 	view, err := o.a.ContextView(ctx, o.r.sessionID(), false)
@@ -253,7 +253,7 @@ func TestTheFourReadersOfTheContextAgreeAtTheLearnedImagePrice(t *testing.T) {
 	o.r.mu.Lock()
 	last := o.r.sent
 	o.r.mu.Unlock()
-	head := noted(leadingSystem(last.request.Messages), compacted)
+	head := noted(o.settings, o.route, leadingSystem(last.request.Messages), compacted)
 	if len(head) != 1 {
 		t.Fatalf("leading system messages = %d, want 1", len(head))
 	}

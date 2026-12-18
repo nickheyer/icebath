@@ -2,7 +2,6 @@ package shell
 
 import (
 	"iter"
-	"regexp"
 	"strings"
 	"unicode/utf8"
 
@@ -213,7 +212,7 @@ func CommentAt(text string, i int) bool {
 const depthClass = `[^` + strs.SpaceClass + `;&|<>()'"\\]`
 
 // Matches a heredoc redirection operator, optional tab-stripping flag, and delimiter word.
-var depthHeredoc = regexp.MustCompile(`\A<<(-?)[ \t]*((?:'[^'\n]*'|"[^"\n]*"|\\.|` + depthClass + `)+)`)
+var depthHeredoc = lazyRegexp(`\A<<(-?)[ \t]*((?:'[^'\n]*'|"[^"\n]*"|\\.|` + depthClass + `)+)`)
 
 // depthPending describes a heredoc starting after the next unquoted newline.
 type depthPending struct {
@@ -257,7 +256,7 @@ func SubstitutionDepth(text string) int {
 		}
 		// Inside $((1<<'E')), << is a bit shift rather than a heredoc.
 		if c == '<' && top.quote == 0 && !top.arith {
-			if m := depthHeredoc.FindStringSubmatchIndex(text[i:]); m != nil {
+			if m := depthHeredoc().FindStringSubmatchIndex(text[i:]); m != nil {
 				word := text[i+m[4] : i+m[5]]
 				pending = append(pending, depthPending{
 					delimiter: depthDelimiter(word),

@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"syscall"
 
 	"github.com/nickheyer/icebath/v2/internal/profile/home"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
@@ -163,6 +164,16 @@ func operatorLinked(root, dir string) bool {
 
 // ensure creates dir without creating symlink targets; for package-managed homes, root must already exist.
 func (p *Profiles) ensure(dir string, h home.Home) error {
+	return p.storage(dir, h, true)
+}
+
+// probe refuses what ensure refuses for the parts of dir's path that exist, and creates nothing, so a missing folder stays missing.
+func (p *Profiles) probe(dir string, h home.Home) error {
+	return p.storage(dir, h, false)
+}
+
+// storage checks the path to dir and, when making is set, creates the folders missing along it.
+func (p *Profiles) storage(dir string, h home.Home, making bool) error {
 	found, err := Links(dir)
 	if err != nil {
 		return &StorageError{Path: dir, Links: found, Err: err}
@@ -181,7 +192,13 @@ func (p *Profiles) ensure(dir string, h home.Home) error {
 		if manager == "" {
 			manager = "the package manager"
 		}
-		return ensureManaged(root, dir, manager, h.Made, found)
+		return ensureManaged(root, dir, manager, h.Made, found, making)
+	}
+	if !making {
+		if err := unmade(dir); err != nil {
+			return &StorageError{Path: dir, Links: found, Err: err}
+		}
+		return nil
 	}
 	mode := h.Made
 	if mode == 0 {
@@ -191,6 +208,25 @@ func (p *Profiles) ensure(dir string, h home.Home) error {
 		return &StorageError{Path: dir, Links: found, Err: err}
 	}
 	return nil
+}
+
+// unmade returns the error making dir with os.MkdirAll would return because a part of its path exists and is not a folder, without
+// making anything. As for os.MkdirAll, the first part that exists, walking up from dir, decides.
+func unmade(dir string) error {
+	for path := filepath.Clean(dir); ; {
+		info, err := os.Stat(path)
+		if err == nil {
+			if info.IsDir() {
+				return nil
+			}
+			return &fs.PathError{Op: "mkdir", Path: path, Err: syscall.ENOTDIR}
+		}
+		parent := filepath.Dir(path)
+		if parent == path {
+			return nil
+		}
+		path = parent
+	}
 }
 
 // shareMade applies group-shared permissions and any parent setgid bit to directories created inside a package-managed home.
@@ -221,7 +257,9 @@ func shareMade(h home.Home, dir string) error {
 	return nil
 }
 
-func ensureManaged(root, dir, manager string, mode fs.FileMode, found []string) error {
+// ensureManaged creates the folders of dir below the existing package-managed root group-shared. With making false it checks the same
+// and stops at the first missing folder, creating nothing.
+func ensureManaged(root, dir, manager string, mode fs.FileMode, found []string, making bool) error {
 	if mode == 0 {
 		mode = 0o770
 	}
@@ -265,6 +303,9 @@ func ensureManaged(root, dir, manager string, mode fs.FileMode, found []string) 
 			continue
 		} else if !errors.Is(lerr, fs.ErrNotExist) {
 			return &StorageError{Path: cur, Links: found, Err: lerr}
+		}
+		if !making {
+			return nil
 		}
 		if merr := os.Mkdir(cur, mode); merr != nil {
 			if errors.Is(merr, fs.ErrExist) {

@@ -3,6 +3,7 @@ package app
 import (
 	"errors"
 	"strings"
+	"sync"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -118,9 +119,11 @@ func (p *page) open() tea.Cmd {
 	return tea.Batch(cmd, p.load(), p.watch())
 }
 
-// Runtime phase labels.
-var phases = map[string]string{"stopped": "Starts with the next message", "installing": "Installing", "starting": "Starting",
-	"running": "Running", "waiting": "Waiting to restart", "broken": "Failed to start"}
+// Runtime phase labels, built on first use.
+var phases = sync.OnceValue(func() map[string]string {
+	return map[string]string{"stopped": "Starts with the next message", "installing": "Installing", "starting": "Starting",
+		"running": "Running", "waiting": "Waiting to restart", "broken": "Failed to start"}
+})
 
 // lines builds the NeMo Relay screen content blocks for width w.
 func (p *page) lines(w int) []string {
@@ -143,7 +146,7 @@ func (p *page) lines(w int) []string {
 	case s.GetPhase() == "broken":
 		lines = append(lines, render.Bad(t.Glyphs.Fail+" Enabled, but the runtime cannot start", t))
 	default:
-		lines = append(lines, render.Warm(t.Glyphs.Warn+" On, "+strings.ToLower(phases[s.GetPhase()]), t))
+		lines = append(lines, render.Warm(t.Glyphs.Warn+" On, "+strings.ToLower(phases()[s.GetPhase()]), t))
 	}
 	why, said := "", ""
 	if s.GetPhase() != "running" {
@@ -152,8 +155,8 @@ func (p *page) lines(w int) []string {
 	if s.GetOn() {
 		said = s.GetPluginsSaid()
 	}
-	runtime := render.Facts([]render.Fact{{Label: "Runtime", Value: phases[s.GetPhase()]},
-		{Label: "Why", Value: why}, {Label: "Installed", Value: installed[s.GetInstalled()]}, {Label: "Plugins file", Value: s.GetPluginsFile()},
+	runtime := render.Facts([]render.Fact{{Label: "Runtime", Value: phases()[s.GetPhase()]},
+		{Label: "Why", Value: why}, {Label: "Installed", Value: installed()[s.GetInstalled()]}, {Label: "Plugins file", Value: s.GetPluginsFile()},
 		{Label: "Read from", Value: strings.Join(s.GetConfigPaths(), ", ")}, {Label: "Plugins", Value: said}}, w, t)
 	var plugins []render.Fact
 	for _, plugin := range s.GetPlugins() {
@@ -213,9 +216,11 @@ func (p *page) lines(w int) []string {
 		render.Section("Plugin events", render.Facts(seen, w, t), t), render.Section("Recent failures", render.Facts(wrong, w, t), t), restart)
 }
 
-// Labels for the runtime's Python install state.
-var installed = map[string]string{"absent": "No (installs when enabled)", "current": "Yes (pinned version)", "outdated": "Yes (outdated pins)",
-	"broken": "Yes (broken)", "unsupported": "Unsupported on this platform"}
+// Labels for the runtime's Python install state, built on first use.
+var installed = sync.OnceValue(func() map[string]string {
+	return map[string]string{"absent": "No (installs when enabled)", "current": "Yes (pinned version)", "outdated": "Yes (outdated pins)",
+		"broken": "Yes (broken)", "unsupported": "Unsupported on this platform"}
+})
 
 // load fetches NeMo Relay status and shows an error toast only on initial or newly failing reads.
 func (p *page) load() tea.Cmd {

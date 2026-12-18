@@ -45,31 +45,48 @@ type group struct {
 	verb, plural string
 }
 
-// groups maps built-in tool names to summary verbs and plural nouns.
-var groups = map[string]group{
-	"write_file":       {"edited", "files"},
-	"patch":            {"edited", "files"},
-	"read_file":        {"read", "files"},
-	"web_extract":      {"read", "pages"},
-	"terminal":         {"ran", "commands"},
-	"execute_code":     {"ran", "scripts"},
-	"search_files":     {"searched", "paths"},
-	"web_search":       {"searched the web", "times"},
-	"session_search":   {"searched sessions", "times"},
-	"browser_navigate": {"browsed", "pages"},
-	"skill_view":       {"read", "skills"},
-	"skill_manage":     {"updated", "skills"},
-	"skills_list":      {"listed skills", "times"},
-	"todo_list":        {"updated", "task lists"},
-	"delegate_task":    {"delegated", "tasks"},
-	"memory":           {"updated", "memories"},
+// grouped returns a built-in tool's summary verb and plural noun, and reports whether tool is built in.
+func grouped(tool string) (group, bool) {
+	switch tool {
+	case "write_file", "patch":
+		return group{"edited", "files"}, true
+	case "read_file":
+		return group{"read", "files"}, true
+	case "web_extract":
+		return group{"read", "pages"}, true
+	case "terminal":
+		return group{"ran", "commands"}, true
+	case "execute_code":
+		return group{"ran", "scripts"}, true
+	case "search_files":
+		return group{"searched", "paths"}, true
+	case "web_search":
+		return group{"searched the web", "times"}, true
+	case "session_search":
+		return group{"searched sessions", "times"}, true
+	case "browser_navigate":
+		return group{"browsed", "pages"}, true
+	case "skill_view":
+		return group{"read", "skills"}, true
+	case "skill_manage":
+		return group{"updated", "skills"}, true
+	case "skills_list":
+		return group{"listed skills", "times"}, true
+	case "todo_list":
+		return group{"updated", "task lists"}, true
+	case "delegate_task":
+		return group{"delegated", "tasks"}, true
+	case "memory":
+		return group{"updated", "memories"}, true
+	}
+	return group{}, false
 }
 
 // priority defines the display order for primary verbs.
 var priority = []string{"edited", "read", "ran"}
 
-// diffTools lists tools that return a unified diff in their results.
-var diffTools = map[string]bool{"patch": true}
+// diffTool is the tool that returns a unified diff in its results.
+const diffTool = "patch"
 
 // Tally aggregates tool call counts and line diff totals for a reply.
 type Tally struct {
@@ -100,9 +117,6 @@ func (t *Tally) add(verb, plural string, n int) {
 
 // Tools returns the total number of recorded tool calls.
 func (t *Tally) Tools() int {
-	if t == nil {
-		return 0
-	}
 	total := t.others
 	for _, nouns := range t.counts {
 		for _, n := range nouns {
@@ -114,10 +128,10 @@ func (t *Tally) Tools() int {
 
 // Record adds a completed tool call and any line diff counts, skipping failed and internal (_-prefixed) calls.
 func (t *Tally) Record(tool, result string, failed bool) {
-	if t == nil || tool == "" || failed || strings.HasPrefix(tool, "_") {
+	if tool == "" || failed || strings.HasPrefix(tool, "_") {
 		return
 	}
-	g, ok := groups[tool]
+	g, ok := grouped(tool)
 	if !ok {
 		t.others++
 		return
@@ -164,7 +178,7 @@ func object(text string) (map[string]any, bool) {
 
 // Deltas extracts added and removed line counts from a tool result diff.
 func Deltas(tool, result string) (int, int, bool) {
-	if !diffTools[tool] {
+	if tool != diffTool {
 		return 0, 0, false
 	}
 	payload, ok := object(strings.TrimFunc(result, unicode.IsSpace))

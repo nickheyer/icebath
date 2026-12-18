@@ -386,8 +386,8 @@ type exit struct {
 	session, call string
 }
 
-// ended enqueues a job-exit notification for registered Exiters and starts the delivery goroutine if idle.
-// Delivery is asynchronous so callers holding job or wrapper locks never re-enter Exiter hooks synchronously.
+// ended enqueues a job-exit notification for registered Exiters and starts the delivery goroutine if idle. Delivery is asynchronous so
+// callers holding job or wrapper locks never re-enter Exiter hooks synchronously.
 func (r *Jobs) ended(cfg *config.Config, session, call string) {
 	r.ends.Lock()
 	defer r.ends.Unlock()
@@ -1181,8 +1181,8 @@ func (r *Jobs) settleClosed(env Environment) int {
 	return settled
 }
 
-// Transfer reassigns a running job from one session to another (e.g., subagent handoff),
-// updating notification delivery and the handoff note.
+// Transfer reassigns a running job from one session to another (e.g., subagent handoff), updating notification delivery and the handoff
+// note.
 func (r *Jobs) Transfer(cfg *config.Config, from, id, to string, deliver Deliver, note string) *Job {
 	j := r.Get(cfg, from, id)
 	if j == nil || j.Session != from || j.Exited() {

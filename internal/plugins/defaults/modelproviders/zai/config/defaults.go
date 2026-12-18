@@ -2,6 +2,7 @@ package config
 
 import (
 	"strings"
+	"sync"
 
 	"github.com/dlclark/regexp2/v2"
 
@@ -10,8 +11,10 @@ import (
 )
 
 // key matches an API key: 32 lowercase hex digits, a dot, and 16 or more letters and digits, apart from the characters of a file
-// name.
-var key = regexp2.MustCompile(`(?<![A-Za-z0-9_.-])([0-9a-f]{32}\.[A-Za-z0-9]{16,})(?![A-Za-z0-9_.-])`, regexp2.None)
+// name. It is compiled on first use.
+var key = sync.OnceValue(func() *regexp2.Regexp {
+	return regexp2.MustCompile(`(?<![A-Za-z0-9_.-])([0-9a-f]{32}\.[A-Za-z0-9]{16,})(?![A-Za-z0-9_.-])`, regexp2.None)
+})
 
 // Register declares what an API key of this service looks like, so one is masked wherever it shows up.
 func Register(cfg *config.Config) {
@@ -23,7 +26,7 @@ func maskKeys(text string, with func(string) string) string {
 	if !strings.Contains(text, ".") {
 		return text
 	}
-	return redact.Replace(key, text, func(m *regexp2.Match) string { return with(m.GroupByNumber(1).String()) })
+	return redact.Replace(key(), text, func(m *regexp2.Match) string { return with(m.GroupByNumber(1).String()) })
 }
 
 // mayBegin reports whether tail ends with 8 to 32 lowercase hex digits that could be the first part of a key, so a streamed reply

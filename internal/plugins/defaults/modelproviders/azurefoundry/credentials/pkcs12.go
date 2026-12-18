@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"hash"
+	"sync"
 	"unicode/utf16"
 )
 
@@ -32,11 +33,18 @@ var (
 	oidPBES2         = asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 5, 13}
 	oidPBKDF2        = asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 5, 12}
 	oidDESEDE3CBC    = asn1.ObjectIdentifier{1, 2, 840, 113549, 3, 7}
-	aesKeys          = map[string]int{"2.16.840.1.101.3.4.1.2": 16, "2.16.840.1.101.3.4.1.22": 24, "2.16.840.1.101.3.4.1.42": 32}
-	prfs             = map[string]func() hash.Hash{"1.2.840.113549.2.7": sha1.New, "1.2.840.113549.2.8": sha256.New224, "1.2.840.113549.2.9": sha256.New,
-		"1.2.840.113549.2.10": sha512.New384, "1.2.840.113549.2.11": sha512.New}
-	digests = map[string]func() hash.Hash{"1.3.14.3.2.26": sha1.New, "2.16.840.1.101.3.4.2.4": sha256.New224, "2.16.840.1.101.3.4.2.1": sha256.New,
-		"2.16.840.1.101.3.4.2.2": sha512.New384, "2.16.840.1.101.3.4.2.3": sha512.New}
+	// AES key sizes, PBKDF2 pseudo-random functions and MAC digests by algorithm OID, built on first use.
+	aesKeys = sync.OnceValue(func() map[string]int {
+		return map[string]int{"2.16.840.1.101.3.4.1.2": 16, "2.16.840.1.101.3.4.1.22": 24, "2.16.840.1.101.3.4.1.42": 32}
+	})
+	prfs = sync.OnceValue(func() map[string]func() hash.Hash {
+		return map[string]func() hash.Hash{"1.2.840.113549.2.7": sha1.New, "1.2.840.113549.2.8": sha256.New224, "1.2.840.113549.2.9": sha256.New,
+			"1.2.840.113549.2.10": sha512.New384, "1.2.840.113549.2.11": sha512.New}
+	})
+	digests = sync.OnceValue(func() map[string]func() hash.Hash {
+		return map[string]func() hash.Hash{"1.3.14.3.2.26": sha1.New, "2.16.840.1.101.3.4.2.4": sha256.New224, "2.16.840.1.101.3.4.2.1": sha256.New,
+			"2.16.840.1.101.3.4.2.2": sha512.New384, "2.16.840.1.101.3.4.2.3": sha512.New}
+	})
 )
 
 type pfx struct {
@@ -296,11 +304,11 @@ func decrypt(algorithm pkix.AlgorithmIdentifier, data []byte, password string) (
 		}
 		prf := sha1.New
 		if len(kdf.PRF.Algorithm) > 0 {
-			if prf = prfs[kdf.PRF.Algorithm.String()]; prf == nil {
+			if prf = prfs()[kdf.PRF.Algorithm.String()]; prf == nil {
 				return nil, fmt.Errorf("pkcs12: unsupported PRF %v", kdf.PRF.Algorithm)
 			}
 		}
-		size, isAES := aesKeys[params.Scheme.Algorithm.String()]
+		size, isAES := aesKeys()[params.Scheme.Algorithm.String()]
 		if !isAES && !params.Scheme.Algorithm.Equal(oidDESEDE3CBC) {
 			return nil, fmt.Errorf("pkcs12: unsupported cipher %v", params.Scheme.Algorithm)
 		}
@@ -368,7 +376,7 @@ func pkcs12(raw []byte, password string) (any, []*x509.Certificate, error) {
 		return nil, nil, err
 	}
 	if len(archive.MacData.Mac.Algorithm.Algorithm) > 0 {
-		newHash := digests[archive.MacData.Mac.Algorithm.Algorithm.String()]
+		newHash := digests()[archive.MacData.Mac.Algorithm.Algorithm.String()]
 		if newHash == nil {
 			return nil, nil, fmt.Errorf("pkcs12: unsupported MAC digest %v", archive.MacData.Mac.Algorithm.Algorithm)
 		}

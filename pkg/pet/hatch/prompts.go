@@ -3,48 +3,53 @@ package hatch
 import (
 	"fmt"
 	"strings"
+	"sync"
 )
 
-// StateActions maps each row state to its prompt description, phrased to avoid loose effects, motion lines, or shadows.
-var StateActions = map[string]string{
-	"idle": "a calm idle loop: subtle breathing, a tiny blink or gentle bob, no big gestures",
-	"running-right": "a sideways walk/run locomotion cycle moving to the RIGHT: the character " +
-		"faces and travels right with clear directional steps, a smooth gait loop",
-	"running-left": "a sideways walk/run locomotion cycle moving to the LEFT: the character " +
-		"faces and travels left with clear directional steps (the mirror of the " +
-		"right-facing run)",
-	"waving":  "a friendly greeting: raising a paw/hand/limb to wave, clear up-and-down gesture",
-	"jumping": "a happy celebration jump: anticipation, lift off the ground, peak, and land",
-	"failed":  "a sad or deflated reaction: slumped, dejected, small frown, readable but not noisy",
-	"waiting": "an expectant 'waiting on you' pose: looking up/out as if asking for input " +
-		"or approval, distinct from idle and review",
-	"running": "focused active work, staying IN PLACE (NOT walking or foot-running): " +
-		"leaning in, concentrating, busy 'thinking / processing / typing' energy",
-	"review": "careful inspection: a focused lean, head tilt, studying something intently",
-	"looking": "the character looking around: the SAME calm standing pose and body in every frame, ONLY the head and eyes turn to " +
-		"gaze in nine directions, in this exact order from left to right: 1 straight UP, 2 up and a little toward the viewer's right, " +
-		"3 up-right diagonal, 4 right and a little up, 5 straight to the viewer's RIGHT, 6 right and a little down, 7 down-right " +
-		"diagonal, 8 down and a little right, 9 straight DOWN at the ground in front of it",
-}
+// StateActions maps each row state to its prompt description, phrased to avoid loose effects, motion lines, or shadows, built on first use.
+var StateActions = sync.OnceValue(func() map[string]string {
+	return map[string]string{
+		"idle": "a calm idle loop: subtle breathing, a tiny blink or gentle bob, no big gestures",
+		"running-right": "a sideways walk/run locomotion cycle moving to the RIGHT: the character " +
+			"faces and travels right with clear directional steps, a smooth gait loop",
+		"running-left": "a sideways walk/run locomotion cycle moving to the LEFT: the character " +
+			"faces and travels left with clear directional steps (the mirror of the " +
+			"right-facing run)",
+		"waving":  "a friendly greeting: raising a paw/hand/limb to wave, clear up-and-down gesture",
+		"jumping": "a happy celebration jump: anticipation, lift off the ground, peak, and land",
+		"failed":  "a sad or deflated reaction: slumped, dejected, small frown, readable but not noisy",
+		"waiting": "an expectant 'waiting on you' pose: looking up/out as if asking for input " +
+			"or approval, distinct from idle and review",
+		"running": "focused active work, staying IN PLACE (NOT walking or foot-running): " +
+			"leaning in, concentrating, busy 'thinking / processing / typing' energy",
+		"review": "careful inspection: a focused lean, head tilt, studying something intently",
+		"looking": "the character looking around: the SAME calm standing pose and body in every frame, ONLY the head and eyes turn to " +
+			"gaze in nine directions, in this exact order from left to right: 1 straight UP, 2 up and a little toward the viewer's right, " +
+			"3 up-right diagonal, 4 right and a little up, 5 straight to the viewer's RIGHT, 6 right and a little down, 7 down-right " +
+			"diagonal, 8 down and a little right, 9 straight DOWN at the ground in front of it",
+	}
+})
 
 // Styles lists supported sprite rendering styles, starting with auto.
 var Styles = []string{"auto", "pixel", "plush", "clay", "sticker", "flat-vector", "3d-toy", "painterly"}
 
-// styleHints maps each style name to its prompt suffix.
-var styleHints = map[string]string{
-	"auto": " Style: crisp 16-bit PIXEL-ART game sprite with visible square pixels, a small " +
-		"limited palette, clean dark outline, flat cel shading, chunky chibi " +
-		"proportions, like a classic SNES/JRPG party member or a petdex.dev mascot. " +
-		"Absolutely NOT 3D-rendered, NOT a smooth painted or vector illustration, " +
-		"NOT photorealistic. No soft gradients, no realistic lighting, no figurine look.",
-	"pixel":       " Render in clean 16-bit pixel-art style with visible square pixels and a limited palette.",
-	"plush":       " Render as a soft plush toy.",
-	"clay":        " Render as a claymation / soft 3D clay figure.",
-	"sticker":     " Render as a glossy die-cut sticker.",
-	"flat-vector": " Render in flat vector mascot style.",
-	"3d-toy":      " Render as a glossy 3D toy.",
-	"painterly":   " Render in a soft painterly style.",
-}
+// styleHints maps each style name to its prompt suffix, built on first use.
+var styleHints = sync.OnceValue(func() map[string]string {
+	return map[string]string{
+		"auto": " Style: crisp 16-bit PIXEL-ART game sprite with visible square pixels, a small " +
+			"limited palette, clean dark outline, flat cel shading, chunky chibi " +
+			"proportions, like a classic SNES/JRPG party member or a petdex.dev mascot. " +
+			"Absolutely NOT 3D-rendered, NOT a smooth painted or vector illustration, " +
+			"NOT photorealistic. No soft gradients, no realistic lighting, no figurine look.",
+		"pixel":       " Render in clean 16-bit pixel-art style with visible square pixels and a limited palette.",
+		"plush":       " Render as a soft plush toy.",
+		"clay":        " Render as a claymation / soft 3D clay figure.",
+		"sticker":     " Render as a glossy die-cut sticker.",
+		"flat-vector": " Render in flat vector mascot style.",
+		"3d-toy":      " Render as a glossy 3D toy.",
+		"painterly":   " Render in a soft painterly style.",
+	}
+})
 
 // promptBackground instructs the model to render on a single flat chroma-key background.
 const promptBackground = "Center the character on a SINGLE flat, uniform, high-contrast chroma-key " +
@@ -61,7 +66,7 @@ func StyleHint(style string) string {
 	if style == "" {
 		style = "auto"
 	}
-	return styleHints[strings.ToLower(strings.TrimSpace(style))]
+	return styleHints()[strings.ToLower(strings.TrimSpace(style))]
 }
 
 // assumedStripWidth is the reference strip width in pixels used to specify pose spacing in row prompts.
@@ -108,7 +113,7 @@ func BuildBasePrompt(concept, style, variation string) string {
 
 // BuildRowPrompt returns the generation prompt for a horizontal animation strip of frameCount poses matching the reference character.
 func BuildRowPrompt(state string, frameCount int, style string) string {
-	action, ok := StateActions[state]
+	action, ok := StateActions()[state]
 	if !ok {
 		action = "a simple idle pose"
 	}

@@ -78,7 +78,7 @@ func attachedOf(held map[string]any) attached {
 
 // oneLine flattens author and channel names, which their owners control, onto one line without brackets.
 func oneLine(value string) string {
-	return strings.TrimSpace(fileNameBreaks.ReplaceAllString(value, " "))
+	return strings.TrimSpace(fileNameBreaks().ReplaceAllString(value, " "))
 }
 
 // forwardBlocks returns the original message's Block Kit blocks, preferring message_blocks over the attachment's own blocks.
@@ -133,7 +133,7 @@ func forwardBody(attachment map[string]any) string {
 	if body := strings.Join(lines, "\n"); body != "" {
 		return body
 	}
-	if body := strings.TrimSpace(unescape.Replace(str(attachment["text"]))); body != "" {
+	if body := strings.TrimSpace(unescape().Replace(str(attachment["text"]))); body != "" {
 		return body
 	}
 	return strings.TrimSpace(str(attachment["fallback"]))

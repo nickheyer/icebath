@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"sync"
 
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/board"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -102,10 +103,15 @@ No preamble, no closing remarks, no code fences. Output only the JSON object.
 `
 
 // Matches leading or trailing markdown code fences wrapping a specification JSON response.
-var specifyFence = regexp.MustCompile("(?i)^\\s*```(?:json)?\\s*|\\s*```\\s*$")
+var specifyFence = lazyRegexp("(?i)^\\s*```(?:json)?\\s*|\\s*```\\s*$")
 
 // Matches markdown code fences at line boundaries in a decomposition JSON response.
-var decomposeFence = regexp.MustCompile("(?m)^```(?:json)?\\s*|\\s*```$")
+var decomposeFence = lazyRegexp("(?m)^```(?:json)?\\s*|\\s*```$")
+
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 // fields holds the task ID, title, and body sent to a triage helper model.
 type fields struct {

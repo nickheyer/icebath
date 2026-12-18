@@ -18,13 +18,19 @@ type Object struct {
 	Machine elf.Machine
 }
 
-// machines maps Termux architecture names to ELF machine constants.
-var machines = map[string]elf.Machine{"aarch64": elf.EM_AARCH64, "arm": elf.EM_ARM, "x86_64": elf.EM_X86_64, "i686": elf.EM_386}
-
 // Machine returns the ELF machine type for a Termux architecture, or false if unsupported.
 func Machine(arch string) (elf.Machine, bool) {
-	m, ok := machines[arch]
-	return m, ok
+	switch arch {
+	case "aarch64":
+		return elf.EM_AARCH64, true
+	case "arm":
+		return elf.EM_ARM, true
+	case "x86_64":
+		return elf.EM_X86_64, true
+	case "i686":
+		return elf.EM_386, true
+	}
+	return 0, false
 }
 
 // ReadObject inspects r and returns its ELF metadata, reporting false if the input is not an ELF file.

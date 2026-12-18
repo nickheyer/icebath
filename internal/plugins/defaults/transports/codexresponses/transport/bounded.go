@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -51,7 +52,7 @@ func (c *client) Replay(ctx context.Context, sent *provider.Sent, cap int) (*pro
 	}
 	response, err := c.resend(ctx, sent, body, model, known)
 	if err != nil {
-		known.Taught(err, body, allTurns)
+		known.Taught(err, body, allTurns, customTools)
 		return nil, err
 	}
 	known.Answered(response.Usage)
@@ -106,8 +107,11 @@ func (c *client) resend(ctx context.Context, sent *provider.Sent, body map[strin
 		data, _ := io.ReadAll(io.LimitReader(response.Body, transport.ErrorBodyLimit))
 		return nil, p.refused.HTTP(response.StatusCode, data, response.Header)
 	}
-	data, err := io.ReadAll(response.Body)
+	data, err := transport.ReadReply(response.Body, response.Header)
 	if err != nil {
+		if stream, ok := errors.AsType[*transport.StreamError](err); ok {
+			return nil, p.refused.Stream(stream)
+		}
 		return nil, p.refused.Transport(ctx, transport.Timed(err, transport.PhaseRead))
 	}
 	reply, whole, err := c.answer(p, response, data)

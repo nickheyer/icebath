@@ -142,3 +142,15 @@ func TestIRC(t *testing.T) {
 		t.Error("expected invalid target error")
 	}
 }
+
+// TestTagValues verifies IRCv3 tag values escape the five reserved characters and decode back to the original text.
+func TestTagValues(t *testing.T) {
+	value := "a;b c\\d\re\nf"
+	want := `a\:b\sc\\d\re\nf`
+	if got := escaped(value); got != want {
+		t.Errorf("escaped(%q) = %q, want %q", value, got, want)
+	}
+	if got := unescaped(want); got != value {
+		t.Errorf("unescaped(%q) = %q, want %q", want, got, value)
+	}
+}

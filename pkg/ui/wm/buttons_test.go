@@ -215,3 +215,37 @@ func TestAButtonShowsNoKeyThatTypes(t *testing.T) {
 		t.Errorf("%s fired %v, want view.copy", want[1], got)
 	}
 }
+
+func TestATypingDialogShowsCardLocalBoundButtonKeys(t *testing.T) {
+	m := stage(t, 120, 40)
+	const ctxName = "test.pick"
+	if keys.ContextDoc(ctxName) == "" {
+		if err := keys.AddContext(ctxName, "test pick list"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m.keys.Register(keys.Action{ID: "test.pick.delete", Context: ctxName, Label: "delete", Default: []string{"ctrl+d", "delete"}})
+	m.keys.Register(keys.Action{ID: "test.pick.more", Context: ctxName, Label: "more", Default: []string{"ctrl+o"}})
+	card := &buttoned{
+		typing:   true,
+		contexts: []string{ctxName, keys.Search, keys.Text},
+		hints: []Hint{
+			{Action: "test.open", Label: "open", By: "search.accept"},
+			{Action: "test.pick.delete"},
+			{Action: "palette", Label: "commands"},
+			{Action: "test.pick.more"},
+		},
+	}
+	m.ShowOverlay(card)
+	m.rest(t)
+	want := []string{"enter", m.keys.Display("test.pick.delete"), "", m.keys.Display("test.pick.more")}
+	if got := chordsOf(m.buttonKeys(m.overlay, card.hints)); !slices.Equal(got, want) {
+		t.Fatalf("typing dialog button keys = %q, want %q", got, want)
+	}
+	if got := pressing(m, card, "ctrl+d"); !slices.Equal(got, []string{"test.pick.delete"}) {
+		t.Errorf("ctrl+d fired %v, want [test.pick.delete]", got)
+	}
+	if got := pressing(m, card, "delete"); !slices.Equal(got, []string{"test.pick.delete"}) {
+		t.Errorf("delete fired %v, want [test.pick.delete]", got)
+	}
+}

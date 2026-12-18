@@ -140,8 +140,10 @@ const (
 	ReplaceArchive
 )
 
-// ErrRewindTarget indicates that a rewindable user turn does not exist at the requested ordinal.
-var ErrRewindTarget = fault.Refuse(fault.ReasonInvalidParams, "turn", "No user turn in active messages at that position, so nothing was rewound.")
+// ErrRewindTarget indicates that a rewindable user turn does not exist at the requested ordinal. Field and Detail are single printable
+// lines within the fault.Refuse limits, so the literal holds exactly the values fault.Refuse would build.
+var ErrRewindTarget = &fault.Refusal{Reason: fault.ReasonInvalidParams, Field: "turn",
+	Detail: "No user turn in active messages at that position, so nothing was rewound."}
 
 // RewindAsk configures a user-turn rewind operation.
 type RewindAsk struct {

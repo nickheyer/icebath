@@ -1,10 +1,11 @@
 package proc
 
-// Maximum allowed jitter between two start-time readings for the same process.
-const startDrift = 200
-
-// SameStart reports whether two start timestamps match within startDrift.
+// SameStart reports whether two start timestamps identify the same process instance.
+// Platforms with exact kernel timestamps require equality, while the ps fallback allows startDrift.
 func SameStart(recorded, current int64) bool {
+	if startDrift == 0 {
+		return recorded == current
+	}
 	return max(current-recorded, recorded-current) <= startDrift
 }
 

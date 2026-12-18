@@ -145,6 +145,7 @@ func (s *Store) kept() (records []held, damaged []string) {
 	if err != nil {
 		return nil, nil
 	}
+	objectPattern := objectName()
 	for _, entry := range entries {
 		path := filepath.Join(dir, entry.Name())
 		var h held
@@ -155,7 +156,7 @@ func (s *Store) kept() (records []held, damaged []string) {
 				err = json.Unmarshal(data, &h)
 			}
 		}
-		if err != nil || !filepath.IsAbs(h.Dir) || h.Call == "" || !objectName.MatchString(h.Baseline.Tree) || s.folder(h.Baseline) == "" {
+		if err != nil || !filepath.IsAbs(h.Dir) || h.Call == "" || !objectPattern.MatchString(h.Baseline.Tree) || s.folder(h.Baseline) == "" {
 			damaged = append(damaged, path)
 			continue
 		}

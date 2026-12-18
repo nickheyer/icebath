@@ -14,6 +14,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	diskcleanupconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/diskcleanup/config"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Cleanup run trigger reasons.
@@ -270,6 +271,12 @@ func (c *Cleanup) sweep(ctx context.Context, cfg *config.Config, why string, cho
 		return run, cmp.Or(err, ErrStopped)
 	}
 	c.Log(cfg, fmt.Sprintf("RUN (%s): %d files, %d dirs, %s", why, run.Deleted, run.Folders, Size(run.Freed)))
+	// The line for a pass a turn's end started is written here, while the pass is still registered, so whoever waits for the pass
+	// to end (Halt before a profile's folder changes, Close on shutdown) waits for the line too.
+	if err == nil && why == BySessionEnd && (run.Deleted > 0 || run.Folders > 0) {
+		c.Log(cfg, "AUTO_QUICK (session_end): deleted="+strs.Number(float64(run.Deleted))+" dirs="+strs.Number(float64(run.Folders))+
+			" freed="+Size(run.Freed))
+	}
 	return run, err
 }
 
@@ -330,7 +337,7 @@ func (c *Cleanup) emptied(ctx context.Context, cfg *config.Config, dir, root str
 		if c.never(ctx, cfg, dir, root) != "" {
 			break
 		}
-		if parts, ok := profileParts(cfg, dir); ok && len(parts) > 0 && protectedTop[parts[0]] {
+		if parts, ok := profileParts(cfg, dir); ok && len(parts) > 0 && protectedTop()[parts[0]] {
 			break
 		}
 		entries, err := os.ReadDir(dir)

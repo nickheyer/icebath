@@ -5,18 +5,23 @@ import (
 	"sync"
 )
 
-// Special-case words handled directly before applying Porter2 rules.
-var stemExceptions = map[string]string{
-	"skis": "ski", "skies": "sky", "dying": "die", "lying": "lie", "tying": "tie",
-	"idly": "idl", "gently": "gentl", "ugly": "ugli", "early": "earli", "only": "onli",
-	"singly": "singl", "sky": "sky", "news": "news", "howe": "howe", "atlas": "atlas",
-	"cosmos": "cosmos", "bias": "bias", "andes": "andes",
-}
+// Special-case words handled directly before applying Porter2 rules, built on first use.
+var stemExceptions = sync.OnceValue(func() map[string]string {
+	return map[string]string{
+		"skis": "ski", "skies": "sky", "dying": "die", "lying": "lie", "tying": "tie",
+		"idly": "idl", "gently": "gentl", "ugly": "ugli", "early": "earli", "only": "onli",
+		"singly": "singl", "sky": "sky", "news": "news", "howe": "howe", "atlas": "atlas",
+		"cosmos": "cosmos", "bias": "bias", "andes": "andes",
+	}
+})
 
-// Words returned unchanged after Step 1a.
-var stemExceptionsAfter1a = map[string]bool{
-	"inning": true, "outing": true, "canning": true, "herring": true, "earring": true,
-	"proceed": true, "exceed": true, "succeed": true,
+// stemExceptionAfter1a reports whether w is returned unchanged after Step 1a.
+func stemExceptionAfter1a(w string) bool {
+	switch w {
+	case "inning", "outing", "canning", "herring", "earring", "proceed", "exceed", "succeed":
+		return true
+	}
+	return false
 }
 
 var stemDoubles = []string{"bb", "dd", "ff", "gg", "mm", "nn", "pp", "rr", "tt"}
@@ -27,9 +32,10 @@ const stemLiEndings = "cdeghkmnrt"
 // Maximum cached stems before resetting the memo map.
 const stemMemo = 16384
 
+// stems memoizes Porter2 stems under stemsMu. The map is made on the first write.
 var (
 	stemsMu sync.Mutex
-	stems   = map[string]string{}
+	stems   map[string]string
 )
 
 // Stem returns the cached Porter2 stem of a lowercase token.
@@ -42,7 +48,7 @@ func Stem(token string) string {
 	stemsMu.Unlock()
 	stem := porter2(token)
 	stemsMu.Lock()
-	if len(stems) >= stemMemo {
+	if stems == nil || len(stems) >= stemMemo {
 		stems = map[string]string{}
 	}
 	stems[token] = stem
@@ -110,7 +116,7 @@ func porter2(word string) string {
 		return word
 	}
 	w := strings.TrimPrefix(word, "'")
-	if stem, ok := stemExceptions[w]; ok {
+	if stem, ok := stemExceptions()[w]; ok {
 		return stem
 	}
 	b := []byte(w)
@@ -151,7 +157,7 @@ func porter2(word string) string {
 			w = w[:len(w)-1]
 		}
 	}
-	if stemExceptionsAfter1a[w] {
+	if stemExceptionAfter1a(w) {
 		return w
 	}
 

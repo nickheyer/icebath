@@ -305,20 +305,20 @@ func (c Chats) Follow(ctx context.Context, session string, hold bool) (<-chan ga
 // warningMark prefixes agent warning notices.
 const warningMark = "⚠"
 
-// busyTips maps first-time busy-input outcomes to user tips explaining how /busy controls message handling.
-var busyTips = map[string]string{
-	gateway.TakenQueued: "💡 Tip: your message was queued rather than interrupting the reply. Send /busy " + agentconfig.BusyInterrupt +
-		" to make new messages interrupt the reply right away, or /busy status to see the current mode. This tip shows once.",
-	gateway.TakenSteered: "💡 Tip: your message was added to the current reply and will be read at the next step, rather than stopping it. Send /busy " +
+// Tips shown the first time a busy-input outcome happens, explaining how /busy controls message handling.
+const (
+	queuedTip = "💡 Tip: your message was queued rather than interrupting the reply. Send /busy " + agentconfig.BusyInterrupt +
+		" to make new messages interrupt the reply right away, or /busy status to see the current mode. This tip shows once."
+	steeredTip = "💡 Tip: your message was added to the current reply and will be read at the next step, rather than stopping it. Send /busy " +
 		agentconfig.BusyInterrupt + " or /busy " + agentconfig.BusyQueue + " to change that, or /busy status to see the current mode. " +
-		"This tip shows once.",
-	gateway.TakenStopping: "💡 Tip: the reply was stopped to handle your message. Send /busy " + agentconfig.BusyQueue +
+		"This tip shows once."
+	stoppingTip = "💡 Tip: the reply was stopped to handle your message. Send /busy " + agentconfig.BusyQueue +
 		" to make new messages wait for the reply, /busy " + agentconfig.BusySteer + " to have them read at the next step, or /busy " +
-		"status to see the current mode. This tip shows once.",
-	gateway.TakenRedirected: "💡 Tip: your message corrected the active reply without discarding completed work. Send " +
+		"status to see the current mode. This tip shows once."
+	redirectedTip = "💡 Tip: your message corrected the active reply without discarding completed work. Send " +
 		"/stop to end the reply, /busy " + agentconfig.BusyQueue + " to queue new messages, or /busy status " +
-		"to see the current mode. This tip shows once.",
-}
+		"to see the current mode. This tip shows once."
+)
 
 // exhaustedExit reports whether a turn ended due to context overflow after exhausting compaction.
 func exhaustedExit(exit string) bool {
@@ -360,13 +360,13 @@ func chatEvent(event *agentv1.WatchResponse) (gateway.Event, bool) {
 		case strings.TrimSpace(e.Notice) == "":
 			return gateway.Event{}, false
 		case e.Notice == agentlaunch.Queued:
-			return gateway.Event{Taken: gateway.TakenQueued, Tip: busyTips[gateway.TakenQueued]}, true
+			return gateway.Event{Taken: gateway.TakenQueued, Tip: queuedTip}, true
 		case e.Notice == agentlaunch.Stopping:
-			return gateway.Event{Taken: gateway.TakenStopping, Tip: busyTips[gateway.TakenStopping]}, true
+			return gateway.Event{Taken: gateway.TakenStopping, Tip: stoppingTip}, true
 		case e.Notice == agentlaunch.Redirected:
-			return gateway.Event{Taken: gateway.TakenRedirected, Tip: busyTips[gateway.TakenRedirected]}, true
+			return gateway.Event{Taken: gateway.TakenRedirected, Tip: redirectedTip}, true
 		case strings.HasPrefix(e.Notice, agentlaunch.Steered):
-			return gateway.Event{Taken: gateway.TakenSteered, Tip: busyTips[gateway.TakenSteered]}, true
+			return gateway.Event{Taken: gateway.TakenSteered, Tip: steeredTip}, true
 		}
 		failed := strings.HasPrefix(e.Notice, agentlaunch.Failed)
 		// Mark echoed command notices (prefixed with backtick) as short.
@@ -474,11 +474,17 @@ func (c Chats) ApproveCard(_ context.Context, session, id, choice, by string, ma
 
 // RestrictCard updates whether a card's prompt is restricted from answering.
 func (c Chats) RestrictCard(session, id string, restricted bool) {
+	if r := c.Agent.serving(c.Agent.ctx, session); r != nil {
+		session = r.sessionID()
+	}
 	c.Agent.approvals.Restrict(session, id, restricted)
 }
 
 // ObserveCard registers a settlement callback for the waiting card prompt.
 func (c Chats) ObserveCard(session, id string, observe func(reason string)) bool {
+	if r := c.Agent.serving(c.Agent.ctx, session); r != nil {
+		session = r.sessionID()
+	}
 	return c.Agent.approvals.ObserveSettle(session, id, observe)
 }
 
@@ -537,7 +543,7 @@ func (a *Agent) endUnheld(ctx context.Context, id string) (messages []string, he
 		return nil, false, connect.NewError(connect.CodeFailedPrecondition, sessions.KanbanRefusal(id).Error())
 	}
 	// Serialize with take and release, so the claim below is never dropped under a run that opens the session meanwhile.
-	unlock := a.ensureLife().owning.lock(id)
+	unlock := a.life.owning.lock(id)
 	defer unlock()
 	if a.here(id) != nil {
 		return nil, true, nil

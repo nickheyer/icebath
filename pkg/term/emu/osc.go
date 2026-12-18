@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 
 	uv "github.com/charmbracelet/ultraviolet"
 )
@@ -255,7 +256,7 @@ func parseColor(s string) (color.Color, bool) {
 		}
 		return color.RGBA{R: ch[0], G: ch[1], B: ch[2], A: 0xff}, true
 	}
-	if name, ok := colorNames[strings.ToLower(s)]; ok {
+	if name, ok := colorNames()[strings.ToLower(s)]; ok {
 		return name, true
 	}
 	return nil, false
@@ -288,10 +289,12 @@ var basicRGB = [16]color.Color{
 	color.RGBA{0x5c, 0x5c, 0xff, 0xff}, color.RGBA{0xff, 0, 0xff, 0xff}, color.RGBA{0, 0xff, 0xff, 0xff}, color.RGBA{0xff, 0xff, 0xff, 0xff},
 }
 
-// colorNames maps standard X11 color names to RGBA values.
-var colorNames = map[string]color.Color{
-	"black": basicRGB[0], "red": color.RGBA{0xff, 0, 0, 0xff}, "green": color.RGBA{0, 0x80, 0, 0xff}, "yellow": color.RGBA{0xff, 0xff, 0, 0xff},
-	"blue": color.RGBA{0, 0, 0xff, 0xff}, "magenta": color.RGBA{0xff, 0, 0xff, 0xff}, "cyan": color.RGBA{0, 0xff, 0xff, 0xff}, "white": basicRGB[15],
-	"gray": color.RGBA{0xbe, 0xbe, 0xbe, 0xff}, "grey": color.RGBA{0xbe, 0xbe, 0xbe, 0xff}, "orange": color.RGBA{0xff, 0xa5, 0, 0xff},
-	"purple": color.RGBA{0xa0, 0x20, 0xf0, 0xff}, "brown": color.RGBA{0xa5, 0x2a, 0x2a, 0xff}, "pink": color.RGBA{0xff, 0xc0, 0xcb, 0xff},
-}
+// colorNames maps standard X11 color names to RGBA values, built on first use.
+var colorNames = sync.OnceValue(func() map[string]color.Color {
+	return map[string]color.Color{
+		"black": basicRGB[0], "red": color.RGBA{0xff, 0, 0, 0xff}, "green": color.RGBA{0, 0x80, 0, 0xff}, "yellow": color.RGBA{0xff, 0xff, 0, 0xff},
+		"blue": color.RGBA{0, 0, 0xff, 0xff}, "magenta": color.RGBA{0xff, 0, 0xff, 0xff}, "cyan": color.RGBA{0, 0xff, 0xff, 0xff}, "white": basicRGB[15],
+		"gray": color.RGBA{0xbe, 0xbe, 0xbe, 0xff}, "grey": color.RGBA{0xbe, 0xbe, 0xbe, 0xff}, "orange": color.RGBA{0xff, 0xa5, 0, 0xff},
+		"purple": color.RGBA{0xa0, 0x20, 0xf0, 0xff}, "brown": color.RGBA{0xa5, 0x2a, 0x2a, 0xff}, "pink": color.RGBA{0xff, 0xc0, 0xcb, 0xff},
+	}
+})

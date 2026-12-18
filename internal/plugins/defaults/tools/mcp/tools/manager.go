@@ -12,7 +12,6 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -102,16 +101,18 @@ type Manager struct {
 	closed bool
 	// Full reload counts per profile.
 	reloads map[string]uint64
-	// Secret of this process that keys the settings revision, so a revision never reveals the values it covers.
+	// Secret of this process that keys the settings revision, so a revision never reveals the values it covers. It is made as the
+	// manager creates its first pool, and Revision reads it only after taking a pool, so it always finds it made.
 	seal []byte
+	// Makes seal once, on first pool creation.
+	sealing sync.Once
 }
 
 func newManager(cfg *config.Config, catalog *mcp.Registry, helpers Helpers, owner mcp.Owner) *Manager {
 	ctx, cancel := context.WithCancel(context.Background())
 	m := &Manager{ctx: ctx, cancel: cancel, config: cfg, catalog: catalog, helpers: helpers, owner: owner, pools: map[string]*pool{},
 		lent: map[string]*pool{}, reloads: map[string]uint64{}, wakers: wakers{held: map[[2]string]map[chan struct{}]bool{}},
-		changed: make(chan struct{}, 1), signing: map[[2]string]*Signin{}, ops: connections.NewLive(), seal: make([]byte, 32)}
-	rand.Read(m.seal)
+		changed: make(chan struct{}, 1), signing: map[[2]string]*Signin{}, ops: connections.NewLive()}
 	// Fall back to logging notifications when no runner host is attached.
 	m.say = func(cfg *config.Config, text string) { log.Info().Str("profile", cfg.Profile()).Msg(text) }
 	if helpers.Runner != nil {
@@ -221,6 +222,8 @@ func (m *Manager) pool(cfg *config.Config) *pool {
 	if p := m.existing(profile); p != nil {
 		return p
 	}
+	// The revision secret is made before any pool is published under m.mu, so whoever finds a pool there also finds the secret.
+	m.sealing.Do(m.makeSeal)
 	// Start watching profile config before acquiring m.mu.
 	own := m.config.In(profile)
 	unfollow := own.Follow(m.signal)
@@ -243,6 +246,12 @@ func (m *Manager) pool(cfg *config.Config) *pool {
 	}
 	m.followOnce.Do(m.follow)
 	return p
+}
+
+// makeSeal makes the secret of this process that keys settings revisions.
+func (m *Manager) makeSeal() {
+	m.seal = make([]byte, 32)
+	rand.Read(m.seal)
 }
 
 // existing returns the pool for profile if already created, or nil.
@@ -770,17 +779,19 @@ func (p *pool) stderrLog() io.Writer {
 // safeEnv lists non-secret environment variables inherited by stdio MCP subprocesses.
 var safeEnv = []string{"PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "TERM", "SHELL", "TMPDIR", terminal.LineageEnv}
 
-// safeWindowsEnv lists standard Windows launcher environment variables (matched case-insensitively).
-var safeWindowsEnv = map[string]bool{"ALLUSERSPROFILE": true, "APPDATA": true, "COMMONPROGRAMFILES": true, "COMMONPROGRAMFILES(X86)": true,
-	"COMMONPROGRAMW6432": true, "COMPUTERNAME": true, "COMSPEC": true, "HOMEDRIVE": true, "HOMEPATH": true, "LOCALAPPDATA": true, "NUMBER_OF_PROCESSORS": true,
-	"OS": true, "PATHEXT": true, "PROCESSOR_ARCHITECTURE": true, "PROGRAMDATA": true, "PROGRAMFILES": true, "PROGRAMFILES(X86)": true, "PROGRAMW6432": true,
-	"PUBLIC": true, "SYSTEMDRIVE": true, "SYSTEMROOT": true, "TEMP": true, "TMP": true, "USERDOMAIN": true, "USERNAME": true, "USERPROFILE": true, "WINDIR": true}
+// safeWindowsEnv returns the standard Windows launcher environment variables (matched case-insensitively).
+var safeWindowsEnv = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{"ALLUSERSPROFILE": true, "APPDATA": true, "COMMONPROGRAMFILES": true, "COMMONPROGRAMFILES(X86)": true,
+		"COMMONPROGRAMW6432": true, "COMPUTERNAME": true, "COMSPEC": true, "HOMEDRIVE": true, "HOMEPATH": true, "LOCALAPPDATA": true, "NUMBER_OF_PROCESSORS": true,
+		"OS": true, "PATHEXT": true, "PROCESSOR_ARCHITECTURE": true, "PROGRAMDATA": true, "PROGRAMFILES": true, "PROGRAMFILES(X86)": true, "PROGRAMW6432": true,
+		"PUBLIC": true, "SYSTEMDRIVE": true, "SYSTEMROOT": true, "TEMP": true, "TMP": true, "USERDOMAIN": true, "USERNAME": true, "USERPROFILE": true, "WINDIR": true}
+})
 
 // launchEnv builds the sanitized environment and resolved executable path for a stdio server.
 func (p *pool) launchEnv(ctx context.Context, s *spec) (map[string]string, string, error) {
 	env := map[string]string{}
 	for name, value := range p.m.helpers.Terminal.ChildEnv(p.cfg, nil) {
-		safe := slices.Contains(safeEnv, name) || strings.HasPrefix(name, "XDG_") || runtime.GOOS == "windows" && safeWindowsEnv[strings.ToUpper(name)]
+		safe := slices.Contains(safeEnv, name) || strings.HasPrefix(name, "XDG_") || runtime.GOOS == "windows" && safeWindowsEnv()[strings.ToUpper(name)]
 		if safe && !strings.HasPrefix(value, "()") {
 			env[name] = value
 		}
@@ -792,8 +803,8 @@ func (p *pool) launchEnv(ctx context.Context, s *spec) (map[string]string, strin
 		}
 	}
 	command := fsx.ExpandHome(s.Command)
-	launcher := windowsLauncher.ReplaceAllString(command, "")
-	if _, family := managedLaunchers[launcher]; family {
+	launcher := windowsLauncher().ReplaceAllString(command, "")
+	if _, family := managedLaunchers()[launcher]; family {
 		executable, dirs, ok, err := p.managedLauncher(ctx, launcher)
 		if err != nil {
 			return nil, "", err
@@ -822,15 +833,18 @@ func (p *pool) launchEnv(ctx context.Context, s *spec) (map[string]string, strin
 	return env, command, nil
 }
 
-// managedLaunchers maps bare launcher commands to the managed package providing them.
-var managedLaunchers = map[string]string{"npx": packages.NPM, "npm": packages.NPM, "node": packages.NPM, "uv": packages.UV, "uvx": packages.UV}
+// managedLaunchers returns the map from bare launcher commands to the managed package providing them.
+var managedLaunchers = sync.OnceValue(func() map[string]string {
+	return map[string]string{"npx": packages.NPM, "npm": packages.NPM, "node": packages.NPM, "uv": packages.UV, "uvx": packages.UV}
+})
 
-var windowsLauncher = regexp.MustCompile(`(?i)\.(cmd|exe)$`)
+// windowsLauncher matches the .cmd or .exe suffix a Windows launcher command may carry.
+var windowsLauncher = lazyRegexp(`(?i)\.(cmd|exe)$`)
 
 // managedLauncher resolves and ensures a managed runtime executable and its PATH directories, or returns false if unavailable.
 func (p *pool) managedLauncher(ctx context.Context, command string) (string, []string, bool, error) {
 	pm := p.m.helpers.Packages
-	name := managedLaunchers[command]
+	name := managedLaunchers()[command]
 	if missing, err := pm.Missing(name); err != nil || missing != "" {
 		return "", nil, false, err
 	}

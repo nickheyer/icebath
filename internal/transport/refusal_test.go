@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"maps"
+	"net/http"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 
@@ -397,5 +399,121 @@ func TestZeroStreamReadTimeoutAndBareDataFrames(t *testing.T) {
 	frames := ParseEvents(": keepalive\n\ndata:\n\n")
 	if len(frames) != 2 || !frames[0].Empty() || frames[1].Empty() || !frames[1].HasData || frames[1].Data != "" {
 		t.Fatalf("unexpected parsed SSE frames: %+v, %+v", frames[0], frames[1])
+	}
+}
+
+type prepareSpec struct{ spec provider.Spec }
+
+func (p prepareSpec) Specs() []provider.Spec { return []provider.Spec{p.spec} }
+
+type preparedWire struct {
+	mode     provider.APIMode
+	accounts []string
+}
+
+func (w *preparedWire) Factories() map[provider.APIMode]provider.Factory {
+	return map[provider.APIMode]provider.Factory{w.mode: func(route provider.Route) (provider.Client, error) {
+		return &preparedClient{wire: w, route: route}, nil
+	}}
+}
+
+type preparedClient struct {
+	wire  *preparedWire
+	route provider.Route
+}
+
+func (c *preparedClient) Route() provider.Route { return c.route }
+
+func (c *preparedClient) Stream(context.Context, *provider.Request, provider.StreamFunc) (*provider.Response, error) {
+	c.wire.accounts = append(c.wire.accounts, c.route.Account)
+	if c.route.Account == "first" {
+		return nil, &provider.APIError{Provider: c.route.Provider, StatusCode: http.StatusUnauthorized, Kind: provider.ErrAuth,
+			Message: "Credentials expired."}
+	}
+	return &provider.Response{FinishReason: "stop"}, nil
+}
+
+// Recovering to another account re-applies the spec's Prepare wrapper on the replacement client.
+func TestRecoveredClientRunsPrepare(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+	t.Setenv(config.ManagedDirEnv, filepath.Join(dir, "managed"))
+	t.Setenv(config.ManagedSystemEnv, "")
+	cfg := config.New(dir)
+	tr := New(cfg)
+	if err := cfg.Load(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cfg.Close() })
+
+	var preparedAccounts []string
+	providers := &provider.Registry{}
+	providers.Register(prepareSpec{spec: provider.Spec{
+		Name: "local-acme",
+		Prepare: func(_ context.Context, _ *config.Config, route provider.Route, _ *provider.Request, _ provider.StreamFunc) (provider.Route, error) {
+			preparedAccounts = append(preparedAccounts, route.Account)
+			return route, nil
+		},
+	}})
+	tr.Describe(providers)
+	wire := &preparedWire{mode: "local-test"}
+	tr.Register(wire)
+
+	rotated := false
+	route := provider.Route{Provider: "local-acme", Spec: "local-acme", Account: "first", Model: "model-a", Mode: "local-test"}
+	route.Keeper = &provider.Keeper{Recover: func(context.Context, *provider.APIError) (provider.Route, bool) {
+		if rotated {
+			return provider.Route{}, false
+		}
+		rotated = true
+		next := route
+		next.Account = "second"
+		return next, true
+	}}
+
+	client, err := tr.Client(route)
+	if err != nil {
+		t.Fatalf("Client: %v", err)
+	}
+	resp, err := client.Stream(context.Background(), &provider.Request{Model: "model-a"}, nil)
+	if err != nil {
+		t.Fatalf("Stream: %v", err)
+	}
+	if resp.FinishReason != "stop" {
+		t.Fatalf("FinishReason = %q, want stop", resp.FinishReason)
+	}
+	if !slices.Equal(preparedAccounts, []string{"first", "second"}) {
+		t.Fatalf("Prepare ran for %v, want [first second]", preparedAccounts)
+	}
+	if !slices.Equal(wire.accounts, []string{"first", "second"}) {
+		t.Fatalf("Stream ran for %v, want [first second]", wire.accounts)
+	}
+}
+
+// The wait notice names its phase and how long the provider has been silent, and the reconnect it is near.
+func TestTheWaitNoticeNamesItsPhase(t *testing.T) {
+	t.Parallel()
+	got := WaitText("model-a", 5*time.Second, "first_event", nil)
+	if want := "Waiting for model-a, 5 seconds with no response yet."; got != want {
+		t.Errorf("WaitText = %q, want %q", got, want)
+	}
+	got = WaitText("model-a", 2*time.Minute, "post_chunk", &Deadline{Label: "stream stale", Remaining: 10 * time.Second})
+	if want := "Still waiting for model-a, 2 minutes since last output. Reconnecting in 10 seconds."; got != want {
+		t.Errorf("WaitText near its deadline = %q, want %q", got, want)
+	}
+}
+
+// Credential, secret-named, and client-managed headers are withheld, and Visible keeps only the rest.
+func TestCredentialHeadersAreWithheld(t *testing.T) {
+	t.Parallel()
+	names := map[string]bool{"Authorization": true, "Cookie": true, "Host": true, "X-Session-Token": true, "Content-Type": false}
+	for name, want := range names {
+		if got := Withheld(name); got != want {
+			t.Errorf("Withheld(%q) = %v, want %v", name, got, want)
+		}
+	}
+	header := http.Header{"Content-Type": {"application/json"}, "Authorization": {"Bearer k"}, "Accept-Encoding": {"gzip"}}
+	if got, want := Visible(header), map[string]string{"Content-Type": "application/json"}; !maps.Equal(got, want) {
+		t.Errorf("Visible = %v, want %v", got, want)
 	}
 }

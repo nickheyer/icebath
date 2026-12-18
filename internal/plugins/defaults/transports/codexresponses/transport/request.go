@@ -15,6 +15,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/hooks"
 	codexconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/codexresponses/config"
+	promptconfig "github.com/nickheyer/icebath/v2/internal/prompt/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
 	"github.com/nickheyer/icebath/v2/internal/tools/schema"
@@ -45,9 +46,11 @@ type prepared struct {
 	header        http.Header
 	url           string
 	aliases       map[string]string
-	tokens        int
-	limits        transport.Limits
-	refused       transport.Refused
+	// Parameter names for tools declared as Responses custom text tools, keyed by original tool name.
+	customParams map[string]string
+	tokens       int
+	limits       transport.Limits
+	refused      transport.Refused
 	// Model facts updated from responses and errors.
 	knowledge *transport.Model
 	// Request asks for all-turns reasoning, which a model may reject.
@@ -95,6 +98,9 @@ func (c *client) kinds(cfg *config.Config) (spec, hosted provider.Spec) {
 // fieldTurns is the field that asks for every turn's reasoning. When the provider refuses it, later requests for the model leave it out.
 const fieldTurns = "reasoning.context"
 
+// fieldCustomTools tracks whether the endpoint accepts Responses custom text tools, both declared and replayed as custom_tool_call items.
+const fieldCustomTools = "tools.custom"
+
 // backend reports whether the route targets ChatGPT's Codex backend.
 func (c *client) backend(spec, hosted provider.Spec) bool {
 	return issued(spec, hosted) || c.claim().SignIn
@@ -139,6 +145,15 @@ func (c *client) shape(ctx context.Context, request *provider.Request, known *tr
 	return p
 }
 
+// unsaid returns the instructions for a request that brings none, since the API requires some: icebath's persona, or a line that names
+// nothing for a route whose provider goes without icebath's identity.
+func unsaid(cfg *config.Config, route provider.Route) string {
+	if slices.Contains(provider.PromptParts(cfg, route), promptconfig.Identity) {
+		return provider.Persona
+	}
+	return provider.Plain
+}
+
 // prepare builds a Responses API request using known model facts (or refreshed facts if known is nil).
 func (c *client) prepare(ctx context.Context, request *provider.Request, known *transport.Model) (*prepared, error) {
 	p := c.shape(ctx, request, known)
@@ -152,7 +167,7 @@ func (c *client) prepare(ctx context.Context, request *provider.Request, known *
 	if len(payload) > 0 && payload[0].GetRole() == sessionsv1.Role_ROLE_SYSTEM {
 		instructions, payload = strings.TrimSpace(payload[0].GetText()), payload[1:]
 	}
-	instructions = cmp.Or(instructions, provider.Persona)
+	instructions = cmp.Or(instructions, unsaid(cfg, c.route))
 	sanitize := func(s string) string { return s }
 	if p.codex {
 		sanitize = neutralize
@@ -165,7 +180,7 @@ func (c *client) prepare(ctx context.Context, request *provider.Request, known *
 	p.replayed, p.withheld = map[string]bool{}, map[string]bool{}
 	newest := encrypted && (spec.ResponsesNewestReasoning || hosted.ResponsesNewestReasoning)
 	rules := replayRules{issuer: p.issuer, model: p.model, account: accountOf(c.route), encrypted: encrypted, ids: !hosted.ResponsesDropReplayItemIDs, compaction: compaction,
-		typed: p.issuer == "codex_backend", sanitize: sanitize, newestOnly: newest, replayed: p.replayed, withheld: p.withheld,
+		typed: p.issuer == "codex_backend", noCustom: !allowsCustom(p), sanitize: sanitize, newestOnly: newest, replayed: p.replayed, withheld: p.withheld,
 		refused: func(digest string) bool { return c.r.refusedBlob(verdicts, digest) }, warned: &c.r.crossWarned, raster: c.r.raster}
 	items, sources, err := input(ctx, payload, rules)
 	if errors.Is(err, errVideo) {
@@ -396,14 +411,84 @@ func (c *client) headers(p *prepared, extra map[string]string) (http.Header, err
 	return h, nil
 }
 
-// tools converts request tools to Responses format, handling built-in web_search, reserved tool renames, and Codex Harmony token sanitization.
+// singleRequired reports whether raw is a single-element required list naming param.
+func singleRequired(raw any, param string) bool {
+	switch list := raw.(type) {
+	case []string:
+		return len(list) == 1 && list[0] == param
+	case []any:
+		if len(list) != 1 {
+			return false
+		}
+		name, _ := list[0].(string)
+		return name == param
+	}
+	return false
+}
+
+// freeformParam returns the single required unconstrained string parameter name and description when function takes freeform text.
+func freeformParam(function map[string]any) (string, string, bool) {
+	if strict, _ := function["strict"].(bool); strict {
+		return "", "", false
+	}
+	params, ok := function["parameters"].(map[string]any)
+	if !ok || params["type"] != "object" {
+		return "", "", false
+	}
+	props, ok := params["properties"].(map[string]any)
+	if !ok || len(props) != 1 {
+		return "", "", false
+	}
+	for param, raw := range props {
+		if strings.TrimSpace(param) == "" || !singleRequired(params["required"], param) {
+			return "", "", false
+		}
+		prop, ok := raw.(map[string]any)
+		if !ok || prop["type"] != "string" {
+			return "", "", false
+		}
+		for _, constraint := range []string{"enum", "const", "pattern", "format", "minLength", "maxLength", "oneOf", "anyOf", "allOf"} {
+			if _, constrained := prop[constraint]; constrained {
+				return "", "", false
+			}
+		}
+		desc, _ := prop["description"].(string)
+		return param, strings.TrimSpace(desc), true
+	}
+	return "", "", false
+}
+
+// allowsCustom reports whether a request declares single-string tools as Responses custom text tools and replays their calls as
+// custom_tool_call items: on every endpoint except xAI's, until the model refuses custom tools.
+func allowsCustom(p *prepared) bool {
+	return !p.xai && (p.knowledge == nil || p.knowledge.Facts.Sends(fieldCustomTools))
+}
+
+// tools converts request tools to Responses format, handling custom freeform text tools, built-in web_search, reserved tool renames, and Codex Harmony token sanitization.
 func (c *client) tools(p *prepared, defs []map[string]any) ([]map[string]any, map[string]string, error) {
+	allowCustom := allowsCustom(p)
+	customParams := map[string]string{}
 	var tools []map[string]any
 	for _, def := range defs {
 		function, _ := def["function"].(map[string]any)
 		name, _ := function["name"].(string)
 		if strings.TrimSpace(name) == "" {
 			continue
+		}
+		description, _ := function["description"].(string)
+		if allowCustom {
+			if param, paramDesc, ok := freeformParam(function); ok {
+				if paramDesc != "" && !strings.Contains(description, paramDesc) {
+					if strings.TrimSpace(description) != "" {
+						description += "\n\n" + paramDesc
+					} else {
+						description = paramDesc
+					}
+				}
+				customParams[name] = param
+				tools = append(tools, map[string]any{"type": "custom", "name": name, "description": description, "format": map[string]any{"type": "text"}})
+				continue
+			}
 		}
 		strict, _ := function["strict"].(bool)
 		parameters, has := function["parameters"]
@@ -416,7 +501,6 @@ func (c *client) tools(p *prepared, defs []map[string]any) ([]map[string]any, ma
 			object, _ = schema.Plain(object)
 			parameters, _ = schema.Slashless(object)
 		}
-		description, _ := function["description"].(string)
 		tools = append(tools, map[string]any{"type": "function", "name": name, "description": description, "strict": strict, "parameters": parameters})
 	}
 	aliases := map[string]string{}
@@ -425,11 +509,15 @@ func (c *client) tools(p *prepared, defs []map[string]any) ([]map[string]any, ma
 	switch {
 	case at < 0:
 	case p.xai && (backend == "" || backend == "xai"), p.codex && backend == "openai-native":
+		delete(customParams, "web_search")
 		tools = append(slices.Delete(slices.Clone(tools), at, at+1), map[string]any{"type": "web_search"})
 	case p.xai:
 		tools = slices.Clone(tools)
 		tools[at] = transport.Renamed(tools[at], xaiWebSearch)
 		aliases[xaiWebSearch] = "web_search"
+	}
+	if len(customParams) > 0 {
+		p.customParams = customParams
 	}
 	renamed, reserved := transport.Reserved(tools, slices.Concat(p.spec.ReservedTools, p.hosted.ReservedTools))
 	maps.Copy(aliases, reserved)

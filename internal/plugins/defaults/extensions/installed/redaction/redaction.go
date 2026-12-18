@@ -138,8 +138,14 @@ func (p *patterns) gather(cfg *config.Config, before map[string][]kept) map[stri
 	return out
 }
 
-// changed refreshes a profile's redaction patterns when extensions change, persisting updates and triggering a redaction refresh.
+// changed refreshes a profile's redaction patterns when extensions change, persisting updates and triggering a redaction refresh. The
+// masker settles first: its first refresh reads the persisted patterns through Patterns, so by the time the read here begins a line it
+// logs is never the first use of the masker, which would come back into the read it is still inside.
 func (p *patterns) changed(name string) {
+	host := p.redaction.Host()
+	if host != nil {
+		host.Settle()
+	}
 	p.load()
 	cfg := p.host.Config(name)
 	p.mu.Lock()
@@ -168,7 +174,7 @@ func (p *patterns) changed(name string) {
 	if err != nil {
 		log.Warn().Err(err).Str("profile", name).Msg("Failed to save extension redaction patterns")
 	}
-	if host := p.redaction.Host(); host != nil {
+	if host != nil {
 		host.Refresh()
 	}
 }

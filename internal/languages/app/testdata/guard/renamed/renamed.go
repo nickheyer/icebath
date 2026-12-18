@@ -7,7 +7,7 @@ import (
 )
 
 // A language kept by the package
-var spoken = speech.English
+var spoken = speech.English()
 
 func renamed(name string, n int) []string {
 	said := []string{spoken.T("Renamed.")} // want message "Renamed."

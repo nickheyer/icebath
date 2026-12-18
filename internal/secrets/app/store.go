@@ -2,6 +2,7 @@ package app
 
 import (
 	"strings"
+	"sync"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -412,13 +413,15 @@ func (p *page) partPage(name, section string) tea.Cmd {
 }
 
 // outcomes maps preview and apply action codes to display labels.
-var outcomes = map[string]string{"export": "Sets it", "override": "Replaces existing value", "skip_set": "Keeps existing value",
-	"skip_token": "Preserved: secret-store token", "skip_protected": "Preserved: managed by icebath",
-	"skip_invalid": "Skipped: invalid variable name", "unresolved": "Not found in store", "exported": "Set", "overrode": "Replaced existing value"}
+var outcomes = sync.OnceValue(func() map[string]string {
+	return map[string]string{"export": "Sets it", "override": "Replaces existing value", "skip_set": "Keeps existing value",
+		"skip_token": "Preserved: secret-store token", "skip_protected": "Preserved: managed by icebath",
+		"skip_invalid": "Skipped: invalid variable name", "unresolved": "Not found in store", "exported": "Set", "overrode": "Replaced existing value"}
+})
 
 // outcome returns the display text for a preview action code.
 func outcome(action string) string {
-	if said, ok := outcomes[action]; ok {
+	if said, ok := outcomes()[action]; ok {
 		return said
 	}
 	return "Unchanged"

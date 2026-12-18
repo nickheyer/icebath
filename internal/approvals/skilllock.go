@@ -82,18 +82,18 @@ const (
 )
 
 var (
-	shellVar        = regexp.MustCompile(`\$\{(\w+)\}|\$(\w+)`)
-	opaqueVarRef    = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)[^}]*\}|\$([A-Za-z_][A-Za-z0-9_]*)`)
-	shellAssignment = regexp.MustCompile(`(?s)^([A-Za-z_][A-Za-z0-9_]*)=(.*)$`)
+	shellVar        = lazyRegexp(`\$\{(\w+)\}|\$(\w+)`)
+	opaqueVarRef    = lazyRegexp(`\$\{([A-Za-z_][A-Za-z0-9_]*)[^}]*\}|\$([A-Za-z_][A-Za-z0-9_]*)`)
+	shellAssignment = lazyRegexp(`(?s)^([A-Za-z_][A-Za-z0-9_]*)=(.*)$`)
 	// References to working-directory variables maintained by the shell.
-	pwdVariable    = regexp.MustCompile(`\$(?:\{PWD\}|PWD\b)`)
-	oldpwdVariable = regexp.MustCompile(`\$(?:\{OLDPWD\}|OLDPWD\b)`)
+	pwdVariable    = lazyRegexp(`\$(?:\{PWD\}|PWD\b)`)
+	oldpwdVariable = lazyRegexp(`\$(?:\{OLDPWD\}|OLDPWD\b)`)
 	// References to HOME, expanded across candidate sandbox homes when HOME is unknown (see boxed.homes).
-	homeVariable = regexp.MustCompile(`\$(?:\{HOME\}|HOME\b)`)
+	homeVariable = lazyRegexp(`\$(?:\{HOME\}|HOME\b)`)
 	// Innermost command substitution without nested parentheses or backticks.
-	substitution = regexp.MustCompile("\\$\\(([^()]*)\\)|`([^`]*)`")
+	substitution = lazyRegexp("\\$\\(([^()]*)\\)|`([^`]*)`")
 	// Characters treated as glob metacharacters by filepath.Glob.
-	globMeta = regexp.MustCompile(`[*?[\\]`)
+	globMeta = lazyRegexp(`[*?[\\]`)
 	// Refusals returned directly even when the lock record itself is unreadable.
 	unchecked = []string{lockUnknownFolder, lockTooComplex, lockUnseenInput, lockUnreadScript}
 )
@@ -295,8 +295,8 @@ func (s *lockScope) linked(p string) string {
 
 // expandVars substitutes known shell variables in word and leaves unknown or opaque references intact.
 func (s *lockScope) expandVars(word string) string {
-	return shellVar.ReplaceAllStringFunc(word, func(m string) string {
-		sub := shellVar.FindStringSubmatch(m)
+	return shellVar().ReplaceAllStringFunc(word, func(m string) string {
+		sub := shellVar().FindStringSubmatch(m)
 		name := cmp.Or(sub[1], sub[2])
 		if s.opaque[name] {
 			return m
@@ -313,7 +313,7 @@ func (s *lockScope) referencesOpaque(word string) bool {
 	if len(s.opaque) == 0 || !strings.ContainsRune(word, '$') {
 		return false
 	}
-	for _, sub := range opaqueVarRef.FindAllStringSubmatch(word, -1) {
+	for _, sub := range opaqueVarRef().FindAllStringSubmatch(word, -1) {
 		if s.opaque[cmp.Or(sub[1], sub[2])] {
 			return true
 		}
@@ -327,7 +327,7 @@ func (s *lockScope) forms(word string, w *where) []string {
 	for _, v := range []struct {
 		ref  *regexp.Regexp
 		dirs []string
-	}{{pwdVariable, w.dirs}, {oldpwdVariable, w.old}, {homeVariable, s.homes}} {
+	}{{pwdVariable(), w.dirs}, {oldpwdVariable(), w.old}, {homeVariable(), s.homes}} {
 		if len(v.dirs) < 2 || !v.ref.MatchString(word) {
 			continue
 		}
@@ -402,7 +402,7 @@ func (s *lockScope) replaced(word string, w *where, left int) []string {
 	if left == 0 || !strings.Contains(word, "$(") && !strings.Contains(word, "`") {
 		return []string{word}
 	}
-	m := substitution.FindStringSubmatchIndex(word)
+	m := substitution().FindStringSubmatchIndex(word)
 	if m == nil {
 		return []string{word}
 	}
@@ -604,7 +604,7 @@ func (s *lockScope) globbed(p string, at int) []string {
 	pattern = filepath.FromSlash(pattern)
 	base := s.physical(prefix)
 	if runtime.GOOS != "windows" {
-		base = globMeta.ReplaceAllString(base, `\$0`)
+		base = globMeta().ReplaceAllString(base, `\$0`)
 	}
 	if found := glob(strings.TrimRight(base, "/"+sep) + sep + pattern); len(found) > 0 {
 		return found

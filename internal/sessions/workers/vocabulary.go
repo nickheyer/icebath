@@ -3,6 +3,7 @@ package workers
 import (
 	"encoding/json"
 	"fmt"
+	"sync"
 
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
@@ -23,7 +24,7 @@ var (
 	// Constructor lists the model settings keys accepted by session.create.
 	Constructor = []string{"_settings", "_seats"}
 	// MessageFields lists the permitted protojson field names for transcript messages on the worker wire.
-	MessageFields = messageFieldNames()
+	MessageFields = sync.OnceValue(messageFieldNames)
 	// AnnotationKeys lists the JSON keys for a row Annotation in wire order.
 	AnnotationKeys = []string{"_row_id", "timestamp", "_db_row_snapshot", "_canonical_row", "message_uid", "_tool_call_uids", "_tool_call_uid"}
 )

@@ -92,11 +92,11 @@ func TestFrontSessionTitleBlendsTowardTextForContrast(t *testing.T) {
 	if cell == nil || cell.Content != "R" {
 		t.Fatalf("expected 'R' at col %d, got %+v", s.x+3, cell)
 	}
-	if sameColor(cell.Style.Fg, m.theme.Accent) {
+	if theme.SameColor(cell.Style.Fg, m.theme.Accent) {
 		t.Errorf("front session text uses raw Accent (%v) instead of contrast-blended foreground", cell.Style.Fg)
 	}
 	wantFg := theme.Mix(m.theme.Accent, m.theme.Text, 0.55)
-	if !sameColor(cell.Style.Fg, wantFg) {
+	if !theme.SameColor(cell.Style.Fg, wantFg) {
 		t.Errorf("front session text fg = %v, want %v", cell.Style.Fg, wantFg)
 	}
 }
@@ -129,7 +129,7 @@ func TestPaintLineBackfillsSurfaceBackground(t *testing.T) {
 			found = true
 			for k := 0; k < len("subagents 2 of 3 at once"); k++ {
 				c := m.buf.CellAt(x+k, rowY)
-				if c == nil || !sameColor(c.Style.Bg, m.theme.Surface) {
+				if c == nil || !theme.SameColor(c.Style.Bg, m.theme.Surface) {
 					t.Errorf("cell %d (%q) on top edge line has bg=%v, want Surface (%v)", x+k, c.Content, c.Style.Bg, m.theme.Surface)
 				}
 			}

@@ -3,6 +3,7 @@ package credentials
 import (
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/rs/zerolog/log"
@@ -23,19 +24,21 @@ var AccountWindows = []string{"five_hour", "seven_day"}
 
 // accountBillingCodes and accountBillingWords identify account-wide credit/billing exhaustion rather than per-model quota windows.
 var (
-	accountBillingCodes = map[string]bool{
-		"insufficient_quota":              true,
-		"billing_hard_limit_reached":      true,
-		"billing_not_active":              true,
-		"payment_required":                true,
-		"credit_balance_too_low":          true,
-		"insufficient_balance":            true,
-		"insufficient_credits":            true,
-		"insufficient_g1_credits_balance": true,
-		"balance_depleted":                true,
-		"account_deactivated":             true,
-		"delinquent":                      true,
-	}
+	accountBillingCodes = sync.OnceValue(func() map[string]bool {
+		return map[string]bool{
+			"insufficient_quota":              true,
+			"billing_hard_limit_reached":      true,
+			"billing_not_active":              true,
+			"payment_required":                true,
+			"credit_balance_too_low":          true,
+			"insufficient_balance":            true,
+			"insufficient_credits":            true,
+			"insufficient_g1_credits_balance": true,
+			"balance_depleted":                true,
+			"account_deactivated":             true,
+			"delinquent":                      true,
+		}
+	})
 	accountBillingWords = []string{
 		"credit balance", "insufficient credits", "credits exhausted", "credits have been exhausted",
 		"account balance is too low", "insufficient balance", "insufficient funds", "out of funds",
@@ -49,7 +52,7 @@ func accountWideBilling(failure *provider.APIError) bool {
 	if failure.StatusCode == 402 || slices.Contains(AccountWindows, strings.ToLower(strings.TrimSpace(failure.Window))) {
 		return true
 	}
-	if accountBillingCodes[strings.ToLower(strings.TrimSpace(reasonOf(failure)))] {
+	if accountBillingCodes()[strings.ToLower(strings.TrimSpace(reasonOf(failure)))] {
 		return true
 	}
 	lower := strings.ToLower(failure.Message)
@@ -101,8 +104,8 @@ func (s Status) limited() (Cooldown, bool) {
 type Limits struct {
 	// Account is when the first blocked account becomes available if all usable accounts are in cooldown.
 	Account time.Time
-	// Models maps each requested model to when it becomes available if blocked on all usable accounts, excluding entitlement denials.
-	Models map[string]time.Time
+	// Models maps each requested model to its soonest active cooldown if blocked on all usable accounts, excluding entitlement denials.
+	Models map[string]Cooldown
 }
 
 // Limits returns active account-wide or per-model cooldowns for models across instance's usable accounts without mutating state.
@@ -152,9 +155,9 @@ func (r *Registry) Limits(instance provider.Instance, models []string) Limits {
 			continue
 		}
 		if limits.Models == nil {
-			limits.Models = map[string]time.Time{}
+			limits.Models = map[string]Cooldown{}
 		}
-		limits.Models[model] = soonest.Until
+		limits.Models[model] = soonest
 	}
 	return limits
 }
@@ -300,6 +303,9 @@ func (r *Registry) cool(instance provider.Instance, account Account, credential 
 	}
 	log.Info().Str("provider", instance.ID).Str("account", account.Name).Str("model", model).Str("kind", cooldown.Kind).
 		Msg("Model placed in cooldown on account; other models remain active")
+	if reason != provider.ReasonEntitlement {
+		r.benchedModel(instance, account, model, cooldown, reason)
+	}
 	return names
 }
 

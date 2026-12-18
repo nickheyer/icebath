@@ -35,7 +35,7 @@ const maxPost = 1 << 20
 const callLimit = 60 * time.Second
 
 // staleToken lists WeCom error codes indicating an expired or invalid access_token.
-var staleToken = map[int]bool{40001: true, 40014: true, 42001: true}
+var staleToken = []int{40001, 40014, 42001}
 
 // mostChoices is WeCom's 6-button limit per template card; labelLimit caps button label and replacement text length.
 const (
@@ -208,7 +208,7 @@ func (a *app) call(ctx context.Context, one *account, path string, query url.Val
 		}
 		var said status
 		json.Unmarshal(answer, &said)
-		if staleToken[said.Code] && try == 0 {
+		if slices.Contains(staleToken, said.Code) && try == 0 {
 			one.token.Drop()
 			continue
 		}

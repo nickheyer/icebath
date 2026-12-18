@@ -12,7 +12,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -222,7 +221,7 @@ func (e *Engine) installed(b llamacpppackages.Backend) (Pick, bool) {
 // Installed returns all installed llama.cpp backends in preference order.
 func (e *Engine) Installed() []Pick {
 	var out []Pick
-	for _, b := range llamacpppackages.Backends {
+	for _, b := range llamacpppackages.Backends() {
 		if pick, ok := e.installed(b); ok {
 			out = append(out, pick)
 		}
@@ -353,8 +352,8 @@ func directIO(binary string) []string {
 	return nil
 }
 
-// specType matches draft-* speculative decoding types in --help output.
-var specType = regexp.MustCompile(`(?:^|[^-\w])(draft-[a-z0-9]+)`)
+// specType matches draft-* speculative decoding types in --help output, compiled on first use.
+var specType = lazyRegexp(`(?:^|[^-\w])(draft-[a-z0-9]+)`)
 
 // specs parses supported --spec-type values from the active binary's --help output.
 func (e *Engine) specs() map[string]bool {
@@ -372,7 +371,7 @@ func (e *Engine) specs() map[string]bool {
 		section = section[:end]
 	}
 	out := map[string]bool{}
-	for _, m := range specType.FindAllStringSubmatch(section, -1) {
+	for _, m := range specType().FindAllStringSubmatch(section, -1) {
 		out[m[1]] = true
 	}
 	return out

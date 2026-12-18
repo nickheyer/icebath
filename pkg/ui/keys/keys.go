@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"unicode"
 
 	tea "charm.land/bubbletea/v2"
@@ -57,21 +58,26 @@ type Map struct {
 	refused []Refusal
 	// version increments on registry or binding changes for legend cache invalidation.
 	version uint64
-	// shown caches formatted display strings for Display (accessed concurrently under shown.Mutex).
-	shown struct {
-		sync.Mutex
-		display map[string]string
-	}
+	// shown publishes immutable formatted display strings for lock-free reads, nil after a change until a read builds them again
+	shown atomic.Pointer[shownSet]
 }
 
-// contextMu guards concurrent reads and writes to ContextDocs.
+// shownSet holds immutable formatted display strings per action for lock-free reads.
+type shownSet struct {
+	display    map[string]string
+	displayAll map[string]string
+	sequence   map[string]string
+	sequences  map[string]string
+}
+
+// contextMu guards concurrent reads and writes to contextDocs.
 var contextMu sync.RWMutex
 
 // ContextDoc returns the registered description for context name, or empty string if unregistered.
 func ContextDoc(name string) string {
 	contextMu.RLock()
 	defer contextMu.RUnlock()
-	return ContextDocs[name]
+	return contextDocs()[name]
 }
 
 // Version returns the monotonic binding revision counter.
@@ -81,22 +87,102 @@ func (m *Map) Version() uint64 {
 	return m.version
 }
 
-// changedLocked rebuilds chord lookups, increments version, and clears the display cache. Callers must hold m.mu.Lock().
+// changedLocked increments version and drops the chord lookups and the display snapshot, which the first read that needs them builds
+// again. Registering hundreds of actions in a row therefore builds each once, not once per action. Callers must hold m.mu.Lock().
 func (m *Map) changedLocked() {
-	m.rebuildLocked()
+	m.byChord = nil
 	m.version++
-	m.shown.Lock()
-	clear(m.shown.display)
-	m.shown.Unlock()
+	m.shown.Store(nil)
 }
 
-// snapshotLocked returns a lightweight read-only view with an unlocked mutex for Refuse predicates while m.mu is held.
+// displays returns the display snapshot for the current bindings, which the first read after a change builds under the read lock. A
+// Refuse predicate runs while m.mu is locked and may ask this map for displays, so whatever calls one publishes the snapshot first
+// through shownLocked, and the read here then never waits on m.mu.
+func (m *Map) displays() *shownSet {
+	if s := m.shown.Load(); s != nil {
+		return s
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.shownLocked()
+}
+
+// shownLocked returns the display snapshot, building and publishing it when a change dropped it. A change stores nil while it holds
+// the write lock, so a snapshot stored under either lock is never older than the bindings. Callers must hold m.mu.
+func (m *Map) shownLocked() *shownSet {
+	if s := m.shown.Load(); s != nil {
+		return s
+	}
+	s := m.buildShownLocked()
+	m.shown.Store(s)
+	return s
+}
+
+// buildShownLocked builds an immutable formatted-chord snapshot from current bindings. Callers must hold m.mu.
+func (m *Map) buildShownLocked() *shownSet {
+	n := len(m.actions)
+	s := &shownSet{
+		display:    make(map[string]string, n),
+		displayAll: make(map[string]string, n),
+		sequence:   make(map[string]string, n),
+		sequences:  make(map[string]string, n),
+	}
+	sendable := make(map[string][]string, n)
+	for _, a := range m.actions {
+		chords := m.sendableLocked(a.ID)
+		sendable[a.ID] = chords
+		if len(chords) > 0 {
+			s.display[a.ID] = Format(chords[0])
+			formatted := make([]string, len(chords))
+			for i, c := range chords {
+				formatted[i] = Format(c)
+			}
+			s.displayAll[a.ID] = strings.Join(formatted, " ")
+		}
+	}
+	lead := s.display[LeaderID]
+	for _, a := range m.actions {
+		if a.Context != Leader {
+			if d := s.display[a.ID]; d != "" {
+				s.sequence[a.ID] = d
+			}
+			if all := s.displayAll[a.ID]; all != "" {
+				s.sequences[a.ID] = all
+			}
+			continue
+		}
+		if lead == "" {
+			continue
+		}
+		if a.ID == literalID {
+			both := lead + " " + lead
+			s.sequence[a.ID] = both
+			s.sequences[a.ID] = both
+			continue
+		}
+		if key := s.display[a.ID]; key != "" {
+			s.sequence[a.ID] = lead + " " + key
+		}
+		if chords := sendable[a.ID]; len(chords) > 0 {
+			parts := make([]string, len(chords))
+			for i, c := range chords {
+				parts[i] = lead + " " + Format(c)
+			}
+			s.sequences[a.ID] = strings.Join(parts, ", ")
+		}
+	}
+	return s
+}
+
+// snapshotLocked returns a lightweight read-only view with an unlocked mutex for Refuse predicates while m.mu is held. It publishes
+// m's own display snapshot too, so a predicate that asks m itself for displays finds them without waiting on m.mu. Every caller takes
+// its first snapshot before it changes anything, so those displays are the ones from before the change.
 func (m *Map) snapshotLocked() *Map {
 	byChord := m.byChord
 	if byChord == nil {
 		byChord = m.buildChordMapLocked()
 	}
-	return &Map{
+	snap := &Map{
 		actions:    m.actions,
 		index:      m.index,
 		binds:      m.binds,
@@ -106,6 +192,8 @@ func (m *Map) snapshotLocked() *Map {
 		vi:         m.vi,
 		version:    m.version,
 	}
+	snap.shown.Store(m.shownLocked())
+	return snap
 }
 
 // ChangedMsg notifies cards to refresh keybindings after a map update.
@@ -114,7 +202,7 @@ type ChangedMsg struct{}
 // Default returns a Map populated with all built-in actions at their default chords.
 func Default() *Map {
 	m := &Map{index: map[string]int{}, binds: map[string][]string{}}
-	for _, a := range registry {
+	for _, a := range registry() {
 		m.Register(a)
 	}
 	return m
@@ -126,7 +214,7 @@ func AddContext(name, doc string) error {
 		return errors.New("keys: context name and description are required")
 	}
 	contextMu.Lock()
-	ContextDocs[name] = doc
+	contextDocs()[name] = doc
 	contextMu.Unlock()
 	return nil
 }
@@ -149,18 +237,19 @@ func Button(chord string) bool {
 	return err == nil && p.mods == 0 && p.name == "" && p.r >= '0' && p.r <= '9'
 }
 
-// osReserved lists shortcuts owned by the OS or terminal emulator.
-var osReserved = map[string]bool{
-	"super+c": true, "super+v": true, "super+x": true, "super+q": true,
-	"super+w": true, "super+t": true, "super+n": true, "super+h": true,
-	"super+m": true, "super+tab": true,
-	"alt+f4": true, "alt+tab": true,
-	"ctrl+shift+c": true, "ctrl+shift+v": true,
+// osReserved reports whether chord is a shortcut owned by the OS or terminal emulator.
+func osReserved(chord string) bool {
+	switch chord {
+	case "super+c", "super+v", "super+x", "super+q", "super+w", "super+t", "super+n", "super+h", "super+m", "super+tab", "alt+f4", "alt+tab",
+		"ctrl+shift+c", "ctrl+shift+v":
+		return true
+	}
+	return false
 }
 
 // barred reports why chord cannot be bound in context, or empty string if allowed.
 func barred(context, chord string) string {
-	if osReserved[chord] {
+	if osReserved(chord) {
 		return "reserved by the operating system or terminal"
 	}
 	if context != Leader && Button(chord) {
@@ -369,46 +458,14 @@ func (m *Map) First(id string) string {
 	return ""
 }
 
-// Display returns the first sendable chord for id formatted for legends, cached until bindings change.
+// Display returns the first sendable chord for id formatted for legends, without locking once the display snapshot is built.
 func (m *Map) Display(id string) string {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-	return m.displayLocked(id)
+	return m.displays().display[id]
 }
 
-func (m *Map) displayLocked(id string) string {
-	m.shown.Lock()
-	if text, known := m.shown.display[id]; known {
-		m.shown.Unlock()
-		return text
-	}
-	m.shown.Unlock()
-	text := ""
-	if c := m.sendableLocked(id); len(c) > 0 {
-		text = Format(c[0])
-	}
-	m.shown.Lock()
-	if m.shown.display == nil {
-		m.shown.display = map[string]string{}
-	}
-	m.shown.display[id] = text
-	m.shown.Unlock()
-	return text
-}
-
-// DisplayAll returns all sendable chords for id formatted and space-separated.
+// DisplayAll returns all sendable chords for id formatted and space-separated, without locking once the display snapshot is built.
 func (m *Map) DisplayAll(id string) string {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-	return m.displayAllLocked(id)
-}
-
-func (m *Map) displayAllLocked(id string) string {
-	out := []string{}
-	for _, c := range m.sendableLocked(id) {
-		out = append(out, Format(c))
-	}
-	return strings.Join(out, " ")
+	return m.displays().displayAll[id]
 }
 
 // SetShiftApart sets whether the terminal distinguishes ctrl+shift+letter from ctrl+letter.
@@ -577,6 +634,7 @@ func (m *Map) Set(id string, chords []string) error {
 	if err := m.setLocked(id, chords); err != nil {
 		return err
 	}
+	m.refused = slices.DeleteFunc(m.refused, func(r Refusal) bool { return r.Action == id })
 	m.changedLocked()
 	return nil
 }
@@ -628,6 +686,7 @@ func (m *Map) Add(id, chord string) error {
 	if err := m.setLocked(id, append(m.keysLocked(id), chord)); err != nil {
 		return err
 	}
+	m.refused = slices.DeleteFunc(m.refused, func(r Refusal) bool { return r.Action == id })
 	m.changedLocked()
 	return nil
 }
@@ -646,6 +705,7 @@ func (m *Map) Reset(id string) error {
 	if err := m.setLocked(id, a.Default); err != nil {
 		return err
 	}
+	m.refused = slices.DeleteFunc(m.refused, func(r Refusal) bool { return r.Action == id })
 	m.changedLocked()
 	return nil
 }
@@ -761,37 +821,65 @@ func (m *Map) InContexts(contexts []string) []Action {
 	return out
 }
 
-var modOrder = []string{"ctrl", "alt", "shift", "super", "hyper"}
+// modOrder lists the canonical modifier names in chord order with their key modifier bits.
+var modOrder = [...]struct {
+	name string
+	bit  tea.KeyMod
+}{{"ctrl", tea.ModCtrl}, {"alt", tea.ModAlt}, {"shift", tea.ModShift}, {"super", tea.ModSuper}, {"hyper", tea.ModHyper}}
 
-var modBits = map[string]tea.KeyMod{"ctrl": tea.ModCtrl, "alt": tea.ModAlt, "shift": tea.ModShift, "super": tea.ModSuper, "hyper": tea.ModHyper}
-
-// modAliases maps modifier aliases to canonical names (meta maps to alt).
-var modAliases = map[string]string{"control": "ctrl", "c": "ctrl", "option": "alt", "opt": "alt", "a": "alt", "s": "shift", "cmd": "super", "win": "super", "logo": "super", "mod": "alt", "meta": "alt", "m": "alt"}
-
-var special = map[string]rune{
-	"enter": tea.KeyEnter, "tab": tea.KeyTab, "backspace": tea.KeyBackspace, "esc": tea.KeyEscape, "space": tea.KeySpace,
-	"up": tea.KeyUp, "down": tea.KeyDown, "left": tea.KeyLeft, "right": tea.KeyRight, "insert": tea.KeyInsert, "delete": tea.KeyDelete,
-	"pgup": tea.KeyPgUp, "pgdown": tea.KeyPgDown, "home": tea.KeyHome, "end": tea.KeyEnd, "begin": tea.KeyBegin, "find": tea.KeyFind, "select": tea.KeySelect,
-	"menu": tea.KeyMenu, "pause": tea.KeyPause, "printscreen": tea.KeyPrintScreen,
-	"f1": tea.KeyF1, "f2": tea.KeyF2, "f3": tea.KeyF3, "f4": tea.KeyF4, "f5": tea.KeyF5, "f6": tea.KeyF6, "f7": tea.KeyF7, "f8": tea.KeyF8, "f9": tea.KeyF9, "f10": tea.KeyF10, "f11": tea.KeyF11, "f12": tea.KeyF12,
-	"f13": tea.KeyF13, "f14": tea.KeyF14, "f15": tea.KeyF15, "f16": tea.KeyF16, "f17": tea.KeyF17, "f18": tea.KeyF18, "f19": tea.KeyF19, "f20": tea.KeyF20, "f21": tea.KeyF21, "f22": tea.KeyF22, "f23": tea.KeyF23, "f24": tea.KeyF24,
+// modBit returns the key modifier bit of the canonical modifier name, or false if name is not one.
+func modBit(name string) (tea.KeyMod, bool) {
+	for _, m := range modOrder {
+		if m.name == name {
+			return m.bit, true
+		}
+	}
+	return 0, false
 }
 
-var keyAliases = map[string]string{"escape": "esc", "return": "enter", "pgdn": "pgdown", "pagedown": "pgdown", "pageup": "pgup", "del": "delete", "ins": "insert", "bs": "backspace", "spc": "space", "plus": "+", "minus": "-", "comma": ",", "period": ".", "slash": "/", "backslash": "\\", "equal": "=", "equals": "="}
+// modAliases maps modifier aliases to canonical names (meta maps to alt), built on first use.
+var modAliases = sync.OnceValue(func() map[string]string {
+	return map[string]string{"control": "ctrl", "c": "ctrl", "option": "alt", "opt": "alt", "a": "alt", "s": "shift", "cmd": "super",
+		"win": "super", "logo": "super", "mod": "alt", "meta": "alt", "m": "alt"}
+})
 
-// keypad maps keypad key codes to their primary equivalents.
-var keypad = map[rune]rune{tea.KeyKpEnter: tea.KeyEnter, tea.KeyKpUp: tea.KeyUp, tea.KeyKpDown: tea.KeyDown, tea.KeyKpLeft: tea.KeyLeft, tea.KeyKpRight: tea.KeyRight, tea.KeyKpPgUp: tea.KeyPgUp, tea.KeyKpPgDown: tea.KeyPgDown, tea.KeyKpHome: tea.KeyHome, tea.KeyKpEnd: tea.KeyEnd, tea.KeyKpInsert: tea.KeyInsert, tea.KeyKpDelete: tea.KeyDelete, tea.KeyKpBegin: tea.KeyBegin, tea.KeyKpEqual: '=', tea.KeyKpMultiply: '*', tea.KeyKpPlus: '+', tea.KeyKpComma: ',', tea.KeyKpMinus: '-', tea.KeyKpDecimal: '.', tea.KeyKpDivide: '/', tea.KeyKp0: '0', tea.KeyKp1: '1', tea.KeyKp2: '2', tea.KeyKp3: '3', tea.KeyKp4: '4', tea.KeyKp5: '5', tea.KeyKp6: '6', tea.KeyKp7: '7', tea.KeyKp8: '8', tea.KeyKp9: '9'}
+// special maps named keys to their key codes, built on first use.
+var special = sync.OnceValue(func() map[string]rune {
+	return map[string]rune{
+		"enter": tea.KeyEnter, "tab": tea.KeyTab, "backspace": tea.KeyBackspace, "esc": tea.KeyEscape, "space": tea.KeySpace,
+		"up": tea.KeyUp, "down": tea.KeyDown, "left": tea.KeyLeft, "right": tea.KeyRight, "insert": tea.KeyInsert, "delete": tea.KeyDelete,
+		"pgup": tea.KeyPgUp, "pgdown": tea.KeyPgDown, "home": tea.KeyHome, "end": tea.KeyEnd, "begin": tea.KeyBegin, "find": tea.KeyFind, "select": tea.KeySelect,
+		"menu": tea.KeyMenu, "pause": tea.KeyPause, "printscreen": tea.KeyPrintScreen,
+		"f1": tea.KeyF1, "f2": tea.KeyF2, "f3": tea.KeyF3, "f4": tea.KeyF4, "f5": tea.KeyF5, "f6": tea.KeyF6, "f7": tea.KeyF7, "f8": tea.KeyF8, "f9": tea.KeyF9, "f10": tea.KeyF10, "f11": tea.KeyF11, "f12": tea.KeyF12,
+		"f13": tea.KeyF13, "f14": tea.KeyF14, "f15": tea.KeyF15, "f16": tea.KeyF16, "f17": tea.KeyF17, "f18": tea.KeyF18, "f19": tea.KeyF19, "f20": tea.KeyF20, "f21": tea.KeyF21, "f22": tea.KeyF22, "f23": tea.KeyF23, "f24": tea.KeyF24,
+	}
+})
 
-var specialNames = func() map[rune]string {
+// keyAliases maps key name aliases to canonical key names, built on first use.
+var keyAliases = sync.OnceValue(func() map[string]string {
+	return map[string]string{"escape": "esc", "return": "enter", "pgdn": "pgdown", "pagedown": "pgdown", "pageup": "pgup", "del": "delete",
+		"ins": "insert", "bs": "backspace", "spc": "space", "plus": "+", "minus": "-", "comma": ",", "period": ".", "slash": "/",
+		"backslash": "\\", "equal": "=", "equals": "="}
+})
+
+// keypad maps keypad key codes to their primary equivalents, built on first use.
+var keypad = sync.OnceValue(func() map[rune]rune {
+	return map[rune]rune{tea.KeyKpEnter: tea.KeyEnter, tea.KeyKpUp: tea.KeyUp, tea.KeyKpDown: tea.KeyDown, tea.KeyKpLeft: tea.KeyLeft, tea.KeyKpRight: tea.KeyRight, tea.KeyKpPgUp: tea.KeyPgUp, tea.KeyKpPgDown: tea.KeyPgDown, tea.KeyKpHome: tea.KeyHome, tea.KeyKpEnd: tea.KeyEnd, tea.KeyKpInsert: tea.KeyInsert, tea.KeyKpDelete: tea.KeyDelete, tea.KeyKpBegin: tea.KeyBegin, tea.KeyKpEqual: '=', tea.KeyKpMultiply: '*', tea.KeyKpPlus: '+', tea.KeyKpComma: ',', tea.KeyKpMinus: '-', tea.KeyKpDecimal: '.', tea.KeyKpDivide: '/', tea.KeyKp0: '0', tea.KeyKp1: '1', tea.KeyKp2: '2', tea.KeyKp3: '3', tea.KeyKp4: '4', tea.KeyKp5: '5', tea.KeyKp6: '6', tea.KeyKp7: '7', tea.KeyKp8: '8', tea.KeyKp9: '9'}
+})
+
+// specialNames maps key codes back to their key names, built on first use.
+var specialNames = sync.OnceValue(func() map[rune]string {
 	out := map[rune]string{}
-	for n, r := range special {
+	for n, r := range special() {
 		out[r] = n
 	}
 	return out
-}()
+})
 
-// shifted maps US keyboard symbols to their shifted characters.
-var shifted = map[rune]rune{'`': '~', '1': '!', '2': '@', '3': '#', '4': '$', '5': '%', '6': '^', '7': '&', '8': '*', '9': '(', '0': ')', '-': '_', '=': '+', '[': '{', ']': '}', '\\': '|', ';': ':', '\'': '"', ',': '<', '.': '>', '/': '?'}
+// shifted maps US keyboard symbols to their shifted characters, built on first use.
+var shifted = sync.OnceValue(func() map[rune]rune {
+	return map[rune]rune{'`': '~', '1': '!', '2': '@', '3': '#', '4': '$', '5': '%', '6': '^', '7': '&', '8': '*', '9': '(', '0': ')', '-': '_', '=': '+', '[': '{', ']': '}', '\\': '|', ';': ':', '\'': '"', ',': '<', '.': '>', '/': '?'}
+})
 
 // parts holds a parsed chord's modifiers, named key, or rune.
 type parts struct {
@@ -812,7 +900,7 @@ func canon(mods tea.KeyMod, name string, r rune) string {
 			r = unicode.ToLower(r)
 			mods |= tea.ModShift
 		case mods&tea.ModShift != 0 && !unicode.IsLetter(r):
-			if s, ok := shifted[r]; ok {
+			if s, ok := shifted()[r]; ok {
 				r = s
 				mods &^= tea.ModShift
 			}
@@ -820,8 +908,8 @@ func canon(mods tea.KeyMod, name string, r rune) string {
 	}
 	var sb strings.Builder
 	for _, m := range modOrder {
-		if mods&modBits[m] != 0 {
-			sb.WriteString(m)
+		if mods&m.bit != 0 {
+			sb.WriteString(m.name)
 			sb.WriteByte('+')
 		}
 	}
@@ -869,12 +957,13 @@ func parse(s string) (parts, error) {
 		key = fields[len(fields)-1]
 		fields = fields[:len(fields)-1]
 	}
+	aliases := modAliases()
 	for _, f := range fields {
 		m := strings.ToLower(strings.TrimSpace(f))
-		if a, ok := modAliases[m]; ok {
+		if a, ok := aliases[m]; ok {
 			m = a
 		}
-		bit, ok := modBits[m]
+		bit, ok := modBit(m)
 		if !ok {
 			return parts{}, fmt.Errorf("keys: %q is not a modifier in %q", f, raw)
 		}
@@ -884,7 +973,7 @@ func parse(s string) (parts, error) {
 	if key == "" {
 		return parts{}, fmt.Errorf("keys: %q is not a key", raw)
 	}
-	if a, ok := keyAliases[strings.ToLower(key)]; ok {
+	if a, ok := keyAliases()[strings.ToLower(key)]; ok {
 		key = a
 	}
 	runes := []rune(key)
@@ -896,7 +985,7 @@ func parse(s string) (parts, error) {
 		return p, nil
 	}
 	name := strings.ToLower(key)
-	if _, ok := special[name]; !ok {
+	if _, ok := special()[name]; !ok {
 		return parts{}, fmt.Errorf("keys: unknown key %q in %q", key, raw)
 	}
 	p.name = name
@@ -906,12 +995,13 @@ func parse(s string) (parts, error) {
 // Chords returns all candidate canonical chords for a KeyPressMsg.
 func Chords(msg tea.KeyPressMsg) []string {
 	var out []string
+	pad, names := keypad(), specialNames()
 	add := func(mods tea.KeyMod, code rune) {
-		if k, ok := keypad[code]; ok {
+		if k, ok := pad[code]; ok {
 			code = k
 		}
 		var c string
-		if name, ok := specialNames[code]; ok {
+		if name, ok := names[code]; ok {
 			c = canon(mods, name, 0)
 		} else if unicode.IsPrint(code) && code != ' ' {
 			c = canon(mods, "", code)
@@ -950,10 +1040,10 @@ func Unshifted(msg tea.KeyPressMsg) (tea.KeyPressMsg, bool) {
 		return msg, false
 	}
 	code := msg.Code
-	if k, ok := keypad[code]; ok {
+	if k, ok := keypad()[code]; ok {
 		code = k
 	}
-	if _, named := specialNames[code]; !named {
+	if _, named := specialNames()[code]; !named {
 		return msg, false
 	}
 	msg.Code = code
@@ -994,7 +1084,7 @@ func Press(chord string) tea.KeyPressMsg {
 	p, _ = parse(canon(p.mods, p.name, p.r))
 	typed := p.mods&^tea.ModShift == 0
 	if p.name != "" {
-		k := tea.KeyPressMsg{Code: special[p.name], Mod: p.mods}
+		k := tea.KeyPressMsg{Code: special()[p.name], Mod: p.mods}
 		if p.name == "space" && typed {
 			k.Text = " "
 		}

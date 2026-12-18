@@ -21,12 +21,25 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// platformTitle is the section heading for macOS-specific checks.
-const platformTitle = "macOS"
+// platformTitle returns the section heading for macOS-specific checks.
+func platformTitle() string { return "macOS" }
 
-// sharedKinds maps statfs filesystem types that lack reliable cross-host SQLite locking.
-var sharedKinds = map[string]string{"nfs": "network (NFS)", "smbfs": "network (SMB)", "afpfs": "network (AFP)", "webdav": "network (WebDAV)",
-	"macfuse": "FUSE (such as sshfs)", "osxfuse": "FUSE (such as sshfs)"}
+// sharedKind describes the statfs filesystem type kind when it lacks reliable cross-host SQLite locking, or returns "".
+func sharedKind(kind string) string {
+	switch kind {
+	case "nfs":
+		return "network (NFS)"
+	case "smbfs":
+		return "network (SMB)"
+	case "afpfs":
+		return "network (AFP)"
+	case "webdav":
+		return "network (WebDAV)"
+	case "macfuse", "osxfuse":
+		return "FUSE (such as sshfs)"
+	}
+	return ""
+}
 
 // volumeID returns a stable identifier for the mounted filesystem hosting path.
 func volumeID(path string) string {
@@ -48,7 +61,7 @@ func Shared(path string) string {
 	if unix.Statfs(path, &stat) != nil {
 		return ""
 	}
-	return sharedKinds[unix.ByteSliceToString(stat.Fstypename[:])]
+	return sharedKind(unix.ByteSliceToString(stat.Fstypename[:]))
 }
 
 // layered is always false on macOS.

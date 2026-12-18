@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/rs/zerolog/log"
 
@@ -20,7 +21,9 @@ import (
 )
 
 // Matches room:<room_id> or room:<room_id>@<profile>
-var seat = regexp.MustCompile(`^([A-Za-z0-9][A-Za-z0-9._:-]*)(?:@([A-Za-z0-9_-]+))?$`)
+var seat = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^([A-Za-z0-9][A-Za-z0-9._:-]*)(?:@([A-Za-z0-9_-]+))?$`)
+})
 
 // Delivers runner job results as messages to locally hosted rooms; @mentions trigger member replies, while failure notices trigger none.
 type deliverer struct {
@@ -40,7 +43,7 @@ func (d deliverer) Targets(*config.Config) []runner.Target {
 
 // Parses a room delivery target into room ID and optional profile name.
 func (d deliverer) parse(cfg *config.Config, rest string) (string, string, error) {
-	match := seat.FindStringSubmatch(strings.TrimSpace(rest))
+	match := seat().FindStringSubmatch(strings.TrimSpace(rest))
 	if match == nil {
 		return "", "", fmt.Errorf("%s is not a valid room target. Use room:<room id>, or room:<room id>@<profile> for a room "+
 			"where that profile is a member.", strconv.Quote("room:"+rest))

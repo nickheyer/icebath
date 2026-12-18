@@ -61,23 +61,26 @@ const (
 	failed   = "error"
 )
 
-var capabilities = map[string]any{
-	"window": map[string]any{"workDoneProgress": true},
-	"workspace": map[string]any{"configuration": true, "workspaceFolders": true,
-		"didChangeWatchedFiles": map[string]any{"dynamicRegistration": true}, "diagnostics": map[string]any{"refreshSupport": false}},
-	"textDocument": map[string]any{
-		"synchronization": map[string]any{"dynamicRegistration": false, "didOpen": true, "didChange": true, "didSave": true, "willSave": false,
-			"willSaveWaitUntil": false},
-		"diagnostic": map[string]any{"dynamicRegistration": true, "relatedDocumentSupport": true},
-		"publishDiagnostics": map[string]any{"relatedInformation": true, "tagSupport": map[string]any{"valueSet": []int{1, 2}}, "versionSupport": true,
-			"codeDescriptionSupport": true, "dataSupport": false},
-		"hover":          map[string]any{"contentFormat": []string{"markdown", "plaintext"}},
-		"definition":     map[string]any{"linkSupport": true},
-		"references":     map[string]any{},
-		"documentSymbol": map[string]any{"hierarchicalDocumentSymbolSupport": true},
-	},
-	"general": map[string]any{"positionEncodings": []string{"utf-16"}},
-}
+// capabilities are the client capabilities sent in the initialize request, built on first use.
+var capabilities = sync.OnceValue(func() map[string]any {
+	return map[string]any{
+		"window": map[string]any{"workDoneProgress": true},
+		"workspace": map[string]any{"configuration": true, "workspaceFolders": true,
+			"didChangeWatchedFiles": map[string]any{"dynamicRegistration": true}, "diagnostics": map[string]any{"refreshSupport": false}},
+		"textDocument": map[string]any{
+			"synchronization": map[string]any{"dynamicRegistration": false, "didOpen": true, "didChange": true, "didSave": true, "willSave": false,
+				"willSaveWaitUntil": false},
+			"diagnostic": map[string]any{"dynamicRegistration": true, "relatedDocumentSupport": true},
+			"publishDiagnostics": map[string]any{"relatedInformation": true, "tagSupport": map[string]any{"valueSet": []int{1, 2}},
+				"versionSupport": true, "codeDescriptionSupport": true, "dataSupport": false},
+			"hover":          map[string]any{"contentFormat": []string{"markdown", "plaintext"}},
+			"definition":     map[string]any{"linkSupport": true},
+			"references":     map[string]any{},
+			"documentSymbol": map[string]any{"hierarchicalDocumentSymbolSupport": true},
+		},
+		"general": map[string]any{"positionEncodings": []string{"utf-16"}},
+	}
+})
 
 // launch specifies the command and environment used to start an LSP server.
 type launch struct {
@@ -658,7 +661,7 @@ func (c *client) initialize(ctx context.Context) error {
 		return err
 	}
 	params := map[string]any{"rootUri": uri, "rootPath": c.root, "processId": os.Getpid(), "workspaceFolders": folders,
-		"initializationOptions": c.init, "capabilities": capabilities}
+		"initializationOptions": c.init, "capabilities": capabilities()}
 	result, err := within(ctx, initializeTimeout, func(ctx context.Context) (json.RawMessage, error) { return c.request(ctx, "initialize", params) })
 	if err != nil {
 		return err

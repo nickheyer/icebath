@@ -603,7 +603,7 @@ func (c *Composer) Revision() int { return c.revision }
 // from the server, so escape sequences, control and bidirectional characters are removed before it is drawn, and a suggestion that
 // spans lines is dropped.
 func (c *Composer) SetSuggestion(suffix string) {
-	suffix = term.StripToolMetadata(term.SanitizeDisplay(suffix))
+	suffix = term.CleanText(suffix)
 	if strings.ContainsAny(suffix, "\n\r") {
 		suffix = ""
 	}
@@ -1705,7 +1705,7 @@ func (c *Composer) attach(path string) tea.Cmd {
 	}
 	path = fsx.ExpandHome(path)
 	ext := strings.ToLower(filepath.Ext(filepath.Clean(path)))
-	if !filedrop.ImageExtensions[ext] || ext == ".svg" {
+	if !filedrop.ImageExtensions()[ext] || ext == ".svg" {
 		return wm.Notify(lang.T("Choose a PNG, JPEG, GIF, WebP, BMP, TIFF, ICO, AVIF or HEIC image."), wm.Warn)
 	}
 	c.readSeq++

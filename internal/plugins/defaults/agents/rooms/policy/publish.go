@@ -178,7 +178,7 @@ func Continue(found room.Room, pause room.Pause) (room.Draft, error) {
 		return room.Draft{}, refused("This discussion is not paused, so there is nothing to continue.")
 	case pause.Grants >= room.MaxContinues:
 		return room.Draft{}, refused("This discussion was already continued %d times, which is the limit.", room.MaxContinues)
-	case !messageShape.MatchString(pause.Discussion) || !shaped(pause.Thread):
+	case !messageShape().MatchString(pause.Discussion) || !shaped(pause.Thread):
 		return room.Draft{}, refused("%s is not a valid room discussion ID. A discussion ID comes from its opening message.",
 			pause.Discussion)
 	}

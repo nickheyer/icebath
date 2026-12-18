@@ -445,13 +445,6 @@ func (s *Store) batch(ctx context.Context, target string, ops []Op, commit bool)
 	if len(ops) == 0 {
 		return Result{Problem: Invalid, Detail: "operations"}, nil
 	}
-	for i, op := range ops {
-		if op.Action == OpAdd {
-			if pattern := s.Threat(op.Content); pattern != "" {
-				return Result{Problem: Flagged, At: i + 1, Action: op.Action, Detail: pattern}, nil
-			}
-		}
-	}
 	path := s.Path(target)
 	limit := s.Limit(target)
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
@@ -520,6 +513,9 @@ func (s *Store) apply(working *[]string, op Op, out *Result, at int) Result {
 		if content == "" {
 			return Result{Problem: Invalid, Detail: "content"}
 		}
+		if pattern := s.Threat(content); pattern != "" {
+			return Result{Problem: Flagged, Detail: pattern}
+		}
 		if !slices.Contains(*working, content) {
 			*working = append(*working, content)
 			out.Added = append(out.Added, content)
@@ -584,7 +580,7 @@ func (s *Store) apply(working *[]string, op Op, out *Result, at int) Result {
 	if patched == entry {
 		return Result{Problem: Unchanged, Old: old}
 	}
-	if pattern := s.Threat(patched); pattern != "" {
+	if pattern := s.Threat(patched); pattern != "" && s.Threat(entry) == "" {
 		return Result{Problem: Flagged, Detail: pattern}
 	}
 	(*working)[index] = patched
@@ -612,16 +608,18 @@ func occurrences(text, span string) int {
 }
 
 // folds normalizes smart quotes and dashes to ASCII equivalents for fuzzy matching.
-var folds = map[rune]rune{
-	'"': '\'', '`': '\'', 0x2018: '\'', 0x2019: '\'', 0x201a: '\'', 0x201b: '\'', 0x201c: '\'', 0x201d: '\'', 0x201e: '\'', 0x201f: '\'',
-	0x2010: '-', 0x2011: '-', 0x2012: '-', 0x2013: '-', 0x2014: '-', 0x2015: '-', 0x2212: '-',
-}
+var folds = sync.OnceValue(func() map[rune]rune {
+	return map[rune]rune{
+		'"': '\'', '`': '\'', 0x2018: '\'', 0x2019: '\'', 0x201a: '\'', 0x201b: '\'', 0x201c: '\'', 0x201d: '\'', 0x201e: '\'', 0x201f: '\'',
+		0x2010: '-', 0x2011: '-', 0x2012: '-', 0x2013: '-', 0x2014: '-', 0x2015: '-', 0x2212: '-',
+	}
+})
 
 // fold normalizes quotes, dashes, and whitespace for fallback substring matching.
 func fold(text string) string {
 	text = strings.ReplaceAll(text, `\n`, " ")
 	return strs.Line(strings.Map(func(r rune) rune {
-		if f, ok := folds[r]; ok {
+		if f, ok := folds()[r]; ok {
 			return f
 		}
 		return r
@@ -637,6 +635,7 @@ func foldSpans(text string) (string, []int, []int) {
 		hasWord, pendingSpace bool
 		spaceStart, spaceEnd  int
 	)
+	folded := folds()
 	for i := 0; i < len(text); {
 		if i+2 <= len(text) && text[i] == '\\' && text[i+1] == 'n' {
 			if hasWord {
@@ -665,7 +664,7 @@ func foldSpans(text string) (string, []int, []int) {
 			ends = append(ends, spaceEnd)
 			pendingSpace = false
 		}
-		if f, ok := folds[r]; ok {
+		if f, ok := folded[r]; ok {
 			r = f
 		}
 		n := utf8.EncodeRune(tmp[:], r)

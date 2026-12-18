@@ -78,3 +78,13 @@ func TestResamplerGuardsInvalidRates(t *testing.T) {
 		t.Fatalf("48k->16k resampled length = %d, want 100", len(down))
 	}
 }
+
+// A silencedetect report gives the middle of each silence, a silence starting before the audio counting from zero.
+func TestSilenceMidpointsAreRead(t *testing.T) {
+	report := "[silencedetect @ 0x1] silence_start: 1\n[silencedetect @ 0x1] silence_end: 3 | silence_duration: 2\n" +
+		"[silencedetect @ 0x1] silence_start: -0.5\n[silencedetect @ 0x1] silence_end: 1.5 | silence_duration: 2\n"
+	got := midpoints(report)
+	if len(got) != 2 || got[0] != 2 || got[1] != 0.75 {
+		t.Errorf("midpoints = %v, want [2 0.75]", got)
+	}
+}

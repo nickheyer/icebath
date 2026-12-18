@@ -132,6 +132,9 @@ func makeVideo(ctx context.Context, job *generation.Job, request generation.Vide
 		if status, ok := errors.AsType[*statusError](err); ok && status.Status == http.StatusTooManyRequests {
 			return call.Fail(limited(call.Model, status), "rate_limited")
 		}
+		if errors.Is(err, context.DeadlineExceeded) {
+			return call.Fail("FAL request timed out: "+err.Error(), "timeout")
+		}
 		return call.Fail(fmt.Sprintf("FAL video generation failed: %v", err), "api_error")
 	}
 	video, address := videoOf(result)

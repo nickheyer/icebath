@@ -13,10 +13,10 @@ func registerCli(registry *providercli.Registry) {
 	registry.Register(signins{})
 }
 
-// SignIns registers the attended GitHub device-code sign-in flow and notes env vars shared with git.
+// SignIns registers the attended GitHub device-code sign-in flow and the Copilot CLI program account.
 func (signins) SignIns() []credentials.SignIn {
 	way := copilotcredentials.SignIn
 	way.Attended = true
 	way.Shared = map[string]string{githubcopilotconfig.GitHubTokenEnv: "also used by git", githubcopilotconfig.GHTokenEnv: "also used by git"}
-	return []credentials.SignIn{way}
+	return []credentials.SignIn{way, copilotcredentials.Program}
 }

@@ -144,7 +144,7 @@ func TestRefusedRefreshTellsServerTextSafely(t *testing.T) {
 	}
 	session := refusedWith(t, mcp.MethodEventsSubscribe, events.CodeForbidden, "denied\ntoken=secretvalue"+hiddenOrder)
 	out := logged(t)
-	if due := p.renew(t.Context(), newServer(p, &spec{Name: "srv", Timeout: 5 * time.Second}), session, router, sub.Route); !due.Equal(events.Never) {
+	if due := p.renew(t.Context(), newServer(p, &spec{Name: "srv", Timeout: 5 * time.Second}), session, router, sub.Route); !due.Equal(events.Never()) {
 		t.Errorf("renew returned due %v, want Never", due)
 	}
 	if m.Subscriptions(cfg).Subscriptions[sub.Route] != nil || len(r.names()) != 0 {

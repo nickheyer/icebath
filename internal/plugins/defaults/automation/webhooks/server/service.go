@@ -36,16 +36,18 @@ type Service struct {
 	groups *coalescer
 
 	mu sync.Mutex
-	// public is the shared HTTP listener, publicAddr is its bound socket address, boundWanted is the wanted setting it bound for,
+	// public is the shared HTTP listener, bound is its socket address, boundFor is the wanted setting it bound for,
 	// and lease releases its lock when this process owns the listener.
-	public      *http.Server
-	publicAddr  string
-	boundWanted string
-	lease       func()
+	public   *http.Server
+	bound    string
+	boundFor string
+	lease    func()
 	// inbox is this process's local HTTP server for active profile events; boxes maps each profile to its inbox lock release func.
 	inbox        *http.Server
 	inboxAddress string
 	boxes        map[string]func()
+	// replays tracks background held-event replay goroutines started by keep.
+	replays sync.WaitGroup
 	// pausing reports whether a profile is currently paused so incoming events can be queued until resumed.
 	pausing func(profile string) bool
 	// ingress lists the handlers chat apps publish for the shared listener, or nil when the gateway offers none.
@@ -79,7 +81,7 @@ type service struct {
 func Register(registry *server.Registry, cfg *config.Config, host *runner.Runner) *Service {
 	hooks := &Service{config: cfg, host: host, boxes: map[string]func(){}}
 	hooks.Registry.host = hooks
-	hooks.groups = newCoalescer(hooks.settled)
+	hooks.groups = newCoalescer(hooks.settle)
 	hooks.Register(posted{})
 	registry.Register(service{hooks: hooks})
 	return hooks
@@ -134,6 +136,7 @@ func (s service) Guards() map[string]string {
 	return map[string]string{webhooksv1connect.WebhooksServiceSaveProcedure: server.CanLower}
 }
 
+// invalid wraps err as an InvalidArgument Connect error unless it is already a Connect error.
 func invalid(err error) error {
 	if err == nil {
 		return nil
@@ -265,7 +268,7 @@ func (s service) check(ctx context.Context, cfg *config.Config, hook *Hook) erro
 		return errors.New("Unsigned webhooks cannot specify a signature scheme. Set Signature to Any or disable Unsigned.")
 	}
 	switch {
-	case !namePattern.MatchString(hook.Name):
+	case !namePattern().MatchString(hook.Name):
 		return fmt.Errorf("Invalid webhook name %q. Use lowercase letters, digits, hyphens, and underscores, starting with a letter or digit.", hook.Name)
 	case hook.Unsigned && !kind.Posted:
 		return fmt.Errorf("%s webhooks cannot accept unsigned events because icebath signs them.", kind.Title)

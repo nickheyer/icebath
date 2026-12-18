@@ -82,7 +82,7 @@ func signInEntra(p *credentials.Prompter) (credentials.Signed, error) {
 		}
 	}
 	e := environment(func(name string) (string, bool) {
-		if field, ok := overlay[name]; ok {
+		if field, ok := overlay()[name]; ok {
 			if value, _ := fields[field].(string); value != "" {
 				return value, true
 			}

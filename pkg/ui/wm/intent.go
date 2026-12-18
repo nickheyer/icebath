@@ -147,7 +147,7 @@ func toastLife(text string) time.Duration {
 // tray is open, silenced, or too narrow.
 func (m *Model) Toast(text string, level Level, ttl time.Duration) tea.Cmd {
 	// Strip terminal escapes, control characters, bidi overrides, and TAG runes, replacing tabs with spaces.
-	text = strings.TrimSpace(strings.ReplaceAll(term.StripToolMetadata(term.SanitizeDisplay(text)), "\t", " "))
+	text = strings.TrimSpace(strings.ReplaceAll(term.CleanText(text), "\t", " "))
 	if text == "" {
 		return nil
 	}

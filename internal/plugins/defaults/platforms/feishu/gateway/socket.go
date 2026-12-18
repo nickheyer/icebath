@@ -40,12 +40,14 @@ const (
 // Maximum webhook HTTP request body size.
 const maxPost = 4 << 20
 
-// refused maps permanent Feishu WebSocket refusal codes to user-actionable explanations.
-var refused = map[int]string{
-	403:        "the app is not permitted to open a WebSocket connection. Enable receiving events via long connection in the developer console",
-	514:        "Feishu rejected the app ID and secret",
-	1000040350: "the app reached its connection limit. Stop other processes using this app",
-}
+// refused returns the map from permanent Feishu WebSocket refusal codes to user-actionable explanations.
+var refused = sync.OnceValue(func() map[int]string {
+	return map[int]string{
+		403:        "the app is not permitted to open a WebSocket connection. Enable receiving events via long connection in the developer console",
+		514:        "Feishu rejected the app ID and secret",
+		1000040350: "the app reached its connection limit. Stop other processes using this app",
+	}
+})
 
 // frame represents a Feishu protobuf-encoded WebSocket frame.
 type frame struct {
@@ -189,7 +191,7 @@ func (b *bot) dial(ctx context.Context) (*websocket.Conn, socketSettings, error)
 	if err != nil {
 		return nil, socketSettings{}, fmt.Errorf("Failed to request Feishu WebSocket endpoint: %w (retrying).", err)
 	}
-	if why, ok := refused[answer.Code]; ok {
+	if why, ok := refused()[answer.Code]; ok {
 		return nil, socketSettings{}, &wire.Fatal{Err: fmt.Errorf("Feishu refused WebSocket connection: %s.", why)}
 	}
 	if answer.Code != 0 || answer.Data.URL == "" {

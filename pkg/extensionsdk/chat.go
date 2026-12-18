@@ -114,7 +114,7 @@ type ChatLater struct {
 
 func (l *ChatLater) Error() string {
 	if l == nil || l.Err == nil {
-		return "temporary chat failure"
+		return "The chat app is temporarily unavailable. Try again shortly."
 	}
 	return l.Err.Error()
 }

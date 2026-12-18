@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/rs/zerolog/log"
 )
@@ -17,8 +18,10 @@ var geminiKeys = []string{"type", "format", "title", "description", "nullable", 
 	"maximum"}
 
 // Structural keywords moved onto individual anyOf branches by type.
-var structural = map[string][]string{"array": {"items", "minItems", "maxItems"}, "object": {"properties", "required", "minProperties",
-	"maxProperties", "propertyOrdering"}}
+var structural = sync.OnceValue(func() map[string][]string {
+	return map[string][]string{"array": {"items", "minItems", "maxItems"}, "object": {"properties", "required", "minProperties",
+		"maxProperties", "propertyOrdering"}}
+})
 
 // enumText formats an enum entry as a string for Gemini, or returns false to drop it.
 func enumText(item any) (string, bool) {
@@ -147,8 +150,9 @@ func unionTypes(types []any, cleaned map[string]any) {
 		cleaned["type"] = kinds[0]
 	default:
 		moved := map[string]any{}
+		layouts := structural()
 		for _, kind := range []string{"array", "object"} {
-			for _, key := range structural[kind] {
+			for _, key := range layouts[kind] {
 				if v, ok := cleaned[key]; ok {
 					moved[key] = v
 					delete(cleaned, key)
@@ -161,7 +165,7 @@ func unionTypes(types []any, cleaned map[string]any) {
 			if outer, ok := cleaned["anyOf"]; ok {
 				branch["anyOf"] = outer
 			}
-			for _, key := range structural[kind] {
+			for _, key := range layouts[kind] {
 				if v, ok := moved[key]; ok {
 					branch[key] = v
 				}
@@ -301,21 +305,21 @@ func inlineRefs(node any, root map[string]any, budget *int, stack []string) (any
 }
 
 // Keywords that grammar-constrained servers and strict Responses endpoints can fail to compile.
-var ungrammatical = map[string]bool{"pattern": true, "format": true, "patternProperties": true}
+var ungrammatical = []string{"pattern", "format", "patternProperties"}
 
 // Keywords mapping property or definition names to subschemas.
-var named = map[string]bool{"properties": true, "$defs": true, "definitions": true, "dependentSchemas": true}
+var namedKeys = []string{"properties", "$defs", "definitions", "dependentSchemas"}
 
 // Keywords holding a single subschema or a slice of subschemas.
 var (
-	single = map[string]bool{"items": true, "additionalProperties": true, "not": true, "if": true, "then": true, "else": true,
-		"contains": true, "propertyNames": true, "additionalItems": true, "unevaluatedProperties": true, "unevaluatedItems": true}
-	several = map[string]bool{"allOf": true, "anyOf": true, "oneOf": true, "prefixItems": true}
+	single = []string{"items", "additionalProperties", "not", "if", "then", "else",
+		"contains", "propertyNames", "additionalItems", "unevaluatedProperties", "unevaluatedItems"}
+	several = []string{"allOf", "anyOf", "oneOf", "prefixItems"}
 )
 
 // Plain returns a copy of schema with regex and format keywords removed, and reports whether any changed.
 func Plain(schema map[string]any) (map[string]any, bool) {
-	return walked(schema, func(key string, _ any) bool { return ungrammatical[key] })
+	return walked(schema, func(key string, _ any) bool { return slices.Contains(ungrammatical, key) })
 }
 
 // Slashless returns a copy of schema without enum lists containing "/" values (unsupported by xAI grammars).
@@ -341,7 +345,7 @@ func walked(node map[string]any, leave func(key string, value any) bool) (map[st
 		case leave(key, value):
 			changed = true
 			continue
-		case named[key]:
+		case slices.Contains(namedKeys, key):
 			if schemas, ok := value.(map[string]any); ok {
 				copied := make(map[string]any, len(schemas))
 				for name, inner := range schemas {
@@ -354,13 +358,13 @@ func walked(node map[string]any, leave func(key string, value any) bool) (map[st
 				out[key] = copied
 				continue
 			}
-		case single[key]:
+		case slices.Contains(single, key):
 			if schema, ok := value.(map[string]any); ok {
 				kept, did := walked(schema, leave)
 				out[key], changed = kept, changed || did
 				continue
 			}
-		case several[key]:
+		case slices.Contains(several, key):
 			if list, ok := value.([]any); ok {
 				copied := make([]any, len(list))
 				for i, inner := range list {

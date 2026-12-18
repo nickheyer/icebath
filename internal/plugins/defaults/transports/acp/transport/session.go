@@ -9,7 +9,6 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -19,6 +18,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
 	"github.com/nickheyer/icebath/v2/internal/transport"
 	"github.com/nickheyer/icebath/v2/pkg/acp"
@@ -184,8 +184,8 @@ func start(_ context.Context, l launch) (*process, error) {
 	return p, nil
 }
 
-// protocolFlag matches the --acp option in --help output.
-var protocolFlag = regexp.MustCompile(`(?m)(?:^|[\s\[])--acp(?:[\s=\],]|$)`)
+// protocolFlag matches the --acp option in --help output, compiled on first use.
+var protocolFlag = lazyRegexp(`(?m)(?:^|[\s\[])--acp(?:[\s=\],]|$)`)
 
 // speaks probes --help once per binary when --acp is passed to verify the binary supports ACP.
 func (r *registrant) speaks(ctx context.Context, l launch) bool {
@@ -206,9 +206,19 @@ func (r *registrant) speaks(ctx context.Context, l launch) bool {
 	if err != nil {
 		return true
 	}
-	takes := protocolFlag.Match(help)
+	takes := protocolFlag().Match(help)
 	r.probed.Store(l.command, takes)
 	return takes
+}
+
+// openOptions configures an ACP subprocess session opened by registrant.open.
+type openOptions struct {
+	dir       string
+	files     bool
+	sessionID string
+	source    string
+	host      *provider.Session
+	fn        provider.StreamFunc
 }
 
 // session tracks a single ACP request/response connection to a subprocess.
@@ -217,15 +227,22 @@ type session struct {
 	cfg   *config.Config
 	route provider.Route
 	// Provider spec describing the binary and auth flow.
-	spec  provider.Spec
-	label string
-	l     launch
-	proc  *process
-	conn  *acp.Conn
-	state acp.SessionState
-	// File read/write capabilities granted to the ACP subprocess.
-	reads, writes bool
-	fn            provider.StreamFunc
+	spec      provider.Spec
+	label     string
+	sessionID string
+	source    string
+	host      *provider.Session
+	turnCtx   context.Context
+	l         launch
+	proc      *process
+	conn      *acp.Conn
+	state     acp.SessionState
+	// File read/write and terminal capabilities granted to the ACP subprocess.
+	reads, writes, terminals bool
+	fn                       provider.StreamFunc
+
+	termsMu sync.Mutex
+	terms   map[string]*acpTerminal
 
 	mu      sync.Mutex
 	text    strings.Builder
@@ -237,12 +254,11 @@ type session struct {
 	crash *transport.CrashError
 }
 
-// askedEdits lists edit-approval modes that require interactive confirmation via icebath tools.
+// askedEdits lists edit-approval modes that require confirmation through icebath approvals.
 var askedEdits = []string{toolsconfig.EditsAsk, toolsconfig.EditsWorkspace, toolsconfig.EditsSession}
 
-// open spawns the ACP subprocess, initializes the protocol handshake, and creates a session in dir.
-func (r *registrant) open(ctx context.Context, cfg *config.Config, route provider.Route, instance provider.Instance, dir string, files bool,
-	fn provider.StreamFunc) (*session, error) {
+// open spawns the ACP subprocess, initializes the protocol handshake, and creates a session in opts.dir.
+func (r *registrant) open(ctx context.Context, cfg *config.Config, route provider.Route, instance provider.Instance, opts openOptions) (*session, error) {
 	// Route-level command overrides the provider default.
 	command, args := route.Command, route.Args
 	if command == "" {
@@ -251,9 +267,12 @@ func (r *registrant) open(ctx context.Context, cfg *config.Config, route provide
 			return nil, err
 		}
 	}
-	s := &session{r: r, cfg: cfg, route: route, spec: instance.Spec, label: instance.Label(), reads: files,
-		writes: files && !slices.Contains(askedEdits, cfg.GetString(toolsconfig.EditApproval)), fn: fn,
-		l: launch{command: command, args: args, dir: dir, env: cfg.Environ()}}
+	s := &session{r: r, cfg: cfg, route: route, spec: instance.Spec, label: instance.Label(), sessionID: opts.sessionID,
+		source: opts.source, host: opts.host, turnCtx: ctx, reads: opts.files, fn: opts.fn, terms: map[string]*acpTerminal{},
+		l: launch{command: command, args: args, dir: opts.dir, env: cfg.Environ()}}
+	s.writes = opts.files && tools.Unusable(cfg, toolsconfig.EditApproval) == nil &&
+		(!slices.Contains(askedEdits, cfg.GetString(toolsconfig.EditApproval)) || s.canApprove())
+	s.terminals = opts.files && r.terminal != nil && s.canCommand()
 	if command == "" {
 		return nil, s.failed(provider.ErrInvalidRequest, "%s has no command configured. Set Command in the provider settings in /providers.", s.label)
 	}
@@ -275,12 +294,15 @@ func (r *registrant) open(ctx context.Context, cfg *config.Config, route provide
 	go s.conn.Serve(context.WithoutCancel(ctx))
 	var hello acp.InitializeResponse
 	if err := s.call(ctx, acp.MethodInitialize, acp.InitializeRequest{ProtocolVersion: acp.ProtocolVersion,
-		ClientCapabilities: &acp.ClientCapabilities{FS: &acp.FileSystemCapabilities{ReadTextFile: s.reads, WriteTextFile: s.writes}},
-		ClientInfo:         &acp.Implementation{Name: "icebath", Title: "icebath", Version: provider.Version()}}, &hello); err != nil {
+		ClientCapabilities: &acp.ClientCapabilities{
+			FS:       &acp.FileSystemCapabilities{ReadTextFile: s.reads, WriteTextFile: s.writes},
+			Terminal: s.terminals,
+		},
+		ClientInfo: &acp.Implementation{Name: "icebath", Title: "icebath", Version: provider.Version()}}, &hello); err != nil {
 		s.close()
 		return nil, err
 	}
-	if err := s.call(ctx, acp.MethodSessionNew, acp.SessionRequest{Cwd: dir, MCPServers: []acp.MCPServer{}}, &s.state); err != nil {
+	if err := s.call(ctx, acp.MethodSessionNew, acp.SessionRequest{Cwd: opts.dir, MCPServers: []acp.MCPServer{}}, &s.state); err != nil {
 		s.close()
 		return nil, err
 	}
@@ -378,13 +400,27 @@ func (s *session) crashed(err error) *transport.CrashError {
 	return s.crash
 }
 
-// close shuts down the ACP connection and subprocess.
+// close shuts down active client terminals, the ACP connection, and the subprocess.
 func (s *session) close() {
+	s.closeTerminals()
 	if s.conn != nil {
 		s.conn.Close()
 	}
 	if s.proc != nil {
 		s.proc.stop()
+	}
+}
+
+// requestContext derives a context canceled when either the ACP request ctx or the active turn ctx ends.
+func (s *session) requestContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	if s.turnCtx == nil {
+		return ctx, func() {}
+	}
+	derived, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(s.turnCtx, cancel)
+	return derived, func() {
+		stop()
+		cancel()
 	}
 }
 
@@ -430,11 +466,13 @@ func (s *session) Notification(_ context.Context, method string, params json.Raw
 	}
 }
 
-// Request handles ACP callbacks from the subprocess, denying tool permissions and scoping file access to the session directory.
-func (s *session) Request(_ context.Context, method string, params json.RawMessage) (any, error) {
+// Request handles ACP callbacks from the subprocess for tool permissions, session-scoped file access, and client terminals.
+func (s *session) Request(ctx context.Context, method string, params json.RawMessage) (any, error) {
+	reqCtx, cancel := s.requestContext(ctx)
+	defer cancel()
 	switch method {
 	case acp.MethodSessionRequestPermission:
-		return acp.RequestPermissionResponse{Outcome: acp.PermissionOutcome{Cancelled: true}}, nil
+		return s.requestPermission(reqCtx, params)
 	case acp.MethodFSReadTextFile:
 		if !s.reads {
 			return nil, &acp.Error{Code: acp.CodeMethodNotFound, Message: "File access is disabled while listing models."}
@@ -449,13 +487,38 @@ func (s *session) Request(_ context.Context, method string, params json.RawMessa
 		case !s.reads:
 			return nil, &acp.Error{Code: acp.CodeMethodNotFound, Message: "File access is disabled while listing models."}
 		case !s.writes:
-			return nil, &acp.Error{Code: acp.CodeMethodNotFound, Message: "File writes require approval; use the offered file tools instead."}
+			return nil, &acp.Error{Code: acp.CodeMethodNotFound, Message: "File writes require approval, which is not available in this session."}
 		}
 		var request acp.WriteTextFileRequest
 		if err := json.Unmarshal(params, &request); err != nil {
 			return nil, acp.InvalidParams(err.Error())
 		}
-		return struct{}{}, writeFile(s.cfg, s.r.tools, s.l.dir, request)
+		return struct{}{}, s.writeFile(reqCtx, request)
+	case acp.MethodTerminalCreate:
+		if !s.terminals {
+			return nil, acp.MethodNotFound(method)
+		}
+		return s.terminalCreate(reqCtx, params)
+	case acp.MethodTerminalOutput:
+		if !s.terminals {
+			return nil, acp.MethodNotFound(method)
+		}
+		return s.terminalOutput(reqCtx, params)
+	case acp.MethodTerminalWaitForExit:
+		if !s.terminals {
+			return nil, acp.MethodNotFound(method)
+		}
+		return s.terminalWaitForExit(reqCtx, params)
+	case acp.MethodTerminalKill:
+		if !s.terminals {
+			return nil, acp.MethodNotFound(method)
+		}
+		return s.terminalKill(reqCtx, params)
+	case acp.MethodTerminalRelease:
+		if !s.terminals {
+			return nil, acp.MethodNotFound(method)
+		}
+		return s.terminalRelease(reqCtx, params)
 	}
 	return nil, acp.MethodNotFound(method)
 }

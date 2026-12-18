@@ -10,7 +10,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
@@ -24,7 +23,7 @@ import (
 )
 
 // Collapses three or more consecutive newlines left after removing MEDIA: tags
-var blank = regexp.MustCompile(`\n{3,}`)
+var blank = lazyRegexp(`\n{3,}`)
 
 // Share extracts MEDIA: tags from a member reply, validates and stores each file in the room, and commits them to the event.
 // Returns the cleaned text (with tags removed and omission notes appended) and the committed files.
@@ -102,7 +101,7 @@ func Gather(ctx context.Context, host *runner.Runner, shells *terminal.Terminal,
 
 // Collapses excess blank lines left by removed tags and appends any file omission notes.
 func noted(clean string, notes []string) string {
-	clean = strings.TrimSpace(blank.ReplaceAllString(clean, "\n\n"))
+	clean = strings.TrimSpace(blank().ReplaceAllString(clean, "\n\n"))
 	if len(notes) > 0 {
 		clean = strings.TrimSpace(clean + "\n\n" + strings.Join(notes, "\n"))
 	}

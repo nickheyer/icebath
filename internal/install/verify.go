@@ -18,7 +18,7 @@ const SignatureSuffix = ".sig"
 
 // Keyed reports whether this build includes any trusted release-signing keys.
 func Keyed() bool {
-	return len(trusted) > 0
+	return len(trusted()) > 0
 }
 
 // Checked returns a user-facing summary of how this build verifies releases.
@@ -45,7 +45,8 @@ func Verify(what string, data, signature []byte, published time.Time) error {
 	digest := sha256.Sum256(data)
 	var retired bool
 	var broken []string
-	for _, key := range trusted {
+	keys := trusted()
+	for _, key := range keys {
 		public, err := parseKey(key.PEM)
 		if err != nil {
 			broken = append(broken, fmt.Sprintf("key added %s is invalid: %v", key.Added.Format(time.DateOnly), err))
@@ -70,7 +71,7 @@ func Verify(what string, data, signature []byte, published time.Time) error {
 	switch {
 	case retired:
 		return fmt.Errorf("%s was signed with a key retired before its publication date and is untrusted.", what)
-	case len(broken) == len(trusted):
+	case len(broken) == len(keys):
 		return fmt.Errorf("All trusted keys failed to parse (%s); cannot verify %s.", strings.Join(broken, "; "), what)
 	}
 	return fmt.Errorf("%s is not signed by a trusted key.", what)

@@ -193,7 +193,12 @@ func (r *rekeying) holdsCredentials(path []string, node *yaml.Node) bool {
 		return scalarCredential(r.secret, path, node)
 	case yaml.MappingNode:
 		for i := 0; i+1 < len(node.Content); i += 2 {
-			if r.holdsCredentials(append(slices.Clip(path), node.Content[i].Value), node.Content[i+1]) {
+			keyNode, valNode := node.Content[i], node.Content[i+1]
+			if config.Merging(keyNode) {
+				if r.mergeHoldsCredentials(path, valNode) {
+					return true
+				}
+			} else if r.holdsCredentials(append(slices.Clip(path), keyNode.Value), valNode) {
 				return true
 			}
 			if r.spent {
@@ -213,18 +218,50 @@ func (r *rekeying) holdsCredentials(path []string, node *yaml.Node) bool {
 	return false
 }
 
-// mapIdentity returns a stable field=value marker for a YAML mapping item when it has a scalar name, id, or key field.
-func mapIdentity(node *yaml.Node) string {
+// mergeHoldsCredentials reports whether a << merge target (mapping or sequence of mappings) holds a literal credential at path.
+func (r *rekeying) mergeHoldsCredentials(path []string, value *yaml.Node) bool {
+	if !r.visit() {
+		return false
+	}
+	target := derefNode(value)
+	if target == nil {
+		return false
+	}
+	switch target.Kind {
+	case yaml.MappingNode:
+		return r.holdsCredentials(path, target)
+	case yaml.SequenceNode:
+		for _, item := range target.Content {
+			if r.mergeHoldsCredentials(path, item) {
+				return true
+			}
+			if r.spent {
+				return false
+			}
+		}
+	}
+	return false
+}
+
+// mapIdentity returns a stable field=value marker for a YAML mapping item when it has a non-credential scalar name, id, or key field.
+func mapIdentity(secret func([]string) bool, path []string, node *yaml.Node) string {
 	node = derefNode(node)
 	if node == nil || node.Kind != yaml.MappingNode {
 		return ""
 	}
 	for _, field := range listIdentities {
 		for i := 0; i+1 < len(node.Content); i += 2 {
-			val := derefNode(node.Content[i+1])
-			if node.Content[i].Value == field && val != nil && val.Kind == yaml.ScalarNode && val.Tag != "!!null" && val.Value != "" {
-				return field + "=" + val.Value
+			if config.Merging(node.Content[i]) || node.Content[i].Value != field {
+				continue
 			}
+			val := derefNode(node.Content[i+1])
+			if val == nil || val.Kind != yaml.ScalarNode || val.Tag == "!!null" || val.Value == "" {
+				continue
+			}
+			if scalarCredential(secret, append(slices.Clip(path), field), val) {
+				continue
+			}
+			return field + "=" + val.Value
 		}
 	}
 	return ""
@@ -241,15 +278,21 @@ func (r *rekeying) putBack(into, from *yaml.Node, path []string) {
 		return
 	}
 	secret, declaredSecret := r.secret, r.declaredSecret
+	// Process direct keys before << merge keys so explicit entries take precedence over merged defaults.
+	var merges []*yaml.Node
 	for i := 0; i+1 < len(from.Content); i += 2 {
 		if !r.visit() {
 			return
 		}
 		name, value := from.Content[i], from.Content[i+1]
+		if config.Merging(name) {
+			merges = append(merges, value)
+			continue
+		}
 		atPath := append(slices.Clip(path), name.Value)
 		at := -1
 		for j := 0; j+1 < len(into.Content); j += 2 {
-			if into.Content[j].Value == name.Value {
+			if !config.Merging(into.Content[j]) && into.Content[j].Value == name.Value {
 				at = j
 				break
 			}
@@ -285,6 +328,34 @@ func (r *rekeying) putBack(into, from *yaml.Node, path []string) {
 			r.within(into, at+1, func(target *yaml.Node) { r.putBackSeq(target, fromTarget, atPath) })
 		}
 	}
+	for _, value := range merges {
+		r.putBackMerge(into, value, path)
+		if r.spent {
+			return
+		}
+	}
+}
+
+// putBackMerge restores missing credentials from the mapping or sequence of mappings targeted by a << merge key at path.
+func (r *rekeying) putBackMerge(into, value *yaml.Node, path []string) {
+	if !r.visit() {
+		return
+	}
+	target := derefNode(value)
+	if target == nil {
+		return
+	}
+	switch target.Kind {
+	case yaml.MappingNode:
+		r.putBack(into, target, path)
+	case yaml.SequenceNode:
+		for _, item := range target.Content {
+			r.putBackMerge(into, item, path)
+			if r.spent {
+				return
+			}
+		}
+	}
 }
 
 // putBackSeq restores missing credential scalars and nested record credentials from the live sequence
@@ -307,15 +378,17 @@ func (r *rekeying) putBackSeq(into, from *yaml.Node, path []string) {
 		switch intoTarget.Kind {
 		case yaml.MappingNode:
 			match := -1
-			if id := mapIdentity(intoTarget); id != "" {
+			if id := mapIdentity(secret, elemPath, intoTarget); id != "" {
 				for idx, fromItem := range from.Content {
-					if !usedFrom[idx] && mapIdentity(fromItem) == id {
+					fromPath := append(slices.Clip(path), strconv.Itoa(idx))
+					if !usedFrom[idx] && mapIdentity(secret, fromPath, fromItem) == id {
 						match = idx
 						break
 					}
 				}
 			} else if k < len(from.Content) && !usedFrom[k] {
-				if fromTarget := derefNode(from.Content[k]); fromTarget != nil && fromTarget.Kind == yaml.MappingNode && mapIdentity(fromTarget) == "" {
+				if fromTarget := derefNode(from.Content[k]); fromTarget != nil && fromTarget.Kind == yaml.MappingNode &&
+					mapIdentity(secret, elemPath, fromTarget) == "" {
 					match = k
 				}
 			}

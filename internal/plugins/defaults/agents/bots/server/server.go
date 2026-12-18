@@ -47,11 +47,24 @@ func (s *service) Close() error {
 	return s.store.Close()
 }
 
-// Connect error codes mapped from bot API refusal codes
-var codes = map[string]connect.Code{relay.CodeNoBot: connect.CodeNotFound, relay.CodeNotFound: connect.CodeNotFound,
-	relay.CodeTaken: connect.CodeAlreadyExists, relay.CodeInvalid: connect.CodeInvalidArgument,
-	relay.CodeRefused: connect.CodeFailedPrecondition, relay.CodeClosed: connect.CodeUnavailable, relay.CodeBusy: connect.CodeUnavailable,
-	relay.CodeDenied: connect.CodePermissionDenied}
+// connectCode returns the Connect error code matching a bot API refusal code, and reports false when the code is unknown.
+func connectCode(code string) (connect.Code, bool) {
+	switch code {
+	case relay.CodeNoBot, relay.CodeNotFound:
+		return connect.CodeNotFound, true
+	case relay.CodeTaken:
+		return connect.CodeAlreadyExists, true
+	case relay.CodeInvalid:
+		return connect.CodeInvalidArgument, true
+	case relay.CodeRefused:
+		return connect.CodeFailedPrecondition, true
+	case relay.CodeClosed, relay.CodeBusy:
+		return connect.CodeUnavailable, true
+	case relay.CodeDenied:
+		return connect.CodePermissionDenied, true
+	}
+	return 0, false
+}
 
 // Converts a bot refusal error into a ConnectRPC error with the matching status code.
 func failure(err error) error {
@@ -61,7 +74,7 @@ func failure(err error) error {
 	if _, ok := errors.AsType[*connect.Error](err); ok {
 		return err
 	}
-	if code, ok := codes[Code(err)]; ok {
+	if code, ok := connectCode(Code(err)); ok {
 		return connect.NewError(code, err.Error()).WithCause(err)
 	}
 	return err

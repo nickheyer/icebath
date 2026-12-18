@@ -114,7 +114,7 @@ func (r registrant) Tools() []tools.Def {
 }
 
 // handle reads or updates the session's task list.
-func (r registrant) handle(_ context.Context, call *tools.Call) string {
+func (r registrant) handle(ctx context.Context, call *tools.Call) string {
 	var args struct {
 		Todos json.RawMessage `json:"todos"`
 		Merge bool            `json:"merge"`
@@ -122,7 +122,7 @@ func (r registrant) handle(_ context.Context, call *tools.Call) string {
 	if err := json.Unmarshal([]byte(cmp.Or(call.RawArgs, "{}")), &args); err != nil {
 		return tools.ErrorResult(err)
 	}
-	items, revision, err := r.current(call.Env, call.SessionID)
+	items, revision, err := r.current(ctx, call.Env, call.SessionID)
 	if err != nil {
 		return tools.ErrorResult(err)
 	}
@@ -193,7 +193,7 @@ func kind(value any) string {
 }
 
 // current loads the latest valid task list and revision from the session's tool result history.
-func (r registrant) current(env *tools.Env, session string) ([]Item, int, error) {
+func (r registrant) current(ctx context.Context, env *tools.Env, session string) ([]Item, int, error) {
 	cfg := r.config
 	if env != nil && env.Config != nil {
 		cfg = env.Config
@@ -202,7 +202,7 @@ func (r registrant) current(env *tools.Env, session string) ([]Item, int, error)
 	if err != nil {
 		return nil, 0, err
 	}
-	text, found, err := store.LatestResult(context.Background(), session, Name, resultChars, func(text string) bool {
+	text, found, err := store.LatestResult(ctx, session, Name, resultChars, func(text string) bool {
 		_, ok := listOf(text)
 		return ok
 	})
@@ -243,12 +243,24 @@ func listOf(text string) (map[string]any, bool) {
 // carriedHeader identifies preserved task lists reinjected after context compaction.
 const carriedHeader = "[Your active task list was preserved across context compression]"
 
-// marks maps item statuses to plain-text checkboxes for post-compaction display.
-var marks = map[string]string{"completed": "[x]", "in_progress": "[>]", "pending": "[ ]", "cancelled": "[~]"}
+// checkbox returns the plain-text checkbox for an item status in post-compaction display, and [?] for an unknown status.
+func checkbox(status string) string {
+	switch status {
+	case "completed":
+		return "[x]"
+	case "in_progress":
+		return "[>]"
+	case "pending":
+		return "[ ]"
+	case "cancelled":
+		return "[~]"
+	}
+	return "[?]"
+}
 
 // Carried formats active (pending/in_progress) tasks and their ancestor items for post-compaction context injection.
-func (r registrant) Carried(env *tools.Env, session string) string {
-	items, _, err := r.current(env, session)
+func (r registrant) Carried(ctx context.Context, env *tools.Env, session string) string {
+	items, _, err := r.current(ctx, env, session)
 	if err != nil || len(items) == 0 {
 		return ""
 	}
@@ -266,11 +278,8 @@ func (r registrant) Carried(env *tools.Env, session string) string {
 			active = render(child, depth+1, &below) || active
 		}
 		if keep := item.Status == "pending" || item.Status == "in_progress" || active; keep {
-			mark, ok := marks[item.Status]
-			if !ok {
-				mark = "[?]"
-			}
-			*out = append(*out, fmt.Sprintf("%s- %s %s. %s (%s)", strings.Repeat("  ", depth), mark, item.ID, item.Content, item.Status))
+			*out = append(*out, fmt.Sprintf("%s- %s %s. %s (%s)", strings.Repeat("  ", depth), checkbox(item.Status), item.ID, item.Content,
+				item.Status))
 			*out = append(*out, below...)
 			return true
 		}

@@ -34,7 +34,3 @@ func (h holding) Start(ctx context.Context, _ *runner.Runner) error {
 func (h holding) Stop(profile string) error {
 	return h.trajectories.StopProfile(profile)
 }
-
-func (h holding) Holds(profile string) string {
-	return h.trajectories.Holds(profile)
-}

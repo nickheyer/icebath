@@ -64,7 +64,14 @@ type HostAPI struct {
 }
 
 // ErrUnsupported indicates PortAudio cannot be loaded on this platform.
-var ErrUnsupported = fmt.Errorf("cannot load PortAudio: %w", native.ErrUnsupported)
+var ErrUnsupported error = unsupported{}
+
+// unsupported is the type of ErrUnsupported. It wraps native.ErrUnsupported.
+type unsupported struct{}
+
+func (unsupported) Error() string { return "cannot load PortAudio: " + native.ErrUnsupported.Error() }
+
+func (unsupported) Unwrap() error { return native.ErrUnsupported }
 
 // ErrClosed indicates an operation on a closed stream.
 var ErrClosed = errors.New("portaudio stream is closed")

@@ -3,7 +3,6 @@ package gateway
 import (
 	"context"
 	"fmt"
-	"regexp"
 	"strings"
 
 	"github.com/slack-go/slack"
@@ -14,10 +13,10 @@ import (
 // Send target shapes: a conversation ID with an optional thread timestamp, a user ID, a user mention tag as Slack writes it in text,
 // and an @handle. Slack does not post to a user ID, so user targets open the user's direct message channel first.
 var (
-	threadTarget = regexp.MustCompile(`^([CGD][A-Z0-9]{8,}):([^\s:]+)$`)
-	userTarget   = regexp.MustCompile(`^[UW][A-Z0-9]{8,}$`)
-	tagTarget    = regexp.MustCompile(`^<@([UW][A-Z0-9]{8,})(?:\|[^>]+)?>$`)
-	handleTarget = regexp.MustCompile(`^@([A-Za-z0-9._-]{1,80})$`)
+	threadTarget = lazyRegexp(`^([CGD][A-Z0-9]{8,}):([^\s:]+)$`)
+	userTarget   = lazyRegexp(`^[UW][A-Z0-9]{8,}$`)
+	tagTarget    = lazyRegexp(`^<@([UW][A-Z0-9]{8,})(?:\|[^>]+)?>$`)
+	handleTarget = lazyRegexp(`^@([A-Za-z0-9._-]{1,80})$`)
 )
 
 // handlesKept caps the cached @handle to user ID lookups.
@@ -27,13 +26,13 @@ const handlesKept = 1024
 // through the workspace member list.
 func targeted(target string) gateway.Chat {
 	target = strings.TrimSpace(target)
-	if found := threadTarget.FindStringSubmatch(target); found != nil {
+	if found := threadTarget().FindStringSubmatch(target); found != nil {
 		return gateway.Chat{ID: found[1], Thread: found[2]}
 	}
-	if found := tagTarget.FindStringSubmatch(target); found != nil {
+	if found := tagTarget().FindStringSubmatch(target); found != nil {
 		return gateway.Chat{ID: found[1]}
 	}
-	if handleTarget.MatchString(target) {
+	if handleTarget().MatchString(target) {
 		return gateway.Chat{ID: target}
 	}
 	id, thread, _ := strings.Cut(target, ":")
@@ -42,7 +41,7 @@ func targeted(target string) gateway.Chat {
 
 // personal reports whether id names a person (a user ID or an @handle) rather than a conversation.
 func personal(id string) bool {
-	return userTarget.MatchString(id) || handleTarget.MatchString(id)
+	return userTarget().MatchString(id) || handleTarget().MatchString(id)
 }
 
 // reach replaces a user ID or @handle target with that person's direct message channel, keeping the requested thread.

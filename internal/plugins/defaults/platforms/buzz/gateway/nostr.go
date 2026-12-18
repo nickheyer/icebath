@@ -8,16 +8,24 @@ import (
 	"errors"
 	"math/big"
 	"strings"
+	"sync"
 	"time"
 )
 
-// secp256k1 curve parameters for Nostr keys.
-var (
-	fieldSize     = new(big.Int).Sub(new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 256), new(big.Int).Lsh(big.NewInt(1), 32)), big.NewInt(977))
-	curveOrder, _ = new(big.Int).SetString("FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141", 16)
-	baseX, _      = new(big.Int).SetString("79BE667EF9DCBBAC55A06295CE870B07029BFCDB2DCE28D959F2815B16F81798", 16)
-	baseY, _      = new(big.Int).SetString("483ADA7726A3C4655DA4FBFC0E1108A8FD17B448A68554199C47D08FFB10D4B8", 16)
-)
+// curve holds the secp256k1 parameters for Nostr keys: the field size, the group order, and the base point.
+type curve struct {
+	field, order *big.Int
+	base         point
+}
+
+// secp256k1 returns the secp256k1 curve parameters, built on first use.
+var secp256k1 = sync.OnceValue(func() curve {
+	order, _ := new(big.Int).SetString("FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141", 16)
+	x, _ := new(big.Int).SetString("79BE667EF9DCBBAC55A06295CE870B07029BFCDB2DCE28D959F2815B16F81798", 16)
+	y, _ := new(big.Int).SetString("483ADA7726A3C4655DA4FBFC0E1108A8FD17B448A68554199C47D08FFB10D4B8", 16)
+	field := new(big.Int).Sub(new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 256), new(big.Int).Lsh(big.NewInt(1), 32)), big.NewInt(977))
+	return curve{field: field, order: order, base: point{x, y}}
+})
 
 // bech32 is the 5-bit-per-character Nostr key alphabet.
 const bech32 = "qpzry9x8gf2tvdw0s3jn54khce6mua7l"
@@ -168,7 +176,7 @@ func secret(written string) (*big.Int, error) {
 		raw = held
 	}
 	key := new(big.Int).SetBytes(raw)
-	if key.Sign() < 1 || key.Cmp(curveOrder) >= 0 {
+	if key.Sign() < 1 || key.Cmp(secp256k1().order) >= 0 {
 		return nil, errors.New("Invalid Nostr private key. Re-enter it in /settings buzz.")
 	}
 	return key, nil
@@ -182,6 +190,7 @@ func add(left, right *point) *point {
 	if right == nil {
 		return left
 	}
+	fieldSize := secp256k1().field
 	inverse := new(big.Int).Sub(fieldSize, big.NewInt(2))
 	var slope *big.Int
 	if left.x.Cmp(right.x) == 0 {
@@ -237,7 +246,8 @@ func publicKey(private string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return hex.EncodeToString(wide(multiply(key, &point{baseX, baseY}).x)), nil
+	params := secp256k1()
+	return hex.EncodeToString(wide(multiply(key, &params.base).x)), nil
 }
 
 // sign computes a 64-byte BIP-340 Schnorr signature over a 32-byte message hash.
@@ -250,7 +260,9 @@ func sign(message []byte, private string, aux []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	public := multiply(key, &point{baseX, baseY})
+	params := secp256k1()
+	curveOrder := params.order
+	public := multiply(key, &params.base)
 	if public.y.Bit(0) == 1 {
 		key.Sub(curveOrder, key)
 	}
@@ -268,7 +280,7 @@ func sign(message []byte, private string, aux []byte) ([]byte, error) {
 	if nonce.Mod(nonce, curveOrder); nonce.Sign() == 0 {
 		return nil, errors.New("failed to generate signature nonce")
 	}
-	at := multiply(nonce, &point{baseX, baseY})
+	at := multiply(nonce, &params.base)
 	if at.y.Bit(0) == 1 {
 		nonce.Sub(curveOrder, nonce)
 	}

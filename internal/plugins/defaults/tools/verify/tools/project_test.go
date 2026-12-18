@@ -51,11 +51,11 @@ func TestProjectSchemaHoldsNoNull(t *testing.T) {
 	if got := string(sent.Parameters.Required); got != "[]" {
 		t.Errorf("parameters.required = %s, want []", got)
 	}
-	steps, err := json.Marshal(Steps)
+	steps, err := json.Marshal(Steps())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := string(sent.Parameters.Properties.Phases.Items.Enum); got != string(steps) || len(Steps) != len(recipes.Phases)+1 {
+	if got := string(sent.Parameters.Properties.Phases.Items.Enum); got != string(steps) || len(Steps()) != len(recipes.Phases)+1 {
 		t.Errorf("phases.items.enum = %s, want %s", got, steps)
 	}
 	definitions := tools.Definitions([]tools.Def{def}, &tools.Env{})
@@ -355,5 +355,24 @@ func TestVerifyToolRefusesGatewayLifecycleScript(t *testing.T) {
 	}
 	if out["result"] != nil {
 		t.Fatalf("unexpected phase result = %v", out["result"])
+	}
+}
+
+// TestStepsListThePhasesThenStartAndLabelTheirProgress verifies the step list, which names are steps, that changing a returned list leaves
+// later calls untouched, and the label shown while each step runs.
+func TestStepsListThePhasesThenStartAndLabelTheirProgress(t *testing.T) {
+	listed := Steps()
+	if want := []string{"bootstrap", "build", "test", "start"}; !slices.Equal(listed, want) {
+		t.Fatalf("Steps() = %q, want %q", listed, want)
+	}
+	listed[0] = "changed"
+	if Steps()[0] != "bootstrap" || !IsStep("start") || IsStep("lint") || IsStep("changed") {
+		t.Errorf("a changed step list reached a later call, or IsStep misread the steps")
+	}
+	for step, want := range map[string]string{"bootstrap": "Setting up", "build": "Building", "test": "Testing", "start": "Starting the app",
+		"lint": "lint"} {
+		if got := progress(step); got != want {
+			t.Errorf("progress(%q) = %q, want %q", step, got, want)
+		}
 	}
 }

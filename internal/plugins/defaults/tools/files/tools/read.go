@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"regexp"
 	"strconv"
 	"strings"
 
@@ -31,9 +30,10 @@ const largeFile = 512_000
 // hexRow is the number of bytes displayed per row in hex view.
 const hexRow = 16
 
+// Opening and closing git merge conflict markers on numbered page lines, each compiled on first use.
 var (
-	conflictOpen  = regexp.MustCompile(`(?m)^` + space + `*[0-9]+\|<<<<<<< `)
-	conflictClose = regexp.MustCompile(`(?m)^` + space + `*[0-9]+\|>>>>>>> `)
+	conflictOpen  = lazyRegexp(`(?m)^` + space + `*[0-9]+\|<<<<<<< `)
+	conflictClose = lazyRegexp(`(?m)^` + space + `*[0-9]+\|>>>>>>> `)
 )
 
 // paging returns an argument's paging number, or the default when the argument is missing or not a number.
@@ -59,11 +59,11 @@ func paging(value any, fallback int) int {
 
 // conflicts counts complete git merge conflict blocks in a numbered page.
 func conflicts(page string) int {
-	opens := len(conflictOpen.FindAllStringIndex(page, -1))
+	opens := len(conflictOpen().FindAllStringIndex(page, -1))
 	if opens == 0 {
 		return 0
 	}
-	return min(opens, len(conflictClose.FindAllStringIndex(page, -1)))
+	return min(opens, len(conflictClose().FindAllStringIndex(page, -1)))
 }
 
 // cutToBudget truncates content on a line boundary to fit budget runes, clipping the first line if it alone exceeds budget.

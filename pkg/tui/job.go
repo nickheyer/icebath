@@ -74,8 +74,8 @@ type Output interface {
 	Facts(facts []render.Fact)
 }
 
-// jobMarkdown renders Markdown in job output, cached per theme and width across job pages.
-var jobMarkdown = render.NewMarkdown()
+// jobMarkdown renders Markdown in job output, cached per theme and width across job pages, made on first use.
+var jobMarkdown = sync.OnceValue(render.NewMarkdown)
 
 // Outcome describes the completion state and optional follow-up action of a job.
 type Outcome struct {
@@ -392,7 +392,7 @@ func rowsOf(s said, first bool, w int, t theme.Theme) []string {
 	case s.table != nil:
 		return strings.Split(render.Table(s.table.columns, s.table.rows, w, t), "\n")
 	case s.markdown:
-		return jobMarkdown.Lines(s.text, w, t)
+		return jobMarkdown().Lines(s.text, w, t)
 	case s.facts != nil:
 		return render.Facts(s.facts, w, t)
 	}

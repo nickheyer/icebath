@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"context"
 	"strings"
+	"sync"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/extensions"
@@ -13,7 +14,7 @@ import (
 )
 
 // kind is the extension protocol identifier for web backends.
-var kind = extensions.KindOf(&protocolv1.WebBackend{})
+var kind = sync.OnceValue(func() string { return extensions.KindOf(&protocolv1.WebBackend{}) })
 
 type backends struct {
 	host *extensions.Extensions
@@ -44,7 +45,7 @@ func backend(guest *extensions.Guest, item extensions.Item[*protocolv1.WebBacken
 	if spec.GetSearch() {
 		out.Search = func(ctx context.Context, _ *config.Config, query string, limit int) (*web.Results, error) {
 			var answer protocolv1.Hits
-			if err := guest.Call(ctx, kind, item.Key, &protocolv1.Search{Query: query, Limit: int32(limit)}, &answer, 0); err != nil {
+			if err := guest.Call(ctx, kind(), item.Key, &protocolv1.Search{Query: query, Limit: int32(limit)}, &answer, 0); err != nil {
 				return nil, err
 			}
 			hits := make([]web.Hit, 0, len(answer.GetHits()))
@@ -57,7 +58,7 @@ func backend(guest *extensions.Guest, item extensions.Item[*protocolv1.WebBacken
 	if spec.GetExtract() {
 		out.Extract = func(ctx context.Context, _ *config.Config, urls []string, format string) ([]*web.Page, error) {
 			var answer protocolv1.Pages
-			if err := guest.Call(ctx, kind, item.Key, &protocolv1.Extract{Urls: urls, Format: format}, &answer, 0); err != nil {
+			if err := guest.Call(ctx, kind(), item.Key, &protocolv1.Extract{Urls: urls, Format: format}, &answer, 0); err != nil {
 				return nil, err
 			}
 			pages := make([]*web.Page, 0, len(answer.GetPages()))

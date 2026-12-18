@@ -17,7 +17,7 @@ const npmPublic = "https://registry.npmjs.org/"
 // tarballs and through the Termux mirrors for Termux pool archives), then each content-addressed artifact mirror at <mirror>/<sha256>.
 // The pinned digest is checked whichever source serves the bytes.
 func pinnedSource(env httpx.Env, home, rawURL, dest, sha string, mirrors []string) (Source, error) {
-	if !fullSHA256.MatchString(sha) {
+	if !fullSHA256().MatchString(sha) {
 		return Source{}, errors.New("pinned download requires a full lowercase SHA-256 digest")
 	}
 	source := Source{URL: npmRegistryURL(env, home, rawURL), Dest: dest, SHA256: sha}

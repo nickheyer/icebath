@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"maps"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -15,7 +14,7 @@ import (
 
 var (
 	// Matches `alias name=value` operands.
-	aliasDefinition = regexp.MustCompile(`(?s)^([^=/\s]+)=(.*)$`)
+	aliasDefinition = lazyRegexp(`(?s)^([^=/\s]+)=(.*)$`)
 	// Builtins that change the shell's working directory or cd symlink behavior.
 	movers = strs.Set("cd", "chdir", "pushd", "popd", "dirs", "set")
 	// Shell keywords that wrap a following command or delimit compound syntax.
@@ -25,7 +24,7 @@ var (
 	// Builtins that assign variables from NAME=VALUE operands.
 	lockDeclarers = strs.Set("export", "readonly", "declare", "typeset", "local")
 	// Matches a directory-changing builtin word inside unparsed code text.
-	folderWord = regexp.MustCompile(`(?:^|[\s;&|({` + "`" + `])(?:cd|chdir|pushd|popd)(?:$|[\s;&|)}` + "`" + `])`)
+	folderWord = lazyRegexp(`(?:^|[\s;&|({` + "`" + `])(?:cd|chdir|pushd|popd)(?:$|[\s;&|)}` + "`" + `])`)
 )
 
 // simple represents one parsed simple command: unquoted argv, raw words, output redirections, lazy stdin/stdout readers, and any upstream
@@ -355,7 +354,7 @@ func (s *lockScope) walk(l shell.Lexer, text string, w *where, depth int) string
 			seg.producer = last
 		}
 		last = seg.argv
-		for len(last) > 0 && (reserved[last[0]] || shellAssignment.MatchString(last[0])) {
+		for len(last) > 0 && (reserved[last[0]] || shellAssignment().MatchString(last[0])) {
 			last = last[1:]
 		}
 		for _, word := range words {
@@ -556,7 +555,7 @@ func (s *lockScope) segment(seg *simple, w *where, depth int) string {
 	}
 	// Expand compound aliases (containing ;, &&, |, >, etc.) inline before evaluating redirections so `alias c='cd /dir && echo x'; c > f`
 	// runs the directory change before resolving the redirection target.
-	if len(argv) > 0 && !shellAssignment.MatchString(argv[0]) && raw[0] == argv[0] {
+	if len(argv) > 0 && !shellAssignment().MatchString(argv[0]) && raw[0] == argv[0] {
 		if text, defined := s.aliases[argv[0]]; defined && strings.ContainsAny(text, ";|&<>()\n`") {
 			name := argv[0]
 			delete(s.aliases, name)
@@ -592,7 +591,7 @@ func (s *lockScope) segment(seg *simple, w *where, depth int) string {
 		return ""
 	}
 	k := 0
-	for k < len(argv) && shellAssignment.MatchString(argv[k]) {
+	for k < len(argv) && shellAssignment().MatchString(argv[k]) {
 		k++
 	}
 	if k == len(argv) {
@@ -821,7 +820,7 @@ func (s *lockScope) printed(seg *simple, w *where) (string, bool) {
 		}
 	}
 	argv := seg.argv
-	for len(argv) > 0 && (reserved[argv[0]] || shellAssignment.MatchString(argv[0])) {
+	for len(argv) > 0 && (reserved[argv[0]] || shellAssignment().MatchString(argv[0])) {
 		argv = argv[1:]
 	}
 	files := operands(argv[min(1, len(argv)):])
@@ -844,7 +843,7 @@ func (s *lockScope) printed(seg *simple, w *where) (string, bool) {
 func (s *lockScope) inline(text string, w *where, depth int, subshell bool) string {
 	switch {
 	case depth >= deepest:
-		if folderWord.MatchString(text) && !subshell {
+		if folderWord().MatchString(text) && !subshell {
 			w.dirs = merged(w.dirs, []string{""})
 		}
 		return s.code(text, w)
@@ -1003,7 +1002,7 @@ func peeled(argv []string) []string {
 // alias records `alias name=text` definitions and checks each alias body at its definition site.
 func (s *lockScope) alias(args []string, w *where, depth int) string {
 	for _, arg := range args {
-		m := aliasDefinition.FindStringSubmatch(arg)
+		m := aliasDefinition().FindStringSubmatch(arg)
 		if m == nil {
 			continue
 		}
@@ -1075,7 +1074,7 @@ func (s *lockScope) argv(argv []string, w *where, depth int, seg *simple, assign
 // assign records NAME=VALUE assignments in s.env (propagating opacity when assigned from an opaque variable) and updates OLDPWD.
 func (s *lockScope) assign(words []string, w *where) {
 	for _, word := range words {
-		m := shellAssignment.FindStringSubmatch(word)
+		m := shellAssignment().FindStringSubmatch(word)
 		if m == nil {
 			continue
 		}

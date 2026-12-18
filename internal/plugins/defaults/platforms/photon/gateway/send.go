@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -21,7 +22,7 @@ import (
 const typingEvery = 5 * time.Second
 
 // final lists non-retryable sidecar error classes.
-var final = map[string]bool{"auth_or_config": true, "target_not_allowed": true}
+var final = []string{"auth_or_config", "target_not_allowed"}
 
 // settled wraps permanent sidecar failures in gateway.Refuse.
 func settled(err error) error {
@@ -30,7 +31,7 @@ func settled(err error) error {
 	if ok && !failed.later && failed.class == "target_not_allowed" {
 		return gateway.RefuseGone(err)
 	}
-	if ok && (failed.status == http.StatusBadRequest || !failed.later && final[failed.class]) {
+	if ok && (failed.status == http.StatusBadRequest || !failed.later && slices.Contains(final, failed.class)) {
 		return gateway.Refuse(err)
 	}
 	return err

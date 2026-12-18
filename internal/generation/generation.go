@@ -378,6 +378,60 @@ func (s Service) Model(cfg *config.Config, kind Kind) string {
 	return ""
 }
 
+// ResolveModel picks the model for a single request: requested takes precedence, then a non-empty string in given["model"],
+// then the service's configured model. When an explicit override differs from the configured model and the service publishes
+// a model list, an unlisted ID is refused with a *Refusal naming the configured model.
+func (s Service) ResolveModel(ctx context.Context, cfg *config.Config, kind Kind, requested string, given map[string]any) (string, error) {
+	chosen := strings.TrimSpace(requested)
+	if chosen == "" && given != nil {
+		if m, ok := given["model"].(string); ok {
+			chosen = strings.TrimSpace(m)
+		}
+	}
+	configured := s.Model(cfg, kind)
+	if chosen == "" {
+		return configured, nil
+	}
+	if configured != "" && chosen == configured {
+		return configured, nil
+	}
+	var list func(context.Context, *config.Config) []Model
+	var fallback func(context.Context, *config.Config) string
+	switch kind {
+	case Video:
+		if s.Videos != nil {
+			list, fallback = s.Videos.Models, s.Videos.Default
+		}
+	default:
+		if s.Images != nil {
+			list, fallback = s.Images.Models, s.Images.Default
+		}
+	}
+	if list == nil {
+		return chosen, nil
+	}
+	models := list(ctx, cfg)
+	if len(models) == 0 {
+		return chosen, nil
+	}
+	if matched, ok := FindModel(models, chosen); ok {
+		return matched.ID, nil
+	}
+	active := configured
+	if active == "" && fallback != nil {
+		active = strings.TrimSpace(fallback(ctx, cfg))
+	}
+	if active == "" {
+		if model, ok := FirstModel(models, nil); ok {
+			active = model.ID
+		}
+	}
+	if active != "" {
+		return "", &Refusal{Text: fmt.Sprintf("%s does not list model %q. Omit model to use the configured model (%s).", s.Title, chosen, active)}
+	}
+	return "", &Refusal{Text: fmt.Sprintf("%s does not list model %q. Omit model to use the configured model.", s.Title, chosen)}
+}
+
 // Section returns the config section key for kind.
 func (s Service) Section(kind Kind) string {
 	switch {
@@ -404,11 +458,8 @@ func Chosen(cfg *config.Config, kind Kind) string {
 
 // Active returns the selected or first ready service for kind, or an error if unavailable.
 func (r *Registry) Active(cfg *config.Config, kind Kind) (Service, error) {
-	if !On(cfg, kind) {
-		if kind == Video {
-			return Service{}, errors.New("Video generation is disabled. Enable it with /videos.")
-		}
-		return Service{}, errors.New("Image generation is disabled. Enable it with /images.")
+	if kind == Video && !On(cfg, kind) {
+		return Service{}, errors.New("Video generation is disabled. Enable it with /videos.")
 	}
 	making, chosen := r.Making(cfg, kind), Chosen(cfg, kind)
 	if i := pick(making, chosen, func(at int) bool { return making[at].Set(cfg) }); i >= 0 {
@@ -429,6 +480,17 @@ func (r *Registry) Active(cfg *config.Config, kind Kind) (Service, error) {
 	}
 	return Service{}, fmt.Errorf("Image generation is unavailable: no image service is configured. Select a service with /images (%s).",
 		names(making))
+}
+
+// ActiveErrorType maps an Active error to its error_type string.
+func ActiveErrorType(err error) string {
+	if _, ok := errors.AsType[*Unregistered](err); ok {
+		return "provider_not_registered"
+	}
+	if _, ok := errors.AsType[*Unconfigured](err); ok {
+		return "provider_not_configured"
+	}
+	return "no_provider_configured"
 }
 
 // Unconfigured indicates the selected service is registered without required credentials or settings.

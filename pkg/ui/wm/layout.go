@@ -443,6 +443,8 @@ type entry struct {
 	raw    screen
 	tinted screen
 	view   string
+	// runs holds, for each content row as last drawn, the runs of cells that hold text. It is empty while every cell does.
+	runs [][]Span
 	// Line-level incremental redraw state: cached view lines, self-contained flags, and redrawn row indices.
 	drawn   []string
 	clean   []int8

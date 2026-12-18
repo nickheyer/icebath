@@ -62,3 +62,12 @@ func openRecord(path string) (*os.File, error) { return openLock(path) }
 
 // discard unlinks path so a new lock file can be created while any inherited descriptor retains the old inode.
 func discard(path string) error { return os.Remove(path) }
+
+// lockedNow reports whether a process holds the lock at path. Linux reports an flock lock only to a request for the lock: the fcntl
+// lock queries never see flock locks, and /proc/locks leaves out every lock held by a process outside the reader's PID namespace, while
+// this question is asked only about such holders. So the lock is tried without a stamp and released at once (Locked), and a lock file
+// that cannot be tried counts as held.
+func lockedNow(_ *os.File, path string) bool {
+	held, err := Locked(path)
+	return held || err != nil
+}

@@ -26,11 +26,12 @@ const shimGuard = "fork bomb"
 // shimPrefixes are the MSYS2 prefixes a Git for Windows tree keeps its real git under, newest layout first.
 var shimPrefixes = []string{"clangarm64", "ucrt64", "mingw64", "mingw32"}
 
-// shims remembers, for each git executable resolved, the git to run in its place, so each one is probed once per process.
-var shims = struct {
+// shims remembers, for each git executable resolved, the git to run in its place, so each one is probed once per process. Its map
+// is made on the first write.
+var shims struct {
 	mu    sync.Mutex
 	found map[string]*shimmed
-}{found: map[string]*shimmed{}}
+}
 
 // shimmed is the probed replacement of one resolved git: the git itself when it works, else the real git found for it.
 type shimmed struct {
@@ -54,6 +55,9 @@ func unshim(exe string, env map[string]string) string {
 	entry, ok := shims.found[key]
 	if !ok {
 		entry = &shimmed{}
+		if shims.found == nil {
+			shims.found = map[string]*shimmed{}
+		}
 		shims.found[key] = entry
 	}
 	shims.mu.Unlock()

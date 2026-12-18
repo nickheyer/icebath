@@ -233,7 +233,12 @@ func (d *Doctor) Register(registrant Registrant) {
 }
 
 // checkName matches dot-delimited check names starting with a lowercase feature segment.
-var checkName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*(\.[^\s/.]+)+$`)
+var checkName = lazyRegexp(`^[a-z0-9][a-z0-9_-]*(\.[^\s/.]+)+$`)
+
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 // all collects and validates all registered checks for cfg.
 func (d *Doctor) all(cfg *config.Config) []Check {
@@ -256,7 +261,7 @@ func (d *Doctor) all(cfg *config.Config) []Check {
 // sent by a remote window are rejected.
 func (c Check) Problem() string {
 	switch {
-	case !checkName.MatchString(c.Name):
+	case !checkName().MatchString(c.Name):
 		return fmt.Sprintf("check name %q must use lowercase feature prefix and dot-separated segments", c.Name)
 	case c.Title == "":
 		return "check " + c.Name + " is missing a title"

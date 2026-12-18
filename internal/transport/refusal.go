@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/nickheyer/icebath/v2/internal/models"
 	"github.com/nickheyer/icebath/v2/internal/provider"
@@ -112,12 +113,21 @@ var essential = []string{"model", "messages", "input", "contents", "prompt", "st
 // Reasoning carrier fields that providers may require echoed on replayed assistant messages.
 var echoCarriers = []string{"reasoning_content", "reasoning_details", "reasoning"}
 
+// echoNamed matches each of echoCarriers as a whole word, in the same order.
+var echoNamed = eachWord(echoCarriers, func(carrier string) string { return `\b` + carrier + `\b` })
+
 // JSON schema keywords beyond the basic subset (schemaWords require quoting to avoid prose false positives).
 var (
 	schemaKeywords = []string{"anyof", "oneof", "allof", "$ref", "$defs", "additionalproperties", "patternproperties", "minlength", "maxlength",
 		"minitems", "maxitems", "prefixitems"}
 	schemaWords = []string{"definitions", "pattern", "format", "const", "minimum", "maximum", "default", "examples", "nullable", "not", "if",
 		"then", "else"}
+	// keywordNamed matches each of schemaKeywords between non-word characters and wordQuoted each of schemaWords inside quotes, both
+	// ignoring case and in the order of their lists.
+	keywordNamed = eachWord(schemaKeywords, func(keyword string) string {
+		return `(?i)(?:^|[^A-Za-z0-9_])` + regexp.QuoteMeta(keyword) + `(?:$|[^A-Za-z0-9_])`
+	})
+	wordQuoted = eachWord(schemaWords, func(word string) string { return `(?i)[\x60'"]` + regexp.QuoteMeta(word) + `[\x60'"]` })
 )
 
 // Substrings indicating a rejected parameter or value.
@@ -126,19 +136,21 @@ var refusalWords = []string{"not supported", "unsupported", "unknown", "unrecogn
 	"can't" + " be", "is not valid", "not a valid", "cannot find field", "no longer supported"}
 
 var (
-	quoted        = regexp.MustCompile("[`'\"\u2018\u2019\u201c\u201d]([A-Za-z_$#/][A-Za-z0-9_$.\\[\\]/#-]*)[`'\"\u2018\u2019\u201c\u201d]")
-	namedField    = regexp.MustCompile("(?i)(?:unsupported|unknown|unrecognized|unrecognised|unexpected|extraneous|invalid|extra)\\s+(?:request\\s+)?(?:parameter|argument|field|key|property|name|input)s?(?:\\s+supplied)?\\s*[:=]?\\s*[\\[`'\"]?([A-Za-z_$][A-Za-z0-9_$.\\[\\]-]*)")
-	fieldRefused  = regexp.MustCompile("(?i)[\\[`'\"]([A-Za-z_$][A-Za-z0-9_$.\\[\\]-]*)[\\]`'\"]\\s+(?:is|are|was|were)\\s+(?:not supported|unsupported|not permitted|not allowed|deprecated|not a valid|invalid|unknown|unrecognized|not available|no longer supported)")
-	pathMessage   = regexp.MustCompile("(?im)^\\s*([A-Za-z_][A-Za-z0-9_.\\[\\]]*):\\s*(?:extra inputs are not permitted|extra fields not permitted|input should be|unexpected|unknown|not supported|unsupported|is not supported)")
-	unknownNameAt = regexp.MustCompile("(?i)unknown name \"([^\"]+)\"(?:\\s+at\\s+'([^']+)')?")
-	extraneousKey = regexp.MustCompile("(?i)extraneous key \\[([^\\]]+)\\] is not permitted")
-	pointer       = regexp.MustCompile("#(/[A-Za-z0-9_/-]+)")
-	valueRefused  = regexp.MustCompile("(?i)[`'\"]([A-Za-z_][A-Za-z0-9_.\\[\\]]*)[`'\"]\\s+does not support\\s+[`'\"]?([^`'\"\\s]+)")
-	supported     = regexp.MustCompile("(?i)(?:supported values (?:are|is)|supported values:|must be one of|expected one of|should be one of|allowed values (?:are|is)|allowed values:|one of the following|input should be|permitted values (?:are|is)|valid values (?:are|is))\\s*:?\\s*([^.\\n]*)")
-	onlyDefault   = regexp.MustCompile("(?i)only the default \\(?\\s*([^)\\s]+)\\s*\\)?\\s*value")
-	insteadUse    = regexp.MustCompile("(?i)use\\s+[`'\"]([A-Za-z_][A-Za-z0-9_.]*)[`'\"]\\s+instead")
-	lengthOf      = regexp.MustCompile("(?i)(?:length of|exactly|be)\\s+(\\d{1,3})(?:\\s+characters)?|(\\d{1,3})\\s+characters")
-	toolIDWords   = regexp.MustCompile("(?i)tool[ _.]call[ _.]?ids?|tool_call_id|function call id")
+	quoted        = compiled("[`'\"\u2018\u2019\u201c\u201d]([A-Za-z_$#/][A-Za-z0-9_$.\\[\\]/#-]*)[`'\"\u2018\u2019\u201c\u201d]")
+	namedField    = compiled("(?i)(?:unsupported|unknown|unrecognized|unrecognised|unexpected|extraneous|invalid|extra)\\s+(?:request\\s+)?(?:parameter|argument|field|key|property|name|input)s?(?:\\s+supplied)?\\s*[:=]?\\s*[\\[`'\"]?([A-Za-z_$][A-Za-z0-9_$.\\[\\]-]*)")
+	fieldRefused  = compiled("(?i)[\\[`'\"]([A-Za-z_$][A-Za-z0-9_$.\\[\\]-]*)[\\]`'\"]\\s+(?:is|are|was|were)\\s+(?:not supported|unsupported|not permitted|not allowed|deprecated|not a valid|invalid|unknown|unrecognized|not available|no longer supported)")
+	pathMessage   = compiled("(?im)^\\s*([A-Za-z_][A-Za-z0-9_.\\[\\]]*):\\s*(?:extra inputs are not permitted|extra fields not permitted|input should be|unexpected|unknown|not supported|unsupported|is not supported)")
+	unknownNameAt = compiled("(?i)unknown name \"([^\"]+)\"(?:\\s+at\\s+'([^']+)')?")
+	extraneousKey = compiled("(?i)extraneous key \\[([^\\]]+)\\] is not permitted")
+	pointer       = compiled("#(/[A-Za-z0-9_/-]+)")
+	valueRefused  = compiled("(?i)[`'\"]([A-Za-z_][A-Za-z0-9_.\\[\\]]*)[`'\"]\\s+does not support\\s+[`'\"]?([^`'\"\\s]+)")
+	supported     = compiled("(?i)(?:supported values (?:are|is)|supported values:|must be one of|expected one of|should be one of|allowed values (?:are|is)|allowed values:|one of the following|input should be|permitted values (?:are|is)|valid values (?:are|is))\\s*:?\\s*([^.\\n]*)")
+	onlyDefault   = compiled("(?i)only the default \\(?\\s*([^)\\s]+)\\s*\\)?\\s*value")
+	insteadUse    = compiled("(?i)use\\s+[`'\"]([A-Za-z_][A-Za-z0-9_.]*)[`'\"]\\s+instead")
+	lengthOf      = compiled("(?i)(?:length of|exactly|be)\\s+(\\d{1,3})(?:\\s+characters)?|(\\d{1,3})\\s+characters")
+	toolIDWords   = compiled("(?i)tool[ _.]call[ _.]?ids?|tool_call_id|function call id")
+	// Quoted items in a list of supported values.
+	quotedValue = compiled("[`'\"]([^`'\"]+)[`'\"]")
 )
 
 // Lessons extracts field remedies and model constraints from failure and sent without relying on provider or model names.
@@ -308,9 +320,9 @@ var capKeys = []string{"max_tokens", "max_completion_tokens", "max_output_tokens
 
 // Regexes matching minimum output token limit error messages.
 var (
-	leastValue   = regexp.MustCompile(`(?:>=|\x{2265}|greater than or equal to|(?:must|should|needs to) be at least|(?:no|not) less than)\s*(\d+)`)
-	aboveValue   = regexp.MustCompile(`(?:must|should) be greater than\s*(\d+)`)
-	leastUnnamed = regexp.MustCompile(`expected a value\s*(?:>=|\x{2265})\s*(\d+)`)
+	leastValue   = compiled(`(?:>=|\x{2265}|greater than or equal to|(?:must|should|needs to) be at least|(?:no|not) less than)\s*(\d+)`)
+	aboveValue   = compiled(`(?:must|should) be greater than\s*(\d+)`)
+	leastUnnamed = compiled(`expected a value\s*(?:>=|\x{2265})\s*(\d+)`)
 )
 
 // leastOutput extracts minimum required output token bounds, ignoring prompt-size room errors.
@@ -322,15 +334,15 @@ func (r *reading) leastOutput() []Lesson {
 	least := 0
 	switch {
 	case r.namesCap():
-		if match := leastValue.FindStringSubmatch(r.lower); match != nil {
+		if match := leastValue().FindStringSubmatch(r.lower); match != nil {
 			least, _ = strconv.Atoi(match[1])
-		} else if match := aboveValue.FindStringSubmatch(r.lower); match != nil {
+		} else if match := aboveValue().FindStringSubmatch(r.lower); match != nil {
 			if above, err := strconv.Atoi(match[1]); err == nil {
 				least = above + 1
 			}
 		}
 	case r.namesNoField():
-		if match := leastUnnamed.FindStringSubmatch(r.lower); match != nil {
+		if match := leastUnnamed().FindStringSubmatch(r.lower); match != nil {
 			least, _ = strconv.Atoi(match[1])
 		}
 	}
@@ -389,7 +401,7 @@ func (r *reading) namesNoField() bool {
 	if r.field != "" || len(violations(r.failure.Body)) > 0 {
 		return false
 	}
-	for _, match := range quoted.FindAllStringSubmatch(r.text, -1) {
+	for _, match := range quoted().FindAllStringSubmatch(r.text, -1) {
 		if _, _, ok := bodyPath(r.sent, match[1], false); ok {
 			return false
 		}
@@ -465,9 +477,11 @@ func (r *reading) tier() []Lesson {
 	return []Lesson{{Field: provider.TierRefusal(tier), Remedy: provider.RemedyDrop}}
 }
 
-// Reasoning config structs across supported API modes.
-var reasoningFields = []provider.ReasoningFields{provider.ChatFields, provider.ResponsesFields, provider.ToggleFields,
-	provider.AnthropicFields, provider.GeminiFields}
+// Reasoning config structs across supported API modes, copied from package provider on first use.
+var reasoningFields = sync.OnceValue(func() []provider.ReasoningFields {
+	return []provider.ReasoningFields{provider.ChatFields, provider.ResponsesFields, provider.ToggleFields, provider.AnthropicFields,
+		provider.GeminiFields}
+})
 
 // mandatory detects refusals requiring reasoning to stay enabled on models where it cannot be disabled.
 func (r *reading) mandatory() []Lesson {
@@ -475,7 +489,7 @@ func (r *reading) mandatory() []Lesson {
 		"is required for this model", "always on") || !r.has("reason", "think") {
 		return nil
 	}
-	for _, fields := range reasoningFields {
+	for _, fields := range reasoningFields() {
 		for _, field := range []string{fields.Switch, fields.Effort} {
 			if value, ok := valueAt(r.sent, field); ok && offValue(value) {
 				return []Lesson{{Field: field, Remedy: provider.RemedyOn}}
@@ -494,8 +508,8 @@ func (r *reading) echo() []Lesson {
 	if !carriesRole(r.sent, "assistant") {
 		return nil
 	}
-	for _, carrier := range echoCarriers {
-		if regexp.MustCompile(`\b` + carrier + `\b`).MatchString(r.lower) {
+	for i, carrier := range echoCarriers {
+		if echoNamed()[i].MatchString(r.lower) {
 			return []Lesson{{Field: EchoField(carrier), Remedy: provider.RemedyOn}}
 		}
 	}
@@ -506,14 +520,16 @@ func (r *reading) echo() []Lesson {
 var (
 	unknownFieldWords = []string{"extra inputs are not permitted", "is unsupported", "no such field", "unknown field",
 		"unrecognized request argument", "unrecognized field", "unknown parameter", "unexpected field", "additional propert", "unknown key"}
-	duplicateField   = regexp.MustCompile(`duplicate field[^a-z0-9_]{0,4}([a-z_][a-z0-9_]*)`)
+	duplicateField   = compiled(`duplicate field[^a-z0-9_]{0,4}([a-z_][a-z0-9_]*)`)
 	keylessCollision = "use one reasoning field per message"
 	// Match carrier keys as whole words (bare "reasoning" is restricted to messages paths to avoid matching top-level "reasoning").
-	carrierNamed = map[string]*regexp.Regexp{
-		"reasoning_content": regexp.MustCompile(`(?:^|[^\p{L}\p{N}_])reasoning_content(?:[^\p{L}\p{N}_]|$)`),
-		"reasoning_details": regexp.MustCompile(`(?:^|[^\p{L}\p{N}_])reasoning_details(?:[^\p{L}\p{N}_]|$)`),
-		"reasoning":         regexp.MustCompile(`messages[^\n]{0,79}[^\p{L}\p{N}_\n]reasoning(?:[^\p{L}\p{N}_]|$)`),
-	}
+	carrierNamed = sync.OnceValue(func() map[string]*regexp.Regexp {
+		return map[string]*regexp.Regexp{
+			"reasoning_content": regexp.MustCompile(`(?:^|[^\p{L}\p{N}_])reasoning_content(?:[^\p{L}\p{N}_]|$)`),
+			"reasoning_details": regexp.MustCompile(`(?:^|[^\p{L}\p{N}_])reasoning_details(?:[^\p{L}\p{N}_]|$)`),
+			"reasoning":         regexp.MustCompile(`messages[^\n]{0,79}[^\p{L}\p{N}_\n]reasoning(?:[^\p{L}\p{N}_]|$)`),
+		}
+	})
 )
 
 // carriers detects rejected or colliding reasoning carrier fields on replayed assistant messages,
@@ -556,7 +572,7 @@ func (r *reading) carriers() []Lesson {
 			}
 		}
 		for key := range sent {
-			if carrierNamed[key].MatchString(r.whole) {
+			if carrierNamed()[key].MatchString(r.whole) {
 				named[key] = true
 			}
 		}
@@ -577,7 +593,7 @@ func (r *reading) carriers() []Lesson {
 
 // collides reports whether the refusal reports duplicate reasoning_content or reasoning fields.
 func (r *reading) collides() bool {
-	for _, match := range duplicateField.FindAllStringSubmatch(r.whole, -1) {
+	for _, match := range duplicateField().FindAllStringSubmatch(r.whole, -1) {
 		if match[1] == "reasoning_content" || match[1] == "reasoning" {
 			return true
 		}
@@ -604,14 +620,14 @@ func (r *reading) says(phrases ...string) bool {
 
 // toolIDs detects rejections of replayed tool call ID format or length.
 func (r *reading) toolIDs() []Lesson {
-	if !toolIDWords.MatchString(r.text) || !r.has("must", "length", "character", "a-z", "format", "invalid") {
+	if !toolIDWords().MatchString(r.text) || !r.has("must", "length", "character", "a-z", "format", "invalid") {
 		return nil
 	}
 	if !carriesKey(r.sent, "tool_calls") && !carriesKey(r.sent, "tool_call_id") {
 		return nil
 	}
 	length := 0
-	if match := lengthOf.FindStringSubmatch(r.text); match != nil {
+	if match := lengthOf().FindStringSubmatch(r.text); match != nil {
 		length, _ = strconv.Atoi(firstNonEmpty(match[1], match[2]))
 	}
 	return []Lesson{{Field: FieldToolCallIDs, Remedy: provider.UseValue(length)}}
@@ -620,18 +636,21 @@ func (r *reading) toolIDs() []Lesson {
 // Instruction roles that can be renamed or folded into user messages when rejected.
 var instructionRoles = []string{"developer", "system"}
 
+// roleNamed matches each of instructionRoles as a word, quoted or not, ignoring case and in the same order.
+var roleNamed = eachWord(instructionRoles, func(role string) string { return "(?i)[`'\"]?\\b" + role + "\\b[`'\"]?" })
+
 // roles detects rejections of instruction message roles (developer or system).
 func (r *reading) roles() []Lesson {
 	if !r.has("role") || !r.refuses() {
 		return nil
 	}
-	for _, role := range instructionRoles {
-		if !carriesRole(r.sent, role) || !regexp.MustCompile("(?i)[`'\"]?\\b"+role+"\\b[`'\"]?").MatchString(r.text) {
+	for i, role := range instructionRoles {
+		if !carriesRole(r.sent, role) || !roleNamed()[i].MatchString(r.text) {
 			continue
 		}
 		var allowed []string
-		if match := supported.FindStringSubmatch(r.text); match != nil {
-			for _, item := range quoted.FindAllStringSubmatch(match[1], -1) {
+		if match := supported().FindStringSubmatch(r.text); match != nil {
+			for _, item := range quoted().FindAllStringSubmatch(match[1], -1) {
 				allowed = append(allowed, strings.ToLower(item[1]))
 			}
 		}
@@ -640,7 +659,7 @@ func (r *reading) roles() []Lesson {
 				return []Lesson{{Field: provider.RoleField(role), Remedy: provider.UseValue(other)}}
 			}
 		}
-		if match := insteadUse.FindStringSubmatch(r.text); match != nil && slices.Contains(instructionRoles, strings.ToLower(match[1])) &&
+		if match := insteadUse().FindStringSubmatch(r.text); match != nil && slices.Contains(instructionRoles, strings.ToLower(match[1])) &&
 			strings.ToLower(match[1]) != role {
 			return []Lesson{{Field: provider.RoleField(role), Remedy: provider.UseValue(strings.ToLower(match[1]))}}
 		}
@@ -655,13 +674,13 @@ func (r *reading) schema() []Lesson {
 		!carriesKey(r.sent, "inputSchema") {
 		return nil
 	}
-	for _, keyword := range schemaKeywords {
-		if regexp.MustCompile(`(?i)(?:^|[^A-Za-z0-9_])` + regexp.QuoteMeta(keyword) + `(?:$|[^A-Za-z0-9_])`).MatchString(r.text) {
+	for _, pattern := range keywordNamed() {
+		if pattern.MatchString(r.text) {
 			return []Lesson{{Field: FieldToolSchema, Remedy: provider.RemedyOff}}
 		}
 	}
-	for _, word := range schemaWords {
-		if regexp.MustCompile(`(?i)[\x60'"]` + regexp.QuoteMeta(word) + `[\x60'"]`).MatchString(r.text) {
+	for _, pattern := range wordQuoted() {
+		if pattern.MatchString(r.text) {
 			return []Lesson{{Field: FieldToolSchema, Remedy: provider.RemedyOff}}
 		}
 	}
@@ -698,7 +717,7 @@ func (r *reading) located() []Lesson {
 		out = append(out, reading.refusal(path, value, strings.Contains(kind, "literal") || strings.Contains(kind, "enum") ||
 			strings.Contains(kind, "value"))...)
 	}
-	for _, match := range unknownNameAt.FindAllStringSubmatch(r.text, -1) {
+	for _, match := range unknownNameAt().FindAllStringSubmatch(r.text, -1) {
 		at := match[1]
 		if match[2] != "" {
 			at = match[2] + "." + match[1]
@@ -707,9 +726,9 @@ func (r *reading) located() []Lesson {
 			out = append(out, r.refusal(path, value, false)...)
 		}
 	}
-	for _, match := range extraneousKey.FindAllStringSubmatch(r.text, -1) {
+	for _, match := range extraneousKey().FindAllStringSubmatch(r.text, -1) {
 		at := match[1]
-		if where := pointer.FindStringSubmatch(r.text); where != nil {
+		if where := pointer().FindStringSubmatch(r.text); where != nil {
 			at = where[1] + "/" + match[1]
 		}
 		if path, value, ok := bodyPath(r.sent, at, true); ok {
@@ -724,13 +743,13 @@ func (r *reading) named() []Lesson {
 	if !r.refuses() {
 		return nil
 	}
-	if match := valueRefused.FindStringSubmatch(r.text); match != nil {
+	if match := valueRefused().FindStringSubmatch(r.text); match != nil {
 		if path, value, ok := bodyPath(r.sent, match[1], true); ok {
 			return r.refusal(path, value, true)
 		}
 	}
 	var names []string
-	for _, pattern := range []*regexp.Regexp{namedField, fieldRefused, pathMessage} {
+	for _, pattern := range []*regexp.Regexp{namedField(), fieldRefused(), pathMessage()} {
 		for _, match := range pattern.FindAllStringSubmatch(r.text, -1) {
 			names = append(names, match[1])
 		}
@@ -740,7 +759,7 @@ func (r *reading) named() []Lesson {
 			return r.refusal(path, value, false)
 		}
 	}
-	for _, match := range quoted.FindAllStringSubmatch(r.text, -1) {
+	for _, match := range quoted().FindAllStringSubmatch(r.text, -1) {
 		if path, value, ok := bodyPath(r.sent, match[1], false); ok {
 			return r.refusal(path, value, false)
 		}
@@ -768,7 +787,7 @@ func (r *reading) refusal(path string, value any, ofValue bool) []Lesson {
 	if ofValue || r.has("only the default") {
 		return []Lesson{{Field: path, Remedy: r.valueRemedy(value)}}
 	}
-	if match := insteadUse.FindStringSubmatch(r.text); match != nil && match[1] != path {
+	if match := insteadUse().FindStringSubmatch(r.text); match != nil && match[1] != path {
 		if _, _, there := bodyPath(r.sent, match[1], true); !there {
 			return []Lesson{{Field: path, Remedy: provider.Rename(match[1])}}
 		}
@@ -781,15 +800,15 @@ func (r *reading) valueRemedy(value any) string {
 	if offValue(value) {
 		return provider.RemedyOn
 	}
-	if match := onlyDefault.FindStringSubmatch(r.text); match != nil {
+	if match := onlyDefault().FindStringSubmatch(r.text); match != nil {
 		if number, err := strconv.ParseFloat(match[1], 64); err == nil {
 			return provider.UseValue(number)
 		}
 		return provider.UseValue(strings.Trim(match[1], "`'\""))
 	}
-	if match := supported.FindStringSubmatch(r.text); match != nil {
+	if match := supported().FindStringSubmatch(r.text); match != nil {
 		var values []string
-		for _, item := range regexp.MustCompile("[`'\"]([^`'\"]+)[`'\"]").FindAllStringSubmatch(match[1], -1) {
+		for _, item := range quotedValue().FindAllStringSubmatch(match[1], -1) {
 			if value := strings.TrimSpace(item[1]); value != "" && !slices.Contains(values, value) {
 				values = append(values, value)
 			}
@@ -798,7 +817,7 @@ func (r *reading) valueRemedy(value any) string {
 			return provider.OneOf(values...)
 		}
 	}
-	if match := insteadUse.FindStringSubmatch(r.text); match != nil {
+	if match := insteadUse().FindStringSubmatch(r.text); match != nil {
 		return provider.UseValue(match[1])
 	}
 	return provider.RemedyDrop
@@ -806,7 +825,7 @@ func (r *reading) valueRemedy(value any) string {
 
 // reasoningParent returns the parent switch field when path is a nested reasoning effort key.
 func reasoningParent(path string) (string, bool) {
-	for _, fields := range reasoningFields {
+	for _, fields := range reasoningFields() {
 		if path == fields.Effort && strings.HasPrefix(fields.Effort, fields.Switch+".") {
 			return fields.Switch, true
 		}

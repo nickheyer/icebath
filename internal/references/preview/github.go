@@ -7,7 +7,6 @@ import (
 	"maps"
 	"net/http"
 	"os/exec"
-	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -79,8 +78,8 @@ var (
 // Owner, repository and number checks: logins are letters, digits and single inner hyphens, at most 39 characters; repository names
 // are letters, digits, dots, hyphens and underscores.
 var (
-	ownerShape = regexp.MustCompile(`^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$`)
-	repoShape  = regexp.MustCompile(`^[A-Za-z0-9._-]{1,100}$`)
+	ownerShape = compiled(`^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$`)
+	repoShape  = compiled(`^[A-Za-z0-9._-]{1,100}$`)
 )
 
 // ghCredentials are the variables gh reads before its own sign-in. The process environment belongs to whoever started icebath, so
@@ -101,9 +100,9 @@ var (
 func CheckPull(owner, repo string, number int64) (string, string, error) {
 	owner, repo = strings.TrimSpace(owner), strings.TrimSpace(repo)
 	switch {
-	case len(owner) > 39 || !ownerShape.MatchString(owner):
+	case len(owner) > 39 || !ownerShape().MatchString(owner):
 		return "", "", &Failure{Kind: Invalid, Detail: "The repository owner is not a valid GitHub login."}
-	case !repoShape.MatchString(repo) || repo == "." || repo == "..":
+	case !repoShape().MatchString(repo) || repo == "." || repo == "..":
 		return "", "", &Failure{Kind: Invalid, Detail: "The repository name is not a valid GitHub repository name."}
 	case number < 1 || number > numberMost:
 		return "", "", &Failure{Kind: Invalid, Detail: "The pull request number must be a whole number from 1 to 2147483647."}

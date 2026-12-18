@@ -26,10 +26,7 @@ func (a *Agent) Pinnable(settings *config.Config, name string) string {
 func (a *Agent) Holds(profile string) string {
 	// A session still being taken holds the profile: an exit or a rename in the middle would cut its start.
 	a.mu.Lock()
-	var taking int
-	if a.life != nil {
-		taking = a.life.taking[profile]
-	}
+	taking := a.life.taking[profile]
 	a.mu.Unlock()
 	if taking > 0 {
 		return fmt.Sprintf("A session is opening on the profile %s. Wait a moment, then try again.", profile)
@@ -80,10 +77,7 @@ func (a *Agent) StopProfile(profile string) error {
 	// Wait for any in-flight session openings for this profile to finish.
 	for {
 		a.mu.Lock()
-		var taking int
-		if a.life != nil {
-			taking = a.life.taking[profile]
-		}
+		taking := a.life.taking[profile]
 		a.mu.Unlock()
 		if taking == 0 {
 			break
@@ -102,9 +96,8 @@ func (a *Agent) StopProfile(profile string) error {
 		}
 	}
 	// Wait for active turns on stopped sessions to finish.
-	life := a.ensureLife()
 	for _, id := range stopped {
-		if err := life.gates.idle(waiting, id); err != nil {
+		if err := a.life.gates.idle(waiting, id); err != nil {
 			return fmt.Errorf("A reply in the profile %s did not stop in time.", profile)
 		}
 	}
@@ -149,9 +142,6 @@ func (a *Agent) Move(old, renamed string) ([]string, error) {
 		}
 	}
 	// Update active background delegations and migrate ledger rows to the new profile name.
-	if a.async == nil {
-		return nil, nil
-	}
 	a.async.rename(old, renamed)
 	failed := fmt.Errorf("Background subagents for profile %s could not be migrated to %s; they will migrate on next startup.", old, renamed)
 	store, err := a.store()

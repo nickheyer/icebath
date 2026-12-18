@@ -47,7 +47,7 @@ const (
 var (
 	// publisherPath matches a resource path that names a model by its publisher, which a provider may report instead of the model's
 	// own name: "[projects/<p>/locations/<l>/]publishers/<publisher>/models/<model>" stands for "<publisher>/<model>".
-	publisherPath = regexp.MustCompile(`^(?:projects/[^/]+/locations/[^/]+/)?publishers/([^/]+)/models/`)
+	publisherPath = lazyRegexp(`^(?:projects/[^/]+/locations/[^/]+/)?publishers/([^/]+)/models/`)
 	// snapshotSuffix matches what a provider adds when it answers with a dated snapshot of a requested alias, or its latest pointer.
 	snapshotSuffix = `(?:-\d{4}-?\d{2}-?\d{2}|-\d{4}|-latest)?`
 )
@@ -260,7 +260,7 @@ func answeredBy(requested, returned string) bool {
 
 // canonicalModel lowercases a model ID and turns a publisher resource path into "<publisher>/<model>".
 func canonicalModel(id string) string {
-	return publisherPath.ReplaceAllString(strings.ToLower(strings.TrimSpace(id)), "$1/")
+	return publisherPath().ReplaceAllString(strings.ToLower(strings.TrimSpace(id)), "$1/")
 }
 
 // shownAddress returns a request address without credentials, query or fragment, so it can be shown and logged.

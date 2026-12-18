@@ -3,6 +3,7 @@ package tools
 import (
 	"cmp"
 	"encoding/json"
+	"slices"
 
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
@@ -20,10 +21,10 @@ var SessionNames = []string{
 const DelegatedMarker = "ICEBATH_DELEGATED_CHILD_CONTEXT"
 
 // Non-chat frontend surfaces for which ICEBATH_SESSION_PLATFORM is omitted.
-var local = map[string]bool{"": true, "tui": true, "cli": true, "oneshot": true, "local": true, "desktop": true, "subagent": true, "acp": true}
+var localSurfaces = []string{"", "tui", "cli", "oneshot", "local", "desktop", "subagent", "acp"}
 
 // Local reports whether surface is an icebath frontend rather than an external chat platform.
-func Local(surface string) bool { return local[surface] }
+func Local(surface string) bool { return slices.Contains(localSurfaces, surface) }
 
 // SessionVars returns the full SessionNames environment map for call, clearing unused keys and returning nil outside a session.
 func SessionVars(call *Call) map[string]string {
@@ -39,7 +40,7 @@ func SessionVars(call *Call) map[string]string {
 		if env.Config != nil {
 			vars["ICEBATH_SESSION_PROFILE"] = env.Config.Profile()
 		}
-		if !local[env.Platform] {
+		if !Local(env.Platform) {
 			vars["ICEBATH_SESSION_PLATFORM"] = env.Platform
 		}
 		if env.Peer != nil {

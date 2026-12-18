@@ -37,7 +37,9 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 			" setting, marking the active input.",
 		Example: "  icebath voice microphones\n  icebath config set " + speechconfig.WakeInput + " \"USB Microphone\"",
 		Args:    cobra.NoArgs,
-		RunE:    func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
+		// Running voice on its own only shows its help.
+		Annotations: map[string]string{cli.Inert: "true"},
+		RunE:        func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
 	}
 	root.PersistentFlags().StringVar(&profile, "profile", "", "Profile to use instead of the active profile")
 	root.AddCommand(&cobra.Command{

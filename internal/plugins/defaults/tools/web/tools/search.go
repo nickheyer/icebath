@@ -2,7 +2,6 @@ package tools
 
 import (
 	"context"
-	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -86,11 +85,12 @@ func (r *registrant) searchOnce(ctx context.Context, cfg *config.Config, backend
 	return backend.Search(ctx, cfg, query, limit)
 }
 
-var spaces = regexp.MustCompile(`\s+`)
+// spaces matches a run of whitespace, compiled on first use.
+var spaces = lazyRegexp(`\s+`)
 
 // normalQuery normalizes case and whitespace so equivalent queries share cache entries.
 func normalQuery(query string) string {
-	return spaces.ReplaceAllString(strings.ToLower(strings.TrimSpace(query)), " ")
+	return spaces().ReplaceAllString(strings.ToLower(strings.TrimSpace(query)), " ")
 }
 
 type memoKey struct {

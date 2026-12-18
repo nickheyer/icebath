@@ -38,9 +38,15 @@ func (c checks) listen(_ context.Context, cfg *config.Config) ([]doctor.Finding,
 	}
 	finding := doctor.Finding{Status: doctor.Good, Text: "Sign-in proxy is listening", Detail: "http://" + standing.Address + "/v1"}
 	if !standing.Local {
-		finding = doctor.Finding{Status: doctor.Warn, Text: "Sign-in proxy is reachable from the network", Key: "remote",
-			Detail: standing.Address, Fix: "Set Address under Sign-in proxy to " + proxyconfig.DefaultAddress + " unless other computers " +
-				"on a trusted network need it."}
+		if standing.Key != "" {
+			finding = doctor.Finding{Status: doctor.Good, Text: "Sign-in proxy is listening on the network with an access key", Key: "remote",
+				Detail: "http://" + standing.Address + "/v1, key (" + proxyconfig.KeyVariable + "): " + standing.Key +
+					" (send as Authorization: Bearer <key> or X-Api-Key: <key>)"}
+		} else {
+			finding = doctor.Finding{Status: doctor.Warn, Text: "Sign-in proxy is reachable from the network without an access key", Key: "remote",
+				Detail: standing.Address, Fix: "Restart the sign-in proxy to generate " + proxyconfig.KeyVariable + ", or set Address under Sign-in proxy to " +
+					proxyconfig.DefaultAddress + "."}
+		}
 	}
 	findings = append(findings, finding)
 	for _, offer := range c.proxy.Offers(cfg) {

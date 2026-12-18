@@ -491,7 +491,7 @@ func TestNoPieceOfAPasswordOutlivesAJobsCuts(t *testing.T) {
 // Verify rawWatch skips overly long lines, inspects subsequent lines, and scans an unterminated final line.
 func TestTheWatchSkipsALineTooLongToSearch(t *testing.T) {
 	profile := heldProfile(t, "watch")
-	c := newCollector(1<<20, "", profile, nil, sudoWatch)
+	c := newCollector(1<<20, "", profile, nil, sudoWatch())
 	c.add(strings.Repeat("x", watchLineMax+1))
 	c.add(" sudo: a terminal is required\nsudo: no tty present\nsudo: a password is required")
 	c.render("", true)

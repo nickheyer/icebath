@@ -3,7 +3,6 @@ package gateway
 import (
 	"context"
 	"errors"
-	"regexp"
 	"slices"
 	"strings"
 
@@ -29,7 +28,7 @@ const ManifestURL = "https://icebath.invalid/slack/commands"
 const parent = "icebath"
 
 // slashUnfit matches characters Slack does not accept in a slash command name.
-var slashUnfit = regexp.MustCompile(`[^a-z0-9_\-]`)
+var slashUnfit = lazyRegexp(`[^a-z0-9_\-]`)
 
 // slackBuiltins lists Slack's own slash commands, which an app cannot register.
 var slackBuiltins = []string{"me", "status", "away", "dnd", "shrug", "remind", "msg", "feed", "who", "collapse", "expand", "leave", "join",
@@ -88,7 +87,7 @@ func (o *offer) spelled(command string) string {
 // slashOf sanitizes a command name for Slack: lowercase, only letters, digits, hyphens and underscores, no leading or trailing hyphen or
 // underscore, at most 32 characters.
 func slashOf(name string) string {
-	return strs.Head(strings.Trim(slashUnfit.ReplaceAllString(strings.ToLower(name), ""), "-_"), slashName)
+	return strs.Head(strings.Trim(slashUnfit().ReplaceAllString(strings.ToLower(name), ""), "-_"), slashName)
 }
 
 // slashes returns what the app manifest offers for commands: /icebath first, so every command stays reachable as /icebath <command>,

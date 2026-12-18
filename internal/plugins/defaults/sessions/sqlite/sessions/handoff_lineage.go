@@ -7,6 +7,7 @@ import (
 	"errors"
 	"maps"
 	"slices"
+	"sync"
 
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/sessions/authority"
@@ -23,25 +24,32 @@ const (
 	movedTarget = `COALESCE(s.session_key, '') <> '' AND s.session_key IS NOT r.route`
 )
 
-// laneTaken copies the target row's chat-identity columns onto the other segments listed in the bound JSON array.
-var laneTaken = `UPDATE sessions SET (` + laneColumns + `) = (SELECT t.session_key, ` + surfaceOf("t") + `, t.user_id, t.chat_id, t.chat_type,
+// laneTaken returns the statement copying the target row's chat-identity columns onto the other segments listed in the bound JSON array.
+var laneTaken = sync.OnceValue(func() string {
+	return `UPDATE sessions SET (` + laneColumns + `) = (SELECT t.session_key, ` + surfaceOf("t") + `, t.user_id, t.chat_id, t.chat_type,
 	t.thread_id, t.display_name, t.origin_json, t.transport_profile FROM sessions t WHERE t.id = ?1)
 	WHERE id IN (SELECT value FROM json_each(?2)) AND id <> ?1`
+})
 
-// movedEvery queries all receipts where the current target row has been claimed by a chat lane.
-var movedEvery = `SELECT r.session_id, s.id, ` + surfaceOf("s") + ` FROM session_receipts r JOIN sessions s ON s.id = r.target_id
+// movedEvery returns the query for all receipts where the current target row has been claimed by a chat lane.
+var movedEvery = sync.OnceValue(func() string {
+	return `SELECT r.session_id, s.id, ` + surfaceOf("s") + ` FROM session_receipts r JOIN sessions s ON s.id = r.target_id
 	WHERE ` + movedTarget
+})
 
-// movedOf queries receipts where the current target is in the bound JSON ID list and has been claimed by a chat lane, probing idx_receipts_target.
-var movedOf = `SELECT r.session_id, s.id, ` + surfaceOf("s") + ` FROM json_each(?) wanted
+// movedOf returns the query for receipts where the current target is in the bound JSON ID list and has been claimed by a chat lane,
+// probing idx_receipts_target.
+var movedOf = sync.OnceValue(func() string {
+	return `SELECT r.session_id, s.id, ` + surfaceOf("s") + ` FROM json_each(?) wanted
 	CROSS JOIN session_receipts r INDEXED BY idx_receipts_target ON r.target_id = wanted.value CROSS JOIN sessions s ON s.id = r.target_id
 	WHERE ` + movedTarget
+})
 
 // movedReceipts returns local receipts (keyed by creation ID) where the current target row was claimed by a chat lane.
 // A nil targets slice scans all receipts; an empty slice returns an empty map without querying.
 func movedReceipts(ctx context.Context, q querier, targets []string) (map[string]authority.HandedOff, error) {
 	moved := map[string]authority.HandedOff{}
-	query, args := movedEvery, []any(nil)
+	query, args := movedEvery(), []any(nil)
 	if targets != nil {
 		if len(targets) == 0 {
 			return moved, nil
@@ -50,7 +58,7 @@ func movedReceipts(ctx context.Context, q querier, targets []string) (map[string
 		if err != nil {
 			return nil, err
 		}
-		query, args = movedOf, []any{string(listed)}
+		query, args = movedOf(), []any{string(listed)}
 	}
 	rows, err := q.QueryContext(ctx, query, args...)
 	if err != nil {
@@ -92,7 +100,7 @@ func handOff(ctx context.Context, tx *sql.Tx, moved map[string]authority.HandedO
 		if err != nil {
 			return nil, nil, err
 		}
-		if _, err := tx.ExecContext(ctx, laneTaken, target.Row, string(listed)); err != nil {
+		if _, err := tx.ExecContext(ctx, laneTaken(), target.Row, string(listed)); err != nil {
 			return nil, nil, err
 		}
 		head, err := segmentRoot(ctx, tx, segments, target.Row)

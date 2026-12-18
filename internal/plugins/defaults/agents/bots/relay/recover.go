@@ -60,7 +60,7 @@ func (f *follow) recover(ctx context.Context) {
 			continue
 		case <-renew.C:
 		}
-		found, held, err := r.store.Renew(context.WithoutCancel(ctx), d.ID, r.process)
+		found, held, err := r.store.Renew(context.WithoutCancel(ctx), d.ID, r.process())
 		switch {
 		case err != nil:
 			log.Warn().Str("delivery", d.ID).Err(err).Msg("Could not renew claim on bot message")
@@ -97,7 +97,7 @@ func (f *follow) settle(ctx context.Context, reply runner.Reply) {
 
 // Releases the claim on the delivery without altering its status so another process can take over.
 func (f *follow) free(ctx context.Context) {
-	if err := f.relay.store.Free(context.WithoutCancel(ctx), f.delivery.ID, f.relay.process); err != nil {
+	if err := f.relay.store.Free(context.WithoutCancel(ctx), f.delivery.ID, f.relay.process()); err != nil {
 		log.Debug().Str("delivery", f.delivery.ID).Err(err).Msg("Could not release claim on bot message")
 	}
 }

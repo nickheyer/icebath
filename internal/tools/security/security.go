@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/security"
@@ -34,8 +35,13 @@ func (c checks) Checks(*config.Config) []security.Check {
 }
 
 // Matches tool descriptions that describe running shell commands or code.
-var running = regexp.MustCompile(`(?i)\b(run|runs|running|execute|executes|executing|evaluate|evaluates|evaluating)\s+(an?\s+|the\s+|any\s+|` +
+var running = lazyRegexp(`(?i)\b(run|runs|running|execute|executes|executing|evaluate|evaluates|evaluating)\s+(an?\s+|the\s+|any\s+|` +
 	`arbitrary\s+)?(shell\s+|terminal\s+|system\s+|python\s+|javascript\s+|bash\s+|powershell\s+)?(commands?|code|scripts?)\b`)
+
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 // Tool name tokens that indicate command or code execution.
 var runners = []string{"exec", "execute", "shell", "bash", "zsh", "sh", "powershell", "pwsh", "cmd", "terminal", "subprocess", "repl", "eval"}
@@ -48,7 +54,7 @@ func looksRunning(def tools.Def) bool {
 		}
 	}
 	description, _ := def.Schema["description"].(string)
-	return running.MatchString(description)
+	return running().MatchString(description)
 }
 
 // code flags tools that execute code while command-execution tools are disabled.

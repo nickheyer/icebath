@@ -21,6 +21,9 @@ func (p *Profiles) Hand(_ context.Context, boot Boot) server.Account {
 	return server.Account{}
 }
 
+// Runtime does nothing on non-Linux platforms, which have no container image runtime dir to prepare.
+func (p *Profiles) Runtime() {}
+
 // Prepared returns false on non-Linux platforms.
 func (p *Profiles) Prepared() (Boot, bool) {
 	return Boot{}, false

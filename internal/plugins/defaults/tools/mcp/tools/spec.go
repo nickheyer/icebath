@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/rs/zerolog"
@@ -146,9 +147,10 @@ func (s *spec) transportName() string {
 	return cmp.Or(s.Transport, "http")
 }
 
+// truthy and falsy return the lowercase words boolish reads as true and as false.
 var (
-	truthy = map[string]bool{"true": true, "1": true, "yes": true, "on": true}
-	falsy  = map[string]bool{"false": true, "0": true, "no": true, "off": true}
+	truthy = sync.OnceValue(func() map[string]bool { return map[string]bool{"true": true, "1": true, "yes": true, "on": true} })
+	falsy  = sync.OnceValue(func() map[string]bool { return map[string]bool{"false": true, "0": true, "no": true, "off": true} })
 )
 
 // boolish coerces boolean, numeric, and truthy/falsy string settings, falling back to def and warning on raw input.
@@ -162,10 +164,10 @@ func boolish(v, written any, def bool) bool {
 		return cast.ToFloat64(b) != 0
 	case string:
 		word := strings.ToLower(strings.TrimSpace(b))
-		if truthy[word] {
+		if truthy()[word] {
 			return true
 		}
-		if falsy[word] {
+		if falsy()[word] {
 			return false
 		}
 	}
@@ -220,7 +222,8 @@ func table(v any) map[string]any {
 	return m
 }
 
-var reference = regexp.MustCompile(`\$\{([^}]+)\}`)
+// reference matches a ${NAME} placeholder and captures NAME.
+var reference = lazyRegexp(`\$\{([^}]+)\}`)
 
 // renderer expands ${NAME} placeholders using context paths, process environment, and profile MCP variables.
 type renderer struct {
@@ -286,7 +289,7 @@ func (r *renderer) render(v any, path string) any {
 	switch x := v.(type) {
 	case string:
 		missed := 0
-		out := reference.ReplaceAllStringFunc(x, func(raw string) string {
+		out := reference().ReplaceAllStringFunc(x, func(raw string) string {
 			if value, ok := r.lookup(raw[2 : len(raw)-1]); ok {
 				r.resolved[raw] = value
 				return value
@@ -296,7 +299,7 @@ func (r *renderer) render(v any, path string) any {
 		})
 		if missed > 0 {
 			r.missed[path] = true
-			if missed == 1 && reference.FindString(x) == x {
+			if missed == 1 && reference().FindString(x) == x {
 				r.unset[path] = true
 			}
 		}
@@ -492,7 +495,7 @@ func (s *spec) unreached() error {
 			if path != field.path && !strings.HasPrefix(path, field.path+".") && !strings.HasPrefix(path, field.path+"[") {
 				continue
 			}
-			for _, m := range reference.FindAllStringSubmatch(fmt.Sprint(lookupPath(s.Raw, path)), -1) {
+			for _, m := range reference().FindAllStringSubmatch(fmt.Sprint(lookupPath(s.Raw, path)), -1) {
 				if _, set := s.resolved[m[0]]; !set && !slices.Contains(names, m[1]) {
 					names = append(names, m[1])
 				}
@@ -621,7 +624,7 @@ func (s *spec) unsetRemote() []string {
 		texts = append(texts, v)
 	}
 	for _, text := range texts {
-		for _, m := range reference.FindAllStringSubmatch(text, -1) {
+		for _, m := range reference().FindAllStringSubmatch(text, -1) {
 			if !slices.Contains(refs, m[1]) {
 				refs = append(refs, m[1])
 			}

@@ -52,9 +52,6 @@ func (c checks) services(_ context.Context, cfg *config.Config) ([]doctor.Findin
 		case err != nil:
 			out = append(out, doctor.Finding{Status: doctor.Note, Text: kind.what + " have no service configured", Key: "none:" + string(kind.kind),
 				Fix: "Configure a service in " + kind.page + "."})
-		case !service.Set(cfg):
-			out = append(out, doctor.Finding{Status: doctor.Warn, Text: kind.what + " use " + service.Title + ", which is not configured",
-				Key: "unset:" + string(kind.kind), Fix: "Configure " + service.Title + " in " + kind.page + ", or pick another service there."})
 		default:
 			out = append(out, doctor.Finding{Status: doctor.Good, Text: kind.what + " use " + service.Title, Key: "ok:" + string(kind.kind)})
 		}

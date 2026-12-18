@@ -17,14 +17,26 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Steps lists all verification phases in execution order.
-var Steps = append(slices.Clone(recipes.Phases), "start")
+// Steps returns all verification phases in execution order: the recipe phases, then starting the app.
+func Steps() []string { return slices.Concat(recipes.Phases, []string{"start"}) }
 
-// Progress labels shown for each verification step.
-var steps = map[string]string{"bootstrap": "Setting up", "build": "Building", "test": "Testing", "start": "Starting the app"}
+// progress returns the progress label shown while a verification step runs.
+func progress(step string) string {
+	switch step {
+	case "bootstrap":
+		return "Setting up"
+	case "build":
+		return "Building"
+	case "test":
+		return "Testing"
+	case "start":
+		return "Starting the app"
+	}
+	return step
+}
 
 // IsStep reports whether name is a valid verification step.
-func IsStep(name string) bool { return slices.Contains(Steps, name) }
+func IsStep(name string) bool { return name == "start" || slices.Contains(recipes.Phases, name) }
 
 // Options configures a verify run.
 type Options struct {
@@ -167,7 +179,7 @@ func Run(ctx context.Context, env Env, path string, o Options) (*Report, error) 
 	} else {
 		run.Env = env.Terminal.SessionEnv(env.Config, env.Session)
 	}
-	run.Doing = func(phase, command string) { doing(cmp.Or(steps[phase], phase) + " with " + command) }
+	run.Doing = func(phase, command string) { doing(progress(phase) + " with " + command) }
 	result, err := recipes.Run(ctx, root, recipe, run)
 	if err != nil {
 		return nil, errors.New("Could not run the recipe. " + strs.Full(err.Error()))

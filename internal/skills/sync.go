@@ -1,6 +1,7 @@
 package skills
 
 import (
+	"bytes"
 	"context"
 	"crypto/md5"
 	"encoding/hex"
@@ -45,7 +46,7 @@ func (p packaged) display(rel string) string {
 func treeExcluded(tree fs.FS, rel string) bool {
 	parts := strings.Split(rel, "/")
 	for _, part := range parts {
-		if excluded[part] {
+		if excludedDir(part) {
 			return true
 		}
 	}
@@ -62,8 +63,17 @@ func treeFile(tree fs.FS, p string) bool {
 	return err == nil && info.Mode().IsRegular()
 }
 
-// treePaths returns all paths under dir in tree sorted component-wise.
+// treePaths returns all paths under dir in tree sorted component-wise, which callers only read. An archive answers from the list of its
+// paths it makes once.
 func treePaths(tree fs.FS, dir string) []string {
+	if a, ok := tree.(*archive); ok {
+		return a.under(dir)
+	}
+	return walkPaths(tree, dir)
+}
+
+// walkPaths walks dir in tree and returns every path under it sorted component-wise.
+func walkPaths(tree fs.FS, dir string) []string {
 	var out []string
 	fs.WalkDir(tree, dir, func(p string, d fs.DirEntry, err error) error {
 		if err == nil && p != dir {
@@ -77,9 +87,14 @@ func treePaths(tree fs.FS, dir string) []string {
 
 // shipped returns deduplicated skills from registered sources of kind, keeping the first per name.
 func (s *Scope) shipped(kind Kind) []packaged {
+	return shippedOf(s.registry.kind(s.Config, kind))
+}
+
+// shippedOf returns deduplicated skills from sources, keeping the first per name.
+func shippedOf(sources []Source) []packaged {
 	var out []packaged
 	seen := map[string]bool{}
-	for _, source := range s.registry.kind(s.Config, kind) {
+	for _, source := range sources {
 		for _, t := range treeSkillsOf(source) {
 			if !seen[t.name] {
 				seen[t.name] = true
@@ -96,8 +111,16 @@ func treeHash(tree fs.FS, dir string, runtime bool) string {
 	return digest
 }
 
-// treeDigest computes the MD5 digest of dir and reports whether every file was readable.
+// treeDigest computes the MD5 digest of dir and reports whether every file could be read. An archive computes each folder's digest once.
 func treeDigest(tree fs.FS, dir string, runtime bool) (string, bool) {
+	if a, ok := tree.(*archive); ok {
+		return a.digest(dir, runtime)
+	}
+	return hashTree(tree, dir, runtime)
+}
+
+// hashTree hashes the path and content of every file under dir in tree, in treePaths order, and reports whether every file could be read.
+func hashTree(tree fs.FS, dir string, runtime bool) (string, bool) {
 	h := md5.New()
 	whole := true
 	for _, p := range treePaths(tree, dir) {
@@ -121,17 +144,12 @@ func treeDigest(tree fs.FS, dir string, runtime bool) (string, bool) {
 
 // dirHash computes the cached content digest for an on-disk skill directory.
 func dirHash(dir string) string {
-	mark, settled := fingerprint(dir)
-	return digestUnder(dir, mark, settled, false)
+	return (*witness)(nil).hashed(dir)
 }
 
 // pristine reports whether dir matches origin, either directly or including runtime caches from older copies.
 func pristine(dir, origin string) bool {
-	if origin == "" {
-		return false
-	}
-	mark, settled := fingerprint(dir)
-	return digestUnder(dir, mark, settled, false) == origin || digestUnder(dir, mark, settled, true) == origin
+	return (*witness)(nil).pristine(dir, origin)
 }
 
 // treeFiles returns relative file paths under dir in tree, excluding runtime caches.
@@ -169,6 +187,23 @@ func (s *Scope) manifest() (map[string]string, error) {
 }
 
 func (s *Scope) writeManifest(entries map[string]string) error {
+	return fsx.Replace(s.manifestPath(), manifestText(entries), 0o644)
+}
+
+// keepManifest writes entries to the manifest unless it is already a regular file holding exactly that text, reporting whether it wrote.
+// Leaving an unchanged manifest alone keeps its version, so a sync that changes nothing leaves nothing that looks changed.
+func (s *Scope) keepManifest(entries map[string]string) (bool, error) {
+	text := manifestText(entries)
+	if info, err := os.Lstat(s.manifestPath()); err == nil && info.Mode().IsRegular() {
+		if data, err := os.ReadFile(s.manifestPath()); err == nil && bytes.Equal(data, text) {
+			return false, nil
+		}
+	}
+	return true, fsx.Replace(s.manifestPath(), text, 0o644)
+}
+
+// manifestText lays out manifest entries one name and digest per line, sorted by name.
+func manifestText(entries map[string]string) []byte {
 	var b strings.Builder
 	for _, name := range slices.Sorted(maps.Keys(entries)) {
 		b.WriteString(name)
@@ -176,7 +211,7 @@ func (s *Scope) writeManifest(entries map[string]string) error {
 		b.WriteString(entries[name])
 		b.WriteString("\n")
 	}
-	return fsx.Replace(s.manifestPath(), []byte(b.String()), 0o644)
+	return []byte(b.String())
 }
 
 // Synced summarizes the results of syncing built-in skills into a profile.
@@ -205,7 +240,7 @@ type Synced struct {
 	OptedOut bool
 	// User-facing errors or action items encountered during sync.
 	Problems []string
-	// Skill folders written, moved, or removed by sync so the locked-skill seal accepts these internal changes
+	// Skill folders and category descriptions written, moved, or removed by sync so the locked-skill seal accepts these internal changes
 	wrote []string
 }
 
@@ -214,20 +249,21 @@ func (st *Synced) problem(format string, args ...any) {
 	st.Problems = append(st.Problems, fmt.Sprintf(format, args...))
 }
 
-// externalIndex returns folder and declared names of skills present in external directories.
-func (s *Scope) externalIndex() map[string]bool {
+// externalIndex returns folder and declared names of skills present in the external directories dirs, noting what it reads in w.
+func (s *Scope) externalIndex(dirs []string, w *witness) map[string]bool {
 	out := map[string]bool{}
-	for _, dir := range s.External() {
-		for _, skillMD := range skillFiles(dir) {
+	for _, dir := range dirs {
+		for _, skillMD := range w.walked(dir).files {
 			out[filepath.Base(filepath.Dir(skillMD))] = true
-			out[readName(skillMD, "")] = true
+			out[w.named(skillMD, "")] = true
 		}
 	}
 	delete(out, "")
 	return out
 }
 
-// Seed runs Sync once per process for the active profile.
+// Seed runs Sync once per process for the active profile. When the record of the last sync that changed nothing still holds, a sync
+// would change nothing again, so it is skipped.
 func (s *Scope) Seed(ctx context.Context) error {
 	st := s.registry.shared()
 	st.mu.Lock()
@@ -238,8 +274,14 @@ func (s *Scope) Seed(ctx context.Context) error {
 	}
 	// Seeding writes the profile's skills folder, so a call that seeds starts first.
 	s.started(ctx)
-	if _, err := s.Sync(ctx); err != nil {
+	unmoved, err := s.unmoved(ctx)
+	if err != nil {
 		return err
+	}
+	if !unmoved {
+		if _, err := s.Sync(ctx); err != nil {
+			return err
+		}
 	}
 	st.mu.Lock()
 	defer st.mu.Unlock()
@@ -250,109 +292,177 @@ func (s *Scope) Seed(ctx context.Context) error {
 	return nil
 }
 
-// Sync synchronizes seeded built-in skills into the profile skills directory while preserving user modifications and deletions.
+// Sync synchronizes seeded built-in skills into the profile skills directory while preserving user modifications and deletions. Every
+// observation it decides from is noted, and a sync that changes nothing records them, so a later start can tell whether a sync would
+// change nothing again.
 func (s *Scope) Sync(ctx context.Context) (*Synced, error) {
-	result := &Synced{OptedOut: fsx.Exists(filepath.Join(s.Home(), optOutMarker))}
-	if len(s.registry.kind(s.Config, Seeded)) == 0 {
+	w := newWitness()
+	result := &Synced{OptedOut: w.exists(s.OptOutMarker())}
+	seeded, offered := s.sources()
+	if len(seeded) == 0 {
 		return result, nil
 	}
 	if err := os.MkdirAll(s.Dir(), 0o755); err != nil {
 		return nil, err
 	}
+	locked := filepath.Join(s.Dir(), locksFolder, "sync.lock")
+	// The lock files are noted before they are taken, so a later start sees any change that could make taking them fail.
+	w.reading(s.usageFile() + ".lock")
+	w.reading(locked)
 	// The lock record's file lock comes first, then the sync lock, the order every writer takes them in.
 	ctx, done, err := s.Writing(ctx)
 	if err != nil {
 		return nil, err
 	}
-	defer func() { done(append(result.wrote, s.manifestPath(), lockPath(s.Dir()))...) }()
-	_, release, err := hold(ctx, filepath.Join(s.Dir(), locksFolder, "sync.lock"))
+	defer func() {
+		done(append(result.wrote, s.manifestPath(), lockPath(s.Dir()), s.syncedPath(), s.copyingPath())...)
+	}()
+	_, release, err := hold(ctx, locked)
 	if err != nil {
 		return nil, err
 	}
 	defer release()
-	shipped := s.shipped(Seeded)
+	// Copies a stopped run left partway are put right before anything reads the skills folder.
+	mended, err := s.mend()
+	if err != nil {
+		return nil, err
+	}
+	result.wrote = append(result.wrote, mended...)
+	external := s.External()
+	// The sources are marked before their skills are read, so a source folder that changes during the sync fails to match the mark.
+	head, marked := s.head(seeded, offered, external)
+	every := shippedOf(seeded)
+	shipped := every
 	if result.OptedOut {
-		shipped = slices.DeleteFunc(shipped, func(p packaged) bool { return !Essential[p.name] })
+		shipped = slices.DeleteFunc(slices.Clone(every), func(p packaged) bool { return !Essential(p.name) })
 	}
 	result.Total = len(shipped)
+	w.reading(s.suppressedFile())
 	suppressed, err := s.Suppressed()
 	if err != nil {
 		return nil, err
 	}
-	external := s.externalIndex()
+	externals := s.externalIndex(external, w)
+	w.reading(s.manifestPath())
 	manifest, err := s.manifest()
 	if err != nil {
 		return nil, err
 	}
 	var index map[string][]string
 	var hubPaths map[string]bool
-	for _, p := range shipped {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		if suppressed[p.name] && !Essential[p.name] {
-			result.Suppressed = append(result.Suppressed, p.name)
-			continue
-		}
-		dest := filepath.Join(s.Dir(), filepath.FromSlash(p.dir))
-		digest := treeHash(p.tree, p.dir, false)
-		if recoverBackup(dest) {
-			result.wrote = append(result.wrote, dest)
-		}
-		if _, tracked := manifest[p.name]; tracked && !fsx.Exists(dest) {
-			if index == nil {
-				index, hubPaths = s.installedByName(), s.hubPaths()
-			}
-			if s.follow(result, manifest, index, hubPaths, p.name, dest) {
-				result.Relocated = append(result.Relocated, p.name)
-			}
-		}
-		_, tracked := manifest[p.name]
-		switch {
-		case external[p.name]:
-			if err := s.deferTo(result, manifest, p.name, dest, digest); err != nil {
+	// Copies are planned while deciding and made together in one batch once a round of decisions is in. A skill whose folder holds, or
+	// lies in, a folder this round copies to is decided in the next round, once that copy is in place, so it sees the folder as a sync
+	// copying one skill after another would. Without nested skills a sync is one round.
+	rewrote := false
+	// Set once a failed copy could not be taken out again, which keeps the list of copies for mend from then on.
+	untidy := false
+	// The last round, which may have no skill to decide, cleans the manifest and copies category descriptions.
+	for pending, last := shipped, false; !last; {
+		var plans []planned
+		var held []packaged
+		for _, p := range pending {
+			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
-		case !tracked:
-			s.install(result, manifest, p, dest, digest)
-		case fsx.Exists(dest):
-			s.refresh(result, manifest, p, dest, digest)
-		default:
-			result.Skipped++
+			if suppressed[p.name] && !Essential(p.name) {
+				result.Suppressed = append(result.Suppressed, p.name)
+				continue
+			}
+			dest := filepath.Join(s.Dir(), filepath.FromSlash(p.dir))
+			if slices.ContainsFunc(plans, func(pl planned) bool { return fsx.Within(dest, pl.dest) || fsx.Within(pl.dest, dest) }) {
+				held = append(held, p)
+				continue
+			}
+			digest := treeHash(p.tree, p.dir, false)
+			if recoverBackup(dest, w) {
+				result.wrote = append(result.wrote, dest)
+			}
+			if _, tracked := manifest[p.name]; tracked && !w.exists(dest) {
+				if index == nil {
+					index, hubPaths = s.installedByName(w), s.hubPaths(w)
+				}
+				if s.follow(result, manifest, index, hubPaths, p.name, dest, w) {
+					result.Relocated = append(result.Relocated, p.name)
+				}
+			}
+			_, tracked := manifest[p.name]
+			switch {
+			case externals[p.name]:
+				if err := s.deferTo(result, manifest, p.name, dest, digest, w); err != nil {
+					return nil, err
+				}
+			case !tracked:
+				if pl := s.install(result, manifest, p, dest, digest, w); pl != nil {
+					plans = append(plans, *pl)
+				}
+			case w.exists(dest):
+				if pl := s.refresh(result, manifest, p, dest, digest, w); pl != nil {
+					plans = append(plans, *pl)
+				}
+			default:
+				result.Skipped++
+			}
 		}
+		last = len(held) == 0
+		if last {
+			// Clean drops entries only for names no source ships, and every skill folder a copy of this round brings declares a shipped
+			// name, so the copies still to land cannot change what it finds.
+			if !result.OptedOut {
+				s.clean(result, manifest, shipped, w)
+			}
+			for _, pl := range s.describeCategories(seeded, shipped, result.OptedOut, w) {
+				// A description inside a skill being copied comes with that skill.
+				if !slices.ContainsFunc(plans, func(o planned) bool { return fsx.Within(pl.dest, o.dest) }) {
+					plans = append(plans, pl)
+				}
+			}
+		}
+		tidy, err := s.land(ctx, result, manifest, plans)
+		if err != nil {
+			return nil, err
+		}
+		untidy = untidy || !tidy
+		kept, err := s.keepManifest(manifest)
+		if err != nil {
+			return nil, err
+		}
+		rewrote = rewrote || kept
+		// The manifest on the disk vouches for every copy of the round, so the list of copies under way goes, unless a failed copy of
+		// this or an earlier round could not be taken out and mend has to finish that.
+		if len(plans) > 0 && !untidy {
+			s.endCopying()
+		}
+		pending = held
 	}
-	if !result.OptedOut {
-		s.clean(result, manifest, shipped)
-	}
-	s.describeCategories(shipped, result.OptedOut)
-	if err := s.writeManifest(manifest); err != nil {
-		return nil, err
-	}
-	backfilled, err := s.backfill(result)
+	backfilled, err := s.backfill(result, offered, s.bundledFolders(every, manifest), w)
 	if err != nil {
 		return nil, err
 	}
 	result.Backfilled = backfilled
+	quiet := len(result.wrote) == 0 && !rewrote && len(backfilled) == 0
+	s.keepSynced(lastSync{head: head, shipped: len(shipped), seen: w}, quiet && marked && w.whole)
 	s.registry.Forget()
 	return result, nil
 }
 
-// installedByName maps declared skill names in Dir to their directory paths.
-func (s *Scope) installedByName() map[string][]string {
+// installedByName maps declared skill names in Dir to their directory paths, noting what it reads in w.
+func (s *Scope) installedByName(w *witness) map[string][]string {
 	out := map[string][]string{}
-	for _, skillMD := range skillFiles(s.Dir()) {
+	for _, skillMD := range w.walked(s.Dir()).files {
 		dir := filepath.Dir(skillMD)
-		name := readName(skillMD, filepath.Base(dir))
+		name := w.named(skillMD, filepath.Base(dir))
 		out[name] = append(out[name], dir)
 	}
 	return out
 }
 
-// hubPaths returns relative install paths from .hub/lock.json without surrounding slashes.
-func (s *Scope) hubPaths() map[string]bool {
+// hubPaths returns relative install paths from .hub/lock.json without surrounding slashes, noting what it reads in w.
+func (s *Scope) hubPaths(w *witness) map[string]bool {
 	out := map[string]bool{}
+	w.reading(lockPath(s.Dir()))
 	lock, err := ReadLock(s.Dir())
 	if err != nil {
+		w.lockRead(err)
 		return out
 	}
 	for _, entry := range lock.Installed {
@@ -372,8 +482,9 @@ func (s *Scope) rel(p string) (string, bool) {
 	return filepath.ToSlash(rel), true
 }
 
-// follow moves an unmodified seeded skill from a previous location to dest if its source path moved.
-func (s *Scope) follow(result *Synced, manifest map[string]string, index map[string][]string, hubPaths map[string]bool, name, dest string) bool {
+// follow moves an unmodified seeded skill from a previous location to dest if its source path moved, noting what it reads in w.
+func (s *Scope) follow(result *Synced, manifest map[string]string, index map[string][]string, hubPaths map[string]bool, name, dest string,
+	w *witness) bool {
 	origin := manifest[name]
 	if origin == "" {
 		return false
@@ -381,10 +492,10 @@ func (s *Scope) follow(result *Synced, manifest map[string]string, index map[str
 	destRel, _ := s.rel(dest)
 	for _, dir := range index[name] {
 		rel, ok := s.rel(dir)
-		if dir == dest || !fsx.IsDir(dir) || !ok || hubPaths[rel] {
+		if dir == dest || !w.isDir(dir) || !ok || hubPaths[rel] {
 			continue
 		}
-		if !pristine(dir, origin) {
+		if !w.pristine(dir, origin) {
 			result.problem("%s moved to %s, but your edited copy in %s stays in place and is not updated. Reset it in /skills to move to the new location.", name, destRel, rel)
 			continue
 		}
@@ -404,20 +515,21 @@ func backupOf(dest string) string {
 	return withExt(dest, ".bak")
 }
 
-// recoverBackup restores an orphaned .bak directory left behind by an interrupted update, reporting whether it moved one.
-func recoverBackup(dest string) bool {
-	if orphan := backupOf(dest); fsx.Exists(orphan) && !fsx.Exists(dest) {
+// recoverBackup restores an orphaned .bak directory left behind by an interrupted update, reporting whether it moved one and noting
+// what it reads in w.
+func recoverBackup(dest string, w *witness) bool {
+	if orphan := backupOf(dest); w.exists(orphan) && !w.exists(dest) {
 		move(orphan, dest)
 		return true
 	}
 	return false
 }
 
-// deferTo removes an unmodified bundled copy when an external directory provides the same skill.
-func (s *Scope) deferTo(result *Synced, manifest map[string]string, name, dest, digest string) error {
+// deferTo removes an unmodified bundled copy when an external directory provides the same skill, noting what it reads in w.
+func (s *Scope) deferTo(result *Synced, manifest map[string]string, name, dest, digest string, w *witness) error {
 	result.Deferred = append(result.Deferred, name)
 	result.Skipped++
-	if fsx.Exists(dest) && dirHash(dest) == digest {
+	if w.exists(dest) && w.hashed(dest) == digest {
 		result.wrote = append(result.wrote, dest)
 		if err := s.removeTree(dest); err != nil {
 			return err
@@ -427,76 +539,229 @@ func (s *Scope) deferTo(result *Synced, manifest map[string]string, name, dest, 
 	return nil
 }
 
-// install copies a new built-in skill to dest unless a user skill already occupies that path.
-func (s *Scope) install(result *Synced, manifest map[string]string, p packaged, dest, digest string) {
-	if fsx.Exists(dest) {
+// install plans copying a new built-in skill to dest unless a user skill already occupies that path, noting what it reads in w.
+func (s *Scope) install(result *Synced, manifest map[string]string, p packaged, dest, digest string, w *witness) *planned {
+	if w.exists(dest) {
 		result.Skipped++
-		if dirHash(dest) == digest {
+		if w.hashed(dest) == digest {
 			manifest[p.name] = digest
 		} else {
 			result.problem("%s is a new built-in skill, but you already have a skill with that name, so yours stays. Reset it in /skills to use the built-in skill instead.", p.name)
 		}
-		return
+		return nil
 	}
-	result.wrote = append(result.wrote, dest)
-	if err := copyTree(p.tree, p.dir, dest, false, false); err != nil {
-		result.problem("%s could not be copied: %s.", p.name, pathError(err))
-		return
-	}
-	result.Copied = append(result.Copied, p.name)
-	manifest[p.name] = digest
+	return &planned{p: p, dest: dest, digest: digest}
 }
 
-// refresh updates an unmodified tracked built-in skill when the shipped version changes.
-func (s *Scope) refresh(result *Synced, manifest map[string]string, p packaged, dest, digest string) {
+// refresh plans updating an unmodified tracked built-in skill when the shipped version changes, noting what it reads in w.
+func (s *Scope) refresh(result *Synced, manifest map[string]string, p packaged, dest, digest string, w *witness) *planned {
 	origin := manifest[p.name]
 	if origin != "" && digest == origin {
 		result.Skipped++
-		return
+		return nil
 	}
 	if origin == "" {
-		manifest[p.name] = dirHash(dest)
+		manifest[p.name] = w.hashed(dest)
 		result.Skipped++
-		return
+		return nil
 	}
-	if !pristine(dest, origin) {
+	if !w.pristine(dest, origin) {
 		result.Modified = append(result.Modified, p.name)
-		return
+		return nil
 	}
-	result.wrote = append(result.wrote, dest)
-	if err := s.replace(p, dest); err != nil {
-		result.problem("%s could not be updated: %s.", p.name, pathError(err))
-		return
-	}
-	manifest[p.name] = digest
-	result.Updated = append(result.Updated, p.name)
+	return &planned{p: p, dest: dest, digest: digest, origin: origin}
 }
 
-// replace atomically swaps dest with a fresh copy of p, restoring the backup if copying fails.
-func (s *Scope) replace(p packaged, dest string) error {
-	aside := backupOf(dest)
-	if fsx.Exists(aside) {
-		if err := s.removeTree(aside); err != nil {
+// planned is a copy a sync decided on and makes once every decision is in, so all of them reach the disk together.
+type planned struct {
+	p            packaged
+	dest, digest string
+	// Manifest digest of the pristine copy an update replaces, empty for a new skill
+	origin string
+	// Source files and path of a category description, set instead of p
+	files fs.FS
+	file  string
+}
+
+// stagedCopy is a copy land staged, with what taking it out again needs.
+type stagedCopy struct {
+	planned
+	// Backup of the copy an update replaces, which goes back in place when the update is taken out
+	aside string
+	// True when the copy made dest, which taking it out removes whole
+	own bool
+	// Folders between Dir and dest the copy made, nearest first, which taking it out removes once they are empty
+	made []string
+}
+
+// land makes the planned copies as one batch. The list of them reaches the disk before the first is written, every copied file reaches
+// the disk before the manifest names its skill, and an update's backup of the previous copy is removed only once the new copy is on the
+// disk. A category description already in place by the time it lands is left as it is and kept off the list. A copy that fails is
+// taken out again, an update put back from its backup, and its problem reported while the others land. When the batch cannot reach the
+// disk, every copy is taken out again, newest first, so the skills folder holds what it held before, and land returns the error with
+// whatever could not be taken out. The list stays on the disk then for mend at the next sync, which finds nothing to change when every
+// copy came out. land reports whether every copy that failed came out cleanly, so the list can go once the manifest is written.
+func (s *Scope) land(ctx context.Context, result *Synced, manifest map[string]string, plans []planned) (bool, error) {
+	plans = slices.DeleteFunc(slices.Clone(plans), func(pl planned) bool { return pl.file != "" && fsx.Lexists(pl.dest) })
+	if len(plans) == 0 {
+		return true, nil
+	}
+	// A list an earlier round of this sync kept, because a copy that failed there could not be taken out, stays with this round's.
+	list := s.copies()
+	for _, pl := range plans {
+		rel, _ := s.rel(pl.dest)
+		if pl.file != "" {
+			list = append(list, copying{Kind: copyingDescription, Path: rel})
+			continue
+		}
+		list = append(list, copying{Kind: copyingSkill, Name: pl.p.name, Path: rel, Digest: pl.digest, Origin: pl.origin})
+	}
+	if err := s.startCopying(list); err != nil {
+		return false, err
+	}
+	b := fsx.NewBatch(s.Dir())
+	var landed []stagedCopy
+	tidy := true
+	// failed takes a copy that could not be staged out of the batch and out of the skills folder again, keeping the list for mend when
+	// that fails too, and says what went wrong.
+	failed := func(l stagedCopy, err error) string {
+		b.Drop(l.dest)
+		said := pathError(err)
+		if out := s.takeOut(l); out != nil {
+			tidy = false
+			said += ", and undoing it failed too, so the next sync finishes that: " + pathError(out)
+		}
+		return said
+	}
+	for _, pl := range plans {
+		result.wrote = append(result.wrote, pl.dest)
+		l := stagedCopy{planned: pl, made: s.missingFolders(pl.dest)}
+		if pl.file != "" {
+			err := os.MkdirAll(filepath.Dir(pl.dest), 0o755)
+			if err == nil {
+				err = copyFile(pl.files, pl.file, pl.dest, b)
+			}
+			if err != nil {
+				rel, _ := s.rel(pl.dest)
+				result.problem("%s could not be copied: %s.", rel, failed(l, err))
+				continue
+			}
+			landed = append(landed, l)
+			continue
+		}
+		if pl.origin == "" {
+			made, err := copyTree(pl.p.tree, pl.p.dir, pl.dest, false, false, b)
+			l.own = made
+			if err != nil {
+				result.problem("%s could not be copied: %s.", pl.p.name, failed(l, err))
+				continue
+			}
+			landed = append(landed, l)
+			continue
+		}
+		aside, err := s.setAside(pl.dest)
+		if err != nil {
+			result.problem("%s could not be updated: %s.", pl.p.name, pathError(err))
+			continue
+		}
+		l.aside = aside
+		result.wrote = append(result.wrote, aside)
+		if _, err := copyTree(pl.p.tree, pl.p.dir, pl.dest, false, false, b); err != nil {
+			result.problem("%s could not be updated: %s.", pl.p.name, failed(l, err))
+			continue
+		}
+		landed = append(landed, l)
+	}
+	if err := b.Commit(ctx); err != nil {
+		errs := []error{err}
+		for _, l := range slices.Backward(landed) {
+			if out := s.takeOut(l); out != nil {
+				errs = append(errs, out)
+			}
+		}
+		return false, errors.Join(errs...)
+	}
+	for _, l := range landed {
+		if l.file != "" {
+			continue
+		}
+		manifest[l.p.name] = l.digest
+		if l.origin == "" {
+			result.Copied = append(result.Copied, l.p.name)
+			continue
+		}
+		result.Updated = append(result.Updated, l.p.name)
+		if err := s.removeTree(l.aside); err != nil {
+			result.problem("%s was updated, but its previous copy in %s could not be removed: %s.", l.p.name, l.aside, pathError(err))
+		}
+	}
+	return tidy, nil
+}
+
+// missingFolders lists the folders between Dir and p that do not exist yet, nearest to p first.
+func (s *Scope) missingFolders(p string) []string {
+	root := s.Dir()
+	var out []string
+	for d := filepath.Dir(p); d != root && fsx.Within(d, root) && !fsx.Lexists(d); d = filepath.Dir(d) {
+		out = append(out, d)
+	}
+	return out
+}
+
+// takeOut removes a copy land staged or placed and puts back what it replaced: an update's backup returns to dest, a folder the copy
+// made is removed whole, and a category description is removed. Folders made above dest go once they are empty.
+func (s *Scope) takeOut(l stagedCopy) error {
+	switch {
+	case l.aside != "":
+		if err := s.putBack(l.dest, l.aside); err != nil {
+			return err
+		}
+	case l.own:
+		if fsx.Lexists(l.dest) {
+			if err := s.removeTree(l.dest); err != nil {
+				return err
+			}
+		}
+	case l.file != "":
+		if err := os.Remove(l.dest); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
 	}
-	if err := os.Rename(dest, aside); err != nil {
-		return err
-	}
-	if err := copyTree(p.tree, p.dir, dest, false, false); err != nil {
-		if fsx.Exists(dest) {
-			s.removeTree(dest)
+	for _, d := range l.made {
+		info, err := os.Lstat(d)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
 		}
-		if !fsx.Exists(dest) {
-			return errors.Join(err, os.Rename(aside, dest))
+		if err != nil || !info.IsDir() || os.Remove(d) != nil {
+			break
 		}
-		return err
 	}
-	return s.removeTree(aside)
+	return nil
 }
 
-// clean drops manifest entries for removed built-in skills that are no longer on disk or archived.
-func (s *Scope) clean(result *Synced, manifest map[string]string, shipped []packaged) {
+// setAside moves dest to its backup path, removing a backup left from before, and returns the backup path.
+func (s *Scope) setAside(dest string) (string, error) {
+	aside := backupOf(dest)
+	if fsx.Exists(aside) {
+		if err := s.removeTree(aside); err != nil {
+			return "", err
+		}
+	}
+	return aside, os.Rename(dest, aside)
+}
+
+// putBack removes whatever a copy left at dest and moves its backup back in place.
+func (s *Scope) putBack(dest, aside string) error {
+	if fsx.Lexists(dest) {
+		if err := s.removeTree(dest); err != nil {
+			return err
+		}
+	}
+	return os.Rename(aside, dest)
+}
+
+// clean drops manifest entries for removed built-in skills that are neither on disk nor archived, noting what it reads in w.
+func (s *Scope) clean(result *Synced, manifest map[string]string, shipped []packaged, w *witness) {
 	var gone []string
 	for name := range manifest {
 		if !slices.ContainsFunc(shipped, func(p packaged) bool { return p.name == name }) {
@@ -508,15 +773,19 @@ func (s *Scope) clean(result *Synced, manifest map[string]string, shipped []pack
 	}
 	slices.Sort(gone)
 	present := map[string]bool{}
-	for name := range s.installedByName() {
+	for name := range s.installedByName(w) {
 		present[name] = true
 	}
-	if entries, err := os.ReadDir(s.ArchiveDir()); err == nil {
+	w.reading(s.ArchiveDir())
+	entries, err := os.ReadDir(s.ArchiveDir())
+	if err == nil {
 		for _, entry := range entries {
-			if fsx.IsDir(filepath.Join(s.ArchiveDir(), entry.Name())) {
+			if w.isDir(filepath.Join(s.ArchiveDir(), entry.Name())) {
 				present[entry.Name()] = true
 			}
 		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		w.failed()
 	}
 	for _, name := range gone {
 		if !present[name] {
@@ -526,8 +795,9 @@ func (s *Scope) clean(result *Synced, manifest map[string]string, shipped []pack
 	}
 }
 
-// describeCategories copies missing DESCRIPTION.md files for shipped skill categories.
-func (s *Scope) describeCategories(shipped []packaged, essential bool) {
+// describeCategories plans copying missing DESCRIPTION.md files for shipped skill categories from the seeded sources, noting what it
+// reads in w.
+func (s *Scope) describeCategories(seeded []Source, shipped []packaged, essential bool, w *witness) []planned {
 	var only map[string]bool
 	if essential {
 		only = map[string]bool{}
@@ -535,20 +805,21 @@ func (s *Scope) describeCategories(shipped []packaged, essential bool) {
 			only[path.Dir(p.dir)] = true
 		}
 	}
-	for _, source := range s.registry.kind(s.Config, Seeded) {
+	var out []planned
+	for _, source := range seeded {
 		for _, p := range treePaths(source.Files, ".") {
 			if path.Base(p) != "DESCRIPTION.md" || only != nil && !only[path.Dir(p)] {
 				continue
 			}
 			dest := filepath.Join(s.Dir(), filepath.FromSlash(p))
-			if fsx.Exists(dest) {
+			// The first source that ships a description copies it, as each later one finds it in place.
+			if w.exists(dest) || slices.ContainsFunc(out, func(o planned) bool { return o.dest == dest }) {
 				continue
 			}
-			if os.MkdirAll(filepath.Dir(dest), 0o755) == nil {
-				copyFile(source.Files, p, dest)
-			}
+			out = append(out, planned{dest: dest, files: source.Files, file: p})
 		}
 	}
+	return out
 }
 
 // removeTree deletes p inside Dir without following links, opening up folders nobody can write if the first removal is refused.
@@ -568,8 +839,13 @@ type offered struct {
 
 // offers returns skills from Offered sources in path order, excluding unsafe paths.
 func (s *Scope) offers() []offered {
+	return offersOf(s.registry.kind(s.Config, Offered))
+}
+
+// offersOf returns skills from the offered sources in path order, excluding unsafe paths.
+func offersOf(sources []Source) []offered {
 	var out []offered
-	for _, source := range s.registry.kind(s.Config, Offered) {
+	for _, source := range sources {
 		for _, t := range treeSkillsOf(source) {
 			if t.dir == "." || strings.HasPrefix(t.dir, "/") || traversal(t.dir) {
 				continue
@@ -580,18 +856,37 @@ func (s *Scope) offers() []offered {
 	return out
 }
 
-// backfill records matching hand-installed official optional skills in .hub/lock.json.
-func (s *Scope) backfill(result *Synced) ([]string, error) {
-	all := s.offers()
-	if len(all) == 0 {
+// bundledFolders returns the folders of the seeded skills the manifest tracks. The sync keeps each one as a built-in skill, so backfill
+// never records one as an installed optional skill, which would leave the folder to two owners.
+func (s *Scope) bundledFolders(seeded []packaged, manifest map[string]string) map[string]bool {
+	out := map[string]bool{}
+	for _, p := range seeded {
+		if _, tracked := manifest[p.name]; tracked {
+			out[filepath.Join(s.Dir(), filepath.FromSlash(p.dir))] = true
+		}
+	}
+	return out
+}
+
+// backfill records matching hand-installed official optional skills from the offered sources in .hub/lock.json, noting what it reads in
+// w. Only a loose folder is ever recorded, so when the profile holds none the offered sources are never opened, and an archive among them
+// is never decoded. bundled holds the folders of tracked built-in skills.
+func (s *Scope) backfill(result *Synced, sources []Source, bundled map[string]bool, w *witness) ([]string, error) {
+	if len(sources) == 0 {
 		return []string{}, nil
 	}
+	w.reading(lockPath(s.Dir()))
 	lock, err := ReadLock(s.Dir())
-	if err != nil && result != nil {
-		result.problem("%s The optional skills were not checked.", strs.Full(err.Error()))
-		return []string{}, nil
-	}
+	w.lockRead(err)
 	if err != nil {
+		// An unreadable lock matters only when some skill is offered, which only the sources tell.
+		if len(offersOf(sources)) == 0 {
+			return []string{}, nil
+		}
+		if result != nil {
+			result.problem("%s The optional skills were not checked.", strs.Full(err.Error()))
+			return []string{}, nil
+		}
 		return nil, err
 	}
 	recorded := map[string]bool{}
@@ -600,18 +895,23 @@ func (s *Scope) backfill(result *Synced) ([]string, error) {
 			recorded[entry.InstallPath] = true
 		}
 	}
+	walked := w.walked(s.Dir())
+	loose := s.loose(walked, recorded, bundled)
+	if len(loose) == 0 {
+		return []string{}, nil
+	}
 	backfilled := []string{}
 	var byFolder map[string][]string
-	for _, o := range all {
+	for _, o := range offersOf(sources) {
 		lockName := path.Base(o.dir)
 		if lock.Installed[lockName] != nil || recorded[o.installPath] {
 			continue
 		}
 		install := o.installPath
 		dest := filepath.Join(s.Dir(), filepath.FromSlash(install))
-		if !fsx.IsDir(dest) {
+		if !w.isDir(dest) {
 			if byFolder == nil {
-				byFolder = s.foldersByName()
+				byFolder = s.foldersByName(walked)
 			}
 			found := byFolder[lockName]
 			if len(found) != 1 {
@@ -623,7 +923,11 @@ func (s *Scope) backfill(result *Synced) ([]string, error) {
 			}
 			dest, install = found[0], rel
 		}
-		if recorded[install] || dirHash(dest) != treeHash(o.tree, o.dir, false) {
+		if recorded[install] {
+			continue
+		}
+		folder := looseAs(dest, loose)
+		if folder == "" || w.hashed(dest) != treeHash(o.tree, o.dir, false) {
 			continue
 		}
 		stamp := now()
@@ -633,6 +937,8 @@ func (s *Scope) backfill(result *Synced) ([]string, error) {
 			InstalledAt: stamp, UpdatedAt: stamp,
 		}
 		recorded[install] = true
+		// A folder is recorded once, whichever path an offer reaches it by.
+		delete(loose, folder)
 		backfilled = append(backfilled, lockName)
 	}
 	if len(backfilled) > 0 {
@@ -643,12 +949,52 @@ func (s *Scope) backfill(result *Synced) ([]string, error) {
 	return backfilled, nil
 }
 
-// foldersByName maps directory base names to skill paths strictly inside Dir.
-func (s *Scope) foldersByName() map[string][]string {
+// loose returns the skill folders backfill may record: every folder of walked holding a SKILL.md, less the folders of tracked built-in
+// skills in bundled and the folders whose install path the hub lock records. Each install path is compared the way backfill compares an
+// offer's, as the folder's slash path below Dir.
+func (s *Scope) loose(walked folderWalk, recorded, bundled map[string]bool) map[string]bool {
+	out := map[string]bool{}
+	for _, skillMD := range walked.files {
+		dir := filepath.Dir(skillMD)
+		if bundled[dir] {
+			continue
+		}
+		if rel, ok := s.rel(dir); ok && recorded[rel] {
+			continue
+		}
+		out[dir] = true
+	}
+	return out
+}
+
+// looseAs returns the loose folder dest is, by path or else as the same folder reached another way, such as through a link or by a name
+// differing only in case where the filesystem ignores case. It returns "" when dest is none of them.
+func looseAs(dest string, loose map[string]bool) string {
+	if loose[dest] {
+		return dest
+	}
+	info, err := os.Stat(dest)
+	if err != nil {
+		return ""
+	}
+	for _, dir := range slices.Sorted(maps.Keys(loose)) {
+		if other, err := os.Stat(dir); err == nil && os.SameFile(info, other) {
+			return dir
+		}
+	}
+	return ""
+}
+
+// foldersByName maps directory base names to the skill paths of walked strictly inside Dir. Each skill folder's resolved path comes from
+// the walk, which resolved only the links on the way.
+func (s *Scope) foldersByName(walked folderWalk) map[string][]string {
 	out := map[string][]string{}
-	root := fsx.Resolved(s.Dir())
-	for _, skillMD := range skillFiles(s.Dir()) {
-		if dir := filepath.Dir(skillMD); fsx.Within(fsx.Resolved(dir), root) {
+	reals := make(map[string]string, len(walked.folders))
+	for _, f := range walked.folders {
+		reals[f.path] = f.real
+	}
+	for _, skillMD := range walked.files {
+		if dir := filepath.Dir(skillMD); fsx.Within(reals[dir], walked.root) {
 			out[filepath.Base(dir)] = append(out[filepath.Base(dir)], dir)
 		}
 	}
@@ -692,9 +1038,22 @@ func (s *Scope) Repair(name string, restore bool) (*Repaired, error) {
 		return nil, err
 	}
 	// Report moved, restored, and hub-lock paths so the locked-skill seal accepts these internal changes.
-	wrote := []string{lockPath(s.Dir())}
+	wrote := []string{lockPath(s.Dir()), s.copyingPath()}
 	defer func() { done(wrote...) }()
+	// Copies a stopped run left partway are put right first, so the list of copies below holds only this repair's.
+	mended, err := s.mend()
+	wrote = append(wrote, mended...)
+	if err != nil {
+		return nil, err
+	}
+	// The folders of tracked built-in skills stay the sync's, as in a sync, so a manifest that cannot be read stops the repair before it
+	// changes anything, as it stops a sync.
+	manifest, err := s.manifest()
+	if err != nil {
+		return nil, err
+	}
 	backupRoot := filepath.Join(s.Dir(), restoreFolder, "official-optional-"+time.Now().UTC().Format("20060102-150405"))
+	var restoring []offered
 	if restore {
 		for _, o := range targets {
 			dest := filepath.Join(s.Dir(), filepath.FromSlash(o.installPath))
@@ -720,14 +1079,14 @@ func (s *Scope) Repair(name string, restore bool) (*Repaired, error) {
 				result.BackedUp = append(result.BackedUp, rel)
 			}
 			if !fsx.Exists(dest) {
-				if err := copyTree(o.tree, o.dir, dest, false, false); err != nil {
-					return nil, err
-				}
-				result.Restored = append(result.Restored, folder)
+				restoring = append(restoring, o)
 			}
 		}
 	}
-	backfilled, err := s.backfill(nil)
+	if err := s.restoreOptional(result, restoring); err != nil {
+		return nil, err
+	}
+	backfilled, err := s.backfill(nil, s.registry.kind(s.Config, Offered), s.bundledFolders(s.shipped(Seeded), manifest), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -737,6 +1096,42 @@ func (s *Scope) Repair(name string, restore bool) (*Repaired, error) {
 	}
 	s.registry.Forget()
 	return result, nil
+}
+
+// restoreOptional copies clean official copies of the offered skills into their install paths as one batch. The list of copies reaches
+// the disk before the first is written and goes once every copy is on the disk, where the hub lock then records each by its content.
+// A copy that fails is taken out again and its error returned, after the copies before it are on the disk.
+func (s *Scope) restoreOptional(result *Repaired, restoring []offered) error {
+	if len(restoring) == 0 {
+		return nil
+	}
+	list := make([]copying, 0, len(restoring))
+	for _, o := range restoring {
+		list = append(list, copying{Kind: copyingOptional, Path: o.installPath, Digest: treeHash(o.tree, o.dir, false)})
+	}
+	if err := s.startCopying(list); err != nil {
+		return err
+	}
+	b := fsx.NewBatch(s.Dir())
+	var failed error
+	for _, o := range restoring {
+		dest := filepath.Join(s.Dir(), filepath.FromSlash(o.installPath))
+		made, err := copyTree(o.tree, o.dir, dest, false, false, b)
+		if err != nil {
+			b.Drop(dest)
+			if made {
+				s.removeTree(dest)
+			}
+			failed = err
+			break
+		}
+		result.Restored = append(result.Restored, path.Base(o.dir))
+	}
+	if err := b.Commit(context.Background()); err != nil {
+		return err
+	}
+	s.endCopying()
+	return failed
 }
 
 // moveAside moves dir into backupRoot under its relative path, disambiguating collisions numerically.
@@ -845,10 +1240,10 @@ func (s *Scope) Ensure(ctx context.Context, name string) (Ensured, error) {
 	}
 	dest := filepath.Join(s.Dir(), filepath.FromSlash(p.dir))
 	skillMD := filepath.Join(dest, "SKILL.md")
-	if dirs := s.installedByName()[name]; len(dirs) > 0 {
+	if dirs := s.installedByName(nil)[name]; len(dirs) > 0 {
 		return Ensured{Action: "present", Path: dirs[0]}, nil
 	}
-	if s.externalIndex()[name] {
+	if s.externalIndex(s.External(), nil)[name] {
 		return Ensured{Action: "present"}, nil
 	}
 	refuse := func(reason string) (Ensured, error) {
@@ -858,7 +1253,14 @@ func (s *Scope) Ensure(ctx context.Context, name string) (Ensured, error) {
 	if err != nil {
 		return Ensured{}, err
 	}
-	defer done(dest, s.manifestPath())
+	touched := []string{dest, s.manifestPath(), s.copyingPath()}
+	defer func() { done(touched...) }()
+	// Copies a stopped run left partway are put right before the folder is looked at, so the list of copies below holds only this one.
+	mended, err := s.mend()
+	touched = append(touched, mended...)
+	if err != nil {
+		return Ensured{}, err
+	}
 	for at := dest; fsx.Within(at, s.Dir()) && at != filepath.Clean(s.Dir()); at = filepath.Dir(at) {
 		if redirect(at) {
 			return refuse("destination traverses a symlink")
@@ -867,7 +1269,8 @@ func (s *Scope) Ensure(ctx context.Context, name string) (Ensured, error) {
 	if fsx.Lexists(skillMD) {
 		return refuse("directory already contains another SKILL.md")
 	}
-	if fsx.Exists(dest) {
+	into := fsx.Exists(dest)
+	if into {
 		linked := false
 		filepath.WalkDir(dest, func(p string, d fs.DirEntry, err error) error {
 			linked = linked || err == nil && redirect(p)
@@ -877,17 +1280,42 @@ func (s *Scope) Ensure(ctx context.Context, name string) (Ensured, error) {
 			return refuse("existing directory contains a symlink")
 		}
 	}
-	if err := copyTree(p.tree, p.dir, dest, true, true); err != nil {
-		return refuse(pathError(err))
-	}
 	manifest, err := s.manifest()
 	if err != nil {
 		return Ensured{}, err
 	}
-	manifest[name] = treeHash(p.tree, p.dir, false)
+	digest := treeHash(p.tree, p.dir, false)
+	rel, _ := s.rel(dest)
+	record := copying{Kind: copyingSkill, Name: name, Path: rel, Digest: digest, Origin: manifest[name], Into: into}
+	if into {
+		for _, file := range treeFiles(p.tree, p.dir) {
+			if !fsx.Lexists(filepath.Join(dest, filepath.FromSlash(file))) {
+				record.Files = append(record.Files, file)
+			}
+		}
+	}
+	if err := s.startCopying([]copying{record}); err != nil {
+		return Ensured{}, err
+	}
+	// Every copied file is on the disk before the manifest names the skill, and a copy that fails or never reaches the disk leaves the
+	// list of copies for mend.
+	b := fsx.NewBatch(s.Dir())
+	if _, err := copyTree(p.tree, p.dir, dest, true, true, b); err != nil {
+		// Nothing staged reached its place, so a folder that held other files keeps just those files, and one this copy made goes again.
+		b.Drop("")
+		if into || s.removeTree(dest) == nil {
+			s.endCopying()
+		}
+		return refuse(pathError(err))
+	}
+	if err := b.Commit(ctx); err != nil {
+		return refuse(pathError(err))
+	}
+	manifest[name] = digest
 	if err := s.writeManifest(manifest); err != nil {
 		return Ensured{}, err
 	}
+	s.endCopying()
 	if err := s.suppress(ctx, name, false); err != nil {
 		return Ensured{}, err
 	}

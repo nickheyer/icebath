@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -22,6 +23,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/install"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // ControlProtocol is the version of the local control channel's line protocol.
@@ -113,7 +115,8 @@ type Status struct {
 	Problems []Problem `json:"problems,omitempty"`
 	Answered time.Time `json:"answered"`
 	PID      int       `json:"pid"`
-	// Attaching is set while a minted ticket waits to be redeemed: a local client is connecting right now.
+	// Attaching is set while a minted ticket waits to be redeemed, or within TicketLife after a redemption while its client finishes
+	// attaching.
 	Attaching bool `json:"attaching"`
 }
 
@@ -167,8 +170,17 @@ func loginSubject(subject string) bool {
 
 // controlState carries the server's lifecycle for the control channel.
 type controlState struct {
+	// Random ID of this server run, made the first time anything reads it
+	made     sync.Once
 	instance string
 	state    atomic.Pointer[string]
+}
+
+// id returns the random ID of this server run, which the control channel reports and tickets bind. It is made the first time it is
+// read, which a server does when it starts serving and a window when it starts hosting, so a process that does neither makes none.
+func (c *controlState) id() string {
+	c.made.Do(func() { c.instance = strs.Random(32) })
+	return c.instance
 }
 
 func (c *controlState) set(state string) {
@@ -275,7 +287,7 @@ func (s *Server) identity() Identity {
 		}
 	}
 	build := install.Running()
-	return Identity{Protocol: ControlProtocol, Instance: s.control.instance, PID: os.Getpid(), State: s.control.get(), Version: build.Version,
+	return Identity{Protocol: ControlProtocol, Instance: s.control.id(), PID: os.Getpid(), State: s.control.get(), Version: build.Version,
 		Commit: build.Commit, Folder: Folder(s.config.Dir()), Address: at, Since: since, Supervisor: install.Supervised().Kind,
 		Profiles: slices.Clone(s.config.Profiles()), Window: window}
 }
@@ -431,7 +443,7 @@ func (s *Server) startControl(ctx context.Context) (func(), error) {
 
 // Instance returns the random ID of this server run, which the control channel reports and tickets bind.
 func (s *Server) Instance() string {
-	return s.control.instance
+	return s.control.id()
 }
 
 // Names of the control channel's nodes: the socket in the settings folder, the file naming a fallback socket for a folder whose path

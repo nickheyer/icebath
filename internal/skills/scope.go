@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -64,8 +66,9 @@ func (r *Registry) Scope(cfg *config.Config, cwd string) *Scope {
 		s.Remote = shell.Remote(cfg)
 	}
 	if cfg != nil {
-		// Register this profile's locked skills with OS-level protection on first scope creation, before any command starts.
-		// Subsequent lock changes update OS protection through the lock record writer.
+		// This profile's locked skills are held in the operating system from the first scope made for it, or from the first moment the
+		// fence asks for them when that comes later, which is before any command starts. Later lock changes update the hold through the
+		// lock record writer.
 		if _, held := r.shared().fenced.LoadOrStore(s.Dir(), ""); !held {
 			s.Fence()
 		}
@@ -81,21 +84,26 @@ const (
 	TierExternal
 )
 
-// Directory names skipped during skill scanning.
-var excluded = map[string]bool{
-	".git": true, ".github": true, ".hub": true, ".archive": true, ".curator_backups": true, ".locks": true, ".icebath-dist": true,
-	".venv": true, "venv": true, "node_modules": true, "site-packages": true, "__pycache__": true, ".tox": true, ".nox": true,
-	".pytest_cache": true, ".mypy_cache": true, ".ruff_cache": true, ".restore-backups": true,
+// excludedDir reports whether name is a directory name skipped during skill scanning.
+func excludedDir(name string) bool {
+	switch name {
+	case ".git", ".github", ".hub", ".archive", ".curator_backups", ".locks", ".icebath-dist", ".venv", "venv", "node_modules", "site-packages",
+		"__pycache__", ".tox", ".nox", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".restore-backups":
+		return true
+	}
+	return false
 }
 
 // Skill subdirectories reserved for supporting files rather than nested skills.
 var supportDirs = []string{"references", "templates", "assets", "scripts"}
 
-// Essential lists built-in skills referenced by the system prompt that cannot be disabled or deleted.
-var Essential = map[string]bool{"icebath-agent": true}
+// Essentials lists built-in skills referenced by the system prompt that cannot be disabled or deleted.
+var Essentials = []string{"icebath-agent"}
 
-// Project subdirectories scanned for repository-local skills.
-var projectSkillDirs = []string{filepath.Join(".icebath", "skills"), filepath.Join(".agents", "skills")}
+// Essential reports whether name is one of the Essentials.
+func Essential(name string) bool {
+	return slices.Contains(Essentials, name)
+}
 
 // Home returns the active profile directory.
 func (s *Scope) Home() string {
@@ -288,7 +296,7 @@ func (s *Scope) project(trusted bool) string {
 func (s *Scope) projectDirs(root string) []string {
 	local := fsx.Resolved(s.Dir())
 	var out []string
-	for _, sub := range projectSkillDirs {
+	for _, sub := range ProjectSkillDirs() {
 		if dir := filepath.Join(root, sub); fsx.IsDir(dir) && fsx.Resolved(dir) != local {
 			out = append(out, fsx.Resolved(dir))
 		}
@@ -335,7 +343,7 @@ func (s *Scope) Disabled() map[string]bool {
 			out[name] = true
 		}
 	}
-	for name := range Essential {
+	for _, name := range Essentials {
 		delete(out, name)
 	}
 	return out
@@ -363,9 +371,6 @@ func namesOf(v any) map[string]bool {
 	return out
 }
 
-// platformNames maps frontmatter platform aliases to runtime platform identifiers.
-var platformNames = map[string]string{"macos": "darwin", "linux": "linux", "windows": "win32"}
-
 // platform returns the normalized OS identifier (linux, darwin, win32); Android Termux maps to linux.
 func platform() string {
 	switch runtime.GOOS {
@@ -388,8 +393,12 @@ func platformMatches(platforms any) bool {
 	}
 	for _, item := range items {
 		name := strings.TrimSpace(strings.ToLower(text(item)))
-		if mapped, ok := platformNames[name]; ok {
-			name = mapped
+		// Frontmatter platform aliases map to runtime platform identifiers.
+		switch name {
+		case "macos":
+			name = "darwin"
+		case "windows":
+			name = "win32"
 		}
 		if strings.HasPrefix(platform(), name) {
 			return true
@@ -514,7 +523,7 @@ func (s *Scope) shows(conditions map[string][]string) bool {
 // excludedPath reports whether p passes through an excluded directory or a skill support subdirectory.
 func excludedPath(p string) bool {
 	for _, part := range strings.Split(filepath.ToSlash(p), "/") {
-		if excluded[part] {
+		if excludedDir(part) {
 			return true
 		}
 	}
@@ -539,47 +548,53 @@ func supportPath(p string) bool {
 	return false
 }
 
-// walk traverses dir following directory symlinks once, recording directory versions and symlink targets.
-func walk(dir string, seen map[string]bool, record *folderWalk, visit func(folder string, files []string)) {
-	real := fsx.Resolved(dir)
-	if seen[real] {
+// walk traverses dir, which real names with links resolved, following directory links once. Each folder's version and listing are
+// recorded before its entries are acted on, together with each link's target. Only links and junctions are resolved, since any other
+// entry resolves to its folder's resolved path joined with its name.
+func walk(dir, real string, visited map[string]bool, record *folderWalk, visit func(folder string, files []string)) {
+	if visited[real] {
 		return
 	}
-	seen[real] = true
-	folder := folderTime{path: dir}
-	if fsx.IsDir(dir) {
-		version, settled := fsx.Settled(dir)
-		folder.version, folder.there = version, true
-		record.settled = record.settled && settled
-	}
-	record.folders = append(record.folders, folder)
+	visited[real] = true
+	version, settled := fsx.Settled(dir)
+	record.settled = record.settled && settled
+	folder := folderTime{path: dir, real: real, version: version}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
+		record.failed = record.failed || version != "" && !errors.Is(err, fs.ErrNotExist)
+		record.folders = append(record.folders, folder)
 		return
 	}
-	var dirs, files []string
+	folder.listing = entryMark(entries)
+	record.folders = append(record.folders, folder)
+	type child struct{ name, real string }
+	var dirs []child
+	var files []string
 	for _, entry := range entries {
 		name := entry.Name()
+		at := filepath.Join(dir, name)
 		linked := entry.Type()&os.ModeSymlink != 0
-		isDir := entry.IsDir() || linked && fsx.IsDir(filepath.Join(dir, name))
-		if linked {
-			record.links = append(record.links, linkKind{path: filepath.Join(dir, name), dir: isDir})
+		isDir := entry.IsDir() || linked && fsx.IsDir(at)
+		next := filepath.Join(real, name)
+		if linked || entry.Type()&os.ModeIrregular != 0 {
+			next = fsx.Resolved(at)
+			record.links = append(record.links, linkKind{path: at, real: next, dir: isDir, symlink: linked})
 		}
 		if isDir {
-			dirs = append(dirs, name)
+			dirs = append(dirs, child{name, next})
 			continue
 		}
 		files = append(files, name)
 	}
-	slices.Sort(dirs)
+	slices.SortFunc(dirs, func(a, b child) int { return strings.Compare(a.name, b.name) })
 	slices.Sort(files)
 	skill := slices.Contains(files, "SKILL.md")
 	visit(dir, files)
-	for _, name := range dirs {
-		if excluded[name] || skill && slices.Contains(supportDirs, name) {
+	for _, d := range dirs {
+		if excludedDir(d.name) || skill && slices.Contains(supportDirs, d.name) {
 			continue
 		}
-		walk(filepath.Join(dir, name), seen, record, visit)
+		walk(filepath.Join(dir, d.name), d.real, visited, record, visit)
 	}
 }
 

@@ -211,3 +211,8 @@
 "VISUAL LINE": "VIZUÁLIS SOR"
 "recording @%s": "felvétel @%s"
 "No match for %s.": "Nincs találat erre: %s."
+"%s is not a regular file.": "A(z) %s nem szabályos fájl."
+"Some shortcuts were not applied. %s": "Néhány billentyűparancs nem lett alkalmazva. %s"
+"%s does not exist.": "A(z) %s nem létezik."
+"You do not have permission to open %s.": "Nincs jogosultsága a(z) %s megnyitásához."
+"%s could not be opened.": "A(z) %s nem nyitható meg."

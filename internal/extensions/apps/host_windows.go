@@ -3,7 +3,6 @@ package apps
 import (
 	"fmt"
 	"os"
-	"regexp"
 	"runtime"
 	"strings"
 	"unsafe"
@@ -88,11 +87,11 @@ func peVersion(path string) (string, error) {
 }
 
 // percentVar matches a %NAME% reference.
-var percentVar = regexp.MustCompile(`%([^%\\/:]+)%`)
+var percentVar = lazyRegexp(`%([^%\\/:]+)%`)
 
 // expandPercent expands the %NAME% references Windows paths use, leaving a name that is not set as written.
 func expandPercent(path string) string {
-	return percentVar.ReplaceAllStringFunc(path, func(found string) string {
+	return percentVar().ReplaceAllStringFunc(path, func(found string) string {
 		if value, ok := os.LookupEnv(found[1 : len(found)-1]); ok {
 			return value
 		}

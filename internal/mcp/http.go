@@ -275,9 +275,6 @@ func streamed(resp *http.Response) bool {
 		ContentType(resp) == "text/event-stream"
 }
 
-// Valid content types for an MCP response.
-var mcpTypes = map[string]bool{"application/json": true, "text/event-stream": true}
-
 // HTTPStatusError represents a non-2xx HTTP response from an MCP transport.
 type HTTPStatusError struct {
 	Status int

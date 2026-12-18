@@ -44,41 +44,47 @@ type recipe struct {
 // Last TypeScript 6.x SDK package loaded by TypeScript-based servers.
 const typescriptSDKPkg = "typescript@6.0.3"
 
-// Pinned installation recipes keyed by server/package name.
-var recipes = map[string]recipe{
-	"ty":                                {pipInstall, "ty==0.0.112", "ty", nil},
-	"pyright":                           {npmInstall, "pyright@1.1.414", "pyright-langserver", nil},
-	"tsrs":                              {npmInstall, "tsrs@7.1.0-beta.tsrs3", "tsrs", nil},
-	"typescript-language-server":        {npmInstall, "typescript-language-server@6.0.2", "typescript-language-server", []string{typescriptSDKPkg}},
-	"@vue/language-server":              {npmInstall, "@vue/language-server@2.2.12", "vue-language-server", []string{typescriptSDKPkg}},
-	"svelte-language-server":            {npmInstall, "svelte-language-server@0.18.5", "svelteserver", nil},
-	"@astrojs/language-server":          {npmInstall, "@astrojs/language-server@2.17.3", "astro-ls", nil},
-	"yaml-language-server":              {npmInstall, "yaml-language-server@2.0.0", "yaml-language-server", nil},
-	"bash-language-server":              {npmInstall, "bash-language-server@5.8.1", "bash-language-server", nil},
-	"intelephense":                      {npmInstall, "intelephense@1.18.5", "intelephense", nil},
-	"dockerfile-language-server-nodejs": {npmInstall, "dockerfile-language-server-nodejs@0.15.0", "docker-langserver", nil},
-	"gopls":                             {goInstall, "golang.org/x/tools/gopls@v0.24.0", "gopls", nil},
-	"rust-analyzer":                     {manualInstall, "", "rust-analyzer", nil},
-	"clangd":                            {manualInstall, "", "clangd", nil},
-	"lua-language-server":               {manualInstall, "", "lua-language-server", nil},
-	"laravel-lsp":                       {manualInstall, "", "laravel-lsp", nil},
-	"powershell":                        {manualInstall, "", "pwsh", nil},
-}
+// Pinned installation recipes keyed by server/package name, built on first use.
+var recipes = sync.OnceValue(func() map[string]recipe {
+	return map[string]recipe{
+		"ty":                                {pipInstall, "ty==0.0.112", "ty", nil},
+		"pyright":                           {npmInstall, "pyright@1.1.414", "pyright-langserver", nil},
+		"tsrs":                              {npmInstall, "tsrs@7.1.0-beta.tsrs3", "tsrs", nil},
+		"typescript-language-server":        {npmInstall, "typescript-language-server@6.0.2", "typescript-language-server", []string{typescriptSDKPkg}},
+		"@vue/language-server":              {npmInstall, "@vue/language-server@2.2.12", "vue-language-server", []string{typescriptSDKPkg}},
+		"svelte-language-server":            {npmInstall, "svelte-language-server@0.18.5", "svelteserver", nil},
+		"@astrojs/language-server":          {npmInstall, "@astrojs/language-server@2.17.3", "astro-ls", nil},
+		"yaml-language-server":              {npmInstall, "yaml-language-server@2.0.0", "yaml-language-server", nil},
+		"bash-language-server":              {npmInstall, "bash-language-server@5.8.1", "bash-language-server", nil},
+		"intelephense":                      {npmInstall, "intelephense@1.18.5", "intelephense", nil},
+		"dockerfile-language-server-nodejs": {npmInstall, "dockerfile-language-server-nodejs@0.15.0", "docker-langserver", nil},
+		"gopls":                             {goInstall, "golang.org/x/tools/gopls@v0.24.0", "gopls", nil},
+		"rust-analyzer":                     {manualInstall, "", "rust-analyzer", nil},
+		"clangd":                            {manualInstall, "", "clangd", nil},
+		"lua-language-server":               {manualInstall, "", "lua-language-server", nil},
+		"laravel-lsp":                       {manualInstall, "", "laravel-lsp", nil},
+		"powershell":                        {manualInstall, "", "pwsh", nil},
+	}
+})
 
-// Maps server IDs to recipe keys when they differ.
-var recipeOf = map[string]string{"vue-language-server": "@vue/language-server", "astro-language-server": "@astrojs/language-server",
-	"dockerfile-ls": "dockerfile-language-server-nodejs", "typescript": "typescript-language-server"}
-
+// recipeKey returns the recipe key for a server ID, which is the ID itself unless the two differ.
 func recipeKey(server string) string {
-	if key, ok := recipeOf[server]; ok {
-		return key
+	switch server {
+	case "vue-language-server":
+		return "@vue/language-server"
+	case "astro-language-server":
+		return "@astrojs/language-server"
+	case "dockerfile-ls":
+		return "dockerfile-language-server-nodejs"
+	case "typescript":
+		return "typescript-language-server"
 	}
 	return server
 }
 
 // binOf returns the binary name for a recipe key, defaulting to the key itself.
 func binOf(key string) string {
-	if r, ok := recipes[key]; ok && r.bin != "" {
+	if r, ok := recipes()[key]; ok && r.bin != "" {
 		return r.bin
 	}
 	return key
@@ -265,7 +271,7 @@ func (l *look) lookFor(name string) (string, error) {
 
 // pipBinary reports whether any pip recipe produces name.
 func pipBinary(name string) bool {
-	for _, r := range recipes {
+	for _, r := range recipes() {
 		if r.strategy == pipInstall && r.bin == name {
 			return true
 		}
@@ -318,7 +324,7 @@ func (m *Manager) install(ctx context.Context, cfg *config.Config, key string, a
 
 // installRecipe locates or installs a server according to its recipe.
 func (m *Manager) installRecipe(ctx context.Context, cfg *config.Config, key string, explicit bool) (string, error) {
-	r, ok := recipes[key]
+	r, ok := recipes()[key]
 	if !ok {
 		return m.which(cfg, key), nil
 	}
@@ -484,14 +490,16 @@ func (m *Manager) link(cfg *config.Config, target string) (string, error) {
 	return target, nil
 }
 
-// Installation command arguments for supported Node package managers.
-var nodeArgs = map[string]func(dir string) []string{
-	"npm": func(dir string) []string {
-		return []string{"install", "--prefix", dir, "--silent", "--no-fund", "--no-audit"}
-	},
-	"pnpm": func(dir string) []string { return []string{"add", "--dir", dir} },
-	"yarn": func(dir string) []string { return []string{"--cwd", dir, "add"} },
-}
+// Installation command arguments for supported Node package managers, built on first use.
+var nodeArgs = sync.OnceValue(func() map[string]func(dir string) []string {
+	return map[string]func(dir string) []string{
+		"npm": func(dir string) []string {
+			return []string{"install", "--prefix", dir, "--silent", "--no-fund", "--no-audit"}
+		},
+		"pnpm": func(dir string) []string { return []string{"add", "--dir", dir} },
+		"yarn": func(dir string) []string { return []string{"--cwd", dir, "add"} },
+	}
+})
 
 // nodeManager validates and returns the configured Node package manager, or empty if unknown.
 func (m *Manager) nodeManager(ctx context.Context, cfg *config.Config, pkg string) string {
@@ -500,7 +508,7 @@ func (m *Manager) nodeManager(ctx context.Context, cfg *config.Config, pkg strin
 	if raw == "" {
 		pm = "npm"
 	}
-	if _, ok := nodeArgs[pm]; !ok {
+	if _, ok := nodeArgs()[pm]; !ok {
 		written := strings.TrimSpace(cast.ToString(cfg.Written(lspconfig.PackageManager)))
 		m.lacking(ctx, pkg, lack{what: "npm, pnpm or yarn", say: "Set Installer under Advanced in /lsp to one of them, not “" + written + "”.",
 			setting: lspconfig.PackageManager, value: "npm"})
@@ -590,7 +598,7 @@ func (m *Manager) installNode(ctx context.Context, cfg *config.Config, pkg, name
 	runner := &packages.Runner{Name: pm, Env: m.packages.EnvFor(env, m.terminal.ChildEnv(cfg, nil))}
 	specs := append([]string{pkg}, extra...)
 	hold, check := m.releaseHold(ctx, cfg, runner, pm, tool, dir, specs)
-	args := append(append(nodeArgs[pm](dir), specs...), hold...)
+	args := append(append(nodeArgs()[pm](dir), specs...), hold...)
 	m.installf(ctx, zerolog.InfoLevel, "Running %s %s", pm, strings.Join(args, " "))
 	if !m.run(ctx, cfg, runner, pkg, 300*time.Second, tool, args...) {
 		return "", nil

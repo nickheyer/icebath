@@ -101,11 +101,13 @@ func looks(env *tools.Env) int {
 }
 
 // handles match the lines surfaces write into a user message for each image it carries natively: the attachment handles subagent tasks
-// and board workers write, and the line chat platforms write for an image the user sent.
-var handles = []*regexp.Regexp{
-	regexp.MustCompile(`(?m)^\[Image attached(?: at)?: (.+?)\]\s*$`),
-	regexp.MustCompile(`\[The user sent an image, kept at (.+?)\]`),
-}
+// and board workers write, and the line chat platforms write for an image the user sent. They are compiled on first use.
+var handles = sync.OnceValue(func() []*regexp.Regexp {
+	return []*regexp.Regexp{
+		regexp.MustCompile(`(?m)^\[Image attached(?: at)?: (.+?)\]\s*$`),
+		regexp.MustCompile(`\[The user sent an image, kept at (.+?)\]`),
+	}
+})
 
 // riding lists the images that ride the active user message natively, by source identity and by content digest.
 type riding struct {
@@ -134,7 +136,7 @@ func attached(ctx context.Context, call *tools.Call) riding {
 		return r
 	}
 	text := message.GetText()
-	for _, pattern := range handles {
+	for _, pattern := range handles() {
 		for _, match := range pattern.FindAllStringSubmatch(text, -1) {
 			if source := strings.TrimSpace(match[1]); source != "" {
 				if r.keys == nil {

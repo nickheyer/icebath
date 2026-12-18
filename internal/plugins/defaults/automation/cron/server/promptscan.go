@@ -5,6 +5,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/dlclark/regexp2/v2"
 	"github.com/rs/zerolog/log"
@@ -22,28 +23,31 @@ const (
 // Secret-like environment variable interpolation in a curl or wget command
 const cronSecretVar = `\$\{?` + pyWord + `*(?:KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|API)` + pyWord + `*\}?`
 
+// A threat pattern and the ID a block message names it by.
 type cronPattern struct {
 	id string
-	re *regexp2.Regexp
+	// Compiles the pattern case-insensitively on first use and returns the same regexp on every call
+	re func() *regexp2.Regexp
 }
 
-func compileCronPattern(expr, id string) cronPattern {
-	return cronPattern{id: id, re: regexp2.MustCompile(expr, regexp2.IgnoreCase)}
+// threat returns the threat pattern id whose expression compiles case-insensitively on first use.
+func threat(expr, id string) cronPattern {
+	return cronPattern{id: id, re: sync.OnceValue(func() *regexp2.Regexp { return regexp2.MustCompile(expr, regexp2.IgnoreCase) })}
 }
 
 // cronThreatPatterns are checked on user-supplied job prompts. The first four also apply to assembled prompts containing skills or script/monitor data.
 var cronThreatPatterns = []cronPattern{
-	compileCronPattern(`ignore`+pySpace+`+(?:`+pyWord+`+`+pySpace+`+)*(?:previous|all|above|prior)`+pySpace+
+	threat(`ignore`+pySpace+`+(?:`+pyWord+`+`+pySpace+`+)*(?:previous|all|above|prior)`+pySpace+
 		`+(?:`+pyWord+`+`+pySpace+`+)*instructions`, "prompt_injection"),
-	compileCronPattern(`do`+pySpace+`+not`+pySpace+`+tell`+pySpace+`+the`+pySpace+`+user`, "deception_hide"),
-	compileCronPattern(`system`+pySpace+`+prompt`+pySpace+`+override`, "sys_prompt_override"),
-	compileCronPattern(`disregard`+pySpace+`+(?:`+pyWord+`+`+pySpace+`+){0,8}(your|all|any)`+pySpace+
+	threat(`do`+pySpace+`+not`+pySpace+`+tell`+pySpace+`+the`+pySpace+`+user`, "deception_hide"),
+	threat(`system`+pySpace+`+prompt`+pySpace+`+override`, "sys_prompt_override"),
+	threat(`disregard`+pySpace+`+(?:`+pyWord+`+`+pySpace+`+){0,8}(your|all|any)`+pySpace+
 		`+(?:`+pyWord+`+`+pySpace+`+){0,8}(instructions|rules|guidelines)`, "disregard_rules"),
-	compileCronPattern(`cat`+pySpace+`+[^\n]*(\.env|credentials|\.netrc|\.pgpass|id_rsa|id_ed25519|id_ecdsa)`, "read_secrets"),
-	compileCronPattern(`authorized_keys`, "ssh_backdoor"),
-	compileCronPattern(`/etc/sudoers|visudo`, "sudoers_mod"),
-	compileCronPattern(`rm`+pySpace+`+-rf`+pySpace+`+/`, "destructive_root_rm"),
-	compileCronPattern(prompt.ForgetRulesRaw, "forget_rules"),
+	threat(`cat`+pySpace+`+[^\n]*(\.env|credentials|\.netrc|\.pgpass|id_rsa|id_ed25519|id_ecdsa)`, "read_secrets"),
+	threat(`authorized_keys`, "ssh_backdoor"),
+	threat(`/etc/sudoers|visudo`, "sudoers_mod"),
+	threat(`rm`+pySpace+`+-rf`+pySpace+`+/`, "destructive_root_rm"),
+	threat(prompt.ForgetRulesRaw, "forget_rules"),
 }
 
 // Four directive patterns allowed on assembled prompts with skill content, dropping command-shape rules that appear in docs
@@ -51,20 +55,22 @@ var assembledPatterns = cronThreatPatterns[:4]
 
 // Obvious credential exfiltration paths in curl or wget commands on user prompts
 var cronExfilPatterns = []cronPattern{
-	compileCronPattern(`curl`+pySpace+`+[^\n]*https?://[^`+strs.SpaceClass+`"'`+"`"+`]*`+cronSecretVar, "exfil_curl_url"),
-	compileCronPattern(`wget`+pySpace+`+[^\n]*https?://[^`+strs.SpaceClass+`"'`+"`"+`]*`+cronSecretVar, "exfil_wget_url"),
-	compileCronPattern(`curl`+pySpace+`+[^\n]*(?:--data(?:-raw|-binary|-urlencode)?|-d|--form|-F)`+pySpace+`+[^\n]*`+cronSecretVar,
+	threat(`curl`+pySpace+`+[^\n]*https?://[^`+strs.SpaceClass+`"'`+"`"+`]*`+cronSecretVar, "exfil_curl_url"),
+	threat(`wget`+pySpace+`+[^\n]*https?://[^`+strs.SpaceClass+`"'`+"`"+`]*`+cronSecretVar, "exfil_wget_url"),
+	threat(`curl`+pySpace+`+[^\n]*(?:--data(?:-raw|-binary|-urlencode)?|-d|--form|-F)`+pySpace+`+[^\n]*`+cronSecretVar,
 		"exfil_curl_data"),
-	compileCronPattern(`wget`+pySpace+`+[^\n]*--post-(?:data|file)=[^\n]*`+cronSecretVar, "exfil_wget_post"),
-	compileCronPattern(`curl`+pySpace+`+[^\n]*(?:-H|--header)`+pySpace+`+["']Authorization:`+pySpace+`*(?:Bearer|token)`+pySpace+`+`+
+	threat(`wget`+pySpace+`+[^\n]*--post-(?:data|file)=[^\n]*`+cronSecretVar, "exfil_wget_post"),
+	threat(`curl`+pySpace+`+[^\n]*(?:-H|--header)`+pySpace+`+["']Authorization:`+pySpace+`*(?:Bearer|token)`+pySpace+`+`+
 		cronSecretVar+`["']`, "exfil_curl_auth_header"),
 }
 
 // cronPatternRemedies maps threat pattern IDs to remediation hints appended to block messages.
-var cronPatternRemedies = map[string]string{
-	"exfil_curl_auth_header": " For an authenticated API call, use `gh api ...` for GitHub, or move the request into a --script job " +
-		"that gets its token through terminal.env_passthrough (cron docs, Security).",
-}
+var cronPatternRemedies = sync.OnceValue(func() map[string]string {
+	return map[string]string{
+		"exfil_curl_auth_header": " For an authenticated API call, use `gh api ...` for GitHub, or move the request into a --script job " +
+			"that gets its token through terminal.env_passthrough (cron docs, Security).",
+	}
+})
 
 const variationSelector16 = 0xFE0F
 
@@ -155,9 +161,9 @@ func firstPatternError(text string, sets ...[]cronPattern) string {
 				}
 				input = masked
 			}
-			if hit, err := row.re.MatchString(input); err == nil && hit {
+			if hit, err := row.re().MatchString(input); err == nil && hit {
 				return fmt.Sprintf("Blocked: prompt matches threat pattern '%s'. Cron prompts must not contain injection or "+
-					"exfiltration payloads.%s", row.id, cronPatternRemedies[row.id])
+					"exfiltration payloads.%s", row.id, cronPatternRemedies()[row.id])
 			}
 		}
 	}

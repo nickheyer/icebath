@@ -7,6 +7,7 @@ import (
 	"os"
 	"runtime"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -25,8 +26,14 @@ var forcedSequence atomic.Pointer[bool]
 // ForceSequence forces or disables OSC 52 clipboard writes regardless of connection; nil restores auto-detection.
 func ForceSequence(on *bool) { forcedSequence.Store(on) }
 
-// sequenceCapable lists terminals with reliable OSC 52 support where running a helper tool concurrently causes a race.
-var sequenceCapable = map[string]bool{"ghostty": true, "kitty": true, "wezterm": true, "windows-terminal": true, "vscode": true}
+// sequenceCapable reports whether terminal has reliable OSC 52 support, where running a helper tool concurrently causes a race.
+func sequenceCapable(terminal string) bool {
+	switch terminal {
+	case "ghostty", "kitty", "wezterm", "windows-terminal", "vscode":
+		return true
+	}
+	return false
+}
 
 // WriteCmd defines a platform clipboard command taking text on stdin or via a PowerShell script.
 type WriteCmd struct {
@@ -159,7 +166,7 @@ func usesTool(env Lookup) bool {
 	case !emitsSequence(env):
 		return true
 	}
-	return !sequenceCapable[strings.ToLower(terminalName(env))]
+	return !sequenceCapable(strings.ToLower(terminalName(env)))
 }
 
 // toolReachable reports whether a local clipboard tool can reach a display server or WSL clipboard.
@@ -170,18 +177,52 @@ func toolReachable(platform string, env Lookup) bool {
 	return env.get("DISPLAY") != "" || env.get("WAYLAND_DISPLAY") != "" || env.get("WSL_INTEROP") != "" || env.get("WSL_DISTRO_NAME") != ""
 }
 
-// tmuxLoad loads text into the tmux paste buffer for forwarding to attached terminals.
-func tmuxLoad(ctx context.Context, text string, env Lookup, start Start) bool {
+// screenChunk caps each GNU screen DCS passthrough payload below screen's 768-byte limit.
+const screenChunk = 512
+
+// tmuxPassCache caches whether the running tmux server enables allow-passthrough.
+var tmuxPassCache struct {
+	once sync.Once
+	on   bool
+}
+
+// tmuxAllowsPassthrough queries tmux allow-passthrough once and caches whether it prints "on" or "all".
+func tmuxAllowsPassthrough(ctx context.Context) bool {
+	tmuxPassCache.once.Do(func() {
+		program, err := clipimage.Find("tmux")
+		if err != nil {
+			return
+		}
+		ctx, cancel := context.WithTimeout(ctx, toolTimeout)
+		defer cancel()
+		out, err := proc.Helper(ctx, desktop, program, "show", "-gv", "allow-passthrough").Output()
+		if err != nil {
+			return
+		}
+		switch strings.TrimSpace(string(out)) {
+		case "on", "all":
+			tmuxPassCache.on = true
+		}
+	})
+	return tmuxPassCache.on
+}
+
+// tmuxLoad loads text into the tmux paste buffer and reports whether tmux forwards it via -w.
+func tmuxLoad(ctx context.Context, text string, env Lookup, start Start) (loaded, forwarded bool) {
 	if env.get("TMUX") == "" {
-		return false
+		return false, false
 	}
+	forwarded = !strings.EqualFold(env.get("LC_TERMINAL"), "iTerm2")
 	args := []string{"load-buffer", "-w", "-"}
-	if strings.EqualFold(env.get("LC_TERMINAL"), "iTerm2") {
+	if !forwarded {
 		args = []string{"load-buffer", "-"}
 	}
 	ctx, cancel := context.WithTimeout(ctx, toolTimeout)
 	defer cancel()
-	return start(ctx, "tmux", args, &text)
+	if !start(ctx, "tmux", args, &text) {
+		return false, false
+	}
+	return true, forwarded
 }
 
 // tmuxPassthrough wraps seq for tmux passthrough, doubling internal escape bytes.
@@ -189,19 +230,39 @@ func tmuxPassthrough(seq string) string {
 	return "\x1bPtmux;" + strings.ReplaceAll(seq, "\x1b", "\x1b\x1b") + "\x1b\\"
 }
 
-// wrapForMultiplexer wraps seq for tmux or screen passthrough, or returns seq unchanged.
-func wrapForMultiplexer(seq string, env Lookup) string {
+// screenPassthrough splits seq into GNU screen DCS chunks of at most screenChunk payload bytes each.
+func screenPassthrough(seq string) string {
+	if seq == "" {
+		return ""
+	}
+	var b strings.Builder
+	chunks := (len(seq) + screenChunk - 1) / screenChunk
+	b.Grow(len(seq) + chunks*4)
+	for off := 0; off < len(seq); off += screenChunk {
+		end := min(off+screenChunk, len(seq))
+		b.WriteString("\x1bP")
+		b.WriteString(seq[off:end])
+		b.WriteString("\x1b\\")
+	}
+	return b.String()
+}
+
+// wrapForMultiplexer wraps seq for tmux (only when allow-passthrough is enabled) or GNU screen, or returns seq unchanged.
+func wrapForMultiplexer(ctx context.Context, seq string, env Lookup, passthrough func(context.Context) bool) string {
 	switch {
 	case env.get("TMUX") != "":
-		return tmuxPassthrough(seq)
+		if passthrough != nil && passthrough(ctx) {
+			return tmuxPassthrough(seq)
+		}
+		return seq
 	case env.get("STY") != "":
-		return "\x1bP" + seq + "\x1b\\"
+		return screenPassthrough(seq)
 	}
 	return seq
 }
 
 // copyWith runs supported clipboard copy paths and returns any OSC 52 terminal sequence to emit.
-func copyWith(ctx context.Context, text, platform string, env Lookup, start Start) string {
+func copyWith(ctx context.Context, text, platform string, env Lookup, start Start, passthrough func(context.Context) bool) string {
 	b64 := base64.StdEncoding.EncodeToString([]byte(text))
 	if usesTool(env) && toolReachable(platform, env) {
 		go func() {
@@ -210,21 +271,24 @@ func copyWith(ctx context.Context, text, platform string, env Lookup, start Star
 			WriteTextWith(ctx, text, platform, start, env.get)
 		}()
 	}
-	tmuxLoad(ctx, text, env, start)
+	_, forwarded := tmuxLoad(ctx, text, env, start)
 	if !emitsSequence(env) {
+		return ""
+	}
+	if env.get("TMUX") != "" && forwarded {
 		return ""
 	}
 	seq := "\x1b]52;c;" + b64 + "\x07"
 	if strings.EqualFold(terminalName(env), "kitty") {
 		seq = "\x1b]52;c;" + b64 + "\x1b\\"
 	}
-	return wrapForMultiplexer(seq, env)
+	return wrapForMultiplexer(ctx, seq, env, passthrough)
 }
 
 // Copy copies text to the clipboard using local tools, tmux, and OSC 52 as supported.
 func Copy(text string) tea.Cmd {
 	return func() tea.Msg {
-		seq := copyWith(context.Background(), text, runtime.GOOS, os.LookupEnv, StartCommand)
+		seq := copyWith(context.Background(), text, runtime.GOOS, os.LookupEnv, StartCommand, tmuxAllowsPassthrough)
 		if seq == "" {
 			return nil
 		}

@@ -60,17 +60,17 @@ func TestDeleteAtDeletesOnlyAtTheProvenCommit(t *testing.T) {
 
 // TestDeletedFromReadsTheCommitGitReports verifies the regex that extracts the deleted commit SHA from git branch -D output.
 func TestDeletedFromReadsTheCommitGitReports(t *testing.T) {
-	m := deletedFrom.FindStringSubmatch("Deleted branch a (was 1a2b3c4).\n")
+	m := deletedFrom().FindStringSubmatch("Deleted branch a (was 1a2b3c4).\n")
 	if len(m) < 2 || m[1] != "1a2b3c4" {
 		t.Fatalf("match for simple branch = %v, want 1a2b3c4", m)
 	}
 
-	m = deletedFrom.FindStringSubmatch("Deleted branch x (was beef). (was 9876543).\n")
+	m = deletedFrom().FindStringSubmatch("Deleted branch x (was beef). (was 9876543).\n")
 	if len(m) < 2 || m[1] != "9876543" {
 		t.Fatalf("match for branch with parenthesized text = %v, want 9876543", m)
 	}
 
-	if m := deletedFrom.FindStringSubmatch("Deleted branch a (was refs/heads/b).\n"); m != nil {
+	if m := deletedFrom().FindStringSubmatch("Deleted branch a (was refs/heads/b).\n"); m != nil {
 		t.Fatalf("match for symbolic ref target = %v, want nil", m)
 	}
 }

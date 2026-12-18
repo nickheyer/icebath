@@ -184,10 +184,28 @@ func decode(data []byte) (state, error) {
 	return s, json.Unmarshal(data, &s)
 }
 
-// roles maps feed span role names to protocol Role enum values.
-var roles = map[string]protocolv1.Role{"primary": protocolv1.Role_ROLE_PRIMARY, "accent": protocolv1.Role_ROLE_ACCENT,
-	"text": protocolv1.Role_ROLE_TEXT, "muted": protocolv1.Role_ROLE_MUTED, "label": protocolv1.Role_ROLE_LABEL, "ok": protocolv1.Role_ROLE_OK,
-	"error": protocolv1.Role_ROLE_ERROR, "warn": protocolv1.Role_ROLE_WARN}
+// role returns the protocol Role enum value for a feed span role name, and the unspecified role for any other name.
+func role(name string) protocolv1.Role {
+	switch name {
+	case "primary":
+		return protocolv1.Role_ROLE_PRIMARY
+	case "accent":
+		return protocolv1.Role_ROLE_ACCENT
+	case "text":
+		return protocolv1.Role_ROLE_TEXT
+	case "muted":
+		return protocolv1.Role_ROLE_MUTED
+	case "label":
+		return protocolv1.Role_ROLE_LABEL
+	case "ok":
+		return protocolv1.Role_ROLE_OK
+	case "error":
+		return protocolv1.Role_ROLE_ERROR
+	case "warn":
+		return protocolv1.Role_ROLE_WARN
+	}
+	return protocolv1.Role_ROLE_UNSPECIFIED
+}
 
 // view converts formatted feed lines into a WidgetView proto message.
 func view(lines []feeds.Line) *protocolv1.WidgetView {
@@ -195,7 +213,7 @@ func view(lines []feeds.Line) *protocolv1.WidgetView {
 	for _, line := range lines {
 		row := &protocolv1.WidgetLine{}
 		for _, span := range line {
-			row.Spans = append(row.Spans, &protocolv1.Span{Text: span.Text, Role: roles[span.Role], Bold: span.Bold})
+			row.Spans = append(row.Spans, &protocolv1.Span{Text: span.Text, Role: role(span.Role), Bold: span.Bold})
 		}
 		out.Lines = append(out.Lines, row)
 	}

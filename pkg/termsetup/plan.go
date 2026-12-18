@@ -38,6 +38,8 @@ type Change struct {
 	Edits string
 	// Gives describes the capabilities enabled by this change.
 	Gives []string
+	// Cleanup runs this change even when an earlier change fails.
+	Cleanup bool
 }
 
 // Plan stores the computed changes, missing keys, user notes, and refusal reason for a terminal.

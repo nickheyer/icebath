@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 
@@ -184,22 +185,27 @@ func (a *app) laidOut(markdown string) []slack.Block {
 	return blocks
 }
 
+// lazyRegexp returns an accessor that compiles expr on first use and returns the same regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
+
 // Block-level Markdown patterns.
 var (
-	headingLine = regexp.MustCompile(`^\s{0,3}(#{1,6})\s+(.+?)\s*#*\s*$`)
-	fenceLine   = regexp.MustCompile("^\\s*(`{3,}|~{3,})(.*)$")
-	orderedLine = regexp.MustCompile(`^(\s*)(\d+)[.)]\s+(.*)$`)
-	bulletLine  = regexp.MustCompile(`^(\s*)[-*+]\s+(.*)$`)
-	quoteLine   = regexp.MustCompile(`^\s{0,3}>\s?(.*)$`)
-	tableRule   = regexp.MustCompile(`^\s*\|?\s*:?-{1,}:?\s*(\|\s*:?-{1,}:?\s*)+\|?\s*$`)
+	headingLine = lazyRegexp(`^\s{0,3}(#{1,6})\s+(.+?)\s*#*\s*$`)
+	fenceLine   = lazyRegexp("^\\s*(`{3,}|~{3,})(.*)$")
+	orderedLine = lazyRegexp(`^(\s*)(\d+)[.)]\s+(.*)$`)
+	bulletLine  = lazyRegexp(`^(\s*)[-*+]\s+(.*)$`)
+	quoteLine   = lazyRegexp(`^\s{0,3}>\s?(.*)$`)
+	tableRule   = lazyRegexp(`^\s*\|?\s*:?-{1,}:?\s*(\|\s*:?-{1,}:?\s*)+\|?\s*$`)
 )
 
 // smallLine matches Markdown subtext lines (-# ...), which Slack does not style specially.
-var smallLine = regexp.MustCompile(`^\s*-#(?:\s+(.*))?$`)
+var smallLine = lazyRegexp(`^\s*-#(?:\s+(.*))?$`)
 
 // plainLine strips the -# subtext marker when present.
 func plainLine(line string) string {
-	if small := smallLine.FindStringSubmatch(line); small != nil {
+	if small := smallLine().FindStringSubmatch(line); small != nil {
 		return small[1]
 	}
 	return line
@@ -216,7 +222,7 @@ func ruled(line string) bool {
 
 // listed reports whether line starts a bulleted or ordered list item.
 func listed(line string) bool {
-	return bulletLine.MatchString(line) || orderedLine.MatchString(line)
+	return bulletLine().MatchString(line) || orderedLine().MatchString(line)
 }
 
 // layout converts markdown into Slack Block Kit blocks, returning nil if empty or over mostBlocks.
@@ -239,6 +245,8 @@ func layout(markdown string) []laid {
 			blocks = append(blocks, laid{"type": "section", "text": map[string]any{"type": "mrkdwn", "text": part}})
 		}
 	}
+	fences, headings, rules, quotes := fenceLine(), headingLine(), tableRule(), quoteLine()
+	bullets, numbers := bulletLine(), orderedLine()
 	for i := 0; i < len(lines); {
 		line := lines[i]
 		if strings.TrimSpace(line) == "" {
@@ -246,7 +254,7 @@ func layout(markdown string) []laid {
 			i++
 			continue
 		}
-		if fence := fenceLine.FindStringSubmatch(line); fence != nil {
+		if fence := fences.FindStringSubmatch(line); fence != nil {
 			flush()
 			var body []string
 			for i++; i < len(lines) && !strings.HasPrefix(strings.TrimLeftFunc(lines[i], unicode.IsSpace), fence[1]); i++ {
@@ -262,13 +270,13 @@ func layout(markdown string) []laid {
 			i++
 			continue
 		}
-		if heading := headingLine.FindStringSubmatch(line); heading != nil {
+		if heading := headings.FindStringSubmatch(line); heading != nil {
 			flush()
 			blocks = append(blocks, headed(heading[2])...)
 			i++
 			continue
 		}
-		if strings.Contains(line, "|") && i+1 < len(lines) && tableRule.MatchString(lines[i+1]) {
+		if strings.Contains(line, "|") && i+1 < len(lines) && rules.MatchString(lines[i+1]) {
 			flush()
 			rule, rows := lines[i+1], []string{line}
 			for i += 2; i < len(lines) && strings.Contains(lines[i], "|") && strings.TrimSpace(lines[i]) != ""; i++ {
@@ -281,11 +289,11 @@ func layout(markdown string) []laid {
 			}
 			continue
 		}
-		if quoteLine.MatchString(line) {
+		if quotes.MatchString(line) {
 			flush()
 			var quoted []string
 			for ; i < len(lines); i++ {
-				found := quoteLine.FindStringSubmatch(lines[i])
+				found := quotes.FindStringSubmatch(lines[i])
 				if found == nil {
 					break
 				}
@@ -299,7 +307,7 @@ func layout(markdown string) []laid {
 			var items []item
 		collect:
 			for i < len(lines) {
-				bullet, ordered := bulletLine.FindStringSubmatch(lines[i]), orderedLine.FindStringSubmatch(lines[i])
+				bullet, ordered := bullets.FindStringSubmatch(lines[i]), numbers.FindStringSubmatch(lines[i])
 				switch {
 				case bullet != nil:
 					items = append(items, item{depth(bullet[1]), false, bullet[2]})
@@ -356,7 +364,7 @@ func headed(text string) []laid {
 		return []laid{{"type": "header", "text": map[string]any{"type": "plain_text", "text": clean, "emoji": true}}}
 	}
 	var out []laid
-	for _, part := range pieces("*"+escaped.Replace(clean)+"*", sectionLimit) {
+	for _, part := range pieces("*"+escaped().Replace(clean)+"*", sectionLimit) {
 		out = append(out, laid{"type": "section", "text": map[string]any{"type": "mrkdwn", "text": part}})
 	}
 	return out
@@ -546,12 +554,12 @@ func aligned(rows []string) string {
 
 // Inline Markdown patterns for rich_text parsing.
 var (
-	codeSpan   = regexp.MustCompile("`([^`]+)`")
-	linkSpan   = regexp.MustCompile(`\[([^\]]+)\]\(([^()\s]+(?:\([^()]*\)[^()\s]*)*)\)`)
-	slackSpan  = regexp.MustCompile(`<([a-zA-Z][a-zA-Z0-9+.\-]*:[^>|]+)(?:\|([^>]+))?>`)
-	calledSpan = regexp.MustCompile(`<(@[A-Z0-9]+|#[A-Z0-9]+|!subteam\^[A-Z0-9]+|!(?:here|channel|everyone))(?:\|[^>]*)?>`)
-	boldSpan   = regexp.MustCompile(`(?:\*\*|__)(.+?)(?:\*\*|__)`)
-	struckSpan = regexp.MustCompile(`~~(.+?)~~`)
+	codeSpan   = lazyRegexp("`([^`]+)`")
+	linkSpan   = lazyRegexp(`\[([^\]]+)\]\(([^()\s]+(?:\([^()]*\)[^()\s]*)*)\)`)
+	slackSpan  = lazyRegexp(`<([a-zA-Z][a-zA-Z0-9+.\-]*:[^>|]+)(?:\|([^>]+))?>`)
+	calledSpan = lazyRegexp(`<(@[A-Z0-9]+|#[A-Z0-9]+|!subteam\^[A-Z0-9]+|!(?:here|channel|everyone))(?:\|[^>]*)?>`)
+	boldSpan   = lazyRegexp(`(?:\*\*|__)(.+?)(?:\*\*|__)`)
+	struckSpan = lazyRegexp(`~~(.+?)~~`)
 )
 
 // styledWith returns a copy of style with mark enabled.
@@ -609,7 +617,7 @@ func inlines(text string) []any {
 		for _, span := range []struct {
 			re   *regexp.Regexp
 			mark string
-		}{{boldSpan, "bold"}, {struckSpan, "strike"}} {
+		}{{boldSpan(), "bold"}, {struckSpan(), "strike"}} {
 			if found := span.re.FindStringSubmatchIndex(text); found != nil {
 				emphasis(text[:found[0]], style)
 				emphasis(text[found[2]:found[3]], styledWith(style, span.mark))
@@ -624,7 +632,7 @@ func inlines(text string) []any {
 			return
 		}
 		at := 0
-		for _, found := range calledSpan.FindAllStringSubmatchIndex(text, -1) {
+		for _, found := range calledSpan().FindAllStringSubmatchIndex(text, -1) {
 			words(text[at:found[0]], style)
 			switch body := text[found[2]:found[3]]; {
 			case strings.HasPrefix(body, "@"):
@@ -642,7 +650,7 @@ func inlines(text string) []any {
 	}
 	slackLinks := func(text string, style map[string]bool) {
 		at := 0
-		for _, found := range slackSpan.FindAllStringSubmatchIndex(text, -1) {
+		for _, found := range slackSpan().FindAllStringSubmatchIndex(text, -1) {
 			emphasis(text[at:found[0]], style)
 			address := text[found[2]:found[3]]
 			label := address
@@ -656,7 +664,7 @@ func inlines(text string) []any {
 	}
 	links := func(text string, style map[string]bool) {
 		at := 0
-		for _, found := range linkSpan.FindAllStringSubmatchIndex(text, -1) {
+		for _, found := range linkSpan().FindAllStringSubmatchIndex(text, -1) {
 			// Leave Markdown image syntax intact.
 			if found[0] > 0 && text[found[0]-1] == '!' {
 				continue
@@ -668,7 +676,7 @@ func inlines(text string) []any {
 		slackLinks(text[at:], style)
 	}
 	at := 0
-	for _, found := range codeSpan.FindAllStringSubmatchIndex(text, -1) {
+	for _, found := range codeSpan().FindAllStringSubmatchIndex(text, -1) {
 		links(text[at:found[0]], nil)
 		words(text[found[2]:found[3]], map[string]bool{"code": true})
 		at = found[1]

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
@@ -21,26 +22,30 @@ import (
 const headSize = 512
 
 // Default file extensions by MIME type.
-var endings = map[string]string{
-	"image/jpeg": ".jpg", "image/png": ".png", "image/gif": ".gif", "image/webp": ".webp", "image/heic": ".heic", "image/heif": ".heif",
-	"image/bmp": ".bmp", "image/tiff": ".tiff", "image/avif": ".avif", "image/svg+xml": ".svg",
-	"audio/ogg": ".ogg", "audio/opus": ".opus", "audio/mpeg": ".mp3", "audio/mp4": ".m4a", "audio/m4a": ".m4a", "audio/x-m4a": ".m4a",
-	"audio/wav": ".wav", "audio/x-wav": ".wav", "audio/aac": ".aac", "audio/amr": ".amr", "audio/flac": ".flac", "audio/webm": ".webm",
-	"video/mp4": ".mp4", "video/quicktime": ".mov", "video/webm": ".webm", "video/x-matroska": ".mkv", "video/x-msvideo": ".avi",
-	"video/3gpp": ".3gp", "application/pdf": ".pdf", "text/plain": ".txt", "text/markdown": ".md", "text/csv": ".csv", "text/html": ".html",
-	"application/json": ".json", "application/zip": ".zip", "application/xml": ".xml",
-}
+var endings = sync.OnceValue(func() map[string]string {
+	return map[string]string{
+		"image/jpeg": ".jpg", "image/png": ".png", "image/gif": ".gif", "image/webp": ".webp", "image/heic": ".heic", "image/heif": ".heif",
+		"image/bmp": ".bmp", "image/tiff": ".tiff", "image/avif": ".avif", "image/svg+xml": ".svg",
+		"audio/ogg": ".ogg", "audio/opus": ".opus", "audio/mpeg": ".mp3", "audio/mp4": ".m4a", "audio/m4a": ".m4a", "audio/x-m4a": ".m4a",
+		"audio/wav": ".wav", "audio/x-wav": ".wav", "audio/aac": ".aac", "audio/amr": ".amr", "audio/flac": ".flac", "audio/webm": ".webm",
+		"video/mp4": ".mp4", "video/quicktime": ".mov", "video/webm": ".webm", "video/x-matroska": ".mkv", "video/x-msvideo": ".avi",
+		"video/3gpp": ".3gp", "application/pdf": ".pdf", "text/plain": ".txt", "text/markdown": ".md", "text/csv": ".csv", "text/html": ".html",
+		"application/json": ".json", "application/zip": ".zip", "application/xml": ".xml",
+	}
+})
 
 // Media kinds mapped by filename extension.
-var named = map[string]string{
-	".jpg": Image, ".jpeg": Image, ".png": Image, ".gif": Image, ".webp": Image, ".bmp": Image, ".heic": Image, ".heif": Image, ".avif": Image,
-	".tif": Image, ".tiff": Image, ".jxl": Image,
-	".ogg": Audio, ".oga": Audio, ".opus": Audio, ".mp3": Audio, ".m4a": Audio, ".m4b": Audio, ".wav": Audio, ".aac": Audio, ".flac": Audio,
-	".amr": Audio, ".awb": Audio, ".mp2": Audio, ".mpga": Audio, ".weba": Audio, ".caf": Audio, ".aiff": Audio, ".aif": Audio, ".silk": Audio,
-	".slk": Audio, ".mid": Audio, ".midi": Audio, ".wma": Audio, ".mka": Audio,
-	".mp4": Video, ".m4v": Video, ".mov": Video, ".webm": Video, ".mkv": Video, ".avi": Video, ".3gp": Video, ".ogv": Video, ".wmv": Video,
-	".asf": Video, ".flv": Video, ".mpg": Video, ".mpeg": Video,
-}
+var named = sync.OnceValue(func() map[string]string {
+	return map[string]string{
+		".jpg": Image, ".jpeg": Image, ".png": Image, ".gif": Image, ".webp": Image, ".bmp": Image, ".heic": Image, ".heif": Image, ".avif": Image,
+		".tif": Image, ".tiff": Image, ".jxl": Image,
+		".ogg": Audio, ".oga": Audio, ".opus": Audio, ".mp3": Audio, ".m4a": Audio, ".m4b": Audio, ".wav": Audio, ".aac": Audio, ".flac": Audio,
+		".amr": Audio, ".awb": Audio, ".mp2": Audio, ".mpga": Audio, ".weba": Audio, ".caf": Audio, ".aiff": Audio, ".aif": Audio, ".silk": Audio,
+		".slk": Audio, ".mid": Audio, ".midi": Audio, ".wma": Audio, ".mka": Audio,
+		".mp4": Video, ".m4v": Video, ".mov": Video, ".webm": Video, ".mkv": Video, ".avi": Video, ".3gp": Video, ".ogv": Video, ".wmv": Video,
+		".asf": Video, ".flv": Video, ".mpg": Video, ".mpeg": Video,
+	}
+})
 
 // claims infers the declared media kind from Source.Kind, MIME type, or filename extension.
 func (s Source) claims() string {
@@ -55,7 +60,7 @@ func (s Source) claims() string {
 			return family
 		}
 	}
-	return named[strings.ToLower(filepath.Ext(s.Name))]
+	return named()[strings.ToLower(filepath.Ext(s.Name))]
 }
 
 // Keep reads body up to limit bytes, sniffs its actual format, rejects mismatched or oversized payloads, and stores a deduplicated file in the profile cache.
@@ -103,10 +108,10 @@ func Keep(cfg *config.Config, source Source, body io.Reader, limit int64) (Kept,
 	if ext == "" {
 		// Pick extension from filename, MIME type, or kind default so media players detect the format.
 		switch {
-		case named[given] == kept.Kind || kept.Kind == Document && given != "":
+		case named()[given] == kept.Kind || kept.Kind == Document && given != "":
 			ext = given
-		case endings[kept.MIME] != "":
-			ext = endings[kept.MIME]
+		case endings()[kept.MIME] != "":
+			ext = endings()[kept.MIME]
 		case kept.Kind == Audio:
 			ext = ".ogg"
 		case kept.Kind == Video:
@@ -114,7 +119,7 @@ func Keep(cfg *config.Config, source Source, body io.Reader, limit int64) (Kept,
 		}
 	}
 	kept.Name = Clean(source.Name)
-	place := folders[kept.Kind]
+	place := folderOf(kept.Kind)
 	dir, err := Folder(cfg, place.cache)
 	if err != nil {
 		return Kept{}, err
@@ -224,9 +229,9 @@ func Copy(cfg *config.Config, path, name string, limit int64) (Kept, error) {
 	case limit > 0 && size > limit:
 		return Kept{}, &TooLargeError{Limit: limit}
 	}
-	name = filepath.Base(strings.ReplaceAll(strings.TrimSpace(name), "\\", "/"))
+	name = filepath.Base(strings.TrimSpace(name))
 	if name == "." || name == ".." || name == "/" || name == string(filepath.Separator) || strings.TrimSpace(name) == "" ||
-		strings.ContainsAny(name, "/\\\x00") {
+		strings.ContainsRune(name, '/') || strings.ContainsRune(name, filepath.Separator) || strings.ContainsRune(name, 0) {
 		name = "file"
 	}
 	folder := filepath.Join(dir, hex.EncodeToString(sum.Sum(nil))[:16])

@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -30,7 +29,7 @@ const (
 const quotedAnswer = 300
 
 // fence matches a Markdown code block containing a JSON payload.
-var fence = regexp.MustCompile("(?s)```[A-Za-z0-9_-]*\\s*(.*?)```")
+var fence = lazyRegexp("(?s)```[A-Za-z0-9_-]*\\s*(.*?)```")
 
 // Unshaped indicates a response still did not match the requested JSON schema after one repair attempt.
 type Unshaped struct{ Text string }
@@ -69,7 +68,7 @@ func jsonIn(text string) (json.RawMessage, bool) {
 	if json.Valid([]byte(text)) {
 		return json.RawMessage(text), true
 	}
-	if found := fence.FindStringSubmatch(text); found != nil {
+	if found := fence().FindStringSubmatch(text); found != nil {
 		if body := strings.TrimSpace(found[1]); json.Valid([]byte(body)) {
 			return json.RawMessage(body), true
 		}

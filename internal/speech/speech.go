@@ -187,14 +187,15 @@ func (r *Registry) CredentialEnv(cfg *config.Config) []string {
 // chatApps returns chat platform options for delivery profile settings, combining built-in and registered platforms.
 func (s *Speech) chatApps() []config.Option {
 	options := []config.Option{{Value: "default", Title: "Other apps", About: "Chat apps without their own limit"}}
-	for _, name := range slices.Sorted(maps.Keys(platformLimits)) {
+	limits, titles, bubbles := platformLimits(), appTitles(), bubblePlatforms()
+	for _, name := range slices.Sorted(maps.Keys(limits)) {
 		if name != "default" {
-			options = append(options, config.Option{Value: name, Title: appTitles[name]})
+			options = append(options, config.Option{Value: name, Title: titles[name]})
 		}
 	}
-	for _, name := range slices.Sorted(maps.Keys(bubblePlatforms)) {
-		if _, limited := platformLimits[name]; !limited {
-			options = append(options, config.Option{Value: name, Title: appTitles[name]})
+	for _, name := range slices.Sorted(maps.Keys(bubbles)) {
+		if _, limited := limits[name]; !limited {
+			options = append(options, config.Option{Value: name, Title: titles[name]})
 		}
 	}
 	for _, registrant := range s.all() {
@@ -227,7 +228,7 @@ func (j *Job) noteFormat() string {
 			}
 		}
 	}
-	if bubblePlatforms[app] {
+	if bubblePlatforms()[app] {
 		return "ogg"
 	}
 	return ""
@@ -250,6 +251,41 @@ type Speech struct {
 	leases leases
 	// Short-lived cache of program and Python extra checks across consecutive status surveys.
 	recent recent
+	// life ends when Close begins, which cuts short the background work Go started, and work counts that work.
+	lifeMu sync.Mutex
+	life   context.Context
+	end    context.CancelFunc
+	closed bool
+	work   sync.WaitGroup
+}
+
+// Go runs work in the background with a context that ends when Close begins, and Close waits for it. After Close began it runs nothing
+// and returns false.
+func (s *Speech) Go(work func(ctx context.Context)) bool {
+	s.lifeMu.Lock()
+	defer s.lifeMu.Unlock()
+	if s.closed {
+		return false
+	}
+	if s.life == nil {
+		s.life, s.end = context.WithCancel(context.Background())
+	}
+	life := s.life
+	s.work.Go(func() { work(life) })
+	return true
+}
+
+// Close ends the background work Go started and waits for it.
+func (s *Speech) Close() error {
+	s.lifeMu.Lock()
+	s.closed = true
+	end := s.end
+	s.lifeMu.Unlock()
+	if end != nil {
+		end()
+	}
+	s.work.Wait()
+	return nil
 }
 
 func New(cfg *config.Config, pk *packages.Packages, tm *terminal.Terminal, p *provider.Registry, cr *credentials.Registry, t *transport.Registry,

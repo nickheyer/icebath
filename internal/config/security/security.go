@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/spf13/cast"
 
@@ -193,8 +194,10 @@ type written struct {
 }
 
 // credentialName matches map keys and header names commonly holding credentials.
-var credentialName = regexp.MustCompile(`(?i)^(?:authorization|proxy-authorization|x-api-key|api-key|apikey|x-auth-token|x-access-token|` +
-	`.*(?:token|secret|password|passwd|api[_-]?key))$`)
+var credentialName = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?i)^(?:authorization|proxy-authorization|x-api-key|api-key|apikey|x-auth-token|x-access-token|` +
+		`.*(?:token|secret|password|passwd|api[_-]?key))$`)
+})
 
 // keys scans config files for literal secrets instead of ${VAR} references and offers to migrate them to .env.
 func keys(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
@@ -236,7 +239,7 @@ func standing(setting config.Setting, path []string, name string, value any) (wr
 		return written{}, false
 	case secret && (setting.Internal || declared.Internal):
 		return written{}, false
-	case !secret && !(isText && (redact.Holds(trimmed) || name != "" && credentialName.MatchString(name) && len(trimmed) >= 8)):
+	case !secret && !(isText && (redact.Holds(trimmed) || name != "" && credentialName().MatchString(name) && len(trimmed) >= 8)):
 		return written{}, false
 	}
 	return written{setting: setting, path: slices.Clone(path), key: key, text: text, declared: secret}, true

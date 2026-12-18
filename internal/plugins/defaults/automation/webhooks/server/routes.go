@@ -44,7 +44,7 @@ func routeOf(hook *Hook) runner.Route {
 func (s *Service) Keep(ctx context.Context, cfg *config.Config, route runner.Route) error {
 	name := normalName(route.Name)
 	switch {
-	case !namePattern.MatchString(name):
+	case !namePattern().MatchString(name):
 		return fmt.Errorf("Invalid webhook name %q.", route.Name)
 	case route.Owner == "":
 		return errors.New("Plugin-owned routes require an owner name.")

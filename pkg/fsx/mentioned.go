@@ -5,12 +5,13 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 )
 
 // fenced matches Markdown code fences and inline code spans so embedded paths are ignored.
-var fenced = regexp.MustCompile("(?s)```[^\\n]*\\n.*?```|`[^`\\n]+`")
+var fenced = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile("(?s)```[^\\n]*\\n.*?```|`[^`\\n]+`") })
 
 // Mentioned returns unique absolute paths mentioned outside code blocks in words matching any extension in endings.
 // Leading "~" prefixes are expanded and paths are cleaned; returns nil if endings is empty.
@@ -41,7 +42,7 @@ func Mentions(words string, endings ...string) []Mention {
 		quoted[i] = regexp.QuoteMeta(ending)
 	}
 	named := regexp.MustCompile(`(?i)(?:~/|/|[A-Za-z]:[/\\])(?:[\w.\-]+[/\\])*[\w.\-]+\.(?:` + strings.Join(quoted, "|") + `)\b`)
-	spans := fenced.FindAllStringIndex(words, -1)
+	spans := fenced().FindAllStringIndex(words, -1)
 	var out []Mention
 	for _, at := range named.FindAllStringIndex(words, -1) {
 		if before, _ := utf8.DecodeLastRuneInString(words[:at[0]]); at[0] > 0 && (before == '/' || before == ':' || before == '.' ||

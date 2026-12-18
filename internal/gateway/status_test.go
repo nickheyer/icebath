@@ -6,6 +6,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -18,6 +19,7 @@ import (
 type provisioningConnection struct {
 	Connection
 	ready, closed chan struct{}
+	closeOnce     sync.Once
 	onIdentity    func()
 }
 
@@ -31,7 +33,7 @@ func (c *provisioningConnection) Identity() Person {
 }
 
 func (c *provisioningConnection) Close() error {
-	close(c.closed)
+	c.closeOnce.Do(func() { close(c.closed) })
 	return nil
 }
 
@@ -216,5 +218,165 @@ func TestOpenPolicyRefusesConnectionUntilConfirmed(t *testing.T) {
 	g.connect(next)
 	if dialed != 1 || statusOf().State != Connected {
 		t.Fatalf("Connect after confirmation: dialed=%d status=%+v", dialed, statusOf())
+	}
+}
+
+// TestALinkIsAdmittedOnceItsConnectionIsAttached verifies that Admitted stays open while Connect runs, closes once the gateway has
+// attached the connection, and that Online follows the connection being lost.
+func TestALinkIsAdmittedOnceItsConnectionIsAttached(t *testing.T) {
+	g, original, _, conn, cfg := routed(t)
+	platform := original.Platform
+	admitted := func(link *Link) bool {
+		select {
+		case <-link.Admitted():
+			return true
+		default:
+			return false
+		}
+	}
+	early, online := false, false
+	platform.Connect = func(_ context.Context, l *Link) (Connection, error) {
+		early, online = admitted(l), l.Online()
+		return conn, nil
+	}
+	link := g.link(cfg, platform, "")
+	g.mu.Lock()
+	g.links[linkKey{"default", platform.Name}] = link
+	g.mu.Unlock()
+	if admitted(link) || link.Online() {
+		t.Fatal("a link that never connected reads as admitted or online")
+	}
+	g.connect(link)
+	if early || online {
+		t.Fatalf("while Connect ran the link read as admitted = %v, online = %v, want neither", early, online)
+	}
+	if !admitted(link) || !link.Online() {
+		t.Fatalf("after connecting the link reads as admitted = %v, online = %v, want both", admitted(link), link.Online())
+	}
+	link.Lost(errors.New("The socket closed."))
+	if link.Online() || !admitted(link) {
+		t.Fatalf("after losing its connection the link reads as online = %v, admitted = %v, want an admitted link offline",
+			link.Online(), admitted(link))
+	}
+}
+
+// TestMessagesAnEarlierLinkLeftAreHandledFirst verifies that a message a link receives before it took over what the link before it
+// left waiting is handled behind those messages, in the order they all arrived.
+func TestMessagesAnEarlierLinkLeftAreHandledFirst(t *testing.T) {
+	g, original, _, conn, cfg := routed(t)
+	platform := original.Platform
+	chat := Chat{ID: "c1", Kind: Direct}
+	handled := make(chan string, 4)
+	arrived := func(id string) Message {
+		message := wrote(chat, "7", id)
+		message.ID, message.Taken = id, func(error) { handled <- id }
+		return message
+	}
+
+	earlier := g.link(cfg, platform, "")
+	earlier.mu.Lock()
+	earlier.lanes[chat.ID+"\x00"+chat.Thread] = []Message{arrived("first"), arrived("second")}
+	earlier.mu.Unlock()
+	next := g.link(cfg, platform, "")
+	earlier.handOver(next)
+	next.Receive(arrived("third"))
+	next.mu.Lock()
+	waiting, working := len(next.held), len(next.lanes)
+	next.conn, next.state = conn, Connected
+	next.mu.Unlock()
+	if waiting != 3 || working != 0 {
+		t.Fatalf("before the link took over, %d messages wait and %d lanes are worked through, want 3 waiting and none handled", waiting, working)
+	}
+
+	next.adopt()
+	for _, want := range []string{"first", "second", "third"} {
+		select {
+		case got := <-handled:
+			if got != want {
+				t.Fatalf("handled %q where %q was due", got, want)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatalf("message %q was never handled", want)
+		}
+	}
+	// A message that arrives once nothing waits goes straight to its lane.
+	next.Receive(arrived("fourth"))
+	select {
+	case got := <-handled:
+		if got != "fourth" {
+			t.Fatalf("handled %q where %q was due", got, "fourth")
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("a message received after the link took over was never handled")
+	}
+}
+
+func TestPendingLinkStaysConnectingUntilReadyCloses(t *testing.T) {
+	g, original, _, conn, cfg := routed(t)
+	platform := original.Platform
+	pending := &provisioningConnection{Connection: conn, ready: make(chan struct{}), closed: make(chan struct{})}
+	dialed := make(chan struct{})
+	platform.Connect = func(_ context.Context, l *Link) (Connection, error) {
+		l.Tell("Enter the pairing code 1234.")
+		close(dialed)
+		return pending, nil
+	}
+	link := g.link(cfg, platform, "")
+	g.mu.Lock()
+	g.links[linkKey{"default", platform.Name}] = link
+	g.mu.Unlock()
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		g.connect(link)
+	}()
+	select {
+	case <-dialed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Connect did not run")
+	}
+
+	// Link remains Connecting with its pairing note until Ready closes.
+	select {
+	case <-done:
+		t.Fatal("connect finished before Pending.Ready closed")
+	case <-time.After(25 * time.Millisecond):
+	}
+	if s := g.Statuses("default")[0]; s.State != Connecting || s.Note != "Enter the pairing code 1234." {
+		t.Fatalf("status while pending = %+v, want Connecting with pairing note", s)
+	}
+
+	link.Tell("")
+	close(pending.ready)
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("connect did not finish after Ready closed")
+	}
+	if s := g.Statuses("default")[0]; s.State != Connected || s.Note != "" {
+		t.Fatalf("status after Ready closed = %+v, want Connected with empty note", s)
+	}
+}
+
+func TestParkedFailureDuringDialCancelsLinkContext(t *testing.T) {
+	g, original, _, conn, cfg := routed(t)
+	platform := original.Platform
+	dialCanceled := make(chan struct{})
+	platform.Connect = func(ctx context.Context, l *Link) (Connection, error) {
+		l.Lost(Stop(errors.New("bad credentials")))
+		<-ctx.Done()
+		close(dialCanceled)
+		return conn, nil
+	}
+	link := g.link(cfg, platform, "")
+	g.connect(link)
+	select {
+	case <-dialCanceled:
+	case <-time.After(5 * time.Second):
+		t.Fatal("abandoned dial was not canceled when parked link failed")
+	}
+	if !link.parked() || link.state != Failed {
+		t.Fatalf("state=%s, parked=%v, want Failed and parked", link.state, link.parked())
 	}
 }

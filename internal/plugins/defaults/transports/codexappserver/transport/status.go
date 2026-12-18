@@ -10,7 +10,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -141,14 +140,19 @@ func (c *Codex) Reachable(cfg *config.Config, route provider.Route) error {
 	return err
 }
 
-// API modes incompatible with Codex (which requires the OpenAI Responses API), mapped to display names.
-var unreachable = map[provider.APIMode]string{provider.ModeAnthropicMessages: "Anthropic messages", provider.ModeBedrockConverse: "Bedrock Converse",
-	provider.ModeGeminiNative: "Gemini generateContent", provider.ModeACP: "the Agent Client Protocol"}
-
-// Unreachable reports whether mode is incompatible with Codex and returns its display name.
+// Unreachable reports whether mode is incompatible with Codex (which requires the OpenAI Responses API) and returns its display name.
 func Unreachable(mode provider.APIMode) (string, bool) {
-	format, refused := unreachable[mode]
-	return format, refused
+	switch mode {
+	case provider.ModeAnthropicMessages:
+		return "Anthropic messages", true
+	case provider.ModeBedrockConverse:
+		return "Bedrock Converse", true
+	case provider.ModeGeminiNative:
+		return "Gemini generateContent", true
+	case provider.ModeACP:
+		return "the Agent Client Protocol", true
+	}
+	return "", false
 }
 
 // modeKey returns the configuration key for a provider's API mode.
@@ -759,7 +763,7 @@ func forgetThread(ctx context.Context, prog *appserver.Program, home, id string)
 		return err
 	}
 	// Validate thread ID format before scanning archived_sessions filenames.
-	if !threadID.MatchString(id) {
+	if !threadID().MatchString(id) {
 		return fmt.Errorf("Codex archived the thread, but ID %q is not a safe identifier, so the archive file was retained.", id)
 	}
 	folder := filepath.Join(home, "archived_sessions")
@@ -779,5 +783,5 @@ func forgetThread(ctx context.Context, prog *appserver.Program, home, id string)
 	return errors.Join(problems...)
 }
 
-// Valid Codex thread ID pattern safe for substring filename matching.
-var threadID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{7,}$`)
+// Valid Codex thread ID pattern safe for substring filename matching, compiled on first use.
+var threadID = lazyRegexp(`^[A-Za-z0-9][A-Za-z0-9_-]{7,}$`)

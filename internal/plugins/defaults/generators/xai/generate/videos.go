@@ -34,7 +34,14 @@ const (
 	noVideoKey = "No xAI sign-in found. Sign in to xAI in /providers with SuperGrok or Premium+, or set XAI_API_KEY from https://console.x.ai/."
 )
 
-var ended = strs.Set("done", "failed", "error", "expired", "cancelled")
+// ended reports whether a video request status is final.
+func ended(status string) bool {
+	switch status {
+	case "done", "failed", "error", "expired", "cancelled":
+		return true
+	}
+	return false
+}
 
 // length clamps asked duration to the model's supported durations and [MinDuration, most] bounds, returning nil if unset.
 func length(asked *int, known generation.Model, most int) *int {
@@ -346,10 +353,11 @@ func (s *Services) submit(ctx context.Context, job *generation.Job, bearer web.B
 	if submitted["request_id"] == nil || id == "" {
 		return generation.Result{}, fmt.Errorf("xAI video response did not include request_id")
 	}
-	safeID, err := validVideoID(id)
+	id, err := generation.JobID("xAI", id)
 	if err != nil {
 		return generation.Result{}, err
 	}
+	safeID := url.PathEscape(id)
 	var reply map[string]any
 	state, finished := "queued", false
 	for waited := time.Duration(0); waited < pollFor; waited += pollEvery {
@@ -364,7 +372,7 @@ func (s *Services) submit(ctx context.Context, job *generation.Job, bearer web.B
 			return generation.Result{}, err
 		}
 		state = strings.ToLower(generation.Text(reply, "status"))
-		if ended[state] {
+		if ended(state) {
 			finished = true
 			break
 		}
@@ -434,20 +442,6 @@ func (s *Services) submit(ctx context.Context, job *generation.Job, bearer web.B
 	return made, nil
 }
 
-// validVideoID rejects empty or path-traversing xAI video request IDs and returns a URL-path-escaped segment.
-func validVideoID(id string) (string, error) {
-	id = strings.TrimSpace(id)
-	if id == "" || id == "." || id == ".." || strings.ContainsAny(id, "/\\?#%\r\n") {
-		return "", fmt.Errorf("xAI returned an invalid video request_id %q", id)
-	}
-	return url.PathEscape(id), nil
-}
-
-// send executes an xAI videos API request without following redirects so credentials never leave the xAI host.
-func send(ctx context.Context, env httpx.Env, method, address, key string, body []byte, limit time.Duration) (int, []byte, error) {
-	return sendWithHeaders(ctx, env, method, address, headers(key), body, limit)
-}
-
 // sendWithHeaders executes an xAI videos API request with precomputed headers without following redirects.
 func sendWithHeaders(ctx context.Context, env httpx.Env, method, address string, hdrs map[string]string, body []byte, limit time.Duration) (int, []byte, error) {
 	ctx, cancel := context.WithCancel(ctx)
@@ -479,6 +473,6 @@ func sendWithHeaders(ctx context.Context, env httpx.Env, method, address string,
 	if response.StatusCode >= 300 && response.StatusCode < 400 {
 		return response.StatusCode, nil, fmt.Errorf("xAI returned a redirect (HTTP %d). Redirects are blocked to protect xAI credentials.", response.StatusCode)
 	}
-	raw, err := generation.Idle(response.Body, limit, cancel)
+	raw, err := generation.Idle(response.Body, limit, generation.MaxReply, cancel)
 	return response.StatusCode, raw, err
 }

@@ -215,7 +215,11 @@ func (r *report) text(w int) []string {
 	if r.collected == nil {
 		return nil
 	}
-	head := []string{render.Warm(r.collected.GetNotice(), t)}
+	notice := "Nothing has been uploaded yet. Choosing Share uploads it. Review the report below before sharing."
+	if detail := strings.TrimSpace(r.collected.GetNotice()); detail != "" {
+		notice += " " + detail
+	}
+	head := []string{render.Warm(notice, t)}
 	if r.shared != nil {
 		links := make([]render.Fact, len(r.shared.GetLinks()))
 		for i, link := range r.shared.GetLinks() {

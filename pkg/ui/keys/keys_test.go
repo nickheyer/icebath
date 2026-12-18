@@ -2,7 +2,10 @@ package keys
 
 import (
 	"slices"
+	"strings"
 	"testing"
+
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 )
 
 // unique fails if two actions in the same context share any bound chord.
@@ -115,5 +118,48 @@ func TestAButtonShowsEnterEscYOrNFromItsAction(t *testing.T) {
 		if got := m.Pressed(id); got != want {
 			t.Errorf("Pressed(%q) = %q, want %q", id, got, want)
 		}
+	}
+}
+
+func TestRefuseHookCallingLangKeysDoesNotDeadlock(t *testing.T) {
+	m := Default()
+	m.Register(Action{ID: "other", Context: Global, Label: "other", Default: []string{"f8"}})
+	lang.InstallKeys(m.Display)
+	t.Cleanup(func() { lang.InstallKeys(func(string) string { return "" }) })
+
+	var seen string
+	m.Register(Action{
+		ID:      "test.refuse",
+		Context: Global,
+		Label:   "refuse",
+		Default: []string{"f9"},
+		Refuse: func(_ *Map, chord string) string {
+			seen = lang.Keys("{key:other}")
+			if chord == "f7" {
+				return "blocked by " + seen
+			}
+			return ""
+		},
+	})
+	if err := m.Set("test.refuse", []string{"f7"}); err == nil || !strings.Contains(err.Error(), "f8") {
+		t.Fatalf("Set with Refuse calling lang.Keys = %v, want error naming f8", err)
+	}
+	if seen != "f8" {
+		t.Fatalf("lang.Keys expanded to %q, want f8", seen)
+	}
+	if err := m.Set("test.refuse", []string{"f6"}); err != nil {
+		t.Fatalf("Set allowed chord failed: %v", err)
+	}
+}
+
+func TestLeaderRefusalUsesHumanLabelInsteadOfActionID(t *testing.T) {
+	m := Default()
+	why := m.Refuses(LeaderID, "ctrl+t")
+	if !strings.Contains(why, "reasoning") || strings.Contains(why, "leader.") {
+		t.Fatalf("Refuses(leader, ctrl+t) = %q, want label 'reasoning' and no 'leader.'", why)
+	}
+	err := m.Set(LeaderID, []string{"ctrl+t"})
+	if err == nil || !strings.Contains(err.Error(), "reasoning") || strings.Contains(err.Error(), "leader.") {
+		t.Fatalf("Set(leader, ctrl+t) = %v, want error naming 'reasoning' and no 'leader.'", err)
 	}
 }

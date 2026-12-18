@@ -14,8 +14,18 @@ import (
 // stopSignals lists the signals a stop context can carry.
 var stopSignals = []os.Signal{syscall.SIGTERM, os.Interrupt, syscall.SIGHUP}
 
-// signalNames maps stop signals to their conventional names.
-var signalNames = map[os.Signal]string{syscall.SIGTERM: "SIGTERM", os.Interrupt: "SIGINT", syscall.SIGHUP: "SIGHUP"}
+// knownSignal returns the conventional name of the stop signal sig and reports whether sig is one.
+func knownSignal(sig os.Signal) (string, bool) {
+	switch sig {
+	case syscall.SIGTERM:
+		return "SIGTERM", true
+	case os.Interrupt:
+		return "SIGINT", true
+	case syscall.SIGHUP:
+		return "SIGHUP", true
+	}
+	return "", false
+}
 
 // listCommand returns a listing of running processes from tasklist, with no console window.
 func listCommand(ctx context.Context, _ string, _ int) *exec.Cmd {

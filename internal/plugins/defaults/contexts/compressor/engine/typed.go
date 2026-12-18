@@ -166,5 +166,5 @@ func languageAnchor(profile string, turns []*sessionsv1.Message) string {
 	if reference == "" {
 		return ""
 	}
-	return "\n\n" + sectionTexts[true].language + "The user's latest message, for its language only:\n" + reference
+	return "\n\n" + withUser.language + "The user's latest message, for its language only:\n" + reference
 }

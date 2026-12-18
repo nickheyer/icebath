@@ -5,6 +5,7 @@ import (
 	"errors"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"connectrpc.com/connect/v2"
@@ -21,8 +22,8 @@ import (
 // methodLimit is the longest a client's call of an extension method may run.
 const methodLimit = 2 * time.Minute
 
-// methodName is the shape of a method name: lowercase words joined by dots, dashes or underscores.
-var methodName = regexp.MustCompile(`^[a-z][a-z0-9]*(?:[._-][a-z0-9]+)*$`)
+// methodName matches a method name: lowercase words joined by dots, dashes or underscores. It is compiled on first use.
+var methodName = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[a-z][a-z0-9]*(?:[._-][a-z0-9]+)*$`) })
 
 // methodKind is the registration kind of a method an extension offers the clients connected to icebath. The registration key is the
 // method name.
@@ -45,10 +46,11 @@ func (answers) Kinds() []extensions.Kind { return []extensions.Kind{methodKind} 
 // is not a method name is left out, so every listed method can be called.
 func (a answers) Methods(cfg *config.Config) []*agentv1.ExtensionMethod {
 	var out []*agentv1.ExtensionMethod
+	named := methodName()
 	for _, guest := range a.host.Running(cfg.Profile()) {
 		e := guest.Extension()
 		for _, item := range extensions.Specs[agentv1.Method](guest) {
-			if methodName.MatchString(item.Key) {
+			if named.MatchString(item.Key) {
 				out = append(out, &agentv1.ExtensionMethod{Extension: e.Name, Title: e.Title(), Name: item.Key, About: item.Spec.GetAbout()})
 			}
 		}
@@ -63,7 +65,7 @@ func (a answers) Call(ctx context.Context, cfg *config.Config, extension, method
 	switch {
 	case extension == "" || method == "":
 		return nil, connect.NewError(connect.CodeInvalidArgument, "Name the extension and the method to call.")
-	case !methodName.MatchString(method):
+	case !methodName().MatchString(method):
 		return nil, connect.NewError(connect.CodeInvalidArgument, "A method name is lowercase words joined by dots, dashes, or underscores.")
 	}
 	guest, ok := a.host.Runs(cfg.Profile(), extension)

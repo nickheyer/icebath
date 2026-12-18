@@ -776,8 +776,8 @@ func TestARunsMessageIsAdmittedWithItsSettings(t *testing.T) {
 
 // TestLedgerRefusalsAreSaidInTheirOwnWords verifies refusal mapping, error chain preservation, and claim blocking classification.
 func TestLedgerRefusalsAreSaidInTheirOwnWords(t *testing.T) {
-	for reason, want := range map[string]error{fault.ReasonQueueFull: errQueueFull, fault.ReasonSessionBusy: errSessionBusy,
-		fault.ReasonUnknownExecution: errCutOff} {
+	for reason, want := range map[string]error{fault.ReasonQueueFull: errQueueFull(), fault.ReasonSessionBusy: errSessionBusy(),
+		fault.ReasonUnknownExecution: errCutOff()} {
 		refusal := fault.Refuse(reason, "session_id", "ledger detail")
 		if got := refusalOf(refusal); got != want {
 			t.Errorf("refusalOf(%s) = %q, want %q", reason, got, want)
@@ -786,7 +786,7 @@ func TestLedgerRefusalsAreSaidInTheirOwnWords(t *testing.T) {
 			t.Errorf("refusalOf(wrapped %s) = %q, want %q", reason, got, want)
 		}
 	}
-	if got := refusalOf(&fault.UnknownExecution{Entity: "session", ID: "s1", Field: "session_id"}); got != errCutOff {
+	if got := refusalOf(&fault.UnknownExecution{Entity: "session", ID: "s1", Field: "session_id"}); got != errCutOff() {
 		t.Errorf("refusalOf(UnknownExecution) = %q, want errCutOff", got)
 	}
 	other := fault.Refuse(fault.ReasonNotFound, "session_id", "session not found")
@@ -794,14 +794,14 @@ func TestLedgerRefusalsAreSaidInTheirOwnWords(t *testing.T) {
 	if refusalOf(other) != error(other) || refusalOf(plain) != plain {
 		t.Error("refusalOf unexpectedly modified unmapped error")
 	}
-	if !strings.Contains(errQueueFull.Error(), fmt.Sprint(authority.QueueMax)) {
-		t.Errorf("errQueueFull = %q, missing queue max", errQueueFull)
+	if !strings.Contains(errQueueFull().Error(), fmt.Sprint(authority.QueueMax)) {
+		t.Errorf("errQueueFull = %q, missing queue max", errQueueFull())
 	}
 	rig := ledgered(t, false)
 	r := rig.run(t)
 	said := rig.a.turnRefusal(t.Context(), r, fault.Refuse(fault.ReasonQueueFull, "session_id", "full"))
-	if said.Error() != errQueueFull.Error() {
-		t.Errorf("turnRefusal = %q, want %q", said, errQueueFull)
+	if said.Error() != errQueueFull().Error() {
+		t.Errorf("turnRefusal = %q, want %q", said, errQueueFull())
 	}
 	if refusal, ok := fault.Refused(said); !ok || refusal.Reason != fault.ReasonQueueFull || !refusedFor(said) {
 		t.Errorf("turnRefusal lost underlying refusal: %v", refusal)
@@ -833,7 +833,7 @@ func TestAFullQueueIsToldToItsSender(t *testing.T) {
 	for i := range authority.QueueMax {
 		rig.admit(t, authority.PrincipalLocal.With("filler"), map[string]any{"text": fmt.Sprintf("filler %d", i)})
 	}
-	full := errQueueFull.Error()
+	full := errQueueFull().Error()
 	if err := rig.a.wrote(ctx, rig.id, writing{text: "one too many\nand a second line", surface: "tui"}); err != nil {
 		t.Fatal(err)
 	}
@@ -896,7 +896,7 @@ func TestMessagesWaitBehindATurnCutShort(t *testing.T) {
 	}
 	release()
 	turnOver(t, first)
-	cutWords := errCutOff.Error()
+	cutWords := errCutOff().Error()
 	heard(t, events, refusedMark+cutWords)
 	rows := rig.rows(t)
 	if lost := saying(rows, "the first ask"); lost == nil || lost.Status != authority.AdmissionUnknown {
@@ -913,7 +913,7 @@ func TestMessagesWaitBehindATurnCutShort(t *testing.T) {
 	}
 	heard(t, events, echo("not now")+"\n\n"+refusedMark+cutWords)
 	job := &runs.Run{Request: runs.Request{Profile: "default", Session: rig.id, Text: "from a run"}}
-	if _, err := rig.a.Drives(nil).Drive(ctx, job); !errors.Is(err, errCutOff) {
+	if _, err := rig.a.Drives(nil).Drive(ctx, job); !errors.Is(err, errCutOff()) {
 		t.Errorf("drive error = %v, want errCutOff", err)
 	}
 	if rows := rig.rows(t); saying(rows, "not now") != nil || saying(rows, "from a run") != nil {
@@ -1279,12 +1279,12 @@ func TestLedgerRefusalsSpeakTheSessionLanguage(t *testing.T) {
 		}
 		return said
 	}
-	for _, refusal := range []error{errCutOff, errQueueFull, errSessionBusy} {
+	for _, refusal := range []error{errCutOff(), errQueueFull(), errSessionBusy()} {
 		if german.Error(refusal) == refusal.Error() {
 			t.Errorf("missing German translation for %q", refusal)
 		}
 	}
-	full := german.Error(errQueueFull)
+	full := german.Error(errQueueFull())
 	if !strings.Contains(full, fmt.Sprintf("%d Nachrichten", authority.QueueMax)) {
 		t.Errorf("German queue-full message = %q", full)
 	}
@@ -1300,16 +1300,16 @@ func TestLedgerRefusalsSpeakTheSessionLanguage(t *testing.T) {
 		t.Fatalf("Continue with no interrupted turn = %q, %v", note, err)
 	}
 	rig.cut(t, map[string]any{"text": "finish the report"})
-	cutWords := german.Error(errCutOff)
+	cutWords := german.Error(errCutOff())
 	if err := rig.a.wrote(ctx, rig.id, writing{text: "meanwhile", surface: "tui"}); err != nil {
 		t.Fatal(err)
 	}
 	heard(t, events, echo("meanwhile")+"\n\n"+refusedMark+cutWords)
 	job := &runs.Run{Request: runs.Request{Profile: "default", Session: rig.id, Text: "from a run"}}
-	if _, err := rig.a.Drives(nil).Drive(ctx, job); !errors.Is(err, errCutOff) || err.Error() != cutWords {
+	if _, err := rig.a.Drives(nil).Drive(ctx, job); !errors.Is(err, errCutOff()) || err.Error() != cutWords {
 		t.Errorf("drive error = %v, want %q", err, cutWords)
 	}
-	if _, err := rig.a.QueueMessage(ctx, rig.id, "queued behind the cut"); !errors.Is(err, errCutOff) || err.Error() != cutWords {
+	if _, err := rig.a.QueueMessage(ctx, rig.id, "queued behind the cut"); !errors.Is(err, errCutOff()) || err.Error() != cutWords {
 		t.Errorf("QueueMessage error = %v, want %q", err, cutWords)
 	}
 	rig.faults.failing(nil, fault.Refuse(fault.ReasonSessionBusy, "session_id", "another conversation turn is running"))
@@ -1319,7 +1319,7 @@ func TestLedgerRefusalsSpeakTheSessionLanguage(t *testing.T) {
 	}
 	// Format the /continue refusal error in the session language.
 	if said := german.Error(err); said == err.Error() || strings.Contains(said, "Couldn't") ||
-		!strings.HasSuffix(said, german.Error(errSessionBusy)) {
+		!strings.HasSuffix(said, german.Error(errSessionBusy())) {
 		t.Errorf("German Continue error = %q", said)
 	}
 	rig.faults.failing(nil, nil)

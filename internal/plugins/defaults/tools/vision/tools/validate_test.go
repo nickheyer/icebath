@@ -3,6 +3,8 @@ package tools
 import (
 	"bytes"
 	"compress/lzw"
+	"context"
+	"errors"
 	"image"
 	"image/color"
 	"image/gif"
@@ -82,5 +84,29 @@ func TestValidateDecodesEveryGIFImage(t *testing.T) {
 	want := "Image could not be fully decoded: gif: invalid pixel value (frame 3)"
 	if err := validate(broken, "image/gif"); err == nil || err.Error() != want {
 		t.Errorf("validate returned %v for a GIF whose third image is broken, want %q", err, want)
+	}
+}
+
+// TestNormalizeRefusesUnsafeSVGBeforeRasterizing verifies that SVGs with external file references or oversized canvases are rejected
+// by normalize before any rasterizer or sandbox runs (call is nil so reaching rasterize would fail).
+func TestNormalizeRefusesUnsafeSVGBeforeRasterizing(t *testing.T) {
+	r := &registrant{}
+	for _, tc := range []struct {
+		name string
+		svg  string
+	}{
+		{"external file reference", `<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200"><image href="file:///etc/hostname" width="200" height="200"/></svg>`},
+		{"oversized declared canvas", `<svg xmlns="http://www.w3.org/2000/svg" width="40000" height="40000"/>`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, _, err := r.normalize(context.Background(), nil, []byte(tc.svg), "image/svg+xml")
+			var refused *prepError
+			if !errors.As(err, &refused) {
+				t.Fatalf("normalize returned %v, want *prepError", err)
+			}
+			if !strings.HasPrefix(refused.Error(), "Refused SVG image:") {
+				t.Fatalf("unexpected refusal message: %q", refused.Error())
+			}
+		})
 	}
 }

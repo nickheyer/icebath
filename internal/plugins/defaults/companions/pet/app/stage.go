@@ -6,6 +6,7 @@ import (
 	"image"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -27,9 +28,11 @@ import (
 // stageLoops is the number of cycles each state plays on the preview stage before advancing.
 const stageLoops = 2
 
-// stageWords maps each pet state to its preview label.
-var stageWords = map[pet.State]string{pet.Idle: "Idle", pet.Wave: "Waving", pet.Run: "Working", pet.Failed: "Failed", pet.Review: "Reviewing",
-	pet.Jump: "Jumping", pet.Waiting: "Waiting", pet.Asleep: "Asleep", pet.Look: "Looking around"}
+// stageWords maps each pet state to its preview label, built on first use.
+var stageWords = sync.OnceValue(func() map[pet.State]string {
+	return map[pet.State]string{pet.Idle: "Idle", pet.Wave: "Waving", pet.Run: "Working", pet.Failed: "Failed", pet.Review: "Reviewing",
+		pet.Jump: "Jumping", pet.Waiting: "Waiting", pet.Asleep: "Asleep", pet.Look: "Looking around"}
+})
 
 // stage is a floating preview window cycling through all animations of a pet.
 type stage struct {
@@ -257,7 +260,7 @@ func (s *stage) View(w, h int) string {
 		}
 		return parts
 	}
-	head := words(render.Heading(stageWords[state], t) + render.Dim(" · "+strs.Count(l.count(), "frame"), t))
+	head := words(render.Heading(stageWords()[state], t) + render.Dim(" · "+strs.Count(l.count(), "frame"), t))
 	foot := words(render.Dim("Drawn with "+s.c.wayWords(s.c.pageMode())+".", t))
 	lines := append(head, make([]string, space.Gap)...)
 	cols, rows := min(l.cols, text), min(l.rows, h-len(head)-len(foot)-2*space.Gap)

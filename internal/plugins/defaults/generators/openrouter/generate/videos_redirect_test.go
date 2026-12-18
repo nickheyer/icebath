@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
@@ -73,13 +74,13 @@ func (r *relay) take() []heard {
 	return taken
 }
 
-// keyed lists sensitive auth and attribution headers that must stay on the OpenRouter origin.
-var keyed = []string{"Authorization", "Http-Referer", "X-Title", "Referer"}
+// keyed lists sensitive auth, custom route, and attribution headers that must stay on the OpenRouter origin.
+var keyed = []string{"Authorization", "Http-Referer", "X-Title", "Referer", "X-Extra"}
 
 // TestRequestKeepsTheKeyOnItsOrigin verifies that credentials stay on the OpenRouter origin across redirects and that 307/308 cross-origin redirects are blocked.
 func TestRequestKeepsTheKeyOnItsOrigin(t *testing.T) {
 	none := httpx.Env(func(string) string { return "" })
-	headers := requestHeaders("key-a")
+	headers := routeHeaders(provider.Route{APIKey: "key-a", Headers: map[string]string{"X-Extra": "x"}})
 	submit := []byte(`{"model":"vendor/model-a","prompt":"a lake at dawn"}`)
 	call := func(method, address string, body []byte) (int, []byte, error) {
 		return request(context.Background(), none, method, address, headers, body, 10*time.Second)
@@ -95,7 +96,7 @@ func TestRequestKeepsTheKeyOnItsOrigin(t *testing.T) {
 			t.Fatalf("unexpected OpenRouter requests: %+v", hops)
 		}
 		for i, hop := range hops {
-			if hop.header.Get("Authorization") != "Bearer key-a" || hop.header.Get("X-Title") == "" {
+			if hop.header.Get("Authorization") != "Bearer key-a" || hop.header.Get("X-Title") == "" || hop.header.Get("X-Extra") != "x" {
 				t.Errorf("same-origin hop %d missing expected headers: %v", i, hop.header)
 			}
 		}
@@ -109,7 +110,7 @@ func TestRequestKeepsTheKeyOnItsOrigin(t *testing.T) {
 			t.Fatalf("poll returned status=%d body=%q err=%v", status, raw, err)
 		}
 		first, away := home.take(), other.take()
-		if len(first) != 2 || first[0].header.Get("Authorization") != "Bearer key-a" || len(away) != 1 {
+		if len(first) != 2 || first[0].header.Get("Authorization") != "Bearer key-a" || first[0].header.Get("X-Extra") != "x" || len(away) != 1 {
 			t.Fatalf("unexpected hop counts: home=%+v other=%+v", first, away)
 		}
 		for name, hop := range map[string]heard{"other origin": away[0], "return hop": first[1]} {
@@ -126,7 +127,7 @@ func TestRequestKeepsTheKeyOnItsOrigin(t *testing.T) {
 			home.bounce("/videos", status, other.server.URL+"/videos")
 			got, _, err := call(http.MethodPost, home.server.URL+"/videos", submit)
 			first, away := home.take(), other.take()
-			if len(first) != 1 || first[0].header.Get("Authorization") != "Bearer key-a" || first[0].body != string(submit) {
+			if len(first) != 1 || first[0].header.Get("Authorization") != "Bearer key-a" || first[0].header.Get("X-Extra") != "x" || first[0].body != string(submit) {
 				t.Fatalf("%d: unexpected OpenRouter request: %+v", status, first)
 			}
 			resent := status == http.StatusTemporaryRedirect || status == http.StatusPermanentRedirect

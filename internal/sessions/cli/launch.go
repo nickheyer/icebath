@@ -25,6 +25,26 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1/sessionsv1connect"
 )
 
+// RegisterLaunch adds the session launch flags (-r/--resume, -c/--continue, --no-restore-cwd) to registry.
+func RegisterLaunch(registry *launching.Registry) {
+	registry.Register(launchFlags{})
+}
+
+type launchFlags struct{}
+
+func (launchFlags) Flags() []launching.Flag {
+	return []launching.Flag{
+		{Names: []string{"-r", "--resume"}, Value: "session", Help: "Open the session with this id or title"},
+		{Names: []string{"-c", "--continue"}, Value: "session",
+			Help: "Open this terminal's last session, the newest session, or the session matching this title"},
+		{Names: []string{"--no-restore-cwd"}, Help: "With -c or -r, stay in the current directory"},
+	}
+}
+
+func (launchFlags) Around(ctx context.Context, _ *connect.Client, _ launching.Given, run launching.Run) error {
+	return run(ctx)
+}
+
 // launch stores parsed CLI options for starting, resuming, or continuing an app session.
 type launch struct {
 	resume     string
@@ -33,36 +53,27 @@ type launch struct {
 	keepCwd    bool
 }
 
-// parseLaunch parses direct app launch arguments: none, -r/--resume SESSION, or -c/--continue [NAME], optionally with --no-restore-cwd.
-// It returns false when given any other command arguments.
-func parseLaunch(args []string) (launch, bool, error) {
+// parseLaunch extracts direct app launch options from taken launch flags. It returns false when any non-launch command arguments remain.
+func parseLaunch(args []string, given launching.Given) (launch, bool, error) {
 	var l launch
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		flag, value, inline := strings.Cut(arg, "=")
-		switch flag {
-		case "-r", "--resume":
-			if !inline {
-				if i+1 >= len(args) || strings.HasPrefix(args[i+1], "-") {
-					return l, true, errors.New("--resume requires a session ID or title, such as icebath -r 3f2a9c.")
-				}
-				i++
-				value = args[i]
-			}
-			l.resume = strings.TrimSpace(value)
-		case "-c", "--continue":
-			l.continuing = true
-			if inline {
-				l.name = strings.TrimSpace(value)
-			} else if i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
-				i++
-				l.name = strings.TrimSpace(args[i])
-			}
-		case "--no-restore-cwd":
-			l.keepCwd = true
-		default:
-			return l, false, nil
+	if len(args) > 0 {
+		return l, false, nil
+	}
+	if given.Has("-r") {
+		vals := given["-r"]
+		if len(vals) == 0 || strings.TrimSpace(vals[len(vals)-1]) == "" {
+			return l, true, errors.New("--resume requires a session ID or title, such as icebath -r 3f2a9c.")
 		}
+		l.resume = strings.TrimSpace(vals[len(vals)-1])
+	}
+	if given.Has("-c") {
+		l.continuing = true
+		if vals := given["-c"]; len(vals) > 0 {
+			l.name = strings.TrimSpace(vals[len(vals)-1])
+		}
+	}
+	if given.Has("--no-restore-cwd") {
+		l.keepCwd = true
 	}
 	if l.resume != "" && l.continuing {
 		return l, true, errors.New("--resume and --continue cannot be used together.")
@@ -71,12 +82,14 @@ func parseLaunch(args []string) (launch, bool, error) {
 }
 
 // Launch starts the app for direct launch arguments (a new, resumed, or continued session) and prints any pending server notices afterward.
-// It returns false when given any other CLI command.
-func Launch(ctx context.Context, conn *connect.Client, dir string, args []string, app App) (bool, error) {
-	l, ok, err := parseLaunch(args)
+// It returns false when given any other CLI command. Once the launch arguments are accepted, and before any session is looked up, it runs
+// opening.
+func Launch(ctx context.Context, conn *connect.Client, dir string, args []string, given launching.Given, opening func(), app App) (bool, error) {
+	l, ok, err := parseLaunch(args, given)
 	if !ok || err != nil {
 		return ok, err
 	}
+	opening()
 	service := sessionsv1connect.NewSessionServiceClient(conn)
 	id := ""
 	// Each session opens in its own directory without modifying the caller process directory.

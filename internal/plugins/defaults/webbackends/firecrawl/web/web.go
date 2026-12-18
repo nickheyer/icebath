@@ -137,9 +137,14 @@ func extract(ctx context.Context, cfg *config.Config, urls []string, format stri
 	return pages, nil
 }
 
+// remoteSafe judges target for a remote Firecrawl fetcher, enforcing private-address and metadata rules while allowing hostnames that only the remote service resolves.
+func remoteSafe(cfg *config.Config, target string) bool {
+	return web.Judge(cfg, target, web.Policy{Private: web.WebPolicy(cfg).Private, Remote: true}) == nil
+}
+
 // read scrapes a single URL, checks the final redirect target against safety and blocklist rules, and attaches origin status errors.
 func (c client) read(ctx context.Context, cfg *config.Config, url string, formats []string, format string) *web.Page {
-	if !web.SafeURL(cfg, url) {
+	if !remoteSafe(cfg, url) {
 		return web.Unread(url, web.BlockedPrivate)
 	}
 	if block := web.Blocked(cfg, url); block != nil {
@@ -155,7 +160,7 @@ func (c client) read(ctx context.Context, cfg *config.Config, url string, format
 		return web.Unread(url, err.Error())
 	}
 	final, heading := cmp.Or(string(meta.URL), url), string(meta.Title)
-	if !web.SafeURL(cfg, final) {
+	if !remoteSafe(cfg, final) {
 		return &web.Page{URL: final, Title: heading, Error: web.BlockedPrivate}
 	}
 	if block := web.Blocked(cfg, final); block != nil {
@@ -185,7 +190,7 @@ func freeExtract(ctx context.Context, cfg *config.Config, urls []string) ([]*web
 	c := client{cfg: cfg, base: cloud}
 	pages := make([]*web.Page, len(urls))
 	for i, url := range urls {
-		if !web.SafeURL(cfg, url) {
+		if !remoteSafe(cfg, url) {
 			pages[i] = web.Unread(url, web.BlockedPrivate)
 			continue
 		}
@@ -199,7 +204,7 @@ func freeExtract(ctx context.Context, cfg *config.Config, urls []string) ([]*web
 			continue
 		}
 		final, heading := cmp.Or(string(meta.URL), url), string(meta.Title)
-		if !web.SafeURL(cfg, final) {
+		if !remoteSafe(cfg, final) {
 			pages[i] = &web.Page{URL: final, Title: heading, Error: web.BlockedPrivate}
 			continue
 		}

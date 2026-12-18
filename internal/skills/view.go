@@ -9,7 +9,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -156,7 +155,7 @@ func candidates(name, category string, dirs []string) []location {
 			switch {
 			case err != nil:
 				return nil
-			case d.IsDir() && p != searchDir && excluded[d.Name()]:
+			case d.IsDir() && p != searchDir && excludedDir(d.Name()):
 				return filepath.SkipDir
 			case !d.IsDir() && d.Name() == name+".md" && !supportPath(p) && !packageOwned(p, searchDir):
 				record("", p)
@@ -664,7 +663,7 @@ func (s *Scope) viewPlugin(ctx context.Context, name, file string, preprocess bo
 		name = bare
 		namespace, bare, _ = strings.Cut(name, ":")
 	}
-	if !namespaceName.MatchString(namespace) {
+	if !namespaceName().MatchString(namespace) {
 		return failure(fmt.Sprintf("Invalid namespace '%s' in '%s'. Namespaces must match [a-zA-Z0-9_-]+.", namespace, name), nil), ""
 	}
 	if p, ok := s.plugin(name); ok {
@@ -772,7 +771,7 @@ func pluginFiles(dir string) map[string][]string {
 	return out
 }
 
-var variableName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+var variableName = lazyRegexp(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 // Variable describes an environment variable required or used by a skill.
 type Variable struct {
@@ -846,9 +845,10 @@ func Variables(fm Frontmatter) []Variable {
 		}
 	}
 	var out []Variable
+	named := variableName()
 	for _, entry := range raw {
 		name := strings.TrimSpace(text(firstSet(entry["name"], entry["env_var"])))
-		if name == "" || !variableName.MatchString(name) || slices.ContainsFunc(out, func(v Variable) bool { return v.Name == name }) {
+		if name == "" || !named.MatchString(name) || slices.ContainsFunc(out, func(v Variable) bool { return v.Name == name }) {
 			continue
 		}
 		v := Variable{Name: name, Prompt: asking(name), For: clean(entry["required_for"]), Optional: config.Truthy(entry["optional"])}

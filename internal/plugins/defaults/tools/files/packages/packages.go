@@ -30,7 +30,7 @@ func ripgrep(pin packages.Pin) packages.Package {
 		Binary:     map[string]string{"win32": "rg.exe", "posix": "rg"},
 		Termux:     &packages.Termux{Package: "ripgrep", Main: "bin/rg"},
 		URLs: func(version, target string) ([]string, error) {
-			triple, ok := packages.RustTriple[target]
+			triple, ok := packages.RustTriple()[target]
 			if !ok {
 				return nil, fmt.Errorf("no ripgrep download available for %s", target)
 			}

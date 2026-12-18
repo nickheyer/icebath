@@ -25,8 +25,8 @@ func endedBudget(t *testing.T, h *Host, o *fakeOwner, session string, at time.Ti
 	return c.spent.due
 }
 
-// big is a context Size eligible for cache-edge compaction.
-var big = Size{Enabled: true, Threshold: 100_000, Context: 80_000}
+// large is a context Size eligible for cache-edge compaction.
+var large = Size{Enabled: true, Threshold: 100_000, Context: 80_000}
 
 func edgeIs(t *testing.T, got Edge, compact, offload, action string) {
 	t.Helper()
@@ -41,12 +41,12 @@ func TestTheCompactionEdgeSaysWhyItIsOrIsNotDue(t *testing.T) {
 	fresh := h.Chat("fresh")
 	sent := turnSent(o.route, time.Now())
 	fresh.FoldReply(Fold{Usage: provider.Usage{Input: tail, CacheWrite: prefix}, Route: o.route, Sent: sent})
-	edgeIs(t, fresh.Decision(false, time.Now(), big, Pace{}), "budget_not_spent", "not_cold", "")
+	edgeIs(t, fresh.Decision(false, time.Now(), large, Pace{}), "budget_not_spent", "not_cold", "")
 
 	moment := endedBudget(t, h, o, "s1", time.Now())
 	c := h.Chat("s1")
-	edgeIs(t, c.Decision(false, moment.Add(-time.Second), big, Pace{}), "not_yet", "not_cold", "")
-	edgeIs(t, c.Decision(false, moment, big, Pace{}), due, "compaction_due", Compact)
+	edgeIs(t, c.Decision(false, moment.Add(-time.Second), large, Pace{}), "not_yet", "not_cold", "")
+	edgeIs(t, c.Decision(false, moment, large, Pace{}), due, "compaction_due", Compact)
 	for _, x := range []struct {
 		name   string
 		size   Size
@@ -55,9 +55,9 @@ func TestTheCompactionEdgeSaysWhyItIsOrIsNotDue(t *testing.T) {
 	}{
 		{"compression off", Size{Threshold: 100_000, Context: 80_000}, Pace{}, "disabled"},
 		{"runtime-managed context", Size{Enabled: true, Holder: true, Threshold: 100_000, Context: 80_000}, Pace{}, "runtime_context"},
-		{"subagent", big, Pace{Delegate: true}, "machine_paced"},
-		{"finite run", big, Pace{Finite: true}, "machine_paced"},
-		{"parent-warmed session", big, Pace{Skip: true}, "machine_paced"},
+		{"subagent", large, Pace{Delegate: true}, "machine_paced"},
+		{"finite run", large, Pace{Finite: true}, "machine_paced"},
+		{"parent-warmed session", large, Pace{Skip: true}, "machine_paced"},
 		{"small context", Size{Enabled: true, Threshold: 100_000, Context: 49_999}, Pace{}, "small_context"},
 		{"no threshold", Size{Enabled: true, Context: 80_000}, Pace{}, "small_context"},
 		{"compressor cooling down", Size{Enabled: true, Threshold: 100_000, Context: 80_000, Blocked: "cooling_down"}, Pace{}, "cooling_down"},
@@ -75,14 +75,14 @@ func TestTheCompactionEdgeSaysWhyItIsOrIsNotDue(t *testing.T) {
 	o.mu.Lock()
 	o.rewrites++
 	o.mu.Unlock()
-	if got := c.Decision(false, moment, big, Pace{}); got.Compact != "context_changed" {
+	if got := c.Decision(false, moment, large, Pace{}); got.Compact != "context_changed" {
 		t.Fatalf("after rewrite: edge = %+v, want context_changed", got)
 	}
 	o.mu.Lock()
 	o.rewrites--
 	o.generation++
 	o.mu.Unlock()
-	if got := c.Decision(false, moment, big, Pace{}); got.Compact != "window_not_proven" {
+	if got := c.Decision(false, moment, large, Pace{}); got.Compact != "window_not_proven" {
 		t.Fatalf("after compaction: edge = %+v, want window_not_proven", got)
 	}
 }
@@ -93,17 +93,17 @@ func TestClaimLatchesEachEdgeOncePerStretch(t *testing.T) {
 	start := time.Now()
 	moment := endedBudget(t, h, o, "s1", start)
 	c := h.Chat("s1")
-	if got := c.Claim(false, moment, big, Pace{}); got != Compact {
+	if got := c.Claim(false, moment, large, Pace{}); got != Compact {
 		t.Fatalf("Claim at budget end = %q, want %q", got, Compact)
 	}
-	edgeIs(t, c.Decision(false, moment.Add(10*time.Second), big, Pace{}), "compacted_this_stretch", "not_cold", "")
+	edgeIs(t, c.Decision(false, moment.Add(10*time.Second), large, Pace{}), "compacted_this_stretch", "not_cold", "")
 	cold := start.Add(5 * time.Minute)
-	edgeIs(t, c.Decision(false, cold, big, Pace{}), "compacted_this_stretch", due, Offload)
-	if got := c.Claim(false, cold, big, Pace{}); got != Offload {
+	edgeIs(t, c.Decision(false, cold, large, Pace{}), "compacted_this_stretch", due, Offload)
+	if got := c.Claim(false, cold, large, Pace{}); got != Offload {
 		t.Fatalf("Claim when cold = %q, want %q", got, Offload)
 	}
-	edgeIs(t, c.Decision(false, cold.Add(time.Hour), big, Pace{}), "compacted_this_stretch", "offloaded_this_stretch", "")
-	if got := c.Claim(false, cold.Add(time.Hour), big, Pace{}); got != "" {
+	edgeIs(t, c.Decision(false, cold.Add(time.Hour), large, Pace{}), "compacted_this_stretch", "offloaded_this_stretch", "")
+	if got := c.Claim(false, cold.Add(time.Hour), large, Pace{}); got != "" {
 		t.Fatalf("duplicate Claim in stretch = %q, want empty", got)
 	}
 	// Compression disabled still respects the offload latch.
@@ -118,7 +118,7 @@ func TestClaimLatchesEachEdgeOncePerStretch(t *testing.T) {
 	if got := c.Decision(false, time.Now().Add(6*time.Minute), Size{Threshold: 100_000, Context: 80_000}, Pace{}); got.Offload != "disabled" {
 		t.Fatalf("expected disabled offload on new stretch, got %+v", got)
 	}
-	if got := c.Decision(false, time.Now().Add(6*time.Minute), big, Pace{}); got.Compact != due || got.Action != Compact {
+	if got := c.Decision(false, time.Now().Add(6*time.Minute), large, Pace{}); got.Compact != due || got.Action != Compact {
 		t.Fatalf("new turn did not reset stretch latches: %+v", got)
 	}
 }
@@ -128,13 +128,13 @@ func TestAReleaseCompactsAtOnceAndEndsTheKeepAlives(t *testing.T) {
 	h, o := warming(t)
 	c := h.Chat("s1")
 	armed(t, c, o.route, time.Now(), Pace{})
-	edgeIs(t, c.Decision(false, time.Now(), big, Pace{}), "budget_not_spent", "still_warming", "")
-	edgeIs(t, c.Decision(true, time.Now(), big, Pace{}), due, "compaction_due", Compact)
-	if got := c.Claim(true, time.Now(), big, Pace{}); got != Compact {
+	edgeIs(t, c.Decision(false, time.Now(), large, Pace{}), "budget_not_spent", "still_warming", "")
+	edgeIs(t, c.Decision(true, time.Now(), large, Pace{}), due, "compaction_due", Compact)
+	if got := c.Claim(true, time.Now(), large, Pace{}); got != Compact {
 		t.Fatalf("Claim on release = %q, want %q", got, Compact)
 	}
 	inactive(t, c, "owner releasing session for compaction")
-	if got := c.Decision(true, time.Now(), big, Pace{}); got.Compact != "compacted_this_stretch" {
+	if got := c.Decision(true, time.Now(), large, Pace{}); got.Compact != "compacted_this_stretch" {
 		t.Fatalf("second release decision = %+v, want compacted_this_stretch", got)
 	}
 	small := h.Chat("s2")
@@ -258,7 +258,7 @@ func TestTheTierFollowsTheStoredClockAndAnEdgeCompaction(t *testing.T) {
 	moment := endedBudget(t, h, o, "s2", time.Now())
 	edge := h.Chat("s2")
 	edge.StartTier(true, "1h")
-	if got := edge.Claim(false, moment, big, Pace{}); got != Compact {
+	if got := edge.Claim(false, moment, large, Pace{}); got != Compact {
 		t.Fatalf("Claim = %q, want %q", got, Compact)
 	}
 	o.mu.Lock()

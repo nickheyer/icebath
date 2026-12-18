@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -28,7 +27,6 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	mcpv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/mcp/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/mcp/v1/mcpv1connect"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 type service struct {
@@ -600,8 +598,6 @@ func (s *service) GitInstall(ctx context.Context, request *mcpv1.GitInstallReque
 	return response, nil
 }
 
-const prepareWait = 30 * time.Second
-
 func (s *service) Login(ctx context.Context, request *mcpv1.LoginRequest, stream mcpv1connect.McpServiceLoginServerStream) error {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
@@ -624,31 +620,8 @@ func (s *service) Login(ctx context.Context, request *mcpv1.LoginRequest, stream
 		signin.Cancel(err)
 		return err
 	}
-	linkCtx, cancelLink := context.WithTimeout(ctx, prepareWait)
-	stopLink := make(chan struct{})
-	go func() {
-		select {
-		case <-signin.Done:
-			cancelLink()
-		case <-linkCtx.Done():
-		case <-stopLink:
-		}
-	}()
-	link, code, err := signin.Login.Link(linkCtx)
-	close(stopLink)
-	cancelLink()
-	if err != nil {
-		select {
-		case <-signin.Done:
-		default:
-			if ctx.Err() != nil {
-				signin.Cancel(errors.New("Sign-in canceled."))
-			} else {
-				signin.Cancel(fmt.Errorf("The sign-in link did not appear within %s.", strs.Span(prepareWait)))
-			}
-			<-signin.Done
-		}
-	} else {
+	link, code, err := signin.Prepared(ctx)
+	if err == nil && link != "" {
 		if err := stream.Send(&mcpv1.LoginEvent{Id: signin.ID, Link: link, Code: code, Redirect: signin.Login.Redirect(), Note: signin.Login.Note()}); err != nil {
 			signin.Cancel(err)
 			return err

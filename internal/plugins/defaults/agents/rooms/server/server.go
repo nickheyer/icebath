@@ -53,6 +53,7 @@ var codes = []struct {
 	code connect.Code
 }{
 	{room.ErrBusy, connect.CodeUnavailable},
+	{room.ErrPaused, connect.CodeUnavailable},
 	{room.ErrClosed, connect.CodeUnavailable},
 	{room.ErrProbe, connect.CodeUnavailable},
 	{room.ErrOwner, connect.CodePermissionDenied},

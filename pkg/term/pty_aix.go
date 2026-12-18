@@ -9,11 +9,8 @@ import (
 )
 
 // windowSizeSet converts x/sys/unix's sign-extended 64-bit TIOCSWINSZ constant back to a signed
-// 32-bit int as expected by AIX ioctl.
-var windowSizeSet = func() int {
-	low := uint32(unix.TIOCSWINSZ & 0xffffffff)
-	return int(int32(low))
-}()
+// 32-bit int as expected by AIX ioctl: the low 31 bits less the weight of bit 31 when it is set.
+const windowSizeSet = unix.TIOCSWINSZ&0x7fffffff - unix.TIOCSWINSZ&0x80000000
 
 // dupFd duplicates fd with close-on-exec set, holding ForkLock because AIX lacks F_DUPFD_CLOEXEC.
 func dupFd(fd int) (int, error) {

@@ -2,7 +2,9 @@ package speech
 
 import (
 	"html"
+	"regexp"
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 
@@ -12,9 +14,21 @@ import (
 // Sentinel character marking headings until whitespace normalization folds them into the following line.
 const headingMark = "\x00"
 
-func pattern(expr string) *regexp2.Regexp { return regexp2.MustCompile(expr, regexp2.None) }
+// pattern returns an accessor that compiles expr on first use and returns the same regexp2 pattern on every call.
+func pattern(expr string) func() *regexp2.Regexp {
+	return sync.OnceValue(func() *regexp2.Regexp { return regexp2.MustCompile(expr, regexp2.None) })
+}
 
-func whole(expr string) *regexp2.Regexp { return regexp2.MustCompile(`^(?:`+expr+`)\z`, regexp2.None) }
+// compiled returns an accessor that compiles expr with package regexp on first use and returns the same regexp on every call.
+func compiled(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
+
+// whole returns an accessor that compiles expr, anchored to match the whole text, on first use and returns the same pattern on
+// every call.
+func whole(expr string) func() *regexp2.Regexp {
+	return sync.OnceValue(func() *regexp2.Regexp { return regexp2.MustCompile(`^(?:`+expr+`)\z`, regexp2.None) })
+}
 
 // Inner span pattern for emphasis delimiters, bounded to a single paragraph.
 const span = `((?:(?!\n[ \t]*\n).)+?)`
@@ -77,8 +91,13 @@ var (
 	identifierToken = pattern(`[A-Za-z0-9_./~@-]+`)
 	dateToken       = whole(`\d{4}[-/]\d{1,2}(?:[-/]\d{1,2})?`)
 	digit           = pattern(`\d`)
-	thinkBlock      = regexp2.MustCompile(`<(`+thinkNames()+`)[\s>].*?</\1>`, regexp2.Singleline|regexp2.IgnoreCase)
-	thinkOpen       = regexp2.MustCompile(`<(?:`+thinkNames()+`)(?=[\s>]|$).*\z`, regexp2.Singleline|regexp2.IgnoreCase)
+	// Closed and unclosed reasoning blocks, named by transport.ThinkTags.
+	thinkBlock = sync.OnceValue(func() *regexp2.Regexp {
+		return regexp2.MustCompile(`<(`+thinkNames()+`)[\s>].*?</\1>`, regexp2.Singleline|regexp2.IgnoreCase)
+	})
+	thinkOpen = sync.OnceValue(func() *regexp2.Regexp {
+		return regexp2.MustCompile(`<(?:`+thinkNames()+`)(?=[\s>]|$).*\z`, regexp2.Singleline|regexp2.IgnoreCase)
+	})
 	verifierFooter  = pattern("(?m)^\\s*\u26a0\ufe0f?\\s*File-mutation verifier:.*(?:\\n[ \\t]+\u2022.*)*")
 	trailingColon   = pattern(`([^0-9])(?:[:;]\s*)+$`)
 	blankRun        = pattern(`\n{3,}`)
@@ -103,17 +122,20 @@ var (
 
 // spoken pairs a regex pattern with its spoken replacement text.
 type spoken struct {
-	re   *regexp2.Regexp
+	re   func() *regexp2.Regexp
 	word string
 }
 
-// unitPatterns compiles degree patterns for each unit in degreeUnits.
-func unitPatterns(template string) []*regexp2.Regexp {
-	out := make([]*regexp2.Regexp, len(degreeUnits))
-	for i, unit := range degreeUnits {
-		out[i] = pattern(strings.Replace(template, "%s", unit[0], 1))
-	}
-	return out
+// unitPatterns returns an accessor that compiles template for each unit in degreeUnits on first use and returns the same patterns, in
+// the order of degreeUnits, on every call.
+func unitPatterns(template string) func() []*regexp2.Regexp {
+	return sync.OnceValue(func() []*regexp2.Regexp {
+		out := make([]*regexp2.Regexp, len(degreeUnits))
+		for i, unit := range degreeUnits {
+			out[i] = regexp2.MustCompile(strings.Replace(template, "%s", unit[0], 1), regexp2.None)
+		}
+		return out
+	})
 }
 
 func sub(re *regexp2.Regexp, text string, replace func(m regexp2.Match) string) string {
@@ -145,7 +167,7 @@ func Spoken(text string) string {
 
 // nonspoken strips reasoning blocks and file-mutation verifier footers.
 func nonspoken(text string) string {
-	for _, re := range []*regexp2.Regexp{thinkBlock, thinkOpen, verifierFooter} {
+	for _, re := range []*regexp2.Regexp{thinkBlock(), thinkOpen(), verifierFooter()} {
 		text = subText(re, text, " ")
 	}
 	return text
@@ -156,36 +178,36 @@ func unmarked(text string) string {
 	if text == "" {
 		return ""
 	}
-	text = subText(codeBlock, text, " ")
-	text = subText(openFence, text, " ")
-	text = subText(htmlTag, text, " ")
-	text = subText(openTag, text, " ")
-	text = subText(footnote, text, "")
-	text = sub(mdImage, text, func(m regexp2.Match) string {
+	text = subText(codeBlock(), text, " ")
+	text = subText(openFence(), text, " ")
+	text = subText(htmlTag(), text, " ")
+	text = subText(openTag(), text, " ")
+	text = subText(footnote(), text, "")
+	text = sub(mdImage(), text, func(m regexp2.Match) string {
 		if alt := group(m, 1); alt != "" {
 			return " " + alt + " "
 		}
 		return " "
 	})
-	text = sub(mdLink, text, func(m regexp2.Match) string { return group(m, 1) })
-	text = subText(linkAddress, text, "")
-	text = subText(urlText, text, "")
-	text = subText(mediaPath, text, " ")
-	text = sub(inlineCode, text, func(m regexp2.Match) string { return group(m, 1) })
-	text = sub(headingLine, text, func(m regexp2.Match) string {
+	text = sub(mdLink(), text, func(m regexp2.Match) string { return group(m, 1) })
+	text = subText(linkAddress(), text, "")
+	text = subText(urlText(), text, "")
+	text = subText(mediaPath(), text, " ")
+	text = sub(inlineCode(), text, func(m regexp2.Match) string { return group(m, 1) })
+	text = sub(headingLine(), text, func(m regexp2.Match) string {
 		return strings.TrimRightFunc(group(m, 1), unicode.IsSpace) + headingMark
 	})
-	for _, re := range []*regexp2.Regexp{rule, tableRule, blockquote, listItem, tableEdge} {
+	for _, re := range []*regexp2.Regexp{rule(), tableRule(), blockquote(), listItem(), tableEdge()} {
 		text = subText(re, text, "")
 	}
-	text = subText(arithmetic, text, " times ")
-	for _, re := range []*regexp2.Regexp{bold, underscoreBold, italic, underscoreItalic, strike} {
+	text = subText(arithmetic(), text, " times ")
+	for _, re := range []*regexp2.Regexp{bold(), underscoreBold(), italic(), underscoreItalic(), strike()} {
 		text = sub(re, text, func(m regexp2.Match) string { return group(m, 1) })
 	}
-	text = subText(strayMark, text, " ")
-	text = subText(brackets, text, " ")
+	text = subText(strayMark(), text, " ")
+	text = subText(brackets(), text, " ")
 	text = entityMarks.Replace(html.UnescapeString(text))
-	return subText(tablePipe, text, ", ")
+	return subText(tablePipe(), text, ", ")
 }
 
 // symbols expands degree units, measurement units, currencies, percentages, and common symbols into spoken words, stripping emoji.
@@ -195,40 +217,41 @@ func symbols(text string) string {
 	}
 	text = spaceVariants.Replace(text)
 	text = strings.ReplaceAll(strings.ReplaceAll(text, "\u2212", "-"), "\u2026", "...")
+	ranges, numbers, bare := degreeRanges(), degreeNumbers(), degreeBareUnits()
 	for i, unit := range degreeUnits {
 		word := unit[1]
-		text = sub(degreeRanges[i], text, func(m regexp2.Match) string {
+		text = sub(ranges[i], text, func(m regexp2.Match) string {
 			return strings.ReplaceAll(group(m, 1), "\u2212", "-") + " to " + strings.ReplaceAll(group(m, 2), "\u2212", "-") + " degrees " + word
 		})
 	}
 	for i, unit := range degreeUnits {
 		word := unit[1]
-		text = sub(degreeNumbers[i], text, func(m regexp2.Match) string { return group(m, 1) + " degrees " + word })
+		text = sub(numbers[i], text, func(m regexp2.Match) string { return group(m, 1) + " degrees " + word })
 	}
 	for i, unit := range degreeUnits {
-		text = subText(degreeBareUnits[i], text, "degrees "+unit[1])
+		text = subText(bare[i], text, "degrees "+unit[1])
 	}
-	text = sub(bareDegreeNumber, text, func(m regexp2.Match) string { return group(m, 1) + " degrees" })
+	text = sub(bareDegreeNumber(), text, func(m regexp2.Match) string { return group(m, 1) + " degrees" })
 	text = strings.ReplaceAll(text, "°", " degrees")
 	for _, unit := range unitWords {
-		text = subText(unit.re, text, " "+unit.word)
+		text = subText(unit.re(), text, " "+unit.word)
 	}
-	text = subText(rate, text, " per ")
+	text = subText(rate(), text, " per ")
 	for _, currency := range currencyWords {
 		word := currency.word
-		text = sub(currency.re, text, func(m regexp2.Match) string { return group(m, 1) + " " + word })
+		text = sub(currency.re(), text, func(m regexp2.Match) string { return group(m, 1) + " " + word })
 	}
-	text = subText(percent, text, " percent")
+	text = subText(percent(), text, " percent")
 	text = bulletGlyphs.Replace(strings.ReplaceAll(text, "&", " and "))
 	for _, pair := range [][2]string{{"\u2192", " to "}, {"\u21d2", " to "}, {"\u2248", " about "}, {"~", " about "}} {
 		text = strings.ReplaceAll(text, pair[0], pair[1])
 	}
-	return subText(emoji, variationSelectors.Replace(text), "")
+	return subText(emoji(), variationSelectors.Replace(text), "")
 }
 
 // dense reports whether token is a machine identifier (path, extension, UUID, hex hash) that should be omitted from speech.
 func dense(token string) bool {
-	if strings.Contains(token, "@") || matches(dateToken, token) {
+	if strings.Contains(token, "@") || matches(dateToken(), token) {
 		return false
 	}
 	for _, prefix := range []string{"~/", "./", "../", "/"} {
@@ -237,10 +260,10 @@ func dense(token string) bool {
 		}
 	}
 	digits := strings.IndexFunc(token, unicode.IsDigit) >= 0
-	if strings.Contains(token, "/") && (matches(fileExtension, token) || digits) {
+	if strings.Contains(token, "/") && (matches(fileExtension(), token) || digits) {
 		return true
 	}
-	if matches(fileExtension, token) || matches(uuidText, token) || matches(hexRun, token) && matches(digit, token) {
+	if matches(fileExtension(), token) || matches(uuidText(), token) || matches(hexRun(), token) && matches(digit(), token) {
 		return true
 	}
 	if !digits {
@@ -264,8 +287,8 @@ func identifiers(text string) string {
 	if text == "" {
 		return ""
 	}
-	text = subText(hashPrefixHex, text, " ")
-	return sub(identifierToken, text, func(m regexp2.Match) string {
+	text = subText(hashPrefixHex(), text, " ")
+	return sub(identifierToken(), text, func(m regexp2.Match) string {
 		if token := m.String(); !dense(token) {
 			return token
 		}
@@ -329,17 +352,17 @@ func smoothed(text string) string {
 	}
 	flush()
 	text = strings.Join(lines, "\n")
-	text = subText(blankRun, text, "\n\n")
-	text = subText(spaceRun, text, " ")
-	text = sub(spaceBeforeMark, text, func(m regexp2.Match) string { return group(m, 1) })
-	text = sub(markGap, text, func(m regexp2.Match) string { return m.String() + " " })
-	text = subText(ellipsisRun, text, "...")
+	text = subText(blankRun(), text, "\n\n")
+	text = subText(spaceRun(), text, " ")
+	text = sub(spaceBeforeMark(), text, func(m regexp2.Match) string { return group(m, 1) })
+	text = sub(markGap(), text, func(m regexp2.Match) string { return m.String() + " " })
+	text = subText(ellipsisRun(), text, "...")
 	return strings.TrimSpace(closeColon(text))
 }
 
 // closeColon replaces trailing colons or semicolons with a period unless preceded by a digit.
 func closeColon(text string) string {
-	return sub(trailingColon, text, func(m regexp2.Match) string { return group(m, 1) + "." })
+	return sub(trailingColon(), text, func(m regexp2.Match) string { return group(m, 1) + "." })
 }
 
 // flattened converts newlines into sentence breaks for TTS engines that stop at line breaks.
@@ -347,10 +370,10 @@ func flattened(text string) string {
 	if text == "" {
 		return ""
 	}
-	text = subText(paragraphBreak, text, ". ")
-	text = subText(punctNewline, text, " ")
-	text = subText(newline, text, ". ")
-	text = subText(doubleStop, text, ".")
-	text = subText(spaceRun, text, " ")
+	text = subText(paragraphBreak(), text, ". ")
+	text = subText(punctNewline(), text, " ")
+	text = subText(newline(), text, ". ")
+	text = subText(doubleStop(), text, ".")
+	text = subText(spaceRun(), text, " ")
 	return strings.TrimSpace(closeColon(text))
 }

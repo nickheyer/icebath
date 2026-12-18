@@ -51,7 +51,7 @@ type Logs struct {
 
 	// live stores the active router once logs open; read lock-free because config callbacks may hold config locks.
 	live atomic.Pointer[router]
-	// earlyMu guards early, which tracks profiles referenced before logs open so their secrets are loaded on Open.
+	// earlyMu guards early, which tracks profiles referenced before logs open so Open asks for their secrets.
 	earlyMu sync.Mutex
 	early   map[string]bool
 
@@ -62,11 +62,18 @@ type Logs struct {
 	known  func(cfg *config.Config) []string
 	// started records when logs opened for computing elapsed uptime on Close.
 	started   time.Time
-	stop      context.CancelFunc
-	done      chan struct{}
 	watch     atomic.Pointer[func(level zerolog.Level, profile string, fields map[string]string)]
 	tell      func(text string)
 	outliving func() bool
+
+	// upkeepMu guards the background upkeep apart from mu, since the router asks for the upkeep while it routes a record, which Open
+	// does while it holds mu.
+	upkeepMu sync.Mutex
+	// upkept is set once the upkeep was asked for, which runs while logs are open, and shut once Close ran
+	upkept, shut bool
+	// stop ends the background upkeep and done closes once it returned, both nil while it does not run
+	stop context.CancelFunc
+	done chan struct{}
 }
 
 // sweepEvery is how often feature-owned logs are checked for rotation while external child processes may be writing to them.
@@ -100,9 +107,9 @@ var opened atomic.Pointer[Logs]
 func New(cfg *config.Config) *Logs {
 	logsconfig.Register(cfg)
 	// Mask buffered pre-open records using credential patterns immediately.
-	logx.Out.Mask(patterns)
+	logx.Out().Mask(patterns)
 	l := &Logs{config: cfg, early: map[string]bool{}}
-	// Track profile config changes and runtime secret additions from startup so secrets are learned on Open.
+	// Track profile config changes and runtime secret additions from startup so Open asks for those secrets.
 	cfg.Fresh(l.freshened)
 	redact.Hearing(l.freshened)
 	return l
@@ -200,6 +207,8 @@ func (l *Logs) Serves() {
 }
 
 // Open starts routing logs to disk and console according to settings, replaying buffered startup records. Repeated calls are no-ops.
+// Until Upkeep starts the background upkeep, a record waits in memory while its profile's secrets are not learned yet, and Close writes
+// it.
 func (l *Logs) Open() {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -230,9 +239,37 @@ func (l *Logs) Open() {
 	l.back = r.take()
 	l.started = time.Now()
 	l.begin(serving)
+	l.upkeepMu.Lock()
+	if l.upkept && !l.shut {
+		l.keeping(r)
+	}
+	l.upkeepMu.Unlock()
+}
+
+// Upkeep starts the background upkeep of open logs: following log settings, learning profile secrets, writing the records that waited
+// for them, and rotating feature-owned logs. A call before Open starts it when logs open. The router also calls it once records pile up
+// waiting for secrets. Repeated calls do nothing, and so does a call after Close.
+func (l *Logs) Upkeep() {
+	l.upkeepMu.Lock()
+	defer l.upkeepMu.Unlock()
+	if l.upkept {
+		return
+	}
+	l.upkept = true
+	if r := l.live.Load(); r != nil && !l.shut {
+		l.keeping(r)
+	}
+}
+
+// keeping starts the background upkeep for r unless it runs already. Callers hold l.upkeepMu.
+func (l *Logs) keeping(r *router) {
+	if l.done != nil {
+		return
+	}
 	ctx, stop := context.WithCancel(context.Background())
-	l.stop, l.done = stop, make(chan struct{})
-	go l.upkeep(ctx, r)
+	done := make(chan struct{})
+	l.stop, l.done = stop, done
+	go l.upkeep(ctx, r, done)
 }
 
 // Alone suppresses terminal log output while the terminal app is active, returning a restore callback.
@@ -251,19 +288,27 @@ func (l *Logs) Alone() (back func()) {
 // written to the console.
 func (l *Logs) Close() error {
 	l.mu.Lock()
-	r, stop, done, started, known := l.router, l.stop, l.done, l.started, l.known
+	r, started, known := l.router, l.started, l.known
 	l.router, l.back = nil, nil
 	l.mu.Unlock()
+	l.upkeepMu.Lock()
+	stop, done := l.stop, l.done
+	l.stop, l.done, l.shut = nil, nil, true
+	l.upkeepMu.Unlock()
 	if r == nil {
 		logx.Show(showing(l.config.GetString(logsconfig.Level), l.config.GetString(logsconfig.Terminal), l.serving.Load()))
-		l.unopened(logx.Out.Held(), known)
+		l.unopened(logx.Out().Held(), known)
 		return nil
 	}
 	l.end(started)
-	stop()
-	<-done
+	if done != nil {
+		stop()
+		<-done
+	}
+	// Here the secrets that waiting records need are learned, and the records are written with the times they were logged at. When the
+	// upkeep never ran, this writes every one of them.
 	r.settleAll()
-	logx.Out.Route(r.closing())
+	logx.Out().Route(r.closing())
 	r.settleAll()
 	return r.close()
 }
@@ -284,7 +329,7 @@ func (l *Logs) unopened(held [][]byte, known func(cfg *config.Config) []string) 
 	for _, values := range learned {
 		every = append(every, values...)
 	}
-	logx.Out.Route(late{console: console, learned: masksOf(secretsOf(nil, nil, every))})
+	logx.Out().Route(late{console: console, learned: masksOf(secretsOf(nil, nil, every))})
 }
 
 // late writes masked console records after an unopened Logs instance closes.
@@ -373,9 +418,10 @@ func Spill() {
 	}
 }
 
-// upkeep processes config updates, secret refreshes, queued record flushes, and periodic feature-log rotation while open.
-func (l *Logs) upkeep(ctx context.Context, r *router) {
-	defer close(l.done)
+// upkeep processes config updates, secret refreshes, queued record flushes, and periodic feature-log rotation until ctx ends, then closes
+// done.
+func (l *Logs) upkeep(ctx context.Context, r *router, done chan struct{}) {
+	defer close(done)
 	unfollow := l.config.Follow(r.stir)
 	defer unfollow()
 	// Re-read settings once Follow is active to catch changes made during startup.

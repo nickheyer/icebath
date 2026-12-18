@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/spf13/cast"
@@ -45,10 +46,15 @@ var summaryLogs = []string{logs.Main, logs.Errors, logs.Crashes}
 
 var (
 	// httpStatus matches an HTTP status code named in a log line.
-	httpStatus = regexp.MustCompile(`(?i)\b(?:http|status(?:_code)?|error code)[\s:=]+([1-5]\d\d)\b`)
+	httpStatus = lazyRegexp(`(?i)\b(?:http|status(?:_code)?|error code)[\s:=]+([1-5]\d\d)\b`)
 	// crashed matches the first line of a Go runtime crash in a plain-text log.
-	crashed = regexp.MustCompile(`^(?:panic|fatal error): `)
+	crashed = lazyRegexp(`^(?:panic|fatal error): `)
 )
+
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 // chatApps lists the chat apps registered for a profile.
 type chatApps interface {
@@ -310,6 +316,8 @@ func (d *Debug) counts(ctx context.Context, cfg *config.Config, lines int) []str
 func (t tally) add(text string) (map[string]int, int) {
 	levels := map[string]int{}
 	lines := strings.Split(strings.TrimRight(text, "\n"), "\n")
+	statusPattern := httpStatus()
+	crashPattern := crashed()
 	for _, line := range lines {
 		line = strings.TrimSuffix(line, "\r")
 		record, _ := logs.Parse(line)
@@ -320,7 +328,7 @@ func (t tally) add(text string) (map[string]int, int) {
 		case "fatal", "panic":
 			level = "fatal"
 		}
-		if level == "" && crashed.MatchString(line) {
+		if level == "" && crashPattern.MatchString(line) {
 			level = "fatal"
 		}
 		if level == "" {
@@ -338,7 +346,7 @@ func (t tally) add(text string) (map[string]int, int) {
 			t.kinds[string(kind)]++
 		}
 		named := map[string]bool{}
-		for _, match := range httpStatus.FindAllStringSubmatch(record.Line(), -1) {
+		for _, match := range statusPattern.FindAllStringSubmatch(record.Line(), -1) {
 			named[match[1]] = true
 		}
 		for code := range named {

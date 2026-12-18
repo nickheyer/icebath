@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/rs/zerolog/log"
 
@@ -15,9 +16,11 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// finishes maps Anthropic stop reasons to normalized finish reasons.
-var finishes = map[string]string{"end_turn": "stop", "tool_use": "tool_calls", "max_tokens": "length", "stop_sequence": "stop",
-	"refusal": "content_filter", "model_context_window_exceeded": "length"}
+// finishes maps Anthropic stop reasons to normalized finish reasons, built on first use.
+var finishes = sync.OnceValue(func() map[string]string {
+	return map[string]string{"end_turn": "stop", "tool_use": "tool_calls", "max_tokens": "length", "stop_sequence": "stop",
+		"refusal": "content_filter", "model_context_window_exceeded": "length"}
+})
 
 // inbound maps a wire tool name back to the internal tool name.
 func (p *prepared) inbound(name string) string {
@@ -35,7 +38,7 @@ func (p *prepared) inbound(name string) string {
 func (c *client) normalize(p *prepared, message map[string]any, header http.Header, status int) (*provider.Response, error) {
 	content, ok := message["content"].([]any)
 	stop := transport.Text(message["stop_reason"])
-	if !ok || len(content) == 0 && stop != "end_turn" && stop != "refusal" && finishes[stop] != "length" {
+	if !ok || len(content) == 0 && stop != "end_turn" && stop != "refusal" && finishes()[stop] != "length" {
 		return nil, p.refused.Empty("The provider returned an empty reply. Resend your message.", nil)
 	}
 	return c.replied(p, message, header, status), nil
@@ -98,7 +101,7 @@ func (c *client) replied(p *prepared, message map[string]any, header http.Header
 		}
 	}
 	finish := "stop"
-	if mapped, ok := finishes[stop]; ok {
+	if mapped, ok := finishes()[stop]; ok {
 		finish = mapped
 	}
 	if strings.EqualFold(transport.Text(message[guardrailAction]), "INTERVENED") {
@@ -138,20 +141,23 @@ func (c *client) replied(p *prepared, message map[string]any, header http.Header
 	return response
 }
 
-// writeSplits locates per-TTL cache write token counts in usage payloads.
-var writeSplits = map[string][]string{
-	"5m":  {"cache_creation", "ephemeral_5m_input_tokens"},
-	"1h":  {"cache_creation", "ephemeral_1h_input_tokens"},
-	"30m": {"input_tokens_details", "cache_write_tokens_details", "ttl_30m_tokens"},
-	"12h": {"input_tokens_details", "cache_write_tokens_details", "ttl_12h_tokens"},
-}
+// writeSplits locates per-TTL cache write token counts in usage payloads, built on first use.
+var writeSplits = sync.OnceValue(func() map[string][]string {
+	return map[string][]string{
+		"5m":  {"cache_creation", "ephemeral_5m_input_tokens"},
+		"1h":  {"cache_creation", "ephemeral_1h_input_tokens"},
+		"30m": {"input_tokens_details", "cache_write_tokens_details", "ttl_30m_tokens"},
+		"12h": {"input_tokens_details", "cache_write_tokens_details", "ttl_12h_tokens"},
+	}
+})
 
 // writesOf extracts per-TTL cache write counts from a usage object.
 func writesOf(usage map[string]any) provider.Writes {
 	var writes provider.Writes
+	splits := writeSplits()
 	for i, tier := range provider.WriteTiers {
 		var value any = usage
-		for _, key := range writeSplits[tier] {
+		for _, key := range splits[tier] {
 			object, _ := value.(map[string]any)
 			value = object[key]
 		}

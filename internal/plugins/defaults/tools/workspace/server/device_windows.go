@@ -2,11 +2,12 @@ package server
 
 import (
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
 // deviceNames are the names Windows maps to devices in every folder, with or without an extension.
-var deviceNames = map[string]bool{"con": true, "prn": true, "aux": true, "nul": true, "conin$": true, "conout$": true, "clock$": true}
+var deviceNames = []string{"con", "prn", "aux", "nul", "conin$", "conout$", "clock$"}
 
 // device returns why Windows would not treat p as an ordinary file on a local drive, or "": a device or network path rather than a
 // drive letter, a device name such as NUL or COM1 in any element, an alternate data stream (a colon after the drive), or an element
@@ -25,7 +26,7 @@ func device(p string) string {
 		}
 		stem, _, _ := strings.Cut(strings.ToLower(element), ".")
 		stem = strings.TrimRight(stem, " ")
-		if deviceNames[stem] || isPort(stem) {
+		if slices.Contains(deviceNames, stem) || isPort(stem) {
 			return "Device names such as NUL or COM1 cannot be opened."
 		}
 	}

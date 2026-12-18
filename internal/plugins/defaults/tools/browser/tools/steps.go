@@ -90,6 +90,9 @@ type execSession struct {
 	events    []browser.Event
 	// Cached browser.tab_marker setting for the active profile.
 	marker bool
+	// Navigation URL policy checker and latest Fetch refusal for browser_exec tabs.
+	navCheck   func(string) map[string]any
+	navRefusal string
 }
 
 // execSessions tracks browser_exec sessions by profile and session name.
@@ -166,7 +169,35 @@ func (s *execSession) onEvent(ev browser.Event) {
 		if conn, session := s.conn, s.session; conn != nil && session != "" && s.marker {
 			go conn.Within("Runtime.evaluate", map[string]any{"expression": markTab}, session, markerTimeout)
 		}
+	case "Fetch.requestPaused":
+		if conn, check := s.conn, s.navCheck; conn != nil {
+			go s.handleFetchPaused(conn, check, ev.Params, ev.SessionID)
+		}
 	}
+}
+
+// handleFetchPaused judges paused document requests (including redirects) off the CDP read loop.
+func (s *execSession) handleFetchPaused(conn *browser.DevTools, check func(string) map[string]any, params json.RawMessage, session string) {
+	var p map[string]any
+	if len(params) == 0 || json.Unmarshal(params, &p) != nil {
+		return
+	}
+	reqID := str(p, "requestId")
+	if reqID == "" {
+		return
+	}
+	raw := str(obj(p, "request"), "url")
+	if !strings.Contains(raw, bridgeHost) && check != nil && raw != "" {
+		if refused := check(raw); refused != nil {
+			msg, _ := refused["error"].(string)
+			s.eventMu.Lock()
+			s.navRefusal = cmp.Or(msg, "Blocked: unsafe URL")
+			s.eventMu.Unlock()
+			conn.Within("Fetch.failRequest", map[string]any{"requestId": reqID, "errorReason": "BlockedByClient"}, session, 3*time.Second)
+			return
+		}
+	}
+	conn.Within("Fetch.continueRequest", map[string]any{"requestId": reqID}, session, 3*time.Second)
 }
 
 // connect dials endpoint unless already connected, redacting endpoint details in any error via mask.
@@ -200,6 +231,7 @@ type helperRun struct {
 	cfg       *config.Config
 	local     bool
 	s         *execSession
+	sup       *supervisor
 	workspace string
 	shotDir   string
 	activate  bool
@@ -211,14 +243,47 @@ func (r *helperRun) checkURL(target string, allowBlank bool) error {
 	if allowBlank && (trimmed == "" || trimmed == "about:blank" || strings.HasPrefix(trimmed, "about:blank#")) {
 		return nil
 	}
-	if r.reg == nil || r.cfg == nil {
-		return nil
-	}
 	if refused := r.reg.urlSafety(r.cfg, target, r.local); refused != nil {
 		msg, _ := refused["error"].(string)
 		return errors.New(cmp.Or(msg, "Blocked: unsafe URL"))
 	}
 	return nil
+}
+
+func (r *helperRun) clearRefusal() {
+	if r.s != nil {
+		r.s.eventMu.Lock()
+		r.s.navRefusal = ""
+		r.s.eventMu.Unlock()
+	}
+	if r.sup != nil {
+		r.sup.clearRefusals()
+	}
+}
+
+func (r *helperRun) takeRefusal() string {
+	if r.s != nil {
+		r.s.eventMu.Lock()
+		msg := r.s.navRefusal
+		r.s.navRefusal = ""
+		r.s.eventMu.Unlock()
+		if msg != "" {
+			if r.sup != nil {
+				r.sup.clearRefusals()
+			}
+			return msg
+		}
+	}
+	if r.sup != nil {
+		return r.sup.takeRefusal()
+	}
+	return ""
+}
+
+func (r *helperRun) enableNavGuard() {
+	if err := r.call("Fetch.enable", map[string]any{"patterns": []any{navFetchPattern()}, "handleAuthRequests": false}, nil); err != nil {
+		log.Debug().Msgf("browser_exec: Fetch.enable failed on %s: %s", r.s.target, err)
+	}
 }
 
 // helperTimeout represents an IPC CDP call timeout mapped to Python TimeoutError.
@@ -320,6 +385,7 @@ func (r *helperRun) switchTab(target string, activate bool) (string, error) {
 			log.Debug().Msgf("browser_exec: %s failed on %s: %s", domain, target, err)
 		}
 	}
+	r.enableNavGuard()
 	if r.s.marker {
 		r.call("Runtime.evaluate", map[string]any{"expression": markTab}, nil)
 	}
@@ -333,6 +399,7 @@ func (r *helperRun) ensureTab() error {
 		return err
 	}
 	if r.s.session != "" && slices.ContainsFunc(tabs, func(t map[string]any) bool { return t["targetId"] == r.s.target }) {
+		r.enableNavGuard()
 		return nil
 	}
 	if r.ownTab && !r.s.pinned {
@@ -495,41 +562,55 @@ func (r *helperRun) waitForElement(selector string, timeout float64, visible boo
 	return r.poll(check, timeout, jsTruthy)
 }
 
-// namedKeys maps special key names to virtual key codes, physical codes, and text.
-var namedKeys = map[string]struct {
+// specialKey holds the virtual key code, physical code and text a special key sends.
+type specialKey struct {
 	vk   int
 	code string
 	text string
-}{
-	"Enter": {13, "Enter", "\r"}, "Tab": {9, "Tab", "\t"}, "Backspace": {8, "Backspace", ""}, "Escape": {27, "Escape", ""},
-	"Delete": {46, "Delete", ""}, " ": {32, "Space", " "}, "ArrowLeft": {37, "ArrowLeft", ""}, "ArrowUp": {38, "ArrowUp", ""},
-	"ArrowRight": {39, "ArrowRight", ""}, "ArrowDown": {40, "ArrowDown", ""}, "Home": {36, "Home", ""}, "End": {35, "End", ""},
-	"PageUp": {33, "PageUp", ""}, "PageDown": {34, "PageDown", ""},
 }
 
-// domKeyCodes maps special key names to DOM KeyboardEvent keyCode values.
-var domKeyCodes = map[string]int{"Enter": 13, "Tab": 9, "Escape": 27, "Backspace": 8, " ": 32, "ArrowLeft": 37, "ArrowUp": 38, "ArrowRight": 39,
-	"ArrowDown": 40}
+// namedKeys maps special key names to virtual key codes, physical codes, and text, built on first use.
+var namedKeys = sync.OnceValue(func() map[string]specialKey {
+	return map[string]specialKey{
+		"Enter": {13, "Enter", "\r"}, "Tab": {9, "Tab", "\t"}, "Backspace": {8, "Backspace", ""}, "Escape": {27, "Escape", ""},
+		"Delete": {46, "Delete", ""}, " ": {32, "Space", " "}, "ArrowLeft": {37, "ArrowLeft", ""}, "ArrowUp": {38, "ArrowUp", ""},
+		"ArrowRight": {39, "ArrowRight", ""}, "ArrowDown": {40, "ArrowDown", ""}, "Home": {36, "Home", ""}, "End": {35, "End", ""},
+		"PageUp": {33, "PageUp", ""}, "PageDown": {34, "PageDown", ""},
+	}
+})
 
-// punctuationKeys maps unshifted US keyboard punctuation runes to physical codes and virtual key codes.
-var punctuationKeys = map[rune]struct {
+// domKeyCodes maps special key names to DOM KeyboardEvent keyCode values, built on first use.
+var domKeyCodes = sync.OnceValue(func() map[string]int {
+	return map[string]int{"Enter": 13, "Tab": 9, "Escape": 27, "Backspace": 8, " ": 32, "ArrowLeft": 37, "ArrowUp": 38, "ArrowRight": 39,
+		"ArrowDown": 40}
+})
+
+// punctuationKey holds the physical code and virtual key code a punctuation key sends.
+type punctuationKey struct {
 	code string
 	vk   int
-}{
-	'`': {"Backquote", 192}, '-': {"Minus", 189}, '=': {"Equal", 187}, '[': {"BracketLeft", 219}, ']': {"BracketRight", 221},
-	'\\': {"Backslash", 220}, ';': {"Semicolon", 186}, '\'': {"Quote", 222}, ',': {"Comma", 188}, '.': {"Period", 190}, '/': {"Slash", 191},
 }
 
-// shiftedChars maps shifted US keyboard symbols to their unshifted base characters.
-var shiftedChars = map[rune]rune{
-	'~': '`', '!': '1', '@': '2', '#': '3', '$': '4', '%': '5', '^': '6', '&': '7', '*': '8', '(': '9', ')': '0', '_': '-', '+': '=',
-	'{': '[', '}': ']', '|': '\\', ':': ';', '"': '\'', '<': ',', '>': '.', '?': '/',
-}
+// punctuationKeys maps unshifted US keyboard punctuation runes to physical codes and virtual key codes, built on first use.
+var punctuationKeys = sync.OnceValue(func() map[rune]punctuationKey {
+	return map[rune]punctuationKey{
+		'`': {"Backquote", 192}, '-': {"Minus", 189}, '=': {"Equal", 187}, '[': {"BracketLeft", 219}, ']': {"BracketRight", 221},
+		'\\': {"Backslash", 220}, ';': {"Semicolon", 186}, '\'': {"Quote", 222}, ',': {"Comma", 188}, '.': {"Period", 190}, '/': {"Slash", 191},
+	}
+})
+
+// shiftedChars maps shifted US keyboard symbols to their unshifted base characters, built on first use.
+var shiftedChars = sync.OnceValue(func() map[rune]rune {
+	return map[rune]rune{
+		'~': '`', '!': '1', '@': '2', '#': '3', '$': '4', '%': '5', '^': '6', '&': '7', '*': '8', '(': '9', ')': '0', '_': '-', '+': '=',
+		'{': '[', '}': ']', '|': '\\', ':': ';', '"': '\'', '<': ',', '>': '.', '?': '/',
+	}
+})
 
 // printableKey returns the physical code, virtual key code, and shift state for a printable US keyboard character.
 func printableKey(char rune) (string, int, bool, bool) {
 	unshifted, shifted := char, false
-	if base, ok := shiftedChars[char]; ok {
+	if base, ok := shiftedChars()[char]; ok {
 		unshifted, shifted = base, true
 	}
 	shifted = shifted || unicode.IsUpper(char)
@@ -540,7 +621,7 @@ func printableKey(char rune) (string, int, bool, bool) {
 	case unshifted >= '0' && unshifted <= '9':
 		return "Digit" + string(unshifted), int(unshifted), shifted, true
 	}
-	if key, ok := punctuationKeys[unshifted]; ok {
+	if key, ok := punctuationKeys()[unshifted]; ok {
 		return key.code, key.vk, shifted, true
 	}
 	return "", 0, false, false
@@ -550,7 +631,7 @@ func printableKey(char rune) (string, int, bool, bool) {
 func (r *helperRun) pressKey(key string, modifiers int) error {
 	vk, code, text := 0, key, ""
 	runes := []rune(key)
-	if named, ok := namedKeys[key]; ok {
+	if named, ok := namedKeys()[key]; ok {
 		vk, code, text = named.vk, named.code, named.text
 	} else if len(runes) == 1 {
 		text, code = key, ""
@@ -696,8 +777,13 @@ func (r *helperRun) gotoURL(target string, domainSkills bool) (any, error) {
 	if err := r.checkURL(target, true); err != nil {
 		return nil, err
 	}
+	r.clearRefusal()
 	var out map[string]any
-	if err := r.call("Page.navigate", map[string]any{"url": target}, &out); err != nil {
+	err := r.call("Page.navigate", map[string]any{"url": target}, &out)
+	if refused := r.takeRefusal(); refused != "" {
+		return nil, errors.New(refused)
+	}
+	if err != nil {
 		return nil, err
 	}
 	if out == nil {
@@ -750,8 +836,12 @@ func (r *helperRun) openOrReuse(target string) (string, error) {
 			u := cur["url"].(string)
 			if u == "" || u == "about:blank" || u == "data:text/html," || strings.HasPrefix(u, "about:blank#") || strings.HasPrefix(u, "chrome://newtab") ||
 				strings.HasPrefix(u, "chrome://new-tab-page") || strings.HasPrefix(u, "edge://newtab") || strings.HasPrefix(u, "about:newtab") {
-				if _, err := r.gotoURL(target, false); err == nil {
+				_, err := r.gotoURL(target, false)
+				if err == nil {
 					return cur["targetId"].(string), nil
+				}
+				if strings.HasPrefix(err.Error(), "Blocked") {
+					return "", err
 				}
 			}
 		}
@@ -1061,13 +1151,20 @@ func (r *helperRun) helper(name string, a helperArgs) (any, error) {
 					}
 				}
 			}
-			for _, u := range fetched(method, decoded) {
-				if err := r.checkURL(u, true); err != nil {
-					return nil, err
-				}
+			if refused := r.reg.cdpGuardReason(r.ctx, r.cfg, method, decoded, r.s.endpoint, r.s.target, r.local); refused != "" {
+				return nil, errors.New(refused)
 			}
 		}
+		navMethod := method == "Page.navigate" || method == "Page.reload" || method == "Page.navigateToHistoryEntry" || method == "Target.createTarget"
+		if navMethod {
+			r.clearRefusal()
+		}
 		raw, err := r.send(session, method, params, timeout)
+		if navMethod || bytes.Contains(raw, []byte("ERR_BLOCKED_BY_CLIENT")) {
+			if refused := r.takeRefusal(); refused != "" {
+				return nil, errors.New(refused)
+			}
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -1176,7 +1273,7 @@ func (r *helperRun) helper(name string, a helperArgs) (any, error) {
 		return r.jsIn(a.str("expression"), a.target("target_id"))
 	case "dispatch_key":
 		key := a.str("key")
-		code, ok := domKeyCodes[key]
+		code, ok := domKeyCodes()[key]
 		if runes := []rune(key); !ok && len(runes) == 1 {
 			code = int(runes[0])
 		}
@@ -1265,34 +1362,29 @@ func (r *helperRun) httpGet(target string, rawHeaders json.RawMessage, timeoutSe
 		timeoutSec = 20.0
 	}
 	timeout := time.Duration(min(max(timeoutSec, 1.0), 300.0) * float64(time.Second))
-	var client *http.Client
-	if r.cfg != nil && !r.local && (r.reg == nil || !r.reg.localBackend(r.cfg)) && !privateURLs(r.cfg) {
-		base := web.Client(r.cfg, timeout, true)
-		prev := base.CheckRedirect
-		base.CheckRedirect = func(next *http.Request, via []*http.Request) error {
-			if prev != nil {
-				if err := prev(next, via); err != nil {
-					return err
-				}
+	var extra map[string]string
+	var hdrs map[string]any
+	if len(rawHeaders) > 0 && string(rawHeaders) != "null" && json.Unmarshal(rawHeaders, &hdrs) == nil && len(hdrs) > 0 {
+		extra = make(map[string]string, len(hdrs))
+		for k, v := range hdrs {
+			extra[k] = fmt.Sprint(v)
+		}
+	}
+	if !r.local && r.reg.browserUseByKey(r.cfg) {
+		if p, ok := r.reg.browser.Provider("browser-use"); ok && p.Fetch != nil {
+			return p.Fetch(r.ctx, r.cfg, target, extra, timeout)
+		}
+	}
+	private := r.local || r.reg.localBackend(r.cfg) || privateURLs(r.cfg)
+	client := web.Guarded(r.cfg, timeout, true, web.Policy{Private: private})
+	prev := client.CheckRedirect
+	client.CheckRedirect = func(next *http.Request, via []*http.Request) error {
+		if prev != nil {
+			if err := prev(next, via); err != nil {
+				return err
 			}
-			return r.checkURL(next.URL.String(), false)
 		}
-		client = base
-	} else {
-		var env httpx.Env
-		if r.cfg != nil {
-			env = r.cfg.Getenv
-		}
-		client = &http.Client{
-			Transport: httpx.Transport(env),
-			Timeout:   timeout,
-			CheckRedirect: func(next *http.Request, via []*http.Request) error {
-				if err := web.Redirected(next, via); err != nil {
-					return err
-				}
-				return r.checkURL(next.URL.String(), false)
-			},
-		}
+		return r.checkURL(next.URL.String(), false)
 	}
 	req, err := http.NewRequestWithContext(r.ctx, http.MethodGet, target, nil)
 	if err != nil {
@@ -1300,11 +1392,8 @@ func (r *helperRun) httpGet(target string, rawHeaders json.RawMessage, timeoutSe
 	}
 	req.Header.Set("User-Agent", "Mozilla/5.0")
 	req.Header.Set("Accept-Encoding", "gzip")
-	var hdrs map[string]any
-	if len(rawHeaders) > 0 && string(rawHeaders) != "null" && json.Unmarshal(rawHeaders, &hdrs) == nil {
-		for k, v := range hdrs {
-			req.Header.Set(k, fmt.Sprint(v))
-		}
+	for k, v := range extra {
+		req.Header.Set(k, v)
 	}
 	resp, err := client.Do(req)
 	if err != nil {

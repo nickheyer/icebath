@@ -175,9 +175,9 @@ func microPrompt(existing, exchange, reference string) []*sessionsv1.Message {
 	if strings.TrimSpace(existing) == "" {
 		block = "(No previous summary yet.)"
 	}
-	language := sectionTexts[false].language + "\n\n"
+	language := withoutUser.language + "\n\n"
 	if reference != "" {
-		language = sectionTexts[true].language + "The user's latest message, for its language only:\n" + reference + "\n\n"
+		language = withUser.language + "The user's latest message, for its language only:\n" + reference + "\n\n"
 	}
 	prompt := "You are a summarization agent creating a compact record of an " +
 		"ongoing conversation.  You are given a running summary and the " +

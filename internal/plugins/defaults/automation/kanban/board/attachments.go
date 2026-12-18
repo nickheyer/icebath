@@ -165,8 +165,15 @@ func (s *Store) Attachment(ctx context.Context, id int64) (Attachment, error) {
 	return kept, err
 }
 
+// tooLarge is the error refusing an attachment over AttachmentLimit. Its message is built only when read.
+type tooLarge struct{}
+
+func (tooLarge) Error() string {
+	return "The file exceeds the " + strs.Size(AttachmentLimit) + " attachment limit. Attach a smaller file."
+}
+
 // ErrTooLarge refuses an attachment over AttachmentLimit.
-var ErrTooLarge = errors.New("The file exceeds the " + strs.Size(AttachmentLimit) + " attachment limit. Attach a smaller file.")
+var ErrTooLarge error = tooLarge{}
 
 // Stored returns the file behind attachment a for reading. A record whose file, once links are resolved, is not a regular file inside
 // the board's attachments folder is refused: only a tampered record could point elsewhere.

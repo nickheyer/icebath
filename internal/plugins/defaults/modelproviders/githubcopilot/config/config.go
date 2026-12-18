@@ -4,12 +4,9 @@ const (
 	CopilotName    = "copilot"
 	CopilotTitle   = "GitHub Copilot"
 	CopilotBaseURL = "https://api.githubcopilot.com"
-)
-
-const (
-	ACPName    = "copilot-acp"
-	ACPTitle   = "GitHub Copilot ACP"
-	ACPBaseURL = ACPMarkerURL
+	ACPBaseURL     = ACPMarkerURL
+	Program        = "Copilot CLI"
+	ProgramType    = "program"
 )
 
 const (
@@ -17,6 +14,5 @@ const (
 	GHTokenEnv        = "GH_TOKEN"
 	GitHubTokenEnv    = "GITHUB_TOKEN"
 	CopilotBaseURLEnv = "COPILOT_API_BASE_URL"
-	ACPBaseURLEnv     = "COPILOT_ACP_BASE_URL"
 	ACPMarkerURL      = "acp://copilot"
 )

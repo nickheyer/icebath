@@ -1,6 +1,8 @@
 // Package display defines string constants and presets for UI display, density, progress, fold, indicator, mouse, and notification settings.
 package display
 
+import "sync"
+
 // Status bar placement options.
 const (
 	StatusTop    = "top"
@@ -56,24 +58,27 @@ type Parts struct {
 	Open                bool
 }
 
-// presets maps each named detail level to its Parts.
-var presets = map[string]Parts{
-	DetailMinimal:    {Progress: ProgressOff, Reasoning: FoldHidden},
-	DetailNormal:     {Progress: ProgressAll, Reasoning: FoldFolded},
-	DetailDetailed:   {Progress: ProgressAll, Reasoning: FoldOpen, Open: true},
-	DetailEverything: {Progress: ProgressVerbose, Reasoning: FoldOpen, Open: true},
-}
+// presets maps each named detail level to its Parts, built on first use.
+var presets = sync.OnceValue(func() map[string]Parts {
+	return map[string]Parts{
+		DetailMinimal:    {Progress: ProgressOff, Reasoning: FoldHidden},
+		DetailNormal:     {Progress: ProgressAll, Reasoning: FoldFolded},
+		DetailDetailed:   {Progress: ProgressAll, Reasoning: FoldOpen, Open: true},
+		DetailEverything: {Progress: ProgressVerbose, Reasoning: FoldOpen, Open: true},
+	}
+})
 
 // Preset returns the Parts for level, or false if level is custom or unknown.
 func Preset(level string) (Parts, bool) {
-	parts, ok := presets[level]
+	parts, ok := presets()[level]
 	return parts, ok
 }
 
 // Level returns the detail preset matching parts, or DetailCustom if none matches.
 func Level(parts Parts) string {
+	known := presets()
 	for _, level := range Details {
-		if presets[level] == parts {
+		if known[level] == parts {
 			return level
 		}
 	}

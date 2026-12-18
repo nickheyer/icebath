@@ -24,7 +24,7 @@ func Register(host *status.Status, s *sessions.Sessions) {
 
 // plain sanitizes store or config strings for safe single-line terminal display.
 func plain(text string) string {
-	return strs.Line(term.StripToolMetadata(term.SanitizeDisplay(text)))
+	return strs.Line(term.CleanText(text))
 }
 
 // Sections returns the sessions status section for full status reports.

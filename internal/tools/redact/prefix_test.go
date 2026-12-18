@@ -4,6 +4,8 @@ import (
 	"encoding/base64"
 	"strings"
 	"testing"
+
+	"github.com/dlclark/regexp2/v2"
 )
 
 // spanMask wraps matched tokens in angle brackets to highlight masked spans in tests.
@@ -284,7 +286,7 @@ func TestLiteral(t *testing.T) {
 			t.Errorf("literal(%q) = %q, not %q", pattern, got, want)
 		}
 	}
-	for _, lit := range carriedMatcher.literals {
+	for _, lit := range carriedMatcher().literals {
 		if len(lit) < 2 {
 			t.Errorf("built-in pattern has short literal %q", lit)
 		}
@@ -292,7 +294,7 @@ func TestLiteral(t *testing.T) {
 	for token, want := range map[string]string{
 		"ghp_x": "ghp_", "sk_live_abc": "sk_live_", "sk_abc": "", "SG.abc": "SG", "ctx7sk-a": "ctx7sk-", "nothing": "",
 	} {
-		if got := carriedMatcher.label(token); got != want {
+		if got := carriedMatcher().label(token); got != want {
 			t.Errorf("label(%q) = %q, not %q", token, got, want)
 		}
 	}
@@ -319,6 +321,114 @@ func TestPatternShape(t *testing.T) {
 	} {
 		if alternation, nested := patternShape(c.pattern); alternation != c.alternation || nested != c.nested {
 			t.Errorf("patternShape(%q) = %v, %v", c.pattern, alternation, nested)
+		}
+	}
+}
+
+// TestNarrowedPatternsMatchTheSame compiles each pattern as written and as narrowRE2 rewrites it, and checks that both find the same
+// matches and groups in every probe text, under case-insensitivity too.
+func TestNarrowedPatternsMatchTheSame(t *testing.T) {
+	var probes []string
+	for r := rune(0); r < 0x80; r++ {
+		probes = append(probes, string(r))
+	}
+	for _, r := range []rune{0x85, 0xa0, 0xdf, 0xe9, 0x130, 0x131, 0x17f, 0x1680, 0x1e9e, 0x2000, 0x200a, 0x2028, 0x2126, 0x212a, 0x212b,
+		0x3000, 0xfeff, 0xfffd, 0x10ffff} {
+		probes = append(probes, string(r))
+	}
+	probes = append(probes, "tok_  abc def", "aXb y", "AyxK\tz", "ızİkſ", "key=Kelvin K", "ab\ncd", "x\u00a0yx", "a1_b-2", "eyx ix")
+	for _, c := range []struct {
+		pattern string
+		options regexp2.RegexOptions
+	}{
+		{`\S`, prefixOptions}, {`\W`, prefixOptions}, {`\D`, prefixOptions}, {`(?i)\S`, prefixOptions}, {`(?i)\W`, prefixOptions},
+		{`(?i)\D`, prefixOptions}, {`\W`, prefixOptions | regexp2.IgnoreCase}, {`(?-i:\W)\W`, prefixOptions | regexp2.IgnoreCase},
+		{`[\S]`, prefixOptions}, {`[a\S]`, prefixOptions}, {`[^\S\n]`, prefixOptions}, {`(?i)[^\S\n]`, prefixOptions},
+		{`[\W_]`, prefixOptions}, {`(?i)[\W_]`, prefixOptions}, {`(?i)[\Wk]`, prefixOptions}, {`(?i)[\Wi]`, prefixOptions},
+		{`(?i)[^\W]`, prefixOptions}, {`[\D.]`, prefixOptions}, {`(?i)[\D.]`, prefixOptions}, {`[\S\W]`, prefixOptions},
+		{`(?i)[^\S\W]`, prefixOptions}, {`(?i)[^\W\d]`, prefixOptions}, {`[[:^alpha:]]`, prefixOptions}, {`(?i)[[:^alpha:]0]`, prefixOptions},
+		{`(?i)[[:^lower:]]`, prefixOptions}, {`(?i)[^[:^space:]]`, prefixOptions}, {`(?i)[[:^alpha]x]`, prefixOptions},
+		{`[\S-[x]]`, prefixOptions}, {`(?i)[\S-[x]]`, prefixOptions}, {`(?i)[\W-[aeiou]]`, prefixOptions},
+		{`(?i)[^\W-[aeiou]]`, prefixOptions}, {`(?i)[a\W-[A]]`, prefixOptions},
+		{`[a-\x{10FFFF}]`, prefixOptions}, {`[\x{80}-\x{10FFFF}]+`, prefixOptions}, {`[^\x{80}-\x{10FFFF}]`, prefixOptions},
+		{`(?i:[\S])x`, prefixOptions}, {"(?x) \\S # c [", prefixOptions}, {`\\S\S`, prefixOptions}, {`\c[\S`, prefixOptions},
+		{`tok_\s*(\S+)`, prefixOptions}, {`(?<=\S)x`, prefixOptions}, {`(?i)(?<=[\W-[aeiou]])x`, prefixOptions},
+		{`(?i)y(?=[\W-[aeiou]])`, prefixOptions}, {`(?i)[\W-[aeiou]]+x`, prefixOptions}, {`(?#\S[)\S`, prefixOptions},
+		{`(?<word>\w+)\W(?P=word)`, regexp2.RE2}, {`(?i)(?:\s*\S){2}`, prefixOptions},
+		{`(?i)(?(?=a)\W|[\Wx])`, prefixOptions}, {`(?i)(?(?=a)[^\S\n]|[\S-[y]])`, prefixOptions}, {`[\Dx]`, prefixOptions},
+		{`(?i)[\Dx]`, prefixOptions}, {`[\S\t\n\r]`, prefixOptions}, {`(?i)[\S\t\n\r]`, prefixOptions}, {`(?i)[\Wa-z0-9_]`, prefixOptions},
+		{`(?i)[\WB]`, prefixOptions}, {`(?i)[\x{80}-\x{10FFFF}]`, prefixOptions}, {`(?i)[^\x{80}-\x{10FFFF}]`, prefixOptions},
+		{`(?i)[^\Wk]`, prefixOptions}, {`(?i)[\W\p{Lu}]`, prefixOptions},
+		{`(?i)[\WJL]`, prefixOptions}, {`(?i)[\WJL]+x`, prefixOptions}, {`(?i)[A-JL-Z\x{2100}-\x{3200}]`, prefixOptions},
+		{`(?i)a\D+`, prefixOptions}, {`(?i)(?(?=a)\D|x)`, prefixOptions},
+	} {
+		narrow := narrowRE2(c.pattern, c.options)
+		written, err := regexp2.Compile(c.pattern, c.options)
+		if err != nil {
+			t.Fatalf("%q does not compile: %v", c.pattern, err)
+		}
+		rewritten, err := regexp2.Compile(narrow, c.options)
+		if err != nil {
+			t.Fatalf("%q narrowed to %q, which does not compile: %v", c.pattern, narrow, err)
+		}
+		for _, probe := range probes {
+			want, _ := written.FindStringMatch(probe)
+			got, _ := rewritten.FindStringMatch(probe)
+			if (want == nil) != (got == nil) || want != nil && (want.RuneIndex != got.RuneIndex || want.RuneLength != got.RuneLength ||
+				want.GroupCount() != got.GroupCount()) {
+				t.Errorf("%q and its narrowed %q differ on %q: %v, %v", c.pattern, narrow, probe, want, got)
+				continue
+			}
+			for i := 1; want != nil && i < want.GroupCount(); i++ {
+				if nth(want, i) != nth(got, i) {
+					t.Errorf("%q and its narrowed %q capture %q and %q in group %d of %q", c.pattern, narrow, nth(want, i), nth(got, i), i,
+						probe)
+				}
+			}
+		}
+	}
+}
+
+// TestNarrowingLeavesNarrowPatterns checks which patterns narrowRE2 rewrites: the built-in token patterns and narrow classes stay as
+// written, and the wide shorthands become the negated classes of what they leave out.
+func TestNarrowingLeavesNarrowPatterns(t *testing.T) {
+	for _, pattern := range prefixPatterns {
+		if got := narrowRE2(pattern, prefixOptions); got != pattern {
+			t.Errorf("built-in %q narrowed to %q", pattern, got)
+		}
+	}
+	for pattern, want := range map[string]string{
+		`ab_\S+`:                 `ab_[^\s]+`,
+		`ab_\W\D`:                `ab_[^\w][^\d]`,
+		`(?i)ab_\W`:              `(?i)ab_[^0-9A-JL-RT-Z_a-jl-rt-z]`,
+		`ab_[\S]`:                `ab_[^\x{9}-\x{a}\x{c}-\x{d}\x{20}]`,
+		`ab_[^\S\n]`:             `ab_[^\S\n]`,
+		`ab_[\x{80}-\x{10FFFF}]`: `ab_[^\x{0}-\x{7f}]`,
+		`ab_[a-z\s]{8,}`:         `ab_[a-z\s]{8,}`,
+		`ab_\\S`:                 `ab_\\S`,
+		`(?i)ab_[\S-[x]]`:        `(?i)ab_(?:(?=[\s\S-[x]])(?-i:[^\x{9}-\x{a}\x{c}-\x{d}\x{20}]))`,
+		`(?i)ab_[^\S\W]`:         `(?i)ab_` + re2Never,
+		`(?i)ab_[z-\W]`:          `(?i)ab_[z-\W]`,
+		`(?i)ab_\D`:              `(?i)ab_` + re2FoldedNonDigits(),
+	} {
+		if got := narrowRE2(pattern, prefixOptions); got != want {
+			t.Errorf("narrowRE2(%q) = %q, not %q", pattern, got, want)
+		}
+	}
+}
+
+// TestFoldedNonDigitsMatchAsRegexp2Does checks re2FoldedNonDigits against regexp2 compiling \D case-insensitively in RE2 mode on every
+// rune up to U+1FFFF, past the last rune with a case orbit, and on the last runes.
+func TestFoldedNonDigitsMatchAsRegexp2Does(t *testing.T) {
+	written := regexp2.MustCompile(`(?i)\A\D\z`, prefixOptions)
+	rewritten := regexp2.MustCompile(`(?i)\A`+re2FoldedNonDigits()+`\z`, prefixOptions)
+	for _, span := range [][2]rune{{0, 0xd7ff}, {0xe000, 0x1ffff}, {0x10fffe, 0x10ffff}} {
+		for r := span[0]; r <= span[1]; r++ {
+			want, _ := written.MatchString(string(r))
+			got, _ := rewritten.MatchString(string(r))
+			if want != got {
+				t.Fatalf("(?i)\\D matches U+%04X: %v, its rewrite: %v", r, want, got)
+			}
 		}
 	}
 }

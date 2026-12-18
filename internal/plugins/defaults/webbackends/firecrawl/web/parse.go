@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/textproto"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -26,8 +27,8 @@ import (
 // parseTimeout is the maximum duration for a Firecrawl Parse PDF request.
 const parseTimeout = 300 * time.Second
 
-// unquotable sanitizes characters disallowed in multipart filename headers.
-var unquotable = strings.NewReplacer(`"`, "_", "\r", "_", "\n", "_")
+// unquotable sanitizes characters disallowed in multipart filename headers, built on first use.
+var unquotable = sync.OnceValue(func() *strings.Replacer { return strings.NewReplacer(`"`, "_", "\r", "_", "\n", "_") })
 
 // parse extracts Markdown from a PDF via Firecrawl Parse, ending with a trailing newline.
 func parse(ctx context.Context, cfg *config.Config, data []byte, filename string) (string, error) {
@@ -102,7 +103,7 @@ func form(data []byte, filename string) ([]byte, string, error) {
 	}{
 		{textproto.MIMEHeader{"Content-Disposition": {`form-data; name="options"`}}, options},
 		{textproto.MIMEHeader{
-			"Content-Disposition": {`form-data; name="file"; filename="` + unquotable.Replace(filename) + `"`},
+			"Content-Disposition": {`form-data; name="file"; filename="` + unquotable().Replace(filename) + `"`},
 			"Content-Type":        {"application/pdf"},
 		}, data},
 	}

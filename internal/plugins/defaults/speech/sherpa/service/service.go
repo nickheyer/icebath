@@ -48,7 +48,7 @@ func installed(sp *speech.Speech, settings map[string]string) bool {
 	if own := strings.TrimSpace(settings[config.ModelDir]); own != "" {
 		return fsx.IsFile(filepath.Join(own, "tokens.txt"))
 	}
-	rows := models.Kept(sp.Local())
+	rows := models.Kept(sp, nil)
 	if set := strings.TrimSpace(settings[config.Model]); set != "" {
 		row, ok := speech.Find(rows, set)
 		return ok && sp.Fetched(row.Asset())
@@ -319,6 +319,77 @@ func (v *vocabulary) spell(phrase string) (pieces []string, spelled string, ok b
 	return pieces, spelled, true, nil
 }
 
+// writeKeywords tokenizes phrases into a temporary sherpa-onnx keywords file and returns its path and display-to-profile mapping.
+func writeKeywords(dir, scratch string, words *vocabulary, phrases []speech.Phrase) (string, map[string]string, error) {
+	temp, err := os.CreateTemp(scratch, "icebath-kws-*.txt")
+	if err != nil {
+		return "", nil, err
+	}
+	keywordsPath := temp.Name()
+	cleanup := func() {
+		temp.Close()
+		os.Remove(keywordsPath)
+	}
+	newline := "\n"
+	if runtime.GOOS == "windows" {
+		newline = "\r\n"
+	}
+	owners := map[string]string{}
+	seen := map[string]string{}
+	var skipped []string
+	for _, entry := range phrases {
+		phrase := strings.TrimSpace(entry.Phrase)
+		if phrase == "" {
+			continue
+		}
+		pieces, spelled, ok, err := words.spell(phrase)
+		if err != nil {
+			cleanup()
+			return "", nil, fmt.Errorf("Failed to tokenize wake phrase %q: %w", phrase, err)
+		}
+		if !ok {
+			missing := ""
+			if len(pieces) > 0 {
+				missing = pieces[0]
+			}
+			log.Warn().Msgf("Keyword model in %s is missing token %q; skipping phrase %q", dir, missing, phrase)
+			if missing != "" {
+				skipped = append(skipped, fmt.Sprintf("%q (missing token %q)", phrase, missing))
+			} else {
+				skipped = append(skipped, fmt.Sprintf("%q", phrase))
+			}
+			continue
+		}
+		display := strings.ReplaceAll(spelled, " ", "_")
+		if first, dup := seen[display]; dup {
+			if owners[display] != entry.Profile {
+				cleanup()
+				return "", nil, fmt.Errorf("Wake phrases %q and %q sound the same to the keyword model. Give the profiles different wake phrases.", first, phrase)
+			}
+			continue
+		}
+		seen[display] = phrase
+		owners[display] = entry.Profile
+		if _, err := temp.WriteString(strings.Join(pieces, " ") + " @" + display + newline); err != nil {
+			cleanup()
+			return "", nil, err
+		}
+	}
+	if err := temp.Close(); err != nil {
+		os.Remove(keywordsPath)
+		return "", nil, err
+	}
+	if len(owners) == 0 {
+		os.Remove(keywordsPath)
+		if len(skipped) > 0 {
+			return "", nil, fmt.Errorf("Keyword model in %s cannot tokenize wake phrase %s. Choose another wake phrase or keyword model under Listener.",
+				dir, strings.Join(skipped, ", "))
+		}
+		return "", nil, fmt.Errorf("No wake phrase is configured for Sherpa. Set a wake phrase under Wake word.")
+	}
+	return keywordsPath, owners, nil
+}
+
 // open initializes a sherpa-onnx keyword spotter with tokenized wake phrases and configured sensitivity.
 func open(ctx context.Context, wake *speech.Wake) (speech.Hotword, error) {
 	// Load sherpa-onnx for the configured GPU setting, falling back to the already-loaded variant if another plugin initialized it.
@@ -335,72 +406,15 @@ func open(ctx context.Context, wake *speech.Wake) (speech.Hotword, error) {
 	if err != nil {
 		return nil, err
 	}
-	var phrases []string
-	owners := map[string]string{}
-	add := func(phrase, profile string) {
-		if phrase = strings.TrimSpace(phrase); phrase != "" {
-			if _, ok := owners[phrase]; !ok {
-				owners[phrase] = profile
-				phrases = append(phrases, phrase)
-			}
-		}
-	}
-	add(wake.Phrase, wake.Profile)
+	phrases := []speech.Phrase{{Profile: wake.Profile, Phrase: wake.Phrase}}
 	if wake.Routing {
-		for _, enrolled := range wake.Profiles {
-			add(enrolled.Phrase, enrolled.Profile)
-		}
+		phrases = append(phrases, wake.Profiles...)
 	}
-	temp, err := os.CreateTemp(wake.Scratch(), "icebath-kws-*.txt")
+	keywordsPath, owners, err := writeKeywords(dir, wake.Scratch(), words, phrases)
 	if err != nil {
 		return nil, err
 	}
-	newline := "\n"
-	if runtime.GOOS == "windows" {
-		newline = "\r\n"
-	}
-	e := &engine{owners: map[string]string{}, keywords: temp.Name()}
-	var skipped []string
-	for _, phrase := range phrases {
-		pieces, spelled, ok, err := words.spell(phrase)
-		if err != nil {
-			temp.Close()
-			os.Remove(e.keywords)
-			return nil, fmt.Errorf("Failed to tokenize wake phrase %q: %w", phrase, err)
-		}
-		if !ok {
-			missing := ""
-			if len(pieces) > 0 {
-				missing = pieces[0]
-			}
-			log.Warn().Msgf("Keyword model in %s is missing token %q; skipping phrase %q", dir, missing, phrase)
-			if missing != "" {
-				skipped = append(skipped, fmt.Sprintf("%q (missing token %q)", phrase, missing))
-			} else {
-				skipped = append(skipped, fmt.Sprintf("%q", phrase))
-			}
-			continue
-		}
-		display := strings.ReplaceAll(spelled, " ", "_")
-		e.owners[display] = owners[phrase]
-		if _, err := temp.WriteString(strings.Join(pieces, " ") + " @" + display + newline); err != nil {
-			temp.Close()
-			os.Remove(e.keywords)
-			return nil, err
-		}
-	}
-	if err := temp.Close(); err != nil {
-		os.Remove(e.keywords)
-		return nil, err
-	}
-	if len(e.owners) == 0 {
-		os.Remove(e.keywords)
-		if len(skipped) > 0 {
-			return nil, fmt.Errorf("Keyword model in %s cannot tokenize wake phrase %s. Choose another wake phrase or keyword model under Listener.",
-				dir, strings.Join(skipped, ", "))
-		}
-		return nil, fmt.Errorf("No wake phrase is configured for Sherpa. Set a wake phrase under Wake word.")
-	}
+	e := &engine{owners: owners, keywords: keywordsPath}
 	clamped := min(1.0, max(0.0, wake.Sensitivity))
 	options := sherpa.SpotterOptions{Tokens: filepath.Join(dir, "tokens.txt"), KeywordsFile: e.keywords, Threshold: 0.05 + 0.4*(1.0-clamped), Threads: 1}
 	for name, into := range map[string]*string{"encoder": &options.Encoder, "decoder": &options.Decoder, "joiner": &options.Joiner} {

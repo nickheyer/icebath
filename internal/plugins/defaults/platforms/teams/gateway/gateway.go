@@ -10,7 +10,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -430,7 +429,7 @@ func (b *bot) learn(a activity) {
 }
 
 // atTag matches Teams <at>...</at> mention tags.
-var atTag = regexp.MustCompile(`(?s)<at[^>]*>.*?</at>`)
+var atTag = lazyRegexp(`(?s)<at[^>]*>.*?</at>`)
 
 // pressed decodes button callback data from an Adaptive Card submission.
 type pressed struct {
@@ -489,7 +488,7 @@ func (b *bot) arrived(a activity) string {
 	}
 	out.Others = out.Others && !out.Mentioned
 	// Replace <at>Name</at> tags for other participants with @Name.
-	out.Text = strings.TrimSpace(atTag.ReplaceAllStringFunc(text, func(tag string) string {
+	out.Text = strings.TrimSpace(atTag().ReplaceAllStringFunc(text, func(tag string) string {
 		open := strings.IndexByte(tag, '>')
 		return "@" + strings.TrimSuffix(tag[open+1:], "</at>")
 	}))

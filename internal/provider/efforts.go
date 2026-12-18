@@ -50,7 +50,7 @@ func LadderOptions() []config.Option {
 
 // EffortTitle returns the display label for an effort level.
 func EffortTitle(effort string) string {
-	if title := effortTitles[effort]; title != "" {
+	if title := effortTitles()[effort]; title != "" {
 		return title
 	}
 	if effort == "" {

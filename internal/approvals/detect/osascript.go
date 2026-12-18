@@ -2,7 +2,6 @@ package detect
 
 import (
 	"maps"
-	"regexp"
 	"slices"
 	"strings"
 
@@ -27,27 +26,27 @@ var ManualOnly = strs.Set(OsascriptRisky, OsascriptOpaque)
 
 var (
 	// Verbs that discard unsaved work, modify files, synthesize input, or invoke shells (matched broadly across literals and comments).
-	osascriptVerbs = regexp2.MustCompile(dialect(`\b(?:close|quit|delete|erase|trash|move|write|save|revert|empty|keystroke|click|restart|eject|kill)\b`+
+	osascriptVerbs = python(`\b(?:close|quit|delete|erase|trash|move|write|save|revert|empty|keystroke|click|restart|eject|kill)\b`+
 		`|\bset\s+(?:the\s+)?(?:(?:every|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth`+
 		`|last|front|back|middle|some|-?\d+(?:st|nd|rd|th))\s+)?`+
 		`(?:contents|text|value|data|paragraphs?|words?|characters?|attribute\s+runs?)\b`+
 		`|\bshut\s*down\b|\blog\s*out\b|\bkey\s*code\b|\bperform\s+action\b|\bdon.?t\s+save\b`+
 		`|\bdo\s+(?:shell\s+)?script\b|\b(?:run|load|store)\s+script\b|\bdo\s+javascript\b|\bexecute\b`+
 		`|\bopen\s+for\s+access\b|\bset\s+eof\b|\breplacing\b|\bsaving\s+no\b|\bwithout\s+saving\b`+
-		`|«`), regexp2.IgnoreCase)
+		`|«`, regexp2.IgnoreCase)
 	// Standalone osascript/osacompile token, excluding filenames like test_osascript_bridge.py or osascript-notes.
-	osascriptWord = regexp2.MustCompile(dialect(`(?<![\w.-])osa(?:script|compile)(?![\w-]|\.(?!exe\b)\w)`), regexp2.IgnoreCase)
+	osascriptWord = python(`(?<![\w.-])osa(?:script|compile)(?![\w-]|\.(?!exe\b)\w)`, regexp2.IgnoreCase)
 	// Heredoc operator and optional quoted/unquoted delimiter.
-	osascriptHeredoc = regexp2.MustCompile(dialect(`\G<<(?P<dash>-?)[ \t]*(?P<q>['"]?)(?P<delim>[^\s'"<>;&|()]+)(?P=q)(?=[\s;&|<>)]|$)`), regexp2.None)
+	osascriptHeredoc = python(`\G<<(?P<dash>-?)[ \t]*(?P<q>['"]?)(?P<delim>[^\s'"<>;&|()]+)(?P=q)(?=[\s;&|<>)]|$)`, regexp2.None)
 	// Options of find or env that execute named argument commands.
-	findExec       = regexp2.MustCompile(dialect(`(?:^|\s)-(?:exec|execdir|ok|okdir)\b`), regexp2.None)
-	envSplitString = regexp2.MustCompile(dialect(`(?:^|\s)(?:-\w*S|--split-string)`), regexp2.None)
+	findExec       = python(`(?:^|\s)-(?:exec|execdir|ok|okdir)\b`, regexp2.None)
+	envSplitString = python(`(?:^|\s)(?:-\w*S|--split-string)`, regexp2.None)
 	// Outside block comments: string literals, |identifiers|, block comment openers, line comments, or ¬ continuations.
-	appleLayout = regexp.MustCompile(`(?s)"(?:\\.|[^"\\])*"?|\|[^|]*\|?|\(\*|--[^\n]*|#[^\n]*|¬`)
+	appleLayout = native(`(?s)"(?:\\.|[^"\\])*"?|\|[^|]*\|?|\(\*|--[^\n]*|#[^\n]*|¬`)
 	// Nested block comment markers inside AppleScript (* ... *).
-	appleBlock = regexp.MustCompile(`\(\*|\*\)`)
+	appleBlock = native(`\(\*|\*\)`)
 	// Shell backslash-newline line continuation.
-	continuedLine = regexp.MustCompile(`\\\r?\n`)
+	continuedLine = native(`\\\r?\n`)
 	// Characters stripped by shell word parsing from program names.
 	nameQuoting = strings.NewReplacer(`"`, "", `'`, "", `\`, "")
 	// Programs besides the shells, interpreters, eval carriers and wrappers that run commands given as arguments, marking opaque any
@@ -74,7 +73,7 @@ func classifyOsascript(l shell.Lexer, text string) []string {
 		readings = append(readings, decoded)
 	}
 	for _, reading := range slices.Clone(readings) {
-		if joined := continuedLine.ReplaceAllString(reading, ""); !slices.Contains(readings, joined) {
+		if joined := continuedLine().ReplaceAllString(reading, ""); !slices.Contains(readings, joined) {
 			readings = append(readings, joined)
 		}
 	}
@@ -124,7 +123,7 @@ func classifyReading(l shell.Lexer, text string, found map[string]bool) {
 		if opaque || expands(l, maskRedirectTargets(l, args)) {
 			found[OsascriptOpaque] = true
 		}
-		if jxa || matches(osascriptVerbs, code) || matches(osascriptVerbs, stripLayout(code)) {
+		if jxa || matches(osascriptVerbs(), code) || matches(osascriptVerbs(), stripLayout(code)) {
 			found[OsascriptRisky] = true
 		}
 	}
@@ -153,7 +152,7 @@ func programName(l shell.Lexer, word string) string {
 
 // mentionsOsascript reports whether osascript or osacompile appears after stripping quote and escape characters.
 func mentionsOsascript(text string) bool {
-	return matches(osascriptWord, nameQuoting.Replace(text))
+	return matches(osascriptWord(), nameQuoting.Replace(text))
 }
 
 // expandsBody reports whether an unquoted heredoc body contains an unescaped $ or backtick.
@@ -179,7 +178,7 @@ func stripLayout(program string) string {
 	var b strings.Builder
 	i := 0
 	for {
-		loc := appleLayout.FindStringIndex(program[i:])
+		loc := appleLayout().FindStringIndex(program[i:])
 		if loc == nil {
 			break
 		}
@@ -197,7 +196,7 @@ func stripLayout(program string) string {
 			depth = 1
 		}
 		for depth > 0 {
-			inner := appleBlock.FindStringIndex(program[i:])
+			inner := appleBlock().FindStringIndex(program[i:])
 			if inner == nil {
 				break
 			}
@@ -222,9 +221,9 @@ func stripLayout(program string) string {
 func runsItsArguments(l shell.Lexer, name, args string) bool {
 	switch name {
 	case "find":
-		return matches(findExec, args)
+		return matches(findExec(), args)
 	case "env":
-		return matches(envSplitString, args)
+		return matches(envSplitString(), args)
 	}
 	if isShell(name) || carriers[name] || osascriptLaunchers[name] || interpreterFamily(name) != "" {
 		return true
@@ -384,7 +383,7 @@ func heredocOperatorIn(l shell.Lexer, args string) *heredocOperator {
 		if st.Kind != shell.Char || st.Quote != 0 || !strings.HasPrefix(args[i:], "<<") || strings.HasPrefix(args[i:], "<<<") || i > 0 && args[i-1] == '<' {
 			continue
 		}
-		m, _ := osascriptHeredoc.FindStringMatchStartingAt(args, i)
+		m, _ := osascriptHeredoc().FindStringMatchStartingAt(args, i)
 		if m == nil {
 			return nil
 		}

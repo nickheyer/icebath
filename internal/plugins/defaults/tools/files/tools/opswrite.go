@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -293,27 +294,39 @@ func (o *ops) verify(path string, data []byte) (*bool, string) {
 	return &ok, ""
 }
 
+// writeChecks validates writable rules, structured syntax, deferred execution targets, and JSON constants without touching disk.
+func (o *ops) writeChecks(path, content string, before *string) string {
+	path = o.expand(path)
+	if denied := o.unwritable(path, "Write", false); denied != "" {
+		return denied
+	}
+	if refused := refuseUnparsed(path, content); refused != "" {
+		return refused
+	}
+	// Validate executable, hook, and cron targets through approvals.ActsLater.
+	if refused := approvals.ActsLater(o.cfg, o.hostPath(path), content); refused != "" {
+		return refused
+	}
+	if ext(path) == ".json" {
+		if before == nil && jsonConstant(content) != "" {
+			_, before, _ = o.probeTarget(path, nil, true)
+		}
+		if refused := refuseConstant(path, content, before); refused != "" {
+			return refused
+		}
+	}
+	return ""
+}
+
 // writeFile validates, normalizes, and atomically writes content, then verifies the digest and runs linters and LSP diagnostics.
 func (o *ops) writeFile(path, content string, before *string) *writeResult {
 	started := time.Now()
 	path = o.expand(path)
-	if denied := o.unwritable(path, "Write", false); denied != "" {
-		return &writeResult{Error: denied}
+	if refused := o.writeChecks(path, content, before); refused != "" {
+		return &writeResult{Error: refused}
 	}
 	extension := ext(path)
-	if refused := refuseUnparsed(path, content); refused != "" {
-		return &writeResult{Error: refused}
-	}
-	// Validate executable, hook, and cron targets through approvals.ActsLater.
-	if refused := approvals.ActsLater(o.cfg, o.hostPath(path), content); refused != "" {
-		return &writeResult{Error: refused}
-	}
 	bom, before, ending := o.probeTarget(path, before, contentChecked(extension) || o.serverHandles(extension))
-	if extension == ".json" {
-		if refused := refuseConstant(path, content, before); refused != "" {
-			return &writeResult{Error: refused}
-		}
-	}
 	if ending == "\r\n" {
 		content = normalizeEndings(content, "\r\n")
 	}
@@ -533,7 +546,7 @@ func (o *ops) entryExists(path string) (bool, string) {
 			return after != nil, ""
 		}
 	}
-	if o.host {
+	if o.native {
 		st, err := os.Lstat(o.full(expanded))
 		switch {
 		case err == nil && st.IsDir():
@@ -597,26 +610,10 @@ func (o *ops) move(from, to string) string {
 	if fromNotes || toNotes {
 		return o.moveNotes(from, to, fromTarget, fromNotes, toTarget, toNotes)
 	}
-	if o.host {
-		src, dst := o.full(from), o.full(to)
-		if _, err := os.Lstat(dst); err == nil {
-			return "Failed to move " + from + " -> " + to + ": destination already exists"
-		}
-		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-			return "Failed to move " + from + " -> " + to + ": " + err.Error()
-		}
-		if _, err := os.Lstat(dst); err == nil {
-			return "Failed to move " + from + " -> " + to + ": destination already exists"
-		}
-		if err := os.Rename(src, dst); err != nil {
-			if errors.Is(err, syscall.EXDEV) {
-				if st, lerr := os.Lstat(src); lerr == nil && st.Mode().IsRegular() {
-					if cerr := fsx.Copy(src, dst); cerr == nil {
-						if rerr := os.Remove(src); rerr == nil {
-							return ""
-						}
-					}
-				}
+	if o.native {
+		if err := moveNative(o.full(from), o.full(to)); err != nil {
+			if errors.Is(err, fs.ErrExist) {
+				return "Failed to move " + from + " -> " + to + ": destination already exists"
 			}
 			return "Failed to move " + from + " -> " + to + ": " + err.Error()
 		}
@@ -631,6 +628,92 @@ func (o *ops) move(from, to string) string {
 		return "Failed to move " + from + " -> " + to + ": " + strings.TrimSpace(result.output)
 	}
 	return ""
+}
+
+// moveNative moves src to dst without overwriting an existing destination, falling back to a safe copy-and-remove on EXDEV.
+func moveNative(src, dst string) error {
+	if _, err := os.Lstat(dst); err == nil {
+		return fs.ErrExist
+	}
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return fmt.Errorf("create destination directory: %w", err)
+	}
+	if err := fsx.RenameFresh(src, dst); err != nil {
+		if errors.Is(err, syscall.EXDEV) {
+			return moveCrossDevice(src, dst)
+		}
+		return err
+	}
+	return nil
+}
+
+// moveCrossDevice moves a regular file or symlink across filesystems without replacing an existing destination.
+func moveCrossDevice(src, dst string) error {
+	st, err := os.Lstat(src)
+	if err != nil {
+		return fmt.Errorf("stat source: %w", err)
+	}
+	if st.Mode()&os.ModeSymlink != 0 {
+		target, err := os.Readlink(src)
+		if err != nil {
+			return fmt.Errorf("read symlink: %w", err)
+		}
+		if err := os.Symlink(target, dst); err != nil {
+			return fmt.Errorf("create symlink: %w", err)
+		}
+		if err := os.Remove(src); err != nil {
+			_ = os.Remove(dst)
+			return fmt.Errorf("remove source: %w", err)
+		}
+		return nil
+	}
+	if !st.Mode().IsRegular() {
+		return fmt.Errorf("cross-device move is unsupported for non-regular file %s", src)
+	}
+	in, err := os.Open(src)
+	if err != nil {
+		return fmt.Errorf("open source: %w", err)
+	}
+	defer in.Close()
+	tmp := filepath.Join(filepath.Dir(dst), ".icebath-move."+strs.Random(8))
+	mode := st.Mode().Perm() | st.Mode()&(os.ModeSetuid|os.ModeSetgid|os.ModeSticky)
+	out, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return fmt.Errorf("create temp file: %w", err)
+	}
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmp)
+		}
+	}()
+	if _, err := io.Copy(out, in); err != nil {
+		_ = out.Close()
+		return fmt.Errorf("copy file: %w", err)
+	}
+	if err := out.Chmod(mode); err != nil {
+		if mode == st.Mode().Perm() || out.Chmod(st.Mode().Perm()) != nil {
+			_ = out.Close()
+			return fmt.Errorf("set permissions: %w", err)
+		}
+	}
+	if err := out.Sync(); err != nil {
+		_ = out.Close()
+		return fmt.Errorf("sync temp file: %w", err)
+	}
+	if err := out.Close(); err != nil {
+		return fmt.Errorf("close temp file: %w", err)
+	}
+	_ = in.Close()
+	if err := fsx.RenameFresh(tmp, dst); err != nil {
+		return err
+	}
+	cleanup = false
+	if err := os.Remove(src); err != nil {
+		_ = os.Remove(dst)
+		return fmt.Errorf("remove source: %w", err)
+	}
+	return nil
 }
 
 type notesOutcome struct {

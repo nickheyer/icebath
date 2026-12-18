@@ -25,8 +25,16 @@ const exhausted = 100.0
 
 const signedOut = "No ChatGPT account is signed in. Sign in with a ChatGPT account to view usage."
 
-// windowLabels maps Codex usage window durations (in seconds) to display labels.
-var windowLabels = map[int]string{18000: "Session", 604800: "Weekly"}
+// windowLabels returns the display label of a Codex usage window duration in seconds, or false if the duration has none.
+func windowLabels(seconds int) (string, bool) {
+	switch seconds {
+	case 18000:
+		return "Session", true
+	case 604800:
+		return "Weekly", true
+	}
+	return "", false
+}
 
 func backend(base string, cfg *config.Config) (usage, resets, consume string) {
 	var getenv func(string) string
@@ -98,7 +106,7 @@ func accountUsage(ctx context.Context, cfg *config.Config, route provider.Route)
 		}
 		label := position[1]
 		if seconds, ok := window["limit_window_seconds"].(float64); ok {
-			if named, published := windowLabels[int(seconds)]; published {
+			if named, published := windowLabels(int(seconds)); published {
 				label = named
 			}
 		}

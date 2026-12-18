@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"os"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"strings"
 
@@ -30,10 +29,10 @@ const (
 
 // Patterns extracting Python minor versions from environment paths and pyvenv.cfg.
 var (
-	libPython     = regexp.MustCompile(`^python(3\.[0-9]+)$`)
-	versionFolder = regexp.MustCompile(`^(3\.[0-9]+)$`)
-	windowsPython = regexp.MustCompile(`(?i)^python3([0-9]+)$`)
-	venvVersion   = regexp.MustCompile(`^version(?:_info)?\s*=\s*(3\.[0-9]+)`)
+	libPython     = lazyRegexp(`^python(3\.[0-9]+)$`)
+	versionFolder = lazyRegexp(`^(3\.[0-9]+)$`)
+	windowsPython = lazyRegexp(`(?i)^python3([0-9]+)$`)
+	venvVersion   = lazyRegexp(`^version(?:_info)?\s*=\s*(3\.[0-9]+)`)
 )
 
 // python describes the Python environment containing an installed icebath wheel.
@@ -119,18 +118,19 @@ func lists(info, site, exe string) bool {
 
 // pythonVersion extracts the Python version from site path, prefix name, or pyvenv.cfg.
 func pythonVersion(prefix, site string) string {
-	if m := libPython.FindStringSubmatch(filepath.Base(filepath.Dir(site))); m != nil {
+	if m := libPython().FindStringSubmatch(filepath.Base(filepath.Dir(site))); m != nil {
 		return m[1]
 	}
-	if m := versionFolder.FindStringSubmatch(filepath.Base(prefix)); m != nil {
+	if m := versionFolder().FindStringSubmatch(filepath.Base(prefix)); m != nil {
 		return m[1]
 	}
-	if m := windowsPython.FindStringSubmatch(filepath.Base(prefix)); m != nil {
+	if m := windowsPython().FindStringSubmatch(filepath.Base(prefix)); m != nil {
 		return "3." + m[1]
 	}
 	if data, err := os.ReadFile(filepath.Join(prefix, "pyvenv.cfg")); err == nil {
+		venv := venvVersion()
 		for _, line := range strings.Split(string(data), "\n") {
-			if m := venvVersion.FindStringSubmatch(strings.TrimSpace(line)); m != nil {
+			if m := venv.FindStringSubmatch(strings.TrimSpace(line)); m != nil {
 				return m[1]
 			}
 		}

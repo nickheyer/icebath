@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -47,6 +48,7 @@ func TestListenerRecoversHeldEventsAfterRestart(t *testing.T) {
 		t.Fatalf("replay lock: free=%v, err=%v", free, err)
 	}
 	s.keep(ctx)
+	s.replays.Wait()
 	release()
 	if !fsx.Exists(path + takingExt) {
 		t.Fatal("listener reclaimed an event while a replay still held the lock")
@@ -54,11 +56,13 @@ func TestListenerRecoversHeldEventsAfterRestart(t *testing.T) {
 	paused := true
 	s.Pausing(func(string) bool { return paused })
 	s.keep(ctx)
+	s.replays.Wait()
 	if s.Held(cfg) != 1 {
 		t.Fatal("listener processed a paused event")
 	}
 	paused = false
 	s.keep(ctx)
+	s.replays.Wait()
 	if s.Held(cfg) != 0 {
 		t.Fatal("listener left the orphaned event waiting for another pause cycle")
 	}
@@ -67,7 +71,7 @@ func TestListenerRecoversHeldEventsAfterRestart(t *testing.T) {
 func TestPausedWebhookFailsClosedWhenQueueCannotBeWritten(t *testing.T) {
 	cfg := profiled(t)
 	ctx := t.Context()
-	s := &Service{config: cfg, publicAddr: "127.0.0.1:8080"}
+	s := &Service{config: cfg, bound: "127.0.0.1:8080"}
 	s.Pausing(func(string) bool { return true })
 	hook := &Hook{Name: "build", Unsigned: true}
 	if err := storeOf(cfg).Change(ctx, func(hooks map[string]*Hook) error {
@@ -186,7 +190,7 @@ func testService(t *testing.T) (*config.Config, *runner.Runner, *Service) {
 	host := runner.New(cfg, nil, &sessions.Registry{}, nil)
 	t.Cleanup(func() { host.Close() })
 	s := &Service{config: cfg, host: host, boxes: map[string]func(){}}
-	s.groups = newCoalescer(s.settled)
+	s.groups = newCoalescer(s.settle)
 	t.Cleanup(func() { s.groups.stop("", func(*arrival, []string) {}) })
 	return cfg, host, s
 }
@@ -565,5 +569,275 @@ func TestTakeStillCoalescesFiresAndDelivers(t *testing.T) {
 	res4 := s.take(ctx, cfg, deliverHook, http.Header{}, body, payload, "push", "4", "e4", 1)
 	if res4.status != statusFailed || res4.code != http.StatusBadGateway {
 		t.Fatalf("take(DeliverOnly) = %+v, want failed / 502 (never coalesced)", res4)
+	}
+}
+
+// TestCoalescerStopWaitsOnlyForTargetProfileAndIsRaceFree verifies stop waits only for the named profile and never panics or races under
+// concurrent settles.
+func TestCoalescerStopWaitsOnlyForTargetProfileAndIsRaceFree(t *testing.T) {
+	enteredA := make(chan struct{})
+	releaseA := make(chan struct{})
+	var onceA sync.Once
+	c := newCoalescer(func(group *pending) {
+		if group.event.profile == "A" {
+			onceA.Do(func() { close(enteredA) })
+			<-releaseA
+		}
+	})
+	t.Cleanup(func() { c.stop("", func(*arrival, []string) {}) })
+
+	hook := &Hook{Name: "build", Coalesce: &Coalesce{Key: "k", Window: 0.005, MaxWait: 1}}
+	arrA := &arrival{profile: "A", hook: hook, payload: map[string]any{"k": "1"}, entry: "a1"}
+	if !c.add(arrA) {
+		t.Fatal("add(A) returned false")
+	}
+	select {
+	case <-enteredA:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for profile A settle to start")
+	}
+
+	// Stopping profile B returns immediately while profile A is still blocked in settle.
+	stopB := make(chan struct{})
+	go func() {
+		c.stop("B", func(*arrival, []string) {})
+		close(stopB)
+	}()
+	select {
+	case <-stopB:
+	case <-time.After(2 * time.Second):
+		close(releaseA)
+		t.Fatal("stop(B) blocked behind profile A's settle")
+	}
+
+	// Stopping profile A waits until its in-flight settle finishes.
+	stopA := make(chan struct{})
+	go func() {
+		c.stop("A", func(*arrival, []string) {})
+		close(stopA)
+	}()
+	select {
+	case <-stopA:
+		t.Fatal("stop(A) returned before profile A's settle finished")
+	case <-time.After(30 * time.Millisecond):
+	}
+	close(releaseA)
+	select {
+	case <-stopA:
+	case <-time.After(5 * time.Second):
+		t.Fatal("stop(A) did not return after profile A's settle was released")
+	}
+
+	// Concurrent settles for B alongside repeated stop("A") calls must never panic or race.
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for range 80 {
+			c.stop("A", func(*arrival, []string) {})
+		}
+	}()
+	fastHook := &Hook{Name: "build", Coalesce: &Coalesce{Key: "k", Window: 0.001, MaxWait: 1}}
+	for i := range 80 {
+		c.add(&arrival{profile: "B", hook: fastHook, payload: map[string]any{"k": strconv.Itoa(i)}, entry: "b" + strconv.Itoa(i)})
+	}
+	<-done
+	c.stop("B", func(*arrival, []string) {})
+}
+
+// TestCoalescedGroupRetriesOnTransientRouteLoadFailure verifies a transient store read failure retries and settles once routes recover,
+// and fails the group only after coalesce_max_wait expires.
+func TestCoalescedGroupRetriesOnTransientRouteLoadFailure(t *testing.T) {
+	t.Run("recovers on retry", func(t *testing.T) {
+		cfg, host, s := testService(t)
+		drv := newFakeDriver()
+		host.Register(drv)
+		ctx := t.Context()
+
+		created := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+		hook := &Hook{
+			Name:     "build",
+			Unsigned: true,
+			Coalesce: &Coalesce{Key: "repo", Window: 0.005, MaxWait: 0.5},
+			Prompt:   "built {repo}",
+			Created:  created,
+		}
+		saveHook(t, cfg, hook)
+		validStore, err := os.ReadFile(storeOf(cfg).path())
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		entry := admitCoalesced(t, cfg, hook.Name, "retry-1")
+		body := []byte(`{"repo":"x"}`)
+		payload := map[string]any{"repo": "x"}
+		arr, _, ok := s.prepare(ctx, cfg, hook, http.Header{}, body, payload, "push", "retry-1", entry, 1, nil)
+		if !ok {
+			t.Fatal("prepare failed")
+		}
+
+		// Corrupt hooks.json so the first settle attempt fails to load routes.
+		if err := fsx.Replace(storeOf(cfg).path(), []byte("{"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		key, ok := groupKey(hook.Coalesce.Key, arr)
+		if !ok {
+			t.Fatal("groupKey returned false")
+		}
+		if !s.groups.add(arr) {
+			t.Fatal("groups.add returned false")
+		}
+
+		// Wait until the first settle fails and re-queues the group for retry.
+		deadline := time.Now().Add(5 * time.Second)
+		requeued := false
+		for time.Now().Before(deadline) {
+			s.groups.mu.Lock()
+			g := s.groups.groups[key]
+			requeued = g != nil && g.retries >= 1
+			s.groups.mu.Unlock()
+			if requeued {
+				break
+			}
+			time.Sleep(2 * time.Millisecond)
+		}
+		if !requeued {
+			t.Fatal("coalesced group was not re-queued after transient store error")
+		}
+
+		// Atomically restore hooks.json so the retry settles and dispatches the run.
+		if err := fsx.Replace(storeOf(cfg).path(), validStore, 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		req := drv.wait(t)
+		if !strings.Contains(req.Text, "built x") {
+			t.Fatalf("retried request text = %q, want built x", req.Text)
+		}
+		deadline = time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			if got, found := journalOf(cfg).find(entry); found && got.Status == statusAccepted && got.Run != "" {
+				return
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		got, _ := journalOf(cfg).find(entry)
+		t.Fatalf("journal after successful retry = %+v, want accepted with run ID", got)
+	})
+
+	t.Run("fails after max wait deadline", func(t *testing.T) {
+		cfg, _, s := testService(t)
+		ctx := t.Context()
+
+		created := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+		hook := &Hook{
+			Name:     "build",
+			Unsigned: true,
+			Coalesce: &Coalesce{Key: "repo", Window: 0.005, MaxWait: 0.03},
+			Created:  created,
+		}
+		saveHook(t, cfg, hook)
+
+		entry := admitCoalesced(t, cfg, hook.Name, "retry-fail")
+		body := []byte(`{"repo":"x"}`)
+		payload := map[string]any{"repo": "x"}
+		arr, _, ok := s.prepare(ctx, cfg, hook, http.Header{}, body, payload, "push", "retry-fail", entry, 1, nil)
+		if !ok {
+			t.Fatal("prepare failed")
+		}
+		if err := os.WriteFile(storeOf(cfg).path(), []byte("{"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if !s.groups.add(arr) {
+			t.Fatal("groups.add returned false")
+		}
+
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			if got, found := journalOf(cfg).find(entry); found && got.Status == statusFailed {
+				if got.Reason != "Failed to load webhooks before coalesced events ran." {
+					t.Fatalf("failed reason = %q", got.Reason)
+				}
+				return
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		got, _ := journalOf(cfg).find(entry)
+		t.Fatalf("journal after retry deadline = %+v, want failed", got)
+	})
+}
+
+// TestPausedWebhookQueueEnforcesCountAndByteLimits verifies held_most and held_bytes refuse excess paused events with 503 without writing.
+func TestPausedWebhookQueueEnforcesCountAndByteLimits(t *testing.T) {
+	cfg, _, s := testService(t)
+	s.bound = "127.0.0.1:8080"
+	s.Pausing(func(string) bool { return true })
+	ctx := t.Context()
+
+	hook := &Hook{Name: "build", Unsigned: true}
+	saveHook(t, cfg, hook)
+
+	if err := cfg.Set(webhooksconfig.HeldMost, 2); err != nil {
+		t.Fatal(err)
+	}
+	post := func(id string, body []byte) (int, map[string]any) {
+		h := http.Header{}
+		h.Set(icebathDelivery, id)
+		return s.receive(ctx, cfg, hook.Name, h, body)
+	}
+
+	for _, id := range []string{"d1", "d2"} {
+		if code, reply := post(id, []byte(`{"ok":true}`)); code != http.StatusAccepted || reply["status"] != statusHeld {
+			t.Fatalf("post(%s) = (%d, %v), want 202 held", id, code, reply)
+		}
+	}
+	code, reply := post("d3", []byte(`{"ok":true}`))
+	if code != http.StatusServiceUnavailable || reply["status"] != statusRefused || reply["reason"] != errHeldFull.Error() {
+		t.Fatalf("third paused event = (%d, %v), want 503 refused with %q", code, reply, errHeldFull.Error())
+	}
+	if got := s.Held(cfg); got != 2 {
+		t.Fatalf("Held() after refused third event = %d, want 2", got)
+	}
+	events, err := s.Events(cfg, hook.Name)
+	if err != nil || len(events) != 3 || events[0].Status != statusRefused || events[0].Code != http.StatusServiceUnavailable ||
+		events[0].Reason != errHeldFull.Error() {
+		t.Fatalf("journal after queue full = %+v, err=%v", events, err)
+	}
+
+	// Byte budget refuses a single event that exceeds held_bytes without writing a file.
+	if err := os.RemoveAll(heldFolder(cfg)); err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.Set(webhooksconfig.HeldMost, 100); err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.Set(webhooksconfig.HeldBytes, int64(1024)); err != nil {
+		t.Fatal(err)
+	}
+	big := []byte(`{"pad":"` + strings.Repeat("a", 2048) + `"}`)
+	code, reply = post("d4", big)
+	if code != http.StatusServiceUnavailable || reply["status"] != statusRefused || reply["reason"] != errHeldFull.Error() {
+		t.Fatalf("oversized paused event = (%d, %v), want 503 refused", code, reply)
+	}
+	if got := s.Held(cfg); got != 0 {
+		t.Fatalf("Held() after byte-limit refusal = %d, want 0", got)
+	}
+}
+
+// TestNamesAndPlaceholdersFollowTheirShapes verifies the webhook name shape and that fill and unfilled read only {dotted.field}
+// placeholders, keeping unknown fields as written.
+func TestNamesAndPlaceholdersFollowTheirShapes(t *testing.T) {
+	for name, want := range map[string]bool{"deploys": true, "a": true, "9_build-x": true, "": false, "-deploys": false, "_x": false,
+		"Deploys": false, "a b": false, "a.b": false, "a/b": false, "deploys\n": false} {
+		if got := namePattern().MatchString(name); got != want {
+			t.Errorf("namePattern matches %q = %v, want %v", name, got, want)
+		}
+	}
+	payload := map[string]any{"repo": map[string]any{"name": "web"}, "gone": nil, "n": 3}
+	if got, want := fill("{event_type} on {repo.name} n={n} gone={gone} {missing.x} {not a field}", payload, "push", "null"),
+		"push on web n=3 gone=null {missing.x} {not a field}"; got != want {
+		t.Errorf("fill = %q, want %q", got, want)
+	}
+	if !unfilled("hello {missing.x}") || unfilled("hello {not a field}") || unfilled("{}") {
+		t.Errorf("unfilled read a placeholder wrongly")
 	}
 }

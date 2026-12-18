@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/rs/zerolog/log"
@@ -31,8 +32,17 @@ const (
 	sendLimit = 50 << 20
 )
 
-// Handoff tools recorded as attachment uploaders, keyed by event kind.
-var keepers = map[string]string{board.EventCompleted: "kanban_complete", board.EventReview: "kanban_request_review"}
+// handoffTool returns the handoff tool recorded as the attachment uploader for a handoff event kind. Its flag is false when kind is not
+// a handoff.
+func handoffTool(kind string) (string, bool) {
+	switch kind {
+	case board.EventCompleted:
+		return "kanban_complete", true
+	case board.EventReview:
+		return "kanban_request_review", true
+	}
+	return "", false
+}
 
 // Returned when a subscription targets a session belonging to a different profile.
 var errForeign = errors.New("The subscription's session belongs to another profile, so it cannot be notified.")
@@ -256,7 +266,7 @@ func (n *Notifier) failed(ctx context.Context, store *board.Store, sub board.Sub
 // media formats MEDIA lines for handoff artifacts, caching files in the profile media cache for chat deliveries while honoring file guards.
 func (n *Notifier) media(ctx context.Context, cfg *config.Config, store *board.Store, sub board.Subscription, task board.Task,
 	event board.Event) string {
-	if _, ok := keepers[event.Kind]; !ok {
+	if _, ok := handoffTool(event.Kind); !ok {
 		return ""
 	}
 	var lines strings.Builder
@@ -341,7 +351,7 @@ func (n *Notifier) files(ctx context.Context, store *board.Store, task board.Tas
 
 // copies returns task attachments created during the handoff window preceding event.
 func (n *Notifier) copies(ctx context.Context, store *board.Store, task board.Task, event board.Event) []board.Attachment {
-	by := keepers[event.Kind]
+	by, _ := handoffTool(event.Kind)
 	events, _, err := store.Events(ctx, board.EventQuery{Task: task.ID, Kinds: []string{board.EventAttached, board.EventCompleted,
 		board.EventReview}})
 	if err != nil {
@@ -391,16 +401,22 @@ func (n *Notifier) words(ctx context.Context, store *board.Store, task board.Tas
 }
 
 // File extensions eligible for attachment extraction from handoff prose.
-var sendable = strings.Fields("png jpg jpeg gif webp bmp tiff svg mp4 mov avi mkv webm 3gp mp3 m2a wav ogg opus m4a flac pdf docx doc " +
-	"odt rtf txt md epub xlsx xls ods csv tsv json xml yaml yml kmz kml geojson gpx pptx ppt odp key zip tar gz tgz bz2 xz 7z rar apk ipa " +
-	"html htm")
+var sendable = []string{"png", "jpg", "jpeg", "gif", "webp", "bmp", "tiff", "svg", "mp4", "mov", "avi", "mkv", "webm", "3gp", "mp3", "m2a",
+	"wav", "ogg", "opus", "m4a", "flac", "pdf", "docx", "doc", "odt", "rtf", "txt", "md", "epub", "xlsx", "xls", "ods", "csv", "tsv", "json",
+	"xml", "yaml", "yml", "kmz", "kml", "geojson", "gpx", "pptx", "ppt", "odp", "key", "zip", "tar", "gz", "tgz", "bz2", "xz", "7z", "rar",
+	"apk", "ipa", "html", "htm"}
 
 // Matches collision suffixes added to stored attachment filenames (e.g., notes (2).tar.gz).
-var numbered = regexp.MustCompile(`^([^.]*) \(\d+\)(\..*)?$`)
+var numbered = lazyRegexp(`^([^.]*) \(\d+\)(\..*)?$`)
+
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 // unnumbered strips a collision suffix from a stored attachment filename.
 func unnumbered(name string) string {
-	return numbered.ReplaceAllString(name, "$1$2")
+	return numbered().ReplaceAllString(name, "$1$2")
 }
 
 // tagged formats a path for a MEDIA: line, quoting it if it contains whitespace.

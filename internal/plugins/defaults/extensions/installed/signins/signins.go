@@ -36,7 +36,7 @@ import (
 )
 
 // kind is the extension protocol identifier for sign-in methods.
-var kind = extensions.KindOf(&protocolv1.SignInMethod{})
+var kind = sync.OnceValue(func() string { return extensions.KindOf(&protocolv1.SignInMethod{}) })
 
 const (
 	// Timeout for a single extension sign-in step (such as a device code poll).
@@ -226,11 +226,11 @@ func (s *signins) run(ctx context.Context, cfg *config.Config, request *signinsv
 		if !done && step.GetFlow() != "" {
 			halt, cancel := context.WithTimeout(context.Background(), quick)
 			defer cancel()
-			guest.Ask(halt, kind, m.key, &protocolv1.SignInCancel{Flow: step.GetFlow()}, nil, quick)
+			guest.Ask(halt, kind(), m.key, &protocolv1.SignInCancel{Flow: step.GetFlow()}, nil, quick)
 		}
 	}()
 	started := &protocolv1.SignInStart{Provider: request.GetProvider(), Settings: request.GetSettings(), Remote: request.GetRemote()}
-	if err := guest.Call(ctx, kind, m.key, started, &step, stepLimit); err != nil {
+	if err := guest.Call(ctx, kind(), m.key, started, &step, stepLimit); err != nil {
 		return nil, "", err
 	}
 	state, redirect := "", ""
@@ -283,7 +283,7 @@ func (s *signins) run(ctx context.Context, cfg *config.Config, request *signinsv
 		case <-f.answers:
 		default:
 		}
-		if err := guest.Call(ctx, kind, m.key, answer, &step, stepLimit); err != nil {
+		if err := guest.Call(ctx, kind(), m.key, answer, &step, stepLimit); err != nil {
 			return nil, "", err
 		}
 	}
@@ -559,7 +559,7 @@ func (s *signins) call(ctx context.Context, profile string, m method, request, r
 	if err != nil {
 		return err
 	}
-	return guest.Call(ctx, kind, m.key, request, result, quick)
+	return guest.Call(ctx, kind(), m.key, request, result, quick)
 }
 
 // Keeps excludes local HTTPS redirect certificates from backups.

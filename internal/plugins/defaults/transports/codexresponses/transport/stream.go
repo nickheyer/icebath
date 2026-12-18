@@ -7,6 +7,8 @@ import (
 	"slices"
 	"sort"
 	"strings"
+
+	"github.com/nickheyer/icebath/v2/internal/transport"
 )
 
 // progressDeltas lists SSE delta event types that indicate substantive model output.
@@ -183,6 +185,10 @@ func (a *assembler) added(event map[string]any) error {
 		if kind == "custom_tool_call" && arguments == "" {
 			arguments, _ = item["input"].(string)
 		}
+		if len(arguments) > transport.FrameLimit {
+			const msg = "The provider sent tool arguments larger than 64 MB, so the reply was stopped."
+			return &transport.StreamError{Body: transport.ErrorBody(map[string]any{"message": msg}, 0), Text: msg}
+		}
 		a.pending[pKey] = &pending{item: item, arguments: arguments, index: order[1], sequence: order[0].(int)}
 	}
 	return err
@@ -247,28 +253,39 @@ func (a *assembler) key(itemID, callID string, index any) (string, bool) {
 	return "", false
 }
 
-func (a *assembler) call(event map[string]any, kind string) {
+func (a *assembler) call(event map[string]any, kind string) error {
 	a.calling = true
 	itemID, _ := event["item_id"].(string)
 	callID, _ := event["call_id"].(string)
 	key, ok := a.key(strings.TrimSpace(itemID), strings.TrimSpace(callID), event["output_index"])
 	if !ok {
-		return
+		return nil
 	}
 	p := a.pending[key]
+	const limitMsg = "The provider sent tool arguments larger than 64 MB, so the reply was stopped."
 	switch {
 	case strings.Contains(kind, "delta"):
 		delta, _ := event["delta"].(string)
+		if len(p.arguments)+len(delta) > transport.FrameLimit {
+			return &transport.StreamError{Body: transport.ErrorBody(map[string]any{"message": limitMsg}, 0), Text: limitMsg}
+		}
 		p.arguments += delta
 	case strings.HasSuffix(kind, "function_call_arguments.done"):
 		if done, ok := event["arguments"].(string); ok {
+			if len(done) > transport.FrameLimit {
+				return &transport.StreamError{Body: transport.ErrorBody(map[string]any{"message": limitMsg}, 0), Text: limitMsg}
+			}
 			p.arguments = done
 		}
 	case strings.HasSuffix(kind, "custom_tool_call_input.done"):
 		if done, ok := event["input"].(string); ok {
+			if len(done) > transport.FrameLimit {
+				return &transport.StreamError{Body: transport.ErrorBody(map[string]any{"message": limitMsg}, 0), Text: limitMsg}
+			}
 			p.arguments = done
 		}
 	}
+	return nil
 }
 
 func (a *assembler) reasoningDelta(event map[string]any) error {
@@ -415,7 +432,7 @@ func (a *assembler) feed(event map[string]any) (bool, error) {
 	case strings.Contains(kind, "output_text.delta"):
 		return false, a.textDelta(event)
 	case strings.Contains(kind, "function_call"), strings.Contains(kind, "custom_tool_call_input"):
-		a.call(event, kind)
+		return false, a.call(event, kind)
 	case strings.Contains(kind, "reasoning") && strings.Contains(kind, "delta"):
 		return false, a.reasoningDelta(event)
 	}

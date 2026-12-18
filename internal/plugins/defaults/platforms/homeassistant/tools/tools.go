@@ -40,9 +40,14 @@ const (
 
 // Validation patterns for entity IDs and service/domain names.
 var (
-	entityID    = regexp.MustCompile(`^[a-z_][a-z0-9_]*\.[a-z0-9_]+$`)
-	serviceName = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
+	entityID    = lazyRegexp(`^[a-z_][a-z0-9_]*\.[a-z0-9_]+$`)
+	serviceName = lazyRegexp(`^[a-z][a-z0-9_]*$`)
 )
+
+// lazyRegexp returns an accessor that compiles expr on first use and returns the same regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 // Domains blocked because their services execute host commands or scripts.
 var blocked = []string{"command_line", "hassio", "pyscript", "python_script", "rest_command", "shell_command"}
@@ -52,8 +57,8 @@ var indirect = []string{"area_id", "device_id", "floor_id", "label_id"}
 
 // Domains that operate without an entity target, and generic script services.
 var (
-	entityless = map[string]bool{"notify": true, "persistent_notification": true}
-	scripting  = map[string]bool{"turn_on": true, "turn_off": true, "toggle": true, "reload": true}
+	entityless = []string{"notify", "persistent_notification"}
+	scripting  = []string{"turn_on", "turn_off", "toggle", "reload"}
 )
 
 // Hint returned when entity access controls reject a service call.
@@ -326,9 +331,9 @@ func (h home) oversteps(domain, service string, payload map[string]any) string {
 	delete(entities, "none")
 	if len(entities) == 0 {
 		switch {
-		case entityless[domain]:
+		case slices.Contains(entityless, domain):
 			return ""
-		case domain == "script" && !scripting[service]:
+		case domain == "script" && !slices.Contains(scripting, service):
 			// Calling script.<name> directly targets that script entity.
 			entities = map[string]bool{"script." + service: true}
 		default:
@@ -737,7 +742,7 @@ func (r *registrant) state(ctx context.Context, call *tools.Call) string {
 	switch {
 	case id == "":
 		return failed("Missing required parameter: entity_id")
-	case !entityID.MatchString(id):
+	case !entityID().MatchString(id):
 		return failed("Invalid entity_id format: %s", id)
 	}
 	h, err := settled(call.Env.Config)
@@ -769,15 +774,15 @@ func (r *registrant) service(ctx context.Context, call *tools.Call) string {
 	switch {
 	case domain == "" || service == "":
 		return failed("Missing required parameters: domain and service")
-	case !serviceName.MatchString(domain):
+	case !serviceName().MatchString(domain):
 		return failed("Invalid domain format: %q", domain)
-	case !serviceName.MatchString(service):
+	case !serviceName().MatchString(service):
 		return failed("Invalid service format: %q", service)
 	case slices.Contains(blocked, domain):
 		return failed("Service domain '%s' is blocked for security. Blocked domains: %s", domain, strings.Join(blocked, ", "))
 	}
 	id, _ := call.Args["entity_id"].(string)
-	if id != "" && !entityID.MatchString(id) {
+	if id != "" && !entityID().MatchString(id) {
 		return failed("Invalid entity_id format: %s", id)
 	}
 	// Accept data as either a JSON object or a JSON-encoded string.

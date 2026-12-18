@@ -3,36 +3,43 @@ package strs
 import (
 	"regexp"
 	"strings"
+	"sync"
 	"unicode/utf8"
 )
 
-// unmarking strips markdown formatting (rules, headings, fences, code spans, links, images, emphasis, strikethrough, and extra blank lines)
-// while preserving quote, list, and checkbox structure.
-var unmarking = []struct {
+// unmark is one markdown stripping step: a pattern and its replacement.
+type unmark struct {
 	pattern *regexp.Regexp
 	with    string
-}{
-	{regexp.MustCompile(`(?m)^\s{0,3}(?:[-_]\s*){3,}$`), ""},
-	{regexp.MustCompile(`(?m)^\s{0,3}(?:\*\s*){3}\s*$`), ""},
-	{regexp.MustCompile(`(?m)^\s{0,3}#{1,6}\s+`), ""},
-	{regexp.MustCompile("(```+|~~~+)"), ""},
-	{regexp.MustCompile("`([^`]*)`"), "$1"},
-	{regexp.MustCompile(`!\[([^\]]*)\]\([^)]*\)`), "$1"},
-	{regexp.MustCompile(`\[([^\]]+)\]\([^)]*\)`), "$1"},
-	{regexp.MustCompile(`\*\*\*([^*]+)\*\*\*`), "$1"},
-	{regexp.MustCompile(`(^|\W)___([^_]+)___(\W|$)`), "$1$2$3"},
-	{regexp.MustCompile(`\*\*([^*]+)\*\*`), "$1"},
-	{regexp.MustCompile(`(^|\W)__([^_]+)__(\W|$)`), "$1$2$3"},
-	{regexp.MustCompile(`\*([^\s*][^*]*?[^\s*])\*`), "$1"},
-	{regexp.MustCompile(`(^|\W)_([^_\n]+)_(\W|$)`), "$1$2$3"},
-	{regexp.MustCompile(`~~([^~]+)~~`), "$1"},
-	{regexp.MustCompile(`\n{3,}`), "\n\n"},
 }
+
+// unmarking strips markdown formatting (rules, headings, fences, code spans, links, images, emphasis, strikethrough, and extra blank lines)
+// while preserving quote, list, and checkbox structure. The steps are compiled on first use.
+var unmarking = sync.OnceValue(func() []unmark {
+	return []unmark{
+		{regexp.MustCompile(`(?m)^\s{0,3}(?:[-_]\s*){3,}$`), ""},
+		{regexp.MustCompile(`(?m)^\s{0,3}(?:\*\s*){3}\s*$`), ""},
+		{regexp.MustCompile(`(?m)^\s{0,3}#{1,6}\s+`), ""},
+		{regexp.MustCompile("(```+|~~~+)"), ""},
+		{regexp.MustCompile("`([^`]*)`"), "$1"},
+		{regexp.MustCompile(`!\[([^\]]*)\]\([^)]*\)`), "$1"},
+		{regexp.MustCompile(`\[([^\]]+)\]\([^)]*\)`), "$1"},
+		{regexp.MustCompile(`\*\*\*([^*]+)\*\*\*`), "$1"},
+		{regexp.MustCompile(`(^|\W)___([^_]+)___(\W|$)`), "$1$2$3"},
+		{regexp.MustCompile(`\*\*([^*]+)\*\*`), "$1"},
+		{regexp.MustCompile(`(^|\W)__([^_]+)__(\W|$)`), "$1$2$3"},
+		{regexp.MustCompile(`\*([^\s*][^*]*?[^\s*])\*`), "$1"},
+		{regexp.MustCompile(`(^|\W)_([^_\n]+)_(\W|$)`), "$1$2$3"},
+		{regexp.MustCompile(`~~([^~]+)~~`), "$1"},
+		{regexp.MustCompile(`\n{3,}`), "\n\n"},
+	}
+})
 
 // Unmarked strips markdown syntax while preserving text and line structure. Two passes handle adjacent emphasis spans that share a boundary.
 func Unmarked(markdown string) string {
+	steps := unmarking()
 	for range 2 {
-		for _, step := range unmarking {
+		for _, step := range steps {
 			markdown = step.pattern.ReplaceAllString(markdown, step.with)
 		}
 	}

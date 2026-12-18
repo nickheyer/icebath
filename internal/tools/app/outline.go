@@ -35,7 +35,7 @@ func Outline(value any, width int, look theme.Theme) []string {
 
 // Arguments formats raw JSON tool arguments into readable rows, caching the layout by width and theme.
 func Arguments(raw string, width int, look theme.Theme) []string {
-	key := basis{kind: kindArguments, width: width, look: look.ID(), text: maphash.String(seed, raw), sizes: [3]int{len(raw)}}
+	key := basis{kind: kindArguments, width: width, look: look.ID(), text: maphash.String(seed(), raw), sizes: [3]int{len(raw)}}
 	if rows, ok := arguments.get(key); ok {
 		return rows
 	}
@@ -177,7 +177,7 @@ func (o *outliner) inline(items []any, width int) (string, bool) {
 		if !ok || strings.Contains(text, "\n") {
 			return "", false
 		}
-		texts[i] = text
+		texts[i] = render.CleanLine(text)
 	}
 	line := strings.Join(texts, ", ")
 	return line, len(items) > 0 && ansi.StringWidth(line) <= width
@@ -207,7 +207,7 @@ func (o *outliner) table(items []any, depth int) bool {
 			if !ok {
 				return false
 			}
-			cells[i] = append(cells[i], strs.Line(text))
+			cells[i] = append(cells[i], render.CleanLine(text))
 		}
 	}
 	cols := make([]render.Column, len(keys))
@@ -252,7 +252,7 @@ func lines(text string) []string {
 
 // label converts a snake_case or camelCase field key into a capitalized phrase (e.g., "Created at").
 func label(key string) string {
-	key = ansi.Strip(key)
+	key = render.CleanLine(key)
 	var words []string
 	var word []rune
 	runes := []rune(key)

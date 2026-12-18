@@ -522,3 +522,36 @@ func TestFeishuWebhook(t *testing.T) {
 		}
 	}
 }
+
+// TestFeishuTables verifies reaction names map both ways, card button styles, document upload types and the permanent error codes.
+func TestFeishuTables(t *testing.T) {
+	if names := emojiOf(); names["THUMBSUP"] != "\U0001F44D" || names["CheckMark"] != "✅" || len(names) != len(emojiTypes()) {
+		t.Errorf("emojiOf() THUMBSUP = %q, CheckMark = %q, %d names for %d emoji", names["THUMBSUP"], names["CheckMark"], len(names),
+			len(emojiTypes()))
+	}
+	if name, ok := emojiName("\U0001F44D"); !ok || name != "THUMBSUP" {
+		t.Errorf("emojiName(thumbs up) = %q, %t", name, ok)
+	}
+	if made := card("hi", [][]gateway.Button{{{Label: "Go", Data: "go", Style: gateway.ButtonGo}}}); !strings.Contains(made, `"type":"primary_filled"`) {
+		t.Errorf("card button = %s, want type primary_filled", made)
+	}
+	if kinds := documents(); kinds[".docx"] != "doc" || kinds[".pptx"] != "ppt" || kinds[".txt"] != "" {
+		t.Errorf("documents() = %v", kinds)
+	}
+	for _, c := range []struct {
+		err         error
+		refused     bool
+		gone        bool
+		description string
+	}{
+		{settled(&apiError{Code: 230006}), true, false, "settled(230006)"},
+		{settled(&apiError{Code: 1}), false, false, "settled(1)"},
+		{settledSend(&apiError{Code: 230035}), true, true, "settledSend(230035)"},
+		{settledSend(&apiError{Code: 230006}), true, false, "settledSend(230006)"},
+	} {
+		refusal, refused := c.err.(*gateway.Refusal)
+		if refused != c.refused || refused && refusal.Gone != c.gone {
+			t.Errorf("%s = %#v, want refused %t, gone %t", c.description, c.err, c.refused, c.gone)
+		}
+	}
+}

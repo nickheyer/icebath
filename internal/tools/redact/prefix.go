@@ -2,9 +2,10 @@ package redact
 
 import (
 	"fmt"
-	"regexp"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"unicode"
 	"unicode/utf8"
@@ -80,11 +81,13 @@ type Shape struct {
 }
 
 // Query and form parameter names for opaque credentials, OAuth codes, or signatures.
-var sensitiveParams = map[string]bool{
-	"access_token": true, "refresh_token": true, "id_token": true, "token": true, "api_key": true, "apikey": true, "client_secret": true,
-	"password": true, "auth": true, "jwt": true, "session": true, "secret": true, "key": true, "code": true, "signature": true,
-	"x-amz-signature": true, "x-goog-signature": true, "sig": true, "usertoken": true,
-}
+var sensitiveParams = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{
+		"access_token": true, "refresh_token": true, "id_token": true, "token": true, "api_key": true, "apikey": true, "client_secret": true,
+		"password": true, "auth": true, "jwt": true, "session": true, "secret": true, "key": true, "code": true, "signature": true,
+		"x-amz-signature": true, "x-goog-signature": true, "sig": true, "usertoken": true,
+	}
+})
 
 // Compile options for all prefix matchers: Go RE2 syntax with ExplicitCapture so added patterns cannot shift group indices.
 const prefixOptions = regexp2.RE2 | regexp2.ExplicitCapture
@@ -129,21 +132,24 @@ type prefixes struct {
 // Active prefix matcher updated by Refresh; nil before first Refresh.
 var inForceMatcher atomic.Pointer[prefixes]
 
-// Built-in prefix matcher active before any Refresh call.
-var carriedMatcher = func() *prefixes {
+// Built-in prefix matcher active before any Refresh call, compiled on first use.
+var carriedMatcher = sync.OnceValue(func() *prefixes {
 	p, err := buildPrefixes(prefixPatterns, 0, nil)
 	if err != nil {
 		panic("redact: built-in token patterns failed to compile: " + err.Error())
 	}
 	return p
-}()
+})
 
-// inForce returns the currently active prefix matcher.
+// inForce returns the currently active prefix matcher, completing first the first refresh of a host that refreshes lazily (Lazily).
 func inForce() *prefixes {
+	if r := waiting.Load(); r != nil {
+		r.ready()
+	}
 	if p := inForceMatcher.Load(); p != nil {
 		return p
 	}
-	return carriedMatcher
+	return carriedMatcher()
 }
 
 // joinPrefixes compiles the built-in patterns, the shapes plugins declare and the accepted added patterns into the active matcher,
@@ -221,7 +227,7 @@ func joinPrefixes(declared []Shape, added []string) (undeclared, refused []strin
 		}
 		if p, err = buildPrefixes(patterns, len(patterns)-len(base), heads); err != nil {
 			if p, err = buildPrefixes(base, 0, heads); err != nil {
-				p = carriedMatcher
+				p = carriedMatcher()
 			}
 		}
 	}
@@ -235,7 +241,11 @@ func joinPrefixes(declared []Shape, added []string) (undeclared, refused []strin
 		}
 	}
 	if len(forms) > 0 {
-		if held.addresses, err = regexp2.Compile(pyCase(strings.Join(forms, "|")), regexp2.IgnoreCase); err != nil {
+		grouped := make([]string, len(forms))
+		for i, form := range forms {
+			grouped[i] = addressGroup(form)
+		}
+		if held.addresses, err = regexp2.Compile(pyCase(strings.Join(grouped, "|")), regexp2.IgnoreCase); err != nil {
 			// Forms that each compile do not compile together: none is in force, and each is listed as refused.
 			held.addresses = nil
 			for i, shape := range declared {
@@ -249,8 +259,9 @@ func joinPrefixes(declared []Shape, added []string) (undeclared, refused []strin
 	return undeclared, refused
 }
 
-// addressable validates a declared URL form: it compiles the way the forms are matched, and has exactly the two groups the mask
-// reads, the part that stays and the secret.
+// addressable validates a declared URL form: it compiles the way the forms are matched, has exactly the two groups the mask reads, the
+// part that stays and the secret, both unnamed so they keep the order they are written in, and stays closed inside the group it is
+// matched in beside the other forms.
 func addressable(expr string) string {
 	alone, err := regexp2.Compile(pyCase(expr), regexp2.IgnoreCase)
 	if err != nil {
@@ -259,7 +270,22 @@ func addressable(expr string) string {
 	if groups := len(alone.GetGroupNumbers()) - 1; groups != 2 {
 		return fmt.Sprintf("Has %d groups; an address has two, the part that stays readable and the secret.", groups)
 	}
+	for at, name := range alone.GetGroupNames() {
+		if name != strconv.Itoa(at) {
+			return fmt.Sprintf("Names a group (%s); an address has two unnamed groups, the part that stays readable and the secret.", name)
+		}
+	}
+	joined, err := regexp2.Compile(pyCase(addressGroup(expr)+`(?<`+joinedEnd+`>)`), regexp2.IgnoreCase)
+	if err != nil || !slices.Contains(joined.GetGroupNames(), joinedEnd) || len(joined.GetGroupNumbers())-1 != 3 {
+		return "Leaves an unclosed character class, comment, or free-spacing mode when joined with the other addresses."
+	}
 	return ""
+}
+
+// addressGroup wraps one declared URL form in a group of its own, so an inline option the form sets ends with the form and never reaches
+// the forms matched beside it.
+func addressGroup(expr string) string {
+	return `(?:` + expr + `)`
 }
 
 // shaped runs the declared maskers of one stage over text.
@@ -297,14 +323,19 @@ const joinedEnd = "icebathJoinedEnd"
 // joinable validates that an extension pattern compiles cleanly, stays closed when joined,
 // captures no groups, starts with >=2 literal characters, groups alternations, and avoids nested unbounded repetition.
 func joinable(expr string) string {
-	alone, err := regexp2.Compile(expr, prefixOptions)
+	narrow := narrowRE2(expr, prefixOptions)
+	alone, err := regexp2.Compile(narrow, prefixOptions)
 	if err != nil {
+		// The refusal quotes the pattern as it was written.
+		if _, written := regexp2.Compile(expr, prefixOptions); written != nil {
+			err = written
+		}
 		return "Invalid regular expression: " + err.Error() + "."
 	}
 	if names := alone.GetGroupNames(); len(names) > 1 {
 		return fmt.Sprintf("Captures a group (%s), which could collide with another pattern's group or backreference.", names[1])
 	}
-	joined, err := regexp2.Compile(`(?:`+expr+`)`+trailingGuard(expr)+`(?<`+joinedEnd+`>)`, prefixOptions)
+	joined, err := regexp2.Compile(`(?:`+narrow+`)`+trailingGuard(expr)+`(?<`+joinedEnd+`>)`, prefixOptions)
 	if err != nil || !slices.Contains(joined.GetGroupNames(), joinedEnd) {
 		return "Pattern leaves an unclosed character class, comment, or free-spacing mode when joined."
 	}
@@ -321,14 +352,15 @@ func joinable(expr string) string {
 }
 
 // buildPrefixes compiles all prefix matcher variants from the built-in and declared patterns followed by added extension patterns.
-// heads are the leading literals of the declared shapes that mask even when glued to a longer name.
+// heads are the leading literals of the declared shapes that mask even when glued to a longer name. Each pattern is compiled through
+// narrowRE2, so a class it holds is never walked rune by rune.
 func buildPrefixes(patterns []string, added int, heads []string) (*prefixes, error) {
 	p := &prefixes{patterns: patterns, added: added, heads: heads, alone: map[rune][]*regexp2.Regexp{}}
 	carried := len(patterns) - added
 	var branches, strict []string
 	for i, pattern := range patterns {
 		p.literals = append(p.literals, literal(pattern))
-		branch := `(?:` + pattern + `)`
+		branch := `(?:` + narrowRE2(pattern, prefixOptions) + `)`
 		if i >= carried {
 			branch = `(?<` + addedGroup + `>` + branch + `)`
 		}
@@ -372,6 +404,7 @@ func buildPrefixes(patterns []string, added int, heads []string) (*prefixes, err
 
 // gluedBody builds an alternation that also matches tokens prefixed by '-' or '_' (filtered later by gluedIdentifier).
 // Branches sharing an unquantified first literal rune are factored by that character for performance without changing match order.
+// The factored rune is written as the pattern wrote it, where it already stood for itself.
 func gluedBody(patterns []string, carried int) string {
 	var firsts []string
 	groups := map[string][]string{}
@@ -383,7 +416,7 @@ func gluedBody(patterns []string, carried int) string {
 			_, size := utf8.DecodeRuneInString(pattern)
 			first, rest = pattern[:size], pattern[size:]
 		}
-		branch := `(?:` + rest + `)`
+		branch := `(?:` + narrowRE2(rest, prefixOptions) + `)`
 		if i >= carried {
 			branch = `(?<` + addedGroup + `>` + branch + `)`
 		}
@@ -399,7 +432,7 @@ func gluedBody(patterns []string, carried int) string {
 	}
 	var alternatives []string
 	for _, first := range firsts {
-		alternatives = append(alternatives, regexp2.Escape(first)+`(?:`+strings.Join(groups[first], "|")+`)`)
+		alternatives = append(alternatives, first+`(?:`+strings.Join(groups[first], "|")+`)`)
 	}
 	return `(?<![A-Za-z0-9])(?:` + strings.Join(append(alternatives, lone...), "|") + `)`
 }
@@ -676,11 +709,11 @@ func Strict(text string) (starts, ends []int) {
 }
 
 // Whole-string matcher for genericSK.
-var genericToken = regexp.MustCompile(`^(?:` + genericSK + `)$`)
+var genericToken = compiled(`^(?:` + genericSK + `)$`)
 
 // Generic reports whether the entire token matches genericSK (exempted for word slugs by the URL guard).
 func Generic(token string) bool {
-	return genericToken.MatchString(token)
+	return genericToken().MatchString(token)
 }
 
 // Query masks sensitive k=v pairs in an '&'-separated query or form body with "***".
@@ -690,7 +723,7 @@ func Query(query string) string {
 	}
 	pairs := strings.Split(query, "&")
 	for i, pair := range pairs {
-		if key, _, ok := strings.Cut(pair, "="); ok && sensitiveParams[strings.ToLower(key)] {
+		if key, _, ok := strings.Cut(pair, "="); ok && sensitiveParams()[strings.ToLower(key)] {
 			pairs[i] = key + "=***"
 		}
 	}

@@ -21,7 +21,7 @@ import (
 )
 
 // kind is the extension protocol identifier for tools.
-var kind = extensions.KindOf(&protocolv1.Tool{})
+var kind = sync.OnceValue(func() string { return extensions.KindOf(&protocolv1.Tool{}) })
 
 // checkLimit is the timeout for extension tool availability checks.
 const checkLimit = 5 * time.Second
@@ -133,7 +133,7 @@ func toolDef(guest *extensions.Guest, item extensions.Item[*protocolv1.Tool]) to
 			return true
 		}
 		var ready protocolv1.Ready
-		err := guest.Call(context.Background(), kind, item.Key, &protocolv1.ToolCheck{}, &ready, checkLimit)
+		err := guest.Call(context.Background(), kind(), item.Key, &protocolv1.ToolCheck{}, &ready, checkLimit)
 		return err == nil && ready.GetOk()
 	}
 	def.Lacks = func(env *tools.Env) string {
@@ -158,7 +158,7 @@ func toolDef(guest *extensions.Guest, item extensions.Item[*protocolv1.Tool]) to
 			cwd = call.Env.Cwd
 		}
 		var answer protocolv1.ToolResult
-		err := guest.Call(extensions.ForSession(ctx, call.SessionID), kind, item.Key, &protocolv1.ToolRun{Args: args, Call: call.ToolCallID, Session: call.SessionID, Cwd: cwd}, &answer,
+		err := guest.Call(extensions.ForSession(ctx, call.SessionID), kind(), item.Key, &protocolv1.ToolRun{Args: args, Call: call.ToolCallID, Session: call.SessionID, Cwd: cwd}, &answer,
 			timeout)
 		if err != nil {
 			return tools.ErrorResult(err)

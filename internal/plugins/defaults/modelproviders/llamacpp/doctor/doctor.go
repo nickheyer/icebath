@@ -52,8 +52,27 @@ func (c checks) Checks(cfg *config.Config) []doctor.Check {
 	}
 }
 
-// Minimum NVIDIA driver major version required for each CUDA major version.
-var cudaDrivers = map[int]int{13: 580, 12: 525}
+// cudaDriver returns the minimum NVIDIA driver major version required for a CUDA major version, or 0 for an unknown one.
+func cudaDriver(cuda int) int {
+	switch cuda {
+	case 13:
+		return 580
+	case 12:
+		return 525
+	}
+	return 0
+}
+
+// cudaMajor returns the CUDA major version an engine backend is built for, or 0 for a backend that does not use CUDA.
+func cudaMajor(backend string) int {
+	switch backend {
+	case "cuda":
+		return 13
+	case "cuda12":
+		return 12
+	}
+	return 0
+}
 
 // graphics checks GPU compatibility, installed CUDA driver requirements, and whether configured backend settings leave GPUs unused.
 func (c checks) graphics(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
@@ -61,7 +80,7 @@ func (c checks) graphics(_ context.Context, cfg *config.Config) ([]doctor.Findin
 	installed := c.engine.Installed()
 	var out []doctor.Finding
 	for _, pick := range installed {
-		want := map[string]int{"cuda": 13, "cuda12": 12}[pick.Backend.Name]
+		want := cudaMajor(pick.Backend.Name)
 		if want == 0 {
 			continue
 		}
@@ -70,7 +89,7 @@ func (c checks) graphics(_ context.Context, cfg *config.Config) ([]doctor.Findin
 				continue
 			}
 			driver := cmp.Or(gpu.DriverTitle(), "The driver")
-			fix := fmt.Sprintf("Install NVIDIA driver %d or newer from nvidia.com for CUDA %d support.", cudaDrivers[want], want)
+			fix := fmt.Sprintf("Install NVIDIA driver %d or newer from nvidia.com for CUDA %d support.", cudaDriver(want), want)
 			if want == 13 && gpu.CUDAMajor() == 12 {
 				fix += " Until then the CUDA 12 engine runs on this driver: install it in /llamacpp."
 			}

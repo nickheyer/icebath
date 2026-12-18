@@ -72,7 +72,13 @@ type clip struct {
 // Maximum wait for the player to consume the next live chunk before aborting playback.
 const chunkWait = 30 * time.Second
 
-var errFull = errors.New("audio chunk queue stayed full for " + chunkWait.String())
+// errFull reports that the player did not take the next live chunk within chunkWait.
+var errFull error = queueFull{}
+
+// queueFull is the type of errFull. Its message names chunkWait.
+type queueFull struct{}
+
+func (queueFull) Error() string { return "audio chunk queue stayed full for " + chunkWait.String() }
 
 // speak synthesizes text using the given profile and passes each clip to each as streaming starts.
 func (b *backend) speak(ctx context.Context, profile, text string, live bool, each func(c *clip)) error {

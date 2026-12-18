@@ -11,6 +11,27 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
 )
 
+// profileHolds implements ProfileStore over config for tests, recording Hold calls and refusing when refuse is set.
+type profileHolds struct {
+	cfg    *config.Config
+	calls  int
+	held   [][]string
+	refuse error
+}
+
+func (p *profileHolds) Names() ([]string, error) { return p.cfg.Profiles(), nil }
+
+func (p *profileHolds) Exists(name string) bool { return p.cfg.Exists(name) }
+
+func (p *profileHolds) Hold(names []string, _ string, _ bool, work func() error) (int, error) {
+	p.calls++
+	p.held = append(p.held, slices.Clone(names))
+	if p.refuse != nil {
+		return 0, p.refuse
+	}
+	return 0, work()
+}
+
 // planHost creates a Backup instance backed by a temporary config directory.
 func planHost(t *testing.T) *Backup {
 	t.Helper()
@@ -18,7 +39,7 @@ func planHost(t *testing.T) *Backup {
 	t.Setenv(config.ManagedDirEnv, filepath.Join(dir, "managed"))
 	t.Setenv(config.ManagedSystemEnv, "")
 	cfg := config.New(dir)
-	b := New(cfg, nil, nil)
+	b := New(cfg, &profileHolds{cfg: cfg}, nil)
 	if err := cfg.Load(); err != nil {
 		t.Fatal(err)
 	}
@@ -133,6 +154,8 @@ func TestPlanLeavesEmergencyCopiesOut(t *testing.T) {
 		"state.db" + emergencyInfix + moment + ".partial":          false,
 		"state.db" + emergencyInfix + moment + ".partial-wal":      false,
 		"boards/main/kanban.db" + emergencyInfix + moment + ".bak": false,
+		"state.db" + damagedInfix + "20261208-063005.bak":          false,
+		"boards/main/kanban.db" + damagedInfix + moment + ".bak":   false,
 	}
 	for _, name := range slices.Sorted(maps.Keys(files)) {
 		path := filepath.Join(dir, filepath.FromSlash(name))

@@ -44,7 +44,7 @@ func (p *pool) utility(ctx context.Context, call *tools.Call, server, key string
 	if args == nil {
 		args = map[string]any{}
 	}
-	for _, u := range utilities {
+	for _, u := range utilities() {
 		if u.key == key && len(u.required) > 0 && !present(args[u.required[0]]) {
 			return failure(fmt.Sprintf("Missing required parameter '%s'", u.required[0]))
 		}

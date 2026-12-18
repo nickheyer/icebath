@@ -54,6 +54,8 @@ func transposeRVV(dst, src *int32, n int)
 func dequant32RVV(coef *int32, m *uint8, n int, ls, rnd, sh, lo, hi int32)
 
 func dspInit(d *dspContext) {
+	matrix := transMatrix32()
+
 	d.addResidual8 = func(dst []uint8, stride int, coef []int32, n, shift int) {
 		addResidual8RVV(&dst[0], stride, &coef[0], n, shift)
 	}
@@ -63,7 +65,7 @@ func dspInit(d *dspContext) {
 	}
 
 	idctColsAsm = func(dst, src []int32, n int, rnd int32, shift int, lo, hi int32) {
-		idctColsRVV(&dst[0], &src[0], &transMatrix32[0][0], n, 32*(32/n), shift,
+		idctColsRVV(&dst[0], &src[0], &matrix[0][0], n, 32*(32/n), shift,
 			rnd, lo, hi)
 	}
 

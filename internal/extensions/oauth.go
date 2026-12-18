@@ -15,7 +15,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -48,11 +47,11 @@ const (
 )
 
 var (
-	oauthIDPattern   = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
-	oauthEnvPattern  = regexp.MustCompile(`^[A-Z][A-Z0-9_]*$`)
-	oauthHostPattern = regexp.MustCompile(`^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z](?:[a-z0-9-]*[a-z0-9])?$`)
+	oauthIDPattern   = lazyRegexp(`^[a-z0-9][a-z0-9-]*$`)
+	oauthEnvPattern  = lazyRegexp(`^[A-Z][A-Z0-9_]*$`)
+	oauthHostPattern = lazyRegexp(`^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z](?:[a-z0-9-]*[a-z0-9])?$`)
 	// A redirect path starts with a slash and has no empty, "." or ".." segment, which clients and servers rewrite.
-	oauthPathPattern = regexp.MustCompile(`^/[A-Za-z0-9._~/-]*$`)
+	oauthPathPattern = lazyRegexp(`^/[A-Za-z0-9._~/-]*$`)
 )
 
 // Token endpoint error codes that mean the grant is gone for good, and those that mean the client itself is refused.
@@ -154,10 +153,14 @@ func (m *Manifest) oauthProblems() []string {
 	var problems []string
 	declared := m.Readable()
 	seen := map[string]bool{}
+	idPattern := oauthIDPattern()
+	envPattern := oauthEnvPattern()
+	hostPattern := oauthHostPattern()
+	pathPattern := oauthPathPattern()
 	for i, c := range m.OAuth {
 		where := fmt.Sprintf("oauth[%d]", i)
 		add := func(problem string) { problems = append(problems, where+"."+problem) }
-		if !oauthIDPattern.MatchString(c.ID) {
+		if !idPattern.MatchString(c.ID) {
 			add(fmt.Sprintf("id %q must be lowercase letters, digits, and dashes", c.ID))
 		} else if seen[c.ID] {
 			add(fmt.Sprintf("id %q is declared twice", c.ID))
@@ -171,10 +174,10 @@ func (m *Manifest) oauthProblems() []string {
 		if len(c.Scopes) == 0 || slices.ContainsFunc(c.Scopes, func(scope string) bool { return strings.TrimSpace(scope) == "" }) {
 			add("scopes must be a list of scope names")
 		}
-		if !oauthEnvPattern.MatchString(c.ClientIDEnv) {
+		if !envPattern.MatchString(c.ClientIDEnv) {
 			add(fmt.Sprintf("client_id_env %q must be an upper-case environment variable name", c.ClientIDEnv))
 		}
-		if c.ClientSecretEnv != "" && !oauthEnvPattern.MatchString(c.ClientSecretEnv) {
+		if c.ClientSecretEnv != "" && !envPattern.MatchString(c.ClientSecretEnv) {
 			add(fmt.Sprintf("client_secret_env %q must be an upper-case environment variable name", c.ClientSecretEnv))
 		}
 		for _, name := range []string{c.ClientIDEnv, c.ClientSecretEnv} {
@@ -182,7 +185,7 @@ func (m *Manifest) oauthProblems() []string {
 				add(name + " must be declared under needs or optional")
 			}
 		}
-		if len(c.Hosts) == 0 || slices.ContainsFunc(c.Hosts, func(h string) bool { return !oauthHostPattern.MatchString(h) }) {
+		if len(c.Hosts) == 0 || slices.ContainsFunc(c.Hosts, func(h string) bool { return !hostPattern.MatchString(h) }) {
 			add("hosts must list lower-case DNS host names without scheme, port, path, or IP address")
 		}
 		if c.separator() != " " && c.separator() != "," {
@@ -191,7 +194,7 @@ func (m *Manifest) oauthProblems() []string {
 		if c.RedirectPort != 0 && (c.RedirectPort < 1024 || c.RedirectPort > 65535) {
 			add("redirect_port must be a port number from 1024 to 65535")
 		}
-		if p := c.path(); !oauthPathPattern.MatchString(p) || strings.Contains(p, "//") || slices.ContainsFunc(strings.Split(p, "/")[1:],
+		if p := c.path(); !pathPattern.MatchString(p) || strings.Contains(p, "//") || slices.ContainsFunc(strings.Split(p, "/")[1:],
 			func(segment string) bool { return segment == "." || segment == ".." }) {
 			add("redirect_path must be a URL path starting with / with no empty, . or .. segments")
 		}

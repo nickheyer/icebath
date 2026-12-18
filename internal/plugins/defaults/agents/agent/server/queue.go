@@ -10,6 +10,7 @@ import (
 
 	"github.com/rs/zerolog/log"
 
+	"github.com/nickheyer/icebath/v2/internal/sessions/authority"
 	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
 	"github.com/nickheyer/icebath/v2/pkg/pasted"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -385,8 +386,8 @@ func (a *Agent) releaseQueue(id string) (string, []*agentv1.Pending, error) {
 	})
 }
 
-// ClearQueue removes all listed pending items and settles their ledger rows.
-func (a *Agent) ClearQueue(_ context.Context, id string) (string, error) {
+// ClearQueue removes all listed pending items, waits for their ledger cancellations, and clears any leftover queued rows when idle.
+func (a *Agent) ClearQueue(ctx context.Context, id string) (string, error) {
 	note, _, err := a.onQueue(id, func(r *run, listed []*agentv1.Pending) (string, error) {
 		if len(listed) == 0 {
 			return "No messages are waiting.", nil
@@ -398,7 +399,27 @@ func (a *Agent) ClearQueue(_ context.Context, id string) (string, error) {
 		r.publishQueue()
 		return "Took out " + strs.Count(len(listed), "waiting message") + ".", nil
 	})
-	return note, err
+	if err != nil {
+		return "", err
+	}
+	if r := a.here(id); r != nil {
+		_ = r.ledger.settled(ctx)
+		r.mu.Lock()
+		idle := !r.busy
+		r.mu.Unlock()
+		if idle {
+			if store, err := a.store(); err == nil {
+				if pending, err := store.Ledger().List(ctx, id, true); err == nil {
+					for _, row := range pending {
+						if row.Status == authority.AdmissionQueued {
+							cancelRow(ctx, store, id, row.ID)
+						}
+					}
+				}
+			}
+		}
+	}
+	return note, nil
 }
 
 // EditQueued updates the text of 1-based waiting message n.
@@ -465,17 +486,12 @@ func (a *Agent) leave(r *run) {
 	}
 	r.queue = going
 	r.publishQueue()
-	if a.async != nil {
-		a.async.giveBack(owed)
-	}
+	a.async.giveBack(owed)
 	if len(kept) == 0 {
 		return
 	}
 	id := r.sessionID()
 	a.mu.Lock()
-	if a.left == nil {
-		a.left = map[string][]queued{}
-	}
 	a.left[id] = append(a.left[id], kept...)
 	again := a.runs[id]
 	a.mu.Unlock()

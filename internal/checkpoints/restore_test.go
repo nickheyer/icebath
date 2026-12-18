@@ -486,3 +486,27 @@ func TestFoldsIsJudgedOnTheProjectAlone(t *testing.T) {
 		t.Fatal("folds = true for a project with no name with letters, want false")
 	}
 }
+
+// TestRestoreAcceptsLeadingDashAndColonNames verifies single-file restores succeed for literal filenames starting with - or :.
+func TestRestoreAcceptsLeadingDashAndColonNames(t *testing.T) {
+	s, wd := fresh(t)
+	files := []string{"-x.txt"}
+	if runtime.GOOS != "windows" {
+		files = append(files, ":y.txt")
+	} else if err := checkFile(":y.txt", wd); err != nil {
+		t.Fatalf("checkFile(:y.txt) = %v, want nil", err)
+	}
+	for _, name := range files {
+		put(t, filepath.Join(wd, name), "original "+name)
+	}
+	sha := checkpoint(t, s, wd, "special leading characters")
+	for _, name := range files {
+		put(t, filepath.Join(wd, name), "edited "+name)
+	}
+	for _, name := range files {
+		if _, err := s.Restore(wd, sha, name, false); err != nil {
+			t.Fatalf("Restore(%q): %v", name, err)
+		}
+		holding(t, filepath.Join(wd, name), "original "+name)
+	}
+}

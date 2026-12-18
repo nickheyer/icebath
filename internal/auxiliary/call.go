@@ -45,12 +45,14 @@ const (
 )
 
 // labels maps retryable provider error reasons to fallback reasons.
-var labels = map[provider.Reason]string{
-	provider.ReasonAuth: reasonAuth, provider.ReasonAuthPermanent: reasonAuth, provider.ReasonBilling: reasonPayment,
-	provider.ReasonRateLimit: reasonRateLimit, provider.ReasonUpstreamRateLimit: reasonRateLimit, provider.ReasonModelNotFound: reasonMissing,
-	provider.ReasonEntitlement: reasonModel, provider.ReasonIncomplete: reasonInvalid, provider.ReasonOverloaded: reasonOverloaded,
-	provider.ReasonServerError: reasonServer, provider.ReasonLongContextTier: reasonLongTier,
-}
+var labels = sync.OnceValue(func() map[provider.Reason]string {
+	return map[provider.Reason]string{
+		provider.ReasonAuth: reasonAuth, provider.ReasonAuthPermanent: reasonAuth, provider.ReasonBilling: reasonPayment,
+		provider.ReasonRateLimit: reasonRateLimit, provider.ReasonUpstreamRateLimit: reasonRateLimit, provider.ReasonModelNotFound: reasonMissing,
+		provider.ReasonEntitlement: reasonModel, provider.ReasonIncomplete: reasonInvalid, provider.ReasonOverloaded: reasonOverloaded,
+		provider.ReasonServerError: reasonServer, provider.ReasonLongContextTier: reasonLongTier,
+	}
+})
 
 // shapes lists request-shape failure reasons that only benefit from fallback after a parameter rung modified the request.
 var shapes = []provider.Reason{provider.ReasonFormat, provider.ReasonRoleAlternation, provider.ReasonToolMedia,
@@ -78,7 +80,12 @@ var capabilityWords = []string{"unavailable", "does not support", "doesn't suppo
 // Error substrings indicating a rejected reasoning parameter value.
 var valueWords = []string{"invalid_reasoning_effort", "unsupported value", "invalid value"}
 
-var afford = regexp.MustCompile(`(?i)can only afford\s+[0-9]`)
+var afford = lazyRegexp(`(?i)can only afford\s+[0-9]`)
+
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 // timeout represents a call deadline or stall timeout. full is true if no output arrived before timing out.
 type timeout struct {
@@ -202,6 +209,7 @@ func (c *Client) attempt(ctx context.Context, task Task, s settings, next candid
 		return done["temperature"] || done["format"] || done["floor"] || done["reasoning"] || done["max"]
 	}
 	local := next.route.Local || spec.Local
+	affordable := afford()
 	for transient, scheduled := 0, 0; ; {
 		watched := c.preCall(ctx, task, next.route, call)
 		response, err := c.stream(helping(ctx, task), client, call, window, stall, request.Progress)
@@ -248,7 +256,7 @@ func (c *Client) attempt(ctx context.Context, task Task, s settings, next candid
 			if err := sleep(ctx, min(time.Second<<(transient-1), 8*time.Second)); err != nil {
 				return Answer{}, spent(), err
 			}
-		case paymentError(err) && afford.MatchString(text) && once("afford"):
+		case paymentError(err) && affordable.MatchString(text) && once("afford"):
 			limit, ok := credentials.Affordable(text)
 			if !ok || call.MaxTokens > 0 && call.MaxTokens <= limit {
 				return Answer{}, spent(), err
@@ -524,7 +532,7 @@ func fallbackReason(err error, spent bool) string {
 	case failure.Reason == provider.ReasonTimeout:
 		return reasonTimeout
 	}
-	if label, ok := labels[failure.Reason]; ok {
+	if label, ok := labels()[failure.Reason]; ok {
 		return label
 	}
 	structured := ""

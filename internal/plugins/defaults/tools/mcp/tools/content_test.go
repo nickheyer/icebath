@@ -107,3 +107,16 @@ func TestFloodIsMaskedBeforeItIsCut(t *testing.T) {
 		t.Fatalf("short result became %q", got)
 	}
 }
+
+// TestStrayCharactersLeaveNamesAndPayloads verifies resource filenames lose control characters and backslashes, and base64 payloads
+// lose characters outside the base64 alphabet before decoding.
+func TestStrayCharactersLeaveNamesAndPayloads(t *testing.T) {
+	for uri, want := range map[string]string{"file:///tmp/a%0Ab.txt": "ab.txt", "file:///tmp/a%5Cb.txt": "ab.txt"} {
+		if got := resourceName(uri, ""); got != want {
+			t.Errorf("resourceName(%q) = %q, want %q", uri, got, want)
+		}
+	}
+	if raw, notice := (&rendering{}).decode("aGk=\n", "image"); string(raw) != "hi" || notice != "" {
+		t.Errorf("decode(aGk=\\n) = %q, %q, want hi with no notice", raw, notice)
+	}
+}

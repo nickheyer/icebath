@@ -30,19 +30,23 @@ type wasmLink struct {
 	next atomic.Int64
 }
 
-func init() {
-	self.link = &wasmLink{}
+// builtinLink returns the WASM host link, which a guest has from its first call without running Main.
+func builtinLink() link {
+	return &wasmLink{}
 }
 
-// Pinned guest buffers shared with the WASM host so GC does not collect them mid-call.
+// Pinned guest buffers shared with the WASM host so GC does not collect them mid-call. The map is made on the first pin.
 var (
 	buffersMu sync.Mutex
-	buffers   = map[uint32][]byte{}
+	buffers   map[uint32][]byte
 )
 
 func pin(buf []byte) uint32 {
 	ptr := uint32(uintptr(unsafe.Pointer(unsafe.SliceData(buf))))
 	buffersMu.Lock()
+	if buffers == nil {
+		buffers = map[uint32][]byte{}
+	}
 	buffers[ptr] = buf
 	buffersMu.Unlock()
 	return ptr
@@ -85,6 +89,9 @@ func guestCall(ptr, size uint32) uint64 {
 				return 0
 			}
 			return uint64(pin(reply))<<32 | uint64(len(reply))
+		}
+		if served == nil {
+			served = map[int64]*polled{}
 		}
 		served[id] = p
 		servedMu.Unlock()
@@ -153,9 +160,10 @@ func (l *wasmLink) notify(notice *protocolv1.Frame) {
 	}
 }
 
+// In-flight guest requests by frame id, guarded by servedMu. The map is made on the first request.
 var (
 	servedMu sync.Mutex
-	served   = map[int64]*polled{}
+	served   map[int64]*polled
 )
 
 // pollServed checks host cancellation for all in-flight guest requests.

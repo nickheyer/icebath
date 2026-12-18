@@ -142,10 +142,10 @@ func (p *page) snapshots() tea.Cmd {
 		},
 		Columns: []render.Column{{}, {Flex: 1}, {}, {}},
 		Rows: func() [][]string {
-			now := p.kit.Env.Theme
+			cur := p.kit.Env.Theme
 			rows := make([][]string, len(shown()))
 			for i, snap := range shown() {
-				rows[i] = p.snapshotCells(snap, now)
+				rows[i] = p.snapshotCells(snap, cur)
 			}
 			return rows
 		},
@@ -271,7 +271,7 @@ func (p *page) snapshotPage(id string, reread func() tea.Cmd) tea.Cmd {
 		}
 		out := []snapRow{
 			{job: &job{title: "Restore", about: "Restore all skills to this snapshot", verb: "restore",
-				run: func(l *cards.List) tea.Cmd { restore(l, ""); return nil }, lines: summary()}},
+				run: func(l *cards.List) tea.Cmd { restore(l, ""); return nil }, detail: summary}},
 			{job: &job{title: "Remove", about: "Remove this snapshot", verb: "remove", run: func(l *cards.List) tea.Cmd {
 				l.Confirm(cards.Question{Text: "Remove this snapshot? You will no longer be able to restore to it.", Verb: "Remove", Deletes: true},
 					func() tea.Cmd { return tea.Batch(p.hub.Pop(), p.removeSnapshot(id, reread)) })
@@ -302,7 +302,7 @@ func (p *page) snapshotPage(id string, reread func() tea.Cmd) tea.Cmd {
 		Primary: "hub.use",
 		Columns: []render.Column{{}, {Flex: 1}, {}},
 		Rows: func() [][]string {
-			now := p.kit.Env.Theme
+			cur := p.kit.Env.Theme
 			shown = rows()
 			cells := make([][]string, len(shown))
 			for i, r := range shown {
@@ -310,7 +310,7 @@ func (p *page) snapshotPage(id string, reread func() tea.Cmd) tea.Cmd {
 					cells[i] = []string{r.job.title, r.job.about, ""}
 					continue
 				}
-				cells[i] = changeCells(r.change, now)
+				cells[i] = changeCells(r.change, cur)
 			}
 			return cells
 		},
@@ -333,10 +333,7 @@ func (p *page) snapshotPage(id string, reread func() tea.Cmd) tea.Cmd {
 			if r := shown[i]; r.change != nil {
 				return diffLines(r.change, p.kit.Env.Theme)
 			}
-			if shown[i].job.title == "Restore" {
-				return append(append([]string(nil), summary()...), shown[i].job.about+".")
-			}
-			return append(append([]string(nil), shown[i].job.lines...), shown[i].job.about+".")
+			return shown[i].job.details()
 		},
 		Empty: func() string {
 			if loaded && failure == nil && snap == nil {

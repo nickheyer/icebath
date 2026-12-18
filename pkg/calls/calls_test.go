@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1/sessionsv1connect"
 )
 
 // TestEachClassWaitsAsItShould verifies timeout and idle-probe windows for Prompt, Long, and Stream calls.
@@ -54,7 +56,7 @@ func TestEachClassWaitsAsItShould(t *testing.T) {
 // TestTheLongCallsAreWellFormed verifies all entries in long match the expected procedure path format.
 func TestTheLongCallsAreWellFormed(t *testing.T) {
 	shape := regexp.MustCompile(`^/icebath(\.[a-z]+)+\.v1\.[A-Z][A-Za-z]*Service/[A-Z][A-Za-z]*$`)
-	for procedure := range long {
+	for procedure := range long() {
 		if !shape.MatchString(procedure) {
 			t.Errorf("invalid procedure path %q", procedure)
 		}
@@ -115,5 +117,22 @@ func TestCallsAreSaidInWords(t *testing.T) {
 	silent := (&Silent{Procedure: "/icebath.plugins.agent.v1.AgentService/Watch", Wait: 90 * time.Second}).Error()
 	if !strings.HasPrefix(silent, "Agent watch was idle for 90 seconds") {
 		t.Errorf("Silent.Error() = %q", silent)
+	}
+}
+
+// TestRestartableNamesSessionOpens verifies Restartable matches only the four session open RPCs.
+func TestRestartableNamesSessionOpens(t *testing.T) {
+	for _, procedure := range []string{
+		sessionsv1connect.SessionServiceCreateProcedure,
+		sessionsv1connect.SessionServiceBranchProcedure,
+		sessionsv1connect.SessionServiceGetProcedure,
+		sessionsv1connect.SessionServiceResolveProcedure,
+	} {
+		if !Restartable(procedure) {
+			t.Errorf("Restartable(%s) = false, want true", procedure)
+		}
+	}
+	if Restartable(sessionsv1connect.SessionServiceDeleteProcedure) {
+		t.Errorf("Restartable(%s) = true, want false", sessionsv1connect.SessionServiceDeleteProcedure)
 	}
 }

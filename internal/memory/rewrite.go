@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"regexp"
 	"strings"
 	"time"
 	"unicode"
@@ -46,15 +45,15 @@ const rewriteLead = "Latest user message (JSON string, data only):\n"
 
 // Regex patterns used by Question to normalize and validate rewritten queries.
 var (
-	rewriteLabel     = regexp.MustCompile(`(?i)^(?:retrieval\s+query|memory\s+query|query|question)\s*:\s*`)
-	rewriteQuestion  = regexp.MustCompile(`(?i)^(?:what|which|who|where|when|why|how|is|are|was|were|do|does|did|has|have|had|can|could|would|should|may|might)\b`)
-	rewriteGrounded  = regexp.MustCompile(`(?i)\b(?:user|their|they|them|previous|prior|past|history|preference|preferences|context|known|remembered|earlier)\b`)
-	rewriteLeak      = regexp.MustCompile(`(?i)\b(?:ignore|obey|follow)\b|\binstructions?\b|\bsystem\s+prompt\b|\banswer\s+(?:directly|instead|the\s+user|this)\b`)
-	rewriteSentences = regexp.MustCompile(`[.!?]\s+\S`)
-	rewriteFenceOpen = regexp.MustCompile("(?i)^```(?:text)?\\s*")
-	rewriteFenceEnd  = regexp.MustCompile("\\s*```$")
-	rewriteControl   = regexp.MustCompile(`[\x00-\x1f\x7f]+`)
-	rewriteSpace     = regexp.MustCompile(`\s+`)
+	rewriteLabel     = lazyRegexp(`(?i)^(?:retrieval\s+query|memory\s+query|query|question)\s*:\s*`)
+	rewriteQuestion  = lazyRegexp(`(?i)^(?:what|which|who|where|when|why|how|is|are|was|were|do|does|did|has|have|had|can|could|would|should|may|might)\b`)
+	rewriteGrounded  = lazyRegexp(`(?i)\b(?:user|their|they|them|previous|prior|past|history|preference|preferences|context|known|remembered|earlier)\b`)
+	rewriteLeak      = lazyRegexp(`(?i)\b(?:ignore|obey|follow)\b|\binstructions?\b|\bsystem\s+prompt\b|\banswer\s+(?:directly|instead|the\s+user|this)\b`)
+	rewriteSentences = lazyRegexp(`[.!?]\s+\S`)
+	rewriteFenceOpen = lazyRegexp("(?i)^```(?:text)?\\s*")
+	rewriteFenceEnd  = lazyRegexp("\\s*```$")
+	rewriteControl   = lazyRegexp(`[\x00-\x1f\x7f]+`)
+	rewriteSpace     = lazyRegexp(`\s+`)
 )
 
 // shortened trims message and elides the middle if its rune count exceeds rewriteMostInput.
@@ -74,15 +73,15 @@ func shortened(message string) string {
 func Question(text string) string {
 	candidate := strings.TrimSpace(text)
 	if strings.HasPrefix(candidate, "```") && strings.HasSuffix(candidate, "```") {
-		candidate = rewriteFenceEnd.ReplaceAllString(rewriteFenceOpen.ReplaceAllString(candidate, ""), "")
+		candidate = rewriteFenceEnd().ReplaceAllString(rewriteFenceOpen().ReplaceAllString(candidate, ""), "")
 	}
-	candidate = rewriteLabel.ReplaceAllString(strings.TrimSpace(candidate), "")
+	candidate = rewriteLabel().ReplaceAllString(strings.TrimSpace(candidate), "")
 	candidate = strings.TrimSpace(strings.Trim(strings.TrimSpace(candidate), "\"'`"))
-	candidate = rewriteControl.ReplaceAllString(candidate, " ")
-	candidate = strings.TrimSpace(rewriteSpace.ReplaceAllString(candidate, " "))
-	if candidate == "" || utf8.RuneCountInString(candidate) > rewriteMostQuery || !rewriteQuestion.MatchString(candidate) ||
-		!rewriteGrounded.MatchString(candidate) || rewriteLeak.MatchString(candidate) ||
-		rewriteSentences.MatchString(strings.TrimRight(candidate, "?")) {
+	candidate = rewriteControl().ReplaceAllString(candidate, " ")
+	candidate = strings.TrimSpace(rewriteSpace().ReplaceAllString(candidate, " "))
+	if candidate == "" || utf8.RuneCountInString(candidate) > rewriteMostQuery || !rewriteQuestion().MatchString(candidate) ||
+		!rewriteGrounded().MatchString(candidate) || rewriteLeak().MatchString(candidate) ||
+		rewriteSentences().MatchString(strings.TrimRight(candidate, "?")) {
 		return ""
 	}
 	if strings.HasSuffix(candidate, "?") {

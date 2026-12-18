@@ -37,7 +37,12 @@ func Register(registry *terminal.Registry, profiles *profile.Registry, cfg *conf
 
 // Docker returns the docker or podman executable path in the profile environment, or "" if unavailable.
 func (e *Egress) Docker(cfg *config.Config) string {
-	return sandbox.Docker(cfg, e.terminal.ChildEnv(cfg, nil))
+	return sandbox.Docker(cfg, e.DockerEnv(cfg))
+}
+
+// DockerEnv returns the child environment used to invoke Docker or Podman.
+func (e *Egress) DockerEnv(cfg *config.Config) map[string]string {
+	return e.terminal.ChildEnv(cfg, nil)
 }
 
 func (registrant) Backends() []terminal.Backend { return nil }

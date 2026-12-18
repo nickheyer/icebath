@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"regexp"
 	"strings"
 	"time"
 
@@ -28,10 +27,11 @@ const (
 	workspaceLabel = "icebath-workspace"
 )
 
-// Matches task IDs scoped to a specific workspace.
-var workspaceTask = regexp.MustCompile(`:ws:([0-9a-f]{16})$`)
+// Matches task IDs scoped to a specific workspace, compiled on first use.
+var workspaceTask = lazyRegexp(`:ws:([0-9a-f]{16})$`)
 
-var workspaceDigest = regexp.MustCompile(`^[0-9a-f]{16}$`)
+// Matches a workspace digest, compiled on first use.
+var workspaceDigest = lazyRegexp(`^[0-9a-f]{16}$`)
 
 // reap removes old exited containers for the profile once per run, preserving recently stopped and idle workspace containers.
 func (r *registrant) reap(ctx context.Context, cfg *config.Config, docker engine, shared string) {
@@ -120,7 +120,7 @@ func finishedAt(ctx context.Context, docker engine, id string) (time.Time, bool)
 func idleWorkspace(ctx context.Context, docker engine, id string) bool {
 	captured := docker.query(ctx, 10*time.Second, "orphan reaper docker inspect failed", "", "inspect", "--format",
 		`{{index .Config.Labels "`+workspaceLabel+`"}}`, id)
-	return captured != nil && captured.Code == 0 && workspaceDigest.MatchString(strings.TrimSpace(captured.Stdout))
+	return captured != nil && captured.Code == 0 && workspaceDigest().MatchString(strings.TrimSpace(captured.Stdout))
 }
 
 // workspaceKey returns a deterministic task key for a workspace directory.

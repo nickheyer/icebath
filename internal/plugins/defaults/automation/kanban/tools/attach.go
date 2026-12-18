@@ -35,8 +35,15 @@ const (
 	fetchLimit = 10 * time.Minute
 )
 
+// slowDownload is the error a download ends with when it outlasts fetchLimit. Its message is built only when read.
+type slowDownload struct{}
+
+func (slowDownload) Error() string {
+	return fmt.Sprintf("the download took longer than %d minutes", int(fetchLimit.Minutes()))
+}
+
 // Error returned when a download exceeds fetchLimit.
-var errSlow = fmt.Errorf("the download took longer than %d minutes", int(fetchLimit.Minutes()))
+var errSlow error = slowDownload{}
 
 // SQLite files for a board database that must not be read or written directly by other plugins.
 var boardFiles = []string{"kanban.db", "kanban.db-wal", "kanban.db-shm"}

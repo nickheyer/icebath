@@ -21,8 +21,9 @@ func Register(cfg *config.Config, upstreams func() []config.Option) {
 						upstreams()...)
 				}},
 			{Key: Address, Title: "Address", About: "Local address and port for proxy requests.",
-				Help:    "Addresses starting with 127 are reachable only from this computer. Requests that other web pages send are refused.",
+				Help:    "Addresses starting with 127 are reachable only from this computer. Non-loopback binds require the generated access key.",
 				Default: DefaultAddress, Advanced: true},
 		},
 	}})
+	cfg.Register(config.Credentials{Variables: []config.CredentialVariable{{Name: KeyVariable, Title: "Sign-in proxy"}}})
 }

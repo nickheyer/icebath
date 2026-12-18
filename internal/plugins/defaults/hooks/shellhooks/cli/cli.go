@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -272,9 +273,11 @@ func findWebhook(cmd *cobra.Command, service hooksv1connect.HooksServiceClient, 
 	return nil, cli.Exit(1)
 }
 
-// webhookFields maps CLI field names to webhook config keys.
-var webhookFields = map[string]string{"address": shellconfig.URL, "events": shellconfig.Posted, "name": shellconfig.Name, "tools": shellconfig.Matcher,
-	"time-limit": shellconfig.Timeout, "secret": shellconfig.Secret, "secret-variable": shellconfig.SecretEnv}
+// webhookFields maps CLI field names to webhook config keys, built on first use.
+var webhookFields = sync.OnceValue(func() map[string]string {
+	return map[string]string{"address": shellconfig.URL, "events": shellconfig.Posted, "name": shellconfig.Name, "tools": shellconfig.Matcher,
+		"time-limit": shellconfig.Timeout, "secret": shellconfig.Secret, "secret-variable": shellconfig.SecretEnv}
+})
 
 func webhooks(service hooksv1connect.HooksServiceClient) *cobra.Command {
 	root := &cobra.Command{
@@ -313,7 +316,7 @@ func webhooks(service hooksv1connect.HooksServiceClient) *cobra.Command {
 			"  icebath hooks webhooks set Build secret-variable WEBHOOK_SECRET",
 		Args: cobra.ExactArgs(3),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			field, ok := webhookFields[args[1]]
+			field, ok := webhookFields()[args[1]]
 			if !ok {
 				fmt.Fprintf(cmd.OutOrStdout(), "✗ Unknown field %s. Valid fields: address, events, name, tools, time-limit, secret, secret-variable.\n", args[1])
 				return cli.Exit(1)
@@ -598,6 +601,9 @@ func printRun(out io.Writer, run *hooksv1.Run) {
 		fmt.Fprintf(out, "      ✗ Timed out after %s.\n", strs.Span(run.GetTook().AsDuration()))
 	default:
 		fmt.Fprintf(out, "      %s\n", ended(run))
+		if run.GetTruncated() {
+			fmt.Fprintln(out, "      Output was cut at 1 MB.")
+		}
 		for _, stream := range []struct{ name, text string }{{"Output", run.GetStdout()}, {"Errors", run.GetStderr()}} {
 			if text := strings.TrimSpace(stream.text); text != "" {
 				fmt.Fprintf(out, "      %s: %s\n", stream.name, text)

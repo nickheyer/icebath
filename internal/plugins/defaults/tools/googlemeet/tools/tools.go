@@ -44,11 +44,10 @@ func lacks(*tools.Env) string {
 	return "Requires browser tools enabled locally or a configured peer that supports Google Meet calls."
 }
 
-// Shared property schema for targeting a local host or peer node.
-var node = tools.Property("string", "Peer name from /peers to run the bot on, such as a host signed in to Google. "+
-	"Use auto for the sole peer that can join calls. Defaults to the local host.")
-
 func (r registrant) Tools() []tools.Def {
+	// Shared property schema for targeting a local host or peer node.
+	node := tools.Property("string", "Peer name from /peers to run the bot on, such as a host signed in to Google. "+
+		"Use auto for the sole peer that can join calls. Defaults to the local host.")
 	def := func(name, title, about, icon string, effect tools.Effect, schema map[string]any, handler tools.Handler) tools.Def {
 		return tools.Def{Name: name, Toolset: toolset, Title: title, About: about, Group: "Google Meet", Icon: icon, Schema: schema,
 			Handler: handler, Check: r.ready, Lacks: lacks, MaxResultChars: maxResult, Effect: effect, Unfocused: true,

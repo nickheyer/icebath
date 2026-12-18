@@ -6,13 +6,14 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/migrate"
 )
 
-// Matches bare N/S cron fields, which fire once at N in OpenBot rather than every S steps.
-var bareStep = regexp.MustCompile(`^\d+/\d+$`)
+// Matches bare N/S cron fields, which fire once at N in OpenBot rather than every S steps. It is compiled on first use.
+var bareStep = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^\d+/\d+$`) })
 
 // Weekday cron range (Monday through Friday).
 const weekdays = "1-5"
@@ -104,8 +105,9 @@ func cron(schedule map[string]any, zone string) (string, bool) {
 		if expression == "" {
 			return "", false
 		}
+		bare := bareStep()
 		for _, field := range strings.Fields(expression) {
-			if bareStep.MatchString(field) {
+			if bare.MatchString(field) {
 				return "", false
 			}
 		}

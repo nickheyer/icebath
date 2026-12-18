@@ -58,7 +58,7 @@ const (
 )
 
 // WebSocket close codes indicating permanent failures (e.g. bot deleted or replaced by another client).
-var fatalCloses = map[int]bool{4012: true, 4013: true, 4014: true, 4018: true, 4019: true, 4021: true}
+var fatalCloses = []int{4012, 4013, 4014, 4018, 4019, 4021}
 
 // Typing heartbeat states sent to Yuanbao.
 const (
@@ -101,8 +101,9 @@ type reply struct {
 
 // gathered buffers split incoming frames from one sender until the flush timer fires.
 type gathered struct {
-	frames [][]byte
-	timer  *time.Timer
+	arrival int64
+	frames  [][]byte
+	timer   *time.Timer
 }
 
 // roster caches a group's member list and fetch timestamp.
@@ -133,23 +134,28 @@ type bot struct {
 	// Active WebSocket connection and write mutex.
 	conn  *websocket.Conn
 	write sync.Mutex
+	// Serialize reading and rewriting held.json across timers and Close.
+	keeping sync.Mutex
 
 	mu sync.Mutex
 	// Bot account ID and source returned at sign-in.
 	id, source string
 	// Pending request/response channels keyed by frame ID.
 	pending map[string]chan reply
-	// Split incoming message frames buffered by sender and group.
+	// Split incoming message frames buffered by sender and group, numbered in arrival order.
 	gathering map[string]*gathered
+	arrivals  int64
 	rosters   map[string]roster
 	// Active typing heartbeat trackers keyed by chat ID.
 	beating map[string]*beating
 	// True once a direct chat has been recorded as the home chat.
 	homed bool
 	// Steering command names and aliases (lowercase, without leading slash).
-	steering map[string]bool
-	stop     context.CancelFunc
-	done     chan struct{}
+	steering   map[string]bool
+	closed     bool
+	stop       context.CancelFunc
+	delivering sync.WaitGroup
+	done       chan struct{}
 }
 
 func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error) {
@@ -178,6 +184,15 @@ func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error
 	b.stop = stop
 	go func() {
 		defer close(b.done)
+		// The frames an earlier connection held go to the gateway once it has admitted this one, and before any frame this one reads.
+		// A connection the gateway closes without admitting it hands over nothing and closes the socket it never read.
+		select {
+		case <-link.Admitted():
+			b.redispatch()
+		case <-running.Done():
+			conn.Close()
+			return
+		}
 		first := conn
 		err := wire.Keep(running, func(ctx context.Context) (*websocket.Conn, error) {
 			if first != nil {
@@ -286,18 +301,15 @@ func (b *bot) Close() error {
 	case <-b.done:
 	case <-time.After(5 * time.Second):
 	}
-	b.mu.Lock()
-	for _, held := range b.gathering {
-		held.timer.Stop()
-	}
-	b.mu.Unlock()
+	b.flush()
+	b.delivering.Wait()
 	return nil
 }
 
 // closedForGood wraps fatal WebSocket close errors as wire.Fatal so the reconnect loop stops.
 func closedForGood(err error) error {
 	closed, ok := errors.AsType[*websocket.CloseError](err)
-	if !ok || !fatalCloses[closed.Code] {
+	if !ok || !slices.Contains(fatalCloses, closed.Code) {
 		return nil
 	}
 	return &wire.Fatal{Err: fmt.Errorf("Yuanbao closed the bot connection permanently: %s. Verify in the Yuanbao app that the bot still "+

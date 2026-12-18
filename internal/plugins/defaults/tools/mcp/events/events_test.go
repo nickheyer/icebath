@@ -76,7 +76,7 @@ func TestGrantsAndCursorsAcrossARefresh(t *testing.T) {
 		t.Fatalf("short grant due = %v", due)
 	}
 	sub.Take(Answered(map[string]any{"id": "sub_4"}), sub.URL, now)
-	if !sub.Due().Equal(Never) {
+	if !sub.Due().Equal(Never()) {
 		t.Fatal("non-expiring grant must return Never")
 	}
 	sub.Take(Answered(map[string]any{"id": "sub_5", "refreshBefore": "soon"}), sub.URL, now)

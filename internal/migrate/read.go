@@ -11,7 +11,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -250,11 +249,11 @@ func Frontmatter(text string) (map[string]any, string) {
 }
 
 var (
-	heading = regexp.MustCompile(`^(#{1,6})\s+(.*\S)\s*$`)
-	bullet  = regexp.MustCompile(`^\s*(?:[-*+]|\d+[.)])\s+(.*\S)\s*$`)
+	headingLine = lazyRegexp(`^(#{1,6})\s+(.*\S)\s*$`)
+	bullet      = lazyRegexp(`^\s*(?:[-*+]|\d+[.)])\s+(.*\S)\s*$`)
 	// Context file headings that add no semantic grouping to entries beneath them.
-	fileHeading = regexp.MustCompile(`(?i)\b(MEMORY|USER|SOUL|AGENTS|TOOLS|IDENTITY|CLAUDE)\.md\b`)
-	spaces      = regexp.MustCompile(`\s+`)
+	fileHeading = lazyRegexp(`(?i)\b(MEMORY|USER|SOUL|AGENTS|TOOLS|IDENTITY|CLAUDE)\.md\b`)
+	spaces      = lazyRegexp(`\s+`)
 )
 
 // Entries splits a Markdown document into deduplicated memory entries prefixed by their heading path, excluding code blocks and tables.
@@ -263,8 +262,9 @@ func Entries(text string) []string {
 	var entries, headings, paragraph []string
 	add := func(content string) {
 		var kept []string
+		fileHeadingPattern := fileHeading()
 		for _, h := range headings {
-			if h != "" && !fileHeading.MatchString(h) {
+			if h != "" && !fileHeadingPattern.MatchString(h) {
 				kept = append(kept, h)
 			}
 		}
@@ -280,6 +280,8 @@ func Entries(text string) []string {
 		paragraph = paragraph[:0]
 	}
 	code := false
+	headingPattern := headingLine()
+	bulletPattern := bullet()
 	for _, raw := range strings.Split(text, "\n") {
 		line := strings.TrimRightFunc(raw, unicode.IsSpace)
 		stripped := strings.TrimSpace(line)
@@ -288,9 +290,9 @@ func Entries(text string) []string {
 			code = !code
 			flush()
 		case code:
-		case heading.MatchString(stripped):
+		case headingPattern.MatchString(stripped):
 			flush()
-			m := heading.FindStringSubmatch(stripped)
+			m := headingPattern.FindStringSubmatch(stripped)
 			level := utf8.RuneCountInString(m[1])
 			if level-1 < len(headings) {
 				headings = headings[:level-1]
@@ -299,9 +301,9 @@ func Entries(text string) []string {
 				headings = append(headings, "")
 			}
 			headings = append(headings, strings.TrimSpace(m[2]))
-		case bullet.MatchString(line):
+		case bulletPattern.MatchString(line):
 			flush()
-			add(strings.TrimSpace(bullet.FindStringSubmatch(line)[1]))
+			add(strings.TrimSpace(bulletPattern.FindStringSubmatch(line)[1]))
 		case stripped == "" || strings.HasPrefix(stripped, "|") && strings.HasSuffix(stripped, "|"):
 			flush()
 		default:
@@ -311,8 +313,9 @@ func Entries(text string) []string {
 	flush()
 	var out []string
 	seen := map[string]bool{}
+	spacePattern := spaces()
 	for _, entry := range entries {
-		key := strings.ToLower(spaces.ReplaceAllString(strings.TrimSpace(entry), " "))
+		key := strings.ToLower(spacePattern.ReplaceAllString(strings.TrimSpace(entry), " "))
 		if key != "" && !seen[key] {
 			seen[key] = true
 			out = append(out, strings.TrimSpace(entry))

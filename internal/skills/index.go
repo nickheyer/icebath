@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"hash"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -417,8 +416,8 @@ const (
 )
 
 var (
-	indexBlock = regexp.MustCompile(`(?s)<available_skills>\n?(.*?)</available_skills>`)
-	namesOnly  = regexp.MustCompile(`\[names only\]:[` + spaceClass + `]*(.+)$`)
+	indexBlock = lazyRegexp(`(?s)<available_skills>\n?(.*?)</available_skills>`)
+	namesOnly  = lazyRegexp(`\[names only\]:[` + spaceClass + `]*(.+)$`)
 )
 
 // rowName extracts the skill name from an index line before ": ".
@@ -434,10 +433,11 @@ func rowName(line string) string {
 // listing parses the <available_skills> block in prompt into a map of skill name to index line.
 func listing(prompt string) map[string]string {
 	out := map[string]string{}
-	m := indexBlock.FindStringSubmatch(prompt)
+	m := indexBlock().FindStringSubmatch(prompt)
 	if m == nil {
 		return out
 	}
+	listed := namesOnly()
 	for _, line := range strings.Split(m[1], "\n") {
 		if strings.HasPrefix(strings.TrimSpace(line), "- ") {
 			if name := rowName(line); name != "" {
@@ -447,7 +447,7 @@ func listing(prompt string) map[string]string {
 				continue
 			}
 		}
-		if names := namesOnly.FindStringSubmatch(line); names != nil {
+		if names := listed.FindStringSubmatch(line); names != nil {
 			for _, name := range strings.Split(names[1], ",") {
 				if name = strings.TrimSpace(name); name != "" {
 					if _, seen := out[name]; !seen {

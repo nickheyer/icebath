@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"regexp"
 	"slices"
 	"strings"
 
@@ -52,11 +51,11 @@ func reasoningMandatory(err error) bool {
 }
 
 // listedLevels extracts supported reasoning effort levels from provider error messages.
-var listedLevels = regexp.MustCompile(`(?i)\bsupported levels?\s*:\s*([\w ,]+)`)
+var listedLevels = lazyRegexp(`(?i)\bsupported levels?\s*:\s*([\w ,]+)`)
 
 // levelsOf returns supported reasoning levels parsed from err, intersected with known.
 func levelsOf(err error, known []string) []string {
-	found := listedLevels.FindStringSubmatch(strings.ToLower(err.Error()))
+	found := listedLevels().FindStringSubmatch(strings.ToLower(err.Error()))
 	if found == nil {
 		return nil
 	}

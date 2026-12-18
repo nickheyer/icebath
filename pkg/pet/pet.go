@@ -4,6 +4,7 @@ package pet
 import (
 	"math"
 	"slices"
+	"sync"
 	"time"
 )
 
@@ -13,7 +14,7 @@ const (
 	FrameH = 208
 )
 
-// MaxPixels bounds decoded image dimensions when hatching or importing pet artwork.
+// MaxPixels bounds the decoded size of hatched pet artwork.
 const MaxPixels = 100_000_000
 
 // Frame is the duration each animation frame is displayed.
@@ -87,17 +88,19 @@ var (
 	EightRows = []string{"idle", "wave", "run", "failed", "review", "jump", "extra1", "extra2"}
 )
 
-// lookingRows combines the 9-row v1 layout with the 2 look-around rows.
-var lookingRows = append(slices.Clone(Rows), LookRows...)
+// lookingRows combines the 9-row v1 layout with the 2 look-around rows, built on first use.
+var lookingRows = sync.OnceValue(func() []string { return append(slices.Clone(Rows), LookRows...) })
 
-// aliases maps State values to candidate sheet row names in lookup order.
-var aliases = map[State][]string{Wave: {"wave", "waving"}, Jump: {"jump", "jumping"}, Run: {"run", "running"}, Asleep: {"idle"}}
+// aliases maps State values to candidate sheet row names in lookup order, built on first use.
+var aliases = sync.OnceValue(func() map[State][]string {
+	return map[State][]string{Wave: {"wave", "waving"}, Jump: {"jump", "jumping"}, Run: {"run", "running"}, Asleep: {"idle"}}
+})
 
 // Layout returns the row-name slice corresponding to a sheet with rows total rows.
 func Layout(rows int) []string {
 	switch {
-	case rows >= len(lookingRows):
-		return lookingRows
+	case rows >= len(lookingRows()):
+		return lookingRows()
 	case rows >= len(Rows):
 		return Rows
 	}
@@ -107,7 +110,7 @@ func Layout(rows int) []string {
 // Row returns the row index for state in a sheet with rows total rows, falling back to 0 (idle).
 func Row(state State, rows int) int {
 	layout := Layout(rows)
-	names := aliases[state]
+	names := aliases()[state]
 	if names == nil {
 		names = []string{string(state)}
 	}

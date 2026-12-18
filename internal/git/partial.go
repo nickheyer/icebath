@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"maps"
 	"os"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -43,7 +42,7 @@ var packCrashEnds = []string{
 }
 
 // gitVersion matches the major and minor version in git --version output.
-var gitVersion = regexp.MustCompile(`(\d+)\.(\d+)`)
+var gitVersion = lazyRegexp(`(\d+)\.(\d+)`)
 
 // PartialFilter returns repo's own remote.origin.partialclonefilter, or empty for a clone that is not partial.
 func PartialFilter(ctx context.Context, repo string, env map[string]string) string {
@@ -161,7 +160,7 @@ func FetchRecovering(repo string, fetch func() (*Result, error)) (*Result, error
 // version returns git's major and minor version, or zeros when it cannot be read.
 func version(ctx context.Context, env map[string]string) (int, int) {
 	out, _ := Output(ctx, "", env, configWait, "--version")
-	m := gitVersion.FindStringSubmatch(out)
+	m := gitVersion().FindStringSubmatch(out)
 	if m == nil {
 		return 0, 0
 	}

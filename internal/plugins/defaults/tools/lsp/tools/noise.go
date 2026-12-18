@@ -8,12 +8,20 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/pyast"
 )
 
-// Substrings identifying missing-attribute diagnostics per Python type checker.
-var missingAttribute = map[string]string{"missing-attribute": "has no attribute", "reportAttributeAccessIssue": "is unknown",
-	"attr-defined": "has no attribute"}
+// missingAttribute returns the message text that marks a diagnostic with code as a missing attribute, with one code for each Python
+// type checker, and whether code is one of them.
+func missingAttribute(code string) (string, bool) {
+	switch code {
+	case "missing-attribute", "attr-defined":
+		return "has no attribute", true
+	case "reportAttributeAccessIssue":
+		return "is unknown", true
+	}
+	return "", false
+}
 
 func isMissingAttribute(d diagnostic) bool {
-	marker, ok := missingAttribute[string(d.Code)]
+	marker, ok := missingAttribute(string(d.Code))
 	return ok && strings.Contains(string(d.Message), marker)
 }
 

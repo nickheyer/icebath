@@ -1,12 +1,15 @@
 package skills
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -19,9 +22,6 @@ import (
 
 // keptMost caps cached entries per category in the shared disk cache.
 const keptMost = 4096
-
-// lookShared is the short window for reusing a single root signature scan across concurrent requests.
-const lookShared = time.Second
 
 // kept is the process-wide disk cache of parsed skills, directory walks, digests, and usage records.
 var kept = &disk{}
@@ -38,8 +38,6 @@ type disk struct {
 	bundles map[string]bundleFile
 	// Cached skill lists from on-disk source trees, keyed by directory.
 	trees map[string]sourceTree
-	// Cached root signature snapshots, keyed by root list.
-	looks map[string]look
 	// Cached usage records by file path.
 	usage map[string]usageFile
 }
@@ -65,7 +63,7 @@ func (d *disk) forget() {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.generation++
-	d.files, d.walks, d.digests, d.abouts, d.bundles, d.trees, d.looks, d.usage = nil, nil, nil, nil, nil, nil, nil, nil
+	d.files, d.walks, d.digests, d.abouts, d.bundles, d.trees, d.usage = nil, nil, nil, nil, nil, nil, nil
 }
 
 // recall fetches a cached entry and returns the current cache generation.
@@ -130,48 +128,92 @@ func readSkill(file string) (skillFile, bool) {
 	return out, true
 }
 
-// folderWalk records the directories, symlinks, and SKILL.md paths observed during a directory walk.
+// folderWalk records the directories, links, and SKILL.md paths observed during a directory walk.
 type folderWalk struct {
-	at      time.Time
-	folders []folderTime
-	links   []linkKind
-	files   []string
-	settled bool
+	at time.Time
+	// Folder walked, as given and with links resolved
+	dir, root string
+	folders   []folderTime
+	links     []linkKind
+	files     []string
+	settled   bool
+	// True when a folder that exists could not be listed, so the walk may have missed skills under it
+	failed bool
 }
 
-// folderTime records a directory's existence and version stamp before it was read.
+// folderTime records a directory's version stamp and the entries a walk acts on, both read before the walk lists it.
 type folderTime struct {
-	path    string
-	version string
-	there   bool
-}
-
-// linkKind records a symlink path and whether it resolves to a directory.
-type linkKind struct {
 	path string
-	dir  bool
+	// Path with links resolved
+	real    string
+	version string
+	// Digest of the entries the walk acts on (folders, links, and SKILL.md), or empty when the folder could not be listed
+	listing string
 }
 
-// holds reports whether all walked directories and symlinks remain unchanged within catalogTTL.
+// linkKind records a symbolic link or Windows junction met during a walk and where it leads.
+type linkKind struct {
+	path, real string
+	// Whether the walk treated the entry as a folder
+	dir bool
+	// True for a symbolic link, whose folder standing the walk read through the link, and false for a junction, whose standing its
+	// parent's listing holds
+	symlink bool
+}
+
+// holds reports whether the walk is settled, younger than catalogTTL, and still finds the same skills.
 func (w folderWalk) holds(now time.Time) bool {
-	if !w.settled || now.Sub(w.at) >= catalogTTL {
+	return w.settled && now.Sub(w.at) < catalogTTL && w.still()
+}
+
+// still reports whether walking again would find the same skills: the walked folder resolves where it did, every folder keeps its
+// version or at least the entries the walk acts on, and every link leads where it led. Bookkeeping files written beside skills change a
+// folder's version without changing what the walk finds, so a changed version falls back to comparing the listing.
+func (w folderWalk) still() bool {
+	if fsx.Resolved(w.dir) != w.root {
 		return false
 	}
 	for _, f := range w.folders {
-		there := fsx.IsDir(f.path)
-		if there != f.there {
+		version := fsx.Version(f.path)
+		if version == f.version {
+			continue
+		}
+		if version == "" || f.listing == "" {
 			return false
 		}
-		if version, settled := fsx.Settled(f.path); there && (!settled || version != f.version) {
+		entries, err := os.ReadDir(f.path)
+		if err != nil || entryMark(entries) != f.listing {
 			return false
 		}
 	}
 	for _, l := range w.links {
-		if fsx.IsDir(l.path) != l.dir {
+		if l.symlink && fsx.IsDir(l.path) != l.dir || fsx.Resolved(l.path) != l.real {
 			return false
 		}
 	}
 	return true
+}
+
+// same reports whether two walks of one folder saw the same folders, links, and SKILL.md files.
+func (w folderWalk) same(other folderWalk) bool {
+	return w.root == other.root && w.failed == other.failed && slices.Equal(w.folders, other.folders) &&
+		slices.Equal(w.links, other.links) && slices.Equal(w.files, other.files)
+}
+
+// entryMark digests the entries of a folder that a walk acts on: folders, links, junctions, and SKILL.md, each with its type. Other
+// files do not change what a walk finds, so they are left out.
+func entryMark(entries []fs.DirEntry) string {
+	var b []byte
+	for _, entry := range entries {
+		if entry.IsDir() || entry.Type()&(fs.ModeSymlink|fs.ModeIrregular) != 0 || entry.Name() == "SKILL.md" {
+			b = append(b, entry.Name()...)
+			b = append(b, 0)
+			b = strconv.AppendUint(b, uint64(entry.Type()), 10)
+			b = append(b, 1)
+		}
+	}
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:16])
 }
 
 // folderDigest caches plain and runtime-inclusive directory hashes under a tree fingerprint.
@@ -180,18 +222,20 @@ type folderDigest struct {
 	plain, runtime string
 }
 
-// fingerprint hashes the path, file type, and version stamp of every entry under dir.
-func fingerprint(dir string) (string, bool) {
+// fingerprint hashes the path, file type, and version stamp of every entry under dir, reporting whether every version is settled and
+// whether every entry could be listed.
+func fingerprint(dir string) (string, bool, bool) {
 	var b strings.Builder
-	all := true
+	settled, whole := true, true
 	fs.WalkDir(os.DirFS(dir), ".", func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
+			whole = false
 			b.WriteString(p)
 			b.WriteString("\x00!\x01")
 			return nil
 		}
-		version, settled := fsx.Settled(filepath.Join(dir, filepath.FromSlash(p)))
-		all = all && settled
+		version, still := fsx.Settled(filepath.Join(dir, filepath.FromSlash(p)))
+		settled = settled && still
 		if version == "" {
 			b.WriteString(p)
 			b.WriteString("\x00?\x01")
@@ -200,24 +244,24 @@ func fingerprint(dir string) (string, bool) {
 		fmt.Fprintf(&b, "%s\x00%d\x00%s\x01", p, d.Type(), version)
 		return nil
 	})
-	return b.String(), all
+	return b.String(), settled, whole
 }
 
-// digestUnder returns a cached directory hash matching mark, or recomputes it via treeDigest.
-func digestUnder(dir, mark string, settled, runtime bool) string {
+// digestUnder returns a cached directory hash matching mark, or recomputes it via treeDigest, reporting whether every file could be read.
+func digestUnder(dir, mark string, settled, runtime bool) (string, bool) {
 	known, ok, generation := recall(kept, &kept.digests, dir)
 	if !ok || !settled || known.fingerprint != mark {
 		known = folderDigest{fingerprint: mark}
 	}
 	if runtime && known.runtime != "" {
-		return known.runtime
+		return known.runtime, true
 	}
 	if !runtime && known.plain != "" {
-		return known.plain
+		return known.plain, true
 	}
 	digest, whole := treeDigest(os.DirFS(dir), ".", runtime)
 	if !whole || !settled {
-		return digest
+		return digest, whole
 	}
 	if runtime {
 		known.runtime = digest
@@ -225,7 +269,7 @@ func digestUnder(dir, mark string, settled, runtime bool) string {
 		known.plain = digest
 	}
 	keep(kept, &kept.digests, generation, dir, known)
-	return digest
+	return digest, true
 }
 
 // about caches the description parsed from a category's DESCRIPTION.md.
@@ -297,7 +341,7 @@ func treeSkillsOf(source Source) []treeSkill {
 	if source.Dir == "" {
 		return readTreeSkills(source.Files)
 	}
-	mark, settled := fingerprint(source.Dir)
+	mark, settled, _ := fingerprint(source.Dir)
 	known, ok, generation := recall(kept, &kept.trees, source.Dir)
 	if ok && settled && known.mark == mark {
 		return known.skills
@@ -309,41 +353,16 @@ func treeSkillsOf(source Source) []treeSkill {
 	return skills
 }
 
-// look caches root signature parts for lookShared.
-type look struct {
-	at    time.Time
-	parts []string
-}
-
-// lookAt computes or reuses root signature lines, hashing all files in project roots for quarantine scans.
-func lookAt(roots []root) []string {
-	var dirs []string
-	for _, r := range roots {
-		dirs = append(dirs, fmt.Sprintf("%s\x01%d", r.dir, r.tier))
-	}
-	key := strings.Join(dirs, "\x00")
-	now := time.Now()
-	known, ok, generation := recall(kept, &kept.looks, key)
-	if ok && now.Sub(known.at) < lookShared {
-		return known.parts
-	}
-	var parts []string
-	for _, r := range roots {
-		signature(r.dir, &parts, signatureDepth, r.tier == TierProject)
-	}
-	keep(kept, &kept.looks, generation, key, look{at: now, parts: parts})
-	return parts
-}
-
-// skillFiles returns sorted SKILL.md paths under dir, following directory symlinks and caching settled walks.
-func skillFiles(dir string) []string {
+// skillWalk returns the walk of dir with its SKILL.md paths sorted, reusing the cached walk while it holds and caching settled walks.
+// The walk may be shared with the cache, so callers only read it.
+func skillWalk(dir string) folderWalk {
 	now := time.Now()
 	known, ok, generation := recall(kept, &kept.walks, dir)
 	if ok && known.holds(now) {
-		return slices.Clone(known.files)
+		return known
 	}
-	record := folderWalk{at: now, settled: true}
-	walk(dir, map[string]bool{}, &record, func(folder string, files []string) {
+	record := folderWalk{at: now, dir: dir, root: fsx.Resolved(dir), settled: true}
+	walk(dir, record.root, map[string]bool{}, &record, func(folder string, files []string) {
 		if slices.Contains(files, "SKILL.md") {
 			record.files = append(record.files, filepath.Join(folder, "SKILL.md"))
 		}
@@ -352,7 +371,12 @@ func skillFiles(dir string) []string {
 	if record.settled {
 		keep(kept, &kept.walks, generation, dir, record)
 	}
-	return slices.Clone(record.files)
+	return record
+}
+
+// skillFiles returns sorted SKILL.md paths under dir, following directory symlinks and caching settled walks.
+func skillFiles(dir string) []string {
+	return slices.Clone(skillWalk(dir).files)
 }
 
 // readBundle reads and caches a settled bundle file; unreadable files are logged and not cached.

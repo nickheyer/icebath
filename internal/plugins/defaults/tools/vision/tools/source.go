@@ -30,11 +30,23 @@ const (
 	browser = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
 )
 
-var scheme = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.\-]*://`)
+// scheme matches a URL scheme at the start of a source, compiled on first use.
+var scheme = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.\-]*://`) })
 
-// videoTypes maps supported video file extensions to MIME types.
-var videoTypes = map[string]string{".mp4": "video/mp4", ".webm": "video/webm", ".mov": "video/mov", ".avi": "video/mp4", ".mkv": "video/mp4",
-	".mpeg": "video/mpeg", ".mpg": "video/mpeg"}
+// videoType returns the MIME type for a supported video file extension, or "" for any other extension.
+func videoType(extension string) string {
+	switch extension {
+	case ".mp4", ".avi", ".mkv":
+		return "video/mp4"
+	case ".webm":
+		return "video/webm"
+	case ".mov":
+		return "video/mov"
+	case ".mpeg", ".mpg":
+		return "video/mpeg"
+	}
+	return ""
+}
 
 // resolve loads and sniffs image bytes from a data URL, HTTP(S) URL, file URI, or local path.
 func (r *registrant) resolve(ctx context.Context, call *tools.Call, source string) ([]byte, string, error) {
@@ -62,7 +74,7 @@ func (r *registrant) resolve(ctx context.Context, call *tools.Call, source strin
 		if data, err = download(ctx, call, source, images); err != nil {
 			return nil, "", err
 		}
-	case scheme.MatchString(source) && !strings.HasPrefix(strings.ToLower(source), "file://"):
+	case scheme().MatchString(source) && !strings.HasPrefix(strings.ToLower(source), "file://"):
 		return nil, "", &prepError{"Unrecognized image source scheme. Use an http(s) URL, a local file path, a file:// URI, or a data: URL."}
 	default:
 		var err error
@@ -290,7 +302,7 @@ func (r *registrant) materialize(ctx context.Context, call *tools.Call, source s
 		path, data, err := r.named(ctx, call, source)
 		switch {
 		case err == nil:
-			mime := videoTypes[strings.ToLower(filepath.Ext(path))]
+			mime := videoType(strings.ToLower(filepath.Ext(path)))
 			if mime == "" {
 				return nil, "", unsupported(filepath.Ext(path))
 			}

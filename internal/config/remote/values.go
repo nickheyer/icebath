@@ -5,7 +5,6 @@ import (
 	"math"
 	"math/big"
 	"reflect"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -141,7 +140,7 @@ func wireKey(key any, path Path) (string, error) {
 }
 
 // reference matches an environment variable reference allowed in place of a raw secret.
-var reference = regexp.MustCompile(`^\$\{[A-Za-z_][A-Za-z0-9_]*\}$`)
+var reference = lazyRegexp(`^\$\{[A-Za-z_][A-Za-z0-9_]*\}$`)
 
 // byName checks whether path identifies a credential using credential.Secret.
 func byName(path []string) bool {
@@ -176,12 +175,13 @@ func secretLiteral(path Path, value any, secret func(path []string) bool) (Path,
 		secret = byName
 	}
 	var found Path
+	referenced := reference()
 	walk(value, path, func(p Path, node any) bool {
 		switch n := node.(type) {
 		case nil, bool, map[string]any, []any:
 			return true
 		case string:
-			if n == "" || reference.MatchString(n) {
+			if n == "" || referenced.MatchString(n) {
 				return true
 			}
 		}

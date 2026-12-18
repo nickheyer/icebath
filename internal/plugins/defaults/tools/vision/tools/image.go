@@ -35,7 +35,20 @@ const (
 	maxFramePixels = 100_000_000
 	// floor is the minimum side length in pixels when downscaling.
 	floor = 64
+	// unsizedSVG is the side of the square an SVG that declares no canvas size is drawn to fit, since renderers otherwise size its
+	// canvas to the drawing itself, without bound.
+	unsizedSVG = 2048
 )
+
+// svgFit returns the rsvg-convert and Inkscape arguments that draw an SVG to fit the unsizedSVG square, or none when the SVG declares
+// its canvas size.
+func svgFit(sized bool) (rsvg, inkscape []string) {
+	if sized {
+		return nil, nil
+	}
+	side := fmt.Sprint(unsizedSVG)
+	return []string{"--width=" + side, "--height=" + side, "--keep-aspect-ratio"}, []string{"--export-width=" + side, "--export-height=" + side}
+}
 
 // prepError describes an image preparation error returned directly to the model.
 type prepError struct{ text string }
@@ -97,7 +110,11 @@ func (r *registrant) normalize(ctx context.Context, call *tools.Call, data []byt
 		return data, mime, nil
 	}
 	if mime == "image/svg+xml" {
-		drawn, err := r.rasterize(ctx, call, data)
+		sized, err := imgs.InspectSVG(data)
+		if err != nil {
+			return nil, "", &prepError{"Refused SVG image: " + err.Error()}
+		}
+		drawn, err := r.rasterize(ctx, call, data, sized)
 		return drawn, "image/png", err
 	}
 	out, err := imgs.PNG(data, mime)
@@ -116,10 +133,11 @@ func (r *registrant) normalize(ctx context.Context, call *tools.Call, data []byt
 }
 
 // rasterize renders an SVG to PNG via rsvg-convert or Inkscape in an isolated temp folder for local profiles, or inside the command
-// sandbox whenever the session runs in a hosted or sandboxed backend.
-func (r *registrant) rasterize(ctx context.Context, call *tools.Call, data []byte) ([]byte, error) {
+// sandbox whenever the session runs in a hosted or sandboxed backend. An SVG that does not declare its canvas size (sized is false) is
+// drawn to fit the unsizedSVG square.
+func (r *registrant) rasterize(ctx context.Context, call *tools.Call, data []byte, sized bool) ([]byte, error) {
 	if r.inSandbox(call) {
-		return r.rasterizeInside(ctx, call, data)
+		return r.rasterizeInside(ctx, call, data, sized)
 	}
 	cfg := call.Env.Config
 	dir, err := os.MkdirTemp(terminal.Scratch(cfg.ProfileDir(cfg.Profile())), "icebath-svg-")
@@ -135,10 +153,11 @@ func (r *registrant) rasterize(ctx context.Context, call *tools.Call, data []byt
 	env := r.terminal.SessionEnv(cfg, call.SessionID)
 	key, _ := terminal.PathKey(env)
 	svg := string(data)
+	rsvgFit, inkscapeFit := svgFit(sized)
 	for _, args := range [][]string{
-		{"rsvg-convert", "--no-keep-image-data", "-o", out},
-		{"rsvg-convert", "-o", out},
-		{"inkscape", "--pipe", "--export-type=png", "--export-filename=" + out},
+		slices.Concat([]string{"rsvg-convert", "--no-keep-image-data"}, rsvgFit, []string{"-o", out}),
+		slices.Concat([]string{"rsvg-convert"}, rsvgFit, []string{"-o", out}),
+		slices.Concat([]string{"inkscape", "--pipe", "--export-type=png"}, inkscapeFit, []string{"--export-filename=" + out}),
 	} {
 		bin := packages.Which(args[0], env[key])
 		if bin == "" {
@@ -181,12 +200,37 @@ func (r *registrant) rasterize(ctx context.Context, call *tools.Call, data []byt
 		timer.Stop()
 		child.Output().Close()
 		<-drained
-		if drawn, readErr := os.ReadFile(out); code == 0 && readErr == nil && len(drawn) > 0 {
-			return drawn, nil
+		if code == 0 {
+			drawn, readErr := readBounded(out, maxMedia)
+			if errors.Is(readErr, errMediaTooLarge) {
+				return nil, &prepError{"media exceeds size limit"}
+			}
+			if readErr == nil && len(drawn) > 0 {
+				return drawn, nil
+			}
 		}
 	}
 	return nil, &prepError{"This is an SVG, which vision models cannot read directly, and no SVG rasterizer is installed (tried rsvg-convert and " +
 		"inkscape). Convert the SVG to PNG first, for example by opening it in a browser and taking a screenshot, then re-run vision_analyze on the PNG."}
+}
+
+var errMediaTooLarge = errors.New("media exceeds size limit")
+
+// readBounded reads up to limit bytes from path, returning errMediaTooLarge if the file exceeds limit.
+func readBounded(path string, limit int64) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > limit {
+		return nil, errMediaTooLarge
+	}
+	return data, nil
 }
 
 // validate decodes each image frame one at a time, rejecting animations with frame headers exceeding maxFrames or maxFramePixels total

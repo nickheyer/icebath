@@ -10,7 +10,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -44,7 +43,8 @@ func cacheDir(cfg *config.Config) (string, error) {
 	return dir, os.MkdirAll(dir, 0o755)
 }
 
-var slugChars = regexp.MustCompile(`[^A-Za-z0-9._-]`)
+// slugChars matches each character a host slug replaces with a dash, compiled on first use.
+var slugChars = lazyRegexp(`[^A-Za-z0-9._-]`)
 
 // hostSlug returns a filesystem-safe slug for raw's hostname, defaulting to "page".
 func hostSlug(raw string) string {
@@ -52,7 +52,7 @@ func hostSlug(raw string) string {
 	if u, err := url.Parse(raw); err == nil && u.Hostname() != "" {
 		host = u.Hostname()
 	}
-	slug := slugChars.ReplaceAllString(strings.ReplaceAll(host, ":", "_"), "-")
+	slug := slugChars().ReplaceAllString(strings.ReplaceAll(host, ":", "_"), "-")
 	return cmp.Or(strings.Trim(slug[:min(len(slug), 60)], "-"), "page")
 }
 

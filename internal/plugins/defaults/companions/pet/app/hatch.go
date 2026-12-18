@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -413,14 +414,16 @@ func (c *companion) idleLook() *look {
 	return w.idle
 }
 
-// boxWords maps active hatch states to short status strings fitting within hatchBoxSay rows.
-var boxWords = map[string]string{
-	hatchDrawing:  "Drawing looks.",
-	hatchPicking:  "Pick a look in /hatch.",
-	hatchHatching: "Drawing moves.",
-	hatchReady:    "Keep or discard in /hatch.",
-	hatchStopped:  "Stopped. Continue in /hatch.",
-}
+// boxWords maps active hatch states to short status strings fitting within hatchBoxSay rows, built on first use.
+var boxWords = sync.OnceValue(func() map[string]string {
+	return map[string]string{
+		hatchDrawing:  "Drawing looks.",
+		hatchPicking:  "Pick a look in /hatch.",
+		hatchHatching: "Drawing moves.",
+		hatchReady:    "Keep or discard in /hatch.",
+		hatchStopped:  "Stopped. Continue in /hatch.",
+	}
+})
 
 // progressOf returns completed and total counts for the current hatching phase.
 func progressOf(it *petv1.Hatching) (done, total int) {
@@ -453,7 +456,7 @@ func (c *companion) hatchBox(t theme.Theme) []string {
 		}
 		blocks = append(blocks, block)
 	}
-	said := strings.Split(render.Wrap(boxWords[it.GetState()], room), "\n")
+	said := strings.Split(render.Wrap(boxWords()[it.GetState()], room), "\n")
 	for len(said) < hatchBoxSay {
 		said = append(said, "")
 	}

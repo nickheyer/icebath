@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/rs/zerolog/log"
@@ -29,8 +30,8 @@ import (
 // such as the change feed used only by processes reading the damaged file.
 var runtimeTables = []string{"changes"}
 
-// inventory lists all tables included in inspection, including runtime tables.
-var inventory = slices.Concat(canonical, runtimeTables)
+// inventory returns all tables included in inspection, including runtime tables.
+var inventory = sync.OnceValue(func() []string { return slices.Concat(canonical, runtimeTables) })
 
 // rescueSidecars lists the filename suffixes forming one SQLite database bundle: main file first, then journals.
 var rescueSidecars = []string{"", "-wal", "-shm", "-journal"}
@@ -664,7 +665,7 @@ func told(verdict string, tone sessions.Tone) []toned {
 func inspected(inspection map[string]any) ([]toned, toned, bool) {
 	tables, _ := inspection["tables"].(map[string]tableReport)
 	var lines []toned
-	for _, name := range inventory {
+	for _, name := range inventory() {
 		switch report := tables[name]; {
 		case report.Available && report.Rows != nil:
 			lines = append(lines, toned{fmt.Sprintf("  %s: %s.", name, strs.Count(int(*report.Rows), "row")), sessions.ToneSaid})
@@ -739,7 +740,7 @@ func inspectCopy(ctx context.Context, path string) map[string]any {
 		}
 		journal = strings.ToLower(journal)
 	}
-	for _, table := range inventory {
+	for _, table := range inventory() {
 		report := tableReport{Columns: []string{}}
 		if err != nil {
 			report.Error = err.Error()

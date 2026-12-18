@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -508,8 +509,8 @@ func TestEnrollSystemdWritesCgroupReaperAndParsesBack(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(raw), "ExecStopPost="+cgroupReaper+"\n") {
-		t.Fatalf("generated unit missing ExecStopPost=%s:\n%s", cgroupReaper, string(raw))
+	if !strings.Contains(string(raw), "ExecStopPost="+cgroupReaper()+"\n") {
+		t.Fatalf("generated unit missing ExecStopPost=%s:\n%s", cgroupReaper(), string(raw))
 	}
 	parsed, ok := readUnit(unit.File, nil)
 	if !ok {
@@ -517,5 +518,95 @@ func TestEnrollSystemdWritesCgroupReaperAndParsesBack(t *testing.T) {
 	}
 	if !parsed.owned || !slices.Equal(parsed.exec, []string{exe, "server"}) || parsed.stop != defaultStop {
 		t.Fatalf("parsed unit = %+v, want owned=true exec=[%q server] stop=%v", parsed, exe, defaultStop)
+	}
+}
+
+func TestUnitEnvironmentFilesAndSystemManager(t *testing.T) {
+	root := t.TempDir()
+	write := func(path, data string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// EnvironmentFile glob matches are applied in lexical order.
+	envDir := filepath.Join(root, "env.d")
+	write(filepath.Join(envDir, "10.conf"), "ICEBATH_HOME=/first\nPATH=/first/bin\n")
+	write(filepath.Join(envDir, "20.conf"), "ICEBATH_HOME=/second\n")
+	globUnit := filepath.Join(root, "glob.service")
+	write(globUnit, "[Service]\nExecStart=/bin/icebath server\nEnvironmentFile="+filepath.Join(envDir, "*.conf")+"\n")
+	def, ok := readUnit(globUnit, nil)
+	if !ok {
+		t.Fatal("readUnit(glob.service) returned false")
+	}
+	var inherited map[string]string
+	u, ok := def.unit(t.Context(), "glob.service", globUnit, true, &inherited)
+	if !ok || u.Folder != "/second" || u.search != "/first/bin" {
+		t.Fatalf("glob unit = (folder=%q, search=%q, ok=%v), want (/second, /first/bin, true)", u.Folder, u.search, ok)
+	}
+
+	// An unmatched required glob rejects the unit, while an optional glob skips it.
+	unmatched := filepath.Join(root, "unmatched.service")
+	write(unmatched, "[Service]\nExecStart=/bin/icebath server\nEnvironment=ICEBATH_HOME=/inline\nEnvironmentFile="+
+		filepath.Join(root, "missing", "*.conf")+"\n")
+	def, _ = readUnit(unmatched, nil)
+	if _, ok := def.unit(t.Context(), "unmatched.service", unmatched, true, &inherited); ok {
+		t.Fatal("unmatched required EnvironmentFile glob unexpectedly succeeded")
+	}
+
+	// An optional EnvironmentFile skips any load error, including an unreadable directory entry.
+	notAFile := filepath.Join(root, "dir-as-env")
+	if err := os.MkdirAll(notAFile, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	reqBad := filepath.Join(root, "reqbad.service")
+	write(reqBad, "[Service]\nExecStart=/bin/icebath server\nEnvironment=ICEBATH_HOME=/inline\nEnvironmentFile="+notAFile+"\n")
+	def, _ = readUnit(reqBad, nil)
+	if _, ok := def.unit(t.Context(), "reqbad.service", reqBad, true, &inherited); ok {
+		t.Fatal("required unreadable EnvironmentFile unexpectedly succeeded")
+	}
+	optBad := filepath.Join(root, "optbad.service")
+	write(optBad, "[Service]\nExecStart=/bin/icebath server\nEnvironment=ICEBATH_HOME=/inline\nEnvironmentFile=-"+
+		filepath.Join(root, "missing", "*.conf")+"\nEnvironmentFile=-"+notAFile+"\n")
+	def, _ = readUnit(optBad, nil)
+	u, ok = def.unit(t.Context(), "optbad.service", optBad, true, &inherited)
+	if !ok || u.Folder != "/inline" {
+		t.Fatalf("optional unreadable EnvironmentFile = (folder=%q, ok=%v), want (/inline, true)", u.Folder, ok)
+	}
+
+	// System units consult systemctl show-environment without --user when neither Environment nor EnvironmentFile sets ICEBATH_HOME.
+	bin := filepath.Join(root, "bin")
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	argsLog := filepath.Join(root, "systemctl-args.txt")
+	sysHome := filepath.Join(root, "system-icebath")
+	script := "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '" + argsLog + "'\nprintf 'ICEBATH_HOME=%s\\nPATH=/sys/bin\\n' '" + sysHome + "'\n"
+	if err := os.WriteFile(filepath.Join(bin, "systemctl"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	sysUnit := filepath.Join(root, "system.service")
+	write(sysUnit, "[Service]\nUser="+strconv.Itoa(os.Getuid())+"\nExecStart=/bin/icebath server\n")
+	def, ok = readUnit(sysUnit, nil)
+	if !ok {
+		t.Fatal("readUnit(system.service) returned false")
+	}
+	var sysInherited map[string]string
+	u, ok = def.unit(t.Context(), "system.service", sysUnit, false, &sysInherited)
+	if !ok || u.Folder != sysHome || u.search != "/sys/bin" {
+		t.Fatalf("system unit = (folder=%q, search=%q, ok=%v), want (%q, /sys/bin, true)", u.Folder, u.search, ok, sysHome)
+	}
+	rawArgs, err := os.ReadFile(argsLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.TrimSpace(string(rawArgs)); got != "show-environment" {
+		t.Fatalf("system systemctl args = %q, want %q", got, "show-environment")
 	}
 }

@@ -702,7 +702,15 @@ func (r *run) place(ctx context.Context, st *staged, category string) (string, e
 	if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
 		return "", err
 	}
+	// The skill's files reach the disk as one batch before the folder is renamed into place, and the rename before the hub lock names
+	// them. A crash leaves the folder whole in quarantine, or whole in place without a lock entry, never with an empty or cut file.
+	if err := durable(ctx, r.quarantine(), st.dir); err != nil {
+		return "", err
+	}
 	if err := os.Rename(st.dir, dir); err != nil {
+		return "", err
+	}
+	if err := fsx.Durable(ctx, fsx.Resolved(r.scope.Dir()), []string{dir}); err != nil {
 		return "", err
 	}
 	hash := skills.ContentHash(dir)
@@ -740,6 +748,21 @@ func (r *run) place(ctx context.Context, st *staged, category string) (string, e
 		log.Warn().Str("skill", name).Err(err).Msg("Failed to record usage for installed skill")
 	}
 	return dir, nil
+}
+
+// durable makes every file and folder under dir, and every folder from dir up to root, durable in one step.
+func durable(ctx context.Context, root, dir string) error {
+	var paths []string
+	if err := filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		paths = append(paths, p)
+		return nil
+	}); err != nil {
+		return err
+	}
+	return fsx.Durable(ctx, root, paths)
 }
 
 // categories returns existing category directories that are not skills themselves.

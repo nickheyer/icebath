@@ -335,12 +335,17 @@ func clamp(d time.Duration) time.Duration {
 // Patterns that strip markup from a description excerpt. RE2 runs in linear time, and the bounds keep a match from spanning a whole
 // unclosed description.
 var (
-	imageMark    = regexp.MustCompile(`!\[[^\]\n]{0,256}\]\([^)\s]{0,512}\)`)
-	linkMark     = regexp.MustCompile(`\[([^\]\n]{1,256})\]\([^)\s]{0,512}\)`)
-	tagMark      = regexp.MustCompile(`</?[A-Za-z][^>]{0,256}>`)
-	headingMark  = regexp.MustCompile(`(?m)^\s{0,3}#{1,6}(?:\s.*)?$`)
-	emphasisMark = regexp.MustCompile("(\\*\\*|__|`)")
+	imageMark    = compiled(`!\[[^\]\n]{0,256}\]\([^)\s]{0,512}\)`)
+	linkMark     = compiled(`\[([^\]\n]{1,256})\]\([^)\s]{0,512}\)`)
+	tagMark      = compiled(`</?[A-Za-z][^>]{0,256}>`)
+	headingMark  = compiled(`(?m)^\s{0,3}#{1,6}(?:\s.*)?$`)
+	emphasisMark = compiled("(\\*\\*|__|`)")
 )
+
+// compiled returns an accessor that compiles expr on first use and returns the same regexp on every call.
+func compiled(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 // uncomment removes HTML comments in one pass, dropping a trailing unclosed opener and what follows it.
 func uncomment(text string) string {
@@ -368,11 +373,11 @@ func Excerpt(body string) string {
 		return ""
 	}
 	text := uncomment(head(body, excerptScan))
-	text = imageMark.ReplaceAllString(text, " ")
-	text = linkMark.ReplaceAllString(text, "$1")
-	text = tagMark.ReplaceAllString(text, " ")
-	text = headingMark.ReplaceAllString(text, "")
-	text = emphasisMark.ReplaceAllString(text, "")
+	text = imageMark().ReplaceAllString(text, " ")
+	text = linkMark().ReplaceAllString(text, "$1")
+	text = tagMark().ReplaceAllString(text, " ")
+	text = headingMark().ReplaceAllString(text, "")
+	text = emphasisMark().ReplaceAllString(text, "")
 	text = strings.Join(strings.Fields(text), " ")
 	if utf8.RuneCountInString(text) <= excerptMost {
 		return text

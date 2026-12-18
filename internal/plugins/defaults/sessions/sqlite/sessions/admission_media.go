@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"github.com/nickheyer/icebath/v2/internal/sessions/authority"
@@ -27,11 +28,13 @@ const (
 
 var (
 	// ledgerHostedDocument matches shared attachment lines in a hosted prompt and captures the path.
-	ledgerHostedDocument = regexp.MustCompile(regexp.QuoteMeta(ledgerHostedLine) + `([^\n]+)\n`)
+	ledgerHostedDocument = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(regexp.QuoteMeta(ledgerHostedLine) + `([^\n]+)\n`)
+	})
 	// ledgerDigestName matches a directory name formatted as a SHA-256 hex digest.
-	ledgerDigestName = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	ledgerDigestName = lazyRegexp(`^[0-9a-f]{64}$`)
 	// ledgerAPIImage matches filenames of images committed by API turns.
-	ledgerAPIImage = regexp.MustCompile(`^api_[0-9a-f]{32}\.(png|jpg|gif|webp)$`)
+	ledgerAPIImage = lazyRegexp(`^api_[0-9a-f]{32}\.(png|jpg|gif|webp)$`)
 )
 
 // ledgerCorrupt returns a permanent StoreError for a malformed stored media reference.
@@ -77,7 +80,7 @@ func hostedDocuments(request, text, root string) []*jsonx.Object {
 	}
 	root = filepath.Clean(root)
 	var out []*jsonx.Object
-	for _, match := range ledgerHostedDocument.FindAllStringSubmatch(text, -1) {
+	for _, match := range ledgerHostedDocument().FindAllStringSubmatch(text, -1) {
 		value := match[1]
 		if !filepath.IsAbs(value) || ledgerUp(value) {
 			continue
@@ -89,7 +92,7 @@ func hostedDocuments(request, text, root string) []*jsonx.Object {
 			same = strings.EqualFold(within, root)
 		}
 		name := ledgerName(value)
-		if same && ledgerDigestName.MatchString(filepath.Base(folder)) && !ledgerAPIImage.MatchString(name) {
+		if same && ledgerDigestName().MatchString(filepath.Base(folder)) && !ledgerAPIImage().MatchString(name) {
 			out = append(out, jsonx.NewObject("path", value, "sha256", filepath.Base(folder)))
 		}
 	}

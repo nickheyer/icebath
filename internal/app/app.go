@@ -20,6 +20,7 @@ import (
 
 	appconfig "github.com/nickheyer/icebath/v2/internal/app/config"
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/launch"
 	"github.com/nickheyer/icebath/v2/internal/profile"
 	profileconfig "github.com/nickheyer/icebath/v2/internal/profile/config"
 	"github.com/nickheyer/icebath/v2/internal/server"
@@ -72,8 +73,8 @@ type App struct {
 	own bool
 	// The server runs on another computer, so path fields it reads complete nothing from this computer's files (elsewhere.go).
 	away bool
-	// Initial profile and server URL used for layout persistence keys.
-	home, started string
+	// Initial profile, server URL, and launch folder used for layout persistence keys.
+	home, started, folder string
 	// Tracks whether Server has been called.
 	named bool
 	// Window layout preserved across a reconnect, and the cards that live on with it by card key, guarded by mu.
@@ -447,6 +448,9 @@ func (a *App) Run(ctx context.Context, conn *connect.Client) (err error) {
 	options.Own = a.own
 	// Tell server-backed path inputs whether the server shares this machine's filesystem.
 	options.Elsewhere = a.away
+	// Pass the launch working folder so new sessions and layout restoration stay scoped to it.
+	a.folder = launch.Folder(ctx)
+	options.Directory = a.folder
 	// Provide the active window profile to screens; this is transient runtime state rather than a stored setting.
 	options.Settings[profileconfig.Active] = strconv.Quote(cmp.Or(a.hostProfile(), a.home, a.hostDefaultProfile()))
 	if err := started(get, &options); err != nil {
@@ -563,7 +567,11 @@ func (a *App) frameLog() string {
 	if a.started == "" && a.home != "" {
 		profile = a.home
 	}
-	dir := filepath.Join(a.host.ProfileDir(profile), "logs")
+	profileDir := a.host.ProfileDir(profile)
+	if profileDir == "" {
+		return ""
+	}
+	dir := filepath.Join(profileDir, "logs")
 	logx.Prune(dir, "frames_*.jsonl", frameLogsKept-1)
 	return filepath.Join(dir, fmt.Sprintf("frames_%s_%d.jsonl", time.Now().Format("20060102-150405"), os.Getpid()))
 }

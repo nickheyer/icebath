@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -388,4 +389,44 @@ func mustInt(text string) int {
 		n = n*10 + int(digit-'0')
 	}
 	return n
+}
+
+func TestA2ASharedTokenWithMalformedPeerTokensAndUnlistedRefusal(t *testing.T) {
+	// Shared token with Any agent enabled and a malformed agent token still serves requests using the shared token.
+	a, heard, address := served(t, map[string]any{
+		a2aconfig.BearerToken: "SHARED",
+		a2aconfig.PeerTokens:  []string{"malformed-entry"},
+		a2aconfig.AnyPeer:     true,
+	})
+	select {
+	case told := <-heard.Told:
+		if !strings.Contains(told, "only the shared token is accepted") {
+			t.Errorf("Tell = %q, want notice that only the shared token is accepted", told)
+		}
+	default:
+		t.Error("expected warning notice for malformed agent token entries")
+	}
+	done := make(chan gateway.Message, 1)
+	go func() { done <- answer(t, a, heard, "", "served") }()
+	status, got := ask(t, address, "SHARED", "SendMessage", saying("hello", ""))
+	<-done
+	if status != http.StatusOK || got["result"].(object)["task"].(object)["status"].(object)["state"] != completed {
+		t.Fatalf("shared token SendMessage = %d %v", status, got)
+	}
+
+	// Shared token with no trusted agents and Any agent off stops with a clear refusal naming Trusted agents.
+	cfg := gatewaytest.Config(t, a2aconfig.Register, map[string]any{
+		a2aconfig.Port:        0,
+		a2aconfig.BearerToken: "SHARED",
+		a2aconfig.AnyPeer:     false,
+	})
+	platform := gatewaytest.Platform(t, func(registry *gateway.Registry) { registry.Register(shared) })
+	if platform.Ready != nil {
+		t.Error("A2A platform should not define Ready so configuration refusals surface through Connect")
+	}
+	link, _ := gatewaytest.Link(t, cfg, platform)
+	_, err := platform.Connect(context.Background(), link)
+	if stopped, ok := errors.AsType[*gateway.Stopped](err); !ok || !strings.Contains(stopped.Error(), "Trusted agents") {
+		t.Fatalf("Connect with no trusted agents = %T (%v), want *gateway.Stopped naming Trusted agents", err, err)
+	}
 }

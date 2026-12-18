@@ -16,21 +16,23 @@ const (
 	queueDropAction = "session.queue.drop"
 )
 
-// Leader-key actions and bindings for the session window.
-var leading = []keys.Action{
-	{ID: agentsAction, Context: keys.Session, Label: "subagents", Doc: "Show the subagents this session started, like /agents"},
-	{ID: queueDropAction, Context: keys.Session, Label: "drop queued", Doc: "Remove the queued message being edited"},
-	keys.Leading("session", "open.chat", "new session", "Start a new session beside this one", "n"),
-	keys.Leading("session", "open."+sessionsScreen, "sessions", "Open another session in this window", "s", "b"),
-	keys.Leading("session", "session.model", "model", "Choose this session's model", "m"),
-	keys.Leading("session", agentsAction, "subagents", "Show the subagents this session started", "a"),
-	keys.Leading("session", "agent.yolo", "skip approvals", "Run commands without asking in this session, or ask again", "Y"),
-	keys.Leading("session", "agent.dock", "fold processes", "Fold the list of background processes, or unfold it", "B"),
-	keys.Leading("prompt", "session.editor", "editor", "Write the prompt in your editor", "e"),
-	keys.Leading("prompt", imageAction, "paste image", "Attach the image on the clipboard", "i"),
-	keys.Leading("prompt", "composer.fold", "pasted text", "Show or fold the pasted text", "p"),
-	keys.Leading("prompt", queueDropAction, "drop queued", "Remove the queued message being edited", "d"),
-	keys.Leading("prompt", voiceAction, "record", "Record your voice into the prompt", "R"),
+// leading returns the leader-key actions and bindings for the session window.
+func leading() []keys.Action {
+	return []keys.Action{
+		{ID: agentsAction, Context: keys.Session, Label: "subagents", Doc: "Show the subagents this session started, like /agents"},
+		{ID: queueDropAction, Context: keys.Session, Label: "drop queued", Doc: "Remove the queued message being edited"},
+		keys.Leading("session", "open.chat", "new session", "Start a new session beside this one", "n"),
+		keys.Leading("session", "open."+sessionsScreen, "sessions", "Open another session in this window", "s", "b"),
+		keys.Leading("session", "session.model", "model", "Choose this session's model", "m"),
+		keys.Leading("session", agentsAction, "subagents", "Show the subagents this session started", "a"),
+		keys.Leading("session", "agent.yolo", "skip approvals", "Run commands without asking in this session, or ask again", "Y"),
+		keys.Leading("session", "agent.dock", "fold processes", "Fold the list of background processes, or unfold it", "B"),
+		keys.Leading("prompt", "session.editor", "editor", "Write the prompt in your editor", "e"),
+		keys.Leading("prompt", imageAction, "paste image", "Attach the image on the clipboard", "i"),
+		keys.Leading("prompt", "composer.fold", "pasted text", "Show or fold the pasted text", "p"),
+		keys.Leading("prompt", queueDropAction, "drop queued", "Remove the queued message being edited", "d"),
+		keys.Leading("prompt", voiceAction, "record", "Record your voice into the prompt", "R"),
+	}
 }
 
 // led dispatches leader-key actions, returning false for other actions.

@@ -16,5 +16,5 @@ func Register(registry *providerapp.Registry) {
 }
 
 func (connectors) Connectors(conn *connect.Client) []providerapp.Connector {
-	return []providerapp.Connector{providerapp.SignIns(conn, openaiconfig.Name, openaicredentials.SignIn, openaicredentials.Borrowed)}
+	return []providerapp.Connector{providerapp.SignIns(conn, openaiconfig.Name, openaicredentials.SignIn(), openaicredentials.Borrowed)}
 }

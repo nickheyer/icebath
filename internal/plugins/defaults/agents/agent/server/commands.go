@@ -308,7 +308,8 @@ var errMemberAnswer = errors.New("Only a chat admin can approve via another comm
 // restrictions. When invoked via the agent's /approve command directly, unattended runs and non-admin chat members are rejected,
 // and restricted senders (heldBack) cannot approve commands for the whole session or permanently.
 func (a *Agent) Approve(ctx context.Context, id string, answer approvals.Answer) (int, error) {
-	if _, err := a.run(id); err != nil {
+	r, err := a.run(id)
+	if err != nil {
 		return 0, err
 	}
 	switch {
@@ -321,7 +322,7 @@ func (a *Agent) Approve(ctx context.Context, id string, answer approvals.Answer)
 			return 0, err
 		}
 	}
-	count := a.approvals.Resolve(id, answer)
+	count := a.approvals.Resolve(r.sessionID(), answer)
 	if count == 0 {
 		return 0, errors.New("No command is waiting for your approval.")
 	}
@@ -330,12 +331,13 @@ func (a *Agent) Approve(ctx context.Context, id string, answer approvals.Answer)
 
 // Deny rejects one or all pending approval prompts with the trimmed reason.
 func (a *Agent) Deny(id string, answer approvals.Answer) (int, error) {
-	if _, err := a.run(id); err != nil {
+	r, err := a.run(id)
+	if err != nil {
 		return 0, err
 	}
 	answer.Choice = approvals.Deny
 	answer.Reason = strings.TrimSpace(answer.Reason)
-	count := a.approvals.Resolve(id, answer)
+	count := a.approvals.Resolve(r.sessionID(), answer)
 	if count == 0 {
 		return 0, errors.New("No command is waiting for your answer.")
 	}
@@ -344,14 +346,15 @@ func (a *Agent) Deny(id string, answer approvals.Answer) (int, error) {
 
 // ApproveCard answers the approval prompt with the card's choice when may allows the answer under the prompt's authority.
 func (a *Agent) ApproveCard(id string, answer approvals.Answer, may func(approvals.Authority) bool) (int, error) {
-	if _, err := a.run(id); err != nil {
+	r, err := a.run(id)
+	if err != nil {
 		return 0, err
 	}
 	if approvals.Canonical(answer.Choice) == approvals.Deny {
 		answer.Choice = approvals.Deny
 		answer.Reason = strings.TrimSpace(answer.Reason)
 	}
-	count := a.approvals.ResolveCard(id, answer, may)
+	count := a.approvals.ResolveCard(r.sessionID(), answer, may)
 	if count == 0 {
 		if answer.Choice == approvals.Deny {
 			return 0, errors.New("No command is waiting for your answer.")
@@ -364,13 +367,14 @@ func (a *Agent) ApproveCard(id string, answer approvals.Answer, may func(approva
 // AnswerCards answers the chat approval prompts ids names with answer when may allows every one of them, or none of them, and returns
 // the IDs it answered.
 func (a *Agent) AnswerCards(id string, ids []string, answer approvals.Answer, may func(string, approvals.Authority) bool) ([]string, error) {
-	if _, err := a.run(id); err != nil {
+	r, err := a.run(id)
+	if err != nil {
 		return nil, err
 	}
 	if approvals.Canonical(answer.Choice) == approvals.Deny {
 		answer.Choice, answer.Reason = approvals.Deny, strings.TrimSpace(answer.Reason)
 	}
-	resolved, allowed := a.approvals.ResolveCards(id, ids, answer, may)
+	resolved, allowed := a.approvals.ResolveCards(r.sessionID(), ids, answer, may)
 	switch {
 	case !allowed:
 		return nil, errors.New("You cannot answer every one of these prompts, so none was answered.")
@@ -395,6 +399,7 @@ func (a *Agent) Yolo(ctx context.Context, id string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	id = r.sessionID()
 	settings := a.settings(r)
 	skip := !a.approvals.Skipping(settings, id)
 	if skip {
@@ -576,6 +581,7 @@ func (a *Agent) Status(id string, local bool) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	id = r.sessionID()
 	store, err := a.store()
 	if err != nil {
 		return "", err
@@ -669,6 +675,7 @@ func (a *Agent) Approvals(ctx context.Context, id, argument string) (string, err
 	if err != nil {
 		return "", err
 	}
+	id = r.sessionID()
 	ask, ok := readApprovals(argument)
 	if !ok {
 		return "", errors.New("Usage: /approvals " + approvalsUsage)
@@ -753,6 +760,7 @@ func (a *Agent) Profile(ctx context.Context, id, name string) (string, error) {
 		r.known = cloned
 	}
 	r.mu.Unlock()
+	a.moveWaits(r.sessionID(), current, name)
 	// Clear profile-specific provider, model, effort, and account overrides.
 	dropped := map[string]any{agentconfig.Provider: nil, agentconfig.Model: nil, agentconfig.Fallbacks: nil,
 		agentconfig.ReasoningEffort: nil}

@@ -9,9 +9,14 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
+	"time"
+	"unicode"
 
+	"github.com/dlclark/regexp2/v2"
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 
@@ -19,6 +24,8 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/hooks"
 	hooksconfig "github.com/nickheyer/icebath/v2/internal/hooks/config"
 	shellconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/shellhooks/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/shellhooks/folders"
+	"github.com/nickheyer/icebath/v2/internal/terminal"
 )
 
 // Sample config containing env var references, literal and env-referenced secrets, and inline YAML comments.
@@ -486,5 +493,399 @@ func TestFailuresNameWhatIsWritten(t *testing.T) {
 	if err != nil || ok || !strings.Contains(said, "https://${HOOK_HOST}/in/${HOOK_KEY}") || strings.Contains(said, "key-never-shown") ||
 		strings.Contains(said, "bad host") {
 		t.Fatalf("TestWebhook() = (ok=%v, said=%q, err=%v)", ok, said, err)
+	}
+}
+
+// TestFlushKeepsInMemoryConsentWhenAllowlistUnwritable verifies profile Stop (Flush) preserves launch-accepted consent and guards,
+// while Forget drops them on profile deletion.
+func TestFlushKeepsInMemoryConsentWhenAllowlistUnwritable(t *testing.T) {
+	r, cfg, _ := managed(t, settings)
+	t.Cleanup(func() {
+		_ = r.Close()
+		cfg.Close()
+	})
+
+	// Make the allowlist unwritable by placing a directory at its path so Accept keeps approval in memory.
+	if err := os.MkdirAll(Allowlist(cfg), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Accept(t.Context(), cfg); err != nil {
+		t.Fatalf("Accept() error = %v", err)
+	}
+	hasCheck := func() bool {
+		return slices.ContainsFunc(r.Hooks(cfg), func(h hooks.Hook) bool {
+			return h.Point == hooks.PreToolCall && strings.Contains(h.Name, checkWritten)
+		})
+	}
+	if !hasCheck() {
+		t.Fatal("accepted hook not returned by Hooks() before Flush")
+	}
+
+	r.Flush(cfg, cfg.Profile())
+	if !hasCheck() {
+		t.Fatal("Flush dropped in-memory consent for hook with unwritable allowlist")
+	}
+
+	r.Forget(cfg, cfg.Profile())
+	if hasCheck() {
+		t.Fatal("Forget kept in-memory consent after profile deletion")
+	}
+}
+
+// TestRenameKeepsProfileFolderApproval verifies renaming a profile re-roots its hook folder approvals so they remain allowed.
+func TestRenameKeepsProfileFolderApproval(t *testing.T) {
+	r, cfg, _ := managed(t, "")
+	t.Cleanup(func() {
+		_ = r.Close()
+		cfg.Close()
+	})
+
+	dirA := cfg.ProfileDir("a")
+	hookDir := filepath.Join(dirA, folders.Root, "notify")
+	if err := os.MkdirAll(hookDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(hookDir, folders.Manifest), []byte("name: Notifier\nevents: [agent:start]\ncommand: ./notify.sh\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(hookDir, "notify.sh"), []byte("#!/bin/sh\ncat >/dev/null\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := r.AllowFolder(cfg.In("a"), "notify"); err != nil {
+		t.Fatalf("AllowFolder(a) error = %v", err)
+	}
+	before := r.Folders(cfg.In("a"))
+	if len(before) != 1 || !before[0].Allowed {
+		t.Fatalf("Folders(a) = %+v, want 1 allowed folder", before)
+	}
+
+	if err := os.Rename(dirA, cfg.ProfileDir("b")); err != nil {
+		t.Fatal(err)
+	}
+	lines, err := r.Rename(cfg, "a", "b")
+	if err != nil {
+		t.Fatalf("Rename(a, b) error = %v", err)
+	}
+	if want := []string{"Kept approvals for 1 hook folder."}; !slices.Equal(lines, want) {
+		t.Fatalf("Rename(a, b) lines = %v, want %v", lines, want)
+	}
+
+	after := r.Folders(cfg.In("b"))
+	if len(after) != 1 || !after[0].Allowed || after[0].Changed {
+		t.Fatalf("Folders(b) = %+v, want 1 allowed unchanged folder", after)
+	}
+}
+
+// TestHookOutputIsBoundedAndFailClosedOnTruncation verifies stdout and stderr capture stops at outputLimit and fail_closed hooks block
+// truncated output.
+func TestHookOutputIsBoundedAndFailClosedOnTruncation(t *testing.T) {
+	// Truncated stdout fails closed even when the prefix parses as JSON.
+	zero := 0
+	spec := Spec{Event: hooks.PreToolCall, Command: "check", Written: "check", Timeout: 10, FailClosed: true}
+	if dir := evaluate(spec, &Run{Code: &zero, Stdout: `{"action":"approve"}`, Truncated: true}); dir == nil || dir["action"] != hooks.Block {
+		t.Fatalf("evaluate(truncated fail_closed) = %v, want block directive", dir)
+	}
+
+	if runtime.GOOS == "windows" {
+		return
+	}
+
+	dir := t.TempDir()
+	t.Setenv(config.ManagedDirEnv, filepath.Join(dir, "managed"))
+	t.Setenv(config.ManagedSystemEnv, "")
+	cfg := config.New(dir)
+	hooksconfig.Register(cfg)
+	shellconfig.Register(cfg)
+	term := terminal.New(cfg, nil)
+	r := Register(&hooks.Registry{}, nil, term)
+	t.Cleanup(func() {
+		_ = r.Close()
+		_ = term.Close()
+		cfg.Close()
+	})
+	if err := cfg.Load(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(cfg.ProfileDir("default"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.Use("default"); err != nil {
+		t.Fatal(err)
+	}
+
+	noisy := Spec{Event: hooks.PreToolCall, Command: "head -c 3000000 /dev/zero", Written: "head -c 3000000 /dev/zero", Timeout: 10, FailClosed: true}
+	ran, err := r.once(t.Context(), cfg, noisy, map[string]any{})
+	if err != nil {
+		t.Fatalf("once() error = %v", err)
+	}
+	if ran.Error != "" || ran.TimedOut {
+		t.Fatalf("unexpected run error/timeout: %+v", ran)
+	}
+	if len(ran.Stdout) != outputLimit || !ran.Truncated {
+		t.Fatalf("Stdout len = %d, Truncated = %v; want %d and true", len(ran.Stdout), ran.Truncated, outputLimit)
+	}
+	if ran.Directive == nil || ran.Directive["action"] != hooks.Block {
+		t.Fatalf("Directive = %v, want block for fail_closed truncated output", ran.Directive)
+	}
+}
+
+// TestOutboundQueueCloseStopsWorkerAndSkipsCachingDeletedProfile verifies queue shutdown stops the worker and deleted profiles never
+// repopulate the client cache.
+func TestOutboundQueueCloseStopsWorkerAndSkipsCachingDeletedProfile(t *testing.T) {
+	r, cfg, _ := managed(t, settings)
+	t.Cleanup(func() {
+		_ = r.Close()
+		cfg.Close()
+	})
+
+	q := r.outbound
+	// Non-existent profile uses an uncached one-off client.
+	gone := cfg.In("deleted-profile")
+	oneOff, cached := q.client(gone)
+	oneOff.CloseIdleConnections()
+	if cached {
+		t.Fatal("client(deleted-profile) cached client for missing profile")
+	}
+	q.mu.Lock()
+	_, exists := q.clients["deleted-profile"]
+	q.mu.Unlock()
+	if exists {
+		t.Fatal("deleted-profile was stored in client cache")
+	}
+
+	// Enqueue an item targeting a loopback address (rejected immediately by web policy), then Close and verify the worker exits.
+	q.put(&sending{cfg: cfg, url: "http://127.0.0.1:1/hook", address: "http://127.0.0.1:1/hook", label: "local", event: hooks.PostToolCall,
+		body: []byte(`{}`), timeout: 1})
+	q.close(5 * time.Second)
+	select {
+	case <-q.done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("outbound webhook worker did not exit after close")
+	}
+
+	// Events put after close are dropped without panicking.
+	q.put(&sending{cfg: cfg, url: "http://127.0.0.1:1/hook", address: "http://127.0.0.1:1/hook", label: "local", event: hooks.PostToolCall,
+		body: []byte(`{}`), timeout: 1})
+	q.mu.Lock()
+	pending := q.pending
+	q.mu.Unlock()
+	if pending != 0 {
+		t.Fatalf("pending after post-close put = %d, want 0", pending)
+	}
+}
+
+// Verifies that a tool pattern from shellconfig.Pattern matches every sampled tool name exactly when regexp2 matches it with the
+// pattern as written, through the quirks in the lowering table, in the walk over the ranges and in the reshaping of sets, and that
+// Pattern rewrites a class exactly when regexp2 would walk it rune by rune.
+func TestToolPatternsMatchAsWritten(t *testing.T) {
+	var samples []rune
+	add := func(r rune) {
+		if r >= 0 && r <= unicode.MaxRune && (r < 0xD800 || r > 0xDFFF) {
+			samples = append(samples, r)
+		}
+	}
+	for r := rune(0); r < 0x600; r++ {
+		add(r)
+	}
+	for r := rune(0); r <= unicode.MaxRune; r++ {
+		if unicode.SimpleFold(r) != r {
+			add(r - 1)
+			add(r)
+			add(r + 1)
+		}
+	}
+	for r := rune(0); r <= unicode.MaxRune; r += 0x3F1 {
+		add(r)
+	}
+	for _, r := range []rune{0x1C5, 0x3000, 0x33FF, 0x3400, 0x4000, 0x4DBF, 0x4DC0, 0x4E00, 0x9FFF, 0xA000, 0xD7FF, 0xE000, 0xFFFD,
+		0xFFFE, 0xFFFF, 0x10000, 0x24EA, 0x10FFFE, 0x10FFFF} {
+		add(r)
+	}
+	slices.Sort(samples)
+	samples = slices.Compact(samples)
+	names := []string{"", "ab", "aB", "\u4e00\u4e01", "KK", "\u017f", "\x1b\u4e00", "x", "X"}
+	for _, r := range samples {
+		names = append(names, string(r))
+	}
+
+	for _, tc := range []struct {
+		text      string
+		rewritten bool
+	}{
+		{`(?i)[a-z\x{4E00}-\x{9FFF}]+`, true},
+		{`(?i)[^\x{4E00}-\x{9FFF}]`, true},
+		{`(?i)[\x{100}\x{102}-\x{FFFF}]`, true},
+		{`(?i:[\x{80}-\x{12F}\x{131}-\x{FFFF}])`, true},
+		{`(?i)[\w\x{4E00}-\x{9FFF}]+`, true},
+		{`(?i)[\P{Lu}\x{3400}-\x{4DBF}]`, true},
+		{`(?i)[\x{1000}-\x{FFFF}-[\x{4E00}-\x{4EFF}a-f]]`, true},
+		{`(?i)[^\x{1000}-\x{FFFF}-[\x{2000}-\x{20FF}]]`, true},
+		{`(?i)[\x{3400}-\x{9FFF}a-[b]]`, true},
+		// A category set left without one rune drops its categories and turns into that rune negated, while scanning or folding.
+		{`(?i)[\p{N}\x{0}-\x{2FFF}\x{3001}-\x{10FFFF}]`, false},
+		{`(?i)[\p{N}\x{0}-\x{40}\x{5B}-\x{10FFFF}]`, true},
+		// A set without categories left with one gap turns negated, while scanning or folding.
+		{`(?i)[\x{0}-\x{3FFF}\x{4001}-\x{10FFFF}\p{L}]`, false},
+		{`(?i)[\x{0}-\x{40}\x{5B}-\x{60}\x{7B}-\x{10FFFF}]`, true},
+		{`(?i)[\x{0}-\x{40}\x{5B}-\x{6A}\x{6C}-\x{10FFFF}]`, true},
+		// A rune joining two ranges makes the walk skip the range after them.
+		{`(?i)[\x{1C0}-\x{1C4}\x{1C6}-\x{1DD}\x{4E00}-\x{9FFF}]`, true},
+		{`(?i)[\x{100}\x{102}\x{4E00}-\x{9FFF}]`, false},
+		// The lowering table maps runes outside their case orbits.
+		{`(?i)[\x{24B6}-\x{24D1}\x{4E00}-\x{9FFF}]`, true},
+		{`(?i)[\x{D0}-\x{D8}\x{4E00}-\x{9FFF}]`, true},
+		{`(?i)[\x{3A1}-\x{3A2}\x{4E00}-\x{9FFF}]`, true},
+		{`(?i)[\x{10A0}-\x{10A1}\x{4E00}-\x{9FFF}]`, true},
+		{`(?i)[\x{1E9B}-\x{1E9C}\x{4E00}-\x{9FFF}]`, true},
+		{`(?i)[\x{100}-\x{FFFF}]`, true},
+		{`(?I)[\x{0}-\x{FFFF}]`, true},
+		{`(?i)[\x{0}-\x{10FFFF}]`, false},
+		{`(?i)[^\x{0}-\x{10FFFF}]`, true},
+		{`(?i)[[:alpha:]\x{4E00}-\x{9FFF}]`, true},
+		{`(?i)[^\d\x{3400}-\x{9FFF}]`, true},
+		{`(?i)[\p{Lu}\x{4E00}-\x{9FFF}]`, true},
+		{`(?i)[a-\-\x{4E00}-\x{9FFF}]`, true},
+		{`(?i)[a-\-]`, false},
+		{`(?i)\c[?[\x{4E00}-\x{9FFF}]`, true},
+		{`.(?<=(?i)[\x{4E00}-\x{9FFF}a])`, true},
+		{`(?i)(?(?=x)[\x{4E00}-\x{9FFF}x]|[a-c])`, true},
+		{`(?i:[\x{4E00}-\x{9FFF}])|[\x{4E00}-\x{9FFF}]`, true},
+		{"(?x) [ \\x{4E00}-\\x{9FFF} ] # [a-z\n", true},
+		{`(?x)[#\x{4E00}-\x{9FFF}]`, true},
+		// Without case folding regexp2 walks a wide set only when it is positive and has nothing but ranges.
+		{`(?i)(?-i)[\x{80}-\x{FFFF}]`, true},
+		{`[\x{80}-\x{FFFF}]+a`, true},
+		{`[^\x{80}-\x{FFFF}]`, false},
+		{`[\w\x{80}-\x{FFFF}]`, false},
+		{`[\x{80}-\x{FFF}]`, false},
+		{`Bash|Edit`, false},
+	} {
+		expr := `\A(?:` + tc.text + `)\z`
+		written, err := regexp2.Compile(expr, regexp2.None)
+		if err != nil {
+			t.Fatalf("regexp2.Compile(%q) = %v", expr, err)
+		}
+		narrow, err := shellconfig.Pattern(tc.text)
+		if err != nil {
+			t.Fatalf("Pattern(%q) = %v", tc.text, err)
+		}
+		if got := narrow.String() != expr; got != tc.rewritten {
+			t.Errorf("Pattern(%q) compiled %q, rewritten = %v, want %v", tc.text, narrow.String(), got, tc.rewritten)
+		}
+		for _, name := range names {
+			want, _ := written.MatchString(name)
+			if got, _ := narrow.MatchString(name); got != want {
+				t.Errorf("Pattern(%q) matches %q = %v, regexp2 matches it %v", tc.text, name, got, want)
+			}
+		}
+	}
+
+	for _, text := range []string{`[a`, `(?i)[\x{FFFF}-\x{0}]`, `(?i)[\p{Bogus}\x{4E00}-\x{9FFF}]`, `(?i)[\x{4E00}-\x{9FFF}`} {
+		_, want := regexp2.Compile(`\A(?:`+text+`)\z`, regexp2.None)
+		if _, err := shellconfig.Pattern(text); err == nil || want == nil || err.Error() != want.Error() {
+			t.Errorf("Pattern(%q) = %v, want the error regexp2 reports: %v", text, err, want)
+		}
+	}
+}
+
+// renameProfileDir renames profile a's directory to b, as Profiles.Rename does before it notifies registrants of the rename.
+func renameProfileDir(t *testing.T, cfg *config.Config) {
+	t.Helper()
+	if err := os.Rename(cfg.ProfileDir("a"), cfg.ProfileDir("b")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestRenameMigratesSavedRunsWithNothingBuffered verifies a registrant holding no run page for a renamed profile still rewrites the
+// saved folder run keys to the new profile root, and keeps counting from the migrated record.
+func TestRenameMigratesSavedRunsWithNothingBuffered(t *testing.T) {
+	r, cfg, _ := managed(t, "")
+	cold := Register(&hooks.Registry{}, nil, nil)
+	t.Cleanup(func() {
+		_ = r.Close()
+		_ = cold.Close()
+		cfg.Close()
+	})
+	oldDir := filepath.Join(cfg.ProfileDir("a"), folders.Root, "welcome")
+	newDir := filepath.Join(cfg.ProfileDir("b"), folders.Root, "welcome")
+	if err := os.MkdirAll(cfg.ProfileDir("a"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	zero := 0
+	r.ran(cfg.In("a"), FolderKey(oldDir), &Run{Code: &zero, Took: 5 * time.Millisecond}, 10, false)
+	r.Flush(cfg, "a")
+	renameProfileDir(t, cfg)
+
+	if _, err := cold.Rename(cfg, "a", "b"); err != nil {
+		t.Fatalf("Rename(a, b) error = %v", err)
+	}
+	onDisk := readRuns(runsFile(cfg.In("b")))
+	if _, stale := onDisk[FolderKey(oldDir)]; stale {
+		t.Errorf("runs file kept the old profile folder key: %v", onDisk)
+	}
+	if got, ok := onDisk[FolderKey(newDir)]; !ok || got.Runs != 1 || got.Outcome != RanWell {
+		t.Errorf("runs file lacks the migrated folder record: %v", onDisk)
+	}
+	cold.ran(cfg.In("b"), FolderKey(newDir), &Run{Code: &zero}, 10, false)
+	if got := cold.Runs(cfg.In("b"))[FolderKey(newDir)]; got.Runs != 2 {
+		t.Errorf("run after rename counted %d runs, want 2 continuing the migrated record", got.Runs)
+	}
+}
+
+// TestRenameKeepsUnsavedRunsAndRetriesTheMigration verifies renaming a profile re-roots its buffered run records, keeps a migration that
+// cannot be saved pending on the page for the new runs file while Runs already reports the new keys, and saves it on the next flush.
+func TestRenameKeepsUnsavedRunsAndRetriesTheMigration(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a directory at the lock path fails the lock at once only on Unix")
+	}
+	r, cfg, _ := managed(t, "")
+	t.Cleanup(func() {
+		_ = r.Close()
+		cfg.Close()
+	})
+	oldDir := filepath.Join(cfg.ProfileDir("a"), folders.Root, "welcome")
+	newDir := filepath.Join(cfg.ProfileDir("b"), folders.Root, "welcome")
+	if err := os.MkdirAll(cfg.ProfileDir("a"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	zero, one := 0, 1
+	r.ran(cfg.In("a"), FolderKey(oldDir), &Run{Code: &zero}, 10, false)
+	r.Flush(cfg, "a")
+	r.ran(cfg.In("a"), FolderKey(oldDir), &Run{Code: &one}, 10, false)
+	renameProfileDir(t, cfg)
+	// The lock file the first save left moved with the folder, and a folder in its place makes taking the lock fail at once.
+	lock := runsFile(cfg.In("b")) + ".lock"
+	if err := os.Remove(lock); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(lock, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := r.Rename(cfg, "a", "b"); err != nil {
+		t.Fatalf("Rename(a, b) error = %v", err)
+	}
+	if onDisk := readRuns(runsFile(cfg.In("b"))); onDisk[FolderKey(oldDir)].Runs != 1 {
+		t.Fatalf("runs file changed while its lock could not be taken: %v", onDisk)
+	}
+	runs := r.Runs(cfg.In("b"))
+	if _, stale := runs[FolderKey(oldDir)]; stale {
+		t.Errorf("Runs(b) reports the old profile folder key: %v", runs)
+	}
+	if got := runs[FolderKey(newDir)]; got.Runs != 2 || got.Outcome != RanFailed {
+		t.Errorf("Runs(b) = %v, want the buffered failed run counted twice under the new folder key", runs)
+	}
+
+	if err := os.Remove(lock); err != nil {
+		t.Fatal(err)
+	}
+	r.Flush(cfg, "b")
+	onDisk := readRuns(runsFile(cfg.In("b")))
+	if _, stale := onDisk[FolderKey(oldDir)]; stale {
+		t.Errorf("runs file kept the old profile folder key after the retry: %v", onDisk)
+	}
+	if got := onDisk[FolderKey(newDir)]; got.Runs != 2 || got.Outcome != RanFailed {
+		t.Errorf("runs file after the retry = %v, want the failed run counted twice under the new folder key", onDisk)
 	}
 }

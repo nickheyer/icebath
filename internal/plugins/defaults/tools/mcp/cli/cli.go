@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"connectrpc.com/connect/v2"
@@ -45,7 +46,21 @@ func (r *run) commands(root *cobra.Command) {
 // reason returns a human-readable error message for an RPC failure.
 func (r *run) reason(err error) string { return strs.Full(rpcerr.Reason(r.Context(), err)) }
 
-var envNameRE = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+// lazyRegexp returns an accessor that compiles expr on first use and returns the same regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
+
+var (
+	// envNameRE matches a valid environment variable name.
+	envNameRE = lazyRegexp(`^[A-Za-z_][A-Za-z0-9_]*$`)
+	// headerReference matches each ${...} variable reference in a header value.
+	headerReference = lazyRegexp(`\$\{[^}]*\}`)
+	// referencedCredential matches a header value that is a bearer, basic or token scheme followed by one variable reference.
+	referencedCredential = lazyRegexp(`^(?i:bearer|basic|token)\s+\$\{[^}]*\}\s*$`)
+	// authScheme matches an HTTP authorization scheme kept visible when a header value is masked.
+	authScheme = lazyRegexp(`^(?i:bearer|basic|token|digest)$`)
+)
 
 type commands struct{}
 
@@ -307,11 +322,10 @@ func (r *run) remove(name string) error {
 
 // redactHeader masks header credentials while preserving variable references and auth scheme prefixes.
 func redactHeader(value string) string {
-	if strings.TrimSpace(regexp.MustCompile(`\$\{[^}]*\}`).ReplaceAllString(value, "")) == "" ||
-		regexp.MustCompile(`^(?i:bearer|basic|token)\s+\$\{[^}]*\}\s*$`).MatchString(value) {
+	if strings.TrimSpace(headerReference().ReplaceAllString(value, "")) == "" || referencedCredential().MatchString(value) {
 		return value
 	}
-	if scheme, _, ok := strings.Cut(value, " "); ok && regexp.MustCompile(`^(?i:bearer|basic|token|digest)$`).MatchString(scheme) {
+	if scheme, _, ok := strings.Cut(value, " "); ok && authScheme().MatchString(scheme) {
 		return scheme + " ***"
 	}
 	return "***"
@@ -384,6 +398,7 @@ func (r *run) test(name string) error {
 // parseEnv parses KEY=VALUE flags into env config entries.
 func parseEnv(raw []string) ([]any, error) {
 	var out []any
+	named := envNameRE()
 	for _, item := range raw {
 		text := strings.TrimSpace(item)
 		if text == "" {
@@ -396,7 +411,7 @@ func parseEnv(raw []string) ([]any, error) {
 		if key = strings.TrimSpace(key); key == "" {
 			return nil, fmt.Errorf("Invalid --env value “%s”: missing variable name (expected NAME=value).", text)
 		}
-		if !envNameRE.MatchString(key) {
+		if !named.MatchString(key) {
 			return nil, fmt.Errorf("“%s” is not a valid variable name. Use letters, digits and underscores, and do not start with a digit.", key)
 		}
 		out = append(out, key+"="+value)

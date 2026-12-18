@@ -261,6 +261,23 @@ func (g *Graph) Serve(w http.ResponseWriter, r *http.Request, cfg *config.Config
 		w.WriteHeader(http.StatusForbidden)
 		return
 	}
+	profile := cfg.Profile()
+	g.mu.Lock()
+	if g.stopped[profile] {
+		g.mu.Unlock()
+		w.WriteHeader(http.StatusServiceUnavailable)
+		return
+	}
+	g.serving[profile]++
+	g.mu.Unlock()
+	defer func() {
+		g.mu.Lock()
+		if g.serving[profile]--; g.serving[profile] <= 0 {
+			delete(g.serving, profile)
+			g.drained.Broadcast()
+		}
+		g.mu.Unlock()
+	}()
 	state, err := load(cfg)
 	if err != nil {
 		log.Warn().Err(err).Str("profile", cfg.Profile()).Msg("Failed to load Microsoft Graph subscriptions for incoming notification")
@@ -302,29 +319,34 @@ func (g *Graph) Serve(w http.ResponseWriter, r *http.Request, cfg *config.Config
 	g.count(cfg.Profile(), received, undecrypted)
 	if len(received.Lifecycle) > 0 {
 		news := received.Lifecycle
-		g.spawnLifecycle(cfg, news)
+		g.relay(cfg, news)
 	}
 	w.WriteHeader(received.Status)
 }
 
-func (g *Graph) spawnLifecycle(cfg *config.Config, news []graph.Notification) {
-	profileName := cfg.Profile()
-	if !g.config.Exists(profileName) {
+// relay starts a background lifecycle handler for profile unless the profile is stopped, gone, or Watch has shut down.
+func (g *Graph) relay(cfg *config.Config, news []graph.Notification) {
+	profile := cfg.Profile()
+	if !g.config.Exists(profile) {
 		return
 	}
 	g.mu.Lock()
-	pl := g.lifecycles[profileName]
+	if g.closed || g.stopped[profile] {
+		g.mu.Unlock()
+		return
+	}
+	pl := g.lifecycles[profile]
 	if pl == nil {
 		ctx, cancel := context.WithCancel(context.Background())
-		pl = &profileLifecycle{ctx: ctx, cancel: cancel}
-		g.lifecycles[profileName] = pl
+		pl = &inflight{ctx: ctx, cancel: cancel}
+		g.lifecycles[profile] = pl
 	}
 	pl.wg.Add(1)
-	baseCtx := pl.ctx
+	ctx := pl.ctx
 	g.mu.Unlock()
 	go func() {
 		defer pl.wg.Done()
-		g.lifecycle(baseCtx, cfg, news)
+		g.lifecycle(ctx, cfg, news)
 	}()
 }
 

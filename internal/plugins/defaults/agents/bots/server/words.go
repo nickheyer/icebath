@@ -206,9 +206,18 @@ func line(d mail.Delivery) string {
 	return fmt.Sprintf("- `%s` %s %s → @%s, %s: %s", d.ID, when(d.Created), d.From(), d.To(), standing(d), strs.Line(d.Message))
 }
 
-// Plain words for the live Bot Session states.
-var lively = map[string]string{relay.WaitingApproval: "waiting for its user to approve a command",
-	relay.WaitingClarify: "waiting for its user to answer a question", relay.Paused: "paused"}
+// lively returns plain words describing a live Bot Session state, or "" when the state has no words.
+func lively(state string) string {
+	switch state {
+	case relay.WaitingApproval:
+		return "waiting for its user to approve a command"
+	case relay.WaitingClarify:
+		return "waiting for its user to answer a question"
+	case relay.Paused:
+		return "paused"
+	}
+	return ""
+}
 
 // Formats a bot's current activity, queue depth, and loop-guard cooldown into a concise status string.
 func state(listed Listed) string {
@@ -221,8 +230,8 @@ func state(listed Listed) string {
 		if listed.Bot.Online != nil && !*listed.Bot.Online {
 			parts = append(parts, "offline")
 		}
-	case lively[listed.State] != "":
-		parts = append(parts, lively[listed.State])
+	case lively(listed.State) != "":
+		parts = append(parts, lively(listed.State))
 	case listed.Standing.Running > 0, listed.Busy:
 		parts = append(parts, "answering")
 	default:
@@ -389,9 +398,22 @@ func (v *Verbs) message(c *call) (mail.Delivery, error) {
 	return mail.Delivery{}, fmt.Errorf("%d messages start with ID prefix %s. Provide a longer prefix.", len(hits), word)
 }
 
-// Plain words for delivery strip states.
-var strip = map[string]string{"queued": "queued", "claimed": "about to retry", "working": "being answered",
-	"waiting_on_you": "waiting on its user", "failed": "failed"}
+// stripWord returns plain words describing a delivery strip state, or "" when the state has no words.
+func stripWord(state string) string {
+	switch state {
+	case "queued":
+		return "queued"
+	case "claimed":
+		return "about to retry"
+	case "working":
+		return "being answered"
+	case "waiting_on_you":
+		return "waiting on its user"
+	case "failed":
+		return "failed"
+	}
+	return ""
+}
 
 // Handles /bots deliveries [bot].
 func (v *Verbs) delivering(c *call) (string, error) {
@@ -412,7 +434,7 @@ func (v *Verbs) delivering(c *call) (string, error) {
 	lines := make([]string, len(rows))
 	for i, row := range rows {
 		d := row.Delivery
-		label := strip[row.State]
+		label := stripWord(row.State)
 		switch {
 		case row.WaitingOn != "":
 			label += " (" + row.WaitingOn + ")"

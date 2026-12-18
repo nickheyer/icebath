@@ -82,63 +82,25 @@ func (m *Map) Leads(msg tea.KeyPressMsg) bool {
 	return slices.Contains(m.Lookup([]string{Global}, msg), LeaderID)
 }
 
-// Sequence returns the display key sequence for id, including the leader prefix for Leader actions.
+// Sequence returns the display key sequence for id, including the leader prefix for Leader actions, without locking once the display
+// snapshot is built.
 func (m *Map) Sequence(id string) string {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-	return m.sequenceLocked(id)
+	return m.displays().sequence[id]
 }
 
-func (m *Map) sequenceLocked(id string) string {
-	a, ok := m.actionLocked(id)
-	if !ok || a.Context != Leader {
-		return m.displayLocked(id)
-	}
-	lead := m.displayLocked(LeaderID)
-	key := m.displayLocked(id)
-	if id == literalID {
-		key = lead
-	}
-	if lead == "" || key == "" {
-		return ""
-	}
-	return lead + " " + key
-}
-
-// Sequences returns all display key sequences for id (comma-separated for Leader actions, space-separated otherwise).
+// Sequences returns all display key sequences for id (comma-separated for Leader actions, space-separated otherwise), without locking
+// once the display snapshot is built.
 func (m *Map) Sequences(id string) string {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-	a, ok := m.actionLocked(id)
-	if !ok || a.Context != Leader {
-		return m.displayAllLocked(id)
-	}
-	lead := m.displayLocked(LeaderID)
-	if lead == "" {
-		return ""
-	}
-	if id == literalID {
-		return lead + " " + lead
-	}
-	var out []string
-	for _, chord := range m.sendableLocked(id) {
-		out = append(out, lead+" "+Format(chord))
-	}
-	return strings.Join(out, ", ")
+	return m.displays().sequences[id]
 }
 
-// Reach returns the direct key or leader sequence for id.
+// Reach returns the direct key or leader sequence for id, without locking once the display snapshot is built.
 func (m *Map) Reach(id string) string {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-	if own := m.displayLocked(id); own != "" {
+	s := m.displays()
+	if own := s.display[id]; own != "" {
 		return own
 	}
-	led := LeaderID + "." + id
-	if _, ok := m.actionLocked(led); !ok {
-		return ""
-	}
-	return m.sequenceLocked(led)
+	return s.sequence[LeaderID+"."+id]
 }
 
 // Pressed returns a button shortcut key (enter, esc, y, or n) for id if sendable.
@@ -168,7 +130,7 @@ func refuseLeader(m *Map, chord string) string {
 	}
 	for _, a := range m.Actions() {
 		if a.Context == Leader && a.ID != literalID && slices.Contains(m.Keys(a.ID), chord) {
-			return "already used after the leader by " + a.ID
+			return "already used after the leader by “" + a.LabelText() + "”"
 		}
 	}
 	return ""

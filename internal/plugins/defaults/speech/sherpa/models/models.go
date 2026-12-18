@@ -4,6 +4,7 @@ package models
 import (
 	"context"
 	"strings"
+	"sync/atomic"
 
 	"github.com/rs/zerolog/log"
 
@@ -61,26 +62,37 @@ func list(env httpx.Env, read bool) speech.List {
 func List(env httpx.Env) speech.List { return list(env, true) }
 
 // Kept returns cached keyword model rows from disk without querying GitHub.
-func Kept(job *speech.Job) []speech.Row {
+func Kept(sp *speech.Speech, values *config.Config) []speech.Row {
+	job := sp.Local()
+	if values != nil {
+		job = sp.Job(values)
+	}
 	rows, _ := job.Rows(context.Background(), list(nil, false), false)
 	return rows
 }
 
-// Names returns config options from cached keyword models, triggering a background fetch if the cache is empty.
-func Names(values *config.Config) []config.Option {
-	job := &speech.Job{Config: values}
-	rows := Kept(job)
-	if len(rows) == 0 {
-		go func() {
-			if _, err := job.Rows(context.Background(), List(values.Getenv), false); err != nil {
-				log.Debug().Err(err).Msg("Failed to fetch keyword model list")
+// Names returns a config option provider backed by cached keyword models, triggering a background fetch if the cache is empty.
+func Names(sp *speech.Speech) func(*config.Config) []config.Option {
+	var fetching atomic.Bool
+	return func(values *config.Config) []config.Option {
+		job := sp.Job(values)
+		rows := Kept(sp, values)
+		if len(rows) == 0 {
+			// One fetch at a time fills the cache that later option reads find, and the speech host ends and waits for it.
+			if fetching.CompareAndSwap(false, true) && !sp.Go(func(ctx context.Context) {
+				defer fetching.Store(false)
+				if _, err := job.Rows(ctx, List(values.Getenv), false); err != nil {
+					log.Debug().Err(err).Msg("Failed to fetch keyword model list")
+				}
+			}) {
+				fetching.Store(false)
 			}
-		}()
-		return nil
+			return nil
+		}
+		options := make([]config.Option, 0, len(rows))
+		for _, row := range rows {
+			options = append(options, config.Option{Value: row.ID, About: row.Describe()})
+		}
+		return options
 	}
-	options := make([]config.Option, 0, len(rows))
-	for _, row := range rows {
-		options = append(options, config.Option{Value: row.ID, About: row.Describe()})
-	}
-	return options
 }

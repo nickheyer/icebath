@@ -211,3 +211,28 @@ func TestWakesWaitWhileTheirSenderMayNotWrite(t *testing.T) {
 		t.Fatalf("the local user's wake ran as %+v, want nobody", run.Author)
 	}
 }
+
+// Verify that handoffTool returns the tool for each handoff event kind, that unnumbered strips a stored-name suffix, and that reviewed
+// hides local paths in reviewer feedback.
+func TestHandoffNamesAndReviewedPaths(t *testing.T) {
+	for kind, want := range map[string]string{board.EventCompleted: "kanban_complete", board.EventReview: "kanban_request_review"} {
+		if got, ok := handoffTool(kind); !ok || got != want {
+			t.Errorf("handoffTool(%q) = %q, %v, want %q", kind, got, ok, want)
+		}
+	}
+	if got, ok := handoffTool(board.EventBlocked); ok || got != "" {
+		t.Errorf("handoffTool(%q) = %q, %v, want a refusal", board.EventBlocked, got, ok)
+	}
+	for name, want := range map[string]string{"notes (2).tar.gz": "notes.tar.gz", "notes (12)": "notes", "notes.tar (2).gz": "notes.tar (2).gz",
+		"notes (x).md": "notes (x).md", "plain.md": "plain.md"} {
+		if got := unnumbered(name); got != want {
+			t.Errorf("unnumbered(%q) = %q, want %q", name, got, want)
+		}
+	}
+	for said, want := range map[string]string{"see /home/me/x.log, then retry": "see [local path], then retry",
+		`fix C:\Users\me\a.txt now`: "fix [local path] now", "open https://host/home/x": "open https://host/home/x"} {
+		if got := reviewed(said); got != want {
+			t.Errorf("reviewed(%q) = %q, want %q", said, got, want)
+		}
+	}
+}

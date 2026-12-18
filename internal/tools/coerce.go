@@ -9,7 +9,6 @@ import (
 	"math"
 	"math/big"
 	"net/url"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -22,7 +21,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/jsonx"
 )
 
-var pointerIndex = regexp.MustCompile(`^(0|[1-9][0-9]*)$`)
+var pointerIndex = lazyRegexp(`^(0|[1-9][0-9]*)$`)
 
 // coerce normalizes tool arguments against the JSON schema: restoring sanitized property names,
 // parsing stringified numbers/booleans/arrays/objects/nulls, and wrapping scalar values for array fields.
@@ -497,6 +496,7 @@ func resolveRef(schema any, root map[string]any, seen map[string]bool) any {
 	}
 	var target any = root
 	if pointer != "" {
+		indexPattern := pointerIndex()
 		for _, token := range strings.Split(pointer, "/")[1:] {
 			if badEscape(token) {
 				return schema
@@ -510,7 +510,7 @@ func resolveRef(schema any, root map[string]any, seen map[string]bool) any {
 				}
 				target = next
 			case []any:
-				if !pointerIndex.MatchString(token) {
+				if !indexPattern.MatchString(token) {
 					return schema
 				}
 				index, err := strconv.Atoi(token)

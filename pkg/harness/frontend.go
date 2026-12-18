@@ -71,7 +71,8 @@ type MarkdownDrawer interface {
 
 // SessionPicker is an optional interface for frontends that supply an interactive session picker for CLI browse.
 type SessionPicker interface {
-	PickSession(ctx context.Context, attended bool, sessions []*sessionsv1.Session, remove func(session *sessionsv1.Session) error) (string, bool)
+	PickSession(ctx context.Context, attended bool, sessions []*sessionsv1.Session,
+		remove func(session *sessionsv1.Session) error) (string, bool)
 }
 
 // ClientInfo describes a frontend's identity during capability declaration. The server displays windows under this label,
@@ -81,8 +82,8 @@ type ClientInfo struct {
 	// Name is the frontend's own name: 1 to 64 characters of a-z, 0-9, ".", "_" and "-" that start with a letter or a digit, matching
 	// ^[a-z0-9][a-z0-9._-]{0,63}$. Empty declares icebath.
 	Name string
-	// Kind is one of desktop, webapp, tui and mobile. Another kind of up to 32 characters is accepted and left off the label. Empty
-	// declares tui for a window.
+	// Kind is one of desktop, webapp, tui, cli, and mobile. Another kind up to 32 characters is accepted and left off the label.
+	// Empty leaves the kind unset for a window; non-window CLI calls always declare cli.
 	Kind string
 	// Version is the frontend's own version: 1 to 64 printable ASCII characters without spaces. Empty declares the version of the
 	// icebath build the frontend runs on.
@@ -137,6 +138,7 @@ type DeviceConsent struct {
 type DeviceDecision int
 
 const (
+	// DeviceDeny refuses the tool call.
 	DeviceDeny DeviceDecision = iota
 	// DeviceAllowOnce allows this one tool call.
 	DeviceAllowOnce
@@ -550,6 +552,7 @@ type pickerAdapter struct {
 	picker SessionPicker
 }
 
-func (p pickerAdapter) Pick(console *cli.Console, sessions []*sessionsv1.Session, remove func(session *sessionsv1.Session) error) (string, bool) {
+func (p pickerAdapter) Pick(console *cli.Console, sessions []*sessionsv1.Session,
+	remove func(session *sessionsv1.Session) error) (string, bool) {
 	return p.picker.PickSession(console.Context(), console.Attended(), sessions, remove)
 }

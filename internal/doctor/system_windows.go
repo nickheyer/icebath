@@ -14,8 +14,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// platformTitle is the section heading for Windows-specific checks.
-const platformTitle = "Windows"
+// platformTitle returns the section heading for Windows-specific checks.
+func platformTitle() string { return "Windows" }
 
 // volumeID returns a stable identifier for the volume hosting path.
 func volumeID(path string) string {

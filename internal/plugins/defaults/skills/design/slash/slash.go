@@ -34,7 +34,7 @@ func (c commands) Commands(cfg *config.Config) []slash.Command {
 			Run: c.run(server.InstallHook)},
 	}
 	if cfg != nil && packs.On(cfg, packs.Impeccable) {
-		if _, hint, err := payload.Usage(); err == nil {
+		if _, hint, err := c.packs.Usage(cfg); err == nil {
 			// Convert category separators and placeholders into slash-completion syntax.
 			usage := strings.NewReplacer(" · ", "|", "[target]", "[<target>]").Replace(hint)
 			out = append(out, slash.Command{Name: packs.Impeccable, Usage: usage, Help: "Design, critique, or polish an interface with Impeccable",

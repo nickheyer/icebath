@@ -18,6 +18,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/gateway"
@@ -363,11 +364,11 @@ func (a *app) usersFolder() string {
 }
 
 // Pattern of characters sanitized from email filenames.
-var unfit = regexp.MustCompile(`[^a-z0-9._@-]+`)
+var unfit = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`[^a-z0-9._@-]+`) })
 
 // File path for a user's stored OAuth credentials.
 func (a *app) userPath(email string) string {
-	return filepath.Join(a.usersFolder(), unfit.ReplaceAllString(strings.ToLower(email), "_")+".json")
+	return filepath.Join(a.usersFolder(), unfit().ReplaceAllString(strings.ToLower(email), "_")+".json")
 }
 
 // Returns emails with stored upload authorization.

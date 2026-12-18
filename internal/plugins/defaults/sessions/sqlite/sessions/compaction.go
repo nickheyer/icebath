@@ -8,6 +8,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -1093,12 +1094,14 @@ func (s *store) reopenOrphan(ctx context.Context, tx *sql.Tx, id, ended string) 
 	return n == 1, err
 }
 
-// counterColumns maps Counter values to sessions column names.
-var counterColumns = map[sessions.Counter]string{
-	sessions.CounterFallback:    "compression_fallback_streak",
-	sessions.CounterIneffective: "compression_ineffective_count",
-	sessions.CounterOverload:    "compression_overload_streak",
-}
+// counterColumns returns the map from Counter values to sessions column names.
+var counterColumns = sync.OnceValue(func() map[sessions.Counter]string {
+	return map[sessions.Counter]string{
+		sessions.CounterFallback:    "compression_fallback_streak",
+		sessions.CounterIneffective: "compression_ineffective_count",
+		sessions.CounterOverload:    "compression_overload_streak",
+	}
+})
 
 // countSQL normalizes nullable/non-numeric SQL counts into non-negative integers.
 func countSQL(column string) string {
@@ -1136,7 +1139,7 @@ func (s *store) Counters(ctx context.Context, id string) (sessions.Counters, err
 }
 
 func (s *store) SetCounter(ctx context.Context, id string, counter sessions.Counter, value int) error {
-	column, ok := counterColumns[counter]
+	column, ok := counterColumns()[counter]
 	if !ok {
 		return fault.Refuse(fault.ReasonInvalidParams, "counter", "unknown compression counter")
 	}

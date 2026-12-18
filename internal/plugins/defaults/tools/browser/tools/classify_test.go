@@ -201,3 +201,59 @@ func TestEveryVaultScriptIsGuardedAndStampedPerOperation(t *testing.T) {
 		t.Fatal("fillVerifyJS did not respect unstamp flag")
 	}
 }
+
+// TestClassifyCheckoutReadsAutocompleteThenText verifies that a payment or address control is named by its autocomplete token first,
+// then by the first heuristic its label text matches, and that password and email inputs never match by text.
+func TestClassifyCheckoutReadsAutocompleteThenText(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		control control
+		token   string
+		score   int
+	}{
+		{input(0, "text", "cc-number", ""), "cc-number", 100},
+		{input(1, "text", "shipping country", ""), "country-name", 100},
+		{input(2, "text", "", "Card number"), "cc-number", 70},
+		{input(3, "text", "", "Name on card"), "cc-name", 70},
+		{input(4, "text", "", "Security code"), "cc-csc", 70},
+		{input(5, "text", "", "Expiry month"), "cc-exp-month", 70},
+		{input(6, "text", "", "Expiration year"), "cc-exp-year", 70},
+		{input(7, "text", "", "MM / YY"), "cc-exp", 70},
+		{input(8, "text", "", "Address line 2"), "address-line2", 70},
+		{input(9, "text", "", "Street address"), "address-line1", 70},
+		{input(10, "text", "", "Town"), "address-level2", 70},
+		{input(11, "text", "", "County"), "address-level1", 70},
+		{input(12, "text", "", "Postcode"), "postal-code", 70},
+		{input(13, "text", "", "Country"), "country-name", 70},
+	} {
+		got := classifyCheckout(c.control)
+		if got == nil || got.token != c.token || got.score != c.score {
+			t.Errorf("classifyCheckout(%q, %q) = %+v, want %s scored %d", c.control.Autocomplete, c.control.Label, got, c.token, c.score)
+		}
+	}
+	for _, c := range []control{input(0, "password", "", "Card number"), input(1, "email", "", "Postal code"),
+		input(2, "text", "", "Favorite color")} {
+		if got := classifyCheckout(c); got != nil {
+			t.Errorf("classifyCheckout(%q, %q) = %+v, want nil", c.Type, c.Label, got)
+		}
+	}
+}
+
+// TestLooksLikePhoneWantsSevenDigitsAndPhoneCharacters verifies that an identifier counts as a phone number only with seven or more
+// digits and nothing beyond a leading parenthesis or plus, spaces, parentheses, dots and dashes.
+func TestLooksLikePhoneWantsSevenDigitsAndPhoneCharacters(t *testing.T) {
+	t.Parallel()
+	for identifier, want := range map[string]bool{
+		"+1 (555) 123-4567":   true,
+		"(+44) 20 7946 0958":  true,
+		"555.123.4567":        true,
+		"12345":               false,
+		"user-a@example.test": false,
+		"+1 555 123 4567 ext": false,
+		"555+123+4567":        false,
+	} {
+		if got := looksLikePhone(identifier); got != want {
+			t.Errorf("looksLikePhone(%q) = %v, want %v", identifier, got, want)
+		}
+	}
+}

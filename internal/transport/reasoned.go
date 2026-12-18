@@ -17,10 +17,10 @@ var UnsupportedParam = []string{
 
 var (
 	// Reasoning field identifiers (excluding model ID substrings and phrases preceding "model").
-	reasoningToken = regexp2.MustCompile(`(?<![\w\-/])(?:reasoning_effort|thinking_config|thinking_budget|enable_thinking|thinkingconfig`+
+	reasoningToken = compiled2(`(?<![\w\-/])(?:reasoning_effort|thinking_config|thinking_budget|enable_thinking|thinkingconfig`+
 		`|thinkingbudget|reasoning|thinking|think)(?![\w\-/])(?!\s+models?\b)`, regexp2.None)
 	// Structured param or error_code entries identifying a reasoning field.
-	reasoningParam = regexp2.MustCompile(`['"]param['"]\s*:\s*['"](?:reasoning(?:[._]effort)?|thinking(?:_config|_budget)?|enable_thinking)['"]`+
+	reasoningParam = compiled2(`['"]param['"]\s*:\s*['"](?:reasoning(?:[._]effort)?|thinking(?:_config|_budget)?|enable_thinking)['"]`+
 		`|invalid_reasoning_effort`, regexp2.None)
 )
 
@@ -43,14 +43,14 @@ func WorkspaceReasoningRefusal(text string) bool {
 // ReasoningLevelRefusal reports whether text rejects a reasoning level against an allowed enum (e.g. "none" when "minimal" is required).
 func ReasoningLevelRefusal(text string) bool {
 	msg := strings.ToLower(text)
-	token := matchOf(reasoningToken, msg)
+	token := matchOf(reasoningToken(), msg)
 	return token != nil && containsAny(matchNear([]rune(msg), token, 48, 96), reasoningLevel...)
 }
 
 // ReasoningRequiredRefusal reports whether text rejects disabling reasoning on a model where reasoning is mandatory.
 func ReasoningRequiredRefusal(text string) bool {
 	msg := strings.ToLower(text)
-	token := matchOf(reasoningToken, msg)
+	token := matchOf(reasoningToken(), msg)
 	if token == nil {
 		return false
 	}
@@ -60,10 +60,11 @@ func ReasoningRequiredRefusal(text string) bool {
 // ReasoningFieldRefusal reports whether text rejects a reasoning parameter by name or due to mutually exclusive parameters.
 func ReasoningFieldRefusal(text string) bool {
 	msg := strings.ToLower(text)
-	if found, err := reasoningParam.MatchString(msg); err == nil && found {
+	if found, err := reasoningParam().MatchString(msg); err == nil && found {
 		return true
 	}
-	token := matchOf(reasoningToken, msg)
+	re := reasoningToken()
+	token := matchOf(re, msg)
 	if token == nil {
 		return false
 	}
@@ -71,7 +72,7 @@ func ReasoningFieldRefusal(text string) bool {
 	if strings.Contains(matchNear(runes, token, 32, 32), "unsupported") || containsAny(msg, UnsupportedParam...) {
 		return true
 	}
-	for ; token != nil; token = matchAfter(reasoningToken, token) {
+	for ; token != nil; token = matchAfter(re, token) {
 		if containsAny(matchNear(runes, token, 64, 96), reasoningConflict...) {
 			return true
 		}
@@ -85,10 +86,10 @@ func NamesQuota(text string) bool {
 	if msg == "" || containsAny(msg, overloaded...) {
 		return false
 	}
-	if strings.Contains(msg, "usage_limit_reached") || containsAny(msg, accountWall...) {
+	if strings.Contains(msg, "usage_limit_reached") || containsAny(msg, accountWall()...) {
 		return true
 	}
-	return containsAny(msg, usageLimit...) && !containsAny(msg, rateLimit...)
+	return containsAny(msg, usageLimit...) && !containsAny(msg, rateLimit()...)
 }
 
 // matchOf returns the first regexp2 match in text, or nil.

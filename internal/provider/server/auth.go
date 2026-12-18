@@ -6,6 +6,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"connectrpc.com/connect/v2"
@@ -34,7 +35,7 @@ func (s *service) account(instance provider.Instance, name, using string, look *
 		Title:            instance.AccountTitle(name),
 		Section:          account.Fields.Prefix(),
 		Active:           using != "" && name == using,
-		CredentialOrigin: origins[found.Origin],
+		CredentialOrigin: origins()[found.Origin],
 		CredentialSource: found.Source,
 		Auth:             string(signsIn(instance, found)),
 		Missing:          look.Missing(account),
@@ -207,7 +208,7 @@ func (s *service) Status(ctx context.Context, request *providerv1.StatusRequest)
 	case worded && (unready.Stop == credentials.StopWaiting || unready.Stop == credentials.StopBilling):
 		// Rate-limited or out-of-credit accounts are still signed in.
 		response.LoggedIn = true
-		detail("Signs in with", authWords[cmp.Or(instance.Spec.Auth, provider.AuthNone)])
+		detail("Signs in with", authWords()[cmp.Or(instance.Spec.Auth, provider.AuthNone)])
 		detail("Limit", unready.Error())
 		if !unready.Frees.IsZero() {
 			detail("Frees up", credentials.Resets(unready.Frees))
@@ -223,7 +224,7 @@ func (s *service) Status(ctx context.Context, request *providerv1.StatusRequest)
 		route, found := viewed.Route, sourced(viewed.Account, viewed.Credential)
 		account = viewed.Account
 		response.LoggedIn = true
-		detail("Signs in with", authWords[cmp.Or(signsIn(instance, found), provider.AuthNone)])
+		detail("Signs in with", authWords()[cmp.Or(signsIn(instance, found), provider.AuthNone)])
 		if account.Name != "" {
 			detail("Account", account.Provider.AccountTitle(account.Name)+lentOf(instance, account.Provider))
 		}
@@ -320,5 +321,7 @@ func signsIn(instance provider.Instance, found credentials.Credential) provider.
 }
 
 // authWords maps AuthKind values to display labels.
-var authWords = map[provider.AuthKind]string{provider.AuthAPIKey: "API key", provider.AuthOAuth: "Account sign-in",
-	provider.AuthNone: "None needed", provider.AuthAWSSigV4: "AWS credentials", provider.AuthGCPOAuth: "Google Cloud credentials"}
+var authWords = sync.OnceValue(func() map[provider.AuthKind]string {
+	return map[provider.AuthKind]string{provider.AuthAPIKey: "API key", provider.AuthOAuth: "Account sign-in",
+		provider.AuthNone: "None needed", provider.AuthAWSSigV4: "AWS credentials", provider.AuthGCPOAuth: "Google Cloud credentials"}
+})

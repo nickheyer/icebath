@@ -63,6 +63,11 @@ func Register(registry *skills.Registry, backends *terminal.Registry) *Hub {
 	return h
 }
 
+// Ships reports that the hub returns no sources of any kind, since hub skills are installed into the profile skills folder.
+func (h *Hub) Ships(skills.Kind) bool {
+	return false
+}
+
 func (h *Hub) Sources(*config.Config) []skills.Source {
 	return nil
 }
@@ -268,7 +273,7 @@ func (r *reach) get(ctx context.Context, raw string, q request) (*response, erro
 			return nil, err
 		}
 		location := resp.header.Get("Location")
-		if !q.follow || !redirects[resp.status] || location == "" {
+		if !q.follow || !redirects()[resp.status] || location == "" {
 			return resp, nil
 		}
 		base, err := url.Parse(current)
@@ -431,7 +436,7 @@ func (r *reach) getText(ctx context.Context, raw string, q request) (string, boo
 }
 
 // redirects lists HTTP status codes treated as redirects.
-var redirects = map[int]bool{301: true, 302: true, 303: true, 307: true, 308: true}
+var redirects = sync.OnceValue(func() map[int]bool { return map[int]bool{301: true, 302: true, 303: true, 307: true, 308: true} })
 
 // maxRedirects caps the redirect hops a hub fetch follows.
 const maxRedirects = 5

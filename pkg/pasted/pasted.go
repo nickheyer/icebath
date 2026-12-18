@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode/utf8"
 )
 
@@ -20,8 +21,17 @@ const (
 // foldWhole is the maximum single-line length shown inline inside a chip label.
 const foldWhole = 48
 
-// labelPattern matches chip labels produced by Label, matching as short as possible to end at the first "]]".
-var labelPattern = regexp.MustCompile(`\[\[ (?:[^\n]*? )??\[[0-9][0-9.]*[kM]? lines?(?: · [0-9]+ characters?)?(?: #[0-9]+)?\](?: [^\n]*?)?? \]\]`)
+// maxLabels caps how many paste chip labels Unfolded matches in one message.
+const maxLabels = 256
+
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
+
+// labelPattern matches chip labels produced by Label, matching as short as possible to end at the first "]]". It is compiled on first
+// use.
+var labelPattern = lazyRegexp(`\[\[ (?:[^\n]*? )??\[[0-9][0-9.]*[kM]? lines?(?: · [0-9]+ characters?)?(?: #[0-9]+)?\](?: [^\n]*?)?? \]\]`)
 
 // Folded pairs a chip label in the typed message with the original pasted text.
 type Folded struct {
@@ -85,8 +95,8 @@ func Expand(text string, pastes []Folded) string {
 // Unfolded recovers the Folded pastes from shown (typed message with chips) and sent (expanded message), returning false if they do not
 // match or if shown contains no paste labels.
 func Unfolded(shown, sent string) ([]Folded, bool) {
-	at := labelPattern.FindAllStringIndex(shown, -1)
-	if len(at) == 0 {
+	at := labelPattern().FindAllStringIndex(shown, maxLabels+1)
+	if len(at) == 0 || len(at) > maxLabels {
 		return nil, false
 	}
 	// Literal text segments before, between, and after chip labels.
@@ -105,10 +115,15 @@ func Unfolded(shown, sent string) ([]Folded, bool) {
 		return nil, false
 	}
 	out := make([]Folded, len(at))
+	failed := map[[2]int]bool{}
 	var match func(i, cur int) bool
 	match = func(i, cur int) bool {
 		if i == len(at) {
 			return cur == end
+		}
+		state := [2]int{i, cur}
+		if failed[state] {
+			return false
 		}
 		label := shown[at[i][0]:at[i][1]]
 		next := ""
@@ -120,6 +135,7 @@ func Unfolded(shown, sent string) ([]Folded, bool) {
 			k := cur
 			for range n {
 				if k >= end {
+					failed[state] = true
 					return false
 				}
 				_, size := utf8.DecodeRuneInString(sent[k:end])
@@ -127,15 +143,21 @@ func Unfolded(shown, sent string) ([]Folded, bool) {
 			}
 			paste := sent[cur:k]
 			if !reads(label, paste) || k+len(next) > end || sent[k:k+len(next)] != next || (i == len(at)-1 && k != end) {
+				failed[state] = true
 				return false
 			}
 			out[i] = Folded{Label: label, Text: paste}
-			return match(i+1, k+len(next))
+			if match(i+1, k+len(next)) {
+				return true
+			}
+			failed[state] = true
+			return false
 		}
 		// The final paste extends to the trailing literal text.
 		if i == len(at)-1 {
 			paste := sent[cur:end]
 			if !reads(label, paste) {
+				failed[state] = true
 				return false
 			}
 			out[i] = Folded{Label: label, Text: paste}
@@ -165,6 +187,7 @@ func Unfolded(shown, sent string) ([]Folded, bool) {
 			_, w := utf8.DecodeRuneInString(sent[pos:end])
 			from = pos + max(w, 1)
 		}
+		failed[state] = true
 		return false
 	}
 	if !match(0, rest) {

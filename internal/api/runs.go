@@ -49,8 +49,10 @@ const (
 )
 
 // approvalWords normalizes client approval responses to canonical choices.
-var approvalWords = map[string]string{"once": "once", "approve": "once", "approved": "once", "allow": "once", "yes": "once", "y": "once",
-	"session": "session", "always": "always", "deny": "deny", "denied": "deny", "reject": "deny", "rejected": "deny", "no": "deny", "n": "deny"}
+var approvalWords = sync.OnceValue(func() map[string]string {
+	return map[string]string{"once": "once", "approve": "once", "approved": "once", "allow": "once", "yes": "once", "y": "once",
+		"session": "session", "always": "always", "deny": "deny", "denied": "deny", "reject": "deny", "rejected": "deny", "no": "deny", "n": "deny"}
+})
 
 // tracked stores live state and buffered events for an asynchronous API run.
 type tracked struct {
@@ -742,7 +744,16 @@ func (a *API) startRun(w http.ResponseWriter, r *http.Request, cfg *config.Confi
 	run := t.tracked
 	remember(run.id)
 	limit := cfg.GetInt(apiconfig.ToolOutputLimit)
+	a.mu.Lock()
+	a.detached++
+	a.mu.Unlock()
 	go func() {
+		defer func() {
+			a.mu.Lock()
+			a.detached--
+			a.lastDone = time.Now()
+			a.mu.Unlock()
+		}()
 		follow := a.runner.Context()
 		for {
 			taken, over, err := t.steps.next(follow, time.Minute)
@@ -915,7 +926,7 @@ func (a *API) runApproval(w http.ResponseWriter, r *http.Request, cfg *config.Co
 	if err := Decode(w, r, &body); err != nil {
 		return err
 	}
-	choice, known := approvalWords[strings.ToLower(strings.TrimSpace(body.Choice))]
+	choice, known := approvalWords()[strings.ToLower(strings.TrimSpace(body.Choice))]
 	if !known {
 		return &failure{Status: http.StatusBadRequest, Kind: invalidRequest, Code: "invalid_approval_choice",
 			Message: "Invalid approval choice. Choose once, session, always, or deny."}

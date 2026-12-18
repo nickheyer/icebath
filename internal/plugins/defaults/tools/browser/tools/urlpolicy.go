@@ -2,12 +2,12 @@ package tools
 
 import (
 	"context"
-	"fmt"
 	"net"
 	"net/netip"
 	"net/url"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/dlclark/regexp2/v2"
@@ -18,19 +18,30 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/web"
 )
 
-var privateSuffixes = []string{".localhost", ".local", ".lan", ".internal"}
+// cgnat returns 100.64.0.0/10, the shared address space of carrier-grade NAT.
+func cgnat() netip.Prefix { return netip.PrefixFrom(netip.AddrFrom4([4]byte{100, 64, 0, 0}), 10) }
 
-var cgnat = netip.MustParsePrefix("100.64.0.0/10")
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
+
+// lazyRegexp2 compiles expr with regexp2 and options the first time it is asked for and returns that regexp on every call.
+func lazyRegexp2(expr string, options regexp2.RegexOptions) func() *regexp2.Regexp {
+	return sync.OnceValue(func() *regexp2.Regexp { return regexp2.MustCompile(expr, options) })
+}
 
 // urlBody matches the remainder of a URL literal up to its terminating quote, bracket, or whitespace.
 const urlBody = "(?=[^\\s'\"`)\\]<>])(?:[^\\s'\"`)\\[\\]<>]*\\[[^\\s'\"`)\\[\\]<>]*\\])?[^\\s'\"`)\\]<>]*"
 
+// The patterns urlLiterals reads URL literals with. Outside the RE2 and ECMAScript modes regexp2 keeps \s and \w as categories, so
+// case folding walks only the few single characters of each class.
 var (
-	jsURLLiteral   = regexp2.MustCompile(`https?://`+urlBody, regexp2.IgnoreCase)
-	urlOrRelative  = regexp2.MustCompile(`(?:https?://|(?<![\w:/\\])[/\\]{2,}(?=[^/\\\s]))`+urlBody, regexp2.IgnoreCase)
-	urlBodyAt      = regexp2.MustCompile(`\G`+urlBody, regexp2.None)
-	userinfoTailAt = regexp2.MustCompile("\\G[^\\s'\"`/?#\\\\]*@", regexp2.None)
-	literalHead    = regexp.MustCompile(`^(?i:(?:https?:)?[/\\]+)`)
+	jsURLLiteral   = lazyRegexp2(`https?://`+urlBody, regexp2.IgnoreCase)
+	urlOrRelative  = lazyRegexp2(`(?:https?://|(?<![\w:/\\])[/\\]{2,}(?=[^/\\\s]))`+urlBody, regexp2.IgnoreCase)
+	urlBodyAt      = lazyRegexp2(`\G`+urlBody, regexp2.None)
+	userinfoTailAt = lazyRegexp2("\\G[^\\s'\"`/?#\\\\]*@", regexp2.None)
+	literalHead    = lazyRegexp(`^(?i:(?:https?:)?[/\\]+)`)
 )
 
 // policyError constructs a blocked URL error result with optional metadata.
@@ -52,7 +63,7 @@ func privateIP(cfg *config.Config, host string) (private, ok bool) {
 	if web.FakeIP(cfg, ip) {
 		return false, true
 	}
-	return ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.Is4() && cgnat.Contains(ip), true
+	return ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.Is4() && cgnat().Contains(ip), true
 }
 
 // urlPrivate reports whether raw's host is or resolves to a private, LAN, loopback, or CGNAT address.
@@ -69,13 +80,8 @@ func urlPrivate(cfg *config.Config, raw string) bool {
 	if private, ok := privateIP(cfg, hostname); ok {
 		return private
 	}
-	if hostname == "localhost" {
+	if web.PrivateName(hostname) {
 		return true
-	}
-	for _, suffix := range privateSuffixes {
-		if strings.HasSuffix(hostname, suffix) {
-			return true
-		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -123,47 +129,21 @@ func secretURL(cfg *config.Config, raw string) map[string]any {
 	return nil
 }
 
-func allowedBrowserScheme(raw string) (string, bool) {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "about:blank" || strings.HasPrefix(trimmed, "about:blank#") {
-		return "about", true
-	}
-	u, err := url.Parse(trimmed)
-	if err != nil {
-		return "", false
-	}
-	scheme := strings.ToLower(u.Scheme)
-	if scheme != "http" && scheme != "https" {
-		return scheme, false
-	}
-	if u.Host == "" {
-		return "", false
-	}
-	return scheme, true
-}
-
 // policyError checks URL scheme, cloud metadata, private address restrictions, and configured website policies for raw.
 func (r *registrant) policyError(cfg *config.Config, raw string, local bool) map[string]any {
-	scheme, ok := allowedBrowserScheme(raw)
-	if !ok {
-		if scheme == "" {
-			return policyError("Blocked: URL must use http:// or https://", nil)
-		}
-		return policyError(fmt.Sprintf("Blocked: unsupported URL scheme %q (only http:// and https:// are allowed)", scheme), nil)
-	}
-	if scheme == "about" {
+	localBackend := r.localBackend(cfg)
+	refused := web.Navigation(cfg, raw, web.Policy{
+		Private: local || localBackend || privateURLs(cfg),
+		Remote:  !local && !localBackend,
+	})
+	if refused == nil {
 		return nil
 	}
-	if web.AlwaysBlocked(raw) {
-		return policyError("Blocked: URL targets a cloud metadata endpoint", nil)
+	var extra map[string]any
+	if refused.Block != nil {
+		extra = map[string]any{"blocked_by_policy": map[string]any{"host": refused.Block.Host, "rule": refused.Block.Rule, "source": refused.Block.Source}}
 	}
-	if !r.localBackend(cfg) && !local && !privateURLs(cfg) && !web.SafeFor(cfg, raw, false) {
-		return policyError("Blocked: URL targets a private or internal address", nil)
-	}
-	if block := web.Blocked(cfg, raw); block != nil {
-		return policyError(block.Message, map[string]any{"blocked_by_policy": map[string]any{"host": block.Host, "rule": block.Rule, "source": block.Source}})
-	}
-	return nil
+	return policyError(refused.Message, extra)
 }
 
 // urlSafety validates raw against secret and URL policies, relaxing only private-address checks when local is true.
@@ -179,6 +159,13 @@ func (r *registrant) urlSafety(cfg *config.Config, raw string, local bool) map[s
 	return r.policyError(cfg, raw, local)
 }
 
+// navChecker returns a URL policy checker bound to cfg and the route's local flag.
+func (r *registrant) navChecker(cfg *config.Config, local bool) func(string) map[string]any {
+	return func(raw string) map[string]any {
+		return r.urlSafety(cfg, raw, local)
+	}
+}
+
 // guardActive reports whether the private-network CDP guard applies (remote/cloud backend with private URLs disallowed).
 func (r *registrant) guardActive(cfg *config.Config) bool {
 	return !r.localBackend(cfg) && !privateURLs(cfg)
@@ -186,26 +173,37 @@ func (r *registrant) guardActive(cfg *config.Config) bool {
 
 // blocked reports whether raw targets cloud metadata or fails the private-address check.
 func blocked(cfg *config.Config, raw string) bool {
-	return web.AlwaysBlocked(raw) || !web.SafeFor(cfg, raw, privateURLs(cfg))
+	if web.AlwaysBlocked(raw) {
+		return true
+	}
+	if privateURLs(cfg) {
+		return false
+	}
+	if u, err := url.Parse(strings.TrimSpace(raw)); err == nil && web.PrivateName(u.Hostname()) {
+		return true
+	}
+	return web.Judge(cfg, raw, web.Policy{Private: false, Remote: true}) != nil
 }
 
 // urlLiterals extracts HTTP/HTTPS literals (and optionally scheme-relative ones) from text, stripping userinfo when present.
 func urlLiterals(text string, relative bool) []string {
-	re := jsURLLiteral
+	pattern := jsURLLiteral
 	if relative {
-		re = urlOrRelative
+		pattern = urlOrRelative
 	}
+	re := pattern()
+	lead, tailAt, bodyAt := literalHead(), userinfoTailAt(), urlBodyAt()
 	runes := []rune(text)
 	var found []string
 	m, _ := re.FindRunesMatch(runes)
 	for m != nil {
 		lit := m.String()
 		found = append(found, lit)
-		head := literalHead.FindString(lit)
+		head := lead.FindString(lit)
 		end := m.RuneIndex + m.RuneLength
 		if !strings.ContainsAny(lit[len(head):], `/?#\`) {
-			if tail, _ := userinfoTailAt.FindRunesMatchStartingAt(runes, end); tail != nil {
-				if host, _ := urlBodyAt.FindRunesMatchStartingAt(runes, tail.RuneIndex+tail.RuneLength); host != nil {
+			if tail, _ := tailAt.FindRunesMatchStartingAt(runes, end); tail != nil {
+				if host, _ := bodyAt.FindRunesMatchStartingAt(runes, tail.RuneIndex+tail.RuneLength); host != nil {
 					found = append(found, head+host.String())
 				}
 			}

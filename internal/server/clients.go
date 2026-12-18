@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"github.com/rs/zerolog/log"
@@ -17,20 +18,25 @@ type Client struct {
 }
 
 // clientKinds lists the client kinds this server keeps on a label; another kind is dropped rather than refused.
-var clientKinds = []string{"desktop", "webapp", "tui", "mobile"}
+var clientKinds = []string{"desktop", "webapp", "tui", "mobile", "cli"}
 
 var (
-	clientName    = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
-	clientVersion = regexp.MustCompile(`^[!-~]{1,64}$`)
-	deviceID      = regexp.MustCompile(`^[A-Za-z0-9_-]{8,64}$`)
+	clientName    = lazyRegexp(`^[a-z0-9][a-z0-9._-]{0,63}$`)
+	clientVersion = lazyRegexp(`^[!-~]{1,64}$`)
+	deviceID      = lazyRegexp(`^[A-Za-z0-9_-]{8,64}$`)
 )
+
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 // ClientProblem says why c is not a client label, or returns "".
 func ClientProblem(c Client) string {
 	switch {
-	case !clientName.MatchString(c.Name):
+	case !clientName().MatchString(c.Name):
 		return `name must be 1-64 characters of a-z, 0-9, ".", "_" or "-", starting with a letter or digit`
-	case c.Version != "" && !clientVersion.MatchString(c.Version):
+	case c.Version != "" && !clientVersion().MatchString(c.Version):
 		return "version must be 1-64 printable ASCII characters without spaces"
 	case utf8.RuneCountInString(c.Kind) > 32:
 		return "kind must be a string of 1-32 characters"
@@ -86,7 +92,7 @@ func (d Device) Off() bool {
 
 // deviceProblem says why d is not a device declaration, or returns "".
 func deviceProblem(d Device) string {
-	if !deviceID.MatchString(d.ID) {
+	if !deviceID().MatchString(d.ID) {
 		return "device_id must be 8-64 characters of A-Z, a-z, 0-9, \"_\" or \"-\""
 	}
 	switch d.Mode {

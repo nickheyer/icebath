@@ -19,9 +19,19 @@ const (
 	diffTimeout = 15 * time.Second
 )
 
-// diffModes maps /diff mode flags to internal mode names, and the default compares the working tree against the index.
-var diffModes = map[string]string{"staged": "staged", "--staged": "staged", "cached": "staged", "--cached": "staged", "all": "all", "--all": "all",
-	"head": "all", "session": "session"}
+// diffMode returns the internal mode that a /diff mode flag selects, or "" for a word that is not a mode flag. The default mode compares
+// the working tree against the index.
+func diffMode(flag string) string {
+	switch flag {
+	case "staged", "--staged", "cached", "--cached":
+		return "staged"
+	case "all", "--all", "head":
+		return "all"
+	case "session":
+		return "session"
+	}
+	return ""
+}
 
 // workingDiff stores diff stat, patch text, untracked files, or an error message.
 type workingDiff struct {
@@ -137,8 +147,8 @@ func (a *Agent) Diff(ctx context.Context, id, argument string) (string, error) {
 			paths, words = append(paths, words...), nil
 		case lower == "--stat" || lower == "stat":
 			summary = true
-		case diffModes[lower] != "" && len(paths) == 0:
-			mode = diffModes[lower]
+		case diffMode(lower) != "" && len(paths) == 0:
+			mode = diffMode(lower)
 		default:
 			paths = append(paths, word)
 		}

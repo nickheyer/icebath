@@ -34,7 +34,7 @@ const (
 )
 
 // safe restricts scalar identifier fields.
-var safe = regexp.MustCompile(`^[a-zA-Z0-9._:@/ -]+$`)
+var safe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[a-zA-Z0-9._:@/ -]+$`) })
 
 // allowed lists permitted fields on raft-activity.v1 events.
 var allowed = []string{"schema", "eventId", "sessionId", "hookEventName", "status", "occurredAt", "toolName", "toolInput", "toolOutput",
@@ -43,7 +43,7 @@ var allowed = []string{"schema", "eventId", "sessionId", "hookEventName", "statu
 // scalar validates value as a non-empty, bounded, safe-character string.
 func scalar(value any) (string, bool) {
 	text, ok := value.(string)
-	if !ok || text == "" || len([]rune(text)) > scalarLimit || !safe.MatchString(text) {
+	if !ok || text == "" || len([]rune(text)) > scalarLimit || !safe().MatchString(text) {
 		return "", false
 	}
 	return text, true

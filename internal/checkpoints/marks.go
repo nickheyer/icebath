@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/rs/zerolog/log"
@@ -40,7 +41,12 @@ func (s *Store) folder(b Baseline) string {
 }
 
 // objectName validates a full hex git object hash so untrusted values (such as flag-like strings) never reach git.
-var objectName = regexp.MustCompile(`\A[0-9a-f]{40,64}\z`)
+var objectName = lazyRegexp(`\A[0-9a-f]{40,64}\z`)
+
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 // treeFile stores a mark's root tree hash once written so garbage collection pins referenced store objects.
 const treeFile = "tree"
@@ -167,7 +173,7 @@ func (s *Store) Mark(ctx context.Context, dir string) Baseline {
 		return Baseline{}
 	}
 	ok, tree, errs := s.run(ctx, wd, at, "write-tree")
-	if !ok || !objectName.MatchString(tree) || ctx.Err() != nil {
+	if !ok || !objectName().MatchString(tree) || ctx.Err() != nil {
 		log.Debug().Str("directory", wd).Msg("Failed to mark files before command: " + errs)
 		return Baseline{}
 	}
@@ -242,11 +248,12 @@ func (s *Store) pin() error {
 		return err
 	}
 	pinned := 0
+	objectPattern := objectName()
 	for _, entry := range entries {
 		folder := filepath.Join(s.marks(), entry.Name())
 		data, err := os.ReadFile(filepath.Join(folder, treeFile))
 		tree := strings.TrimSpace(string(data))
-		if err != nil || !objectName.MatchString(tree) {
+		if err != nil || !objectPattern.MatchString(tree) {
 			continue
 		}
 		needed, err := s.needed(folder, tree)
@@ -295,11 +302,12 @@ func (s *Store) needed(folder, tree string) ([]string, error) {
 	// Tree entry metadata (root tree comes first with an empty path).
 	type object struct{ path, kind, name string }
 	objects := []object{{"", "tree", tree}}
+	objectPattern := objectName()
 	for _, record := range strings.Split(listed, "\x00") {
 		head, path, ok := strings.Cut(record, "\t")
 		fields := strings.Fields(head)
 		// Skip gitlink entries (commits belonging to nested repositories, not stored here).
-		if !ok || len(fields) != 3 || fields[1] != "tree" && fields[1] != "blob" || !objectName.MatchString(fields[2]) {
+		if !ok || len(fields) != 3 || fields[1] != "tree" && fields[1] != "blob" || !objectPattern.MatchString(fields[2]) {
 			continue
 		}
 		objects = append(objects, object{path, fields[1], fields[2]})

@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/nickheyer/icebath/v2/internal/gateway"
 	"github.com/nickheyer/icebath/v2/internal/gateway/wire"
@@ -28,19 +29,20 @@ const (
 const mostEdits = 20
 
 // Feishu API error codes indicating a permanent failure that should not be retried.
-var settledCodes = map[int]bool{230002: true, 230006: true, 230011: true, 230013: true, 230015: true, 230020: true, 230025: true,
-	230027: true, 230099: true, 231003: true, 232009: true, 232010: true, 232011: true}
+var settledCodes = []int{230002, 230006, 230011, 230013, 230015, 230020, 230025, 230027, 230099, 231003, 232009, 232010, 232011}
 
-// File extensions mapped to Feishu document upload types.
-var documents = map[string]string{".pdf": "pdf", ".doc": "doc", ".docx": "doc", ".xls": "xls", ".xlsx": "xls", ".ppt": "ppt", ".pptx": "ppt"}
+// documents returns the map from file extensions to Feishu document upload types.
+var documents = sync.OnceValue(func() map[string]string {
+	return map[string]string{".pdf": "pdf", ".doc": "doc", ".docx": "doc", ".xls": "xls", ".xlsx": "xls", ".ppt": "ppt", ".pptx": "ppt"}
+})
 
 // lostCodes are Feishu message errors proving the bot lost a chat for good: it is not in the chat or may not post there, the chat was
 // dissolved, or the person is outside the app's availability.
-var lostCodes = map[int]bool{230002: true, 230013: true, 230035: true, 232009: true, 232011: true}
+var lostCodes = []int{230002, 230013, 230035, 232009, 232011}
 
 // settled wraps permanent Feishu API errors with gateway.Refuse so the host does not retry them.
 func settled(err error) error {
-	if failed, ok := errors.AsType[*apiError](err); ok && settledCodes[failed.Code] {
+	if failed, ok := errors.AsType[*apiError](err); ok && slices.Contains(settledCodes, failed.Code) {
 		return gateway.Refuse(err)
 	}
 	return err
@@ -49,7 +51,7 @@ func settled(err error) error {
 // settledSend is settled for a message sent to a chat: a refusal proving the bot lost the chat is marked gone, so scheduled deliveries
 // stop trying it until it is reached again.
 func settledSend(err error) error {
-	if failed, ok := errors.AsType[*apiError](err); ok && lostCodes[failed.Code] {
+	if failed, ok := errors.AsType[*apiError](err); ok && slices.Contains(lostCodes, failed.Code) {
 		return gateway.RefuseGone(err)
 	}
 	return settled(err)
@@ -61,8 +63,10 @@ func post(text string) string {
 	return string(content)
 }
 
-// Mapping from gateway button styles to Feishu card button types.
-var looks = map[string]string{gateway.ButtonGo: "primary_filled", gateway.ButtonMain: "primary", gateway.ButtonStop: "danger"}
+// looks returns the map from gateway button styles to Feishu card button types.
+var looks = sync.OnceValue(func() map[string]string {
+	return map[string]string{gateway.ButtonGo: "primary_filled", gateway.ButtonMain: "primary", gateway.ButtonStop: "danger"}
+})
 
 // card encodes text and button rows as a Feishu interactive v2 card payload.
 func card(text string, rows [][]gateway.Button) string {
@@ -70,6 +74,7 @@ func card(text string, rows [][]gateway.Button) string {
 	if text != "" {
 		elements = append(elements, map[string]any{"tag": "markdown", "content": text})
 	}
+	types := looks()
 	for _, row := range rows {
 		var columns []map[string]any
 		for _, button := range row {
@@ -78,7 +83,7 @@ func card(text string, rows [][]gateway.Button) string {
 				behavior = map[string]any{"type": "open_url", "default_url": button.URL}
 			}
 			columns = append(columns, map[string]any{"tag": "column", "width": "auto", "elements": []map[string]any{{"tag": "button",
-				"text": map[string]string{"tag": "plain_text", "content": button.Label}, "type": strs.Filled(looks[button.Style], "default"),
+				"text": map[string]string{"tag": "plain_text", "content": button.Label}, "type": strs.Filled(types[button.Style], "default"),
 				"behaviors": []map[string]any{behavior}}}})
 		}
 		if len(columns) > 0 {
@@ -231,8 +236,8 @@ func (b *bot) file(ctx context.Context, chat gateway.Chat, file gateway.File) (s
 		}
 	case ending == ".mp4":
 		kind, shown = "mp4", "media"
-	case documents[ending] != "":
-		kind = documents[ending]
+	case documents()[ending] != "":
+		kind = documents()[ending]
 	}
 	fields["file_type"] = kind
 	err = wire.Form(ctx, b.client, b.domain+"/open-apis/im/v1/files", header, fields, []wire.Part{{Field: "file", Name: name, Body: body}},
@@ -321,13 +326,13 @@ func (b *bot) Delete(ctx context.Context, chat gateway.Chat, target string) erro
 
 // emojiName maps an emoji to Feishu's internal reaction type name.
 func emojiName(emoji string) (string, bool) {
-	name, ok := emojiTypes[strings.ReplaceAll(strings.TrimSpace(emoji), "️", "")]
+	name, ok := emojiTypes()[strings.ReplaceAll(strings.TrimSpace(emoji), "️", "")]
 	return name, ok
 }
 
 // Marks returns all emojis supported by Feishu reactions.
 func (b *bot) Marks() []string {
-	return slices.Sorted(maps.Keys(emojiTypes))
+	return slices.Sorted(maps.Keys(emojiTypes()))
 }
 
 // React adds an emoji reaction to a message or comment reply.

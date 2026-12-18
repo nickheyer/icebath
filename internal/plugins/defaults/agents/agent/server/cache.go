@@ -530,7 +530,7 @@ func (a *Agent) learnedRule(r *run, w *promptcache.Window) string {
 		return ""
 	}
 	explicit := a.transports.CachesPrompts(a.ctx, a.models.Host(), a.settings(r), route, a.cachePace(r).Source)
-	return promptcache.DisplayRule(a.cache.Routes().In(r.profileName()).Rule(route, explicit, promptcache.Tiers[w.Tier], time.Now()))
+	return promptcache.DisplayRule(a.cache.Routes().In(r.profileName()).Rule(route, explicit, promptcache.TierLife(w.Tier), time.Now()))
 }
 
 // cacheRoute returns the session's own base route (excluding mixture acting models or voice-mode models).

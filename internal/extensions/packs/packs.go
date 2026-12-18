@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -30,14 +31,19 @@ var byteOrderMark = []byte{0xef, 0xbb, 0xbf}
 
 var (
 	// Full 40-character hex commit hash required for pack pins.
-	commit = regexp.MustCompile(`^[0-9a-fA-F]{40}$`)
+	commit = lazyRegexp(`^[0-9a-fA-F]{40}$`)
 	// Key name heuristic matching secret/credential fields (for compatibility with pack conventions).
-	secretKey = regexp.MustCompile(`(?i)(token|secret|passw(or)?d|api[_-]?key|private[_-]?key|credential|auth)`)
+	secretKey = lazyRegexp(`(?i)(token|secret|passw(or)?d|api[_-]?key|private[_-]?key|credential|auth)`)
 	// Owner/repo GitHub shorthand (such as nickheyer/clock-widget).
-	shorthand = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
+	shorthand = lazyRegexp(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
 	// Matches https://github.com/owner/repo URLs to normalize them into GitHub shorthand on export.
-	github = regexp.MustCompile(`^https://github\.com/([^/\s]+)/([^/\s#]+?)(?:\.git)?/?$`)
+	github = lazyRegexp(`^https://github\.com/([^/\s]+)/([^/\s#]+?)(?:\.git)?/?$`)
 )
+
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 // Allowed YAML keys at top level, under `pack`, and inside plugin entries.
 var (
@@ -82,7 +88,7 @@ func (e Entry) Shown() string {
 
 // Address returns the clone URL for the entry, or empty for catalog entries.
 func (e Entry) Address() string {
-	if shorthand.MatchString(e.Repo) {
+	if shorthand().MatchString(e.Repo) {
 		return "https://github.com/" + e.Repo
 	}
 	return e.Repo
@@ -110,7 +116,7 @@ func Forbidden(key string, top bool) string {
 	switch {
 	case slices.Contains(reservedKeys, key), strings.HasPrefix(key, "allow_"), top && slices.Contains(ownWords, key):
 		return "reserved"
-	case secretKey.MatchString(key):
+	case secretKey().MatchString(key):
 		return "secret"
 	}
 	return ""
@@ -404,7 +410,7 @@ func (r reader) entry(item *yaml.Node, index int) (Entry, error) {
 	if e.Ref, err = r.text(pin, "ref"); err != nil {
 		return Entry{}, err
 	}
-	if !commit.MatchString(e.Ref) {
+	if !commit().MatchString(e.Ref) {
 		return Entry{}, refuse(pin, "Extension %s in pack %s pins ref %s, which is not a 40-character commit hash.", named, r.source, strs.Typed(pin.Value))
 	}
 	e.Ref = strings.ToLower(e.Ref)
@@ -533,7 +539,7 @@ func (r reader) skills(node *yaml.Node) ([]string, error) {
 
 // Repository normalizes a GitHub HTTPS URL into owner/repo shorthand, leaving other URLs trimmed as-is.
 func Repository(address string) string {
-	if m := github.FindStringSubmatch(strings.TrimSpace(address)); m != nil {
+	if m := github().FindStringSubmatch(strings.TrimSpace(address)); m != nil {
 		return m[1] + "/" + m[2]
 	}
 	return strings.TrimSpace(address)

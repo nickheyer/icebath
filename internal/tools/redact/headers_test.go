@@ -15,6 +15,35 @@ func TestSecretHeadersList(t *testing.T) {
 	if !slices.Equal(SecretHeaders, want) {
 		t.Errorf("SecretHeaders is %q, not %q", SecretHeaders, want)
 	}
+	names := make([]string, len(SecretHeaders))
+	for i, name := range SecretHeaders {
+		names[i] = regexp2.Escape(name)
+	}
+	if joined := "(?:" + strings.Join(names, "|") + ")"; secretHeaderNames != joined {
+		t.Errorf("secretHeaderNames is %q, not the escaped alternation %q of SecretHeaders", secretHeaderNames, joined)
+	}
+}
+
+// SecretName matches any underscore-separated secret word, and Carried takes the credentials of authorization headers (except per
+// request AWS4 signatures), the values of cookies, and the values of headers whose names hold a secret word.
+func TestCarriedTakesHeaderSecrets(t *testing.T) {
+	for name, want := range map[string]bool{"ACME_API_KEY": true, "github_token": true, "SSH_AUTH_SOCK": true, "db_credentials": true,
+		"PWD": false, "KEYBOARD_LAYOUT": false, "x-api-key": false} {
+		if got := SecretName(name); got != want {
+			t.Errorf("SecretName(%q) = %v, not %v", name, got, want)
+		}
+	}
+	got := Carried(map[string][]string{
+		"Authorization":       {"Bearer opaqueBearerValue1234"},
+		"Proxy-Authorization": {"AWS4-HMAC-SHA256 Credential=x"},
+		"Cookie":              {"sid=abc123; theme=dark"},
+		"X-Api-Key":           {" key-value-5678 "},
+		"Content-Type":        {"application/json"},
+	})
+	slices.Sort(got)
+	if want := []string{"abc123", "dark", "key-value-5678", "opaqueBearerValue1234"}; !slices.Equal(got, want) {
+		t.Errorf("Carried took %q, not %q", got, want)
+	}
 }
 
 // Authorization headers mask credentials across all casings while preserving scheme names and trailing curl quotes.
@@ -346,8 +375,8 @@ func TestCookieCredentialsThroughShapes(t *testing.T) {
 
 // JSON header regexes capture prefix, escaped value, and closing quote, plus truncated line-end values.
 func TestJSONHeaderPatternGroups(t *testing.T) {
-	patterns := map[string]*regexp2.Regexp{"secretHeaderJSON": secretHeaderJSON, "cookieHeaderJSON": cookieHeaderJSON,
-		"secretHeaderJSONOpen": secretHeaderJSONOpen, "cookieHeaderJSONOpen": cookieHeaderJSONOpen}
+	patterns := map[string]*regexp2.Regexp{"secretHeaderJSON": secretHeaderJSON(), "cookieHeaderJSON": cookieHeaderJSON(),
+		"secretHeaderJSONOpen": secretHeaderJSONOpen(), "cookieHeaderJSONOpen": cookieHeaderJSONOpen()}
 	for _, c := range []struct {
 		name, text string
 		groups     []string
@@ -369,10 +398,10 @@ func TestJSONHeaderPatternGroups(t *testing.T) {
 			}
 		}
 	}
-	if m, _ := secretHeaderJSON.FindStringMatch(`{"x-api-key": ""}`); m != nil {
+	if m, _ := secretHeaderJSON().FindStringMatch(`{"x-api-key": ""}`); m != nil {
 		t.Errorf("secretHeaderJSON matched empty value: %q", m.String())
 	}
-	if m, _ := secretHeaderJSONOpen.FindStringMatch(`{"x-api-key": "abc"}`); m != nil {
+	if m, _ := secretHeaderJSONOpen().FindStringMatch(`{"x-api-key": "abc"}`); m != nil {
 		t.Errorf("secretHeaderJSONOpen matched closed value: %q", m.String())
 	}
 }

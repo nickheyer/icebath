@@ -63,7 +63,7 @@ func mediaType(text string) string {
 		return ""
 	}
 	parsed = strings.ToLower(parsed)
-	if utf8.RuneCountInString(parsed) > maxFileType || !fileType.MatchString(parsed) {
+	if utf8.RuneCountInString(parsed) > maxFileType || !fileType().MatchString(parsed) {
 		return ""
 	}
 	return parsed

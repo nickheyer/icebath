@@ -362,10 +362,19 @@ func (r registrant) unusable(target named, me roster.Bot, asker string) (string,
 	return "", ""
 }
 
-// Plain words for the live states that hold a bot's reply until its own user acts or it starts replies again.
-var blocked = map[string]string{relay.WaitingApproval: "is waiting for its user to approve a command in its own Bot Session",
-	relay.WaitingClarify: "is waiting for its user to answer a question in its own Bot Session",
-	relay.Paused:         "is not starting new replies right now"}
+// blocked returns plain words for a live state that holds a bot's reply until its own user acts or it starts replies again, or "" for
+// any other state.
+func blocked(state string) string {
+	switch state {
+	case relay.WaitingApproval:
+		return "is waiting for its user to approve a command in its own Bot Session"
+	case relay.WaitingClarify:
+		return "is waiting for its user to answer a question in its own Bot Session"
+	case relay.Paused:
+		return "is not starting new replies right now"
+	}
+	return ""
+}
 
 // deliver sends body to one resolved recipient and returns its acknowledgement. quiet marks the message no-reply; fan joins it to a
 // fan-out group answered together.
@@ -428,7 +437,7 @@ func (r registrant) deliver(ctx context.Context, chains mail.Chains, admission m
 			"Finish your reply now. The bot's answer will arrive in this session as a separate message, or you will receive a note saying "+
 			"it never answered and why (report that if it happens, because the message was NOT answered).")
 	}
-	if why := blocked[state]; why != "" {
+	if why := blocked(state); why != "" {
 		// A teammate parked on its own user answers only after that user acts, which the sender's user should hear now.
 		if quiet {
 			detail = append(detail, to+" "+why+", so it reads your message only after that.")

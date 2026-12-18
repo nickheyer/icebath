@@ -81,16 +81,26 @@ const (
 	ActivityBounded = "bounded"
 )
 
-// authors maps each event kind to the actor kind that writes it
-var authors = map[string]string{KindMessage: ActorUser, KindReply: ActorMember, KindStart: ActorHost, KindSettlement: ActorHost,
-	KindFailure: ActorHost, KindCancellation: ActorHost, KindDeferral: ActorHost, KindHalt: ActorHost, KindActivity: ActorHost,
-	KindContinuation: ActorHost, KindRouted: ActorHost, KindAssignment: ActorHost, KindTools: ActorHost, KindOutage: ActorHost,
-	KindCreation: ActorSystem,
-	KindRenaming: ActorSystem, KindDisbanding: ActorSystem, KindSettings: ActorSystem, KindMembers: ActorSystem, KindClaim: ActorSystem,
-	KindLoss: ActorSystem}
+// authorKind returns the actor kind that writes each event kind, or "" for an unknown kind.
+func authorKind(kind string) string {
+	switch kind {
+	case KindMessage:
+		return ActorUser
+	case KindReply:
+		return ActorMember
+	case KindStart, KindSettlement, KindFailure, KindCancellation, KindDeferral, KindHalt, KindActivity, KindContinuation, KindRouted,
+		KindAssignment, KindTools, KindOutage:
+		return ActorHost
+	case KindCreation, KindRenaming, KindDisbanding, KindSettings, KindMembers, KindClaim, KindLoss:
+		return ActorSystem
+	}
+	return ""
+}
 
-// control lists the kinds written from the reserve for any author, because they stop a full room
-var control = map[string]bool{KindHalt: true}
+// control reports whether kind is written from the reserve for any author, because it stops a full room
+func control(kind string) bool {
+	return kind == KindHalt
+}
 
 // margin sets how far past the log limits an event may go
 type margin int
@@ -888,7 +898,7 @@ func eventOf(ctx context.Context, q sqlitex.Querier, room, id string) (Event, bo
 // author validates and normalizes the event author for kind, host authority, and payload.
 func author(kind string, given Actor, authority string, payload Payload) (Actor, error) {
 	actor := given
-	switch authors[kind] {
+	switch authorKind(kind) {
 	case ActorUser:
 		if actor.Kind == "" {
 			actor.Kind = ActorUser
@@ -918,7 +928,7 @@ func author(kind string, given Actor, authority string, payload Payload) (Actor,
 	default:
 		return Actor{}, refuse(causeInvalid, "Unknown room event kind %s.", kind)
 	}
-	if actor.Kind != authors[kind] {
+	if actor.Kind != authorKind(kind) {
 		return Actor{}, refuse(causeInvalid, "A %s event cannot be authored by a %s.", kind, actor.Kind)
 	}
 	if err := exact(actor.ID, "event author id"); err != nil {
@@ -1064,7 +1074,7 @@ func (t *tx) append(ctx context.Context, draft Draft, actor Actor) (Event, bool,
 		return Event{}, false, err
 	}
 	past := marginNone
-	if control[kind] || draft.Reserve && actor.Kind == ActorHost {
+	if control(kind) || draft.Reserve && actor.Kind == ActorHost {
 		past = marginReserve
 	}
 	written, err := t.put(ctx, found, draft.ID, actor, draft.Payload, past)

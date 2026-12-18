@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/gen2brain/avif"
@@ -103,5 +104,43 @@ func TestDroppedPathsThatAreNotFilesAreRefused(t *testing.T) {
 		if attached, err := readAttachment(path, "text/plain"); err == nil || attached.Data != nil {
 			t.Errorf("readAttachment(%s) = %d bytes, %v, want an error", path, len(attached.Data), err)
 		}
+	}
+}
+
+func TestAttachmentRejectsDeviceSymlinkAndOversizedFile(t *testing.T) {
+	dir := t.TempDir()
+	if runtime.GOOS != "windows" {
+		link := filepath.Join(dir, "x.png")
+		if err := os.Symlink("/dev/zero", link); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, _, err := inspect(link); err == nil || !strings.Contains(err.Error(), "not a regular file") {
+			t.Errorf("inspect(symlink to /dev/zero) = %v, want not a regular file error", err)
+		}
+		if _, err := readImage(link); err == nil || !strings.Contains(err.Error(), "not a regular file") {
+			t.Errorf("readImage(symlink to /dev/zero) = %v, want not a regular file error", err)
+		}
+		if _, err := readAttachment(link, "text/plain"); err == nil || !strings.Contains(err.Error(), "not a regular file") {
+			t.Errorf("readAttachment(symlink to /dev/zero) = %v, want not a regular file error", err)
+		}
+	}
+
+	big := filepath.Join(dir, "big.bin")
+	f, err := os.Create(big)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Truncate(21 << 20); err != nil {
+		f.Close()
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := inspect(big); err == nil || !strings.Contains(err.Error(), "Maximum") {
+		t.Errorf("inspect(21 MiB) = %v, want size limit error", err)
+	}
+	if _, err := readAttachment(big, "application/octet-stream"); err == nil || !strings.Contains(err.Error(), "Maximum") {
+		t.Errorf("readAttachment(21 MiB) = %v, want size limit error", err)
 	}
 }

@@ -31,7 +31,7 @@ func TestUnsetStreamingProviderFollowsTheSpeaker(t *testing.T) {
 		},
 	}})
 
-	job := &Job{Speech: sp, Config: cfg}
+	job := sp.Job(cfg)
 
 	// tts.provider is auto (resolves to local "bench" which has no Stream) and streaming provider is unset.
 	if job.Streams() {
@@ -96,7 +96,7 @@ func TestStreamSplitsAtTheStreamingVoiceLimit(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	job := &Job{Speech: sp, Config: cfg}
+	job := sp.Job(cfg)
 	sink := Sink{
 		Clip: func(string, int) error { return nil },
 		Data: func([]byte) error { return nil },

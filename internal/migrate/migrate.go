@@ -305,6 +305,11 @@ type Migrate struct {
 	tell func(profile, text string)
 	// Active imports in this process keyed by record file path.
 	busy map[string]bool
+	// offered is set once Start began the offer, and closed once Close ran, after which Start begins nothing
+	offered, closed bool
+	// stop ends the offer, and offering counts it so Close waits for it
+	stop     context.CancelFunc
+	offering sync.WaitGroup
 }
 
 func New(cfg *config.Config, pr *profile.Profiles, bk *backup.Backup) *Migrate {

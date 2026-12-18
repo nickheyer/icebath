@@ -32,9 +32,14 @@ var (
 // settle is how long a launched GUI browser must stay running before Open treats it as successful.
 const settle = time.Second
 
-// textBrowsers lists CLI browsers that require the current terminal.
-var textBrowsers = map[string]bool{"w3m": true, "lynx": true, "links": true, "links2": true, "elinks": true,
-	"www-browser": true, "browsh": true, "carbonyl": true}
+// textBrowser reports whether name is a CLI browser that requires the current terminal.
+func textBrowser(name string) bool {
+	switch name {
+	case "w3m", "lynx", "links", "links2", "elinks", "www-browser", "browsh", "carbonyl":
+		return true
+	}
+	return false
+}
 
 // Open opens an absolute http or https URL in the user's browser, trying BROWSER entries then platform launchers.
 func Open(ctx context.Context, target string) error {
@@ -110,7 +115,7 @@ func parseEntry(entry string) (Launcher, bool) {
 // isTextBrowser reports whether program is an interactive terminal browser.
 func isTextBrowser(program string) bool {
 	name := strings.ToLower(filepath.Base(program))
-	return textBrowsers[strings.TrimSuffix(name, ".exe")]
+	return textBrowser(strings.TrimSuffix(name, ".exe"))
 }
 
 // open launches target using l, waiting for terminal browsers or checking briefly for immediate exit on GUI browsers.

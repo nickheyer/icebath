@@ -45,6 +45,21 @@ func (c *Commands) Picking(picker Picker) {
 	c.picker = picker
 }
 
+// opensApp marks a command that can open the app on a session it picks.
+const opensApp = "opens-app"
+
+// Opens reports whether words, with launch flags already taken, run a sessions command that can open the app on a session it picks. It
+// runs nothing, so a process knows before it starts any work whether it may become a window.
+func (c *Commands) Opens(words []string) bool {
+	if cli.Helped(words) {
+		return false
+	}
+	root := &cobra.Command{Use: "icebath"}
+	root.AddCommand(c.Commands(nil)...)
+	found, _, err := root.Find(words)
+	return err == nil && found.Annotations[opensApp] != ""
+}
+
 func Register(host *cli.CLI, commands *Commands) {
 	host.Register(commands)
 }

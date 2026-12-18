@@ -13,7 +13,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"regexp"
 	goruntime "runtime"
 	"slices"
 	"strconv"
@@ -304,9 +303,9 @@ func machO(head []byte) bool {
 
 // go.mod dependency and replace directive patterns and pseudo-version pattern.
 var (
-	goRequire     = regexp.MustCompile(`^\s*(?:require\s+)?([A-Za-z0-9][^\s]*)\s+(v[0-9][^\s]*)`)
-	goReplace     = regexp.MustCompile(`^\s*(?:replace\s+)?([A-Za-z0-9][^\s]*)(?:\s+v[^\s]*)?\s+=>\s+([^\s]+)`)
-	pseudoVersion = regexp.MustCompile(`-[0-9]{14}-[0-9a-f]{12}$`)
+	goRequire     = lazyRegexp(`^\s*(?:require\s+)?([A-Za-z0-9][^\s]*)\s+(v[0-9][^\s]*)`)
+	goReplace     = lazyRegexp(`^\s*(?:replace\s+)?([A-Za-z0-9][^\s]*)(?:\s+v[^\s]*)?\s+=>\s+([^\s]+)`)
+	pseudoVersion = lazyRegexp(`-[0-9]{14}-[0-9a-f]{12}$`)
 )
 
 // sdkFindings checks the extensionsdk dependency version and replace directives in go.mod.
@@ -318,13 +317,15 @@ func sdkFindings(path string, add func(file string, line int, level manifests.Le
 	defer file.Close()
 	version, line, replaced := "", 0, ""
 	scanner := bufio.NewScanner(file)
+	requirePattern := goRequire()
+	replacePattern := goReplace()
 	for n := 1; scanner.Scan(); n++ {
 		text := strings.TrimSpace(scanner.Text())
-		if m := goReplace.FindStringSubmatch(text); m != nil && strings.Contains(text, "=>") && m[1] == sdkModule {
+		if m := replacePattern.FindStringSubmatch(text); m != nil && strings.Contains(text, "=>") && m[1] == sdkModule {
 			replaced = m[2]
 			continue
 		}
-		if m := goRequire.FindStringSubmatch(text); m != nil && m[1] == sdkModule {
+		if m := requirePattern.FindStringSubmatch(text); m != nil && m[1] == sdkModule {
 			version, line = m[2], n
 		}
 	}
@@ -335,7 +336,7 @@ func sdkFindings(path string, add func(file string, line int, level manifests.Le
 			sdkModule, wire.Version)
 	case replaced != "":
 		add("go.mod", line, manifests.Noted, "Uses local icebath replace %s instead of %s.", replaced, version)
-	case pseudoVersion.MatchString(version):
+	case pseudoVersion().MatchString(version):
 		add("go.mod", line, manifests.Noted, "Pins icebath to commit pseudo-version %s rather than a release.", version)
 	case this != "dev" && strs.CompareVersions(strings.TrimPrefix(version, "v"), strings.TrimPrefix(this, "v")) > 0:
 		add("go.mod", line, manifests.Warned, "Built against extensionsdk %s, which is newer than this icebath (%s); some requests may be unsupported.",

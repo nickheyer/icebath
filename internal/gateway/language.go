@@ -16,7 +16,7 @@ func (g *Gateway) Speaking(speak func(cfg *config.Config, told ...string) *lang.
 // language resolves the active language for session and person, falling back to the profile language or English.
 func (g *Gateway) language(ctx context.Context, cfg *config.Config, session string, person Person) *lang.Language {
 	if g.speak == nil {
-		return lang.English
+		return lang.English()
 	}
 	if session != "" {
 		if store, err := g.store(cfg); err == nil {

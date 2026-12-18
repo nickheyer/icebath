@@ -235,3 +235,21 @@ func TestRequestsReachTheWireFitted(t *testing.T) {
 		t.Errorf("nil-schema Format reached wire as %+v, input kept %+v", wire.heard.Format, shapeless.Format)
 	}
 }
+
+// Broken tool call arguments are repaired: trailing commas dropped, unclosed objects and arrays closed in order, surplus closing
+// braces trimmed, and empty or Python-None arguments replaced with an empty object.
+func TestBrokenToolArgumentsAreRepaired(t *testing.T) {
+	t.Parallel()
+	for raw, want := range map[string]string{
+		`{"a": 1,}`:     `{"a": 1}`,
+		`{"a": [1, 2`:   `{"a": [1, 2]}`,
+		`{"a": 1}}`:     `{"a": 1}`,
+		"  ":            "{}",
+		"None":          "{}",
+		`{"a": [1, 2]}`: `{"a":[1,2]}`,
+	} {
+		if got := repair(raw, "search", false); got != want {
+			t.Errorf("repair(%q) = %q, want %q", raw, got, want)
+		}
+	}
+}

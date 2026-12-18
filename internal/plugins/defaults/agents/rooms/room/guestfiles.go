@@ -9,7 +9,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
@@ -30,10 +29,10 @@ const (
 )
 
 // guestFileID matches valid guest attachment IDs (`gf_` plus 32 lowercase hex digits).
-var guestFileID = regexp.MustCompile(`^gf_[0-9a-f]{32}$`)
+var guestFileID = lazyRegexp(`^gf_[0-9a-f]{32}$`)
 
 // digestShape matches 64-character lowercase hex SHA-256 digests.
-var digestShape = regexp.MustCompile(`^[0-9a-f]{64}$`)
+var digestShape = lazyRegexp(`^[0-9a-f]{64}$`)
 
 // GuestFile tracks an inbound or outbound file transferred for a remote guest seat.
 type GuestFile struct {
@@ -60,7 +59,7 @@ func (s *Store) guestFolder() string {
 
 // guestPath validates id and returns its disk file path inside guestFolder.
 func (s *Store) guestPath(id string) (string, error) {
-	if !guestFileID.MatchString(id) {
+	if !guestFileID().MatchString(id) {
 		return "", refuse(causeNoFile, "File is not available on this icebath instance.")
 	}
 	folder := s.guestFolder()
@@ -90,7 +89,7 @@ func (g GuestFile) declared() error {
 	if err := listed.Check(); err != nil {
 		return err
 	}
-	if !digestShape.MatchString(g.SHA256) {
+	if !digestShape().MatchString(g.SHA256) {
 		return refuse(causeFile, "File %s requires a lowercase hex SHA-256 digest.", g.Name)
 	}
 	return nil
@@ -418,9 +417,10 @@ func (s *Store) SweepGuests(ctx context.Context) (int, error) {
 		return len(gone), nil
 	}
 	cutoff := time.Now().Add(-time.Hour)
+	guestID := guestFileID()
 	for _, entry := range entries {
 		info, err := entry.Info()
-		if err != nil || kept[entry.Name()] || !guestFileID.MatchString(entry.Name()) || info.ModTime().After(cutoff) {
+		if err != nil || kept[entry.Name()] || !guestID.MatchString(entry.Name()) || info.ModTime().After(cutoff) {
 			continue
 		}
 		os.Remove(filepath.Join(s.guestFolder(), entry.Name()))

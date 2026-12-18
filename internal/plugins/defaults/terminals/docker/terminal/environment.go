@@ -55,6 +55,8 @@ type container struct {
 	hostCwd, mount string
 	// Egress proxy label hash stored for container matching.
 	egress string
+	// Internal proxy-only network name when Required proxy mode is active, or "".
+	proxyNetwork string
 
 	mu    sync.Mutex
 	id    string
@@ -94,6 +96,41 @@ func (r *registrant) create(ctx context.Context, spec *terminal.Spec) (terminal.
 	}
 	log.Info().Str("volumes", listOf(o.said.All(o.volumes))).Msg("DockerEnvironment volumes")
 	c := &container{r: r, spec: spec, docker: docker, o: o, image: o.image, shown: o.said.Say(o.image)}
+	proxyState := spec.Terminal.Proxy(cfg)
+	active, err := proxyReady(proxyState)
+	if err != nil {
+		return nil, err
+	}
+	var target egressTarget
+	reachable := true
+	switch {
+	case active && proxyState.Enforce && o.network:
+		target, err = r.prepareEgress(ctx, docker, o, proxyState)
+		if err != nil {
+			return nil, err
+		}
+		o.proxyOnly = true
+	case active:
+		target, reachable = r.hostTarget(ctx, docker, proxyState, o.network)
+	}
+	proxy, err := egressOf(proxyState, target)
+	if err != nil {
+		return nil, err
+	}
+	if !reachable {
+		proxy = egress{}
+	}
+	if len(proxy.overrides) > 0 {
+		if err := proxy.checkForward(o.forward, o.said); err != nil {
+			return nil, err
+		}
+		if err := proxy.checkEnv(o.env); err != nil {
+			return nil, err
+		}
+		if err := proxy.checkExtra(o.extra, o.said); err != nil {
+			return nil, err
+		}
+	}
 	resources, err := r.resourceArgs(ctx, docker, o)
 	if err != nil {
 		return nil, err
@@ -111,22 +148,7 @@ func (r *registrant) create(ctx context.Context, spec *terminal.Spec) (terminal.
 	// A bind mount follows symlinks, so skill folders holding one are mounted from a symlink-free copy.
 	folders = spec.Terminal.SafeSkills(folders)
 	volumes = append(volumes, readonly(files, folders, o.said)...)
-	proxy, err := egressOf(spec.Terminal.Proxy(cfg))
-	if err != nil {
-		return nil, err
-	}
-	if len(proxy.overrides) > 0 {
-		if err := proxy.checkForward(o.forward, o.said); err != nil {
-			return nil, err
-		}
-		if err := proxy.checkEnv(o.env); err != nil {
-			return nil, err
-		}
-		if err := proxy.checkExtra(o.extra, o.said); err != nil {
-			return nil, err
-		}
-	}
-	c.runEnv, c.egress = proxy.merge(o.env), proxy.label()
+	c.runEnv, c.egress, c.proxyNetwork = proxy.merge(o.env), proxy.label(), proxy.network
 	volumes = append(volumes, proxy.volumes...)
 	user := hostUserArgs(o.asUser)
 	log.Info().Str("args", listOf(o.said.All(volumes))).Msg("Docker volume_args")
@@ -176,7 +198,7 @@ func (c *container) start(ctx context.Context, cwd string) error {
 		log.Warn().Msg(dockerconfig.SnapCompat + ": running without --init and no-new-privileges (snap Docker under AppArmor)")
 	}
 	labels := map[string]string{agentLabel: "1", taskLabel: label(c.o.task), profileLabel: identity(cfg, c.o.shared), egressLabel: c.egress}
-	if m := workspaceTask.FindStringSubmatch(c.o.task); m != nil {
+	if m := workspaceTask().FindStringSubmatch(c.o.task); m != nil {
 		labels[workspaceLabel] = m[1]
 	}
 	if c.o.shared == "" {
@@ -415,6 +437,12 @@ func (c *container) attach(ctx context.Context) bool {
 			about := log.With().Str("container", short(id)).Str("mode", cmp.Or(mode, "unknown")).Str("task", task).Str("profile", profile).
 				Logger()
 			return remove(about, "Existing container has network access while Network is disabled on the Docker page; removing and starting a fresh container.")
+		}
+	} else if c.proxyNetwork != "" {
+		if mode := inspectValue(ctx, c.docker, id, "{{.HostConfig.NetworkMode}}", "docker inspect NetworkMode"); mode != c.proxyNetwork {
+			about := log.With().Str("container", short(id)).Str("mode", cmp.Or(mode, "unknown")).Str("want", c.proxyNetwork).
+				Str("task", task).Str("profile", profile).Logger()
+			return remove(about, "Existing container is not attached to the proxy-only egress network. Removing it to start a fresh container.")
 		}
 	}
 	if state != "running" {
@@ -714,7 +742,7 @@ func (c *container) follow(ctx context.Context) error {
 // StopIdle stops idle workspace containers for later reuse instead of deleting them.
 func (e *environment) StopIdle() error {
 	c := e.box
-	if !workspaceTask.MatchString(c.o.task) {
+	if !workspaceTask().MatchString(c.o.task) {
 		return c.Cleanup(false)
 	}
 	id := c.take()

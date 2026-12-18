@@ -238,18 +238,18 @@ func Dracula() Theme {
 	}
 }
 
-// builtin maps built-in theme names to constructors so external themes cannot override them.
-var builtin = func() map[string]func() Theme {
+// builtin maps built-in theme names to constructors so external themes cannot override them, built on first use.
+var builtin = sync.OnceValue(func() map[string]func() Theme {
 	out := map[string]func() Theme{}
 	for _, style := range []func() Theme{Blackwall, Taro, Light, Contrast, Plain, Cyberpunk, Dracula} {
 		out[style().Name] = style
 	}
 	return out
-}()
+})
 
 // Named returns the built-in theme for name, or false if unknown.
 func Named(name string) (Theme, bool) {
-	fn, ok := builtin[strings.ToLower(strings.TrimSpace(name))]
+	fn, ok := builtin()[strings.ToLower(strings.TrimSpace(name))]
 	if !ok {
 		return Theme{}, false
 	}
@@ -258,17 +258,19 @@ func Named(name string) (Theme, bool) {
 
 // All returns all built-in themes sorted by name.
 func All() []Theme {
-	out := make([]Theme, 0, len(builtin))
+	styles := builtin()
+	out := make([]Theme, 0, len(styles))
 	for _, name := range Names() {
-		out = append(out, builtin[name]())
+		out = append(out, styles[name]())
 	}
 	return out
 }
 
 // Names returns the sorted list of built-in theme names.
 func Names() []string {
-	out := make([]string, 0, len(builtin))
-	for name := range builtin {
+	styles := builtin()
+	out := make([]string, 0, len(styles))
+	for name := range styles {
 		out = append(out, name)
 	}
 	sort.Strings(out)
@@ -292,7 +294,7 @@ func (s *Set) Replace(source string, styles []Theme) {
 	added := map[string]Theme{}
 	for _, style := range styles {
 		name := strings.ToLower(strings.TrimSpace(style.Name))
-		if _, kit := builtin[name]; kit || name == "" {
+		if _, kit := builtin()[name]; kit || name == "" {
 			continue
 		}
 		style.Name, style.Serial = name, serials.Add(1)
@@ -419,7 +421,8 @@ func Shade(c color.Color, amount float64) color.Color {
 	return Mix(c, color.Black, amount)
 }
 
-func sameColor(a, b color.Color) bool {
+// SameColor reports whether a and b represent the same RGBA color without panicking on uncomparable Color implementations.
+func SameColor(a, b color.Color) bool {
 	if (a == nil) != (b == nil) {
 		return false
 	}
@@ -443,7 +446,7 @@ func Ring(n int, stops ...color.Color) []color.Color {
 		}
 		return out
 	}
-	if !sameColor(stops[0], stops[len(stops)-1]) {
+	if !SameColor(stops[0], stops[len(stops)-1]) {
 		stops = append(append([]color.Color{}, stops...), stops[0])
 	}
 	return lipgloss.Blend1D(n, stops...)

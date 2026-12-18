@@ -204,14 +204,22 @@ func (s *Source) address(account credentials.Account) (aws.Endpoint, error) {
 	return s.chain(account).Endpoint(bedrockconfig.Runtime, region)
 }
 
-// others maps Bedrock service IDs supported by Route.Endpoint.
-var others = map[string]aws.Service{bedrockconfig.Control.ID: bedrockconfig.Control, bedrockconfig.Runtime.ID: bedrockconfig.Runtime}
+// others returns the Bedrock service Route.Endpoint supports under the service ID, or false if it supports none.
+func others(service string) (aws.Service, bool) {
+	switch service {
+	case bedrockconfig.Control.ID:
+		return bedrockconfig.Control, true
+	case bedrockconfig.Runtime.ID:
+		return bedrockconfig.Runtime, true
+	}
+	return aws.Service{}, false
+}
 
 // services returns a resolver function for Bedrock control and runtime endpoints in a given region.
 func (s *Source) services(account credentials.Account) func(service, region string) (string, error) {
 	chain := s.chain(account)
 	return func(service, region string) (string, error) {
-		target, ok := others[service]
+		target, ok := others(service)
 		if !ok {
 			return "", fmt.Errorf("Unknown Bedrock service %s.", service)
 		}
@@ -260,7 +268,7 @@ func (s *Source) Calls(account credentials.Account) []Call {
 		portal, oidc, err := chain.SSO()
 		calls = append(calls, Call{Title: SignIn, Endpoint: portal, Err: err}, Call{Title: Renewal, Endpoint: oidc, Err: err})
 	}
-	at, err := chain.Endpoint(aws.STS, region)
+	at, err := chain.Endpoint(aws.STS(), region)
 	return append(calls, Call{Title: Identity, Endpoint: at, Err: err})
 }
 
@@ -312,7 +320,7 @@ func (s *Source) Report(ctx context.Context, account credentials.Account) ([]cre
 	identity := "Unknown (AWS STS did not respond)"
 	chain := s.chain(account)
 	if keys, err := chain.Retrieve(ctx); err == nil {
-		if at, err := chain.Endpoint(aws.STS, region); err != nil {
+		if at, err := chain.Endpoint(aws.STS(), region); err != nil {
 			identity = err.Error()
 		} else if arn, err := aws.Identity(ctx, account.Fields.Getenv, keys, at); err == nil {
 			identity = arn

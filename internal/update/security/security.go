@@ -45,10 +45,16 @@ func source(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	return findings, nil
 }
 
-// signatures checks whether this build includes a release signing key.
-func signatures(context.Context, *config.Config) ([]security.Finding, error) {
-	in := install.Current()
-	if install.Keyed() || in.Steward != "" || in.Method == install.Pinned || in.Method == install.Checkout {
+// signatures checks whether this build includes a release signing key. A keyed build passes before the installation is inspected.
+func signatures(ctx context.Context, _ *config.Config) ([]security.Finding, error) {
+	if install.Keyed() {
+		return nil, nil
+	}
+	in := install.Of(ctx, install.Program())
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	if in.Steward != "" || in.Method == install.Pinned || in.Method == install.Checkout {
 		return nil, nil
 	}
 	return []security.Finding{{Severity: security.Medium, Title: "Updates are not signature-verified",

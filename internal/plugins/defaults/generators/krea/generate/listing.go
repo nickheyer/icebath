@@ -75,7 +75,7 @@ func fetchDocument(ctx context.Context, env httpx.Env, address string) (*documen
 	if err != nil {
 		return nil, err
 	}
-	request.Header.Set("User-Agent", agent)
+	request.Header.Set("User-Agent", agent())
 	request.Header.Set("Accept", "application/json")
 	response, err := httpx.Client(env, documentWait).Do(request)
 	if err != nil {

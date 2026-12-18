@@ -34,7 +34,10 @@ func (p *page) orderPage() tea.Cmd {
 			return nil
 		}
 		name := sources[i].GetName()
+		var before []*secretsv1.Source
+		heard := p.heard
 		if p.state != nil && i < len(p.state.Sources) && to < len(p.state.Sources) {
+			before = p.state.Sources
 			p.state.Sources = slices.Clone(p.state.Sources)
 			p.state.Sources[i], p.state.Sources[to] = p.state.Sources[to], p.state.Sources[i]
 			sources = p.state.Sources
@@ -45,11 +48,22 @@ func (p *page) orderPage() tea.Cmd {
 		for at, source := range sources {
 			names[at] = source.GetName()
 		}
-		return p.change(func() (*secretsv1.ChangeResponse, error) {
+		return p.changeWith(func() (*secretsv1.ChangeResponse, error) {
 			return p.service.Reorder(p.kit.Env.Ctx, &secretsv1.ReorderRequest{Profile: p.profile, Names: names})
 		}, func() tea.Cmd {
 			selectStore(name)
 			return nil
+		}, func() tea.Cmd {
+			if before != nil && p.state != nil && p.heard == heard {
+				p.state.Sources = before
+				sources = before
+				p.refresh()
+				selectStore(name)
+			}
+			return p.load(func() tea.Cmd {
+				selectStore(name)
+				return nil
+			})
 		})
 	}
 	view = cards.NewList(p.kit.Env, cards.ListSpec{

@@ -581,13 +581,25 @@ func (r *Runner) drive(run *Run) {
 			return
 		}
 		r.mu.Lock()
-		if r.heldLocked(run.Profile) != "" {
+		if r.closing {
 			r.mu.Unlock()
 			r.free(run)
+			run.stop(HaltShutdown, shutdown)
 			continue
 		}
 		run.State, run.Started = Running, time.Now()
 		r.mu.Unlock()
+		if r.Held(run.Profile) != "" {
+			r.mu.Lock()
+			run.State, run.Started = Waiting, time.Time{}
+			closing := r.closing
+			r.mu.Unlock()
+			r.free(run)
+			if closing {
+				run.stop(HaltShutdown, shutdown)
+			}
+			continue
+		}
 		break
 	}
 	defer r.free(run)

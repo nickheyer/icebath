@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
-	"regexp"
 	"strings"
 
 	"modernc.org/sqlite"
@@ -69,7 +68,7 @@ var phrases = []struct {
 }
 
 // indexTable matches FTS index and shadow table names reported in index corruption messages.
-var indexTable = regexp.MustCompile(`\bmessages_fts\w*`)
+var indexTable = lazyRegexp(`\bmessages_fts\w*`)
 
 // code returns the extended SQLite result code from err, or false if absent.
 func code(err error) (int, bool) {
@@ -161,7 +160,7 @@ func indexScoped(err error) bool {
 	if strings.Contains(text, "search index is damaged") {
 		return true
 	}
-	if !indexTable.MatchString(text) {
+	if !indexTable().MatchString(text) {
 		return false
 	}
 	return strings.HasPrefix(text, "fts5:") && strings.Contains(text, "corrupt") || holds(text, corruptWords)

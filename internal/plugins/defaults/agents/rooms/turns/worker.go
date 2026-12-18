@@ -40,7 +40,7 @@ func moved(err error) bool {
 
 // work acquires a room lease, recovers orphaned runs, and loops through rounds until idle, blocked, or stopped.
 func (r *Runtime) work(binding room.Binding) {
-	w := &worker{runtime: r, binding: binding, seen: r.woken()}
+	w := &worker{runtime: r, binding: binding, seen: r.woken(binding.Room)}
 	// Back off until the next idle poll if blocked or idle with no explicit retry deadline.
 	defer func() {
 		if (w.blocked || !w.did) && w.until.IsZero() {
@@ -49,7 +49,7 @@ func (r *Runtime) work(binding room.Binding) {
 		r.leave(binding.Room, w.until, w.seen)
 	}()
 	ctx := context.Background()
-	lease, err := r.store.Acquire(ctx, binding, r.process, room.LeaseTTL)
+	lease, err := r.store.Acquire(ctx, binding, r.process(), room.LeaseTTL)
 	switch {
 	case errors.Is(err, room.ErrLeaseHeld) || gone(err):
 		return
@@ -62,7 +62,7 @@ func (r *Runtime) work(binding room.Binding) {
 		return
 	}
 	for !r.stopping() && w.renew(ctx) {
-		w.seen = r.woken()
+		w.seen = r.woken(binding.Room)
 		progress := w.round(ctx)
 		if w.lost {
 			return

@@ -37,7 +37,7 @@ func (t *Triage) Decompose(ctx context.Context, store *board.Store, id, author s
 		log.Info().Str("board", store.Slug()).Str("task", task.ID).Str("reason", reason).Msg("Helper model failed to decompose triage task")
 		return Outcome{Task: task.ID, Reason: reason}
 	}
-	parsed := object(reply, decomposeFence)
+	parsed := object(reply, decomposeFence())
 	if parsed == nil {
 		return Outcome{Task: task.ID, Reason: "LLM returned malformed JSON"}
 	}

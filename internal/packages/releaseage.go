@@ -10,7 +10,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -22,7 +21,7 @@ import (
 )
 
 // noMatureVersion matches npm's report that a range has no version published before the --before date.
-var noMatureVersion = regexp.MustCompile(`No matching version found for ((?:@[^@\s/]+/)?[^@\s]+)@(\S+?)\s+with a date before`)
+var noMatureVersion = lazyRegexp(`No matching version found for ((?:@[^@\s/]+/)?[^@\s]+)@(\S+?)\s+with a date before`)
 
 // releaseCutoff returns the newest publish time a Node package version may have under the profile's minimum release age, or the
 // zero time when the age hold is off.
@@ -184,7 +183,7 @@ func matching(ctx context.Context, runner *Runner, npm, dir, name, rng string) (
 // newest version in each refused range.
 func immaturePicks(ctx context.Context, runner *Runner, npm, dir, output string) []string {
 	picks := map[string]bool{}
-	for _, m := range noMatureVersion.FindAllStringSubmatch(output, -1) {
+	for _, m := range noMatureVersion().FindAllStringSubmatch(output, -1) {
 		versions, err := matching(ctx, runner, npm, dir, m[1], m[2])
 		if err != nil || len(versions) == 0 {
 			continue
@@ -221,7 +220,7 @@ func (h *Packages) updateTree(ctx context.Context, cfg *config.Config, runner *R
 	case code != 0:
 		failure := &InstallError{Package: "npm", Cause: fmt.Sprintf("Exited with code %d.", code), Remedy: "none",
 			Log: keepLog(h.logsDir(cfg), "npm-update", out)}
-		if !cutoff.IsZero() && noMatureVersion.MatchString(out) {
+		if !cutoff.IsZero() && noMatureVersion().MatchString(out) {
 			failure.Cause = "Exited with code " + fmt.Sprint(code) + " because a declared range has no version older than the minimum release age."
 			failure.Remedy = exemptHint(immaturePicks(ctx, runner, npm, tree, out))
 		}

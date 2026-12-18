@@ -147,10 +147,11 @@ func (s *Scope) Seal() *Seal {
 }
 
 // recordFiles returns the auxiliary skills metadata files sealed alongside the lock record (curator ledger,
-// suppression list, bundled manifest, and hub lock) because they control future restores and overwrites.
+// suppression list, bundled manifest, the record the last sync that changed nothing left, the record of copies under way, and hub lock)
+// because they control future restores, overwrites and removals.
 func (s *Scope) recordFiles() []string {
 	var out []string
-	for _, file := range []string{s.LogPath(), s.suppressedFile(), s.manifestPath(), lockPath(s.Dir())} {
+	for _, file := range []string{s.LogPath(), s.suppressedFile(), s.manifestPath(), s.syncedPath(), s.copyingPath(), lockPath(s.Dir())} {
 		out = append(out, fsx.Resolved(file))
 	}
 	return out
@@ -404,6 +405,59 @@ type keeper struct {
 	shut func()
 	// True where that hold is a file flag on every locked entry, which a command can clear and the hold sets again after the check
 	flagged bool
+	// What this check sets back, which reaches the disk in one step when the check commits it, nil until it sets something back
+	batch *fsx.Batch
+	// Files staged in batch, recorded once they are in place
+	placing []placing
+}
+
+// placing is a sealed file staged to be set back, with the index of its report among the entries set back.
+type placing struct {
+	path string
+	e    *sealed
+	back int
+}
+
+// batched returns the batch this check sets entries back through, writing under root.
+func (k *keeper) batched(root string) *fsx.Batch {
+	if k.batch == nil {
+		k.batch = fsx.NewBatch(root)
+	}
+	return k.batch
+}
+
+// commit puts what this check set back on the disk in one step and records each staged file as it stands in place. A staged file
+// that never reached its place is reported as one that could not be set back.
+func (k *keeper) commit(ctx context.Context, out *Restored) {
+	if k.batch == nil {
+		return
+	}
+	err := k.batch.Commit(ctx)
+	if err != nil {
+		log.Warn().Err(err).Msg("Locked skill files set back by a check could not all be written to the disk")
+	}
+	failed := map[int]bool{}
+	for _, p := range k.placing {
+		if err != nil && !fsx.IsFile(p.path) {
+			failed[p.back] = true
+			gone := out.Back[p.back]
+			out.Stuck = append(out.Stuck, Change{Path: gone.Path, Name: gone.Name, Kept: gone.Kept, Why: "could not be recreated: " + err.Error()})
+			continue
+		}
+		if now, err := fsx.Inspect(p.path); err == nil {
+			p.e.node, p.e.settled = now, false
+		}
+	}
+	if len(failed) > 0 {
+		back := out.Back[:0]
+		for i, c := range out.Back {
+			if !failed[i] {
+				back = append(back, c)
+			}
+		}
+		out.Back = back
+	}
+	k.batch, k.placing = nil, nil
 }
 
 // unflagged reports whether an entry lost its OS immutable flag compared to its sealed metadata.
@@ -494,11 +548,13 @@ func (seal *Seal) check(ctx context.Context, between bool) Restored {
 	var out Restored
 	keep := seal.keeper()
 	seal.checkRecord(ctx, between, keep, &out)
+	// Entries are checked in path order, so a folder is checked before the files staged in it are, and never meets their temporary files.
 	for _, path := range slices.Sorted(maps.Keys(seal.entries)) {
 		if e := seal.entries[path]; e != nil {
 			seal.checkEntry(path, e, between, keep, &out)
 		}
 	}
+	keep.commit(ctx, &out)
 	for _, at := range keep.made {
 		seal.fill(seal.walk(at, "", keep.dir))
 	}
@@ -714,11 +770,20 @@ func (seal *Seal) putBack(path string, e *sealed, keep *keeper, out *Restored) {
 			err = os.Symlink(e.link, path)
 		}
 	default:
-		err = fsx.Write(path, e.data, e.node.Mode.Perm())
+		// A file is staged and set back with the rest of this check's files, whole or not at all, when the check commits them.
+		if err = keep.batched(fsx.Resolved(seal.scope.Dir())).Write(path, e.data, e.node.Mode.Perm()); err == nil {
+			keep.placing = append(keep.placing, placing{path: path, e: e, back: len(out.Back)})
+			out.Back = append(out.Back, Change{Path: path, Name: e.name, Kept: found})
+			return
+		}
 	}
 	if err != nil {
 		out.Stuck = append(out.Stuck, Change{Path: path, Name: e.name, Kept: found, Why: "could not be recreated: " + err.Error()})
 		return
+	}
+	// A folder, link or empty file made here reaches the disk with the files the check sets back.
+	if fsx.Lexists(path) {
+		keep.batched(fsx.Resolved(seal.scope.Dir())).Add(path)
 	}
 	if now, err := fsx.Inspect(path); err == nil {
 		e.node, e.settled = now, false
@@ -1206,6 +1271,8 @@ func (s *Sealer) Starting(_ context.Context, call *tools.Call) {
 	if !wrapped {
 		return
 	}
+	// The operating system holds the locked skills before the call can write a file or start a command.
+	fence.Hold()
 	scope := s.skills.Scope(call.Env.Config, call.Env.Cwd)
 	w, said := s.open(scope, call.SessionID)
 	if w == nil {

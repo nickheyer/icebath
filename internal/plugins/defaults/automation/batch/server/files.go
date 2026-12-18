@@ -10,7 +10,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -38,8 +37,25 @@ const (
 // Timestamp layout used in batch output files.
 const microStamp = "2006-01-02T15:04:05.000000Z07:00"
 
-// Valid folder-safe batch name pattern.
-var namePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+// nameLimit is the longest batch name, in bytes.
+const nameLimit = 64
+
+// validName reports whether name is a folder-safe batch name: an ASCII letter or digit followed by up to 63 ASCII letters, digits,
+// dots, dashes, or underscores.
+func validName(name string) bool {
+	if name == "" || len(name) > nameLimit {
+		return false
+	}
+	for i := range len(name) {
+		switch c := name[i]; {
+		case 'a' <= c && c <= 'z', 'A' <= c && c <= 'Z', '0' <= c && c <= '9':
+		case (c == '.' || c == '_' || c == '-') && i > 0:
+		default:
+			return false
+		}
+	}
+	return true
+}
 
 // Folder returns the profile's batch storage directory.
 func Folder(cfg *config.Config) string {

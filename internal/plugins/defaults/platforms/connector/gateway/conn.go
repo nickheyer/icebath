@@ -43,7 +43,12 @@ const (
 )
 
 // platformName matches a chat app name used as a chat ID namespace.
-var platformName = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
+var platformName = lazyRegexp(`^[a-z][a-z0-9_-]{0,31}$`)
+
+// lazyRegexp returns an accessor that compiles expr on first use and returns the same regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 // chatID returns the namespaced chat ID for a chat app's own chat ID. One link can front several chat apps whose IDs may collide, so
 // every chat ID carries its chat app ("discord/123").
@@ -59,7 +64,7 @@ func chatID(platform, raw string) string {
 func address(text string) gateway.Chat {
 	text = strings.TrimSpace(text)
 	head, rest, scoped := strings.Cut(text, "/")
-	if !scoped || !platformName.MatchString(head) {
+	if !scoped || !platformName().MatchString(head) {
 		head, rest = "", text
 	}
 	chat := gateway.Chat{ID: chatID(head, rest)}
@@ -256,7 +261,7 @@ type target struct {
 
 // split returns the chat app and its own chat ID for a namespaced chat ID. A bare ID belongs to the first fronted chat app.
 func (c *conn) split(id string) (string, string) {
-	if head, rest, ok := strings.Cut(id, "/"); ok && platformName.MatchString(head) {
+	if head, rest, ok := strings.Cut(id, "/"); ok && platformName().MatchString(head) {
 		return head, rest
 	}
 	if primary := c.settings.identities[0].Platform; primary != generic {

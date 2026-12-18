@@ -3,15 +3,17 @@ package tokenizers
 import (
 	"math"
 	"strconv"
+	"sync"
 )
 
-// powersOfTen stores the nearest float64 for 1e0 through 1e308, matching serde_json's lookup table.
-var powersOfTen = func() (table [309]float64) {
+// powersOfTen stores the nearest float64 for 1e0 through 1e308, matching serde_json's lookup table, built on first use.
+var powersOfTen = sync.OnceValue(func() *[309]float64 {
+	var table [309]float64
 	for i := range table {
 		table[i], _ = strconv.ParseFloat("1e"+strconv.Itoa(i), 64)
 	}
-	return table
-}()
+	return &table
+})
 
 // serdeFloat parses a JSON number using serde_json's default path (accumulating digits then scaling by a power of ten).
 // Hugging Face Unigram tokenizers parse scores this way, where slight rounding differences can alter Viterbi token IDs.
@@ -75,19 +77,20 @@ func serdeFloat(literal string) float64 {
 		exponent += exp
 	}
 	f := float64(significand)
+	powers := powersOfTen()
 	for {
 		abs := exponent
 		if abs < 0 {
 			abs = -abs
 		}
-		if abs < len(powersOfTen) {
+		if abs < len(powers) {
 			if exponent >= 0 {
-				f *= powersOfTen[abs]
+				f *= powers[abs]
 				if math.IsInf(f, 0) {
 					return math.Copysign(math.Inf(1), boolSign(positive))
 				}
 			} else {
-				f /= powersOfTen[abs]
+				f /= powers[abs]
 			}
 			break
 		}

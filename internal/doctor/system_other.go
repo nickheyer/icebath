@@ -8,8 +8,8 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
-// platformTitle is the section heading for generic operating system checks.
-const platformTitle = "Operating system"
+// platformTitle returns the section heading for generic operating system checks.
+func platformTitle() string { return "Operating system" }
 
 // volumeID returns "" on unsupported platforms so disk falls back to capacity matching.
 func volumeID(string) string {

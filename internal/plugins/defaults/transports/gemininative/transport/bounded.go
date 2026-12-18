@@ -14,6 +14,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/transport"
+	"github.com/nickheyer/icebath/v2/internal/transport/chat"
 )
 
 // fieldMaxOutput is the generateContent path that caps output tokens.
@@ -113,8 +114,11 @@ func (c *client) resend(ctx context.Context, sent *provider.Sent, body, request 
 		data, _ := io.ReadAll(io.LimitReader(response.Body, transport.ErrorBodyLimit))
 		return nil, c.refusalOf(refused, p.service(), response.StatusCode, response.Header, data)
 	}
-	data, err := io.ReadAll(response.Body)
+	data, err := transport.ReadReply(response.Body, response.Header)
 	if err != nil {
+		if stream, ok := errors.AsType[*transport.StreamError](err); ok {
+			return nil, refused.Stream(stream)
+		}
 		return nil, refused.Transport(ctx, transport.Timed(err, transport.PhaseRead))
 	}
 	var event map[string]any
@@ -149,7 +153,7 @@ func (c *client) answered(p *prepared, refused transport.Refused, event map[stri
 		if meta, ok := event["usageMetadata"].(map[string]any); ok && len(meta) > 0 {
 			last["usage"] = usage(meta)
 		}
-		pieces = append(pieces, last)
+		pieces = append(pieces, chat.Chunk{Body: last})
 	}
 	chunks := p.built.Chunks(nil, response.Header, response.StatusCode)
 	for _, piece := range pieces {

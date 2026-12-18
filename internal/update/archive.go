@@ -12,7 +12,6 @@ import (
 	"net/http"
 	"net/url"
 	"path"
-	"regexp"
 	"strings"
 	"time"
 
@@ -31,8 +30,8 @@ const (
 
 // Patterns for valid channel manifest paths and SHA-256 digests.
 var (
-	manifestKey = regexp.MustCompile(`^channel-builds/[0-9a-f]{32}/build\.json$`)
-	digestShape = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	manifestKey = lazyRegexp(`^channel-builds/[0-9a-f]{32}/build\.json$`)
+	digestShape = lazyRegexp(`^[0-9a-f]{64}$`)
 )
 
 // head points to a pinned channel manifest and its SHA-256 digest.
@@ -252,7 +251,7 @@ func readRecord(body []byte, name, slug string) (*channelRecord, error) {
 
 // valid reports whether h contains a valid sequence, manifest path, and digest.
 func (h *head) valid() bool {
-	return h.Sequence > 0 && manifestKey.MatchString(h.Manifest) && digestShape.MatchString(h.SHA256)
+	return h.Sequence > 0 && manifestKey().MatchString(h.Manifest) && digestShape().MatchString(h.SHA256)
 }
 
 // manifest fetches and validates the build manifest referenced by h.
@@ -281,7 +280,7 @@ func readManifest(body []byte, channel, slug string, sequence int64) (*manifest,
 		return nil, fmt.Errorf("Build manifest for channel %s has a channel or sequence mismatch.", channel)
 	case !strings.EqualFold(m.Repository, slug):
 		return nil, fmt.Errorf("Build manifest for channel %s belongs to another repository.", channel)
-	case !commitShape.MatchString(m.Commit) || m.Tag == "" || !install.Valid(m.Version):
+	case !commitShape().MatchString(m.Commit) || m.Tag == "" || !install.Valid(m.Version):
 		return nil, fmt.Errorf("Build manifest for channel %s is missing commit, tag, or version.", channel)
 	case strings.TrimPrefix(m.Tag, "v") != strings.TrimPrefix(m.Version, "v"):
 		return nil, fmt.Errorf("Build manifest for channel %s has a tag/version mismatch.", channel)

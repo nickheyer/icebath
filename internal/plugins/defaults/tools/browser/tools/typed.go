@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"errors"
 	"maps"
-	"regexp"
 	"slices"
 	"strings"
 	"unicode"
@@ -19,24 +18,46 @@ import (
 // Replacement text for masked string literals typed into a page.
 const typedMaskText = "'***'"
 
-// Python helpers that type text into a page, mapped to their positional text argument index.
-var typingCalls = map[string]int{"fill_input": 1, "type_text": 0}
+// typingArg returns the positional text argument index of name and true when name is a Python helper that types text into a page.
+func typingArg(name string) (int, bool) {
+	switch name {
+	case "fill_input":
+		return 1, true
+	case "type_text":
+		return 0, true
+	}
+	return 0, false
+}
 
-// Python helpers that press a single key, mapped to their positional key argument index.
-var keyCalls = map[string]int{"press_key": 0, "dispatch_key": 1}
+// keyArg returns the positional key argument index of name and true when name is a Python helper that presses a single key.
+func keyArg(name string) (int, bool) {
+	switch name {
+	case "press_key":
+		return 0, true
+	case "dispatch_key":
+		return 1, true
+	}
+	return 0, false
+}
 
 // CDP method suffixes that insert text or dispatch key events.
 var typingMethods = []string{"insertText", "imeSetComposition", "dispatchKeyEvent"}
 
-// Key event fields identifying a key, preserved only for non-character key names (e.g., Enter).
-var keyFields = map[string]bool{"code": true, "keyIdentifier": true, "windowsVirtualKeyCode": true, "nativeVirtualKeyCode": true}
+// keyField reports whether name is a key event field identifying a key, preserved only for non-character key names (e.g., Enter).
+func keyField(name string) bool {
+	switch name {
+	case "code", "keyIdentifier", "windowsVirtualKeyCode", "nativeVirtualKeyCode":
+		return true
+	}
+	return false
+}
 
 var (
 	// Matches typing/key helpers or CDP typing method names to locate unparsed fallback masking regions.
-	typingCall = regexp.MustCompile(`(?:fill_input|type_text|press_key|dispatch_key)[` + strs.SpaceClass + `]*\(|` +
+	typingCall = lazyRegexp(`(?:fill_input|type_text|press_key|dispatch_key)[` + strs.SpaceClass + `]*\(|` +
 		`insertText|imeSetComposition|dispatchKeyEvent`)
 	// Matches JS .value = assignments while excluding == and === comparisons via valueAssigns.
-	valueAssign = regexp.MustCompile(`\.value[` + strs.SpaceClass + `]*=`)
+	valueAssign = lazyRegexp(`\.value[` + strs.SpaceClass + `]*=`)
 )
 
 // Opening quotes for string literals, ordered longest/escaped first so triple and escaped quotes win.
@@ -92,7 +113,7 @@ func typedParams(method string, params map[string]any) map[string]any {
 		key, _ := params["key"].(string)
 		named := e == keyEventEntries && utf8.RuneCountInString(key) > 1
 		for name := range params {
-			if typedEntry(name, e) && !(named && (name == "key" || keyFields[name])) {
+			if typedEntry(name, e) && !(named && (name == "key" || keyField(name))) {
 				out[name] = typedValueText
 			}
 		}
@@ -384,8 +405,9 @@ func unparsed(code string) []typedMask {
 // typingMatches finds spans of typing helper calls and CDP typing commands, enforcing a word boundary before helper names.
 func typingMatches(code string) [][2]int {
 	var found [][2]int
+	call := typingCall()
 	for i := 0; i < len(code); {
-		loc := typingCall.FindStringIndex(code[i:])
+		loc := call.FindStringIndex(code[i:])
 		if loc == nil {
 			break
 		}
@@ -410,8 +432,9 @@ func wordRune(r rune) bool {
 // valueAssigns returns the start offset after whitespace following each .value = assignment, excluding == and ===.
 func valueAssigns(text string) []int {
 	var ends []int
+	assign := valueAssign()
 	for i := 0; i < len(text); {
-		loc := valueAssign.FindStringIndex(text[i:])
+		loc := assign.FindStringIndex(text[i:])
 		if loc == nil {
 			break
 		}
@@ -469,7 +492,7 @@ func typedEntry(name string, e entries) bool {
 	case textEntries:
 		return name == "text"
 	case keyEventEntries:
-		return name == "text" || name == "unmodifiedText" || name == "key" || keyFields[name]
+		return name == "text" || name == "unmodifiedText" || name == "key" || keyField(name)
 	}
 	return name == "key"
 }
@@ -568,7 +591,7 @@ func (t *typedValues) entry(name string, value *pyast.Node, e entries, named boo
 	case !typedEntry(name, e):
 	case name == "key":
 		t.key(value)
-	case keyFields[name]:
+	case keyField(name):
 		if !named {
 			t.strings(value)
 		}
@@ -696,7 +719,7 @@ func (t *typedValues) call(n *pyast.Node) {
 			}
 		}
 	}
-	if pos, ok := typingCalls[name]; ok {
+	if pos, ok := typingArg(name); ok {
 		for i, arg := range args {
 			if i == pos || arg != nil && arg.Kind == pyast.Starred {
 				t.strings(arg)
@@ -705,7 +728,7 @@ func (t *typedValues) call(n *pyast.Node) {
 		t.keywords(keywords, textEntries, false)
 		return
 	}
-	if pos, ok := keyCalls[name]; ok {
+	if pos, ok := keyArg(name); ok {
 		for i, arg := range args {
 			switch {
 			case arg != nil && arg.Kind == pyast.Starred:

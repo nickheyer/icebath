@@ -4,19 +4,27 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 )
 
-// windowPatterns match provider error messages that report context window limits.
-var windowPatterns = []*regexp.Regexp{
-	regexp.MustCompile(`max_model_len\s*(?:is\s*)?[:=(]?\s*(\d{4,})`),
-	regexp.MustCompile(`maximum model length\s*(?:is\s*)?[:=(]?\s*(\d{4,})`),
-	regexp.MustCompile(`(?:max(?:imum)?|limit)\s*(?:context\s*)?(?:length|size|window)?\s*(?:is|of|:)?\s*(\d{4,})`),
-	regexp.MustCompile(`context\s*(?:length|size|window)\s*(?:is|of|:)?\s*(\d{4,})`),
-	regexp.MustCompile(`(\d{4,})\s*(?:token)?\s*(?:context|limit)`),
-	regexp.MustCompile(`>\s*(\d{4,})\s*(?:max|limit|token)`),
-	regexp.MustCompile(`(\d{4,})\s*(?:max(?:imum)?)\b`),
-	regexp.MustCompile(`supports?\s+(?:only\s+)?up\s+to\s+(\d{4,})`),
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
 }
+
+// windowPatterns match provider error messages that report context window limits.
+var windowPatterns = sync.OnceValue(func() []*regexp.Regexp {
+	return []*regexp.Regexp{
+		regexp.MustCompile(`max_model_len\s*(?:is\s*)?[:=(]?\s*(\d{4,})`),
+		regexp.MustCompile(`maximum model length\s*(?:is\s*)?[:=(]?\s*(\d{4,})`),
+		regexp.MustCompile(`(?:max(?:imum)?|limit)\s*(?:context\s*)?(?:length|size|window)?\s*(?:is|of|:)?\s*(\d{4,})`),
+		regexp.MustCompile(`context\s*(?:length|size|window)\s*(?:is|of|:)?\s*(\d{4,})`),
+		regexp.MustCompile(`(\d{4,})\s*(?:token)?\s*(?:context|limit)`),
+		regexp.MustCompile(`>\s*(\d{4,})\s*(?:max|limit|token)`),
+		regexp.MustCompile(`(\d{4,})\s*(?:max(?:imum)?)\b`),
+		regexp.MustCompile(`supports?\s+(?:only\s+)?up\s+to\s+(\d{4,})`),
+	}
+})
 
 // ContextLimit extracts a context window limit from a provider error message, ignoring output-only limit errors.
 func ContextLimit(message string) (int, bool) {
@@ -24,7 +32,7 @@ func ContextLimit(message string) (int, bool) {
 	if (strings.Contains(lower, "output limit") || strings.Contains(lower, "output token")) && !strings.Contains(lower, "context") {
 		return 0, false
 	}
-	for _, pattern := range windowPatterns {
+	for _, pattern := range windowPatterns() {
 		if match := pattern.FindStringSubmatch(lower); match != nil {
 			if n, err := strconv.Atoi(match[1]); err == nil && n >= 1024 && n <= 10_000_000 {
 				return n, true
@@ -41,29 +49,31 @@ func LowerContextLimit(message string, current int) (int, bool) {
 }
 
 var (
-	completionSplit     = regexp.MustCompile(`\((\d+)\s+(?:tokens\s+)?in (?:the messages|your prompt|the prompt)\s*[;,]\s*(\d+)\s+(?:tokens\s+)?(?:in|for) the completion\)`)
-	maximumIs           = regexp.MustCompile(`maximum context length is (\d+)`)
-	maximumTokens       = regexp.MustCompile(`maximum context length is (\d+)\s*token`)
-	outputParts         = regexp.MustCompile(`\((\d+)\s+of text input,\s*(\d+)\s+of tool input,\s*(\d+)\s+in the output\)`)
-	promptChars         = regexp.MustCompile(`prompt contains (\d+)\s*character`)
-	promptTokensInput   = regexp.MustCompile(`prompt contains (?:at least )?(\d+)\s*input tokens`)
-	requestedOutput     = regexp.MustCompile(`requested (\d+)\s*output tokens`)
-	contextOfTokens     = regexp.MustCompile(`maximum context length of (\d+)\s*token`)
-	inputMessagesTokens = regexp.MustCompile(`(\d+)\s*tokens from the input messages`)
+	completionSplit     = lazyRegexp(`\((\d+)\s+(?:tokens\s+)?in (?:the messages|your prompt|the prompt)\s*[;,]\s*(\d+)\s+(?:tokens\s+)?(?:in|for) the completion\)`)
+	maximumIs           = lazyRegexp(`maximum context length is (\d+)`)
+	maximumTokens       = lazyRegexp(`maximum context length is (\d+)\s*token`)
+	outputParts         = lazyRegexp(`\((\d+)\s+of text input,\s*(\d+)\s+of tool input,\s*(\d+)\s+in the output\)`)
+	promptChars         = lazyRegexp(`prompt contains (\d+)\s*character`)
+	promptTokensInput   = lazyRegexp(`prompt contains (?:at least )?(\d+)\s*input tokens`)
+	requestedOutput     = lazyRegexp(`requested (\d+)\s*output tokens`)
+	contextOfTokens     = lazyRegexp(`maximum context length of (\d+)\s*token`)
+	inputMessagesTokens = lazyRegexp(`(\d+)\s*tokens from the input messages`)
 )
 
 // outputPatterns match provider error messages that report maximum output token limits.
-var outputPatterns = []*regexp.Regexp{
-	regexp.MustCompile(`exceeds model(?:'s)? maximum output tokens\s*\(?\s*(\d+)\s*\)?`),
-	regexp.MustCompile(`max_tokens\s*:\s*\d+\s*>\s*(\d+)\s*,?\s*which is the maximum allowed number of output tokens`),
-	regexp.MustCompile(`range of max_tokens should be\s*\[\s*\d+\s*,\s*(\d+)\s*\]`),
-	regexp.MustCompile(`available_tokens[:\s]+(\d+)`),
-	regexp.MustCompile(`available\s+tokens[:\s]+(\d+)`),
-	regexp.MustCompile(`output limit (?:of|is)\s*(\d+)`),
-	regexp.MustCompile(`supports at most\s+(\d+)\s*(?:completion\s+)?tokens`),
-	regexp.MustCompile(`(?:max_tokens|max_completion_tokens) is limited to\s*(\d+)`),
-	regexp.MustCompile(`=\s*(\d+)\s*$`),
-}
+var outputPatterns = sync.OnceValue(func() []*regexp.Regexp {
+	return []*regexp.Regexp{
+		regexp.MustCompile(`exceeds model(?:'s)? maximum output tokens\s*\(?\s*(\d+)\s*\)?`),
+		regexp.MustCompile(`max_tokens\s*:\s*\d+\s*>\s*(\d+)\s*,?\s*which is the maximum allowed number of output tokens`),
+		regexp.MustCompile(`range of max_tokens should be\s*\[\s*\d+\s*,\s*(\d+)\s*\]`),
+		regexp.MustCompile(`available_tokens[:\s]+(\d+)`),
+		regexp.MustCompile(`available\s+tokens[:\s]+(\d+)`),
+		regexp.MustCompile(`output limit (?:of|is)\s*(\d+)`),
+		regexp.MustCompile(`supports at most\s+(\d+)\s*(?:completion\s+)?tokens`),
+		regexp.MustCompile(`(?:max_tokens|max_completion_tokens) is limited to\s*(\d+)`),
+		regexp.MustCompile(`=\s*(\d+)\s*$`),
+	}
+})
 
 // Phrases identifying output-cap errors and parseable output-token budgets.
 var (
@@ -98,7 +108,7 @@ func anyGroup(text string, groups [][]string) bool {
 
 // splitBudget computes remaining output tokens from OpenAI prompt/completion split messages.
 func splitBudget(lower string) (int, bool) {
-	split, window := completionSplit.FindStringSubmatch(lower), maximumIs.FindStringSubmatch(lower)
+	split, window := completionSplit().FindStringSubmatch(lower), maximumIs().FindStringSubmatch(lower)
 	if split == nil || window == nil {
 		return 0, false
 	}
@@ -109,7 +119,7 @@ func splitBudget(lower string) (int, bool) {
 
 // Window and input from servers reporting "maximum context length of N tokens" with "M tokens from the input messages"
 func contextAndInput(lower string) (int, int, bool) {
-	window, input := contextOfTokens.FindStringSubmatch(lower), inputMessagesTokens.FindStringSubmatch(lower)
+	window, input := contextOfTokens().FindStringSubmatch(lower), inputMessagesTokens().FindStringSubmatch(lower)
 	if window == nil || input == nil {
 		return 0, 0, false
 	}
@@ -124,14 +134,14 @@ func OutputBudget(message string) (int, bool) {
 	if !anyGroup(lower, readableSignals) {
 		return 0, false
 	}
-	for _, pattern := range outputPatterns {
+	for _, pattern := range outputPatterns() {
 		if match := pattern.FindStringSubmatch(lower); match != nil {
 			if n, err := strconv.Atoi(match[1]); err == nil && n >= 1 {
 				return n, true
 			}
 		}
 	}
-	if window, parts := maximumIs.FindStringSubmatch(lower), outputParts.FindStringSubmatch(lower); window != nil && parts != nil {
+	if window, parts := maximumIs().FindStringSubmatch(lower), outputParts().FindStringSubmatch(lower); window != nil && parts != nil {
 		total, _ := strconv.Atoi(window[1])
 		text, _ := strconv.Atoi(parts[1])
 		tool, _ := strconv.Atoi(parts[2])
@@ -142,8 +152,8 @@ func OutputBudget(message string) (int, bool) {
 	if n, ok := splitBudget(lower); ok {
 		return n, true
 	}
-	window := maximumTokens.FindStringSubmatch(lower)
-	if chars := promptChars.FindStringSubmatch(lower); window != nil && chars != nil {
+	window := maximumTokens().FindStringSubmatch(lower)
+	if chars := promptChars().FindStringSubmatch(lower); window != nil && chars != nil {
 		total, _ := strconv.Atoi(window[1])
 		c, _ := strconv.Atoi(chars[1])
 		if left := total - (c+2)/3; left >= 1 {
@@ -153,11 +163,11 @@ func OutputBudget(message string) (int, bool) {
 	if total, input, ok := contextAndInput(lower); ok && total-input >= 1 {
 		return total - input, true
 	}
-	if input := promptTokensInput.FindStringSubmatch(lower); window != nil && input != nil {
+	if input := promptTokensInput().FindStringSubmatch(lower); window != nil && input != nil {
 		total, _ := strconv.Atoi(window[1])
 		used, _ := strconv.Atoi(input[1])
 		left := total - used
-		if requested := requestedOutput.FindStringSubmatch(lower); strings.Contains(lower, "at least") && requested != nil {
+		if requested := requestedOutput().FindStringSubmatch(lower); strings.Contains(lower, "at least") && requested != nil {
 			asked, _ := strconv.Atoi(requested[1])
 			if left >= asked-1 {
 				return max(asked/2, 1), true

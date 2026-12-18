@@ -55,7 +55,7 @@ func Register(cfg *config.Config, host *runner.Runner) {
 			{Key: RetryUnreachable, Title: "Retry when offline",
 				About: "Retry jobs when the network or model is unavailable.",
 				Help:  "Retries after 5, 15 and 30 minutes before the next run.", Default: true, Advanced: true},
-			{Key: Tick, Title: "Interval", About: "Maximum polling interval when using an external scheduler.",
+			{Key: Tick, Title: "Interval", About: "Longest wait between checks for external schedulers and other processes.",
 				Default: time.Minute, Min: config.Bound(5 * time.Second), Advanced: true},
 			{Key: Scheduler, Title: "Scheduler", About: "Scheduler used to start jobs.",
 				Help:    "External schedulers control timing; icebath covers missed runs.",

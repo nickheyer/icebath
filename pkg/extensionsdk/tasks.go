@@ -3,7 +3,6 @@ package extensionsdk
 import (
 	"context"
 	"fmt"
-	"regexp"
 	"strings"
 	"time"
 
@@ -61,14 +60,15 @@ type AuxiliaryTask struct {
 	Extra    map[string]any
 }
 
-var taskWord = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
+// taskWord matches an auxiliary task name, compiled on first use.
+var taskWord = lazyRegexp(`^[a-z0-9][a-z0-9_-]*$`)
 
 func (t AuxiliaryTask) bind() (*binding, error) {
 	name, err := named("helper task", "a name", strings.ToLower(t.Name))
 	if err != nil {
 		return nil, err
 	}
-	if !taskWord.MatchString(name) {
+	if !taskWord().MatchString(name) {
 		return nil, fmt.Errorf("helper task %s must use lowercase letters, digits, dashes, or underscores", name)
 	}
 	extra, err := structOf(t.Extra)

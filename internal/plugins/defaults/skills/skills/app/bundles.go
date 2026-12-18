@@ -3,6 +3,7 @@ package app
 import (
 	"slices"
 	"strings"
+	"sync"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -46,12 +47,12 @@ func (s *screen) bundles() tea.Cmd {
 		},
 		Columns: configapp.Columns,
 		Rows: func() [][]string {
-			now := s.kit.Env.Theme
+			cur := s.kit.Env.Theme
 			rows := make([][]string, 0, len(s.bundled)+1)
 			for _, b := range s.bundled {
 				rows = append(rows, bundleRow(b))
 			}
-			return append(rows, []string{"Add a bundle", render.Dim(now.Glyphs.Forward, now), ""})
+			return append(rows, []string{"Add a bundle", render.Dim(cur.Glyphs.Forward, cur), ""})
 		},
 		Detail: func(i int) []string {
 			if i >= len(s.bundled) {
@@ -192,8 +193,8 @@ func (s *screen) skillTicks(title, intro, act string, ticked map[string]bool, do
 		return []string{"[ ]", plain(skill.GetName()), ""}
 	}
 	last := func() []string {
-		now := s.kit.Env.Theme
-		return []string{"", act, render.Dim(strs.Count(len(chosen()), "skill")+" ticked", now)}
+		cur := s.kit.Env.Theme
+		return []string{"", act, render.Dim(strs.Count(len(chosen()), "skill")+" ticked", cur)}
 	}
 	var list *cards.List
 	list = cards.NewList(s.kit.Env, cards.ListSpec{
@@ -344,7 +345,7 @@ func (s *screen) bundleView(name string) *cards.List {
 			if p := parts[i]; p.act != nil {
 				return []string{p.act.about}
 			}
-			return []string{bundleAbout[parts[i].field]}
+			return []string{bundleAbout()[parts[i].field]}
 		},
 		Empty: func() string { return "Bundle not found: " + plain(*at) },
 		Hints: func(_ *cards.List, i int) []wm.Hint {
@@ -370,12 +371,14 @@ func (s *screen) bundleView(name string) *cards.List {
 	return view
 }
 
-// Detail descriptions for bundle fields.
-var bundleAbout = map[string]string{
-	"skills":      "Skills loaded by this bundle's slash command.",
-	"description": "Description shown next to the slash command.",
-	"instruction": "Extra instructions sent to the agent with these skills.",
-}
+// Detail descriptions for bundle fields, built on first use.
+var bundleAbout = sync.OnceValue(func() map[string]string {
+	return map[string]string{
+		"skills":      "Skills loaded by this bundle's slash command.",
+		"description": "Description shown next to the slash command.",
+		"instruction": "Extra instructions sent to the agent with these skills.",
+	}
+})
 
 // Formats table columns for a bundle field.
 func (s *screen) bundleCells(b *skillsv1.Bundle, field string) []string {

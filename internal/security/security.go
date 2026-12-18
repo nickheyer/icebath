@@ -39,6 +39,11 @@ const (
 // severities lists severity names in ascending order for serialization.
 var severities = []string{"unknown", "low", "medium", "high", "critical"}
 
+// Severities returns every severity name in ascending order.
+func Severities() []string {
+	return slices.Clone(severities)
+}
+
 // String returns the lowercase severity name.
 func (s Severity) String() string {
 	if s < Unknown || int(s) >= len(severities) {

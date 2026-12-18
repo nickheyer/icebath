@@ -2,6 +2,7 @@ package config
 
 import (
 	"strings"
+	"sync"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 )
@@ -32,7 +33,9 @@ const (
 func Section(name string) string { return Key + "." + name }
 
 // approvalWords lists case-insensitive string values accepted as true for memory.write_approval.
-var approvalWords = map[string]bool{"on": true, "true": true, "yes": true, "1": true, "enabled": true}
+var approvalWords = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{"on": true, "true": true, "yes": true, "1": true, "enabled": true}
+})
 
 // Approval reports whether memory.write_approval is enabled from boolean or string values.
 func Approval(cfg *config.Config) bool {
@@ -40,7 +43,7 @@ func Approval(cfg *config.Config) bool {
 	case bool:
 		return value
 	case string:
-		return approvalWords[strings.ToLower(strings.TrimSpace(value))]
+		return approvalWords()[strings.ToLower(strings.TrimSpace(value))]
 	}
 	return false
 }

@@ -1075,43 +1075,15 @@ func (j *jobs) blueprints() tea.Cmd {
 	})
 }
 
-// blueprintCategoryOrder ranks standard blueprint categories ahead of custom plugin categories.
-var blueprintCategoryOrder = map[string]int{
-	"monitoring":  0,
-	"engineering": 1,
-	"reporting":   2,
-	"business":    3,
-	"personal":    4,
-	"general":     5,
-}
-
-func blueprintCategory(b *cronv1.Blueprint) string {
-	return cmp.Or(strings.TrimSpace(plain(b.GetCategory())), "general")
-}
-
-func blueprintCategoryRank(cat string) (int, string) {
-	lower := strings.ToLower(cat)
-	if rank, ok := blueprintCategoryOrder[lower]; ok {
-		return rank, lower
-	}
-	return len(blueprintCategoryOrder), lower
-}
-
-// blueprintChoices builds sanitized picker choices grouped by blueprint category.
+// blueprintChoices builds sanitized picker choices grouped by blueprint category in server catalog order.
 func blueprintChoices(blueprints []*cronv1.Blueprint) []tui.Choice {
-	sorted := slices.Clone(blueprints)
-	slices.SortStableFunc(sorted, func(a, b *cronv1.Blueprint) int {
-		ra, ca := blueprintCategoryRank(blueprintCategory(a))
-		rb, cb := blueprintCategoryRank(blueprintCategory(b))
-		return cmp.Or(cmp.Compare(ra, rb), cmp.Compare(ca, cb))
-	})
-	choices := make([]tui.Choice, 0, len(sorted))
-	for _, b := range sorted {
+	choices := make([]tui.Choice, 0, len(blueprints))
+	for _, b := range blueprints {
 		detail := drawable(b.GetDescription())
 		if b.GetPlugin() != "" {
 			detail = strings.TrimSpace(detail + " From " + plain(b.GetPlugin()) + ".")
 		}
-		cat := blueprintCategory(b)
+		cat := cmp.Or(strings.TrimSpace(plain(b.GetCategory())), "general")
 		choices = append(choices, tui.Choice{ID: b.GetKey(), Title: plain(b.GetTitle()), Detail: detail, Group: strs.Capital(cat)})
 	}
 	return choices

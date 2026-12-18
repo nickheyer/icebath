@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/rs/zerolog/log"
@@ -24,6 +25,11 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
+
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 // link is the OpenAI API key management URL.
 const link = "https://platform.openai.com/api-keys"
@@ -206,8 +212,8 @@ func synthesize(ctx context.Context, job *speech.Job, request speech.Request) (s
 	return request.Path, err
 }
 
-// contentRate matches the rate parameter in a Content-Type header.
-var contentRate = regexp.MustCompile("(?i)(?:^|[;\\s\\x0b\\x1c-\\x1f\\x{85}\\x{a0}])rate[\\s\\x0b\\x1c-\\x1f\\x{85}\\x{a0}]*=[\\s\\x0b\\x1c-\\x1f\\x{85}\\x{a0}]*([0-9]+)")
+// contentRate matches the rate parameter in a Content-Type header, compiled on first use.
+var contentRate = lazyRegexp("(?i)(?:^|[;\\s\\x0b\\x1c-\\x1f\\x{85}\\x{a0}])rate[\\s\\x0b\\x1c-\\x1f\\x{85}\\x{a0}]*=[\\s\\x0b\\x1c-\\x1f\\x{85}\\x{a0}]*([0-9]+)")
 
 // latin1 decodes raw HTTP header bytes as ISO-8859-1.
 func latin1(s string) string {
@@ -224,7 +230,7 @@ func headerRate(h http.Header) (int, bool) {
 	if values := h.Values("X-Audio-Sample-Rate"); len(values) > 0 {
 		raw = latin1(strings.Join(values, ", "))
 	} else {
-		m := contentRate.FindStringSubmatch(latin1(strings.Join(h.Values("Content-Type"), ", ")))
+		m := contentRate().FindStringSubmatch(latin1(strings.Join(h.Values("Content-Type"), ", ")))
 		if m == nil {
 			return 0, false
 		}

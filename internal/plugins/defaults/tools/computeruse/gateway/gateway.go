@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/gateway"
@@ -12,7 +13,9 @@ import (
 )
 
 // capture matches the file name of a shareable capture screenshot: the prefix, 32 hexadecimal digits and a png or jpeg extension.
-var capture = regexp.MustCompile(`(?i)^` + regexp.QuoteMeta(cuconfig.CapturePrefix) + `[0-9a-f]{32}\.(?:png|jpe?g)$`)
+var capture = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?i)^` + regexp.QuoteMeta(cuconfig.CapturePrefix) + `[0-9a-f]{32}\.(?:png|jpe?g)$`)
+})
 
 // mender tells the gateway where capture screenshots really are when a reply names one under a path the model mangled.
 type mender struct{}
@@ -31,7 +34,7 @@ func (mender) Platforms(*config.Config) []gateway.Platform { return nil }
 func (mender) Mend(cfg *config.Config, named string) string {
 	trimmed := strings.Trim(strings.TrimSpace(named), "`\"'")
 	base := trimmed[strings.LastIndexAny(trimmed, `/\`)+1:]
-	if !capture.MatchString(base) {
+	if !capture().MatchString(base) {
 		return ""
 	}
 	real := filepath.Join(cfg.ProfileDir(cfg.Profile()), filepath.FromSlash(cuconfig.CaptureDir), strings.ToLower(base))

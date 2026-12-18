@@ -134,8 +134,8 @@ func TestRecencyReadsTheTimeIndexOfMessages(t *testing.T) {
 	ledgerRun(t, db, `DELETE FROM sqlite_stat1 WHERE idx = 'idx_messages_session_time'`)
 	for query, args := range map[string][]any{
 		unboundSQL("telegram"): {"default", "telegram", "u", "telegram", 2},
-		orphansSQL:             {""},
-		contiguityDonors:       {"s0", "telegram", "u", 0.0, 2000.0, 2000.0, "default"},
+		orphansSQL():           {""},
+		contiguityDonors():     {"s0", "telegram", "u", 0.0, 2000.0, 2000.0, "default"},
 	} {
 		steps := recencySteps(t, db, query, args...)
 		recency := 0

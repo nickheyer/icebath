@@ -25,6 +25,7 @@ const (
 	codePageChunk = 536870911
 )
 
+// kernel32 WideCharToMultiByte, resolved on its first Find or Call.
 var wideCharToMultiByte = windows.NewLazySystemDLL("kernel32.dll").NewProc("WideCharToMultiByte")
 
 // codePageModule resolves mbcs and oem to the system ANSI and OEM code pages.

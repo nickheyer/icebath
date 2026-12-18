@@ -49,8 +49,10 @@ const (
 )
 
 // actTitles maps each action ID to its row label.
-var actTitles = map[string]string{actStart: "Start", actStop: "Stop", actTake: "Take", actRelease: "Release", actShot: "Screenshot",
-	actInstall: "Install", actSwitch: "Switch", actKeep: "Keep"}
+var actTitles = sync.OnceValue(func() map[string]string {
+	return map[string]string{actStart: "Start", actStop: "Stop", actTake: "Take", actRelease: "Release", actShot: "Screenshot",
+		actInstall: "Install", actSwitch: "Switch", actKeep: "Keep"}
+})
 
 type screens struct {
 	mu sync.Mutex
@@ -134,12 +136,13 @@ func (v *view) open(argument string) tea.Cmd {
 		Rows: func() [][]string {
 			shown = v.rows()
 			cells := make([][]string, len(shown))
+			titles := actTitles()
 			for i, r := range shown {
 				if r.setting != nil {
 					cells[i] = v.options.Cells(r.setting)
 					continue
 				}
-				cells[i] = []string{actTitles[r.act], "", ""}
+				cells[i] = []string{titles[r.act], "", ""}
 			}
 			return cells
 		},
@@ -178,7 +181,7 @@ func (v *view) open(argument string) tea.Cmd {
 			if r := shown[i]; r.setting != nil {
 				return v.options.Hints(r.setting)
 			}
-			return []wm.Hint{{Action: "hub.use", Label: strings.ToLower(actTitles[shown[i].act])}}
+			return []wm.Hint{{Action: "hub.use", Label: strings.ToLower(actTitles()[shown[i].act])}}
 		},
 		Actions: map[string]func(*cards.List, int) tea.Cmd{
 			"hub.use": func(_ *cards.List, i int) tea.Cmd {
@@ -482,7 +485,7 @@ func (v *view) show(status *botdesktopv1.Screen, err error, note string) tea.Cmd
 // do executes an action row, ignoring actions not valid in the current state.
 func (v *view) do(act string, force bool, reason string) tea.Cmd {
 	if v.status != nil && !slices.Contains(v.acts(), act) && !(act == actStop && v.status.GetRunning()) && !(act == actRelease && force) {
-		return v.hub.Say(actTitles[act]+" does not apply to the agent desktop now.", cards.NoteInfo)
+		return v.hub.Say(actTitles()[act]+" does not apply to the agent desktop now.", cards.NoteInfo)
 	}
 	ctx := v.kit.Env.Ctx
 	switch act {

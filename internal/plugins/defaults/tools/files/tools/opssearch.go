@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
@@ -26,9 +25,6 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Directory names pruned during broad file searches.
-var pruned = tools.Pruned
-
 // Home subdirectories protected by macOS TCC privacy prompts.
 var protectedHome = []string{"Desktop", "Documents", "Downloads", "Library", "Movies", "Music", "Pictures"}
 
@@ -41,24 +37,33 @@ const (
 	searchTimeoutMarker = "search_timeout"
 )
 
+// Patterns that read search tool output, each compiled on first use.
 var (
-	spaceChars       = space[1 : len(space)-1]
-	timeoutMarker    = regexp.MustCompile(`\n?\[Command timed out after [0-9]+s\]` + space + `*$`)
-	searchLine       = regexp.MustCompile(`^(?:([A-Za-z]:)?[^` + spaceChars + `:][^\n]*?[:\-][0-9]|[^` + spaceChars + `:][^` + spaceChars + `]*$)`)
-	permissionDenied = regexp.MustCompile(`^(rg|grep|find): (.+?): (?:IO error for operation on .+?: )?Permission denied(?: \(os error [0-9]+\))?$`)
-	findQuotes       = regexp.MustCompile("^['‘]|['']$")
-	omittedLine      = regexp.MustCompile(`^rg: \.\.\. ([0-9,]+) more diagnostic lines? omitted$`)
-	contextSeparator = regexp.MustCompile(`-([0-9]+)-`)
-	matchLine        = regexp.MustCompile(`^([A-Za-z]:)?(.*?):([0-9]+):(.*)$`)
-	driveRoot        = regexp.MustCompile(`^[A-Za-z]:[\\/]`)
-	findMeta         = regexp.MustCompile(`([*?\[\]])`)
-	regexMeta        = regexp.MustCompile(`[.\[\](){}?*+^$\\|]`)
-	rgVersion        = regexp.MustCompile(`(?m)^ripgrep` + space + `+(0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?(?:` +
+	timeoutMarker    = lazyRegexp(`\n?\[Command timed out after [0-9]+s\]` + space + `*$`)
+	searchLine       = lazyRegexp(`^(?:([A-Za-z]:)?[^` + spaceChars + `:][^\n]*?[:\-][0-9]|[^` + spaceChars + `:][^` + spaceChars + `]*$)`)
+	permissionDenied = lazyRegexp(`^(rg|grep|find): (.+?): (?:IO error for operation on .+?: )?Permission denied(?: \(os error [0-9]+\))?$`)
+	// findQuotes matches the quotes GNU find puts around a path, ASCII apostrophes or the curly pair of a UTF-8 locale.
+	findQuotes       = lazyRegexp("^['‘]|['’]$")
+	omittedLine      = lazyRegexp(`^rg: \.\.\. ([0-9,]+) more diagnostic lines? omitted$`)
+	contextSeparator = lazyRegexp(`-([0-9]+)-`)
+	matchLine        = lazyRegexp(`^([A-Za-z]:)?(.*?):([0-9]+):(.*)$`)
+	driveRoot        = lazyRegexp(`^[A-Za-z]:[\\/]`)
+	findMeta         = lazyRegexp(`([*?\[\]])`)
+	regexMeta        = lazyRegexp(`[.\[\](){}?*+^$\\|]`)
+	rgVersion        = lazyRegexp(`(?m)^ripgrep` + space + `+(0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?(?:` +
 		space + `+\(rev [^)]+\))?` + space + `*$`)
 )
 
-// Output-mode CLI flags shared by ripgrep and grep.
-var modeFlags = map[string]string{"files_only": "-l", "count": "-c"}
+// modeFlag returns the output-mode flag ripgrep and grep share for mode. It reports false when mode is the default match output.
+func modeFlag(mode string) (string, bool) {
+	switch mode {
+	case "files_only":
+		return "-l", true
+	case "count":
+		return "-c", true
+	}
+	return "", false
+}
 
 // lineNumber strips leading zeros from a line-number string.
 func lineNumber(digits string) string {
@@ -77,7 +82,7 @@ func window[T any](items []T, offset, limit int) []T {
 // timedOut strips the timeout banner from timed-out output and returns the truncation reason.
 func timedOut(result run) (string, string) {
 	if result.code == 124 {
-		return timeoutMarker.ReplaceAllString(result.output, ""), searchTimeoutMarker
+		return timeoutMarker().ReplaceAllString(result.output, ""), searchTimeoutMarker
 	}
 	return result.output, ""
 }
@@ -87,12 +92,13 @@ func lstrip(s string) string { return strings.TrimLeft(s, " \t\n\r\v\f") }
 // splitDiagnostics separates rg, grep, and find diagnostic lines from match output.
 func splitDiagnostics(output string) (string, string) {
 	var diagnostics, payload []string
+	matched := searchLine()
 	for _, line := range strings.Split(output, "\n") {
 		switch {
 		case strings.TrimSpace(line) == "":
 		case strings.HasPrefix(lstrip(line), "rg: ") || strings.HasPrefix(lstrip(line), "grep: ") || strings.HasPrefix(lstrip(line), "find: "):
 			diagnostics = append(diagnostics, line)
-		case line == "--" || searchLine.MatchString(line):
+		case line == "--" || matched.MatchString(line):
 			payload = append(payload, line)
 		default:
 			diagnostics = append(diagnostics, line)
@@ -104,8 +110,9 @@ func splitDiagnostics(output string) (string, string) {
 // omittedCount sums diagnostic counts omitted by rgDirect.
 func omittedCount(diagnostics string) int {
 	total := 0
+	omitted := omittedLine()
 	for _, line := range diff.Split(diagnostics) {
-		if m := omittedLine.FindStringSubmatch(strings.TrimSpace(line)); m != nil {
+		if m := omitted.FindStringSubmatch(strings.TrimSpace(line)); m != nil {
 			n, _ := strconv.Atoi(strings.ReplaceAll(m[1], ",", ""))
 			total += n
 		}
@@ -116,12 +123,13 @@ func omittedCount(diagnostics string) int {
 // permissionOnly reports whether all diagnostic lines are permission-denied errors.
 func permissionOnly(diagnostics string) bool {
 	lines := 0
+	omitted, denied := omittedLine(), permissionDenied()
 	for _, line := range diff.Split(diagnostics) {
 		l := strings.TrimSpace(line)
-		if l == "" || omittedLine.MatchString(l) {
+		if l == "" || omitted.MatchString(l) {
 			continue
 		}
-		if !permissionDenied.MatchString(l) {
+		if !denied.MatchString(l) {
 			return false
 		}
 		lines++
@@ -132,14 +140,15 @@ func permissionOnly(diagnostics string) bool {
 // unreadable extracts unique paths from permission-denied diagnostic lines in order.
 func unreadable(diagnostics string) []string {
 	var paths []string
+	denied, quotes := permissionDenied(), findQuotes()
 	for _, line := range diff.Split(diagnostics) {
-		m := permissionDenied.FindStringSubmatch(strings.TrimSpace(line))
+		m := denied.FindStringSubmatch(strings.TrimSpace(line))
 		if m == nil {
 			continue
 		}
 		p := strings.TrimSpace(m[2])
 		if m[1] == "find" {
-			p = findQuotes.ReplaceAllString(p, "")
+			p = quotes.ReplaceAllString(p, "")
 		}
 		if p != "" && !slices.Contains(paths, p) {
 			paths = append(paths, p)
@@ -231,7 +240,7 @@ func contextLine(line string) (string, string, string, bool) {
 	if line == "" || line == "--" {
 		return "", "", "", false
 	}
-	all := contextSeparator.FindAllStringSubmatchIndex(line, -1)
+	all := contextSeparator().FindAllStringSubmatchIndex(line, -1)
 	if len(all) == 0 || all[len(all)-1][0] == 0 {
 		return "", "", "", false
 	}
@@ -308,9 +317,10 @@ func parseSearch(result run, mode string, limit, offset, around int, warning str
 	s := skipOf(diagnostics)
 	skipped := s.before("")
 	var others []string
+	denied, omitted := permissionDenied(), omittedLine()
 	for _, line := range diff.Split(diagnostics) {
 		l := strings.TrimSpace(line)
-		if (strings.HasPrefix(lstrip(line), "rg: ") || strings.HasPrefix(lstrip(line), "grep: ")) && !permissionDenied.MatchString(l) && !omittedLine.MatchString(l) {
+		if (strings.HasPrefix(lstrip(line), "rg: ") || strings.HasPrefix(lstrip(line), "grep: ")) && !denied.MatchString(l) && !omitted.MatchString(l) {
 			others = append(others, l)
 		}
 	}
@@ -356,11 +366,12 @@ func parseSearch(result run, mode string, limit, offset, around int, warning str
 		return s.onto(r)
 	}
 	var matches []match
+	matching := matchLine()
 	for _, line := range lines {
 		if line == "--" {
 			continue
 		}
-		if m := matchLine.FindStringSubmatch(line); m != nil {
+		if m := matching.FindStringSubmatch(line); m != nil {
 			matches = append(matches, match{m[1] + m[2], lineNumber(m[3]), strs.Clip(m[4], matchChars)})
 			continue
 		}
@@ -379,7 +390,8 @@ func posixRoots(roots []string) bool {
 	if runtime.GOOS != "darwin" {
 		return false
 	}
-	return !slices.ContainsFunc(roots, func(root string) bool { return driveRoot.MatchString(root) || strings.Contains(root, `\`) })
+	drive := driveRoot()
+	return !slices.ContainsFunc(roots, func(root string) bool { return drive.MatchString(root) || strings.Contains(root, `\`) })
 }
 
 // exists checks whether path exists in the active terminal environment.
@@ -665,7 +677,7 @@ func (o *ops) orderError(executable string) string {
 	}
 	result := o.exec(o.executable(executable)+" --version", "", 10*time.Second)
 	var message *string
-	m := rgVersion.FindStringSubmatch(result.output)
+	m := rgVersion().FindStringSubmatch(result.output)
 	if major, err := strconv.Atoi(firstOr(m, 1)); result.code != 0 || m == nil || err != nil || major < 14 {
 		text := "Exact modification-time order requires ripgrep 14 or newer. Upgrade ripgrep or use order='discovery'."
 		message = &text
@@ -703,8 +715,9 @@ func (o *ops) zeroHint(pattern, path, glob string) string {
 		{[]string{"-F"}, "literal match", "0 regex matches, but %s in %s: %s. The pattern contains regex metacharacters that likely need " +
 			"escaping (or pass a simpler substring)."},
 	}
+	metachars := regexMeta().MatchString(pattern)
 	for _, probe := range probes {
-		if probe.flags[0] == "-F" && !regexMeta.MatchString(pattern) {
+		if probe.flags[0] == "-F" && !metachars {
 			continue
 		}
 		argv := append([]string{executable}, probe.flags...)
@@ -738,10 +751,10 @@ func (o *ops) zeroHint(pattern, path, glob string) string {
 	return ""
 }
 
-// pruneGlobs returns ripgrep --glob exclusions for directories in pruned.
+// pruneGlobs returns ripgrep --glob exclusions for the directories that broad scans prune.
 func pruneGlobs() []string {
 	var out []string
-	for _, name := range pruned {
+	for _, name := range tools.Pruned {
 		out = append(out, "--glob", "!"+name+"/**", "--glob", "!**/"+name+"/**")
 	}
 	return out
@@ -849,13 +862,13 @@ func (o *ops) rgDirect(argv []string, dir string, fetch, timeout int, diagnostic
 		}
 		defer stderr.Close()
 		reader := bufio.NewReader(stderr)
-		other := false
+		other, denied := false, permissionDenied()
 		for {
 			raw, rerr := reader.ReadBytes('\n')
 			if len(raw) > 0 {
 				switch line := strings.TrimSpace(decode(raw)); {
 				case len(errLines) > 0 && len(errLines)+len(raw) > stderrKept:
-					if !other && line != "" && !permissionDenied.MatchString(line) {
+					if !other && line != "" && !denied.MatchString(line) {
 						errLines, other = append(errLines, raw...), true
 					} else {
 						omitted++
@@ -953,12 +966,13 @@ func (o *ops) searchFiles(pattern string, roots []string, several bool, limit, o
 	}
 	quoted := make([]string, len(roots))
 	var exemptions strings.Builder
+	meta := findMeta()
 	for i, root := range roots {
 		if strings.HasPrefix(root, "-") {
 			root = "./" + root
 		}
 		quoted[i] = o.path(root)
-		exemptions.WriteString(" ! -path " + o.path(findMeta.ReplaceAllString(root, `\$1`)))
+		exemptions.WriteString(" ! -path " + o.path(meta.ReplaceAllString(root, `\$1`)))
 	}
 	var protected []string
 	for _, ex := range o.effectiveExclusions(roots) {
@@ -1065,8 +1079,9 @@ func findVerdict(code int, found, diagnostics []string, fetch int, order string)
 		}
 		return &searchResult{err: "File search failed while running bounded find traversal" + detail}, ""
 	}
+	denied := permissionDenied()
 	for _, d := range diagnostics {
-		if other := strings.TrimSpace(d); other != "" && !permissionDenied.MatchString(other) {
+		if other := strings.TrimSpace(d); other != "" && !denied.MatchString(other) {
 			message := "Some paths could not be read: " + other + ". Results may be incomplete."
 			if warning != "" {
 				message += " " + warning
@@ -1370,7 +1385,7 @@ func (o *ops) searchRg(pattern, path, glob string, limit, offset int, mode strin
 	if glob != "" {
 		argv = append(argv, "--glob", glob)
 	}
-	if flag, ok := modeFlags[mode]; ok {
+	if flag, ok := modeFlag(mode); ok {
 		argv = append(argv, flag)
 	}
 	argv = append(argv, "--", pattern, o.toolPath(path))
@@ -1394,7 +1409,7 @@ func grepWords(head []string, pattern, mode string, around int, glob string) []s
 	if glob != "" {
 		words = append(words, "--include", quote(glob))
 	}
-	if flag, ok := modeFlags[mode]; ok {
+	if flag, ok := modeFlag(mode); ok {
 		words = append(words, flag)
 	}
 	return append(words, "-e", quote(pattern))
@@ -1425,7 +1440,7 @@ func (o *ops) searchGrep(pattern, path, glob string, limit, offset int, mode str
 		words = append(words, "{}", "+")
 	} else {
 		words = grepWords([]string{"grep", "-rnHE", "--exclude-dir='.*'"}, pattern, mode, around, glob)
-		if strings.HasPrefix(path, "/") || strings.HasPrefix(path, `\\`) || driveRoot.MatchString(path) {
+		if strings.HasPrefix(path, "/") || strings.HasPrefix(path, `\\`) || driveRoot().MatchString(path) {
 			words = append(words, o.path(path))
 		} else {
 			root := `"$PWD"`

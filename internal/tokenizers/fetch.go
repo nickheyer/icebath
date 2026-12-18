@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/rs/zerolog/log"
@@ -28,13 +29,19 @@ import (
 	tokenizersconfig "github.com/nickheyer/icebath/v2/internal/tokenizers/config"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 	tokenize "github.com/nickheyer/icebath/v2/pkg/tokenizers"
 	"github.com/nickheyer/icebath/v2/pkg/tokenizers/chat"
 	"github.com/nickheyer/icebath/v2/pkg/tokenizers/tiktoken"
 )
 
 // repoName matches a Hugging Face repository ID (owner/name) with an optional @revision suffix.
-var repoName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*(@[A-Za-z0-9._/-]+)?$`)
+var repoName = lazyRegexp(`^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*(@[A-Za-z0-9._/-]+)?$`)
+
+// lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 // sourceOf resolves a tokenizer name into a local path, tiktoken encoding, or hub repository source.
 func sourceOf(name string) (Source, error) {
@@ -216,13 +223,20 @@ func (t *Tokenizers) path(ctx context.Context, cfg *config.Config, s Source, off
 	if err == nil {
 		return modelOf(s.Name(), snapshot, s.Chat), nil
 	}
-	// If the GGUF tokenizer is only supported by llama.cpp, fetch the tokenizer from its source repository while keeping the GGUF chat template.
+	// If the GGUF tokenizer relies on an external pre-tokenizer or a format only supported by a GGUF runtime, fetch the tokenizer from
+	// its source repository while keeping the GGUF chat template. A byte-level BPE file keeps its own vocabulary, merges, and special
+	// tokens and takes only the pre-tokenizer and model settings from the repository's tokenizer.json, which are learned for later files
+	// stating the same pre-tokenizer.
+	stated := g.StatedPre()
 	notKept := false
 	for _, repo := range g.Repos() {
 		folder, fetchErr := t.hub(ctx, cfg, repo, "", offline)
 		if fetchErr != nil {
 			notKept = notKept || errors.Is(fetchErr, errNotKept)
 			continue
+		}
+		if exact, ok := t.withPreOf(g, stated, repo, folder); ok {
+			return modelOf(repo, exact, s.Chat), nil
 		}
 		from, loadErr := tokenize.Load(tokenize.Dir(folder))
 		if loadErr != nil {
@@ -233,10 +247,53 @@ func (t *Tokenizers) path(ctx context.Context, cfg *config.Config, s Source, off
 		}
 		return modelOf(repo, from, s.Chat), nil
 	}
+	// A pre-tokenizer learned from the repository of another file stating the same one tokenizes this file's vocabulary exactly.
+	if stated != "" {
+		if pre, ok := t.learned(stated); ok {
+			if exact, withErr := g.TokenizerWith(pre); withErr == nil {
+				return modelOf(s.Name(), exact, s.Chat), nil
+			}
+		}
+	}
 	if notKept {
 		return nil, fmt.Errorf("%w %w", err, errNotKept)
 	}
+	// Fall back to the generic default byte-level BPE split when no repository is reachable and nothing was learned.
+	if fallback, fbErr := g.DefaultTokenizer(); fbErr == nil {
+		return modelOf(s.Name(), fallback, s.Chat), nil
+	}
 	return nil, err
+}
+
+// withPreOf builds the tokenizer of a byte-level BPE GGUF file stating stated from its own vocabulary and the pre-tokenizer and model
+// settings of the tokenizer.json in folder, which holds repo, and learns them for later files stating the same pre-tokenizer. When the
+// file has no chat template, the repository's templates apply. It reports false when the file states none or the folder holds no
+// byte-level BPE tokenizer.json.
+func (t *Tokenizers) withPreOf(g *tokenize.GGUF, stated, repo, folder string) (*tokenize.Snapshot, bool) {
+	if stated == "" {
+		return nil, false
+	}
+	data, err := os.ReadFile(filepath.Join(folder, "tokenizer.json"))
+	if err != nil {
+		return nil, false
+	}
+	pre, err := tokenize.PreOf(stated, data)
+	if err != nil {
+		log.Debug().Err(err).Str("tokenizer", repo).Msg("tokenizer.json does not describe the GGUF pre-tokenizer")
+		return nil, false
+	}
+	exact, err := g.TokenizerWith(pre)
+	if err != nil {
+		log.Debug().Err(err).Str("tokenizer", repo).Msg("GGUF vocabulary does not build with the repository's pre-tokenizer")
+		return nil, false
+	}
+	t.learn(repo, pre)
+	if _, ok := exact.Templates["default"]; !ok {
+		if from, err := tokenize.Load(tokenize.Dir(folder)); err == nil {
+			exact.Templates = from.Templates
+		}
+	}
+	return exact, true
 }
 
 // modelOf builds a Model from a loaded snapshot, parsing its Hugging Face chat template and special token map.
@@ -360,7 +417,7 @@ type revisionInfo struct {
 const refreshAfter = 7 * 24 * time.Hour
 
 // commitName matches a 40-character hexadecimal commit hash.
-var commitName = regexp.MustCompile(`^[0-9a-f]{40}$`)
+var commitName = lazyRegexp(`^[0-9a-f]{40}$`)
 
 // hub returns the local cache directory for a repository revision, fetching and verifying files if missing or stale.
 // Cached branch files remain usable if the hub is unreachable during a refresh.
@@ -369,7 +426,7 @@ func (t *Tokenizers) hub(ctx context.Context, cfg *config.Config, repo, revision
 	folder := t.hubFolder(repo, revision)
 	kept, err := readRecord(folder)
 	whole := err == nil && kept.whole(folder)
-	if whole && (offline || commitName.MatchString(revision) || time.Since(kept.Fetched) < refreshAfter || !fetchAllowed(ctx, cfg)) {
+	if whole && (offline || commitName().MatchString(revision) || time.Since(kept.Fetched) < refreshAfter || !fetchAllowed(ctx, cfg)) {
 		return folder, nil
 	}
 	if offline {
@@ -386,8 +443,15 @@ func (t *Tokenizers) hub(ctx context.Context, cfg *config.Config, repo, revision
 	return fetched, err
 }
 
-// fetchHub downloads and verifies a repository revision's tokenizer files into folder, skipping download if the commit hash matches.
+// fetchHub downloads and verifies a repository revision's tokenizer files in a staging folder before swapping it into folder,
+// skipping download if the commit hash matches.
 func (t *Tokenizers) fetchHub(ctx context.Context, cfg *config.Config, repo, revision, folder string, kept record, whole bool) (string, error) {
+	ok := false
+	defer func() {
+		if !ok {
+			t.mark(folder, false)
+		}
+	}()
 	base, headers := hubBase(cfg), hubHeaders(cfg)
 	answer, err := models.GetJSON(ctx, cfg, base+"/api/models/"+repo+"/revision/"+url.PathEscape(revision)+"?blobs=true", 30*time.Second, headers)
 	if err != nil {
@@ -401,19 +465,41 @@ func (t *Tokenizers) fetchHub(ctx context.Context, cfg *config.Config, repo, rev
 	name := cmp.Or(info.ID, repo)
 	if whole && info.SHA == kept.Commit {
 		kept.Fetched = time.Now()
-		return folder, writeRecord(folder, kept)
+		if err := writeRecord(folder, kept); err != nil {
+			return "", err
+		}
+		ok = true
+		t.mark(folder, true)
+		return folder, nil
 	}
+	var names []string
+	for _, f := range info.Siblings {
+		if tokenize.Wanted(f.Name) {
+			names = append(names, f.Name)
+		}
+	}
+	if !tokenize.Readable(names) {
+		return "", fmt.Errorf("%s contains no supported tokenizer files (supported: %s).", name, tokenize.Formats)
+	}
+	if err := os.MkdirAll(filepath.Dir(folder), 0o755); err != nil {
+		return "", err
+	}
+	staging, err := os.MkdirTemp(filepath.Dir(folder), filepath.Base(folder)+".fetch-*")
+	if err != nil {
+		return "", err
+	}
+	defer func() {
+		if staging != "" {
+			_ = fsx.RemoveTree(staging)
+		}
+	}()
 	var sources []packages.Source
 	blobs := map[string]string{}
-	present := map[string]bool{}
-	var names []string
 	for _, f := range info.Siblings {
 		if !tokenize.Wanted(f.Name) {
 			continue
 		}
-		names = append(names, f.Name)
-		present[f.Name] = true
-		s := packages.Source{URL: base + "/" + name + "/resolve/" + info.SHA + "/" + f.Name, Dest: filepath.Join(folder, filepath.FromSlash(f.Name)),
+		s := packages.Source{URL: base + "/" + name + "/resolve/" + info.SHA + "/" + f.Name, Dest: filepath.Join(staging, filepath.FromSlash(f.Name)),
 			Headers: headers}
 		if f.LFS != nil {
 			s.SHA256 = f.LFS.SHA256
@@ -422,42 +508,45 @@ func (t *Tokenizers) fetchHub(ctx context.Context, cfg *config.Config, repo, rev
 		}
 		sources = append(sources, s)
 	}
-	if !tokenize.Readable(names) {
-		return "", fmt.Errorf("%s contains no supported tokenizer files (supported: %s).", name, tokenize.Formats)
-	}
 	if _, err := t.packages.Download(netEnv(cfg), sources).Run(ctx, nil); err != nil {
 		return "", fmt.Errorf("Failed to download tokenizer for %s: %w", name, err)
 	}
-	// Remove stale tokenizer files left over from an older commit.
-	for _, file := range append(slices.Collect(maps.Keys(kept.Files)), tokenize.Files...) {
-		if !present[file] && tokenize.Wanted(file) {
-			_ = os.Remove(filepath.Join(folder, filepath.FromSlash(file)))
-		}
-	}
 	files := map[string]keptFile{}
 	for _, s := range sources {
-		file, _ := filepath.Rel(folder, s.Dest)
+		file, _ := filepath.Rel(staging, s.Dest)
 		file = filepath.ToSlash(file)
 		data, err := os.ReadFile(s.Dest)
 		if err != nil {
 			return "", err
 		}
 		if want, ok := blobs[file]; ok && blobID(data) != want {
-			_ = os.Remove(s.Dest)
 			return "", fmt.Errorf("File %s from %s failed hub checksum verification and was not saved.", file, name)
 		}
 		files[file] = keptFile{SHA256: digest(data), Size: int64(len(data))}
 	}
 	rec := record{Name: name, Kind: kindHub, Repo: name, Revision: revision, Commit: info.SHA, Files: files, Fetched: time.Now()}
-	if err := writeRecord(folder, rec); err != nil {
+	if err := writeRecord(staging, rec); err != nil {
 		return "", err
 	}
-	t.checks.mu.Lock()
-	if t.checks.looked == nil {
-		t.checks.looked = map[string]folderLook{}
+	old := folder + ".old-" + strs.Random(8)
+	hadOld := false
+	if err := os.Rename(folder, old); err == nil {
+		hadOld = true
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return "", err
 	}
-	t.checks.looked[folder] = folderLook{whole: true, at: time.Now()}
-	t.checks.mu.Unlock()
+	if err := os.Rename(staging, folder); err != nil {
+		if hadOld {
+			_ = os.Rename(old, folder)
+		}
+		return "", err
+	}
+	staging = ""
+	if hadOld {
+		_ = fsx.RemoveTree(old)
+	}
+	ok = true
+	t.mark(folder, true)
 	return folder, nil
 }
 

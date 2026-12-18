@@ -5,6 +5,7 @@ import (
 
 	designconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/design/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/design/packs"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/design/payload"
 	"github.com/nickheyer/icebath/v2/internal/status"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -21,9 +22,14 @@ func Register(registry *status.Registry, p *packs.Packs) {
 func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	cfg := ask.Config
 	var on []string
+	// Manifests are read only when a pack is on, so a profile with every pack off reads nothing.
+	var manifests map[string]payload.Manifest
 	for _, pack := range packs.List() {
 		if cfg.GetBool(pack.Key) {
-			on = append(on, pack.Title+" "+pack.Manifest.Version)
+			if manifests == nil {
+				manifests = r.packs.Manifests(cfg)
+			}
+			on = append(on, pack.Title+" "+manifests[pack.Name].Version)
 		}
 	}
 	row := status.Row{Label: "Design skills", Value: strs.And(on), Mark: status.Good}
@@ -67,10 +73,10 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 			}
 			row.Rows = append(row.Rows, lint)
 		}
-		said := r.packs.Said()
+		said, titles := r.packs.Said(), packs.CheckTitles()
 		for _, check := range []string{packs.ImpeccableEdit, packs.ImpeccableStop, packs.HallmarkLint} {
-			if value := said[packs.CheckTitles[check]]; value != "" {
-				row.Rows = append(row.Rows, status.Row{Label: packs.CheckTitles[check], Value: value})
+			if value := said[titles[check]]; value != "" {
+				row.Rows = append(row.Rows, status.Row{Label: titles[check], Value: value})
 			}
 		}
 	}

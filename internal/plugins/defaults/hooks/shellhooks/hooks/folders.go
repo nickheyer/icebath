@@ -94,6 +94,15 @@ func roots(cfg *config.Config) [][2]string {
 		{FromShared, filepath.Join(cfg.Dir(), folders.Root)}}
 }
 
+// reroot rewrites dir from oldRoot to newRoot when dir lies inside oldRoot, returning the moved path and true.
+func reroot(dir, oldRoot, newRoot string) (string, bool) {
+	rel, err := filepath.Rel(oldRoot, dir)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return dir, false
+	}
+	return filepath.Join(newRoot, rel), true
+}
+
 // Roots returns the directories searched for hook folders, profile first then shared.
 func Roots(cfg *config.Config) []string {
 	var out []string
@@ -458,6 +467,9 @@ func (r *Registrant) runFolder(ctx context.Context, cfg *config.Config, f Folder
 	}
 	if ended, problem := outcome(run, f.Folder.Timeout, false); ended != RanWell {
 		log.Warn().Msgf("hook folder %s failed on %s: %s", f.Dir, fired, problem)
+		return run, nil, nil
+	}
+	if run.cutStdout() {
 		return run, nil, nil
 	}
 	answer := answerOf(run.Stdout)

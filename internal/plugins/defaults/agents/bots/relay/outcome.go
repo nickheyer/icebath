@@ -2,6 +2,7 @@ package relay
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -65,8 +66,8 @@ func waited(age, lifetime time.Duration) string {
 
 // Provider failure causes eligible for one automatic retry. A context overflow is retried too, because the retry starts from the
 // compacted session, unless the failed message is still the open tail of the session (reconsider).
-var transient = strs.Set(string(provider.ErrRateLimit), string(provider.ErrServer), string(provider.ErrNetwork),
-	string(provider.ErrEmptyResponse), string(provider.ErrContextOverflow))
+var transient = []string{string(provider.ErrRateLimit), string(provider.ErrServer), string(provider.ErrNetwork),
+	string(provider.ErrEmptyResponse), string(provider.ErrContextOverflow)}
 
 // Returns the failure cause from reply, defaulting to mail.Unknown.
 func reason(reply runner.Reply) string {
@@ -80,9 +81,9 @@ func reason(reply runner.Reply) string {
 func (f *follow) judge(reply runner.Reply, began bool) verdict {
 	d := f.delivery
 	f.mu.Lock()
-	busy, asked, why := f.busy, f.asked, f.why
+	busy, asked, held, why := f.busy, f.asked, f.held, f.why
 	f.mu.Unlock()
-	paused := reply.Halt == runner.HaltPaused || (reply.Halt == runner.HaltAsked && reply.Failure == heldWhy && !asked)
+	paused := reply.Halt == runner.HaltPaused || (reply.Halt == runner.HaltAsked && held && !asked)
 	cut := reply.Halt == runner.HaltCut || reply.Halt == runner.HaltShutdown || reply.Halt == runner.HaltProfile ||
 		reply.Halt == runner.HaltSession || paused
 	switch {
@@ -108,7 +109,7 @@ func (f *follow) judge(reply runner.Reply, began bool) verdict {
 			"The message was stopped before it was answered."))}}
 	case strings.TrimSpace(reply.Failure) != "":
 		word := reason(reply)
-		if transient[word] && d.Tries < mostTries {
+		if slices.Contains(transient, word) && d.Tries < mostTries {
 			return verdict{again: true}
 		}
 		return verdict{end: mail.End{Status: mail.Failed, Reason: word, Error: strs.Full(reply.Failure)}}
