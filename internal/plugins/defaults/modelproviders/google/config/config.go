@@ -1,6 +1,9 @@
 package config
 
-import "github.com/nickheyer/icebath/v2/internal/config"
+import (
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/provider/v1/providerv1connect"
+)
 
 const (
 	Name  = "google"
@@ -102,4 +105,10 @@ var KeyFile = config.Setting{Key: CredentialsPath, Title: "Service account key",
 
 // AccountProject overrides the provider Google Cloud project ID for a single Vertex AI account.
 var AccountProject = config.Setting{Key: Project, Title: "Account project", About: "Google Cloud project ID for this account.",
-	Help: "Leave blank to fall back to the provider project or the project in the key file.", Default: "", Empty: true, Custom: true}
+	Help: "Leave blank to fall back to the provider project or the project in the key file.", Default: "", Empty: true, Custom: true,
+	Domain: &config.Domain{
+		Domain:  "providers",
+		Service: providerv1connect.ProviderServiceName,
+		RPCs:    []string{"List", "Connect", "RemoveAccount", "Status"},
+		Label:   "Providers",
+	}}

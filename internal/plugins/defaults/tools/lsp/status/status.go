@@ -12,8 +12,10 @@ type report struct {
 	manager *tools.Manager
 }
 
-func Register(registry *status.Registry, manager *tools.Manager) {
-	registry.Register(report{manager: manager})
+func Register(registry *status.Registry, manager *tools.Manager) status.Registrant {
+	told := report{manager: manager}
+	registry.Register(told)
+	return told
 }
 
 // Sections returns detailed language server status rows for non-brief status reports.

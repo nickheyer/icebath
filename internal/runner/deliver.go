@@ -70,6 +70,68 @@ type Target struct {
 	// Home reports that the bare kind reaches a home destination, so the All address includes the target whenever Check accepts an empty
 	// suffix.
 	Home bool
+	// Places lists the destinations the target reaches by address suffix at the moment, such as the chats of a chat app, for a person
+	// choosing where to deliver. Nil means the target has none to list.
+	Places func(ctx context.Context, cfg *config.Config) []Place
+}
+
+// Place is one destination a target reaches by address suffix.
+type Place struct {
+	// Rest is the suffix after "<kind>:" that addresses the destination
+	Rest string
+	// Title names the destination to a person, empty when it has no name
+	Title string
+	// Home marks the destination the bare kind also reaches
+	Home bool
+}
+
+// Destination is one delivery address a person can pick.
+type Destination struct {
+	// Address is what the delivery setting stores. One that ends in ":" needs the rest typed after it.
+	Address string
+	Title   string
+	About   string
+	// Group is the heading the choice sits under, empty for the reserved addresses
+	Group string
+	// Home marks the home destination of a target
+	Home bool
+	// Unready says why the address cannot be delivered to at the moment, empty when it can
+	Unready string
+}
+
+// Destinations lists every delivery address a person can pick for cfg: the reserved addresses, then each target, then the destinations
+// each target reaches. Every window and client offers this one list.
+func (r *Runner) Destinations(ctx context.Context, cfg *config.Config) []Destination {
+	everywhere := Destination{Address: All, Title: "Every home chat", About: "Each delivery target that has a home chat set"}
+	if len(r.homes(cfg)) == 0 {
+		everywhere.Unready = "No delivery target has a home chat set."
+	}
+	out := []Destination{
+		{Address: FromOrigin, Title: "Origin", About: "The session where it was created"},
+		{Address: Local, Title: "Nowhere", About: "Saved with run history, not sent"},
+		everywhere,
+	}
+	targets := r.Targets(cfg)
+	for _, target := range targets {
+		choice := Destination{Address: target.Kind, Title: cmp.Or(target.Title, target.Kind), About: target.About, Group: "Places"}
+		if target.Rest != "" {
+			choice.Address += ":"
+		}
+		if target.Ready != nil {
+			choice.Unready = target.Ready(cfg)
+		}
+		out = append(out, choice)
+	}
+	for _, target := range targets {
+		if target.Places == nil {
+			continue
+		}
+		for _, place := range target.Places(ctx, cfg) {
+			out = append(out, Destination{Address: target.Kind + ":" + place.Rest, Title: cmp.Or(place.Title, place.Rest), About: place.Rest,
+				Group: cmp.Or(target.Title, target.Kind), Home: place.Home})
+		}
+	}
+	return out
 }
 
 // Delivery is a run output payload queued for delivery.

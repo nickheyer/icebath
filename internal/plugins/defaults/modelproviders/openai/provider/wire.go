@@ -11,6 +11,7 @@ import (
 	openaiconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/openai/config"
 	openaimodels "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/openai/models"
 	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/nickheyer/icebath/v2/internal/surface"
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
@@ -22,8 +23,6 @@ func identity(call *provider.Call) map[string]string {
 }
 
 const daybreakProgram = "daybreak_blue"
-
-var ownSurfaces = []string{"cli", "tui", "gui", "desktop", "oneshot"}
 
 func finish(call *provider.Call, body map[string]any) {
 	if region, ok := openaiconfig.Region(call.Route.BaseURL); ok && !slices.Contains(openaiconfig.FastRegions, region) {
@@ -60,7 +59,7 @@ func finish(call *provider.Call, body map[string]any) {
 			}
 		}
 	}
-	if !call.Settings.GetBool(openaiconfig.Daybreak) || !slices.Contains(ownSurfaces, call.Source) {
+	if !call.Settings.GetBool(openaiconfig.Daybreak) || !surface.IsOwn(call.Source) {
 		return
 	}
 	if !slices.Contains(openaimodels.Programs(call.Facts, "cyber"), daybreakProgram) {

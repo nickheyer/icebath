@@ -11,6 +11,7 @@ import (
 	"hash"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -120,7 +121,7 @@ func (b *Backup) create(ctx context.Context, ask Ask, reason string, why purpose
 	}
 	id := strings.TrimSuffix(filepath.Base(out), ".zip")
 	m := b.manifest(id, reason, "", p)
-	if err := b.write(ctx, out, m, p.members, progress); err != nil {
+	if err := b.write(ctx, out, m, &p, progress); err != nil {
 		return Made{}, err
 	}
 	made := Made{Path: out, Manifest: m}
@@ -166,9 +167,9 @@ func (b *Backup) output(asked, reason string) (string, error) {
 // stamp formats UTC timestamps in backup filenames for chronological sorting.
 const stamp = "20060102-150405"
 
-// write streams members and the signed manifest to a 0600 temporary file before renaming to out.
-// Unreadable individual members are recorded in m.Failed and skipped.
-func (b *Backup) write(ctx context.Context, out string, m *Manifest, members []member, progress Progress) (err error) {
+// write streams the members of p and the signed manifest to a 0600 temporary file before renaming to out. The files of a store a
+// Holder keeps whole are copied together while it is held (addHeld). Unreadable individual members are recorded in m.Failed and skipped.
+func (b *Backup) write(ctx context.Context, out string, m *Manifest, p *plan, progress Progress) (err error) {
 	dir, mine := filepath.Dir(out), ".icebath-backup-"+strconv.Itoa(os.Getpid())+"-"
 	sweepLeft(dir, archiveName(), stageName())
 	partial := filepath.Join(dir, mine+filepath.Base(out)+".partial")
@@ -188,12 +189,23 @@ func (b *Backup) write(ctx context.Context, out string, m *Manifest, members []m
 	}
 	defer os.RemoveAll(staging)
 	zw := zip.NewWriter(file)
-	total := len(members)
-	for i, x := range members {
+	total := len(p.members)
+	done := map[*group]bool{}
+	for i, x := range p.members {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
+		if x.held != nil && done[x.held] {
+			continue
+		}
 		progress("", i, total)
+		if x.held != nil {
+			done[x.held] = true
+			if err := b.addHeld(ctx, zw, m, p, x.held, staging, func(n int) { progress("", min(i+n, total), total) }, progress); err != nil {
+				return err
+			}
+			continue
+		}
 		entry, problem, err := b.add(ctx, zw, x, staging, !m.Secrets, progress)
 		if err != nil {
 			return err
@@ -204,6 +216,20 @@ func (b *Backup) write(ctx context.Context, out string, m *Manifest, members []m
 			continue
 		}
 		m.Members = append(m.Members, entry)
+	}
+	// Held stores whose files were all oversized have no entries in p.members; relist them too so m.Skipped/m.Oversized stay accurate.
+	for _, key := range slices.Sorted(maps.Keys(p.groups)) {
+		h := p.groups[key]
+		if done[h] || len(h.skipped) == 0 && !h.oversized {
+			continue
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		done[h] = true
+		if err := b.addHeld(ctx, zw, m, p, h, staging, func(int) {}, progress); err != nil {
+			return err
+		}
 	}
 	progress("", total, total)
 	manifest, signature, err := b.seal(m)
@@ -231,13 +257,74 @@ func (b *Backup) write(ctx context.Context, out string, m *Manifest, members []m
 	return fsx.Retry(func() error { return os.Rename(partial, out) })
 }
 
-// add writes a single member (symlink, scrubbed mixed file, SQLite database copy, or regular file) into zw.
-// Unreadable members return a non-empty skip reason; fatal archive errors return a non-nil error.
+// addHeld writes the files of the store h, from p, into zw. It copies them into staging while it holds the store, so the archive has
+// them as they were together at one moment, and compresses the copies once it has let the store go, so the store's own work waits only
+// for the copying. written reports how many of the files p listed in the store are written so far.
+func (b *Backup) addHeld(ctx context.Context, zw *zip.Writer, m *Manifest, p *plan, h *group, staging string, written func(n int),
+	progress Progress) error {
+	listed := 0
+	for _, x := range p.members {
+		if x.held == h {
+			listed++
+		}
+	}
+	progress("Copying "+cmp.Or(h.keeper.kept.Title, h.keeper.kept.Path)+"...", -1, -1)
+	var copied []member
+	defer func() {
+		for _, x := range copied {
+			if x.staged != "" {
+				sqlitex.Remove(x.staged)
+			}
+		}
+	}()
+	// An archive skips no file for its size, so listing the store again finds none to leave out.
+	if _, err := p.under(ctx, h, func(x member, problem string) error {
+		if problem == "" {
+			var err error
+			if x, problem, err = stage(ctx, x, stagedCopy(staging, len(copied))); err != nil {
+				return err
+			}
+		}
+		if problem != "" {
+			m.Failed = append(m.Failed, x.name+": "+problem)
+			progress("Skipped "+x.name+": "+problem, -1, -1)
+			return nil
+		}
+		copied = append(copied, x)
+		return nil
+	}); err != nil {
+		return err
+	}
+	for i, x := range copied {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		entry, problem, err := b.add(ctx, zw, x, staging, !m.Secrets, progress)
+		if err != nil {
+			return err
+		}
+		written(min(i+1, listed))
+		if problem != "" {
+			m.Failed = append(m.Failed, x.name+": "+problem)
+			progress("Skipped "+x.name+": "+problem, -1, -1)
+			continue
+		}
+		m.Members = append(m.Members, entry)
+	}
+	return nil
+}
+
+// add writes a single member (symlink, scrubbed mixed file, SQLite database copy, or regular file) into zw, read from its staged copy
+// when it has one. Unreadable members return a non-empty skip reason; fatal archive errors return a non-nil error.
 func (b *Backup) add(ctx context.Context, zw *zip.Writer, x member, staging string, bare bool, progress Progress) (Entry, string, error) {
 	entry := Entry{Name: x.name, Mode: uint32(x.mode), Kind: x.kind.String(), Database: x.database, Title: x.title, Mixed: x.mixed,
 		Link: x.link}
 	header := &zip.FileHeader{Name: x.name, Method: zip.Deflate}
-	if info, err := os.Lstat(x.path); err == nil {
+	from := x.path
+	if x.staged != "" {
+		from = x.staged
+	}
+	if info, err := os.Lstat(from); err == nil {
 		entry.Modified, header.Modified = info.ModTime().UTC(), info.ModTime()
 	}
 	if x.link != "" {
@@ -256,7 +343,7 @@ func (b *Backup) add(ctx context.Context, zw *zip.Writer, x member, staging stri
 		return entry, "", nil
 	}
 	if bare && x.mixed && !x.database {
-		data, err := os.ReadFile(x.path)
+		data, err := os.ReadFile(from)
 		if err != nil {
 			return Entry{}, strs.Sentence(err.Error()), nil
 		}
@@ -279,17 +366,20 @@ func (b *Backup) add(ctx context.Context, zw *zip.Writer, x member, staging stri
 		entry.Digest, entry.Size = hex.EncodeToString(sum[:]), int64(len(data))
 		return entry, "", nil
 	}
-	from := x.path
 	if x.database {
-		progress("Copying database "+x.name+"...", -1, -1)
-		staged := filepath.Join(staging, strconv.Itoa(len(x.name))+"-"+filepath.Base(x.path))
-		if err := sqlitex.Copy(ctx, x.path, staged, copyWait); err != nil {
-			if ctx.Err() != nil {
-				return Entry{}, "", ctx.Err()
+		// A database of a held store was copied while the store was held.
+		staged := x.staged
+		if staged == "" {
+			progress("Copying database "+x.name+"...", -1, -1)
+			staged = filepath.Join(staging, strconv.Itoa(len(x.name))+"-"+filepath.Base(x.path))
+			if err := sqlitex.Copy(ctx, x.path, staged, copyWait); err != nil {
+				if ctx.Err() != nil {
+					return Entry{}, "", ctx.Err()
+				}
+				return Entry{}, strs.Sentence(err.Error()), nil
 			}
-			return Entry{}, strs.Sentence(err.Error()), nil
+			defer sqlitex.Remove(staged)
 		}
-		defer sqlitex.Remove(staged)
 		switch verdict := sqlitex.Check(ctx, staged, true, true, checkLimit); verdict.Valid {
 		case sqlitex.Bad:
 			log.Warn().Str("database", x.path).Str("reason", verdict.Message).Msg("Database in backup is damaged and was copied as-is")

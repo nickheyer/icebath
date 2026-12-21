@@ -138,12 +138,6 @@ func (d *Doctor) checks(cfg *config.Config, ask Ask) []Check {
 	return all
 }
 
-// Terminal reports whether any registered check is a local terminal check (Check.Window) that a
-// connected window should expose to a remote server.
-func (d *Doctor) Terminal(cfg *config.Config) bool {
-	return slices.ContainsFunc(d.all(cfg), func(check Check) bool { return check.Window })
-}
-
 // picks reports whether word matches check by area, name, or feature prefix.
 func picks(word string, check Check) bool {
 	return word == string(check.Area) || word == strings.ToLower(check.Area.Title()) || word == check.Name ||

@@ -115,6 +115,8 @@ type prompt struct {
 	expired   bool
 	// Override settlement reason when withdrawn explicitly, or empty to derive from wait state.
 	ended string
+	// unanswerable marks prompts withdrawn because no connected client handles approval prompts.
+	unanswerable bool
 	// authority records who may resolve this prompt in chat contexts.
 	authority Authority
 	// denyOnly restricts chat card actions to Deny until the client displays the full command.
@@ -162,7 +164,76 @@ func (a *Approvals) Watch(id string, notify func()) {
 	a.session(id).notify = notify
 }
 
-// Unwatch clears the notifier for session id and cancels all pending prompts. Active background-child prompts settle as SettledUndelivered.
+// WatchDeliverable registers check to report whether session id has a watcher that handles approval prompts.
+// check runs outside a.mu so callers may inspect external window state without lock-order deadlocks.
+func (a *Approvals) WatchDeliverable(id string, check func() bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	s := a.session(id)
+	s.deliverable = check
+	s.rechecked++
+}
+
+// deliverable reports whether session id has an attached client that handles approval prompts.
+func (a *Approvals) deliverable(id string) bool {
+	a.mu.Lock()
+	var check func() bool
+	if s := a.sessions[id]; s != nil {
+		check = s.deliverable
+	}
+	a.mu.Unlock()
+	return check == nil || check()
+}
+
+// WithdrawUndeliverable cancels pending prompts in session id when no attached client handles approval prompts.
+func (a *Approvals) WithdrawUndeliverable(id string) {
+	for {
+		a.mu.Lock()
+		s := a.sessions[id]
+		if s == nil || s.deliverable == nil {
+			a.mu.Unlock()
+			return
+		}
+		check, gen := s.deliverable, s.rechecked
+		a.mu.Unlock()
+		if check() {
+			return
+		}
+		a.mu.Lock()
+		s = a.sessions[id]
+		if s == nil {
+			a.mu.Unlock()
+			return
+		}
+		if s.rechecked != gen {
+			a.mu.Unlock()
+			continue
+		}
+		s.rechecked++
+		queue := s.queue
+		if len(queue) == 0 {
+			a.mu.Unlock()
+			return
+		}
+		s.queue = nil
+		for _, p := range queue {
+			p.cancelled = undeliveredCause
+			p.ended = SettledUndelivered
+			p.unanswerable = true
+			s.noteSettled(p.ID, SettledUndelivered)
+		}
+		notify := s.notify
+		a.mu.Unlock()
+		for _, p := range queue {
+			p.finish()
+		}
+		a.tell(id, notify)
+		return
+	}
+}
+
+// Unwatch clears the notifier and deliverable check for session id and cancels all pending prompts.
+// Active background-child prompts settle as SettledUndelivered.
 func (a *Approvals) Unwatch(id, cause string) {
 	a.mu.Lock()
 	s := a.sessions[id]
@@ -171,7 +242,8 @@ func (a *Approvals) Unwatch(id, cause string) {
 		return
 	}
 	queue := s.queue
-	s.queue, s.notify = nil, nil
+	s.queue, s.notify, s.deliverable = nil, nil, nil
+	s.rechecked++
 	for _, p := range queue {
 		p.cancelled = cause
 		reason := SettledClosed
@@ -202,13 +274,24 @@ func (a *Approvals) Release(_ context.Context, session string) {
 	a.forget(session)
 }
 
-// Continue transfers session grants, the mode override, denial counts, and active child leases/prompts from previous to next, cancelling other
-// pending prompts on previous with cause.
+// Continue transfers session grants, the mode override, the deliverable check, denial counts, and active child leases/prompts from previous
+// to next, cancelling other pending prompts on previous with cause.
 func (a *Approvals) Continue(previous, next, cause string) {
 	if previous == next {
 		return
 	}
 	a.mu.Lock()
+	var prevDeliverable func() bool
+	if prev := a.sessions[previous]; prev != nil {
+		prevDeliverable = prev.deliverable
+	}
+	if prevDeliverable != nil {
+		dst := a.session(next)
+		if dst.deliverable == nil {
+			dst.deliverable = prevDeliverable
+			dst.rechecked++
+		}
+	}
 	moved := a.carry(previous, next)
 	var notify func()
 	if s := a.sessions[next]; s != nil {
@@ -595,12 +678,13 @@ func narrowest(choices []Choice, choice string) string {
 
 // outcome describes how an interactive approval wait finished.
 type outcome struct {
-	choice      string
-	reason      string
-	by          string
-	cancelled   string
-	undelivered bool
-	transported bool
+	choice       string
+	reason       string
+	by           string
+	cancelled    string
+	undelivered  bool
+	unanswerable bool
+	transported  bool
 }
 
 // watched reports whether session id has an active UI/chat prompt notifier.
@@ -613,6 +697,15 @@ func (a *Approvals) watched(id string) bool {
 // await enqueues p and blocks until answered, timed out, or cancelled.
 func (a *Approvals) await(ctx context.Context, c Context, p Prompt) outcome {
 	return a.awaitQueued(ctx, c, p, nil)
+}
+
+// fireUndelivered emits request and SettledUndelivered resolution hooks for prompts that cannot be delivered.
+func (a *Approvals) fireUndelivered(ctx context.Context, c Context, p Prompt) {
+	human, asked := humanInput(ctx, c, p), approval(ctx, c, p, c.surface())
+	a.heard(p).Fire(ctx, c.Config, human)
+	a.heard(p).Fire(ctx, c.Config, asked)
+	a.heard(p).Fire(context.WithoutCancel(ctx), c.Config, hooks.HumanAnswered{HumanInput: human, Outcome: SettledUndelivered})
+	a.heard(p).Fire(context.WithoutCancel(ctx), c.Config, hooks.Approved{Approval: asked, Choice: SettledUndelivered, Cancelled: undeliveredCause})
 }
 
 // awaitQueued enqueues p (or coalesces onto an identical pending prompt with the same owner and authority) and waits for resolution.
@@ -630,17 +723,40 @@ func (a *Approvals) awaitQueued(ctx context.Context, c Context, p Prompt, queued
 				a.mu.Unlock()
 				if ended {
 					// Emit hooks when a child's lease was released before delivery.
-					human, asked := humanInput(ctx, c, p), approval(ctx, c, p, c.surface())
-					a.heard(p).Fire(ctx, c.Config, human)
-					a.heard(p).Fire(ctx, c.Config, asked)
-					a.heard(p).Fire(context.WithoutCancel(ctx), c.Config, hooks.HumanAnswered{HumanInput: human, Outcome: SettledUndelivered})
-					a.heard(p).Fire(context.WithoutCancel(ctx), c.Config, hooks.Approved{Approval: asked, Choice: SettledUndelivered})
+					a.fireUndelivered(ctx, c, p)
 				}
 				return outcome{cancelled: undeliveredCause, undelivered: true}
 			}
 			home = l.session
 		}
 		s := a.session(home)
+		if check, gen := s.deliverable, s.rechecked; check != nil {
+			a.mu.Unlock()
+			if !check() {
+				a.fireUndelivered(ctx, c, p)
+				return outcome{cancelled: undeliveredCause, undelivered: true, unanswerable: true}
+			}
+			a.mu.Lock()
+			if l := c.Lease; l != nil {
+				if !l.active || !l.deliverableLocked() {
+					ended := !l.active
+					a.mu.Unlock()
+					if ended {
+						a.fireUndelivered(ctx, c, p)
+					}
+					return outcome{cancelled: undeliveredCause, undelivered: true}
+				}
+				if l.session != home {
+					a.mu.Unlock()
+					continue
+				}
+			}
+			cur := a.sessions[home]
+			if cur != s || cur.rechecked != gen {
+				a.mu.Unlock()
+				continue
+			}
+		}
 		var leader *prompt
 		for _, waiting := range s.queue {
 			if waiting.owner == c.Lease && waiting.identity == p.identity && waiting.Command == p.Command && slices.Equal(waiting.Keys, p.Keys) &&
@@ -691,7 +807,8 @@ func (a *Approvals) awaitQueued(ctx context.Context, c Context, p Prompt, queued
 func (a *Approvals) follow(ctx context.Context, c Context, leader *prompt) (outcome, bool) {
 	state := a.wait(ctx, c, leader, time.Until(leader.Deadline))
 	a.mu.Lock()
-	choice, reason, by, expired, cancelled, ended := leader.choice, leader.reason, leader.by, leader.expired, leader.cancelled, leader.ended
+	choice, reason, by, expired, cancelled, ended, unanswerable := leader.choice, leader.reason, leader.by, leader.expired, leader.cancelled,
+		leader.ended, leader.unanswerable
 	a.mu.Unlock()
 	if state == waitSet && choice == "" && expired {
 		state = waitTimeout
@@ -704,7 +821,8 @@ func (a *Approvals) follow(ctx context.Context, c Context, leader *prompt) (outc
 	case choice == Once:
 		return outcome{}, true
 	case choice == "":
-		return outcome{cancelled: cmp.Or(cancelled, "the turn ended before the prompt was answered"), undelivered: ended == SettledUndelivered}, false
+		return outcome{cancelled: cmp.Or(cancelled, "the turn ended before the prompt was answered"), undelivered: ended == SettledUndelivered,
+			unanswerable: unanswerable}, false
 	}
 	return outcome{choice: choice, reason: reason, by: by}, false
 }
@@ -730,7 +848,8 @@ func (a *Approvals) put(ctx context.Context, c Context, entry *prompt, limit tim
 		entry.cancelled = cause(ctx)
 	}
 	result := outcome{choice: entry.choice, reason: entry.reason, by: entry.by, cancelled: entry.cancelled,
-		undelivered: entry.choice == "" && entry.ended == SettledUndelivered}
+		undelivered:  entry.choice == "" && entry.ended == SettledUndelivered,
+		unanswerable: entry.choice == "" && entry.unanswerable}
 	hooked := entry.observers
 	if entry.settle != nil {
 		hooked = append([]func(string){entry.settle}, hooked...)

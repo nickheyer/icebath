@@ -132,6 +132,13 @@ type Login struct {
 	device struct{ link, code string }
 	// Where the browser callback of the running authorization goes.
 	at Callback
+	// waiting is true while an authorization waits for its answer, and answered once the browser's return or a pasted address gave it
+	// one. An answer is taken only while waiting and not answered, under mu, and put on back before mu is let go, so a paste is told
+	// whether it was used: never accepted after the wait ended or after another answer was taken, which nobody would read.
+	waiting, answered bool
+	// refusal is the server's error the answer taken carries, empty for a code, so a browser that comes back afterwards is shown what the
+	// authorization goes on with.
+	refusal string
 	// True when a client receives the browser callback and hands it over through Deliver, so no listener starts here.
 	client bool
 	// Terminal error, nil while running or on success.
@@ -166,33 +173,82 @@ func NewLogin() *Login {
 // Authorize publishes the sign-in URL, listens on the callback's loopback port when there is one, and waits for the callback query.
 // A second authorization in the same sign-in starts from a clean slate, so an answer to the first never completes it.
 func (l *Login) Authorize(ctx context.Context, link string, back Callback) (url.Values, error) {
-	l.mu.Lock()
-	l.at = back
-	l.mu.Unlock()
-	select {
-	case <-l.back:
-	default:
-	}
 	stop, err := l.receive(back)
 	if err != nil {
 		return nil, err
 	}
 	defer stop()
+	// The authorization waits for its answer once it listens for it. Every way out ends the wait, before the listener closes, and drops
+	// an answer taken that the authorization did not receive, so back is empty for the next one.
 	l.mu.Lock()
-	l.link = link
+	l.at, l.link = back, link
+	l.waiting, l.answered = true, false
 	l.mu.Unlock()
+	defer l.settle(false)
 	l.publish()
 	select {
 	case query := <-l.back:
 		return query, nil
 	case <-l.ended:
-		l.mu.Lock()
-		defer l.mu.Unlock()
-		return nil, cmp.Or(l.err, ErrSkipped)
 	case <-ctx.Done():
-		return nil, ctx.Err()
+		// An answer taken as the wait ran out is the authorization's answer, so the sign-in goes on with it rather than time out after
+		// the paste or the browser was told it was taken. A sign-in that ended, which stops its wait too, and a wait cancelled, as when
+		// the manager closes, go on with nothing (the deferred settle drops an answer taken meanwhile).
+		select {
+		case <-l.ended:
+		default:
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				if query, ok := l.settle(true); ok {
+					return query, nil
+				}
+			}
+			return nil, ctx.Err()
+		}
 	}
+	// The sign-in ended: it goes on with nothing, not even an answer taken as it ended (the deferred settle drops it), so a paste or the
+	// browser's return that comes afterwards is told it stopped waiting.
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return nil, cmp.Or(l.err, ErrSkipped)
 }
+
+// settle ends the running authorization's wait: no answer is taken after it. An answer taken before it, which the wait has not received,
+// is handed back with use, as the wait runs out; without, as the sign-in ends, it is dropped and the authorization has no answer, so a
+// paste or the browser's return that comes afterwards is told it stopped waiting, never that it has its answer.
+func (l *Login) settle(use bool) (url.Values, bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.waiting = false
+	select {
+	case query := <-l.back:
+		if use {
+			return query, true
+		}
+		l.answered = false
+	default:
+	}
+	return nil, false
+}
+
+// take hands query to the running authorization when it waits for an answer and has none. It says why it did not: the authorization
+// already has its answer, or it is not waiting. l.mu is held.
+func (l *Login) take(query url.Values) error {
+	switch {
+	case l.answered:
+		return errAnswered
+	case !l.waiting:
+		return errStopped
+	}
+	l.answered, l.refusal = true, query.Get("error")
+	l.back <- query
+	return nil
+}
+
+// Why an answer that matches the running authorization was not taken.
+var (
+	errAnswered = errors.New("This sign-in already has the address the browser came back to, so this pasted address was not used.")
+	errStopped  = errors.New("This sign-in is no longer waiting for the browser, so the pasted address was not used.")
+)
 
 // ShowDevice publishes the device-code verification URL and user code.
 func (l *Login) ShowDevice(link, code string) {
@@ -261,17 +317,16 @@ func (l *Login) Note() string {
 }
 
 // matches reports whether a callback query answers the running authorization: it carries the state that authorization sent. Before
-// Authorize publishes a link no answer can be this sign-in's, so every answer is refused.
+// Authorize publishes a link no answer can be this sign-in's: the state is empty then, which no answer that carries a state matches, and
+// one that carries none is refused, so every answer is refused. l.mu is held.
 func (l *Login) matches(values url.Values) bool {
-	l.mu.Lock()
-	state := l.at.State
-	l.mu.Unlock()
 	returned := values.Get("state")
-	return state != "" && returned != "" && subtle.ConstantTimeCompare([]byte(returned), []byte(state)) == 1
+	return returned != "" && subtle.ConstantTimeCompare([]byte(returned), []byte(l.at.State)) == 1
 }
 
 // Deliver parses a pasted callback URL, query string, or skip keyword. An answer that belongs to another sign-in is refused and the
-// sign-in keeps waiting.
+// sign-in keeps waiting. One is refused too when the sign-in is not waiting for a browser address (it has not started one, it already
+// has the address the browser came back to, or its wait ended), so a paste is never told it was used when nobody reads it.
 func (l *Login) Deliver(pasted string) error {
 	pasted = strings.TrimSpace(pasted)
 	if skipWords()[strings.ToLower(pasted)] {
@@ -286,15 +341,15 @@ func (l *Login) Deliver(pasted string) error {
 	if err != nil || values.Get("code") == "" && values.Get("error") == "" {
 		return errors.New("Pasted URL contains neither a code nor an error. Copy the full URL from the browser's address bar.")
 	}
-	if !l.matches(values) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	switch {
+	case l.at.State == "":
+		return errors.New("This sign-in is not waiting for the browser, so the pasted address was not used.")
+	case !l.matches(values):
 		return errors.New("This address belongs to a different sign-in. Paste the address the browser shows after you approve this one.")
 	}
-	select {
-	case l.back <- values:
-		return nil
-	default:
-		return errors.New("This sign-in already received the answer from the browser.")
-	}
+	return l.take(values)
 }
 
 // Fail terminates the sign-in with err, preserving the first error.
@@ -330,49 +385,51 @@ func (l *Login) receive(back Callback) (func(), error) {
 		return nil, fmt.Errorf("The sign-in callback port %d is already in use. Close any other sign-in in progress, or set a free Port "+
 			"under Advanced > Sign-in in /mcp, then try again.", back.Port)
 	}
-	taken := false
-	var mu sync.Mutex
-	server := &http.Server{ReadHeaderTimeout: 10 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		if r.Method != http.MethodGet {
-			w.WriteHeader(http.StatusNotImplemented)
-			return
-		}
-		query := r.URL.Query()
-		code, failure := query.Get("code"), query.Get("error")
-		if code == "" && failure == "" {
-			w.WriteHeader(http.StatusNotFound)
-			fmt.Fprintf(w, callbackPage, "<h2>Not found</h2>")
-			return
-		}
-		if !l.matches(query) {
-			w.WriteHeader(http.StatusBadRequest)
-			fmt.Fprintf(w, callbackPage, "<h2>Sign-in not finished</h2><p>This answer belongs to a different sign-in. Approve the sign-in icebath "+
-				"showed last, or start it again.</p>")
-			return
-		}
-		mu.Lock()
-		first := !taken
-		taken = true
-		mu.Unlock()
-		switch {
-		case !first:
-			fmt.Fprintf(w, callbackPage, "<h2>You are already signed in</h2><p>You can close this tab and go back to icebath.</p>")
-			return
-		case code != "":
-			fmt.Fprintf(w, callbackPage, "<h2>You are signed in</h2><p>You can close this tab and go back to icebath.</p>")
-		default:
-			fmt.Fprintf(w, callbackPage, "<h2>Sign-in failed</h2><p>Server error: "+html.EscapeString(failure)+"</p>")
-		}
-		select {
-		case l.back <- query:
-		default:
-		}
-	})}
+	server := &http.Server{ReadHeaderTimeout: 10 * time.Second, Handler: http.HandlerFunc(l.returned)}
 	go server.Serve(listener)
 	return func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		server.Shutdown(ctx)
 		cancel()
 	}, nil
+}
+
+// returned answers the browser coming back to the callback listener (receive). Its return is taken as a pasted address is (Deliver):
+// only by the authorization it answers, while that one waits and has no answer yet. Its page says what the authorization goes on with,
+// this answer or one taken before: the server's error, which the sign-in refuses even beside a code (grant), or a code.
+func (l *Login) returned(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	if r.Method != http.MethodGet {
+		w.WriteHeader(http.StatusNotImplemented)
+		return
+	}
+	query := r.URL.Query()
+	if query.Get("code") == "" && query.Get("error") == "" {
+		w.WriteHeader(http.StatusNotFound)
+		fmt.Fprintf(w, callbackPage, "<h2>Not found</h2>")
+		return
+	}
+	l.mu.Lock()
+	matched := l.matches(query)
+	taken := errStopped
+	if matched {
+		taken = l.take(query)
+	}
+	refusal := l.refusal
+	l.mu.Unlock()
+	switch {
+	case !matched:
+		w.WriteHeader(http.StatusBadRequest)
+		fmt.Fprintf(w, callbackPage, "<h2>Sign-in not finished</h2><p>This answer belongs to a different sign-in. Approve the sign-in icebath "+
+			"showed last, or start it again.</p>")
+	case errors.Is(taken, errStopped):
+		fmt.Fprintf(w, callbackPage, "<h2>Sign-in not finished</h2><p>icebath stopped waiting for this sign-in. Go back to icebath for "+
+			"details.</p>")
+	case refusal != "":
+		fmt.Fprintf(w, callbackPage, "<h2>Sign-in failed</h2><p>Server error: "+html.EscapeString(refusal)+"</p>")
+	case taken != nil:
+		fmt.Fprintf(w, callbackPage, "<h2>You are already signed in</h2><p>You can close this tab and go back to icebath.</p>")
+	default:
+		fmt.Fprintf(w, callbackPage, "<h2>You are signed in</h2><p>You can close this tab and go back to icebath.</p>")
+	}
 }

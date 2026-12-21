@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -233,12 +234,17 @@ func (s *Store) Load() (map[string]*Set, error) {
 	return sets, nil
 }
 
-// decode unmarshals loops.json bytes into session sets.
+// decode unmarshals loops.json bytes into session sets. A person may edit the file, so a null document reads as no sets and a session
+// set to null is left out, as a write prunes it, and no reader meets a nil map or a nil set.
 func (s *Store) decode(data []byte) (map[string]*Set, error) {
 	sets := map[string]*Set{}
 	if err := json.Unmarshal(data, &sets); err != nil {
 		return nil, fmt.Errorf("Cannot read loops file %s: %v. Fix or remove it to configure loops again.", s.path(), err)
 	}
+	if sets == nil {
+		return map[string]*Set{}, nil
+	}
+	maps.DeleteFunc(sets, func(_ string, set *Set) bool { return set == nil })
 	return sets, nil
 }
 

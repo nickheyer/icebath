@@ -13,5 +13,4 @@ func Register(registries *plugins.Registries) {
 	credentials.Register(registries.Credentials)
 	registerModels(registries.Models)
 	registerPrompt(registries.Prompt)
-	registerCli(registries.SignIns)
 }

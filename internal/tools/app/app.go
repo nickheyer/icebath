@@ -267,6 +267,11 @@ func (c *catalog) index() {
 	}
 }
 
+// externalGroup reports whether group is managed where its link leads instead of on the Tools screen.
+func externalGroup(group *toolsv1.Group) bool {
+	return group.GetManagement() == toolsv1.GroupManagement_GROUP_MANAGEMENT_EXTERNAL
+}
+
 // order returns the page rows in display order, or matching toggleable tools when searching.
 func (c *catalog) order(searching bool) []row {
 	if !c.loaded || c.err != nil {
@@ -275,7 +280,7 @@ func (c *catalog) order(searching bool) []row {
 	var rows []row
 	if searching {
 		for _, tool := range c.tools {
-			if group := c.group(tool.GetGroup()); group != nil && !group.GetElsewhere() {
+			if group := c.group(tool.GetGroup()); group != nil && !externalGroup(group) {
 				rows = append(rows, row{tool: tool})
 			}
 		}
@@ -365,11 +370,15 @@ func (c *catalog) cells(r row, searching bool) []string {
 	return cells
 }
 
-// state returns the group's status text (or tool count if its toggles live in another settings area).
+// state returns the group's status text (or tool count and management status if managed externally).
 func (c *catalog) state(group *toolsv1.Group) string {
 	t := c.kit.Env.Theme
-	if group.GetElsewhere() {
-		return strs.Count(int(group.GetTotal()), "tool")
+	if externalGroup(group) {
+		count := strs.Count(int(group.GetTotal()), "tool")
+		if managed := strings.TrimSpace(group.GetManagedState()); managed != "" {
+			return count + render.Dim(" · "+managed, t)
+		}
+		return count
 	}
 	said := group.GetState()
 	if note := group.GetNote(); note != "" {
@@ -417,8 +426,16 @@ func (c *catalog) detail(r row) []string {
 		if blocked := blockedSummary(r.group, t); len(blocked) > 0 {
 			return blocked
 		}
-		if r.group.GetElsewhere() {
-			return []string{"Managed by its server."}
+		if externalGroup(r.group) {
+			var lines []string
+			note := strings.TrimSpace(r.group.GetManagedNote())
+			if note != "" {
+				lines = append(lines, note)
+			}
+			if guidance := strings.TrimSpace(r.group.GetLink().GetGuidance()); guidance != "" && guidance != note {
+				lines = append(lines, render.Dim(guidance, t))
+			}
+			return lines
 		}
 		return nil
 	case r.place != nil:
@@ -530,7 +547,7 @@ func (c *catalog) hints(i int) []wm.Hint {
 // use handles the primary action on a row (opening a subpage, toggling a tool, or editing a setting).
 func (c *catalog) use(r row) tea.Cmd {
 	switch {
-	case r.group != nil && r.group.GetElsewhere():
+	case r.group != nil && externalGroup(r.group):
 		return c.area(r.group)
 	case r.group != nil:
 		return c.enter(r.group, "")
@@ -563,14 +580,23 @@ func (c *catalog) flip(tool *toolsv1.Tool) tea.Cmd {
 	})
 }
 
-// area opens the screen or settings section associated with a group's area.
+// area opens what manages group: the screen that owns the linked settings section, or that section in Settings.
 func (c *catalog) area(group *toolsv1.Group) tea.Cmd {
+	return c.follow(group.GetLink())
+}
+
+// follow opens the screen that owns link's settings section, on the resource the link names, or that section in Settings.
+func (c *catalog) follow(link *toolsv1.GroupLink) tea.Cmd {
+	section := link.GetConfigSection()
+	if section == "" {
+		return nil
+	}
 	for _, screen := range c.kit.Screens() {
-		if screen.Area == group.GetArea() {
-			return c.kit.Open(screen.ID, profile.Join(c.profile, group.GetOpens()))
+		if screen.Area == section {
+			return c.kit.Open(screen.ID, profile.Join(c.profile, link.GetResourceId()))
 		}
 	}
-	return c.kit.Open(configapp.Settings, profile.Join(c.profile, group.GetArea()))
+	return c.kit.Open(configapp.Settings, profile.Join(c.profile, section))
 }
 
 // inside returns a summary of settings in a section and how many are overridden in the config file.
@@ -601,13 +627,13 @@ func toolPages(kit *tui.Kit, service toolsv1connect.ToolServiceClient, name stri
 	here := map[string]bool{}
 	var pages []tui.Page
 	for _, group := range response.GetGroups() {
-		if group.GetElsewhere() {
+		if externalGroup(group) {
 			continue
 		}
 		here[group.GetTitle()] = true
 		var keys, words []string
-		for _, section := range group.GetSections() {
-			keys = append(keys, section+".")
+		for _, ref := range group.GetSectionRefs() {
+			keys = append(keys, ref.GetKey()+".")
 		}
 		for _, tool := range response.GetTools() {
 			if tool.GetGroup() == group.GetTitle() {

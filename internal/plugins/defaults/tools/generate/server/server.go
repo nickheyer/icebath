@@ -32,6 +32,16 @@ func (s *service) Mount(services *connect.Server) {
 	generatev1connect.RegisterGenerateServiceHandler(services, s)
 }
 
+// Guards keeps to the user choosing the image or video service, which receives the agent's prompts on the profile's keys, and turning
+// video generation on or off, which gives the agent a tool: what a ConfigService write of the settings they write needs, as
+// SpeechService.Choose and ToolService.Turn need it.
+func (s *service) Guards() map[string]string {
+	return map[string]string{
+		generatev1connect.GenerateServiceChooseProcedure: server.CanLower,
+		generatev1connect.GenerateServiceVideosProcedure: server.CanLower,
+	}
+}
+
 // kind converts a proto Kind enum to generation.Kind, defaulting to images.
 func kind(k generatev1.Kind) generation.Kind {
 	if k == generatev1.Kind_KIND_VIDEO {

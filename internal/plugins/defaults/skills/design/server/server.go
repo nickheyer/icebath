@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"strconv"
 
 	"connectrpc.com/connect/v2"
@@ -81,6 +82,11 @@ func (s *service) Pack(ctx context.Context, request *designv1.PackRequest) (*des
 	if err != nil {
 		return nil, err
 	}
+	if request.GetOn() {
+		if err := lowers(ctx, "Turning a design pack on"); err != nil {
+			return nil, err
+		}
+	}
 	if err := s.verbs.Pack(cfg, request.GetName(), request.GetOn()); err != nil {
 		return nil, server.Refuse(connect.CodeInvalidArgument, err)
 	}
@@ -124,6 +130,10 @@ func (s *service) Command(ctx context.Context, request *designv1.CommandRequest)
 		return nil, err
 	}
 	said, err := slash.Answered(s.verbs.Line(ctx, From{Profile: cfg.Profile()}, request.GetLine()))
+	if _, refused := errors.AsType[*connect.Error](err); refused {
+		// A refusal of the caller's standing (server.Demand) keeps its own code and words.
+		return nil, err
+	}
 	if err != nil {
 		return nil, server.Refuse(connect.CodeFailedPrecondition, err)
 	}

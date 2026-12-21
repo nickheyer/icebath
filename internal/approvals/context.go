@@ -13,6 +13,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/approvals/shell"
 	"github.com/nickheyer/icebath/v2/internal/auxiliary"
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/surface"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -123,12 +124,6 @@ func TimeoutNotice(cfg *config.Config) (waited string, suggested time.Duration) 
 	return window(limit), min(limit*3, approvalsconfig.MaxWait)
 }
 
-// Platforms that cannot receive interactive prompt responses even when watched.
-var blindPlatforms = strs.Set("webhook", "msgraph_webhook")
-
-// Local interactive surfaces where user-submitted turns skip code-execution prompts unless ICEBATH_EXEC_ASK is set.
-var localSurfaces = strs.Set("", "tui", "cli", "local", "desktop", "acp")
-
 // platform returns the context's source surface.
 func (c Context) platform() string {
 	return c.Source
@@ -149,6 +144,12 @@ func (c Context) cron() bool {
 
 func (c Context) unattendedPlatform() bool {
 	return tools.Unattended(c.platform())
+}
+
+// direct reports whether the person reaches the session directly, through a client, the command line or a code editor. A turn they
+// submit there skips code-execution prompts unless ICEBATH_EXEC_ASK is set.
+func (c Context) direct() bool {
+	return surface.IsDirect(c.platform())
 }
 
 // viewing reports whether the turn was submitted by an active interactive viewer.
@@ -173,14 +174,14 @@ func (a *Approvals) present(c Context) bool {
 	}
 	watched := a.watched(a.home(c))
 	if c.unattendedPlatform() {
-		return c.execAsk() && watched && !blindPlatforms[c.platform()]
+		return c.execAsk() && watched && !surface.IsBlind(c.platform())
 	}
 	return c.Answer != nil || watched || c.Lease != nil
 }
 
 // surface returns "cli" for local surfaces and "gateway" for remote platforms.
 func (c Context) surface() string {
-	if localSurfaces[c.platform()] {
+	if c.direct() {
 		return "cli"
 	}
 	return "gateway"

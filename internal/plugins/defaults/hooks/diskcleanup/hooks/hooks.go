@@ -127,7 +127,7 @@ func (p *points) kindOf(name string) kind {
 	switch {
 	case def.Paths != nil && def.Effect != tools.ReadOnly:
 		found = writer
-	case def.Icon == tools.IconShell && def.Subject == "command":
+	case def.Runs == tools.RunsCommands:
 		found = shell
 	}
 	p.mu.Lock()
@@ -149,7 +149,17 @@ func (p *points) named(cfg *config.Config, c hooks.Call, cwd string) []string {
 		raw = paths
 	case shell:
 		def, _ := p.tools.Def(c.Tool)
-		command, _ := c.Args[def.Subject].(string)
+		command := ""
+		switch {
+		case def.Shell != nil:
+			if text, _, ok := def.Shell(&tools.Call{Name: c.Tool, Args: c.Args, SessionID: c.Session, Env: &tools.Env{Cwd: cwd, Config: cfg}}); ok {
+				command = text
+			}
+		case def.Subject != "":
+			command, _ = c.Args[def.Subject].(string)
+		default:
+			command, _ = c.Args["command"].(string)
+		}
 		words, err := strs.Shell(command)
 		if err != nil {
 			words = strings.Fields(command)

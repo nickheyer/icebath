@@ -31,8 +31,25 @@ type waiting struct {
 }
 
 // Waits configures call timeout and retry confirmation for subsequent calls on this window.
+// A nil wait keeps the existing timeout callback.
 func (w *Window) Waits(wait func() time.Duration, ask func(*calls.TimedOut) bool) {
-	w.waiting.Store(&waiting{wait: wait, ask: ask})
+	if w == nil {
+		return
+	}
+	if wait != nil {
+		w.waiting.Store(&waiting{wait: wait, ask: ask})
+		return
+	}
+	for {
+		prev := w.waiting.Load()
+		next := &waiting{ask: ask}
+		if prev != nil {
+			next.wait = prev.wait
+		}
+		if w.waiting.CompareAndSwap(prev, next) {
+			return
+		}
+	}
 }
 
 // Pings configures the liveness pinger for idle streams on subsequent connections.

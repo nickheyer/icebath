@@ -39,6 +39,10 @@ type Ask struct {
 	Into string
 	// Force import even while the source application is running.
 	Anyway bool
+	// Elsewhere is set for a caller that may not read or write the files of the computer that runs icebath (one that is not server.Here):
+	// it imports only an export it pastes, and every item that names a folder or file of that computer, such as a skill folder an export
+	// lists, is refused.
+	Elsewhere bool
 }
 
 // Choice overrides inclusion and conflict resolution for a single plan item.
@@ -294,6 +298,10 @@ func (m *Migrate) item(ctx context.Context, cfg *config.Config, source Source, a
 	switch {
 	case !ok:
 		item.Fit = Fit{State: Refused, Why: "This build does not support importing " + strings.ToLower(thing.Kind().Title()) + "."}
+	case ask.Elsewhere && Located(thing.Value) != "":
+		// Checked before the lander, which would already read the path to plan the item.
+		item.Fit = Fit{State: Refused, Why: Located(thing.Value) + " is on the computer that runs icebath, which only an icebath client " +
+			"there can import from."}
 	default:
 		item.Fit = guarded(ctx, cfg, lander, thing)
 	}

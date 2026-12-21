@@ -39,6 +39,13 @@ func (s *service) Mount(services *connect.Server) {
 	setupv1connect.RegisterChatAppsServiceHandler(services, s)
 }
 
+// Guards restricts installing and enabling chat app extensions to user-authorized callers.
+func (s *service) Guards() map[string]string {
+	return map[string]string{
+		setupv1connect.ChatAppsServiceInstallProcedure: server.CanLower,
+	}
+}
+
 // attending gives chat app setup its startup turn for each profile.
 type attending struct {
 	apps *gatewaysetup.Apps
@@ -88,7 +95,7 @@ func (s *service) Install(ctx context.Context, request *setupv1.InstallAppReques
 		said = installed.Extension + " was already installed and is turned on."
 	}
 	if len(installed.Apps) > 0 {
-		said += " It added " + strings.Join(installed.Apps, ", ") + "; configure it in its settings."
+		said += " It added " + strings.Join(installed.Apps, ", ") + ". Configure it in its settings."
 	}
 	return &setupv1.InstallAppResponse{Extension: installed.Extension, Apps: installed.Apps, Warnings: installed.Warnings,
 		Already: installed.Already, Said: said}, nil

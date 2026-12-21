@@ -55,7 +55,9 @@ func (s *service) Mount(services *connect.Server) {
 	mcpv1connect.RegisterMcpServiceHandler(services, s)
 }
 
-// Guards keeps adding and turning on tool servers, their credentials and their filters to the user.
+// Guards keeps adding and turning on tool servers, their credentials and their filters to the user. A probe runs the command of the
+// server settings it is given, or of a saved server that is turned off, and a sign-in connects to the settings it is given and saves the
+// tokens it gets, so both are kept to the user as well.
 func (s *service) Guards() map[string]string {
 	return map[string]string{
 		mcpv1connect.McpServiceSaveProcedure:          server.CanLower,
@@ -66,6 +68,8 @@ func (s *service) Guards() map[string]string {
 		mcpv1connect.McpServiceSaveKeyProcedure:       server.CanLower,
 		mcpv1connect.McpServiceSetValueProcedure:      server.CanLower,
 		mcpv1connect.McpServiceSetFilterProcedure:     server.CanLower,
+		mcpv1connect.McpServiceProbeProcedure:         server.CanLower,
+		mcpv1connect.McpServiceLoginProcedure:         server.CanLower,
 	}
 }
 

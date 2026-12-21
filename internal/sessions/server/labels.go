@@ -10,43 +10,84 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	toolsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/tools/v1"
+	"github.com/nickheyer/icebath/v2/pkg/lang"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/nickheyer/icebath/v2/pkg/term"
 	"github.com/nickheyer/icebath/v2/pkg/toolsearch"
-)
-
-// Kinds of tool labels: where the labelled call runs.
-const (
-	labelTool = "tool"
-	labelMCP  = "mcp"
-)
-
-// Emoji of the labels that no registered tool supplies.
-const (
-	signMCP      = "🔌"
-	signSearch   = "🔎"
-	signDescribe = "📖"
-	signUnknown  = "⚙\ufe0f"
 )
 
 // labelPreview caps the argument preview a label carries.
 const labelPreview = 120
 
-// Labelled returns message with a readable label on every tool call it carries, so a client renders what a call does without
-// parsing tool names. A bridged call gets one label for each call it carries. The message itself is returned when it has no tool
-// calls, and it is never changed in place.
-func Labelled(registry *tools.Registry, message *sessionsv1.Message) *sessionsv1.Message {
+// labelIndex caches registered tool definitions and resolved group titles for one labelling pass.
+type labelIndex struct {
+	registry *tools.Registry
+	defs     map[string]tools.Def
+	groups   map[string]string
+}
+
+func newLabelIndex(registry *tools.Registry) *labelIndex {
+	defs := registry.Tools()
+	byName := make(map[string]tools.Def, len(defs))
+	for _, def := range defs {
+		if _, exists := byName[def.Name]; !exists {
+			byName[def.Name] = def
+		}
+	}
+	return &labelIndex{
+		registry: registry,
+		defs:     byName,
+		groups:   tools.Groups(defs),
+	}
+}
+
+func (idx *labelIndex) def(name string) (tools.Def, bool) {
+	if def, ok := idx.defs[name]; ok {
+		return def, true
+	}
+	return idx.registry.Def(name)
+}
+
+func (idx *labelIndex) group(def tools.Def) string {
+	if def.Toolset != "" {
+		if title := idx.groups[def.Toolset]; title != "" {
+			return title
+		}
+	}
+	if def.Group != "" {
+		return def.Group
+	}
+	if def.Toolset != "" {
+		return strs.Capital(strings.NewReplacer("_", " ", "-", " ").Replace(def.Toolset))
+	}
+	return ""
+}
+
+// Labelled returns message with a readable label in the language said on every tool call it carries, so a client renders what a
+// call does without parsing tool names. A bridged call gets one label for each call it carries. The message itself is returned when
+// it has no tool calls, and it is never changed in place.
+func Labelled(said *lang.Language, registry *tools.Registry, message *sessionsv1.Message) *sessionsv1.Message {
 	if registry == nil || len(message.GetToolCalls()) == 0 {
+		return message
+	}
+	return labelMessage(said, newLabelIndex(registry), message)
+}
+
+// labelMessage clones message and populates labels on every tool call using said and index.
+func labelMessage(said *lang.Language, index *labelIndex, message *sessionsv1.Message) *sessionsv1.Message {
+	if len(message.GetToolCalls()) == 0 {
 		return message
 	}
 	out := proto.CloneOf(message)
 	for _, call := range out.GetToolCalls() {
-		call.Labels = labelsOf(registry, call.GetName(), cmp.Or(call.GetShown(), call.GetArguments()))
+		call.Labels = labelsOf(said, index, call.GetName(), cmp.Or(call.GetShown(), call.GetArguments()))
 	}
 	return out
 }
 
-// labelsOf describes one model-facing call: the tool search bridge by what it looks up or carries, any other tool by itself.
-func labelsOf(registry *tools.Registry, name, arguments string) []*sessionsv1.ToolLabel {
+// labelsOf describes one model-facing call: the tool search bridge by what it looks up or carries, and any other tool directly.
+func labelsOf(said *lang.Language, index *labelIndex, name, arguments string) []*sessionsv1.ToolLabel {
 	switch name {
 	case tools.SearchTool:
 		first := ""
@@ -55,10 +96,43 @@ func labelsOf(registry *tools.Registry, name, arguments string) []*sessionsv1.To
 				break
 			}
 		}
-		return []*sessionsv1.ToolLabel{labelled(labelTool, "Searching tools", strs.Line(first), signSearch, name, "")}
+		def, _ := index.def(name)
+		icon := cmp.Or(def.Icon, tools.IconSearch)
+		viewKind := def.EffectiveViewKind()
+		if viewKind == tools.ViewUnspecified {
+			viewKind = tools.ViewSearchResults
+		}
+		return []*sessionsv1.ToolLabel{buildLabel(labelSpec{
+			origin:       sessionsv1.ToolOrigin_TOOL_ORIGIN_BUILTIN,
+			app:          said.Copy("", "Searching tools"),
+			action:       strs.Line(term.CleanText(first)),
+			icon:         icon,
+			viewKind:     tools.ViewKindProto(viewKind),
+			viewHint:     def.View,
+			group:        cmp.Or(index.group(def), "Tool search"),
+			name:         name,
+			carriesTasks: def.Tasks,
+			latestOnly:   def.EffectiveLatestOnly(),
+		})}
 	case tools.DescribeTool:
-		return []*sessionsv1.ToolLabel{labelled(labelTool, "Reading tool details", strs.Count(len(listed(arguments, "names")), "tool"),
-			signDescribe, name, "")}
+		def, _ := index.def(name)
+		icon := cmp.Or(def.Icon, tools.IconRead)
+		viewKind := def.EffectiveViewKind()
+		if viewKind == tools.ViewUnspecified {
+			viewKind = tools.ViewFileRead
+		}
+		return []*sessionsv1.ToolLabel{buildLabel(labelSpec{
+			origin:       sessionsv1.ToolOrigin_TOOL_ORIGIN_BUILTIN,
+			app:          said.Copy("", "Reading tool details"),
+			action:       strs.Count(len(listed(arguments, "names")), "tool"),
+			icon:         icon,
+			viewKind:     tools.ViewKindProto(viewKind),
+			viewHint:     def.View,
+			group:        cmp.Or(index.group(def), "Tool search"),
+			name:         name,
+			carriesTasks: def.Tasks,
+			latestOnly:   def.EffectiveLatestOnly(),
+		})}
 	case tools.CallTool:
 		calls, refusal := toolsearch.Calls(cmp.Or(strings.TrimSpace(arguments), "{}"))
 		if refusal != "" {
@@ -67,41 +141,149 @@ func labelsOf(registry *tools.Registry, name, arguments string) []*sessionsv1.To
 		labels := make([]*sessionsv1.ToolLabel, 0, len(calls))
 		for _, call := range calls {
 			if strings.TrimSpace(call.Name) == "" {
-				labels = append(labels, labelled(labelTool, "Unnamed call", "", signUnknown, "", ""))
+				labels = append(labels, buildLabel(labelSpec{
+					origin:   sessionsv1.ToolOrigin_TOOL_ORIGIN_UNSPECIFIED,
+					app:      said.Copy("", "Unnamed call"),
+					viewKind: toolsv1.ToolViewKind_TOOL_VIEW_KIND_UNSPECIFIED,
+				}))
 				continue
 			}
-			labels = append(labels, labelOf(registry, call.Name, call.Arguments))
+			labels = append(labels, labelOf(said, index, call.Name, call.Arguments))
 		}
 		return labels
 	}
-	return []*sessionsv1.ToolLabel{labelOf(registry, name, arguments)}
+	return []*sessionsv1.ToolLabel{labelOf(said, index, name, arguments)}
 }
 
-// labelOf describes one tool by name: a tool of an MCP server by the server and the action, any other tool by its title.
-func labelOf(registry *tools.Registry, name, arguments string) *sessionsv1.ToolLabel {
-	def, known := registry.Def(name)
+// labelOf describes one tool by name using its registered definition, or falls back to a generic unknown-tool label.
+func labelOf(said *lang.Language, index *labelIndex, name, arguments string) *sessionsv1.ToolLabel {
+	def, known := index.def(name)
 	if !known {
-		return labelled(labelTool, titled(name), "", signUnknown, name, "")
+		return buildLabel(labelSpec{
+			origin:   sessionsv1.ToolOrigin_TOOL_ORIGIN_UNSPECIFIED,
+			app:      titled(term.CleanText(name)),
+			name:     name,
+			viewKind: toolsv1.ToolViewKind_TOOL_VIEW_KIND_UNSPECIFIED,
+		})
 	}
-	preview := strs.Clip(def.SubjectOf(arguments), labelPreview)
-	if def.MCP == "" {
-		return labelled(labelTool, def.Label(), "", def.Sign(), name, preview)
+	preview := strs.Clip(term.CleanText(def.SubjectOf(arguments)), labelPreview)
+	group := index.group(def)
+	viewKind := tools.ViewKindProto(def.EffectiveViewKind())
+	if def.MCP != "" {
+		cleanMCP := term.CleanText(def.MCP)
+		return buildLabel(labelSpec{
+			origin:       sessionsv1.ToolOrigin_TOOL_ORIGIN_MCP,
+			app:          titled(cleanMCP),
+			action:       mcpAction(def, cleanMCP),
+			icon:         cmp.Or(def.Icon, tools.IconServer),
+			viewKind:     viewKind,
+			viewHint:     def.View,
+			group:        cmp.Or(group, cleanMCP),
+			name:         name,
+			preview:      preview,
+			carriesTasks: def.Tasks,
+			latestOnly:   def.EffectiveLatestOnly(),
+		})
 	}
-	// The tool part follows the last double underscore of the model-facing name.
-	action := name
-	if at := strings.LastIndex(name, "__"); at >= 0 {
-		action = name[at+2:]
+	if def.Extension != "" {
+		app := said.Copy("tool:"+def.Name+":title", def.Label())
+		action := strs.Line(term.CleanText(def.Action))
+		if action != "" {
+			app = cmp.Or(group, titled(term.CleanText(def.Extension)))
+		}
+		return buildLabel(labelSpec{
+			origin:       sessionsv1.ToolOrigin_TOOL_ORIGIN_EXTENSION,
+			app:          app,
+			action:       action,
+			icon:         def.Icon,
+			viewKind:     viewKind,
+			viewHint:     def.View,
+			group:        cmp.Or(group, term.CleanText(def.Extension)),
+			name:         name,
+			preview:      preview,
+			carriesTasks: def.Tasks,
+			latestOnly:   def.EffectiveLatestOnly(),
+		})
 	}
-	return labelled(labelMCP, titled(def.MCP), strings.ToLower(spaced(action)), signMCP, name, preview)
+	return buildLabel(labelSpec{
+		origin:       sessionsv1.ToolOrigin_TOOL_ORIGIN_BUILTIN,
+		app:          said.Copy("tool:"+def.Name+":title", def.Label()),
+		action:       strs.Line(term.CleanText(def.Action)),
+		icon:         def.Icon,
+		viewKind:     viewKind,
+		viewHint:     def.View,
+		group:        group,
+		name:         name,
+		preview:      preview,
+		carriesTasks: def.Tasks,
+		latestOnly:   def.EffectiveLatestOnly(),
+	})
 }
 
-// labelled builds a label, rendering its text as the app followed by the action when there is one.
-func labelled(kind, app, action, emoji, name, preview string) *sessionsv1.ToolLabel {
+// mcpAction extracts a clean action title for an MCP tool without parsing the model-facing tool name.
+func mcpAction(def tools.Def, cleanMCP string) string {
+	if action := strs.Line(term.CleanText(def.Action)); action != "" {
+		return action
+	}
+	title := strs.Line(term.CleanText(def.Title))
+	if title == "" {
+		return ""
+	}
+	if rest, ok := strings.CutPrefix(title, cleanMCP+" · "); ok {
+		return strings.TrimSpace(rest)
+	}
+	if rest, ok := strings.CutPrefix(title, def.MCP+" · "); ok {
+		return strings.TrimSpace(rest)
+	}
+	if strings.EqualFold(title, cleanMCP) {
+		return ""
+	}
+	return title
+}
+
+// labelSpec carries fields used to construct a sanitized ToolLabel message.
+type labelSpec struct {
+	origin       sessionsv1.ToolOrigin
+	app          string
+	action       string
+	icon         string
+	viewKind     toolsv1.ToolViewKind
+	viewHint     string
+	group        string
+	name         string
+	preview      string
+	carriesTasks bool
+	latestOnly   bool
+}
+
+// buildLabel builds a ToolLabel, sanitizing display fields and rendering text as app followed by action when set.
+func buildLabel(spec labelSpec) *sessionsv1.ToolLabel {
+	app := term.CleanText(spec.app)
+	action := term.CleanText(spec.action)
 	text := app
 	if action != "" {
-		text = app + " · " + action
+		if text != "" {
+			text = app + " · " + action
+		} else {
+			text = action
+		}
 	}
-	return &sessionsv1.ToolLabel{Kind: kind, App: app, Action: action, Emoji: emoji, Text: text, Name: name, Preview: preview}
+	return &sessionsv1.ToolLabel{
+		App:          app,
+		Action:       action,
+		Emoji:        tools.IconSign(spec.icon),
+		Text:         text,
+		Name:         spec.name,
+		Preview:      term.CleanText(spec.preview),
+		Origin:       spec.origin,
+		Icon:         tools.IconProto(spec.icon),
+		Badge:        tools.IconBadge(spec.icon),
+		ViewKind:     spec.viewKind,
+		ViewHint:     spec.viewHint,
+		Group:        term.CleanText(spec.group),
+		CarriesTasks: spec.carriesTasks,
+		LatestOnly:   spec.latestOnly,
+	}
 }
 
 // spaced replaces the separators of an identifier with single spaces.

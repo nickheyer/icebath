@@ -3,7 +3,6 @@ package server
 import (
 	"cmp"
 	"context"
-	"slices"
 	"strings"
 
 	"connectrpc.com/connect/v2"
@@ -20,16 +19,19 @@ import (
 type service struct {
 	config *config.Config
 	slash  *slash.Slash
+	// host knows what each window declared about its client, which decides the commands a caller is offered.
+	host *server.Server
 }
 
 func Register(host *server.Server, cfg *config.Config, s *slash.Slash) {
-	host.Register(&service{config: cfg, slash: s})
+	host.Register(&service{config: cfg, slash: s, host: host})
 }
 
 func (s *service) Mount(services *connect.Server) {
 	slashv1connect.RegisterSlashServiceHandler(services, s)
 }
 
+// List returns the commands offered to the caller in the requested folder, with usage and help in the caller's language.
 func (s *service) List(ctx context.Context, request *slashv1.ListRequest) (*slashv1.ListResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
@@ -38,32 +40,40 @@ func (s *service) List(ctx context.Context, request *slashv1.ListRequest) (*slas
 	response := &slashv1.ListResponse{}
 	// Localize each command's usage and help text for the request locale.
 	said := lang.Of(ctx)
-	for _, command := range s.slash.Commands(cfg) {
-		if surface := request.GetSurface(); surface != "" && slices.Contains(command.Off, surface) || !command.Of(request.GetFolder()) {
-			continue
-		}
-		listed := &slashv1.Command{
-			Name:         command.Name,
-			Aliases:      command.Aliases,
-			Usage:        said.Copy("slash:"+command.Name+":usage", command.Usage),
-			Help:         said.Copy("slash:"+command.Name+":help", command.Help),
-			Skill:        command.Skill,
-			Bundle:       command.Bundle,
-			Bundled:      command.Bundled,
-			Uses:         command.Uses,
-			Extra:        command.Item().Kind == slashmatch.Extra,
-			Group:        command.Group(),
-			ArgumentMode: command.ArgumentMode(),
-			Busy:         command.Policy(),
-		}
-		for _, form := range command.Forms {
-			// Several forms can share a permission name, so the copy is keyed by what selects the form too.
-			listed.Forms = append(listed.Forms, &slashv1.Form{Key: form.Key, Usage: form.Usage,
-				Help: said.Copy("slash:"+command.Name+":form:"+form.Key+":"+strings.TrimPrefix(cmp.Or(form.Lead, form.Flag), "--"), form.Help)})
-		}
-		response.Commands = append(response.Commands, listed)
+	for _, command := range s.slash.Offered(cfg, s.host.Caller(ctx, request.GetSurface()), request.GetFolder()) {
+		response.Commands = append(response.Commands, entry(command, command.Clients(cfg), said))
 	}
 	return response, nil
+}
+
+// entry returns command as SlashService.List gives it, with usage and help in said's language. kinds are the client kinds the
+// command is for.
+func entry(command slash.Command, kinds []string, said *lang.Language) *slashv1.Command {
+	listed := &slashv1.Command{
+		Name:         command.Name,
+		Aliases:      command.Aliases,
+		Usage:        said.Copy("slash:"+command.Name+":usage", command.Usage),
+		Help:         said.Copy("slash:"+command.Name+":help", command.Help),
+		Skill:        command.Skill,
+		Bundle:       command.Bundle,
+		Bundled:      command.Bundled,
+		Uses:         command.Uses,
+		Extra:        command.Item().Kind == slashmatch.Extra,
+		Group:        command.Group(),
+		ArgumentMode: command.ArgumentMode(),
+		Busy:         command.Policy(),
+		LocalOnly:    command.LocalOnly,
+		UiAction:     command.UiAction.Proto(),
+		NeedsSession: !command.Sessionless,
+		Clients:      kinds,
+		Needs:        command.Needs,
+	}
+	for _, form := range command.Forms {
+		// Several forms can share a permission name, so the copy is keyed by what selects the form too.
+		listed.Forms = append(listed.Forms, &slashv1.Form{Key: form.Key, Usage: form.Usage,
+			Help: said.Copy("slash:"+command.Name+":form:"+form.Key+":"+strings.TrimPrefix(cmp.Or(form.Lead, form.Flag), "--"), form.Help)})
+	}
+	return listed
 }
 
 // Complete returns completion offers for the input line in the requested session, directory, and surface, with localized help text.
@@ -73,7 +83,7 @@ func (s *service) Complete(ctx context.Context, request *slashv1.CompleteRequest
 		return nil, err
 	}
 	completion := s.slash.Complete(ctx, cfg, request.GetLine(), slash.Where{Session: request.GetSession(), Folder: request.GetFolder(),
-		Platform: request.GetSurface(), Usage: request.GetUsage()})
+		Platform: request.GetSurface(), Usage: request.GetUsage(), Client: s.host.Caller(ctx, request.GetSurface())})
 	said := lang.Of(ctx)
 	help := map[string]string{}
 	for _, command := range s.slash.Commands(cfg) {
@@ -97,6 +107,6 @@ func (s *service) Suggest(ctx context.Context, request *slashv1.SuggestRequest) 
 		return nil, err
 	}
 	suggestion := s.slash.Suggest(ctx, cfg, request.GetLine(), slash.Where{Session: request.GetSession(), Folder: request.GetFolder(),
-		Platform: request.GetSurface(), Usage: request.GetUsage()})
+		Platform: request.GetSurface(), Usage: request.GetUsage(), Client: s.host.Caller(ctx, request.GetSurface())})
 	return &slashv1.SuggestResponse{Suffix: suggestion.Suffix, Source: suggestion.Source}, nil
 }

@@ -18,6 +18,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/vault"
 	vaultconfig "github.com/nickheyer/icebath/v2/internal/vault/config"
 	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/vault/v1/vaultv1connect"
 )
 
 // kind identifies the PasswordManager extension spec.
@@ -189,10 +190,19 @@ func (s sections) Sections(values *config.Config) []config.Section {
 	var out []config.Section
 	for _, o := range s.managers.offered(values.Profile()) {
 		title := cmp.Or(o.spec.GetTitle(), o.name)
+		domain := &config.Domain{
+			Domain:   "vault",
+			Service:  vaultv1connect.VaultServiceName,
+			RPCs:     []string{"List", "SetSource", "Unlock", "Lock"},
+			Resource: o.name,
+			Label:    "Vault",
+		}
 		out = append(out, config.Section{Key: vaultconfig.Key + "." + o.name, Parent: vaultconfig.Key, Title: title,
 			About: cmp.Or(o.spec.GetAbout(), "Website accounts from "+o.extension.Title()+" extension"), Order: order,
+			Domain: domain,
 			Settings: []config.Setting{{Key: vaultconfig.Of(o.name, vaultconfig.Enabled), Title: "Accounts",
-				About: fmt.Sprintf("Offer website accounts from %s while its extension is running.", title), Default: true, Custom: true}}})
+				About: fmt.Sprintf("Offer website accounts from %s while its extension is running.", title), Default: true, Custom: true,
+				Domain: domain.Clone()}}})
 	}
 	return out
 }

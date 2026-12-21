@@ -6,6 +6,9 @@ service ConfigService {
   rpc List(ListRequest) returns (ListResponse);
   rpc Get(GetRequest) returns (GetResponse);
   rpc Set(SetRequest) returns (SetResponse);
+  // Lists the choices for a setting or for a picker kind: the values the setting holds that nothing else lists, the options the
+  // setting declares, and the choices of the feature that owns the picker kind.
+  rpc Options(OptionsRequest) returns (OptionsResponse);
   // Resolved value of a setting key, an arbitrary config key, or a profile environment variable.
   rpc Value(ValueRequest) returns (ValueResponse);
   // Saves a CLI-provided value to a setting, or to the profile .env file if the key matches an environment variable name.
@@ -52,6 +55,65 @@ message Option {
   string value = 1;
   string title = 2;
   string description = 3;
+  // Optional group heading for this option.
+  string group = 4;
+  // Short badge label shown beside the option title.
+  string badge = 5;
+  // True when this option matches the active value.
+  bool current = 6;
+  // True when this option cannot currently be selected.
+  bool unavailable = 7;
+}
+
+// Configuration scope for a setting or section.
+enum Scope {
+  SCOPE_UNSPECIFIED = 0;
+  SCOPE_PROFILE = 1;
+  SCOPE_GLOBAL = 2;
+  SCOPE_CLIENT = 3;
+}
+
+// Where the choices of a picker come from.
+enum PickerLocality {
+  PICKER_LOCALITY_UNSPECIFIED = 0;
+  // The choices are server state, and every client lists them with ConfigService.Options.
+  PICKER_LOCALITY_SERVER = 1;
+  // The choices are devices or programs of the server's computer. A client on another computer lists its own when the choice is
+  // about the client's side.
+  PICKER_LOCALITY_CLIENT_PREFERRED = 2;
+}
+
+// The service that manages a setting or a section, for a client that links to its management screen.
+message Domain {
+  // Domain identifier, for example "providers" or "speech.tts".
+  string domain = 1;
+  // Fully qualified name of the Connect service that manages the domain.
+  string service = 2;
+  // Methods of the service that manage this setting or section.
+  repeated string rpcs = 3;
+  // What the setting or section is about within the domain, such as the name of one server, or empty.
+  string resource = 4;
+  // Name of the management screen, in the language of the request where a language pack holds it.
+  string label = 5;
+  // On a setting, true exactly when the setting is not custom, so ConfigService.Set is the way to edit it. On a section, true when
+  // the section holds a setting that is not custom. The server computes it.
+  bool config_write = 6;
+}
+
+// How a client presents the picker a setting names. The feature that owns the picker kind decides allow_custom, searchable and
+// locality. A kind no feature owns takes typed values unless the setting declares options, is searchable, and is listed by the server.
+message Picker {
+  // Picker kind, the part of Setting.picks before ":".
+  string kind = 1;
+  // Parameter of the kind, the part of Setting.picks after ":", or empty.
+  string param = 2;
+  // True when a typed value that is not listed is accepted.
+  bool allow_custom = 3;
+  // True when the setting is a list and several choices are picked.
+  bool multi = 4;
+  // True when the list is long enough that a client offers a search box.
+  bool searchable = 5;
+  PickerLocality locality = 6;
 }
 
 message Setting {
@@ -85,9 +147,19 @@ message Setting {
   // Minimum and maximum allowed values as YAML numbers (in the setting's unit for durations), or empty if unbounded.
   string least = 24;
   string most = 25;
-  // Human-readable bounds label (such as "From 1 to 8"), or empty if unbounded.
+  // Human-readable bounds label (such as "1 to 8" or "at least 1"), or empty if unbounded.
   string bounds = 26;
-  // Human-readable display strings for the effective value and default value.
+  // Human-readable display strings for the effective value and default value. `default_shown`, and `shown` of a value that is the
+  // default, is the program's own text as the server formats it. A value a person wrote is said as /settings says it: ${VAR}
+  // references as written; a table or list of records as a count; an address (a list item by item) without its user, password or
+  // fragment, each path segment of 32 or more characters masked as *** (a DevTools target ID and an image's content digest
+  // excepted), the secret of a known service's incoming webhook or heartbeat address masked, and with its query, the value of each
+  // parameter that names a credential (a `?` inside that value included) masked as *** unless it is only ${VAR} references; a
+  // pattern whole (but for the value of a query parameter that names a credential, with any user and password, in one that holds a
+  // parameter) unless it parses as an address with a host and holds a fragment, a query parameter or a user, or begins with a ${VAR}
+  // base and holds a fragment or a query parameter; the whole text of a setting whose starts are all schemes as one address; a path
+  // of a setting that holds paths whole; and other text without the keys and passwords the server recognizes. `value` keeps the
+  // written text a client edits.
   string shown = 27;
   string default_shown = 28;
   // Schema for structured table entries, unset for free-form tables.
@@ -98,9 +170,11 @@ message Setting {
   bool need = 31;
   // Allowed prefixes for text values; any text is allowed when empty.
   repeated string starts = 32;
-  // If true, the setting uses a dedicated UI view and is omitted from standard setting lists.
+  // If true, the feature that owns the setting manages it: a client changes it through the service domain names and never with
+  // ConfigService.Set, and leaves it out of ordinary setting lists.
   bool custom = 33;
-  // Registered UI picker identifier for the value; uses free-text input when empty.
+  // Picker kind that lists the choices for the value, with an optional parameter after ":", or empty for a plain editor.
+  // ConfigService.Options lists the choices.
   string picks = 34;
   // Suggested profile item values with display titles; free-text input remains allowed.
   repeated Option names = 35;
@@ -122,6 +196,14 @@ message Setting {
   bool nullable = 43;
   // If true, zero/empty on a Number or Duration means unlimited.
   bool unlimited = 44;
+  // Service that manages this setting or the area it sits in. Unset when no service does.
+  Domain domain = 45;
+  // How a client presents the picker that picks names. Unset when picks is empty.
+  Picker picker = 46;
+  // Client kinds this setting is for: desktop, webapp, tui, mobile or cli. Empty when every client can honor it.
+  repeated string clients = 47;
+  // Whether the setting is server behavior for one profile, server behavior for every profile, or a client preference.
+  Scope scope = 48;
 }
 
 // Local filesystem path constraint and existence check for a setting value.
@@ -176,6 +258,13 @@ message Section {
   bool area = 7;
   // Target area key that embeds this section's settings, or empty to render its own page.
   string into = 8;
+  // Client kinds the settings directly in this section are for, unless a setting names its own. Empty for every client. Sections
+  // under this one do not take it.
+  repeated string clients = 9;
+  // Scope the settings directly in this section take unless a setting names its own.
+  Scope scope = 10;
+  // Service that manages this section. Unset when no service does.
+  Domain domain = 11;
 }
 
 // Group heading on the top-level settings screen.
@@ -191,6 +280,34 @@ message ListRequest {
   bool bare = 2;
   // If true, includes declared entry fields as nested settings under each table entry.
   bool entries = 3;
+  // Client kind of the caller: desktop, webapp, tui, mobile or cli. Leaves out the settings that are for other kinds of client and
+  // the sections that hold only those. Empty returns everything, and any other value is refused.
+  string client = 4;
+}
+
+message OptionsRequest {
+  // Target profile name. Defaults to the active profile when empty.
+  string profile = 1;
+  // Setting or table entry field whose choices are asked for. Empty asks about a picker kind with no setting in mind.
+  string key = 2;
+  // Picker kind, with an optional parameter after ":". Empty uses the kind the setting names. Given beside a key, it presents that
+  // setting with this kind.
+  string picks = 3;
+  // Search words. Only the options that hold every word are returned, without regard to case.
+  string query = 4;
+}
+
+message OptionsResponse {
+  repeated Option options = 1;
+  // True when custom free-text values are allowed alongside listed options.
+  bool allow_custom = 2;
+  // Why the list could not be read in full, or empty.
+  string note = 3;
+  // Picker kind and parameter the list was read for, as Setting.picks spells them, or empty for a setting that names no kind.
+  string picks = 4;
+  // True when the setting is a list and several options are picked.
+  bool multi = 5;
+  PickerLocality locality = 6;
 }
 
 message ListResponse {
@@ -337,7 +454,9 @@ message ShowRequest {
 // Summary row displayed by config show.
 message Shown {
   string label = 1;
-  // Display value with secrets masked, or empty if unset.
+  // Display value with secrets masked and each address without its credentials or fragment, each path segment of 32 or more
+  // characters masked (a DevTools target ID and an image's content digest excepted), the secret of a known service's incoming
+  // webhook or heartbeat address masked, and the value of a query parameter that names a credential masked, or empty if unset.
   string value = 2;
   bool set = 3;
   // Owning entity (such as the declaring skill).

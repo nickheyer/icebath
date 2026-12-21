@@ -14,6 +14,5 @@ func Register(registries *plugins.Registries) {
 	provider.Register(registries.Provider)
 	credentials.Register(registries.Credentials)
 	models.Register(registries.Models)
-	registerCli(registries.SignIns)
 	proxy.Register(registries.Proxy)
 }

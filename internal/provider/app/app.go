@@ -52,12 +52,10 @@ type screens struct {
 	connectors *Connectors
 	// names caches provider display names by profile and provider ID.
 	names *names
-	// getenv reads a profile environment variable on the local machine (defaulting to the active profile).
-	getenv func(profile, name string) string
 }
 
 func Register(host *app.App, connectors *Connectors) {
-	host.Register(screens{connectors: connectors, names: &names{shown: map[string]map[string]string{}}, getenv: host.Getenv})
+	host.Register(screens{connectors: connectors, names: &names{shown: map[string]map[string]string{}}})
 }
 
 // names caches provider display names per profile so dependent rows can resolve them immediately.
@@ -140,8 +138,7 @@ func (s screens) Screens(conn *connect.Client) []tui.Screen {
 		Start: func(kit *tui.Kit) tea.Cmd { return read(kit, "") },
 		Open: func(kit *tui.Kit, argument string) tea.Cmd {
 			name, search := profile.Split(argument)
-			p := &providers{kit: kit, service: service, settings: settings, connectors: connectors, profile: name, names: s.names,
-				getenv: s.getenv}
+			p := &providers{kit: kit, service: service, settings: settings, connectors: connectors, profile: name, names: s.names}
 			// Open deep-linked provider, account, add-provider, or plugin pages directly.
 			search = strings.TrimSpace(search)
 			if id, ok := strings.CutPrefix(search, LoginsOf); ok {
@@ -205,8 +202,8 @@ type providers struct {
 	gen uint64
 	// reads and listed sequence async provider list loads to discard stale responses.
 	reads, listed int
-	// limits caches decoded per-model timeouts for a provider.
-	limits decodedLimits
+	// methods caches built-in provider sign-in methods returned by ProviderService.SignInMethods.
+	methods []*providerv1.SignInMethod
 	// options manages setting rows for the active profile.
 	options *configapp.Rows
 	// lent manages default profile setting rows for providers borrowing default-profile accounts.
@@ -219,15 +216,8 @@ type providers struct {
 	settled bool
 	// signed caches sign-in status details per provider ID.
 	signed map[string]*signedIn
-	// getenv reads local environment variables for sign-in flows.
-	getenv func(profile, name string) string
 	// primary and primaryModel cache the default session provider and model from the last listing.
 	primary, primaryModel string
-}
-
-// env returns a local environment variable for the page's profile.
-func (p *providers) env(name string) string {
-	return p.getenv(p.profile, name)
 }
 
 // lender returns the source profile for borrowed accounts, or empty if none.
@@ -399,6 +389,13 @@ func (p *providers) reload(selected string, then func() tea.Cmd) tea.Cmd {
 	read := p.reads
 	return tui.Async(func() func() tea.Cmd {
 		response, err := p.service.List(p.kit.Env.Ctx, &providerv1.ListRequest{Profile: p.profile})
+		var methods []*providerv1.SignInMethod
+		var methodsOK bool
+		if err == nil {
+			if listed, merr := p.service.SignInMethods(p.kit.Env.Ctx, &providerv1.SignInMethodsRequest{Profile: p.profile}); merr == nil {
+				methods, methodsOK = listed.GetMethods(), true
+			}
+		}
 		rows := response.GetProviders()
 		if err == nil {
 			p.names.keep(p.profile, rows)
@@ -419,6 +416,9 @@ func (p *providers) reload(selected string, then func() tea.Cmd) tea.Cmd {
 				if err == nil {
 					p.rows, p.byName, p.listed = rows, byName, read
 					p.primary, p.primaryModel = response.GetPrimaryProvider(), response.GetPrimaryModel()
+					if methodsOK {
+						p.methods = methods
+					}
 				}
 				p.gen++
 			}

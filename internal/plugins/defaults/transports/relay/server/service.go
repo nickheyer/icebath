@@ -28,6 +28,16 @@ func (s *service) Mount(services *connect.Server) {
 	relayv1connect.RegisterRelayServiceHandler(services, s)
 }
 
+// Guards keeps to the user issuing a relay client key and issuing it again, which let another program use the profile's model accounts
+// through this server, as a ConfigService write of the relay settings and ProviderService.KeepKey are kept. Removing a client only takes
+// its key away.
+func (s *service) Guards() map[string]string {
+	return map[string]string{
+		relayv1connect.RelayServiceAddClientProcedure:   server.CanLower,
+		relayv1connect.RelayServiceRenewClientProcedure: server.CanLower,
+	}
+}
+
 func refuse(err error) error {
 	if _, ok := err.(*connect.Error); ok {
 		return err

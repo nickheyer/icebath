@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 
 	"connectrpc.com/connect/v2"
 	"google.golang.org/protobuf/proto"
@@ -17,6 +16,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/extensions"
 	"github.com/nickheyer/icebath/v2/internal/server"
+	"github.com/nickheyer/icebath/v2/internal/slash"
 	appv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/app/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/app/v1/appv1connect"
 )
@@ -29,15 +29,20 @@ const etagDigits = 16
 
 type service struct {
 	config *config.Config
-	// Extensions host whose enabled extensions bundle styles.
-	extensions *extensions.Extensions
-	// mu serializes style edits so two edits of one file never read the same contents.
-	mu sync.Mutex
+	// verbs lists and edits styles, for this service and the /style command alike.
+	verbs *Verbs
+	// slash holds the commands a tip may name. A tip is given to a caller that is offered every command it names.
+	slash *slash.Slash
+	// host knows what each window declared about its client.
+	host *server.Server
 }
 
-// Register adds the app service; ext lists the styles enabled extensions bundle.
-func Register(host *server.Server, cfg *config.Config, ext *extensions.Extensions) {
-	host.Register(&service{config: cfg, extensions: ext})
+// Register adds the app service and returns its style verbs for the /style command. ext lists the styles enabled extensions bundle,
+// and commands are the slash commands the startup tips are matched against.
+func Register(host *server.Server, cfg *config.Config, ext *extensions.Extensions, commands *slash.Slash) *Verbs {
+	verbs := &Verbs{extensions: ext}
+	host.Register(&service{config: cfg, verbs: verbs, slash: commands, host: host})
+	return verbs
 }
 
 func (s *service) Mount(services *connect.Server) {

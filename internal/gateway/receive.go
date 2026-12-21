@@ -500,7 +500,7 @@ func (g *Gateway) converse(ctx context.Context, link *Link, message Message, nam
 		g.followed(link, r, true)
 		// The notice ends with one feature tip, in the new session's language (firsts.go).
 		ctx = g.inLanguage(ctx, link, r, message.From)
-		g.tell(ctx, link, r, "Started a new session. Your previous session is saved; use /resume to return to it."+resetTip(ctx, link.Config))
+		g.tell(ctx, link, r, "Started a new session. Your previous session is saved; use /resume to return to it."+g.resetTip(ctx, link.Config, r.Platform))
 		return nil
 	}
 	// Reconcile session lifecycle changes before processing the message.

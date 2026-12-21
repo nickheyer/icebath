@@ -2,6 +2,7 @@ package doctor
 
 import (
 	"context"
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -11,8 +12,10 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/doctor"
+	"github.com/nickheyer/icebath/v2/internal/server"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
 	terminalconfig "github.com/nickheyer/icebath/v2/internal/terminal/config"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -45,7 +48,10 @@ func (c checks) place(_ context.Context, cfg *config.Config) ([]doctor.Finding, 
 		if variable := c.terminal.Holder(cfg); variable != "" {
 			finding.Fix = "Set " + variable + " to a valid command environment, or unset it."
 		} else {
-			finding.Repair = func(context.Context) (string, error) {
+			finding.Repair = func(ctx context.Context) (string, error) {
+				if err := switching(ctx); err != nil {
+					return "", err
+				}
 				return "Commands now run locally.", cfg.Set(terminalconfig.Backend, "local")
 			}
 		}
@@ -72,6 +78,19 @@ func (c checks) place(_ context.Context, cfg *config.Config) ([]doctor.Finding, 
 		out = append(out, doctor.Finding{Status: doctor.Good, Text: "Commands run in " + strs.Filled(backend.Where, backend.Title)})
 	}
 	return out, nil
+}
+
+// switching refuses making commands run on this computer through /doctor fix and DoctorService.Run to whoever /sandbox and
+// BackendService.Use refuse a switch of where commands run: a chat sender (tools.AuthorOf), a sender who may not lower a protection
+// (tools.GuardOf), and a client the server holds to CanLower that nothing proves is the user, who waits for /confirm (server.Demand).
+func switching(ctx context.Context) error {
+	switch {
+	case tools.AuthorOf(ctx) != (tools.Author{}):
+		return errors.New("Only an icebath client or the command line can switch where commands run.")
+	case tools.GuardOf(ctx) != "":
+		return errors.New("Cannot switch command environments here. " + strs.Full(tools.GuardOf(ctx)))
+	}
+	return server.Demand(ctx, server.CanLower, "Making commands run on this computer")
 }
 
 // machine checks whether a remote backend responds to a probe command.

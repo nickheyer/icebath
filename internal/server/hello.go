@@ -24,6 +24,8 @@ type Hello struct {
 	Epochs map[string]string
 	// Session ID to the owning profile when the session belongs to another profile than the window's.
 	Profiles map[string]string
+	// Server-to-client request kinds the calling window handles once its declaration is recorded, sorted.
+	HandledRequests []string
 }
 
 // Greeter is implemented by registrants that contribute canonical state to the hello answer, so a connecting client needs one call.
@@ -67,6 +69,7 @@ func (s *Server) SayHello(ctx context.Context, d Declaration, hello Hello) (Hell
 		return HelloAnswer{}, err
 	}
 	hello.Window, hello.Profile = WindowID(ctx), cmp.Or(hello.Profile, Window(ctx), s.config.Profile())
+	hello.HandledRequests = s.Windows.HandledRequests(hello.Window)
 	var greeters []Greeter
 	for _, registrant := range s.registrants {
 		if greeter, ok := registrant.(Greeter); ok {

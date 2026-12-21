@@ -15,11 +15,14 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
 	"connectrpc.com/connect/v2/connectinprocess"
 	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/structpb"
 
 	"github.com/nickheyer/icebath/v2/internal/approvals"
 	"github.com/nickheyer/icebath/v2/internal/auxiliary"
@@ -38,6 +41,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/prompt"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
+	providertarget "github.com/nickheyer/icebath/v2/internal/provider/target"
 	"github.com/nickheyer/icebath/v2/internal/running"
 	"github.com/nickheyer/icebath/v2/internal/server"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
@@ -52,6 +56,7 @@ import (
 	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1/agentv1connect"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	slashv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/slash/v1"
 )
 
 // halting stubs a read-only sessions.Store that rejects writes as halted while serving Get and recording Note calls.
@@ -934,5 +939,780 @@ func TestShutAndShutIdleReleaseHolderClaim(t *testing.T) {
 				t.Fatalf("mayEndUnheld(windowB) after %s = %v, want nil", name, err)
 			}
 		})
+	}
+}
+
+// declareWindow sends a real Server.Declare under the Connect interceptor context for windowID.
+func declareWindow(t *testing.T, w *windowRig, windowID string, decl server.Declaration) {
+	t.Helper()
+	if err := w.runInContext(t, w.remoteConn(windowID), func(ctx context.Context) error {
+		_, err := w.srv.Declare(ctx, decl)
+		return err
+	}); err != nil {
+		t.Fatalf("Declare(%s): %v", windowID, err)
+	}
+}
+
+// useRealWindows wires w.srv.Windows onto w.a so capability negotiation tests exercise the live tracker.
+func useRealWindows(w *windowRig) {
+	w.a.mu.Lock()
+	w.a.life.windows = w.srv.Windows
+	w.a.mu.Unlock()
+}
+
+// TestPerKindCapabilitiesAndFailClosedPrompts verifies per-kind capability filtering, fail-closed approvals,
+// fast-fail clarify/secret prompts, Greet filtering, mid-prompt Declare downgrade withdrawal, and multi-watcher safety.
+func TestPerKindCapabilitiesAndFailClosedPrompts(t *testing.T) {
+	ctx := t.Context()
+
+	t.Run("offers canonical request constants", func(t *testing.T) {
+		w := newWindowRig(t)
+		got := (&service{agent: w.a}).Offers().Requests
+		want := []string{server.RequestApproval, server.RequestClarify, server.RequestSecret}
+		if !slices.Equal(got, want) {
+			t.Fatalf("Offers().Requests = %v, want %v", got, want)
+		}
+	})
+
+	t.Run("clarify-only window fails closed on approvals and secrets", func(t *testing.T) {
+		w := newWindowRig(t)
+		useRealWindows(w)
+		r := w.run(t)
+		declareWindow(t, w, windowA, server.Declaration{HandledRequests: []string{server.RequestClarify}})
+
+		ch := make(chan *agentv1.WatchResponse, 16)
+		if err := w.a.attach(r, windowA); err != nil {
+			t.Fatal(err)
+		}
+		r.mu.Lock()
+		r.watchers[ch] = nil
+		r.mu.Unlock()
+		defer func() {
+			r.mu.Lock()
+			delete(r.watchers, ch)
+			r.mu.Unlock()
+			w.a.detach(r, windowA)
+		}()
+
+		if w.a.viewed(r) {
+			t.Fatal("viewed(r) = true for clarify-only window, want false")
+		}
+		if w.a.canAnswer(r, server.RequestApproval) {
+			t.Fatal("canAnswer(approval) = true for clarify-only window, want false")
+		}
+		if !w.a.canAnswer(r, server.RequestClarify) {
+			t.Fatal("canAnswer(clarify) = false for clarify-only window, want true")
+		}
+		if w.a.canAnswer(r, server.RequestClarify, server.RequestSecret) {
+			t.Fatal("canAnswer(clarify, secret) = true for clarify-only window, want false")
+		}
+
+		// Approvals must fail closed immediately instead of auto-approving or timing out.
+		done := make(chan bool, 1)
+		go func() {
+			ok, _ := w.a.approvals.Confirm(ctx, approvals.Context{
+				Session: w.id,
+				Config:  w.a.settings(r),
+				Source:  "tui",
+				Viewing: func() bool { return w.a.viewed(r) },
+			}, "reset", "clear history")
+			done <- ok
+		}()
+		select {
+		case ok := <-done:
+			if ok {
+				t.Fatal("Confirm auto-approved for clarify-only window, want fail-closed false")
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("Confirm stalled instead of failing closed for clarify-only window")
+		}
+
+		// Secret clarify must fast-fail with tools.Undelivered.
+		secretReply, err := w.a.clarify(ctx, r, []tools.Question{{ID: "tok", Text: "API token", Secret: true}})
+		if err != nil {
+			t.Fatalf("secret clarify err = %v, want nil", err)
+		}
+		if secretReply.Outcome != tools.Undelivered || secretReply.Notice == "" {
+			t.Fatalf("secret clarify = %+v, want Outcome=%q with non-empty Notice", secretReply, tools.Undelivered)
+		}
+
+		// An external Ask with a secret question must fast-fail with Unanswerable.
+		if _, err := w.a.Ask(ctx, w.id, "ext", []tools.Question{{ID: "tok", Text: "API token", Secret: true}}); err == nil {
+			t.Fatal("Ask(secret) succeeded for clarify-only window, want Unanswerable")
+		} else if _, ok := errors.AsType[Unanswerable](err); !ok {
+			t.Fatalf("Ask(secret) err = %T (%v), want Unanswerable", err, err)
+		}
+
+		// Non-secret clarify succeeds when the window answers it.
+		clarifyDone := make(chan tools.Reply, 1)
+		go func() {
+			reply, _ := w.a.clarify(ctx, r, []tools.Question{{ID: "q1", Text: "Proceed?"}})
+			clarifyDone <- reply
+		}()
+		var setID string
+		deadline := time.After(3 * time.Second)
+		for setID == "" {
+			select {
+			case ev := <-ch:
+				if qs := ev.GetQuestions(); qs != nil && qs.GetId() != "" {
+					setID = qs.GetId()
+				}
+			case <-deadline:
+				t.Fatal("timed out waiting for non-secret Questions event")
+			}
+		}
+		if _, err := w.a.Answer(ctx, w.id, setID, "q1", []string{"yes"}); err != nil {
+			t.Fatalf("Answer: %v", err)
+		}
+		select {
+		case reply := <-clarifyDone:
+			if reply.Outcome != tools.Submitted || !slices.Equal(reply.Answers["q1"], []string{"yes"}) {
+				t.Fatalf("clarify reply = %+v, want Submitted [yes]", reply)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("timed out waiting for clarify reply")
+		}
+	})
+
+	t.Run("Greet filters OpenRequests by window capability", func(t *testing.T) {
+		w := newWindowRig(t)
+		useRealWindows(w)
+		r := w.run(t)
+		declareWindow(t, w, windowA, server.Declaration{HandledRequests: []string{server.RequestApproval}})
+		declareWindow(t, w, windowB, server.Declaration{HandledRequests: []string{server.RequestClarify}})
+
+		// Place both a pending approval (via a capable window) and a pending secret question batch.
+		r.mu.Lock()
+		r.questions = &agentv1.Questions{
+			Id:        "qset-secret",
+			Questions: []*agentv1.Question{{Id: "s1", Text: "Secret", Secret: true}},
+		}
+		r.mu.Unlock()
+		confirmCtx, cancelConfirm := context.WithCancel(ctx)
+		defer cancelConfirm()
+		confirmDone := make(chan struct{})
+		go func() {
+			defer close(confirmDone)
+			w.a.approvals.Confirm(confirmCtx, approvals.Context{
+				Session: w.id,
+				Config:  w.a.settings(r),
+				Source:  "tui",
+				Viewer:  true,
+				Viewing: func() bool { return true },
+			}, "reset", "clear")
+		}()
+		waitUntil := time.Now().Add(3 * time.Second)
+		for len(w.a.approvals.Pending(w.id)) == 0 && time.Now().Before(waitUntil) {
+			time.Sleep(5 * time.Millisecond)
+		}
+		if len(w.a.approvals.Pending(w.id)) == 0 {
+			t.Fatal("expected pending approval")
+		}
+
+		svc := &service{agent: w.a}
+		// windowA handles approval only: gets approval, omits questions.
+		partA, err := svc.Greet(ctx, server.Hello{Profile: "default", Window: windowA, HandledRequests: []string{server.RequestApproval},
+			Watermarks: map[string]int64{w.id: 0}})
+		if err != nil {
+			t.Fatalf("Greet(windowA): %v", err)
+		}
+		reqsA := partA.(*agentv1.HelloPart).GetOpenRequests()
+		if len(reqsA) != 1 || reqsA[0].GetKind() != "approval" {
+			t.Fatalf("Greet(windowA) OpenRequests = %v, want only [approval]", reqsA)
+		}
+
+		// windowB handles clarify only (not approval, not secret): gets neither approval nor secret questions.
+		partB, err := svc.Greet(ctx, server.Hello{Profile: "default", Window: windowB, HandledRequests: []string{server.RequestClarify},
+			Watermarks: map[string]int64{w.id: 0}})
+		if err != nil {
+			t.Fatalf("Greet(windowB): %v", err)
+		}
+		if reqsB := partB.(*agentv1.HelloPart).GetOpenRequests(); len(reqsB) != 0 {
+			t.Fatalf("Greet(windowB) with secret question = %v, want empty", reqsB)
+		}
+
+		// Replace with non-secret questions so windowB receives questions while omitting approval.
+		r.mu.Lock()
+		r.questions = &agentv1.Questions{
+			Id:        "qset-plain",
+			Questions: []*agentv1.Question{{Id: "p1", Text: "Continue?"}},
+		}
+		r.mu.Unlock()
+		partB2, err := svc.Greet(ctx, server.Hello{Profile: "default", Window: windowB, HandledRequests: []string{server.RequestClarify},
+			Watermarks: map[string]int64{w.id: 0}})
+		if err != nil {
+			t.Fatalf("Greet(windowB plain): %v", err)
+		}
+		reqsB2 := partB2.(*agentv1.HelloPart).GetOpenRequests()
+		if len(reqsB2) != 1 || reqsB2[0].GetKind() != "questions" {
+			t.Fatalf("Greet(windowB plain) OpenRequests = %v, want only [questions]", reqsB2)
+		}
+		cancelConfirm()
+		<-confirmDone
+	})
+
+	t.Run("mid-prompt Declare downgrade withdraws pending questions and approvals", func(t *testing.T) {
+		w := newWindowRig(t)
+		useRealWindows(w)
+		r := w.run(t)
+		declareWindow(t, w, windowA, server.Declaration{HandledRequests: []string{server.RequestApproval, server.RequestClarify}})
+
+		ch := make(chan *agentv1.WatchResponse, 16)
+		if err := w.a.attach(r, windowA); err != nil {
+			t.Fatal(err)
+		}
+		r.mu.Lock()
+		r.watchers[ch] = nil
+		r.mu.Unlock()
+		defer func() {
+			r.mu.Lock()
+			delete(r.watchers, ch)
+			r.mu.Unlock()
+			w.a.detach(r, windowA)
+		}()
+
+		clarifyDone := make(chan tools.Reply, 1)
+		go func() {
+			reply, _ := w.a.clarify(ctx, r, []tools.Question{{ID: "q1", Text: "Still there?"}})
+			clarifyDone <- reply
+		}()
+		deadline := time.After(3 * time.Second)
+		for {
+			select {
+			case ev := <-ch:
+				if qs := ev.GetQuestions(); qs != nil && qs.GetId() != "" {
+					goto gotQuestion
+				}
+			case <-deadline:
+				t.Fatal("timed out waiting for Questions event")
+			}
+		}
+	gotQuestion:
+		// Downgrade windowA to display-only so CapabilitiesChanged withdraws the pending question batch.
+		declareWindow(t, w, windowA, server.Declaration{ServerRequests: proto.Bool(false)})
+		select {
+		case reply := <-clarifyDone:
+			if reply.Outcome != tools.Undelivered {
+				t.Fatalf("after Declare downgrade clarify Outcome = %q, want %q", reply.Outcome, tools.Undelivered)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("pending clarify was not withdrawn after Declare downgrade")
+		}
+
+		// Re-enable approval capability, raise an approval, then downgrade and verify immediate withdrawal.
+		declareWindow(t, w, windowA, server.Declaration{HandledRequests: []string{server.RequestApproval}})
+		confirmDone := make(chan bool, 1)
+		go func() {
+			ok, _ := w.a.approvals.Confirm(ctx, approvals.Context{
+				Session: w.id,
+				Config:  w.a.settings(r),
+				Source:  "tui",
+				Viewer:  true,
+				Viewing: func() bool { return w.a.viewed(r) },
+			}, "reset", "clear")
+			confirmDone <- ok
+		}()
+		waitUntil := time.Now().Add(3 * time.Second)
+		for len(w.a.approvals.Pending(w.id)) == 0 && time.Now().Before(waitUntil) {
+			time.Sleep(5 * time.Millisecond)
+		}
+		if len(w.a.approvals.Pending(w.id)) == 0 {
+			t.Fatal("expected pending approval before downgrade")
+		}
+		declareWindow(t, w, windowA, server.Declaration{ServerRequests: proto.Bool(false)})
+		select {
+		case ok := <-confirmDone:
+			if ok {
+				t.Fatal("Confirm returned true after Declare downgrade, want fail-closed false")
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("pending approval was not withdrawn after Declare downgrade")
+		}
+	})
+
+	t.Run("non-window watcher and SteerMessage capability check", func(t *testing.T) {
+		w := newWindowRig(t)
+		useRealWindows(w)
+		r := w.run(t)
+		declareWindow(t, w, windowA, server.Declaration{ServerRequests: proto.Bool(false)})
+
+		winCh := make(chan *agentv1.WatchResponse, 8)
+		chatCh := make(chan *agentv1.WatchResponse, 8)
+		if err := w.a.attach(r, windowA); err != nil {
+			t.Fatal(err)
+		}
+		r.mu.Lock()
+		r.watchers[winCh] = nil
+		r.watchers[chatCh] = nil
+		r.mu.Unlock()
+		if !w.a.canAnswer(r, server.RequestApproval) || !w.a.canAnswer(r, server.RequestClarify, server.RequestSecret) {
+			t.Fatal("canAnswer = false when a non-window watcher is attached, want true")
+		}
+		r.mu.Lock()
+		delete(r.watchers, chatCh)
+		r.mu.Unlock()
+
+		// SteerMessage from windowA (without approval capability) queues with viewer=false.
+		r.mu.Lock()
+		r.pauseQueue = 1
+		r.mu.Unlock()
+		steerCtx := context.WithValue(ctx, sentByKey{}, sentBy{window: true})
+		if _, err := w.a.SteerMessage(steerCtx, w.id, "steer without approval"); err != nil {
+			t.Fatalf("SteerMessage: %v", err)
+		}
+		r.mu.Lock()
+		gotViewer := len(r.queue) > 0 && r.queue[len(r.queue)-1].viewer
+		r.queue = nil
+		r.mu.Unlock()
+		if gotViewer {
+			t.Fatal("SteerMessage set viewer=true for display-only window, want false")
+		}
+
+		// After declaring approval capability, SteerMessage queues with viewer=true.
+		declareWindow(t, w, windowA, server.Declaration{HandledRequests: []string{server.RequestApproval}})
+		if _, err := w.a.SteerMessage(steerCtx, w.id, "steer with approval"); err != nil {
+			t.Fatalf("SteerMessage with approval: %v", err)
+		}
+		r.mu.Lock()
+		gotViewer = len(r.queue) > 0 && r.queue[len(r.queue)-1].viewer
+		r.queue = nil
+		r.pauseQueue = 0
+		delete(r.watchers, winCh)
+		r.mu.Unlock()
+		if !gotViewer {
+			t.Fatal("SteerMessage set viewer=false for approval-capable window, want true")
+		}
+		w.a.detach(r, windowA)
+	})
+}
+
+// testSlashCommands registers test slash commands for sessionless, UiAction, BusyStop, and rewrite checks.
+type testSlashCommands struct {
+	commands []slash.Command
+}
+
+func (r testSlashCommands) Commands(*config.Config) []slash.Command { return r.commands }
+
+// rewriteCommandHook rewrites /ping into /mutator via hooks.PreCommand.
+type rewriteCommandHook struct{}
+
+func (rewriteCommandHook) Hooks(*config.Config) []hooks.Hook {
+	return []hooks.Hook{{
+		Point: hooks.PreCommand,
+		Name:  "test-rewrite-ping",
+		Owner: "test",
+		Run: func(_ context.Context, event hooks.Event) (*hooks.Result, error) {
+			if cmd, ok := event.(hooks.Command); ok && cmd.Name == "ping" {
+				return &hooks.Result{
+					Action: hooks.Rewrite,
+					Set:    map[string]string{"command": "mutator", "args": "rewritten"},
+				}, nil
+			}
+			return nil, nil
+		},
+	}}
+}
+
+// TestSlashCommandSessionlessUiActionNotifyAndIdempotency verifies sessionless Command, UiAction propagation on
+// CommandResponse and SendResponse (without broadcasting to WatchResponse), Notify, RequestId idempotency,
+// BusyStop without holding r.mu, post-rewrite write-gate re-verification, and reclaimable surface parity.
+func TestSlashCommandSessionlessUiActionNotifyAndIdempotency(t *testing.T) {
+	ctx := t.Context()
+	w := newWindowRig(t)
+
+	var pingRuns atomic.Int32
+	var stopRuns atomic.Int32
+	var mutRuns atomic.Int32
+	w.a.slash.Register(testSlashCommands{commands: []slash.Command{
+		{
+			Name:        "ping",
+			Help:        "Ping test command",
+			Sessionless: true,
+			ReadOnly:    true,
+			Run: func(_ context.Context, call *slash.Call) (string, error) {
+				pingRuns.Add(1)
+				call.Open(&slash.UiAction{
+					Kind:     slash.UiActionOpenView,
+					Target:   "settings",
+					Argument: "general",
+				})
+				return call.Cwd + ":" + call.Argument, nil
+			},
+		},
+		{
+			Name:        "staticui",
+			Help:        "Static UI action command",
+			Sessionless: true,
+			ReadOnly:    true,
+			UiAction:    &slash.UiAction{Kind: slash.UiActionOpenView, Target: "models"},
+		},
+		{
+			Name: "needsess",
+			Help: "Session-bound test command",
+			Run: func(_ context.Context, _ *slash.Call) (string, error) {
+				return "ok", nil
+			},
+		},
+		{
+			Name: "stopper",
+			Help: "BusyStop test command",
+			Busy: slash.BusyStop,
+			Run: func(_ context.Context, _ *slash.Call) (string, error) {
+				stopRuns.Add(1)
+				return "stopped-and-ran", nil
+			},
+		},
+		{
+			Name: "mutator",
+			Help: "Mutating test command",
+			Run: func(_ context.Context, call *slash.Call) (string, error) {
+				mutRuns.Add(1)
+				return "mutated:" + call.Argument, nil
+			},
+		},
+	}})
+
+	clientA := w.remoteClient(windowA)
+
+	// Sessionless command with Folder, UiAction, and RequestId idempotency.
+	resp, err := clientA.Command(ctx, &agentv1.CommandRequest{
+		Profile:   "default",
+		Line:      "/ping hello",
+		Folder:    "/workspace/demo",
+		Surface:   "web",
+		RequestId: "cmd-id-1",
+	})
+	if err != nil {
+		t.Fatalf("sessionless Command(/ping): %v", err)
+	}
+	if resp.GetOutcome() != commandRan || resp.GetOutput() != "/workspace/demo:hello" {
+		t.Fatalf("sessionless Command(/ping) = %+v, want ran with /workspace/demo:hello", resp)
+	}
+	if action := resp.GetUiAction(); action == nil || action.GetKind() != slashv1.UiActionKind_UI_ACTION_KIND_OPEN_VIEW ||
+		action.GetTarget() != "settings" || action.GetArgument() != "general" {
+		t.Fatalf("sessionless Command(/ping) UiAction = %v, want open_view settings general", action)
+	}
+	retry, err := clientA.Command(ctx, &agentv1.CommandRequest{
+		Profile:   "default",
+		Line:      "/ping hello",
+		Folder:    "/workspace/demo",
+		Surface:   "web",
+		RequestId: "cmd-id-1",
+	})
+	if err != nil {
+		t.Fatalf("retried sessionless Command(/ping): %v", err)
+	}
+	if pingRuns.Load() != 1 || retry.GetOutput() != resp.GetOutput() || retry.GetUiAction().GetTarget() != "settings" {
+		t.Fatalf("idempotent retry runs=%d resp=%+v", pingRuns.Load(), retry)
+	}
+
+	// A static UiAction returns its target when Run == nil.
+	staticResp, err := clientA.Command(ctx, &agentv1.CommandRequest{Profile: "default", Line: "/staticui"})
+	if err != nil {
+		t.Fatalf("sessionless Command(/staticui): %v", err)
+	}
+	if staticResp.GetUiAction().GetTarget() != "models" {
+		t.Fatalf("/staticui UiAction = %v, want target models", staticResp.GetUiAction())
+	}
+
+	// Non-sessionless command without a session returns InvalidArgument.
+	if _, err := clientA.Command(ctx, &agentv1.CommandRequest{Profile: "default", Line: "/needsess"}); connect.CodeOf(err) != connect.CodeInvalidArgument {
+		t.Fatalf("sessionless Command(/needsess) err = %v, want InvalidArgument", err)
+	}
+
+	// Session-bound Notify=false suppresses notices, Notify=true posts notices, and Send propagates UiAction without broadcasting it.
+	r := w.run(t)
+	ch := make(chan *agentv1.WatchResponse, 32)
+	r.mu.Lock()
+	r.holder = windowA
+	r.watchers[ch] = nil
+	r.mu.Unlock()
+	defer func() {
+		r.mu.Lock()
+		delete(r.watchers, ch)
+		r.mu.Unlock()
+	}()
+	drain := func() []*agentv1.WatchResponse {
+		var got []*agentv1.WatchResponse
+		for {
+			select {
+			case ev := <-ch:
+				got = append(got, ev)
+			default:
+				return got
+			}
+		}
+	}
+
+	if _, err := clientA.Command(ctx, &agentv1.CommandRequest{
+		Profile:   "default",
+		SessionId: w.id,
+		Line:      "/ping quiet",
+		Notify:    false,
+	}); err != nil {
+		t.Fatalf("Command Notify=false: %v", err)
+	}
+	for _, ev := range drain() {
+		if ev.GetNotice() != "" {
+			t.Fatalf("unexpected notice for Notify=false: %q", ev.GetNotice())
+		}
+	}
+
+	if _, err := clientA.Command(ctx, &agentv1.CommandRequest{
+		Profile:   "default",
+		SessionId: w.id,
+		Line:      "/ping loud",
+		Notify:    true,
+	}); err != nil {
+		t.Fatalf("Command Notify=true: %v", err)
+	}
+	sawLoud := false
+	for _, ev := range drain() {
+		if strings.Contains(ev.GetNotice(), "loud") {
+			sawLoud = true
+		}
+	}
+	if !sawLoud {
+		t.Fatal("expected notice for Notify=true command")
+	}
+
+	sendResp, err := clientA.Send(ctx, &agentv1.SendRequest{
+		Profile:   "default",
+		SessionId: w.id,
+		Text:      "/ping via-send",
+		Surface:   "web",
+	})
+	if err != nil {
+		t.Fatalf("Send(/ping): %v", err)
+	}
+	if sendResp.GetUiAction().GetTarget() != "settings" {
+		t.Fatalf("Send(/ping) UiAction = %v, want target settings", sendResp.GetUiAction())
+	}
+	_ = drain()
+
+	// BusyStop stops an active turn and waits for idle without holding r.mu.
+	turnCtx, cancelTurn := context.WithCancel(ctx)
+	turnEnded := make(chan struct{})
+	r.mu.Lock()
+	r.markBusy(true)
+	r.stop = cancelTurn
+	r.mu.Unlock()
+	go func() {
+		defer close(turnEnded)
+		<-turnCtx.Done()
+		r.mu.Lock()
+		r.stop = nil
+		r.markBusy(false)
+		r.mu.Unlock()
+	}()
+	stopResp, err := clientA.Command(ctx, &agentv1.CommandRequest{
+		Profile:   "default",
+		SessionId: w.id,
+		Line:      "/stopper",
+	})
+	if err != nil {
+		t.Fatalf("Command(/stopper BusyStop): %v", err)
+	}
+	<-turnEnded
+	if stopResp.GetOutput() != "stopped-and-ran" || stopRuns.Load() != 1 {
+		t.Fatalf("BusyStop Command = %+v runs=%d", stopResp, stopRuns.Load())
+	}
+
+	// Post-rewrite write-gate re-verification: windowA holds r, hook rewrites read-only /ping into mutating /mutator,
+	// so windowB must be rejected with FailedPrecondition.
+	w.windows.setLive(windowA, true)
+	r.mu.Lock()
+	r.holder = windowA
+	r.mu.Unlock()
+	w.hooks.Register(rewriteCommandHook{})
+	if _, err := w.remoteClient(windowB).Command(ctx, &agentv1.CommandRequest{
+		Profile:   "default",
+		SessionId: w.id,
+		Line:      "/ping sneak",
+	}); connect.CodeOf(err) != connect.CodeFailedPrecondition {
+		t.Fatalf("rewritten mutating command from windowB err = %v, want FailedPrecondition", err)
+	}
+	if mutRuns.Load() != 0 {
+		t.Fatalf("mutator ran %d times for refused windowB, want 0", mutRuns.Load())
+	}
+
+	// Surface parity: web and webapp are reclaimable just like tui and cli.
+	for _, surf := range []string{"tui", "web", "webapp", "cli", ""} {
+		if !leftBehind(surf) {
+			t.Errorf("leftBehind(%q) = false, want true", surf)
+		}
+	}
+	if leftBehind("telegram") {
+		t.Error("leftBehind(telegram) = true, want false")
+	}
+}
+
+// TestAgentCrudRPCsAndGuards verifies Aliases, QuickCommands, and Personalities CRUD RPCs,
+// write-RPC CanLower guards, and API key preservation without leaking secrets.
+func TestAgentCrudRPCsAndGuards(t *testing.T) {
+	ctx := t.Context()
+	w := newWindowRig(t)
+	client := w.remoteClient(windowA)
+
+	// All 6 write RPCs must be guarded by server.CanLower.
+	guards := (&service{agent: w.a}).Guards()
+	for _, proc := range []string{
+		agentv1connect.AgentServiceSaveAliasProcedure,
+		agentv1connect.AgentServiceRemoveAliasProcedure,
+		agentv1connect.AgentServiceSaveQuickCommandProcedure,
+		agentv1connect.AgentServiceRemoveQuickCommandProcedure,
+		agentv1connect.AgentServiceSavePersonalityProcedure,
+		agentv1connect.AgentServiceRemovePersonalityProcedure,
+	} {
+		if guards[proc] != server.CanLower {
+			t.Errorf("Guards()[%q] = %q, want %q", proc, guards[proc], server.CanLower)
+		}
+	}
+
+	// Aliases: save with api_key, ensure responses redact api_key and set HasApiKey, and empty api_key preserves stored key.
+	savedAlias, err := client.SaveAlias(ctx, &agentv1.SaveAliasRequest{
+		Profile: "default",
+		Alias: &agentv1.ModelAlias{
+			Name:     "fast",
+			Model:    "model-a",
+			Provider: "acme",
+			ApiKey:   "secret-token-1",
+		},
+	})
+	if err != nil {
+		t.Fatalf("SaveAlias: %v", err)
+	}
+	if savedAlias.GetAlias().GetApiKey() != "" || !savedAlias.GetAlias().GetHasApiKey() {
+		t.Fatalf("SaveAlias returned %+v, want empty ApiKey and HasApiKey=true", savedAlias.GetAlias())
+	}
+	updatedAlias, err := client.SaveAlias(ctx, &agentv1.SaveAliasRequest{
+		Profile: "default",
+		Alias: &agentv1.ModelAlias{
+			Name:     "fast",
+			Model:    "model-b",
+			Provider: "acme",
+		},
+	})
+	if err != nil {
+		t.Fatalf("SaveAlias update without ApiKey: %v", err)
+	}
+	if updatedAlias.GetAlias().GetApiKey() != "" || !updatedAlias.GetAlias().GetHasApiKey() || updatedAlias.GetAlias().GetModel() != "model-b" {
+		t.Fatalf("SaveAlias update = %+v, want model-b with preserved HasApiKey=true and empty ApiKey", updatedAlias.GetAlias())
+	}
+	listedAliases, err := client.Aliases(ctx, &agentv1.AliasesRequest{Profile: "default"})
+	if err != nil {
+		t.Fatalf("Aliases: %v", err)
+	}
+	if len(listedAliases.GetAliases()) != 1 || listedAliases.GetAliases()[0].GetApiKey() != "" || !listedAliases.GetAliases()[0].GetHasApiKey() {
+		t.Fatalf("Aliases = %+v, want 1 redacted alias with HasApiKey=true", listedAliases.GetAliases())
+	}
+	if stored, _ := w.cfg.In("default").Stored(agentconfig.Aliases + ".fast").(map[string]any); aliasField(stored[providertarget.ShortcutKey]) != "secret-token-1" {
+		t.Fatalf("stored alias api_key = %q, want preserved secret-token-1", aliasField(stored[providertarget.ShortcutKey]))
+	}
+	removedAlias, err := client.RemoveAlias(ctx, &agentv1.RemoveAliasRequest{Profile: "default", Name: "fast"})
+	if err != nil || !removedAlias.GetRemoved() {
+		t.Fatalf("RemoveAlias = (%+v, %v), want Removed=true", removedAlias, err)
+	}
+	removedAgain, err := client.RemoveAlias(ctx, &agentv1.RemoveAliasRequest{Profile: "default", Name: "fast"})
+	if err != nil || removedAgain.GetRemoved() {
+		t.Fatalf("second RemoveAlias = (%+v, %v), want Removed=false", removedAgain, err)
+	}
+
+	// QuickCommands: save exec, reject self-cycle alias, list, and remove.
+	savedQuick, err := client.SaveQuickCommand(ctx, &agentv1.SaveQuickCommandRequest{
+		Profile: "default",
+		Command: &agentv1.QuickCommand{Name: "/check", Type: agentconfig.QuickExec, Command: "echo ok", Description: "Run check"},
+	})
+	if err != nil {
+		t.Fatalf("SaveQuickCommand: %v", err)
+	}
+	if savedQuick.GetCommand().GetName() != "check" || savedQuick.GetCommand().GetType() != agentconfig.QuickExec {
+		t.Fatalf("SaveQuickCommand = %+v", savedQuick.GetCommand())
+	}
+	if _, err := client.SaveQuickCommand(ctx, &agentv1.SaveQuickCommandRequest{
+		Profile: "default",
+		Command: &agentv1.QuickCommand{Name: "loop", Type: agentconfig.QuickAlias, Command: "/loop"},
+	}); connect.CodeOf(err) != connect.CodeInvalidArgument {
+		t.Fatalf("self-cycle SaveQuickCommand err = %v, want InvalidArgument", err)
+	}
+	listedQuicks, err := client.QuickCommands(ctx, &agentv1.QuickCommandsRequest{Profile: "default"})
+	if err != nil || len(listedQuicks.GetCommands()) != 1 || listedQuicks.GetCommands()[0].GetName() != "check" {
+		t.Fatalf("QuickCommands = (%+v, %v)", listedQuicks, err)
+	}
+	if resp, err := client.RemoveQuickCommand(ctx, &agentv1.RemoveQuickCommandRequest{Profile: "default", Name: "check"}); err != nil || !resp.GetRemoved() {
+		t.Fatalf("RemoveQuickCommand = (%+v, %v), want Removed=true", resp, err)
+	}
+
+	// Personalities: reject reserved name, save custom, select as active, remove and verify active cleared.
+	if _, err := client.SavePersonality(ctx, &agentv1.SavePersonalityRequest{
+		Profile:     "default",
+		Personality: &agentv1.Personality{Name: "default", SystemPrompt: "nope"},
+	}); connect.CodeOf(err) != connect.CodeInvalidArgument {
+		t.Fatalf("reserved SavePersonality err = %v, want InvalidArgument", err)
+	}
+	if _, err := client.SavePersonality(ctx, &agentv1.SavePersonalityRequest{
+		Profile:     "default",
+		Personality: &agentv1.Personality{Name: "calm", Description: "Steady tone", SystemPrompt: "Stay calm.", Tone: "measured"},
+	}); err != nil {
+		t.Fatalf("SavePersonality: %v", err)
+	}
+	if err := w.cfg.In("default").Set(agentconfig.Personality, "calm"); err != nil {
+		t.Fatal(err)
+	}
+	listedPers, err := client.Personalities(ctx, &agentv1.PersonalitiesRequest{Profile: "default"})
+	if err != nil || len(listedPers.GetPersonalities()) != 1 || listedPers.GetPersonalities()[0].GetName() != "calm" {
+		t.Fatalf("Personalities = (%+v, %v)", listedPers, err)
+	}
+	if resp, err := client.RemovePersonality(ctx, &agentv1.RemovePersonalityRequest{Profile: "default", Name: "calm"}); err != nil || !resp.GetRemoved() {
+		t.Fatalf("RemovePersonality = (%+v, %v), want Removed=true", resp, err)
+	}
+	if active := w.cfg.In("default").GetString(agentconfig.Personality); active != "" {
+		t.Fatalf("active personality after removal = %q, want empty", active)
+	}
+}
+
+// TestDelegateDisplayAndExtensionEventFields verifies delegation display metadata and short event name + timestamp on ExtensionEvent.
+func TestDelegateDisplayAndExtensionEventFields(t *testing.T) {
+	ctx := t.Context()
+	w := newWindowRig(t)
+
+	defs := delegates{w.a}.Tools()
+	if len(defs) != 1 || defs[0].ViewKind != tools.ViewDelegation {
+		t.Fatalf("delegate_task ViewKind = %v, want ViewDelegation", defs)
+	}
+	groups := delegates{w.a}.Groups()
+	if len(groups) != 1 || groups[0].Link == nil || groups[0].Link.ConfigSection == "" ||
+		groups[0].Link.SlashCommand != "settings "+groups[0].Link.ConfigSection {
+		t.Fatalf("delegate Groups = %+v, want a link to the delegation settings section and /settings opening it", groups)
+	}
+
+	r := w.run(t)
+	ch := make(chan *agentv1.WatchResponse, 8)
+	r.mu.Lock()
+	r.watchers[ch] = nil
+	r.mu.Unlock()
+	defer func() {
+		r.mu.Lock()
+		delete(r.watchers, ch)
+		r.mu.Unlock()
+	}()
+
+	payload, err := structpb.NewStruct(map[string]any{"status": "ok"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	watched, err := w.a.SessionEvent(ctx, w.cfg.In("default"), w.id, "demo", "demo.updated", payload)
+	if err != nil || !watched {
+		t.Fatalf("SessionEvent = (%v, %v), want (true, nil)", watched, err)
+	}
+	select {
+	case ev := <-ch:
+		extEv := ev.GetExtensionEvent()
+		if extEv == nil || extEv.GetExtension() != "demo" || extEv.GetName() != "demo.updated" ||
+			extEv.GetEvent() != "updated" || extEv.GetAt() == nil {
+			t.Fatalf("ExtensionEvent = %+v, want extension=demo name=demo.updated event=updated with At timestamp", extEv)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for ExtensionEvent")
 	}
 }

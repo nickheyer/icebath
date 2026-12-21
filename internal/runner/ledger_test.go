@@ -121,6 +121,60 @@ func (p places) Targets(*config.Config) []Target {
 
 func unreachable(int) error { return errors.New("The chat app is down.") }
 
+// offering provides the given delivery targets and no run sources.
+type offering []Target
+
+func (offering) Sources() []Source { return nil }
+
+func (o offering) Targets(*config.Config) []Target { return o }
+
+func TestDestinationsListEveryAddressAPersonCanPick(t *testing.T) {
+	homeless := errors.New("No home chat is set.")
+	rn, cfg := runnerOn(t, settingsOf(t), offering{
+		{Kind: "chatapp", Title: "Chat App", About: "Send to a chat", Home: true,
+			Check: func(_ *config.Config, rest string) error {
+				if rest == "" {
+					return homeless
+				}
+				return nil
+			},
+			Ready: func(*config.Config) string { return "Chat App is not connected." },
+			Places: func(context.Context, *config.Config) []Place {
+				return []Place{{Rest: "100", Title: "Team", Home: true}, {Rest: "200:7"}}
+			}},
+		{Kind: "room", Title: "Room", About: "A local room", Rest: "room id"},
+		{Kind: "inbox"},
+	})
+	got := rn.Destinations(t.Context(), cfg)
+	want := []Destination{
+		{Address: FromOrigin, Title: "Origin", About: "The session where it was created"},
+		{Address: Local, Title: "Nowhere", About: "Saved with run history, not sent"},
+		{Address: All, Title: "Every home chat", About: "Each delivery target that has a home chat set",
+			Unready: "No delivery target has a home chat set."},
+		{Address: "chatapp", Title: "Chat App", About: "Send to a chat", Group: "Places", Unready: "Chat App is not connected."},
+		{Address: "room:", Title: "Room", About: "A local room", Group: "Places"},
+		{Address: "inbox", Title: "inbox", Group: "Places"},
+		{Address: "chatapp:100", Title: "Team", About: "100", Group: "Chat App", Home: true},
+		{Address: "chatapp:200:7", Title: "200:7", About: "200:7", Group: "Chat App"},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("Destinations() = %+v, want %+v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("Destinations()[%d] = %+v, want %+v", i, got[i], want[i])
+		}
+	}
+	// Every listed address that needs nothing typed after it is one Check accepts, apart from the two it refuses for a missing home.
+	for _, each := range got {
+		err := rn.Check(cfg, each.Address)
+		refused := each.Address == All || each.Address == "chatapp" || strings.HasSuffix(each.Address, ":")
+		if (err != nil) != refused {
+			t.Errorf("Check(%q) = %v, want refused=%v", each.Address, err, refused)
+		}
+	}
+}
+
 func TestResultsWaitOnDiskThroughAStop(t *testing.T) {
 	t.Run("queued retry resumes in next process once at scheduled time", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {

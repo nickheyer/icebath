@@ -88,24 +88,27 @@ func alternate(path string) string {
 	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(path) + `"`
 }
 
-// copyIndex copies the project's git index to index and merges the latest snapshot into it so staging only re-reads modified files.
-// Merging drops entries unreachable from the latest snapshot (such as leftovers from restores or failed snapshots) that garbage collection
-// could delete before write-tree runs. If the project has no index or snapshot, or merging fails, index starts empty.
+// copyIndex copies the project's git index to index, with its time (git.Index), and merges the latest snapshot into it so staging only
+// re-reads modified files. Without the time, a mark would hold what a file rewritten to the same size in the second the index recorded
+// it held before, and a list of changed files would leave it out. Merging drops entries unreachable from the latest snapshot (such as
+// leftovers from restores or failed snapshots) that garbage collection could delete before write-tree runs. If the project has no index
+// or snapshot, its index cannot be read or copied, or merging fails, index starts empty, and staging reads every file: slower, as right.
 func (s *Store) copyIndex(ctx context.Context, wd, index string) error {
 	project := hash(wd)
-	data, err := os.ReadFile(s.index(project))
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
+	kept, err := git.ReadIndex(s.index(project))
 	if err != nil {
-		return err
+		if !errors.Is(err, fs.ErrNotExist) {
+			log.Debug().Err(err).Str("directory", wd).Msg("Could not read the project's checkpoint index; reading every file")
+		}
+		return ctx.Err()
 	}
 	ok, tip, _ := s.run(ctx, wd, step{allowed: []int{128}}, "rev-parse", "--verify", ref(project)+"^{commit}")
 	if !ok || tip == "" {
 		return ctx.Err()
 	}
-	if err := os.WriteFile(index, data, 0o600); err != nil {
-		return err
+	// A copy that cannot be made leaves nothing at index (git.Index), so the merge below starts from an empty index.
+	if err := kept.CopyTo(index); err != nil {
+		log.Debug().Err(err).Str("directory", wd).Msg("Could not copy the project's checkpoint index; reading every file")
 	}
 	if ok, _, _ := s.run(ctx, wd, step{index: index, allowed: []int{128}}, "read-tree", "-m", tip); !ok {
 		// Remove both the partial index and any lock file left if git was interrupted mid-write.

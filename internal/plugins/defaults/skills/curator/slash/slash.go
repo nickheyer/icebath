@@ -11,6 +11,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/curator/server"
+	coreserver "github.com/nickheyer/icebath/v2/internal/server"
 	"github.com/nickheyer/icebath/v2/internal/skills"
 	"github.com/nickheyer/icebath/v2/internal/slash"
 	"github.com/nickheyer/icebath/v2/internal/tools"
@@ -39,7 +40,7 @@ func Register(registry *slash.Registry, curator *server.Curator) {
 }
 
 func (c commands) Commands(*config.Config) []slash.Command {
-	return []slash.Command{{Name: "curator", Usage: usage, Help: "Maintain agent-created skills", Run: c.curate}}
+	return []slash.Command{{Name: "curator", UiAction: slash.OpenView("curator"), Usage: usage, Help: "Maintain agent-created skills", Run: c.curate}}
 }
 
 // curate handles the /curator slash command.
@@ -71,6 +72,9 @@ func (c commands) answer(ctx context.Context, call *slash.Call) (string, error) 
 	case "", "status":
 		return c.status(cfg)
 	case "run":
+		if err := locks(ctx, verb); err != nil {
+			return "", err
+		}
 		if err := c.curator.Begin(cfg, false, nil, nil); err != nil {
 			return "", err
 		}
@@ -94,12 +98,18 @@ func (c commands) answer(ctx context.Context, call *slash.Call) (string, error) 
 		if err != nil {
 			return "", err
 		}
+		if err := locks(ctx, verb); err != nil {
+			return "", err
+		}
 		return c.curator.Undo(ctx, cfg, id)
 	case "changes":
 		return c.changes(cfg, given.Rest(0))
 	case "revert":
 		id, err := given.One("Specify the change ID from /curator changes.")
 		if err != nil {
+			return "", err
+		}
+		if err := locks(ctx, verb); err != nil {
 			return "", err
 		}
 		said, err := c.curator.Revert(ctx, cfg, id)
@@ -122,6 +132,9 @@ func (c commands) answer(ctx context.Context, call *slash.Call) (string, error) 
 		if err != nil || days < 1 {
 			return "", given.Wrong("Specify the number of days, such as 30.")
 		}
+		if err := locks(ctx, verb); err != nil {
+			return "", err
+		}
 		clean := c.curator.Prune
 		if verb == "purge" {
 			clean = c.curator.Purge
@@ -133,6 +146,9 @@ func (c commands) answer(ctx context.Context, call *slash.Call) (string, error) 
 	case "backup":
 		return c.curator.Backup(cfg, given.Rest(0))
 	case "rollback":
+		if err := locks(ctx, verb); err != nil {
+			return "", err
+		}
 		return c.rollback(ctx, cfg, given)
 	}
 	return "", slash.Wrong("curator", usage, fmt.Sprintf("/curator has no subcommand %s. ", strs.Typed(verb))+guide)
@@ -257,14 +273,18 @@ func (c commands) changes(cfg *config.Config, skill string) (string, error) {
 
 // act dispatches single-skill actions to the curator.
 func (c commands) act(ctx context.Context, cfg *config.Config, verb, name string) (string, error) {
-	switch verb {
-	case "pin", "unpin":
+	if verb == "pin" || verb == "unpin" {
 		return c.curator.Pin(ctx, cfg, name, verb == "pin")
+	}
+	// Unlocking a skill removes agent write protection profile-wide, so guarded senders are rejected (tools.GuardOf). Locking is always allowed.
+	if why := tools.GuardOf(ctx); verb == "unlock" && why != "" {
+		return "", errors.New(why)
+	}
+	if err := locks(ctx, verb); err != nil {
+		return "", err
+	}
+	switch verb {
 	case "lock", "unlock":
-		// Unlocking a skill removes agent write protection profile-wide, so guarded senders are rejected (tools.GuardOf). Locking is always allowed.
-		if why := tools.GuardOf(ctx); verb == "unlock" && why != "" {
-			return "", errors.New(why)
-		}
 		return c.curator.Lock(ctx, cfg, name, verb == "lock")
 	case "adopt":
 		return c.curator.Adopt(ctx, cfg, name)
@@ -272,6 +292,13 @@ func (c commands) act(ctx context.Context, cfg *config.Config, verb, name string
 		return c.curator.Archive(ctx, cfg, name)
 	}
 	return c.curator.Restore(ctx, cfg, name)
+}
+
+// locks holds a client running a /curator subcommand that changes a skill lock or can change a locked skill to CanLock (server.Demand),
+// as CuratorService holds the procedure doing the same, so a client nothing proves is the user waits for /confirm here too. Chat senders,
+// clients connected with the server's password and the windows and terminals icebath proves are the user's pass.
+func locks(ctx context.Context, verb string) error {
+	return coreserver.Demand(ctx, coreserver.CanLock, "/curator "+verb)
 }
 
 // snapshots lists retained skill snapshots, newest first.

@@ -17,7 +17,13 @@ func Register(cfg *config.Config, picks string) {
 		Settings: []config.Setting{
 			{Key: Overrides, Title: "Model overrides", About: "Override model limits and capabilities by provider.",
 				Help: "Set context size, tool use, vision and reasoning for individual models or all models from a provider.", Default: map[string]any{}, Custom: true, Picks: picks,
-				Entry: &config.Entry{Noun: "provider", Name: "Provider"}},
+				Entry: &config.Entry{Noun: "provider", Name: "Provider"},
+				Domain: &config.Domain{
+					Domain:  "models",
+					Service: "icebath.provider.v1.ProviderService",
+					RPCs:    []string{"Limits", "SetLimit", "RemoveLimit"},
+					Label:   "Model list",
+				}},
 			{Key: KeptFor, Title: "Cache duration", About: "How long to cache model lists before refreshing.",
 				Default: DefaultKeptFor * time.Minute, Unit: time.Minute, Min: config.Bound(time.Minute)},
 			{Key: DevEnabled, Title: "Fetch details", About: "Fetch model limits and prices from models.dev when a model list opens.",

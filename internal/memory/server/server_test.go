@@ -9,7 +9,9 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/memory"
+	"github.com/nickheyer/icebath/v2/internal/server"
 	memoryv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/memory/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/memory/v1/memoryv1connect"
 )
 
 // serving creates an isolated test Memory RPC service with the given default profile config.yaml.
@@ -64,5 +66,17 @@ func TestAFlaggedChangeIsRefusedSayingWhatItsTextHolds(t *testing.T) {
 	}
 	if held := waits(memory.Result{Problem: memory.Flagged, Detail: "read_secrets"}); !strings.HasSuffix(held, " The change remains pending.") {
 		t.Errorf("pending flagged refusal = %q", held)
+	}
+}
+
+// TestSetupNeedsTheStandingToLowerAProtection verifies that choosing the memory service, which saves memory.service and the service's
+// keys that ConfigService.Set guards and can install a program, is held to callers that may lower a protection, now that the Memory
+// screen saves the choice through Setup.
+func TestSetupNeedsTheStandingToLowerAProtection(t *testing.T) {
+	var guarded server.Guarded = &service{}
+	guards := guarded.Guards()
+	if guards[memoryv1connect.MemoryServiceSetupProcedure] != server.CanLower {
+		t.Fatalf("Guards()[%s] = %q, want %q", memoryv1connect.MemoryServiceSetupProcedure, guards[memoryv1connect.MemoryServiceSetupProcedure],
+			server.CanLower)
 	}
 }

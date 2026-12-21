@@ -5,6 +5,7 @@ import (
 	githubcopilotconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/githubcopilot/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/provider/v1/providerv1connect"
 )
 
 type specs struct{}
@@ -36,7 +37,13 @@ func (specs) Specs() []provider.Spec {
 				Split: config.SplitArgs, Entry: &config.Entry{Noun: "argument"}, Advanced: true},
 		},
 		Account: []config.Setting{{Key: providerconfig.APIKeyField, Title: "GitHub token", About: "GitHub token with Copilot access.",
-			Help: "A GitHub token starts with gho_, github_pat_ or ghu_.", Default: "", Secret: true}},
+			Help: "A GitHub token starts with gho_, github_pat_ or ghu_.", Default: "", Secret: true, Custom: true,
+			Domain: &config.Domain{
+				Domain:  "providers",
+				Service: providerv1connect.ProviderServiceName,
+				RPCs:    []string{"List", "Connect", "KeepKey", "RemoveAccount"},
+				Label:   "Providers",
+			}}},
 		BaseURL:               base,
 		BaseURLEnv:            githubcopilotconfig.CopilotBaseURLEnv,
 		ModelsURL:             provider.ModelsURL(base),

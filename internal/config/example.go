@@ -47,7 +47,7 @@ func (c *Config) Example(global bool) ([]byte, error) {
 		fmt.Fprintf(&b, "\n# ============================================================\n# %s\n# ============================================================\n", heading)
 		for _, setting := range shown {
 			b.WriteString("\n")
-			for _, line := range setting.described() {
+			for _, line := range setting.described(EffectiveClients(section, setting)) {
 				b.WriteString("# ")
 				b.WriteString(line)
 				b.WriteString("\n")
@@ -66,14 +66,17 @@ func (c *Config) Example(global bool) ([]byte, error) {
 	return b.Bytes(), nil
 }
 
-// described formats a setting's description, options, constraints, and environment overrides as comment lines.
-func (s Setting) described() []string {
+// described formats a setting's description, client scope, options, constraints, and environment overrides as comment lines.
+func (s Setting) described(clients []string) []string {
 	lines := []string{s.Title}
 	if s.About != "" {
 		lines[0] += ": " + strs.Sentence(s.About)
 	}
 	if s.Help != "" {
 		lines = append(lines, s.Help)
+	}
+	if len(clients) > 0 {
+		lines = append(lines, "Applies to: "+strings.Join(clients, ", ")+".")
 	}
 	if s.Options != nil && (s.Kind() == Choice || s.Kind() == List) {
 		var values []string

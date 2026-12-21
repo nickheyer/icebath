@@ -1286,7 +1286,9 @@ func (x *Variable) GetSet() bool {
 	return false
 }
 
-// Reads a file permitted by manifest grants; expects a File reply.
+// Reads a file permitted by manifest grants, outside the profile's extension-state folder, where icebath keeps its own records about
+// extensions and which no grant reaches, however the path spells it (letter case and Unicode form are not told apart); expects a File
+// reply.
 type ReadFile struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Path          string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
@@ -1375,7 +1377,9 @@ func (x *File) GetData() []byte {
 	return nil
 }
 
-// Writes a file permitted by manifest grants; expects an empty reply.
+// Writes a file permitted by manifest grants, outside the profile's extension-state folder, where icebath keeps its own records about
+// extensions and which no grant reaches, however the path spells it (letter case and Unicode form are not told apart); expects an
+// empty reply.
 type WriteFile struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Path          string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
@@ -1428,7 +1432,9 @@ func (x *WriteFile) GetData() []byte {
 	return nil
 }
 
-// Lists entries in a directory permitted by manifest grants; expects a Folder reply.
+// Lists entries in a directory permitted by manifest grants, outside the profile's extension-state folder, where icebath keeps its own
+// records about extensions and which no grant reaches, however the path spells it (letter case and Unicode form are not told apart);
+// expects a Folder reply.
 type ListFolder struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Path          string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
@@ -1577,7 +1583,9 @@ func (x *FolderEntry) GetSize() int64 {
 	return 0
 }
 
-// Deletes a file permitted by manifest grants; expects an empty reply.
+// Deletes a file permitted by manifest grants, outside the profile's extension-state folder, where icebath keeps its own records about
+// extensions and which no grant reaches, however the path spells it (letter case and Unicode form are not told apart); expects an
+// empty reply.
 type RemoveFile struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Path          string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`

@@ -307,14 +307,6 @@ type Report struct {
 	Read time.Time
 }
 
-// Terminal reports whether any registrant provides terminal-local sections (Window) to expose to a remote server.
-func (s *Status) Terminal() bool {
-	return slices.ContainsFunc(s.all(), func(registrant Registrant) bool {
-		_, windows := registrant.(windowed)
-		return windows
-	})
-}
-
 // Join registers the Windows bridge used to fetch terminal-local sections from connected windows.
 // Must be called once before the first report.
 func (s *Status) Join(windows Windows) {

@@ -38,6 +38,8 @@ const (
 	ServerServiceActivityProcedure = "/icebath.server.v1.ServerService/Activity"
 	// ServerServiceViewersProcedure is the procedure name of the ServerService's Viewers RPC.
 	ServerServiceViewersProcedure = "/icebath.server.v1.ServerService/Viewers"
+	// ServerServiceBusyProcedure is the procedure name of the ServerService's Busy RPC.
+	ServerServiceBusyProcedure = "/icebath.server.v1.ServerService/Busy"
 	// ServerServiceHostingProcedure is the procedure name of the ServerService's Hosting RPC.
 	ServerServiceHostingProcedure = "/icebath.server.v1.ServerService/Hosting"
 )
@@ -92,6 +94,13 @@ var (
 			Procedure:  ServerServiceViewersProcedure,
 		}
 	})
+	serverServiceBusySpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_server_v1_server_proto.Services().ByName("ServerService").Methods().ByName("Busy"),
+			Procedure:  ServerServiceBusyProcedure,
+		}
+	})
 	serverServiceHostingSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
 			StreamType: connect.StreamTypeServer,
@@ -117,6 +126,9 @@ type ServerServiceClient interface {
 	Activity(context.Context, *v1.ActivityRequest) (*v1.ActivityResponse, error)
 	// Lists the clients showing a session right now and how recently the user used each of them.
 	Viewers(context.Context, *v1.ViewersRequest) (*v1.ViewersResponse, error)
+	// Reports the running work the caller may see on this server: sessions working, sessions waiting for the user, subagents
+	// running, and whether a profile folder is locked. A client checks it before it leaves for another server.
+	Busy(context.Context, *v1.BusyRequest) (*v1.BusyResponse, error)
 	// Streams which process hosts the settings folder this connection reaches, and ends with a last event once that process stops
 	// hosting it, so a terminal on the same computer attaches to the next host or hosts the folder itself instead of talking to a
 	// process that is gone.
@@ -165,6 +177,9 @@ type ServerServiceHandler interface {
 	Activity(context.Context, *v1.ActivityRequest) (*v1.ActivityResponse, error)
 	// Lists the clients showing a session right now and how recently the user used each of them.
 	Viewers(context.Context, *v1.ViewersRequest) (*v1.ViewersResponse, error)
+	// Reports the running work the caller may see on this server: sessions working, sessions waiting for the user, subagents
+	// running, and whether a profile folder is locked. A client checks it before it leaves for another server.
+	Busy(context.Context, *v1.BusyRequest) (*v1.BusyResponse, error)
 	// Streams which process hosts the settings folder this connection reaches, and ends with a last event once that process stops
 	// hosting it, so a terminal on the same computer attaches to the next host or hosts the folder itself instead of talking to a
 	// process that is gone.
@@ -183,6 +198,7 @@ func RegisterServerServiceHandler(server *connect.Server, svc ServerServiceHandl
 		connect.Method{Spec: serverServiceHelloSpec(), Handler: adapter.hello},
 		connect.Method{Spec: serverServiceActivitySpec(), Handler: adapter.activity},
 		connect.Method{Spec: serverServiceViewersSpec(), Handler: adapter.viewers},
+		connect.Method{Spec: serverServiceBusySpec(), Handler: adapter.busy},
 		connect.Method{Spec: serverServiceHostingSpec(), Handler: adapter.hosting},
 	)
 }
@@ -231,6 +247,10 @@ func (UnimplementedServerServiceHandler) Activity(context.Context, *v1.ActivityR
 
 func (UnimplementedServerServiceHandler) Viewers(context.Context, *v1.ViewersRequest) (*v1.ViewersResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.server.v1.ServerService.Viewers is not implemented")
+}
+
+func (UnimplementedServerServiceHandler) Busy(context.Context, *v1.BusyRequest) (*v1.BusyResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.server.v1.ServerService.Busy is not implemented")
 }
 
 func (UnimplementedServerServiceHandler) Hosting(context.Context, *v1.HostingRequest, ServerServiceHostingServerStream) error {
@@ -292,6 +312,14 @@ func (c *serverServiceClient) Activity(ctx context.Context, req *v1.ActivityRequ
 func (c *serverServiceClient) Viewers(ctx context.Context, req *v1.ViewersRequest) (*v1.ViewersResponse, error) {
 	var res v1.ViewersResponse
 	if err := c.client.CallUnary(ctx, serverServiceViewersSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *serverServiceClient) Busy(ctx context.Context, req *v1.BusyRequest) (*v1.BusyResponse, error) {
+	var res v1.BusyResponse
+	if err := c.client.CallUnary(ctx, serverServiceBusySpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -385,6 +413,18 @@ func (h serverServiceHandler) viewers(ctx context.Context, _ connect.Spec, strea
 		return err
 	}
 	res, err := h.svc.Viewers(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h serverServiceHandler) busy(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.BusyRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Busy(ctx, &req)
 	if err != nil {
 		return err
 	}

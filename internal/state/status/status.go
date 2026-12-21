@@ -13,8 +13,10 @@ type report struct {
 	state *state.State
 }
 
-func Register(host *status.Status, st *state.State) {
-	host.Register(report{state: st})
+func Register(host *status.Status, st *state.State) status.Registrant {
+	told := report{state: st}
+	host.Register(told)
+	return told
 }
 
 // Sections reports the profile's configured server and any fallback to the built-in server.

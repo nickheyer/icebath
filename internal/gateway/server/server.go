@@ -24,6 +24,7 @@ type host interface {
 	Platform(cfg *config.Config, name string) (gateway.Platform, bool)
 	Keep()
 	PlacesOf(ctx context.Context, profile string, platform gateway.Platform) []gateway.Place
+	Places(ctx context.Context, profile string) []gateway.Place
 	ServesSessionsOnly() bool
 }
 
@@ -38,6 +39,14 @@ func Register(host *server.Server, cfg *config.Config, gw *gateway.Gateway) {
 
 func (s *service) Mount(services *connect.Server) {
 	gatewayv1connect.RegisterGatewayServiceHandler(services, s)
+}
+
+// Guards holds turning a chat app on or off to callers that may lower a protection: Turn writes the chat app's enabled setting, which
+// a ConfigService write of the same setting needs that standing for, and a chat app turned on lets remote senders reach the agent.
+func (s *service) Guards() map[string]string {
+	return map[string]string{
+		gatewayv1connect.GatewayServiceTurnProcedure: server.CanLower,
+	}
 }
 
 // state maps a gateway status to its protobuf State.

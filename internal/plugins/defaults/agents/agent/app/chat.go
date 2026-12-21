@@ -26,6 +26,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/app"
 	configapp "github.com/nickheyer/icebath/v2/internal/config/app"
+	extensionsapp "github.com/nickheyer/icebath/v2/internal/extensions/app"
 	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
 	agentfailure "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/failure"
 	"github.com/nickheyer/icebath/v2/internal/profile"
@@ -33,6 +34,7 @@ import (
 	providerapp "github.com/nickheyer/icebath/v2/internal/provider/app"
 	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
+	"github.com/nickheyer/icebath/v2/internal/slash"
 	terminalconfig "github.com/nickheyer/icebath/v2/internal/terminal/config"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	toolsapp "github.com/nickheyer/icebath/v2/internal/tools/app"
@@ -163,6 +165,8 @@ type chat struct {
 	epoch     int
 	stop      context.CancelFunc
 	watchDone chan struct{}
+	// Transcript size reported to the server (size.go).
+	size sizing
 	// Selected rewind target for editing an earlier message, and timestamp of the last Esc press.
 	editing *rewinding
 	// Queued message ID currently being edited in the composer.
@@ -173,6 +177,8 @@ type chat struct {
 
 	log   transcript
 	folds map[string]bool
+	// extMsgs maps "<extension>\x00<id>" to aside indices in log.asides for in-place extension message edits.
+	extMsgs map[string]int
 	// Cached full tool output files keyed by path.
 	keptFiles map[string]*keptFile
 	expanded  bool
@@ -572,7 +578,7 @@ func (c *chat) opening() string {
 	}
 	for ; c.scanned < len(entries); c.scanned++ {
 		m := entries[c.scanned].message
-		if m.GetRole() == sessionsv1.Role_ROLE_USER && !m.GetSummary() && !m.GetRemoved() && m.GetDisplay() != "hidden" {
+		if prompted(m) && !m.GetSummary() && !m.GetRemoved() {
 			if text := cmp.Or(safeLine(m.GetShown()), safeLine(m.GetText())); text != "" {
 				c.first = text
 				break
@@ -1133,8 +1139,12 @@ func sameLooks(before, after map[string]*toolsv1.Tool) bool {
 	}
 	for name, tool := range after {
 		was, ok := before[name]
-		if !ok || was.GetTitle() != tool.GetTitle() || was.GetIcon() != tool.GetIcon() || was.GetSubject() != tool.GetSubject() ||
-			was.GetView() != tool.GetView() {
+		if !ok || was.GetTitle() != tool.GetTitle() {
+			return false
+		}
+		wd, td := was.GetDisplay(), tool.GetDisplay()
+		if wd.GetIcon() != td.GetIcon() || wd.GetViewKind() != td.GetViewKind() || wd.GetViewHint() != td.GetViewHint() ||
+			wd.GetSubjectArg() != td.GetSubjectArg() || wd.GetLatestOnly() != td.GetLatestOnly() || wd.GetCarriesTasks() != td.GetCarriesTasks() {
 			return false
 		}
 	}
@@ -1282,6 +1292,12 @@ func (c *chat) Update(msg tea.Msg) (wm.Card, tea.Cmd) {
 		if c.stop != nil {
 			c.stop()
 		}
+		if c.size.stop != nil {
+			c.size.stop()
+		}
+		// Forget the laid-out size, so a stream batch or a size ask that reaches the loop after the close reports nothing for a window
+		// that is gone.
+		c.size.wide, c.size.tall = 0, 0
 		c.stopLine()
 		return c, c.desk.closed(c)
 	case wm.FocusMsg:
@@ -1813,6 +1829,7 @@ func (c *chat) View(w, h int) string {
 	c.flank(w, c.rows)
 	wide, tall := w-c.flanked.gutter, c.rows-c.flanked.band
 	c.wide = wide
+	c.measured(wide, tall)
 	// Shrink visible transcript height to stay above any attached modal sheet.
 	c.shown = max(tall-c.kit.WM.SheetRows(c, w, h), 1)
 	c.intro.drawn = false
@@ -1976,8 +1993,15 @@ func (c *chat) submit(text string) tea.Cmd {
 	return c.send(text)
 }
 
-// send dispatches a user message or unknown slash command to the server.
+// send dispatches a user message or slash command to the server.
 func (c *chat) send(text string) tea.Cmd {
+	// Only the server's listing says whether a command runs without a session. This app's own commands and screens are listed in its
+	// catalog without that fact, and one that hands its line on, as /model does with an argument, reaches here as a server command.
+	if c.id == "" && !c.starting && strings.HasPrefix(strings.TrimSpace(text), "/") {
+		if cmd, ok := c.serverCommand(text); ok && !cmd.GetNeedsSession() && !cmd.GetSkill() {
+			return c.runCommand(text)
+		}
+	}
 	// Writing to this session claims local terminal ownership.
 	request := &agentv1.SendRequest{Text: text, Voice: c.voiced, Surface: "tui", Media: c.images, Shown: c.typedAs}
 	if _, command := c.command(text); !command {
@@ -1992,6 +2016,189 @@ func (c *chat) send(text string) tea.Cmd {
 		}
 	}
 	return c.post(request)
+}
+
+// serverCommand returns the command the server listed under the slash word text starts with, by its name or one of its aliases, found
+// the way the server finds the command a line names (slash.Find): in other letter case, or with "_" for "-", too.
+func (c *chat) serverCommand(text string) (*slashv1.Command, bool) {
+	word, _, _ := slash.Split(strings.TrimSpace(text))
+	name, ok := strings.CutPrefix(word, "/")
+	if !ok || name == "" {
+		return nil, false
+	}
+	listed := make([]slash.Command, len(c.commands))
+	for i, command := range c.commands {
+		listed[i] = slash.Command{Name: command.GetName(), Aliases: command.GetAliases()}
+	}
+	if at := slash.Find(listed, name); at >= 0 {
+		return c.commands[at], true
+	}
+	return nil, false
+}
+
+// runCommand runs a sessionless slash command through AgentService.Command and handles its output and UiAction.
+func (c *chat) runCommand(text string) tea.Cmd {
+	if c.readOnly() {
+		c.log.note(c.runBy())
+		return nil
+	}
+	epoch, on, dir := c.epoch, c.on(), c.kit.Env.WorkDir()
+	var known []string
+	for _, cmd := range c.catalog() {
+		known = append(known, cmd.GetName())
+		known = append(known, cmd.GetAliases()...)
+	}
+	running := c.await("Running command...")
+	return tui.Async(func() func() tea.Cmd {
+		response, err := c.desk.agents.Command(c.kit.Env.Ctx, &agentv1.CommandRequest{
+			Profile: on,
+			Folder:  dir,
+			Line:    text,
+			Surface: "tui",
+			Known:   known,
+		})
+		return func() tea.Cmd {
+			running()
+			if epoch != c.epoch {
+				return nil
+			}
+			if err != nil {
+				said := unsent(err)
+				if refused, ok := refusal(err); ok {
+					said = refused
+				}
+				return c.sentBack(said, text)
+			}
+			actionCmd, handled := c.handleUiAction(response.GetUiAction())
+			if output := strings.TrimSpace(response.GetOutput()); output != "" && !handled {
+				c.log.note(safe(output))
+			}
+			return actionCmd
+		}
+	})
+}
+
+// handleUiAction opens the view, settings section or setting a command asked for, or performs the client action it named, and
+// reports whether it did. A command's text answer is complete without the action, so the caller shows the text when it did not.
+func (c *chat) handleUiAction(action *slashv1.UiAction) (tea.Cmd, bool) {
+	if action == nil {
+		return nil, false
+	}
+	target := strings.TrimSpace(action.GetTarget())
+	arg := strings.TrimSpace(action.GetArgument())
+	scoped := func() string {
+		if strings.HasPrefix(arg, "@") {
+			return arg
+		}
+		return profile.Join(c.menuProfile(), arg)
+	}
+	switch action.GetKind() {
+	case slashv1.UiActionKind_UI_ACTION_KIND_OPEN_VIEW:
+		if target == "" {
+			break
+		}
+		switch strings.ToLower(target) {
+		case "model", "models":
+			return c.model(arg)
+		case "queue":
+			return c.queue(arg)
+		case "subagents", "agents":
+			if c.id != "" {
+				return c.agents(arg)
+			}
+			return c.kit.Open(subagentScreen, scoped()), true
+		case "resume":
+			// The view of /resume and /branch opens the session its argument names, or lists the sessions when it names none.
+			return c.resume(arg)
+		}
+		open := func(screen tui.Screen) tea.Cmd {
+			// An extension widget gets the argument as it was typed, the way typing its command hands it over: a profile in front
+			// would reach the extension as part of its argument.
+			if extensionsapp.Widget(screen.ID) {
+				return c.kit.Open(screen.ID, arg)
+			}
+			return c.kit.Open(screen.ID, scoped())
+		}
+		for _, screen := range c.kit.Screens() {
+			if strings.EqualFold(screen.ID, target) {
+				return open(screen), true
+			}
+		}
+		// The server names a view by the name of the command that owns it, and this app may open that view under one of the
+		// command's aliases, as /proxy opens the view of /egress.
+		for _, name := range c.viewNames(target) {
+			for _, screen := range c.kit.Screens() {
+				if strings.EqualFold(screen.ID, name) ||
+					slices.ContainsFunc(slices.Concat(screen.Slash, screen.Aliases), func(word string) bool { return strings.EqualFold(word, name) }) {
+					return open(screen), true
+				}
+			}
+		}
+	case slashv1.UiActionKind_UI_ACTION_KIND_OPEN_AREA:
+		if target == "" {
+			break
+		}
+		if strings.EqualFold(target, "tools.mcp") {
+			for _, screen := range c.kit.Screens() {
+				if screen.ID == "mcp" {
+					return c.kit.Open(screen.ID, scoped()), true
+				}
+			}
+		}
+		for _, screen := range c.kit.Screens() {
+			if screen.Area != "" && strings.EqualFold(screen.Area, target) {
+				return c.kit.Open(screen.ID, scoped()), true
+			}
+		}
+		return c.kit.Open(configapp.Settings, profile.Join(c.menuProfile(), target)), true
+	case slashv1.UiActionKind_UI_ACTION_KIND_OPEN_SETTING:
+		if target != "" {
+			return configapp.Alone(c.kit, c.desk.settings, c.menuProfile(), target), true
+		}
+	case slashv1.UiActionKind_UI_ACTION_KIND_CLIENT_ACTION:
+		if target == "" {
+			break
+		}
+		line := "/" + strings.TrimPrefix(target, "/")
+		if arg != "" {
+			line += " " + arg
+		}
+		// A detail level for one session belongs to the window that sent the command, which the answer may reach after another
+		// window took the focus.
+		if strings.EqualFold(strings.TrimPrefix(target, "/"), "detail") {
+			return c.desk.detailFor(c.kit, c, line, arg), true
+		}
+		if cmd, ok := c.local(line); ok {
+			return cmd, true
+		}
+		if cmd, ok := c.kit.Slash(line); ok {
+			return cmd, true
+		}
+		for _, screen := range c.kit.Screens() {
+			if strings.EqualFold(screen.ID, target) || (screen.Command != "" && strings.EqualFold(screen.Command, target)) {
+				return c.kit.Open(screen.ID, scoped()), true
+			}
+		}
+	}
+	return nil, false
+}
+
+// viewNames returns the words a view named target opens under: target itself first, then the name and aliases of the listed command
+// that target names, in listing order.
+func (c *chat) viewNames(target string) []string {
+	names := []string{target}
+	for _, command := range c.commands {
+		words := slices.Concat([]string{command.GetName()}, command.GetAliases())
+		if !slices.ContainsFunc(words, func(word string) bool { return strings.EqualFold(word, target) }) {
+			continue
+		}
+		for _, word := range words {
+			if !slices.ContainsFunc(names, func(name string) bool { return strings.EqualFold(name, word) }) {
+				names = append(names, word)
+			}
+		}
+	}
+	return names
 }
 
 func (c *chat) post(request *agentv1.SendRequest) tea.Cmd {
@@ -2033,12 +2240,13 @@ func (c *chat) post(request *agentv1.SendRequest) tea.Cmd {
 				request.ClientEnv, request.ClientHost = c.desk.shell(ctx, profile)
 			}
 		}
+		var sendResp *agentv1.SendResponse
 		if err == nil {
 			request.SessionId, request.Profile = id, on
 			if !c.desk.told(id) {
 				request.Launch = c.desk.asked.Launch()
 			}
-			_, err = c.desk.agents.Send(ctx, request)
+			sendResp, err = c.desk.agents.Send(ctx, request)
 		}
 		if err == nil {
 			// Track the session so exit hooks run when icebath quits.
@@ -2088,6 +2296,10 @@ func (c *chat) post(request *agentv1.SendRequest) tea.Cmd {
 					said = refused
 				}
 				cmds = append(cmds, c.sentBack(said, text))
+			case sendResp.GetUiAction() != nil:
+				if actionCmd, _ := c.handleUiAction(sendResp.GetUiAction()); actionCmd != nil {
+					cmds = append(cmds, actionCmd)
+				}
 			}
 			waiting := c.waiting
 			c.waiting = nil
@@ -2590,6 +2802,8 @@ func (c *chat) intake(epoch int, box *inbox) tea.Cmd {
 		cmds = append(cmds, c.dropped(epoch, err))
 		inward = false
 	}
+	// The events may have opened the session or handed it to this window, which then owes the server its size.
+	cmds = append(cmds, c.resize())
 	// Repaint all cards when an event updates shared session state.
 	if !inward {
 		c.kit.WM.Repaint()
@@ -2601,7 +2815,7 @@ func (c *chat) intake(epoch int, box *inbox) tea.Cmd {
 func within(response *agentv1.WatchResponse) bool {
 	switch response.GetEvent().(type) {
 	case *agentv1.WatchResponse_Delta, *agentv1.WatchResponse_Progress, *agentv1.WatchResponse_Activity, *agentv1.WatchResponse_Message,
-		*agentv1.WatchResponse_Notice, *agentv1.WatchResponse_Stopped:
+		*agentv1.WatchResponse_Notice, *agentv1.WatchResponse_Stopped, *agentv1.WatchResponse_ExtensionEvent:
 		return true
 	}
 	return false
@@ -2657,6 +2871,9 @@ func (c *chat) received(epoch int, response *agentv1.WatchResponse, replay, open
 	mine := !c.readOnly()
 	name := c.Title()
 	taken := c.log.apply(response)
+	if ext := response.GetExtensionEvent(); ext != nil {
+		c.applyExtensionEvent(ext)
+	}
 	c.noted(response, replay || opening, busy)
 	var cmds []tea.Cmd
 	if state := response.GetState(); state != nil {
@@ -2798,6 +3015,56 @@ func (c *chat) received(epoch int, response *agentv1.WatchResponse, replay, open
 		}
 	}
 	return tea.Batch(append(cmds, kept, c.ask(), c.inquire(), c.moved(), c.relocated())...)
+}
+
+// applyExtensionEvent renders <extension>.message events with in-place edits and leaves unknown events silent. An edit replaces the
+// text where the message stands, however it arrives, so the notes after it keep their places.
+func (c *chat) applyExtensionEvent(event *agentv1.ExtensionEvent) {
+	if event == nil {
+		return
+	}
+	isMessage := event.GetEvent() == "message" || strings.HasSuffix(event.GetName(), ".message")
+	if !isMessage {
+		return
+	}
+	ext := strings.TrimSpace(event.GetExtension())
+	if ext == "" {
+		ext = strings.TrimSuffix(strings.TrimSpace(event.GetName()), ".message")
+	}
+	fields := event.GetPayload().GetFields()
+	id := strings.TrimSpace(fields["id"].GetStringValue())
+	text := fields["text"].GetStringValue()
+	edited := fields["edited"].GetBoolValue()
+	if strings.TrimSpace(text) == "" && !edited {
+		return
+	}
+	header := cmp.Or(safeLine(ext), "Extension")
+	if edited {
+		header += " (edited)"
+	}
+	body := strings.TrimSpace(safe(text))
+	formatted := "**" + header + "**"
+	if body != "" {
+		formatted += "\n\n" + body
+	}
+	key := ext + "\x00" + id
+	if id != "" {
+		if idx, ok := c.extMsgs[key]; ok && idx >= 0 && idx < len(c.log.asides) {
+			c.log.asides[idx].text = formatted
+			if c.painted.stale == nil {
+				c.painted.stale = map[part]bool{}
+			}
+			c.painted.stale[part{kind: partAside, index: idx}] = true
+			return
+		}
+	}
+	c.log.note(formatted)
+	if id != "" {
+		if c.extMsgs == nil {
+			c.extMsgs = map[string]int{}
+		}
+		c.extMsgs[key] = len(c.log.asides) - 1
+	}
 }
 
 // dropped handles Watch stream termination and schedules reconnection with exponential backoff.

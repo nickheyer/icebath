@@ -17,16 +17,24 @@ import (
 type service struct {
 	config   *config.Config
 	terminal *terminal.Terminal
+	windows  *server.Windows
 }
 
 func Register(host *server.Server, cfg *config.Config, t *terminal.Terminal) {
-	host.Register(&service{config: cfg, terminal: t})
+	host.Register(&service{config: cfg, terminal: t, windows: host.Windows})
 }
 
 func (s *service) Mount(services *connect.Server) {
 	terminalv1connect.RegisterProcessServiceHandler(services, s)
 	terminalv1connect.RegisterBackendServiceHandler(services, s)
 	terminalv1connect.RegisterSudoServiceHandler(services, s)
+}
+
+// Guards keeps choosing where commands run to the user, as writing the same setting through ConfigService.Set is: it moves the agent's
+// commands into or out of a sandbox, which decides what they can reach and which approval rules apply. An agent process never calls it,
+// and a program nothing shows to be the user's waits for the user's word.
+func (s *service) Guards() map[string]string {
+	return map[string]string{terminalv1connect.BackendServiceUseProcedure: server.CanLower}
 }
 
 // List returns processes belonging to the requested profile (or the active/window profile when omitted), excluding processes from other profiles even within the same session.

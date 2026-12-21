@@ -33,6 +33,15 @@ func (s *service) Mount(services *connect.Server) {
 	memoryv1connect.RegisterMemoryServiceHandler(services, s)
 }
 
+// Guards holds choosing the memory service to callers that may lower a protection, as writing the same settings through
+// ConfigService.Set is: Setup saves the memory service and its keys, which decide where the agent's notes go, and can install the
+// service's program.
+func (s *service) Guards() map[string]string {
+	return map[string]string{
+		memoryv1connect.MemoryServiceSetupProcedure: server.CanLower,
+	}
+}
+
 // answer formats a Store result into a ChangeResponse or a FailedPrecondition RPC error.
 func answer(result memory.Result, done string) (*memoryv1.ChangeResponse, error) {
 	switch {

@@ -17,7 +17,6 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
-	"github.com/nickheyer/icebath/v2/pkg/ui/toggle"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
@@ -44,7 +43,7 @@ func (s *switches) screens() []tui.Screen {
 			Short:   "Change mouse tracking",
 			Slash:   []string{"mouse"},
 			Aliases: []string{"scroll"},
-			Usage:   "[" + strings.Join(toggle.MouseWords, "|") + "]",
+			Usage:   "[" + strings.Join(display.MouseWords, "|") + "]",
 			Open:    s.turnMouse,
 			Follows: map[string]func(*tui.Kit, string) tea.Cmd{
 				appconfig.Tracking: func(kit *tui.Kit, value string) tea.Cmd {
@@ -95,9 +94,9 @@ func (s *switches) track(kit *tui.Kit) tea.Cmd {
 
 // turnMouse handles /mouse [mode], persisting and announcing the selected tracking mode.
 func (s *switches) turnMouse(kit *tui.Kit, argument string) tea.Cmd {
-	next, ok := toggle.Mouse(argument, cmp.Or(s.mouse, display.MouseClicks))
+	next, ok := display.Mouse(argument, cmp.Or(s.mouse, display.MouseClicks))
 	if !ok {
-		return kit.WM.Toast("Invalid mouse mode "+strings.TrimSpace(argument)+". Use "+strs.Or(toggle.MouseWords)+".", wm.Warn,
+		return kit.WM.Toast("Invalid mouse mode "+strings.TrimSpace(argument)+". Use "+strs.Or(display.MouseWords)+".", wm.Warn,
 			wm.DefaultToastTTL)
 	}
 	msg := "Mouse tracking set to " + mouseLabels()[next] + "."
@@ -109,7 +108,7 @@ func (s *switches) turnMouse(kit *tui.Kit, argument string) tea.Cmd {
 
 // turnIndicator handles /indicator [style], cycling or setting the spinner style globally.
 func (s *switches) turnIndicator(kit *tui.Kit, argument string) tea.Cmd {
-	next, ok := toggle.Indicator(argument, cmp.Or(kit.Indicator(), display.IndicatorUnicode))
+	next, ok := display.Indicator(argument, cmp.Or(kit.Indicator(), display.IndicatorUnicode))
 	if !ok {
 		return kit.WM.Toast("Invalid busy indicator "+strings.TrimSpace(argument)+". Use "+strs.Or(display.Indicators)+".", wm.Warn,
 			wm.DefaultToastTTL)

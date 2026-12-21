@@ -6,12 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"os"
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"connectrpc.com/connect/v2"
 	"github.com/spf13/cobra"
@@ -34,7 +32,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
-// auth stores the terminal writers, RPC clients, and sign-in handlers for an auth command.
+// auth stores the terminal writers and RPC clients for an auth command.
 type auth struct {
 	ctx      context.Context
 	console  *cli.Console
@@ -42,12 +40,26 @@ type auth struct {
 	errw     io.Writer
 	service  providerv1connect.ProviderServiceClient
 	settings configv1connect.ConfigServiceClient
-	signins  []credentials.SignIn
 	// Profile from -p (empty uses the server's active profile).
 	profile string
-	// Looks up an environment variable for a profile during terminal sign-in.
-	getenv func(profile, name string) string
+	// methods holds the sign-in methods the server lists, once asked is true.
+	methods []*providerv1.SignInMethod
+	asked   bool
 }
+
+// signIns returns the sign-in methods the server runs or describes, for every provider kind, read once for the command.
+func (a *auth) signIns() []*providerv1.SignInMethod {
+	if !a.asked {
+		a.asked = true
+		if listed, err := a.service.SignInMethods(a.ctx, &providerv1.SignInMethodsRequest{Profile: a.profile}); err == nil {
+			a.methods = listed.GetMethods()
+		}
+	}
+	return a.methods
+}
+
+// safe strips escapes, control characters, and hidden runes from text the server sent before it is printed.
+func safe(text string) string { return term.CleanText(text) }
 
 // fail prints the error message to stderr and exits with status 1.
 func (a *auth) fail(format string, args ...any) error {
@@ -60,11 +72,11 @@ func (a *auth) say(format string, args ...any) {
 	fmt.Fprintf(a.out, format+"\n", args...)
 }
 
-func authCommands(conn *connect.Client, signins *SignIns) []*cobra.Command {
+func authCommands(conn *connect.Client) []*cobra.Command {
 	with := func(cmd *cobra.Command) *auth {
 		return &auth{ctx: cmd.Context(), console: cli.NewConsole(cmd), out: cmd.OutOrStdout(), errw: cmd.ErrOrStderr(),
-			service: providerv1connect.NewProviderServiceClient(conn), settings: configv1connect.NewConfigServiceClient(conn), signins: signins.SignIns(),
-			profile: client.WindowOf(cmd.Context()).Profile(), getenv: signins.Getenv}
+			service: providerv1connect.NewProviderServiceClient(conn), settings: configv1connect.NewConfigServiceClient(conn),
+			profile: client.WindowOf(cmd.Context()).Profile()}
 	}
 	run := func(do func(a *auth, args []string) error) func(*cobra.Command, []string) error {
 		return func(cmd *cobra.Command, args []string) error { return do(with(cmd), args) }
@@ -75,10 +87,18 @@ func authCommands(conn *connect.Client, signins *SignIns) []*cobra.Command {
 		Args: cobra.NoArgs, RunE: run(func(a *auth, _ []string) error { return a.interactive() })}
 
 	var add adding
-	addCmd := &cobra.Command{Use: "add <provider>", Short: "Add a provider account", Long: addHelp(signins.SignIns()),
+	addCmd := &cobra.Command{Use: "add <provider>", Short: "Add a provider account", Long: addHelp(nil),
 		Example: "  icebath auth add <provider>\n  icebath auth add <provider> --type api-key --name work",
 		Args:    cobra.ExactArgs(1),
 		RunE:    run(func(a *auth, args []string) error { return a.add(args[0], add) })}
+	// The help names the provider kinds whose sign-in has a browser variant, which the server lists.
+	plain := addCmd.HelpFunc()
+	addCmd.SetHelpFunc(func(cmd *cobra.Command, args []string) {
+		if cmd.Context() != nil {
+			cmd.Long = addHelp(with(cmd).signIns())
+		}
+		plain(cmd, args)
+	})
 	flags := addCmd.Flags()
 	flags.StringVar(&add.kind, "type", "", "Authentication method: oauth or api-key")
 	flags.StringVar(&add.name, "name", "", "Account name for a new account, or an existing account to re-authenticate")
@@ -181,15 +201,16 @@ func third(args []string) string {
 	return ""
 }
 
-// addHelp builds the long help text for auth add, including plugin-specific browser flow notes.
-func addHelp(ways []credentials.SignIn) string {
+// addHelp builds the long help text for auth add, with a note for each provider kind whose sign-in has a browser variant.
+func addHelp(ways []*providerv1.SignInMethod) string {
 	help := "Adds an account via OAuth sign-in or an API key, prompting for any omitted flags. Without --name, the account uses " +
 		"the signed-in identity or \"API key\" for the first key. Passing an existing account's --name re-authenticates that account. " +
 		"--priority sets its position in the try order (defaulting to last)."
 	var flows []string
 	for _, way := range ways {
-		if way.Browser != "" {
-			flows = append(flows, "  "+way.Spec+": "+way.Browser)
+		if note := "  " + safe(way.GetSpec()) + ": " + safe(way.GetBrowser()); way.GetBrowser() != "" && way.GetThrough() == "" &&
+			!slices.Contains(flows, note) {
+			flows = append(flows, note)
 		}
 	}
 	if len(flows) == 0 {
@@ -205,8 +226,6 @@ type adding struct {
 	priority            int
 	noBrowser, browser  bool
 	timeout             float64
-	// Sign-in options passed when authenticating through another provider kind's sign-in.
-	options map[string]string
 }
 
 // state fetches the profile's configured providers and available provider kinds.
@@ -369,35 +388,46 @@ func target(p *providerv1.Provider, raw string) (int, login, string) {
 	return 0, login{}, fmt.Sprintf("%s has no account named %q. Run `icebath auth list %s` to list accounts.", p.GetName(), raw, p.GetName())
 }
 
-// set updates a profile setting, or resets it to its default when value is nil.
-func (a *auth) set(key string, value any) error {
-	text := "null"
-	if value != nil {
-		encoded, err := yaml.Marshal(value)
-		if err != nil {
-			return err
-		}
-		text = strings.TrimSuffix(string(encoded), "\n")
+// remote reports whether sign-in callbacks cannot rely on a browser on the server host.
+func (a *auth) remote() bool {
+	if credentials.Remote() {
+		return true
 	}
-	_, err := a.settings.Set(a.ctx, &configv1.SetRequest{Profile: a.profile, Key: key, Value: text})
-	return err
+	if cli.OwnServer(a.ctx) {
+		return false
+	}
+	files, err := a.settings.Files(a.ctx, &configv1.FilesRequest{Profile: a.profile})
+	if err != nil {
+		return false
+	}
+	if host, err := os.Hostname(); err == nil && host != "" && files.GetHost() != "" && !strings.EqualFold(files.GetHost(), host) {
+		return true
+	}
+	return false
 }
 
-// values reads the provider's settings from the profile, keyed without the section prefix.
-func (a *auth) values(p *providerv1.Provider) map[string]string {
-	values := map[string]string{}
-	listed, err := a.settings.List(a.ctx, &configv1.ListRequest{Profile: a.profile})
-	if err != nil {
-		return values
-	}
-	prefix := p.GetSection() + "."
-	for _, setting := range listed.GetSettings() {
-		if name, ok := strings.CutPrefix(setting.GetKey(), prefix); ok && !strings.Contains(name, ".") {
-			values[name] = setting.GetValue()
+// method returns the sign-in the server runs for kind under asked (its type, name, or title): one of the kind's own, or with through
+// one the kind reaches through another kind's sign-in. Nil when there is none.
+func (a *auth) method(kind, asked string, through bool) *providerv1.SignInMethod {
+	for _, m := range a.signIns() {
+		if m.GetSpec() != kind || m.GetOutside() || (m.GetThrough() != "") != through {
+			continue
+		}
+		for _, name := range []string{m.GetType(), m.GetName(), m.GetTitle()} {
+			if strings.EqualFold(strings.TrimSpace(name), asked) {
+				return m
+			}
 		}
 	}
-	return values
+	return nil
 }
+
+// unsigned is a sign-in the server ended without an account, with what it said to tell the user.
+type unsigned struct {
+	step *providerv1.SignInStep
+}
+
+func (e *unsigned) Error() string { return e.step.GetError() }
 
 // add signs in a new account or re-authenticates an existing account matching --name.
 func (a *auth) add(name string, opts adding) error {
@@ -414,80 +444,99 @@ func (a *auth) add(name string, opts adding) error {
 		asked = credentials.APIKey
 	case "", credentials.OAuth, credentials.APIKey:
 	default:
-		if a.way(spec.GetName(), asked) == nil {
+		if a.method(spec.GetName(), asked, false) == nil {
 			return a.fail("--type takes oauth or api-key, not %q.", opts.kind)
 		}
 	}
-	way := a.way(spec.GetName(), credentials.OAuth)
+	oauth := a.method(spec.GetName(), credentials.OAuth, false)
 	if asked == "" {
 		asked = credentials.APIKey
-		if strings.TrimSpace(opts.key) == "" && way != nil && spec.GetSignsIn() && (!way.Attended || a.console.Interactive()) {
+		if strings.TrimSpace(opts.key) == "" && oauth != nil && spec.GetSignsIn() && (!oauth.GetAttended() || a.console.Interactive()) {
 			asked = credentials.OAuth
 		}
-		if !spec.GetKeyed() && way != nil {
+		if !spec.GetKeyed() && oauth != nil {
 			asked = credentials.OAuth
 		}
 	}
-	if asked == credentials.OAuth && way == nil {
-		through, options := a.through(spec.GetName())
-		if through == nil {
-			return a.fail("%s", a.noSignIn(spec.GetName()))
+	// The kind the sign-in is started for, which stays the one asked for when it signs in through another kind.
+	started := spec.GetName()
+	chosen := a.method(started, asked, false)
+	if asked == credentials.OAuth && chosen == nil {
+		if chosen = a.method(started, credentials.OAuth, true); chosen == nil {
+			return a.fail("%s", a.noSignIn(started))
 		}
-		a.say("%s signs in through %s. Starting that sign-in flow.", spec.GetName(), through.Spec)
-		opts.options = options
-		return a.add(through.Spec, opts)
-	}
-	if found == nil {
-		added, err := a.service.Add(a.ctx, &providerv1.AddRequest{Profile: a.profile, Spec: spec.GetName()})
-		if err != nil {
-			return a.fail("%s", rpcerr.Reason(a.ctx, err))
+		// The account belongs to the kind the sign-in is of, so that kind's provider is the one looked at from here on.
+		a.say("%s signs in through %s. Starting that sign-in flow.", started, chosen.GetThrough())
+		if found, spec, specs, err = a.find(chosen.GetThrough()); err != nil {
+			return err
 		}
-		found = added.GetProvider()
+		if spec == nil {
+			return a.unknown(chosen.GetThrough(), specs)
+		}
 	}
 	title := strings.TrimSpace(opts.name)
 	var again *providerv1.Account
-	if title != "" {
+	if title != "" && found != nil {
 		if index, row, _ := target(found, title); index > 0 && row.account != nil {
 			again, title = row.account, ""
 		}
 	}
 	previous := found.GetAccount()
-	var signed credentials.Signed
-	chosen := a.way(spec.GetName(), asked)
+	label := cmp.Or(found.GetDisplayName(), spec.GetDisplayName(), spec.GetName())
+	var account *providerv1.Account
 	if chosen != nil {
-		signed, err = a.signIn(found, chosen, opts)
+		// The server runs the sign-in and saves the account, adding the provider when the profile has none of the kind.
+		last, err := a.signIn(found, started, chosen.GetName(), again.GetName(), title, opts)
+		if err != nil {
+			return a.ended(err, label)
+		}
+		a.warnSame(found, spec, last, chosen)
+		found, account = last.GetProvider(), last.GetAccount()
 	} else {
-		signed, title, err = a.key(found, opts, title, again != nil)
-	}
-	if err != nil {
-		if _, printed := errors.AsType[cli.Exit](err); printed {
-			return err
+		signed, named, err := a.key(found, opts, title, again != nil)
+		if err != nil {
+			return a.ended(err, label)
 		}
-		lines := credentials.FailureLines(err, found.GetDisplayName())
-		for i, line := range lines {
-			if i == 0 {
-				line = "✗ " + line
+		if found == nil {
+			added, err := a.service.Add(a.ctx, &providerv1.AddRequest{Profile: a.profile, Spec: spec.GetName()})
+			if err != nil {
+				return a.fail("%s", rpcerr.Reason(a.ctx, err))
 			}
-			fmt.Fprintln(a.errw, line)
+			found = added.GetProvider()
 		}
-		return cli.Exit(1)
-	}
-	if again != nil {
-		if _, err := a.store(found, again.GetName(), "", signed); err != nil {
+		if account, err = a.store(found, again.GetName(), named, signed); err != nil {
 			return a.fail("%s", rpcerr.Reason(a.ctx, err))
 		}
+	}
+	if again != nil {
 		a.say("✓ Re-authenticated %s account %s.", found.GetDisplayName(), again.GetTitle())
-		a.off(found)
-		return a.place(found, again.GetName(), opts, previous)
+	} else {
+		a.say("✓ Added %s account %s.", found.GetDisplayName(), account.GetTitle())
 	}
-	account, err := a.store(found, "", title, signed)
-	if err != nil {
-		return a.fail("%s", rpcerr.Reason(a.ctx, err))
-	}
-	a.warnSame(found, spec, account.GetName(), signed, chosen)
-	a.say("✓ Added %s account %s.", found.GetDisplayName(), account.GetTitle())
 	a.off(found)
 	return a.place(found, account.GetName(), opts, previous)
+}
+
+// ended prints why a sign-in or a key prompt ended without an account and returns the exit status.
+func (a *auth) ended(err error, label string) error {
+	if _, printed := errors.AsType[cli.Exit](err); printed {
+		return err
+	}
+	lines := credentials.FailureLines(err, label)
+	if ended, ok := errors.AsType[*unsigned](err); ok {
+		lines = ended.step.GetAdvice()
+		if len(lines) == 0 {
+			lines = []string{cmp.Or(ended.step.GetError(), "The sign-in failed.")}
+		}
+	}
+	for i, line := range lines {
+		line = safe(line)
+		if i == 0 {
+			line = "✗ " + line
+		}
+		fmt.Fprintln(a.errw, line)
+	}
+	return cli.Exit(1)
 }
 
 // off warns if the provider is disabled and prints the command to enable it.
@@ -550,43 +599,23 @@ func (a *auth) move(provider, name string, priority int) error {
 	return nil
 }
 
-// way returns the sign-in flow matching kind and auth type, or nil.
-func (a *auth) way(kind, asked string) *credentials.SignIn {
-	for i, way := range a.signins {
-		if way.Spec == kind && way.Type == asked {
-			return &a.signins[i]
-		}
-	}
-	return nil
-}
-
-// oauthKinds returns sorted provider kinds that support OAuth.
+// oauthKinds returns sorted provider kinds that have an OAuth sign-in of their own.
 func (a *auth) oauthKinds() []string {
 	var kinds []string
-	for _, way := range a.signins {
-		if way.Type == credentials.OAuth && !slices.Contains(kinds, way.Spec) {
-			kinds = append(kinds, way.Spec)
+	for _, m := range a.signIns() {
+		if m.GetType() == credentials.OAuth && m.GetThrough() == "" && !m.GetOutside() && !slices.Contains(kinds, m.GetSpec()) {
+			kinds = append(kinds, m.GetSpec())
 		}
 	}
 	slices.Sort(kinds)
 	return kinds
 }
 
-// through returns another kind's OAuth sign-in that supports kind, along with its options.
-func (a *auth) through(kind string) (*credentials.SignIn, map[string]string) {
-	for i, way := range a.signins {
-		if options, ok := way.For[kind]; ok && way.Type == credentials.OAuth {
-			return &a.signins[i], options
-		}
-	}
-	return nil, nil
-}
-
-// noSignIn returns plugin-provided instructions or the API key command for a kind without OAuth.
+// noSignIn returns the instructions for a kind that is signed in to outside icebath, or the API key command for a kind without OAuth.
 func (a *auth) noSignIn(kind string) string {
-	for _, way := range a.signins {
-		if way.Spec == kind && way.Elsewhere != "" {
-			return way.Elsewhere
+	for _, m := range a.signIns() {
+		if m.GetSpec() == kind && m.GetElsewhere() != "" {
+			return safe(m.GetElsewhere())
 		}
 	}
 	return fmt.Sprintf("%s only supports an API key, not OAuth sign-in. Add a key with `icebath auth add %s --type api-key`.\nProviders "+
@@ -617,40 +646,214 @@ func (a *auth) key(p *providerv1.Provider, opts adding, title string, again bool
 	return credentials.Signed{Fields: map[string]any{providerconfig.APIKeyField: key}}, title, nil
 }
 
-// signIn runs a plugin's sign-in flow in the terminal.
-func (a *auth) signIn(p *providerv1.Provider, way *credentials.SignIn, opts adding) (credentials.Signed, error) {
-	options := maps.Clone(opts.options)
-	if options == nil {
-		options = map[string]string{}
-	}
+// signIn drives a sign-in the server runs for kind in the terminal and returns its last step, which carries the account the server
+// saved and the provider it saved it to. p is the provider to sign in to, nil when the server is to pick or add one. account names
+// an existing account to sign in again, and title a new one.
+func (a *auth) signIn(p *providerv1.Provider, kind, method, account, title string, opts adding) (*providerv1.SignInStep, error) {
+	ctx, cancel := context.WithCancel(a.ctx)
+	defer cancel()
+	settings := map[string]string{}
 	if opts.browser {
-		options["browser"] = "true"
+		settings["browser"] = "true"
 	}
 	if opts.key != "" {
-		options["key"] = opts.key
+		settings["key"] = opts.key
 	}
-	prompter := &credentials.Prompter{
-		Ctx: a.ctx,
-		Out: a.out,
-		Ask: func(label string, secret bool) (string, bool) {
-			if secret {
-				return a.console.Secret(label)
+	request := &providerv1.StartSignInRequest{
+		Profile:  a.profile,
+		Spec:     kind,
+		Method:   method,
+		Settings: settings,
+		// --no-browser asks for the steps a flow gives when it cannot count on a browser, just as a browser on another computer does.
+		Remote:  opts.noBrowser || a.remote(),
+		Account: account,
+		Title:   title,
+		// The flow waits this long at each of its own waits and says how to stop it from a terminal.
+		TimeoutSeconds: max(opts.timeout, 0),
+		Terminal:       true,
+	}
+	request.Provider = p.GetName()
+	stream, err := a.service.StartSignIn(ctx, request)
+	if err != nil {
+		return nil, err
+	}
+	defer stream.Close()
+	steps := make(chan *providerv1.SignInStep)
+	failed := make(chan error, 1)
+	go func() {
+		defer close(steps)
+		for {
+			step, err := stream.Receive()
+			if err != nil {
+				if !errors.Is(err, io.EOF) {
+					failed <- err
+				}
+				return
 			}
-			return a.console.Input(label)
-		},
-		Open:     func(link string) error { return browser.Open(a.ctx, link) },
-		Browser:  !opts.noBrowser,
-		Timeout:  time.Duration(opts.timeout * float64(time.Second)),
-		Options:  options,
-		Settings: a.values(p),
-		Terminal: true,
-		// Run on the local machine using the profile's environment (including proxy and CA settings).
-		Env: func(name string) string { return a.getenv(a.profile, name) },
+			select {
+			case steps <- step:
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+	var flowID string
+	cancelFlow := func() {
+		if flowID != "" {
+			_, _ = a.service.CancelSignIn(context.WithoutCancel(a.ctx), &providerv1.CancelSignInRequest{Profile: a.profile, Id: flowID})
+		}
 	}
-	return way.Run(prompter)
+	var lines <-chan cli.Line
+	asking := false
+	var question int32
+	openedBrowser := false
+	pastePrompt := a.console.Paint("  Paste the address: ", cli.Yellow)
+	for {
+		select {
+		case <-ctx.Done():
+			if lines != nil {
+				a.console.Blank()
+			}
+			cancelFlow()
+			return nil, credentials.ErrCancelled
+		case got := <-lines:
+			a.console.Took()
+			lines = nil
+			if asking {
+				asking = false
+				if got.Err != nil {
+					cancelFlow()
+					return nil, credentials.ErrCancelled
+				}
+				if _, err := a.service.AnswerSignIn(ctx, &providerv1.AnswerSignInRequest{
+					Profile:  a.profile,
+					Id:       flowID,
+					Text:     got.Text,
+					Question: question,
+				}); err != nil && !over(err) {
+					return nil, err
+				}
+				continue
+			}
+			if got.Err != nil {
+				cancelFlow()
+				return nil, credentials.ErrCancelled
+			}
+			pasted := strings.TrimSpace(got.Text)
+			if pasted == "" || flowID == "" {
+				lines = a.console.Await(pastePrompt)
+				continue
+			}
+			if _, err := a.service.AnswerSignIn(ctx, &providerv1.AnswerSignInRequest{
+				Profile: a.profile,
+				Id:      flowID,
+				Pasted:  pasted,
+			}); err != nil {
+				fmt.Fprintln(a.errw, "✗ "+term.StripTags(term.SanitizeDisplay(rpcerr.Reason(ctx, err))))
+				lines = a.console.Await(pastePrompt)
+			}
+		case step, open := <-steps:
+			if !open {
+				if lines != nil {
+					a.console.Blank()
+				}
+				select {
+				case err := <-failed:
+					if ctx.Err() != nil {
+						return nil, credentials.ErrCancelled
+					}
+					return nil, err
+				default:
+					return nil, errors.New("Sign-in stream closed before completion.")
+				}
+			}
+			if id := step.GetId(); id != "" {
+				flowID = id
+			}
+			if len(step.GetSay()) > 0 {
+				if lines != nil {
+					a.console.Blank()
+				}
+				for _, line := range step.GetSay() {
+					a.say("%s", term.StripTags(term.SanitizeDisplay(line)))
+				}
+			}
+			if step.GetLink() != "" || step.GetCode() != "" {
+				if lines != nil {
+					a.console.Blank()
+				}
+				link := term.StripTags(term.SanitizeDisplay(step.GetLink()))
+				code := term.StripTags(term.SanitizeDisplay(step.GetCode()))
+				switch {
+				case link != "" && code != "":
+					a.say("Open this link and enter code %s:", a.console.Paint(code, cli.Bold))
+					a.say("  %s", a.console.Paint(link, cli.Cyan))
+				case link != "":
+					a.say("Open this link to sign in:")
+					a.say("  %s", a.console.Paint(link, cli.Cyan))
+				case code != "":
+					a.say("Enter code %s.", a.console.Paint(code, cli.Bold))
+				}
+				if rawLink := step.GetLink(); rawLink != "" && !openedBrowser && !opts.noBrowser && !credentials.Remote() {
+					openedBrowser = true
+					if err := browser.Open(ctx, rawLink); err != nil {
+						a.say("The browser did not open, so open the link yourself.")
+					}
+				}
+			}
+			if redirect := step.GetRedirect(); redirect != "" && step.GetCode() == "" && a.console.Interactive() && lines == nil {
+				a.say("If your browser cannot reach %s, paste the final browser address below.", term.StripTags(term.SanitizeDisplay(redirect)))
+				lines = a.console.Await(pastePrompt)
+			}
+			switch {
+			case step.GetDone():
+				if lines != nil {
+					a.console.Blank()
+				}
+				if step.GetAccount() == nil {
+					return nil, &unsigned{step: step}
+				}
+				return step, nil
+			case step.GetAsk() != "":
+				prompt := term.StripTags(term.SanitizeDisplay(step.GetAsk()))
+				if lines != nil {
+					a.console.Blank()
+					fmt.Fprint(a.out, prompt)
+					asking = true
+					question = step.GetQuestion()
+					continue
+				}
+				var answer string
+				var ok bool
+				if step.GetSecret() {
+					answer, ok = a.console.Secret(prompt)
+				} else {
+					answer, ok = a.console.Input(prompt)
+				}
+				if !ok {
+					cancelFlow()
+					return nil, credentials.ErrCancelled
+				}
+				if _, err := a.service.AnswerSignIn(ctx, &providerv1.AnswerSignInRequest{
+					Profile:  a.profile,
+					Id:       flowID,
+					Text:     answer,
+					Question: step.GetQuestion(),
+				}); err != nil && !over(err) {
+					return nil, err
+				}
+			}
+		}
+	}
 }
 
-// store saves credentials for a new or existing account, replacing prior credentials and cached limits.
+// over reports whether an answer found its sign-in already over, as when a newer sign-in to the provider took its place while the
+// user typed. The flow's last step, which says how it ended, then follows on its stream.
+func over(err error) bool {
+	return connect.CodeOf(err) == connect.CodeNotFound
+}
+
+// store saves an API key the user typed as a new or existing account, replacing prior credentials and cached limits.
 func (a *auth) store(p *providerv1.Provider, name, title string, signed credentials.Signed) (*providerv1.Account, error) {
 	fields := map[string]string{}
 	for field, value := range signed.Fields {
@@ -671,14 +874,15 @@ func (a *auth) store(p *providerv1.Provider, name, title string, signed credenti
 	return kept.GetAccount(), nil
 }
 
-// warnSame warns when an exclusive OAuth sign-in matches an existing account's identity.
-func (a *auth) warnSame(p *providerv1.Provider, spec *providerv1.Spec, name string, signed credentials.Signed, way *credentials.SignIn) {
-	if signed.Identity == "" || way == nil || !way.Exclusive {
+// warnSame warns when a sign-in that ends an identity's earlier sign-ins saved an account of an identity another account of the
+// provider already has. p is the provider as it stood before the sign-in.
+func (a *auth) warnSame(p *providerv1.Provider, spec *providerv1.Spec, last *providerv1.SignInStep, way *providerv1.SignInMethod) {
+	if last.GetIdentity() == "" || !way.GetExclusive() {
 		return
 	}
 	vendor := spec.GetDisplayName()
 	for i, account := range p.GetAccounts() {
-		if account.GetName() != name && account.GetIdentity() == signed.Identity {
+		if account.GetName() != last.GetAccount().GetName() && account.GetIdentity() == last.GetIdentity() {
 			fmt.Fprintf(a.errw, "⚠ This is the same %s account as #%d (%q). %s invalidates the older sign-in, so this does not "+
 				"add extra usage. Sign in to a different account or remove the older one with `icebath auth remove %s %d`.\n", vendor, i+1,
 				account.GetTitle(), vendor, p.GetName(), i+1)
@@ -806,9 +1010,9 @@ func signInWords(auth string) string {
 // shared collects plugin-supplied status notes for shared environment variables.
 func (a *auth) shared() map[string]string {
 	notes := map[string]string{}
-	for _, way := range a.signins {
-		for variable, note := range way.Shared {
-			notes[variable] = note
+	for _, way := range a.signIns() {
+		for variable, note := range way.GetShared() {
+			notes[variable] = safe(note)
 		}
 	}
 	return notes
@@ -1001,7 +1205,11 @@ func (a *auth) rotation(name string, args []string, onExhausted string) error {
 		if onExhausted != providerconfig.Fail && onExhausted != providerconfig.Rotate {
 			return a.fail("--on-exhausted takes fail or rotate, not %q.", onExhausted)
 		}
-		if err := a.set(p.GetSection()+"."+providerconfig.OnExhausted, onExhausted); err != nil {
+		if _, err := a.service.SetOnExhausted(a.ctx, &providerv1.SetOnExhaustedRequest{
+			Profile:  a.profile,
+			Provider: p.GetName(),
+			Policy:   onExhausted,
+		}); err != nil {
 			return a.fail("%s", rpcerr.Reason(a.ctx, err))
 		}
 		a.say("✓ On-exhausted behavior is now %s for %s.", map[string]string{providerconfig.Fail: "Stop", providerconfig.Rotate: "Switch"}[onExhausted],
@@ -1287,7 +1495,7 @@ func (a *auth) interactiveAdd() error {
 		return a.unknown(name, specs)
 	}
 	opts := adding{kind: credentials.APIKey, priority: -1}
-	if a.way(spec.GetName(), credentials.OAuth) != nil {
+	if a.method(spec.GetName(), credentials.OAuth, false) != nil {
 		if !spec.GetKeyed() {
 			opts.kind = credentials.OAuth
 		} else {

@@ -17,6 +17,7 @@ import (
 	appbackup "github.com/nickheyer/icebath/v2/internal/app/backup"
 	appconfig "github.com/nickheyer/icebath/v2/internal/app/config"
 	appserver "github.com/nickheyer/icebath/v2/internal/app/server"
+	appslash "github.com/nickheyer/icebath/v2/internal/app/slash"
 	appuninstall "github.com/nickheyer/icebath/v2/internal/app/uninstall"
 	"github.com/nickheyer/icebath/v2/internal/approvals"
 	approvalscli "github.com/nickheyer/icebath/v2/internal/approvals/cli"
@@ -46,11 +47,13 @@ import (
 	botdesktopdoctor "github.com/nickheyer/icebath/v2/internal/botdesktop/doctor"
 	botdesktopmonitoring "github.com/nickheyer/icebath/v2/internal/botdesktop/monitoring"
 	botdesktopserver "github.com/nickheyer/icebath/v2/internal/botdesktop/server"
+	botdesktopslash "github.com/nickheyer/icebath/v2/internal/botdesktop/slash"
 	botdesktopstatus "github.com/nickheyer/icebath/v2/internal/botdesktop/status"
 	botdesktopuninstall "github.com/nickheyer/icebath/v2/internal/botdesktop/uninstall"
 	"github.com/nickheyer/icebath/v2/internal/browser"
 	browserdoctor "github.com/nickheyer/icebath/v2/internal/browser/doctor"
 	browsersecurity "github.com/nickheyer/icebath/v2/internal/browser/security"
+	browserslash "github.com/nickheyer/icebath/v2/internal/browser/slash"
 	browserstatus "github.com/nickheyer/icebath/v2/internal/browser/status"
 	checkpointsbackup "github.com/nickheyer/icebath/v2/internal/checkpoints/backup"
 	checkpointsdoctor "github.com/nickheyer/icebath/v2/internal/checkpoints/doctor"
@@ -63,6 +66,7 @@ import (
 	configmigrate "github.com/nickheyer/icebath/v2/internal/config/migrate"
 	configsecurity "github.com/nickheyer/icebath/v2/internal/config/security"
 	configserver "github.com/nickheyer/icebath/v2/internal/config/server"
+	configslash "github.com/nickheyer/icebath/v2/internal/config/slash"
 	configstatus "github.com/nickheyer/icebath/v2/internal/config/status"
 	"github.com/nickheyer/icebath/v2/internal/contexts"
 	contextsrunner "github.com/nickheyer/icebath/v2/internal/contexts/runner"
@@ -208,6 +212,7 @@ import (
 	packagesrunner "github.com/nickheyer/icebath/v2/internal/packages/runner"
 	packagessecurity "github.com/nickheyer/icebath/v2/internal/packages/security"
 	packagesserver "github.com/nickheyer/icebath/v2/internal/packages/server"
+	packagesslash "github.com/nickheyer/icebath/v2/internal/packages/slash"
 	packagesstatus "github.com/nickheyer/icebath/v2/internal/packages/status"
 	packagesuninstall "github.com/nickheyer/icebath/v2/internal/packages/uninstall"
 	"github.com/nickheyer/icebath/v2/internal/pause"
@@ -252,6 +257,7 @@ import (
 	promptcli "github.com/nickheyer/icebath/v2/internal/prompt/cli"
 	promptmonitoring "github.com/nickheyer/icebath/v2/internal/prompt/monitoring"
 	promptserver "github.com/nickheyer/icebath/v2/internal/prompt/server"
+	promptslash "github.com/nickheyer/icebath/v2/internal/prompt/slash"
 	promptstatus "github.com/nickheyer/icebath/v2/internal/prompt/status"
 	promptcacheconfig "github.com/nickheyer/icebath/v2/internal/promptcache/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
@@ -260,6 +266,7 @@ import (
 	providermigrate "github.com/nickheyer/icebath/v2/internal/provider/migrate"
 	providersecurity "github.com/nickheyer/icebath/v2/internal/provider/security"
 	providerserver "github.com/nickheyer/icebath/v2/internal/provider/server"
+	providerslash "github.com/nickheyer/icebath/v2/internal/provider/slash"
 	providerstatus "github.com/nickheyer/icebath/v2/internal/provider/status"
 	"github.com/nickheyer/icebath/v2/internal/proxy"
 	proxydoctor "github.com/nickheyer/icebath/v2/internal/proxy/doctor"
@@ -285,6 +292,7 @@ import (
 	secretscli "github.com/nickheyer/icebath/v2/internal/secrets/cli"
 	secretsdoctor "github.com/nickheyer/icebath/v2/internal/secrets/doctor"
 	secretsserver "github.com/nickheyer/icebath/v2/internal/secrets/server"
+	secretsslash "github.com/nickheyer/icebath/v2/internal/secrets/slash"
 	secretsstatus "github.com/nickheyer/icebath/v2/internal/secrets/status"
 	"github.com/nickheyer/icebath/v2/internal/security"
 	securityapi "github.com/nickheyer/icebath/v2/internal/security/api"
@@ -338,6 +346,7 @@ import (
 	speechmigrate "github.com/nickheyer/icebath/v2/internal/speech/migrate"
 	speechserver "github.com/nickheyer/icebath/v2/internal/speech/server"
 	speechsetup "github.com/nickheyer/icebath/v2/internal/speech/setup"
+	speechslash "github.com/nickheyer/icebath/v2/internal/speech/slash"
 	speechstatus "github.com/nickheyer/icebath/v2/internal/speech/status"
 	speechuninstall "github.com/nickheyer/icebath/v2/internal/speech/uninstall"
 	"github.com/nickheyer/icebath/v2/internal/state"
@@ -345,6 +354,7 @@ import (
 	statecli "github.com/nickheyer/icebath/v2/internal/state/cli"
 	statedoctor "github.com/nickheyer/icebath/v2/internal/state/doctor"
 	statesecurity "github.com/nickheyer/icebath/v2/internal/state/security"
+	stateslash "github.com/nickheyer/icebath/v2/internal/state/slash"
 	statestatus "github.com/nickheyer/icebath/v2/internal/state/status"
 	"github.com/nickheyer/icebath/v2/internal/status"
 	statusreport "github.com/nickheyer/icebath/v2/internal/status/report"
@@ -359,6 +369,7 @@ import (
 	terminalsecurity "github.com/nickheyer/icebath/v2/internal/terminal/security"
 	terminalserver "github.com/nickheyer/icebath/v2/internal/terminal/server"
 	terminalsetup "github.com/nickheyer/icebath/v2/internal/terminal/setup"
+	terminalslash "github.com/nickheyer/icebath/v2/internal/terminal/slash"
 	terminalstatus "github.com/nickheyer/icebath/v2/internal/terminal/status"
 	terminaluninstall "github.com/nickheyer/icebath/v2/internal/terminal/uninstall"
 	"github.com/nickheyer/icebath/v2/internal/tokenizers"
@@ -413,6 +424,7 @@ import (
 	vaultdoctor "github.com/nickheyer/icebath/v2/internal/vault/doctor"
 	vaultsecurity "github.com/nickheyer/icebath/v2/internal/vault/security"
 	vaultserver "github.com/nickheyer/icebath/v2/internal/vault/server"
+	vaultslash "github.com/nickheyer/icebath/v2/internal/vault/slash"
 	vaultstatus "github.com/nickheyer/icebath/v2/internal/vault/status"
 	vaultuninstall "github.com/nickheyer/icebath/v2/internal/vault/uninstall"
 	"github.com/nickheyer/icebath/v2/internal/web"
@@ -504,8 +516,6 @@ func (p *Program) initCoreHosts() {
 	p.c = cli.New()
 	p.p = provider.New(cfg)
 	cfg.Launching(p.p.Registry.LaunchEnv)
-	p.si = providercli.New()
-	p.si.Env(p.getenv)
 	p.t = transport.New(cfg)
 	p.t.Describe(&p.p.Registry)
 	p.cr = credentials.New()
@@ -693,7 +703,7 @@ func (p *Program) wireRuntimeAndExtensions() {
 	// Offer chat apps' private code cards to the browser vault for one-time codes during each chat turn.
 	p.gw.Coding(p.br.Codes())
 	// Hand /login in chats the provider accounts it fills and the sign-in flows provider plugins offer.
-	p.gw.SigningIn(&p.p.Registry, p.si.SignIns)
+	p.gw.SigningIn(&p.p.Registry, p.cr.SignIns)
 	// Keep the model catalogs a model list reads current while chat apps run, so a list opened from a chat is never an aged one.
 	p.gw.Refreshing(p.m)
 
@@ -834,7 +844,7 @@ func (p *Program) wireDiagnosticsAndLifecycle() {
 
 func (p *Program) buildRegistries() *plugins.Registries {
 	return plugins.New(
-		p.Config, p.Server, p.c, p.pr, p.p, p.si, p.t, p.cr, p.m, p.tl, p.s, p.sl, p.pm, p.w,
+		p.Config, p.Server, p.c, p.pr, p.p, p.t, p.cr, p.m, p.tl, p.s, p.sl, p.pm, p.w,
 		p.ax, p.tm, p.sk, p.mc, p.ap, p.pk, p.cx, p.ln, p.wt, p.pj, p.sc, p.scc, p.va, p.br,
 		p.bd, p.dl, p.gn, p.hk, p.sp, p.rn, p.ex, p.mh, p.gw, p.ah, p.eh, p.pe, p.dr, p.su,
 		p.au, p.bk, p.un, p.dg, p.lh, p.mo, p.mg, p.tj, p.tk, p.rf, p.ps, p.gr, p.rd, p.fr, p.px,
@@ -843,7 +853,7 @@ func (p *Program) buildRegistries() *plugins.Registries {
 
 func (p *Program) wireFacets() {
 	cfg, srv, c := p.Config, p.Server, p.c
-	pr, pt, si, t, cr, m := p.pr, p.p, p.si, p.t, p.cr, p.m
+	pr, pt, t, cr, m := p.pr, p.p, p.t, p.cr, p.m
 	tl, s, sl, pm, w, ax := p.tl, p.s, p.sl, p.pm, p.w, p.ax
 	tm, sk, ap, pk, cx, pj := p.tm, p.sk, p.ap, p.pk, p.cx, p.pj
 	sc, scc, va, br, bd := p.sc, p.scc, p.va, p.br, p.bd
@@ -945,6 +955,8 @@ func (p *Program) wireFacets() {
 	auxiliarymonitoring.Register(mo, ax)
 
 	dv := doctorserver.Register(srv, cfg, dr)
+	// A window on this process's own server waits for its doctor ask stream to be recorded before it runs.
+	p.waitDoctorWindow = dv.Await
 	doctorslash.Register(sl, dv)
 
 	configdoctor.Register(dr)
@@ -999,7 +1011,8 @@ func (p *Program) wireFacets() {
 	skillssecurity.Register(au, &sk.Registry)
 	peerssecurity.Register(au, pe)
 
-	statusserver.Register(srv, cfg, su)
+	// A window on this process's own server waits for its status ask stream to be recorded before it runs.
+	p.waitStatusWindow = statusserver.Register(srv, cfg, su)
 	statusslash.Register(sl, su)
 	// Report this process's status to the address the hosting deployment set, as a service stopped first at shutdown.
 	statusReporter := statusreport.Register(su, cfg, srv, gw, pr)
@@ -1013,28 +1026,35 @@ func (p *Program) wireFacets() {
 	// The idle watcher of a serving process tells the status reporter goodbye before it suspends this machine.
 	p.reporter = statusReporter
 
-	profilestatus.Register(su, pr)
+	profilesTold := profilestatus.Register(su, pr)
 	serverstatus.Register(su, srv, cfg)
-	statestatus.Register(su, st)
+	// /server answers with the server connection this feature reports.
+	stateslash.Register(&sl.Registry, statestatus.Register(su, st))
 	configstatus.Register(su)
-	runnerstatus.Register(su, rn)
-	sessionsstatus.Register(su, s)
+	// /runs answers with the unattended runs the runner reports.
+	runnerslash.Viewing(sl, runnerstatus.Register(su, rn))
+	sessionsTold := sessionsstatus.Register(su, s)
 	gatewaystatus.Register(su, gw)
 	terminalstatus.Register(su, tm)
 	networkstatus.Register(su, nw)
 	toolsstatus.Register(su, tl)
 	webstatus.Register(su, w)
-	packagesstatus.Register(su, pk)
+	// /programs answers with the installed programs this feature reports.
+	packagesslash.Register(&sl.Registry, packagesstatus.Register(su, pk))
 	skillsstatus.Register(su, sk)
 	memorystatus.Register(su, mh)
 	auxiliarystatus.Register(su, ax)
 	delegationstatus.Register(su, dl)
 	generationstatus.Register(su, gn)
 	approvalsstatus.Register(su, ap)
-	secretsstatus.Register(su, sc)
-	browserstatus.Register(su, br)
-	botdesktopstatus.Register(su, bd)
-	vaultstatus.Register(su, va)
+	// /secrets answers with the secret stores this feature reports.
+	secretsslash.Register(&sl.Registry, secretsstatus.Register(su, sc))
+	// /browser answers with the browser the host reports.
+	browserslash.Register(&sl.Registry, browserstatus.Register(su, br))
+	// /desktop answers with the state of the agent desktop this feature reports.
+	botdesktopslash.Register(&sl.Registry, botdesktopstatus.Register(su, bd))
+	// /vault answers with the vault state this feature reports.
+	vaultslash.Register(&sl.Registry, vaultstatus.Register(su, va))
 	speechstatus.Register(su, sp)
 	extensionsstatus.Register(su, ex)
 	hooksstatus.Register(su, hk)
@@ -1196,40 +1216,47 @@ func (p *Program) wireFacets() {
 	statecli.Register(c, st)
 	// Profile descriptions are generated by the profile describer helper task with the caller's helper settings.
 	profileserver.Register(srv, pr, profiledescribe.New(pr, &ax.Registry, &pt.Registry, &t.Registry, &cr.Registry))
-	profileslash.Register(sl, pr)
+	// /profiles answers with what the profiles host reports about the profiles.
+	profileslash.Register(sl, pr, profilesTold)
 	profilecli.Register(c)
 	// The app service lists and edits the styles a profile can wear, including the ones extensions bundle.
-	appserver.Register(srv, cfg, ex)
+	// The /style command edits styles through the app service's verbs, and the service matches its tips against the slash commands.
+	appslash.Register(&sl.Registry, appserver.Register(srv, cfg, ex, sl))
 	// Register config check dependencies for tool paths and configured-but-disabled chat apps.
 	configserver.Register(srv, cfg, &pt.Registry, credentials.Lifecycle{Providers: &pt.Registry, Credentials: &cr.Registry}, gw, tl)
+	configslash.Register(&sl.Registry)
 	configcli.Register(c)
 
 	providers := providerserver.Register(srv, cfg, pt, t, cr, m)
 	ah.Listing(providers)
-	providerstatus.Register(su, providers, pt, cr, m)
+	// /providers answers with the providers and accounts this feature reports.
+	providerslash.Register(&sl.Registry, providerstatus.Register(su, providers, pt, cr, m))
 	providerdoctor.Register(dr, providers, pt, cr, m)
 	modelsdoctor.Register(dr, m)
 	modelsstatus.Register(su, m)
 	modelsmonitoring.Register(mo, m)
 	// Telling hands the models host where its startup check of retired configured models tells, and Start runs the check.
 	m.Telling(p.ctx, cfg, srv.Notices.Tell)
-	providercli.Register(c, si)
+	providercli.Register(c)
 
 	// Provide transport registry so session imports drop obsolete provider compaction checkpoints.
 	sessionsserver.Register(srv, cfg, s, pm, &tl.Registry, &t.Registry, tm)
 	sessionscli.Register(c, p.ssc)
 	// Register session launch flags (-r/--resume, -c/--continue, --no-restore-cwd) so launch.Take parses them generically.
 	sessionscli.RegisterLaunch(&p.ln.Registry)
-	sessionsslash.Register(sl, cfg, s, &tl.Registry)
+	// /storage ends with what the sessions host reports about itself.
+	sessionsslash.Register(sl, cfg, s, &tl.Registry, sessionsTold)
 	slashserver.Register(srv, cfg, sl)
 	toolsserver.Register(srv, cfg, tl)
 	toolsslash.Register(sl, tl)
 	toolscli.Register(c)
 	promptserver.Register(srv, cfg, pm)
+	promptslash.Register(&sl.Registry, pm)
 	promptcli.Register(c)
 	promptstatus.Register(su, pm)
 	promptmonitoring.Register(mo, pm)
 	terminalserver.Register(srv, cfg, tm)
+	terminalslash.Register(&sl.Registry, tm)
 	terminalcli.Register(c)
 	approvalsserver.Register(srv, ap, cfg, s, tm, &tl.Registry)
 	approvalscli.Register(c)
@@ -1241,6 +1268,8 @@ func (p *Program) wireFacets() {
 	vaultcli.Register(c)
 	botdesktopserver.Register(srv, cfg, bd)
 	speechserver.Register(srv, cfg, sp, pr, ap)
+	// The gateway answers /voice sent from a chat app, where it manages voice replies and voice rooms.
+	speechslash.Register(&sl.Registry, sp, gw)
 	speechcli.Register(c)
 	extensionsslash.Register(sl, extensionsserver.Register(srv, cfg, ex, dr, dv))
 	extensionscli.Register(c)

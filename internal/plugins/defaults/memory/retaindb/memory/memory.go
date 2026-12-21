@@ -122,45 +122,46 @@ func prop(description, kind string, extra map[string]any) map[string]any {
 }
 
 func defs() []tools.Def {
-	def := func(id, title, about string, effect tools.Effect, icon, description string, properties map[string]any, needed ...string) tools.Def {
-		return tools.Def{Name: id, Title: title, About: about, Effect: effect, Icon: icon, Schema: schema(id, description, properties, needed...),
-			Untrusted: effect == tools.ReadOnly}
+	def := func(id, title, about string, effect tools.Effect, icon string, view tools.ViewKind, description string, properties map[string]any,
+		needed ...string) tools.Def {
+		return tools.Def{Name: id, Title: title, About: about, Effect: effect, Icon: icon, ViewKind: view,
+			Schema: schema(id, description, properties, needed...), Untrusted: effect == tools.ReadOnly}
 	}
 	return []tools.Def{
-		def(Profile, "RetainDB profile", "Read your RetainDB user profile", tools.ReadOnly, tools.IconRead,
+		def(Profile, "RetainDB profile", "Read your RetainDB user profile", tools.ReadOnly, tools.IconRead, tools.ViewFileRead,
 			"Get the user's long-term profile: preferences, facts, and patterns.", nil),
-		def(Search, "RetainDB search", "Search memories stored in RetainDB", tools.ReadOnly, tools.IconSearch,
+		def(Search, "RetainDB search", "Search memories stored in RetainDB", tools.ReadOnly, tools.IconSearch, tools.ViewSearchResults,
 			"Search stored memories semantically and return ranked results.",
 			map[string]any{"query": prop("What to search for.", "", nil), "top_k": prop("Maximum results (default 8, max 20).", "integer", nil)},
 			"query"),
-		def(Context, "RetainDB context", "Recall memories relevant to the task", tools.ReadOnly, tools.IconSearch,
+		def(Context, "RetainDB context", "Recall memories relevant to the task", tools.ReadOnly, tools.IconSearch, tools.ViewSearchResults,
 			"Return the user profile and memories most relevant to the current task.",
 			map[string]any{"query": prop("The current task or question.", "", nil)}, "query"),
-		def(Remember, "RetainDB remember", "Save a fact in RetainDB", tools.Mutates, tools.IconRecord,
+		def(Remember, "RetainDB remember", "Save a fact in RetainDB", tools.Mutates, tools.IconRecord, tools.ViewUnspecified,
 			"Store a fact, preference, or decision in long-term memory.",
 			map[string]any{"content": prop("The fact to remember.", "", nil),
 				"memory_type": prop("Memory type (default factual).", "", map[string]any{"enum": []any{"factual", "preference",
 					"goal", "instruction", "event", "opinion"}}),
 				"importance": prop("Importance score from 0 to 1 (default 0.7).", "number", nil)}, "content"),
-		def(Forget, "RetainDB forget", "Delete a memory from RetainDB", tools.Mutates, tools.IconKill,
+		def(Forget, "RetainDB forget", "Delete a memory from RetainDB", tools.Mutates, tools.IconKill, tools.ViewUnspecified,
 			"Delete a memory by ID.", map[string]any{"memory_id": prop("Memory ID to delete.", "", nil)}, "memory_id"),
-		def(Upload, "RetainDB upload", "Upload a file to RetainDB", tools.Mutates, tools.IconWrite,
+		def(Upload, "RetainDB upload", "Upload a file to RetainDB", tools.Mutates, tools.IconWrite, tools.ViewUnspecified,
 			"Upload a local file to RetainDB and return its rdb:// URI.",
 			map[string]any{"local_path": prop("Local file path (absolute or relative to the working directory).", "", nil),
 				"remote_path": prop("Destination path in RetainDB, such as /reports/q1.pdf.", "", nil),
 				"scope":       prop("Access scope (default PROJECT).", "", map[string]any{"enum": []any{"USER", "PROJECT", "ORG"}}),
 				"ingest":      prop("Extract memories from the file after upload (default false).", "boolean", nil)}, "local_path"),
-		def(Files, "RetainDB files", "List files stored in RetainDB", tools.ReadOnly, tools.IconFind,
+		def(Files, "RetainDB files", "List files stored in RetainDB", tools.ReadOnly, tools.IconFind, tools.ViewSearchResults,
 			"List files in the RetainDB file store.",
 			map[string]any{"prefix": prop("Path prefix filter, such as /reports/.", "", nil),
 				"limit": prop("Maximum files to return (default 50).", "integer", nil)}),
-		def(Read, "RetainDB read file", "Read a file stored in RetainDB", tools.ReadOnly, tools.IconRead,
+		def(Read, "RetainDB read file", "Read a file stored in RetainDB", tools.ReadOnly, tools.IconRead, tools.ViewFileRead,
 			"Read the text content of a stored file by ID.",
 			map[string]any{"file_id": prop("File ID from an upload or file listing.", "", nil)}, "file_id"),
-		def(Ingest, "RetainDB ingest", "Make a stored file searchable", tools.Mutates, tools.IconRecord,
+		def(Ingest, "RetainDB ingest", "Make a stored file searchable", tools.Mutates, tools.IconRecord, tools.ViewUnspecified,
 			"Extract memories from a stored file so its contents are searchable.", map[string]any{"file_id": prop("File ID.", "", nil)},
 			"file_id"),
-		def(Delete, "RetainDB delete file", "Delete a file from RetainDB", tools.Mutates, tools.IconKill,
+		def(Delete, "RetainDB delete file", "Delete a file from RetainDB", tools.Mutates, tools.IconKill, tools.ViewUnspecified,
 			"Delete a stored file.", map[string]any{"file_id": prop("File ID to delete.", "", nil)}, "file_id"),
 	}
 }

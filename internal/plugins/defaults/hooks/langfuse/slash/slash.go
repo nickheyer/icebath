@@ -10,6 +10,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/gateway/access"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/langfuse/traces"
 	"github.com/nickheyer/icebath/v2/internal/slash"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -28,7 +29,7 @@ func Register(registry *slash.Registry, cfg *config.Config, traced *traces.Trace
 }
 
 func (c commands) Commands(*config.Config) []slash.Command {
-	return []slash.Command{{Name: "langfuse", Usage: strings.TrimPrefix(usage, "/langfuse "),
+	return []slash.Command{{Name: "langfuse", UiAction: slash.OpenView("langfuse"), Usage: strings.TrimPrefix(usage, "/langfuse "),
 		Help: "Check Langfuse trace status, enable or disable export, test connection, or flush queued traces", Run: c.run}}
 }
 
@@ -56,6 +57,11 @@ func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
 	case "status", "show":
 		return said(c.traces.Standing(profile)), nil
 	case "on", "off":
+		// Tracing sends every turn off this computer, so turning it on is refused to a sender who may not lower a protection
+		// (tools.GuardOf), as LangfuseService.Switch is. Turning it off is always allowed.
+		if why := tools.GuardOf(ctx); verb == "on" && why != "" {
+			return "", errors.New("Langfuse tracing sends every turn off this computer, so it was not turned on. " + why)
+		}
 		return traces.Switch(profile, verb == "on")
 	case "test":
 		took, err := c.traces.Test(ctx, profile)

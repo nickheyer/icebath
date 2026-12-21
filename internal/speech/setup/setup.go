@@ -26,7 +26,7 @@ func (s steps) Steps(*config.Config) []setup.Step {
 }
 
 // look checks whether the profile's configured voice is ready.
-func (s steps) look(_ context.Context, cfg *config.Config) firstrun.Found {
+func (s steps) look(_ context.Context, cfg *config.Config, _ setup.Caller) firstrun.Found {
 	speaking := s.speech.Reading(cfg).Speaking()
 	if speaking.Hindrance == nil {
 		return firstrun.Found{Done: true, Said: "Replies can be read aloud with " + speaking.Voice.Title + "."}

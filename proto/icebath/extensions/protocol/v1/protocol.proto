@@ -146,7 +146,9 @@ message Variable {
   bool set = 2;
 }
 
-// Reads a file permitted by manifest grants; expects a File reply.
+// Reads a file permitted by manifest grants, outside the profile's extension-state folder, where icebath keeps its own records about
+// extensions and which no grant reaches, however the path spells it (letter case and Unicode form are not told apart); expects a File
+// reply.
 message ReadFile {
   string path = 1;
 }
@@ -155,13 +157,17 @@ message File {
   bytes data = 1;
 }
 
-// Writes a file permitted by manifest grants; expects an empty reply.
+// Writes a file permitted by manifest grants, outside the profile's extension-state folder, where icebath keeps its own records about
+// extensions and which no grant reaches, however the path spells it (letter case and Unicode form are not told apart); expects an
+// empty reply.
 message WriteFile {
   string path = 1;
   bytes data = 2;
 }
 
-// Lists entries in a directory permitted by manifest grants; expects a Folder reply.
+// Lists entries in a directory permitted by manifest grants, outside the profile's extension-state folder, where icebath keeps its own
+// records about extensions and which no grant reaches, however the path spells it (letter case and Unicode form are not told apart);
+// expects a Folder reply.
 message ListFolder {
   string path = 1;
 }
@@ -176,7 +182,9 @@ message FolderEntry {
   int64 size = 3;
 }
 
-// Deletes a file permitted by manifest grants; expects an empty reply.
+// Deletes a file permitted by manifest grants, outside the profile's extension-state folder, where icebath keeps its own records about
+// extensions and which no grant reaches, however the path spells it (letter case and Unicode form are not told apart); expects an
+// empty reply.
 message RemoveFile {
   string path = 1;
 }

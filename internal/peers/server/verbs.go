@@ -9,8 +9,10 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/peers"
+	"github.com/nickheyer/icebath/v2/internal/server"
 	serverconfig "github.com/nickheyer/icebath/v2/internal/server/config"
 	"github.com/nickheyer/icebath/v2/internal/slash"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/term"
 )
@@ -217,9 +219,21 @@ func (v *Verbs) listed(c *call) (string, error) {
 }
 
 // added adds a new peer.
+// lowers refuses what, which saves a peer's key or the address its key is sent to, to a sender who may not lower a protection
+// (tools.GuardOf), and holds a client run through PeersService.Command as PeersService.Save holds it.
+func lowers(c *call, what string) error {
+	if why := tools.GuardOf(c.ctx); why != "" {
+		return errors.New(what + " saves where a peer's key is sent, so it was not run. " + why)
+	}
+	return server.Demand(c.ctx, server.CanLower, what)
+}
+
 func (v *Verbs) added(c *call) (string, error) {
 	if len(c.Words) != 2 {
 		return "", c.Wrong("Specify a peer name and server URL, such as /peers add spark http://spark.lan:7433.")
+	}
+	if err := lowers(c, "/peers add"); err != nil {
+		return "", err
 	}
 	if _, err := v.peers.Peer(c.from.Config, c.Words[0]); err == nil {
 		return "", fmt.Errorf("Peer %s already exists. Update it with /peers set %s.", c.Words[0], c.Words[0])
@@ -261,6 +275,9 @@ func (v *Verbs) changed(c *call) (string, error) {
 	}
 	if !c.Has("address") && !c.Has("profile") && !c.Has("note") && key == "" {
 		return "", c.Wrong("Specify at least one option: --address, --profile, --key, or --note.")
+	}
+	if err := lowers(c, "/peers set"); err != nil {
+		return "", err
 	}
 	if c.Has("address") {
 		found.URL = c.Value("address")

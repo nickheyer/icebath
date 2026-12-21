@@ -22,8 +22,10 @@ type report struct {
 	runner *runner.Runner
 }
 
-func Register(host *status.Status, rn *runner.Runner) {
-	host.Register(report{runner: rn})
+func Register(host *status.Status, rn *runner.Runner) status.Registrant {
+	told := report{runner: rn}
+	host.Register(told)
+	return told
 }
 
 // Sections builds the Automation status section summarizing active/failed runs, schedule ownership, services, and pending deliveries.

@@ -849,6 +849,10 @@ func (b *Batches) run(ctx context.Context, r *running, resume bool) {
 	for _, warning := range warnings {
 		r.say(warning)
 	}
+	if dropped := cp.unwritten(dir, remaining); dropped > 0 {
+		r.say(fmt.Sprintf("The checkpoint lists %s as completed whose lines are not in the batch files. They run again.",
+			strs.Count(dropped, "row")))
+	}
 	batches := chunk(remaining, o.Size)
 	r.mu.Lock()
 	r.record.Total, r.record.Batches, r.record.Skipped = len(entries), len(batches), len(entries)-len(remaining)

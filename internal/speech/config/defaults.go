@@ -26,7 +26,13 @@ func RegisterLive(cfg *config.Config, talkers func(values *config.Config) []conf
 	cfg.Register(config.Sections{
 		{Key: Live, Parent: Voice, Title: "Live voice", About: "A voice model that talks and passes work to the agent", Order: 35,
 			Settings: []config.Setting{
-				{Key: LiveService, Title: "Service", About: "Service that hosts live voice sessions.", Default: AutoLive,
+				{Key: LiveService, Title: "Service", About: "Service that hosts live voice sessions.", Default: AutoLive, Custom: true,
+					Domain: &config.Domain{
+						Domain:  "speech.live",
+						Service: "icebath.speech.v1.SpeechService",
+						RPCs:    []string{"Services", "Choose"},
+						Label:   "Live voice",
+					},
 					OptionsOf: func(values *config.Config) []config.Option {
 						return append([]config.Option{{Value: AutoLive, Title: "Automatic", About: "The first live voice service that is ready"}},
 							talkers(values)...)
@@ -96,7 +102,13 @@ func Register(cfg *config.Config, voices, streamers, recognizers, engines func(v
 		{Key: STT, Title: "Speech to text", About: "Speech recognition service", Into: Voice, Order: 20, Settings: []config.Setting{
 			{Key: STTEnabled, Title: "Transcribe", About: "Turn your recordings and voice messages into text.", Default: true},
 			{Key: STTProvider, Title: "Service", About: "Service used for speech recognition.", Default: AutoRecognizer,
-				OptionsOf: recognizers, Slash: "recognition", Custom: true},
+				OptionsOf: recognizers, Slash: "recognition", Custom: true,
+				Domain: &config.Domain{
+					Domain:  "speech.stt",
+					Service: "icebath.speech.v1.SpeechService",
+					RPCs:    []string{"Voice", "Services", "Choose"},
+					Label:   "Speech to text",
+				}},
 			{Key: Language, Title: "Language", About: "Language code for speech recognition. Service-specific settings take priority.", Default: "",
 				Help: "Leave empty to detect the language from speech.", Empty: true, Env: []string{LanguageEnv}},
 			{Key: EchoTranscripts, Title: "Transcripts", About: "Post voice message transcripts in the chat.", Default: true},
@@ -110,6 +122,12 @@ func Register(cfg *config.Config, voices, streamers, recognizers, engines func(v
 				Unit: time.Millisecond, Min: config.Bound(0), Advanced: true},
 			{Key: STTCommands, Title: "Programs", About: "Custom speech recognition programs.",
 				Help: "Programs can also be configured directly under stt.", Default: map[string]any{}, Custom: true,
+				Domain: &config.Domain{
+					Domain:  "speech.stt",
+					Service: "icebath.speech.v1.SpeechService",
+					RPCs:    []string{"Services", "AddProgram", "ChangeProgram", "RemoveProgram"},
+					Label:   "Speech to text",
+				},
 				Entry: &config.Entry{Noun: "program", Name: "Name", Fields: []config.Setting{
 					{Key: "command", Title: "Command", About: "The shell command run for each recording.",
 						Help:    "Placeholders: {input_path}, {output_path}, {output_dir}, {format}, {language}, {model}. Values pass via environment variables, also named ICEBATH_<NAME> for nested shells.",
@@ -136,12 +154,24 @@ func Register(cfg *config.Config, voices, streamers, recognizers, engines func(v
 		}},
 		{Key: TTS, Title: "Text to speech", About: "Voice that reads replies aloud", Into: Voice, Order: 30, Settings: []config.Setting{
 			{Key: TTSProvider, Title: "Service", About: "Service used to read replies aloud.", Default: AutoVoice, OptionsOf: voices, Slash: "speech",
-				Custom: true},
+				Custom: true,
+				Domain: &config.Domain{
+					Domain:  "speech.tts",
+					Service: "icebath.speech.v1.SpeechService",
+					RPCs:    []string{"Voice", "Services", "Choose"},
+					Label:   "Text to speech",
+				}},
 			{Key: Speed, Title: "Speed", About: "Default speech speed.",
 				Help:    "1 is normal. Leave empty to use each service's default.",
 				Default: 0.0, Empty: true, Least: config.Num(0.1)},
 			{Key: TTSCommands, Title: "Programs", About: "Custom speech synthesis programs.",
 				Help: "Programs can also be configured directly under tts.", Default: map[string]any{}, Custom: true,
+				Domain: &config.Domain{
+					Domain:  "speech.tts",
+					Service: "icebath.speech.v1.SpeechService",
+					RPCs:    []string{"Services", "AddProgram", "ChangeProgram", "RemoveProgram"},
+					Label:   "Text to speech",
+				},
 				Entry: &config.Entry{Noun: "program", Name: "Name", Fields: []config.Setting{
 					{Key: "command", Title: "Command", About: "The shell command run for each piece of text.",
 						Help:    "Placeholders: {input_path}, {text_path}, {output_path}, {format}, {voice}, {model}, {speed}. Values pass via environment variables, also named ICEBATH_<NAME> for nested shells.",
@@ -191,8 +221,20 @@ func Register(cfg *config.Config, voices, streamers, recognizers, engines func(v
 			{Key: WakeEnabled, Title: "Listen", About: "Start a recording when you say the wake phrase.", Default: false, Slash: "wake"},
 			{Key: WakePhrase, Title: "Phrase", About: "Spoken phrase that starts a recording.",
 				Help: "Defaults to hey icebath, or hey followed by the profile name when profile routing is enabled.", Default: "", Empty: true,
-				Custom: true},
-			{Key: WakeProvider, Title: "Listener", About: "Wake word detection engine.", Default: AutoWake, OptionsOf: engines, Custom: true},
+				Custom: true,
+				Domain: &config.Domain{
+					Domain:  "speech.wake",
+					Service: "icebath.speech.v1.SpeechService",
+					RPCs:    []string{"Voice", "WakeStatus", "SetWake"},
+					Label:   "Wake word",
+				}},
+			{Key: WakeProvider, Title: "Listener", About: "Wake word detection engine.", Default: AutoWake, OptionsOf: engines, Custom: true,
+				Domain: &config.Domain{
+					Domain:  "speech.wake",
+					Service: "icebath.speech.v1.SpeechService",
+					RPCs:    []string{"Voice", "WakeStatus", "SetWake"},
+					Label:   "Wake word",
+				}},
 			{Key: WakeSensitivity, Title: "Sensitivity", About: "How easily the wake phrase triggers.", Default: 0.6,
 				Help: "Higher sensitivity detects more wake phrases but may trigger on other sounds.", Least: config.Num(0), Most: config.Num(1)},
 			{Key: WakeNewSession, Title: "New", About: "Start a new session for each wake phrase.",
@@ -202,7 +244,7 @@ func Register(cfg *config.Config, voices, streamers, recognizers, engines func(v
 			{Key: WakeSurface, Title: "Place", About: "Where icebath listens for the wake phrase.", Default: AutoWake, Options: config.Options(
 				config.Option{Value: AutoWake, Title: "Anywhere", About: "Whichever part of icebath starts listening first"},
 				config.Option{Value: "cli", Title: "Command line", About: "Only sessions run from the command line"},
-				config.Option{Value: "tui", Title: "This app", About: "Only this app"},
+				config.Option{Value: "tui", Title: "Terminal app", About: "Only the terminal app"},
 				config.Option{Value: "gui", Title: "Desktop app", About: "Only the desktop app"},
 			)},
 			{Key: WakeInput, Title: "Microphone", About: "Microphone used for wake word detection.", Default: "", Empty: true, Picks: Microphone,

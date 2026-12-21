@@ -8,6 +8,7 @@ import (
 
 	"google.golang.org/protobuf/encoding/protojson"
 
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
@@ -50,7 +51,8 @@ func Divert(dir, id string, messages ...*sessionsv1.Message) (string, error) {
 		return "", err
 	}
 	path := filepath.Join(layout.Dir, name)
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	// A message a process died partway through writing is closed off first, so the messages saved now are each read on their own.
+	f, err := fsx.OpenRecords(path, 0o600, '\n')
 	if err != nil {
 		return "", err
 	}

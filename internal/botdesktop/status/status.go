@@ -16,8 +16,10 @@ type report struct {
 	desktop *botdesktop.Desktop
 }
 
-func Register(host *status.Status, bd *botdesktop.Desktop) {
-	host.Register(report{desktop: bd})
+func Register(host *status.Status, bd *botdesktop.Desktop) status.Registrant {
+	told := report{desktop: bd}
+	host.Register(told)
+	return told
 }
 
 // Sections returns full status details for the profile's agent desktop.

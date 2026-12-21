@@ -10,6 +10,7 @@ import (
 	relayconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/relay/config"
 	relayserver "github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/relay/server"
 	"github.com/nickheyer/icebath/v2/internal/slash"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -25,12 +26,12 @@ func Register(registry *slash.Registry, relay *relayserver.Relay) {
 }
 
 func (c commands) Commands(*config.Config) []slash.Command {
-	return []slash.Command{{Name: relayconfig.Name, Usage: usage, Help: "Show relay status or toggle the relay on or off",
+	return []slash.Command{{Name: relayconfig.Name, UiAction: slash.OpenView(relayconfig.Name), Usage: usage, Help: "Show relay status or toggle the relay on or off",
 		Run: c.run}}
 }
 
 // run handles /relay status, on, and off subcommands.
-func (c commands) run(_ context.Context, call *slash.Call) (string, error) {
+func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
 	words, err := strs.Chat(call.Argument)
 	if err != nil {
 		return slash.Answered("", slash.Wrong(relayconfig.Name, usage, strs.Sentence(err.Error())))
@@ -52,6 +53,12 @@ func (c commands) run(_ context.Context, call *slash.Call) (string, error) {
 	case verb == "on" || verb == "off":
 		if call.Commands != nil {
 			return "", errors.New("Toggling the relay is disabled in this chat. Use the Relay page in icebath.")
+		}
+		// The relay serves the profile's model accounts to the programs holding its keys, so turning it on is refused to a sender who
+		// may not lower a protection (tools.GuardOf), as a ConfigService write of its switch needs CanLower. Turning it off is always
+		// allowed.
+		if why := tools.GuardOf(ctx); verb == "on" && why != "" {
+			return "", errors.New("The relay serves this profile's model accounts to other programs, so it was not turned on. " + why)
 		}
 		if err := call.Config.Set(relayconfig.Enabled, verb == "on"); err != nil {
 			return "", err

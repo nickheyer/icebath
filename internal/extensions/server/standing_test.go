@@ -89,4 +89,12 @@ func TestExtensionChangesAreKeptToThePersonAtThisComputer(t *testing.T) {
 	if _, err := verbs.Run(guarded, cfg, dir, "off sample-a"); err == nil || !strings.Contains(err.Error(), "Extension sample-a not found") {
 		t.Errorf("/extensions off from a guarded chat sender = %v, want it to reach the extension lookup", err)
 	}
+	// Local non-terminal frontends such as desktop and local windows are also allowed to start sign-in.
+	for _, surface := range []string{"desktop", "local", "cli"} {
+		from := extensionsserver.FromSurface(ctx, surface, false)
+		if _, err := verbs.Run(from, cfg, dir, "signin sample-a:client-a"); err == nil ||
+			!strings.Contains(err.Error(), "Extension sample-a is not installed") {
+			t.Errorf("/extensions signin from %q = %v, want it to reach the extension lookup", surface, err)
+		}
+	}
 }

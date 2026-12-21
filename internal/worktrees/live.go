@@ -22,6 +22,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/running"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/sessions/authority"
+	surfaces "github.com/nickheyer/icebath/v2/internal/surface"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
@@ -308,7 +309,7 @@ func (w *Worktrees) served(tree string) string {
 			continue
 		}
 		surface := strings.ToLower(cmp.Or(session.GetSurface(), session.GetSource()))
-		if session.GetActivity() != "" || surface != "" && surface != "tui" && surface != "cli" {
+		if session.GetActivity() != "" || surface != "" && !surfaces.IsReclaimable(surface) {
 			return "session"
 		}
 	}

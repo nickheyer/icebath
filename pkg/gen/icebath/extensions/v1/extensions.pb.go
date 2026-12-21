@@ -6155,10 +6155,12 @@ func (x *ExtensionSignIn) GetExpires() *timestamppb.Timestamp {
 }
 
 type SignInRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Extension     string                 `protobuf:"bytes,2,opt,name=extension,proto3" json:"extension,omitempty"`
-	Id            string                 `protobuf:"bytes,3,opt,name=id,proto3" json:"id,omitempty"`
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	Profile   string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	Extension string                 `protobuf:"bytes,2,opt,name=extension,proto3" json:"extension,omitempty"`
+	Id        string                 `protobuf:"bytes,3,opt,name=id,proto3" json:"id,omitempty"`
+	// True when the user's browser runs on a remote computer and cannot reach the server loopback callback.
+	Remote        bool `protobuf:"varint,4,opt,name=remote,proto3" json:"remote,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -6212,6 +6214,13 @@ func (x *SignInRequest) GetId() string {
 		return x.Id
 	}
 	return ""
+}
+
+func (x *SignInRequest) GetRemote() bool {
+	if x != nil {
+		return x.Remote
+	}
+	return false
 }
 
 type SignInGrantRequest struct {
@@ -6281,6 +6290,7 @@ type SignInStep struct {
 	//
 	//	*SignInStep_Open
 	//	*SignInStep_Done
+	//	*SignInStep_Keepalive
 	Step          isSignInStep_Step `protobuf_oneof:"step"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -6341,6 +6351,15 @@ func (x *SignInStep) GetDone() *ExtensionSignIn {
 	return nil
 }
 
+func (x *SignInStep) GetKeepalive() bool {
+	if x != nil {
+		if x, ok := x.Step.(*SignInStep_Keepalive); ok {
+			return x.Keepalive
+		}
+	}
+	return false
+}
+
 type isSignInStep_Step interface {
 	isSignInStep_Step()
 }
@@ -6355,14 +6374,25 @@ type SignInStep_Done struct {
 	Done *ExtensionSignIn `protobuf:"bytes,2,opt,name=done,proto3,oneof"`
 }
 
+type SignInStep_Keepalive struct {
+	// Periodic heartbeat sent while waiting for the browser callback.
+	Keepalive bool `protobuf:"varint,3,opt,name=keepalive,proto3,oneof"`
+}
+
 func (*SignInStep_Open) isSignInStep_Step() {}
 
 func (*SignInStep_Done) isSignInStep_Step() {}
 
+func (*SignInStep_Keepalive) isSignInStep_Step() {}
+
 type SignInOpen struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Url           string                 `protobuf:"bytes,1,opt,name=url,proto3" json:"url,omitempty"`
-	Text          string                 `protobuf:"bytes,2,opt,name=text,proto3" json:"text,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Url   string                 `protobuf:"bytes,1,opt,name=url,proto3" json:"url,omitempty"`
+	Text  string                 `protobuf:"bytes,2,opt,name=text,proto3" json:"text,omitempty"`
+	// OAuth sign-in flow identifier passed to CompleteSignIn and CancelSignIn.
+	FlowId string `protobuf:"bytes,3,opt,name=flow_id,json=flowId,proto3" json:"flow_id,omitempty"`
+	// Expected OAuth callback URI for remote sign-in flows.
+	RedirectUri   string `protobuf:"bytes,4,opt,name=redirect_uri,json=redirectUri,proto3" json:"redirect_uri,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -6411,6 +6441,208 @@ func (x *SignInOpen) GetText() string {
 	return ""
 }
 
+func (x *SignInOpen) GetFlowId() string {
+	if x != nil {
+		return x.FlowId
+	}
+	return ""
+}
+
+func (x *SignInOpen) GetRedirectUri() string {
+	if x != nil {
+		return x.RedirectUri
+	}
+	return ""
+}
+
+type CompleteSignInRequest struct {
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Sign-in flow identifier from SignInOpen.
+	FlowId string `protobuf:"bytes,2,opt,name=flow_id,json=flowId,proto3" json:"flow_id,omitempty"`
+	// Callback URL, or its query string, pasted by the user. It must carry a code or error parameter; a bare authorization code is
+	// refused.
+	Pasted        string `protobuf:"bytes,3,opt,name=pasted,proto3" json:"pasted,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CompleteSignInRequest) Reset() {
+	*x = CompleteSignInRequest{}
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[92]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CompleteSignInRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CompleteSignInRequest) ProtoMessage() {}
+
+func (x *CompleteSignInRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[92]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CompleteSignInRequest.ProtoReflect.Descriptor instead.
+func (*CompleteSignInRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{92}
+}
+
+func (x *CompleteSignInRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *CompleteSignInRequest) GetFlowId() string {
+	if x != nil {
+		return x.FlowId
+	}
+	return ""
+}
+
+func (x *CompleteSignInRequest) GetPasted() string {
+	if x != nil {
+		return x.Pasted
+	}
+	return ""
+}
+
+type CompleteSignInResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CompleteSignInResponse) Reset() {
+	*x = CompleteSignInResponse{}
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[93]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CompleteSignInResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CompleteSignInResponse) ProtoMessage() {}
+
+func (x *CompleteSignInResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[93]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CompleteSignInResponse.ProtoReflect.Descriptor instead.
+func (*CompleteSignInResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{93}
+}
+
+type CancelSignInRequest struct {
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Sign-in flow identifier from SignInOpen.
+	FlowId        string `protobuf:"bytes,2,opt,name=flow_id,json=flowId,proto3" json:"flow_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CancelSignInRequest) Reset() {
+	*x = CancelSignInRequest{}
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[94]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CancelSignInRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CancelSignInRequest) ProtoMessage() {}
+
+func (x *CancelSignInRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[94]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CancelSignInRequest.ProtoReflect.Descriptor instead.
+func (*CancelSignInRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{94}
+}
+
+func (x *CancelSignInRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *CancelSignInRequest) GetFlowId() string {
+	if x != nil {
+		return x.FlowId
+	}
+	return ""
+}
+
+type CancelSignInResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CancelSignInResponse) Reset() {
+	*x = CancelSignInResponse{}
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[95]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CancelSignInResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CancelSignInResponse) ProtoMessage() {}
+
+func (x *CancelSignInResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[95]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CancelSignInResponse.ProtoReflect.Descriptor instead.
+func (*CancelSignInResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{95}
+}
+
 type EventsRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
@@ -6422,7 +6654,7 @@ type EventsRequest struct {
 
 func (x *EventsRequest) Reset() {
 	*x = EventsRequest{}
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[92]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[96]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6434,7 +6666,7 @@ func (x *EventsRequest) String() string {
 func (*EventsRequest) ProtoMessage() {}
 
 func (x *EventsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[92]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[96]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6447,7 +6679,7 @@ func (x *EventsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EventsRequest.ProtoReflect.Descriptor instead.
 func (*EventsRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{92}
+	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{96}
 }
 
 func (x *EventsRequest) GetProfile() string {
@@ -6468,18 +6700,22 @@ func (x *EventsRequest) GetNames() []string {
 type ExtensionEvent struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Full name "<extension>.<event>".
-	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	Extension     string                 `protobuf:"bytes,2,opt,name=extension,proto3" json:"extension,omitempty"`
-	Event         string                 `protobuf:"bytes,3,opt,name=event,proto3" json:"event,omitempty"`
-	Payload       *structpb.Struct       `protobuf:"bytes,4,opt,name=payload,proto3" json:"payload,omitempty"`
-	At            *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=at,proto3" json:"at,omitempty"`
+	Name      string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Extension string                 `protobuf:"bytes,2,opt,name=extension,proto3" json:"extension,omitempty"`
+	Event     string                 `protobuf:"bytes,3,opt,name=event,proto3" json:"event,omitempty"`
+	Payload   *structpb.Struct       `protobuf:"bytes,4,opt,name=payload,proto3" json:"payload,omitempty"`
+	At        *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=at,proto3" json:"at,omitempty"`
+	// Monotonic event sequence number. Zero marks the initial stream-open sentinel.
+	Sequence uint64 `protobuf:"varint,6,opt,name=sequence,proto3" json:"sequence,omitempty"`
+	// Count of events skipped since the prior event on slow-consumer overflow.
+	Dropped       uint64 `protobuf:"varint,7,opt,name=dropped,proto3" json:"dropped,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ExtensionEvent) Reset() {
 	*x = ExtensionEvent{}
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[93]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[97]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6491,7 +6727,7 @@ func (x *ExtensionEvent) String() string {
 func (*ExtensionEvent) ProtoMessage() {}
 
 func (x *ExtensionEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[93]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[97]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6504,7 +6740,7 @@ func (x *ExtensionEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExtensionEvent.ProtoReflect.Descriptor instead.
 func (*ExtensionEvent) Descriptor() ([]byte, []int) {
-	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{93}
+	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{97}
 }
 
 func (x *ExtensionEvent) GetName() string {
@@ -6542,6 +6778,20 @@ func (x *ExtensionEvent) GetAt() *timestamppb.Timestamp {
 	return nil
 }
 
+func (x *ExtensionEvent) GetSequence() uint64 {
+	if x != nil {
+		return x.Sequence
+	}
+	return 0
+}
+
+func (x *ExtensionEvent) GetDropped() uint64 {
+	if x != nil {
+		return x.Dropped
+	}
+	return 0
+}
+
 type PresenceRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
@@ -6553,7 +6803,7 @@ type PresenceRequest struct {
 
 func (x *PresenceRequest) Reset() {
 	*x = PresenceRequest{}
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[94]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[98]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6565,7 +6815,7 @@ func (x *PresenceRequest) String() string {
 func (*PresenceRequest) ProtoMessage() {}
 
 func (x *PresenceRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[94]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[98]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6578,7 +6828,7 @@ func (x *PresenceRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PresenceRequest.ProtoReflect.Descriptor instead.
 func (*PresenceRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{94}
+	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{98}
 }
 
 func (x *PresenceRequest) GetProfile() string {
@@ -6604,7 +6854,7 @@ type OnboardingRequest struct {
 
 func (x *OnboardingRequest) Reset() {
 	*x = OnboardingRequest{}
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[95]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[99]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6616,7 +6866,7 @@ func (x *OnboardingRequest) String() string {
 func (*OnboardingRequest) ProtoMessage() {}
 
 func (x *OnboardingRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[95]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[99]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6629,7 +6879,7 @@ func (x *OnboardingRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OnboardingRequest.ProtoReflect.Descriptor instead.
 func (*OnboardingRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{95}
+	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{99}
 }
 
 func (x *OnboardingRequest) GetProfile() string {
@@ -6648,7 +6898,7 @@ type PresenceResponse struct {
 
 func (x *PresenceResponse) Reset() {
 	*x = PresenceResponse{}
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[96]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[100]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6660,7 +6910,7 @@ func (x *PresenceResponse) String() string {
 func (*PresenceResponse) ProtoMessage() {}
 
 func (x *PresenceResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[96]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[100]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6673,7 +6923,7 @@ func (x *PresenceResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PresenceResponse.ProtoReflect.Descriptor instead.
 func (*PresenceResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{96}
+	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{100}
 }
 
 func (x *PresenceResponse) GetEntries() []*Presence {
@@ -6692,7 +6942,7 @@ type Presence struct {
 	Description string   `protobuf:"bytes,3,opt,name=description,proto3" json:"description,omitempty"`
 	Tier        string   `protobuf:"bytes,4,opt,name=tier,proto3" json:"tier,omitempty"`
 	Platforms   []string `protobuf:"bytes,5,rep,name=platforms,proto3" json:"platforms,omitempty"`
-	// "present", "missing_app", or "unknown" when the extension's pinned manifest cannot be read or names no program.
+	// "present", "missing_app", "app_not_running", or "unknown" when the extension's pinned manifest cannot be read or does not specify a program.
 	State string `protobuf:"bytes,6,opt,name=state,proto3" json:"state,omitempty"`
 	// What is missing, empty when present or unknown.
 	Sentence string `protobuf:"bytes,7,opt,name=sentence,proto3" json:"sentence,omitempty"`
@@ -6704,7 +6954,7 @@ type Presence struct {
 
 func (x *Presence) Reset() {
 	*x = Presence{}
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[97]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[101]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6716,7 +6966,7 @@ func (x *Presence) String() string {
 func (*Presence) ProtoMessage() {}
 
 func (x *Presence) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[97]
+	mi := &file_icebath_extensions_v1_extensions_proto_msgTypes[101]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6729,7 +6979,7 @@ func (x *Presence) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Presence.ProtoReflect.Descriptor instead.
 func (*Presence) Descriptor() ([]byte, []int) {
-	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{97}
+	return file_icebath_extensions_v1_extensions_proto_rawDescGZIP(), []int{101}
 }
 
 func (x *Presence) GetName() string {
@@ -7265,33 +7515,48 @@ const file_icebath_extensions_v1_extensions_proto_rawDesc = "" +
 	"\x06scopes\x18\x06 \x03(\tR\x06scopes\x12\x14\n" +
 	"\x05state\x18\a \x01(\tR\x05state\x12\x16\n" +
 	"\x06detail\x18\b \x01(\tR\x06detail\x124\n" +
-	"\aexpires\x18\t \x01(\v2\x1a.google.protobuf.TimestampR\aexpires\"W\n" +
+	"\aexpires\x18\t \x01(\v2\x1a.google.protobuf.TimestampR\aexpires\"o\n" +
 	"\rSignInRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x1c\n" +
 	"\textension\x18\x02 \x01(\tR\textension\x12\x0e\n" +
-	"\x02id\x18\x03 \x01(\tR\x02id\"\\\n" +
+	"\x02id\x18\x03 \x01(\tR\x02id\x12\x16\n" +
+	"\x06remote\x18\x04 \x01(\bR\x06remote\"\\\n" +
 	"\x12SignInGrantRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x1c\n" +
 	"\textension\x18\x02 \x01(\tR\textension\x12\x0e\n" +
-	"\x02id\x18\x03 \x01(\tR\x02id\"\x8b\x01\n" +
+	"\x02id\x18\x03 \x01(\tR\x02id\"\xab\x01\n" +
 	"\n" +
 	"SignInStep\x127\n" +
 	"\x04open\x18\x01 \x01(\v2!.icebath.extensions.v1.SignInOpenH\x00R\x04open\x12<\n" +
-	"\x04done\x18\x02 \x01(\v2&.icebath.extensions.v1.ExtensionSignInH\x00R\x04doneB\x06\n" +
-	"\x04step\"2\n" +
+	"\x04done\x18\x02 \x01(\v2&.icebath.extensions.v1.ExtensionSignInH\x00R\x04done\x12\x1e\n" +
+	"\tkeepalive\x18\x03 \x01(\bH\x00R\tkeepaliveB\x06\n" +
+	"\x04step\"n\n" +
 	"\n" +
 	"SignInOpen\x12\x10\n" +
 	"\x03url\x18\x01 \x01(\tR\x03url\x12\x12\n" +
-	"\x04text\x18\x02 \x01(\tR\x04text\"?\n" +
+	"\x04text\x18\x02 \x01(\tR\x04text\x12\x17\n" +
+	"\aflow_id\x18\x03 \x01(\tR\x06flowId\x12!\n" +
+	"\fredirect_uri\x18\x04 \x01(\tR\vredirectUri\"b\n" +
+	"\x15CompleteSignInRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x17\n" +
+	"\aflow_id\x18\x02 \x01(\tR\x06flowId\x12\x16\n" +
+	"\x06pasted\x18\x03 \x01(\tR\x06pasted\"\x18\n" +
+	"\x16CompleteSignInResponse\"H\n" +
+	"\x13CancelSignInRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x17\n" +
+	"\aflow_id\x18\x02 \x01(\tR\x06flowId\"\x16\n" +
+	"\x14CancelSignInResponse\"?\n" +
 	"\rEventsRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x14\n" +
-	"\x05names\x18\x02 \x03(\tR\x05names\"\xb7\x01\n" +
+	"\x05names\x18\x02 \x03(\tR\x05names\"\xed\x01\n" +
 	"\x0eExtensionEvent\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1c\n" +
 	"\textension\x18\x02 \x01(\tR\textension\x12\x14\n" +
 	"\x05event\x18\x03 \x01(\tR\x05event\x121\n" +
 	"\apayload\x18\x04 \x01(\v2\x17.google.protobuf.StructR\apayload\x12*\n" +
-	"\x02at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\x02at\"A\n" +
+	"\x02at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\x02at\x12\x1a\n" +
+	"\bsequence\x18\x06 \x01(\x04R\bsequence\x12\x18\n" +
+	"\adropped\x18\a \x01(\x04R\adropped\"A\n" +
 	"\x0fPresenceRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x14\n" +
 	"\x05names\x18\x02 \x03(\tR\x05names\"-\n" +
@@ -7314,7 +7579,7 @@ const file_icebath_extensions_v1_extensions_proto_rawDesc = "" +
 	"\x19FINDING_LEVEL_UNSPECIFIED\x10\x00\x12\x17\n" +
 	"\x13FINDING_LEVEL_NOTED\x10\x01\x12\x18\n" +
 	"\x14FINDING_LEVEL_WARNED\x10\x02\x12\x19\n" +
-	"\x15FINDING_LEVEL_REFUSED\x10\x032\xcd\x1d\n" +
+	"\x15FINDING_LEVEL_REFUSED\x10\x032\xb6\x1b\n" +
 	"\x10ExtensionService\x12O\n" +
 	"\x04List\x12\".icebath.extensions.v1.ListRequest\x1a#.icebath.extensions.v1.ListResponse\x12X\n" +
 	"\aCatalog\x12%.icebath.extensions.v1.CatalogRequest\x1a&.icebath.extensions.v1.CatalogResponse\x12O\n" +
@@ -7326,14 +7591,7 @@ const file_icebath_extensions_v1_extensions_proto_rawDesc = "" +
 	"\x06Remove\x12$.icebath.extensions.v1.RemoveRequest\x1a%.icebath.extensions.v1.RemoveResponse\x12U\n" +
 	"\x06Verify\x12$.icebath.extensions.v1.VerifyRequest\x1a%.icebath.extensions.v1.VerifyResponse\x12g\n" +
 	"\fCheckUpdates\x12*.icebath.extensions.v1.CheckUpdatesRequest\x1a+.icebath.extensions.v1.CheckUpdatesResponse\x12X\n" +
-	"\aRestart\x12%.icebath.extensions.v1.RestartRequest\x1a&.icebath.extensions.v1.RestartResponse\x12X\n" +
-	"\aWidgets\x12%.icebath.extensions.v1.WidgetsRequest\x1a&.icebath.extensions.v1.WidgetsResponse\x12a\n" +
-	"\n" +
-	"OpenWidget\x12(.icebath.extensions.v1.OpenWidgetRequest\x1a).icebath.extensions.v1.OpenWidgetResponse\x12d\n" +
-	"\vPressWidget\x12).icebath.extensions.v1.PressWidgetRequest\x1a*.icebath.extensions.v1.PressWidgetResponse\x12a\n" +
-	"\n" +
-	"TickWidget\x12(.icebath.extensions.v1.TickWidgetRequest\x1a).icebath.extensions.v1.TickWidgetResponse\x12g\n" +
-	"\fRenderWidget\x12*.icebath.extensions.v1.RenderWidgetRequest\x1a+.icebath.extensions.v1.RenderWidgetResponse\x12R\n" +
+	"\aRestart\x12%.icebath.extensions.v1.RestartRequest\x1a&.icebath.extensions.v1.RestartResponse\x12R\n" +
 	"\x05Skins\x12#.icebath.extensions.v1.SkinsRequest\x1a$.icebath.extensions.v1.SkinsResponse\x12S\n" +
 	"\x05Watch\x12#.icebath.extensions.v1.WatchRequest\x1a#.icebath.extensions.v1.ListResponse0\x01\x12U\n" +
 	"\bShowPack\x12&.icebath.extensions.v1.ShowPackRequest\x1a!.icebath.extensions.v1.PackReview\x12d\n" +
@@ -7355,7 +7613,9 @@ const file_icebath_extensions_v1_extensions_proto_rawDesc = "" +
 	"\tIdleTasks\x12'.icebath.extensions.v1.IdleTasksRequest\x1a(.icebath.extensions.v1.IdleTasksResponse\x12b\n" +
 	"\rPauseIdleTask\x12+.icebath.extensions.v1.PauseIdleTaskRequest\x1a$.icebath.extensions.v1.IdleTaskState\x12X\n" +
 	"\aSignIns\x12%.icebath.extensions.v1.SignInsRequest\x1a&.icebath.extensions.v1.SignInsResponse\x12S\n" +
-	"\x06SignIn\x12$.icebath.extensions.v1.SignInRequest\x1a!.icebath.extensions.v1.SignInStep0\x01\x12b\n" +
+	"\x06SignIn\x12$.icebath.extensions.v1.SignInRequest\x1a!.icebath.extensions.v1.SignInStep0\x01\x12m\n" +
+	"\x0eCompleteSignIn\x12,.icebath.extensions.v1.CompleteSignInRequest\x1a-.icebath.extensions.v1.CompleteSignInResponse\x12g\n" +
+	"\fCancelSignIn\x12*.icebath.extensions.v1.CancelSignInRequest\x1a+.icebath.extensions.v1.CancelSignInResponse\x12b\n" +
 	"\rRefreshSignIn\x12).icebath.extensions.v1.SignInGrantRequest\x1a&.icebath.extensions.v1.ExtensionSignIn\x12\\\n" +
 	"\aSignOut\x12).icebath.extensions.v1.SignInGrantRequest\x1a&.icebath.extensions.v1.ExtensionSignIn\x12W\n" +
 	"\x06Events\x12$.icebath.extensions.v1.EventsRequest\x1a%.icebath.extensions.v1.ExtensionEvent0\x01\x12[\n" +
@@ -7377,7 +7637,7 @@ func file_icebath_extensions_v1_extensions_proto_rawDescGZIP() []byte {
 }
 
 var file_icebath_extensions_v1_extensions_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_icebath_extensions_v1_extensions_proto_msgTypes = make([]protoimpl.MessageInfo, 101)
+var file_icebath_extensions_v1_extensions_proto_msgTypes = make([]protoimpl.MessageInfo, 105)
 var file_icebath_extensions_v1_extensions_proto_goTypes = []any{
 	(FindingLevel)(0),                // 0: icebath.extensions.v1.FindingLevel
 	(*ListRequest)(nil),              // 1: icebath.extensions.v1.ListRequest
@@ -7472,33 +7732,37 @@ var file_icebath_extensions_v1_extensions_proto_goTypes = []any{
 	(*SignInGrantRequest)(nil),       // 90: icebath.extensions.v1.SignInGrantRequest
 	(*SignInStep)(nil),               // 91: icebath.extensions.v1.SignInStep
 	(*SignInOpen)(nil),               // 92: icebath.extensions.v1.SignInOpen
-	(*EventsRequest)(nil),            // 93: icebath.extensions.v1.EventsRequest
-	(*ExtensionEvent)(nil),           // 94: icebath.extensions.v1.ExtensionEvent
-	(*PresenceRequest)(nil),          // 95: icebath.extensions.v1.PresenceRequest
-	(*OnboardingRequest)(nil),        // 96: icebath.extensions.v1.OnboardingRequest
-	(*PresenceResponse)(nil),         // 97: icebath.extensions.v1.PresenceResponse
-	(*Presence)(nil),                 // 98: icebath.extensions.v1.Presence
-	nil,                              // 99: icebath.extensions.v1.InstallRequest.ValuesEntry
-	nil,                              // 100: icebath.extensions.v1.InstallPackRequest.ValuesEntry
-	nil,                              // 101: icebath.extensions.v1.PackValues.ValuesEntry
-	(*timestamppb.Timestamp)(nil),    // 102: google.protobuf.Timestamp
-	(*v1.Widget)(nil),                // 103: icebath.extensions.protocol.v1.Widget
-	(*v1.WidgetState)(nil),           // 104: icebath.extensions.protocol.v1.WidgetState
-	(*v1.Key)(nil),                   // 105: icebath.extensions.protocol.v1.Key
-	(*v1.WidgetView)(nil),            // 106: icebath.extensions.protocol.v1.WidgetView
-	(*structpb.Struct)(nil),          // 107: google.protobuf.Struct
+	(*CompleteSignInRequest)(nil),    // 93: icebath.extensions.v1.CompleteSignInRequest
+	(*CompleteSignInResponse)(nil),   // 94: icebath.extensions.v1.CompleteSignInResponse
+	(*CancelSignInRequest)(nil),      // 95: icebath.extensions.v1.CancelSignInRequest
+	(*CancelSignInResponse)(nil),     // 96: icebath.extensions.v1.CancelSignInResponse
+	(*EventsRequest)(nil),            // 97: icebath.extensions.v1.EventsRequest
+	(*ExtensionEvent)(nil),           // 98: icebath.extensions.v1.ExtensionEvent
+	(*PresenceRequest)(nil),          // 99: icebath.extensions.v1.PresenceRequest
+	(*OnboardingRequest)(nil),        // 100: icebath.extensions.v1.OnboardingRequest
+	(*PresenceResponse)(nil),         // 101: icebath.extensions.v1.PresenceResponse
+	(*Presence)(nil),                 // 102: icebath.extensions.v1.Presence
+	nil,                              // 103: icebath.extensions.v1.InstallRequest.ValuesEntry
+	nil,                              // 104: icebath.extensions.v1.InstallPackRequest.ValuesEntry
+	nil,                              // 105: icebath.extensions.v1.PackValues.ValuesEntry
+	(*timestamppb.Timestamp)(nil),    // 106: google.protobuf.Timestamp
+	(*v1.Widget)(nil),                // 107: icebath.extensions.protocol.v1.Widget
+	(*v1.WidgetState)(nil),           // 108: icebath.extensions.protocol.v1.WidgetState
+	(*v1.Key)(nil),                   // 109: icebath.extensions.protocol.v1.Key
+	(*v1.WidgetView)(nil),            // 110: icebath.extensions.protocol.v1.WidgetView
+	(*structpb.Struct)(nil),          // 111: google.protobuf.Struct
 }
 var file_icebath_extensions_v1_extensions_proto_depIdxs = []int32{
 	4,   // 0: icebath.extensions.v1.ListResponse.extensions:type_name -> icebath.extensions.v1.Extension
-	102, // 1: icebath.extensions.v1.Extension.installed:type_name -> google.protobuf.Timestamp
-	102, // 2: icebath.extensions.v1.Extension.updated:type_name -> google.protobuf.Timestamp
+	106, // 1: icebath.extensions.v1.Extension.installed:type_name -> google.protobuf.Timestamp
+	106, // 2: icebath.extensions.v1.Extension.updated:type_name -> google.protobuf.Timestamp
 	6,   // 3: icebath.extensions.v1.Extension.update:type_name -> icebath.extensions.v1.Available
 	5,   // 4: icebath.extensions.v1.Extension.adds:type_name -> icebath.extensions.v1.Adds
-	102, // 5: icebath.extensions.v1.Available.checked:type_name -> google.protobuf.Timestamp
+	106, // 5: icebath.extensions.v1.Available.checked:type_name -> google.protobuf.Timestamp
 	9,   // 6: icebath.extensions.v1.CatalogResponse.entries:type_name -> icebath.extensions.v1.Entry
 	10,  // 7: icebath.extensions.v1.CatalogResponse.removed:type_name -> icebath.extensions.v1.Removed
 	14,  // 8: icebath.extensions.v1.Review.missing:type_name -> icebath.extensions.v1.Need
-	99,  // 9: icebath.extensions.v1.InstallRequest.values:type_name -> icebath.extensions.v1.InstallRequest.ValuesEntry
+	103, // 9: icebath.extensions.v1.InstallRequest.values:type_name -> icebath.extensions.v1.InstallRequest.ValuesEntry
 	4,   // 10: icebath.extensions.v1.InstallResponse.extension:type_name -> icebath.extensions.v1.Extension
 	17,  // 11: icebath.extensions.v1.InstallResponse.activation:type_name -> icebath.extensions.v1.Activation
 	18,  // 12: icebath.extensions.v1.Activation.servers:type_name -> icebath.extensions.v1.ActivatedServer
@@ -7506,22 +7770,22 @@ var file_icebath_extensions_v1_extensions_proto_depIdxs = []int32{
 	29,  // 14: icebath.extensions.v1.CheckUpdatesResponse.updates:type_name -> icebath.extensions.v1.Update
 	6,   // 15: icebath.extensions.v1.Update.available:type_name -> icebath.extensions.v1.Available
 	34,  // 16: icebath.extensions.v1.WidgetsResponse.widgets:type_name -> icebath.extensions.v1.Widget
-	103, // 17: icebath.extensions.v1.Widget.spec:type_name -> icebath.extensions.protocol.v1.Widget
-	104, // 18: icebath.extensions.v1.OpenWidgetResponse.state:type_name -> icebath.extensions.protocol.v1.WidgetState
-	105, // 19: icebath.extensions.v1.PressWidgetRequest.key:type_name -> icebath.extensions.protocol.v1.Key
-	104, // 20: icebath.extensions.v1.PressWidgetResponse.state:type_name -> icebath.extensions.protocol.v1.WidgetState
-	104, // 21: icebath.extensions.v1.TickWidgetResponse.state:type_name -> icebath.extensions.protocol.v1.WidgetState
-	106, // 22: icebath.extensions.v1.RenderWidgetResponse.view:type_name -> icebath.extensions.protocol.v1.WidgetView
+	107, // 17: icebath.extensions.v1.Widget.spec:type_name -> icebath.extensions.protocol.v1.Widget
+	108, // 18: icebath.extensions.v1.OpenWidgetResponse.state:type_name -> icebath.extensions.protocol.v1.WidgetState
+	109, // 19: icebath.extensions.v1.PressWidgetRequest.key:type_name -> icebath.extensions.protocol.v1.Key
+	108, // 20: icebath.extensions.v1.PressWidgetResponse.state:type_name -> icebath.extensions.protocol.v1.WidgetState
+	108, // 21: icebath.extensions.v1.TickWidgetResponse.state:type_name -> icebath.extensions.protocol.v1.WidgetState
+	110, // 22: icebath.extensions.v1.RenderWidgetResponse.view:type_name -> icebath.extensions.protocol.v1.WidgetView
 	45,  // 23: icebath.extensions.v1.SkinsResponse.skins:type_name -> icebath.extensions.v1.Skin
 	48,  // 24: icebath.extensions.v1.PackReview.parts:type_name -> icebath.extensions.v1.PackPart
 	49,  // 25: icebath.extensions.v1.PackReview.settings:type_name -> icebath.extensions.v1.PackSetting
 	50,  // 26: icebath.extensions.v1.PackReview.skills:type_name -> icebath.extensions.v1.PackSkill
 	13,  // 27: icebath.extensions.v1.PackPart.review:type_name -> icebath.extensions.v1.Review
-	100, // 28: icebath.extensions.v1.InstallPackRequest.values:type_name -> icebath.extensions.v1.InstallPackRequest.ValuesEntry
-	101, // 29: icebath.extensions.v1.PackValues.values:type_name -> icebath.extensions.v1.PackValues.ValuesEntry
+	104, // 28: icebath.extensions.v1.InstallPackRequest.values:type_name -> icebath.extensions.v1.InstallPackRequest.ValuesEntry
+	105, // 29: icebath.extensions.v1.PackValues.values:type_name -> icebath.extensions.v1.PackValues.ValuesEntry
 	54,  // 30: icebath.extensions.v1.InstallPackResponse.steps:type_name -> icebath.extensions.v1.PackStep
 	61,  // 31: icebath.extensions.v1.PacksResponse.packs:type_name -> icebath.extensions.v1.Pack
-	102, // 32: icebath.extensions.v1.Pack.installed:type_name -> google.protobuf.Timestamp
+	106, // 32: icebath.extensions.v1.Pack.installed:type_name -> google.protobuf.Timestamp
 	54,  // 33: icebath.extensions.v1.RemovePackResponse.steps:type_name -> icebath.extensions.v1.PackStep
 	66,  // 34: icebath.extensions.v1.ValidateResponse.registered:type_name -> icebath.extensions.v1.Registered
 	67,  // 35: icebath.extensions.v1.ValidateResponse.findings:type_name -> icebath.extensions.v1.Finding
@@ -7535,15 +7799,15 @@ var file_icebath_extensions_v1_extensions_proto_depIdxs = []int32{
 	81,  // 43: icebath.extensions.v1.UpdateAllResponse.outcomes:type_name -> icebath.extensions.v1.UpdateOutcome
 	17,  // 44: icebath.extensions.v1.UpdateOutcome.activation:type_name -> icebath.extensions.v1.Activation
 	84,  // 45: icebath.extensions.v1.IdleTasksResponse.tasks:type_name -> icebath.extensions.v1.IdleTaskState
-	102, // 46: icebath.extensions.v1.IdleTaskState.last:type_name -> google.protobuf.Timestamp
-	102, // 47: icebath.extensions.v1.IdleTaskState.next:type_name -> google.protobuf.Timestamp
+	106, // 46: icebath.extensions.v1.IdleTaskState.last:type_name -> google.protobuf.Timestamp
+	106, // 47: icebath.extensions.v1.IdleTaskState.next:type_name -> google.protobuf.Timestamp
 	88,  // 48: icebath.extensions.v1.SignInsResponse.sign_ins:type_name -> icebath.extensions.v1.ExtensionSignIn
-	102, // 49: icebath.extensions.v1.ExtensionSignIn.expires:type_name -> google.protobuf.Timestamp
+	106, // 49: icebath.extensions.v1.ExtensionSignIn.expires:type_name -> google.protobuf.Timestamp
 	92,  // 50: icebath.extensions.v1.SignInStep.open:type_name -> icebath.extensions.v1.SignInOpen
 	88,  // 51: icebath.extensions.v1.SignInStep.done:type_name -> icebath.extensions.v1.ExtensionSignIn
-	107, // 52: icebath.extensions.v1.ExtensionEvent.payload:type_name -> google.protobuf.Struct
-	102, // 53: icebath.extensions.v1.ExtensionEvent.at:type_name -> google.protobuf.Timestamp
-	98,  // 54: icebath.extensions.v1.PresenceResponse.entries:type_name -> icebath.extensions.v1.Presence
+	111, // 52: icebath.extensions.v1.ExtensionEvent.payload:type_name -> google.protobuf.Struct
+	106, // 53: icebath.extensions.v1.ExtensionEvent.at:type_name -> google.protobuf.Timestamp
+	102, // 54: icebath.extensions.v1.PresenceResponse.entries:type_name -> icebath.extensions.v1.Presence
 	52,  // 55: icebath.extensions.v1.InstallPackRequest.ValuesEntry.value:type_name -> icebath.extensions.v1.PackValues
 	1,   // 56: icebath.extensions.v1.ExtensionService.List:input_type -> icebath.extensions.v1.ListRequest
 	7,   // 57: icebath.extensions.v1.ExtensionService.Catalog:input_type -> icebath.extensions.v1.CatalogRequest
@@ -7556,77 +7820,71 @@ var file_icebath_extensions_v1_extensions_proto_depIdxs = []int32{
 	25,  // 64: icebath.extensions.v1.ExtensionService.Verify:input_type -> icebath.extensions.v1.VerifyRequest
 	27,  // 65: icebath.extensions.v1.ExtensionService.CheckUpdates:input_type -> icebath.extensions.v1.CheckUpdatesRequest
 	30,  // 66: icebath.extensions.v1.ExtensionService.Restart:input_type -> icebath.extensions.v1.RestartRequest
-	32,  // 67: icebath.extensions.v1.ExtensionService.Widgets:input_type -> icebath.extensions.v1.WidgetsRequest
-	35,  // 68: icebath.extensions.v1.ExtensionService.OpenWidget:input_type -> icebath.extensions.v1.OpenWidgetRequest
-	37,  // 69: icebath.extensions.v1.ExtensionService.PressWidget:input_type -> icebath.extensions.v1.PressWidgetRequest
-	39,  // 70: icebath.extensions.v1.ExtensionService.TickWidget:input_type -> icebath.extensions.v1.TickWidgetRequest
-	41,  // 71: icebath.extensions.v1.ExtensionService.RenderWidget:input_type -> icebath.extensions.v1.RenderWidgetRequest
-	43,  // 72: icebath.extensions.v1.ExtensionService.Skins:input_type -> icebath.extensions.v1.SkinsRequest
-	2,   // 73: icebath.extensions.v1.ExtensionService.Watch:input_type -> icebath.extensions.v1.WatchRequest
-	46,  // 74: icebath.extensions.v1.ExtensionService.ShowPack:input_type -> icebath.extensions.v1.ShowPackRequest
-	51,  // 75: icebath.extensions.v1.ExtensionService.InstallPack:input_type -> icebath.extensions.v1.InstallPackRequest
-	55,  // 76: icebath.extensions.v1.ExtensionService.CancelPack:input_type -> icebath.extensions.v1.CancelPackRequest
-	57,  // 77: icebath.extensions.v1.ExtensionService.ExportPack:input_type -> icebath.extensions.v1.ExportPackRequest
-	59,  // 78: icebath.extensions.v1.ExtensionService.Packs:input_type -> icebath.extensions.v1.PacksRequest
-	62,  // 79: icebath.extensions.v1.ExtensionService.RemovePack:input_type -> icebath.extensions.v1.RemovePackRequest
-	64,  // 80: icebath.extensions.v1.ExtensionService.Validate:input_type -> icebath.extensions.v1.ValidateRequest
-	68,  // 81: icebath.extensions.v1.ExtensionService.Projects:input_type -> icebath.extensions.v1.ProjectsRequest
-	73,  // 82: icebath.extensions.v1.ExtensionService.AllowProject:input_type -> icebath.extensions.v1.ProjectExtensionRequest
-	74,  // 83: icebath.extensions.v1.ExtensionService.TurnProject:input_type -> icebath.extensions.v1.TurnProjectRequest
-	73,  // 84: icebath.extensions.v1.ExtensionService.ForgetProject:input_type -> icebath.extensions.v1.ProjectExtensionRequest
-	75,  // 85: icebath.extensions.v1.ExtensionService.SetProjectSetting:input_type -> icebath.extensions.v1.SetProjectSettingRequest
-	77,  // 86: icebath.extensions.v1.ExtensionService.UpdateAll:input_type -> icebath.extensions.v1.UpdateAllRequest
-	82,  // 87: icebath.extensions.v1.ExtensionService.IdleTasks:input_type -> icebath.extensions.v1.IdleTasksRequest
-	85,  // 88: icebath.extensions.v1.ExtensionService.PauseIdleTask:input_type -> icebath.extensions.v1.PauseIdleTaskRequest
-	86,  // 89: icebath.extensions.v1.ExtensionService.SignIns:input_type -> icebath.extensions.v1.SignInsRequest
-	89,  // 90: icebath.extensions.v1.ExtensionService.SignIn:input_type -> icebath.extensions.v1.SignInRequest
-	90,  // 91: icebath.extensions.v1.ExtensionService.RefreshSignIn:input_type -> icebath.extensions.v1.SignInGrantRequest
-	90,  // 92: icebath.extensions.v1.ExtensionService.SignOut:input_type -> icebath.extensions.v1.SignInGrantRequest
-	93,  // 93: icebath.extensions.v1.ExtensionService.Events:input_type -> icebath.extensions.v1.EventsRequest
-	95,  // 94: icebath.extensions.v1.ExtensionService.Presence:input_type -> icebath.extensions.v1.PresenceRequest
-	96,  // 95: icebath.extensions.v1.ExtensionService.Onboarding:input_type -> icebath.extensions.v1.OnboardingRequest
-	3,   // 96: icebath.extensions.v1.ExtensionService.List:output_type -> icebath.extensions.v1.ListResponse
-	8,   // 97: icebath.extensions.v1.ExtensionService.Catalog:output_type -> icebath.extensions.v1.CatalogResponse
-	13,  // 98: icebath.extensions.v1.ExtensionService.Inspect:output_type -> icebath.extensions.v1.Review
-	13,  // 99: icebath.extensions.v1.ExtensionService.Update:output_type -> icebath.extensions.v1.Review
-	16,  // 100: icebath.extensions.v1.ExtensionService.Install:output_type -> icebath.extensions.v1.InstallResponse
-	20,  // 101: icebath.extensions.v1.ExtensionService.Cancel:output_type -> icebath.extensions.v1.CancelResponse
-	22,  // 102: icebath.extensions.v1.ExtensionService.Turn:output_type -> icebath.extensions.v1.TurnResponse
-	24,  // 103: icebath.extensions.v1.ExtensionService.Remove:output_type -> icebath.extensions.v1.RemoveResponse
-	26,  // 104: icebath.extensions.v1.ExtensionService.Verify:output_type -> icebath.extensions.v1.VerifyResponse
-	28,  // 105: icebath.extensions.v1.ExtensionService.CheckUpdates:output_type -> icebath.extensions.v1.CheckUpdatesResponse
-	31,  // 106: icebath.extensions.v1.ExtensionService.Restart:output_type -> icebath.extensions.v1.RestartResponse
-	33,  // 107: icebath.extensions.v1.ExtensionService.Widgets:output_type -> icebath.extensions.v1.WidgetsResponse
-	36,  // 108: icebath.extensions.v1.ExtensionService.OpenWidget:output_type -> icebath.extensions.v1.OpenWidgetResponse
-	38,  // 109: icebath.extensions.v1.ExtensionService.PressWidget:output_type -> icebath.extensions.v1.PressWidgetResponse
-	40,  // 110: icebath.extensions.v1.ExtensionService.TickWidget:output_type -> icebath.extensions.v1.TickWidgetResponse
-	42,  // 111: icebath.extensions.v1.ExtensionService.RenderWidget:output_type -> icebath.extensions.v1.RenderWidgetResponse
-	44,  // 112: icebath.extensions.v1.ExtensionService.Skins:output_type -> icebath.extensions.v1.SkinsResponse
-	3,   // 113: icebath.extensions.v1.ExtensionService.Watch:output_type -> icebath.extensions.v1.ListResponse
-	47,  // 114: icebath.extensions.v1.ExtensionService.ShowPack:output_type -> icebath.extensions.v1.PackReview
-	53,  // 115: icebath.extensions.v1.ExtensionService.InstallPack:output_type -> icebath.extensions.v1.InstallPackResponse
-	56,  // 116: icebath.extensions.v1.ExtensionService.CancelPack:output_type -> icebath.extensions.v1.CancelPackResponse
-	58,  // 117: icebath.extensions.v1.ExtensionService.ExportPack:output_type -> icebath.extensions.v1.ExportPackResponse
-	60,  // 118: icebath.extensions.v1.ExtensionService.Packs:output_type -> icebath.extensions.v1.PacksResponse
-	63,  // 119: icebath.extensions.v1.ExtensionService.RemovePack:output_type -> icebath.extensions.v1.RemovePackResponse
-	65,  // 120: icebath.extensions.v1.ExtensionService.Validate:output_type -> icebath.extensions.v1.ValidateResponse
-	69,  // 121: icebath.extensions.v1.ExtensionService.Projects:output_type -> icebath.extensions.v1.ProjectsResponse
-	76,  // 122: icebath.extensions.v1.ExtensionService.AllowProject:output_type -> icebath.extensions.v1.ProjectExtensionResponse
-	76,  // 123: icebath.extensions.v1.ExtensionService.TurnProject:output_type -> icebath.extensions.v1.ProjectExtensionResponse
-	76,  // 124: icebath.extensions.v1.ExtensionService.ForgetProject:output_type -> icebath.extensions.v1.ProjectExtensionResponse
-	76,  // 125: icebath.extensions.v1.ExtensionService.SetProjectSetting:output_type -> icebath.extensions.v1.ProjectExtensionResponse
-	78,  // 126: icebath.extensions.v1.ExtensionService.UpdateAll:output_type -> icebath.extensions.v1.UpdateAllResponse
-	83,  // 127: icebath.extensions.v1.ExtensionService.IdleTasks:output_type -> icebath.extensions.v1.IdleTasksResponse
-	84,  // 128: icebath.extensions.v1.ExtensionService.PauseIdleTask:output_type -> icebath.extensions.v1.IdleTaskState
-	87,  // 129: icebath.extensions.v1.ExtensionService.SignIns:output_type -> icebath.extensions.v1.SignInsResponse
-	91,  // 130: icebath.extensions.v1.ExtensionService.SignIn:output_type -> icebath.extensions.v1.SignInStep
-	88,  // 131: icebath.extensions.v1.ExtensionService.RefreshSignIn:output_type -> icebath.extensions.v1.ExtensionSignIn
-	88,  // 132: icebath.extensions.v1.ExtensionService.SignOut:output_type -> icebath.extensions.v1.ExtensionSignIn
-	94,  // 133: icebath.extensions.v1.ExtensionService.Events:output_type -> icebath.extensions.v1.ExtensionEvent
-	97,  // 134: icebath.extensions.v1.ExtensionService.Presence:output_type -> icebath.extensions.v1.PresenceResponse
-	97,  // 135: icebath.extensions.v1.ExtensionService.Onboarding:output_type -> icebath.extensions.v1.PresenceResponse
-	96,  // [96:136] is the sub-list for method output_type
-	56,  // [56:96] is the sub-list for method input_type
+	43,  // 67: icebath.extensions.v1.ExtensionService.Skins:input_type -> icebath.extensions.v1.SkinsRequest
+	2,   // 68: icebath.extensions.v1.ExtensionService.Watch:input_type -> icebath.extensions.v1.WatchRequest
+	46,  // 69: icebath.extensions.v1.ExtensionService.ShowPack:input_type -> icebath.extensions.v1.ShowPackRequest
+	51,  // 70: icebath.extensions.v1.ExtensionService.InstallPack:input_type -> icebath.extensions.v1.InstallPackRequest
+	55,  // 71: icebath.extensions.v1.ExtensionService.CancelPack:input_type -> icebath.extensions.v1.CancelPackRequest
+	57,  // 72: icebath.extensions.v1.ExtensionService.ExportPack:input_type -> icebath.extensions.v1.ExportPackRequest
+	59,  // 73: icebath.extensions.v1.ExtensionService.Packs:input_type -> icebath.extensions.v1.PacksRequest
+	62,  // 74: icebath.extensions.v1.ExtensionService.RemovePack:input_type -> icebath.extensions.v1.RemovePackRequest
+	64,  // 75: icebath.extensions.v1.ExtensionService.Validate:input_type -> icebath.extensions.v1.ValidateRequest
+	68,  // 76: icebath.extensions.v1.ExtensionService.Projects:input_type -> icebath.extensions.v1.ProjectsRequest
+	73,  // 77: icebath.extensions.v1.ExtensionService.AllowProject:input_type -> icebath.extensions.v1.ProjectExtensionRequest
+	74,  // 78: icebath.extensions.v1.ExtensionService.TurnProject:input_type -> icebath.extensions.v1.TurnProjectRequest
+	73,  // 79: icebath.extensions.v1.ExtensionService.ForgetProject:input_type -> icebath.extensions.v1.ProjectExtensionRequest
+	75,  // 80: icebath.extensions.v1.ExtensionService.SetProjectSetting:input_type -> icebath.extensions.v1.SetProjectSettingRequest
+	77,  // 81: icebath.extensions.v1.ExtensionService.UpdateAll:input_type -> icebath.extensions.v1.UpdateAllRequest
+	82,  // 82: icebath.extensions.v1.ExtensionService.IdleTasks:input_type -> icebath.extensions.v1.IdleTasksRequest
+	85,  // 83: icebath.extensions.v1.ExtensionService.PauseIdleTask:input_type -> icebath.extensions.v1.PauseIdleTaskRequest
+	86,  // 84: icebath.extensions.v1.ExtensionService.SignIns:input_type -> icebath.extensions.v1.SignInsRequest
+	89,  // 85: icebath.extensions.v1.ExtensionService.SignIn:input_type -> icebath.extensions.v1.SignInRequest
+	93,  // 86: icebath.extensions.v1.ExtensionService.CompleteSignIn:input_type -> icebath.extensions.v1.CompleteSignInRequest
+	95,  // 87: icebath.extensions.v1.ExtensionService.CancelSignIn:input_type -> icebath.extensions.v1.CancelSignInRequest
+	90,  // 88: icebath.extensions.v1.ExtensionService.RefreshSignIn:input_type -> icebath.extensions.v1.SignInGrantRequest
+	90,  // 89: icebath.extensions.v1.ExtensionService.SignOut:input_type -> icebath.extensions.v1.SignInGrantRequest
+	97,  // 90: icebath.extensions.v1.ExtensionService.Events:input_type -> icebath.extensions.v1.EventsRequest
+	99,  // 91: icebath.extensions.v1.ExtensionService.Presence:input_type -> icebath.extensions.v1.PresenceRequest
+	100, // 92: icebath.extensions.v1.ExtensionService.Onboarding:input_type -> icebath.extensions.v1.OnboardingRequest
+	3,   // 93: icebath.extensions.v1.ExtensionService.List:output_type -> icebath.extensions.v1.ListResponse
+	8,   // 94: icebath.extensions.v1.ExtensionService.Catalog:output_type -> icebath.extensions.v1.CatalogResponse
+	13,  // 95: icebath.extensions.v1.ExtensionService.Inspect:output_type -> icebath.extensions.v1.Review
+	13,  // 96: icebath.extensions.v1.ExtensionService.Update:output_type -> icebath.extensions.v1.Review
+	16,  // 97: icebath.extensions.v1.ExtensionService.Install:output_type -> icebath.extensions.v1.InstallResponse
+	20,  // 98: icebath.extensions.v1.ExtensionService.Cancel:output_type -> icebath.extensions.v1.CancelResponse
+	22,  // 99: icebath.extensions.v1.ExtensionService.Turn:output_type -> icebath.extensions.v1.TurnResponse
+	24,  // 100: icebath.extensions.v1.ExtensionService.Remove:output_type -> icebath.extensions.v1.RemoveResponse
+	26,  // 101: icebath.extensions.v1.ExtensionService.Verify:output_type -> icebath.extensions.v1.VerifyResponse
+	28,  // 102: icebath.extensions.v1.ExtensionService.CheckUpdates:output_type -> icebath.extensions.v1.CheckUpdatesResponse
+	31,  // 103: icebath.extensions.v1.ExtensionService.Restart:output_type -> icebath.extensions.v1.RestartResponse
+	44,  // 104: icebath.extensions.v1.ExtensionService.Skins:output_type -> icebath.extensions.v1.SkinsResponse
+	3,   // 105: icebath.extensions.v1.ExtensionService.Watch:output_type -> icebath.extensions.v1.ListResponse
+	47,  // 106: icebath.extensions.v1.ExtensionService.ShowPack:output_type -> icebath.extensions.v1.PackReview
+	53,  // 107: icebath.extensions.v1.ExtensionService.InstallPack:output_type -> icebath.extensions.v1.InstallPackResponse
+	56,  // 108: icebath.extensions.v1.ExtensionService.CancelPack:output_type -> icebath.extensions.v1.CancelPackResponse
+	58,  // 109: icebath.extensions.v1.ExtensionService.ExportPack:output_type -> icebath.extensions.v1.ExportPackResponse
+	60,  // 110: icebath.extensions.v1.ExtensionService.Packs:output_type -> icebath.extensions.v1.PacksResponse
+	63,  // 111: icebath.extensions.v1.ExtensionService.RemovePack:output_type -> icebath.extensions.v1.RemovePackResponse
+	65,  // 112: icebath.extensions.v1.ExtensionService.Validate:output_type -> icebath.extensions.v1.ValidateResponse
+	69,  // 113: icebath.extensions.v1.ExtensionService.Projects:output_type -> icebath.extensions.v1.ProjectsResponse
+	76,  // 114: icebath.extensions.v1.ExtensionService.AllowProject:output_type -> icebath.extensions.v1.ProjectExtensionResponse
+	76,  // 115: icebath.extensions.v1.ExtensionService.TurnProject:output_type -> icebath.extensions.v1.ProjectExtensionResponse
+	76,  // 116: icebath.extensions.v1.ExtensionService.ForgetProject:output_type -> icebath.extensions.v1.ProjectExtensionResponse
+	76,  // 117: icebath.extensions.v1.ExtensionService.SetProjectSetting:output_type -> icebath.extensions.v1.ProjectExtensionResponse
+	78,  // 118: icebath.extensions.v1.ExtensionService.UpdateAll:output_type -> icebath.extensions.v1.UpdateAllResponse
+	83,  // 119: icebath.extensions.v1.ExtensionService.IdleTasks:output_type -> icebath.extensions.v1.IdleTasksResponse
+	84,  // 120: icebath.extensions.v1.ExtensionService.PauseIdleTask:output_type -> icebath.extensions.v1.IdleTaskState
+	87,  // 121: icebath.extensions.v1.ExtensionService.SignIns:output_type -> icebath.extensions.v1.SignInsResponse
+	91,  // 122: icebath.extensions.v1.ExtensionService.SignIn:output_type -> icebath.extensions.v1.SignInStep
+	94,  // 123: icebath.extensions.v1.ExtensionService.CompleteSignIn:output_type -> icebath.extensions.v1.CompleteSignInResponse
+	96,  // 124: icebath.extensions.v1.ExtensionService.CancelSignIn:output_type -> icebath.extensions.v1.CancelSignInResponse
+	88,  // 125: icebath.extensions.v1.ExtensionService.RefreshSignIn:output_type -> icebath.extensions.v1.ExtensionSignIn
+	88,  // 126: icebath.extensions.v1.ExtensionService.SignOut:output_type -> icebath.extensions.v1.ExtensionSignIn
+	98,  // 127: icebath.extensions.v1.ExtensionService.Events:output_type -> icebath.extensions.v1.ExtensionEvent
+	101, // 128: icebath.extensions.v1.ExtensionService.Presence:output_type -> icebath.extensions.v1.PresenceResponse
+	101, // 129: icebath.extensions.v1.ExtensionService.Onboarding:output_type -> icebath.extensions.v1.PresenceResponse
+	93,  // [93:130] is the sub-list for method output_type
+	56,  // [56:93] is the sub-list for method input_type
 	56,  // [56:56] is the sub-list for extension type_name
 	56,  // [56:56] is the sub-list for extension extendee
 	0,   // [0:56] is the sub-list for field type_name
@@ -7640,6 +7898,7 @@ func file_icebath_extensions_v1_extensions_proto_init() {
 	file_icebath_extensions_v1_extensions_proto_msgTypes[90].OneofWrappers = []any{
 		(*SignInStep_Open)(nil),
 		(*SignInStep_Done)(nil),
+		(*SignInStep_Keepalive)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
@@ -7647,7 +7906,7 @@ func file_icebath_extensions_v1_extensions_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_icebath_extensions_v1_extensions_proto_rawDesc), len(file_icebath_extensions_v1_extensions_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   101,
+			NumMessages:   105,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

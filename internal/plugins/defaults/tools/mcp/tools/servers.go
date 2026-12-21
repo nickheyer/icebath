@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -188,6 +189,127 @@ func (m *Manager) Live(cfg *config.Config, name string) (Probe, bool) {
 		return Probe{}, false
 	}
 	return summarize(srv), true
+}
+
+// Absent reports whether name may be a tool ("mcp__<server>__<tool>", ToolName), or with sets also the toolset ("mcp-<server>"), of an
+// MCP server cfg's profile has that does not list it now (away), or a tool a server that lists its tools leaves out through its tool
+// filter. Letter case is not told apart: a name written in another case is still the person's, written as the tool once it is listed,
+// and so is one written with space around it. Any other name of a server that lists its tools is no tool of it.
+func (m *Manager) Absent(cfg *config.Config, name string, sets bool) bool {
+	if name = strings.TrimSpace(name); cfg == nil || name == "" {
+		return false
+	}
+	if slices.ContainsFunc(m.away(cfg), func(server string) bool { return Names(server, name, sets) }) {
+		return true
+	}
+	return m.filtered(cfg, name)
+}
+
+// Asleep returns the toolsets of the MCP servers cfg's profile has that do not list their tools now, each once, which a place that takes
+// in every loose toolset gains once they do. Every such server is known by name, so none is left unnamed.
+func (m *Manager) Asleep(cfg *config.Config) ([]string, bool) {
+	if cfg == nil {
+		return nil, false
+	}
+	var sets []string
+	for _, server := range m.away(cfg) {
+		sets = append(sets, "mcp-"+server)
+	}
+	return sets, false
+}
+
+// away returns the names of the MCP servers cfg's profile has that do not list their tools now: a server set up for it, its own or one an
+// extension brings, that is not connected, failed, is still connecting, waits for a sign-in or is turned off; one an active extension
+// brings that is not set up because its settings were refused or another extension holds its name; one an extension brings while that
+// extension is turned off or cannot load, or icebath runs in safe mode; and one lent to a session of the profile that is not connected.
+// Each lists its tools under its name once it runs.
+func (m *Manager) away(cfg *config.Config) []string {
+	var out []string
+	add := func(name string) {
+		if !slices.Contains(out, name) {
+			out = append(out, name)
+		}
+	}
+	set := map[string]bool{}
+	for _, status := range m.Status(cfg) {
+		set[status.Name] = true
+		switch status.State {
+		case "connected", stateLazy, stateRecycled:
+		default:
+			add(status.Name)
+		}
+	}
+	if m.catalog != nil {
+		for _, entry := range m.catalog.Catalog(cfg) {
+			if entry.Extension != "" && !set[entry.Name] {
+				add(entry.Name)
+			}
+		}
+		for _, name := range m.catalog.Dormant(cfg) {
+			if !set[name] {
+				add(name)
+			}
+		}
+	}
+	// A lent server whose name the profile's own server holds is never started, so only the others count.
+	prefix := cfg.Profile() + "\x00"
+	m.mu.Lock()
+	var lent []*pool
+	for key, p := range m.lent {
+		if strings.HasPrefix(key, prefix) {
+			lent = append(lent, p)
+		}
+	}
+	m.mu.Unlock()
+	for _, p := range lent {
+		p.mu.Lock()
+		gone, servers := p.loan.gone, maps.Clone(p.servers)
+		p.mu.Unlock()
+		for _, name := range slices.Sorted(maps.Keys(p.loan.servers)) {
+			if srv := servers[name]; !set[name] && (gone || srv == nil || !srv.available()) {
+				add(name)
+			}
+		}
+	}
+	return out
+}
+
+// filtered reports whether name, in any letter case, is a tool that a server of cfg's profile listing its tools has but leaves out through
+// its tool filter: the server offers it once the filter lets it through, so it is no mistake to keep it turned off.
+func (m *Manager) filtered(cfg *config.Config, name string) bool {
+	p := m.pool(cfg)
+	p.mu.Lock()
+	servers := maps.Clone(p.servers)
+	p.mu.Unlock()
+	for _, srv := range servers {
+		s := srv.currentSpec()
+		for _, t := range srv.offered() {
+			if t == nil || s.allows(t.Name) {
+				continue
+			}
+			if named, _ := toolNamed(s.Name, t.Name); strings.EqualFold(named, name) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// Names reports whether name, in any letter case, is a tool of the MCP server called server, as ToolName names its tools, a name the length
+// limit shortened with a hash included, or with sets also the server's toolset.
+func Names(server, name string, sets bool) bool {
+	if sets && strings.EqualFold(name, "mcp-"+server) {
+		return true
+	}
+	prefix := Prefix + sanitize(server) + "__"
+	if len(name) > len(prefix) && strings.EqualFold(name[:len(prefix)], prefix) {
+		return true
+	}
+	// ToolName keeps the first nameLimit-hashChars-1 characters of a longer name and appends "_" and a hash, which may cut the prefix.
+	if kept := nameLimit - hashChars - 1; len(name) == nameLimit && len(prefix) > kept && name[kept] == '_' {
+		return strings.EqualFold(prefix[:kept], name[:kept])
+	}
+	return false
 }
 
 // Target turns one "<server>:<tool>" word on or off in that server's tool filter, for a tool that is not listed right now, such as one

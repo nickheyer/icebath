@@ -168,7 +168,7 @@ func TestTrigramIndexLeavesOutCronAndSubagentRows(t *testing.T) {
 	check("after deletes", "cron", "subagent")
 }
 
-// messages_fts_trigram_source updates the trigram index when a session source enters or leaves trigramExcluded, deferring unbackfilled rows.
+// messages_fts_trigram_source updates the trigram index when a session source enters or leaves surface.Unsearched, deferring unbackfilled rows.
 func TestTrigramIndexFollowsTheSourceOfASession(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()

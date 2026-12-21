@@ -10,6 +10,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/mcp"
 	mcpconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/mcp/config"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/mcp/v1/mcpv1connect"
 )
 
 // guard registers config write guards for MCP servers and variables so all write paths share the same validation and persistence rules.
@@ -370,14 +371,46 @@ func (s sections) Sections(values *config.Config) []config.Section {
 		if extension := extensions[name]; extension != "" {
 			about = "MCP server bundled by " + extension
 		}
-		fields := mcpconfig.Fields(key, remote)
+		fields := withServerResource(mcpconfig.Fields(key, remote), name)
 		if extensions[name] != "" {
 			fields = shipped(fields, key, raw)
 		}
-		out = append(out, config.Section{Key: key, Parent: mcpconfig.Key, Title: name, About: about, Order: (place + 1) * 10, Settings: fields})
+		serverDomain := &config.Domain{
+			Domain:   "mcp",
+			Service:  mcpv1connect.McpServiceName,
+			RPCs:     []string{"List", "Get", "Save", "Enable", "Probe", "Remove"},
+			Resource: name,
+			Label:    "MCP servers",
+		}
+		out = append(out, config.Section{Key: key, Parent: mcpconfig.Key, Title: name, About: about, Order: (place + 1) * 10,
+			Domain: serverDomain, Settings: fields})
 		for order, part := range mcpconfig.Parts(remote) {
+			partRPCs := []string{"List", "Get", "Save"}
+			if part.Key == mcpconfig.Filter {
+				partRPCs = []string{"List", "Get", "Probe", "SetFilter", "Save"}
+			}
 			out = append(out, config.Section{Key: key + "." + part.Key, Parent: key, Title: part.Title, About: part.About, Order: (order + 1) * 10,
-				Settings: part.Fields(key + "." + part.Key)})
+				Domain: &config.Domain{
+					Domain:   "mcp",
+					Service:  mcpv1connect.McpServiceName,
+					RPCs:     partRPCs,
+					Resource: name,
+					Label:    "MCP servers",
+				},
+				Settings: withServerResource(part.Fields(key+"."+part.Key), name)})
+		}
+	}
+	return out
+}
+
+// withServerResource stamps resource onto cloned domain metadata for settings in a server section.
+func withServerResource(fields []config.Setting, resource string) []config.Setting {
+	out := slices.Clone(fields)
+	for i := range out {
+		if out[i].Domain != nil {
+			domain := out[i].Domain.Clone()
+			domain.Resource = resource
+			out[i].Domain = domain
 		}
 	}
 	return out

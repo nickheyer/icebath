@@ -70,7 +70,7 @@ func run(root *cobra.Command, args ...string) (string, string) {
 func TestProviderCommandsPrintRefusalsSafely(t *testing.T) {
 	services := connect.NewServer()
 	providerv1connect.RegisterProviderServiceHandler(services, refusing{})
-	made := commands{signins: New()}.Commands(connect.NewClient(connectinprocess.New(services)))
+	made := commands{}.Commands(connect.NewClient(connectinprocess.New(services)))
 	providers, usage := made[0], made[2]
 	for _, c := range []struct {
 		root *cobra.Command

@@ -18,22 +18,22 @@ import (
 // focusView answers /verbose focus [on|off|status]: on hides every tool line and keeps the mode in use so off restores it, and all
 // keys are written at once, so a refused key leaves focus view as it was. now is the tool line mode in use.
 func (d *desk) focusView(kit *tui.Kit, echo, now, argument string) tea.Cmd {
-	action, on := toggle.Focus(argument, d.display.focus)
-	saved := toggle.ProgressOf(cmp.Or(d.display.saved, now), display.ProgressAll)
+	action, on := display.Focus(argument, d.display.focus)
+	saved := display.ProgressOf(cmp.Or(d.display.saved, now), display.ProgressAll)
 	switch {
-	case action == toggle.FocusUsage:
-		return d.tell(kit, echo, "Usage: /verbose focus ["+strings.Join(toggle.FocusWords, "|")+"].", wm.Warn)
-	case action == toggle.FocusStatus:
-		return d.tell(kit, echo, toggle.FocusSaid(d.display.focus, saved), wm.Info)
+	case action == display.FocusUsage:
+		return d.tell(kit, echo, "Usage: /verbose focus ["+strings.Join(display.FocusWords, "|")+"].", wm.Warn)
+	case action == display.FocusStatus:
+		return d.tell(kit, echo, display.FocusSaid(d.display.focus, saved), wm.Info)
 	case on:
 		// Turning it on twice keeps the first stash, so off restores the mode the person chose.
 		if !d.display.focus {
-			saved = toggle.ProgressOf(now, display.ProgressAll)
+			saved = display.ProgressOf(now, display.ProgressAll)
 		}
-		return d.keepDisplay(kit, echo, toggle.FocusToggled(true, saved), written{agentconfig.FocusSaved, strconv.Quote(saved)},
-			written{agentconfig.ToolProgress, strconv.Quote(toggle.FocusProgress)}, written{agentconfig.FocusView, "true"})
+		return d.keepDisplay(kit, echo, display.FocusToggled(true, saved), written{agentconfig.FocusSaved, strconv.Quote(saved)},
+			written{agentconfig.ToolProgress, strconv.Quote(display.FocusProgress)}, written{agentconfig.FocusView, "true"})
 	}
-	return d.keepDisplay(kit, echo, toggle.FocusToggled(false, saved), written{agentconfig.ToolProgress, strconv.Quote(saved)},
+	return d.keepDisplay(kit, echo, display.FocusToggled(false, saved), written{agentconfig.ToolProgress, strconv.Quote(saved)},
 		written{agentconfig.FocusView, "false"})
 }
 

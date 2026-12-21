@@ -30,6 +30,15 @@ func (s *service) Mount(services *connect.Server) {
 	peersv1connect.RegisterPeersServiceHandler(services, s)
 }
 
+// Guards keeps saving a peer to the user: it saves the key of another icebath server and the address that key is sent to, so a changed
+// address sends the saved key there, as BitwardenService.Setup and McpService.SaveKey are kept. /peers add and set run through Command
+// are held in the verbs themselves.
+func (s *service) Guards() map[string]string {
+	return map[string]string{
+		peersv1connect.PeersServiceSaveProcedure: server.CanLower,
+	}
+}
+
 // failed maps peer errors to Connect RPC status codes.
 func failed(err error) error {
 	if err == nil {
@@ -164,6 +173,10 @@ func (s *service) Command(ctx context.Context, request *peersv1.CommandRequest) 
 		return nil, err
 	}
 	said, ok, err := s.verbs.Run(ctx, From{Config: cfg}, request.GetWords())
+	if refusal, refused := errors.AsType[*connect.Error](err); refused {
+		// A refusal of the caller's standing (server.Demand) says its words without its code.
+		return &peersv1.CommandResponse{Ok: ok, Output: refusal.Message()}, nil
+	}
 	if err != nil {
 		return &peersv1.CommandResponse{Ok: ok, Output: err.Error()}, nil
 	}

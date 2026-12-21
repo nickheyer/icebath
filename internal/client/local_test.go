@@ -696,7 +696,9 @@ func TestAStreamRefusedOnANewConnectionFailsAsUnavailable(t *testing.T) {
 			return err
 		}
 		defer stream.Close()
-		if err := stream.Send(&devicev1.ServeRequest{}); err != nil {
+		// A send reports io.EOF when the stream ended before it finished: the call failed, or the server answered and returned
+		// first. Either way Receive says how the call went.
+		if err := stream.Send(&devicev1.ServeRequest{}); err != nil && !errors.Is(err, io.EOF) {
 			return err
 		}
 		if err := stream.CloseSend(); err != nil {

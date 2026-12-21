@@ -2,11 +2,13 @@ package server
 
 import (
 	"context"
+	"errors"
 	"strings"
 
 	"connectrpc.com/connect/v2"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/nickheyer/icebath/v2/internal/credentials"
 	"github.com/nickheyer/icebath/v2/internal/extensions"
 	"github.com/nickheyer/icebath/v2/internal/server"
 	extensionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/v1"
@@ -118,13 +120,57 @@ func (s *service) SignIn(ctx context.Context, request *extensionsv1.SignInReques
 	if err != nil {
 		return err
 	}
-	state, err := s.host.SignIn(ctx, cfg, request.GetExtension(), request.GetId(), func(url, text string) error {
-		return out.Send(&extensionsv1.SignInStep{Step: &extensionsv1.SignInStep_Open{Open: &extensionsv1.SignInOpen{Url: url, Text: text}}})
-	})
+	state, err := s.host.SignIn(ctx, cfg, request.GetExtension(), request.GetId(), request.GetRemote(),
+		func(flowID, url, redirectURI, text string) error {
+			return out.Send(&extensionsv1.SignInStep{Step: &extensionsv1.SignInStep_Open{
+				Open: &extensionsv1.SignInOpen{Url: url, Text: text, FlowId: flowID, RedirectUri: redirectURI},
+			}})
+		},
+		func() error {
+			return out.Send(&extensionsv1.SignInStep{Step: &extensionsv1.SignInStep_Keepalive{Keepalive: true}})
+		})
 	if err != nil {
+		if errors.Is(err, credentials.ErrCancelled) {
+			return connect.NewError(connect.CodeCanceled, "Sign-in was canceled.")
+		}
 		return failed(err)
 	}
 	return out.Send(&extensionsv1.SignInStep{Step: &extensionsv1.SignInStep_Done{Done: signIn(state)}})
+}
+
+func (s *service) CompleteSignIn(ctx context.Context, request *extensionsv1.CompleteSignInRequest) (*extensionsv1.CompleteSignInResponse, error) {
+	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	if err != nil {
+		return nil, err
+	}
+	flowID := strings.TrimSpace(request.GetFlowId())
+	if flowID == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, "Sign-in flow ID is required.")
+	}
+	pasted := strings.TrimSpace(request.GetPasted())
+	if pasted == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, "Pasted callback URL is required.")
+	}
+	if err := s.host.CompleteSignIn(cfg.Profile(), flowID, pasted); err != nil {
+		if errors.Is(err, extensions.ErrSignInNotFound) {
+			return nil, connect.NewError(connect.CodeNotFound, err.Error())
+		}
+		return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
+	}
+	return &extensionsv1.CompleteSignInResponse{}, nil
+}
+
+func (s *service) CancelSignIn(ctx context.Context, request *extensionsv1.CancelSignInRequest) (*extensionsv1.CancelSignInResponse, error) {
+	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	if err != nil {
+		return nil, err
+	}
+	flowID := strings.TrimSpace(request.GetFlowId())
+	if flowID == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, "Sign-in flow ID is required.")
+	}
+	s.host.CancelSignIn(cfg.Profile(), flowID)
+	return &extensionsv1.CancelSignInResponse{}, nil
 }
 
 func (s *service) RefreshSignIn(ctx context.Context, request *extensionsv1.SignInGrantRequest) (*extensionsv1.ExtensionSignIn, error) {
@@ -151,36 +197,24 @@ func (s *service) SignOut(ctx context.Context, request *extensionsv1.SignInGrant
 	return signIn(state), nil
 }
 
-// heard reports whether an event name matches the requested names: exact names, or prefixes ending in a dot.
-func heard(names []string, name string) bool {
-	if len(names) == 0 {
-		return true
-	}
-	for _, want := range names {
-		if want == name || strings.HasSuffix(want, ".") && strings.HasPrefix(name, want) {
-			return true
-		}
-	}
-	return false
-}
-
 func (s *service) Events(ctx context.Context, request *extensionsv1.EventsRequest, out extensionsv1connect.ExtensionServiceEventsServerStream) error {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
 		return err
 	}
-	events, stop := s.host.Hear(cfg.Profile())
+	events, stop := s.host.Hear(cfg.Profile(), request.GetNames()...)
 	defer stop()
+	// After subscribing, send the sequence 0 ready sentinel so clients know when live delivery starts.
+	if err := out.Send(&extensionsv1.ExtensionEvent{Sequence: 0, At: timestamppb.Now()}); err != nil {
+		return err
+	}
 	for {
 		select {
 		case <-ctx.Done():
 			return nil
 		case event := <-events:
-			if !heard(request.GetNames(), event.Name) {
-				continue
-			}
 			if err := out.Send(&extensionsv1.ExtensionEvent{Name: event.Name, Extension: event.Extension, Event: event.Event,
-				Payload: event.Payload, At: timestamppb.New(event.At)}); err != nil {
+				Payload: event.Payload, At: timestamppb.New(event.At), Sequence: event.Sequence, Dropped: event.Dropped}); err != nil {
 				return err
 			}
 		}

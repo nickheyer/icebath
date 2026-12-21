@@ -29,7 +29,7 @@ const recent = 8
 
 // journeyCommand is /journey, the learning journey as plain text for clients without the journey screen.
 func (c commands) journeyCommand() slash.Command {
-	return slash.Command{Name: "journey", Aliases: []string{"learning", "memory-graph"}, Usage: journeyUsage, Help: "Show what the agent has learned over time", Run: c.journey}
+	return slash.Command{Name: "journey", UiAction: slash.OpenView("journey"), Aliases: []string{"learning", "memory-graph"}, Usage: journeyUsage, Help: "Show what the agent has learned over time", Run: c.journey}
 }
 
 func (c commands) journey(ctx context.Context, call *slash.Call) (string, error) {

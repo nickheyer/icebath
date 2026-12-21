@@ -28,8 +28,6 @@ const (
 	epochInstance = "sessions"
 	// epochTries is the number of retry attempts under a new epoch if another process start retires the current epoch.
 	epochTries = 3
-	// createSource is the default source applied when a create request omits one.
-	createSource = "tui"
 )
 
 // fenced runs verb under this process's active epoch, starting an epoch if needed and retrying under a new epoch if another process start retires it.
@@ -177,12 +175,18 @@ func (s *service) Create(ctx context.Context, request *sessionsv1.CreateRequest)
 		return s.reserve(ctx, store, profile, request)
 	}
 	// Inherit the window's auto-approve (yolo) flag for sessions created in that window.
-	session, err := store.Create(ctx, &sessionsv1.Session{Directory: request.GetDirectory(), Profile: profile, Source: request.GetSource(),
+	session, err := store.Create(ctx, &sessionsv1.Session{Directory: request.GetDirectory(), Profile: profile, Source: s.madeOn(ctx, request),
 		Title: request.GetTitle(), ParentId: request.GetParentId(), Relation: request.GetRelation(), ApprovalMode: windowMode(ctx)})
 	if err != nil {
 		return nil, failure(err)
 	}
 	return &sessionsv1.CreateResponse{Session: session}, nil
+}
+
+// madeOn returns the source a session the request creates is recorded under: the one the request names, else the client kind the
+// caller's window declared, else surface.Unstated. Nothing here assumes which client is calling.
+func (s *service) madeOn(ctx context.Context, request *sessionsv1.CreateRequest) string {
+	return s.host.Caller(ctx, request.GetSource()).Stamp()
 }
 
 // reserve atomically creates a receipted session along with its route, receipt, and client working directory, returning the session from
@@ -195,7 +199,7 @@ func (s *service) reserve(ctx context.Context, store sessions.Store, profile str
 		return nil, err
 	}
 	// Normalize source identically to store.Create so receipted and plain creates produce the same value.
-	source := cmp.Or(strings.ToLower(strings.TrimSpace(request.GetSource())), createSource)
+	source := s.madeOn(ctx, request)
 	params := map[string]any{"directory": request.GetDirectory(), "profile": profile, "source": source, "title": request.GetTitle()}
 	asked, err := jsonx.Dumps(params, jsonx.Style{Sorted: true})
 	if err != nil {
@@ -338,7 +342,7 @@ func (s *service) Get(ctx context.Context, request *sessionsv1.GetRequest) (*ses
 		return nil, failure(err)
 	}
 	MarkRunning(ctx, store, session.GetProfile(), session)
-	return &sessionsv1.GetResponse{Session: session, Messages: s.displayed(s.config.In(session.GetProfile()), messages)}, nil
+	return &sessionsv1.GetResponse{Session: session, Messages: s.displayed(ctx, s.config.In(session.GetProfile()), messages)}, nil
 }
 
 // Resolve returns the session matching ref, advancing to the tip of its compression chain when Tip is true.

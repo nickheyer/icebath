@@ -40,7 +40,8 @@ func Register(cfg *config.Config, skills func(values *config.Config) []config.Op
 			{Key: TrustedProjectDirs, Title: "Trusted projects", About: "Project folders allowed to provide skills.", Default: []string{}, Slash: "skills",
 				Path: &config.Path{Kind: config.PathFolder}, Split: config.SplitLines, Entry: &config.Entry{Noun: "folder"}, Custom: true},
 			{Key: PlatformDisabled, Title: "Apps", About: "Skills disabled in specific apps.",
-				Default: map[string]any{}, Slash: "skills", Custom: true, Entry: &config.Entry{Noun: "app", Names: apps, Fields: []config.Setting{
+				Default: map[string]any{}, Slash: "skills", Custom: true,
+				Entry: &config.Entry{Noun: "app", Names: apps, Fields: []config.Setting{
 					{Title: "Disabled", About: "Skills disabled in this app.", Default: []string{}, NamesOf: skills},
 				}}},
 			{Key: LockHold, Title: "Lock protection", About: "Which commands the operating system blocks from modifying locked skills.",

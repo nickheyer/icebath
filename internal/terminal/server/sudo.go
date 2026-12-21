@@ -3,6 +3,8 @@ package server
 import (
 	"context"
 
+	"connectrpc.com/connect/v2"
+
 	"github.com/nickheyer/icebath/v2/internal/server"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
 	terminalv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/terminal/v1"
@@ -14,6 +16,9 @@ func (s *service) Asks(ctx context.Context, request *terminalv1.SudoAsksRequest,
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
 		return err
+	}
+	if !s.windows.Accepts(server.WindowID(ctx), server.RequestSudo) {
+		return connect.NewError(connect.CodeFailedPrecondition, "This window did not declare support for sudo requests.")
 	}
 	hears := s.hears(ctx)
 	events, stop := s.terminal.SudoAsks(cfg.Profile(), request.GetShown(), hears)
@@ -40,10 +45,13 @@ func (s *service) Asks(ctx context.Context, request *terminalv1.SudoAsksRequest,
 }
 
 // hears returns a filter for prompts the calling window may see and answer: sessionless prompts, prompts for sessions not open in any
-// window, and prompts for sessions open or attached in this window.
+// window, and prompts for sessions open or attached in this window, provided the window still handles sudo requests.
 func (s *service) hears(ctx context.Context) func(terminal.SudoAsk) bool {
 	window := server.WindowID(ctx)
 	return func(ask terminal.SudoAsk) bool {
+		if !s.windows.Accepts(window, server.RequestSudo) {
+			return false
+		}
 		return s.terminal.SudoFor(window, ask) || server.Attached(ctx, ask.Session)
 	}
 }
@@ -69,7 +77,7 @@ func (s *service) Answer(ctx context.Context, request *terminalv1.AnswerSudoRequ
 	return &terminalv1.AnswerSudoResponse{Gone: !answered}, nil
 }
 
-// Offers names the prompt the terminal adds to capability negotiation: a sudo password asked of the windows that stream Asks.
+// Offers declares the sudo request capability for windows that stream Asks.
 func (s *service) Offers() server.Offers {
-	return server.Offers{Requests: []string{"sudo"}}
+	return server.Offers{Requests: []string{server.RequestSudo}}
 }

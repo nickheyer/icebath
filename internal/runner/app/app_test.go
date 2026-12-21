@@ -10,6 +10,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/nickheyer/icebath/v2/internal/runner"
+	configv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1"
 	runnerv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/runner/v1"
 	serverv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/server/v1"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
@@ -82,4 +83,45 @@ func TestRunsDrawStoredTextSafely(t *testing.T) {
 		}
 		return append(lines, s.status())
 	})
+}
+
+// TestDeliverPickerMarksAndCompletesOnlyOneHeldAddress verifies that the delivery picker marks a held list of several addresses as typed
+// rather than as the target its first address belongs to, and starts completing an address only from a single held address of the
+// same target.
+func TestDeliverPickerMarksAndCompletesOnlyOneHeldAddress(t *testing.T) {
+	offered := []*configv1.Option{{Value: runner.FromOrigin}, {Value: runner.Local}, {Value: runner.All}, {Value: "telegram"},
+		{Value: "room:"}, {Value: "telegram:100"}}
+	for current, want := range map[string]string{
+		"":                       "",
+		runner.Local:             runner.Local,
+		"telegram":               "telegram",
+		"telegram:100":           "telegram:100",
+		"telegram:200":           "typed",
+		"room:5":                 "room:",
+		"room:5,telegram:100":    "typed",
+		"telegram:100, room:5":   "typed",
+		"file:~/digest.md":       "typed",
+		" room:5 , ":             "room:",
+		"session:abc,room:5":     "typed",
+		"room:5,room:6,session:": "typed",
+	} {
+		if got := marking(offered, current); got != want {
+			t.Errorf("marking(%q) = %q, want %q", current, got, want)
+		}
+	}
+	room := &runnerv1.Target{Kind: "room", Rest: "room id"}
+	for current, want := range map[string]string{
+		"":                   "",
+		"room:5":             "5",
+		"ROOM:5":             "5",
+		"room:5,room:6":      "",
+		"telegram:100":       "",
+		"room":               "",
+		"session:abc,room:5": "",
+		"room:5:thread":      "5:thread",
+	} {
+		if got := restOf(room, current); got != want {
+			t.Errorf("restOf(%q) = %q, want %q", current, got, want)
+		}
+	}
 }

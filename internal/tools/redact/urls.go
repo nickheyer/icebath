@@ -146,6 +146,12 @@ func strictURLs(text string) string {
 	return sub(strictUserinfo(), text, func(*regexp2.Match) string { return "//***:***@" })
 }
 
+// Param reports whether a URL query parameter called name carries a credential, as the strict URL pass judges it, so a caller that
+// shows an address with its query can mask the value of such a parameter alone.
+func Param(name string) bool {
+	return sensitiveParam(name)
+}
+
 // sensitiveParam reports whether decoded and Python-case-folded parameter name matches sensitiveParams or JSON credential fields.
 func sensitiveParam(name string) bool {
 	decoded := unquoted(name)

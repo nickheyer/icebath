@@ -54,9 +54,12 @@ func registerLifecycle(cfg *config.Config) {
 			{Key: SuspendIdle, Title: "Idle before suspend", About: "Time without messages, clients or work before the machine is suspended.",
 				Default: 2 * time.Minute, Min: config.Bound(time.Minute), Advanced: true,
 				ShownWhen: &config.When{Key: Suspend, Is: []string{"true"}}},
+			// The request carries nothing but the address, so the address carries whatever tells the host the request comes from this
+			// machine, as the status report's does, and it is a secret as that one is.
 			{Key: SuspendURL, Title: "Suspend address", About: "HTTPS address icebath posts to when it asks the host to suspend this machine.",
 				Help:    "The host answers 2xx when it accepts. A refusal is asked again later, waiting longer each time.",
-				Default: "", Empty: true, Env: []string{"ICEBATH_SLEEP_URL"}, Starts: []string{"https://"}, Private: true, Advanced: true},
+				Default: "", Empty: true, Env: []string{"ICEBATH_SLEEP_URL"}, Starts: []string{"https://"}, Secret: true, Private: true,
+				Advanced: true},
 			{Key: IdleExit, Title: "Exit when idle", About: "Time a server started by hand waits with nothing to do before it exits.",
 				Help:    "Servers a service manager runs never exit this way. Connected chat apps, scheduled jobs and clients keep it running.",
 				Default: time.Duration(0), Empty: true, Min: config.Bound(0), Advanced: true},

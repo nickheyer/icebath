@@ -22,6 +22,8 @@ import (
 type debugging struct {
 	// Serializes read-modify-write cycles on the log files.
 	mu sync.Mutex
+	// Root registry whose toolsets resolve a listed custom or composite toolset to its tools, or nil outside a Tools host.
+	host *Registry
 }
 
 func (*debugging) Tools() []Def { return nil }
@@ -52,7 +54,7 @@ type debugCall struct {
 // Wrap runs the call and, when its tool or toolset is listed in the debug setting, appends the call to the debug log.
 func (d *debugging) Wrap(ctx context.Context, def Def, call *Call, next func(ctx context.Context, args map[string]any) string) string {
 	// A hosted agent's calls are its own, so no record of them is kept on this computer.
-	if call.Env == nil || call.Env.Config == nil || call.Env.Hosted() || !debugged(call.Env.Config, def) {
+	if call.Env == nil || call.Env.Config == nil || call.Env.Hosted() || !d.debugged(call.Env.Config, def) {
 		return next(ctx, nil)
 	}
 	started := time.Now()
@@ -76,10 +78,21 @@ func (d *debugging) Wrap(ctx context.Context, def Def, call *Call, next func(ctx
 	return result
 }
 
-// debugged reports whether the profile's debug setting lists def's name or toolset.
-func debugged(cfg *config.Config, def Def) bool {
+// debugged reports whether the profile's debug setting lists def's name, its toolset, or a custom or composite toolset that takes it
+// in, the toolsets the setting offers.
+func (d *debugging) debugged(cfg *config.Config, def Def) bool {
 	listed := cfg.GetStringSlice(toolsconfig.Debug)
-	return len(listed) > 0 && (slices.Contains(listed, def.Name) || def.Toolset != "" && slices.Contains(listed, def.Toolset))
+	switch {
+	case len(listed) == 0:
+		return false
+	case slices.Contains(listed, def.Name) || def.Toolset != "" && slices.Contains(listed, def.Toolset):
+		return true
+	case d.host == nil:
+		return false
+	}
+	reached, _ := d.host.root().Sets(cfg).Resolve(listed)
+	_, held := reached[def.Name]
+	return held
 }
 
 // scrubbed returns parameters with secrets redacted from every string value.

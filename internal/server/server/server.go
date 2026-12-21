@@ -17,7 +17,8 @@ type service struct {
 	server *server.Server
 }
 
-// Register mounts the Connect ServerService on host: health, liveness, capability negotiation, hello, presence, viewers and hosting.
+// Register mounts the Connect ServerService on host: health, liveness, capability negotiation, hello, presence, viewers, running
+// work, and hosting.
 func Register(host *server.Server) {
 	host.Register(&service{server: host})
 }
@@ -35,7 +36,8 @@ func (s *service) Mount(services *connect.Server) {
 // Reads opens to an agent process the procedures that only report how the server is doing.
 func (s *service) Reads() []string {
 	return []string{serverv1connect.ServerServiceHealthProcedure, serverv1connect.ServerServicePingProcedure,
-		serverv1connect.ServerServiceCapabilitiesProcedure, serverv1connect.ServerServiceViewersProcedure}
+		serverv1connect.ServerServiceCapabilitiesProcedure, serverv1connect.ServerServiceViewersProcedure,
+		serverv1connect.ServerServiceBusyProcedure}
 }
 
 func (s *service) Health(ctx context.Context, _ *serverv1.HealthRequest) (*serverv1.HealthResponse, error) {
@@ -79,7 +81,15 @@ func (s *service) Declare(ctx context.Context, request *serverv1.DeclareRequest)
 
 // declaration converts a declare request to the server's declaration.
 func declaration(request *serverv1.DeclareRequest) server.Declaration {
-	d := server.Declaration{ServerRequests: request.ServerRequests, DesktopLocal: request.DesktopLocal}
+	if request == nil {
+		return server.Declaration{}
+	}
+	d := server.Declaration{
+		ServerRequests:  request.ServerRequests,
+		DesktopLocal:    request.DesktopLocal,
+		HandledRequests: request.GetHandledRequests(),
+		ClientFeatures:  request.GetClientFeatures(),
+	}
 	if c := request.GetClient(); c != nil {
 		d.Client = &server.Client{Name: c.GetName(), Version: c.GetVersion(), Kind: c.GetKind()}
 	}
@@ -94,8 +104,13 @@ func declaration(request *serverv1.DeclareRequest) server.Declaration {
 
 // answer converts a declaration's answer to its message.
 func answer(declared server.Declared) *serverv1.DeclareResponse {
-	return &serverv1.DeclareResponse{Requests: declared.Requests, Features: declared.Features, ClientActivity: declared.ClientActivity,
-		DesktopLocal: declared.DesktopLocal}
+	return &serverv1.DeclareResponse{
+		Requests:           declared.Requests,
+		Features:           declared.Features,
+		ClientActivity:     declared.ClientActivity,
+		DesktopLocal:       declared.DesktopLocal,
+		NegotiatedRequests: declared.NegotiatedRequests,
+	}
 }
 
 // refused maps a malformed declaration to an invalid-argument error.
@@ -158,6 +173,18 @@ func (s *service) Viewers(ctx context.Context, request *serverv1.ViewersRequest)
 		response.Viewers = append(response.Viewers, entry)
 	}
 	return response, nil
+}
+
+// Busy reports the running work the caller may see on this server, which a client checks before it leaves for another server.
+func (s *service) Busy(ctx context.Context, _ *serverv1.BusyRequest) (*serverv1.BusyResponse, error) {
+	work := s.server.Busy(ctx)
+	return &serverv1.BusyResponse{
+		WorkingSessions:  int32(work.Working),
+		WaitingSessions:  int32(work.Waiting),
+		RunningSubagents: int32(work.Subagents),
+		ProfileBusy:      work.Held,
+		Summary:          work.Summary(false, ""),
+	}, nil
 }
 
 // Hosting streams the process that hosts the settings folder this connection reaches, then a last event once it stops hosting it. The

@@ -3,11 +3,14 @@ package slash
 import (
 	"cmp"
 	"context"
+	"slices"
 	"strings"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/profile"
+	"github.com/nickheyer/icebath/v2/internal/server"
 	"github.com/nickheyer/icebath/v2/internal/slash"
+	"github.com/nickheyer/icebath/v2/internal/status"
 )
 
 // Slash command argument placeholders for profiles, with or without a leading @.
@@ -20,16 +23,18 @@ type filler struct {
 	profiles *profile.Profiles
 }
 
-// Register adds completions for @profile and profile slash command arguments.
-func Register(host *slash.Slash, profiles *profile.Profiles) {
+// Register adds /profiles, /export, and completions for @profile and profile slash command arguments. told is the profiles host's
+// own status, which /profiles ends with.
+func Register(host *slash.Slash, profiles *profile.Profiles, told status.Registrant) {
 	host.Register(filler{profiles: profiles})
+	host.Register(commands{profiles: profiles, told: told})
 }
 
 func (filler) Commands(*config.Config) []slash.Command { return nil }
 
 // Fill returns configured profile names with their descriptions, marking the active profile and leaving out profiles an isolated server
-// does not list.
-func (f filler) Fill(_ context.Context, ask slash.Ask) ([]slash.Value, bool) {
+// does not list and profiles the connection's ticket does not reach, as ProfileService.List leaves them out.
+func (f filler) Fill(ctx context.Context, ask slash.Ask) ([]slash.Value, bool) {
 	named := strings.ToLower(ask.Hole)
 	if named != hole && named != bareHole || ask.Config == nil {
 		return nil, false
@@ -38,7 +43,7 @@ func (f filler) Fill(_ context.Context, ask slash.Ask) ([]slash.Value, bool) {
 	if err != nil {
 		return nil, false
 	}
-	names = f.profiles.Scoped(names)
+	names = slices.DeleteFunc(f.profiles.Scoped(names), func(name string) bool { return !server.Reaches(ctx, name) })
 	mark := ""
 	if named == hole {
 		mark = "@"

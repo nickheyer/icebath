@@ -10,8 +10,10 @@ import (
 	"time"
 
 	"connectrpc.com/connect/v2"
+	"github.com/spf13/cast"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/nickheyer/icebath/v2/internal/config/credential"
 	"github.com/nickheyer/icebath/v2/internal/credentials"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
@@ -46,6 +48,8 @@ func (s *service) account(instance provider.Instance, name, using string, look *
 		Rotate:           account.Fields.GetBool(providerconfig.InRotation),
 		Priority:         int32(account.Fields.GetInt(providerconfig.Priority)),
 		KeyEnv:           account.Fields.WrittenString(providerconfig.KeyEnv),
+		KeyCmd:           account.Fields.WrittenString(providerconfig.KeyCmd),
+		Fields:           accountFields(instance, account),
 		Renewable:        !found.Expires.IsZero() || found.Origin == credentials.Command,
 		Program:          strings.TrimSpace(account.Fields.WrittenString(providerconfig.Program)),
 	}
@@ -57,6 +61,50 @@ func (s *service) account(instance provider.Instance, name, using string, look *
 	}
 	message.State, message.Standing = accountState(instance, message, found)
 	return message
+}
+
+// standardAccountFields lists account keys mapped to dedicated Account fields or internal sign-in state.
+var standardAccountFields = map[string]bool{
+	providerconfig.Title:         true,
+	providerconfig.APIKeyField:   true,
+	providerconfig.InRotation:    true,
+	providerconfig.Priority:      true,
+	providerconfig.KeyEnv:        true,
+	providerconfig.KeyCmd:        true,
+	providerconfig.Identity:      true,
+	providerconfig.Program:       true,
+	providerconfig.SignIn:        true,
+	providerconfig.SignInKept:    true,
+	providerconfig.SignInExpires: true,
+}
+
+// accountFields returns non-secret custom account fields with unexpanded config values.
+func accountFields(instance provider.Instance, account credentials.Account) map[string]string {
+	written, _ := account.Fields.Written("").(map[string]any)
+	if len(written) == 0 {
+		return nil
+	}
+	secrets := map[string]bool{}
+	for _, field := range instance.Spec.AccountFields() {
+		if field.Secret {
+			secrets[field.Key] = true
+		}
+	}
+	var out map[string]string
+	for key, raw := range written {
+		if raw == nil || standardAccountFields[key] || secrets[key] || credential.Secret(key) {
+			continue
+		}
+		text := strings.TrimSpace(cast.ToString(raw))
+		if text == "" {
+			continue
+		}
+		if out == nil {
+			out = map[string]string{}
+		}
+		out[key] = text
+	}
+	return out
 }
 
 // shownIdentity returns the credential identity, omitting command outputs that may contain secrets.

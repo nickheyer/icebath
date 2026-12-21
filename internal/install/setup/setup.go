@@ -25,12 +25,16 @@ func Register(host *setup.Setup, d *install.Daemon) {
 func (s steps) Steps(*config.Config) []setup.Step {
 	return []setup.Step{{Step: firstrun.Step{ID: "background", Title: "Background service", Order: 85, Ways: []string{firstrun.Full},
 		Slash: "/service",
+		Scope: firstrun.ScopeHost,
 		About: "Keeps chat apps and scheduled jobs running when no icebath window is open, and can start when you sign in."},
 		Look: s.look, Prove: s.prove}}
 }
 
 // look reports whether the background service is installed and running, or what to do where this computer has no service manager.
-func (s steps) look(ctx context.Context, _ *config.Config) firstrun.Found {
+func (s steps) look(ctx context.Context, _ *config.Config, caller setup.Caller) firstrun.Found {
+	if !caller.Here {
+		return firstrun.Found{Absent: true}
+	}
 	standing := s.daemon.Look(ctx)
 	switch {
 	case standing.Refusal != nil:
@@ -62,7 +66,10 @@ func (s steps) look(ctx context.Context, _ *config.Config) firstrun.Found {
 // server it runs answering, never by a restart, which would end the work under way and the windows attached to it. Chat apps follow
 // settings changes in the running server, so nothing needs a restart to take effect. A refusal that needs another account or an
 // administrator is reported as what to do, not as a failure of the check.
-func (s steps) prove(ctx context.Context, _ *config.Config) (setup.Proof, error) {
+func (s steps) prove(ctx context.Context, _ *config.Config, caller setup.Caller) (setup.Proof, error) {
+	if !caller.Here {
+		return setup.Proof{}, setup.ErrHostOnly
+	}
 	standing := s.daemon.Look(ctx)
 	if standing.Refusal != nil {
 		return setup.Proof{Said: standing.Refusal.Said}, nil

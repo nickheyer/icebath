@@ -2030,7 +2030,8 @@ func (x *CleanResponse) GetDry() bool {
 type ImportsRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Re-scan sources to detect changes since each import.
+	// Compares each import with the other app's files at the place it came from, without searching the computer, and reports how many
+	// items changed, are new, or changed in both places since.
 	Look          bool `protobuf:"varint,2,opt,name=look,proto3" json:"look,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

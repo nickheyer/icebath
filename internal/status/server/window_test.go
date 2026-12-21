@@ -2,19 +2,26 @@ package server
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"connectrpc.com/connect/v2"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/nickheyer/icebath/v2/internal/client"
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/server"
+	serverserver "github.com/nickheyer/icebath/v2/internal/server/server"
 	"github.com/nickheyer/icebath/v2/internal/status"
 	statusconfig "github.com/nickheyer/icebath/v2/internal/status/config"
+	serverv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/server/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/server/v1/serverv1connect"
 	statusv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/status/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/status/v1/statusv1connect"
 )
@@ -54,16 +61,14 @@ func setupStatusServer(t *testing.T, ownWindow []status.Section) (*server.Server
 	return srv, cfg, su, asked
 }
 
-// waitStatusWindow waits until the in-process Asks stream finishes registering on the server.
+// waitStatusWindow waits without polling until the in-process Asks stream finishes registering on the server.
 // Unlike HTTP, connectinprocess does not block Asks() on server SendHeaders().
 func waitStatusWindow(t *testing.T, w *windows, id string) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for !w.asks.Listening(id) {
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for status Asks stream registration for window %s", id)
-		}
-		time.Sleep(time.Millisecond)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if err := w.asks.Await(ctx, id); err != nil {
+		t.Fatalf("Await(%s) failed: %v", id, err)
 	}
 }
 
@@ -254,4 +259,213 @@ func TestOwnWindowSectionsOmittedWhenJoinedAndKeptWhenNot(t *testing.T) {
 	if remoteSec == nil || len(remoteSec.GetRows()) != 1 || remoteSec.GetRows()[0].GetValue() != "remote-window" {
 		t.Fatalf("joined app section = %+v, want remote-window only", remoteSec)
 	}
+}
+
+func TestStatusWindowAwait(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+	t.Setenv(config.ManagedDirEnv, filepath.Join(dir, "managed"))
+	t.Setenv(config.ManagedSystemEnv, "")
+	cfg := config.New(dir)
+	su := status.New(cfg)
+	srv := server.New(cfg)
+	await := Register(srv, cfg, su)
+	if err := cfg.Load(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(cfg.ProfileDir("default"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.Use("default"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		srv.Close()
+		cfg.Close()
+	})
+
+	if err := await(t.Context(), ""); !errors.Is(err, server.ErrNoWindow) {
+		t.Fatalf("await(\"\") = %v, want ErrNoWindow", err)
+	}
+	canceledCtx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := await(canceledCtx, "0000000000000001"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("await(canceled) = %v, want context.Canceled", err)
+	}
+
+	win := client.NewWindow("default")
+	conn := client.InProcess(srv.Services, win)
+	waited := make(chan error, 1)
+	go func() {
+		ctx, stop := context.WithTimeout(t.Context(), 5*time.Second)
+		defer stop()
+		waited <- await(ctx, win.ID())
+	}()
+
+	streamCtx, stopStream := context.WithCancel(t.Context())
+	stream, err := statusv1connect.NewStatusWindowServiceClient(conn).Asks(streamCtx, &statusv1.AsksRequest{})
+	if err != nil {
+		stopStream()
+		t.Fatalf("Asks() failed: %v", err)
+	}
+	defer func() {
+		stopStream()
+		stream.Close()
+	}()
+
+	if err := <-waited; err != nil {
+		t.Fatalf("await returned error after Asks opened: %v", err)
+	}
+	if err := await(t.Context(), win.ID()); err != nil {
+		t.Fatalf("await on already-open stream = %v, want nil", err)
+	}
+}
+
+// working is a registrant with fixed running work for ServerService.Busy to total.
+type working server.Work
+
+func (working) Mount(*connect.Server) {}
+
+func (w working) Busy(context.Context) server.Work { return server.Work(w) }
+
+func TestStatusWindowCapabilityGatingDowngradeAndServerBusy(t *testing.T) {
+	srv, _, _, asked := setupStatusServer(t, nil)
+	serverserver.Register(srv)
+	srv.Register(working{Working: 2, Waiting: 1})
+	srv.Register(working{Subagents: 3, Held: "A profile is being renamed."})
+
+	// Offers advertises canonical server.RequestStatus, and ServerService.Busy totals the work the registrants report.
+	probeConn := client.InProcess(srv.Services, client.NewWindow("default"))
+	probeServer := serverv1connect.NewServerServiceClient(probeConn)
+	caps, err := probeServer.Capabilities(t.Context(), &serverv1.CapabilitiesRequest{})
+	if err != nil {
+		t.Fatalf("Capabilities() failed: %v", err)
+	}
+	if !slices.Contains(caps.GetRequests(), server.RequestStatus) {
+		t.Fatalf("Capabilities.Requests = %v, want %q", caps.GetRequests(), server.RequestStatus)
+	}
+	busy, err := probeServer.Busy(t.Context(), &serverv1.BusyRequest{})
+	if err != nil {
+		t.Fatalf("Busy() failed: %v", err)
+	}
+	wantSummary := "2 sessions are working, 1 session is waiting for you and 3 subagents are running on this server. " +
+		"Stop them or wait for completion, then continue."
+	if busy.GetWorkingSessions() != 2 || busy.GetWaitingSessions() != 1 || busy.GetRunningSubagents() != 3 ||
+		busy.GetProfileBusy() != "A profile is being renamed." || busy.GetSummary() != wantSummary {
+		t.Fatalf("Busy() = %+v, want the registrants' work totalled and summary %q", busy, wantSummary)
+	}
+
+	// A server with idle registrants answers an idle response.
+	t.Run("idle server answers an empty Busy response", func(t *testing.T) {
+		idleSrv, _, _, _ := setupStatusServer(t, nil)
+		serverserver.Register(idleSrv)
+		idleConn := client.InProcess(idleSrv.Services, client.NewWindow("default"))
+		resp, err := serverv1connect.NewServerServiceClient(idleConn).Busy(t.Context(), &serverv1.BusyRequest{})
+		if err != nil {
+			t.Fatalf("default Busy() failed: %v", err)
+		}
+		if resp.GetWorkingSessions() != 0 || resp.GetWaitingSessions() != 0 || resp.GetRunningSubagents() != 0 ||
+			resp.GetProfileBusy() != "" || resp.GetSummary() != "" {
+			t.Fatalf("default Busy() = %+v, want empty response", resp)
+		}
+	})
+
+	expectRefused := func(t *testing.T, declare *serverv1.DeclareRequest) {
+		t.Helper()
+		win := client.NewWindow("default")
+		conn := client.InProcess(srv.Services, win)
+		if _, err := serverv1connect.NewServerServiceClient(conn).Declare(t.Context(), declare); err != nil {
+			t.Fatalf("Declare() failed: %v", err)
+		}
+		stream, err := statusv1connect.NewStatusWindowServiceClient(conn).Asks(t.Context(), &statusv1.AsksRequest{})
+		if err == nil {
+			defer stream.Close()
+			_, err = stream.Receive()
+		}
+		if connect.CodeOf(err) != connect.CodeFailedPrecondition {
+			t.Fatalf("Asks() err = %v, want CodeFailedPrecondition", err)
+		}
+	}
+
+	t.Run("server_requests false refuses Asks", func(t *testing.T) {
+		expectRefused(t, &serverv1.DeclareRequest{ServerRequests: proto.Bool(false)})
+	})
+
+	t.Run("handled_requests omitting status refuses Asks", func(t *testing.T) {
+		expectRefused(t, &serverv1.DeclareRequest{HandledRequests: []string{server.RequestApproval}})
+	})
+
+	t.Run("server_requests true allows Asks", func(t *testing.T) {
+		win := client.NewWindow("default")
+		conn := client.InProcess(srv.Services, win)
+		resp, err := serverv1connect.NewServerServiceClient(conn).Declare(t.Context(), &serverv1.DeclareRequest{ServerRequests: proto.Bool(true)})
+		if err != nil {
+			t.Fatalf("Declare() failed: %v", err)
+		}
+		if !slices.Contains(resp.GetNegotiatedRequests(), server.RequestStatus) {
+			t.Fatalf("NegotiatedRequests = %v, want %q", resp.GetNegotiatedRequests(), server.RequestStatus)
+		}
+		startFakeStatusWindow(t, asked, win, conn, func(ask *statusv1.Ask) *statusv1.AnswerRequest {
+			return &statusv1.AnswerRequest{Id: ask.GetId()}
+		})
+	})
+
+	t.Run("explicit status allowed and mid-stream downgrade stops delivery", func(t *testing.T) {
+		win := client.NewWindow("default")
+		conn := client.InProcess(srv.Services, win)
+		srvClient := serverv1connect.NewServerServiceClient(conn)
+		resp, err := srvClient.Declare(t.Context(), &serverv1.DeclareRequest{
+			HandledRequests: []string{server.RequestStatus},
+		})
+		if err != nil {
+			t.Fatalf("Declare() failed: %v", err)
+		}
+		if !slices.Equal(resp.GetNegotiatedRequests(), []string{server.RequestStatus}) {
+			t.Fatalf("NegotiatedRequests = %v, want [status]", resp.GetNegotiatedRequests())
+		}
+
+		var askCalls atomic.Int32
+		startFakeStatusWindow(t, asked, win, conn, func(ask *statusv1.Ask) *statusv1.AnswerRequest {
+			askCalls.Add(1)
+			return &statusv1.AnswerRequest{
+				Id: ask.GetId(),
+				Sections: []*statusv1.Section{{
+					Name:   "app",
+					Title:  "This app",
+					Order:  135,
+					Window: true,
+					Rows:   []*statusv1.Row{{Label: "Mode", Value: "attached"}},
+				}},
+			}
+		})
+
+		report, err := statusv1connect.NewStatusServiceClient(conn).Report(t.Context(), &statusv1.ReportRequest{Depth: statusv1.Depth_DEPTH_FULL})
+		if err != nil {
+			t.Fatalf("Report() failed: %v", err)
+		}
+		if findSection(report.GetSections(), "app") == nil {
+			t.Fatal("expected window app section while window handles status")
+		}
+		callsBefore := askCalls.Load()
+
+		// Downgrade declaration to omit status while the Asks stream stays open.
+		resp, err = srvClient.Declare(t.Context(), &serverv1.DeclareRequest{HandledRequests: []string{server.RequestApproval}})
+		if err != nil {
+			t.Fatalf("downgrade Declare() failed: %v", err)
+		}
+		if slices.Contains(resp.GetNegotiatedRequests(), server.RequestStatus) {
+			t.Fatalf("NegotiatedRequests after downgrade = %v, should omit status", resp.GetNegotiatedRequests())
+		}
+
+		report, err = statusv1connect.NewStatusServiceClient(conn).Report(t.Context(), &statusv1.ReportRequest{Depth: statusv1.Depth_DEPTH_FULL})
+		if err != nil {
+			t.Fatalf("Report() after downgrade failed: %v", err)
+		}
+		if findSection(report.GetSections(), "app") != nil {
+			t.Fatal("downgraded window still contributed app section")
+		}
+		if askCalls.Load() != callsBefore {
+			t.Fatalf("askCalls after downgrade = %d, want %d", askCalls.Load(), callsBefore)
+		}
+	})
 }

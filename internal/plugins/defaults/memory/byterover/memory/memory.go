@@ -103,14 +103,14 @@ func (l *lookups) there(cfg *config.Config, search func() bool) bool {
 	return there
 }
 
-func tool(id, title, about, description, argument, argumentAbout string, effect tools.Effect, icon string) tools.Def {
+func tool(id, title, about, description, argument, argumentAbout string, effect tools.Effect, icon string, view tools.ViewKind) tools.Def {
 	properties, required := map[string]any{}, []any{}
 	if argument != "" {
 		properties[argument] = tools.Property("string", argumentAbout)
 		required = append(required, argument)
 	}
-	return tools.Def{Name: id, Title: title, About: about, Effect: effect, Icon: icon, Subject: argument, Untrusted: effect == tools.ReadOnly,
-		Schema: map[string]any{"name": id, "description": description,
+	return tools.Def{Name: id, Title: title, About: about, Effect: effect, Icon: icon, ViewKind: view, Subject: argument,
+		Untrusted: effect == tools.ReadOnly, Schema: map[string]any{"name": id, "description": description,
 			"parameters": map[string]any{"type": "object", "properties": properties, "required": required}}}
 }
 
@@ -122,11 +122,12 @@ func (k kinds) Kinds() []memory.Kind {
 		Tools: []tools.Def{
 			tool(Query, "ByteRover search", "Search the ByteRover knowledge tree", "Search the ByteRover knowledge tree for what "+
 				"earlier sessions learned: memories, project knowledge, decisions, and patterns. Use it for any question where past context "+
-				"helps.", "query", "What to search for.", tools.ReadOnly, tools.IconSearch),
+				"helps.", "query", "What to search for.", tools.ReadOnly, tools.IconSearch, tools.ViewSearchResults),
 			tool(Curate, "ByteRover save", "Save to the ByteRover knowledge tree", "Save a decision, fix, user preference, or project "+
-				"pattern to the ByteRover knowledge tree for future sessions.", "content", "What to remember.", tools.Mutates, tools.IconRecord),
+				"pattern to the ByteRover knowledge tree for future sessions.", "content", "What to remember.", tools.Mutates, tools.IconRecord,
+				tools.ViewUnspecified),
 			tool(Status, "ByteRover status", "Check the ByteRover knowledge tree", "Check the brv version, knowledge tree size, and "+
-				"cloud sync status.", "", "", tools.ReadOnly, tools.IconRead),
+				"cloud sync status.", "", "", tools.ReadOnly, tools.IconRead, tools.ViewFileRead),
 		},
 		Lacks: func(cfg *config.Config) string {
 			if !k.found.there(cfg, func() bool { return k.program(context.Background(), cfg, false) != "" }) {

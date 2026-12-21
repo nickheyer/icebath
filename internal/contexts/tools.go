@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"sync"
 
+	"github.com/nickheyer/icebath/v2/internal/config"
 	contextsconfig "github.com/nickheyer/icebath/v2/internal/contexts/config"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 )
@@ -31,6 +33,46 @@ func (t *engineTools) Prepare(env *tools.Env) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.profiles[env.Config.Profile()] = true
+}
+
+// Absent reports whether name, in any letter case, may be a tool, or with sets the toolset, of an engine an extension offers cfg's profile:
+// Tools lists those only once a session of the profile has prepared its tools, so until then such a name is no mistake.
+func (t *engineTools) Absent(cfg *config.Config, name string, sets bool) bool {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return false
+	}
+	return slices.ContainsFunc(t.unlisted(cfg), func(def tools.Def) bool {
+		return strings.EqualFold(def.Name, name) || sets && strings.EqualFold(Toolset, name)
+	})
+}
+
+// Asleep returns the toolset of the engines an extension offers cfg's profile while Tools does not list them yet.
+func (t *engineTools) Asleep(cfg *config.Config) ([]string, bool) {
+	if len(t.unlisted(cfg)) == 0 {
+		return nil, false
+	}
+	return []string{Toolset}, false
+}
+
+// unlisted returns the tools of the engines extensions offer cfg's profile when no session of the profile has prepared its tools yet, so
+// Tools does not list them.
+func (t *engineTools) unlisted(cfg *config.Config) []tools.Def {
+	if cfg == nil {
+		return nil
+	}
+	profile := cfg.Profile()
+	t.mu.Lock()
+	prepared := t.profiles[profile]
+	t.mu.Unlock()
+	if prepared {
+		return nil
+	}
+	var defs []tools.Def
+	for _, kind := range t.host.Live(profile) {
+		defs = append(defs, kind.Tools...)
+	}
+	return defs
 }
 
 func (t *engineTools) Tools() []tools.Def {
@@ -92,5 +134,14 @@ func (t *engineTools) handle(kind Kind) tools.Handler {
 
 // Groups returns the "Long sessions" tool group under the context config area.
 func (t *engineTools) Groups() []tools.Group {
-	return []tools.Group{{Title: "Long sessions", Area: contextsconfig.Key, Order: 160}}
+	return []tools.Group{{
+		Title: "Long sessions",
+		Order: 160,
+		Link: &tools.GroupLink{
+			ConfigSection: contextsconfig.Key,
+			Label:         "Long sessions",
+			Guidance:      "Manage long session settings in /settings context.",
+			SlashCommand:  "settings context",
+		},
+	}}
 }

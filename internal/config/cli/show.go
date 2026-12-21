@@ -14,8 +14,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1/configv1connect"
 )
 
-// tag returns the first tag that applies, in the order the settings window uses.
-func tag(setting *configv1.Setting) string {
+// statusTag returns the primary status or provenance label for setting.
+func statusTag(setting *configv1.Setting) string {
 	switch {
 	case setting.GetInvalid():
 		return "invalid"
@@ -31,6 +31,40 @@ func tag(setting *configv1.Setting) string {
 		return "changed"
 	}
 	return setting.GetFrom()
+}
+
+// scopeTag returns the short label for a setting scope.
+func scopeTag(scope configv1.Scope) string {
+	switch scope {
+	case configv1.Scope_SCOPE_PROFILE:
+		return "profile"
+	case configv1.Scope_SCOPE_GLOBAL:
+		return "global"
+	case configv1.Scope_SCOPE_CLIENT:
+		return "client"
+	}
+	return ""
+}
+
+// tag formats status, scope, and client applicability tags for setting.
+func tag(setting *configv1.Setting) string {
+	var parts []string
+	if status := statusTag(setting); status != "" {
+		parts = append(parts, status)
+	}
+	clients := setting.GetClients()
+	scope := setting.GetScope()
+	if scope == configv1.Scope_SCOPE_CLIENT && len(clients) > 0 {
+		parts = append(parts, "client: "+strings.Join(clients, ", "))
+	} else {
+		if label := scopeTag(scope); label != "" {
+			parts = append(parts, label)
+		}
+		if len(clients) > 0 {
+			parts = append(parts, "clients: "+strings.Join(clients, ", "))
+		}
+	}
+	return strings.Join(parts, " · ")
 }
 
 // table formats two-column name/value rows with an optional dimmed third note column.
@@ -140,10 +174,10 @@ func showSections(c *cli.Console, listed *configv1.ListResponse) {
 	for _, section := range listed.GetSections() {
 		sections[section.GetKey()] = section
 	}
-	// Map each section to its top-level ancestor and subsection title path.
+	// trail maps each section to its topmost listed ancestor and subsection title path.
 	trail := func(key string) (string, []string) {
 		var titles []string
-		for sections[key] != nil && sections[key].GetParent() != "" {
+		for sections[key] != nil && sections[key].GetParent() != "" && sections[sections[key].GetParent()] != nil {
 			titles = append([]string{sections[key].GetTitle()}, titles...)
 			key = sections[key].GetParent()
 		}
@@ -165,7 +199,7 @@ func showSections(c *cli.Console, listed *configv1.ListResponse) {
 		rows[top].add(strings.Join(append(under, setting.GetTitle()), " › "), setting.GetShown(), tag(setting))
 	}
 	for _, section := range listed.GetSections() {
-		if section.GetParent() != "" || rows[section.GetKey()] == nil {
+		if (section.GetParent() != "" && sections[section.GetParent()] != nil) || rows[section.GetKey()] == nil {
 			continue
 		}
 		c.Blank()

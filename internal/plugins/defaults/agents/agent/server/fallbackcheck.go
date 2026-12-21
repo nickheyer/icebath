@@ -282,9 +282,10 @@ func fallbackSaid(cfg *config.Config, text string, route provider.Route) string 
 	return strs.Head(masked(cfg, text), fallbackErrorChars)
 }
 
-// FallbackReport checks the fallback models the session would switch to and describes each verdict in chain order (/fallbacks).
+// FallbackReport checks the fallback models the session would switch to and describes each verdict in chain order (/fallbacks). It
+// only reads the session, so a session nobody runs here is read as stored (readRun).
 func (a *Agent) FallbackReport(ctx context.Context, id string, live bool) (string, error) {
-	r, err := a.run(id)
+	r, err := a.readRun(ctx, id)
 	if err != nil {
 		return "", err
 	}

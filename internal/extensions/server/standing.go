@@ -22,11 +22,10 @@ func FromSurface(ctx context.Context, surface string, limited bool) context.Cont
 	return context.WithValue(ctx, limitedKey{}, limited)
 }
 
-// terminalSurface reports whether the command came from a local terminal where browser sign-in
-// can reach the loopback redirect, rather than a chat app or scheduled run.
-func terminalSurface(ctx context.Context) bool {
-	surface, tagged := ctx.Value(surfaceKey{}).(string)
-	return !tagged || surface == "" || surface == "tui" || surface == "cli"
+// localSurface reports whether the command came from a local icebath surface rather than a chat app or unattended run.
+func localSurface(ctx context.Context) bool {
+	surface, _ := ctx.Value(surfaceKey{}).(string)
+	return tools.Local(surface)
 }
 
 // changing returns the mutating subcommand phrase (such as "install" or "pack remove") for a

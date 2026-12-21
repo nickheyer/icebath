@@ -9,6 +9,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	skillsconfig "github.com/nickheyer/icebath/v2/internal/skills/config"
+	surfaces "github.com/nickheyer/icebath/v2/internal/surface"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -18,8 +19,20 @@ type Surface struct {
 	Also        []string
 }
 
-// Surfaces lists surfaces that support per-app skill disabling.
-var Surfaces = []Surface{{Name: "tui", Title: "Terminal app"}, {Name: "cli", Title: "Command line", Also: []string{"oneshot"}}}
+// Surfaces lists the apps a skill can be turned off in by itself: every client kind, under the usual surface name of the kind, with
+// the other names of the kind as Also (surface.Names).
+var Surfaces = apps()
+
+// apps builds Surfaces from the client kinds.
+func apps() []Surface {
+	titled := []Surface{{Name: surfaces.TUI, Title: "Terminal app"}, {Name: surfaces.CLI, Title: "Command line"},
+		{Name: surfaces.Webapp, Title: "Web app"}, {Name: surfaces.Desktop, Title: "Desktop app"}, {Name: surfaces.Mobile, Title: "Mobile app"}}
+	for i, app := range titled {
+		names := surfaces.Names(app.Name)
+		titled[i].Name, titled[i].Also = names[0], names[1:]
+	}
+	return titled
+}
 
 // appOf maps a session surface or alias to its canonical Surface name.
 func appOf(surface string) string {

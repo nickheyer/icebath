@@ -133,23 +133,41 @@ func (u uses) updates(ctx context.Context, cfg *config.Config) ([]doctor.Finding
 			continue
 		}
 		out = append(out, doctor.Finding{Status: doctor.Note, Text: "Update for " + title + " is available without new permissions", Detail: span,
-			Key: "quiet:" + name, Fix: "Update in /extensions or select Repair.",
-			Repair: func(ctx context.Context) (string, error) {
-				again, err := host.Update(ctx, cfg, name)
-				if err != nil {
-					return "", err
-				}
-				if !again.Quiet() || len(host.Asks(again)) > 0 {
-					host.Cancel(cfg, again.Token)
-					return "", errors.New("This update now requires new permissions. Update in /extensions to review them.")
-				}
-				if _, err := host.Install(ctx, cfg, again.Token, nil, false); err != nil {
-					return "", err
-				}
-				return "Installed update for " + title, nil
-			}})
+			Key: "quiet:" + name, Fix: "Update in /extensions or select Repair.", Repair: update(cfg, host, name, title)})
 	}
 	return out, nil
+}
+
+// update returns a repair that installs the update of extension name when it still needs no new permission, once held lets the caller
+// change what runs in the profile.
+func update(cfg *config.Config, host *extensions.Extensions, name, title string) func(context.Context) (string, error) {
+	return func(ctx context.Context) (string, error) {
+		if err := held(ctx, "Updating "+title); err != nil {
+			return "", err
+		}
+		again, err := host.Update(ctx, cfg, name)
+		if err != nil {
+			return "", err
+		}
+		if !again.Quiet() || len(host.Asks(again)) > 0 {
+			host.Cancel(cfg, again.Token)
+			return "", errors.New("This update now requires new permissions. Update in /extensions to review them.")
+		}
+		if _, err := host.Install(ctx, cfg, again.Token, nil, false); err != nil {
+			return "", err
+		}
+		return "Installed update for " + title, nil
+	}
+}
+
+// restart returns a repair that restarts the code of extension name, once held lets the caller change what runs in the profile.
+func restart(cfg *config.Config, host *extensions.Extensions, name, title string) func(context.Context) (string, error) {
+	return func(ctx context.Context) (string, error) {
+		if err := held(ctx, "Restarting "+title); err != nil {
+			return "", err
+		}
+		return "Restarted " + title, host.Restart(cfg, name)
+	}
 }
 
 // news returns permission grants added by review relative to the installed manifest.
@@ -264,9 +282,7 @@ func (u uses) answers(_ context.Context, cfg *config.Config) ([]doctor.Finding, 
 				Detail: strs.Count(silent[name], "call"), Key: "slow:" + e.Name + ":" + name,
 				Fix: "Check its log in /extensions. A restart often resolves timeouts, and Doctor can restart it."}
 			if e.Place == "" {
-				finding.Repair = func(context.Context) (string, error) {
-					return "Restarted " + title, host.Restart(cfg, e.Name)
-				}
+				finding.Repair = restart(cfg, host, e.Name, title)
 			}
 			out = append(out, finding)
 		}

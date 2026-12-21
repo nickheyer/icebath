@@ -8,6 +8,7 @@ import (
 
 	"github.com/rs/zerolog/log"
 	"google.golang.org/protobuf/types/known/structpb"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/extensions"
@@ -148,6 +149,16 @@ func (a *Agent) keepCards(ctx context.Context, store sessions.Store, r *run) {
 	}
 }
 
+// shortEventName strips the leading "<extension>." qualifier from name when present.
+func shortEventName(extension, name string) string {
+	if extension != "" {
+		if short, ok := strings.CutPrefix(name, extension+"."); ok && short != "" {
+			return short
+		}
+	}
+	return name
+}
+
 // SessionEvent publishes an extension's event on the event stream of a session this process runs. The event is numbered and kept
 // like every other event, so a watcher that reconnects receives it again. It reports whether a client was watching.
 func (a *Agent) SessionEvent(ctx context.Context, cfg *config.Config, session, extension, name string, payload *structpb.Struct) (bool, error) {
@@ -159,7 +170,12 @@ func (a *Agent) SessionEvent(ctx context.Context, cfg *config.Config, session, e
 	defer r.mu.Unlock()
 	watched := len(r.watchers) > 0
 	r.publish(&agentv1.WatchResponse{Event: &agentv1.WatchResponse_ExtensionEvent{ExtensionEvent: &agentv1.ExtensionEvent{
-		Extension: extension, Name: name, Payload: payload}}})
+		Extension: extension,
+		Name:      name,
+		Payload:   payload,
+		Event:     shortEventName(extension, name),
+		At:        timestamppb.Now(),
+	}}})
 	return watched, nil
 }
 

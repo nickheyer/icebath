@@ -59,7 +59,7 @@ func searchDescription(count int, listing string, form toolsearch.Form) string {
 func (r *Registry) bridges(description string, limit int) []Def {
 	return []Def{{
 		Name: SearchTool, Toolset: SearchTool, Title: "Tool search", About: "Search deferred tools not listed in the prompt", Group: "Tool search",
-		Icon: IconSearch, Search: Listed, Effect: ReadOnly, Parallel: true,
+		Icon: IconSearch, ViewKind: ViewSearchResults, Search: Listed, Effect: ReadOnly, Parallel: true,
 		Schema: Schema(description, []string{"queries"}, map[string]any{
 			"queries": map[string]any{"type": "array", "items": map[string]any{"type": "string"},
 				"description": "One query per capability: service + action + object keywords (e.g. ['gmail send email', 'github create issue']), " +
@@ -69,7 +69,7 @@ func (r *Registry) bridges(description string, limit int) []Def {
 		Handler: r.searchTool,
 	}, {
 		Name: DescribeTool, Toolset: SearchTool, Title: "Tool schemas", About: "Load schemas for tools found by search", Icon: IconRead,
-		Search: Listed, Effect: ReadOnly, Parallel: true,
+		ViewKind: ViewFileRead, Search: Listed, Effect: ReadOnly, Parallel: true,
 		Schema: Schema(fmt.Sprintf("Load the full JSON schemas for tools returned by `%s`. ", SearchTool)+
 			fmt.Sprintf("Required before `%s` if a tool's parameters are unknown. ", CallTool)+
 			"Batch every schema you need into one call.", []string{"names"}, map[string]any{
@@ -384,13 +384,13 @@ func Called(name, arguments string) (string, string) {
 	return calls[0].Name, calls[0].Arguments
 }
 
-// Shown unwraps a single-entry tool_call into the target ToolCall (preserving ID, UID, and redacted Shown arguments).
+// Shown unwraps a single-entry tool_call into the target ToolCall (preserving ID, UID, Labels, and redacted Shown arguments).
 func Shown(call *sessionsv1.ToolCall) *sessionsv1.ToolCall {
 	name, arguments := Called(call.GetName(), call.GetArguments())
 	if name == call.GetName() {
 		return call
 	}
-	bridged := &sessionsv1.ToolCall{Id: call.GetId(), Name: name, Arguments: arguments, Uid: call.GetUid()}
+	bridged := &sessionsv1.ToolCall{Id: call.GetId(), Name: name, Arguments: arguments, Uid: call.GetUid(), Labels: call.GetLabels()}
 	if shown := call.GetShown(); shown != "" {
 		// Fall back to empty arguments if the redacted payload changed tool names unexpectedly.
 		bridged.Shown = "{}"

@@ -3,13 +3,19 @@ package server
 import (
 	"context"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
+	"connectrpc.com/connect/v2"
+
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/runner"
+	"github.com/nickheyer/icebath/v2/internal/server"
+	"github.com/nickheyer/icebath/v2/internal/server/servertest"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
+	loopsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/loops/v1"
 )
 
 // chats is a runner registrant that answers for chat senders in the sessions it names, as the chat app fronting each does.
@@ -82,5 +88,60 @@ func TestGuardedSendersSetNoScheduleWithFolders(t *testing.T) {
 	}
 	if _, err := loops.SetLoop(guarded, cfg, session, LoopSpec{Interval: time.Hour, Prompt: "Publish the site."}); err != nil {
 		t.Fatalf("a guarded sender's loop without folders was refused: %v", err)
+	}
+	if _, err := loops.SetHeartbeat(guarded, cfg, session, time.Hour, "Publish the site.", []string{folder}); err == nil {
+		t.Fatal("a guarded sender set a heartbeat that changes files without asking")
+	}
+	if got := stored(t, loops, cfg, session); got.Heartbeat != nil {
+		t.Fatalf("a refused heartbeat was stored: %+v", got.Heartbeat)
+	}
+	if _, err := loops.SetHeartbeat(guarded, cfg, session, time.Hour, "Publish the site.", nil); err != nil {
+		t.Fatalf("a guarded sender's heartbeat without folders was refused: %v", err)
+	}
+	if _, err := loops.SetHeartbeat(t.Context(), cfg, session, time.Hour, "Publish the site.", []string{folder}); err != nil {
+		t.Fatalf("the local user's heartbeat with folders was refused: %v", err)
+	}
+	if got := stored(t, loops, cfg, session); got.Heartbeat == nil || len(got.Heartbeat.Writable) != 1 || got.Heartbeat.Writable[0] != folder {
+		t.Fatalf("the local user's heartbeat = %+v, want it to change files in %s without asking", got.Heartbeat, folder)
+	}
+}
+
+// Verify that LoopsService.SetLoop and SetHeartbeat hold a client that names writable folders to CanLower (server.Demand), as
+// LoopsService.SetWritable is held, so a client that may not lower a protection sets no folders a wakeup changes without asking through
+// them, while the same client sets a loop and a heartbeat without folders.
+func TestClientsSetNoScheduleWithFoldersWithoutCanLower(t *testing.T) {
+	loops, cfg, session := loopsAt(t)
+	svc := &service{config: cfg, loops: loops}
+	folder := filepath.Join(t.TempDir(), "site")
+	held := func(err error) bool {
+		return connect.CodeOf(err) == connect.CodePermissionDenied && strings.Contains(err.Error(), "does not allow")
+	}
+	servertest.Ticketed(t, cfg)("default", server.PurposeNativeHTTP, server.ScopeProfile, func(ctx context.Context) {
+		if _, err := svc.SetLoop(ctx, &loopsv1.SetLoopRequest{Profile: "default", Session: session, Every: "1h", Prompt: "Publish the site.",
+			Writable: []string{folder}}); !held(err) {
+			t.Errorf("LoopsService.SetLoop with a writable folder through a ticket without CanLower = %v, want PermissionDenied", err)
+		}
+		if _, err := svc.SetHeartbeat(ctx, &loopsv1.SetHeartbeatRequest{Profile: "default", Session: session, Every: "1h",
+			Prompt: "Publish the site.", Writable: []string{folder}}); !held(err) {
+			t.Errorf("LoopsService.SetHeartbeat with a writable folder through a ticket without CanLower = %v, want PermissionDenied", err)
+		}
+		if got := stored(t, loops, cfg, session); got.Loop != nil || got.Heartbeat != nil {
+			t.Errorf("a refused schedule was stored: loop %+v, heartbeat %+v", got.Loop, got.Heartbeat)
+		}
+		if _, err := svc.SetLoop(ctx, &loopsv1.SetLoopRequest{Profile: "default", Session: session, Every: "1h",
+			Prompt: "Publish the site."}); err != nil {
+			t.Errorf("LoopsService.SetLoop without folders through a ticket without CanLower = %v, want it set", err)
+		}
+		if _, err := svc.SetHeartbeat(ctx, &loopsv1.SetHeartbeatRequest{Profile: "default", Session: session, Every: "1h",
+			Prompt: "Publish the site."}); err != nil {
+			t.Errorf("LoopsService.SetHeartbeat without folders through a ticket without CanLower = %v, want it set", err)
+		}
+	})
+	if _, err := svc.SetLoop(t.Context(), &loopsv1.SetLoopRequest{Profile: "default", Session: session, Every: "1h",
+		Prompt: "Publish the site.", Writable: []string{folder}}); err != nil {
+		t.Fatalf("LoopsService.SetLoop with a writable folder from a caller no guard holds = %v, want it set", err)
+	}
+	if got := stored(t, loops, cfg, session); got.Loop == nil || len(got.Loop.Writable) != 1 || got.Loop.Writable[0] != folder {
+		t.Fatalf("the loop set by a caller no guard holds = %+v, want it to change files in %s without asking", got.Loop, folder)
 	}
 }

@@ -6,6 +6,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/doctor"
+	"github.com/nickheyer/icebath/v2/internal/server"
 	"github.com/nickheyer/icebath/v2/internal/setup"
 	"github.com/nickheyer/icebath/v2/pkg/firstrun"
 )
@@ -25,7 +26,8 @@ func (c checks) Checks(*config.Config) []doctor.Check {
 
 // steps reports missing required setup steps and unreadable or incomplete setup progress.
 func (c checks) steps(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error) {
-	plan := c.setup.Plan(ctx, cfg)
+	caller := setup.Caller{Here: server.Here(ctx), Window: server.WindowID(ctx)}
+	plan := c.setup.Plan(ctx, cfg, caller)
 	var out []doctor.Finding
 	for _, step := range plan.Needs {
 		out = append(out, doctor.Finding{Status: doctor.Fail, Text: step.Title + " is not configured, so the agent cannot reply",
@@ -35,10 +37,15 @@ func (c checks) steps(ctx context.Context, cfg *config.Config) ([]doctor.Finding
 	progress, err := c.setup.Progress(cfg)
 	switch {
 	case err != nil:
-		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Setup progress file is unreadable", Detail: doctor.Said(err),
+		detail := doctor.Said(err)
+		if !caller.Here {
+			detail = "The setup progress file could not be read."
+		}
+		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Setup progress file is unreadable", Detail: detail,
 			Key: "progress", Fix: "Run /setup again in icebath to restart setup.",
 			Repair: func(ctx context.Context) (string, error) {
-				if _, _, err := c.setup.Mark(ctx, cfg, setup.MarkAgain, ""); err != nil {
+				repairCaller := setup.Caller{Here: server.Here(ctx), Window: server.WindowID(ctx)}
+				if _, _, err := c.setup.Mark(ctx, cfg, repairCaller, setup.MarkAgain, ""); err != nil {
 					return "", err
 				}
 				return "First-run setup will restart next time icebath opens.", nil

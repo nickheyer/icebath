@@ -88,7 +88,12 @@ func loopback(host string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-// Deliver parses a manually pasted callback URL or query string and completes the pending sign-in.
+// answeredAlready refuses a pasted address to a flow the browser's return, or an address pasted before, already answered. The flow
+// goes on with that answer and ends with what came of it, so the user is not sent to start over.
+const answeredAlready = "This sign-in already has the address the browser came back to, so this pasted address was not used."
+
+// Deliver parses a manually pasted callback URL or query string and completes the pending sign-in. A flow that already has its answer
+// refuses it as answered, and one that stopped waiting without an answer refuses it as stopped; the flow itself says what comes next.
 func (c *Callback) Deliver(pasted string) error {
 	query := strings.TrimSpace(pasted)
 	if _, after, found := strings.Cut(query, "?"); found {
@@ -100,13 +105,13 @@ func (c *Callback) Deliver(pasted string) error {
 		return errors.New("The pasted URL does not contain a code or error parameter. Copy the full URL from the browser's address bar, even if the page " +
 			"did not load.")
 	}
-	delivered := false
-	c.once.Do(func() {
-		c.answer <- values
-		delivered = true
-	})
-	if !delivered {
-		return errors.New("This sign-in has already completed.")
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	switch {
+	case c.taken:
+		return errors.New(answeredAlready)
+	case !c.take(values):
+		return errors.New("This sign-in is no longer waiting for the browser, so the pasted address was not used.")
 	}
 	return nil
 }

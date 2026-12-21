@@ -331,6 +331,15 @@ func (s *service) Run(ctx context.Context, request *cronv1.RunRequest) (*cronv1.
 	if err != nil {
 		return nil, err
 	}
+	if strings.TrimSpace(request.GetContext()) != "" {
+		job, err := s.find(cfg, request.GetId())
+		if err != nil {
+			return nil, err
+		}
+		if err := held(ctx, job, "Giving context for a run of"); err != nil {
+			return nil, err
+		}
+	}
 	message := "Running now. Results will be sent to the job's delivery target."
 	var done Done
 	if request.GetWait() {
@@ -429,6 +438,9 @@ func (s *service) Note(ctx context.Context, request *cronv1.NoteRequest) (*cronv
 	}
 	job, err := s.find(cfg, request.GetId())
 	if err != nil {
+		return nil, err
+	}
+	if err := held(ctx, job, "Changing the notepad of"); err != nil {
 		return nil, err
 	}
 	if err := s.scheduler.Note(ctx, cfg, job.ID, request.GetKey(), request.GetValue()); err != nil {

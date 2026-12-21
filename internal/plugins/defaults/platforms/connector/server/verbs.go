@@ -8,7 +8,9 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	connectorgateway "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/connector/gateway"
+	"github.com/nickheyer/icebath/v2/internal/server"
 	"github.com/nickheyer/icebath/v2/internal/slash"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -129,6 +131,14 @@ func (v *Verbs) status(ctx context.Context, cfg *config.Config, _ slash.Given) (
 
 // link mints a link code for a fronted chat app, the only one when the agent fronts one.
 func (v *Verbs) link(ctx context.Context, cfg *config.Config, given slash.Given) (string, error) {
+	// A link code admits whichever account sends it to the shared bot to the agent, so it is refused to a sender who may not lower a
+	// protection (tools.GuardOf), and held for a client run through ConnectorService.Command as RequestLink holds it.
+	if why := tools.GuardOf(ctx); why != "" {
+		return "", errors.New("A link code lets a chat account reach this agent, so none was made. " + why)
+	}
+	if err := server.Demand(ctx, server.CanLower, "/connector link"); err != nil {
+		return "", err
+	}
 	platform := strings.ToLower(word(given, 0))
 	if platform == "" {
 		fronted := connectorgateway.Fronted(cfg)

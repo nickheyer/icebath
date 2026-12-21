@@ -13,6 +13,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/googlemeet/words"
 	"github.com/nickheyer/icebath/v2/internal/runner"
 	"github.com/nickheyer/icebath/v2/internal/server"
+	"github.com/nickheyer/icebath/v2/internal/surface"
 	googlemeetv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/googlemeet/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/googlemeet/v1/googlemeetv1connect"
 )
@@ -28,6 +29,14 @@ func Register(registry *server.Registry, cfg *config.Config, calls *meet.Meet) {
 
 func (s *service) Mount(services *connect.Server) {
 	googlemeetv1connect.RegisterMeetServiceHandler(services, s)
+}
+
+// Guards keeps signing the meeting bot in to the user: the sign-in it saves lets the bot join calls as the Google account, as
+// ProviderService.StartSignIn and McpService.Login are kept. /meet signin run through Command is held in the words themselves.
+func (s *service) Guards() map[string]string {
+	return map[string]string{
+		googlemeetv1connect.MeetServiceSignInProcedure: server.CanLower,
+	}
 }
 
 // Converts a non-zero time.Time to a protobuf Timestamp, returning nil if zero.
@@ -67,6 +76,10 @@ func Standing(standing meet.Standing) *googlemeetv1.Standing {
 
 // Maps meet errors to Connect status codes (NotFound for missing calls, FailedPrecondition otherwise).
 func refused(err error) error {
+	// A refusal that already carries its code, such as one of the caller's standing (server.Demand), keeps its own code and words.
+	if _, coded := errors.AsType[*connect.Error](err); coded {
+		return err
+	}
 	if _, missing := errors.AsType[*meet.Missing](err); missing {
 		return server.Refuse(connect.CodeNotFound, err)
 	}
@@ -208,7 +221,7 @@ func (s *service) Command(ctx context.Context, request *googlemeetv1.CommandRequ
 	if err != nil {
 		return nil, err
 	}
-	said, err := words.Run(ctx, s.calls, cfg, request.GetLine(), "tui", request.GetSession())
+	said, err := words.Run(ctx, s.calls, cfg, request.GetLine(), surface.Local, request.GetSession())
 	if err != nil {
 		return nil, refused(err)
 	}

@@ -24,6 +24,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/packages"
 	"github.com/nickheyer/icebath/v2/internal/server"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
+	"github.com/nickheyer/icebath/v2/internal/surface"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/internal/tools/redact"
@@ -113,14 +114,10 @@ func (s *service) chat(ctx context.Context, request *linesv1.RunRequest) (*confi
 	return cfg, session, folder, nil
 }
 
-// typed reports whether a session of source has a person at a keyboard: a terminal window, the command line, or an editor. Gateway,
+// typed reports whether a session of source has a person at a keyboard: a client app, the command line, or an editor. Gateway,
 // API and scheduled sessions have nobody there, so running typed commands for them would be a remote execution route.
 func typed(source string) bool {
-	switch source {
-	case "", "tui", "cli", "acp":
-		return true
-	}
-	return false
+	return surface.IsTyped(source)
 }
 
 func (s *service) Run(ctx context.Context, request *linesv1.RunRequest, stream linesv1connect.LineServiceRunServerStream) error {
@@ -472,7 +469,8 @@ func (s *service) keep(ctx context.Context, cfg *config.Config, session string, 
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	// A record a process died partway through writing is closed off first, so this one is listed on its own.
+	f, err := fsx.OpenRecords(path, 0o600, '\n')
 	if err != nil {
 		return err
 	}

@@ -222,18 +222,18 @@ func (v *Verbs) signIn(ctx context.Context, cfg *config.Config, verb string, wor
 		}
 		return "Refreshed the " + extension + ":" + id + " sign-in.", nil
 	}
-	if !terminalSurface(ctx) {
-		return "", fmt.Errorf("/extensions signin opens a browser on the computer running icebath, so run it from a terminal session on that " +
-			"computer, or sign in from an app's extension settings.")
+	if !localSurface(ctx) {
+		return "", fmt.Errorf("/extensions signin opens a browser on the computer running icebath. Run it from a local icebath session, or " +
+			"sign in from extension settings.")
 	}
 	opened := make(chan string, 1)
 	failed := make(chan error, 1)
 	host.Go(func() {
-		state, err := host.SignIn(host.Context(), cfg, extension, id, func(address, text string) error {
+		state, err := host.SignIn(host.Context(), cfg, extension, id, false, func(flowID, address, redirectURI, text string) error {
 			opened <- text + "\nOpen this address in a browser on the computer running icebath to sign in, then run /extensions signins " +
 				"to check the result: " + address
 			return nil
-		})
+		}, nil)
 		if err != nil {
 			select {
 			case failed <- err:

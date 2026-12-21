@@ -10,6 +10,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/shellhooks/migrate"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/shellhooks/security"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/shellhooks/server"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/shellhooks/slash"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/shellhooks/status"
 )
 
@@ -18,7 +19,8 @@ func Register(registries *plugins.Registries) {
 	shell := hooks.Register(registries.Hooks, registries.Packages.Host(), registries.Terminal.Host())
 	shell.Hears(registries.Gateway)
 	registerProfile(registries.Profile, registries.Config, shell)
-	server.Register(registries.Server, registries.Config, shell, registries.Hooks.Host())
+	server.Register(registries.Server, registries.Config, shell, registries.Hooks.Host(), registries.Tools)
+	slash.Register(registries.Slash, shell)
 	doctor.Register(registries.Doctor, shell)
 	security.Register(registries.Security, shell)
 	status.Register(registries.Status, shell)

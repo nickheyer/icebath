@@ -193,7 +193,7 @@ func TestTheAppCarriesItsWords(t *testing.T) {
 		}
 	}
 	var registered, alone languages.Registry
-	registered.Register(words{})
+	registered.Register(languages.Carrying(Locales()))
 	for _, id := range guard.Carried() {
 		if !languages.Carries(id, bundle()) || !registered.Speaks(id) {
 			t.Errorf("missing bundled catalog for language %s after registering terminal UI translations", id)

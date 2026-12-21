@@ -26,6 +26,14 @@ func (s *service) Mount(services *connect.Server) {
 	camofoxv1connect.RegisterCamofoxServiceHandler(services, s)
 }
 
+// Guards keeps setting Camofox up to the user: it saves the address the agent's browsing goes to and the key sent there, which a
+// ConfigService write of the same settings needs CanLower for.
+func (s *service) Guards() map[string]string {
+	return map[string]string{
+		camofoxv1connect.CamofoxServiceSetupProcedure: server.CanLower,
+	}
+}
+
 func status(st camofoxtools.Status) *camofoxv1.StatusResponse {
 	return &camofoxv1.StatusResponse{Url: st.URL, Identity: st.Identity, Reachable: st.Reachable, Vnc: st.VNC}
 }

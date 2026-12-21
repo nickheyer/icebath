@@ -707,16 +707,21 @@ func forkDigest(messages []*sessionsv1.Message) []*sessionsv1.Message {
 	return append([]*sessionsv1.Message{{Role: sessionsv1.Role_ROLE_USER, Text: digest}}, messages[len(messages)-tail:]...)
 }
 
-// forkRun creates a detached run attributed to the extension fork for usage tracking and helper calls.
+// forkRun creates a detached run attributed to the extension fork for usage tracking and helper calls. It routes as r does now: the
+// model r chose, which can differ from the one its record names, such as after the provider it chose was removed, so the fork's helper
+// calls fall back as the session's own do.
 func (a *Agent) forkRun(r *run, tag string) *run {
 	r.mu.Lock()
-	known := r.known
+	known, named, model := r.known, r.provider, r.model
 	r.mu.Unlock()
 	if known == nil {
 		known = &sessionsv1.Session{Id: r.sessionID(), Profile: r.profileName()}
 	}
 	fr := a.detached(known)
 	fr.forkTag = tag
+	fr.mu.Lock()
+	fr.provider, fr.model = named, model
+	fr.mu.Unlock()
 	return fr
 }
 

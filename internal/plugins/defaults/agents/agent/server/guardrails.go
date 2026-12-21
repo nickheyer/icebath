@@ -17,12 +17,10 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
 	"github.com/nickheyer/icebath/v2/internal/prompt"
+	"github.com/nickheyer/icebath/v2/internal/surface"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
-
-// attended lists interactive surfaces where loop warnings suffice unless LoopHardStop is enabled.
-var attended = []string{"cli", "tui", "desktop", "acp", "subagent", "api_server"}
 
 const (
 	// identicalThreshold is the number of consecutive identical calls that triggers a loop notice.
@@ -161,8 +159,7 @@ func guardLimits(settings *config.Config, platform string) limits {
 		stalls:          settings.GetBool(agentconfig.StallGuards),
 	}
 	// Enable hard stops on unattended surfaces (chat apps, cron) unless disabled in settings.
-	p := strings.ToLower(strings.TrimSpace(platform))
-	if p != "" && !slices.Contains(attended, p) && settings.GetBool(agentconfig.LoopUnattendedHardStop) {
+	if surface.Normalize(platform) != "" && !surface.IsAttended(platform) && settings.GetBool(agentconfig.LoopUnattendedHardStop) {
 		l.hardStop = true
 	}
 	return l

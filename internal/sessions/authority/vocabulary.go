@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/sessions/fault"
+	"github.com/nickheyer/icebath/v2/internal/surface"
 	"github.com/nickheyer/icebath/v2/pkg/jsonx"
 )
 
@@ -38,9 +39,10 @@ type OwnerRule struct {
 	LoginProviders map[string]bool
 }
 
-// LocalSources returns the source labels for local user sessions (terminal, CLI, oneshot, desktop, and ACP editors).
+// LocalSources returns the source labels of the sessions a person holds directly: those of a client, the command line and a code
+// editor (surface.Direct).
 func LocalSources() []string {
-	return []string{"tui", "cli", "oneshot", "local", "desktop", "acp"}
+	return surface.Direct()
 }
 
 // LocalSource reports whether source is in LocalSources.

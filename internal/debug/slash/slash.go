@@ -11,6 +11,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/debug"
 	"github.com/nickheyer/icebath/v2/internal/slash"
+	"github.com/nickheyer/icebath/v2/internal/surface"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -20,7 +21,14 @@ const usage = "[full | share | local | pending | delete <address>...]"
 // here reports whether call comes from the terminal app or an interactive shell session, where /debug local shows the report locally
 // instead of posting it into a chat.
 func here(call *slash.Call) bool {
-	return call.Platform == "tui" || call.Platform == "cli"
+	return surface.IsOwn(call.Platform)
+}
+
+// shared reports whether the full report holds the shared logs, crash reports and update log, which hold the records of every profile:
+// only for one of icebath's own clients or the command line on a connection that reaches every profile (debug.SharedLogs). A chat gets
+// the logs inside its profile's folder alone, as /logs gives it.
+func shared(ctx context.Context, call *slash.Call) bool {
+	return here(call) && debug.SharedLogs(ctx)
 }
 
 type commands struct {
@@ -37,7 +45,7 @@ func Register(registry *slash.Slash, dg *debug.Debug) {
 
 func (c *commands) Commands(*config.Config) []slash.Command {
 	return []slash.Command{
-		{Name: "debug", Usage: usage, Help: "Share a diagnostic summary, or the full report with secrets masked", Run: c.run},
+		{Name: "debug", UiAction: slash.OpenView("debug"), Usage: usage, Help: "Share a diagnostic summary, or the full report with secrets masked", Run: c.run},
 	}
 }
 
@@ -72,7 +80,7 @@ func (c *commands) run(ctx context.Context, call *slash.Call) (string, error) {
 			return "/debug local works only in the terminal app, where the report stays on this computer. Nothing was uploaded. " +
 				"Use /debug to prepare the allowlisted summary, then /debug share to upload it.", nil
 		}
-		bundle := c.debug.Collect(ctx, call.Config, 0, true)
+		bundle := c.debug.Collect(ctx, call.Config, 0, true, shared(ctx, call))
 		return "```\n" + bundle.Parts[0].Text + "```", nil
 	case "pending":
 		// Expired pastes are deleted first, so the list shows only what is still online.
@@ -113,7 +121,7 @@ func (c *commands) summary(ctx context.Context, call *slash.Call) string {
 // collect builds and caches the full masked report with its full-log attachments for the session and summarizes its contents and
 // destination.
 func (c *commands) collect(ctx context.Context, call *slash.Call) string {
-	bundle := c.debug.Collect(ctx, call.Config, 0, false)
+	bundle := c.debug.Collect(ctx, call.Config, 0, false, shared(ctx, call))
 	c.mu.Lock()
 	c.made[call.SessionID] = bundle.Token
 	c.mu.Unlock()

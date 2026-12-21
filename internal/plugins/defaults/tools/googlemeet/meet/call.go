@@ -282,12 +282,13 @@ func writeFile(dir, name, body string) error {
 	return fsx.Write(filepath.Join(dir, name), []byte(body), 0o600)
 }
 
-// Appends a single line to the transcript file with 0600 permissions.
+// Appends a single line to a call file (the transcript, the speech queue or the spoken log) with 0600 permissions, after closing off a
+// line a process died partway through writing, so the line is read on its own.
 func appendLine(path, line string) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	file, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	file, err := fsx.OpenRecords(path, 0o600, '\n')
 	if err != nil {
 		return err
 	}

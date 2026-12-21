@@ -267,9 +267,10 @@ func records(cfg *config.Config) []*Record {
 	return out
 }
 
-// appendLine appends a line and fsyncs the file so completed row progress is durable.
+// appendLine appends a line and fsyncs the file so completed row progress is durable. A line a process died partway through writing is
+// closed off first, so the line appended after it is read on its own.
 func appendLine(path string, line []byte) error {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
+	f, err := fsx.OpenRecords(path, 0o600, '\n')
 	if err != nil {
 		return err
 	}
@@ -399,6 +400,57 @@ func (c *checkpoint) record(dir string, batch, processed, skipped, discarded int
 	}
 	c.stats.Set(strconv.Itoa(batch), jsonx.NewObject("processed", processed, "skipped", skipped, "discarded_no_reasoning", discarded))
 	return c.write(dir)
+}
+
+// unwritten drops from the completed rows each of entries whose line is not in the batch files of dir, and returns how many it dropped.
+// A row the checkpoint lists without its line has no trajectory to combine, as a snapshot, which holds no batch files, laid over a folder
+// without them leaves it: it runs again instead of being skipped. Only rows the checkpoint lists are looked for, so a batch whose rows
+// were all found by prompt reads no batch file again.
+func (c *checkpoint) unwritten(dir string, entries []entry) int {
+	var listed []int
+	for _, e := range entries {
+		if c.completed[e.index] {
+			listed = append(listed, e.index)
+		}
+	}
+	if len(listed) == 0 {
+		return 0
+	}
+	written := writtenRows(dir)
+	dropped := 0
+	for _, index := range listed {
+		if !written[index] {
+			delete(c.completed, index)
+			dropped++
+		}
+	}
+	return dropped
+}
+
+// writtenRows returns the dataset row indices that have a line in the batch files of dir that did not fail: a trajectory, or the marker
+// of a row discarded for want of reasoning. A batch file that cannot be read gives none, as combining it would fail.
+func writtenRows(dir string) map[int]bool {
+	written := map[int]bool{}
+	for _, file := range batchFiles(dir) {
+		data, err := os.ReadFile(file)
+		if err != nil {
+			continue
+		}
+		for _, line := range splitLines(string(data)) {
+			decoded, err := jsonx.Decode([]byte(strings.TrimSpace(line)))
+			if err != nil {
+				continue
+			}
+			object, ok := decoded.(*jsonx.Object)
+			if !ok || jsonx.Truthy(object.Value("failed")) {
+				continue
+			}
+			if index, ok := jsonx.Int(object.Value("prompt_index")); ok {
+				written[int(index)] = true
+			}
+		}
+	}
+	return written
 }
 
 // write atomically saves the checkpoint with the current microsecond timestamp.

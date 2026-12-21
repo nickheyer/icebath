@@ -18,6 +18,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/contexts"
 	contextsconfig "github.com/nickheyer/icebath/v2/internal/contexts/config"
+	"github.com/nickheyer/icebath/v2/internal/server"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/sessions/authority"
 	"github.com/nickheyer/icebath/v2/internal/sessions/fault"
@@ -1770,6 +1771,7 @@ func (a *Agent) moveOnto(ctx context.Context, r *run, next string) error {
 	a.refreshPin(ctx, r, store)
 	a.approvals.Restore(a.settings(r), next, mode)
 	a.approvals.Watch(next, func() { a.prompted(r, next) })
+	a.approvals.WatchDeliverable(next, func() bool { return a.canAnswer(r, server.RequestApproval) })
 	// Carry session-scoped approvals over to the continuation session.
 	a.approvals.Continue(previous, next, "The conversation continued in a new session after its context was compressed.")
 	if a.contexts != nil {

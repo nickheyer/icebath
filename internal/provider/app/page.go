@@ -3,12 +3,10 @@ package app
 import (
 	"cmp"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 
 	tea "charm.land/bubbletea/v2"
-	"github.com/charmbracelet/x/ansi"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/credentials"
@@ -294,6 +292,10 @@ func (p *providers) show(name string) tea.Cmd {
 					return p.options.Reset(l, row.setting)
 				case row.option == optionName:
 					return p.unname(l, entry)
+				case row.option == optionDefault:
+					return p.undefault(l, entry)
+				case row.option == optionModels:
+					return p.unmodels(l, entry)
 				case row.option == optionEnabled:
 					// Resetting Enabled re-enables a disabled provider.
 					if entry.GetDisabled() {
@@ -302,10 +304,10 @@ func (p *providers) show(name string) tea.Cmd {
 					return nil
 				case row.option == optionAddress:
 					return p.unaddress(l, entry)
-				default:
-					if setting := p.settingOf(entry, row.option); setting != nil {
-						return p.optionsOf(entry, row.option).Reset(l, setting)
-					}
+				case row.option == optionUsed:
+					return p.unused(l, entry)
+				case row.option == optionExhausted:
+					return p.unexhausted(l, entry)
 				}
 				return nil
 			},
@@ -736,7 +738,7 @@ func (p *providers) use(l *cards.List, entry *providerv1.Provider, row pageRow) 
 	case optionUsed:
 		return p.pickUsed(entry)
 	case optionExhausted:
-		return p.pickChoice(entry, row.option)
+		return p.pickExhausted(entry)
 	case optionUsage:
 		return p.usage(entry.GetName())
 	case optionAdvanced:
@@ -795,45 +797,59 @@ func (p *providers) pickDefault(entry *providerv1.Provider) tea.Cmd {
 		current = quoted(entry.GetDefaultModel())
 	}
 	ask := tui.Ask{Title: "Default model", Key: key, Values: map[string]string{key: current}, Profile: p.profile}
-	ask.Done = func(values map[string]string) tea.Cmd { return p.save(entry, key, values[key]) }
+	ask.Done = func(values map[string]string) tea.Cmd { return p.setDefaultModel(entry, decode(values[key])) }
 	cmd, _ := p.kit.Choose(p.hub, providerconfig.PickModel, ask)
 	return cmd
 }
 
-// save stores a provider setting in the active profile.
-func (p *providers) save(entry *providerv1.Provider, key, value string) tea.Cmd {
-	return p.saveOption(entry, "", key, value)
+// setDefaultModel saves or clears a provider's default model through ProviderService.
+func (p *providers) setDefaultModel(entry *providerv1.Provider, model string) tea.Cmd {
+	p.hub.Busy("Saving...")
+	return tui.Call(p.hub, func() (*providerv1.SetDefaultModelResponse, error) {
+		return p.service.SetDefaultModel(p.kit.Env.Ctx, &providerv1.SetDefaultModelRequest{
+			Profile:  p.profile,
+			Provider: entry.GetName(),
+			Model:    model,
+		})
+	}, func(*providerv1.SetDefaultModelResponse) tea.Cmd {
+		title := cmp.Or(p.settingOf(entry, optionDefault).GetTitle(), optionTitles()[optionDefault])
+		said := title + " is now " + model + "."
+		if model == "" {
+			said = "Reset " + title + "."
+		}
+		return tea.Batch(p.hub.Done(said), p.load(entry.GetName()), p.options.Load(nil))
+	})
 }
 
-// saveOption stores a provider setting in the profile owning option (or the default profile for lent options).
-func (p *providers) saveOption(entry *providerv1.Provider, option, key, value string) tea.Cmd {
-	rows, in, of := p.optionsOf(entry, option), p.profile, ""
-	if rows == p.lent {
-		in = lender(entry)
-		of = " in profile " + in
+// undefault confirms and resets a custom default model back to the provider default.
+func (p *providers) undefault(l *cards.List, entry *providerv1.Provider) tea.Cmd {
+	setting := p.settingOf(entry, optionDefault)
+	if setting == nil || setting.GetSource() != configv1.Source_SOURCE_FILE {
+		return nil
 	}
-	p.hub.Busy("Saving...")
-	return tui.Call(p.hub, func() (*configv1.SetResponse, error) {
-		return p.settings.Set(p.kit.Env.Ctx, &configv1.SetRequest{Profile: in, Key: key, Value: value})
-	}, func(*configv1.SetResponse) tea.Cmd {
-		return rows.Load(func() tea.Cmd {
-			said := ""
-			if setting := rows.Setting(key); setting != nil {
-				said = setting.GetTitle() + of + " is now " + ansi.Strip(rows.Cells(setting)[2]) + "."
-			}
-			return tea.Batch(p.hub.Done(said), p.load(entry.GetName()))
+	l.Confirm(cards.Question{Text: "Reset " + setting.GetTitle() + "?", Verb: "Reset"},
+		func() tea.Cmd { return p.setDefaultModel(entry, "") })
+	return nil
+}
+
+// unmodels confirms and resets a provider's selected models list so all listed models appear.
+func (p *providers) unmodels(l *cards.List, entry *providerv1.Provider) tea.Cmd {
+	setting := p.settingOf(entry, optionModels)
+	if setting == nil || setting.GetSource() != configv1.Source_SOURCE_FILE {
+		return nil
+	}
+	l.Confirm(cards.Question{Text: "Reset " + setting.GetTitle() + "?", Verb: "Reset"}, func() tea.Cmd {
+		p.hub.Busy("Saving...")
+		return tui.Call(p.hub, func() (*providerv1.SetModelsResponse, error) {
+			return p.service.SetModels(p.kit.Env.Ctx, &providerv1.SetModelsRequest{
+				Profile:  p.profile,
+				Provider: entry.GetName(),
+			})
+		}, func(*providerv1.SetModelsResponse) tea.Cmd {
+			return tea.Batch(p.hub.Done("Model list now shows all "+entry.GetDisplayName()+" models."), p.load(entry.GetName()), p.options.Load(nil))
 		})
 	})
-}
-
-// store saves a YAML config value under key and shows said on success.
-func (p *providers) store(entry *providerv1.Provider, key, value, said string) tea.Cmd {
-	p.hub.Busy("Saving...")
-	return tui.Call(p.hub, func() (*configv1.SetResponse, error) {
-		return p.settings.Set(p.kit.Env.Ctx, &configv1.SetRequest{Profile: p.profile, Key: key, Value: value})
-	}, func(*configv1.SetResponse) tea.Cmd {
-		return tea.Batch(p.hub.Done(said), p.options.Load(nil), p.load(entry.GetName()))
-	})
+	return nil
 }
 
 // turn enables or disables entry.
@@ -931,29 +947,95 @@ func (p *providers) pickUsed(entry *providerv1.Provider) tea.Cmd {
 		said += " in profile " + from
 	}
 	return p.kit.PickFrom(p.hub, title, nil, "choose", choices, current, func(choice tui.Choice) tea.Cmd {
-		p.hub.Busy("Saving...")
-		return tui.Call(p.hub, func() (*providerv1.UseAccountResponse, error) {
-			return p.service.UseAccount(p.kit.Env.Ctx, &providerv1.UseAccountRequest{Profile: p.profile, Provider: entry.GetName(), Account: choice.ID})
-		}, func(*providerv1.UseAccountResponse) tea.Cmd {
-			return tea.Batch(p.hub.Done(said+" is now "+choice.Title+"."), p.load(entry.GetName()), p.optionsOf(entry, optionUsed).Load(nil))
-		})
+		return p.useAccount(entry, choice.ID, choice.Title, said)
 	})
 }
 
-// pickChoice prompts for an enumerated option setting and saves the selected value.
-func (p *providers) pickChoice(entry *providerv1.Provider, option string) tea.Cmd {
-	setting := p.settingOf(entry, option)
-	if setting == nil {
+// useAccount updates the selected account or strategy through ProviderService.
+func (p *providers) useAccount(entry *providerv1.Provider, account, label, said string) tea.Cmd {
+	p.hub.Busy("Saving...")
+	return tui.Call(p.hub, func() (*providerv1.UseAccountResponse, error) {
+		return p.service.UseAccount(p.kit.Env.Ctx, &providerv1.UseAccountRequest{Profile: p.profile, Provider: entry.GetName(), Account: account})
+	}, func(*providerv1.UseAccountResponse) tea.Cmd {
+		done := said + " is now " + label + "."
+		if label == "" {
+			done = "Reset " + said + "."
+		}
+		return tea.Batch(p.hub.Done(done), p.load(entry.GetName()), p.optionsOf(entry, optionUsed).Load(nil))
+	})
+}
+
+// unused confirms and resets the account selection back to sequential order.
+func (p *providers) unused(l *cards.List, entry *providerv1.Provider) tea.Cmd {
+	setting := p.settingOf(entry, optionUsed)
+	if setting == nil || setting.GetSource() != configv1.Source_SOURCE_FILE {
 		return nil
+	}
+	said := setting.GetTitle()
+	if from := lender(entry); from != "" {
+		said += " in profile " + from
+	}
+	l.Confirm(cards.Question{Text: "Reset " + setting.GetTitle() + "?", Verb: "Reset"},
+		func() tea.Cmd { return p.useAccount(entry, providerconfig.Sequential, "", said) })
+	return nil
+}
+
+// pickExhausted prompts for the account-limit policy and saves it through ProviderService.
+func (p *providers) pickExhausted(entry *providerv1.Provider) tea.Cmd {
+	setting := p.settingOf(entry, optionExhausted)
+	title := cmp.Or(setting.GetTitle(), optionTitles()[optionExhausted])
+	var intro []string
+	if about := setting.GetDescription(); about != "" {
+		intro = []string{about}
 	}
 	var choices []tui.Choice
 	for _, option := range setting.GetOptions() {
 		choices = append(choices, tui.Choice{ID: option.GetValue(), Title: option.GetTitle(), Detail: option.GetDescription()})
 	}
-	current := strings.Trim(setting.GetValue(), `"'`)
-	return p.kit.PickFrom(p.hub, setting.GetTitle(), []string{setting.GetDescription()}, "choose", choices, current, func(choice tui.Choice) tea.Cmd {
-		return p.saveOption(entry, option, setting.GetKey(), strconv.Quote(choice.ID))
+	if len(choices) == 0 {
+		choices = []tui.Choice{
+			{ID: providerconfig.Fail, Title: "Stop"},
+			{ID: providerconfig.Rotate, Title: "Switch", Detail: "Switch accounts"},
+		}
+	}
+	current := cmp.Or(strings.Trim(setting.GetValue(), `"'`), entry.GetOnExhausted(), providerconfig.Fail)
+	return p.kit.PickFrom(p.hub, title, intro, "choose", choices, current, func(choice tui.Choice) tea.Cmd {
+		return p.setOnExhausted(entry, choice.ID, choice.Title)
 	})
+}
+
+// setOnExhausted updates or resets a provider's account-exhaustion policy through ProviderService.
+func (p *providers) setOnExhausted(entry *providerv1.Provider, policy, label string) tea.Cmd {
+	title := cmp.Or(p.settingOf(entry, optionExhausted).GetTitle(), optionTitles()[optionExhausted])
+	said := title
+	if from := lender(entry); from != "" {
+		said += " in profile " + from
+	}
+	p.hub.Busy("Saving...")
+	return tui.Call(p.hub, func() (*providerv1.SetOnExhaustedResponse, error) {
+		return p.service.SetOnExhausted(p.kit.Env.Ctx, &providerv1.SetOnExhaustedRequest{
+			Profile:  p.profile,
+			Provider: entry.GetName(),
+			Policy:   policy,
+		})
+	}, func(*providerv1.SetOnExhaustedResponse) tea.Cmd {
+		done := said + " is now " + cmp.Or(label, policy) + "."
+		if policy == "" {
+			done = "Reset " + said + "."
+		}
+		return tea.Batch(p.hub.Done(done), p.load(entry.GetName()), p.optionsOf(entry, optionExhausted).Load(nil))
+	})
+}
+
+// unexhausted confirms and resets the account-limit policy back to its default.
+func (p *providers) unexhausted(l *cards.List, entry *providerv1.Provider) tea.Cmd {
+	setting := p.settingOf(entry, optionExhausted)
+	if setting == nil || setting.GetSource() != configv1.Source_SOURCE_FILE {
+		return nil
+	}
+	l.Confirm(cards.Question{Text: "Reset " + setting.GetTitle() + "?", Verb: "Reset"},
+		func() tea.Cmd { return p.setOnExhausted(entry, "", "") })
+	return nil
 }
 
 // removeAccount confirms and removes account from entry.

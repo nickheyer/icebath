@@ -63,9 +63,13 @@ func EventName(extension, event string) (string, error) {
 	return extension + "." + event, nil
 }
 
-// stateFolder returns the profile-private folder where icebath keeps its own records about extension name, out of the extension's reach.
+// stateFolderName is the folder of a profile where icebath keeps its own records about its extensions (stateFolder).
+const stateFolderName = "extension-state"
+
+// stateFolder returns the profile-private folder where icebath keeps its own records about extension name, out of the extension's reach:
+// no file request of an extension reaches it (Guest.granted).
 func stateFolder(cfg *config.Config, name string) string {
-	return filepath.Join(cfg.ProfileDir(cfg.Profile()), "extension-state", name)
+	return filepath.Join(cfg.ProfileDir(cfg.Profile()), stateFolderName, name)
 }
 
 // every returns every registrant implementing T, searching nested registries depth-first.

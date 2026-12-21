@@ -52,7 +52,7 @@ func Register(registries *plugins.Registries) {
 	contexts.Register(registries.Contexts, registries.Slash, registries.Extensions, registries.Doctor, registries.Monitoring)
 	providers.Register(registries.Provider, registries.Transport, registries.Models, registries.Credentials, registries.Tokenizers,
 		registries.Extensions, registries.Doctor, registries.Monitoring)
-	signins.Register(registries.Server, registries.Config, registries.Credentials, registries.Provider, registries.Backup,
+	signins.Register(registries.Config, registries.Credentials, registries.Provider, registries.Backup,
 		registries.Extensions, registries.Monitoring)
 	logins.Register(registries.Vault, registries.Config, registries.Extensions)
 	terminals.Register(registries.Terminal, registries.Extensions, registries.Skills, registries.Monitoring, registries.Uninstall,

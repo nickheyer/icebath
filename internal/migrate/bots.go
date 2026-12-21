@@ -115,6 +115,15 @@ func BotThings(product, category string, bots []Bot, ask Ask) Setup {
 		mapped := map[string]string{}
 		for _, skill := range bot.Skills {
 			label := strings.TrimSpace(skill.Name)
+			if ask.Elsewhere && skill.Folder != "" && label != "" {
+				// A caller elsewhere reads no folder of the computer that runs icebath, so the skill comes from its instructions alone.
+				if strings.TrimSpace(skill.Instructions) == "" {
+					setup.Left = append(setup.Left, name+" skill "+label+" is the folder "+skill.Folder+" on the computer that runs icebath, "+
+						"which only an icebath client there can import.")
+					continue
+				}
+				skill.Folder = ""
+			}
 			if label == "" || skill.Folder == "" && strings.TrimSpace(skill.Instructions) == "" {
 				setup.Left = append(setup.Left, name+" has a skill missing a name or content.")
 				continue

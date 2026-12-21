@@ -29,7 +29,7 @@ func (s steps) Steps(*config.Config) []setup.Step {
 }
 
 // Which tools are ready to run vs still unconfigured. Unconfigured optional tools do not block setup completion.
-func (s steps) look(_ context.Context, cfg *config.Config) firstrun.Found {
+func (s steps) look(_ context.Context, cfg *config.Config, _ setup.Caller) firstrun.Found {
 	defs, lacks := s.tools.Lacks(cfg)
 	titles := tools.Groups(defs)
 	off := cfg.GetStringSlice(toolsconfig.Disabled)

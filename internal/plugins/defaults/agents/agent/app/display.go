@@ -231,7 +231,7 @@ func (d *desk) displayFollows() map[string]func(*tui.Kit, string) tea.Cmd {
 			return nil
 		},
 		agentconfig.FocusSaved: func(_ *tui.Kit, value string) tea.Cmd {
-			d.display.saved = toggle.ProgressOf(word(value), display.ProgressAll)
+			d.display.saved = display.ProgressOf(word(value), display.ProgressAll)
 			return nil
 		},
 		agentconfig.Detail: func(_ *tui.Kit, value string) tea.Cmd {
@@ -1336,15 +1336,15 @@ func (d *desk) switches() []tui.Screen {
 		screen("timestamps", "Timestamps", "Show or hide the time beside each message", "[on|off|status]", []string{"timestamps", "ts"},
 			(*desk).turnTimestamps),
 		screen("statusbar", "Status line", "Choose where session facts show",
-			"["+strings.Join(toggle.StatusWords, "|")+"] [fields <fact,...>|fields all]", []string{"statusbar", "sb"}, (*desk).turnStatusBar),
+			"["+strings.Join(display.StatusWords, "|")+"] [fields <fact,...>|fields all]", []string{"statusbar", "sb"}, (*desk).turnStatusBar),
 		screen("battery", "Battery", "Show the battery charge with the session facts", "[on|off|status]", []string{"battery"},
 			(*desk).turnBattery),
 		screen("density", "Density", "Leave more or less room between the parts of a session",
 			"["+strings.Join(display.Densities, "|")+"|on|off|toggle]", []string{"density"}, (*desk).turnDensity),
 		screen("detail", "Detail level", "Show more or less of the agent's tool work and reasoning",
-			"["+strings.Join(display.Details, "|")+"] ["+toggle.SessionScope+"]", []string{"detail", "details"}, (*desk).turnDetail),
+			"["+strings.Join(display.Details, "|")+"] ["+display.SessionScope+"]", []string{"detail", "details"}, (*desk).turnDetail),
 		screen("verbose", "Tool lines", "Choose which tool calls get a line",
-			"["+strings.Join(display.Progresses, "|")+"|"+toggle.FocusWord+" ["+strings.Join(toggle.FocusWords, "|")+"]]", []string{"verbose"},
+			"["+strings.Join(display.Progresses, "|")+"|"+display.FocusWord+" ["+strings.Join(display.FocusWords, "|")+"]|status]", []string{"verbose"},
 			(*desk).turnProgress),
 	}
 }
@@ -1353,7 +1353,7 @@ func (d *desk) turnTimestamps(kit *tui.Kit, echo, argument string) tea.Cmd {
 	if strings.EqualFold(argument, "status") {
 		return d.tell(kit, echo, "Timestamps are "+onOff(d.display.timestamps)+".", wm.Info)
 	}
-	next, ok := toggle.Flag(argument, d.display.timestamps)
+	next, ok := display.Flag(argument, d.display.timestamps)
 	if !ok {
 		return d.tell(kit, echo, "Usage: /timestamps [on|off|status].", wm.Warn)
 	}
@@ -1365,9 +1365,9 @@ func (d *desk) turnStatusBar(kit *tui.Kit, echo, argument string) tea.Cmd {
 	if rest, ok := strings.CutPrefix(argument, "fields"); ok && (rest == "" || rest[0] == ' ') {
 		return d.turnFields(kit, echo, strings.TrimSpace(rest))
 	}
-	next, ok := toggle.StatusBar(argument, cmp.Or(d.display.at, display.StatusBottom))
+	next, ok := display.StatusBar(argument, cmp.Or(d.display.at, display.StatusBottom))
 	if !ok {
-		return d.tell(kit, echo, "Usage: /statusbar ["+strings.Join(toggle.StatusWords, "|")+"] or /statusbar fields <fact,...|all>.", wm.Warn)
+		return d.tell(kit, echo, "Usage: /statusbar ["+strings.Join(display.StatusWords, "|")+"] or /statusbar fields <fact,...|all>.", wm.Warn)
 	}
 	said := map[string]string{display.StatusTop: "Session facts show on the bar, and in the focused window when the bar is full.",
 		display.StatusBottom: "Session facts show on each window's border, and above the prompt when the border is full.",
@@ -1417,7 +1417,7 @@ func (d *desk) turnBattery(kit *tui.Kit, echo, argument string) tea.Cmd {
 			}
 		})
 	}
-	next, ok := toggle.Flag(argument, d.display.battery)
+	next, ok := display.Flag(argument, d.display.battery)
 	if !ok {
 		return d.tell(kit, echo, "Usage: /battery [on|off|status].", wm.Warn)
 	}
@@ -1425,21 +1425,27 @@ func (d *desk) turnBattery(kit *tui.Kit, echo, argument string) tea.Cmd {
 }
 
 func (d *desk) turnDensity(kit *tui.Kit, echo, argument string) tea.Cmd {
-	next, ok := toggle.Density(argument, cmp.Or(d.display.density, display.DensityComfortable))
+	next, ok := display.Density(argument, cmp.Or(d.display.density, display.DensityComfortable))
 	if !ok {
 		return d.tell(kit, echo, "Usage: /density ["+strings.Join(display.Densities, "|")+"|on|off|toggle].", wm.Warn)
 	}
 	return d.keepDisplay(kit, echo, "Density is "+next+".", written{agentconfig.Density, strconv.Quote(next)})
 }
 
-// turnDetail handles /detail to report or update terminal-wide or session-scoped detail levels.
+// turnDetail handles /detail to report or update terminal-wide or session-scoped detail levels for the focused window.
 func (d *desk) turnDetail(kit *tui.Kit, echo, argument string) tea.Cmd {
-	level, session, ok := toggle.Detail(argument)
-	usage := "Usage: /detail [" + strings.Join(display.Details, "|") + "] [" + toggle.SessionScope + "]."
+	c, _ := kit.Focused().(*chat)
+	return d.detailFor(kit, c, echo, argument)
+}
+
+// detailFor handles /detail for window c, or for no window when c is nil: a detail level for one session is kept for c.
+func (d *desk) detailFor(kit *tui.Kit, c *chat, echo, argument string) tea.Cmd {
+	level, session, ok := display.Detail(argument)
+	usage := "Usage: /detail [" + strings.Join(display.Details, "|") + "] [" + display.SessionScope + "]."
 	if !ok {
 		return d.tell(kit, echo, usage, wm.Warn)
 	}
-	c, inHand := kit.Focused().(*chat)
+	inHand := c != nil
 	if session && !inHand {
 		return d.tell(kit, echo, "Open a session window first.", wm.Warn)
 	}
@@ -1469,12 +1475,19 @@ func (d *desk) turnProgress(kit *tui.Kit, echo, argument string) tea.Cmd {
 	if preset, ok := display.Preset(d.display.detail); ok {
 		now = preset.Progress
 	}
-	if word, rest, _ := strings.Cut(strings.TrimSpace(argument), " "); strings.EqualFold(word, toggle.FocusWord) {
+	if word, rest, _ := strings.Cut(strings.TrimSpace(argument), " "); strings.EqualFold(word, display.FocusWord) {
 		return d.focusView(kit, echo, now, rest)
 	}
-	next, ok := toggle.Progress(argument, now)
+	// Status words report the tool line mode as the server's /verbose does, with the mode focus view restores while it is on.
+	if word := strings.ToLower(strings.TrimSpace(argument)); word == "status" || word == "show" {
+		if d.display.focus {
+			return d.tell(kit, echo, display.FocusSaid(true, display.ProgressOf(cmp.Or(d.display.saved, now), display.ProgressAll)), wm.Info)
+		}
+		return d.tell(kit, echo, "Tool lines: "+now+".", wm.Info)
+	}
+	next, ok := display.Progress(argument, now)
 	if !ok {
-		return d.tell(kit, echo, "Usage: /verbose ["+strings.Join(display.Progresses, "|")+"|"+toggle.FocusWord+"].", wm.Warn)
+		return d.tell(kit, echo, "Usage: /verbose ["+strings.Join(display.Progresses, "|")+"|"+display.FocusWord+"|status].", wm.Warn)
 	}
 	parts := display.Parts{Progress: next, Reasoning: agentconfig.ThinkingFolded}
 	if c, ok := kit.Focused().(*chat); ok {

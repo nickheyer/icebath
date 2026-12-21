@@ -56,7 +56,7 @@ func (s *screens) shelf(conn *connect.Client) *widgets {
 		return shelf
 	}
 	var shelf *widgets
-	shelf = newWidgets(extensionsv1connect.NewExtensionServiceClient(conn), func() {
+	shelf = newWidgets(extensionsv1connect.NewExtensionServiceClient(conn), extensionsv1connect.NewWidgetServiceClient(conn), func() {
 		s.mu.Lock()
 		if s.shelves[conn] == shelf {
 			delete(s.shelves, conn)

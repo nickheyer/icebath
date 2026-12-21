@@ -2,18 +2,14 @@ package config_test
 
 import (
 	"path/filepath"
-	"strconv"
+	"slices"
 	"testing"
 
 	appconfig "github.com/nickheyer/icebath/v2/internal/app/config"
 	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/pkg/ui/brand"
 )
 
-// kitSizes maps config backdrop size names to brand sizes.
-var kitSizes = map[string]brand.Size{appconfig.SizeLarge: brand.Large, appconfig.SizeMedium: brand.Medium, appconfig.SizeSmall: brand.Small}
-
-// Verify backdrop settings, Theme sub-section placement, brand size parity, and empty vs default persistence.
+// Verify backdrop settings, Theme sub-section placement, client scope, copy, and empty vs default persistence.
 func TestPicturesOfTheBackdropAreSettingsOfTheTheme(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv(config.ManagedDirEnv, filepath.Join(dir, "managed"))
@@ -25,21 +21,19 @@ func TestPicturesOfTheBackdropAreSettingsOfTheTheme(t *testing.T) {
 	if len(pictures) != 6 {
 		t.Fatalf("Backdrops() returned %d entries, want 6", len(pictures))
 	}
-	sizes := appconfig.Sizes()
-	if len(sizes) != len(brand.Sizes()) {
-		t.Fatalf("Sizes() len = %d, brand.Sizes() len = %d", len(sizes), len(brand.Sizes()))
+	wantSizes := []string{appconfig.SizeLarge, appconfig.SizeMedium, appconfig.SizeSmall}
+	if got := appconfig.Sizes(); !slices.Equal(got, wantSizes) {
+		t.Fatalf("Sizes() = %v, want %v", got, wantSizes)
 	}
-	for i, name := range sizes {
-		if size, ok := kitSizes[name]; !ok || size != brand.Sizes()[i] {
-			t.Errorf("Sizes()[%d] = %s, does not match brand.Sizes()[%d]", i, name, i)
-		}
+	if appconfig.PictureOwn != "icebath" || appconfig.PictureNone != "" {
+		t.Fatalf("backdrop constants = (%q, %q), want (%q, %q)", appconfig.PictureOwn, appconfig.PictureNone, "icebath", "")
 	}
-	if appconfig.PictureOwn != brand.Own || appconfig.PictureNone != brand.None {
-		t.Fatalf("backdrop constants = (%q, %q), want (%q, %q)", appconfig.PictureOwn, appconfig.PictureNone, brand.Own,
-			brand.None)
+	wantHelp := map[string]string{
+		appconfig.SizeLarge:  "Shown when the terminal fits at least 112 columns and 21 rows.",
+		appconfig.SizeMedium: "Shown when the terminal fits at least 72 columns and 14 rows.",
+		appconfig.SizeSmall:  "Shown when the terminal is smaller than medium.",
 	}
 	for key, picture := range pictures {
-		slot := brand.Slot{Logo: picture.Logo, Size: kitSizes[picture.Size]}
 		section, setting, ok := cfg.Setting(key)
 		if !ok {
 			t.Fatalf("missing setting %s", key)
@@ -47,15 +41,17 @@ func TestPicturesOfTheBackdropAreSettingsOfTheTheme(t *testing.T) {
 		if section.Into != appconfig.Theme || section.Menu() {
 			t.Errorf("%s section = %+v, want Into=%q and non-menu", key, section, appconfig.Theme)
 		}
-		if setting.Default != brand.Default(slot) || setting.Picks != appconfig.PickPicture || setting.Advanced || setting.Help != "" {
+		if got := config.EffectiveClients(section, setting); !slices.Equal(got, []string{config.ClientTUI}) {
+			t.Errorf("%s EffectiveClients = %v, want [%s]", key, got, config.ClientTUI)
+		}
+		if got := cfg.EffectiveScope(section, setting); got != config.ScopeClient {
+			t.Errorf("%s EffectiveScope = %v, want ScopeClient", key, got)
+		}
+		if setting.Default != appconfig.BackdropDefault(picture) || setting.Picks != appconfig.PickPicture || setting.Advanced {
 			t.Errorf("%s is %+v", key, setting)
 		}
-		when := "Used in smaller windows."
-		if cols, rows := slot.Size.Room(); cols > 0 {
-			when = "Used when the window fits " + strconv.Itoa(cols) + " by " + strconv.Itoa(rows) + " cells."
-		}
-		if setting.About != when {
-			t.Errorf("%s.About = %q, want %q", key, setting.About, when)
+		if setting.Help != wantHelp[picture.Size] {
+			t.Errorf("%s.Help = %q, want %q", key, setting.Help, wantHelp[picture.Size])
 		}
 	}
 	for key, want := range map[string]appconfig.Backdrop{
@@ -74,20 +70,20 @@ func TestPicturesOfTheBackdropAreSettingsOfTheTheme(t *testing.T) {
 		t.Fatal(err)
 	}
 	art := appconfig.BackdropKey(appconfig.Backdrop{Size: appconfig.SizeLarge})
-	if got := cfg.GetString(art); got != brand.Own {
-		t.Fatalf("default large art = %q, want %q", got, brand.Own)
+	if got := cfg.GetString(art); got != appconfig.PictureOwn {
+		t.Fatalf("default large art = %q, want %q", got, appconfig.PictureOwn)
 	}
-	if err := cfg.Set(art, brand.None); err != nil {
+	if err := cfg.Set(art, appconfig.PictureNone); err != nil {
 		t.Fatal(err)
 	}
 	_, setting, _ := cfg.Setting(art)
-	if source, _ := cfg.Source(setting); cfg.GetString(art) != brand.None || source != config.FromFile {
-		t.Fatalf("cleared large art = (%q, %v), want (%q, %v)", cfg.GetString(art), source, brand.None, config.FromFile)
+	if source, _ := cfg.Source(setting); cfg.GetString(art) != appconfig.PictureNone || source != config.FromFile {
+		t.Fatalf("cleared large art = (%q, %v), want (%q, %v)", cfg.GetString(art), source, appconfig.PictureNone, config.FromFile)
 	}
 	if err := cfg.Set(art, nil); err != nil {
 		t.Fatal(err)
 	}
-	if got := cfg.GetString(art); got != brand.Own {
-		t.Fatalf("reset large art = %q, want %q", got, brand.Own)
+	if got := cfg.GetString(art); got != appconfig.PictureOwn {
+		t.Fatalf("reset large art = %q, want %q", got, appconfig.PictureOwn)
 	}
 }

@@ -16,12 +16,13 @@ const (
 // prompt returns the Message box section folded into General.
 func prompt() config.Sections {
 	return config.Sections{{
-		Key:    Prompt,
-		Parent: Key,
-		Title:  "Message box",
-		About:  "Pasted text and saved drafts",
-		Order:  70,
-		Into:   config.GeneralKey,
+		Key:     Prompt,
+		Parent:  Key,
+		Title:   "Message box",
+		About:   "Pasted text and saved drafts",
+		Order:   70,
+		Into:    config.GeneralKey,
+		Clients: []string{config.ClientTUI},
 		Settings: []config.Setting{
 			{Key: FoldLines, Title: "Paste line threshold", About: "Collapse pasted text at this line count.",
 				Help:    "The full text is sent. Use the paste key to expand and edit it.",

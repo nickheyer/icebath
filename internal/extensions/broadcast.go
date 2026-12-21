@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -26,6 +27,10 @@ type Broadcast struct {
 	Name    string
 	Payload *structpb.Struct
 	At      time.Time
+	// Sequence is the per-listener monotonic sequence number starting at 1.
+	Sequence uint64
+	// Dropped is the number of events skipped for this listener since the prior delivered event.
+	Dropped uint64
 }
 
 // Viewers publishes extension events on a session's event stream, so the clients watching it receive them and a reconnecting client replays
@@ -43,13 +48,30 @@ type broadcasts struct {
 }
 
 type listener struct {
-	profile string
-	out     chan Broadcast
+	profile  string
+	names    []string
+	out      chan Broadcast
+	sequence uint64
+	dropped  uint64
 }
 
-// Hear subscribes to the events extensions of profile broadcast (every profile when empty) and returns the channel and its stop. A
-// listener that falls more than listenerBuffer events behind misses the newer ones instead of holding up the extension that sent them.
-func (h *Extensions) Hear(profile string) (<-chan Broadcast, func()) {
+// heardBroadcast reports whether an event name matches the requested names: exact names, or prefixes ending in a dot.
+func heardBroadcast(names []string, name string) bool {
+	if len(names) == 0 {
+		return true
+	}
+	for _, want := range names {
+		if want == name || strings.HasSuffix(want, ".") && strings.HasPrefix(name, want) {
+			return true
+		}
+	}
+	return false
+}
+
+// Hear subscribes to broadcast events for profile (all profiles when empty) matching names (all events when empty) and returns
+// the event channel and a stop callback. A listener that falls more than listenerBuffer events behind drops newer events and
+// reports the skipped count on the next delivered event.
+func (h *Extensions) Hear(profile string, names ...string) (<-chan Broadcast, func()) {
 	b := &h.broadcasts
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -58,7 +80,7 @@ func (h *Extensions) Hear(profile string) (<-chan Broadcast, func()) {
 	}
 	b.next++
 	id := b.next
-	l := &listener{profile: profile, out: make(chan Broadcast, listenerBuffer)}
+	l := &listener{profile: profile, names: slices.Clone(names), out: make(chan Broadcast, listenerBuffer)}
 	b.listeners[id] = l
 	return l.out, func() {
 		b.mu.Lock()
@@ -67,7 +89,7 @@ func (h *Extensions) Hear(profile string) (<-chan Broadcast, func()) {
 	}
 }
 
-// send delivers event to every listener of its profile without blocking and returns how many took it.
+// send delivers event to every matching listener for its profile without blocking and returns how many took it.
 func (b *broadcasts) send(event Broadcast) int {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -76,10 +98,21 @@ func (b *broadcasts) send(event Broadcast) int {
 		if l.profile != "" && l.profile != event.Profile {
 			continue
 		}
+		if !heardBroadcast(l.names, event.Name) {
+			continue
+		}
+		seq := l.sequence + 1
+		delivery := event
+		delivery.Sequence = seq
+		delivery.Dropped = l.dropped
 		select {
-		case l.out <- event:
+		case l.out <- delivery:
+			l.sequence = seq
+			l.dropped = 0
 			count++
 		default:
+			l.sequence = seq
+			l.dropped++
 		}
 	}
 	return count

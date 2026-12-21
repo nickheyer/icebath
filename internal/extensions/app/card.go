@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
@@ -42,7 +43,7 @@ type widgetCard struct {
 	registered string
 	// True for modal overlay widgets; false for ambient widgets around the transcript.
 	overlay bool
-	// True once OpenWidget returns the initial state; keys are dropped until ready.
+	// True once Open returns the initial state, and keys are dropped until then.
 	ready bool
 	state []byte
 	view  *protocolv1.WidgetView
@@ -191,9 +192,9 @@ func (c *widgetCard) render() tea.Cmd {
 	c.sent++
 	sent := c.sent
 	request := &extensionsv1.RenderWidgetRequest{Extension: c.extension, Id: c.registered, State: c.state, Cols: int32(c.askC), Rows: int32(c.askR)}
-	ctx, service := c.shelf.kit.Env.Ctx, c.shelf.service
+	ctx, service := c.shelf.kit.Env.Ctx, c.shelf.drawn
 	return tui.Async(func() func() tea.Cmd {
-		response, err := service.RenderWidget(ctx, request)
+		response, err := service.Render(ctx, request)
 		return func() tea.Cmd {
 			if c.closed || sent <= c.landed {
 				return nil
@@ -216,7 +217,7 @@ func (c *widgetCard) render() tea.Cmd {
 
 // outset captures widget state at the start of a background refresh cycle.
 type outset struct {
-	service    extensionsv1connect.ExtensionServiceClient
+	service    extensionsv1connect.WidgetServiceClient
 	kit        *tui.Kit
 	extension  string
 	id         string
@@ -247,7 +248,7 @@ func (c *widgetCard) start() {
 	c.ticking = true
 	ctx, halt := context.WithCancel(c.shelf.kit.Env.Ctx)
 	c.halt = halt
-	go refreshes(ctx, c, outset{service: c.shelf.service, kit: c.shelf.kit, extension: c.extension, id: c.registered, state: c.state, view: c.view,
+	go refreshes(ctx, c, outset{service: c.shelf.drawn, kit: c.shelf.kit, extension: c.extension, id: c.registered, state: c.state, view: c.view,
 		cols: c.askC, rows: c.askR, failed: c.failed, tick: c.spec.GetTick(), every: max(c.every(), shortest)})
 }
 
@@ -275,7 +276,7 @@ func (c *widgetCard) rearm() {
 	}
 }
 
-// refreshes polls TickWidget and RenderWidget off the UI thread on interval until state, view, or error status changes, then dispatches to UI.
+// refreshes polls Tick and Render off the UI thread on interval until state, view, or error status changes, then dispatches to UI.
 func refreshes(ctx context.Context, c *widgetCard, from outset) {
 	timer := time.NewTimer(from.every)
 	defer timer.Stop()
@@ -287,11 +288,11 @@ func refreshes(ctx context.Context, c *widgetCard, from outset) {
 		}
 		got := answer{state: from.state, open: true}
 		if from.tick {
-			response, err := from.service.TickWidget(ctx, &extensionsv1.TickWidgetRequest{Extension: from.extension, Id: from.id, State: from.state})
+			response, err := from.service.Tick(ctx, &extensionsv1.TickWidgetRequest{Extension: from.extension, Id: from.id, State: from.state})
 			got.ticked, got.state, got.open = err, response.GetState().GetState(), response.GetState().GetOpen()
 		}
 		if got.ticked == nil && got.open && from.cols > 0 && from.rows > 0 {
-			response, err := from.service.RenderWidget(ctx, &extensionsv1.RenderWidgetRequest{Extension: from.extension, Id: from.id,
+			response, err := from.service.Render(ctx, &extensionsv1.RenderWidgetRequest{Extension: from.extension, Id: from.id,
 				State: got.state, Cols: int32(from.cols), Rows: int32(from.rows)})
 			got.view, got.rendered, got.failed = response.GetView(), err == nil, err
 		}
@@ -391,9 +392,9 @@ func (c *widgetCard) pressed() tea.Cmd {
 	}
 	key := c.pending[0]
 	c.pending = c.pending[1:]
-	service, extension, id := c.shelf.service, c.extension, c.registered
+	service, extension, id := c.shelf.drawn, c.extension, c.registered
 	return c.change(func(ctx context.Context, state []byte) (*protocolv1.WidgetState, error) {
-		response, err := service.PressWidget(ctx, &extensionsv1.PressWidgetRequest{Extension: extension, Id: id, State: state, Key: key})
+		response, err := service.Press(ctx, &extensionsv1.PressWidgetRequest{Extension: extension, Id: id, State: state, Key: key})
 		return response.GetState(), err
 	})
 }
@@ -474,7 +475,7 @@ func (c *widgetCard) Update(msg tea.Msg) (wm.Card, tea.Cmd) {
 		return c, c.pressKey(msg)
 	case tea.PasteMsg:
 		if c.takes() && msg.Content != "" {
-			return c, c.press(&protocolv1.Key{Text: msg.Content})
+			return c, c.press(&protocolv1.Key{Text: msg.Content, Paste: true})
 		}
 	}
 	return c, nil
@@ -512,12 +513,23 @@ func (c *widgetCard) Grabs(x, y int) bool { return c.scroll.Grabs(x, y) }
 // Hover highlights the scrollbar part under (x, y) and reports whether hover state changed.
 func (c *widgetCard) Hover(x, y int) bool { return c.scroll.Hover(x, y) }
 
-// keyOf converts a Bubble Tea key press into a protocol Key message.
+// keyNames maps the names the terminal gives keys to the names protocolv1.Key.name uses where the two differ: page down, and the
+// keypad keys that type a character, which the protocol names by that character.
+var keyNames = map[string]string{"pgdown": "pgdn", "equal": "=", "mul": "*", "plus": "+", "comma": ",", "minus": "-", "period": ".",
+	"div": "/", "sep": ","}
+
+// keyOf converts a Bubble Tea key press into a protocol Key message, named in the protocol's vocabulary.
 func keyOf(press tea.KeyPressMsg) *protocolv1.Key {
 	key := press.Key()
 	bare := key
 	bare.Mod = 0
-	return &protocolv1.Key{Text: key.Text, Name: bare.Keystroke(), Ctrl: key.Mod.Contains(tea.ModCtrl), Alt: key.Mod.Contains(tea.ModAlt),
+	name := bare.Keystroke()
+	if named, ok := keyNames[name]; ok {
+		name = named
+	} else if utf8.RuneCountInString(name) == 1 {
+		name = strings.ToLower(name)
+	}
+	return &protocolv1.Key{Text: key.Text, Name: name, Ctrl: key.Mod.Contains(tea.ModCtrl), Alt: key.Mod.Contains(tea.ModAlt),
 		Shift: key.Mod.Contains(tea.ModShift)}
 }
 

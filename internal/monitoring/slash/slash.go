@@ -13,14 +13,12 @@ import (
 	monitoringconfig "github.com/nickheyer/icebath/v2/internal/monitoring/config"
 	"github.com/nickheyer/icebath/v2/internal/server"
 	"github.com/nickheyer/icebath/v2/internal/slash"
+	"github.com/nickheyer/icebath/v2/internal/surface"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // usage is the argument syntax for /monitoring.
 const usage = "[status | measures [<word>] | events | test]"
-
-// app identifies the terminal UI session source, where raw local names are safe to display.
-const app = "tui"
 
 // eventsSaid caps the recent events shown by /monitoring events.
 const eventsSaid = 20
@@ -38,7 +36,7 @@ func Register(registry *slash.Slash, mo *monitoring.Monitoring, srv *server.Serv
 }
 
 func (c commands) Commands(*config.Config) []slash.Command {
-	return []slash.Command{{Name: "monitoring", Usage: usage, Help: "Show what icebath sends to a collector and the export status", Run: c.run}}
+	return []slash.Command{{Name: "monitoring", UiAction: slash.OpenView("monitoring"), Usage: usage, Help: "Show what icebath sends to a collector and the export status", Run: c.run}}
 }
 
 // run handles /monitoring subcommands. Non-terminal callers see hashed opaque IDs and cannot run /monitoring test.
@@ -55,7 +53,8 @@ func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
 		return slash.Answered("", err)
 	}
 	verb := strings.ToLower(strs.First(given.Words))
-	local := call.Platform == app
+	// A client app shows the answer on the person's own screen, where raw local names are safe to display.
+	local := surface.IsInteractive(call.Platform)
 	switch {
 	case slash.Helping(verb):
 		return help(), nil

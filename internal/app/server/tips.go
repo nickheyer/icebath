@@ -4,20 +4,21 @@ import (
 	"context"
 
 	"github.com/nickheyer/icebath/v2/internal/app/tips"
+	"github.com/nickheyer/icebath/v2/internal/server"
 	appv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/app/v1"
 	"github.com/nickheyer/icebath/v2/pkg/lang"
 )
 
-// Tips returns the tips catalog, only the tips that hold outside the terminal window when the request asks for chat tips, and the
-// empty message box examples, translated into the caller's language where a language pack holds them.
+// Tips returns the startup tips the caller's client can act on and the example prompts of an empty message box, in the caller's
+// language.
 func (s *service) Tips(ctx context.Context, request *appv1.TipsRequest) (*appv1.TipsResponse, error) {
-	spoken := lang.Of(ctx)
-	listed := tips.All()
-	if request.GetChat() {
-		listed = tips.Chat()
+	cfg, err := server.Profile(ctx, s.config, "")
+	if err != nil {
+		return nil, err
 	}
+	spoken := lang.Of(ctx)
 	response := &appv1.TipsResponse{}
-	for _, tip := range listed {
+	for _, tip := range tips.For(&s.slash.Registry, cfg, s.host.Caller(ctx, request.GetSurface())) {
 		response.Tips = append(response.Tips, spoken.Copy(tip.Key, tip.Text))
 	}
 	for _, tip := range tips.Placeholders() {

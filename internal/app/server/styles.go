@@ -17,14 +17,16 @@ import (
 
 	appconfig "github.com/nickheyer/icebath/v2/internal/app/config"
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/extensions"
 	"github.com/nickheyer/icebath/v2/internal/server"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	appv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/app/v1"
+	"github.com/nickheyer/icebath/v2/pkg/lang"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/stylefile"
 )
 
-// forkSuffix names the editable profile copy of a built-in or extension style.
+// forkSuffix is appended to the editable profile copy of a built-in or extension style.
 const forkSuffix = "-custom"
 
 // styleMode is the permission of a new style file.
@@ -38,26 +40,41 @@ func lazyRegexp(expr string) func() *regexp.Regexp {
 	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
 }
 
-// worn is one style a profile can wear, with the file contents a fork copies.
+// Style entry paired with the raw YAML file data copied when forked.
 type worn struct {
 	style *appv1.Style
 	// data holds the style file for profile and extension styles.
 	data []byte
 }
 
-// Styles lists every style the profile can wear and marks the active one.
+// Verbs is the style verb layer that AppService and the /style command share, so both read one catalog and edit a style file under
+// one lock.
+type Verbs struct {
+	// Extensions host whose enabled extensions bundle styles.
+	extensions *extensions.Extensions
+	// mu serializes style edits so two edits of one file never read the same contents.
+	mu sync.Mutex
+}
+
+// Styles lists every style the profile can use and marks the active one.
 func (s *service) Styles(ctx context.Context, request *appv1.StylesRequest) (*appv1.StylesResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}
+	styles, active := s.verbs.Styles(ctx, cfg)
+	return &appv1.StylesResponse{Styles: styles, Active: active, Light: lightStyle(cfg), Parts: stylefile.Parts()}, nil
+}
+
+// Styles returns every style cfg's profile can use, with the active one marked, and the name of the active style.
+func (v *Verbs) Styles(ctx context.Context, cfg *config.Config) ([]*appv1.Style, string) {
 	active := activeStyle(cfg)
-	response := &appv1.StylesResponse{Active: active}
-	for _, each := range s.catalog(cfg) {
+	var styles []*appv1.Style
+	for _, each := range v.catalog(ctx, cfg) {
 		each.style.Active = each.style.GetName() == active
-		response.Styles = append(response.Styles, each.style)
+		styles = append(styles, each.style)
 	}
-	return response, nil
+	return styles, active
 }
 
 // Wear makes the named style the profile's active style.
@@ -66,17 +83,26 @@ func (s *service) Wear(ctx context.Context, request *appv1.WearRequest) (*appv1.
 	if err != nil {
 		return nil, err
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	catalog := s.catalog(cfg)
-	found, ok := named(catalog, request.GetName())
+	name, err := s.verbs.Wear(ctx, cfg, request.GetName())
+	if err != nil {
+		return nil, err
+	}
+	return &appv1.WearResponse{Name: name}, nil
+}
+
+// Wear makes the named style the active style of cfg's profile and returns its name as the catalog spells it.
+func (v *Verbs) Wear(ctx context.Context, cfg *config.Config, name string) (string, error) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	catalog := v.catalog(ctx, cfg)
+	found, ok := named(catalog, name)
 	if !ok {
-		return nil, unknownStyle(request.GetName(), catalog)
+		return "", unknownStyle(name, catalog)
 	}
 	if err := cfg.Set(appconfig.Style, found.style.GetName()); err != nil {
-		return nil, server.Refuse(connect.CodeFailedPrecondition, err)
+		return "", server.Refuse(connect.CodeFailedPrecondition, err)
 	}
-	return &appv1.WearResponse{Name: found.style.GetName()}, nil
+	return found.style.GetName(), nil
 }
 
 // Paint sets one color of a style: a profile style file is edited in place, and a built-in or extension style is copied into an
@@ -86,19 +112,25 @@ func (s *service) Paint(ctx context.Context, request *appv1.PaintRequest) (*appv
 	if err != nil {
 		return nil, err
 	}
-	part := strings.ToLower(strings.TrimSpace(request.GetPart()))
+	return s.verbs.Paint(ctx, cfg, request.GetPart(), request.GetColor(), request.GetStyle())
+}
+
+// Paint sets the color part of a style of cfg's profile to color, a #rrggbb value. An empty style names the active one. It answers
+// with the style that holds the color, the file it is in, and whether the style was copied first.
+func (v *Verbs) Paint(ctx context.Context, cfg *config.Config, part, color, style string) (*appv1.PaintResponse, error) {
+	part = strings.ToLower(strings.TrimSpace(part))
 	if !slices.Contains(stylefile.Parts(), part) {
 		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Sprintf("Unknown color %s. Use one of %s.",
 			cmp.Or(part, `""`), strs.Or(stylefile.Parts())))
 	}
-	value := strings.TrimSpace(request.GetColor())
+	value := strings.TrimSpace(color)
 	if !hexColor().MatchString(value) {
 		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Sprintf("%q is not a #rrggbb hex color, for example #ff8800.", value))
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	catalog := s.catalog(cfg)
-	asked := cmp.Or(strings.TrimSpace(request.GetStyle()), activeStyle(cfg))
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	catalog := v.catalog(ctx, cfg)
+	asked := cmp.Or(strings.TrimSpace(style), activeStyle(cfg))
 	found, ok := named(catalog, asked)
 	if !ok {
 		return nil, unknownStyle(asked, catalog)
@@ -118,6 +150,7 @@ func (s *service) Paint(ctx context.Context, request *appv1.PaintRequest) (*appv
 					"style %s. Rename or remove it, then try again.", file, fork))
 			}
 			target = worn{style: &appv1.Style{Name: fork, Source: appv1.StyleSource_STYLE_SOURCE_PROFILE, File: file}}
+			var err error
 			if data, err = forkOf(found, fork, part); err != nil {
 				return nil, server.Refuse(connect.CodeInternal, err)
 			}
@@ -135,7 +168,7 @@ func (s *service) Paint(ctx context.Context, request *appv1.PaintRequest) (*appv
 		return nil, connect.NewError(connect.CodeInternal, fmt.Sprintf("Could not save %s: %s", file, strs.Full(err.Error())))
 	}
 	if forked {
-		if err := s.replaceWorn(cfg, name, target.style.GetName()); err != nil {
+		if err := replaceWorn(cfg, name, target.style.GetName()); err != nil {
 			return nil, server.Refuse(connect.CodeFailedPrecondition, err)
 		}
 	}
@@ -143,7 +176,7 @@ func (s *service) Paint(ctx context.Context, request *appv1.PaintRequest) (*appv
 }
 
 // replaceWorn moves every style setting that names from to to, and makes to the active style when no setting named from.
-func (s *service) replaceWorn(cfg *config.Config, from, to string) error {
+func replaceWorn(cfg *config.Config, from, to string) error {
 	moved := false
 	for _, key := range []string{appconfig.Style, appconfig.Light} {
 		if strings.EqualFold(strings.TrimSpace(cfg.GetString(key)), from) {
@@ -159,12 +192,20 @@ func (s *service) replaceWorn(cfg *config.Config, from, to string) error {
 	return cfg.Set(appconfig.Style, to)
 }
 
-// catalog lists the styles cfg's profile can wear: built-in styles, then the profile's style files, then extension styles, each in
-// name order. A profile style hides an extension style of the same name, and files that do not parse are left out.
-func (s *service) catalog(cfg *config.Config) []worn {
+// catalog lists the styles available to cfg's profile: built-in styles, then the profile's style files, then extension styles, each in
+// name order. A profile style hides an extension style with the same name, and files that do not parse are left out.
+func (v *Verbs) catalog(ctx context.Context, cfg *config.Config) []worn {
+	spoken := lang.Of(ctx)
 	var out []worn
-	for _, name := range stylefile.Builtin() {
-		out = append(out, worn{style: &appv1.Style{Name: name, Source: appv1.StyleSource_STYLE_SOURCE_BUILTIN}})
+	for _, spec := range stylefile.Builtins() {
+		out = append(out, worn{style: &appv1.Style{
+			Name:   spec.Name,
+			Source: appv1.StyleSource_STYLE_SOURCE_BUILTIN,
+			About:  spoken.Copy("style:"+spec.Name+":about", spec.About),
+			Plain:  spec.Plain,
+			Colors: hexMap(spec.Colors),
+			Ring:   hexSlice(spec.Ring),
+		}})
 	}
 	seen := map[string]bool{}
 	var mine []worn
@@ -174,25 +215,67 @@ func (s *service) catalog(cfg *config.Config) []worn {
 			continue
 		}
 		seen[file.Name] = true
-		mine = append(mine, worn{style: &appv1.Style{Name: file.Name, Source: appv1.StyleSource_STYLE_SOURCE_PROFILE, About: file.About,
-			File: filepath.ToSlash(filepath.Join(stylesFolder, skin.GetName()+".yaml"))}, data: skin.GetData()})
+		resolved := file.Resolve()
+		mine = append(mine, worn{style: &appv1.Style{
+			Name:   file.Name,
+			Source: appv1.StyleSource_STYLE_SOURCE_PROFILE,
+			About:  file.About,
+			File:   filepath.ToSlash(filepath.Join(stylesFolder, skin.GetName()+".yaml")),
+			Base:   file.Base,
+			Plain:  resolved.Plain,
+			Colors: hexMap(resolved.Colors),
+			Ring:   hexSlice(resolved.Ring),
+		}, data: skin.GetData()})
 	}
 	var bundled []worn
-	if s.extensions != nil {
-		for _, style := range s.extensions.Styles(cfg) {
+	if v.extensions != nil {
+		for _, style := range v.extensions.Styles(cfg) {
 			file, err := stylefile.Parse(style.Name, style.Data)
 			if err != nil || seen[file.Name] {
 				continue
 			}
 			seen[file.Name] = true
-			bundled = append(bundled, worn{style: &appv1.Style{Name: file.Name, Source: appv1.StyleSource_STYLE_SOURCE_EXTENSION,
-				About: file.About, Extension: style.Extension}, data: style.Data})
+			resolved := file.Resolve()
+			bundled = append(bundled, worn{style: &appv1.Style{
+				Name:      file.Name,
+				Source:    appv1.StyleSource_STYLE_SOURCE_EXTENSION,
+				About:     file.About,
+				Extension: style.Extension,
+				Base:      file.Base,
+				Plain:     resolved.Plain,
+				Colors:    hexMap(resolved.Colors),
+				Ring:      hexSlice(resolved.Ring),
+			}, data: style.Data})
 		}
 	}
 	byName := func(a, b worn) int { return strings.Compare(a.style.GetName(), b.style.GetName()) }
 	slices.SortFunc(mine, byName)
 	slices.SortFunc(bundled, byName)
 	return slices.Concat(out, mine, bundled)
+}
+
+// hexMap formats each 24-bit RGB entry as lowercase #rrggbb and returns nil when colors is empty.
+func hexMap(colors map[string]stylefile.RGB) map[string]string {
+	if len(colors) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(colors))
+	for part, rgb := range colors {
+		out[part] = rgb.Hex()
+	}
+	return out
+}
+
+// hexSlice formats each 24-bit RGB stop as lowercase #rrggbb in order and returns nil when ring is empty.
+func hexSlice(ring []stylefile.RGB) []string {
+	if len(ring) == 0 {
+		return nil
+	}
+	out := make([]string, len(ring))
+	for i, rgb := range ring {
+		out[i] = rgb.Hex()
+	}
+	return out
 }
 
 // named finds a style in catalog by name without regard to case.
@@ -206,7 +289,7 @@ func named(catalog []worn, name string) (worn, bool) {
 	return worn{}, false
 }
 
-// unknownStyle refuses a style name the profile cannot wear and lists the ones it can.
+// unknownStyle refuses an unavailable style name and lists the available styles.
 func unknownStyle(name string, catalog []worn) error {
 	names := make([]string, len(catalog))
 	for i, each := range catalog {
@@ -216,13 +299,19 @@ func unknownStyle(name string, catalog []worn) error {
 		`""`), strs.And(names)))
 }
 
+// lightStyle returns the lowercase name of the style cfg's profile uses on a light background, the default light style when the
+// setting is blank.
+func lightStyle(cfg *config.Config) string {
+	return cmp.Or(strings.ToLower(strings.TrimSpace(cfg.GetString(appconfig.Light))), appconfig.LightDefault)
+}
+
 // activeStyle returns the lowercase name of cfg's active style, the default style when the setting is blank.
 func activeStyle(cfg *config.Config) string {
 	return cmp.Or(strings.ToLower(strings.TrimSpace(cfg.GetString(appconfig.Style))), stylefile.DefaultName)
 }
 
-// forkOf returns the starting contents of fork, the editable copy of from: a built-in style becomes a file that names it as its base,
-// and an extension style is copied whole under the new name so its full palette, glyphs and art carry over.
+// forkOf returns the starting contents of fork, the editable copy of from: a built-in style becomes a file that sets it as its base,
+// and an extension style is copied completely under the new name so its full palette, glyphs, and art carry over.
 func forkOf(from worn, fork, part string) ([]byte, error) {
 	about := strs.Capital(from.style.GetName()) + " with a custom " + part + " color"
 	if from.style.GetSource() == appv1.StyleSource_STYLE_SOURCE_BUILTIN {
@@ -256,7 +345,7 @@ func paintColor(data []byte, part, value string) ([]byte, error) {
 	return encoded(doc)
 }
 
-// mapping parses a style file into a document whose root is a mapping, creating the mapping for an empty file.
+// mapping parses a style file into a document with a mapping at the root, creating the mapping for an empty file.
 func mapping(data []byte) (*yaml.Node, *yaml.Node, error) {
 	var doc yaml.Node
 	if err := yaml.Unmarshal(data, &doc); err != nil {

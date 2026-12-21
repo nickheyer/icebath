@@ -17,6 +17,8 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/profile"
 	"github.com/nickheyer/icebath/v2/internal/runner"
 	runnerconfig "github.com/nickheyer/icebath/v2/internal/runner/config"
+	configv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1/configv1connect"
 	runnerv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/runner/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/runner/v1/runnerv1connect"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/server/v1/serverv1connect"
@@ -48,6 +50,7 @@ func Register(host *app.App) {
 
 func (screens) Screens(conn *connect.Client) []tui.Screen {
 	service := runnerv1connect.NewRunnerServiceClient(conn)
+	settings := configv1connect.NewConfigServiceClient(conn)
 	// known caches target titles from picker reads so delivery addresses display human-readable names.
 	known := Places{}
 	return []tui.Screen{{
@@ -63,7 +66,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 			Doc: "Duplicate this run's session in the current terminal", Default: []string{"ctrl+t"}}},
 		Pickers: map[string]tui.Picker{runnerconfig.PickDeliver: {
 			Open: func(kit *tui.Kit, hub *cards.Hub, ask tui.Ask) tea.Cmd {
-				return (&picker{kit: kit, hub: hub, service: service, ask: ask, known: known}).open()
+				return (&picker{kit: kit, hub: hub, service: service, settings: settings, ask: ask, known: known}).open()
 			},
 			Shown: func(ask tui.Ask) string {
 				value, _ := tui.Held(ask.Values[ask.Key])
@@ -576,7 +579,9 @@ type picker struct {
 	kit     *tui.Kit
 	hub     *cards.Hub
 	service runnerv1connect.RunnerServiceClient
-	ask     tui.Ask
+	// settings lists the delivery addresses a person can pick.
+	settings configv1connect.ConfigServiceClient
+	ask      tui.Ask
 	// known updates the shared target title cache on each picker load.
 	known Places
 }
@@ -587,49 +592,95 @@ func (p *picker) current() string {
 	return value
 }
 
+// offered is what the picker reads before it opens: the delivery targets, for their titles and the wording of what follows a colon,
+// and the addresses a person can pick, which every client is given by the same list.
+type offered struct {
+	targets []*runnerv1.Target
+	choices []*configv1.Option
+}
+
 func (p *picker) open() tea.Cmd {
 	p.hub.Busy("Loading delivery targets...")
-	return tui.Call(p.hub, func() (*runnerv1.TargetsResponse, error) {
-		return p.service.Targets(p.kit.Env.Ctx, &runnerv1.TargetsRequest{Profile: p.ask.Profile})
-	}, func(listed *runnerv1.TargetsResponse) tea.Cmd {
+	return tui.Call(p.hub, func() (offered, error) {
+		targets, err := p.service.Targets(p.kit.Env.Ctx, &runnerv1.TargetsRequest{Profile: p.ask.Profile})
+		if err != nil {
+			return offered{}, err
+		}
+		listed, err := p.settings.Options(p.kit.Env.Ctx, &configv1.OptionsRequest{Profile: p.ask.Profile, Picks: runnerconfig.PickDeliver})
+		if err != nil {
+			return offered{}, err
+		}
+		return offered{targets: targets.GetTargets(), choices: listed.GetOptions()}, nil
+	}, func(read offered) tea.Cmd {
 		p.hub.Quiet()
-		p.known.learn(listed.GetTargets())
-		choices := []tui.Choice{
-			{ID: runner.FromOrigin, Title: "Origin", Detail: "The session where it was created"},
-			{ID: runner.Local, Title: "Nowhere", Detail: "Saved with run history, not sent"}}
+		p.known.learn(read.targets)
 		targets := map[string]*runnerv1.Target{}
-		for _, target := range listed.GetTargets() {
+		for _, target := range read.targets {
 			targets[target.GetKind()] = target
-			choices = append(choices, tui.Choice{ID: target.GetKind(), Title: plain(target.GetTitle()), Detail: plain(target.GetAbout()),
-				Group: "Places"})
 		}
-		choices = append(choices, tui.Choice{ID: "typed", Title: "Several", Detail: "Comma-separated addresses",
-			Group: "Places"})
 		current := p.current()
-		marked := current
-		if kind, _, ok := strings.Cut(current, ":"); ok {
-			marked = kind
+		var choices []tui.Choice
+		for _, option := range read.choices {
+			choices = append(choices, tui.Choice{ID: option.GetValue(), Title: plain(option.GetTitle()), Detail: plain(option.GetDescription()),
+				Group: plain(option.GetGroup())})
 		}
-		if strings.Contains(current, ",") {
-			marked = "typed"
-		}
-		return p.kit.PickAsked(p.hub, p.ask, cmp.Or(p.ask.Title, "Deliver to"), p.ask.Intro, cmp.Or(p.ask.Verb, "Choose"), choices, marked,
+		choices = append(choices, tui.Choice{ID: "typed", Title: "Several", Detail: "Comma-separated addresses", Group: "Places"})
+		return p.kit.PickAsked(p.hub, p.ask, cmp.Or(p.ask.Title, "Deliver to"), p.ask.Intro, cmp.Or(p.ask.Verb, "Choose"), choices,
+			marking(read.choices, current),
 			func(choice tui.Choice) tea.Cmd {
-				target := targets[choice.ID]
-				switch {
+				kind, open := strings.CutSuffix(choice.ID, ":")
+				switch target := targets[kind]; {
 				case choice.ID == "typed":
 					return p.typed(current)
-				case target != nil && target.GetRest() != "":
+				case open && target != nil:
 					return p.rest(target, current)
 				}
-				return p.done(choice.ID)
+				return p.checked(choice.ID)
 			})
 	})
 }
 
+// marking returns the choice the held delivery setting current marks: the listed address it is, else the listed address ending in
+// ":" it completes, else "typed" for anything else held, a list of several addresses included, or nothing when nothing is held.
+func marking(choices []*configv1.Option, current string) string {
+	held := runner.Split(current)
+	switch len(held) {
+	case 0:
+		return ""
+	case 1:
+	default:
+		return "typed"
+	}
+	marked := ""
+	for _, option := range choices {
+		address := option.GetValue()
+		if address == held[0] {
+			return address
+		}
+		if marked == "" && strings.HasSuffix(address, ":") && strings.HasPrefix(held[0], address) {
+			marked = address
+		}
+	}
+	return cmp.Or(marked, "typed")
+}
+
+// restOf returns what the held delivery setting current has after the colon of target's kind, which the person completing an address
+// of that target starts from, or "" when current holds no single address of that target.
+func restOf(target *runnerv1.Target, current string) string {
+	held := runner.Split(current)
+	if len(held) != 1 {
+		return ""
+	}
+	kind, rest, ok := strings.Cut(held[0], ":")
+	if !ok || !strings.EqualFold(kind, target.GetKind()) {
+		return ""
+	}
+	return rest
+}
+
 // rest prompts for the address suffix after the target kind prefix.
 func (p *picker) rest(target *runnerv1.Target, current string) tea.Cmd {
-	_, rest, _ := strings.Cut(current, ":")
+	rest := restOf(target, current)
 	named := plain(target.GetTitle())
 	field := cards.Field{ID: "rest", Label: named, Help: strs.Full("Enter " + plain(target.GetRest())), Value: rest, Required: true}
 	return p.kit.Ask(p.hub, named, field, "Choose", func(text string) tea.Cmd {

@@ -1,8 +1,10 @@
 package extensions
 
 import (
+	"cmp"
 	"maps"
 	"slices"
+	"strings"
 
 	"google.golang.org/protobuf/proto"
 
@@ -40,6 +42,17 @@ func Specs[T any, M interface {
 		out = append(out, Item[M]{Key: registration.GetKey(), Spec: spec})
 	}
 	return out
+}
+
+// ChatAppName returns the name of the chat app a ChatApp registration under key makes, which is also the place its chats are: the name it
+// gives, or else the key, in lower case with only letters, digits and underscores kept.
+func ChatAppName(key string, spec *protocolv1.ChatApp) string {
+	return strings.Map(func(r rune) rune {
+		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '_' {
+			return r
+		}
+		return -1
+	}, strings.ToLower(strings.TrimSpace(cmp.Or(spec.GetName(), key))))
 }
 
 // accepted filters registrations against registered kinds, manifest grants, vetting requirements, deduplication, and spec decoding.

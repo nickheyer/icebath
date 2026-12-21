@@ -340,5 +340,15 @@ func (r *registrant) lacks(env *tools.Env) string {
 
 // Groups registers the Computer use settings group.
 func (r *registrant) Groups() []tools.Group {
-	return []tools.Group{{Title: "Computer use", Sections: []string{cuconfig.Key}, Order: 70}}
+	return []tools.Group{{
+		Title:    "Computer use",
+		Sections: []string{cuconfig.Key},
+		Order:    70,
+		Link: &tools.GroupLink{
+			ConfigSection: cuconfig.Key,
+			Label:         "Computer use",
+			Guidance:      "Manage computer use settings in /computer.",
+			SlashCommand:  "computer",
+		},
+	}}
 }

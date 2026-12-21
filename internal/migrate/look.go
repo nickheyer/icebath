@@ -10,6 +10,9 @@ import (
 // Returned when re-importing a source that has not been imported yet.
 var errNothing = errors.New("Nothing has been imported from this source into this profile yet. Run an initial import first.")
 
+// Returned when re-importing an export that was pasted, which is kept nowhere to read again.
+var errPasted = errors.New("This import came from pasted text, which cannot be re-read. Paste the export again to import what changed.")
+
 // Standing compares an imported source against its current state on disk.
 type Standing struct {
 	// Latest active import for this source.
@@ -39,10 +42,11 @@ func (m *Migrate) Standings(ctx context.Context, cfg *config.Config) ([]Standing
 	}
 	var out []Standing
 	for _, imp := range record.Places() {
-		if imp.State == Undone {
+		// A place stands while any import from it is not undone, even when its newest one is.
+		last, ok := record.Last(imp.Source, imp.Place)
+		if !ok {
 			continue
 		}
-		last, _ := record.Last(imp.Source, imp.Place)
 		standing := Standing{Import: last}
 		switch {
 		case last.Place == "":
@@ -77,8 +81,12 @@ func (m *Migrate) Again(ctx context.Context, cfg *config.Config, source, place s
 		return Result{}, err
 	}
 	last, ok := record.Last(source, place)
-	if !ok {
+	switch {
+	case !ok:
 		return Result{}, errNothing
+	case last.Place == "":
+		// Re-reading would search for the program's files instead, and import whatever is found there as if it were the pasted export.
+		return Result{}, errPasted
 	}
 	ask := AskOf(last)
 	ask.Anyway = anyway

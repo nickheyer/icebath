@@ -56,13 +56,14 @@ func Register(registry *tools.Registry, backends *web.Registry, host *terminal.T
 func (r *registrant) Tools() []tools.Def {
 	return []tools.Def{
 		{
-			Name:    Search,
-			Toolset: toolset,
-			Title:   "Web search",
-			About:   "Search the web",
-			Group:   "Web",
-			Icon:    tools.IconSearch,
-			Subject: "query",
+			Name:     Search,
+			Toolset:  toolset,
+			Title:    "Web search",
+			About:    "Search the web",
+			Group:    "Web",
+			Icon:     tools.IconSearch,
+			Subject:  "query",
+			ViewKind: tools.ViewSearchResults,
 			Schema: tools.Schema(
 				`Search the web: returns titles, URLs and snippets (5 by default). Read pages with web_extract. The query is passed through to the configured backend, so operators such as site:domain, filetype:pdf, intitle:word, -term, and "exact phrase" may work when the backend supports them.`,
 				[]string{"query"},
@@ -94,6 +95,7 @@ func (r *registrant) Tools() []tools.Def {
 			About:          "Read the text of web pages and online PDFs",
 			Group:          "Web",
 			Icon:           tools.IconFetch,
+			ViewKind:       tools.ViewFileRead,
 			Schema:         extractSchema(nil),
 			Dynamic:        extractSchema,
 			Handler:        r.extract,
@@ -392,5 +394,14 @@ func lacksService(*tools.Env) string { return "Requires a configured web search 
 
 // Groups registers the Web tool group and its settings area.
 func (r *registrant) Groups() []tools.Group {
-	return []tools.Group{{Title: "Web", Area: webareaconfig.Key, Order: 30}}
+	return []tools.Group{{
+		Title: "Web",
+		Order: 30,
+		Link: &tools.GroupLink{
+			ConfigSection: webareaconfig.Key,
+			Label:         "Web search",
+			Guidance:      "Manage web search and reading in /web.",
+			SlashCommand:  "web",
+		},
+	}}
 }

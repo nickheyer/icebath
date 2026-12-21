@@ -19,6 +19,7 @@ import (
 
 	"github.com/rs/zerolog/log"
 
+	"github.com/nickheyer/icebath/v2/internal/git"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -590,8 +591,9 @@ func (s *Store) Restore(dir, sha, file string, safe bool) (*Restored, error) {
 		pruneEmptyParents(folder, wd, filepath.Dir(path))
 	}
 	ok, errs = true, ""
-	// Saves the safety snapshot index bytes so rolling back a failed checkout only rewrites files that actually changed.
-	staged, stagedErr := os.ReadFile(index)
+	// Saves the safety snapshot index, with its time, so rolling back a failed checkout only rewrites files that actually changed, and
+	// rewrites every one of them (putBack).
+	staged, stagedErr := git.ReadIndex(index)
 	if len(write) > 0 {
 		if ok, errs, err = s.checkoutSelected(wd, sha, index, write); err != nil {
 			ok, errs = false, err.Error()
@@ -600,12 +602,11 @@ func (s *Store) Restore(dir, sha, file string, safe bool) (*Restored, error) {
 	if !ok {
 		// Roll back deleted and partially checked-out files to the safety snapshot before returning the error.
 		s.unlockIndex(project)
+		var kept *git.Index
 		if stagedErr == nil {
-			if err := os.WriteFile(index, staged, 0o600); err != nil {
-				log.Warn().Err(err).Msg("Failed restore could not reset checkpoint index")
-			}
+			kept = &staged
 		}
-		left := s.putBack(wd, folder, index, safety, saved, gone, write)
+		left := s.putBack(wd, folder, index, kept, safety, saved, gone, write)
 		s.git(wd, step{index: index, allowed: []int{128}}, "read-tree", "-m", cmp.Or(s.tip(wd, name), sha))
 		reason := "Could not restore files: " + strs.Full(cmp.Or(errs, "Git did not return an error message."))
 		if len(left) == 0 {
@@ -855,9 +856,18 @@ func obstructed(blocked []string, wd string) error {
 }
 
 // putBack rolls back files modified before a failed checkout to the safety snapshot and returns any paths that could not be reverted.
-// Deletes files the checkout may have created where nothing existed before, then checks out all deleted, overwritten, or parent-conflicting
-// paths from safety.
-func (s *Store) putBack(wd string, folder *os.Root, index, safety string, saved, gone paths, write []string) []string {
+// It first puts back kept, the index saved before the checkout, when that could be read: git writes the index of a checkout that failed
+// with the checkpoint's version of each file it could not write and no record of that file on disk, so checking out from safety on that
+// index writes such a file again though it holds what safety holds, and fails again where the first checkout failed. Put back with its
+// time (git.Index), the saved index has the checkout from safety rewrite only the files that changed since, and every one of them; when
+// it cannot be put back, the index the checkout left stays, which rewrites more files but misses none. Deletes files the checkout may
+// have created where nothing existed before, then checks out all deleted, overwritten, or parent-conflicting paths from safety.
+func (s *Store) putBack(wd string, folder *os.Root, index string, kept *git.Index, safety string, saved, gone paths, write []string) []string {
+	if kept != nil {
+		if err := kept.CopyTo(index); err != nil {
+			log.Warn().Err(err).Msg("Failed restore could not reset checkpoint index")
+		}
+	}
 	written := names(saved.folds)
 	above := names(saved.folds)
 	var left []string
@@ -1210,9 +1220,10 @@ func (s *Store) changedFrom(wd string, baseline Baseline) []string {
 	}
 	defer os.RemoveAll(scratch)
 	index := step{index: filepath.Join(scratch, "index"), env: s.objectsIn(s.folder(baseline))}
-	// Merge into a copy of the project index to preserve cached file stats so git only hashes modified files.
+	// Merge into a copy of the project index, which keeps its time (git.Index), to preserve cached file stats so git only hashes modified
+	// files, and every one of them.
 	ok := false
-	if data, err := os.ReadFile(s.index(hash(wd))); err == nil && os.WriteFile(index.index, data, 0o600) == nil {
+	if kept, err := git.ReadIndex(s.index(hash(wd))); err == nil && kept.CopyTo(index.index) == nil {
 		ok, _, _ = s.git(wd, step{index: index.index, env: index.env, allowed: []int{128}}, "read-tree", "-m", baseline.Tree)
 	}
 	if !ok {

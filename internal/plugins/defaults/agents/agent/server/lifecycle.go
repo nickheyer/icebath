@@ -24,6 +24,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/server"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	sessionsconfig "github.com/nickheyer/icebath/v2/internal/sessions/config"
+	"github.com/nickheyer/icebath/v2/internal/surface"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
@@ -120,6 +121,9 @@ func newAgentLife() *agentLife {
 // runLife tracks per-run client attachment, activity, and release state.
 type runLife struct {
 	clients map[string]int
+	// Client streams counted in clients whose watcher is not registered yet, because a stream reads what it opens with between
+	// attaching and registering (attachOpening).
+	opening int
 	active  time.Time
 	closing *time.Timer
 	// Stored route in recordKey format, or empty if unknown.
@@ -274,6 +278,7 @@ func (a *Agent) take(store sessions.Store, session *sessionsv1.Session) (*run, b
 		a.aside(a.followOwners)
 	})
 	a.approvals.Watch(id, func() { a.prompted(r, id) })
+	a.approvals.WatchDeliverable(id, func() bool { return a.canAnswer(r, server.RequestApproval) })
 	// Resume watching parked goals on session load.
 	if g := goalOf(session); g != nil && g.Status == agentconfig.GoalActive && g.parked() {
 		a.watchGoal(r)
@@ -534,13 +539,9 @@ func surfaceOf(session *sessionsv1.Session) string {
 	return sessions.Surface(session)
 }
 
-// leftBehind reports whether surface belongs to an interactive terminal or CLI that can be reclaimed by a window.
-func leftBehind(surface string) bool {
-	switch surface {
-	case "tui", "cli", "":
-		return true
-	}
-	return false
+// leftBehind reports whether surf belongs to an interactive client or CLI that can be reclaimed by a window.
+func leftBehind(surf string) bool {
+	return surface.IsReclaimable(surf)
 }
 
 // windowLive reports whether window id is still connected (unknown windows count as live).
@@ -896,6 +897,23 @@ func (a *Agent) letGo(r *run, id, reason string) {
 
 // attach registers a client watcher on r, enforcing per-terminal and per-profile live session limits.
 func (a *Agent) attach(r *run, client string) error {
+	return a.attaching(r, client, false)
+}
+
+// attachOpening is attach for a stream that registers its watcher on r only after it read what it opens with. Until the stream
+// calls streamOpened, once it registered its watcher or gave up, it counts among r's client streams without a watcher, so a watcher
+// that is no client's, such as a chat app's, still counts as one that answers prompts (canAnswerLocked).
+func (a *Agent) attachOpening(r *run, client string) error {
+	return a.attaching(r, client, true)
+}
+
+// streamOpened ends the opening of a client stream attachOpening attached. Requires r.mu.
+func (r *run) streamOpened() {
+	r.life.opening = max(r.life.opening-1, 0)
+}
+
+// attaching is attach, counting the client's stream as opening when opening is set.
+func (a *Agent) attaching(r *run, client string, opening bool) error {
 	if client == "" {
 		client = "-"
 	}
@@ -941,6 +959,9 @@ func (a *Agent) attach(r *run, client string) error {
 		r.life.clients = map[string]int{}
 	}
 	r.life.clients[client]++
+	if opening {
+		r.life.opening++
+	}
 	// A client that was not attached opens the session, unless it reconnects (sessionopen.go). The count is read under the same lock
 	// that raised it, so two streams of one client attaching at once open the session once.
 	if r.life.clients[client] == 1 {
@@ -1002,25 +1023,29 @@ func (a *Agent) named(r *run, fallback string) string {
 	return "“" + session.GetTitle() + "”"
 }
 
-// detach unregisters a client watcher and schedules idle release once no watchers remain.
+// detach unregisters a client watcher, withdraws prompts that no remaining watcher can answer, and schedules idle release once empty.
 func (a *Agent) detach(r *run, client string) {
 	if client == "" {
 		client = "-"
 	}
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	if r.life.clients[client]--; r.life.clients[client] <= 0 {
 		delete(r.life.clients, client)
 		r.openings.leave(client, time.Now())
 	}
 	a.stir()
-	if len(r.life.clients) > 0 {
-		return
+	a.withdrawUndeliverableQuestionsLocked(r)
+	id := r.sessionID()
+	if len(r.life.clients) == 0 {
+		r.life.left, r.life.leftAt = client, time.Now()
+		a.park(r, a.config.GetDuration(sessionsconfig.KeptAfterWindow))
+		// A window that vanished without closing the session ends it after the profile's grace unless one comes back (closes.go).
+		a.armOrphan(r)
 	}
-	r.life.left, r.life.leftAt = client, time.Now()
-	a.park(r, a.config.GetDuration(sessionsconfig.KeptAfterWindow))
-	// A window that vanished without closing the session ends it after the profile's grace unless one comes back (closes.go).
-	a.armOrphan(r)
+	r.mu.Unlock()
+	if a.approvals != nil {
+		a.approvals.WithdrawUndeliverable(id)
+	}
 }
 
 // rejoining reports whether the last detached client is within the reconnection grace window. Caller holds r.mu.
@@ -1210,7 +1235,7 @@ func (a *Agent) divert(r *run, err error, message *sessionsv1.Message) error {
 }
 
 // continueInbox turns a finished inbox run into a chat of the client writing to it and returns the session as it is now. A window
-// continues it as a terminal session and an in-process client as a command-line one. Two first writes at once both proceed: the second
+// continues it as a session of the client kind it declared and an in-process client as a command-line one. Two first writes at once both proceed: the second
 // finds the surface already moved.
 func (a *Agent) continueInbox(ctx context.Context, store sessions.Store, session *sessionsv1.Session, window string) (*sessionsv1.Session,
 	error) {
@@ -1230,18 +1255,21 @@ func (a *Agent) continueInbox(ctx context.Context, store sessions.Store, session
 			return nil, connect.NewError(connect.CodeFailedPrecondition, sessions.ErrInboxRunning.Error())
 		}
 	}
-	surface := "tui"
-	if window == "" {
-		surface = "cli"
+	// The chat takes the surface of the client that continues it, by what its window declared. A caller with no window is the command
+	// line.
+	surf := surface.CLI
+	if window != "" {
+		surf = a.caller(ctx, "").Stamp()
 	}
-	if _, err := sessions.ContinueInbox(ctx, store, session, surface); err != nil {
+	if _, err := sessions.ContinueInbox(ctx, store, session, surf); err != nil {
 		return nil, err
 	}
 	// A run this process still holds from the scheduled reply serves the chat from now on: it takes the client's surface, and a window
 	// that continues it holds it, as a window that opened a new session would.
 	if held != nil {
 		held.mu.Lock()
-		held.surface = surface
+		held.moves++
+		held.surface = surf
 		claimed := window != "" && held.holder == ""
 		if claimed {
 			held.holder, held.life.gone = window, ""

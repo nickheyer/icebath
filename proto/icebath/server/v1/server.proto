@@ -20,6 +20,9 @@ service ServerService {
   rpc Activity(ActivityRequest) returns (ActivityResponse);
   // Lists the clients showing a session right now and how recently the user used each of them.
   rpc Viewers(ViewersRequest) returns (ViewersResponse);
+  // Reports the running work the caller may see on this server: sessions working, sessions waiting for the user, subagents
+  // running, and whether a profile folder is locked. A client checks it before it leaves for another server.
+  rpc Busy(BusyRequest) returns (BusyResponse);
   // Streams which process hosts the settings folder this connection reaches, and ends with a last event once that process stops
   // hosting it, so a terminal on the same computer attaches to the next host or hosts the folder itself instead of talking to a
   // process that is gone.
@@ -128,6 +131,11 @@ message DeclareRequest {
   optional Client client = 3;
   // The user's computer this window can act on. Absent keeps the last declaration; mode off withdraws it.
   optional Device device = 4;
+  // Specific server-to-client request kinds this window handles. Empty handles every core kind when server_requests is true, and
+  // keeps the prior declaration when server_requests is absent. Non-empty lists are refused when server_requests is false.
+  repeated string handled_requests = 5;
+  // Named client capabilities this client supports. Empty keeps the prior declaration.
+  repeated string client_features = 6;
 }
 
 message DeclareResponse {
@@ -139,6 +147,8 @@ message DeclareResponse {
   bool client_activity = 3;
   // The desktop_local declaration counted for this window.
   bool desktop_local = 4;
+  // Sorted server-to-client request kinds matching both server-offered kinds and this window's effective handled kinds.
+  repeated string negotiated_requests = 5;
 }
 
 message HelloRequest {
@@ -208,4 +218,19 @@ message Viewer {
   string basis = 4;
   // Whether that client can get the user's attention itself, absent while no report of that window counts for this session.
   optional bool can_alert = 5;
+}
+
+message BusyRequest {}
+
+message BusyResponse {
+  // Sessions actively running a turn.
+  int32 working_sessions = 1;
+  // Sessions waiting for user input or approval.
+  int32 waiting_sessions = 2;
+  // Running subagent tasks.
+  int32 running_subagents = 3;
+  // The reason no profile folder may move or be deleted right now, or empty when every folder is free.
+  string profile_busy = 4;
+  // One English sentence that lists the running work and says to stop it or wait, or empty when the server is idle.
+  string summary = 5;
 }

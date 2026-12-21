@@ -8,6 +8,7 @@ import (
 
 	"connectrpc.com/connect/v2"
 	"github.com/rs/zerolog/log"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/nickheyer/icebath/v2/internal/approvals"
 	"github.com/nickheyer/icebath/v2/internal/auxiliary"
@@ -36,6 +37,7 @@ import (
 	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1/agentv1connect"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	slashv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/slash/v1"
 	"github.com/nickheyer/icebath/v2/pkg/pasted"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -168,12 +170,18 @@ func (s *service) Mount(services *connect.Server) {
 // calls neither.
 func (s *service) Guards() map[string]string {
 	return map[string]string{
-		agentv1connect.AgentServiceApproveProcedure: server.CanApprove,
-		agentv1connect.AgentServiceDenyProcedure:    server.CanApprove,
-		agentv1connect.AgentServiceConfirmProcedure: server.CanApprove,
-		agentv1connect.AgentServiceAnswerProcedure:  server.CanApprove,
-		agentv1connect.AgentServiceDismissProcedure: server.CanApprove,
-		agentv1connect.AgentServiceAddGateProcedure: server.CanLower,
+		agentv1connect.AgentServiceApproveProcedure:            server.CanApprove,
+		agentv1connect.AgentServiceDenyProcedure:               server.CanApprove,
+		agentv1connect.AgentServiceConfirmProcedure:            server.CanApprove,
+		agentv1connect.AgentServiceAnswerProcedure:             server.CanApprove,
+		agentv1connect.AgentServiceDismissProcedure:            server.CanApprove,
+		agentv1connect.AgentServiceAddGateProcedure:            server.CanLower,
+		agentv1connect.AgentServiceSaveAliasProcedure:          server.CanLower,
+		agentv1connect.AgentServiceRemoveAliasProcedure:        server.CanLower,
+		agentv1connect.AgentServiceSaveQuickCommandProcedure:   server.CanLower,
+		agentv1connect.AgentServiceRemoveQuickCommandProcedure: server.CanLower,
+		agentv1connect.AgentServiceSavePersonalityProcedure:    server.CanLower,
+		agentv1connect.AgentServiceRemovePersonalityProcedure:  server.CanLower,
 	}
 }
 
@@ -291,15 +299,49 @@ func (a *Agent) look(ctx context.Context, profile, id string) (*run, error) {
 	return a.detached(session), nil
 }
 
-// detached builds a read-only run from a stored session record without registering it locally.
+// detached builds a read-only run from a stored session record without registering it locally. It reads the route the session chose
+// as a run loaded from the record does (take), so what it says of the session's model is what the session uses.
 func (a *Agent) detached(session *sessionsv1.Session) *run {
 	id := session.GetId()
 	r := &run{profile: session.GetProfile(), watchers: map[chan *agentv1.WatchResponse]*backlog{}, client: storedClient(session),
 		overrides: sessions.OverridesOf(session), skills: storedSkills(session), surface: surfaceOf(session), seat: a.seatOf(nil, session, nil),
 		known: session, reading: true, showing: showing{defs: a.tools}}
+	if model, route, ok := storedPick(session); ok {
+		r.model = model
+		if route.Provider != nil {
+			r.provider = *route.Provider
+		}
+	}
 	r.mu.Named("run")
 	r.session.Store(&id)
 	return r
+}
+
+// readRun returns the run session id is written through when one is active here, following an in-profile compaction continuation as
+// run does, or else a detached read-only run of the stored session. A command that changes nothing in the session (slash.Command
+// ReadOnly) reads it through readRun, so reading never loads the session into this process: only a write loads it, through the gate
+// that gives it its holder.
+func (a *Agent) readRun(ctx context.Context, id string) (*run, error) {
+	if r := a.here(id); r != nil {
+		return r, nil
+	}
+	store, err := a.store()
+	if err != nil {
+		return nil, err
+	}
+	session, err := store.Get(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	// A session that continued in another profile is read as stored, as look reads it.
+	next, _, err := sessionTipInProfile(ctx, store, session)
+	if err != nil {
+		return nil, a.tipUnread(ctx, id, err)
+	}
+	if r := a.here(next.GetId()); r != nil {
+		return r, nil
+	}
+	return a.detached(next), nil
 }
 
 // seated counts active non-ended sessions per provider account across the profile for round-robin seat assignment.
@@ -374,7 +416,7 @@ func (s *service) Send(ctx context.Context, request *agentv1.SendRequest) (*agen
 		}
 		request.Media, used = append(request.GetMedia(), media...), ids
 	}
-	taken, err := s.send(ctx, r, request)
+	taken, uiAction, err := s.send(ctx, r, request)
 	if err != nil {
 		return nil, err
 	}
@@ -382,7 +424,7 @@ func (s *service) Send(ctx context.Context, request *agentv1.SendRequest) (*agen
 	if taken {
 		s.agent.sentStaged(id, used)
 	}
-	return &agentv1.SendResponse{}, nil
+	return &agentv1.SendResponse{UiAction: uiAction}, nil
 }
 
 // commandLine reports whether text is handled as a slash command, known or mistyped, instead of being sent to the model.
@@ -396,34 +438,65 @@ func (a *Agent) commandLine(r *run, text string) bool {
 }
 
 // send validates and enqueues an incoming client message on an authorized run. It reports false, with no error, for a retry of a
-// message the session already took, which changes nothing.
-func (s *service) send(ctx context.Context, r *run, request *agentv1.SendRequest) (bool, error) {
+// message the session already took, which changes nothing and answers with the UI action the first delivery answered with.
+func (s *service) send(ctx context.Context, r *run, request *agentv1.SendRequest) (bool, *slashv1.UiAction, error) {
 	// A client that lost the response sends the message again under the same key, and the session takes it once. The key is checked
 	// before anything else happens, so a retry neither ends the replaced session again nor reapplies the launch settings.
 	key := strings.TrimSpace(request.GetRequestId())
-	if key != "" && !r.sending(key) {
-		return false, nil
+	if key == "" {
+		return s.sendNew(ctx, r, request, key)
 	}
-	taken, err := s.sendNew(ctx, r, request, key)
-	if key != "" && err != nil {
-		// A refused message was not taken, so the same key may carry it again.
-		r.unsent(key)
+	for {
+		answer, fresh := r.sending(key)
+		if fresh {
+			return s.sendFirst(ctx, r, request, key, answer)
+		}
+		// A retry that arrives while the first delivery is still under way waits for what it came to.
+		select {
+		case <-answer.done:
+		case <-ctx.Done():
+			return false, nil, ctx.Err()
+		}
+		if !answer.failed {
+			var uiAction *slashv1.UiAction
+			if answer.uiAction != nil {
+				uiAction = proto.CloneOf(answer.uiAction)
+			}
+			return false, uiAction, nil
+		}
+		// The first delivery was refused, so this one carries the message again.
 	}
-	return taken, err
+}
+
+// sendFirst delivers the first send under key and settles its answer for any retry waiting on it, as refused when the delivery never
+// returned, so a waiting retry carries the message again instead of waiting for good.
+func (s *service) sendFirst(ctx context.Context, r *run, request *agentv1.SendRequest, key string, answer *sentAnswer) (taken bool,
+	uiAction *slashv1.UiAction, err error) {
+	finished := false
+	defer func() {
+		if !finished {
+			r.settleSend(key, answer, nil, errors.New("the send did not finish"))
+			return
+		}
+		r.settleSend(key, answer, uiAction, err)
+	}()
+	taken, uiAction, err = s.sendNew(ctx, r, request, key)
+	finished = true
+	return taken, uiAction, err
 }
 
 // sendNew applies a message's launch settings and enqueues its text under the idempotency key, reporting false when the admission
 // ledger already held the key from before a restart.
-func (s *service) sendNew(ctx context.Context, r *run, request *agentv1.SendRequest, key string) (bool, error) {
+func (s *service) sendNew(ctx context.Context, r *run, request *agentv1.SendRequest, key string) (bool, *slashv1.UiAction, error) {
 	// The single-turn flags are checked before anything of the message is applied (finite.go).
 	flags, err := s.sendFlags(ctx, r, request)
 	if err != nil {
-		return false, err
+		return false, nil, err
 	}
 	// Reject malformed config files for CLI runs unless config loading is bypassed.
 	if launch := request.GetLaunch(); launch != nil && !launch.GetIgnoreUserConfig() && !launch.GetSafeMode() {
 		if err := s.agent.config.In(r.profileName()).Parseable(); err != nil {
-			return false, connect.NewError(connect.CodeFailedPrecondition, err.Error())
+			return false, nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
 		}
 	}
 	// End the previous session only if it belongs to the same profile and caller.
@@ -438,19 +511,19 @@ func (s *service) sendNew(ctx context.Context, r *run, request *agentv1.SendRequ
 		}
 	}
 	if err := s.agent.freeze(ctx, id, request.GetClientEnv(), request.GetClientHost()); err != nil {
-		return false, err
+		return false, nil, err
 	}
 	if err := s.agent.launched(ctx, id, request.GetLaunch()); err != nil {
-		return false, err
+		return false, nil, err
 	}
 	if request.GetYolo() {
 		if _, err := s.agent.approvals.Skip(s.agent.settings(r), id, true); err != nil {
-			return false, err
+			return false, nil, err
 		}
 	}
 	if left != "" {
 		if err := s.agent.reset(ctx, left, id); err != nil {
-			return false, err
+			return false, nil, err
 		}
 	}
 	// A message a live voice session delegated reaches the model with the live voice note.
@@ -459,8 +532,10 @@ func (s *service) sendNew(ctx context.Context, r *run, request *agentv1.SendRequ
 	from := request.GetAuthor()
 	author, _ := tools.CleanAuthor(from.GetId(), from.GetName(), from.GetBot(), int(from.GetHops()), "")
 	// Attach message media (e.g., dropped files) before dispatching.
+	var uiAction *slashv1.UiAction
 	sent := writing{text: request.GetText(), voice: request.GetVoice(), interrupted: request.GetInterrupted(),
 		known: request.GetKnown(), surface: request.GetSurface(), media: request.GetMedia(), chipped: request.GetShown(), request: key,
+		uiAction: &uiAction,
 		byline: byline{author: author, unshown: request.GetHidden(), preview: previewOf(request.GetTitlePreview()), live: live,
 			spoken: spokenOf(request.GetVoiceContext()), flags: flags}}
 	// A message a client sends in someone else's name is that sender's with nobody there to vouch for it, so a command in it runs
@@ -470,9 +545,9 @@ func (s *service) sendNew(ctx context.Context, r *run, request *agentv1.SendRequ
 	}
 	err = s.agent.wrote(ctx, id, sent)
 	if errors.Is(err, errRetried) {
-		return false, nil
+		return false, nil, nil
 	}
-	return err == nil, err
+	return err == nil, uiAction, err
 }
 
 // errRetried reports that the admission ledger already took a message under the same idempotency key, so the retry queued nothing.
@@ -481,27 +556,54 @@ var errRetried = errors.New("The session already took this message.")
 // sentKeysKept is how many idempotency keys of client sends a run remembers.
 const sentKeysKept = 64
 
-// sending records the idempotency key of a client send and reports whether it is new to the run.
-func (r *run) sending(key string) bool {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if slices.Contains(r.sentKeys, key) {
-		return false
-	}
-	r.sentKeys = append(r.sentKeys, key)
-	if over := len(r.sentKeys) - sentKeysKept; over > 0 {
-		r.sentKeys = slices.Delete(r.sentKeys, 0, over)
-	}
-	return true
+// sentAnswer is what a client send under an idempotency key came to. done closes once its first delivery finished, after which
+// uiAction is what that delivery asked the client to show or do, and failed says the session did not take it.
+type sentAnswer struct {
+	done     chan struct{}
+	uiAction *slashv1.UiAction
+	failed   bool
 }
 
-// unsent forgets the idempotency key of a send the session did not take.
-func (r *run) unsent(key string) {
+// sending records the idempotency key of a client send and returns its answer, reporting whether the key is new to the run. A key
+// the run already holds returns the answer of its first delivery, which may still be under way.
+func (r *run) sending(key string) (*sentAnswer, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if at := slices.Index(r.sentKeys, key); at >= 0 {
-		r.sentKeys = slices.Delete(r.sentKeys, at, at+1)
+	if answer := r.sentAnswers[key]; answer != nil {
+		return answer, false
 	}
+	answer := &sentAnswer{done: make(chan struct{})}
+	if r.sentAnswers == nil {
+		r.sentAnswers = map[string]*sentAnswer{}
+	}
+	r.sentAnswers[key] = answer
+	r.sentKeys = append(r.sentKeys, key)
+	if over := len(r.sentKeys) - sentKeysKept; over > 0 {
+		for _, old := range r.sentKeys[:over] {
+			delete(r.sentAnswers, old)
+		}
+		r.sentKeys = slices.Delete(r.sentKeys, 0, over)
+	}
+	return answer, true
+}
+
+// settleSend settles the answer of the first delivery of a client send under key. A send the session refused was not taken, so its key is
+// forgotten and the same key may carry the message again.
+func (r *run) settleSend(key string, answer *sentAnswer, uiAction *slashv1.UiAction, err error) {
+	r.mu.Lock()
+	if err != nil {
+		answer.failed = true
+		if r.sentAnswers[key] == answer {
+			delete(r.sentAnswers, key)
+			if at := slices.Index(r.sentKeys, key); at >= 0 {
+				r.sentKeys = slices.Delete(r.sentKeys, at, at+1)
+			}
+		}
+	} else {
+		answer.uiAction = uiAction
+	}
+	r.mu.Unlock()
+	close(answer.done)
 }
 
 func (s *service) Finalize(ctx context.Context, request *agentv1.FinalizeRequest) (*agentv1.FinalizeResponse, error) {
@@ -551,7 +653,7 @@ func (s *service) Observe(ctx context.Context, request *agentv1.ObserveRequest) 
 	if err != nil {
 		return nil, err
 	}
-	s.agent.precommand(ctx, r.sessionID(), request.GetCommand(), strings.ToLower(request.GetAlias()), request.GetArgs())
+	s.agent.precommand(ctx, r.sessionID(), "", request.GetCommand(), strings.ToLower(request.GetAlias()), request.GetArgs())
 	return &agentv1.ObserveResponse{}, nil
 }
 
@@ -603,7 +705,7 @@ func (s *service) Watch(ctx context.Context, request *agentv1.WatchRequest, stre
 		server.RetargetView(ctx, moved.GetProfile(), moved.GetId())
 	}
 	from := replayCursor{sequence: request.GetAfterSequence(), epoch: request.GetEpoch()}
-	return s.agent.watchSession(ctx, session, server.WindowID(ctx), err == nil, from, stream.Send)
+	return s.agent.watchSession(ctx, session, server.WindowID(ctx), err == nil, from, s.agent.spoken(ctx, stream.Send))
 }
 
 func (s *service) Live(ctx context.Context, request *agentv1.LiveRequest) (*agentv1.LiveResponse, error) {
@@ -620,6 +722,27 @@ func (s *service) Live(ctx context.Context, request *agentv1.LiveRequest) (*agen
 		return nil, connect.NewError(connect.CodeUnavailable, "The running sessions could not be listed: "+strs.Sentence(err.Error()))
 	}
 	return &agentv1.LiveResponse{Sessions: live}, nil
+}
+
+// Busy counts the sessions running a turn, the sessions waiting for the user, and the subagents running, among the sessions the
+// caller reaches, for a client that checks what it leaves behind before it moves to another server.
+func (s *service) Busy(ctx context.Context) server.Work {
+	var work server.Work
+	live, err := s.agent.liveIn(ctx, "", server.WindowID(ctx), server.Own(ctx))
+	if err != nil {
+		return work
+	}
+	for _, session := range live {
+		switch {
+		case session.GetWaiting():
+			work.Waiting++
+		case session.GetBusy() && session.GetRelation() == "subagent":
+			work.Subagents++
+		case session.GetBusy():
+			work.Working++
+		}
+	}
+	return work
 }
 
 func (s *service) Ongoing(ctx context.Context, _ *agentv1.OngoingRequest, stream agentv1connect.AgentServiceOngoingServerStream) error {

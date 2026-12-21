@@ -28,7 +28,13 @@ func (s sections) Sections(values *config.Config) []config.Section {
 		section := config.Section{Key: extensionsconfig.Section(e.Name), Parent: extensionsconfig.Key, Title: e.Title(),
 			About: e.Title() + " extension settings", Into: extensionsconfig.Key,
 			Settings: []config.Setting{{Key: extensionsconfig.Of(e.Name, extensionsconfig.Enabled), Title: "On",
-				About: "Whether the extension is enabled.", Default: false, Custom: true}}}
+				About: "Whether the extension is enabled.", Default: false, Custom: true,
+				Domain: &config.Domain{
+					Domain:  "extensions",
+					Service: "icebath.extensions.v1.ExtensionService",
+					RPCs:    []string{"List", "Watch", "Turn"},
+					Label:   "Extensions",
+				}}}}
 		if e.Manifest != nil {
 			for _, spec := range e.Manifest.Settings {
 				section.Settings = append(section.Settings, setting(e.Name, spec))

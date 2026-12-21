@@ -305,7 +305,8 @@ message CleanResponse {
 
 message ImportsRequest {
   string profile = 1;
-  // Re-scan sources to detect changes since each import.
+  // Compares each import with the other app's files at the place it came from, without searching the computer, and reports how many
+  // items changed, are new, or changed in both places since.
   bool look = 2;
 }
 

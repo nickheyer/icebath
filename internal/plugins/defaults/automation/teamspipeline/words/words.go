@@ -13,7 +13,9 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/msgraph"
 	pipelineconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/teamspipeline/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/teamspipeline/pipeline"
+	"github.com/nickheyer/icebath/v2/internal/server"
 	"github.com/nickheyer/icebath/v2/internal/slash"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -73,6 +75,16 @@ func Run(ctx context.Context, teams *pipeline.Pipeline, cfg *config.Config, line
 	case "status", "show", "validate":
 		return Said(teams.Standing(cfg)), nil
 	case "on", "off":
+		// Turning summaries on sends every Teams transcript to the summary model unattended, so it is refused to a sender who may not
+		// lower a protection (tools.GuardOf) and held for a client run through TeamsPipelineService.Command as its Switch holds it.
+		if verb == "on" {
+			if why := tools.GuardOf(ctx); why != "" {
+				return "", errors.New("Teams meeting summaries send every transcript to the summary model, so they were not turned on. " + why)
+			}
+			if err := server.Demand(ctx, server.CanLower, "/teams-pipeline on"); err != nil {
+				return "", err
+			}
+		}
 		if err := cfg.Set(pipelineconfig.Enabled, verb == "on"); err != nil {
 			return "", err
 		}

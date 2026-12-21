@@ -21,8 +21,8 @@ const (
 // ErrNoAsker reports that no private prompt is offered for the session, or that none could be shown. The caller may ask another way.
 var ErrNoAsker = errors.New("No private prompt can collect a one-time code for this session.")
 
-// ErrNoCode reports that a prompt was shown but nobody answered it: it timed out, the turn was interrupted, or the prompt was withdrawn.
-// A code prompt has no decline, so this is never the user refusing.
+// ErrNoCode reports that a prompt was shown but nobody answered it: it timed out, the turn was interrupted, or a chat turn's prompt was
+// withdrawn. A code prompt has no decline, so this is never the user refusing.
 var ErrNoCode = errors.New("Nobody answered the one-time code prompt.")
 
 // CodeAsk is one request for a one-time code that a site sent the user by text message, email or app.
@@ -59,6 +59,9 @@ type codeRequest struct {
 	done    chan struct{}
 	value   string
 	settled bool
+	// moved is true when the request ended because the connected client showing it withdrew its offer before a code arrived, so the
+	// code is asked through the next offer for the session.
+	moved bool
 }
 
 func (q *codeRequest) submit(code string) bool {
@@ -86,6 +89,23 @@ func (q *codeRequest) settle(drop bool) {
 	}
 }
 
+// move ends the request because the client offer showing it was withdrawn. A code already submitted stays to be taken.
+func (q *codeRequest) move() {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if !q.settled {
+		q.moved, q.settled = true, true
+		close(q.done)
+	}
+}
+
+// handedOn reports whether the request ended by move with no code to take, so it goes to the next offer.
+func (q *codeRequest) handedOn() bool {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return q.moved && q.value == ""
+}
+
 // take returns the submitted code and forgets it, or returns empty when none arrived.
 func (q *codeRequest) take() string {
 	q.mu.Lock()
@@ -100,6 +120,9 @@ type codeOffer struct {
 	asker CodeAsker
 	// Profile the offer is confined to, or empty for an in-process offer bound to its session alone.
 	profile string
+	// moves is true for an offer a connected client makes: withdrawing it hands a request it was showing on to the next offer for the
+	// session. Withdrawing an in-process offer, such as a chat turn's card, ends the request.
+	moves bool
 	// Guarded by Codes.mu.
 	open    bool
 	pending map[string]*codeRequest
@@ -126,17 +149,18 @@ func (b *Browser) Codes() *Codes { return b.codes }
 // neither ask again through it nor receive a late code. Offer is for in-process askers that serve the session they name, such as a
 // chat turn's card.
 func (c *Codes) Offer(session string, asker CodeAsker) (withdraw func()) {
-	return c.offer("", session, asker)
+	return c.offer("", session, asker, false)
 }
 
 // OfferIn installs asker as Offer does, confined to profile: a request from a session of another profile never reaches it. A connected
-// client offers itself this way, bound to the profile its connection reaches.
+// client offers itself this way, bound to the profile its connection reaches. The client leaving does not end the session's turn, so
+// withdraw hands a request still waiting on this offer on to the next offer for the session, keeping a code already submitted.
 func (c *Codes) OfferIn(profile, session string, asker CodeAsker) (withdraw func()) {
-	return c.offer(profile, session, asker)
+	return c.offer(profile, session, asker, true)
 }
 
-func (c *Codes) offer(profile, session string, asker CodeAsker) (withdraw func()) {
-	o := &codeOffer{asker: asker, profile: profile, open: true, pending: map[string]*codeRequest{}}
+func (c *Codes) offer(profile, session string, asker CodeAsker, moves bool) (withdraw func()) {
+	o := &codeOffer{asker: asker, profile: profile, moves: moves, open: true, pending: map[string]*codeRequest{}}
 	c.mu.Lock()
 	c.offers[session] = append(c.offers[session], o)
 	c.mu.Unlock()
@@ -157,7 +181,11 @@ func (c *Codes) offer(profile, session string, asker CodeAsker) (withdraw func()
 			}
 			c.mu.Unlock()
 			for _, q := range waiting {
-				q.settle(true)
+				if o.moves {
+					q.move()
+				} else {
+					q.settle(true)
+				}
 			}
 		})
 	}
@@ -173,18 +201,24 @@ func (c *Codes) Offered(profile, session string) bool {
 // reaches reports whether o may be asked for a session of profile.
 func (o *codeOffer) reaches(profile string) bool { return o.profile == "" || o.profile == profile }
 
-// Ask requests a one-time code for site from the person behind profile's session and waits up to CodeWait for it. It returns ErrNoAsker
-// when no offered prompt could be shown, and ErrNoCode when a prompt was shown but no code arrived before the wait, the prompt's
+// Ask requests a one-time code for site from the person behind profile's session and waits up to CodeWait for it, asking the newest
+// offer first. An offer that cannot show the prompt, and a connected client that withdraws its offer while showing it, pass the request
+// to the next offer for the session, one made meanwhile included, within the same CodeWait. It returns ErrNoAsker when no offered
+// prompt could be shown or keep showing, and ErrNoCode when a prompt was shown but no code arrived before the wait, a chat turn's
 // withdrawal or the end of ctx. An interrupted turn wins over a code that raced it, so nothing is entered for a stopped turn.
 func (c *Codes) Ask(ctx context.Context, profile, session, site, hint string) (string, error) {
-	c.mu.Lock()
-	offers := slices.Clone(c.offers[session])
-	c.mu.Unlock()
-	for _, o := range slices.Backward(offers) {
-		if !o.reaches(profile) {
-			continue
+	deadline := time.Now().Add(CodeWait)
+	tried := map[*codeOffer]bool{}
+	for {
+		o := c.next(profile, session, tried)
+		if o == nil {
+			return "", ErrNoAsker
 		}
-		q, ok := c.open(o, profile, session, site, hint)
+		tried[o] = true
+		if len(tried) > 1 && !time.Now().Before(deadline) {
+			return "", ErrNoCode
+		}
+		q, ok := c.open(o, profile, session, site, hint, deadline)
 		if !ok {
 			continue
 		}
@@ -197,13 +231,24 @@ func (c *Codes) Ask(ctx context.Context, profile, session, site, hint string) (s
 		}
 		return code, nil
 	}
-	return "", ErrNoAsker
 }
 
-// open registers a request on o, or reports false when o was withdrawn.
-func (c *Codes) open(o *codeOffer, profile, session, site, hint string) (*codeRequest, bool) {
+// next returns the newest offer for profile's session that tried does not hold, or nil when every one was tried.
+func (c *Codes) next(profile, session string, tried map[*codeOffer]bool) *codeOffer {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, o := range slices.Backward(c.offers[session]) {
+		if o.reaches(profile) && !tried[o] {
+			return o
+		}
+	}
+	return nil
+}
+
+// open registers a request on o that waits until deadline, or reports false when o was withdrawn.
+func (c *Codes) open(o *codeOffer, profile, session, site, hint string, deadline time.Time) (*codeRequest, bool) {
 	q := &codeRequest{offer: o, done: make(chan struct{})}
-	q.ask = CodeAsk{ID: strs.Token(16), Profile: profile, Session: session, Site: site, Hint: hint, Deadline: time.Now().Add(CodeWait), Submit: q.submit}
+	q.ask = CodeAsk{ID: strs.Token(16), Profile: profile, Session: session, Site: site, Hint: hint, Deadline: deadline, Submit: q.submit}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if !o.open {
@@ -215,7 +260,8 @@ func (c *Codes) open(o *codeOffer, profile, session, site, hint string) (*codeRe
 }
 
 // wait shows q's prompt and waits for its code. shown is false when the asker could not show the prompt, including an asker whose late
-// acknowledgement turns out to be a failure while the request is still waiting.
+// acknowledgement turns out to be a failure while the request is still waiting, and when the client showing it withdrew its offer before
+// a code arrived.
 func (c *Codes) wait(ctx context.Context, q *codeRequest) (code string, shown bool) {
 	asked, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	q.cancel = cancel
@@ -255,6 +301,9 @@ func (c *Codes) wait(ctx context.Context, q *codeRequest) (code string, shown bo
 	if ctx.Err() != nil {
 		q.take()
 		return "", true
+	}
+	if q.handedOn() {
+		return "", false
 	}
 	return q.take(), true
 }

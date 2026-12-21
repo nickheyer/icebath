@@ -11,6 +11,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/computeruse/packages"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/computeruse/security"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/computeruse/server"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/computeruse/slash"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/computeruse/tools"
 )
 
@@ -24,6 +25,7 @@ func Register(registries *plugins.Registries) {
 	doctor.Register(registries.Doctor, driver, catalog)
 	security.Register(registries.Security)
 	gateway.Register(registries.Gateway)
+	slash.Register(registries.Slash, driver, catalog)
 	cli.Register(registries.CLI)
 	registerUninstall(registries.Uninstall, registries.Packages.Host())
 }

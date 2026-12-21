@@ -14,6 +14,7 @@ import (
 	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
 	"github.com/nickheyer/icebath/v2/internal/prompt"
 	"github.com/nickheyer/icebath/v2/internal/provider"
+	surfaces "github.com/nickheyer/icebath/v2/internal/surface"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
@@ -61,9 +62,6 @@ const (
 	replaceFormatLine = "- Edit format: author new files with `write_file`. For edits to existing code prefer `patch` in `mode='replace'`: match a " +
 		"unique snippet and swap it. Reach for `mode='patch'` (V4A) only when an edit genuinely spans several files at once."
 )
-
-// Interactive surfaces where a code directory automatically enables coding posture.
-var interactive = []string{"cli", "tui", "acp", ""}
 
 // Source file extensions: a directory with a file ending in one of them counts as a code workspace.
 var codeExtensions = []string{".py", ".pyi", ".ipynb", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".go", ".rs", ".java", ".kt", ".kts",
@@ -128,7 +126,7 @@ func codingOn(settings *config.Config, surface, dir string) bool {
 		return false
 	case mode == agentconfig.CodingOn:
 		return true
-	case !slices.Contains(interactive, strings.ToLower(strings.TrimSpace(surface))):
+	case !surfaces.IsTyped(surface):
 		return false
 	case hosted(settings):
 		// Detection would read this machine's files at a path that names one in the profile's sandbox.

@@ -14,7 +14,9 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/gateway"
 	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
+	"github.com/nickheyer/icebath/v2/internal/server"
 	gatewayv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/gateway/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/gateway/v1/gatewayv1connect"
 )
 
 // fake stubs the gateway host interface for testing.
@@ -30,6 +32,7 @@ func (f *fake) Keep() { f.kept++ }
 func (f *fake) Statuses(string) []gateway.Status { return f.statuses }
 
 func (f *fake) PlacesOf(context.Context, string, gateway.Platform) []gateway.Place { return nil }
+func (f *fake) Places(context.Context, string) []gateway.Place                     { return nil }
 
 func (f *fake) ServesSessionsOnly() bool { return false }
 
@@ -201,5 +204,17 @@ func TestTurnRefusesUnreadyPlatform(t *testing.T) {
 	}
 	if host.kept != 1 {
 		t.Errorf("Keep() calls after Turn(off) = %d, want 1", host.kept)
+	}
+}
+
+// TestTurnNeedsTheStandingToLowerAProtection verifies that turning a chat app on or off, which writes its enabled setting, is held to
+// callers that may lower a protection, as a ConfigService write of that setting is, so an agent process never calls it and a client
+// icebath cannot verify waits for the user's word.
+func TestTurnNeedsTheStandingToLowerAProtection(t *testing.T) {
+	var guarded server.Guarded = &service{}
+	guards := guarded.Guards()
+	if guards[gatewayv1connect.GatewayServiceTurnProcedure] != server.CanLower {
+		t.Fatalf("Guards()[%s] = %q, want %q", gatewayv1connect.GatewayServiceTurnProcedure, guards[gatewayv1connect.GatewayServiceTurnProcedure],
+			server.CanLower)
 	}
 }

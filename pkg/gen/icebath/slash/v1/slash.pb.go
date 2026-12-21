@@ -21,6 +21,67 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+// What a UiAction asks a client for. Each kind draws its target from a vocabulary a client can read from this server.
+type UiActionKind int32
+
+const (
+	UiActionKind_UI_ACTION_KIND_UNSPECIFIED UiActionKind = 0
+	// Open the view of a feature. The target is the name of the slash command that owns the view, as SlashService.List gives it.
+	UiActionKind_UI_ACTION_KIND_OPEN_VIEW UiActionKind = 1
+	// Open a settings section. The target is the key of the section, as ConfigService gives it.
+	UiActionKind_UI_ACTION_KIND_OPEN_AREA UiActionKind = 2
+	// Open one setting for editing. The target is the key of the setting, as ConfigService gives it.
+	UiActionKind_UI_ACTION_KIND_OPEN_SETTING UiActionKind = 3
+	// Do something only the client can do, such as redrawing its screen. The target is the name of the slash command the client
+	// performs. The command is offered only to a client that declared the client feature "action.<target>".
+	UiActionKind_UI_ACTION_KIND_CLIENT_ACTION UiActionKind = 4
+)
+
+// Enum value maps for UiActionKind.
+var (
+	UiActionKind_name = map[int32]string{
+		0: "UI_ACTION_KIND_UNSPECIFIED",
+		1: "UI_ACTION_KIND_OPEN_VIEW",
+		2: "UI_ACTION_KIND_OPEN_AREA",
+		3: "UI_ACTION_KIND_OPEN_SETTING",
+		4: "UI_ACTION_KIND_CLIENT_ACTION",
+	}
+	UiActionKind_value = map[string]int32{
+		"UI_ACTION_KIND_UNSPECIFIED":   0,
+		"UI_ACTION_KIND_OPEN_VIEW":     1,
+		"UI_ACTION_KIND_OPEN_AREA":     2,
+		"UI_ACTION_KIND_OPEN_SETTING":  3,
+		"UI_ACTION_KIND_CLIENT_ACTION": 4,
+	}
+)
+
+func (x UiActionKind) Enum() *UiActionKind {
+	p := new(UiActionKind)
+	*p = x
+	return p
+}
+
+func (x UiActionKind) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (UiActionKind) Descriptor() protoreflect.EnumDescriptor {
+	return file_icebath_slash_v1_slash_proto_enumTypes[0].Descriptor()
+}
+
+func (UiActionKind) Type() protoreflect.EnumType {
+	return &file_icebath_slash_v1_slash_proto_enumTypes[0]
+}
+
+func (x UiActionKind) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use UiActionKind.Descriptor instead.
+func (UiActionKind) EnumDescriptor() ([]byte, []int) {
+	return file_icebath_slash_v1_slash_proto_rawDescGZIP(), []int{0}
+}
+
 type Command struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Name    string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
@@ -46,7 +107,17 @@ type Command struct {
 	// until the reply is done), or "stop" (the reply is stopped first, then it runs).
 	Busy string `protobuf:"bytes,12,opt,name=busy,proto3" json:"busy,omitempty"`
 	// Forms of the command that have their own name in a chat app's command permissions.
-	Forms         []*Form `protobuf:"bytes,13,rep,name=forms,proto3" json:"forms,omitempty"`
+	Forms []*Form `protobuf:"bytes,13,rep,name=forms,proto3" json:"forms,omitempty"`
+	// True for a command kept to icebath's own clients and the command line. A chat platform is never offered it.
+	LocalOnly bool `protobuf:"varint,14,opt,name=local_only,json=localOnly,proto3" json:"local_only,omitempty"`
+	// What the bare command asks the caller's client to show or do. Unset for a command that only answers with text.
+	UiAction *UiAction `protobuf:"bytes,15,opt,name=ui_action,json=uiAction,proto3" json:"ui_action,omitempty"`
+	// True when the command runs inside a session. False when it runs with a profile and a folder alone, before any session exists.
+	NeedsSession bool `protobuf:"varint,16,opt,name=needs_session,json=needsSession,proto3" json:"needs_session,omitempty"`
+	// Client kinds the command is for, from the setting it edits: "desktop", "webapp", "tui", "mobile" or "cli". Empty means every kind.
+	Clients []string `protobuf:"bytes,17,rep,name=clients,proto3" json:"clients,omitempty"`
+	// Client features a client must declare in ServerService.Declare to be offered the command. Empty means none.
+	Needs         []string `protobuf:"bytes,18,rep,name=needs,proto3" json:"needs,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -172,6 +243,41 @@ func (x *Command) GetForms() []*Form {
 	return nil
 }
 
+func (x *Command) GetLocalOnly() bool {
+	if x != nil {
+		return x.LocalOnly
+	}
+	return false
+}
+
+func (x *Command) GetUiAction() *UiAction {
+	if x != nil {
+		return x.UiAction
+	}
+	return nil
+}
+
+func (x *Command) GetNeedsSession() bool {
+	if x != nil {
+		return x.NeedsSession
+	}
+	return false
+}
+
+func (x *Command) GetClients() []string {
+	if x != nil {
+		return x.Clients
+	}
+	return nil
+}
+
+func (x *Command) GetNeeds() []string {
+	if x != nil {
+		return x.Needs
+	}
+	return nil
+}
+
 // A way of calling a command that is permitted separately from the rest of the command, such as the /goal forms that manage the
 // goal's criteria.
 type Form struct {
@@ -236,11 +342,76 @@ func (x *Form) GetHelp() string {
 	return ""
 }
 
+// What a slash command asks the caller's client to show or do. The text a command answers with is complete without it: a client that
+// does not act on an open kind shows the text and loses nothing but the richer view. A client action has no text.
+type UiAction struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Kind  UiActionKind           `protobuf:"varint,1,opt,name=kind,proto3,enum=icebath.slash.v1.UiActionKind" json:"kind,omitempty"`
+	// Command name, section key or setting key, as the kind says.
+	Target string `protobuf:"bytes,2,opt,name=target,proto3" json:"target,omitempty"`
+	// What the command was given for the target, such as the page of a view to open on. Empty when it was given nothing.
+	Argument      string `protobuf:"bytes,3,opt,name=argument,proto3" json:"argument,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UiAction) Reset() {
+	*x = UiAction{}
+	mi := &file_icebath_slash_v1_slash_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UiAction) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UiAction) ProtoMessage() {}
+
+func (x *UiAction) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_slash_v1_slash_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UiAction.ProtoReflect.Descriptor instead.
+func (*UiAction) Descriptor() ([]byte, []int) {
+	return file_icebath_slash_v1_slash_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *UiAction) GetKind() UiActionKind {
+	if x != nil {
+		return x.Kind
+	}
+	return UiActionKind_UI_ACTION_KIND_UNSPECIFIED
+}
+
+func (x *UiAction) GetTarget() string {
+	if x != nil {
+		return x.Target
+	}
+	return ""
+}
+
+func (x *UiAction) GetArgument() string {
+	if x != nil {
+		return x.Argument
+	}
+	return ""
+}
+
 type ListRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Target profile name; defaults to the active profile when empty.
 	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Target UI surface (such as tui) to filter out surface-disabled commands; returns all surfaces when empty.
+	// Surface the caller is, such as "tui", "web" or the name of a chat platform. Empty asks about no client in particular and returns
+	// the whole catalog, with each command's clients and needs saying whom it is for.
 	Surface string `protobuf:"bytes,2,opt,name=surface,proto3" json:"surface,omitempty"`
 	// Working directory for resolving project-scoped commands (such as project extensions); omitted when empty.
 	Folder        string `protobuf:"bytes,3,opt,name=folder,proto3" json:"folder,omitempty"`
@@ -250,7 +421,7 @@ type ListRequest struct {
 
 func (x *ListRequest) Reset() {
 	*x = ListRequest{}
-	mi := &file_icebath_slash_v1_slash_proto_msgTypes[2]
+	mi := &file_icebath_slash_v1_slash_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -262,7 +433,7 @@ func (x *ListRequest) String() string {
 func (*ListRequest) ProtoMessage() {}
 
 func (x *ListRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_slash_v1_slash_proto_msgTypes[2]
+	mi := &file_icebath_slash_v1_slash_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -275,7 +446,7 @@ func (x *ListRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListRequest.ProtoReflect.Descriptor instead.
 func (*ListRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_slash_v1_slash_proto_rawDescGZIP(), []int{2}
+	return file_icebath_slash_v1_slash_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *ListRequest) GetProfile() string {
@@ -308,7 +479,7 @@ type ListResponse struct {
 
 func (x *ListResponse) Reset() {
 	*x = ListResponse{}
-	mi := &file_icebath_slash_v1_slash_proto_msgTypes[3]
+	mi := &file_icebath_slash_v1_slash_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -320,7 +491,7 @@ func (x *ListResponse) String() string {
 func (*ListResponse) ProtoMessage() {}
 
 func (x *ListResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_slash_v1_slash_proto_msgTypes[3]
+	mi := &file_icebath_slash_v1_slash_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -333,7 +504,7 @@ func (x *ListResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListResponse.ProtoReflect.Descriptor instead.
 func (*ListResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_slash_v1_slash_proto_rawDescGZIP(), []int{3}
+	return file_icebath_slash_v1_slash_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *ListResponse) GetCommands() []*Command {
@@ -361,7 +532,7 @@ type CompleteRequest struct {
 
 func (x *CompleteRequest) Reset() {
 	*x = CompleteRequest{}
-	mi := &file_icebath_slash_v1_slash_proto_msgTypes[4]
+	mi := &file_icebath_slash_v1_slash_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -373,7 +544,7 @@ func (x *CompleteRequest) String() string {
 func (*CompleteRequest) ProtoMessage() {}
 
 func (x *CompleteRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_slash_v1_slash_proto_msgTypes[4]
+	mi := &file_icebath_slash_v1_slash_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -386,7 +557,7 @@ func (x *CompleteRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CompleteRequest.ProtoReflect.Descriptor instead.
 func (*CompleteRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_slash_v1_slash_proto_rawDescGZIP(), []int{4}
+	return file_icebath_slash_v1_slash_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *CompleteRequest) GetProfile() string {
@@ -449,7 +620,7 @@ type SuggestRequest struct {
 
 func (x *SuggestRequest) Reset() {
 	*x = SuggestRequest{}
-	mi := &file_icebath_slash_v1_slash_proto_msgTypes[5]
+	mi := &file_icebath_slash_v1_slash_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -461,7 +632,7 @@ func (x *SuggestRequest) String() string {
 func (*SuggestRequest) ProtoMessage() {}
 
 func (x *SuggestRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_slash_v1_slash_proto_msgTypes[5]
+	mi := &file_icebath_slash_v1_slash_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -474,7 +645,7 @@ func (x *SuggestRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SuggestRequest.ProtoReflect.Descriptor instead.
 func (*SuggestRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_slash_v1_slash_proto_rawDescGZIP(), []int{5}
+	return file_icebath_slash_v1_slash_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *SuggestRequest) GetProfile() string {
@@ -532,7 +703,7 @@ type SuggestResponse struct {
 
 func (x *SuggestResponse) Reset() {
 	*x = SuggestResponse{}
-	mi := &file_icebath_slash_v1_slash_proto_msgTypes[6]
+	mi := &file_icebath_slash_v1_slash_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -544,7 +715,7 @@ func (x *SuggestResponse) String() string {
 func (*SuggestResponse) ProtoMessage() {}
 
 func (x *SuggestResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_slash_v1_slash_proto_msgTypes[6]
+	mi := &file_icebath_slash_v1_slash_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -557,7 +728,7 @@ func (x *SuggestResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SuggestResponse.ProtoReflect.Descriptor instead.
 func (*SuggestResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_slash_v1_slash_proto_rawDescGZIP(), []int{6}
+	return file_icebath_slash_v1_slash_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *SuggestResponse) GetSuffix() string {
@@ -585,7 +756,7 @@ type CompleteResponse struct {
 
 func (x *CompleteResponse) Reset() {
 	*x = CompleteResponse{}
-	mi := &file_icebath_slash_v1_slash_proto_msgTypes[7]
+	mi := &file_icebath_slash_v1_slash_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -597,7 +768,7 @@ func (x *CompleteResponse) String() string {
 func (*CompleteResponse) ProtoMessage() {}
 
 func (x *CompleteResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_slash_v1_slash_proto_msgTypes[7]
+	mi := &file_icebath_slash_v1_slash_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -610,7 +781,7 @@ func (x *CompleteResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CompleteResponse.ProtoReflect.Descriptor instead.
 func (*CompleteResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_slash_v1_slash_proto_rawDescGZIP(), []int{7}
+	return file_icebath_slash_v1_slash_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *CompleteResponse) GetOffers() []*Offer {
@@ -644,7 +815,7 @@ type Offer struct {
 
 func (x *Offer) Reset() {
 	*x = Offer{}
-	mi := &file_icebath_slash_v1_slash_proto_msgTypes[8]
+	mi := &file_icebath_slash_v1_slash_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -656,7 +827,7 @@ func (x *Offer) String() string {
 func (*Offer) ProtoMessage() {}
 
 func (x *Offer) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_slash_v1_slash_proto_msgTypes[8]
+	mi := &file_icebath_slash_v1_slash_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -669,7 +840,7 @@ func (x *Offer) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Offer.ProtoReflect.Descriptor instead.
 func (*Offer) Descriptor() ([]byte, []int) {
-	return file_icebath_slash_v1_slash_proto_rawDescGZIP(), []int{8}
+	return file_icebath_slash_v1_slash_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *Offer) GetText() string {
@@ -704,7 +875,7 @@ var File_icebath_slash_v1_slash_proto protoreflect.FileDescriptor
 
 const file_icebath_slash_v1_slash_proto_rawDesc = "" +
 	"\n" +
-	"\x1cicebath/slash/v1/slash.proto\x12\x10icebath.slash.v1\"\xd0\x02\n" +
+	"\x1cicebath/slash/v1/slash.proto\x12\x10icebath.slash.v1\"\xfd\x03\n" +
 	"\aCommand\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x18\n" +
 	"\aaliases\x18\x02 \x03(\tR\aaliases\x12\x14\n" +
@@ -719,11 +890,21 @@ const file_icebath_slash_v1_slash_proto_rawDesc = "" +
 	" \x01(\tR\x05group\x12#\n" +
 	"\rargument_mode\x18\v \x01(\tR\fargumentMode\x12\x12\n" +
 	"\x04busy\x18\f \x01(\tR\x04busy\x12,\n" +
-	"\x05forms\x18\r \x03(\v2\x16.icebath.slash.v1.FormR\x05forms\"B\n" +
+	"\x05forms\x18\r \x03(\v2\x16.icebath.slash.v1.FormR\x05forms\x12\x1d\n" +
+	"\n" +
+	"local_only\x18\x0e \x01(\bR\tlocalOnly\x127\n" +
+	"\tui_action\x18\x0f \x01(\v2\x1a.icebath.slash.v1.UiActionR\buiAction\x12#\n" +
+	"\rneeds_session\x18\x10 \x01(\bR\fneedsSession\x12\x18\n" +
+	"\aclients\x18\x11 \x03(\tR\aclients\x12\x14\n" +
+	"\x05needs\x18\x12 \x03(\tR\x05needs\"B\n" +
 	"\x04Form\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05usage\x18\x02 \x01(\tR\x05usage\x12\x12\n" +
-	"\x04help\x18\x03 \x01(\tR\x04help\"Y\n" +
+	"\x04help\x18\x03 \x01(\tR\x04help\"r\n" +
+	"\bUiAction\x122\n" +
+	"\x04kind\x18\x01 \x01(\x0e2\x1e.icebath.slash.v1.UiActionKindR\x04kind\x12\x16\n" +
+	"\x06target\x18\x02 \x01(\tR\x06target\x12\x1a\n" +
+	"\bargument\x18\x03 \x01(\tR\bargument\"Y\n" +
 	"\vListRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x18\n" +
 	"\asurface\x18\x02 \x01(\tR\asurface\x12\x16\n" +
@@ -754,7 +935,13 @@ const file_icebath_slash_v1_slash_proto_rawDesc = "" +
 	"\x04text\x18\x01 \x01(\tR\x04text\x12\x14\n" +
 	"\x05shown\x18\x02 \x01(\tR\x05shown\x12\x14\n" +
 	"\x05about\x18\x03 \x01(\tR\x05about\x12\x14\n" +
-	"\x05group\x18\x04 \x01(\tR\x05group2\xf8\x01\n" +
+	"\x05group\x18\x04 \x01(\tR\x05group*\xad\x01\n" +
+	"\fUiActionKind\x12\x1e\n" +
+	"\x1aUI_ACTION_KIND_UNSPECIFIED\x10\x00\x12\x1c\n" +
+	"\x18UI_ACTION_KIND_OPEN_VIEW\x10\x01\x12\x1c\n" +
+	"\x18UI_ACTION_KIND_OPEN_AREA\x10\x02\x12\x1f\n" +
+	"\x1bUI_ACTION_KIND_OPEN_SETTING\x10\x03\x12 \n" +
+	"\x1cUI_ACTION_KIND_CLIENT_ACTION\x10\x042\xf8\x01\n" +
 	"\fSlashService\x12E\n" +
 	"\x04List\x12\x1d.icebath.slash.v1.ListRequest\x1a\x1e.icebath.slash.v1.ListResponse\x12Q\n" +
 	"\bComplete\x12!.icebath.slash.v1.CompleteRequest\x1a\".icebath.slash.v1.CompleteResponse\x12N\n" +
@@ -774,33 +961,38 @@ func file_icebath_slash_v1_slash_proto_rawDescGZIP() []byte {
 	return file_icebath_slash_v1_slash_proto_rawDescData
 }
 
-var file_icebath_slash_v1_slash_proto_msgTypes = make([]protoimpl.MessageInfo, 9)
+var file_icebath_slash_v1_slash_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
+var file_icebath_slash_v1_slash_proto_msgTypes = make([]protoimpl.MessageInfo, 10)
 var file_icebath_slash_v1_slash_proto_goTypes = []any{
-	(*Command)(nil),          // 0: icebath.slash.v1.Command
-	(*Form)(nil),             // 1: icebath.slash.v1.Form
-	(*ListRequest)(nil),      // 2: icebath.slash.v1.ListRequest
-	(*ListResponse)(nil),     // 3: icebath.slash.v1.ListResponse
-	(*CompleteRequest)(nil),  // 4: icebath.slash.v1.CompleteRequest
-	(*SuggestRequest)(nil),   // 5: icebath.slash.v1.SuggestRequest
-	(*SuggestResponse)(nil),  // 6: icebath.slash.v1.SuggestResponse
-	(*CompleteResponse)(nil), // 7: icebath.slash.v1.CompleteResponse
-	(*Offer)(nil),            // 8: icebath.slash.v1.Offer
+	(UiActionKind)(0),        // 0: icebath.slash.v1.UiActionKind
+	(*Command)(nil),          // 1: icebath.slash.v1.Command
+	(*Form)(nil),             // 2: icebath.slash.v1.Form
+	(*UiAction)(nil),         // 3: icebath.slash.v1.UiAction
+	(*ListRequest)(nil),      // 4: icebath.slash.v1.ListRequest
+	(*ListResponse)(nil),     // 5: icebath.slash.v1.ListResponse
+	(*CompleteRequest)(nil),  // 6: icebath.slash.v1.CompleteRequest
+	(*SuggestRequest)(nil),   // 7: icebath.slash.v1.SuggestRequest
+	(*SuggestResponse)(nil),  // 8: icebath.slash.v1.SuggestResponse
+	(*CompleteResponse)(nil), // 9: icebath.slash.v1.CompleteResponse
+	(*Offer)(nil),            // 10: icebath.slash.v1.Offer
 }
 var file_icebath_slash_v1_slash_proto_depIdxs = []int32{
-	1, // 0: icebath.slash.v1.Command.forms:type_name -> icebath.slash.v1.Form
-	0, // 1: icebath.slash.v1.ListResponse.commands:type_name -> icebath.slash.v1.Command
-	8, // 2: icebath.slash.v1.CompleteResponse.offers:type_name -> icebath.slash.v1.Offer
-	2, // 3: icebath.slash.v1.SlashService.List:input_type -> icebath.slash.v1.ListRequest
-	4, // 4: icebath.slash.v1.SlashService.Complete:input_type -> icebath.slash.v1.CompleteRequest
-	5, // 5: icebath.slash.v1.SlashService.Suggest:input_type -> icebath.slash.v1.SuggestRequest
-	3, // 6: icebath.slash.v1.SlashService.List:output_type -> icebath.slash.v1.ListResponse
-	7, // 7: icebath.slash.v1.SlashService.Complete:output_type -> icebath.slash.v1.CompleteResponse
-	6, // 8: icebath.slash.v1.SlashService.Suggest:output_type -> icebath.slash.v1.SuggestResponse
-	6, // [6:9] is the sub-list for method output_type
-	3, // [3:6] is the sub-list for method input_type
-	3, // [3:3] is the sub-list for extension type_name
-	3, // [3:3] is the sub-list for extension extendee
-	0, // [0:3] is the sub-list for field type_name
+	2,  // 0: icebath.slash.v1.Command.forms:type_name -> icebath.slash.v1.Form
+	3,  // 1: icebath.slash.v1.Command.ui_action:type_name -> icebath.slash.v1.UiAction
+	0,  // 2: icebath.slash.v1.UiAction.kind:type_name -> icebath.slash.v1.UiActionKind
+	1,  // 3: icebath.slash.v1.ListResponse.commands:type_name -> icebath.slash.v1.Command
+	10, // 4: icebath.slash.v1.CompleteResponse.offers:type_name -> icebath.slash.v1.Offer
+	4,  // 5: icebath.slash.v1.SlashService.List:input_type -> icebath.slash.v1.ListRequest
+	6,  // 6: icebath.slash.v1.SlashService.Complete:input_type -> icebath.slash.v1.CompleteRequest
+	7,  // 7: icebath.slash.v1.SlashService.Suggest:input_type -> icebath.slash.v1.SuggestRequest
+	5,  // 8: icebath.slash.v1.SlashService.List:output_type -> icebath.slash.v1.ListResponse
+	9,  // 9: icebath.slash.v1.SlashService.Complete:output_type -> icebath.slash.v1.CompleteResponse
+	8,  // 10: icebath.slash.v1.SlashService.Suggest:output_type -> icebath.slash.v1.SuggestResponse
+	8,  // [8:11] is the sub-list for method output_type
+	5,  // [5:8] is the sub-list for method input_type
+	5,  // [5:5] is the sub-list for extension type_name
+	5,  // [5:5] is the sub-list for extension extendee
+	0,  // [0:5] is the sub-list for field type_name
 }
 
 func init() { file_icebath_slash_v1_slash_proto_init() }
@@ -813,13 +1005,14 @@ func file_icebath_slash_v1_slash_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_icebath_slash_v1_slash_proto_rawDesc), len(file_icebath_slash_v1_slash_proto_rawDesc)),
-			NumEnums:      0,
-			NumMessages:   9,
+			NumEnums:      1,
+			NumMessages:   10,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
 		GoTypes:           file_icebath_slash_v1_slash_proto_goTypes,
 		DependencyIndexes: file_icebath_slash_v1_slash_proto_depIdxs,
+		EnumInfos:         file_icebath_slash_v1_slash_proto_enumTypes,
 		MessageInfos:      file_icebath_slash_v1_slash_proto_msgTypes,
 	}.Build()
 	File_icebath_slash_v1_slash_proto = out.File

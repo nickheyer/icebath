@@ -85,6 +85,63 @@ message ArrangeResponse {
   string said = 1;
 }
 
+// Semantic icon identifier for rendering a tool call in client interfaces.
+enum ToolIcon {
+  TOOL_ICON_UNSPECIFIED = 0;
+  TOOL_ICON_READ = 1;
+  TOOL_ICON_WRITE = 2;
+  TOOL_ICON_EDIT = 3;
+  TOOL_ICON_FIND = 4;
+  TOOL_ICON_SEARCH = 5;
+  TOOL_ICON_SHELL = 6;
+  TOOL_ICON_OUTPUT = 7;
+  TOOL_ICON_KILL = 8;
+  TOOL_ICON_FETCH = 9;
+  TOOL_ICON_AGENT = 10;
+  TOOL_ICON_RECORD = 11;
+  TOOL_ICON_PLAN = 12;
+  TOOL_ICON_SERVER = 13;
+  TOOL_ICON_ASK = 14;
+}
+
+// Shared call renderer category for displaying a tool call and its result.
+enum ToolViewKind {
+  TOOL_VIEW_KIND_UNSPECIFIED = 0;
+  TOOL_VIEW_KIND_DIFF = 1;
+  TOOL_VIEW_KIND_TERMINAL = 2;
+  TOOL_VIEW_KIND_CONTENT_BLOCKS = 3;
+  TOOL_VIEW_KIND_MEDIA_IMAGE = 4;
+  TOOL_VIEW_KIND_MEDIA_VIDEO = 5;
+  TOOL_VIEW_KIND_TASK_LIST = 6;
+  TOOL_VIEW_KIND_SEARCH_RESULTS = 7;
+  TOOL_VIEW_KIND_CONNECTIONS = 8;
+  TOOL_VIEW_KIND_DELEGATION = 9;
+  TOOL_VIEW_KIND_CLARIFY = 10;
+  TOOL_VIEW_KIND_FILE_READ = 11;
+}
+
+// Client rendering metadata for a tool call.
+message ToolDisplay {
+  // Semantic icon for the tool call.
+  ToolIcon icon = 1;
+  // Optional emoji glyph paired with or shown instead of the icon.
+  string emoji = 2;
+  // Short badge text shown alongside the tool title.
+  string badge = 3;
+  // Structured renderer category for the call and its output.
+  ToolViewKind view_kind = 4;
+  // Custom renderer identifier when view_kind needs a finer variant.
+  string view_hint = 5;
+  // Argument key naming the primary target shown beside the title, such as "path".
+  string subject_arg = 6;
+  // Argument key specifying a starting line number, such as "offset".
+  string line_arg = 7;
+  // True when clients should render only the latest call result in a group.
+  bool latest_only = 8;
+  // True when the tool result updates the session task list.
+  bool carries_tasks = 9;
+}
+
 message Tool {
   string name = 1;
   string toolset = 2;
@@ -92,10 +149,8 @@ message Tool {
   bool available = 4;
   // UI display title, such as "Read file".
   string title = 5;
-  // Theme icon identifier, such as "read" or "shell".
-  string icon = 6;
-  // Parameter name identifying the primary target of a call, such as "path".
-  string subject = 7;
+  reserved 6, 7, 12;
+  reserved "icon", "subject", "view";
   // Disabled in profile settings.
   bool disabled = 8;
   // Short user-facing summary of what the tool does (distinct from model-facing description).
@@ -104,12 +159,12 @@ message Tool {
   string group = 10;
   // Missing prerequisites preventing execution, or empty if runnable.
   string lacks = 11;
-  // Shared call renderer identifier (e.g., for MCP tools), or empty to use the tool's own view.
-  string view = 12;
   // Human-readable reason the tool is loaded via tool_search rather than every request, or empty if always included.
   string search = 13;
   // Estimated tokens the tool's definition adds to every request that includes it.
   int32 tokens = 14;
+  // Structured display metadata for rendering tool calls in clients.
+  ToolDisplay display = 15;
 }
 
 // Tool search status for a new session under a profile.
@@ -135,6 +190,37 @@ message Blocked {
   string why = 2;
 }
 
+// Where the tools of a group are turned on and off.
+enum GroupManagement {
+  GROUP_MANAGEMENT_UNSPECIFIED = 0;
+  // Tools are toggled in the tools list through ToolService.Turn.
+  GROUP_MANAGEMENT_INLINE = 1;
+  // Tools are managed where the group's link leads, and ToolService.Turn skips them.
+  GROUP_MANAGEMENT_EXTERNAL = 2;
+}
+
+// Where a tool group is managed: a settings section, and within it the one resource the group stands for. A client opens the page it
+// shows that section on (ConfigService.List describes the section and the domain service behind it), and a client with no such page
+// shows guidance and offers slash_command.
+message GroupLink {
+  // Settings section key whose page manages the group.
+  string config_section = 1;
+  // The one resource on that page the group stands for, such as a server name, or empty for the whole page.
+  string resource_id = 2;
+  // Short label for the link, in the request language.
+  string label = 3;
+  // Sentence that tells where the group is managed, for a client that cannot open the page.
+  string guidance = 4;
+  // Slash command, without the leading slash, that opens the page from chat, or empty.
+  string slash_command = 5;
+}
+
+// Settings section key paired with its localized display title.
+message SectionRef {
+  string key = 1;
+  string title = 2;
+}
+
 // Logical tool group and its enablement summary.
 message Group {
   string title = 1;
@@ -143,15 +229,20 @@ message Group {
   // Summary of blocked enabled tools (e.g., "1 can't run"), or empty if none.
   string note = 3;
   repeated Blocked blocked = 4;
-  // Settings section keys containing options for this group (first shown inline, others linked).
-  repeated string sections = 5;
-  // Dedicated settings menu area name and opener target when options have their own page.
-  string area = 6;
-  string opens = 7;
-  // True when tools are managed on the dedicated area page rather than listed inline.
-  bool elsewhere = 8;
+  reserved 5, 6, 7, 8;
+  reserved "sections", "area", "opens", "elsewhere";
   int32 total = 9;
   int32 on = 10;
+  // Whether tools are toggled in the tools list or managed where link leads.
+  GroupManagement management = 11;
+  // Short status label for an externally managed group, or empty.
+  string managed_state = 12;
+  // Sentence that tells where an externally managed group is managed, empty for an inline group.
+  string managed_note = 13;
+  // Where the group's own options are managed, unset when section_refs holds them all.
+  GroupLink link = 14;
+  // Settings sections holding options for this group, first shown inline and the others linked.
+  repeated SectionRef section_refs = 15;
 }
 
 message ListRequest {

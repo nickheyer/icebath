@@ -2,12 +2,15 @@ package server
 
 import (
 	"context"
+	"math"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 
+	"connectrpc.com/connect/v2"
 	"google.golang.org/protobuf/encoding/protojson"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
@@ -15,8 +18,11 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/models"
 	modelsconfig "github.com/nickheyer/icebath/v2/internal/models/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
+	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
+	"github.com/nickheyer/icebath/v2/internal/server"
 	"github.com/nickheyer/icebath/v2/internal/transport"
 	providerv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/provider/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/provider/v1/providerv1connect"
 )
 
 type kinds struct{}
@@ -44,6 +50,9 @@ func serving(t *testing.T) (*service, *config.Config, string) {
 		t.Fatal(err)
 	}
 	if err := cfg.Use("default"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(cfg.ProfileDir("default"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	return s, cfg, filepath.Join(cfg.ProfileDir("default"), "config.yaml")
@@ -295,6 +304,262 @@ models:
 		}
 		if got := reread(t, path); got != before {
 			t.Fatalf("failed rename of %s modified config.yaml:\n%s", refused.key, got)
+		}
+	}
+}
+
+func TestConfigRPCsAndModelTimeouts(t *testing.T) {
+	s, cfg, _ := serving(t)
+	ctx := context.Background()
+	if _, err := s.Add(ctx, &providerv1.AddRequest{Profile: "default", Spec: "acme", Name: "acme"}); err != nil {
+		t.Fatal(err)
+	}
+	// Missing provider returns NotFound.
+	if _, err := s.SetDefaultModel(ctx, &providerv1.SetDefaultModelRequest{Profile: "default", Provider: "missing", Model: "model-a"}); connect.CodeOf(err) != connect.CodeNotFound {
+		t.Fatalf("SetDefaultModel(missing) err = %v, want NotFound", err)
+	}
+	// SetDefaultModel stores a model and clears it when empty.
+	updated, err := s.SetDefaultModel(ctx, &providerv1.SetDefaultModelRequest{Profile: "default", Provider: "acme", Model: "model-a"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.GetProvider().GetDefaultModel() != "model-a" {
+		t.Fatalf("DefaultModel = %q, want model-a", updated.GetProvider().GetDefaultModel())
+	}
+	cleared, err := s.SetDefaultModel(ctx, &providerv1.SetDefaultModelRequest{Profile: "default", Provider: "acme", Model: ""})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cleared.GetProvider().GetDefaultModel() != "" || cfg.Stored("providers.acme.default_model") != nil {
+		t.Fatalf("cleared DefaultModel = %q, stored = %v", cleared.GetProvider().GetDefaultModel(), cfg.Stored("providers.acme.default_model"))
+	}
+	// SetModels deduplicates entries, preserves @none first, and clears when empty.
+	setModels, err := s.SetModels(ctx, &providerv1.SetModelsRequest{Profile: "default", Provider: "acme", Models: []string{"model-a", "vendor/model-b", "model-a"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(setModels.GetProvider().GetModels(), []string{"model-a", "vendor/model-b"}) || setModels.GetProvider().GetHidden() {
+		t.Fatalf("Models = %v (hidden=%v)", setModels.GetProvider().GetModels(), setModels.GetProvider().GetHidden())
+	}
+	hidden, err := s.SetModels(ctx, &providerv1.SetModelsRequest{Profile: "default", Provider: "acme", Models: []string{"model-a", providerconfig.NoModels}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(hidden.GetProvider().GetModels(), []string{providerconfig.NoModels, "model-a"}) || !hidden.GetProvider().GetHidden() {
+		t.Fatalf("Hidden Models = %v (hidden=%v)", hidden.GetProvider().GetModels(), hidden.GetProvider().GetHidden())
+	}
+	resetModels, err := s.SetModels(ctx, &providerv1.SetModelsRequest{Profile: "default", Provider: "acme"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(resetModels.GetProvider().GetModels()) != 0 || resetModels.GetProvider().GetHidden() {
+		t.Fatalf("Reset Models = %v (hidden=%v)", resetModels.GetProvider().GetModels(), resetModels.GetProvider().GetHidden())
+	}
+	// SetOnExhausted validates policy values and supports clearing back to default.
+	if _, err := s.SetOnExhausted(ctx, &providerv1.SetOnExhaustedRequest{Profile: "default", Provider: "acme", Policy: "drop"}); connect.CodeOf(err) != connect.CodeInvalidArgument {
+		t.Fatalf("SetOnExhausted(invalid) err = %v, want InvalidArgument", err)
+	}
+	rotated, err := s.SetOnExhausted(ctx, &providerv1.SetOnExhaustedRequest{Profile: "default", Provider: "acme", Policy: "rotate"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rotated.GetProvider().GetOnExhausted() != providerconfig.Rotate {
+		t.Fatalf("OnExhausted = %q, want rotate", rotated.GetProvider().GetOnExhausted())
+	}
+	resetExhausted, err := s.SetOnExhausted(ctx, &providerv1.SetOnExhaustedRequest{Profile: "default", Provider: "acme", Policy: ""})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resetExhausted.GetProvider().GetOnExhausted() != providerconfig.Fail || cfg.Stored("providers.acme.on_exhausted") != nil {
+		t.Fatalf("reset OnExhausted = %q, stored = %v", resetExhausted.GetProvider().GetOnExhausted(), cfg.Stored("providers.acme.on_exhausted"))
+	}
+	// SetModelTimeouts validates inputs, supports dotted model IDs, and preserves sibling models.
+	if _, err := s.SetModelTimeouts(ctx, &providerv1.SetModelTimeoutsRequest{Profile: "default", Provider: "acme", Model: "", Timeout: &providerv1.ModelTimeout{TimeoutSeconds: 10}}); connect.CodeOf(err) != connect.CodeInvalidArgument {
+		t.Fatalf("SetModelTimeouts(empty model) err = %v, want InvalidArgument", err)
+	}
+	if _, err := s.SetModelTimeouts(ctx, &providerv1.SetModelTimeoutsRequest{Profile: "default", Provider: "acme", Model: "model-a", Timeout: &providerv1.ModelTimeout{TimeoutSeconds: -1}}); connect.CodeOf(err) != connect.CodeInvalidArgument {
+		t.Fatalf("SetModelTimeouts(negative timeout) err = %v, want InvalidArgument", err)
+	}
+	if _, err := s.SetModelTimeouts(ctx, &providerv1.SetModelTimeoutsRequest{Profile: "default", Provider: "acme", Model: "model-a", Timeout: &providerv1.ModelTimeout{StaleTimeoutSeconds: -5}}); connect.CodeOf(err) != connect.CodeInvalidArgument {
+		t.Fatalf("SetModelTimeouts(negative stale) err = %v, want InvalidArgument", err)
+	}
+	dotted := "vendor.model-v1.5"
+	first, err := s.SetModelTimeouts(ctx, &providerv1.SetModelTimeoutsRequest{
+		Profile:  "default",
+		Provider: "acme",
+		Model:    dotted,
+		Timeout:  &providerv1.ModelTimeout{TimeoutSeconds: 120, StaleTimeoutSeconds: 30},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := first.GetProvider().GetModelTimeouts()[dotted]; got == nil || got.GetTimeoutSeconds() != 120 || got.GetStaleTimeoutSeconds() != 30 {
+		t.Fatalf("first ModelTimeouts = %v", first.GetProvider().GetModelTimeouts())
+	}
+	second, err := s.SetModelTimeouts(ctx, &providerv1.SetModelTimeoutsRequest{
+		Profile:  "default",
+		Provider: "acme",
+		Model:    "model-a",
+		Timeout:  &providerv1.ModelTimeout{TimeoutSeconds: 45},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	both := second.GetProvider().GetModelTimeouts()
+	if len(both) != 2 || both[dotted].GetTimeoutSeconds() != 120 || both[dotted].GetStaleTimeoutSeconds() != 30 || both["model-a"].GetTimeoutSeconds() != 45 {
+		t.Fatalf("both ModelTimeouts = %v", both)
+	}
+	listed, err := s.List(ctx, &providerv1.ListRequest{Profile: "default"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := listed.GetProviders()[0].GetModelTimeouts()[dotted]; got == nil || got.GetTimeoutSeconds() != 120 {
+		t.Fatalf("List ModelTimeouts = %v", listed.GetProviders()[0].GetModelTimeouts())
+	}
+	// RemoveModelTimeouts deletes only the requested dotted model and leaves siblings intact.
+	removed, err := s.RemoveModelTimeouts(ctx, &providerv1.RemoveModelTimeoutsRequest{Profile: "default", Provider: "acme", Model: dotted})
+	if err != nil {
+		t.Fatal(err)
+	}
+	left := removed.GetProvider().GetModelTimeouts()
+	if len(left) != 1 || left[dotted] != nil || left["model-a"].GetTimeoutSeconds() != 45 {
+		t.Fatalf("after RemoveModelTimeouts = %v", left)
+	}
+	// Zeroing both timeout fields removes the remaining model entry and cleans up the table.
+	emptied, err := s.SetModelTimeouts(ctx, &providerv1.SetModelTimeoutsRequest{Profile: "default", Provider: "acme", Model: "model-a", Timeout: &providerv1.ModelTimeout{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(emptied.GetProvider().GetModelTimeouts()) != 0 || cfg.Stored("providers.acme.model_timeouts") != nil {
+		t.Fatalf("after clearing last model timeout = %v, stored = %v", emptied.GetProvider().GetModelTimeouts(), cfg.Stored("providers.acme.model_timeouts"))
+	}
+}
+
+// TestModelTimeoutsKeepWhatTheySave verifies that a model timeout SetModelTimeouts accepts is one the provider then lists and requests
+// use, fractions of a second and very long waits included, and that one the config would drop on reading is refused instead of saved.
+func TestModelTimeoutsKeepWhatTheySave(t *testing.T) {
+	s, cfg, _ := serving(t)
+	ctx := context.Background()
+	if _, err := s.Add(ctx, &providerv1.AddRequest{Profile: "default", Spec: "acme", Name: "acme"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, seconds := range []float64{2.5, 120, 1e20, float64(math.MaxInt64)} {
+		set, err := s.SetModelTimeouts(ctx, &providerv1.SetModelTimeoutsRequest{Profile: "default", Provider: "acme", Model: "model-a",
+			Timeout: &providerv1.ModelTimeout{TimeoutSeconds: seconds, StaleTimeoutSeconds: seconds}})
+		if err != nil {
+			t.Fatalf("SetModelTimeouts(%g) err = %v", seconds, err)
+		}
+		got := set.GetProvider().GetModelTimeouts()["model-a"]
+		if got.GetTimeoutSeconds() != seconds || got.GetStaleTimeoutSeconds() != seconds {
+			t.Fatalf("SetModelTimeouts(%g) saved %v, which the provider lists as %v", seconds, cfg.Stored("providers.acme.model_timeouts"),
+				set.GetProvider().GetModelTimeouts())
+		}
+		instance, _ := s.providers.Instance(cfg, "acme")
+		if used := (transport.Limits{Config: cfg, Settings: instance.Settings, Model: "model-a"}).Stream(ctx); !used.Configured ||
+			used.Request != transport.Seconds(seconds) {
+			t.Fatalf("SetModelTimeouts(%g) gave requests a timeout of %v (configured=%v)", seconds, used.Request, used.Configured)
+		}
+	}
+	before := cfg.Stored("providers.acme.model_timeouts")
+	if _, err := s.SetModelTimeouts(ctx, &providerv1.SetModelTimeoutsRequest{Profile: "default", Provider: "acme", Model: "model-a",
+		Timeout: &providerv1.ModelTimeout{TimeoutSeconds: 0.5}}); connect.CodeOf(err) != connect.CodeInvalidArgument ||
+		!strings.Contains(err.Error(), "Timeout must be a number of seconds, at least 1.") {
+		t.Fatalf("SetModelTimeouts(0.5) err = %v, want InvalidArgument saying what it takes", err)
+	}
+	if after := cfg.Stored("providers.acme.model_timeouts"); !reflect.DeepEqual(after, before) {
+		t.Fatalf("a refused timeout changed the saved ones from %v to %v", before, after)
+	}
+}
+
+type cloudKinds struct{}
+
+func (cloudKinds) Specs() []provider.Spec {
+	return []provider.Spec{{
+		Name:        "cloud",
+		DisplayName: "Cloud",
+		BaseURL:     "https://cloud.test/v1",
+		Mode:        provider.ModeChatCompletions,
+		Auth:        provider.AuthAPIKey,
+		Account: []config.Setting{
+			providerconfig.APIKey(),
+			{Key: "project_id", Title: "Project", About: "Cloud project identifier.", Default: ""},
+			{Key: "aws_profile", Title: "Profile", About: "Cloud profile name.", Default: ""},
+			{Key: "custom_secret", Title: "Secret blob", About: "Private secret value.", Default: "", Secret: true},
+		},
+	}}
+}
+
+func TestAccountKeyCmdAndCustomFields(t *testing.T) {
+	s, cfg, path := serving(t)
+	s.providers.Register(cloudKinds{})
+	t.Setenv("TEST_CLOUD_PROFILE", "expanded-profile-name")
+	filed(t, cfg, path, `providers:
+  cloud:
+    type: cloud
+    accounts:
+      main:
+        title: Main
+        api_key: sk-secret-value
+        key_cmd: vault-print --token
+        sign_in_kept: kept-secret-blob
+        access_token: tok-secret-access
+        custom_secret: super-secret-custom
+        project_id: proj-123
+        aws_profile: ${TEST_CLOUD_PROFILE}
+`)
+	listed, err := s.List(context.Background(), &providerv1.ListRequest{Profile: "default"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(listed.GetProviders()) != 1 || len(listed.GetProviders()[0].GetAccounts()) != 1 {
+		t.Fatalf("unexpected providers: %v", listed.GetProviders())
+	}
+	acct := listed.GetProviders()[0].GetAccounts()[0]
+	if acct.GetKeyCmd() != "vault-print --token" {
+		t.Fatalf("KeyCmd = %q, want vault-print --token", acct.GetKeyCmd())
+	}
+	fields := acct.GetFields()
+	if len(fields) != 2 || fields["project_id"] != "proj-123" || fields["aws_profile"] != "${TEST_CLOUD_PROFILE}" {
+		t.Fatalf("Fields = %v, want project_id and unexpanded aws_profile only", fields)
+	}
+	raw, err := protojson.Marshal(listed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, secret := range []string{"sk-secret-value", "kept-secret-blob", "tok-secret-access", "super-secret-custom", "expanded-profile-name"} {
+		if strings.Contains(string(raw), secret) {
+			t.Fatalf("ListResponse leaked %q:\n%s", secret, raw)
+		}
+	}
+}
+
+func TestGuardsCoverConfigAndSignInRPCs(t *testing.T) {
+	s, _, _ := serving(t)
+	guards := s.Guards()
+	for _, proc := range []string{
+		providerv1connect.ProviderServiceSetAddressProcedure,
+		providerv1connect.ProviderServiceConnectProcedure,
+		providerv1connect.ProviderServiceSetDefaultModelProcedure,
+		providerv1connect.ProviderServiceSetModelsProcedure,
+		providerv1connect.ProviderServiceSetOnExhaustedProcedure,
+		providerv1connect.ProviderServiceSetModelTimeoutsProcedure,
+		providerv1connect.ProviderServiceRemoveModelTimeoutsProcedure,
+		providerv1connect.ProviderServiceStartSignInProcedure,
+		providerv1connect.ProviderServiceAnswerSignInProcedure,
+		providerv1connect.ProviderServiceCancelSignInProcedure,
+	} {
+		if got := guards[proc]; got != server.CanLower {
+			t.Errorf("Guards()[%s] = %q, want %q", proc, got, server.CanLower)
+		}
+	}
+	for _, readProc := range []string{
+		providerv1connect.ProviderServiceListProcedure,
+		providerv1connect.ProviderServiceSpecsProcedure,
+		providerv1connect.ProviderServiceModelsProcedure,
+		providerv1connect.ProviderServiceSignInMethodsProcedure,
+	} {
+		if got, guarded := guards[readProc]; guarded {
+			t.Errorf("read procedure %s unexpectedly guarded with %q", readProc, got)
 		}
 	}
 }

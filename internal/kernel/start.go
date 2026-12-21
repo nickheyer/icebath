@@ -42,7 +42,6 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1/sessionsv1connect"
 	"github.com/nickheyer/icebath/v2/pkg/lang"
 	"github.com/nickheyer/icebath/v2/pkg/proc"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 const (
@@ -86,6 +85,12 @@ func (p *Program) Start(opts RunOptions, front Frontend) (err error) {
 		if pk := picker.Picker(); pk != nil {
 			// Picking gives sessions browse the frontend's interactive session picker.
 			p.ssc.Picking(pk)
+		}
+	}
+	if carrier, ok := front.(LocaleCarrier); ok {
+		if files := carrier.Locales(); files != nil {
+			// Carrying gives the languages registry the catalogs the frontend bundles for its own words.
+			p.Registries.Languages.Register(languages.Carrying(files))
 		}
 	}
 	// A server, and a window that may host its settings folder, judge each process that reaches them by whether this process started it,
@@ -334,6 +339,7 @@ func (p *Program) Start(opts RunOptions, front Frontend) (err error) {
 		return err
 	}
 
+	p.fr.Follow(ctx)
 	if serving {
 		// A server activates before its restart-loop backoff, so its logs are kept and its stop budget known while it waits there.
 		p.activate()
@@ -370,15 +376,6 @@ func (p *Program) answers() diagnostics.Answers {
 		response.Body.Close()
 		return true, response.StatusCode == http.StatusOK
 	}
-}
-
-// getenv reads an environment variable from the active profile on this machine, or from the local host when connected to a server on
-// another machine.
-func (p *Program) getenv(profileName, name string) string {
-	if p.remote() {
-		return p.Config.Computer(name)
-	}
-	return p.Config.EnvOf(cmp.Or(profileName, p.window.Profile()), name)
 }
 
 // used reads the active setting value for the window profile as YAML, returning "null" when unset.
@@ -471,53 +468,15 @@ func (p *Program) runWindowOrCommand(
 		}
 	}
 
+	// underWay returns the sentence that lists the running work on this process's own server and says to finish it before then, or
+	// empty when the server is idle. A move to another server would leave that work behind.
 	underWay := func(ctx context.Context, then string) string {
-		own := agentv1connect.NewAgentServiceClient(client.InProcess(p.Server.Services, window))
-		working, waiting, subagents := 0, 0, 0
-		if stream, err := own.Ongoing(ctx, &agentv1.OngoingRequest{}); err == nil {
-			listed, err := stream.Receive()
-			stream.Close()
-			if err == nil {
-				for _, s := range listed.GetSessions() {
-					switch {
-					case s.GetWaiting():
-						waiting++
-					case s.GetBusy() && s.GetRelation() == "subagent":
-						subagents++
-					case s.GetBusy():
-						working++
-					}
-				}
-			}
-		}
-		verb := func(n int) string {
-			if n == 1 {
-				return " is "
-			}
-			return " are "
-		}
-		var parts []string
-		if working > 0 {
-			parts = append(parts, strs.Count(working, "session")+verb(working)+"working")
-		}
-		if waiting > 0 {
-			parts = append(parts, strs.Count(waiting, "session")+verb(waiting)+"waiting for you")
-		}
-		if subagents > 0 {
-			parts = append(parts, strs.Count(subagents, "subagent")+verb(subagents)+"running")
-		}
-		switch {
-		case len(parts) > 0:
-			return strs.And(parts) + " on the local server. Stop them or wait for completion, then " + then + "."
-		case p.pr.Busy() != "":
-			return "The local server is busy. Wait for it to finish, then " + then + "."
-		}
-		return ""
+		return p.Server.Busy(ctx).Summary(true, then)
 	}
 
 	var consent func(ctx context.Context, ask client.DeviceConsent) client.DeviceDecision
 	if consenter, ok := p.front.(Consenter); ok {
-		consent = consenter.Consent
+		consent = consenter.Consenter()
 	}
 	// This computer is offered only to a server on another machine, and only as the user chose on this computer.
 	p.computer = newComputer(cfg.Dir(), cmp.Or(install.Running().Version, "unknown"), func() string {
@@ -532,15 +491,12 @@ func (p *Program) runWindowOrCommand(
 	}, consent)
 	seat := &Terminal{
 		window:      window,
-		state:       p.st,
 		local:       client.InProcess(p.Server.Services, nil),
-		dir:         cfg.Dir(),
 		resumeToken: resumeToken,
-		profileDir: func(name string) string {
-			return cfg.ProfileDir(cmp.Or(name, window.Profile(), p.st.Profile(), cfg.Profile()))
-		},
-		defaultProfile: cfg.Profile,
-		requestWait:    func() time.Duration { return cfg.GetDuration(appconfig.RequestWait) },
+		requestWait: func() time.Duration { return cfg.GetDuration(appconfig.RequestWait) },
+		reach:       p.currentReach,
+		backend:     p.st.Backend,
+		setBackend:  p.st.SetBackend,
 		shellEnv: func(profileName string) []string {
 			if !p.remote() {
 				return proc.Environ(cfg.In(cmp.Or(profileName, window.Profile(), cfg.Profile())).Carried())
@@ -552,10 +508,9 @@ func (p *Program) runWindowOrCommand(
 			return proc.Environ(carried)
 		},
 		computer: p.computer,
-		getenv:   p.getenv,
-		refuses: func(profileName, backend, then string) string {
+		checkSwitch: func(ctx context.Context, profileName, backend string) *server.Work {
 			if p.st.Running() != "" {
-				return ""
+				return nil
 			}
 			if backend == "" {
 				if saved, err := p.st.Backend(profileName); err == nil {
@@ -563,15 +518,17 @@ func (p *Program) runWindowOrCommand(
 				}
 			}
 			if backend == "" {
-				return ""
+				return nil
 			}
-			why := underWay(ctx, then)
-			if why == "" || p.st.Reach(ctx, profileName, backend) != nil {
-				return ""
+			work := p.Server.Busy(ctx)
+			if work.Idle() || p.st.Reach(ctx, profileName, backend) != nil {
+				return nil
 			}
-			return why
+			return &work
 		},
-		connects: func(name string) bool {
+		// needsRejoin answers from this computer's own files and never waits on a server, because a window asks it on its event loop
+		// when the active profile changes. A server of this settings folder this terminal attached to reads the same profile folders.
+		needsRejoin: func(_ context.Context, name string) bool {
 			if p.remote() {
 				return false
 			}
@@ -639,7 +596,7 @@ func (p *Program) runWindowOrCommand(
 		// The frontend that ran on the last join's connection has returned and nothing watches over it, so the connection is closed
 		// before this join opens one of its own.
 		p.unjoin()
-		p.reached(func(reach *Reach) { reach.Fell, reach.Answers, reach.Move = "", false, nil })
+		p.reached(func(reach *Reach) { reach.Fell, reach.Why, reach.Answers, reach.Move = "", "", false, nil })
 		backend, err := p.st.Backend(name)
 		if err != nil {
 			return nil, "", err
@@ -711,12 +668,12 @@ func (p *Program) runWindowOrCommand(
 		if held != "" {
 			target := cmp.Or(backend, local)
 			p.reached(func(reach *Reach) {
-				reach.Fell, reach.Answers, reach.Move = state.Address(target), true, move(name, target, dial)
+				reach.Fell, reach.Why, reach.Answers, reach.Move = state.Address(target), held, true, move(name, target, dial)
 			})
 		}
 		if unreached != "" {
 			p.reached(func(reach *Reach) {
-				reach.Fell, reach.Answers, reach.Move = state.Address(backend), false, move(name, backend, dial)
+				reach.Fell, reach.Why, reach.Answers, reach.Move = state.Address(backend), unreached, false, move(name, backend, dial)
 			})
 			watching = func() {
 				watch, stop := context.WithCancel(ctx)
@@ -871,8 +828,8 @@ func (p *Program) launchSession(ctx context.Context, conn *connect.Client) error
 			if conn, err = p.host(ctx, conn); err != nil {
 				return err
 			}
-			features := hello(ctx, conn, true, p.clientInfo())
-			if p.attached.Load() && slices.Contains(features, gateway.SessionsOnlyFeature) {
+			said := hello(ctx, conn, true, p.windowClientInfo())
+			if p.attached.Load() && slices.Contains(said.Features, gateway.SessionsOnlyFeature) {
 				// Start just the runner. The attached server already handles session recovery and store upkeep.
 				p.sc.Serve(p.Server.Notices)
 				p.rn.Schedules(true)
@@ -882,13 +839,11 @@ func (p *Program) launchSession(ctx context.Context, conn *connect.Client) error
 			}
 			offered, stopOffer := context.WithCancel(ctx)
 			var offering sync.WaitGroup
-			if p.st.Running() != "" && !p.attached.Load() && client.Bridged(features) {
+			if p.st.Running() != "" && !p.attached.Load() && client.Bridged(said.Features) {
 				offering.Go(func() { p.computer.serve(offered, conn) })
 			}
-			if p.st.Running() != "" || p.attached.Load() {
-				// The window runs on another process's server, which asks it for what only the window's own process can say.
-				p.answer(offered, conn, &offering)
-			}
+			own := p.st.Running() == "" && !p.attached.Load()
+			p.answer(offered, conn, own, said, &offering)
 			following := p.follow(ctx, conn)
 			err = p.run(ctx, conn)
 			following()
@@ -898,11 +853,11 @@ func (p *Program) launchSession(ctx context.Context, conn *connect.Client) error
 			if !ok {
 				return err
 			}
-			var said string
-			if conn, said, err = p.joinFn(ctx, again.Profile, true); err != nil {
+			var msg string
+			if conn, msg, err = p.joinFn(ctx, again.Profile, true); err != nil {
 				return err
 			}
-			p.sayJoined(said)
+			p.sayJoined(msg)
 		}
 	})
 }

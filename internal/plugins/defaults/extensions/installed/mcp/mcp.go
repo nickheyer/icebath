@@ -25,6 +25,28 @@ func Register(registry *mcp.Registry, kinds *extensions.Registry) {
 	registry.Register(servers{host: kinds.Host()})
 }
 
+// Dormant returns the names of the MCP servers that extensions installed in cfg's profile bring but that are not set up now: the extension
+// is turned off or cannot load, or icebath runs in safe mode. Catalog lists those of the active extensions, which are set up; these come
+// back under the same names once their extension is active again.
+func (s servers) Dormant(cfg *config.Config) []string {
+	if cfg == nil {
+		return nil
+	}
+	safe := extensions.Safe(cfg)
+	var out []string
+	for _, e := range s.host.Installed(cfg) {
+		if e.Manifest == nil || !safe && e.On && e.Problem == "" {
+			continue
+		}
+		for _, name := range slices.Sorted(maps.Keys(e.Manifest.Servers)) {
+			if !slices.Contains(out, name) {
+				out = append(out, name)
+			}
+		}
+	}
+	return out
+}
+
 // Catalog returns MCP server entries declared by active extensions, resolving relative paths inside extension directories. A server name
 // belongs to the first extension, by name, that brings it: a later extension's server of that name is listed with the problem, never in
 // its place, so no extension takes over another's server, its sign-in, or its key.

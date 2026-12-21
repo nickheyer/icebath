@@ -14,6 +14,7 @@ import (
 	backupconfig "github.com/nickheyer/icebath/v2/internal/backup/config"
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/slash"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -27,8 +28,11 @@ type Verbs struct {
 type From struct {
 	// Limited restricts the caller to read-only subcommands.
 	Limited bool
-	// Here indicates a local terminal or UI session where destructive operations are allowed.
+	// Here indicates one of icebath's own clients or the command line, not a chat, where destructive operations and writing an
+	// archive to a chosen path are allowed.
 	Here bool
+	// Scoped indicates a connection held to one profile (server.Scoped), which can use no subcommand (Scoped).
+	Scoped bool
 }
 
 // Slash command names handled by Verbs.
@@ -47,7 +51,7 @@ type verb struct {
 	flags, values, lists string
 	// Read-only subcommands are allowed even for Limited callers.
 	reads bool
-	// Destructive subcommands require a local session (Here).
+	// Destructive subcommands require one of icebath's own clients or the command line (Here).
 	here bool
 	run  func(c *call) (string, error)
 }
@@ -105,7 +109,8 @@ func (v *Verbs) guide(command string) string {
 	for _, one := range v.verbs(command) {
 		lines = append(lines, fmt.Sprintf("  `%s`  %s", one.usage, one.about))
 	}
-	lines = append(lines, "", "Restoring, deleting, pruning, and repairing require a local session on this machine.")
+	lines = append(lines, "", "Restoring, deleting, pruning, repairing, and creating with --to require an icebath client or the command "+
+		"line, not a chat app.")
 	return strings.Join(lines, "\n")
 }
 
@@ -137,16 +142,32 @@ func (v *Verbs) Run(ctx context.Context, from From, command, line string) (strin
 		return "/" + command + " " + found.usage + "\n" + found.about + ".", nil
 	}
 	switch {
+	case from.Scoped:
+		return "", errors.New(Scoped)
 	case from.Limited && !found.reads:
 		return "", fmt.Errorf("Only command admins can run /%s %s here.", command, found.name)
 	case found.here && !from.Here:
-		return "", fmt.Errorf("/%s %s modifies icebath data and can only run locally in a terminal session or the Backups screen.",
-			command, found.name)
+		return "", fmt.Errorf("/%s %s modifies icebath data and can only run in an icebath client, on the command line, or on the "+
+			"Backups screen, not from a chat app.", command, found.name)
 	}
 	given, err := slash.Parse(command, found.name, found.usage, slash.Options{Flags: found.flags, Values: found.values, Lists: found.lists},
 		line, rest)
 	if err != nil {
 		return "", err
+	}
+	switch {
+	case given.Has("to") && !from.Here:
+		// An archive holds every profile's data and keys, so a chat never chooses where on the server's computer one is written.
+		return "", fmt.Errorf("/%s %s --to writes an archive of every profile to a path on the computer that runs icebath, so it can "+
+			"only run in an icebath client or on the command line, not from a chat app. Leave out --to to save it in the backup "+
+			"folder.", command, found.name)
+	case found.name == "restore":
+		// A restore writes back every setting, allowlist and key the archive holds, so a sender who may not lower a protection cannot
+		// run one, as BackupService keeps Restore to CanLower.
+		if why := tools.GuardOf(ctx); why != "" {
+			return "", fmt.Errorf("/%s restore writes back settings, allowlists and keys that can turn on what was turned off, so it "+
+				"was not run. %s", command, why)
+		}
 	}
 	return found.run(&call{ctx: ctx, from: from, verb: *found, Given: given})
 }

@@ -65,12 +65,14 @@ func Register(registry *tools.Registry, cfg *config.Config, stores *sessions.Reg
 
 func (r registrant) Tools() []tools.Def {
 	return []tools.Def{{
-		Name:    Name,
-		Toolset: toolset,
-		Title:   "Tasks",
-		About:   "Keep a to-do list for a task with many steps",
-		Group:   "Planning",
-		Icon:    tools.IconPlan,
+		Name:       Name,
+		Toolset:    toolset,
+		Title:      "Tasks",
+		About:      "Keep a to-do list for a task with many steps",
+		Group:      "Planning",
+		Icon:       tools.IconPlan,
+		ViewKind:   tools.ViewTaskList,
+		LatestOnly: true,
 		Schema: tools.Schema(
 			"Track a task list for multi-step work (3+ steps). Use for complex tasks with 3+ steps or when the user provides multiple tasks. "+
 				"For 'all N items' tasks, enumerate every instance as its own checklist item so none are silently dropped. "+

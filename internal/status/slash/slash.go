@@ -7,16 +7,17 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/slash"
 	"github.com/nickheyer/icebath/v2/internal/status"
+	"github.com/nickheyer/icebath/v2/internal/surface"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Usage string for the /system slash command.
 const usage = "[all|deep] [section] | dump [keys]"
 
-// here reports whether call comes from the terminal app or an interactive shell session, where partial secret characters are shown on
+// here reports whether call comes from one of icebath's own clients or the command line, where partial secret characters are shown on
 // the person's own screen instead of in a chat.
 func here(call *slash.Call) bool {
-	return call.Platform == "tui" || call.Platform == "cli"
+	return surface.IsOwn(call.Platform)
 }
 
 type commands struct {
@@ -29,7 +30,7 @@ func Register(registry *slash.Slash, su *status.Status) {
 
 func (c commands) Commands(*config.Config) []slash.Command {
 	return []slash.Command{
-		{Name: "system", Usage: usage, Help: "Show installation status for icebath, models, chat apps, and the server", Run: c.system},
+		{Name: "system", UiAction: slash.OpenView("system"), Usage: usage, Help: "Show installation status for icebath, models, chat apps, and the server", Run: c.system},
 	}
 }
 
@@ -86,7 +87,7 @@ func (c commands) system(ctx context.Context, call *slash.Call) (string, error) 
 	return text, nil
 }
 
-// dump handles /system dump, masking secrets unless keys is specified in the terminal app.
+// dump handles /system dump, masking secrets unless keys is specified in an icebath client or on the command line.
 func (c commands) dump(ctx context.Context, call *slash.Call, given slash.Given) (string, error) {
 	keys := false
 	for _, word := range given.Words[1:] {
@@ -96,7 +97,7 @@ func (c commands) dump(ctx context.Context, call *slash.Call, given slash.Given)
 		keys = true
 	}
 	if keys && !here(call) {
-		return slash.Answered("", given.Wrong("Partial keys are only shown in the terminal app. Run /system dump to show each key as set."))
+		return slash.Answered("", given.Wrong("Partial keys are only shown in an icebath client or on the command line. Run /system dump to show each key as set."))
 	}
 	said := "Paste this when asking for help. Keys and passwords only show as set, and other detected secrets are masked."
 	if keys {

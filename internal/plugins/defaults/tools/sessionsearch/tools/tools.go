@@ -22,6 +22,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/profile"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/sessions/export"
+	"github.com/nickheyer/icebath/v2/internal/surface"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/internal/tools/redact"
 	"github.com/nickheyer/icebath/v2/internal/transport"
@@ -47,11 +48,7 @@ const (
 )
 
 var (
-	// Session sources excluded from search and browse results
-	hiddenSources = []string{"kanban", "subagent", "tool"}
-	// Session sources ranked below interactive user sessions
-	demotedSources = []string{"cron"}
-	roles          = []sessionsv1.Role{sessionsv1.Role_ROLE_USER, sessionsv1.Role_ROLE_ASSISTANT}
+	roles = []sessionsv1.Role{sessionsv1.Role_ROLE_USER, sessionsv1.Role_ROLE_ASSISTANT}
 )
 
 const (
@@ -87,13 +84,14 @@ func Register(registry *tools.Registry, cfg *config.Config, stores *sessions.Reg
 
 func (r registrant) Tools() []tools.Def {
 	return []tools.Def{{
-		Name:    Name,
-		Toolset: toolset,
-		Title:   "Session search",
-		About:   "Search and read your past sessions",
-		Group:   "Sessions",
-		Icon:    tools.IconSearch,
-		Subject: "query",
+		Name:     Name,
+		Toolset:  toolset,
+		Title:    "Session search",
+		About:    "Search and read your past sessions",
+		Group:    "Sessions",
+		Icon:     tools.IconSearch,
+		Subject:  "query",
+		ViewKind: tools.ViewSearchResults,
 		Schema: tools.Schema("Search or read this profile's past Icebath conversations (FTS5), or scroll inside one. The arguments pick one of "+
 			"five shapes. `query` is discovery: the top matching sessions, the best one fully hydrated. `session_id` with `around_message_id` is "+
 			"scroll: a message window around an anchor. `query` with `session_id` searches inside that session's compression lineage: the "+
@@ -910,7 +908,7 @@ func (s search) titleMatch(ctx context.Context, query, currentRoot string) *foun
 	if described.GetId() == "" {
 		described = s.session(ctx, id)
 	}
-	if slices.Contains(hiddenSources, described.GetSource()) {
+	if slices.Contains(surface.Inner(), described.GetSource()) {
 		return nil
 	}
 	messages, err := s.store.Messages(ctx, id, sessions.Model)
@@ -1025,13 +1023,13 @@ func (s search) discover(ctx context.Context, query string, roleFilter []string,
 		}
 	}
 	hits, err := s.searchRows(ctx, query, roleFilter, scanLimit, order, after, before, func(r *sessionsv1.SearchRequest) {
-		r.ExcludeSources = hiddenSources
+		r.ExcludeSources = surface.Inner()
 	})
 	if err != nil {
 		return failure("The search failed: "+err.Error(), "")
 	}
 	slices.SortStableFunc(hits, func(a, b *sessionsv1.Hit) int {
-		da, db := slices.Contains(demotedSources, a.GetSource()), slices.Contains(demotedSources, b.GetSource())
+		da, db := surface.IsScheduled(a.GetSource()), surface.IsScheduled(b.GetSource())
 		switch {
 		case !da && db:
 			return -1
@@ -1322,7 +1320,7 @@ func unix(t *timestamppb.Timestamp) float64 {
 
 // Lists recent sessions, omitting the current session and its compression parent
 func (s search) browse(ctx context.Context, limit int) string {
-	listed, _, err := s.store.List(ctx, &sessionsv1.Filter{Limit: int32(limit + 15), ExcludeSources: hiddenSources, Profile: s.profile})
+	listed, _, err := s.store.List(ctx, &sessionsv1.Filter{Limit: int32(limit + 15), ExcludeSources: surface.Inner(), Profile: s.profile})
 	if err != nil {
 		return failure("The recent sessions could not be listed: "+err.Error(), "")
 	}

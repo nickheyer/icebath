@@ -98,8 +98,10 @@ type AppServiceClient interface {
 	// Sets one color of a style. A profile style file is edited in place and keeps everything else it holds; a built-in or
 	// extension style is first copied into an editable profile style named "<style>-custom", which becomes the active style.
 	Paint(context.Context, *v1.PaintRequest) (*v1.PaintResponse, error)
-	// Returns the startup tips and the example prompts of an empty message box in the caller's language, optionally only the tips that
-	// hold outside the terminal window.
+	// Returns the startup tips for the caller and the example prompts of an empty message box, in the caller's language. A tip is
+	// returned when the caller is offered every slash command the tip names, by the rule SlashService.List applies, and its window
+	// declared the client feature the tip is about: "composer.shell" for running a line that starts with !, "composer.mentions" for
+	// completing a file after @, and "composer.images" for pasting an image.
 	Tips(context.Context, *v1.TipsRequest) (*v1.TipsResponse, error)
 }
 
@@ -144,8 +146,10 @@ type AppServiceHandler interface {
 	// Sets one color of a style. A profile style file is edited in place and keeps everything else it holds; a built-in or
 	// extension style is first copied into an editable profile style named "<style>-custom", which becomes the active style.
 	Paint(context.Context, *v1.PaintRequest) (*v1.PaintResponse, error)
-	// Returns the startup tips and the example prompts of an empty message box in the caller's language, optionally only the tips that
-	// hold outside the terminal window.
+	// Returns the startup tips for the caller and the example prompts of an empty message box, in the caller's language. A tip is
+	// returned when the caller is offered every slash command the tip names, by the rule SlashService.List applies, and its window
+	// declared the client feature the tip is about: "composer.shell" for running a line that starts with !, "composer.mentions" for
+	// completing a file after @, and "composer.images" for pasting an image.
 	Tips(context.Context, *v1.TipsRequest) (*v1.TipsResponse, error)
 }
 

@@ -13,8 +13,10 @@ type report struct {
 	trajectories *trajectories.Trajectories
 }
 
-func Register(host *status.Status, tj *trajectories.Trajectories) {
-	host.Register(report{trajectories: tj})
+func Register(host *status.Status, tj *trajectories.Trajectories) status.Registrant {
+	told := report{trajectories: tj}
+	host.Register(told)
+	return told
 }
 
 // Sections builds the trajectories status section, summarizing saved files and active jobs.

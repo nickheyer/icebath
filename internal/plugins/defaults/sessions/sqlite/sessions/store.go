@@ -72,9 +72,10 @@ type store struct {
 	writes   atomic.Int64
 	feedMu   sync.Mutex
 	watchers map[chan []string]struct{}
-	// pollEnd cancels the active poll goroutine and pollDone closes when it exits (both nil when idle).
-	pollEnd  context.CancelFunc
-	pollDone chan struct{}
+	// pollEnd cancels the active poll goroutine, pollDone closes when it exits, and pollBased closes once its initial read completes.
+	pollEnd   context.CancelFunc
+	pollDone  chan struct{}
+	pollBased chan struct{}
 	// Signals the active poll loop to stop once the last watcher disconnects.
 	feedGone chan struct{}
 }

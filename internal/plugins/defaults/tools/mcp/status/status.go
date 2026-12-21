@@ -14,8 +14,10 @@ type report struct {
 	manager *tools.Manager
 }
 
-func Register(registry *status.Registry, manager *tools.Manager) {
-	registry.Register(report{manager: manager})
+func Register(registry *status.Registry, manager *tools.Manager) status.Registrant {
+	told := report{manager: manager}
+	registry.Register(told)
+	return told
 }
 
 // Sections reports MCP server and event subscription status without opening new connections.

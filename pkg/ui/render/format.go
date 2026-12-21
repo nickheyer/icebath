@@ -12,6 +12,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	toolsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/tools/v1"
 	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
@@ -545,40 +546,41 @@ func Divider(width int, t theme.Theme) string {
 		tinted(" "+strings.Repeat(t.Glyphs.Dashed, right), t.Steel, false)
 }
 
-// ToolGlyph returns the glyph for a named tool icon, falling back to the generic tool glyph.
-func ToolGlyph(icon string, t theme.Theme) string {
+// ToolIconGlyph returns the theme glyph for a typed tool icon, falling back to the generic tool glyph.
+func ToolIconGlyph(icon toolsv1.ToolIcon, t theme.Theme) string {
 	g := t.Glyphs
 	switch icon {
-	case "read":
+	case toolsv1.ToolIcon_TOOL_ICON_READ:
 		return g.Read
-	case "write":
+	case toolsv1.ToolIcon_TOOL_ICON_WRITE:
 		return g.Write
-	case "edit":
+	case toolsv1.ToolIcon_TOOL_ICON_EDIT:
 		return g.Edit
-	case "find":
+	case toolsv1.ToolIcon_TOOL_ICON_FIND:
 		return g.Glob
-	case "search":
+	case toolsv1.ToolIcon_TOOL_ICON_SEARCH:
 		return g.Grep
-	case "shell":
+	case toolsv1.ToolIcon_TOOL_ICON_SHELL:
 		return g.Shell
-	case "output":
+	case toolsv1.ToolIcon_TOOL_ICON_OUTPUT:
 		return g.Output
-	case "kill":
+	case toolsv1.ToolIcon_TOOL_ICON_KILL:
 		return g.Kill
-	case "fetch":
+	case toolsv1.ToolIcon_TOOL_ICON_FETCH:
 		return g.Fetch
-	case "agent":
+	case toolsv1.ToolIcon_TOOL_ICON_AGENT:
 		return g.Spawn
-	case "record":
+	case toolsv1.ToolIcon_TOOL_ICON_RECORD:
 		return g.Record
-	case "plan":
+	case toolsv1.ToolIcon_TOOL_ICON_PLAN:
 		return g.Plan
-	case "server":
+	case toolsv1.ToolIcon_TOOL_ICON_SERVER:
 		return g.Server
-	case "ask":
+	case toolsv1.ToolIcon_TOOL_ICON_ASK:
 		return g.Ask
+	default:
+		return g.Tool
 	}
-	return g.Tool
 }
 
 // Group renders an uppercase dim bold group heading.

@@ -250,3 +250,8 @@ func (s source) Renew(ctx context.Context, account credentials.Account) (bool, e
 
 // errNoToken indicates an incomplete sign-in flow.
 var errNoToken = errors.New("Sign-in did not complete, so no account was added. Try again.")
+
+// SignIns returns the sign-in flows for Anthropic accounts.
+func (source) SignIns() []credentials.SignIn {
+	return []credentials.SignIn{Subscription, SetupToken, ClaudeCode}
+}

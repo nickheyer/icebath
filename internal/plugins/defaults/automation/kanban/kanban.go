@@ -23,6 +23,8 @@ func Register(registries *plugins.Registries) {
 	registerAuxiliary(registries.Auxiliary)
 	host := registries.Runner.Host()
 	boards := board.New(registries.Config, registries.Hooks.Host(), host, registries.Worktrees.Host(), registries.Projects.Host())
+	// A task pinned to a provider its assignee's profile renames or removes follows the change.
+	registries.Provider.Register(board.Pins{Boards: boards})
 	plans := triage.New(registries.Config, boards, host, registries.Provider)
 	dispatcher := dispatch.New(registries.Config, boards, host, plans, registries.Skills, registries.Provider, registries.Models)
 	notifier := notify.New(registries.Config, boards, host, registries.Gateway.Host())

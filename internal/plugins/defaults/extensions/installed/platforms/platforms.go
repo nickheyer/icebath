@@ -27,6 +27,7 @@ import (
 	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 	"github.com/nickheyer/icebath/v2/internal/gateway/markup"
 	"github.com/nickheyer/icebath/v2/internal/gateway/wire"
+	"github.com/nickheyer/icebath/v2/internal/surface"
 	sdkwire "github.com/nickheyer/icebath/v2/pkg/extensionsdk/wire"
 	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -89,14 +90,15 @@ type registered struct {
 	name  string
 }
 
-// offered returns valid extension chat apps from guests, skipping invalid, duplicate, or built-in names.
+// offered returns valid extension chat apps from guests, skipping invalid, duplicate, or built-in names, and names of surfaces that are
+// no chat platform, which would pass the chat off as a local client (surface.Reserved).
 func offered(cfg *config.Config, guests []*extensions.Guest) []registered {
 	var out []registered
 	taken := map[string]bool{}
 	for _, guest := range guests {
 		for _, item := range extensions.Specs[protocolv1.ChatApp](guest) {
 			name := name(item.Key, item.Spec)
-			if !config.Named(name) || taken[name] || cfg.Fixed(gatewayconfig.Platform(name)) {
+			if !config.Named(name) || surface.Reserved(name) || taken[name] || cfg.Fixed(gatewayconfig.Platform(name)) {
 				continue
 			}
 			taken[name] = true
@@ -106,14 +108,9 @@ func offered(cfg *config.Config, guests []*extensions.Guest) []registered {
 	return out
 }
 
-// name normalizes a chat app identifier to lowercase alphanumeric and underscores.
+// name normalizes a chat app identifier to lowercase alphanumeric and underscores (extensions.ChatAppName).
 func name(key string, spec *protocolv1.ChatApp) string {
-	return strings.Map(func(r rune) rune {
-		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '_' {
-			return r
-		}
-		return -1
-	}, strings.ToLower(strings.TrimSpace(cmp.Or(spec.GetName(), key))))
+	return extensions.ChatAppName(key, spec)
 }
 
 // shape builds access-control capabilities from a ChatApp spec.

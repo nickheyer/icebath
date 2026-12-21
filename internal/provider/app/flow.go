@@ -79,15 +79,36 @@ type adding struct {
 	made    *providerv1.Provider
 }
 
+// specsLoaded carries Specs and SignInMethods results back to the UI thread.
+type specsLoaded struct {
+	specs     *providerv1.SpecsResponse
+	methods   []*providerv1.SignInMethod
+	methodsOK bool
+}
+
+// loadSpecs fetches available provider specs and built-in sign-in methods off the UI thread.
+func (p *providers) loadSpecs() (specsLoaded, error) {
+	response, err := p.service.Specs(p.kit.Env.Ctx, &providerv1.SpecsRequest{Profile: p.profile})
+	if err != nil {
+		return specsLoaded{}, err
+	}
+	loaded := specsLoaded{specs: response}
+	if listed, merr := p.service.SignInMethods(p.kit.Env.Ctx, &providerv1.SignInMethodsRequest{Profile: p.profile}); merr == nil {
+		loaded.methods, loaded.methodsOK = listed.GetMethods(), true
+	}
+	return loaded, nil
+}
+
 // add starts the multi-step wizard to add a new provider.
 func (p *providers) add() tea.Cmd {
 	j := newJob(p.kit, p.hub, "Add a provider")
 	p.hub.Busy("Loading provider types...")
-	return tui.Call(p.hub, func() (*providerv1.SpecsResponse, error) {
-		return p.service.Specs(p.kit.Env.Ctx, &providerv1.SpecsRequest{Profile: p.profile})
-	}, func(response *providerv1.SpecsResponse) tea.Cmd {
+	return tui.Call(p.hub, p.loadSpecs, func(loaded specsLoaded) tea.Cmd {
+		if loaded.methodsOK {
+			p.methods = loaded.methods
+		}
 		p.hub.Quiet()
-		specs := slices.DeleteFunc(response.GetSpecs(), func(spec *providerv1.Spec) bool { return !spec.GetUsable() })
+		specs := slices.DeleteFunc(loaded.specs.GetSpecs(), func(spec *providerv1.Spec) bool { return !spec.GetUsable() })
 		sortSpecs(specs)
 		return j.Show(p.kinds(specs, func(spec *providerv1.Spec) tea.Cmd { return p.kindPicked(j, &adding{spec: spec}) }))
 	})
@@ -96,11 +117,12 @@ func (p *providers) add() tea.Cmd {
 // addOf starts adding a specific provider kind directly, or falls back to the full list if unknown.
 func (p *providers) addOf(kind string) tea.Cmd {
 	p.hub.Busy("Loading provider types...")
-	return tui.Call(p.hub, func() (*providerv1.SpecsResponse, error) {
-		return p.service.Specs(p.kit.Env.Ctx, &providerv1.SpecsRequest{Profile: p.profile})
-	}, func(response *providerv1.SpecsResponse) tea.Cmd {
+	return tui.Call(p.hub, p.loadSpecs, func(loaded specsLoaded) tea.Cmd {
+		if loaded.methodsOK {
+			p.methods = loaded.methods
+		}
 		p.hub.Quiet()
-		for _, spec := range response.GetSpecs() {
+		for _, spec := range loaded.specs.GetSpecs() {
 			if spec.GetName() == kind && spec.GetUsable() {
 				return p.kindPicked(newJob(p.kit, p.hub, "Add "+spec.GetDisplayName()), &adding{spec: spec})
 			}
@@ -222,34 +244,43 @@ func checkAddress(value string) string {
 
 // connectStep prompts for account credentials unless auto-detected, local, or no connection methods exist.
 func (p *providers) connectStep(j *job, a *adding) tea.Cmd {
-	area := providerconfig.Key + "." + config.Escape(a.spec.GetName())
-	stand := &providerv1.Provider{Name: a.spec.GetName(), Spec: a.spec.GetName(), DisplayName: a.spec.GetDisplayName(), Keyed: a.spec.GetKeyed(),
-		Section: area, SignupUrl: a.spec.GetSignupUrl(), KeyEnv: a.spec.GetKeyEnv(), SignsIn: a.spec.GetSignsIn()}
+	stand := &providerv1.Provider{Spec: a.spec.GetName(), DisplayName: a.spec.GetDisplayName(), BaseUrl: a.address, Keyed: a.spec.GetKeyed(),
+		SignupUrl: a.spec.GetSignupUrl(), KeyEnv: a.spec.GetKeyEnv(), SignsIn: a.spec.GetSignsIn()}
 	ways := p.ways(stand)
 	if a.spec.GetDetectedOrigin() != providerv1.Origin_ORIGIN_UNSPECIFIED || a.spec.GetLocal() || len(ways) == 0 {
 		return p.finishAdd(j, a, nil)
 	}
-	target := Target{Profile: p.profile, Provider: stand, Hub: p.hub, Next: j.Show, Getenv: p.env,
+	target := Target{Profile: p.profile, Provider: stand, Hub: p.hub, Next: j.Show,
 		Keep: func(ctx context.Context, fields map[string]any, identity string) (*providerv1.Account, error) {
 			return p.keepNew(ctx, a, fields, identity)
 		},
-		Done: func(account *providerv1.Account) tea.Cmd { return p.finishAdd(j, a, account) },
+		Saved: func(made *providerv1.Provider) { a.made = made },
+		Done:  func(account *providerv1.Account) tea.Cmd { return p.finishAdd(j, a, account) },
 	}
 	return p.wayStep(j, "How do you want to connect "+a.spec.GetDisplayName()+"?", ways, target)
 }
 
-// keepNew creates the provider and attaches the first account, rolling back the provider if account creation fails.
+// keepNew creates the provider and attaches the first account, rolling back the provider if account creation fails. Add hands back the
+// provider a kind with an address of its own already has at that address, and that one is the user's, so it is never rolled back.
 func (p *providers) keepNew(ctx context.Context, a *adding, fields map[string]any, identity string) (*providerv1.Account, error) {
+	made := false
 	if a.made == nil {
+		listed, err := p.service.List(ctx, &providerv1.ListRequest{Profile: p.profile})
+		if err != nil {
+			return nil, err
+		}
 		added, err := p.service.Add(ctx, &providerv1.AddRequest{Profile: p.profile, Spec: a.spec.GetName(), BaseUrl: a.address})
 		if err != nil {
 			return nil, err
 		}
 		a.made = added.GetProvider()
+		made = !slices.ContainsFunc(listed.GetProviders(), func(have *providerv1.Provider) bool { return have.GetName() == a.made.GetName() })
 	}
 	account, err := connectAccount(ctx, p, a.made.GetName(), "", "", identity, fields)
 	if err != nil {
-		p.service.Remove(ctx, &providerv1.RemoveRequest{Profile: p.profile, Provider: a.made.GetName()})
+		if made {
+			p.service.Remove(ctx, &providerv1.RemoveRequest{Profile: p.profile, Provider: a.made.GetName()})
+		}
 		a.made = nil
 		return nil, err
 	}
@@ -287,11 +318,14 @@ func (p *providers) addAccount(entry *providerv1.Provider) tea.Cmd {
 		return p.hub.Say(entry.GetDisplayName()+" does not use accounts.", cards.NoteInfo)
 	}
 	j := newJob(p.kit, p.hub, "Add an account")
-	target := Target{Profile: p.profile, Provider: entry, Hub: p.hub, Next: j.Show, Getenv: p.env}
+	target := Target{Profile: p.profile, Provider: entry, Hub: p.hub, Next: j.Show}
+	// A sign-in that belongs to another provider kind saves its account to a provider of that kind.
+	saved := entry
+	target.Saved = func(to *providerv1.Provider) { saved = to }
 	target.Done = func(account *providerv1.Account) tea.Cmd {
-		return tea.Batch(j.End(), p.hub.Done("Added account "+account.GetTitle()+" to "+entry.GetDisplayName()+"."),
-			p.reload(entry.GetName(), func() tea.Cmd {
-				return tea.Batch(p.inHand(entry.GetName(), account.GetName()), p.offer(entry.GetName()))
+		return tea.Batch(j.End(), p.hub.Done("Added account "+account.GetTitle()+" to "+saved.GetDisplayName()+"."),
+			p.reload(saved.GetName(), func() tea.Cmd {
+				return tea.Batch(p.inHand(saved.GetName(), account.GetName()), p.offer(saved.GetName()))
 			}))
 	}
 	return p.wayStep(j, "How do you want to connect the account?", ways, target)
@@ -413,7 +447,7 @@ func sameWay(entry *providerv1.Provider, w way) bool {
 	return slices.ContainsFunc(entry.GetAccounts(), func(account *providerv1.Account) bool {
 		switch {
 		case w.key:
-			return account.GetAuth() != "oauth" && account.GetProgram() == "" && account.GetKeyEnv() == ""
+			return account.GetAuth() != "oauth" && account.GetProgram() == "" && account.GetKeyEnv() == "" && account.GetKeyCmd() == ""
 		case w.variable:
 			return account.GetKeyEnv() != ""
 		}
@@ -421,18 +455,20 @@ func sameWay(entry *providerv1.Provider, w way) bool {
 	})
 }
 
-// ways returns available connection methods for entry (connector sign-in methods, API key, and environment variable).
+// ways returns the connection methods for entry: sign-ins, API key, and environment variable. A sign-in that both the server and
+// this app can run runs on the server while the app is on the server's computer, and in the app while it is not, since the browser
+// and the files a sign-in reads are where the app is.
 func (p *providers) ways(entry *providerv1.Provider) []way {
-	var ways []way
-	for _, connector := range p.connectors {
-		if connector.Spec == entry.GetSpec() {
-			for _, w := range connector.Ways {
-				about := w.About
-				if about == "" && strings.HasPrefix(w.Kind, credentials.OAuth) {
-					about = "Sign in with your browser"
-				}
-				ways = append(ways, way{Way: w, about: about})
-			}
+	served, own := p.served(entry), p.owned(entry)
+	first, rest := served, own
+	if p.kit.Env.Elsewhere {
+		first, rest = own, served
+	}
+	named := func(w way) string { return strings.ToLower(strings.TrimSpace(cmp.Or(w.Title, w.Kind))) }
+	ways := first
+	for _, w := range rest {
+		if !slices.ContainsFunc(first, func(taken way) bool { return named(taken) == named(w) }) {
+			ways = append(ways, w)
 		}
 	}
 	if entry.GetKeyed() {
@@ -444,11 +480,62 @@ func (p *providers) ways(entry *providerv1.Provider) []way {
 	return ways
 }
 
+// served returns the sign-ins the server runs for entry's provider kind.
+func (p *providers) served(entry *providerv1.Provider) []way {
+	var ways []way
+	for _, method := range p.methods {
+		if !strings.EqualFold(method.GetSpec(), entry.GetSpec()) || method.GetOutside() {
+			continue
+		}
+		about := method.GetAbout()
+		if about == "" && strings.EqualFold(method.GetType(), credentials.OAuth) {
+			about = "Sign in with your browser"
+		}
+		if through := method.GetThrough(); through != "" {
+			about = strings.TrimSpace(strings.TrimSuffix(about, ".") + ". Saves the account to a " + through + " provider")
+			about = strings.TrimPrefix(about, ". ")
+		}
+		ways = append(ways, way{
+			Way: Way{
+				Title: cmp.Or(method.GetTitle(), method.GetName()),
+				About: about,
+				Kind:  method.GetName(),
+				Open: func(kit *tui.Kit, target Target) tea.Cmd {
+					return (&signing{kit: kit, service: p.service, target: target, method: method}).run()
+				},
+			},
+			about:   about,
+			through: method.GetThrough(),
+		})
+	}
+	return ways
+}
+
+// owned returns the sign-ins this app runs itself for entry's provider kind.
+func (p *providers) owned(entry *providerv1.Provider) []way {
+	var ways []way
+	for _, connector := range p.connectors {
+		if connector.Spec != entry.GetSpec() {
+			continue
+		}
+		for _, w := range connector.Ways {
+			about := w.About
+			if about == "" && strings.HasPrefix(w.Kind, credentials.OAuth) {
+				about = "Sign in with your browser"
+			}
+			ways = append(ways, way{Way: w, about: about})
+		}
+	}
+	return ways
+}
+
 // way wraps Way with a description and kind flags.
 type way struct {
 	Way
 	about         string
 	key, variable bool
+	// through is the provider kind that gets the account when the sign-in belongs to another kind than the provider's.
+	through string
 }
 
 // key prompts for a pasted API key and saves it to target.

@@ -21,6 +21,8 @@ type Asks[Q, A any] struct {
 	mu      sync.Mutex
 	streams map[string]*asksStream[Q]
 	waiting map[string]*asksWait[A]
+	// opened closes when the next stream opens, so a caller in Await looks again. Nil while nobody waits.
+	opened chan struct{}
 }
 
 // asksStream holds the active request channel for a single window.
@@ -48,6 +50,10 @@ func (a *Asks[Q, A]) Open(window string) (asks <-chan Q, gone <-chan struct{}, d
 		close(old.gone)
 	}
 	a.streams[window] = stream
+	if a.opened != nil {
+		close(a.opened)
+		a.opened = nil
+	}
 	a.mu.Unlock()
 	return stream.asks, stream.gone, func() {
 		a.mu.Lock()
@@ -67,6 +73,30 @@ func (a *Asks[Q, A]) Listening(window string) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.streams[window] != nil
+}
+
+// Await blocks until window has an open ask stream or ctx ends, and returns ErrNoWindow for a caller that is not a window.
+func (a *Asks[Q, A]) Await(ctx context.Context, window string) error {
+	if window == "" {
+		return ErrNoWindow
+	}
+	for {
+		a.mu.Lock()
+		if a.streams[window] != nil {
+			a.mu.Unlock()
+			return nil
+		}
+		if a.opened == nil {
+			a.opened = make(chan struct{})
+		}
+		opened := a.opened
+		a.mu.Unlock()
+		select {
+		case <-opened:
+		case <-ctx.Done():
+			return context.Cause(ctx)
+		}
+	}
 }
 
 // Ask sends a newly allocated request to window and waits for its response. If ctx is cancelled

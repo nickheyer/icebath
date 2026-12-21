@@ -18,7 +18,7 @@ func registerSlash(registry *slash.Registry, verbs *server.Verbs) {
 
 func (c commands) Commands(*config.Config) []slash.Command {
 	return []slash.Command{
-		{Name: "batch", Usage: "[list|start|show|rows|stop|continue|remove|distributions|help ...]",
+		{Name: "batch", Aliases: []string{"batches"}, UiAction: slash.OpenView("batch"), Usage: "[list|start|show|rows|stop|continue|remove|distributions|help ...]",
 			Help: "Run the agent over a dataset of prompts and keep the trajectories", Run: c.batch},
 	}
 }

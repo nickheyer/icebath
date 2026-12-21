@@ -498,7 +498,7 @@ func (r registrant) handle(ctx context.Context, call *tools.Call, in input) (str
 		return tools.JSON(map[string]any{"success": true, "name": stopped.Job.Title(), "stopped": len(stopped.Runs) > 0 || stopped.Dequeued,
 			"message": stopped.Message()}), nil
 	case "note":
-		return note(ctx, s, cfg, in)
+		return note(ctx, s, cfg, call, in)
 	case "suggest":
 		g, err := s.Suggest(ctx, cfg, server.Suggestion{Title: cmp.Or(strings.TrimSpace(in.Title), strs.Deref(in.Name)),
 			Description: in.Description, Schedule: strs.Deref(in.Schedule), Prompt: strs.Deref(in.Prompt), Name: strs.Deref(in.Name),
@@ -593,10 +593,15 @@ func guidance(s *server.Scheduler, cfg *config.Config, job *server.Job, asked *t
 	return notes
 }
 
-func note(ctx context.Context, s *server.Scheduler, cfg *config.Config, in input) (string, error) {
+// note sets or removes a key in a job's notepad. A job keeps its notepad from its own runs; the agent writing the notepad of another job
+// on behalf of a chat user steers that job as an edit of its prompt would, so it carries agentForChat (forChat).
+func note(ctx context.Context, s *server.Scheduler, cfg *config.Config, call *tools.Call, in input) (string, error) {
 	job, err := s.Job(ctx, cfg, in.JobID)
 	if err != nil {
 		return "", err
+	}
+	if !tools.Scheduled(call.Env.Platform) || s.JobOf(ctx, cfg, call.SessionID) != job.ID {
+		ctx = forChat(ctx, s, call)
 	}
 	if err := s.Note(ctx, cfg, job.ID, in.Key, in.Value); err != nil {
 		return "", err

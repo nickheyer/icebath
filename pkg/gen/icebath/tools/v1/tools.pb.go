@@ -21,6 +21,221 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+// Semantic icon identifier for rendering a tool call in client interfaces.
+type ToolIcon int32
+
+const (
+	ToolIcon_TOOL_ICON_UNSPECIFIED ToolIcon = 0
+	ToolIcon_TOOL_ICON_READ        ToolIcon = 1
+	ToolIcon_TOOL_ICON_WRITE       ToolIcon = 2
+	ToolIcon_TOOL_ICON_EDIT        ToolIcon = 3
+	ToolIcon_TOOL_ICON_FIND        ToolIcon = 4
+	ToolIcon_TOOL_ICON_SEARCH      ToolIcon = 5
+	ToolIcon_TOOL_ICON_SHELL       ToolIcon = 6
+	ToolIcon_TOOL_ICON_OUTPUT      ToolIcon = 7
+	ToolIcon_TOOL_ICON_KILL        ToolIcon = 8
+	ToolIcon_TOOL_ICON_FETCH       ToolIcon = 9
+	ToolIcon_TOOL_ICON_AGENT       ToolIcon = 10
+	ToolIcon_TOOL_ICON_RECORD      ToolIcon = 11
+	ToolIcon_TOOL_ICON_PLAN        ToolIcon = 12
+	ToolIcon_TOOL_ICON_SERVER      ToolIcon = 13
+	ToolIcon_TOOL_ICON_ASK         ToolIcon = 14
+)
+
+// Enum value maps for ToolIcon.
+var (
+	ToolIcon_name = map[int32]string{
+		0:  "TOOL_ICON_UNSPECIFIED",
+		1:  "TOOL_ICON_READ",
+		2:  "TOOL_ICON_WRITE",
+		3:  "TOOL_ICON_EDIT",
+		4:  "TOOL_ICON_FIND",
+		5:  "TOOL_ICON_SEARCH",
+		6:  "TOOL_ICON_SHELL",
+		7:  "TOOL_ICON_OUTPUT",
+		8:  "TOOL_ICON_KILL",
+		9:  "TOOL_ICON_FETCH",
+		10: "TOOL_ICON_AGENT",
+		11: "TOOL_ICON_RECORD",
+		12: "TOOL_ICON_PLAN",
+		13: "TOOL_ICON_SERVER",
+		14: "TOOL_ICON_ASK",
+	}
+	ToolIcon_value = map[string]int32{
+		"TOOL_ICON_UNSPECIFIED": 0,
+		"TOOL_ICON_READ":        1,
+		"TOOL_ICON_WRITE":       2,
+		"TOOL_ICON_EDIT":        3,
+		"TOOL_ICON_FIND":        4,
+		"TOOL_ICON_SEARCH":      5,
+		"TOOL_ICON_SHELL":       6,
+		"TOOL_ICON_OUTPUT":      7,
+		"TOOL_ICON_KILL":        8,
+		"TOOL_ICON_FETCH":       9,
+		"TOOL_ICON_AGENT":       10,
+		"TOOL_ICON_RECORD":      11,
+		"TOOL_ICON_PLAN":        12,
+		"TOOL_ICON_SERVER":      13,
+		"TOOL_ICON_ASK":         14,
+	}
+)
+
+func (x ToolIcon) Enum() *ToolIcon {
+	p := new(ToolIcon)
+	*p = x
+	return p
+}
+
+func (x ToolIcon) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (ToolIcon) Descriptor() protoreflect.EnumDescriptor {
+	return file_icebath_tools_v1_tools_proto_enumTypes[0].Descriptor()
+}
+
+func (ToolIcon) Type() protoreflect.EnumType {
+	return &file_icebath_tools_v1_tools_proto_enumTypes[0]
+}
+
+func (x ToolIcon) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use ToolIcon.Descriptor instead.
+func (ToolIcon) EnumDescriptor() ([]byte, []int) {
+	return file_icebath_tools_v1_tools_proto_rawDescGZIP(), []int{0}
+}
+
+// Shared call renderer category for displaying a tool call and its result.
+type ToolViewKind int32
+
+const (
+	ToolViewKind_TOOL_VIEW_KIND_UNSPECIFIED    ToolViewKind = 0
+	ToolViewKind_TOOL_VIEW_KIND_DIFF           ToolViewKind = 1
+	ToolViewKind_TOOL_VIEW_KIND_TERMINAL       ToolViewKind = 2
+	ToolViewKind_TOOL_VIEW_KIND_CONTENT_BLOCKS ToolViewKind = 3
+	ToolViewKind_TOOL_VIEW_KIND_MEDIA_IMAGE    ToolViewKind = 4
+	ToolViewKind_TOOL_VIEW_KIND_MEDIA_VIDEO    ToolViewKind = 5
+	ToolViewKind_TOOL_VIEW_KIND_TASK_LIST      ToolViewKind = 6
+	ToolViewKind_TOOL_VIEW_KIND_SEARCH_RESULTS ToolViewKind = 7
+	ToolViewKind_TOOL_VIEW_KIND_CONNECTIONS    ToolViewKind = 8
+	ToolViewKind_TOOL_VIEW_KIND_DELEGATION     ToolViewKind = 9
+	ToolViewKind_TOOL_VIEW_KIND_CLARIFY        ToolViewKind = 10
+	ToolViewKind_TOOL_VIEW_KIND_FILE_READ      ToolViewKind = 11
+)
+
+// Enum value maps for ToolViewKind.
+var (
+	ToolViewKind_name = map[int32]string{
+		0:  "TOOL_VIEW_KIND_UNSPECIFIED",
+		1:  "TOOL_VIEW_KIND_DIFF",
+		2:  "TOOL_VIEW_KIND_TERMINAL",
+		3:  "TOOL_VIEW_KIND_CONTENT_BLOCKS",
+		4:  "TOOL_VIEW_KIND_MEDIA_IMAGE",
+		5:  "TOOL_VIEW_KIND_MEDIA_VIDEO",
+		6:  "TOOL_VIEW_KIND_TASK_LIST",
+		7:  "TOOL_VIEW_KIND_SEARCH_RESULTS",
+		8:  "TOOL_VIEW_KIND_CONNECTIONS",
+		9:  "TOOL_VIEW_KIND_DELEGATION",
+		10: "TOOL_VIEW_KIND_CLARIFY",
+		11: "TOOL_VIEW_KIND_FILE_READ",
+	}
+	ToolViewKind_value = map[string]int32{
+		"TOOL_VIEW_KIND_UNSPECIFIED":    0,
+		"TOOL_VIEW_KIND_DIFF":           1,
+		"TOOL_VIEW_KIND_TERMINAL":       2,
+		"TOOL_VIEW_KIND_CONTENT_BLOCKS": 3,
+		"TOOL_VIEW_KIND_MEDIA_IMAGE":    4,
+		"TOOL_VIEW_KIND_MEDIA_VIDEO":    5,
+		"TOOL_VIEW_KIND_TASK_LIST":      6,
+		"TOOL_VIEW_KIND_SEARCH_RESULTS": 7,
+		"TOOL_VIEW_KIND_CONNECTIONS":    8,
+		"TOOL_VIEW_KIND_DELEGATION":     9,
+		"TOOL_VIEW_KIND_CLARIFY":        10,
+		"TOOL_VIEW_KIND_FILE_READ":      11,
+	}
+)
+
+func (x ToolViewKind) Enum() *ToolViewKind {
+	p := new(ToolViewKind)
+	*p = x
+	return p
+}
+
+func (x ToolViewKind) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (ToolViewKind) Descriptor() protoreflect.EnumDescriptor {
+	return file_icebath_tools_v1_tools_proto_enumTypes[1].Descriptor()
+}
+
+func (ToolViewKind) Type() protoreflect.EnumType {
+	return &file_icebath_tools_v1_tools_proto_enumTypes[1]
+}
+
+func (x ToolViewKind) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use ToolViewKind.Descriptor instead.
+func (ToolViewKind) EnumDescriptor() ([]byte, []int) {
+	return file_icebath_tools_v1_tools_proto_rawDescGZIP(), []int{1}
+}
+
+// Where the tools of a group are turned on and off.
+type GroupManagement int32
+
+const (
+	GroupManagement_GROUP_MANAGEMENT_UNSPECIFIED GroupManagement = 0
+	// Tools are toggled in the tools list through ToolService.Turn.
+	GroupManagement_GROUP_MANAGEMENT_INLINE GroupManagement = 1
+	// Tools are managed where the group's link leads, and ToolService.Turn skips them.
+	GroupManagement_GROUP_MANAGEMENT_EXTERNAL GroupManagement = 2
+)
+
+// Enum value maps for GroupManagement.
+var (
+	GroupManagement_name = map[int32]string{
+		0: "GROUP_MANAGEMENT_UNSPECIFIED",
+		1: "GROUP_MANAGEMENT_INLINE",
+		2: "GROUP_MANAGEMENT_EXTERNAL",
+	}
+	GroupManagement_value = map[string]int32{
+		"GROUP_MANAGEMENT_UNSPECIFIED": 0,
+		"GROUP_MANAGEMENT_INLINE":      1,
+		"GROUP_MANAGEMENT_EXTERNAL":    2,
+	}
+)
+
+func (x GroupManagement) Enum() *GroupManagement {
+	p := new(GroupManagement)
+	*p = x
+	return p
+}
+
+func (x GroupManagement) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (GroupManagement) Descriptor() protoreflect.EnumDescriptor {
+	return file_icebath_tools_v1_tools_proto_enumTypes[2].Descriptor()
+}
+
+func (GroupManagement) Type() protoreflect.EnumType {
+	return &file_icebath_tools_v1_tools_proto_enumTypes[2]
+}
+
+func (x GroupManagement) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use GroupManagement.Descriptor instead.
+func (GroupManagement) EnumDescriptor() ([]byte, []int) {
+	return file_icebath_tools_v1_tools_proto_rawDescGZIP(), []int{2}
+}
+
 // Toolset definition (atomic, composite, or user-defined) for a profile.
 type Set struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -489,6 +704,124 @@ func (x *ArrangeResponse) GetSaid() string {
 	return ""
 }
 
+// Client rendering metadata for a tool call.
+type ToolDisplay struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Semantic icon for the tool call.
+	Icon ToolIcon `protobuf:"varint,1,opt,name=icon,proto3,enum=icebath.tools.v1.ToolIcon" json:"icon,omitempty"`
+	// Optional emoji glyph paired with or shown instead of the icon.
+	Emoji string `protobuf:"bytes,2,opt,name=emoji,proto3" json:"emoji,omitempty"`
+	// Short badge text shown alongside the tool title.
+	Badge string `protobuf:"bytes,3,opt,name=badge,proto3" json:"badge,omitempty"`
+	// Structured renderer category for the call and its output.
+	ViewKind ToolViewKind `protobuf:"varint,4,opt,name=view_kind,json=viewKind,proto3,enum=icebath.tools.v1.ToolViewKind" json:"view_kind,omitempty"`
+	// Custom renderer identifier when view_kind needs a finer variant.
+	ViewHint string `protobuf:"bytes,5,opt,name=view_hint,json=viewHint,proto3" json:"view_hint,omitempty"`
+	// Argument key naming the primary target shown beside the title, such as "path".
+	SubjectArg string `protobuf:"bytes,6,opt,name=subject_arg,json=subjectArg,proto3" json:"subject_arg,omitempty"`
+	// Argument key specifying a starting line number, such as "offset".
+	LineArg string `protobuf:"bytes,7,opt,name=line_arg,json=lineArg,proto3" json:"line_arg,omitempty"`
+	// True when clients should render only the latest call result in a group.
+	LatestOnly bool `protobuf:"varint,8,opt,name=latest_only,json=latestOnly,proto3" json:"latest_only,omitempty"`
+	// True when the tool result updates the session task list.
+	CarriesTasks  bool `protobuf:"varint,9,opt,name=carries_tasks,json=carriesTasks,proto3" json:"carries_tasks,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ToolDisplay) Reset() {
+	*x = ToolDisplay{}
+	mi := &file_icebath_tools_v1_tools_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ToolDisplay) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ToolDisplay) ProtoMessage() {}
+
+func (x *ToolDisplay) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_tools_v1_tools_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ToolDisplay.ProtoReflect.Descriptor instead.
+func (*ToolDisplay) Descriptor() ([]byte, []int) {
+	return file_icebath_tools_v1_tools_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *ToolDisplay) GetIcon() ToolIcon {
+	if x != nil {
+		return x.Icon
+	}
+	return ToolIcon_TOOL_ICON_UNSPECIFIED
+}
+
+func (x *ToolDisplay) GetEmoji() string {
+	if x != nil {
+		return x.Emoji
+	}
+	return ""
+}
+
+func (x *ToolDisplay) GetBadge() string {
+	if x != nil {
+		return x.Badge
+	}
+	return ""
+}
+
+func (x *ToolDisplay) GetViewKind() ToolViewKind {
+	if x != nil {
+		return x.ViewKind
+	}
+	return ToolViewKind_TOOL_VIEW_KIND_UNSPECIFIED
+}
+
+func (x *ToolDisplay) GetViewHint() string {
+	if x != nil {
+		return x.ViewHint
+	}
+	return ""
+}
+
+func (x *ToolDisplay) GetSubjectArg() string {
+	if x != nil {
+		return x.SubjectArg
+	}
+	return ""
+}
+
+func (x *ToolDisplay) GetLineArg() string {
+	if x != nil {
+		return x.LineArg
+	}
+	return ""
+}
+
+func (x *ToolDisplay) GetLatestOnly() bool {
+	if x != nil {
+		return x.LatestOnly
+	}
+	return false
+}
+
+func (x *ToolDisplay) GetCarriesTasks() bool {
+	if x != nil {
+		return x.CarriesTasks
+	}
+	return false
+}
+
 type Tool struct {
 	state       protoimpl.MessageState `protogen:"open.v1"`
 	Name        string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
@@ -497,10 +830,6 @@ type Tool struct {
 	Available   bool                   `protobuf:"varint,4,opt,name=available,proto3" json:"available,omitempty"`
 	// UI display title, such as "Read file".
 	Title string `protobuf:"bytes,5,opt,name=title,proto3" json:"title,omitempty"`
-	// Theme icon identifier, such as "read" or "shell".
-	Icon string `protobuf:"bytes,6,opt,name=icon,proto3" json:"icon,omitempty"`
-	// Parameter name identifying the primary target of a call, such as "path".
-	Subject string `protobuf:"bytes,7,opt,name=subject,proto3" json:"subject,omitempty"`
 	// Disabled in profile settings.
 	Disabled bool `protobuf:"varint,8,opt,name=disabled,proto3" json:"disabled,omitempty"`
 	// Short user-facing summary of what the tool does (distinct from model-facing description).
@@ -509,19 +838,19 @@ type Tool struct {
 	Group string `protobuf:"bytes,10,opt,name=group,proto3" json:"group,omitempty"`
 	// Missing prerequisites preventing execution, or empty if runnable.
 	Lacks string `protobuf:"bytes,11,opt,name=lacks,proto3" json:"lacks,omitempty"`
-	// Shared call renderer identifier (e.g., for MCP tools), or empty to use the tool's own view.
-	View string `protobuf:"bytes,12,opt,name=view,proto3" json:"view,omitempty"`
 	// Human-readable reason the tool is loaded via tool_search rather than every request, or empty if always included.
 	Search string `protobuf:"bytes,13,opt,name=search,proto3" json:"search,omitempty"`
 	// Estimated tokens the tool's definition adds to every request that includes it.
-	Tokens        int32 `protobuf:"varint,14,opt,name=tokens,proto3" json:"tokens,omitempty"`
+	Tokens int32 `protobuf:"varint,14,opt,name=tokens,proto3" json:"tokens,omitempty"`
+	// Structured display metadata for rendering tool calls in clients.
+	Display       *ToolDisplay `protobuf:"bytes,15,opt,name=display,proto3" json:"display,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Tool) Reset() {
 	*x = Tool{}
-	mi := &file_icebath_tools_v1_tools_proto_msgTypes[5]
+	mi := &file_icebath_tools_v1_tools_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -533,7 +862,7 @@ func (x *Tool) String() string {
 func (*Tool) ProtoMessage() {}
 
 func (x *Tool) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_tools_v1_tools_proto_msgTypes[5]
+	mi := &file_icebath_tools_v1_tools_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -546,7 +875,7 @@ func (x *Tool) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Tool.ProtoReflect.Descriptor instead.
 func (*Tool) Descriptor() ([]byte, []int) {
-	return file_icebath_tools_v1_tools_proto_rawDescGZIP(), []int{5}
+	return file_icebath_tools_v1_tools_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *Tool) GetName() string {
@@ -584,20 +913,6 @@ func (x *Tool) GetTitle() string {
 	return ""
 }
 
-func (x *Tool) GetIcon() string {
-	if x != nil {
-		return x.Icon
-	}
-	return ""
-}
-
-func (x *Tool) GetSubject() string {
-	if x != nil {
-		return x.Subject
-	}
-	return ""
-}
-
 func (x *Tool) GetDisabled() bool {
 	if x != nil {
 		return x.Disabled
@@ -626,13 +941,6 @@ func (x *Tool) GetLacks() string {
 	return ""
 }
 
-func (x *Tool) GetView() string {
-	if x != nil {
-		return x.View
-	}
-	return ""
-}
-
 func (x *Tool) GetSearch() string {
 	if x != nil {
 		return x.Search
@@ -645,6 +953,13 @@ func (x *Tool) GetTokens() int32 {
 		return x.Tokens
 	}
 	return 0
+}
+
+func (x *Tool) GetDisplay() *ToolDisplay {
+	if x != nil {
+		return x.Display
+	}
+	return nil
 }
 
 // Tool search status for a new session under a profile.
@@ -669,7 +984,7 @@ type Searching struct {
 
 func (x *Searching) Reset() {
 	*x = Searching{}
-	mi := &file_icebath_tools_v1_tools_proto_msgTypes[6]
+	mi := &file_icebath_tools_v1_tools_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -681,7 +996,7 @@ func (x *Searching) String() string {
 func (*Searching) ProtoMessage() {}
 
 func (x *Searching) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_tools_v1_tools_proto_msgTypes[6]
+	mi := &file_icebath_tools_v1_tools_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -694,7 +1009,7 @@ func (x *Searching) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Searching.ProtoReflect.Descriptor instead.
 func (*Searching) Descriptor() ([]byte, []int) {
-	return file_icebath_tools_v1_tools_proto_rawDescGZIP(), []int{6}
+	return file_icebath_tools_v1_tools_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *Searching) GetWhen() string {
@@ -757,7 +1072,7 @@ type Blocked struct {
 
 func (x *Blocked) Reset() {
 	*x = Blocked{}
-	mi := &file_icebath_tools_v1_tools_proto_msgTypes[7]
+	mi := &file_icebath_tools_v1_tools_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -769,7 +1084,7 @@ func (x *Blocked) String() string {
 func (*Blocked) ProtoMessage() {}
 
 func (x *Blocked) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_tools_v1_tools_proto_msgTypes[7]
+	mi := &file_icebath_tools_v1_tools_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -782,7 +1097,7 @@ func (x *Blocked) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Blocked.ProtoReflect.Descriptor instead.
 func (*Blocked) Descriptor() ([]byte, []int) {
-	return file_icebath_tools_v1_tools_proto_rawDescGZIP(), []int{7}
+	return file_icebath_tools_v1_tools_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *Blocked) GetTool() string {
@@ -799,6 +1114,143 @@ func (x *Blocked) GetWhy() string {
 	return ""
 }
 
+// Where a tool group is managed: a settings section, and within it the one resource the group stands for. A client opens the page it
+// shows that section on (ConfigService.List describes the section and the domain service behind it), and a client with no such page
+// shows guidance and offers slash_command.
+type GroupLink struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Settings section key whose page manages the group.
+	ConfigSection string `protobuf:"bytes,1,opt,name=config_section,json=configSection,proto3" json:"config_section,omitempty"`
+	// The one resource on that page the group stands for, such as a server name, or empty for the whole page.
+	ResourceId string `protobuf:"bytes,2,opt,name=resource_id,json=resourceId,proto3" json:"resource_id,omitempty"`
+	// Short label for the link, in the request language.
+	Label string `protobuf:"bytes,3,opt,name=label,proto3" json:"label,omitempty"`
+	// Sentence that tells where the group is managed, for a client that cannot open the page.
+	Guidance string `protobuf:"bytes,4,opt,name=guidance,proto3" json:"guidance,omitempty"`
+	// Slash command, without the leading slash, that opens the page from chat, or empty.
+	SlashCommand  string `protobuf:"bytes,5,opt,name=slash_command,json=slashCommand,proto3" json:"slash_command,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GroupLink) Reset() {
+	*x = GroupLink{}
+	mi := &file_icebath_tools_v1_tools_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GroupLink) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GroupLink) ProtoMessage() {}
+
+func (x *GroupLink) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_tools_v1_tools_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GroupLink.ProtoReflect.Descriptor instead.
+func (*GroupLink) Descriptor() ([]byte, []int) {
+	return file_icebath_tools_v1_tools_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *GroupLink) GetConfigSection() string {
+	if x != nil {
+		return x.ConfigSection
+	}
+	return ""
+}
+
+func (x *GroupLink) GetResourceId() string {
+	if x != nil {
+		return x.ResourceId
+	}
+	return ""
+}
+
+func (x *GroupLink) GetLabel() string {
+	if x != nil {
+		return x.Label
+	}
+	return ""
+}
+
+func (x *GroupLink) GetGuidance() string {
+	if x != nil {
+		return x.Guidance
+	}
+	return ""
+}
+
+func (x *GroupLink) GetSlashCommand() string {
+	if x != nil {
+		return x.SlashCommand
+	}
+	return ""
+}
+
+// Settings section key paired with its localized display title.
+type SectionRef struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Key           string                 `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
+	Title         string                 `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SectionRef) Reset() {
+	*x = SectionRef{}
+	mi := &file_icebath_tools_v1_tools_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SectionRef) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SectionRef) ProtoMessage() {}
+
+func (x *SectionRef) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_tools_v1_tools_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SectionRef.ProtoReflect.Descriptor instead.
+func (*SectionRef) Descriptor() ([]byte, []int) {
+	return file_icebath_tools_v1_tools_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *SectionRef) GetKey() string {
+	if x != nil {
+		return x.Key
+	}
+	return ""
+}
+
+func (x *SectionRef) GetTitle() string {
+	if x != nil {
+		return x.Title
+	}
+	return ""
+}
+
 // Logical tool group and its enablement summary.
 type Group struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -808,22 +1260,25 @@ type Group struct {
 	// Summary of blocked enabled tools (e.g., "1 can't run"), or empty if none.
 	Note    string     `protobuf:"bytes,3,opt,name=note,proto3" json:"note,omitempty"`
 	Blocked []*Blocked `protobuf:"bytes,4,rep,name=blocked,proto3" json:"blocked,omitempty"`
-	// Settings section keys containing options for this group (first shown inline, others linked).
-	Sections []string `protobuf:"bytes,5,rep,name=sections,proto3" json:"sections,omitempty"`
-	// Dedicated settings menu area name and opener target when options have their own page.
-	Area  string `protobuf:"bytes,6,opt,name=area,proto3" json:"area,omitempty"`
-	Opens string `protobuf:"bytes,7,opt,name=opens,proto3" json:"opens,omitempty"`
-	// True when tools are managed on the dedicated area page rather than listed inline.
-	Elsewhere     bool  `protobuf:"varint,8,opt,name=elsewhere,proto3" json:"elsewhere,omitempty"`
-	Total         int32 `protobuf:"varint,9,opt,name=total,proto3" json:"total,omitempty"`
-	On            int32 `protobuf:"varint,10,opt,name=on,proto3" json:"on,omitempty"`
+	Total   int32      `protobuf:"varint,9,opt,name=total,proto3" json:"total,omitempty"`
+	On      int32      `protobuf:"varint,10,opt,name=on,proto3" json:"on,omitempty"`
+	// Whether tools are toggled in the tools list or managed where link leads.
+	Management GroupManagement `protobuf:"varint,11,opt,name=management,proto3,enum=icebath.tools.v1.GroupManagement" json:"management,omitempty"`
+	// Short status label for an externally managed group, or empty.
+	ManagedState string `protobuf:"bytes,12,opt,name=managed_state,json=managedState,proto3" json:"managed_state,omitempty"`
+	// Sentence that tells where an externally managed group is managed, empty for an inline group.
+	ManagedNote string `protobuf:"bytes,13,opt,name=managed_note,json=managedNote,proto3" json:"managed_note,omitempty"`
+	// Where the group's own options are managed, unset when section_refs holds them all.
+	Link *GroupLink `protobuf:"bytes,14,opt,name=link,proto3" json:"link,omitempty"`
+	// Settings sections holding options for this group, first shown inline and the others linked.
+	SectionRefs   []*SectionRef `protobuf:"bytes,15,rep,name=section_refs,json=sectionRefs,proto3" json:"section_refs,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Group) Reset() {
 	*x = Group{}
-	mi := &file_icebath_tools_v1_tools_proto_msgTypes[8]
+	mi := &file_icebath_tools_v1_tools_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -835,7 +1290,7 @@ func (x *Group) String() string {
 func (*Group) ProtoMessage() {}
 
 func (x *Group) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_tools_v1_tools_proto_msgTypes[8]
+	mi := &file_icebath_tools_v1_tools_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -848,7 +1303,7 @@ func (x *Group) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Group.ProtoReflect.Descriptor instead.
 func (*Group) Descriptor() ([]byte, []int) {
-	return file_icebath_tools_v1_tools_proto_rawDescGZIP(), []int{8}
+	return file_icebath_tools_v1_tools_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *Group) GetTitle() string {
@@ -879,34 +1334,6 @@ func (x *Group) GetBlocked() []*Blocked {
 	return nil
 }
 
-func (x *Group) GetSections() []string {
-	if x != nil {
-		return x.Sections
-	}
-	return nil
-}
-
-func (x *Group) GetArea() string {
-	if x != nil {
-		return x.Area
-	}
-	return ""
-}
-
-func (x *Group) GetOpens() string {
-	if x != nil {
-		return x.Opens
-	}
-	return ""
-}
-
-func (x *Group) GetElsewhere() bool {
-	if x != nil {
-		return x.Elsewhere
-	}
-	return false
-}
-
 func (x *Group) GetTotal() int32 {
 	if x != nil {
 		return x.Total
@@ -921,6 +1348,41 @@ func (x *Group) GetOn() int32 {
 	return 0
 }
 
+func (x *Group) GetManagement() GroupManagement {
+	if x != nil {
+		return x.Management
+	}
+	return GroupManagement_GROUP_MANAGEMENT_UNSPECIFIED
+}
+
+func (x *Group) GetManagedState() string {
+	if x != nil {
+		return x.ManagedState
+	}
+	return ""
+}
+
+func (x *Group) GetManagedNote() string {
+	if x != nil {
+		return x.ManagedNote
+	}
+	return ""
+}
+
+func (x *Group) GetLink() *GroupLink {
+	if x != nil {
+		return x.Link
+	}
+	return nil
+}
+
+func (x *Group) GetSectionRefs() []*SectionRef {
+	if x != nil {
+		return x.SectionRefs
+	}
+	return nil
+}
+
 type ListRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Target profile name; defaults to the active profile if empty.
@@ -933,7 +1395,7 @@ type ListRequest struct {
 
 func (x *ListRequest) Reset() {
 	*x = ListRequest{}
-	mi := &file_icebath_tools_v1_tools_proto_msgTypes[9]
+	mi := &file_icebath_tools_v1_tools_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -945,7 +1407,7 @@ func (x *ListRequest) String() string {
 func (*ListRequest) ProtoMessage() {}
 
 func (x *ListRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_tools_v1_tools_proto_msgTypes[9]
+	mi := &file_icebath_tools_v1_tools_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -958,7 +1420,7 @@ func (x *ListRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListRequest.ProtoReflect.Descriptor instead.
 func (*ListRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_tools_v1_tools_proto_rawDescGZIP(), []int{9}
+	return file_icebath_tools_v1_tools_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *ListRequest) GetProfile() string {
@@ -993,7 +1455,7 @@ type ListResponse struct {
 
 func (x *ListResponse) Reset() {
 	*x = ListResponse{}
-	mi := &file_icebath_tools_v1_tools_proto_msgTypes[10]
+	mi := &file_icebath_tools_v1_tools_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1005,7 +1467,7 @@ func (x *ListResponse) String() string {
 func (*ListResponse) ProtoMessage() {}
 
 func (x *ListResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_tools_v1_tools_proto_msgTypes[10]
+	mi := &file_icebath_tools_v1_tools_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1018,7 +1480,7 @@ func (x *ListResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListResponse.ProtoReflect.Descriptor instead.
 func (*ListResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_tools_v1_tools_proto_rawDescGZIP(), []int{10}
+	return file_icebath_tools_v1_tools_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *ListResponse) GetTools() []*Tool {
@@ -1083,7 +1545,7 @@ type SearchRequest struct {
 
 func (x *SearchRequest) Reset() {
 	*x = SearchRequest{}
-	mi := &file_icebath_tools_v1_tools_proto_msgTypes[11]
+	mi := &file_icebath_tools_v1_tools_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1095,7 +1557,7 @@ func (x *SearchRequest) String() string {
 func (*SearchRequest) ProtoMessage() {}
 
 func (x *SearchRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_tools_v1_tools_proto_msgTypes[11]
+	mi := &file_icebath_tools_v1_tools_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1108,7 +1570,7 @@ func (x *SearchRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SearchRequest.ProtoReflect.Descriptor instead.
 func (*SearchRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_tools_v1_tools_proto_rawDescGZIP(), []int{11}
+	return file_icebath_tools_v1_tools_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *SearchRequest) GetProfile() string {
@@ -1147,7 +1609,7 @@ type Found struct {
 
 func (x *Found) Reset() {
 	*x = Found{}
-	mi := &file_icebath_tools_v1_tools_proto_msgTypes[12]
+	mi := &file_icebath_tools_v1_tools_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1159,7 +1621,7 @@ func (x *Found) String() string {
 func (*Found) ProtoMessage() {}
 
 func (x *Found) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_tools_v1_tools_proto_msgTypes[12]
+	mi := &file_icebath_tools_v1_tools_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1172,7 +1634,7 @@ func (x *Found) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Found.ProtoReflect.Descriptor instead.
 func (*Found) Descriptor() ([]byte, []int) {
-	return file_icebath_tools_v1_tools_proto_rawDescGZIP(), []int{12}
+	return file_icebath_tools_v1_tools_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *Found) GetName() string {
@@ -1214,7 +1676,7 @@ type Answer struct {
 
 func (x *Answer) Reset() {
 	*x = Answer{}
-	mi := &file_icebath_tools_v1_tools_proto_msgTypes[13]
+	mi := &file_icebath_tools_v1_tools_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1226,7 +1688,7 @@ func (x *Answer) String() string {
 func (*Answer) ProtoMessage() {}
 
 func (x *Answer) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_tools_v1_tools_proto_msgTypes[13]
+	mi := &file_icebath_tools_v1_tools_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1239,7 +1701,7 @@ func (x *Answer) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Answer.ProtoReflect.Descriptor instead.
 func (*Answer) Descriptor() ([]byte, []int) {
-	return file_icebath_tools_v1_tools_proto_rawDescGZIP(), []int{13}
+	return file_icebath_tools_v1_tools_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *Answer) GetQuery() string {
@@ -1267,7 +1729,7 @@ type SearchResponse struct {
 
 func (x *SearchResponse) Reset() {
 	*x = SearchResponse{}
-	mi := &file_icebath_tools_v1_tools_proto_msgTypes[14]
+	mi := &file_icebath_tools_v1_tools_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1279,7 +1741,7 @@ func (x *SearchResponse) String() string {
 func (*SearchResponse) ProtoMessage() {}
 
 func (x *SearchResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_tools_v1_tools_proto_msgTypes[14]
+	mi := &file_icebath_tools_v1_tools_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1292,7 +1754,7 @@ func (x *SearchResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SearchResponse.ProtoReflect.Descriptor instead.
 func (*SearchResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_tools_v1_tools_proto_rawDescGZIP(), []int{14}
+	return file_icebath_tools_v1_tools_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *SearchResponse) GetAnswers() []*Answer {
@@ -1321,7 +1783,7 @@ type TurnRequest struct {
 
 func (x *TurnRequest) Reset() {
 	*x = TurnRequest{}
-	mi := &file_icebath_tools_v1_tools_proto_msgTypes[15]
+	mi := &file_icebath_tools_v1_tools_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1333,7 +1795,7 @@ func (x *TurnRequest) String() string {
 func (*TurnRequest) ProtoMessage() {}
 
 func (x *TurnRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_tools_v1_tools_proto_msgTypes[15]
+	mi := &file_icebath_tools_v1_tools_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1346,7 +1808,7 @@ func (x *TurnRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TurnRequest.ProtoReflect.Descriptor instead.
 func (*TurnRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_tools_v1_tools_proto_rawDescGZIP(), []int{15}
+	return file_icebath_tools_v1_tools_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *TurnRequest) GetProfile() string {
@@ -1383,7 +1845,7 @@ type TurnResponse struct {
 
 func (x *TurnResponse) Reset() {
 	*x = TurnResponse{}
-	mi := &file_icebath_tools_v1_tools_proto_msgTypes[16]
+	mi := &file_icebath_tools_v1_tools_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1395,7 +1857,7 @@ func (x *TurnResponse) String() string {
 func (*TurnResponse) ProtoMessage() {}
 
 func (x *TurnResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_tools_v1_tools_proto_msgTypes[16]
+	mi := &file_icebath_tools_v1_tools_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1408,7 +1870,7 @@ func (x *TurnResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TurnResponse.ProtoReflect.Descriptor instead.
 func (*TurnResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_tools_v1_tools_proto_rawDescGZIP(), []int{16}
+	return file_icebath_tools_v1_tools_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *TurnResponse) GetSaid() string {
@@ -1477,23 +1939,33 @@ const file_icebath_tools_v1_tools_proto_rawDesc = "" +
 	"\x05reset\x18\x06 \x01(\bR\x05resetB\a\n" +
 	"\x05_base\"%\n" +
 	"\x0fArrangeResponse\x12\x12\n" +
-	"\x04said\x18\x01 \x01(\tR\x04said\"\xda\x02\n" +
+	"\x04said\x18\x01 \x01(\tR\x04said\"\xc5\x02\n" +
+	"\vToolDisplay\x12.\n" +
+	"\x04icon\x18\x01 \x01(\x0e2\x1a.icebath.tools.v1.ToolIconR\x04icon\x12\x14\n" +
+	"\x05emoji\x18\x02 \x01(\tR\x05emoji\x12\x14\n" +
+	"\x05badge\x18\x03 \x01(\tR\x05badge\x12;\n" +
+	"\tview_kind\x18\x04 \x01(\x0e2\x1e.icebath.tools.v1.ToolViewKindR\bviewKind\x12\x1b\n" +
+	"\tview_hint\x18\x05 \x01(\tR\bviewHint\x12\x1f\n" +
+	"\vsubject_arg\x18\x06 \x01(\tR\n" +
+	"subjectArg\x12\x19\n" +
+	"\bline_arg\x18\a \x01(\tR\alineArg\x12\x1f\n" +
+	"\vlatest_only\x18\b \x01(\bR\n" +
+	"latestOnly\x12#\n" +
+	"\rcarries_tasks\x18\t \x01(\bR\fcarriesTasks\"\xf8\x02\n" +
 	"\x04Tool\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x18\n" +
 	"\atoolset\x18\x02 \x01(\tR\atoolset\x12 \n" +
 	"\vdescription\x18\x03 \x01(\tR\vdescription\x12\x1c\n" +
 	"\tavailable\x18\x04 \x01(\bR\tavailable\x12\x14\n" +
-	"\x05title\x18\x05 \x01(\tR\x05title\x12\x12\n" +
-	"\x04icon\x18\x06 \x01(\tR\x04icon\x12\x18\n" +
-	"\asubject\x18\a \x01(\tR\asubject\x12\x1a\n" +
+	"\x05title\x18\x05 \x01(\tR\x05title\x12\x1a\n" +
 	"\bdisabled\x18\b \x01(\bR\bdisabled\x12\x14\n" +
 	"\x05about\x18\t \x01(\tR\x05about\x12\x14\n" +
 	"\x05group\x18\n" +
 	" \x01(\tR\x05group\x12\x14\n" +
-	"\x05lacks\x18\v \x01(\tR\x05lacks\x12\x12\n" +
-	"\x04view\x18\f \x01(\tR\x04view\x12\x16\n" +
+	"\x05lacks\x18\v \x01(\tR\x05lacks\x12\x16\n" +
 	"\x06search\x18\r \x01(\tR\x06search\x12\x16\n" +
-	"\x06tokens\x18\x0e \x01(\x05R\x06tokens\"\xab\x01\n" +
+	"\x06tokens\x18\x0e \x01(\x05R\x06tokens\x127\n" +
+	"\adisplay\x18\x0f \x01(\v2\x1d.icebath.tools.v1.ToolDisplayR\adisplayJ\x04\b\x06\x10\aJ\x04\b\a\x10\bJ\x04\b\f\x10\rR\x04iconR\asubjectR\x04view\"\xab\x01\n" +
 	"\tSearching\x12\x12\n" +
 	"\x04when\x18\x01 \x01(\tR\x04when\x12\x0e\n" +
 	"\x02on\x18\x02 \x01(\bR\x02on\x12\x14\n" +
@@ -1504,19 +1976,33 @@ const file_icebath_tools_v1_tools_proto_rawDesc = "" +
 	"\alisting\x18\a \x01(\tR\alisting\"/\n" +
 	"\aBlocked\x12\x12\n" +
 	"\x04tool\x18\x01 \x01(\tR\x04tool\x12\x10\n" +
-	"\x03why\x18\x02 \x01(\tR\x03why\"\x86\x02\n" +
+	"\x03why\x18\x02 \x01(\tR\x03why\"\xaa\x01\n" +
+	"\tGroupLink\x12%\n" +
+	"\x0econfig_section\x18\x01 \x01(\tR\rconfigSection\x12\x1f\n" +
+	"\vresource_id\x18\x02 \x01(\tR\n" +
+	"resourceId\x12\x14\n" +
+	"\x05label\x18\x03 \x01(\tR\x05label\x12\x1a\n" +
+	"\bguidance\x18\x04 \x01(\tR\bguidance\x12#\n" +
+	"\rslash_command\x18\x05 \x01(\tR\fslashCommand\"4\n" +
+	"\n" +
+	"SectionRef\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05title\x18\x02 \x01(\tR\x05title\"\xd9\x03\n" +
 	"\x05Group\x12\x14\n" +
 	"\x05title\x18\x01 \x01(\tR\x05title\x12\x14\n" +
 	"\x05state\x18\x02 \x01(\tR\x05state\x12\x12\n" +
 	"\x04note\x18\x03 \x01(\tR\x04note\x123\n" +
-	"\ablocked\x18\x04 \x03(\v2\x19.icebath.tools.v1.BlockedR\ablocked\x12\x1a\n" +
-	"\bsections\x18\x05 \x03(\tR\bsections\x12\x12\n" +
-	"\x04area\x18\x06 \x01(\tR\x04area\x12\x14\n" +
-	"\x05opens\x18\a \x01(\tR\x05opens\x12\x1c\n" +
-	"\telsewhere\x18\b \x01(\bR\telsewhere\x12\x14\n" +
+	"\ablocked\x18\x04 \x03(\v2\x19.icebath.tools.v1.BlockedR\ablocked\x12\x14\n" +
 	"\x05total\x18\t \x01(\x05R\x05total\x12\x0e\n" +
 	"\x02on\x18\n" +
-	" \x01(\x05R\x02on\"L\n" +
+	" \x01(\x05R\x02on\x12A\n" +
+	"\n" +
+	"management\x18\v \x01(\x0e2!.icebath.tools.v1.GroupManagementR\n" +
+	"management\x12#\n" +
+	"\rmanaged_state\x18\f \x01(\tR\fmanagedState\x12!\n" +
+	"\fmanaged_note\x18\r \x01(\tR\vmanagedNote\x12/\n" +
+	"\x04link\x18\x0e \x01(\v2\x1b.icebath.tools.v1.GroupLinkR\x04link\x12?\n" +
+	"\fsection_refs\x18\x0f \x03(\v2\x1c.icebath.tools.v1.SectionRefR\vsectionRefsJ\x04\b\x05\x10\x06J\x04\b\x06\x10\aJ\x04\b\a\x10\bJ\x04\b\b\x10\tR\bsectionsR\x04areaR\x05opensR\telsewhere\"L\n" +
 	"\vListRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x19\n" +
 	"\x05place\x18\x02 \x01(\tH\x00R\x05place\x88\x01\x01B\b\n" +
@@ -1551,7 +2037,42 @@ const file_icebath_tools_v1_tools_proto_rawDesc = "" +
 	"\fTurnResponse\x12\x12\n" +
 	"\x04said\x18\x01 \x01(\tR\x04said\x12\x16\n" +
 	"\x06turned\x18\x02 \x03(\tR\x06turned\x12\x18\n" +
-	"\aunknown\x18\x03 \x03(\tR\aunknown2\xb8\x02\n" +
+	"\aunknown\x18\x03 \x03(\tR\aunknown*\xc8\x02\n" +
+	"\bToolIcon\x12\x19\n" +
+	"\x15TOOL_ICON_UNSPECIFIED\x10\x00\x12\x12\n" +
+	"\x0eTOOL_ICON_READ\x10\x01\x12\x13\n" +
+	"\x0fTOOL_ICON_WRITE\x10\x02\x12\x12\n" +
+	"\x0eTOOL_ICON_EDIT\x10\x03\x12\x12\n" +
+	"\x0eTOOL_ICON_FIND\x10\x04\x12\x14\n" +
+	"\x10TOOL_ICON_SEARCH\x10\x05\x12\x13\n" +
+	"\x0fTOOL_ICON_SHELL\x10\x06\x12\x14\n" +
+	"\x10TOOL_ICON_OUTPUT\x10\a\x12\x12\n" +
+	"\x0eTOOL_ICON_KILL\x10\b\x12\x13\n" +
+	"\x0fTOOL_ICON_FETCH\x10\t\x12\x13\n" +
+	"\x0fTOOL_ICON_AGENT\x10\n" +
+	"\x12\x14\n" +
+	"\x10TOOL_ICON_RECORD\x10\v\x12\x12\n" +
+	"\x0eTOOL_ICON_PLAN\x10\f\x12\x14\n" +
+	"\x10TOOL_ICON_SERVER\x10\r\x12\x11\n" +
+	"\rTOOL_ICON_ASK\x10\x0e*\x81\x03\n" +
+	"\fToolViewKind\x12\x1e\n" +
+	"\x1aTOOL_VIEW_KIND_UNSPECIFIED\x10\x00\x12\x17\n" +
+	"\x13TOOL_VIEW_KIND_DIFF\x10\x01\x12\x1b\n" +
+	"\x17TOOL_VIEW_KIND_TERMINAL\x10\x02\x12!\n" +
+	"\x1dTOOL_VIEW_KIND_CONTENT_BLOCKS\x10\x03\x12\x1e\n" +
+	"\x1aTOOL_VIEW_KIND_MEDIA_IMAGE\x10\x04\x12\x1e\n" +
+	"\x1aTOOL_VIEW_KIND_MEDIA_VIDEO\x10\x05\x12\x1c\n" +
+	"\x18TOOL_VIEW_KIND_TASK_LIST\x10\x06\x12!\n" +
+	"\x1dTOOL_VIEW_KIND_SEARCH_RESULTS\x10\a\x12\x1e\n" +
+	"\x1aTOOL_VIEW_KIND_CONNECTIONS\x10\b\x12\x1d\n" +
+	"\x19TOOL_VIEW_KIND_DELEGATION\x10\t\x12\x1a\n" +
+	"\x16TOOL_VIEW_KIND_CLARIFY\x10\n" +
+	"\x12\x1c\n" +
+	"\x18TOOL_VIEW_KIND_FILE_READ\x10\v*o\n" +
+	"\x0fGroupManagement\x12 \n" +
+	"\x1cGROUP_MANAGEMENT_UNSPECIFIED\x10\x00\x12\x1b\n" +
+	"\x17GROUP_MANAGEMENT_INLINE\x10\x01\x12\x1d\n" +
+	"\x19GROUP_MANAGEMENT_EXTERNAL\x10\x022\xb8\x02\n" +
 	"\vToolService\x12E\n" +
 	"\x04List\x12\x1d.icebath.tools.v1.ListRequest\x1a\x1e.icebath.tools.v1.ListResponse\x12E\n" +
 	"\x04Turn\x12\x1d.icebath.tools.v1.TurnRequest\x1a\x1e.icebath.tools.v1.TurnResponse\x12K\n" +
@@ -1572,49 +2093,62 @@ func file_icebath_tools_v1_tools_proto_rawDescGZIP() []byte {
 	return file_icebath_tools_v1_tools_proto_rawDescData
 }
 
-var file_icebath_tools_v1_tools_proto_msgTypes = make([]protoimpl.MessageInfo, 17)
+var file_icebath_tools_v1_tools_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
+var file_icebath_tools_v1_tools_proto_msgTypes = make([]protoimpl.MessageInfo, 20)
 var file_icebath_tools_v1_tools_proto_goTypes = []any{
-	(*Set)(nil),             // 0: icebath.tools.v1.Set
-	(*Reached)(nil),         // 1: icebath.tools.v1.Reached
-	(*Place)(nil),           // 2: icebath.tools.v1.Place
-	(*ArrangeRequest)(nil),  // 3: icebath.tools.v1.ArrangeRequest
-	(*ArrangeResponse)(nil), // 4: icebath.tools.v1.ArrangeResponse
-	(*Tool)(nil),            // 5: icebath.tools.v1.Tool
-	(*Searching)(nil),       // 6: icebath.tools.v1.Searching
-	(*Blocked)(nil),         // 7: icebath.tools.v1.Blocked
-	(*Group)(nil),           // 8: icebath.tools.v1.Group
-	(*ListRequest)(nil),     // 9: icebath.tools.v1.ListRequest
-	(*ListResponse)(nil),    // 10: icebath.tools.v1.ListResponse
-	(*SearchRequest)(nil),   // 11: icebath.tools.v1.SearchRequest
-	(*Found)(nil),           // 12: icebath.tools.v1.Found
-	(*Answer)(nil),          // 13: icebath.tools.v1.Answer
-	(*SearchResponse)(nil),  // 14: icebath.tools.v1.SearchResponse
-	(*TurnRequest)(nil),     // 15: icebath.tools.v1.TurnRequest
-	(*TurnResponse)(nil),    // 16: icebath.tools.v1.TurnResponse
+	(ToolIcon)(0),           // 0: icebath.tools.v1.ToolIcon
+	(ToolViewKind)(0),       // 1: icebath.tools.v1.ToolViewKind
+	(GroupManagement)(0),    // 2: icebath.tools.v1.GroupManagement
+	(*Set)(nil),             // 3: icebath.tools.v1.Set
+	(*Reached)(nil),         // 4: icebath.tools.v1.Reached
+	(*Place)(nil),           // 5: icebath.tools.v1.Place
+	(*ArrangeRequest)(nil),  // 6: icebath.tools.v1.ArrangeRequest
+	(*ArrangeResponse)(nil), // 7: icebath.tools.v1.ArrangeResponse
+	(*ToolDisplay)(nil),     // 8: icebath.tools.v1.ToolDisplay
+	(*Tool)(nil),            // 9: icebath.tools.v1.Tool
+	(*Searching)(nil),       // 10: icebath.tools.v1.Searching
+	(*Blocked)(nil),         // 11: icebath.tools.v1.Blocked
+	(*GroupLink)(nil),       // 12: icebath.tools.v1.GroupLink
+	(*SectionRef)(nil),      // 13: icebath.tools.v1.SectionRef
+	(*Group)(nil),           // 14: icebath.tools.v1.Group
+	(*ListRequest)(nil),     // 15: icebath.tools.v1.ListRequest
+	(*ListResponse)(nil),    // 16: icebath.tools.v1.ListResponse
+	(*SearchRequest)(nil),   // 17: icebath.tools.v1.SearchRequest
+	(*Found)(nil),           // 18: icebath.tools.v1.Found
+	(*Answer)(nil),          // 19: icebath.tools.v1.Answer
+	(*SearchResponse)(nil),  // 20: icebath.tools.v1.SearchResponse
+	(*TurnRequest)(nil),     // 21: icebath.tools.v1.TurnRequest
+	(*TurnResponse)(nil),    // 22: icebath.tools.v1.TurnResponse
 }
 var file_icebath_tools_v1_tools_proto_depIdxs = []int32{
-	1,  // 0: icebath.tools.v1.Place.tools:type_name -> icebath.tools.v1.Reached
-	7,  // 1: icebath.tools.v1.Group.blocked:type_name -> icebath.tools.v1.Blocked
-	5,  // 2: icebath.tools.v1.ListResponse.tools:type_name -> icebath.tools.v1.Tool
-	8,  // 3: icebath.tools.v1.ListResponse.groups:type_name -> icebath.tools.v1.Group
-	6,  // 4: icebath.tools.v1.ListResponse.searching:type_name -> icebath.tools.v1.Searching
-	0,  // 5: icebath.tools.v1.ListResponse.sets:type_name -> icebath.tools.v1.Set
-	2,  // 6: icebath.tools.v1.ListResponse.places:type_name -> icebath.tools.v1.Place
-	12, // 7: icebath.tools.v1.Answer.tools:type_name -> icebath.tools.v1.Found
-	13, // 8: icebath.tools.v1.SearchResponse.answers:type_name -> icebath.tools.v1.Answer
-	9,  // 9: icebath.tools.v1.ToolService.List:input_type -> icebath.tools.v1.ListRequest
-	15, // 10: icebath.tools.v1.ToolService.Turn:input_type -> icebath.tools.v1.TurnRequest
-	11, // 11: icebath.tools.v1.ToolService.Search:input_type -> icebath.tools.v1.SearchRequest
-	3,  // 12: icebath.tools.v1.ToolService.Arrange:input_type -> icebath.tools.v1.ArrangeRequest
-	10, // 13: icebath.tools.v1.ToolService.List:output_type -> icebath.tools.v1.ListResponse
-	16, // 14: icebath.tools.v1.ToolService.Turn:output_type -> icebath.tools.v1.TurnResponse
-	14, // 15: icebath.tools.v1.ToolService.Search:output_type -> icebath.tools.v1.SearchResponse
-	4,  // 16: icebath.tools.v1.ToolService.Arrange:output_type -> icebath.tools.v1.ArrangeResponse
-	13, // [13:17] is the sub-list for method output_type
-	9,  // [9:13] is the sub-list for method input_type
-	9,  // [9:9] is the sub-list for extension type_name
-	9,  // [9:9] is the sub-list for extension extendee
-	0,  // [0:9] is the sub-list for field type_name
+	4,  // 0: icebath.tools.v1.Place.tools:type_name -> icebath.tools.v1.Reached
+	0,  // 1: icebath.tools.v1.ToolDisplay.icon:type_name -> icebath.tools.v1.ToolIcon
+	1,  // 2: icebath.tools.v1.ToolDisplay.view_kind:type_name -> icebath.tools.v1.ToolViewKind
+	8,  // 3: icebath.tools.v1.Tool.display:type_name -> icebath.tools.v1.ToolDisplay
+	11, // 4: icebath.tools.v1.Group.blocked:type_name -> icebath.tools.v1.Blocked
+	2,  // 5: icebath.tools.v1.Group.management:type_name -> icebath.tools.v1.GroupManagement
+	12, // 6: icebath.tools.v1.Group.link:type_name -> icebath.tools.v1.GroupLink
+	13, // 7: icebath.tools.v1.Group.section_refs:type_name -> icebath.tools.v1.SectionRef
+	9,  // 8: icebath.tools.v1.ListResponse.tools:type_name -> icebath.tools.v1.Tool
+	14, // 9: icebath.tools.v1.ListResponse.groups:type_name -> icebath.tools.v1.Group
+	10, // 10: icebath.tools.v1.ListResponse.searching:type_name -> icebath.tools.v1.Searching
+	3,  // 11: icebath.tools.v1.ListResponse.sets:type_name -> icebath.tools.v1.Set
+	5,  // 12: icebath.tools.v1.ListResponse.places:type_name -> icebath.tools.v1.Place
+	18, // 13: icebath.tools.v1.Answer.tools:type_name -> icebath.tools.v1.Found
+	19, // 14: icebath.tools.v1.SearchResponse.answers:type_name -> icebath.tools.v1.Answer
+	15, // 15: icebath.tools.v1.ToolService.List:input_type -> icebath.tools.v1.ListRequest
+	21, // 16: icebath.tools.v1.ToolService.Turn:input_type -> icebath.tools.v1.TurnRequest
+	17, // 17: icebath.tools.v1.ToolService.Search:input_type -> icebath.tools.v1.SearchRequest
+	6,  // 18: icebath.tools.v1.ToolService.Arrange:input_type -> icebath.tools.v1.ArrangeRequest
+	16, // 19: icebath.tools.v1.ToolService.List:output_type -> icebath.tools.v1.ListResponse
+	22, // 20: icebath.tools.v1.ToolService.Turn:output_type -> icebath.tools.v1.TurnResponse
+	20, // 21: icebath.tools.v1.ToolService.Search:output_type -> icebath.tools.v1.SearchResponse
+	7,  // 22: icebath.tools.v1.ToolService.Arrange:output_type -> icebath.tools.v1.ArrangeResponse
+	19, // [19:23] is the sub-list for method output_type
+	15, // [15:19] is the sub-list for method input_type
+	15, // [15:15] is the sub-list for extension type_name
+	15, // [15:15] is the sub-list for extension extendee
+	0,  // [0:15] is the sub-list for field type_name
 }
 
 func init() { file_icebath_tools_v1_tools_proto_init() }
@@ -1623,19 +2157,20 @@ func file_icebath_tools_v1_tools_proto_init() {
 		return
 	}
 	file_icebath_tools_v1_tools_proto_msgTypes[3].OneofWrappers = []any{}
-	file_icebath_tools_v1_tools_proto_msgTypes[9].OneofWrappers = []any{}
+	file_icebath_tools_v1_tools_proto_msgTypes[12].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_icebath_tools_v1_tools_proto_rawDesc), len(file_icebath_tools_v1_tools_proto_rawDesc)),
-			NumEnums:      0,
-			NumMessages:   17,
+			NumEnums:      3,
+			NumMessages:   20,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
 		GoTypes:           file_icebath_tools_v1_tools_proto_goTypes,
 		DependencyIndexes: file_icebath_tools_v1_tools_proto_depIdxs,
+		EnumInfos:         file_icebath_tools_v1_tools_proto_enumTypes,
 		MessageInfos:      file_icebath_tools_v1_tools_proto_msgTypes,
 	}.Build()
 	File_icebath_tools_v1_tools_proto = out.File

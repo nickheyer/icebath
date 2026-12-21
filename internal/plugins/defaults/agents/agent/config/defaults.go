@@ -74,15 +74,27 @@ func (s sections) agent(values *config.Config) config.Section {
 		Settings: []config.Setting{
 			{Key: Provider, Title: "Provider", About: "Default provider for new sessions.",
 				Help: "Leave empty to use the first provider with available credentials.", Default: "", Empty: true,
-				Picks: providerconfig.PickProvider, Custom: true, Apply: config.NewSessions, Options: providers},
+				Picks: providerconfig.PickProvider, Custom: true, Apply: config.NewSessions, Options: providers,
+				Domain: &config.Domain{
+					Domain:  "model",
+					Service: "icebath.provider.v1.ProviderService",
+					RPCs:    []string{"List", "Specs", "Models", "Guard", "Allow", "SetPrimary"},
+					Label:   "Model",
+				}},
 			{Key: Model, Title: "Model", About: "Default model for new sessions.", Help: "Leave empty to use the provider's default model.",
-				Default: "", Empty: true, Picks: providerconfig.PickModel, Custom: true, Apply: config.NewSessions},
+				Default: "", Empty: true, Picks: providerconfig.PickModel, Custom: true, Apply: config.NewSessions,
+				Domain: &config.Domain{
+					Domain:  "model",
+					Service: "icebath.provider.v1.ProviderService",
+					RPCs:    []string{"List", "Models", "Guard", "Allow", "SetPrimary"},
+					Label:   "Model",
+				}},
 			{Key: ChatModel, Title: "Chat model", About: "Model selected by the chat app's rules.", Default: "",
 				Internal: true},
 			{Key: ModelOnce, Title: "Next-reply model", About: "Use for the next reply, then return to the session model.",
 				Default: "", Internal: true},
 			{Key: SaveSwitches, Title: "Save model switches", About: "Use the selected model for new sessions too.",
-				Help: "Choose whether a model applies to this session, new sessions too, or just the next reply. A profile without a model always saves its first choice.", Default: false, Advanced: true},
+				Help: "Choose whether a model applies to this session, new sessions too, or just the next reply. A profile without a model always saves the first choice.", Default: false, Advanced: true},
 			{Key: ReasoningEffort, Title: "Reasoning effort", About: "How much the model thinks before it answers.",
 				Help: "Leave empty to use the model's default.", Default: "", Empty: true, Picks: auxiliaryconfig.PickEffort, Apply: config.NewSessions,
 				Options: provider.EffortChoices},
@@ -101,22 +113,23 @@ func (s sections) agent(values *config.Config) config.Section {
 				Apply: config.NewSessions, Options: BusyChoices},
 			{Key: BusyChatMode, Title: "Chat while busy", About: "How to handle chat app messages sent during a reply.",
 				Default: "", Empty: true, Follows: BusyInputMode, Options: BusyChoices, Advanced: true},
-			{Key: OrphanEndGrace, Title: "Vanished window delay", About: "Time before a session whose window vanished without closing it is ended.",
-				Help: "Its replies and background work finish first, and it can still be resumed. A window that returns sooner keeps it open. " +
-					"Zero never ends it.", Default: 5 * time.Minute, Empty: true, Min: config.Bound(0), Advanced: true},
+			{Key: OrphanEndGrace, Title: "Orphaned session delay", About: "Time before a disconnected session ends automatically.",
+				Help: "Stops orphaned sessions after an abrupt client exit.", Default: 5 * time.Minute, Empty: true, Min: config.Bound(0), Advanced: true},
 			{Key: Thinking, Title: "Reasoning display", About: "How to display model reasoning.", Default: ThinkingFolded,
-				Options: config.Options(
+				Scope: config.ScopeClient, Options: config.Options(
 					config.Option{Value: ThinkingHidden, Title: "Hidden"},
-					config.Option{Value: ThinkingFolded, Title: "Collapsed", About: "Click to expand"},
+					config.Option{Value: ThinkingFolded, Title: "Collapsed", About: "Collapsed with a summary and expandable on demand"},
 					config.Option{Value: ThinkingOpen, Title: "Expanded"},
 				)},
 			{Key: ShowCommentary, Title: "Show commentary", About: "Show the notes a model writes between steps in the transcript.",
 				Help: "When off, those notes stay part of the model's reasoning.", Default: true},
-			{Key: QuietWarnings, Title: "Hide warnings in windows", About: "Keep background warnings out of windows, though the agent still reads them.",
+			{Key: QuietWarnings, Title: "Hide background warnings", About: "Hide background warnings from the session view while the agent still reads them.",
 				Help: "The reply the agent gives to such a warning is hidden with it.", Default: false, Apply: config.NextMessage},
-			{Key: Splash, Title: "Splash", About: "Show the backdrop when a new session opens.", Default: false},
+			{Key: Splash, Title: "Splash", About: "Show the backdrop when a new session opens.", Default: false,
+				Clients: []string{config.ClientTUI}},
 			{Key: TurnSummary, Title: "Reply summary", About: "Show a summary of actions and elapsed time after each reply.",
-				Help: "Includes edits, commands, reads, searches, elapsed time, tokens and cost. Appears when a reply uses tools or takes at least 2 seconds.", Default: true, Advanced: true},
+				Help:    "Includes edits, commands, reads, searches, elapsed time, tokens and cost. Appears when a reply uses tools or takes at least 2 seconds.",
+				Default: true, Advanced: true, Scope: config.ScopeClient},
 			{Key: FailedEdits, Title: "Report failed edits", About: "List failed file edits below the final answer.",
 				Help: "Visible to you and in chat apps. Excludes files later edited successfully or changed since the failure. Not sent to the model.", Default: true, Apply: config.NextMessage, Advanced: true},
 			{Key: ExplainEndings, Title: "Explain incomplete replies", About: "Explain why a reply ended without an answer and how to continue.",
@@ -129,6 +142,12 @@ func (s sections) agent(values *config.Config) config.Section {
 				Apply: config.NextMessage, Advanced: true},
 			{Key: Aliases, Title: "Model shortcuts", About: "Short names you can use in place of a model's full name.",
 				Help: "Type a shortcut after /model.", Default: map[string]any{}, Custom: true,
+				Domain: &config.Domain{
+					Domain:  "agent.aliases",
+					Service: "icebath.plugins.agent.v1.AgentService",
+					RPCs:    []string{"Aliases", "SaveAlias", "RemoveAlias"},
+					Label:   "Model shortcuts",
+				},
 				Entry: &config.Entry{Noun: "shortcut", Name: "Shortcut name", Fields: []config.Setting{
 					{Key: "model", Title: "Model", About: "Model selected by this shortcut.", Default: "", Picks: providerconfig.PickModel, Need: true},
 					{Key: "provider", Title: "Provider", About: "The provider that runs the model.", Help: "Leave empty to use the active provider.", Default: "", Empty: true,
@@ -142,6 +161,12 @@ func (s sections) agent(values *config.Config) config.Section {
 				}}},
 			{Key: QuickCommands, Title: "Quick commands", About: "Custom slash commands that run shell commands or other slash commands.",
 				Help: "Run with /name. Shell output is displayed without being sent to the model.", Default: map[string]any{}, Custom: true,
+				Domain: &config.Domain{
+					Domain:  "agent.quick_commands",
+					Service: "icebath.plugins.agent.v1.AgentService",
+					RPCs:    []string{"QuickCommands", "SaveQuickCommand", "RemoveQuickCommand"},
+					Label:   "Quick commands",
+				},
 				Entry: &config.Entry{Noun: "quick command", Name: "Command name", Fields: []config.Setting{
 					{Key: "type", Title: "Kind", About: "The command's action.", Default: QuickExec, Options: config.Options(
 						config.Option{Value: QuickExec, Title: "Shell command", About: "Runs a shell command and shows the output"},
@@ -273,7 +298,14 @@ func prompt(personalities, apps func() []config.Option) config.Section {
 			{Key: Personality, Title: "Personality", About: "Personality used for replies.", Default: "", Empty: true,
 				Slash: "personality", Apply: config.NewSessions, Options: personalities},
 			{Key: Personalities, Title: "Custom personalities", About: "Named personalities you can select.", Default: map[string]any{},
-				Custom: true, Entry: &config.Entry{Noun: "personality", Name: "Personality name", Fields: []config.Setting{
+				Custom: true,
+				Domain: &config.Domain{
+					Domain:  "agent.personalities",
+					Service: "icebath.plugins.agent.v1.AgentService",
+					RPCs:    []string{"Personalities", "SavePersonality", "RemovePersonality"},
+					Label:   "Personalities",
+				},
+				Entry: &config.Entry{Noun: "personality", Name: "Personality name", Fields: []config.Setting{
 					{Key: "description", Title: "Description", About: "Short description shown in the personality picker.", Default: ""},
 					{Key: "system_prompt", Title: "Instructions", About: "Instructions defining the agent's role and behavior.", Default: ""},
 					{Key: "tone", Title: "Tone", About: "The agent's tone.", Default: ""},
@@ -330,10 +362,10 @@ func prompt(personalities, apps func() []config.Option) config.Section {
 	}
 }
 
-// Apps returns the built-in icebath clients that receive platform-specific formatting guidance.
+// Apps returns the built-in icebath clients that receive client-specific formatting guidance.
 func Apps() []config.Option {
 	return []config.Option{
-		{Value: "tui", Title: "This app", About: "The terminal app"},
+		{Value: "tui", Title: "Terminal app", About: "The terminal interface"},
 		{Value: "cli", Title: "Command line", About: "Sessions run from the command line"},
 		{Value: "cron", Title: "Jobs", About: "Unattended scheduled jobs"},
 		{Value: "api_server", Title: "API server", About: "Apps that reach icebath through the API"},
@@ -422,7 +454,7 @@ func (s sections) mixtures(values *config.Config) config.Section {
 		Order:  25,
 		Settings: []config.Setting{
 			{Key: MixtureActive, Title: "Mixture", About: "Default mixture for replies.",
-				Help: "Override in This session, or use /moa for a single message.", Default: "",
+				Help: "Pick a preset in session settings or here.", Default: "",
 				Empty: true, Apply: config.NewSessions, Options: mixtureChoices(values, MixtureActive)},
 			{Key: MixtureDefault, Title: "Default", About: "Default mixture for /moa.",
 				Help: "Leave empty to use the first mixture that is on and has an acting model.", Default: "", Empty: true,

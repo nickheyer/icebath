@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
+	"go.yaml.in/yaml/v3"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	configapp "github.com/nickheyer/icebath/v2/internal/config/app"
@@ -25,8 +27,6 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
-	"go.yaml.in/yaml/v3"
-	"google.golang.org/protobuf/proto"
 )
 
 // wakeRow represents a row on the Wake word page.
@@ -188,7 +188,8 @@ func (p *page) wakePage() tea.Cmd {
 				case row.setting != nil:
 					return p.options.Reset(l, row.setting)
 				case row.phrase && p.ownPhrase() != "":
-					return p.write("Reset wake phrase to default.", map[string]any{speechconfig.WakePhrase: nil})
+					empty := ""
+					return p.setWake(nil, &empty, "Reset wake phrase to default.")
 				}
 				return nil
 			},
@@ -304,6 +305,32 @@ func (p *page) shownPhrase() string {
 	return p.voice.GetWake().GetPhrase()
 }
 
+// setWake updates wake_word.provider, wake_word.phrase, or both through SpeechService.SetWake and notifies listeners.
+func (p *page) setWake(provider, phrase *string, note string) tea.Cmd {
+	p.hub.Busy("Saving...")
+	return tui.Call(p.hub, func() (*speechv1.SetWakeResponse, error) {
+		return p.service.SetWake(p.kit.Env.Ctx, &speechv1.SetWakeRequest{
+			Profile:  p.profile,
+			Provider: provider,
+			Phrase:   phrase,
+		})
+	}, func(reply *speechv1.SetWakeResponse) tea.Cmd {
+		changed := map[string]any{}
+		if provider != nil {
+			changed[speechconfig.WakeProvider] = reply.GetProvider()
+		}
+		if phrase != nil {
+			// The server stores the phrase in its own spelling, which is the one listeners are told.
+			if *phrase == "" {
+				changed[speechconfig.WakePhrase] = nil
+			} else {
+				changed[speechconfig.WakePhrase] = reply.GetPhrase()
+			}
+		}
+		return tea.Batch(p.hub.Done(note), p.load(nil), p.follow(changed))
+	})
+}
+
 // askPhrase prompts for a custom wake phrase; an empty value restores the default.
 func (p *page) askPhrase() tea.Cmd {
 	help := "Leave empty for hey icebath, or hey <profile> when Routing is enabled."
@@ -315,11 +342,10 @@ func (p *page) askPhrase() tea.Cmd {
 		Done: func(_ *cards.Form, values map[string]string) tea.Cmd {
 			text := strings.ToLower(strs.Line(values["value"]))
 			note := "Reset wake phrase to default."
-			var value any
 			if text != "" {
-				note, value = "Wake phrase set to “"+text+"”.", text
+				note = "Wake phrase set to “" + text + "”."
 			}
-			return tea.Batch(p.hub.Close(form), p.write(note, map[string]any{speechconfig.WakePhrase: value}))
+			return tea.Batch(p.hub.Close(form), p.setWake(nil, &text, note))
 		},
 	})
 	return p.hub.Push(form)
@@ -402,10 +428,11 @@ func (p *page) listenersPage(open string) tea.Cmd {
 					}
 					return nil
 				case row.auto:
-					return p.write("Wake word now uses automatic listener selection.",
-						map[string]any{speechconfig.WakeProvider: speechconfig.AutoWake})
+					engine := speechconfig.AutoWake
+					return p.setWake(&engine, nil, "Wake word now uses automatic listener selection.")
 				case p.listenerUsable(row.engine):
-					return p.write(row.engine.Title+" is now the wake word listener.", map[string]any{speechconfig.WakeProvider: row.engine.Name})
+					engine := row.engine.Name
+					return p.setWake(&engine, nil, row.engine.Title+" is now the wake word listener.")
 				}
 				return p.listenerPage(rows[i].engine)
 			},
@@ -588,7 +615,8 @@ func (p *page) listenerActs(e speech.Engine, s voice.Standing) []step {
 	if auto(w) || speech.Normal(w.GetProvider()) != e.Name {
 		steps = append(steps, step{title: "Use", verb: "use",
 			run: func() tea.Cmd {
-				return p.write(e.Title+" is now the wake word listener.", map[string]any{speechconfig.WakeProvider: e.Name})
+				engine := e.Name
+				return p.setWake(&engine, nil, e.Title+" is now the wake word listener.")
 			}})
 	}
 	switch {

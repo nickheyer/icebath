@@ -53,6 +53,8 @@ type rule struct {
 	database bool
 	mixed    bool
 	title    string
+	// keeper holds the store at this path whole while it is copied or put back, or nil when no Holder declared the path.
+	keeper *keeper
 }
 
 // covers reports whether r matches a prefix of path segments names.
@@ -165,13 +167,18 @@ func (p *part) retired(names []string) bool {
 
 // add registers a Kept rule relative to the part's root directory.
 func (p *part) add(rel string, kept Kept) {
+	p.keep(rel, kept, nil)
+}
+
+// keep registers a Kept rule relative to the part's root directory, whose store k holds whole, or nil when no Holder declared it.
+func (p *part) keep(rel string, kept Kept, k *keeper) {
 	var names []string
 	for _, name := range strings.Split(strings.Trim(path.Clean("/"+filepath.ToSlash(rel)), "/"), "/") {
 		if name != "" {
 			names = append(names, name)
 		}
 	}
-	p.rules = append(p.rules, rule{names: names, kind: kept.Kind, database: kept.Database, mixed: kept.Mixed, title: kept.Title})
+	p.rules = append(p.rules, rule{names: names, kind: kept.Kind, database: kept.Database, mixed: kept.Mixed, title: kept.Title, keeper: k})
 }
 
 // passing reports whether name is an ephemeral lock, PID, socket, partial, temp, restore,
@@ -227,6 +234,10 @@ type member struct {
 	link string
 	size int64
 	mode fs.FileMode
+	// held is the store a Holder keeps whole that the file is in, or nil.
+	held *group
+	// staged is a copy of the file made while its store was held, which the archive reads instead of path, or "".
+	staged string
 }
 
 // plan holds the resolved file list and exclusions for a backup run.
@@ -242,6 +253,15 @@ type plan struct {
 	left      []string
 	skipped   []string
 	oversized bool
+	// why, skip and limit are what the files were listed for, the titles settings leave out, and the size above which a file is
+	// skipped (0 for none), kept so a held store is listed again the same way.
+	why   purpose
+	skip  []string
+	limit int64
+	// groups holds each store a Holder keeps whole found while listing, by key; prior names, by key, the stores the caller of the backup
+	// holds already ("") or could not hold (the reason).
+	groups map[string]*group
+	prior  map[string]string
 }
 
 // named returns deduplicated asked profile names, or all profiles when asked is empty.
@@ -290,26 +310,33 @@ func (b *Backup) buildParts(profiles []string, shared bool) []*part {
 	var out []*part
 	outside := map[string]*part{}
 	applySharedAndOutside := func(cfg *config.Config, own *part, dir string) {
-		for _, kept := range b.Keeps(cfg) {
-			at := fsx.ExpandHome(kept.Path)
-			if !filepath.IsAbs(at) {
-				if kept.Shared {
-					common.add(at, kept)
-				} else if own != nil {
-					own.add(at, kept)
+		for id, registrant := range b.all() {
+			holder, holds := registrant.(Holder)
+			for _, kept := range registrant.Keeps(cfg) {
+				var k *keeper
+				if holds {
+					k = &keeper{holder: holder, id: id, cfg: cfg, kept: kept}
 				}
-				continue
-			}
-			resolved := fsx.Resolved(at)
-			switch {
-			case own != nil && dir != "" && fsx.Within(resolved, dir):
-				rel, _ := filepath.Rel(dir, resolved)
-				own.add(rel, kept)
-			case fsx.Within(resolved, root):
-				rel, _ := filepath.Rel(root, resolved)
-				common.add(rel, kept)
-			default:
-				place(outside, resolved, kept)
+				at := fsx.ExpandHome(kept.Path)
+				if !filepath.IsAbs(at) {
+					if kept.Shared {
+						common.keep(at, kept, k)
+					} else if own != nil {
+						own.keep(at, kept, k)
+					}
+					continue
+				}
+				resolved := fsx.Resolved(at)
+				switch {
+				case own != nil && dir != "" && fsx.Within(resolved, dir):
+					rel, _ := filepath.Rel(dir, resolved)
+					own.keep(rel, kept, k)
+				case fsx.Within(resolved, root):
+					rel, _ := filepath.Rel(root, resolved)
+					common.keep(rel, kept, k)
+				default:
+					place(outside, resolved, kept, k)
+				}
 			}
 		}
 	}
@@ -337,24 +364,24 @@ func (b *Backup) buildParts(profiles []string, shared bool) []*part {
 	return out
 }
 
-// place adds an external path rule into an existing enclosing outside part, or creates a new one.
-func place(outside map[string]*part, at string, kept Kept) {
+// place adds an external path rule, whose store k holds whole (or nil), into an existing enclosing outside part, or creates a new one.
+func place(outside map[string]*part, at string, kept Kept, k *keeper) {
 	for dir, p := range outside {
 		if fsx.Within(at, dir) {
 			rel, _ := filepath.Rel(dir, at)
-			p.add(rel, kept)
+			p.keep(rel, kept, k)
 			return
 		}
 	}
 	p := &part{name: outsideName(at), dir: at}
-	p.add(".", kept)
+	p.keep(".", kept, k)
 	// Merge any existing child outside parts into the new parent part.
 	for dir, inner := range outside {
 		if fsx.Below(dir, at) {
 			rel, _ := filepath.Rel(at, dir)
 			for _, r := range inner.rules {
-				p.rules = append(p.rules, rule{names: append(strings.Split(filepath.ToSlash(rel), "/"), r.names...), kind: r.kind,
-					database: r.database, mixed: r.mixed, title: r.title})
+				r.names = append(strings.Split(filepath.ToSlash(rel), "/"), r.names...)
+				p.rules = append(p.rules, r)
 			}
 			delete(outside, dir)
 		}
@@ -410,12 +437,11 @@ func (b *Backup) plan(parts []*part, why purpose) plan {
 			p.profiles = append(p.profiles, x.profile)
 		}
 	}
-	skip := b.config.GetStringSlice(backupconfig.Skip)
+	p.why, p.skip, p.groups = why, b.config.GetStringSlice(backupconfig.Skip), map[string]*group{}
 	p.secrets = why != archive || b.config.GetBool(backupconfig.Secrets)
 	p.credentials = b.config.Secrets()
-	limit := int64(0)
 	if why == quick {
-		limit = int64(b.config.GetInt(backupconfig.Largest))
+		p.limit = int64(b.config.GetInt(backupconfig.Largest))
 	}
 	left := map[string]bool{}
 	for _, x := range parts {
@@ -426,47 +452,70 @@ func (b *Backup) plan(parts []*part, why purpose) plan {
 		if err == nil && info.Mode()&(fs.ModeSymlink|fs.ModeIrregular) != 0 {
 			if followed := fsx.Resolved(dir); fsx.IsDir(followed) {
 				dir = followed
-				info, err = os.Lstat(dir)
 			}
 		}
-		if err != nil {
-			continue
-		}
-		if !info.IsDir() {
-			if m, ok := p.take(x, nil, dir, info, why, skip, limit, left); ok {
-				m.name = x.name
-				p.members = append(p.members, m)
-			}
-			continue
-		}
-		filepath.WalkDir(dir, func(at string, entry fs.DirEntry, err error) error {
-			if err != nil || at == dir {
-				return nil
-			}
-			rel, err := filepath.Rel(dir, at)
-			if err != nil {
-				return nil
-			}
-			names := strings.Split(filepath.ToSlash(rel), "/")
-			if entry.IsDir() {
-				if slices.Contains(fetched, entry.Name()) || x.barren(names) || x.retired(names) {
-					return filepath.SkipDir
-				}
-				return nil
-			}
-			info, err := entry.Info()
-			if err != nil {
-				return nil
-			}
-			if m, ok := p.take(x, names, at, info, why, skip, limit, left); ok {
-				m.name = x.name + "/" + filepath.ToSlash(rel)
-				p.members = append(p.members, m)
-			}
-			return nil
-		})
+		p.list(x, dir, dir, left)
 	}
 	p.left = slices.Sorted(maps.Keys(left))
 	return p
+}
+
+// list adds to p the members of part x, whose folder is dir, found at from and below it, recording for each the store a Holder keeps
+// whole that it is in.
+func (p *plan) list(x *part, dir, from string, left map[string]bool) {
+	if from == dir {
+		info, err := os.Lstat(dir)
+		if err != nil {
+			return
+		}
+		if !info.IsDir() {
+			if m, ok := p.taking(x, dir, nil, dir, info, left); ok {
+				m.name = x.name
+				p.members = append(p.members, m)
+			}
+			return
+		}
+	}
+	filepath.WalkDir(from, func(at string, entry fs.DirEntry, err error) error {
+		if err != nil || at == dir {
+			return nil
+		}
+		rel, err := filepath.Rel(dir, at)
+		if err != nil {
+			return nil
+		}
+		names := strings.Split(filepath.ToSlash(rel), "/")
+		if entry.IsDir() {
+			if slices.Contains(fetched, entry.Name()) || x.barren(names) || x.retired(names) {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return nil
+		}
+		if m, ok := p.taking(x, dir, names, at, info, left); ok {
+			m.name = x.name + "/" + filepath.ToSlash(rel)
+			p.members = append(p.members, m)
+		}
+		return nil
+	})
+}
+
+// taking is take with p's settings for the file at, the path names in part x whose folder is dir, recording the store a Holder keeps
+// whole that it is in. A file of such a store that is too large to copy is kept with the store rather than in p, since the store is
+// measured again when it is listed under its hold.
+func (p *plan) taking(x *part, dir string, names []string, at string, info fs.FileInfo, left map[string]bool) (member, bool) {
+	h := p.grouped(x, dir, names)
+	skipped, oversized := len(p.skipped), p.oversized
+	m, ok := p.take(x, names, at, info, p.why, p.skip, p.limit, left)
+	if h != nil && len(p.skipped) > skipped {
+		h.skipped, h.oversized = append(h.skipped, p.skipped[skipped:]...), h.oversized || p.oversized && !oversized
+		p.skipped, p.oversized = p.skipped[:skipped], oversized
+	}
+	m.held = h
+	return m, ok
 }
 
 // take evaluates a single file or symlink against part rules and backup filters.

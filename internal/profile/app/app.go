@@ -42,13 +42,15 @@ const (
 	atProfile  = "profile:"
 )
 
-type screens struct{}
-
-func Register(host *app.App) {
-	host.Register(screens{})
+type screens struct {
+	host *app.App
 }
 
-func (screens) Screens(conn *connect.Client) []tui.Screen {
+func Register(host *app.App) {
+	host.Register(screens{host: host})
+}
+
+func (s screens) Screens(conn *connect.Client) []tui.Screen {
 	service := profilev1connect.NewProfileServiceClient(conn)
 	settings := configv1connect.NewConfigServiceClient(conn)
 	return []tui.Screen{
@@ -61,7 +63,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 			Area:  profileconfig.Key,
 			Open: func(kit *tui.Kit, argument string) tea.Cmd {
 				_, target := profile.Split(argument)
-				p := &profiles{kit: kit, service: service, settings: settings}
+				p := &profiles{host: s.host, kit: kit, service: service, settings: settings}
 				return p.open(strings.TrimSpace(target))
 			},
 			Pages: func(kit *tui.Kit, _ string) []tui.Page {
@@ -98,7 +100,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 			Open: func(kit *tui.Kit, argument string) tea.Cmd {
 				at, rest := profile.Split(argument)
 				if name := cmp.Or(strings.TrimSpace(rest), at); name != "" {
-					p := &profiles{kit: kit, service: service, settings: settings}
+					p := &profiles{host: s.host, kit: kit, service: service, settings: settings}
 					return p.use(name)
 				}
 				return kit.Open(Screen, "")
@@ -115,12 +117,15 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 }
 
 type profiles struct {
+	host     *app.App
 	kit      *tui.Kit
 	service  profilev1connect.ProfileServiceClient
 	settings configv1connect.ConfigServiceClient
 	hub      *cards.Hub
 	list     *cards.List
 	rows     []*profilev1.Profile
+	// defaultProfile records the server's canonical default profile name from ListResponse.
+	defaultProfile string
 	// Shell aliases mapped by profile name as reported by the server. Because aliases live in the server's
 	// data directory, they may reside on a different host when attached to a remote server.
 	aliases map[string][]*profilev1.ShellAlias
@@ -304,6 +309,7 @@ func (p *profiles) load(then func() tea.Cmd) tea.Cmd {
 			p.err, p.loaded = err, true
 			if err == nil {
 				p.rows = response.GetProfiles()
+				p.defaultProfile = cmp.Or(response.GetDefaultProfile(), profile.Default)
 			}
 			if err == nil && aliasErr == nil {
 				p.aliases = map[string][]*profilev1.ShellAlias{}
@@ -360,14 +366,14 @@ func (p *profiles) find(name string) *profilev1.Profile {
 	return nil
 }
 
-// active returns the currently active profile, falling back to default.
+// active returns the currently active profile, falling back to the server's default profile.
 func (p *profiles) active() *profilev1.Profile {
 	for _, row := range p.rows {
 		if row.GetActive() {
 			return row
 		}
 	}
-	return p.find(profile.Default)
+	return p.find(cmp.Or(p.defaultProfile, profile.Default))
 }
 
 // point moves the first view's cursor to the profile.
@@ -418,8 +424,17 @@ func (p *profiles) use(name string) tea.Cmd {
 	return tui.Async(func() func() tea.Cmd {
 		ctx := p.kit.Env.Ctx
 		// Abort if active work on the current server blocks switching away.
-		if why := p.kit.Refuses(name, "", "switch"); why != "" {
+		var why string
+		if p.host != nil {
+			why = p.host.CheckSwitch(ctx, name, "", "switch")
+		} else {
+			why = p.kit.Refuses(name, "", "switch")
+		}
+		if why != "" {
 			return func() tea.Cmd { return p.fail(why) }
+		}
+		if ctx.Err() != nil {
+			return func() tea.Cmd { return nil }
 		}
 		used, err := p.service.Switch(ctx, &profilev1.SwitchRequest{Name: name})
 		var values map[string]string
@@ -463,7 +478,7 @@ func (p *profiles) startup(row *profilev1.Profile) tea.Cmd {
 	case row.GetSticky() && row.GetDefault():
 		return p.hub.Say("New terminals use the default profile unless another startup profile is selected.", cards.NoteInfo)
 	case row.GetSticky():
-		name = profile.Default
+		name = cmp.Or(p.defaultProfile, profile.Default)
 	}
 	p.hub.Busy("Saving...")
 	return tui.Call(p.hub, func() (*profilev1.SetOpeningResponse, error) {

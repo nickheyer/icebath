@@ -63,6 +63,8 @@ message AttendResponse {
     // True if the profile was deleted; the terminal falls back to the default profile.
     bool deleted = 2;
   }
+  // Permanent default profile name, set when deleted is true.
+  string fallback = 3;
 }
 
 message Profile {
@@ -133,6 +135,10 @@ message ListResponse {
   repeated Unfinished unfinished = 3;
   // Installation that answered, so a client connected to several servers can tell them apart.
   string install_id = 4;
+  // Permanent default profile name.
+  string default_profile = 5;
+  // Sticky opening profile name, or the default profile when no profile is sticky.
+  string opening_profile = 6;
 }
 
 message ShowRequest {

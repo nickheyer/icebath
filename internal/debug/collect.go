@@ -15,8 +15,10 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	debugconfig "github.com/nickheyer/icebath/v2/internal/debug/config"
 	"github.com/nickheyer/icebath/v2/internal/logs"
+	"github.com/nickheyer/icebath/v2/internal/server"
 	"github.com/nickheyer/icebath/v2/internal/status"
 	"github.com/nickheyer/icebath/v2/internal/tools/redact"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/logx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -47,10 +49,19 @@ type Bundle struct {
 	sharing bool
 }
 
+// SharedLogs reports whether a report collected for ctx may hold the shared logs, crash reports and update log outside the profile
+// folder, which hold the records of every profile: for every caller but a connection held to one profile (server.Scoped), as
+// LogsService decides. A command from a chat reaches them for no caller, as /logs reads only the profile's logs there.
+func SharedLogs(ctx context.Context) bool {
+	_, scoped := server.Scoped(ctx)
+	return !scoped
+}
+
 // Collect builds a redacted debug report and optional full-log attachments for cfg, caching the bundle by token. It makes no network
 // call, so a report viewed on this computer never touches a paste service. Each log is read once and masked whole before the report
-// tail and the attachment are cut from it, so a cut never separates a secret from the name that marks it.
-func (d *Debug) Collect(ctx context.Context, cfg *config.Config, lines int, alone bool) Bundle {
+// tail and the attachment are cut from it, so a cut never separates a secret from the name that marks it. Unless shared is set
+// (SharedLogs), the report holds only the logs inside the profile's folder.
+func (d *Debug) Collect(ctx context.Context, cfg *config.Config, lines int, alone, shared bool) Bundle {
 	if lines <= 0 {
 		lines = d.config.GetInt(debugconfig.Lines)
 	}
@@ -62,10 +73,16 @@ func (d *Debug) Collect(ctx context.Context, cfg *config.Config, lines int, alon
 	fmt.Fprintf(&report, "icebath debug report, generated %s, profile %s\n\n", now.Format(time.RFC3339), cfg.Profile())
 	dump := redact.Shared(d.status.Dump(ctx, cfg, false), secrets...)
 	report.WriteString(dump)
+	// A caller without the shared logs gets the logs inside the profile's folder alone: the shared logs, crash reports and update log
+	// hold the records of every profile, as LogsService and /logs withhold them from it too.
+	mine := cfg.ProfileDir(cfg.Profile())
 	var parts []Part
 	for _, log := range d.status.Logs(cfg) {
 		if ctx.Err() != nil {
 			break
+		}
+		if !shared && !fsx.Inside(log.Path, mine) {
+			continue
 		}
 		count := lines
 		if log.Lines > 0 {

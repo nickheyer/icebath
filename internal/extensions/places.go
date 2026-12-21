@@ -1013,6 +1013,29 @@ func (h *Extensions) PlacedOn(cfg *config.Config) []*Extension {
 	return out
 }
 
+// Approved returns every project extension approved for cfg's profile whose folder is still the one approved, as it reads now: turned on
+// or off, unchanged or changed since it was approved and waiting to be approved again, and whether project extensions are turned on or
+// icebath runs in safe mode, since each runs once the person turns it on, approves it again, or turns those on or safe mode off. Its
+// Manifest is nil when it cannot be read, is not valid or names another extension. One that runs only where nobody else may write it
+// is still approved while others may, since it runs again once that is mended.
+func (h *Extensions) Approved(cfg *config.Config) []*Extension {
+	var out []*Extension
+	for _, a := range h.Agreements(cfg) {
+		if !ValidName(a.Name) {
+			continue
+		}
+		if identity, err := places.Identity(a.Dir); err != nil || identity != a.Identity {
+			continue
+		}
+		e := &Extension{Name: a.Name, Dir: a.Dir, Place: a.Root}
+		if got := h.folders.get(a.Dir); got.err == nil && got.manifest != nil && got.manifest.Name == a.Name {
+			e.Manifest = got.manifest
+		}
+		out = append(out, e)
+	}
+	return out
+}
+
 // unsettle invalidates the active project extensions cache for profile.
 func (h *Extensions) unsettle(profile string) {
 	h.projects.mu.Lock()

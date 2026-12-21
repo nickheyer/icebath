@@ -11,6 +11,8 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/checkpoints/server"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/slash"
+	"github.com/nickheyer/icebath/v2/internal/slash/views"
+	"github.com/nickheyer/icebath/v2/internal/status"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -20,15 +22,18 @@ type commands struct {
 	terminal *terminal.Terminal
 }
 
-func Register(registry *slash.Registry, stores *sessions.Registry, host *terminal.Terminal) {
+// Register adds /rollback and /checkpoints to registry. told is the plugin's own status, which /checkpoints answers with.
+func Register(registry *slash.Registry, stores *sessions.Registry, host *terminal.Terminal, told status.Registrant) {
 	registry.Register(commands{sessions: stores, terminal: host})
+	registry.Register(slash.Commands{views.Status("checkpoints", "[@profile]", "Inspect and free file checkpoint storage",
+		"No file checkpoint is stored for this profile.", told)})
 }
 
 // usage is the /rollback syntax shown in help and error messages.
 const usage = "[list | diff [N] | <N> [file] [--all]]"
 
 func (c commands) Commands(*config.Config) []slash.Command {
-	return []slash.Command{{Name: "rollback", Usage: usage, Help: "Restore files from a checkpoint",
+	return []slash.Command{{Name: "rollback", UiAction: slash.OpenView("rollback"), Usage: usage, Help: "Restore files from a checkpoint",
 		Run: c.rollback}}
 }
 

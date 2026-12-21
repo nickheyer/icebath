@@ -12,6 +12,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	toolsapp "github.com/nickheyer/icebath/v2/internal/tools/app"
 	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
+	toolsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/tools/v1"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 )
 
@@ -103,8 +104,20 @@ func (c *chat) tasksDone() bool {
 		calls := e.message.GetToolCalls()
 		for k := len(calls) - 1; k >= 0; k-- {
 			call := tools.Shown(calls[k])
-			view, ok := c.view(cmp.Or(c.tools[call.GetName()].GetView(), call.GetName()))
-			if !ok || view.Tasks == nil || k >= len(e.answers) || e.answers[k] < 0 {
+			label := primaryLabel(call)
+			tool := c.tools[call.GetName()]
+			view, ok := c.callView(label, tool, call.GetName())
+			carriesTasks := label.GetCarriesTasks() || tool.GetDisplay().GetCarriesTasks() ||
+				label.GetViewKind() == toolsv1.ToolViewKind_TOOL_VIEW_KIND_TASK_LIST ||
+				tool.GetDisplay().GetViewKind() == toolsv1.ToolViewKind_TOOL_VIEW_KIND_TASK_LIST ||
+				(ok && view.Tasks != nil)
+			if !carriesTasks || k >= len(e.answers) || e.answers[k] < 0 {
+				continue
+			}
+			if !ok || view.Tasks == nil {
+				view, ok = c.view("todo")
+			}
+			if !ok || view.Tasks == nil {
 				continue
 			}
 			answer := t.entries[e.answers[k]].message

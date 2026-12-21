@@ -14,7 +14,6 @@ func Register(registries *plugins.Registries) {
 	provider.Register(registries.Provider)
 	source := credentials.Register(registries.Credentials)
 	models.Register(registries.Models)
-	registerCli(registries.SignIns)
 	doctor.Register(registries.Doctor, registries.Provider, source)
 	status.Register(registries.Status, registries.Provider, source)
 	security.Register(registries.Security, registries.Provider, source)

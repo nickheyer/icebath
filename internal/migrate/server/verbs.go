@@ -10,7 +10,9 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/migrate"
+	"github.com/nickheyer/icebath/v2/internal/server"
 	"github.com/nickheyer/icebath/v2/internal/slash"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -22,8 +24,48 @@ type Verbs struct {
 
 // From describes the caller context for a /migrate command.
 type From struct {
-	// True when invoked from the local terminal app, which can read local files and write secrets.
+	// Own is set for one of icebath's own clients or the command line, which may write settings and keys into a profile it reaches:
+	// import a pasted export, show the export prompt, or undo an import.
+	Own bool
+	// Here is set for one of those on the computer that runs icebath, connected for the whole settings folder (server.Here), which may
+	// also read another app's files on that computer.
 	Here bool
+}
+
+// Reads reports whether ask reads the computer that runs icebath: every import but a reply pasted for a program that takes one, with no
+// folder of that computer named in its fields. An unknown program reads nothing, and planning it reports it unknown.
+func Reads(mg *migrate.Migrate, ask migrate.Ask) bool {
+	source, ok := mg.Source(strings.ToLower(strings.TrimSpace(ask.Source)))
+	if !ok {
+		return false
+	}
+	if !source.Pasted || strings.TrimSpace(ask.Text) == "" {
+		return true
+	}
+	return slices.ContainsFunc(source.Fields, func(field migrate.Field) bool {
+		return field.Folder && strings.TrimSpace(ask.Values[field.Name]) != ""
+	})
+}
+
+// reached refuses an import into a profile the caller's connection does not reach (server.Reaches). The profile an import goes into
+// is named outside the request's profile field, which the server confines on its own.
+func reached(ctx context.Context, into string) error {
+	into = strings.ToLower(strings.TrimSpace(into))
+	if into == "" || server.Reaches(ctx, into) {
+		return nil
+	}
+	return errors.New("This connection's ticket does not reach the profile " + into + ", so nothing was imported into it.")
+}
+
+// pastes returns the programs that take a pasted export, which a client elsewhere imports with /migrate paste.
+func (v *Verbs) pastes() []string {
+	var out []string
+	for _, source := range v.migrate.Sources() {
+		if source.Pasted {
+			out = append(out, source.Name)
+		}
+	}
+	return out
 }
 
 // Command is the slash command name.
@@ -55,7 +97,8 @@ const guide = "**/migrate**: import another agent app's settings, credentials, m
 	"  `/migrate clean <program>`     Rename the source folder to prevent reuse without deleting it; --dry previews, --anyway allows a running source app\n" +
 	"  `/migrate prompt <program>`    Show the prompt to request an export\n" +
 	"\n" +
-	"Programs: %s. Chat apps can only list imports. Run other commands in the terminal app on this computer."
+	"Programs: %s. Chat apps can only list imports. Plan, run, again and clean read the other app's files, so they run in an icebath " +
+	"client on the computer that runs icebath; paste, prompt and undo run in any icebath client."
 
 // Option definitions for /migrate subcommands.
 var asking = slash.Options{Flags: "keys overwrite rename anyway run dry", Values: "preset into place", Lists: "with without part take leave"}
@@ -74,29 +117,59 @@ func (v *Verbs) Run(ctx context.Context, cfg *config.Config, from From, line str
 	if slash.Helping(verb) {
 		return fmt.Sprintf(guide, strings.Join(v.names(), ", ")), nil
 	}
-	if verb != "list" && verb != "ls" && !from.Here {
-		return "", errors.New("/migrate " + verb + " is only available in the local icebath app because it reads local files and writes keys. " +
-			"Here, /migrate lists detected and imported setups.")
+	switch verb {
+	case "list", "ls":
+	case "plan", "show", "run", "import", "bring", "again", "sync", "clean":
+		if !from.Here {
+			refusal := "/migrate " + verb + " reads another app's files on the computer that runs icebath, so it is only available in an " +
+				"icebath client on that computer, connected for the whole settings folder."
+			if !from.Own {
+				refusal += " Here, /migrate lists detected and imported setups."
+			} else if pastes := v.pastes(); len(pastes) > 0 {
+				refusal += " Here, /migrate paste imports an export you paste from " + strs.Or(pastes) + "."
+			}
+			return "", errors.New(refusal)
+		}
+	default:
+		if !from.Own {
+			return "", errors.New("/migrate " + verb + " is only available in an icebath client or the command line, because it writes " +
+				"settings and keys into the profile. Here, /migrate lists detected and imported setups.")
+		}
 	}
 	takes := asking
+	running := false
 	if verb == "paste" {
 		takes.Raw = 1
+		// The usage puts --run between the program and the reply, where the reply's raw text would otherwise swallow it.
+		if len(words) > 1 && strings.EqualFold(words[1].Text, "--run") {
+			running, words = true, append(words[:1:1], words[2:]...)
+		}
 	}
 	given, err := slash.Parse(Command, verb, Usage, takes, line, words)
 	if err != nil {
 		return "", err
 	}
+	running = running || given.Has("run")
+	// Importing adds tool servers, scheduled jobs, hooks and keys to the profile, and undoing puts back the settings an import replaced,
+	// so a sender who may not lower a protection (tools.GuardOf) cannot do either, as MigrateService keeps both to CanLower.
+	switch verb {
+	case "run", "import", "bring", "again", "sync", "undo", "back", "paste":
+		if why := tools.GuardOf(ctx); why != "" && (verb != "paste" || running) {
+			return "", errors.New("/migrate " + verb + " adds or puts back tool servers, scheduled jobs, hooks and keys in the profile, so it " +
+				"was not run. " + why)
+		}
+	}
 	switch verb {
 	case "list", "ls":
 		return v.list(ctx, cfg, from)
 	case "plan", "show":
-		ask, err := v.ask(given, "")
+		ask, err := v.ask(ctx, from, given, "")
 		if err != nil {
 			return "", err
 		}
 		return v.plan(ctx, cfg, ask)
 	case "run", "import", "bring":
-		ask, err := v.ask(given, "")
+		ask, err := v.ask(ctx, from, given, "")
 		if err != nil {
 			return "", err
 		}
@@ -105,11 +178,16 @@ func (v *Verbs) Run(ctx context.Context, cfg *config.Config, from From, line str
 		if len(given.Words) < 2 {
 			return "", given.Wrong("Specify the program, followed by its pasted export.")
 		}
-		ask, err := v.ask(given, given.Text(1))
+		ask, err := v.ask(ctx, from, given, given.Text(1))
 		if err != nil {
 			return "", err
 		}
-		if given.Has("run") {
+		// A client elsewhere imports only what it pastes, never a file of the computer that runs icebath.
+		if !from.Here && Reads(v.migrate, ask) {
+			return "", fmt.Errorf("%s does not take a pasted export, so it can only be imported from its files in an icebath client on the "+
+				"computer that runs icebath.", ask.Source)
+		}
+		if running {
 			return v.run(ctx, cfg, ask)
 		}
 		return v.plan(ctx, cfg, ask)
@@ -120,7 +198,14 @@ func (v *Verbs) Run(ctx context.Context, cfg *config.Config, from From, line str
 		if err != nil {
 			return "", err
 		}
-		result, err := v.migrate.Undo(ctx, cfg, name, placed(cfg, given.Value("place")), "", nil)
+		name = strings.ToLower(strings.TrimSpace(name))
+		// Without --place the program's latest import is undone wherever it came from, a folder of the other app or a pasted export, as
+		// the help, the import report and the security check's advice say; with it, the latest import from that place.
+		id := ""
+		if given.Value("place") == "" {
+			id = newest(cfg, name)
+		}
+		result, err := v.migrate.Undo(ctx, cfg, name, placed(cfg, given.Value("place")), id, nil)
 		if err != nil {
 			return "", err
 		}
@@ -171,6 +256,20 @@ func (v *Verbs) names() []string {
 	return out
 }
 
+// newest returns the ID of source's latest import into cfg's profile that is not undone, from whatever place, or "" when there is none
+// or the record cannot be read, which Undo then reports. Undo checks the import again under the record's lock, so one undone meanwhile
+// is reported as undone and nothing else is undone in its place.
+func newest(cfg *config.Config, source string) string {
+	// A record that cannot be read is read as one with no imports (migrate.Read), and Undo, reading it again, reports why.
+	record, _ := migrate.Read(cfg)
+	for i := len(record.Imports) - 1; i >= 0; i-- {
+		if imp := record.Imports[i]; imp.Source == source && imp.State != migrate.Undone {
+			return imp.ID
+		}
+	}
+	return ""
+}
+
 // Expands a user-supplied source path against cfg's environment.
 func placed(cfg *config.Config, path string) string {
 	if path == "" {
@@ -179,17 +278,21 @@ func placed(cfg *config.Config, path string) string {
 	return fsx.ExpandFrom(path, cfg.Getenv)
 }
 
-// Builds a migrate.Ask from parsed slash command arguments.
-func (v *Verbs) ask(given slash.Given, text string) (migrate.Ask, error) {
+// Builds a migrate.Ask from parsed slash command arguments, refusing a profile to import into that the caller's connection does not
+// reach, and marking it Elsewhere for a caller that may not read the computer that runs icebath.
+func (v *Verbs) ask(ctx context.Context, from From, given slash.Given, text string) (migrate.Ask, error) {
 	if len(given.Words) == 0 {
 		return migrate.Ask{}, given.Wrong("Specify a program: " + strs.Or(v.names()) + ".")
 	}
 	if text == "" && len(given.Words) > 1 {
 		return migrate.Ask{}, given.Wrong("Specify one program followed by its options.")
 	}
+	if err := reached(ctx, given.Value("into")); err != nil {
+		return migrate.Ask{}, err
+	}
 	ask := migrate.Ask{Source: strings.ToLower(given.Words[0]), Place: given.Value("place"), Text: text, With: given.All("with"),
 		Without: given.All("without"), Preset: given.Value("preset"), Parts: given.All("part"), Keys: given.Has("keys"), Into: given.Value("into"),
-		Anyway: given.Has("anyway")}
+		Anyway: given.Has("anyway"), Elsewhere: !from.Here}
 	switch {
 	case given.Has("overwrite") && given.Has("rename"):
 		return migrate.Ask{}, given.Wrong("Choose one conflict resolution: --overwrite or --rename.")
@@ -411,7 +514,8 @@ func (v *Verbs) again(ctx context.Context, cfg *config.Config, given slash.Given
 	}
 	var lines []string
 	for _, imp := range record.Places() {
-		if imp.State == migrate.Undone || len(given.Words) > 0 && !slices.Contains(lowered(given), imp.Source) {
+		// A place stands while any import from it is not undone, even when its newest one is.
+		if _, ok := record.Last(imp.Source, imp.Place); !ok || len(given.Words) > 0 && !slices.Contains(lowered(given), imp.Source) {
 			continue
 		}
 		result, err := v.migrate.Again(ctx, cfg, imp.Source, imp.Place, given.Has("anyway"), nil)

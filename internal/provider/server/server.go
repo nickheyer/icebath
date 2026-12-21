@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"slices"
 	"strings"
 	"sync"
@@ -52,6 +53,9 @@ type service struct {
 	mu      sync.Mutex
 	found   map[string]finding
 	looking map[string]chan struct{}
+	// Active server-side sign-in flows keyed by flow ID.
+	signInMu sync.Mutex
+	flows    map[string]*signInFlow
 }
 
 // finding caches a detected host credential and its lookup timestamp.
@@ -80,8 +84,43 @@ func (s *service) Mount(services *connect.Server) {
 	providerv1connect.RegisterProviderServiceHandler(services, s)
 }
 
-// Close stops background credential refreshers on server shutdown.
+// Guards restricts mutating provider configuration, credential, and sign-in RPCs to user-authorized callers.
+func (s *service) Guards() map[string]string {
+	return map[string]string{
+		providerv1connect.ProviderServiceAllowProcedure:               server.CanLower,
+		providerv1connect.ProviderServiceSetPrimaryProcedure:          server.CanLower,
+		providerv1connect.ProviderServiceAddProcedure:                 server.CanLower,
+		providerv1connect.ProviderServiceRemoveProcedure:              server.CanLower,
+		providerv1connect.ProviderServiceRenameProcedure:              server.CanLower,
+		providerv1connect.ProviderServiceSetAddressProcedure:          server.CanLower,
+		providerv1connect.ProviderServiceConnectProcedure:             server.CanLower,
+		providerv1connect.ProviderServiceRemoveAccountProcedure:       server.CanLower,
+		providerv1connect.ProviderServiceUseAccountProcedure:          server.CanLower,
+		providerv1connect.ProviderServiceSetTurnsProcedure:            server.CanLower,
+		providerv1connect.ProviderServiceSetOutsideProcedure:          server.CanLower,
+		providerv1connect.ProviderServiceSetOfferedProcedure:          server.CanLower,
+		providerv1connect.ProviderServiceSetEnabledProcedure:          server.CanLower,
+		providerv1connect.ProviderServiceSetLimitProcedure:            server.CanLower,
+		providerv1connect.ProviderServiceRemoveLimitProcedure:         server.CanLower,
+		providerv1connect.ProviderServiceMoveAccountProcedure:         server.CanLower,
+		providerv1connect.ProviderServiceRenameAccountProcedure:       server.CanLower,
+		providerv1connect.ProviderServiceKeepKeyProcedure:             server.CanLower,
+		providerv1connect.ProviderServiceSignOutProcedure:             server.CanLower,
+		providerv1connect.ProviderServiceMoveRetiredProcedure:         server.CanLower,
+		providerv1connect.ProviderServiceSetDefaultModelProcedure:     server.CanLower,
+		providerv1connect.ProviderServiceSetModelsProcedure:           server.CanLower,
+		providerv1connect.ProviderServiceSetOnExhaustedProcedure:      server.CanLower,
+		providerv1connect.ProviderServiceSetModelTimeoutsProcedure:    server.CanLower,
+		providerv1connect.ProviderServiceRemoveModelTimeoutsProcedure: server.CanLower,
+		providerv1connect.ProviderServiceStartSignInProcedure:         server.CanLower,
+		providerv1connect.ProviderServiceAnswerSignInProcedure:        server.CanLower,
+		providerv1connect.ProviderServiceCancelSignInProcedure:        server.CanLower,
+	}
+}
+
+// Close stops active sign-in flows and background credential refreshers on server shutdown.
 func (s *service) Close() error {
+	s.stopSignIns()
 	return s.credentials.Close()
 }
 
@@ -140,34 +179,35 @@ func (s *service) message(cfg *config.Config, instance provider.Instance, wired 
 	using, credential := viewed.Account, sourced(viewed.Account, viewed.Credential)
 	standard := s.models.DefaultModel(cfg, instance)
 	message := &providerv1.Provider{
-		Name:         instance.ID,
-		Spec:         spec.Name,
-		DisplayName:  instance.Label(),
-		Description:  spec.Description,
-		SignupUrl:    spec.SignupURL,
-		BaseUrl:      shownAddress(instance, credential),
-		ApiMode:      string(spec.Mode),
-		DefaultModel: instance.Model.Put(standard),
-		Models:       instance.Listed,
-		Aliases:      spec.Aliases,
-		Local:        spec.Local,
-		Aggregator:   spec.Aggregator,
-		KeyEnv:       spec.KeyEnvNames(),
-		Keyed:        spec.Keyed(),
-		Section:      instance.Settings.Prefix(),
-		Usable:       instance.Known && usable && cmp.Or(credential.BaseURL, spec.BaseURL) != "",
-		Account:      instance.Account,
-		Known:        instance.Known,
-		Hidden:       !instance.Offered(),
-		Usage:        spec.AccountUsage != nil,
-		OnExhausted:  instance.Settings.WrittenString(providerconfig.OnExhausted),
-		Pinned:       instance.Pinned,
-		Rotate:       instance.Rotate,
-		Ignored:      cast.ToStringSlice(instance.Settings.Written(providerconfig.Ignored)),
-		Ready:        unready == nil,
-		Own:          instance.Own,
-		SignsIn:      spec.SignIn,
-		Disabled:     instance.Disabled,
+		Name:          instance.ID,
+		Spec:          spec.Name,
+		DisplayName:   instance.Label(),
+		Description:   spec.Description,
+		SignupUrl:     spec.SignupURL,
+		BaseUrl:       shownAddress(instance, credential),
+		ApiMode:       string(spec.Mode),
+		DefaultModel:  instance.Model.Put(standard),
+		Models:        instance.Listed,
+		Aliases:       spec.Aliases,
+		Local:         spec.Local,
+		Aggregator:    spec.Aggregator,
+		KeyEnv:        spec.KeyEnvNames(),
+		Keyed:         spec.Keyed(),
+		Section:       instance.Settings.Prefix(),
+		Usable:        instance.Known && usable && cmp.Or(credential.BaseURL, spec.BaseURL) != "",
+		Account:       instance.Account,
+		Known:         instance.Known,
+		Hidden:        !instance.Offered(),
+		Usage:         spec.AccountUsage != nil,
+		OnExhausted:   instance.Settings.WrittenString(providerconfig.OnExhausted),
+		Pinned:        instance.Pinned,
+		Rotate:        instance.Rotate,
+		Ignored:       cast.ToStringSlice(instance.Settings.Written(providerconfig.Ignored)),
+		Ready:         unready == nil,
+		Own:           instance.Own,
+		SignsIn:       spec.SignIn,
+		Disabled:      instance.Disabled,
+		ModelTimeouts: modelTimeoutsOf(instance),
 	}
 	if worded, ok := errors.AsType[*credentials.Unready](unready); ok {
 		message.Instead, message.InsteadOf = worded.Instead, worded.Of
@@ -848,6 +888,13 @@ func (s *service) outside(instance provider.Instance) string {
 
 // Connect saves and verifies credentials on a provider account, rolling back on failure.
 func (s *service) Connect(ctx context.Context, request *providerv1.ConnectRequest) (*providerv1.ConnectResponse, error) {
+	return s.connect(ctx, request, false)
+}
+
+// connect saves an account's credential. signedIn marks a credential that a sign-in on this server just obtained: the provider
+// issued it moments ago and it cannot be obtained again without repeating the sign-in, so it is kept when the model list cannot be
+// reached to check it, and refused only when the provider itself rejects it.
+func (s *service) connect(ctx context.Context, request *providerv1.ConnectRequest, signedIn bool) (*providerv1.ConnectResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
 		return nil, err
@@ -915,7 +962,7 @@ func (s *service) Connect(ctx context.Context, request *providerv1.ConnectReques
 	switch {
 	case instance.Disabled:
 	case keyed:
-		if refused := s.keyRefused(ctx, cfg, instance, name); refused != "" {
+		if refused := s.keyRefused(ctx, cfg, instance, name, signedIn); refused != "" {
 			return refuse(connect.CodePermissionDenied, refused)
 		}
 	default:
@@ -948,15 +995,17 @@ func restoreKeys(cfg *config.Config, before map[string]string) error {
 }
 
 // keyRefused tests an account's API key against the provider's model list and returns an error reason if rejected.
-func (s *service) keyRefused(ctx context.Context, cfg *config.Config, instance provider.Instance, account string) string {
+func (s *service) keyRefused(ctx context.Context, cfg *config.Config, instance provider.Instance, account string, lenient bool) string {
 	route, err := s.through(ctx, instance, account)
 	if err != nil {
 		return strs.Full(err.Error())
 	}
-	if catalog := s.models.Catalog(ctx, cfg, route, true); catalog.Unlisted != nil && catalog.Unlisted.Refused() {
-		return catalog.Unlisted.Reason(instance.Label())
+	catalog := s.models.Catalog(ctx, cfg, route, true)
+	// A lenient check lets a model list that could not be reached pass, and still refuses a key the provider rejected.
+	if catalog.Unlisted == nil || !catalog.Unlisted.Refused() || lenient && catalog.Unlisted.Err != nil {
+		return ""
 	}
-	return ""
+	return catalog.Unlisted.Reason(instance.Label())
 }
 
 // through builds a route pinned to a single account for credential validation.
@@ -1076,4 +1125,263 @@ func (s *service) SetOffered(ctx context.Context, request *providerv1.SetOffered
 		return &providerv1.SetOfferedResponse{Said: instance.Label() + " is now shown in the model picker."}, nil
 	}
 	return &providerv1.SetOfferedResponse{Said: instance.Label() + " is now hidden from the model picker."}, nil
+}
+
+// SetDefaultModel updates or clears a provider's default model and returns the updated provider.
+func (s *service) SetDefaultModel(ctx context.Context, request *providerv1.SetDefaultModelRequest) (*providerv1.SetDefaultModelResponse, error) {
+	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	if err != nil {
+		return nil, err
+	}
+	instance, err := s.instance(ctx, request.GetProfile(), request.GetProvider())
+	if err != nil {
+		return nil, err
+	}
+	model := strings.TrimSpace(request.GetModel())
+	if model == "" {
+		if err := instance.Settings.Set(providerconfig.DefaultModel, nil); err != nil {
+			return nil, refusal(err)
+		}
+	} else {
+		listed, err := s.listedModel(ctx, cfg, instance, model)
+		if err != nil {
+			return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
+		}
+		if err := instance.Settings.Set(providerconfig.DefaultModel, listed); err != nil {
+			return nil, refusal(err)
+		}
+	}
+	after, ok := s.providers.Instance(cfg, instance.ID)
+	if !ok {
+		return nil, connect.NewError(connect.CodeInternal, "Default model saved, but failed to reload "+instance.Label()+".")
+	}
+	return &providerv1.SetDefaultModelResponse{Provider: s.message(cfg, after, s.transports.Factories(), s.credentials.Look())}, nil
+}
+
+// SetModels updates a provider's selected model list and returns the updated provider.
+func (s *service) SetModels(ctx context.Context, request *providerv1.SetModelsRequest) (*providerv1.SetModelsResponse, error) {
+	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	if err != nil {
+		return nil, err
+	}
+	instance, err := s.instance(ctx, request.GetProfile(), request.GetProvider())
+	if err != nil {
+		return nil, err
+	}
+	var chosen []string
+	none := false
+	for _, raw := range request.GetModels() {
+		model := strings.TrimSpace(raw)
+		if model == "" || slices.Contains(chosen, model) {
+			continue
+		}
+		if model == providerconfig.NoModels {
+			none = true
+			continue
+		}
+		listed, err := s.listedModel(ctx, cfg, instance, model)
+		if err != nil {
+			return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
+		}
+		if !slices.Contains(chosen, listed) {
+			chosen = append(chosen, listed)
+		}
+	}
+	if none {
+		chosen = append([]string{providerconfig.NoModels}, chosen...)
+	}
+	var value any
+	if len(chosen) > 0 {
+		value = chosen
+	}
+	if err := instance.Settings.Set(providerconfig.Models, value); err != nil {
+		return nil, refusal(err)
+	}
+	after, ok := s.providers.Instance(cfg, instance.ID)
+	if !ok {
+		return nil, connect.NewError(connect.CodeInternal, "Models saved, but failed to reload "+instance.Label()+".")
+	}
+	return &providerv1.SetModelsResponse{Provider: s.message(cfg, after, s.transports.Factories(), s.credentials.Look())}, nil
+}
+
+// SetOnExhausted updates a provider's account-exhaustion policy ("fail", "rotate", or empty to reset) and returns the updated provider.
+func (s *service) SetOnExhausted(ctx context.Context, request *providerv1.SetOnExhaustedRequest) (*providerv1.SetOnExhaustedResponse, error) {
+	asked, owner, _, err := s.holder(ctx, request.GetProfile(), request.GetProvider())
+	if err != nil {
+		return nil, err
+	}
+	raw := strings.TrimSpace(request.GetPolicy())
+	var value any
+	if raw != "" {
+		expanded, _ := owner.Settings.Config().Expanded(raw).(string)
+		policy := strings.ToLower(strings.TrimSpace(expanded))
+		if policy != providerconfig.Fail && policy != providerconfig.Rotate {
+			return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Sprintf("On-exhausted policy must be %s or %s, not %q.",
+				providerconfig.Fail, providerconfig.Rotate, raw))
+		}
+		if config.Referencing(raw) {
+			value = raw
+		} else {
+			value = policy
+		}
+	}
+	if err := owner.Settings.Set(providerconfig.OnExhausted, value); err != nil {
+		return nil, refusal(err)
+	}
+	askedCfg := asked.Settings.Config()
+	after, ok := s.providers.Instance(askedCfg, asked.ID)
+	if !ok {
+		return nil, connect.NewError(connect.CodeInternal, "Exhaustion policy saved, but failed to reload "+asked.Label()+".")
+	}
+	return &providerv1.SetOnExhaustedResponse{Provider: s.message(askedCfg, after, s.transports.Factories(), s.credentials.Look())}, nil
+}
+
+// SetModelTimeouts updates per-model request and stream idle timeouts, preserving sibling models and dotted model IDs.
+func (s *service) SetModelTimeouts(ctx context.Context, request *providerv1.SetModelTimeoutsRequest) (*providerv1.SetModelTimeoutsResponse, error) {
+	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	if err != nil {
+		return nil, err
+	}
+	instance, err := s.instance(ctx, request.GetProfile(), request.GetProvider())
+	if err != nil {
+		return nil, err
+	}
+	model := strings.TrimSpace(request.GetModel())
+	if model == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, "Specify a model name.")
+	}
+	timeout := request.GetTimeout()
+	reqSeconds := timeout.GetTimeoutSeconds()
+	staleSeconds := timeout.GetStaleTimeoutSeconds()
+	if math.IsNaN(reqSeconds) || math.IsInf(reqSeconds, 0) || reqSeconds < 0 {
+		return nil, connect.NewError(connect.CodeInvalidArgument, "Request timeout must be a non-negative number of seconds.")
+	}
+	if math.IsNaN(staleSeconds) || math.IsInf(staleSeconds, 0) || staleSeconds < 0 {
+		return nil, connect.NewError(connect.CodeInvalidArgument, "Idle timeout must be a non-negative number of seconds.")
+	}
+	entry := map[string]any{}
+	for _, timeout := range []struct {
+		key     string
+		seconds float64
+	}{{providerconfig.ModelRequestTimeout, reqSeconds}, {providerconfig.ModelStaleTimeout, staleSeconds}} {
+		if timeout.seconds <= 0 {
+			continue
+		}
+		value, err := timeoutChecked(cfg, instance, timeout.key, timeout.seconds)
+		if err != nil {
+			return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
+		}
+		entry[timeout.key] = value
+	}
+	if len(entry) > 0 && !timed(cfg, instance, model) {
+		listed, err := s.listedModel(ctx, cfg, instance, model)
+		if err != nil {
+			return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
+		}
+		model = listed
+	}
+	if err := keepModelTimeout(cfg, instance, model, entry); err != nil {
+		return nil, refusal(err)
+	}
+	after, ok := s.providers.Instance(cfg, instance.ID)
+	if !ok {
+		return nil, connect.NewError(connect.CodeInternal, "Model timeouts saved, but failed to reload "+instance.Label()+".")
+	}
+	return &providerv1.SetModelTimeoutsResponse{Provider: s.message(cfg, after, s.transports.Factories(), s.credentials.Look())}, nil
+}
+
+// RemoveModelTimeouts deletes per-model timeout overrides for a model and returns the updated provider.
+func (s *service) RemoveModelTimeouts(ctx context.Context, request *providerv1.RemoveModelTimeoutsRequest) (*providerv1.RemoveModelTimeoutsResponse, error) {
+	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	if err != nil {
+		return nil, err
+	}
+	instance, err := s.instance(ctx, request.GetProfile(), request.GetProvider())
+	if err != nil {
+		return nil, err
+	}
+	model := strings.TrimSpace(request.GetModel())
+	if model == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, "Specify a model name.")
+	}
+	if err := keepModelTimeout(cfg, instance, model, nil); err != nil {
+		return nil, refusal(err)
+	}
+	after, ok := s.providers.Instance(cfg, instance.ID)
+	if !ok {
+		return nil, connect.NewError(connect.CodeInternal, "Model timeouts removed, but failed to reload "+instance.Label()+".")
+	}
+	return &providerv1.RemoveModelTimeoutsResponse{Provider: s.message(cfg, after, s.transports.Factories(), s.credentials.Look())}, nil
+}
+
+// modelTimeoutsOf converts a provider's configured per-model timeout overrides into proto entries.
+func modelTimeoutsOf(instance provider.Instance) map[string]*providerv1.ModelTimeout {
+	table, _ := instance.Settings.Get(providerconfig.ModelTimeouts).(map[string]any)
+	if len(table) == 0 {
+		return nil
+	}
+	var out map[string]*providerv1.ModelTimeout
+	for model, raw := range table {
+		entry, ok := raw.(map[string]any)
+		if !ok {
+			continue
+		}
+		reqSeconds := cast.ToFloat64(entry[providerconfig.ModelRequestTimeout])
+		staleSeconds := cast.ToFloat64(entry[providerconfig.ModelStaleTimeout])
+		if reqSeconds <= 0 && staleSeconds <= 0 {
+			continue
+		}
+		if out == nil {
+			out = map[string]*providerv1.ModelTimeout{}
+		}
+		out[model] = &providerv1.ModelTimeout{
+			TimeoutSeconds:      max(reqSeconds, 0),
+			StaleTimeoutSeconds: max(staleSeconds, 0),
+		}
+	}
+	return out
+}
+
+// timeoutValue returns an int for whole second counts an int holds so YAML stays compact, or a float64 for any other value.
+func timeoutValue(seconds float64) any {
+	if math.Trunc(seconds) == seconds && seconds < float64(math.MaxInt) {
+		return int(seconds)
+	}
+	return seconds
+}
+
+// timeoutChecked checks seconds against the model_timeouts field key names, as the config checks the value when it reads it back,
+// and returns the value to save. A value the field refuses would be saved and then ignored on every read, so it is refused here.
+func timeoutChecked(cfg *config.Config, instance provider.Instance, key string, seconds float64) (any, error) {
+	value := timeoutValue(seconds)
+	_, table, ok := cfg.Setting(instance.Settings.Key(providerconfig.ModelTimeouts))
+	if !ok || table.Entry == nil {
+		return value, nil
+	}
+	for _, field := range table.Entry.Fields {
+		if field.Key != key {
+			continue
+		}
+		checked, err := field.Check(value)
+		if err != nil {
+			return nil, fmt.Errorf("%s must be a number of seconds, %s.", field.Title, field.Takes())
+		}
+		return checked, nil
+	}
+	return value, nil
+}
+
+// keepModelTimeout updates or removes one model entry under model_timeouts without splitting dotted model IDs.
+func keepModelTimeout(cfg *config.Config, instance provider.Instance, model string, entry map[string]any) error {
+	key := instance.Settings.Key(providerconfig.ModelTimeouts)
+	if len(entry) > 0 {
+		return cfg.SetNamed(key, entry, model)
+	}
+	if err := cfg.SetNamed(key, nil, model); err != nil {
+		return err
+	}
+	if left, _ := cfg.Stored(key).(map[string]any); len(left) == 0 {
+		return instance.Settings.Set(providerconfig.ModelTimeouts, nil)
+	}
+	return nil
 }

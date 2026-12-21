@@ -2,6 +2,7 @@
 package cli
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 
@@ -21,9 +22,9 @@ func (e exit) Error() string { return "" }
 
 func (e exit) ExitCode() int { return int(e) }
 
-// safe strips ANSI escapes, unsafe control characters, and hidden Unicode TAG runes from server text.
+// safe strips ANSI escapes, unsafe control characters, bidi overrides, and hidden Unicode TAG runes from server text.
 func safe(text string) string {
-	return term.StripTags(term.SanitizeDisplay(text))
+	return term.CleanText(text)
 }
 
 type commands struct{}
@@ -53,10 +54,18 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 			var rows [][]string
 			for _, group := range response.GetGroups() {
 				state := group.GetState()
-				if group.GetElsewhere() {
-					state = "Server-managed"
+				note := group.GetNote()
+				if group.GetManagement() == toolsv1.GroupManagement_GROUP_MANAGEMENT_EXTERNAL {
+					state = cmp.Or(group.GetManagedState(), group.GetState())
+					if guidance := group.GetLink().GetGuidance(); guidance != "" {
+						if note != "" {
+							note += " " + guidance
+						} else {
+							note = guidance
+						}
+					}
 				}
-				rows = append(rows, []string{group.GetTitle(), state, safe(group.GetNote())})
+				rows = append(rows, []string{safe(group.GetTitle()), safe(state), safe(note)})
 			}
 			cli.NewConsole(cmd).Table([]string{"Group", "State", "Can't run"}, rows)
 			return nil
@@ -85,7 +94,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 				if tool.GetDisabled() {
 					state = "Off"
 				}
-				rows = append(rows, []string{tool.GetGroup(), tool.GetTitle(), tool.GetName(), state, safe(tool.GetLacks())})
+				rows = append(rows, []string{safe(tool.GetGroup()), safe(tool.GetTitle()), safe(tool.GetName()), state, safe(tool.GetLacks())})
 			}
 			cli.NewConsole(cmd).Table([]string{"Group", "Tool", "Name", "State", "Missing"}, rows)
 			return nil

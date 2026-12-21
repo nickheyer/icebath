@@ -123,9 +123,10 @@ func collect(ctx context.Context, dir, mode string, paths []string) workingDiff 
 	return out
 }
 
-// Diff returns the git or session-checkpoint changes for a session, supporting staged, all, session, --stat, and path filters.
+// Diff returns the git or session-checkpoint changes for a session, supporting staged, all, session, --stat, and path filters. It only
+// reads the session, so a session nobody runs here is read as stored (readRun).
 func (a *Agent) Diff(ctx context.Context, id, argument string) (string, error) {
-	r, err := a.run(id)
+	r, err := a.readRun(ctx, id)
 	if err != nil {
 		return "", err
 	}

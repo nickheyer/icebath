@@ -26,7 +26,7 @@ func (s steps) Steps(*config.Config) []setup.Step {
 }
 
 // look reports configured chat apps and enabled apps missing credentials (skipping default-enabled unconfigured apps).
-func (s steps) look(_ context.Context, cfg *config.Config) firstrun.Found {
+func (s steps) look(_ context.Context, cfg *config.Config, _ setup.Caller) firstrun.Found {
 	var set, half []string
 	for _, platform := range s.gateway.Platforms(cfg) {
 		switch {

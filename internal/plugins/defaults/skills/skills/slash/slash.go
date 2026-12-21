@@ -60,7 +60,7 @@ func (c *commands) own() []slash.Command {
 		{Name: "reload-skills", Aliases: []string{"reload_skills"}, Help: "Reload skills directories", Run: c.reload},
 		{Name: "bundles", Help: "List skill bundles", Run: c.bundles},
 		{Name: "learn", Usage: "<what to learn from>", Help: "Create a skill from a folder, URL, or session", Run: c.learn},
-		{Name: "skills", Usage: skillsUsage, Help: "Browse, install, and manage skills, and review pending skill changes", Run: c.waiting},
+		{Name: "skills", UiAction: slash.OpenView("skills"), Usage: skillsUsage, Help: "Browse, install, and manage skills, and review pending skill changes", Run: c.waiting},
 	}
 }
 

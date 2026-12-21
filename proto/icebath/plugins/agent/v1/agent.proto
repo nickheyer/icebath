@@ -5,6 +5,7 @@ package icebath.plugins.agent.v1;
 import "google/protobuf/struct.proto";
 import "google/protobuf/timestamp.proto";
 import "icebath/sessions/v1/sessions.proto";
+import "icebath/slash/v1/slash.proto";
 
 service AgentService {
   rpc Send(SendRequest) returns (SendResponse);
@@ -167,6 +168,24 @@ service AgentService {
   // Starts a background task on the session's model, folder and settings, in a session of its own. It answers at once with the
   // task ID; the result arrives on Watch as a side event with that ID.
   rpc Background(BackgroundRequest) returns (BackgroundResponse);
+  // Lists configured model aliases for a profile.
+  rpc Aliases(AliasesRequest) returns (AliasesResponse);
+  // Creates or updates a model alias in a profile.
+  rpc SaveAlias(SaveAliasRequest) returns (SaveAliasResponse);
+  // Removes a named model alias from a profile.
+  rpc RemoveAlias(RemoveAliasRequest) returns (RemoveAliasResponse);
+  // Lists configured quick commands for a profile.
+  rpc QuickCommands(QuickCommandsRequest) returns (QuickCommandsResponse);
+  // Creates or updates a quick command in a profile.
+  rpc SaveQuickCommand(SaveQuickCommandRequest) returns (SaveQuickCommandResponse);
+  // Removes a named quick command from a profile.
+  rpc RemoveQuickCommand(RemoveQuickCommandRequest) returns (RemoveQuickCommandResponse);
+  // Lists configured agent personalities for a profile.
+  rpc Personalities(PersonalitiesRequest) returns (PersonalitiesResponse);
+  // Creates or updates an agent personality in a profile.
+  rpc SavePersonality(SavePersonalityRequest) returns (SavePersonalityResponse);
+  // Removes a named agent personality from a profile.
+  rpc RemovePersonality(RemovePersonalityRequest) returns (RemovePersonalityResponse);
 }
 
 // Persistent session goal pursued across turns until a judge model verifies completion.
@@ -1065,6 +1084,7 @@ message Questions {
 }
 
 message Rewind {
+  // Count of leading transcript messages kept (messages[:messages], discarding everything after).
   uint32 messages = 1;
 }
 
@@ -1265,7 +1285,10 @@ message Launch {
   optional bool checkpoints = 8;
 }
 
-message SendResponse {}
+message SendResponse {
+  // Caller-scoped UI action when a sent slash command opens a view or triggers a client action.
+  icebath.slash.v1.UiAction ui_action = 1;
+}
 
 message StopRequest {
   string session_id = 1;
@@ -1450,7 +1473,8 @@ message WatchResponse {
     TurnBoundary turn = 18;
     // Structured turn failure details sent alongside the failed message.
     Failure failure = 19;
-    // Position in the event sequence, sent first on every stream.
+    // Position in the event sequence, sent before any state or message. Only continued may come before it, and a stream that moves
+    // from a stored session to its live run sends it again.
     Cursor cursor = 21;
     // Prompt that stopped waiting for an answer.
     Withdrawn withdrawn = 22;
@@ -1526,6 +1550,10 @@ message ExtensionEvent {
   // Full event name, "<extension>.<event>".
   string name = 2;
   google.protobuf.Struct payload = 3;
+  // Unqualified event name within the extension.
+  string event = 4;
+  // Timestamp when the extension emitted the event.
+  google.protobuf.Timestamp at = 5;
 }
 
 // Completed session turn boundary metadata.
@@ -2143,8 +2171,15 @@ message CommandRequest {
   string line = 3;
   // Client-handled slash commands used to suggest nearest matches for a mistyped command.
   repeated string known = 4;
-  // Client surface identifier, such as "tui"; claims the session for that surface the same way a sent message does.
+  // Client surface identifier, such as "tui". A command that runs and changes the session claims it for this surface, as a sent
+  // message does; a read-only, blocked or refused command claims nothing.
   string surface = 5;
+  // Working folder for resolving project-scoped commands, or empty to use the session folder.
+  string folder = 6;
+  // Posts command output to the session as a notice when true.
+  bool notify = 7;
+  // Idempotency key for a command a client may send again after a lost response.
+  string request_id = 8;
 }
 
 message CommandResponse {
@@ -2164,6 +2199,8 @@ message CommandResponse {
   bool released = 6;
   // Session that replaced this one when the command ended it and started a new session, as /new does; empty otherwise.
   string renewed = 7;
+  // Caller-scoped UI action when the command opens a view or triggers a client action.
+  icebath.slash.v1.UiAction ui_action = 8;
 }
 
 message InjectRequest {
@@ -2520,4 +2557,122 @@ message SideResult {
   bool failed = 5;
   // Session the background task ran in, which /resume opens; empty for a side question.
   string session_id = 6;
+}
+
+// Configured model shortcut mapping a name to a model and optional provider overrides.
+message ModelAlias {
+  string name = 1;
+  string model = 2;
+  string provider = 3;
+  string base_url = 4;
+  // Write-only API key accepted on save. Always empty in responses.
+  string api_key = 5;
+  string key_env = 6;
+  // True when an API key is configured for this alias.
+  bool has_api_key = 7;
+}
+
+message AliasesRequest {
+  // Target profile name. Defaults to the active profile when empty.
+  string profile = 1;
+}
+
+message AliasesResponse {
+  repeated ModelAlias aliases = 1;
+}
+
+message SaveAliasRequest {
+  // Target profile name. Defaults to the active profile when empty.
+  string profile = 1;
+  ModelAlias alias = 2;
+}
+
+message SaveAliasResponse {
+  ModelAlias alias = 1;
+}
+
+message RemoveAliasRequest {
+  // Target profile name. Defaults to the active profile when empty.
+  string profile = 1;
+  string name = 2;
+}
+
+message RemoveAliasResponse {
+  bool removed = 1;
+}
+
+// Saved quick command entry for a profile.
+message QuickCommand {
+  string name = 1;
+  // What the command does: "exec" runs a shell command, and "alias" runs another slash command.
+  string type = 2;
+  string command = 3;
+  string description = 4;
+}
+
+message QuickCommandsRequest {
+  // Target profile name. Defaults to the active profile when empty.
+  string profile = 1;
+}
+
+message QuickCommandsResponse {
+  repeated QuickCommand commands = 1;
+}
+
+message SaveQuickCommandRequest {
+  // Target profile name. Defaults to the active profile when empty.
+  string profile = 1;
+  QuickCommand command = 2;
+}
+
+message SaveQuickCommandResponse {
+  QuickCommand command = 1;
+}
+
+message RemoveQuickCommandRequest {
+  // Target profile name. Defaults to the active profile when empty.
+  string profile = 1;
+  string name = 2;
+}
+
+message RemoveQuickCommandResponse {
+  bool removed = 1;
+}
+
+// Saved agent personality preset for a profile.
+message Personality {
+  string name = 1;
+  string description = 2;
+  string system_prompt = 3;
+  string tone = 4;
+  string style = 5;
+}
+
+message PersonalitiesRequest {
+  // Target profile name. Defaults to the active profile when empty.
+  string profile = 1;
+}
+
+message PersonalitiesResponse {
+  repeated Personality personalities = 1;
+}
+
+message SavePersonalityRequest {
+  // Target profile name. Defaults to the active profile when empty.
+  string profile = 1;
+  Personality personality = 2;
+}
+
+message SavePersonalityResponse {
+  Personality personality = 1;
+}
+
+message RemovePersonalityRequest {
+  // Target profile name. Defaults to the active profile when empty.
+  string profile = 1;
+  string name = 2;
+}
+
+message RemovePersonalityResponse {
+  bool removed = 1;
 }

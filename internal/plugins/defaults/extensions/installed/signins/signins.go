@@ -1,6 +1,6 @@
-// Package signins provides authentication flows registered by profile extensions for model provider accounts.
-// Each flow runs inside the extension and streams interactive steps to the requesting window, storing granted credentials in the account rather than extension files.
-// Extensions can also renew expiring keys, verify account status, and revoke sessions when accounts are removed.
+// Package signins provides the sign-in flows that a profile's extensions bring for model provider accounts.
+// Each flow runs inside the extension and is driven as a provider sign-in flow, so the granted credential is saved in the account and
+// not in extension files. Extensions can also renew expiring keys, verify account status, and revoke sessions when accounts are removed.
 package signins
 
 import (
@@ -16,10 +16,8 @@ import (
 	"sync"
 	"time"
 
-	"connectrpc.com/connect/v2"
 	"github.com/spf13/cast"
 	"google.golang.org/protobuf/proto"
-	"google.golang.org/protobuf/types/known/structpb"
 
 	"github.com/nickheyer/icebath/v2/internal/backup"
 	"github.com/nickheyer/icebath/v2/internal/config"
@@ -28,10 +26,8 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/monitoring"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
-	"github.com/nickheyer/icebath/v2/internal/server"
 	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
-	signinsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/signins/v1"
-	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/signins/v1/signinsv1connect"
+	"github.com/nickheyer/icebath/v2/pkg/httpx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -64,29 +60,22 @@ type signins struct {
 	config   *config.Config
 	measures *monitoring.Registry
 	mu       sync.Mutex
-	// flights tracks active sign-in flows by ID.
-	flights map[string]*flight
 	// seen caches extension sign-in state per profile, provider, and account for sign-out on account removal.
 	seen map[string]held
 }
 
-func Register(srv *server.Registry, cfg *config.Config, accounts *credentials.Registry, providers *provider.Registry, kept *backup.Registry,
+func Register(cfg *config.Config, accounts *credentials.Registry, providers *provider.Registry, kept *backup.Registry,
 	kinds *extensions.Registry, measures *monitoring.Registry) {
 	kinds.Register(extensions.Parts{Take: []extensions.Kind{{Noun: "sign-in method", Spec: &protocolv1.SignInMethod{}, Grant: "signin",
 		Trust:   "Authenticates model provider accounts and can create, refresh, and manage their credentials.",
 		Private: true}}})
-	s := &signins{host: kinds.Host(), config: cfg, measures: measures, flights: map[string]*flight{}, seen: map[string]held{}}
+	s := &signins{host: kinds.Host(), config: cfg, measures: measures, seen: map[string]held{}}
 	// Extensions that list a provider under requires_auth send requests signed with the profile's account through it.
 	kinds.Register(signer{accounts: accounts, providers: providers})
-	srv.Register(s)
 	accounts.Register(s)
 	providers.Register(s)
 	kept.Register(s)
 	measures.Register(s)
-}
-
-func (s *signins) Mount(services *connect.Server) {
-	signinsv1connect.RegisterSignInServiceHandler(services, s)
 }
 
 // method describes a sign-in method registered by an extension.
@@ -124,268 +113,153 @@ func (s *signins) method(profile, id string) (method, bool) {
 	return method{}, false
 }
 
-func (s *signins) Methods(ctx context.Context, request *signinsv1.MethodsRequest) (*signinsv1.MethodsResponse, error) {
-	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
-	if err != nil {
-		return nil, err
-	}
-	// Initialize profile extensions on first listing so their sign-in methods are discovered.
+// SignInsIn returns the sign-in flows that the profile's extensions bring, one for each provider kind a method signs in to. Each is
+// started by its extension and method name, since a kind can have several.
+func (s *signins) SignInsIn(ctx context.Context, cfg *config.Config) []credentials.SignIn {
+	// A profile with nothing started yet gets its extensions started here, so that their sign-in methods are found.
 	if len(s.host.Known(cfg.Profile())) == 0 {
 		s.host.Settled(ctx, cfg)
 	}
-	out := &signinsv1.MethodsResponse{}
+	var ways []credentials.SignIn
 	for _, m := range s.methods(cfg.Profile()) {
-		out.Methods = append(out.Methods, &signinsv1.Method{Extension: m.extension.Name, Name: cmp.Or(m.spec.GetName(), m.key),
-			Title: cmp.Or(m.spec.GetTitle(), m.extension.Title()), About: m.spec.GetAbout(), Providers: m.spec.GetProviders()})
+		for _, spec := range m.spec.GetProviders() {
+			ways = append(ways, credentials.SignIn{
+				Spec:  spec,
+				Title: cmp.Or(m.spec.GetTitle(), m.extension.Title()),
+				About: cmp.Or(m.spec.GetAbout(), "Sign in with your browser"),
+				Type:  credentials.OAuth,
+				Name:  m.id(),
+				Run:   func(p *credentials.Prompter) (credentials.Signed, error) { return s.signIn(cfg, m, spec, p) },
+			})
+		}
 	}
-	return out, nil
+	return ways
 }
 
-// flight tracks an active sign-in flow, prompt sequence numbering, and browser callback state.
-type flight struct {
-	answers  chan string
-	stop     context.CancelFunc
-	mu       sync.Mutex
-	back     *credentials.Callback
-	question int32
-}
-
-// asks assigns a sequence number to a prompt step so answers can be matched to it.
-func (f *flight) asks(step *signinsv1.Step) *signinsv1.Step {
-	if step.GetAsk() == "" {
-		return step
-	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.question++
-	step.Question = f.question
-	return step
-}
-
-// listen starts a loopback HTTP or HTTPS callback listener for the given redirect address.
-func listen(address, title, certs string) (*credentials.Callback, error) {
+// listen starts the flow's loopback HTTP or HTTPS callback listener for the given redirect address, through p so that an address the
+// user pastes reaches it. An address on any port must name this computer, as one on a set port must (credentials.ListenOn), so the
+// listener never takes requests from another computer.
+func listen(p *credentials.Prompter, address, title, certs string) (*credentials.Callback, error) {
 	parsed, err := url.Parse(strings.TrimSpace(address))
 	if err == nil && parsed.Scheme == "http" && (parsed.Port() == "" || parsed.Port() == "0") {
-		return credentials.Listen(cmp.Or(parsed.Hostname(), "127.0.0.1"), 0, cmp.Or(parsed.EscapedPath(), "/"), title, busy)
+		host := cmp.Or(parsed.Hostname(), "127.0.0.1")
+		if !httpx.Loopback(host) {
+			return nil, &credentials.AuthError{Code: "redirect_invalid", Message: fmt.Sprintf("Redirect address %s must point to this "+
+				"computer, such as 127.0.0.1, so the browser returns to icebath.", address)}
+		}
+		return p.Listen(host, 0, cmp.Or(parsed.EscapedPath(), "/"), title, busy)
 	}
-	return credentials.ListenOn(address, title, busy, certs)
+	return p.ListenOn(address, title, busy, certs)
 }
 
-func (s *signins) Start(ctx context.Context, request *signinsv1.StartRequest, stream signinsv1connect.SignInServiceStartServerStream) error {
-	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
-	if err != nil {
-		return err
-	}
+// signIn drives an extension's sign-in method for the provider kind spec, step by step, and returns what the extension granted.
+// The extension says what to show and ask, which goes to p, and where to listen for the browser's return, which this side does.
+func (s *signins) signIn(cfg *config.Config, m method, spec string, p *credentials.Prompter) (signed credentials.Signed, err error) {
 	began := time.Now()
-	fields, identity, err := s.run(ctx, cfg, request, stream)
-	s.told("start", began, err)
-	if err != nil {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		if credentials.Cancelled(err) {
-			err = credentials.ErrCancelled
-		}
-		return stream.Send(&signinsv1.Step{Done: true, Error: strs.Full(err.Error())})
-	}
-	return stream.Send(&signinsv1.Step{Done: true, Fields: fields, Identity: identity})
-}
-
-// run drives a multi-step sign-in flow in the extension and returns the granted account fields and identity.
-func (s *signins) run(ctx context.Context, cfg *config.Config, request *signinsv1.StartRequest,
-	stream signinsv1connect.SignInServiceStartServerStream) (*structpb.Struct, string, error) {
-	m, ok := s.method(cfg.Profile(), request.GetExtension()+"/"+request.GetMethod())
-	if !ok || !slices.Contains(m.spec.GetProviders(), request.GetProvider()) {
-		return nil, "", fmt.Errorf("Extension %s does not provide sign-in method %s for %s. Enable it in /extensions.", request.GetExtension(),
-			request.GetMethod(), request.GetProvider())
-	}
+	defer func() { s.told("start", began, err) }()
 	guest, err := s.host.Up(cfg, m.extension.Name)
 	if err != nil {
-		return nil, "", err
+		return credentials.Signed{}, err
 	}
 	title := cmp.Or(m.spec.GetTitle(), m.extension.Title())
-	id := strs.Random(8)
-	ctx, stop := context.WithCancel(ctx)
-	defer stop()
-	f := &flight{answers: make(chan string, 1), stop: stop}
-	s.mu.Lock()
-	s.flights[id] = f
-	s.mu.Unlock()
+	ctx := p.Ctx
 	var step protocolv1.SignInStep
+	var back *credentials.Callback
+	listening := func(redirect string) {
+		if p.Listening != nil {
+			p.Listening(redirect)
+		}
+	}
 	done := false
 	defer func() {
-		s.mu.Lock()
-		delete(s.flights, id)
-		s.mu.Unlock()
-		f.mu.Lock()
-		if f.back != nil {
-			f.back.Close()
+		if back != nil {
+			back.Close()
+			listening("")
 		}
-		f.mu.Unlock()
-		// Cancel incomplete flows in the extension so it can clean up state.
+		// An unfinished flow is cancelled in the extension, so that the extension can clean up.
 		if !done && step.GetFlow() != "" {
 			halt, cancel := context.WithTimeout(context.Background(), quick)
 			defer cancel()
 			guest.Ask(halt, kind(), m.key, &protocolv1.SignInCancel{Flow: step.GetFlow()}, nil, quick)
 		}
 	}()
-	started := &protocolv1.SignInStart{Provider: request.GetProvider(), Settings: request.GetSettings(), Remote: request.GetRemote()}
+	started := &protocolv1.SignInStart{Provider: spec, Settings: p.Settings, Remote: !p.Browser}
 	if err := guest.Call(ctx, kind(), m.key, started, &step, stepLimit); err != nil {
-		return nil, "", err
+		return credentials.Signed{}, err
 	}
-	state, redirect := "", ""
+	state := ""
 	for {
 		if granted := step.GetGranted(); granted != nil {
 			done = true
 			return s.granted(m, granted)
 		}
-		shown := &signinsv1.Step{Id: id, Say: step.GetSay(), Link: step.GetLink(), Code: step.GetCode(), Ask: step.GetAsk(),
-			Secret: step.GetSecret(), Redirect: redirect}
-		if len(shown.GetSay()) > 0 || shown.GetLink() != "" || shown.GetCode() != "" || shown.GetAsk() != "" {
-			if err := stream.Send(f.asks(shown)); err != nil {
-				return nil, "", err
-			}
+		for _, line := range step.GetSay() {
+			p.Say("%s", line)
 		}
 		answer := &protocolv1.SignInAnswer{Flow: step.GetFlow()}
-		f.mu.Lock()
-		back := f.back
-		f.mu.Unlock()
+		// The listener a step asks for opens before the step's link shows, so the browser that link sends back, and an address the user
+		// pastes, find it open. One the flow opened before closes first, letting go of a port the new one may need.
+		if step.GetListen() != "" {
+			if back != nil {
+				back.Close()
+				back = nil
+			}
+			callback, err := listen(p, step.GetListen(), title, filepath.Join(cfg.ProfileDir(cfg.Profile()), filepath.FromSlash(certs)))
+			if err != nil {
+				return credentials.Signed{}, err
+			}
+			back, state = callback, step.GetState()
+			listening(callback.Redirect)
+			p.Tunnel(callback.Redirect)
+			answer.Listening = callback.Redirect
+		}
+		if step.GetLink() != "" || step.GetCode() != "" {
+			p.Instructions(step.GetLink(), step.GetCode())
+		}
 		switch {
 		case step.GetListen() != "":
-			callback, err := listen(step.GetListen(), title, filepath.Join(cfg.ProfileDir(cfg.Profile()), filepath.FromSlash(certs)))
-			if err != nil {
-				return nil, "", err
-			}
-			f.mu.Lock()
-			f.back = callback
-			f.mu.Unlock()
-			state, redirect = step.GetState(), callback.Redirect
-			answer.Listening = callback.Redirect
+			// The extension is told where the listener listens, and goes on from there.
 		case step.GetAsk() != "":
-			select {
-			case text := <-f.answers:
-				answer.Text = text
-			case <-ctx.Done():
-				return nil, "", credentials.ErrCancelled
+			text, ok := p.Ask(step.GetAsk(), step.GetSecret())
+			if !ok {
+				return credentials.Signed{}, credentials.ErrCancelled
 			}
+			answer.Text = text
 		case back != nil:
-			code, err := s.browser(ctx, stream, f, back, id, state, title)
+			// The browser comes back to the listener, or the user pastes the address it ended on, which reaches the listener too.
+			p.Pending("Waiting for the sign-in to finish in your browser.")
+			code, err := back.Wait(ctx, p.Wait(browserWait), state, title)
+			back.Close()
+			back = nil
+			listening("")
 			if err != nil {
-				return nil, "", err
+				return credentials.Signed{}, err
 			}
-			f.mu.Lock()
-			f.back = nil
-			f.mu.Unlock()
-			redirect, answer.Code = "", code
-		}
-		// Drain any stale answer sent for an earlier question before waiting for the next prompt.
-		select {
-		case <-f.answers:
-		default:
+			answer.Code = code
 		}
 		if err := guest.Call(ctx, kind(), m.key, answer, &step, stepLimit); err != nil {
-			return nil, "", err
+			return credentials.Signed{}, err
 		}
 	}
 }
 
-// waited represents the browser callback result.
-type waited struct {
-	code string
-	err  error
-}
-
-// browser waits for the OAuth callback while prompting the user to press enter or paste the final URL if unreachable.
-func (s *signins) browser(ctx context.Context, stream signinsv1connect.SignInServiceStartServerStream, f *flight, back *credentials.Callback,
-	id, state, title string) (string, error) {
-	codes := make(chan waited, 1)
-	go func() {
-		code, err := back.Wait(ctx, browserWait, state, title)
-		codes <- waited{code: code, err: err}
-	}()
-	const question = "Press enter once your browser confirms sign-in, or paste the final URL if that page did not load"
-	if err := stream.Send(f.asks(&signinsv1.Step{Id: id, Ask: question})); err != nil {
-		return "", err
-	}
-	for {
-		select {
-		case got := <-codes:
-			return got.code, got.err
-		case text := <-f.answers:
-			if text = strings.TrimSpace(text); text == "" {
-				continue
-			}
-			if err := back.Deliver(text); err != nil {
-				if err := stream.Send(f.asks(&signinsv1.Step{Id: id, Say: []string{strs.Full(err.Error())}, Ask: question})); err != nil {
-					return "", err
-				}
-			}
-		}
-	}
-}
-
-// granted builds the account struct from a completed sign-in result.
-func (s *signins) granted(m method, granted *protocolv1.SignInGranted) (*structpb.Struct, string, error) {
+// granted builds the account fields from a finished sign-in's grant.
+func (s *signins) granted(m method, granted *protocolv1.SignInGranted) (credentials.Signed, error) {
 	if strings.TrimSpace(granted.GetApiKey()) == "" {
-		return nil, "", errors.New("Sign-in succeeded without returning an API key.")
+		return credentials.Signed{}, errors.New("Sign-in succeeded without returning an API key.")
 	}
 	fields := map[string]any{providerconfig.APIKeyField: granted.GetApiKey(), providerconfig.SignIn: m.id()}
 	if kept := granted.GetKept(); len(kept) > 0 {
 		data, err := json.Marshal(kept)
 		if err != nil {
-			return nil, "", err
+			return credentials.Signed{}, err
 		}
 		fields[providerconfig.SignInKept] = string(data)
 	}
 	if expires := granted.GetExpires(); expires > 0 {
 		fields[providerconfig.SignInExpires] = expires
 	}
-	out, err := structpb.NewStruct(fields)
-	return out, granted.GetIdentity(), err
-}
-
-func (s *signins) Answer(_ context.Context, request *signinsv1.AnswerRequest) (*signinsv1.AnswerResponse, error) {
-	s.mu.Lock()
-	f := s.flights[request.GetId()]
-	s.mu.Unlock()
-	if f == nil {
-		return nil, connect.NewError(connect.CodeNotFound, "Sign-in flow is no longer active.")
-	}
-	if pasted := strings.TrimSpace(request.GetPasted()); pasted != "" {
-		f.mu.Lock()
-		back := f.back
-		f.mu.Unlock()
-		if back == nil {
-			return nil, connect.NewError(connect.CodeFailedPrecondition, "Sign-in flow is not currently waiting for a browser callback.")
-		}
-		if err := back.Deliver(pasted); err != nil {
-			return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
-		}
-		return &signinsv1.AnswerResponse{}, nil
-	}
-	// Ignore answers for outdated questions (for example, if the browser already completed).
-	f.mu.Lock()
-	current := request.GetQuestion() == f.question
-	f.mu.Unlock()
-	if !current {
-		return &signinsv1.AnswerResponse{}, nil
-	}
-	select {
-	case f.answers <- request.GetText():
-	default:
-	}
-	return &signinsv1.AnswerResponse{}, nil
-}
-
-// Cancel stops an active sign-in flow and ends its stream.
-func (s *signins) Cancel(_ context.Context, request *signinsv1.CancelRequest) (*signinsv1.CancelResponse, error) {
-	s.mu.Lock()
-	f := s.flights[request.GetId()]
-	s.mu.Unlock()
-	if f != nil {
-		f.stop()
-	}
-	return &signinsv1.CancelResponse{}, nil
+	return credentials.Signed{Fields: fields, Identity: granted.GetIdentity()}, nil
 }
 
 // held stores parsed extension sign-in metadata from an account.

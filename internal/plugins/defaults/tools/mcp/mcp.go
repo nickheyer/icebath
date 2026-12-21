@@ -30,12 +30,11 @@ func Register(registries *plugins.Registries) {
 	registerHooks(registries.Hooks)
 	server.Register(registries.Server, registries.Config, manager, registries.Sessions, registries.Tools, registries.Approvals.Host(),
 		registries.Hooks.Host(), registries.Gateway)
-	slash.Register(registries.Slash, registries.Config, manager, registries.Sessions)
+	slash.Register(registries.Slash, registries.Config, manager, registries.Sessions, status.Register(registries.Status, manager))
 	acp.Register(registries.ACP, manager)
 	mcpprompt.Register(registries.Prompt, manager)
 	extensions.Register(registries.Extensions, manager, registries.Tools)
 	doctor.Register(registries.Doctor, manager)
-	status.Register(registries.Status, manager)
 	security.Register(registries.Security, manager)
 	monitoring.Register(registries.Monitoring, registries.Config, manager)
 	migrate.Register(registries.Migrate, manager)

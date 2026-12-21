@@ -153,8 +153,14 @@ type watchedView struct {
 type client struct {
 	label   Client
 	labeled bool
-	// The window answers server-to-client requests.
-	answers bool
+	// Whether the window made an explicit request-handling declaration.
+	declaredRequests bool
+	// Whether the window declared server_requests=true without an explicit handled_requests list.
+	answersAll bool
+	// Explicit request kinds the window handles, or nil when not declared explicitly.
+	handled map[string]bool
+	// Named client capabilities the window declared.
+	features map[string]bool
 	// The window proved it is the desktop app on this machine.
 	desktop bool
 	device  *Device
@@ -467,14 +473,18 @@ func RetargetView(ctx context.Context, profile, session string) {
 	}
 }
 
-// presenced records input and views for procedures registrants declared, reading the session from the request's session_id field and
-// the profile from its profile field, the window's profile, or the active profile. Attenders hear which window shows or submits in which
+// presenced keeps a window live while any stream of it is open, so a window that streams never expires whichever streams it opens,
+// and records input and views for procedures registrants declared, reading the session from the request's session_id field and the
+// profile from its profile field, the window's profile, or the active profile. Attenders hear which window shows or submits in which
 // session.
 func (s *Server) presenced(roles map[string]presenceRole, attenders []Attender) connect.ServerInterceptor {
 	return func(next connect.ServerFunc) connect.ServerFunc {
 		return func(ctx context.Context, spec connect.Spec, stream connect.ServerStream) error {
 			role := roles[spec.Procedure]
 			window := WindowID(ctx)
+			if window != "" && spec.StreamType != connect.StreamTypeUnary {
+				defer s.Windows.Attend(window, Own(ctx))()
+			}
 			if role == 0 || window == "" {
 				return next(ctx, spec, stream)
 			}

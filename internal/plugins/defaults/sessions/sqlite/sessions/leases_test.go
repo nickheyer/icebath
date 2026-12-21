@@ -316,11 +316,13 @@ func TestTurnLeaseRetakeKeepsItsExpiry(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	c := st.Coordination()
+	// The lease outlasts the test however slowly it runs, so the retake and the contender both find it live.
+	const ttl = 30 * time.Minute
 	start := time.Now()
-	leaseTaken(t, c, "lease-root", "holder-a", 2*time.Second, true)
+	leaseTaken(t, c, "lease-root", "holder-a", ttl, true)
 	expires := leaseExpiry(t, c, "lease-root", "holder-a")
-	if expires.Before(start.Add(2*time.Second-time.Millisecond)) || expires.After(time.Now().Add(2*time.Second+time.Millisecond)) {
-		t.Fatalf("2s lease taken at %s expires at %s", start, expires)
+	if expires.Before(start.Add(ttl-time.Millisecond)) || expires.After(time.Now().Add(ttl+time.Millisecond)) {
+		t.Fatalf("%s lease taken at %s expires at %s", ttl, start, expires)
 	}
 	leaseTaken(t, c, "lease-root", "holder-a", time.Hour, true)
 	if again := leaseExpiry(t, c, "lease-root", "holder-a"); !again.Equal(expires) {

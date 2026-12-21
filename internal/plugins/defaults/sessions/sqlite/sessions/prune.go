@@ -20,6 +20,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/sessions/authority"
 	"github.com/nickheyer/icebath/v2/internal/sessions/fault"
+	surfaces "github.com/nickheyer/icebath/v2/internal/surface"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/jsonx"
@@ -38,8 +39,6 @@ const (
 	neverActiveDay = 24 * time.Hour
 	// cleanUpInstance is the default epoch label used when starting an explicit list cleanup without one.
 	cleanUpInstance = "prune"
-	// ghostSurface is the surface identifier for terminal app sessions targeted by ghost sweeping.
-	ghostSurface = "tui"
 )
 
 // staleOpenSources lists sources with empty open sessions removed by the empty sweep.
@@ -629,11 +628,17 @@ type emptyRule struct {
 	chained bool
 }
 
-// ghostRule matches ended, untitled, messageless terminal app sessions older than emptyAge.
+// ghostRule matches ended, untitled, messageless sessions of a client app older than emptyAge: the ones a window opened and nobody
+// ever wrote in.
 func ghostRule(profile string) emptyRule {
-	return emptyRule{where: surfaceOf("s") + ` = ? AND COALESCE(s.title, '') = '' AND s.ended_at IS NOT NULL AND s.started_at < ?
+	clients := surfaces.Interactive()
+	held := make([]any, len(clients))
+	for i, client := range clients {
+		held[i] = client
+	}
+	return emptyRule{where: surfaceOf("s") + ` IN (` + marks(len(clients)) + `) AND COALESCE(s.title, '') = '' AND s.ended_at IS NOT NULL AND s.started_at < ?
 		AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.session_id = s.id) AND (? = '' OR s.profile = ?)`,
-		args: []any{ghostSurface, now() - emptyAge.Seconds(), profile, profile}, chained: true}
+		args: append(held, now()-emptyAge.Seconds(), profile, profile), chained: true}
 }
 
 // staleOpenRule matches unpinned, untitled, messageless open sessions from staleOpenSources inactive past emptyAge.

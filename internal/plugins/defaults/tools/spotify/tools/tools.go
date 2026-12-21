@@ -86,6 +86,7 @@ func (r registrant) Tools() []tools.Def {
 				"include_external": property("string", "Set to 'audio' to include externally hosted audio."),
 			}), tools.Bind(r.search))
 	search.Subject = "query"
+	search.ViewKind = tools.ViewSearchResults
 	return []tools.Def{
 		def(Playback, "Spotify playback", "Control Spotify playback, volume, and check what is playing", tools.IconFetch, tools.MayChange,
 			tools.Schema("Control Spotify playback, inspect active playback state, or fetch recently played tracks.", []string{"action"},

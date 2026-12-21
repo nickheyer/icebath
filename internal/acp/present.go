@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"unicode/utf8"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
@@ -16,6 +15,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/tools/diff"
 	"github.com/nickheyer/icebath/v2/pkg/acp"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	toolsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/tools/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -25,12 +25,39 @@ const (
 	withheld = "withheld"
 )
 
-// drawn maps tool icon types to ACP tool call kinds.
-var drawn = sync.OnceValue(func() map[string]string {
-	return map[string]string{tools.IconRead: acp.KindRead, tools.IconWrite: acp.KindEdit, tools.IconEdit: acp.KindEdit,
-		tools.IconFind: acp.KindSearch, tools.IconSearch: acp.KindSearch, tools.IconShell: acp.KindExecute, tools.IconOutput: acp.KindExecute,
-		tools.IconKill: acp.KindExecute, tools.IconFetch: acp.KindFetch, tools.IconPlan: acp.KindThink, tools.IconAgent: acp.KindExecute}
-})
+// iconKind maps a wire ToolIcon value and side-effect classification to an ACP tool call kind.
+func iconKind(icon toolsv1.ToolIcon, effect tools.Effect) string {
+	switch icon {
+	case toolsv1.ToolIcon_TOOL_ICON_READ:
+		return acp.KindRead
+	case toolsv1.ToolIcon_TOOL_ICON_WRITE, toolsv1.ToolIcon_TOOL_ICON_EDIT:
+		return acp.KindEdit
+	case toolsv1.ToolIcon_TOOL_ICON_FIND, toolsv1.ToolIcon_TOOL_ICON_SEARCH:
+		return acp.KindSearch
+	case toolsv1.ToolIcon_TOOL_ICON_SHELL, toolsv1.ToolIcon_TOOL_ICON_OUTPUT, toolsv1.ToolIcon_TOOL_ICON_KILL, toolsv1.ToolIcon_TOOL_ICON_AGENT:
+		return acp.KindExecute
+	case toolsv1.ToolIcon_TOOL_ICON_FETCH:
+		return acp.KindFetch
+	case toolsv1.ToolIcon_TOOL_ICON_PLAN:
+		return acp.KindThink
+	case toolsv1.ToolIcon_TOOL_ICON_RECORD:
+		if effect == tools.ReadOnly {
+			return acp.KindRead
+		}
+		return acp.KindEdit
+	case toolsv1.ToolIcon_TOOL_ICON_SERVER:
+		if effect == tools.ReadOnly {
+			return acp.KindRead
+		}
+		return acp.KindOther
+	case toolsv1.ToolIcon_TOOL_ICON_ASK:
+		return acp.KindOther
+	}
+	if effect == tools.ReadOnly {
+		return acp.KindRead
+	}
+	return acp.KindOther
+}
 
 // kind returns the ACP tool call kind for a tool name.
 func (a *ACP) kind(name string) string {
@@ -38,13 +65,7 @@ func (a *ACP) kind(name string) string {
 	if !ok {
 		return acp.KindOther
 	}
-	if kind, known := drawn()[def.Icon]; known {
-		return kind
-	}
-	if def.Effect == tools.ReadOnly {
-		return acp.KindRead
-	}
-	return acp.KindOther
+	return iconKind(tools.IconProto(def.Icon), def.Effect)
 }
 
 // arguments parses raw JSON tool arguments into a map, returning an empty map on invalid or non-object input.

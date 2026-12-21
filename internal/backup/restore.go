@@ -144,6 +144,8 @@ type writing struct {
 	every []*part
 	// park describes an external file's target path and staging reason, or nil when writing directly.
 	park *Parked
+	// held is the store a Holder keeps whole that the file is put back into, or nil.
+	held *group
 }
 
 // keeps reports whether the resolved destination path is a protected local file.
@@ -301,6 +303,7 @@ func (b *Backup) writings(m *Manifest, r Restoring, signer Signer) ([]writing, [
 	var out []writing
 	var kept []string
 	seen := map[string]bool{}
+	groups := map[string]*group{}
 	for _, e := range m.Members {
 		if seen[e.Name] {
 			return nil, nil, Scope{}, fmt.Errorf("Backup manifest lists duplicate member %q; nothing was restored.", e.Name)
@@ -347,6 +350,8 @@ func (b *Backup) writings(m *Manifest, r Restoring, signer Signer) ([]writing, [
 				stage := b.parkedDir(m)
 				w.at, w.part, w.own = filepath.Join(stage, filepath.FromSlash(e.Name)), stage, nil
 				w.park = &Parked{Path: at, Staged: w.at, Reason: parkedWhy(signer, allowed)}
+			} else {
+				w.held = heldAt(groups, own, own.dir, fsx.Resolved(at))
 			}
 			out = append(out, w)
 			continue
@@ -360,9 +365,24 @@ func (b *Backup) writings(m *Manifest, r Restoring, signer Signer) ([]writing, [
 			continue
 		}
 		w.at = filepath.Join(w.part, local)
+		w.held = heldAt(groups, w.own, w.part, w.at)
 		out = append(out, w)
 	}
 	return out, kept, scope, nil
+}
+
+// heldAt returns the store a Holder keeps whole that the path at is in, from groups, or nil when at is in none: at is in part x, whose
+// folder is dir, both named alike (as configured, or with links followed).
+func heldAt(groups map[string]*group, x *part, dir, at string) *group {
+	rel, err := filepath.Rel(dir, at)
+	if err != nil {
+		return nil
+	}
+	var names []string
+	if rel != "." {
+		names = strings.Split(filepath.ToSlash(rel), "/")
+	}
+	return groupOf(groups, x, dir, names)
 }
 
 // rules loads Never, passing, and external Kept rules for the profiles in scope and all existing profiles
@@ -553,8 +573,25 @@ type putting struct {
 
 // putBack creates a pre-restore snapshot, releases open handles, writes all members, and notifies processes to reload.
 func (b *Backup) putBack(ctx context.Context, src source, m *Manifest, writes []writing, scope Scope, progress Progress, out *Outcome) error {
+	// Each store a Holder keeps whole is held from before the first of its files is put in place until the last one is settled. A store
+	// the pre-restore snapshot copies is held from before that copy, so the snapshot holds the store exactly as the restore replaces it,
+	// as a database's copy in it is taken again under the database's lock (retake).
+	held := holdsFor(ctx, writes)
+	defer held.close()
+	prior := map[string]string{}
+	for _, w := range writes {
+		if w.held != nil && kindOf(w.entry.Kind) != Data {
+			held.take(w)
+		}
+	}
+	for g := range held.released {
+		prior[g.key] = ""
+	}
+	for g, why := range held.failed {
+		prior[g.key] = why
+	}
 	progress("Taking pre-restore snapshot...", -1, -1)
-	undo, err := b.snapshot(ctx, "before restoring "+m.ID, ByRestore, scope)
+	undo, err := b.snapshotHeld(ctx, "before restoring "+m.ID, ByRestore, scope, prior)
 	if err != nil {
 		return fmt.Errorf("Failed to take pre-restore snapshot; nothing was restored: %s", strs.Sentence(err.Error()))
 	}
@@ -596,12 +633,16 @@ func (b *Backup) putBack(ctx context.Context, src source, m *Manifest, writes []
 	unsettled := rounds(ctx, writes, func(i int, final bool) bool {
 		w := writes[i]
 		progress("", settled, len(writes))
-		// A staged file is written as an untrusted one, so no link in it reaches out of its staging folder.
-		why := b.put(ctx, src, w, trusted && w.park == nil, !m.Secrets, u)
-		if why == absentTarget && !final {
-			return false
+		why := held.take(w)
+		if why == "" {
+			// A staged file is written as an untrusted one, so no link in it reaches out of its staging folder.
+			why = b.put(ctx, src, w, trusted && w.park == nil, !m.Secrets, u)
+			if why == absentTarget && !final {
+				return false
+			}
 		}
 		settled++
+		held.settled(w)
 		switch {
 		case why != "":
 			out.Failed = append(out.Failed, w.entry.Name+": "+why)
@@ -620,6 +661,8 @@ func (b *Backup) putBack(ctx context.Context, src source, m *Manifest, writes []
 		}
 		return true
 	})
+	// A store whose files a cancel left unsettled is let go here, before the features reload.
+	held.close()
 	if len(unsettled) > 0 {
 		return ctx.Err()
 	}
@@ -656,6 +699,7 @@ func (b *Backup) unpark(ctx context.Context, src source, m *Manifest, staged []w
 	var left []Parked
 	var writes []writing
 	var from []Parked
+	groups := map[string]*group{}
 	for _, w := range staged {
 		own, allowed := b.allowedOutside(outside, w.park.Path)
 		if !allowed {
@@ -668,6 +712,7 @@ func (b *Backup) unpark(ctx context.Context, src source, m *Manifest, staged []w
 			out.Kept = append(out.Kept, w.entry.Name+": preserved local file")
 			continue
 		}
+		to.held = heldAt(groups, own, own.dir, fsx.Resolved(w.park.Path))
 		writes, from = append(writes, to), append(from, *w.park)
 	}
 	if len(writes) == 0 {
@@ -682,11 +727,23 @@ func (b *Backup) unpark(ctx context.Context, src source, m *Manifest, staged []w
 		}
 		return left
 	}
+	// Each store a Holder keeps whole is held from before its files are saved into the snapshot until they are all put in place; a store
+	// whose hold cannot be had keeps its files staged with the reason.
+	held := holdsFor(ctx, writes)
+	defer held.close()
+	var coverWrites []writing
+	for _, w := range writes {
+		if held.take(w) == "" {
+			coverWrites = append(coverWrites, w)
+		}
+	}
 	// A file is replaced only once the snapshot holds it, so a file that could not be saved keeps its place and the staged one waits.
 	unsaved := ""
-	if err := b.cover(ctx, "before restoring "+m.ID, writes, u, out); err != nil {
-		unsaved = "The file at this path could not be saved before replacing it: " + strs.Sentence(err.Error()) + again
-		log.Warn().Err(err).Str("backup", m.ID).Msg("Failed to save files outside the icebath folder before restore, leaving them in place")
+	if len(coverWrites) > 0 {
+		if err := b.cover(ctx, "before restoring "+m.ID, coverWrites, u, out); err != nil {
+			unsaved = "The file at this path could not be saved before replacing it: " + strs.Sentence(err.Error()) + again
+			log.Warn().Err(err).Str("backup", m.ID).Msg("Failed to save files outside the icebath folder before restore, leaving them in place")
+		}
 	}
 	swept := map[string]bool{}
 	stagedPattern := stagedName()
@@ -706,15 +763,20 @@ func (b *Backup) unpark(ctx context.Context, src source, m *Manifest, staged []w
 		progress("", settled, len(writes))
 		if unsaved != "" && fsx.Lexists(w.at) {
 			settled++
+			held.settled(w)
 			from[i].Reason = unsaved
 			left = append(left, from[i])
 			return true
 		}
-		why := b.put(ctx, src, w, true, !m.Secrets, u)
-		if why == absentTarget && !final {
-			return false
+		why := held.take(w)
+		if why == "" {
+			why = b.put(ctx, src, w, true, !m.Secrets, u)
+			if why == absentTarget && !final {
+				return false
+			}
 		}
 		settled++
+		held.settled(w)
 		if why != "" {
 			out.Failed = append(out.Failed, w.entry.Name+": "+why)
 			from[i].Reason = "The file could not be put in place: " + strs.Sentence(why) + again
@@ -944,11 +1006,13 @@ func (b *Backup) put(ctx context.Context, src source, w writing, trusted, bare b
 	if info, err := os.Lstat(w.at); err == nil && info.IsDir() {
 		return "destination path is a directory"
 	}
+	// The staged copy gets its time before it takes the file's place, so the file never holds the time of the restore: git tells a file
+	// rewritten in the second its index was written from an unchanged one by the index's time.
+	if !w.entry.Modified.IsZero() {
+		os.Chtimes(stagedPath, w.entry.Modified, w.entry.Modified)
+	}
 	if err := replacePath(stagedPath, w.at, false); err != nil {
 		return strs.Sentence(err.Error())
-	}
-	if !w.entry.Modified.IsZero() {
-		os.Chtimes(w.at, w.entry.Modified, w.entry.Modified)
 	}
 	return ""
 }

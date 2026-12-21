@@ -1,0 +1,19 @@
+syntax = "proto3";
+
+package icebath.extensions.v1;
+
+import "icebath/extensions/v1/extensions.proto";
+
+// Optional terminal-grid widget lifecycle service for frontends that render extension widgets.
+service WidgetService {
+  // Lists widgets registered by built-in providers and enabled profile extensions.
+  rpc List(WidgetsRequest) returns (WidgetsResponse);
+  // Opens a widget with an optional command argument and returns its initial opaque state.
+  rpc Open(OpenWidgetRequest) returns (OpenWidgetResponse);
+  // Sends a key press event to an open modal widget and returns its updated state.
+  rpc Press(PressWidgetRequest) returns (PressWidgetResponse);
+  // Runs one periodic tick for an open ticking widget and returns its updated state.
+  rpc Tick(TickWidgetRequest) returns (TickWidgetResponse);
+  // Renders an open widget for the given character-grid dimensions.
+  rpc Render(RenderWidgetRequest) returns (RenderWidgetResponse);
+}

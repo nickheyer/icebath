@@ -22,7 +22,7 @@ func (attaching) Sections(_ context.Context, ask status.Ask) []status.Section {
 		{Name: status.Tools, Rows: []status.Row{clipboardRow(), pdfRow()}},
 		{Name: status.Sessions, Rows: []status.Row{
 			switched("Report failed edits", cfg.GetBool(agentconfig.FailedEdits), "Listed under the reply that ends a turn"),
-			switched("Reply summary", cfg.GetBool(agentconfig.TurnSummary), "A line closes each reply in the terminal app"),
+			switched("Reply summary", cfg.GetBool(agentconfig.TurnSummary), "A line closes each reply"),
 		}},
 	}
 }

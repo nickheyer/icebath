@@ -67,8 +67,14 @@ func (r *Registry) Close() error {
 
 type App struct {
 	Registry
-	// Harness host providing window, profile, device, and environment helpers, or nil before Seat.
-	host *harness.Host
+	// Harness host providing window, profile, device, and timeout helpers, or nil before Seat.
+	host harness.Host
+	// Local harness capabilities when running inside the local process harness, or nil when remote-only. Guarded by mu.
+	local harness.LocalHost
+	// Local persistence paths wired by the host process for layouts, backgrounds, graphics, and frame logs. Guarded by mu.
+	localDir       string
+	profileDir     func(name string) string
+	startupProfile func() string
 	// Only an in-process server pauses and exits with this window.
 	own bool
 	// The server runs on another computer, so path fields it reads complete nothing from this computer's files (elsewhere.go).
@@ -82,11 +88,12 @@ type App struct {
 	panes   map[string]wm.Card
 	// One-slot turn that consent prompts for this computer take in the order they arrive, made on first use and guarded by mu.
 	consenting chan struct{}
-	// Reports whether switching to profile requires connecting to a different server.
-	connecting func(profile string) bool
-	// Active TUI kit, cancel cause, and queued pre-kit reconnect while running, guarded by mu.
+	// Reports whether switching to profile requires connecting to a different server. Guarded by mu.
+	connecting func(ctx context.Context, profile string) bool
+	// Active TUI kit, run context, cancel cause, and queued pre-kit reconnect while running, guarded by mu.
 	mu               sync.Mutex
 	kit              *tui.Kit
+	runCtx           context.Context
 	end              context.CancelCauseFunc
 	pendingReconnect *Reconnect
 	// Pending timed-out RPC calls awaiting user retry confirmation (see unanswered.go).
@@ -96,19 +103,52 @@ type App struct {
 	saying []string
 	// Fallback state when running locally because the profile's configured remote server was unreachable. Guarded by mu.
 	fell fallback
-	// Returns a refusal reason if switching away from the local server is unsafe, or nil when allowed.
+	// Returns a refusal reason if switching away from the local server is unsafe, or empty when allowed. Guarded by mu.
 	refusing func(profile, backend, then string) string
 	// Control of how this computer is offered to a remote agent, or nil. Guarded by mu.
 	computer DeviceControl
 	// resume is the pane's OSC 7577 token claimed at startup.
 	resume string
-	// tipping shows a startup tip; read from the Feature tips setting at each run.
+	// tipping shows a startup tip, read from the Feature tips setting at each run.
 	tipping bool
+}
+
+// SetLocalDirs provides local persistence paths for window layouts, backgrounds, graphics reports, and frame logs.
+func (a *App) SetLocalDirs(dir string, profileDir func(name string) string, startupProfile func() string) {
+	a.mu.Lock()
+	a.localDir = dir
+	a.profileDir = profileDir
+	a.startupProfile = startupProfile
+	a.mu.Unlock()
 }
 
 // Refusing sets a callback checked before moving the window to another server.
 func (a *App) Refusing(refusing func(profile, backend, then string) string) {
+	a.mu.Lock()
 	a.refusing = refusing
+	a.mu.Unlock()
+}
+
+// CheckSwitch reports why switching profile or server is currently unsafe, or returns empty when switching is allowed.
+func (a *App) CheckSwitch(ctx context.Context, profile, backend, then string) string {
+	a.mu.Lock()
+	local := a.local
+	refusing := a.refusing
+	a.mu.Unlock()
+	if local != nil {
+		if ctx == nil {
+			ctx = a.runContext()
+		}
+		block, err := local.CheckSwitch(ctx, profile, backend)
+		if err != nil {
+			return err.Error()
+		}
+		return block.Summary(then)
+	}
+	if refusing != nil {
+		return refusing(profile, backend, then)
+	}
+	return ""
 }
 
 // fallback tracks a profile's unreachable remote server while running on the local server.
@@ -224,8 +264,10 @@ func (a *App) Server(reach harness.Reach) {
 }
 
 // Connecting sets a callback reporting whether switching to a profile requires reconnecting to another server.
-func (a *App) Connecting(connecting func(profile string) bool) {
+func (a *App) Connecting(connecting func(ctx context.Context, profile string) bool) {
+	a.mu.Lock()
 	a.connecting = connecting
+	a.mu.Unlock()
 }
 
 // Reconnect stops the running app with a *Reconnect cause while preserving the current window layout.
@@ -266,27 +308,70 @@ func (a *App) Shed(all bool) {
 }
 
 // Seat attaches the harness host and wires RPC timeout, server-restart, refusal, reconnect, and device-offering hooks.
-func (a *App) Seat(host *harness.Host) {
+func (a *App) Seat(host harness.Host) {
+	local, _ := harness.AsLocalHost(host)
+	a.mu.Lock()
 	a.host = host
-	if host == nil {
-		return
-	}
-	if a.resume == "" {
+	a.local = local
+	if host != nil && a.resume == "" {
 		a.resume = host.ResumeToken()
+	}
+	a.mu.Unlock()
+	if host == nil {
+		a.Offering(nil)
+		a.Refusing(nil)
+		a.Connecting(nil)
+		return
 	}
 	host.Waits(a.RequestWait, a.Unanswered)
 	// A session open the server refused because it restarts waits for the server that takes over, and the person hears it once.
 	host.Restarting(func() { a.Say("icebath is restarting. The session opens once it is back.") })
 	a.Offering(host)
-	a.Refusing(host.Refuses)
-	a.Connecting(host.Connects)
+	if local != nil {
+		a.Refusing(func(profile, backend, then string) string {
+			return a.CheckSwitch(a.runContext(), profile, backend, then)
+		})
+		a.Connecting(local.NeedsRejoin)
+		return
+	}
+	a.Refusing(nil)
+	a.Connecting(nil)
 }
 
-func (a *App) hostDir() string {
-	if a.host == nil {
+func (a *App) dir() string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.localDir
+}
+
+func (a *App) localProfileDir(name string) string {
+	a.mu.Lock()
+	fn := a.profileDir
+	a.mu.Unlock()
+	if fn == nil {
 		return ""
 	}
-	return a.host.Dir()
+	return fn(name)
+}
+
+func (a *App) initialProfile() string {
+	a.mu.Lock()
+	fn := a.startupProfile
+	a.mu.Unlock()
+	if fn == nil {
+		return ""
+	}
+	return fn()
+}
+
+func (a *App) runContext() context.Context {
+	a.mu.Lock()
+	ctx := a.runCtx
+	a.mu.Unlock()
+	if ctx != nil {
+		return ctx
+	}
+	return context.Background()
 }
 
 func (a *App) hostProfile() string {
@@ -296,26 +381,11 @@ func (a *App) hostProfile() string {
 	return a.host.Profile()
 }
 
-func (a *App) hostDefaultProfile() string {
-	if a.host == nil {
-		return ""
-	}
-	return a.host.DefaultProfile()
-}
-
 // Speak sets the UI/response language for subsequent window requests.
 func (a *App) Speak(id string) {
 	if a.host != nil {
 		a.host.SetLanguage(id)
 	}
-}
-
-// Getenv resolves an environment variable for terminal-side helpers from the profile when local, or host env when remote.
-func (a *App) Getenv(profile, name string) string {
-	if a.host == nil {
-		return ""
-	}
-	return a.host.Getenv(profile, name)
 }
 
 // New creates an App.
@@ -338,6 +408,7 @@ func (a *App) Run(ctx context.Context, conn *connect.Client) (err error) {
 		}
 	}()
 	a.mu.Lock()
+	a.runCtx = ctx
 	a.end = end
 	if pending := a.pendingReconnect; pending != nil {
 		a.pendingReconnect = nil
@@ -360,10 +431,11 @@ func (a *App) Run(ctx context.Context, conn *connect.Client) (err error) {
 		a.kit = kit
 		saying := a.saying
 		a.saying = nil
+		refusing := a.refusing
 		a.mu.Unlock()
 		// Register fallback status bar reporting and server-switch refusal checks.
 		kit.Report(a.report)
-		kit.SetRefusing(a.refusing)
+		kit.SetRefusing(refusing)
 		unstyle = watchStyles(kit, styles, "", tagged)
 		cmds := []tea.Cmd{loadTips(kit, styles, a.tipping)}
 		for _, text := range saying {
@@ -384,7 +456,7 @@ func (a *App) Run(ctx context.Context, conn *connect.Client) (err error) {
 	// Clear kit/end on exit so any subsequent Say call queues notices for the next run.
 	defer func() {
 		a.mu.Lock()
-		a.kit, a.end = nil, nil
+		a.kit, a.runCtx, a.end = nil, nil, nil
 		a.mu.Unlock()
 	}()
 	if a.host != nil {
@@ -400,7 +472,10 @@ func (a *App) Run(ctx context.Context, conn *connect.Client) (err error) {
 				if name == "" || !switched && leave != nil {
 					return nil
 				}
-				if switched && a.connecting != nil && a.connecting(name) {
+				a.mu.Lock()
+				connecting := a.connecting
+				a.mu.Unlock()
+				if switched && connecting != nil && connecting(kit.Env.Ctx, name) {
 					a.carry(kit.WM.Layout(), kit.Carry())
 					end(&Reconnect{Profile: name})
 					return nil
@@ -451,8 +526,8 @@ func (a *App) Run(ctx context.Context, conn *connect.Client) (err error) {
 	// Pass the launch working folder so new sessions and layout restoration stay scoped to it.
 	a.folder = launch.Folder(ctx)
 	options.Directory = a.folder
-	// Provide the active window profile to screens; this is transient runtime state rather than a stored setting.
-	options.Settings[profileconfig.Active] = strconv.Quote(cmp.Or(a.hostProfile(), a.home, a.hostDefaultProfile()))
+	// Pass the active window profile to screens as transient runtime state rather than a stored setting.
+	options.Settings[profileconfig.Active] = strconv.Quote(cmp.Or(a.hostProfile(), a.home, a.initialProfile(), profile.Default))
 	if err := started(get, &options); err != nil {
 		return err
 	}
@@ -558,16 +633,16 @@ func started(get func(key string) (string, error), options *tui.Options) error {
 	return nil
 }
 
-// frameLog returns a new frame log path under the start profile's logs directory and prunes older frame logs.
+// frameLog returns a new frame log path under the start profile's logs folder and prunes older frame logs.
 func (a *App) frameLog() string {
-	if a.host == nil {
-		return ""
-	}
-	profile := a.hostDefaultProfile()
+	name := a.initialProfile()
 	if a.started == "" && a.home != "" {
-		profile = a.home
+		name = a.home
 	}
-	profileDir := a.host.ProfileDir(profile)
+	if name == "" {
+		name = profile.Default
+	}
+	profileDir := a.localProfileDir(name)
 	if profileDir == "" {
 		return ""
 	}
@@ -581,10 +656,13 @@ const frameLogsKept = 10
 
 // shellEnv returns environment variables for terminal shells so child icebath processes target the same config and active profile.
 func (a *App) shellEnv() []string {
-	if a.host == nil {
+	a.mu.Lock()
+	local := a.local
+	a.mu.Unlock()
+	if local == nil {
 		return nil
 	}
-	return a.host.ShellEnv("")
+	return local.ShellEnv("")
 }
 
 // Theme source identifier for custom profile styles.
@@ -628,7 +706,8 @@ func attend(kit *tui.Kit, profiles profilev1connect.ProfileServiceClient, active
 					case *profilev1.AttendResponse_Renamed:
 						follow(change.Renamed, "Profile renamed to "+change.Renamed+".", wm.Info)
 					case *profilev1.AttendResponse_Deleted:
-						follow(profile.Default, "Profile "+name+" was deleted; switched to the default profile.", wm.Warn)
+						fallback := cmp.Or(told.GetFallback(), profile.Default)
+						follow(fallback, "Profile "+name+" was deleted. Switched to the default profile.", wm.Warn)
 					}
 				}
 				stream.Close()

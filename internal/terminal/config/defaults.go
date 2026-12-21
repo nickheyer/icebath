@@ -15,7 +15,13 @@ func Register(cfg *config.Config, backends func(values *config.Config) []config.
 		Order: 20,
 		Settings: []config.Setting{
 			{Key: Backend, Title: "Place", About: "Computer or sandbox used to run commands.", Default: "local",
-				Env: []string{"TERMINAL_ENV"}, OptionsOf: backends, Slash: "sandbox", Custom: true},
+				Env: []string{"TERMINAL_ENV"}, OptionsOf: backends, Slash: "sandbox", Custom: true,
+				Domain: &config.Domain{
+					Domain:  "terminal",
+					Service: "icebath.terminal.v1.BackendService",
+					RPCs:    []string{"Backends", "Prepare", "Use"},
+					Label:   "Sandbox",
+				}},
 			{Key: Cwd, Title: "Folder", About: "Working folder for commands.",
 				Help:    "Leave blank to use the session folder.",
 				Default: "", Empty: true,

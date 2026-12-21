@@ -13,6 +13,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	promptconfig "github.com/nickheyer/icebath/v2/internal/prompt/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
+	surfaces "github.com/nickheyer/icebath/v2/internal/surface"
 	"github.com/nickheyer/icebath/v2/pkg/registry"
 )
 
@@ -84,7 +85,8 @@ type Surface struct {
 }
 
 // Surfaces lists supported prompt surfaces, with the interactive app first.
-var Surfaces = []Surface{{"tui", "This app"}, {"cli", "Command line"}, {"cron", "Jobs"}, {"api_server", "API server"}, {"acp", "Code editor"}}
+var Surfaces = []Surface{{surfaces.TUI, "This app"}, {surfaces.CLI, "Command line"}, {surfaces.Cron, "Jobs"}, {surfaces.APIServer, "API server"},
+	{surfaces.ACP, "Code editor"}}
 
 // SurfaceTitle returns the display title for a surface name, or name if unknown.
 func SurfaceTitle(name string) string {

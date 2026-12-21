@@ -5,6 +5,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/verify/cli"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/verify/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/verify/server"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/verify/slash"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/verify/tools"
 )
 
@@ -17,4 +18,5 @@ func Register(registries *plugins.Registries) {
 	cli.Register(registries.CLI)
 	registerBackup(registries.Backup)
 	registerStatus(registries.Status)
+	slash.Register(registries.Slash, report{})
 }

@@ -165,24 +165,11 @@ func (s *Server) guarded(guards map[string]string, reads map[string]bool) connec
 				return next(ctx, spec, stream)
 			}
 			needed, special := guards[spec.Procedure]
-			switch {
-			case grant.Agent && (special || !reads[spec.Procedure]):
+			if grant.Agent && (special || !reads[spec.Procedure]) {
 				return agentRefusal(procedureName(spec.Procedure))
-			case grant.Agent:
-			case special && !grant.Can(needed):
-				return connect.NewError(connect.CodePermissionDenied, "This connection's ticket does not allow "+spec.Procedure+".")
-			case !special && grant.Purpose != PurposeInteractive:
-				return connect.NewError(connect.CodePermissionDenied, "This connection's ticket allows only "+grant.Purpose+" requests.")
-			case special && needed == CanApprove && !s.proven(ctx, grant):
-				// Only a proven local terminal or icebath window can answer interactive session prompts.
-				return connect.NewError(connect.CodePermissionDenied, procedureName(spec.Procedure)+" responds to a session prompt, and "+
-					"icebath cannot verify that you started this client because it is not running in a local terminal or icebath window. "+
-					"Answer in an icebath window.")
-			case special && slices.Contains(confirmable, needed) && !s.proven(ctx, grant):
-				if err := s.confirm(ctx, grant, procedureName(spec.Procedure)); err != nil {
-					return err
-				}
 			}
+			// The profile a request names is judged before a guard waits for /confirm, so a window is never asked to confirm a
+			// request for a profile the ticket does not reach, which would be refused once confirmed.
 			profile := Window(ctx)
 			switch {
 			case profile != "" && !grant.Reaches(profile):
@@ -191,9 +178,66 @@ func (s *Server) guarded(guards map[string]string, reads map[string]bool) connec
 				// When a profile-scoped connection omits a profile header, fall back to its granted profile.
 				ctx = context.WithValue(ctx, windowKey{}, grant.Profile)
 			}
+			// An agent's grant reaching here asks for a procedure it may read, which no guard holds, and is for interactive use (Tickets.Mint,
+			// agentGrant), so neither case below holds it.
+			switch {
+			case special:
+				if err := s.demand(ctx, grant, needed, spec.Procedure, procedureName(spec.Procedure)); err != nil {
+					return err
+				}
+			case grant.Purpose != PurposeInteractive:
+				return connect.NewError(connect.CodePermissionDenied, "This connection's ticket allows only "+grant.Purpose+" requests.")
+			}
 			return next(ctx, spec, &scoped{ServerStream: stream, grant: grant})
 		}
 	}
+}
+
+// demand holds a ticketed request to capability, as a guard does (Guarded): an agent process and a ticket without the capability are
+// refused, and a caller nothing proves the user started is refused a prompt answer (CanApprove) and waits for /confirm in a window before
+// a protection is lowered (CanLower, CanLock). path is the procedure the refusal of a missing capability names, and name what the
+// other refusals and the /confirm notice call the request. s may be nil, which leaves no window to confirm in.
+func (s *Server) demand(ctx context.Context, grant Grant, capability, path, name string) error {
+	switch {
+	case grant.Agent:
+		return agentRefusal(name)
+	case !grant.Can(capability):
+		return connect.NewError(connect.CodePermissionDenied, "This connection's ticket does not allow "+path+".")
+	case capability != CanApprove && !slices.Contains(confirmable, capability):
+		return nil
+	case s != nil && s.proven(ctx, grant):
+		return nil
+	case capability == CanApprove:
+		// Only a proven local terminal or icebath window can answer interactive session prompts.
+		return connect.NewError(connect.CodePermissionDenied, name+" responds to a session prompt, and icebath cannot verify that you "+
+			"started this client because it is not running in a local terminal or icebath window. Answer in an icebath window.")
+	case s == nil:
+		return connect.NewError(connect.CodePermissionDenied, name+" lowers a protection, and "+unprovenGuard)
+	}
+	return s.confirm(ctx, grant, name)
+}
+
+// Demand holds the request in ctx to capability from inside its handler, by the rules a guard applies (Guarded), for a procedure that
+// needs the capability for some of its requests only, such as one whose flag approves hooks or whose command answers a prompt, or for a
+// command run through another procedure. what names the request in the refusals and the /confirm notice, the procedure when empty.
+// Password and in-process callers, which no guard holds, pass.
+func Demand(ctx context.Context, capability, what string) error {
+	grant, ok := Granted(ctx)
+	if !ok {
+		return nil
+	}
+	path := "this request"
+	if info, found := connect.CallInfoForServerContext(ctx); found && info.Spec.Procedure != "" {
+		path = info.Spec.Procedure
+		if what == "" {
+			what = procedureName(path)
+		}
+	}
+	if what == "" {
+		what = "This request"
+	}
+	s, _ := ctx.Value(sharingKey{}).(*Server)
+	return s.demand(ctx, grant, capability, path, what)
 }
 
 // scoped rejects messages targeting a profile outside the grant's scope and fills empty profile fields.

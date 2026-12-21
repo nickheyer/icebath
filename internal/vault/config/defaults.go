@@ -15,7 +15,13 @@ func Register(cfg *config.Config) {
 				Options: config.Options(
 					config.Option{Value: "file", Title: "File", About: "Key file beside the vault in the profile folder"},
 					config.Option{Value: "keychain", Title: "Keychain"},
-				), Custom: true},
+				), Custom: true,
+				Domain: &config.Domain{
+					Domain:  "vault",
+					Service: "icebath.vault.v1.VaultService",
+					RPCs:    []string{"List", "MoveKey"},
+					Label:   "Autofill vault",
+				}},
 		},
 	}})
 }

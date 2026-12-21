@@ -14,6 +14,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/teamspipeline/pipeline"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/teamspipeline/words"
 	"github.com/nickheyer/icebath/v2/internal/server"
+	"github.com/nickheyer/icebath/v2/internal/surface"
 	teamspipelinev1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/teamspipeline/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/teamspipeline/v1/teamspipelinev1connect"
 )
@@ -134,6 +135,13 @@ func (s *service) Switch(ctx context.Context, request *teamspipelinev1.SwitchReq
 	if err != nil {
 		return nil, err
 	}
+	// Turning meeting summaries on sends every Teams transcript to the summary model and runs the pipeline on them unattended, which a
+	// ConfigService write of the same switch needs CanLower for. Turning it off takes nothing away.
+	if request.GetOn() {
+		if err := server.Demand(ctx, server.CanLower, "Turning Teams meeting summaries on"); err != nil {
+			return nil, err
+		}
+	}
 	if err := cfg.Set(pipelineconfig.Enabled, request.GetOn()); err != nil {
 		return nil, server.Refuse(connect.CodeFailedPrecondition, err)
 	}
@@ -162,7 +170,11 @@ func (s *service) Command(ctx context.Context, request *teamspipelinev1.CommandR
 	if err != nil {
 		return nil, err
 	}
-	output, err := words.Run(ctx, s.teams, cfg, request.GetLine(), "tui")
+	output, err := words.Run(ctx, s.teams, cfg, request.GetLine(), surface.Local)
+	if _, refused := errors.AsType[*connect.Error](err); refused {
+		// A refusal of the caller's standing (server.Demand) keeps its own code and words.
+		return nil, err
+	}
 	if err != nil {
 		return nil, server.Refuse(connect.CodeFailedPrecondition, err)
 	}

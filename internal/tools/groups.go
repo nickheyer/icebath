@@ -105,10 +105,21 @@ func disabledSet(cfg *config.Config) map[string]bool {
 func (t *Tools) declared(cfg *config.Config) func(title string) Group {
 	declared, profile := t.Groups(), cfg.Profile()
 	return func(title string) Group {
-		for _, group := range declared {
-			if group.Title == title && (group.Profile == "" || group.Profile == profile) {
-				return group
+		var fallback *Group
+		for i := range declared {
+			group := &declared[i]
+			if group.Title != title {
+				continue
 			}
+			if group.Profile == profile {
+				return *group
+			}
+			if group.Profile == "" && fallback == nil {
+				fallback = group
+			}
+		}
+		if fallback != nil {
+			return *fallback
 		}
 		return Group{Title: title}
 	}
@@ -188,18 +199,22 @@ type Turned struct {
 	Targeted  []string
 	Unknown   []string
 	Elsewhere []string
-	Said      string
+	// Notes tells, for each group in Elsewhere, where it is managed.
+	Notes []string
+	Said  string
 }
 
 // Turn enables or disables tools matched by name, title, toolset, or group title for cfg's profile.
-// Groups marked Elsewhere are skipped and reported so they can be managed on their own page.
+// Externally managed groups are skipped and reported with the note that tells where each is managed.
 func (t *Tools) Turn(cfg *config.Config, words []string, on bool) (Turned, error) {
 	defs := t.Of(cfg)
 	titles := Groups(defs)
 	find := t.declared(cfg)
-	elsewhere := map[string]bool{}
+	groups := map[string]Group{}
 	for _, title := range titles {
-		elsewhere[title] = find(title).Elsewhere
+		if _, seen := groups[title]; !seen {
+			groups[title] = find(title)
+		}
 	}
 	var out Turned
 	var names []string
@@ -207,15 +222,16 @@ func (t *Tools) Turn(cfg *config.Config, words []string, on bool) (Turned, error
 	for _, word := range words {
 		found := false
 		for _, def := range defs {
-			group := titles[def.Toolset]
+			title := titles[def.Toolset]
 			if !strings.EqualFold(word, def.Name) && !strings.EqualFold(word, def.Label()) && !strings.EqualFold(word, def.Toolset) &&
-				!strings.EqualFold(word, group) && !serverTool(word, def) {
+				!strings.EqualFold(word, title) && !serverTool(word, def) {
 				continue
 			}
 			found = true
-			if elsewhere[group] {
-				if !slices.Contains(out.Elsewhere, group) {
-					out.Elsewhere = append(out.Elsewhere, group)
+			if group := groups[title]; group.External() {
+				if !slices.Contains(out.Elsewhere, title) {
+					out.Elsewhere = append(out.Elsewhere, title)
+					out.Notes = append(out.Notes, group.Note())
 				}
 				continue
 			}
@@ -311,12 +327,10 @@ func said(out Turned, on bool) string {
 		}
 		parts = append(parts, "Turned "+state+" "+strs.Count(len(out.Tools), "tool")+": "+strings.Join(titles, ", ")+".")
 	}
-	switch len(out.Elsewhere) {
-	case 0:
-	case 1:
-		parts = append(parts, "Tools from "+out.Elsewhere[0]+" are managed on that server's settings page.")
-	default:
-		parts = append(parts, "Tools from "+strs.And(out.Elsewhere)+" are managed on their server settings pages.")
+	for _, note := range out.Notes {
+		if !slices.Contains(parts, note) {
+			parts = append(parts, note)
+		}
 	}
 	if len(out.Targeted) > 0 {
 		parts = append(parts, "Turned "+state+" "+strs.And(out.Targeted)+", which applies when its server connects.")

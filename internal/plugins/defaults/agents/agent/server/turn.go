@@ -26,10 +26,12 @@ import (
 	agentprompt "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/prompt"
 	"github.com/nickheyer/icebath/v2/internal/prompt"
 	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/nickheyer/icebath/v2/internal/server"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/sessions/authority"
 	"github.com/nickheyer/icebath/v2/internal/sessions/fault"
 	"github.com/nickheyer/icebath/v2/internal/sessions/workers"
+	"github.com/nickheyer/icebath/v2/internal/surface"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/internal/transport"
@@ -293,7 +295,7 @@ func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
 	turnStarted, turnAsker, turnViewer := r.started, r.asker, r.viewer
 	r.mu.Unlock()
 	asking := approvals.Context{Session: r.sessionID(), Config: r.unattending(settings), Source: surfaceOf(session), Finite: finite, Launched: r.launched.Load(),
-		Started: turnStarted, Asker: turnAsker, Viewer: turnViewer, Viewing: r.viewed, Fork: forkContext(ctx), Activity: func(text string) {
+		Started: turnStarted, Asker: turnAsker, Viewer: turnViewer, Viewing: func() bool { return a.viewed(r) }, Fork: forkContext(ctx), Activity: func(text string) {
 			// Persist session activity status through the receipt stream when active.
 			var err error
 			stream := r.writesThrough()
@@ -1666,9 +1668,9 @@ func (a *Agent) searching(settings *config.Config, offered map[string]tools.Def)
 	return backend.Name
 }
 
-// platformOf returns the active session interface for prompt hints, defaulting to "tui".
+// platformOf returns the active session interface for prompt hints, surface.Unstated for a session that records none.
 func platformOf(session *sessionsv1.Session) string {
-	return cmp.Or(surfaceOf(session), "tui")
+	return cmp.Or(surfaceOf(session), surface.Unstated)
 }
 
 // skillChanges returns a note summarizing skill changes since the session's system prompt was built.
@@ -1689,11 +1691,11 @@ func (a *Agent) skillChanges(ctx context.Context, r *run, store sessions.Store, 
 	return a.skills.Changes(ctx, env, system, said)
 }
 
-// viewed reports whether any interactive client is attached to r.
-func (r *run) viewed() bool {
+// viewed reports whether any approval-capable client is attached to r.
+func (a *Agent) viewed(r *run) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return len(r.life.clients) > 0
+	return len(r.life.clients) > 0 && a.answerable(r, server.RequestApproval)
 }
 
 // turnOrigin captures the turn initiator metadata shared with child subagents, preserving the ending snapshot once the turn finishes.

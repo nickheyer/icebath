@@ -39,6 +39,12 @@ const (
 	widgetScreen = Screen + ".widget:"
 )
 
+// Widget reports whether the screen with the ID id is the slash command of an extension widget. Such a screen takes its argument as it
+// was typed and hands it to the extension whole, so a caller opening it never puts a profile in front of the argument.
+func Widget(id string) bool {
+	return strings.HasPrefix(id, widgetScreen)
+}
+
 const (
 	// Minimum widget auto-refresh interval.
 	shortest = 100 * time.Millisecond
@@ -52,9 +58,11 @@ const (
 type widgets struct {
 	kit     *tui.Kit
 	service extensionsv1connect.ExtensionServiceClient
+	// drawn lists, opens, and draws the widgets.
+	drawn   extensionsv1connect.WidgetServiceClient
 	modal   map[string]*widgetCard
 	ambient []*widgetCard
-	// Keys with an in-flight OpenWidget call to prevent duplicate opens.
+	// Keys with an Open call in flight, so a widget is not opened twice.
 	opening map[string]bool
 	// Incremented whenever ambient widget output changes.
 	version uint64
@@ -94,8 +102,8 @@ type boxSpot struct {
 	x, y, w, h int
 }
 
-func newWidgets(service extensionsv1connect.ExtensionServiceClient, evict func()) *widgets {
-	return &widgets{service: service, modal: map[string]*widgetCard{}, opening: map[string]bool{}, heard: map[string]string{}, evict: evict}
+func newWidgets(service extensionsv1connect.ExtensionServiceClient, drawn extensionsv1connect.WidgetServiceClient, evict func()) *widgets {
+	return &widgets{service: service, drawn: drawn, modal: map[string]*widgetCard{}, opening: map[string]bool{}, heard: map[string]string{}, evict: evict}
 }
 
 // clear stops active watchers and closes open widget cards on the UI thread.
@@ -394,7 +402,7 @@ func (w *widgets) reload(report func(reading) tea.Cmd) tea.Cmd {
 // read fetches and parses extension widgets and styles off the UI thread.
 func (w *widgets) read(ctx context.Context) reading {
 	var found reading
-	if response, err := w.service.Widgets(ctx, &extensionsv1.WidgetsRequest{}); err != nil {
+	if response, err := w.drawn.List(ctx, &extensionsv1.WidgetsRequest{}); err != nil {
 		found.problems = append(found.problems, "Failed to load extension widgets: "+strs.Full(lang.Reason(err)))
 	} else {
 		found.widgets, found.listed = response.GetWidgets(), true
@@ -547,7 +555,7 @@ func (w *widgets) toggle(widget *extensionsv1.Widget, argument string) tea.Cmd {
 		return closing
 	}
 	w.opening[key] = true
-	// Show the loading card immediately because OpenWidget may block while starting the extension.
+	// Show the loading card immediately because Open may block while starting the extension.
 	card := &widgetCard{shelf: w, extension: widget.GetExtension(), spec: spec, key: key, registered: widget.GetKey(), overlay: modal(spec),
 		opened: time.Now()}
 	kit := w.kit
@@ -562,7 +570,7 @@ func (w *widgets) toggle(widget *extensionsv1.Widget, argument string) tea.Cmd {
 	}
 	request := &extensionsv1.OpenWidgetRequest{Extension: card.extension, Id: card.registered, Argument: argument}
 	return tea.Batch(closing, shown, tui.Async(func() func() tea.Cmd {
-		response, err := w.service.OpenWidget(kit.Env.Ctx, request)
+		response, err := w.drawn.Open(kit.Env.Ctx, request)
 		return func() tea.Cmd {
 			delete(w.opening, key)
 			if card.closed {

@@ -23,6 +23,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/a2a/cardsig"
 	a2aconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/a2a/config"
 	"github.com/nickheyer/icebath/v2/internal/tools/redact"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -118,12 +119,13 @@ func (r records) admitted(talk, input string) (bool, string, string) {
 	return accepted, "", ""
 }
 
-// append creates parent directories if needed and appends line to path.
+// append creates parent directories if needed and appends line to path, after closing off a line a process died partway through
+// writing, so line is read on its own.
 func (r records) append(path string, line []byte) {
 	err := os.MkdirAll(filepath.Dir(path), 0o700)
 	var file *os.File
 	if err == nil {
-		file, err = os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+		file, err = fsx.OpenRecords(path, 0o600, '\n')
 	}
 	if err == nil {
 		_, err = file.Write(append(line, '\n'))

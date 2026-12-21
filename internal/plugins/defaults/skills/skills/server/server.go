@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"connectrpc.com/connect/v2"
@@ -34,11 +35,16 @@ type service struct {
 	hub *hub.Hub
 	// Terminal registry used to detect whether profile commands run remotely
 	terminal *terminal.Registry
+	// Connected client windows for request capability checks
+	windows *server.Windows
+	// Active secret prompt streams keyed by window ID for capability downgrade teardown
+	secretsMu     sync.Mutex
+	secretStreams map[string]map[*secretStream]struct{}
 }
 
 func Register(registry *server.Registry, cfg *config.Config, skillset *skills.Registry, taken skills.TakenIn, skillsHub *hub.Hub,
-	backends *terminal.Registry) {
-	registry.Register(&service{config: cfg, skills: skillset, taken: taken, hub: skillsHub, terminal: backends})
+	backends *terminal.Registry, windows *server.Windows) {
+	registry.Register(&service{config: cfg, skills: skillset, taken: taken, hub: skillsHub, terminal: backends, windows: windows})
 }
 
 // Converts a skill's required Python environments into RPC status messages.
@@ -55,7 +61,8 @@ func (s *service) Mount(services *connect.Server) {
 }
 
 // Guards keeps to the user what can change a locked skill (resetting, repairing, updating, removing and importing skills) and what
-// brings in skills or trust from outside (installing a staged skill, trusting a source, adding a tap).
+// brings in skills or trust from outside (installing a staged skill, trusting a source, adding a tap). Turning skills on and off writes
+// the settings Manages names, so it needs what writing them through ConfigService.Set needs.
 func (s *service) Guards() map[string]string {
 	return map[string]string{
 		skillsv1connect.SkillsServiceResetProcedure:     server.CanLock,
@@ -66,6 +73,7 @@ func (s *service) Guards() map[string]string {
 		skillsv1connect.SkillsServiceCommitProcedure:    server.CanLower,
 		skillsv1connect.SkillsServiceTrustProcedure:     server.CanLower,
 		skillsv1connect.SkillsServiceTapProcedure:       server.CanLower,
+		skillsv1connect.SkillsServiceToggleProcedure:    server.CanLower,
 	}
 }
 

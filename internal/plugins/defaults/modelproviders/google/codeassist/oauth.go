@@ -135,7 +135,7 @@ func (c Client) redirect(port int) string {
 // browser performs OAuth sign-in via the local browser and a temporary loopback HTTP server.
 func browser(p *credentials.Prompter, c Client, query url.Values, state string) (string, string, error) {
 	busy := c.Spec + "_port_busy"
-	callback, err := credentials.Listen("127.0.0.1", c.Port, c.Path, "your Google account", busy)
+	callback, err := p.Listen("127.0.0.1", c.Port, c.Path, "your Google account", busy)
 	if err != nil {
 		return "", "", err
 	}

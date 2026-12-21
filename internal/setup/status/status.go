@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 
+	"github.com/nickheyer/icebath/v2/internal/server"
 	"github.com/nickheyer/icebath/v2/internal/setup"
 	"github.com/nickheyer/icebath/v2/internal/status"
 	"github.com/nickheyer/icebath/v2/pkg/firstrun"
@@ -21,12 +22,17 @@ func Register(host *status.Status, st *setup.Setup) {
 // Sections reports first-run setup progress and required steps for the active profile.
 func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	cfg := ask.Config
-	plan := r.setup.Plan(ctx, cfg)
+	caller := setup.Caller{Here: server.Here(ctx), Window: server.WindowID(ctx)}
+	plan := r.setup.Plan(ctx, cfg, caller)
 	progress, err := r.setup.Progress(cfg)
 	row := status.Row{Label: "First run"}
 	switch {
 	case err != nil:
-		row.Value, row.Mark, row.Notes = "Unreadable", status.Warn, []string{strs.Full(err.Error())}
+		note := strs.Full(err.Error())
+		if !caller.Here {
+			note = "The setup progress file could not be read."
+		}
+		row.Value, row.Mark, row.Notes = "Unreadable", status.Warn, []string{note}
 	case plan.Finished:
 		row.Value, row.Mark = "Finished "+progress.Finished.Local().Format("2 Jan 2006"), status.Good
 	case !progress.Started.IsZero():

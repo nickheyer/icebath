@@ -728,6 +728,14 @@ func (g *Gateway) Targets(cfg *config.Config) []runner.Target {
 			},
 			// "all" fans out to this chat app's home chat whenever one is set.
 			Home: true,
+			Places: func(ctx context.Context, cfg *config.Config) []runner.Place {
+				var out []runner.Place
+				for _, place := range g.PlacesOf(ctx, cfg.Profile(), platform) {
+					out = append(out, runner.Place{Rest: strings.TrimPrefix(place.Target, platform.Name+":"), Title: place.Chat.Title,
+						Home: place.Home})
+				}
+				return out
+			},
 		})
 	}
 	return out

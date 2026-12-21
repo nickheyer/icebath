@@ -1070,7 +1070,8 @@ func (t *Trajectories) run(ctx context.Context, j *job) {
 	}
 	j.say(fmt.Sprintf("%s queued (%d concurrent, target %s tokens, summary ~%d tokens).", strs.Count(len(pending), "trajectory"),
 		s.Concurrency, strs.Thousands(s.Target), s.Summary))
-	record, err := os.OpenFile(filepath.Join(r.Dir, doneFile), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
+	// A line an earlier run was cut off writing is closed off first, so the first line this run writes is not lost with it.
+	record, err := fsx.OpenRecords(filepath.Join(r.Dir, doneFile), 0o600, '\n')
 	if err != nil {
 		t.end(j, Failed, "Failed to open checkpoint file: "+err.Error())
 		return

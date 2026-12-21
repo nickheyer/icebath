@@ -10,7 +10,7 @@ import (
 // PickPicture is the picker kind for backdrop image settings.
 const PickPicture = "picture"
 
-// Backdrop window size buckets, each with separate art and logo settings.
+// Backdrop layout size buckets, each with separate art and logo settings.
 const (
 	SizeLarge  = "large"
 	SizeMedium = "medium"
@@ -23,7 +23,7 @@ const (
 	PictureNone = ""
 )
 
-// Backdrop identifies an art or logo setting for a window size.
+// Backdrop identifies an art or logo setting for a layout size.
 type Backdrop struct {
 	Size string
 	Logo bool
@@ -76,21 +76,24 @@ func backdrop() config.Sections {
 	var sections config.Sections
 	for i, size := range sizes {
 		title := strs.Capital(size.name)
-		when := "Used in smaller windows."
+		help := "Shown when the terminal is smaller than medium."
 		if size.cols > 0 {
-			when = "Used when the window fits " + strconv.Itoa(size.cols) + " by " + strconv.Itoa(size.rows) + " cells."
+			help = "Shown when the terminal fits at least " + strconv.Itoa(size.cols) + " columns and " + strconv.Itoa(size.rows) + " rows."
 		}
 		art, logo := Backdrop{Size: size.name}, Backdrop{Size: size.name, Logo: true}
 		sections = append(sections, config.Section{
-			Key:    Theme + "." + size.name,
-			Parent: Theme,
-			Into:   Theme,
-			Order:  i + 1,
-			Title:  title,
-			About:  "Art and logo for " + size.name + " windows",
+			Key:     Theme + "." + size.name,
+			Parent:  Theme,
+			Into:    Theme,
+			Order:   i + 1,
+			Title:   title,
+			About:   "Art and logo for " + size.name + " layouts",
+			Clients: []string{config.ClientTUI},
 			Settings: []config.Setting{
-				{Key: BackdropKey(art), Title: title + " art", About: when, Default: BackdropDefault(art), Empty: true, Picks: PickPicture},
-				{Key: BackdropKey(logo), Title: title + " logo", About: when, Default: BackdropDefault(logo), Empty: true, Picks: PickPicture},
+				{Key: BackdropKey(art), Title: title + " art", About: "Backdrop art for " + size.name + " layouts.",
+					Help: help, Default: BackdropDefault(art), Empty: true, Picks: PickPicture},
+				{Key: BackdropKey(logo), Title: title + " logo", About: "Logo for " + size.name + " layouts.",
+					Help: help, Default: BackdropDefault(logo), Empty: true, Picks: PickPicture},
 			},
 		})
 	}

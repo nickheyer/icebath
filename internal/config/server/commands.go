@@ -24,6 +24,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/config/credential"
+	"github.com/nickheyer/icebath/v2/internal/security"
 	"github.com/nickheyer/icebath/v2/internal/server"
 	skillsconfig "github.com/nickheyer/icebath/v2/internal/skills/config"
 	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
@@ -1523,10 +1524,11 @@ func (s *service) Show(ctx context.Context, request *configv1.ShowRequest) (*con
 	})
 	if section, ok := cfg.Section(skillsconfig.Values); ok {
 		for _, setting := range section.Settings {
-			// Show written values with declared secrets masked while preserving variable references.
+			// Show written values with declared secrets masked while preserving variable references, and each address without its
+			// credentials or fragment and without the value of a query parameter that names a credential, as /settings says them.
 			shown := &configv1.Shown{Label: setting.Title, Owner: setting.Skill}
 			if value := cfg.Written(setting.Key); config.Truthy(value) {
-				shown.Value, shown.Set = fmt.Sprint(config.Masked(setting, value)), true
+				shown.Value, shown.Set = security.Said(setting, config.Masked(setting, value)), true
 			}
 			response.Skills = append(response.Skills, shown)
 		}

@@ -55,7 +55,7 @@ var (
 		leave: []string{speechconfig.PluginVoice, speechconfig.PluginModel, speechconfig.OutputFormat}}
 	talkers = kind{part: speechconfig.Live, title: "Live voice", about: "A voice model that talks and passes work to the agent.",
 		choice: speechconfig.LiveService, does: "holds live voice sessions", kind: speechv1.Kind_KIND_TALKER, auto: true,
-		automatic: speechconfig.AutoLive, first: "First ready live voice service.", leave: []string{speechconfig.LiveService}}
+		automatic: speechconfig.AutoLive, first: "First ready live voice service."}
 )
 
 // everyProgram lists settings shown on every custom text-to-speech program page.
@@ -218,7 +218,7 @@ func (p *page) servicesPage(k kind) tea.Cmd {
 					if p.chosen(k) == "" {
 						return nil
 					}
-					return p.write(k.title+" now uses the first ready service.", map[string]any{k.choice: k.automatic})
+					return p.choose(k, "", k.title+" now uses the first ready service.")
 				case row.service != nil && p.usable(k, row.service):
 					return p.use(k, row.service)
 				case row.service != nil:
@@ -263,7 +263,22 @@ func (p *page) usable(k kind, s *speechv1.Service) bool {
 
 // use selects the service as active.
 func (p *page) use(k kind, s *speechv1.Service) tea.Cmd {
-	return p.write(s.GetTitle()+" now "+k.does+".", map[string]any{k.choice: s.GetName()})
+	return p.choose(k, s.GetName(), s.GetTitle()+" now "+k.does+".")
+}
+
+// choose selects service (or Automatic when empty) for k through SpeechService.Choose and notifies listeners.
+func (p *page) choose(k kind, service, note string) tea.Cmd {
+	p.hub.Busy("Saving...")
+	return tui.Call(p.hub, func() (*speechv1.ChooseResponse, error) {
+		return p.service.Choose(p.kit.Env.Ctx, &speechv1.ChooseRequest{
+			Profile: p.profile,
+			Kind:    k.kind,
+			Service: service,
+		})
+	}, func(reply *speechv1.ChooseResponse) tea.Cmd {
+		chosen := cmp.Or(reply.GetService(), k.automatic)
+		return tea.Batch(p.hub.Done(note), p.load(nil), p.follow(map[string]any{k.choice: chosen}))
+	})
 }
 
 func (p *page) serviceCells(k kind, row serviceRow) []string {

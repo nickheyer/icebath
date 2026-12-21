@@ -2,7 +2,7 @@ syntax = "proto3";
 
 package icebath.app.v1;
 
-// Terminal app resources served alongside settings.
+// Shared app appearance, style, and feature-tip resources served alongside settings.
 service AppService {
   // Returns custom color themes from the profile's skins directory.
   rpc Skins(SkinsRequest) returns (SkinsResponse);
@@ -17,8 +17,10 @@ service AppService {
   // Sets one color of a style. A profile style file is edited in place and keeps everything else it holds; a built-in or
   // extension style is first copied into an editable profile style named "<style>-custom", which becomes the active style.
   rpc Paint(PaintRequest) returns (PaintResponse);
-  // Returns the startup tips and the example prompts of an empty message box in the caller's language, optionally only the tips that
-  // hold outside the terminal window.
+  // Returns the startup tips for the caller and the example prompts of an empty message box, in the caller's language. A tip is
+  // returned when the caller is offered every slash command the tip names, by the rule SlashService.List applies, and its window
+  // declared the client feature the tip is about: "composer.shell" for running a line that starts with !, "composer.mentions" for
+  // completing a file after @, and "composer.images" for pasting an image.
   rpc Tips(TipsRequest) returns (TipsResponse);
 }
 
@@ -65,7 +67,7 @@ message Style {
   // Lowercase style name, the value the theme style setting takes.
   string name = 1;
   StyleSource source = 2;
-  // Description from the style file; empty for built-in styles, whose descriptions the terminal app holds.
+  // Style description, populated for built-in styles and custom style files. Empty only when a custom file omits about.
   string about = 3;
   // Extension that bundles the style; set only for extension styles.
   string extension = 4;
@@ -73,6 +75,14 @@ message Style {
   bool active = 5;
   // Profile file that holds the style, relative to the profile folder; set only for profile styles.
   string file = 6;
+  // Built-in base style name inherited by a profile or extension style, or empty for built-in styles.
+  string base = 7;
+  // True for the ANSI-16 plain style or custom styles based on plain.
+  bool plain = 8;
+  // Resolved #rrggbb colors keyed by style-file color part, empty for plain unless overridden.
+  map<string, string> colors = 9;
+  // Resolved #rrggbb ring colors in order, empty for plain unless overridden.
+  repeated string ring = 10;
 }
 
 message StylesRequest {
@@ -84,8 +94,12 @@ message StylesResponse {
   // Built-in styles first, then profile styles, then extension styles, each group in name order. A profile style hides an extension
   // style of the same name.
   repeated Style styles = 1;
-  // Name of the active style.
+  // Name of the active style, the one a client wears on a dark background and whenever the color mode setting is not light.
   string active = 2;
+  // Ordered list of valid color part keys accepted by Paint.
+  repeated string parts = 3;
+  // Name of the style a client wears on a light background, when the color mode setting is light or follows a light system theme.
+  string light = 4;
 }
 
 message WearRequest {
@@ -121,8 +135,9 @@ message PaintResponse {
 }
 
 message TipsRequest {
-  // Leave out the tips about what only the terminal window has, such as its keys, layout and styles, for a client without them.
-  bool chat = 1;
+  // Surface the caller is, such as "tui", "web" or the name of a chat platform. Empty asks about no client in particular and returns
+  // every tip.
+  string surface = 1;
 }
 
 message TipsResponse {

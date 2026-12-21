@@ -223,6 +223,11 @@ func (s *service) ServeTools(ctx context.Context, request *mcpv1.ServeToolsReque
 		return nil, err
 	}
 	if request.GetTools() && request.GetAcceptHooks() {
+		// Approving every hook needs what HooksService.Accept needs, its guard applied here because only this flag of the call lowers a
+		// protection.
+		if err := server.Demand(ctx, server.CanLower, "Approving every hook with --accept-hooks"); err != nil {
+			return nil, err
+		}
 		if err := s.hooks.Accept(ctx, cfg); err != nil {
 			return nil, err
 		}
@@ -825,6 +830,11 @@ func (b *bridge) run(ctx context.Context, name string, args map[string]any) (str
 		decision := text(args["decision"])
 		if _, ok := decisionChoice(decision); !ok {
 			return failure(fmt.Sprintf("Invalid decision: %s. Must be allow-once, allow-always, or deny", decision)), nil
+		}
+		// Answering an approval prompt needs what AgentService.Approve and Deny need, so a client nothing shows the user started cannot
+		// answer the prompts of the agent that may have started it.
+		if err := server.Demand(ctx, server.CanApprove, "Answering an approval with permissions_respond"); err != nil {
+			return "", err
 		}
 		return dump(b.respond(text(args["id"]), decision)), nil
 	}

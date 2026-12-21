@@ -4,7 +4,9 @@ import (
 	"testing"
 
 	"github.com/nickheyer/icebath/v2/internal/extensions"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
+	toolsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/tools/v1"
 )
 
 // TestToolDefinitionIsSnapshottedWhateverItDeclares checks that the definition of an extension tool reports that its calls run on
@@ -39,5 +41,35 @@ func TestOnlyCodeThatCanWriteFilesIsSnapshotted(t *testing.T) {
 		if got := writes(c.e); got != c.want {
 			t.Errorf("%s: writes = %v, want %v", c.name, got, c.want)
 		}
+	}
+}
+
+// TestToolDefinitionDisplayDefaults checks that extension tool definitions use content-block rendering and default display fallbacks.
+func TestToolDefinitionDisplayDefaults(t *testing.T) {
+	def := Definition(&protocolv1.Tool{Name: "ext_work"}, "ext_work")
+	if def.ViewKind != tools.ViewContentBlocks {
+		t.Errorf("ViewKind = %v, want %v", def.ViewKind, tools.ViewContentBlocks)
+	}
+	if def.View != View {
+		t.Errorf("View = %q, want %q", def.View, View)
+	}
+	if def.Icon != "" {
+		t.Errorf("Icon = %q, want empty", def.Icon)
+	}
+	if got := def.Sign(); got != tools.IconSign("") {
+		t.Errorf("Sign() = %q, want %q", got, tools.IconSign(""))
+	}
+	if got := tools.IconBadge(def.Icon); got != "tool" {
+		t.Errorf("IconBadge(%q) = %q, want %q", def.Icon, got, "tool")
+	}
+	display := def.ProtoDisplay()
+	if display.GetViewKind() != toolsv1.ToolViewKind_TOOL_VIEW_KIND_CONTENT_BLOCKS {
+		t.Errorf("ProtoDisplay().ViewKind = %v, want %v", display.GetViewKind(), toolsv1.ToolViewKind_TOOL_VIEW_KIND_CONTENT_BLOCKS)
+	}
+	if display.GetIcon() != toolsv1.ToolIcon_TOOL_ICON_UNSPECIFIED {
+		t.Errorf("ProtoDisplay().Icon = %v, want %v", display.GetIcon(), toolsv1.ToolIcon_TOOL_ICON_UNSPECIFIED)
+	}
+	if display.GetBadge() != "tool" || display.GetEmoji() != tools.IconSign("") {
+		t.Errorf("ProtoDisplay() fallback = (%q, %q), want (%q, %q)", display.GetBadge(), display.GetEmoji(), "tool", tools.IconSign(""))
 	}
 }

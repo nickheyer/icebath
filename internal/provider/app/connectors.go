@@ -7,7 +7,6 @@ import (
 	"connectrpc.com/connect/v2"
 
 	providerv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/provider/v1"
-	"github.com/nickheyer/icebath/v2/pkg/httpx"
 	"github.com/nickheyer/icebath/v2/pkg/registry"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
@@ -26,12 +25,13 @@ type Target struct {
 	// Hub and Next allow the flow to push steps onto the caller's dialog stack.
 	Hub  *cards.Hub
 	Next func(step wm.Card) tea.Cmd
-	// Keep persists the resulting credential fields and identity into the target account.
+	// Keep persists the credential fields and identity that this app holds into the target account: a pasted key, or the result of
+	// a sign-in the app ran itself. A sign-in the server runs is saved by the server and never passes through Keep.
 	Keep func(ctx context.Context, fields map[string]any, identity string) (*providerv1.Account, error)
+	// Saved is told the provider a sign-in the server ran saved its account to, which the sign-in may have added. Nil when nobody asks.
+	Saved func(provider *providerv1.Provider)
 	// Done runs after the account is saved to close the flow and refresh parent views.
 	Done func(account *providerv1.Account) tea.Cmd
-	// Getenv reads local environment variables for the target profile (e.g. proxy configuration).
-	Getenv httpx.Env
 }
 
 // Label returns the account title, or the pending Title for a new account.

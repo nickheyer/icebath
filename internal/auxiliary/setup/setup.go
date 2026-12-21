@@ -28,7 +28,7 @@ func (s steps) Steps(*config.Config) []setup.Step {
 }
 
 // look summarizes which helper tasks use custom models versus the main session model.
-func (s steps) look(_ context.Context, cfg *config.Config) firstrun.Found {
+func (s steps) look(_ context.Context, cfg *config.Config, _ setup.Caller) firstrun.Found {
 	var own []string
 	for _, task := range s.auxiliary.Of(cfg) {
 		named := strings.TrimSpace(cfg.GetString(task.Key(auxiliaryconfig.Provider)))

@@ -1,9 +1,11 @@
 package tools
 
 import (
+	"cmp"
 	"context"
 	"maps"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
@@ -93,12 +95,13 @@ var Exposed = []string{"web_search", "web_extract", "browser_navigate", "browser
 
 func (m *Manager) manageDef() tools.Def {
 	return tools.Def{
-		Name:    Manage,
-		Toolset: "connections",
-		Title:   "Connect",
-		About:   "Add MCP servers, turn them on and sign in to them",
-		Group:   "MCP servers",
-		Icon:    tools.IconServer,
+		Name:     Manage,
+		Toolset:  "connections",
+		Title:    "Connect",
+		About:    "Add MCP servers, turn them on and sign in to them",
+		Group:    "MCP servers",
+		Icon:     tools.IconServer,
+		ViewKind: tools.ViewConnections,
 		// A background fork cannot show the user a card or a sign-in link, so the tool stays out of its list.
 		Unforked: true,
 		Schema: map[string]any{
@@ -148,7 +151,16 @@ func (m *Manager) manageDef() tools.Def {
 
 // Groups returns the MCP settings tool group and per-server tool groups for each active pool.
 func (m *Manager) Groups() []tools.Group {
-	groups := []tools.Group{{Title: "MCP servers", Area: mcpconfig.Key, Order: 80}}
+	groups := []tools.Group{{
+		Title: "MCP servers",
+		Order: 80,
+		Link: &tools.GroupLink{
+			ConfigSection: mcpconfig.Key,
+			Label:         "MCP servers",
+			Guidance:      "Manage MCP servers in /mcp.",
+			SlashCommand:  "mcp",
+		},
+	}}
 	m.mu.Lock()
 	pools := make([]*pool, 0, len(m.pools))
 	for _, p := range m.pools {
@@ -158,7 +170,22 @@ func (m *Manager) Groups() []tools.Group {
 	for _, p := range pools {
 		p.mu.Lock()
 		for name := range p.servers {
-			groups = append(groups, tools.Group{Title: name, Area: mcpconfig.Key, Opens: name, Elsewhere: true, Profile: p.profile})
+			display := cmp.Or(shownLine(name), strconv.Quote(name))
+			groups = append(groups, tools.Group{
+				Title:        name,
+				Profile:      p.profile,
+				Management:   tools.ManageExternal,
+				ManagedState: "Server-managed",
+				ManagedNote:  "Tools from " + display + " are managed on its MCP server settings page.",
+				Link: &tools.GroupLink{
+					ConfigSection: mcpconfig.Key,
+					ResourceID:    name,
+					Label:         "Manage " + display,
+					Guidance:      "Open MCP server " + display + " (/mcp " + display + ").",
+					// The command takes the server's own name, which the cleaned display text may differ from.
+					SlashCommand: "mcp " + name,
+				},
+			})
 		}
 		p.mu.Unlock()
 	}

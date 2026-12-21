@@ -16,6 +16,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/secrets"
 	secretsconfig "github.com/nickheyer/icebath/v2/internal/secrets/config"
 	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/secrets/v1/secretsv1connect"
 )
 
 // kind is the extension protocol identifier for secret stores.
@@ -145,7 +146,13 @@ func (s sections) Sections(values *config.Config) []config.Section {
 			About: cmp.Or(offered.spec.GetAbout(), "Load API keys from extension "+offered.guest.Extension().Title()), Order: 40,
 			Settings: []config.Setting{
 				{Key: secretsconfig.Of(name, secretsconfig.Enabled), Title: "Load", About: "Load API keys and other variables from " + title + ".",
-					Default: false, Custom: true},
+					Default: false, Custom: true, Domain: &config.Domain{
+						Domain:   "secrets",
+						Service:  secretsv1connect.SecretServiceName,
+						RPCs:     []string{"Sources", "Switch", "Reload", "Preview"},
+						Resource: name,
+						Label:    "Secrets",
+					}},
 				{Key: secretsconfig.Of(name, secretsconfig.Override), Title: "Replace", About: "Replace values that your shell or keys file already set.",
 					Default: false},
 				{Key: secretsconfig.Of(name, secretsconfig.Timeout), Title: "Timeout", About: "Wait limit for loading secrets before continuing.",

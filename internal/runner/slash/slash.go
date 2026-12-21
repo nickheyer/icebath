@@ -18,6 +18,8 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/server"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/slash"
+	"github.com/nickheyer/icebath/v2/internal/slash/views"
+	"github.com/nickheyer/icebath/v2/internal/status"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -43,7 +45,7 @@ func Register(host *slash.Slash, cfg *config.Config, rn *runner.Runner, srv *ser
 }
 
 func (c commands) Commands(*config.Config) []slash.Command {
-	return []slash.Command{{Name: "services", Usage: strings.TrimPrefix(usage, "/services "),
+	return []slash.Command{{Name: "services", UiAction: slash.OpenView("services"), Usage: strings.TrimPrefix(usage, "/services "),
 		Help: "View icebath health and background services, and start, stop, or restart them", Run: c.run}}
 }
 
@@ -234,4 +236,10 @@ func line(standing runner.Standing) string {
 		said += ". " + why
 	}
 	return said
+}
+
+// Viewing adds /runs to host. told is the runner's own status, which the command answers with for a client that has no runs view.
+func Viewing(host *slash.Slash, told status.Registrant) {
+	host.Register(slash.Commands{views.Status("runs", "[@profile]", "Monitor and stop unattended runs",
+		"Nothing runs unattended in this profile.", told)})
 }

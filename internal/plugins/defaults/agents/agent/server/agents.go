@@ -13,6 +13,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/delegation"
 	delegationconfig "github.com/nickheyer/icebath/v2/internal/delegation/config"
+	"github.com/nickheyer/icebath/v2/internal/server"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -319,6 +320,14 @@ type sentBy struct {
 	commands []string
 	derived  bool
 	app      string
+	// surface is where the command came from, which the target of a quick command claims the session for in the quick command's
+	// place (writing.claims).
+	surface string
+	// claims is the claim the command makes on the session as it is known to run (claiming), or nil for a command that claims nothing.
+	claims *claiming
+	// Where the command's answer goes, which the target of a quick command answers to in place of the quick command, as the target
+	// would have if the sender had typed it (quick.go).
+	answer answerTo
 }
 
 type sentByKey struct{}
@@ -353,7 +362,7 @@ func (a *Agent) SteerMessage(ctx context.Context, id, text string) (string, erro
 	defer r.mu.Unlock()
 	r.release()
 	r.push(queued{text: text, admission: a.admit(r, text, from), platform: by.platform, asker: by.asker, byline: from,
-		viewer: by.window && len(r.life.clients) > 0})
+		viewer: by.window && len(r.life.clients) > 0 && a.answerable(r, server.RequestApproval)})
 	r.publishQueue()
 	if err := a.kick(r); err != nil {
 		return "", err

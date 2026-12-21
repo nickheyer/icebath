@@ -15,7 +15,6 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/server"
 	doctorv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/doctor/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/doctor/v1/doctorv1connect"
-	"github.com/nickheyer/icebath/v2/pkg/lang"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -30,7 +29,16 @@ import (
 // windows queries connected windows for their local terminal checks.
 type windows struct {
 	doctor *doctor.Doctor
+	hub    *server.Windows
 	asks   server.Asks[*doctorv1.Ask, *doctorv1.AnswerRequest]
+}
+
+// Await blocks until window has an open DoctorWindowService.Asks stream or ctx ends.
+func (v *Verbs) Await(ctx context.Context, window string) error {
+	if v == nil || v.windows == nil {
+		return server.ErrNoWindow
+	}
+	return v.windows.asks.Await(ctx, window)
 }
 
 // windowCheck is the synthetic check name used when a window's checks cannot be fetched.
@@ -57,6 +65,9 @@ func (s *service) Asks(ctx context.Context, _ *doctorv1.AsksRequest, out doctorv
 	if window == "" {
 		return connect.NewError(connect.CodeFailedPrecondition, "Only a terminal window can run terminal checks.")
 	}
+	if !s.windows.hub.Accepts(window, server.RequestDoctor) {
+		return connect.NewError(connect.CodeFailedPrecondition, "This window did not declare support for doctor requests.")
+	}
 	asks, gone, done := s.windows.asks.Open(window)
 	defer done()
 	if err := out.SendHeaders(); err != nil {
@@ -81,13 +92,16 @@ func (s *service) Answer(ctx context.Context, request *doctorv1.AnswerRequest) (
 	return &doctorv1.AnswerResponse{Gone: s.windows.asks.Answer(server.WindowID(ctx), request.GetId(), request)}, nil
 }
 
-// Offers declares the "doctor" capability so connected windows know to open an Asks stream.
+// Offers declares the doctor request capability so connected windows know to open an Asks stream.
 func (s *service) Offers() server.Offers {
-	return server.Offers{Requests: []string{"doctor"}}
+	return server.Offers{Requests: []string{server.RequestDoctor}}
 }
 
 // ask sends a single doctor request to window and waits for its answer.
 func (w *windows) ask(ctx context.Context, window string, run *doctorv1.RunRequest, planOnly bool) (*doctorv1.AnswerRequest, error) {
+	if !w.hub.Accepts(window, server.RequestDoctor) {
+		return nil, server.ErrNoWindow
+	}
 	return w.asks.Ask(ctx, window,
 		func(id string) *doctorv1.Ask { return &doctorv1.Ask{Id: id, Run: run, PlanOnly: planOnly} },
 		func(id string) *doctorv1.Ask { return &doctorv1.Ask{Id: id, Ended: true} })
@@ -99,7 +113,7 @@ func (w *windows) ask(ctx context.Context, window string, run *doctorv1.RunReque
 // single failing finding under windowCheck.
 func (w *windows) join(ctx context.Context, cfg *config.Config, ask doctor.Ask) doctor.Ask {
 	window := server.WindowID(ctx)
-	if w == nil || !w.asks.Listening(window) {
+	if w == nil || !w.hub.Accepts(window, server.RequestDoctor) || !w.asks.Listening(window) {
 		return ask
 	}
 	limit := cfg.GetDuration(doctorconfig.Timeout)
@@ -224,13 +238,12 @@ func unanswered(err error) error {
 	return err
 }
 
-// Window runs the client side of DoctorWindowService for a window connected to a remote server.
-// Until ctx is cancelled, it maintains an Asks stream over conn, runs local window checks
-// (doctor.Check.Window) for each request, and returns their plan and results. Cancelled asks
-// stop immediately (including in-progress repairs) without sending a response. profile resolves
-// profile configs from the window's settings folder, and ready is called once the first stream
-// registers or fails permanently.
-func Window(ctx context.Context, conn *connect.Client, dr *doctor.Doctor, profile func(name string) (*config.Config, error), ready func()) {
+// Window runs the client side of DoctorWindowService for a window. Until ctx is cancelled it keeps an Asks stream open over conn
+// and answers each ask with checks, which plans and runs the checks only the window can run. A cancelled ask stops at once, repairs
+// in progress included, and is not answered. ready is called once the first stream opens or fails for good.
+func Window(ctx context.Context, conn *connect.Client,
+	checks func(ctx context.Context, request *doctorv1.RunRequest, planOnly bool) (*doctorv1.ChecksResponse, []*doctorv1.Result, error),
+	ready func()) {
 	client := doctorv1connect.NewDoctorWindowServiceClient(conn)
 	server.Answering(ctx,
 		func(ctx context.Context) (doctorv1connect.DoctorWindowServiceAsksClientStream, error) {
@@ -238,37 +251,13 @@ func Window(ctx context.Context, conn *connect.Client, dr *doctor.Doctor, profil
 		},
 		func(ask *doctorv1.Ask) (string, bool) { return ask.GetId(), ask.GetEnded() },
 		func(ctx context.Context, ask *doctorv1.Ask) {
-			if answer := answered(ctx, ask, dr, profile); ctx.Err() == nil {
-				client.Answer(ctx, answer)
+			out := &doctorv1.AnswerRequest{Id: ask.GetId()}
+			var err error
+			if out.Plan, out.Results, err = checks(ctx, ask.GetRun(), ask.GetPlanOnly()); err != nil && ctx.Err() == nil {
+				out.Error = strs.Full(err.Error())
+			}
+			if ctx.Err() == nil {
+				client.Answer(ctx, out)
 			}
 		}, ready)
-}
-
-// answered executes the window checks requested by ask and returns the populated AnswerRequest.
-func answered(ctx context.Context, ask *doctorv1.Ask, dr *doctor.Doctor, profile func(name string) (*config.Config, error)) *doctorv1.AnswerRequest {
-	out := &doctorv1.AnswerRequest{Id: ask.GetId()}
-	request := ask.GetRun()
-	cfg, err := profile(request.GetProfile())
-	if err != nil {
-		out.Error = strs.Full(err.Error())
-		return out
-	}
-	asked := doctor.Ask{Only: request.GetOnly(), Live: request.GetLive(), Offline: request.GetOffline(), Repair: request.GetRepair(),
-		Finding: request.GetFinding(), Window: true}
-	plan, err := dr.Plan(cfg, asked)
-	if err != nil {
-		out.Error = strs.Full(err.Error())
-		return out
-	}
-	said := lang.Of(ctx)
-	out.Plan = planned(said, plan)
-	if ask.GetPlanOnly() {
-		return out
-	}
-	// Run reports one check result at a time.
-	if _, err := dr.Run(ctx, cfg, asked, func(result doctor.Result) { out.Results = append(out.Results, resulted(said, result)) }); err != nil &&
-		ctx.Err() == nil {
-		out.Error = strs.Full(err.Error())
-	}
-	return out
 }

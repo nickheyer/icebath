@@ -17,10 +17,12 @@ const (
 	offerRetryMost = time.Minute
 )
 
-// Consenter is an optional interface for frontends that can ask the user about one action a server on another machine wants to take on
-// this computer. It answers deny when ctx ends, which happens when the server stops waiting.
+// Consenter is an optional interface for frontends that may ask the user about one action a server on another machine wants to take
+// on this computer.
 type Consenter interface {
-	Consent(ctx context.Context, ask client.DeviceConsent) client.DeviceDecision
+	// Consenter returns the function that asks the user, or nil when the frontend cannot ask. The function answers deny when ctx
+	// ends, which happens when the server stops waiting.
+	Consenter() func(ctx context.Context, ask client.DeviceConsent) client.DeviceDecision
 }
 
 // computer offers this machine to the agent of a server on another machine when the user turned execution on this computer on. One

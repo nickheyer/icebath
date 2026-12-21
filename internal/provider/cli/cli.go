@@ -19,12 +19,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
-type commands struct {
-	signins *SignIns
-}
+type commands struct{}
 
-func Register(host *cli.CLI, signins *SignIns) {
-	host.Register(commands{signins: signins})
+func Register(host *cli.CLI) {
+	host.Register(commands{})
 }
 
 func (c commands) Commands(conn *connect.Client) []*cobra.Command {
@@ -211,7 +209,7 @@ func (c commands) Commands(conn *connect.Client) []*cobra.Command {
 	}
 	usage.Flags().StringVar(&usageProvider, "provider", "", "Provider to query instead of the first connected provider with usage reporting")
 	usage.Flags().BoolVar(&document, "json", false, "Print the result as JSON")
-	return append([]*cobra.Command{providers, modelsCmd, usage}, authCommands(conn, c.signins)...)
+	return append([]*cobra.Command{providers, modelsCmd, usage}, authCommands(conn)...)
 }
 
 // reason formats an RPC error reason for stderr, stripping terminal escape sequences, control characters, and Unicode TAG characters.

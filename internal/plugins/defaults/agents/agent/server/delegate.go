@@ -20,6 +20,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/hooks"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/sessions/authority"
+	"github.com/nickheyer/icebath/v2/internal/surface"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -63,16 +64,17 @@ const (
 
 func (d delegates) Tools() []tools.Def {
 	return []tools.Def{{
-		Name:    "delegate_task",
-		Toolset: "delegation",
-		Title:   "Delegate",
-		About:   "Delegate subtasks to isolated subagents",
-		Group:   "Subagents",
-		Icon:    tools.IconAgent,
-		Subject: "goal",
-		Schema:  d.schema(nil),
-		Dynamic: d.schema,
-		Fit:     fitDelegate,
+		Name:     "delegate_task",
+		Toolset:  "delegation",
+		Title:    "Delegate",
+		About:    "Delegate subtasks to isolated subagents",
+		Group:    "Subagents",
+		Icon:     tools.IconAgent,
+		ViewKind: tools.ViewDelegation,
+		Subject:  "goal",
+		Schema:   d.schema(nil),
+		Dynamic:  d.schema,
+		Fit:      fitDelegate,
 		// The single-task shorthand at the top level, and a caller's max_iterations, which the handler reads and ignores in favor of
 		// delegation.max_iterations.
 		Accepts: []string{"goal", "context", "images", "max_iterations", "output_schema", "role"},
@@ -156,13 +158,9 @@ func joins(env *tools.Env) bool {
 	return env.Config != nil && inlineChats(env.Config, env.Platform)
 }
 
-// Surfaces without a user chat thread.
-var nonMessaging = []string{"", "acp", "api_server", "cli", "codex", "gateway", "kanban", "local", "msgraph_webhook", "tool", "tui", "webhook",
-	"oneshot", "subagent", "desktop"}
-
 // inlineChats reports whether a messaging platform session joins subagents inline according to config.
 func inlineChats(settings *config.Config, platform string) bool {
-	if slices.Contains(nonMessaging, strings.ToLower(strings.TrimSpace(platform))) {
+	if surface.IsNonMessaging(platform) {
 		return false
 	}
 	switch settings.GetString(delegationconfig.GatewayMode) {
@@ -860,7 +858,17 @@ func (a *Agent) control(ctx context.Context, call *tools.Call, action string) st
 		"background first. If the child finishes before that, the text is reported back as missed_steer in its completion entry."})
 }
 
-// Groups returns tool group metadata for subagent settings.
+// Groups returns tool group metadata for subagent settings. The delegation settings section has no command of its own, so the link
+// opens it through /settings, which every client that can show the section runs.
 func (d delegates) Groups() []tools.Group {
-	return []tools.Group{{Title: "Subagents", Area: delegationconfig.Key, Order: 120}}
+	return []tools.Group{{
+		Title: "Subagents",
+		Order: 120,
+		Link: &tools.GroupLink{
+			ConfigSection: delegationconfig.Key,
+			Label:         "Subagents",
+			Guidance:      "Manage subagent delegation in /settings " + delegationconfig.Key + ".",
+			SlashCommand:  "settings " + delegationconfig.Key,
+		},
+	}}
 }

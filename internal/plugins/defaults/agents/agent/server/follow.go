@@ -1,19 +1,28 @@
 package server
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"maps"
 	"slices"
+	"strings"
+
+	"github.com/rs/zerolog/log"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/reach"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Follow updates session overrides, seats, and retry timers in response to a provider or account change, returning a summary of updated items.
+// Follow updates session overrides, stored picks, seats, held queues, and retry timers in response to a provider or account change,
+// returning a summary of updated items. A failure on one session leaves every other session to follow, and all failures are joined.
 func (a *Agent) Follow(ctx context.Context, cfg *config.Config, change provider.Change) ([]string, error) {
 	var said []string
 	store, err := a.store()
@@ -21,7 +30,16 @@ func (a *Agent) Follow(ctx context.Context, cfg *config.Config, change provider.
 		return said, err
 	}
 	profile := cfg.Profile()
+	var instance provider.Instance
+	if change.To != "" {
+		if target := change.Provider; change.Account == "" {
+			instance, _ = a.providers.Instance(cfg, change.To)
+		} else {
+			instance, _ = a.providers.Instance(cfg, target)
+		}
+	}
 	touched := map[string]bool{}
+	var failed []error
 	a.mu.Lock()
 	runs := maps.Clone(a.runs)
 	a.mu.Unlock()
@@ -38,22 +56,48 @@ func (a *Agent) Follow(ctx context.Context, cfg *config.Config, change provider.
 			r.provider = change.To
 		}
 		values, base := carriedOverrides(cfg, r.overrides, change)
+		reading := r.reading
 		r.mu.Unlock()
 		// Update active account seats alongside settings.
 		seated, err := r.seat.Follow(change)
 		if err != nil {
-			return a.followed(touched, 0), err
+			failed = append(failed, err)
 		}
-		if values != nil || base != nil {
+		moved := false
+		if !reading {
+			moved, err = followRoute(ctx, store, r.sessionID(), change)
+			if err != nil && !errors.As(err, new(*sessions.Elsewhere)) {
+				failed = append(failed, err)
+			}
+			if moved {
+				r.mu.Lock()
+				r.life.route = ""
+				r.mu.Unlock()
+			}
+		}
+		carried := false
+		if !reading && (values != nil || base != nil) {
 			kept, err := keepCarried(ctx, store, id, values, base)
 			if err != nil {
-				return a.followed(touched, 0), err
+				failed = append(failed, err)
+			} else {
+				carried = true
+				r.mu.Lock()
+				r.overrides = kept
+				r.mu.Unlock()
 			}
-			r.mu.Lock()
-			r.overrides = kept
-			r.mu.Unlock()
 		}
-		if picked || values != nil || base != nil || seated {
+		// Update or release any queue held on the changed provider after store and override updates have landed, so a kicked turn
+		// reads the updated route and overrides.
+		r.mu.Lock()
+		heldChanged, kick := followHoldState(r, change, instance)
+		r.mu.Unlock()
+		if kick {
+			if err := a.kick(r); err != nil {
+				log.Debug().Str("session", r.sessionID()).Err(err).Msg("Could not send the messages a removed provider held")
+			}
+		}
+		if picked || moved || carried || seated || heldChanged {
 			touched[id] = true
 			a.changed(r)
 		}
@@ -61,7 +105,8 @@ func (a *Agent) Follow(ctx context.Context, cfg *config.Config, change provider.
 	listed, _, err := sessions.ListBare(ctx, store, &sessionsv1.Filter{Profile: profile, IncludeArchived: true, IncludeHidden: true, IncludeChildren: true,
 		IncludeEmpty: true, IncludeOwned: true, IncludePinned: true})
 	if err != nil {
-		return a.followed(touched, 0), err
+		failed = append(failed, err)
+		return append(said, a.followed(touched, a.followWaits(profile, change))...), errors.Join(failed...)
 	}
 	for _, session := range listed {
 		if runs[session.GetId()] != nil {
@@ -72,36 +117,344 @@ func (a *Agent) Follow(ctx context.Context, cfg *config.Config, change provider.
 		}
 		values, base := carriedOverrides(cfg, sessions.OverridesOf(session), change)
 		seats, seated := carriedSeats(seatsOf(session), change)
-		if values == nil && base == nil && !seated {
+		patch, billed := followedRoute(session, change)
+		if values == nil && base == nil && !seated && patch == nil && billed == nil {
 			continue
 		}
-		_, err := keepCarried(ctx, store, session.GetId(), values, base)
-		if err == nil && seated {
-			err = store.Update(ctx, session.GetId(), sessions.Change{ModelConfig: map[string]any{seatsKey: seatsValue(seats)}})
+		var sessionErrs []error
+		moved := false
+		if patch != nil || billed != nil {
+			routeMoved, err := followRoute(ctx, store, session.GetId(), change)
+			if err != nil {
+				if errors.As(err, new(*sessions.Elsewhere)) {
+					continue
+				}
+				sessionErrs = append(sessionErrs, err)
+			} else {
+				moved = routeMoved
+			}
 		}
-		if errors.As(err, new(*sessions.Elsewhere)) {
-			continue
+		if values != nil || base != nil {
+			if _, err := keepCarried(ctx, store, session.GetId(), values, base); err != nil {
+				if errors.As(err, new(*sessions.Elsewhere)) {
+					continue
+				}
+				sessionErrs = append(sessionErrs, err)
+			} else {
+				moved = true
+			}
 		}
-		if err != nil {
-			return a.followed(touched, 0), err
+		if seated {
+			if err := store.Update(ctx, session.GetId(), sessions.Change{ModelConfig: map[string]any{seatsKey: seatsValue(seats)}}); err != nil {
+				if errors.As(err, new(*sessions.Elsewhere)) {
+					continue
+				}
+				sessionErrs = append(sessionErrs, err)
+			} else {
+				moved = true
+			}
 		}
-		touched[session.GetId()] = true
+		failed = append(failed, sessionErrs...)
+		if moved {
+			touched[session.GetId()] = true
+		}
 	}
-	return append(said, a.followed(touched, a.followWaits(profile, change))...), nil
+	return append(said, a.followed(touched, a.followWaits(profile, change))...), errors.Join(failed...)
 }
 
-// carriedOverrides computes updated override and base maps for a provider or account change.
+// followHoldState updates a run's held-queue and rate-limit state under r.mu, returning whether anything changed and whether the caller
+// should kick the run after releasing r.mu.
+func followHoldState(r *run, change provider.Change, instance provider.Instance) (changed, kick bool) {
+	held := r.heldOn == change.Provider
+	limit := r.limit
+	exhausted := limit != nil && limit.GetProvider() == change.Provider
+	switch {
+	case change.Account == "" && change.To != "":
+		if held {
+			r.heldOn, changed = change.To, true
+		}
+		if rest, ok := strings.CutPrefix(r.exhausted, change.Provider+":"); ok {
+			r.exhausted, changed = change.To+":"+rest, true
+		}
+		if exhausted {
+			moved := proto.CloneOf(limit)
+			moved.Provider = change.To
+			if instance.ID == change.To {
+				moved.ProviderTitle = instance.Label()
+				if held {
+					r.held = accountHeld(moved.GetAccount().GetName(), instance.Label())
+				}
+			}
+			r.limit, changed = moved, true
+		}
+		if held {
+			r.publishQueue()
+		}
+		return changed, false
+	case change.Account != "" && (!exhausted || limit.GetAccount().GetId() != change.Account):
+		return false, false
+	case change.Account != "" && change.To != "":
+		moved := proto.CloneOf(limit)
+		moved.Account.Id, moved.Account.Name, moved.ProviderTitle = change.To, accountTitle(instance, change.To), instance.Label()
+		if prefix := change.Provider + ":" + change.Account + ":"; strings.HasPrefix(r.exhausted, prefix) {
+			r.exhausted = change.Provider + ":" + change.To + ":" + strings.TrimPrefix(r.exhausted, prefix)
+		}
+		r.limit = moved
+		if held {
+			r.held = accountHeld(moved.GetAccount().GetName(), moved.GetProviderTitle())
+			r.publishQueue()
+		}
+		return true, false
+	}
+	if exhausted {
+		r.limit, r.exhausted, changed = nil, "", true
+	}
+	if !held {
+		return changed, false
+	}
+	r.limit, r.exhausted = nil, ""
+	r.release()
+	return true, true
+}
+
+// accountHeld formats the queue-hold reason while an account of provider is exhausted.
+func accountHeld(name, provider string) string {
+	switch {
+	case name != "" && provider != "":
+		return "Waiting for " + name + " (" + provider + ") to reset."
+	case provider != "":
+		return "Waiting for " + provider + " to reset."
+	default:
+		return "Waiting for the account to reset."
+	}
+}
+
+// followRoute updates the stored chosen route, model lock, and billed provider of session id at its compression tip.
+func followRoute(ctx context.Context, store sessions.Store, id string, change provider.Change) (bool, error) {
+	if change.Account != "" || change.Provider == "" {
+		return false, nil
+	}
+	tip, err := store.Tip(ctx, id)
+	if err != nil {
+		return false, err
+	}
+	record, err := store.Get(ctx, tip)
+	if err != nil {
+		return false, err
+	}
+	patch, billed := followedRoute(record, change)
+	if patch == nil && billed == nil {
+		return false, nil
+	}
+	var held map[string]json.RawMessage
+	if json.Unmarshal([]byte(record.GetModelConfig()), &held) != nil {
+		held = nil
+	}
+	moved := false
+	for _, key := range slices.Sorted(maps.Keys(patch)) {
+		seen := held[key]
+		keyMoved := false
+		written, err := store.UpdateAtTip(ctx, tip, key, func(current json.RawMessage) (any, error) {
+			next, changed := followedKey(key, current, seen, change)
+			keyMoved = changed
+			return next, nil
+		})
+		if err != nil {
+			return moved, err
+		}
+		if written != "" {
+			tip = written
+		}
+		if keyMoved {
+			moved = true
+		}
+	}
+	// A continuation copies the provider of the session it continues, so one published meanwhile takes the new name too.
+	for billed != nil {
+		current, err := store.Get(ctx, tip)
+		if err != nil {
+			return moved, err
+		}
+		if current.GetProvider() == change.Provider {
+			if err := store.Update(ctx, tip, sessions.Change{Provider: billed}); err != nil {
+				return moved, err
+			}
+			moved = true
+		}
+		next, err := store.Tip(ctx, tip)
+		if err != nil {
+			return moved, err
+		}
+		if next == tip {
+			break
+		}
+		tip = next
+	}
+	return moved, nil
+}
+
+// followedKey returns the updated value for a stored model-config key and whether it actually changed from current.
+func followedKey(key string, current, seen json.RawMessage, change provider.Change) (any, bool) {
+	switch {
+	case change.To == "":
+		if len(current) > 0 && bytes.Equal(current, seen) {
+			return nil, true
+		}
+		return heldAs(current), false
+	case key == "provider":
+		var named string
+		if json.Unmarshal(current, &named) == nil && named == change.Provider {
+			return change.To, true
+		}
+		return heldAs(current), false
+	}
+	if renamed, ok := renamedIn(current, change); ok {
+		return renamed, true
+	}
+	return heldAs(current), false
+}
+
+// heldAs preserves raw JSON as-is for UpdateAtTip when a key is unchanged.
+func heldAs(raw json.RawMessage) any {
+	if len(raw) == 0 {
+		return nil
+	}
+	return raw
+}
+
+// followedRoute determines which stored route/provider keys in session need updating for change.
+func followedRoute(session *sessionsv1.Session, change provider.Change) (map[string]any, *string) {
+	if change.Account != "" || change.Provider == "" {
+		return nil, nil
+	}
+	var held map[string]json.RawMessage
+	if json.Unmarshal([]byte(session.GetModelConfig()), &held) != nil {
+		held = nil
+	}
+	patch := map[string]any{}
+	if change.To == "" {
+		if held[sessions.ChosenRouteKey] == nil && held[sessions.ModelLockKey] == nil {
+			return nil, nil
+		}
+		if _, route := sessions.ResumeRoute(session); route.Provider == nil || *route.Provider != change.Provider {
+			return nil, nil
+		}
+		for _, key := range []string{sessions.ChosenRouteKey, sessions.ModelLockKey} {
+			if held[key] != nil {
+				patch[key] = nil
+			}
+		}
+		return patch, nil
+	}
+	for _, key := range []string{sessions.ChosenRouteKey, sessions.ModelLockKey} {
+		if renamed, ok := renamedIn(held[key], change); ok {
+			patch[key] = renamed
+		}
+	}
+	var named string
+	if json.Unmarshal(held["provider"], &named) == nil && named == change.Provider {
+		patch["provider"] = change.To
+	}
+	var billed *string
+	if session.GetProvider() == change.Provider {
+		billed = &change.To
+	}
+	if len(patch) == 0 {
+		patch = nil
+	}
+	return patch, billed
+}
+
+// renamedIn returns raw, a JSON object that names change.Provider as its provider, naming change.To instead, and false for anything else.
+func renamedIn(raw json.RawMessage, change provider.Change) (json.RawMessage, bool) {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) != nil {
+		return nil, false
+	}
+	var named string
+	if json.Unmarshal(fields["provider"], &named) != nil || named != change.Provider {
+		return nil, false
+	}
+	to, err := json.Marshal(change.To)
+	if err != nil {
+		return nil, false
+	}
+	fields["provider"] = to
+	renamed, err := json.Marshal(fields)
+	if err != nil {
+		return nil, false
+	}
+	return renamed, true
+}
+
+// carriedOverrides computes updated override and base maps for a provider or account change, including agent.model_once and agent.chat_model.
 func carriedOverrides(cfg *config.Config, overrides *sessions.Overrides, change provider.Change) (values, base map[string]any) {
 	if overrides == nil {
 		return nil, nil
 	}
-	if now, moved := provider.Carry(cfg, overrides.Values, change); moved {
+	if now, moved := carriedOnce(cfg, overrides.Values, change); moved {
 		values = carriedValues(overrides.Values, now)
 	}
-	if now, moved := provider.Carry(cfg, overrides.Base, change); moved {
+	if now, moved := carriedOnce(cfg, overrides.Base, change); moved {
 		base = carriedValues(overrides.Base, now)
 	}
 	return values, base
+}
+
+// carriedOnce updates session settings via provider.Carry, plus agent.chat_model and agent.model_once.
+func carriedOnce(cfg *config.Config, values map[string]any, change provider.Change) (map[string]any, bool) {
+	out, changed := provider.Carry(cfg, values, change)
+	if out == nil {
+		return nil, false
+	}
+	if routed, ok := out[agentconfig.ChatModel].(string); ok && change.Account == "" && change.To != "" {
+		if named, model, cut := strings.Cut(routed, "\n"); cut && named == change.Provider {
+			out[agentconfig.ChatModel], changed = change.To+"\n"+model, true
+		}
+	}
+	text, _ := out[agentconfig.ModelOnce].(string)
+	kept, ok := reach.Read(text)
+	if !ok {
+		return out, changed
+	}
+	followed, moved, ended := onceFollowed(cfg, kept, change)
+	switch {
+	case ended && kept.Taken:
+		restored, _ := provider.Carry(cfg, reach.Kept{Values: kept.Values, Before: followed.Before}.Restore(agentconfig.ModelOnce), change)
+		for key, value := range restored {
+			if value == nil {
+				delete(out, key)
+			} else {
+				out[key] = value
+			}
+		}
+	case ended:
+		delete(out, agentconfig.ModelOnce)
+	case moved:
+		out[agentconfig.ModelOnce] = followed.String()
+	default:
+		return out, changed
+	}
+	return out, true
+}
+
+// onceFollowed updates a one-reply model record for change, reporting whether it changed and whether removal ended it.
+func onceFollowed(cfg *config.Config, kept reach.Kept, change provider.Change) (reach.Kept, bool, bool) {
+	values, picked := provider.Carry(cfg, kept.Values, change)
+	before, restored := provider.Carry(cfg, kept.Before, change)
+	if change.Account == "" && change.To == "" && picked {
+		return reach.Kept{Before: before}, true, true
+	}
+	if !picked && !restored {
+		return kept, false, false
+	}
+	if picked {
+		kept.Values = values
+	}
+	if restored {
+		kept.Before = before
+	}
+	return kept, true, false
 }
 
 // keepCarried persists updated session overrides and base settings to the store.

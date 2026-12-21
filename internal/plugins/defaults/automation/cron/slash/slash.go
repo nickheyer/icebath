@@ -32,7 +32,7 @@ const usage = "[list|status|doctor|tick|create <schedule> <prompt> [key=value...
 	"pause <job> [until <time>]|resume <job> [at <time>]|delays|lift <provider>|explain <schedule>]"
 
 func (c commands) Commands(*config.Config) []slash.Command {
-	return []slash.Command{{Name: "cron", Usage: usage,
+	return []slash.Command{{Name: "cron", UiAction: slash.OpenView("cron"), Usage: usage,
 		Help: "Create, edit, run, stop, pause, resume and remove jobs; list them with their runs, notepads, incidents and delays; " +
 			"check, report on and diagnose the scheduler",
 		Run: c.run}, {Name: "blueprint", Aliases: []string{"bp"}, Usage: blueprintUsage,

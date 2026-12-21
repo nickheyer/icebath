@@ -42,12 +42,14 @@ func Register(registry *tools.Registry) {
 
 func (registrant) Tools() []tools.Def {
 	return []tools.Def{{
-		Name:    Name,
-		Toolset: "clarify",
-		Title:   "Ask",
-		About:   "Ask the user questions and wait for answers",
-		Group:   "Questions",
-		Icon:    tools.IconAsk,
+		Name:        Name,
+		Toolset:     "clarify",
+		Title:       "Ask",
+		About:       "Ask the user questions and wait for answers",
+		Group:       "Questions",
+		Icon:        tools.IconAsk,
+		ViewKind:    tools.ViewClarify,
+		Interactive: true,
 		Schema: tools.Schema(description, []string{"questions"}, map[string]any{
 			"questions": map[string]any{
 				"type":     "array",

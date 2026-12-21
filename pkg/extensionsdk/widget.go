@@ -74,6 +74,8 @@ type Key struct {
 	Ctrl  bool
 	Alt   bool
 	Shift bool
+	// Paste is true when Text is pasted content rather than a single key press.
+	Paste bool
 }
 
 // WidgetFrame provides dimensions and current state to Widget.Render.
@@ -168,7 +170,7 @@ func (w Widget[S]) bind() (*binding, error) {
 				return nil, err
 			}
 			next, open, err := w.Input(ctx, state, Key{Text: key.GetText(), Name: key.GetName(), Ctrl: key.GetCtrl(), Alt: key.GetAlt(),
-				Shift: key.GetShift()})
+				Shift: key.GetShift(), Paste: key.GetPaste()})
 			if err != nil {
 				return nil, err
 			}

@@ -14,7 +14,7 @@ func Register(registries *plugins.Registries) {
 	checkpointsconfig.Register(registries.Config)
 	forget := tools.Register(registries.Tools, host)
 	registerSessions(registries.Sessions, registries.Config, forget)
-	slash.Register(registries.Slash, registries.Sessions, host)
+	slash.Register(registries.Slash, registries.Sessions, host, report{})
 	server.Register(registries.Server, registries.Config, registries.Sessions, host)
 	cli.Register(registries.CLI)
 	registerLaunch(registries.Launch)

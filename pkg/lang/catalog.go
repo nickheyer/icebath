@@ -271,7 +271,8 @@ flags:
 			spec.WriteByte(flag.char)
 		}
 	}
-	spec.WriteString(width + precision)
+	spec.WriteString(width)
+	spec.WriteString(precision)
 	spec.WriteRune(verb)
 	hole.end, hole.arg, hole.spec, hole.verb = i+length, next+1, spec.String(), verb
 	return hole, next + 1, true

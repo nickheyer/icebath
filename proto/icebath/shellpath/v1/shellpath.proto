@@ -39,7 +39,7 @@ message ReportResponse {
   string running = 2;
   // Post-install initialization status; empty when idle.
   string settling = 3;
-  // True if the client runs on the same host as the server.
+  // True if the client runs on the server's computer: in-process, or a local program with a ticket from the control channel.
   bool here = 4;
 }
 

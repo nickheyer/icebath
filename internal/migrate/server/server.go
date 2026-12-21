@@ -30,13 +30,56 @@ func (s *service) Mount(services *connect.Server) {
 	migratev1connect.RegisterMigrateServiceHandler(services, s)
 }
 
+// Guards keeps importing and undoing to the user: an import adds tool servers, scheduled jobs, hooks and keys to a profile, and an undo
+// puts back the settings an import replaced, writes ConfigService.Set admits only with CanLower.
+func (s *service) Guards() map[string]string {
+	return map[string]string{
+		migratev1connect.MigrateServiceApplyProcedure: server.CanLower,
+		migratev1connect.MigrateServiceAgainProcedure: server.CanLower,
+		migratev1connect.MigrateServiceUndoProcedure:  server.CanLower,
+	}
+}
+
+// here refuses a caller that is not one of icebath's own clients on the computer that runs icebath, connected for the whole settings
+// folder (server.Here). Finding, reading, comparing with or renaming another app's files happens on that computer, so a client
+// elsewhere, such as a phone or a connection held to one profile, imports only an export it pastes, as /migrate and the first-run step
+// allow it.
+func here(ctx context.Context) error {
+	if server.Here(ctx) {
+		return nil
+	}
+	return connect.NewError(connect.CodePermissionDenied, "Importing from another agent app's files reads them on the computer that "+
+		"runs icebath, so it can only be done from an icebath client on that computer, connected for the whole settings folder. Paste "+
+		"an export instead for a program that takes one.")
+}
+
+// allowed refuses a plan or import the caller may not make: one reading the computer that runs icebath (Reads) needs here, and the
+// profile it goes into must be one the caller's connection reaches. It returns ask marked Elsewhere for a caller that is not here, so
+// the pasted export it imports names no folder of that computer either.
+func (s *service) allowed(ctx context.Context, ask migrate.Ask) (migrate.Ask, error) {
+	ask.Elsewhere = !server.Here(ctx)
+	if ask.Elsewhere && Reads(s.migrate, ask) {
+		return ask, here(ctx)
+	}
+	if err := reached(ctx, ask.Into); err != nil {
+		return ask, connect.NewError(connect.CodePermissionDenied, err.Error())
+	}
+	return ask, nil
+}
+
 func (s *service) Sources(ctx context.Context, request *migratev1.SourcesRequest) (*migratev1.SourcesResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}
+	// Only a client on the computer that runs icebath has that computer searched for setups. A client elsewhere is shown the places the
+	// profile's import record names, as Imports lists that record to it, so it still sees and can undo what was imported.
+	listed := s.migrate.Recorded
+	if server.Here(ctx) {
+		listed = s.migrate.Found
+	}
 	found := map[string]migrate.Found{}
-	for _, f := range s.migrate.Found(cfg) {
+	for _, f := range listed(cfg) {
 		found[f.Source.Name] = f
 	}
 	response := &migratev1.SourcesResponse{}
@@ -103,7 +146,11 @@ func (s *service) Plan(ctx context.Context, request *migratev1.PlanRequest) (*mi
 	if err != nil {
 		return nil, err
 	}
-	plan, err := s.migrate.Plan(ctx, cfg, Asked(request.GetAsk()))
+	ask, err := s.allowed(ctx, Asked(request.GetAsk()))
+	if err != nil {
+		return nil, err
+	}
+	plan, err := s.migrate.Plan(ctx, cfg, ask)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
 	}
@@ -209,16 +256,23 @@ func (s *service) Apply(ctx context.Context, request *migratev1.ApplyRequest, st
 	if err != nil {
 		return err
 	}
+	ask, err := s.allowed(ctx, Asked(request.GetAsk()))
+	if err != nil {
+		return err
+	}
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
 	out := &streamed{send: stream.Send, stop: stop}
-	result, err := s.migrate.Apply(ctx, cfg, Asked(request.GetAsk()), request.GetDigest(), out.progress)
+	result, err := s.migrate.Apply(ctx, cfg, ask, request.GetDigest(), out.progress)
 	return out.end(result, err)
 }
 
 func (s *service) Again(ctx context.Context, request *migratev1.AgainRequest, stream migratev1connect.MigrateServiceAgainServerStream) error {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
+		return err
+	}
+	if err := here(ctx); err != nil {
 		return err
 	}
 	ctx, stop := context.WithCancel(ctx)
@@ -228,6 +282,8 @@ func (s *service) Again(ctx context.Context, request *migratev1.AgainRequest, st
 	return out.end(result, err)
 }
 
+// Undo reverts an import in the request's profile from the import record and that profile's snapshot, reading no file of another app,
+// so any caller that reaches the profile may undo what was imported into it.
 func (s *service) Undo(ctx context.Context, request *migratev1.UndoRequest, stream migratev1connect.MigrateServiceUndoServerStream) error {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
@@ -243,6 +299,9 @@ func (s *service) Undo(ctx context.Context, request *migratev1.UndoRequest, stre
 func (s *service) Clean(ctx context.Context, request *migratev1.CleanRequest) (*migratev1.CleanResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
+		return nil, err
+	}
+	if err := here(ctx); err != nil {
 		return nil, err
 	}
 	cleaned, err := s.migrate.Clean(ctx, cfg, request.GetSource(), request.GetPlace(), request.GetDry(), request.GetAnyway())
@@ -263,6 +322,10 @@ func (s *service) Imports(ctx context.Context, request *migratev1.ImportsRequest
 	}
 	response := &migratev1.ImportsResponse{}
 	if request.GetLook() {
+		// Looking compares each import with the other app's files on the computer that runs icebath.
+		if err := here(ctx); err != nil {
+			return nil, err
+		}
 		standings, err := s.migrate.Standings(ctx, cfg)
 		if err != nil {
 			return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())

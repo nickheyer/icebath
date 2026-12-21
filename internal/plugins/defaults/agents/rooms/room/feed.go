@@ -10,6 +10,7 @@ import (
 	"github.com/rs/zerolog/log"
 
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
 )
 
 // feedLook is how often the feed reads the database for writes by other icebath processes while filesystem notifications cannot be
@@ -36,10 +37,11 @@ type feed struct {
 	seen  int64
 	known bool
 	// ctx bounds the watcher and stop cancels it. nudge asks the watcher to read its next deadline again after this process wrote,
-	// and done closes when the watcher exits.
+	// based closes once the watcher first read the database or failed to, and done closes when the watcher exits.
 	ctx   context.Context
 	stop  context.CancelFunc
 	nudge chan struct{}
+	based chan struct{}
 	done  chan struct{}
 }
 
@@ -47,10 +49,14 @@ type feed struct {
 // icebath process sharing the database, or a lease, router claim, or owed revoke falling due. It returns nil when the store is closed
 // or its database cannot be opened.
 func (s *Store) Changes() <-chan struct{} {
-	if f := s.feedOf(); f != nil {
-		return f.waiter()
+	f := s.feedOf()
+	if f == nil {
+		return nil
 	}
-	return nil
+	// The watcher's first read is where it starts telling changes apart, so wait for it: every change committed after Changes returns is
+	// then one the watcher reports.
+	<-f.based
+	return f.waiter()
 }
 
 // feedOf returns the change feed, starting its watcher on first use, or nil when the store is closed or cannot open.
@@ -72,7 +78,7 @@ func (s *Store) feedOf() *feed {
 	}
 	if s.feed == nil {
 		ctx, stop := context.WithCancel(context.Background())
-		s.feed = &feed{ctx: ctx, stop: stop, nudge: make(chan struct{}, 1), done: make(chan struct{})}
+		s.feed = &feed{ctx: ctx, stop: stop, nudge: make(chan struct{}, 1), based: make(chan struct{}), done: make(chan struct{})}
 		go s.follow(s.feed, db)
 	}
 	return s.feed
@@ -102,8 +108,11 @@ func (s *Store) touched() {
 	}
 }
 
-// waiter returns the channel that closes on the next change.
+// waiter returns the channel that closes on the next change, or an already-closed channel once the feed has stopped.
 func (f *feed) waiter() <-chan struct{} {
+	if f.ctx.Err() != nil {
+		return f.done
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.changed == nil {
@@ -140,25 +149,24 @@ func (f *feed) own() {
 }
 
 // foreign reports whether a connection other than the feed's committed a change that own did not record. It also returns the next
-// deadline and whether the database uses a write-ahead log.
-func (f *feed) foreign() (moved bool, due time.Time, wal bool, err error) {
+// deadline and the journal mode, empty when it could not read it.
+func (f *feed) foreign() (moved bool, due time.Time, mode string, err error) {
 	f.look.Lock()
 	defer f.look.Unlock()
 	version, err := dataVersion(f.ctx, f.conn)
 	if err != nil {
-		return false, time.Time{}, false, err
+		return false, time.Time{}, "", err
 	}
 	moved = f.known && version != f.seen
 	f.seen, f.known = version, true
 	var at sql.NullInt64
 	if err := f.conn.QueryRowContext(f.ctx, dueQuery, time.Now().UnixMilli()).Scan(&at); err != nil {
-		return moved, time.Time{}, false, err
+		return moved, time.Time{}, "", err
 	}
-	var mode string
 	if err := f.conn.QueryRowContext(f.ctx, "PRAGMA journal_mode").Scan(&mode); err != nil {
-		return moved, moment(at), false, err
+		return moved, moment(at), "", err
 	}
-	return moved, moment(at), strings.EqualFold(mode, "wal"), nil
+	return moved, moment(at), mode, nil
 }
 
 // dataVersion reads the SQLite data_version of conn, which changes whenever another connection commits to the database.
@@ -170,15 +178,39 @@ func dataVersion(ctx context.Context, conn *sql.Conn) (int64, error) {
 
 // follow watches the database files until the feed stops. It reports writes by other processes when their file notifications arrive,
 // and the next lease, router claim, or owed revoke deadline when it passes. It reads the database on a timer only while filesystem
-// notifications cannot be trusted to report every write, or after a read failed.
+// notifications cannot be trusted to report every write, after a read failed, or while a writer it waits out is in the way.
 func (s *Store) follow(f *feed, db *sql.DB) {
 	defer close(f.done)
-	conn, err := db.Conn(f.ctx)
-	if err != nil {
-		if f.ctx.Err() == nil {
-			log.Warn().Err(err).Msg("Cannot watch the rooms database for changes by other icebath processes")
+	// waiting is set until the first read, which Changes waits for, has been tried.
+	waiting := true
+	defer func() {
+		if waiting {
+			close(f.based)
 		}
-		return
+	}()
+	// failed is set after a read failed, which may have missed a change or a deadline, so the next read that works wakes the waiters to
+	// read for themselves.
+	failed := false
+	var conn *sql.Conn
+	for warned := false; ; warned = true {
+		var err error
+		if conn, err = db.Conn(f.ctx); err == nil {
+			break
+		}
+		if f.ctx.Err() != nil {
+			return
+		}
+		if !warned {
+			log.Warn().Err(err).Msg("Cannot watch the rooms database for changes by other icebath processes yet, so the feed tries again")
+		}
+		if waiting {
+			waiting = false
+			close(f.based)
+		}
+		failed = true
+		if _, ok := f.wait(nil, feedLook, time.Time{}); !ok {
+			return
+		}
 	}
 	f.look.Lock()
 	f.conn = conn
@@ -193,31 +225,74 @@ func (s *Store) follow(f *feed, db *sql.DB) {
 	// A name watch never opens the database files, because closing a second descriptor drops the POSIX locks SQLite holds on them.
 	watch := fsx.NewNameWatch(path, path+"-wal", path+"-journal")
 	defer watch.Close()
+	// A commit to a database in WAL mode raises its file notification as it writes its frames, before readers can see it, so a
+	// notification owes a read begun once the feed is behind every writer committing then (sqlitex.Behind). retry is how long the feed
+	// waits before it tries again while a writer is in the way. wal holds the journal mode last read, a write-ahead log until one is.
+	owed, retry, wal := false, time.Duration(0), true
 	for {
-		moved, due, wal, err := f.foreign()
+		if owed {
+			ok, err := sqlitex.Behind(f.ctx, db)
+			switch {
+			case ok:
+				owed, retry = false, 0
+			case err != nil && f.ctx.Err() != nil:
+				return
+			case err != nil:
+				log.Debug().Err(err).Msg("Could not wait out a writer committing to the rooms database, so the feed reads it again until it can")
+			}
+			if owed {
+				retry = sqlitex.BehindRetry(retry, feedLook)
+			}
+		}
+		moved, due, mode, err := f.foreign()
 		switch {
 		case err != nil && f.ctx.Err() != nil:
 			return
 		case err != nil:
 			log.Debug().Err(err).Msg("Failed to read the rooms database for changes by other icebath processes")
 		}
-		if moved {
+		if mode != "" {
+			wal = strings.EqualFold(mode, "wal")
+		}
+		if moved || failed && err == nil {
 			f.tell()
 		}
-		if !f.wait(watch, err != nil || !watch.Trusted() || wal && !fsx.NameWatchHearsWrites, due) {
+		failed = err != nil
+		if waiting {
+			waiting = false
+			close(f.based)
+		}
+		var look time.Duration
+		if err != nil || !watch.Trusted() || wal && !fsx.NameWatchHearsWrites {
+			look = feedLook
+		}
+		if owed && (look == 0 || retry < look) {
+			look = retry
+		}
+		heard, ok := f.wait(watch, look, due)
+		if !ok {
 			return
+		}
+		// A reader of a rollback-journal database waits for a committing writer on its own, so only a write-ahead log owes a read.
+		if heard && wal {
+			owed, retry = true, 0
 		}
 	}
 }
 
-// wait blocks until a file notification, a nudge, the next deadline, or the read timer when blind is set, and reports false once the
-// feed stops. A passed deadline wakes the waiters itself, since no write announces it.
-func (f *feed) wait(watch *fsx.Watch, blind bool, due time.Time) bool {
-	var look, deadline <-chan time.Time
-	if blind {
-		timer := time.NewTimer(feedLook)
+// wait blocks until a file notification on watch (none when nil), a nudge, the next deadline, or after look when it is positive. It
+// reports whether a file notification ended it, and false for ok once the feed stops. A passed deadline wakes the waiters itself, since
+// no write announces it.
+func (f *feed) wait(watch *fsx.Watch, look time.Duration, due time.Time) (heard, ok bool) {
+	var changed <-chan struct{}
+	if watch != nil {
+		changed = watch.Changed()
+	}
+	var reread, deadline <-chan time.Time
+	if look > 0 {
+		timer := time.NewTimer(look)
 		defer timer.Stop()
-		look = timer.C
+		reread = timer.C
 	}
 	if !due.IsZero() {
 		timer := time.NewTimer(time.Until(due) + time.Millisecond)
@@ -226,12 +301,13 @@ func (f *feed) wait(watch *fsx.Watch, blind bool, due time.Time) bool {
 	}
 	select {
 	case <-f.ctx.Done():
-		return false
-	case <-watch.Changed():
+		return false, false
+	case <-changed:
+		return true, true
 	case <-f.nudge:
-	case <-look:
+	case <-reread:
 	case <-deadline:
 		f.tell()
 	}
-	return true
+	return false, true
 }

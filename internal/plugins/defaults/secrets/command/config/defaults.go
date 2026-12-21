@@ -5,6 +5,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	secretsconfig "github.com/nickheyer/icebath/v2/internal/secrets/config"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/secrets/v1/secretsv1connect"
 )
 
 func Register(cfg *config.Config) {
@@ -15,7 +16,14 @@ func Register(cfg *config.Config) {
 		About:  "Load secrets from a custom command",
 		Order:  30,
 		Settings: []config.Setting{
-			{Key: Enabled, Title: "Enabled", About: "Load API keys and other variables from your command.", Default: false, Custom: true},
+			{Key: Enabled, Title: "Enabled", About: "Load API keys and other variables from your command.", Default: false, Custom: true,
+				Domain: &config.Domain{
+					Domain:   "secrets",
+					Service:  secretsv1connect.SecretServiceName,
+					RPCs:     []string{"Sources", "Switch", "Reload", "Preview"},
+					Resource: Name,
+					Label:    "Secrets",
+				}},
 			{Key: Command, Title: "Command", About: "Command to retrieve secrets, run through the system shell.",
 				Help: "Must run without prompts and print only NAME=value lines. Error output is hidden.", Default: ""},
 			{Key: Override, Title: "Override existing", About: "Override values from your shell or keys file.", Default: false},

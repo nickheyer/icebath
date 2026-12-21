@@ -15,8 +15,10 @@ type report struct {
 	backup *backup.Backup
 }
 
-func Register(host *status.Status, bk *backup.Backup) {
-	host.Register(report{backup: bk})
+func Register(host *status.Status, bk *backup.Backup) status.Registrant {
+	told := report{backup: bk}
+	host.Register(told)
+	return told
 }
 
 // Sections returns backup, snapshot, and schedule status rows.

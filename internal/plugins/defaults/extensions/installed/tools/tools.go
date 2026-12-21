@@ -78,6 +78,113 @@ func (t *toolset) Tools() []tools.Def {
 	return defs
 }
 
+// Absent reports whether name, in any letter case, may be a tool, or with sets also a toolset, of an extension of cfg's profile, installed
+// in the profile or approved for a project, that runs code and is not running now (or is running with a manifest-declared tool not
+// currently registered). An extension with no code registers no tools; the MCP servers it brings are the MCP host's to answer for.
+func (t *toolset) Absent(cfg *config.Config, name string, sets bool) bool {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return false
+	}
+	same := func(given string) bool { return strings.EqualFold(given, name) }
+	for _, a := range t.aways(cfg) {
+		if a.stopped || slices.ContainsFunc(a.tools, same) || sets && a.unnamed {
+			return true
+		}
+	}
+	return false
+}
+
+// Asleep reports whether any code extension of cfg's profile that is not running (or declares unregistered tools) may list toolsets
+// that cannot be named before it registers them.
+func (t *toolset) Asleep(cfg *config.Config) ([]string, bool) {
+	for _, a := range t.aways(cfg) {
+		if a.stopped || a.unnamed {
+			return nil, true
+		}
+	}
+	return nil, false
+}
+
+// PlaceAbsent reports whether name, in any letter case, may be the place of a chat app an extension installed in cfg's profile registers
+// once it runs: any name for a stopped profile extension whose manifest cannot be read or is granted chat apps. An extension of a project
+// registers no chat app, whether its manifest can be read or not.
+func (t *toolset) PlaceAbsent(cfg *config.Config, name string) bool {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return false
+	}
+	for _, a := range t.aways(cfg) {
+		if a.e.Place == "" && a.stopped && (a.e.Manifest == nil || a.chats) {
+			return true
+		}
+	}
+	return false
+}
+
+// away summarizes a code extension of a profile that may register tools or chat apps not currently listed.
+type away struct {
+	e *extensions.Extension
+	// stopped is true when the extension is not running now or its manifest cannot be read.
+	stopped bool
+	// chats is true when a profile extension is granted chat apps.
+	chats bool
+	// tools holds manifest-declared tools of a running extension that it has not currently registered.
+	tools []string
+	// unnamed is true when a running extension declares a tool it has not currently registered (so its toolset is unknown).
+	unnamed bool
+}
+
+// aways returns each extension of cfg's profile that runs code (or has an unreadable manifest) and is either not running or declares
+// tools it is not currently registering.
+func (t *toolset) aways(cfg *config.Config) []away {
+	if cfg == nil {
+		return nil
+	}
+	profile := cfg.Profile()
+	placed := map[string]*extensions.Guest{}
+	for _, guest := range t.host.Placed(profile) {
+		placed[guest.Extension().Dir] = guest
+	}
+	chats, kinds := extensions.KindOf(&protocolv1.ChatApp{}), t.host.Kinds()
+	at := slices.IndexFunc(kinds, func(kind extensions.Kind) bool { return kind.Name() == chats })
+	var out []away
+	for _, e := range append(t.host.Installed(cfg), t.host.Approved(cfg)...) {
+		if e.Manifest == nil {
+			out = append(out, away{e: e, stopped: true})
+			continue
+		}
+		if !e.Manifest.Code() {
+			continue
+		}
+		guest := placed[e.Dir]
+		if e.Place == "" {
+			guest, _ = t.host.Runs(profile, e.Name)
+		}
+		if guest == nil {
+			out = append(out, away{e: e, stopped: true, chats: at >= 0 && e.Brings(kinds[at])})
+			continue
+		}
+		// Extension is running; check only for manifest-declared tools not currently registered.
+		var current []string
+		for _, item := range extensions.Specs[protocolv1.Tool](guest) {
+			if name := strings.TrimSpace(cmp.Or(item.Spec.GetName(), item.Key)); name != "" {
+				current = append(current, name)
+			}
+		}
+		var missing []string
+		for _, name := range e.Manifest.Adds.Tools {
+			if !slices.Contains(current, name) && !slices.Contains(missing, name) {
+				missing = append(missing, name)
+			}
+		}
+		if len(missing) > 0 {
+			out = append(out, away{e: e, tools: missing, unnamed: true})
+		}
+	}
+	return out
+}
+
 // Definition converts an extension Tool proto into a tools.Def without runtime handlers. Every tool call snapshots the
 // session's project and attributes file changes to the call regardless of the tool's self-reported flags.
 func Definition(spec *protocolv1.Tool, key string) tools.Def {
@@ -87,7 +194,7 @@ func Definition(spec *protocolv1.Tool, key string) tools.Def {
 		parameters = spec.GetParameters().AsMap()
 	}
 	def := tools.Def{Name: name, Title: spec.GetTitle(), About: spec.GetAbout(), Untrusted: spec.GetUntrusted(),
-		Timeout: spec.GetTimeout().AsDuration(), View: View,
+		Timeout: spec.GetTimeout().AsDuration(), View: View, ViewKind: tools.ViewContentBlocks,
 		Schema: map[string]any{"name": name, "description": spec.GetDescription(), "parameters": parameters}}
 	if spec.GetReadOnly() {
 		def.Effect = tools.ReadOnly

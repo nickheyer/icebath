@@ -14,6 +14,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/speech"
 	speechconfig "github.com/nickheyer/icebath/v2/internal/speech/config"
+	surfaces "github.com/nickheyer/icebath/v2/internal/surface"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	speechv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/speech/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -157,8 +158,7 @@ type Armed struct {
 
 // prefersClient reports whether a caller should stream its own microphone when this computer has none: the desktop app always does.
 func prefersClient(surface string, client bool) bool {
-	surface = strings.ToLower(strings.TrimSpace(surface))
-	return client || surface == "gui" || surface == "desktop"
+	return client || surfaces.Kind(surface) == surfaces.Desktop
 }
 
 // captureFor resolves the audio source of a hosted listener. Under automatic, a working microphone here always wins; the app's own is the

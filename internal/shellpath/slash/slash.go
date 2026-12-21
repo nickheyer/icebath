@@ -20,7 +20,7 @@ func Register(registry *slash.Slash, sh *shellpath.ShellPath) {
 }
 
 func (c commands) Commands(*config.Config) []slash.Command {
-	return []slash.Command{{Name: "path", Help: "See how your shells find icebath", Run: c.run}}
+	return []slash.Command{{Name: "path", UiAction: slash.OpenView("path"), Help: "See how your shells find icebath", Run: c.run}}
 }
 
 // run handles /path in non-terminal sessions, reporting PATH status without modifying files.

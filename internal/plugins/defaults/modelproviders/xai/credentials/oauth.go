@@ -306,3 +306,8 @@ func signIn(p *credentials.Prompter) (credentials.Signed, error) {
 	tokens := issued(payload, "", tokenEndpoint)
 	return credentials.Signed{Fields: tokens.fields(), Identity: cmp.Or(credentials.Identity(tokens.Access), credentials.Identity(tokens.ID))}, nil
 }
+
+// SignIns returns the sign-in flows for xAI accounts.
+func (oauth) SignIns() []credentials.SignIn {
+	return []credentials.SignIn{SignIn}
+}

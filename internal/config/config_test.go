@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"go.yaml.in/yaml/v3"
 
@@ -1143,5 +1145,652 @@ func TestListSettingOptionsErrorNamesItemCapsAllowedAndSkipsToAList(t *testing.T
 	_ = cfg.GetStringSlice("strict.list")
 	if len(warnings) != 1 || !strings.Contains(warnings[0], "sets strict.list to 123, which is invalid:") {
 		t.Fatalf("wrong-shape warning = %q, want scalar shape warning", warnings)
+	}
+}
+
+func TestKnownClientAndClientKinds(t *testing.T) {
+	want := []string{config.ClientDesktop, config.ClientWebapp, config.ClientTUI, config.ClientMobile, config.ClientCLI}
+	got := config.ClientKinds()
+	if !slices.Equal(got, want) {
+		t.Fatalf("ClientKinds() = %v, want %v", got, want)
+	}
+	// Mutating the returned slice does not affect subsequent calls.
+	got[0] = "changed"
+	if again := config.ClientKinds(); !slices.Equal(again, want) {
+		t.Fatalf("ClientKinds() after mutation = %v, want %v", again, want)
+	}
+	for _, kind := range want {
+		if !config.KnownClient(kind) {
+			t.Fatalf("KnownClient(%q) = false, want true", kind)
+		}
+	}
+	for _, bad := range []string{"", "TUI", "web", "browser", " tui "} {
+		if config.KnownClient(bad) {
+			t.Fatalf("KnownClient(%q) = true, want false", bad)
+		}
+	}
+}
+
+func TestEffectiveClientsAndAppliesToClient(t *testing.T) {
+	cfg, _ := setup(t)
+	cfg.Register(config.Sections{
+		{
+			Key:     "app",
+			Global:  true,
+			Title:   "App",
+			Clients: []string{config.ClientTUI},
+			Settings: []config.Setting{
+				{Key: "app.vim", Title: "Vim", Default: false},
+			},
+		},
+		{
+			Key:    "app.window",
+			Parent: "app",
+			Title:  "Behavior",
+			Settings: []config.Setting{
+				{Key: "app.window.timeout", Title: "Timeout", Default: 5},
+				{Key: "app.window.copy", Title: "Copy", Default: false, Clients: []string{config.ClientTUI}},
+			},
+		},
+		{
+			Key:     "pair",
+			Title:   "Pair",
+			Clients: []string{config.ClientTUI, config.ClientCLI},
+			Settings: []config.Setting{
+				{Key: "pair.both", Title: "Both", Default: ""},
+				{Key: "pair.only_tui", Title: "Only", Default: "", Clients: []string{config.ClientTUI}},
+			},
+		},
+	})
+
+	appSec, appVim, ok := cfg.Setting("app.vim")
+	if !ok {
+		t.Fatal("missing app.vim")
+	}
+	got := config.EffectiveClients(appSec, appVim)
+	if !slices.Equal(got, []string{config.ClientTUI}) {
+		t.Fatalf("EffectiveClients(app.vim) = %v, want [tui]", got)
+	}
+	got[0] = "mutated"
+	if again := config.EffectiveClients(appSec, appVim); !slices.Equal(again, []string{config.ClientTUI}) {
+		t.Fatalf("EffectiveClients mutated source slice: %v", again)
+	}
+
+	// Section.Clients never cascades from parent section app to child section app.window.
+	winSec, winTimeout, ok := cfg.Setting("app.window.timeout")
+	if !ok {
+		t.Fatal("missing app.window.timeout")
+	}
+	if clients := config.EffectiveClients(winSec, winTimeout); clients != nil {
+		t.Fatalf("EffectiveClients(app.window.timeout) = %v, want nil", clients)
+	}
+	_, winCopy, ok := cfg.Setting("app.window.copy")
+	if !ok {
+		t.Fatal("missing app.window.copy")
+	}
+	if clients := config.EffectiveClients(winSec, winCopy); !slices.Equal(clients, []string{config.ClientTUI}) {
+		t.Fatalf("EffectiveClients(app.window.copy) = %v, want [tui]", clients)
+	}
+
+	pairSec, pairBoth, ok := cfg.Setting("pair.both")
+	if !ok {
+		t.Fatal("missing pair.both")
+	}
+	if clients := config.EffectiveClients(pairSec, pairBoth); !slices.Equal(clients, []string{config.ClientTUI, config.ClientCLI}) {
+		t.Fatalf("EffectiveClients(pair.both) = %v, want [tui cli]", clients)
+	}
+	_, pairOnly, ok := cfg.Setting("pair.only_tui")
+	if !ok {
+		t.Fatal("missing pair.only_tui")
+	}
+	if clients := config.EffectiveClients(pairSec, pairOnly); !slices.Equal(clients, []string{config.ClientTUI}) {
+		t.Fatalf("EffectiveClients(pair.only_tui) = %v, want [tui]", clients)
+	}
+
+	if !config.AppliesToClient(nil, config.ClientWebapp) || !config.AppliesToClient(nil, "") {
+		t.Fatal("universal clients must apply to every client")
+	}
+	if !config.AppliesToClient([]string{config.ClientTUI}, "") {
+		t.Fatal("empty client filter must match client-restricted settings")
+	}
+	if !config.AppliesToClient([]string{config.ClientTUI, config.ClientCLI}, config.ClientCLI) {
+		t.Fatal("matching client was rejected")
+	}
+	if config.AppliesToClient([]string{config.ClientTUI}, config.ClientWebapp) {
+		t.Fatal("non-matching client was accepted")
+	}
+}
+
+func TestEffectiveScopeAndEffectiveSectionScope(t *testing.T) {
+	cfg, _ := setup(t)
+	cfg.Register(config.Sections{
+		{
+			Key:    "appearance",
+			Global: true,
+			Title:  "Appearance",
+			Scope:  config.ScopeClient,
+			Settings: []config.Setting{
+				{Key: "appearance.mode", Title: "Mode", Default: "auto"},
+				{Key: "appearance.server_flag", Title: "Server flag", Default: false, Scope: config.ScopeGlobal},
+			},
+		},
+		{
+			Key:     "app",
+			Global:  true,
+			Title:   "App",
+			Clients: []string{config.ClientTUI},
+			Settings: []config.Setting{
+				{Key: "app.vim", Title: "Vim", Default: false},
+			},
+		},
+		{
+			Key:    "app.window",
+			Parent: "app",
+			Title:  "Behavior",
+			Settings: []config.Setting{
+				{Key: "app.window.timeout", Title: "Timeout", Default: 5},
+				{Key: "app.window.copy", Title: "Copy", Default: false, Clients: []string{config.ClientTUI}},
+			},
+		},
+		{
+			Key:   "display",
+			Title: "Display",
+			Scope: config.ScopeClient,
+			Settings: []config.Setting{
+				{Key: "display.density", Title: "Density", Default: "normal"},
+				{Key: "display.interim", Title: "Interim", Default: true, Scope: config.ScopeProfile},
+			},
+		},
+		{
+			Key:   "working",
+			Title: "Working",
+			Settings: []config.Setting{
+				{Key: "working.interim", Title: "Interim", Default: true},
+				{Key: "working.bell", Title: "Bell", Default: false, Clients: []string{config.ClientTUI}},
+			},
+		},
+	})
+
+	for key, want := range map[string]config.Scope{
+		"appearance.mode":        config.ScopeClient,
+		"appearance.server_flag": config.ScopeGlobal,
+		"app.vim":                config.ScopeClient,
+		"app.window.timeout":     config.ScopeGlobal,
+		"app.window.copy":        config.ScopeClient,
+		"display.density":        config.ScopeClient,
+		"display.interim":        config.ScopeProfile,
+		"working.interim":        config.ScopeProfile,
+		"working.bell":           config.ScopeClient,
+		"theme.style":            config.ScopeGlobal,
+		"agent.model":            config.ScopeProfile,
+	} {
+		sec, set, ok := cfg.Setting(key)
+		if !ok {
+			t.Fatalf("missing setting %s", key)
+		}
+		if got := cfg.EffectiveScope(sec, set); got != want {
+			t.Fatalf("EffectiveScope(%s) = %v, want %v", key, got, want)
+		}
+	}
+
+	for key, want := range map[string]config.Scope{
+		"appearance": config.ScopeClient,
+		"app":        config.ScopeClient,
+		"app.window": config.ScopeGlobal,
+		"display":    config.ScopeClient,
+		"working":    config.ScopeProfile,
+		"theme":      config.ScopeGlobal,
+		"agent":      config.ScopeProfile,
+	} {
+		sec, ok := cfg.Section(key)
+		if !ok {
+			t.Fatalf("missing section %s", key)
+		}
+		if got := cfg.EffectiveSectionScope(sec); got != want {
+			t.Fatalf("EffectiveSectionScope(%s) = %v, want %v", key, got, want)
+		}
+	}
+
+	// Scope.String returns canonical names.
+	if config.ScopeUnset.String() != "" || config.ScopeProfile.String() != "profile" ||
+		config.ScopeGlobal.String() != "global" || config.ScopeClient.String() != "client" {
+		t.Fatal("unexpected Scope.String() output")
+	}
+
+	// Nil receiver falls back to section.Global without panicking.
+	var nilCfg *config.Config
+	if got := nilCfg.EffectiveSectionScope(config.Section{Key: "g", Global: true}); got != config.ScopeGlobal {
+		t.Fatalf("nil EffectiveSectionScope(global) = %v, want ScopeGlobal", got)
+	}
+	if got := nilCfg.EffectiveScope(config.Section{Key: "p"}, config.Setting{Key: "p.x"}); got != config.ScopeProfile {
+		t.Fatalf("nil EffectiveScope(profile) = %v, want ScopeProfile", got)
+	}
+}
+
+func TestEffectiveDomain(t *testing.T) {
+	if got := config.EffectiveDomain(config.Section{}, config.Setting{}); got != nil {
+		t.Fatalf("EffectiveDomain(empty) = %#v, want nil", got)
+	}
+	if got := (*config.Domain)(nil).Clone(); got != nil {
+		t.Fatalf("nil Domain.Clone() = %#v, want nil", got)
+	}
+
+	secDomain := &config.Domain{
+		Domain:   "providers",
+		Service:  "icebath.provider.v1.ProviderService",
+		RPCs:     []string{"List"},
+		Resource: "vendor-a/work",
+		Label:    "Providers",
+	}
+	sec := config.Section{Key: "providers.vendor-a", Domain: secDomain}
+
+	// Setting without Domain inherits a deep copy from Section.Domain.
+	inherited := config.EffectiveDomain(sec, config.Setting{Key: "providers.vendor-a.title"})
+	if inherited == nil || inherited.Domain != "providers" || inherited.Resource != "vendor-a/work" ||
+		!slices.Equal(inherited.RPCs, []string{"List"}) {
+		t.Fatalf("inherited domain = %#v", inherited)
+	}
+	inherited.RPCs[0] = "Mutated"
+	if secDomain.RPCs[0] != "List" {
+		t.Fatal("mutating inherited Domain.RPCs altered source section domain")
+	}
+
+	// Setting with only its own Domain returns a cloned copy.
+	setOnly := &config.Domain{Domain: "vault", Service: "icebath.vault.v1.VaultService", RPCs: []string{"List", "MoveKey"}, Label: "Vault"}
+	gotOnly := config.EffectiveDomain(config.Section{Key: "vault"}, config.Setting{Key: "vault.key_storage", Domain: setOnly})
+	if gotOnly == nil || gotOnly.Domain != "vault" || !slices.Equal(gotOnly.RPCs, []string{"List", "MoveKey"}) {
+		t.Fatalf("setting-only domain = %#v", gotOnly)
+	}
+	gotOnly.RPCs[0] = "Changed"
+	if setOnly.RPCs[0] != "List" {
+		t.Fatal("mutating returned setting Domain.RPCs altered source")
+	}
+
+	// Same-domain setting inherits missing section Resource and Label while overriding RPCs.
+	merged := config.EffectiveDomain(sec, config.Setting{
+		Key: "providers.vendor-a.api_key",
+		Domain: &config.Domain{
+			Domain: "providers",
+			RPCs:   []string{"List", "Connect"},
+		},
+	})
+	if merged == nil || merged.Domain != "providers" || merged.Service != "icebath.provider.v1.ProviderService" ||
+		merged.Resource != "vendor-a/work" || merged.Label != "Providers" ||
+		!slices.Equal(merged.RPCs, []string{"List", "Connect"}) {
+		t.Fatalf("merged domain = %#v", merged)
+	}
+
+	// Setting declaring a different Domain replaces Section.Domain completely without leaking section fields.
+	replaced := config.EffectiveDomain(sec, config.Setting{
+		Key: "providers.vendor-a.other",
+		Domain: &config.Domain{
+			Domain:  "models",
+			Service: "icebath.provider.v1.ProviderService",
+			RPCs:    []string{"Limits"},
+			Label:   "Models",
+		},
+	})
+	if replaced == nil || replaced.Domain != "models" || replaced.Resource != "" ||
+		!slices.Equal(replaced.RPCs, []string{"Limits"}) || replaced.Label != "Models" {
+		t.Fatalf("replaced domain = %#v", replaced)
+	}
+}
+
+func TestClientAndScopeValidation(t *testing.T) {
+	for name, sections := range map[string]config.Sections{
+		"unknown section client": {
+			{Key: "bad", Title: "Bad", Clients: []string{"unknown"}},
+		},
+		"duplicate section client": {
+			{Key: "bad", Title: "Bad", Clients: []string{config.ClientTUI, config.ClientTUI}},
+		},
+		"unknown setting client": {
+			{Key: "bad", Title: "Bad", Settings: []config.Setting{{Key: "bad.a", Title: "A", Default: "", Clients: []string{"other"}}}},
+		},
+		"duplicate setting client": {
+			{Key: "bad", Title: "Bad", Settings: []config.Setting{{Key: "bad.a", Title: "A", Default: "", Clients: []string{config.ClientCLI, config.ClientCLI}}}},
+		},
+		"setting client outside section": {
+			{Key: "bad", Title: "Bad", Clients: []string{config.ClientTUI}, Settings: []config.Setting{
+				{Key: "bad.a", Title: "A", Default: "", Clients: []string{config.ClientWebapp}},
+			}},
+		},
+		"entry field client outside setting": {
+			{Key: "bad", Title: "Bad", Settings: []config.Setting{
+				{Key: "bad.t", Title: "T", Default: map[string]any{}, Clients: []string{config.ClientTUI}, Entry: &config.Entry{
+					Noun:   "item",
+					Fields: []config.Setting{{Key: "x", Title: "X", Default: "", Clients: []string{config.ClientCLI}}},
+				}},
+			}},
+		},
+		"scope global on profile section": {
+			{Key: "bad", Title: "Bad", Scope: config.ScopeGlobal},
+		},
+		"scope profile on global section": {
+			{Key: "bad", Title: "Bad", Global: true, Scope: config.ScopeProfile},
+		},
+		"scope global on profile setting": {
+			{Key: "bad", Title: "Bad", Settings: []config.Setting{{Key: "bad.a", Title: "A", Default: "", Scope: config.ScopeGlobal}}},
+		},
+		"scope profile on global setting": {
+			{Key: "bad", Title: "Bad", Global: true, Settings: []config.Setting{{Key: "bad.a", Title: "A", Default: "", Scope: config.ScopeProfile}}},
+		},
+		"scope profile on child of global section": {
+			{Key: "top", Title: "Top", Global: true},
+			{Key: "top.child", Parent: "top", Title: "Child", Scope: config.ScopeProfile},
+		},
+		"invalid section scope": {
+			{Key: "bad", Title: "Bad", Scope: config.Scope(99)},
+		},
+		"invalid setting scope": {
+			{Key: "bad", Title: "Bad", Settings: []config.Setting{{Key: "bad.a", Title: "A", Default: "", Scope: config.Scope(-1)}}},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg, _ := setup(t)
+			defer func() {
+				if recover() == nil {
+					t.Fatal("expected Register to panic")
+				}
+			}()
+			cfg.Register(sections)
+		})
+	}
+
+	// Valid combinations succeed without panicking.
+	cfg, _ := setup(t)
+	cfg.Register(config.Sections{
+		{Key: "top", Title: "Top", Global: true, Scope: config.ScopeClient},
+		{Key: "top.child", Parent: "top", Title: "Child", Settings: []config.Setting{
+			{Key: "top.child.timeout", Title: "Timeout", Default: 1, Scope: config.ScopeGlobal},
+		}},
+		{Key: "local", Title: "Local", Scope: config.ScopeClient, Clients: []string{config.ClientTUI, config.ClientCLI}, Settings: []config.Setting{
+			{Key: "local.tui_only", Title: "Only", Default: false, Clients: []string{config.ClientTUI}},
+		}},
+	})
+}
+
+func TestCheckFollowsShownWhenClientSuperset(t *testing.T) {
+	t.Run("valid supersets", func(t *testing.T) {
+		cfg, _ := setup(t)
+		cfg.Register(config.Sections{
+			{
+				Key:   "valid",
+				Title: "Valid",
+				Settings: []config.Setting{
+					{Key: "valid.all", Title: "All", Default: "on"},
+					{Key: "valid.sub_tui", Title: "Sub", Default: "", Clients: []string{config.ClientTUI},
+						ShownWhen: &config.When{Key: "valid.all", Is: []string{"on"}}},
+					{Key: "valid.pair", Title: "Pair", Default: "on", Clients: []string{config.ClientTUI, config.ClientCLI}},
+					{Key: "valid.sub_pair", Title: "Sub pair", Default: "", Clients: []string{config.ClientTUI},
+						ShownWhen: &config.When{Key: "valid.pair", Is: []string{"on"}}},
+				},
+			},
+		})
+		if err := cfg.CheckFollows(); err != nil {
+			t.Fatalf("CheckFollows() = %v, want nil", err)
+		}
+	})
+
+	for name, settings := range map[string][]config.Setting{
+		"universal depends on client-scoped": {
+			{Key: "bad.ctrl", Title: "Ctrl", Default: "on", Clients: []string{config.ClientTUI}},
+			{Key: "bad.dep", Title: "Dep", Default: "", ShownWhen: &config.When{Key: "bad.ctrl", Is: []string{"on"}}},
+		},
+		"disjoint client sets": {
+			{Key: "bad.ctrl", Title: "Ctrl", Default: "on", Clients: []string{config.ClientTUI}},
+			{Key: "bad.dep", Title: "Dep", Default: "", Clients: []string{config.ClientWebapp},
+				ShownWhen: &config.When{Key: "bad.ctrl", Is: []string{"on"}}},
+		},
+		"partial overlap missing cli": {
+			{Key: "bad.ctrl", Title: "Ctrl", Default: "on", Clients: []string{config.ClientTUI}},
+			{Key: "bad.dep", Title: "Dep", Default: "", Clients: []string{config.ClientTUI, config.ClientCLI},
+				ShownWhen: &config.When{Key: "bad.ctrl", Is: []string{"on"}}},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg, _ := setup(t)
+			cfg.Register(config.Sections{{Key: "bad", Title: "Bad", Settings: settings}})
+			if err := cfg.CheckFollows(); err == nil {
+				t.Fatal("CheckFollows() = nil, want client superset error")
+			}
+		})
+	}
+}
+
+func TestExampleAnnotatesClientScopedSettings(t *testing.T) {
+	cfg, _ := setup(t)
+	cfg.Register(config.Sections{
+		{
+			Key:     "ui",
+			Global:  true,
+			Title:   "UI",
+			Clients: []string{config.ClientTUI},
+			Settings: []config.Setting{
+				{Key: "ui.vim", Title: "Vim mode", About: "Use modal editing.", Default: false},
+			},
+		},
+		{
+			Key:   "mixed",
+			Title: "Mixed",
+			Settings: []config.Setting{
+				{Key: "mixed.all", Title: "Everywhere", About: "Applies everywhere.", Default: "ok"},
+				{Key: "mixed.term", Title: "Terminal", About: "Terminal setting.", Default: true, Clients: []string{config.ClientTUI, config.ClientCLI}},
+			},
+		},
+	})
+
+	globalOut, err := cfg.Example(true)
+	if err != nil {
+		t.Fatalf("Example(true): %v", err)
+	}
+	if !strings.Contains(string(globalOut), "# Applies to: tui.\n") {
+		t.Fatalf("global example missing tui annotation:\n%s", globalOut)
+	}
+
+	profileOut, err := cfg.Example(false)
+	if err != nil {
+		t.Fatalf("Example(false): %v", err)
+	}
+	profileText := string(profileOut)
+	if !strings.Contains(profileText, "Language, time zone, and input preferences") {
+		t.Fatalf("profile example missing updated general section About:\n%s", profileText)
+	}
+	if !strings.Contains(profileText, "# Applies to: tui, cli.\n") {
+		t.Fatalf("profile example missing tui, cli annotation:\n%s", profileText)
+	}
+	if strings.Count(profileText, "# Applies to:") != 1 {
+		t.Fatalf("universal settings unexpectedly received Applies to annotation:\n%s", profileText)
+	}
+}
+
+func TestSplitPicksSeparatesKindFromParameter(t *testing.T) {
+	for picks, want := range map[string][2]string{
+		"":                           {"", ""},
+		"   ":                        {"", ""},
+		"model":                      {"model", ""},
+		" model : vendor-a,vendor-b": {"model", "vendor-a,vendor-b"},
+		"chat:app-a:room":            {"chat", "app-a:room"},
+		":only-param":                {"", "only-param"},
+	} {
+		if kind, param := config.SplitPicks(picks); kind != want[0] || param != want[1] {
+			t.Errorf("SplitPicks(%q) = %q, %q, want %q, %q", picks, kind, param, want[0], want[1])
+		}
+	}
+}
+
+func TestDeclaredListsOptionsBeforeNames(t *testing.T) {
+	cfg, _ := setup(t)
+	names := func(*config.Config) []config.Option {
+		return []config.Option{{Value: "UTC", Title: "UTC", About: "UTC+00:00"}}
+	}
+	if listed, restricted := (config.Setting{Key: "demo.plain", Default: ""}).Declared(cfg); len(listed) != 0 || restricted {
+		t.Fatalf("Declared(plain) = %+v, %v, want nothing and unrestricted", listed, restricted)
+	}
+	listed, restricted := config.Setting{Key: "demo.zone", Default: "", NamesOf: names}.Declared(cfg)
+	if restricted || len(listed) != 1 || listed[0] != (config.PickerOption{Value: "UTC", Title: "UTC", About: "UTC+00:00"}) {
+		t.Fatalf("Declared(names) = %+v, %v, want the one name and unrestricted", listed, restricted)
+	}
+	listed, restricted = config.Setting{Key: "demo.mode", Default: "dark", NamesOf: names, Options: config.Options(
+		config.Option{Value: "auto", Title: "Auto", About: "Follow system"},
+		config.Option{Value: "dark", Title: "Dark"},
+	)}.Declared(cfg)
+	if !restricted || len(listed) != 2 || listed[0].Value != "auto" || listed[0].About != "Follow system" || listed[1].Value != "dark" {
+		t.Fatalf("Declared(options and names) = %+v, %v, want the two options and restricted", listed, restricted)
+	}
+}
+
+// A number setting whose default has a fraction takes YAML's .nan and .inf neither when it is written nor when it is read back, as no
+// text parses to them; only an Unlimited setting reads .inf as no limit, as it reads "infinity".
+func TestNumbersThatAreNotFiniteAreNotTaken(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv(config.ManagedDirEnv, filepath.Join(dir, "managed"))
+	t.Setenv(config.ManagedSystemEnv, "")
+	cfg := config.New(dir)
+	timeout := config.Setting{Key: "rate", Title: "Timeout", Default: 0.0, Empty: true, Least: config.Num(1), Counts: "seconds"}
+	cfg.Register(config.Sections{{Key: "rate", Title: "Rate", Settings: []config.Setting{
+		{Key: "rate.temperature", Title: "Temperature", Default: 0.3, Least: config.Num(0), Most: config.Num(2)},
+		{Key: "rate.threshold", Title: "Threshold", Default: -1.0, Most: config.Num(0)},
+		{Key: "rate.budget", Title: "Budget", Default: 0.0, Empty: true, Unlimited: true},
+		{Key: "rate.turns", Title: "Turns", Default: 0, Empty: true, Unlimited: true},
+		{Key: "rate.models", Title: "Models", Default: map[string]any{}, Entry: &config.Entry{Noun: "model", Fields: []config.Setting{
+			func() config.Setting { field := timeout; field.Key = "timeout"; return field }(),
+		}}},
+	}}})
+	path := filepath.Join(cfg.ProfileDir("default"), "config.yaml")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("rate:\n  temperature: .nan\n  threshold: -.inf\n  budget: .inf\n  turns: .inf\n"+
+		"  models:\n    fast:\n      timeout: .inf\n    slow:\n      timeout: .nan\n    sure:\n      timeout: 1.5\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.Load(); err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.Use("default"); err != nil {
+		t.Fatal(err)
+	}
+	for _, value := range []float64{math.NaN(), math.Inf(1), math.Inf(-1)} {
+		for _, key := range []string{"rate.temperature", "rate.threshold"} {
+			_, setting, _ := cfg.Setting(key)
+			if got, err := setting.Check(value); err == nil {
+				t.Errorf("%s Check(%v) = %v, want an error", key, value, got)
+			}
+		}
+		if got, err := timeout.Check(value); err == nil {
+			t.Errorf("table field Check(%v) = %v, want an error", value, got)
+		}
+	}
+	if got, want := cfg.Get("rate.temperature"), 0.3; got != want {
+		t.Errorf("rate.temperature read from .nan = %v, want the default %v", got, want)
+	}
+	if got, want := cfg.Get("rate.threshold"), -1.0; got != want {
+		t.Errorf("rate.threshold read from -.inf = %v, want the default %v", got, want)
+	}
+	if !cfg.Invalid(config.Setting{Key: "rate.temperature", Title: "Temperature", Default: 0.3, Least: config.Num(0), Most: config.Num(2)}) {
+		t.Error("rate.temperature holding .nan is not reported invalid")
+	}
+	// Infinity on an Unlimited setting is no limit, the zero such a setting stores for it.
+	_, budget, _ := cfg.Setting("rate.budget")
+	if got, err := budget.Check(math.Inf(1)); err != nil || got != 0.0 {
+		t.Errorf("rate.budget Check(+Inf) = %v, %v, want 0 and no error", got, err)
+	}
+	if got := cfg.Get("rate.budget"); got != 0.0 {
+		t.Errorf("rate.budget read from .inf = %v, want 0", got)
+	}
+	if got := cfg.Get("rate.turns"); got != 0 {
+		t.Errorf("rate.turns read from .inf = %v, want 0", got)
+	}
+	if said := budget.Say(cfg.Written("rate.budget")); said != "Unlimited" {
+		t.Errorf("rate.budget holding .inf says %q, want Unlimited", said)
+	}
+	// A field of a table entry falls back to its default the same way, and a fraction stays.
+	models, _ := cfg.Get("rate.models").(map[string]any)
+	for name, want := range map[string]any{"fast": 0.0, "slow": 0.0, "sure": 1.5} {
+		if got := config.Dig(models, name+".timeout"); got != want {
+			t.Errorf("rate.models.%s.timeout = %v, want %v", name, got, want)
+		}
+	}
+}
+
+// A setting that Respells writes a value or list item that matches one of its names but for case as that name and any other as typed;
+// a setting with names that does not keeps every value as typed.
+func TestRespellsWritesANameAsListed(t *testing.T) {
+	names := func() []config.Option { return []config.Option{{Value: "read_file"}, {Value: "Mixed_Case"}} }
+	respelled := config.Setting{Key: "demo.off", Title: "Off", Default: []string{}, Names: names, Respells: true}
+	kept := config.Setting{Key: "demo.kept", Title: "Kept", Default: []string{}, Names: names}
+	one := config.Setting{Key: "demo.one", Title: "One", Default: "", Names: names, Respells: true}
+	if got, err := respelled.Check([]any{"READ_FILE", " mixed_case ", "Read_File", "away_tool"}); err != nil ||
+		!slices.Equal(got.([]string), []string{"read_file", "Mixed_Case", "away_tool"}) {
+		t.Errorf("Respells list Check = %v, %v, want [read_file Mixed_Case away_tool]", got, err)
+	}
+	if got, err := kept.Check([]any{"READ_FILE", "away_tool"}); err != nil || !slices.Equal(got.([]string), []string{"READ_FILE", "away_tool"}) {
+		t.Errorf("names list Check = %v, %v, want [READ_FILE away_tool]", got, err)
+	}
+	if got, err := one.Check("mixed_CASE"); err != nil || got != "Mixed_Case" {
+		t.Errorf("Respells text Check = %v, %v, want Mixed_Case", got, err)
+	}
+	if got, err := one.Check("other"); err != nil || got != "other" {
+		t.Errorf("Respells text Check(other) = %v, %v, want other", got, err)
+	}
+}
+
+// An Unlimited duration reads YAML's .inf as no limit, as it reads "inf", -.inf and an Unlimited number's .inf, and not as its default;
+// a duration that is not Unlimited takes neither .inf nor .nan.
+func TestDurationsReadInfinityAsNoLimitOnlyWhenUnlimited(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv(config.ManagedDirEnv, filepath.Join(dir, "managed"))
+	t.Setenv(config.ManagedSystemEnv, "")
+	cfg := config.New(dir)
+	cfg.Register(config.Sections{{Key: "wait", Title: "Wait", Settings: []config.Setting{
+		{Key: "wait.silence", Title: "Silence", Default: 10 * time.Minute, Empty: true, Unlimited: true, Min: config.Bound(time.Second)},
+		{Key: "wait.idle", Title: "Idle", Default: 10 * time.Minute, Empty: true, Unlimited: true, Min: config.Bound(time.Second)},
+		{Key: "wait.spoken", Title: "Spoken", Default: 10 * time.Minute, Empty: true, Unlimited: true, Min: config.Bound(time.Second)},
+		{Key: "wait.grace", Title: "Grace", Default: 5 * time.Second},
+		{Key: "wait.pause", Title: "Pause", Default: 5 * time.Second},
+	}}})
+	path := filepath.Join(cfg.ProfileDir("default"), "config.yaml")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("wait:\n  silence: .inf\n  idle: -.inf\n  spoken: inf\n  grace: .inf\n  pause: .nan\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.Load(); err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.Use("default"); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"wait.silence", "wait.idle", "wait.spoken"} {
+		if got := cfg.GetDuration(key); got != 0 {
+			t.Errorf("%s = %v, want 0, no limit", key, got)
+		}
+		_, setting, _ := cfg.Setting(key)
+		if cfg.Invalid(setting) {
+			t.Errorf("%s is reported invalid", key)
+		}
+		if said := setting.Say(cfg.Written(key)); said != "Unlimited" {
+			t.Errorf("%s says %q, want Unlimited", key, said)
+		}
+	}
+	_, silence, _ := cfg.Setting("wait.silence")
+	if got, err := silence.Check(math.Inf(1)); err != nil || got != 0 {
+		t.Errorf("wait.silence Check(+Inf) = %v, %v, want 0 and no error", got, err)
+	}
+	for _, key := range []string{"wait.grace", "wait.pause"} {
+		if got := cfg.GetDuration(key); got != 5*time.Second {
+			t.Errorf("%s = %v, want the default 5s", key, got)
+		}
+		_, setting, _ := cfg.Setting(key)
+		if !cfg.Invalid(setting) {
+			t.Errorf("%s holding a number that is not finite is not reported invalid", key)
+		}
+		for _, value := range []float64{math.NaN(), math.Inf(1), math.Inf(-1)} {
+			if got, err := setting.Check(value); err == nil {
+				t.Errorf("%s Check(%v) = %v, want an error", key, value, got)
+			}
+		}
 	}
 }

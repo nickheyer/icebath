@@ -6,20 +6,21 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/gateway"
 	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
 	"github.com/nickheyer/icebath/v2/internal/prompt"
+	surfaces "github.com/nickheyer/icebath/v2/internal/surface"
 )
 
 // surfaceHint returns the built-in delivery and formatting instructions for a surface, and reports whether the surface has them.
 func surfaceHint(key string) (string, bool) {
 	switch key {
-	case "cron":
+	case surfaces.Cron:
 		return "You are running as a scheduled cron job. There is no user present, so you cannot ask questions, request clarification, or wait for follow-up. Execute the task fully and autonomously, making reasonable decisions where needed. Your final response is automatically delivered to the job's configured destination, so put the primary content directly in your response.", true
-	case "cli":
+	case surfaces.CLI:
 		return "You are in a plain terminal (CLI). Markdown does NOT render: asterisks, headers, and fences appear as literal characters, so write plain text (indentation and blank lines are your only layout tools). Files: there is no attachment channel and MEDIA:/path tags are NOT intercepted here (they print as literal text). Deliver a file by stating its absolute path or URL in plain text, and the user opens it themselves.", true
-	case "tui":
+	case surfaces.TUI:
 		return "You are in the Icebath terminal UI (TUI). Files: there is no attachment channel and MEDIA:/path tags are NOT intercepted here (they print as literal text). Deliver a file by stating its absolute path or URL in plain text.", true
-	case "acp":
+	case surfaces.ACP:
 		return "You are in a code editor that follows this session over the Agent Client Protocol. Markdown renders. The user watches each of your tool calls there, sees every edit you make as a diff, and answers approval prompts in the editor. Files: there is no attachment channel and MEDIA:/path tags are NOT intercepted here (they print as literal text). Point at code by its path, with the line as path:line, which the editor opens.", true
-	case "api_server":
+	case surfaces.APIServer:
 		return "You're responding through an API server. The rendering layer is unknown, so assume plain text. No markdown formatting (no asterisks, bullets, headers, code fences). Treat this like a conversation, not a document. Keep responses brief and natural. File/media delivery: images referenced as MEDIA:/absolute/path tags (any image file up to 20MB) are inlined as base64 data URLs in the final answer from the chat, completions, responses and runs endpoints, while text streamed piece by piece shows the tag as you wrote it. Non-image files are NOT intercepted anywhere: a MEDIA: tag for one renders as literal text exposing a raw host filesystem path. For those, state the plain file path in your response text instead of a MEDIA: tag.", true
 	}
 	return "", false

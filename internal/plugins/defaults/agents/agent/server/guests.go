@@ -55,9 +55,14 @@ func (a *Agent) Ask(ctx context.Context, id, from string, questions []tools.Ques
 	}
 	r.mu.Lock()
 	shown := len(r.watchers) > 0
+	kinds := questionKinds(questions)
+	answerable := shown && a.canAnswerLocked(r, kinds...)
 	r.mu.Unlock()
 	if !shown {
 		return tools.Reply{}, Unanswerable("This session is not open in any window, chat app, or editor, so questions would not be visible.")
+	}
+	if !answerable {
+		return tools.Reply{}, Unanswerable(undeliverableQuestionNotice(kinds))
 	}
 	return a.questioned(ctx, r, questions, from, 0)
 }
@@ -103,7 +108,7 @@ func (a *Agent) Bind(ctx context.Context, cfg *config.Config, id, cwd, from stri
 	started, asker, viewer := r.started, r.asker, r.viewer
 	r.mu.Unlock()
 	asking := approvals.Context{Session: id, Config: settings, Source: surfaceOf(session), Finite: r.finite.Load(), Launched: r.launched.Load(),
-		Started: started, Asker: asker, Viewer: viewer, Viewing: r.viewed, Fork: forkContext(ctx)}
+		Started: started, Asker: asker, Viewer: viewer, Viewing: func() bool { return a.viewed(r) }, Fork: forkContext(ctx)}
 	env.Clarify = func(ctx context.Context, questions []tools.Question) (tools.Reply, error) {
 		// Nobody answers a single query, so its question is never shown and the caller decides (finite.go).
 		if r.finite.Load() {

@@ -4793,6 +4793,226 @@ func (x *Value) GetAbout() string {
 	return ""
 }
 
+type ChooseRequest struct {
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	Kind    Kind                   `protobuf:"varint,2,opt,name=kind,proto3,enum=icebath.speech.v1.Kind" json:"kind,omitempty"`
+	// Service name, or empty to select Automatic.
+	Service       string `protobuf:"bytes,3,opt,name=service,proto3" json:"service,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ChooseRequest) Reset() {
+	*x = ChooseRequest{}
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[58]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ChooseRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ChooseRequest) ProtoMessage() {}
+
+func (x *ChooseRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[58]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ChooseRequest.ProtoReflect.Descriptor instead.
+func (*ChooseRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{58}
+}
+
+func (x *ChooseRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *ChooseRequest) GetKind() Kind {
+	if x != nil {
+		return x.Kind
+	}
+	return Kind_KIND_UNSPECIFIED
+}
+
+func (x *ChooseRequest) GetService() string {
+	if x != nil {
+		return x.Service
+	}
+	return ""
+}
+
+type ChooseResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Selected service name, or empty for Automatic.
+	Service       string `protobuf:"bytes,1,opt,name=service,proto3" json:"service,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ChooseResponse) Reset() {
+	*x = ChooseResponse{}
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[59]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ChooseResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ChooseResponse) ProtoMessage() {}
+
+func (x *ChooseResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[59]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ChooseResponse.ProtoReflect.Descriptor instead.
+func (*ChooseResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{59}
+}
+
+func (x *ChooseResponse) GetService() string {
+	if x != nil {
+		return x.Service
+	}
+	return ""
+}
+
+type SetWakeRequest struct {
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Wake-word engine provider, or "auto" for automatic selection.
+	Provider *string `protobuf:"bytes,2,opt,name=provider,proto3,oneof" json:"provider,omitempty"`
+	// Wake phrase, or empty to restore the default phrase.
+	Phrase        *string `protobuf:"bytes,3,opt,name=phrase,proto3,oneof" json:"phrase,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SetWakeRequest) Reset() {
+	*x = SetWakeRequest{}
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[60]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetWakeRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetWakeRequest) ProtoMessage() {}
+
+func (x *SetWakeRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[60]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetWakeRequest.ProtoReflect.Descriptor instead.
+func (*SetWakeRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{60}
+}
+
+func (x *SetWakeRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *SetWakeRequest) GetProvider() string {
+	if x != nil && x.Provider != nil {
+		return *x.Provider
+	}
+	return ""
+}
+
+func (x *SetWakeRequest) GetPhrase() string {
+	if x != nil && x.Phrase != nil {
+		return *x.Phrase
+	}
+	return ""
+}
+
+type SetWakeResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Provider      string                 `protobuf:"bytes,1,opt,name=provider,proto3" json:"provider,omitempty"`
+	Phrase        string                 `protobuf:"bytes,2,opt,name=phrase,proto3" json:"phrase,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SetWakeResponse) Reset() {
+	*x = SetWakeResponse{}
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[61]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetWakeResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetWakeResponse) ProtoMessage() {}
+
+func (x *SetWakeResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[61]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetWakeResponse.ProtoReflect.Descriptor instead.
+func (*SetWakeResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{61}
+}
+
+func (x *SetWakeResponse) GetProvider() string {
+	if x != nil {
+		return x.Provider
+	}
+	return ""
+}
+
+func (x *SetWakeResponse) GetPhrase() string {
+	if x != nil {
+		return x.Phrase
+	}
+	return ""
+}
+
 var File_icebath_speech_v1_speech_proto protoreflect.FileDescriptor
 
 const file_icebath_speech_v1_speech_proto_rawDesc = "" +
@@ -5168,7 +5388,22 @@ const file_icebath_speech_v1_speech_proto_rawDesc = "" +
 	"\x05Value\x12\x14\n" +
 	"\x05value\x18\x01 \x01(\tR\x05value\x12\x14\n" +
 	"\x05title\x18\x02 \x01(\tR\x05title\x12\x14\n" +
-	"\x05about\x18\x03 \x01(\tR\x05about*\xa3\x01\n" +
+	"\x05about\x18\x03 \x01(\tR\x05about\"p\n" +
+	"\rChooseRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12+\n" +
+	"\x04kind\x18\x02 \x01(\x0e2\x17.icebath.speech.v1.KindR\x04kind\x12\x18\n" +
+	"\aservice\x18\x03 \x01(\tR\aservice\"*\n" +
+	"\x0eChooseResponse\x12\x18\n" +
+	"\aservice\x18\x01 \x01(\tR\aservice\"\x80\x01\n" +
+	"\x0eSetWakeRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x1f\n" +
+	"\bprovider\x18\x02 \x01(\tH\x00R\bprovider\x88\x01\x01\x12\x1b\n" +
+	"\x06phrase\x18\x03 \x01(\tH\x01R\x06phrase\x88\x01\x01B\v\n" +
+	"\t_providerB\t\n" +
+	"\a_phrase\"E\n" +
+	"\x0fSetWakeResponse\x12\x1a\n" +
+	"\bprovider\x18\x01 \x01(\tR\bprovider\x12\x16\n" +
+	"\x06phrase\x18\x02 \x01(\tR\x06phrase*\xa3\x01\n" +
 	"\x04Lack\x12\x14\n" +
 	"\x10LACK_UNSPECIFIED\x10\x00\x12\x10\n" +
 	"\fLACK_INSTALL\x10\x01\x12\f\n" +
@@ -5186,7 +5421,7 @@ const file_icebath_speech_v1_speech_proto_rawDesc = "" +
 	"\n" +
 	"KIND_VOICE\x10\x01\x12\x13\n" +
 	"\x0fKIND_RECOGNIZER\x10\x02\x12\x0f\n" +
-	"\vKIND_TALKER\x10\x032\xf7\f\n" +
+	"\vKIND_TALKER\x10\x032\x98\x0e\n" +
 	"\rSpeechService\x12G\n" +
 	"\x05Voice\x12\x1f.icebath.speech.v1.VoiceRequest\x1a\x1d.icebath.speech.v1.VoiceReply\x12D\n" +
 	"\x05Speak\x12\x1f.icebath.speech.v1.SpeakRequest\x1a\x18.icebath.speech.v1.Audio0\x01\x12Q\n" +
@@ -5212,7 +5447,9 @@ const file_icebath_speech_v1_speech_proto_rawDesc = "" +
 	"\rChangeProgram\x12'.icebath.speech.v1.ChangeProgramRequest\x1a\x1f.icebath.speech.v1.ProgramReply\x12Y\n" +
 	"\rRemoveProgram\x12'.icebath.speech.v1.RemoveProgramRequest\x1a\x1f.icebath.speech.v1.ProgramReply\x12Y\n" +
 	"\vMicrophones\x12%.icebath.speech.v1.MicrophonesRequest\x1a#.icebath.speech.v1.MicrophonesReply\x12J\n" +
-	"\x06Values\x12 .icebath.speech.v1.ValuesRequest\x1a\x1e.icebath.speech.v1.ValuesReplyB\xce\x01\n" +
+	"\x06Values\x12 .icebath.speech.v1.ValuesRequest\x1a\x1e.icebath.speech.v1.ValuesReply\x12M\n" +
+	"\x06Choose\x12 .icebath.speech.v1.ChooseRequest\x1a!.icebath.speech.v1.ChooseResponse\x12P\n" +
+	"\aSetWake\x12!.icebath.speech.v1.SetWakeRequest\x1a\".icebath.speech.v1.SetWakeResponseB\xce\x01\n" +
 	"\x15com.icebath.speech.v1B\vSpeechProtoP\x01ZBgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/speech/v1;speechv1\xa2\x02\x03ISX\xaa\x02\x11Icebath.Speech.V1\xca\x02\x11Icebath\\Speech\\V1\xe2\x02\x1dIcebath\\Speech\\V1\\GPBMetadata\xea\x02\x13Icebath::Speech::V1b\x06proto3"
 
 var (
@@ -5228,7 +5465,7 @@ func file_icebath_speech_v1_speech_proto_rawDescGZIP() []byte {
 }
 
 var file_icebath_speech_v1_speech_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_icebath_speech_v1_speech_proto_msgTypes = make([]protoimpl.MessageInfo, 60)
+var file_icebath_speech_v1_speech_proto_msgTypes = make([]protoimpl.MessageInfo, 64)
 var file_icebath_speech_v1_speech_proto_goTypes = []any{
 	(Lack)(0),                    // 0: icebath.speech.v1.Lack
 	(Kind)(0),                    // 1: icebath.speech.v1.Kind
@@ -5290,9 +5527,13 @@ var file_icebath_speech_v1_speech_proto_goTypes = []any{
 	(*ValuesRequest)(nil),        // 57: icebath.speech.v1.ValuesRequest
 	(*ValuesReply)(nil),          // 58: icebath.speech.v1.ValuesReply
 	(*Value)(nil),                // 59: icebath.speech.v1.Value
-	nil,                          // 60: icebath.speech.v1.Wake.SettingsEntry
-	nil,                          // 61: icebath.speech.v1.Route.ExtraEntry
-	(*v1.Setting)(nil),           // 62: icebath.config.v1.Setting
+	(*ChooseRequest)(nil),        // 60: icebath.speech.v1.ChooseRequest
+	(*ChooseResponse)(nil),       // 61: icebath.speech.v1.ChooseResponse
+	(*SetWakeRequest)(nil),       // 62: icebath.speech.v1.SetWakeRequest
+	(*SetWakeResponse)(nil),      // 63: icebath.speech.v1.SetWakeResponse
+	nil,                          // 64: icebath.speech.v1.Wake.SettingsEntry
+	nil,                          // 65: icebath.speech.v1.Route.ExtraEntry
+	(*v1.Setting)(nil),           // 66: icebath.config.v1.Setting
 }
 var file_icebath_speech_v1_speech_proto_depIdxs = []int32{
 	0,  // 0: icebath.speech.v1.Hindrance.lack:type_name -> icebath.speech.v1.Lack
@@ -5302,7 +5543,7 @@ var file_icebath_speech_v1_speech_proto_depIdxs = []int32{
 	8,  // 4: icebath.speech.v1.VoiceReply.wake:type_name -> icebath.speech.v1.Wake
 	2,  // 5: icebath.speech.v1.Recognition.hindrance:type_name -> icebath.speech.v1.Hindrance
 	2,  // 6: icebath.speech.v1.Speaking.hindrance:type_name -> icebath.speech.v1.Hindrance
-	60, // 7: icebath.speech.v1.Wake.settings:type_name -> icebath.speech.v1.Wake.SettingsEntry
+	64, // 7: icebath.speech.v1.Wake.settings:type_name -> icebath.speech.v1.Wake.SettingsEntry
 	9,  // 8: icebath.speech.v1.Wake.profiles:type_name -> icebath.speech.v1.Phrase
 	12, // 9: icebath.speech.v1.Audio.clip:type_name -> icebath.speech.v1.Clip
 	13, // 10: icebath.speech.v1.Audio.install:type_name -> icebath.speech.v1.Install
@@ -5316,7 +5557,7 @@ var file_icebath_speech_v1_speech_proto_depIdxs = []int32{
 	34, // 18: icebath.speech.v1.WakeStatusReply.input_device:type_name -> icebath.speech.v1.InputDevice
 	37, // 19: icebath.speech.v1.DirectReply.recognition:type_name -> icebath.speech.v1.Route
 	37, // 20: icebath.speech.v1.DirectReply.speaking:type_name -> icebath.speech.v1.Route
-	61, // 21: icebath.speech.v1.Route.extra:type_name -> icebath.speech.v1.Route.ExtraEntry
+	65, // 21: icebath.speech.v1.Route.extra:type_name -> icebath.speech.v1.Route.ExtraEntry
 	38, // 22: icebath.speech.v1.Route.filter:type_name -> icebath.speech.v1.Filter
 	2,  // 23: icebath.speech.v1.TalkReply.hindrance:type_name -> icebath.speech.v1.Hindrance
 	42, // 24: icebath.speech.v1.ConverseRequest.history:type_name -> icebath.speech.v1.Said
@@ -5326,7 +5567,7 @@ var file_icebath_speech_v1_speech_proto_depIdxs = []int32{
 	55, // 28: icebath.speech.v1.Service.setup:type_name -> icebath.speech.v1.Setup
 	54, // 29: icebath.speech.v1.Service.choices:type_name -> icebath.speech.v1.Choice
 	2,  // 30: icebath.speech.v1.Service.hindrance:type_name -> icebath.speech.v1.Hindrance
-	62, // 31: icebath.speech.v1.Service.fields:type_name -> icebath.config.v1.Setting
+	66, // 31: icebath.speech.v1.Service.fields:type_name -> icebath.config.v1.Setting
 	1,  // 32: icebath.speech.v1.AddProgramRequest.kind:type_name -> icebath.speech.v1.Kind
 	1,  // 33: icebath.speech.v1.ChangeProgramRequest.kind:type_name -> icebath.speech.v1.Kind
 	1,  // 34: icebath.speech.v1.RemoveProgramRequest.kind:type_name -> icebath.speech.v1.Kind
@@ -5334,53 +5575,58 @@ var file_icebath_speech_v1_speech_proto_depIdxs = []int32{
 	56, // 36: icebath.speech.v1.Setup.absent:type_name -> icebath.speech.v1.Program
 	1,  // 37: icebath.speech.v1.ValuesRequest.kind:type_name -> icebath.speech.v1.Kind
 	59, // 38: icebath.speech.v1.ValuesReply.values:type_name -> icebath.speech.v1.Value
-	3,  // 39: icebath.speech.v1.SpeechService.Voice:input_type -> icebath.speech.v1.VoiceRequest
-	10, // 40: icebath.speech.v1.SpeechService.Speak:input_type -> icebath.speech.v1.SpeakRequest
-	14, // 41: icebath.speech.v1.SpeechService.Transcribe:input_type -> icebath.speech.v1.TranscribeRequest
-	16, // 42: icebath.speech.v1.SpeechService.Listen:input_type -> icebath.speech.v1.ListenRequest
-	19, // 43: icebath.speech.v1.SpeechService.Feed:input_type -> icebath.speech.v1.FeedRequest
-	21, // 44: icebath.speech.v1.SpeechService.Lease:input_type -> icebath.speech.v1.LeaseRequest
-	23, // 45: icebath.speech.v1.SpeechService.Arm:input_type -> icebath.speech.v1.ArmRequest
-	29, // 46: icebath.speech.v1.SpeechService.Disarm:input_type -> icebath.speech.v1.DisarmRequest
-	28, // 47: icebath.speech.v1.SpeechService.PauseWake:input_type -> icebath.speech.v1.WakeHolder
-	28, // 48: icebath.speech.v1.SpeechService.ResumeWake:input_type -> icebath.speech.v1.WakeHolder
-	31, // 49: icebath.speech.v1.SpeechService.FeedWake:input_type -> icebath.speech.v1.FeedWakeRequest
-	32, // 50: icebath.speech.v1.SpeechService.WakeStatus:input_type -> icebath.speech.v1.WakeStatusRequest
-	35, // 51: icebath.speech.v1.SpeechService.Direct:input_type -> icebath.speech.v1.DirectRequest
-	39, // 52: icebath.speech.v1.SpeechService.Talk:input_type -> icebath.speech.v1.TalkRequest
-	41, // 53: icebath.speech.v1.SpeechService.Converse:input_type -> icebath.speech.v1.ConverseRequest
-	44, // 54: icebath.speech.v1.SpeechService.Services:input_type -> icebath.speech.v1.ServicesRequest
-	47, // 55: icebath.speech.v1.SpeechService.AddProgram:input_type -> icebath.speech.v1.AddProgramRequest
-	48, // 56: icebath.speech.v1.SpeechService.ChangeProgram:input_type -> icebath.speech.v1.ChangeProgramRequest
-	49, // 57: icebath.speech.v1.SpeechService.RemoveProgram:input_type -> icebath.speech.v1.RemoveProgramRequest
-	51, // 58: icebath.speech.v1.SpeechService.Microphones:input_type -> icebath.speech.v1.MicrophonesRequest
-	57, // 59: icebath.speech.v1.SpeechService.Values:input_type -> icebath.speech.v1.ValuesRequest
-	4,  // 60: icebath.speech.v1.SpeechService.Voice:output_type -> icebath.speech.v1.VoiceReply
-	11, // 61: icebath.speech.v1.SpeechService.Speak:output_type -> icebath.speech.v1.Audio
-	15, // 62: icebath.speech.v1.SpeechService.Transcribe:output_type -> icebath.speech.v1.Transcript
-	17, // 63: icebath.speech.v1.SpeechService.Listen:output_type -> icebath.speech.v1.Heard
-	20, // 64: icebath.speech.v1.SpeechService.Feed:output_type -> icebath.speech.v1.FeedReply
-	22, // 65: icebath.speech.v1.SpeechService.Lease:output_type -> icebath.speech.v1.LeaseReply
-	24, // 66: icebath.speech.v1.SpeechService.Arm:output_type -> icebath.speech.v1.Armed
-	30, // 67: icebath.speech.v1.SpeechService.Disarm:output_type -> icebath.speech.v1.WakeReply
-	30, // 68: icebath.speech.v1.SpeechService.PauseWake:output_type -> icebath.speech.v1.WakeReply
-	30, // 69: icebath.speech.v1.SpeechService.ResumeWake:output_type -> icebath.speech.v1.WakeReply
-	30, // 70: icebath.speech.v1.SpeechService.FeedWake:output_type -> icebath.speech.v1.WakeReply
-	33, // 71: icebath.speech.v1.SpeechService.WakeStatus:output_type -> icebath.speech.v1.WakeStatusReply
-	36, // 72: icebath.speech.v1.SpeechService.Direct:output_type -> icebath.speech.v1.DirectReply
-	40, // 73: icebath.speech.v1.SpeechService.Talk:output_type -> icebath.speech.v1.TalkReply
-	43, // 74: icebath.speech.v1.SpeechService.Converse:output_type -> icebath.speech.v1.ConverseReply
-	45, // 75: icebath.speech.v1.SpeechService.Services:output_type -> icebath.speech.v1.ServicesReply
-	50, // 76: icebath.speech.v1.SpeechService.AddProgram:output_type -> icebath.speech.v1.ProgramReply
-	50, // 77: icebath.speech.v1.SpeechService.ChangeProgram:output_type -> icebath.speech.v1.ProgramReply
-	50, // 78: icebath.speech.v1.SpeechService.RemoveProgram:output_type -> icebath.speech.v1.ProgramReply
-	52, // 79: icebath.speech.v1.SpeechService.Microphones:output_type -> icebath.speech.v1.MicrophonesReply
-	58, // 80: icebath.speech.v1.SpeechService.Values:output_type -> icebath.speech.v1.ValuesReply
-	60, // [60:81] is the sub-list for method output_type
-	39, // [39:60] is the sub-list for method input_type
-	39, // [39:39] is the sub-list for extension type_name
-	39, // [39:39] is the sub-list for extension extendee
-	0,  // [0:39] is the sub-list for field type_name
+	1,  // 39: icebath.speech.v1.ChooseRequest.kind:type_name -> icebath.speech.v1.Kind
+	3,  // 40: icebath.speech.v1.SpeechService.Voice:input_type -> icebath.speech.v1.VoiceRequest
+	10, // 41: icebath.speech.v1.SpeechService.Speak:input_type -> icebath.speech.v1.SpeakRequest
+	14, // 42: icebath.speech.v1.SpeechService.Transcribe:input_type -> icebath.speech.v1.TranscribeRequest
+	16, // 43: icebath.speech.v1.SpeechService.Listen:input_type -> icebath.speech.v1.ListenRequest
+	19, // 44: icebath.speech.v1.SpeechService.Feed:input_type -> icebath.speech.v1.FeedRequest
+	21, // 45: icebath.speech.v1.SpeechService.Lease:input_type -> icebath.speech.v1.LeaseRequest
+	23, // 46: icebath.speech.v1.SpeechService.Arm:input_type -> icebath.speech.v1.ArmRequest
+	29, // 47: icebath.speech.v1.SpeechService.Disarm:input_type -> icebath.speech.v1.DisarmRequest
+	28, // 48: icebath.speech.v1.SpeechService.PauseWake:input_type -> icebath.speech.v1.WakeHolder
+	28, // 49: icebath.speech.v1.SpeechService.ResumeWake:input_type -> icebath.speech.v1.WakeHolder
+	31, // 50: icebath.speech.v1.SpeechService.FeedWake:input_type -> icebath.speech.v1.FeedWakeRequest
+	32, // 51: icebath.speech.v1.SpeechService.WakeStatus:input_type -> icebath.speech.v1.WakeStatusRequest
+	35, // 52: icebath.speech.v1.SpeechService.Direct:input_type -> icebath.speech.v1.DirectRequest
+	39, // 53: icebath.speech.v1.SpeechService.Talk:input_type -> icebath.speech.v1.TalkRequest
+	41, // 54: icebath.speech.v1.SpeechService.Converse:input_type -> icebath.speech.v1.ConverseRequest
+	44, // 55: icebath.speech.v1.SpeechService.Services:input_type -> icebath.speech.v1.ServicesRequest
+	47, // 56: icebath.speech.v1.SpeechService.AddProgram:input_type -> icebath.speech.v1.AddProgramRequest
+	48, // 57: icebath.speech.v1.SpeechService.ChangeProgram:input_type -> icebath.speech.v1.ChangeProgramRequest
+	49, // 58: icebath.speech.v1.SpeechService.RemoveProgram:input_type -> icebath.speech.v1.RemoveProgramRequest
+	51, // 59: icebath.speech.v1.SpeechService.Microphones:input_type -> icebath.speech.v1.MicrophonesRequest
+	57, // 60: icebath.speech.v1.SpeechService.Values:input_type -> icebath.speech.v1.ValuesRequest
+	60, // 61: icebath.speech.v1.SpeechService.Choose:input_type -> icebath.speech.v1.ChooseRequest
+	62, // 62: icebath.speech.v1.SpeechService.SetWake:input_type -> icebath.speech.v1.SetWakeRequest
+	4,  // 63: icebath.speech.v1.SpeechService.Voice:output_type -> icebath.speech.v1.VoiceReply
+	11, // 64: icebath.speech.v1.SpeechService.Speak:output_type -> icebath.speech.v1.Audio
+	15, // 65: icebath.speech.v1.SpeechService.Transcribe:output_type -> icebath.speech.v1.Transcript
+	17, // 66: icebath.speech.v1.SpeechService.Listen:output_type -> icebath.speech.v1.Heard
+	20, // 67: icebath.speech.v1.SpeechService.Feed:output_type -> icebath.speech.v1.FeedReply
+	22, // 68: icebath.speech.v1.SpeechService.Lease:output_type -> icebath.speech.v1.LeaseReply
+	24, // 69: icebath.speech.v1.SpeechService.Arm:output_type -> icebath.speech.v1.Armed
+	30, // 70: icebath.speech.v1.SpeechService.Disarm:output_type -> icebath.speech.v1.WakeReply
+	30, // 71: icebath.speech.v1.SpeechService.PauseWake:output_type -> icebath.speech.v1.WakeReply
+	30, // 72: icebath.speech.v1.SpeechService.ResumeWake:output_type -> icebath.speech.v1.WakeReply
+	30, // 73: icebath.speech.v1.SpeechService.FeedWake:output_type -> icebath.speech.v1.WakeReply
+	33, // 74: icebath.speech.v1.SpeechService.WakeStatus:output_type -> icebath.speech.v1.WakeStatusReply
+	36, // 75: icebath.speech.v1.SpeechService.Direct:output_type -> icebath.speech.v1.DirectReply
+	40, // 76: icebath.speech.v1.SpeechService.Talk:output_type -> icebath.speech.v1.TalkReply
+	43, // 77: icebath.speech.v1.SpeechService.Converse:output_type -> icebath.speech.v1.ConverseReply
+	45, // 78: icebath.speech.v1.SpeechService.Services:output_type -> icebath.speech.v1.ServicesReply
+	50, // 79: icebath.speech.v1.SpeechService.AddProgram:output_type -> icebath.speech.v1.ProgramReply
+	50, // 80: icebath.speech.v1.SpeechService.ChangeProgram:output_type -> icebath.speech.v1.ProgramReply
+	50, // 81: icebath.speech.v1.SpeechService.RemoveProgram:output_type -> icebath.speech.v1.ProgramReply
+	52, // 82: icebath.speech.v1.SpeechService.Microphones:output_type -> icebath.speech.v1.MicrophonesReply
+	58, // 83: icebath.speech.v1.SpeechService.Values:output_type -> icebath.speech.v1.ValuesReply
+	61, // 84: icebath.speech.v1.SpeechService.Choose:output_type -> icebath.speech.v1.ChooseResponse
+	63, // 85: icebath.speech.v1.SpeechService.SetWake:output_type -> icebath.speech.v1.SetWakeResponse
+	63, // [63:86] is the sub-list for method output_type
+	40, // [40:63] is the sub-list for method input_type
+	40, // [40:40] is the sub-list for extension type_name
+	40, // [40:40] is the sub-list for extension extendee
+	0,  // [0:40] is the sub-list for field type_name
 }
 
 func init() { file_icebath_speech_v1_speech_proto_init() }
@@ -5404,13 +5650,14 @@ func file_icebath_speech_v1_speech_proto_init() {
 		(*Armed_Detected)(nil),
 		(*Armed_Stopped)(nil),
 	}
+	file_icebath_speech_v1_speech_proto_msgTypes[60].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_icebath_speech_v1_speech_proto_rawDesc), len(file_icebath_speech_v1_speech_proto_rawDesc)),
 			NumEnums:      2,
-			NumMessages:   60,
+			NumMessages:   64,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

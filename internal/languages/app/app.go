@@ -46,10 +46,9 @@ type screens struct {
 	host *app.App
 }
 
-// Register adds the Language screen to the terminal app and registers its bundled locale catalogs.
-func Register(host *app.App, registry *languages.Registry) {
+// Register adds the Language screen to the terminal app.
+func Register(host *app.App) {
 	host.Register(screens{host: host})
-	registry.Register(words{})
 }
 
 func (s screens) Screens(conn *connect.Client) []tui.Screen {

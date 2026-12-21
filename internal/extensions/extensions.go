@@ -211,6 +211,8 @@ type Extensions struct {
 	cards      cardBook
 	posts      postBook
 	broadcasts broadcasts
+	// signIns holds the OAuth sign-ins waiting for their browser callback.
+	signIns oauthFlows
 	// Idle task runs this process started.
 	idle idleRuns
 	// Manifests read at catalog pins for presence checks.

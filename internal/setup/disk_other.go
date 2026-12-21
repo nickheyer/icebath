@@ -9,7 +9,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/firstrun"
 )
 
-// look reports the step as not applicable, since only macOS asks for folder permissions one folder at a time.
-func (diskAccess) look(context.Context, *config.Config) firstrun.Found {
+// look reports the step as not applicable because only macOS asks for folder permissions one folder at a time.
+func (diskAccess) look(context.Context, *config.Config, Caller) firstrun.Found {
 	return firstrun.Found{Absent: true}
 }

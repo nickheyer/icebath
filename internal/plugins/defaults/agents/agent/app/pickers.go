@@ -18,6 +18,7 @@ import (
 	providerv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/provider/v1"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
@@ -145,17 +146,34 @@ func lookedUp(hub *cards.Hub) {
 	}
 }
 
-// effortPicker returns the settings picker for reasoning effort settings.
+// effortPicker returns the settings picker for reasoning effort settings. The efforts come from the server's list for the setting,
+// the one every client is given, so the choices never differ between clients.
 func (d *desk) effortPicker() tui.Picker {
 	return tui.Picker{Open: func(kit *tui.Kit, hub *cards.Hub, ask tui.Ask) tea.Cmd {
 		lookingUp(hub)
 		return tui.Async(func() func() tea.Cmd {
-			name, model, shown := d.modelAt(kit.Env.Ctx, ask.Profile, ask.Key)
+			_, _, shown := d.modelAt(kit.Env.Ctx, ask.Profile, ask.Key)
+			listed, err := d.settings.Options(kit.Env.Ctx, &configv1.OptionsRequest{Profile: ask.Profile, Key: ask.Key})
 			// Compare against the raw setting value so variable references like ${NAME} stay unmarked.
 			current := plain(ask.Values[ask.Key])
 			return func() tea.Cmd {
-				return d.chooseEffort(kit, hub, ask, name, model, shown, current, func(effort string) tea.Cmd {
-					return picked(ask, quoted(effort))
+				lookedUp(hub)
+				intro := []string{"How hard the model thinks before it answers."}
+				if shown := safeLine(shown); shown != "" {
+					intro = []string{"How hard " + shown + " thinks before it answers."}
+				}
+				if err != nil {
+					intro = append(intro, lang.Reason(err))
+				} else if note := safeLine(listed.GetNote()); note != "" {
+					intro = append(intro, note)
+				}
+				var choices []tui.Choice
+				for _, option := range listed.GetOptions() {
+					choices = append(choices, tui.Choice{ID: option.GetValue(), Title: safeLine(option.GetTitle()),
+						Detail: safeLine(option.GetDescription())})
+				}
+				return kit.PickAsked(hub, ask, "Reasoning effort", intro, "choose", choices, current, func(choice tui.Choice) tea.Cmd {
+					return picked(ask, quoted(choice.ID))
 				})
 			}
 		})

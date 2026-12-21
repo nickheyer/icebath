@@ -92,7 +92,7 @@ func (p *points) writes(cfg *config.Config, c hooks.Call, cwd string) (bool, []s
 		return false, nil
 	}
 	if def.Paths == nil {
-		return def.Icon == tools.IconWrite || def.Icon == tools.IconEdit, nil
+		return def.WritesFiles, nil
 	}
 	named, writes := def.Paths(&tools.Env{Cwd: cwd, Config: cfg}, c.Args)
 	if !writes {

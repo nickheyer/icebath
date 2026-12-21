@@ -5,6 +5,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	terminalconfig "github.com/nickheyer/icebath/v2/internal/terminal/config"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/egress/v1/egressv1connect"
 )
 
 func Register(cfg *config.Config) {
@@ -13,6 +14,12 @@ func Register(cfg *config.Config) {
 		Title: "Key proxy",
 		About: "Keeps your API keys out of Docker sandboxes",
 		Into:  terminalconfig.Key,
+		Domain: &config.Domain{
+			Domain:  "egress",
+			Service: egressv1connect.EgressServiceName,
+			RPCs:    []string{"Status", "Turn", "Start", "Stop", "Reload", "Text"},
+			Label:   "Key proxy",
+		},
 		Settings: []config.Setting{
 			{Key: Enabled, Title: "Hide keys", About: "Route sandbox traffic through a proxy that injects your API keys.",
 				Help: "Keeps real keys outside Docker sandboxes. Enabling sets up the proxy first.", Default: false, Picks: Proxy},

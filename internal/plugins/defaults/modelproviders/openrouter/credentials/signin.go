@@ -68,7 +68,7 @@ func signIn(p *credentials.Prompter) (credentials.Signed, error) {
 		}
 	} else {
 		state := strs.Token(32)
-		callback, err := credentials.Listen("127.0.0.1", 0, "/callback/"+strs.Token(16), "OpenRouter", "openrouter_callback_bind_failed")
+		callback, err := p.Listen("127.0.0.1", 0, "/callback/"+strs.Token(16), "OpenRouter", "openrouter_callback_bind_failed")
 		if err != nil {
 			return credentials.Signed{}, err
 		}

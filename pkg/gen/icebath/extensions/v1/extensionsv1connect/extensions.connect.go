@@ -47,20 +47,6 @@ const (
 	ExtensionServiceCheckUpdatesProcedure = "/icebath.extensions.v1.ExtensionService/CheckUpdates"
 	// ExtensionServiceRestartProcedure is the procedure name of the ExtensionService's Restart RPC.
 	ExtensionServiceRestartProcedure = "/icebath.extensions.v1.ExtensionService/Restart"
-	// ExtensionServiceWidgetsProcedure is the procedure name of the ExtensionService's Widgets RPC.
-	ExtensionServiceWidgetsProcedure = "/icebath.extensions.v1.ExtensionService/Widgets"
-	// ExtensionServiceOpenWidgetProcedure is the procedure name of the ExtensionService's OpenWidget
-	// RPC.
-	ExtensionServiceOpenWidgetProcedure = "/icebath.extensions.v1.ExtensionService/OpenWidget"
-	// ExtensionServicePressWidgetProcedure is the procedure name of the ExtensionService's PressWidget
-	// RPC.
-	ExtensionServicePressWidgetProcedure = "/icebath.extensions.v1.ExtensionService/PressWidget"
-	// ExtensionServiceTickWidgetProcedure is the procedure name of the ExtensionService's TickWidget
-	// RPC.
-	ExtensionServiceTickWidgetProcedure = "/icebath.extensions.v1.ExtensionService/TickWidget"
-	// ExtensionServiceRenderWidgetProcedure is the procedure name of the ExtensionService's
-	// RenderWidget RPC.
-	ExtensionServiceRenderWidgetProcedure = "/icebath.extensions.v1.ExtensionService/RenderWidget"
 	// ExtensionServiceSkinsProcedure is the procedure name of the ExtensionService's Skins RPC.
 	ExtensionServiceSkinsProcedure = "/icebath.extensions.v1.ExtensionService/Skins"
 	// ExtensionServiceWatchProcedure is the procedure name of the ExtensionService's Watch RPC.
@@ -108,6 +94,12 @@ const (
 	ExtensionServiceSignInsProcedure = "/icebath.extensions.v1.ExtensionService/SignIns"
 	// ExtensionServiceSignInProcedure is the procedure name of the ExtensionService's SignIn RPC.
 	ExtensionServiceSignInProcedure = "/icebath.extensions.v1.ExtensionService/SignIn"
+	// ExtensionServiceCompleteSignInProcedure is the procedure name of the ExtensionService's
+	// CompleteSignIn RPC.
+	ExtensionServiceCompleteSignInProcedure = "/icebath.extensions.v1.ExtensionService/CompleteSignIn"
+	// ExtensionServiceCancelSignInProcedure is the procedure name of the ExtensionService's
+	// CancelSignIn RPC.
+	ExtensionServiceCancelSignInProcedure = "/icebath.extensions.v1.ExtensionService/CancelSignIn"
 	// ExtensionServiceRefreshSignInProcedure is the procedure name of the ExtensionService's
 	// RefreshSignIn RPC.
 	ExtensionServiceRefreshSignInProcedure = "/icebath.extensions.v1.ExtensionService/RefreshSignIn"
@@ -198,41 +190,6 @@ var (
 			StreamType: connect.StreamTypeUnary,
 			Schema:     v1.File_icebath_extensions_v1_extensions_proto.Services().ByName("ExtensionService").Methods().ByName("Restart"),
 			Procedure:  ExtensionServiceRestartProcedure,
-		}
-	})
-	extensionServiceWidgetsSpec = sync.OnceValue(func() connect.Spec {
-		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_extensions_v1_extensions_proto.Services().ByName("ExtensionService").Methods().ByName("Widgets"),
-			Procedure:  ExtensionServiceWidgetsProcedure,
-		}
-	})
-	extensionServiceOpenWidgetSpec = sync.OnceValue(func() connect.Spec {
-		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_extensions_v1_extensions_proto.Services().ByName("ExtensionService").Methods().ByName("OpenWidget"),
-			Procedure:  ExtensionServiceOpenWidgetProcedure,
-		}
-	})
-	extensionServicePressWidgetSpec = sync.OnceValue(func() connect.Spec {
-		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_extensions_v1_extensions_proto.Services().ByName("ExtensionService").Methods().ByName("PressWidget"),
-			Procedure:  ExtensionServicePressWidgetProcedure,
-		}
-	})
-	extensionServiceTickWidgetSpec = sync.OnceValue(func() connect.Spec {
-		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_extensions_v1_extensions_proto.Services().ByName("ExtensionService").Methods().ByName("TickWidget"),
-			Procedure:  ExtensionServiceTickWidgetProcedure,
-		}
-	})
-	extensionServiceRenderWidgetSpec = sync.OnceValue(func() connect.Spec {
-		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_extensions_v1_extensions_proto.Services().ByName("ExtensionService").Methods().ByName("RenderWidget"),
-			Procedure:  ExtensionServiceRenderWidgetProcedure,
 		}
 	})
 	extensionServiceSkinsSpec = sync.OnceValue(func() connect.Spec {
@@ -368,6 +325,20 @@ var (
 			Procedure:  ExtensionServiceSignInProcedure,
 		}
 	})
+	extensionServiceCompleteSignInSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_extensions_v1_extensions_proto.Services().ByName("ExtensionService").Methods().ByName("CompleteSignIn"),
+			Procedure:  ExtensionServiceCompleteSignInProcedure,
+		}
+	})
+	extensionServiceCancelSignInSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_extensions_v1_extensions_proto.Services().ByName("ExtensionService").Methods().ByName("CancelSignIn"),
+			Procedure:  ExtensionServiceCancelSignInProcedure,
+		}
+	})
 	extensionServiceRefreshSignInSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
 			StreamType: connect.StreamTypeUnary,
@@ -429,17 +400,7 @@ type ExtensionServiceClient interface {
 	CheckUpdates(context.Context, *v1.CheckUpdatesRequest) (*v1.CheckUpdatesResponse, error)
 	// Restarts a running extension process.
 	Restart(context.Context, *v1.RestartRequest) (*v1.RestartResponse, error)
-	// Lists widgets registered by enabled profile extensions.
-	Widgets(context.Context, *v1.WidgetsRequest) (*v1.WidgetsResponse, error)
-	// Opens a widget with an optional command argument.
-	OpenWidget(context.Context, *v1.OpenWidgetRequest) (*v1.OpenWidgetResponse, error)
-	// Forwards a key press event to a modal widget.
-	PressWidget(context.Context, *v1.PressWidgetRequest) (*v1.PressWidgetResponse, error)
-	// Advances a periodic tick-based widget.
-	TickWidget(context.Context, *v1.TickWidgetRequest) (*v1.TickWidgetResponse, error)
-	// Renders a widget view at the given terminal dimensions.
-	RenderWidget(context.Context, *v1.RenderWidgetRequest) (*v1.RenderWidgetResponse, error)
-	// Lists color themes provided by enabled profile extensions.
+	// Serves terminal style files provided by enabled profile extensions. Non-terminal clients use AppService.Styles.
 	Skins(context.Context, *v1.SkinsRequest) (*v1.SkinsResponse, error)
 	// Streams initial extension state and subsequent updates whenever extensions are toggled, installed, updated, removed, or change runtime state.
 	Watch(context.Context, *v1.WatchRequest) (ExtensionServiceWatchClientStream, error)
@@ -477,6 +438,11 @@ type ExtensionServiceClient interface {
 	SignIns(context.Context, *v1.SignInsRequest) (*v1.SignInsResponse, error)
 	// Signs in to one declared OAuth client through the browser, streaming the address to open and then the result.
 	SignIn(context.Context, *v1.SignInRequest) (ExtensionServiceSignInClientStream, error)
+	// Completes a remote OAuth sign-in by submitting the callback URL, or its query string, that the browser was sent to. A bare
+	// authorization code is refused.
+	CompleteSignIn(context.Context, *v1.CompleteSignInRequest) (*v1.CompleteSignInResponse, error)
+	// Cancels an in-progress extension OAuth sign-in flow.
+	CancelSignIn(context.Context, *v1.CancelSignInRequest) (*v1.CancelSignInResponse, error)
 	// Refreshes the stored grant of one declared OAuth client now.
 	RefreshSignIn(context.Context, *v1.SignInGrantRequest) (*v1.ExtensionSignIn, error)
 	// Removes the stored grant of one declared OAuth client.
@@ -580,17 +546,7 @@ type ExtensionServiceHandler interface {
 	CheckUpdates(context.Context, *v1.CheckUpdatesRequest) (*v1.CheckUpdatesResponse, error)
 	// Restarts a running extension process.
 	Restart(context.Context, *v1.RestartRequest) (*v1.RestartResponse, error)
-	// Lists widgets registered by enabled profile extensions.
-	Widgets(context.Context, *v1.WidgetsRequest) (*v1.WidgetsResponse, error)
-	// Opens a widget with an optional command argument.
-	OpenWidget(context.Context, *v1.OpenWidgetRequest) (*v1.OpenWidgetResponse, error)
-	// Forwards a key press event to a modal widget.
-	PressWidget(context.Context, *v1.PressWidgetRequest) (*v1.PressWidgetResponse, error)
-	// Advances a periodic tick-based widget.
-	TickWidget(context.Context, *v1.TickWidgetRequest) (*v1.TickWidgetResponse, error)
-	// Renders a widget view at the given terminal dimensions.
-	RenderWidget(context.Context, *v1.RenderWidgetRequest) (*v1.RenderWidgetResponse, error)
-	// Lists color themes provided by enabled profile extensions.
+	// Serves terminal style files provided by enabled profile extensions. Non-terminal clients use AppService.Styles.
 	Skins(context.Context, *v1.SkinsRequest) (*v1.SkinsResponse, error)
 	// Streams initial extension state and subsequent updates whenever extensions are toggled, installed, updated, removed, or change runtime state.
 	Watch(context.Context, *v1.WatchRequest, ExtensionServiceWatchServerStream) error
@@ -628,6 +584,11 @@ type ExtensionServiceHandler interface {
 	SignIns(context.Context, *v1.SignInsRequest) (*v1.SignInsResponse, error)
 	// Signs in to one declared OAuth client through the browser, streaming the address to open and then the result.
 	SignIn(context.Context, *v1.SignInRequest, ExtensionServiceSignInServerStream) error
+	// Completes a remote OAuth sign-in by submitting the callback URL, or its query string, that the browser was sent to. A bare
+	// authorization code is refused.
+	CompleteSignIn(context.Context, *v1.CompleteSignInRequest) (*v1.CompleteSignInResponse, error)
+	// Cancels an in-progress extension OAuth sign-in flow.
+	CancelSignIn(context.Context, *v1.CancelSignInRequest) (*v1.CancelSignInResponse, error)
 	// Refreshes the stored grant of one declared OAuth client now.
 	RefreshSignIn(context.Context, *v1.SignInGrantRequest) (*v1.ExtensionSignIn, error)
 	// Removes the stored grant of one declared OAuth client.
@@ -656,11 +617,6 @@ func RegisterExtensionServiceHandler(server *connect.Server, svc ExtensionServic
 		connect.Method{Spec: extensionServiceVerifySpec(), Handler: adapter.verify},
 		connect.Method{Spec: extensionServiceCheckUpdatesSpec(), Handler: adapter.checkUpdates},
 		connect.Method{Spec: extensionServiceRestartSpec(), Handler: adapter.restart},
-		connect.Method{Spec: extensionServiceWidgetsSpec(), Handler: adapter.widgets},
-		connect.Method{Spec: extensionServiceOpenWidgetSpec(), Handler: adapter.openWidget},
-		connect.Method{Spec: extensionServicePressWidgetSpec(), Handler: adapter.pressWidget},
-		connect.Method{Spec: extensionServiceTickWidgetSpec(), Handler: adapter.tickWidget},
-		connect.Method{Spec: extensionServiceRenderWidgetSpec(), Handler: adapter.renderWidget},
 		connect.Method{Spec: extensionServiceSkinsSpec(), Handler: adapter.skins},
 		connect.Method{Spec: extensionServiceWatchSpec(), Handler: adapter.watch},
 		connect.Method{Spec: extensionServiceShowPackSpec(), Handler: adapter.showPack},
@@ -680,6 +636,8 @@ func RegisterExtensionServiceHandler(server *connect.Server, svc ExtensionServic
 		connect.Method{Spec: extensionServicePauseIdleTaskSpec(), Handler: adapter.pauseIdleTask},
 		connect.Method{Spec: extensionServiceSignInsSpec(), Handler: adapter.signIns},
 		connect.Method{Spec: extensionServiceSignInSpec(), Handler: adapter.signIn},
+		connect.Method{Spec: extensionServiceCompleteSignInSpec(), Handler: adapter.completeSignIn},
+		connect.Method{Spec: extensionServiceCancelSignInSpec(), Handler: adapter.cancelSignIn},
 		connect.Method{Spec: extensionServiceRefreshSignInSpec(), Handler: adapter.refreshSignIn},
 		connect.Method{Spec: extensionServiceSignOutSpec(), Handler: adapter.signOut},
 		connect.Method{Spec: extensionServiceEventsSpec(), Handler: adapter.events},
@@ -780,26 +738,6 @@ func (UnimplementedExtensionServiceHandler) Restart(context.Context, *v1.Restart
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.extensions.v1.ExtensionService.Restart is not implemented")
 }
 
-func (UnimplementedExtensionServiceHandler) Widgets(context.Context, *v1.WidgetsRequest) (*v1.WidgetsResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.extensions.v1.ExtensionService.Widgets is not implemented")
-}
-
-func (UnimplementedExtensionServiceHandler) OpenWidget(context.Context, *v1.OpenWidgetRequest) (*v1.OpenWidgetResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.extensions.v1.ExtensionService.OpenWidget is not implemented")
-}
-
-func (UnimplementedExtensionServiceHandler) PressWidget(context.Context, *v1.PressWidgetRequest) (*v1.PressWidgetResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.extensions.v1.ExtensionService.PressWidget is not implemented")
-}
-
-func (UnimplementedExtensionServiceHandler) TickWidget(context.Context, *v1.TickWidgetRequest) (*v1.TickWidgetResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.extensions.v1.ExtensionService.TickWidget is not implemented")
-}
-
-func (UnimplementedExtensionServiceHandler) RenderWidget(context.Context, *v1.RenderWidgetRequest) (*v1.RenderWidgetResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.extensions.v1.ExtensionService.RenderWidget is not implemented")
-}
-
 func (UnimplementedExtensionServiceHandler) Skins(context.Context, *v1.SkinsRequest) (*v1.SkinsResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.extensions.v1.ExtensionService.Skins is not implemented")
 }
@@ -874,6 +812,14 @@ func (UnimplementedExtensionServiceHandler) SignIns(context.Context, *v1.SignIns
 
 func (UnimplementedExtensionServiceHandler) SignIn(context.Context, *v1.SignInRequest, ExtensionServiceSignInServerStream) error {
 	return connect.NewError(connect.CodeUnimplemented, "icebath.extensions.v1.ExtensionService.SignIn is not implemented")
+}
+
+func (UnimplementedExtensionServiceHandler) CompleteSignIn(context.Context, *v1.CompleteSignInRequest) (*v1.CompleteSignInResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.extensions.v1.ExtensionService.CompleteSignIn is not implemented")
+}
+
+func (UnimplementedExtensionServiceHandler) CancelSignIn(context.Context, *v1.CancelSignInRequest) (*v1.CancelSignInResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.extensions.v1.ExtensionService.CancelSignIn is not implemented")
 }
 
 func (UnimplementedExtensionServiceHandler) RefreshSignIn(context.Context, *v1.SignInGrantRequest) (*v1.ExtensionSignIn, error) {
@@ -983,46 +929,6 @@ func (c *extensionServiceClient) CheckUpdates(ctx context.Context, req *v1.Check
 func (c *extensionServiceClient) Restart(ctx context.Context, req *v1.RestartRequest) (*v1.RestartResponse, error) {
 	var res v1.RestartResponse
 	if err := c.client.CallUnary(ctx, extensionServiceRestartSpec(), req, &res); err != nil {
-		return nil, err
-	}
-	return &res, nil
-}
-
-func (c *extensionServiceClient) Widgets(ctx context.Context, req *v1.WidgetsRequest) (*v1.WidgetsResponse, error) {
-	var res v1.WidgetsResponse
-	if err := c.client.CallUnary(ctx, extensionServiceWidgetsSpec(), req, &res); err != nil {
-		return nil, err
-	}
-	return &res, nil
-}
-
-func (c *extensionServiceClient) OpenWidget(ctx context.Context, req *v1.OpenWidgetRequest) (*v1.OpenWidgetResponse, error) {
-	var res v1.OpenWidgetResponse
-	if err := c.client.CallUnary(ctx, extensionServiceOpenWidgetSpec(), req, &res); err != nil {
-		return nil, err
-	}
-	return &res, nil
-}
-
-func (c *extensionServiceClient) PressWidget(ctx context.Context, req *v1.PressWidgetRequest) (*v1.PressWidgetResponse, error) {
-	var res v1.PressWidgetResponse
-	if err := c.client.CallUnary(ctx, extensionServicePressWidgetSpec(), req, &res); err != nil {
-		return nil, err
-	}
-	return &res, nil
-}
-
-func (c *extensionServiceClient) TickWidget(ctx context.Context, req *v1.TickWidgetRequest) (*v1.TickWidgetResponse, error) {
-	var res v1.TickWidgetResponse
-	if err := c.client.CallUnary(ctx, extensionServiceTickWidgetSpec(), req, &res); err != nil {
-		return nil, err
-	}
-	return &res, nil
-}
-
-func (c *extensionServiceClient) RenderWidget(ctx context.Context, req *v1.RenderWidgetRequest) (*v1.RenderWidgetResponse, error) {
-	var res v1.RenderWidgetResponse
-	if err := c.client.CallUnary(ctx, extensionServiceRenderWidgetSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -1178,6 +1084,22 @@ func (c *extensionServiceClient) SignIn(ctx context.Context, req *v1.SignInReque
 		return ExtensionServiceSignInClientStream{}, err
 	}
 	return ExtensionServiceSignInClientStream{stream: stream}, nil
+}
+
+func (c *extensionServiceClient) CompleteSignIn(ctx context.Context, req *v1.CompleteSignInRequest) (*v1.CompleteSignInResponse, error) {
+	var res v1.CompleteSignInResponse
+	if err := c.client.CallUnary(ctx, extensionServiceCompleteSignInSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *extensionServiceClient) CancelSignIn(ctx context.Context, req *v1.CancelSignInRequest) (*v1.CancelSignInResponse, error) {
+	var res v1.CancelSignInResponse
+	if err := c.client.CallUnary(ctx, extensionServiceCancelSignInSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
 }
 
 func (c *extensionServiceClient) RefreshSignIn(ctx context.Context, req *v1.SignInGrantRequest) (*v1.ExtensionSignIn, error) {
@@ -1348,66 +1270,6 @@ func (h extensionServiceHandler) restart(ctx context.Context, _ connect.Spec, st
 		return err
 	}
 	res, err := h.svc.Restart(ctx, &req)
-	if err != nil {
-		return err
-	}
-	return stream.Send(res)
-}
-
-func (h extensionServiceHandler) widgets(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
-	var req v1.WidgetsRequest
-	if err := stream.Receive(&req); err != nil {
-		return err
-	}
-	res, err := h.svc.Widgets(ctx, &req)
-	if err != nil {
-		return err
-	}
-	return stream.Send(res)
-}
-
-func (h extensionServiceHandler) openWidget(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
-	var req v1.OpenWidgetRequest
-	if err := stream.Receive(&req); err != nil {
-		return err
-	}
-	res, err := h.svc.OpenWidget(ctx, &req)
-	if err != nil {
-		return err
-	}
-	return stream.Send(res)
-}
-
-func (h extensionServiceHandler) pressWidget(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
-	var req v1.PressWidgetRequest
-	if err := stream.Receive(&req); err != nil {
-		return err
-	}
-	res, err := h.svc.PressWidget(ctx, &req)
-	if err != nil {
-		return err
-	}
-	return stream.Send(res)
-}
-
-func (h extensionServiceHandler) tickWidget(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
-	var req v1.TickWidgetRequest
-	if err := stream.Receive(&req); err != nil {
-		return err
-	}
-	res, err := h.svc.TickWidget(ctx, &req)
-	if err != nil {
-		return err
-	}
-	return stream.Send(res)
-}
-
-func (h extensionServiceHandler) renderWidget(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
-	var req v1.RenderWidgetRequest
-	if err := stream.Receive(&req); err != nil {
-		return err
-	}
-	res, err := h.svc.RenderWidget(ctx, &req)
 	if err != nil {
 		return err
 	}
@@ -1632,6 +1494,30 @@ func (h extensionServiceHandler) signIn(ctx context.Context, _ connect.Spec, str
 		return err
 	}
 	return h.svc.SignIn(ctx, &req, ExtensionServiceSignInServerStream{stream: stream})
+}
+
+func (h extensionServiceHandler) completeSignIn(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.CompleteSignInRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.CompleteSignIn(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h extensionServiceHandler) cancelSignIn(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.CancelSignInRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.CancelSignIn(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
 }
 
 func (h extensionServiceHandler) refreshSignIn(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {

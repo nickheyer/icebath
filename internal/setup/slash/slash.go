@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/server"
 	"github.com/nickheyer/icebath/v2/internal/setup"
 	"github.com/nickheyer/icebath/v2/internal/slash"
 	"github.com/nickheyer/icebath/v2/internal/tools"
@@ -35,7 +36,7 @@ func Register(registry *slash.Slash, st *setup.Setup) {
 }
 
 func (c commands) Commands(*config.Config) []slash.Command {
-	return []slash.Command{{Name: "setup", Usage: usage, Help: "Show first-run setup and take its steps", Run: c.run}}
+	return []slash.Command{{Name: "setup", UiAction: slash.OpenView("setup"), Usage: usage, Help: "Show first-run setup and take its steps", Run: c.run}}
 }
 
 func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
@@ -65,11 +66,12 @@ func (c commands) answer(ctx context.Context, call *slash.Call) (string, error) 
 	if err := floor(call, verb, given); err != nil {
 		return "", err
 	}
+	caller := setup.Caller{Here: tools.Local(call.Platform) && server.Here(ctx), Window: server.WindowID(ctx)}
 	switch verb {
 	case "", "status":
-		return c.status(ctx, cfg, "")
+		return c.status(ctx, cfg, caller, "")
 	case "start":
-		_, _, resumed, err := c.setup.Start(ctx, cfg, false, false, "")
+		_, _, resumed, err := c.setup.Start(ctx, cfg, caller, false, false, "")
 		if err != nil {
 			return "", err
 		}
@@ -77,27 +79,32 @@ func (c commands) answer(ctx context.Context, call *slash.Call) (string, error) 
 		if resumed {
 			lead = "Setup continues where it left off."
 		}
-		return c.status(ctx, cfg, lead)
+		return c.status(ctx, cfg, caller, lead)
 	case firstrun.Quick, firstrun.Full, firstrun.Import:
-		return c.way(ctx, cfg, verb)
+		return c.way(ctx, cfg, caller, verb)
 	case firstrun.Blank:
-		return c.blank(ctx, cfg, given)
+		return c.blank(ctx, cfg, caller, given)
 	case "test", "try":
 		id, err := given.One("Name the step to test.")
 		if err != nil {
 			return "", err
 		}
-		proof, err := c.setup.Prove(ctx, cfg, id)
-		if err != nil && proof.Said == "" {
+		proof, err := c.setup.Prove(ctx, cfg, caller, id)
+		outcome := "The check failed. " + proof.Said
+		if proof.Worked {
+			outcome = "The check passed. " + proof.Said
+		}
+		switch {
+		case err != nil && (proof.Worked || proof.Said != ""):
+			// The check ran and only saving its result failed, so both are reported.
+			return "", fmt.Errorf("%s %w", strs.Full(strings.TrimSpace(outcome)), err)
+		case err != nil:
 			return "", err
 		}
-		if proof.Worked {
-			return "The check passed. " + proof.Said, nil
-		}
-		return "The check failed. " + proof.Said, nil
+		return outcome, nil
 	case "skip":
 		if len(given.Words) == 0 {
-			skipped, _, _, err := c.setup.Skip(ctx, cfg)
+			skipped, _, _, err := c.setup.Skip(ctx, cfg, caller)
 			if err != nil {
 				return "", err
 			}
@@ -106,21 +113,21 @@ func (c commands) answer(ctx context.Context, call *slash.Call) (string, error) 
 			}
 			return "Setup is finished, and the remaining steps were skipped. /setup again starts it over.", nil
 		}
-		return c.mark(ctx, cfg, given, setup.MarkSkip, "Skipped.")
+		return c.mark(ctx, cfg, caller, given, setup.MarkSkip, "Skipped.")
 	case "unskip", "restore":
-		return c.mark(ctx, cfg, given, setup.MarkUnskip, "Restored.")
+		return c.mark(ctx, cfg, caller, given, setup.MarkUnskip, "Restored.")
 	case "finish", "done":
-		if _, _, err := c.setup.Mark(ctx, cfg, setup.MarkFinish, ""); err != nil {
+		if _, _, err := c.setup.Mark(ctx, cfg, caller, setup.MarkFinish, ""); err != nil {
 			return "", err
 		}
 		return "Setup is complete. /setup shows it again at any time.", nil
 	case "again", "restart":
-		if _, _, err := c.setup.Mark(ctx, cfg, setup.MarkAgain, ""); err != nil {
+		if _, _, err := c.setup.Mark(ctx, cfg, caller, setup.MarkAgain, ""); err != nil {
 			return "", err
 		}
-		return c.status(ctx, cfg, "Setup starts over. Checks that passed stay verified.")
+		return c.status(ctx, cfg, caller, "Setup starts over. Checks that passed stay verified.")
 	case "reset":
-		return c.reset(ctx, cfg, given)
+		return c.reset(ctx, cfg, caller, given)
 	}
 	return "", slash.Wrong("setup", usage, fmt.Sprintf("Unknown /setup subcommand %s. ", strs.Typed(verb))+guide)
 }
@@ -134,22 +141,22 @@ func floor(call *slash.Call, verb string, given slash.Given) error {
 	if call.Commands != nil {
 		return fmt.Errorf("Only command admins can run /setup %s here.", verb)
 	}
-	if (verb == "reset" || verb == firstrun.Blank) && len(given.Words) > 0 && !tools.Local(call.Platform) {
+	if (verb == "reset" || verb == firstrun.Blank && len(given.Words) > 0) && !tools.Local(call.Platform) {
 		return fmt.Errorf("/setup %s rewrites this profile's settings, so it runs only in icebath itself, not from a chat app.", verb)
 	}
 	return nil
 }
 
 // way chooses a setup mode and shows the plan it leads to.
-func (c commands) way(ctx context.Context, cfg *config.Config, way string) (string, error) {
-	if _, _, _, err := c.setup.Start(ctx, cfg, false, false, way); err != nil {
+func (c commands) way(ctx context.Context, cfg *config.Config, caller setup.Caller, way string) (string, error) {
+	if _, _, _, err := c.setup.Start(ctx, cfg, caller, false, false, way); err != nil {
 		return "", err
 	}
-	return c.status(ctx, cfg, "Setup mode is "+way+".")
+	return c.status(ctx, cfg, caller, "Setup mode is "+way+".")
 }
 
 // mark records a step action named by the first word.
-func (c commands) mark(ctx context.Context, cfg *config.Config, given slash.Given, mark, done string) (string, error) {
+func (c commands) mark(ctx context.Context, cfg *config.Config, caller setup.Caller, given slash.Given, mark, done string) (string, error) {
 	id, err := given.One("Name the step.")
 	if err != nil {
 		return "", err
@@ -157,25 +164,25 @@ func (c commands) mark(ctx context.Context, cfg *config.Config, given slash.Give
 	if _, ok := c.setup.Step(cfg, id); !ok {
 		return "", fmt.Errorf("Setup step %s does not exist in this profile. /setup lists the steps.", strs.Typed(id))
 	}
-	if _, _, err := c.setup.Mark(ctx, cfg, mark, id); err != nil {
+	if _, _, err := c.setup.Mark(ctx, cfg, caller, mark, id); err != nil {
 		return "", err
 	}
-	return c.status(ctx, cfg, done)
+	return c.status(ctx, cfg, caller, done)
 }
 
 // blank chooses the blank mode and previews the optional features it disables, or disables them with apply.
-func (c commands) blank(ctx context.Context, cfg *config.Config, given slash.Given) (string, error) {
+func (c commands) blank(ctx context.Context, cfg *config.Config, caller setup.Caller, given slash.Given) (string, error) {
 	if len(given.Words) > 0 {
 		if word, err := given.One("Say apply."); err != nil || !strings.EqualFold(word, "apply") {
 			return "", given.Wrong("Say apply.")
 		}
-		said, err := c.setup.Blankout(ctx, cfg)
+		said, _, err := c.setup.Blankout(ctx, cfg, caller)
 		if err != nil {
 			return said, err
 		}
 		return said, nil
 	}
-	if _, _, _, err := c.setup.Start(ctx, cfg, false, false, firstrun.Blank); err != nil {
+	if _, _, _, err := c.setup.Start(ctx, cfg, caller, false, false, firstrun.Blank); err != nil {
 		return "", err
 	}
 	blanks := c.setup.Blanks(cfg)
@@ -194,21 +201,29 @@ func (c commands) blank(ctx context.Context, cfg *config.Config, given slash.Giv
 }
 
 // reset previews a settings reset, or performs it once confirmed.
-func (c commands) reset(ctx context.Context, cfg *config.Config, given slash.Given) (string, error) {
+func (c commands) reset(ctx context.Context, cfg *config.Config, caller setup.Caller, given slash.Given) (string, error) {
 	if len(given.Words) == 0 {
 		_, own := cfg.Files()
+		if own == "" {
+			return "", errors.New("Remote Config manages settings for this profile, so they cannot be reset here.")
+		}
+		if !caller.Here {
+			return "This backs up this profile's settings file on the server, restores default settings, and starts setup over.\n\n" +
+				"/setup reset confirm resets the settings.", nil
+		}
 		return "This copies " + own + " next to itself, restores default settings for this profile, and starts setup over.\n\n" +
 			"/setup reset confirm resets the settings.", nil
 	}
 	if word, err := given.One("Say confirm."); err != nil || !strings.EqualFold(word, "confirm") {
 		return "", given.Wrong("Say confirm.")
 	}
-	return c.setup.Reset(ctx, cfg)
+	said, _, err := c.setup.Reset(ctx, cfg, caller)
+	return said, err
 }
 
 // status describes setup progress and each step shown in the current mode, after an optional lead sentence.
-func (c commands) status(ctx context.Context, cfg *config.Config, lead string) (string, error) {
-	steps, progress := c.setup.Standing(ctx, cfg)
+func (c commands) status(ctx context.Context, cfg *config.Config, caller setup.Caller, lead string) (string, error) {
+	steps, progress := c.setup.Standing(ctx, cfg, caller)
 	plan := firstrun.Make(steps, progress)
 	var lines []string
 	if lead != "" {

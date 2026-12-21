@@ -16,6 +16,7 @@ import (
 	toolsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/tools/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/tools/v1/toolsv1connect"
 	"github.com/nickheyer/icebath/v2/pkg/lang"
+	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
 type service struct {
@@ -57,12 +58,33 @@ func Listed(ctx context.Context, t *tools.Tools, cfg *config.Config, place *stri
 	for _, name := range cfg.GetStringSlice(toolsconfig.Disabled) {
 		disabled[name] = true
 	}
+	// Tool, section, and group copy is worded in the request language, falling back to English.
+	said := lang.Of(ctx)
+	sections, english := map[string]string{}, map[string]string{}
+	for _, section := range cfg.Sections() {
+		english[section.Key] = section.Title
+		sections[section.Key] = term.CleanText(said.Copy("section:"+section.Key+":title", section.Title))
+	}
 	standings, defs, lacks := t.Listing(cfg)
 	response := &toolsv1.ListResponse{}
 	for _, standing := range standings {
 		group := standing.Group
-		message := &toolsv1.Group{Title: group.Title, State: standing.State, Note: standing.Note, Sections: group.Sections, Area: group.Area,
-			Opens: group.Opens, Elsewhere: group.Elsewhere, Total: int32(standing.Total), On: int32(standing.On)}
+		message := &toolsv1.Group{
+			Title:      group.Title,
+			State:      standing.State,
+			Note:       standing.Note,
+			Total:      int32(standing.Total),
+			On:         int32(standing.On),
+			Management: tools.GroupManagementProto(group.Management),
+			Link:       groupLink(said, group.Link, sections, english),
+		}
+		if group.External() {
+			message.ManagedState = term.CleanText(said.Copy("", group.ManagedState))
+			message.ManagedNote = term.CleanText(said.Copy("", group.Note()))
+		}
+		for _, key := range group.Sections {
+			message.SectionRefs = append(message.SectionRefs, &toolsv1.SectionRef{Key: key, Title: cmp.Or(sections[key], key)})
+		}
 		for _, blocked := range standing.Blocked {
 			message.Blocked = append(message.Blocked, &toolsv1.Blocked{Tool: blocked.Tool.Label(), Why: blocked.Why})
 		}
@@ -77,18 +99,26 @@ func Listed(ctx context.Context, t *tools.Tools, cfg *config.Config, place *stri
 	slices.SortFunc(rows, func(a, b row) int {
 		return cmp.Or(cmp.Compare(a.group, b.group), cmp.Compare(a.label, b.label), cmp.Compare(a.def.Name, b.def.Name))
 	})
-	// Localize tool titles and descriptions using the request language, falling back to English.
-	said := lang.Of(ctx)
 	// Compute tool-search visibility and token budget status for a new session.
 	assembly := t.Catalog(cfg)
 	weights := t.Weights(cfg)
 	for _, r := range rows {
 		def := r.def
 		description, _ := def.Schema["description"].(string)
-		response.Tools = append(response.Tools, &toolsv1.Tool{Name: def.Name, Toolset: def.Toolset, Description: description, Available: r.lacks == "",
-			Title: said.Copy("tool:"+def.Name+":title", def.Label()), Icon: def.Icon, Subject: def.Subject, Disabled: disabled[def.Name],
-			About: said.Copy("tool:"+def.Name+":about", def.About), Group: groups[def.Toolset], Lacks: r.lacks, View: def.View,
-			Search: assembly.Searching.Why(def), Tokens: int32(weights[def.Name])})
+		response.Tools = append(response.Tools, &toolsv1.Tool{
+			Name:        def.Name,
+			Toolset:     def.Toolset,
+			Description: description,
+			Available:   r.lacks == "",
+			Title:       said.Copy("tool:"+def.Name+":title", def.Label()),
+			Disabled:    disabled[def.Name],
+			About:       said.Copy("tool:"+def.Name+":about", def.About),
+			Group:       groups[def.Toolset],
+			Lacks:       r.lacks,
+			Search:      assembly.Searching.Why(def),
+			Tokens:      int32(weights[def.Name]),
+			Display:     def.ProtoDisplay(),
+		})
 	}
 	response.Searching = &toolsv1.Searching{When: assembly.Searching.Enabled, On: assembly.On, About: assembly.About(), Found: int32(assembly.Found),
 		Tokens: int32(assembly.Tokens), Threshold: int32(assembly.Threshold), Listing: assembly.Searching.Listing}
@@ -99,6 +129,25 @@ func Listed(ctx context.Context, t *tools.Tools, cfg *config.Config, place *stri
 		}
 	}
 	return response
+}
+
+// groupLink converts a group's link to its message in the request language. A link with no label of its own, or one labeled with
+// the English title of the settings section it leads to, takes that section's title as the section list words it.
+func groupLink(said *lang.Language, link *tools.GroupLink, sections, english map[string]string) *toolsv1.GroupLink {
+	if link == nil {
+		return nil
+	}
+	label := sections[link.ConfigSection]
+	if link.Label != "" && link.Label != english[link.ConfigSection] {
+		label = term.CleanText(said.Copy("", link.Label))
+	}
+	return &toolsv1.GroupLink{
+		ConfigSection: link.ConfigSection,
+		ResourceId:    link.ResourceID,
+		Label:         label,
+		Guidance:      term.CleanText(said.Copy("", link.Guidance)),
+		SlashCommand:  link.SlashCommand,
+	}
 }
 
 // toolsets builds the toolset, place, and problem lists for the ListResponse.

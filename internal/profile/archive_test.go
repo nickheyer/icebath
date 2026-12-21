@@ -65,6 +65,48 @@ func TestExportMasksTheProfilesHeldValues(t *testing.T) {
 	}
 }
 
+// Verify Export leaves out the folder where icebath keeps an extension's OAuth sign-in and its other records, a credential store, and
+// keeps the extension's own data and a file elsewhere in the profile.
+func TestExportLeavesOutWhatIcebathKeepsAboutExtensions(t *testing.T) {
+	p, cfg, _ := profilesIn(t)
+	for _, file := range []string{"extension-state/sample-a/oauth.json", "extension-state/sample-a/registered.json",
+		"extension-data/sample-a/notes.txt", "notes.md"} {
+		path := filepath.Join(cfg.ProfileDir("work"), filepath.FromSlash(file))
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("kept\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	archive, _, err := p.Export("work")
+	if err != nil {
+		t.Fatal(err)
+	}
+	zr, err := gzip.NewReader(bytes.NewReader(archive))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr := tar.NewReader(zr)
+	seen := map[string]bool{}
+	for {
+		header, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		seen[header.Name] = true
+		if strings.Contains(header.Name, "extension-state") {
+			t.Errorf("the export holds %s", header.Name)
+		}
+	}
+	if !seen["work/extension-data/sample-a/notes.txt"] || !seen["work/notes.md"] {
+		t.Errorf("the export holds %v, want the extension's data and the notes", seen)
+	}
+}
+
 func TestExportRefusesSettingsItCannotStrip(t *testing.T) {
 	p, cfg, _ := profilesIn(t)
 	broken := []byte("providers:\n\tx: {api_key: plain}\n")

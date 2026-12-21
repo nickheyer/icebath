@@ -243,5 +243,14 @@ func (r *registrant) find(ctx context.Context, job *speech.Job, query any) strin
 
 // Groups registers the Text to speech settings group.
 func (r *registrant) Groups() []tools.Group {
-	return []tools.Group{{Title: "Text to speech", Area: speechconfig.Voice, Order: 100}}
+	return []tools.Group{{
+		Title: "Text to speech",
+		Order: 100,
+		Link: &tools.GroupLink{
+			ConfigSection: speechconfig.Voice,
+			Label:         "Voice",
+			Guidance:      "Manage voice and text to speech in /voice.",
+			SlashCommand:  "voice",
+		},
+	}}
 }

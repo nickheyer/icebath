@@ -11,6 +11,7 @@ import (
 	"github.com/rs/zerolog/log"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/surface"
 	"github.com/nickheyer/icebath/v2/pkg/slashmatch"
 )
 
@@ -41,6 +42,17 @@ type Filler interface {
 type Where struct {
 	Session, Folder, Platform string
 	Usage                     string
+	// Client is what the caller's client declared about itself. Its Surface is Platform when left empty.
+	Client surface.Client
+}
+
+// caller returns the client the completion is for, on the surface Where names.
+func (w Where) caller() surface.Client {
+	client := w.Client
+	if client.Surface == "" {
+		client.Surface = w.Platform
+	}
+	return client
 }
 
 // Offer represents a single completion menu item. Offers without Text are informational (such as placeholder hints).
@@ -96,11 +108,9 @@ func (c Command) Item() slashmatch.Item {
 	return item
 }
 
-// visible returns commands active for the target directory and platform.
+// visible returns the commands offered to the caller where describes.
 func (r *Registry) visible(cfg *config.Config, where Where) []Command {
-	return slices.DeleteFunc(r.Commands(cfg), func(c Command) bool {
-		return where.Platform != "" && slices.Contains(c.Off, where.Platform) || !c.Of(where.Folder)
-	})
+	return r.Offered(cfg, where.caller(), where.Folder)
 }
 
 // Complete returns completion offers and replacement offset for a typed slash input line.

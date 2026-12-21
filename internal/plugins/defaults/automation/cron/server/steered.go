@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/nickheyer/icebath/v2/internal/server"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 )
 
@@ -19,6 +20,16 @@ func steered(ctx context.Context, job *Job, steers bool) error {
 	}
 	return fmt.Errorf("%s writes to %s without approval, so its behavior cannot be changed from here. %s", job.Title(),
 		strings.Join(job.Writable, ", "), why)
+}
+
+// held holds a client that steers a job with unattended writable folders through CronService (one-time context for a run, a change to
+// the notepad every run reads) to CanLower (server.Demand), as saving what the job runs is held, since a client carries no guard for
+// steered to refuse. A job without writable folders is not held.
+func held(ctx context.Context, job *Job, what string) error {
+	if len(job.Writable) == 0 {
+		return nil
+	}
+	return server.Demand(ctx, server.CanLower, what+" "+job.Title())
 }
 
 // repurposed reports whether after does something other than before: another prompt, script, monitor, folder, skills, tools, answers

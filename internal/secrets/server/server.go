@@ -29,6 +29,19 @@ func (s *service) Mount(services *connect.Server) {
 	secretsv1connect.RegisterSecretServiceHandler(services, s)
 }
 
+// Guards keeps to the user what writing the secrets settings through ConfigService.Set keeps to the user, and what loads a store's
+// secrets past them: turning a store on or off, mapping a variable to a store, changing which store wins, and a preview, which fetches
+// from any store, enabled or not, running a command store's command, and can apply what it fetched. An agent process never calls them,
+// and a program nothing shows to be the user's waits for the user's word. Unmapping a variable and forgetting a token only take away.
+func (s *service) Guards() map[string]string {
+	return map[string]string{
+		secretsv1connect.SecretServiceSwitchProcedure:  server.CanLower,
+		secretsv1connect.SecretServiceBindProcedure:    server.CanLower,
+		secretsv1connect.SecretServiceReorderProcedure: server.CanLower,
+		secretsv1connect.SecretServicePreviewProcedure: server.CanLower,
+	}
+}
+
 // refuse wraps a validation or precondition error for RPC callers.
 func refuse(err error) error {
 	return connect.NewError(connect.CodeFailedPrecondition, err.Error())

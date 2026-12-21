@@ -580,12 +580,15 @@ type Provider struct {
 	// Client ID metadata document URL in use, or "" for dynamic registration.
 	cimd string
 
-	sem       chan struct{}
-	prm       *ResourceMetadata
-	asm       *ServerMetadata
-	authURL   string
-	protocol  string
-	info      *ClientInfo
+	sem      chan struct{}
+	prm      *ResourceMetadata
+	asm      *ServerMetadata
+	authURL  string
+	protocol string
+	info     *ClientInfo
+	// pending is true while info is a client registration this provider made for a sign-in and has not saved: it is saved with the
+	// tokens the sign-in brings (keep), so the store never pairs it with the tokens of the client before it.
+	pending   bool
 	tokens    *Token
 	loaded    bool
 	stamp     Stamp
@@ -702,7 +705,7 @@ func (p *Provider) load() {
 	if p.loaded && p.stamp.Holds(stamp) {
 		return
 	}
-	p.tokens, p.info, p.loaded, p.stamp = p.store.Tokens(), p.store.Client(), true, stamp
+	p.tokens, p.info, p.pending, p.loaded, p.stamp = p.store.Tokens(), p.store.Client(), false, true, stamp
 	if p.asm == nil {
 		p.asm = p.store.Metadata()
 	}
@@ -776,11 +779,11 @@ func (p *Provider) Prepare(ctx context.Context, req *http.Request) error {
 func (p *Provider) prefetch(ctx context.Context) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	info, tokens := p.info, p.tokens
+	info, pending, tokens := p.info, p.pending, p.tokens
 	var failures []string
 	err := p.discover(ctx, http.Header{}, true, &failures)
 	// Discovery here only learns endpoints, so a registration it judged stale stays for the next sign-in to replace.
-	p.info, p.tokens = info, tokens
+	p.info, p.pending, p.tokens = info, pending, tokens
 	if err != nil || p.asm == nil {
 		log.Debug().Str("server", p.server).Err(err).Strs("failures", failures).Msg("MCP OAuth metadata discovery for saved tokens failed")
 		return
@@ -834,7 +837,7 @@ func (p *Provider) refresh(ctx context.Context) error {
 	}
 	fresh.RefreshToken = cmp.Or(fresh.RefreshToken, p.tokens.RefreshToken)
 	fresh.Scope = cmp.Or(fresh.Scope, p.tokens.Scope)
-	return p.keep(fresh)
+	return p.keep(fresh, nil)
 }
 
 func tokenOf(body []byte) (*Token, error) {
@@ -846,17 +849,27 @@ func tokenOf(body []byte) (*Token, error) {
 	return parseToken(m)
 }
 
-// keep saves t to memory and disk bound to the active issuer.
-func (p *Provider) keep(t *Token) error {
-	p.tokens = t
+// keep saves t to memory and disk bound to the active issuer, persisting any pending client registration first so a cancelled sign-in
+// never overwrote the prior client on disk.
+func (p *Provider) keep(t *Token, metadata func()) error {
 	if issuer := p.issuer(); issuer != "" {
 		p.store.Bind(issuer)
+	}
+	if p.pending {
+		if err := p.store.SetClient(p.info); err != nil {
+			return err
+		}
+		p.pending = false
 	}
 	if err := p.store.SetTokens(t); err != nil {
 		return err
 	}
+	p.tokens = t
 	// Clear the in-memory stamp so subsequent reads check disk for concurrent updates.
 	p.stamp = Stamp{}
+	if metadata != nil {
+		metadata()
+	}
 	return nil
 }
 
@@ -941,8 +954,11 @@ func (p *Provider) inspect(resp *flowResponse) {
 		p.cimd = ""
 		p.store.MarkCIMDRejected()
 	}
-	p.store.DropClient()
-	p.info = nil
+	// A registration this sign-in made and has not saved is not the client on disk, which the server did not reject.
+	if !p.pending {
+		p.store.DropClient()
+	}
+	p.info, p.pending = nil, false
 }
 
 func (p *Provider) tokenEndpoint() string {
@@ -1063,6 +1079,13 @@ func (p *Provider) challenge(ctx context.Context) http.Header {
 }
 
 func (p *Provider) authorize(ctx context.Context, status int, header http.Header, stepUp bool) error {
+	defer func() {
+		// If sign-in failed or was cancelled before keep() persisted a pending client registration, discard it and clear stamp so the
+		// next load() reloads the prior saved client instead of pairing old tokens with an unsaved registration.
+		if p.pending {
+			p.info, p.pending, p.stamp = nil, false, Stamp{}
+		}
+	}()
 	granted := ""
 	if p.tokens != nil {
 		granted = p.tokens.Scope
@@ -1129,15 +1152,13 @@ func (p *Provider) authorize(ctx context.Context, status int, header http.Header
 	if err != nil {
 		return &OAuthTokenError{"Invalid token response from server."}
 	}
-	if err := p.keep(t); err != nil {
-		return err
-	}
-	if p.asm != nil {
-		if kept := p.store.Metadata(); kept == nil || kept.TokenEndpoint != p.asm.TokenEndpoint {
-			p.store.SetMetadata(p.asm)
+	return p.keep(t, func() {
+		if p.asm != nil {
+			if kept := p.store.Metadata(); kept == nil || kept.TokenEndpoint != p.asm.TokenEndpoint {
+				p.store.SetMetadata(p.asm)
+			}
 		}
-	}
-	return nil
+	})
 }
 
 // scopes selects the OAuth scope from the challenge, resource metadata, or server metadata, adding offline_access if supported.
@@ -1197,7 +1218,7 @@ func (p *Provider) discover(ctx context.Context, header http.Header, device bool
 	expected := cmp.Or(p.authURL, root(p.url))
 	if p.info != nil && p.info.ClientID != p.cimd && p.info.Issuer != "" && !sameIssuer(p.info.Issuer, expected) {
 		log.Info().Str("server", p.server).Msg("MCP OAuth authorization server changed; clearing registration and tokens")
-		p.info, p.tokens, p.asm = nil, nil, nil
+		p.info, p.pending, p.tokens, p.asm = nil, false, nil, nil
 	}
 	asm, err := p.serverMetadata(ctx, p.authURL, device, failures)
 	if err != nil {
@@ -1468,8 +1489,8 @@ func (p *Provider) identify(ctx context.Context) error {
 	}
 	if p.cimd != "" && p.asm != nil && p.asm.CIMDSupported {
 		info := &ClientInfo{ClientID: p.cimd, AuthMethod: "none", RedirectURIs: []string{p.redirect}, GrantTypes: []string{"authorization_code", "refresh_token"}, Issuer: issuer}
-		p.info = info
-		return p.store.SetClient(info)
+		p.info, p.pending = info, true
+		return nil
 	}
 	endpoint := root(p.url) + "/register"
 	if p.asm != nil {
@@ -1539,8 +1560,8 @@ func (p *Provider) identify(ctx context.Context) error {
 	if len(info.RedirectURIs) == 0 {
 		info.RedirectURIs = []string{p.redirect}
 	}
-	p.info = info
-	return p.store.SetClient(info)
+	p.info, p.pending = info, true
+	return nil
 }
 
 // grant drives interactive authorization via the context Signer and returns the authorization code and PKCE verifier.
@@ -1742,6 +1763,11 @@ func (p *Provider) LoginDevice(ctx context.Context, show func(link, code string)
 	}
 	defer p.unlock()
 	p.load()
+	defer func() {
+		if p.pending {
+			p.info, p.pending, p.stamp = nil, false, Stamp{}
+		}
+	}()
 	var failures []string
 	if err := p.discover(ctx, p.challenge(ctx), true, &failures); err != nil {
 		return err
@@ -1861,13 +1887,11 @@ func (p *Provider) LoginDevice(ctx context.Context, show func(link, code string)
 			}
 			// A token response that omits scope granted what was asked for.
 			t.Scope = cmp.Or(t.Scope, p.scope)
-			if err := p.keep(t); err != nil {
-				return err
-			}
-			if err := p.store.SetMetadata(p.asm); err != nil {
-				log.Debug().Str("server", p.server).Err(err).Msg("MCP OAuth metadata could not be saved")
-			}
-			return nil
+			return p.keep(t, func() {
+				if err := p.store.SetMetadata(p.asm); err != nil {
+					log.Debug().Str("server", p.server).Err(err).Msg("MCP OAuth metadata could not be saved")
+				}
+			})
 		}
 		var refusal struct {
 			Error       string `json:"error"`
@@ -1951,7 +1975,8 @@ func (p *Provider) registerDevice(ctx context.Context) error {
 		if p.info.ClientSecret != "" && (p.info.AuthMethod == "" || p.info.AuthMethod == "none") {
 			p.info.AuthMethod = "client_secret_post"
 		}
-		return p.store.SetClient(p.info)
+		p.pending = true
+		return nil
 	}
 	if p.asm.RegistrationEndpoint == "" {
 		return errors.New("Server does not support dynamic client registration. Create an OAuth client at the server, open it in /mcp, " +
@@ -1993,8 +2018,8 @@ func (p *Provider) registerDevice(ctx context.Context) error {
 		info.AuthMethod != "" && info.AuthMethod != "none" && info.ClientSecret == "":
 		return errors.New("Device OAuth client uses an unsupported auth method or is missing client_secret.")
 	}
-	p.info = info
-	return p.store.SetClient(info)
+	p.info, p.pending = info, true
+	return nil
 }
 
 // secretShapes matches common credential patterns that Redact replaces with [REDACTED].

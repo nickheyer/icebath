@@ -326,10 +326,15 @@ func (a *Agent) followTitles() {
 				runs = slices.DeleteFunc(runs, func(r *run) bool { return !slices.Contains(ids, r.sessionID()) })
 			}
 			for _, r := range runs {
+				// Where the run is before its record is read, so a move this process makes while the record is on its way is told
+				// from one the record brings (followSurface).
+				r.mu.Lock()
+				moves, on := r.moves, r.surface
+				r.mu.Unlock()
 				if session, err := store.Get(a.ctx, r.sessionID()); err == nil && session.GetEndReason() != sessions.EndCompression {
 					a.titled(r, session.GetTitle())
 					// Sync store-side interface changes (e.g., chat app handovers) to the run as well.
-					a.surfaced(r, surfaceOf(session))
+					a.followSurface(r, surfaceOf(session), moves, on)
 				}
 			}
 		}

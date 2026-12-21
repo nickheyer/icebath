@@ -22,6 +22,191 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+// Scope where a setup step applies.
+type StepScope int32
+
+const (
+	StepScope_STEP_SCOPE_UNSPECIFIED StepScope = 0
+	// Step stored per profile.
+	StepScope_STEP_SCOPE_PROFILE StepScope = 1
+	// Step stored on the host computer.
+	StepScope_STEP_SCOPE_HOST StepScope = 2
+)
+
+// Enum value maps for StepScope.
+var (
+	StepScope_name = map[int32]string{
+		0: "STEP_SCOPE_UNSPECIFIED",
+		1: "STEP_SCOPE_PROFILE",
+		2: "STEP_SCOPE_HOST",
+	}
+	StepScope_value = map[string]int32{
+		"STEP_SCOPE_UNSPECIFIED": 0,
+		"STEP_SCOPE_PROFILE":     1,
+		"STEP_SCOPE_HOST":        2,
+	}
+)
+
+func (x StepScope) Enum() *StepScope {
+	p := new(StepScope)
+	*p = x
+	return p
+}
+
+func (x StepScope) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (StepScope) Descriptor() protoreflect.EnumDescriptor {
+	return file_icebath_setup_v1_setup_proto_enumTypes[0].Descriptor()
+}
+
+func (StepScope) Type() protoreflect.EnumType {
+	return &file_icebath_setup_v1_setup_proto_enumTypes[0]
+}
+
+func (x StepScope) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use StepScope.Descriptor instead.
+func (StepScope) EnumDescriptor() ([]byte, []int) {
+	return file_icebath_setup_v1_setup_proto_rawDescGZIP(), []int{0}
+}
+
+// Setup step evaluation state.
+type StepState int32
+
+const (
+	StepState_STEP_STATE_UNSPECIFIED StepState = 0
+	// Excluded from the active onboarding path.
+	StepState_STEP_STATE_HIDDEN StepState = 1
+	// Already configured.
+	StepState_STEP_STATE_DONE StepState = 2
+	// Visited and left unconfigured.
+	StepState_STEP_STATE_GONE StepState = 3
+	// Explicitly skipped.
+	StepState_STEP_STATE_SKIPPED StepState = 4
+	// Still needs configuration or review.
+	StepState_STEP_STATE_DUE StepState = 5
+)
+
+// Enum value maps for StepState.
+var (
+	StepState_name = map[int32]string{
+		0: "STEP_STATE_UNSPECIFIED",
+		1: "STEP_STATE_HIDDEN",
+		2: "STEP_STATE_DONE",
+		3: "STEP_STATE_GONE",
+		4: "STEP_STATE_SKIPPED",
+		5: "STEP_STATE_DUE",
+	}
+	StepState_value = map[string]int32{
+		"STEP_STATE_UNSPECIFIED": 0,
+		"STEP_STATE_HIDDEN":      1,
+		"STEP_STATE_DONE":        2,
+		"STEP_STATE_GONE":        3,
+		"STEP_STATE_SKIPPED":     4,
+		"STEP_STATE_DUE":         5,
+	}
+)
+
+func (x StepState) Enum() *StepState {
+	p := new(StepState)
+	*p = x
+	return p
+}
+
+func (x StepState) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (StepState) Descriptor() protoreflect.EnumDescriptor {
+	return file_icebath_setup_v1_setup_proto_enumTypes[1].Descriptor()
+}
+
+func (StepState) Type() protoreflect.EnumType {
+	return &file_icebath_setup_v1_setup_proto_enumTypes[1]
+}
+
+func (x StepState) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use StepState.Descriptor instead.
+func (StepState) EnumDescriptor() ([]byte, []int) {
+	return file_icebath_setup_v1_setup_proto_rawDescGZIP(), []int{1}
+}
+
+// Onboarding progress action recorded by Mark.
+type MarkAction int32
+
+const (
+	MarkAction_MARK_ACTION_UNSPECIFIED MarkAction = 0
+	MarkAction_MARK_ACTION_VIEW        MarkAction = 1
+	MarkAction_MARK_ACTION_SKIP        MarkAction = 2
+	MarkAction_MARK_ACTION_UNSKIP      MarkAction = 3
+	MarkAction_MARK_ACTION_GONE        MarkAction = 4
+	MarkAction_MARK_ACTION_WAY         MarkAction = 5
+	MarkAction_MARK_ACTION_FINISH      MarkAction = 6
+	MarkAction_MARK_ACTION_AGAIN       MarkAction = 7
+	// Records that the personalization offer was shown.
+	MarkAction_MARK_ACTION_OFFERED MarkAction = 8
+)
+
+// Enum value maps for MarkAction.
+var (
+	MarkAction_name = map[int32]string{
+		0: "MARK_ACTION_UNSPECIFIED",
+		1: "MARK_ACTION_VIEW",
+		2: "MARK_ACTION_SKIP",
+		3: "MARK_ACTION_UNSKIP",
+		4: "MARK_ACTION_GONE",
+		5: "MARK_ACTION_WAY",
+		6: "MARK_ACTION_FINISH",
+		7: "MARK_ACTION_AGAIN",
+		8: "MARK_ACTION_OFFERED",
+	}
+	MarkAction_value = map[string]int32{
+		"MARK_ACTION_UNSPECIFIED": 0,
+		"MARK_ACTION_VIEW":        1,
+		"MARK_ACTION_SKIP":        2,
+		"MARK_ACTION_UNSKIP":      3,
+		"MARK_ACTION_GONE":        4,
+		"MARK_ACTION_WAY":         5,
+		"MARK_ACTION_FINISH":      6,
+		"MARK_ACTION_AGAIN":       7,
+		"MARK_ACTION_OFFERED":     8,
+	}
+)
+
+func (x MarkAction) Enum() *MarkAction {
+	p := new(MarkAction)
+	*p = x
+	return p
+}
+
+func (x MarkAction) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (MarkAction) Descriptor() protoreflect.EnumDescriptor {
+	return file_icebath_setup_v1_setup_proto_enumTypes[2].Descriptor()
+}
+
+func (MarkAction) Type() protoreflect.EnumType {
+	return &file_icebath_setup_v1_setup_proto_enumTypes[2]
+}
+
+func (x MarkAction) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use MarkAction.Descriptor instead.
+func (MarkAction) EnumDescriptor() ([]byte, []int) {
+	return file_icebath_setup_v1_setup_proto_rawDescGZIP(), []int{2}
+}
+
 // Individual onboarding setup step contributed by a feature.
 type Step struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -40,11 +225,13 @@ type Step struct {
 	Setting string `protobuf:"bytes,8,opt,name=setting,proto3" json:"setting,omitempty"`
 	Area    string `protobuf:"bytes,9,opt,name=area,proto3" json:"area,omitempty"`
 	Slash   string `protobuf:"bytes,10,opt,name=slash,proto3" json:"slash,omitempty"`
-	// Indicates that local state for this step resides on the terminal host and is inspected client-side.
-	Here bool `protobuf:"varint,11,opt,name=here,proto3" json:"here,omitempty"`
 	// Indicates whether this step supports live verification via Prove.
-	Proves        bool   `protobuf:"varint,12,opt,name=proves,proto3" json:"proves,omitempty"`
-	Found         *Found `protobuf:"bytes,13,opt,name=found,proto3" json:"found,omitempty"`
+	Proves bool      `protobuf:"varint,12,opt,name=proves,proto3" json:"proves,omitempty"`
+	Found  *Found    `protobuf:"bytes,13,opt,name=found,proto3" json:"found,omitempty"`
+	Scope  StepScope `protobuf:"varint,14,opt,name=scope,proto3,enum=icebath.setup.v1.StepScope" json:"scope,omitempty"`
+	State  StepState `protobuf:"varint,15,opt,name=state,proto3,enum=icebath.setup.v1.StepState" json:"state,omitempty"`
+	// Indicates whether this step passed live verification since configuration.
+	Proved        bool `protobuf:"varint,16,opt,name=proved,proto3" json:"proved,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -149,13 +336,6 @@ func (x *Step) GetSlash() string {
 	return ""
 }
 
-func (x *Step) GetHere() bool {
-	if x != nil {
-		return x.Here
-	}
-	return false
-}
-
 func (x *Step) GetProves() bool {
 	if x != nil {
 		return x.Proves
@@ -168,6 +348,27 @@ func (x *Step) GetFound() *Found {
 		return x.Found
 	}
 	return nil
+}
+
+func (x *Step) GetScope() StepScope {
+	if x != nil {
+		return x.Scope
+	}
+	return StepScope_STEP_SCOPE_UNSPECIFIED
+}
+
+func (x *Step) GetState() StepState {
+	if x != nil {
+		return x.State
+	}
+	return StepState_STEP_STATE_UNSPECIFIED
+}
+
+func (x *Step) GetProved() bool {
+	if x != nil {
+		return x.Proved
+	}
+	return false
 }
 
 // Local detection result for a setup step, inspected without network requests.
@@ -402,7 +603,25 @@ type PlanResponse struct {
 	// Indicates that Start returned a run already in progress instead of beginning a new one.
 	Resumed bool `protobuf:"varint,3,opt,name=resumed,proto3" json:"resumed,omitempty"`
 	// Human-readable summary of what the action changed, when it did more than record progress.
-	Said          string `protobuf:"bytes,4,opt,name=said,proto3" json:"said,omitempty"`
+	Said string `protobuf:"bytes,4,opt,name=said,proto3" json:"said,omitempty"`
+	// Selected onboarding path.
+	Way string `protobuf:"bytes,5,opt,name=way,proto3" json:"way,omitempty"`
+	// Step ID to show next, or empty when nothing is waiting.
+	Current string `protobuf:"bytes,6,opt,name=current,proto3" json:"current,omitempty"`
+	// Indicates that setup should open.
+	Due bool `protobuf:"varint,7,opt,name=due,proto3" json:"due,omitempty"`
+	// Indicates that no required step is missing.
+	Ready bool `protobuf:"varint,8,opt,name=ready,proto3" json:"ready,omitempty"`
+	// Indicates that setup finished.
+	Finished bool `protobuf:"varint,9,opt,name=finished,proto3" json:"finished,omitempty"`
+	// Required step IDs that still need configuration.
+	Needs []string `protobuf:"bytes,10,rep,name=needs,proto3" json:"needs,omitempty"`
+	// True if the client runs on the same host as the server.
+	Here bool `protobuf:"varint,11,opt,name=here,proto3" json:"here,omitempty"`
+	// Server state revision token.
+	Revision string `protobuf:"bytes,12,opt,name=revision,proto3" json:"revision,omitempty"`
+	// Path to the backup file created before resetting settings, if any.
+	BackupPath    string `protobuf:"bytes,13,opt,name=backup_path,json=backupPath,proto3" json:"backup_path,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -465,14 +684,75 @@ func (x *PlanResponse) GetSaid() string {
 	return ""
 }
 
+func (x *PlanResponse) GetWay() string {
+	if x != nil {
+		return x.Way
+	}
+	return ""
+}
+
+func (x *PlanResponse) GetCurrent() string {
+	if x != nil {
+		return x.Current
+	}
+	return ""
+}
+
+func (x *PlanResponse) GetDue() bool {
+	if x != nil {
+		return x.Due
+	}
+	return false
+}
+
+func (x *PlanResponse) GetReady() bool {
+	if x != nil {
+		return x.Ready
+	}
+	return false
+}
+
+func (x *PlanResponse) GetFinished() bool {
+	if x != nil {
+		return x.Finished
+	}
+	return false
+}
+
+func (x *PlanResponse) GetNeeds() []string {
+	if x != nil {
+		return x.Needs
+	}
+	return nil
+}
+
+func (x *PlanResponse) GetHere() bool {
+	if x != nil {
+		return x.Here
+	}
+	return false
+}
+
+func (x *PlanResponse) GetRevision() string {
+	if x != nil {
+		return x.Revision
+	}
+	return ""
+}
+
+func (x *PlanResponse) GetBackupPath() string {
+	if x != nil {
+		return x.BackupPath
+	}
+	return ""
+}
+
 type MarkRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Progress action: "view", "skip", "unskip", "gone", "way", "finish", "again", "offered" (the personalization offer was
-	// shown), or "reset" (back up the profile settings file, restore default settings, and restart setup).
-	Mark string `protobuf:"bytes,2,opt,name=mark,proto3" json:"mark,omitempty"`
 	// Target step ID or selected onboarding path.
-	About         string `protobuf:"bytes,3,opt,name=about,proto3" json:"about,omitempty"`
+	About         string     `protobuf:"bytes,3,opt,name=about,proto3" json:"about,omitempty"`
+	Action        MarkAction `protobuf:"varint,4,opt,name=action,proto3,enum=icebath.setup.v1.MarkAction" json:"action,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -514,18 +794,18 @@ func (x *MarkRequest) GetProfile() string {
 	return ""
 }
 
-func (x *MarkRequest) GetMark() string {
-	if x != nil {
-		return x.Mark
-	}
-	return ""
-}
-
 func (x *MarkRequest) GetAbout() string {
 	if x != nil {
 		return x.About
 	}
 	return ""
+}
+
+func (x *MarkRequest) GetAction() MarkAction {
+	if x != nil {
+		return x.Action
+	}
+	return MarkAction_MARK_ACTION_UNSPECIFIED
 }
 
 type ProveRequest struct {
@@ -634,29 +914,27 @@ func (x *ProveResponse) GetSaid() string {
 	return ""
 }
 
-type BlankRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Applies the blank-slate settings when true; previews changes only when false.
-	Apply         bool `protobuf:"varint,2,opt,name=apply,proto3" json:"apply,omitempty"`
+type ResetRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *BlankRequest) Reset() {
-	*x = BlankRequest{}
+func (x *ResetRequest) Reset() {
+	*x = ResetRequest{}
 	mi := &file_icebath_setup_v1_setup_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *BlankRequest) String() string {
+func (x *ResetRequest) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*BlankRequest) ProtoMessage() {}
+func (*ResetRequest) ProtoMessage() {}
 
-func (x *BlankRequest) ProtoReflect() protoreflect.Message {
+func (x *ResetRequest) ProtoReflect() protoreflect.Message {
 	mi := &file_icebath_setup_v1_setup_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -668,38 +946,123 @@ func (x *BlankRequest) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use BlankRequest.ProtoReflect.Descriptor instead.
-func (*BlankRequest) Descriptor() ([]byte, []int) {
+// Deprecated: Use ResetRequest.ProtoReflect.Descriptor instead.
+func (*ResetRequest) Descriptor() ([]byte, []int) {
 	return file_icebath_setup_v1_setup_proto_rawDescGZIP(), []int{8}
 }
 
-func (x *BlankRequest) GetProfile() string {
+func (x *ResetRequest) GetProfile() string {
 	if x != nil {
 		return x.Profile
 	}
 	return ""
 }
 
-func (x *BlankRequest) GetApply() bool {
+type PreviewBlankRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PreviewBlankRequest) Reset() {
+	*x = PreviewBlankRequest{}
+	mi := &file_icebath_setup_v1_setup_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PreviewBlankRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PreviewBlankRequest) ProtoMessage() {}
+
+func (x *PreviewBlankRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_setup_v1_setup_proto_msgTypes[9]
 	if x != nil {
-		return x.Apply
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
 	}
-	return false
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PreviewBlankRequest.ProtoReflect.Descriptor instead.
+func (*PreviewBlankRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_setup_v1_setup_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *PreviewBlankRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+type ApplyBlankRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ApplyBlankRequest) Reset() {
+	*x = ApplyBlankRequest{}
+	mi := &file_icebath_setup_v1_setup_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ApplyBlankRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ApplyBlankRequest) ProtoMessage() {}
+
+func (x *ApplyBlankRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_setup_v1_setup_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ApplyBlankRequest.ProtoReflect.Descriptor instead.
+func (*ApplyBlankRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_setup_v1_setup_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *ApplyBlankRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
 }
 
 type BlankResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Settings affected by the blank-slate preset and whether each is already off.
 	Blanks []*Blanked `protobuf:"bytes,1,rep,name=blanks,proto3" json:"blanks,omitempty"`
-	// Summary of applied changes when apply=true.
-	Said          string `protobuf:"bytes,2,opt,name=said,proto3" json:"said,omitempty"`
+	// Summary of applied changes for ApplyBlank.
+	Said string `protobuf:"bytes,2,opt,name=said,proto3" json:"said,omitempty"`
+	// True if the client runs on the same host as the server.
+	Here bool `protobuf:"varint,3,opt,name=here,proto3" json:"here,omitempty"`
+	// Path to the backup file created before applying the preset, if any.
+	BackupPath    string `protobuf:"bytes,4,opt,name=backup_path,json=backupPath,proto3" json:"backup_path,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *BlankResponse) Reset() {
 	*x = BlankResponse{}
-	mi := &file_icebath_setup_v1_setup_proto_msgTypes[9]
+	mi := &file_icebath_setup_v1_setup_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -711,7 +1074,7 @@ func (x *BlankResponse) String() string {
 func (*BlankResponse) ProtoMessage() {}
 
 func (x *BlankResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_setup_v1_setup_proto_msgTypes[9]
+	mi := &file_icebath_setup_v1_setup_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -724,7 +1087,7 @@ func (x *BlankResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BlankResponse.ProtoReflect.Descriptor instead.
 func (*BlankResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_setup_v1_setup_proto_rawDescGZIP(), []int{9}
+	return file_icebath_setup_v1_setup_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *BlankResponse) GetBlanks() []*Blanked {
@@ -741,6 +1104,20 @@ func (x *BlankResponse) GetSaid() string {
 	return ""
 }
 
+func (x *BlankResponse) GetHere() bool {
+	if x != nil {
+		return x.Here
+	}
+	return false
+}
+
+func (x *BlankResponse) GetBackupPath() string {
+	if x != nil {
+		return x.BackupPath
+	}
+	return ""
+}
+
 type StateRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Target profile name; defaults to the calling window's profile if empty.
@@ -751,7 +1128,7 @@ type StateRequest struct {
 
 func (x *StateRequest) Reset() {
 	*x = StateRequest{}
-	mi := &file_icebath_setup_v1_setup_proto_msgTypes[10]
+	mi := &file_icebath_setup_v1_setup_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -763,7 +1140,7 @@ func (x *StateRequest) String() string {
 func (*StateRequest) ProtoMessage() {}
 
 func (x *StateRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_setup_v1_setup_proto_msgTypes[10]
+	mi := &file_icebath_setup_v1_setup_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -776,7 +1153,7 @@ func (x *StateRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StateRequest.ProtoReflect.Descriptor instead.
 func (*StateRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_setup_v1_setup_proto_rawDescGZIP(), []int{10}
+	return file_icebath_setup_v1_setup_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *StateRequest) GetProfile() string {
@@ -796,7 +1173,7 @@ type StateResponse struct {
 	// Indicates that no required step is missing, so the agent can reply.
 	Ready bool `protobuf:"varint,3,opt,name=ready,proto3" json:"ready,omitempty"`
 	// Indicates that the calling window proved it is the desktop app on this machine.
-	Local bool `protobuf:"varint,4,opt,name=local,proto3" json:"local,omitempty"`
+	DesktopLocal bool `protobuf:"varint,4,opt,name=desktop_local,json=desktopLocal,proto3" json:"desktop_local,omitempty"`
 	// Step ID the run should show next, or empty when nothing is waiting.
 	Current string `protobuf:"bytes,5,opt,name=current,proto3" json:"current,omitempty"`
 	// Selected setup mode.
@@ -804,14 +1181,18 @@ type StateResponse struct {
 	Started  *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=started,proto3" json:"started,omitempty"`
 	Finished *timestamppb.Timestamp `protobuf:"bytes,8,opt,name=finished,proto3" json:"finished,omitempty"`
 	// Set on a Watch message when a run just ended: "finished", "skipped", or "replaced".
-	Ended         string `protobuf:"bytes,9,opt,name=ended,proto3" json:"ended,omitempty"`
+	Ended string `protobuf:"bytes,9,opt,name=ended,proto3" json:"ended,omitempty"`
+	// True if the client runs on the same host as the server.
+	Here bool `protobuf:"varint,10,opt,name=here,proto3" json:"here,omitempty"`
+	// Server state revision token.
+	Revision      string `protobuf:"bytes,11,opt,name=revision,proto3" json:"revision,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *StateResponse) Reset() {
 	*x = StateResponse{}
-	mi := &file_icebath_setup_v1_setup_proto_msgTypes[11]
+	mi := &file_icebath_setup_v1_setup_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -823,7 +1204,7 @@ func (x *StateResponse) String() string {
 func (*StateResponse) ProtoMessage() {}
 
 func (x *StateResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_setup_v1_setup_proto_msgTypes[11]
+	mi := &file_icebath_setup_v1_setup_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -836,7 +1217,7 @@ func (x *StateResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StateResponse.ProtoReflect.Descriptor instead.
 func (*StateResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_setup_v1_setup_proto_rawDescGZIP(), []int{11}
+	return file_icebath_setup_v1_setup_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *StateResponse) GetProfile() string {
@@ -860,9 +1241,9 @@ func (x *StateResponse) GetReady() bool {
 	return false
 }
 
-func (x *StateResponse) GetLocal() bool {
+func (x *StateResponse) GetDesktopLocal() bool {
 	if x != nil {
-		return x.Local
+		return x.DesktopLocal
 	}
 	return false
 }
@@ -902,6 +1283,20 @@ func (x *StateResponse) GetEnded() string {
 	return ""
 }
 
+func (x *StateResponse) GetHere() bool {
+	if x != nil {
+		return x.Here
+	}
+	return false
+}
+
+func (x *StateResponse) GetRevision() string {
+	if x != nil {
+		return x.Revision
+	}
+	return ""
+}
+
 type StartRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
@@ -917,7 +1312,7 @@ type StartRequest struct {
 
 func (x *StartRequest) Reset() {
 	*x = StartRequest{}
-	mi := &file_icebath_setup_v1_setup_proto_msgTypes[12]
+	mi := &file_icebath_setup_v1_setup_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -929,7 +1324,7 @@ func (x *StartRequest) String() string {
 func (*StartRequest) ProtoMessage() {}
 
 func (x *StartRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_setup_v1_setup_proto_msgTypes[12]
+	mi := &file_icebath_setup_v1_setup_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -942,7 +1337,7 @@ func (x *StartRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StartRequest.ProtoReflect.Descriptor instead.
 func (*StartRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_setup_v1_setup_proto_rawDescGZIP(), []int{12}
+	return file_icebath_setup_v1_setup_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *StartRequest) GetProfile() string {
@@ -982,7 +1377,7 @@ type SkipRequest struct {
 
 func (x *SkipRequest) Reset() {
 	*x = SkipRequest{}
-	mi := &file_icebath_setup_v1_setup_proto_msgTypes[13]
+	mi := &file_icebath_setup_v1_setup_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -994,7 +1389,7 @@ func (x *SkipRequest) String() string {
 func (*SkipRequest) ProtoMessage() {}
 
 func (x *SkipRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_setup_v1_setup_proto_msgTypes[13]
+	mi := &file_icebath_setup_v1_setup_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1007,7 +1402,7 @@ func (x *SkipRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SkipRequest.ProtoReflect.Descriptor instead.
 func (*SkipRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_setup_v1_setup_proto_rawDescGZIP(), []int{13}
+	return file_icebath_setup_v1_setup_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *SkipRequest) GetProfile() string {
@@ -1020,16 +1415,15 @@ func (x *SkipRequest) GetProfile() string {
 type SkipResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Indicates that a run was open and is now ended.
-	Skipped       bool      `protobuf:"varint,1,opt,name=skipped,proto3" json:"skipped,omitempty"`
-	Steps         []*Step   `protobuf:"bytes,2,rep,name=steps,proto3" json:"steps,omitempty"`
-	Progress      *Progress `protobuf:"bytes,3,opt,name=progress,proto3" json:"progress,omitempty"`
+	Skipped       bool          `protobuf:"varint,1,opt,name=skipped,proto3" json:"skipped,omitempty"`
+	Plan          *PlanResponse `protobuf:"bytes,4,opt,name=plan,proto3" json:"plan,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *SkipResponse) Reset() {
 	*x = SkipResponse{}
-	mi := &file_icebath_setup_v1_setup_proto_msgTypes[14]
+	mi := &file_icebath_setup_v1_setup_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1041,7 +1435,7 @@ func (x *SkipResponse) String() string {
 func (*SkipResponse) ProtoMessage() {}
 
 func (x *SkipResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_setup_v1_setup_proto_msgTypes[14]
+	mi := &file_icebath_setup_v1_setup_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1054,7 +1448,7 @@ func (x *SkipResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SkipResponse.ProtoReflect.Descriptor instead.
 func (*SkipResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_setup_v1_setup_proto_rawDescGZIP(), []int{14}
+	return file_icebath_setup_v1_setup_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *SkipResponse) GetSkipped() bool {
@@ -1064,16 +1458,9 @@ func (x *SkipResponse) GetSkipped() bool {
 	return false
 }
 
-func (x *SkipResponse) GetSteps() []*Step {
+func (x *SkipResponse) GetPlan() *PlanResponse {
 	if x != nil {
-		return x.Steps
-	}
-	return nil
-}
-
-func (x *SkipResponse) GetProgress() *Progress {
-	if x != nil {
-		return x.Progress
+		return x.Plan
 	}
 	return nil
 }
@@ -1087,7 +1474,7 @@ type WatchRequest struct {
 
 func (x *WatchRequest) Reset() {
 	*x = WatchRequest{}
-	mi := &file_icebath_setup_v1_setup_proto_msgTypes[15]
+	mi := &file_icebath_setup_v1_setup_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1099,7 +1486,7 @@ func (x *WatchRequest) String() string {
 func (*WatchRequest) ProtoMessage() {}
 
 func (x *WatchRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_setup_v1_setup_proto_msgTypes[15]
+	mi := &file_icebath_setup_v1_setup_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1112,7 +1499,7 @@ func (x *WatchRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WatchRequest.ProtoReflect.Descriptor instead.
 func (*WatchRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_setup_v1_setup_proto_rawDescGZIP(), []int{15}
+	return file_icebath_setup_v1_setup_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *WatchRequest) GetProfile() string {
@@ -1132,14 +1519,16 @@ type Blanked struct {
 	// Target state phrase, such as "off".
 	Said string `protobuf:"bytes,3,opt,name=said,proto3" json:"said,omitempty"`
 	// Indicates whether the setting already has this target value.
-	Already       bool `protobuf:"varint,4,opt,name=already,proto3" json:"already,omitempty"`
+	Already bool `protobuf:"varint,4,opt,name=already,proto3" json:"already,omitempty"`
+	// Step ID associated with this setting.
+	Id            string `protobuf:"bytes,5,opt,name=id,proto3" json:"id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Blanked) Reset() {
 	*x = Blanked{}
-	mi := &file_icebath_setup_v1_setup_proto_msgTypes[16]
+	mi := &file_icebath_setup_v1_setup_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1151,7 +1540,7 @@ func (x *Blanked) String() string {
 func (*Blanked) ProtoMessage() {}
 
 func (x *Blanked) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_setup_v1_setup_proto_msgTypes[16]
+	mi := &file_icebath_setup_v1_setup_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1164,7 +1553,7 @@ func (x *Blanked) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Blanked.ProtoReflect.Descriptor instead.
 func (*Blanked) Descriptor() ([]byte, []int) {
-	return file_icebath_setup_v1_setup_proto_rawDescGZIP(), []int{16}
+	return file_icebath_setup_v1_setup_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *Blanked) GetKey() string {
@@ -1195,11 +1584,18 @@ func (x *Blanked) GetAlready() bool {
 	return false
 }
 
+func (x *Blanked) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
 var File_icebath_setup_v1_setup_proto protoreflect.FileDescriptor
 
 const file_icebath_setup_v1_setup_proto_rawDesc = "" +
 	"\n" +
-	"\x1cicebath/setup/v1/setup.proto\x12\x10icebath.setup.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xb9\x02\n" +
+	"\x1cicebath/setup/v1/setup.proto\x12\x10icebath.setup.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xaf\x03\n" +
 	"\x04Step\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x14\n" +
 	"\x05title\x18\x02 \x01(\tR\x05title\x12\x14\n" +
@@ -1211,10 +1607,12 @@ const file_icebath_setup_v1_setup_proto_rawDesc = "" +
 	"\asetting\x18\b \x01(\tR\asetting\x12\x12\n" +
 	"\x04area\x18\t \x01(\tR\x04area\x12\x14\n" +
 	"\x05slash\x18\n" +
-	" \x01(\tR\x05slash\x12\x12\n" +
-	"\x04here\x18\v \x01(\bR\x04here\x12\x16\n" +
+	" \x01(\tR\x05slash\x12\x16\n" +
 	"\x06proves\x18\f \x01(\bR\x06proves\x12-\n" +
-	"\x05found\x18\r \x01(\v2\x17.icebath.setup.v1.FoundR\x05found\"u\n" +
+	"\x05found\x18\r \x01(\v2\x17.icebath.setup.v1.FoundR\x05found\x121\n" +
+	"\x05scope\x18\x0e \x01(\x0e2\x1b.icebath.setup.v1.StepScopeR\x05scope\x121\n" +
+	"\x05state\x18\x0f \x01(\x0e2\x1b.icebath.setup.v1.StepStateR\x05state\x12\x16\n" +
+	"\x06proved\x18\x10 \x01(\bR\x06provedJ\x04\b\v\x10\fR\x04here\"u\n" +
 	"\x05Found\x12\x12\n" +
 	"\x04done\x18\x01 \x01(\bR\x04done\x12\x14\n" +
 	"\x05lacks\x18\x02 \x01(\bR\x05lacks\x12\x16\n" +
@@ -1230,63 +1628,108 @@ const file_icebath_setup_v1_setup_proto_rawDesc = "" +
 	"\astarted\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\astarted\x126\n" +
 	"\bfinished\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\bfinished\"'\n" +
 	"\vPlanRequest\x12\x18\n" +
-	"\aprofile\x18\x01 \x01(\tR\aprofile\"\xa2\x01\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\"\xf9\x02\n" +
 	"\fPlanResponse\x12,\n" +
 	"\x05steps\x18\x01 \x03(\v2\x16.icebath.setup.v1.StepR\x05steps\x126\n" +
 	"\bprogress\x18\x02 \x01(\v2\x1a.icebath.setup.v1.ProgressR\bprogress\x12\x18\n" +
 	"\aresumed\x18\x03 \x01(\bR\aresumed\x12\x12\n" +
-	"\x04said\x18\x04 \x01(\tR\x04said\"Q\n" +
+	"\x04said\x18\x04 \x01(\tR\x04said\x12\x10\n" +
+	"\x03way\x18\x05 \x01(\tR\x03way\x12\x18\n" +
+	"\acurrent\x18\x06 \x01(\tR\acurrent\x12\x10\n" +
+	"\x03due\x18\a \x01(\bR\x03due\x12\x14\n" +
+	"\x05ready\x18\b \x01(\bR\x05ready\x12\x1a\n" +
+	"\bfinished\x18\t \x01(\bR\bfinished\x12\x14\n" +
+	"\x05needs\x18\n" +
+	" \x03(\tR\x05needs\x12\x12\n" +
+	"\x04here\x18\v \x01(\bR\x04here\x12\x1a\n" +
+	"\brevision\x18\f \x01(\tR\brevision\x12\x1f\n" +
+	"\vbackup_path\x18\r \x01(\tR\n" +
+	"backupPath\"\x7f\n" +
 	"\vMarkRequest\x12\x18\n" +
-	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
-	"\x04mark\x18\x02 \x01(\tR\x04mark\x12\x14\n" +
-	"\x05about\x18\x03 \x01(\tR\x05about\"<\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x14\n" +
+	"\x05about\x18\x03 \x01(\tR\x05about\x124\n" +
+	"\x06action\x18\x04 \x01(\x0e2\x1c.icebath.setup.v1.MarkActionR\x06actionJ\x04\b\x02\x10\x03R\x04mark\"<\n" +
 	"\fProveRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
 	"\x04step\x18\x02 \x01(\tR\x04step\";\n" +
 	"\rProveResponse\x12\x16\n" +
 	"\x06worked\x18\x01 \x01(\bR\x06worked\x12\x12\n" +
-	"\x04said\x18\x02 \x01(\tR\x04said\">\n" +
-	"\fBlankRequest\x12\x18\n" +
-	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x14\n" +
-	"\x05apply\x18\x02 \x01(\bR\x05apply\"V\n" +
+	"\x04said\x18\x02 \x01(\tR\x04said\"(\n" +
+	"\fResetRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\"/\n" +
+	"\x13PreviewBlankRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\"-\n" +
+	"\x11ApplyBlankRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\"\x8b\x01\n" +
 	"\rBlankResponse\x121\n" +
 	"\x06blanks\x18\x01 \x03(\v2\x19.icebath.setup.v1.BlankedR\x06blanks\x12\x12\n" +
-	"\x04said\x18\x02 \x01(\tR\x04said\"(\n" +
+	"\x04said\x18\x02 \x01(\tR\x04said\x12\x12\n" +
+	"\x04here\x18\x03 \x01(\bR\x04here\x12\x1f\n" +
+	"\vbackup_path\x18\x04 \x01(\tR\n" +
+	"backupPath\"(\n" +
 	"\fStateRequest\x12\x18\n" +
-	"\aprofile\x18\x01 \x01(\tR\aprofile\"\x97\x02\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\"\xd6\x02\n" +
 	"\rStateResponse\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x10\n" +
 	"\x03due\x18\x02 \x01(\bR\x03due\x12\x14\n" +
-	"\x05ready\x18\x03 \x01(\bR\x05ready\x12\x14\n" +
-	"\x05local\x18\x04 \x01(\bR\x05local\x12\x18\n" +
+	"\x05ready\x18\x03 \x01(\bR\x05ready\x12#\n" +
+	"\rdesktop_local\x18\x04 \x01(\bR\fdesktopLocal\x12\x18\n" +
 	"\acurrent\x18\x05 \x01(\tR\acurrent\x12\x10\n" +
 	"\x03way\x18\x06 \x01(\tR\x03way\x124\n" +
 	"\astarted\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\astarted\x126\n" +
 	"\bfinished\x18\b \x01(\v2\x1a.google.protobuf.TimestampR\bfinished\x12\x14\n" +
-	"\x05ended\x18\t \x01(\tR\x05ended\"s\n" +
+	"\x05ended\x18\t \x01(\tR\x05ended\x12\x12\n" +
+	"\x04here\x18\n" +
+	" \x01(\bR\x04here\x12\x1a\n" +
+	"\brevision\x18\v \x01(\tR\brevision\"s\n" +
 	"\fStartRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12!\n" +
 	"\ffresh_launch\x18\x02 \x01(\bR\vfreshLaunch\x12\x14\n" +
 	"\x05rerun\x18\x03 \x01(\bR\x05rerun\x12\x10\n" +
 	"\x03way\x18\x04 \x01(\tR\x03way\"'\n" +
 	"\vSkipRequest\x12\x18\n" +
-	"\aprofile\x18\x01 \x01(\tR\aprofile\"\x8e\x01\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\"y\n" +
 	"\fSkipResponse\x12\x18\n" +
-	"\askipped\x18\x01 \x01(\bR\askipped\x12,\n" +
-	"\x05steps\x18\x02 \x03(\v2\x16.icebath.setup.v1.StepR\x05steps\x126\n" +
-	"\bprogress\x18\x03 \x01(\v2\x1a.icebath.setup.v1.ProgressR\bprogress\"(\n" +
+	"\askipped\x18\x01 \x01(\bR\askipped\x122\n" +
+	"\x04plan\x18\x04 \x01(\v2\x1e.icebath.setup.v1.PlanResponseR\x04planJ\x04\b\x02\x10\x03J\x04\b\x03\x10\x04R\x05stepsR\bprogress\"(\n" +
 	"\fWatchRequest\x12\x18\n" +
-	"\aprofile\x18\x01 \x01(\tR\aprofile\"_\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\"o\n" +
 	"\aBlanked\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05title\x18\x02 \x01(\tR\x05title\x12\x12\n" +
 	"\x04said\x18\x03 \x01(\tR\x04said\x12\x18\n" +
-	"\aalready\x18\x04 \x01(\bR\aalready2\xd6\x04\n" +
+	"\aalready\x18\x04 \x01(\bR\aalready\x12\x0e\n" +
+	"\x02id\x18\x05 \x01(\tR\x02id*T\n" +
+	"\tStepScope\x12\x1a\n" +
+	"\x16STEP_SCOPE_UNSPECIFIED\x10\x00\x12\x16\n" +
+	"\x12STEP_SCOPE_PROFILE\x10\x01\x12\x13\n" +
+	"\x0fSTEP_SCOPE_HOST\x10\x02*\x94\x01\n" +
+	"\tStepState\x12\x1a\n" +
+	"\x16STEP_STATE_UNSPECIFIED\x10\x00\x12\x15\n" +
+	"\x11STEP_STATE_HIDDEN\x10\x01\x12\x13\n" +
+	"\x0fSTEP_STATE_DONE\x10\x02\x12\x13\n" +
+	"\x0fSTEP_STATE_GONE\x10\x03\x12\x16\n" +
+	"\x12STEP_STATE_SKIPPED\x10\x04\x12\x12\n" +
+	"\x0eSTEP_STATE_DUE\x10\x05*\xe0\x01\n" +
+	"\n" +
+	"MarkAction\x12\x1b\n" +
+	"\x17MARK_ACTION_UNSPECIFIED\x10\x00\x12\x14\n" +
+	"\x10MARK_ACTION_VIEW\x10\x01\x12\x14\n" +
+	"\x10MARK_ACTION_SKIP\x10\x02\x12\x16\n" +
+	"\x12MARK_ACTION_UNSKIP\x10\x03\x12\x14\n" +
+	"\x10MARK_ACTION_GONE\x10\x04\x12\x13\n" +
+	"\x0fMARK_ACTION_WAY\x10\x05\x12\x16\n" +
+	"\x12MARK_ACTION_FINISH\x10\x06\x12\x15\n" +
+	"\x11MARK_ACTION_AGAIN\x10\a\x12\x17\n" +
+	"\x13MARK_ACTION_OFFERED\x10\b2\x81\x06\n" +
 	"\fSetupService\x12E\n" +
 	"\x04Plan\x12\x1d.icebath.setup.v1.PlanRequest\x1a\x1e.icebath.setup.v1.PlanResponse\x12E\n" +
 	"\x04Mark\x12\x1d.icebath.setup.v1.MarkRequest\x1a\x1e.icebath.setup.v1.PlanResponse\x12H\n" +
-	"\x05Prove\x12\x1e.icebath.setup.v1.ProveRequest\x1a\x1f.icebath.setup.v1.ProveResponse\x12H\n" +
-	"\x05Blank\x12\x1e.icebath.setup.v1.BlankRequest\x1a\x1f.icebath.setup.v1.BlankResponse\x12H\n" +
+	"\x05Prove\x12\x1e.icebath.setup.v1.ProveRequest\x1a\x1f.icebath.setup.v1.ProveResponse\x12G\n" +
+	"\x05Reset\x12\x1e.icebath.setup.v1.ResetRequest\x1a\x1e.icebath.setup.v1.PlanResponse\x12V\n" +
+	"\fPreviewBlank\x12%.icebath.setup.v1.PreviewBlankRequest\x1a\x1f.icebath.setup.v1.BlankResponse\x12R\n" +
+	"\n" +
+	"ApplyBlank\x12#.icebath.setup.v1.ApplyBlankRequest\x1a\x1f.icebath.setup.v1.BlankResponse\x12H\n" +
 	"\x05State\x12\x1e.icebath.setup.v1.StateRequest\x1a\x1f.icebath.setup.v1.StateResponse\x12G\n" +
 	"\x05Start\x12\x1e.icebath.setup.v1.StartRequest\x1a\x1e.icebath.setup.v1.PlanResponse\x12E\n" +
 	"\x04Skip\x12\x1d.icebath.setup.v1.SkipRequest\x1a\x1e.icebath.setup.v1.SkipResponse\x12J\n" +
@@ -1306,59 +1749,71 @@ func file_icebath_setup_v1_setup_proto_rawDescGZIP() []byte {
 	return file_icebath_setup_v1_setup_proto_rawDescData
 }
 
-var file_icebath_setup_v1_setup_proto_msgTypes = make([]protoimpl.MessageInfo, 17)
+var file_icebath_setup_v1_setup_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
+var file_icebath_setup_v1_setup_proto_msgTypes = make([]protoimpl.MessageInfo, 19)
 var file_icebath_setup_v1_setup_proto_goTypes = []any{
-	(*Step)(nil),                  // 0: icebath.setup.v1.Step
-	(*Found)(nil),                 // 1: icebath.setup.v1.Found
-	(*Progress)(nil),              // 2: icebath.setup.v1.Progress
-	(*PlanRequest)(nil),           // 3: icebath.setup.v1.PlanRequest
-	(*PlanResponse)(nil),          // 4: icebath.setup.v1.PlanResponse
-	(*MarkRequest)(nil),           // 5: icebath.setup.v1.MarkRequest
-	(*ProveRequest)(nil),          // 6: icebath.setup.v1.ProveRequest
-	(*ProveResponse)(nil),         // 7: icebath.setup.v1.ProveResponse
-	(*BlankRequest)(nil),          // 8: icebath.setup.v1.BlankRequest
-	(*BlankResponse)(nil),         // 9: icebath.setup.v1.BlankResponse
-	(*StateRequest)(nil),          // 10: icebath.setup.v1.StateRequest
-	(*StateResponse)(nil),         // 11: icebath.setup.v1.StateResponse
-	(*StartRequest)(nil),          // 12: icebath.setup.v1.StartRequest
-	(*SkipRequest)(nil),           // 13: icebath.setup.v1.SkipRequest
-	(*SkipResponse)(nil),          // 14: icebath.setup.v1.SkipResponse
-	(*WatchRequest)(nil),          // 15: icebath.setup.v1.WatchRequest
-	(*Blanked)(nil),               // 16: icebath.setup.v1.Blanked
-	(*timestamppb.Timestamp)(nil), // 17: google.protobuf.Timestamp
+	(StepScope)(0),                // 0: icebath.setup.v1.StepScope
+	(StepState)(0),                // 1: icebath.setup.v1.StepState
+	(MarkAction)(0),               // 2: icebath.setup.v1.MarkAction
+	(*Step)(nil),                  // 3: icebath.setup.v1.Step
+	(*Found)(nil),                 // 4: icebath.setup.v1.Found
+	(*Progress)(nil),              // 5: icebath.setup.v1.Progress
+	(*PlanRequest)(nil),           // 6: icebath.setup.v1.PlanRequest
+	(*PlanResponse)(nil),          // 7: icebath.setup.v1.PlanResponse
+	(*MarkRequest)(nil),           // 8: icebath.setup.v1.MarkRequest
+	(*ProveRequest)(nil),          // 9: icebath.setup.v1.ProveRequest
+	(*ProveResponse)(nil),         // 10: icebath.setup.v1.ProveResponse
+	(*ResetRequest)(nil),          // 11: icebath.setup.v1.ResetRequest
+	(*PreviewBlankRequest)(nil),   // 12: icebath.setup.v1.PreviewBlankRequest
+	(*ApplyBlankRequest)(nil),     // 13: icebath.setup.v1.ApplyBlankRequest
+	(*BlankResponse)(nil),         // 14: icebath.setup.v1.BlankResponse
+	(*StateRequest)(nil),          // 15: icebath.setup.v1.StateRequest
+	(*StateResponse)(nil),         // 16: icebath.setup.v1.StateResponse
+	(*StartRequest)(nil),          // 17: icebath.setup.v1.StartRequest
+	(*SkipRequest)(nil),           // 18: icebath.setup.v1.SkipRequest
+	(*SkipResponse)(nil),          // 19: icebath.setup.v1.SkipResponse
+	(*WatchRequest)(nil),          // 20: icebath.setup.v1.WatchRequest
+	(*Blanked)(nil),               // 21: icebath.setup.v1.Blanked
+	(*timestamppb.Timestamp)(nil), // 22: google.protobuf.Timestamp
 }
 var file_icebath_setup_v1_setup_proto_depIdxs = []int32{
-	1,  // 0: icebath.setup.v1.Step.found:type_name -> icebath.setup.v1.Found
-	17, // 1: icebath.setup.v1.Progress.started:type_name -> google.protobuf.Timestamp
-	17, // 2: icebath.setup.v1.Progress.finished:type_name -> google.protobuf.Timestamp
-	0,  // 3: icebath.setup.v1.PlanResponse.steps:type_name -> icebath.setup.v1.Step
-	2,  // 4: icebath.setup.v1.PlanResponse.progress:type_name -> icebath.setup.v1.Progress
-	16, // 5: icebath.setup.v1.BlankResponse.blanks:type_name -> icebath.setup.v1.Blanked
-	17, // 6: icebath.setup.v1.StateResponse.started:type_name -> google.protobuf.Timestamp
-	17, // 7: icebath.setup.v1.StateResponse.finished:type_name -> google.protobuf.Timestamp
-	0,  // 8: icebath.setup.v1.SkipResponse.steps:type_name -> icebath.setup.v1.Step
-	2,  // 9: icebath.setup.v1.SkipResponse.progress:type_name -> icebath.setup.v1.Progress
-	3,  // 10: icebath.setup.v1.SetupService.Plan:input_type -> icebath.setup.v1.PlanRequest
-	5,  // 11: icebath.setup.v1.SetupService.Mark:input_type -> icebath.setup.v1.MarkRequest
-	6,  // 12: icebath.setup.v1.SetupService.Prove:input_type -> icebath.setup.v1.ProveRequest
-	8,  // 13: icebath.setup.v1.SetupService.Blank:input_type -> icebath.setup.v1.BlankRequest
-	10, // 14: icebath.setup.v1.SetupService.State:input_type -> icebath.setup.v1.StateRequest
-	12, // 15: icebath.setup.v1.SetupService.Start:input_type -> icebath.setup.v1.StartRequest
-	13, // 16: icebath.setup.v1.SetupService.Skip:input_type -> icebath.setup.v1.SkipRequest
-	15, // 17: icebath.setup.v1.SetupService.Watch:input_type -> icebath.setup.v1.WatchRequest
-	4,  // 18: icebath.setup.v1.SetupService.Plan:output_type -> icebath.setup.v1.PlanResponse
-	4,  // 19: icebath.setup.v1.SetupService.Mark:output_type -> icebath.setup.v1.PlanResponse
-	7,  // 20: icebath.setup.v1.SetupService.Prove:output_type -> icebath.setup.v1.ProveResponse
-	9,  // 21: icebath.setup.v1.SetupService.Blank:output_type -> icebath.setup.v1.BlankResponse
-	11, // 22: icebath.setup.v1.SetupService.State:output_type -> icebath.setup.v1.StateResponse
-	4,  // 23: icebath.setup.v1.SetupService.Start:output_type -> icebath.setup.v1.PlanResponse
-	14, // 24: icebath.setup.v1.SetupService.Skip:output_type -> icebath.setup.v1.SkipResponse
-	11, // 25: icebath.setup.v1.SetupService.Watch:output_type -> icebath.setup.v1.StateResponse
-	18, // [18:26] is the sub-list for method output_type
-	10, // [10:18] is the sub-list for method input_type
-	10, // [10:10] is the sub-list for extension type_name
-	10, // [10:10] is the sub-list for extension extendee
-	0,  // [0:10] is the sub-list for field type_name
+	4,  // 0: icebath.setup.v1.Step.found:type_name -> icebath.setup.v1.Found
+	0,  // 1: icebath.setup.v1.Step.scope:type_name -> icebath.setup.v1.StepScope
+	1,  // 2: icebath.setup.v1.Step.state:type_name -> icebath.setup.v1.StepState
+	22, // 3: icebath.setup.v1.Progress.started:type_name -> google.protobuf.Timestamp
+	22, // 4: icebath.setup.v1.Progress.finished:type_name -> google.protobuf.Timestamp
+	3,  // 5: icebath.setup.v1.PlanResponse.steps:type_name -> icebath.setup.v1.Step
+	5,  // 6: icebath.setup.v1.PlanResponse.progress:type_name -> icebath.setup.v1.Progress
+	2,  // 7: icebath.setup.v1.MarkRequest.action:type_name -> icebath.setup.v1.MarkAction
+	21, // 8: icebath.setup.v1.BlankResponse.blanks:type_name -> icebath.setup.v1.Blanked
+	22, // 9: icebath.setup.v1.StateResponse.started:type_name -> google.protobuf.Timestamp
+	22, // 10: icebath.setup.v1.StateResponse.finished:type_name -> google.protobuf.Timestamp
+	7,  // 11: icebath.setup.v1.SkipResponse.plan:type_name -> icebath.setup.v1.PlanResponse
+	6,  // 12: icebath.setup.v1.SetupService.Plan:input_type -> icebath.setup.v1.PlanRequest
+	8,  // 13: icebath.setup.v1.SetupService.Mark:input_type -> icebath.setup.v1.MarkRequest
+	9,  // 14: icebath.setup.v1.SetupService.Prove:input_type -> icebath.setup.v1.ProveRequest
+	11, // 15: icebath.setup.v1.SetupService.Reset:input_type -> icebath.setup.v1.ResetRequest
+	12, // 16: icebath.setup.v1.SetupService.PreviewBlank:input_type -> icebath.setup.v1.PreviewBlankRequest
+	13, // 17: icebath.setup.v1.SetupService.ApplyBlank:input_type -> icebath.setup.v1.ApplyBlankRequest
+	15, // 18: icebath.setup.v1.SetupService.State:input_type -> icebath.setup.v1.StateRequest
+	17, // 19: icebath.setup.v1.SetupService.Start:input_type -> icebath.setup.v1.StartRequest
+	18, // 20: icebath.setup.v1.SetupService.Skip:input_type -> icebath.setup.v1.SkipRequest
+	20, // 21: icebath.setup.v1.SetupService.Watch:input_type -> icebath.setup.v1.WatchRequest
+	7,  // 22: icebath.setup.v1.SetupService.Plan:output_type -> icebath.setup.v1.PlanResponse
+	7,  // 23: icebath.setup.v1.SetupService.Mark:output_type -> icebath.setup.v1.PlanResponse
+	10, // 24: icebath.setup.v1.SetupService.Prove:output_type -> icebath.setup.v1.ProveResponse
+	7,  // 25: icebath.setup.v1.SetupService.Reset:output_type -> icebath.setup.v1.PlanResponse
+	14, // 26: icebath.setup.v1.SetupService.PreviewBlank:output_type -> icebath.setup.v1.BlankResponse
+	14, // 27: icebath.setup.v1.SetupService.ApplyBlank:output_type -> icebath.setup.v1.BlankResponse
+	16, // 28: icebath.setup.v1.SetupService.State:output_type -> icebath.setup.v1.StateResponse
+	7,  // 29: icebath.setup.v1.SetupService.Start:output_type -> icebath.setup.v1.PlanResponse
+	19, // 30: icebath.setup.v1.SetupService.Skip:output_type -> icebath.setup.v1.SkipResponse
+	16, // 31: icebath.setup.v1.SetupService.Watch:output_type -> icebath.setup.v1.StateResponse
+	22, // [22:32] is the sub-list for method output_type
+	12, // [12:22] is the sub-list for method input_type
+	12, // [12:12] is the sub-list for extension type_name
+	12, // [12:12] is the sub-list for extension extendee
+	0,  // [0:12] is the sub-list for field type_name
 }
 
 func init() { file_icebath_setup_v1_setup_proto_init() }
@@ -1371,13 +1826,14 @@ func file_icebath_setup_v1_setup_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_icebath_setup_v1_setup_proto_rawDesc), len(file_icebath_setup_v1_setup_proto_rawDesc)),
-			NumEnums:      0,
-			NumMessages:   17,
+			NumEnums:      3,
+			NumMessages:   19,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
 		GoTypes:           file_icebath_setup_v1_setup_proto_goTypes,
 		DependencyIndexes: file_icebath_setup_v1_setup_proto_depIdxs,
+		EnumInfos:         file_icebath_setup_v1_setup_proto_enumTypes,
 		MessageInfos:      file_icebath_setup_v1_setup_proto_msgTypes,
 	}.Build()
 	File_icebath_setup_v1_setup_proto = out.File

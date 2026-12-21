@@ -48,7 +48,6 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/projects"
 	"github.com/nickheyer/icebath/v2/internal/prompt"
 	"github.com/nickheyer/icebath/v2/internal/provider"
-	providercli "github.com/nickheyer/icebath/v2/internal/provider/cli"
 	"github.com/nickheyer/icebath/v2/internal/proxy"
 	"github.com/nickheyer/icebath/v2/internal/references"
 	"github.com/nickheyer/icebath/v2/internal/runner"
@@ -120,6 +119,9 @@ type Program struct {
 	runMu       sync.Mutex
 	ending      context.CancelCauseFunc
 	pendingMove *Rejoin
+	// waitDoctorWindow and waitStatusWindow wait for in-process window ask streams to register.
+	waitDoctorWindow func(ctx context.Context, window string) error
+	waitStatusWindow func(ctx context.Context, window string) error
 
 	storing atomic.Bool
 	// attached is set while the terminal uses the server of this settings folder on this machine rather than its built-in server
@@ -150,7 +152,6 @@ type Program struct {
 	st  *state.State
 	c   *cli.CLI
 	p   *provider.Provider
-	si  *providercli.SignIns
 	t   *transport.Transport
 	cr  *credentials.Credentials
 	m   *models.Models

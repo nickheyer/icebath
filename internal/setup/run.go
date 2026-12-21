@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -42,17 +43,52 @@ type State struct {
 	Way     string
 	// Started and Finished are when the run started and finished, zero when not reached.
 	Started, Finished time.Time
+	// Revision is a deterministic digest of progress and visible step states.
+	Revision string
 }
 
-// Change tells listeners that a profile's first-run state may have moved. An empty Profile means every profile may have moved, as a
-// settings change can. Ended names how a run ended when one did.
+// Change notifies listeners that first-run state may have moved. An empty Profile covers all profiles.
+// Ended names how a run ended when one did. Window limits desktop-local notifications to one window when set.
 type Change struct {
-	Profile, Ended string
+	Profile, Ended, Window string
 }
 
 // listener is one Listen subscription.
 type listener struct {
 	fn func(Change)
+}
+
+// watcher records an active Watch stream for a profile and window.
+type watcher struct {
+	profile, window string
+}
+
+// Watching registers window as actively watching profile's first-run state until the returned function is called.
+func (s *Setup) Watching(profile, window string) (stop func()) {
+	w := &watcher{profile: profile, window: window}
+	s.lmu.Lock()
+	if s.watchers == nil {
+		s.watchers = map[*watcher]struct{}{}
+	}
+	s.watchers[w] = struct{}{}
+	s.lmu.Unlock()
+	return sync.OnceFunc(func() {
+		s.lmu.Lock()
+		delete(s.watchers, w)
+		s.lmu.Unlock()
+	})
+}
+
+// hasOtherWatcher reports whether another active Watch stream is open for profile.
+func (s *Setup) hasOtherWatcher(profile, window string) bool {
+	s.lmu.Lock()
+	defer s.lmu.Unlock()
+	for w := range s.watchers {
+		if w.profile == profile && (window == "" || w.window != window) {
+			return true
+		}
+	}
+	return false
 }
 
 // Listen calls fn whenever a profile's first-run state may have moved, until stop is called. fn runs on the changing goroutine and
@@ -72,9 +108,8 @@ func (s *Setup) Listen(fn func(Change)) (stop func()) {
 	})
 }
 
-// changed forgets the cached answer the change makes stale and tells every listener.
-func (s *Setup) changed(c Change) {
-	s.dues.forget(c.Profile)
+// notify sends c to every active listener without invalidating cached profile answers.
+func (s *Setup) notify(c Change) {
 	s.lmu.Lock()
 	fns := make([]func(Change), 0, len(s.listeners))
 	for l := range s.listeners {
@@ -86,14 +121,38 @@ func (s *Setup) changed(c Change) {
 	}
 }
 
+// changed forgets the cached answer the change makes stale and notifies every listener.
+func (s *Setup) changed(c Change) {
+	s.dues.forget(c.Profile)
+	s.notify(c)
+}
+
+// dueKey partitions cached first-run answers by profile, caller locality, and remote caller language.
+type dueKey struct {
+	profile string
+	here    bool
+	lang    string
+}
+
+// dueKeyOf returns the cache key for profile and caller.
+func dueKeyOf(ctx context.Context, profile string, caller Caller) dueKey {
+	if caller.Here {
+		return dueKey{profile: profile, here: true}
+	}
+	return dueKey{profile: profile, here: false, lang: spokenID(ctx)}
+}
+
+// keptMost caps the cached answers, which grow with profiles and with the languages remote callers are answered in.
+const keptMost = 512
+
 // dues caches each profile's first-run answer. Every writer that can move an answer forgets it, settings changes forget them all, and a
 // stamp of the progress file catches edits no writer in this process saw. An answer is cached only when the progress file held still
 // while it was worked out and no writer landed meanwhile, so an answer computed while a change landed never sits as current.
 type dues struct {
 	mu sync.Mutex
-	// generation counts writes; an answer worked out across a write is not cached.
+	// generation counts writes so an answer computed across a write is not cached.
 	generation uint64
-	kept       map[string]keptDue
+	kept       map[dueKey]keptDue
 	// following is true once settings changes are followed, without which nothing is cached.
 	following bool
 	// boot is closed when the boot computation finished, and nil when none was started.
@@ -125,7 +184,14 @@ func (d *dues) follow(ctx context.Context, cfg *config.Config, changed func()) {
 	})
 }
 
-// forget drops the cached answer for profile, or every answer when profile is empty.
+// current returns the generation now, which every write moves on.
+func (d *dues) current() uint64 {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.generation
+}
+
+// forget drops every cached answer for profile, or every answer when profile is empty.
 func (d *dues) forget(profile string) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -134,7 +200,11 @@ func (d *dues) forget(profile string) {
 		d.kept = nil
 		return
 	}
-	delete(d.kept, profile)
+	for key := range d.kept {
+		if key.profile == profile {
+			delete(d.kept, key)
+		}
+	}
 }
 
 // begin marks a boot computation as running, so readers wait for it from now on, and returns the call that finishes it.
@@ -166,19 +236,19 @@ func (d *dues) await(ctx context.Context) {
 	}
 }
 
-// cached returns the answer kept for profile when it still matches stamp, the generation a fresh computation starts from, and whether
+// cached returns the answer kept for key when it still matches stamp, the generation a fresh computation starts from, and whether
 // answers are cached at all.
-func (d *dues) cached(profile, stamp string) (State, bool, uint64, bool) {
+func (d *dues) cached(key dueKey, stamp string) (State, bool, uint64, bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if k, ok := d.kept[profile]; ok && d.following && k.stamp == stamp {
+	if k, ok := d.kept[key]; ok && d.following && k.stamp == stamp {
 		return k.state, true, d.generation, true
 	}
 	return State{}, false, d.generation, d.following
 }
 
-// store caches state for profile when no write landed since generation and the progress file held still between before and after.
-func (d *dues) store(state State, generation uint64, before, after string) bool {
+// store caches state for key when no write landed since generation and the progress file held still between before and after.
+func (d *dues) store(key dueKey, state State, generation uint64, before, after string) bool {
 	if before != after {
 		return false
 	}
@@ -188,9 +258,12 @@ func (d *dues) store(state State, generation uint64, before, after string) bool 
 		return false
 	}
 	if d.kept == nil {
-		d.kept = map[string]keptDue{}
+		d.kept = map[dueKey]keptDue{}
 	}
-	d.kept[state.Profile] = keptDue{state: state, stamp: after}
+	if _, exists := d.kept[key]; !exists && len(d.kept) >= keptMost {
+		clear(d.kept)
+	}
+	d.kept[key] = keptDue{state: state, stamp: after}
 	return true
 }
 
@@ -205,48 +278,68 @@ func stamp(cfg *config.Config) string {
 
 // State answers whether first-run setup is due for cfg's profile. A boot computation still running is waited for (bounded), a cached
 // answer that still holds is returned at once, and otherwise the answer is worked out live and cached.
-func (s *Setup) State(ctx context.Context, cfg *config.Config) State {
+func (s *Setup) State(ctx context.Context, cfg *config.Config, caller Caller) State {
 	s.dues.await(ctx)
-	return s.answer(ctx, cfg)
+	return s.answer(ctx, cfg, caller)
 }
 
-// answer returns the cached answer for cfg's profile, or works it out and caches it. A boot computation calls it directly, since it
-// must not wait for itself.
-func (s *Setup) answer(ctx context.Context, cfg *config.Config) State {
+// answer returns the cached answer for cfg's profile and caller, or works it out and caches it. A boot computation calls it directly,
+// since it must not wait for itself.
+func (s *Setup) answer(ctx context.Context, cfg *config.Config, caller Caller) State {
 	var state State
+	key := dueKeyOf(ctx, cfg.Profile(), caller)
 	for range bootTries {
 		before := stamp(cfg)
-		kept, ok, generation, caching := s.dues.cached(cfg.Profile(), before)
+		kept, ok, generation, caching := s.dues.cached(key, before)
 		if ok {
 			return kept
 		}
 		var stored bool
-		if state, stored = s.work(ctx, cfg, generation, before); stored || !caching || ctx.Err() != nil {
+		if state, stored = s.work(ctx, cfg, caller, key, generation, before); stored || !caching || ctx.Err() != nil {
 			return state
 		}
 	}
 	return state
 }
 
-// work computes cfg's answer and caches it when nothing moved meanwhile, reporting whether it was cached.
-func (s *Setup) work(ctx context.Context, cfg *config.Config, generation uint64, before string) (State, bool) {
-	steps, progress := s.Standing(ctx, cfg)
+// work computes cfg's answer and caches it when nothing moved meanwhile, reporting whether it was cached. The inspection it reads may
+// be one another caller started earlier, so the answer is kept only when that inspection began at generation too: one a write overtook
+// found the state from before the write.
+func (s *Setup) work(ctx context.Context, cfg *config.Config, caller Caller, key dueKey, generation uint64, before string) (State, bool) {
+	progress, err := s.Progress(cfg)
+	if err != nil {
+		log.Warn().Err(err).Msg("Treating unreadable setup progress as empty")
+	}
+	steps, looked, ok := s.lookSince(ctx, cfg, caller)
 	plan := firstrun.Make(steps, progress)
-	state := State{Profile: cfg.Profile(), Due: due(plan, progress), Ready: len(plan.Needs) == 0, Current: plan.Current, Way: plan.Way,
-		Started: progress.Started, Finished: progress.Finished}
-	if ctx.Err() != nil {
+	state := State{
+		Profile:  cfg.Profile(),
+		Due:      due(plan, progress, caller.Here),
+		Ready:    len(plan.Needs) == 0,
+		Current:  plan.Current,
+		Way:      plan.Way,
+		Started:  progress.Started,
+		Finished: progress.Finished,
+		Revision: firstrun.Digest(plan, progress),
+	}
+	if !ok || ctx.Err() != nil || looked != generation {
 		return state, false
 	}
-	return state, s.dues.store(state, generation, before, stamp(cfg))
+	return state, s.dues.store(key, state, generation, before, stamp(cfg))
 }
 
-// due reports whether setup should open: a run is in progress, a required step is not configured, or, with no choice made yet (no run
-// started or finished), this OS user has never used icebath on this computer.
-func due(plan firstrun.Plan, progress firstrun.Progress) bool {
+// Due reports whether first-run setup should open for plan, progress, and caller.
+func Due(plan firstrun.Plan, progress firstrun.Progress, caller Caller) bool {
+	return due(plan, progress, caller.Here)
+}
+
+// due reports whether setup should open: a run is in progress, a required step is not configured, or, when here is true with no choice
+// made yet (no run started or finished), this OS user has never used icebath on this computer.
+func due(plan firstrun.Plan, progress firstrun.Progress, here bool) bool {
 	if plan.Due {
 		return true
 	}
-	return !plan.Finished && plan.Current != "" && progress.Started.IsZero() && freshInstall()
+	return here && !plan.Finished && plan.Current != "" && progress.Started.IsZero() && freshInstall()
 }
 
 // freshInstall reports whether this OS user has never used icebath on this computer, from every data folder the machine names and a
@@ -263,15 +356,16 @@ func markUsed() {
 	}
 }
 
-// Start begins or resumes the first run a client drives. A finished run is never reopened by a late start; rerun replaces any run, and
-// a client's once-per-launch freshLaunch start begins again instead of resuming a run its app was closed on. way, when set, chooses
-// the setup mode for the run. resumed reports that a run already in progress was returned.
-func (s *Setup) Start(ctx context.Context, cfg *config.Config, freshLaunch, rerun bool, way string) ([]firstrun.Step, firstrun.Progress,
-	bool, error) {
+// Start begins or resumes the first run a client drives. A finished run is never reopened by a late start unless a different way is
+// chosen or rerun is true. A freshLaunch start begins again instead of resuming an abandoned run unless another window is actively
+// watching the profile. resumed reports that a run already in progress was returned.
+func (s *Setup) Start(ctx context.Context, cfg *config.Config, caller Caller, freshLaunch, rerun bool, way string) ([]firstrun.Step,
+	firstrun.Progress, bool, error) {
+	way = strings.ToLower(strings.TrimSpace(way))
 	if way != "" && !firstrun.Way(way) {
 		return nil, firstrun.Progress{}, false, fmt.Errorf("Setup mode %q is invalid. Available modes: %s.", way, strs.And(firstrun.Ways))
 	}
-	steps := s.Look(ctx, cfg)
+	steps := s.Look(ctx, cfg, caller)
 	s.mu.Lock()
 	progress, err := read(cfg)
 	if err != nil {
@@ -286,9 +380,11 @@ func (s *Setup) Start(ctx context.Context, cfg *config.Config, freshLaunch, reru
 		}
 		progress.Again(now)
 	case !progress.Finished.IsZero():
-		s.mu.Unlock()
-		return steps, progress, false, nil
-	case freshLaunch && open:
+		if way == "" || way == progress.Chosen() {
+			s.mu.Unlock()
+			return steps, progress, false, nil
+		}
+	case freshLaunch && open && !s.hasOtherWatcher(cfg.Profile(), caller.Window):
 		ended = EndReplaced
 		progress.Again(now)
 	case open:
@@ -309,15 +405,15 @@ func (s *Setup) Start(ctx context.Context, cfg *config.Config, freshLaunch, reru
 }
 
 // Skip ends the open first run, skipping every step still waiting. skipped is false when no run was open or due, and nothing changed.
-func (s *Setup) Skip(ctx context.Context, cfg *config.Config) (bool, []firstrun.Step, firstrun.Progress, error) {
-	steps := s.Look(ctx, cfg)
+func (s *Setup) Skip(ctx context.Context, cfg *config.Config, caller Caller) (bool, []firstrun.Step, firstrun.Progress, error) {
+	steps := s.Look(ctx, cfg, caller)
 	s.mu.Lock()
 	progress, err := read(cfg)
 	if err != nil {
 		log.Warn().Err(err).Msg("Treating unreadable setup progress as empty")
 	}
 	plan := firstrun.Make(steps, progress)
-	if !progress.Open() && !due(plan, progress) {
+	if !progress.Open() && !due(plan, progress, caller.Here) {
 		s.mu.Unlock()
 		return false, steps, progress, nil
 	}
@@ -331,7 +427,9 @@ func (s *Setup) Skip(ctx context.Context, cfg *config.Config) (bool, []firstrun.
 	if err != nil {
 		return false, steps, progress, err
 	}
-	markUsed()
+	if caller.Here {
+		markUsed()
+	}
 	s.changed(Change{Profile: cfg.Profile(), Ended: EndSkipped})
 	return true, steps, progress, nil
 }
@@ -340,6 +438,11 @@ func (s *Setup) Skip(ctx context.Context, cfg *config.Config) (bool, []firstrun.
 type desktop struct {
 	// seen is true after the first connection, and settled once a fresh install's record was written or found unneeded.
 	seen, settled bool
+}
+
+// NotifyDesktop wakes the Watch streams of window, whose answer changed when the window proved it is the desktop app on this machine.
+func (s *Setup) NotifyDesktop(window string) {
+	s.notify(Change{Window: window})
 }
 
 // Desktop runs the first-run work for the launch profile when this machine's desktop app connects. The first connection in this
@@ -376,7 +479,7 @@ func (s *Setup) Desktop() {
 				}
 			}
 			if first {
-				s.answer(ctx, cfg)
+				s.answer(ctx, cfg, Caller{Here: true})
 			}
 		})
 	}()

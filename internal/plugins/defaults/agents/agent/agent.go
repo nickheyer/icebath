@@ -69,7 +69,12 @@ func Register(registries *plugins.Registries) {
 	prompt.Register(registries.Prompt, agent, registries.Skills, registries.Terminal.Host(), registries.Gateway, registries.Tools)
 	profile.Register(registries.Profile, registries.Config, agent)
 	registerProvider(registries.Provider)
-	slash.Register(registries.Slash, agent)
+	// The gateway owns the tool progress of each chat app, which /verbose steps there. A registry outside a gateway has no chat apps.
+	var chat slash.ChatVerbose
+	if gw := registries.Gateway.Host(); gw != nil {
+		chat = gw
+	}
+	slash.Register(registries.Slash, agent, chat)
 	status.Register(registries.Status, agent, registries.Provider, hints)
 	setup.Register(registries.Setup, agent, registries.Provider, registries.Credentials, registries.Models)
 	doctor.Register(registries.Doctor, agent, registries.Provider, registries.Terminal.Host(), registries.Models)

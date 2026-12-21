@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"connectrpc.com/connect/v2"
 	"github.com/rs/zerolog/log"
 	"google.golang.org/protobuf/proto"
 
@@ -17,18 +18,25 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/checkpoints"
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/contexts"
+	"github.com/nickheyer/icebath/v2/internal/hooks"
 	"github.com/nickheyer/icebath/v2/internal/models"
 	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
 	"github.com/nickheyer/icebath/v2/internal/profile"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
+	"github.com/nickheyer/icebath/v2/internal/server"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/sessions/fault"
 	"github.com/nickheyer/icebath/v2/internal/skills"
+	"github.com/nickheyer/icebath/v2/internal/slash"
+	"github.com/nickheyer/icebath/v2/internal/surface"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	slashv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/slash/v1"
+	"github.com/nickheyer/icebath/v2/pkg/lang"
+	"github.com/nickheyer/icebath/v2/pkg/pasted"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -113,8 +121,8 @@ func (a *Agent) Retry(ctx context.Context, id string) error {
 	again := resent(last).admitted(admission)
 	again.seq = r.next()
 	again.author, again.asker, again.viewer = by.author, by.asker, by.window && len(r.life.clients) > 0
-	// A window that only displays the session cannot answer a prompt (greeting.go).
-	again.viewer = again.viewer && a.answerable(r)
+	// A window that does not handle approvals cannot answer an approval prompt (greeting.go).
+	again.viewer = again.viewer && a.answerable(r, server.RequestApproval)
 	r.queue = slices.Insert(r.queue, 0, again)
 	r.release()
 	r.publishQueue()
@@ -469,7 +477,7 @@ func (a *Agent) Confirm(ctx context.Context, id, command, detail string) (bool, 
 	asker, viewer := r.asker, r.viewer
 	r.mu.Unlock()
 	ok, note := a.approvals.Confirm(ctx, approvals.Context{Session: id, Config: a.settings(r), Source: surfaceOf(session), Asker: asker,
-		Viewer: viewer}, command, detail)
+		Viewer: viewer, Viewing: func() bool { return a.viewed(r) }}, command, detail)
 	return ok, note, nil
 }
 
@@ -575,9 +583,9 @@ func (a *Agent) shownFallback(settings *config.Config, route provider.Route) str
 }
 
 // Status handles /status. local is false for a chat sender, who is not shown the session's folder or project on the host, which
-// upstream's chat /status never names.
+// upstream's chat /status never names. It only reads the session, so a session nobody runs here is read as stored (readRun).
 func (a *Agent) Status(id string, local bool) (string, error) {
-	r, err := a.run(id)
+	r, err := a.readRun(a.ctx, id)
 	if err != nil {
 		return "", err
 	}
@@ -789,9 +797,237 @@ func (a *Agent) noProfile(id, name, current string) error {
 	}
 	refusal := fmt.Sprintf("No profile named %s (%s is the only profile).", name, current)
 	if store, err := a.store(); err == nil {
-		if session, err := store.Get(a.ctx, id); err == nil && platformOf(session) != "tui" {
+		if session, err := store.Get(a.ctx, id); err == nil && !surface.IsInteractive(platformOf(session)) {
 			refusal += " Create a profile in /profiles."
 		}
 	}
 	return errors.New(refusal)
+}
+
+// commandReceiptsKept bounds how many idempotent Command responses are cached in memory.
+const commandReceiptsKept = 128
+
+// commandReceipt returns a cloned cached CommandResponse for key, or nil if absent.
+func (a *Agent) commandReceipt(key string) *agentv1.CommandResponse {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	cached := a.cmdReceipts[key]
+	if cached == nil {
+		return nil
+	}
+	return proto.CloneOf(cached)
+}
+
+// rememberCommandReceipt stores a cloned CommandResponse under key with oldest-first eviction.
+func (a *Agent) rememberCommandReceipt(key string, response *agentv1.CommandResponse) {
+	if key == "" || response == nil {
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.cmdReceipts == nil {
+		a.cmdReceipts = map[string]*agentv1.CommandResponse{}
+	}
+	if _, exists := a.cmdReceipts[key]; !exists {
+		if len(a.cmdOrder) >= commandReceiptsKept {
+			delete(a.cmdReceipts, a.cmdOrder[0])
+			a.cmdOrder = a.cmdOrder[1:]
+		}
+		a.cmdOrder = append(a.cmdOrder, key)
+	}
+	a.cmdReceipts[key] = proto.CloneOf(response)
+}
+
+// runCommand handles AgentService.Command, supporting sessionless commands, read-only lookup with post-rewrite
+// write-gate re-verification, caller-scoped UI actions, optional session notices, and request ID idempotency.
+func (a *Agent) runCommand(ctx context.Context, request *agentv1.CommandRequest) (*agentv1.CommandResponse, error) {
+	// A typed command carries text into a turn (/btw, /bg, /queue, /steer), so terminal paste debris is stripped as in Send.
+	line := strings.TrimSpace(pasted.Sanitize(request.GetLine()))
+	if line == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, "The command is empty. Send a command such as /status.")
+	}
+	if !strings.HasPrefix(line, "/") {
+		line = "/" + line
+	}
+	settings, err := server.Profile(ctx, a.config, request.GetProfile())
+	if err != nil {
+		return nil, err
+	}
+	sessionID := strings.TrimSpace(request.GetSessionId())
+	key := strings.TrimSpace(request.GetRequestId())
+	receiptKey := ""
+	if key != "" {
+		receiptKey = settings.Profile() + "\x00" + sessionID + "\x00" + key
+		unlock := a.cmdLocking.lock(receiptKey)
+		defer unlock()
+		if prior := a.commandReceipt(receiptKey); prior != nil {
+			return prior, nil
+		}
+	}
+	var resp *agentv1.CommandResponse
+	if sessionID == "" {
+		resp, err = a.runSessionlessCommand(ctx, settings, line, request)
+	} else {
+		resp, err = a.runSessionCommand(ctx, sessionID, line, request)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if receiptKey != "" {
+		a.rememberCommandReceipt(receiptKey, resp)
+	}
+	return resp, nil
+}
+
+// runSessionlessCommand runs a slash command without a session when the resolved command declares Sessionless.
+func (a *Agent) runSessionlessCommand(ctx context.Context, settings *config.Config, line string, request *agentv1.CommandRequest) (*agentv1.CommandResponse, error) {
+	if _, ok := lang.Spoken(ctx); !ok && a.speak != nil {
+		ctx = lang.With(ctx, a.speak(settings))
+	}
+	first, _, _ := strings.Cut(line, "\n")
+	word, _, _ := slash.Split(first)
+	folder := strings.TrimSpace(request.GetFolder())
+	platform := surface.Normalize(request.GetSurface())
+	command, argument, ok := a.slash.Command(settings, line)
+	if !ok {
+		if !named().MatchString(word) {
+			return nil, connect.NewError(connect.CodeInvalidArgument, "That is not a slash command. Send text for the model as a message instead.")
+		}
+		return &agentv1.CommandResponse{
+			Outcome: commandUnknown,
+			Output:  a.unknownCommand(settings, folder, word, request.GetKnown()),
+		}, nil
+	}
+	if a.hooks != nil && a.hooks.Has(settings, hooks.PreCommand) {
+		verdict := a.hooks.PreCommand(ctx, settings, hooks.Command{
+			Surface:  hooks.SurfaceApp,
+			Name:     command.Name,
+			Alias:    strings.ToLower(strings.TrimPrefix(word, "/")),
+			Args:     argument,
+			Platform: &platform,
+		})
+		switch verdict.Action {
+		case hooks.Block, hooks.Handled:
+			return &agentv1.CommandResponse{
+				Outcome:  commandBlocked,
+				Command:  command.Name,
+				Argument: argument,
+				Output:   verdict.Said(command.Name),
+			}, nil
+		case hooks.Rewrite:
+			if command, argument, ok = a.slash.Command(settings, strings.TrimSpace("/"+verdict.Command+" "+verdict.Args)); !ok {
+				return &agentv1.CommandResponse{
+					Outcome: commandUnknown,
+					Output:  a.unknownCommand(settings, folder, "/"+verdict.Command, request.GetKnown()),
+				}, nil
+			}
+		}
+	}
+	if !command.Sessionless {
+		return nil, connect.NewError(connect.CodeInvalidArgument,
+			fmt.Sprintf("/%s requires a session. Open or select a session first.", command.Name))
+	}
+	ctx = tools.WithAuthor(ctx, tools.AuthorOf(ctx))
+	ctx = tools.WithGuard(ctx, server.Held(ctx))
+	call := &slash.Call{
+		SessionID: "",
+		Argument:  argument,
+		Cwd:       folder,
+		Platform:  platform,
+		Client:    a.caller(ctx, platform),
+		Config:    settings,
+	}
+	var note string
+	err := commandRestriction(settings, command, call.Client, folder)
+	if err == nil {
+		note, err = command.Run(ctx, call)
+	}
+	var uiAction *slashv1.UiAction
+	if err == nil && call.UiAction != nil {
+		uiAction = call.UiAction.Proto()
+	}
+	if err != nil {
+		note = refused(ctx, err)
+	}
+	outcome := &commandOutcome{}
+	outcome.ran(command.Name, argument, note, err != nil)
+	return &agentv1.CommandResponse{
+		Outcome:  outcome.outcome,
+		Command:  outcome.command,
+		Argument: outcome.argument,
+		Output:   outcome.output,
+		UiAction: uiAction,
+	}, nil
+}
+
+// runSessionCommand runs a slash command bound to sessionID, deferring exclusive write ownership for read-only commands
+// unless a pre_command hook rewrites the command into a mutating one. A command whose output the caller asks to post to the session
+// as a notice writes to the session, so it is gated like any write even when the command itself is read-only.
+func (a *Agent) runSessionCommand(ctx context.Context, sessionID, line string, request *agentv1.CommandRequest) (*agentv1.CommandResponse, error) {
+	r, err := a.look(ctx, request.GetProfile(), sessionID)
+	if err != nil {
+		return nil, err
+	}
+	// The queue position the command is measured from, read from the run the command writes through: the run gated below, or the one
+	// verifyWrite gates when a hook turns a read-only command into a mutating one.
+	before := 0
+	var verifyWrite func(context.Context) (*run, error)
+	if cmd, _, ok := a.slash.Command(a.ownSettings(r), line); ok && cmd.ReadOnly && !request.GetNotify() {
+		verifyWrite = func(ctx context.Context) (*run, error) {
+			gated, err := a.gate(ctx, request.GetProfile(), sessionID)
+			if err != nil {
+				return nil, err
+			}
+			gated.mu.Lock()
+			before = gated.seq
+			gated.mu.Unlock()
+			return gated, nil
+		}
+	} else {
+		r, err = a.gate(ctx, request.GetProfile(), sessionID)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if !a.commandLine(r, line) {
+		return nil, connect.NewError(connect.CodeInvalidArgument, "That is not a slash command. Send text for the model as a message instead.")
+	}
+	r.mu.Lock()
+	before = r.seq
+	r.mu.Unlock()
+	outcome := &commandOutcome{}
+	var uiAction *slashv1.UiAction
+	r, err = a.wroteRun(ctx, r, writing{
+		text:        line,
+		known:       request.GetKnown(),
+		surface:     request.GetSurface(),
+		folder:      strings.TrimSpace(request.GetFolder()),
+		notify:      request.GetNotify(),
+		outcome:     outcome,
+		uiAction:    &uiAction,
+		verifyWrite: verifyWrite,
+		byline:      byline{author: tools.AuthorOf(ctx)},
+	})
+	if err != nil {
+		return nil, err
+	}
+	var queued, released bool
+	var renewed string
+	if !r.reading {
+		r.mu.Lock()
+		queued = r.seq != before
+		r.mu.Unlock()
+		released = a.here(r.sessionID()) != r
+		renewed = r.renewedTo()
+	}
+	return &agentv1.CommandResponse{
+		Outcome:  outcome.outcome,
+		Command:  outcome.command,
+		Argument: outcome.argument,
+		Output:   outcome.output,
+		Queued:   queued,
+		Released: released,
+		Renewed:  renewed,
+		UiAction: uiAction,
+	}, nil
 }

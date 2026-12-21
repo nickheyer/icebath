@@ -21,6 +21,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/transport"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1/sessionsv1connect"
+	"github.com/nickheyer/icebath/v2/pkg/lang"
 )
 
 // insightDays is the default day window when InsightsRequest.Days is 0.
@@ -36,6 +37,8 @@ type service struct {
 	transports *transport.Registry
 	// terminal tells whether a profile's commands run on a remote machine, whose folders this machine cannot check.
 	terminal *terminal.Terminal
+	// host knows what each window declared about its client, which is the surface a session it creates is recorded under.
+	host *server.Server
 	// watching guards hubs so each store has at most one shared subscription.
 	watching sync.Mutex
 	hubs     map[sessions.Store]*hub
@@ -43,7 +46,7 @@ type service struct {
 
 func Register(host *server.Server, cfg *config.Config, s *sessions.Sessions, prompts *prompt.Prompt, toolset *tools.Registry,
 	transports *transport.Registry, terminals *terminal.Terminal) {
-	host.Register(&service{config: cfg, sessions: s, prompts: prompts, tools: toolset, transports: transports, terminal: terminals,
+	host.Register(&service{host: host, config: cfg, sessions: s, prompts: prompts, tools: toolset, transports: transports, terminal: terminals,
 		hubs: map[sessions.Store]*hub{}})
 }
 
@@ -66,21 +69,30 @@ func (s *service) store() (sessions.Store, error) {
 }
 
 // showMessage returns message with hidden tool call arguments redacted and every tool call labelled for client display.
-func (s *service) showMessage(cfg *config.Config, message *sessionsv1.Message) *sessionsv1.Message {
+func (s *service) showMessage(ctx context.Context, cfg *config.Config, message *sessionsv1.Message) *sessionsv1.Message {
 	if s.tools == nil || message == nil {
 		return message
 	}
-	return Labelled(s.tools, s.tools.Show(cfg, message))
+	return Labelled(lang.Of(ctx), s.tools, s.tools.Show(cfg, message))
 }
 
-// showMessages returns a slice of messages with each hidden tool call argument redacted for client display.
-func (s *service) showMessages(cfg *config.Config, messages []*sessionsv1.Message) []*sessionsv1.Message {
+// showMessages returns messages with hidden tool call arguments redacted and localized labels attached for client display.
+func (s *service) showMessages(ctx context.Context, cfg *config.Config, messages []*sessionsv1.Message) []*sessionsv1.Message {
 	if s.tools == nil || len(messages) == 0 {
 		return messages
 	}
+	said := lang.Of(ctx)
+	var index *labelIndex
 	out := make([]*sessionsv1.Message, len(messages))
 	for i, m := range messages {
-		out[i] = Labelled(s.tools, s.tools.Show(cfg, m))
+		shown := s.tools.Show(cfg, m)
+		if len(shown.GetToolCalls()) > 0 {
+			if index == nil {
+				index = newLabelIndex(s.tools)
+			}
+			shown = labelMessage(said, index, shown)
+		}
+		out[i] = shown
 	}
 	return out
 }

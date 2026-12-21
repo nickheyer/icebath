@@ -11,6 +11,7 @@ import (
 	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 	"github.com/nickheyer/icebath/v2/internal/hooks"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
+	"github.com/nickheyer/icebath/v2/internal/surface"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/lang"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -184,7 +185,7 @@ func (l *Link) self(person Person) bool {
 	return ok && person.ID != "" && identified.Identity().ID == person.ID
 }
 
-// menu builds the localized platform command list for link, omitting disabled and directory-scoped commands.
+// menu builds the localized command list of link's chat app from the commands that chat app is offered.
 func (g *Gateway) menu(link *Link, l *lang.Language) []Command {
 	var out []Command
 	add := func(command Command) {
@@ -194,12 +195,11 @@ func (g *Gateway) menu(link *Link, l *lang.Language) []Command {
 		}
 	}
 	if g.commands != nil {
-		for _, command := range g.commands.Commands(link.Config) {
-			// Omit directory-scoped project commands from the global menu; users can still type them directly.
-			if !slices.Contains(command.Off, link.Platform.Name) && len(command.Folders) == 0 {
-				add(Command{Name: command.Name, Aliases: command.Aliases, Usage: l.Copy("slash:"+command.Name+":usage", command.Usage),
-					Help: l.Copy("slash:"+command.Name+":help", command.Help), Steers: command.Steers, Skill: command.Skill})
-			}
+		// The menu holds the commands this chat app is offered, by the rule that decides what runs there. With no folder named, that
+		// leaves out the commands of a project, which a person can still type in a session of that project.
+		for _, command := range g.commands.Offered(link.Config, surface.Client{Surface: link.Platform.Name}, "") {
+			add(Command{Name: command.Name, Aliases: command.Aliases, Usage: l.Copy("slash:"+command.Name+":usage", command.Usage),
+				Help: l.Copy("slash:"+command.Name+":help", command.Help), Steers: command.Steers, Skill: command.Skill})
 		}
 	}
 	for _, command := range answers(link.Config) {

@@ -4,6 +4,7 @@ package server
 import (
 	"context"
 	"errors"
+	"sync"
 
 	"connectrpc.com/connect/v2"
 
@@ -17,17 +18,28 @@ import (
 )
 
 type service struct {
-	config  *config.Config
-	browser *browsertools.Browser
-	host    *browser.Browser
+	config     *config.Config
+	browser    *browsertools.Browser
+	host       *browser.Browser
+	windows    *server.Windows
+	codesMu    sync.Mutex
+	codeAskers map[string]map[*streamAsker]struct{}
 }
 
-func Register(registry *server.Registry, cfg *config.Config, b *browsertools.Browser, host *browser.Browser) {
-	registry.Register(&service{config: cfg, browser: b, host: host})
+func Register(registry *server.Registry, cfg *config.Config, b *browsertools.Browser, host *browser.Browser, windows *server.Windows) {
+	registry.Register(&service{config: cfg, browser: b, host: host, windows: windows})
 }
 
 func (s *service) Mount(services *connect.Server) {
 	browserv1connect.RegisterBrowserServiceHandler(services, s)
+}
+
+// Guards keeps connecting the agent to a browser already open, with every site its user is signed in to, to the user, as a
+// ConfigService write of the browser address it saves (browser.cdp_url) is kept. Disconnecting only takes the browser away.
+func (s *service) Guards() map[string]string {
+	return map[string]string{
+		browserv1connect.BrowserServiceConnectProcedure: server.CanLower,
+	}
 }
 
 func (s *service) Status(ctx context.Context, request *browserv1.StatusRequest) (*browserv1.StatusResponse, error) {

@@ -16,7 +16,7 @@ func Register(cfg *config.Config) {
 		Order:  50,
 		Settings: []config.Setting{
 			{Key: Enabled, Title: "Enabled", About: "Save a project checkpoint before file edits so /rollback can restore it.",
-				Default: true, Env: []string{"ICEBATH_TUI_CHECKPOINTS"}},
+				Default: true, Env: []string{"ICEBATH_CHECKPOINTS"}},
 			{Key: MaxSnapshots, Title: "Max snapshots", About: "Maximum checkpoints to keep per project.", Default: 20, Counts: "checkpoints",
 				Least: config.Num(1)},
 			{Key: Retention, Title: "Retention", About: "How long to keep project checkpoints after the last save.", Default: 7 * 24 * time.Hour,

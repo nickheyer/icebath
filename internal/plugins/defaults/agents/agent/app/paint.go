@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"hash/maphash"
+	"maps"
 	"math"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -23,6 +25,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/display"
 	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	toolsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/tools/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/term"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
@@ -34,6 +37,9 @@ import (
 
 // preview is the number of tool result lines shown before collapsing the rest.
 const preview = 12
+
+// extensionCardDisplay identifies transcript rows holding JSON-encoded extension cards in Message.Shown.
+const extensionCardDisplay = "extension_card"
 
 // Transcript part kinds rendered independently by the window.
 const (
@@ -379,8 +385,7 @@ func (c *chat) turn(pt part) bool {
 	if pt.kind != partEntry {
 		return false
 	}
-	message := c.log.entries[pt.index].message
-	return message.GetRole() == sessionsv1.Role_ROLE_USER && message.GetDisplay() != "hidden"
+	return prompted(c.log.entries[pt.index].message)
 }
 
 // draw returns cached or newly rendered rows for pt.
@@ -948,8 +953,12 @@ func (d *drawer) entry(i int) {
 	id := strconv.Itoa(i)
 	switch e.message.GetRole() {
 	case sessionsv1.Role_ROLE_USER:
-		// Skip internal messages injected only for the model.
-		if e.message.GetDisplay() != "hidden" {
+		switch e.message.GetDisplay() {
+		case "hidden":
+			// Skip internal messages injected only for the model.
+		case extensionCardDisplay:
+			d.extensionCard(e.message)
+		default:
 			// Render messages with folded paste chips alongside expandable paste folds.
 			if !d.pasted(id, e.message) {
 				d.quote(c.markup("> "+strings.ReplaceAll(safe(e.message.GetText()), "\n", "\n> "), d.span()))
@@ -991,6 +1000,119 @@ func (d *drawer) entry(i int) {
 	}
 }
 
+// extensionCardPayload matches the JSON structure written by the server in Message.Shown for extension cards.
+type extensionCardPayload struct {
+	Extension string            `json:"extension"`
+	Title     string            `json:"title"`
+	ID        string            `json:"id"`
+	Text      string            `json:"text"`
+	Directive string            `json:"directive"`
+	Attrs     map[string]string `json:"attrs"`
+}
+
+// cardOf reads the extension card an extension card row holds in Message.Shown, reporting false when it holds none.
+func cardOf(message *sessionsv1.Message) (extensionCardPayload, bool) {
+	var card extensionCardPayload
+	raw := strings.TrimSpace(message.GetShown())
+	if raw == "" || json.Unmarshal([]byte(raw), &card) != nil ||
+		(card.Extension == "" && card.Title == "" && card.Text == "" && card.Directive == "" && len(card.Attrs) == 0) {
+		return extensionCardPayload{}, false
+	}
+	return card, true
+}
+
+// prompted reports whether message is one a person sent: a user message that is neither kept from view nor an extension card.
+func prompted(message *sessionsv1.Message) bool {
+	shown := message.GetDisplay()
+	return message.GetRole() == sessionsv1.Role_ROLE_USER && shown != "hidden" && shown != extensionCardDisplay
+}
+
+// extensionCard renders an attributed extension card from Message.Shown JSON, falling back to Message.Text.
+func (d *drawer) extensionCard(message *sessionsv1.Message) {
+	c, look := d.c, d.look
+	card, ok := cardOf(message)
+	if !ok {
+		if fallback := safe(message.GetText()); fallback != "" {
+			d.prose(c.markup(fallback, d.body()))
+		}
+		return
+	}
+	ext := safeLine(card.Extension)
+	title := safeLine(card.Title)
+	head := render.Cool(look.Glyphs.Info, look) + " "
+	switch {
+	case title != "" && ext != "":
+		head += render.Heading(title, look) + apart + render.Dim(ext, look)
+	case title != "":
+		head += render.Heading(title, look)
+	case ext != "":
+		head += render.Heading(ext, look)
+	default:
+		head += render.Heading("Extension", look)
+	}
+	d.gap()
+	d.text("", head, nil)
+	d.nested(func() {
+		if body := strings.TrimSpace(safe(card.Text)); body != "" {
+			d.gap()
+			d.prose(c.markup(body, d.body()))
+		} else if fallback := strings.TrimSpace(safe(message.GetText())); fallback != "" && card.Directive == "" && len(card.Attrs) == 0 {
+			d.gap()
+			d.prose(c.markup(fallback, d.body()))
+		}
+		if directive := safeLine(card.Directive); directive != "" {
+			d.gap()
+			d.text("", directive, d.dim)
+		}
+		if len(card.Attrs) > 0 {
+			keys := slices.Sorted(maps.Keys(card.Attrs))
+			facts := make([]render.Fact, 0, len(keys))
+			for _, k := range keys {
+				label := safeLine(k)
+				val := safeLine(card.Attrs[k])
+				if label != "" && val != "" {
+					facts = append(facts, render.Fact{Label: label, Value: val})
+				}
+			}
+			if lines := render.Facts(facts, d.body(), look); len(lines) > 0 {
+				d.gap()
+				for _, line := range lines {
+					d.text("", line, nil)
+				}
+			}
+		}
+	})
+}
+
+// primaryLabel returns the label the server gave the tool call names, or nil when it gave none. A tool_call that carries several calls
+// has a label for each of them and none for itself, so it is drawn from its own tool's metadata, never as the first tool it carries.
+func primaryLabel(call *sessionsv1.ToolCall) *sessionsv1.ToolLabel {
+	for _, label := range call.GetLabels() {
+		if label.GetName() == call.GetName() {
+			return label
+		}
+	}
+	return nil
+}
+
+// callView finds the custom view for a call: the shared view its label or its tool names, or the view registered for the tool itself.
+func (c *chat) callView(label *sessionsv1.ToolLabel, tool *toolsv1.Tool, name string) (toolsapp.View, bool) {
+	if hint := cmp.Or(label.GetViewHint(), tool.GetDisplay().GetViewHint()); hint != "" {
+		if view, ok := c.view(hint); ok {
+			return view, true
+		}
+	}
+	return c.view(name)
+}
+
+// toolGlyph returns the glyph for the icon the call's label carries, or the one its tool declares.
+func toolGlyph(label *sessionsv1.ToolLabel, tool *toolsv1.Tool, look theme.Theme) string {
+	if icon := label.GetIcon(); icon != toolsv1.ToolIcon_TOOL_ICON_UNSPECIFIED {
+		return render.ToolIconGlyph(icon, look)
+	}
+	return render.ToolIconGlyph(tool.GetDisplay().GetIcon(), look)
+}
+
 // call renders a tool call header, optional custom view, arguments, result, and scanner findings.
 func (d *drawer) call(e *entry, i, k int, call *sessionsv1.ToolCall) {
 	if !d.shows(e, k) {
@@ -1002,21 +1124,25 @@ func (d *drawer) call(e *entry, i, k int, call *sessionsv1.ToolCall) {
 	if at := e.answers[k]; at >= 0 {
 		answer = t.entries[at].message
 	}
+	label := primaryLabel(call)
 	tool := c.tools[call.GetName()]
 	shown := cmp.Or(call.GetShown(), call.GetArguments())
-	summary, whole := arguments(shown, tool.GetSubject())
-	// Use a shared view if configured by the tool.
-	view, viewed := c.view(cmp.Or(tool.GetView(), call.GetName()))
+	summary, whole := arguments(shown, tool.GetDisplay().GetSubjectArg())
+	// Check whether a shared view is configured by the tool label, display metadata, or tool name.
+	view, viewed := c.callView(label, tool, call.GetName())
 	made := toolsapp.Call{Arguments: shown, Result: answer.GetText(), Failed: answer.GetFailed(), Ended: !t.busy || e.reply < t.last(),
 		Display: answer.GetShown(), Settings: c.desk.shown}
 	if viewed && view.Line != nil {
 		summary = cmp.Or(view.Line(made), summary)
 	}
+	if summary == "" {
+		summary = label.GetPreview()
+	}
 	// Sanitize tool names, titles, and argument summaries.
 	summary = safe(summary)
 	// Indent glyph and title to space.Lead, reserving the mark column for fold indicators.
-	name := render.Heading(safe(cmp.Or(tool.GetTitle(), call.GetName())), look)
-	head := render.ToolGlyph(tool.GetIcon(), look) + " " + name
+	name := render.Heading(safe(cmp.Or(label.GetText(), tool.GetTitle(), call.GetName())), look)
+	head := toolGlyph(label, tool, look) + " " + name
 	if answer.GetFailed() {
 		head = render.Bad(look.Glyphs.Fail, look) + " " + name
 	}
@@ -1040,7 +1166,8 @@ func (d *drawer) call(e *entry, i, k int, call *sessionsv1.ToolCall) {
 		case answer != nil && viewed && view.Result != nil:
 			// Always show failures even in Latest-only views.
 			latest, ok := t.latest[newest{reply: e.reply, tool: call.GetName()}]
-			if !view.Latest || answer.GetFailed() || ok && latest == (callAt{entry: i, call: k}) {
+			latestOnly := label.GetLatestOnly() || tool.GetDisplay().GetLatestOnly() || view.Latest
+			if !latestOnly || answer.GetFailed() || ok && latest == (callAt{entry: i, call: k}) {
 				if shown := view.Result(made, d.inner(), look); shown != nil {
 					d.gap()
 					d.presented(id+":result", shown)

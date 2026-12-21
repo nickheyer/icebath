@@ -23,10 +23,15 @@ import (
 )
 
 const (
-	// Token acquisition, browser sign-in, and status probe timeouts.
-	mintWait    = 30 * time.Second
-	browserWait = 6 * time.Minute
-	probeWait   = 10 * time.Second
+	// Token acquisition and status probe timeouts.
+	mintWait  = 30 * time.Second
+	probeWait = 10 * time.Second
+	// callbackWait is how long the interactive browser member waits for the browser to come back, unless a sign-in's client asks for
+	// another wait, and exchangeWait how much longer a wait for its token lasts, for the token request that follows the browser's return.
+	// browserWait is the whole wait for a token from a browser sign-in.
+	callbackWait = 5 * time.Minute
+	exchangeWait = time.Minute
+	browserWait  = callbackWait + exchangeWait
 	// failedFor is the cooldown before rebuilding a failed credential.
 	failedFor = time.Minute
 	// entraHint suggests next steps when the credential chain cannot mint a token.
@@ -196,7 +201,8 @@ func (s *Source) minter(account credentials.Account) *minter {
 		m.credential, m.failed = own(e)
 	} else {
 		var built *chain
-		if built, m.failed = defaultChain(e, machine{vars: account.Fields.Environ, library: s.library(account)}, false, open, account.Ignores); m.failed == nil {
+		if built, m.failed = defaultChain(e, machine{vars: account.Fields.Environ, library: s.library(account)}, false, open, credentials.Listen,
+			callbackWait, account.Ignores); m.failed == nil {
 			m.credential = built
 		}
 	}
@@ -246,25 +252,36 @@ func (m *minter) answered() string {
 	return m.credential.name()
 }
 
-// probe attempts to acquire a token within timeout, returning late=true if it times out.
+// probe attempts to acquire a token within timeout, canceling its child context on timeout so any active browser callback listener closes
+// before returning late=true.
 func probe(ctx context.Context, m *minter, timeout time.Duration) (token, bool, error) {
 	type result struct {
 		t   token
 		err error
 	}
+	probeCtx, cancel := context.WithTimeout(ctx, max(timeout, 10*time.Millisecond))
+	defer cancel()
 	done := make(chan result, 1)
 	go func() {
-		t, err := m.get(ctx, false)
+		t, err := m.get(probeCtx, false)
 		done <- result{t, err}
 	}()
-	timer := time.NewTimer(max(timeout, 10*time.Millisecond))
-	defer timer.Stop()
 	select {
 	case r := <-done:
+		if r.err != nil && probeCtx.Err() == context.DeadlineExceeded && ctx.Err() == nil {
+			return token{}, true, nil
+		}
 		return r.t, false, r.err
 	case <-ctx.Done():
+		cancel()
 		return token{}, false, ctx.Err()
-	case <-timer.C:
+	case <-probeCtx.Done():
+		cancel()
+		// Give m.get a brief window to close its callback listener cleanly before returning.
+		select {
+		case <-done:
+		case <-time.After(250 * time.Millisecond):
+		}
 		return token{}, true, nil
 	}
 }
@@ -438,4 +455,9 @@ func (s *Source) Entra(ctx context.Context, account credentials.Account, wait ti
 		return "", m.scope, err
 	}
 	return SignedInBy(m.answered()), m.scope, nil
+}
+
+// SignIns returns the sign-in flows for Azure Foundry accounts.
+func (*Source) SignIns() []credentials.SignIn {
+	return []credentials.SignIn{Entra}
 }

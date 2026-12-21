@@ -51,6 +51,10 @@ service SpeechService {
   rpc Microphones(MicrophonesRequest) returns (MicrophonesReply);
   // Lists selectable option values for a voice or recognizer setting.
   rpc Values(ValuesRequest) returns (ValuesReply);
+  // Selects the active voice, recognizer, or live voice service, or Automatic when empty.
+  rpc Choose(ChooseRequest) returns (ChooseResponse);
+  // Updates the wake-word engine provider, wake phrase, or both.
+  rpc SetWake(SetWakeRequest) returns (SetWakeResponse);
 }
 
 // Issue preventing a speech component from functioning and its remediation type.
@@ -751,4 +755,29 @@ message Value {
   // Display title and description; empty if the raw value is self-explanatory.
   string title = 2;
   string about = 3;
+}
+
+message ChooseRequest {
+  string profile = 1;
+  Kind kind = 2;
+  // Service name, or empty to select Automatic.
+  string service = 3;
+}
+
+message ChooseResponse {
+  // Selected service name, or empty for Automatic.
+  string service = 1;
+}
+
+message SetWakeRequest {
+  string profile = 1;
+  // Wake-word engine provider, or "auto" for automatic selection.
+  optional string provider = 2;
+  // Wake phrase, or empty to restore the default phrase.
+  optional string phrase = 3;
+}
+
+message SetWakeResponse {
+  string provider = 1;
+  string phrase = 2;
 }

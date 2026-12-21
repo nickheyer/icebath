@@ -7,12 +7,9 @@ import (
 	"errors"
 	"maps"
 	"slices"
-	"strings"
 	"time"
-	"unicode"
 
 	"connectrpc.com/connect/v2"
-	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
@@ -41,20 +38,43 @@ func Register(srv *server.Server, cfg *config.Config, host *extensions.Extension
 
 func (s *service) Mount(services *connect.Server) {
 	extensionsv1connect.RegisterExtensionServiceHandler(services, s)
+	extensionsv1connect.RegisterWidgetServiceHandler(services, &widgetService{host: s.host, config: s.config})
 }
 
-// Guards keeps to the user what adds code that runs with the user's authority or widens what an extension may do: installing,
-// updating and turning on an extension or a pack, and allowing one in a project.
+// Offers advertises optional extension capabilities supported by this server.
+func (s *service) Offers() server.Offers {
+	return server.Offers{
+		Features: []string{
+			"terminal_widgets",
+			"extension_signin_remote",
+			"extension_events_ready",
+		},
+	}
+}
+
+// Guards restricts extension mutations, pack changes, project approvals, idle task toggles, and OAuth sign-in actions to callers
+// permitted to lower protections.
 func (s *service) Guards() map[string]string {
 	return map[string]string{
 		extensionsv1connect.ExtensionServiceInstallProcedure:           server.CanLower,
 		extensionsv1connect.ExtensionServiceUpdateProcedure:            server.CanLower,
 		extensionsv1connect.ExtensionServiceUpdateAllProcedure:         server.CanLower,
 		extensionsv1connect.ExtensionServiceTurnProcedure:              server.CanLower,
+		extensionsv1connect.ExtensionServiceRemoveProcedure:            server.CanLower,
+		extensionsv1connect.ExtensionServiceRestartProcedure:           server.CanLower,
 		extensionsv1connect.ExtensionServiceInstallPackProcedure:       server.CanLower,
+		extensionsv1connect.ExtensionServiceExportPackProcedure:        server.CanLower,
+		extensionsv1connect.ExtensionServiceRemovePackProcedure:        server.CanLower,
 		extensionsv1connect.ExtensionServiceAllowProjectProcedure:      server.CanLower,
 		extensionsv1connect.ExtensionServiceTurnProjectProcedure:       server.CanLower,
+		extensionsv1connect.ExtensionServiceForgetProjectProcedure:     server.CanLower,
 		extensionsv1connect.ExtensionServiceSetProjectSettingProcedure: server.CanLower,
+		extensionsv1connect.ExtensionServicePauseIdleTaskProcedure:     server.CanLower,
+		extensionsv1connect.ExtensionServiceSignInProcedure:            server.CanLower,
+		extensionsv1connect.ExtensionServiceCompleteSignInProcedure:    server.CanLower,
+		extensionsv1connect.ExtensionServiceCancelSignInProcedure:      server.CanLower,
+		extensionsv1connect.ExtensionServiceRefreshSignInProcedure:     server.CanLower,
+		extensionsv1connect.ExtensionServiceSignOutProcedure:           server.CanLower,
 	}
 }
 
@@ -228,7 +248,8 @@ func (s *service) Catalog(ctx context.Context, request *extensionsv1.CatalogRequ
 	for _, e := range entries {
 		response.Entries = append(response.Entries, &extensionsv1.Entry{Name: e.Name, Title: cmp.Or(e.Title, e.Name), Description: e.Description,
 			Category: e.Category, Tier: e.Tier, Version: e.Version, Repo: e.Repo, Docs: e.Docs, Tools: e.Tools, Hooks: e.Hooks, Needs: e.Needs,
-			Issues: e.Issues, Problem: e.Problem(), Installed: s.host.Has(cfg, e.Name), Default: e.Default, Tags: e.Tags, License: e.License})
+			Issues: e.Issues, Problem: e.Problem(), Installed: s.host.Has(cfg, e.Name), Default: e.Default, Tags: e.Tags, License: e.License,
+			Platforms: e.Platforms, Onboarding: e.Onboarding, Disclosure: e.Disclosure()})
 	}
 	for _, r := range removed {
 		response.Removed = append(response.Removed, &extensionsv1.Removed{Name: r.Name, Reason: r.Reason, Date: r.Date})
@@ -356,99 +377,6 @@ func (s *service) Restart(ctx context.Context, request *extensionsv1.RestartRequ
 		return nil, err
 	}
 	return &extensionsv1.RestartResponse{}, failed(s.host.Restart(cfg, request.GetName()))
-}
-
-func (s *service) Widgets(ctx context.Context, request *extensionsv1.WidgetsRequest) (*extensionsv1.WidgetsResponse, error) {
-	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
-	if err != nil {
-		return nil, err
-	}
-	response := &extensionsv1.WidgetsResponse{}
-	// Built-in icebath widgets come first under extensions.Itself.
-	for _, widget := range s.host.Builtins(cfg) {
-		response.Widgets = append(response.Widgets, &extensionsv1.Widget{Extension: extensions.Itself, Spec: widget.Spec, Key: widget.Spec.GetId()})
-	}
-	// Extensions still starting up are omitted here; callers receive updates via Watch once ready.
-	for _, guest := range s.host.Settled(ctx, cfg) {
-		for _, item := range extensions.Specs[protocolv1.Widget](guest) {
-			// Skip widgets with an ID that cannot form a valid slash command.
-			if !callable(item.Spec.GetId()) {
-				continue
-			}
-			response.Widgets = append(response.Widgets, &extensionsv1.Widget{Extension: guest.Extension().Name, Spec: item.Spec, Key: item.Key})
-		}
-	}
-	return response, nil
-}
-
-// callable reports whether id is a valid single-word slash command name (non-empty, printable, no whitespace or slashes).
-func callable(id string) bool {
-	return id != "" && !strings.ContainsFunc(id, func(r rune) bool { return unicode.IsSpace(r) || !unicode.IsPrint(r) || r == '/' })
-}
-
-// widget dispatches a widget lifecycle call to a built-in or extension-provided widget.
-func (s *service) widget(ctx context.Context, profile, extension, key string, request, result proto.Message) error {
-	cfg, err := server.Profile(ctx, s.config, profile)
-	if err != nil {
-		return err
-	}
-	// Handle built-in icebath widgets directly in-process.
-	if extension == extensions.Itself {
-		widget, ok := s.host.Builtin(cfg, key)
-		if !ok {
-			return connect.NewError(connect.CodeNotFound, "Unknown built-in widget "+key+".")
-		}
-		answer, err := widget.Serve(ctx, cfg, request)
-		if err != nil {
-			return connect.NewError(connect.CodeFailedPrecondition, err.Error()).WithCause(err)
-		}
-		if answer == nil || extensions.KindOf(answer) != extensions.KindOf(result) {
-			return connect.NewError(connect.CodeInternal, "Built-in widget "+key+" returned an unexpected response type.")
-		}
-		proto.Merge(result, answer)
-		return nil
-	}
-	guest, ok := s.host.Guest(cfg, extension)
-	if !ok {
-		return connect.NewError(connect.CodeUnavailable, extension+" is not running.")
-	}
-	return failed(guest.Call(ctx, extensions.KindOf(&protocolv1.Widget{}), key, request, result, 0))
-}
-
-func (s *service) OpenWidget(ctx context.Context, request *extensionsv1.OpenWidgetRequest) (*extensionsv1.OpenWidgetResponse, error) {
-	state := &protocolv1.WidgetState{}
-	if err := s.widget(ctx, request.GetProfile(), request.GetExtension(), request.GetId(), &protocolv1.WidgetOpen{Argument: request.GetArgument()},
-		state); err != nil {
-		return nil, err
-	}
-	return &extensionsv1.OpenWidgetResponse{State: state}, nil
-}
-
-func (s *service) PressWidget(ctx context.Context, request *extensionsv1.PressWidgetRequest) (*extensionsv1.PressWidgetResponse, error) {
-	state := &protocolv1.WidgetState{}
-	if err := s.widget(ctx, request.GetProfile(), request.GetExtension(), request.GetId(),
-		&protocolv1.WidgetInput{State: request.GetState(), Key: request.GetKey()}, state); err != nil {
-		return nil, err
-	}
-	return &extensionsv1.PressWidgetResponse{State: state}, nil
-}
-
-func (s *service) TickWidget(ctx context.Context, request *extensionsv1.TickWidgetRequest) (*extensionsv1.TickWidgetResponse, error) {
-	state := &protocolv1.WidgetState{}
-	if err := s.widget(ctx, request.GetProfile(), request.GetExtension(), request.GetId(), &protocolv1.WidgetTick{State: request.GetState()},
-		state); err != nil {
-		return nil, err
-	}
-	return &extensionsv1.TickWidgetResponse{State: state}, nil
-}
-
-func (s *service) RenderWidget(ctx context.Context, request *extensionsv1.RenderWidgetRequest) (*extensionsv1.RenderWidgetResponse, error) {
-	view := &protocolv1.WidgetView{}
-	if err := s.widget(ctx, request.GetProfile(), request.GetExtension(), request.GetId(),
-		&protocolv1.WidgetRender{State: request.GetState(), Cols: request.GetCols(), Rows: request.GetRows()}, view); err != nil {
-		return nil, err
-	}
-	return &extensionsv1.RenderWidgetResponse{View: view}, nil
 }
 
 // Skins returns all theme stylesheets provided by enabled extensions.

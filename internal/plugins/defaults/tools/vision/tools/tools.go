@@ -161,13 +161,14 @@ func Register(registry *tools.Registry, host *terminal.Terminal) {
 func (r *registrant) Tools() []tools.Def {
 	return []tools.Def{
 		{
-			Name:    Image,
-			Toolset: "vision",
-			Title:   "Look",
-			About:   "Analyze or load an image from a file or URL",
-			Group:   "Vision",
-			Icon:    tools.IconRead,
-			Subject: "image_url",
+			Name:     Image,
+			Toolset:  "vision",
+			Title:    "Look",
+			About:    "Analyze or load an image from a file or URL",
+			Group:    "Vision",
+			Icon:     tools.IconRead,
+			Subject:  "image_url",
+			ViewKind: tools.ViewMediaImage,
 			Schema: tools.Schema("Load an image into the conversation so you can see it. Call it any time the user references an image, then answer from what you see.",
 				[]string{"image_url", "question"}, map[string]any{
 					"image_url": tools.Property("string", "Image URL (http/https), local file path, or data: URL to load."),
@@ -196,13 +197,14 @@ func (r *registrant) Tools() []tools.Def {
 			Summary: imageSummary,
 		},
 		{
-			Name:    Video,
-			Toolset: "video",
-			Title:   "Watch",
-			About:   "Analyze a video from a file or URL",
-			Group:   "Vision",
-			Icon:    tools.IconRead,
-			Subject: "video_url",
+			Name:     Video,
+			Toolset:  "video",
+			Title:    "Watch",
+			About:    "Analyze a video from a file or URL",
+			Group:    "Vision",
+			Icon:     tools.IconRead,
+			Subject:  "video_url",
+			ViewKind: tools.ViewMediaVideo,
 			Schema: tools.Schema("Analyze a video from a URL or local file path using a multimodal AI model. Sends the video to a model that accepts video "+
 				"for understanding. Use this for video files, and vision_analyze for images. Supports mp4, webm, mov, avi, mkv, mpeg formats. "+
 				"Note: large videos (>20 MB) may be slow, and a video over the model's size limit is refused.",

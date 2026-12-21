@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 
 	"github.com/nickheyer/icebath/v2/internal/profile"
@@ -18,18 +19,26 @@ type report struct {
 	profiles *profile.Profiles
 }
 
-func Register(host *status.Status, pr *profile.Profiles) {
-	host.Register(report{profiles: pr})
+func Register(host *status.Status, pr *profile.Profiles) status.Registrant {
+	told := report{profiles: pr}
+	host.Register(told)
+	return told
 }
 
-// Sections builds the profile, storage, and container image status sections.
-func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
+// Sections builds the profile, storage, and container image status sections. The other profiles it counts and names are those this
+// server lists to the connection, as ProfileService.List lists them: an isolated server lists its own, and a connection whose ticket
+// reaches one profile is told about that one alone.
+func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	name := ask.Config.Profile()
 	names, err := r.profiles.List()
 	if err != nil {
 		return []status.Section{{Name: status.Profiles, Rows: []status.Row{{Label: "Profiles", Value: "Cannot be listed", Mark: status.Bad,
 			Notes: []string{strs.Full(err.Error())}}}}}
 	}
+	scope := r.profiles.Scope()
+	names = slices.DeleteFunc(names, func(other string) bool {
+		return other != name && (scope != "" && other != scope || !server.Reaches(ctx, other))
+	})
 	current := status.Row{Label: "Profile", Value: name}
 	if len(names) > 1 {
 		current.Value += ", one of " + strs.Count(len(names), "profile")

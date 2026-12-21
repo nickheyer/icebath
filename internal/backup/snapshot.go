@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -61,6 +62,12 @@ var unsafeLabel = lazyRegexp(`[^a-z0-9._-]+`)
 // snapshot creates a quick snapshot for scope while holding the backup lock and returns its ID,
 // or "" if scope contains nothing eligible for a quick snapshot.
 func (b *Backup) snapshot(ctx context.Context, label, reason string, scope Scope) (string, error) {
+	return b.snapshotHeld(ctx, label, reason, scope, nil)
+}
+
+// snapshotHeld is snapshot for a caller that holds some of the stores Holders keep whole, or could not hold them: prior names each by
+// key with "" or the reason, and the snapshot asks for none of those holds again.
+func (b *Backup) snapshotHeld(ctx context.Context, label, reason string, scope Scope, prior map[string]string) (string, error) {
 	names := b.present(scope.Profiles)
 	if len(scope.Profiles) == 0 {
 		all, err := b.named(nil)
@@ -78,7 +85,9 @@ func (b *Backup) snapshot(ctx context.Context, label, reason string, scope Scope
 	if err != nil {
 		return "", err
 	}
-	return b.publish(ctx, label, reason, b.plan(parts, quick))
+	p := b.plan(parts, quick)
+	p.prior = prior
+	return b.publish(ctx, label, reason, p)
 }
 
 // publish copies p.members into a new snapshot while holding the backup lock and returns its ID,
@@ -116,18 +125,65 @@ func (b *Backup) publish(ctx context.Context, label, reason string, p plan) (str
 	}()
 	m := b.manifest(id, reason, strings.TrimSpace(label), p)
 	failedDatabase := false
-	for _, x := range p.members {
-		if err := ctx.Err(); err != nil {
-			return "", err
-		}
-		entry, problem := taken(ctx, x, staging)
+	record := func(x member, entry Entry, problem string) {
 		if problem != "" {
 			m.Failed = append(m.Failed, x.name+": "+problem)
 			failedDatabase = failedDatabase || x.database
 			log.Warn().Str("file", x.path).Str("problem", problem).Msg("Failed to add file to snapshot")
-			continue
+			return
 		}
 		m.Members = append(m.Members, entry)
+	}
+	done := map[*group]bool{}
+	for _, x := range p.members {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		if x.held == nil {
+			entry, problem := taken(ctx, x, staging)
+			record(x, entry, problem)
+			continue
+		}
+		if done[x.held] {
+			continue
+		}
+		// The files of a store a Holder keeps whole are listed again and copied while it is held.
+		done[x.held] = true
+		fresh, err := p.under(ctx, x.held, func(x member, problem string) error {
+			var entry Entry
+			if problem == "" {
+				entry, problem = taken(ctx, x, staging)
+			}
+			record(x, entry, problem)
+			return nil
+		})
+		if err != nil {
+			return "", err
+		}
+		m.relisted(fresh)
+	}
+	// Held stores whose files were all oversized have no entries in p.members; relist them too so m.Skipped/m.Oversized stay accurate.
+	for _, key := range slices.Sorted(maps.Keys(p.groups)) {
+		h := p.groups[key]
+		if done[h] || len(h.skipped) == 0 && !h.oversized {
+			continue
+		}
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		done[h] = true
+		fresh, err := p.under(ctx, h, func(x member, problem string) error {
+			var entry Entry
+			if problem == "" {
+				entry, problem = taken(ctx, x, staging)
+			}
+			record(x, entry, problem)
+			return nil
+		})
+		if err != nil {
+			return "", err
+		}
+		m.relisted(fresh)
 	}
 	if len(m.Members) == 0 {
 		return "", fmt.Errorf("Failed to back up any files into snapshot: %s", problems(m.Failed))
@@ -147,7 +203,7 @@ func (b *Backup) publish(ctx context.Context, label, reason string, p plan) (str
 	}
 	published = true
 	// Keep older snapshots if this snapshot missed/skipped a database or was created as a pre-restore undo point.
-	if !failedDatabase && !p.oversized && reason != ByRestore {
+	if !failedDatabase && !m.Oversized && reason != ByRestore {
 		b.pruneSnapshots(b.config.GetInt(backupconfig.Snapshots), id)
 	}
 	log.Info().Str("snapshot", id).Int("files", len(m.Members)).Int("failed", len(m.Failed)).Str("reason", reason).Msg("Created snapshot")

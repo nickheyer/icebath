@@ -107,7 +107,15 @@ func reached(def tools.Def, call *tools.Call) ([]string, string) {
 		}
 	}
 	command := ""
-	if def.Icon == tools.IconShell && def.Subject == "command" {
+	switch {
+	case def.Runs == tools.RunsCommands && def.Shell != nil:
+		if text, folder, ok := def.Shell(call); ok {
+			command = text
+			if strings.TrimSpace(folder) != "" {
+				paths = append(paths, folder)
+			}
+		}
+	case def.Runs == tools.RunsCommands:
 		command, _ = call.Args["command"].(string)
 	}
 	return paths, command

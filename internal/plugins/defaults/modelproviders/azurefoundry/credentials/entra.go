@@ -1115,12 +1115,20 @@ func (c *shared) token(ctx context.Context, scopes []string) (token, error) {
 	})
 }
 
+// listenFunc opens a loopback callback listener, as credentials.Listen does.
+type listenFunc func(host string, port int, path, name, busy string) (*credentials.Callback, error)
+
 // browser performs interactive OAuth2 PKCE sign-in via a local loopback redirect.
 type browser struct {
 	tenant string
 	env    environment
 	cache  cache
 	open   func(link string) error
+	// listen opens the callback listener: through the sign-in's prompter during a sign-in, so that an address the user pastes reaches
+	// it, and credentials.Listen otherwise.
+	listen listenFunc
+	// wait is how long the browser has to come back: the wait a sign-in's client asked for, or callbackWait.
+	wait time.Duration
 }
 
 func (c *browser) name() string { return "InteractiveBrowserCredential" }
@@ -1129,7 +1137,11 @@ func (c *browser) forget() { c.cache.forget() }
 
 func (c *browser) token(ctx context.Context, scopes []string) (token, error) {
 	return c.cache.get(ctx, scopes, func(ctx context.Context) (token, error) {
-		callback, err := credentials.Listen("localhost", 0, "/", "Microsoft Entra ID", "entra_bind_failed")
+		listen := c.listen
+		if listen == nil {
+			listen = credentials.Listen
+		}
+		callback, err := listen("localhost", 0, "/", "Microsoft Entra ID", "entra_bind_failed")
 		if err != nil {
 			return token{}, err
 		}
@@ -1144,10 +1156,11 @@ func (c *browser) token(ctx context.Context, scopes []string) (token, error) {
 			callback.Close()
 			return token{}, errors.New("Could not open a browser to sign in to Azure.")
 		}
-		code, err := callback.Wait(ctx, 300*time.Second, state, "azure-foundry")
+		wait := cmp.Or(c.wait, callbackWait)
+		code, err := callback.Wait(ctx, wait, state, "azure-foundry")
 		if err != nil {
 			if failure, ok := errors.AsType[*credentials.AuthError](err); ok && failure.Code == "callback_timeout" {
-				return token{}, errors.New("Browser sign-in timed out after 5 minutes.")
+				return token{}, errors.New("Browser sign-in timed out after " + strs.Span(max(wait, 5*time.Second)) + ".")
 			}
 			return token{}, err
 		}
@@ -1222,8 +1235,10 @@ type machine struct {
 	library msal
 }
 
-// defaultChain builds the DefaultAzureCredential chain from AZURE_TOKEN_CREDENTIALS and provider ignore rules.
-func defaultChain(env environment, on machine, browserIncluded bool, open func(string) error, ignores func(name string) bool) (*chain, error) {
+// defaultChain builds the DefaultAzureCredential chain from AZURE_TOKEN_CREDENTIALS and provider ignore rules. open and listen are what
+// the interactive browser member opens its link and its callback listener with, and wait how long it waits for the browser to come back.
+func defaultChain(env environment, on machine, browserIncluded bool, open func(string) error, listen listenFunc, wait time.Duration,
+	ignores func(name string) bool) (*chain, error) {
 	// Check if the entire chain is ignored before any member succeeds.
 	if whole := sourceOf("DefaultAzureCredential"); ignores(whole) {
 		return nil, fmt.Errorf("Azure Foundry excludes %s. Re-enable them in /providers or add an API key.", whole)
@@ -1270,7 +1285,8 @@ func defaultChain(env environment, on machine, browserIncluded bool, open func(s
 		all = append(all, &azd{inChain: true, vars: on.vars})
 	}
 	if include["interactivebrowsercredential"] {
-		all = append(all, &browser{tenant: cmp.Or(env.get("AZURE_TENANT_ID"), "organizations"), env: env, open: open})
+		all = append(all, &browser{tenant: cmp.Or(env.get("AZURE_TENANT_ID"), "organizations"), env: env, open: open, listen: listen,
+			wait: wait})
 	}
 	if include["brokercredential"] {
 		all = append(all, &defaultBroker{env: env, library: on.library, tenant: env.get("AZURE_TENANT_ID")})

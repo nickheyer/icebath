@@ -18,6 +18,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/doctor"
 	"github.com/nickheyer/icebath/v2/internal/profile"
+	"github.com/nickheyer/icebath/v2/internal/security"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -259,7 +260,7 @@ func (j judge) key(key string, value any) []doctor.Finding {
 	if file.global {
 		name, ref = "The shared config.yaml", key+"@shared"
 	}
-	_, setting, known := cfg.Setting(key)
+	section, setting, known := cfg.Setting(key)
 	switch {
 	case !known:
 		return []doctor.Finding{{Status: doctor.Warn, Text: name + " contains unknown key " + key, Key: "stray:" + ref,
@@ -283,11 +284,11 @@ func (j judge) key(key string, value any) []doctor.Finding {
 				return "Moved " + key + " to " + where, cfg.Drop(file.global, key)
 			}}}
 	}
-	return j.value(setting, key, setting.Title, place(setting), value, j.restoring(key))
+	return j.value(section, setting, key, setting.Title, place(section, setting), value, j.restoring(key))
 }
 
 // value validates a setting or table-entry field against environment expansion, type parsing, and owner rules.
-func (j judge) value(setting config.Setting, key, label, where string, value any, reset reset) []doctor.Finding {
+func (j judge) value(section config.Section, setting config.Setting, key, label, where string, value any, reset reset) []doctor.Finding {
 	// Tables validated field by field report unresolved references on the specific field rather than the parent table.
 	if j.file != nil && !fielded(setting) {
 		if unset := j.cfg.Unset(setting, value); unset != "" {
@@ -308,7 +309,7 @@ func (j judge) value(setting config.Setting, key, label, where string, value any
 			return j.written(setting, key, label, text)
 		}
 		if table, ok := value.(map[string]any); ok && setting.Kind() == config.Table {
-			return j.entries(setting, key, table)
+			return j.entries(section, setting, key, table)
 		}
 		return nil
 	case set && setting.Kind() == config.List:
@@ -430,7 +431,8 @@ func (j judge) quoted(setting config.Setting, key, label, where, text string, re
 	}
 	detail := key
 	if !secret(setting, parsed) {
-		detail += ": '" + strs.Line(text) + "'"
+		// Said as /settings says it: a table by its count, a list item by item, an address without its credentials.
+		detail += ": " + valueSaid(setting, parsed)
 	}
 	what := container(setting)
 	return []doctor.Finding{j.finding(doctor.Warn, label+" is written as a string that icebath cannot parse as a "+what+", so the default applies", detail,
@@ -459,11 +461,7 @@ func (j judge) partial(setting config.Setting, key, label, where string, value a
 	if _, err := setting.Check(items); err != nil {
 		detail += ": " + doctor.Said(err)
 	} else if !setting.Secret {
-		words := make([]string, len(left))
-		for i, item := range left {
-			words[i] = fmt.Sprint(item)
-		}
-		detail += ": invalid items: " + strs.And(words)
+		detail += ": invalid items: " + itemsSaid(setting, left)
 	}
 	return []doctor.Finding{j.finding(doctor.Warn, label+" contains invalid items", detail, "items",
 		"Update "+key+" in "+where+", or let /doctor remove the invalid items.", key,
@@ -491,7 +489,7 @@ func (j judge) refused(label, key, where string, err error, reset reset) doctor.
 }
 
 // entries validates each entry of a structured table setting by entry name and declared fields.
-func (j judge) entries(table config.Setting, key string, held map[string]any) []doctor.Finding {
+func (j judge) entries(section config.Section, table config.Setting, key string, held map[string]any) []doctor.Finding {
 	if !byEntry(table) {
 		return nil
 	}
@@ -514,16 +512,16 @@ func (j judge) entries(table config.Setting, key string, held map[string]any) []
 			if field.Supplies == nil {
 				field.Supplies = table.Supplies
 			}
-			out = append(out, j.value(field, at, field.Title+" for "+noun(table)+" "+name, place(table), value, j.removing(at))...)
+			out = append(out, j.value(section, field, at, field.Title+" for "+noun(table)+" "+name, fieldPlace(section, table, field), value, j.removing(at))...)
 		case table.Things():
-			out = append(out, j.fields(table, at, name, "", entry, value)...)
+			out = append(out, j.fields(section, table, at, name, "", entry, value)...)
 		}
 	}
 	return out
 }
 
 // fields validates all declared fields and nested field groups of a table entry.
-func (j judge) fields(table config.Setting, at, name, group string, entry *config.Entry, value any) []doctor.Finding {
+func (j judge) fields(section config.Section, table config.Setting, at, name, group string, entry *config.Entry, value any) []doctor.Finding {
 	if value == nil {
 		return nil
 	}
@@ -539,7 +537,7 @@ func (j judge) fields(table config.Setting, at, name, group string, entry *confi
 		}
 		fieldAt := at + "." + config.Escape(part)
 		if isGroup {
-			out = append(out, j.fields(table, fieldAt, name, group+part+".", declared.Entry, held[part])...)
+			out = append(out, j.fields(section, table, fieldAt, name, group+part+".", declared.Entry, held[part])...)
 			continue
 		}
 		field, ok := table.EntryField(config.Escape(name) + "." + group + part)
@@ -549,7 +547,7 @@ func (j judge) fields(table config.Setting, at, name, group string, entry *confi
 		if field.Supplies == nil {
 			field.Supplies = table.Supplies
 		}
-		out = append(out, j.value(field, fieldAt, field.Title+" for "+noun(table)+" "+name, place(table), held[part],
+		out = append(out, j.value(section, field, fieldAt, field.Title+" for "+noun(table)+" "+name, fieldPlace(section, table, field), held[part],
 			j.defaulting(fieldAt, field, held))...)
 	}
 	return out
@@ -586,6 +584,17 @@ func (j judge) unknown(table config.Setting, at, name string, names []config.Opt
 	detail := at
 	if len(values) > 0 {
 		detail += ": valid " + nouns + " are " + strs.And(values) + "."
+	}
+	// A name of something that is not running now, which lists it again once it runs, is kept: removing the entry would lose what it
+	// sets there, such as the tools a place turns off, which would then be on.
+	if table.Entry != nil && table.Entry.Away != nil && table.Entry.Away(j.cfg, name) {
+		said := detail
+		if len(values) == 0 {
+			said += "."
+		}
+		return j.finding(doctor.Note, table.Title+" contains "+noun(table)+" "+name+", which nothing running offers now", said+" It may "+
+			"belong to an extension that is not running, and applies when it runs.", "entry", "If "+name+" is a mistake, remove it from "+
+			j.path()+".", at, nil)
 	}
 	fix := "Rename it to a valid " + noun(table) + " in " + j.path() + ", or let /doctor remove it."
 	if near := nearest(name, values); near != "" {
@@ -688,14 +697,50 @@ func (j judge) writing(key string, value any, how string) func(context.Context) 
 }
 
 // place returns the UI location or slash command where a user edits setting.
-func place(setting config.Setting) string {
-	switch {
-	case setting.Slash != "":
+func place(section config.Section, setting config.Setting) string {
+	if setting.Slash != "" {
 		return "/" + setting.Slash
-	case setting.Custom || setting.Internal:
+	}
+	if domain := config.EffectiveDomain(section, setting); domain != nil {
+		return domainPlace(domain)
+	}
+	switch {
+	case setting.Custom:
+		if section.Title != "" {
+			return "the " + section.Title + " view"
+		}
+		return "Settings files in /settings"
+	case setting.Internal:
 		return "Settings files in /settings"
 	}
 	return "/settings"
+}
+
+// fieldPlace returns the UI location for a table entry field, preferring field-level metadata over the parent table.
+func fieldPlace(section config.Section, table, field config.Setting) string {
+	if field.Slash != "" {
+		return "/" + field.Slash
+	}
+	if field.Domain != nil {
+		return domainPlace(field.Domain)
+	}
+	return place(section, table)
+}
+
+// domainPlace formats actionable guidance from domain metadata for editing a domain-owned setting.
+func domainPlace(domain *config.Domain) string {
+	target := strings.TrimSpace(domain.Label)
+	if target == "" && domain.Domain != "" {
+		target = strings.ReplaceAll(strings.TrimSpace(domain.Domain), ".", " ")
+	}
+	if target == "" {
+		return "/settings"
+	}
+	where := "the " + target + " view"
+	if resource := strings.TrimSpace(domain.Resource); resource != "" {
+		where += " for " + resource
+	}
+	return where
 }
 
 // byEntry reports whether a table setting validates its entries individually.
@@ -931,7 +976,8 @@ func ghosted(cfg *config.Config, setting config.Setting, variable string, value 
 			setting.Key + " from " + where + " if the .env value is."
 		return finding, true
 	}
-	finding.Detail = ".env sets " + strs.Typed(fmt.Sprint(value)) + ", " + where + " sets " + strs.Typed(fmt.Sprint(kept))
+	// The settings value is said as written, so a variable it references is named and never printed as what it holds.
+	finding.Detail = ".env sets " + valueSaid(setting, value) + ", " + where + " sets " + valueSaid(setting, stored)
 	finding.Fix = "Remove " + variable + " from " + path + " so the value in " + where + " applies, or let /doctor remove it."
 	finding.Repair = func(context.Context) (string, error) {
 		copied, err := unset(cfg, variable)
@@ -945,6 +991,58 @@ func ghosted(cfg *config.Config, setting config.Setting, variable string, value 
 		return said + ", so " + setting.Title + " uses the value in " + where + ".", nil
 	}
 	return finding, true
+}
+
+// valueSaid says a value a finding quotes, as /settings says it. A table and a list of records are said by how many entries they hold,
+// so no value of an entry is printed, whatever its name suggests; a list of texts is said item by item and anything else as typed, an
+// address without its credentials or fragment and with its query but for the value of a parameter that names a credential
+// (security.Keyless), so two values a finding sets side by side that differ in their query read apart.
+func valueSaid(setting config.Setting, value any) string {
+	noun := "entries"
+	if setting.Entry != nil && setting.Entry.Noun != "" {
+		noun = strs.Plural(setting.Entry.Noun)
+	}
+	_, records := setting.Default.([]any)
+	switch held := value.(type) {
+	case map[string]any:
+		if setting.Kind() == config.Table {
+			return strs.Counted(float64(len(held)), noun)
+		}
+	case []any:
+		if setting.Kind() == config.List && records {
+			return strs.Counted(float64(len(held)), noun)
+		}
+		if setting.Kind() == config.List {
+			return itemsSaid(setting, held)
+		}
+	case []string:
+		if setting.Kind() == config.List {
+			items := make([]any, len(held))
+			for i, item := range held {
+				items[i] = item
+			}
+			return itemsSaid(setting, items)
+		}
+	}
+	return strs.Typed(security.Keyless(setting, fmt.Sprint(value)))
+}
+
+// itemsSaid says each item of setting's list of texts as typed, an address as security.Keyless says it, as the items joined in one text
+// neither parse as one address nor stay apart when they do.
+func itemsSaid(setting config.Setting, items []any) string {
+	said := make([]string, len(items))
+	for i, item := range items {
+		switch item.(type) {
+		case map[string]any:
+			// An item written as a set of named values is said by its shape, so none of its values is printed.
+			said[i] = "a set of named values"
+		case []any:
+			said[i] = "a list"
+		default:
+			said[i] = strs.Typed(security.Keyless(setting, fmt.Sprint(item)))
+		}
+	}
+	return strs.And(said)
 }
 
 // envCopy is the backup reason of a keys file copy the doctor saves before it removes a line.
@@ -1076,13 +1174,13 @@ func pins(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	}
 	j := judge{cfg: cfg, fix: fix}
 	walk(cfg, cfg.Pins(), "", func(key string, value any) {
-		_, setting, known := cfg.Setting(key)
+		section, setting, known := cfg.Setting(key)
 		if !known {
 			out = append(out, doctor.Finding{Status: doctor.Warn, Text: pinner + " define unknown key " + key, Fix: fix(key),
 				Key: "stray:" + key})
 			return
 		}
-		out = append(out, j.value(setting, key, setting.Title, "", value, reset{})...)
+		out = append(out, j.value(section, setting, key, setting.Title, "", value, reset{})...)
 	})
 	return out, nil
 }

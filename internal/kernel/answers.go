@@ -2,54 +2,55 @@ package kernel
 
 import (
 	"context"
-	"fmt"
 	"sync"
 	"time"
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
 	doctorserver "github.com/nickheyer/icebath/v2/internal/doctor/server"
+	"github.com/nickheyer/icebath/v2/internal/server"
 	statusserver "github.com/nickheyer/icebath/v2/internal/status/server"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
 // answersWait is the maximum time a window waits during startup for the server to register its ask streams.
 const answersWait = 2 * time.Second
 
-// answer starts the window-side doctor and status ask streams over conn so a remote server can
-// query this window for local terminal checks and status sections. The streams run in running
-// until ctx ends. answer waits until both streams register (or fail permanently), or until
-// answersWait expires, so the frontend's initial report already includes terminal data. If the
-// frontend does not register any terminal checks or sections, no stream is opened.
-func (p *Program) answer(ctx context.Context, conn *connect.Client, running *sync.WaitGroup) {
-	profile := func(name string) (*config.Config, error) {
-		if name == "" {
-			name = p.Config.Profile()
-		}
-		if !p.Config.Exists(name) {
-			return nil, fmt.Errorf("profile %s does not exist in this window's settings folder (%s), so terminal information "+
-				"cannot be read for it", name, fsx.Tilde(p.Config.Dir()))
-		}
-		return p.Config.In(name), nil
+// answer starts answering the server's doctor and status asks over conn with the frontend's own checks and sections, for each kind
+// negotiated in the hello. The streams run in running until ctx ends. With own set, conn reaches the server inside this process, and
+// opening a stream there returns before the server has recorded it. answer then waits for each stream to be recorded, up to
+// answersWait, so the frontend's first doctor or status call already includes the window's part.
+func (p *Program) answer(ctx context.Context, conn *connect.Client, own bool, said helloResult, running *sync.WaitGroup) {
+	window := ""
+	if p.window != nil {
+		window = p.window.ID()
 	}
-	var registered sync.WaitGroup
-	if dr := p.Registries.Doctor.Host(); dr != nil && dr.Terminal(p.Config) {
-		registered.Add(1)
-		running.Go(func() { doctorserver.Window(ctx, conn, dr, profile, registered.Done) })
+	waiting, stop := context.WithTimeout(ctx, answersWait)
+	defer stop()
+	var recorded sync.WaitGroup
+	start := func(run func(ready func()), await func(context.Context, string) error) {
+		opened := make(chan struct{})
+		// A refused stream is never recorded, so the wait ends when the run ends.
+		recording, ended := context.WithCancel(waiting)
+		running.Go(func() {
+			defer ended()
+			run(func() { close(opened) })
+		})
+		recorded.Go(func() {
+			select {
+			case <-opened:
+			case <-recording.Done():
+				return
+			}
+			if own && await != nil && window != "" {
+				_ = await(recording, window)
+			}
+		})
 	}
-	if su := p.Registries.Status.Host(); su != nil && su.Terminal() {
-		registered.Add(1)
-		running.Go(func() { statusserver.Window(ctx, conn, su, profile, registered.Done) })
+	if checks := doctorChecks(p.front); checks != nil && said.handles(server.RequestDoctor) {
+		start(func(ready func()) { doctorserver.Window(ctx, conn, checks, ready) }, p.waitDoctorWindow)
 	}
-	done := make(chan struct{})
-	go func() {
-		registered.Wait()
-		close(done)
-	}()
-	select {
-	case <-done:
-	case <-time.After(answersWait):
-	case <-ctx.Done():
+	if sections := statusSections(p.front); sections != nil && said.handles(server.RequestStatus) {
+		start(func(ready func()) { statusserver.Window(ctx, conn, sections, ready) }, p.waitStatusWindow)
 	}
+	recorded.Wait()
 }

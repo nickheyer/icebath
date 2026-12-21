@@ -13,6 +13,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/profile"
 	"github.com/nickheyer/icebath/v2/internal/server"
 	appv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/app/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/app/v1/appv1connect"
@@ -97,7 +98,7 @@ func watchStyles(kit *tui.Kit, service appv1connect.AppServiceClient, profile, t
 // loadTips fetches the tips catalog off the UI loop, hands it to the window, and shows one tip when show is set.
 func loadTips(kit *tui.Kit, service appv1connect.AppServiceClient, show bool) tea.Cmd {
 	return tui.Async(func() func() tea.Cmd {
-		response, err := service.Tips(kit.Env.Ctx, &appv1.TipsRequest{})
+		response, err := service.Tips(kit.Env.Ctx, &appv1.TipsRequest{Surface: "tui"})
 		if err != nil {
 			log.Debug().Err(err).Msg("Failed to load tips")
 			return nil
@@ -141,10 +142,10 @@ func (a *App) resumeCommand(session tui.Shown) []string {
 	if err != nil || !filepath.IsAbs(exe) {
 		return nil
 	}
-	profile := cmp.Or(a.hostProfile(), a.home, a.hostDefaultProfile())
+	active := cmp.Or(a.hostProfile(), a.home, a.initialProfile(), profile.Default)
 	argv := []string{exe}
-	if profile = cmp.Or(session.Profile, profile); profile != "" {
-		argv = append(argv, "-p", profile)
+	if active = cmp.Or(session.Profile, active); active != "" {
+		argv = append(argv, "-p", active)
 	}
 	// Sessions are stored when their first message is sent, so a shown session ID always names one the store can resume.
 	if session.ID != "" {

@@ -826,14 +826,15 @@ type observing struct {
 	last    chan struct{}
 }
 
-// precommand queues serialized pre_command hooks for a slash command and returns a completion channel and verdict.
-func (a *Agent) precommand(ctx context.Context, id, name, alias, args string) (<-chan struct{}, *hooks.Verdict) {
+// precommand queues serialized pre_command hooks for a slash command and returns a completion channel and verdict. from is the
+// platform the command came from, or "" for one that names none, which the hooks are told came from the surface the session is on.
+func (a *Agent) precommand(ctx context.Context, id, from, name, alias, args string) (<-chan struct{}, *hooks.Verdict) {
 	verdict := &hooks.Verdict{}
 	session, settings, err := a.stored(ctx, id)
 	if err != nil || !a.hooks.Has(settings, hooks.PreCommand) {
 		return nil, verdict
 	}
-	platform := platformOf(session)
+	platform := cmp.Or(from, platformOf(session))
 	if slices.Contains(escapes, name) {
 		a.mu.Lock()
 		r := a.runs[id]

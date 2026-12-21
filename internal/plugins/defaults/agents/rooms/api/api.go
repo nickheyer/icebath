@@ -123,7 +123,7 @@ func plain(err error) error {
 // Wraps a route handler to serialize *refusal errors as JSON {"error": ...} responses.
 func (s served) answer(handle func(w http.ResponseWriter, r *http.Request, from server.From) error) api.Handler {
 	return func(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
-		err := handle(w, r, server.From{Profile: cfg.Profile()})
+		err := handle(w, r, server.From{Profile: cfg.Profile(), API: true})
 		if told, ok := errors.AsType[*refusal](err); ok {
 			api.Write(w, told.status, map[string]any{"error": told.message})
 			return nil

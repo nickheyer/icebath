@@ -12,8 +12,10 @@ type report struct {
 	secrets *secrets.Secrets
 }
 
-func Register(host *status.Status, sc *secrets.Secrets) {
-	host.Register(report{secrets: sc})
+func Register(host *status.Status, sc *secrets.Secrets) status.Registrant {
+	told := report{secrets: sc}
+	host.Register(told)
+	return told
 }
 
 // Sections reports enabled secret stores and, in deep mode, fetch results, errors, and conflicts.

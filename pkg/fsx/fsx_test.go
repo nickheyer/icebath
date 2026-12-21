@@ -192,7 +192,7 @@ func TestStamped(t *testing.T) {
 func TestWriteStillWritesEverywhere(t *testing.T) {
 	dir := t.TempDir()
 	for _, perm := range []os.FileMode{0o600, 0o644} {
-		data := []byte(fmt.Sprintf("payload-%o", perm))
+		data := fmt.Appendf(nil, "payload-%o", perm)
 
 		writePath := filepath.Join(dir, fmt.Sprintf("write-%o", perm))
 		if err := Write(writePath, data, perm); err != nil {

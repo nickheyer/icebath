@@ -49,6 +49,14 @@ func (s *service) Mount(services *connect.Server) {
 	webv1connect.RegisterWebServiceHandler(services, s)
 }
 
+// Guards keeps choosing the web search service to the user, as a ConfigService write of the backend settings Choose writes is kept and as
+// SpeechService.Choose is: the chosen service receives the agent's searches and the pages it reads, on the profile's keys.
+func (s *service) Guards() map[string]string {
+	return map[string]string{
+		webv1connect.WebServiceChooseProcedure: server.CanLower,
+	}
+}
+
 func (s *service) List(ctx context.Context, request *webv1.ListRequest) (*webv1.ListResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {

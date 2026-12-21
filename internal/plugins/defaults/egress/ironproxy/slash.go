@@ -22,7 +22,8 @@ func registerSlash(registry *slash.Registry, cfg *config.Config, egress *ironter
 }
 
 func (c commands) Commands(*config.Config) []slash.Command {
-	return []slash.Command{{Name: "egress", Usage: "[status]", Help: "Show key proxy status", Run: c.status}}
+	return []slash.Command{{Name: "egress", Aliases: []string{"proxy"}, Usage: "[status]", Help: "Show key proxy status", Run: c.status,
+		UiAction: slash.OpenView("egress")}}
 }
 
 func (c commands) status(ctx context.Context, call *slash.Call) (string, error) {

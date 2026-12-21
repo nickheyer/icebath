@@ -22,7 +22,7 @@ const scheduledRefusal = "A run scheduled from a chat cannot disable session pro
 func TestScheduledCommandsCannotLowerAProtection(t *testing.T) {
 	commands := slash.New()
 	agent, cfg, store, _, id := chattingWith(t, commands)
-	agentslash.Register(&commands.Registry, agent)
+	agentslash.Register(&commands.Registry, agent, nil)
 	// The sender's chat fronts the session and lets them run every command, so only the guard stands between them and the protection.
 	host := runs.New(cfg, nil, &sessions.Registry{}, nil)
 	t.Cleanup(func() { host.Close() })

@@ -18,9 +18,10 @@ service ProviderService {
   // Sets the primary model for new sessions after guard validation.
   rpc SetPrimary(SetPrimaryRequest) returns (SetPrimaryResponse);
   rpc Add(AddRequest) returns (AddResponse);
-  // Deletes a provider and its accounts, clearing references in settings and sessions.
+  // Deletes a provider and its accounts, clearing references in every setting, session, scheduled job and kanban task that names it.
   rpc Remove(RemoveRequest) returns (RemoveResponse);
-  // Renames a provider display title and updates its configuration key.
+  // Renames a provider display title and updates its configuration key, and every setting, session, scheduled job and kanban task
+  // that names it.
   rpc Rename(RenameRequest) returns (RenameResponse);
   // Updates a provider's base URL, requiring a new API key if the origin changes.
   rpc SetAddress(SetAddressRequest) returns (SetAddressResponse);
@@ -61,6 +62,24 @@ service ProviderService {
   rpc Retired(RetiredRequest) returns (RetiredResponse);
   // Changes a setting that holds a retired model to another model of the same provider, keeping a list's other entries.
   rpc MoveRetired(MoveRetiredRequest) returns (MoveRetiredResponse);
+  // Sets a provider's default model.
+  rpc SetDefaultModel(SetDefaultModelRequest) returns (SetDefaultModelResponse);
+  // Sets the selected model list for a provider, or clears the filter when empty.
+  rpc SetModels(SetModelsRequest) returns (SetModelsResponse);
+  // Sets how a pinned provider handles an exhausted account ("fail" or "rotate").
+  rpc SetOnExhausted(SetOnExhaustedRequest) returns (SetOnExhaustedResponse);
+  // Sets per-model request and stream idle timeout overrides in seconds.
+  rpc SetModelTimeouts(SetModelTimeoutsRequest) returns (SetModelTimeoutsResponse);
+  // Removes per-model timeout overrides for a model.
+  rpc RemoveModelTimeouts(RemoveModelTimeoutsRequest) returns (RemoveModelTimeoutsResponse);
+  // Lists sign-in methods available for a provider spec.
+  rpc SignInMethods(SignInMethodsRequest) returns (SignInMethodsResponse);
+  // Starts a provider sign-in flow, streaming status messages, prompts, and the final result or error.
+  rpc StartSignIn(StartSignInRequest) returns (stream SignInStep);
+  // Submits a user answer or a pasted browser redirect URL for an active sign-in flow.
+  rpc AnswerSignIn(AnswerSignInRequest) returns (AnswerSignInResponse);
+  // Cancels an active sign-in flow.
+  rpc CancelSignIn(CancelSignInRequest) returns (CancelSignInResponse);
 }
 
 enum Origin {
@@ -112,6 +131,10 @@ message Account {
   string program = 22;
   // Source profile when inheriting credentials, or empty for a local account.
   string from_profile = 23;
+  // Shell command run to print a short-lived API key on each request.
+  string key_cmd = 24;
+  // Non-secret custom account fields such as project_id or aws_profile.
+  map<string, string> fields = 25;
 }
 
 message Provider {
@@ -183,6 +206,8 @@ message Provider {
   string instead_of = 41;
   // True if disabled for requests, model discovery, and usage queries.
   bool disabled = 42;
+  // Per-model request and stream idle timeout overrides in seconds.
+  map<string, ModelTimeout> model_timeouts = 43;
 }
 
 message Spec {
@@ -762,3 +787,204 @@ message MoveRetiredResponse {
   // Plain sentence saying which setting changed.
   string said = 1;
 }
+
+// Per-model request and stream idle timeout overrides in seconds.
+message ModelTimeout {
+  double timeout_seconds = 1;
+  double stale_timeout_seconds = 2;
+}
+
+message SetDefaultModelRequest {
+  // Target profile. Defaults to the active profile when empty.
+  string profile = 1;
+  string provider = 2;
+  string model = 3;
+}
+
+message SetDefaultModelResponse {
+  Provider provider = 1;
+}
+
+message SetModelsRequest {
+  // Target profile. Defaults to the active profile when empty.
+  string profile = 1;
+  string provider = 2;
+  // Selected model IDs, or empty to allow all listed models.
+  repeated string models = 3;
+}
+
+message SetModelsResponse {
+  Provider provider = 1;
+}
+
+message SetOnExhaustedRequest {
+  // Target profile. Defaults to the active profile when empty.
+  string profile = 1;
+  string provider = 2;
+  // Exhaustion policy ("fail" or "rotate").
+  string policy = 3;
+}
+
+message SetOnExhaustedResponse {
+  Provider provider = 1;
+}
+
+message SetModelTimeoutsRequest {
+  // Target profile. Defaults to the active profile when empty.
+  string profile = 1;
+  string provider = 2;
+  string model = 3;
+  ModelTimeout timeout = 4;
+}
+
+message SetModelTimeoutsResponse {
+  Provider provider = 1;
+}
+
+message RemoveModelTimeoutsRequest {
+  // Target profile. Defaults to the active profile when empty.
+  string profile = 1;
+  string provider = 2;
+  string model = 3;
+}
+
+message RemoveModelTimeoutsResponse {
+  Provider provider = 1;
+}
+
+message SignInMethodsRequest {
+  // Target profile. Defaults to the active profile when empty.
+  string profile = 1;
+  // Provider specification name to filter by, or empty for all specs.
+  string spec = 2;
+}
+
+// Sign-in flow the server runs for a provider kind.
+message SignInMethod {
+  // Provider kind the method signs in to.
+  string spec = 1;
+  // Name StartSignIn takes the method by.
+  string name = 2;
+  string title = 3;
+  string about = 4;
+  // Flow type the method is chosen by: "oauth", or a type of the provider kind's own.
+  string type = 5;
+  // Provider kind that owns the flow when spec reaches it through another kind. The signed-in account is saved to a provider of that kind.
+  string through = 6;
+  // Instructions for signing in to the provider kind outside icebath, to show a user who asks for a browser sign-in the kind lacks.
+  string elsewhere = 7;
+  // What the flow's browser variant does, for a flow that signs in with a device code unless its "browser" setting is "true".
+  string browser = 8;
+  // True when the flow needs a person to answer it, so a caller with nobody attending does not pick it by itself.
+  bool attended = 9;
+  // True when signing in with an identity ends that identity's earlier sign-ins, so a second account of the same identity adds nothing.
+  bool exclusive = 10;
+  // Environment variables the provider kind shares with other programs, each with what to say about it.
+  map<string, string> shared = 11;
+  // True when the server cannot run the method, which stands only for the elsewhere instructions. StartSignIn refuses it with them.
+  bool outside = 12;
+}
+
+message SignInMethodsResponse {
+  repeated SignInMethod methods = 1;
+}
+
+message StartSignInRequest {
+  // Target profile. Defaults to the active profile when empty.
+  string profile = 1;
+  // Configured provider that gets the account, or empty to sign in to spec, where the server adds a provider of the kind for the
+  // account. A kind with a server address of its own reuses the provider already added at that address.
+  string provider = 2;
+  // Provider kind to sign in for. Empty uses the provider's kind. It differs from the provider's kind only for a method with through.
+  string spec = 3;
+  // SignInMethod.name, type, or title, or empty for the provider kind's OAuth method, or its first.
+  string method = 4;
+  // Provider settings and flow options by name, such as "base_url" for a provider the sign-in adds, or "browser".
+  map<string, string> settings = 5;
+  // True when the user's browser is not on the server's computer, so the flow gives manual steps instead of expecting the browser's
+  // redirect to reach it.
+  bool remote = 6;
+  // How long each wait of the flow lasts, such as the wait for the browser, in seconds. Zero keeps the wait the flow sets itself.
+  double timeout_seconds = 7;
+  // True when the caller is a terminal command the user stops with ctrl+c, which the flow's waiting lines then say.
+  bool terminal = 8;
+  // Existing account to sign in again, or empty to save a new account (or the account the signed-in identity already has).
+  string account = 9;
+  // Display title for a new account, or empty for the signed-in identity.
+  string title = 10;
+}
+
+// Why a sign-in flow ended without an account.
+enum SignInFailure {
+  SIGN_IN_FAILURE_UNSPECIFIED = 0;
+  // The sign-in failed for the reason error gives.
+  SIGN_IN_FAILURE_FAILED = 1;
+  // The user or the caller cancelled it.
+  SIGN_IN_FAILURE_CANCELLED = 2;
+  // The sign-in service could not be reached.
+  SIGN_IN_FAILURE_UNREACHABLE = 3;
+  // A code or link of the flow ran out before it was used.
+  SIGN_IN_FAILURE_EXPIRED = 4;
+  // A newer sign-in to the same provider took its place.
+  SIGN_IN_FAILURE_REPLACED = 5;
+  // The sign-in worked and the account could not be saved.
+  SIGN_IN_FAILURE_UNSAVED = 6;
+}
+
+// Single step event in a provider sign-in flow.
+message SignInStep {
+  // Sign-in flow ID referenced by AnswerSignIn and CancelSignIn.
+  string id = 1;
+  repeated string say = 2;
+  // Verification URL and optional user code.
+  string link = 3;
+  string code = 4;
+  // Prompt text for the user. Input is masked when secret is true.
+  string ask = 5;
+  bool secret = 6;
+  // Loopback address on the server's computer the sign-in redirects the browser to, sent with the link that names it. A browser that
+  // cannot reach it ends on an address that does not load, which the user pastes for AnswerSignIn.pasted.
+  string redirect = 7;
+  // True on the last step. A flow that ended without an account sets failure, error, and advice, and one that saved an account sets
+  // provider, account, and identity. No step carries a credential.
+  bool done = 8;
+  // The reason the sign-in ended without an account, as one sentence.
+  string error = 9;
+  // Signed-in identity, such as an email address, or empty when the flow learned none.
+  string identity = 11;
+  // Current prompt sequence number for discarding stale answers.
+  int32 question = 12;
+  SignInFailure failure = 13;
+  // What to tell the user about the failure and what to do next, one line each.
+  repeated string advice = 14;
+  // The provider the account was saved to, as it stands after the save.
+  Provider provider = 15;
+  // The account the sign-in saved.
+  Account account = 16;
+  // True when the sign-in added provider, which was not configured before.
+  bool added = 17;
+  // True when account existed before and was signed in again.
+  bool again = 18;
+}
+
+message AnswerSignInRequest {
+  // Target profile. Defaults to the active profile when empty.
+  string profile = 1;
+  string id = 2;
+  // User text answer to the prompt.
+  string text = 3;
+  // Final redirect URL pasted by a remote user.
+  string pasted = 4;
+  // Prompt sequence number being answered.
+  int32 question = 5;
+}
+
+message AnswerSignInResponse {}
+
+message CancelSignInRequest {
+  // Target profile. Defaults to the active profile when empty.
+  string profile = 1;
+  string id = 2;
+}
+
+message CancelSignInResponse {}

@@ -14,9 +14,9 @@ import (
 // File storing saved window layouts keyed by start profile, server address, and launch folder.
 const layoutsFile = "layouts.json"
 
-// layoutsPath returns the path to the layouts file, or empty without a seated host directory.
+// layoutsPath returns the path to the layouts file, or empty without a local settings folder.
 func (a *App) layoutsPath() string {
-	dir := a.hostDir()
+	dir := a.dir()
 	if dir == "" {
 		return ""
 	}

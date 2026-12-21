@@ -72,7 +72,45 @@ func TestChangedAddressesShowNoKey(t *testing.T) {
 		}
 	}
 	// String slices (from environment variables or pins) redact each URL item the same way.
-	if got := shown([]string{"https://a.example.test/?key=" + key, "a plain word"}); got != "https://a.example.test/, a plain word" {
+	if got := shown(config.Setting{}, []string{"https://a.example.test/?key=" + key, "a plain word"}); got != "https://a.example.test/, a plain word" {
 		t.Errorf("shown(slice) = %q", got)
+	}
+}
+
+// A changed address is said as written, so a ${NAME} reference in it stays a name, and it keeps no password, query or fragment also
+// when the reference stands for its host, its port, its scheme or its scheme and host together, which leave the written text no
+// address Go parses; a pattern keeps every character, also one that names its scheme as written; and text that holds an address
+// keeps all but its password.
+func TestChangedAddressesWithAReferenceShowNoKey(t *testing.T) {
+	const key = "fig5521"
+	for value, want := range map[string]string{
+		"http://user:" + key + "@localhost:${SVC_PORT}/v1?token=" + key: "http://localhost:${SVC_PORT}/v1",
+		"https://user:" + key + "@${SVC_HOST}:8443":                     "https://${SVC_HOST}:8443",
+		"${SVC_SCHEME}://user:" + key + "@svc.example.test/v1#" + key:   "${SVC_SCHEME}://svc.example.test/v1",
+		"${SVC_BASE}/v1?token=" + key:                                   "${SVC_BASE}/v1",
+		`^https?://(www\.)?svc\.example\.test/.*$`:                      `^https?://(www\.)?svc\.example\.test/.*$`,
+		`^https://(www\.)?svc\.example\.test/.*$`:                       `^https://(www\.)?svc\.example\.test/.*$`,
+		"curl http://user:" + key + "@svc.example.test/v1":              "curl http://***:***@svc.example.test/v1",
+	} {
+		for _, said := range []string{shown(config.Setting{}, value), shown(config.Setting{}, []any{value})} {
+			if said != want || strings.Contains(said, key) {
+				t.Errorf("shown(%q) = %q, want %q", value, said, want)
+			}
+		}
+	}
+	// A path that begins with a reference keeps its "?" and "#", which are no query or fragment in a path.
+	paths := config.Setting{Key: "svc.logs", Default: []string{}, Path: &config.Path{Kind: config.PathFile}}
+	if got, want := shown(paths, []any{"${SVC_HOME}/logs/app-?.log", "${SVC_HOME}/notes/#inbox.md"}),
+		"${SVC_HOME}/logs/app-?.log, ${SVC_HOME}/notes/#inbox.md"; got != want {
+		t.Errorf("shown(path setting) = %q, want %q", got, want)
+	}
+	if got, want := shown(paths, []string{"${SVC_HOME}/logs/app-?.log", "${SVC_HOME}/notes/#inbox.md"}),
+		"${SVC_HOME}/logs/app-?.log, ${SVC_HOME}/notes/#inbox.md"; got != want {
+		t.Errorf("shown(path setting, []string) = %q, want %q", got, want)
+	}
+	// An address is said with its host and path as written, not escaped again.
+	if got, want := shown(config.Setting{}, "https://user:"+key+"@tg.example.test/bot{token}/straße?token="+key),
+		"https://tg.example.test/bot{token}/straße"; got != want {
+		t.Errorf("shown(placeholder address) = %q, want %q", got, want)
 	}
 }

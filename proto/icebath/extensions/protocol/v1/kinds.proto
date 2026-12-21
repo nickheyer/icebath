@@ -133,7 +133,7 @@ message Delivery {
   bytes payload = 2;
 }
 
-// Terminal UI widget triggered by a slash command. Uses WidgetOpen, WidgetInput, WidgetTick, and WidgetRender.
+// Terminal UI widget triggered by a slash command. Uses WidgetOpen, WidgetInput, WidgetTick, and WidgetRender. The mode, zone, and width fields are optional terminal-grid presentation hints.
 message Widget {
   // Slash command name.
   string id = 1;
@@ -181,12 +181,15 @@ message WidgetInput {
 }
 
 message Key {
-  // Printable text and normalized key name (e.g., "esc", "enter", "up") without modifiers.
+  // Printable key text.
   string text = 1;
+  // Normalized key name without modifiers: "esc", "enter", "tab", "backspace", "delete", "insert", "space", "up", "down", "left", "right", "home", "end", "pgup", "pgdn", "f1" through "f12", or a lowercase single character.
   string name = 2;
   bool ctrl = 3;
   bool alt = 4;
   bool shift = 5;
+  // True when text carries pasted content rather than a single key press.
+  bool paste = 6;
 }
 
 // Periodic refresh tick for ticking widgets (returns WidgetState).
@@ -213,8 +216,10 @@ message WidgetView {
 
 message WidgetLine {
   repeated Span spans = 1;
-  // Inline image bytes (PNG, JPEG, GIF, WebP, BMP, TIFF, or ICO) rendered across required rows instead of spans.
+  // Inline image bytes (PNG, JPEG, GIF, WebP, BMP, TIFF, or ICO) rendered across required rows. When picture is non-empty, it takes precedence over spans.
   bytes picture = 2;
+  // Detected MIME type of picture, such as "image/png", "image/jpeg", or "image/webp".
+  string picture_mime = 3;
 }
 
 // Styled text span using a theme color role.

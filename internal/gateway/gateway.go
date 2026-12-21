@@ -20,6 +20,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/runner"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/slash"
+	"github.com/nickheyer/icebath/v2/internal/surface"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/lang"
@@ -483,11 +484,16 @@ func (r *Registry) all() []Registrant {
 	return out
 }
 
-// Platforms returns deduplicated chat platforms for cfg in registration order (first registration wins).
+// Platforms returns deduplicated chat platforms for cfg in registration order (first registration wins). A platform named like a
+// surface that is no chat platform, such as one an extension calls "tui", is left out: its name would be the surface of every message
+// it delivers, and a remote chat would be taken for a person at a local client (surface.Reserved).
 func (r *Registry) Platforms(cfg *config.Config) []Platform {
 	var out []Platform
 	for _, registrant := range r.all() {
 		for _, platform := range registrant.Platforms(cfg) {
+			if surface.Reserved(platform.Name) {
+				continue
+			}
 			if !slices.ContainsFunc(out, func(p Platform) bool { return p.Name == platform.Name }) {
 				out = append(out, platform)
 			}

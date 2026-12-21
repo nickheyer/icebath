@@ -300,6 +300,11 @@ func (k *Kit) AskOr(hub *cards.Hub, title string, field cards.Field, submit stri
 	return k.ask(hub, title, field, submit, true, done, left)
 }
 
+// AskAnyOr is like AskAny but invokes left if the form is dismissed without submitting.
+func (k *Kit) AskAnyOr(hub *cards.Hub, title string, field cards.Field, submit string, done func(text string) tea.Cmd, left func() tea.Cmd) tea.Cmd {
+	return k.ask(hub, title, field, submit, false, done, left)
+}
+
 // ask pushes a single-field question form over the hub, requiring a non-empty response when required is true.
 func (k *Kit) ask(hub *cards.Hub, title string, field cards.Field, submit string, required bool, done func(text string) tea.Cmd, left func() tea.Cmd) tea.Cmd {
 	field.ID, field.Required = "answer", required

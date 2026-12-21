@@ -69,7 +69,8 @@ func (c *chat) visit(home string) (agentsummary.Visit, bool) {
 		messages = append(messages, e.message)
 		switch e.message.GetRole() {
 		case sessionsv1.Role_ROLE_USER:
-			if e.message.GetDisplay() != "hidden" {
+			// An extension card is a user row an extension posted, not a message from the person.
+			if prompted(e.message) {
 				v.Mine++
 			}
 		case sessionsv1.Role_ROLE_ASSISTANT:

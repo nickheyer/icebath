@@ -33,6 +33,14 @@ func (s *service) Mount(services *connect.Server) {
 	monitoringv1connect.RegisterMonitoringServiceHandler(services, s)
 }
 
+// Guards keeps making a /metrics token to the user: it saves a new key to the server's metrics and hands it to the caller, as a
+// ConfigService write of the token variable needs CanLower.
+func (s *service) Guards() map[string]string {
+	return map[string]string{
+		monitoringv1connect.MonitoringServiceTokenProcedure: server.CanLower,
+	}
+}
+
 // Routes exposes /metrics using monitoring's own access-control settings.
 func (s *service) Routes(mux *http.ServeMux, _ func(http.Handler) http.Handler) {
 	mux.HandleFunc(monitoring.ScrapePath, s.monitoring.Serve)
@@ -152,7 +160,12 @@ func (s *service) Test(ctx context.Context, _ *monitoringv1.TestRequest) (*monit
 	return response, nil
 }
 
-func (s *service) Token(context.Context, *monitoringv1.TokenRequest) (*monitoringv1.TokenResponse, error) {
+func (s *service) Token(ctx context.Context, _ *monitoringv1.TokenRequest) (*monitoringv1.TokenResponse, error) {
+	// The token opens /metrics, which describes every profile this server hosts, so a connection held to one profile is not handed it.
+	if _, scoped := server.Scoped(ctx); scoped {
+		return nil, connect.NewError(connect.CodePermissionDenied, "The /metrics token opens the metrics of every profile on this server, "+
+			"so only an icebath client connected for every profile can make one.")
+	}
 	token, err := s.monitoring.Token()
 	if err != nil {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, "Failed to save /metrics token: "+err.Error()+".")

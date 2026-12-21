@@ -23,6 +23,8 @@ func Register(registries *plugins.Registries) {
 	scheduler.Changing(registries.Changes)
 	registerHooks(registries.Hooks)
 	scheduler.Pinning(registries.Provider, registries.Models.Host())
+	// A job pinned to a provider the profile renames or removes, and a delay its rate limit put on jobs, follow the change.
+	registries.Provider.Register(server.JobPins{Scheduler: scheduler})
 	// Saved jobs pass the lifecycle guard, so no job can stop or restart the server it runs in.
 	scheduler.Guarding(registries.Approvals.Host())
 	// The triage stage and tool score items on their own helper model task.

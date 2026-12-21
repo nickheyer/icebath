@@ -118,41 +118,53 @@ const (
 	SignInExpires = "sign_in_expires"
 )
 
+// providerDomain returns provider domain metadata for the listed ProviderService RPCs.
+func providerDomain(rpcs ...string) *config.Domain {
+	return &config.Domain{
+		Domain:  "providers",
+		Service: "icebath.provider.v1.ProviderService",
+		RPCs:    rpcs,
+		Label:   "Providers",
+	}
+}
+
 // Rotations returns provider-level settings for account exhaustion and excluded credential sources.
 func Rotations() []config.Setting {
 	return []config.Setting{
 		{Key: OnExhausted, Title: "Account limit", About: "What to do when the active account reaches its limit.", Default: Fail,
-			Custom: true, Options: config.Options(config.Option{Value: Fail, Title: "Stop"},
+			Custom: true, Domain: providerDomain("List", "SetOnExhausted"), Options: config.Options(config.Option{Value: Fail, Title: "Stop"},
 				config.Option{Value: Rotate, Title: "Switch", About: "Switch accounts"})},
 		{Key: Ignored, Title: "Excluded sources", About: "Exclude these environment variables and programs from credential detection.", Default: []string{},
-			Split: config.SplitLines, Internal: true, Custom: true},
+			Split: config.SplitLines, Internal: true, Custom: true, Domain: providerDomain("List", "SetOutside", "SignOut")},
 	}
 }
 
 // Kept returns common settings shared by all accounts, plus key variable and command settings when keyed is true.
 func Kept(keyed bool) []config.Setting {
 	settings := []config.Setting{
-		{Key: InRotation, Title: "Rotation", About: "Include this account in automatic account selection.", Default: false, Custom: true},
+		{Key: InRotation, Title: "Rotation", About: "Include this account in automatic account selection.", Default: false, Custom: true,
+			Domain: providerDomain("List", "SetTurns")},
 		{Key: Program, Title: "Program", About: "Local program that supplies this account's sign-in.", Default: "", Empty: true,
-			Internal: true, Custom: true},
+			Internal: true, Custom: true, Domain: providerDomain("List", "Connect", "RemoveAccount")},
 		{Key: Priority, Title: "Order", About: "Account priority. Lower values are tried first.", Default: 0, Internal: true,
-			Custom: true},
+			Custom: true, Domain: providerDomain("List", "MoveAccount")},
 		{Key: SignIn, Title: "Signed in with", About: "Extension used to sign in.", Default: "", Empty: true,
-			Internal: true, Custom: true},
+			Internal: true, Custom: true, Domain: providerDomain("List", "Connect", "Renew", "RemoveAccount")},
 		{Key: SignInKept, Title: "Sign-in state", About: "Data the extension uses to renew this account.", Default: "",
-			Secret: true, Internal: true, Custom: true},
+			Secret: true, Internal: true, Custom: true, Domain: providerDomain("Connect", "Renew", "RemoveAccount")},
 		{Key: SignInExpires, Title: "Key expiry", About: "When the extension's key expires.",
-			Help: "Unix timestamp in milliseconds.", Default: 0, Empty: true, Least: config.Num(1), Counts: config.Plain, Internal: true, Custom: true},
+			Help: "Unix timestamp in milliseconds.", Default: 0, Empty: true, Least: config.Num(1), Counts: config.Plain, Internal: true, Custom: true,
+			Domain: providerDomain("List", "Connect", "Renew")},
 		{Key: Identity, Title: "Signed in as", About: "Account identity reported by the service.", Default: "", Empty: true,
-			Internal: true, Custom: true},
+			Internal: true, Custom: true, Domain: providerDomain("List", "Status", "Connect", "Renew")},
 	}
 	if keyed {
 		settings = append(settings,
 			config.Setting{Key: KeyEnv, Title: "Variable", About: "Environment variable containing the API key.",
-				Help: "Overrides the saved key.", Default: "", Custom: true},
+				Help: "Overrides the saved key.", Default: "", Custom: true, Domain: providerDomain("List", "Connect", "KeepKey", "RemoveAccount")},
 			config.Setting{Key: KeyCmd, Title: "Key command", About: "Command that prints this account's API key.",
 				Help:    "Runs again before the previous key expires. Overrides the saved key and environment variable.",
-				Default: "", Empty: true, Custom: true, Advanced: true})
+				Default: "", Empty: true, Custom: true, Advanced: true, Domain: providerDomain("List", "Connect", "RemoveAccount")})
 	}
 	return settings
 }
@@ -192,16 +204,19 @@ func Instance(kind, title, base, baseEnv, keyHeader string, own bool, accounts f
 		keyHeader = BearerHeader
 	}
 	return []config.Setting{
-		{Key: Type, Title: "Kind", About: "Provider type.", Default: kind, Internal: true, Custom: true},
-		{Key: Title, Title: "Name", About: "Provider display name.", Default: title, Custom: true},
+		{Key: Type, Title: "Kind", About: "Provider type.", Default: kind, Internal: true, Custom: true, Domain: providerDomain("List", "Add")},
+		{Key: Title, Title: "Name", About: "Provider display name.", Default: title, Custom: true, Domain: providerDomain("List", "Rename")},
 		{Key: Enabled, Title: "Enabled", About: "Use this provider for requests and model lists.",
-			Help: "Turn it off to keep the provider and its accounts without using them.", Default: true, Custom: true},
+			Help: "Turn it off to keep the provider and its accounts without using them.", Default: true, Custom: true,
+			Domain: providerDomain("List", "SetEnabled")},
 		{Key: DefaultModel, Title: "Default model", About: "Model new sessions on this provider use.",
-			Help: "Leave empty to use a model from the provider's list.", Default: "", Empty: true, Picks: PickModel, Custom: true},
+			Help: "Leave empty to use a model from the provider's list.", Default: "", Empty: true, Picks: PickModel, Custom: true,
+			Domain: providerDomain("List", "Models", "MoveRetired", "SetDefaultModel")},
 		{Key: Models, Title: "Models", About: "Models available in the picker.",
-			Help: "Leave empty to include all listed models.", Default: []string{}, Empty: true, Picks: PickModel, Custom: true},
+			Help: "Leave empty to include all listed models.", Default: []string{}, Empty: true, Picks: PickModel, Custom: true,
+			Domain: providerDomain("List", "Models", "SetOffered", "MoveRetired", "SetModels")},
 		{Key: Account, Title: "Account", About: "Account used for requests.", Default: Sequential, Names: accounts, Picks: PickAccount,
-			Custom: true, Options: func() []config.Option {
+			Custom: true, Domain: providerDomain("List", "UseAccount"), Options: func() []config.Option {
 				return append([]config.Option{
 					{Value: Sequential, Title: "Sequential", About: "Use each account in order until the account limit is reached"},
 					{Value: Rotation, Title: "Rotation", About: "Spread sessions across the accounts in rotation"},
@@ -209,7 +224,8 @@ func Instance(kind, title, base, baseEnv, keyHeader string, own bool, accounts f
 					{Value: Random, Title: "Random", About: "Pick a random account on each selection"}}, accounts()...)
 			}},
 		{Key: BaseURL, Title: "Address", About: "Provider API address.",
-			Help: "Also called the Base URL in provider documentation.", Default: base, Env: env, Custom: own, Advanced: !own},
+			Help: "Also called the Base URL in provider documentation.", Default: base, Env: env, Custom: own, Advanced: !own,
+			Domain: providerDomain("List", "SetAddress")},
 		{Key: APIMode, Title: "Request format", About: "API format for this provider.",
 			Help: "Leave empty to choose based on the provider and model.", Default: "", Empty: true, Options: Modes, Advanced: true},
 		{Key: KeyHeader, Title: "Key header", About: "Header that carries this provider's API key.",
@@ -221,12 +237,14 @@ func Instance(kind, title, base, baseEnv, keyHeader string, own bool, accounts f
 			Help: "Leave empty to use the request-based timeout in Connections.", Default: time.Duration(0), Empty: true,
 			Min: config.Bound(time.Second), Advanced: true},
 		{Key: ModelTimeouts, Title: "Model timeouts", About: "Timeout overrides for individual models.", Default: map[string]any{}, Advanced: true,
-			Custom: true, Entry: &config.Entry{Noun: "model", Name: "Model", Fields: []config.Setting{
+			Custom: true, Domain: providerDomain("List", "Models", "SetModelTimeouts", "RemoveModelTimeouts"),
+			// Seconds may have a fraction, as the timeouts ProviderService sets and lists do, so the defaults are floats.
+			Entry: &config.Entry{Noun: "model", Name: "Model", Fields: []config.Setting{
 				{Key: ModelRequestTimeout, Title: "Timeout", About: "Maximum request duration for this model.", Help: "Leave empty to use the provider's value.",
-					Default: 0, Empty: true,
+					Default: 0.0, Empty: true,
 					Least: config.Num(1), Counts: "seconds"},
 				{Key: ModelStaleTimeout, Title: "Idle timeout", About: "Maximum pause in this model's reply.", Help: "Leave empty to use the provider's value.",
-					Default: 0, Empty: true,
+					Default: 0.0, Empty: true,
 					Least: config.Num(1), Counts: "seconds"},
 			}}},
 		{Key: CACert, Title: "CA certificate", About: "PEM file of trusted certificate authorities.",
@@ -303,10 +321,12 @@ func KeyHeaders() []config.Option {
 
 // AccountTitle returns the display-name setting for an account.
 func AccountTitle(name string) config.Setting {
-	return config.Setting{Key: Title, Title: "Name", About: "Account display name.", Default: name, Custom: true}
+	return config.Setting{Key: Title, Title: "Name", About: "Account display name.", Default: name, Custom: true,
+		Domain: providerDomain("List", "Connect", "RenameAccount")}
 }
 
 // APIKey returns the default API key setting for an account.
 func APIKey() config.Setting {
-	return config.Setting{Key: APIKeyField, Title: "API key", About: "Your API key for this account.", Default: "", Secret: true, Custom: true}
+	return config.Setting{Key: APIKeyField, Title: "API key", About: "Your API key for this account.", Default: "", Secret: true, Custom: true,
+		Domain: providerDomain("List", "Connect", "KeepKey", "RemoveAccount")}
 }

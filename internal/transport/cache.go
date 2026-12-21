@@ -14,6 +14,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
+	"github.com/nickheyer/icebath/v2/internal/surface"
 	transportconfig "github.com/nickheyer/icebath/v2/internal/transport/config"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
@@ -86,10 +87,6 @@ type Caching struct {
 	DirectTools bool
 	scaffolds   *scaffolds
 }
-
-// machinePaced lists session sources running at machine pace, which default to a 5m cache TTL under auto.
-var machinePaced = []string{"subagent", "cron", "oneshot", "webhook", "kanban", "api", "api_server", "tool", "batch", "curator", "a2a",
-	"msgraph_webhook", "gateway_hygiene"}
 
 // cacheOff lists config values that disable prompt caching.
 var cacheOff = []string{transportconfig.CacheOff, "false", "disabled", "no", "none"}
@@ -188,7 +185,8 @@ func autoTier(request *provider.Request) string {
 	if source == "" && cronRun().MatchString(cmp.Or(request.CacheScope, request.SessionID)) {
 		source = "cron"
 	}
-	if slices.Contains(machinePaced, source) {
+	// A source running at the pace of a program defaults to a 5m cache TTL under auto.
+	if surface.IsMachinePaced(source) {
 		return transportconfig.CacheShort
 	}
 	return transportconfig.CacheLong

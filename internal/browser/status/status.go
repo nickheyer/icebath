@@ -12,8 +12,10 @@ type report struct {
 	browser *browser.Browser
 }
 
-func Register(host *status.Status, br *browser.Browser) {
-	host.Register(report{browser: br})
+func Register(host *status.Status, br *browser.Browser) status.Registrant {
+	told := report{browser: br}
+	host.Register(told)
+	return told
 }
 
 // Sections returns status details for the configured cloud provider or local Chromium binary.

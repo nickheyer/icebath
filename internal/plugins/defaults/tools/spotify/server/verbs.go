@@ -13,7 +13,9 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/spotify/account"
 	spotifyconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/spotify/config"
+	"github.com/nickheyer/icebath/v2/internal/server"
 	"github.com/nickheyer/icebath/v2/internal/slash"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -709,6 +711,14 @@ func (v *Verbs) playlists(c *call) (string, error) {
 
 // Starts a browser sign-in flow or submits a pasted redirect URL to finish an active sign-in
 func (v *Verbs) signin(c *call) (string, error) {
+	// A sign-in saves the account's tokens for the agent's Spotify tool, so it is refused to a sender who may not lower a protection
+	// (tools.GuardOf), and held for a client run through SpotifyService.Command as SignIn and Paste hold it.
+	if why := tools.GuardOf(c.ctx); why != "" {
+		return "", errors.New("A Spotify sign-in saves your account's tokens for the agent, so it was not started. " + why)
+	}
+	if err := server.Demand(c.ctx, server.CanLower, "/spotify signin"); err != nil {
+		return "", err
+	}
 	if pasted := c.Rest(0); pasted != "" {
 		s, ok := v.accounts.Signing(c.cfg.Profile(), "")
 		if !ok {

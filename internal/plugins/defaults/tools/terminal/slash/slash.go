@@ -12,6 +12,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/slash"
+	"github.com/nickheyer/icebath/v2/internal/surface"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -31,7 +32,7 @@ func Register(registry *slash.Registry, stores *sessions.Registry, host *termina
 
 func (c commands) Commands(*config.Config) []slash.Command {
 	return []slash.Command{
-		{Name: "processes", Aliases: []string{"ps"}, Usage: "[id|kill <id>]", Help: "See and stop background processes", Run: c.processes},
+		{Name: "processes", UiAction: slash.OpenView("processes"), Aliases: []string{"ps"}, Usage: "[id|kill <id>]", Help: "See and stop background processes", Run: c.processes},
 		{Name: "stop", Help: "Stop this session's processes and subagents", Run: c.stop, Steers: true},
 	}
 }
@@ -72,14 +73,11 @@ func (c commands) processes(ctx context.Context, call *slash.Call) (string, erro
 	return "", errUsage
 }
 
-// here lists interactive local surfaces where users have profile-wide process visibility.
-var here = []string{"", "tui", "cli", "oneshot", "local", "desktop", "acp"}
-
 // own reports whether the command has profile-wide process visibility: its session belongs to the active profile and the caller is a
 // local interactive user. Checks the invocation platform and author rather than the session's last-used surface so chat-scheduled runs
 // stay scoped to their own session even when a local UI is viewing it.
 func (c commands) own(ctx context.Context, call *slash.Call) bool {
-	if tools.AuthorOf(ctx) != (tools.Author{}) || !slices.Contains(here, strings.ToLower(strings.TrimSpace(call.Platform))) {
+	if tools.AuthorOf(ctx) != (tools.Author{}) || !surface.IsDirect(call.Platform) {
 		return false
 	}
 	store, err := c.stores.Of(call.Config)

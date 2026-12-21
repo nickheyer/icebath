@@ -4,11 +4,15 @@ package speech
 import (
 	"cmp"
 	"context"
+	"errors"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/nickheyer/icebath/v2/internal/auxiliary"
 	"github.com/nickheyer/icebath/v2/internal/config"
@@ -21,6 +25,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/terminal"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/internal/transport"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Registrant supplies voices, recognizers, and wake engines for a profile.
@@ -299,6 +304,7 @@ func New(cfg *config.Config, pk *packages.Packages, tm *terminal.Terminal, p *pr
 	for _, programs := range []Programs{s.SpeechPrograms(), s.RecognitionPrograms()} {
 		cfg.Guard(programs.Table, programs.Guard())
 	}
+	s.guardChoices(cfg)
 	speechpackages.Register(pk, cfg)
 	ax.Register(tasks{})
 	return s
@@ -440,4 +446,219 @@ func (j *Job) Getenv(name string) string {
 // Local returns a Job for the host's active profile.
 func (s *Speech) Local() *Job {
 	return s.Job(s.config)
+}
+
+// wakePhraseLimit is the maximum rune count allowed for a custom wake phrase.
+const wakePhraseLimit = 120
+
+// ChooseVoice selects the active voice for cfg, or Automatic when name is empty or "auto".
+// It returns the selected voice name, or empty for Automatic.
+func (s *Speech) ChooseVoice(cfg *config.Config, name string) (string, error) {
+	return s.choose(cfg, speechconfig.TTSProvider, speechconfig.AutoVoice, "voice", name, s.hasVoice)
+}
+
+// ChooseRecognizer selects the active speech-to-text service for cfg, or Automatic when name is empty or "auto".
+// It returns the selected recognizer name, or empty for Automatic.
+func (s *Speech) ChooseRecognizer(cfg *config.Config, name string) (string, error) {
+	return s.choose(cfg, speechconfig.STTProvider, speechconfig.AutoRecognizer, "speech-to-text service", name, s.hasRecognizer)
+}
+
+// ChooseTalker selects the active live voice service for cfg, or Automatic when name is empty or "auto".
+// It returns the selected live voice service name, or empty for Automatic.
+func (s *Speech) ChooseTalker(cfg *config.Config, name string) (string, error) {
+	return s.choose(cfg, speechconfig.LiveService, speechconfig.AutoLive, "live voice service", name, s.hasTalker)
+}
+
+// SetWake updates wake_word.provider, wake_word.phrase, or both atomically for cfg.
+// It returns the effective provider and wake phrase after saving.
+func (s *Speech) SetWake(cfg *config.Config, provider, phrase *string) (string, string, error) {
+	if provider == nil && phrase == nil {
+		return "", "", errors.New("Specify a wake word engine, a wake phrase, or both.")
+	}
+	updates := make(map[string]any, 2)
+	if provider != nil {
+		resolved, err := s.resolveWakeProvider(cfg, *provider)
+		if err != nil {
+			return "", "", err
+		}
+		updates[speechconfig.WakeProvider] = resolved
+	}
+	if phrase != nil {
+		resolved, err := normalizeWakePhrase(*phrase)
+		if err != nil {
+			return "", "", err
+		}
+		if resolved == "" {
+			updates[speechconfig.WakePhrase] = nil
+		} else {
+			updates[speechconfig.WakePhrase] = resolved
+		}
+	}
+	if err := cfg.SetAll(updates); err != nil {
+		return "", "", err
+	}
+	current := cmp.Or(Normal(cfg.GetString(speechconfig.WakeProvider)), speechconfig.AutoWake)
+	return current, WakePhrase(cfg), nil
+}
+
+// hasVoice checks whether name matches a registered voice or a custom text-to-speech program.
+func (s *Speech) hasVoice(cfg *config.Config, name string) (string, bool) {
+	if voice, ok := s.Voice(cfg, name); ok {
+		return voice.Name, true
+	}
+	if s.SpeechPrograms().Key(cfg, name) != "" {
+		return name, true
+	}
+	return "", false
+}
+
+// hasRecognizer checks whether name matches a registered recognizer or a custom speech-to-text program.
+func (s *Speech) hasRecognizer(cfg *config.Config, name string) (string, bool) {
+	if recognizer, ok := s.Recognizer(cfg, name); ok {
+		return recognizer.Name, true
+	}
+	if s.RecognitionPrograms().Key(cfg, name) != "" {
+		return name, true
+	}
+	return "", false
+}
+
+// hasTalker checks whether name matches a registered live voice service.
+func (s *Speech) hasTalker(cfg *config.Config, name string) (string, bool) {
+	if talker, ok := s.Talker(cfg, name); ok {
+		return talker.Name, true
+	}
+	return "", false
+}
+
+// choose validates and stores a voice, recognizer, or live voice service choice.
+func (s *Speech) choose(cfg *config.Config, key, auto, what, name string, lookup func(*config.Config, string) (string, bool)) (string, error) {
+	chosen, err := resolveChoice(cfg, auto, what, name, lookup)
+	if err != nil {
+		return "", err
+	}
+	value := chosen
+	if value == "" {
+		value = auto
+	}
+	if err := cfg.Set(key, value); err != nil {
+		return "", err
+	}
+	return chosen, nil
+}
+
+// resolveChoice normalizes and validates a speech service selection, returning empty for Automatic.
+func resolveChoice(cfg *config.Config, auto, what, name string, lookup func(*config.Config, string) (string, bool)) (string, error) {
+	normalized := Normal(name)
+	if normalized == "" || normalized == auto {
+		return "", nil
+	}
+	canonical, ok := lookup(cfg, normalized)
+	if !ok {
+		return "", fmt.Errorf("Unknown %s %q.", what, normalized)
+	}
+	return canonical, nil
+}
+
+// resolveWakeProvider normalizes and validates a wake word engine name or alias.
+func (s *Speech) resolveWakeProvider(cfg *config.Config, name string) (string, error) {
+	normalized := Normal(name)
+	if normalized == "" || normalized == speechconfig.AutoWake {
+		return speechconfig.AutoWake, nil
+	}
+	engine, ok := s.Engine(cfg, normalized)
+	if !ok {
+		return "", fmt.Errorf("Unknown wake word engine %q.", normalized)
+	}
+	return engine.Name, nil
+}
+
+// normalizeWakePhrase validates and normalizes a custom wake phrase, returning empty to restore the default.
+func normalizeWakePhrase(raw string) (string, error) {
+	if strings.ContainsFunc(raw, func(r rune) bool { return unicode.IsControl(r) && !unicode.IsSpace(r) }) {
+		return "", errors.New("Wake phrase cannot contain control characters.")
+	}
+	text := strings.ToLower(strs.Line(raw))
+	if text == "" {
+		return "", nil
+	}
+	if utf8.RuneCountInString(text) > wakePhraseLimit {
+		return "", fmt.Errorf("Wake phrase must be at most %d characters.", wakePhraseLimit)
+	}
+	if !strings.ContainsFunc(text, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }) {
+		return "", errors.New("Wake phrase must contain at least one letter or number.")
+	}
+	return text, nil
+}
+
+// guardChoices registers config guards for speech service selection and wake settings while preserving env references.
+func (s *Speech) guardChoices(cfg *config.Config) {
+	guardChoice := func(key, auto, what string, lookup func(*config.Config, string) (string, bool)) {
+		cfg.Guard(key, config.Guard{Write: func(cfg *config.Config, key string, value any) (bool, error) {
+			if value == nil {
+				return false, nil
+			}
+			name, ok := value.(string)
+			if !ok {
+				return true, fmt.Errorf("The %s must be text.", what)
+			}
+			if !config.Referencing(name) {
+				_, err := s.choose(cfg, key, auto, what, name, lookup)
+				return true, err
+			}
+			used, _ := cfg.Expanded(name).(string)
+			if _, err := resolveChoice(cfg, auto, what, used, lookup); err != nil {
+				return true, fmt.Errorf("Unknown %s %s.", what, strings.TrimSpace(name))
+			}
+			return true, cfg.Set(key, name)
+		}})
+	}
+	guardChoice(speechconfig.TTSProvider, speechconfig.AutoVoice, "voice", s.hasVoice)
+	guardChoice(speechconfig.STTProvider, speechconfig.AutoRecognizer, "speech-to-text service", s.hasRecognizer)
+	guardChoice(speechconfig.LiveService, speechconfig.AutoLive, "live voice service", s.hasTalker)
+	cfg.Guard(speechconfig.WakeProvider, config.Guard{Write: func(cfg *config.Config, key string, value any) (bool, error) {
+		if value == nil {
+			return false, nil
+		}
+		name, ok := value.(string)
+		if !ok {
+			return true, errors.New("The wake word engine must be text.")
+		}
+		if !config.Referencing(name) {
+			resolved, err := s.resolveWakeProvider(cfg, name)
+			if err != nil {
+				return true, err
+			}
+			return true, cfg.Set(key, resolved)
+		}
+		used, _ := cfg.Expanded(name).(string)
+		if _, err := s.resolveWakeProvider(cfg, used); err != nil {
+			return true, fmt.Errorf("Unknown wake word engine %s.", strings.TrimSpace(name))
+		}
+		return true, cfg.Set(key, name)
+	}})
+	cfg.Guard(speechconfig.WakePhrase, config.Guard{Write: func(cfg *config.Config, key string, value any) (bool, error) {
+		if value == nil {
+			return false, nil
+		}
+		raw, ok := value.(string)
+		if !ok {
+			return true, errors.New("The wake phrase must be text.")
+		}
+		if !config.Referencing(raw) {
+			resolved, err := normalizeWakePhrase(raw)
+			if err != nil {
+				return true, err
+			}
+			if resolved == "" {
+				return true, cfg.Set(key, nil)
+			}
+			return true, cfg.Set(key, resolved)
+		}
+		used, _ := cfg.Expanded(raw).(string)
+		if _, err := normalizeWakePhrase(used); err != nil {
+			return true, err
+		}
+		return true, cfg.Set(key, raw)
+	}})
 }

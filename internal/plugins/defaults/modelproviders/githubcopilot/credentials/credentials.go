@@ -740,3 +740,11 @@ func githubIdentity(ctx context.Context, env httpx.Env, token string) string {
 	}
 	return cmp.Or(credentials.Text(user["login"]), credentials.Text(user["email"]))
 }
+
+// SignIns returns the sign-in flows for GitHub Copilot accounts.
+func (*source) SignIns() []credentials.SignIn {
+	way := SignIn
+	way.Attended = true
+	way.Shared = map[string]string{githubcopilotconfig.GitHubTokenEnv: "also used by git", githubcopilotconfig.GHTokenEnv: "also used by git"}
+	return []credentials.SignIn{way, Program}
+}

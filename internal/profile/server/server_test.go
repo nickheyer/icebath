@@ -5,11 +5,14 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect/v2"
 
+	"github.com/nickheyer/icebath/v2/internal/client"
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/profile"
 	"github.com/nickheyer/icebath/v2/internal/server"
@@ -221,5 +224,216 @@ func TestAliasAndAliasesRPCs(t *testing.T) {
 	}
 	if gone, err := svcA.Alias(ctx, &profilev1.AliasRequest{Name: "spare", Remove: true}); err != nil || !gone.GetRemoved() {
 		t.Fatalf("removing orphaned alias spare = (%+v, %v)", gone, err)
+	}
+}
+
+// TestProfileServiceListAttendFallbackAndHelloGreeter verifies that List and the Hello part name the default and opening profiles, and
+// that Attend names the profile to fall back to when the attended one is deleted.
+func TestProfileServiceListAttendFallbackAndHelloGreeter(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+	t.Setenv("USERPROFILE", dir)
+	t.Setenv(config.ManagedDirEnv, filepath.Join(dir, "managed"))
+	t.Setenv(config.ManagedSystemEnv, "")
+	cfg := config.New(dir)
+	t.Cleanup(func() { cfg.Close() })
+	pr := profile.New(cfg)
+	t.Cleanup(func() { _ = pr.Close() })
+	if err := cfg.Load(); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{profile.Default, "work"} {
+		if err := os.MkdirAll(cfg.ProfileDir(name), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := cfg.Use(profile.Default); err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+
+	host := server.New(cfg)
+	Register(host, pr, nil)
+	conn := client.InProcess(host.Services, nil)
+	pc := profilev1connect.NewProfileServiceClient(conn)
+
+	// List reports default_profile and opening_profile before and after SetOpening.
+	listed, err := pc.List(ctx, &profilev1.ListRequest{})
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	if listed.GetDefaultProfile() != profile.Default || listed.GetOpeningProfile() != profile.Default {
+		t.Fatalf("List(initial) = (default=%q opening=%q), want (%q, %q)",
+			listed.GetDefaultProfile(), listed.GetOpeningProfile(), profile.Default, profile.Default)
+	}
+	if _, err := pc.SetOpening(ctx, &profilev1.SetOpeningRequest{Name: "work"}); err != nil {
+		t.Fatalf("SetOpening(work): %v", err)
+	}
+	listed, err = pc.List(ctx, &profilev1.ListRequest{})
+	if err != nil {
+		t.Fatalf("List after SetOpening: %v", err)
+	}
+	if listed.GetDefaultProfile() != profile.Default || listed.GetOpeningProfile() != "work" {
+		t.Fatalf("List(sticky work) = (default=%q opening=%q), want (%q, work)",
+			listed.GetDefaultProfile(), listed.GetOpeningProfile(), profile.Default)
+	}
+
+	// ServerService.Hello includes the profiles part with active, default, and opening profiles.
+	said, err := host.SayHello(ctx, server.Declaration{}, server.Hello{Profile: "work"})
+	if err != nil {
+		t.Fatalf("SayHello: %v", err)
+	}
+	if len(said.Refused) != 0 {
+		t.Fatalf("SayHello refused parts: %+v", said.Refused)
+	}
+	var greeted *profilev1.ListResponse
+	for _, part := range said.Parts {
+		if part.Part == "profiles" {
+			var ok bool
+			greeted, ok = part.Message.(*profilev1.ListResponse)
+			if !ok {
+				t.Fatalf("profiles hello part type = %T, want *profilev1.ListResponse", part.Message)
+			}
+		}
+	}
+	if greeted == nil {
+		t.Fatal("SayHello did not include a profiles part")
+	}
+	if greeted.GetActive() != "work" || greeted.GetDefaultProfile() != profile.Default || greeted.GetOpeningProfile() != "work" {
+		t.Fatalf("profiles hello part = (active=%q default=%q opening=%q), want (work, %q, work)",
+			greeted.GetActive(), greeted.GetDefaultProfile(), greeted.GetOpeningProfile(), profile.Default)
+	}
+
+	// Attend streams fallback=default when the attended profile is deleted.
+	attendCtx, cancelAttend := context.WithCancel(ctx)
+	stream, err := pc.Attend(attendCtx, &profilev1.AttendRequest{Profile: "work"})
+	if err != nil {
+		cancelAttend()
+		t.Fatalf("Attend(work): %v", err)
+	}
+	defer func() {
+		cancelAttend()
+		_ = stream.Close()
+	}()
+	type attendEvent struct {
+		msg *profilev1.AttendResponse
+		err error
+	}
+	received := make(chan attendEvent, 1)
+	go func() {
+		msg, err := stream.Receive()
+		received <- attendEvent{msg: msg, err: err}
+	}()
+	deadline := time.Now().Add(5 * time.Second)
+	for !pr.Using("work") {
+		if time.Now().After(deadline) {
+			t.Fatal("timed out waiting for Attend to register work")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if _, err := pc.Delete(ctx, &profilev1.DeleteRequest{Name: "work", Others: true}); err != nil {
+		t.Fatalf("Delete(work): %v", err)
+	}
+	select {
+	case res := <-received:
+		if res.err != nil {
+			t.Fatalf("Attend Receive: %v", res.err)
+		}
+		if !res.msg.GetDeleted() || res.msg.GetFallback() != profile.Default {
+			t.Fatalf("Attend delete event = (deleted=%v fallback=%q), want (true, %q)",
+				res.msg.GetDeleted(), res.msg.GetFallback(), profile.Default)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for Attend delete event")
+	}
+	cancelAttend()
+	_ = stream.Close()
+
+	// Deleting the sticky profile resets opening_profile back to default.
+	listed, err = pc.List(ctx, &profilev1.ListRequest{})
+	if err != nil {
+		t.Fatalf("List after delete: %v", err)
+	}
+	if listed.GetDefaultProfile() != profile.Default || listed.GetOpeningProfile() != profile.Default {
+		t.Fatalf("List(after delete) = (default=%q opening=%q), want (%q, %q)",
+			listed.GetDefaultProfile(), listed.GetOpeningProfile(), profile.Default, profile.Default)
+	}
+}
+
+// holding holds the folder of one profile, the way running work does, with a reason that names the profile.
+type holding struct{ profile string }
+
+func (holding) Delete(string) error { return nil }
+
+func (h holding) Holds(name string) string {
+	if name == h.profile {
+		return "Room replies are still running for profile " + name + ". Stop the room's work, or wait for it to finish."
+	}
+	return ""
+}
+
+// TestBusyTellsATicketOnlyOfTheProfilesItReaches verifies that the work holding a profile folder counts for a caller only when its
+// ticket reaches that profile: a ticket bound to one profile neither waits on work in another profile nor learns that profile's name
+// from the reason, while a caller that reaches every profile is told of it.
+func TestBusyTellsATicketOnlyOfTheProfilesItReaches(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+	t.Setenv(config.ManagedDirEnv, filepath.Join(dir, "managed"))
+	t.Setenv(config.ManagedSystemEnv, "")
+	cfg := config.New(dir)
+	t.Cleanup(func() { cfg.Close() })
+	profiles := profile.New(cfg)
+	t.Cleanup(func() { _ = profiles.Close() })
+	profiles.Register(holding{profile: "secret"})
+	if err := cfg.Load(); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{profile.Default, "helper", "secret"} {
+		if err := os.MkdirAll(cfg.ProfileDir(name), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	svc := &service{profiles: profiles}
+	if held := svc.Busy(t.Context()).Held; !strings.Contains(held, "secret") {
+		t.Fatalf("Busy for a caller reaching every profile = %q, want the work holding secret", held)
+	}
+
+	check := &probe{}
+	srv := server.New(cfg)
+	srv.Register(check)
+	hosted, err := srv.Host(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(hosted.Close)
+	var held string
+	ran := false
+	check.mu.Lock()
+	check.run = func(ctx context.Context) {
+		ran = true
+		held = svc.Busy(ctx).Held
+	}
+	check.mu.Unlock()
+	var issued server.TicketAnswer
+	if err := server.Query(t.Context(), cfg.Dir(), server.VerbTicket, server.TicketAsk{Profile: "helper", Instance: srv.Instance(),
+		Purpose: server.PurposeNativeHTTP, Scope: server.ScopeProfile}, &issued); err != nil {
+		t.Fatal(err)
+	}
+	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+hosted.Address()+"/p/helper/v1/probe", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Header.Set(server.TicketHeader, issued.Ticket)
+	request.Header.Set(server.ProfileHeader, "helper")
+	response, err := (&http.Client{Transport: &http.Transport{DisableKeepAlives: true}}).Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response.Body.Close()
+	if response.StatusCode != http.StatusNoContent || !ran {
+		t.Fatalf("probe status = %d (ran=%t), want 204", response.StatusCode, ran)
+	}
+	if held != "" {
+		t.Errorf("Busy for a ticket bound to helper = %q, want nothing: the work holds secret, which the ticket does not reach", held)
 	}
 }

@@ -53,8 +53,13 @@ func (s *service) Offers() server.Offers {
 	return server.Offers{
 		// One window writes a session at a time, and questions arrive as one batch answered question by question.
 		Features: []string{"per_session_exclusive_submit", "canonical_clarify_batch"},
-		Requests: []string{"approval", "clarify", "secret"},
+		Requests: []string{server.RequestApproval, server.RequestClarify, server.RequestSecret},
 	}
+}
+
+// CapabilitiesChanged implements server.CapabilityObserver, rechecking pending prompts on runs watched by window.
+func (s *service) CapabilitiesChanged(window string) {
+	s.agent.recheckDeliverable(window)
 }
 
 // Greeting names the agent's part of a hello answer.
@@ -65,6 +70,11 @@ func (s *service) Greeting() string { return "sessions" }
 func (s *service) Greet(ctx context.Context, hello server.Hello) (proto.Message, error) {
 	part := &agentv1.HelloPart{}
 	asked := map[string]bool{}
+	// A caller that is no window names its prompts by asking, and a window is told only of the kinds it handles.
+	accepts := func(kinds ...string) bool {
+		return hello.Window == "" || !slices.ContainsFunc(kinds, func(kind string) bool { return !slices.Contains(hello.HandledRequests, kind) })
+	}
+	approvalOK := accepts(server.RequestApproval)
 	for _, id := range slices.Sorted(maps.Keys(hello.Watermarks)) {
 		replay, resolved := s.replay(ctx, hello, id)
 		part.Sessions = append(part.Sessions, replay)
@@ -73,13 +83,15 @@ func (s *service) Greet(ctx context.Context, hello server.Hello) (proto.Message,
 		}
 		// The prompts are read after the events, so a prompt raised meanwhile is listed even when its event was not replayed.
 		open := s.agent.Events(resolved, replayCursor{sequence: replay.GetLatest(), epoch: replay.GetEpoch()})
-		for _, approval := range open.GetApprovals().GetPending() {
-			if key := "approval:" + approval.GetId(); !asked[key] {
-				asked[key] = true
-				part.OpenRequests = append(part.OpenRequests, &agentv1.OpenRequest{SessionId: resolved, Kind: "approval", Approval: approval})
+		if approvalOK {
+			for _, approval := range open.GetApprovals().GetPending() {
+				if key := "approval:" + approval.GetId(); !asked[key] {
+					asked[key] = true
+					part.OpenRequests = append(part.OpenRequests, &agentv1.OpenRequest{SessionId: resolved, Kind: "approval", Approval: approval})
+				}
 			}
 		}
-		if questions := open.GetQuestions(); questions.GetId() != "" && !asked["questions:"+questions.GetId()] {
+		if questions := open.GetQuestions(); questions.GetId() != "" && accepts(protoQuestionKinds(questions)...) && !asked["questions:"+questions.GetId()] {
 			asked["questions:"+questions.GetId()] = true
 			part.OpenRequests = append(part.OpenRequests, &agentv1.OpenRequest{SessionId: resolved, Kind: "questions", Questions: questions})
 		}
@@ -143,31 +155,111 @@ func (s *service) replay(ctx context.Context, hello server.Hello, id string) (*a
 		}
 	}
 	page := s.agent.Events(resolved, replayCursor{sequence: uint64(after), epoch: hello.Epochs[id]})
-	replay.Events, replay.Latest, replay.Epoch, replay.Truncated, replay.Busy = page.GetEvents(), page.GetLatest(), page.GetEpoch(),
-		page.GetTruncated(), page.GetBusy()
+	replay.Events, replay.Latest, replay.Epoch, replay.Truncated, replay.Busy = s.agent.wordedAll(ctx, page.GetEvents()), page.GetLatest(),
+		page.GetEpoch(), page.GetTruncated(), page.GetBusy()
 	if replay.Truncated {
 		replay.Events = nil
 	}
 	return replay, resolved
 }
 
-// answering is implemented by a window tracker that knows which windows answer prompts.
+// answering is implemented by a window tracker that knows which server-to-client prompt kinds each window handles.
 type answering interface {
 	Answers(window string) bool
+	AnswersKind(window, kind string) bool
+	DeclaredRequests(window string) bool
 }
 
-// answerable reports whether anything attached to r can answer a prompt. A connected window counts only when it declared that it
-// answers prompts, so a window that only displays the session does not leave a prompt waiting out its deadline. Anything else
-// attached, such as a code editor, answers through its own protocol. Requires r.mu.
-func (a *Agent) answerable(r *run) bool {
+// windows returns the active window tracker for a under a.mu.
+func (a *Agent) windows() Windows {
 	a.mu.Lock()
 	windows := a.life.windows
 	a.mu.Unlock()
+	return windows
+}
+
+// clientAnswers reports whether attached client handles every prompt kind in kinds.
+// Non-Connect clients (such as ACP editors) are not tracked as Connect windows and answer through their own protocol.
+func clientAnswers(windows Windows, client string, kinds ...string) bool {
 	declared, ok := windows.(answering)
+	if !ok || (!windows.Live(client) && !declared.DeclaredRequests(client)) {
+		return true
+	}
+	if len(kinds) == 0 {
+		return declared.Answers(client)
+	}
+	for _, kind := range kinds {
+		if !declared.AnswersKind(client, kind) {
+			return false
+		}
+	}
+	return true
+}
+
+// answerable reports whether any client attached to r handles prompt kind. Requires r.mu.
+func (a *Agent) answerable(r *run, kind string) bool {
+	windows := a.windows()
 	for client := range r.life.clients {
-		if !ok || !windows.Live(client) || declared.Answers(client) {
+		if kind == "" {
+			if clientAnswers(windows, client) {
+				return true
+			}
+			continue
+		}
+		if clientAnswers(windows, client, kind) {
 			return true
 		}
 	}
 	return false
+}
+
+// canAnswer reports whether any watcher on r can answer a prompt requiring all of kinds.
+func (a *Agent) canAnswer(r *run, kinds ...string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return a.canAnswerLocked(r, kinds...)
+}
+
+// canAnswerLocked reports whether any watcher on r can answer a prompt requiring all of kinds. Requires r.mu.
+func (a *Agent) canAnswerLocked(r *run, kinds ...string) bool {
+	windows := a.windows()
+	if _, ok := windows.(answering); !ok {
+		return true
+	}
+	// Client streams that attached and have not registered their watcher yet hold no watcher to count against.
+	clientWatchers := -r.life.opening
+	for _, count := range r.life.clients {
+		clientWatchers += count
+	}
+	// Non-window watchers (such as chat gateways or runner drivers) answer separately from Connect windows.
+	if len(r.watchers) > clientWatchers {
+		return true
+	}
+	// Zero attached clients covers brief window reconnects and headless direct-resolve callers.
+	if len(r.life.clients) == 0 {
+		return true
+	}
+	for client := range r.life.clients {
+		if clientAnswers(windows, client, kinds...) {
+			return true
+		}
+	}
+	return false
+}
+
+// recheckDeliverable withdraws pending approvals and question batches on active runs when window's capabilities downgrade.
+func (a *Agent) recheckDeliverable(window string) {
+	for _, r := range a.held() {
+		r.mu.Lock()
+		if window != "" && r.life.clients[window] <= 0 {
+			r.mu.Unlock()
+			continue
+		}
+		a.withdrawUndeliverableQuestionsLocked(r)
+		id := r.sessionID()
+		r.mu.Unlock()
+		if a.approvals != nil {
+			a.approvals.WithdrawUndeliverable(id)
+		}
+	}
 }

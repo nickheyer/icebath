@@ -283,3 +283,8 @@ func refusal(reply *credentials.Reply, label string) *credentials.AuthError {
 func failed(message, code string, relogin bool) *credentials.AuthError {
 	return credentials.Failed(openaiconfig.Name, code, message, relogin, nil)
 }
+
+// SignIns returns the sign-in flows for OpenAI accounts.
+func (*source) SignIns() []credentials.SignIn {
+	return []credentials.SignIn{SignIn(), Borrowed}
+}

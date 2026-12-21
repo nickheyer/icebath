@@ -21,7 +21,7 @@ func Register(registries *plugins.Registries) {
 	tools.Register(registries.Tools, registries.Skills)
 	prompt.Register(registries.Prompt, registries.Skills)
 	taken := slash.Register(registries.Slash, registries.Skills, hub, registries.Prompt)
-	server.Register(registries.Server, registries.Config, registries.Skills, taken, hub, registries.Terminal)
+	server.Register(registries.Server, registries.Config, registries.Skills, taken, hub, registries.Terminal, registries.Windows)
 	profile.Register(registries.Profile, registries.Config, registries.Skills)
 	doctor.Register(registries.Doctor, registries.Skills, hub)
 	migrate.Register(registries.Migrate, registries.Skills, hub)

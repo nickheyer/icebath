@@ -187,6 +187,28 @@ const (
 	AgentServiceBtwProcedure = "/icebath.plugins.agent.v1.AgentService/Btw"
 	// AgentServiceBackgroundProcedure is the procedure name of the AgentService's Background RPC.
 	AgentServiceBackgroundProcedure = "/icebath.plugins.agent.v1.AgentService/Background"
+	// AgentServiceAliasesProcedure is the procedure name of the AgentService's Aliases RPC.
+	AgentServiceAliasesProcedure = "/icebath.plugins.agent.v1.AgentService/Aliases"
+	// AgentServiceSaveAliasProcedure is the procedure name of the AgentService's SaveAlias RPC.
+	AgentServiceSaveAliasProcedure = "/icebath.plugins.agent.v1.AgentService/SaveAlias"
+	// AgentServiceRemoveAliasProcedure is the procedure name of the AgentService's RemoveAlias RPC.
+	AgentServiceRemoveAliasProcedure = "/icebath.plugins.agent.v1.AgentService/RemoveAlias"
+	// AgentServiceQuickCommandsProcedure is the procedure name of the AgentService's QuickCommands RPC.
+	AgentServiceQuickCommandsProcedure = "/icebath.plugins.agent.v1.AgentService/QuickCommands"
+	// AgentServiceSaveQuickCommandProcedure is the procedure name of the AgentService's
+	// SaveQuickCommand RPC.
+	AgentServiceSaveQuickCommandProcedure = "/icebath.plugins.agent.v1.AgentService/SaveQuickCommand"
+	// AgentServiceRemoveQuickCommandProcedure is the procedure name of the AgentService's
+	// RemoveQuickCommand RPC.
+	AgentServiceRemoveQuickCommandProcedure = "/icebath.plugins.agent.v1.AgentService/RemoveQuickCommand"
+	// AgentServicePersonalitiesProcedure is the procedure name of the AgentService's Personalities RPC.
+	AgentServicePersonalitiesProcedure = "/icebath.plugins.agent.v1.AgentService/Personalities"
+	// AgentServiceSavePersonalityProcedure is the procedure name of the AgentService's SavePersonality
+	// RPC.
+	AgentServiceSavePersonalityProcedure = "/icebath.plugins.agent.v1.AgentService/SavePersonality"
+	// AgentServiceRemovePersonalityProcedure is the procedure name of the AgentService's
+	// RemovePersonality RPC.
+	AgentServiceRemovePersonalityProcedure = "/icebath.plugins.agent.v1.AgentService/RemovePersonality"
 )
 
 var (
@@ -757,6 +779,69 @@ var (
 			Procedure:  AgentServiceBackgroundProcedure,
 		}
 	})
+	agentServiceAliasesSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Aliases"),
+			Procedure:  AgentServiceAliasesProcedure,
+		}
+	})
+	agentServiceSaveAliasSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("SaveAlias"),
+			Procedure:  AgentServiceSaveAliasProcedure,
+		}
+	})
+	agentServiceRemoveAliasSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("RemoveAlias"),
+			Procedure:  AgentServiceRemoveAliasProcedure,
+		}
+	})
+	agentServiceQuickCommandsSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("QuickCommands"),
+			Procedure:  AgentServiceQuickCommandsProcedure,
+		}
+	})
+	agentServiceSaveQuickCommandSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("SaveQuickCommand"),
+			Procedure:  AgentServiceSaveQuickCommandProcedure,
+		}
+	})
+	agentServiceRemoveQuickCommandSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("RemoveQuickCommand"),
+			Procedure:  AgentServiceRemoveQuickCommandProcedure,
+		}
+	})
+	agentServicePersonalitiesSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Personalities"),
+			Procedure:  AgentServicePersonalitiesProcedure,
+		}
+	})
+	agentServiceSavePersonalitySpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("SavePersonality"),
+			Procedure:  AgentServiceSavePersonalityProcedure,
+		}
+	})
+	agentServiceRemovePersonalitySpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("RemovePersonality"),
+			Procedure:  AgentServiceRemovePersonalityProcedure,
+		}
+	})
 )
 
 // AgentServiceClient is a client for the icebath.plugins.agent.v1.AgentService service.
@@ -921,6 +1006,24 @@ type AgentServiceClient interface {
 	// Starts a background task on the session's model, folder and settings, in a session of its own. It answers at once with the
 	// task ID; the result arrives on Watch as a side event with that ID.
 	Background(context.Context, *v1.BackgroundRequest) (*v1.BackgroundResponse, error)
+	// Lists configured model aliases for a profile.
+	Aliases(context.Context, *v1.AliasesRequest) (*v1.AliasesResponse, error)
+	// Creates or updates a model alias in a profile.
+	SaveAlias(context.Context, *v1.SaveAliasRequest) (*v1.SaveAliasResponse, error)
+	// Removes a named model alias from a profile.
+	RemoveAlias(context.Context, *v1.RemoveAliasRequest) (*v1.RemoveAliasResponse, error)
+	// Lists configured quick commands for a profile.
+	QuickCommands(context.Context, *v1.QuickCommandsRequest) (*v1.QuickCommandsResponse, error)
+	// Creates or updates a quick command in a profile.
+	SaveQuickCommand(context.Context, *v1.SaveQuickCommandRequest) (*v1.SaveQuickCommandResponse, error)
+	// Removes a named quick command from a profile.
+	RemoveQuickCommand(context.Context, *v1.RemoveQuickCommandRequest) (*v1.RemoveQuickCommandResponse, error)
+	// Lists configured agent personalities for a profile.
+	Personalities(context.Context, *v1.PersonalitiesRequest) (*v1.PersonalitiesResponse, error)
+	// Creates or updates an agent personality in a profile.
+	SavePersonality(context.Context, *v1.SavePersonalityRequest) (*v1.SavePersonalityResponse, error)
+	// Removes a named agent personality from a profile.
+	RemovePersonality(context.Context, *v1.RemovePersonalityRequest) (*v1.RemovePersonalityResponse, error)
 }
 
 // NewAgentServiceClient constructs a client for the icebath.plugins.agent.v1.AgentService service.
@@ -1151,6 +1254,24 @@ type AgentServiceHandler interface {
 	// Starts a background task on the session's model, folder and settings, in a session of its own. It answers at once with the
 	// task ID; the result arrives on Watch as a side event with that ID.
 	Background(context.Context, *v1.BackgroundRequest) (*v1.BackgroundResponse, error)
+	// Lists configured model aliases for a profile.
+	Aliases(context.Context, *v1.AliasesRequest) (*v1.AliasesResponse, error)
+	// Creates or updates a model alias in a profile.
+	SaveAlias(context.Context, *v1.SaveAliasRequest) (*v1.SaveAliasResponse, error)
+	// Removes a named model alias from a profile.
+	RemoveAlias(context.Context, *v1.RemoveAliasRequest) (*v1.RemoveAliasResponse, error)
+	// Lists configured quick commands for a profile.
+	QuickCommands(context.Context, *v1.QuickCommandsRequest) (*v1.QuickCommandsResponse, error)
+	// Creates or updates a quick command in a profile.
+	SaveQuickCommand(context.Context, *v1.SaveQuickCommandRequest) (*v1.SaveQuickCommandResponse, error)
+	// Removes a named quick command from a profile.
+	RemoveQuickCommand(context.Context, *v1.RemoveQuickCommandRequest) (*v1.RemoveQuickCommandResponse, error)
+	// Lists configured agent personalities for a profile.
+	Personalities(context.Context, *v1.PersonalitiesRequest) (*v1.PersonalitiesResponse, error)
+	// Creates or updates an agent personality in a profile.
+	SavePersonality(context.Context, *v1.SavePersonalityRequest) (*v1.SavePersonalityResponse, error)
+	// Removes a named agent personality from a profile.
+	RemovePersonality(context.Context, *v1.RemovePersonalityRequest) (*v1.RemovePersonalityResponse, error)
 }
 
 // RegisterAgentServiceHandler registers svc as the icebath.plugins.agent.v1.AgentService
@@ -1239,6 +1360,15 @@ func RegisterAgentServiceHandler(server *connect.Server, svc AgentServiceHandler
 		connect.Method{Spec: agentServiceWorkdirSpec(), Handler: adapter.workdir},
 		connect.Method{Spec: agentServiceBtwSpec(), Handler: adapter.btw},
 		connect.Method{Spec: agentServiceBackgroundSpec(), Handler: adapter.background},
+		connect.Method{Spec: agentServiceAliasesSpec(), Handler: adapter.aliases},
+		connect.Method{Spec: agentServiceSaveAliasSpec(), Handler: adapter.saveAlias},
+		connect.Method{Spec: agentServiceRemoveAliasSpec(), Handler: adapter.removeAlias},
+		connect.Method{Spec: agentServiceQuickCommandsSpec(), Handler: adapter.quickCommands},
+		connect.Method{Spec: agentServiceSaveQuickCommandSpec(), Handler: adapter.saveQuickCommand},
+		connect.Method{Spec: agentServiceRemoveQuickCommandSpec(), Handler: adapter.removeQuickCommand},
+		connect.Method{Spec: agentServicePersonalitiesSpec(), Handler: adapter.personalities},
+		connect.Method{Spec: agentServiceSavePersonalitySpec(), Handler: adapter.savePersonality},
+		connect.Method{Spec: agentServiceRemovePersonalitySpec(), Handler: adapter.removePersonality},
 	)
 }
 
@@ -1612,6 +1742,42 @@ func (UnimplementedAgentServiceHandler) Btw(context.Context, *v1.BtwRequest) (*v
 
 func (UnimplementedAgentServiceHandler) Background(context.Context, *v1.BackgroundRequest) (*v1.BackgroundResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.agent.v1.AgentService.Background is not implemented")
+}
+
+func (UnimplementedAgentServiceHandler) Aliases(context.Context, *v1.AliasesRequest) (*v1.AliasesResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.agent.v1.AgentService.Aliases is not implemented")
+}
+
+func (UnimplementedAgentServiceHandler) SaveAlias(context.Context, *v1.SaveAliasRequest) (*v1.SaveAliasResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.agent.v1.AgentService.SaveAlias is not implemented")
+}
+
+func (UnimplementedAgentServiceHandler) RemoveAlias(context.Context, *v1.RemoveAliasRequest) (*v1.RemoveAliasResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.agent.v1.AgentService.RemoveAlias is not implemented")
+}
+
+func (UnimplementedAgentServiceHandler) QuickCommands(context.Context, *v1.QuickCommandsRequest) (*v1.QuickCommandsResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.agent.v1.AgentService.QuickCommands is not implemented")
+}
+
+func (UnimplementedAgentServiceHandler) SaveQuickCommand(context.Context, *v1.SaveQuickCommandRequest) (*v1.SaveQuickCommandResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.agent.v1.AgentService.SaveQuickCommand is not implemented")
+}
+
+func (UnimplementedAgentServiceHandler) RemoveQuickCommand(context.Context, *v1.RemoveQuickCommandRequest) (*v1.RemoveQuickCommandResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.agent.v1.AgentService.RemoveQuickCommand is not implemented")
+}
+
+func (UnimplementedAgentServiceHandler) Personalities(context.Context, *v1.PersonalitiesRequest) (*v1.PersonalitiesResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.agent.v1.AgentService.Personalities is not implemented")
+}
+
+func (UnimplementedAgentServiceHandler) SavePersonality(context.Context, *v1.SavePersonalityRequest) (*v1.SavePersonalityResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.agent.v1.AgentService.SavePersonality is not implemented")
+}
+
+func (UnimplementedAgentServiceHandler) RemovePersonality(context.Context, *v1.RemovePersonalityRequest) (*v1.RemovePersonalityResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.agent.v1.AgentService.RemovePersonality is not implemented")
 }
 
 type agentServiceClient struct {
@@ -2261,6 +2427,78 @@ func (c *agentServiceClient) Btw(ctx context.Context, req *v1.BtwRequest) (*v1.B
 func (c *agentServiceClient) Background(ctx context.Context, req *v1.BackgroundRequest) (*v1.BackgroundResponse, error) {
 	var res v1.BackgroundResponse
 	if err := c.client.CallUnary(ctx, agentServiceBackgroundSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *agentServiceClient) Aliases(ctx context.Context, req *v1.AliasesRequest) (*v1.AliasesResponse, error) {
+	var res v1.AliasesResponse
+	if err := c.client.CallUnary(ctx, agentServiceAliasesSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *agentServiceClient) SaveAlias(ctx context.Context, req *v1.SaveAliasRequest) (*v1.SaveAliasResponse, error) {
+	var res v1.SaveAliasResponse
+	if err := c.client.CallUnary(ctx, agentServiceSaveAliasSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *agentServiceClient) RemoveAlias(ctx context.Context, req *v1.RemoveAliasRequest) (*v1.RemoveAliasResponse, error) {
+	var res v1.RemoveAliasResponse
+	if err := c.client.CallUnary(ctx, agentServiceRemoveAliasSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *agentServiceClient) QuickCommands(ctx context.Context, req *v1.QuickCommandsRequest) (*v1.QuickCommandsResponse, error) {
+	var res v1.QuickCommandsResponse
+	if err := c.client.CallUnary(ctx, agentServiceQuickCommandsSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *agentServiceClient) SaveQuickCommand(ctx context.Context, req *v1.SaveQuickCommandRequest) (*v1.SaveQuickCommandResponse, error) {
+	var res v1.SaveQuickCommandResponse
+	if err := c.client.CallUnary(ctx, agentServiceSaveQuickCommandSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *agentServiceClient) RemoveQuickCommand(ctx context.Context, req *v1.RemoveQuickCommandRequest) (*v1.RemoveQuickCommandResponse, error) {
+	var res v1.RemoveQuickCommandResponse
+	if err := c.client.CallUnary(ctx, agentServiceRemoveQuickCommandSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *agentServiceClient) Personalities(ctx context.Context, req *v1.PersonalitiesRequest) (*v1.PersonalitiesResponse, error) {
+	var res v1.PersonalitiesResponse
+	if err := c.client.CallUnary(ctx, agentServicePersonalitiesSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *agentServiceClient) SavePersonality(ctx context.Context, req *v1.SavePersonalityRequest) (*v1.SavePersonalityResponse, error) {
+	var res v1.SavePersonalityResponse
+	if err := c.client.CallUnary(ctx, agentServiceSavePersonalitySpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *agentServiceClient) RemovePersonality(ctx context.Context, req *v1.RemovePersonalityRequest) (*v1.RemovePersonalityResponse, error) {
+	var res v1.RemovePersonalityResponse
+	if err := c.client.CallUnary(ctx, agentServiceRemovePersonalitySpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -3222,6 +3460,114 @@ func (h agentServiceHandler) background(ctx context.Context, _ connect.Spec, str
 		return err
 	}
 	res, err := h.svc.Background(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h agentServiceHandler) aliases(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.AliasesRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Aliases(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h agentServiceHandler) saveAlias(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.SaveAliasRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.SaveAlias(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h agentServiceHandler) removeAlias(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.RemoveAliasRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.RemoveAlias(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h agentServiceHandler) quickCommands(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.QuickCommandsRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.QuickCommands(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h agentServiceHandler) saveQuickCommand(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.SaveQuickCommandRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.SaveQuickCommand(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h agentServiceHandler) removeQuickCommand(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.RemoveQuickCommandRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.RemoveQuickCommand(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h agentServiceHandler) personalities(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.PersonalitiesRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Personalities(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h agentServiceHandler) savePersonality(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.SavePersonalityRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.SavePersonality(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h agentServiceHandler) removePersonality(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.RemovePersonalityRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.RemovePersonality(ctx, &req)
 	if err != nil {
 		return err
 	}

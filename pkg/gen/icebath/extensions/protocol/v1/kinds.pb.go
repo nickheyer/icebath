@@ -1457,7 +1457,7 @@ func (x *Delivery) GetPayload() []byte {
 	return nil
 }
 
-// Terminal UI widget triggered by a slash command. Uses WidgetOpen, WidgetInput, WidgetTick, and WidgetRender.
+// Terminal UI widget triggered by a slash command. Uses WidgetOpen, WidgetInput, WidgetTick, and WidgetRender. The mode, zone, and width fields are optional terminal-grid presentation hints.
 type Widget struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Slash command name.
@@ -1671,12 +1671,15 @@ func (x *WidgetInput) GetKey() *Key {
 
 type Key struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Printable text and normalized key name (e.g., "esc", "enter", "up") without modifiers.
-	Text          string `protobuf:"bytes,1,opt,name=text,proto3" json:"text,omitempty"`
-	Name          string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	Ctrl          bool   `protobuf:"varint,3,opt,name=ctrl,proto3" json:"ctrl,omitempty"`
-	Alt           bool   `protobuf:"varint,4,opt,name=alt,proto3" json:"alt,omitempty"`
-	Shift         bool   `protobuf:"varint,5,opt,name=shift,proto3" json:"shift,omitempty"`
+	// Printable key text.
+	Text string `protobuf:"bytes,1,opt,name=text,proto3" json:"text,omitempty"`
+	// Normalized key name without modifiers: "esc", "enter", "tab", "backspace", "delete", "insert", "space", "up", "down", "left", "right", "home", "end", "pgup", "pgdn", "f1" through "f12", or a lowercase single character.
+	Name  string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	Ctrl  bool   `protobuf:"varint,3,opt,name=ctrl,proto3" json:"ctrl,omitempty"`
+	Alt   bool   `protobuf:"varint,4,opt,name=alt,proto3" json:"alt,omitempty"`
+	Shift bool   `protobuf:"varint,5,opt,name=shift,proto3" json:"shift,omitempty"`
+	// True when text carries pasted content rather than a single key press.
+	Paste         bool `protobuf:"varint,6,opt,name=paste,proto3" json:"paste,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1742,6 +1745,13 @@ func (x *Key) GetAlt() bool {
 func (x *Key) GetShift() bool {
 	if x != nil {
 		return x.Shift
+	}
+	return false
+}
+
+func (x *Key) GetPaste() bool {
+	if x != nil {
+		return x.Paste
 	}
 	return false
 }
@@ -1952,8 +1962,10 @@ func (x *WidgetView) GetLines() []*WidgetLine {
 type WidgetLine struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Spans []*Span                `protobuf:"bytes,1,rep,name=spans,proto3" json:"spans,omitempty"`
-	// Inline image bytes (PNG, JPEG, GIF, WebP, BMP, TIFF, or ICO) rendered across required rows instead of spans.
-	Picture       []byte `protobuf:"bytes,2,opt,name=picture,proto3" json:"picture,omitempty"`
+	// Inline image bytes (PNG, JPEG, GIF, WebP, BMP, TIFF, or ICO) rendered across required rows. When picture is non-empty, it takes precedence over spans.
+	Picture []byte `protobuf:"bytes,2,opt,name=picture,proto3" json:"picture,omitempty"`
+	// Detected MIME type of picture, such as "image/png", "image/jpeg", or "image/webp".
+	PictureMime   string `protobuf:"bytes,3,opt,name=picture_mime,json=pictureMime,proto3" json:"picture_mime,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2000,6 +2012,13 @@ func (x *WidgetLine) GetPicture() []byte {
 		return x.Picture
 	}
 	return nil
+}
+
+func (x *WidgetLine) GetPictureMime() string {
+	if x != nil {
+		return x.PictureMime
+	}
+	return ""
 }
 
 // Styled text span using a theme color role.
@@ -26705,13 +26724,14 @@ const file_icebath_extensions_protocol_v1_kinds_proto_rawDesc = "" +
 	"\bargument\x18\x01 \x01(\tR\bargument\"Z\n" +
 	"\vWidgetInput\x12\x14\n" +
 	"\x05state\x18\x01 \x01(\fR\x05state\x125\n" +
-	"\x03key\x18\x02 \x01(\v2#.icebath.extensions.protocol.v1.KeyR\x03key\"i\n" +
+	"\x03key\x18\x02 \x01(\v2#.icebath.extensions.protocol.v1.KeyR\x03key\"\x7f\n" +
 	"\x03Key\x12\x12\n" +
 	"\x04text\x18\x01 \x01(\tR\x04text\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x12\n" +
 	"\x04ctrl\x18\x03 \x01(\bR\x04ctrl\x12\x10\n" +
 	"\x03alt\x18\x04 \x01(\bR\x03alt\x12\x14\n" +
-	"\x05shift\x18\x05 \x01(\bR\x05shift\"\"\n" +
+	"\x05shift\x18\x05 \x01(\bR\x05shift\x12\x14\n" +
+	"\x05paste\x18\x06 \x01(\bR\x05paste\"\"\n" +
 	"\n" +
 	"WidgetTick\x12\x14\n" +
 	"\x05state\x18\x01 \x01(\fR\x05state\"L\n" +
@@ -26724,11 +26744,12 @@ const file_icebath_extensions_protocol_v1_kinds_proto_rawDesc = "" +
 	"\x04open\x18\x02 \x01(\bR\x04open\"N\n" +
 	"\n" +
 	"WidgetView\x12@\n" +
-	"\x05lines\x18\x01 \x03(\v2*.icebath.extensions.protocol.v1.WidgetLineR\x05lines\"b\n" +
+	"\x05lines\x18\x01 \x03(\v2*.icebath.extensions.protocol.v1.WidgetLineR\x05lines\"\x85\x01\n" +
 	"\n" +
 	"WidgetLine\x12:\n" +
 	"\x05spans\x18\x01 \x03(\v2$.icebath.extensions.protocol.v1.SpanR\x05spans\x12\x18\n" +
-	"\apicture\x18\x02 \x01(\fR\apicture\"\xca\x01\n" +
+	"\apicture\x18\x02 \x01(\fR\apicture\x12!\n" +
+	"\fpicture_mime\x18\x03 \x01(\tR\vpictureMime\"\xca\x01\n" +
 	"\x04Span\x12\x12\n" +
 	"\x04text\x18\x01 \x01(\tR\x04text\x128\n" +
 	"\x04role\x18\x02 \x01(\x0e2$.icebath.extensions.protocol.v1.RoleR\x04role\x12\x12\n" +

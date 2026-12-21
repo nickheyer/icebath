@@ -2,6 +2,7 @@ package provider
 
 import (
 	"context"
+	"errors"
 	"maps"
 	"slices"
 	"strings"
@@ -38,19 +39,17 @@ func (r *Registry) followed() []Follower {
 }
 
 // follow propagates a provider or account change to referencing config settings and registered followers, returning phrases for each update.
+// The provider or account changed already, so a failure in one place leaves every other to follow: each runs, and every failure is returned
+// together.
 func (r *Registry) follow(ctx context.Context, cfg *config.Config, change Change) ([]string, error) {
 	said, err := references(cfg, change)
-	if err != nil {
-		return said, err
-	}
+	failed := []error{err}
 	for _, follower := range r.followed() {
 		phrases, err := follower.Follow(ctx, cfg, change)
 		said = append(said, phrases...)
-		if err != nil {
-			return said, err
-		}
+		failed = append(failed, err)
 	}
-	return said, nil
+	return said, errors.Join(failed...)
 }
 
 // references clears or renames config settings and table fields that reference the changed provider or account, skipping the provider's own section.
@@ -132,6 +131,12 @@ func carry(v held, setting config.Setting, key string, change Change, done map[s
 			owner := providerconfig.Owner(key)
 			if beside != "" {
 				owner, _ = v.get(beside).(string)
+				if owner == "" && setting.Picks == providerconfig.PickModel && strings.HasSuffix(beside, "."+providerconfig.PickProvider) {
+					if alt := strings.TrimSuffix(beside, providerconfig.PickProvider) + "model_provider"; v.get(alt) != nil {
+						beside = alt
+						owner, _ = v.get(beside).(string)
+					}
+				}
 			}
 			if owner != change.Provider {
 				return false, nil
@@ -218,7 +223,7 @@ func modelOf(key string) string {
 		prefix, last = key[:cut+1], key[cut+1:]
 	}
 	switch {
-	case last == providerconfig.PickProvider:
+	case last == providerconfig.PickProvider, last == providerconfig.PickModel+"_"+providerconfig.PickProvider:
 		return prefix + providerconfig.PickModel
 	case strings.HasSuffix(last, "_"+providerconfig.PickProvider):
 		return prefix + strings.TrimSuffix(last, providerconfig.PickProvider) + providerconfig.PickModel
@@ -377,6 +382,80 @@ func (l layer) set(key string, value any) error {
 }
 
 func (l layer) rename(key string, table map[string]any, names map[string]string) error {
+	return l.set(key, renamedKeys(table, names))
+}
+
+func (l layer) locked(string) bool { return false }
+
+// tableLayer applies changes to the entries of a table a session override map holds, such as the mixtures a session keeps as they were
+// when it began, which carryEntries reads and writes field by field under keys of the form <table>.<entry>.<field>. table is the
+// session's own copy, so nothing that still holds the map the session read is changed.
+type tableLayer struct {
+	key   string
+	table map[string]any
+}
+
+// field finds the entry a key of t names, and the field of it the key names, empty for the entry itself.
+func (t tableLayer) field(key string) (string, string, bool) {
+	for name := range t.table {
+		prefix := t.key + "." + config.Escape(name)
+		if key == prefix {
+			return name, "", true
+		}
+		if field, ok := strings.CutPrefix(key, prefix+"."); ok {
+			return name, field, true
+		}
+	}
+	return "", "", false
+}
+
+func (t tableLayer) get(key string) any {
+	if key == t.key {
+		return t.table
+	}
+	name, field, ok := t.field(key)
+	if !ok {
+		return nil
+	}
+	if field == "" {
+		return t.table[name]
+	}
+	entry, _ := t.table[name].(map[string]any)
+	return entry[field]
+}
+
+func (t tableLayer) set(key string, value any) error {
+	name, field, ok := t.field(key)
+	switch {
+	case !ok:
+		return nil
+	case field == "" && value == nil:
+		delete(t.table, name)
+		return nil
+	case field == "":
+		t.table[name] = value
+		return nil
+	}
+	entry, _ := t.table[name].(map[string]any)
+	if entry == nil {
+		return nil
+	}
+	if value == nil {
+		delete(entry, field)
+	} else {
+		entry[field] = value
+	}
+	return nil
+}
+
+func (t tableLayer) rename(key string, table map[string]any, names map[string]string) error {
+	return t.set(key, renamedKeys(table, names))
+}
+
+func (t tableLayer) locked(string) bool { return false }
+
+// renamedKeys returns a copy of table with its keys renamed by names, a key renamed to nothing left out.
+func renamedKeys(table map[string]any, names map[string]string) map[string]any {
 	whole := maps.Clone(table)
 	for name := range names {
 		delete(whole, name)
@@ -386,12 +465,12 @@ func (l layer) rename(key string, table map[string]any, names map[string]string)
 			whole[to] = table[name]
 		}
 	}
-	return l.set(key, whole)
+	return whole
 }
 
-func (l layer) locked(string) bool { return false }
-
-// Carry returns a copy of session override values with provider or account changes applied, and reports whether anything changed.
+// Carry returns a copy of session override values with provider or account changes applied, and reports whether anything changed. A
+// table among them, such as the mixtures a session keeps as they were when it began, has each entry's fields followed as the profile's
+// own table is (carryEntries), an entry whose required field the change clears left out.
 func Carry(cfg *config.Config, values map[string]any, change Change) (map[string]any, bool) {
 	out := maps.Clone(values)
 	if out == nil {
@@ -435,6 +514,24 @@ func Carry(cfg *config.Config, values map[string]any, change Change) (map[string
 			if moved, _ := carry(session, setting, key, change, done); moved {
 				changed = true
 			}
+		}
+	}
+	for _, key := range slices.Sorted(maps.Keys(out)) {
+		_, setting, known := cfg.Setting(key)
+		table, ok := out[key].(map[string]any)
+		if !known || !ok || setting.Kind() != config.Table || setting.Entry == nil {
+			continue
+		}
+		// carryEntries reads and writes the table by the setting's own key, whatever key the session's map holds it under.
+		own := tableLayer{key: setting.Key, table: make(map[string]any, len(table))}
+		for name, entry := range table {
+			if fields, ok := entry.(map[string]any); ok {
+				entry = maps.Clone(fields)
+			}
+			own.table[name] = entry
+		}
+		if moved, _ := carryEntries(own, setting, change, done); len(moved) > 0 {
+			out[key], changed = own.table, true
 		}
 	}
 	return out, changed

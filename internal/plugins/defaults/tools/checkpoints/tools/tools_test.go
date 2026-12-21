@@ -64,7 +64,7 @@ func rigged(t *testing.T) *rig {
 		t.Fatal("Checkpoint tests need git on the PATH.")
 	}
 	t.Setenv("ICEBATH_CHECKPOINT_TIMEOUT", "")
-	t.Setenv("ICEBATH_TUI_CHECKPOINTS", "")
+	t.Setenv("ICEBATH_CHECKPOINTS", "")
 	cfg := config.New(t.TempDir())
 	cfg.Register(config.Sections{{Key: toolsconfig.Key, Title: "Tools"}})
 	checkpointsconfig.Register(cfg)

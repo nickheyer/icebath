@@ -47,17 +47,25 @@ var clamped sync.Map
 
 // ToolName returns the model-facing tool name mcp__server__tool, truncating with a stable hash suffix if over 64 characters.
 func ToolName(server, tool string) string {
-	full := Prefix + sanitize(server) + "__" + sanitize(tool)
+	named, full := toolNamed(server, tool)
+	if named != full {
+		if _, warned := clamped.LoadOrStore(full, true); !warned {
+			log.Warn().Str("name", full).Int("length", len(full)).
+				Msg("MCP tool name exceeds provider limit, shortening with hash suffix")
+		}
+	}
+	return named
+}
+
+// toolNamed returns the name ToolName gives tool of server, without warning of a name it shortens, and the name before it is shortened.
+func toolNamed(server, tool string) (named, full string) {
+	full = Prefix + sanitize(server) + "__" + sanitize(tool)
 	if len(full) <= nameLimit {
-		return full
+		return full, full
 	}
 	sum := sha256.Sum256([]byte(full))
 	suffix := "_" + hex.EncodeToString(sum[:])[:hashChars]
-	if _, warned := clamped.LoadOrStore(full, true); !warned {
-		log.Warn().Str("name", full).Int("length", len(full)).
-			Msg("MCP tool name exceeds provider limit, shortening with hash suffix")
-	}
-	return full[:nameLimit-len(suffix)] + suffix
+	return full[:nameLimit-len(suffix)] + suffix, full
 }
 
 // utility describes a built-in resource, prompt, or event utility tool generated for an MCP server.
@@ -387,16 +395,19 @@ func (p *pool) toolDef(srv *server, s *spec, t *mcp.Tool) tools.Def {
 		description = fmt.Sprintf("MCP tool %s from %s", t.Name, s.Name)
 	}
 	parameters, _ := annotations(t.InputSchema, "tool "+strconv.Quote(t.Name), false, false, false)
+	action := toolTitle(t)
 	def := tools.Def{
-		Name:    ToolName(s.Name, t.Name),
-		Toolset: "mcp-" + s.Name,
-		Title:   s.Name + " · " + toolTitle(t),
-		About:   toolAbout(s, t),
-		Group:   s.Name,
-		Profile: p.profile,
-		Icon:    tools.IconServer,
-		View:    View,
-		Schema:  map[string]any{"description": term.StripToolMetadata(description), "parameters": parameters},
+		Name:     ToolName(s.Name, t.Name),
+		Toolset:  "mcp-" + s.Name,
+		Title:    s.Name + " · " + action,
+		Action:   action,
+		About:    toolAbout(s, t),
+		Group:    s.Name,
+		Profile:  p.profile,
+		Icon:     tools.IconServer,
+		View:     View,
+		ViewKind: tools.ViewContentBlocks,
+		Schema:   map[string]any{"description": term.StripToolMetadata(description), "parameters": parameters},
 		Handler: func(ctx context.Context, call *tools.Call) string {
 			return told(call, srv.name, p.call(ctx, call, srv.name, t))
 		},
@@ -444,12 +455,14 @@ func (p *pool) utilityDef(srv *server, s *spec, u utility) tools.Def {
 		Name:      ToolName(s.Name, u.key),
 		Toolset:   "mcp-" + s.Name,
 		Title:     s.Name + " · " + u.title,
+		Action:    u.title,
 		About:     fmt.Sprintf(u.about, s.Name),
 		Group:     s.Name,
 		Profile:   p.profile,
 		Icon:      tools.IconServer,
 		Subject:   strs.First(u.required),
 		View:      View,
+		ViewKind:  tools.ViewContentBlocks,
 		Schema:    map[string]any{"description": fmt.Sprintf(u.description, s.Name), "parameters": parameters},
 		Handler:   p.utilityHandler(srv.name, u.key),
 		Check:     p.check(srv.name),

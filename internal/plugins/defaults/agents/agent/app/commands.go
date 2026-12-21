@@ -360,13 +360,33 @@ func (c *chat) reasoning(argument string) (tea.Cmd, bool) {
 
 // history opens a modal page displaying the full message history of the session.
 func (c *chat) history(string) (tea.Cmd, bool) {
+	lines := c.historyLines()
+	if len(lines) == 0 {
+		c.say("/history", "This session has no messages yet.")
+		return nil, true
+	}
+	return c.historyPage(lines), true
+}
+
+// historyLines returns the markdown lines of the session's messages as /history shows them, each under who sent it.
+func (c *chat) historyLines() []string {
 	var lines []string
 	turn := 0
 	for _, e := range c.log.entries {
-		who := ""
+		who, text := "", e.message.GetText()
 		switch e.message.GetRole() {
 		case sessionsv1.Role_ROLE_USER:
-			who = "You"
+			switch e.message.GetDisplay() {
+			case "hidden":
+				// Only the model reads it, and the transcript does not show it.
+				continue
+			case extensionCardDisplay:
+				// An extension posted it, so it goes under the extension's name with the card's own text.
+				card, _ := cardOf(e.message)
+				who, text = cmp.Or(safeLine(card.Title), safeLine(card.Extension), "Extension"), cmp.Or(card.Text, text)
+			default:
+				who = "You"
+			}
 		case sessionsv1.Role_ROLE_ASSISTANT:
 			who = "Agent"
 		default:
@@ -374,7 +394,7 @@ func (c *chat) history(string) (tea.Cmd, bool) {
 		}
 		turn++
 		// Sanitize stored message text before rendering.
-		body := strings.TrimSpace(safe(e.message.GetText()))
+		body := strings.TrimSpace(safe(text))
 		switch calls := len(e.message.GetToolCalls()); {
 		case body != "":
 		case calls > 0:
@@ -384,10 +404,11 @@ func (c *chat) history(string) (tea.Cmd, bool) {
 		}
 		lines = append(lines, fmt.Sprintf("**%s · %d**", who, turn), "", body, "")
 	}
-	if len(lines) == 0 {
-		c.say("/history", "This session has no messages yet.")
-		return nil, true
-	}
+	return lines
+}
+
+// historyPage opens the modal page that shows the /history lines.
+func (c *chat) historyPage(lines []string) tea.Cmd {
 	text := strings.Join(lines, "\n")
 	// Render long histories asynchronously in the background with a loading spinner.
 	type drawnAt struct {
@@ -433,7 +454,7 @@ func (c *chat) history(string) (tea.Cmd, bool) {
 			return -1, false
 		},
 	})
-	return c.kit.WM.ShowOverlay(c.kit.Hub(c.key+":history", page)), true
+	return c.kit.WM.ShowOverlay(c.kit.Hub(c.key+":history", page))
 }
 
 func (c *chat) copy(number string) (tea.Cmd, bool) {

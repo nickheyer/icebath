@@ -875,13 +875,20 @@ func (m *Manager) signIn(ctx context.Context, p *pool, s *spec, raw map[string]a
 	return nil
 }
 
-// Signin returns an active sign-in by profile and ID.
+// Signin returns an active sign-in by profile and ID. One that finished is not active, so a pasted address or a cancel for it finds no
+// sign-in, though it stays listed a while after it finished.
 func (m *Manager) Signin(profile, id string) (*Signin, bool) {
 	value, ok := m.logins.Load(id)
 	if !ok || value.(*Signin).Profile != profile {
 		return nil, false
 	}
-	return value.(*Signin), true
+	signin := value.(*Signin)
+	select {
+	case <-signin.Done:
+		return nil, false
+	default:
+	}
+	return signin, true
 }
 
 // Offered describes a server tool exposed to the model and extensions.

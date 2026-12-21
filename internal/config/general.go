@@ -55,7 +55,7 @@ func (c *Config) general() {
 	c.Register(Sections{{
 		Key:   GeneralKey,
 		Title: "General",
-		About: "Language, keyboard, mouse and time zone",
+		About: "Language, time zone, and input preferences",
 		Group: GroupApp,
 		Order: 20,
 		Settings: []Setting{

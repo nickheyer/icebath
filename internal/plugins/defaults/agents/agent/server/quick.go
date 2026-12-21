@@ -36,7 +36,10 @@ func quickEntry(raw map[string]any, name string) (kind, command string, ok bool)
 	return kind, command, true
 }
 
-// quick executes a profile quick command (either alias expansion or shell execution).
+// quick executes a profile quick command (either alias expansion or shell execution). kind and command are what the quick command was
+// when the sender's line was taken (Quicks), and it claims the session by that kind, the one it runs as, whatever the settings say by
+// now: a quick command that stands for another claims nothing, since that command runs in its place as the sender would have typed
+// it and makes a claim of its own, and one of any other kind claims the session here, before anything it does (commanded).
 func (a *Agent) quick(ctx context.Context, call *slash.Call, name, kind, command string, shown map[string]any) (string, error) {
 	r, err := a.run(call.SessionID)
 	if err != nil {
@@ -53,11 +56,19 @@ func (a *Agent) quick(ctx context.Context, call *slash.Call, name, kind, command
 			target += " " + call.Argument
 		}
 		// The target runs as the sender of the quick command: under their command permissions, under their name and standing, and
-		// for their chat app, as the quick command itself was judged, so it reaches nothing the sender could not have typed.
+		// for their chat app, as the quick command itself was judged, so it reaches nothing the sender could not have typed. It answers
+		// the sender as it would have if they had typed it: a caller that asked for the answer takes the target's answer and the view
+		// it opens, in the folder the quick command was sent from. It claims the session for the surface the quick command came from
+		// as that command would have, which claimed nothing itself: only when it runs and changes the session.
 		by, _ := ctx.Value(sentByKey{}).(sentBy)
 		return "", a.wrote(ctx, call.SessionID, writing{text: target, derived: true, commands: call.Commands, answered: call.Answered,
-			picks: call.Picks, platform: by.platform, asker: by.asker, stand: by.stand, byline: byline{author: by.author}, app: call.Platform})
+			picks: call.Picks, platform: by.platform, asker: by.asker, stand: by.stand, byline: byline{author: by.author}, app: call.Platform,
+			outcome: by.answer.outcome, uiAction: by.answer.uiAction, notify: by.answer.notify, folder: by.answer.folder,
+			known: by.answer.known, claims: by.surface})
 	case agentconfig.QuickExec:
+		if err := a.claim(ctx); err != nil {
+			return "", err
+		}
 		line := strings.TrimSpace(word + " " + call.Argument)
 		started := a.aside(func() {
 			a.tell(r, echo(line)+"\n\n"+a.runQuick(r, command))

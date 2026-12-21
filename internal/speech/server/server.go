@@ -86,6 +86,17 @@ func (s *service) Mount(services *connect.Server) {
 	speechv1connect.RegisterSpeechServiceHandler(services, s)
 }
 
+// Guards requires user confirmation from unproven local callers before changing speech services, programs, or wake settings.
+func (s *service) Guards() map[string]string {
+	return map[string]string{
+		speechv1connect.SpeechServiceAddProgramProcedure:    server.CanLower,
+		speechv1connect.SpeechServiceChangeProgramProcedure: server.CanLower,
+		speechv1connect.SpeechServiceRemoveProgramProcedure: server.CanLower,
+		speechv1connect.SpeechServiceChooseProcedure:        server.CanLower,
+		speechv1connect.SpeechServiceSetWakeProcedure:       server.CanLower,
+	}
+}
+
 // job resolves the profile speech job for the request.
 func (s *service) job(ctx context.Context, name string) (*speech.Job, error) {
 	cfg, err := server.Profile(ctx, s.config, name)
@@ -685,13 +696,16 @@ func (s *service) kind(kind speechv1.Kind) (speech.Programs, error) {
 	return speech.Programs{}, connect.NewError(connect.CodeInvalidArgument, "Specify whether the program is for text-to-speech or speech-to-text.")
 }
 
-// refused converts a program configuration error into a Connect error.
+// refused converts a speech configuration error into a Connect error.
 func refused(err error) error {
 	if err == nil {
 		return nil
 	}
 	if locked, ok := errors.AsType[*config.LockedError](err); ok {
 		return connect.NewError(connect.CodePermissionDenied, locked.Error())
+	}
+	if ignored, ok := errors.AsType[*config.IgnoredError](err); ok {
+		return connect.NewError(connect.CodeFailedPrecondition, ignored.Error())
 	}
 	return connect.NewError(connect.CodeInvalidArgument, err.Error())
 }
@@ -816,6 +830,46 @@ func (s *service) Values(ctx context.Context, request *speechv1.ValuesRequest) (
 	}
 	return nil, connect.NewError(connect.CodeNotFound, clean(job.Config.Profile(), request.GetService()+" does not provide choices for "+
 		request.GetSetting()+"."))
+}
+
+// Choose selects the active voice, speech-to-text service, or live voice service for a profile, or Automatic when empty.
+func (s *service) Choose(ctx context.Context, request *speechv1.ChooseRequest) (*speechv1.ChooseResponse, error) {
+	var choose func(*config.Config, string) (string, error)
+	switch request.GetKind() {
+	case speechv1.Kind_KIND_VOICE:
+		choose = s.speech.ChooseVoice
+	case speechv1.Kind_KIND_RECOGNIZER:
+		choose = s.speech.ChooseRecognizer
+	case speechv1.Kind_KIND_TALKER:
+		choose = s.speech.ChooseTalker
+	default:
+		return nil, connect.NewError(connect.CodeInvalidArgument, "Specify whether to choose a voice, speech-to-text service, or live voice service.")
+	}
+	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	if err != nil {
+		return nil, err
+	}
+	chosen, err := choose(cfg, request.GetService())
+	if err != nil {
+		return nil, refused(err)
+	}
+	return &speechv1.ChooseResponse{Service: chosen}, nil
+}
+
+// SetWake updates wake_word.provider, wake_word.phrase, or both for a profile.
+func (s *service) SetWake(ctx context.Context, request *speechv1.SetWakeRequest) (*speechv1.SetWakeResponse, error) {
+	if request.Provider == nil && request.Phrase == nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, "Specify a wake word engine, a wake phrase, or both.")
+	}
+	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	if err != nil {
+		return nil, err
+	}
+	provider, phrase, err := s.speech.SetWake(cfg, request.Provider, request.Phrase)
+	if err != nil {
+		return nil, refused(err)
+	}
+	return &speechv1.SetWakeResponse{Provider: provider, Phrase: phrase}, nil
 }
 
 // boolOrder sorts true values before false.

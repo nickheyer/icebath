@@ -33,6 +33,16 @@ func (s *service) Mount(services *connect.Server) {
 	egressv1connect.RegisterEgressServiceHandler(services, s)
 }
 
+// Guards keeps turning the key proxy on and off, and stopping it, to the user, as writing its switch through ConfigService.Set is: with
+// the proxy off, or stopped while it is not required, a sandbox starts without it and its traffic no longer passes the proxy's rules.
+// An agent process never calls them, and a program nothing shows to be the user's waits for the user's word.
+func (s *service) Guards() map[string]string {
+	return map[string]string{
+		egressv1connect.EgressServiceTurnProcedure: server.CanLower,
+		egressv1connect.EgressServiceStopProcedure: server.CanLower,
+	}
+}
+
 func refuse(err error) error {
 	return connect.NewError(connect.CodeFailedPrecondition, err.Error())
 }

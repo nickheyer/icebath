@@ -292,7 +292,7 @@ func (s *service) Page(ctx context.Context, request *sessionsv1.PageRequest) (*s
 	if err != nil {
 		return nil, failure(err)
 	}
-	out := &sessionsv1.PageResponse{Messages: s.displayed(s.config.In(profile), page.Messages), HasMore: page.More}
+	out := &sessionsv1.PageResponse{Messages: s.displayed(ctx, s.config.In(profile), page.Messages), HasMore: page.More}
 	if page.Next != nil {
 		out.NextCursor = page.Next.Encode()
 	}
@@ -323,16 +323,16 @@ func (s *service) projection(cfg *config.Config) func(*sessionsv1.Message) *sess
 	return Projection(cfg, stores)
 }
 
-// shown returns a projector that transforms a message and redacts hidden tool call arguments.
-func (s *service) shown(cfg *config.Config) func(*sessionsv1.Message) *sessionsv1.Message {
+// shown returns a projector that transforms a message, redacts hidden tool call arguments, and localizes tool labels.
+func (s *service) shown(ctx context.Context, cfg *config.Config) func(*sessionsv1.Message) *sessionsv1.Message {
 	project := s.projection(cfg)
 	return func(m *sessionsv1.Message) *sessionsv1.Message {
-		return s.showMessage(cfg, project(m))
+		return s.showMessage(ctx, cfg, project(m))
 	}
 }
 
-// displayed projects messages for display and redacts hidden tool call arguments.
-func (s *service) displayed(cfg *config.Config, messages []*sessionsv1.Message) []*sessionsv1.Message {
+// displayed projects messages for display, redacts hidden tool call arguments, and labels tool calls in the caller's language.
+func (s *service) displayed(ctx context.Context, cfg *config.Config, messages []*sessionsv1.Message) []*sessionsv1.Message {
 	if len(messages) == 0 {
 		return messages
 	}
@@ -341,7 +341,7 @@ func (s *service) displayed(cfg *config.Config, messages []*sessionsv1.Message) 
 	for i, m := range messages {
 		out[i] = project(m)
 	}
-	return s.showMessages(cfg, out)
+	return s.showMessages(ctx, cfg, out)
 }
 
 // Expand returns a single displayed message with full content from the target session (or its resume lineage), or empty if hidden or rewound.
@@ -366,7 +366,7 @@ func (s *service) Expand(ctx context.Context, request *sessionsv1.ExpandRequest)
 	if message == nil {
 		return &sessionsv1.ExpandResponse{}, nil
 	}
-	return &sessionsv1.ExpandResponse{Message: s.shown(s.config.In(profile))(message)}, nil
+	return &sessionsv1.ExpandResponse{Message: s.shown(ctx, s.config.In(profile))(message)}, nil
 }
 
 // Timeline lists up to limit user prompts in the session and its compression lineage after slot after (defaulting to TimelineLimit).
@@ -430,7 +430,7 @@ func (s *service) Jump(ctx context.Context, request *sessionsv1.JumpRequest) (*s
 	if page == nil {
 		return &sessionsv1.JumpResponse{}, nil
 	}
-	out := &sessionsv1.JumpResponse{Found: true, Messages: s.displayed(s.config.In(profile), page.Messages), HasOlder: page.Older, HasNewer: page.Newer, Message: page.Message,
+	out := &sessionsv1.JumpResponse{Found: true, Messages: s.displayed(ctx, s.config.In(profile), page.Messages), HasOlder: page.Older, HasNewer: page.Newer, Message: page.Message,
 		Limit: int32(page.Limit), Returned: int32(page.Returned), Offset: int32(page.Offset), Total: int32(page.Total)}
 	if page.Next != nil {
 		out.NextCursor = page.Next.Encode()
@@ -558,7 +558,7 @@ func (s *service) Stored(ctx context.Context, request *sessionsv1.StoredRequest)
 	if err != nil {
 		return nil, err
 	}
-	return StoredPage(ctx, store, cfg, request, s.shown(cfg))
+	return StoredPage(ctx, store, cfg, request, s.shown(ctx, cfg))
 }
 
 // StoredPage returns a snapshot page of a session's stored transcript (up to limit rows or 2 MiB, defaulting to 100 rows) without

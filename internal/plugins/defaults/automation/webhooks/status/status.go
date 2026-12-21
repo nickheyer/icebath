@@ -15,8 +15,10 @@ type report struct {
 	hooks *server.Service
 }
 
-func Register(registry *status.Registry, hooks *server.Service) {
-	registry.Register(report{hooks: hooks})
+func Register(registry *status.Registry, hooks *server.Service) status.Registrant {
+	told := report{hooks: hooks}
+	registry.Register(told)
+	return told
 }
 
 // Sections reports webhook listener health and per-webhook configuration for the profile.

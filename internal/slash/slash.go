@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/surface"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/registry"
 )
@@ -44,8 +45,27 @@ type Command struct {
 	// Gate names a boolean setting that turns the command on; empty leaves it on. While the setting is off the command is not
 	// listed, completed or run.
 	Gate string
+	// ChatGate names a boolean setting that turns the command on for chat platforms, where it acts on the chat it was sent from. The
+	// command stays on in icebath's own clients and on the command line, and is not offered on a surface with no chat thread, such as
+	// a code editor (Refusal).
+	ChatGate string
 	// Forms lists the ways of calling the command that a chat app permits under their own names (forms.go).
 	Forms []Form
+	// LocalOnly keeps the command to icebath's own clients and the command line. A chat platform or another source neither lists nor
+	// runs it.
+	LocalOnly bool
+	// Sessionless marks a command that runs with a profile and a folder alone, before any session exists.
+	Sessionless bool
+	// ReadOnly marks a command that changes nothing in the session, so a viewer who does not hold the session may run it.
+	ReadOnly bool
+	// Setting names the setting the command edits. The command is offered to the client kinds that setting applies to. Empty takes
+	// the setting a UiAction of kind UiActionOpenSetting opens, and a command with neither is offered to every client kind.
+	Setting string
+	// Needs lists the client features the caller's client must have declared for the command to be offered to it (surface.go).
+	Needs []string
+	// UiAction is what the bare command asks the caller's client to show or do. A listing carries it, and a command with no Run of
+	// its own does nothing else.
+	UiAction *UiAction
 }
 
 // Reports whether the command applies to sessions in cwd.
@@ -66,8 +86,10 @@ type Call struct {
 	Argument  string
 	// Working directory for the session.
 	Cwd string
-	// Client surface identifier used to filter surface-disabled skills.
+	// Surface the command was sent from, such as "tui" or the name of a chat platform.
 	Platform string
+	// Client is what the caller's client declared about itself. Its Surface is Platform when left empty (Caller).
+	Client surface.Client
 	// Effective configuration for the session (profile settings with session overrides).
 	Config *config.Config
 	// Allowed command names (without slash) when the caller's chat app restricts permissions; nil allows all commands.
@@ -76,6 +98,17 @@ type Call struct {
 	Answered []Command
 	// Picks indicates that the client displays interactive choice prompts instead of plain-text usage for bare commands.
 	Picks bool
+	// UiAction is what this call asks the caller's client to show or do, set by Open. It goes to the caller alone.
+	UiAction *UiAction
+}
+
+// Caller returns the client the call came from, on the surface the call names.
+func (c *Call) Caller() surface.Client {
+	client := c.Client
+	if client.Surface == "" {
+		client.Surface = c.Platform
+	}
+	return client
 }
 
 type Registrant interface {
@@ -105,7 +138,7 @@ func (r *Registry) Commands(cfg *config.Config) []Command {
 	for _, registrant := range r.registrants.All() {
 		for _, command := range registrant.Commands(cfg) {
 			switch {
-			case command.Gate != "" && !cfg.GetBool(command.Gate):
+			case command.Gate != "" && (cfg == nil || !cfg.GetBool(command.Gate)):
 			case len(command.Folders) > 0:
 				projects = append(projects, command)
 			case command.Own:
@@ -124,6 +157,10 @@ func (r *Registry) Commands(cfg *config.Config) []Command {
 			continue
 		}
 		command.Aliases = slices.DeleteFunc(slices.Clone(command.Aliases), named)
+		command.UiAction = command.UiAction.Clone()
+		if command.UiAction != nil {
+			command = command.acting()
+		}
 		for _, name := range append([]string{command.Name}, command.Aliases...) {
 			taken[name], takenAnyCase[folded(name)] = true, true
 		}
@@ -200,4 +237,11 @@ type Slash struct {
 
 func New() *Slash {
 	return &Slash{}
+}
+
+// Commands is a fixed list of commands a feature registers as they are.
+type Commands []Command
+
+func (c Commands) Commands(*config.Config) []Command {
+	return c
 }

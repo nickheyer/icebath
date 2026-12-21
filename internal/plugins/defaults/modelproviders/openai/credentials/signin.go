@@ -219,7 +219,7 @@ func exchange(ctx context.Context, env httpx.Env, form url.Values) (Tokens, erro
 func browser(p *credentials.Prompter) (Tokens, error) {
 	verifier, challenge := credentials.PKCE(64)
 	state := strs.Token(32)
-	callback, err := credentials.Listen("127.0.0.1", callbackPort, callbackPath, "ChatGPT", portBusy)
+	callback, err := p.Listen("127.0.0.1", callbackPort, callbackPath, "ChatGPT", portBusy)
 	if err != nil {
 		return Tokens{}, err
 	}

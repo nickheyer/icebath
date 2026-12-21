@@ -10,6 +10,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/mcp"
 	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
 	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/mcp/v1/mcpv1connect"
 )
 
 func Register(cfg *config.Config) {
@@ -23,13 +24,30 @@ func Register(cfg *config.Config) {
 		Order:  12,
 		Settings: []config.Setting{
 			{Key: Servers, Title: "Servers", About: "Named tool servers available to the agent.", Default: map[string]any{}, Custom: true,
+				Domain: &config.Domain{
+					Domain:  "mcp",
+					Service: mcpv1connect.McpServiceName,
+					RPCs:    []string{"List", "Get", "Catalog", "InstallConfig", "GitInstall", "Check", "Save", "Remove", "Enable", "Probe", "Reload"},
+					Label:   "MCP servers",
+				},
 				Entry: &config.Entry{Noun: "server", Fields: ServerFields()}, Supplies: supply},
 			{Key: Lent, Title: "Session servers", About: "Tool servers supplied by another program for one session.", Default: "",
 				Internal: true},
 			{Key: Bundled, Title: "Extension servers", About: "Your changes to MCP servers that extensions bring.", Default: map[string]any{},
-				Internal: true, Custom: true, Entry: &config.Entry{Noun: "extension"}},
+				Internal: true, Custom: true, Domain: &config.Domain{
+					Domain:  "mcp",
+					Service: mcpv1connect.McpServiceName,
+					RPCs:    []string{"List", "Get", "Save", "Enable", "SetFilter", "SaveKey", "Remove"},
+					Label:   "MCP servers",
+				}, Entry: &config.Entry{Noun: "extension"}},
 			{Key: Values, Title: "Values", About: "Values and secrets referenced as ${NAME} in server settings.",
 				Help: "An environment variable with the same name overrides the saved value.", Default: map[string]any{}, Custom: true,
+				Domain: &config.Domain{
+					Domain:  "mcp",
+					Service: mcpv1connect.McpServiceName,
+					RPCs:    []string{"List", "HasValue", "SetValue", "SaveBearer", "SaveKey"},
+					Label:   "MCP servers",
+				},
 				Entry: &config.Entry{Noun: "value", Fields: []config.Setting{
 					{Title: "Value", About: "Value substituted for ${NAME}.", Default: "", Secret: true},
 				}}},
@@ -161,9 +179,21 @@ func declare() []field {
 		config.Setting{Key: "cwd", Title: "Folder", About: "Working folder for the server command.", Default: "", Empty: true,
 			Path: &config.Path{Kind: config.PathFolder, Exists: true}},
 	)
-	add(reached, "", config.Setting{Key: Auth, Title: "Sign-in", About: "How icebath signs in to the server.", Default: "", Custom: true})
+	add(reached, "", config.Setting{Key: Auth, Title: "Sign-in", About: "How icebath signs in to the server.", Default: "", Custom: true,
+		Domain: &config.Domain{
+			Domain:  "mcp",
+			Service: mcpv1connect.McpServiceName,
+			RPCs:    []string{"List", "Get", "Save", "Login", "Callback", "CancelLogin", "Logout", "SaveBearer", "SaveKey"},
+			Label:   "MCP servers",
+		}})
 	add(either, "",
-		config.Setting{Key: Enabled, Title: "On", About: "Connect to this server.", Default: true, Custom: true},
+		config.Setting{Key: Enabled, Title: "On", About: "Connect to this server.", Default: true, Custom: true,
+			Domain: &config.Domain{
+				Domain:  "mcp",
+				Service: mcpv1connect.McpServiceName,
+				RPCs:    []string{"List", "Get", "Enable", "Save"},
+				Label:   "MCP servers",
+			}},
 		config.Setting{Key: "trust", Title: "Trust", About: "Approval policy for tools that can make changes.",
 			Default: "full",
 			Options: config.Options(
@@ -233,8 +263,20 @@ func groups() []group {
 		{Filter, "Resources and prompts", "Access to server resources and prompts", either, []config.Setting{
 			{Key: "resources", Title: "Resources", About: "Let the agent read the resources the server offers.", Default: true},
 			{Key: "prompts", Title: "Prompts", About: "Let the agent use the prompts the server offers.", Default: true},
-			{Key: Include, Title: "Include", About: "Tools available to the agent.", Default: []string{}, Custom: true},
-			{Key: Exclude, Title: "Exclude", About: "Tools excluded from the agent.", Default: []string{}, Custom: true},
+			{Key: Include, Title: "Include", About: "Tools available to the agent.", Default: []string{}, Custom: true,
+				Domain: &config.Domain{
+					Domain:  "mcp",
+					Service: mcpv1connect.McpServiceName,
+					RPCs:    []string{"List", "Get", "Probe", "SetFilter", "Save"},
+					Label:   "MCP servers",
+				}},
+			{Key: Exclude, Title: "Exclude", About: "Tools excluded from the agent.", Default: []string{}, Custom: true,
+				Domain: &config.Domain{
+					Domain:  "mcp",
+					Service: mcpv1connect.McpServiceName,
+					RPCs:    []string{"List", "Get", "Probe", "SetFilter", "Save"},
+					Label:   "MCP servers",
+				}},
 		}},
 		{Sampling, "Model requests", "Server requests to the agent's model", either, []config.Setting{
 			{Key: "enabled", Title: "Allow", About: "Allow model requests from this server.", Default: true},

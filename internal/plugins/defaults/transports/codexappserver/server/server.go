@@ -36,6 +36,16 @@ func (s *service) Mount(services *connect.Server) {
 	codexappserverv1connect.RegisterCodexAppServiceHandler(services, s)
 }
 
+// Guards keeps to the user installing the Codex program, which runs it for the agent, and signing in to Codex, which saves the account's
+// tokens, as LspService.Install and ProviderService.StartSignIn are kept. Turning the Codex app on is held in Use itself (server.Demand),
+// since turning it off, back to icebath's own approvals, takes nothing away.
+func (s *service) Guards() map[string]string {
+	return map[string]string{
+		codexappserverv1connect.CodexAppServiceInstallProcedure: server.CanLower,
+		codexappserverv1connect.CodexAppServiceSignInProcedure:  server.CanLower,
+	}
+}
+
 func refuse(err error) error {
 	if _, ok := err.(*connect.Error); ok {
 		return err
@@ -73,6 +83,13 @@ func (s *service) Use(ctx context.Context, request *codexappserverv1.UseRequest)
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
 		return nil, err
+	}
+	// Turning the Codex app on hands command execution and approvals to its own sandbox, which /codex on refuses a guarded sender
+	// (tools.GuardOf) and a ConfigService write of the same setting needs CanLower for.
+	if request.GetOn() {
+		if err := server.Demand(ctx, server.CanLower, "Turning the Codex app on"); err != nil {
+			return nil, err
+		}
 	}
 	switched, err := Use(ctx, s.codex, s.providers, cfg, request.GetProvider(), request.GetSession(), request.GetOn())
 	if err != nil {

@@ -5,6 +5,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
+	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
 	"github.com/nickheyer/icebath/v2/internal/runner"
 )
 
@@ -33,9 +34,10 @@ func Register(cfg *config.Config, host *runner.Runner) {
 			{Key: InboxSurfaces, Title: "Inbox apps", About: "Apps whose new agent jobs file results into the inbox.",
 				Help:    "Jobs created there without a delivery target go to the inbox instead of the chat they came from.",
 				Default: []string{}, Entry: &config.Entry{Noun: "app"}, Advanced: true},
-			{Key: Model, Title: "Model", About: "Default model for jobs.", Default: "", Empty: true, Advanced: true},
-			{Key: Provider, Title: "Provider", About: "Default model provider for jobs.", Default: "", Empty: true,
+			{Key: Model, Title: "Model", About: "Default model for jobs.", Default: "", Empty: true, Picks: providerconfig.PickModel,
 				Advanced: true},
+			{Key: Provider, Title: "Provider", About: "Default model provider for jobs.", Default: "", Empty: true,
+				Picks: providerconfig.PickProvider, Advanced: true},
 			{Key: Speed, Title: "Speed", About: "Default processing tier for jobs.",
 				Help:    "Slow uses a cheaper tier when supported, normal speed otherwise.",
 				Default: provider.SpeedNormal, Options: provider.SpeedOptions(provider.NormalSpeed), Advanced: true},

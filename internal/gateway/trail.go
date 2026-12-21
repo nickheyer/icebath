@@ -191,7 +191,7 @@ func (g *Gateway) trailed(ctx context.Context, f *follow, calls []Call) {
 		if call.ID != "" {
 			t.begun[call.ID] = time.Now()
 		}
-		if !callLines(t.mode) || t.stopped || def.Icon == tools.IconAsk || t.mode == gatewayconfig.ProgressNew && call.Tool == t.tool {
+		if !callLines(t.mode) || t.stopped || def.Interactive || t.mode == gatewayconfig.ProgressNew && call.Tool == t.tool {
 			continue
 		}
 		t.tool = call.Tool

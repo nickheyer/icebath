@@ -16,6 +16,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/profile"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/slash"
+	"github.com/nickheyer/icebath/v2/internal/slash/views"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -36,7 +37,7 @@ func Register(host *slash.Slash, cfg *config.Config, engine *access.Access, stor
 }
 
 func (c commands) Commands(*config.Config) []slash.Command {
-	return []slash.Command{{Name: "pairing", Usage: strings.TrimPrefix(usage, "/pairing "), Help: "Approve, deny, add, revoke, or block chat app users",
+	return []slash.Command{{Name: "pairing", UiAction: slash.OpenView("pairing"), Usage: strings.TrimPrefix(usage, "/pairing "), Help: "Approve, deny, add, revoke, or block chat app users",
 		Run: c.run}}
 }
 
@@ -58,7 +59,8 @@ func (c commands) allowed(ctx context.Context, call *slash.Call, named string) (
 		if named == "" {
 			return cfg, at, nil
 		}
-		cfg, err := c.config.Of(named)
+		// The profile the prefix names has to be one this connection reaches, as it has to be for every RPC about a profile.
+		cfg, err := views.Profile(ctx, c.config, named)
 		return cfg, at, err
 	}
 	if at.Approver && (named == "" || named == cfg.Profile()) {

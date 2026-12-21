@@ -167,9 +167,10 @@ func sameValue(a, b any) bool {
 	return a == b
 }
 
-// TestLocalSources verifies local source labels and slice defensive copying.
+// TestLocalSources verifies the local source labels, which are the direct surfaces of internal/surface, and that the list is a copy.
 func TestLocalSources(t *testing.T) {
-	want := []string{"tui", "cli", "oneshot", "local", "desktop", "acp"}
+	// Every client a person reaches icebath through directly counts, under each name it goes by, with the command line and an editor.
+	want := []string{"tui", "web", "webapp", "desktop", "gui", "mobile", "local", "cli", "oneshot", "acp"}
 	if got := LocalSources(); !slices.Equal(got, want) {
 		t.Errorf("LocalSources = %v, want %v", got, want)
 	}

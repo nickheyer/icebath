@@ -249,7 +249,7 @@ func TestMailbox(t *testing.T) {
 	link, heard := gatewaytest.Link(t, cfg, platform)
 	// Seed state as if UID 6 was already processed and UID 7 arrived offline.
 	os.MkdirAll(link.Folder(), 0o700)
-	os.WriteFile(filepath.Join(link.Folder(), "next"), []byte("7"), 0o600)
+	os.WriteFile(filepath.Join(link.Folder(), positionFile), []byte("7"), 0o600)
 	s.mails[7] = sample
 	conn, err := platform.Connect(context.Background(), link)
 	if err != nil {
@@ -269,8 +269,8 @@ func TestMailbox(t *testing.T) {
 	}
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		data, _ := os.ReadFile(filepath.Join(link.Folder(), "next"))
-		if string(data) == "8" {
+		data, _ := os.ReadFile(filepath.Join(link.Folder(), positionFile))
+		if next, _, _ := strings.Cut(string(data), " "); next == "8" {
 			break
 		}
 		if time.Now().After(deadline) {

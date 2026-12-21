@@ -19,8 +19,10 @@ type report struct {
 	egress *terminal.Egress
 }
 
-func Register(registry *status.Registry, egress *terminal.Egress) {
-	registry.Register(report{egress: egress})
+func Register(registry *status.Registry, egress *terminal.Egress) status.Registrant {
+	told := report{egress: egress}
+	registry.Register(told)
+	return told
 }
 
 // Sections reports key proxy status, listener details, token mappings, and uncovered providers.

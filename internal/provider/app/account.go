@@ -55,7 +55,7 @@ func limited(account *providerv1.Account) bool {
 func signsIn(entry *providerv1.Provider, account *providerv1.Account) bool {
 	return account.GetAuth() == string(provider.AuthOAuth) || account.GetAuth() == string(provider.AuthGCPOAuth) ||
 		account.GetAuth() == string(provider.AuthAWSSigV4) || account.GetProgram() != "" ||
-		account.GetAuth() == "" && entry.GetSignsIn() && account.GetKeyEnv() == ""
+		account.GetAuth() == "" && entry.GetSignsIn() && account.GetKeyEnv() == "" && account.GetKeyCmd() == ""
 }
 
 // acts builds the applicable action and setting rows for account.
@@ -179,6 +179,8 @@ func (p *providers) accountPage(of, name string) tea.Cmd {
 		Facts: func(i int) []render.Fact {
 			if _, account := current(); account == nil || i < 0 || i >= len(rows) {
 				return nil
+			} else if rows[i].setting == nil && rows[i].name == actKey && account.GetKeyCmd() != "" {
+				return []render.Fact{{Label: "Key command", Value: account.GetKeyCmd()}}
 			}
 			return p.options.Facts(rows[i].setting)
 		},
@@ -376,12 +378,13 @@ func (p *providers) reconnect(entry *providerv1.Provider, account *providerv1.Ac
 	if key {
 		title = "Edit key"
 	}
-	ways := slices.DeleteFunc(p.ways(entry), func(w way) bool { return (w.key || w.variable) != key })
+	// A sign-in that saves to another provider kind cannot reconnect this provider's account.
+	ways := slices.DeleteFunc(p.ways(entry), func(w way) bool { return (w.key || w.variable) != key || w.through != "" })
 	if len(ways) == 0 {
 		return nil
 	}
 	j := newJob(p.kit, p.hub, title)
-	target := Target{Profile: p.profile, Provider: entry, Account: account, Hub: p.hub, Next: j.Show, Getenv: p.env}
+	target := Target{Profile: p.profile, Provider: entry, Account: account, Hub: p.hub, Next: j.Show}
 	target.Done = func(kept *providerv1.Account) tea.Cmd {
 		return tea.Batch(j.End(), p.hub.Done("Connected "+entry.GetDisplayName()+" account "+kept.GetTitle()+"."), p.load(entry.GetName()))
 	}
@@ -454,7 +457,7 @@ func (p *providers) accountDetail(entry *providerv1.Provider, account *providerv
 	return render.Blocks(blocks...)
 }
 
-// accountFacts returns labeled metadata for account (priority order, sign-in expiry, and fingerprint).
+// accountFacts returns labeled metadata for account (priority order, sign-in expiry, key command, and fingerprint).
 func accountFacts(entry *providerv1.Provider, account *providerv1.Account) []render.Fact {
 	order, expires := "", ""
 	if n := len(entry.GetAccounts()); n > 1 {
@@ -465,7 +468,7 @@ func accountFacts(entry *providerv1.Provider, account *providerv1.Account) []ren
 		expires = provider.Clock(at.AsTime())
 	}
 	return []render.Fact{{Label: "Order", Value: order}, {Label: "Sign-in expires", Value: expires},
-		{Label: "Fingerprint", Value: account.GetFingerprint()}}
+		{Label: "Key command", Value: account.GetKeyCmd()}, {Label: "Fingerprint", Value: account.GetFingerprint()}}
 }
 
 // left formats the remaining time until at (e.g. "in about 2 hours", "in 5 minutes", "soon").

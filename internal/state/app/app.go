@@ -3,6 +3,7 @@ package app
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"net"
 	"net/url"
@@ -17,6 +18,7 @@ import (
 	serverconfig "github.com/nickheyer/icebath/v2/internal/server/config"
 	configv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1/configv1connect"
+	"github.com/nickheyer/icebath/v2/pkg/harness"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 	"github.com/nickheyer/icebath/v2/pkg/ui/clip"
@@ -28,14 +30,16 @@ import (
 // Screen is the screen ID for the Server page.
 const Screen = "server"
 
-// ConnectionState exposes the client's active server attachment and profile server settings.
+// ConnectionState exposes the client's active server attachment and local profile server routing.
 type ConnectionState interface {
 	Profile() string
 	Running() string
 	Local() bool
 	Unreached() string
+	LocalBackend() bool
 	Backend(profile string) (string, error)
 	SetBackend(profile, address string) error
+	CheckSwitch(ctx context.Context, profile, backend string) (*harness.SwitchBlock, error)
 }
 
 type screens struct {
@@ -64,7 +68,10 @@ func (s screens) Screens(conn *connect.Client) []tui.Screen {
 			if canon, err := profile.Canon(name); name != "" && err == nil {
 				name = canon
 			}
-			st := s.state()
+			var st ConnectionState
+			if s.state != nil {
+				st = s.state()
+			}
 			if st == nil {
 				return (&page{kit: kit, settings: settings, profile: name, named: name,
 					unreached: "The connection state of this window is unavailable."}).open()
@@ -184,9 +191,12 @@ func (p *page) open() tea.Cmd {
 		busy = "Reading the server for " + p.named + "..."
 	}
 	note := p.hub.Busy(busy)
+	canEdit := p.state != nil && p.state.LocalBackend()
 	reads := 1
-	if p.state != nil {
+	if canEdit {
 		reads = 2
+	} else {
+		p.loaded = true
 	}
 	read := func() tea.Cmd {
 		if reads--; reads == 0 {
@@ -194,7 +204,7 @@ func (p *page) open() tea.Cmd {
 		}
 		return nil
 	}
-	if p.state == nil {
+	if !canEdit {
 		return tea.Batch(cmd, p.options.Load(read))
 	}
 	return tea.Batch(cmd, p.load(read), p.options.Load(read))
@@ -240,7 +250,7 @@ func (p *page) status() string {
 		current = ""
 	}
 	switch {
-	case p.state == nil || !p.loaded || p.err != nil:
+	case p.state == nil || !p.state.LocalBackend() || !p.loaded || p.err != nil:
 		return ""
 	case p.named != p.state.Profile():
 		return p.named + " terminals use " + serverWords(p.saved)
@@ -270,9 +280,11 @@ func backendAddress(backend string) string {
 func (p *page) order() []row {
 	var rows []row
 	if p.state != nil {
-		rows = append(rows, row{other: true})
-		if p.saved != "" {
-			rows = append(rows, row{own: true})
+		if p.state.LocalBackend() {
+			rows = append(rows, row{other: true})
+			if p.saved != "" {
+				rows = append(rows, row{own: true})
+			}
 		}
 		if p.using == "" || p.local {
 			rows = append(rows, row{copy: true})
@@ -354,9 +366,13 @@ func (p *page) connect() tea.Cmd {
 		}
 		p.hub.Busy("Saving...")
 		return tui.Call(p.hub, func() (struct{}, error) {
-			// Switching the active profile's server moves this terminal; active work may block the switch
+			// Switching the active profile's server moves this terminal, and active work may block the switch.
 			if p.named == p.state.Profile() {
-				if why := p.kit.Refuses(p.named, backend, "save the server"); why != "" {
+				block, err := p.state.CheckSwitch(p.kit.Env.Ctx, p.named, backend)
+				if err != nil {
+					return struct{}{}, err
+				}
+				if why := block.Summary("save the server"); why != "" {
 					return struct{}{}, errors.New(why)
 				}
 			}

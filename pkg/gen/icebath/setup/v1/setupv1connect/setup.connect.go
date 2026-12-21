@@ -30,8 +30,12 @@ const (
 	SetupServiceMarkProcedure = "/icebath.setup.v1.SetupService/Mark"
 	// SetupServiceProveProcedure is the procedure name of the SetupService's Prove RPC.
 	SetupServiceProveProcedure = "/icebath.setup.v1.SetupService/Prove"
-	// SetupServiceBlankProcedure is the procedure name of the SetupService's Blank RPC.
-	SetupServiceBlankProcedure = "/icebath.setup.v1.SetupService/Blank"
+	// SetupServiceResetProcedure is the procedure name of the SetupService's Reset RPC.
+	SetupServiceResetProcedure = "/icebath.setup.v1.SetupService/Reset"
+	// SetupServicePreviewBlankProcedure is the procedure name of the SetupService's PreviewBlank RPC.
+	SetupServicePreviewBlankProcedure = "/icebath.setup.v1.SetupService/PreviewBlank"
+	// SetupServiceApplyBlankProcedure is the procedure name of the SetupService's ApplyBlank RPC.
+	SetupServiceApplyBlankProcedure = "/icebath.setup.v1.SetupService/ApplyBlank"
 	// SetupServiceStateProcedure is the procedure name of the SetupService's State RPC.
 	SetupServiceStateProcedure = "/icebath.setup.v1.SetupService/State"
 	// SetupServiceStartProcedure is the procedure name of the SetupService's Start RPC.
@@ -64,11 +68,25 @@ var (
 			Procedure:  SetupServiceProveProcedure,
 		}
 	})
-	setupServiceBlankSpec = sync.OnceValue(func() connect.Spec {
+	setupServiceResetSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
 			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_setup_v1_setup_proto.Services().ByName("SetupService").Methods().ByName("Blank"),
-			Procedure:  SetupServiceBlankProcedure,
+			Schema:     v1.File_icebath_setup_v1_setup_proto.Services().ByName("SetupService").Methods().ByName("Reset"),
+			Procedure:  SetupServiceResetProcedure,
+		}
+	})
+	setupServicePreviewBlankSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_setup_v1_setup_proto.Services().ByName("SetupService").Methods().ByName("PreviewBlank"),
+			Procedure:  SetupServicePreviewBlankProcedure,
+		}
+	})
+	setupServiceApplyBlankSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_setup_v1_setup_proto.Services().ByName("SetupService").Methods().ByName("ApplyBlank"),
+			Procedure:  SetupServiceApplyBlankProcedure,
 		}
 	})
 	setupServiceStateSpec = sync.OnceValue(func() connect.Spec {
@@ -109,8 +127,12 @@ type SetupServiceClient interface {
 	Mark(context.Context, *v1.MarkRequest) (*v1.PlanResponse, error)
 	// Runs a live verification check for a provable setup step (e.g., querying the configured model).
 	Prove(context.Context, *v1.ProveRequest) (*v1.ProveResponse, error)
-	// Previews or applies the blank-slate preset by disabling optional features.
-	Blank(context.Context, *v1.BlankRequest) (*v1.BlankResponse, error)
+	// Backs up the profile settings file, restores default settings, and restarts setup.
+	Reset(context.Context, *v1.ResetRequest) (*v1.PlanResponse, error)
+	// Previews the blank-slate preset without changing settings.
+	PreviewBlank(context.Context, *v1.PreviewBlankRequest) (*v1.BlankResponse, error)
+	// Applies the blank-slate preset by disabling optional features.
+	ApplyBlank(context.Context, *v1.ApplyBlankRequest) (*v1.BlankResponse, error)
 	// Answers whether first-run setup is due for a profile, from a cached answer that every progress or settings change refreshes.
 	State(context.Context, *v1.StateRequest) (*v1.StateResponse, error)
 	// Begins or resumes the first run that a client drives step by step, and returns the plan to show.
@@ -155,8 +177,12 @@ type SetupServiceHandler interface {
 	Mark(context.Context, *v1.MarkRequest) (*v1.PlanResponse, error)
 	// Runs a live verification check for a provable setup step (e.g., querying the configured model).
 	Prove(context.Context, *v1.ProveRequest) (*v1.ProveResponse, error)
-	// Previews or applies the blank-slate preset by disabling optional features.
-	Blank(context.Context, *v1.BlankRequest) (*v1.BlankResponse, error)
+	// Backs up the profile settings file, restores default settings, and restarts setup.
+	Reset(context.Context, *v1.ResetRequest) (*v1.PlanResponse, error)
+	// Previews the blank-slate preset without changing settings.
+	PreviewBlank(context.Context, *v1.PreviewBlankRequest) (*v1.BlankResponse, error)
+	// Applies the blank-slate preset by disabling optional features.
+	ApplyBlank(context.Context, *v1.ApplyBlankRequest) (*v1.BlankResponse, error)
 	// Answers whether first-run setup is due for a profile, from a cached answer that every progress or settings change refreshes.
 	State(context.Context, *v1.StateRequest) (*v1.StateResponse, error)
 	// Begins or resumes the first run that a client drives step by step, and returns the plan to show.
@@ -175,7 +201,9 @@ func RegisterSetupServiceHandler(server *connect.Server, svc SetupServiceHandler
 		connect.Method{Spec: setupServicePlanSpec(), Handler: adapter.plan},
 		connect.Method{Spec: setupServiceMarkSpec(), Handler: adapter.mark},
 		connect.Method{Spec: setupServiceProveSpec(), Handler: adapter.prove},
-		connect.Method{Spec: setupServiceBlankSpec(), Handler: adapter.blank},
+		connect.Method{Spec: setupServiceResetSpec(), Handler: adapter.reset},
+		connect.Method{Spec: setupServicePreviewBlankSpec(), Handler: adapter.previewBlank},
+		connect.Method{Spec: setupServiceApplyBlankSpec(), Handler: adapter.applyBlank},
 		connect.Method{Spec: setupServiceStateSpec(), Handler: adapter.state},
 		connect.Method{Spec: setupServiceStartSpec(), Handler: adapter.start},
 		connect.Method{Spec: setupServiceSkipSpec(), Handler: adapter.skip},
@@ -213,8 +241,16 @@ func (UnimplementedSetupServiceHandler) Prove(context.Context, *v1.ProveRequest)
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.setup.v1.SetupService.Prove is not implemented")
 }
 
-func (UnimplementedSetupServiceHandler) Blank(context.Context, *v1.BlankRequest) (*v1.BlankResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.setup.v1.SetupService.Blank is not implemented")
+func (UnimplementedSetupServiceHandler) Reset(context.Context, *v1.ResetRequest) (*v1.PlanResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.setup.v1.SetupService.Reset is not implemented")
+}
+
+func (UnimplementedSetupServiceHandler) PreviewBlank(context.Context, *v1.PreviewBlankRequest) (*v1.BlankResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.setup.v1.SetupService.PreviewBlank is not implemented")
+}
+
+func (UnimplementedSetupServiceHandler) ApplyBlank(context.Context, *v1.ApplyBlankRequest) (*v1.BlankResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.setup.v1.SetupService.ApplyBlank is not implemented")
 }
 
 func (UnimplementedSetupServiceHandler) State(context.Context, *v1.StateRequest) (*v1.StateResponse, error) {
@@ -261,9 +297,25 @@ func (c *setupServiceClient) Prove(ctx context.Context, req *v1.ProveRequest) (*
 	return &res, nil
 }
 
-func (c *setupServiceClient) Blank(ctx context.Context, req *v1.BlankRequest) (*v1.BlankResponse, error) {
+func (c *setupServiceClient) Reset(ctx context.Context, req *v1.ResetRequest) (*v1.PlanResponse, error) {
+	var res v1.PlanResponse
+	if err := c.client.CallUnary(ctx, setupServiceResetSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *setupServiceClient) PreviewBlank(ctx context.Context, req *v1.PreviewBlankRequest) (*v1.BlankResponse, error) {
 	var res v1.BlankResponse
-	if err := c.client.CallUnary(ctx, setupServiceBlankSpec(), req, &res); err != nil {
+	if err := c.client.CallUnary(ctx, setupServicePreviewBlankSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *setupServiceClient) ApplyBlank(ctx context.Context, req *v1.ApplyBlankRequest) (*v1.BlankResponse, error) {
+	var res v1.BlankResponse
+	if err := c.client.CallUnary(ctx, setupServiceApplyBlankSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -339,12 +391,36 @@ func (h setupServiceHandler) prove(ctx context.Context, _ connect.Spec, stream c
 	return stream.Send(res)
 }
 
-func (h setupServiceHandler) blank(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
-	var req v1.BlankRequest
+func (h setupServiceHandler) reset(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ResetRequest
 	if err := stream.Receive(&req); err != nil {
 		return err
 	}
-	res, err := h.svc.Blank(ctx, &req)
+	res, err := h.svc.Reset(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h setupServiceHandler) previewBlank(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.PreviewBlankRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.PreviewBlank(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h setupServiceHandler) applyBlank(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ApplyBlankRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ApplyBlank(ctx, &req)
 	if err != nil {
 		return err
 	}

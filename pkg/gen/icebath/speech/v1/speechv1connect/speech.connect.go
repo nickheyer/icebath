@@ -68,6 +68,10 @@ const (
 	SpeechServiceMicrophonesProcedure = "/icebath.speech.v1.SpeechService/Microphones"
 	// SpeechServiceValuesProcedure is the procedure name of the SpeechService's Values RPC.
 	SpeechServiceValuesProcedure = "/icebath.speech.v1.SpeechService/Values"
+	// SpeechServiceChooseProcedure is the procedure name of the SpeechService's Choose RPC.
+	SpeechServiceChooseProcedure = "/icebath.speech.v1.SpeechService/Choose"
+	// SpeechServiceSetWakeProcedure is the procedure name of the SpeechService's SetWake RPC.
+	SpeechServiceSetWakeProcedure = "/icebath.speech.v1.SpeechService/SetWake"
 )
 
 var (
@@ -218,6 +222,20 @@ var (
 			Procedure:  SpeechServiceValuesProcedure,
 		}
 	})
+	speechServiceChooseSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_speech_v1_speech_proto.Services().ByName("SpeechService").Methods().ByName("Choose"),
+			Procedure:  SpeechServiceChooseProcedure,
+		}
+	})
+	speechServiceSetWakeSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_speech_v1_speech_proto.Services().ByName("SpeechService").Methods().ByName("SetWake"),
+			Procedure:  SpeechServiceSetWakeProcedure,
+		}
+	})
 )
 
 // SpeechServiceClient is a client for the icebath.speech.v1.SpeechService service.
@@ -267,6 +285,10 @@ type SpeechServiceClient interface {
 	Microphones(context.Context, *v1.MicrophonesRequest) (*v1.MicrophonesReply, error)
 	// Lists selectable option values for a voice or recognizer setting.
 	Values(context.Context, *v1.ValuesRequest) (*v1.ValuesReply, error)
+	// Selects the active voice, recognizer, or live voice service, or Automatic when empty.
+	Choose(context.Context, *v1.ChooseRequest) (*v1.ChooseResponse, error)
+	// Updates the wake-word engine provider, wake phrase, or both.
+	SetWake(context.Context, *v1.SetWakeRequest) (*v1.SetWakeResponse, error)
 }
 
 // NewSpeechServiceClient constructs a client for the icebath.speech.v1.SpeechService service.
@@ -382,6 +404,10 @@ type SpeechServiceHandler interface {
 	Microphones(context.Context, *v1.MicrophonesRequest) (*v1.MicrophonesReply, error)
 	// Lists selectable option values for a voice or recognizer setting.
 	Values(context.Context, *v1.ValuesRequest) (*v1.ValuesReply, error)
+	// Selects the active voice, recognizer, or live voice service, or Automatic when empty.
+	Choose(context.Context, *v1.ChooseRequest) (*v1.ChooseResponse, error)
+	// Updates the wake-word engine provider, wake phrase, or both.
+	SetWake(context.Context, *v1.SetWakeRequest) (*v1.SetWakeResponse, error)
 }
 
 // RegisterSpeechServiceHandler registers svc as the icebath.speech.v1.SpeechService implementation
@@ -410,6 +436,8 @@ func RegisterSpeechServiceHandler(server *connect.Server, svc SpeechServiceHandl
 		connect.Method{Spec: speechServiceRemoveProgramSpec(), Handler: adapter.removeProgram},
 		connect.Method{Spec: speechServiceMicrophonesSpec(), Handler: adapter.microphones},
 		connect.Method{Spec: speechServiceValuesSpec(), Handler: adapter.values},
+		connect.Method{Spec: speechServiceChooseSpec(), Handler: adapter.choose},
+		connect.Method{Spec: speechServiceSetWakeSpec(), Handler: adapter.setWake},
 	)
 }
 
@@ -543,6 +571,14 @@ func (UnimplementedSpeechServiceHandler) Microphones(context.Context, *v1.Microp
 
 func (UnimplementedSpeechServiceHandler) Values(context.Context, *v1.ValuesRequest) (*v1.ValuesReply, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.speech.v1.SpeechService.Values is not implemented")
+}
+
+func (UnimplementedSpeechServiceHandler) Choose(context.Context, *v1.ChooseRequest) (*v1.ChooseResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.speech.v1.SpeechService.Choose is not implemented")
+}
+
+func (UnimplementedSpeechServiceHandler) SetWake(context.Context, *v1.SetWakeRequest) (*v1.SetWakeResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.speech.v1.SpeechService.SetWake is not implemented")
 }
 
 type speechServiceClient struct {
@@ -712,6 +748,22 @@ func (c *speechServiceClient) Microphones(ctx context.Context, req *v1.Microphon
 func (c *speechServiceClient) Values(ctx context.Context, req *v1.ValuesRequest) (*v1.ValuesReply, error) {
 	var res v1.ValuesReply
 	if err := c.client.CallUnary(ctx, speechServiceValuesSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *speechServiceClient) Choose(ctx context.Context, req *v1.ChooseRequest) (*v1.ChooseResponse, error) {
+	var res v1.ChooseResponse
+	if err := c.client.CallUnary(ctx, speechServiceChooseSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *speechServiceClient) SetWake(ctx context.Context, req *v1.SetWakeRequest) (*v1.SetWakeResponse, error) {
+	var res v1.SetWakeResponse
+	if err := c.client.CallUnary(ctx, speechServiceSetWakeSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -953,6 +1005,30 @@ func (h speechServiceHandler) values(ctx context.Context, _ connect.Spec, stream
 		return err
 	}
 	res, err := h.svc.Values(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h speechServiceHandler) choose(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ChooseRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Choose(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h speechServiceHandler) setWake(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.SetWakeRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.SetWake(ctx, &req)
 	if err != nil {
 		return err
 	}

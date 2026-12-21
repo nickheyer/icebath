@@ -10,6 +10,8 @@ import (
 	"sync/atomic"
 
 	"charm.land/lipgloss/v2"
+
+	"github.com/nickheyer/icebath/v2/pkg/stylefile"
 )
 
 // Theme defines the palette, border style, and glyphs for a UI surface.
@@ -71,107 +73,85 @@ func palette(v ...uint32) [16]color.Color {
 	return out
 }
 
+// fromSpec builds a Theme from the named built-in style specification.
+func fromSpec(name string) Theme {
+	spec, ok := stylefile.BuiltinSpec(name)
+	if !ok {
+		panic("theme: unknown built-in style " + name)
+	}
+	t := Theme{
+		Name:  spec.Name,
+		About: spec.About,
+		Plain: spec.Plain,
+	}
+	if len(spec.Colors) > 0 {
+		t.Bg = paint(spec.Colors["bg"])
+		t.Surface = paint(spec.Colors["surface"])
+		t.Text = paint(spec.Colors["text"])
+		t.TextDim = paint(spec.Colors["text_dim"])
+		t.Steel = paint(spec.Colors["steel"])
+		t.SteelBright = paint(spec.Colors["steel_bright"])
+		t.Ghost = paint(spec.Colors["ghost"])
+		t.Accent = paint(spec.Colors["accent"])
+		t.Ice = paint(spec.Colors["ice"])
+		t.Pulse = paint(spec.Colors["pulse"])
+		t.Alive = paint(spec.Colors["alive"])
+		t.Alarm = paint(spec.Colors["alarm"])
+	}
+	if len(spec.Ring) > 0 {
+		t.Ring = make([]color.Color, len(spec.Ring))
+		for i, c := range spec.Ring {
+			t.Ring[i] = paint(c)
+		}
+	}
+	return t
+}
+
 // Blackwall returns the default near-black palette.
 func Blackwall() Theme {
-	return Theme{
-		Name:        "blackwall",
-		About:       "Near black with a red accent",
-		Bg:          Hex(0x05070a),
-		Surface:     Hex(0x0a0e13),
-		Text:        Hex(0xdfe9f2),
-		TextDim:     Hex(0x6c7f92),
-		Steel:       Hex(0x18222d),
-		SteelBright: Hex(0x2a3a4b),
-		Ghost:       Hex(0x131b25),
-		Accent:      Hex(0xe3122b),
-		Ice:         Hex(0x9cc7e8),
-		Pulse:       Hex(0xe3122b),
-		Alive:       Hex(0x7fc7a5),
-		Alarm:       Hex(0xff4757),
-		Ring:        []color.Color{Hex(0x3b5169)},
-		Border:      IcebathBorder(),
-		Glyphs:      IcebathGlyphs(),
-		Terminal:    palette(0x18222d, 0xe3122b, 0x7fc7a5, 0xe0b35a, 0x5b8fd6, 0xb07cd8, 0x9cc7e8, 0xdfe9f2, 0x3b5169, 0xff4757, 0x9fe3c1, 0xf0cc7a, 0x7fb0f0, 0xcf9cf0, 0xbfe0f8, 0xffffff),
-	}
+	t := fromSpec("blackwall")
+	t.Border = IcebathBorder()
+	t.Glyphs = IcebathGlyphs()
+	t.Terminal = palette(0x18222d, 0xe3122b, 0x7fc7a5, 0xe0b35a, 0x5b8fd6, 0xb07cd8, 0x9cc7e8, 0xdfe9f2, 0x3b5169, 0xff4757, 0x9fe3c1, 0xf0cc7a, 0x7fb0f0, 0xcf9cf0, 0xbfe0f8, 0xffffff)
+	return t
 }
 
 // Light returns a light-mode palette with a red accent.
 func Light() Theme {
-	return Theme{
-		Name:        "light",
-		About:       "Light background",
-		Bg:          Hex(0xeef1f5),
-		Surface:     Hex(0xfafbfd),
-		Text:        Hex(0x141c26),
-		TextDim:     Hex(0x647081),
-		Steel:       Hex(0xd3dae3),
-		SteelBright: Hex(0xb3bfcc),
-		Ghost:       Hex(0xe3e8ee),
-		Accent:      Hex(0xc8102e),
-		Ice:         Hex(0x2f6f9f),
-		Pulse:       Hex(0xc8102e),
-		Alive:       Hex(0x2e8b63),
-		Alarm:       Hex(0xd12f3f),
-		Ring:        []color.Color{Hex(0x7d93a9)},
-		Border:      IcebathBorder(),
-		Glyphs:      IcebathGlyphs(),
-		Terminal:    palette(0x141c26, 0xc8102e, 0x2e8b63, 0x9a6b00, 0x2f6f9f, 0x7a3fa0, 0x1d7f8f, 0x5c6b7d, 0x8a95a3, 0xd12f3f, 0x3aa077, 0xb8860b, 0x3f86bf, 0x9150c0, 0x2697ab, 0x2b3542),
-	}
+	t := fromSpec("light")
+	t.Border = IcebathBorder()
+	t.Glyphs = IcebathGlyphs()
+	t.Terminal = palette(0x141c26, 0xc8102e, 0x2e8b63, 0x9a6b00, 0x2f6f9f, 0x7a3fa0, 0x1d7f8f, 0x5c6b7d, 0x8a95a3, 0xd12f3f, 0x3aa077, 0xb8860b, 0x3f86bf, 0x9150c0, 0x2697ab, 0x2b3542)
+	return t
 }
 
 // Taro returns a deep indigo palette with amber, cyan, and magenta accents.
 func Taro() Theme {
-	return Theme{
-		Name:        "taro",
-		About:       "Deep indigo with amber, cyan and magenta",
-		Bg:          Hex(0x070a12),
-		Surface:     Hex(0x0c1120),
-		Text:        Hex(0xd6def7),
-		TextDim:     Hex(0x667199),
-		Steel:       Hex(0x2a3654),
-		SteelBright: Hex(0x4b5d8c),
-		Ghost:       Hex(0x1c2544),
-		Accent:      Hex(0xffc857),
-		Ice:         Hex(0x5ff1ff),
-		Pulse:       Hex(0xff4fd8),
-		Alive:       Hex(0x7cff9e),
-		Alarm:       Hex(0xff5f6d),
-		Ring:        []color.Color{Hex(0x5ff1ff), Hex(0x8a7dff), Hex(0xff4fd8), Hex(0x5ff1ff)},
-		Border:      IcebathBorder(),
-		Glyphs:      IcebathGlyphs(),
-		Terminal:    palette(0x2a3654, 0xff5f6d, 0x7cff9e, 0xffc857, 0x8a7dff, 0xff4fd8, 0x5ff1ff, 0xd6def7, 0x4b5d8c, 0xff8a94, 0xa6ffbd, 0xffd98a, 0xa9a0ff, 0xff85e4, 0x9ff6ff, 0xffffff),
-	}
+	t := fromSpec("taro")
+	t.Border = IcebathBorder()
+	t.Glyphs = IcebathGlyphs()
+	t.Terminal = palette(0x2a3654, 0xff5f6d, 0x7cff9e, 0xffc857, 0x8a7dff, 0xff4fd8, 0x5ff1ff, 0xd6def7, 0x4b5d8c, 0xff8a94, 0xa6ffbd, 0xffd98a, 0xa9a0ff, 0xff85e4, 0x9ff6ff, 0xffffff)
+	return t
 }
 
 // Contrast returns a high-contrast black-and-white palette with thick borders.
 func Contrast() Theme {
-	return Theme{
-		Name:        "contrast",
-		About:       "High contrast black and white with thick borders",
-		Bg:          Hex(0x000000),
-		Surface:     Hex(0x000000),
-		Text:        Hex(0xffffff),
-		TextDim:     Hex(0xbfbfbf),
-		Steel:       Hex(0xffffff),
-		SteelBright: Hex(0xffffff),
-		Ghost:       Hex(0x808080),
-		Accent:      Hex(0xffff00),
-		Ice:         Hex(0x00ffff),
-		Pulse:       Hex(0xff00ff),
-		Alive:       Hex(0x00ff00),
-		Alarm:       Hex(0xff0000),
-		Ring:        []color.Color{Hex(0x00ffff)},
-		Border:      lipgloss.ThickBorder(),
-		Glyphs:      IcebathGlyphs(),
-		Terminal:    palette(0x000000, 0xff0000, 0x00ff00, 0xffff00, 0x5c5cff, 0xff00ff, 0x00ffff, 0xffffff, 0x808080, 0xff5555, 0x55ff55, 0xffff55, 0x8080ff, 0xff55ff, 0x55ffff, 0xffffff),
-	}
+	t := fromSpec("contrast")
+	t.Border = lipgloss.ThickBorder()
+	t.Glyphs = IcebathGlyphs()
+	t.Terminal = palette(0x000000, 0xff0000, 0x00ff00, 0xffff00, 0x5c5cff, 0xff00ff, 0x00ffff, 0xffffff, 0x808080, 0xff5555, 0x55ff55, 0xffff55, 0x8080ff, 0xff55ff, 0x55ffff, 0xffffff)
+	return t
 }
 
 // Plain returns a 16-color ANSI palette with ASCII borders.
 func Plain() Theme {
+	spec, ok := stylefile.BuiltinSpec("plain")
+	if !ok {
+		panic("theme: unknown built-in style plain")
+	}
 	return Theme{
-		Name:        "plain",
-		About:       "16 colors and ASCII borders, for any terminal",
+		Name:        spec.Name,
+		About:       spec.About,
 		Bg:          lipgloss.Black,
 		Surface:     lipgloss.Black,
 		Text:        lipgloss.White,
@@ -187,55 +167,25 @@ func Plain() Theme {
 		Ring:        []color.Color{lipgloss.Cyan},
 		Border:      lipgloss.ASCIIBorder(),
 		Glyphs:      ASCIIGlyphs(),
-		Plain:       true,
+		Plain:       spec.Plain,
 	}
 }
 
 // Cyberpunk returns a neon-green-on-black palette.
 func Cyberpunk() Theme {
-	return Theme{
-		Name:        "cyberpunk",
-		About:       "Neon green on black",
-		Bg:          Hex(0x000a00),
-		Surface:     Hex(0x001200),
-		Text:        Hex(0x00e038),
-		TextDim:     Hex(0x1a8a30),
-		Steel:       Hex(0x003000),
-		SteelBright: Hex(0x004800),
-		Ghost:       Hex(0x001a00),
-		Accent:      Hex(0x00ff41),
-		Ice:         Hex(0x00cc34),
-		Pulse:       Hex(0xffb000),
-		Alive:       Hex(0x00ff41),
-		Alarm:       Hex(0xff003c),
-		Ring:        []color.Color{Hex(0x00ff41)},
-		Border:      IcebathBorder(),
-		Glyphs:      IcebathGlyphs(),
-	}
+	t := fromSpec("cyberpunk")
+	t.Border = IcebathBorder()
+	t.Glyphs = IcebathGlyphs()
+	return t
 }
 
 // Dracula returns the Dracula purple-and-pink palette.
 func Dracula() Theme {
-	return Theme{
-		Name:        "dracula",
-		About:       "Purple and pink on slate",
-		Bg:          Hex(0x282a36),
-		Surface:     Hex(0x21222c),
-		Text:        Hex(0xf8f8f2),
-		TextDim:     Hex(0x6272a4),
-		Steel:       Hex(0x44475a),
-		SteelBright: Hex(0x6272a4),
-		Ghost:       Hex(0x343746),
-		Accent:      Hex(0xbd93f9),
-		Ice:         Hex(0x8be9fd),
-		Pulse:       Hex(0xff79c6),
-		Alive:       Hex(0x50fa7b),
-		Alarm:       Hex(0xff5555),
-		Ring:        []color.Color{Hex(0xbd93f9), Hex(0xff79c6), Hex(0x8be9fd), Hex(0xbd93f9)},
-		Border:      IcebathBorder(),
-		Glyphs:      IcebathGlyphs(),
-		Terminal:    palette(0x21222c, 0xff5555, 0x50fa7b, 0xf1fa8c, 0xbd93f9, 0xff79c6, 0x8be9fd, 0xf8f8f2, 0x6272a4, 0xff6e6e, 0x69ff94, 0xffffa5, 0xd6acff, 0xff92df, 0xa4ffff, 0xffffff),
-	}
+	t := fromSpec("dracula")
+	t.Border = IcebathBorder()
+	t.Glyphs = IcebathGlyphs()
+	t.Terminal = palette(0x21222c, 0xff5555, 0x50fa7b, 0xf1fa8c, 0xbd93f9, 0xff79c6, 0x8be9fd, 0xf8f8f2, 0x6272a4, 0xff6e6e, 0x69ff94, 0xffffa5, 0xd6acff, 0xff92df, 0xa4ffff, 0xffffff)
+	return t
 }
 
 // builtin maps built-in theme names to constructors so external themes cannot override them, built on first use.
@@ -285,6 +235,7 @@ type Set struct {
 	order []string
 }
 
+// NewSet returns an empty theme Set.
 func NewSet() *Set {
 	return &Set{sources: map[string]map[string]Theme{}}
 }

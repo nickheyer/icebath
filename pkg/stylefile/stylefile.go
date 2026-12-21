@@ -4,6 +4,7 @@ package stylefile
 import (
 	"cmp"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strconv"
@@ -36,6 +37,39 @@ type File struct {
 	Logo, Hero string
 	// Unread records unrecognized keys ignored during parsing so validation can warn about them.
 	Unread []Unread
+}
+
+// Resolved represents the effective palette and ring colors after overlaying style-file overrides onto a base style.
+type Resolved struct {
+	// Colors maps color part names to resolved 24-bit RGB values, or is nil for plain styles without color overrides.
+	Colors map[string]RGB
+	// Ring lists resolved ring colors in order, or is nil for plain styles without a ring override.
+	Ring []RGB
+	// Plain reports whether the style inherits from the plain built-in style.
+	Plain bool
+}
+
+// Resolve merges color and ring overrides from f onto its base built-in style.
+func (f File) Resolve() Resolved {
+	base, ok := BuiltinSpec(cmp.Or(strings.TrimSpace(f.Base), DefaultName))
+	if !ok {
+		base, _ = BuiltinSpec(DefaultName)
+	}
+	out := Resolved{
+		Colors: base.Colors,
+		Ring:   base.Ring,
+		Plain:  base.Plain,
+	}
+	if len(f.Colors) > 0 {
+		if out.Colors == nil {
+			out.Colors = make(map[string]RGB, len(f.Colors))
+		}
+		maps.Copy(out.Colors, f.Colors)
+	}
+	if len(f.Ring) > 0 {
+		out.Ring = slices.Clone(f.Ring)
+	}
+	return out
 }
 
 // Glyph represents a single glyph override stored in the field matching its Shape.
@@ -83,7 +117,7 @@ var errorLine = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile
 // Parse reads and validates a style file against the format, falling back to fallback when name is omitted.
 // Any error returned is an *Error.
 func Parse(fallback string, data []byte) (File, error) {
-	r := &reader{named: called(fallback), merging: map[*yaml.Node]bool{}}
+	r := &reader{named: called(fallback), merging: map[*yaml.Node]bool{}, expanded: map[*yaml.Node][]entry{}}
 	var doc yaml.Node
 	if err := yaml.Unmarshal(data, &doc); err != nil {
 		line := 0
@@ -134,6 +168,8 @@ type reader struct {
 	named string
 	// Active << merge targets, tracked to detect self-referential merges.
 	merging map[*yaml.Node]bool
+	// Mappings already expanded, so a mapping that aliases merge many times over is expanded once instead of once per path to it.
+	expanded map[*yaml.Node][]entry
 }
 
 // entry pairs a YAML mapping key node with its value node.
@@ -151,7 +187,7 @@ func (r *reader) name(e entry, fallback string) error {
 	switch {
 	case r.file.Name == "":
 		return r.refuse(e.key, "The style is missing a name. Set one under the name key.")
-	case slices.Contains(builtin, r.file.Name):
+	case slices.Contains(builtin(), r.file.Name):
 		return r.refuse(e.key, "%s conflicts with a built-in style name. Choose another name.", strs.Capital(called(r.file.Name)))
 	}
 	r.named = called(r.file.Name)
@@ -166,9 +202,9 @@ func (r *reader) base(e entry) error {
 	}
 	base = strings.TrimSpace(base)
 	r.file.Base = cmp.Or(strings.ToLower(base), DefaultName)
-	if !slices.Contains(builtin, r.file.Base) {
+	if !slices.Contains(builtin(), r.file.Base) {
 		return r.refuse(e.value, "%s specifies unknown base style %s. Use %s.", strs.Capital(r.named), base,
-			strs.Or(builtin))
+			strs.Or(builtin()))
 	}
 	return nil
 }
@@ -377,17 +413,22 @@ func (r *reader) entries(node *yaml.Node, at string) ([]entry, error) {
 	if node.Kind != yaml.MappingNode {
 		return nil, r.wrong(node, at, "a mapping")
 	}
+	if done, ok := r.expanded[node]; ok {
+		return done, nil
+	}
 	if r.merging[node] {
 		return nil, r.refuse(node, "%s merges a mapping into itself with <<.", strs.Capital(r.named))
 	}
 	r.merging[node] = true
 	defer delete(r.merging, node)
 	var out []entry
+	placed := map[string]int{}
 	put := func(e entry) {
-		if i := slices.IndexFunc(out, func(had entry) bool { return had.key.Value == e.key.Value }); i >= 0 {
+		if i, had := placed[e.key.Value]; had {
 			out[i] = e
 			return
 		}
+		placed[e.key.Value] = len(out)
 		out = append(out, e)
 	}
 	var own []entry
@@ -420,6 +461,8 @@ func (r *reader) entries(node *yaml.Node, at string) ([]entry, error) {
 	for _, e := range own {
 		put(e)
 	}
+	// Callers only read the list, and a merging caller copies its entries into a list of its own.
+	r.expanded[node] = out
 	return out, nil
 }
 

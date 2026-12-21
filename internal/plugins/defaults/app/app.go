@@ -17,7 +17,6 @@ import (
 	ironproxyapp "github.com/nickheyer/icebath/v2/internal/plugins/defaults/egress/ironproxy/app"
 	ironproxyprograms "github.com/nickheyer/icebath/v2/internal/plugins/defaults/egress/ironproxy/app/programs"
 	installedapp "github.com/nickheyer/icebath/v2/internal/plugins/defaults/extensions/installed/app"
-	signinsapp "github.com/nickheyer/icebath/v2/internal/plugins/defaults/extensions/installed/signins/app"
 	diskcleanupapp "github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/diskcleanup/app"
 	langfuseapp "github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/langfuse/app"
 	nemorelayapp "github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/nemorelay/app"
@@ -187,7 +186,6 @@ func automation(registries *pluginsapp.Registries) {
 
 func extensions(registries *pluginsapp.Registries) {
 	installedapp.Register(registries.Views)
-	signinsapp.Register(registries.Connectors)
 }
 
 func companions(registries *pluginsapp.Registries) {

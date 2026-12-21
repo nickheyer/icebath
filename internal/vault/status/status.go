@@ -12,8 +12,10 @@ type report struct {
 	vault *vault.Vault
 }
 
-func Register(host *status.Status, va *vault.Vault) {
-	host.Register(report{vault: va})
+func Register(host *status.Status, va *vault.Vault) status.Registrant {
+	told := report{vault: va}
+	host.Register(told)
+	return told
 }
 
 // Sections reports vault key storage and password manager status in full reports.

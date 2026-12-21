@@ -20,6 +20,7 @@ import (
 	sessionsconfig "github.com/nickheyer/icebath/v2/internal/sessions/config"
 	"github.com/nickheyer/icebath/v2/internal/sessions/fault"
 	sessionsserver "github.com/nickheyer/icebath/v2/internal/sessions/server"
+	surfaces "github.com/nickheyer/icebath/v2/internal/surface"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
@@ -44,18 +45,13 @@ const (
 		"Continue the interrupted task until it is done. " + resumedTools + "do not try it again and report that step as unverified.]"
 )
 
-// answerless lists the surfaces whose replies no person reads as they come and nobody answers: scheduled and background work, the
-// API, webhooks, other bots and agents.
-var answerless = []string{sessions.SourceCron, "api_server", "background", "batch", "bots", "curator", "heartbeat", "kanban", "loop",
-	"mcp", "memory_review", "oneshot", "webhook"}
-
-// resumeNote returns the note r's interrupted reply resumes with: resumedAlone when nobody can answer it (a surface in answerless, a
+// resumeNote returns the note r's interrupted reply resumes with: resumedAlone when nobody can answer it (a surface nobody answers on, a
 // one-shot run, or a turn its client sent unattended), else resumedNote.
 func resumeNote(r *run, flags turnFlags) string {
 	r.mu.Lock()
 	surface, oneshot := r.surface, r.oneshot
 	r.mu.Unlock()
-	if oneshot || flags.unattended || slices.Contains(answerless, surface) {
+	if oneshot || flags.unattended || surfaces.IsAnswerless(surface) {
 		return resumedAlone
 	}
 	return resumedNote

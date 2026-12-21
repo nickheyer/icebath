@@ -11851,7 +11851,7 @@ rights granted to you under this License for this implementation of Go
 shall terminate as of the date such litigation is filed.
 
 ====================================================================================================
-Module: golang.org/x/image v0.46.0
+Module: golang.org/x/image v0.49.0
 ----------------------------------------------------------------------------------------------------
 File: LICENSE
 
@@ -11967,7 +11967,7 @@ rights granted to you under this License for this implementation of Go
 shall terminate as of the date such litigation is filed.
 
 ====================================================================================================
-Module: golang.org/x/sync v0.24.0
+Module: golang.org/x/sync v0.25.0
 ----------------------------------------------------------------------------------------------------
 File: LICENSE
 
@@ -12025,7 +12025,7 @@ rights granted to you under this License for this implementation of Go
 shall terminate as of the date such litigation is filed.
 
 ====================================================================================================
-Module: golang.org/x/sys v0.49.0
+Module: golang.org/x/sys v0.51.0
 ----------------------------------------------------------------------------------------------------
 File: LICENSE
 
@@ -12083,7 +12083,7 @@ rights granted to you under this License for this implementation of Go
 shall terminate as of the date such litigation is filed.
 
 ====================================================================================================
-Module: golang.org/x/text v0.43.0
+Module: golang.org/x/text v0.45.0
 ----------------------------------------------------------------------------------------------------
 File: LICENSE
 

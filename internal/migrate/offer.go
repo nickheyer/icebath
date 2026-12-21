@@ -26,11 +26,17 @@ type Spot struct {
 
 // Found returns sources detected in cfg's environment or present in the profile's import history.
 func (m *Migrate) Found(cfg *config.Config) []Found {
-	return m.found(context.Background(), cfg)
+	return m.found(context.Background(), cfg, true)
 }
 
-// found returns what Found does, looking at no further source once ctx ends.
-func (m *Migrate) found(ctx context.Context, cfg *config.Config) []Found {
+// Recorded returns the sources present in the profile's import history, at the places the history names, without searching the
+// computer that runs icebath: what a caller elsewhere is shown, so it still sees and can undo what was imported into the profile.
+func (m *Migrate) Recorded(cfg *config.Config) []Found {
+	return m.found(context.Background(), cfg, false)
+}
+
+// found returns what Found does, or what Recorded does when search is false, looking at no further source once ctx ends.
+func (m *Migrate) found(ctx context.Context, cfg *config.Config, search bool) []Found {
 	record, err := Read(cfg)
 	if err != nil {
 		log.Warn().Err(err).Msg("Failed to read import record")
@@ -41,12 +47,20 @@ func (m *Migrate) found(ctx context.Context, cfg *config.Config) []Found {
 			return out
 		}
 		found := Found{Source: source}
-		for _, at := range source.Find(cfg) {
-			last, _ := record.Last(source.Name, at.Path)
-			found.Places = append(found.Places, Spot{Place: at, Last: last})
+		if search {
+			for _, at := range source.Find(cfg) {
+				last, _ := record.Last(source.Name, at.Path)
+				found.Places = append(found.Places, Spot{Place: at, Last: last})
+			}
 		}
 		for _, earlier := range record.Places() {
-			if earlier.Source != source.Name || earlier.State == Undone {
+			if earlier.Source != source.Name {
+				continue
+			}
+			// The place stands while any import from it is not undone, even when its newest one is: undoing that one leaves the import
+			// before it in the profile, to be undone in turn.
+			last, ok := record.Last(earlier.Source, earlier.Place)
+			if !ok {
 				continue
 			}
 			there := false
@@ -54,7 +68,7 @@ func (m *Migrate) found(ctx context.Context, cfg *config.Config) []Found {
 				there = there || samePlace(spot.Place.Path, earlier.Place)
 			}
 			if !there {
-				found.Places = append(found.Places, Spot{Place: Place{Path: earlier.Place, Label: "previous import source"}, Last: earlier})
+				found.Places = append(found.Places, Spot{Place: Place{Path: earlier.Place, Label: "previous import source"}, Last: last})
 			}
 		}
 		if len(found.Places) > 0 {
@@ -113,7 +127,7 @@ func (m *Migrate) offer(ctx context.Context, cfg *config.Config) {
 		return
 	}
 	var named []string
-	for _, found := range m.found(ctx, cfg) {
+	for _, found := range m.found(ctx, cfg, true) {
 		if len(found.Places) > 0 {
 			named = append(named, found.Source.Title+" ("+Where(found.Places[0].Place)+")")
 		}

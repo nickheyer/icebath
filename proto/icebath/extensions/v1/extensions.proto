@@ -6,7 +6,8 @@ import "google/protobuf/struct.proto";
 import "google/protobuf/timestamp.proto";
 import "icebath/extensions/protocol/v1/kinds.proto";
 
-// Manages profile and project extensions, catalog discovery, security reviews, packs, validation, and terminal widgets and skins.
+// Manages profile and project extensions, catalog discovery, security reviews, packs, validation, and skins. WidgetService draws the
+// widgets extensions bring.
 service ExtensionService {
   // Lists all extensions installed in the profile directory with their status and registered capabilities.
   rpc List(ListRequest) returns (ListResponse);
@@ -30,17 +31,7 @@ service ExtensionService {
   rpc CheckUpdates(CheckUpdatesRequest) returns (CheckUpdatesResponse);
   // Restarts a running extension process.
   rpc Restart(RestartRequest) returns (RestartResponse);
-  // Lists widgets registered by enabled profile extensions.
-  rpc Widgets(WidgetsRequest) returns (WidgetsResponse);
-  // Opens a widget with an optional command argument.
-  rpc OpenWidget(OpenWidgetRequest) returns (OpenWidgetResponse);
-  // Forwards a key press event to a modal widget.
-  rpc PressWidget(PressWidgetRequest) returns (PressWidgetResponse);
-  // Advances a periodic tick-based widget.
-  rpc TickWidget(TickWidgetRequest) returns (TickWidgetResponse);
-  // Renders a widget view at the given terminal dimensions.
-  rpc RenderWidget(RenderWidgetRequest) returns (RenderWidgetResponse);
-  // Lists color themes provided by enabled profile extensions.
+  // Serves terminal style files provided by enabled profile extensions. Non-terminal clients use AppService.Styles.
   rpc Skins(SkinsRequest) returns (SkinsResponse);
   // Streams initial extension state and subsequent updates whenever extensions are toggled, installed, updated, removed, or change runtime state.
   rpc Watch(WatchRequest) returns (stream ListResponse);
@@ -78,6 +69,11 @@ service ExtensionService {
   rpc SignIns(SignInsRequest) returns (SignInsResponse);
   // Signs in to one declared OAuth client through the browser, streaming the address to open and then the result.
   rpc SignIn(SignInRequest) returns (stream SignInStep);
+  // Completes a remote OAuth sign-in by submitting the callback URL, or its query string, that the browser was sent to. A bare
+  // authorization code is refused.
+  rpc CompleteSignIn(CompleteSignInRequest) returns (CompleteSignInResponse);
+  // Cancels an in-progress extension OAuth sign-in flow.
+  rpc CancelSignIn(CancelSignInRequest) returns (CancelSignInResponse);
   // Refreshes the stored grant of one declared OAuth client now.
   rpc RefreshSignIn(SignInGrantRequest) returns (ExtensionSignIn);
   // Removes the stored grant of one declared OAuth client.
@@ -855,6 +851,8 @@ message SignInRequest {
   string profile = 1;
   string extension = 2;
   string id = 3;
+  // True when the user's browser runs on a remote computer and cannot reach the server loopback callback.
+  bool remote = 4;
 }
 
 message SignInGrantRequest {
@@ -870,13 +868,38 @@ message SignInStep {
     SignInOpen open = 1;
     // Final state of the sign-in.
     ExtensionSignIn done = 2;
+    // Periodic heartbeat sent while waiting for the browser callback.
+    bool keepalive = 3;
   }
 }
 
 message SignInOpen {
   string url = 1;
   string text = 2;
+  // OAuth sign-in flow identifier passed to CompleteSignIn and CancelSignIn.
+  string flow_id = 3;
+  // Expected OAuth callback URI for remote sign-in flows.
+  string redirect_uri = 4;
 }
+
+message CompleteSignInRequest {
+  string profile = 1;
+  // Sign-in flow identifier from SignInOpen.
+  string flow_id = 2;
+  // Callback URL, or its query string, pasted by the user. It must carry a code or error parameter; a bare authorization code is
+  // refused.
+  string pasted = 3;
+}
+
+message CompleteSignInResponse {}
+
+message CancelSignInRequest {
+  string profile = 1;
+  // Sign-in flow identifier from SignInOpen.
+  string flow_id = 2;
+}
+
+message CancelSignInResponse {}
 
 message EventsRequest {
   string profile = 1;
@@ -892,6 +915,10 @@ message ExtensionEvent {
   string event = 3;
   google.protobuf.Struct payload = 4;
   google.protobuf.Timestamp at = 5;
+  // Monotonic event sequence number. Zero marks the initial stream-open sentinel.
+  uint64 sequence = 6;
+  // Count of events skipped since the prior event on slow-consumer overflow.
+  uint64 dropped = 7;
 }
 
 message PresenceRequest {
@@ -916,7 +943,7 @@ message Presence {
   string description = 3;
   string tier = 4;
   repeated string platforms = 5;
-  // "present", "missing_app", or "unknown" when the extension's pinned manifest cannot be read or names no program.
+  // "present", "missing_app", "app_not_running", or "unknown" when the extension's pinned manifest cannot be read or does not specify a program.
   string state = 6;
   // What is missing, empty when present or unknown.
   string sentence = 7;

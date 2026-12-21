@@ -285,3 +285,10 @@ func signIn(p *credentials.Prompter) (credentials.Signed, error) {
 	}
 	return credentials.Signed{}, failed("Sign-in timed out before approval.", credentials.Expired, false)
 }
+
+// SignIns returns the sign-in flows for MiniMax accounts.
+func (oauth) SignIns() []credentials.SignIn {
+	global := SignIn
+	global.For = map[string]map[string]string{minimaxconfig.GlobalName: {}, minimaxconfig.CNName: {"region": "cn"}}
+	return []credentials.SignIn{global, SignInCN}
+}

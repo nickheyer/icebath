@@ -4,7 +4,9 @@ import (
 	"cmp"
 	"context"
 	"net"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"connectrpc.com/connect/v2"
@@ -97,16 +99,87 @@ func localAddress(listening string) string {
 	return "http://" + net.JoinHostPort(host, port)
 }
 
+// helloResult holds the features the server named in answer to a hello and the request kinds it sends this window.
+type helloResult struct {
+	Features           []string
+	NegotiatedRequests []string
+}
+
+// handles reports whether the server that answered the hello sends this window requests of kind. It does for exactly the negotiated
+// kinds, which the server offers and the window declared.
+func (h helloResult) handles(kind string) bool {
+	return slices.Contains(h.NegotiatedRequests, kind)
+}
+
+// windowClientInfo returns the frontend's declared ClientInfo with the doctor and status request kinds added for the asks the
+// frontend answers.
+func (p *Program) windowClientInfo() ClientInfo {
+	return windowInfo(p.clientInfo(), doctorChecks(p.front) != nil, statusSections(p.front) != nil)
+}
+
+// windowInfo returns info with the doctor and status request kinds added to an explicit HandledRequests list when the window answers
+// doctor checks or status sections, which the harness answers for the frontend and the frontend does not list itself. They go first,
+// so a list cut to the most entries the server takes still holds them.
+func windowInfo(info ClientInfo, doctor, status bool) ClientInfo {
+	if len(info.HandledRequests) == 0 {
+		return info
+	}
+	var answered []string
+	if doctor {
+		answered = append(answered, server.RequestDoctor)
+	}
+	if status {
+		answered = append(answered, server.RequestStatus)
+	}
+	info.HandledRequests = slices.Concat(answered, info.HandledRequests)
+	return info
+}
+
+// capabilities returns the entries of items the server takes as capability identifiers, trimmed and lowercased, in order, without
+// blanks or duplicates, and at most server.CapabilitiesMost of them. Each entry left out is logged, so a malformed entry costs the
+// frontend that entry and never its whole declaration, which would cost the window every prompt and approval.
+func capabilities(field string, items []string) []string {
+	var out []string
+	for _, item := range items {
+		key := strings.ToLower(strings.TrimSpace(item))
+		if key == "" || slices.Contains(out, key) {
+			continue
+		}
+		if problem := server.CapabilityProblem(key); problem != "" {
+			log.Warn().Str("field", field).Str("entry", item).Str("problem", problem).
+				Msg("Frontend capability is not one the server takes, declaring the others without it")
+			continue
+		}
+		if len(out) == server.CapabilitiesMost {
+			log.Warn().Str("field", field).Int("most", server.CapabilitiesMost).
+				Msg("Frontend declares more capabilities than the server takes, declaring the first ones")
+			break
+		}
+		out = append(out, key)
+	}
+	return out
+}
+
 // hello declares this terminal to the server behind conn, so the server lists it among the viewers of the sessions it shows and, for a
-// window, sends it the requests a window answers, such as approvals. It returns the features the server named, or none when it did not
-// answer.
-func hello(ctx context.Context, conn *connect.Client, window bool, info ClientInfo) []string {
+// window, sends it the requests a window answers, such as approvals, and offers it what its client features name. A command is not
+// the frontend, so it declares no requests and no client features. It returns the server features and request kinds negotiated, or
+// an empty result when the server did not answer.
+func hello(ctx context.Context, conn *connect.Client, window bool, info ClientInfo) helloResult {
 	declare := &serverv1.DeclareRequest{Client: clientLabel(info, window)}
 	if window {
 		declare.ServerRequests = proto.Bool(true)
 		if info.DesktopLocal {
 			declare.DesktopLocal = proto.Bool(true)
 		}
+		if len(info.HandledRequests) > 0 {
+			// A frontend that names the kinds it handles is held to them, also when the server takes none of them: it handles none.
+			if reqs := capabilities("handled_requests", info.HandledRequests); len(reqs) > 0 {
+				declare.HandledRequests = reqs
+			} else {
+				declare.ServerRequests = proto.Bool(false)
+			}
+		}
+		declare.ClientFeatures = capabilities("client_features", info.ClientFeatures)
 	}
 	say := func() (*serverv1.HelloResponse, error) {
 		asked, cancel := context.WithTimeout(ctx, helloWait)
@@ -116,7 +189,7 @@ func hello(ctx context.Context, conn *connect.Client, window bool, info ClientIn
 	answered, err := say()
 	if connect.CodeOf(err) == connect.CodeInvalidArgument {
 		// Retry without the display label if the server rejected it so the window still receives
-		// server requests like approval prompts.
+		// server requests like approval prompts with its declared capabilities preserved.
 		log.Warn().Err(err).Str("name", declare.GetClient().GetName()).
 			Msg("Server rejected client label, retrying declaration without label")
 		declare.Client = nil
@@ -125,12 +198,16 @@ func hello(ctx context.Context, conn *connect.Client, window bool, info ClientIn
 	switch {
 	case err != nil && window:
 		log.Warn().Err(err).Msg("Server rejected window Hello, so session approvals and prompts cannot reach this window")
-		return nil
+		return helloResult{}
 	case err != nil:
 		log.Debug().Err(err).Msg("Server rejected terminal Hello")
-		return nil
+		return helloResult{}
 	}
-	return answered.GetDeclared().GetFeatures()
+	declared := answered.GetDeclared()
+	return helloResult{
+		Features:           declared.GetFeatures(),
+		NegotiatedRequests: declared.GetNegotiatedRequests(),
+	}
 }
 
 // clientLabel builds the server declaration label from info (defaulting Name to "icebath" and

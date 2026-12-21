@@ -12,6 +12,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	loopsconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/loops/config"
+	"github.com/nickheyer/icebath/v2/internal/server"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
@@ -69,12 +70,16 @@ type LoopSpec struct {
 }
 
 // widens rejects a new loop or heartbeat specifying unattended writable folders when the sender carries a guard (tools.GuardOf),
-// matching Writable's restriction on existing entries.
+// matching Writable's restriction on existing entries, and holds a client to CanLower for them (server.Demand), as LoopsService.SetWritable
+// is, since LoopsService.SetLoop and SetHeartbeat set such folders too.
 func widens(ctx context.Context, kind string, folders []string) error {
-	if why := tools.GuardOf(ctx); why != "" && len(folders) > 0 {
+	if len(folders) == 0 {
+		return nil
+	}
+	if why := tools.GuardOf(ctx); why != "" {
 		return fmt.Errorf("Could not configure the %s because it specifies writable folders that skip approval. %s", kind, why)
 	}
-	return nil
+	return server.Demand(ctx, server.CanLower, "Setting a "+kind+" that changes files without asking")
 }
 
 // owned verifies that session exists and belongs to the active profile, and returns it.

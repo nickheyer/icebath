@@ -42,6 +42,15 @@ func (s *service) Mount(services *connect.Server) {
 	roomsv1connect.RegisterRoomsServiceHandler(services, s)
 }
 
+// Guards keeps answering a room member's approval prompt to a caller that may answer prompts, as AgentService.Approve and Deny are kept:
+// a client nothing shows the user started cannot approve the commands of the agents that may have started it. /rooms approve run through
+// Command is held in the verb itself (server.Demand).
+func (s *service) Guards() map[string]string {
+	return map[string]string{
+		roomsv1connect.RoomsServiceApproveProcedure: server.CanApprove,
+	}
+}
+
 // Close closes the underlying room store when the server stops.
 func (s *service) Close() error {
 	return s.store.Close()
@@ -345,6 +354,10 @@ func (s *service) Command(ctx context.Context, request *roomsv1.CommandRequest) 
 		return nil, err
 	}
 	said, ok, err := s.verbs.Run(ctx, From{Profile: cfg.Profile(), Session: request.GetSession()}, request.GetWords())
+	if refusal, refused := errors.AsType[*connect.Error](err); refused {
+		// A refusal of the caller's standing (server.Demand) says its words without its code.
+		return &roomsv1.CommandResponse{Output: refusal.Message()}, nil
+	}
 	if err != nil {
 		return &roomsv1.CommandResponse{Output: worded(err)}, nil
 	}

@@ -13,8 +13,10 @@ type report struct {
 	batches *server.Batches
 }
 
-func Register(registry *status.Registry, batches *server.Batches) {
-	registry.Register(report{batches: batches})
+func Register(registry *status.Registry, batches *server.Batches) status.Registrant {
+	told := report{batches: batches}
+	registry.Register(told)
+	return told
 }
 
 // Sections reports batch counts and per-batch progress for the status command.

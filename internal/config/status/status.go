@@ -3,7 +3,6 @@ package status
 import (
 	"context"
 	"fmt"
-	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -81,7 +80,7 @@ func (report) Sections(_ context.Context, ask status.Ask) []status.Section {
 			if source == config.FromDefault {
 				continue
 			}
-			row := status.Row{Label: setting.Title, Value: shown(config.Masked(setting, cfg.Written(setting.Key)))}
+			row := status.Row{Label: setting.Title, Value: shown(setting, config.Masked(setting, cfg.Written(setting.Key)))}
 			if setting.Secret {
 				row.Value, row.Secret = "", cfg.GetString(setting.Key)
 			}
@@ -111,8 +110,9 @@ func kept(path string) string {
 	return path
 }
 
-// shown formats value on a single line, summarizing maps and redacting URL userinfo, queries, and secret path segments via security.Shown.
-func shown(value any) string {
+// shown formats value, what setting holds, on a single line, summarizing maps and redacting URL userinfo, queries, and secret path
+// segments via security.Shown.
+func shown(setting config.Setting, value any) string {
 	switch v := value.(type) {
 	case nil:
 		return ""
@@ -121,21 +121,19 @@ func shown(value any) string {
 	case time.Duration:
 		return strs.Span(v)
 	case string:
-		// Strip userinfo, query strings, fragments, and long/secret path segments from URLs.
-		if u, err := url.Parse(strings.TrimSpace(v)); err == nil && u.Host != "" {
-			return security.Shown(v)
-		}
-		return strs.Line(v)
+		// Strip userinfo, query strings, fragments, and long/secret path segments from URLs, also one whose host, port or scheme is a
+		// ${NAME} reference; a path that begins with one keeps every character.
+		return strs.Line(security.Addressless(setting, v))
 	case []string:
 		items := make([]string, len(v))
 		for i, item := range v {
-			items[i] = shown(item)
+			items[i] = shown(setting, item)
 		}
 		return strings.Join(items, ", ")
 	case []any:
 		items := make([]string, len(v))
 		for i, item := range v {
-			items[i] = shown(item)
+			items[i] = shown(setting, item)
 		}
 		return strings.Join(items, ", ")
 	case map[string]any:

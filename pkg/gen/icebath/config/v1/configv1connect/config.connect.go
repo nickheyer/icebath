@@ -30,6 +30,8 @@ const (
 	ConfigServiceGetProcedure = "/icebath.config.v1.ConfigService/Get"
 	// ConfigServiceSetProcedure is the procedure name of the ConfigService's Set RPC.
 	ConfigServiceSetProcedure = "/icebath.config.v1.ConfigService/Set"
+	// ConfigServiceOptionsProcedure is the procedure name of the ConfigService's Options RPC.
+	ConfigServiceOptionsProcedure = "/icebath.config.v1.ConfigService/Options"
 	// ConfigServiceValueProcedure is the procedure name of the ConfigService's Value RPC.
 	ConfigServiceValueProcedure = "/icebath.config.v1.ConfigService/Value"
 	// ConfigServicePutProcedure is the procedure name of the ConfigService's Put RPC.
@@ -72,6 +74,13 @@ var (
 			StreamType: connect.StreamTypeUnary,
 			Schema:     v1.File_icebath_config_v1_config_proto.Services().ByName("ConfigService").Methods().ByName("Set"),
 			Procedure:  ConfigServiceSetProcedure,
+		}
+	})
+	configServiceOptionsSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_config_v1_config_proto.Services().ByName("ConfigService").Methods().ByName("Options"),
+			Procedure:  ConfigServiceOptionsProcedure,
 		}
 	})
 	configServiceValueSpec = sync.OnceValue(func() connect.Spec {
@@ -151,6 +160,9 @@ type ConfigServiceClient interface {
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
 	Get(context.Context, *v1.GetRequest) (*v1.GetResponse, error)
 	Set(context.Context, *v1.SetRequest) (*v1.SetResponse, error)
+	// Lists the choices for a setting or for a picker kind: the values the setting holds that nothing else lists, the options the
+	// setting declares, and the choices of the feature that owns the picker kind.
+	Options(context.Context, *v1.OptionsRequest) (*v1.OptionsResponse, error)
 	// Resolved value of a setting key, an arbitrary config key, or a profile environment variable.
 	Value(context.Context, *v1.ValueRequest) (*v1.ValueResponse, error)
 	// Saves a CLI-provided value to a setting, or to the profile .env file if the key matches an environment variable name.
@@ -203,6 +215,9 @@ type ConfigServiceHandler interface {
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
 	Get(context.Context, *v1.GetRequest) (*v1.GetResponse, error)
 	Set(context.Context, *v1.SetRequest) (*v1.SetResponse, error)
+	// Lists the choices for a setting or for a picker kind: the values the setting holds that nothing else lists, the options the
+	// setting declares, and the choices of the feature that owns the picker kind.
+	Options(context.Context, *v1.OptionsRequest) (*v1.OptionsResponse, error)
 	// Resolved value of a setting key, an arbitrary config key, or a profile environment variable.
 	Value(context.Context, *v1.ValueRequest) (*v1.ValueResponse, error)
 	// Saves a CLI-provided value to a setting, or to the profile .env file if the key matches an environment variable name.
@@ -232,6 +247,7 @@ func RegisterConfigServiceHandler(server *connect.Server, svc ConfigServiceHandl
 		connect.Method{Spec: configServiceListSpec(), Handler: adapter.list},
 		connect.Method{Spec: configServiceGetSpec(), Handler: adapter.get},
 		connect.Method{Spec: configServiceSetSpec(), Handler: adapter.set},
+		connect.Method{Spec: configServiceOptionsSpec(), Handler: adapter.options},
 		connect.Method{Spec: configServiceValueSpec(), Handler: adapter.value},
 		connect.Method{Spec: configServicePutSpec(), Handler: adapter.put},
 		connect.Method{Spec: configServiceUnsetSpec(), Handler: adapter.unset},
@@ -273,6 +289,10 @@ func (UnimplementedConfigServiceHandler) Get(context.Context, *v1.GetRequest) (*
 
 func (UnimplementedConfigServiceHandler) Set(context.Context, *v1.SetRequest) (*v1.SetResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.config.v1.ConfigService.Set is not implemented")
+}
+
+func (UnimplementedConfigServiceHandler) Options(context.Context, *v1.OptionsRequest) (*v1.OptionsResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.config.v1.ConfigService.Options is not implemented")
 }
 
 func (UnimplementedConfigServiceHandler) Value(context.Context, *v1.ValueRequest) (*v1.ValueResponse, error) {
@@ -338,6 +358,14 @@ func (c *configServiceClient) Get(ctx context.Context, req *v1.GetRequest) (*v1.
 func (c *configServiceClient) Set(ctx context.Context, req *v1.SetRequest) (*v1.SetResponse, error) {
 	var res v1.SetResponse
 	if err := c.client.CallUnary(ctx, configServiceSetSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *configServiceClient) Options(ctx context.Context, req *v1.OptionsRequest) (*v1.OptionsResponse, error) {
+	var res v1.OptionsResponse
+	if err := c.client.CallUnary(ctx, configServiceOptionsSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -455,6 +483,18 @@ func (h configServiceHandler) set(ctx context.Context, _ connect.Spec, stream co
 		return err
 	}
 	res, err := h.svc.Set(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h configServiceHandler) options(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.OptionsRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Options(ctx, &req)
 	if err != nil {
 		return err
 	}

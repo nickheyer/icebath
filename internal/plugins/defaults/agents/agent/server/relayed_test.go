@@ -48,7 +48,7 @@ func (b botLimits) Allows(_ context.Context, _ *config.Config, _ string, author 
 func TestRelayedCommandsRunOnlyWhatBotsMay(t *testing.T) {
 	commands := slash.New()
 	agent, cfg, _, _, id := chattingWith(t, commands)
-	agentslash.Register(&commands.Registry, agent)
+	agentslash.Register(&commands.Registry, agent, nil)
 	ran := new(atomic.Int32)
 	commands.Registry.Register(setupCommand{ran: ran})
 	host := runs.New(cfg, nil, &sessions.Registry{}, nil)
@@ -97,7 +97,7 @@ func TestRelayedCommandsRunOnlyWhatBotsMay(t *testing.T) {
 func TestOnlySomeoneThereAnswersAnApprovalPrompt(t *testing.T) {
 	commands := slash.New()
 	agent, cfg, _, _, id := chattingWith(t, commands)
-	agentslash.Register(&commands.Registry, agent)
+	agentslash.Register(&commands.Registry, agent, nil)
 	host := runs.New(cfg, nil, &sessions.Registry{}, nil)
 	t.Cleanup(func() { host.Close() })
 	host.Register(botLimits{teammate: []string{"approve"}})

@@ -13,7 +13,9 @@ import (
 	meetconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/googlemeet/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/googlemeet/meet"
 	"github.com/nickheyer/icebath/v2/internal/runner"
+	"github.com/nickheyer/icebath/v2/internal/server"
 	"github.com/nickheyer/icebath/v2/internal/slash"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -136,6 +138,14 @@ func Run(ctx context.Context, calls *meet.Meet, profile *config.Config, line, pl
 		}
 		return strings.Join(lines, "\n"), nil
 	case "signin":
+		// Signing in lets the meeting bot join calls as the Google account, so it is refused to a sender who may not lower a
+		// protection (tools.GuardOf), and held for a client run through MeetService.Command as MeetService.SignIn holds it.
+		if why := tools.GuardOf(ctx); why != "" {
+			return "", errors.New("Signing in lets the meeting bot join calls as your Google account, so it was not started. " + why)
+		}
+		if err := server.Demand(ctx, server.CanLower, "/meet signin"); err != nil {
+			return "", err
+		}
 		if err := calls.SignIn(ctx, profile); err != nil {
 			return "", err
 		}

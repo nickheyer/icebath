@@ -15,10 +15,56 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/hooks"
 	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
+	"github.com/nickheyer/icebath/v2/internal/server"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
+
+// questionKinds returns the server-to-client request kinds required to answer questions.
+func questionKinds(questions []tools.Question) []string {
+	for _, q := range questions {
+		if q.Secret {
+			return []string{server.RequestClarify, server.RequestSecret}
+		}
+	}
+	return []string{server.RequestClarify}
+}
+
+// protoQuestionKinds returns the server-to-client request kinds required to answer set.
+func protoQuestionKinds(set *agentv1.Questions) []string {
+	for _, q := range set.GetQuestions() {
+		if q.GetSecret() {
+			return []string{server.RequestClarify, server.RequestSecret}
+		}
+	}
+	return []string{server.RequestClarify}
+}
+
+// undeliverableQuestionNotice explains why a question batch could not be shown to any attached watcher.
+func undeliverableQuestionNotice(kinds []string) string {
+	if slices.Contains(kinds, server.RequestSecret) {
+		return "No connected client can answer secret input prompts for this session, so the question was not shown."
+	}
+	return "No connected client can answer clarification questions for this session, so the question was not shown."
+}
+
+// withdrawUndeliverableQuestionsLocked resolves r.questions as tools.Undelivered when no remaining watcher can answer it. Requires r.mu.
+func (a *Agent) withdrawUndeliverableQuestionsLocked(r *run) {
+	if r.questions == nil || r.picked != nil || r.settled == nil {
+		return
+	}
+	kinds := protoQuestionKinds(r.questions)
+	if a.canAnswerLocked(r, kinds...) {
+		return
+	}
+	r.undelivered = undeliverableQuestionNotice(kinds)
+	select {
+	case r.settled <- tools.Undelivered:
+	default:
+	}
+	r.unask()
+}
 
 // clarify prompts the user via the Watch stream and waits up to the configured ClarifyTimeout.
 func (a *Agent) clarify(ctx context.Context, r *run, questions []tools.Question) (tools.Reply, error) {
@@ -73,6 +119,15 @@ func (a *Agent) questioned(ctx context.Context, r *run, questions []tools.Questi
 		case <-freed:
 		}
 		r.mu.Lock()
+	}
+	kinds := questionKinds(questions)
+	if !a.canAnswerLocked(r, kinds...) {
+		r.mu.Unlock()
+		return tools.Reply{
+			Outcome: tools.Undelivered,
+			Answers: map[string][]string{},
+			Notice:  undeliverableQuestionNotice(kinds),
+		}, nil
 	}
 	// Replace any pending command or clarify prompt, resolving it as canceled.
 	if r.questions != nil && r.picked == nil && r.settled != nil {

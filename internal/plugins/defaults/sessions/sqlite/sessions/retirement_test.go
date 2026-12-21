@@ -871,7 +871,7 @@ func TestEveryDeletePublishesTheWholeFence(t *testing.T) {
 			return answeredIDs(out)
 		}},
 		{name: "empty session sweep", prepare: func(t *testing.T, st *store, id string) {
-			fencedExec(t, st, `UPDATE sessions SET surface = ?, started_at = ?, ended_at = ? WHERE id = ?`, ghostSurface, now()-3*86400,
+			fencedExec(t, st, `UPDATE sessions SET surface = ?, started_at = ?, ended_at = ? WHERE id = ?`, "tui", now()-3*86400,
 				now()-2*86400, id)
 		}, remove: func(t *testing.T, st *store, _ authority.Epoch, id string) []string {
 			found, err := st.sweepEmpty(t.Context(), "", false)

@@ -34,6 +34,13 @@ type Prompter struct {
 	Show func(link, code string)
 	// Opens a URL in the local browser.
 	Open func(link string) error
+	// Listening is told the loopback address where the flow awaits the browser's return, and an empty address once it stops. A flow
+	// calls it when its link may leave that address out. Nil when nobody asks.
+	Listening func(redirect string)
+	// Opened is told of each callback listener the flow opens through Listen or ListenOn, the listener an address the user pastes
+	// goes to: the flow's own, found by what it is and never by the address it listens at, which another sign-in can hold too. Nil
+	// when nobody asks.
+	Opened func(back *Callback)
 	// Whether the flow may open a browser automatically.
 	Browser bool
 	// Step timeout override; zero uses the flow default.
@@ -85,6 +92,8 @@ type SignIn struct {
 	About string
 	// Flow type selector for auth add --type (e.g., oauth or api-key).
 	Type string
+	// Name the flow is started by where several flows of one kind share a type. Empty starts it by its type, or its title without one.
+	Name string
 	Run  func(p *Prompter) (Signed, error)
 	// Additional provider specs that authenticate via this OAuth flow with preset options.
 	For map[string]map[string]string
@@ -98,6 +107,41 @@ type SignIn struct {
 	Elsewhere string
 	// Env vars shared with external tools, mapped to status descriptions for auth list.
 	Shared map[string]string
+}
+
+// SignerIn is implemented by a credential source whose provider kind has sign-in flows.
+type SignerIn interface {
+	// SignIns returns the sign-in flows of the provider kind.
+	SignIns() []SignIn
+}
+
+// ProfileSignerIn is implemented by a credential source whose sign-in flows differ from profile to profile, such as the flows the
+// extensions of a profile bring.
+type ProfileSignerIn interface {
+	// SignInsIn returns the sign-in flows the profile of cfg has from this source.
+	SignInsIn(ctx context.Context, cfg *config.Config) []SignIn
+}
+
+// SignIns collects the sign-in flows every profile has, from every credential source that has some, in registration order.
+func (r *Registry) SignIns() []SignIn {
+	var ways []SignIn
+	for _, registrant := range r.root().registrants {
+		if signer, ok := registrant.(SignerIn); ok {
+			ways = append(ways, signer.SignIns()...)
+		}
+	}
+	return ways
+}
+
+// SignInsIn collects the sign-in flows of the profile of cfg: the ones every profile has, then the ones that profile alone has.
+func (r *Registry) SignInsIn(ctx context.Context, cfg *config.Config) []SignIn {
+	ways := r.SignIns()
+	for _, registrant := range r.root().registrants {
+		if signer, ok := registrant.(ProfileSignerIn); ok {
+			ways = append(ways, signer.SignInsIn(ctx, cfg)...)
+		}
+	}
+	return ways
 }
 
 // Standard sign-in type names accepted by auth add --type.
@@ -160,9 +204,20 @@ type Callback struct {
 	Redirect string
 	listener net.Listener
 	server   *http.Server
-	once     sync.Once
 	answer   chan url.Values
+	// mu guards the fields below. An answer is taken under mu (take), and put on answer before mu is let go.
+	mu sync.Mutex
+	// closed is set by the end of the wait (settle) and by Close, so that neither a pasted address nor the browser's return that comes
+	// afterwards is taken for nobody.
+	closed bool
+	// taken is set once the browser's return or a pasted address answered the flow, so a later paste is told the flow has its answer,
+	// and cleared when a cancelled flow drops the answer it had not received (settle). refused says that answer carries the provider's
+	// error, so a browser that comes back afterwards is shown the sign-in failed, whatever it carries itself.
+	taken, refused bool
 }
+
+// leastWait is the shortest wait for the browser a callback listener holds, whatever wait its flow asks for (Wait).
+var leastWait = 5 * time.Second
 
 // Listen starts an HTTP callback server on host:port and path, using busy as the error code if the port is unavailable.
 func Listen(host string, port int, path, name, busy string) (*Callback, error) {
@@ -172,6 +227,26 @@ func Listen(host string, port int, path, name, busy string) (*Callback, error) {
 	}
 	c.Redirect = fmt.Sprintf("http://localhost:%d%s", c.listener.Addr().(*net.TCPAddr).Port, path)
 	return c, nil
+}
+
+// Listen starts the flow's callback server as the package's Listen does, and tells Opened of it, so that an address the user pastes
+// reaches this listener. A flow whose browser may come back to a listener opens it here.
+func (p *Prompter) Listen(host string, port int, path, name, busy string) (*Callback, error) {
+	return p.opened(Listen(host, port, path, name, busy))
+}
+
+// ListenOn starts the flow's callback listener at redirect as the package's ListenOn does, and tells Opened of it, so that an address
+// the user pastes reaches this listener.
+func (p *Prompter) ListenOn(redirect, name, busy, certs string) (*Callback, error) {
+	return p.opened(ListenOn(redirect, name, busy, certs))
+}
+
+// opened tells Opened of back, a listener the flow just opened, and hands back what opening it returned.
+func (p *Prompter) opened(back *Callback, err error) (*Callback, error) {
+	if err == nil && p.Opened != nil {
+		p.Opened(back)
+	}
+	return back, err
 }
 
 // listen starts the local callback server, optionally over TLS.
@@ -188,13 +263,23 @@ func listen(host string, port int, path, name, busy string, secure *tls.Config) 
 			return
 		}
 		query := r.URL.Query()
+		// The browser's return answers the flow only while its wait goes on, as a pasted address does (Deliver): one that comes as the
+		// wait ends, the request already on its way, is not taken, so taken never says the flow has an answer it did not use. The page
+		// says what the flow goes on with, this answer or one taken before: the provider's error, or a code; once the wait ended with
+		// none, or the flow was cancelled (settle), it says the sign-in stopped waiting.
+		c.mu.Lock()
+		c.take(query)
+		answered, refused := c.taken, c.refused
+		c.mu.Unlock()
 		page := "<h1>You are signed in to %s.</h1>You can close this tab and return to icebath."
-		if query.Get("error") != "" {
+		switch {
+		case !answered:
+			page = "<h1>The sign-in to %s is no longer waiting for the browser.</h1>Close this tab and return to icebath for details."
+		case refused:
 			page = "<h1>Sign-in to %s failed.</h1>Close this tab and return to icebath for details."
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		fmt.Fprintf(w, "<html><body>"+page+"</body></html>", html.EscapeString(name))
-		c.once.Do(func() { c.answer <- query })
 	})}
 	served := listener
 	if secure != nil {
@@ -209,14 +294,21 @@ func listen(host string, port int, path, name, busy string, secure *tls.Config) 
 // Wait blocks until the browser redirects back, timeout elapses, or ctx is canceled, and validates state and code.
 func (c *Callback) Wait(ctx context.Context, timeout time.Duration, state, provider string) (string, error) {
 	defer c.Close()
-	timer := time.NewTimer(max(timeout, 5*time.Second))
+	timer := time.NewTimer(max(timeout, leastWait))
 	defer timer.Stop()
 	var query url.Values
 	select {
 	case <-ctx.Done():
+		// A cancelled flow goes on with nothing, not even an answer taken as it was cancelled.
+		c.settle(false)
 		return "", errors.Join(ErrCancelled, ctx.Err())
 	case <-timer.C:
-		return "", Failed(provider, "callback_timeout", "Sign-in timed out waiting for the browser callback. Try again.", false, nil)
+		// An answer taken as the wait ran out is the flow's answer, so the flow goes on with it rather than time out after a paste or the
+		// browser's return was told it was taken.
+		var ok bool
+		if query, ok = c.settle(true); !ok {
+			return "", Failed(provider, "callback_timeout", "Sign-in timed out waiting for the browser callback. Try again.", false, nil)
+		}
 	case query = <-c.answer:
 	}
 	if failure := query.Get("error"); failure != "" {
@@ -234,8 +326,45 @@ func (c *Callback) Wait(ctx context.Context, timeout time.Duration, state, provi
 	return code, nil
 }
 
-// Close shuts down the callback server.
+// settle ends the wait for an answer: from now on neither the browser's return nor a pasted address is taken. Whoever takes an answer
+// does so under mu while the wait goes on, and puts it on answer before letting go of mu, so once settle holds mu, an answer taken
+// before, which the wait has not received, is waiting there. With use, as the wait runs out, settle hands that answer back for the flow
+// to go on with. Without, as the flow is cancelled, the answer is dropped and the flow has none: a paste or the browser's return that
+// comes afterwards is told the sign-in stopped waiting, never that it has its answer.
+func (c *Callback) settle(use bool) (url.Values, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.closed = true
+	select {
+	case query := <-c.answer:
+		if use {
+			return query, true
+		}
+		c.taken = false
+	default:
+	}
+	return nil, false
+}
+
+// take makes values the flow's answer while its wait goes on and nothing answered it yet, and reports whether it did. c.mu is held, so
+// the answer is on answer before the lock is let go. Nothing is taken once the flow has an answer or its wait ended, so answer holds
+// one answer at most and the send never blocks.
+func (c *Callback) take(values url.Values) bool {
+	if c.closed || c.taken {
+		return false
+	}
+	c.taken, c.refused = true, values.Get("error") != ""
+	c.answer <- values
+	return true
+}
+
+// Close shuts down the callback server. The port is free once it returns: the listener is closed here, since the server closes only a
+// listener it has begun serving, which it may not have yet.
 func (c *Callback) Close() {
+	c.mu.Lock()
+	c.closed = true
+	c.mu.Unlock()
+	c.listener.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	c.server.Shutdown(ctx)

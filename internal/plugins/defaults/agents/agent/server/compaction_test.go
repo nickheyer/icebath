@@ -156,7 +156,7 @@ func waitForPendingPrompt(t *testing.T, a *Agent, session string) string {
 
 // TestHelloReplayFollowsCompaction verifies that Greet replays events and open requests across an in-profile compaction continuation.
 func TestHelloReplayFollowsCompaction(t *testing.T) {
-	t.Setenv("ICEBATH_TUI_NO_CONFIRM", "")
+	t.Setenv("ICEBATH_NO_CONFIRM", "")
 	t.Setenv("ICEBATH_YOLO_MODE", "")
 	w := newWindowRig(t)
 	ctx := t.Context()
@@ -228,7 +228,7 @@ func TestHelloReplayFollowsCompaction(t *testing.T) {
 
 // TestApproveFollowsCompactedLeasePrompt verifies that Agent.Approve and Chats.ObserveCard resolve against the run's compacted session.
 func TestApproveFollowsCompactedLeasePrompt(t *testing.T) {
-	t.Setenv("ICEBATH_TUI_NO_CONFIRM", "")
+	t.Setenv("ICEBATH_NO_CONFIRM", "")
 	t.Setenv("ICEBATH_YOLO_MODE", "")
 	w := newWindowRig(t)
 	ctx := t.Context()

@@ -25,12 +25,13 @@ const (
 // printed returns the global CLI session formatting section.
 func printed() config.Section {
 	return config.Section{
-		Key:    PrintedKey,
-		Global: true,
-		Title:  "Command line sessions",
-		About:  "Reply markup and transcript layout",
-		Group:  config.GroupApp,
-		Order:  29,
+		Key:     PrintedKey,
+		Global:  true,
+		Title:   "Command line sessions",
+		About:   "Reply markup and transcript layout",
+		Group:   config.GroupApp,
+		Order:   29,
+		Clients: []string{config.ClientCLI},
 		Settings: []config.Setting{
 			{Key: Markup, Title: "Reply markup", About: "How to display Markdown in command line replies.",
 				Help:    "Piped or redirected output always preserves the original Markdown.",

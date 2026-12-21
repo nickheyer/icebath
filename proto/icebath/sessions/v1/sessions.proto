@@ -3,6 +3,7 @@ syntax = "proto3";
 package icebath.sessions.v1;
 
 import "google/protobuf/timestamp.proto";
+import "icebath/tools/v1/tools.proto";
 
 service SessionService {
   rpc Create(CreateRequest) returns (CreateResponse);
@@ -225,10 +226,16 @@ message ToolCall {
   repeated ToolLabel labels = 6;
 }
 
+// Execution origin for a labeled tool.
+enum ToolOrigin {
+  TOOL_ORIGIN_UNSPECIFIED = 0;
+  TOOL_ORIGIN_BUILTIN = 1;
+  TOOL_ORIGIN_MCP = 2;
+  TOOL_ORIGIN_EXTENSION = 3;
+}
+
 // Readable description of one tool call, so clients never parse tool names themselves.
 message ToolLabel {
-  // Where the call runs: "connector", "mcp", or "tool".
-  string kind = 1;
   // App, server, or tool title, and the action taken on it (empty when the title says it all).
   string app = 2;
   string action = 3;
@@ -239,6 +246,22 @@ message ToolLabel {
   string name = 6;
   // Short preview of the arguments, such as a path or a query.
   string preview = 7;
+  // Execution origin for the call.
+  ToolOrigin origin = 8;
+  // Semantic icon identifier for the call.
+  icebath.tools.v1.ToolIcon icon = 9;
+  // Short display badge text (such as an extension or server tag), or empty.
+  string badge = 10;
+  // Renderer family for the call.
+  icebath.tools.v1.ToolViewKind view_kind = 11;
+  // Renderer subtype or hint paired with view_kind, or empty.
+  string view_hint = 12;
+  // Logical group label (such as the MCP server or extension name), or empty.
+  string group = 13;
+  // True if the call's result is the session's whole task list.
+  bool carries_tasks = 14;
+  // True if clients should render only the latest call rather than full history.
+  bool latest_only = 15;
 }
 
 message Message {
@@ -264,7 +287,8 @@ message Message {
   bool compacted = 15;
   // True if this message is a compaction summary.
   bool summary = 16;
-  // Display mode override (e.g., "hidden", "steer"), or empty for normal rendering.
+  // Display mode override (e.g., "hidden", "steer", "extension_card"), or empty for normal rendering.
+  // When display is "extension_card", shown holds a JSON object with "extension", "title", "id", "text", "directive", and "attrs" fields (with "text" as the plain-text fallback).
   string display = 17;
   // Exact text sent to the model when different from text.
   string sent = 18;

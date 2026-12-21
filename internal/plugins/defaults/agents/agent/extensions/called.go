@@ -1,9 +1,11 @@
 package extensions
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -42,12 +44,17 @@ func methodFaults(spec proto.Message) []string {
 // Kinds lets an extension register methods for clients to call.
 func (answers) Kinds() []extensions.Kind { return []extensions.Kind{methodKind} }
 
-// Methods lists the methods the profile's running extensions registered, by extension and then by name. A registration whose key
-// is not a method name is left out, so every listed method can be called.
-func (a answers) Methods(cfg *config.Config) []*agentv1.ExtensionMethod {
+// Methods waits for the profile's enabled extensions that are still starting, then lists the methods they registered by extension
+// and by name. A registration with a key that is not a method name is left out, so every listed method can be called.
+func (a answers) Methods(ctx context.Context, cfg *config.Config) []*agentv1.ExtensionMethod {
+	return methodsOf(a.host.Settled(ctx, cfg))
+}
+
+// methodsOf collects and sorts valid extension methods registered by guests.
+func methodsOf(guests []*extensions.Guest) []*agentv1.ExtensionMethod {
 	var out []*agentv1.ExtensionMethod
 	named := methodName()
-	for _, guest := range a.host.Running(cfg.Profile()) {
+	for _, guest := range guests {
 		e := guest.Extension()
 		for _, item := range extensions.Specs[agentv1.Method](guest) {
 			if named.MatchString(item.Key) {
@@ -55,11 +62,53 @@ func (a answers) Methods(cfg *config.Config) []*agentv1.ExtensionMethod {
 			}
 		}
 	}
+	slices.SortFunc(out, func(x, y *agentv1.ExtensionMethod) int {
+		return cmp.Or(cmp.Compare(x.GetExtension(), y.GetExtension()), cmp.Compare(x.GetName(), y.GetName()))
+	})
 	return out
 }
 
-// Call runs one method of a running extension and returns the JSON value it answered. An extension that is not running and a
-// method it never registered answer not found, so a client can tell a missing method from one that failed.
+// methodsDigest summarizes the registered methods for running guests in profile to detect method changes.
+func (a answers) methodsDigest(profile string) string {
+	listed := methodsOf(a.host.Running(profile))
+	var out strings.Builder
+	for _, m := range listed {
+		out.WriteString(m.GetExtension())
+		out.WriteByte(0)
+		out.WriteString(m.GetTitle())
+		out.WriteByte(0)
+		out.WriteString(m.GetName())
+		out.WriteByte(0)
+		out.WriteString(m.GetAbout())
+		out.WriteByte('\n')
+	}
+	return out.String()
+}
+
+// Watch calls fn with a profile name whenever that profile's extensions change the methods they registered, and with an empty name
+// when any profile's extensions may have. It returns the function that stops the calls.
+func (a answers) Watch(fn func(profile string)) (stop func()) {
+	var mu sync.Mutex
+	seen := map[string]string{}
+	return a.host.Listen(func(profile string) {
+		if profile == "" {
+			fn("")
+			return
+		}
+		digest := a.methodsDigest(profile)
+		mu.Lock()
+		prev, ok := seen[profile]
+		changed := !ok || prev != digest
+		seen[profile] = digest
+		mu.Unlock()
+		if changed {
+			fn(profile)
+		}
+	})
+}
+
+// Call runs one method on an enabled extension (starting the extension if needed) and returns the JSON value it answered.
+// Missing extensions or methods answer not found, and disabled or failed extensions answer unavailable.
 func (a answers) Call(ctx context.Context, cfg *config.Config, extension, method, session string, params *structpb.Struct) (*structpb.Value, error) {
 	extension, method = strings.TrimSpace(extension), strings.TrimSpace(method)
 	switch {
@@ -70,7 +119,14 @@ func (a answers) Call(ctx context.Context, cfg *config.Config, extension, method
 	}
 	guest, ok := a.host.Runs(cfg.Profile(), extension)
 	if !ok {
-		return nil, connect.NewError(connect.CodeNotFound, "Extension "+extension+" is not running in this profile, so it has no methods to call.")
+		if _, found := a.host.Extension(cfg, extension); !found {
+			return nil, connect.NewError(connect.CodeNotFound, "Extension "+extension+" is not installed in this profile.")
+		}
+		var err error
+		guest, err = a.host.Up(cfg, extension)
+		if err != nil {
+			return nil, connect.NewError(connect.CodeUnavailable, err.Error())
+		}
 	}
 	registered := false
 	for _, item := range extensions.Specs[agentv1.Method](guest) {
@@ -79,8 +135,9 @@ func (a answers) Call(ctx context.Context, cfg *config.Config, extension, method
 	if !registered {
 		return nil, connect.NewError(connect.CodeNotFound, "Extension "+guest.Extension().Title()+" has no method named "+method+".")
 	}
+	ctx = extensions.ForSession(ctx, session)
 	var result agentv1.MethodResult
-	err := guest.Ask(ctx, methodKind.Name(), method, &agentv1.MethodCall{SessionId: session, Params: params}, &result, methodLimit)
+	err := guest.Call(ctx, methodKind.Name(), method, &agentv1.MethodCall{SessionId: session, Params: params}, &result, methodLimit)
 	if err != nil {
 		answered, wired := errors.AsType[*wire.Error](err)
 		switch {
@@ -92,6 +149,8 @@ func (a answers) Call(ctx context.Context, cfg *config.Config, extension, method
 			return nil, connect.NewError(connect.CodeUnavailable, err.Error())
 		case wired && answered.Code == protocolv1.Code_CODE_LIMITED:
 			return nil, connect.NewError(connect.CodeResourceExhausted, err.Error())
+		case wired && answered.Code == protocolv1.Code_CODE_FAILED:
+			return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
 		}
 		return nil, connect.NewError(connect.CodeUnknown, err.Error())
 	}

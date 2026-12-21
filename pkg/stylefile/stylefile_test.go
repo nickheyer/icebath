@@ -2,9 +2,12 @@ package stylefile
 
 import (
 	"errors"
+	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // Verify that custom glyphs, brand strings, and banner art parse with case-insensitive glyph names.
@@ -164,7 +167,7 @@ func TestAnEmptyStyleFileTakesTheFallbackName(t *testing.T) {
 	}
 }
 
-// Verify #rrggbb parsing with and without a leading # and rejection of invalid colors.
+// Verify #rrggbb parsing, lowercase Hex formatting, and rejection of invalid colors.
 func TestColorReadsRRGGBB(t *testing.T) {
 	for text, want := range map[string]RGB{"#a0B0c0": {0xa0, 0xb0, 0xc0}, "010203": {0x01, 0x02, 0x03}, " #ffffff ": {0xff, 0xff, 0xff}} {
 		if got, ok := Color(text); !ok || got != want {
@@ -174,6 +177,20 @@ func TestColorReadsRRGGBB(t *testing.T) {
 	for _, text := range []string{"", "#", "#12345", "#1234567", "#12345g", "red", "0x1234"} {
 		if got, ok := Color(text); ok {
 			t.Errorf("%q read as the color %v", text, got)
+		}
+	}
+	for color, want := range map[RGB]string{
+		{0x00, 0x00, 0x00}: "#000000",
+		{0x05, 0x07, 0x0a}: "#05070a",
+		{0xa0, 0xb0, 0xc0}: "#a0b0c0",
+		{0xff, 0xff, 0xff}: "#ffffff",
+	} {
+		got := color.Hex()
+		if got != want {
+			t.Errorf("%v.Hex() = %q, want %q", color, got, want)
+		}
+		if parsed, ok := Color(got); !ok || parsed != color {
+			t.Errorf("Color(%q) = (%v, %v), want (%v, true)", got, parsed, ok, color)
 		}
 	}
 }
@@ -197,5 +214,178 @@ func TestTheFormatListsAgree(t *testing.T) {
 	}
 	if Fold(" Heavy_Tick ") != "heavytick" {
 		t.Errorf("Heavy_Tick folds to %s", Fold(" Heavy_Tick "))
+	}
+}
+
+// Verify built-in style catalog ordering, palette completeness, lookup normalization, and deep-clone isolation.
+func TestBuiltinsAndBuiltinSpec(t *testing.T) {
+	specs := Builtins()
+	names := make([]string, len(specs))
+	for i, spec := range specs {
+		names[i] = spec.Name
+	}
+	wantNames := []string{"blackwall", "contrast", "cyberpunk", "dracula", "light", "plain", "taro"}
+	if !slices.Equal(names, wantNames) {
+		t.Fatalf("Builtins() names = %v, want %v", names, wantNames)
+	}
+	if !slices.Equal(Builtin(), names) {
+		t.Fatalf("Builtin() = %v, want %v", Builtin(), names)
+	}
+	allParts := Parts()
+	for _, spec := range specs {
+		if spec.About == "" {
+			t.Errorf("built-in style %q has empty About", spec.Name)
+		}
+		looked, ok := BuiltinSpec(spec.Name)
+		if !ok {
+			t.Fatalf("BuiltinSpec(%q) returned false", spec.Name)
+		}
+		if looked.Name != spec.Name || looked.About != spec.About || looked.Plain != spec.Plain ||
+			!maps.Equal(looked.Colors, spec.Colors) || !slices.Equal(looked.Ring, spec.Ring) {
+			t.Errorf("BuiltinSpec(%q) = %+v, want %+v", spec.Name, looked, spec)
+		}
+		if spec.Name == "plain" {
+			if !spec.Plain || spec.Colors != nil || spec.Ring != nil {
+				t.Errorf("plain spec = %+v, want Plain=true, Colors=nil, Ring=nil", spec)
+			}
+			continue
+		}
+		if spec.Plain {
+			t.Errorf("built-in style %q unexpectedly sets Plain=true", spec.Name)
+		}
+		if len(spec.Colors) != len(allParts) {
+			t.Errorf("built-in style %q has %d colors, want %d", spec.Name, len(spec.Colors), len(allParts))
+		}
+		for _, part := range allParts {
+			if _, present := spec.Colors[part]; !present {
+				t.Errorf("built-in style %q is missing color part %q", spec.Name, part)
+			}
+		}
+		if len(spec.Ring) == 0 {
+			t.Errorf("built-in style %q has empty Ring", spec.Name)
+		}
+	}
+	if spec, ok := BuiltinSpec(" Taro "); !ok || spec.Name != "taro" || spec.Colors["accent"].Hex() != "#ffc857" {
+		t.Errorf("BuiltinSpec(\" Taro \") = (%+v, %v), want taro with accent #ffc857", spec, ok)
+	}
+	for _, unknown := range []string{"", "unknown", "nord"} {
+		if spec, ok := BuiltinSpec(unknown); ok || spec.Name != "" {
+			t.Errorf("BuiltinSpec(%q) = (%+v, %v), want empty false", unknown, spec, ok)
+		}
+	}
+	// Mutating returned specs must not mutate the built-in catalog.
+	bw, _ := BuiltinSpec("blackwall")
+	bw.Colors["accent"] = RGB{0x01, 0x02, 0x03}
+	bw.Ring[0] = RGB{0x04, 0x05, 0x06}
+	specs[0].Colors["bg"] = RGB{0x07, 0x08, 0x09}
+	specs[0].Ring[0] = RGB{0x0a, 0x0b, 0x0c}
+	fresh, _ := BuiltinSpec("blackwall")
+	if fresh.Colors["bg"].Hex() != "#05070a" || fresh.Colors["accent"].Hex() != "#e3122b" || fresh.Ring[0].Hex() != "#3b5169" {
+		t.Errorf("built-in blackwall was mutated to bg=%s accent=%s ring=%s", fresh.Colors["bg"].Hex(), fresh.Colors["accent"].Hex(), fresh.Ring[0].Hex())
+	}
+}
+
+// Verify that File.Resolve overlays base colors, preserves Plain, overrides Ring when non-empty, and isolates mutations.
+func TestFileResolve(t *testing.T) {
+	bw, _ := BuiltinSpec(DefaultName)
+	taro, _ := BuiltinSpec("taro")
+
+	def := (File{}).Resolve()
+	if def.Plain || !maps.Equal(def.Colors, bw.Colors) || !slices.Equal(def.Ring, bw.Ring) {
+		t.Errorf("(File{}).Resolve() = %+v, want default blackwall", def)
+	}
+
+	overlaid, err := Parse("frost", []byte("base: taro\ncolors:\n  accent: \"#112233\"\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := overlaid.Resolve()
+	wantColors := maps.Clone(taro.Colors)
+	wantColors["accent"] = RGB{0x11, 0x22, 0x33}
+	if got.Plain || !maps.Equal(got.Colors, wantColors) || !slices.Equal(got.Ring, taro.Ring) {
+		t.Errorf("overlaid.Resolve() = %+v, want taro with accent #112233", got)
+	}
+
+	ringed, err := Parse("ringed", []byte("base: taro\ncolors:\n  ring: [\"#010203\", \"#040506\"]\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotRing := ringed.Resolve()
+	wantRing := []RGB{{0x01, 0x02, 0x03}, {0x04, 0x05, 0x06}}
+	if gotRing.Plain || !maps.Equal(gotRing.Colors, taro.Colors) || !slices.Equal(gotRing.Ring, wantRing) {
+		t.Errorf("ringed.Resolve() = %+v, want ring %v", gotRing, wantRing)
+	}
+
+	plainFile, err := Parse("mono", []byte("base: plain\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotPlain := plainFile.Resolve()
+	if !gotPlain.Plain || gotPlain.Colors != nil || gotPlain.Ring != nil {
+		t.Errorf("plainFile.Resolve() = %+v, want Plain=true, Colors=nil, Ring=nil", gotPlain)
+	}
+
+	plainOverride, err := Parse("mono2", []byte("base: plain\ncolors:\n  accent: \"#ff8800\"\n  ring: [\"#00ff00\"]\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotPlainOverride := plainOverride.Resolve()
+	if !gotPlainOverride.Plain || !maps.Equal(gotPlainOverride.Colors, map[string]RGB{"accent": {0xff, 0x88, 0x00}}) ||
+		!slices.Equal(gotPlainOverride.Ring, []RGB{{0x00, 0xff, 0x00}}) {
+		t.Errorf("plainOverride.Resolve() = %+v, want Plain=true with accent #ff8800 and ring #00ff00", gotPlainOverride)
+	}
+
+	// Unknown base names on manually constructed File values fall back to DefaultName.
+	fallback := (File{Base: "nonexistent"}).Resolve()
+	if fallback.Plain || !maps.Equal(fallback.Colors, bw.Colors) || !slices.Equal(fallback.Ring, bw.Ring) {
+		t.Errorf("unknown base Resolve() = %+v, want default blackwall", fallback)
+	}
+
+	// Mutating resolved outputs must not mutate the source File or built-in catalog.
+	gotRing.Colors["accent"] = RGB{0xaa, 0xbb, 0xcc}
+	gotRing.Ring[0] = RGB{0xdd, 0xee, 0xff}
+	if ringed.Ring[0] != (RGB{0x01, 0x02, 0x03}) {
+		t.Errorf("mutating Resolved.Ring mutated File.Ring to %v", ringed.Ring)
+	}
+	freshTaro, _ := BuiltinSpec("taro")
+	if freshTaro.Colors["accent"] != taro.Colors["accent"] {
+		t.Errorf("mutating Resolved.Colors mutated built-in taro accent to %v", freshTaro.Colors["accent"])
+	}
+}
+
+// Verify that a mapping reached through << merges along many paths is expanded once, so a small file whose merges fan out at every
+// level parses at once instead of expanding every path to the innermost mapping, and still gives the merged colors and their order.
+func TestMergesThatFanOutParseOnce(t *testing.T) {
+	var data strings.Builder
+	data.WriteString("level0: &level0 {accent: \"#102030\", surface: \"#405060\"}\n")
+	const levels, fan = 14, 9
+	for i := 1; i <= levels; i++ {
+		refs := make([]string, fan)
+		for j := range refs {
+			refs[j] = "*level" + strconv.Itoa(i-1)
+		}
+		data.WriteString("level" + strconv.Itoa(i) + ": &level" + strconv.Itoa(i) + " {<<: [" + strings.Join(refs, ", ") + "]}\n")
+	}
+	data.WriteString("colors: {<<: *level" + strconv.Itoa(levels) + ", surface: \"#000001\"}\n")
+	type parsed struct {
+		file File
+		err  error
+	}
+	done := make(chan parsed, 1)
+	go func() {
+		file, err := Parse("fanned", []byte(data.String()))
+		done <- parsed{file, err}
+	}()
+	select {
+	case got := <-done:
+		if got.err != nil {
+			t.Fatal(got.err)
+		}
+		want := map[string]RGB{"accent": {0x10, 0x20, 0x30}, "surface": {0x00, 0x00, 0x01}}
+		if !maps.Equal(got.file.Colors, want) {
+			t.Errorf("colors %v, want %v", got.file.Colors, want)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatalf("a %d-byte style file whose merges fan out %d ways over %d levels did not parse within 10s", data.Len(), fan, levels)
 	}
 }

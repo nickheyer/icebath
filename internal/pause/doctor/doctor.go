@@ -2,10 +2,14 @@ package doctor
 
 import (
 	"context"
+	"errors"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/doctor"
 	"github.com/nickheyer/icebath/v2/internal/pause"
+	pauseconfig "github.com/nickheyer/icebath/v2/internal/pause/config"
+	"github.com/nickheyer/icebath/v2/internal/server"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -34,6 +38,9 @@ func (c checks) stop(_ context.Context, cfg *config.Config) ([]doctor.Finding, e
 			Detail: stop.Since(), Key: "stop:" + stop.Profile,
 			Fix: "Run /unpause when ready to resume held jobs, webhooks, and loops.",
 			Repair: func(ctx context.Context) (string, error) {
+				if err := lifting(ctx, cfg); err != nil {
+					return "", err
+				}
 				lifted, err := c.pause.Lift(ctx, scope)
 				still, held := c.pause.Paused(cfg.Profile())
 				return pause.Lifted(lifted, still, held), err
@@ -43,4 +50,17 @@ func (c checks) stop(_ context.Context, cfg *config.Config) ([]doctor.Finding, e
 		out = append(out, doctor.Finding{Status: doctor.Good, Text: "Nothing is paused"})
 	}
 	return out, nil
+}
+
+// lifting refuses lifting the emergency stop through /doctor fix and DoctorService.Run to whoever /unpause and PauseService.Unpause
+// refuse it: a sender who may not lower a protection (tools.GuardOf), a chat sender (tools.AuthorOf) while the profile keeps the stop
+// from chat apps, and a client the server holds to CanLower that nothing proves is the user, who waits for /confirm (server.Demand).
+func lifting(ctx context.Context, cfg *config.Config) error {
+	switch {
+	case tools.GuardOf(ctx) != "":
+		return errors.New("Lifting the emergency stop lowers a protection, so it was not done. " + tools.GuardOf(ctx))
+	case tools.AuthorOf(ctx) != (tools.Author{}) && !cfg.GetBool(pauseconfig.Chats):
+		return errors.New("Emergency stop cannot be used from chat in this profile. Run /unpause in the local app.")
+	}
+	return server.Demand(ctx, server.CanLower, "Lifting the emergency stop")
 }

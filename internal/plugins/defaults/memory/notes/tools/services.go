@@ -5,8 +5,10 @@ import (
 	"errors"
 	"maps"
 	"slices"
+	"strings"
 	"sync"
 
+	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/memory"
 	memoryconfig "github.com/nickheyer/icebath/v2/internal/memory/config"
 	"github.com/nickheyer/icebath/v2/internal/tools"
@@ -27,6 +29,46 @@ func (s *services) Prepare(env *tools.Env) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.profiles[env.Config.Profile()] = true
+}
+
+// Absent reports whether name, in any letter case, may be a tool, or with sets the toolset, of a memory service an extension offers cfg's
+// profile: Tools lists those only once a session of the profile has prepared its tools, so until then such a name is no mistake.
+func (s *services) Absent(cfg *config.Config, name string, sets bool) bool {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return false
+	}
+	return slices.ContainsFunc(s.unlisted(cfg), func(def tools.Def) bool {
+		return strings.EqualFold(def.Name, name) || sets && strings.EqualFold(memory.Toolset, name)
+	})
+}
+
+// Asleep returns the toolset of the memory services an extension offers cfg's profile while Tools does not list them yet.
+func (s *services) Asleep(cfg *config.Config) ([]string, bool) {
+	if len(s.unlisted(cfg)) == 0 {
+		return nil, false
+	}
+	return []string{memory.Toolset}, false
+}
+
+// unlisted returns the tools of the memory services extensions offer cfg's profile when no session of the profile has prepared its tools
+// yet, so Tools does not list them.
+func (s *services) unlisted(cfg *config.Config) []tools.Def {
+	if cfg == nil {
+		return nil
+	}
+	profile := cfg.Profile()
+	s.mu.Lock()
+	prepared := s.profiles[profile]
+	s.mu.Unlock()
+	if prepared {
+		return nil
+	}
+	var defs []tools.Def
+	for _, kind := range s.memory.Host().Registry.Live(profile) {
+		defs = append(defs, kind.Tools...)
+	}
+	return defs
 }
 
 func (s *services) Tools() []tools.Def {
@@ -105,5 +147,14 @@ func (s *services) handle(host *memory.Memory, kind memory.Kind) tools.Handler {
 
 // Groups returns the tool group for external memory services.
 func (*services) Groups() []tools.Group {
-	return []tools.Group{{Title: memory.Group, Area: memoryconfig.Key, Order: 115}}
+	return []tools.Group{{
+		Title: memory.Group,
+		Order: 115,
+		Link: &tools.GroupLink{
+			ConfigSection: memoryconfig.Key,
+			Label:         "Memory",
+			Guidance:      "Manage memory in /memory.",
+			SlashCommand:  "memory",
+		},
+	}}
 }

@@ -87,7 +87,8 @@ func sources(_ context.Context, cfg *config.Config) ([]security.Finding, error) 
 	}
 	var out []security.Finding
 	for _, imp := range record.Places() {
-		if imp.State == migrate.Undone || imp.Place == "" || !fsx.Exists(imp.Place) {
+		// A place stands while any import from it is not undone, even when its newest one is, and the next import from it trusts it.
+		if _, ok := record.Last(imp.Source, imp.Place); !ok || imp.Place == "" || !fsx.Exists(imp.Place) {
 			continue
 		}
 		reach, err := security.Others(imp.Place)

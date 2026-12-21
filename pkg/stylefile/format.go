@@ -1,6 +1,7 @@
 package stylefile
 
 import (
+	"fmt"
 	"maps"
 	"slices"
 	"strconv"
@@ -26,6 +27,11 @@ func Color(text string) (RGB, bool) {
 	return RGB{R: uint8(n >> 16), G: uint8(n >> 8), B: uint8(n)}, true
 }
 
+// Hex formats c as a lowercase #rrggbb color string.
+func (c RGB) Hex() string {
+	return fmt.Sprintf("#%02x%02x%02x", c.R, c.G, c.B)
+}
+
 // Shape identifies the value format expected for a glyph in a style file.
 type Shape int
 
@@ -45,15 +51,22 @@ const (
 // Steps is the number of runes required for a Ramp glyph.
 const Steps = 8
 
-// builtin lists the built-in style names in sorted order; custom style files may inherit from them but not reuse their names.
-var builtin = []string{"blackwall", "contrast", "cyberpunk", "dracula", "light", "plain", "taro"}
+// builtin lists the built-in style names in sorted order, derived from builtinCatalog on first use.
+var builtin = sync.OnceValue(func() []string {
+	catalog := builtinCatalog()
+	out := make([]string, len(catalog))
+	for i, spec := range catalog {
+		out[i] = spec.Name
+	}
+	return out
+})
 
 // DefaultName is the default built-in style and fallback base style (light terminals default to "light").
 const DefaultName = "blackwall"
 
 // Builtin returns a sorted list of built-in style names.
 func Builtin() []string {
-	return slices.Clone(builtin)
+	return slices.Clone(builtin())
 }
 
 // parts lists the color keys supported under colors.

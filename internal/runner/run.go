@@ -718,6 +718,11 @@ func (r *Runner) watch(run *Run, cfg *config.Config) {
 // if the run is stopped first.
 func (r *Runner) admit(run *Run, cfg *config.Config) bool {
 	for {
+		// A stopped run takes no slot, also when one is free: drive stops a run it admitted while icebath closes and asks again, and a
+		// slot handed out then would have it take and release the slot without end.
+		if run.ctx.Err() != nil {
+			return false
+		}
 		// Pause blocks queued runs until resumed.
 		if !r.unheld(run.ctx, run.Profile) {
 			return false

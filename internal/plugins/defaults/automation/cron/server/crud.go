@@ -627,9 +627,30 @@ func (s *Scheduler) Served(cfg *config.Config) bool {
 	return s.host.Served(cfg.Profile())
 }
 
-// Note sets or removes a key in the job's persistent notepad.
+// Note sets or removes a key in the job's persistent notepad. Every run of the job reads the notepad, so for a job with unattended
+// writable folders a sender who may not lower a protection is refused, as a change to its prompt is (steered).
 func (s *Scheduler) Note(ctx context.Context, cfg *config.Config, id, key, value string) error {
-	return storeOf(cfg).Note(ctx, id, key, value)
+	jobs, err := storeOf(cfg).Load()
+	if err != nil {
+		return err
+	}
+	job, err := Find(jobs, id)
+	if err != nil {
+		return err
+	}
+	if err := steered(ctx, job, true); err != nil {
+		return err
+	}
+	return storeOf(cfg).Note(ctx, job.ID, key, value)
+}
+
+// JobOf returns the ID of the job whose scheduled run session is, or "" when session is no run of a job.
+func (s *Scheduler) JobOf(ctx context.Context, cfg *config.Config, session string) string {
+	attempt, ok, err := s.host.RunOf(ctx, cfg, session)
+	if err != nil || !ok || attempt.Source != Source {
+		return ""
+	}
+	return attempt.Origin
 }
 
 // Notes returns all entries in the job's persistent notepad.

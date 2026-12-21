@@ -18,6 +18,7 @@ import (
 	shellconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/shellhooks/config"
 	shellhooks "github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/shellhooks/hooks"
 	"github.com/nickheyer/icebath/v2/internal/server"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 	hooksv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/hooks/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/hooks/v1/hooksv1connect"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -28,15 +29,37 @@ type service struct {
 	shell  *shellhooks.Registrant
 	// Hook host receiving --accept-hooks approvals for consent-requiring registrants.
 	hooks *hooks.Hooks
+	// catalog lists the registered tools a hook matcher can name, nil when there are none to list.
+	catalog *tools.Registry
 }
 
-func Register(registry *server.Registry, cfg *config.Config, shell *shellhooks.Registrant, host *hooks.Hooks) {
+func Register(registry *server.Registry, cfg *config.Config, shell *shellhooks.Registrant, host *hooks.Hooks, catalog *tools.Registry) {
 	shell.Guard(cfg)
-	registry.Register(&service{config: cfg, shell: shell, hooks: host})
+	registry.Register(&service{config: cfg, shell: shell, hooks: host, catalog: catalog})
 }
 
 func (s *service) Mount(services *connect.Server) {
 	hooksv1connect.RegisterHooksServiceHandler(services, s)
+}
+
+// Guards keeps to the user, as writing the hook settings through ConfigService.Set is, what lets a command run or agent events leave
+// this computer: adding and editing hooks and webhooks, approving hooks and hook folders, turning a folder on, and running a hook or a
+// folder on demand whether or not it is approved (Test, TestFolder). An agent process never calls them, and a program nothing shows to be
+// the user's waits for the user's word. Removing and revoking only take away, and Check runs only the hooks already approved, as an event
+// would and as CronService runs a job now, so they are not guarded.
+func (s *service) Guards() map[string]string {
+	return map[string]string{
+		hooksv1connect.HooksServiceAddProcedure:          server.CanLower,
+		hooksv1connect.HooksServiceEditProcedure:         server.CanLower,
+		hooksv1connect.HooksServiceAllowProcedure:        server.CanLower,
+		hooksv1connect.HooksServiceAcceptProcedure:       server.CanLower,
+		hooksv1connect.HooksServiceTestProcedure:         server.CanLower,
+		hooksv1connect.HooksServiceAddWebhookProcedure:   server.CanLower,
+		hooksv1connect.HooksServiceEditWebhookProcedure:  server.CanLower,
+		hooksv1connect.HooksServiceAllowFolderProcedure:  server.CanLower,
+		hooksv1connect.HooksServiceSwitchFolderProcedure: server.CanLower,
+		hooksv1connect.HooksServiceTestFolderProcedure:   server.CanLower,
+	}
 }
 
 // refused maps *shellhooks.Refusal errors to Connect FailedPrecondition errors.

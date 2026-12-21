@@ -158,6 +158,10 @@ type session struct {
 	settledOrder []string
 	// notify signals attached clients when the session prompt queue changes.
 	notify func()
+	// deliverable reports whether an attached client handles approval prompts, or nil when delivery is unrestricted.
+	deliverable func() bool
+	// rechecked increments on deliverable changes and undeliverable withdrawals to catch concurrent enqueue races.
+	rechecked uint64
 }
 
 // Maximum recently settled prompt IDs retained per session for late settlement observers.

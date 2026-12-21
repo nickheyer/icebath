@@ -1,6 +1,9 @@
 package backup
 
 import (
+	"context"
+
+	"github.com/nickheyer/icebath/v2/internal/api"
 	"github.com/nickheyer/icebath/v2/internal/backup"
 	"github.com/nickheyer/icebath/v2/internal/config"
 )
@@ -18,4 +21,10 @@ func (kept) Keeps(*config.Config) []backup.Kept {
 		{Path: "api/responses", Title: "API sessions"},
 		{Path: "api/replays", Kind: backup.Never},
 	}
+}
+
+// Hold takes the lock of cfg's profile's API state while a backup copies it or a restore puts it back: the index names the response
+// bodies beside it, which every write of the index writes or sweeps.
+func (kept) Hold(ctx context.Context, cfg *config.Config, _ backup.Kept) (func(), error) {
+	return api.HoldState(ctx, cfg)
 }

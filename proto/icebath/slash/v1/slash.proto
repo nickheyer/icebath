@@ -2,7 +2,11 @@ syntax = "proto3";
 
 package icebath.slash.v1;
 
+// Slash commands as one caller gets them. Every answer here is for the caller: its surface, the client kind and client features its
+// window declared in ServerService.Declare, and its folder decide which commands it is offered. A command that is not offered is not
+// listed, not completed, not suggested, and refused when it is run.
 service SlashService {
+  // Returns the commands offered to the caller.
   rpc List(ListRequest) returns (ListResponse);
   // Returns ranked command, skill, and argument completions for a partially typed slash command line.
   rpc Complete(CompleteRequest) returns (CompleteResponse);
@@ -35,6 +39,16 @@ message Command {
   string busy = 12;
   // Forms of the command that have their own name in a chat app's command permissions.
   repeated Form forms = 13;
+  // True for a command kept to icebath's own clients and the command line. A chat platform is never offered it.
+  bool local_only = 14;
+  // What the bare command asks the caller's client to show or do. Unset for a command that only answers with text.
+  UiAction ui_action = 15;
+  // True when the command runs inside a session. False when it runs with a profile and a folder alone, before any session exists.
+  bool needs_session = 16;
+  // Client kinds the command is for, from the setting it edits: "desktop", "webapp", "tui", "mobile" or "cli". Empty means every kind.
+  repeated string clients = 17;
+  // Client features a client must declare in ServerService.Declare to be offered the command. Empty means none.
+  repeated string needs = 18;
 }
 
 // A way of calling a command that is permitted separately from the rest of the command, such as the /goal forms that manage the
@@ -47,10 +61,35 @@ message Form {
   string help = 3;
 }
 
+// What a UiAction asks a client for. Each kind draws its target from a vocabulary a client can read from this server.
+enum UiActionKind {
+  UI_ACTION_KIND_UNSPECIFIED = 0;
+  // Open the view of a feature. The target is the name of the slash command that owns the view, as SlashService.List gives it.
+  UI_ACTION_KIND_OPEN_VIEW = 1;
+  // Open a settings section. The target is the key of the section, as ConfigService gives it.
+  UI_ACTION_KIND_OPEN_AREA = 2;
+  // Open one setting for editing. The target is the key of the setting, as ConfigService gives it.
+  UI_ACTION_KIND_OPEN_SETTING = 3;
+  // Do something only the client can do, such as redrawing its screen. The target is the name of the slash command the client
+  // performs. The command is offered only to a client that declared the client feature "action.<target>".
+  UI_ACTION_KIND_CLIENT_ACTION = 4;
+}
+
+// What a slash command asks the caller's client to show or do. The text a command answers with is complete without it: a client that
+// does not act on an open kind shows the text and loses nothing but the richer view. A client action has no text.
+message UiAction {
+  UiActionKind kind = 1;
+  // Command name, section key or setting key, as the kind says.
+  string target = 2;
+  // What the command was given for the target, such as the page of a view to open on. Empty when it was given nothing.
+  string argument = 3;
+}
+
 message ListRequest {
   // Target profile name; defaults to the active profile when empty.
   string profile = 1;
-  // Target UI surface (such as tui) to filter out surface-disabled commands; returns all surfaces when empty.
+  // Surface the caller is, such as "tui", "web" or the name of a chat platform. Empty asks about no client in particular and returns
+  // the whole catalog, with each command's clients and needs saying whom it is for.
   string surface = 2;
   // Working directory for resolving project-scoped commands (such as project extensions); omitted when empty.
   string folder = 3;

@@ -12,7 +12,6 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/status"
 	statusv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/status/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/status/v1/statusv1connect"
-	"github.com/nickheyer/icebath/v2/pkg/lang"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -24,6 +23,7 @@ import (
 
 // windows queries connected windows for their local terminal status sections (status.Windows).
 type windows struct {
+	hub  *server.Windows
 	asks server.Asks[*statusv1.Ask, *statusv1.AnswerRequest]
 }
 
@@ -45,6 +45,9 @@ func (s *service) Asks(ctx context.Context, _ *statusv1.AsksRequest, out statusv
 	window := server.WindowID(ctx)
 	if window == "" {
 		return connect.NewError(connect.CodeFailedPrecondition, "Only a terminal window can provide terminal status sections.")
+	}
+	if !s.windows.hub.Accepts(window, server.RequestStatus) {
+		return connect.NewError(connect.CodeFailedPrecondition, "This window did not declare support for status requests.")
 	}
 	asks, gone, done := s.windows.asks.Open(window)
 	defer done()
@@ -70,21 +73,26 @@ func (s *service) Answer(ctx context.Context, request *statusv1.AnswerRequest) (
 	return &statusv1.AnswerResponse{Gone: s.windows.asks.Answer(server.WindowID(ctx), request.GetId(), request)}, nil
 }
 
-// Offers declares the "status" capability so connected windows know to open an Asks stream.
+// Offers declares the status request capability so connected windows know to open an Asks stream.
 func (s *service) Offers() server.Offers {
-	return server.Offers{Requests: []string{"status"}}
+	return server.Offers{Requests: []string{server.RequestStatus}}
 }
 
-// Joins reports whether ctx comes from a window with an active Asks stream.
+// Joins reports whether ctx comes from a window with an active Asks stream that handles status requests.
 func (w *windows) Joins(ctx context.Context) bool {
-	return w.asks.Listening(server.WindowID(ctx))
+	window := server.WindowID(ctx)
+	return w != nil && w.hub.Accepts(window, server.RequestStatus) && w.asks.Listening(window)
 }
 
 // Sections queries the calling window for its report sections. A window error or a spoofed
-// standard section name increments the broken count. If the window closed its stream in the
-// meantime, no sections are added.
+// standard section name increments the broken count. If the window closed its stream or stopped
+// handling status requests in the meantime, no sections are added.
 func (w *windows) Sections(ctx context.Context, cfg *config.Config, depth status.Depth, form status.Form, section string) ([]status.Section, int, int, bool) {
-	answer, err := w.asks.Ask(ctx, server.WindowID(ctx),
+	window := server.WindowID(ctx)
+	if !w.hub.Accepts(window, server.RequestStatus) {
+		return nil, 0, 0, true
+	}
+	answer, err := w.asks.Ask(ctx, window,
 		func(id string) *statusv1.Ask {
 			return &statusv1.Ask{Id: id, Report: &statusv1.ReportRequest{Profile: cfg.Profile(), Depth: depthOf()[depth], Section: section,
 				Hidden: form == status.Set}}
@@ -123,12 +131,11 @@ func unrows(in []*statusv1.Row) []status.Row {
 	return out
 }
 
-// Window runs the client side of StatusWindowService for a window connected to a remote server.
-// Until ctx is cancelled, it maintains an Asks stream over conn, builds local window sections
-// (status.Window) for each request, and returns them along with late/broken counts. Cancelled
-// asks stop immediately without replying. profile resolves profile configs from the window's
-// settings folder, and ready is called once the first stream registers or fails permanently.
-func Window(ctx context.Context, conn *connect.Client, su *status.Status, profile func(name string) (*config.Config, error), ready func()) {
+// Window runs the client side of StatusWindowService for a window. Until ctx is cancelled it keeps an Asks stream open over conn
+// and answers each ask with sections, which builds the sections only the window can build. A cancelled ask stops at once and is
+// not answered. ready is called once the first stream opens or fails for good.
+func Window(ctx context.Context, conn *connect.Client,
+	sections func(ctx context.Context, request *statusv1.ReportRequest) (*statusv1.AnswerRequest, error), ready func()) {
 	client := statusv1connect.NewStatusWindowServiceClient(conn)
 	server.Answering(ctx,
 		func(ctx context.Context) (statusv1connect.StatusWindowServiceAsksClientStream, error) {
@@ -137,16 +144,12 @@ func Window(ctx context.Context, conn *connect.Client, su *status.Status, profil
 		func(ask *statusv1.Ask) (string, bool) { return ask.GetId(), ask.GetEnded() },
 		func(ctx context.Context, ask *statusv1.Ask) {
 			out := &statusv1.AnswerRequest{Id: ask.GetId()}
-			request := ask.GetReport()
-			if cfg, err := profile(request.GetProfile()); err != nil {
+			built, err := sections(ctx, ask.GetReport())
+			if built != nil {
+				out.Sections, out.Late, out.Broken, out.Error = built.GetSections(), built.GetLate(), built.GetBroken(), built.GetError()
+			}
+			if err != nil && ctx.Err() == nil && out.Error == "" {
 				out.Error = strs.Full(err.Error())
-			} else {
-				form := status.Ends
-				if request.GetHidden() {
-					form = status.Set
-				}
-				report := su.Windowed(ctx, cfg, depths()[request.GetDepth()], form, request.GetSection())
-				out.Sections, out.Late, out.Broken = sectioned(lang.Of(ctx), report.Sections), int32(report.Late), int32(report.Broken)
 			}
 			if ctx.Err() == nil {
 				client.Answer(ctx, out)

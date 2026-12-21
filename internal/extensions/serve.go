@@ -302,12 +302,18 @@ func (g *Guest) granted(cfg *config.Config, p string, write bool) (string, error
 		root, err := resolve(grant, roots)
 		return err == nil && fsx.Within(target, root)
 	})
+	kind := "read"
+	if write {
+		kind = "write"
+	}
 	if !covered {
-		kind := "read"
-		if write {
-			kind = "write"
-		}
 		return "", wire.Denied("%s manifest does not grant %s access to %s.", g.extension.Name, kind, p)
+	}
+	// icebath's own records about extensions, such as their sign-ins and what each registered, stay out of every extension's reach,
+	// whatever folder around them its manifest grants. Paths are compared without case or Unicode form on every system, so another
+	// spelling of the folder cannot pass on a volume that takes it for the same one, whichever system mounts it.
+	if fsx.Within(fsx.FoldAll(target), fsx.FoldAll(fsx.Resolved(filepath.Join(cfg.ProfileDir(g.profile), stateFolderName)))) {
+		return "", wire.Denied("%s cannot %s %s: icebath keeps its own records about extensions there.", g.extension.Name, kind, p)
 	}
 	refusal := g.host.tools.Unreadable(cfg, target)
 	if write {

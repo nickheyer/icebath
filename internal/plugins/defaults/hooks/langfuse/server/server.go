@@ -64,6 +64,13 @@ func (s *service) Switch(ctx context.Context, request *langfusev1.SwitchRequest)
 	if err != nil {
 		return nil, err
 	}
+	// Turning tracing on sends every turn the agent takes to Langfuse, off this computer, as a webhook does, which HooksService.AddWebhook
+	// and a ConfigService write of the same switch need CanLower for. Turning it off takes nothing away.
+	if request.GetOn() {
+		if err := server.Demand(ctx, server.CanLower, "Turning Langfuse tracing on"); err != nil {
+			return nil, err
+		}
+	}
 	said, err := traces.Switch(cfg, request.GetOn())
 	if err != nil {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())

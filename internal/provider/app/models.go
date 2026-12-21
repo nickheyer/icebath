@@ -8,12 +8,10 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
-	"go.yaml.in/yaml/v3"
 
 	"github.com/nickheyer/icebath/v2/internal/models"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
-	configv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1"
 	providerv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/provider/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
@@ -165,15 +163,14 @@ func (p *providers) models(name string) tea.Cmd {
 		} else if !on {
 			picked = slices.DeleteFunc(picked, func(have string) bool { return have == model })
 		}
-		value, err := yaml.Marshal(picked)
-		if err != nil {
-			return p.hub.Fail(lang.Reason(err))
-		}
 		p.hub.Busy("Saving...")
-		return tui.Call(p.hub, func() (*configv1.SetResponse, error) {
-			return p.settings.Set(p.kit.Env.Ctx, &configv1.SetRequest{Profile: p.profile, Key: current().GetSection() + "." + providerconfig.Models,
-				Value: string(value)})
-		}, func(*configv1.SetResponse) tea.Cmd {
+		return tui.Call(p.hub, func() (*providerv1.SetModelsResponse, error) {
+			return p.service.SetModels(p.kit.Env.Ctx, &providerv1.SetModelsRequest{
+				Profile:  p.profile,
+				Provider: name,
+				Models:   picked,
+			})
+		}, func(*providerv1.SetModelsResponse) tea.Cmd {
 			done := "Model list now includes " + model + "."
 			switch {
 			case !on && len(picked) == 0:

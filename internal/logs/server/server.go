@@ -32,13 +32,27 @@ func (s *service) Mount(services *connect.Server) {
 	logsv1connect.RegisterLogsServiceHandler(services, s)
 }
 
+// Shared reports whether the caller reaches the shared logs outside the profile folder, which hold the records of every profile:
+// every caller but a connection held to one profile (server.Scoped), which reads the logs inside its profile's folder alone.
+func Shared(ctx context.Context) bool {
+	_, scoped := server.Scoped(ctx)
+	return !scoped
+}
+
 func (s *service) Files(ctx context.Context, request *logsv1.FilesRequest) (*logsv1.FilesResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}
+	shared := Shared(ctx)
 	response := &logsv1.FilesResponse{}
 	for _, file := range s.logs.Catalog(cfg) {
+		if !shared {
+			var inside bool
+			if file, inside = logs.Inside(cfg, file); !inside {
+				continue
+			}
+		}
 		response.Files = append(response.Files, fileOf(file))
 	}
 	return response, nil
@@ -57,7 +71,7 @@ func (s *service) Read(ctx context.Context, request *logsv1.ReadRequest) (*logsv
 			return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
 		}
 	}
-	read, err := s.verbs.read(cfg, asked, true, defaultLines)
+	read, err := s.verbs.read(cfg, asked, Shared(ctx), defaultLines)
 	if err != nil {
 		return nil, err
 	}
@@ -78,6 +92,12 @@ func (s *service) Follow(ctx context.Context, request *logsv1.FollowRequest, str
 	file, found := s.logs.Find(cfg, name)
 	if !found {
 		return connect.NewError(connect.CodeNotFound, "Log "+name+" not found. Run /logs list to see logs for profile "+cfg.Profile()+".")
+	}
+	if !Shared(ctx) {
+		if file, found = logs.Inside(cfg, file); !found {
+			return connect.NewError(connect.CodePermissionDenied, file.Title+" is outside the profile folder and holds the records of "+
+				"every profile, so only an icebath client connected for every profile can follow it.")
+		}
 	}
 	asked := Asked{Level: request.GetFilter().GetLevel(), Component: request.GetFilter().GetComponent(), Session: request.GetFilter().GetSession(),
 		Since: request.GetFilter().GetSince(), Search: request.GetFilter().GetSearch()}

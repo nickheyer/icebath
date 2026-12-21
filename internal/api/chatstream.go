@@ -3,18 +3,17 @@ package api
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"net/http"
 	"strings"
-
-	"github.com/spf13/cast"
 
 	apiconfig "github.com/nickheyer/icebath/v2/internal/api/config"
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/runner"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/nickheyer/icebath/v2/pkg/lang"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
 // SSE event names emitted alongside standard chat completion chunks.
@@ -24,28 +23,98 @@ const (
 	approvalEvent     = "approval.request"
 )
 
-// shown returns the display title, subject label, and icon for a tool call.
-func (a *API) shown(tool, arguments string) (title, label, sign string) {
-	title, label, sign = tool, tool, tools.Def{}.Sign()
+// toolShown stores canonical display metadata for an SSE tool event.
+type toolShown struct {
+	title    string
+	label    string
+	emoji    string
+	icon     string
+	badge    string
+	viewKind string
+	viewHint string
+	origin   string
+	group    string
+}
+
+// toolIndex holds the registered tool definitions by name and the group title of each toolset, read once to label the calls of one
+// message.
+type toolIndex struct {
+	defs   map[string]tools.Def
+	groups map[string]string
+}
+
+// indexTools reads the registered tool definitions once, keeping the first definition of each name as the registry's lookup does, or
+// returns nil when no tool registry is attached.
+func (a *API) indexTools() *toolIndex {
 	if a.tools == nil {
-		return title, label, sign
+		return nil
 	}
-	def, ok := a.tools.Def(tool)
-	if !ok {
-		return title, label, sign
-	}
-	title, label, sign = def.Label(), def.Label(), def.Sign()
-	var given map[string]any
-	if def.Subject != "" && json.Unmarshal([]byte(arguments), &given) == nil {
-		if subject := strs.Line(cast.ToString(given[def.Subject])); subject != "" {
-			label = subject
+	defs := a.tools.Tools()
+	byName := make(map[string]tools.Def, len(defs))
+	for _, def := range defs {
+		if _, taken := byName[def.Name]; !taken {
+			byName[def.Name] = def
 		}
 	}
-	return title, label, sign
+	return &toolIndex{defs: byName, groups: tools.Groups(defs)}
+}
+
+// shownTool derives display metadata for a tool call from the tool definitions in index and canonical display helpers.
+func (a *API) shownTool(ctx context.Context, index *toolIndex, tool, arguments string) toolShown {
+	out := toolShown{
+		title: tool,
+		label: tool,
+		emoji: tools.IconSign(""),
+		badge: tools.IconBadge(""),
+	}
+	if index == nil {
+		return out
+	}
+	def, ok := index.defs[tool]
+	if !ok {
+		return out
+	}
+	said := lang.Of(ctx)
+	title := term.CleanText(said.Copy("tool:"+def.Name+":title", def.Label()))
+	if def.MCP != "" && def.Title == "" && def.Action != "" {
+		title = term.CleanText(def.MCP) + " · " + term.CleanText(def.Action)
+	}
+	label := cmp.Or(term.CleanText(def.SubjectOf(arguments)), title)
+	iconName := def.Icon
+	origin := sessionsv1.ToolOrigin_TOOL_ORIGIN_BUILTIN
+	switch {
+	case def.MCP != "":
+		origin = sessionsv1.ToolOrigin_TOOL_ORIGIN_MCP
+		iconName = cmp.Or(iconName, tools.IconServer)
+	case def.Extension != "":
+		origin = sessionsv1.ToolOrigin_TOOL_ORIGIN_EXTENSION
+	}
+	group := def.Group
+	if group == "" && def.Toolset != "" {
+		group = index.groups[def.Toolset]
+	}
+	display := def.ProtoDisplay()
+	return toolShown{
+		title:    title,
+		label:    label,
+		emoji:    tools.IconSign(iconName),
+		icon:     enumName(tools.IconProto(iconName).String(), "TOOL_ICON_"),
+		badge:    tools.IconBadge(iconName),
+		viewKind: enumName(display.GetViewKind().String(), "TOOL_VIEW_KIND_"),
+		viewHint: display.GetViewHint(),
+		origin:   enumName(origin.String(), "TOOL_ORIGIN_"),
+		group:    term.CleanText(group),
+	}
+}
+
+// shown returns the display title, subject label, and emoji for a tool call.
+func (a *API) shown(tool, arguments string) (title, label, sign string) {
+	info := a.shownTool(context.Background(), a.indexTools(), tool, arguments)
+	return info.title, info.label, info.emoji
 }
 
 // toolProgress converts assistant tool calls and tool results into SSE progress payloads.
-func (a *API) toolProgress(step runner.Step) []map[string]any {
+func (a *API) toolProgress(ctx context.Context, cfg *config.Config, step runner.Step) []map[string]any {
 	message := step.Message
 	if message == nil {
 		return nil
@@ -53,13 +122,33 @@ func (a *API) toolProgress(step runner.Step) []map[string]any {
 	var out []map[string]any
 	switch message.GetRole() {
 	case sessionsv1.Role_ROLE_ASSISTANT:
+		if registry := a.registry(); registry != nil {
+			message = registry.Show(cfg, message)
+		}
+		var index *toolIndex
+		if len(message.GetToolCalls()) > 0 {
+			index = a.indexTools()
+		}
 		for _, call := range message.GetToolCalls() {
 			// Unwrap tool_search proxy calls to display the underlying tool.
 			call = tools.Shown(call)
 			arguments := cmp.Or(call.GetShown(), call.GetArguments())
-			title, label, sign := a.shown(call.GetName(), arguments)
-			out = append(out, map[string]any{"tool": call.GetName(), "title": title, "label": label, "emoji": sign, "toolCallId": call.GetId(),
-				"status": "running", "arguments": arguments})
+			info := a.shownTool(ctx, index, call.GetName(), arguments)
+			out = append(out, map[string]any{
+				"tool":       call.GetName(),
+				"title":      info.title,
+				"label":      info.label,
+				"emoji":      info.emoji,
+				"icon":       info.icon,
+				"badge":      info.badge,
+				"view_kind":  info.viewKind,
+				"view_hint":  info.viewHint,
+				"origin":     info.origin,
+				"group":      info.group,
+				"toolCallId": call.GetId(),
+				"status":     "running",
+				"arguments":  arguments,
+			})
 		}
 	case sessionsv1.Role_ROLE_TOOL:
 		status := "completed"
@@ -137,7 +226,7 @@ func (a *API) chatStream(w http.ResponseWriter, r *http.Request, cfg *config.Con
 			case step.Notice != "":
 				out.send(statusEvent, map[string]any{"status": "notice", "message": step.Notice})
 			case step.Message != nil && progress:
-				for _, tool := range a.toolProgress(step) {
+				for _, tool := range a.toolProgress(ctx, cfg, step) {
 					out.send(toolProgressEvent, tool)
 				}
 			}

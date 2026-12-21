@@ -19,9 +19,9 @@ func terminalName() string {
 	return cmp.Or(os.Getenv("TERM_PROGRAM"), os.Getenv("TERM"), "terminal")
 }
 
-// backgroundsPath returns the path to the terminal backgrounds file, or empty without a seated host directory.
+// backgroundsPath returns the path to the terminal backgrounds file, or empty without a local settings folder.
 func (a *App) backgroundsPath() string {
-	dir := a.hostDir()
+	dir := a.dir()
 	if dir == "" {
 		return ""
 	}

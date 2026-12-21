@@ -283,7 +283,8 @@ func (d *Device) Serve(ctx context.Context, conn *connect.Client) error {
 			}
 		}
 	})
-	if err := stream.Send(&devicev1.ServeRequest{Kind: &devicev1.ServeRequest_Open{Open: &devicev1.Open{DeviceId: d.facts.GetDeviceId()}}}); err != nil {
+	// A send reports io.EOF when the call failed before the send finished, and only Receive carries that failure.
+	if err := stream.Send(&devicev1.ServeRequest{Kind: &devicev1.ServeRequest_Open{Open: &devicev1.Open{DeviceId: d.facts.GetDeviceId()}}}); err != nil && !errors.Is(err, io.EOF) {
 		return err
 	}
 	first, err := stream.Receive()

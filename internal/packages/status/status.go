@@ -18,8 +18,10 @@ type report struct {
 	packages *packages.Packages
 }
 
-func Register(host *status.Status, pk *packages.Packages) {
-	host.Register(report{packages: pk})
+func Register(host *status.Status, pk *packages.Packages) status.Registrant {
+	told := report{packages: pk}
+	host.Register(told)
+	return told
 }
 
 // Sections reports installed programs, PATH links, pinned image programs, and Termux closures.

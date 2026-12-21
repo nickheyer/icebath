@@ -13,6 +13,8 @@ import (
 	mcptools "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/mcp/tools"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/slash"
+	"github.com/nickheyer/icebath/v2/internal/slash/views"
+	"github.com/nickheyer/icebath/v2/internal/status"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -20,16 +22,20 @@ type commands struct {
 	config   *config.Config
 	manager  *mcptools.Manager
 	sessions *sessions.Registry
+	// told is the plugin's own status, which /mcp and /connections answer with for a client that has no view of them.
+	told status.Registrant
 }
 
-func Register(registry *slash.Registry, cfg *config.Config, manager *mcptools.Manager, stores *sessions.Registry) {
-	registry.Register(commands{config: cfg, manager: manager, sessions: stores})
+func Register(registry *slash.Registry, cfg *config.Config, manager *mcptools.Manager, stores *sessions.Registry, told status.Registrant) {
+	registry.Register(commands{config: cfg, manager: manager, sessions: stores, told: told})
 }
 
 func (c commands) Commands(*config.Config) []slash.Command {
 	return []slash.Command{{Name: "reload-mcp", Aliases: []string{"reload_mcp"}, Usage: "[now]", Help: "Reconnect this session's MCP servers", Run: c.reload},
-		{Name: "mcp-events", Usage: eventsUsage, Help: "List MCP server event subscriptions, or pause, resume, remove, or forget them", Run: c.events},
-		{Name: "mcp-servers", Usage: serversUsage, Help: "List MCP servers, show or test one, turn one on or off, or sign in or out", Run: c.servers}}
+		{Name: "mcp-events", UiAction: slash.OpenView("mcp-events"), Usage: eventsUsage, Help: "List MCP server event subscriptions, or pause, resume, remove, or forget them", Run: c.events},
+		{Name: "mcp-servers", Usage: serversUsage, Help: "List MCP servers, show or test one, turn one on or off, or sign in or out", Run: c.servers},
+		views.Status("mcp", "[@profile] [add|<server>]", "Add MCP servers and choose their tools", "This profile has no MCP server.", c.told),
+		views.Status("connections", "[@profile]", "See which MCP servers are connected", "This profile has no MCP server.", c.told)}
 }
 
 // Usage syntax for /mcp-events.

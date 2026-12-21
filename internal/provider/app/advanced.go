@@ -2,12 +2,12 @@ package app
 
 import (
 	"maps"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
-	"go.yaml.in/yaml/v3"
 
 	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
 	configv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1"
@@ -15,7 +15,6 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
-	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
@@ -29,7 +28,7 @@ func (p *providers) rare(entry *providerv1.Provider) int {
 
 // limitsKey caches rendered row inputs for the provider's Advanced and Model timeouts pages.
 type limitsKey struct {
-	from  *configv1.Setting
+	entry *providerv1.Provider
 	look  theme.ID
 	names uint64
 }
@@ -37,8 +36,8 @@ type limitsKey struct {
 // advanced opens a provider's Advanced page showing rarely changed settings and the Model timeouts row.
 func (p *providers) advanced(name string) tea.Cmd {
 	t := p.kit.Env.Theme
-	entry := p.find(name)
-	if entry == nil {
+	current := func() *providerv1.Provider { return p.find(name) }
+	if current() == nil {
 		return nil
 	}
 	var rows []*configv1.Setting
@@ -55,9 +54,14 @@ func (p *providers) advanced(name string) tea.Cmd {
 		Primary: "hub.use",
 		Columns: pageColumns,
 		Rows: func() [][]string {
+			entry := current()
+			if entry == nil {
+				rows, cells, madeOK = nil, nil, false
+				return nil
+			}
 			_, rare := p.options.Section(entry.GetSection())
 			look := p.kit.Env.Theme
-			key := limitsKey{from: p.options.Setting(entry.GetSection() + "." + providerconfig.ModelTimeouts), look: look.ID(), names: p.names.seen()}
+			key := limitsKey{entry: entry, look: look.ID(), names: p.names.seen()}
 			if madeOK && made == key && slices.Equal(rows, rare) {
 				return cells
 			}
@@ -66,7 +70,7 @@ func (p *providers) advanced(name string) tea.Cmd {
 			for _, setting := range rows {
 				cells = append(cells, p.options.Cells(setting))
 			}
-			cells = append(cells, []string{"Model timeouts", render.Dim(look.Glyphs.Forward, look), render.Dim(timeoutsWords(p.timeouts(entry)), look)})
+			cells = append(cells, []string{"Model timeouts", render.Dim(look.Glyphs.Forward, look), render.Dim(timeoutsWords(entry.GetModelTimeouts()), look)})
 			made, madeOK = key, true
 			return cells
 		},
@@ -90,25 +94,27 @@ func (p *providers) advanced(name string) tea.Cmd {
 		},
 		Actions: map[string]func(*cards.List, int) tea.Cmd{
 			"hub.use": func(l *cards.List, i int) tea.Cmd {
+				entry := current()
+				if entry == nil {
+					return nil
+				}
 				if i < len(rows) {
 					// Route base_url changes through the provider service so origin-bound key prompts run.
 					if rows[i].GetKey() == entry.GetSection()+"."+providerconfig.BaseURL {
-						if current := p.find(name); current != nil {
-							return p.address(l, current)
-						}
-						return nil
+						return p.address(l, entry)
 					}
 					return p.options.Change(rows[i])
 				}
 				return p.limitsByModel(name)
 			},
 			"hub.remove": func(l *cards.List, i int) tea.Cmd {
+				entry := current()
+				if entry == nil {
+					return nil
+				}
 				if i < len(rows) {
 					if rows[i].GetKey() == entry.GetSection()+"."+providerconfig.BaseURL {
-						if current := p.find(name); current != nil {
-							return p.unaddress(l, current)
-						}
-						return nil
+						return p.unaddress(l, entry)
 					}
 					return p.options.Reset(l, rows[i])
 				}
@@ -123,46 +129,30 @@ func (p *providers) advanced(name string) tea.Cmd {
 	return p.hub.Push(list)
 }
 
-// decodedLimits caches parsed per-model timeout overrides for a provider setting.
-type decodedLimits struct {
-	from  *configv1.Setting
-	table map[string]map[string]any
-	ok    bool
-}
-
-// timeouts returns decoded per-model timeout overrides for entry (callers must copy before mutating).
-func (p *providers) timeouts(entry *providerv1.Provider) map[string]map[string]any {
-	setting := p.options.Setting(entry.GetSection() + "." + providerconfig.ModelTimeouts)
-	if p.limits.ok && p.limits.from == setting {
-		return p.limits.table
-	}
-	var table map[string]map[string]any
-	if setting != nil {
-		yaml.Unmarshal([]byte(setting.GetValue()), &table)
-	}
-	p.limits = decodedLimits{from: setting, table: table, ok: true}
-	return table
-}
-
 // timeoutsWords formats the count of models with custom timeouts.
-func timeoutsWords(table map[string]map[string]any) string {
+func timeoutsWords(table map[string]*providerv1.ModelTimeout) string {
 	return strs.Count(len(table), "model")
 }
 
+// wholeSeconds bounds the whole second counts written as integers, below the largest an int holds.
+const wholeSeconds = 1e15
+
 // seconds formats a timeout duration in seconds, or empty if unset.
-func seconds(value any) string {
-	n, _ := value.(int)
-	if n <= 0 {
+func seconds(value float64) string {
+	if value <= 0 {
 		return ""
 	}
-	return strs.Count(n, "second")
+	if math.Trunc(value) == value && value < wholeSeconds {
+		return strs.Count(int(value), "second")
+	}
+	return strconv.FormatFloat(value, 'f', -1, 64) + " seconds"
 }
 
 // limitsByModel opens the provider's Model timeouts page.
 func (p *providers) limitsByModel(name string) tea.Cmd {
 	t := p.kit.Env.Theme
-	entry := p.find(name)
-	if entry == nil {
+	current := func() *providerv1.Provider { return p.find(name) }
+	if current() == nil {
 		return nil
 	}
 	var models []string
@@ -178,21 +168,26 @@ func (p *providers) limitsByModel(name string) tea.Cmd {
 		Primary: "hub.use",
 		Columns: pageColumns,
 		Rows: func() [][]string {
+			entry := current()
+			if entry == nil {
+				models, cells, madeOK = nil, nil, false
+				return nil
+			}
 			look := p.kit.Env.Theme
-			key := limitsKey{from: p.options.Setting(entry.GetSection() + "." + providerconfig.ModelTimeouts), look: look.ID()}
+			key := limitsKey{entry: entry, look: look.ID()}
 			if madeOK && made == key {
 				return cells
 			}
-			table := p.timeouts(entry)
+			table := entry.GetModelTimeouts()
 			models = slices.Sorted(maps.Keys(table))
 			cells = make([][]string, 0, len(models)+1)
 			for _, model := range models {
 				limits := table[model]
 				var parts []string
-				if text := seconds(limits[providerconfig.ModelRequestTimeout]); text != "" {
+				if text := seconds(limits.GetTimeoutSeconds()); text != "" {
 					parts = append(parts, "Timeout "+text)
 				}
-				if text := seconds(limits[providerconfig.ModelStaleTimeout]); text != "" {
+				if text := seconds(limits.GetStaleTimeoutSeconds()); text != "" {
 					parts = append(parts, "Idle timeout "+text)
 				}
 				cells = append(cells, []string{model, "", render.Dim(strings.Join(parts, " · "), look)})
@@ -210,13 +205,18 @@ func (p *providers) limitsByModel(name string) tea.Cmd {
 		},
 		Actions: map[string]func(*cards.List, int) tea.Cmd{
 			"hub.use": func(_ *cards.List, i int) tea.Cmd {
+				entry := current()
+				if entry == nil {
+					return nil
+				}
 				if i < len(models) {
 					return p.modelLimits(entry, models[i])
 				}
 				return p.addModelLimit(entry)
 			},
 			"hub.remove": func(l *cards.List, i int) tea.Cmd {
-				if i >= len(models) {
+				entry := current()
+				if entry == nil || i >= len(models) {
 					return nil
 				}
 				model := models[i]
@@ -226,7 +226,12 @@ func (p *providers) limitsByModel(name string) tea.Cmd {
 				})
 				return nil
 			},
-			"hub.add": func(*cards.List, int) tea.Cmd { return p.addModelLimit(entry) },
+			"hub.add": func(*cards.List, int) tea.Cmd {
+				if entry := current(); entry != nil {
+					return p.addModelLimit(entry)
+				}
+				return nil
+			},
 		},
 	})
 	list.ToggleDetail()
@@ -236,27 +241,31 @@ func (p *providers) limitsByModel(name string) tea.Cmd {
 	return p.hub.Push(list)
 }
 
-// limitFields returns the form fields for one model's timeouts, typed as whole seconds. provider is the provider's display name.
-func limitFields(provider string, limits map[string]any) []cards.Field {
-	value := func(name string) string {
-		if n, _ := limits[name].(int); n > 0 {
-			return strconv.Itoa(n)
+// limitFields returns the form fields for one model's timeouts in seconds. provider is the provider's display name.
+func limitFields(provider string, limit *providerv1.ModelTimeout) []cards.Field {
+	value := func(n float64) string {
+		if n <= 0 {
+			return ""
 		}
-		return ""
+		if math.Trunc(n) == n && n < wholeSeconds {
+			return strconv.Itoa(int(n))
+		}
+		return strconv.FormatFloat(n, 'f', -1, 64)
 	}
+	// Zero leaves the timeout unset like an empty field, and a timeout itself is at least the second the setting declares.
 	check := func(text string) string {
 		if text = strings.TrimSpace(text); text == "" {
 			return ""
 		}
-		if n, err := strconv.Atoi(text); err != nil || n < 0 {
-			return "a whole number"
+		if n, err := strconv.ParseFloat(text, 64); err != nil || math.IsNaN(n) || math.IsInf(n, 0) || n < 0 || n > 0 && n < 1 {
+			return "1 or more seconds"
 		}
 		return ""
 	}
 	return []cards.Field{
-		{ID: providerconfig.ModelRequestTimeout, Label: "Timeout", Value: value(providerconfig.ModelRequestTimeout), Check: check, Unit: "seconds",
+		{ID: providerconfig.ModelRequestTimeout, Label: "Timeout", Value: value(limit.GetTimeoutSeconds()), Check: check, Unit: "seconds",
 			Help: "Time limit per request. Leave empty to use the " + provider + " timeout."},
-		{ID: providerconfig.ModelStaleTimeout, Label: "Idle timeout", Value: value(providerconfig.ModelStaleTimeout), Check: check, Unit: "seconds",
+		{ID: providerconfig.ModelStaleTimeout, Label: "Idle timeout", Value: value(limit.GetStaleTimeoutSeconds()), Check: check, Unit: "seconds",
 			Help: "Time limit for a pause in a reply. Leave empty to use the " + provider + " idle timeout."},
 	}
 }
@@ -266,8 +275,7 @@ func (p *providers) addModelLimit(entry *providerv1.Provider) tea.Cmd {
 	key := entry.GetSection() + "." + providerconfig.ModelTimeouts
 	ask := tui.Ask{Title: "Add a model timeout", Key: key, Values: map[string]string{}, Profile: p.profile}
 	ask.Done = func(values map[string]string) tea.Cmd {
-		var model string
-		yaml.Unmarshal([]byte(values[key]), &model)
+		model := decode(values[key])
 		if model == "" {
 			return nil
 		}
@@ -280,51 +288,47 @@ func (p *providers) addModelLimit(entry *providerv1.Provider) tea.Cmd {
 // modelLimits asks for one model's timeouts and saves them. Leaving both fields empty removes them.
 func (p *providers) modelLimits(entry *providerv1.Provider, model string) tea.Cmd {
 	j := newJob(p.kit, p.hub, model)
-	return j.Ask("", limitFields(entry.GetDisplayName(), p.timeouts(entry)[model]), "Save",
+	return j.Ask("", limitFields(entry.GetDisplayName(), entry.GetModelTimeouts()[model]), "Save",
 		func(values map[string]string) tea.Cmd {
-			limits := map[string]any{}
-			for _, name := range []string{providerconfig.ModelRequestTimeout, providerconfig.ModelStaleTimeout} {
-				if n, err := strconv.Atoi(strings.TrimSpace(values[name])); err == nil && n > 0 {
-					limits[name] = n
-				}
+			var timeout providerv1.ModelTimeout
+			if n, err := strconv.ParseFloat(strings.TrimSpace(values[providerconfig.ModelRequestTimeout]), 64); err == nil && n > 0 {
+				timeout.TimeoutSeconds = n
 			}
+			if n, err := strconv.ParseFloat(strings.TrimSpace(values[providerconfig.ModelStaleTimeout]), 64); err == nil && n > 0 {
+				timeout.StaleTimeoutSeconds = n
+			}
+			var kept *providerv1.ModelTimeout
 			said := model + " now uses " + entry.GetDisplayName() + " default timeouts."
-			if len(limits) > 0 {
+			if timeout.TimeoutSeconds > 0 || timeout.StaleTimeoutSeconds > 0 {
+				kept = &timeout
 				said = "Saved timeouts for " + model + "."
 			}
-			return tea.Batch(j.End(), p.keepLimits(entry, model, limits, said))
+			return tea.Batch(j.End(), p.keepLimits(entry, model, kept, said))
 		})
 }
 
-// keepLimits writes or clears per-model timeouts for model and shows said on success.
-// Dotted model IDs are written via the full per-model table because config keys split on dots.
-func (p *providers) keepLimits(entry *providerv1.Provider, model string, limits map[string]any, said string) tea.Cmd {
-	key := entry.GetSection() + "." + providerconfig.ModelTimeouts
-	var kept any
-	if len(limits) > 0 {
-		kept = limits
+// keepLimits writes or clears per-model timeouts for model through ProviderService and shows said on success.
+func (p *providers) keepLimits(entry *providerv1.Provider, model string, timeout *providerv1.ModelTimeout, said string) tea.Cmd {
+	p.hub.Busy("Saving...")
+	if timeout == nil || (timeout.GetTimeoutSeconds() <= 0 && timeout.GetStaleTimeoutSeconds() <= 0) {
+		return tui.Call(p.hub, func() (*providerv1.RemoveModelTimeoutsResponse, error) {
+			return p.service.RemoveModelTimeouts(p.kit.Env.Ctx, &providerv1.RemoveModelTimeoutsRequest{
+				Profile:  p.profile,
+				Provider: entry.GetName(),
+				Model:    model,
+			})
+		}, func(*providerv1.RemoveModelTimeoutsResponse) tea.Cmd {
+			return tea.Batch(p.hub.Done(said), p.load(entry.GetName()), p.options.Load(nil))
+		})
 	}
-	if strings.Contains(model, ".") {
-		table := map[string]map[string]any{}
-		maps.Copy(table, p.timeouts(entry))
-		delete(table, model)
-		if len(limits) > 0 {
-			table[model] = limits
-		}
-		kept = nil
-		if len(table) > 0 {
-			kept = table
-		}
-	} else {
-		key += "." + model
-	}
-	value := "null"
-	if kept != nil {
-		encoded, err := yaml.Marshal(kept)
-		if err != nil {
-			return p.hub.Fail(lang.Reason(err))
-		}
-		value = strings.TrimSpace(string(encoded))
-	}
-	return p.store(entry, key, value, said)
+	return tui.Call(p.hub, func() (*providerv1.SetModelTimeoutsResponse, error) {
+		return p.service.SetModelTimeouts(p.kit.Env.Ctx, &providerv1.SetModelTimeoutsRequest{
+			Profile:  p.profile,
+			Provider: entry.GetName(),
+			Model:    model,
+			Timeout:  timeout,
+		})
+	}, func(*providerv1.SetModelTimeoutsResponse) tea.Cmd {
+		return tea.Batch(p.hub.Done(said), p.load(entry.GetName()), p.options.Load(nil))
+	})
 }

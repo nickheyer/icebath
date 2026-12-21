@@ -19,6 +19,7 @@ import (
 
 	sqliteconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/sessions/sqlite/config"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
+	surfaces "github.com/nickheyer/icebath/v2/internal/surface"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -424,7 +425,7 @@ func (s *store) staleScan(ctx context.Context, db querier, query string, p page,
 }
 
 func excludedSource(source string) bool {
-	return slices.Contains(trigramExcluded, source)
+	return slices.Contains(surfaces.Unsearched(), source)
 }
 
 // unindexedSources reports whether the request explicitly targets sources excluded from the trigram index.

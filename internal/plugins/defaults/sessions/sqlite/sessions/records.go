@@ -14,6 +14,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/sessions/authority"
 	"github.com/nickheyer/icebath/v2/internal/sessions/fault"
+	surfaces "github.com/nickheyer/icebath/v2/internal/surface"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -233,9 +234,9 @@ func (s *store) Create(ctx context.Context, session *sessionsv1.Session, list ..
 	return s.Get(ctx, id)
 }
 
-// surfaceName normalizes a surface name to trimmed lowercase, defaulting empty inputs to "tui".
+// surfaceName normalizes a surface name to trimmed lowercase, surface.Unstated for an empty one.
 func surfaceName(given string) string {
-	return cmp.Or(strings.ToLower(strings.TrimSpace(given)), "tui")
+	return cmp.Or(surfaces.Normalize(given), surfaces.Unstated)
 }
 
 // createdSurface normalizes non-placeholder surface labels, returning empty for blank, "local", or "unknown".

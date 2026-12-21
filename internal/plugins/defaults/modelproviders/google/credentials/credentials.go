@@ -406,3 +406,11 @@ var AntigravityBorrowed = sync.OnceValue(func() credentials.SignIn {
 	}
 	return base
 })
+
+// SignIns returns the sign-in flows for Google accounts.
+func (apiKeySource) SignIns() []credentials.SignIn {
+	sa := VertexServiceAccount
+	sa.Elsewhere = "Authenticate to Vertex AI through Google Cloud. Run `gcloud auth application-default login`, or add a service account key with " +
+		"`icebath auth add " + googleconfig.Name + "`."
+	return []credentials.SignIn{CodeAssistSignIn, AntigravitySignIn, AntigravityBorrowed(), sa, VertexIAM}
+}

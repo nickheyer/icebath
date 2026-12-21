@@ -508,6 +508,76 @@ func TestChatsGoBackToEarlierSessions(t *testing.T) {
 	}
 }
 
+// A caller no chat is linked to reads /resume the way a chat does: the listing words list, numbers pick a listed row, search finds
+// sessions, and full adds untitled ones, while an ID or a title still names the session its client opens.
+func TestResumeApartReadsTheChatListingWords(t *testing.T) {
+	g, link, _, _, cfg := routed(t)
+	store, _ := g.store(cfg)
+	first := talk(t, g, link, wrote(Chat{ID: "u1", Kind: Direct}, "u1", "the first talk"))
+	second := talk(t, g, link, wrote(Chat{ID: "u2", Kind: Direct}, "u2", "the second talk"))
+	untitled := talk(t, g, link, wrote(Chat{ID: "u3", Kind: Direct}, "u3", "the third talk"))
+	if _, err := store.SetTitle(g.ctx, first, "Trip plans", sessions.TitleUser); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.SetTitle(g.ctx, second, "Garden notes", sessions.TitleUser); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.SetTitle(g.ctx, untitled, "", sessions.TitleUser); err != nil {
+		t.Fatal(err)
+	}
+	for _, word := range []string{"", "all", "list", "--all"} {
+		said, found, err := g.ResumeApart(g.ctx, cfg, second, word)
+		if err != nil || found != "" {
+			t.Fatalf("ResumeApart(%q) = %q, %q, %v, want a listing", word, said, found, err)
+		}
+		if !strings.Contains(said, "1. Trip plans ("+first+")") || !strings.Contains(said, "- Garden notes ("+second+")") ||
+			strings.Contains(said, untitled) {
+			t.Fatalf("ResumeApart(%q) listed %q, want Trip plans numbered, Garden notes as this session, and no untitled session", word, said)
+		}
+	}
+	if said, _, err := g.ResumeApart(g.ctx, cfg, second, "full"); err != nil || !strings.Contains(said, untitled) {
+		t.Fatalf("ResumeApart(full) = %q, %v, want the untitled session listed", said, err)
+	}
+	if said, found, err := g.ResumeApart(g.ctx, cfg, second, "1"); err != nil || found != first {
+		t.Fatalf("ResumeApart(1) = %q, %q, %v, want %s", said, found, err, first)
+	}
+	if _, _, err := g.ResumeApart(g.ctx, cfg, second, "2"); err == nil {
+		t.Fatal("ResumeApart(2) found a session past the one numbered row")
+	}
+	if _, found, err := g.ResumeApart(g.ctx, cfg, second, "full 1"); err != nil || found != untitled {
+		t.Fatalf("ResumeApart(full 1) found %q, %v, want the newest session %s", found, err, untitled)
+	}
+	if said, found, err := g.ResumeApart(g.ctx, cfg, second, "search garden"); err != nil || found != "" ||
+		!strings.Contains(said, second) || strings.Contains(said, first) {
+		t.Fatalf("ResumeApart(search garden) = %q, %q, %v, want only Garden notes listed", said, found, err)
+	}
+	if _, found, err := g.ResumeApart(g.ctx, cfg, second, "trip plans"); err != nil || found != first {
+		t.Fatalf("ResumeApart(trip plans) found %q, %v, want %s", found, err, first)
+	}
+	if _, found, err := g.ResumeApart(g.ctx, cfg, second, untitled); err != nil || found != untitled {
+		t.Fatalf("ResumeApart(%s) found %q, %v", untitled, found, err)
+	}
+	if _, _, err := g.ResumeApart(g.ctx, cfg, second, "nothing like this"); err == nil {
+		t.Fatal("ResumeApart found a session for a title nobody has")
+	}
+	// A session run inside other work, such as a task board worker's, is neither listed nor offered to complete /resume.
+	worker, err := store.Create(g.ctx, &sessionsv1.Session{Profile: "default", Source: "kanban", Directory: t.TempDir(), Title: "Board work"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if said, _, err := g.ResumeApart(g.ctx, cfg, second, "full"); err != nil || strings.Contains(said, worker.GetId()) {
+		t.Fatalf("ResumeApart(full) = %q, %v, want the board worker's session left out", said, err)
+	}
+	offered, err := g.Resumable(g.ctx, cfg, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.ContainsFunc(offered, func(one Resumable) bool { return one.ID == worker.GetId() }) ||
+		!slices.ContainsFunc(offered, func(one Resumable) bool { return one.ID == first }) {
+		t.Fatalf("Resumable offered %+v, want Trip plans and not the board worker's session", offered)
+	}
+}
+
 func TestSessionsAreHandedToAChatApp(t *testing.T) {
 	g, link, _, conn, cfg := routed(t)
 	store, _ := g.store(cfg)

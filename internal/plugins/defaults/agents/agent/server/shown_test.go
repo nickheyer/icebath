@@ -13,8 +13,12 @@ import (
 	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
 	agentlaunch "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/launch"
 	"github.com/nickheyer/icebath/v2/internal/provider"
+	sessionsserver "github.com/nickheyer/icebath/v2/internal/sessions/server"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/internal/transport"
 	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
+	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/nickheyer/icebath/v2/pkg/lang"
 )
 
 // Verify model rejection warnings preserve unexpanded ${NAME} placeholders.
@@ -145,5 +149,57 @@ func TestBusyTipsEditorActionsAndWords(t *testing.T) {
 		if got := attemptTrigger(trigger); got != want {
 			t.Errorf("attemptTrigger(%q) = %q, want %q", trigger, got, want)
 		}
+	}
+}
+
+// An event is published once with English tool labels, and each reader is handed it with the labels in its own language: a live
+// event, a replayed one and a page of the events RPC read the same for one reader, and the published event is never changed.
+func TestEachReaderGetsToolLabelsInItsOwnLanguage(t *testing.T) {
+	a := newTestAgent(t, nil, nil)
+	a.tools = new(tools.Registry)
+	a.tools.Register(forkTools{{Name: "read_notes", Title: "Read notes", Subject: "path"}})
+	german := lang.New(lang.Known{ID: "de", Endonym: "Deutsch", English: "German"}, lang.Catalog{
+		"tool:read_notes:title": {Text: "Notizen lesen"},
+	})
+	message := &sessionsv1.Message{Id: 7, Role: sessionsv1.Role_ROLE_ASSISTANT,
+		ToolCalls: []*sessionsv1.ToolCall{{Id: "c1", Name: "read_notes", Arguments: `{"path":"notes.md"}`}}}
+	published := messageEvent(sessionsserver.Labelled(lang.English(), a.tools, message))
+	published.Sequence = 3
+	labelOf := func(event *agentv1.WatchResponse) string {
+		return event.GetMessage().GetToolCalls()[0].GetLabels()[0].GetText()
+	}
+	if got := labelOf(published); got != "Read notes" {
+		t.Fatalf("published label = %q, want the English title", got)
+	}
+
+	reading := lang.With(t.Context(), german)
+	var live []*agentv1.WatchResponse
+	deliver := a.spoken(reading, func(event *agentv1.WatchResponse) error {
+		live = append(live, event)
+		return nil
+	})
+	plain := noticeEvent("a notice")
+	if err := deliver(published); err != nil {
+		t.Fatal(err)
+	}
+	if err := deliver(plain); err != nil {
+		t.Fatal(err)
+	}
+	if got := labelOf(live[0]); got != "Notizen lesen" || live[0].GetSequence() != 3 {
+		t.Errorf("live event for a German reader = label %q, sequence %d, want the German title on sequence 3", got, live[0].GetSequence())
+	}
+	if live[1] != plain {
+		t.Error("an event without a tool call was not handed on as published")
+	}
+	if got := labelOf(a.wordedAll(reading, []*agentv1.WatchResponse{published})[0]); got != "Notizen lesen" {
+		t.Errorf("replayed event for a German reader = label %q, want the German title", got)
+	}
+	if got := labelOf(published); got != "Read notes" {
+		t.Errorf("the published event was changed to %q for one reader", got)
+	}
+
+	english := lang.With(t.Context(), lang.English())
+	if events := []*agentv1.WatchResponse{published}; a.wordedAll(english, events)[0] != published || a.wordedAll(t.Context(), events)[0] != published {
+		t.Error("a reader of English, or of no named language, was handed a copy instead of the published event")
 	}
 }

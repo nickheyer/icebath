@@ -228,7 +228,9 @@ func (s *service) Events(ctx context.Context, request *agentv1.EventsRequest) (*
 	if err != nil {
 		return nil, err
 	}
-	return s.agent.Events(id, replayCursor{sequence: request.GetAfter(), epoch: request.GetEpoch()}), nil
+	out := s.agent.Events(id, replayCursor{sequence: request.GetAfter(), epoch: request.GetEpoch()})
+	out.Events = s.agent.wordedAll(ctx, out.GetEvents())
+	return out, nil
 }
 
 func (s *service) EventStats(context.Context, *agentv1.EventStatsRequest) (*agentv1.EventStatsResponse, error) {

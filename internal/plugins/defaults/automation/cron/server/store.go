@@ -89,6 +89,8 @@ func (s *Store) decode(data []byte) ([]*Job, error) {
 	if err := json.Unmarshal(data, &f); err != nil {
 		return nil, fmt.Errorf("Failed to parse jobs file %s: %w. Fix or remove it to resume scheduling.", s.path(), err)
 	}
+	// A person may edit the file, so a job set to null is left out, and no reader meets a nil job.
+	f.Jobs = slices.DeleteFunc(f.Jobs, func(job *Job) bool { return job == nil })
 	for _, job := range f.Jobs {
 		if job.State == "" {
 			job.State = Scheduled

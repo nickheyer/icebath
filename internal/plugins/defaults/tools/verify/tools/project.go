@@ -28,13 +28,14 @@ const projectTimeout = 30 * time.Minute
 // project returns the verify_project tool definition.
 func (r *registrant) project() tools.Def {
 	return tools.Def{
-		Name:    Project,
-		Toolset: verifyconfig.Toolset,
-		Title:   "Verify",
-		About:   "Build, test and start a project to check that it works",
-		Group:   verifyconfig.Group,
-		Icon:    tools.IconShell,
-		Subject: "path",
+		Name:     Project,
+		Toolset:  verifyconfig.Toolset,
+		Title:    "Verify",
+		About:    "Build, test and start a project to check that it works",
+		Group:    verifyconfig.Group,
+		Icon:     tools.IconShell,
+		Subject:  "path",
+		ViewKind: tools.ViewTerminal,
 		Schema: tools.Schema("Detects how the project in a folder is set up, built, tested, and started (or reads its saved recipe in "+
 			".icebath/environment.json), then runs the bootstrap, build, and test steps, starts the app in the background, waits until it "+
 			"responds, and stops it. A passing run records verification evidence for the workspace. Use it after changing a project to "+

@@ -671,11 +671,16 @@ func (d *Desktop) Start(ctx context.Context, cfg *config.Config, wait time.Durat
 		return Status{}, err
 	}
 	defer unlock()
-	if _, ok := live(cfg); ok {
+	if l, ok := live(cfg); ok {
 		if published, err := d.Published(ctx, cfg); err != nil {
 			return Status{}, err
 		} else if published["DISPLAY"] != "" {
 			return d.Status(ctx, cfg)
+		}
+		// The launcher is still starting, as one is when the icebath that started it ended while it waited: a second launcher would take
+		// over the files the first one uses, so it is waited for.
+		if st, settled, err := d.await(ctx, cfg, dir, l, wait); settled {
+			return st, err
 		}
 	}
 	floor := minFree(cfg)
@@ -703,6 +708,42 @@ func (d *Desktop) Start(ctx context.Context, cfg *config.Config, wait time.Durat
 type launchError struct{ message string }
 
 func (e *launchError) Error() string { return e.message }
+
+// await waits up to wait for the launcher l, alive but not published yet, to publish, as spawn waits for a launcher it starts. It reports
+// false when the launcher ends first, leaving the start to a new launcher, respects ctx cancellation without killing the live launcher,
+// and stops the launcher and reports the failure once wait passes.
+func (d *Desktop) await(ctx context.Context, cfg *config.Config, dir string, l launcher, wait time.Duration) (Status, bool, error) {
+	deadline := time.Now().Add(wait)
+	for {
+		if _, ok := live(cfg); !ok {
+			return Status{}, false, nil
+		}
+		_, envErr := os.Stat(filepath.Join(dir, "env"))
+		_, sockErr := os.Stat(filepath.Join(dir, "rfb.sock"))
+		if envErr == nil && sockErr == nil {
+			log.Info().Msgf("Agent desktop for profile %s finished starting", cfg.Profile())
+			d.Touch(cfg)
+			st, err := d.Status(ctx, cfg)
+			return st, true, err
+		}
+		if !time.Now().Before(deadline) {
+			break
+		}
+		timer := time.NewTimer(min(100*time.Millisecond, time.Until(deadline)))
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return Status{}, true, ctx.Err()
+		case <-timer.C:
+		}
+	}
+	stopGroup(l.pid, l.pid, 2*time.Second)
+	for _, name := range []string{"launcher.pid", "env", "rfb.sock", "display"} {
+		os.Remove(filepath.Join(dir, name))
+	}
+	return Status{}, true, &launchError{fmt.Sprintf("The agent desktop did not start within %s. Check %s for details.",
+		strs.Span(wait.Round(time.Second)), filepath.Join(dir, LauncherLog))}
+}
 
 // spawn starts the local launcher under the display allocation lock and waits for it to publish.
 func (d *Desktop) spawn(ctx context.Context, cfg *config.Config, dir string, wait time.Duration) (Status, error) {
@@ -758,12 +799,14 @@ func (d *Desktop) spawn(ctx context.Context, cfg *config.Config, dir string, wai
 	if err != nil {
 		return Status{}, err
 	}
+	// Both files are replaced whole, never rewritten in place: bash reads a script from its file as it runs it, and the desktop reads
+	// the wallpaper whenever it draws it.
 	script := filepath.Join(dir, "launcher.sh")
-	if err := os.WriteFile(script, launcherScript, 0o700); err != nil {
+	if err := fsx.Publish(script, launcherScript, 0o700); err != nil {
 		logFile.Close()
 		return Status{}, err
 	}
-	if err := os.WriteFile(filepath.Join(dir, "wallpaper.png"), wallpaperPNG, 0o600); err != nil {
+	if err := fsx.Publish(filepath.Join(dir, "wallpaper.png"), wallpaperPNG, 0o600); err != nil {
 		logFile.Close()
 		return Status{}, err
 	}

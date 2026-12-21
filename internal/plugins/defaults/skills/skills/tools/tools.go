@@ -55,13 +55,14 @@ func Register(registry *tools.Registry, skillset *skills.Registry) {
 func (r *registrant) Tools() []tools.Def {
 	return []tools.Def{
 		{
-			Name:    skills.ListTool,
-			Toolset: toolset,
-			Title:   "List skills",
-			About:   "List skills available to the agent",
-			Group:   "Skills",
-			Icon:    tools.IconFind,
-			Subject: "category",
+			Name:     skills.ListTool,
+			Toolset:  toolset,
+			Title:    "List skills",
+			About:    "List skills available to the agent",
+			Group:    "Skills",
+			Icon:     tools.IconFind,
+			Subject:  "category",
+			ViewKind: tools.ViewSearchResults,
 			Schema: tools.Schema("List available skills (name + description). Use skill_view(name) to load full content.", []string{}, map[string]any{
 				"category": tools.Property("string", "Optional category filter to narrow results"),
 			}),
@@ -72,13 +73,14 @@ func (r *registrant) Tools() []tools.Def {
 			Summary:  listLine,
 		},
 		{
-			Name:    skills.ViewTool,
-			Toolset: toolset,
-			Title:   "Read skill",
-			About:   "Load a skill's instructions and files",
-			Group:   "Skills",
-			Icon:    tools.IconRead,
-			Subject: "name",
+			Name:     skills.ViewTool,
+			Toolset:  toolset,
+			Title:    "Read skill",
+			About:    "Load a skill's instructions and files",
+			Group:    "Skills",
+			Icon:     tools.IconRead,
+			Subject:  "name",
+			ViewKind: tools.ViewFileRead,
 			Schema: tools.Schema("Load a skill's SKILL.md, or one of its linked references, templates or scripts. The first call returns SKILL.md plus a 'linked_files' dict; call again with file_path to read one.", []string{"name"}, map[string]any{
 				"name":      tools.Property("string", "The skill name (use skills_list to see available skills). For plugin-provided skills, use the qualified form 'plugin:skill'."),
 				"file_path": tools.Property("string", "OPTIONAL: Path to a linked file within the skill (e.g., 'references/api.md', 'templates/config.yaml', 'scripts/validate.py'). Omit to get the main SKILL.md content."),
@@ -112,10 +114,11 @@ func (r *registrant) Tools() []tools.Def {
 				return nil
 			},
 			// The handler answers a missing operations array with an example of its shape.
-			Guides:  []string{"operations"},
-			Handler: r.manage,
-			Effect:  tools.Mutates,
-			Search:  tools.Listed,
+			Guides:      []string{"operations"},
+			Handler:     r.manage,
+			Effect:      tools.Mutates,
+			WritesFiles: true,
+			Search:      tools.Listed,
 			// A write waits for its approval inside the skills scope, which starts the call once it is cleared and never for one staged or
 			// denied.
 			Starts: true,
@@ -220,11 +223,14 @@ func (r *registrant) scope(call *tools.Call) *skills.Scope {
 		s.Ask = r.skills.AskListening(env.Config, call.SessionID)
 	default:
 		s.Ask = func(ctx context.Context, skill string, v skills.Variable) (string, error) {
-			ctx, cancel := context.WithTimeout(ctx, skills.SecretWait)
-			defer cancel()
-			reply, err := env.Clarify(ctx, []tools.Question{{ID: v.Name, Text: skills.SecretQuestion(skill, v), Secret: true}})
+			askCtx, cancel := context.WithTimeout(ctx, skills.SecretWait)
+			reply, err := env.Clarify(askCtx, []tools.Question{{ID: v.Name, Text: skills.SecretQuestion(skill, v), Secret: true}})
+			cancel()
 			if err != nil {
 				return "", err
+			}
+			if reply.Outcome == tools.Undelivered {
+				return r.skills.AskListening(env.Config, call.SessionID)(ctx, skill, v)
 			}
 			answer := reply.Answers[v.Name]
 			switch {
@@ -544,5 +550,14 @@ func manageSchema(width int) map[string]any {
 
 // Groups defines the Skills tool group metadata.
 func (r *registrant) Groups() []tools.Group {
-	return []tools.Group{{Title: "Skills", Area: skillsconfig.Key, Order: 110}}
+	return []tools.Group{{
+		Title: "Skills",
+		Order: 110,
+		Link: &tools.GroupLink{
+			ConfigSection: skillsconfig.Key,
+			Label:         "Skills",
+			Guidance:      "Manage skills in /skills.",
+			SlashCommand:  "skills",
+		},
+	}}
 }

@@ -19,6 +19,7 @@ func spoken(l *lang.Language, response *configv1.ListResponse) {
 	for _, section := range response.Sections {
 		section.Title = l.Copy("section:"+section.Key+":title", section.Title)
 		section.Description = l.Copy("section:"+section.Key+":about", section.Description)
+		labeled(l, section.Domain)
 	}
 	for _, setting := range response.Settings {
 		settingSaid(l, setting, setting.EntryOf)
@@ -47,6 +48,7 @@ func said(l *lang.Language, setting *configv1.Setting, id string) {
 	setting.Help = l.Copy(name+":help", setting.Help)
 	setting.Counts = l.Copy(name+":counts", setting.Counts)
 	setting.Consent = l.Copy(name+":consent", setting.Consent)
+	labeled(l, setting.Domain)
 	for _, option := range setting.Options {
 		at := "option:" + id + "=" + option.Value
 		option.Title = l.Copy(at+":title", option.Title)
@@ -58,5 +60,12 @@ func said(l *lang.Language, setting *configv1.Setting, id string) {
 		for _, field := range entry.Fields {
 			said(l, field, id+"/"+field.Key)
 		}
+	}
+}
+
+// labeled translates the label of a domain using domain:<id>:label.
+func labeled(l *lang.Language, domain *configv1.Domain) {
+	if domain != nil {
+		domain.Label = l.Copy("domain:"+domain.Domain+":label", domain.Label)
 	}
 }

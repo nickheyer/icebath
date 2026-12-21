@@ -10,6 +10,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
 	transportconfig "github.com/nickheyer/icebath/v2/internal/transport/config"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/provider/v1/providerv1connect"
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
@@ -77,7 +78,12 @@ func (s specs) Specs() []provider.Spec {
 		Account: []config.Setting{providerconfig.APIKey(),
 			{Key: bedrockconfig.Profile, Title: "AWS profile", About: "AWS profile for signing Bedrock requests.",
 				Help: "Leave empty to use AWS_PROFILE or the default profile.", Default: "", Empty: true,
-				Custom: true, OptionsOf: profiles},
+				Custom: true, Domain: &config.Domain{
+					Domain:  "providers",
+					Service: providerv1connect.ProviderServiceName,
+					RPCs:    []string{"List", "Connect", "RemoveAccount", "Status"},
+					Label:   "Providers",
+				}, OptionsOf: profiles},
 			bedrockconfig.KeyFile,
 			{Key: bedrockconfig.Source, Title: "AWS source", About: "How this AWS account was connected.", Default: "", Internal: true}},
 	}}

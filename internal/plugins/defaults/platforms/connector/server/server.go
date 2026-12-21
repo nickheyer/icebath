@@ -31,6 +31,15 @@ func (s *service) Mount(services *connect.Server) {
 	connectorv1connect.RegisterConnectorServiceHandler(services, s)
 }
 
+// Guards keeps making a link code to the user: whichever account sends it to the shared bot reaches the agent, as an account added to a
+// chat app's allowlist does (AccessService.Add). /connector link run through Command is held in the verb itself (server.Demand).
+// Unlinking only takes an account away.
+func (s *service) Guards() map[string]string {
+	return map[string]string{
+		connectorv1connect.ConnectorServiceRequestLinkProcedure: server.CanLower,
+	}
+}
+
 func (s *service) Status(ctx context.Context, request *connectorv1.StatusRequest) (*connectorv1.StatusResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
@@ -95,6 +104,10 @@ func (s *service) Command(ctx context.Context, request *connectorv1.CommandReque
 		return nil, err
 	}
 	said, err := s.verbs.Run(ctx, cfg, request.GetLine())
+	if _, refused := errors.AsType[*connect.Error](err); refused {
+		// A refusal of the caller's standing (server.Demand) keeps its own code and words.
+		return nil, err
+	}
 	if err != nil {
 		return nil, server.Refuse(connect.CodeFailedPrecondition, err)
 	}

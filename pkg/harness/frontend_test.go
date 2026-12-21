@@ -4,15 +4,114 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"path/filepath"
+	"slices"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"connectrpc.com/connect/v2"
 
+	"github.com/nickheyer/icebath/v2/internal/client"
 	"github.com/nickheyer/icebath/v2/internal/kernel"
 	"github.com/nickheyer/icebath/v2/internal/server"
+	"github.com/nickheyer/icebath/v2/pkg/calls"
+	doctorv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/doctor/v1"
+	statusv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/status/v1"
 )
+
+func TestProtocolConstantsMatchInternal(t *testing.T) {
+	checks := []struct {
+		name string
+		got  string
+		want string
+	}{
+		{"HeaderProfile", HeaderProfile, server.ProfileHeader},
+		{"HeaderWindow", HeaderWindow, server.WindowHeader},
+		{"HeaderLanguage", HeaderLanguage, server.LanguageHeader},
+		{"HeaderYolo", HeaderYolo, server.YoloHeader},
+		{"DeviceOff", DeviceOff, client.DeviceOff},
+		{"DeviceAsk", DeviceAsk, client.DeviceAsk},
+		{"DeviceAlways", DeviceAlways, client.DeviceAlways},
+		{"RequestApproval", RequestApproval, server.RequestApproval},
+		{"RequestBrowserCode", RequestBrowserCode, server.RequestBrowserCode},
+		{"RequestClarify", RequestClarify, server.RequestClarify},
+		{"RequestDoctor", RequestDoctor, server.RequestDoctor},
+		{"RequestSecret", RequestSecret, server.RequestSecret},
+		{"RequestStatus", RequestStatus, server.RequestStatus},
+		{"RequestSudo", RequestSudo, server.RequestSudo},
+	}
+	for _, tc := range checks {
+		if tc.got != tc.want {
+			t.Errorf("%s = %q, want %q", tc.name, tc.got, tc.want)
+		}
+	}
+}
+
+func TestSwitchBlockSummary(t *testing.T) {
+	var nilBlock *SwitchBlock
+	if got := nilBlock.Summary("switch"); got != "" {
+		t.Fatalf("nil SwitchBlock.Summary = %q, want empty", got)
+	}
+	if got := (&SwitchBlock{}).Summary("switch"); got != "" {
+		t.Fatalf("empty SwitchBlock.Summary = %q, want empty", got)
+	}
+	got := (&SwitchBlock{WorkingSessions: 1, WaitingSessions: 2, RunningSubagents: 1}).Summary("move")
+	want := "1 session is working, 2 sessions are waiting for you and 1 subagent is running on the local server. Stop them or wait for completion, then move."
+	if got != want {
+		t.Fatalf("Summary() = %q, want %q", got, want)
+	}
+	profileBusy := (&SwitchBlock{ProfileBusy: "default"}).Summary("")
+	if profileBusy != "The local server is busy. Wait for it to finish, then continue." {
+		t.Fatalf("ProfileBusy Summary() = %q", profileBusy)
+	}
+}
+
+type remoteOnlyHost struct{}
+
+func (remoteOnlyHost) WindowID() string                                       { return "win-1" }
+func (remoteOnlyHost) Profile() string                                        { return "default" }
+func (remoteOnlyHost) UseProfile(string)                                      {}
+func (remoteOnlyHost) Language() string                                       { return "en" }
+func (remoteOnlyHost) SetLanguage(string)                                     {}
+func (remoteOnlyHost) Waits(func() time.Duration, func(*calls.TimedOut) bool) {}
+func (remoteOnlyHost) Restarting(func())                                      {}
+func (remoteOnlyHost) Settle(context.Context, *connect.Client) error          { return nil }
+func (remoteOnlyHost) RequestWait() time.Duration                             { return 0 }
+func (remoteOnlyHost) DeviceMode() string                                     { return DeviceOff }
+func (remoteOnlyHost) SetDeviceMode(string) error                             { return nil }
+func (remoteOnlyHost) ResumeToken() string                                    { return "" }
+func (remoteOnlyHost) Reach() Reach                                           { return Reach{} }
+
+func TestAsLocalHost(t *testing.T) {
+	if local, ok := AsLocalHost(nil); ok || local != nil {
+		t.Fatalf("AsLocalHost(nil) = (%v, %v), want (nil, false)", local, ok)
+	}
+	if local, ok := AsLocalHost(remoteOnlyHost{}); ok || local != nil {
+		t.Fatalf("AsLocalHost(remoteOnlyHost) = (%v, %v), want (nil, false)", local, ok)
+	}
+	h := &localHost{}
+	local, ok := AsLocalHost(h)
+	if !ok || local == nil {
+		t.Fatal("AsLocalHost(&localHost{}) = false, want true")
+	}
+	if local.DeviceMode() != DeviceOff {
+		t.Errorf("nil-term DeviceMode() = %q, want %q", local.DeviceMode(), DeviceOff)
+	}
+	if err := local.SetDeviceMode(DeviceAsk); err == nil {
+		t.Error("nil-term SetDeviceMode() = nil, want error")
+	}
+	if err := local.SetBackend("default", "http://127.0.0.1:9999"); err == nil {
+		t.Error("nil-term SetBackend() = nil, want error")
+	}
+	if block, err := local.CheckSwitch(t.Context(), "default", ""); err != nil || block != nil {
+		t.Errorf("nil-term CheckSwitch() = (%v, %v), want (nil, nil)", block, err)
+	}
+	if local.NeedsRejoin(t.Context(), "default") {
+		t.Error("nil-term NeedsRejoin() = true, want false")
+	}
+}
 
 type stubBase struct{}
 
@@ -26,57 +125,149 @@ type stubConsenter struct{ stubBase }
 
 func (stubConsenter) Consent(context.Context, DeviceConsent) DeviceDecision { return DeviceDeny }
 
-type stubBoth struct {
+type stubDoctor struct {
 	stubBase
-	attached bool
+	called bool
 }
 
-func (stubBoth) Move(string) {}
+func (s *stubDoctor) DoctorChecks(context.Context, *doctorv1.RunRequest, bool) (*doctorv1.ChecksResponse, []*doctorv1.Result, error) {
+	s.called = true
+	return &doctorv1.ChecksResponse{}, nil, nil
+}
 
-func (stubBoth) Consent(context.Context, DeviceConsent) DeviceDecision { return DeviceAllowOnce }
+type stubStatus struct {
+	stubBase
+	called bool
+}
 
-func (s *stubBoth) Attach(*kernel.Program) { s.attached = true }
+func (s *stubStatus) StatusSections(context.Context, *statusv1.ReportRequest) (*statusv1.AnswerRequest, error) {
+	s.called = true
+	return &statusv1.AnswerRequest{}, nil
+}
+
+type stubAll struct {
+	stubBase
+	attached     bool
+	doctorCalled bool
+	statusCalled bool
+	locales      fs.FS
+}
+
+func (stubAll) Move(string) {}
+
+func (stubAll) Consent(context.Context, DeviceConsent) DeviceDecision { return DeviceAllowOnce }
+
+func (s *stubAll) Attach(*kernel.Program) { s.attached = true }
+
+func (s *stubAll) DoctorChecks(context.Context, *doctorv1.RunRequest, bool) (*doctorv1.ChecksResponse, []*doctorv1.Result, error) {
+	s.doctorCalled = true
+	return &doctorv1.ChecksResponse{}, nil, nil
+}
+
+func (s *stubAll) StatusSections(context.Context, *statusv1.ReportRequest) (*statusv1.AnswerRequest, error) {
+	s.statusCalled = true
+	return &statusv1.AnswerRequest{}, nil
+}
+
+func (s *stubAll) Locales() fs.FS { return s.locales }
+
+func (s *stubAll) ClientInfo() ClientInfo {
+	return ClientInfo{
+		Name:            "demo",
+		Kind:            "webapp",
+		Version:         "1.0.0",
+		DesktopLocal:    true,
+		HandledRequests: []string{RequestApproval, RequestClarify},
+		ClientFeatures:  []string{"streaming_markdown"},
+	}
+}
 
 func TestAdaptPreservesOptionalInterfaces(t *testing.T) {
 	if adapt(nil) != nil {
 		t.Fatal("adapt(nil) should return nil")
 	}
 
-	both := &stubBoth{}
+	docOnly := &stubDoctor{}
+	statOnly := &stubStatus{}
+	all := &stubAll{locales: fstest.MapFS{"locales/es/demo.yaml": {Data: []byte("\"Hi\": \"Hola\"\n")}}}
+
 	cases := []struct {
-		name     string
-		front    Frontend
-		wantMove bool
-		wantAsk  bool
+		name       string
+		front      Frontend
+		wantMove   bool
+		wantAsk    bool
+		wantDoctor bool
+		wantStatus bool
 	}{
-		{"base only", stubBase{}, false, false},
-		{"mover only", stubMover{}, true, false},
-		{"consenter only", stubConsenter{}, false, true},
-		{"mover and consenter", both, true, true},
+		{"base only", stubBase{}, false, false, false, false},
+		{"mover only", stubMover{}, true, false, false, false},
+		{"consenter only", stubConsenter{}, false, true, false, false},
+		{"doctor only", docOnly, false, false, true, false},
+		{"status only", statOnly, false, false, false, true},
+		{"all optional interfaces", all, true, true, true, true},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			wrapped := adapt(tc.front)
-			_, gotMove := wrapped.(kernel.Mover)
-			_, gotAsk := wrapped.(kernel.Consenter)
-			if gotMove != tc.wantMove {
-				t.Errorf("kernel.Mover = %v, want %v", gotMove, tc.wantMove)
+			if got := wrapped.(kernel.Mover).Mover() != nil; got != tc.wantMove {
+				t.Errorf("Mover() set = %v, want %v", got, tc.wantMove)
 			}
-			if gotAsk != tc.wantAsk {
-				t.Errorf("kernel.Consenter = %v, want %v", gotAsk, tc.wantAsk)
+			if got := wrapped.(kernel.Consenter).Consenter() != nil; got != tc.wantAsk {
+				t.Errorf("Consenter() set = %v, want %v", got, tc.wantAsk)
+			}
+			if got := wrapped.(kernel.DoctorChecker).DoctorChecker() != nil; got != tc.wantDoctor {
+				t.Errorf("DoctorChecker() set = %v, want %v", got, tc.wantDoctor)
+			}
+			if got := wrapped.(kernel.StatusReporter).StatusReporter() != nil; got != tc.wantStatus {
+				t.Errorf("StatusReporter() set = %v, want %v", got, tc.wantStatus)
 			}
 		})
 	}
 
-	wrappedBoth := adapt(both)
-	attacher, ok := wrappedBoth.(kernel.Attacher)
+	wrappedAll := adapt(all)
+	attacher, ok := wrappedAll.(kernel.Attacher)
 	if !ok {
 		t.Fatal("expected adapted frontend to satisfy kernel.Attacher")
 	}
 	attacher.Attach(nil)
-	if !both.attached {
+	if !all.attached {
 		t.Fatal("expected Attach to forward to underlying kernel.Attacher")
+	}
+
+	checks := wrappedAll.(kernel.DoctorChecker).DoctorChecker()
+	if _, _, err := checks(t.Context(), &doctorv1.RunRequest{}, true); err != nil {
+		t.Fatalf("DoctorChecks() failed: %v", err)
+	}
+	if !all.doctorCalled {
+		t.Fatal("expected DoctorChecks to forward to underlying DoctorChecker")
+	}
+
+	sections := wrappedAll.(kernel.StatusReporter).StatusReporter()
+	if _, err := sections(t.Context(), &statusv1.ReportRequest{}); err != nil {
+		t.Fatalf("StatusSections() failed: %v", err)
+	}
+	if got := wrappedAll.(kernel.Consenter).Consenter()(t.Context(), client.DeviceConsent{}); got != client.DeviceAllowOnce {
+		t.Fatalf("Consenter()() = %v, want the frontend's allow-once answer converted", got)
+	}
+	if !all.statusCalled {
+		t.Fatal("expected StatusSections to forward to underlying StatusReporter")
+	}
+
+	carrier := wrappedAll.(kernel.LocaleCarrier)
+	if carrier.Locales() == nil {
+		t.Fatal("expected Locales() to forward bundled filesystem")
+	}
+	if adapt(stubBase{}).(kernel.LocaleCarrier).Locales() != nil {
+		t.Fatal("expected base frontend Locales() to return nil")
+	}
+
+	info := wrappedAll.(kernel.Identifier).ClientInfo()
+	if !slices.Equal(info.HandledRequests, []string{RequestApproval, RequestClarify}) {
+		t.Fatalf("ClientInfo().HandledRequests = %v, want [approval clarify]", info.HandledRequests)
+	}
+	if !slices.Equal(info.ClientFeatures, []string{"streaming_markdown"}) {
+		t.Fatalf("ClientInfo().ClientFeatures = %v, want [streaming_markdown]", info.ClientFeatures)
 	}
 }
 
@@ -235,23 +426,32 @@ func TestAdapterTranslatesRunReturnErrorsAndCleansUpAfterFunc(t *testing.T) {
 }
 
 type identifierFrontend struct {
-	prog    *kernel.Program
-	host    *Host
-	answers bool
-	label   server.Client
-	hasLab  bool
+	prog     *kernel.Program
+	host     Host
+	answers  bool
+	label    server.Client
+	hasLab   bool
+	handled  []string
+	features []string
 }
 
 func (f *identifierFrontend) Attach(prog *kernel.Program) { f.prog = prog }
-func (f *identifierFrontend) Seat(host *Host)             { f.host = host }
+func (f *identifierFrontend) Seat(host Host)              { f.host = host }
 func (f *identifierFrontend) ClientInfo() ClientInfo {
-	return ClientInfo{Name: "My App", Version: "9.9"}
+	return ClientInfo{
+		Name:            "My App",
+		Version:         "9.9",
+		HandledRequests: []string{RequestApproval, RequestClarify},
+		ClientFeatures:  []string{"custom_views"},
+	}
 }
 
 func (f *identifierFrontend) Run(_ context.Context, _ *connect.Client) error {
 	windowID := f.host.WindowID()
 	f.answers = f.prog.Server.Windows.Answers(windowID)
 	f.label, f.hasLab = f.prog.Server.Windows.Label(windowID)
+	f.handled = f.prog.Server.Windows.HandledRequests(windowID)
+	f.features = f.prog.Server.Windows.ClientFeatures(windowID)
 	return nil
 }
 
@@ -280,5 +480,19 @@ func TestIdentifierFrontendWithNonCompliantNameStillAnswers(t *testing.T) {
 	}
 	if front.label.Name != "my-app" || front.label.Version != "9.9" {
 		t.Fatalf("declared label = %+v, want Name \"my-app\" Version \"9.9\"", front.label)
+	}
+	if !slices.Equal(front.handled, []string{RequestApproval, RequestClarify}) {
+		t.Fatalf("declared handled requests = %v, want [approval clarify]", front.handled)
+	}
+	if !slices.Equal(front.features, []string{"custom_views"}) {
+		t.Fatalf("declared client features = %v, want [custom_views]", front.features)
+	}
+}
+
+func TestReachCarriesWhyTheFrontendFellBack(t *testing.T) {
+	const why = "The local server is busy. Wait for it to finish, then move."
+	got := convertReach(kernel.Reach{Profile: "work", Fell: "http://box:7777", Why: why, Answers: true})
+	if got.Fell != "http://box:7777" || got.Why != why || !got.Answers || got.Profile != "work" {
+		t.Fatalf("convertReach() = %+v, want the fallback and its reason", got)
 	}
 }

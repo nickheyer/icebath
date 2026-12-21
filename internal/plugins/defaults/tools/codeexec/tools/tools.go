@@ -52,15 +52,16 @@ func Register(registry *tools.Registry, stores *sessions.Registry, cfg *config.C
 
 func (r *registrant) Tools() []tools.Def {
 	return []tools.Def{{
-		Name:    Name,
-		Toolset: "code_execution",
-		Title:   "Python",
-		About:   "Run a Python script that calls other tools",
-		Group:   "Code execution",
-		Icon:    tools.IconShell,
-		Subject: "code",
-		Schema:  r.schema(nil),
-		Dynamic: r.schema,
+		Name:     Name,
+		Toolset:  "code_execution",
+		Title:    "Python",
+		About:    "Run a Python script that calls other tools",
+		Group:    "Code execution",
+		Icon:     tools.IconShell,
+		Subject:  "code",
+		ViewKind: tools.ViewTerminal,
+		Schema:   r.schema(nil),
+		Dynamic:  r.schema,
 		// The handler redirects a shell command sent as command to terminal and explains a missing code argument itself.
 		Accepts: []string{"command"},
 		Guides:  []string{"code"},

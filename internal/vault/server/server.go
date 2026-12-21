@@ -26,6 +26,16 @@ func (s *service) Mount(services *connect.Server) {
 	vaultv1connect.RegisterVaultServiceHandler(services, s)
 }
 
+// Guards keeps to the user what writing the vault settings through ConfigService.Set keeps to the user: turning a password manager on
+// or off as a source of website accounts, and moving the vault key between the keychain and a file. An agent process never calls them,
+// and a program nothing shows to be the user's waits for the user's word.
+func (s *service) Guards() map[string]string {
+	return map[string]string{
+		vaultv1connect.VaultServiceSetSourceProcedure: server.CanLower,
+		vaultv1connect.VaultServiceMoveKeyProcedure:   server.CanLower,
+	}
+}
+
 // refusal converts user-facing vault errors into FailedPrecondition RPC errors.
 func refusal(err error) error {
 	var shown *vault.Error

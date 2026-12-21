@@ -344,7 +344,8 @@ func (s *Scope) write(ctx context.Context, action, skill string, before, after [
 		return "", err
 	}
 	defer release()
-	f, err := os.OpenFile(s.LogPath(), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	// A line a process died partway through writing is closed off first, so this entry is read on its own.
+	f, err := fsx.OpenRecords(s.LogPath(), 0o644, '\n')
 	if err != nil {
 		return "", err
 	}

@@ -56,7 +56,7 @@ func Drawn(dir string) map[string]Graphics {
 
 // rememberGraphics persists detected terminal graphics capabilities under a file lock.
 func (a *App) rememberGraphics(report gfx.Report) {
-	dir := a.hostDir()
+	dir := a.dir()
 	if dir == "" {
 		return
 	}

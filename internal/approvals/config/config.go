@@ -60,13 +60,13 @@ const Builtin = "builtin"
 const Task = "approval"
 
 // NoConfirmEnv disables destructive slash command confirmation when set to true.
-const NoConfirmEnv = "ICEBATH_TUI_NO_CONFIRM"
+const NoConfirmEnv = "ICEBATH_NO_CONFIRM"
 
 // SkipTitle is the UI label for the per-session approval-skip toggle (/yolo).
 const SkipTitle = "Skip"
 
 // NoSession is returned when toggling session approvals without an active session.
-const NoSession = "This window has no active session yet. Send a message first, then skip approvals in it."
+const NoSession = "There is no active session yet. Send a message first, then skip approvals in this session."
 
 // NoSessionMode is returned when setting a per-session approval mode without an active session.
-const NoSessionMode = "This window has no active session yet. Send a message first, then set its approval mode."
+const NoSessionMode = "There is no active session yet. Send a message first, then set the approval mode for this session."

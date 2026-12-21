@@ -52,6 +52,16 @@ func (s *service) Mount(services *connect.Server) {
 	nemorelayv1connect.RegisterNemoRelayServiceHandler(services, s)
 }
 
+// Guards keeps reinstalling the NeMo Relay runtime, which downloads and runs its programs again, to the user. Turning the runtime on,
+// saving the plugins file and letting a plugin run again are held in their handlers (server.Demand), since their opposites take away:
+// plugins are third-party code that reads and changes every prompt, reply and tool call, and a ConfigService write of the settings they
+// write needs CanLower.
+func (s *service) Guards() map[string]string {
+	return map[string]string{
+		nemorelayv1connect.NemoRelayServiceReinstallProcedure: server.CanLower,
+	}
+}
+
 // guard handles writes to Enabled by switching the runtime and preserving variable references.
 func (s *service) guard(cfg *config.Config, key string, value any) (bool, error) {
 	on := cast.ToBool(cfg.Expanded(value))
@@ -142,6 +152,11 @@ func (s *service) Switch(ctx context.Context, request *nemorelayv1.SwitchRequest
 	if err != nil {
 		return err
 	}
+	if request.GetOn() {
+		if err := server.Demand(ctx, server.CanLower, "Turning NeMo Relay on"); err != nil {
+			return err
+		}
+	}
 	return s.steps(ctx, cfg, out.Send, func(ctx context.Context, say func(line string)) error {
 		return s.runtimes.Switch(ctx, cfg, request.GetOn(), say)
 	})
@@ -227,6 +242,9 @@ func (s *service) Save(ctx context.Context, request *nemorelayv1.SaveRequest) (*
 		read(out, validated, cfg)
 		return out, nil
 	}
+	if err := server.Demand(ctx, server.CanLower, "Saving the NeMo Relay plugins file"); err != nil {
+		return nil, err
+	}
 	validated, err := s.runtimes.Save(ctx, cfg, text)
 	read(out, validated, cfg)
 	if err != nil {
@@ -241,6 +259,11 @@ func (s *service) Keep(ctx context.Context, request *nemorelayv1.KeepRequest) (*
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
 		return nil, err
+	}
+	if !request.GetOff() {
+		if err := server.Demand(ctx, server.CanLower, "Letting a NeMo Relay plugin run"); err != nil {
+			return nil, err
+		}
 	}
 	if err := runtimes.Keep(cfg, request.GetKind(), request.GetOff()); err != nil {
 		return nil, refuse(err)

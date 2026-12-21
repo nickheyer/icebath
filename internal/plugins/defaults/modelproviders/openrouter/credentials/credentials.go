@@ -48,3 +48,8 @@ func (s *source) Credential(account credentials.Account) (credentials.Credential
 	}
 	return credentials.Credential{}, false
 }
+
+// SignIns returns the sign-in flows for OpenRouter accounts.
+func (*source) SignIns() []credentials.SignIn {
+	return []credentials.SignIn{SignIn}
+}

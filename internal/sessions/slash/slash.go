@@ -12,6 +12,7 @@ import (
 	sessionsconfig "github.com/nickheyer/icebath/v2/internal/sessions/config"
 	sessionsserver "github.com/nickheyer/icebath/v2/internal/sessions/server"
 	"github.com/nickheyer/icebath/v2/internal/slash"
+	"github.com/nickheyer/icebath/v2/internal/status"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -24,15 +25,18 @@ type commands struct {
 	tools *tools.Registry
 }
 
-func Register(registry *slash.Slash, cfg *config.Config, s *sessions.Sessions, toolset *tools.Registry) {
-	registry.Register(commands{config: cfg, sessions: s, tools: toolset})
+// Register adds the session commands to registry. told is the sessions host's own status, which /storage ends with.
+func Register(registry *slash.Slash, cfg *config.Config, s *sessions.Sessions, toolset *tools.Registry, told status.Registrant) {
+	c := commands{config: cfg, sessions: s, tools: toolset}
+	registry.Register(c)
+	registry.Register(c.viewing(told))
 }
 
 func (c commands) Commands(*config.Config) []slash.Command {
 	return []slash.Command{
-		{Name: "autoprune", Usage: "[on|off|later|status]", Help: "Delete old sessions at server startup", Run: c.autoprune},
+		{Name: "autoprune", UiAction: slash.OpenView("autoprune"), Usage: "[on|off|later|status]", Help: "Delete old sessions at server startup", Run: c.autoprune},
 		{Name: "discard", Usage: "[id...]", Help: "Clear interrupted turns blocking a session", Run: c.discard},
-		{Name: "insights", Usage: insightsUsage, Help: "Summarize recent session usage and activity", Run: c.insights},
+		{Name: "insights", UiAction: slash.OpenView("insights"), Usage: insightsUsage, Help: "Summarize recent session usage and activity", Run: c.insights},
 		{Name: "recap", Help: "Summarize this session's recent turns, tools, and touched files", Run: c.recap},
 		{Name: "repair", Usage: repairUsage, Help: "Find chat sessions that lost their routing or titles named after a skill, and fix them",
 			Run: c.repair},

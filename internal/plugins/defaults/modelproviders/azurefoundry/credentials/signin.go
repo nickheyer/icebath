@@ -3,7 +3,9 @@ package credentials
 import (
 	"context"
 	"errors"
+	"math"
 	"strings"
+	"time"
 
 	"go.yaml.in/yaml/v3"
 
@@ -91,12 +93,21 @@ func signInEntra(p *credentials.Prompter) (credentials.Signed, error) {
 		return value, value != ""
 	})
 	m := &minter{scope: scopeOf(settingString(p.Settings[azurefoundryconfig.EntraScope])), own: tenant != ""}
+	// The interactive browser member waits for the browser as long as the client asked each wait of the sign-in to last.
+	callback := p.Wait(callbackWait)
 	if m.own {
 		m.credential, m.failed = own(e)
 	} else {
 		var built *chain
 		tools := machine{vars: func() map[string]string { return tooling(e) }}
-		if built, m.failed = defaultChain(e, tools, false, p.Open, func(string) bool { return false }); m.failed == nil {
+		// The interactive browser member shows its link as every browser sign-in does (Prompter.Instructions), so a client anywhere is
+		// given the link and the loopback address it leads back to, and opens it where a browser may open. A person whose browser cannot
+		// reach this computer pastes the address the browser ended on, which goes to the listener the member opened through p.Listen.
+		show := func(link string) error {
+			p.Instructions(link, "")
+			return nil
+		}
+		if built, m.failed = defaultChain(e, tools, false, show, p.Listen, callback, func(string) bool { return false }); m.failed == nil {
 			m.credential = built
 		}
 	}
@@ -107,14 +118,22 @@ func signInEntra(p *credentials.Prompter) (credentials.Signed, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	// A browser sign-in waits for the person to finish it in the browser, or to paste the address it ended on, which takes longer than
+	// a token from a local credential. The wait outlasts the member's own wait for the browser by the token request that follows, so the
+	// question below is asked only once the member stopped listening: an address pasted while it listens reaches its listener, and is
+	// never taken as the answer to that question.
+	wait := probeWait
+	if c, ok := m.credential.(*chain); ok && c.interactive() {
+		wait = outlasting(callback)
+	}
 	p.Say("")
-	p.Say("Verifying Microsoft Entra ID token acquisition (timeout: %s).", strs.Span(probeWait))
-	t, late, err := probe(ctx, m, probeWait)
+	p.Say("Verifying Microsoft Entra ID token acquisition (timeout: %s).", strs.Span(wait))
+	t, late, err := probe(ctx, m, wait)
 	if late || err != nil {
 		if credentials.Cancelled(err) {
 			return credentials.Signed{}, credentials.ErrCancelled
 		}
-		text, hint := "Microsoft Entra ID did not return a token within "+strs.Span(probeWait)+".", probeHint
+		text, hint := "Microsoft Entra ID did not return a token within "+strs.Span(wait)+".", probeHint
 		if !late {
 			text, hint = err.Error(), entraHint
 		}
@@ -140,4 +159,13 @@ func signInEntra(p *credentials.Prompter) (credentials.Signed, error) {
 	}
 	p.Say("✓ Acquired Microsoft Entra ID token via %s for %s.", via, m.scope)
 	return credentials.Signed{Fields: fields, Identity: identity(t.value)}, nil
+}
+
+// outlasting returns how long to wait for a token from a browser sign-in whose browser has callback to come back: that, and the token
+// request after it, holding at the longest wait a duration holds rather than wrapping around.
+func outlasting(callback time.Duration) time.Duration {
+	if callback > math.MaxInt64-exchangeWait {
+		return math.MaxInt64
+	}
+	return callback + exchangeWait
 }

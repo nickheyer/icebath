@@ -12,8 +12,12 @@ service SetupService {
   rpc Mark(MarkRequest) returns (PlanResponse);
   // Runs a live verification check for a provable setup step (e.g., querying the configured model).
   rpc Prove(ProveRequest) returns (ProveResponse);
-  // Previews or applies the blank-slate preset by disabling optional features.
-  rpc Blank(BlankRequest) returns (BlankResponse);
+  // Backs up the profile settings file, restores default settings, and restarts setup.
+  rpc Reset(ResetRequest) returns (PlanResponse);
+  // Previews the blank-slate preset without changing settings.
+  rpc PreviewBlank(PreviewBlankRequest) returns (BlankResponse);
+  // Applies the blank-slate preset by disabling optional features.
+  rpc ApplyBlank(ApplyBlankRequest) returns (BlankResponse);
   // Answers whether first-run setup is due for a profile, from a cached answer that every progress or settings change refreshes.
   rpc State(StateRequest) returns (StateResponse);
   // Begins or resumes the first run that a client drives step by step, and returns the plan to show.
@@ -22,6 +26,44 @@ service SetupService {
   rpc Skip(SkipRequest) returns (SkipResponse);
   // Streams the first-run state now and again each time it changes, including when a run ends in any window.
   rpc Watch(WatchRequest) returns (stream StateResponse);
+}
+
+// Scope where a setup step applies.
+enum StepScope {
+  STEP_SCOPE_UNSPECIFIED = 0;
+  // Step stored per profile.
+  STEP_SCOPE_PROFILE = 1;
+  // Step stored on the host computer.
+  STEP_SCOPE_HOST = 2;
+}
+
+// Setup step evaluation state.
+enum StepState {
+  STEP_STATE_UNSPECIFIED = 0;
+  // Excluded from the active onboarding path.
+  STEP_STATE_HIDDEN = 1;
+  // Already configured.
+  STEP_STATE_DONE = 2;
+  // Visited and left unconfigured.
+  STEP_STATE_GONE = 3;
+  // Explicitly skipped.
+  STEP_STATE_SKIPPED = 4;
+  // Still needs configuration or review.
+  STEP_STATE_DUE = 5;
+}
+
+// Onboarding progress action recorded by Mark.
+enum MarkAction {
+  MARK_ACTION_UNSPECIFIED = 0;
+  MARK_ACTION_VIEW = 1;
+  MARK_ACTION_SKIP = 2;
+  MARK_ACTION_UNSKIP = 3;
+  MARK_ACTION_GONE = 4;
+  MARK_ACTION_WAY = 5;
+  MARK_ACTION_FINISH = 6;
+  MARK_ACTION_AGAIN = 7;
+  // Records that the personalization offer was shown.
+  MARK_ACTION_OFFERED = 8;
 }
 
 // Individual onboarding setup step contributed by a feature.
@@ -41,11 +83,15 @@ message Step {
   string setting = 8;
   string area = 9;
   string slash = 10;
-  // Indicates that local state for this step resides on the terminal host and is inspected client-side.
-  bool here = 11;
+  reserved 11;
+  reserved "here";
   // Indicates whether this step supports live verification via Prove.
   bool proves = 12;
   Found found = 13;
+  StepScope scope = 14;
+  StepState state = 15;
+  // Indicates whether this step passed live verification since configuration.
+  bool proved = 16;
 }
 
 // Local detection result for a setup step, inspected without network requests.
@@ -90,15 +136,33 @@ message PlanResponse {
   bool resumed = 3;
   // Human-readable summary of what the action changed, when it did more than record progress.
   string said = 4;
+  // Selected onboarding path.
+  string way = 5;
+  // Step ID to show next, or empty when nothing is waiting.
+  string current = 6;
+  // Indicates that setup should open.
+  bool due = 7;
+  // Indicates that no required step is missing.
+  bool ready = 8;
+  // Indicates that setup finished.
+  bool finished = 9;
+  // Required step IDs that still need configuration.
+  repeated string needs = 10;
+  // True if the client runs on the same host as the server.
+  bool here = 11;
+  // Server state revision token.
+  string revision = 12;
+  // Path to the backup file created before resetting settings, if any.
+  string backup_path = 13;
 }
 
 message MarkRequest {
   string profile = 1;
-  // Progress action: "view", "skip", "unskip", "gone", "way", "finish", "again", "offered" (the personalization offer was
-  // shown), or "reset" (back up the profile settings file, restore default settings, and restart setup).
-  string mark = 2;
+  reserved 2;
+  reserved "mark";
   // Target step ID or selected onboarding path.
   string about = 3;
+  MarkAction action = 4;
 }
 
 message ProveRequest {
@@ -113,17 +177,27 @@ message ProveResponse {
   string said = 2;
 }
 
-message BlankRequest {
+message ResetRequest {
   string profile = 1;
-  // Applies the blank-slate settings when true; previews changes only when false.
-  bool apply = 2;
+}
+
+message PreviewBlankRequest {
+  string profile = 1;
+}
+
+message ApplyBlankRequest {
+  string profile = 1;
 }
 
 message BlankResponse {
   // Settings affected by the blank-slate preset and whether each is already off.
   repeated Blanked blanks = 1;
-  // Summary of applied changes when apply=true.
+  // Summary of applied changes for ApplyBlank.
   string said = 2;
+  // True if the client runs on the same host as the server.
+  bool here = 3;
+  // Path to the backup file created before applying the preset, if any.
+  string backup_path = 4;
 }
 
 message StateRequest {
@@ -140,7 +214,7 @@ message StateResponse {
   // Indicates that no required step is missing, so the agent can reply.
   bool ready = 3;
   // Indicates that the calling window proved it is the desktop app on this machine.
-  bool local = 4;
+  bool desktop_local = 4;
   // Step ID the run should show next, or empty when nothing is waiting.
   string current = 5;
   // Selected setup mode.
@@ -149,6 +223,10 @@ message StateResponse {
   google.protobuf.Timestamp finished = 8;
   // Set on a Watch message when a run just ended: "finished", "skipped", or "replaced".
   string ended = 9;
+  // True if the client runs on the same host as the server.
+  bool here = 10;
+  // Server state revision token.
+  string revision = 11;
 }
 
 message StartRequest {
@@ -168,8 +246,9 @@ message SkipRequest {
 message SkipResponse {
   // Indicates that a run was open and is now ended.
   bool skipped = 1;
-  repeated Step steps = 2;
-  Progress progress = 3;
+  reserved 2, 3;
+  reserved "steps", "progress";
+  PlanResponse plan = 4;
 }
 
 message WatchRequest {
@@ -186,4 +265,6 @@ message Blanked {
   string said = 3;
   // Indicates whether the setting already has this target value.
   bool already = 4;
+  // Step ID associated with this setting.
+  string id = 5;
 }

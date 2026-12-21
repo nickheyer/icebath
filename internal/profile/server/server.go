@@ -13,6 +13,7 @@ import (
 
 	"connectrpc.com/connect/v2"
 	"go.yaml.in/yaml/v3"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/nickheyer/icebath/v2/internal/install"
 	"github.com/nickheyer/icebath/v2/internal/profile"
@@ -31,6 +32,25 @@ type service struct {
 
 func Register(host *server.Server, p *profile.Profiles, describer *describe.Describer) {
 	host.Register(&service{host: host, profiles: p, describer: describer})
+}
+
+// Busy reports why no profile folder the caller reaches may move or be deleted right now, for a client that checks what it leaves
+// behind before it moves to another server. Work holding a profile the caller's ticket does not reach is no work of the caller's, and
+// its reason names that profile, so it is left out.
+func (s *service) Busy(ctx context.Context) server.Work {
+	names, err := s.profiles.List()
+	if err != nil {
+		return server.Work{}
+	}
+	for _, name := range names {
+		if !server.Reaches(ctx, name) {
+			continue
+		}
+		if why := s.profiles.Holds(name); why != "" {
+			return server.Work{Held: why}
+		}
+	}
+	return server.Work{}
 }
 
 // Guards admits a ticket-authenticated connection to these writes only with the matching grant: creating, importing or installing a
@@ -117,21 +137,50 @@ func (s *service) show(ctx context.Context, name, active string) (*profilev1.Pro
 }
 
 func (s *service) List(ctx context.Context, _ *profilev1.ListRequest) (*profilev1.ListResponse, error) {
+	return s.list(ctx, s.active(ctx), server.WindowID(ctx))
+}
+
+// Greeting returns the profiles part key for ServerService.Hello.
+func (s *service) Greeting() string { return "profiles" }
+
+// Greet returns visible profiles, active profile, permanent default, and opening profile for a connecting client.
+func (s *service) Greet(ctx context.Context, hello server.Hello) (proto.Message, error) {
+	active := s.active(ctx)
+	if name := strings.TrimSpace(hello.Profile); name != "" {
+		if cfg, err := server.Profile(ctx, s.profiles.Config(), name); err == nil {
+			active = cfg.Profile()
+		} else {
+			active = name
+		}
+	}
+	listed, err := s.list(ctx, active, cmp.Or(hello.Window, server.WindowID(ctx)))
+	if err != nil {
+		return nil, err
+	}
+	return listed, nil
+}
+
+func (s *service) list(ctx context.Context, active, window string) (*profilev1.ListResponse, error) {
 	infos, err := s.profiles.Infos()
 	if err != nil {
 		return nil, err
 	}
-	active, windows := s.active(ctx), s.profiles.Windows(server.WindowID(ctx))
-	response := &profilev1.ListResponse{Active: active, InstallId: install.ID()}
-	// An isolated server lists only the profile it started on.
+	windows := s.profiles.Windows(window)
+	opening := profile.Default
+	response := &profilev1.ListResponse{Active: active, InstallId: install.ID(), DefaultProfile: profile.Default}
+	// An isolated server lists only its startup profile.
 	scope := s.profiles.Scope()
 	for _, info := range infos {
-		// A profile-scoped ticket lists only its own profile, as Show refuses it the others.
+		// Profile-scoped tickets see only their granted profile.
 		if (scope == "" || info.Name == scope) && server.Reaches(ctx, info.Name) {
+			if info.Sticky {
+				opening = info.Name
+			}
 			response.Profiles = append(response.Profiles, message(info, active, windows))
 		}
 	}
-	// Deleted names whose cleanup did not finish, so a client can offer Settle; a ticket sees only its own profile's.
+	response.OpeningProfile = opening
+	// Include deleted profiles with unfinished cleanup so clients can offer Settle.
 	gone := s.profiles.Gone()
 	for _, name := range slices.Sorted(maps.Keys(gone)) {
 		if (scope == "" || name == scope) && server.Reaches(ctx, name) {
@@ -257,6 +306,7 @@ func (s *service) Attend(ctx context.Context, request *profilev1.AttendRequest, 
 			told := &profilev1.AttendResponse{Change: &profilev1.AttendResponse_Renamed{Renamed: change.Renamed}}
 			if change.Deleted {
 				told.Change = &profilev1.AttendResponse_Deleted{Deleted: true}
+				told.Fallback = profile.Default
 			}
 			if err := stream.Send(told); err != nil {
 				return err

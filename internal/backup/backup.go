@@ -122,6 +122,18 @@ type Restorer interface {
 	Restored(scope Scope) error
 }
 
+// Holder keeps a store of several files that must agree with each other whole while a backup or a snapshot copies it and while a
+// restore puts it back, with the store's own cross-process lock: without it, a writer (or a garbage collection) between two of the files
+// leaves a copy, or a restored store, that holds files that never were together.
+type Holder interface {
+	// Hold takes the lock that keeps the files under every Kept this registrant's Keeps returned for cfg's profile from changing, and
+	// returns what lets it go: all of them in one part (the profile, or the shared folder when at.Shared) are one store, and at is one of
+	// them. The backup lists the store's files afresh and copies them while it holds the lock, and a restore puts them in place while it
+	// holds it; neither calls anything that takes it meanwhile. An error leaves the store out of the copy, or as it was on this computer,
+	// with the error as the reason for each of its files.
+	Hold(ctx context.Context, cfg *config.Config, at Kept) (release func(), err error)
+}
+
 // Healer repairs field-level damage an update did to a feature's files, comparing them with the pre-update snapshot.
 type Healer interface {
 	// Heal compares cfg's profile files with earlier, which reads a profile-relative file from the pre-update snapshot (fs.ErrNotExist

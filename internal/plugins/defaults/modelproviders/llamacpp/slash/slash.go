@@ -12,6 +12,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/llamacpp/engine"
 	"github.com/nickheyer/icebath/v2/internal/slash"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -48,6 +49,11 @@ func (c commands) local(ctx context.Context, call *slash.Call) (string, error) {
 	if call.Commands != nil && !slices.Contains(reading, verb) {
 		return "", fmt.Errorf("Only command admins can run /llamacpp %s because it modifies host state. Allowed commands: %s.", verb,
 			strs.And(prefixed(reading)))
+	}
+	// Using a model makes it the default for new sessions and adding a server adds a model provider, which a sender who may not lower a
+	// protection is refused (tools.GuardOf), as LocalModelsService and ProviderService hold them.
+	if why := tools.GuardOf(ctx); why != "" && (verb == "use" || verb == "add") {
+		return "", errors.New("/llamacpp " + verb + " changes the models new sessions use, so it was not run. " + why)
 	}
 	cfg := call.Config
 	switch verb {

@@ -25,8 +25,10 @@ type report struct {
 }
 
 func Register(host *status.Status, service providerv1connect.ProviderServiceHandler, p *provider.Provider, c *credentials.Credentials,
-	m *models.Models) {
-	host.Register(report{service: service, providers: p, credentials: c, models: m})
+	m *models.Models) status.Registrant {
+	told := report{service: service, providers: p, credentials: c, models: m}
+	host.Register(told)
+	return told
 }
 
 // Sections returns brief or detailed provider status rows.

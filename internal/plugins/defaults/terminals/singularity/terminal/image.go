@@ -27,7 +27,27 @@ const (
 	pullBuild = 10 * time.Minute
 	// Maximum build duration for the default icebath sandbox image.
 	sandboxBuild = 45 * time.Minute
+	// buildPrefix starts the name of a build folder in the image cache (buildFolder).
+	buildPrefix = ".build-"
+	// staleBuild is the age past which a build folder is one an icebath that ended partway through a build left: no build uses its
+	// folder that long, since every step of a build ends within pullBuild or sandboxBuild.
+	staleBuild = 24 * time.Hour
 )
+
+// buildFolder makes a folder of its own in cache for one build, after removing the folders of builds long ended. An image is built in
+// its build folder, beside the files the build reads, and renamed to its path in the cache only once whole: a sandbox starting
+// meanwhile, here or in another icebath, never starts from half an image, a build that fails or is cut off leaves nothing at that path,
+// and builds in two icebaths never share a file.
+func buildFolder(cache string) (string, error) {
+	cut := time.Now().Add(-staleBuild)
+	old, _ := filepath.Glob(filepath.Join(cache, buildPrefix+"*"))
+	for _, folder := range old {
+		if info, err := os.Lstat(folder); err == nil && info.ModTime().Before(cut) {
+			os.RemoveAll(folder)
+		}
+	}
+	return os.MkdirTemp(cache, buildPrefix)
+}
 
 // configured returns the image setting without surrounding spaces.
 func configured(cfg *config.Config) string {
@@ -111,11 +131,13 @@ func (r *registrant) sif(ctx context.Context, cfg *config.Config, image, shown s
 	for _, line := range []string{"Building the SIF image once (this may take a while)...", "  From: " + shown, "  Into: " + target} {
 		say(line)
 	}
-	temp := filepath.Join(cache, "tmp")
-	if err := os.MkdirAll(temp, 0o755); err != nil {
+	work, err := buildFolder(cache)
+	if err != nil {
 		return "", err
 	}
-	captured, err := terminal.Capture(ctx, []string{app.exe, "build", target, image}, pullBuild, app.build(temp, cache))
+	defer os.RemoveAll(work)
+	built := filepath.Join(work, filepath.Base(target))
+	captured, err := terminal.Capture(ctx, []string{app.exe, "build", built, image}, pullBuild, app.build(work, cache))
 	fallback := func(text, failure string) (string, error) {
 		record := log.Warn()
 		if failure != "" {
@@ -127,16 +149,14 @@ func (r *registrant) sif(ctx context.Context, cfg *config.Config, image, shown s
 	}
 	switch {
 	case errors.Is(err, terminal.ErrTimedOut):
-		if fsx.Exists(target) {
-			if err := os.Remove(target); err != nil {
-				return "", err
-			}
-		}
 		return fallback("The SIF image was not built within "+strs.Span(pullBuild)+".", "")
 	case err != nil:
 		return fallback("The SIF image could not be built: "+strs.Sentence(err.Error()), "")
 	case captured.Code != 0:
 		return fallback("The SIF image could not be built.", strs.Head(captured.Stderr, 500))
+	}
+	if err := os.Rename(built, target); err != nil {
+		return fallback("The SIF image could not be built: "+strs.Sentence(err.Error()), "")
 	}
 	log.Info().Msg("SIF image built successfully")
 	say("The SIF image is built.")
@@ -158,10 +178,12 @@ func (r *registrant) sandboxSIF(ctx context.Context, cfg *config.Config, app app
 	if fsx.Exists(target) {
 		return target, nil
 	}
-	temp := filepath.Join(cache, "tmp")
-	if err := os.MkdirAll(temp, 0o755); err != nil {
+	work, err := buildFolder(cache)
+	if err != nil {
 		return "", err
 	}
+	defer os.RemoveAll(work)
+	built := filepath.Join(work, filepath.Base(target))
 	progress := func(line string, headline bool) {
 		if headline {
 			log.Info().Msg(line)
@@ -176,13 +198,12 @@ func (r *registrant) sandboxSIF(ctx context.Context, cfg *config.Config, app app
 		if err := sandbox.Ensure(ctx, docker, app.env, sandbox.Image, progress); err != nil {
 			return "", err
 		}
-		argv = []string{app.exe, "build", target, "docker-daemon://" + sandbox.Image}
+		argv = []string{app.exe, "build", built, "docker-daemon://" + sandbox.Image}
 	case docker != "":
 		if err := sandbox.Ensure(ctx, docker, app.env, sandbox.Image, progress); err != nil {
 			return "", err
 		}
-		archive := filepath.Join(temp, "icebath-sandbox-"+sandbox.Digest()[:16]+".tar")
-		defer os.Remove(archive)
+		archive := filepath.Join(work, "icebath-sandbox-"+sandbox.Digest()[:16]+".tar")
 		save := []string{docker, "save", "-o", archive, sandbox.Image}
 		captured, err := terminal.Capture(ctx, save, sandboxBuild, proc.Environ(app.env))
 		if err == nil {
@@ -191,28 +212,29 @@ func (r *registrant) sandboxSIF(ctx context.Context, cfg *config.Config, app app
 		if err != nil {
 			return "", fmt.Errorf("Failed to save sandbox image for Apptainer: %w", err)
 		}
-		argv = []string{app.exe, "build", target, "docker-archive://" + archive}
+		argv = []string{app.exe, "build", built, "docker-archive://" + archive}
 	default:
 		definition, err := sandbox.Apptainer()
 		if err != nil {
 			return "", err
 		}
-		path := filepath.Join(temp, "icebath-sandbox.def")
+		path := filepath.Join(work, "icebath-sandbox.def")
 		if err := os.WriteFile(path, []byte(definition), 0o644); err != nil {
 			return "", err
 		}
-		defer os.Remove(path)
-		argv = []string{app.exe, "build", "--fakeroot", target, path}
+		argv = []string{app.exe, "build", "--fakeroot", built, path}
 	}
 	log.Info().Str("source", argv[len(argv)-1]).Str("target", target).Msg("Building the sandbox SIF image (one-time setup)")
 	say("Building the sandbox SIF image " + target + " once (this may take a while)...")
-	captured, err := terminal.Capture(ctx, argv, sandboxBuild, app.build(temp, cache))
+	captured, err := terminal.Capture(ctx, argv, sandboxBuild, app.build(work, cache))
 	if err != nil {
 		return "", fmt.Errorf("Failed to build sandbox SIF image: %w", err)
 	}
 	if captured.Code != 0 {
-		os.Remove(target)
 		return "", fmt.Errorf("Failed to build sandbox SIF image: %s", strings.TrimSpace(captured.Stderr))
+	}
+	if err := os.Rename(built, target); err != nil {
+		return "", fmt.Errorf("Failed to build sandbox SIF image: %w", err)
 	}
 	log.Info().Str("target", target).Msg("Sandbox SIF image built")
 	return target, nil

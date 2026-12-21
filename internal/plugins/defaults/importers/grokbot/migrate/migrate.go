@@ -178,7 +178,10 @@ func read(_ context.Context, cfg *config.Config, place migrate.Place, ask migrat
 		setup.Notes = append(setup.Notes, fmt.Sprintf("%s matching secret/token patterns were redacted from the export.",
 			strs.Count(redacted, "value")))
 	}
-	setup.Notes = append(setup.Notes, missed(cfg, bots, ask)...)
+	// The Grok Bot app's cache is read on the computer that runs icebath, which a caller elsewhere has nothing read on (Ask.Elsewhere).
+	if !ask.Elsewhere {
+		setup.Notes = append(setup.Notes, missed(cfg, bots, ask)...)
+	}
 	return setup, nil
 }
 

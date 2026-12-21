@@ -4,6 +4,8 @@ package harness
 import (
 	"context"
 	"errors"
+	"io/fs"
+	"slices"
 	"time"
 
 	"connectrpc.com/connect/v2"
@@ -12,10 +14,53 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/cli"
 	"github.com/nickheyer/icebath/v2/internal/client"
 	"github.com/nickheyer/icebath/v2/internal/kernel"
+	"github.com/nickheyer/icebath/v2/internal/server"
 	sessionscli "github.com/nickheyer/icebath/v2/internal/sessions/cli"
 	"github.com/nickheyer/icebath/v2/pkg/calls"
+	doctorv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/doctor/v1"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	statusv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/status/v1"
 	"github.com/nickheyer/icebath/v2/pkg/lang"
+)
+
+// Protocol HTTP header names carried on icebath ConnectRPC requests.
+const (
+	// HeaderProfile carries the active profile name for a request.
+	HeaderProfile = "Icebath-Profile"
+	// HeaderWindow carries the stable window identifier for a request.
+	HeaderWindow = "Icebath-Window"
+	// HeaderLanguage carries the active UI language identifier for a request.
+	HeaderLanguage = "Icebath-Language"
+	// HeaderYolo indicates that the caller runs in yolo mode without approval prompts.
+	HeaderYolo = "Icebath-Yolo"
+)
+
+// Device execution modes controlling whether a remote server may run tools on this computer.
+const (
+	// DeviceOff disables remote execution on this computer.
+	DeviceOff = "off"
+	// DeviceAsk prompts the user before each remote execution on this computer.
+	DeviceAsk = "ask"
+	// DeviceAlways permits remote execution on this computer without prompting.
+	DeviceAlways = "always"
+)
+
+// Server-to-client request kinds negotiated through ClientInfo.HandledRequests.
+const (
+	// RequestApproval handles tool approval prompts from the server.
+	RequestApproval = "approval"
+	// RequestBrowserCode handles browser verification code prompts from the server.
+	RequestBrowserCode = "browser_code"
+	// RequestClarify handles clarifying questions from the agent.
+	RequestClarify = "clarify"
+	// RequestDoctor handles window-side doctor check requests over DoctorWindowService.
+	RequestDoctor = "doctor"
+	// RequestSecret handles secret value prompts from the server.
+	RequestSecret = "secret"
+	// RequestStatus handles window-side status section requests over StatusWindowService.
+	RequestStatus = "status"
+	// RequestSudo handles sudo password prompts from the server.
+	RequestSudo = "sudo"
 )
 
 // Frontend is a user-facing UI such as a terminal or desktop app that communicates with icebath through the ConnectRPC client.
@@ -27,7 +72,7 @@ type Frontend interface {
 
 // Seated is an optional interface for frontends that need the Host handle before the first connection.
 type Seated interface {
-	Seat(host *Host)
+	Seat(host Host)
 }
 
 // Reacher is an optional interface for frontends that track connection target changes in order. Implementations must return quickly.
@@ -64,6 +109,22 @@ type Consenter interface {
 	Consent(ctx context.Context, ask DeviceConsent) DeviceDecision
 }
 
+// DoctorChecker is an optional interface for frontends that answer window-side doctor checks over DoctorWindowService.
+type DoctorChecker interface {
+	DoctorChecks(ctx context.Context, req *doctorv1.RunRequest, planOnly bool) (*doctorv1.ChecksResponse, []*doctorv1.Result, error)
+}
+
+// StatusReporter is an optional interface for frontends that supply window-side status sections over StatusWindowService.
+type StatusReporter interface {
+	StatusSections(ctx context.Context, req *statusv1.ReportRequest) (*statusv1.AnswerRequest, error)
+}
+
+// LocaleCarrier is an optional interface for frontends that bundle translation catalogs for their own words.
+// Locales returns a filesystem holding a locales folder, laid out as icebath lays out its own catalogs.
+type LocaleCarrier interface {
+	Locales() fs.FS
+}
+
 // MarkdownDrawer is an optional interface for frontends that supply themed markdown rendering for CLI output.
 type MarkdownDrawer interface {
 	Markdown(ctx context.Context, conn *connect.Client, profile string) func(markdown string, width int) string
@@ -75,7 +136,7 @@ type SessionPicker interface {
 		remove func(session *sessionsv1.Session) error) (string, bool)
 }
 
-// ClientInfo describes a frontend's identity during capability declaration. The server displays windows under this label,
+// ClientInfo describes a frontend's identity and capabilities during declaration. The server displays windows under this label,
 // without granting extra privileges. Invalid fields are normalized instead of rejected (names are lowercased with invalid
 // character runs collapsed to "-") and logged as warnings so windows still receive server prompts and approvals.
 type ClientInfo struct {
@@ -83,16 +144,23 @@ type ClientInfo struct {
 	// ^[a-z0-9][a-z0-9._-]{0,63}$. Empty declares icebath.
 	Name string
 	// Kind is one of desktop, webapp, tui, cli, and mobile. Another kind up to 32 characters is accepted and left off the label.
-	// Empty leaves the kind unset for a window; non-window CLI calls always declare cli.
+	// Empty leaves the kind unset for a window. Non-window CLI calls always declare cli.
 	Kind string
 	// Version is the frontend's own version: 1 to 64 printable ASCII characters without spaces. Empty declares the version of the
 	// icebath build the frontend runs on.
 	Version string
-	// DesktopLocal declares a desktop app on the same machine as the server
+	// DesktopLocal declares a desktop app on the same machine as the server.
 	DesktopLocal bool
+	// HandledRequests lists server-to-client request kinds this frontend handles using the Request* constants.
+	// Empty accepts all core request kinds. Entries are trimmed and lowercased, an entry that is not a capability identifier the
+	// server takes is left out with a warning, and a list with no entry left handles no kind.
+	HandledRequests []string
+	// ClientFeatures lists named client capabilities supported by this frontend, normalized as HandledRequests is. A command run
+	// without a window declares none.
+	ClientFeatures []string
 }
 
-// Identifier is an optional interface for frontends that declare a custom client identity or local desktop presence.
+// Identifier is an optional interface for frontends that declare a custom client identity or capabilities.
 type Identifier interface {
 	ClientInfo() ClientInfo
 }
@@ -102,6 +170,7 @@ type Rejoin struct {
 	Profile string
 }
 
+// Error implements the error interface for Rejoin.
 func (r *Rejoin) Error() string {
 	return "reconnecting for profile " + r.Profile
 }
@@ -120,12 +189,32 @@ type Reach struct {
 	Server string
 	// Local reports that Server is the server of this settings folder on this machine, which shares this process's profile settings.
 	Local bool
-	// Fell is the configured remote server address while temporarily falling back to the local server; empty otherwise.
+	// Fell is the configured remote server address while temporarily falling back to the local server, or empty otherwise.
 	Fell string
+	// Why is the sentence that says why the frontend uses the local server instead of the server at Fell: that server did not
+	// answer, or work under way on the local server held the move. Empty when Fell is.
+	Why string
 	// Answers reports whether the fallback remote server is reachable again.
 	Answers bool
-	// Move switches the frontend to the remote server if open sessions allow it; nil when Fell is empty.
+	// Move switches the frontend to the remote server if open sessions allow it, or nil when Fell is empty.
 	Move func(open []Open) error
+}
+
+// SwitchBlock describes active local server work that prevents switching profiles or servers.
+type SwitchBlock struct {
+	WorkingSessions  int
+	WaitingSessions  int
+	RunningSubagents int
+	ProfileBusy      string
+}
+
+// Summary describes the blocking work in plain English ending with action, or returns empty when nothing blocks the switch.
+func (b *SwitchBlock) Summary(action string) string {
+	if b == nil {
+		return ""
+	}
+	return server.Work{Working: b.WorkingSessions, Waiting: b.WaitingSessions, Subagents: b.RunningSubagents, Held: b.ProfileBusy}.
+		Summary(true, action)
 }
 
 // DeviceConsent describes one tool action a remote server wants to run on this computer.
@@ -137,6 +226,7 @@ type DeviceConsent struct {
 // DeviceDecision is the user's answer to a DeviceConsent prompt.
 type DeviceDecision int
 
+// Device consent decision values returned by Consenter.Consent.
 const (
 	// DeviceDeny refuses the tool call.
 	DeviceDeny DeviceDecision = iota
@@ -146,23 +236,48 @@ const (
 	DeviceAllowSession
 )
 
-// ConnectionState exposes the client's active server attachment and profile server settings.
-type ConnectionState interface {
+// Host exposes window identity, active profile, language, request timing, device mode, and reach state to a Frontend.
+type Host interface {
+	WindowID() string
 	Profile() string
-	Running() string
-	Local() bool
-	Unreached() string
-	Backend(profile string) (string, error)
-	SetBackend(profile, address string) error
+	UseProfile(profile string)
+	Language() string
+	SetLanguage(id string)
+	Waits(wait func() time.Duration, ask func(*calls.TimedOut) bool)
+	Restarting(say func())
+	Settle(ctx context.Context, conn *connect.Client) error
+	RequestWait() time.Duration
+	DeviceMode() string
+	SetDeviceMode(mode string) error
+	ResumeToken() string
+	Reach() Reach
 }
 
-// Host exposes harness connection, profile, device, and environment helpers to a Frontend.
-type Host struct {
+// LocalHost extends Host with operations available only when the frontend shares a local host process on this machine.
+type LocalHost interface {
+	Host
+	LocalClient() *connect.Client
+	Backend(profile string) (string, error)
+	SetBackend(profile, address string) error
+	CheckSwitch(ctx context.Context, profile, backend string) (*SwitchBlock, error)
+	NeedsRejoin(ctx context.Context, profile string) bool
+	ShellEnv(profile string) []string
+}
+
+// AsLocalHost returns h as a LocalHost when h supports local-process host operations.
+func AsLocalHost(h Host) (LocalHost, bool) {
+	if h == nil {
+		return nil, false
+	}
+	local, ok := h.(LocalHost)
+	return local, ok
+}
+
+type localHost struct {
 	term *kernel.Terminal
 }
 
-// WindowID returns the stable identifier for this frontend window.
-func (h *Host) WindowID() string {
+func (h *localHost) WindowID() string {
 	if h == nil || h.term == nil {
 		return ""
 	}
@@ -172,8 +287,7 @@ func (h *Host) WindowID() string {
 	return ""
 }
 
-// Profile returns the active profile tracked by this window.
-func (h *Host) Profile() string {
+func (h *localHost) Profile() string {
 	if h == nil || h.term == nil {
 		return ""
 	}
@@ -183,8 +297,7 @@ func (h *Host) Profile() string {
 	return ""
 }
 
-// UseProfile switches the active profile tracked by this window.
-func (h *Host) UseProfile(profile string) {
+func (h *localHost) UseProfile(profile string) {
 	if h == nil || h.term == nil {
 		return
 	}
@@ -193,8 +306,7 @@ func (h *Host) UseProfile(profile string) {
 	}
 }
 
-// Language returns the active UI language ID tracked by this window.
-func (h *Host) Language() string {
+func (h *localHost) Language() string {
 	if h == nil || h.term == nil {
 		return ""
 	}
@@ -204,8 +316,7 @@ func (h *Host) Language() string {
 	return ""
 }
 
-// SetLanguage sets the UI/response language ID for subsequent window requests.
-func (h *Host) SetLanguage(id string) {
+func (h *localHost) SetLanguage(id string) {
 	if h == nil || h.term == nil {
 		return
 	}
@@ -214,8 +325,7 @@ func (h *Host) SetLanguage(id string) {
 	}
 }
 
-// Waits configures the RPC timeout and optional retry prompt callback on this window.
-func (h *Host) Waits(wait func() time.Duration, ask func(*calls.TimedOut) bool) {
+func (h *localHost) Waits(wait func() time.Duration, ask func(*calls.TimedOut) bool) {
 	if h == nil || h.term == nil {
 		return
 	}
@@ -224,8 +334,7 @@ func (h *Host) Waits(wait func() time.Duration, ask func(*calls.TimedOut) bool) 
 	}
 }
 
-// Restarting registers a callback notified once when a request is delayed because the server is restarting.
-func (h *Host) Restarting(say func()) {
+func (h *localHost) Restarting(say func()) {
 	if h == nil || h.term == nil {
 		return
 	}
@@ -234,8 +343,7 @@ func (h *Host) Restarting(say func()) {
 	}
 }
 
-// Settle synchronizes window state with the connected server.
-func (h *Host) Settle(ctx context.Context, conn *connect.Client) error {
+func (h *localHost) Settle(ctx context.Context, conn *connect.Client) error {
 	if h == nil || h.term == nil {
 		return nil
 	}
@@ -245,128 +353,99 @@ func (h *Host) Settle(ctx context.Context, conn *connect.Client) error {
 	return nil
 }
 
-// DeviceMode returns whether this computer is offered to a remote server's agent: off, ask, or always.
-func (h *Host) DeviceMode() string {
-	if h == nil || h.term == nil {
-		return client.DeviceOff
-	}
-	return h.term.DeviceMode()
-}
-
-// SetDeviceMode updates how this computer is offered to a remote server's agent.
-func (h *Host) SetDeviceMode(mode string) error {
-	if h == nil || h.term == nil {
-		return errors.New("This window is not attached to a harness host.")
-	}
-	return h.term.SetDeviceMode(mode)
-}
-
-// State returns the client's active server attachment and profile server settings.
-func (h *Host) State() ConnectionState {
-	if h == nil || h.term == nil {
-		return nil
-	}
-	return h.term.State()
-}
-
-// Local returns an in-process ConnectRPC client connected to this process's local server.
-func (h *Host) Local() *connect.Client {
-	if h == nil || h.term == nil {
-		return nil
-	}
-	return h.term.Local()
-}
-
-// Dir returns the active icebath settings directory.
-func (h *Host) Dir() string {
-	if h == nil || h.term == nil {
-		return ""
-	}
-	return h.term.Dir()
-}
-
-// ProfileDir returns the directory for the named profile (or the active profile when empty).
-func (h *Host) ProfileDir(name string) string {
-	if h == nil || h.term == nil {
-		return ""
-	}
-	return h.term.ProfileDir(name)
-}
-
-// DefaultProfile returns the default profile name for this process.
-func (h *Host) DefaultProfile() string {
-	if h == nil || h.term == nil {
-		return ""
-	}
-	return h.term.DefaultProfile()
-}
-
-// RequestWait returns the configured ConnectRPC request timeout.
-func (h *Host) RequestWait() time.Duration {
+func (h *localHost) RequestWait() time.Duration {
 	if h == nil || h.term == nil {
 		return 0
 	}
 	return h.term.RequestWait()
 }
 
-// ShellEnv returns environment variables for child shells so nested icebath commands target the same config and active profile.
-func (h *Host) ShellEnv(profile string) []string {
+func (h *localHost) DeviceMode() string {
 	if h == nil || h.term == nil {
-		return nil
+		return DeviceOff
 	}
-	return h.term.ShellEnv(profile)
+	return h.term.DeviceMode()
 }
 
-// Getenv reads an environment variable for local operations, using the profile value locally and the host value when connected remotely.
-func (h *Host) Getenv(profile, name string) string {
+func (h *localHost) SetDeviceMode(mode string) error {
 	if h == nil || h.term == nil {
-		return ""
+		return errors.New("This window is not attached to a harness host.")
 	}
-	return h.term.Getenv(profile, name)
+	return h.term.SetDeviceMode(mode)
 }
 
-// Refuses returns a non-empty reason if switching to the profile's server is blocked, ending with the requested action verb.
-func (h *Host) Refuses(profile, backend, then string) string {
-	if h == nil || h.term == nil {
-		return ""
-	}
-	return h.term.Refuses(profile, backend, then)
-}
-
-// Connects reports whether switching to profile requires connecting to a different server.
-func (h *Host) Connects(profile string) bool {
-	if h == nil || h.term == nil {
-		return false
-	}
-	return h.term.Connects(profile)
-}
-
-// ResumeToken returns the OSC 7577 resume token claimed at process startup before child processes were spawned.
-func (h *Host) ResumeToken() string {
+func (h *localHost) ResumeToken() string {
 	if h == nil || h.term == nil {
 		return ""
 	}
 	return h.term.ResumeToken()
 }
 
-// adapt wraps a public Frontend in a kernel.Frontend while preserving optional interface discovery for Mover and Consenter.
+func (h *localHost) Reach() Reach {
+	if h == nil || h.term == nil {
+		return Reach{}
+	}
+	return convertReach(h.term.Reach())
+}
+
+func (h *localHost) LocalClient() *connect.Client {
+	if h == nil || h.term == nil {
+		return nil
+	}
+	return h.term.LocalClient()
+}
+
+func (h *localHost) Backend(profile string) (string, error) {
+	if h == nil || h.term == nil {
+		return "", nil
+	}
+	return h.term.Backend(profile)
+}
+
+func (h *localHost) SetBackend(profile, address string) error {
+	if h == nil || h.term == nil {
+		return errors.New("This window is not attached to a harness host.")
+	}
+	return h.term.SetBackend(profile, address)
+}
+
+func (h *localHost) CheckSwitch(ctx context.Context, profile, backend string) (*SwitchBlock, error) {
+	if h == nil || h.term == nil {
+		return nil, nil
+	}
+	work := h.term.CheckSwitch(ctx, profile, backend)
+	if work == nil {
+		return nil, nil
+	}
+	return &SwitchBlock{
+		WorkingSessions:  work.Working,
+		WaitingSessions:  work.Waiting,
+		RunningSubagents: work.Subagents,
+		ProfileBusy:      work.Held,
+	}, nil
+}
+
+func (h *localHost) NeedsRejoin(ctx context.Context, profile string) bool {
+	if h == nil || h.term == nil {
+		return false
+	}
+	return h.term.NeedsRejoin(ctx, profile)
+}
+
+func (h *localHost) ShellEnv(profile string) []string {
+	if h == nil || h.term == nil {
+		return nil
+	}
+	return h.term.ShellEnv(profile)
+}
+
+// adapt wraps a public Frontend in a kernel.Frontend. The adapter implements every optional kernel interface, and each accessor
+// returns nil when front lacks that ability.
 func adapt(front Frontend) kernel.Frontend {
 	if front == nil {
 		return nil
 	}
-	base := kernelAdapter{front: front}
-	mover, hasMover := front.(Mover)
-	consenter, hasConsenter := front.(Consenter)
-	switch {
-	case hasMover && hasConsenter:
-		return &moverConsenterAdapter{kernelAdapter: base, mover: mover, consenter: consenter}
-	case hasMover:
-		return &moverAdapter{kernelAdapter: base, mover: mover}
-	case hasConsenter:
-		return &consenterAdapter{kernelAdapter: base, consenter: consenter}
-	default:
-		return &base
-	}
+	return &kernelAdapter{front: front}
 }
 
 type kernelAdapter struct {
@@ -414,7 +493,7 @@ func shown(cause error) error {
 
 func (a *kernelAdapter) Seat(term *kernel.Terminal) {
 	if seated, ok := a.front.(Seated); ok {
-		seated.Seat(&Host{term: term})
+		seated.Seat(&localHost{term: term})
 	}
 }
 
@@ -423,24 +502,7 @@ func (a *kernelAdapter) Reached(reach kernel.Reach) {
 	if !ok {
 		return
 	}
-	var move func(open []Open) error
-	if reach.Move != nil {
-		move = func(open []Open) error {
-			converted := make([]kernel.Open, 0, len(open))
-			for _, item := range open {
-				converted = append(converted, kernel.Open{Profile: item.Profile, ID: item.ID})
-			}
-			return reach.Move(converted)
-		}
-	}
-	reacher.Reached(Reach{
-		Profile: reach.Profile,
-		Server:  reach.Server,
-		Local:   reach.Local,
-		Fell:    reach.Fell,
-		Answers: reach.Answers,
-		Move:    move,
-	})
+	reacher.Reached(convertReach(reach))
 }
 
 func (a *kernelAdapter) Say(text string) {
@@ -479,44 +541,80 @@ func (a *kernelAdapter) Picker() sessionscli.Picker {
 	return pickerAdapter{picker: picker}
 }
 
+func (a *kernelAdapter) Locales() fs.FS {
+	carrier, ok := a.front.(LocaleCarrier)
+	if !ok {
+		return nil
+	}
+	return carrier.Locales()
+}
+
 func (a *kernelAdapter) ClientInfo() kernel.ClientInfo {
 	if id, ok := a.front.(Identifier); ok {
 		info := id.ClientInfo()
-		return kernel.ClientInfo{Name: info.Name, Kind: info.Kind, Version: info.Version, DesktopLocal: info.DesktopLocal}
+		return kernel.ClientInfo{
+			Name:            info.Name,
+			Kind:            info.Kind,
+			Version:         info.Version,
+			DesktopLocal:    info.DesktopLocal,
+			HandledRequests: slices.Clone(info.HandledRequests),
+			ClientFeatures:  slices.Clone(info.ClientFeatures),
+		}
 	}
 	return kernel.ClientInfo{}
 }
 
-type moverAdapter struct {
-	kernelAdapter
-	mover Mover
+func (a *kernelAdapter) Mover() func(profile string) {
+	if mover, ok := a.front.(Mover); ok {
+		return mover.Move
+	}
+	return nil
 }
 
-func (a *moverAdapter) Move(profile string) {
-	a.mover.Move(profile)
+func (a *kernelAdapter) Consenter() func(ctx context.Context, ask client.DeviceConsent) client.DeviceDecision {
+	consenter, ok := a.front.(Consenter)
+	if !ok {
+		return nil
+	}
+	return func(ctx context.Context, ask client.DeviceConsent) client.DeviceDecision {
+		return convertDecision(consenter.Consent(ctx, convertConsent(ask)))
+	}
 }
 
-type consenterAdapter struct {
-	kernelAdapter
-	consenter Consenter
+func (a *kernelAdapter) DoctorChecker() kernel.DoctorChecks {
+	if checker, ok := a.front.(DoctorChecker); ok {
+		return checker.DoctorChecks
+	}
+	return nil
 }
 
-func (a *consenterAdapter) Consent(ctx context.Context, ask client.DeviceConsent) client.DeviceDecision {
-	return convertDecision(a.consenter.Consent(ctx, convertConsent(ask)))
+func (a *kernelAdapter) StatusReporter() kernel.StatusSections {
+	if reporter, ok := a.front.(StatusReporter); ok {
+		return reporter.StatusSections
+	}
+	return nil
 }
 
-type moverConsenterAdapter struct {
-	kernelAdapter
-	mover     Mover
-	consenter Consenter
-}
-
-func (a *moverConsenterAdapter) Move(profile string) {
-	a.mover.Move(profile)
-}
-
-func (a *moverConsenterAdapter) Consent(ctx context.Context, ask client.DeviceConsent) client.DeviceDecision {
-	return convertDecision(a.consenter.Consent(ctx, convertConsent(ask)))
+func convertReach(reach kernel.Reach) Reach {
+	var move func(open []Open) error
+	if reach.Move != nil {
+		move = func(open []Open) error {
+			converted := make([]kernel.Open, 0, len(open))
+			for _, item := range open {
+				converted = append(converted, kernel.Open{Profile: item.Profile, ID: item.ID})
+			}
+			return reach.Move(converted)
+		}
+	}
+	return Reach{
+		Profile: reach.Profile,
+		Server:  reach.Server,
+		Local:   reach.Local,
+		Fell:    reach.Fell,
+		Why:     reach.Why,
+		Answers: reach.Answers,
+		Move:    move,
+	}
 }
 
 func convertConsent(ask client.DeviceConsent) DeviceConsent {

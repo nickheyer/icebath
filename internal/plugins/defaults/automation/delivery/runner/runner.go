@@ -182,7 +182,9 @@ func holds(path, line string) bool {
 	return false
 }
 
-// file appends the delivery text under a timestamped heading, skipping duplicates if the delivery marker already exists.
+// file appends the delivery text under a timestamped heading, skipping duplicates if the delivery marker already exists. The marker
+// follows the text, so a delivery whose process died partway through appending it has no marker and its retry appends it again, and a
+// line that delivery left cut is closed off first, so the retry's heading starts a line of its own.
 func (t targets) file(_ context.Context, cfg *config.Config, rest string, delivery runner.Delivery) error {
 	target := path(cfg, rest)
 	if refusal := t.host().Unprompted(cfg, target); refusal != "" {
@@ -195,7 +197,7 @@ func (t targets) file(_ context.Context, cfg *config.Config, rest string, delive
 	if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
 		return err
 	}
-	f, err := os.OpenFile(target, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	f, err := fsx.OpenRecords(target, 0o600, '\n')
 	if err != nil {
 		return err
 	}
@@ -207,10 +209,11 @@ func (t targets) file(_ context.Context, cfg *config.Config, rest string, delive
 	if what := delivery.Heading(); what != "" {
 		heading = what + ", " + heading
 	}
+	text := strings.TrimSpace(delivery.Text)
 	if marked != "" {
-		heading += "\n" + marked
+		text += "\n" + marked
 	}
-	_, err = fmt.Fprintf(f, "## %s\n\n%s\n\n", heading, strings.TrimSpace(delivery.Text))
+	_, err = fmt.Fprintf(f, "## %s\n\n%s\n\n", heading, text)
 	return errors.Join(err, f.Close())
 }
 

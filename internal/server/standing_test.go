@@ -336,6 +336,18 @@ func TestHeldYoloAndDeclareStanding(t *testing.T) {
 		t.Errorf("Held(unseated, live answering window) = %q, want empty", got)
 	}
 
+	// Held: unseated grant with live window declaring explicit handled_requests -> "".
+	const explicitWin = "dddddddddddddddd"
+	leaveExplicit := s.Windows.Attend(explicitWin, false)
+	defer leaveExplicit()
+	explicitCtx := context.WithValue(unseatedCtx, windowIDKey{}, explicitWin)
+	if _, err := s.Declare(explicitCtx, Declaration{HandledRequests: []string{RequestApproval}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := Held(explicitCtx); got != "" {
+		t.Errorf("Held(unseated, explicit handled window) = %q, want empty", got)
+	}
+
 	// Yolo is false under an agent grant even with yoloKey set, and true for non-agent grants.
 	yoloBase := context.WithValue(context.Background(), yoloKey{}, true)
 	if !Yolo(context.WithValue(yoloBase, grantKey{}, Grant{Seated: true})) {
@@ -345,18 +357,171 @@ func TestHeldYoloAndDeclareStanding(t *testing.T) {
 		t.Error("Yolo(agent with header) = true, want false")
 	}
 
-	// Declare under an agent grant records neither ServerRequests nor DesktopLocal.
+	// Declare under an agent grant strips ServerRequests, HandledRequests, ClientFeatures, Device, and DesktopLocal.
 	const agentWin = "cccccccccccccccc"
-	agentCtx := context.WithValue(context.WithValue(context.Background(), windowIDKey{}, agentWin), grantKey{},
-		Grant{Purpose: PurposeInteractive, Agent: true})
-	if _, err := s.Declare(agentCtx, Declaration{ServerRequests: &yes, DesktopLocal: &yes}); err != nil {
+	leaveAgent := s.Windows.Attend(agentWin, false)
+	defer leaveAgent()
+	agentCtx := context.WithValue(context.WithValue(base, windowIDKey{}, agentWin), grantKey{},
+		Grant{Subject: "uid:1000", Purpose: PurposeInteractive, Scope: ScopeHost, Agent: true})
+	agentDevice := Device{ID: "agent-device-1", Mode: "ask", OS: "linux", Hostname: "box"}
+	declared, err := s.Declare(agentCtx, Declaration{
+		ServerRequests:  &yes,
+		HandledRequests: []string{RequestApproval},
+		ClientFeatures:  []string{"x"},
+		DesktopLocal:    &yes,
+		Device:          &agentDevice,
+	})
+	if err != nil {
 		t.Fatal(err)
 	}
 	if s.Windows.Answers(agentWin) {
-		t.Error("Declare under agent grant recorded ServerRequests=true")
+		t.Error("Declare under agent grant recorded Answers=true")
 	}
-	if s.Windows.DesktopLocal(agentWin) {
+	if s.Windows.DeclaredRequests(agentWin) {
+		t.Error("Declare under agent grant recorded DeclaredRequests=true")
+	}
+	if s.Windows.AnswersKind(agentWin, RequestApproval) {
+		t.Error("Declare under agent grant recorded AnswersKind(approval)=true")
+	}
+	if got := s.Windows.HandledRequests(agentWin); len(got) != 0 {
+		t.Errorf("Declare under agent grant recorded HandledRequests = %v, want empty", got)
+	}
+	if got := s.Windows.ClientFeatures(agentWin); len(got) != 0 || s.Windows.HasFeature(agentWin, "x") {
+		t.Errorf("Declare under agent grant recorded ClientFeatures = %v, want empty", got)
+	}
+	if s.Windows.DesktopLocal(agentWin) || declared.DesktopLocal {
 		t.Error("Declare under agent grant recorded DesktopLocal=true")
+	}
+	if _, hasDevice := s.Windows.Device(agentWin); hasDevice {
+		t.Error("Declare under agent grant recorded Device")
+	}
+	if len(declared.NegotiatedRequests) != 0 {
+		t.Errorf("Declare under agent grant returned NegotiatedRequests = %v, want empty", declared.NegotiatedRequests)
+	}
+	if got := Held(agentCtx); got != unprovenGuard {
+		t.Errorf("Held(agent after Declare) = %q, want unprovenGuard", got)
+	}
+}
+
+type desktopRecorder struct {
+	connected []string
+}
+
+func (*desktopRecorder) Mount(*connect.Server) {}
+
+func (d *desktopRecorder) DesktopConnected(_ context.Context, window string) {
+	d.connected = append(d.connected, window)
+}
+
+func TestDeclareDesktopLocalRequiresHere(t *testing.T) {
+	s, _ := serving(t)
+	recorder := &desktopRecorder{}
+	s.Register(recorder)
+	yes := true
+
+	cases := []struct {
+		name      string
+		win       string
+		ctx       context.Context
+		wantLocal bool
+	}{
+		{
+			name: "local interactive host-scope ticket",
+			win:  "1000000000000001",
+			ctx: context.WithValue(context.Background(), grantKey{}, Grant{
+				Subject: "uid:1000",
+				Purpose: PurposeInteractive,
+				Scope:   ScopeHost,
+			}),
+			wantLocal: true,
+		},
+		{
+			name: "web login host-scope ticket",
+			win:  "1000000000000002",
+			ctx: context.WithValue(context.Background(), grantKey{}, Grant{
+				Subject: LoginSubjectPrefix + `["github","https://github.com","alice"]`,
+				Purpose: PurposeInteractive,
+				Scope:   ScopeHost,
+			}),
+			wantLocal: false,
+		},
+		{
+			name: "profile-scoped interactive ticket",
+			win:  "1000000000000003",
+			ctx: context.WithValue(context.Background(), grantKey{}, Grant{
+				Subject: "uid:1000",
+				Purpose: PurposeInteractive,
+				Scope:   ScopeProfile,
+				Profile: "default",
+			}),
+			wantLocal: false,
+		},
+		{
+			name: "non-interactive host-scope ticket",
+			win:  "1000000000000004",
+			ctx: context.WithValue(context.Background(), grantKey{}, Grant{
+				Subject: "uid:1000",
+				Purpose: PurposeNativeHTTP,
+				Scope:   ScopeHost,
+			}),
+			wantLocal: false,
+		},
+		{
+			name: "agent host-scope ticket",
+			win:  "1000000000000005",
+			ctx: context.WithValue(context.Background(), grantKey{}, Grant{
+				Subject: "uid:1000",
+				Purpose: PurposeInteractive,
+				Scope:   ScopeHost,
+				Agent:   true,
+			}),
+			wantLocal: false,
+		},
+		{
+			name:      "password connection without grant",
+			win:       "1000000000000006",
+			ctx:       context.Background(),
+			wantLocal: false,
+		},
+		{
+			name:      "in-process window",
+			win:       "1000000000000007",
+			ctx:       context.WithValue(context.Background(), ownKey{}, true),
+			wantLocal: false,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			before := len(recorder.connected)
+			ctx := context.WithValue(tc.ctx, windowIDKey{}, tc.win)
+			declared, err := s.Declare(ctx, Declaration{DesktopLocal: &yes})
+			if err != nil {
+				t.Fatalf("Declare error = %v", err)
+			}
+			if got := s.Windows.DesktopLocal(tc.win); got != tc.wantLocal {
+				t.Errorf("Windows.DesktopLocal() = %v, want %v", got, tc.wantLocal)
+			}
+			if declared.DesktopLocal != tc.wantLocal {
+				t.Errorf("Declared.DesktopLocal = %v, want %v", declared.DesktopLocal, tc.wantLocal)
+			}
+			wantAdded := 0
+			if tc.wantLocal {
+				wantAdded = 1
+			}
+			if gotAdded := len(recorder.connected) - before; gotAdded != wantAdded {
+				t.Errorf("DesktopConnected calls = %d, want %d", gotAdded, wantAdded)
+			}
+			if tc.wantLocal {
+				// Repeating DesktopLocal=true does not fire DesktopConnected again.
+				if _, err := s.Declare(ctx, Declaration{DesktopLocal: &yes}); err != nil {
+					t.Fatalf("repeat Declare error = %v", err)
+				}
+				if gotAdded := len(recorder.connected) - before; gotAdded != 1 {
+					t.Errorf("DesktopConnected calls after repeat = %d, want 1", gotAdded)
+				}
+			}
+		})
 	}
 }
 

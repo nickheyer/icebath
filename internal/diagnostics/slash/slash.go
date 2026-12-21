@@ -11,7 +11,9 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/diagnostics"
+	"github.com/nickheyer/icebath/v2/internal/server"
 	"github.com/nickheyer/icebath/v2/internal/slash"
+	"github.com/nickheyer/icebath/v2/internal/surface"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -36,16 +38,18 @@ func (c commands) Commands(*config.Config) []slash.Command {
 	}
 }
 
-// here reports whether call comes from the terminal app or an interactive shell session. Profiles and memory dumps are written on this
-// computer and describe the whole process, so a chat can neither start them nor learn where they are.
-func here(call *slash.Call) bool {
-	return call.Platform == "tui" || call.Platform == "cli"
+// here reports whether call comes from one of icebath's own clients or the command line on the computer that runs icebath, connected
+// for the whole settings folder (server.Here), the callers DiagnosticsService serves dumps and profiles to. Profiles and memory dumps
+// are written on this computer and describe the whole process, every profile included, so neither a chat nor a client elsewhere, such
+// as a phone or a connection held to one profile, can start them or learn where they are.
+func here(ctx context.Context, call *slash.Call) bool {
+	return surface.IsOwn(call.Platform) && server.Here(ctx)
 }
 
-// refused answers a /heapdump or /cpuprofile sent from a chat.
+// refused answers a /heapdump or /cpuprofile sent from a chat or from a client that is not on the computer that runs icebath.
 func refused(command string) (string, error) {
-	return slash.Answered("", errors.New("/"+command+" works only in the terminal app, because it writes files on the computer that runs "+
-		"icebath. Nothing was written."))
+	return slash.Answered("", errors.New("/"+command+" works only in an icebath client on the computer that runs icebath, connected for "+
+		"the whole settings folder, because it writes files on that computer about every profile. Nothing was written."))
 }
 
 // profile handles /cpuprofile: it records for the given duration (seconds or a duration such as 2m) and lists the busiest functions.
@@ -57,7 +61,7 @@ func (c commands) profile(ctx context.Context, call *slash.Call) (string, error)
 	if slash.Asked(words, 0) || len(words) == 1 && slash.Helping(words[0].Text) {
 		return "Usage: /cpuprofile " + profileUsage, nil
 	}
-	if !here(call) {
+	if !here(ctx, call) {
 		return refused("cpuprofile")
 	}
 	given, err := slash.Parse("cpuprofile", "", profileUsage, slash.Options{}, call.Argument, words)
@@ -99,7 +103,7 @@ func (c commands) profile(ctx context.Context, call *slash.Call) (string, error)
 }
 
 // run handles /heapdump and /heapdump list.
-func (c commands) run(_ context.Context, call *slash.Call) (string, error) {
+func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
 	words, err := strs.Chat(call.Argument)
 	if err != nil {
 		return "", err
@@ -107,7 +111,7 @@ func (c commands) run(_ context.Context, call *slash.Call) (string, error) {
 	if slash.Asked(words, 0) || len(words) == 1 && slash.Helping(words[0].Text) {
 		return "Usage: /heapdump " + usage, nil
 	}
-	if !here(call) {
+	if !here(ctx, call) {
 		return refused("heapdump")
 	}
 	given, err := slash.Parse("heapdump", "", usage, slash.Options{}, call.Argument, words)

@@ -18,7 +18,7 @@ func Register(registry *slash.Slash, verbs *peersserver.Verbs) {
 
 func (c commands) Commands(*config.Config) []slash.Command {
 	return []slash.Command{
-		{Name: "peers", Usage: "[help|list|add|set|remove|check|run|status|stop ...]",
+		{Name: "peers", UiAction: slash.OpenView("peers"), Usage: "[help|list|add|set|remove|check|run|status|stop ...]",
 			Help: "Manage remote icebath peers and runs", Run: c.peers},
 	}
 }

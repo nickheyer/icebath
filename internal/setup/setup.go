@@ -24,6 +24,7 @@ import (
 	setupconfig "github.com/nickheyer/icebath/v2/internal/setup/config"
 	"github.com/nickheyer/icebath/v2/pkg/firstrun"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/lang"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -39,13 +40,28 @@ const (
 	proveWait = 90 * time.Second
 )
 
+// Caller identifies the locality and calling window for a setup request.
+type Caller struct {
+	// Here is true when the caller runs interactively on the server host with host scope.
+	Here bool
+	// Window identifies the calling client window, or is empty when absent.
+	Window string
+}
+
+// ErrHostOnly is returned when a remote or profile-scoped caller tries to act on a host-only setup step.
+var ErrHostOnly = errors.New("This setup step applies only on the computer running the icebath server.")
+
 // Step represents a single first-run setup step provided by a feature.
 type Step struct {
 	firstrun.Step
-	// Look inspects local machine and profile state without making network calls. Nil if no check applies.
-	Look func(ctx context.Context, cfg *config.Config) firstrun.Found
+	// Look inspects machine and profile state without making network calls. Nil if no check applies.
+	Look func(ctx context.Context, cfg *config.Config, caller Caller) firstrun.Found
 	// Prove tests the step on user request (for example, sending a short prompt to the selected model). Nil if untested.
-	Prove func(ctx context.Context, cfg *config.Config) (Proof, error)
+	Prove func(ctx context.Context, cfg *config.Config, caller Caller) (Proof, error)
+	// Basis names the configuration Prove verifies when that is more than Look reports, such as the credential behind a model, so a
+	// passed check stops counting once that changes (firstrun.Step.Basis). Nil goes by what Look found. Like Look, it makes no network
+	// calls.
+	Basis func(ctx context.Context, cfg *config.Config, caller Caller) string
 }
 
 // Proof is the outcome of running a step's Prove check.
@@ -67,13 +83,15 @@ func (s Steps) Steps(*config.Config) []Step { return s }
 
 // Blank describes a single feature disabled by the blank-slate step: a setting, or another change such as a marker file.
 type Blank struct {
+	// ID uniquely identifies a non-setting blank, and setting blanks fall back to Key when ID is empty.
+	ID string
 	// Key is the setting key and To is the value written by blank-slate setup. Key is empty when Apply makes the change.
 	Key string
 	To  any
 	// Title is the feature label and Said describes its disabled state.
 	Title, Said string
 	// Apply disables a feature that is not a single setting, and Holds reports whether it is already disabled. Both are nil for a setting.
-	Apply func(cfg *config.Config) error
+	Apply func(ctx context.Context, cfg *config.Config) error
 	Holds func(cfg *config.Config) bool
 }
 
@@ -127,13 +145,14 @@ type Setup struct {
 	// mu serializes reads and writes to setup progress files.
 	mu sync.Mutex
 	// looking shares overlapping step inspections per profile, and proving shares verification checks per profile and step.
-	looking flight[[]firstrun.Step]
+	looking flight[looked]
 	proving flight[Proof]
 	// dues caches each profile's first-run answer between changes.
 	dues dues
-	// lmu guards listeners, which are told when a profile's first-run state may have moved.
+	// lmu guards listeners and active Watch subscriptions.
 	lmu       sync.Mutex
 	listeners map[*listener]struct{}
+	watchers  map[*watcher]struct{}
 	// dmu guards life, the server lifetime that bounds background work, and desktop, the local desktop connection record.
 	dmu     sync.Mutex
 	life    context.Context
@@ -157,39 +176,110 @@ func (s *Setup) Register(registrant Registrant) {
 	s.Registry.Register(registrant)
 }
 
-// Look inspects all registered setup steps concurrently within lookWait per step. Overlapping calls for one profile share one
-// inspection, and a caller whose ctx ends first gets no steps.
-func (s *Setup) Look(ctx context.Context, cfg *config.Config) []firstrun.Step {
-	steps, err := s.looking.do(ctx, s.lifetime(), cfg.Profile(), func(ctx context.Context) ([]firstrun.Step, error) {
-		return s.inspect(ctx, cfg), nil
-	})
-	if err != nil {
-		return nil
+// localityOf returns the flight key token for caller's host locality.
+func localityOf(caller Caller) string {
+	if caller.Here {
+		return "here"
 	}
-	return slices.Clone(steps)
+	return "remote"
 }
 
-// inspect runs every step's Look concurrently.
-func (s *Setup) inspect(ctx context.Context, cfg *config.Config) []firstrun.Step {
+// spokenID returns the ID of the language the caller is answered in, or empty when ctx carries none. An inspection can word its finding
+// for that language, so inspections and cached answers are kept apart by it.
+func spokenID(ctx context.Context) string {
+	if spoken, ok := lang.Spoken(ctx); ok {
+		return spoken.ID()
+	}
+	return ""
+}
+
+// looked is one shared inspection: the steps it found and the cached-answer generation it began at.
+type looked struct {
+	steps      []firstrun.Step
+	generation uint64
+}
+
+// Look inspects all visible registered setup steps concurrently within lookWait per step. Overlapping calls for one profile,
+// locality, and language share one inspection, and if a caller cancels ctx early it receives nil.
+func (s *Setup) Look(ctx context.Context, cfg *config.Config, caller Caller) []firstrun.Step {
+	steps, _, _ := s.lookSince(ctx, cfg, caller)
+	return steps
+}
+
+// lookSince is Look that also returns the cached-answer generation the inspection began at. A caller that joins an inspection already
+// running gets what it found before the caller arrived, so a cached answer is kept only when no write landed since that inspection began.
+// ok is false when ctx ended first and no steps came back.
+func (s *Setup) lookSince(ctx context.Context, cfg *config.Config, caller Caller) (steps []firstrun.Step, generation uint64, ok bool) {
+	key := cfg.Profile() + "\x00" + localityOf(caller) + "\x00" + spokenID(ctx)
+	found, err := s.looking.do(ctx, s.lifetime(), key, func(ctx context.Context) (looked, error) {
+		began := s.dues.current()
+		return looked{steps: s.inspect(ctx, cfg, caller), generation: began}, nil
+	})
+	if err != nil {
+		return nil, 0, false
+	}
+	return slices.Clone(found.steps), found.generation, true
+}
+
+// inspect runs every visible step's Look concurrently, omitting host-only steps for remote callers.
+func (s *Setup) inspect(ctx context.Context, cfg *config.Config, caller Caller) []firstrun.Step {
 	steps := s.Steps(cfg)
-	out := make([]firstrun.Step, len(steps))
-	var group sync.WaitGroup
-	for i, step := range steps {
-		out[i] = step.Step
-		out[i].Proves = out[i].Proves || step.Prove != nil
-		if step.Look == nil {
+	visible := make([]Step, 0, len(steps))
+	for _, step := range steps {
+		if step.HostOnly() && !caller.Here {
 			continue
 		}
+		visible = append(visible, step)
+	}
+	out := make([]firstrun.Step, len(visible))
+	var group sync.WaitGroup
+	for i, step := range visible {
 		group.Go(func() {
-			out[i].Found = look(ctx, cfg, step)
+			out[i] = inspected(ctx, cfg, caller, step)
 		})
 	}
 	group.Wait()
 	return out
 }
 
+// inspected returns step as it stands now for caller: what its Look finds and the configuration its check verifies.
+func inspected(ctx context.Context, cfg *config.Config, caller Caller, step Step) firstrun.Step {
+	out := step.Step
+	out.Proves = out.Proves || step.Prove != nil
+	if step.Look != nil {
+		out.Found = look(ctx, cfg, caller, step)
+	}
+	if step.Basis != nil {
+		out.Basis = basis(ctx, cfg, caller, step)
+	}
+	return out
+}
+
+// basis executes step.Basis with timeout and panic recovery. It is empty when the step's configuration could not be named, which goes
+// by what Look found.
+func basis(ctx context.Context, cfg *config.Config, caller Caller, step Step) string {
+	ctx, cancel := context.WithTimeout(ctx, lookWait)
+	defer cancel()
+	done := make(chan string, 1)
+	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				log.Error().Any("panic", r).Str("step", step.ID).Msg("Setup step configuration check panicked")
+				done <- ""
+			}
+		}()
+		done <- step.Basis(ctx, cfg, caller)
+	}()
+	select {
+	case named := <-done:
+		return named
+	case <-ctx.Done():
+		return ""
+	}
+}
+
 // look executes step.Look with timeout and panic recovery.
-func look(ctx context.Context, cfg *config.Config, step Step) (found firstrun.Found) {
+func look(ctx context.Context, cfg *config.Config, caller Caller, step Step) (found firstrun.Found) {
 	ctx, cancel := context.WithTimeout(ctx, lookWait)
 	defer cancel()
 	done := make(chan firstrun.Found, 1)
@@ -200,7 +290,7 @@ func look(ctx context.Context, cfg *config.Config, step Step) (found firstrun.Fo
 				done <- firstrun.Found{Said: "Unable to inspect this step."}
 			}
 		}()
-		done <- step.Look(ctx, cfg)
+		done <- step.Look(ctx, cfg, caller)
 	}()
 	select {
 	case found = <-done:
@@ -258,18 +348,18 @@ func write(cfg *config.Config, progress firstrun.Progress) error {
 	return nil
 }
 
-// Standing inspects all steps and loads setup progress, falling back to empty progress if unreadable.
-func (s *Setup) Standing(ctx context.Context, cfg *config.Config) ([]firstrun.Step, firstrun.Progress) {
+// Standing inspects all visible steps and loads setup progress, falling back to empty progress if unreadable.
+func (s *Setup) Standing(ctx context.Context, cfg *config.Config, caller Caller) ([]firstrun.Step, firstrun.Progress) {
 	progress, err := s.Progress(cfg)
 	if err != nil {
 		log.Warn().Err(err).Msg("Treating unreadable setup progress as empty")
 	}
-	return s.Look(ctx, cfg), progress
+	return s.Look(ctx, cfg, caller), progress
 }
 
-// Plan builds the first-run plan from current step inspection and saved progress.
-func (s *Setup) Plan(ctx context.Context, cfg *config.Config) firstrun.Plan {
-	return firstrun.Make(s.Standing(ctx, cfg))
+// Plan builds the first-run plan from current step inspection and saved progress for caller.
+func (s *Setup) Plan(ctx context.Context, cfg *config.Config, caller Caller) firstrun.Plan {
+	return firstrun.Make(s.Standing(ctx, cfg, caller))
 }
 
 // Setup progress marks recorded for user actions.
@@ -289,18 +379,19 @@ const (
 	MarkAgain = "again"
 	// MarkOffered records that the personalization offer was shown, so it is not offered again.
 	MarkOffered = "offered"
-	// MarkReset backs up the profile settings file, restores default settings, and restarts setup.
-	MarkReset = "reset"
 )
 
-// Mark records a user setup action and returns the updated steps and progress.
-func (s *Setup) Mark(ctx context.Context, cfg *config.Config, mark, about string) ([]firstrun.Step, firstrun.Progress, error) {
+// Mark records a user setup action and returns the updated visible steps and progress.
+func (s *Setup) Mark(ctx context.Context, cfg *config.Config, caller Caller, mark, about string) ([]firstrun.Step, firstrun.Progress, error) {
 	about = strings.TrimSpace(about)
 	switch mark {
 	case MarkView, MarkSkip, MarkUnskip, MarkGone:
-		// Accept any valid step ID since client-local steps are not in the profile registry.
-		if about == "" || strings.ContainsAny(about, " \t\n/") {
-			return nil, firstrun.Progress{}, fmt.Errorf("Setup step %q does not exist.", about)
+		step, ok := s.Step(cfg, about)
+		if !ok {
+			return nil, firstrun.Progress{}, fmt.Errorf("Setup step %q does not exist in this profile.", about)
+		}
+		if step.HostOnly() && !caller.Here {
+			return nil, firstrun.Progress{}, ErrHostOnly
 		}
 	case MarkWay:
 		if !firstrun.Way(about) {
@@ -312,18 +403,12 @@ func (s *Setup) Mark(ctx context.Context, cfg *config.Config, mark, about string
 		if err := offered(cfg); err != nil {
 			return nil, firstrun.Progress{}, err
 		}
-		steps, progress := s.Standing(ctx, cfg)
-		return steps, progress, nil
-	case MarkReset:
-		if _, err := s.Reset(ctx, cfg); err != nil {
-			return nil, firstrun.Progress{}, err
-		}
-		steps, progress := s.Standing(ctx, cfg)
+		steps, progress := s.Standing(ctx, cfg, caller)
 		return steps, progress, nil
 	default:
 		return nil, firstrun.Progress{}, fmt.Errorf("Unknown setup action %q.", mark)
 	}
-	steps := s.Look(ctx, cfg)
+	steps := s.Look(ctx, cfg, caller)
 	s.mu.Lock()
 	progress, err := read(cfg)
 	if err != nil {
@@ -349,7 +434,7 @@ func (s *Setup) Mark(ctx context.Context, cfg *config.Config, mark, about string
 	}
 	err = write(cfg, progress)
 	s.mu.Unlock()
-	if err == nil && mark == MarkFinish {
+	if err == nil && mark == MarkFinish && caller.Here {
 		markUsed()
 	}
 	change := Change{Profile: cfg.Profile()}
@@ -376,28 +461,33 @@ func offered(cfg *config.Config) error {
 	return nil
 }
 
-// Reset copies the profile settings file next to itself, rewrites it with default settings, and restarts setup. The copy is written
-// before the reset, so a value the user customized can be restored from it.
-func (s *Setup) Reset(ctx context.Context, cfg *config.Config) (string, error) {
+// Reset backs up the profile settings file, rewrites it with default settings, and restarts setup.
+// When caller.Here is true, the returned backupPath and summary include the server backup file path.
+func (s *Setup) Reset(ctx context.Context, cfg *config.Config, caller Caller) (said, backupPath string, err error) {
 	_, own := cfg.Files()
 	if own == "" {
-		return "", errors.New("Remote Config manages settings for this profile, so they cannot be reset here.")
+		return "", "", errors.New("Remote Config manages settings for this profile, so they cannot be reset here.")
 	}
 	kept, err := keep(own)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
-	said := "Settings were already at their defaults."
+	said = "Settings were already at their defaults."
 	if kept != "" {
 		if _, err := cfg.Rewrite(false, nil, false); err != nil {
-			return "", fmt.Errorf("Failed to reset settings to defaults: %w", err)
+			return "", "", fmt.Errorf("Failed to reset settings to defaults: %w", err)
 		}
-		said = "Settings were reset to defaults. The previous settings file was copied to " + kept + "."
+		if caller.Here {
+			backupPath = kept
+			said = "Settings were reset to defaults. The previous settings file was copied to " + kept + "."
+		} else {
+			said = "Settings were reset to defaults. The previous settings file was backed up on the server."
+		}
 	}
-	if _, _, err := s.Mark(ctx, cfg, MarkAgain, ""); err != nil {
-		return said, err
+	if _, _, err := s.Mark(ctx, cfg, caller, MarkAgain, ""); err != nil {
+		return said, backupPath, err
 	}
-	return said, nil
+	return said, backupPath, nil
 }
 
 // keep copies the settings file own next to itself before setup changes it, so a value the user customized can be restored from the
@@ -423,41 +513,56 @@ func keep(own string) (string, error) {
 
 // Prove runs the verification check for step id within proveWait and saves the result. Overlapping checks of one step in one profile
 // share one run.
-func (s *Setup) Prove(ctx context.Context, cfg *config.Config, id string) (Proof, error) {
+func (s *Setup) Prove(ctx context.Context, cfg *config.Config, caller Caller, id string) (Proof, error) {
 	step, ok := s.Step(cfg, id)
 	if !ok {
 		return Proof{}, fmt.Errorf("Setup step %q does not exist in this profile.", id)
 	}
-	if step.Prove == nil {
-		return Proof{}, fmt.Errorf("%s has no verification check.", step.Title)
+	if step.HostOnly() && !caller.Here {
+		return Proof{}, ErrHostOnly
 	}
-	return s.proving.do(ctx, s.lifetime(), cfg.Profile()+"\x00"+id, func(ctx context.Context) (Proof, error) {
-		return s.prove(ctx, cfg, step)
+	if step.Prove == nil {
+		return Proof{}, fmt.Errorf("%s does not have a verification check.", step.Title)
+	}
+	key := cfg.Profile() + "\x00" + id + "\x00" + localityOf(caller)
+	return s.proving.do(ctx, s.lifetime(), key, func(ctx context.Context) (Proof, error) {
+		return s.prove(ctx, cfg, caller, step)
 	})
 }
 
 // prove runs step's check within proveWait and records whether it worked.
-func (s *Setup) prove(ctx context.Context, cfg *config.Config, step Step) (Proof, error) {
+func (s *Setup) prove(ctx context.Context, cfg *config.Config, caller Caller, step Step) (Proof, error) {
 	id := step.ID
 	tried, cancel := context.WithTimeout(ctx, proveWait)
 	defer cancel()
-	proof, err := step.Prove(tried, cfg)
-	if err != nil {
-		proof = Proof{Said: strs.Full(err.Error())}
+	proof, probeErr := step.Prove(tried, cfg, caller)
+	if errors.Is(probeErr, ErrHostOnly) {
+		return Proof{}, ErrHostOnly
+	}
+	if probeErr != nil {
+		proof = Proof{Said: strs.Full(probeErr.Error())}
 	}
 	if errors.Is(tried.Err(), context.DeadlineExceeded) && !proof.Worked {
 		proof.Said = strings.TrimSpace(proof.Said + " Check timed out after " + proveWait.String() + ".")
 	}
-	s.mu.Lock()
-	progress, err := read(cfg)
-	if err != nil {
-		log.Warn().Err(err).Msg("Treating unreadable setup progress as empty")
+	// The proof counts for the configuration the step has once the check ran, which a check that starts a service changes itself.
+	configured := ""
+	if proof.Worked {
+		configured = inspected(ctx, cfg, caller, step).Configured()
 	}
-	progress.Prove(id, proof.Worked, time.Now().UTC())
-	err = write(cfg, progress)
+	s.mu.Lock()
+	progress, readErr := read(cfg)
+	if readErr != nil {
+		log.Warn().Err(readErr).Msg("Treating unreadable setup progress as empty")
+	}
+	progress.Prove(id, configured, proof.Worked, time.Now().UTC())
+	writeErr := write(cfg, progress)
 	s.mu.Unlock()
 	s.changed(Change{Profile: cfg.Profile()})
-	return proof, err
+	if writeErr != nil {
+		return proof, writeErr
+	}
+	return proof, nil
 }
 
 // Blanks returns blank-slate entries whose setting keys are registered in cfg, and those that make their own change.
@@ -491,58 +596,69 @@ func (b Blank) Held(cfg *config.Config) bool {
 }
 
 // Blankout applies all blank-slate settings for cfg and marks the blank step visited on full success.
-func (s *Setup) Blankout(ctx context.Context, cfg *config.Config) (string, error) {
+// When caller.Here is true, the returned backupPath and summary include the server backup file path.
+func (s *Setup) Blankout(ctx context.Context, cfg *config.Config, caller Caller) (said, backupPath string, err error) {
 	blanks := slices.DeleteFunc(s.Blanks(cfg), func(blank Blank) bool { return blank.Held(cfg) })
 	// Setup copies the settings file before it changes settings, so a value the user customized can be restored.
 	kept := ""
 	if _, own := cfg.Files(); own != "" && slices.ContainsFunc(blanks, func(blank Blank) bool { return blank.Apply == nil }) {
-		var err error
-		if kept, err = keep(own); err != nil {
-			return "", err
+		var keepErr error
+		if kept, keepErr = keep(own); keepErr != nil {
+			return "", "", keepErr
 		}
 	}
 	var changed []string
 	var errs []error
 	for _, blank := range blanks {
 		if blank.Apply != nil {
-			if err := blank.Apply(cfg); err != nil {
-				errs = append(errs, fmt.Errorf("%s could not be changed: %w", blank.Title, err))
+			if applyErr := blank.Apply(ctx, cfg); applyErr != nil {
+				errs = append(errs, fmt.Errorf("%s could not be changed: %w", blank.Title, applyErr))
 				continue
 			}
-		} else if err := cfg.Change(blank.Key, blank.To); err != nil {
-			errs = append(errs, fmt.Errorf("%s could not be changed: %w", blank.Title, err))
+		} else if changeErr := cfg.Change(blank.Key, blank.To); changeErr != nil {
+			errs = append(errs, fmt.Errorf("%s could not be changed: %w", blank.Title, changeErr))
 			continue
 		}
 		changed = append(changed, blank.Title+" "+blank.Said)
 	}
-	said := "Nothing left to disable."
+	said = "Nothing left to disable."
 	if len(changed) > 0 {
 		said = "Disabled optional features: " + strs.And(changed) + "."
 	}
 	if kept != "" {
-		said += " The previous settings file was copied to " + kept + "."
-	}
-	if len(errs) == 0 {
-		if _, _, err := s.Mark(ctx, cfg, MarkGone, Blanked); err != nil {
-			errs = append(errs, err)
+		if caller.Here {
+			backupPath = kept
+			said += " The previous settings file was copied to " + kept + "."
+		} else {
+			said += " The previous settings file was backed up on the server."
 		}
 	}
-	return said, errors.Join(errs...)
+	if len(errs) == 0 {
+		if _, _, markErr := s.Mark(ctx, cfg, caller, MarkGone, Blanked); markErr != nil {
+			errs = append(errs, markErr)
+		}
+	}
+	return said, backupPath, errors.Join(errs...)
 }
 
 // Unset returns required setup steps that are not yet configured for cfg.
-func (s *Setup) Unset(ctx context.Context, cfg *config.Config) []firstrun.Step {
-	return s.Plan(ctx, cfg).Needs
+func (s *Setup) Unset(ctx context.Context, cfg *config.Config, caller Caller) []firstrun.Step {
+	return s.Plan(ctx, cfg, caller).Needs
+}
+
+// Follow records the server lifetime context and watches settings changes so cached first-run answers stay current.
+func (s *Setup) Follow(ctx context.Context) {
+	s.dmu.Lock()
+	s.life = ctx
+	s.dmu.Unlock()
+	s.dues.follow(ctx, s.config, func() { s.changed(Change{}) })
 }
 
 // Unattended starts the server-lifetime setup work at server startup: it follows settings so cached first-run answers stay current,
 // works out the launch profile's answer before anything asks for it, then lets each registrant attend every profile and logs missing
 // setup requirements, all in the background.
 func (s *Setup) Unattended(ctx context.Context) {
-	s.dmu.Lock()
-	s.life = ctx
-	s.dmu.Unlock()
-	s.dues.follow(ctx, s.config, func() { s.changed(Change{}) })
+	s.Follow(ctx)
 	finish := s.dues.begin()
 	go func() {
 		defer func() {
@@ -550,7 +666,7 @@ func (s *Setup) Unattended(ctx context.Context) {
 				log.Error().Any("panic", r).Msg("Failed to check unconfigured setup steps")
 			}
 		}()
-		finish(func() { s.answer(ctx, s.config) })
+		finish(func() { s.answer(ctx, s.config, Caller{Here: true}) })
 		entries, err := os.ReadDir(filepath.Dir(s.config.ProfileDir("default")))
 		if err != nil {
 			log.Warn().Err(err).Msg("Failed to list profiles to check setup status")
@@ -605,7 +721,7 @@ func (s *Setup) lifetime() context.Context {
 // unattended logs missing required steps for a single profile if any exist.
 func (s *Setup) unattended(ctx context.Context, cfg *config.Config) {
 	var named []string
-	for _, step := range s.Unset(ctx, cfg) {
+	for _, step := range s.Unset(ctx, cfg, Caller{Here: true}) {
 		line := step.Title
 		if step.Found.Said != "" {
 			line += ": " + strings.TrimSuffix(step.Found.Said, ".")
@@ -616,14 +732,16 @@ func (s *Setup) unattended(ctx context.Context, cfg *config.Config) {
 		return
 	}
 	log.Warn().Str("profile", cfg.Profile()).Strs("steps", named).Msg("icebath setup is incomplete for this profile, so it cannot reply yet. " +
-		"Run /setup in a terminal or configure settings; run /doctor to see what is missing.")
+		"Run /setup in a terminal or configure settings, and run /doctor to see what is missing.")
 }
 
 // diskAccess provides the built-in step that checks macOS Full Disk Access, which spares a permission prompt for every protected folder.
 type diskAccess struct{}
 
 func (d diskAccess) Steps(*config.Config) []Step {
-	return []Step{{Step: firstrun.Step{ID: "disk-access", Title: "Folder access", Order: 65, Slash: "/doctor", Ways: []string{firstrun.Quick},
+	return []Step{{Step: firstrun.Step{ID: "disk-access", Title: "Folder access", Order: 65, Slash: "/doctor",
+		Ways:  []string{firstrun.Quick},
+		Scope: firstrun.ScopeHost,
 		About: "On macOS, one Full Disk Access grant lets the agent open protected folders without a prompt for each one."},
 		Look: d.look}}
 }
@@ -640,7 +758,7 @@ func (b blankSlate) Steps(*config.Config) []Step {
 }
 
 // look checks whether all blank-slate settings already match their disabled values.
-func (b blankSlate) look(_ context.Context, cfg *config.Config) firstrun.Found {
+func (b blankSlate) look(_ context.Context, cfg *config.Config, _ Caller) firstrun.Found {
 	blanks := b.setup.Blanks(cfg)
 	if len(blanks) == 0 {
 		return firstrun.Found{Absent: true}

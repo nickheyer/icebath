@@ -2,11 +2,14 @@ package doctor
 
 import (
 	"context"
+	"errors"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/doctor"
 	"github.com/nickheyer/icebath/v2/internal/extensions"
 	extensionsconfig "github.com/nickheyer/icebath/v2/internal/extensions/config"
+	"github.com/nickheyer/icebath/v2/internal/server"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -20,6 +23,21 @@ func Register(host *doctor.Doctor, ex *extensions.Extensions) {
 	host.Register(packs{extensions: ex})
 	host.Register(uses{extensions: ex})
 	host.Register(projects{extensions: ex})
+}
+
+// held refuses a repair that changes what runs in the profile (restarting an extension's code, installing its update) to whoever
+// /extensions doctor fix and the ExtensionService procedures doing the same refuse it, since /doctor fix and DoctorService.Run reach
+// these repairs too: a chat sender (tools.AuthorOf), a sender who may not lower a protection (tools.GuardOf), and a client the server
+// holds to CanLower that nothing proves is the user, who waits for /confirm (server.Demand).
+func held(ctx context.Context, what string) error {
+	switch {
+	case tools.AuthorOf(ctx) != (tools.Author{}):
+		return errors.New(what + " modifies what runs in this profile and can only run locally in icebath. Run it from a local icebath " +
+			"window instead.")
+	case tools.GuardOf(ctx) != "":
+		return errors.New(what + " modifies what runs in this profile, so it was not run. " + tools.GuardOf(ctx))
+	}
+	return server.Demand(ctx, server.CanLower, what)
 }
 
 func (c checks) Checks(*config.Config) []doctor.Check {
@@ -127,9 +145,7 @@ func (c checks) installed(_ context.Context, cfg *config.Config) ([]doctor.Findi
 			}
 			out = append(out, doctor.Finding{Status: doctor.Fail, Text: text, Key: "stopped:" + name,
 				Detail: strs.Line(failed.Error()), Fix: "Check its log in /extensions, then restart it there or with Doctor.",
-				Repair: func(context.Context) (string, error) {
-					return "Restarted " + title, c.extensions.Restart(cfg, name)
-				}})
+				Repair: restart(cfg, c.extensions, name, title)})
 			continue
 		}
 		running++

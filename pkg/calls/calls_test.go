@@ -6,7 +6,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1/configv1connect"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/v1/extensionsv1connect"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1/agentv1connect"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/provider/v1/providerv1connect"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/server/v1/serverv1connect"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1/sessionsv1connect"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/setup/v1/setupv1connect"
 )
 
 // TestEachClassWaitsAsItShould verifies timeout and idle-probe windows for Prompt, Long, and Stream calls.
@@ -61,9 +67,23 @@ func TestTheLongCallsAreWellFormed(t *testing.T) {
 			t.Errorf("invalid procedure path %q", procedure)
 		}
 	}
-	for _, procedure := range []string{"/icebath.extensions.v1.ExtensionService/Install", "/icebath.backup.v1.BackupService/Snapshot",
-		"/icebath.update.v1.UpdateService/Command", "/icebath.plugins.llamacpp.v1.LocalModelsService/Download",
-		"/icebath.profile.v1.ProfileService/Import", "/icebath.sessions.v1.SessionService/Export", "/icebath.runner.v1.RunnerService/Wait"} {
+	for _, procedure := range []string{
+		"/icebath.extensions.v1.ExtensionService/Install",
+		"/icebath.backup.v1.BackupService/Snapshot",
+		"/icebath.update.v1.UpdateService/Command",
+		"/icebath.plugins.llamacpp.v1.LocalModelsService/Download",
+		"/icebath.profile.v1.ProfileService/Import",
+		"/icebath.sessions.v1.SessionService/Export",
+		"/icebath.runner.v1.RunnerService/Wait",
+		agentv1connect.AgentServiceCommandProcedure,
+		agentv1connect.AgentServiceCallProcedure,
+		extensionsv1connect.ExtensionServiceUpdateAllProcedure,
+		extensionsv1connect.ExtensionServiceShowPackProcedure,
+		extensionsv1connect.ExtensionServiceRemovePackProcedure,
+		extensionsv1connect.ExtensionServiceRefreshSignInProcedure,
+		setupv1connect.SetupServiceApplyBlankProcedure,
+		setupv1connect.SetupServiceResetProcedure,
+	} {
 		if Of(procedure, false) != Long {
 			t.Errorf("%s should be classified as Long", procedure)
 		}
@@ -73,14 +93,30 @@ func TestTheLongCallsAreWellFormed(t *testing.T) {
 // TestOnlyReadsGoAgainUnsaid verifies Repeatable for read-only and idempotent procedures and TimedOut.Said for mutating calls.
 func TestOnlyReadsGoAgainUnsaid(t *testing.T) {
 	for procedure, want := range map[string]bool{
-		"/icebath.sessions.v1.SessionService/List":            true,
-		"/icebath.config.v1.ConfigService/Get":                true,
-		"/icebath.plugins.agent.v1.AgentService/Subagents":    true,
-		"/icebath.provider.v1.ProviderService/Catalogs":       true,
-		"/icebath.plugins.agent.v1.AgentService/Send":         false,
-		"/icebath.sessions.v1.SessionService/Delete":          false,
-		"/icebath.plugins.cron.v1.CronService/Suggestions":    false,
-		"/icebath.plugins.googlemeet.v1.MeetService/Listless": false,
+		"/icebath.sessions.v1.SessionService/List":                 true,
+		"/icebath.config.v1.ConfigService/Get":                     true,
+		"/icebath.plugins.agent.v1.AgentService/Subagents":         true,
+		"/icebath.provider.v1.ProviderService/Catalogs":            true,
+		configv1connect.ConfigServiceOptionsProcedure:              true,
+		serverv1connect.ServerServiceBusyProcedure:                 true,
+		extensionsv1connect.WidgetServiceListProcedure:             true,
+		extensionsv1connect.WidgetServiceRenderProcedure:           true,
+		agentv1connect.AgentServiceAliasesProcedure:                true,
+		agentv1connect.AgentServiceQuickCommandsProcedure:          true,
+		agentv1connect.AgentServicePersonalitiesProcedure:          true,
+		providerv1connect.ProviderServiceSignInMethodsProcedure:    true,
+		setupv1connect.SetupServicePreviewBlankProcedure:           true,
+		"/icebath.plugins.agent.v1.AgentService/Send":              false,
+		"/icebath.sessions.v1.SessionService/Delete":               false,
+		"/icebath.plugins.cron.v1.CronService/Suggestions":         false,
+		"/icebath.plugins.googlemeet.v1.MeetService/Listless":      false,
+		agentv1connect.AgentServiceCommandProcedure:                false,
+		agentv1connect.AgentServiceCallProcedure:                   false,
+		extensionsv1connect.ExtensionServiceUpdateAllProcedure:     false,
+		extensionsv1connect.ExtensionServiceRemovePackProcedure:    false,
+		extensionsv1connect.ExtensionServiceRefreshSignInProcedure: false,
+		setupv1connect.SetupServiceApplyBlankProcedure:             false,
+		setupv1connect.SetupServiceResetProcedure:                  false,
 		"nonsense": false,
 	} {
 		if got := Repeatable(procedure, false); got != want {

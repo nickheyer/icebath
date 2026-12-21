@@ -201,6 +201,26 @@ func (Person) Kind() Kind       { return "person" }
 func (Sessions) Kind() Kind     { return "sessions" }
 func (File) Kind() Kind         { return "file" }
 
+// Located returns the folder or file of the computer that runs icebath that importing value reads or writes outside the profile it lands
+// in: the folder a skill is copied from, the session files an importer reads, or the project folder an instruction file is written to.
+// It returns "" for a value carried whole in what was read, such as a skill given by its files.
+func Located(value Value) string {
+	switch v := value.(type) {
+	case Skill:
+		return v.Folder
+	case Sessions:
+		// The lander reads every path it is given, so any one of them names a file of that computer.
+		for _, path := range v.Paths {
+			if path != "" {
+				return path
+			}
+		}
+	case Instructions:
+		return v.Folder
+	}
+	return ""
+}
+
 // KindInfo pairs a Kind ID with its display title.
 type KindInfo struct {
 	ID    Kind

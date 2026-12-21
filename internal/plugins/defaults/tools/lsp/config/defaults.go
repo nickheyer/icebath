@@ -5,6 +5,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/lsp/v1/lspv1connect"
 )
 
 func Register(cfg *config.Config) {
@@ -29,6 +30,12 @@ func Register(cfg *config.Config) {
 				Help: "Enter folder paths or patterns using * as a wildcard.", Default: []string{}, Entry: &config.Entry{Noun: "folder"},
 				Path: &config.Path{Kind: config.PathFolder}, Split: config.SplitLines},
 			{Key: Servers, Title: "Servers", About: "Custom language servers and overrides for built-in servers.", Default: map[string]any{}, Custom: true,
+				Domain: &config.Domain{
+					Domain:  "lsp",
+					Service: lspv1connect.LspServiceName,
+					RPCs:    []string{"Status", "Add", "Remove", "Turn", "Install", "Which", "Stop", "Trust"},
+					Label:   "Language servers",
+				},
 				Entry: &config.Entry{Noun: "server", Fields: ServerFields()}},
 			{Key: WaitTimeout, Title: "Timeout", About: "Timeout for diagnostics after an edit.", Default: 5 * time.Second,
 				Min: config.Bound(0), Advanced: true},
@@ -91,7 +98,13 @@ func declared(added bool) []config.Setting {
 			}}},
 		{Key: Init, Title: "Options", About: "Server initialization options.",
 			Help: "Nested options open in separate lists.", Default: map[string]any{}, Entry: &config.Entry{Noun: "option"}},
-		{Key: Disabled, Title: "Off", About: "Disable this language server.", Default: false, Custom: true},
+		{Key: Disabled, Title: "Off", About: "Disable this language server.", Default: false, Custom: true,
+			Domain: &config.Domain{
+				Domain:  "lsp",
+				Service: lspv1connect.LspServiceName,
+				RPCs:    []string{"Status", "Turn"},
+				Label:   "Language servers",
+			}},
 	}
 	if !added {
 		return fields

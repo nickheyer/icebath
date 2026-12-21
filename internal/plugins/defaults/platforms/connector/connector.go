@@ -13,5 +13,5 @@ import (
 func Register(registries *plugins.Registries) {
 	config.Register(registries.Config)
 	apps := gateway.Register(registries.Gateway)
-	slash.Register(registries.Slash, server.Register(registries.Server, registries.Config, apps))
+	slash.Register(registries.Slash, server.Register(registries.Server, registries.Config, apps), registries.Sessions)
 }

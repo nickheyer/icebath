@@ -34,6 +34,15 @@ func (s *service) Mount(services *connect.Server) {
 	spotifyv1connect.RegisterSpotifyServiceHandler(services, s)
 }
 
+// Guards keeps signing in to Spotify to the user: starting a sign-in and handing it the pasted address save the account's tokens for the
+// agent's Spotify tool, as ProviderService.StartSignIn and AnswerSignIn are kept. Cancelling and signing out only take away.
+func (s *service) Guards() map[string]string {
+	return map[string]string{
+		spotifyv1connect.SpotifyServiceSignInProcedure: server.CanLower,
+		spotifyv1connect.SpotifyServicePasteProcedure:  server.CanLower,
+	}
+}
+
 func (s *service) Status(ctx context.Context, request *spotifyv1.StatusRequest) (*spotifyv1.StatusResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
@@ -218,6 +227,10 @@ func (s *service) Command(ctx context.Context, request *spotifyv1.CommandRequest
 		return nil, err
 	}
 	said, err := slash.Answered(s.verbs.Run(ctx, From{Profile: cfg.Profile()}, request.GetLine()))
+	if _, refused := errors.AsType[*connect.Error](err); refused {
+		// A refusal of the caller's standing (server.Demand) keeps its own code and words.
+		return nil, err
+	}
 	if err != nil {
 		return nil, server.Refuse(connect.CodeFailedPrecondition, err)
 	}

@@ -19,7 +19,7 @@ func Register(registries *plugins.Registries) {
 	b.WithApprovals(registries.Approvals.Host())
 	registries.Browser.Register(b.Launcher())
 	registries.Vault.Register(b.Logins())
-	server.Register(registries.Server, registries.Config, b, registries.Browser.Host())
+	server.Register(registries.Server, registries.Config, b, registries.Browser.Host(), registries.Windows)
 	doctor.Register(registries.Doctor, b, registries.Browser.Host(), registries.Packages.Host())
 	cli.Register(registries.CLI, tools.Browsers())
 	registerUninstall(registries.Uninstall, b)

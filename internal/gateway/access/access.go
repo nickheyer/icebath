@@ -6,7 +6,6 @@ import (
 	"cmp"
 	"context"
 	"regexp"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -18,6 +17,7 @@ import (
 	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 	"github.com/nickheyer/icebath/v2/internal/hooks"
 	"github.com/nickheyer/icebath/v2/internal/slash"
+	"github.com/nickheyer/icebath/v2/internal/surface"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -31,13 +31,10 @@ const (
 	Channel = "channel"
 )
 
-// local lists interactive local session sources (desktop, terminal chat, one-shot, editor ACP).
-// Background agents, schedules, chat apps, and custom sources are excluded.
-var local = []string{"", "tui", "cli", "oneshot", "local", "desktop", "acp"}
-
-// Local reports whether source is an interactive local user surface rather than a remote chat app.
+// Local reports whether the person reaches icebath directly on source, through a client, the command line or a code editor, rather
+// than through a chat app (surface.IsDirect). Background agents, schedules and custom sources are not local.
 func Local(source string) bool {
-	return slices.Contains(local, strings.ToLower(strings.TrimSpace(source)))
+	return surface.IsDirect(source)
 }
 
 // Request describes an incoming chat message and its sender/chat metadata.

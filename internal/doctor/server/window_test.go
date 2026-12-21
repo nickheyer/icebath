@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -13,12 +14,14 @@ import (
 	"time"
 
 	"connectrpc.com/connect/v2"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/nickheyer/icebath/v2/internal/client"
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/doctor"
 	doctorconfig "github.com/nickheyer/icebath/v2/internal/doctor/config"
 	"github.com/nickheyer/icebath/v2/internal/server"
+	serverserver "github.com/nickheyer/icebath/v2/internal/server/server"
 	doctorv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/doctor/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/doctor/v1/doctorv1connect"
 	serverv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/server/v1"
@@ -96,16 +99,14 @@ func setupDoctorServer(t *testing.T, checks ...doctor.Check) (*server.Server, *c
 	return srv, cfg, dr, probe
 }
 
-// waitDoctorWindow waits until the in-process Asks stream finishes registering on the server.
+// waitDoctorWindow waits without polling until the in-process Asks stream finishes registering on the server.
 // Unlike HTTP, connectinprocess does not block Asks() on server SendHeaders().
 func waitDoctorWindow(t *testing.T, w *windows, id string) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for !w.asks.Listening(id) {
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for doctor Asks stream registration for window %s", id)
-		}
-		time.Sleep(time.Millisecond)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if err := w.asks.Await(ctx, id); err != nil {
+		t.Fatalf("Await(%s) failed: %v", id, err)
 	}
 }
 
@@ -425,7 +426,9 @@ func TestCancelingRepairRunCancelsWindowRepairBeforeApplying(t *testing.T) {
 	winDone := make(chan struct{})
 	go func() {
 		defer close(winDone)
-		Window(winCtx, conn, winDr, func(string) (*config.Config, error) { return winCfg, nil }, func() { close(ready) })
+		Window(winCtx, conn, func(ctx context.Context, request *doctorv1.RunRequest, planOnly bool) (*doctorv1.ChecksResponse, []*doctorv1.Result, error) {
+			return winDr.WindowChecks(ctx, winCfg, request, planOnly)
+		}, func() { close(ready) })
 	}()
 	t.Cleanup(func() {
 		cancelWin()
@@ -474,4 +477,206 @@ func TestCancelingRepairRunCancelsWindowRepairBeforeApplying(t *testing.T) {
 	if applied.Load() {
 		t.Fatal("window repair applied despite cancellation")
 	}
+}
+
+func setupDoctorCapabilityServer(t *testing.T, checks ...doctor.Check) (*server.Server, *Verbs) {
+	t.Helper()
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+	t.Setenv(config.ManagedDirEnv, filepath.Join(dir, "managed"))
+	t.Setenv(config.ManagedSystemEnv, "")
+	cfg := config.New(dir)
+	dr := doctor.New(cfg)
+	if len(checks) > 0 {
+		dr.Register(doctor.Checks(checks))
+	}
+	srv := server.New(cfg)
+	serverserver.Register(srv)
+	verbs := Register(srv, cfg, dr)
+	if err := cfg.Load(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(cfg.ProfileDir("default"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.Use("default"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		srv.Close()
+		cfg.Close()
+	})
+	return srv, verbs
+}
+
+func TestDoctorWindowAwait(t *testing.T) {
+	srv, verbs := setupDoctorCapabilityServer(t)
+
+	// Empty window returns ErrNoWindow.
+	if err := verbs.Await(t.Context(), ""); !errors.Is(err, server.ErrNoWindow) {
+		t.Fatalf("Await(\"\") = %v, want ErrNoWindow", err)
+	}
+	var nilVerbs *Verbs
+	if err := nilVerbs.Await(t.Context(), "0000000000000001"); !errors.Is(err, server.ErrNoWindow) {
+		t.Fatalf("nil Verbs Await = %v, want ErrNoWindow", err)
+	}
+
+	// Canceled context unblocks Await with the context error.
+	canceledCtx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := verbs.Await(canceledCtx, "0000000000000001"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Await(canceled) = %v, want context.Canceled", err)
+	}
+
+	// Await blocks until the window opens Asks, then returns immediately on subsequent calls.
+	win := client.NewWindow("default")
+	conn := client.InProcess(srv.Services, win)
+	waited := make(chan error, 1)
+	go func() {
+		ctx, stop := context.WithTimeout(t.Context(), 5*time.Second)
+		defer stop()
+		waited <- verbs.Await(ctx, win.ID())
+	}()
+
+	streamCtx, stopStream := context.WithCancel(t.Context())
+	stream, err := doctorv1connect.NewDoctorWindowServiceClient(conn).Asks(streamCtx, &doctorv1.AsksRequest{})
+	if err != nil {
+		stopStream()
+		t.Fatalf("Asks() failed: %v", err)
+	}
+	defer func() {
+		stopStream()
+		stream.Close()
+	}()
+
+	if err := <-waited; err != nil {
+		t.Fatalf("Await returned error after Asks opened: %v", err)
+	}
+	if err := verbs.Await(t.Context(), win.ID()); err != nil {
+		t.Fatalf("Await on already-open stream = %v, want nil", err)
+	}
+}
+
+func TestDoctorWindowCapabilityGatingAndDowngrade(t *testing.T) {
+	srvCheck := doctor.Check{
+		Name:  "sys.server",
+		Title: "Server check",
+		Area:  doctor.AreaSystem,
+		Order: 10,
+		Run: func(context.Context, *config.Config) ([]doctor.Finding, error) {
+			return []doctor.Finding{{Status: doctor.Good, Text: "Server ok", Key: "ok"}}, nil
+		},
+	}
+	srv, verbs := setupDoctorCapabilityServer(t, srvCheck)
+
+	// Offers advertises canonical server.RequestDoctor.
+	probeConn := client.InProcess(srv.Services, client.NewWindow("default"))
+	caps, err := serverv1connect.NewServerServiceClient(probeConn).Capabilities(t.Context(), &serverv1.CapabilitiesRequest{})
+	if err != nil {
+		t.Fatalf("Capabilities() failed: %v", err)
+	}
+	if !slices.Contains(caps.GetRequests(), server.RequestDoctor) {
+		t.Fatalf("Capabilities.Requests = %v, want %q", caps.GetRequests(), server.RequestDoctor)
+	}
+
+	expectRefused := func(t *testing.T, declare *serverv1.DeclareRequest) {
+		t.Helper()
+		win := client.NewWindow("default")
+		conn := client.InProcess(srv.Services, win)
+		if _, err := serverv1connect.NewServerServiceClient(conn).Declare(t.Context(), declare); err != nil {
+			t.Fatalf("Declare() failed: %v", err)
+		}
+		stream, err := doctorv1connect.NewDoctorWindowServiceClient(conn).Asks(t.Context(), &doctorv1.AsksRequest{})
+		if err == nil {
+			defer stream.Close()
+			_, err = stream.Receive()
+		}
+		if connect.CodeOf(err) != connect.CodeFailedPrecondition {
+			t.Fatalf("Asks() err = %v, want CodeFailedPrecondition", err)
+		}
+	}
+
+	t.Run("server_requests false refuses Asks", func(t *testing.T) {
+		expectRefused(t, &serverv1.DeclareRequest{ServerRequests: proto.Bool(false)})
+	})
+
+	t.Run("handled_requests omitting doctor refuses Asks", func(t *testing.T) {
+		expectRefused(t, &serverv1.DeclareRequest{HandledRequests: []string{server.RequestApproval}})
+	})
+
+	t.Run("server_requests true allows Asks", func(t *testing.T) {
+		win := client.NewWindow("default")
+		conn := client.InProcess(srv.Services, win)
+		resp, err := serverv1connect.NewServerServiceClient(conn).Declare(t.Context(), &serverv1.DeclareRequest{ServerRequests: proto.Bool(true)})
+		if err != nil {
+			t.Fatalf("Declare() failed: %v", err)
+		}
+		if !slices.Contains(resp.GetNegotiatedRequests(), server.RequestDoctor) {
+			t.Fatalf("NegotiatedRequests = %v, want %q", resp.GetNegotiatedRequests(), server.RequestDoctor)
+		}
+		startFakeDoctorWindow(t, verbs.windows, win, conn, func(ask *doctorv1.Ask) *doctorv1.AnswerRequest {
+			return &doctorv1.AnswerRequest{Id: ask.GetId(), Plan: &doctorv1.ChecksResponse{}}
+		})
+	})
+
+	t.Run("explicit doctor allowed and mid-stream downgrade stops delivery", func(t *testing.T) {
+		win := client.NewWindow("default")
+		conn := client.InProcess(srv.Services, win)
+		srvClient := serverv1connect.NewServerServiceClient(conn)
+		resp, err := srvClient.Declare(t.Context(), &serverv1.DeclareRequest{
+			HandledRequests: []string{server.RequestDoctor},
+			ClientFeatures:  []string{"markdown.stream"},
+		})
+		if err != nil {
+			t.Fatalf("Declare() failed: %v", err)
+		}
+		if !slices.Equal(resp.GetNegotiatedRequests(), []string{server.RequestDoctor}) {
+			t.Fatalf("NegotiatedRequests = %v, want [doctor]", resp.GetNegotiatedRequests())
+		}
+		if !srv.Windows.HasFeature(win.ID(), "markdown.stream") {
+			t.Fatal("HasFeature(markdown.stream) = false, want true")
+		}
+
+		var askCalls atomic.Int32
+		winCheck := &doctorv1.Check{Name: "app.keys", Title: "Shortcuts", Area: string(doctor.AreaSystem), Order: 20, Window: true}
+		startFakeDoctorWindow(t, verbs.windows, win, conn, func(ask *doctorv1.Ask) *doctorv1.AnswerRequest {
+			askCalls.Add(1)
+			if ask.GetPlanOnly() {
+				return &doctorv1.AnswerRequest{
+					Id:   ask.GetId(),
+					Plan: &doctorv1.ChecksResponse{Checks: []*doctorv1.Check{winCheck}},
+				}
+			}
+			return &doctorv1.AnswerRequest{
+				Id: ask.GetId(),
+				Results: []*doctorv1.Result{{
+					Check:    winCheck,
+					Findings: []*doctorv1.Finding{{Status: doctorv1.Status_STATUS_GOOD, Text: "Keys ok", Ref: "app.keys/ok"}},
+				}},
+			}
+		})
+
+		results, _ := collectDoctorRun(t, conn, &doctorv1.RunRequest{})
+		if findResult(results, "app.keys") == nil {
+			t.Fatal("expected app.keys result while window handles doctor")
+		}
+		callsBefore := askCalls.Load()
+
+		// Downgrade declaration to drop doctor while the Asks stream stays open.
+		resp, err = srvClient.Declare(t.Context(), &serverv1.DeclareRequest{HandledRequests: []string{server.RequestApproval}})
+		if err != nil {
+			t.Fatalf("downgrade Declare() failed: %v", err)
+		}
+		if slices.Contains(resp.GetNegotiatedRequests(), server.RequestDoctor) {
+			t.Fatalf("NegotiatedRequests after downgrade = %v, should omit doctor", resp.GetNegotiatedRequests())
+		}
+
+		results, _ = collectDoctorRun(t, conn, &doctorv1.RunRequest{})
+		if findResult(results, "app.keys") != nil {
+			t.Fatal("downgraded window still contributed app.keys result")
+		}
+		if askCalls.Load() != callsBefore {
+			t.Fatalf("askCalls after downgrade = %d, want %d", askCalls.Load(), callsBefore)
+		}
+	})
 }

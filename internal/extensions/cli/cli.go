@@ -27,6 +27,7 @@ func Register(host *cli.CLI) {
 
 func (commands) Commands(conn *connect.Client) []*cobra.Command {
 	service := extensionsv1connect.NewExtensionServiceClient(conn)
+	drawn := extensionsv1connect.NewWidgetServiceClient(conn)
 	root := &cobra.Command{
 		Use:     "extensions",
 		GroupID: cli.GroupAbilities,
@@ -40,7 +41,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 	root.AddCommand(&cobra.Command{Use: "list", Short: "List this profile's extensions and their status", Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error { return list(cmd, service) }},
 		show(service), catalog(service), install(service), updates(service), update(service), turn(service, true), turn(service, false),
-		remove(service), verify(service), restart(service), widgets(service), widget(service), styles(service), watch(service))
+		remove(service), verify(service), restart(service), widgets(drawn), widget(drawn), styles(service), watch(service))
 	return []*cobra.Command{root}
 }
 
@@ -576,7 +577,7 @@ func shows(spec *protocolv1.Widget) string {
 	return "Side panel"
 }
 
-func widgets(service extensionsv1connect.ExtensionServiceClient) *cobra.Command {
+func widgets(service extensionsv1connect.WidgetServiceClient) *cobra.Command {
 	return &cobra.Command{
 		Use:   "widgets",
 		Short: "List built-in and extension widgets",
@@ -585,7 +586,7 @@ func widgets(service extensionsv1connect.ExtensionServiceClient) *cobra.Command 
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c := cli.NewConsole(cmd)
-			response, err := service.Widgets(cmd.Context(), &extensionsv1.WidgetsRequest{})
+			response, err := service.List(cmd.Context(), &extensionsv1.WidgetsRequest{})
 			if err != nil {
 				return err
 			}
@@ -604,7 +605,7 @@ func widgets(service extensionsv1connect.ExtensionServiceClient) *cobra.Command 
 	}
 }
 
-func widget(service extensionsv1connect.ExtensionServiceClient) *cobra.Command {
+func widget(service extensionsv1connect.WidgetServiceClient) *cobra.Command {
 	var cols, rows int
 	var keys []string
 	command := &cobra.Command{
@@ -619,7 +620,7 @@ func widget(service extensionsv1connect.ExtensionServiceClient) *cobra.Command {
 			// An empty profile tells the server to infer the active profile from the calling client window.
 			const profile = ""
 			ctx, extension, key := cmd.Context(), args[0], args[1]
-			listed, err := service.Widgets(ctx, &extensionsv1.WidgetsRequest{Profile: profile})
+			listed, err := service.List(ctx, &extensionsv1.WidgetsRequest{Profile: profile})
 			if err != nil {
 				return err
 			}
@@ -632,7 +633,7 @@ func widget(service extensionsv1connect.ExtensionServiceClient) *cobra.Command {
 			if spec == nil {
 				return c.Fail(extension + " has no widget " + key + ". Run icebath extensions widgets to list them.")
 			}
-			opened, err := service.OpenWidget(ctx, &extensionsv1.OpenWidgetRequest{Profile: profile, Extension: extension, Id: key,
+			opened, err := service.Open(ctx, &extensionsv1.OpenWidgetRequest{Profile: profile, Extension: extension, Id: key,
 				Argument: strings.Join(args[2:], " ")})
 			if err != nil {
 				return err
@@ -646,7 +647,7 @@ func widget(service extensionsv1connect.ExtensionServiceClient) *cobra.Command {
 				if len([]rune(pressed.GetName())) == 1 {
 					pressed.Text = pressed.GetName()
 				}
-				answer, err := service.PressWidget(ctx, &extensionsv1.PressWidgetRequest{Profile: profile, Extension: extension, Id: key,
+				answer, err := service.Press(ctx, &extensionsv1.PressWidgetRequest{Profile: profile, Extension: extension, Id: key,
 					State: state.GetState(), Key: pressed})
 				if err != nil {
 					return err
@@ -654,7 +655,7 @@ func widget(service extensionsv1connect.ExtensionServiceClient) *cobra.Command {
 				state = answer.GetState()
 			}
 			if state.GetOpen() && spec.GetTick() {
-				ticked, err := service.TickWidget(ctx, &extensionsv1.TickWidgetRequest{Profile: profile, Extension: extension, Id: key,
+				ticked, err := service.Tick(ctx, &extensionsv1.TickWidgetRequest{Profile: profile, Extension: extension, Id: key,
 					State: state.GetState()})
 				if err != nil {
 					return err
@@ -667,7 +668,7 @@ func widget(service extensionsv1connect.ExtensionServiceClient) *cobra.Command {
 				}
 				return nil
 			}
-			drawn, err := service.RenderWidget(ctx, &extensionsv1.RenderWidgetRequest{Profile: profile, Extension: extension, Id: key,
+			drawn, err := service.Render(ctx, &extensionsv1.RenderWidgetRequest{Profile: profile, Extension: extension, Id: key,
 				State: state.GetState(), Cols: int32(cols), Rows: int32(rows)})
 			if err != nil {
 				return err

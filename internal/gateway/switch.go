@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -12,6 +13,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
+	"github.com/nickheyer/icebath/v2/internal/surface"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/memlock"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -62,7 +64,9 @@ func (g *Gateway) Resumable(ctx context.Context, cfg *config.Config, session str
 	if link, r, ok := g.chatting(cfg.Profile(), session); ok {
 		listed, err = g.earlier(ctx, link, store, r, false)
 	} else {
-		listed, _, err = sessions.ListBare(ctx, store, &sessionsv1.Filter{Profile: cfg.Profile(), Limit: earlierShown * 2})
+		// A caller no chat is linked to is offered the sessions its /resume lists (ResumeApart), without those run inside other work.
+		listed, _, err = sessions.ListBare(ctx, store, &sessionsv1.Filter{Profile: cfg.Profile(), Limit: earlierShown * 2,
+			ExcludeSources: surface.Inner()})
 	}
 	if err != nil {
 		return nil, err
@@ -84,6 +88,106 @@ func (g *Gateway) approver(link *Link, r *route, from Person) bool {
 // titled returns session's display title, or a fallback ID label.
 func titled(session *sessionsv1.Session) string {
 	return cmp.Or(strings.TrimSpace(session.GetTitle()), "Session "+session.GetId())
+}
+
+// apartShown caps the sessions ResumeApart lists.
+const apartShown = 15
+
+// ResumeApart handles /resume and /sessions for a caller on session that no chat is linked to, a client or the command line. It reads
+// the argument as a chat's /resume does (sessions.ParsePick): with none, or with only the listing words all, full and list, it lists
+// the newest sessions of cfg's profile, numbered, and search <words> lists the ones that match. With a number from that listing, an ID
+// or a title it finds that session and returns its ID, which the caller's client opens.
+func (g *Gateway) ResumeApart(ctx context.Context, cfg *config.Config, session, argument string) (said, found string, err error) {
+	store, err := g.store(cfg)
+	if err != nil {
+		return "", "", err
+	}
+	ask := sessions.ParsePick(argument)
+	// A caller no chat is linked to has no chat's sessions to keep to, so its listing always spans the whole profile.
+	ask.All = true
+	filter := &sessionsv1.Filter{Profile: cfg.Profile(), Limit: apartShown * 4, Search: strings.TrimSpace(ask.Search),
+		ExcludeSources: surface.Inner()}
+	listed, _, err := sessions.ListBare(ctx, store, filter)
+	if err != nil {
+		return "", "", err
+	}
+	listed = slices.DeleteFunc(listed, func(one *sessionsv1.Session) bool { return one.GetEndReason() == sessions.EndCompression })
+	rows := sessions.Pickable(listed, session, ask, true, apartShown)
+	if ask.Target == "" {
+		return apartListing(cfg.Profile(), rows, ask), "", nil
+	}
+	opened := func(picked *sessionsv1.Session) (string, string, error) {
+		return titled(picked) + " (" + picked.GetId() + "), " + strs.Count(int(picked.GetMessages()), "message") + ".", picked.GetId(), nil
+	}
+	// A number picks a row of the listing a bare /resume shows, counted without the caller's own session as that listing numbers them.
+	if n, err := strconv.Atoi(ask.Target); err == nil && len(ask.Target) <= 3 {
+		var numbered []*sessionsv1.Session
+		for _, row := range rows {
+			if !row.Current {
+				numbered = append(numbered, row.Session)
+			}
+		}
+		if n < 1 || n > len(numbered) {
+			return "", "", fmt.Errorf("Session %d is not in the list. /resume lists the newest sessions of profile %s.", n, cfg.Profile())
+		}
+		return opened(numbered[n-1])
+	}
+	// A listed session is named by its ID or its title in any letter case, as in a chat; any other goes to the store.
+	for _, row := range rows {
+		if row.Session.GetId() == ask.Target || strings.EqualFold(strings.TrimSpace(row.Session.GetTitle()), ask.Target) {
+			return opened(row.Session)
+		}
+	}
+	picked, err := store.Resolve(ctx, cfg.Profile(), ask.Target)
+	if errors.Is(err, sessions.ErrNotFound) {
+		return "", "", fmt.Errorf("No session of profile %s has the ID or title %s. /resume lists the newest ones.", cfg.Profile(),
+			strs.Typed(ask.Target))
+	}
+	if err != nil {
+		return "", "", err
+	}
+	return opened(picked)
+}
+
+// apartListing words the sessions ResumeApart lists for profile: the caller's own session marked, the others numbered for /resume.
+func apartListing(profile string, rows []sessions.Picked, ask sessions.PickAsk) string {
+	if len(rows) == 0 {
+		if ask.Searching {
+			return "No session of profile " + profile + " matches " + strs.Typed(strings.TrimSpace(ask.Search)) + "."
+		}
+		if !ask.Full {
+			return "Profile " + profile + " has no titled session yet. /resume full lists untitled ones too."
+		}
+		return "Profile " + profile + " has no session yet."
+	}
+	head := "The newest sessions of profile " + profile + "."
+	if ask.Searching {
+		head = "Sessions of profile " + profile + " that match " + strs.Typed(strings.TrimSpace(ask.Search)) + "."
+	}
+	lines := []string{head}
+	numbered := 0
+	for _, row := range rows {
+		line := titled(row.Session) + " (" + row.Session.GetId() + "), " + strs.Count(int(row.Session.GetMessages()), "message")
+		if row.Current {
+			lines = append(lines, "- "+line+", this session")
+			continue
+		}
+		numbered++
+		lines = append(lines, strconv.Itoa(numbered)+". "+line)
+	}
+	command := "/resume"
+	if ask.Full {
+		command += " full"
+	}
+	if ask.Searching {
+		lines = append(lines, "/resume <id or title> opens one.")
+	} else {
+		lines = append(lines, command+" <number>, or /resume <id or title>, opens one.")
+	}
+	if !ask.Full && !ask.Searching {
+		lines = append(lines, "/resume full lists untitled sessions too, and /resume search <words> finds one.")
+	}
+	return strings.Join(lines, "\n")
 }
 
 // Resume handles /resume and /sessions for the chat linked to session.

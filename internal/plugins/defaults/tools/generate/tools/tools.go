@@ -60,7 +60,7 @@ func (r *registrant) Tools() []tools.Def {
 	return []tools.Def{
 		{
 			Name: Image, Toolset: "image_gen", Title: "Image", About: "Generate an image from a description", Group: images, Icon: tools.IconWrite,
-			Subject: "prompt",
+			Subject: "prompt", ViewKind: tools.ViewMediaImage,
 			Schema:  imageSchema(),
 			Dynamic: r.imageSchema,
 			// Source images, the upscale pass and creative controls are advertised only for services that take them.
@@ -80,7 +80,7 @@ func (r *registrant) Tools() []tools.Def {
 		},
 		{
 			Name: Upscale, Toolset: "image_gen", Title: "Upscale", About: "Upscale an image for higher resolution", Group: images,
-			Icon: tools.IconWrite, Subject: "image_url",
+			Icon: tools.IconWrite, Subject: "image_url", ViewKind: tools.ViewMediaImage,
 			Schema:    upscaleSchema(nil),
 			Dynamic:   r.upscaleSchema,
 			Handler:   r.upscale,
@@ -94,7 +94,7 @@ func (r *registrant) Tools() []tools.Def {
 		},
 		{
 			Name: Video, Toolset: "video_gen", Title: "Video", About: "Generate a video from a description or image", Group: videos,
-			Icon: tools.IconWrite, Subject: "prompt",
+			Icon: tools.IconWrite, Subject: "prompt", ViewKind: tools.ViewMediaVideo,
 			Schema:  videoSchema(),
 			Dynamic: r.videoSchema,
 			// Edit and extend arguments are refused by the handler with guidance; the rest are advertised only for services that take them.
@@ -439,5 +439,26 @@ func (r *registrant) video(ctx context.Context, call *tools.Call) string {
 
 // Groups returns tool groups for Images and Videos settings areas.
 func (r *registrant) Groups() []tools.Group {
-	return []tools.Group{{Title: images, Area: generationconfig.ImageKey, Order: 90}, {Title: videos, Area: generationconfig.VideoKey, Order: 95}}
+	return []tools.Group{
+		{
+			Title: images,
+			Order: 90,
+			Link: &tools.GroupLink{
+				ConfigSection: generationconfig.ImageKey,
+				Label:         "Images",
+				Guidance:      "Manage image generation in /images.",
+				SlashCommand:  "images",
+			},
+		},
+		{
+			Title: videos,
+			Order: 95,
+			Link: &tools.GroupLink{
+				ConfigSection: generationconfig.VideoKey,
+				Label:         "Videos",
+				Guidance:      "Manage video generation in /videos.",
+				SlashCommand:  "videos",
+			},
+		},
+	}
 }

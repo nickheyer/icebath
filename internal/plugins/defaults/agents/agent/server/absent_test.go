@@ -154,7 +154,7 @@ func TestCommandsSetFromAChatNeverChangeWhoReachesTheBot(t *testing.T) {
 func TestCommandsNobodyAnswersForRunOnlySkillCommands(t *testing.T) {
 	commands := slash.New()
 	agent, cfg, store, _, id := chattingWith(t, commands)
-	agentslash.Register(&commands.Registry, agent)
+	agentslash.Register(&commands.Registry, agent, nil)
 	ran := skillCommand{skilled: new(atomic.Int32), plain: new(atomic.Int32)}
 	commands.Registry.Register(ran)
 	var platforms []string
@@ -283,7 +283,7 @@ func TestBackgroundTasksRunAsWhoeverAskedForThem(t *testing.T) {
 func TestAScheduledApproveAnswersNoPrompt(t *testing.T) {
 	commands := slash.New()
 	agent, cfg, _, _, appr, id := chattingWithApprovals(t, commands, nil)
-	agentslash.Register(&commands.Registry, agent)
+	agentslash.Register(&commands.Registry, agent, nil)
 	host := runs.New(cfg, nil, &sessions.Registry{}, nil)
 	t.Cleanup(func() { host.Close() })
 	host.Register(botLimits{teammate: []string{"approve"}})

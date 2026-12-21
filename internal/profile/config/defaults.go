@@ -12,7 +12,13 @@ func Register(cfg *config.Config, profiles func() []config.Option) {
 		Order:  30,
 		Settings: []config.Setting{
 			{Key: Start, Title: "Default profile", About: "Default profile for new terminals.", Default: "default", Options: profiles,
-				Custom: true},
+				Custom: true,
+				Domain: &config.Domain{
+					Domain:  "profiles",
+					Service: "icebath.profile.v1.ProfileService",
+					RPCs:    []string{"List", "Show", "SetOpening"},
+					Label:   "Profiles",
+				}},
 			{Key: Isolated, Title: "Isolated server", About: "A server started on a named profile lists only that profile.", Default: false,
 				Help: "Clients see only that profile, though they can still open others by name. Separate accounts keep profiles apart."},
 		},

@@ -25,7 +25,7 @@ func Register(registry *slash.Slash, un *uninstall.Uninstall) {
 }
 
 func (c commands) Commands(*config.Config) []slash.Command {
-	return []slash.Command{{Name: "uninstall", Usage: usage, Help: "Show what an uninstall would remove", Run: c.run}}
+	return []slash.Command{{Name: "uninstall", UiAction: slash.OpenView("uninstall"), Usage: usage, Help: "Show what an uninstall would remove", Run: c.run}}
 }
 
 // run returns a text uninstall plan for non-terminal sessions without making changes; interactive uninstallation requires an icebath

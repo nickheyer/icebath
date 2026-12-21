@@ -3,6 +3,7 @@ package doctor
 import (
 	"cmp"
 	"context"
+	"errors"
 	"maps"
 	"slices"
 	"strings"
@@ -64,17 +65,7 @@ func (c checks) toolsets(_ context.Context, cfg *config.Config) ([]doctor.Findin
 				Fix: "Remove " + set.Name + " from its member toolsets in " + own + "."})
 		}
 		for _, member := range set.Missing {
-			found := doctor.Finding{Status: doctor.Warn, Text: "Toolset " + set.Name + " references unknown member " + member,
-				Key: "missing:" + set.Name + ":" + member,
-				Fix: "Replace or remove " + member + " from " + set.Name + " in " + own + "."}
-			if set.Own {
-				found.Repair = func(context.Context) (string, error) {
-					key := toolsconfig.Toolsets + "." + set.Name + "." + toolsconfig.SetMembers
-					kept := slices.DeleteFunc(slices.Clone(cfg.GetStringSlice(key)), func(n string) bool { return n == member })
-					return "Removed " + member + " from " + set.Name + ".", cfg.Set(key, kept)
-				}
-			}
-			out = append(out, found)
+			out = append(out, c.missing(cfg, sets, set, member, own))
 		}
 	}
 	for _, problem := range sets.Problems() {
@@ -84,10 +75,14 @@ func (c checks) toolsets(_ context.Context, cfg *config.Config) ([]doctor.Findin
 		}
 	}
 	for _, problem := range c.tools.PlaceProblems(cfg) {
-		out = append(out, doctor.Finding{Status: doctor.Warn, Text: strings.TrimSuffix(problem.Said, "."), Key: problem.Key, Fix: problem.Fix,
-			Repair: func(context.Context) (string, error) {
+		found := doctor.Finding{Status: doctor.Warn, Text: strings.TrimSuffix(problem.Said, "."), Key: problem.Key, Fix: problem.Fix}
+		// A problem whose fix could turn a tool on is left to the person, so /doctor fix never applies it.
+		if problem.Repairable() {
+			found.Repair = func(context.Context) (string, error) {
 				return c.tools.Repair(cfg, problem)
-			}})
+			}
+		}
+		out = append(out, found)
 	}
 	out = append(out, c.partial(cfg, sets)...)
 	if len(out) == 0 {
@@ -221,19 +216,176 @@ func (c checks) ready(_ context.Context, cfg *config.Config) ([]doctor.Finding, 
 	for _, def := range c.tools.Tools() {
 		known[def.Name] = true
 	}
-	for _, name := range disabled {
-		if !known[name] {
-			out = append(out, doctor.Finding{Status: doctor.Note, Text: "Disabled tools list includes unknown tool " + name,
-				Key: "unknown:" + name, Repair: func(context.Context) (string, error) {
-					kept := slices.DeleteFunc(slices.Clone(cfg.GetStringSlice(toolsconfig.Disabled)), func(n string) bool { return n == name })
-					return "Removed " + name + " from disabled tools.", cfg.Set(toolsconfig.Disabled, kept)
-				}})
+	// A name listed twice is one finding, under one key.
+	for _, name := range strs.Unique(disabled) {
+		if known[name] {
+			continue
+		}
+		if meant := spelled(cfg, toolsconfig.Disabled, name); meant != "" {
+			out = append(out, respelling(cfg, toolsconfig.Disabled, name, meant, "Disabled tools list writes "+meant+" as "+name+
+				", so "+meant+" is still turned on", func(names []string) error { return tools.Keep(cfg, names) }))
+			continue
+		}
+		// A tool of an MCP server or an extension is listed only while it runs, so a name of one that is configured or installed but
+		// not running may still be one the person turned off. Taking it off the list would turn that tool on once its server runs, which
+		// /doctor fix must never do, so that finding offers no repair. Any other unknown name names nothing and is taken off: the list
+		// names tools only, so the toolset of a server that is away names nothing here either.
+		if c.tools.Absent(cfg, name, false) {
+			out = append(out, doctor.Finding{Status: doctor.Note, Text: "Disabled tools list includes " + name + ", which no running tool has",
+				Detail: "it may belong to an MCP server or an extension that is not running or does not offer it now, and stays off when it " +
+					"does", Key: "unknown:" + name, Fix: "If " + name + " is a mistake, remove it from " + where(cfg, toolsconfig.Disabled) + "."})
+			continue
+		}
+		out = append(out, unlisting(cfg, toolsconfig.Disabled, name, "Disabled tools list includes unknown tool "+name, "disabled tools",
+			func(names []string) error { return tools.Keep(cfg, names) }))
+	}
+	// The debug logs list names tools and toolsets, wildcards among them, as the toolsets of the profile resolve them.
+	sets := c.tools.Sets(cfg)
+	for _, name := range strs.Unique(cfg.GetStringSlice(toolsconfig.Debug)) {
+		switch meant := spelled(cfg, toolsconfig.Debug, name); {
+		case sets.Known(name) && name == strings.TrimSpace(name):
+		case meant != "":
+			out = append(out, respelling(cfg, toolsconfig.Debug, name, meant, "Debug logs list "+meant+" as "+name+", so its calls are "+
+				"not recorded", func(names []string) error { return cfg.Set(toolsconfig.Debug, names) }))
+		case c.tools.Absent(cfg, name, true):
+			// Taking it off the list would stop recording its calls once its server or extension runs.
+			out = append(out, doctor.Finding{Status: doctor.Note, Key: "unknown:" + toolsconfig.Debug + ":" + name,
+				Text:   "Debug logs list " + name + ", which no running tool or toolset has",
+				Detail: "it may belong to an MCP server or an extension that is not running, whose calls are recorded when it runs",
+				Fix:    "If " + name + " is a mistake, remove it from " + where(cfg, toolsconfig.Debug) + "."})
+		default:
+			out = append(out, unlisting(cfg, toolsconfig.Debug, name, "Debug logs list unknown tool or toolset "+name, "debug logs",
+				func(names []string) error { return cfg.Set(toolsconfig.Debug, names) }))
 		}
 	}
 	if len(out) == 0 {
 		out = append(out, doctor.Finding{Status: doctor.Good, Text: "All enabled tools are ready"})
 	}
 	return out, nil
+}
+
+// spelled returns the name the setting at key lists that name matches but for letter case and surrounding space, or "" when name is
+// listed as written or matches none. Readers compare names exactly, so such a name, written into the file by hand, names nothing.
+func spelled(cfg *config.Config, key, name string) string {
+	_, setting, ok := cfg.Setting(key)
+	if !ok || setting.Names == nil {
+		return ""
+	}
+	options := setting.Names()
+	if slices.ContainsFunc(options, func(option config.Option) bool { return option.Value == name }) {
+		return ""
+	}
+	trimmed := strings.TrimSpace(name)
+	for _, option := range options {
+		if strings.EqualFold(option.Value, trimmed) {
+			return option.Value
+		}
+	}
+	return ""
+}
+
+// respelling reports name in the list at key as the name meant it to be. Its repair writes the list as written, with each item that is
+// name itself written as meant through keep, so a ${NAME} reference in the list stays a reference. A name that only a reference's
+// variable holds is the variable's to change, so that finding has no repair.
+func respelling(cfg *config.Config, key, name, meant, text string, keep func(names []string) error) doctor.Finding {
+	found := doctor.Finding{Status: doctor.Warn, Text: text, Key: "spelled:" + key + ":" + name}
+	if _, typed := writtenAs(cfg, key, name, meant); !typed {
+		found.Fix = "A variable the list in " + where(cfg, key) + " refers to holds " + name + ". Set it to " + meant + " instead."
+		return found
+	}
+	found.Fix = "Write " + meant + " in place of " + name + " in " + where(cfg, key) + ", or let /doctor do it."
+	found.Repair = func(context.Context) (string, error) {
+		items, typed := writtenAs(cfg, key, name, meant)
+		if !typed {
+			return "", errors.New(where(cfg, key) + " no longer lists " + name + " as written, so nothing was changed.")
+		}
+		return "Wrote " + name + " as " + meant + " in " + where(cfg, key) + ".", keep(items)
+	}
+	return found
+}
+
+// unlisting reports a name in the list at key, the disabled tools or the debug logs, that nothing listed has and no MCP server or
+// extension that is away could provide, with a repair that takes it off the list as written through keep, keeping every ${NAME}
+// reference. A name only a reference's variable holds is the variable's to change, so that finding has no repair. noun names the list in
+// what the repair says.
+func unlisting(cfg *config.Config, key, name, text, noun string, keep func(names []string) error) doctor.Finding {
+	found := doctor.Finding{Status: doctor.Note, Text: text, Key: "unknown:" + name}
+	if key != toolsconfig.Disabled {
+		found.Key = "unknown:" + key + ":" + name
+	}
+	if _, typed := writtenAs(cfg, key, name, ""); !typed {
+		found.Fix = "A variable the list in " + where(cfg, key) + " refers to holds " + name + ". Take it out of that variable."
+		return found
+	}
+	found.Repair = func(context.Context) (string, error) {
+		items, typed := writtenAs(cfg, key, name, "")
+		if !typed {
+			return "", errors.New(where(cfg, key) + " no longer lists " + name + " as written, so nothing was changed.")
+		}
+		return "Removed " + name + " from " + noun + ".", keep(items)
+	}
+	return found
+}
+
+// writtenAs returns the items of the list at key as written, each one that is name itself written as meant, or left out when meant is
+// empty, and whether any was (tools.Rewritten). A ${NAME} reference is kept as written, whatever its variable holds.
+func writtenAs(cfg *config.Config, key, name, meant string) ([]string, bool) {
+	return tools.Rewritten(cfg, key, name, meant)
+}
+
+// missing reports member, which no listed toolset or tool has, in toolset set. In a toolset of the person's own, a member written in
+// another letter case than a listed toolset or tool is written as that one, and a member that names nothing is taken out, as written,
+// keeping ${NAME} references. A member that may be a toolset or tool of an MCP server or an extension that is away is kept: taking it
+// out would take its tools out of the toolset once that runs, which turns them on in a place that turns the toolset off and takes them
+// away from one that turns it on. A member only a reference's variable holds is the variable's to change, and a toolset that is not the
+// person's own is the code's that declares it, so neither has a repair. own says where the person's toolsets are set.
+func (c checks) missing(cfg *config.Config, sets *tools.Sets, set tools.Set, member, own string) doctor.Finding {
+	key := toolsconfig.Toolsets + "." + set.Name + "." + toolsconfig.SetMembers
+	found := doctor.Finding{Status: doctor.Warn, Text: "Toolset " + set.Name + " references unknown member " + member,
+		Key: "missing:" + set.Name + ":" + member, Fix: "Replace or remove " + member + " from " + set.Name + " in " + own + "."}
+	meant := sets.Spelled(member)
+	_, typed := writtenAs(cfg, key, member, meant)
+	switch {
+	case meant != "":
+		found.Text = "Toolset " + set.Name + " writes " + meant + " as " + member + ", so it does not hold " + meant
+		found.Fix = "Write " + meant + " in place of " + member + " in " + set.Name + " in " + own + "."
+		if !set.Own {
+			return found
+		}
+		if !typed {
+			found.Fix = "A variable the members of " + set.Name + " in " + own + " refer to holds " + member + ". Set it to " + meant + " instead."
+			return found
+		}
+		found.Fix = strings.TrimSuffix(found.Fix, ".") + ", or let /doctor do it."
+	case c.tools.Absent(cfg, member, true):
+		found.Status, found.Text = doctor.Note, "Toolset "+set.Name+" references "+member+", which no running toolset or tool has"
+		found.Detail = "it may belong to an MCP server or an extension that is not running, whose tools the toolset holds when it runs"
+		found.Fix = "If " + member + " is a mistake, remove it from " + set.Name + " in " + own + "."
+		return found
+	case !set.Own:
+		return found
+	case !typed:
+		found.Fix = "A variable the members of " + set.Name + " in " + own + " refer to holds " + member + ". Change that variable."
+		return found
+	}
+	found.Repair = func(context.Context) (string, error) {
+		items, typed := writtenAs(cfg, key, member, meant)
+		if !typed {
+			return "", errors.New(set.Name + " in " + own + " no longer lists " + member + " as written, so nothing was changed.")
+		}
+		kept := make([]any, len(items))
+		for i, item := range items {
+			kept[i] = item
+		}
+		if err := cfg.Set(key, kept); err != nil {
+			return "", err
+		}
+		if meant != "" {
+			return "Wrote " + member + " as " + meant + " in " + set.Name + ".", nil
+		}
+		return "Removed " + member + " from " + set.Name + ".", nil
+	}
+	return found
 }
 
 // held reports enabled code-execution tools withheld because command execution is unavailable.

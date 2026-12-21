@@ -18,8 +18,10 @@ type report struct {
 	sessions *sessions.Sessions
 }
 
-func Register(host *status.Status, s *sessions.Sessions) {
-	host.Register(report{sessions: s})
+func Register(host *status.Status, s *sessions.Sessions) status.Registrant {
+	told := report{sessions: s}
+	host.Register(told)
+	return told
 }
 
 // plain sanitizes store or config strings for safe single-line terminal display.

@@ -2,10 +2,14 @@ package slash
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"testing"
 
 	approvalsconfig "github.com/nickheyer/icebath/v2/internal/approvals/config"
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/skills"
+	skillsconfig "github.com/nickheyer/icebath/v2/internal/skills/config"
 	"github.com/nickheyer/icebath/v2/internal/slash"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 )
@@ -58,5 +62,63 @@ func TestAChatSenderSettlesSkillChangesOnlyAsAListedApprover(t *testing.T) {
 		if trusted(ctx, chat) {
 			t.Errorf("%s was trusted to settle pending skill changes", name)
 		}
+	}
+}
+
+// TestApprovalOffNeedsASenderWhoMayLowerAProtection verifies that /skills approval off (and mode off, in every word and letter case that
+// means off) leaves skill changes waiting for approval when its sender may not lower a protection (tools.GuardOf): a client icebath
+// cannot verify, and a listed approver in a shared chat; while turning approval on is refused to neither and the person at an icebath
+// window turns it off.
+func TestApprovalOffNeedsASenderWhoMayLowerAProtection(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+	t.Setenv(config.ManagedDirEnv, filepath.Join(dir, "managed"))
+	t.Setenv(config.ManagedSystemEnv, "")
+	cfg := config.New(dir)
+	approvalsconfig.Register(cfg, func(*config.Config) []config.Option { return nil })
+	skillsconfig.Register(cfg, func(*config.Config) []config.Option { return nil }, func() []config.Option { return nil })
+	if err := cfg.Load(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(cfg.ProfileDir("default"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.Use("default"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cfg.Close() })
+	if err := cfg.Set(approvalsconfig.Approvers, []string{"u1"}); err != nil {
+		t.Fatal(err)
+	}
+	c := &commands{skills: &skills.Registry{}}
+	ctx := context.Background()
+	if said, err := c.answer(ctx, &slash.Call{Config: cfg, Platform: "tui", Argument: "approval on"}); err != nil || !skillsconfig.Approval(cfg) {
+		t.Fatalf("/skills approval on at an icebath window = %q, %v, approval %v", said, err, skillsconfig.Approval(cfg))
+	}
+	const shared = "This session answers everyone in this chat, so a protection cannot be turned off for all of them from here."
+	callers := map[string]struct {
+		ctx      context.Context
+		platform string
+	}{
+		"a client icebath cannot verify":     {tools.WithGuard(ctx, "icebath cannot verify that you started this client."), "tui"},
+		"a listed approver in a shared chat": {tools.WithGuard(tools.WithAuthor(ctx, tools.Author{ID: "u1", Name: "Ann"}), shared), "chatapp-a"},
+	}
+	for who, caller := range callers {
+		for _, argument := range []string{"approval off", "approval OFF", "approval false", "approval no", "mode off"} {
+			said, err := c.answer(caller.ctx, &slash.Call{Config: cfg, Platform: caller.platform, Argument: argument})
+			if err == nil || err.Error() != tools.GuardOf(caller.ctx) {
+				t.Errorf("/skills %s from %s = %q, %v, want it refused with the guard", argument, who, said, err)
+			}
+			if !skillsconfig.Approval(cfg) {
+				t.Fatalf("/skills %s from %s turned approval off", argument, who)
+			}
+		}
+		if said, err := c.answer(caller.ctx, &slash.Call{Config: cfg, Platform: caller.platform, Argument: "approval on"}); err != nil ||
+			!skillsconfig.Approval(cfg) {
+			t.Errorf("/skills approval on from %s = %q, %v, want approval left on", who, said, err)
+		}
+	}
+	if said, err := c.answer(ctx, &slash.Call{Config: cfg, Platform: "tui", Argument: "approval off"}); err != nil || skillsconfig.Approval(cfg) {
+		t.Errorf("/skills approval off at an icebath window = %q, %v, approval %v, want it off", said, err, skillsconfig.Approval(cfg))
 	}
 }

@@ -26,6 +26,7 @@ import (
 	sessionsserver "github.com/nickheyer/icebath/v2/internal/sessions/server"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/nickheyer/icebath/v2/pkg/lang"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -184,19 +185,28 @@ func (a *API) registry() *tools.Registry {
 }
 
 // show returns message with hidden tool call arguments redacted and each tool call labelled when a tool registry is attached.
-func (a *API) show(cfg *config.Config, message *sessionsv1.Message) *sessionsv1.Message {
+func (a *API) show(ctx context.Context, cfg *config.Config, message *sessionsv1.Message) *sessionsv1.Message {
 	if registry := a.registry(); registry != nil && message != nil {
-		return sessionsserver.Labelled(registry, registry.Show(cfg, message))
+		return sessionsserver.Labelled(lang.Of(ctx), registry, registry.Show(cfg, message))
 	}
 	return message
 }
 
-// seen projects a stored message with intermediate commentary and redacted hidden tool arguments.
-func (a *API) seen(cfg *config.Config) func(*sessionsv1.Message) *sessionsv1.Message {
+// seen projects a stored message with intermediate commentary, redacted hidden tool arguments, and localized tool labels.
+func (a *API) seen(ctx context.Context, cfg *config.Config) func(*sessionsv1.Message) *sessionsv1.Message {
 	project := sessionsserver.Projection(cfg, a.sessions)
 	return func(message *sessionsv1.Message) *sessionsv1.Message {
-		return a.show(cfg, project(message))
+		return a.show(ctx, cfg, project(message))
 	}
+}
+
+// enumName strips prefix from a protobuf enum string and lowercases it, returning empty for unspecified values.
+func enumName(name, prefix string) string {
+	trimmed := strings.ToLower(strings.TrimPrefix(name, prefix))
+	if trimmed == "unspecified" {
+		return ""
+	}
+	return trimmed
 }
 
 // previewed parses tool_preview_chars and returns a tool preview configuration, or nil if unset.
@@ -696,8 +706,22 @@ func messageTold(session string, message *sessionsv1.Message) map[string]any {
 			if labels := call.GetLabels(); len(labels) > 0 {
 				named := make([]any, 0, len(labels))
 				for _, label := range labels {
-					named = append(named, map[string]any{"kind": label.GetKind(), "app": label.GetApp(), "action": label.GetAction(),
-						"emoji": label.GetEmoji(), "text": label.GetText(), "name": label.GetName(), "preview": label.GetPreview()})
+					named = append(named, map[string]any{
+						"origin":        enumName(label.GetOrigin().String(), "TOOL_ORIGIN_"),
+						"app":           label.GetApp(),
+						"action":        label.GetAction(),
+						"emoji":         label.GetEmoji(),
+						"icon":          enumName(label.GetIcon().String(), "TOOL_ICON_"),
+						"badge":         label.GetBadge(),
+						"text":          label.GetText(),
+						"name":          label.GetName(),
+						"preview":       label.GetPreview(),
+						"view_kind":     enumName(label.GetViewKind().String(), "TOOL_VIEW_KIND_"),
+						"view_hint":     label.GetViewHint(),
+						"group":         label.GetGroup(),
+						"carries_tasks": label.GetCarriesTasks(),
+						"latest_only":   label.GetLatestOnly(),
+					})
 				}
 				shown["labels"] = named
 			}
@@ -778,7 +802,7 @@ func (a *API) sessionMessages(w http.ResponseWriter, r *http.Request, cfg *confi
 		slices.Reverse(messages)
 	}
 	data := make([]any, 0, len(messages))
-	seen := a.seen(cfg)
+	seen := a.seen(r.Context(), cfg)
 	for _, message := range messages {
 		data = append(data, messageTold(session.GetId(), seen(message)))
 	}
@@ -815,7 +839,7 @@ func (a *API) sessionMessage(w http.ResponseWriter, r *http.Request, cfg *config
 		return fault.Refuse(fault.ReasonNotFound, "message", "Message not found in session transcript.")
 	}
 	Write(w, http.StatusOK, map[string]any{"object": "icebath.session.message", "session_id": session.GetId(), "profile": cfg.Profile(),
-		"message": messageTold(session.GetId(), a.seen(cfg)(message))})
+		"message": messageTold(session.GetId(), a.seen(r.Context(), cfg)(message))})
 	return nil
 }
 
@@ -893,7 +917,7 @@ func (a *API) sessionPromptPage(w http.ResponseWriter, r *http.Request, cfg *con
 		return fault.Refuse(fault.ReasonNotFound, "message", "Prompt not found in session transcript.")
 	}
 	data := make([]any, 0, len(page.Messages))
-	seen := a.seen(cfg)
+	seen := a.seen(r.Context(), cfg)
 	for _, m := range page.Messages {
 		data = append(data, messageTold(session.GetId(), seen(m)))
 	}
@@ -930,7 +954,7 @@ func (a *API) sessionTranscript(w http.ResponseWriter, r *http.Request, cfg *con
 	}
 	page, err := sessionsserver.StoredPage(r.Context(), store, cfg, &sessionsv1.StoredRequest{Id: session.GetId(), Profile: cfg.Profile(),
 		Cursor: strings.TrimSpace(query.Get("cursor")), Limit: int32(min(limit, math.MaxInt32)), Latest: order == "latest",
-		InlineImages: Flag(query.Get("inline_images"), false)}, a.seen(cfg))
+		InlineImages: Flag(query.Get("inline_images"), false)}, a.seen(r.Context(), cfg))
 	if err != nil {
 		return notThere(err, session.GetId())
 	}
@@ -1128,7 +1152,7 @@ func (a *API) sessionChatStream(w http.ResponseWriter, r *http.Request, cfg *con
 		"user_message": map[string]any{"role": "user", "content": said}})
 	out.send("message.started", map[string]any{"message": map[string]any{"id": message, "role": "assistant"}})
 	var turned []any
-	seen := a.seen(cfg)
+	seen := a.seen(ctx, cfg)
 	for {
 		taken, over, err := t.steps.next(ctx, keepalive)
 		if err != nil {
@@ -1167,13 +1191,30 @@ func (a *API) sessionChatStream(w http.ResponseWriter, r *http.Request, cfg *con
 						len(step.Message.GetCommentary()) == 0 {
 						out.send("assistant.commentary", map[string]any{"message_id": message, "text": text, "already_streamed": true})
 					}
-					for _, call := range step.Message.GetToolCalls() {
+					var index *toolIndex
+					if len(said.GetToolCalls()) > 0 {
+						index = a.indexTools()
+					}
+					for _, call := range said.GetToolCalls() {
 						// Unwrap tool_search proxy calls to report the underlying tool.
 						call = tools.Shown(call)
 						arguments := cmp.Or(call.GetShown(), call.GetArguments())
-						title, label, sign := a.shown(call.GetName(), arguments)
-						out.send("tool.started", map[string]any{"message_id": message, "tool_name": call.GetName(), "tool_call_id": call.GetId(),
-							"title": title, "preview": label, "emoji": sign, "args": arguments})
+						info := a.shownTool(ctx, index, call.GetName(), arguments)
+						out.send("tool.started", map[string]any{
+							"message_id":   message,
+							"tool_name":    call.GetName(),
+							"tool_call_id": call.GetId(),
+							"title":        info.title,
+							"preview":      info.label,
+							"emoji":        info.emoji,
+							"icon":         info.icon,
+							"badge":        info.badge,
+							"view_kind":    info.viewKind,
+							"view_hint":    info.viewHint,
+							"origin":       info.origin,
+							"group":        info.group,
+							"args":         arguments,
+						})
 					}
 				case sessionsv1.Role_ROLE_TOOL:
 					// A failed tool call is its own event, so a client marks it failed without reading a flag.

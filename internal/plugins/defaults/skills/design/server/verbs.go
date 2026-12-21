@@ -15,7 +15,9 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/design/engine"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/design/packs"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/design/payload"
+	"github.com/nickheyer/icebath/v2/internal/server"
 	"github.com/nickheyer/icebath/v2/internal/slash"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -117,6 +119,11 @@ func (v *Verbs) Run(ctx context.Context, from From, line string) (string, error)
 		if !ok {
 			return "", fmt.Errorf("Unknown design pack %s. Valid packs: egm, hallmark, impeccable.", strs.Typed(rest[0]))
 		}
+		if verb == "on" {
+			if err := lowers(ctx, "/design on "+pack.Name); err != nil {
+				return "", err
+			}
+		}
 		if err := v.Pack(cfg, pack.Name, verb == "on"); err != nil {
 			return "", err
 		}
@@ -133,6 +140,17 @@ func (v *Verbs) Run(ctx context.Context, from From, line string) (string, error)
 		return engineText(report), nil
 	}
 	return "", fmt.Errorf("/design has no subcommand %s. Run /design help for usage.", strs.Typed(words[0].Text))
+}
+
+// lowers refuses what, which turns a design pack on (/design on, /hallmark-install, DesignService.Pack), to a sender who may not lower a
+// protection (tools.GuardOf), and holds a client calling through DesignService as a guard holds it (server.Demand): a pack's skills steer
+// the agent and its edit checks run programs, as SkillsService.Toggle is held. Turning a pack off is always allowed, and installing the
+// pinned, checksum-verified Impeccable engine acts only for a pack already on.
+func lowers(ctx context.Context, what string) error {
+	if why := tools.GuardOf(ctx); why != "" {
+		return errors.New(what + " gives the agent new skills or a program to run, so it was not run. " + why)
+	}
+	return server.Demand(ctx, server.CanLower, what)
 }
 
 // Pack enables or disables a design pack for the profile.
@@ -294,6 +312,11 @@ func (v *Verbs) Install(ctx context.Context, from From, line string) (string, er
 		}
 		out.WriteString("  Hallmark is disabled.\n")
 		return out.String(), nil
+	}
+	if !dry {
+		if err := lowers(ctx, "/hallmark-install"); err != nil {
+			return "", err
+		}
 	}
 	tree, err := v.packs.Tree(cfg)
 	if err != nil {

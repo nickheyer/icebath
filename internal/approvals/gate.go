@@ -88,6 +88,8 @@ func humanInput(ctx context.Context, c Context, p Prompt) hooks.HumanInput {
 // choiceOf returns the hook outcome string corresponding to out.
 func choiceOf(out outcome) string {
 	switch {
+	case out.undelivered:
+		return SettledUndelivered
 	case out.cancelled != "":
 		return "cancelled"
 	case out.choice != "":
@@ -159,6 +161,12 @@ type refusal = tools.Refusal
 
 func refused(cfg *config.Config, message, outcome, noun, reason string) *refusal {
 	return &refusal{Message: message, Outcome: outcome, Summary: summary(cfg, outcome, noun), Reason: reason}
+}
+
+// unanswerableMessage returns the refusal message when no connected client handles approval prompts.
+func unanswerableMessage(noun string) string {
+	return "BLOCKED: no connected client handles approval prompts. This " + noun +
+		" requires user approval and did not run. Do NOT retry or rephrase it. Connect a client that supports approvals or configure an approval channel."
 }
 
 const forkDenied = "BLOCKED: this needs the user's approval (%s), but a background task cannot ask the user. Do NOT retry. Find an approach " +
@@ -297,9 +305,10 @@ func (a *Approvals) decide(ctx context.Context, c Context, s spec, q ask) decide
 	asked := false
 	if s.transportDenied != "" && c.Answer == nil {
 		kind := kindAsked(s.noun)
-		// Prompt concurrently in the session and transport when TransportBeside is enabled and deliverable, falling back to session-only if unavailable.
+		home := a.home(c)
+		// Prompt concurrently in the session and transport when TransportBeside is enabled and both channels can deliver prompts.
 		if chosen, transport, written, _ := a.picked(c, kind); chosen && cfg.GetBool(approvalsconfig.TransportBeside) &&
-			(transport == nil || c.Lease == nil || c.Lease.deliverable()) {
+			(transport == nil || (c.Lease == nil || c.Lease.deliverable()) && a.deliverable(home)) {
 			if transport == nil {
 				log.Warn().Str("transport", written).Msg("Selected approval transport is unavailable, prompting in session only")
 				a.tellTransported(written, "unavailable")
@@ -329,7 +338,11 @@ func (a *Approvals) decide(ctx context.Context, c Context, s spec, q ask) decide
 	}
 	switch {
 	case out.undelivered:
-		return decided{refusal: refused(cfg, strandedMessage(s.noun), "notify_failed", s.noun, "")}
+		message := strandedMessage(s.noun)
+		if out.unanswerable {
+			message = unanswerableMessage(s.noun)
+		}
+		return decided{refusal: refused(cfg, message, "notify_failed", s.noun, "")}
 	case out.cancelled != "":
 		return deny(s.refused, "cancelled", "", map[string]string{"reason": fmt.Sprintf("approval was withdrawn before the user answered (%s)", out.cancelled)})
 	case out.choice == "":
@@ -714,7 +727,7 @@ func (a *Approvals) code(ctx context.Context, c Context, g tools.Gate, key, desc
 	case len(contexts) > 0:
 		return nil
 	}
-	if (through == nil && localSurfaces[c.platform()] && !c.execAsk() && c.viewing()) || a.approved(cfg, c.Session, key) {
+	if (through == nil && c.direct() && !c.execAsk() && c.viewing()) || a.approved(cfg, c.Session, key) {
 		return nil
 	}
 	if through == nil && !asked {
@@ -751,6 +764,9 @@ func (a *Approvals) Confirm(ctx context.Context, c Context, command, detail stri
 		}
 		log.Info().Str("session", c.Session).Msg("User opted out of destructive slash confirm")
 		return true, "\n\n/" + command + " and other destructive commands now run without asking. Confirm in Approvals re-enables prompts."
+	}
+	if out.undelivered && out.unanswerable {
+		return false, "Cancelled /" + command + ". No connected client handles approval prompts, so no changes were made."
 	}
 	return false, "Cancelled /" + command + ". No changes were made."
 }

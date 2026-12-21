@@ -291,14 +291,22 @@ type Style struct {
 	// Lowercase style name, the value the theme style setting takes.
 	Name   string      `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Source StyleSource `protobuf:"varint,2,opt,name=source,proto3,enum=icebath.app.v1.StyleSource" json:"source,omitempty"`
-	// Description from the style file; empty for built-in styles, whose descriptions the terminal app holds.
+	// Style description, populated for built-in styles and custom style files. Empty only when a custom file omits about.
 	About string `protobuf:"bytes,3,opt,name=about,proto3" json:"about,omitempty"`
 	// Extension that bundles the style; set only for extension styles.
 	Extension string `protobuf:"bytes,4,opt,name=extension,proto3" json:"extension,omitempty"`
 	// True for the profile's active style.
 	Active bool `protobuf:"varint,5,opt,name=active,proto3" json:"active,omitempty"`
 	// Profile file that holds the style, relative to the profile folder; set only for profile styles.
-	File          string `protobuf:"bytes,6,opt,name=file,proto3" json:"file,omitempty"`
+	File string `protobuf:"bytes,6,opt,name=file,proto3" json:"file,omitempty"`
+	// Built-in base style name inherited by a profile or extension style, or empty for built-in styles.
+	Base string `protobuf:"bytes,7,opt,name=base,proto3" json:"base,omitempty"`
+	// True for the ANSI-16 plain style or custom styles based on plain.
+	Plain bool `protobuf:"varint,8,opt,name=plain,proto3" json:"plain,omitempty"`
+	// Resolved #rrggbb colors keyed by style-file color part, empty for plain unless overridden.
+	Colors map[string]string `protobuf:"bytes,9,rep,name=colors,proto3" json:"colors,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	// Resolved #rrggbb ring colors in order, empty for plain unless overridden.
+	Ring          []string `protobuf:"bytes,10,rep,name=ring,proto3" json:"ring,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -375,6 +383,34 @@ func (x *Style) GetFile() string {
 	return ""
 }
 
+func (x *Style) GetBase() string {
+	if x != nil {
+		return x.Base
+	}
+	return ""
+}
+
+func (x *Style) GetPlain() bool {
+	if x != nil {
+		return x.Plain
+	}
+	return false
+}
+
+func (x *Style) GetColors() map[string]string {
+	if x != nil {
+		return x.Colors
+	}
+	return nil
+}
+
+func (x *Style) GetRing() []string {
+	if x != nil {
+		return x.Ring
+	}
+	return nil
+}
+
 type StylesRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Profile name; defaults to the active profile when empty.
@@ -425,8 +461,12 @@ type StylesResponse struct {
 	// Built-in styles first, then profile styles, then extension styles, each group in name order. A profile style hides an extension
 	// style of the same name.
 	Styles []*Style `protobuf:"bytes,1,rep,name=styles,proto3" json:"styles,omitempty"`
-	// Name of the active style.
-	Active        string `protobuf:"bytes,2,opt,name=active,proto3" json:"active,omitempty"`
+	// Name of the active style, the one a client wears on a dark background and whenever the color mode setting is not light.
+	Active string `protobuf:"bytes,2,opt,name=active,proto3" json:"active,omitempty"`
+	// Ordered list of valid color part keys accepted by Paint.
+	Parts []string `protobuf:"bytes,3,rep,name=parts,proto3" json:"parts,omitempty"`
+	// Name of the style a client wears on a light background, when the color mode setting is light or follows a light system theme.
+	Light         string `protobuf:"bytes,4,opt,name=light,proto3" json:"light,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -471,6 +511,20 @@ func (x *StylesResponse) GetStyles() []*Style {
 func (x *StylesResponse) GetActive() string {
 	if x != nil {
 		return x.Active
+	}
+	return ""
+}
+
+func (x *StylesResponse) GetParts() []string {
+	if x != nil {
+		return x.Parts
+	}
+	return nil
+}
+
+func (x *StylesResponse) GetLight() string {
+	if x != nil {
+		return x.Light
 	}
 	return ""
 }
@@ -711,8 +765,9 @@ func (x *PaintResponse) GetForked() bool {
 
 type TipsRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Leave out the tips about what only the terminal window has, such as its keys, layout and styles, for a client without them.
-	Chat          bool `protobuf:"varint,1,opt,name=chat,proto3" json:"chat,omitempty"`
+	// Surface the caller is, such as "tui", "web" or the name of a chat platform. Empty asks about no client in particular and returns
+	// every tip.
+	Surface       string `protobuf:"bytes,1,opt,name=surface,proto3" json:"surface,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -747,11 +802,11 @@ func (*TipsRequest) Descriptor() ([]byte, []int) {
 	return file_icebath_app_v1_app_proto_rawDescGZIP(), []int{11}
 }
 
-func (x *TipsRequest) GetChat() bool {
+func (x *TipsRequest) GetSurface() string {
 	if x != nil {
-		return x.Chat
+		return x.Surface
 	}
-	return false
+	return ""
 }
 
 type TipsResponse struct {
@@ -823,19 +878,29 @@ const file_icebath_app_v1_app_proto_rawDesc = "" +
 	"\x04etag\x18\x02 \x01(\tR\x04etag\"A\n" +
 	"\x11WatchSkinsRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
-	"\x04etag\x18\x02 \x01(\tR\x04etag\"\xb0\x01\n" +
+	"\x04etag\x18\x02 \x01(\tR\x04etag\"\xe4\x02\n" +
 	"\x05Style\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x123\n" +
 	"\x06source\x18\x02 \x01(\x0e2\x1b.icebath.app.v1.StyleSourceR\x06source\x12\x14\n" +
 	"\x05about\x18\x03 \x01(\tR\x05about\x12\x1c\n" +
 	"\textension\x18\x04 \x01(\tR\textension\x12\x16\n" +
 	"\x06active\x18\x05 \x01(\bR\x06active\x12\x12\n" +
-	"\x04file\x18\x06 \x01(\tR\x04file\")\n" +
+	"\x04file\x18\x06 \x01(\tR\x04file\x12\x12\n" +
+	"\x04base\x18\a \x01(\tR\x04base\x12\x14\n" +
+	"\x05plain\x18\b \x01(\bR\x05plain\x129\n" +
+	"\x06colors\x18\t \x03(\v2!.icebath.app.v1.Style.ColorsEntryR\x06colors\x12\x12\n" +
+	"\x04ring\x18\n" +
+	" \x03(\tR\x04ring\x1a9\n" +
+	"\vColorsEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\")\n" +
 	"\rStylesRequest\x12\x18\n" +
-	"\aprofile\x18\x01 \x01(\tR\aprofile\"W\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\"\x83\x01\n" +
 	"\x0eStylesResponse\x12-\n" +
 	"\x06styles\x18\x01 \x03(\v2\x15.icebath.app.v1.StyleR\x06styles\x12\x16\n" +
-	"\x06active\x18\x02 \x01(\tR\x06active\";\n" +
+	"\x06active\x18\x02 \x01(\tR\x06active\x12\x14\n" +
+	"\x05parts\x18\x03 \x03(\tR\x05parts\x12\x14\n" +
+	"\x05light\x18\x04 \x01(\tR\x05light\";\n" +
 	"\vWearRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\"\"\n" +
@@ -849,9 +914,9 @@ const file_icebath_app_v1_app_proto_rawDesc = "" +
 	"\rPaintResponse\x12\x14\n" +
 	"\x05style\x18\x01 \x01(\tR\x05style\x12\x12\n" +
 	"\x04file\x18\x02 \x01(\tR\x04file\x12\x16\n" +
-	"\x06forked\x18\x03 \x01(\bR\x06forked\"!\n" +
-	"\vTipsRequest\x12\x12\n" +
-	"\x04chat\x18\x01 \x01(\bR\x04chat\"F\n" +
+	"\x06forked\x18\x03 \x01(\bR\x06forked\"'\n" +
+	"\vTipsRequest\x12\x18\n" +
+	"\asurface\x18\x01 \x01(\tR\asurface\"F\n" +
 	"\fTipsResponse\x12\x12\n" +
 	"\x04tips\x18\x01 \x03(\tR\x04tips\x12\"\n" +
 	"\fplaceholders\x18\x02 \x03(\tR\fplaceholders*{\n" +
@@ -884,7 +949,7 @@ func file_icebath_app_v1_app_proto_rawDescGZIP() []byte {
 }
 
 var file_icebath_app_v1_app_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_icebath_app_v1_app_proto_msgTypes = make([]protoimpl.MessageInfo, 13)
+var file_icebath_app_v1_app_proto_msgTypes = make([]protoimpl.MessageInfo, 14)
 var file_icebath_app_v1_app_proto_goTypes = []any{
 	(StyleSource)(0),          // 0: icebath.app.v1.StyleSource
 	(*SkinsRequest)(nil),      // 1: icebath.app.v1.SkinsRequest
@@ -900,28 +965,30 @@ var file_icebath_app_v1_app_proto_goTypes = []any{
 	(*PaintResponse)(nil),     // 11: icebath.app.v1.PaintResponse
 	(*TipsRequest)(nil),       // 12: icebath.app.v1.TipsRequest
 	(*TipsResponse)(nil),      // 13: icebath.app.v1.TipsResponse
+	nil,                       // 14: icebath.app.v1.Style.ColorsEntry
 }
 var file_icebath_app_v1_app_proto_depIdxs = []int32{
 	2,  // 0: icebath.app.v1.SkinsResponse.skins:type_name -> icebath.app.v1.Skin
 	0,  // 1: icebath.app.v1.Style.source:type_name -> icebath.app.v1.StyleSource
-	5,  // 2: icebath.app.v1.StylesResponse.styles:type_name -> icebath.app.v1.Style
-	1,  // 3: icebath.app.v1.AppService.Skins:input_type -> icebath.app.v1.SkinsRequest
-	4,  // 4: icebath.app.v1.AppService.WatchSkins:input_type -> icebath.app.v1.WatchSkinsRequest
-	6,  // 5: icebath.app.v1.AppService.Styles:input_type -> icebath.app.v1.StylesRequest
-	8,  // 6: icebath.app.v1.AppService.Wear:input_type -> icebath.app.v1.WearRequest
-	10, // 7: icebath.app.v1.AppService.Paint:input_type -> icebath.app.v1.PaintRequest
-	12, // 8: icebath.app.v1.AppService.Tips:input_type -> icebath.app.v1.TipsRequest
-	3,  // 9: icebath.app.v1.AppService.Skins:output_type -> icebath.app.v1.SkinsResponse
-	3,  // 10: icebath.app.v1.AppService.WatchSkins:output_type -> icebath.app.v1.SkinsResponse
-	7,  // 11: icebath.app.v1.AppService.Styles:output_type -> icebath.app.v1.StylesResponse
-	9,  // 12: icebath.app.v1.AppService.Wear:output_type -> icebath.app.v1.WearResponse
-	11, // 13: icebath.app.v1.AppService.Paint:output_type -> icebath.app.v1.PaintResponse
-	13, // 14: icebath.app.v1.AppService.Tips:output_type -> icebath.app.v1.TipsResponse
-	9,  // [9:15] is the sub-list for method output_type
-	3,  // [3:9] is the sub-list for method input_type
-	3,  // [3:3] is the sub-list for extension type_name
-	3,  // [3:3] is the sub-list for extension extendee
-	0,  // [0:3] is the sub-list for field type_name
+	14, // 2: icebath.app.v1.Style.colors:type_name -> icebath.app.v1.Style.ColorsEntry
+	5,  // 3: icebath.app.v1.StylesResponse.styles:type_name -> icebath.app.v1.Style
+	1,  // 4: icebath.app.v1.AppService.Skins:input_type -> icebath.app.v1.SkinsRequest
+	4,  // 5: icebath.app.v1.AppService.WatchSkins:input_type -> icebath.app.v1.WatchSkinsRequest
+	6,  // 6: icebath.app.v1.AppService.Styles:input_type -> icebath.app.v1.StylesRequest
+	8,  // 7: icebath.app.v1.AppService.Wear:input_type -> icebath.app.v1.WearRequest
+	10, // 8: icebath.app.v1.AppService.Paint:input_type -> icebath.app.v1.PaintRequest
+	12, // 9: icebath.app.v1.AppService.Tips:input_type -> icebath.app.v1.TipsRequest
+	3,  // 10: icebath.app.v1.AppService.Skins:output_type -> icebath.app.v1.SkinsResponse
+	3,  // 11: icebath.app.v1.AppService.WatchSkins:output_type -> icebath.app.v1.SkinsResponse
+	7,  // 12: icebath.app.v1.AppService.Styles:output_type -> icebath.app.v1.StylesResponse
+	9,  // 13: icebath.app.v1.AppService.Wear:output_type -> icebath.app.v1.WearResponse
+	11, // 14: icebath.app.v1.AppService.Paint:output_type -> icebath.app.v1.PaintResponse
+	13, // 15: icebath.app.v1.AppService.Tips:output_type -> icebath.app.v1.TipsResponse
+	10, // [10:16] is the sub-list for method output_type
+	4,  // [4:10] is the sub-list for method input_type
+	4,  // [4:4] is the sub-list for extension type_name
+	4,  // [4:4] is the sub-list for extension extendee
+	0,  // [0:4] is the sub-list for field type_name
 }
 
 func init() { file_icebath_app_v1_app_proto_init() }
@@ -935,7 +1002,7 @@ func file_icebath_app_v1_app_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_icebath_app_v1_app_proto_rawDesc), len(file_icebath_app_v1_app_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   13,
+			NumMessages:   14,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

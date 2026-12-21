@@ -646,7 +646,8 @@ func (e *run) note(dir string, line []byte) error {
 		return fmt.Errorf("Failed to lock manifest in %s: %w", dir, err)
 	}
 	defer release()
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o644)
+	// An entry a process died partway through writing is closed off first, so this entry is read on its own.
+	f, err := fsx.OpenRecords(path, 0o644, '\n')
 	if err != nil {
 		return err
 	}

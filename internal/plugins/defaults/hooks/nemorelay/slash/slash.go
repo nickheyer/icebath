@@ -15,6 +15,7 @@ import (
 	nemorelayconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/nemorelay/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/nemorelay/runtimes"
 	"github.com/nickheyer/icebath/v2/internal/slash"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/internal/tools/redact"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -34,7 +35,7 @@ func Register(registry *slash.Registry, cfg *config.Config, rt *runtimes.Runtime
 }
 
 func (c commands) Commands(*config.Config) []slash.Command {
-	return []slash.Command{{Name: nemorelayconfig.Name, Usage: strings.TrimPrefix(usage, "/nemorelay "),
+	return []slash.Command{{Name: nemorelayconfig.Name, UiAction: slash.OpenView(nemorelayconfig.Name), Usage: strings.TrimPrefix(usage, "/nemorelay "),
 		Help: "Inspect NeMo Relay status, toggle it, disable plugins, or view its log", Run: c.run}}
 }
 
@@ -60,6 +61,12 @@ func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
 	profile := c.config.In(call.Config.Profile())
 	if verb != "status" && verb != "show" && verb != "plugins" && verb != "log" && !access.Local(call.Platform) {
 		return "", errors.New("NeMo Relay plugin settings can only be changed locally. Use /nemorelay in icebath on the host machine.")
+	}
+	// Plugins are third-party code that reads and changes every prompt, reply and tool call, so what lets one run is refused to a sender
+	// who may not lower a protection (tools.GuardOf), as NemoRelayService refuses it. Turning off, keeping a plugin out and restarting
+	// are always allowed.
+	if why := tools.GuardOf(ctx); why != "" && (verb == "on" || verb == "run" || verb == "reinstall") {
+		return "", errors.New("/nemorelay " + verb + " lets third-party plugins run, so it was not run. " + why)
 	}
 	switch verb {
 	case "status", "show":

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -575,17 +576,20 @@ func (p *memoryPage) approval(on bool) tea.Cmd {
 	})
 }
 
-// choose updates memory.service to name (or "" for built-in notes only).
+// choose updates memory.service to name (or "" for built-in notes only) through MemoryService.Setup.
 func (p *memoryPage) choose(name string) tea.Cmd {
 	p.hub.Busy("Saving...")
-	return tui.Call(p.hub, func() (*configv1.SetResponse, error) {
-		return p.settings.Set(p.kit.Env.Ctx, &configv1.SetRequest{Profile: p.profile, Key: memoryconfig.Service, Value: strconv.Quote(name)})
-	}, func(*configv1.SetResponse) tea.Cmd {
+	return tui.Call(p.hub, func() (*memoryv1.SetupResponse, error) {
+		return p.service.Setup(p.kit.Env.Ctx, &memoryv1.SetupRequest{
+			Profile: p.profile,
+			Service: name,
+		})
+	}, func(reply *memoryv1.SetupResponse) tea.Cmd {
 		note := "Notes only will be used starting with the next session."
 		if s := p.find(name); s != nil {
 			note = s.GetTitle() + " will be used starting with the next session."
 		}
-		return tea.Batch(p.hub.Done(note), p.load(nil), p.options.Load(nil))
+		return tea.Batch(p.hub.Done(cmp.Or(reply.GetMessage(), note)), p.load(nil), p.options.Load(nil))
 	})
 }
 
@@ -773,15 +777,15 @@ func (p *memoryPage) use(name string) tea.Cmd {
 		func(values map[string]string) tea.Cmd {
 			typed := strings.TrimSpace(values["key"])
 			p.hub.Busy("Saving...")
-			return tui.Call(p.hub, func() (*configv1.SetResponse, error) {
-				ctx := p.kit.Env.Ctx
-				if _, err := p.settings.Set(ctx, &configv1.SetRequest{Profile: p.profile, Key: key.GetKey(), Value: strconv.Quote(typed)}); err != nil {
-					return nil, err
-				}
-				return p.settings.Set(ctx, &configv1.SetRequest{Profile: p.profile, Key: memoryconfig.Service, Value: strconv.Quote(name)})
-			}, func(*configv1.SetResponse) tea.Cmd {
-				return tea.Batch(p.hub.Done(s.GetTitle()+" will be used starting with the next session."), f.End(), p.load(nil),
-					p.options.Load(nil))
+			return tui.Call(p.hub, func() (*memoryv1.SetupResponse, error) {
+				return p.service.Setup(p.kit.Env.Ctx, &memoryv1.SetupRequest{
+					Profile: p.profile,
+					Service: name,
+					Values:  map[string]string{key.GetKey(): typed},
+				})
+			}, func(reply *memoryv1.SetupResponse) tea.Cmd {
+				note := cmp.Or(reply.GetMessage(), s.GetTitle()+" will be used starting with the next session.")
+				return tea.Batch(p.hub.Done(note), f.End(), p.load(nil), p.options.Load(nil))
 			})
 		})
 }

@@ -24,10 +24,13 @@ type contract struct {
 	methods Methods
 }
 
-// Methods reaches the methods running extensions registered for clients to call.
+// Methods reaches the methods extensions registered for clients to call.
 type Methods interface {
-	// Methods lists the methods the profile's running extensions registered.
-	Methods(cfg *config.Config) []*agentv1.ExtensionMethod
+	// Methods lists the methods the profile's enabled extensions registered, once the ones still starting have settled.
+	Methods(ctx context.Context, cfg *config.Config) []*agentv1.ExtensionMethod
+	// Watch calls fn with a profile name whenever that profile's extensions change the methods they registered, and with an empty
+	// name when any profile's extensions may have. It returns the function that stops the calls.
+	Watch(fn func(profile string)) (stop func())
 	// Call runs one registered method and returns the JSON value it answered. session is the session the call acts in, or "".
 	Call(ctx context.Context, cfg *config.Config, extension, method, session string, params *structpb.Struct) (*structpb.Value, error)
 }

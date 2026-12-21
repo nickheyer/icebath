@@ -46,6 +46,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/sessions/workers"
 	"github.com/nickheyer/icebath/v2/internal/skills"
 	"github.com/nickheyer/icebath/v2/internal/slash"
+	"github.com/nickheyer/icebath/v2/internal/surface"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
 	"github.com/nickheyer/icebath/v2/internal/tokenizers"
 	"github.com/nickheyer/icebath/v2/internal/tools"
@@ -55,6 +56,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/worktrees"
 	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	slashv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/slash/v1"
 	"github.com/nickheyer/icebath/v2/pkg/lang"
 	"github.com/nickheyer/icebath/v2/pkg/memlock"
 	"github.com/nickheyer/icebath/v2/pkg/rpcerr"
@@ -132,6 +134,13 @@ type Agent struct {
 	renewalOrder []string
 	// Serializes concurrent Renew RPCs per session so retried calls never overlap.
 	renewing keyedLocks
+	// Completed slash command responses keyed by idempotency key, oldest-first evicted (under a.mu).
+	cmdReceipts map[string]*agentv1.CommandResponse
+	cmdOrder    []string
+	// Serializes concurrent Command RPCs carrying the same request ID.
+	cmdLocking keyedLocks
+	// Ensures extension method change watching starts once.
+	extWatch sync.Once
 	// Messages sent to a released session before being read, restored when the session restarts.
 	left map[string][]queued
 	// Observers notified of background agent activity such as measurements (told.go).
@@ -209,8 +218,9 @@ type run struct {
 	controlAt string
 	// Serializes reading the control snapshot with publishing it, so an older snapshot never follows a newer one. Acquire before mu.
 	controlling sync.Mutex
-	// Idempotency keys of the last messages clients sent, oldest first, guarded by r.mu (server.go).
-	sentKeys []string
+	// Idempotency keys of the last messages clients sent, oldest first, and what each send came to, guarded by r.mu (server.go).
+	sentKeys    []string
+	sentAnswers map[string]*sentAnswer
 	// What watchers are shown of the run's events: the task list and held-back reply text, guarded by r.mu (shown.go).
 	showing showing
 	// Serializes changes of the session's edit approval policy with the revision they are checked against, and remembers what the
@@ -222,6 +232,9 @@ type run struct {
 	dirPinned bool
 	// Client holding the session, active surface, and last title sent, guarded by r.mu.
 	holder, surface, title string
+	// How many times this process put the session on a surface itself (surfaced), guarded by r.mu. A record read from the store says
+	// where the session is only while no such move came after the read began (followSurface).
+	moves uint64
 	// Active provider account seat, reused while account selection permits.
 	seat *credentials.Seat
 	// Data use labels accumulated by model requests in this run, guarded by r.mu.
@@ -263,6 +276,8 @@ type run struct {
 	seq   int
 	again bool
 	busy  bool
+	// Count of active BusyStop commands temporarily pausing queued turns while waiting for idle (guarded by r.mu).
+	pauseQueue int
 	// Start time of the active reply.
 	began time.Time
 	stop  context.CancelFunc
@@ -685,6 +700,9 @@ type writing struct {
 	turn *ticket
 	// Source surface such as tui, chat app, or acp (empty for internal callers).
 	surface string
+	// The surface the target of a quick command claims the session for, where the quick command, which claims nothing itself, came
+	// from (quick.go). Empty for every other input, which claims the session for surface.
+	claims string
 	// Display text with long pastes folded into chips (empty if unchanged).
 	chipped string
 	// Chat user who started the turn (zero for windows or other sources).
@@ -695,6 +713,14 @@ type writing struct {
 	request string
 	// Where a slash command's answer goes instead of the session's notices (nil posts it as a notice, dispatched.go).
 	outcome *commandOutcome
+	// When true with outcome set, also posts the command output as a session notice.
+	notify bool
+	// Caller-provided working folder override for command execution (empty uses the session directory).
+	folder string
+	// Receives a caller-scoped UI action emitted by a slash command (never broadcast to WatchResponse).
+	uiAction **slashv1.UiAction
+	// Re-verifies session write ownership when a pre_command hook rewrites a read-only command into a mutating one.
+	verifyWrite func(context.Context) (*run, error)
 	// True for the target a quick command expands to, and for a command a chat sender scheduled, which the chat app never checked
 	// against the sender's command permissions.
 	derived bool
@@ -702,6 +728,16 @@ type writing struct {
 	app string
 	// Author attribution and original chat text metadata (zero if unset).
 	byline
+}
+
+// answerTo is where a slash command's answer goes: the caller's outcome and UI action, whether the answer is also posted as a notice,
+// and the folder and client commands the command runs with (writing.outcome, uiAction, notify, folder and known).
+type answerTo struct {
+	outcome  *commandOutcome
+	uiAction **slashv1.UiAction
+	notify   bool
+	folder   string
+	known    []string
 }
 
 // takeUp updates the session's active surface when input arrives from a new non-empty surface.
@@ -726,20 +762,82 @@ func (a *Agent) takeUp(ctx context.Context, r *run, surface string) error {
 	return nil
 }
 
-// surfaced updates the active surface and clears window ownership when a non-window surface takes over.
+// claiming is the claim a command that changes the session makes for the surface it came from (wroteRun). It is made once, at the
+// one point the command is known to run: as it starts, after the last check that could refuse it (commanded); for a skill, which
+// refuses itself as it loads when it is turned off where it was sent, as it submits what it loaded (submit); and for a quick command,
+// as it runs, unless it runs as one that stands for another command, which makes a claim of its own (quick).
+type claiming struct {
+	run     *run
+	surface string
+	once    sync.Once
+	err     error
+}
+
+// claimFailed is a store failure claiming the session for a command, a message or a mistyped command posted to the session. It fails
+// the input, never as a command's own refusal, and never as the refusal of a quick command that stands for the command or the text it
+// failed (wroteRun). It unwraps to the store's error.
+type claimFailed struct {
+	err error
+}
+
+func (c *claimFailed) Error() string { return c.err.Error() }
+
+func (c *claimFailed) Unwrap() error { return c.err }
+
+// claim makes the claim of the command running in ctx (claiming), once. It does nothing for a command that claims nothing and for work
+// that is no command's.
+func (a *Agent) claim(ctx context.Context) error {
+	by, _ := ctx.Value(sentByKey{}).(sentBy)
+	c := by.claims
+	if c == nil {
+		return nil
+	}
+	c.once.Do(func() {
+		if err := a.takeUp(ctx, c.run, c.surface); err != nil {
+			c.err = &claimFailed{err: err}
+		}
+	})
+	return c.err
+}
+
+// surfaced updates the active surface and clears window ownership when a non-window surface takes over. It is this process's own
+// move of the session (takeUp), and counts as one also when the session was on surface already, so a record of the session read
+// before it never puts the session back where the record says it was (followSurface).
 func (a *Agent) surfaced(r *run, surface string) {
 	r.mu.Lock()
-	changed := r.surface != surface
-	if changed {
-		r.surface = surface
-		if !leftBehind(surface) {
-			r.holder = ""
-		}
-	}
+	r.moves++
+	changed := r.putOn(surface)
 	r.mu.Unlock()
 	if changed {
 		a.stir()
 	}
+}
+
+// followSurface takes the surface the store holds for the session into the run, as a move another process made, such as a chat app's
+// handover, reaches this one. moves and on are the run's count of its own moves and its surface from before the record was read: the
+// record is read outside the run's lock, so this process may have moved the session itself meanwhile (takeUp, continueInbox). The
+// record is older than that move then and is left alone, or it would put the session back on the surface it just left and take it
+// from the window that just claimed it. The move wrote the store, and that change comes here with the record as it now is.
+func (a *Agent) followSurface(r *run, surface string, moves uint64, on string) {
+	r.mu.Lock()
+	changed := r.moves == moves && r.surface == on && r.putOn(surface)
+	r.mu.Unlock()
+	if changed {
+		a.stir()
+	}
+}
+
+// putOn puts the run on surface and reports whether that changed where it is. A surface no window comes back to takes the session
+// from the window that held it. r.mu is held.
+func (r *run) putOn(surface string) bool {
+	if r.surface == surface {
+		return false
+	}
+	r.surface = surface
+	if !leftBehind(surface) {
+		r.holder = ""
+	}
+	return true
 }
 
 // wrote routes incoming user input to slash commands, queuing, steering, or interruption, updating the optional ticket on turn start.
@@ -748,6 +846,61 @@ func (a *Agent) wrote(ctx context.Context, id string, message writing) error {
 	if err != nil {
 		return err
 	}
+	_, err = a.wroteRun(ctx, r, message)
+	return err
+}
+
+// commandRestriction returns the refusal for a command that is not offered to client in cwd, by the one rule that also decides
+// what the client is listed (slash.Command.Refusal). A skill is checked where it loads.
+func commandRestriction(settings *config.Config, command slash.Command, client surface.Client, cwd string) error {
+	if command.Skill {
+		return nil
+	}
+	if why := command.Refusal(settings, client, cwd); why != "" {
+		return errors.New(why)
+	}
+	return nil
+}
+
+// stopForCommand stops any active reply on r and waits for the run to become idle without holding r.mu.
+// The returned release function resumes queued turns after the command completes.
+func (a *Agent) stopForCommand(ctx context.Context, r *run) (func(), error) {
+	r.mu.Lock()
+	if !r.busy {
+		r.mu.Unlock()
+		return nil, nil
+	}
+	r.pauseQueue++
+	r.mu.Unlock()
+	release := func() {
+		r.mu.Lock()
+		r.pauseQueue--
+		needKick := r.pauseQueue == 0 && !r.busy && r.ready()
+		r.mu.Unlock()
+		if needKick && a.holds(r) {
+			r.mu.Lock()
+			_ = a.kick(r)
+			r.mu.Unlock()
+		}
+	}
+	if _, err := a.stopRun(r, ""); err != nil {
+		release()
+		return nil, err
+	}
+	select {
+	case <-r.idled():
+		return release, nil
+	case <-ctx.Done():
+		release()
+		return nil, ctx.Err()
+	case <-a.ctx.Done():
+		release()
+		return nil, connect.NewError(connect.CodeUnavailable, "icebath is shutting down.")
+	}
+}
+
+// wroteRun routes incoming user input on r to slash commands, queuing, steering, or interruption, returning the effective run.
+func (a *Agent) wroteRun(ctx context.Context, r *run, message writing) (*run, error) {
 	// The request language takes precedence over the session language.
 	ctx = a.speaking(ctx, r)
 	// Unverified callers carry a guard reason so commands they send cannot relax protections.
@@ -756,13 +909,13 @@ func (a *Agent) wrote(ctx context.Context, id string, message writing) error {
 	}
 	text := strings.TrimSpace(message.text)
 	if text == "" {
-		return connect.NewError(connect.CodeInvalidArgument, "Your message is empty. Type something to send.")
-	}
-	if err := a.takeUp(ctx, r, message.surface); err != nil {
-		return err
+		return r, connect.NewError(connect.CodeInvalidArgument, "Your message is empty. Type something to send.")
 	}
 	line, _, _ := strings.Cut(text, "\n")
 	word, _, _ := slash.Split(line)
+	// The surface this input claims the session for: where it was sent from, or for the target of a quick command, where the quick
+	// command came from.
+	claim := cmp.Or(message.surface, message.claims)
 	// Run commands using session settings merged with caller per-turn wants, excluding unrelated turn wants.
 	settings := a.settingsWith(r, wantsOf(ctx))
 	if command, argument, ok := a.slash.Command(settings, text); ok {
@@ -776,13 +929,16 @@ func (a *Agent) wrote(ctx context.Context, id string, message writing) error {
 			}
 		}
 		message.app = cmp.Or(message.app, outer.app)
-		// Invoke pre_command hooks before executing the command.
-		done, verdict := a.precommand(ctx, id, command.Name, strings.ToLower(strings.TrimPrefix(word, "/")), argument)
+		// Invoke pre_command hooks before executing the command. They are told the command came from where it was sent, as the command
+		// itself is judged, and never only from the surface the session was used on last: a command claims the session for its surface
+		// once the hooks let it run, so one they block changes nothing.
+		done, verdict := a.precommand(ctx, r.sessionID(), cmp.Or(message.app, surface.Normalize(message.surface)), command.Name,
+			strings.ToLower(strings.TrimPrefix(word, "/")), argument)
 		if done != nil {
 			select {
 			case <-done:
 			case <-ctx.Done():
-				return ctx.Err()
+				return r, ctx.Err()
 			}
 		}
 		// A command the chat app did not admit by name is checked against the sender's command permissions before it runs: the target of
@@ -790,40 +946,93 @@ func (a *Agent) wrote(ctx context.Context, id string, message writing) error {
 		indirect := message.derived
 		switch verdict.Action {
 		case hooks.Block, hooks.Handled:
+			note := verdict.Said(command.Name)
 			if message.outcome != nil {
-				message.outcome.blocked(command.Name, argument, verdict.Said(command.Name))
-				return nil
+				message.outcome.blocked(command.Name, argument, note)
+				if message.notify && !r.reading && note != "" {
+					a.tell(r, echo(line)+"\n\n"+note)
+				}
+				return r, nil
 			}
-			if note := verdict.Said(command.Name); note != "" {
+			if note != "" && !r.reading {
 				a.tell(r, echo(line)+"\n\n"+note)
 			}
-			return nil
+			return r, nil
 		case hooks.Rewrite:
 			if command, argument, ok = a.slash.Command(settings, strings.TrimSpace("/"+verdict.Command+" "+verdict.Args)); !ok {
 				// Omit project commands from suggestions if the session directory cannot be read.
 				folder, _ := a.sessionDir(ctx, r)
+				unknown := a.unknownCommand(settings, folder, "/"+verdict.Command, message.known)
 				if message.outcome != nil {
-					message.outcome.unknown(a.unknownCommand(settings, folder, "/"+verdict.Command, message.known))
-					return nil
+					message.outcome.unknown(unknown)
+					if message.notify && !r.reading && unknown != "" {
+						a.tell(r, echo(line)+"\n\n"+unknown)
+					}
+					return r, nil
 				}
-				a.tell(r, echo(line)+"\n\n"+a.unknownCommand(settings, folder, "/"+verdict.Command, message.known))
-				return nil
+				if !r.reading {
+					a.tell(r, echo(line)+"\n\n"+unknown)
+				}
+				return r, nil
 			}
 			indirect = true
+			// Re-verify write access when a pre_command hook rewrites a read-only command into a mutating one.
+			if !command.ReadOnly {
+				if message.verifyWrite != nil {
+					gated, err := message.verifyWrite(ctx)
+					if err != nil {
+						return r, err
+					}
+					r = gated
+					settings = a.settingsWith(r, wantsOf(ctx))
+				} else if server.WindowID(ctx) != "" {
+					if err := a.writable(ctx, r.sessionID()); err != nil {
+						return r, err
+					}
+				}
+			}
 		}
 		store, err := a.store()
 		if err != nil {
-			return err
+			return r, err
 		}
-		session, err := store.Get(ctx, r.sessionID())
+		id := r.sessionID()
+		session, err := store.Get(ctx, id)
 		if err != nil {
-			return err
+			return r, err
+		}
+		cwd := cmp.Or(message.folder, session.GetDirectory())
+		platform := cmp.Or(message.app, surface.Normalize(message.surface), platformOf(session))
+		client := a.caller(ctx, platform)
+		call := &slash.Call{SessionID: id, Argument: argument, Cwd: cwd, Platform: platform, Client: client,
+			Config: settings, Commands: message.commands, Answered: message.answered, Picks: message.picks}
+		// What refuses a command is checked before anything it does, so a refused command neither stops a running reply nor claims the
+		// session: a command not offered to this client, and one the checks every command gets refuse (commandRefusal).
+		refusal := commandRestriction(settings, command, client, cwd)
+		if refusal == nil {
+			refusal = a.commandRefusal(r, command, call, indirect)
+		}
+		// A command that changes the session claims it for the surface it came from, as a message does: at the one point the command
+		// is known to run (claiming), so one a hook blocked, one refused to this client or sender, or one a reply began ahead of never
+		// claims it. A read-only command claims nothing, and neither does a detached view of the session or input that names no
+		// surface. A quick command makes the claim itself as it runs, by the kind it runs as (quick): one that stands for another
+		// leaves the claim to that command, which runs in its place and claims the session as it would have if it had been typed.
+		var claims *claiming
+		if !command.ReadOnly && !r.reading && strings.TrimSpace(claim) != "" {
+			claims = &claiming{run: r, surface: claim}
+		}
+		// The command's prompts are asked on the surface the session is on as it runs: the surface it claims the session for. For a
+		// quick command that stands for another that is the surface that command claims it for, where the hooks of that command,
+		// which run as part of the quick command, ask what they ask.
+		source := surfaceOf(session)
+		if claims != nil {
+			source = strings.ToLower(strings.TrimSpace(claim))
 		}
 		// Bind session approvals in case a skill command installs missing dependencies.
-		consent := &tools.Env{Cwd: session.GetDirectory(), Config: settings, Platform: platformOf(session)}
+		consent := &tools.Env{Cwd: cwd, Config: settings, Platform: platform}
 		// A client's command runs its prompts under the single-query flags it was sent with (finite.go).
 		finite, launched, approved := r.consenting(message.flags, settings)
-		a.approvals.Bind(consent, approvals.Context{Session: id, Config: approved, Source: surfaceOf(session), Finite: finite,
+		a.approvals.Bind(consent, approvals.Context{Session: id, Config: approved, Source: source, Finite: finite,
 			Launched: launched})
 		ctx = packages.WithConsent(ctx, tools.ConsentOf(consent))
 		// A command run from inside another one, such as the target of a quick command, keeps the standing of the chat sender who
@@ -834,30 +1043,55 @@ func (a *Agent) wrote(ctx context.Context, id string, message writing) error {
 		}
 		ctx = context.WithValue(ctx, sentByKey{}, sentBy{asker: message.asker, author: message.author, platform: message.platform,
 			window: !message.picks && message.surface != "" || message.derived && outer.window, stand: stand,
-			commands: message.commands, derived: message.derived, app: message.app})
+			commands: message.commands, derived: message.derived, app: message.app, surface: claim, claims: claims,
+			answer: answerTo{outcome: message.outcome, uiAction: message.uiAction, notify: message.notify, folder: message.folder,
+				known: message.known}})
 		// A chat sender rides with the command, so a loop or heartbeat it sets records who set it and stops when they lose access.
 		ctx = tools.WithAuthor(ctx, message.author)
 		// Propagates the sender's guard reason so any protection-relaxing command in any plugin applies the same restriction (heldBack, tools.GuardOf).
 		ctx = tools.WithGuard(ctx, stand.guarded)
-		note, err := a.commanded(ctx, r, command, &slash.Call{SessionID: id, Argument: argument, Cwd: session.GetDirectory(),
-			Platform: cmp.Or(message.app, platformOf(session)), Config: settings, Commands: message.commands, Answered: message.answered,
-			Picks: message.picks}, indirect)
+		var note string
+		if err = refusal; err == nil {
+			if command.Policy() == slash.BusyStop && !r.reading {
+				releaseQueue, stopErr := a.stopForCommand(ctx, r)
+				if stopErr != nil {
+					return r, stopErr
+				}
+				if releaseQueue != nil {
+					defer releaseQueue()
+				}
+			}
+			note, err = a.commanded(ctx, r, command, call, indirect)
+		}
+		// A store failure claiming the session fails the input, as it fails a message. It is passed on as it is, so a quick command whose
+		// target it failed fails its own input too, as the target would have if it had been typed.
+		if failed := (*claimFailed)(nil); errors.As(err, &failed) {
+			return r, err
+		}
+		if err == nil && call.UiAction != nil && message.uiAction != nil {
+			*message.uiAction = call.UiAction.Proto()
+		}
 		if err != nil {
 			note = refused(ctx, err)
 		}
-		// A caller that asked for the answer takes it, and nothing is posted to the session.
+		// A caller that asked for the answer takes it, and notices are posted only when notify is set. The target of a quick command
+		// already answered in its place when it ran (quick.go), and that answer stands.
 		if message.outcome != nil {
-			message.outcome.ran(command.Name, argument, note, err != nil)
-			note = ""
+			if message.outcome.outcome == "" {
+				message.outcome.ran(command.Name, argument, note, err != nil)
+			}
+			if !message.notify {
+				note = ""
+			}
 		}
-		if note != "" {
+		if note != "" && !r.reading {
 			a.tell(r, echo(line)+"\n\n"+note)
 		}
 		// The session is released if a handoff command transferred ownership.
-		if r.released.Swap(false) {
+		if !r.reading && r.released.Swap(false) {
 			a.close(r, "")
 		}
-		return nil
+		return r, nil
 	}
 	if named().MatchString(word) && !a.editorText(ctx, r, settings, word, message) {
 		// Omit project commands from suggestions if the session directory cannot be read.
@@ -865,23 +1099,39 @@ func (a *Agent) wrote(ctx context.Context, id string, message writing) error {
 		unknown := a.unknownCommand(settings, folder, word, message.known)
 		if message.outcome != nil {
 			message.outcome.unknown(unknown)
-			return nil
+			if message.notify && !r.reading && unknown != "" {
+				a.tell(r, echo(line)+"\n\n"+unknown)
+			}
+			return r, nil
+		}
+		// A mistyped command posted to the session claims it as a message does, and fails the same way when the store cannot record the
+		// claim, also when a quick command stands for it (claimFailed).
+		if !r.reading {
+			if err := a.takeUp(ctx, r, claim); err != nil {
+				return r, &claimFailed{err: err}
+			}
 		}
 		r.mu.Lock()
 		defer r.mu.Unlock()
 		// Preserve spoken-reply interruption flag across mistyped commands.
 		r.cut = r.cut || message.interrupted
 		a.notify(r, echo(line)+"\n\n"+unknown)
-		return nil
+		return r, nil
 	}
-	// Return unsent if a terminal client targets a session missing a model.
-	if message.surface == "tui" {
+	// A message claims the session for the surface it came from. A store failure doing so fails the input, and is marked as one
+	// (claimFailed), so a quick command that stands for text for the model fails its own input too, never answering the failure as its
+	// own refusal.
+	if err := a.takeUp(ctx, r, claim); err != nil {
+		return r, &claimFailed{err: err}
+	}
+	// Return unsent if an interactive client targets a session missing a model.
+	if surface.IsInteractive(message.surface) {
 		if why := a.modelless(r, settings); why != "" {
-			return connect.NewError(connect.CodeFailedPrecondition, why).WithDetail(&connect.ErrorDetail{Type: agentconfig.NeedsModel})
+			return r, connect.NewError(connect.CodeFailedPrecondition, why).WithDetail(&connect.ErrorDetail{Type: agentconfig.NeedsModel})
 		}
 		// An error is returned if the configured provider is unready, signed out, or rate-limited.
 		if refusal := a.unready(ctx, r, settings); refusal != nil {
-			return refusal
+			return r, refusal
 		}
 	}
 	// A chat message the session already holds under its platform ID was taken by its first delivery, such as one delivered again after
@@ -889,7 +1139,7 @@ func (a *Agent) wrote(ctx context.Context, id string, message writing) error {
 	// transcribed again or its chat context was read again. Only another client's request ID compares its content (a mismatch refuses).
 	if message.picks && message.request != "" {
 		if principal := a.principalFor(message); principal != "" && a.retaken(ctx, r, principal, message.request) {
-			return errRetried
+			return r, errRetried
 		}
 	}
 	// Check for interrupted turns blocking the session before acquiring r.mu.
@@ -904,7 +1154,7 @@ func (a *Agent) wrote(ctx context.Context, id string, message writing) error {
 	if block != nil {
 		a.notify(r, echo(line)+"\n\n"+refused(ctx, block))
 		r.mu.Unlock()
-		return nil
+		return r, nil
 	}
 	// Route input according to session busy-input settings.
 	mode := agentconfig.BusyQueue
@@ -925,7 +1175,7 @@ func (a *Agent) wrote(ctx context.Context, id string, message writing) error {
 		principal := a.principalOf(r)
 		r.mu.Unlock()
 		if a.retaken(ctx, r, principal, message.request) {
-			return errRetried
+			return r, errRetried
 		}
 		r.mu.Lock()
 	}
@@ -935,7 +1185,7 @@ func (a *Agent) wrote(ctx context.Context, id string, message writing) error {
 			r.mu.Lock()
 			defer r.mu.Unlock()
 			a.notify(r, steeredNote(text))
-			return nil
+			return r, nil
 		}
 		// The reply ended concurrently, so fall through to start the next turn.
 		r.mu.Lock()
@@ -944,7 +1194,7 @@ func (a *Agent) wrote(ctx context.Context, id string, message writing) error {
 	if mode == agentconfig.BusyInterrupt && plain {
 		r.mu.Unlock()
 		if a.redirect(ctx, r, text, message.voice, message.platform, message.asker.ID, joining) {
-			return nil
+			return r, nil
 		}
 		r.mu.Lock()
 	}
@@ -952,7 +1202,7 @@ func (a *Agent) wrote(ctx context.Context, id string, message writing) error {
 	// Deduplicate identical waiting notices already in the queue.
 	if message.waits && len(message.media) == 0 && slices.ContainsFunc(r.queue, func(q queued) bool { return q.mine() && q.text == text && len(q.media) == 0 }) {
 		defer r.mu.Unlock()
-		return a.kick(r)
+		return r, a.kick(r)
 	}
 	principal := a.principalOf(r)
 	// The barge-in mark and the voice mode belong to this message's turn and are committed with its admission (turnsurface.go).
@@ -973,14 +1223,14 @@ func (a *Agent) wrote(ctx context.Context, id string, message writing) error {
 		r.mu.Lock()
 		r.giveCut(message)
 		r.mu.Unlock()
-		return errRetried
+		return r, errRetried
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if said != "" {
 		r.giveCut(message)
 		a.notify(r, echo(line)+"\n\n"+refusedMark+said)
-		return nil
+		return r, nil
 	}
 	q := queued{text: text, voice: message.voice, waiting: message.injected}
 	q.media, q.platform, q.ticket, q.chipped, q.asker = message.media, message.platform, message.turn, message.chipped, message.asker
@@ -990,20 +1240,20 @@ func (a *Agent) wrote(ctx context.Context, id string, message writing) error {
 	q = q.bargedIn().voiced()
 	q.display = cmp.Or(message.written, q.display)
 	q.viewer = !message.picks && message.surface != "" && len(r.life.clients) > 0
-	// A window that only displays the session cannot answer a prompt (greeting.go).
-	q.viewer = q.viewer && a.answerable(r)
+	// A window that does not handle approvals cannot answer an approval prompt (greeting.go).
+	q.viewer = q.viewer && a.answerable(r, server.RequestApproval)
 	r.push(q.admitted(admission))
 	r.publishQueue()
 	if !r.busy {
-		return a.kick(r)
+		return r, a.kick(r)
 	}
 	r.yield.Store(true)
 	if mode == agentconfig.BusyInterrupt && r.halts(hooks.StopInterrupted) {
 		a.notify(r, agentlaunch.Stopping)
-		return nil
+		return r, nil
 	}
 	a.notify(r, agentlaunch.Queued)
-	return nil
+	return r, nil
 }
 
 // Stop interrupts the active reply in this process, or returns an Elsewhere error if another live process owns it.
@@ -1181,10 +1431,19 @@ func (a *Agent) watch(ctx context.Context, r *run, client string, after int64, n
 		}
 		return deliver(event)
 	}
-	if err := a.attach(r, client); err != nil {
+	if err := a.attachOpening(r, client); err != nil {
 		return connect.NewError(connect.CodeResourceExhausted, err.Error())
 	}
 	defer a.detach(r, client)
+	// The stream counts as opening until its watcher is registered, or until it gives up before that (streamOpened).
+	unregistered := true
+	defer func() {
+		r.mu.Lock()
+		if unregistered {
+			r.streamOpened()
+		}
+		r.mu.Unlock()
+	}()
 	store, err := a.store()
 	if err != nil {
 		return err
@@ -1202,7 +1461,8 @@ func (a *Agent) watch(ctx context.Context, r *run, client string, after int64, n
 			if page := a.sequencer.since(r, from); !page.truncated {
 				pending = append([]*agentv1.WatchResponse{cursorEvent(page.latest, page.epoch, true)}, page.events...)
 				r.watchers[events] = behind
-				resumed = true
+				r.streamOpened()
+				unregistered, resumed = false, true
 			}
 		}
 		r.mu.Unlock()
@@ -1225,6 +1485,8 @@ func (a *Agent) watch(ctx context.Context, r *run, client string, after int64, n
 			latest, epoch := a.sequencer.position(r)
 			pending = append([]*agentv1.WatchResponse{cursorEvent(latest, epoch, from.joining)}, a.opening(r, state, shown, noted)...)
 			r.watchers[events] = behind
+			r.streamOpened()
+			unregistered = false
 		})
 		if err != nil {
 			return err
@@ -1559,7 +1821,7 @@ func (r *run) startable(q queued) bool {
 
 // runnable reports whether r has a resumed turn or startable queued message. Requires r.mu.
 func (r *run) runnable() bool {
-	return !r.heldOver() && (r.again || slices.ContainsFunc(r.queue, r.startable))
+	return r.pauseQueue == 0 && !r.heldOver() && (r.again || slices.ContainsFunc(r.queue, r.startable))
 }
 
 func (a *Agent) work(r *run) {
@@ -2129,10 +2391,11 @@ func recordedElsewhere(session *sessionsv1.Session) bool {
 
 // ownStands returns why the session's own route is active, or the prior fallback reason while a temporary route is active.
 func (r *run) ownStands() string {
+	// The saved failover state is read under the lock, since a provider change writes it there while the turn runs (followStanding).
 	r.mu.Lock()
 	v, mix, w := r.voice, r.mix, r.wants
-	r.mu.Unlock()
 	var set *failover
+	bound := true
 	switch {
 	case w != nil && w.routed:
 		set = w.prior
@@ -2141,9 +2404,14 @@ func (r *run) ownStands() string {
 	case v != nil && v.bound:
 		set = v.prior
 	default:
-		return r.stands()
+		bound = false
 	}
-	if set != nil && set.active.Model != "" {
+	fellBack := set != nil && set.active.Model != ""
+	r.mu.Unlock()
+	switch {
+	case !bound:
+		return r.stands()
+	case fellBack:
 		return StandsFallback
 	}
 	return ""
@@ -2524,7 +2792,8 @@ func (r *run) forget(kept int64) {
 	r.shown = min(r.shown, kept)
 }
 
-// showMessage applies transcript display projection and tool argument redaction.
+// showMessage applies transcript display projection and tool argument redaction, and labels tool calls in English. An event is
+// published once for every watcher, and each watcher is handed it with the labels in its own language (worded).
 func (a *Agent) showMessage(cfg *config.Config, message *sessionsv1.Message) *sessionsv1.Message {
 	if message == nil {
 		return message
@@ -2535,7 +2804,66 @@ func (a *Agent) showMessage(cfg *config.Config, message *sessionsv1.Message) *se
 	if a.tools == nil {
 		return message
 	}
-	return sessionsserver.Labelled(a.tools, a.tools.Show(cfg, message))
+	return sessionsserver.Labelled(lang.English(), a.tools, a.tools.Show(cfg, message))
+}
+
+// worded returns event with the tool labels of the message it carries in the language said, or event itself when it carries no
+// tool call. The published event is shared by every watcher and is never changed.
+func (a *Agent) worded(said *lang.Language, event *agentv1.WatchResponse) *agentv1.WatchResponse {
+	switch carried := event.GetEvent().(type) {
+	case *agentv1.WatchResponse_Message:
+		if labelled := sessionsserver.Labelled(said, a.tools, carried.Message); labelled != carried.Message {
+			return &agentv1.WatchResponse{Sequence: event.GetSequence(), Event: &agentv1.WatchResponse_Message{Message: labelled}}
+		}
+	case *agentv1.WatchResponse_Changed:
+		if labelled := sessionsserver.Labelled(said, a.tools, carried.Changed); labelled != carried.Changed {
+			return &agentv1.WatchResponse{Sequence: event.GetSequence(), Event: &agentv1.WatchResponse_Changed{Changed: labelled}}
+		}
+	}
+	return event
+}
+
+// reader returns the language the caller of ctx reads session events in when their tool labels have to be put into it, which is
+// any language but the English they are published in.
+func reader(ctx context.Context) (*lang.Language, bool) {
+	said, ok := lang.Spoken(ctx)
+	return said, ok && said.ID() != lang.English().ID()
+}
+
+// wordedAll returns events with their tool labels in the language of the caller of ctx, as a new slice when any label changes.
+func (a *Agent) wordedAll(ctx context.Context, events []*agentv1.WatchResponse) []*agentv1.WatchResponse {
+	said, ok := reader(ctx)
+	if !ok || len(events) == 0 {
+		return events
+	}
+	out := make([]*agentv1.WatchResponse, len(events))
+	for i, event := range events {
+		out[i] = a.worded(said, event)
+	}
+	return out
+}
+
+// spoken returns deliver handing each event to its watcher with the tool labels in the watcher's language.
+func (a *Agent) spoken(ctx context.Context, deliver func(*agentv1.WatchResponse) error) func(*agentv1.WatchResponse) error {
+	said, ok := reader(ctx)
+	if !ok {
+		return deliver
+	}
+	return func(event *agentv1.WatchResponse) error { return deliver(a.worded(said, event)) }
+}
+
+// watchExtensionMethods starts, the first time a client asks about extension methods, raising an "extensions" change signal
+// whenever the methods extensions registered change, until the agent stops.
+func (a *Agent) watchExtensionMethods() {
+	if a.contract.methods == nil {
+		return
+	}
+	a.extWatch.Do(func() {
+		stop := a.contract.methods.Watch(func(profile string) {
+			a.raise(hooks.Change{Topic: "extensions", Profile: profile})
+		})
+		context.AfterFunc(a.ctx, stop)
+	})
 }
 
 func messageEvent(message *sessionsv1.Message) *agentv1.WatchResponse {

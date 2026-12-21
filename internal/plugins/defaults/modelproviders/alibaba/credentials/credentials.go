@@ -470,3 +470,8 @@ func (source) Why(account credentials.Account) (string, bool) {
 	}
 	return "The Qwen CLI credentials at " + CLIPath() + " contain no access token. " + switchTo, true
 }
+
+// SignIns returns the sign-in flows for Alibaba accounts.
+func (source) SignIns() []credentials.SignIn {
+	return []credentials.SignIn{CodingPlan, TokenPlan, QwenOAuth, QwenCLI}
+}

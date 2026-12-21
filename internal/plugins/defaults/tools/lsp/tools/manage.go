@@ -12,6 +12,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	lspconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/lsp/config"
 	"github.com/nickheyer/icebath/v2/internal/tools"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/lsp/v1/lspv1connect"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -33,8 +34,23 @@ func (sections) Sections(values *config.Config) []config.Section {
 	var out []config.Section
 	add := func(id, about string, added bool) {
 		key := lspconfig.Servers + "." + id
+		fields := lspconfig.Fields(key, added)
+		for i := range fields {
+			if fields[i].Domain != nil {
+				domain := fields[i].Domain.Clone()
+				domain.Resource = id
+				fields[i].Domain = domain
+			}
+		}
 		out = append(out, config.Section{Key: key, Parent: lspconfig.Key, Title: id, About: about, Order: (len(out) + 1) * 10,
-			Settings: lspconfig.Fields(key, added)})
+			Domain: &config.Domain{
+				Domain:   "lsp",
+				Service:  lspv1connect.LspServiceName,
+				RPCs:     []string{"Status", "Add", "Turn", "Remove"},
+				Resource: id,
+				Label:    "Language servers",
+			},
+			Settings: fields})
 	}
 	for _, id := range slices.Sorted(maps.Keys(stored)) {
 		// Read fields by key so they remain accessible during section construction.

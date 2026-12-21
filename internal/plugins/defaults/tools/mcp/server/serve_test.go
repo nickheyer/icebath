@@ -57,7 +57,7 @@ func TestBridgeDoesNotHoldServiceLockDuringApprovalDrain(t *testing.T) {
 	t.Setenv("HOME", dir)
 	t.Setenv(config.ManagedDirEnv, filepath.Join(dir, "managed"))
 	t.Setenv(config.ManagedSystemEnv, "")
-	t.Setenv("ICEBATH_TUI_NO_CONFIRM", "")
+	t.Setenv("ICEBATH_NO_CONFIRM", "")
 	cfg := config.New(dir)
 	sess := sessions.New(cfg, nil)
 	store := &slowStore{entered: make(chan struct{}), release: make(chan struct{})}

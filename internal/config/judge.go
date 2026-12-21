@@ -98,7 +98,8 @@ func (s Setting) plain(value any) any {
 // limitlessWords lists case-insensitive keywords representing zero/unlimited for Unlimited settings.
 var limitlessWords = []string{"none", "null", "unlimited", "infinite", "infinity", "inf", "∞"}
 
-// limitless reports whether value represents unlimited (negative number/duration or a keyword in limitlessWords).
+// limitless reports whether value represents unlimited (negative number/duration, infinity such as YAML's .inf, or a keyword in
+// limitlessWords).
 func (s Setting) limitless(value any) bool {
 	if !s.Unlimited {
 		return false
@@ -123,18 +124,23 @@ func (s Setting) limitless(value any) bool {
 			value = typed
 		}
 		if n, ok := numeric(value); ok {
-			return n < 0
+			// Infinity is one of the words for no limit, so YAML's .inf says the same.
+			return n < 0 || math.IsInf(n, 1)
 		}
 		// Handle alternate numeric widths from session layers.
 		switch held := reflect.ValueOf(value); {
 		case held.CanInt():
 			return held.Int() < 0
 		case held.CanFloat():
-			return held.Float() < 0
+			return held.Float() < 0 || math.IsInf(held.Float(), 1)
 		}
 	case Duration:
 		if isText {
 			value = text
+		}
+		// YAML's .inf is no limit on a duration as on a number, where Length would clamp it to the longest duration and refuse it.
+		if n, ok := numeric(value); ok && math.IsInf(n, 1) {
+			return true
 		}
 		length, ok := Length(value, s.unit())
 		return ok && length < 0
@@ -142,12 +148,17 @@ func (s Setting) limitless(value any) bool {
 	return false
 }
 
-// optionSpelled matches text against s.Options (exact match first, then trimmed case-insensitive match).
+// optionSpelled matches text against s.Options, or against s.Names on a setting that Respells (exact match first, then trimmed
+// case-insensitive match).
 func (s Setting) optionSpelled(text string) (string, bool) {
-	if s.Options == nil {
+	listed := s.Options
+	if listed == nil && s.Respells {
+		listed = s.Names
+	}
+	if listed == nil {
 		return "", false
 	}
-	options := s.Options()
+	options := listed()
 	if slices.ContainsFunc(options, func(option Option) bool { return option.Value == text }) {
 		return text, true
 	}

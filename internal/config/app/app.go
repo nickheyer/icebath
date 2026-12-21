@@ -416,10 +416,14 @@ func (s *settings) build() {
 			}
 		},
 		Facts: func(i int) []render.Fact {
-			if list.Query() == "" {
+			r := s.rows[i]
+			if list.Query() != "" {
+				return append(slices.Clone(s.kept.found.facts(s, r)), rowMetaFacts(r)...)
+			}
+			if s.menu.Rail() || list.Shows(1) {
 				return nil
 			}
-			return s.kept.found.facts(s, s.rows[i])
+			return rowMetaFacts(r)
 		},
 		Empty: func() string { return tui.Waiting(s.loaded, s.err, "No settings yet.") },
 		Free:  map[string]bool{"hub.refresh": true},
@@ -1100,7 +1104,8 @@ func (s *settings) learn() tea.Cmd {
 
 // take saves the service listing, rebuilds cached indexes, and updates palette areas.
 func (s *settings) take(response *configv1.ListResponse) {
-	s.groups, s.sections, s.all, s.profile = response.GetGroups(), response.GetSections(), response.GetSettings(), response.GetProfile()
+	s.groups, s.profile = response.GetGroups(), response.GetProfile()
+	s.sections, s.all = ours(response.GetSections(), response.GetSettings())
 	s.reindex()
 	s.tell()
 }

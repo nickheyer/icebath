@@ -3,8 +3,8 @@ package tools
 import (
 	"cmp"
 	"encoding/json"
-	"slices"
 
+	"github.com/nickheyer/icebath/v2/internal/surface"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
@@ -20,11 +20,9 @@ var SessionNames = []string{
 // DelegatedMarker marks commands started inside a delegated subagent session.
 const DelegatedMarker = "ICEBATH_DELEGATED_CHILD_CONTEXT"
 
-// Non-chat frontend surfaces for which ICEBATH_SESSION_PLATFORM is omitted.
-var localSurfaces = []string{"", "tui", "cli", "oneshot", "local", "desktop", "subagent", "acp"}
-
-// Local reports whether surface is an icebath frontend rather than an external chat platform.
-func Local(surface string) bool { return slices.Contains(localSurfaces, surface) }
+// Local reports whether a session on platform runs inside icebath with no outside chat to name (surface.IsNative).
+// ICEBATH_SESSION_PLATFORM is left out for it.
+func Local(platform string) bool { return surface.IsNative(platform) }
 
 // SessionVars returns the full SessionNames environment map for call, clearing unused keys and returning nil outside a session.
 func SessionVars(call *Call) map[string]string {

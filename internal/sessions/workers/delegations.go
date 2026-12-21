@@ -10,6 +10,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/sessions/authority"
 	"github.com/nickheyer/icebath/v2/internal/sessions/fault"
+	surfaces "github.com/nickheyer/icebath/v2/internal/surface"
 )
 
 // Delegation ledger operations on the receipt stream. Each operation runs with
@@ -49,7 +50,7 @@ const CompletionEventType = "async_delegation"
 
 // UndeliveredSurfaces returns surfaces with sessions that cannot receive background results after a turn ends.
 func UndeliveredSurfaces() []string {
-	return []string{"oneshot", "cron"}
+	return surfaces.Undelivered()
 }
 
 // Dispatches reports whether a session on surface may dispatch a background delegation through the ledger.

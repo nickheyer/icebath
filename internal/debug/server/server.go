@@ -33,7 +33,7 @@ func (s *service) Collect(ctx context.Context, request *debugv1.CollectRequest) 
 	}
 	var bundle debug.Bundle
 	if request.GetFull() {
-		bundle = s.debug.Collect(ctx, cfg, int(request.GetLines()), request.GetAlone())
+		bundle = s.debug.Collect(ctx, cfg, int(request.GetLines()), request.GetAlone(), debug.SharedLogs(ctx))
 	} else {
 		bundle = s.debug.Summarize(ctx, cfg, int(request.GetLines()))
 	}

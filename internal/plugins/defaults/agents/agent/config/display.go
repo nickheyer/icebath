@@ -36,7 +36,7 @@ const (
 func Fields() []config.Option {
 	return []config.Option{
 		{Value: FieldProfile, Title: "Profile", About: "Session profile"},
-		{Value: FieldModel, Title: "Model", About: "The model and its provider"},
+		{Value: FieldModel, Title: "Model", About: "The active model and provider"},
 		{Value: FieldAccount, Title: "Account", About: "Active account for providers with multiple accounts"},
 		{Value: FieldContext, Title: "Context", About: "Context usage as a percentage and token count"},
 		{Value: FieldContextShare, Title: "Context percentage", About: "Context usage as a percentage"},
@@ -84,16 +84,17 @@ func shown() config.Section {
 		About:  "Timestamps, detail level and status line",
 		Group:  config.GroupApp,
 		Order:  27,
+		Scope:  config.ScopeClient,
 		Settings: []config.Setting{
 			{Key: Timestamps, Title: "Timestamps", About: "Show the time beside each message.", Default: false, Slash: "timestamps"},
-			{Key: Density, Title: "Density", About: "Spacing between messages and content blocks.", Default: display.DensityComfortable,
+			{Key: Density, Title: "Density", About: "Vertical spacing between blocks in replies.", Default: display.DensityComfortable,
 				Slash: "density", Options: config.Options(
-					config.Option{Value: display.DensityComfortable, Title: "Comfortable", About: "Blank rows between and within content blocks"},
-					config.Option{Value: display.DensityCompact, Title: "Compact", About: "Blank rows between content blocks only"},
-					config.Option{Value: display.DensityDense, Title: "Dense", About: "No blank rows"},
+					config.Option{Value: display.DensityComfortable, Title: "Comfortable", About: "Extra space between and within content blocks"},
+					config.Option{Value: display.DensityCompact, Title: "Compact", About: "Space between content blocks only"},
+					config.Option{Value: display.DensityDense, Title: "Dense", About: "Minimal vertical spacing between blocks"},
 				)},
 			{Key: Detail, Title: "Detail level", About: "How much of the agent's tool work and reasoning you see.",
-				Help:    "Controls tool lines, reasoning and expansion. Override for one session in This session.",
+				Help:    "Quick preset that sets tool calls, folded sections, and reasoning together.",
 				Default: display.DetailNormal, Slash: "detail", Options: config.Options(
 					config.Option{Value: display.DetailMinimal, Title: "Minimal", About: "Replies only"},
 					config.Option{Value: display.DetailNormal, Title: "Normal", About: "Collapsed tool calls"},
@@ -101,22 +102,22 @@ func shown() config.Section {
 					config.Option{Value: display.DetailEverything, Title: "Everything", About: "Full inputs and outputs for every tool call"},
 					config.Option{Value: display.DetailCustom, Title: "Custom", About: "Customize tool and reasoning display"},
 				)},
-			{Key: ToolProgress, Title: "Tool lines", About: "Tool calls to show during a reply.",
+			{Key: ToolProgress, Title: "Tool calls", About: "Tool calls to show during a reply.",
 				Default: display.ProgressAll, Slash: "verbose", Advanced: true, Options: progressOptions},
-			{Key: FocusView, Title: "Focus view", About: "Show only your prompt and the final reply, and count hidden tool lines.",
+			{Key: FocusView, Title: "Focus view", About: "Hide routine tool calls while working and summarize hidden calls afterward.",
 				Default: false, Slash: "verbose"},
-			{Key: FocusSaved, Title: "Tool lines after focus", About: "Tool line mode that turning focus view off restores.",
+			{Key: FocusSaved, Title: "Tool calls after focus", About: "Tool call display mode restored when focus view turns off.",
 				Default: display.ProgressAll, Internal: true, Options: progressOptions},
 			{Key: StatusBar, Title: "Status line", About: "Where to show the session's model, context usage and cost.",
-				Default: display.StatusBottom, Slash: "statusbar", Options: config.Options(
-					config.Option{Value: display.StatusTop, Title: "Bar", About: "Top bar, with the rest in the focused window when the bar is full"},
-					config.Option{Value: display.StatusBottom, Title: "Window", About: "Window border, or above the prompt when the border is full"},
-					config.Option{Value: display.StatusOff, Title: "Off", About: "Only in the facts panel. Activity stays visible"},
+				Default: display.StatusBottom, Slash: "statusbar", Clients: []string{config.ClientTUI}, Options: config.Options(
+					config.Option{Value: display.StatusTop, Title: "Top", About: "Top status bar, with overflow in the active view"},
+					config.Option{Value: display.StatusBottom, Title: "Bottom", About: "Bottom border, or above the input box when full"},
+					config.Option{Value: display.StatusOff, Title: "Off", About: "Only in session details while activity stays visible"},
 				)},
 			{Key: StatusFields, Title: "Status fields", About: "Fields included in the status line.", Default: DefaultFields(), Slash: "statusbar",
-				Advanced: true, Options: Fields},
+				Advanced: true, Clients: []string{config.ClientTUI}, Options: Fields},
 			{Key: Battery, Title: "Battery", About: "Include battery charge in the status line.", Default: false,
-				Slash: "battery"},
+				Slash: "battery", Clients: []string{config.ClientTUI}},
 			{Key: Folds, Title: "Default expansion", About: "Default display for tool calls, subagents and activity.",
 				Help: "Individual settings below override this value.", Default: display.FoldDetail, Advanced: true, Options: foldings},
 			{Key: Sections, Title: "Expansion overrides", About: "Override the display for individual content types.", Default: map[string]any{},
@@ -137,7 +138,7 @@ func foldings() []config.Option {
 	return []config.Option{
 		{Value: display.FoldDetail, Title: "Detail level", About: "Use the detail level setting"},
 		{Value: display.FoldHidden, Title: "Hidden", About: "Not shown"},
-		{Value: display.FoldFolded, Title: "Collapsed", About: "Click to expand"},
+		{Value: display.FoldFolded, Title: "Collapsed", About: "Collapsed with a summary and expandable on demand"},
 		{Value: display.FoldOpen, Title: "Expanded", About: "Shown in full"},
 	}
 }
@@ -151,12 +152,12 @@ func parts() []config.Option {
 	}
 }
 
-// progressOptions lists the tool line modes, shared by the tool line setting and the mode focus view restores.
+// progressOptions lists the tool call display modes, shared by ToolProgress and FocusSaved.
 func progressOptions() []config.Option {
 	return []config.Option{
-		{Value: display.ProgressOff, Title: "Off", About: "No tool lines"},
-		{Value: display.ProgressNew, Title: "New", About: "A line only when the tool changes"},
-		{Value: display.ProgressAll, Title: "All", About: "A line for every call"},
+		{Value: display.ProgressOff, Title: "Off", About: "Hide tool call updates during replies"},
+		{Value: display.ProgressNew, Title: "New", About: "Show an update only when the active tool changes"},
+		{Value: display.ProgressAll, Title: "All", About: "Show an update for every tool call"},
 		{Value: display.ProgressVerbose, Title: "Verbose", About: "Expand every call's inputs and outputs"},
 	}
 }

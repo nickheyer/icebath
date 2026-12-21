@@ -71,6 +71,8 @@ type Def struct {
 	Toolset string
 	// Display title shown in UI (defaults to Name if empty).
 	Title string
+	// Clean sub-action title for tools from an external source (such as an MCP server or extension), or empty.
+	Action string
 	// Concise user-facing phrase (<=70 chars, no trailing period) describing what the tool does.
 	// Separate from Schema's model-facing description.
 	About string
@@ -87,6 +89,10 @@ type Def struct {
 	Line string
 	// Custom UI view identifier shared by a family of tools (e.g., MCP tools), defaulting to Name.
 	View string
+	// Canonical renderer category for displaying calls and results (defaults to ViewTaskList when Tasks is true).
+	ViewKind ViewKind
+	// True when clients should keep only the latest call result in a reply (implied when Tasks is true).
+	LatestOnly bool
 	// Risk identifiers passed to Env.Approve and listed in the approvals allowlist.
 	Risks  []string
 	Schema map[string]any
@@ -122,6 +128,12 @@ type Def struct {
 	Parallel bool
 	// Returns file paths accessed by args and whether the call writes (conflicting writes serialize, and empty paths run exclusively).
 	Paths func(env *Env, args map[string]any) (paths []string, writes bool)
+	// True when the tool pauses for direct user input (such as clarification prompts or browser dialogs).
+	Interactive bool
+	// True when the tool replaces a full file instead of applying a targeted edit.
+	ReplacesFile bool
+	// True when the tool modifies files without exposing target paths through Paths.
+	WritesFiles bool
 	// True if non-zero/error results are expected normal output (e.g., shell commands) rather than loop signals.
 	Fallible bool
 	// True when the result reports a command's exit_code: a non-zero exit is the failure, and nothing else in the result is judged.
@@ -219,19 +231,36 @@ type Preview struct {
 	Bodies, Scalars []string
 }
 
-// Group defines a UI tool group heading and its settings locations (declarations sharing Title and Profile merge).
+// Group defines a UI tool group heading and where it is managed (declarations sharing Title and Profile merge).
 type Group struct {
 	Title string
 	// Config section keys listed on the group's settings page (first inline, subsequent as subpage rows).
 	Sections []string
-	// Standalone settings area key and navigation argument when options live in a dedicated area.
-	Area, Opens string
-	// True when tools are toggled on the standalone area's page instead of the Tools screen.
-	Elsewhere bool
 	// Sort order among groups (ascending).
 	Order int
 	// Profile scope, or empty for all profiles.
 	Profile string
+	// Whether tools are toggled on the Tools screen or where Link leads.
+	Management GroupManagement
+	// Short status label for an externally managed group, such as "Server-managed".
+	ManagedState string
+	// Sentence told to a caller who tries to toggle an externally managed group.
+	ManagedNote string
+	// Where the group's own options are managed, nil when Sections holds them all.
+	Link *GroupLink
+}
+
+// External reports whether tools in g are managed where Link leads instead of on the Tools screen.
+func (g Group) External() bool {
+	return g.Management == ManageExternal
+}
+
+// Note returns the sentence that tells a caller where an externally managed group is managed.
+func (g Group) Note() string {
+	if note := strs.Sentence(g.ManagedNote); note != "" {
+		return note
+	}
+	return "Tools from " + g.Title + " are managed outside the Tools screen."
 }
 
 // Grouper is implemented by registrants that declare tool UI groups.
@@ -239,7 +268,7 @@ type Grouper interface {
 	Groups() []Group
 }
 
-// Groups collects and merges Group declarations by Title and Profile, prioritizing Order and Sections from the primary owner.
+// Groups collects Group declarations and merges those sharing Title and Profile, led by the one that sorts first.
 func (r *Registry) Groups() []Group {
 	var out []Group
 	for _, registrant := range r.registrants {
@@ -248,40 +277,56 @@ func (r *Registry) Groups() []Group {
 			continue
 		}
 		for _, group := range grouper.Groups() {
+			group.Sections, group.Link = slices.Clone(group.Sections), group.Link.Clone()
 			at := slices.IndexFunc(out, func(g Group) bool { return g.Title == group.Title && g.Profile == group.Profile })
 			if at < 0 {
 				out = append(out, group)
 				continue
 			}
-			joined := &out[at]
-			// Let the group declaration that specifies Order lead the merged Sections list.
-			if joined.Order == 0 && group.Order != 0 {
-				joined.Order, joined.Sections = group.Order, append(slices.Clone(group.Sections), joined.Sections...)
+			// The declaration that sorts first leads the merged fields and Sections.
+			if place(group) < place(out[at]) {
+				out[at] = merged(group, out[at])
 			} else {
-				joined.Sections = append(joined.Sections, group.Sections...)
+				out[at] = merged(out[at], group)
 			}
-			joined.Area, joined.Opens = cmp.Or(joined.Area, group.Area), cmp.Or(joined.Opens, group.Opens)
-			joined.Elsewhere = joined.Elsewhere || group.Elsewhere
 		}
 	}
 	return out
 }
 
+// merged joins two declarations of one group, where the leading one wins every field both set. Links to different settings sections
+// do not mix, and the leading one stands.
+func merged(leading, other Group) Group {
+	for _, key := range other.Sections {
+		if !slices.Contains(leading.Sections, key) {
+			leading.Sections = append(leading.Sections, key)
+		}
+	}
+	leading.Management = max(leading.Management, other.Management)
+	leading.ManagedState = cmp.Or(leading.ManagedState, other.ManagedState)
+	leading.ManagedNote = cmp.Or(leading.ManagedNote, other.ManagedNote)
+	switch {
+	case leading.Link == nil:
+		leading.Link = other.Link
+	case other.Link != nil && (leading.Link.ConfigSection == other.Link.ConfigSection || leading.Link.ConfigSection == "" ||
+		other.Link.ConfigSection == ""):
+		leading.Link = &GroupLink{
+			ConfigSection: cmp.Or(leading.Link.ConfigSection, other.Link.ConfigSection),
+			ResourceID:    cmp.Or(leading.Link.ResourceID, other.Link.ResourceID),
+			Label:         cmp.Or(leading.Link.Label, other.Link.Label),
+			Guidance:      cmp.Or(leading.Link.Guidance, other.Link.Guidance),
+			SlashCommand:  cmp.Or(leading.Link.SlashCommand, other.Link.SlashCommand),
+		}
+	}
+	return leading
+}
+
 // Label returns Title if set, otherwise Name.
 func (d Def) Label() string { return cmp.Or(d.Title, d.Name) }
 
-// Emoji fallbacks for tool calls on text-only chat surfaces, keyed by Icon constant.
-var signs = sync.OnceValue(func() map[string]string {
-	return map[string]string{IconRead: "📖", IconWrite: "📝", IconEdit: "✏️", IconFind: "🔎", IconSearch: "🔍", IconShell: "💻",
-		IconOutput: "📄", IconKill: "🛑", IconFetch: "🌐", IconAgent: "🤖", IconRecord: "💾", IconPlan: "📋", IconServer: "🔌", IconAsk: "❓"}
-})
-
 // Sign returns the emoji icon for d.Icon, defaulting to a gear icon.
 func (d Def) Sign() string {
-	if sign, ok := signs()[d.Icon]; ok {
-		return sign
-	}
-	return "⚙️"
+	return IconSign(d.Icon)
 }
 
 // SubjectOf extracts the display subject from JSON arguments (using d.Subject or the first non-empty string field).
@@ -1572,7 +1617,7 @@ func New(cfg *config.Config, hk *hooks.Hooks) *Tools {
 	t.Registry.host = t
 	t.Register(verifying{hooks: hk})
 	t.Register(bridging{host: &t.Registry})
-	t.Register(&debugging{})
+	t.Register(&debugging{host: &t.Registry})
 	guardDisabled(cfg)
 	t.guardToolsets(cfg)
 	toolsconfig.Register(cfg, func() []config.Option {
@@ -1581,7 +1626,7 @@ func New(cfg *config.Config, hk *hooks.Hooks) *Tools {
 			options = append(options, config.Option{Value: def.Name, Title: def.Label(), About: def.About})
 		}
 		return options
-	}, t.setOptions, t.placeOptions)
+	}, t.setOptions, t.placeOptions, t.placeAway)
 	return t
 }
 

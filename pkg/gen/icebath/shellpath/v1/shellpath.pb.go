@@ -181,7 +181,7 @@ type ReportResponse struct {
 	Running string `protobuf:"bytes,2,opt,name=running,proto3" json:"running,omitempty"`
 	// Post-install initialization status; empty when idle.
 	Settling string `protobuf:"bytes,3,opt,name=settling,proto3" json:"settling,omitempty"`
-	// True if the client runs on the same host as the server.
+	// True if the client runs on the server's computer: in-process, or a local program with a ticket from the control channel.
 	Here          bool `protobuf:"varint,4,opt,name=here,proto3" json:"here,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

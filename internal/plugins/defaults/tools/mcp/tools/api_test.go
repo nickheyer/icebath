@@ -153,3 +153,24 @@ func TestSigninPrepared(t *testing.T) {
 		})
 	})
 }
+
+// TestAFinishedSigninIsNotActive verifies that a sign-in that finished, which stays listed a while after, is not found as active, so an
+// address pasted for it is answered as for a sign-in that is gone rather than handed to a login nobody waits on, while one still under
+// way is found, for its own profile only.
+func TestAFinishedSigninIsNotActive(t *testing.T) {
+	m := &Manager{}
+	running := &Signin{ID: "running", Profile: "default", Login: mcp.NewLogin(), Done: make(chan struct{})}
+	finished := &Signin{ID: "finished", Profile: "default", Login: mcp.NewLogin(), Done: make(chan struct{})}
+	close(finished.Done)
+	m.logins.Store(running.ID, running)
+	m.logins.Store(finished.ID, finished)
+	if got, ok := m.Signin("default", "running"); !ok || got != running {
+		t.Fatalf("Signin(running) = (%v, %t), want the sign-in under way", got, ok)
+	}
+	if got, ok := m.Signin("work", "running"); ok {
+		t.Fatalf("Signin from another profile = %v, want none", got)
+	}
+	if got, ok := m.Signin("default", "finished"); ok {
+		t.Fatalf("Signin(finished) = %v, want none", got)
+	}
+}

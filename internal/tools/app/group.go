@@ -1,6 +1,9 @@
 package app
 
 import (
+	"cmp"
+	"strings"
+
 	tea "charm.land/bubbletea/v2"
 
 	configapp "github.com/nickheyer/icebath/v2/internal/config/app"
@@ -16,11 +19,12 @@ const apart = 3
 
 // line represents one row on a group page.
 type line struct {
-	tool     *toolsv1.Tool
-	setting  *configv1.Setting
-	advanced string
-	section  string
-	area     string
+	tool         *toolsv1.Tool
+	setting      *configv1.Setting
+	advanced     string
+	section      string
+	sectionTitle string
+	link         *toolsv1.GroupLink
 }
 
 // enter pushes a group detail page listing its tools and settings, optionally selecting the named tool.
@@ -109,9 +113,10 @@ func (c *catalog) lines(title string) []line {
 	for _, tool := range c.toolsOf(title) {
 		out = append(out, line{tool: tool})
 	}
-	sections := group.GetSections()
-	if len(sections) > 0 {
-		everyday, advanced := c.options.Section(sections[0])
+	refs := group.GetSectionRefs()
+	if len(refs) > 0 {
+		first := refs[0].GetKey()
+		everyday, advanced := c.options.Section(first)
 		for _, setting := range everyday {
 			out = append(out, line{setting: setting})
 		}
@@ -121,27 +126,30 @@ func (c *catalog) lines(title string) []line {
 			}
 		}
 	}
-	for _, key := range sections[min(1, len(sections)):] {
-		if info := c.options.Info(key); info != nil {
-			everyday, advanced := c.options.Section(key)
-			if len(everyday)+len(advanced) == 1 {
-				if len(everyday) == 1 {
-					out = append(out, line{setting: everyday[0]})
-				} else {
-					out = append(out, line{setting: advanced[0]})
-				}
-				continue
+	for _, ref := range refs[min(1, len(refs)):] {
+		key := ref.GetKey()
+		everyday, advanced := c.options.Section(key)
+		if len(everyday)+len(advanced) == 1 {
+			if len(everyday) == 1 {
+				out = append(out, line{setting: everyday[0]})
+			} else {
+				out = append(out, line{setting: advanced[0]})
 			}
-			out = append(out, line{section: key})
+			continue
+		}
+		info := c.options.Info(key)
+		if info != nil || ref.GetTitle() != "" || len(everyday)+len(advanced) > 0 {
+			out = append(out, line{section: key, sectionTitle: cmp.Or(ref.GetTitle(), info.GetTitle(), key)})
 		}
 	}
-	if len(sections) > 0 {
-		if _, _, ok := c.options.Advanced(sections[0]); ok {
-			out = append(out, line{advanced: sections[0]})
+	if len(refs) > 0 {
+		first := refs[0].GetKey()
+		if _, _, ok := c.options.Advanced(first); ok {
+			out = append(out, line{advanced: first})
 		}
 	}
-	if group.GetArea() != "" && c.options.Info(group.GetArea()) != nil {
-		out = append(out, line{area: group.GetArea()})
+	if link := group.GetLink(); link.GetConfigSection() != "" {
+		out = append(out, line{link: link})
 	}
 	return out
 }
@@ -156,22 +164,28 @@ func (c *catalog) lineCells(l line) []string {
 	case l.setting != nil:
 		return c.options.Cells(l.setting)
 	case l.section != "":
-		return []string{c.options.Info(l.section).GetTitle(), opens, render.Dim(c.inside(l.section), t)}
+		title := cmp.Or(l.sectionTitle, c.options.Info(l.section).GetTitle(), l.section)
+		return []string{title, opens, render.Dim(c.inside(l.section), t)}
 	case l.advanced != "":
 		cells, _, _ := c.options.Advanced(l.advanced)
 		return cells
 	}
-	return []string{c.options.Info(l.area).GetTitle(), opens, ""}
+	return []string{cmp.Or(l.link.GetLabel(), c.options.Info(l.link.GetConfigSection()).GetTitle(), l.link.GetConfigSection()), opens, ""}
 }
 
-// lineDetail returns detail lines for a group page row, or nil for navigation rows.
+// lineDetail returns detail lines for a group page row, or nil for navigation rows without guidance.
 func (c *catalog) lineDetail(l line) []string {
 	switch {
 	case l.tool != nil:
 		return c.toolDetail(l.tool)
 	case l.setting != nil:
 		return c.options.Detail(l.setting)
-	case l.section != "", l.advanced != "", l.area != "":
+	case l.link != nil:
+		if guidance := strings.TrimSpace(l.link.GetGuidance()); guidance != "" {
+			return []string{guidance}
+		}
+		return nil
+	case l.section != "", l.advanced != "":
 		return nil
 	}
 	return nil
@@ -185,19 +199,16 @@ func (c *catalog) useLine(title string, l line) tea.Cmd {
 	case l.setting != nil:
 		return c.options.Change(l.setting)
 	case l.section != "":
-		return c.sectionPage(l.section)
+		return c.sectionPage(l.section, l.sectionTitle)
 	case l.advanced != "":
 		_, open, _ := c.options.Advanced(l.advanced)
 		return open()
 	}
-	if group := c.group(title); group != nil {
-		return c.area(group)
-	}
-	return nil
+	return c.follow(l.link)
 }
 
 // sectionPage pushes a subpage for a settings section.
-func (c *catalog) sectionPage(key string) tea.Cmd {
+func (c *catalog) sectionPage(key, title string) tea.Cmd {
 	t := c.kit.Env.Theme
 	info := c.options.Info(key)
 	var shown []*configv1.Setting
@@ -205,7 +216,7 @@ func (c *catalog) sectionPage(key string) tea.Cmd {
 	var made [][]string
 	var view *cards.List
 	view = cards.NewList(c.kit.Env, cards.ListSpec{
-		Title:   info.GetTitle(),
+		Title:   cmp.Or(title, info.GetTitle(), key),
 		Glyph:   t.Glyphs.Settings,
 		Key:     Screen + ":" + key,
 		Context: cards.HubContext,

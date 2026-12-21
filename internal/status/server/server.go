@@ -6,7 +6,6 @@ import (
 	"maps"
 	"net/http"
 	"slices"
-	"sync"
 	"time"
 
 	"connectrpc.com/connect/v2"
@@ -28,13 +27,14 @@ type service struct {
 	windows *windows
 }
 
-// Register mounts StatusService and StatusWindowService and connects status reports to window asks.
-func Register(host *server.Server, cfg *config.Config, su *status.Status) {
-	register(host, cfg, su)
+// Register mounts StatusService and StatusWindowService, connects status reports to window asks, and returns the wait for a
+// window's StatusWindowService.Asks stream to open.
+func Register(host *server.Server, cfg *config.Config, su *status.Status) func(ctx context.Context, window string) error {
+	return register(host, cfg, su).asks.Await
 }
 
 func register(host *server.Server, cfg *config.Config, su *status.Status) *windows {
-	asked := &windows{}
+	asked := &windows{hub: host.Windows}
 	su.Join(asked)
 	host.Register(&service{config: cfg, status: su, windows: asked})
 	return asked
@@ -45,59 +45,15 @@ func (s *service) Mount(services *connect.Server) {
 	statusv1connect.RegisterStatusWindowServiceHandler(services, s)
 }
 
-// depths maps protobuf report depths to internal status depths.
-var depths = sync.OnceValue(func() map[statusv1.Depth]status.Depth {
-	return map[statusv1.Depth]status.Depth{
-		statusv1.Depth_DEPTH_UNSPECIFIED: status.Brief,
-		statusv1.Depth_DEPTH_FULL:        status.Full,
-		statusv1.Depth_DEPTH_DEEP:        status.Deep,
-	}
-})
-
-var marks = sync.OnceValue(func() map[status.Mark]statusv1.Mark {
-	return map[status.Mark]statusv1.Mark{
-		status.Plain: statusv1.Mark_MARK_UNSPECIFIED,
-		status.Good:  statusv1.Mark_MARK_GOOD,
-		status.Off:   statusv1.Mark_MARK_OFF,
-		status.Warn:  statusv1.Mark_MARK_WARN,
-		status.Bad:   statusv1.Mark_MARK_BAD,
-	}
-})
-
 func (s *service) Report(ctx context.Context, request *statusv1.ReportRequest) (*statusv1.ReportResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}
-	form := status.Ends
-	if request.GetHidden() {
-		form = status.Set
-	}
-	report := s.status.Report(ctx, cfg, depths()[request.GetDepth()], form, request.GetSection())
-	response := &statusv1.ReportResponse{Late: int32(report.Late), Broken: int32(report.Broken), Left: report.Left(),
-		Read: timestamppb.New(report.Read)}
-	response.Sections = sectioned(lang.Of(ctx), report.Sections)
-	return response, nil
-}
-
-// sectioned converts report sections into protobuf sections with localized titles.
-func sectioned(said *lang.Language, sections []status.Section) []*statusv1.Section {
-	out := make([]*statusv1.Section, len(sections))
-	for i, section := range sections {
-		out[i] = &statusv1.Section{Name: section.Name, Title: said.Copy("report:"+section.Name+":title", section.Title),
-			Rows: rows(section.Rows), Window: section.Window, Order: int32(section.Order)}
-	}
-	return out
-}
-
-// rows converts status rows into protobuf rows with secrets already redacted.
-func rows(in []status.Row) []*statusv1.Row {
-	out := make([]*statusv1.Row, len(in))
-	named := marks()
-	for i, row := range in {
-		out[i] = &statusv1.Row{Label: row.Label, Value: row.Value, Mark: named[row.Mark], Notes: row.Notes, Rows: rows(row.Rows)}
-	}
-	return out
+	depth, form := status.Asked(request)
+	report := s.status.Report(ctx, cfg, depth, form, request.GetSection())
+	return &statusv1.ReportResponse{Sections: status.Sectioned(lang.Of(ctx), report.Sections), Late: int32(report.Late),
+		Broken: int32(report.Broken), Left: report.Left(), Read: timestamppb.New(report.Read)}, nil
 }
 
 func (s *service) Dump(ctx context.Context, request *statusv1.DumpRequest) (*statusv1.DumpResponse, error) {

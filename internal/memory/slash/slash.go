@@ -39,7 +39,7 @@ func Register(registry *slash.Slash, m *memory.Memory) {
 }
 
 func (c commands) Commands(*config.Config) []slash.Command {
-	return []slash.Command{{Name: "memory", Usage: usage, Help: "Review pending changes to the agent's notes",
+	return []slash.Command{{Name: "memory", UiAction: slash.OpenView("memory"), Usage: usage, Help: "Review pending changes to the agent's notes",
 		Run: c.pending}, c.journeyCommand()}
 }
 
@@ -68,7 +68,7 @@ func (c commands) answer(ctx context.Context, call *slash.Call) (string, error) 
 	if err != nil {
 		return "", err
 	}
-	if err := floor(call, verb, given); err != nil {
+	if err := floor(ctx, call, verb, given); err != nil {
 		return "", err
 	}
 	switch verb {
@@ -101,8 +101,9 @@ func (c commands) answer(ctx context.Context, call *slash.Call) (string, error) 
 }
 
 // floor refuses every /memory change to a sender whose chat app limits their commands. Choosing a memory service (which can install
-// its program and saves its keys) and erasing notes run only in icebath itself, never from a chat app.
-func floor(call *slash.Call, verb string, given slash.Given) error {
+// its program and saves its keys) and erasing notes run only in icebath itself, never from a chat app, and choosing a service needs a
+// caller that may lower a protection, as MemoryService.Setup and a write of the same settings through ConfigService.Set do.
+func floor(ctx context.Context, call *slash.Call, verb string, given slash.Given) error {
 	reads := map[string]bool{"": true, "pending": true, "status": true, "services": true, "providers": true}
 	switch verb {
 	case "approval", "mode", "setup", "use":
@@ -119,6 +120,8 @@ func floor(call *slash.Call, verb string, given slash.Given) error {
 	switch {
 	case (verb == "setup" || verb == "use") && !tools.Local(call.Platform):
 		return errors.New("/memory setup can install programs and saves keys, so it runs only in icebath itself, not from a chat app.")
+	case (verb == "setup" || verb == "use") && tools.GuardOf(ctx) != "":
+		return errors.New("/memory setup can install programs and saves keys, so it was not run. " + tools.GuardOf(ctx))
 	case (verb == "reset" || verb == "erase") && !tools.Local(call.Platform):
 		return errors.New("/memory reset erases notes for good, so it runs only in icebath itself, not from a chat app.")
 	}

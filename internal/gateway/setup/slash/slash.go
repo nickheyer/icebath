@@ -12,6 +12,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/gateway/access"
 	gatewaysetup "github.com/nickheyer/icebath/v2/internal/gateway/setup"
 	"github.com/nickheyer/icebath/v2/internal/slash"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -32,7 +33,7 @@ func Register(registry *slash.Slash, apps *gatewaysetup.Apps) {
 }
 
 func (c commands) Commands(*config.Config) []slash.Command {
-	return []slash.Command{{Name: "chatapps", Usage: usage, Help: "Show chat app setup and add chat apps", Run: c.run}}
+	return []slash.Command{{Name: "chatapps", UiAction: slash.OpenView("chatapps"), Usage: usage, Help: "Show chat app setup and add chat apps", Run: c.run}}
 }
 
 func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
@@ -65,12 +66,18 @@ func (c commands) answer(ctx context.Context, call *slash.Call) (string, error) 
 	case "catalog", "add":
 		return c.catalog(ctx, cfg), nil
 	case "install":
+		// An installed extension runs with the person's own authority, so the install is held to what /extensions install and
+		// ChatAppsService.Install allow: no chat sender, also not one whose loop or job runs it later in a local session, and no caller
+		// that may not lower a protection, such as a client icebath cannot verify.
 		switch {
 		case call.Commands != nil:
 			return "", errors.New("Only command admins can run /chatapps install here.")
-		case !access.Local(call.Platform):
+		case !access.Local(call.Platform) || tools.AuthorOf(ctx) != (tools.Author{}):
 			return "", errors.New("/chatapps install installs an extension on the computer running icebath, so it runs only in icebath " +
 				"itself, not from a chat app.")
+		}
+		if why := tools.GuardOf(ctx); why != "" {
+			return "", errors.New("/chatapps install installs and turns on an extension, so it was not run. " + why)
 		}
 		name, err := given.One("Name the catalog chat app to install.")
 		if err != nil {

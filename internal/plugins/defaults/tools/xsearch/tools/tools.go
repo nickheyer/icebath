@@ -47,13 +47,14 @@ func Register(registry *tools.Registry, providers *provider.Registry, creds *cre
 
 func (r registrant) Tools() []tools.Def {
 	return []tools.Def{{
-		Name:    Name,
-		Toolset: "x_search",
-		Title:   "X search",
-		About:   "Search X posts, profiles, and threads",
-		Group:   "X search",
-		Icon:    tools.IconSearch,
-		Subject: "query",
+		Name:     Name,
+		Toolset:  "x_search",
+		Title:    "X search",
+		About:    "Search X posts, profiles, and threads",
+		Group:    "X search",
+		Icon:     tools.IconSearch,
+		Subject:  "query",
+		ViewKind: tools.ViewSearchResults,
 		Schema: tools.Schema(description, []string{"query"}, map[string]any{
 			"query": tools.Property("string", "What to look up on X."),
 			"allowed_x_handles": map[string]any{"type": "array", "items": map[string]any{"type": "string"},

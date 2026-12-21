@@ -29,12 +29,14 @@ func (s *service) Mount(services *connect.Server) {
 	lspv1connect.RegisterLspServiceHandler(services, s)
 }
 
-// Guards restricts trusting a project folder (which enables its toolchain) and adding or installing language servers to authorized users.
+// Guards restricts trusting a project folder (which enables its toolchain), adding or installing language servers, and turning one on or
+// off, which writes the switch ConfigService.Set guards the same way and lets a server's program run, to authorized users.
 func (s *service) Guards() map[string]string {
 	return map[string]string{
 		lspv1connect.LspServiceTrustProcedure:   server.CanLower,
 		lspv1connect.LspServiceAddProcedure:     server.CanLower,
 		lspv1connect.LspServiceInstallProcedure: server.CanLower,
+		lspv1connect.LspServiceTurnProcedure:    server.CanLower,
 	}
 }
 

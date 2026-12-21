@@ -89,7 +89,7 @@ func bounded(ctx context.Context, cfg *config.Config) (context.Context, context.
 	return context.WithCancel(ctx)
 }
 
-// landed resolves existing files written by a successful tool call and maps the tool icon to Claude Code's Write or Edit hook name.
+// landed resolves existing files written by a successful tool call and maps full-file writes to Write and targeted edits to Edit.
 func (p *points) landed(cfg *config.Config, o hooks.Outcome, cwd string) ([]string, string) {
 	if o.Status != "" && o.Status != "ok" {
 		return nil, ""
@@ -99,7 +99,7 @@ func (p *points) landed(cfg *config.Config, o hooks.Outcome, cwd string) ([]stri
 		return nil, ""
 	}
 	name := "Edit"
-	if def.Icon == tools.IconWrite {
+	if def.ReplacesFile {
 		name = "Write"
 	}
 	var out []string

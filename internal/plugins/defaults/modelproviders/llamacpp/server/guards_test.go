@@ -1,0 +1,22 @@
+package server
+
+import (
+	"maps"
+	"testing"
+
+	"github.com/nickheyer/icebath/v2/internal/server"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/llamacpp/v1/llamacppv1connect"
+)
+
+// TestWhatChangesTheDefaultModelIsGuarded verifies that adding a running server as a provider, choosing a downloaded model and using one
+// need the capability ProviderService.Add and SetPrimary need, and that downloading and starting do not.
+func TestWhatChangesTheDefaultModelIsGuarded(t *testing.T) {
+	want := map[string]string{
+		llamacppv1connect.LocalModelsServiceAddServerProcedure: server.CanLower,
+		llamacppv1connect.LocalModelsServiceChooseProcedure:    server.CanLower,
+		llamacppv1connect.LocalModelsServiceUseProcedure:       server.CanLower,
+	}
+	if got := (&service{}).Guards(); !maps.Equal(got, want) {
+		t.Fatalf("Guards() = %v, want %v", got, want)
+	}
+}

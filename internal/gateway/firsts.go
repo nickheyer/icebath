@@ -13,6 +13,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/gateway/access"
 	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
+	"github.com/nickheyer/icebath/v2/internal/surface"
 	"github.com/nickheyer/icebath/v2/pkg/lang"
 )
 
@@ -45,13 +46,13 @@ func typedAs(link *Link, command string) string {
 	return "/" + command
 }
 
-// resetTip returns what the notice of a session someone started with a reset word ends with: one feature tip that holds in a chat
-// app, in ctx's language. It is empty where the profile turned feature tips off.
-func resetTip(ctx context.Context, cfg *config.Config) string {
+// resetTip returns what the notice of a session someone started with a reset word ends with: one feature tip about a command that
+// chat app offers, in ctx's language. It is empty where the profile turned feature tips off.
+func (g *Gateway) resetTip(ctx context.Context, cfg *config.Config, platform string) string {
 	if !cfg.GetBool(appconfig.Tips) {
 		return ""
 	}
-	tip, ok := tips.Random(tips.Chat())
+	tip, ok := tips.Random(tips.For(g.commands, cfg, surface.Client{Surface: platform}))
 	if !ok {
 		return ""
 	}

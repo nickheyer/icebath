@@ -73,7 +73,9 @@ type AttendResponse struct {
 	//
 	//	*AttendResponse_Renamed
 	//	*AttendResponse_Deleted
-	Change        isAttendResponse_Change `protobuf_oneof:"change"`
+	Change isAttendResponse_Change `protobuf_oneof:"change"`
+	// Permanent default profile name, set when deleted is true.
+	Fallback      string `protobuf:"bytes,3,opt,name=fallback,proto3" json:"fallback,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -131,6 +133,13 @@ func (x *AttendResponse) GetDeleted() bool {
 		}
 	}
 	return false
+}
+
+func (x *AttendResponse) GetFallback() string {
+	if x != nil {
+		return x.Fallback
+	}
+	return ""
 }
 
 type isAttendResponse_Change interface {
@@ -549,9 +558,13 @@ type ListResponse struct {
 	// Deleted profile names whose cleanup did not finish, sorted by name.
 	Unfinished []*Unfinished `protobuf:"bytes,3,rep,name=unfinished,proto3" json:"unfinished,omitempty"`
 	// Installation that answered, so a client connected to several servers can tell them apart.
-	InstallId     string `protobuf:"bytes,4,opt,name=install_id,json=installId,proto3" json:"install_id,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	InstallId string `protobuf:"bytes,4,opt,name=install_id,json=installId,proto3" json:"install_id,omitempty"`
+	// Permanent default profile name.
+	DefaultProfile string `protobuf:"bytes,5,opt,name=default_profile,json=defaultProfile,proto3" json:"default_profile,omitempty"`
+	// Sticky opening profile name, or the default profile when no profile is sticky.
+	OpeningProfile string `protobuf:"bytes,6,opt,name=opening_profile,json=openingProfile,proto3" json:"opening_profile,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *ListResponse) Reset() {
@@ -608,6 +621,20 @@ func (x *ListResponse) GetUnfinished() []*Unfinished {
 func (x *ListResponse) GetInstallId() string {
 	if x != nil {
 		return x.InstallId
+	}
+	return ""
+}
+
+func (x *ListResponse) GetDefaultProfile() string {
+	if x != nil {
+		return x.DefaultProfile
+	}
+	return ""
+}
+
+func (x *ListResponse) GetOpeningProfile() string {
+	if x != nil {
+		return x.OpeningProfile
 	}
 	return ""
 }
@@ -3968,10 +3995,11 @@ const file_icebath_profile_v1_profile_proto_rawDesc = "" +
 	"\n" +
 	" icebath/profile/v1/profile.proto\x12\x12icebath.profile.v1\")\n" +
 	"\rAttendRequest\x12\x18\n" +
-	"\aprofile\x18\x01 \x01(\tR\aprofile\"R\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\"n\n" +
 	"\x0eAttendResponse\x12\x1a\n" +
 	"\arenamed\x18\x01 \x01(\tH\x00R\arenamed\x12\x1a\n" +
-	"\adeleted\x18\x02 \x01(\bH\x00R\adeletedB\b\n" +
+	"\adeleted\x18\x02 \x01(\bH\x00R\adeleted\x12\x1a\n" +
+	"\bfallback\x18\x03 \x01(\tR\bfallbackB\b\n" +
 	"\x06change\"\x93\t\n" +
 	"\aProfile\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x16\n" +
@@ -4018,7 +4046,7 @@ const file_icebath_profile_v1_profile_proto_rawDesc = "" +
 	"\n" +
 	"Unfinished\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1c\n" +
-	"\tunsettled\x18\x02 \x03(\tR\tunsettled\"\xbe\x01\n" +
+	"\tunsettled\x18\x02 \x03(\tR\tunsettled\"\x90\x02\n" +
 	"\fListResponse\x127\n" +
 	"\bprofiles\x18\x01 \x03(\v2\x1b.icebath.profile.v1.ProfileR\bprofiles\x12\x16\n" +
 	"\x06active\x18\x02 \x01(\tR\x06active\x12>\n" +
@@ -4026,7 +4054,9 @@ const file_icebath_profile_v1_profile_proto_rawDesc = "" +
 	"unfinished\x18\x03 \x03(\v2\x1e.icebath.profile.v1.UnfinishedR\n" +
 	"unfinished\x12\x1d\n" +
 	"\n" +
-	"install_id\x18\x04 \x01(\tR\tinstallId\"!\n" +
+	"install_id\x18\x04 \x01(\tR\tinstallId\x12'\n" +
+	"\x0fdefault_profile\x18\x05 \x01(\tR\x0edefaultProfile\x12'\n" +
+	"\x0fopening_profile\x18\x06 \x01(\tR\x0eopeningProfile\"!\n" +
 	"\vShowRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\"E\n" +
 	"\fShowResponse\x125\n" +

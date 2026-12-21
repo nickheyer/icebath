@@ -11,6 +11,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/gateway/access"
 	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 	"github.com/nickheyer/icebath/v2/internal/slash"
+	"github.com/nickheyer/icebath/v2/internal/surface"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -24,19 +25,20 @@ func Register(registry *slash.Slash, gw *gateway.Gateway) {
 
 func (c commands) Commands(*config.Config) []slash.Command {
 	return []slash.Command{
-		{Name: "handoff", Usage: "<app>", Help: "Continue this session in a chat app's home chat", Run: c.handoff, Values: c.apps},
-		{Name: "resume", Aliases: []string{"sessions"}, Usage: "[number|title|all]",
-			Help: "List or switch to earlier sessions in the current chat", Run: c.resume, Values: c.sessions},
-		{Name: "voice", Usage: "[on|off|tts|status|join|leave]", Help: "Manage voice replies or room membership in a chat app",
-			Run: c.voice},
+		{Name: "handoff", Usage: "<app>", Help: "Continue this session in a chat app's home chat", Run: c.handoff, Values: c.apps,
+			Busy: slash.BusyIdle},
+		// A client or the command line lists and opens sessions before it has one, so the command runs without a session.
+		{Name: "resume", Aliases: []string{"sessions", "switch", "session"}, Usage: "[number|title|id|all]",
+			Help: "List earlier sessions or switch to one", Run: c.resume, Values: c.sessions, UiAction: slash.OpenView("resume"),
+			Sessionless: true},
 		{Name: "sethome", Help: "Set the current chat as the home chat for this app", Run: c.sethome},
-		{Name: "verbose", Help: "Cycle tool progress verbosity in a chat app", Run: c.verbose, Gate: gatewayconfig.ProgressCommand},
 		{Name: "footer", Usage: "[on|off|status]", Help: "Toggle model and context usage footers on replies in a chat app",
 			Run: c.footer},
 		{Name: "mute", Usage: "[30m|2h|1d|off|status]",
 			Help: "Mute or unmute this chat: messages are ignored without a reply while slash commands still work", Run: c.mute},
 		{Name: "platforms", Aliases: []string{"platform"}, Usage: "[list | pause <app> | resume <app>]",
-			Help: "List chat app connections, or pause or resume reconnecting a failed one", Run: c.platforms, Values: c.apps},
+			Help: "List chat app connections, or pause or resume reconnecting a failed one", Run: c.platforms, Values: c.apps,
+			Sessionless: true},
 		{Name: "restart", Usage: "[now|cancel]", Help: "Restart the icebath server once work in progress finishes, at once with now, or " +
 			"cancel a waiting restart", Run: c.restart},
 		{Name: "branch", Aliases: []string{"fork"}, Usage: "[here] [title]", Steers: true,
@@ -50,7 +52,12 @@ func (c commands) Commands(*config.Config) []slash.Command {
 
 // branch posts its replies itself in a chat, because the chat may switch sessions.
 func (c commands) branch(ctx context.Context, call *slash.Call) (string, error) {
-	return c.gateway.Branch(ctx, call.Config, call.SessionID, call.Argument)
+	said, branch, err := c.gateway.Branch(ctx, call.Config, call.SessionID, call.Argument)
+	// A caller no chat is linked to stays on its session, so its client is told which session the branch is, to open it.
+	if err == nil && branch != "" {
+		call.Open(slash.OpenView("resume").WithArgument(branch))
+	}
+	return said, err
 }
 
 func (c commands) save(ctx context.Context, call *slash.Call) (string, error) {
@@ -133,20 +140,19 @@ func (c commands) sessions(ctx context.Context, ask slash.Ask) []slash.Value {
 
 // resume writes its response directly to the chat.
 func (c commands) resume(ctx context.Context, call *slash.Call) (string, error) {
+	// A client or the command line has no chat to switch. It gets the sessions listed, or the one it named for its client to open.
+	if surface.IsLocal(call.Platform) {
+		said, found, err := c.gateway.ResumeApart(ctx, call.Config, call.SessionID, call.Argument)
+		if err == nil && found != "" {
+			call.Open(slash.OpenView("resume").WithArgument(found))
+		}
+		return said, err
+	}
 	return "", c.gateway.Resume(ctx, call.Config, call.SessionID, call.Argument)
-}
-
-// voice writes its response directly to the chat.
-func (c commands) voice(ctx context.Context, call *slash.Call) (string, error) {
-	return "", c.gateway.Voice(ctx, call.Config, call.SessionID, call.Argument)
 }
 
 func (c commands) sethome(ctx context.Context, call *slash.Call) (string, error) {
 	return c.gateway.SetHome(ctx, call.Config, call.SessionID)
-}
-
-func (c commands) verbose(ctx context.Context, call *slash.Call) (string, error) {
-	return c.gateway.Verbose(ctx, call.Config, call.SessionID)
 }
 
 func (c commands) footer(ctx context.Context, call *slash.Call) (string, error) {

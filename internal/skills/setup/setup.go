@@ -23,14 +23,18 @@ func (blank) Steps(*config.Config) []setup.Step { return nil }
 // Blank opts the profile out of bundled skills so later syncs do not add them back, then syncs once so the essential skills, which
 // are always seeded, are in place.
 func (b blank) Blank(*config.Config) []setup.Blank {
-	return []setup.Blank{{Title: "Bundled skills", Said: "off except essential skills",
-		Apply: func(cfg *config.Config) error {
+	return []setup.Blank{{
+		ID:    "skills.bundled",
+		Title: "Bundled skills",
+		Said:  "off except essential skills",
+		Apply: func(ctx context.Context, cfg *config.Config) error {
 			scope := b.skills.Scope(cfg, "")
 			if _, _, err := scope.OptOut(true); err != nil {
 				return err
 			}
-			_, err := scope.Sync(context.Background())
+			_, err := scope.Sync(ctx)
 			return err
 		},
-		Holds: func(cfg *config.Config) bool { return fsx.Exists(b.skills.Scope(cfg, "").OptOutMarker()) }}}
+		Holds: func(cfg *config.Config) bool { return fsx.Exists(b.skills.Scope(cfg, "").OptOutMarker()) },
+	}}
 }

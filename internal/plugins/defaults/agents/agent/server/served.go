@@ -8,7 +8,6 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/server"
 	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1/agentv1connect"
-	"github.com/nickheyer/icebath/v2/pkg/pasted"
 )
 
 // Roster lists the profile's sessions that still have subagents or background commands running.
@@ -24,14 +23,9 @@ func (s *service) Roster(ctx context.Context, request *agentv1.RosterRequest) (*
 	return &agentv1.RosterResponse{Sessions: rows}, nil
 }
 
-// Command runs one slash command for a session the caller may write and returns what it came to.
+// Command runs one slash command (session-bound or sessionless) and returns its outcome and optional UI action.
 func (s *service) Command(ctx context.Context, request *agentv1.CommandRequest) (*agentv1.CommandResponse, error) {
-	r, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId())
-	if err != nil {
-		return nil, err
-	}
-	// A typed command carries text into a turn (/btw, /bg, /queue, /steer), so terminal paste debris goes as it does for Send.
-	return s.agent.Command(ctx, r, pasted.Sanitize(request.GetLine()), request.GetKnown(), request.GetSurface())
+	return s.agent.runCommand(ctx, request)
 }
 
 // Inject queues a message on a running session of the profile for a named sender. Agent.Inject checks that the caller may write it.
@@ -47,7 +41,7 @@ func (s *service) Inject(ctx context.Context, request *agentv1.InjectRequest) (*
 	return &agentv1.InjectResponse{Outcome: outcome, SessionId: session}, nil
 }
 
-// Methods lists the methods the profile's running extensions registered.
+// Methods lists the methods registered by the profile's enabled extensions, settling starting guests first.
 func (s *service) Methods(ctx context.Context, request *agentv1.MethodsRequest) (*agentv1.MethodsResponse, error) {
 	settings, err := server.Profile(ctx, s.agent.config, request.GetProfile())
 	if err != nil {
@@ -56,7 +50,8 @@ func (s *service) Methods(ctx context.Context, request *agentv1.MethodsRequest) 
 	if s.agent.contract.methods == nil {
 		return &agentv1.MethodsResponse{}, nil
 	}
-	return &agentv1.MethodsResponse{Methods: s.agent.contract.methods.Methods(settings)}, nil
+	s.agent.watchExtensionMethods()
+	return &agentv1.MethodsResponse{Methods: s.agent.contract.methods.Methods(ctx, settings)}, nil
 }
 
 // Call runs a method an extension registered. A call that names a session acts in it, so the caller must be allowed to write that
@@ -80,6 +75,7 @@ func (s *service) Call(ctx context.Context, request *agentv1.CallRequest) (*agen
 	if s.agent.contract.methods == nil {
 		return nil, connect.NewError(connect.CodeUnimplemented, "This server runs no extensions, so no extension method can be called.")
 	}
+	s.agent.watchExtensionMethods()
 	result, err := s.agent.contract.methods.Call(ctx, settings, request.GetExtension(), request.GetMethod(), session,
 		request.GetParams())
 	if err != nil {
@@ -98,6 +94,7 @@ func (s *service) Changes(ctx context.Context, request *agentv1.ChangesRequest, 
 		}
 		profile = named
 	}
+	s.agent.watchExtensionMethods()
 	return s.agent.FollowChanges(ctx, profile, request.GetTopics(), stream.Send)
 }
 

@@ -21,6 +21,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/sessions/fault"
+	"github.com/nickheyer/icebath/v2/internal/surface"
 	"github.com/nickheyer/icebath/v2/pkg/acp"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/lang"
@@ -579,14 +580,19 @@ func (e *editor) advertise(f *following) {
 		own = actions.EditorActions()
 	}
 	for _, command := range e.host.commands.Commands(e.cfg) {
-		// Restrict project-scoped commands to sessions working in that project, and leave out what the editor does itself.
-		if command.Name == "" || slices.Contains(command.Off, Source) || !command.Of(f.cwd) || slices.Contains(own, command.Name) {
+		// Restrict project-scoped and surface-disabled commands, and leave out actions handled by the editor.
+		if command.Name == "" || !command.Visible(e.cfg, surface.Client{Surface: Source}, f.cwd) || slices.Contains(own, command.Name) {
 			continue
 		}
 		one := acp.AvailableCommand{Name: command.Name, Description: strs.Filled(strings.TrimSpace(command.Help), command.Name)}
-		// Extract argument hint from the usage string after the command name.
-		if _, hint, takes := strings.Cut(strings.TrimSpace(command.Usage), " "); takes && strings.TrimSpace(hint) != "" {
-			one.Input = &acp.CommandInput{Hint: strings.TrimSpace(hint)}
+		// Set the input hint to command.Usage after removing any leading slash-command token.
+		hint := strings.TrimSpace(command.Usage)
+		if strings.HasPrefix(hint, "/") {
+			_, rest, _ := strings.Cut(hint, " ")
+			hint = strings.TrimSpace(rest)
+		}
+		if hint != "" {
+			one.Input = &acp.CommandInput{Hint: hint}
 		}
 		told.AvailableCommands = append(told.AvailableCommands, one)
 	}

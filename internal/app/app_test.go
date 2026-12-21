@@ -18,12 +18,14 @@ import (
 	appconfig "github.com/nickheyer/icebath/v2/internal/app/config"
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/launch"
+	"github.com/nickheyer/icebath/v2/pkg/calls"
 	appv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/app/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/app/v1/appv1connect"
 	configv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1/configv1connect"
 	"github.com/nickheyer/icebath/v2/pkg/harness"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
+	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 	"github.com/nickheyer/icebath/v2/pkg/ui/gfx"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
@@ -403,5 +405,113 @@ func TestAppRunPassesLaunchFolderToOptions(t *testing.T) {
 	}
 	if gotDir != wantDir {
 		t.Fatalf("options.Directory = %q, want %q", gotDir, wantDir)
+	}
+}
+
+type stubRemoteHost struct {
+	profile     string
+	resumeToken string
+	deviceMode  string
+	waitsSet    bool
+	restartSet  bool
+	reach       harness.Reach
+}
+
+func (h *stubRemoteHost) WindowID() string                                       { return "win-1" }
+func (h *stubRemoteHost) Profile() string                                        { return h.profile }
+func (h *stubRemoteHost) UseProfile(profile string)                              { h.profile = profile }
+func (h *stubRemoteHost) Language() string                                       { return "en" }
+func (h *stubRemoteHost) SetLanguage(string)                                     {}
+func (h *stubRemoteHost) Waits(func() time.Duration, func(*calls.TimedOut) bool) { h.waitsSet = true }
+func (h *stubRemoteHost) Restarting(func())                                      { h.restartSet = true }
+func (h *stubRemoteHost) Settle(context.Context, *connect.Client) error          { return nil }
+func (h *stubRemoteHost) RequestWait() time.Duration                             { return 5 * time.Second }
+func (h *stubRemoteHost) DeviceMode() string                                     { return h.deviceMode }
+func (h *stubRemoteHost) SetDeviceMode(mode string) error                        { h.deviceMode = mode; return nil }
+func (h *stubRemoteHost) ResumeToken() string                                    { return h.resumeToken }
+func (h *stubRemoteHost) Reach() harness.Reach                                   { return h.reach }
+
+type stubLocalHost struct {
+	stubRemoteHost
+	block       *harness.SwitchBlock
+	needsRejoin bool
+	shellEnv    []string
+}
+
+func (h *stubLocalHost) LocalClient() *connect.Client             { return nil }
+func (h *stubLocalHost) Backend(string) (string, error)           { return "", nil }
+func (h *stubLocalHost) SetBackend(string, string) error          { return nil }
+func (h *stubLocalHost) ShellEnv(string) []string                 { return h.shellEnv }
+func (h *stubLocalHost) NeedsRejoin(context.Context, string) bool { return h.needsRejoin }
+func (h *stubLocalHost) CheckSwitch(context.Context, string, string) (*harness.SwitchBlock, error) {
+	return h.block, nil
+}
+
+func TestSeatWiresRemoteHostLocalHostAndLocalDirs(t *testing.T) {
+	a := New()
+	remote := &stubRemoteHost{profile: "work", resumeToken: "tok-1", deviceMode: harness.DeviceAsk}
+	a.Seat(remote)
+	if !remote.waitsSet || !remote.restartSet {
+		t.Fatalf("Seat(remote) did not wire Waits (%v) and Restarting (%v)", remote.waitsSet, remote.restartSet)
+	}
+	if a.Offered() != remote {
+		t.Fatal("Seat(remote) did not wire DeviceControl")
+	}
+	if got := a.CheckSwitch(t.Context(), "work", "", "switch"); got != "" {
+		t.Fatalf("remote CheckSwitch = %q, want empty", got)
+	}
+	if env := a.shellEnv(); env != nil {
+		t.Fatalf("remote shellEnv = %v, want nil", env)
+	}
+
+	local := &stubLocalHost{
+		stubRemoteHost: stubRemoteHost{profile: "default", deviceMode: harness.DeviceOff},
+		block:          &harness.SwitchBlock{WorkingSessions: 1},
+		needsRejoin:    true,
+		shellEnv:       []string{"ICEBATH_PROFILE=default"},
+	}
+	a.Seat(local)
+	if got := a.CheckSwitch(t.Context(), "work", "", "switch"); !strings.Contains(got, "1 session is working") || !strings.Contains(got, "switch") {
+		t.Fatalf("local CheckSwitch = %q, want busy summary", got)
+	}
+	if got := a.shellEnv(); !reflect.DeepEqual(got, []string{"ICEBATH_PROFILE=default"}) {
+		t.Fatalf("local shellEnv = %v", got)
+	}
+	if a.connecting == nil || !a.connecting(t.Context(), "work") {
+		t.Fatal("Seat(local) did not wire NeedsRejoin")
+	}
+
+	root := t.TempDir()
+	activeProfile := "alpha"
+	a.SetLocalDirs(root, func(name string) string {
+		return filepath.Join(root, "profiles", name)
+	}, func() string { return activeProfile })
+	// Mutate activeProfile after SetLocalDirs to verify startupProfile is evaluated dynamically rather than snapshotted.
+	activeProfile = "beta"
+	if got := a.frameLog(); !strings.Contains(got, filepath.Join("profiles", "beta", "logs", "frames_")) {
+		t.Fatalf("frameLog() = %q, want path under profiles/beta/logs", got)
+	}
+}
+
+type tipsClientStub struct {
+	appv1connect.AppServiceClient
+	gotSurface string
+}
+
+func (c *tipsClientStub) Tips(_ context.Context, req *appv1.TipsRequest) (*appv1.TipsResponse, error) {
+	c.gotSurface = req.GetSurface()
+	return &appv1.TipsResponse{}, nil
+}
+
+func TestLoadTipsRequestsTUISurface(t *testing.T) {
+	stub := &tipsClientStub{}
+	kit := &tui.Kit{Env: &cards.Env{Ctx: t.Context()}}
+	cmd := loadTips(kit, stub, false)
+	if cmd == nil {
+		t.Fatal("loadTips returned nil command")
+	}
+	_ = cmd()
+	if stub.gotSurface != "tui" {
+		t.Fatalf("TipsRequest.Surface = %q, want %q", stub.gotSurface, "tui")
 	}
 }

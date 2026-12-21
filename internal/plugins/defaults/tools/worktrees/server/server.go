@@ -151,16 +151,32 @@ func (s *service) List(ctx context.Context, request *worktreesv1.ListRequest) (*
 	if _, err := s.localProfile(ctx, ""); err != nil {
 		return nil, err
 	}
-	response := &worktreesv1.ListResponse{Repo: s.roots.of(ctx, request.GetDirectory())}
-	if response.Repo == "" {
-		return response, nil
+	repo := s.roots.of(ctx, request.GetDirectory())
+	return &worktreesv1.ListResponse{Repo: repo, Lines: listed(ctx, repo)}, nil
+}
+
+// listed returns the git worktrees of repo, one a line as git lists them, or nil when repo is empty or cannot be listed.
+func listed(ctx context.Context, repo string) []string {
+	var lines []string
+	if repo == "" {
+		return nil
 	}
-	if listing, ok := git.Output(ctx, response.Repo, nil, 10*time.Second, "worktree", "list"); ok {
+	if listing, ok := git.Output(ctx, repo, nil, 10*time.Second, "worktree", "list"); ok {
 		for line := range strings.Lines(listing) {
-			response.Lines = append(response.Lines, strings.TrimRight(line, "\r\n"))
+			lines = append(lines, strings.TrimRight(line, "\r\n"))
 		}
 	}
-	return response, nil
+	return lines
+}
+
+// Listed returns the repository dir is in and its git worktrees, one a line, for cfg's profile, after the checks every worktree verb
+// makes: the caller is on this computer and the profile is not hosted. The repository is empty when dir is in none.
+func Listed(ctx context.Context, cfg *config.Config, dir string) (string, []string, error) {
+	if err := guardLocal(ctx, cfg); err != nil {
+		return "", nil, err
+	}
+	repo := git.Root(ctx, dir, nil)
+	return repo, listed(ctx, repo), nil
 }
 
 // olderThan validates that an optional age threshold is non-negative.

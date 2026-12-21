@@ -44,7 +44,7 @@ func Register(host *slash.Slash, t *tools.Tools) {
 }
 
 func (f filler) Commands(*config.Config) []slash.Command {
-	return []slash.Command{{Name: command, Usage: usage, Help: "List, search, and turn the agent's tools on or off", Run: f.run}}
+	return []slash.Command{{Name: command, UiAction: slash.OpenView(command), Usage: usage, Help: "List, search, and turn the agent's tools on or off", Run: f.run}}
 }
 
 // run dispatches /tools to the verb its first word names, showing the session's tools when there is none.
@@ -364,7 +364,7 @@ func (f filler) Fill(_ context.Context, ask slash.Ask) ([]slash.Value, bool) {
 		out = append(sets, each...)
 	case "group":
 		for _, standing := range f.tools.Standings(ask.Config) {
-			if !standing.Group.Elsewhere {
+			if !standing.Group.External() {
 				out = append(out, slash.Value{Text: standing.Group.Title, About: standing.State})
 			}
 		}

@@ -105,6 +105,10 @@ type Agent interface {
 	Continue(ctx context.Context, sessionID string) (string, error)
 	// RenewSession ends the session and starts the one that replaces it in the same folder.
 	RenewSession(ctx context.Context, sessionID, title string) (string, error)
+	// Goals lists standing goals for profile, or all past and active goals when all is true.
+	Goals(ctx context.Context, profile string, all bool) ([]*agentv1.Goal, error)
+	// Battery reports battery status for the server host machine.
+	Battery() *agentv1.BatteryResponse
 	// Recalled returns the messages a person sent in the session, newest first, when the session belongs to cfg's profile.
 	Recalled(ctx context.Context, cfg *config.Config, sessionID string) []string
 	// Quicks returns user-defined quick commands for the profile.
@@ -138,8 +142,12 @@ func (r recalls) Recall(ctx context.Context, cfg *config.Config, session string)
 	return r.agent.Recalled(ctx, cfg, session)
 }
 
-func Register(registry *slash.Registry, agent Agent) {
+// Register adds the agent's commands to registry. chat answers /verbose sent from a chat app.
+func Register(registry *slash.Registry, agent Agent, chat ChatVerbose) {
 	registry.Register(commands{registry: registry, agent: agent})
+	registry.Register(displayCommands{agent: agent, chat: chat})
+	registry.Register(viewCommands{agent: agent})
+	registry.Register(clientCommands{})
 	registry.Register(quicks{agent: agent})
 	registry.Register(recalls{agent: agent})
 	// Register path argument completion across all slash commands (values.go).
@@ -148,40 +156,43 @@ func Register(registry *slash.Registry, agent Agent) {
 
 func (c commands) Commands(*config.Config) []slash.Command {
 	return []slash.Command{
-		{Name: "help", Usage: "[skills|filter]", Help: "List the commands, or only the matching ones", Run: c.help},
-		{Name: "title", Usage: "[title]", Help: "Show or set the title of the session", Run: c.title},
+		{Name: "help", Usage: "[skills|filter]", Help: "List the commands, or only the matching ones", Run: c.help,
+			Sessionless: true, ReadOnly: true},
+		{Name: "title", Aliases: []string{"rename"}, Usage: "[title]", Help: "Show or set the title of the session", Run: c.title},
 		{Name: "retry", Help: "Send your last message again for a new reply", Run: c.retry, Steers: true, Busy: slash.BusyIdle},
 		{Name: "undo", Usage: "[n]", Help: "Take back your last n messages and their replies", Run: c.undo, Steers: true, Busy: slash.BusyIdle},
 		{Name: "approve", Usage: "[session|always] [all]", Help: "Approve the pending risky command", Run: c.approve, Steers: true},
 		{Name: "deny", Usage: "[all] [reason]", Help: "Deny the pending risky command", Run: c.deny, Steers: true},
 		{Name: "yolo", Help: "Skip approvals in this session, or ask again", Run: c.yolo},
-		{Name: "status", Help: "Show the state of this session (/system shows the full install)", Run: c.status},
+		{Name: "status", Help: "Show the state of this session (/system shows the full install)", Run: c.status, ReadOnly: true},
 		{Name: "reasoning", Usage: ReasoningUsage, Help: "Set reasoning effort for this session or for this model globally",
 			Run: c.reasoning, Values: c.efforts},
 		{Name: "approvals", Usage: ApprovalsUsage,
-			Help: "Choose when the agent asks before risky commands, for the profile or just this session", Run: c.approvals},
+			Help: "Choose when the agent asks before risky commands, for the profile or just this session", Run: c.approvals,
+			UiAction: slash.OpenView("approvals")},
 		{Name: "diff", Usage: "[staged|all|session] [--stat] [path...]",
-			Help: "Show git changes in this directory", Run: c.diff},
-		{Name: "version", Aliases: []string{"v"}, Help: "Show the icebath version", Run: c.version},
-		{Name: "profile", Usage: "[profile]", Help: "Show or switch this session's profile", Run: c.profile},
-		{Name: "model", Usage: ModelUsage, Help: "Switch this session's model", Run: c.model, Values: c.models},
+			Help: "Show git changes in this directory", Run: c.diff, ReadOnly: true},
+		{Name: "version", Aliases: []string{"v"}, Help: "Show the icebath version", Run: c.version, Sessionless: true, ReadOnly: true},
+		{Name: "profile", Usage: "[profile]", Help: "Show or switch this session's profile", Run: c.profile, Busy: slash.BusyIdle},
+		{Name: "model", Usage: ModelUsage, Help: "Switch this session's model", Run: c.model, Values: c.models,
+			UiAction: slash.OpenView("model")},
 		{Name: "personality", Usage: "[name|none]", Help: "Choose the agent's personality", Run: c.personality,
 			Values: personalities},
 		{Name: "usage", Usage: "[reset [--force]]", Help: "Show tokens used and your account's limits", Run: c.usage},
 		{Name: "compress", Aliases: []string{"compact"}, Usage: "[here [N] | focus topic] [--preview] [--aggressive]",
 			Help: "Summarize older messages to free context", Run: c.compress},
 		{Name: "context", Aliases: []string{"ctx"}, Usage: "[all]",
-			Help: "Show what fills the model's context window", Run: c.context},
+			Help: "Show what fills the model's context window", Run: c.context, ReadOnly: true},
 		{Name: "agents", Aliases: []string{"tasks"}, Usage: "[pause|resume|status]",
-			Help: "Show running subagents, or pause new ones", Run: c.agents},
+			Help: "Show running subagents, or pause new ones", Run: c.agents, UiAction: slash.OpenView("agents")},
 		{Name: "delegation", Usage: DelegationUsage, Help: "Choose where subagents run", Run: c.delegation, Values: c.places},
 		{Name: "review", Usage: "[instructions]", Help: "Have a subagent review the work just discussed", Run: c.review},
 		{Name: "steer", Aliases: []string{"s"}, Usage: "<message>", Help: "Steer the agent and its subagents at their next step", Run: c.steer},
 		{Name: "busy", Usage: BusyUsage, Help: "Choose what Enter does while the agent is replying", Run: c.busy},
 		{Name: "queue", Aliases: []string{"q"}, Usage: QueueUsage, Help: "Queue a message for after the current reply, or manage queued messages",
-			Run: c.queue, Steers: true},
+			Run: c.queue, Steers: true, UiAction: slash.OpenView("queue")},
 		{Name: "goal", Usage: GoalUsage, Help: "Set a persistent goal that runs until verified complete", Run: c.goal,
-			Forms: goalForms()},
+			Forms: goalForms(), UiAction: slash.OpenView("goals")},
 		{Name: "subgoal", Usage: SubgoalUsage, Help: "Add or manage extra criteria on the active goal", Run: c.subgoal},
 		{Name: "continue", Help: "Resume a reply interrupted when icebath stopped", Run: c.continueCut},
 		{Name: "moa", Usage: MoaUsage, Help: "Send a message through a mixture of agents", Run: c.moa},
@@ -189,7 +200,7 @@ func (c commands) Commands(*config.Config) []slash.Command {
 			Run: c.background, Steers: true},
 		{Name: "fast", Usage: FastUsage, Help: "Request faster response tier (at higher cost) in this session", Run: c.fast},
 		{Name: "fallbacks", Usage: FallbacksUsage, Help: "Check that each fallback model is set up, and with --live that it answers",
-			Run: c.fallbacks},
+			Run: c.fallbacks, ReadOnly: true},
 		{Name: "btw", Usage: "<question>", Help: "Ask a side question about the session without interrupting it", Run: c.btw,
 			Steers: true},
 		{Name: "reload", Usage: ReloadUsage, Help: "Show the variables loaded from the profile .env, or reload what you name, such as mcp or skills",
@@ -437,8 +448,8 @@ func (c commands) help(_ context.Context, call *slash.Call) (string, error) {
 	}
 	listed := slices.Clone(call.Answered)
 	for _, command := range c.registry.Commands(call.Config) {
-		// Project-scoped commands only apply to sessions in that directory.
-		if !own(command.Name) && command.Of(call.Cwd) {
+		// Only the commands this caller is offered are listed, by the rule that decides what it can run.
+		if !own(command.Name) && command.Visible(call.Config, call.Caller(), call.Cwd) {
 			command.Aliases = slices.DeleteFunc(slices.Clone(command.Aliases), own)
 			listed = append(listed, command)
 		}

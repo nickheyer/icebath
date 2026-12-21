@@ -33,6 +33,17 @@ func (s *service) Mount(services *connect.Server) {
 	bitwardenv1connect.RegisterBitwardenServiceHandler(services, s)
 }
 
+// Guards keeps to the user what writing the Bitwarden settings and keys file through ConfigService keeps to the user: setting it up,
+// which turns it on and chooses the project and the server the access token is sent to, and saving an access token. An agent process
+// never calls them, and a program nothing shows to be the user's waits for the user's word.
+func (s *service) Guards() map[string]string {
+	return map[string]string{
+		bitwardenv1connect.BitwardenServiceSetupProcedure:     server.CanLower,
+		bitwardenv1connect.BitwardenServiceSaveTokenProcedure: server.CanLower,
+		bitwardenv1connect.BitwardenServiceTokenProcedure:     server.CanLower,
+	}
+}
+
 // Error message returned when an access token is missing from both the request and saved config.
 const needsToken = "Bitwarden requires an access token. Create a token in the Bitwarden web app under Secrets Manager › Machine accounts › Access tokens."
 

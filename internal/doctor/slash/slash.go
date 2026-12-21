@@ -17,7 +17,7 @@ func Register(registry *slash.Slash, verbs *doctorserver.Verbs) {
 }
 
 func (c commands) Commands(*config.Config) []slash.Command {
-	return []slash.Command{{Name: "doctor", Usage: doctorserver.Usage,
+	return []slash.Command{{Name: "doctor", UiAction: slash.OpenView("doctor"), Usage: doctorserver.Usage,
 		Help: "Diagnose this icebath installation and apply supported repairs", Run: c.doctor}}
 }
 

@@ -35,7 +35,7 @@ func Register(cfg *config.Config, services *generation.Generation) {
 				Default: "", Picks: PickPet, Slash: "pet"},
 			{Key: Drawing, Title: "Rendering", About: "How the terminal draws the pet.",
 				Help: "Automatic uses the best method the terminal supports.", Default: pictures.Auto, Slash: "pet",
-				Options: config.Options(
+				Clients: []string{config.ClientTUI}, Options: config.Options(
 					config.Option{Value: pictures.Auto, Title: "Automatic", About: "Best supported graphics protocol"},
 					config.Option{Value: pictures.Kitty, Title: "Kitty graphics", About: "Images in kitty, Ghostty, WezTerm, and Konsole"},
 					config.Option{Value: pictures.ITerm, Title: "iTerm2 images", About: "Images in iTerm2, WezTerm, and VS Code"},
@@ -47,7 +47,7 @@ func Register(cfg *config.Config, services *generation.Generation) {
 				Counts: "times", Least: config.Num(pet.MinScale), Most: config.Num(pet.MaxScale), Slash: "pet"},
 			{Key: Width, Title: "Text width", About: "Pet width in terminal columns when using text blocks.",
 				Help: "Leave empty to calculate width from Size.", Default: 0, Empty: true, Counts: "columns", Least: config.Num(1),
-				Most: config.Num(pet.MostCols), Advanced: true},
+				Most: config.Num(pet.MostCols), Advanced: true, Clients: []string{config.ClientTUI}},
 			{Key: Sleep, Title: "Sleep delay", About: "Put the pet to sleep after this much inactivity.",
 				Help: "Pauses animation and rendering until activity resumes.", Default: DefaultSleep, Unit: time.Minute,
 				Empty: true, Min: config.Bound(time.Minute), Advanced: true},

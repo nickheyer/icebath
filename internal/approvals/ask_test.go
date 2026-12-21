@@ -2,11 +2,16 @@ package approvals
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/hooks"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 )
 
@@ -340,4 +345,296 @@ func TestSettleHooksRunOnceWithWhyTheWaitEnded(t *testing.T) {
 			}
 		})
 	}
+}
+
+type approvalHookRecorder struct {
+	mu       sync.Mutex
+	humanOut []string
+	approved []hooks.Approved
+}
+
+func (r *approvalHookRecorder) Hooks(*config.Config) []hooks.Hook {
+	return []hooks.Hook{
+		{
+			Point: hooks.HumanInputResolved,
+			Name:  "test-approval-human-resolved",
+			Run: func(_ context.Context, ev hooks.Event) (*hooks.Result, error) {
+				if answered, ok := ev.(hooks.HumanAnswered); ok {
+					r.mu.Lock()
+					r.humanOut = append(r.humanOut, answered.Outcome)
+					r.mu.Unlock()
+				}
+				return nil, nil
+			},
+		},
+		{
+			Point: hooks.PostApprovalResponse,
+			Name:  "test-approval-post-response",
+			Run: func(_ context.Context, ev hooks.Event) (*hooks.Result, error) {
+				if approved, ok := ev.(hooks.Approved); ok {
+					r.mu.Lock()
+					r.approved = append(r.approved, approved)
+					r.mu.Unlock()
+				}
+				return nil, nil
+			},
+		},
+	}
+}
+
+type coalescedHook struct {
+	seen chan struct{}
+}
+
+func (c coalescedHook) Hooks(*config.Config) []hooks.Hook {
+	return []hooks.Hook{{
+		Point: hooks.PreApprovalRequest,
+		Name:  "test-approval-coalesced",
+		Run: func(_ context.Context, ev hooks.Event) (*hooks.Result, error) {
+			if asked, ok := ev.(hooks.Approval); ok && asked.Coalesced {
+				select {
+				case c.seen <- struct{}{}:
+				default:
+				}
+			}
+			return nil, nil
+		},
+	}}
+}
+
+type fakeTransportRegistrant struct {
+	transport Transport
+}
+
+func (f fakeTransportRegistrant) Transports() []Transport {
+	return []Transport{f.transport}
+}
+
+// Verify that WatchDeliverable fails closed immediately with SettledUndelivered hooks and preserves lock order.
+func TestWatchDeliverableFailsClosedAndPreservesLockOrder(t *testing.T) {
+	ctx := context.Background()
+	a, cfg := gateProfile(t, "")
+	rec := &approvalHookRecorder{}
+	h := hooks.New(cfg)
+	h.Register(rec)
+	a.hooks = h
+
+	notified := 0
+	a.Watch("s", func() { notified++ })
+	a.WatchDeliverable("s", func() bool {
+		// Re-entering Approvals verifies deliverable checks run after releasing a.mu.
+		_ = a.Pending("s")
+		return false
+	})
+
+	c := Context{Session: "s", Config: cfg, Source: "tui"}
+	if !a.present(c) {
+		t.Fatal("present(c) = false, want true so local sessions fail closed rather than auto-approving")
+	}
+
+	gate := tools.Gate{Key: "risky", Target: "deploy"}
+	refusal := gateRefused(t, a.Gate(ctx, c, gate), SettledUndelivered, "no connected client handles approval prompts")
+	if refusal.Summary != "Could not deliver the approval prompt, so the action did not run." {
+		t.Fatalf("unexpected refusal summary: %q", refusal.Summary)
+	}
+	if notified != 0 || a.Blocked() != 0 {
+		t.Fatalf("undeliverable prompt enqueued: notified=%d blocked=%d", notified, a.Blocked())
+	}
+	if !slices.Equal(rec.humanOut, []string{SettledUndelivered}) {
+		t.Fatalf("HumanAnswered outcomes = %v, want [%s]", rec.humanOut, SettledUndelivered)
+	}
+	if len(rec.approved) != 1 || rec.approved[0].Choice != SettledUndelivered || rec.approved[0].Cancelled != undeliveredCause {
+		t.Fatalf("Approved hooks = %+v, want choice=%q cancelled=%q", rec.approved, SettledUndelivered, undeliveredCause)
+	}
+
+	// Continue preserves deliverable when next lacks a check, and keeps an explicit check on next.
+	a.Continue("s", "next", "compacted")
+	if a.deliverable("next") {
+		t.Fatal("Continue dropped deliverable check")
+	}
+	if !a.deliverable("s") {
+		t.Fatal("Continue left deliverable check on previous session")
+	}
+	a.WatchDeliverable("explicit", func() bool { return true })
+	a.Continue("next", "explicit", "compacted")
+	if !a.deliverable("explicit") {
+		t.Fatal("Continue overwrote explicit deliverable check on next session")
+	}
+
+	// Unwatch clears deliverable.
+	a.WatchDeliverable("gone", func() bool { return false })
+	if a.deliverable("gone") {
+		t.Fatal("deliverable(gone) = true before Unwatch")
+	}
+	a.Unwatch("gone", "closed")
+	if !a.deliverable("gone") {
+		t.Fatal("Unwatch did not clear deliverable check")
+	}
+}
+
+// Verify that WithdrawUndeliverable cancels already-queued prompts and coalesced followers with SettledUndelivered.
+func TestWithdrawUndeliverableCancelsPendingPrompts(t *testing.T) {
+	ctx := context.Background()
+	a, cfg := gateProfile(t, "")
+	coalesced := make(chan struct{}, 1)
+	h := hooks.New(cfg)
+	h.Register(coalescedHook{seen: coalesced})
+	a.hooks = h
+
+	var canDeliver atomic.Bool
+	canDeliver.Store(true)
+
+	queued := make(chan string, 1)
+	var settled, observed []string
+	var hookMu sync.Mutex
+	a.Watch("s", func() {
+		for _, p := range a.Pending("s") {
+			a.Settle("s", p.ID, func(reason string) {
+				hookMu.Lock()
+				settled = append(settled, reason)
+				hookMu.Unlock()
+			})
+			a.ObserveSettle("s", p.ID, func(reason string) {
+				hookMu.Lock()
+				observed = append(observed, reason)
+				hookMu.Unlock()
+			})
+			select {
+			case queued <- p.ID:
+			default:
+			}
+		}
+	})
+	a.WatchDeliverable("s", func() bool {
+		_ = a.Pending("s")
+		return canDeliver.Load()
+	})
+
+	gate := tools.Gate{Key: "risky", Target: "deploy"}
+	c := Context{Session: "s", Config: cfg, Source: "tui"}
+	leaderErr := make(chan error, 1)
+	go func() {
+		leaderErr <- a.Gate(ctx, c, gate)
+	}()
+
+	var promptID string
+	select {
+	case promptID = <-queued:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for leader prompt to enqueue")
+	}
+
+	// WithdrawUndeliverable is a no-op while deliverable remains true.
+	a.WithdrawUndeliverable("s")
+	if a.Blocked() != 1 || !a.Ack("s", promptID) {
+		t.Fatalf("WithdrawUndeliverable cancelled deliverable prompt: blocked=%d ack=%v", a.Blocked(), a.Ack("s", promptID))
+	}
+
+	// Before withdrawing, start a coalesced follower on the same prompt.
+	followerErr := make(chan error, 1)
+	go func() {
+		followerErr <- a.Gate(ctx, c, gate)
+	}()
+	select {
+	case <-coalesced:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for follower prompt to coalesce")
+	}
+
+	canDeliver.Store(false)
+	a.WithdrawUndeliverable("s")
+
+	for name, ch := range map[string]chan error{"leader": leaderErr, "follower": followerErr} {
+		select {
+		case err := <-ch:
+			gateRefused(t, err, SettledUndelivered, "no connected client handles approval prompts")
+		case <-time.After(2 * time.Second):
+			t.Fatalf("timed out waiting for %s after WithdrawUndeliverable", name)
+		}
+	}
+	if a.Blocked() != 0 {
+		t.Fatalf("Blocked() = %d after WithdrawUndeliverable, want 0", a.Blocked())
+	}
+	hookMu.Lock()
+	gotSettled, gotObserved := slices.Clone(settled), slices.Clone(observed)
+	hookMu.Unlock()
+	if !slices.Equal(gotSettled, []string{SettledUndelivered}) || !slices.Equal(gotObserved, []string{SettledUndelivered}) {
+		t.Fatalf("settled=%v observed=%v, want [%s]", gotSettled, gotObserved, SettledUndelivered)
+	}
+	var late string
+	if !a.ObserveSettle("s", promptID, func(reason string) { late = reason }) || late != SettledUndelivered {
+		t.Fatalf("late ObserveSettle gave %q, want %q", late, SettledUndelivered)
+	}
+}
+
+// Verify that TransportBeside uses only the external transport when the session cannot deliver approval prompts.
+func TestTransportBesideUsesTransportOnlyWhenSessionUndeliverable(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("approved", func(t *testing.T) {
+		a, cfg := gateProfile(t, "approvals:\n  transport: pager\n  transport_beside: true\n")
+		a.slots = make(chan struct{}, maxTransports)
+		calls := 0
+		a.Register(fakeTransportRegistrant{transport: Transport{
+			Name:  "pager",
+			Title: "Pager",
+			Present: func(_ context.Context, req Request) (Decision, error) {
+				calls++
+				return Decision{ID: req.ID, Digest: req.Digest, Choice: Once, By: "oncall"}, nil
+			},
+		}})
+		notified := 0
+		a.Watch("s", func() { notified++ })
+		a.WatchDeliverable("s", func() bool { return false })
+
+		v := a.Command(ctx, Context{Session: "s", Config: cfg, Source: "tui"}, "rm -rf build/", "", false)
+		if v.Refusal != nil || !v.User || !strings.Contains(v.Note, "Pager, answered by oncall") {
+			t.Fatalf("Command with undeliverable session and TransportBeside gave %+v", v)
+		}
+		if calls != 1 || notified != 0 || a.Blocked() != 0 {
+			t.Fatalf("calls=%d notified=%d blocked=%d, want 1/0/0", calls, notified, a.Blocked())
+		}
+	})
+
+	t.Run("denied", func(t *testing.T) {
+		a, cfg := gateProfile(t, "approvals:\n  transport: pager\n  transport_beside: true\n")
+		a.slots = make(chan struct{}, maxTransports)
+		a.Register(fakeTransportRegistrant{transport: Transport{
+			Name:  "pager",
+			Title: "Pager",
+			Present: func(_ context.Context, req Request) (Decision, error) {
+				return Decision{ID: req.ID, Digest: req.Digest, Choice: Deny, Reason: "not safe"}, nil
+			},
+		}})
+		notified := 0
+		a.Watch("s", func() { notified++ })
+		a.WatchDeliverable("s", func() bool { return false })
+
+		v := a.Command(ctx, Context{Session: "s", Config: cfg, Source: "tui"}, "rm -rf build/", "", false)
+		refusedWith(t, v, "denied", "selected approval transport", "not safe")
+		if notified != 0 || a.Blocked() != 0 {
+			t.Fatalf("notified=%d blocked=%d, want 0/0", notified, a.Blocked())
+		}
+	})
+
+	t.Run("fallback_fails_closed", func(t *testing.T) {
+		a, cfg := gateProfile(t, "approvals:\n  transport: pager\n  transport_beside: true\n  transport_fallback: builtin\n")
+		a.slots = make(chan struct{}, maxTransports)
+		a.Register(fakeTransportRegistrant{transport: Transport{
+			Name:  "pager",
+			Title: "Pager",
+			Present: func(context.Context, Request) (Decision, error) {
+				return Decision{}, errors.New("transport offline")
+			},
+		}})
+		notified := 0
+		a.Watch("s", func() { notified++ })
+		a.WatchDeliverable("s", func() bool { return false })
+
+		v := a.Command(ctx, Context{Session: "s", Config: cfg, Source: "tui"}, "rm -rf build/", "", false)
+		refusedWith(t, v, SettledUndelivered, "no connected client handles approval prompts")
+		if notified != 0 || a.Blocked() != 0 {
+			t.Fatalf("notified=%d blocked=%d, want 0/0", notified, a.Blocked())
+		}
+	})
 }

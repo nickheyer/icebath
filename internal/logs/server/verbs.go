@@ -41,8 +41,11 @@ type Verbs struct {
 type From struct {
 	// Config is the active profile's configuration.
 	Config *config.Config
-	// Here indicates the local terminal app, granting access to shared and profile logs.
+	// Here indicates one of icebath's own client apps, granting access to shared and profile logs.
 	Here bool
+	// Profiled confines a caller to the logs inside the profile folder, as a connection held to one profile is (server.Scoped), even
+	// from a client app: the shared logs hold the records of every profile.
+	Profiled bool
 	// Limited restricts remote non-admin users from reading logs.
 	Limited bool
 }
@@ -146,18 +149,19 @@ type reading struct {
 	parts []string
 }
 
-// read queries records from the target log, restricting remote callers to files inside the profile folder.
-func (v *Verbs) read(cfg *config.Config, asked Asked, here bool, count int) (reading, error) {
+// read queries records from the target log. Unless shared is set, which only a client app that reaches every profile has, it reads
+// only the files inside the profile folder.
+func (v *Verbs) read(cfg *config.Config, asked Asked, shared bool, count int) (reading, error) {
 	name := cmp.Or(strings.TrimSpace(asked.File), mainLog)
 	file, found := v.logs.Find(cfg, name)
 	if !found {
 		return reading{}, connect.NewError(connect.CodeNotFound, fmt.Sprintf("Log %s not found. Run /logs list to see logs for profile %s.",
 			strs.Typed(name), cfg.Profile()))
 	}
-	if !here {
+	if !shared {
 		if file, found = logs.Inside(cfg, file); !found {
-			return reading{}, connect.NewError(connect.CodePermissionDenied, fmt.Sprintf("%s is outside the profile folder and can only be "+
-				"read in the local terminal app.", file.Title))
+			return reading{}, connect.NewError(connect.CodePermissionDenied, fmt.Sprintf("%s is outside the profile folder and holds the "+
+				"records of every profile, so only an icebath client connected for every profile can read it.", file.Title))
 		}
 	}
 	filter, err := asked.filter()
@@ -208,14 +212,16 @@ func (v *Verbs) Run(_ context.Context, from From, line string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	// Only a client app that reaches every profile reads the shared logs beside the profile's own.
+	shared := from.Here && !from.Profiled
 	if asked.List {
-		return v.list(cfg, from.Here), nil
+		return v.list(cfg, shared), nil
 	}
 	count := hereLines
 	if !from.Here {
 		count = chatLines
 	}
-	read, err := v.read(cfg, asked, from.Here, count)
+	read, err := v.read(cfg, asked, shared, count)
 	if failure, ok := errors.AsType[*connect.Error](err); ok {
 		return "", errors.New(failure.Message())
 	}
@@ -226,7 +232,7 @@ func (v *Verbs) Run(_ context.Context, from From, line string) (string, error) {
 		// Component names come from source folders, so name the ones this log holds when the asked one matched nothing.
 		wide := asked
 		wide.Component = ""
-		if all, err := v.read(cfg, wide, from.Here, count); err == nil {
+		if all, err := v.read(cfg, wide, shared, count); err == nil {
 			for _, record := range all.records {
 				if record.Component != "" && !slices.Contains(read.parts, record.Component) {
 					read.parts = append(read.parts, record.Component)
@@ -290,12 +296,12 @@ func described(read reading) string {
 	return said
 }
 
-// list formats the profile's available logs with sizes and modification times.
-func (v *Verbs) list(cfg *config.Config, here bool) string {
+// list formats the profile's available logs with sizes and modification times, the shared logs only when shared is set.
+func (v *Verbs) list(cfg *config.Config, shared bool) string {
 	var out strings.Builder
 	out.WriteString("**" + cfg.Profile() + " logs**\n\n")
 	for _, file := range v.logs.Catalog(cfg) {
-		if !here {
+		if !shared {
 			var inside bool
 			if file, inside = logs.Inside(cfg, file); !inside {
 				continue

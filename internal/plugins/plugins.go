@@ -36,7 +36,6 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/projects"
 	"github.com/nickheyer/icebath/v2/internal/prompt"
 	"github.com/nickheyer/icebath/v2/internal/provider"
-	providercli "github.com/nickheyer/icebath/v2/internal/provider/cli"
 	"github.com/nickheyer/icebath/v2/internal/proxy"
 	"github.com/nickheyer/icebath/v2/internal/references"
 	"github.com/nickheyer/icebath/v2/internal/runner"
@@ -76,8 +75,6 @@ type Registries struct {
 	Profile *profile.Registry
 	// Model provider types available to profiles.
 	Provider *provider.Registry
-	// CLI provider sign-in handlers run by auth add.
-	SignIns *providercli.Registry
 	// HTTP clients for provider API formats.
 	Transport *transport.Registry
 	// Provider account credentials.
@@ -212,7 +209,6 @@ func New(
 	c *cli.CLI,
 	pr *profile.Profiles,
 	p *provider.Provider,
-	si *providercli.SignIns,
 	t *transport.Transport,
 	cr *credentials.Credentials,
 	m *models.Models,
@@ -272,7 +268,6 @@ func New(
 		CLI:            &c.Registry,
 		Profile:        &pr.Registry,
 		Provider:       &p.Registry,
-		SignIns:        &si.Registry,
 		Transport:      &t.Registry,
 		Credentials:    &cr.Registry,
 		Models:         &m.Registry,

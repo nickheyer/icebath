@@ -511,11 +511,13 @@ func Snapshot(repo, tree, reason string, maxMB float64) (*Archive, error) {
 		return nil, err
 	}
 	if fsx.IsFile(filepath.Join(gitDir, "index")) {
-		data, err := os.ReadFile(filepath.Join(gitDir, "index"))
+		// The copy keeps the time of the worktree's index, without which git would take a link changed to a target of the same length in
+		// the second the index recorded it for unchanged (git.Index); rehashRaw reads regular files again, but not links.
+		kept, err := git.ReadIndex(filepath.Join(gitDir, "index"))
 		if err != nil {
 			return nil, err
 		}
-		if err := os.WriteFile(index, data, 0o666); err != nil {
+		if err := kept.CopyTo(index); err != nil {
 			return nil, err
 		}
 	} else if _, err := archiveOK(ctx, tree, temp, 0, nil, "read-tree", head); err != nil {

@@ -103,12 +103,34 @@ type Registrant interface {
 	Catalog(cfg *config.Config) []Entry
 }
 
+// Sleeper is implemented by registrants that know of MCP servers installed for a profile that are not set up now, such as those an
+// extension brings while it is turned off, cannot load, or icebath runs in safe mode. Their tools are named after them again once they
+// are set up, so a name of one is no mistake while it sleeps.
+type Sleeper interface {
+	Dormant(cfg *config.Config) []string
+}
+
 type Registry struct {
 	registrants []Registrant
 }
 
 func (r *Registry) Register(registrant Registrant) {
 	r.registrants = append(r.registrants, registrant)
+}
+
+// Dormant returns the names of the MCP servers installed for cfg's profile that are not set up now, from every Sleeper registrant.
+func (r *Registry) Dormant(cfg *config.Config) []string {
+	var out []string
+	for _, registrant := range r.registrants {
+		if sleeper, ok := registrant.(Sleeper); ok {
+			for _, name := range sleeper.Dormant(cfg) {
+				if !slices.Contains(out, name) {
+					out = append(out, name)
+				}
+			}
+		}
+	}
+	return out
 }
 
 // Catalog returns all registered entries, including unavailable ones.

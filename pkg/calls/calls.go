@@ -8,7 +8,10 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/v1/extensionsv1connect"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1/agentv1connect"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1/sessionsv1connect"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/setup/v1/setupv1connect"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -101,10 +104,11 @@ var reads = []string{"List", "Get", "Show", "Status", "Read", "Search", "Overvie
 	"Archives", "Snapshots", "Checks", "Lost", "Notices", "Importers", "Importable", "Index", "Sheet", "Roster", "Messages", "Outputs",
 	"Output", "Notes", "Blueprints", "Catalogs", "Incidents", "Boards", "Tasks", "Task", "Jobs", "Job", "Servers", "Which",
 	"Capabilities", "State", "Log", "Peers", "Work", "Replica", "Methods", "Accounts", "Devices", "Deliveries", "Attempts", "Targets",
-	"Services", "Taps", "Bundles", "Modified", "Value", "Report", "Dump", "Insights", "Packs", "Widgets", "Skins", "Prefixes", "Complete",
+	"Services", "Taps", "Bundles", "Modified", "Value", "Report", "Dump", "Insights", "Packs", "Skins", "Prefixes", "Complete",
 	"Microphones", "Voice", "Size", "Channels", "Updates", "Env", "Imports", "Trees", "Goals", "Subagents", "Tail", "Chats", "Installed",
 	"Hatches", "Drawn", "Quote", "Changes", "Sources", "Thumbnail", "Player", "Calls", "Transcript", "Signed", "Pending", "Plan",
-	"ContextView", "Worktrees"}
+	"ContextView", "Worktrees", "Options", "Render", "Busy", "Aliases", "QuickCommands", "Personalities",
+	"SignInMethods", "PreviewBlank"}
 
 // opens lists the procedures that open a session, which a client sends again to the server that took its settings folder over after a
 // restart. Create and Branch carry a request id the server answers a repeated request by, and Get and Resolve only read.
@@ -208,6 +212,18 @@ var long = sync.OnceValue(func() map[string]bool {
 		for _, method := range methods {
 			out["/icebath."+service+"/"+method] = true
 		}
+	}
+	for _, procedure := range []string{
+		agentv1connect.AgentServiceCommandProcedure,
+		agentv1connect.AgentServiceCallProcedure,
+		extensionsv1connect.ExtensionServiceUpdateAllProcedure,
+		extensionsv1connect.ExtensionServiceShowPackProcedure,
+		extensionsv1connect.ExtensionServiceRemovePackProcedure,
+		extensionsv1connect.ExtensionServiceRefreshSignInProcedure,
+		setupv1connect.SetupServiceApplyBlankProcedure,
+		setupv1connect.SetupServiceResetProcedure,
+	} {
+		out[procedure] = true
 	}
 	return out
 })

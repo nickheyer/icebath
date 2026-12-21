@@ -2,11 +2,14 @@ package doctor
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/doctor"
 	"github.com/nickheyer/icebath/v2/internal/migrate"
+	"github.com/nickheyer/icebath/v2/internal/server"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -46,10 +49,18 @@ func (c checks) unfinished(ctx context.Context, cfg *config.Config) ([]doctor.Fi
 				landed++
 			}
 		}
-		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The " + imp.Title + " import was interrupted",
+		finding := doctor.Finding{Status: doctor.Warn, Text: "The " + imp.Title + " import was interrupted",
 			Detail: strs.Count(landed, "item") + " imported, " + imp.At.Local().Format(time.DateTime),
 			Fix:    "Run /migrate again " + imp.Source + " to import the rest, or /migrate undo " + imp.Source + " to revert.",
-			Key:    imp.ID, Repair: c.again(cfg, imp)})
+			Key:    imp.ID, Repair: c.again(cfg, imp)}
+		if imp.Place == "" {
+			// A pasted export is kept nowhere to read again (Migrate.Again refuses it): pasting it again imports the items it did not
+			// bring yet, so there is nothing for /doctor to repair here.
+			finding.Fix = "Paste the " + imp.Title + " export again with /migrate paste " + imp.Source + " or on the Migrate page to import " +
+				"the rest, or run /migrate undo " + imp.Source + " to revert."
+			finding.Repair = nil
+		}
+		out = append(out, finding)
 	}
 	if len(out) == 0 && len(record.Imports) > 0 {
 		out = append(out, doctor.Finding{Status: doctor.Good, Text: "All external agent imports completed"})
@@ -101,9 +112,24 @@ func counted(s migrate.Standing) string {
 	return strs.And(parts)
 }
 
-// Returns a repair function that re-imports imp.
+// Returns a repair function that re-imports imp for the callers MigrateService.Again and /migrate again serve, since /doctor fix runs
+// for whoever runs /doctor: one of icebath's own clients on the computer that runs icebath, connected for the whole settings folder
+// (server.Here), which re-reading the other app's files needs; never a chat sender (tools.AuthorOf), which can only list imports; and
+// only for a sender who may lower a protection (tools.GuardOf) and through CanLower, as importing adds tool servers, scheduled jobs,
+// hooks and keys to the profile.
 func (c checks) again(cfg *config.Config, imp migrate.Import) func(ctx context.Context) (string, error) {
 	return func(ctx context.Context) (string, error) {
+		switch {
+		case tools.AuthorOf(ctx) != (tools.Author{}) || !server.Here(ctx):
+			return "", errors.New("Re-importing " + imp.Title + " reads its files on the computer that runs icebath, so it is only done " +
+				"from an icebath client on that computer, connected for the whole settings folder.")
+		case tools.GuardOf(ctx) != "":
+			return "", errors.New("Re-importing " + imp.Title + " adds tool servers, scheduled jobs, hooks and keys to the profile, so it " +
+				"was not run. " + tools.GuardOf(ctx))
+		}
+		if err := server.Demand(ctx, server.CanLower, "Re-importing "+imp.Title); err != nil {
+			return "", err
+		}
 		result, err := c.migrate.Again(ctx, cfg, imp.Source, imp.Place, false, nil)
 		if err != nil {
 			return "", err

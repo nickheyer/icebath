@@ -66,6 +66,18 @@ type Carrier interface {
 	Carried() *Bundle
 }
 
+// Carrying returns a registrant that carries the catalogs bundled in files, a filesystem holding a locales folder.
+func Carrying(files fs.FS) Registrant {
+	return carrying{bundle: ReadBundle(files)}
+}
+
+type carrying struct {
+	bundle *Bundle
+}
+
+func (carrying) Packs(*config.Config) []Pack { return nil }
+func (c carrying) Carried() *Bundle          { return c.bundle }
+
 type Registry struct {
 	registrants []Registrant
 	// Parent Languages instance set upon registration.

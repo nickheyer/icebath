@@ -228,7 +228,7 @@ func (e Editors) Watch(ctx context.Context, session, editor string) (acp.Window,
 	if err != nil {
 		return nil, acp.Shown{}, err
 	}
-	if err := a.attach(r, editor); err != nil {
+	if err := a.attachOpening(r, editor); err != nil {
 		return nil, acp.Shown{}, err
 	}
 	// A session ended because its last editor left is live again with an editor in it (left.go).
@@ -244,9 +244,13 @@ func (e Editors) Watch(ctx context.Context, session, editor string) (acp.Window,
 	err = a.replayed(ctx, r, store, r.sessionID, func(messages []*sessionsv1.Message) {
 		shown = acp.Shown{Messages: messages, Writing: r.text.String(), Thinking: r.reasoning.String(), Busy: r.busy}
 		r.watchers[first.events] = first.behind
+		r.streamOpened()
 		questions = r.questions
 	})
 	if err != nil {
+		r.mu.Lock()
+		r.streamOpened()
+		r.mu.Unlock()
 		w.leave()
 		return nil, acp.Shown{}, err
 	}
@@ -338,7 +342,7 @@ func (w *window) move(next *run) error {
 	old := w.watched()
 	// The editor leaves the old run first, so the move never counts as one more session open in the editor.
 	a.detach(old, w.editor)
-	if err := a.attach(next, w.editor); err != nil {
+	if err := a.attachOpening(next, w.editor); err != nil {
 		if again := a.attach(old, w.editor); again != nil {
 			log.Debug().Str("session", old.sessionID()).Err(again).Msg("Could not put the editor back on the session it was leaving")
 		}
@@ -348,6 +352,7 @@ func (w *window) move(next *run) error {
 	state := a.state(next)
 	next.mu.Lock()
 	next.watchers[events] = behind
+	next.streamOpened()
 	behind.add(state)
 	next.mu.Unlock()
 	w.mu.Lock()

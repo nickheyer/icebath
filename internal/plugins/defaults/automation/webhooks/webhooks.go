@@ -8,6 +8,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/webhooks/monitoring"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/webhooks/security"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/webhooks/server"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/webhooks/slash"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/webhooks/status"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/webhooks/tools"
 )
@@ -25,7 +26,7 @@ func Register(registries *plugins.Registries) {
 	registerRunner(registries.Runner, hooks)
 	tools.Register(registries.Tools, hooks)
 	doctor.Register(registries.Doctor, hooks, registries.Runner.Host())
-	status.Register(registries.Status, hooks)
+	slash.Register(registries.Slash, status.Register(registries.Status, hooks))
 	security.Register(registries.Security, hooks)
 	monitoring.Register(registries.Monitoring, registries.Config, hooks)
 	registerBackup(registries.Backup)

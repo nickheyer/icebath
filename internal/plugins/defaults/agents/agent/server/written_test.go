@@ -31,6 +31,12 @@ func TestModelsAreToldAsWritten(t *testing.T) {
 	if !strings.Contains(said, "`${ICEBATH_TEST_DEFAULT_MODEL}`") || strings.Contains(said, "`a3`") {
 		t.Errorf("/status = %q", said)
 	}
+	// Opening the session binds it to the model the profile names now. /status only reads it, so it opens nothing.
+	_, done, err := agent.Bind(context.Background(), settings, id, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	done()
 	// Agent model and provider model list specified as env-var references.
 	if err := settings.Set(agentconfig.Model, "${ICEBATH_TEST_MAIN_MODEL}"); err != nil {
 		t.Fatal(err)

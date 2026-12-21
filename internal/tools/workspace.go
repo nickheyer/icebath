@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/surface"
 	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
@@ -125,16 +126,12 @@ func Worktree(path string) string {
 
 // Scheduled reports whether platform runs as a scheduled cron job without a user workspace.
 func Scheduled(platform string) bool {
-	return platform == "cron"
+	return surface.IsScheduled(platform)
 }
 
 // Unattended reports whether prompts on platform have no interactive user to answer them.
 func Unattended(platform string) bool {
-	switch platform {
-	case "webhook", "msgraph_webhook", "api_server", "kanban":
-		return true
-	}
-	return false
+	return surface.IsUnattended(platform)
 }
 
 // Vouches reports whether a session's working directory on platform reflects a user-selected workspace.

@@ -7,6 +7,7 @@
 package sessionsv1
 
 import (
+	v1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/tools/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
@@ -77,6 +78,59 @@ func (Role) EnumDescriptor() ([]byte, []int) {
 	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{0}
 }
 
+// Execution origin for a labeled tool.
+type ToolOrigin int32
+
+const (
+	ToolOrigin_TOOL_ORIGIN_UNSPECIFIED ToolOrigin = 0
+	ToolOrigin_TOOL_ORIGIN_BUILTIN     ToolOrigin = 1
+	ToolOrigin_TOOL_ORIGIN_MCP         ToolOrigin = 2
+	ToolOrigin_TOOL_ORIGIN_EXTENSION   ToolOrigin = 3
+)
+
+// Enum value maps for ToolOrigin.
+var (
+	ToolOrigin_name = map[int32]string{
+		0: "TOOL_ORIGIN_UNSPECIFIED",
+		1: "TOOL_ORIGIN_BUILTIN",
+		2: "TOOL_ORIGIN_MCP",
+		3: "TOOL_ORIGIN_EXTENSION",
+	}
+	ToolOrigin_value = map[string]int32{
+		"TOOL_ORIGIN_UNSPECIFIED": 0,
+		"TOOL_ORIGIN_BUILTIN":     1,
+		"TOOL_ORIGIN_MCP":         2,
+		"TOOL_ORIGIN_EXTENSION":   3,
+	}
+)
+
+func (x ToolOrigin) Enum() *ToolOrigin {
+	p := new(ToolOrigin)
+	*p = x
+	return p
+}
+
+func (x ToolOrigin) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (ToolOrigin) Descriptor() protoreflect.EnumDescriptor {
+	return file_icebath_sessions_v1_sessions_proto_enumTypes[1].Descriptor()
+}
+
+func (ToolOrigin) Type() protoreflect.EnumType {
+	return &file_icebath_sessions_v1_sessions_proto_enumTypes[1]
+}
+
+func (x ToolOrigin) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use ToolOrigin.Descriptor instead.
+func (ToolOrigin) EnumDescriptor() ([]byte, []int) {
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{1}
+}
+
 type Task int32
 
 const (
@@ -144,11 +198,11 @@ func (x Task) String() string {
 }
 
 func (Task) Descriptor() protoreflect.EnumDescriptor {
-	return file_icebath_sessions_v1_sessions_proto_enumTypes[1].Descriptor()
+	return file_icebath_sessions_v1_sessions_proto_enumTypes[2].Descriptor()
 }
 
 func (Task) Type() protoreflect.EnumType {
-	return &file_icebath_sessions_v1_sessions_proto_enumTypes[1]
+	return &file_icebath_sessions_v1_sessions_proto_enumTypes[2]
 }
 
 func (x Task) Number() protoreflect.EnumNumber {
@@ -157,7 +211,7 @@ func (x Task) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use Task.Descriptor instead.
 func (Task) EnumDescriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{1}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{2}
 }
 
 // Severity tone for maintenance output lines.
@@ -199,11 +253,11 @@ func (x Tone) String() string {
 }
 
 func (Tone) Descriptor() protoreflect.EnumDescriptor {
-	return file_icebath_sessions_v1_sessions_proto_enumTypes[2].Descriptor()
+	return file_icebath_sessions_v1_sessions_proto_enumTypes[3].Descriptor()
 }
 
 func (Tone) Type() protoreflect.EnumType {
-	return &file_icebath_sessions_v1_sessions_proto_enumTypes[2]
+	return &file_icebath_sessions_v1_sessions_proto_enumTypes[3]
 }
 
 func (x Tone) Number() protoreflect.EnumNumber {
@@ -212,7 +266,7 @@ func (x Tone) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use Tone.Descriptor instead.
 func (Tone) EnumDescriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{2}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{3}
 }
 
 // Token and cost metrics for a session.
@@ -1065,8 +1119,6 @@ func (x *ToolCall) GetLabels() []*ToolLabel {
 // Readable description of one tool call, so clients never parse tool names themselves.
 type ToolLabel struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Where the call runs: "connector", "mcp", or "tool".
-	Kind string `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`
 	// App, server, or tool title, and the action taken on it (empty when the title says it all).
 	App    string `protobuf:"bytes,2,opt,name=app,proto3" json:"app,omitempty"`
 	Action string `protobuf:"bytes,3,opt,name=action,proto3" json:"action,omitempty"`
@@ -1076,7 +1128,23 @@ type ToolLabel struct {
 	// Tool name as the model called it; empty for a bridged entry that named none.
 	Name string `protobuf:"bytes,6,opt,name=name,proto3" json:"name,omitempty"`
 	// Short preview of the arguments, such as a path or a query.
-	Preview       string `protobuf:"bytes,7,opt,name=preview,proto3" json:"preview,omitempty"`
+	Preview string `protobuf:"bytes,7,opt,name=preview,proto3" json:"preview,omitempty"`
+	// Execution origin for the call.
+	Origin ToolOrigin `protobuf:"varint,8,opt,name=origin,proto3,enum=icebath.sessions.v1.ToolOrigin" json:"origin,omitempty"`
+	// Semantic icon identifier for the call.
+	Icon v1.ToolIcon `protobuf:"varint,9,opt,name=icon,proto3,enum=icebath.tools.v1.ToolIcon" json:"icon,omitempty"`
+	// Short display badge text (such as an extension or server tag), or empty.
+	Badge string `protobuf:"bytes,10,opt,name=badge,proto3" json:"badge,omitempty"`
+	// Renderer family for the call.
+	ViewKind v1.ToolViewKind `protobuf:"varint,11,opt,name=view_kind,json=viewKind,proto3,enum=icebath.tools.v1.ToolViewKind" json:"view_kind,omitempty"`
+	// Renderer subtype or hint paired with view_kind, or empty.
+	ViewHint string `protobuf:"bytes,12,opt,name=view_hint,json=viewHint,proto3" json:"view_hint,omitempty"`
+	// Logical group label (such as the MCP server or extension name), or empty.
+	Group string `protobuf:"bytes,13,opt,name=group,proto3" json:"group,omitempty"`
+	// True if the call's result is the session's whole task list.
+	CarriesTasks bool `protobuf:"varint,14,opt,name=carries_tasks,json=carriesTasks,proto3" json:"carries_tasks,omitempty"`
+	// True if clients should render only the latest call rather than full history.
+	LatestOnly    bool `protobuf:"varint,15,opt,name=latest_only,json=latestOnly,proto3" json:"latest_only,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1109,13 +1177,6 @@ func (x *ToolLabel) ProtoReflect() protoreflect.Message {
 // Deprecated: Use ToolLabel.ProtoReflect.Descriptor instead.
 func (*ToolLabel) Descriptor() ([]byte, []int) {
 	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{4}
-}
-
-func (x *ToolLabel) GetKind() string {
-	if x != nil {
-		return x.Kind
-	}
-	return ""
 }
 
 func (x *ToolLabel) GetApp() string {
@@ -1160,6 +1221,62 @@ func (x *ToolLabel) GetPreview() string {
 	return ""
 }
 
+func (x *ToolLabel) GetOrigin() ToolOrigin {
+	if x != nil {
+		return x.Origin
+	}
+	return ToolOrigin_TOOL_ORIGIN_UNSPECIFIED
+}
+
+func (x *ToolLabel) GetIcon() v1.ToolIcon {
+	if x != nil {
+		return x.Icon
+	}
+	return v1.ToolIcon(0)
+}
+
+func (x *ToolLabel) GetBadge() string {
+	if x != nil {
+		return x.Badge
+	}
+	return ""
+}
+
+func (x *ToolLabel) GetViewKind() v1.ToolViewKind {
+	if x != nil {
+		return x.ViewKind
+	}
+	return v1.ToolViewKind(0)
+}
+
+func (x *ToolLabel) GetViewHint() string {
+	if x != nil {
+		return x.ViewHint
+	}
+	return ""
+}
+
+func (x *ToolLabel) GetGroup() string {
+	if x != nil {
+		return x.Group
+	}
+	return ""
+}
+
+func (x *ToolLabel) GetCarriesTasks() bool {
+	if x != nil {
+		return x.CarriesTasks
+	}
+	return false
+}
+
+func (x *ToolLabel) GetLatestOnly() bool {
+	if x != nil {
+		return x.LatestOnly
+	}
+	return false
+}
+
 type Message struct {
 	state      protoimpl.MessageState `protogen:"open.v1"`
 	Role       Role                   `protobuf:"varint,1,opt,name=role,proto3,enum=icebath.sessions.v1.Role" json:"role,omitempty"`
@@ -1184,7 +1301,8 @@ type Message struct {
 	Compacted bool `protobuf:"varint,15,opt,name=compacted,proto3" json:"compacted,omitempty"`
 	// True if this message is a compaction summary.
 	Summary bool `protobuf:"varint,16,opt,name=summary,proto3" json:"summary,omitempty"`
-	// Display mode override (e.g., "hidden", "steer"), or empty for normal rendering.
+	// Display mode override (e.g., "hidden", "steer", "extension_card"), or empty for normal rendering.
+	// When display is "extension_card", shown holds a JSON object with "extension", "title", "id", "text", "directive", and "attrs" fields (with "text" as the plain-text fallback).
 	Display string `protobuf:"bytes,17,opt,name=display,proto3" json:"display,omitempty"`
 	// Exact text sent to the model when different from text.
 	Sent string `protobuf:"bytes,18,opt,name=sent,proto3" json:"sent,omitempty"`
@@ -11882,7 +12000,7 @@ var File_icebath_sessions_v1_sessions_proto protoreflect.FileDescriptor
 
 const file_icebath_sessions_v1_sessions_proto_rawDesc = "" +
 	"\n" +
-	"\"icebath/sessions/v1/sessions.proto\x12\x13icebath.sessions.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xa3\x03\n" +
+	"\"icebath/sessions/v1/sessions.proto\x12\x13icebath.sessions.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1cicebath/tools/v1/tools.proto\"\xa3\x03\n" +
 	"\x05Usage\x12\x14\n" +
 	"\x05input\x18\x01 \x01(\x03R\x05input\x12\x16\n" +
 	"\x06output\x18\x02 \x01(\x03R\x06output\x12\x1d\n" +
@@ -11986,15 +12104,24 @@ const file_icebath_sessions_v1_sessions_proto_rawDesc = "" +
 	"\targuments\x18\x03 \x01(\tR\targuments\x12\x10\n" +
 	"\x03uid\x18\x04 \x01(\tR\x03uid\x12\x14\n" +
 	"\x05shown\x18\x05 \x01(\tR\x05shown\x126\n" +
-	"\x06labels\x18\x06 \x03(\v2\x1e.icebath.sessions.v1.ToolLabelR\x06labels\"\xa1\x01\n" +
-	"\tToolLabel\x12\x12\n" +
-	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x10\n" +
+	"\x06labels\x18\x06 \x03(\v2\x1e.icebath.sessions.v1.ToolLabelR\x06labels\"\xc2\x03\n" +
+	"\tToolLabel\x12\x10\n" +
 	"\x03app\x18\x02 \x01(\tR\x03app\x12\x16\n" +
 	"\x06action\x18\x03 \x01(\tR\x06action\x12\x14\n" +
 	"\x05emoji\x18\x04 \x01(\tR\x05emoji\x12\x12\n" +
 	"\x04text\x18\x05 \x01(\tR\x04text\x12\x12\n" +
 	"\x04name\x18\x06 \x01(\tR\x04name\x12\x18\n" +
-	"\apreview\x18\a \x01(\tR\apreview\"\xac\x0e\n" +
+	"\apreview\x18\a \x01(\tR\apreview\x127\n" +
+	"\x06origin\x18\b \x01(\x0e2\x1f.icebath.sessions.v1.ToolOriginR\x06origin\x12.\n" +
+	"\x04icon\x18\t \x01(\x0e2\x1a.icebath.tools.v1.ToolIconR\x04icon\x12\x14\n" +
+	"\x05badge\x18\n" +
+	" \x01(\tR\x05badge\x12;\n" +
+	"\tview_kind\x18\v \x01(\x0e2\x1e.icebath.tools.v1.ToolViewKindR\bviewKind\x12\x1b\n" +
+	"\tview_hint\x18\f \x01(\tR\bviewHint\x12\x14\n" +
+	"\x05group\x18\r \x01(\tR\x05group\x12#\n" +
+	"\rcarries_tasks\x18\x0e \x01(\bR\fcarriesTasks\x12\x1f\n" +
+	"\vlatest_only\x18\x0f \x01(\bR\n" +
+	"latestOnly\"\xac\x0e\n" +
 	"\aMessage\x12-\n" +
 	"\x04role\x18\x01 \x01(\x0e2\x19.icebath.sessions.v1.RoleR\x04role\x12\x12\n" +
 	"\x04text\x18\x02 \x01(\tR\x04text\x12\x1c\n" +
@@ -13010,7 +13137,13 @@ const file_icebath_sessions_v1_sessions_proto_rawDesc = "" +
 	"\tROLE_USER\x10\x01\x12\x12\n" +
 	"\x0eROLE_ASSISTANT\x10\x02\x12\r\n" +
 	"\tROLE_TOOL\x10\x03\x12\x0f\n" +
-	"\vROLE_SYSTEM\x10\x04*\xf9\x01\n" +
+	"\vROLE_SYSTEM\x10\x04*r\n" +
+	"\n" +
+	"ToolOrigin\x12\x1b\n" +
+	"\x17TOOL_ORIGIN_UNSPECIFIED\x10\x00\x12\x17\n" +
+	"\x13TOOL_ORIGIN_BUILTIN\x10\x01\x12\x13\n" +
+	"\x0fTOOL_ORIGIN_MCP\x10\x02\x12\x19\n" +
+	"\x15TOOL_ORIGIN_EXTENSION\x10\x03*\xf9\x01\n" +
 	"\x04Task\x12\x14\n" +
 	"\x10TASK_UNSPECIFIED\x10\x00\x12\x11\n" +
 	"\rTASK_OPTIMIZE\x10\x01\x12\x19\n" +
@@ -13082,348 +13215,354 @@ func file_icebath_sessions_v1_sessions_proto_rawDescGZIP() []byte {
 	return file_icebath_sessions_v1_sessions_proto_rawDescData
 }
 
-var file_icebath_sessions_v1_sessions_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
+var file_icebath_sessions_v1_sessions_proto_enumTypes = make([]protoimpl.EnumInfo, 4)
 var file_icebath_sessions_v1_sessions_proto_msgTypes = make([]protoimpl.MessageInfo, 130)
 var file_icebath_sessions_v1_sessions_proto_goTypes = []any{
 	(Role)(0),                      // 0: icebath.sessions.v1.Role
-	(Task)(0),                      // 1: icebath.sessions.v1.Task
-	(Tone)(0),                      // 2: icebath.sessions.v1.Tone
-	(*Usage)(nil),                  // 3: icebath.sessions.v1.Usage
-	(*Peer)(nil),                   // 4: icebath.sessions.v1.Peer
-	(*Session)(nil),                // 5: icebath.sessions.v1.Session
-	(*ToolCall)(nil),               // 6: icebath.sessions.v1.ToolCall
-	(*ToolLabel)(nil),              // 7: icebath.sessions.v1.ToolLabel
-	(*Message)(nil),                // 8: icebath.sessions.v1.Message
-	(*Injection)(nil),              // 9: icebath.sessions.v1.Injection
-	(*Media)(nil),                  // 10: icebath.sessions.v1.Media
-	(*Attachment)(nil),             // 11: icebath.sessions.v1.Attachment
-	(*Reaction)(nil),               // 12: icebath.sessions.v1.Reaction
-	(*Reacted)(nil),                // 13: icebath.sessions.v1.Reacted
-	(*Retired)(nil),                // 14: icebath.sessions.v1.Retired
-	(*Author)(nil),                 // 15: icebath.sessions.v1.Author
-	(*Filter)(nil),                 // 16: icebath.sessions.v1.Filter
-	(*CreateRequest)(nil),          // 17: icebath.sessions.v1.CreateRequest
-	(*ClientEnv)(nil),              // 18: icebath.sessions.v1.ClientEnv
-	(*CreateResponse)(nil),         // 19: icebath.sessions.v1.CreateResponse
-	(*ListRequest)(nil),            // 20: icebath.sessions.v1.ListRequest
-	(*ListResponse)(nil),           // 21: icebath.sessions.v1.ListResponse
-	(*GetRequest)(nil),             // 22: icebath.sessions.v1.GetRequest
-	(*GetResponse)(nil),            // 23: icebath.sessions.v1.GetResponse
-	(*ResolveRequest)(nil),         // 24: icebath.sessions.v1.ResolveRequest
-	(*ResolveResponse)(nil),        // 25: icebath.sessions.v1.ResolveResponse
-	(*RenameRequest)(nil),          // 26: icebath.sessions.v1.RenameRequest
-	(*RenameResponse)(nil),         // 27: icebath.sessions.v1.RenameResponse
-	(*DeleteRequest)(nil),          // 28: icebath.sessions.v1.DeleteRequest
-	(*DeleteResponse)(nil),         // 29: icebath.sessions.v1.DeleteResponse
-	(*MarkRequest)(nil),            // 30: icebath.sessions.v1.MarkRequest
-	(*MarkResponse)(nil),           // 31: icebath.sessions.v1.MarkResponse
-	(*BranchRequest)(nil),          // 32: icebath.sessions.v1.BranchRequest
-	(*BranchResponse)(nil),         // 33: icebath.sessions.v1.BranchResponse
-	(*SearchRequest)(nil),          // 34: icebath.sessions.v1.SearchRequest
-	(*SessionScope)(nil),           // 35: icebath.sessions.v1.SessionScope
-	(*SourceScope)(nil),            // 36: icebath.sessions.v1.SourceScope
-	(*Hit)(nil),                    // 37: icebath.sessions.v1.Hit
-	(*Neighbour)(nil),              // 38: icebath.sessions.v1.Neighbour
-	(*SearchResponse)(nil),         // 39: icebath.sessions.v1.SearchResponse
-	(*PromptsRequest)(nil),         // 40: icebath.sessions.v1.PromptsRequest
-	(*Prompt)(nil),                 // 41: icebath.sessions.v1.Prompt
-	(*PromptsResponse)(nil),        // 42: icebath.sessions.v1.PromptsResponse
-	(*PageRequest)(nil),            // 43: icebath.sessions.v1.PageRequest
-	(*PageResponse)(nil),           // 44: icebath.sessions.v1.PageResponse
-	(*ExpandRequest)(nil),          // 45: icebath.sessions.v1.ExpandRequest
-	(*ExpandResponse)(nil),         // 46: icebath.sessions.v1.ExpandResponse
-	(*TimelineRequest)(nil),        // 47: icebath.sessions.v1.TimelineRequest
-	(*TimelineEntry)(nil),          // 48: icebath.sessions.v1.TimelineEntry
-	(*TimelineResponse)(nil),       // 49: icebath.sessions.v1.TimelineResponse
-	(*JumpRequest)(nil),            // 50: icebath.sessions.v1.JumpRequest
-	(*JumpResponse)(nil),           // 51: icebath.sessions.v1.JumpResponse
-	(*StoredRequest)(nil),          // 52: icebath.sessions.v1.StoredRequest
-	(*StoredResponse)(nil),         // 53: icebath.sessions.v1.StoredResponse
-	(*ExportRequest)(nil),          // 54: icebath.sessions.v1.ExportRequest
-	(*Transcript)(nil),             // 55: icebath.sessions.v1.Transcript
-	(*ExportResponse)(nil),         // 56: icebath.sessions.v1.ExportResponse
-	(*ImportRequest)(nil),          // 57: icebath.sessions.v1.ImportRequest
-	(*ImportResponse)(nil),         // 58: icebath.sessions.v1.ImportResponse
-	(*ImportProblem)(nil),          // 59: icebath.sessions.v1.ImportProblem
-	(*ImportErrors)(nil),           // 60: icebath.sessions.v1.ImportErrors
-	(*SaveRequest)(nil),            // 61: icebath.sessions.v1.SaveRequest
-	(*SaveResponse)(nil),           // 62: icebath.sessions.v1.SaveResponse
-	(*RestoreRequest)(nil),         // 63: icebath.sessions.v1.RestoreRequest
-	(*RestoreResponse)(nil),        // 64: icebath.sessions.v1.RestoreResponse
-	(*ImportersRequest)(nil),       // 65: icebath.sessions.v1.ImportersRequest
-	(*Importer)(nil),               // 66: icebath.sessions.v1.Importer
-	(*ImportersResponse)(nil),      // 67: icebath.sessions.v1.ImportersResponse
-	(*ImportableRequest)(nil),      // 68: icebath.sessions.v1.ImportableRequest
-	(*Importable)(nil),             // 69: icebath.sessions.v1.Importable
-	(*ImportableResponse)(nil),     // 70: icebath.sessions.v1.ImportableResponse
-	(*AdoptRequest)(nil),           // 71: icebath.sessions.v1.AdoptRequest
-	(*PreviewRequest)(nil),         // 72: icebath.sessions.v1.PreviewRequest
-	(*PreviewResponse)(nil),        // 73: icebath.sessions.v1.PreviewResponse
-	(*AdoptResponse)(nil),          // 74: icebath.sessions.v1.AdoptResponse
-	(*PruneRequest)(nil),           // 75: icebath.sessions.v1.PruneRequest
-	(*PruneEstimate)(nil),          // 76: icebath.sessions.v1.PruneEstimate
-	(*PruneCounts)(nil),            // 77: icebath.sessions.v1.PruneCounts
-	(*SweepRequest)(nil),           // 78: icebath.sessions.v1.SweepRequest
-	(*SweepResponse)(nil),          // 79: icebath.sessions.v1.SweepResponse
-	(*PruneResponse)(nil),          // 80: icebath.sessions.v1.PruneResponse
-	(*ArchiveRequest)(nil),         // 81: icebath.sessions.v1.ArchiveRequest
-	(*ArchiveResponse)(nil),        // 82: icebath.sessions.v1.ArchiveResponse
-	(*StatsRequest)(nil),           // 83: icebath.sessions.v1.StatsRequest
-	(*SourceCount)(nil),            // 84: icebath.sessions.v1.SourceCount
-	(*StatsResponse)(nil),          // 85: icebath.sessions.v1.StatsResponse
-	(*Rebuild)(nil),                // 86: icebath.sessions.v1.Rebuild
-	(*Indexing)(nil),               // 87: icebath.sessions.v1.Indexing
-	(*Capabilities)(nil),           // 88: icebath.sessions.v1.Capabilities
-	(*Probe)(nil),                  // 89: icebath.sessions.v1.Probe
-	(*Refusal)(nil),                // 90: icebath.sessions.v1.Refusal
-	(*MaintainRequest)(nil),        // 91: icebath.sessions.v1.MaintainRequest
-	(*MaintainResponse)(nil),       // 92: icebath.sessions.v1.MaintainResponse
-	(*DiagnoseRequest)(nil),        // 93: icebath.sessions.v1.DiagnoseRequest
-	(*StoreHolder)(nil),            // 94: icebath.sessions.v1.StoreHolder
-	(*Diagnosis)(nil),              // 95: icebath.sessions.v1.Diagnosis
-	(*RefreshPromptsRequest)(nil),  // 96: icebath.sessions.v1.RefreshPromptsRequest
-	(*RefreshPromptsResponse)(nil), // 97: icebath.sessions.v1.RefreshPromptsResponse
-	(*PromptFinding)(nil),          // 98: icebath.sessions.v1.PromptFinding
-	(*RepairPromptsRequest)(nil),   // 99: icebath.sessions.v1.RepairPromptsRequest
-	(*RepairPromptsResponse)(nil),  // 100: icebath.sessions.v1.RepairPromptsResponse
-	(*Admission)(nil),              // 101: icebath.sessions.v1.Admission
-	(*LostRequest)(nil),            // 102: icebath.sessions.v1.LostRequest
-	(*LostResponse)(nil),           // 103: icebath.sessions.v1.LostResponse
-	(*DiscardRequest)(nil),         // 104: icebath.sessions.v1.DiscardRequest
-	(*DiscardResponse)(nil),        // 105: icebath.sessions.v1.DiscardResponse
-	(*WatchRequest)(nil),           // 106: icebath.sessions.v1.WatchRequest
-	(*WatchResponse)(nil),          // 107: icebath.sessions.v1.WatchResponse
-	(*NoticesRequest)(nil),         // 108: icebath.sessions.v1.NoticesRequest
-	(*NoticesResponse)(nil),        // 109: icebath.sessions.v1.NoticesResponse
-	(*InsightsRequest)(nil),        // 110: icebath.sessions.v1.InsightsRequest
-	(*Tally)(nil),                  // 111: icebath.sessions.v1.Tally
-	(*ModelInsight)(nil),           // 112: icebath.sessions.v1.ModelInsight
-	(*SkillInsight)(nil),           // 113: icebath.sessions.v1.SkillInsight
-	(*UnusedSkill)(nil),            // 114: icebath.sessions.v1.UnusedSkill
-	(*SkillsInsight)(nil),          // 115: icebath.sessions.v1.SkillsInsight
-	(*NotableSession)(nil),         // 116: icebath.sessions.v1.NotableSession
-	(*InsightsResponse)(nil),       // 117: icebath.sessions.v1.InsightsResponse
-	(*AnalyticsRequest)(nil),       // 118: icebath.sessions.v1.AnalyticsRequest
-	(*UsageRow)(nil),               // 119: icebath.sessions.v1.UsageRow
-	(*AnalyticsResponse)(nil),      // 120: icebath.sessions.v1.AnalyticsResponse
-	(*Owner)(nil),                  // 121: icebath.sessions.v1.Owner
-	(*RecapRequest)(nil),           // 122: icebath.sessions.v1.RecapRequest
-	(*ToolCount)(nil),              // 123: icebath.sessions.v1.ToolCount
-	(*RecapResponse)(nil),          // 124: icebath.sessions.v1.RecapResponse
-	(*InventoryRequest)(nil),       // 125: icebath.sessions.v1.InventoryRequest
-	(*InventoryGroup)(nil),         // 126: icebath.sessions.v1.InventoryGroup
-	(*InventoryServer)(nil),        // 127: icebath.sessions.v1.InventoryServer
-	(*InventoryProject)(nil),       // 128: icebath.sessions.v1.InventoryProject
-	(*InventoryResponse)(nil),      // 129: icebath.sessions.v1.InventoryResponse
-	nil,                            // 130: icebath.sessions.v1.Session.HelpersEntry
-	nil,                            // 131: icebath.sessions.v1.Message.CarriersEntry
-	nil,                            // 132: icebath.sessions.v1.ClientEnv.ValuesEntry
-	(*timestamppb.Timestamp)(nil),  // 133: google.protobuf.Timestamp
+	(ToolOrigin)(0),                // 1: icebath.sessions.v1.ToolOrigin
+	(Task)(0),                      // 2: icebath.sessions.v1.Task
+	(Tone)(0),                      // 3: icebath.sessions.v1.Tone
+	(*Usage)(nil),                  // 4: icebath.sessions.v1.Usage
+	(*Peer)(nil),                   // 5: icebath.sessions.v1.Peer
+	(*Session)(nil),                // 6: icebath.sessions.v1.Session
+	(*ToolCall)(nil),               // 7: icebath.sessions.v1.ToolCall
+	(*ToolLabel)(nil),              // 8: icebath.sessions.v1.ToolLabel
+	(*Message)(nil),                // 9: icebath.sessions.v1.Message
+	(*Injection)(nil),              // 10: icebath.sessions.v1.Injection
+	(*Media)(nil),                  // 11: icebath.sessions.v1.Media
+	(*Attachment)(nil),             // 12: icebath.sessions.v1.Attachment
+	(*Reaction)(nil),               // 13: icebath.sessions.v1.Reaction
+	(*Reacted)(nil),                // 14: icebath.sessions.v1.Reacted
+	(*Retired)(nil),                // 15: icebath.sessions.v1.Retired
+	(*Author)(nil),                 // 16: icebath.sessions.v1.Author
+	(*Filter)(nil),                 // 17: icebath.sessions.v1.Filter
+	(*CreateRequest)(nil),          // 18: icebath.sessions.v1.CreateRequest
+	(*ClientEnv)(nil),              // 19: icebath.sessions.v1.ClientEnv
+	(*CreateResponse)(nil),         // 20: icebath.sessions.v1.CreateResponse
+	(*ListRequest)(nil),            // 21: icebath.sessions.v1.ListRequest
+	(*ListResponse)(nil),           // 22: icebath.sessions.v1.ListResponse
+	(*GetRequest)(nil),             // 23: icebath.sessions.v1.GetRequest
+	(*GetResponse)(nil),            // 24: icebath.sessions.v1.GetResponse
+	(*ResolveRequest)(nil),         // 25: icebath.sessions.v1.ResolveRequest
+	(*ResolveResponse)(nil),        // 26: icebath.sessions.v1.ResolveResponse
+	(*RenameRequest)(nil),          // 27: icebath.sessions.v1.RenameRequest
+	(*RenameResponse)(nil),         // 28: icebath.sessions.v1.RenameResponse
+	(*DeleteRequest)(nil),          // 29: icebath.sessions.v1.DeleteRequest
+	(*DeleteResponse)(nil),         // 30: icebath.sessions.v1.DeleteResponse
+	(*MarkRequest)(nil),            // 31: icebath.sessions.v1.MarkRequest
+	(*MarkResponse)(nil),           // 32: icebath.sessions.v1.MarkResponse
+	(*BranchRequest)(nil),          // 33: icebath.sessions.v1.BranchRequest
+	(*BranchResponse)(nil),         // 34: icebath.sessions.v1.BranchResponse
+	(*SearchRequest)(nil),          // 35: icebath.sessions.v1.SearchRequest
+	(*SessionScope)(nil),           // 36: icebath.sessions.v1.SessionScope
+	(*SourceScope)(nil),            // 37: icebath.sessions.v1.SourceScope
+	(*Hit)(nil),                    // 38: icebath.sessions.v1.Hit
+	(*Neighbour)(nil),              // 39: icebath.sessions.v1.Neighbour
+	(*SearchResponse)(nil),         // 40: icebath.sessions.v1.SearchResponse
+	(*PromptsRequest)(nil),         // 41: icebath.sessions.v1.PromptsRequest
+	(*Prompt)(nil),                 // 42: icebath.sessions.v1.Prompt
+	(*PromptsResponse)(nil),        // 43: icebath.sessions.v1.PromptsResponse
+	(*PageRequest)(nil),            // 44: icebath.sessions.v1.PageRequest
+	(*PageResponse)(nil),           // 45: icebath.sessions.v1.PageResponse
+	(*ExpandRequest)(nil),          // 46: icebath.sessions.v1.ExpandRequest
+	(*ExpandResponse)(nil),         // 47: icebath.sessions.v1.ExpandResponse
+	(*TimelineRequest)(nil),        // 48: icebath.sessions.v1.TimelineRequest
+	(*TimelineEntry)(nil),          // 49: icebath.sessions.v1.TimelineEntry
+	(*TimelineResponse)(nil),       // 50: icebath.sessions.v1.TimelineResponse
+	(*JumpRequest)(nil),            // 51: icebath.sessions.v1.JumpRequest
+	(*JumpResponse)(nil),           // 52: icebath.sessions.v1.JumpResponse
+	(*StoredRequest)(nil),          // 53: icebath.sessions.v1.StoredRequest
+	(*StoredResponse)(nil),         // 54: icebath.sessions.v1.StoredResponse
+	(*ExportRequest)(nil),          // 55: icebath.sessions.v1.ExportRequest
+	(*Transcript)(nil),             // 56: icebath.sessions.v1.Transcript
+	(*ExportResponse)(nil),         // 57: icebath.sessions.v1.ExportResponse
+	(*ImportRequest)(nil),          // 58: icebath.sessions.v1.ImportRequest
+	(*ImportResponse)(nil),         // 59: icebath.sessions.v1.ImportResponse
+	(*ImportProblem)(nil),          // 60: icebath.sessions.v1.ImportProblem
+	(*ImportErrors)(nil),           // 61: icebath.sessions.v1.ImportErrors
+	(*SaveRequest)(nil),            // 62: icebath.sessions.v1.SaveRequest
+	(*SaveResponse)(nil),           // 63: icebath.sessions.v1.SaveResponse
+	(*RestoreRequest)(nil),         // 64: icebath.sessions.v1.RestoreRequest
+	(*RestoreResponse)(nil),        // 65: icebath.sessions.v1.RestoreResponse
+	(*ImportersRequest)(nil),       // 66: icebath.sessions.v1.ImportersRequest
+	(*Importer)(nil),               // 67: icebath.sessions.v1.Importer
+	(*ImportersResponse)(nil),      // 68: icebath.sessions.v1.ImportersResponse
+	(*ImportableRequest)(nil),      // 69: icebath.sessions.v1.ImportableRequest
+	(*Importable)(nil),             // 70: icebath.sessions.v1.Importable
+	(*ImportableResponse)(nil),     // 71: icebath.sessions.v1.ImportableResponse
+	(*AdoptRequest)(nil),           // 72: icebath.sessions.v1.AdoptRequest
+	(*PreviewRequest)(nil),         // 73: icebath.sessions.v1.PreviewRequest
+	(*PreviewResponse)(nil),        // 74: icebath.sessions.v1.PreviewResponse
+	(*AdoptResponse)(nil),          // 75: icebath.sessions.v1.AdoptResponse
+	(*PruneRequest)(nil),           // 76: icebath.sessions.v1.PruneRequest
+	(*PruneEstimate)(nil),          // 77: icebath.sessions.v1.PruneEstimate
+	(*PruneCounts)(nil),            // 78: icebath.sessions.v1.PruneCounts
+	(*SweepRequest)(nil),           // 79: icebath.sessions.v1.SweepRequest
+	(*SweepResponse)(nil),          // 80: icebath.sessions.v1.SweepResponse
+	(*PruneResponse)(nil),          // 81: icebath.sessions.v1.PruneResponse
+	(*ArchiveRequest)(nil),         // 82: icebath.sessions.v1.ArchiveRequest
+	(*ArchiveResponse)(nil),        // 83: icebath.sessions.v1.ArchiveResponse
+	(*StatsRequest)(nil),           // 84: icebath.sessions.v1.StatsRequest
+	(*SourceCount)(nil),            // 85: icebath.sessions.v1.SourceCount
+	(*StatsResponse)(nil),          // 86: icebath.sessions.v1.StatsResponse
+	(*Rebuild)(nil),                // 87: icebath.sessions.v1.Rebuild
+	(*Indexing)(nil),               // 88: icebath.sessions.v1.Indexing
+	(*Capabilities)(nil),           // 89: icebath.sessions.v1.Capabilities
+	(*Probe)(nil),                  // 90: icebath.sessions.v1.Probe
+	(*Refusal)(nil),                // 91: icebath.sessions.v1.Refusal
+	(*MaintainRequest)(nil),        // 92: icebath.sessions.v1.MaintainRequest
+	(*MaintainResponse)(nil),       // 93: icebath.sessions.v1.MaintainResponse
+	(*DiagnoseRequest)(nil),        // 94: icebath.sessions.v1.DiagnoseRequest
+	(*StoreHolder)(nil),            // 95: icebath.sessions.v1.StoreHolder
+	(*Diagnosis)(nil),              // 96: icebath.sessions.v1.Diagnosis
+	(*RefreshPromptsRequest)(nil),  // 97: icebath.sessions.v1.RefreshPromptsRequest
+	(*RefreshPromptsResponse)(nil), // 98: icebath.sessions.v1.RefreshPromptsResponse
+	(*PromptFinding)(nil),          // 99: icebath.sessions.v1.PromptFinding
+	(*RepairPromptsRequest)(nil),   // 100: icebath.sessions.v1.RepairPromptsRequest
+	(*RepairPromptsResponse)(nil),  // 101: icebath.sessions.v1.RepairPromptsResponse
+	(*Admission)(nil),              // 102: icebath.sessions.v1.Admission
+	(*LostRequest)(nil),            // 103: icebath.sessions.v1.LostRequest
+	(*LostResponse)(nil),           // 104: icebath.sessions.v1.LostResponse
+	(*DiscardRequest)(nil),         // 105: icebath.sessions.v1.DiscardRequest
+	(*DiscardResponse)(nil),        // 106: icebath.sessions.v1.DiscardResponse
+	(*WatchRequest)(nil),           // 107: icebath.sessions.v1.WatchRequest
+	(*WatchResponse)(nil),          // 108: icebath.sessions.v1.WatchResponse
+	(*NoticesRequest)(nil),         // 109: icebath.sessions.v1.NoticesRequest
+	(*NoticesResponse)(nil),        // 110: icebath.sessions.v1.NoticesResponse
+	(*InsightsRequest)(nil),        // 111: icebath.sessions.v1.InsightsRequest
+	(*Tally)(nil),                  // 112: icebath.sessions.v1.Tally
+	(*ModelInsight)(nil),           // 113: icebath.sessions.v1.ModelInsight
+	(*SkillInsight)(nil),           // 114: icebath.sessions.v1.SkillInsight
+	(*UnusedSkill)(nil),            // 115: icebath.sessions.v1.UnusedSkill
+	(*SkillsInsight)(nil),          // 116: icebath.sessions.v1.SkillsInsight
+	(*NotableSession)(nil),         // 117: icebath.sessions.v1.NotableSession
+	(*InsightsResponse)(nil),       // 118: icebath.sessions.v1.InsightsResponse
+	(*AnalyticsRequest)(nil),       // 119: icebath.sessions.v1.AnalyticsRequest
+	(*UsageRow)(nil),               // 120: icebath.sessions.v1.UsageRow
+	(*AnalyticsResponse)(nil),      // 121: icebath.sessions.v1.AnalyticsResponse
+	(*Owner)(nil),                  // 122: icebath.sessions.v1.Owner
+	(*RecapRequest)(nil),           // 123: icebath.sessions.v1.RecapRequest
+	(*ToolCount)(nil),              // 124: icebath.sessions.v1.ToolCount
+	(*RecapResponse)(nil),          // 125: icebath.sessions.v1.RecapResponse
+	(*InventoryRequest)(nil),       // 126: icebath.sessions.v1.InventoryRequest
+	(*InventoryGroup)(nil),         // 127: icebath.sessions.v1.InventoryGroup
+	(*InventoryServer)(nil),        // 128: icebath.sessions.v1.InventoryServer
+	(*InventoryProject)(nil),       // 129: icebath.sessions.v1.InventoryProject
+	(*InventoryResponse)(nil),      // 130: icebath.sessions.v1.InventoryResponse
+	nil,                            // 131: icebath.sessions.v1.Session.HelpersEntry
+	nil,                            // 132: icebath.sessions.v1.Message.CarriersEntry
+	nil,                            // 133: icebath.sessions.v1.ClientEnv.ValuesEntry
+	(*timestamppb.Timestamp)(nil),  // 134: google.protobuf.Timestamp
+	(v1.ToolIcon)(0),               // 135: icebath.tools.v1.ToolIcon
+	(v1.ToolViewKind)(0),           // 136: icebath.tools.v1.ToolViewKind
 }
 var file_icebath_sessions_v1_sessions_proto_depIdxs = []int32{
-	133, // 0: icebath.sessions.v1.Session.created:type_name -> google.protobuf.Timestamp
-	133, // 1: icebath.sessions.v1.Session.updated:type_name -> google.protobuf.Timestamp
-	133, // 2: icebath.sessions.v1.Session.ended:type_name -> google.protobuf.Timestamp
-	3,   // 3: icebath.sessions.v1.Session.usage:type_name -> icebath.sessions.v1.Usage
-	133, // 4: icebath.sessions.v1.Session.read:type_name -> google.protobuf.Timestamp
-	4,   // 5: icebath.sessions.v1.Session.peer:type_name -> icebath.sessions.v1.Peer
-	130, // 6: icebath.sessions.v1.Session.helpers:type_name -> icebath.sessions.v1.Session.HelpersEntry
-	121, // 7: icebath.sessions.v1.Session.owner:type_name -> icebath.sessions.v1.Owner
-	7,   // 8: icebath.sessions.v1.ToolCall.labels:type_name -> icebath.sessions.v1.ToolLabel
-	0,   // 9: icebath.sessions.v1.Message.role:type_name -> icebath.sessions.v1.Role
-	6,   // 10: icebath.sessions.v1.Message.tool_calls:type_name -> icebath.sessions.v1.ToolCall
-	131, // 11: icebath.sessions.v1.Message.carriers:type_name -> icebath.sessions.v1.Message.CarriersEntry
-	10,  // 12: icebath.sessions.v1.Message.media:type_name -> icebath.sessions.v1.Media
-	133, // 13: icebath.sessions.v1.Message.time:type_name -> google.protobuf.Timestamp
-	11,  // 14: icebath.sessions.v1.Message.attachments:type_name -> icebath.sessions.v1.Attachment
-	3,   // 15: icebath.sessions.v1.Message.spent:type_name -> icebath.sessions.v1.Usage
-	9,   // 16: icebath.sessions.v1.Message.injections:type_name -> icebath.sessions.v1.Injection
-	12,  // 17: icebath.sessions.v1.Message.reactions:type_name -> icebath.sessions.v1.Reaction
-	14,  // 18: icebath.sessions.v1.Message.retired:type_name -> icebath.sessions.v1.Retired
-	133, // 19: icebath.sessions.v1.Reaction.at:type_name -> google.protobuf.Timestamp
-	0,   // 20: icebath.sessions.v1.Reacted.role:type_name -> icebath.sessions.v1.Role
-	0,   // 21: icebath.sessions.v1.Retired.role:type_name -> icebath.sessions.v1.Role
-	133, // 22: icebath.sessions.v1.Filter.active_before:type_name -> google.protobuf.Timestamp
-	133, // 23: icebath.sessions.v1.Filter.active_after:type_name -> google.protobuf.Timestamp
-	133, // 24: icebath.sessions.v1.Filter.started_before:type_name -> google.protobuf.Timestamp
-	133, // 25: icebath.sessions.v1.Filter.started_after:type_name -> google.protobuf.Timestamp
-	18,  // 26: icebath.sessions.v1.CreateRequest.client_env:type_name -> icebath.sessions.v1.ClientEnv
-	132, // 27: icebath.sessions.v1.ClientEnv.values:type_name -> icebath.sessions.v1.ClientEnv.ValuesEntry
-	5,   // 28: icebath.sessions.v1.CreateResponse.session:type_name -> icebath.sessions.v1.Session
-	16,  // 29: icebath.sessions.v1.ListRequest.filter:type_name -> icebath.sessions.v1.Filter
-	5,   // 30: icebath.sessions.v1.ListResponse.sessions:type_name -> icebath.sessions.v1.Session
-	5,   // 31: icebath.sessions.v1.GetResponse.session:type_name -> icebath.sessions.v1.Session
-	8,   // 32: icebath.sessions.v1.GetResponse.messages:type_name -> icebath.sessions.v1.Message
-	5,   // 33: icebath.sessions.v1.ResolveResponse.session:type_name -> icebath.sessions.v1.Session
-	5,   // 34: icebath.sessions.v1.MarkResponse.session:type_name -> icebath.sessions.v1.Session
-	5,   // 35: icebath.sessions.v1.BranchResponse.session:type_name -> icebath.sessions.v1.Session
-	133, // 36: icebath.sessions.v1.SearchRequest.after:type_name -> google.protobuf.Timestamp
-	133, // 37: icebath.sessions.v1.SearchRequest.before:type_name -> google.protobuf.Timestamp
-	35,  // 38: icebath.sessions.v1.SearchRequest.sessions:type_name -> icebath.sessions.v1.SessionScope
-	36,  // 39: icebath.sessions.v1.SearchRequest.source_scope:type_name -> icebath.sessions.v1.SourceScope
-	0,   // 40: icebath.sessions.v1.Hit.role:type_name -> icebath.sessions.v1.Role
-	133, // 41: icebath.sessions.v1.Hit.time:type_name -> google.protobuf.Timestamp
-	133, // 42: icebath.sessions.v1.Hit.session_started:type_name -> google.protobuf.Timestamp
-	38,  // 43: icebath.sessions.v1.Hit.context:type_name -> icebath.sessions.v1.Neighbour
-	0,   // 44: icebath.sessions.v1.Neighbour.role:type_name -> icebath.sessions.v1.Role
-	37,  // 45: icebath.sessions.v1.SearchResponse.hits:type_name -> icebath.sessions.v1.Hit
-	133, // 46: icebath.sessions.v1.Prompt.time:type_name -> google.protobuf.Timestamp
-	41,  // 47: icebath.sessions.v1.PromptsResponse.prompts:type_name -> icebath.sessions.v1.Prompt
-	8,   // 48: icebath.sessions.v1.PageResponse.messages:type_name -> icebath.sessions.v1.Message
-	8,   // 49: icebath.sessions.v1.ExpandResponse.message:type_name -> icebath.sessions.v1.Message
-	0,   // 50: icebath.sessions.v1.TimelineEntry.role:type_name -> icebath.sessions.v1.Role
-	133, // 51: icebath.sessions.v1.TimelineEntry.time:type_name -> google.protobuf.Timestamp
-	48,  // 52: icebath.sessions.v1.TimelineResponse.entries:type_name -> icebath.sessions.v1.TimelineEntry
-	8,   // 53: icebath.sessions.v1.JumpResponse.messages:type_name -> icebath.sessions.v1.Message
-	8,   // 54: icebath.sessions.v1.StoredResponse.messages:type_name -> icebath.sessions.v1.Message
-	16,  // 55: icebath.sessions.v1.ExportRequest.filter:type_name -> icebath.sessions.v1.Filter
-	5,   // 56: icebath.sessions.v1.Transcript.session:type_name -> icebath.sessions.v1.Session
-	8,   // 57: icebath.sessions.v1.Transcript.messages:type_name -> icebath.sessions.v1.Message
-	55,  // 58: icebath.sessions.v1.ExportResponse.transcripts:type_name -> icebath.sessions.v1.Transcript
-	55,  // 59: icebath.sessions.v1.ImportRequest.transcripts:type_name -> icebath.sessions.v1.Transcript
-	59,  // 60: icebath.sessions.v1.ImportErrors.problems:type_name -> icebath.sessions.v1.ImportProblem
-	16,  // 61: icebath.sessions.v1.SaveRequest.filter:type_name -> icebath.sessions.v1.Filter
-	2,   // 62: icebath.sessions.v1.SaveResponse.tone:type_name -> icebath.sessions.v1.Tone
-	5,   // 63: icebath.sessions.v1.SaveResponse.matches:type_name -> icebath.sessions.v1.Session
-	2,   // 64: icebath.sessions.v1.RestoreResponse.tone:type_name -> icebath.sessions.v1.Tone
-	66,  // 65: icebath.sessions.v1.ImportersResponse.importers:type_name -> icebath.sessions.v1.Importer
-	133, // 66: icebath.sessions.v1.Importable.modified:type_name -> google.protobuf.Timestamp
-	69,  // 67: icebath.sessions.v1.ImportableResponse.sessions:type_name -> icebath.sessions.v1.Importable
-	8,   // 68: icebath.sessions.v1.PreviewResponse.messages:type_name -> icebath.sessions.v1.Message
-	66,  // 69: icebath.sessions.v1.PreviewResponse.importer:type_name -> icebath.sessions.v1.Importer
-	66,  // 70: icebath.sessions.v1.PreviewResponse.choices:type_name -> icebath.sessions.v1.Importer
-	133, // 71: icebath.sessions.v1.PreviewResponse.modified:type_name -> google.protobuf.Timestamp
-	66,  // 72: icebath.sessions.v1.AdoptResponse.choices:type_name -> icebath.sessions.v1.Importer
-	16,  // 73: icebath.sessions.v1.PruneRequest.filter:type_name -> icebath.sessions.v1.Filter
-	5,   // 74: icebath.sessions.v1.PruneResponse.sessions:type_name -> icebath.sessions.v1.Session
-	76,  // 75: icebath.sessions.v1.PruneResponse.estimate:type_name -> icebath.sessions.v1.PruneEstimate
-	77,  // 76: icebath.sessions.v1.PruneResponse.counts:type_name -> icebath.sessions.v1.PruneCounts
-	16,  // 77: icebath.sessions.v1.ArchiveRequest.filter:type_name -> icebath.sessions.v1.Filter
-	5,   // 78: icebath.sessions.v1.ArchiveResponse.sessions:type_name -> icebath.sessions.v1.Session
-	84,  // 79: icebath.sessions.v1.StatsResponse.sources:type_name -> icebath.sessions.v1.SourceCount
-	87,  // 80: icebath.sessions.v1.StatsResponse.indexing:type_name -> icebath.sessions.v1.Indexing
-	88,  // 81: icebath.sessions.v1.StatsResponse.capabilities:type_name -> icebath.sessions.v1.Capabilities
-	89,  // 82: icebath.sessions.v1.StatsResponse.health:type_name -> icebath.sessions.v1.Probe
-	86,  // 83: icebath.sessions.v1.StatsResponse.rebuild:type_name -> icebath.sessions.v1.Rebuild
-	1,   // 84: icebath.sessions.v1.MaintainRequest.task:type_name -> icebath.sessions.v1.Task
-	2,   // 85: icebath.sessions.v1.MaintainResponse.tone:type_name -> icebath.sessions.v1.Tone
-	94,  // 86: icebath.sessions.v1.Diagnosis.holders:type_name -> icebath.sessions.v1.StoreHolder
-	94,  // 87: icebath.sessions.v1.Diagnosis.deleted_sidecars:type_name -> icebath.sessions.v1.StoreHolder
-	98,  // 88: icebath.sessions.v1.RepairPromptsResponse.findings:type_name -> icebath.sessions.v1.PromptFinding
-	98,  // 89: icebath.sessions.v1.RepairPromptsResponse.unverifiable:type_name -> icebath.sessions.v1.PromptFinding
-	98,  // 90: icebath.sessions.v1.RepairPromptsResponse.held:type_name -> icebath.sessions.v1.PromptFinding
-	133, // 91: icebath.sessions.v1.Admission.created:type_name -> google.protobuf.Timestamp
-	133, // 92: icebath.sessions.v1.Admission.started:type_name -> google.protobuf.Timestamp
-	101, // 93: icebath.sessions.v1.LostResponse.admissions:type_name -> icebath.sessions.v1.Admission
-	133, // 94: icebath.sessions.v1.SkillInsight.last:type_name -> google.protobuf.Timestamp
-	133, // 95: icebath.sessions.v1.UnusedSkill.last:type_name -> google.protobuf.Timestamp
-	113, // 96: icebath.sessions.v1.SkillsInsight.used:type_name -> icebath.sessions.v1.SkillInsight
-	114, // 97: icebath.sessions.v1.SkillsInsight.unused:type_name -> icebath.sessions.v1.UnusedSkill
-	5,   // 98: icebath.sessions.v1.NotableSession.session:type_name -> icebath.sessions.v1.Session
-	112, // 99: icebath.sessions.v1.InsightsResponse.models:type_name -> icebath.sessions.v1.ModelInsight
-	111, // 100: icebath.sessions.v1.InsightsResponse.sources:type_name -> icebath.sessions.v1.Tally
-	111, // 101: icebath.sessions.v1.InsightsResponse.tools:type_name -> icebath.sessions.v1.Tally
-	111, // 102: icebath.sessions.v1.InsightsResponse.directories:type_name -> icebath.sessions.v1.Tally
-	111, // 103: icebath.sessions.v1.InsightsResponse.per_day:type_name -> icebath.sessions.v1.Tally
-	5,   // 104: icebath.sessions.v1.InsightsResponse.longest:type_name -> icebath.sessions.v1.Session
-	116, // 105: icebath.sessions.v1.InsightsResponse.notable:type_name -> icebath.sessions.v1.NotableSession
-	115, // 106: icebath.sessions.v1.InsightsResponse.skills:type_name -> icebath.sessions.v1.SkillsInsight
-	111, // 107: icebath.sessions.v1.InsightsResponse.tool_results:type_name -> icebath.sessions.v1.Tally
-	133, // 108: icebath.sessions.v1.AnalyticsRequest.after:type_name -> google.protobuf.Timestamp
-	133, // 109: icebath.sessions.v1.UsageRow.last_used:type_name -> google.protobuf.Timestamp
-	119, // 110: icebath.sessions.v1.AnalyticsResponse.daily:type_name -> icebath.sessions.v1.UsageRow
-	119, // 111: icebath.sessions.v1.AnalyticsResponse.models:type_name -> icebath.sessions.v1.UsageRow
-	119, // 112: icebath.sessions.v1.AnalyticsResponse.totals:type_name -> icebath.sessions.v1.UsageRow
-	119, // 113: icebath.sessions.v1.AnalyticsResponse.routes:type_name -> icebath.sessions.v1.UsageRow
-	119, // 114: icebath.sessions.v1.AnalyticsResponse.route_tool_calls:type_name -> icebath.sessions.v1.UsageRow
-	119, // 115: icebath.sessions.v1.AnalyticsResponse.call_routes:type_name -> icebath.sessions.v1.UsageRow
-	119, // 116: icebath.sessions.v1.AnalyticsResponse.tasks:type_name -> icebath.sessions.v1.UsageRow
-	133, // 117: icebath.sessions.v1.Owner.since:type_name -> google.protobuf.Timestamp
-	123, // 118: icebath.sessions.v1.RecapResponse.tools:type_name -> icebath.sessions.v1.ToolCount
-	126, // 119: icebath.sessions.v1.InventoryResponse.tools:type_name -> icebath.sessions.v1.InventoryGroup
-	126, // 120: icebath.sessions.v1.InventoryResponse.skills:type_name -> icebath.sessions.v1.InventoryGroup
-	127, // 121: icebath.sessions.v1.InventoryResponse.mcp_servers:type_name -> icebath.sessions.v1.InventoryServer
-	128, // 122: icebath.sessions.v1.InventoryResponse.project:type_name -> icebath.sessions.v1.InventoryProject
-	3,   // 123: icebath.sessions.v1.Session.HelpersEntry.value:type_name -> icebath.sessions.v1.Usage
-	17,  // 124: icebath.sessions.v1.SessionService.Create:input_type -> icebath.sessions.v1.CreateRequest
-	20,  // 125: icebath.sessions.v1.SessionService.List:input_type -> icebath.sessions.v1.ListRequest
-	22,  // 126: icebath.sessions.v1.SessionService.Get:input_type -> icebath.sessions.v1.GetRequest
-	24,  // 127: icebath.sessions.v1.SessionService.Resolve:input_type -> icebath.sessions.v1.ResolveRequest
-	26,  // 128: icebath.sessions.v1.SessionService.Rename:input_type -> icebath.sessions.v1.RenameRequest
-	28,  // 129: icebath.sessions.v1.SessionService.Delete:input_type -> icebath.sessions.v1.DeleteRequest
-	30,  // 130: icebath.sessions.v1.SessionService.Mark:input_type -> icebath.sessions.v1.MarkRequest
-	32,  // 131: icebath.sessions.v1.SessionService.Branch:input_type -> icebath.sessions.v1.BranchRequest
-	34,  // 132: icebath.sessions.v1.SessionService.Search:input_type -> icebath.sessions.v1.SearchRequest
-	40,  // 133: icebath.sessions.v1.SessionService.Prompts:input_type -> icebath.sessions.v1.PromptsRequest
-	43,  // 134: icebath.sessions.v1.SessionService.Page:input_type -> icebath.sessions.v1.PageRequest
-	45,  // 135: icebath.sessions.v1.SessionService.Expand:input_type -> icebath.sessions.v1.ExpandRequest
-	47,  // 136: icebath.sessions.v1.SessionService.Timeline:input_type -> icebath.sessions.v1.TimelineRequest
-	50,  // 137: icebath.sessions.v1.SessionService.Jump:input_type -> icebath.sessions.v1.JumpRequest
-	52,  // 138: icebath.sessions.v1.SessionService.Stored:input_type -> icebath.sessions.v1.StoredRequest
-	54,  // 139: icebath.sessions.v1.SessionService.Export:input_type -> icebath.sessions.v1.ExportRequest
-	57,  // 140: icebath.sessions.v1.SessionService.Import:input_type -> icebath.sessions.v1.ImportRequest
-	61,  // 141: icebath.sessions.v1.SessionService.Save:input_type -> icebath.sessions.v1.SaveRequest
-	63,  // 142: icebath.sessions.v1.SessionService.Restore:input_type -> icebath.sessions.v1.RestoreRequest
-	65,  // 143: icebath.sessions.v1.SessionService.Importers:input_type -> icebath.sessions.v1.ImportersRequest
-	68,  // 144: icebath.sessions.v1.SessionService.Importable:input_type -> icebath.sessions.v1.ImportableRequest
-	71,  // 145: icebath.sessions.v1.SessionService.Adopt:input_type -> icebath.sessions.v1.AdoptRequest
-	72,  // 146: icebath.sessions.v1.SessionService.Preview:input_type -> icebath.sessions.v1.PreviewRequest
-	75,  // 147: icebath.sessions.v1.SessionService.Prune:input_type -> icebath.sessions.v1.PruneRequest
-	81,  // 148: icebath.sessions.v1.SessionService.Archive:input_type -> icebath.sessions.v1.ArchiveRequest
-	83,  // 149: icebath.sessions.v1.SessionService.Stats:input_type -> icebath.sessions.v1.StatsRequest
-	91,  // 150: icebath.sessions.v1.SessionService.Maintain:input_type -> icebath.sessions.v1.MaintainRequest
-	96,  // 151: icebath.sessions.v1.SessionService.RefreshPrompts:input_type -> icebath.sessions.v1.RefreshPromptsRequest
-	99,  // 152: icebath.sessions.v1.SessionService.RepairPrompts:input_type -> icebath.sessions.v1.RepairPromptsRequest
-	102, // 153: icebath.sessions.v1.SessionService.Lost:input_type -> icebath.sessions.v1.LostRequest
-	104, // 154: icebath.sessions.v1.SessionService.Discard:input_type -> icebath.sessions.v1.DiscardRequest
-	106, // 155: icebath.sessions.v1.SessionService.Watch:input_type -> icebath.sessions.v1.WatchRequest
-	108, // 156: icebath.sessions.v1.SessionService.Notices:input_type -> icebath.sessions.v1.NoticesRequest
-	110, // 157: icebath.sessions.v1.SessionService.Insights:input_type -> icebath.sessions.v1.InsightsRequest
-	118, // 158: icebath.sessions.v1.SessionService.Analytics:input_type -> icebath.sessions.v1.AnalyticsRequest
-	122, // 159: icebath.sessions.v1.SessionService.Recap:input_type -> icebath.sessions.v1.RecapRequest
-	125, // 160: icebath.sessions.v1.SessionService.Inventory:input_type -> icebath.sessions.v1.InventoryRequest
-	19,  // 161: icebath.sessions.v1.SessionService.Create:output_type -> icebath.sessions.v1.CreateResponse
-	21,  // 162: icebath.sessions.v1.SessionService.List:output_type -> icebath.sessions.v1.ListResponse
-	23,  // 163: icebath.sessions.v1.SessionService.Get:output_type -> icebath.sessions.v1.GetResponse
-	25,  // 164: icebath.sessions.v1.SessionService.Resolve:output_type -> icebath.sessions.v1.ResolveResponse
-	27,  // 165: icebath.sessions.v1.SessionService.Rename:output_type -> icebath.sessions.v1.RenameResponse
-	29,  // 166: icebath.sessions.v1.SessionService.Delete:output_type -> icebath.sessions.v1.DeleteResponse
-	31,  // 167: icebath.sessions.v1.SessionService.Mark:output_type -> icebath.sessions.v1.MarkResponse
-	33,  // 168: icebath.sessions.v1.SessionService.Branch:output_type -> icebath.sessions.v1.BranchResponse
-	39,  // 169: icebath.sessions.v1.SessionService.Search:output_type -> icebath.sessions.v1.SearchResponse
-	42,  // 170: icebath.sessions.v1.SessionService.Prompts:output_type -> icebath.sessions.v1.PromptsResponse
-	44,  // 171: icebath.sessions.v1.SessionService.Page:output_type -> icebath.sessions.v1.PageResponse
-	46,  // 172: icebath.sessions.v1.SessionService.Expand:output_type -> icebath.sessions.v1.ExpandResponse
-	49,  // 173: icebath.sessions.v1.SessionService.Timeline:output_type -> icebath.sessions.v1.TimelineResponse
-	51,  // 174: icebath.sessions.v1.SessionService.Jump:output_type -> icebath.sessions.v1.JumpResponse
-	53,  // 175: icebath.sessions.v1.SessionService.Stored:output_type -> icebath.sessions.v1.StoredResponse
-	56,  // 176: icebath.sessions.v1.SessionService.Export:output_type -> icebath.sessions.v1.ExportResponse
-	58,  // 177: icebath.sessions.v1.SessionService.Import:output_type -> icebath.sessions.v1.ImportResponse
-	62,  // 178: icebath.sessions.v1.SessionService.Save:output_type -> icebath.sessions.v1.SaveResponse
-	64,  // 179: icebath.sessions.v1.SessionService.Restore:output_type -> icebath.sessions.v1.RestoreResponse
-	67,  // 180: icebath.sessions.v1.SessionService.Importers:output_type -> icebath.sessions.v1.ImportersResponse
-	70,  // 181: icebath.sessions.v1.SessionService.Importable:output_type -> icebath.sessions.v1.ImportableResponse
-	74,  // 182: icebath.sessions.v1.SessionService.Adopt:output_type -> icebath.sessions.v1.AdoptResponse
-	73,  // 183: icebath.sessions.v1.SessionService.Preview:output_type -> icebath.sessions.v1.PreviewResponse
-	80,  // 184: icebath.sessions.v1.SessionService.Prune:output_type -> icebath.sessions.v1.PruneResponse
-	82,  // 185: icebath.sessions.v1.SessionService.Archive:output_type -> icebath.sessions.v1.ArchiveResponse
-	85,  // 186: icebath.sessions.v1.SessionService.Stats:output_type -> icebath.sessions.v1.StatsResponse
-	92,  // 187: icebath.sessions.v1.SessionService.Maintain:output_type -> icebath.sessions.v1.MaintainResponse
-	97,  // 188: icebath.sessions.v1.SessionService.RefreshPrompts:output_type -> icebath.sessions.v1.RefreshPromptsResponse
-	100, // 189: icebath.sessions.v1.SessionService.RepairPrompts:output_type -> icebath.sessions.v1.RepairPromptsResponse
-	103, // 190: icebath.sessions.v1.SessionService.Lost:output_type -> icebath.sessions.v1.LostResponse
-	105, // 191: icebath.sessions.v1.SessionService.Discard:output_type -> icebath.sessions.v1.DiscardResponse
-	107, // 192: icebath.sessions.v1.SessionService.Watch:output_type -> icebath.sessions.v1.WatchResponse
-	109, // 193: icebath.sessions.v1.SessionService.Notices:output_type -> icebath.sessions.v1.NoticesResponse
-	117, // 194: icebath.sessions.v1.SessionService.Insights:output_type -> icebath.sessions.v1.InsightsResponse
-	120, // 195: icebath.sessions.v1.SessionService.Analytics:output_type -> icebath.sessions.v1.AnalyticsResponse
-	124, // 196: icebath.sessions.v1.SessionService.Recap:output_type -> icebath.sessions.v1.RecapResponse
-	129, // 197: icebath.sessions.v1.SessionService.Inventory:output_type -> icebath.sessions.v1.InventoryResponse
-	161, // [161:198] is the sub-list for method output_type
-	124, // [124:161] is the sub-list for method input_type
-	124, // [124:124] is the sub-list for extension type_name
-	124, // [124:124] is the sub-list for extension extendee
-	0,   // [0:124] is the sub-list for field type_name
+	134, // 0: icebath.sessions.v1.Session.created:type_name -> google.protobuf.Timestamp
+	134, // 1: icebath.sessions.v1.Session.updated:type_name -> google.protobuf.Timestamp
+	134, // 2: icebath.sessions.v1.Session.ended:type_name -> google.protobuf.Timestamp
+	4,   // 3: icebath.sessions.v1.Session.usage:type_name -> icebath.sessions.v1.Usage
+	134, // 4: icebath.sessions.v1.Session.read:type_name -> google.protobuf.Timestamp
+	5,   // 5: icebath.sessions.v1.Session.peer:type_name -> icebath.sessions.v1.Peer
+	131, // 6: icebath.sessions.v1.Session.helpers:type_name -> icebath.sessions.v1.Session.HelpersEntry
+	122, // 7: icebath.sessions.v1.Session.owner:type_name -> icebath.sessions.v1.Owner
+	8,   // 8: icebath.sessions.v1.ToolCall.labels:type_name -> icebath.sessions.v1.ToolLabel
+	1,   // 9: icebath.sessions.v1.ToolLabel.origin:type_name -> icebath.sessions.v1.ToolOrigin
+	135, // 10: icebath.sessions.v1.ToolLabel.icon:type_name -> icebath.tools.v1.ToolIcon
+	136, // 11: icebath.sessions.v1.ToolLabel.view_kind:type_name -> icebath.tools.v1.ToolViewKind
+	0,   // 12: icebath.sessions.v1.Message.role:type_name -> icebath.sessions.v1.Role
+	7,   // 13: icebath.sessions.v1.Message.tool_calls:type_name -> icebath.sessions.v1.ToolCall
+	132, // 14: icebath.sessions.v1.Message.carriers:type_name -> icebath.sessions.v1.Message.CarriersEntry
+	11,  // 15: icebath.sessions.v1.Message.media:type_name -> icebath.sessions.v1.Media
+	134, // 16: icebath.sessions.v1.Message.time:type_name -> google.protobuf.Timestamp
+	12,  // 17: icebath.sessions.v1.Message.attachments:type_name -> icebath.sessions.v1.Attachment
+	4,   // 18: icebath.sessions.v1.Message.spent:type_name -> icebath.sessions.v1.Usage
+	10,  // 19: icebath.sessions.v1.Message.injections:type_name -> icebath.sessions.v1.Injection
+	13,  // 20: icebath.sessions.v1.Message.reactions:type_name -> icebath.sessions.v1.Reaction
+	15,  // 21: icebath.sessions.v1.Message.retired:type_name -> icebath.sessions.v1.Retired
+	134, // 22: icebath.sessions.v1.Reaction.at:type_name -> google.protobuf.Timestamp
+	0,   // 23: icebath.sessions.v1.Reacted.role:type_name -> icebath.sessions.v1.Role
+	0,   // 24: icebath.sessions.v1.Retired.role:type_name -> icebath.sessions.v1.Role
+	134, // 25: icebath.sessions.v1.Filter.active_before:type_name -> google.protobuf.Timestamp
+	134, // 26: icebath.sessions.v1.Filter.active_after:type_name -> google.protobuf.Timestamp
+	134, // 27: icebath.sessions.v1.Filter.started_before:type_name -> google.protobuf.Timestamp
+	134, // 28: icebath.sessions.v1.Filter.started_after:type_name -> google.protobuf.Timestamp
+	19,  // 29: icebath.sessions.v1.CreateRequest.client_env:type_name -> icebath.sessions.v1.ClientEnv
+	133, // 30: icebath.sessions.v1.ClientEnv.values:type_name -> icebath.sessions.v1.ClientEnv.ValuesEntry
+	6,   // 31: icebath.sessions.v1.CreateResponse.session:type_name -> icebath.sessions.v1.Session
+	17,  // 32: icebath.sessions.v1.ListRequest.filter:type_name -> icebath.sessions.v1.Filter
+	6,   // 33: icebath.sessions.v1.ListResponse.sessions:type_name -> icebath.sessions.v1.Session
+	6,   // 34: icebath.sessions.v1.GetResponse.session:type_name -> icebath.sessions.v1.Session
+	9,   // 35: icebath.sessions.v1.GetResponse.messages:type_name -> icebath.sessions.v1.Message
+	6,   // 36: icebath.sessions.v1.ResolveResponse.session:type_name -> icebath.sessions.v1.Session
+	6,   // 37: icebath.sessions.v1.MarkResponse.session:type_name -> icebath.sessions.v1.Session
+	6,   // 38: icebath.sessions.v1.BranchResponse.session:type_name -> icebath.sessions.v1.Session
+	134, // 39: icebath.sessions.v1.SearchRequest.after:type_name -> google.protobuf.Timestamp
+	134, // 40: icebath.sessions.v1.SearchRequest.before:type_name -> google.protobuf.Timestamp
+	36,  // 41: icebath.sessions.v1.SearchRequest.sessions:type_name -> icebath.sessions.v1.SessionScope
+	37,  // 42: icebath.sessions.v1.SearchRequest.source_scope:type_name -> icebath.sessions.v1.SourceScope
+	0,   // 43: icebath.sessions.v1.Hit.role:type_name -> icebath.sessions.v1.Role
+	134, // 44: icebath.sessions.v1.Hit.time:type_name -> google.protobuf.Timestamp
+	134, // 45: icebath.sessions.v1.Hit.session_started:type_name -> google.protobuf.Timestamp
+	39,  // 46: icebath.sessions.v1.Hit.context:type_name -> icebath.sessions.v1.Neighbour
+	0,   // 47: icebath.sessions.v1.Neighbour.role:type_name -> icebath.sessions.v1.Role
+	38,  // 48: icebath.sessions.v1.SearchResponse.hits:type_name -> icebath.sessions.v1.Hit
+	134, // 49: icebath.sessions.v1.Prompt.time:type_name -> google.protobuf.Timestamp
+	42,  // 50: icebath.sessions.v1.PromptsResponse.prompts:type_name -> icebath.sessions.v1.Prompt
+	9,   // 51: icebath.sessions.v1.PageResponse.messages:type_name -> icebath.sessions.v1.Message
+	9,   // 52: icebath.sessions.v1.ExpandResponse.message:type_name -> icebath.sessions.v1.Message
+	0,   // 53: icebath.sessions.v1.TimelineEntry.role:type_name -> icebath.sessions.v1.Role
+	134, // 54: icebath.sessions.v1.TimelineEntry.time:type_name -> google.protobuf.Timestamp
+	49,  // 55: icebath.sessions.v1.TimelineResponse.entries:type_name -> icebath.sessions.v1.TimelineEntry
+	9,   // 56: icebath.sessions.v1.JumpResponse.messages:type_name -> icebath.sessions.v1.Message
+	9,   // 57: icebath.sessions.v1.StoredResponse.messages:type_name -> icebath.sessions.v1.Message
+	17,  // 58: icebath.sessions.v1.ExportRequest.filter:type_name -> icebath.sessions.v1.Filter
+	6,   // 59: icebath.sessions.v1.Transcript.session:type_name -> icebath.sessions.v1.Session
+	9,   // 60: icebath.sessions.v1.Transcript.messages:type_name -> icebath.sessions.v1.Message
+	56,  // 61: icebath.sessions.v1.ExportResponse.transcripts:type_name -> icebath.sessions.v1.Transcript
+	56,  // 62: icebath.sessions.v1.ImportRequest.transcripts:type_name -> icebath.sessions.v1.Transcript
+	60,  // 63: icebath.sessions.v1.ImportErrors.problems:type_name -> icebath.sessions.v1.ImportProblem
+	17,  // 64: icebath.sessions.v1.SaveRequest.filter:type_name -> icebath.sessions.v1.Filter
+	3,   // 65: icebath.sessions.v1.SaveResponse.tone:type_name -> icebath.sessions.v1.Tone
+	6,   // 66: icebath.sessions.v1.SaveResponse.matches:type_name -> icebath.sessions.v1.Session
+	3,   // 67: icebath.sessions.v1.RestoreResponse.tone:type_name -> icebath.sessions.v1.Tone
+	67,  // 68: icebath.sessions.v1.ImportersResponse.importers:type_name -> icebath.sessions.v1.Importer
+	134, // 69: icebath.sessions.v1.Importable.modified:type_name -> google.protobuf.Timestamp
+	70,  // 70: icebath.sessions.v1.ImportableResponse.sessions:type_name -> icebath.sessions.v1.Importable
+	9,   // 71: icebath.sessions.v1.PreviewResponse.messages:type_name -> icebath.sessions.v1.Message
+	67,  // 72: icebath.sessions.v1.PreviewResponse.importer:type_name -> icebath.sessions.v1.Importer
+	67,  // 73: icebath.sessions.v1.PreviewResponse.choices:type_name -> icebath.sessions.v1.Importer
+	134, // 74: icebath.sessions.v1.PreviewResponse.modified:type_name -> google.protobuf.Timestamp
+	67,  // 75: icebath.sessions.v1.AdoptResponse.choices:type_name -> icebath.sessions.v1.Importer
+	17,  // 76: icebath.sessions.v1.PruneRequest.filter:type_name -> icebath.sessions.v1.Filter
+	6,   // 77: icebath.sessions.v1.PruneResponse.sessions:type_name -> icebath.sessions.v1.Session
+	77,  // 78: icebath.sessions.v1.PruneResponse.estimate:type_name -> icebath.sessions.v1.PruneEstimate
+	78,  // 79: icebath.sessions.v1.PruneResponse.counts:type_name -> icebath.sessions.v1.PruneCounts
+	17,  // 80: icebath.sessions.v1.ArchiveRequest.filter:type_name -> icebath.sessions.v1.Filter
+	6,   // 81: icebath.sessions.v1.ArchiveResponse.sessions:type_name -> icebath.sessions.v1.Session
+	85,  // 82: icebath.sessions.v1.StatsResponse.sources:type_name -> icebath.sessions.v1.SourceCount
+	88,  // 83: icebath.sessions.v1.StatsResponse.indexing:type_name -> icebath.sessions.v1.Indexing
+	89,  // 84: icebath.sessions.v1.StatsResponse.capabilities:type_name -> icebath.sessions.v1.Capabilities
+	90,  // 85: icebath.sessions.v1.StatsResponse.health:type_name -> icebath.sessions.v1.Probe
+	87,  // 86: icebath.sessions.v1.StatsResponse.rebuild:type_name -> icebath.sessions.v1.Rebuild
+	2,   // 87: icebath.sessions.v1.MaintainRequest.task:type_name -> icebath.sessions.v1.Task
+	3,   // 88: icebath.sessions.v1.MaintainResponse.tone:type_name -> icebath.sessions.v1.Tone
+	95,  // 89: icebath.sessions.v1.Diagnosis.holders:type_name -> icebath.sessions.v1.StoreHolder
+	95,  // 90: icebath.sessions.v1.Diagnosis.deleted_sidecars:type_name -> icebath.sessions.v1.StoreHolder
+	99,  // 91: icebath.sessions.v1.RepairPromptsResponse.findings:type_name -> icebath.sessions.v1.PromptFinding
+	99,  // 92: icebath.sessions.v1.RepairPromptsResponse.unverifiable:type_name -> icebath.sessions.v1.PromptFinding
+	99,  // 93: icebath.sessions.v1.RepairPromptsResponse.held:type_name -> icebath.sessions.v1.PromptFinding
+	134, // 94: icebath.sessions.v1.Admission.created:type_name -> google.protobuf.Timestamp
+	134, // 95: icebath.sessions.v1.Admission.started:type_name -> google.protobuf.Timestamp
+	102, // 96: icebath.sessions.v1.LostResponse.admissions:type_name -> icebath.sessions.v1.Admission
+	134, // 97: icebath.sessions.v1.SkillInsight.last:type_name -> google.protobuf.Timestamp
+	134, // 98: icebath.sessions.v1.UnusedSkill.last:type_name -> google.protobuf.Timestamp
+	114, // 99: icebath.sessions.v1.SkillsInsight.used:type_name -> icebath.sessions.v1.SkillInsight
+	115, // 100: icebath.sessions.v1.SkillsInsight.unused:type_name -> icebath.sessions.v1.UnusedSkill
+	6,   // 101: icebath.sessions.v1.NotableSession.session:type_name -> icebath.sessions.v1.Session
+	113, // 102: icebath.sessions.v1.InsightsResponse.models:type_name -> icebath.sessions.v1.ModelInsight
+	112, // 103: icebath.sessions.v1.InsightsResponse.sources:type_name -> icebath.sessions.v1.Tally
+	112, // 104: icebath.sessions.v1.InsightsResponse.tools:type_name -> icebath.sessions.v1.Tally
+	112, // 105: icebath.sessions.v1.InsightsResponse.directories:type_name -> icebath.sessions.v1.Tally
+	112, // 106: icebath.sessions.v1.InsightsResponse.per_day:type_name -> icebath.sessions.v1.Tally
+	6,   // 107: icebath.sessions.v1.InsightsResponse.longest:type_name -> icebath.sessions.v1.Session
+	117, // 108: icebath.sessions.v1.InsightsResponse.notable:type_name -> icebath.sessions.v1.NotableSession
+	116, // 109: icebath.sessions.v1.InsightsResponse.skills:type_name -> icebath.sessions.v1.SkillsInsight
+	112, // 110: icebath.sessions.v1.InsightsResponse.tool_results:type_name -> icebath.sessions.v1.Tally
+	134, // 111: icebath.sessions.v1.AnalyticsRequest.after:type_name -> google.protobuf.Timestamp
+	134, // 112: icebath.sessions.v1.UsageRow.last_used:type_name -> google.protobuf.Timestamp
+	120, // 113: icebath.sessions.v1.AnalyticsResponse.daily:type_name -> icebath.sessions.v1.UsageRow
+	120, // 114: icebath.sessions.v1.AnalyticsResponse.models:type_name -> icebath.sessions.v1.UsageRow
+	120, // 115: icebath.sessions.v1.AnalyticsResponse.totals:type_name -> icebath.sessions.v1.UsageRow
+	120, // 116: icebath.sessions.v1.AnalyticsResponse.routes:type_name -> icebath.sessions.v1.UsageRow
+	120, // 117: icebath.sessions.v1.AnalyticsResponse.route_tool_calls:type_name -> icebath.sessions.v1.UsageRow
+	120, // 118: icebath.sessions.v1.AnalyticsResponse.call_routes:type_name -> icebath.sessions.v1.UsageRow
+	120, // 119: icebath.sessions.v1.AnalyticsResponse.tasks:type_name -> icebath.sessions.v1.UsageRow
+	134, // 120: icebath.sessions.v1.Owner.since:type_name -> google.protobuf.Timestamp
+	124, // 121: icebath.sessions.v1.RecapResponse.tools:type_name -> icebath.sessions.v1.ToolCount
+	127, // 122: icebath.sessions.v1.InventoryResponse.tools:type_name -> icebath.sessions.v1.InventoryGroup
+	127, // 123: icebath.sessions.v1.InventoryResponse.skills:type_name -> icebath.sessions.v1.InventoryGroup
+	128, // 124: icebath.sessions.v1.InventoryResponse.mcp_servers:type_name -> icebath.sessions.v1.InventoryServer
+	129, // 125: icebath.sessions.v1.InventoryResponse.project:type_name -> icebath.sessions.v1.InventoryProject
+	4,   // 126: icebath.sessions.v1.Session.HelpersEntry.value:type_name -> icebath.sessions.v1.Usage
+	18,  // 127: icebath.sessions.v1.SessionService.Create:input_type -> icebath.sessions.v1.CreateRequest
+	21,  // 128: icebath.sessions.v1.SessionService.List:input_type -> icebath.sessions.v1.ListRequest
+	23,  // 129: icebath.sessions.v1.SessionService.Get:input_type -> icebath.sessions.v1.GetRequest
+	25,  // 130: icebath.sessions.v1.SessionService.Resolve:input_type -> icebath.sessions.v1.ResolveRequest
+	27,  // 131: icebath.sessions.v1.SessionService.Rename:input_type -> icebath.sessions.v1.RenameRequest
+	29,  // 132: icebath.sessions.v1.SessionService.Delete:input_type -> icebath.sessions.v1.DeleteRequest
+	31,  // 133: icebath.sessions.v1.SessionService.Mark:input_type -> icebath.sessions.v1.MarkRequest
+	33,  // 134: icebath.sessions.v1.SessionService.Branch:input_type -> icebath.sessions.v1.BranchRequest
+	35,  // 135: icebath.sessions.v1.SessionService.Search:input_type -> icebath.sessions.v1.SearchRequest
+	41,  // 136: icebath.sessions.v1.SessionService.Prompts:input_type -> icebath.sessions.v1.PromptsRequest
+	44,  // 137: icebath.sessions.v1.SessionService.Page:input_type -> icebath.sessions.v1.PageRequest
+	46,  // 138: icebath.sessions.v1.SessionService.Expand:input_type -> icebath.sessions.v1.ExpandRequest
+	48,  // 139: icebath.sessions.v1.SessionService.Timeline:input_type -> icebath.sessions.v1.TimelineRequest
+	51,  // 140: icebath.sessions.v1.SessionService.Jump:input_type -> icebath.sessions.v1.JumpRequest
+	53,  // 141: icebath.sessions.v1.SessionService.Stored:input_type -> icebath.sessions.v1.StoredRequest
+	55,  // 142: icebath.sessions.v1.SessionService.Export:input_type -> icebath.sessions.v1.ExportRequest
+	58,  // 143: icebath.sessions.v1.SessionService.Import:input_type -> icebath.sessions.v1.ImportRequest
+	62,  // 144: icebath.sessions.v1.SessionService.Save:input_type -> icebath.sessions.v1.SaveRequest
+	64,  // 145: icebath.sessions.v1.SessionService.Restore:input_type -> icebath.sessions.v1.RestoreRequest
+	66,  // 146: icebath.sessions.v1.SessionService.Importers:input_type -> icebath.sessions.v1.ImportersRequest
+	69,  // 147: icebath.sessions.v1.SessionService.Importable:input_type -> icebath.sessions.v1.ImportableRequest
+	72,  // 148: icebath.sessions.v1.SessionService.Adopt:input_type -> icebath.sessions.v1.AdoptRequest
+	73,  // 149: icebath.sessions.v1.SessionService.Preview:input_type -> icebath.sessions.v1.PreviewRequest
+	76,  // 150: icebath.sessions.v1.SessionService.Prune:input_type -> icebath.sessions.v1.PruneRequest
+	82,  // 151: icebath.sessions.v1.SessionService.Archive:input_type -> icebath.sessions.v1.ArchiveRequest
+	84,  // 152: icebath.sessions.v1.SessionService.Stats:input_type -> icebath.sessions.v1.StatsRequest
+	92,  // 153: icebath.sessions.v1.SessionService.Maintain:input_type -> icebath.sessions.v1.MaintainRequest
+	97,  // 154: icebath.sessions.v1.SessionService.RefreshPrompts:input_type -> icebath.sessions.v1.RefreshPromptsRequest
+	100, // 155: icebath.sessions.v1.SessionService.RepairPrompts:input_type -> icebath.sessions.v1.RepairPromptsRequest
+	103, // 156: icebath.sessions.v1.SessionService.Lost:input_type -> icebath.sessions.v1.LostRequest
+	105, // 157: icebath.sessions.v1.SessionService.Discard:input_type -> icebath.sessions.v1.DiscardRequest
+	107, // 158: icebath.sessions.v1.SessionService.Watch:input_type -> icebath.sessions.v1.WatchRequest
+	109, // 159: icebath.sessions.v1.SessionService.Notices:input_type -> icebath.sessions.v1.NoticesRequest
+	111, // 160: icebath.sessions.v1.SessionService.Insights:input_type -> icebath.sessions.v1.InsightsRequest
+	119, // 161: icebath.sessions.v1.SessionService.Analytics:input_type -> icebath.sessions.v1.AnalyticsRequest
+	123, // 162: icebath.sessions.v1.SessionService.Recap:input_type -> icebath.sessions.v1.RecapRequest
+	126, // 163: icebath.sessions.v1.SessionService.Inventory:input_type -> icebath.sessions.v1.InventoryRequest
+	20,  // 164: icebath.sessions.v1.SessionService.Create:output_type -> icebath.sessions.v1.CreateResponse
+	22,  // 165: icebath.sessions.v1.SessionService.List:output_type -> icebath.sessions.v1.ListResponse
+	24,  // 166: icebath.sessions.v1.SessionService.Get:output_type -> icebath.sessions.v1.GetResponse
+	26,  // 167: icebath.sessions.v1.SessionService.Resolve:output_type -> icebath.sessions.v1.ResolveResponse
+	28,  // 168: icebath.sessions.v1.SessionService.Rename:output_type -> icebath.sessions.v1.RenameResponse
+	30,  // 169: icebath.sessions.v1.SessionService.Delete:output_type -> icebath.sessions.v1.DeleteResponse
+	32,  // 170: icebath.sessions.v1.SessionService.Mark:output_type -> icebath.sessions.v1.MarkResponse
+	34,  // 171: icebath.sessions.v1.SessionService.Branch:output_type -> icebath.sessions.v1.BranchResponse
+	40,  // 172: icebath.sessions.v1.SessionService.Search:output_type -> icebath.sessions.v1.SearchResponse
+	43,  // 173: icebath.sessions.v1.SessionService.Prompts:output_type -> icebath.sessions.v1.PromptsResponse
+	45,  // 174: icebath.sessions.v1.SessionService.Page:output_type -> icebath.sessions.v1.PageResponse
+	47,  // 175: icebath.sessions.v1.SessionService.Expand:output_type -> icebath.sessions.v1.ExpandResponse
+	50,  // 176: icebath.sessions.v1.SessionService.Timeline:output_type -> icebath.sessions.v1.TimelineResponse
+	52,  // 177: icebath.sessions.v1.SessionService.Jump:output_type -> icebath.sessions.v1.JumpResponse
+	54,  // 178: icebath.sessions.v1.SessionService.Stored:output_type -> icebath.sessions.v1.StoredResponse
+	57,  // 179: icebath.sessions.v1.SessionService.Export:output_type -> icebath.sessions.v1.ExportResponse
+	59,  // 180: icebath.sessions.v1.SessionService.Import:output_type -> icebath.sessions.v1.ImportResponse
+	63,  // 181: icebath.sessions.v1.SessionService.Save:output_type -> icebath.sessions.v1.SaveResponse
+	65,  // 182: icebath.sessions.v1.SessionService.Restore:output_type -> icebath.sessions.v1.RestoreResponse
+	68,  // 183: icebath.sessions.v1.SessionService.Importers:output_type -> icebath.sessions.v1.ImportersResponse
+	71,  // 184: icebath.sessions.v1.SessionService.Importable:output_type -> icebath.sessions.v1.ImportableResponse
+	75,  // 185: icebath.sessions.v1.SessionService.Adopt:output_type -> icebath.sessions.v1.AdoptResponse
+	74,  // 186: icebath.sessions.v1.SessionService.Preview:output_type -> icebath.sessions.v1.PreviewResponse
+	81,  // 187: icebath.sessions.v1.SessionService.Prune:output_type -> icebath.sessions.v1.PruneResponse
+	83,  // 188: icebath.sessions.v1.SessionService.Archive:output_type -> icebath.sessions.v1.ArchiveResponse
+	86,  // 189: icebath.sessions.v1.SessionService.Stats:output_type -> icebath.sessions.v1.StatsResponse
+	93,  // 190: icebath.sessions.v1.SessionService.Maintain:output_type -> icebath.sessions.v1.MaintainResponse
+	98,  // 191: icebath.sessions.v1.SessionService.RefreshPrompts:output_type -> icebath.sessions.v1.RefreshPromptsResponse
+	101, // 192: icebath.sessions.v1.SessionService.RepairPrompts:output_type -> icebath.sessions.v1.RepairPromptsResponse
+	104, // 193: icebath.sessions.v1.SessionService.Lost:output_type -> icebath.sessions.v1.LostResponse
+	106, // 194: icebath.sessions.v1.SessionService.Discard:output_type -> icebath.sessions.v1.DiscardResponse
+	108, // 195: icebath.sessions.v1.SessionService.Watch:output_type -> icebath.sessions.v1.WatchResponse
+	110, // 196: icebath.sessions.v1.SessionService.Notices:output_type -> icebath.sessions.v1.NoticesResponse
+	118, // 197: icebath.sessions.v1.SessionService.Insights:output_type -> icebath.sessions.v1.InsightsResponse
+	121, // 198: icebath.sessions.v1.SessionService.Analytics:output_type -> icebath.sessions.v1.AnalyticsResponse
+	125, // 199: icebath.sessions.v1.SessionService.Recap:output_type -> icebath.sessions.v1.RecapResponse
+	130, // 200: icebath.sessions.v1.SessionService.Inventory:output_type -> icebath.sessions.v1.InventoryResponse
+	164, // [164:201] is the sub-list for method output_type
+	127, // [127:164] is the sub-list for method input_type
+	127, // [127:127] is the sub-list for extension type_name
+	127, // [127:127] is the sub-list for extension extendee
+	0,   // [0:127] is the sub-list for field type_name
 }
 
 func init() { file_icebath_sessions_v1_sessions_proto_init() }
@@ -13451,7 +13590,7 @@ func file_icebath_sessions_v1_sessions_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_icebath_sessions_v1_sessions_proto_rawDesc), len(file_icebath_sessions_v1_sessions_proto_rawDesc)),
-			NumEnums:      3,
+			NumEnums:      4,
 			NumMessages:   130,
 			NumExtensions: 0,
 			NumServices:   1,

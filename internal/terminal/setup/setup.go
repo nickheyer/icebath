@@ -24,15 +24,15 @@ func (s steps) Steps(*config.Config) []setup.Step {
 		About: "Where the agent runs shell commands: locally, in an isolated container, over SSH, or in a cloud sandbox."}, Look: s.look}}
 }
 
-// look reports the configured execution environment and whether its backend is available.
-func (s steps) look(_ context.Context, cfg *config.Config) firstrun.Found {
+// look reports the configured execution environment and whether its runner is available.
+func (s steps) look(_ context.Context, cfg *config.Config, _ setup.Caller) firstrun.Found {
 	backend, err := s.terminal.Configured(cfg)
 	if err != nil {
 		return firstrun.Found{Lacks: true, Said: strs.Full(err.Error())}
 	}
 	said := "Commands run on " + backend.Title
 	if backend.Isolated {
-		said += ", isolated from this machine"
+		said += ", isolated in a sandbox"
 	}
 	return firstrun.Found{Done: true, Said: said + "."}
 }

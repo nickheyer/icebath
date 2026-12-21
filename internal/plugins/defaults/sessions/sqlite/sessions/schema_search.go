@@ -7,10 +7,8 @@ import (
 	"sync"
 
 	"github.com/nickheyer/icebath/v2/internal/sessions"
+	"github.com/nickheyer/icebath/v2/internal/surface"
 )
-
-// trigramExcluded lists automated session sources omitted from the trigram search index.
-var trigramExcluded = []string{"cron", "subagent"}
 
 // ftsSchema returns the FTS5 word index view, virtual table (with truncated tool output), and sync triggers.
 var ftsSchema = sync.OnceValue(func() string { return ftsBody() + ftsTriggers() })
@@ -68,7 +66,7 @@ END;
 
 // trigramSessions returns a SQL predicate matching sessions included in the trigram index.
 func trigramSessions(alias string) string {
-	return alias + ".source NOT IN ('" + strings.Join(trigramExcluded, "', '") + "')"
+	return alias + ".source NOT IN ('" + strings.Join(surface.Unsearched(), "', '") + "')"
 }
 
 // trigramSchema returns the FTS5 trigram index for CJK and substring matching.
@@ -120,7 +118,7 @@ BEGIN
 		WHERE new.role <> 'tool' AND EXISTS (SELECT 1 FROM sessions s WHERE s.id = new.session_id AND ` + trigramSessions("s") + `);
 END;
 ` +
-		// Sync trigram index entries when a session's source crosses the trigramExcluded boundary (skipping rows pending backfill).
+		// Sync trigram index entries when a session's source crosses the surface.Unsearched boundary (skipping rows pending backfill).
 		`
 CREATE TRIGGER IF NOT EXISTS ` + trigramSourceTrigger + ` AFTER UPDATE OF source ON sessions
 WHEN (` + trigramSessions("old") + `) IS NOT (` + trigramSessions("new") + `)
@@ -135,7 +133,7 @@ END;
 `
 })
 
-// trigramSourceTrigger updates messages_fts_trigram when a session's source enters or leaves trigramExcluded.
+// trigramSourceTrigger updates messages_fts_trigram when a session's source enters or leaves surface.Unsearched.
 const trigramSourceTrigger = "messages_fts_trigram_source"
 
 // bigramSchema returns the FTS5 bigram index over overlapping CJK character pairs for non-tool messages.

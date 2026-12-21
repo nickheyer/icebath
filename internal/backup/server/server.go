@@ -31,6 +31,25 @@ func (s *service) Mount(services *connect.Server) {
 	backupv1connect.RegisterBackupServiceHandler(services, s)
 }
 
+// Guards keeps restoring to the user: a restore writes back every setting, allowlist and key an archive or snapshot holds, which can
+// turn on what has since been turned off, writes ConfigService.Set admits only with CanLower.
+func (s *service) Guards() map[string]string {
+	return map[string]string{backupv1connect.BackupServiceRestoreProcedure: server.CanLower}
+}
+
+// Scoped is the refusal for a connection held to one profile (server.Scoped). Archives and snapshots hold every profile on this
+// server, and the profiles a request names are no field the server confines, so such a connection could otherwise restore another
+// profile's data into its own, write it to a file of its choosing, or learn every profile's name.
+const Scoped = "Backups and snapshots hold every profile on this server, so a connection held to one profile cannot use them."
+
+// scope refuses a connection held to one profile (Scoped).
+func scope(ctx context.Context) error {
+	if _, scoped := server.Scoped(ctx); scoped {
+		return connect.NewError(connect.CodePermissionDenied, Scoped)
+	}
+	return nil
+}
+
 // signer converts a backup Signer enum to its API string label.
 func signer(s backup.Signer) string {
 	switch s {
@@ -67,7 +86,10 @@ func snapshot(s backup.Snapshot) *backupv1.Snapshot {
 	return out
 }
 
-func (s *service) Archives(context.Context, *backupv1.ArchivesRequest) (*backupv1.ArchivesResponse, error) {
+func (s *service) Archives(ctx context.Context, _ *backupv1.ArchivesRequest) (*backupv1.ArchivesResponse, error) {
+	if err := scope(ctx); err != nil {
+		return nil, err
+	}
 	archives, err := s.backup.Archives()
 	if err != nil {
 		return nil, err
@@ -116,6 +138,9 @@ func (s *sender) done(done *backupv1.Done) {
 }
 
 func (s *service) Create(ctx context.Context, request *backupv1.CreateRequest, out backupv1connect.BackupServiceCreateServerStream) error {
+	if err := scope(ctx); err != nil {
+		return err
+	}
 	events := &sender{ctx: ctx, send: out.Send}
 	made, err := s.backup.Create(ctx, backup.Ask{Profiles: request.GetProfiles(), Alone: request.GetAlone(), Bare: request.GetBare(),
 		Output: request.GetOutput()}, events.progress)
@@ -139,6 +164,9 @@ func (s *service) source(path, id string) (string, error) {
 }
 
 func (s *service) Verify(ctx context.Context, request *backupv1.VerifyRequest, out backupv1connect.BackupServiceVerifyServerStream) error {
+	if err := scope(ctx); err != nil {
+		return err
+	}
 	path, err := s.source(request.GetPath(), request.GetSnapshot())
 	if err != nil {
 		return refusal(err)
@@ -157,6 +185,9 @@ func (s *service) Verify(ctx context.Context, request *backupv1.VerifyRequest, o
 }
 
 func (s *service) Restore(ctx context.Context, request *backupv1.RestoreRequest, out backupv1connect.BackupServiceRestoreServerStream) error {
+	if err := scope(ctx); err != nil {
+		return err
+	}
 	path, err := s.source(request.GetPath(), request.GetSnapshot())
 	if err != nil {
 		return refusal(err)
@@ -182,6 +213,9 @@ func (s *service) Restore(ctx context.Context, request *backupv1.RestoreRequest,
 }
 
 func (s *service) Remove(ctx context.Context, request *backupv1.RemoveRequest) (*backupv1.RemoveResponse, error) {
+	if err := scope(ctx); err != nil {
+		return nil, err
+	}
 	path, err := s.backup.Find(request.GetPath())
 	if err != nil {
 		return nil, refusal(err)
@@ -193,6 +227,9 @@ func (s *service) Remove(ctx context.Context, request *backupv1.RemoveRequest) (
 }
 
 func (s *service) Prune(ctx context.Context, request *backupv1.PruneRequest) (*backupv1.PruneResponse, error) {
+	if err := scope(ctx); err != nil {
+		return nil, err
+	}
 	removed, err := s.backup.Prune(ctx, int(request.GetKeep()))
 	if err != nil {
 		return nil, refusal(err)
@@ -200,7 +237,10 @@ func (s *service) Prune(ctx context.Context, request *backupv1.PruneRequest) (*b
 	return &backupv1.PruneResponse{Removed: removed}, nil
 }
 
-func (s *service) Snapshots(context.Context, *backupv1.SnapshotsRequest) (*backupv1.SnapshotsResponse, error) {
+func (s *service) Snapshots(ctx context.Context, _ *backupv1.SnapshotsRequest) (*backupv1.SnapshotsResponse, error) {
+	if err := scope(ctx); err != nil {
+		return nil, err
+	}
 	snapshots, err := s.backup.Snapshots()
 	if err != nil {
 		return nil, err
@@ -213,6 +253,9 @@ func (s *service) Snapshots(context.Context, *backupv1.SnapshotsRequest) (*backu
 }
 
 func (s *service) Snapshot(ctx context.Context, request *backupv1.SnapshotRequest) (*backupv1.SnapshotResponse, error) {
+	if err := scope(ctx); err != nil {
+		return nil, err
+	}
 	id, err := s.backup.Snapshot(ctx, request.GetLabel())
 	if err != nil {
 		return nil, refusal(err)
@@ -234,6 +277,9 @@ func (s *service) Snapshot(ctx context.Context, request *backupv1.SnapshotReques
 }
 
 func (s *service) RemoveSnapshot(ctx context.Context, request *backupv1.RemoveSnapshotRequest) (*backupv1.RemoveSnapshotResponse, error) {
+	if err := scope(ctx); err != nil {
+		return nil, err
+	}
 	dir, err := s.backup.FindSnapshot(request.GetId())
 	if err != nil {
 		return nil, refusal(err)
@@ -245,6 +291,9 @@ func (s *service) RemoveSnapshot(ctx context.Context, request *backupv1.RemoveSn
 }
 
 func (s *service) PruneSnapshots(ctx context.Context, request *backupv1.PruneSnapshotsRequest) (*backupv1.PruneSnapshotsResponse, error) {
+	if err := scope(ctx); err != nil {
+		return nil, err
+	}
 	removed, err := s.backup.PruneSnapshots(ctx, int(request.GetKeep()))
 	if err != nil {
 		return nil, refusal(err)
@@ -252,7 +301,10 @@ func (s *service) PruneSnapshots(ctx context.Context, request *backupv1.PruneSna
 	return &backupv1.PruneSnapshotsResponse{Removed: int32(removed)}, nil
 }
 
-func (s *service) Contents(_ context.Context, request *backupv1.ContentsRequest) (*backupv1.ContentsResponse, error) {
+func (s *service) Contents(ctx context.Context, request *backupv1.ContentsRequest) (*backupv1.ContentsResponse, error) {
+	if err := scope(ctx); err != nil {
+		return nil, err
+	}
 	contents, left, err := s.backup.Contents(backup.Ask{Profiles: request.GetProfiles(), Alone: request.GetAlone(), Bare: request.GetBare()})
 	if err != nil {
 		return nil, refusal(err)
@@ -267,6 +319,9 @@ func (s *service) Contents(_ context.Context, request *backupv1.ContentsRequest)
 }
 
 func (s *service) Check(ctx context.Context, request *backupv1.CheckRequest, out backupv1connect.BackupServiceCheckServerStream) error {
+	if err := scope(ctx); err != nil {
+		return err
+	}
 	events := &sender{ctx: ctx, send: out.Send}
 	var found []backup.Damage
 	var err error

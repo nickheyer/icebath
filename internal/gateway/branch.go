@@ -34,37 +34,37 @@ func branchWords(argument string) (here bool, title string) {
 // thread, the branch continues in a new sibling thread and this chat stays on the original session, so both paths stay alive; with
 // "here", or where no thread can be opened, this chat switches to the branch. Replies are posted to the chat directly, because the
 // command's own reply would land in the session the chat may just have left.
-func (g *Gateway) Branch(ctx context.Context, cfg *config.Config, session, argument string) (string, error) {
+func (g *Gateway) Branch(ctx context.Context, cfg *config.Config, session, argument string) (said, branch string, err error) {
 	link, r, ok := g.chatting(cfg.Profile(), session)
 	if !ok {
 		return g.branchApart(ctx, cfg, session, argument)
 	}
-	return "", g.branchChat(ctx, link, r, argument)
+	return "", "", g.branchChat(ctx, link, r, argument)
 }
 
-// branchApart branches a session no chat is linked to (a local window or a client session) and names the branch, leaving the caller
-// on the original session.
-func (g *Gateway) branchApart(ctx context.Context, cfg *config.Config, session, argument string) (string, error) {
+// branchApart branches a session no chat is linked to (a local window or a client session), names the branch and returns its ID,
+// leaving the caller on the original session.
+func (g *Gateway) branchApart(ctx context.Context, cfg *config.Config, session, argument string) (string, string, error) {
 	store, err := g.store(cfg)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	said, err := store.Conversation(ctx, session, sessions.Display, true)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	if !slices.ContainsFunc(said, func(m *sessionsv1.Message) bool {
 		return (m.GetRole() == sessionsv1.Role_ROLE_USER || m.GetRole() == sessionsv1.Role_ROLE_ASSISTANT) && strings.TrimSpace(m.GetText()) != ""
 	}) {
-		return "There is nothing to branch yet. Send a message first.", nil
+		return "There is nothing to branch yet. Send a message first.", "", nil
 	}
 	_, title := branchWords(argument)
 	branched, err := store.Branch(ctx, &sessionsv1.BranchRequest{Id: session, Title: strs.Line(title), Profile: cfg.Profile()})
 	if err != nil {
-		return "", fmt.Errorf("Could not create the branch. %s", strs.Full(err.Error()))
+		return "", "", fmt.Errorf("Could not create the branch. %s", strs.Full(err.Error()))
 	}
 	return "Branched into " + titled(branched) + " (" + branched.GetId() + "). This session stays as it was; open the branch from " +
-		"your session list.", nil
+		"your session list.", branched.GetId(), nil
 }
 
 // branchChat branches the session of the chat on route r.

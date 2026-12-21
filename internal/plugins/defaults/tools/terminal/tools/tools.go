@@ -83,6 +83,7 @@ func (r *registrant) Tools() []tools.Def {
 			Group:          group,
 			Icon:           tools.IconShell,
 			Subject:        "command",
+			ViewKind:       tools.ViewTerminal,
 			Risks:          append(detect.Kinds(), detect.RemoteKinds()...),
 			Schema:         r.terminalSchema(r.config),
 			Dynamic:        r.sessionSchema,
@@ -120,6 +121,7 @@ func (r *registrant) Tools() []tools.Def {
 			Group:     group,
 			Icon:      tools.IconOutput,
 			Subject:   "session_id",
+			ViewKind:  tools.ViewTerminal,
 			Schema:    processSchema(),
 			Sandboxed: true,
 			Handler:   r.process,
@@ -142,6 +144,7 @@ func (r *registrant) Tools() []tools.Def {
 			Group:     group,
 			Icon:      tools.IconOutput,
 			Subject:   "process_id",
+			ViewKind:  tools.ViewTerminal,
 			Schema:    closeViewSchema(),
 			Sandboxed: true,
 			Handler:   r.closeView,
@@ -312,5 +315,14 @@ func (r *registrant) lacks(env *tools.Env) string {
 
 // Groups registers the Terminal settings group.
 func (r *registrant) Groups() []tools.Group {
-	return []tools.Group{{Title: group, Area: terminalconfig.Key, Order: 20}}
+	return []tools.Group{{
+		Title: group,
+		Order: 20,
+		Link: &tools.GroupLink{
+			ConfigSection: terminalconfig.Key,
+			Label:         "Sandbox",
+			Guidance:      "Manage terminal and sandbox settings in /sandbox.",
+			SlashCommand:  "sandbox",
+		},
+	}}
 }

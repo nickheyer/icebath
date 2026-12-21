@@ -25,6 +25,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config/credential"
 	"github.com/nickheyer/icebath/v2/internal/config/remote"
+	"github.com/nickheyer/icebath/v2/internal/surface"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -72,6 +73,80 @@ func Named(name string) bool {
 	return named().MatchString(name)
 }
 
+// Canonical client kinds matching icebath.server.v1.Client.kind. Each is the surface of the same name (internal/surface).
+const (
+	ClientDesktop = surface.Desktop
+	ClientWebapp  = surface.Webapp
+	ClientTUI     = surface.TUI
+	ClientMobile  = surface.Mobile
+	ClientCLI     = surface.CLI
+)
+
+// ClientKinds returns all canonical client kinds in declaration order.
+func ClientKinds() []string {
+	return surface.Kinds()
+}
+
+// KnownClient reports whether kind is a canonical client kind.
+func KnownClient(kind string) bool {
+	return surface.IsKind(kind)
+}
+
+// Scope specifies whether a section or setting applies to a profile, the host, or a client.
+type Scope int
+
+const (
+	// ScopeUnset inherits the default scope from the enclosing section, client list, or storage level.
+	ScopeUnset Scope = iota
+	// ScopeProfile applies to server behavior for one profile.
+	ScopeProfile
+	// ScopeGlobal applies to server behavior shared across all profiles.
+	ScopeGlobal
+	// ScopeClient applies to client presentation, input, or local integration preferences.
+	ScopeClient
+)
+
+// valid reports whether s is a defined Scope value.
+func (s Scope) valid() bool {
+	switch s {
+	case ScopeUnset, ScopeProfile, ScopeGlobal, ScopeClient:
+		return true
+	}
+	return false
+}
+
+// String returns the canonical lowercase name for s, or empty for ScopeUnset.
+func (s Scope) String() string {
+	switch s {
+	case ScopeProfile:
+		return "profile"
+	case ScopeGlobal:
+		return "global"
+	case ScopeClient:
+		return "client"
+	}
+	return ""
+}
+
+// Domain describes the dedicated subsystem and ConnectRPC service managing a section or setting.
+type Domain struct {
+	Domain   string
+	Service  string
+	RPCs     []string
+	Resource string
+	Label    string
+}
+
+// Clone returns a deep copy of d, or nil when d is nil.
+func (d *Domain) Clone() *Domain {
+	if d == nil {
+		return nil
+	}
+	out := *d
+	out.RPCs = slices.Clone(d.RPCs)
+	return &out
+}
+
 type Option struct {
 	Value string
 	Title string
@@ -96,6 +171,10 @@ type Setting struct {
 	Names func() []Option
 	// Profile-scoped named entities with human-readable titles for display.
 	NamesOf func(values *Config) []Option
+	// Respells writes a value, or an item of a list, that matches one of Names but for letter case and surrounding space as that name,
+	// the way Options respell it, while any other value is still taken as written. Readers that compare the value with the names exactly
+	// then find what was meant.
+	Respells bool
 	// Marks values that must remain masked in UI/listing output once stored.
 	Secret bool
 	// Restricts referenced environment variables to icebath itself, excluding them from agent command environments and passthrough lists.
@@ -137,8 +216,14 @@ type Setting struct {
 	Entry *Entry
 	// Edited through a custom area view rather than generic settings lists or search (still accessible via CLI).
 	Custom bool
-	// Named picker component registered by a UI screen, falling back to text input when omitted or unregistered.
+	// Picker kind that lists this setting's choices, with an optional parameter after ":", or empty for a plain editor.
 	Picks string
+	// Canonical client kinds for this setting, or empty to inherit the enclosing section or apply to all clients.
+	Clients []string
+	// Explicit scope for this setting, or ScopeUnset to inherit from the enclosing section.
+	Scope Scope
+	// Optional owning domain and ConnectRPC metadata for this setting.
+	Domain *Domain
 	// Filesystem path validation and resolution metadata (or per-item path metadata for lists).
 	Path *Path
 	// Marks list items as order-sensitive so the UI exposes move up/down controls.
@@ -216,6 +301,9 @@ type Entry struct {
 	Fields []Setting
 	// Predefined allowed entry keys with display titles (such as hook event names), or nil to allow arbitrary names.
 	Names func() []Option
+	// Away reports whether an entry key Names does not list now may be listed again once something that is not running runs, such as a
+	// chat app an extension that is stopped registers: such an entry is no mistake, so /doctor keeps it. Nil when Names is always whole.
+	Away func(values *Config, name string) bool
 }
 
 // Group categorizes top-level sections on the main settings screen.
@@ -284,8 +372,97 @@ type Section struct {
 	Into string
 	// Stores top-level fixed section values in the shared root config.yaml rather than per-profile files.
 	// Nested sections inherit their parent's scope, and dynamic sections are always per-profile.
-	Global   bool
+	Global bool
+	// Canonical client kinds for direct settings in this section, or empty for all clients.
+	Clients []string
+	// Explicit scope for this section and its direct settings, or ScopeUnset to infer from clients or storage.
+	Scope Scope
+	// Optional owning domain and ConnectRPC metadata for this section.
+	Domain   *Domain
 	Settings []Setting
+}
+
+// EffectiveClients returns the resolved client list for setting within section, or nil when the setting applies to all clients.
+// Section.Clients applies only to direct settings in section and never cascades across parent to child section boundaries.
+func EffectiveClients(section Section, setting Setting) []string {
+	if len(setting.Clients) > 0 {
+		return slices.Clone(setting.Clients)
+	}
+	if len(section.Clients) > 0 {
+		return slices.Clone(section.Clients)
+	}
+	return nil
+}
+
+// AppliesToClient reports whether a setting with effective clients applies to client.
+// An empty clients slice applies to every client, and an empty client filter matches every setting.
+func AppliesToClient(clients []string, client string) bool {
+	if len(clients) == 0 || client == "" {
+		return true
+	}
+	return slices.Contains(clients, client)
+}
+
+// EffectiveScope returns the resolved Scope for setting within section.
+func (c *Config) EffectiveScope(section Section, setting Setting) Scope {
+	if setting.Scope != ScopeUnset {
+		return setting.Scope
+	}
+	if section.Scope != ScopeUnset {
+		return section.Scope
+	}
+	if len(EffectiveClients(section, setting)) > 0 {
+		return ScopeClient
+	}
+	if section.Global || c != nil && c.Global(section.Key) {
+		return ScopeGlobal
+	}
+	return ScopeProfile
+}
+
+// EffectiveSectionScope returns the resolved Scope for section.
+func (c *Config) EffectiveSectionScope(section Section) Scope {
+	if section.Scope != ScopeUnset {
+		return section.Scope
+	}
+	if len(section.Clients) > 0 {
+		return ScopeClient
+	}
+	if section.Global || c != nil && c.Global(section.Key) {
+		return ScopeGlobal
+	}
+	return ScopeProfile
+}
+
+// EffectiveDomain returns the resolved Domain for setting within section, cloning the result and returning nil when neither defines a domain.
+// Setting fields override section fields, and missing fields inherit from section.Domain when both share the same domain name.
+func EffectiveDomain(section Section, setting Setting) *Domain {
+	if setting.Domain == nil {
+		return section.Domain.Clone()
+	}
+	if section.Domain == nil {
+		return setting.Domain.Clone()
+	}
+	if setting.Domain.Domain != "" && section.Domain.Domain != "" && setting.Domain.Domain != section.Domain.Domain {
+		return setting.Domain.Clone()
+	}
+	out := setting.Domain.Clone()
+	if out.Domain == "" {
+		out.Domain = section.Domain.Domain
+	}
+	if out.Service == "" {
+		out.Service = section.Domain.Service
+	}
+	if len(out.RPCs) == 0 {
+		out.RPCs = slices.Clone(section.Domain.RPCs)
+	}
+	if out.Resource == "" {
+		out.Resource = section.Domain.Resource
+	}
+	if out.Label == "" {
+		out.Label = section.Domain.Label
+	}
+	return out
 }
 
 // Menu reports whether s appears as a standalone area in the settings menu.
@@ -561,12 +738,17 @@ func (s Setting) checked(value any, written bool) (any, error) {
 		case int64:
 			number = int(n)
 		case float64:
-			// Reject floats outside int range to avoid overflow wraparound.
-			if _, fraction := s.Default.(float64); fraction {
+			_, fraction := s.Default.(float64)
+			switch {
+			case math.IsNaN(n) || math.IsInf(n, 0):
+				// YAML's .nan and .inf count nothing, and no text parses to them, so neither is taken, with or without a fraction. An
+				// Unlimited setting never gets here with infinity, which limitless above took as no limit.
+			case fraction:
 				number = n
-			} else if n == math.Trunc(n) && math.Abs(n) < math.MaxInt {
+			case n == math.Trunc(n) && math.Abs(n) < math.MaxInt:
+				// Reject floats outside int range to avoid overflow wraparound.
 				number = int(n)
-			} else if s.Unlimited && math.Abs(n) < math.MaxInt {
+			case s.Unlimited && math.Abs(n) < math.MaxInt:
 				// Truncate fractional numbers on Unlimited integer counts.
 				number = int(math.Trunc(n))
 			}
@@ -1540,9 +1722,22 @@ func (c *Config) check(section Section) Section {
 	if _, taken := c.fixed(key); taken {
 		panic("config: duplicate section " + key)
 	}
+	if problem := checkClients(section.Clients, nil); problem != "" {
+		panic("config: section " + key + " " + problem)
+	}
+	isGlobal := section.Global || c.globalLocked(key)
+	if problem := checkScope(section.Scope, isGlobal); problem != "" {
+		panic("config: section " + key + " " + problem)
+	}
 	for i, setting := range section.Settings {
 		if !strings.HasPrefix(setting.Key, key+".") {
 			panic("config: setting " + setting.Key + " must start with section prefix " + key + ".")
+		}
+		if problem := checkClients(setting.Clients, section.Clients); problem != "" {
+			panic("config: setting " + setting.Key + " " + problem)
+		}
+		if problem := checkScope(setting.Scope, isGlobal); problem != "" {
+			panic("config: setting " + setting.Key + " " + problem)
 		}
 		// Reject duplicate keys case-insensitively across registered settings.
 		if _, _, taken := find(Sections{{Key: key, Settings: section.Settings[:i]}}, setting.Key, spelled); taken {
@@ -1568,7 +1763,14 @@ func (c *Config) check(section Section) Section {
 			panic("config: setting " + setting.Key + " has ShownWhen missing Key or Is values")
 		}
 		if setting.Entry != nil {
+			parentClients := EffectiveClients(section, setting)
 			for _, field := range setting.Entry.Fields {
+				if problem := checkClients(field.Clients, parentClients); problem != "" {
+					panic("config: field " + field.Key + " of " + setting.Key + " " + problem)
+				}
+				if problem := checkScope(field.Scope, isGlobal); problem != "" {
+					panic("config: field " + field.Key + " of " + setting.Key + " " + problem)
+				}
 				if problem := c.followsCheck(field, nil); problem != "" {
 					panic("config: field " + field.Key + " of " + setting.Key + " " + problem)
 				}
@@ -1582,6 +1784,52 @@ func (c *Config) check(section Section) Section {
 		c.global[key] = true
 	}
 	return section
+}
+
+// checkClients validates canonical client kinds, duplicate entries, and optional enclosing section membership.
+func checkClients(clients, allowed []string) string {
+	for i, client := range clients {
+		if !KnownClient(client) {
+			return "references unknown client " + strconv.Quote(client)
+		}
+		if slices.Contains(clients[:i], client) {
+			return "lists duplicate client " + strconv.Quote(client)
+		}
+		if len(allowed) > 0 && !slices.Contains(allowed, client) {
+			return "lists client " + strconv.Quote(client) + " outside section clients"
+		}
+	}
+	return ""
+}
+
+// checkScope validates that scope is defined and compatible with global storage.
+func checkScope(scope Scope, global bool) string {
+	if !scope.valid() {
+		return fmt.Sprintf("has invalid scope %d", scope)
+	}
+	if scope == ScopeGlobal && !global {
+		return "uses ScopeGlobal in a profile section"
+	}
+	if scope == ScopeProfile && global {
+		return "uses ScopeProfile in a global section"
+	}
+	return ""
+}
+
+// clientsCover reports whether every client matched by subset is also matched by superset.
+func clientsCover(superset, subset []string) bool {
+	if len(superset) == 0 {
+		return true
+	}
+	if len(subset) == 0 {
+		subset = ClientKinds()
+	}
+	for _, client := range subset {
+		if !slices.Contains(superset, client) {
+			return false
+		}
+	}
+	return true
 }
 
 // unlimitedCheck validates that Unlimited is only set on Empty numbers or durations.
@@ -1659,15 +1907,35 @@ func (c *Config) CheckFollows() error {
 		}
 	}
 	for _, section := range c.Sections() {
+		if problem := checkClients(section.Clients, nil); problem != "" {
+			errs = append(errs, fmt.Errorf("config: section %s %s", section.Key, problem))
+		}
+		isGlobal := section.Global || c.Global(section.Key)
+		if problem := checkScope(section.Scope, isGlobal); problem != "" {
+			errs = append(errs, fmt.Errorf("config: section %s %s", section.Key, problem))
+		}
 		for _, setting := range section.Settings {
+			if problem := checkClients(setting.Clients, section.Clients); problem != "" {
+				errs = append(errs, fmt.Errorf("config: setting %s %s", setting.Key, problem))
+			}
+			if problem := checkScope(setting.Scope, isGlobal); problem != "" {
+				errs = append(errs, fmt.Errorf("config: setting %s %s", setting.Key, problem))
+			}
 			check(setting.Key, setting.Follows)
 			if when := setting.ShownWhen; when != nil {
-				_, shows, ok := c.Setting(when.Key)
+				targetSection, shows, ok := c.Setting(when.Key)
 				switch {
 				case !ok:
 					errs = append(errs, fmt.Errorf("config: %s ShownWhen references unknown setting %s", setting.Key, when.Key))
 				case shows.ShownWhen != nil:
 					errs = append(errs, fmt.Errorf("config: %s ShownWhen references conditional setting %s", setting.Key, when.Key))
+				case !clientsCover(EffectiveClients(targetSection, shows), EffectiveClients(section, setting)):
+					need := EffectiveClients(section, setting)
+					if len(need) == 0 {
+						errs = append(errs, fmt.Errorf("config: %s ShownWhen target %s does not cover all clients", setting.Key, when.Key))
+					} else {
+						errs = append(errs, fmt.Errorf("config: %s ShownWhen target %s does not cover clients %v", setting.Key, when.Key, need))
+					}
 				}
 			}
 			if setting.Entry == nil {
@@ -1773,9 +2041,14 @@ func (c *Config) indexedSnapshot() *Registry {
 
 // Global reports whether key belongs to a shared global top-level section.
 func (c *Config) Global(key string) bool {
-	root, _, _ := strings.Cut(strings.TrimSpace(key), ".")
 	c.mu.RLock()
 	defer c.mu.RUnlock()
+	return c.globalLocked(key)
+}
+
+// globalLocked reports whether key belongs to a shared global top-level section while c.mu is held.
+func (c *Config) globalLocked(key string) bool {
+	root, _, _ := strings.Cut(strings.TrimSpace(key), ".")
 	for section := range c.global {
 		if same(section, root, spelled) {
 			return true

@@ -181,7 +181,9 @@ func (p Process) Profiles() []string {
 // So a flusher makes the record durable in the background flushWait after each write, and a change to the exit details is durable before
 // Update returns.
 type Self struct {
-	dir     string
+	dir string
+	// key is process.Key, which never changes, kept apart so Key reads it without s.mu while Update replaces process under it.
+	key     string
 	mu      sync.Mutex
 	process Process
 	// path is the record file and data the content last written to it, so an update that changes nothing writes nothing. written
@@ -348,7 +350,7 @@ func Join(dir string, p Process) (*Self, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Self{dir: dir, process: p, path: recordPath(dir, p.Key), lock: lock, held: held, counted: fsx.Linked(lock),
+	s := &Self{dir: dir, key: p.Key, process: p, path: recordPath(dir, p.Key), lock: lock, held: held, counted: fsx.Linked(lock),
 		due: make(chan struct{}, 1)}
 	if err := s.write(p); err != nil {
 		lock.Close()
@@ -533,7 +535,7 @@ func (s *Self) Key() string {
 	if s == nil {
 		return ""
 	}
-	return s.process.Key
+	return s.key
 }
 
 // Dir returns the config directory containing this process record.
@@ -612,16 +614,18 @@ func (s *Self) guard() {
 	case wanted && s.looks == nil:
 		looks := make(chan struct{})
 		s.looks = looks
-		s.looking.Go(func() { s.look(looks) })
+		// The key is read here, under s.mu, as update replaces the whole record under it while the monitor runs.
+		key := s.process.Key
+		s.looking.Go(func() { s.look(looks, key) })
 	case !wanted && s.looks != nil:
 		close(s.looks)
 		s.looks = nil
 	}
 }
 
-// look monitors the lock, record, and probe files via fsx.NewNameWatch (plus lockMend polling until trusted) and restores deleted files.
-func (s *Self) look(done chan struct{}) {
-	key := s.process.Key
+// look monitors the lock, record, and probe files of the process with key via fsx.NewNameWatch (plus lockMend polling until trusted) and
+// restores deleted files.
+func (s *Self) look(done chan struct{}, key string) {
 	watch := fsx.NewNameWatch(lockPath(s.dir, key), recordPath(s.dir, key), askPath(s.dir, key))
 	defer watch.Close()
 	for {

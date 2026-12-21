@@ -129,25 +129,44 @@ func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error
 	return m, nil
 }
 
-// place returns the persisted next IMAP UID to fetch and the UIDVALIDITY value, or 0 if unset.
+// positionFile names the file in the mailbox folder that holds the next IMAP UID to fetch and the UIDVALIDITY it counts in. The two are
+// one file, written with one rename, so a backup copying the folder, a restore putting it back, or a stop between two writes never pairs
+// a UID with the UIDVALIDITY of another numbering.
+const positionFile = "position"
+
+// place returns the persisted next IMAP UID to fetch and the UIDVALIDITY value, or 0 if unset, falling back to legacy next/validity files
+// so upgrades never lose their position and skip offline mail.
 func (m *mailbox) place() (next, validity uint32) {
-	number := func(name string) uint32 {
-		data, _ := os.ReadFile(filepath.Join(m.link.Folder(), name))
-		n, _ := strconv.ParseUint(strings.TrimSpace(string(data)), 10, 32)
+	data, err := os.ReadFile(filepath.Join(m.link.Folder(), positionFile))
+	if errors.Is(err, os.ErrNotExist) {
+		legacy := func(name string) uint32 {
+			raw, _ := os.ReadFile(filepath.Join(m.link.Folder(), name))
+			n, _ := strconv.ParseUint(strings.TrimSpace(string(raw)), 10, 32)
+			return uint32(n)
+		}
+		return legacy("next"), legacy("validity")
+	}
+	fields := strings.Fields(string(data))
+	number := func(i int) uint32 {
+		if i >= len(fields) {
+			return 0
+		}
+		n, _ := strconv.ParseUint(fields[i], 10, 32)
 		return uint32(n)
 	}
-	return number("next"), number("validity")
+	return number(0), number(1)
 }
 
-// keep persists the next IMAP UID and UIDVALIDITY to disk.
+// keep persists the next IMAP UID and UIDVALIDITY to disk. A zero validity keeps the one persisted before.
 func (m *mailbox) keep(next, validity uint32) error {
-	if err := fsx.Write(filepath.Join(m.link.Folder(), "next"), []byte(strconv.FormatUint(uint64(next), 10)), 0o600); err != nil {
-		return err
-	}
 	if validity == 0 {
-		return nil
+		_, validity = m.place()
 	}
-	return fsx.Write(filepath.Join(m.link.Folder(), "validity"), []byte(strconv.FormatUint(uint64(validity), 10)), 0o600)
+	text := strconv.FormatUint(uint64(next), 10)
+	if validity != 0 {
+		text += " " + strconv.FormatUint(uint64(validity), 10)
+	}
+	return fsx.Write(filepath.Join(m.link.Folder(), positionFile), []byte(text), 0o600)
 }
 
 // secure builds a TLS config using the environment CA pool and optional certificate verification.

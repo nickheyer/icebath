@@ -169,21 +169,22 @@ func (r *registrant) Tools() []tools.Def {
 			Live:      true,
 		},
 		{
-			Name:      Dialog,
-			Toolset:   "browser-cdp",
-			Title:     "Page pop-up",
-			About:     "Answer a pop-up blocking a page in a connected browser",
-			Group:     "Browser",
-			Icon:      tools.IconAsk,
-			Subject:   "action",
-			Schema:    dialogSchema(),
-			Handler:   r.dialog,
-			Check:     attached,
-			Lacks:     unattached,
-			Effect:    tools.Mutates,
-			Untrusted: true,
-			Search:    tools.Listed,
-			Live:      true,
+			Name:        Dialog,
+			Toolset:     "browser-cdp",
+			Title:       "Page pop-up",
+			About:       "Answer a pop-up blocking a page in a connected browser",
+			Group:       "Browser",
+			Icon:        tools.IconAsk,
+			Subject:     "action",
+			Interactive: true,
+			Schema:      dialogSchema(),
+			Handler:     r.dialog,
+			Check:       attached,
+			Lacks:       unattached,
+			Effect:      tools.Mutates,
+			Untrusted:   true,
+			Search:      tools.Listed,
+			Live:        true,
 		},
 		{
 			Name:    Vault,
@@ -268,5 +269,14 @@ func unattached(*tools.Env) string { return "Requires a connected browser." }
 
 // Groups returns the settings group metadata for the Browser tools.
 func (r *registrant) Groups() []tools.Group {
-	return []tools.Group{{Title: "Browser", Area: browserconfig.Key, Order: 40}}
+	return []tools.Group{{
+		Title: "Browser",
+		Order: 40,
+		Link: &tools.GroupLink{
+			ConfigSection: browserconfig.Key,
+			Label:         "Browser",
+			Guidance:      "Manage browser settings in /browser.",
+			SlashCommand:  "browser",
+		},
+	}}
 }

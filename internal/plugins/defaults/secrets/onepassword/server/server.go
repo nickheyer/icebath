@@ -32,6 +32,16 @@ func (s *service) Mount(services *connect.Server) {
 	onepasswordv1connect.RegisterOnePasswordServiceHandler(services, s)
 }
 
+// Guards keeps to the user what writing the 1Password settings and keys file through ConfigService keeps to the user: setting it up,
+// which turns it on and chooses the account, the token variable and the op program it runs, and saving a service account token. An
+// agent process never calls them, and a program nothing shows to be the user's waits for the user's word.
+func (s *service) Guards() map[string]string {
+	return map[string]string{
+		onepasswordv1connect.OnePasswordServiceSetupProcedure: server.CanLower,
+		onepasswordv1connect.OnePasswordServiceTokenProcedure: server.CanLower,
+	}
+}
+
 func refuse(text string) error {
 	return connect.NewError(connect.CodeFailedPrecondition, text)
 }

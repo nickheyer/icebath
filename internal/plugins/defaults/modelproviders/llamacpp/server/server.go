@@ -31,6 +31,16 @@ func (s *service) Mount(services *connect.Server) {
 	llamacppv1connect.RegisterLocalModelsServiceHandler(services, s)
 }
 
+// Guards keeps to the user what adds a model provider or makes a local model the default for new sessions, as ProviderService.Add and
+// SetPrimary are kept: adding a server already running, choosing a downloaded model, and using one, which chooses it once it is ready.
+func (s *service) Guards() map[string]string {
+	return map[string]string{
+		llamacppv1connect.LocalModelsServiceAddServerProcedure: server.CanLower,
+		llamacppv1connect.LocalModelsServiceChooseProcedure:    server.CanLower,
+		llamacppv1connect.LocalModelsServiceUseProcedure:       server.CanLower,
+	}
+}
+
 // profile resolves the target profile config, defaulting to the server's active profile.
 func (s *service) profile(ctx context.Context, name string) (*config.Config, error) {
 	return server.Profile(ctx, s.config, name)

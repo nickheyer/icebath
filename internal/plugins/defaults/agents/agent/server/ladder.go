@@ -18,6 +18,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/ladder"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	runs "github.com/nickheyer/icebath/v2/internal/runner"
+	surfaces "github.com/nickheyer/icebath/v2/internal/surface"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -399,11 +400,11 @@ func failedWords(failure ladder.Failure, label string, reset time.Duration) stri
 // stopHint returns a surface-specific instruction for cancelling a backoff wait.
 func stopHint(surface string, unwatched bool) string {
 	switch {
-	case unwatched, surface == "cron":
+	case unwatched, surfaces.IsScheduled(surface):
 		return ""
-	case surface == "" || surface == "tui" || surface == "cli" || surface == "acp":
+	case surfaces.IsTyped(surface):
 		return " Stop the reply to stop waiting."
-	case surface == "api_server" || surface == "mcp":
+	case surfaces.IsRequest(surface):
 		return " Cancel the request to stop waiting."
 	}
 	return " Send /stop to stop waiting."

@@ -54,6 +54,12 @@ func (a *Agent) submit(ctx context.Context, id string, message queued) error {
 	if err := a.blocked(ctx, r); err != nil {
 		return err
 	}
+	// A skill claims the session for the surface it was sent from here, as it submits what it loaded, since it refuses itself as it
+	// loads when it is turned off there (commanded). Any other command claimed it as it started, and work that is no command's
+	// claims nothing.
+	if err := a.claim(ctx); err != nil {
+		return err
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if !message.auto {

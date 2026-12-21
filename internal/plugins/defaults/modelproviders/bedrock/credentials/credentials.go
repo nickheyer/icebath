@@ -396,3 +396,8 @@ func (s *Source) Why(account credentials.Account) (string, bool) {
 	}
 	return "", false
 }
+
+// SignIns returns the sign-in flows for Amazon Bedrock accounts.
+func (*Source) SignIns() []credentials.SignIn {
+	return []credentials.SignIn{ScanAWS, CredentialsFile}
+}
