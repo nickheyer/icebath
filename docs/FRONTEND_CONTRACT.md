@@ -8,13 +8,6 @@ Icebath runs as a headless, UI-agnostic core engine exposing **89** `.proto` fil
 - **Local host daemon or window host**: a frontend connects to the local control channel (Unix domain socket on Linux and macOS, or Windows named pipe), mints a peer-verified ticket, and dials loopback HTTP/2.
 - **Remote server**: a terminal app, browser app, desktop shell, mobile client, or IDE bridge connects over HTTP/1.1 or HTTP/2 at an `http://` or `https://` address using identical services, headers, and event streams. The server listens in plain HTTP/1.1 and unencrypted HTTP/2 and does not speak TLS itself, so an `https://` address needs TLS terminated in front of it.
 
-### Decoupling Boundary and Import Rules
-
-Icebath enforces a strict two-way isolation boundary between core packages and frontends (`docs/RULES.md`):
-
-- **Headless core rule**: core packages (`cmd/`, `internal/<feature>`, `internal/kernel`, `internal/**/server`, `internal/**/slash`, `internal/**/config`, `internal/**/tools`, `internal/**/gateway`, and `internal/plugins/defaults/**` outside isolated `app/` directories) NEVER import `pkg/tui`, `pkg/ui/...`, or `charm.land/bubbletea/...`.
-- **Public frontend boundary**: a frontend in another module cannot import `github.com/nickheyer/icebath/v2/internal/...` (the Go toolchain refuses it), so it reaches icebath only through `pkg/...`. `pkg/harness` and every other `pkg/` package outside `pkg/tui`, `pkg/ui`, and `pkg/term/emu`, like every `internal/` package outside an `app/` folder, NEVER import, directly or through any chain of packages, `pkg/tui`, `pkg/ui`, `pkg/term/emu`, `internal/app` or an `app/` facet, `charm.land/...`, `github.com/charmbracelet/ultraviolet`, or `github.com/charmbracelet/colorprofile` (`internal/kernel/app/boundary_test.go`), so a frontend built on `pkg/harness` carries none of them unless it imports them itself.
-
 ### Service Tier Summary
 
 | Tier | Scope | Services | RPCs |
